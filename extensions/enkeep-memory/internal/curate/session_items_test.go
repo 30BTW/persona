@@ -12,15 +12,18 @@ import (
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/hubapi"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/kbsrc"
 	srcs "github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/sources"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/store"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/stub"
 )
 
 // itemsHub answers a session's items after a seq with the transcript's version, and records what was asked.
 type itemsHub struct {
 	hubapi.None
-	sessions []hubapi.Session
-	items    []hubapi.Item
-	asked    []string // "<machine> <after_seq>"
+	sessions  []hubapi.Session
+	items     []hubapi.Item
+	history   string
+	noHistory bool
+	asked     []string // "<machine> <after_seq>"
 }
 
 func (h *itemsHub) Sessions(context.Context, time.Time) ([]hubapi.Session, error) {
@@ -29,7 +32,11 @@ func (h *itemsHub) Sessions(context.Context, time.Time) ([]hubapi.Session, error
 
 func (h *itemsHub) ItemsPaged(_ context.Context, machine, _ string, q hubapi.ItemsQuery) (hubapi.ItemsPage, error) {
 	h.asked = append(h.asked, fmt.Sprintf("%s %d", machine, q.After))
-	p := hubapi.ItemsPage{History: "v1"}
+	hist := h.history
+	if hist == "" && !h.noHistory {
+		hist = "v1"
+	}
+	p := hubapi.ItemsPage{History: hist}
 	for _, it := range h.items {
 		if it.Seq > q.After {
 			p.Items = append(p.Items, it)
@@ -241,4 +248,286 @@ func TestRunFastReadsOnlyNewItems(t *testing.T) {
 	if got := itemLogs(*log); !slices.Equal(got, want) {
 		t.Fatalf("log: %v", got)
 	}
+}
+
+// When a cached session is rewritten shorter mid-day, RunFast rereads from seq 0, scans the rewritten lines
+// instead of skipping them behind the old larger FastSeen cursor, and resets FastSeen to the shorter line count.
+func TestRunFastRewriteShortenedResetsFastSeenAndReadsNewItems(t *testing.T) {
+	day := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
+	now := day.Add(time.Hour)
+	const correction = "不是说过了吗，以后精装本别再和平装本混放。"
+	h := &itemsHub{sessions: []hubapi.Session{daySession("m1", day)}, items: []hubapi.Item{
+		{Seq: 1, At: day, Kind: hubapi.KindUser, Text: "把这批旧书按出版年份先排好放到二号书架上。"},
+		{Seq: 2, At: day.Add(time.Minute), Kind: hubapi.KindAgent, Text: "请问要先排精装本还是全部一起排？"},
+		{Seq: 3, At: day.Add(2 * time.Minute), Kind: hubapi.KindUser, Text: correction},
+		{Seq: 4, At: day.Add(3 * time.Minute), Kind: hubapi.KindAgent, Text: "好的，已经分开放了。"},
+		{Seq: 5, At: day.Add(4 * time.Minute), Kind: hubapi.KindUser, Text: "确认一下编号。"},
+	}, history: "v1"}
+	c, _ := withItemsHub(t, h)
+	c.Model = &stub.Model{}
+	c.Now = func() time.Time { return now }
+	const seenKey = "agents/m1/s1@2026-11-09"
+	seen := func() (int, int) {
+		overlay, _ := c.St.FastSeenOverlay()
+		c.St.Lock()
+		stateSeen := c.St.S.FastSeen[seenKey]
+		c.St.Unlock()
+		return overlay[seenKey], stateSeen
+	}
+	saveState := func() {
+		t.Helper()
+		c.St.Lock()
+		defer c.St.Unlock()
+		if err := c.St.Save(); err != nil {
+			t.Fatalf("save state: %v", err)
+		}
+	}
+	if n, err := c.RunFast(context.Background()); err != nil || n != 1 {
+		t.Fatalf("first look: n=%d err=%v", n, err)
+	}
+	// stub.Model emits 0 observations, so pure cursor progress stays in fast-seen.json until Save.
+	if ov, st := seen(); ov != 5 || st != 0 {
+		t.Fatalf("first look seen before save: overlay=%d state=%d, want 5/0", ov, st)
+	}
+	saveState()
+	if ov, st := seen(); ov != 5 || st != 5 {
+		t.Fatalf("first look seen after save: overlay=%d state=%d, want 5/5", ov, st)
+	}
+
+	// Rewrite the session shorter (2 items < old FastSeen 5) with a new history.
+	now = now.Add(10 * time.Minute)
+	h.history = "v2"
+	h.items = []hubapi.Item{
+		{Seq: 1, At: day.Add(65 * time.Minute), Kind: hubapi.KindUser, Text: correction},
+		{Seq: 2, At: day.Add(66 * time.Minute), Kind: hubapi.KindAgent, Text: "明白，立刻按要求分放。"},
+	}
+	h.sessions[0].Updated = day.Add(66 * time.Minute)
+	if n, err := c.RunFast(context.Background()); err != nil || n != 1 {
+		t.Fatalf("rewritten look: n=%d err=%v", n, err)
+	}
+	if ov, st := seen(); ov != 2 || st != 5 || !c.St.FastSeenResets()[seenKey] {
+		t.Fatalf("rewritten seen before save: overlay=%d state=%d reset=%v, want 2/5/true", ov, st, c.St.FastSeenResets()[seenKey])
+	}
+
+	// A subsequent item at line 3 (still < old 5) must be scanned incrementally without being swallowed,
+	// even before Store.Save flushes the downward reset into state.json.
+	now = now.Add(10 * time.Minute)
+	h.items = append(h.items, hubapi.Item{Seq: 3, At: day.Add(75 * time.Minute), Kind: hubapi.KindUser, Text: correction})
+	h.sessions[0].Updated = day.Add(75 * time.Minute)
+	if n, err := c.RunFast(context.Background()); err != nil || n != 1 {
+		t.Fatalf("post-rewrite append: n=%d err=%v", n, err)
+	}
+	if ov, st := seen(); ov != 3 || st != 5 {
+		t.Fatalf("post-rewrite seen before save: overlay=%d state=%d, want 3/5", ov, st)
+	}
+	saveState()
+	if ov, st := seen(); ov != 3 || st != 3 || c.St.FastSeenResets()[seenKey] {
+		t.Fatalf("post-rewrite seen after save: overlay=%d state=%d reset=%v, want 3/3/false", ov, st, c.St.FastSeenResets()[seenKey])
+	}
+	if !slices.Equal(h.asked, []string{"m1 0", "m1 5", "m1 0", "m1 2"}) {
+		t.Fatalf("items asked: %v", h.asked)
+	}
+}
+
+// A concurrent RunFast reading a pre-Publish Live.Snapshot (still holding the old higher FastSeen) right
+// after Store.Save cleared fs.reset must still apply the synced downward reset via FastSeenSnapshot instead
+// of skipping post-rewrite messages behind the stale snapshot cursor.
+func TestRunFastBeforePublishStillSeesSyncedReset(t *testing.T) {
+	day := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
+	now := day.Add(time.Hour)
+	const correction = "不是说过了吗，以后精装本别再和平装本混放。"
+	h := &itemsHub{sessions: []hubapi.Session{daySession("m1", day)}, items: []hubapi.Item{
+		{Seq: 1, At: day, Kind: hubapi.KindUser, Text: "把这批旧书按出版年份先排好放到二号书架上。"},
+		{Seq: 2, At: day.Add(time.Minute), Kind: hubapi.KindAgent, Text: "请问要先排精装本还是全部一起排？"},
+		{Seq: 3, At: day.Add(2 * time.Minute), Kind: hubapi.KindUser, Text: correction},
+		{Seq: 4, At: day.Add(3 * time.Minute), Kind: hubapi.KindAgent, Text: "好的，已经分开放了。"},
+		{Seq: 5, At: day.Add(4 * time.Minute), Kind: hubapi.KindUser, Text: "确认一下编号。"},
+	}, history: "v1"}
+	c, _ := withItemsHub(t, h)
+	c.Live = &Live{}
+	c.Model = &stub.Model{}
+	c.Now = func() time.Time { return now }
+	const seenKey = "agents/m1/s1@2026-11-09"
+
+	if n, err := c.RunFast(context.Background()); err != nil || n != 1 {
+		t.Fatalf("first look: n=%d err=%v", n, err)
+	}
+	c.St.Lock()
+	if err := c.St.Save(); err != nil {
+		c.St.Unlock()
+		t.Fatalf("initial save: %v", err)
+	}
+	c.Publish()
+	c.St.Unlock()
+	if snap := c.Live.Snapshot(); snap == nil || snap.State == nil || snap.State.FastSeen[seenKey] != 5 {
+		t.Fatalf("published snapshot fast_seen = %+v, want 5", snap)
+	}
+
+	// Rewrite shorter (2 < 5), let RunFast record the reset, then Save() WITHOUT calling Publish() yet.
+	now = now.Add(10 * time.Minute)
+	h.history = "v2"
+	h.items = []hubapi.Item{
+		{Seq: 1, At: day.Add(65 * time.Minute), Kind: hubapi.KindUser, Text: correction},
+		{Seq: 2, At: day.Add(66 * time.Minute), Kind: hubapi.KindAgent, Text: "明白，立刻按要求分放。"},
+	}
+	h.sessions[0].Updated = day.Add(66 * time.Minute)
+	if n, err := c.RunFast(context.Background()); err != nil || n != 1 {
+		t.Fatalf("rewritten look: n=%d err=%v", n, err)
+	}
+	c.St.Lock()
+	if err := c.St.Save(); err != nil {
+		c.St.Unlock()
+		t.Fatalf("reset save: %v", err)
+	}
+	c.St.Unlock()
+	if c.St.FastSeenResets()[seenKey] {
+		t.Fatalf("FastSeenResets should be cleared after Save")
+	}
+	if snap := c.Live.Snapshot(); snap == nil || snap.State.FastSeen[seenKey] != 5 {
+		t.Fatalf("pre-Publish Live.Snapshot must still hold old 5 to test the window")
+	}
+
+	// Append seq 3 (< old 5) while Live.Snapshot is still pre-Publish: RunFast must scan it, not skip it.
+	now = now.Add(10 * time.Minute)
+	h.items = append(h.items, hubapi.Item{Seq: 3, At: day.Add(75 * time.Minute), Kind: hubapi.KindUser, Text: correction})
+	h.sessions[0].Updated = day.Add(75 * time.Minute)
+	if n, err := c.RunFast(context.Background()); err != nil || n != 1 {
+		t.Fatalf("pre-publish post-rewrite look: n=%d err=%v, want n=1", n, err)
+	}
+	if ov, _ := c.St.FastSeenOverlay(); ov[seenKey] != 3 {
+		t.Fatalf("overlay fast_seen = %d, want 3", ov[seenKey])
+	}
+}
+
+// When a !hasObserve RunFast observes a downward cursor reset while live-delta.jsonl still has un-drained
+// events (e.g. an older LiveDeltaFastSeen raising the cursor to 5), it must append the FastSeenReset event
+// to live-delta.jsonl and fire liveDeltaChangeHook so a subsequent non-draining Store.Save()+Publish()
+// (which clears fs.reset) cannot let EffectiveState or DrainLiveDelta pull the cursor back to 5.
+// Conversely, when live-delta.jsonl has no pending events, !hasObserve must not touch live-delta.jsonl.
+func TestRunFastResetAppendsLiveDeltaWhenPendingSurvivesNonDrainingSave(t *testing.T) {
+	day := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
+	const correction = "不是说过了吗，以后精装本别再和平装本混放。"
+	const seenKey = "agents/m1/s1@2026-11-09"
+
+	t.Run("pending_live_delta_preserves_reset_across_nondraining_save", func(t *testing.T) {
+		now := day.Add(time.Hour)
+		h := &itemsHub{sessions: []hubapi.Session{daySession("m1", day)}, items: []hubapi.Item{
+			{Seq: 1, At: day, Kind: hubapi.KindUser, Text: "把这批旧书按出版年份先排好放到二号书架上。"},
+			{Seq: 2, At: day.Add(time.Minute), Kind: hubapi.KindAgent, Text: "请问要先排精装本还是全部一起排？"},
+			{Seq: 3, At: day.Add(2 * time.Minute), Kind: hubapi.KindUser, Text: correction},
+			{Seq: 4, At: day.Add(3 * time.Minute), Kind: hubapi.KindAgent, Text: "好的，已经分开放了。"},
+			{Seq: 5, At: day.Add(4 * time.Minute), Kind: hubapi.KindUser, Text: "确认一下编号。"},
+		}, history: "v1"}
+		c, _ := withItemsHub(t, h)
+		c.Live = &Live{}
+		c.Model = &stub.Model{}
+		c.Now = func() time.Time { return now }
+		var hookCalls int
+		c.SetLiveDeltaHooks(func() { hookCalls++ }, nil, nil)
+
+		if n, err := c.RunFast(context.Background()); err != nil || n != 1 {
+			t.Fatalf("first look: n=%d err=%v", n, err)
+		}
+		if _, _, err := c.St.LiveDelta().Append(store.LiveDeltaEvent{
+			Kind:     store.LiveDeltaFastSeen,
+			At:       now.UTC().Format(time.RFC3339),
+			Day:      "2026-11-09",
+			RunID:    "fast-prev",
+			FastSeen: map[string]int{seenKey: 5},
+		}); err != nil {
+			t.Fatalf("append ev1: %v", err)
+		}
+		c.St.Lock()
+		c.Publish()
+		c.St.Unlock()
+		hookCallsBefore := hookCalls
+
+		// Rewrite shorter (5 -> 2) with !hasObserve (stub.Model emits 0 observations).
+		now = now.Add(10 * time.Minute)
+		h.history = "v2"
+		h.items = []hubapi.Item{
+			{Seq: 1, At: day.Add(65 * time.Minute), Kind: hubapi.KindUser, Text: correction},
+			{Seq: 2, At: day.Add(66 * time.Minute), Kind: hubapi.KindAgent, Text: "明白，立刻按要求分放。"},
+		}
+		h.sessions[0].Updated = day.Add(66 * time.Minute)
+		if n, err := c.RunFast(context.Background()); err != nil || n != 1 {
+			t.Fatalf("rewritten look: n=%d err=%v", n, err)
+		}
+		if hookCalls <= hookCallsBefore {
+			t.Fatalf("liveDeltaChangeHook calls = %d, want > %d after appending reset event", hookCalls, hookCallsBefore)
+		}
+		pending, _ := c.St.LiveDelta().PendingUpTo()
+		if len(pending) != 2 || pending[1].Kind != store.LiveDeltaFastSeen || pending[1].FastSeen[seenKey] != 2 || !slices.Equal(pending[1].FastSeenReset, []string{seenKey}) {
+			t.Fatalf("pending live-delta after !hasObserve reset = %+v", pending)
+		}
+
+		// Non-draining Save() + Publish() syncs fast-seen.json (2) into state.json and clears fs.reset,
+		// leaving ev1(5) + ev2(2, reset) still un-drained in live-delta.jsonl.
+		c.St.Lock()
+		if err := c.St.Save(); err != nil {
+			c.St.Unlock()
+			t.Fatalf("non-draining save: %v", err)
+		}
+		c.Publish()
+		c.St.Unlock()
+		if c.St.FastSeenResets()[seenKey] {
+			t.Fatalf("FastSeenResets[%s] should be cleared after Save", seenKey)
+		}
+
+		eff, _, _ := c.EffectiveState(c.Live.Snapshot().State)
+		if eff == nil {
+			t.Fatalf("EffectiveState returned nil")
+		}
+		if eff.FastSeen[seenKey] != 2 {
+			t.Fatalf("EffectiveState FastSeen[%s] = %d, want 2", seenKey, eff.FastSeen[seenKey])
+		}
+
+		committed, err := c.TryDrainLiveDelta()
+		if err != nil || !committed {
+			t.Fatalf("TryDrainLiveDelta: committed=%v err=%v", committed, err)
+		}
+		c.St.Lock()
+		gotFinal := c.St.S.FastSeen[seenKey]
+		c.St.Unlock()
+		if gotFinal != 2 {
+			t.Fatalf("post-drain state FastSeen[%s] = %d, want 2", seenKey, gotFinal)
+		}
+		if c.St.LiveDelta().HasPending() {
+			t.Fatalf("expected live-delta.jsonl to be empty after drain")
+		}
+	})
+
+	t.Run("empty_live_delta_not_touched_on_non_observe_reset", func(t *testing.T) {
+		now := day.Add(time.Hour)
+		h := &itemsHub{sessions: []hubapi.Session{daySession("m1", day)}, items: []hubapi.Item{
+			{Seq: 1, At: day, Kind: hubapi.KindUser, Text: "把这批旧书按出版年份先排好放到二号书架上。"},
+			{Seq: 2, At: day.Add(time.Minute), Kind: hubapi.KindAgent, Text: "请问要先排精装本还是全部一起排？"},
+			{Seq: 3, At: day.Add(2 * time.Minute), Kind: hubapi.KindUser, Text: correction},
+			{Seq: 4, At: day.Add(3 * time.Minute), Kind: hubapi.KindAgent, Text: "好的，已经分开放了。"},
+			{Seq: 5, At: day.Add(4 * time.Minute), Kind: hubapi.KindUser, Text: "确认一下编号。"},
+		}, history: "v1"}
+		c, _ := withItemsHub(t, h)
+		c.Live = &Live{}
+		c.Model = &stub.Model{}
+		c.Now = func() time.Time { return now }
+		var hookCalls int
+		c.SetLiveDeltaHooks(func() { hookCalls++ }, nil, nil)
+
+		if n, err := c.RunFast(context.Background()); err != nil || n != 1 {
+			t.Fatalf("first look: n=%d err=%v", n, err)
+		}
+		now = now.Add(10 * time.Minute)
+		h.history = "v2"
+		h.items = []hubapi.Item{
+			{Seq: 1, At: day.Add(65 * time.Minute), Kind: hubapi.KindUser, Text: correction},
+			{Seq: 2, At: day.Add(66 * time.Minute), Kind: hubapi.KindAgent, Text: "明白，立刻按要求分放。"},
+		}
+		h.sessions[0].Updated = day.Add(66 * time.Minute)
+		if n, err := c.RunFast(context.Background()); err != nil || n != 1 {
+			t.Fatalf("rewritten look: n=%d err=%v", n, err)
+		}
+		if c.St.LiveDelta().HasPending() || hookCalls != 0 {
+			t.Fatalf("expected empty live-delta and 0 hook calls, got pending=%v hooks=%d", c.St.LiveDelta().HasPending(), hookCalls)
+		}
+	})
 }

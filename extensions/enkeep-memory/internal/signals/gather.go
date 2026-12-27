@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -175,6 +176,8 @@ func gather(ctx context.Context, o Options, day string, sd *side) (*gathered, er
 			q := sources.ItemsRead{By: sources.ReadSignals, Machine: s.Machine, Session: s.ID, Updated: s.Updated}
 			if c, ok := sd.Read[ref]; ok && c.Day < day {
 				q.After = max(0, c.Seq-contextSeqs) // read on from the last day, with some words before for context
+				q.CursorSeq = c.Seq
+				q.Cursor = fmt.Sprintf("sig:%d|%s", c.Seq, c.Day)
 			}
 			v, err := o.Items.Read(ctx, o.Hub, q)
 			items := v.Items
@@ -213,6 +216,9 @@ func gather(ctx context.Context, o Options, day string, sd *side) (*gathered, er
 			}
 			g.Sessions = append(g.Sessions, ss)
 			last := sd.Read[ref].Seq
+			if v.Rewritten {
+				last = 0
+			}
 			for _, it := range items {
 				if it.At.Before(g.End) {
 					last = max(last, it.Seq)
@@ -221,7 +227,7 @@ func gather(ctx context.Context, o Options, day string, sd *side) (*gathered, er
 					}
 				}
 			}
-			if c := sd.Read[ref]; day >= c.Day {
+			if c := sd.Read[ref]; v.Rewritten || day >= c.Day {
 				sd.Read[ref] = Cursor{Seq: last, Day: day}
 			}
 		}
