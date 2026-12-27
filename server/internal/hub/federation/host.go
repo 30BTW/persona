@@ -87,7 +87,6 @@ type Host interface {
 	IsDeviceRevoked(id string) bool
 	ForgetToken(id string)
 	ForgetUnknownTokens(hashes []string)
-	RevokePeerAuth(list []db.ExportedToken)
 	Revoked(id string)
 
 	FleetRegroup()

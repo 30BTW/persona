@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"cmp"
 	"context"
 	"crypto/subtle"
 	"crypto/tls"
@@ -37,6 +36,13 @@ const (
 	hdrPeerTunnel = "X-Persona-Peer-Tunnel" // a raw-TLS Persona Link tunnel: "<primary hub_id>", asked by hdrPeerFrom
 	hdrPeerClient = "X-Persona-Peer-Client" // the observed client IP for a tunneled Persona Link connection
 	hdrPeerFrom   = "X-Persona-Peer-From"
+	// hdrPeerLocal marks a request originated on a member hub's loopback with that member's master token (for example
+	// the member's local voice subprocess querying sessions/machines while the primary is online but its voice is
+	// unavailable). Stripped unconditionally from client requests and trusted only from a paired member of this group.
+	hdrPeerLocal = "X-Persona-Peer-Local"
+	// The primary's verdict on a forwarded request's credential (federation/peer_identity.go).
+	hdrPeerAuth     = federation.PeerAuthHeader
+	peerAuthRefused = federation.PeerAuthRefused
 )
 
 type meshTTLKey struct{}
@@ -46,6 +52,38 @@ type incomingPeerKey struct{}
 type incomingPeerConn struct {
 	net.Conn
 	link *peerLink
+}
+
+// forwardedLocalKey marks a peer-forwarded request that originated on a member hub's own loopback with its master token.
+type forwardedLocalKey struct{}
+
+func forwardedLocal(r *http.Request) bool {
+	ok, _ := r.Context().Value(forwardedLocalKey{}).(bool)
+	return ok
+}
+
+// peerIdentityOf is what this hub's verdict tells a member about p.
+func peerIdentityOf(p principal) federation.PeerIdentity {
+	id := federation.PeerIdentity{Role: p.Role, ID: p.ID, Name: p.Name, RegisteredDevice: p.registeredDevice,
+		ExpiresAt: p.ExpiresAt, Pair: p.PairHash != ""}
+	if p.signed != nil {
+		signed := federation.SignedClient(*p.signed) // a field missing on either side does not compile
+		id.Signed = &signed
+	}
+	return id
+}
+
+// principalOfPeer is the caller the primary verified, as this member serves it.
+func principalOfPeer(id federation.PeerIdentity) principal {
+	p := principal{ID: id.ID, Name: id.Name, Role: id.Role, registeredDevice: id.RegisteredDevice, ExpiresAt: id.ExpiresAt}
+	if id.Pair {
+		p.PairHash = "peer"
+	}
+	if id.Signed != nil {
+		signed := signedClient(*id.Signed)
+		p.signed = &signed
+	}
+	return p
 }
 
 // forwardedKey marks a request a member passed on: the source it judged (ingress.go reads it).
@@ -282,9 +320,7 @@ func (h *Hub) servePeerHTTP(w http.ResponseWriter, r *http.Request) {
 			r = r.WithContext(context.WithValue(r.Context(), forwardedLocalKey{}, true))
 		}
 	}
-	verdict := &peerAuthVerdict{}
-	r = r.WithContext(context.WithValue(r.Context(), peerAuthVerdictKey{}, verdict))
-	h.privateNetworkOnly(api).ServeHTTP(&peerAuthWriter{ResponseWriter: w, verdict: verdict}, r)
+	h.privateNetworkOnly(api).ServeHTTP(federation.WithPeerVerdict(w, r))
 }
 
 func parseForwardedSource(v string) (forwardedSource, bool) {
@@ -401,14 +437,14 @@ func (h *Hub) memberForward(next http.Handler) http.Handler {
 			return
 		}
 		tok, _, _ := httpauth.Credential(r)
-		accepted := func(p principal) {
-			h.cachePeerAuth(tok, p)
-			h.devtok.vouched.add(cred, time.Now(), p.ExpiresAt)
+		accepted := func(id federation.PeerIdentity) {
+			h.peerComponent().RememberIdentity(tok, id)
+			h.devtok.vouched.add(cred, time.Now(), id.ExpiresAt)
 		}
 		cw := &codeWriter{ResponseWriter: w, onPeerAuth: accepted}
 		to.verdict = func(raw string) {
-			if p, ok := decodePeerAuth(raw); ok {
-				accepted(p)
+			if id, ok := federation.DecodePeerAuth(raw); ok {
+				accepted(id)
 			}
 		}
 		forward = forward.WithContext(context.WithValue(forward.Context(), toClientKey{}, to))
@@ -577,9 +613,85 @@ func (h *Hub) forwardToCenter(w http.ResponseWriter, r *http.Request) {
 		h.artifactErr(w, r, http.StatusServiceUnavailable, "unavailable", "artifacts.unavailable")
 		return
 	}
-	name := cmp.Or(h.hubNameOf(c), shortID(c))
-	writeCode(w, http.StatusServiceUnavailable, "center_unreachable", i18n.T(h.requestLang(r), "hub-peer_http.center_unreachable", i18n.Args{"name": name}),
-		map[string]any{"center": map[string]any{"hub_id": c, "name": name}})
+	h.peerComponent().WriteCenterUnreachable(w, r)
+}
+
+// admitFallback admits a request this member answers in the primary's stead: by a credential of its own (local), by
+// what the primary said just now (verified) or, with the primary unreachable, by what it said before. nil: answered.
+// The primary's signed verdict belongs only to this response: a signature never enters the remembered identities nor
+// selects a different manager.
+func (h *Hub) admitFallback(w http.ResponseWriter, r *http.Request, verified *federation.PeerIdentity, unreachable bool, replay func()) (admitted *http.Request, local, isSigned bool) {
+	tok, signed, cleaned := httpauth.Credential(r)
+	if signed {
+		manager := namedManager(r)
+		if verified == nil || verified.Signed == nil || time.Now().Unix() >= verified.Signed.Exp ||
+			manager != "" && !h.knownManager(r.Context(), manager) {
+			replay()
+			return nil, false, false
+		}
+	} else if tok == "" {
+		if unreachable {
+			h.securityError(w, r, http.StatusUnauthorized, "", 0)
+		} else {
+			replay()
+		}
+		return nil, false, false
+	}
+	var p principal
+	if tok != "" {
+		p, local, _ = h.lookupToken(r.Context(), tok)
+	}
+	if !local {
+		switch {
+		case verified != nil:
+			p = principalOfPeer(*verified)
+		case unreachable && !signed:
+			known, _ := h.peerComponent().KnownIdentity(tok)
+			p = principalOfPeer(known)
+		}
+		if p.Role != roleFull || h.isDeviceRevoked(p.ID) {
+			replay()
+			return nil, false, false
+		}
+	}
+	if h.sourceOf(r) == sourcePublic && p.ID == "" {
+		h.securityError(w, r, http.StatusForbidden, "master_token_local_only", 0)
+		return nil, false, false
+	}
+	if !allowed(p, r.Method, r.URL.Path) {
+		writeErr(w, http.StatusForbidden, errors.New("this device can only read and answer"))
+		return nil, false, false
+	}
+	if !local {
+		r = cleaned
+	}
+	if r = h.admitClient(w, r, p); r == nil {
+		return nil, false, false
+	}
+	return r, local, principalOf(r.Context()).signed != nil
+}
+
+// localAuthedAPIHandler returns the member hub's local post-auth API handler (quiesceGate -> extensionAPIs -> api).
+func (h *Hub) localAuthedAPIHandler() http.Handler {
+	api, _ := h.mesh.localAuthedAPI.Load().(http.Handler)
+	return api
+}
+
+// stripUnknownLocalManager removes X-Persona-Manager / ?manager= if the request names a manager not present on this
+// member hub (for example a center-only manager cached by a client before fallback), so fallback routes to this
+// member's local default voice extension.
+func (h *Hub) stripUnknownLocalManager(r *http.Request) *http.Request {
+	named := namedManager(r)
+	if named == "" || h.knownManager(r.Context(), named) {
+		return r
+	}
+	r2 := r.Clone(r.Context())
+	r2.Header.Del(ManagerHeader)
+	if q := r2.URL.Query(); q.Has(ManagerQuery) {
+		q.Del(ManagerQuery)
+		r2.URL.RawQuery = q.Encode()
+	}
+	return r2
 }
 
 func isArtifactAPIRoute(path string) bool {
@@ -602,7 +714,7 @@ func isPublicArtifactStateRoute(path string) bool { return artifactrules.IsPubli
 type codeWriter struct {
 	http.ResponseWriter
 	code       int
-	onPeerAuth func(principal)
+	onPeerAuth func(federation.PeerIdentity)
 	// onRefused runs on a final answer whose verdict is peerAuthRefused (a 401, or 403 extension_token_local_only);
 	// true: it answered instead, and the center's answer is dropped.
 	onRefused func() bool
@@ -624,8 +736,8 @@ func (c *codeWriter) WriteHeader(code int) {
 		if raw == peerAuthRefused {
 			refused = true
 		} else if c.onPeerAuth != nil {
-			if p, ok := decodePeerAuth(raw); ok {
-				c.onPeerAuth(p)
+			if id, ok := federation.DecodePeerAuth(raw); ok {
+				c.onPeerAuth(id)
 			}
 		}
 	}

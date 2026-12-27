@@ -24,9 +24,8 @@ var meshRefreshEvery = 30 * time.Second
 // (peers, links, records, dialers, election, snapshot persistence) is owned
 // solely by Hub.peerFed (server/internal/hub/federation).
 type meshState struct {
-	// mu guards handedTo, handoverRetry, handoverGen, discovered, server,
-	// peerAuth, and peerAuthRevoked. It is never nested with federation.Peer's
-	// internal mutex.
+	// mu guards handedTo, handoverRetry, handoverGen, discovered and server. It
+	// is never nested with federation.Peer's internal mutexes.
 	mu sync.Mutex
 
 	// handedTo: the center (and term) this hub last handed its device credentials to.
@@ -47,10 +46,6 @@ type meshState struct {
 	// localAuthedAPI is the post-auth API stack (quiesceGate -> extensionAPIs -> api) used by standby local voice
 	// fallback after the caller has been verified by the primary hub over the authenticated mesh link.
 	localAuthedAPI atomic.Value
-	// peerAuth holds in-memory primary-verified full device principals on a member hub for standby voice fallback
-	// during primary outages; peerAuthRevoked fences revoked device IDs and token hashes (never written to store).
-	peerAuth        map[string]cachedPeerAuth
-	peerAuthRevoked map[string]struct{}
 }
 
 // Load durable group membership before the machines reconnect.

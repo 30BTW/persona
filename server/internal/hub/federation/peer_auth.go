@@ -179,7 +179,7 @@ func (h *peer) meshLocalCall(ctx context.Context, from, directFrom, method strin
 	if err != nil {
 		return nil, err
 	}
-	h.revokePeerAuth(keep)
+	h.revokeIdentities(keep)
 	for _, id := range ids {
 		h.revoked(id)
 	}

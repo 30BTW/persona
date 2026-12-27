@@ -14,6 +14,8 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+
+	"github.com/nwverse/persona/server/internal/hub/federation"
 )
 
 // A member hub whose center runs another build (#28863): the member counts only the failures the center says are
@@ -141,9 +143,6 @@ func TestCenterSaysWhenItRefusedACredential(t *testing.T) {
 		if w.Code != tc.status || (verdict == peerAuthRefused) != tc.refused {
 			t.Fatalf("%s: %d, verdict %q; want %d, refused %t", tc.name, w.Code, verdict, tc.status, tc.refused)
 		}
-		if _, ok := decodePeerAuth(peerAuthRefused); ok {
-			t.Fatal("a refusal decodes as a principal")
-		}
 	}
 	if n := sourceFailures(center.h, "198.51.100.31"); n != 0 {
 		t.Fatalf("the center counted %d forwarded failures; the member counts them", n)
@@ -235,14 +234,9 @@ func TestReplayKeepsTheRefusalForTheMember(t *testing.T) {
 	rec := httptest.NewRecorder()
 	refusals := 0
 	cw := &codeWriter{ResponseWriter: rec, onRefused: func() bool { refusals++; return false }}
-	writeReplay(cw, http.StatusUnauthorized, http.Header{hdrPeerAuth: {peerAuthRefused}, "Content-Type": {"application/json"}}, []byte(`{}`))
+	federation.WriteReplay(cw, http.StatusUnauthorized, http.Header{hdrPeerAuth: {peerAuthRefused}, "Content-Type": {"application/json"}}, []byte(`{}`))
 	if refusals != 1 || rec.Header().Get(hdrPeerAuth) != "" || rec.Code != http.StatusUnauthorized {
 		t.Fatalf("refusals %d, header %q, status %d", refusals, rec.Header().Get(hdrPeerAuth), rec.Code)
-	}
-	rec = httptest.NewRecorder()
-	writeReplay(rec, http.StatusOK, http.Header{hdrPeerAuth: {encodePeerAuth(principal{Role: roleFull, ID: "dev_1"})}}, nil)
-	if rec.Header().Get(hdrPeerAuth) != "" {
-		t.Fatal("a principal verdict reached the client")
 	}
 }
 

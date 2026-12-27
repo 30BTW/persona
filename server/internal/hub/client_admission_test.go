@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/hub/updateprogram/upgradetest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/update"
@@ -61,9 +62,9 @@ func TestClientAdmissionIdentity(t *testing.T) {
 			VoiceFallback: func(signed string) string {
 				r := httptest.NewRequest(http.MethodGet, signed, nil)
 				p, _, _ := h.verifySignedURL(r)
-				p, _ = decodePeerAuth(encodePeerAuth(p))
+				id, _ := federation.DecodePeerAuth(federation.EncodePeerAuth(peerIdentityOf(p)))
 				w := httptest.NewRecorder()
-				if p = peerAuthFromWire(peerAuthToWire(p)); p.signed == nil {
+				if p = principalOfPeer(id); p.signed == nil {
 					return "signature lost"
 				}
 				if h.admitClient(w, r, p) != nil {

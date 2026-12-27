@@ -6,8 +6,7 @@ package federation
 // hub first. If forwarding to the primary fails (primary unreachable, dial or header timeout, or the primary
 // returns voice unavailable such as 404/502/503/504), the member falls back to its own local voice extension instead
 // of leaving the user without voice. The orchestration, status/body predicates and response buffering live here; the
-// root Hub owns authentication, its stores, the peer link and the local API handler, reached only through
-// voiceFallbackDeps.
+// root Hub owns admission, its stores and the local API handler, reached only through voiceFallbackDeps.
 //
 // Security boundaries kept intact:
 //   - Auth rejections (401/403/429) and client errors (400) from the primary never trigger fallback.
@@ -35,71 +34,33 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
-	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-// hdrPeerAuth is the wire verdict header name; the root hub owns the canonical constant and the auth writer. The
-// literal is duplicated here because this package owns the response replay/forwarding side of the contract.
 const (
-	hdrPeerAuth     = "X-Persona-Peer-Auth"
-	peerAuthRefused = "refused"
-
-	voiceSpeakBodyLimit    = 64 << 10 // matches modules/voice/speak.go's 64 KiB JSON request limit
+	// VoiceSpeakBodyLimit matches modules/voice/speak.go's 64 KiB JSON request limit.
+	VoiceSpeakBodyLimit    = 64 << 10
 	voiceFallbackBodyLimit = 64 << 10 // bounded capture of center error / /info JSON bodies
 )
 
-// voiceSignedClient is the signed-URL claim subset the primary's peer-auth verdict carries across the boundary.
-// It has the root signedClient's fields (url_sign.go) in the same order: the root adapter converts the whole value.
-type voiceSignedClient struct {
-	Exp            int64
-	Platform       string
-	Channel        string
-	ClientProtocol int
-	MinHubProtocol int
-	Build          int64
-	Web            bool
+// SpeakHeaderTimeout is PrimaryHeaderTimeout for /speak, which takes longer to its first byte.
+var SpeakHeaderTimeout = 20 * time.Second
+
+// voiceHeaderTimeout is how long the primary may take to its response headers on one of the voice routes.
+func voiceHeaderTimeout(leaf string) time.Duration {
+	if leaf == "speak" {
+		return SpeakHeaderTimeout
+	}
+	return PrimaryHeaderTimeout
 }
-
-// VoiceSignedClient is the exported alias of the unexported wire record.
-type VoiceSignedClient = voiceSignedClient
-
-// voicePeerAuth is the primary hub's authenticated verdict crossing into the fallback orchestration.
-type voicePeerAuth struct {
-	Signed           *VoiceSignedClient
-	Role             string
-	ID               string
-	Name             string
-	RegisteredDevice bool
-	ExpiresAt        time.Time
-	Pair             bool
-}
-
-// VoicePeerAuth is the exported alias of the unexported verdict record.
-type VoicePeerAuth = voicePeerAuth
 
 // voiceFallbackDeps is the narrow set of root Hub capabilities the voice fallback cluster needs. The concrete Hub,
 // Machine and root principal types never cross this boundary.
 type voiceFallbackDeps struct {
-	CenterID func() string
-	NextLink func(centerID string) *Link
+	MeshTTLOf func(ctx context.Context) int
 
-	// NewVoiceTransport builds the one-shot peer stream transport over the link with the bounded header timeout.
-	NewVoiceTransport func(l *Link, headerTimeout time.Duration) *http.Transport
-	MeshTTLOf         func(ctx context.Context) int
-
-	RequestLang func(r *http.Request) i18n.Lang
-	// HeaderTimeout returns the per-leaf response-header timeout (the speak socket/body gets a longer one).
-	HeaderTimeout func(leaf string) time.Duration
-	// WriteCode writes the hub's stable error body for a mesh-loop or forward failure (nil extra fields).
-	WriteCode func(w http.ResponseWriter, status int, code, msg string)
-
-	// DecodePeerAuth decodes the primary's hdrPeerAuth verdict; CachePeerAuth remembers it for an outage.
-	DecodePeerAuth func(raw string) (VoicePeerAuth, bool)
-	CachePeerAuth  func(token string, auth VoicePeerAuth)
-
-	// AdmitVoiceFallback authenticates the fallback request and returns the admitted request, whether the credential
+	// AdmitFallback authenticates the fallback request and returns the admitted request, whether the credential
 	// was local, and whether it was a signed URL credential. A nil request means replay() ran and fallback stops.
-	AdmitVoiceFallback func(w http.ResponseWriter, r *http.Request, verified *VoicePeerAuth, unreachable bool, replay func()) (admitted *http.Request, local bool, signed bool)
+	AdmitFallback func(w http.ResponseWriter, r *http.Request, verified *PeerIdentity, unreachable bool, replay func()) (admitted *http.Request, local bool, signed bool)
 
 	LocalAuthedAPIHandler    func() http.Handler
 	StripUnknownLocalManager func(r *http.Request) *http.Request
@@ -107,7 +68,6 @@ type voiceFallbackDeps struct {
 	ObserveLocalRequest      func(authed http.Handler, w http.ResponseWriter, r *http.Request)
 	NamedManager             func(r *http.Request) string
 	KnownManager             func(ctx context.Context, id string) bool
-	WriteCenterUnreachable   func(w http.ResponseWriter, r *http.Request)
 }
 
 // VoiceFallbackDeps is the exported alias the root adapter constructs; the record itself stays unexported.
@@ -303,36 +263,21 @@ func (f *fallbackWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 func (f *fallbackWriter) Unwrap() http.ResponseWriter { return f.w }
 
-// WriteReplay writes a center's answer kept for a fallback that did not happen. A principal verdict was taken
-// already; a refusal stays for memberForward's codeWriter, which strips it. Every other peer-auth value is stripped
-// unconditionally.
-func WriteReplay(w http.ResponseWriter, status int, header http.Header, body []byte) {
-	for k, v := range header {
-		if strings.EqualFold(k, hdrPeerAuth) && !slices.Equal(v, []string{peerAuthRefused}) {
-			continue
-		}
-		w.Header()[k] = slices.Clone(v)
-	}
-	w.Header().Del("Content-Length")
-	w.WriteHeader(status)
-	_, _ = w.Write(body)
-}
-
 // ServeMemberVoiceRoute handles /api/v1/{extensions,plugins}/{id}/{info,models,voices,speak,ws,avatar/ws} on a
 // standby member: it tries the primary hub first with bounded dial/header timeouts and falls back to the member's
 // local running voice extension when forwarding fails or the primary's voice is unavailable.
-func ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request, next http.Handler, extID, leaf string, d VoiceFallbackDeps) {
+func (h *peer) ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request, next http.Handler, extID, leaf string, d VoiceFallbackDeps) {
 	var bodyBytes []byte
 	var bufferedBody bool
 	var speakOverflowBody io.ReadCloser
 	var speakBodyUncached bool
 	var speakBodyReadErr bool
 	if leaf == "speak" && r.Body != nil && r.Body != http.NoBody {
-		if r.ContentLength > voiceSpeakBodyLimit {
+		if r.ContentLength > VoiceSpeakBodyLimit {
 			speakBodyUncached = true
 		} else {
-			b, err := io.ReadAll(io.LimitReader(r.Body, voiceSpeakBodyLimit+1))
-			if err == nil && len(b) <= voiceSpeakBodyLimit {
+			b, err := io.ReadAll(io.LimitReader(r.Body, VoiceSpeakBodyLimit+1))
+			if err == nil && len(b) <= VoiceSpeakBodyLimit {
 				_ = r.Body.Close()
 				bodyBytes = b
 				bufferedBody = true
@@ -356,25 +301,23 @@ func ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request, next http
 	}
 
 	tok, _, _ := httpauth.Credential(r)
-	var justVerified *VoicePeerAuth
+	var justVerified *PeerIdentity
 	var replay *voiceFallbackTrigger
 	var centerErr error
 	var centerUnreachable bool
 	var fallbackNeeded bool
 	var sentToPrimary bool
 
-	c := d.CenterID()
-	l := d.NextLink(c)
+	l := h.nextLink(h.centerID())
 	if l == nil || l.Proxy == nil {
 		centerUnreachable = true
 		fallbackNeeded = true
 	} else if d.MeshTTLOf(r2.Context()) <= 1 {
-		d.WriteCode(w, http.StatusLoopDetected, "mesh_loop", i18n.T(d.RequestLang(r), "hub-peer_http.loop", nil))
+		h.writeMeshLoop(w, r)
 		return
 	} else {
 		sentToPrimary = true
-		headerTimeout := d.HeaderTimeout(leaf)
-		tr := d.NewVoiceTransport(l, headerTimeout)
+		tr := newPrimaryTransport(l, voiceHeaderTimeout(leaf))
 		defer tr.CloseIdleConnections()
 		proxy := &httputil.ReverseProxy{
 			Rewrite: func(pr *httputil.ProxyRequest) {
@@ -385,14 +328,7 @@ func ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request, next http
 			Transport:     tr,
 			FlushInterval: -1,
 			ModifyResponse: func(res *http.Response) error {
-				if rawAuth := res.Header.Get(hdrPeerAuth); rawAuth != "" && rawAuth != peerAuthRefused { // a refusal is memberForward's
-					res.Header.Del(hdrPeerAuth)
-					if p, ok := d.DecodePeerAuth(rawAuth); ok {
-						pCopy := p
-						justVerified = &pCopy
-						d.CachePeerAuth(tok, p)
-					}
-				}
+				justVerified = h.takeIdentity(res, tok)
 				if res.StatusCode == http.StatusSwitchingProtocols {
 					res.Header.Del(hdrPeerAuth) // written past codeWriter: no verdict of any kind goes on to the client
 					return nil
@@ -481,9 +417,9 @@ func ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request, next http
 		case replay != nil:
 			WriteReplay(w, replay.status, replay.header, replay.body)
 		case centerErr != nil:
-			d.WriteCode(w, http.StatusBadGateway, "hub_unreachable", i18n.T(d.RequestLang(r), "hub-peer_http.forward_failed", i18n.Args{"err": centerErr.Error()}))
+			h.writeForwardFailed(w, r, centerErr)
 		default:
-			d.WriteCenterUnreachable(w, r)
+			h.WriteCenterUnreachable(w, r)
 		}
 	}
 
@@ -492,7 +428,7 @@ func ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request, next http
 		return
 	}
 
-	admitted, local, signed := d.AdmitVoiceFallback(w, r, justVerified, centerUnreachable, replayCenter)
+	admitted, local, signed := d.AdmitFallback(w, r, justVerified, centerUnreachable, replayCenter)
 	if admitted == nil {
 		return
 	}
@@ -560,24 +496,23 @@ type localVoiceListResponse struct {
 //     supplements the list with this member's locally running voice extension(s) so clients can discover fallback voice.
 //   - If the primary is unreachable / times out / returns 502/503/504, returns 200 with this member's locally running
 //     voice extension(s) (if any and the caller is authenticated), else replays the primary's original error.
-func ServeMemberExtensionList(w http.ResponseWriter, r, r2 *http.Request, key string, d VoiceFallbackDeps) {
+func (h *peer) ServeMemberExtensionList(w http.ResponseWriter, r, r2 *http.Request, key string, d VoiceFallbackDeps) {
 	tok, _, _ := httpauth.Credential(r)
-	var justVerified *VoicePeerAuth
+	var justVerified *PeerIdentity
 	var centerStatus int
 	var centerHeader http.Header
 	var centerBody []byte
 	var centerErr error
 	var centerUnreachable bool
 
-	c := d.CenterID()
-	l := d.NextLink(c)
+	l := h.nextLink(h.centerID())
 	if l == nil || l.Proxy == nil {
 		centerUnreachable = true
 	} else if d.MeshTTLOf(r2.Context()) <= 1 {
-		d.WriteCode(w, http.StatusLoopDetected, "mesh_loop", i18n.T(d.RequestLang(r), "hub-peer_http.loop", nil))
+		h.writeMeshLoop(w, r)
 		return
 	} else {
-		tr := d.NewVoiceTransport(l, d.HeaderTimeout("list"))
+		tr := newPrimaryTransport(l, voiceHeaderTimeout("list"))
 		defer tr.CloseIdleConnections()
 		bw := newVoiceBodyRecorder()
 		proxy := &httputil.ReverseProxy{
@@ -589,14 +524,7 @@ func ServeMemberExtensionList(w http.ResponseWriter, r, r2 *http.Request, key st
 			Transport:     tr,
 			FlushInterval: -1,
 			ModifyResponse: func(res *http.Response) error {
-				if rawAuth := res.Header.Get(hdrPeerAuth); rawAuth != "" && rawAuth != peerAuthRefused { // a refusal is memberForward's
-					res.Header.Del(hdrPeerAuth)
-					if p, ok := d.DecodePeerAuth(rawAuth); ok {
-						pCopy := p
-						justVerified = &pCopy
-						d.CachePeerAuth(tok, p)
-					}
-				}
+				justVerified = h.takeIdentity(res, tok)
 				return nil
 			},
 			ErrorHandler: func(_ http.ResponseWriter, _ *http.Request, err error) {
@@ -626,9 +554,9 @@ func ServeMemberExtensionList(w http.ResponseWriter, r, r2 *http.Request, key st
 		case !centerUnreachable:
 			WriteReplay(w, centerStatus, centerHeader, centerBody)
 		case centerErr != nil:
-			d.WriteCode(w, http.StatusBadGateway, "hub_unreachable", i18n.T(d.RequestLang(r), "hub-peer_http.forward_failed", i18n.Args{"err": centerErr.Error()}))
+			h.writeForwardFailed(w, r, centerErr)
 		default:
-			d.WriteCenterUnreachable(w, r)
+			h.WriteCenterUnreachable(w, r)
 		}
 	}
 
@@ -661,7 +589,7 @@ func ServeMemberExtensionList(w http.ResponseWriter, r, r2 *http.Request, key st
 				return
 			}
 		}
-		admitted, _, _ := d.AdmitVoiceFallback(w, r, justVerified, false, replayCenter)
+		admitted, _, _ := d.AdmitFallback(w, r, justVerified, false, replayCenter)
 		if admitted == nil {
 			return
 		}
@@ -693,7 +621,7 @@ func ServeMemberExtensionList(w http.ResponseWriter, r, r2 *http.Request, key st
 	}
 
 	// Primary unreachable or returned fallback-eligible error: serve local running voice extensions if authenticated.
-	admitted, _, _ := d.AdmitVoiceFallback(w, r, justVerified, centerUnreachable, replayCenter)
+	admitted, _, _ := d.AdmitFallback(w, r, justVerified, centerUnreachable, replayCenter)
 	if admitted == nil {
 		return
 	}

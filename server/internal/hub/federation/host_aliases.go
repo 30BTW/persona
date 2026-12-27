@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -32,17 +31,16 @@ func (h *peer) publicCert() *tls.Certificate  { return h.Host.PublicCertificate(
 func (h *peer) newPairCode(ctx context.Context, machine string) (any, error) {
 	return h.Host.NewPairCode(ctx, machine)
 }
-func (h *peer) centerStore() CenterStore            { return h.Host.CenterStore() }
-func (h *peer) peerStore() PeerStore                { return h.Host.PeerStore() }
-func (h *peer) store() TokenStore                   { return h.Host.Store() }
-func (h *peer) forgetUnknownTokens(hs []string)     { h.Host.ForgetUnknownTokens(hs) }
-func (h *peer) revokePeerAuth(l []db.ExportedToken) { h.Host.RevokePeerAuth(l) }
-func (h *peer) revoked(id string)                   { h.Host.Revoked(id) }
-func (h *peer) forgetToken(id string)               { h.Host.ForgetToken(id) }
-func (h *peer) meshRebuild()                        { h.Host.MeshRebuild() }
-func (h *peer) fleetRegroup()                       { h.Host.FleetRegroup() }
-func (h *peer) enterWS() bool                       { return h.Host.EnterWS() }
-func (h *peer) wSDone()                             { h.Host.WSDone() }
+func (h *peer) centerStore() CenterStore        { return h.Host.CenterStore() }
+func (h *peer) peerStore() PeerStore            { return h.Host.PeerStore() }
+func (h *peer) store() TokenStore               { return h.Host.Store() }
+func (h *peer) forgetUnknownTokens(hs []string) { h.Host.ForgetUnknownTokens(hs) }
+func (h *peer) revoked(id string)               { h.Host.Revoked(id) }
+func (h *peer) forgetToken(id string)           { h.Host.ForgetToken(id) }
+func (h *peer) meshRebuild()                    { h.Host.MeshRebuild() }
+func (h *peer) fleetRegroup()                   { h.Host.FleetRegroup() }
+func (h *peer) enterWS() bool                   { return h.Host.EnterWS() }
+func (h *peer) wSDone()                         { h.Host.WSDone() }
 
 // role constants stay in federation; root aliases them.
 const (

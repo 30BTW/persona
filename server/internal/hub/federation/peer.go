@@ -65,6 +65,8 @@ type peer struct {
 	ping           [2]time.Duration
 	proxied        map[*context.CancelFunc]struct{}
 	changed        chan struct{}
+
+	identities identityMemory // has a lock of its own (peer_identity.go)
 }
 
 // NewPeer binds a Host, the root tunnel state and the root-owned machine cfg decoder.

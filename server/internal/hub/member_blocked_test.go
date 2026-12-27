@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/hub/federation"
 )
 
 // A source a member has blocked (#28863): what it may still have the center check, and what stops at the member.
@@ -170,7 +172,7 @@ func TestMemberCountsARefusedExtensionProof(t *testing.T) {
 	center, member := memberAndCenter(t)
 	center.h.mesh.centerAPI.Store(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer "+extTokenPrefix) {
-			notePeerAuthRefused(r.Context()) // what the center's auth layer does (http.go authFailure)
+			federation.NotePeerAuthRefused(r.Context()) // what the center's auth layer does (http.go authFailure)
 			writeErrCode(w, http.StatusForbidden, "extension_token_local_only", errors.New("invalid token"))
 			return
 		}

@@ -201,7 +201,6 @@ var _ federation.Host = federationPort{}
 // Uppercase Host forwards for Hub methods that remain lowercase in root.
 func (p federationPort) MeshRebuild()                          { p.Hub.meshRebuild() }
 func (p federationPort) IsDeviceRevoked(id string) bool        { return p.Hub.isDeviceRevoked(id) }
-func (p federationPort) RevokePeerAuth(l []db.ExportedToken)   { p.Hub.revokePeerAuth(l) }
 func (p federationPort) Revoked(id string)                     { p.Hub.revoked(id) }
 func (p federationPort) PlainEndpoints() []string              { return p.Hub.plainEndpoints() }
 func (p federationPort) PlainPeersOn() bool                    { return p.Hub.plainPeersOn() }
@@ -447,8 +446,8 @@ func (h *Hub) groupChanged(oldCenter, newCenter string) {
 	h.mesh.mu.Lock()
 	h.mesh.handedTo = meshGroup{}
 	h.mesh.stopHandoverRetry()
-	h.mesh.peerAuth = nil
 	h.mesh.mu.Unlock()
+	h.peerComponent().ForgetIdentities()
 	h.meshPublish(true)
 	h.meshRebuild()
 	h.sendLinkEndpoints()
