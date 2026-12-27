@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"golang.org/x/net/idna"
 )
 
 // CanonicalOrigin validates and canonicalizes an HTTP(S) origin: lowercase host,
@@ -83,7 +85,26 @@ func IsPublicOrigin(raw string) bool {
 	if err != nil {
 		return false
 	}
-	host := normalizeCompatibleHost(strings.ToLower(strings.TrimSuffix(u.Hostname(), ".")))
+	host := u.Hostname()
+	if host == "" {
+		return false
+	}
+	// Apply UTS #46 validation/folding for non-ASCII hosts and for punycode
+	// A-labels (xn--). Invalid IDNA fails closed. Decoding A-labels back to
+	// Unicode ensures encoded numeric/local labels are classified by their
+	// decoded form rather than the "xn--" spelling. Ordinary ASCII hosts
+	// without A-labels keep the existing fast path.
+	if !isASCIIHost(host) || strings.Contains(host, "xn--") {
+		ascii, err := idna.Lookup.ToASCII(host)
+		if err != nil {
+			return false
+		}
+		host = ascii
+		if decoded, err := idna.Lookup.ToUnicode(ascii); err == nil {
+			host = decoded
+		}
+	}
+	host = strings.ToLower(strings.TrimRight(host, "."))
 	if host == "" {
 		return false
 	}
@@ -109,28 +130,14 @@ func IsPublicOrigin(raw string) bool {
 	return true
 }
 
-// normalizeCompatibleHost folds the UTS #46 compatibility characters that URL
-// parsers canonicalize but netip.ParseAddr rejects: the ideographic and
-// halfwidth ideographic full stops (U+3002, U+FF61) become ".", and the
-// fullwidth ASCII compatibility block (U+FF01..U+FF5E, including fullwidth
-// digits, letters and the fullwidth full stop) maps to its ASCII equivalent.
-// Ordinary Unicode labels are left untouched so internationalized domains keep
-// their existing classification.
-func normalizeCompatibleHost(host string) string {
-	var b strings.Builder
-	b.Grow(len(host))
-	for _, r := range host {
-		if r == '。' || r == '｡' {
-			b.WriteByte('.')
-			continue
+// isASCIIHost reports whether host contains only ASCII bytes.
+func isASCIIHost(host string) bool {
+	for i := 0; i < len(host); i++ {
+		if host[i] >= 0x80 {
+			return false
 		}
-		if r >= 0xFF01 && r <= 0xFF5E {
-			b.WriteRune(r - 0xFEE0)
-			continue
-		}
-		b.WriteRune(r)
 	}
-	return b.String()
+	return true
 }
 
 // isAmbiguousIPv4Literal reports whether host is a dotted, all-numeric literal

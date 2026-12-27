@@ -112,6 +112,22 @@ func TestIsPublicOrigin(t *testing.T) {
 		"http://0x7f。0.0.1:18660",
 		"http://localhost。local",
 		"http://foo。local",
+		// Trailing compatibility dots must be folded and trimmed after IDNA
+		// normalization so a trailing root dot cannot hide the literal.
+		"http://localhost。",
+		"http://127.0.0.1。:18660",
+		"http://foo.local。",
+		"http://１２７．０．０．１．:18660",
+		"http://０Ｘ７Ｆ．０．０．１:18660",
+		// UTS #46 digit mappings beyond fullwidth ASCII (superscript/subscript).
+		"http://1²7。0。0。1:18660",
+		"http://127。0。0。₁:18660",
+		"http://1²7。1:18660",
+		// Invalid IDNA (empty label from a doubled compatibility dot) fails closed.
+		"http://localhost。。",
+		// Punycode A-labels that encode numeric/loopback labels must be validated
+		// and decoded instead of skipped by the ASCII fast path.
+		"http://xn--127-.xn--0-.xn--0-.xn--1:18660",
 	}
 	for _, raw := range private {
 		if IsPublicOrigin(raw) {
@@ -187,7 +203,14 @@ func TestRapidPublicOriginRejectsNumericIPLiterals(t *testing.T) {
 					parts[i] = rapid.StringMatching(`[0-9]{1,3}`).Draw(t, "decimal")
 				}
 			}
-			host := strings.Join(parts, ".")
+			// Sample ASCII and UTS #46 compatibility separators plus an optional
+			// trailing compatibility dot so the generator exercises folding and
+			// root-dot trimming rather than only the canonical ASCII form.
+			sep := rapid.SampledFrom([]string{".", "。", "．", "｡"}).Draw(t, "separator")
+			host := strings.Join(parts, sep)
+			if rapid.Bool().Draw(t, "trailing-dot") {
+				host += rapid.SampledFrom([]string{".", "。", "．", "｡"}).Draw(t, "trailing-separator")
+			}
 			checked++
 			if IsPublicOrigin("http://" + host + ":18660") {
 				t.Fatalf("numeric IPv4 literal accepted as public origin: %q", host)
@@ -212,6 +235,17 @@ func TestRapidPublicOriginRejectsNumericIPLiterals(t *testing.T) {
 			"http://0X7f。0.0.1:18660",
 			"http://localhost。local",
 			"http://foo。local",
+			"http://localhost。",
+			"http://127.0.0.1。:18660",
+			"http://foo.local。",
+			"http://１２７．０．０．１．:18660",
+			"http://１²７．０．０．１:18660",
+			"http://1²7。0。0。1:18660",
+			"http://127。0。0。₁:18660",
+			"http://1²7。1:18660",
+			"http://０Ｘ７Ｆ．０．０．１:18660",
+			"http://localhost。。",
+			"http://xn--127-.xn--0-.xn--0-.xn--1:18660",
 		}
 		unicodeChecked := 0
 		for _, raw := range unicodeCases {
