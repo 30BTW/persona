@@ -61,6 +61,9 @@ func TestC1DirBlocked(t *testing.T) {
 	if DirBlocked(bot, "", def, "", home, home, nil, expand) {
 		t.Fatal("no patterns means not blocked")
 	}
+	if !dirHasParentLexical(`C:\Users\alice\..\bob`) || !dirHasParentLexical(`..\bob`) || dirHasParentLexical(`C:\Users\alice\b..c`) {
+		t.Fatal("dirHasParentLexical backslash mismatch")
+	}
 }
 
 func TestC1AutomaticOnlySources(t *testing.T) {
