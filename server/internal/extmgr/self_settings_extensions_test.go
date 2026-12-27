@@ -318,7 +318,7 @@ func TestSelfSettingsExtensionChecksRevisionAtCommit(t *testing.T) {
 }
 
 func TestExtensionSettingSpellingSurvivesRestart(t *testing.T) {
-	ctx := context.Background()
+	ctx, allow := context.Background(), true
 	cases := []struct {
 		stored, readback, value string
 		want                    error
@@ -327,7 +327,7 @@ func TestExtensionSettingSpellingSurvivesRestart(t *testing.T) {
 		{`{"ratio":5e-1}`, `{"ratio":0.5}`, `{"ratio":2}`, nil}, {`{"ratio":1e2}`, `{"ratio":100}`, `{"ratio":2}`, nil}, {`{}`, `{"ratio":9.5}`, `{"ratio":0.5}`, approval.ErrStale},
 	}
 	for _, tc := range cases {
-		h := listManager(t, tc.stored)
+		h, restored := listManager(t, tc.stored), listManager(t, tc.readback)
 		var d approval.Durable
 		h.opts.AskPrepared = func(_ context.Context, _ proto.Interaction, op approval.Operation) (approval.Outcome, error) {
 			d = *op.Durable
@@ -337,9 +337,9 @@ func TestExtensionSettingSpellingSurvivesRestart(t *testing.T) {
 		if err != nil || out != approval.WaitingText {
 			t.Fatalf("prepare %s: %q %v", tc.value, out, err)
 		}
-		allow := true
-		if _, err = listManager(t, tc.readback).ExecuteDurableApproval(ctx, jsonbStyleDurableRoundTrip(t, d), proto.Resolution{Allow: &allow}); !errors.Is(err, tc.want) {
-			t.Fatalf("%s: err=%v want %v", tc.value, err, tc.want)
+		_, err = restored.ExecuteDurableApproval(ctx, jsonbStyleDurableRoundTrip(t, d), proto.Resolution{Allow: &allow})
+		if saved := restored.extensions.reg.Snapshot("example-chat").Record.Config; !errors.Is(err, tc.want) || tc.want != nil && !sameValue(saved, json.RawMessage(tc.readback)) {
+			t.Fatalf("%s: err=%v want %v; saved %s", tc.value, err, tc.want, saved)
 		}
 	}
 }
