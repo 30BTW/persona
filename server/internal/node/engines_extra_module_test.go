@@ -545,6 +545,8 @@ func TestEnginesExtraTerminalEndReleasesEngineLocks(t *testing.T) {
 	n.eng.name = proto.EngineTern
 	n.hosts = host.NewRegistry(&bareHost{kind: host.Tern})
 	n.setTermStream(panePrefix+"tern:11", newTestStream(func() {}, nil))
+	n.hostAgents = map[string][]host.Agent{host.Herdr: {}, host.Tern: {}}
+	token := bindReadonlyReport(t, n, "tern:11", sidA)
 
 	reader, writer := io.Pipe()
 	n.peer = rpc.New("n", writer)
@@ -578,6 +580,9 @@ func TestEnginesExtraTerminalEndReleasesEngineLocks(t *testing.T) {
 		defer n.mu.Unlock()
 		return n.terms[panePrefix+"tern:11"] == nil
 	})
+	if n.readonlyReports.Has(token) {
+		t.Fatal("the removed host's pane kept its grant")
+	}
 	if err := reader.Close(); err != nil {
 		t.Fatal(err)
 	}

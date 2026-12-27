@@ -389,9 +389,10 @@ func (r *Registry) Prune(p Presence) {
 	r.mu.Unlock()
 }
 
-func (r *Registry) grantLive(g *grant, p Presence, now time.Time) bool {
+// grantLive is sessionLive for a grant, with its TTL and startup window.
+func (r *Registry) grantLive(g *grant, p Presence, now time.Time) (live, known bool) {
 	if !g.expiresAt.IsZero() && !now.Before(g.expiresAt) {
-		return false
+		return false, true
 	}
 	if !g.graceUntil.IsZero() && now.Before(g.graceUntil) {
 		origStarting := p.starting
@@ -402,7 +403,7 @@ func (r *Registry) grantLive(g *grant, p Presence, now time.Time) bool {
 			return origStarting != nil && origStarting(pane)
 		}
 	}
-	return SessionLive(g.session, g.pane, p)
+	return sessionLive(g.session, g.pane, p)
 }
 
 func (r *Registry) pruneLocked(p Presence) bool {
@@ -421,10 +422,9 @@ func (r *Registry) pruneLocked(p Presence) bool {
 		if g.pane == "" || g.session == "" || !p.ReadyFor(g.pane) {
 			continue
 		}
-		if !r.grantLive(g, p, now) {
-			if r.revokeLocked(token) {
-				changed = true
-			}
+		// A grant not known to have ended stays: the check on its next use judges it.
+		if live, known := r.grantLive(g, p, now); known && !live && r.revokeLocked(token) {
+			changed = true
 		}
 	}
 	return changed
@@ -457,7 +457,7 @@ func (r *Registry) Check(token string, p Presence) (GrantView, string) {
 	if !p.ReadyFor(g.pane) {
 		return view, StatusPending
 	}
-	if !r.grantLive(g, p, now) {
+	if live, _ := r.grantLive(g, p, now); !live {
 		r.revokeLocked(token)
 		r.persistLocked()
 		return view, StatusDead

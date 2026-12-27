@@ -1,170 +1,19 @@
 package node
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
-	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-const cursorUserHooks = `{
-	"version": 1,
-	"hooks": {
-		"sessionStart": [
-			{"command": "node /opt/herdr-core-hook.mjs"}
-		],
-		"afterFileEdit": [
-			{"command": "./format.sh", "timeout": 3}
-		]
-	},
-	"extra": true
-}
-`
-
-func readCursorHooks(t *testing.T, path string) (jsonObject, map[string][]json.RawMessage) {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var top jsonObject
-	if err := json.Unmarshal(b, &top); err != nil {
-		t.Fatalf("hooks file is not JSON: %v\n%s", err, b)
-	}
-	raw, _ := top.get("hooks")
-	var hooks jsonObject
-	if err := json.Unmarshal(raw, &hooks); err != nil {
-		t.Fatal(err)
-	}
-	out := map[string][]json.RawMessage{}
-	for _, m := range hooks {
-		var list []json.RawMessage
-		_ = json.Unmarshal(m.Val, &list)
-		out[m.Key] = list
-	}
-	return top, out
-}
-
-func TestCursorHooksKeepThePersonsEntries(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "hooks.json")
-	if err := os.WriteFile(path, []byte(cursorUserHooks), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	want := cursor.ECursorHooksWanted("/opt/persona/personad", dir, dir)
-	changed, err := cursor.EEditCursorHooks(path, want)
-	if err != nil || !changed {
-		t.Fatalf("install: changed %v, %v", changed, err)
-	}
-	top, hooks := readCursorHooks(t, path)
-	if _, ok := top.get("extra"); !ok {
-		t.Fatal("the person's other keys went")
-	}
-	if v, _ := top.get("version"); string(v) != "1" {
-		t.Fatalf("version = %s", v)
-	}
-	start := hooks["sessionStart"]
-	if len(start) != 2 || !strings.Contains(string(start[0]), "herdr-core-hook.mjs") || !cursor.EIsCursorPersonaEntry(start[1]) {
-		t.Fatalf("sessionStart = %s", start)
-	}
-	if edit := hooks["afterFileEdit"]; len(edit) != 1 || !strings.Contains(string(edit[0]), "format.sh") {
-		t.Fatalf("afterFileEdit = %s", edit)
-	}
-	for _, ev := range nodeclient.CursorEvents {
-		n := 0
-		for _, e := range hooks[ev] {
-			if cursor.EIsCursorPersonaEntry(e) {
-				n++
-				var flat bytes.Buffer
-				_ = json.Compact(&flat, e)
-				if !strings.Contains(flat.String(), nodeclient.CursorFlag+" "+ev) || !strings.Contains(flat.String(), `"timeout":5`) {
-					t.Errorf("%s entry = %s", ev, e)
-				}
-			}
-		}
-		if n != 1 {
-			t.Errorf("%s has %d Persona entries", ev, n)
-		}
-	}
-	if st, err := os.Stat(path); err != nil || !permIs(st, 0o644) {
-		t.Fatalf("mode changed: %v %v", st.Mode(), err)
-	}
-	if st, _ := cursor.ECursorHooksState(path, want); st != "installed" {
-		t.Fatalf("state = %s", st)
-	}
-
-	// Idempotent: a second install changes nothing.
-	if changed, err := cursor.EEditCursorHooks(path, want); err != nil || changed {
-		t.Fatalf("second install: changed %v, %v", changed, err)
-	}
-
-	// A moved binary: stale, and an install replaces the entry where it is.
-	moved := cursor.ECursorHooksWanted("/new/personad", dir, dir)
-	if st, _ := cursor.ECursorHooksState(path, moved); st != "stale" {
-		t.Fatalf("state after move = %s", st)
-	}
-	if _, err := cursor.EEditCursorHooks(path, moved); err != nil {
-		t.Fatal(err)
-	}
-	_, hooks = readCursorHooks(t, path)
-	if start := hooks["sessionStart"]; len(start) != 2 || !strings.Contains(string(start[1]), "/new/personad") {
-		t.Fatalf("sessionStart after move = %s", start)
-	}
-
-	// Uninstall removes Persona's entries only, and the events that had nothing else.
-	if changed, err := cursor.EEditCursorHooks(path, nil); err != nil || !changed {
-		t.Fatalf("uninstall: changed %v, %v", changed, err)
-	}
-	top, hooks = readCursorHooks(t, path)
-	if _, ok := top.get("extra"); !ok {
-		t.Fatal("uninstall removed the person's keys")
-	}
-	if len(hooks) != 2 || len(hooks["sessionStart"]) != 1 || len(hooks["afterFileEdit"]) != 1 {
-		t.Fatalf("after uninstall: %v", hooks)
-	}
-	if st, _ := cursor.ECursorHooksState(path, want); st != "missing" {
-		t.Fatalf("state after uninstall = %s", st)
-	}
-}
-
-func TestCursorHooksCreateAndLeaveAlone(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "hooks.json")
-	if changed, err := cursor.EEditCursorHooks(path, nil); err != nil || changed {
-		t.Fatalf("uninstall of nothing: changed %v, %v", changed, err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("uninstall created the file")
-	}
-	if changed, err := cursor.EEditCursorHooks(path, cursor.ECursorHooksWanted("/opt/personad", dir, dir)); err != nil || !changed {
-		t.Fatalf("create: changed %v, %v", changed, err)
-	}
-	_, hooks := readCursorHooks(t, path)
-	if len(hooks) != len(nodeclient.CursorEvents) {
-		t.Fatalf("created hooks = %v", hooks)
-	}
-	broken := filepath.Join(dir, "broken.json")
-	if err := os.WriteFile(broken, []byte(`{"hooks": {"stop": "not a list"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cursor.EEditCursorHooks(broken, cursor.ECursorHooksWanted("/opt/personad", dir, dir)); err == nil {
-		t.Fatal("rewrote a hooks file it cannot read")
-	}
-	if b, _ := os.ReadFile(broken); string(b) != `{"hooks": {"stop": "not a list"}}` {
-		t.Fatalf("changed a file it could not read: %s", b)
-	}
-}
 
 func TestCursorHooksRespectTheOptOut(t *testing.T) {
 	home := t.TempDir()

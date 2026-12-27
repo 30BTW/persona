@@ -277,7 +277,7 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 	// hostAgents as they are now, so of the newer snapshots, never of this refresh's older ones.
 	n.agentsGen++
 	gen := n.agentsGen
-	union := n.mergedHostAgents()
+	union := slices.Concat(slices.Collect(maps.Values(n.hostAgents))...)
 	n.mu.Unlock()
 
 	committed, epochChanged := n.setAgentsAtGen(union, epoch, gen, heard)
@@ -367,7 +367,7 @@ func (n *Node) refreshHostForPaneStrict(ctx context.Context, h host.Host, paneID
 	}
 	n.agentsGen++
 	gen := n.agentsGen
-	union := n.mergedHostAgents()
+	union := slices.Concat(slices.Collect(maps.Values(n.hostAgents))...)
 	n.mu.Unlock()
 	committed, epochChanged := n.setAgentsAtGen(union, epoch, gen, map[string]bool{h.Kind(): true})
 	if epochChanged {
@@ -381,27 +381,8 @@ func (n *Node) refreshHostForPaneStrict(ctx context.Context, h host.Host, paneID
 	return nil
 }
 
-// mergedHostAgents reconciles the same pane and writer snapshots, including
-// hosts retained across partial refreshes. Caller holds n.mu.
-func (n *Node) mergedHostAgents() []host.Agent {
-	var union []host.Agent
-	for _, agents := range n.hostAgents {
-		union = append(union, agents...)
-	}
-	return union
-}
-
-// lookAt is one host's agents: from a snapshot (full), which also gives the space / slot names; a host that cannot
-// snapshot (older herdr without `api snapshot`) gives its agent list instead.
-func (n *Node) lookAt(ctx context.Context, h host.Host, epoch uint64) (agents []host.Agent, full bool, err error) {
-	return n.lookAtSnapshot(ctx, h, epoch, 0, false, "")
-}
-
-func (n *Node) lookAtSnapshot(ctx context.Context, h host.Host, epoch, seq uint64, strict bool, targetPane string) (agents []host.Agent, full bool, err error) {
-	agents, _, full, err = n.lookAtSnapshotWithRaw(ctx, h, epoch, seq, strict, targetPane)
-	return agents, full, err
-}
-
+// lookAtSnapshotWithRaw is one host's agents: from a snapshot (full), which also gives the space / slot names; a host
+// that cannot snapshot (older herdr without `api snapshot`) gives its agent list instead.
 func (n *Node) lookAtSnapshotWithRaw(ctx context.Context, h host.Host, epoch, seq uint64, strict bool, targetPane string) (agents []host.Agent, agyRaw map[string]string, full bool, err error) {
 	var (
 		snap *host.Layout
@@ -900,6 +881,7 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 			put()
 		}
 	}()
+	resolved := n.resolveCodexRows(m)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.engEpoch != epoch {
@@ -1169,7 +1151,7 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 	}
 	n.agents = m
 	n.onAgentsList = onList
-	n.revokeExitedReadonlyReportsLocked()
+	n.revokeExitedReadonlyReportsLocked(resolved)
 	if n.lastPanes == nil {
 		n.lastPanes = map[string]string{}
 	}

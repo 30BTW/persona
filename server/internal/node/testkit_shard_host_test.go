@@ -278,7 +278,7 @@ type setHost struct {
 }
 
 func (h *setHost) Snapshot(context.Context) (*host.Layout, error) {
-	return nil, errors.New("no snapshot") // lookAt falls back to Agents
+	return nil, errors.New("no snapshot") // the refresh falls back to Agents
 }
 
 func (h *setHost) Agents(context.Context) ([]host.Agent, error) {

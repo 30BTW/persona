@@ -19,7 +19,7 @@ type Presence struct {
 	starting      func(pane string) bool
 	ready         bool
 	hostReady     func(pane string) bool
-	codexIdentity func(id string, a host.Agent) string
+	codexIdentity func(id string, a host.Agent) (session string, resolved bool)
 }
 
 func BuildPresence(panes map[string]string, waiting map[string]string, agents map[string]host.Agent, starting map[string]bool, ready bool) Presence {
@@ -42,7 +42,13 @@ func (p Presence) WithHostReadiness(fn func(pane string) bool) Presence {
 // WithCodexIdentity supplies Node-side normalization from a host-reported
 // native Codex thread ID to the Persona public session ID.
 func (p Presence) WithCodexIdentity(fn func(id string, a host.Agent) string) Presence {
-	p.codexIdentity = fn
+	p.codexIdentity = func(id string, a host.Agent) (string, bool) { return fn(id, a), true }
+	return p
+}
+
+// WithCodexSessions supplies what the Codex rows were resolved to beforehand, for a sweep.
+func (p Presence) WithCodexSessions(resolved CodexSessions) Presence {
+	p.codexIdentity = resolved.session
 	return p
 }
 
@@ -75,53 +81,64 @@ func PresenceReady(stateLoading bool, stateReady <-chan struct{}, agentsCommitte
 // (or an explicitly allowed still-unidentified startup window). A different
 // identified Codex session in the pane is never live for the old grant.
 func SessionLive(session, pane string, p Presence) bool {
+	live, _ := sessionLive(session, pane, p)
+	return live
+}
+
+// sessionLive is SessionLive, and whether that is known: it is not while it depends
+// on a Codex row that is not resolved. What ends the grant whatever that row runs
+// still ends it: another binding or waiting row, another identified session in the
+// pane, or the session's row elsewhere.
+func sessionLive(session, pane string, p Presence) (live, known bool) {
 	if session == "" || pane == "" || p.bound(pane) != session {
-		return false
+		return false, true
 	}
+	waiting := p.waiting[pane]
 	if p.waitingFn != nil {
-		if w := p.waitingFn(pane); w != "" {
-			return w == session
-		}
-	} else if w, ok := p.waiting[pane]; ok && w != "" {
-		return w == session
+		waiting = p.waitingFn(pane)
 	}
-	matched := false
+	if waiting != "" {
+		return waiting == session, true
+	}
+	matched, unresolved := false, false
 	for id, a := range p.agents {
 		if a.PaneID != pane || a.Agent != "codex" || codexask.IsWaitID(id) {
 			continue
 		}
-		sid := identifiedCodexSession(id, a, p.codexIdentity)
+		sid, resolved := identifiedCodexSession(id, a, p.codexIdentity)
+		if !resolved {
+			unresolved = true
+			continue
+		}
 		if sid == "" {
 			continue
 		}
 		if sid != session {
-			return false
+			return false, true
 		}
 		matched = true
 	}
 	if codexask.IsWaitID(session) {
-		return false // a placeholder is live only through its waiting row
+		return false, true // a placeholder is live only through its waiting row
 	}
-	if a, ok := p.agents[session]; ok {
-		return a.PaneID == pane
+	own, listed := p.agents[session]
+	if listed && own.PaneID != pane {
+		return false, true
 	}
-	if matched {
-		return true
+	if unresolved {
+		return false, false
 	}
-	return p.starting != nil && p.starting(pane)
+	return listed || matched || p.starting != nil && p.starting(pane), true
 }
 
-func identifiedCodexSession(id string, a host.Agent, resolve func(string, host.Agent) string) string {
+func identifiedCodexSession(id string, a host.Agent, resolve func(string, host.Agent) (string, bool)) (string, bool) {
 	if resolve != nil {
 		return resolve(id, a)
 	}
 	if reported := a.SessionID(); reported != "" {
-		return reported
+		return reported, true
 	}
-	if codexask.IsWaitID(id) || !nodeclient.ValidSessionID(id) {
-		return ""
-	}
-	return id
+	return plainCodexSession(id, a)
 }
 
 // WithNodeReadiness applies Node-level snapshot readiness and per-terminal-host readiness to p.
@@ -180,17 +197,11 @@ func CodexPanePublicID(pane, raw string, noRegistry bool, legacy, base string, p
 
 // ResolveCodexSession normalizes a live Codex row to the Persona public session ID. known reports whether public maps to reported; publicFor resolves a reported thread for a pane.
 func ResolveCodexSession(id string, a host.Agent, known func(public, reported string) bool, publicFor func(pane, reported string) string) string {
-	if codexask.IsWaitID(id) {
-		return ""
+	if session, plain := plainCodexSession(id, a); plain {
+		return session
 	}
 	reported := a.SessionID()
-	if reported == "" {
-		if nodeclient.ValidSessionID(id) {
-			return id
-		}
-		return ""
-	}
-	if reported == id || known != nil && known(id, reported) {
+	if known != nil && known(id, reported) {
 		return id
 	}
 	if publicFor != nil {

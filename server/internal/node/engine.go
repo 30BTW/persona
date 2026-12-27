@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/engineport"
+	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -313,6 +314,7 @@ func (n *Node) syncExtraEngineHostsLocked(on bool) (changed bool, terms map[stri
 // hosts drops its answer (n.engEpoch).
 func (n *Node) detachHostViews(kinds []string) map[string]*termStream {
 	gone := func(pane string) bool { return slices.Contains(kinds, host.ParsePane(pane).Kind) }
+	resolved := n.resolveCodexRows(nil)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.engEpoch++
@@ -347,7 +349,7 @@ func (n *Node) detachHostViews(kinds []string) map[string]*termStream {
 			delete(n.onAgentsList, id)
 		}
 	}
-	n.revokeExitedReadonlyReportsLocked()
+	n.revokeExitedReadonlyReportsLocked(resolved)
 	return terms
 }
 
@@ -407,7 +409,7 @@ func (n *Node) useEngineChoice(ctx context.Context, c proto.EngineChoice) error 
 	gen := n.outsideListGen.Add(1) // a list begun before the switch is not published after it
 	n.agentsGen++
 	n.hostAgents, n.hostAgyRaw, n.hostLayoutSeq, n.hostAgentsSeq, n.layouts, n.agents, n.panePIDs, n.codexPanePIDs, n.lastList = nil, nil, nil, nil, nil, map[string]host.Agent{}, map[string]panePID{}, nil, ""
-	n.revokeExitedReadonlyReportsLocked()
+	n.revokeExitedReadonlyReportsLocked(readonlyreport.CodexSessions{}) // no row is left to resolve
 	n.processSessions, n.lastPanes, n.onAgentsList, n.agyBound, n.agyReports, n.agyCleared = nil, nil, nil, nil, nil, nil
 	n.sessionProbeList, n.sessionProbeAt = nil, time.Time{}
 	terms := n.terms

@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net"
 	"os"
 	"runtime"
@@ -62,16 +63,30 @@ func (n *Node) readonlyPresenceLocked() readonlyreport.Presence {
 		}
 		return w.ID()
 	}, false).WithNodeReadiness(n.state != nil && n.state.isLoading(), n.stateReady, n.agentsCommitted,
-		waiting, starting, n.hostAgents, n.hosts).
-		WithCodexIdentity(func(id string, a host.Agent) string {
-			return readonlyreport.ResolveCodexSession(id, a, func(pub, raw string) bool { src, ok := n.codexSource(pub); return ok && src.thread == raw }, n.codexPublicForPane)
-		})
+		waiting, starting, n.hostAgents, n.hosts)
+}
+
+// codexSessionOf is the public ID of the session a Codex row runs. It locks the Codex registry and may look for files.
+func (n *Node) codexSessionOf(id string, a host.Agent) string {
+	return readonlyreport.ResolveCodexSession(id, a, func(pub, raw string) bool { src, ok := n.codexSource(pub); return ok && src.thread == raw }, n.codexPublicForPane)
+}
+
+// resolveCodexRows resolves the rows a sweep is about to judge grants by, before the sweep's caller takes n.mu. rows nil
+// is the live ones.
+func (n *Node) resolveCodexRows(rows map[string]host.Agent) readonlyreport.CodexSessions {
+	n.mu.Lock()
+	reg := n.readonlyReports
+	if rows == nil {
+		rows = maps.Clone(n.agents)
+	}
+	n.mu.Unlock()
+	return reg.ResolveCodex(rows, n.codexSessionOf)
 }
 
 func (n *Node) issueReadonlyReports() (string, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.readonlyRegistryLocked().Issue(n.bin, n.readonlyPresenceLocked())
+	return n.readonlyRegistryLocked().Issue(n.bin, n.readonlyPresenceLocked().WithCodexIdentity(n.codexSessionOf))
 }
 
 func (n *Node) bindReadonlyReports(token, pane, session string) {
@@ -109,10 +124,8 @@ func (n *Node) releaseReadonlyReports() {
 	reg.RevokeAllOwned()
 }
 
-func (n *Node) revokeExitedReadonlyReportsLocked() {
-	if n.readonlyReports != nil {
-		n.readonlyReports.Prune(n.readonlyPresenceLocked())
-	}
+func (n *Node) revokeExitedReadonlyReportsLocked(resolved readonlyreport.CodexSessions) {
+	n.readonlyReports.Prune(n.readonlyPresenceLocked().WithCodexSessions(resolved))
 }
 
 func (n *Node) readonlyReportSocketRPC(ctx context.Context, req sockRequest, peerPID int) any {
@@ -135,7 +148,7 @@ func (n *Node) readonlyReportRPC(ctx context.Context, req sockRequest) any {
 				if n.readonlyReports == nil {
 					return readonlyreport.GrantView{}, readonlyreport.StatusMissing, "invalid read-only report grant"
 				}
-				return n.readonlyReports.Access(token, n.readonlyPresenceLocked(), kind)
+				return n.readonlyReports.Access(token, n.readonlyPresenceLocked().WithCodexIdentity(n.codexSessionOf), kind)
 			},
 			func(token string) { n.readonlyRegistry().MarkVerified(token) },
 			func(ctx context.Context, input json.RawMessage, session string, guest bool) (assistantwire.MCPToolsReply, error) {
