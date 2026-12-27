@@ -756,7 +756,7 @@ func configureAgentSliceWith(ctx context.Context, e hostEnv) (ProtectionStatus, 
 	return st, nil
 }
 
-// LookupEnvPrefixed reads canonical envName first and falls back to its legacy JARVIS_* alias.
+// LookupEnvPrefixed reads canonical envName first and falls back to its legacy alias.
 func LookupEnvPrefixed(getenv func(string) string, envName string) string {
 	if getenv == nil {
 		return ""

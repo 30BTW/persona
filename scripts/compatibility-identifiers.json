@@ -1352,6 +1352,15 @@
       "path_tokens": [],
       "external_refs": []
     },
+    "server/internal/memguard/systemd_protect_test.go": {
+      "reason": "Protection tests inspect existing hub and node services and verify drop-ins for both historical unit names.",
+      "tokens": [
+        "jarvisd-node.service",
+        "jarvisd.service"
+      ],
+      "path_tokens": [],
+      "external_refs": []
+    },
     "server/internal/node/pathguard_unix_test.go": {
       "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
       "tokens": [
@@ -1540,6 +1549,14 @@
       "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
       "tokens": [
         "jarvis"
+      ],
+      "path_tokens": [],
+      "external_refs": []
+    },
+    "web/src/lib/boot-fallback.test.ts": {
+      "reason": "The recovery test checks that clearing client preferences preserves the previous sign-in storage key.",
+      "tokens": [
+        "jarvis.token"
       ],
       "path_tokens": [],
       "external_refs": []
