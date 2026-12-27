@@ -121,9 +121,10 @@ export async function awaitOriginalPath(
     name?: string;
     dest?: string;
     timeoutMs?: number;
+    signal?: AbortSignal;
   } = {},
 ): Promise<string | undefined> {
-  if (!mid) return undefined;
+  if (!mid || opts.signal?.aborted) return undefined;
   if (opts.existingPath && (!opts.existingMachineId || opts.existingMachineId === mid)) {
     return opts.existingPath;
   }
@@ -141,17 +142,28 @@ export async function awaitOriginalPath(
   }
   if (job.settled) return job.path;
   const timeoutMs = opts.timeoutMs ?? ORIGINAL_UPLOAD_TIMEOUT_MS;
-  if (timeoutMs <= 0) return job.promise;
+  const signal = opts.signal;
+  if (timeoutMs <= 0 && !signal) return job.promise;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
   try {
-    return await Promise.race([
-      job.promise,
-      new Promise<undefined>((resolve) => {
+    const waiters: Promise<string | undefined>[] = [job.promise];
+    if (timeoutMs > 0) {
+      waiters.push(new Promise<undefined>((resolve) => {
         timer = setTimeout(() => resolve(undefined), timeoutMs);
-      }),
-    ]);
+      }));
+    }
+    if (signal) {
+      waiters.push(new Promise<undefined>((resolve) => {
+        onAbort = () => resolve(undefined);
+        if (signal.aborted) resolve(undefined);
+        else signal.addEventListener("abort", onAbort, { once: true });
+      }));
+    }
+    return await Promise.race(waiters);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
   }
 }
 
@@ -241,12 +253,12 @@ export async function uploadOriginalOnce(
   mid: string | undefined,
   blob: Blob,
   name: string,
-  opts: { dest?: string; timeoutMs?: number } = {},
+  opts: { dest?: string; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<string | undefined> {
-  if (!mid || !canUploadOriginal(mid, blob.size, opts.dest)) return undefined;
+  if (!mid || opts.signal?.aborted || !canUploadOriginal(mid, blob.size, opts.dest)) return undefined;
   const id = `oneshot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   try {
-    return await awaitOriginalPath(id, mid, { blob, name, dest: opts.dest, timeoutMs: opts.timeoutMs });
+    return await awaitOriginalPath(id, mid, { blob, name, dest: opts.dest, timeoutMs: opts.timeoutMs, signal: opts.signal });
   } finally {
     cancelOriginalUpload(id);
   }

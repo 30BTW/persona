@@ -122,40 +122,54 @@ export async function deliverLaunch(id: string, clearDraft?: string) {
       update({ phase: "uploading" });
       const paths: string[] = [];
       const images: { mime: string; data: string; original_path?: string }[] = [];
+      const originalUploads: Promise<void>[] = [];
+      let originalModule: Promise<typeof import("./image-originals")> | undefined;
+      const loadOriginals = () => (originalModule ??= import("./image-originals"));
       // the pictures go scaled down as in a chat's box, held to the hub's limits (#12973); the ones past them, and any
       // the page cannot read, go to the computer as files with the others
       const limits = imageLimitsFor(launch.agentType && agentId(launch.agentType));
       const spilled = { count: 0, bytes: 0 };
-      for (const att of launch.attachments) {
-        let image: { mime: string; data: string; originalPreserved?: boolean } | null = null;
-        if (att.mime.startsWith("image/") && images.length >= limits.per_message) spilled.count++;
-        else if (att.mime.startsWith("image/") && att.file.size <= MAX_PICTURE_SOURCE) {
-          const { fitPicture } = await import("./image-scale");
-          image = await fitPicture(att.file, limits);
-          if (image && pictureRoom(images.map((i) => i.data.length), image.data.length, limits) !== "ok") {
-            image = null;
-            spilled.bytes++;
-          }
-        }
-        if (image) {
-          let originalPath: string | undefined;
-          if (!image.originalPreserved) {
-            try {
-              const { uploadOriginalOnce } = await import("./image-originals");
-              originalPath = await uploadOriginalOnce(targetMid, att.file, att.name);
-            } catch {
-              // Keep sending the model image even if preserving the original fails.
+      try {
+        for (const att of launch.attachments) {
+          let image: { mime: string; data: string; originalPreserved?: boolean } | null = null;
+          if (att.mime.startsWith("image/") && images.length >= limits.per_message) spilled.count++;
+          else if (att.mime.startsWith("image/") && att.file.size <= MAX_PICTURE_SOURCE) {
+            const { fitPicture } = await import("./image-scale");
+            image = await fitPicture(att.file, limits);
+            if (image && pictureRoom(images.map((i) => i.data.length), image.data.length, limits) !== "ok") {
+              image = null;
+              spilled.bytes++;
             }
           }
-          images.push(originalPath ? { mime: image.mime, data: image.data, original_path: originalPath } : { mime: image.mime, data: image.data });
-        } else {
-          let path = launch.uploaded[att.id];
-          if (!path) {
-            path = await sendFile(targetMid, att.file, { name: att.name, signal: controller.signal });
-            update({ uploaded: { ...launch.uploaded, [att.id]: path } });
+          if (image) {
+            const entry: { mime: string; data: string; original_path?: string } = { mime: image.mime, data: image.data };
+            images.push(entry);
+            if (!image.originalPreserved) {
+              // Start each original upload without blocking subsequent images; all settle together before sending.
+              originalUploads.push(
+                loadOriginals()
+                  .then(({ uploadOriginalOnce }) => uploadOriginalOnce(targetMid, att.file, att.name, { signal: controller.signal }))
+                  .then((originalPath) => {
+                    if (originalPath) entry.original_path = originalPath;
+                  })
+                  .catch(() => {
+                    // Keep sending the model image even if preserving the original fails.
+                  }),
+              );
+            }
+          } else {
+            let path = launch.uploaded[att.id];
+            if (!path) {
+              path = await sendFile(targetMid, att.file, { name: att.name, signal: controller.signal });
+              update({ uploaded: { ...launch.uploaded, [att.id]: path } });
+            }
+            paths.push(quotePath(path));
           }
-          paths.push(quotePath(path));
         }
+        if (originalUploads.length) await Promise.all(originalUploads);
+      } catch (e) {
+        if (originalUploads.length) controller.abort();
+        throw e;
       }
       if (spilled.count) toast(t("chat-composeroverlays.images_as_files", { max: limits.per_message, count: spilled.count }));
       if (spilled.bytes) toast(t("chat-composeroverlays.images_bytes_as_files", { count: spilled.bytes }));

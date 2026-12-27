@@ -110,9 +110,21 @@ describe("image-originals", () => {
     expect(seenSignal?.aborted).toBe(true);
   });
 
-  it("supports one-shot upload for new-agent delivery", async () => {
+  it("supports one-shot upload for new-agent delivery and aborts when its signal fires", async () => {
     uploadMock.mockResolvedValueOnce({ path: "/home/demo/.persona/uploads/2026-12-27/once.png", name: "once.png", size: 8 });
     const blob = new Blob([new Uint8Array(8)], { type: "image/png" });
     expect(await uploadOriginalOnce("mac-1", blob, "once.png")).toBe("/home/demo/.persona/uploads/2026-12-27/once.png");
+
+    let seenSignal: AbortSignal | undefined;
+    uploadMock.mockImplementationOnce((_mid: string, _file: File, opts: { signal?: AbortSignal }) => {
+      seenSignal = opts.signal;
+      return new Promise(() => {});
+    });
+    const controller = new AbortController();
+    const pending = uploadOriginalOnce("mac-1", blob, "cancel-me.png", { signal: controller.signal });
+    expect(seenSignal?.aborted).toBe(false);
+    controller.abort();
+    expect(await pending).toBeUndefined();
+    expect(seenSignal?.aborted).toBe(true);
   });
 });
