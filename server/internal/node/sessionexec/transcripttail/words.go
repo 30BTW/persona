@@ -18,6 +18,9 @@ const (
 // LastWordsBefore returns the last assistant text in the transcript before end, read in expanding suffixes up to
 // Reach, and whether their latest turn's close confirms success; "" when there is no text in that reach.
 func LastWordsBefore(f *os.File, end int64) (string, bool) {
+	if f == nil || end <= 0 {
+		return "", false
+	}
 	var tm transcript.Meta
 	for chunk := int64(Window); end > 0; chunk = min(chunk*2, Reach) {
 		start := max(end-chunk, 0)
@@ -28,6 +31,8 @@ func LastWordsBefore(f *os.File, end int64) (string, bool) {
 		lines := bytes.Split(buf, []byte("\n"))
 		if start > 0 && len(lines) > 0 {
 			lines = lines[1:] // a partial line: whole in the next, larger window
+		} else if start == 0 && len(lines) > 0 {
+			lines[0] = bytes.TrimPrefix(lines[0], utf8BOM)
 		}
 		tm = transcript.Meta{}
 		for _, line := range lines {

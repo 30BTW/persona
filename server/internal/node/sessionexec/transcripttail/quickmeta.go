@@ -127,6 +127,9 @@ func ReadQuickMeta(path string, st os.FileInfo) QuickMeta {
 // when nothing written since is out of the tail, else what the lines further
 // back say (lookBack).
 func ReadQuickMetaSince(path string, st os.FileInfo, prev QuickMeta, hooks ReadHooks) QuickMeta {
+	if st == nil {
+		return QuickMeta{}
+	}
 	m := QuickMeta{Size: st.Size(), Mtime: st.ModTime()}
 	f, err := os.Open(path)
 	if err != nil {
@@ -200,6 +203,8 @@ func ReadQuickMetaSince(path string, st os.FileInfo, prev QuickMeta, hooks ReadH
 	if off > 0 && len(lines) > 0 {
 		whole += int64(len(lines[0]))
 		lines = lines[1:] // first line is partial
+	} else if off == 0 && len(lines) > 0 {
+		lines[0] = bytes.TrimPrefix(lines[0], utf8BOM)
 	}
 	readTail := func() {
 		var codexTurnAt time.Time
@@ -415,6 +420,9 @@ func LastUsed(activity time.Time, st os.FileInfo) time.Time {
 	if !activity.IsZero() {
 		return activity.UTC()
 	}
+	if st == nil {
+		return time.Time{}
+	}
 	return st.ModTime().UTC()
 }
 
@@ -457,6 +465,9 @@ func readHeadZst(f *os.File, openZst func(*os.File) (io.Reader, func(), error)) 
 // has what is asked for: the agent's last words, the last exchange, how the
 // turn stands, the mode.
 func lookBack(f *os.File, end int64, from transcript.Meta, words, exchange, turn, mode bool) QuickMeta {
+	if f == nil || end <= 0 {
+		return QuickMeta{}
+	}
 	var b QuickMeta
 	for chunk := int64(Window); end > 0; chunk = min(chunk*2, Reach) {
 		start := max(end-chunk, 0)
@@ -467,6 +478,8 @@ func lookBack(f *os.File, end int64, from transcript.Meta, words, exchange, turn
 		lines := bytes.Split(buf, []byte("\n"))
 		if start > 0 && len(lines) > 0 {
 			lines = lines[1:] // a partial line: whole in the next, longer stretch
+		} else if start == 0 && len(lines) > 0 {
+			lines[0] = bytes.TrimPrefix(lines[0], utf8BOM)
 		}
 		tm := from
 		for _, line := range lines {

@@ -26,8 +26,12 @@ const (
 // It goes line by line, as a bot woken by events can have many quiet turns in a row, and parses only what was said:
 // nearly all of those turns is what their tools gave back.
 func StandingWords(f io.ReaderAt, end int64, from transcript.Meta) (text string, at time.Time, answered bool) {
+	if f == nil || end <= 0 {
+		return "", time.Time{}, false
+	}
 	quiet := false // inside a quiet turn, whose words are passed over up to its start
 	linesBack(f, end, max(end-standingReach, 0), standingBlock, func(line []byte) bool {
+		line = bytes.TrimPrefix(line, utf8BOM)
 		m := from
 		switch kind := kindOf(line); {
 		case kind == turnLine:
@@ -104,6 +108,9 @@ func kindOf(line []byte) lineKind {
 // a block at a time. A line is good until the next call. An empty one, and one longer than standingLineMost, is passed
 // over.
 func linesBack(f io.ReaderAt, end, floor, size int64, visit func(line []byte) bool) {
+	if f == nil || visit == nil || end <= floor || size <= 0 {
+		return
+	}
 	buf := make([]byte, size)
 	var rest []byte // the end of the line the block before starts in
 	passing := false
