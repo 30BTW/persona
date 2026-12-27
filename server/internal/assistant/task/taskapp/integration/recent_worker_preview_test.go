@@ -89,6 +89,11 @@ type recentWorkerTodoView struct {
 		Supervisor string   `json:"supervisor"`
 		State      string   `json:"state"`
 		DoneWhen   []string `json:"done_when"`
+		Reviews    []struct {
+			At            time.Time `json:"at"`
+			OwnerResponse string    `json:"owner_response"`
+			HoldReleased  bool      `json:"hold_released"`
+		} `json:"reviews"`
 	} `json:"supervision"`
 	Agents []struct {
 		MachineID  string     `json:"machine_id"`
@@ -789,6 +794,115 @@ func TestStalePreviewRetiredAndCompetingSiblingSafety(t *testing.T) {
 			t.Fatalf("busy rejection mutated state: sends=%d todos=%d", len(fx.hub.sends), len(allRecentWorkerTodos(t, fx.svc)))
 		}
 	})
+
+	t.Run("starting and blocked workers rejected by create_only", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			mutate func(*proto.Session)
+		}{
+			{"starting with StatusIdle", func(s *proto.Session) {
+				s.Status = proto.StatusIdle
+				s.State = proto.StateIdle
+				s.Starting = true
+			}},
+			{"StatusBlocked without StateNeedsYou", func(s *proto.Session) {
+				s.Status = proto.StatusBlocked
+				s.State = proto.StateIdle
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				fx := setupAcceptedIdleWorker(t, "autonomous")
+				s := fx.worker
+				tc.mutate(&s)
+				fx.hub.setSessions("box", s)
+
+				if _, err := runToolJSON(t, fx.svc, "lead0001", "agent_send", map[string]any{
+					"machine": "box", "session_id": "wrk00001", "text": "Add inline explanations",
+					"task": map[string]any{"title": "Explain metric labels", "done_when": []string{"Tooltips shown"}, "create_only": true},
+				}); err == nil || !strings.Contains(err.Error(), "create_only") {
+					t.Fatalf("%s must be rejected by create_only, got %v", tc.name, err)
+				}
+				if len(fx.hub.sends) != 0 || len(allRecentWorkerTodos(t, fx.svc)) != 2 {
+					t.Fatalf("%s rejection mutated state: sends=%d todos=%d", tc.name, len(fx.hub.sends), len(allRecentWorkerTodos(t, fx.svc)))
+				}
+			})
+		}
+	})
+}
+
+// Autonomous mismatched-title agent_send(task) without create_only routes onto the existing open task
+// without overwriting its done_when, while still releasing any follow-up hold set by not_what_i_asked.
+func TestRecentMismatchedTitleSendReleasesHoldWithoutRescope(t *testing.T) {
+	fx := setupAcceptedIdleWorker(t, "autonomous")
+
+	// Start a new open task on wrk00001.
+	adoptOut, err := runToolJSON(t, fx.svc, "lead0001", "agent_send", map[string]any{
+		"machine": "box", "session_id": "wrk00001", "text": "Fix chart legend alignment",
+		"task": map[string]any{"title": "Fix chart legend", "done_when": []string{"Legend alignment fixed"}, "create_only": true},
+	})
+	if err != nil {
+		t.Fatalf("adopt open task: %v (%s)", err, adoptOut)
+	}
+	var openID string
+	for _, td := range allRecentWorkerTodos(t, fx.svc) {
+		if td.ID != fx.rootID && td.ID != fx.priorID {
+			openID = td.ID
+		}
+	}
+	if openID == "" {
+		t.Fatal("open task not found")
+	}
+
+	// Put the open task in needs_user, then have the owner answer not_what_i_asked to hold follow-ups.
+	if revOut, err := runToolJSON(t, fx.svc, "lead0001", "task_review", map[string]any{
+		"todo_id": openID, "verdict": "needs_user", "note": "Need direction on legend placement",
+		"prior_decision": "none", "new_context": "two valid legend layouts exist",
+		"why_owner": "priority", "headline": "Pick legend layout", "reason": "Two valid options",
+		"cost_of_waiting": "Delays completing the chart polish.",
+		"recommend":       "Option A", "options": []map[string]any{
+			{"label": "Option A", "leads_to": "Keep legend below chart"},
+			{"label": "Option B", "leads_to": "Move legend to sidebar"},
+		},
+	}); err != nil {
+		t.Fatalf("needs_user review failed: %v (%s)", err, revOut)
+	}
+	beforeAns := readRecentWorkerTodo(t, fx.svc, openID)
+	if beforeAns.Supervision == nil || len(beforeAns.Supervision.Reviews) == 0 {
+		t.Fatalf("expected review on open task: %+v", beforeAns)
+	}
+	code, body := resumeHTTPJSON(t, fx.svc, http.MethodPost, "/api/v1/tasks/"+openID+"/accept", map[string]any{
+		"asked_at": beforeAns.Supervision.Reviews[0].At,
+		"response": "not_what_i_asked",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("not_what_i_asked = %d: %s", code, body)
+	}
+	held := readRecentWorkerTodo(t, fx.svc, openID)
+	if n := len(held.Supervision.Reviews); n == 0 || held.Supervision.Reviews[n-1].OwnerResponse != "not_what_i_asked" || held.Supervision.Reviews[n-1].HoldReleased {
+		t.Fatalf("expected active follow-up hold before mismatched send: %+v", held.Supervision)
+	}
+
+	// Send an autonomous mismatched-title task update without create_only.
+	sendOut, err := runToolJSON(t, fx.svc, "lead0001", "agent_send", map[string]any{
+		"machine": "box", "session_id": "wrk00001", "text": "Keep legend below chart and tighten spacing",
+		"task": map[string]any{"title": "Completely different follow-up title", "done_when": []string{"Should not overwrite existing criteria"}},
+	})
+	if err != nil {
+		t.Fatalf("autonomous mismatched-title send failed: %v (%s)", err, sendOut)
+	}
+	if !strings.Contains(sendOut, "already working on your task") {
+		t.Fatalf("expected mismatched-title advisory in send response, got: %s", sendOut)
+	}
+	after := readRecentWorkerTodo(t, fx.svc, openID)
+	if after.Supervision == nil || len(after.Supervision.Reviews) == 0 {
+		t.Fatalf("missing supervision after mismatched send: %+v", after)
+	}
+	if !after.Supervision.Reviews[len(after.Supervision.Reviews)-1].HoldReleased {
+		t.Fatalf("follow-up hold was NOT released after autonomous mismatched-title send: %+v", after.Supervision.Reviews)
+	}
+	if !slices.Equal(after.Supervision.DoneWhen, []string{"Legend alignment fixed"}) {
+		t.Fatalf("mismatched-title send overwrote done_when: got %v", after.Supervision.DoneWhen)
+	}
 }
 
 // Verify normal fresh dispatch controls: independent reviews and parallel work stay fresh,

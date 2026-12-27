@@ -801,18 +801,18 @@ func (h *handedTask) sent(ctx context.Context, s *Service, text string) string {
 	refused := ""
 	if h.made {
 		s.taskCard(ctx, h.self, h.todo.ID, h.wake)
-		if h.todo.Supervision != nil && h.todo.Supervision.Supervisor != "" && h.todo.Supervision.Supervisor != h.self {
-			s.taskCard(ctx, h.todo.Supervision.Supervisor, h.todo.ID, h.wake)
+		if sup := supervisorOf(h.todo); sup != "" && sup != h.self {
+			s.taskCard(ctx, sup, h.todo.ID, h.wake)
 		}
-	} else if h.otherWorkNote == "" {
-		doneWhen, expect := cleanDoneWhen(h.task.DoneWhen), max(0, min(h.task.ExpectMinutes, 24*60))
-		s.releaseHold(ctx, h.todo.ID)                                                          // the supervisor sent its agent on: follow-ups go again (decision.go)
-		v, err := s.rescope(ctx, h.todo, h.self, h.supervisor, "agent_send", doneWhen, expect) // through the brief's log, as task_scope
-		if err != nil {
-			s.logf("task %s: supervision: %v", h.todo.ID, err)
-			refused = " Its done_when was NOT changed: " + err.Error()
-		} else {
-			h.todo.Supervision = &v
+	} else {
+		s.releaseHold(ctx, h.todo.ID) // the supervisor sent its agent on: follow-ups go again (decision.go)
+		if h.otherWorkNote == "" {
+			if v, err := s.rescope(ctx, h.todo, h.self, h.supervisor, "agent_send", cleanDoneWhen(h.task.DoneWhen), max(0, min(h.task.ExpectMinutes, 24*60))); err != nil {
+				s.logf("task %s: supervision: %v", h.todo.ID, err)
+				refused = " Its done_when was NOT changed: " + err.Error()
+			} else {
+				h.todo.Supervision = &v
+			}
 		}
 		_ = s.reopenTodo(ctx, h.todo.ID) // #28527 new work leaves user_check; no-op otherwise
 	}
@@ -822,10 +822,7 @@ func (h *handedTask) sent(ctx context.Context, s *Service, text string) string {
 	if !h.made {
 		return fmt.Sprintf(" It already works for your task %s (%q): no new task was made, done_when %s.", h.todo.ID, h.todo.Title, criteriaWords(nil, h.todo.Supervision)) + refused + h.otherWorkNote
 	}
-	sup := h.supervisor
-	if h.todo.Supervision != nil && h.todo.Supervision.Supervisor != "" {
-		sup = h.todo.Supervision.Supervisor
-	}
+	sup := cmp.Or(supervisorOf(h.todo), h.supervisor)
 	return fmt.Sprintf(" It is now your task %s (%q, its card is in the conversation): %s. done_when %s.", h.todo.ID, h.todo.Title, s.followUpWords(ctx, h.self, sup), criteriaWords(nil, h.todo.Supervision))
 }
 

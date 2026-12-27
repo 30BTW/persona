@@ -46,7 +46,7 @@ func CheckSendTaskPreconditions(label string, c proto.Session, stopped, open, cr
 	if open {
 		return fmt.Errorf("%s is already assigned to an open task: create_only requires an idle unassigned Agent%s", label, suffix)
 	}
-	if c.Status == proto.StatusWorking || c.State == proto.StateWorking || c.State == proto.StateNeedsYou || c.BackgroundWorking || c.PendingInteractions > 0 {
+	if c.Starting || c.Status == proto.StatusWorking || c.Status == proto.StatusBlocked || c.State == proto.StateWorking || c.State == proto.StateNeedsYou || c.BackgroundWorking || c.PendingInteractions > 0 {
 		return fmt.Errorf("%s is busy or waiting for input: create_only requires an idle unassigned Agent%s", label, suffix)
 	}
 	return nil

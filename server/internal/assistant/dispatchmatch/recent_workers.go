@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -456,12 +457,25 @@ func compatibleWorkerRuntimeAndAccess(task RecentWorkerTask, src RecentWorkerSou
 	sess := src.session
 	perm := strings.TrimSpace(sess.PermissionMode)
 	sessPlan := strings.EqualFold(perm, proto.ModePlan)
-	if task.readonly {
+	taskPerm := task.permission
+	if strings.EqualFold(taskPerm, proto.ModePlan) {
+		taskPerm = proto.ModePlan
+	}
+	wantReadonly := dispatchcap.ReadonlyIntent(task.readonly, taskPerm, task.capability)
+	wantPlan := dispatchcap.IsPlanCapability(task.capability) || strings.EqualFold(task.permission, proto.ModePlan)
+	if wantReadonly {
 		if !src.todoReadonly || !sessPlan {
 			return false
 		}
 	} else {
-		if src.todoReadonly || sessPlan {
+		if src.todoReadonly {
+			return false
+		}
+		if wantPlan {
+			if !sessPlan {
+				return false
+			}
+		} else if sessPlan {
 			return false
 		}
 	}
@@ -473,16 +487,34 @@ func compatibleWorkerRuntimeAndAccess(task RecentWorkerTask, src RecentWorkerSou
 	}
 	if task.capability != "" {
 		switch strings.ToLower(task.capability) {
-		case "readonly", "plan":
+		case "readonly":
 			if !sessPlan || !src.todoReadonly {
 				return false
 			}
-		case "workspace":
-			if !strings.EqualFold(perm, "acceptEdits") {
+		case dispatchcap.PlanCapability:
+			if !sessPlan {
 				return false
 			}
+		case "workspace":
+			if wantReadonly {
+				return false
+			}
+			if sessPlan {
+				if !wantPlan {
+					return false
+				}
+			} else {
+				level, source := dispatchcap.TrustedSessionCeiling(true, perm)
+				if source != "session_mode" || level != "workspace" {
+					return false
+				}
+			}
 		case "full":
-			if !strings.EqualFold(perm, proto.ModeBypass) && !strings.EqualFold(perm, "auto") {
+			if wantReadonly || sessPlan {
+				return false
+			}
+			level, source := dispatchcap.TrustedSessionCeiling(true, perm)
+			if source != "session_mode" || level != "full" || dispatchcap.ModeRequiredCeiling(perm) != "full" {
 				return false
 			}
 		default:
@@ -514,10 +546,8 @@ func compatibleWorkerRuntimeAndAccess(task RecentWorkerTask, src RecentWorkerSou
 			return false
 		}
 	}
-	if task.host != "" {
-		if strings.EqualFold(task.host, "agy") != (sessAgent == "agy") {
-			return false
-		}
+	if !compatibleWorkerHost(task.host, sess, sessAgent) {
+		return false
 	}
 	if task.tierName != "" {
 		if task.tier == nil {
@@ -530,8 +560,46 @@ func compatibleWorkerRuntimeAndAccess(task RecentWorkerTask, src RecentWorkerSou
 	return true
 }
 
+func isCompanionHostSession(sess proto.Session, sessAgent string) bool {
+	sessHost := strings.ToLower(strings.TrimSpace(sess.Host))
+	if sessHost == proto.HostAgy || sessHost == "companion" {
+		return true
+	}
+	if sessHost != "" {
+		return false
+	}
+	if sess.SourceKind == proto.SourceRuntime && strings.EqualFold(strings.TrimSpace(sess.SourceInstanceID), proto.HostAgy) {
+		return true
+	}
+	return sessAgent == proto.HostAgy && strings.TrimSpace(sess.PaneID) == ""
+}
+
+func compatibleWorkerHost(wantHost string, sess proto.Session, sessAgent string) bool {
+	want := strings.ToLower(strings.TrimSpace(wantHost))
+	if want == "" {
+		return true
+	}
+	sessHost := strings.ToLower(strings.TrimSpace(sess.Host))
+	companion := isCompanionHostSession(sess, sessAgent)
+	switch {
+	case want == proto.HostAgy || want == "companion":
+		return companion
+	case want == "engine":
+		return !companion && proto.IsEngineHost(sessHost)
+	case want == proto.EngineHerdrBoth:
+		return !companion && slices.Contains(proto.EngineHostsOf(proto.EngineHerdrBoth).Hosts, sessHost)
+	case proto.IsEngineHost(want):
+		return !companion && sessHost == want
+	default:
+		return false
+	}
+}
+
 func compatibleWorkerTier(task RecentWorkerTask, tier assistantwire.ModelTier, sess proto.Session, sessAgent string) bool {
 	if tier.PermissionMode != "" && task.permission == "" && !strings.EqualFold(strings.TrimSpace(sess.PermissionMode), strings.TrimSpace(tier.PermissionMode)) {
+		return false
+	}
+	if tier.Host != nil && strings.TrimSpace(*tier.Host) != "" && task.host == "" && !compatibleWorkerHost(*tier.Host, sess, sessAgent) {
 		return false
 	}
 	if task.launcher != "" || task.runtime != "" || task.model != "" {
