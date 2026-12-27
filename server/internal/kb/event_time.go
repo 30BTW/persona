@@ -6,6 +6,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // eventMetaMaxScanBytes caps how many decoded UTF-8 bytes of an event's content
@@ -39,6 +41,7 @@ var eventZoneAbbrevs = map[string]int{
 var eventOffsetLayouts = []string{
 	time.RFC3339Nano,
 	time.RFC3339,
+	"2006-01-02T15:04Z07:00",
 	"2006-01-02 15:04:05Z07:00",
 	"2006-01-02 15:04Z07:00",
 	"2006-01-02 15:04:05 -0700",
@@ -400,11 +403,8 @@ func inferOffsetFromStart(startAt time.Time, startWall, abbrev string) (*time.Lo
 }
 
 func extractJoinURL(content string) string {
-	for _, field := range strings.FieldsFunc(content, func(r rune) bool {
-		return unicode.IsSpace(r) || r == '；' || r == '，' || r == '。' || r == '"' || r == '\'' || r == '<' || r == '>'
-	}) {
-		cleaned := strings.TrimRight(field, ".,;:!?)'\"）】，。；》>]")
-		if safe := safeEventURL(cleaned); safe != "" {
+	for _, candidate := range textfmt.ExtractHTTPURLs(content) {
+		if safe := safeEventURL(candidate); safe != "" {
 			return safe
 		}
 	}

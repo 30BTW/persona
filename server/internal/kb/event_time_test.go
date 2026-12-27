@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"pgregory.net/rapid"
 )
 
 func TestEventEffectiveEndAtAndURLParsing(t *testing.T) {
@@ -197,4 +199,115 @@ func TestEventMetadataCacheMatchesFullReadWithDerivedMeta(t *testing.T) {
 	if strings.Contains(string(raw), "derived") {
 		t.Fatalf("derived fields leaked into JSON: %s", raw)
 	}
+}
+
+func TestEventJoinURLWrappedFormatsAndMinutePrecisionISOEnd(t *testing.T) {
+	start := time.Date(2026, 12, 22, 0, 30, 0, 0, time.UTC)
+
+	urlCases := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{
+			name:    "chinese label with fullwidth colon",
+			content: "地点：Room 4B\n会议链接：https://meetings.example.com/j/123456",
+			want:    "https://meetings.example.com/j/123456",
+		},
+		{
+			name:    "ascii label without space",
+			content: "URL:https://meetings.example.com/j/654321?pwd=abc",
+			want:    "https://meetings.example.com/j/654321?pwd=abc",
+		},
+		{
+			name:    "markdown link",
+			content: "Please click [Join Meeting](https://meetings.example.com/j/777888) on time.",
+			want:    "https://meetings.example.com/j/777888",
+		},
+		{
+			name:    "parenthesized and CJK bracketed links",
+			content: "会议室（https://meetings.example.com/j/999000）",
+			want:    "https://meetings.example.com/j/999000",
+		},
+		{
+			name:    "markdown link with balanced parentheses in URL",
+			content: "[Room Doc](https://docs.example.com/wiki/Room_(4B))",
+			want:    "https://docs.example.com/wiki/Room_(4B)",
+		},
+	}
+	for _, tc := range urlCases {
+		t.Run(tc.name, func(t *testing.T) {
+			it := &Item{Kind: KindEvent, ID: "ev-url", Title: "Sync", At: start, Content: tc.content}
+			if got := it.EffectiveURL(); got != tc.want {
+				t.Fatalf("EffectiveURL() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	isoCases := []struct {
+		name    string
+		content string
+		want    time.Time
+	}{
+		{
+			name:    "minute precision ISO with numeric offset",
+			content: "End: 2026-12-21T18:00-08:00",
+			want:    time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC),
+		},
+		{
+			name:    "minute precision ISO with Z",
+			content: "End: 2026-12-22T02:15Z",
+			want:    time.Date(2026, 12, 22, 2, 15, 0, 0, time.UTC),
+		},
+	}
+	for _, tc := range isoCases {
+		t.Run(tc.name, func(t *testing.T) {
+			it := &Item{Kind: KindEvent, ID: "ev-iso", Title: "Sync", At: start, Content: tc.content}
+			if got := it.EffectiveEndAt(time.UTC); !got.Equal(tc.want) {
+				t.Fatalf("EffectiveEndAt() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRapidEventJoinURLAndISOEndExtraction(t *testing.T) {
+	wrappers := [][2]string{
+		{"会议链接：", ""},
+		{"URL:", ""},
+		{"[Join](", ")"},
+		{"(", ")"},
+		{"（", "）"},
+		{"【", "】"},
+		{"<", ">"},
+		{"Join at ", "."},
+	}
+	paths := []string{"/j/123", "/room/abc-1", "/wiki/Room_(4B)", "/call?id=42&mode=hd"}
+	rapid.Check(t, func(rt *rapid.T) {
+		scheme := rapid.SampledFrom([]string{"http", "https"}).Draw(rt, "scheme")
+		host := rapid.SampledFrom([]string{"meet.example.com", "vc.example.org"}).Draw(rt, "host")
+		path := rapid.SampledFrom(paths).Draw(rt, "path")
+		wrap := rapid.SampledFrom(wrappers).Draw(rt, "wrapper")
+		wantURL := scheme + "://" + host + path
+
+		start := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+		addMin := rapid.IntRange(1, 480).Draw(rt, "add_min")
+		offHours := rapid.IntRange(-11, 12).Draw(rt, "off_hours")
+		loc := time.FixedZone("OFF", offHours*3600)
+		wantEnd := start.Add(time.Duration(addMin) * time.Minute)
+		endStr := wantEnd.In(loc).Format("2006-01-02T15:04Z07:00")
+
+		it := &Item{
+			Kind:    KindEvent,
+			ID:      "ev-rapid",
+			Title:   "Sync",
+			At:      start,
+			Content: "End: " + endStr + "\n" + wrap[0] + wantURL + wrap[1],
+		}
+		if got := it.EffectiveURL(); got != wantURL {
+			rt.Fatalf("EffectiveURL() = %q, want %q (content=%q)", got, wantURL, it.Content)
+		}
+		if got := it.EffectiveEndAt(time.UTC); !got.Equal(wantEnd) {
+			rt.Fatalf("EffectiveEndAt() = %v, want %v (endStr=%q)", got, wantEnd, endStr)
+		}
+	})
 }
