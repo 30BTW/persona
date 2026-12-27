@@ -545,6 +545,49 @@ describe("audio-clock avatar frame scheduler", () => {
     expect(nextGen.closed).toBe(true);
     expect(sched.pendingCount).toBe(0);
   });
+
+  it("clears a superseded awaiting generation when a newer reply plays and ignores late voiceArrived from older generations", () => {
+    const sched = new AvatarSchedule<FakePicture>();
+    const g2 = new FakePicture("g2");
+    const idleAfter = new FakePicture("idleAfter");
+
+    sched.add({ gen: 2, ptsUs: 8_000_000 }, g2);
+    sched.add({ gen: 0, ptsUs: 8_100_000 }, idleAfter);
+
+    // Reply gen 1 audio arrives first and arms `awaiting`, then gen 2 starts playing directly.
+    sched.voiceArrived({ gen: 1, ptsUs: 5_000_000 }, 1000);
+    const d1 = sched.next({ gen: 2, ptsUs: 8_000_000 }, 1100);
+    expect(d1.show?.picture.id).toBe("g2");
+    expect(d1.clock).toEqual({ kind: "voice", stamp: { gen: 2, ptsUs: 8_000_000 } });
+
+    // Once gen 2 finishes, the idle clock must continue forward from 8s rather than jumping back to gen 1's 5s.
+    const d2 = sched.next(null, 1200);
+    expect(d2.clock).toEqual({ kind: "idle", ptsUs: 8_100_000 });
+    expect(d2.show?.picture.id).toBe("idleAfter");
+
+    // A late voiceArrived for superseded gen 1 must not re-arm awaiting or pull the idle clock backward.
+    sched.voiceArrived({ gen: 1, ptsUs: 4_000_000 }, 1250);
+    const idleLater = new FakePicture("idleLater");
+    sched.add({ gen: 0, ptsUs: 8_200_000 }, idleLater);
+    const d3 = sched.next(null, 1300);
+    expect(d3.clock).toEqual({ kind: "idle", ptsUs: 8_200_000 });
+    expect(d3.show?.picture.id).toBe("idleLater");
+
+    sched.reset();
+  });
+
+  it("advances newestGen from active voice playhead so clear() without explicit gen drops late decoded frames", () => {
+    const sched = new AvatarSchedule<FakePicture>();
+
+    // Active reply gen 3 audio is heard before any decoded video frame arrives.
+    sched.next({ gen: 3, ptsUs: 1_000_000 }, 1000);
+    sched.clear();
+    expect(sched.cut).toBe(3);
+
+    const lateFrame = new FakePicture("lateGen3");
+    expect(sched.add({ gen: 3, ptsUs: 1_040_000 }, lateFrame)).toBe(false);
+    expect(lateFrame.closed).toBe(true);
+  });
 });
 
 // ── 4. Opus & H.264 decoder lifecycle ──
