@@ -235,6 +235,14 @@ def check_repository_hosts_floor(manifest):
                          f"Hub build that accepts them (later than {REPOSITORY_HOSTS_REFUSED_BUILD})")
 
 
+def check_fields_floor(manifest):
+    """Refuse a manifest with a field old Hubs do not know when it names no Hub build: they cannot read it at all."""
+    newer = sorted(manifest.keys() - LEGACY_MANIFEST_FIELDS)
+    if newer and persona_floor(manifest) == 0:
+        raise ValueError(f"top-level fields {', '.join(newer)} require engines.persona >= the first published Hub build "
+                         "that knows them")
+
+
 def needs_fallback(manifest, previous):
     # Older Hubs parse the top-level manifest before looking at releases. A renamed extension
     # that claims compatibility with an unknown permission makes them reject the entire catalog.

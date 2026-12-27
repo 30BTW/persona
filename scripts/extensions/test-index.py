@@ -40,6 +40,18 @@ class RepositoryHostsFloorTests(unittest.TestCase):
         self.assertFalse(catalog.needs_fallback(dict(manifest([]), contributes={}), previous))
 
 
+class FieldsFloorTests(unittest.TestCase):
+    def test_a_field_older_hubs_do_not_know_needs_a_floor(self):
+        """Publication refuses such a manifest, and with it every extension's, so a PR has to refuse it first."""
+        base = {"manifest_version": 1, "id": "demo", "name": "Demo", "version": "1.0.0"}
+        newer = dict(base, upgrade={"writer_drain": True})
+        for engines in ({}, {"extension_protocol": 1}, {"persona": "<209912312359"}):
+            with self.subTest(engines=engines), self.assertRaisesRegex(ValueError, "upgrade require engines.persona"):
+                catalog.check_fields_floor(dict(newer, engines=engines))
+            catalog.check_fields_floor(dict(base, engines=engines))
+        catalog.check_fields_floor(dict(newer, engines={"persona": ">=202612230819"}))
+
+
 class CatalogTests(CatalogFixture, unittest.TestCase):
     def test_valid_single_catalog(self):
         self.assertTrue(index.check(self.catalog_path))
