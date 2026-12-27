@@ -39,8 +39,8 @@ func (e *Engine) Matches(kind, id, query string, limit int) []Match {
 	look := func(p string, msgs bool) {
 		var raw []byte
 		var err error
-		if base := filepath.Base(p); kind == KindRecording && base != "summary.md" && base != "minutes.md" && base != recapMarkdown && base != photosText {
-			raw = e.Store.recordingSearchText(recording, base) // the uploaded files, as committed (summary, minutes, recap and photos are the hub's)
+		if base := filepath.Base(p); kind == KindRecording && base != "summary.md" && base != "minutes.md" && base != recapMarkdown && base != photosText && base != artifactsText {
+			raw = e.Store.recordingSearchText(recording, base) // the uploaded files, as committed (summary, minutes, recap, photos and artifacts are the hub's)
 		} else if kind == KindProject && (filepath.Base(p) == "log.md" || isProjectLogShardPath(p)) {
 			var ok bool
 			raw, ok, err = readRegularFileStrict(p)
@@ -134,7 +134,7 @@ func (e *Engine) Matches(kind, id, query string, limit int) []Match {
 			}
 		}
 	case KindRecording:
-		for _, f := range []string{"summary.md", "minutes.md", recapMarkdown, "transcript.md", photosText, "meta.json"} {
+		for _, f := range []string{"summary.md", "minutes.md", recapMarkdown, "transcript.md", photosText, artifactsText, "meta.json"} {
 			look(e.Store.path(kind, id, f), false)
 		}
 	case KindTopic:

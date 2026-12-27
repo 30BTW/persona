@@ -511,6 +511,10 @@ func CloneEntry(en Entry) Entry {
 func copyEntry(en *Entry) Entry {
 	out := *en
 	out.Tags = slices.Clone(en.Tags)
+	if en.MeetingRef != nil {
+		ref := *en.MeetingRef
+		out.MeetingRef = &ref
+	}
 	if en.Sources != nil {
 		sources := make([]kbwire.ProjectSource, len(en.Sources))
 		for i, src := range en.Sources {
