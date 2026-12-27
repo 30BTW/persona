@@ -148,6 +148,31 @@ func TestSegmentRetirementWaitsForRuntimeApprovalToSettle(t *testing.T) {
 	}
 }
 
+// Kiro's companion runs the assistant (caps.assistant) and names its own agent "kiro": a new conversation, a model change
+// and a switch away from one need an execution identity for it, never unknown_engine (0.27 conversation segments).
+func TestSegmentCheckNamesTheKiroRuntime(t *testing.T) {
+	n, _ := runtimeNode(t)
+	runtime := dialRuntime(t, n, map[string]any{"runtime": "kiro", "name": "Kiro CLI", "launcher": "kiro",
+		"caps":      map[string]any{"start": true, "send": true, "interrupt": true, "assistant": true, "supervision_policy": true},
+		"launchers": []map[string]any{{"name": "kiro", "agent": "kiro", "assistant": true}}})
+	raw, err := nodeCall(t, n, "assistant.segment.check", map[string]any{"launcher": "kiro"})
+	if err != nil {
+		t.Fatalf("assistant.segment.check(kiro): %v", err)
+	}
+	var target struct {
+		Engine      string `json:"engine"`
+		Registered  bool   `json:"registered"`
+		Supervision bool   `json:"supervision_policy"`
+		Prepare     bool   `json:"prepare"`
+	}
+	if json.Unmarshal(raw, &target) != nil || target.Engine != "kiro|runtime:kiro" || !target.Registered || !target.Supervision || !target.Prepare {
+		t.Fatalf("kiro runtime target: %s", raw)
+	}
+	if len(runtime.got("session.start")) != 0 || len(runtime.got("session.send")) != 0 {
+		t.Fatal("checking execution identity started or sent a turn")
+	}
+}
+
 func TestSegmentCheckKeepsRuntimeIdentitySeparateWithoutStartingItsCLI(t *testing.T) {
 	n, _ := runtimeNode(t)
 	hello := assistantRuntimeHello()

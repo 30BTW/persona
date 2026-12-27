@@ -44,7 +44,7 @@ func (e *LauncherOtherKind) RpcError(l i18n.Lang) *rpc.Error {
 // as the node tells a conversation's kind.
 func AssistantKind(agent string) string {
 	switch agent {
-	case "claude", "codex", "agy", "pi", "opencode", "omp", "dsh", "grok", "gemini", "qwen", "kimi", "droid", "cursor", "traex":
+	case "claude", "codex", "agy", "pi", "opencode", "omp", "dsh", "grok", "gemini", "qwen", "kimi", "droid", "cursor", "traex", "kiro":
 		return agent
 	}
 	return ""

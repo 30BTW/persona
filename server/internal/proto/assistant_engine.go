@@ -19,7 +19,7 @@ func SessionEngineAgent(row Session) string {
 func AssistantEngineKind(identity string) string {
 	kind, path, hasPath := strings.Cut(identity, "|")
 	switch kind {
-	case "claude", "codex", "agy", "pi", "opencode", "omp", "dsh", "grok", "gemini", "qwen", "kimi", "droid", "cursor", "traex":
+	case "claude", "codex", "agy", "pi", "opencode", "omp", "dsh", "grok", "gemini", "qwen", "kimi", "droid", "cursor", "traex", "kiro":
 	default:
 		return ""
 	}
