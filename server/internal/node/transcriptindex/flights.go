@@ -145,8 +145,10 @@ func (g *FlightGroup[K, V]) Do(ctx context.Context, key K, timeout time.Duration
 					delete(g.flights, key)
 				}
 				delete(g.active, f)
-				if f.invalidated || (err == nil && ctxErr != nil) {
+				if f.invalidated {
 					res, err = zero, context.Canceled
+				} else if err == nil && ctxErr != nil {
+					res, err = zero, ctxErr
 				}
 				f.res = res
 				f.err = err

@@ -129,6 +129,55 @@ func TestFlightGroupNilAndPanicRecovery(t *testing.T) {
 	}
 }
 
+func TestFlightGroupTimeoutPreservesDeadlineExceeded(t *testing.T) {
+	var fg FlightGroup[string, string]
+
+	// When the bounded flight timeout elapses and fn returns (val, nil) afterward,
+	// Do must report context.DeadlineExceeded instead of rewriting it to context.Canceled.
+	v, err := fg.Do(t.Context(), "k-timeout-nil", time.Millisecond, nil, func(fctx context.Context) (string, error) {
+		<-fctx.Done()
+		return "late-result", nil
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || v != "" {
+		t.Fatalf("timed-out flight with nil err = (%q, %v), want (\"\", context.DeadlineExceeded)", v, err)
+	}
+
+	// Explicit invalidation still reports context.Canceled even if the flight also timed out.
+	timedOut := make(chan struct{})
+	release := make(chan struct{})
+	type result struct {
+		val string
+		err error
+	}
+	resCh := make(chan result, 1)
+	go func() {
+		val, err := fg.Do(t.Context(), "k-timeout-invalidated", time.Millisecond, nil, func(fctx context.Context) (string, error) {
+			<-fctx.Done()
+			close(timedOut)
+			<-release
+			return "stale", nil
+		})
+		resCh <- result{val, err}
+	}()
+	<-timedOut
+	fg.InvalidateCancel(func(k string) bool { return k == "k-timeout-invalidated" })
+	close(release)
+	got := <-resCh
+	if !errors.Is(got.err, context.Canceled) || got.val != "" {
+		t.Fatalf("invalidated timed-out flight = (%q, %v), want (\"\", context.Canceled)", got.val, got.err)
+	}
+
+	// A non-nil worker error on a non-invalidated timed-out flight is preserved.
+	sentinel := errors.New("backend failure")
+	v, err = fg.Do(t.Context(), "k-timeout-err", time.Millisecond, nil, func(fctx context.Context) (string, error) {
+		<-fctx.Done()
+		return "", sentinel
+	})
+	if !errors.Is(err, sentinel) || v != "" {
+		t.Fatalf("timed-out flight with explicit err = (%q, %v), want (\"\", sentinel)", v, err)
+	}
+}
+
 func TestAgyScreenErrorBookBoundsAndDefaultCleanPath(t *testing.T) {
 	var book AgyScreenErrorBook
 	step := AgyScreenErrorStep("conv-1", 1, "err", time.Now())
