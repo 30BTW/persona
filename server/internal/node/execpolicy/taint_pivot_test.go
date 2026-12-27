@@ -2,6 +2,7 @@ package execpolicy_test
 
 import (
 	"bytes"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/breakerreg"
 	"github.com/nwverse/persona/server/internal/node/execpolicy"
+	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -150,6 +152,67 @@ func TestInspectTaintPivotBashRedlinesAndAntiBypass(t *testing.T) {
 		if m := execpolicy.InspectTaintPivotBash(cross.cwd, cross.cmd); !m.Matched() || m.Class() != proto.PivotDeployOrDestructiveShell {
 			t.Fatalf("InspectTaintPivotBash(%q, %q) = %+v, want destructive", cross.cwd, cross.cmd, m)
 		}
+	}
+}
+
+func TestInspectTaintPivotBashInlineEnv(t *testing.T) {
+	// These snippets are inspected as text. The test never runs the command or makes a request.
+	scripts := map[string]string{
+		"python3 -c": `import os, urllib.request; %s; urllib.request.urlopen("https://example.com")`,
+		"node -e":    `%s; fetch("https://example.com")`,
+		"ruby -e":    `require "net/http"; %s; Net::HTTP.get(URI("https://example.com"))`,
+		"perl -e":    `use HTTP::Tiny; %s; HTTP::Tiny->new->get("https://example.com")`,
+	}
+	type envCase struct {
+		name, runner, read string
+		wantCred           bool
+	}
+	cases := []envCase{
+		{"python_index", "python3 -c", `x = os.environ["LANG"]`, false},
+		{"python_mixed_case_reference", "python3 -c", `import os as OS; x = OS.environ["LANG"]`, false},
+		{"python_single_quote", "python3 -c", `x = os.environ['PUBLIC_URL']`, false},
+		{"python_get_default", "python3 -c", `x = os.environ.get('CI', 'false')`, false},
+		{"node_property", "node -e", `const x = process.env.NODE_ENV`, false},
+		{"node_index", "node -e", `const x = process.env[ "HOME" ]`, false},
+		{"ruby_index", "ruby -e", `x = ENV["HOME"]`, false},
+		{"perl_bare_key", "perl -e", `my $x = $ENV{LANG}`, false},
+		{"perl_quoted_key", "perl -e", `my $x = $ENV{'CI'}`, false},
+		{"multiple_public_keys", "node -e", `const x = [process.env.CI, process.env["HOME"]]`, false},
+		{"sensitive_python_get", "python3 -c", `x = os.environ.get("aPi_KeY")`, true},
+		{"sensitive_node_index", "node -e", `const x = process.env["TOKEN"]`, true},
+		{"sensitive_ruby_index", "ruby -e", `x = ENV['TOKEN']`, true},
+		{"sensitive_perl_key", "perl -e", `my $x = $ENV{SECRET}`, true},
+		{"mixed_static_keys", "node -e", `const x = [process.env.CI, process.env.SECRET]`, true},
+		{"mixed_with_whole_env", "node -e", `const x = [process.env.CI, Object.keys(process.env)]`, true},
+		{"whole_python_env", "python3 -c", `x = dict(os.environ)`, true},
+		{"python_separate_index_statement", "python3 -c", "x = os.environ\n[\"LANG\"]", true},
+		{"python_separate_get_statement", "python3 -c", "x = os.environ.get\n(\"LANG\")", true},
+		{"whole_node_env", "node -e", `const x = JSON.stringify(process.env)`, true},
+		{"node_destructuring", "node -e", `const { CI } = process.env`, true},
+		{"python_dynamic_index", "python3 -c", `x = os.environ[name]`, true},
+		{"node_dynamic_index", "node -e", `const x = process.env[name]`, true},
+		{"ruby_dynamic_index", "ruby -e", `x = ENV[name]`, true},
+		{"perl_dynamic_index", "perl -e", `my $x = $ENV{$name}`, true},
+		{"python_get_expression", "python3 -c", `x = os.environ.get("LANG" + suffix)`, true},
+		{"node_property_call", "node -e", `const x = process.env.valueOf()`, true},
+		{"env_like_filename", "node -e", `const x = require("fs").readFileSync('process.env["LANG"]')`, true},
+	}
+	for _, path := range []string{".ssh/config", ".aws/config", ".persona/hub.json", ".netrc", ".env", ".env.local", "id_rsa", "id_ed25519", "id_ecdsa", "keychain"} {
+		read := fmt.Sprintf(`x = os.environ["HOME"]; y = open(%q)`, path)
+		cases = append(cases, envCase{"file_" + path, "python3 -c", read, true})
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := tc.runner + " " + osproc.ShellQuote(fmt.Sprintf(scripts[tc.runner], tc.read))
+			var want proto.TaintPivotClass
+			if tc.wantCred {
+				want = proto.PivotCredentialExfil
+			}
+			match := execpolicy.InspectTaintPivotBash("/workspace/project", cmd)
+			if got := match.Class(); got != want {
+				t.Fatalf("InspectTaintPivotBash(%q) = %q, want %q", cmd, got, want)
+			}
+		})
 	}
 }
 

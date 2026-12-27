@@ -1192,10 +1192,9 @@ func (in *taintShellInspector) inspectInlineCode(prog, code string, scope *shell
 		hasNet = true
 	}
 	hasCred := rc || containsAny(lower,
-		".ssh", ".aws", ".persona/hub.json", ".netrc", ".env",
-		"id_rsa", "id_ed25519", "id_ecdsa", "os.environ", "process.env",
-		"$env{", "env[", "keychain",
-	)
+		".ssh", ".aws", ".persona/hub.json", ".netrc",
+		"id_rsa", "id_ed25519", "id_ecdsa", "keychain",
+	) || inlineCodeAccessesSensitiveEnv(lower) || inlineCodeMentionsDotEnvFile(prog, lower)
 	if hasNet && inlineCodeTargetsExternal(stripped) {
 		sendsNet = true
 	}
@@ -1204,6 +1203,141 @@ func (in *taintShellInspector) inspectInlineCode(prog, code string, scope *shell
 		return true, true
 	}
 	return hasCred, sendsNet
+}
+
+// inlineCodeAccessesSensitiveEnv requires every reference to resolve to a
+// static, non-sensitive key before treating the environment reads as harmless.
+func inlineCodeAccessesSensitiveEnv(stripped string) bool {
+	lower := strings.ToLower(stripped)
+	for _, marker := range []string{"os.environ", "process.env", "env[", "$env{"} {
+		for rest := lower; ; {
+			before, after, found := strings.Cut(rest, marker)
+			if !found {
+				break
+			}
+			rest = after
+			if marker == "env[" && strings.HasSuffix(before, "process.") {
+				continue // checked as process.env above
+			}
+			if len(before) > 0 {
+				ch := before[len(before)-1]
+				if inlineEnvNameByte(ch) || ch == '$' || ch == '\\' || ch >= 0x80 {
+					return true
+				}
+			}
+			if key, ok := inlineEnvStaticKey(marker, after); !ok || isSensitiveEnvVar(key) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func inlineEnvStaticKey(marker, rest string) (string, bool) {
+	if marker == "os.environ" {
+		// A newline can end the Python expression before the next token.
+		rest = strings.TrimLeft(rest, " \t")
+	} else {
+		rest = strings.TrimSpace(rest)
+	}
+	end := "]"
+	switch {
+	case marker == "process.env" && strings.HasPrefix(rest, "."):
+		key, tail := inlineEnvIdentifier(strings.TrimSpace(rest[1:]), true)
+		// A Unicode character or escape may continue the JavaScript identifier.
+		if tail != "" && (tail[0] >= 0x80 || tail[0] == '\\') {
+			return "", false
+		}
+		return key, key != "" && !inlineEnvPropertyCall(tail)
+	case marker == "os.environ" && strings.HasPrefix(rest, ".get"):
+		args, ok := strings.CutPrefix(strings.TrimLeft(rest[len(".get"):], " \t"), "(")
+		if !ok {
+			return "", false
+		}
+		rest, end = args, ",)"
+	case marker == "$env{":
+		if key, tail := inlineEnvIdentifier(rest, false); key != "" && strings.HasPrefix(strings.TrimSpace(tail), "}") {
+			return key, true
+		}
+		end = "}"
+	case marker == "env[":
+		// The opening bracket is part of the marker.
+	default:
+		index, ok := strings.CutPrefix(rest, "[")
+		if !ok {
+			return "", false
+		}
+		rest = index
+	}
+
+	rest = strings.TrimSpace(rest)
+	if rest == "" || (rest[0] != '"' && rest[0] != '\'') {
+		return "", false
+	}
+	key, tail, found := strings.Cut(rest[1:], rest[:1])
+	if !found || strings.ContainsAny(key, "\\\r\n\x00") {
+		return "", false
+	}
+	if (marker == "env[" || marker == "$env{") && rest[0] == '"' && strings.ContainsAny(key, "$@#") {
+		return "", false // Ruby and Perl double-quoted keys can interpolate.
+	}
+	tail = strings.TrimSpace(tail)
+	if tail == "" || !strings.ContainsRune(end, rune(tail[0])) {
+		return "", false
+	}
+	return key, marker != "process.env" || !inlineEnvPropertyCall(tail[1:])
+}
+
+func inlineEnvIdentifier(text string, allowDollar bool) (string, string) {
+	if text != "" && '0' <= text[0] && text[0] <= '9' {
+		return "", text
+	}
+	for i := 0; i < len(text); i++ {
+		ch := text[i]
+		if !inlineEnvNameByte(ch) && !(allowDollar && ch == '$') {
+			return text[:i], text[i:]
+		}
+	}
+	return text, ""
+}
+
+func inlineEnvNameByte(ch byte) bool {
+	return 'a' <= ch && ch <= 'z' || '0' <= ch && ch <= '9' || ch == '_'
+}
+
+func inlineEnvPropertyCall(tail string) bool {
+	// An invoked property may be an inherited method on the environment object.
+	tail = strings.TrimSpace(tail)
+	tail = strings.TrimSpace(strings.TrimPrefix(tail, "?."))
+	return tail != "" && (tail[0] == '(' || tail[0] == '`')
+}
+
+func inlineCodeMentionsDotEnvFile(prog, lower string) bool {
+	if !strings.Contains(lower, ".env") {
+		return false
+	}
+	isPy := strings.HasPrefix(prog, "python")
+	isJS := prog == "node" || prog == "nodejs"
+	for i := 0; i < len(lower); {
+		switch ch := lower[i]; {
+		case ch == '"' || ch == '\'' || (ch == '`' && !isPy):
+			end := skipInlineQuote(lower, i, isPy)
+			if strings.Contains(lower[i:end], ".env") {
+				return true
+			}
+			i = end
+		// The environment object spellings contain ".env" themselves.
+		case isPy && strings.HasPrefix(lower[i:], "os.environ"):
+			i += len("os.environ")
+		case isJS && strings.HasPrefix(lower[i:], "process.env"):
+			i += len("process.env")
+		case strings.HasPrefix(lower[i:], ".env"):
+			return true
+		default:
+			i++
+		}
+	}
+	return false
 }
 
 func inlineCodeTargetsExternal(code string) bool {
