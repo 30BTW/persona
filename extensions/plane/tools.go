@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -45,62 +46,89 @@ var actionTools = []tool{
 }
 
 func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		trimmed = []byte(`{}`)
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
+	if err := checkStrictJSONObject(trimmed, maxArgsBytes, true, true); err != nil {
+		return fmt.Errorf("invalid arguments: %w", err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
 		return fmt.Errorf("invalid arguments: %w", err)
 	}
-	if dec.More() {
+	if _, err := dec.Token(); err != io.EOF {
 		return errors.New("invalid arguments: trailing JSON value")
 	}
 	return nil
 }
 
-func (a *app) workspaceName(value string) (string, error) {
+func resolveWorkspace(value, fallback string) (string, error) {
 	if value == "" {
-		value = a.workspace
+		value = fallback
 	}
 	return value, validSlug(value)
 }
 
+func (a *app) workspaceName(value string) (string, error) {
+	_, defaultWS, _, _, _ := a.snapshot()
+	return resolveWorkspace(value, defaultWS)
+}
+
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	var in struct {
-		WorkspaceSlug string `json:"workspace_slug"`
-		ProjectID     string `json:"project_id"`
-		WorkItemID    string `json:"work_item_id"`
-		Cursor        string `json:"cursor"`
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	if err := decode(raw, &in); err != nil {
-		return "", err
-	}
-	workspace, err := a.workspaceName(in.WorkspaceSlug)
-	if err != nil {
-		return "", err
-	}
+	c, defaultWS, _, _, gen := a.snapshot()
 	switch name {
 	case "plane_projects":
-		page, err := a.client.projects(ctx, workspace, in.Cursor)
-		a.record(err)
+		var in struct {
+			WorkspaceSlug string `json:"workspace_slug"`
+			Cursor        string `json:"cursor"`
+		}
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		workspace, err := resolveWorkspace(in.WorkspaceSlug, defaultWS)
+		if err != nil {
+			return "", err
+		}
+		page, err := c.projects(ctx, workspace, in.Cursor)
+		a.record(gen, err)
 		if err != nil {
 			return "", err
 		}
 		var b strings.Builder
 		for _, project := range page.Results {
-			fmt.Fprintf(&b, "- %s (%s): project ID %s\n", clipText(project.Name, 500), project.Identifier, project.ID)
+			fmt.Fprintf(&b, "- %s (%s): project ID %s\n",
+				clipText(sanitizeInline(project.Name), 500),
+				clipText(sanitizeInline(project.Identifier), 64),
+				clipText(sanitizeInline(project.ID), 128),
+			)
 		}
 		if len(page.Results) == 0 {
 			b.WriteString("No projects in this workspace.\n")
 		}
-		if page.NextPageResults {
+		if page.NextPageResults && page.NextCursor != "" && validCursor(page.NextCursor) == nil {
 			fmt.Fprintf(&b, "Next cursor: %s\n", page.NextCursor)
 		}
 		return clipText(b.String(), 90000), nil
 	case "plane_work_items":
-		page, err := a.client.workItems(ctx, workspace, in.ProjectID, in.Cursor)
-		a.record(err)
+		var in struct {
+			WorkspaceSlug string `json:"workspace_slug"`
+			ProjectID     string `json:"project_id"`
+			Cursor        string `json:"cursor"`
+		}
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		workspace, err := resolveWorkspace(in.WorkspaceSlug, defaultWS)
+		if err != nil {
+			return "", err
+		}
+		page, err := c.workItems(ctx, workspace, in.ProjectID, in.Cursor)
+		a.record(gen, err)
 		if err != nil {
 			return "", err
 		}
@@ -111,13 +139,25 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if len(page.Results) == 0 {
 			b.WriteString("No work items in this project.\n")
 		}
-		if page.NextPageResults {
+		if page.NextPageResults && page.NextCursor != "" && validCursor(page.NextCursor) == nil {
 			fmt.Fprintf(&b, "Next cursor: %s\n", page.NextCursor)
 		}
 		return clipText(b.String(), 90000), nil
 	case "plane_work_item":
-		item, err := a.client.workItem(ctx, workspace, in.ProjectID, in.WorkItemID)
-		a.record(err)
+		var in struct {
+			WorkspaceSlug string `json:"workspace_slug"`
+			ProjectID     string `json:"project_id"`
+			WorkItemID    string `json:"work_item_id"`
+		}
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		workspace, err := resolveWorkspace(in.WorkspaceSlug, defaultWS)
+		if err != nil {
+			return "", err
+		}
+		item, err := c.workItem(ctx, workspace, in.ProjectID, in.WorkItemID)
+		a.record(gen, err)
 		if err != nil {
 			return "", err
 		}
@@ -128,12 +168,21 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 
 func formatItem(item workItem, detail bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "- Work item #%d: %s\n  ID: %s | project: %s | state: %s (%s) | priority: %s | due: %s\n", item.SequenceID, clipText(item.Name, 500), item.ID, item.Project, item.State.Name, item.State.ID, item.Priority, item.TargetDate)
+	fmt.Fprintf(&b, "- Work item #%d: %s\n  ID: %s | project: %s | state: %s (%s) | priority: %s | due: %s\n",
+		item.SequenceID,
+		clipText(sanitizeInline(item.Name), 500),
+		clipText(sanitizeInline(item.ID), 128),
+		clipText(sanitizeInline(item.Project), 128),
+		clipText(sanitizeInline(item.State.Name), 100),
+		clipText(sanitizeInline(item.State.ID), 128),
+		clipText(sanitizeInline(item.Priority), 32),
+		clipText(sanitizeInline(item.TargetDate), 32),
+	)
 	if detail {
-		if text := itemDescription(item); text != "" {
+		if text := sanitizeBody(itemDescription(item)); strings.TrimSpace(text) != "" {
 			b.WriteString("\nDescription:\n" + clipText(text, 30000) + "\n")
 		}
-		b.WriteString("Updated: " + item.UpdatedAt + "\n")
+		b.WriteString("Updated: " + clipText(sanitizeInline(item.UpdatedAt), 64) + "\n")
 	}
 	return b.String()
 }
@@ -141,6 +190,9 @@ func formatItem(item workItem, detail bool) string {
 func validDate(value string) error {
 	if value == "" {
 		return nil
+	}
+	if len(value) != 10 {
+		return errors.New("target_date must be a valid YYYY-MM-DD date")
 	}
 	if _, err := time.Parse("2006-01-02", value); err != nil {
 		return errors.New("target_date must be a valid YYYY-MM-DD date")

@@ -38,9 +38,13 @@ type entityRef struct {
 }
 
 func (r *entityRef) UnmarshalJSON(data []byte) error {
+	if strings.TrimSpace(string(data)) == "null" {
+		*r = entityRef{}
+		return nil
+	}
 	var id string
 	if json.Unmarshal(data, &id) == nil {
-		r.ID = id
+		*r = entityRef{ID: id}
 		return nil
 	}
 	type alias entityRef
