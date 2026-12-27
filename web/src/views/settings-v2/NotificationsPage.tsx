@@ -8,7 +8,7 @@
 // 5. Message Sources (lazy-loaded Messages sidebar entry, discovered sources, AI assistants & coding Agents mix)
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { formatDate, t } from "../../i18n";
-import { api, errorText, isAbort, onCredentialChange } from "../../lib/api";
+import { api, isAbort, onCredentialChange } from "../../lib/api";
 import { setAttentionSoundEnabled, useAttentionSoundSetting } from "../../lib/attention";
 import { setIslandOn } from "../../lib/desktop-island";
 import type { DesktopIsland } from "../../lib/desktop-types";
@@ -55,6 +55,9 @@ import {
   Switch,
 } from "../settings/SettingsParts";
 import { WebPushSettings } from "../settings/WebPushSettings";
+import { plainErrorText } from "./plain-error-text";
+
+export { plainErrorText };
 
 const NotificationsMessagesCard = lazyPage(() =>
   import("./NotificationsMessagesCard").then((m) => m.NotificationsMessagesCard),
@@ -115,14 +118,6 @@ function pushFailure(e: unknown): string {
     );
   }
   return t("settings-notifications.webpush_auto_failed", { error: plainErrorText(e) });
-}
-
-/** Keep the hub's own sentence for the reader, but drop the diagnostic `(HTTP 500, <request id>)` tail.
- *  zh-Hans and ja templates wrap `{detail}` in full-width parens, so accept both bracket forms. */
-export function plainErrorText(e: unknown): string {
-  const text = errorText(e).trim();
-  const withoutStatus = text.replace(/[(（]\s*HTTP\s*\d{3}[^)）]*[)）]\s*$/i, "").trim();
-  return withoutStatus || text;
 }
 
 export function NotificationsPage() {

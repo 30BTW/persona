@@ -192,7 +192,10 @@ describe("AssistantPage default computer", () => {
   });
 
   it.each([400, 500])("rolls back and exposes an alert when the hub refuses with HTTP %i", async (status) => {
-    putHandler = () => json({ error: status === 400 ? "unknown machine" : "save failed" }, status);
+    putHandler = () => json(
+      status === 400 ? { error: "unknown machine" } : { user_message: "save failed" },
+      status,
+    );
     await render();
     await choose("laptop");
     await flush();
@@ -204,7 +207,61 @@ describe("AssistantPage default computer", () => {
     const alert = host.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain("Couldn't save");
     expect(alert?.textContent).toContain(status === 400 ? "unknown machine" : "save failed");
+    expect(alert?.textContent).not.toMatch(/HTTP\s*\d{3}/);
     expect(runtimeReads).toEqual(["assistant"]);
+  });
+
+  it("keeps the page structure mounted and the retry button busy while a slow retry is in flight", async () => {
+    let assistantGets = 0;
+    let resolveRetry: ((response: Response) => void) | null = null;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      const path = url.pathname.replace(/^\/api\/v1/, "") + url.search;
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (path === "/assistant?view=main-runtime") {
+        return json({ session_id: "main", machine_id: "office", state: "running", source: "native", harness: "claude" });
+      }
+      if (path === "/assistant" && method === "GET") {
+        assistantGets += 1;
+        if (assistantGets === 1) return json({ user_message: "The assistant is unavailable" }, 500);
+        return new Promise<Response>((resolve) => { resolveRetry = resolve; });
+      }
+      return json({ error: "not found" }, 404);
+    }));
+
+    await render();
+
+    const alert = [...host.querySelectorAll<HTMLElement>('[role="alert"]')].find((a) =>
+      a.textContent?.includes("The assistant is unavailable"))!;
+    expect(alert).not.toBeNull();
+    expect(alert.textContent).not.toMatch(/HTTP\s*\d{3}/);
+    expect(hero()).not.toBeNull();
+
+    const retry = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Retry"))!;
+    await act(async () => retry.click());
+    await flush(3);
+
+    // The hero and surrounding sections stay mounted: no bare full-page Loading jump.
+    expect(hero()).not.toBeNull();
+    expect(
+      [...host.querySelectorAll<HTMLElement>('[role="alert"]')].some((a) =>
+        a.textContent?.includes("The assistant is unavailable")),
+    ).toBe(true);
+    const busyRetry = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Retry"))!;
+    expect(busyRetry.disabled).toBe(true);
+    expect(busyRetry.getAttribute("aria-busy")).toBe("true");
+    expect(assistantGets).toBe(2);
+
+    await act(async () => {
+      resolveRetry?.(json(profile("assistant", "office")));
+      await Promise.resolve();
+    });
+    await flush();
+
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(select().value).toBe("office");
   });
 
   it("rolls back when the hub response does not confirm the requested computer", async () => {

@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initI18n } from "../../i18n";
+import { initI18n, t } from "../../i18n";
 import { setToken } from "../../lib/api";
 import { setRosterDefault } from "../../lib/manager-choice";
 import { DEFAULT_MEMORY_QUALITY_SETTINGS } from "../../lib/memory-quality";
@@ -221,7 +221,7 @@ describe("MemoryPage", () => {
       if (url.includes("/assistant/directions/notes")) return json({ directions: [] });
       if (url.includes("/assistant/memory?view=cards")) {
         memoryCall += 1;
-        if (failNextMemoryLoad) return json({ error: "memory refresh boom" }, 500);
+        if (failNextMemoryLoad) return json({ user_message: "memory refresh boom" }, 500);
         return json({
           files: [{
             name: "note.md",
@@ -284,6 +284,7 @@ describe("MemoryPage", () => {
     await flush();
 
     expect(host.textContent).toContain("memory refresh boom");
+    expect(host.textContent).not.toContain("HTTP 500");
     expect(host.textContent).toContain("Work note");
 
     failNextMemoryLoad = false;
@@ -665,5 +666,186 @@ describe("MemoryPage", () => {
     root = createRoot(host);
     await renderMemory();
     expect(host.querySelector('[data-settings-row="memory-turn-display-switch"]')).toBeNull();
+  });
+
+  it("keeps a loading state instead of the empty memory message while a slow retry is in flight", async () => {
+    let memoryCalls = 0;
+    let resolveRetry: ((response: Response) => void) | null = null;
+
+    vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/assistant/memory/dreams")) return json({ runs: [] });
+      if (url.includes("/assistant/directions/notes")) return json({ directions: [] });
+      if (url.includes("/assistant/memory?view=cards")) {
+        memoryCalls += 1;
+        if (memoryCalls === 1) return json({ user_message: "memory boom" }, 500);
+        return new Promise<Response>((resolve) => { resolveRetry = resolve; });
+      }
+      if (url.endsWith("/assistant") && (init?.method ?? "GET") === "GET") {
+        return json({ manager: "assistant", notes: "" });
+      }
+      return json({});
+    }));
+
+    await renderMemory();
+    const group = memoryGroup("memory-files");
+    expect(group.querySelector('[role="alert"]')).not.toBeNull();
+    expect(group.textContent).not.toContain(t("settings-assistantsettings.memory_empty"));
+    expect(group.textContent).not.toContain("HTTP 500");
+
+    const retry = [...group.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Retry"))!;
+    await act(async () => retry.click());
+    await flush(3);
+
+    // The slow retry must show a loader and never flash the empty state.
+    expect(resolveRetry).not.toBeNull();
+    expect(group.querySelector('[role="status"]')).not.toBeNull();
+    expect(group.textContent).not.toContain(t("settings-assistantsettings.memory_empty"));
+
+    await act(async () => {
+      resolveRetry?.(json({
+        files: [{
+          name: "note.md",
+          content: "",
+          card: { title: "Work note", category: "project", body: "Body", revision: "rev-1", edit_metadata: true },
+        }],
+      }));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(group.textContent).toContain("Work note");
+    expect(group.querySelector('[role="status"]')).toBeNull();
+    expect(memoryCalls).toBe(2);
+  });
+
+  it("keeps cached memories visible with a busy, non-repeating retry after a refresh failure", async () => {
+    let memoryCalls = 0;
+    let failNext = false;
+    let resolveRetry: ((response: Response) => void) | null = null;
+
+    vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.includes("/assistant/memory/dreams")) return json({ runs: [] });
+      if (url.includes("/assistant/directions/notes")) return json({ directions: [] });
+      if (url.includes("/assistant/memory?view=cards")) {
+        memoryCalls += 1;
+        if (failNext) return json({ user_message: "memory boom" }, 500);
+        if (memoryCalls === 4) {
+          return new Promise<Response>((resolve) => { resolveRetry = resolve; });
+        }
+        return json({
+          files: [{
+            name: "note.md",
+            content: "",
+            card: { title: "Work note", category: "project", body: "Body", revision: "rev-2", edit_metadata: true },
+          }],
+        });
+      }
+      if (url.includes("/assistant/memory/note.md") && method === "PATCH") {
+        return json({ error: "revision conflict" }, 409);
+      }
+      if (url.endsWith("/assistant") && method === "GET") {
+        return json({
+          manager: "assistant",
+          notes: "",
+          memory_dreaming: false,
+          memory_extension_standing_bytes: 4096,
+          task_lessons: false,
+        });
+      }
+      return json({});
+    }));
+
+    await renderMemory();
+
+    // Two conflict-driven refreshes: the second one fails while cached entries remain.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const rowBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes("Work note"))!;
+      await act(async () => rowBtn.click());
+      await flush();
+      const dialogBtn = (label: string) =>
+        [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) =>
+          b.textContent?.trim() === label)!;
+      await act(async () => dialogBtn("Edit").click());
+      const textarea = document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!;
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+        setter.call(textarea, `Edit ${attempt}`);
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      if (attempt === 1) failNext = true;
+      await act(async () => dialogBtn("Save").click());
+      await flush();
+      const closeBtn = document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"]')
+        ?? dialogBtn("Cancel");
+      await act(async () => closeBtn.click());
+      await flush();
+    }
+
+    const group = memoryGroup("memory-files");
+    expect(group.textContent).toContain("Work note");
+    expect(group.textContent).toContain("memory boom");
+    expect(group.textContent).not.toContain("HTTP 500");
+
+    // The next cards request (the retry) is held open until we release it.
+    failNext = false;
+    const retry = [...group.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Retry"))!;
+    await act(async () => retry.click());
+    await flush(3);
+
+    // The cached list stays, the retry button is busy and disabled, and a repeat click sends no new request.
+    expect(group.textContent).toContain("Work note");
+    expect(resolveRetry).not.toBeNull();
+    const busyRetry = [...group.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Retry"))!;
+    expect(busyRetry.disabled).toBe(true);
+    expect(busyRetry.getAttribute("aria-busy")).toBe("true");
+    await act(async () => busyRetry.click());
+    await flush();
+    expect(memoryCalls).toBe(4);
+
+    await act(async () => {
+      resolveRetry?.(json({
+        files: [{
+          name: "note.md",
+          content: "",
+          card: { title: "Work note", category: "project", body: "Body", revision: "rev-3", edit_metadata: true },
+        }],
+      }));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(group.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("labels a non-preset standing-memory option with a readable size instead of raw bytes", async () => {
+    vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/assistant/memory/dreams")) return json({ runs: [] });
+      if (url.includes("/assistant/directions/notes")) return json({ directions: [] });
+      if (url.includes("/assistant/memory?view=cards")) return json({ files: [] });
+      if (url.endsWith("/assistant") && (init?.method ?? "GET") === "GET") {
+        return json({
+          manager: "assistant",
+          notes: "",
+          memory_dreaming: true,
+          memory_extension_standing_bytes: 12288,
+          task_lessons: false,
+        });
+      }
+      return json({});
+    }));
+
+    await renderMemory();
+    const select = memoryGroup("memory-dreaming")
+      .querySelector<HTMLSelectElement>('[data-settings-row="standing-memory"] select')!;
+    const custom = select.querySelector<HTMLOptionElement>('option[value="12288"]')!;
+    expect(custom.textContent).toBe("12 KB");
+    expect(select.textContent).not.toContain("12288");
+    expect(select.value).toBe("12288");
   });
 });

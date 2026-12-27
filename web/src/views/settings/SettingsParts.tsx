@@ -332,11 +332,21 @@ export function Row({
 }
 
 /** A group's content that could not be read: what went wrong, and a button to read it again. */
-export function RowFailed({ text, retry, onRetry }: { text: React.ReactNode; retry: string; onRetry: () => void }) {
+export function RowFailed({
+  text,
+  retry,
+  onRetry,
+  busy = false,
+}: {
+  text: React.ReactNode;
+  retry: string;
+  onRetry: () => void;
+  busy?: boolean;
+}) {
   return (
     <div role="alert" className="flex items-center gap-3 px-4 py-3">
       <p className="min-w-0 flex-1 text-[12.5px] text-red">{text}</p>
-      <Button tone="secondary" icon="retry" onClick={onRetry}>
+      <Button tone="secondary" icon="retry" busy={busy} onClick={onRetry}>
         {retry}
       </Button>
     </div>

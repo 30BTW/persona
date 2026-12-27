@@ -19,7 +19,7 @@ import { connect, reset as resetStore } from "../../../lib/store";
 import { publicPlacementsSnapshot, type PublicPlacements, type WebPlacementPatch } from "../../../lib/ui-placements-client";
 import {
   uIPlacementID, uIPlacementManagerID, uIPlacementRegionID, uIPlacementRevision, uIPlacementScope,
-  type UIPlacementResolvedBucket, type UIPlacementTemplate, type UIPlacementVisibility,
+  type UIPlacementPatch, type UIPlacementResolvedBucket, type UIPlacementTemplate, type UIPlacementVisibility,
 } from "../../../lib/ui-placements-wire";
 import { InterfaceLayoutPage } from "../InterfaceLayoutPage";
 

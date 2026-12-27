@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { AssistantTimezone, useAssistantTimezone } from "../settings/AssistantTimezone";
-import { api, credentialOwner, errorText, isAbort, subscribeCredentialOwner } from "../../lib/api";
+import { api, credentialOwner, isAbort, subscribeCredentialOwner } from "../../lib/api";
 import { mainRuntimeDetails, type MainExecution } from "../../lib/main-runtime";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { Button, Loading } from "../../ui/atoms";
@@ -15,6 +15,7 @@ import { ConfigurationManager } from "../settings/ConfigurationManager";
 import { ManagersSettings } from "../settings/ManagersSettings";
 import { AssistantMachineControl, useAssistantMachine, useAssistantMachines } from "../settings/AssistantMachine";
 import { Group, Pill, Row } from "../settings/SettingsParts";
+import { plainErrorText } from "./plain-error-text";
 import { QuickStartSetupSection } from "./QuickStartSetupSection";
 
 interface AssistantOverviewState {
@@ -60,6 +61,7 @@ function AssistantPageInner({
   const [info, setInfo] = useState<AssistantOverviewState | null>(null);
   const [execution, setExecution] = useState<MainExecution | null>(null);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
   const persona = usePersona();
   const machines = useAssistantMachines(manager);
   const readAbort = useRef<AbortController | null>(null);
@@ -79,14 +81,21 @@ function AssistantPageInner({
     readAbort.current?.abort();
     const ac = new AbortController();
     readAbort.current = ac;
-    setError("");
+    setLoading(true);
+    // Keep a previous error banner mounted while a retry is in flight so the page structure does not
+    // collapse to the full-page loader; the retry button itself shows busy feedback.
     const accept = startProfileRead();
     scopedApi<AssistantOverviewState>("/assistant", { signal: ac.signal }).then(
       (r) => {
-        if (!ac.signal.aborted) accept(r);
+        if (ac.signal.aborted) return;
+        accept(r);
+        setError("");
+        setLoading(false);
       },
       (e) => {
-        if (!ac.signal.aborted && !isAbort(e)) setError(errorText(e));
+        if (ac.signal.aborted) return;
+        if (!isAbort(e)) setError(plainErrorText(e));
+        setLoading(false);
       },
     );
     scopedApi<MainExecution>("/assistant?view=main-runtime", { signal: ac.signal }).then(
@@ -104,14 +113,23 @@ function AssistantPageInner({
     return () => readAbort.current?.abort();
   }, [load]);
 
-  const machineSave = useAssistantMachine({ manager, info, setInfo, scopedApi, setError, onSaved: load });
+  // The machine picker templates the hub error itself; strip the technical status tail at the page boundary.
+  const reportMachineError = useCallback((message: string) => setError(plainErrorText(message)), []);
+  const machineSave = useAssistantMachine({
+    manager,
+    info,
+    setInfo,
+    scopedApi,
+    setError: reportMachineError,
+    onSaved: load,
+  });
   const machine = machines.find((m) => m.id === info?.machine_id);
   const machineName = machine?.name || info?.machine_id || "";
   // A report routed through another node than the main chat's is not this main chat's.
   const routed = Boolean(info?.main_machine_id && execution?.machine_id && execution.machine_id !== info.main_machine_id);
   const runtime = routed ? {} : mainRuntimeDetails(info?.main, execution ?? undefined);
 
-  if (!info && !error) return <Loading />;
+  if (loading && !info && !error) return <Loading />;
 
   return (
     <>
@@ -144,7 +162,7 @@ function AssistantPageInner({
           <p role="alert" className="min-w-0 flex-1 break-words text-meta text-red">
             {error}
           </p>
-          <Button icon="retry" onClick={load}>
+          <Button icon="retry" busy={loading} onClick={() => void load()}>
             {t("settings-assistantsettings.retry")}
           </Button>
         </div>
