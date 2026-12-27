@@ -872,7 +872,7 @@ func (s *Service) createTaskTodoAs(ctx context.Context, id, title, notes, origin
 func (s *Service) newTaskTodoRow(ctx context.Context, id, title, notes, origin, planID, project, inboxItem, audience, directionID string) db.TodoRow {
 	now := time.Now().UTC()
 	return db.TodoRow{ID: id, Title: title, Notes: notes, CreatedAt: now, UpdatedAt: now,
-		Origin: origin, PlanID: planID, Quiet: s.quietTask(ctx, origin), Project: project, InboxItem: inboxItem, Audience: audience, DirectionID: strings.TrimSpace(directionID)}
+		Origin: origin, PlanID: planID, Quiet: s.quietTask(ctx, origin), Project: project, InboxItem: inboxItem, Audience: audience, DirectionID: strings.TrimSpace(directionID), ItemType: tododir.CreatedItemType("", origin, planID)}
 }
 
 // newTodo is createTodo, quiet or not as given (a launcher repair's has no conversation and is quiet,
@@ -885,7 +885,7 @@ func (s *Service) newTodo(ctx context.Context, title, notes, origin, planID stri
 func (s *Service) newTodoAs(ctx context.Context, id, title, notes, origin, planID string, quiet bool) (Todo, error) {
 	now := time.Now().UTC()
 	return s.insertTodo(ctx, db.TodoRow{ID: id, Title: title, Notes: notes, CreatedAt: now, UpdatedAt: now, Origin: origin, PlanID: planID,
-		Quiet: quiet})
+		Quiet: quiet, ItemType: tododir.CreatedItemType("", origin, planID)})
 }
 
 // insertTodo stores todo row, puts it in memory and tells the apps.

@@ -196,7 +196,7 @@ func (s *Service) assignNewDirectionTodo(ctx context.Context, t Todo) (Todo, err
 // not supervised until an Agent works on it: the plan that starts it sets that up.
 func (s *Service) createPieceTodo(ctx context.Context, conversation, title, notes string, plan db.TodoEdit, bindings ...*repository.CreateBindings) (Todo, error) {
 	row := newPlannedTodo(title, notes, plan)
-	row.Origin, row.Quiet = conversation, s.quietTask(ctx, conversation)
+	row.Origin, row.Quiet, row.ItemType = conversation, s.quietTask(ctx, conversation), tododir.CreatedItemType(row.ItemType, conversation, "")
 	return s.insertTodo(ctx, row, bindings...)
 }
 

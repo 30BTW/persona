@@ -567,7 +567,7 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 		leader = s.supervisionRoleOf(ctx, self).IsLeader()
 		piece = !leader && row.PartOf != "" && self != "" && s.workerRefusal(ctx, machine, self) == nil
 		if leader || piece {
-			row.Origin, row.Quiet = self, s.quietTask(ctx, self)
+			row.Origin, row.Quiet, row.ItemType = self, s.quietTask(ctx, self), tododir.CreatedItemType(row.ItemType, self, "")
 		}
 		if row.WaitingKind == db.WaitingKindExternal && row.WaitingOn != "" && row.ConversationID == "" {
 			row.ConversationID = self

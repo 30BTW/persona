@@ -2371,6 +2371,30 @@ use the same checklist operations as the routes, and share the `persona-work` gu
 Both APIs use one reminder loop with the existing `reminded_at` claim. When the module is off, the manager still runs
 the loop, and older clients can still view and edit their to-dos and import Reminders.
 
+### Ownership check for the storage split
+
+`personad assistant todo-ownership [--summary]` (also `persona-manager assistant todo-ownership`) says which to-dos the
+planned storage split (#34278) keeps as tasks and which it moves to the personal to-dos. It is for whoever prepares that
+upgrade. It reads the built-in manager's database in a read-only transaction and prints counts, reasons and to-do ids,
+never a title or notes. `--summary` leaves the ids out.
+
+`server/internal/db/todo_ownership.go` holds the one SQL query that decides, and the migration will reuse it. The
+evidence is judged in this order, and the first found is the reason:
+
+1. `special`: questions, outside decisions and concerns stay tasks.
+2. `existing`: what the task list and the personal page already treat as task work ("Which to-dos are tasks" above). A row
+   marked `personal` with such evidence is a task too.
+3. `extended`: another to-do depends on the row, a task table holds a record of it, it belongs to a project integration,
+   or it uses a column personal to-dos will not have. The personal page can edit these today, so the report counts them
+   apart.
+4. `none`: everything else is personal.
+
+A row is `blocked` only when it contradicts itself: a `kind` no release defines, or an appointment linked to a task.
+
+A to-do created for a conversation or a plan now stores `item_type` `task`. One created without either stays unset,
+because later work can still make it a task. That includes imports, recording action items and project integration
+to-dos: storing `task` on the last would move new ones from the personal list to the task list before the split.
+
 ## Task Workspace module
 
 Task Workspace serves people coordinating multiple Agent tasks. It starts off. During the Tasks Kernel experiment

@@ -1519,8 +1519,8 @@ func createRequestAndPiece(t *testing.T, s *Service, origin, title, notes, partO
 	} else {
 		todo, err = s.createPlainTodo(ctx, title, notes, plan)
 	}
-	if err != nil {
-		t.Fatalf("create todo %q: %v", title, err)
+	if err != nil || (todo.ItemType == db.ItemTypeTask) != (origin != "") {
+		t.Fatalf("create todo %q as %q: %v", title, todo.ItemType, err)
 	}
 	return todo
 }
