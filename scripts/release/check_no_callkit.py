@@ -14,7 +14,6 @@ followed, and a file reached twice is checked once. `otool -arch all -L` lists e
 libswiftCallKit.dylib) fails the check, printed as `binary [arch] → dependency`. An otool failure, output it cannot
 read, or no Mach-O at all fails it too. On success it prints one line: `no CallKit: N Mach-O files checked`.
 """
-import lzma
 import os
 from pathlib import PurePath
 import re
@@ -26,6 +25,12 @@ import sys
 import tempfile
 import zipfile
 import zlib
+
+try:
+    import lzma
+    _LZMA_ERRORS = (lzma.LZMAError,)
+except ImportError:  # pragma: no cover
+    _LZMA_ERRORS = ()
 
 THIN = {b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe"}
 FAT = {b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"}
@@ -170,8 +175,8 @@ def check(path, run=None):
         with tempfile.TemporaryDirectory() as tmp:
             try:
                 payload = extract_macho(path, tmp)
-            except (OSError, zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError,
-                    NotImplementedError, RuntimeError, struct.error) as error:
+            except (OSError, zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError,
+                    RuntimeError, struct.error, ValueError, *_LZMA_ERRORS) as error:
                 raise CheckError("%s: %s" % (path, error))
             return scan(payload, run)
     if path.endswith(".xcarchive"):

@@ -264,6 +264,28 @@ class Containers(AppTree):
         with self.assertRaises(cnc.CheckError):
             cnc.check(str(unsupported), FakeOtool({}))
 
+        # UTF-8-flagged central-directory filename with invalid UTF-8 bytes -> UnicodeDecodeError (ValueError)
+        bad_utf8 = self.root / "bad-utf8.ipa"
+        with zipfile.ZipFile(bad_utf8, "w") as z:
+            z.writestr("Payload/Persona.app/Persona", THIN64)
+        utf8_raw = bytearray(bad_utf8.read_bytes())
+        cd_sig = utf8_raw.rindex(b"PK\x01\x02")
+        flags = struct.unpack_from("<H", utf8_raw, cd_sig + 8)[0]
+        struct.pack_into("<H", utf8_raw, cd_sig + 8, flags | 0x0800)
+        utf8_raw[cd_sig + 46:cd_sig + 48] = b"\xff\xfe"
+        bad_utf8.write_bytes(utf8_raw)
+        with self.assertRaises(cnc.CheckError):
+            cnc.check(str(bad_utf8), FakeOtool({}))
+
+    def test_module_imports_without_optional_lzma(self):
+        # Simulate a Python build lacking optional _lzma/lzma support.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("_check_no_callkit_no_lzma", HERE / "check_no_callkit.py")
+        mod = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {"lzma": None}):
+            spec.loader.exec_module(mod)
+        self.assertEqual(mod._LZMA_ERRORS, ())
+
     def test_unsafe_and_duplicate_ipa_macho_paths_raise_check_error(self):
         for bad_name in (
             "../evil",
