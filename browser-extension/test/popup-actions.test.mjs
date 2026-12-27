@@ -908,3 +908,404 @@ test("completeSignIn surfaces savePairing and readState failures while its seque
     delete globalThis.window;
   }
 });
+
+test("signOutYesBtn fences duplicate clicks, disables cancel while in flight, and restores buttons on storage failure", async t => {
+  const elements = new Map();
+  let revokeCalls = 0;
+  let clearCalls = 0;
+  let resolveReadState;
+  let resolveRevoke;
+  let resolveClear;
+  let failNextGet = false;
+  const data = {
+    "persona.hubUrl": "https://hub.example.com",
+    "persona.deviceToken": "tok-1",
+    "persona.deviceId": "dev-1",
+  };
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {
+      hidden: false, disabled: false, checked: false, value: "", textContent: "",
+      classList: { toggle() {} }, dataset: {}, closest: () => element(id + "-line"),
+      replaceChildren() {}, appendChild() {}, focus() {},
+      addEventListener(event, handler) { this[event] = handler; },
+    });
+    return elements.get(id);
+  };
+  globalThis.document = {
+    getElementById: element, querySelector: element, querySelectorAll: () => [],
+    head: { append() {} },
+    createElement: () => ({ className: "", textContent: "", setAttribute() {}, addEventListener() {}, append() {} }),
+  };
+  globalThis.window = { addEventListener(event, handler) { this[event] = handler; }, close() {} };
+  let bootDone = false;
+  globalThis.chrome = {
+    storage: {
+      local: {
+        get: async () => {
+          if (failNextGet) {
+            failNextGet = false;
+            throw new Error("storage read failed");
+          }
+          if (bootDone && resolveReadState === "defer") {
+            await new Promise(resolve => { resolveReadState = resolve; });
+          }
+          return data;
+        },
+        set: async patch => Object.assign(data, patch),
+        remove: async keys => {
+          clearCalls++;
+          if (resolveClear === "defer") {
+            await new Promise(resolve => { resolveClear = resolve; });
+          }
+          for (const k of [].concat(keys)) delete data[k];
+        },
+      },
+    },
+    i18n: { getUILanguage: () => "en", getMessage: key => key },
+    runtime: {},
+    commands: { getAll: cb => cb([]) },
+    tabs: {
+      create() {},
+      query: (_, callback) => {
+        const tabs = [{ id: 1, url: "https://article.example.com/" }];
+        return callback ? callback(tabs) : Promise.resolve(tabs);
+      },
+      sendMessage: () => ({ ok: true }),
+    },
+  };
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    revokeCalls++;
+    return await new Promise(resolve => { resolveRevoke = resolve; });
+  };
+  t.mock.method(globalThis.PersonaDestinationPicker, "create", () => ({ setSelected() {}, setDisabled() {}, dispose() {} }));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => {
+    globalThis.window?.unload?.();
+    globalThis.fetch = origFetch;
+    delete globalThis.chrome;
+    delete globalThis.document;
+    delete globalThis.window;
+  });
+
+  await import("../popup.js?signout-fence");
+  await setImmediate();
+  bootDone = true;
+
+  element(popup.signOutBtn.elementId).click();
+  assert.equal(element("signout-confirm").hidden, false);
+
+  // Double-click while readState is pending must disable both buttons synchronously and send only one revoke.
+  resolveReadState = "defer";
+  const firstClick = element(popup.signOutYesBtn.elementId).click();
+  assert.equal(element(popup.signOutYesBtn.elementId).disabled, true, "signOutYesBtn must disable synchronously before await");
+  assert.equal(element(popup.signOutCancelBtn.elementId).disabled, true, "signOutCancelBtn must disable while sign-out is in flight");
+  const duplicateClick = element(popup.signOutYesBtn.elementId).click();
+  await duplicateClick;
+
+  // Clicking cancel while in flight must be ignored.
+  element(popup.signOutCancelBtn.elementId).click();
+  assert.equal(element("signout-confirm").hidden, false, "cancel must not dismiss confirmation while sign-out is in flight");
+
+  resolveReadState();
+  await setImmediate();
+  await setImmediate();
+  assert.equal(revokeCalls, 1, "rapid double-click must trigger only one revokeDeviceCredential");
+
+  // Resolve revoke as failed so popup enters forceLocalSignOut mode.
+  resolveRevoke({ ok: false, status: 500, text: async () => JSON.stringify({ error: "hub down" }) });
+  await firstClick;
+  assert.equal(element(popup.signOutYesBtn.elementId).disabled, false);
+  assert.equal(element(popup.signOutCancelBtn.elementId).disabled, false);
+
+  // A storage failure during forceLocalSignOut must still restore buttons via finally.
+  failNextGet = true;
+  await assert.rejects(() => element(popup.signOutYesBtn.elementId).click(), /storage read failed/);
+  assert.equal(element(popup.signOutYesBtn.elementId).disabled, false, "buttons must be re-enabled after rejection");
+  assert.equal(element(popup.signOutCancelBtn.elementId).disabled, false);
+
+  // Retry forceLocalSignOut: duplicate click while clearPairing is in flight must clear only once.
+  resolveClear = "defer";
+  const forceClick1 = element(popup.signOutYesBtn.elementId).click();
+  assert.equal(element(popup.signOutYesBtn.elementId).disabled, true);
+  await element(popup.signOutYesBtn.elementId).click();
+  await setImmediate();
+  await setImmediate();
+  assert.equal(clearCalls, 1, "forceLocalSignOut double-click must call clearPairing once");
+  resolveClear();
+  await forceClick1;
+  assert.equal(element("view-setup").hidden, false);
+  assert.equal(element(popup.signOutYesBtn.elementId).disabled, false);
+  assert.equal(element(popup.signOutCancelBtn.elementId).disabled, false);
+});
+
+test("late URL-rule save completions do not re-show saved badge after sign-out/unload or clobber newer chips", async t => {
+  const elements = new Map();
+  let renderedChips = [];
+  const pendingSaves = [];
+  const data = {
+    "persona.hubUrl": "https://hub.example.com",
+    "persona.deviceToken": "tok-1",
+    "persona.deviceId": "dev-1",
+    "persona.urlRulesList": "alpha.example\nbeta.example",
+  };
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {
+      hidden: false, disabled: false, checked: false, value: "", textContent: "",
+      classList: { toggle() {} }, dataset: {}, closest: () => element(id + "-line"),
+      replaceChildren() {},
+      appendChild(child) {
+        if (id === "url-rules-chips") renderedChips.push(child);
+      },
+      addEventListener(event, handler) { this[event] = handler; },
+    });
+    return elements.get(id);
+  };
+  Object.defineProperty(element("url-rules-chips"), "textContent", {
+    get() { return ""; },
+    set(v) { if (v === "") renderedChips = []; },
+  });
+  globalThis.document = {
+    getElementById: element, querySelector: element, querySelectorAll: () => [],
+    head: { append() {} },
+    createElement: tag => {
+      const node = {
+        tagName: tag.toUpperCase(), className: "", textContent: "", children: [],
+        setAttribute() {},
+        append(...items) { this.children.push(...items); },
+        addEventListener(event, handler) { this[event] = handler; },
+      };
+      return node;
+    },
+  };
+  globalThis.window = { addEventListener(event, handler) { this[event] = handler; }, close() {} };
+  globalThis.chrome = {
+    storage: {
+      local: {
+        get: async () => data,
+        set: async patch => {
+          Object.assign(data, patch);
+          if (Object.hasOwn(patch, "persona.urlRulesList") || Object.hasOwn(patch, "persona.urlRulesMode")) {
+            await new Promise(resolve => { pendingSaves.push(resolve); });
+          }
+        },
+        remove: async keys => { for (const k of [].concat(keys)) delete data[k]; },
+      },
+    },
+    i18n: { getUILanguage: () => "en", getMessage: key => key },
+    runtime: {},
+    commands: { getAll: cb => cb([]) },
+    tabs: {
+      create() {},
+      query: (_, callback) => {
+        const tabs = [{ id: 1, url: "https://article.example.com/" }];
+        return callback ? callback(tabs) : Promise.resolve(tabs);
+      },
+      sendMessage: () => ({ ok: true }),
+    },
+  };
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) });
+  t.mock.method(globalThis.PersonaDestinationPicker, "create", () => ({ setSelected() {}, setDisabled() {}, dispose() {} }));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => {
+    globalThis.window?.unload?.();
+    globalThis.fetch = origFetch;
+    delete globalThis.chrome;
+    delete globalThis.document;
+    delete globalThis.window;
+  });
+
+  await import("../popup.js?url-rules-stale-save");
+  await setImmediate();
+  assert.equal(renderedChips.length, 2);
+
+  // Click remove on the first chip ("alpha.example"); its storage write stays pending.
+  const firstDelBtn = renderedChips[0].children[1];
+  const delPromise = firstDelBtn.click();
+  assert.deepEqual(renderedChips.map(li => li.children[0].textContent), ["beta.example"],
+    "chip removal should update rendered chips immediately");
+
+  // User types a third rule while the first storage write is still in flight.
+  element("url-rules-list").value = "beta.example\ngamma.example";
+  element("url-rules-list").input();
+  assert.deepEqual(renderedChips.map(li => li.children[0].textContent), ["beta.example", "gamma.example"]);
+
+  // When the earlier chip-delete save resolves, it must not clobber the newer rendered chips.
+  pendingSaves.shift()();
+  await delPromise;
+  assert.deepEqual(renderedChips.map(li => li.children[0].textContent), ["beta.example", "gamma.example"],
+    "late chip-delete save must not revert newer chips");
+
+  // Trigger a mode change whose save resolves AFTER signing out (leaving connected view).
+  element("url-rules-mode").value = "whitelist";
+  const modePromise = element("url-rules-mode").change();
+  await setImmediate();
+  assert.equal(pendingSaves.length, 1);
+
+  element(popup.signOutBtn.elementId).click();
+  await element(popup.signOutYesBtn.elementId).click();
+  assert.equal(element("view-setup").hidden, false);
+  assert.equal(element("url-rules-saved").hidden, true);
+
+  pendingSaves.shift()();
+  await modePromise;
+  assert.equal(element("url-rules-saved").hidden, true,
+    "late saveUrlRules resolution after leaving connected view must not re-show saved badge");
+});
+
+test("seeded state-machine: connected sign-out and URL-rules interleavings preserve button, chip, and badge invariants", async t => {
+  const nextRand = state => {
+    state.s = (state.s * 1664525 + 1013904223) >>> 0;
+    return state.s / 0x100000000;
+  };
+  const origFetch = globalThis.fetch;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => {
+    globalThis.fetch = origFetch;
+    delete globalThis.chrome;
+    delete globalThis.document;
+    delete globalThis.window;
+  });
+
+  for (let seed = 0; seed < 24; seed++) {
+    const rng = { s: seed + 1 };
+    const elements = new Map();
+    let renderedChips = [];
+    const pendingSaves = [];
+    const pendingRevokes = [];
+    let inFlightRevokes = 0;
+    let maxConcurrentRevokes = 0;
+    let unloaded = false;
+    const data = {
+      "persona.hubUrl": "https://hub.example.com",
+      "persona.deviceToken": "tok-seed",
+      "persona.deviceId": `dev-${seed}`,
+      "persona.urlRulesList": "a.example\nb.example",
+    };
+    const element = id => {
+      if (!elements.has(id)) elements.set(id, {
+        hidden: false, disabled: false, checked: false, value: "", textContent: "",
+        classList: { toggle() {} }, dataset: {}, closest: () => element(id + "-line"),
+        replaceChildren() {},
+        appendChild(child) {
+          if (id === "url-rules-chips") renderedChips.push(child);
+        },
+        addEventListener(event, handler) { this[event] = handler; },
+      });
+      return elements.get(id);
+    };
+    Object.defineProperty(element("url-rules-chips"), "textContent", {
+      get() { return ""; },
+      set(v) { if (v === "") renderedChips = []; },
+    });
+    globalThis.document = {
+      getElementById: element, querySelector: element, querySelectorAll: () => [],
+      head: { append() {} },
+      createElement: tag => ({
+        tagName: tag.toUpperCase(), className: "", textContent: "", children: [],
+        setAttribute() {},
+        append(...items) { this.children.push(...items); },
+        addEventListener(event, handler) { this[event] = handler; },
+      }),
+    };
+    globalThis.window = { addEventListener(event, handler) { this[event] = handler; }, close() {} };
+    globalThis.chrome = {
+      storage: {
+        local: {
+          get: async () => data,
+          set: async patch => {
+            Object.assign(data, patch);
+            if (Object.hasOwn(patch, "persona.urlRulesList") || Object.hasOwn(patch, "persona.urlRulesMode")) {
+              await new Promise(resolve => { pendingSaves.push(resolve); });
+            }
+          },
+          remove: async keys => { for (const k of [].concat(keys)) delete data[k]; },
+        },
+      },
+      i18n: { getUILanguage: () => "en", getMessage: key => key },
+      runtime: {},
+      commands: { getAll: cb => cb([]) },
+      tabs: {
+        create() {},
+        query: (_, callback) => {
+          const tabs = [{ id: 1, url: "https://site.example.com/" }];
+          return callback ? callback(tabs) : Promise.resolve(tabs);
+        },
+        sendMessage: () => ({ ok: true }),
+      },
+    };
+    globalThis.fetch = async () => {
+      inFlightRevokes++;
+      maxConcurrentRevokes = Math.max(maxConcurrentRevokes, inFlightRevokes);
+      return await new Promise(resolve => {
+        pendingRevokes.push(ok => {
+          inFlightRevokes--;
+          resolve(ok
+            ? { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+            : { ok: false, status: 500, text: async () => JSON.stringify({ error: "fail" }) });
+        });
+      });
+    };
+    t.mock.method(globalThis.PersonaDestinationPicker, "create", () => ({ setSelected() {}, setDisabled() {}, dispose() {} }));
+
+    await import(`../popup.js?seeded-connected-${seed}`);
+    await setImmediate();
+
+    const pendingPromises = [];
+    for (let step = 0; step < 18; step++) {
+      const r = nextRand(rng);
+      if (r < 0.14 && !element("view-connected").hidden) {
+        element(popup.signOutBtn.elementId).click();
+      } else if (r < 0.30 && !element("view-connected").hidden) {
+        pendingPromises.push(element(popup.signOutYesBtn.elementId).click().catch(() => {}));
+      } else if (r < 0.40 && !element("view-connected").hidden) {
+        element(popup.signOutCancelBtn.elementId).click();
+      } else if (r < 0.54 && !element("view-connected").hidden) {
+        element("url-rules-mode").value = step % 2 === 0 ? "whitelist" : "blacklist";
+        pendingPromises.push(element("url-rules-mode").change().catch(() => {}));
+      } else if (r < 0.68 && !element("view-connected").hidden) {
+        if (renderedChips.length > 0 && nextRand(rng) < 0.5) {
+          pendingPromises.push(renderedChips[0].children[1].click().catch(() => {}));
+        } else {
+          element("url-rules-list").value = `r${step}.example\nb.example`;
+          element("url-rules-list").input();
+        }
+      } else if (r < 0.80 && pendingSaves.length > 0) {
+        pendingSaves.shift()();
+      } else if (r < 0.92 && pendingRevokes.length > 0) {
+        pendingRevokes.shift()(nextRand(rng) < 0.5);
+      } else if (!unloaded && step > 10) {
+        unloaded = true;
+        globalThis.window.unload();
+      } else {
+        t.mock.timers.tick(400);
+      }
+      await setImmediate();
+
+      // Invariants checked after every step.
+      assert.ok(maxConcurrentRevokes <= 1, `seed=${seed}: concurrent revokes exceeded 1`);
+      if (element("view-connected").hidden || unloaded) {
+        assert.equal(element("url-rules-saved").hidden, true,
+          `seed=${seed} step=${step}: saved badge must stay hidden after leaving connected view or unload`);
+      }
+      if (!element("view-connected").hidden && !unloaded) {
+        const expectedRules = element("url-rules-list").value
+          .split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        assert.deepEqual(
+          renderedChips.map(li => li.children[0].textContent),
+          expectedRules,
+          `seed=${seed} step=${step}: rendered chips drifted from urlRulesList.value`,
+        );
+      }
+    }
+
+    while (pendingSaves.length > 0) pendingSaves.shift()();
+    while (pendingRevokes.length > 0) pendingRevokes.shift()(false);
+    await Promise.all(pendingPromises);
+    await setImmediate();
+    assert.equal(element(popup.signOutYesBtn.elementId).disabled, false, `seed=${seed}: signOutYesBtn wedged`);
+    assert.equal(element(popup.signOutCancelBtn.elementId).disabled, false, `seed=${seed}: signOutCancelBtn wedged`);
+    if (!unloaded) globalThis.window.unload();
+  }
+});

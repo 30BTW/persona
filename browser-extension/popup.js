@@ -95,7 +95,10 @@ let pollTimer = null;
 let urlRulesSaveTimer = null;
 let urlRulesSavedTimer = null;
 let flowSeq = 0;
+let connectedSeq = 0;
+let signOutToken = 0;
 let forceLocalSignOut = false;
+let signingOut = false;
 
 function stopPolling() {
   clearTimeout(pollTimer);
@@ -108,7 +111,10 @@ function cancelPendingUrlRulesSave() {
 }
 
 function saveUrlRules(patch) {
-  if (patch.rulesText !== undefined) cancelPendingUrlRulesSave();
+  if (patch.rulesText !== undefined) {
+    cancelPendingUrlRulesSave();
+    renderRuleChips(urlRulesList.value);
+  }
   return persistUrlRules(patch);
 }
 
@@ -145,6 +151,7 @@ function endChallengeWithError(messageKey) {
 
 function showView(name) {
   if (name !== "connected") {
+    connectedSeq++;
     destinationPicker?.dispose();
     destinationPicker = null;
     stopPickerRetry();
@@ -189,10 +196,12 @@ function renderRuleChips(rulesText) {
     del.setAttribute("aria-label", `${msg("urlRulesRemoveRule")}: ${rule}`);
     del.textContent = "×";
     del.addEventListener("click", async () => {
+      const seq = connectedSeq;
       const next = removeRule(urlRulesList.value, rule);
       urlRulesList.value = next;
       await saveUrlRules({ rulesText: next });
-      renderRuleChips(next);
+      if (seq !== connectedSeq) return;
+      renderRuleChips(urlRulesList.value);
       flashUrlRulesSaved();
     });
     li.append(code, del);
@@ -217,7 +226,12 @@ function renderConnected(current) {
   renderRuleChips(current.urlRules || "");
   refreshCurrentSiteButton();
   void refreshAnnotationDestination();
+  connectedSeq++;
+  signOutToken++;
+  signingOut = false;
   forceLocalSignOut = false;
+  signOutYesBtn.disabled = false;
+  if (signOutCancelBtn) signOutCancelBtn.disabled = false;
   signOutConfirm.hidden = true;
   connectedActions.hidden = false;
   showView("connected");
@@ -726,7 +740,7 @@ if (pickElementRetry) {
 }
 
 function flashUrlRulesSaved() {
-  if (!urlRulesSaved) return;
+  if (!urlRulesSaved || viewConnected.hidden) return;
   urlRulesSaved.hidden = false;
   clearTimeout(urlRulesSavedTimer);
   urlRulesSavedTimer = setTimeout(() => {
@@ -736,16 +750,21 @@ function flashUrlRulesSaved() {
 }
 
 urlRulesMode.addEventListener("change", async () => {
+  const seq = connectedSeq;
   await saveUrlRules({ mode: urlRulesMode.value });
+  if (seq !== connectedSeq) return;
   flashUrlRulesSaved();
 });
 
 urlRulesList.addEventListener("input", () => {
   renderRuleChips(urlRulesList.value);
   cancelPendingUrlRulesSave();
+  const seq = connectedSeq;
   urlRulesSaveTimer = setTimeout(async () => {
     urlRulesSaveTimer = null;
+    if (seq !== connectedSeq) return;
     await saveUrlRules({ rulesText: urlRulesList.value });
+    if (seq !== connectedSeq) return;
     flashUrlRulesSaved();
   }, 350);
 });
@@ -754,11 +773,13 @@ if (urlRuleCurrentSiteBtn) {
   urlRuleCurrentSiteBtn.addEventListener("click", async () => {
     const host = urlRuleCurrentSiteBtn.dataset.host || "";
     if (!host) return;
+    const seq = connectedSeq;
     const next = appendRule(urlRulesList.value, host);
     urlRulesList.value = next;
     urlRulesMode.value = "blacklist";
     await saveUrlRules({ mode: "blacklist", rulesText: next });
-    renderRuleChips(next);
+    if (seq !== connectedSeq) return;
+    renderRuleChips(urlRulesList.value);
     flashUrlRulesSaved();
   });
 }
@@ -770,6 +791,7 @@ openPersonaBtn.addEventListener("click", () => {
 });
 
 signOutBtn.addEventListener("click", () => {
+  if (signingOut) return;
   forceLocalSignOut = false;
   signOutMessage.textContent = msg("popupSignOutConfirm");
   signOutYesBtn.textContent = msg("popupSignOutYes");
@@ -778,39 +800,62 @@ signOutBtn.addEventListener("click", () => {
 });
 
 signOutCancelBtn.addEventListener("click", () => {
+  if (signingOut) return;
   forceLocalSignOut = false;
   signOutConfirm.hidden = true;
   connectedActions.hidden = false;
 });
 
 signOutYesBtn.addEventListener("click", async () => {
-  const current = await readState();
-  if (forceLocalSignOut) {
-    await clearPairing({ unrevokedDeviceId: current.deviceId });
-    renderSetup(await readState());
-    return;
-  }
+  if (signingOut) return;
+  const seq = connectedSeq;
+  const token = ++signOutToken;
+  signingOut = true;
   signOutYesBtn.disabled = true;
-  const revoke = await revokeDeviceCredential(current.hubUrl, current.token, current.deviceId);
-  signOutYesBtn.disabled = false;
-  if (revoke.ok) {
-    await clearPairing();
-    renderSetup(await readState());
-    return;
+  if (signOutCancelBtn) signOutCancelBtn.disabled = true;
+  try {
+    const current = await readState();
+    if (seq !== connectedSeq) return;
+    if (forceLocalSignOut) {
+      await clearPairing({ unrevokedDeviceId: current.deviceId });
+      if (seq !== connectedSeq) return;
+      const nextState = await readState();
+      if (seq !== connectedSeq) return;
+      renderSetup(nextState);
+      return;
+    }
+    const revoke = await revokeDeviceCredential(current.hubUrl, current.token, current.deviceId);
+    if (seq !== connectedSeq) return;
+    if (revoke.ok) {
+      await clearPairing();
+      if (seq !== connectedSeq) return;
+      const nextState = await readState();
+      if (seq !== connectedSeq) return;
+      renderSetup(nextState);
+      return;
+    }
+    forceLocalSignOut = true;
+    signOutMessage.textContent = revoke.upgradeMessageKey
+      ? msg("popupSignOutUpgrade", [msg(revoke.upgradeMessageKey)])
+      : msg("popupSignOutRevokeFailed", [revoke.error || "Network error"]);
+    signOutYesBtn.textContent = msg("popupSignOutAnyway");
+  } finally {
+    if (signOutToken === token) {
+      signingOut = false;
+      signOutYesBtn.disabled = false;
+      if (signOutCancelBtn) signOutCancelBtn.disabled = false;
+    }
   }
-  forceLocalSignOut = true;
-  signOutMessage.textContent = revoke.upgradeMessageKey
-    ? msg("popupSignOutUpgrade", [msg(revoke.upgradeMessageKey)])
-    : msg("popupSignOutRevokeFailed", [revoke.error || "Network error"]);
-  signOutYesBtn.textContent = msg("popupSignOutAnyway");
 });
 
 window.addEventListener("unload", () => {
   destinationPicker?.dispose();
   flowSeq++;
+  connectedSeq++;
   stopPolling();
   stopPickerRetry();
   clearUrlRulesTimers();
+  if (urlRulesSaved) urlRulesSaved.hidden = true;
 });
 
 globalThis.PersonaExtensionTheme.apply(document, destinationCss);
