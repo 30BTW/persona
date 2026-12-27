@@ -264,7 +264,7 @@ export class DeviceMeetingController {
 
   pause(on: boolean): void {
     const rec = this.cb.state();
-    if (!rec || (rec.phase !== "recording" && rec.phase !== "paused")) return;
+    if (!rec || (rec.phase !== "recording" && rec.phase !== "paused") || !this.unsubscribe) return;
     this.deps.bridge()?.pauseMeetingTranscription?.(on);
     if (on) this.cb.meter(0);
     this.cb.patch({ phase: on ? "paused" : "recording" });
@@ -307,7 +307,7 @@ export class DeviceMeetingController {
         }, STOP_WAIT_MS);
         bridge.stopMeetingTranscription?.();
       });
-    } else {
+    } else if (this.unsubscribe) {
       bridge?.cancelMeetingTranscription?.();
     }
     this.detachBridge();
@@ -351,7 +351,7 @@ export class DeviceMeetingController {
     this.liveStopped = true;
     this.cb.guard(false);
     this.stopTimers();
-    this.deps.bridge()?.cancelMeetingTranscription?.();
+    if (this.unsubscribe) this.deps.bridge()?.cancelMeetingTranscription?.();
     this.detachBridge();
     // pagehide keepalive bodies are capped (~64 KiB in Chromium), and a device-mode PUT does not persist the
     // segment arrays (the /live lines are the source of truth for minutes): send only the lightweight complete marker.
@@ -437,8 +437,7 @@ export class DeviceMeetingController {
           this.cb.guard(false);
           this.cb.patch({ phase: "failed", error: mapped, link: "down" });
         } else if (!this.ending) {
-          this.cb.meter(0);
-          this.cb.patch({ error: mapped });
+          this.onHelperExitedMidRecording(mapped);
         }
         return;
       }
@@ -449,15 +448,25 @@ export class DeviceMeetingController {
           this.detachBridge();
           this.cb.guard(false);
           this.cb.patch({ phase: "failed", error: "failed", link: "down" });
+        } else if (!this.ending && (rec.phase === "recording" || rec.phase === "paused")) {
+          this.onHelperExitedMidRecording("failed");
         }
         return;
       }
     }
   }
 
+  private onHelperExitedMidRecording(error: string): void {
+    this.detachBridge();
+    this.deps.clearTimer(this.clockTimer);
+    this.clockTimer = null;
+    this.cb.meter(0);
+    this.cb.patch({ error, interim: null });
+  }
+
   private scheduleClock(): void {
     this.clockTimer = this.deps.setTimer(() => {
-      if (this.ending || this.disposed) return;
+      if (this.ending || this.disposed || !this.unsubscribe) return;
       const rec = this.cb.state();
       if (rec?.phase === "recording") {
         this.seconds += CLOCK_MS / 1000;

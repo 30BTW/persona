@@ -621,4 +621,110 @@ describe("device-mode meeting recorder", () => {
     expect(h.uploads).toHaveLength(uploadsBefore);
     expect(patches.slice(patchesBefore)).toEqual([]);
   });
+
+  it("cleans up bridge, clock timer, and interim text on mid-recording error and stops without waiting", async () => {
+    const mock = createBridgeMock(true);
+    const h = createHarness();
+    let state: Recording | null = null;
+    const getState = (): Recording | null => state;
+    let meter = 0;
+    const ctrl = new DeviceMeetingController(
+      {
+        setInitial: (rec) => { state = rec; },
+        patch: (p) => { if (state) state = { ...state, ...p }; },
+        meter: (rms) => { meter = rms; },
+        state: getState,
+        guard: () => {},
+      },
+      {
+        bridge: () => mock.bridge,
+        upload: h.deps.upload,
+        postLive: h.deps.postLive,
+        now: h.deps.now,
+        uuid: h.deps.uuid,
+        setTimer: h.deps.setTimer,
+        clearTimer: h.deps.clearTimer,
+      },
+    );
+
+    await ctrl.start("Helper crash mid-meeting");
+    mock.emit({ type: "ready" });
+    mock.emit({ type: "level", rms: 0.7 });
+    mock.emit({ type: "line", start: 0, end: 2.5, text: "First captured line." });
+    mock.emit({ type: "interim", start: 2.6, end: 3.1, text: "Partial sentence" });
+    await settle();
+
+    const clockTimer = h.timers.find((t) => t.ms === 1_000 && !t.cleared);
+    expect(clockTimer).toBeDefined();
+    expect(getState()?.interim).toEqual({ start: 2.6, text: "Partial sentence" });
+
+    mock.emit({ type: "error", code: "audio-capture", message: "mic disconnected" });
+
+    expect(getState()?.phase).toBe("recording");
+    expect(getState()?.error).toBe("audio_capture");
+    expect(getState()?.interim).toBeNull();
+    expect(meter).toBe(0);
+    expect(mock.hasListener()).toBe(false);
+    expect(clockTimer!.cleared).toBe(true);
+
+    // Pause is ignored after the helper has exited.
+    ctrl.pause(true);
+    expect(mock.pausedCalls).toEqual([]);
+    expect(getState()?.phase).toBe("recording");
+
+    // Stop finishes immediately without stalling on STOP_WAIT_MS or calling stop/cancel on the dead helper.
+    await ctrl.stop();
+    expect(mock.stopCount).toBe(0);
+    expect(mock.cancelCount).toBe(0);
+    expect(h.timers.filter((t) => t.ms === 3_500)).toEqual([]);
+    expect(getState()?.phase).toBe("ended");
+    expect(h.uploads.at(-1)?.body).toMatchObject({ complete: true, duration: 2.5 });
+  });
+
+  it("surfaces failure and cleans up when the helper emits ended unexpectedly mid-recording", async () => {
+    const mock = createBridgeMock(true);
+    const h = createHarness();
+    let state: Recording | null = null;
+    const getState = (): Recording | null => state;
+    let meter = 0;
+    const ctrl = new DeviceMeetingController(
+      {
+        setInitial: (rec) => { state = rec; },
+        patch: (p) => { if (state) state = { ...state, ...p }; },
+        meter: (rms) => { meter = rms; },
+        state: getState,
+        guard: () => {},
+      },
+      {
+        bridge: () => mock.bridge,
+        upload: h.deps.upload,
+        postLive: h.deps.postLive,
+        now: h.deps.now,
+        uuid: h.deps.uuid,
+        setTimer: h.deps.setTimer,
+        clearTimer: h.deps.clearTimer,
+      },
+    );
+
+    await ctrl.start("Unexpected helper exit");
+    mock.emit({ type: "ready" });
+    mock.emit({ type: "level", rms: 0.5 });
+    mock.emit({ type: "interim", start: 1.0, end: 1.5, text: "In progress" });
+    const clockTimer = h.timers.find((t) => t.ms === 1_000 && !t.cleared);
+    expect(clockTimer).toBeDefined();
+
+    mock.emit({ type: "ended" });
+
+    expect(getState()?.phase).toBe("recording");
+    expect(getState()?.error).toBe("failed");
+    expect(getState()?.interim).toBeNull();
+    expect(meter).toBe(0);
+    expect(mock.hasListener()).toBe(false);
+    expect(clockTimer!.cleared).toBe(true);
+
+    await ctrl.stop();
+    expect(mock.stopCount).toBe(0);
+    expect(mock.cancelCount).toBe(0);
+    expect(getState()?.phase).toBe("ended");
+  });
 });
