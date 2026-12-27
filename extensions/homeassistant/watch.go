@@ -542,6 +542,10 @@ func (w *watcher) run(ctx context.Context) {
 		if rctx.Err() != nil {
 			return
 		}
+		if err == nil {
+			backoff = 5 * time.Second
+			continue
+		}
 		if time.Since(start) > time.Minute {
 			backoff = 5 * time.Second
 		}
@@ -559,9 +563,17 @@ func (w *watcher) run(ctx context.Context) {
 	}
 }
 
+func (w *watcher) sessionAborted(h *ha) bool {
+	cur, _, _ := w.a.client()
+	return cur != h || (len(w.rules()) == 0 && !w.a.hasScene())
+}
+
 // session is one connection: subscribed to state_changed until it drops, the rules change or the client is
 // replaced.
 func (w *watcher) session(ctx context.Context, h *ha) error {
+	if w.sessionAborted(h) {
+		return nil
+	}
 	startWakeGuard := func(parent context.Context) (context.Context, func() bool) {
 		gctx, gcancel := context.WithCancel(parent)
 		done := make(chan struct{})
@@ -573,8 +585,7 @@ func (w *watcher) session(ctx context.Context, h *ha) error {
 				case <-gctx.Done():
 					return
 				case <-w.wake:
-					cur, _, _ := w.a.client()
-					if cur != h || (len(w.rules()) == 0 && !w.a.hasScene()) {
+					if w.sessionAborted(h) {
 						aborted = true
 						gcancel()
 						return
@@ -585,7 +596,7 @@ func (w *watcher) session(ctx context.Context, h *ha) error {
 		return gctx, func() bool {
 			gcancel()
 			<-done
-			return aborted
+			return aborted || w.sessionAborted(h)
 		}
 	}
 	dialCtx, stopDialGuard := startWakeGuard(ctx)
@@ -598,8 +609,20 @@ func (w *watcher) session(ctx context.Context, h *ha) error {
 		return err
 	}
 	defer c.closeAndWait()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if dialAborted {
+		return nil
+	}
 	if _, err := w.a.home(ctx, statesFor); err != nil { // the areas, for rules about one
 		w.a.logf("watch: %v", err)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if w.sessionAborted(h) {
+		return nil
 	}
 	subTimeoutCtx, subTimeoutCancel := context.WithTimeout(ctx, subscribeTimeout)
 	defer subTimeoutCancel()
@@ -623,6 +646,12 @@ func (w *watcher) session(ctx context.Context, h *ha) error {
 		}
 		return err
 	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if wakeAborted {
+		return nil
+	}
 	w.mu.Lock()
 	w.connected, w.connErr = true, ""
 	w.mu.Unlock()
@@ -635,10 +664,7 @@ func (w *watcher) session(ctx context.Context, h *ha) error {
 		case <-c.done:
 			return errors.New("Home Assistant 的 WebSocket 断了")
 		case <-w.wake:
-			if len(w.rules()) == 0 && !w.a.hasScene() {
-				return nil
-			}
-			if cur, _, _ := w.a.client(); cur != h {
+			if w.sessionAborted(h) {
 				return nil
 			}
 		case <-areas.C:

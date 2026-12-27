@@ -4,7 +4,6 @@
     "extensions/cloud-hosts/internal/lightning/lightning.go": 1,
     "extensions/homeassistant/main.go": 1,
     "extensions/homeassistant/shortcuts.go": 1,
-    "extensions/homeassistant/watch.go": 1,
     "extensions/quickpick/executor.go": 1,
     "extensions/recording/internal/recording/host_client.go": 3,
     "extensions/telegram/internal/serve/serve.go": 1,

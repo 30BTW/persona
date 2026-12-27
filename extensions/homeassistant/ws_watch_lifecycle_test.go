@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -550,4 +551,267 @@ func TestWatcherSessionErrorLoggedWithoutToken(t *testing.T) {
 	if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "payloadsecret") {
 		t.Fatalf("WS error leaked token: %v", err)
 	}
+}
+
+func TestWatcherSessionHonorsWakeAbortAfterDialOrSubscribeSucceeds(t *testing.T) {
+	t.Run("last_rule_removed_during_subscribe", func(t *testing.T) {
+		for iter := range 40 {
+			var a *app
+			wsClosed := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/states":
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`[]`))
+				case "/api/template":
+					_, _ = w.Write([]byte(`[]`))
+				case "/api/websocket":
+					c, err := websocket.Accept(w, r, nil)
+					if err != nil {
+						return
+					}
+					defer func() {
+						_ = c.CloseNow()
+						close(wsClosed)
+					}()
+					ctx := r.Context()
+					_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"auth_required"}`))
+					if _, _, err := c.Read(ctx); err != nil {
+						return
+					}
+					_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"auth_ok"}`))
+					_, raw, err := c.Read(ctx)
+					if err != nil {
+						return
+					}
+					var req struct {
+						ID int `json:"id"`
+					}
+					_ = json.Unmarshal(raw, &req)
+					resp, _ := json.Marshal(map[string]any{"id": req.ID, "type": "result", "success": true})
+					// Race successful subscribe result directly against removing the last rule:
+					// if subscribe returns nil while startWakeGuard consumes the sole wake token,
+					// session must still abort and close the connection instead of staying subscribed.
+					if iter%2 == 0 {
+						_ = c.Write(ctx, websocket.MessageText, resp)
+						for range iter * 2 {
+							runtime.Gosched()
+						}
+						a.watch.setSettings(nil)
+					} else {
+						a.watch.setSettings(nil)
+						_ = c.Write(ctx, websocket.MessageText, resp)
+					}
+					// Hold open until client closes.
+					for {
+						if _, _, err := c.Read(ctx); err != nil {
+							return
+						}
+					}
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+
+			a = newApp(func(string, ...any) {})
+			a.configure(Config{URL: srv.URL, Watches: []string{"binary_sensor.door =on"}}, "tok-ok")
+			h, _, _ := a.client()
+
+			ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+			err := a.watch.session(ctx, h)
+			cancel()
+			if err != nil {
+				srv.Close()
+				t.Fatalf("iter %d: session returned error instead of clean abort: %v", iter, err)
+			}
+			a.watch.mu.Lock()
+			connected := a.watch.connected
+			a.watch.mu.Unlock()
+			if connected {
+				srv.Close()
+				t.Fatalf("iter %d: session left watcher marked connected with zero rules", iter)
+			}
+			select {
+			case <-wsClosed:
+			case <-time.After(1 * time.Second):
+				srv.Close()
+				t.Fatalf("iter %d: session did not close WebSocket connection on wake abort", iter)
+			}
+			srv.Close()
+		}
+	})
+
+	t.Run("client_replaced_during_dial_or_home_fetch", func(t *testing.T) {
+		for iter := range 15 {
+			var a *app
+			var subCalls atomic.Int32
+			wsClosed := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/states":
+					// Replace HA client right after dialWS succeeded.
+					a.configure(Config{URL: "http://127.0.0.1:1", Watches: []string{"binary_sensor.door =on"}}, "tok-new")
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`[]`))
+				case "/api/template":
+					_, _ = w.Write([]byte(`[]`))
+				case "/api/websocket":
+					c, err := websocket.Accept(w, r, nil)
+					if err != nil {
+						return
+					}
+					defer func() {
+						_ = c.CloseNow()
+						close(wsClosed)
+					}()
+					ctx := r.Context()
+					_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"auth_required"}`))
+					if _, _, err := c.Read(ctx); err != nil {
+						return
+					}
+					if iter%2 == 0 {
+						// Race client replacement right against auth_ok delivery inside dialWS.
+						a.configure(Config{URL: "http://127.0.0.1:1", Watches: []string{"binary_sensor.door =on"}}, "tok-new")
+					}
+					_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"auth_ok"}`))
+					for {
+						_, raw, err := c.Read(ctx)
+						if err != nil {
+							return
+						}
+						subCalls.Add(1)
+						var req struct {
+							ID int `json:"id"`
+						}
+						_ = json.Unmarshal(raw, &req)
+						resp, _ := json.Marshal(map[string]any{"id": req.ID, "type": "result", "success": true})
+						_ = c.Write(ctx, websocket.MessageText, resp)
+					}
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+
+			a = newApp(func(string, ...any) {})
+			a.configure(Config{URL: srv.URL, Watches: []string{"binary_sensor.door =on"}}, "tok-old")
+			h, _, _ := a.client()
+
+			ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+			err := a.watch.session(ctx, h)
+			cancel()
+			if err != nil {
+				srv.Close()
+				t.Fatalf("iter %d: session returned error instead of clean abort after client replacement: %v", iter, err)
+			}
+			if got := subCalls.Load(); got != 0 {
+				srv.Close()
+				t.Fatalf("iter %d: stale session still sent %d subscribe_events after client replacement", iter, got)
+			}
+			select {
+			case <-wsClosed:
+			case <-time.After(1 * time.Second):
+				srv.Close()
+				t.Fatalf("iter %d: stale session did not close WebSocket connection", iter)
+			}
+			srv.Close()
+		}
+	})
+
+	t.Run("run_switches_server_promptly_after_voluntary_abort", func(t *testing.T) {
+		newSrvSubscribed := make(chan struct{}, 1)
+		newSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/states", "/api/template":
+				_, _ = w.Write([]byte(`[]`))
+			case "/api/websocket":
+				c, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					return
+				}
+				defer c.CloseNow()
+				ctx := r.Context()
+				_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"auth_required"}`))
+				if _, _, err := c.Read(ctx); err != nil {
+					return
+				}
+				_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"auth_ok"}`))
+				_, raw, err := c.Read(ctx)
+				if err != nil {
+					return
+				}
+				var req struct {
+					ID int `json:"id"`
+				}
+				_ = json.Unmarshal(raw, &req)
+				resp, _ := json.Marshal(map[string]any{"id": req.ID, "type": "result", "success": true})
+				_ = c.Write(ctx, websocket.MessageText, resp)
+				select {
+				case newSrvSubscribed <- struct{}{}:
+				default:
+				}
+				for {
+					if _, _, err := c.Read(ctx); err != nil {
+						return
+					}
+				}
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer newSrv.Close()
+
+		var a *app
+		var switched atomic.Bool
+		oldSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/states":
+				if switched.CompareAndSwap(false, true) {
+					a.configure(Config{URL: newSrv.URL, Watches: []string{"binary_sensor.door =on"}}, "tok-new")
+				}
+				_, _ = w.Write([]byte(`[]`))
+			case "/api/template":
+				_, _ = w.Write([]byte(`[]`))
+			case "/api/websocket":
+				c, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					return
+				}
+				defer c.CloseNow()
+				ctx := r.Context()
+				_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"auth_required"}`))
+				if _, _, err := c.Read(ctx); err != nil {
+					return
+				}
+				_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"auth_ok"}`))
+				for {
+					if _, _, err := c.Read(ctx); err != nil {
+						return
+					}
+				}
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer oldSrv.Close()
+
+		a = newApp(func(string, ...any) {})
+		a.configure(Config{URL: oldSrv.URL, Watches: []string{"binary_sensor.door =on"}}, "tok-old")
+
+		runCtx, runCancel := context.WithCancel(context.Background())
+		runDone := make(chan struct{})
+		go func() {
+			defer close(runDone)
+			a.watch.run(runCtx)
+		}()
+
+		select {
+		case <-newSrvSubscribed:
+		case <-time.After(2 * time.Second):
+			runCancel()
+			<-runDone
+			t.Fatal("watcher.run did not reconnect promptly to new server after voluntary abort (stalled behind backoff)")
+		}
+		runCancel()
+		<-runDone
+	})
 }
