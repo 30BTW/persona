@@ -558,7 +558,11 @@ func (c *Controller) Activate(ctx context.Context, in proto.StopLossDirective, t
 		return proto.StopLossDirective{}, proto.StopLossSnapshot{}, errors.New("stoploss: nil controller")
 	}
 	if c.store != nil {
-		created, err := c.store.ActivateStopLossDirective(ctx, norm, ttl.Milliseconds())
+		ttlMillis := ttl.Milliseconds()
+		if ttl > 0 && ttlMillis == 0 {
+			ttlMillis = 1
+		}
+		created, err := c.store.ActivateStopLossDirective(ctx, norm, ttlMillis)
 		if err != nil {
 			return proto.StopLossDirective{}, proto.StopLossSnapshot{}, err
 		}

@@ -1,12 +1,15 @@
 package stoploss
 
 import (
+	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"pgregory.net/rapid"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func TestTryHydrateThrottleRapid(t *testing.T) {
@@ -93,6 +96,148 @@ func TestTryHydrateThrottleRapid(t *testing.T) {
 					rt.Fatalf("succeeded TryHydrate = %v hydrated=%v calls=%d, want true/true/%d",
 						got, ctrl.IsHydrated(), st.snapCalls, wantCalls)
 				}
+			}
+		}
+	})
+}
+
+func TestSweepAndInterruptSafetyAndCompletenessRapid(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		var st NodeState
+		st.Reset()
+		st.ApplySync(proto.StopLossSnapshot{
+			Revision:  1,
+			MachineID: wireids.MachineID("m-1"),
+			Directives: []proto.StopLossDirective{
+				{
+					ID: "sl-m", Scope: proto.StopLossScopeModel, Target: "target-model",
+					Action: proto.StopLossActionCancel, State: proto.StopLossStateActive, Revision: 1,
+				},
+			},
+		})
+
+		ids := []string{"s0", "s1", "s2", "s3", "s4"}
+		models := []string{"", "target-model", "other-model"}
+		launchers := []string{"", "claude", "codex"}
+
+		sessionModel := map[string]string{}
+		sessionLauncher := map[string]string{}
+		for _, id := range ids {
+			sessionModel[id] = rapid.SampledFrom(models).Draw(rt, "model_"+id)
+			sessionLauncher[id] = rapid.SampledFrom(launchers).Draw(rt, "launcher_"+id)
+		}
+
+		var procs [][2]string
+		nProcs := rapid.IntRange(0, 6).Draw(rt, "nProcs")
+		for range nProcs {
+			id := rapid.SampledFrom(ids).Draw(rt, "procID")
+			l := ""
+			if rapid.Bool().Draw(rt, "procHasLauncher") {
+				l = sessionLauncher[id]
+			}
+			procs = append(procs, [2]string{id, l})
+		}
+
+		var rts []proto.Session
+		nRts := rapid.IntRange(0, 6).Draw(rt, "nRts")
+		for range nRts {
+			id := rapid.SampledFrom(ids).Draw(rt, "rtID")
+			working := rapid.Bool().Draw(rt, "working")
+			status := proto.StatusIdle
+			if working {
+				status = proto.StatusWorking
+			}
+			m := ""
+			if rapid.Bool().Draw(rt, "rtHasModel") {
+				m = sessionModel[id]
+			}
+			l := ""
+			if rapid.Bool().Draw(rt, "rtHasLauncher") {
+				l = sessionLauncher[id]
+			}
+			rts = append(rts, proto.Session{
+				SessionID:           id,
+				Launcher:            l,
+				Model:               m,
+				Status:              status,
+				PendingInteractions: rapid.IntRange(0, 2).Draw(rt, "pending"),
+			})
+		}
+
+		protectedSet := map[string]bool{}
+		procFailSet := map[string]bool{}
+		for _, id := range ids {
+			if rapid.Bool().Draw(rt, "prot_"+id) {
+				protectedSet[id] = true
+			}
+			if rapid.Bool().Draw(rt, "fail_"+id) {
+				procFailSet[id] = true
+			}
+		}
+
+		// Compute expected safety & eligibility facts.
+		hasPending := map[string]bool{}
+		rtModel := map[string]string{}
+		rtWorking := map[string]bool{}
+		for _, sess := range rts {
+			if sess.PendingInteractions > 0 {
+				hasPending[sess.SessionID] = true
+			}
+			if rtModel[sess.SessionID] == "" && sess.Model != "" {
+				rtModel[sess.SessionID] = sess.Model
+			}
+			if sess.Status == proto.StatusWorking || sess.State == proto.StateWorking {
+				rtWorking[sess.SessionID] = true
+			}
+		}
+		inProc := map[string]bool{}
+		for _, p := range procs {
+			inProc[p[0]] = true
+		}
+
+		var procCalls, rtCalls []string
+		got := st.SweepAndInterrupt(
+			procs,
+			rts,
+			nil,
+			func(sid string) bool { return protectedSet[sid] },
+			func(sid string) error {
+				procCalls = append(procCalls, sid)
+				if procFailSet[sid] {
+					return errors.New("proc failed")
+				}
+				return nil
+			},
+			func(sid string) error {
+				rtCalls = append(rtCalls, sid)
+				return nil
+			},
+		)
+
+		// Invariant 1: Never interrupt any protected or pending-interaction session.
+		for _, sid := range slices.Concat(procCalls, rtCalls, got) {
+			if protectedSet[sid] || hasPending[sid] {
+				rt.Fatalf("interrupted protected/pending session %q (protected=%v pending=%v)", sid, protectedSet[sid], hasPending[sid])
+			}
+		}
+		// Invariant 2: No duplicate interrupted IDs.
+		seen := map[string]bool{}
+		for _, sid := range got {
+			if seen[sid] {
+				rt.Fatalf("duplicate interrupted session %q in %v", sid, got)
+			}
+			seen[sid] = true
+		}
+		// Invariant 3: Every unprotected non-pending session matching target-model is interrupted if active.
+		for _, id := range ids {
+			if protectedSet[id] || hasPending[id] || rtModel[id] != "target-model" {
+				continue
+			}
+			canProc := inProc[id] && !procFailSet[id]
+			canRT := rtWorking[id]
+			want := canProc || canRT
+			if seen[id] != want {
+				rt.Fatalf("session %q interrupted=%v, want %v (inProc=%v procFail=%v rtWorking=%v)", id, seen[id], want, inProc[id], procFailSet[id], rtWorking[id])
 			}
 		}
 	})

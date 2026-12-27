@@ -252,13 +252,17 @@ func TestFenceMonotonicityAndLegacyRelease(t *testing.T) {
 }
 
 type flakyStopLossStore struct {
-	mu        sync.Mutex
-	failSnap  bool
-	snapCalls int
-	snap      proto.StopLossSnapshot
+	mu            sync.Mutex
+	failSnap      bool
+	snapCalls     int
+	lastTTLMillis int64
+	snap          proto.StopLossSnapshot
 }
 
-func (f *flakyStopLossStore) ActivateStopLossDirective(_ context.Context, req proto.StopLossDirective, _ int64) (proto.StopLossDirective, error) {
+func (f *flakyStopLossStore) ActivateStopLossDirective(_ context.Context, req proto.StopLossDirective, ttlMillis int64) (proto.StopLossDirective, error) {
+	f.mu.Lock()
+	f.lastTTLMillis = ttlMillis
+	f.mu.Unlock()
 	return req, nil
 }
 func (f *flakyStopLossStore) ClearStopLossDirective(_ context.Context, _ proto.StopLossDirectiveID, _ string) (proto.StopLossDirective, bool, error) {
@@ -708,5 +712,69 @@ func TestZeroValueControllerAndFence(t *testing.T) {
 	case <-ch2:
 	default:
 		t.Fatal("zero Fence Ready channel did not close on ApplySnapshot")
+	}
+}
+
+func TestFenceApplySnapshotClearsLegacyAndTrimsMachineID(t *testing.T) {
+	f := NewFence()
+	f.MarkLegacyReady()
+	if !f.IsLegacy() || !f.IsReady() {
+		t.Fatalf("expected legacy ready fence: ready=%v legacy=%v", f.IsReady(), f.IsLegacy())
+	}
+
+	applied, rev := f.ApplySnapshot(proto.StopLossSnapshot{
+		Revision:  3,
+		MachineID: wireids.MachineID("  box-trim  "),
+		Directives: []proto.StopLossDirective{
+			{
+				ID: "sl-m", Scope: proto.StopLossScopeMachine, Target: "box-trim",
+				Action: proto.StopLossActionCancel, State: proto.StopLossStateActive, Revision: 3,
+			},
+		},
+	})
+	if !applied || rev != 3 {
+		t.Fatalf("ApplySnapshot = (%v, %d), want (true, 3)", applied, rev)
+	}
+	if f.IsLegacy() {
+		t.Fatal("ApplySnapshot must clear legacy flag once an authoritative snapshot is applied")
+	}
+	if got := f.MachineID(); got != "box-trim" {
+		t.Fatalf("MachineID = %q, want %q", got, "box-trim")
+	}
+	if _, cancel := f.CancelsActive(NewTarget()); !cancel {
+		t.Fatal("trimmed MachineID must match ScopeMachine directive when target omits machine")
+	}
+	f.MarkLegacyReady()
+	if f.IsLegacy() {
+		t.Fatal("late MarkLegacyReady must not revert an already-synced fence back to legacy")
+	}
+}
+
+func TestControllerActivateSubMillisecondTTLClampsToOneMS(t *testing.T) {
+	st := &flakyStopLossStore{snap: proto.StopLossSnapshot{Revision: 1}}
+	ctrl := NewController(st)
+
+	if _, _, err := ctrl.Activate(t.Context(), proto.StopLossDirective{
+		ID:     "sl-subms",
+		Scope:  proto.StopLossScopeMachine,
+		Target: "box-1",
+		Action: proto.StopLossActionDrain,
+	}, 500*time.Microsecond); err != nil {
+		t.Fatalf("Activate sub-ms TTL: %v", err)
+	}
+	if st.lastTTLMillis != 1 {
+		t.Fatalf("sub-ms positive TTL passed ttlMillis=%d, want 1 (must not truncate to permanent 0)", st.lastTTLMillis)
+	}
+
+	if _, _, err := ctrl.Activate(t.Context(), proto.StopLossDirective{
+		ID:     "sl-zero-ttl",
+		Scope:  proto.StopLossScopeMachine,
+		Target: "box-1",
+		Action: proto.StopLossActionDrain,
+	}, 0); err != nil {
+		t.Fatalf("Activate zero TTL: %v", err)
+	}
+	if st.lastTTLMillis != 0 {
+		t.Fatalf("zero TTL passed ttlMillis=%d, want 0", st.lastTTLMillis)
 	}
 }

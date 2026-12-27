@@ -2,11 +2,13 @@ package stoploss
 
 import (
 	"cmp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // FenceOption configures a reconnect stop-loss sync Fence.
@@ -100,7 +102,11 @@ func (f *Fence) MarkLegacyReady() {
 	if f == nil {
 		return
 	}
-	f.legacy.Store(true)
+	f.mu.Lock()
+	if !f.synced {
+		f.legacy.Store(true)
+	}
+	f.mu.Unlock()
 	ch := f.ensureReady()
 	f.readyOnce.Do(func() { close(ch) })
 }
@@ -118,7 +124,7 @@ func (f *Fence) ApplySnapshot(snap proto.StopLossSnapshot) (applied bool, rev in
 		return false, f.rev
 	}
 	now := f.now()
-	curMachine := snap.MachineID
+	curMachine := wireids.MachineID(strings.TrimSpace(string(snap.MachineID)))
 	if curMachine == "" {
 		if cur := f.cache.Load(); cur != nil {
 			curMachine = cur.snap.MachineID
@@ -132,6 +138,7 @@ func (f *Fence) ApplySnapshot(snap proto.StopLossSnapshot) (applied bool, rev in
 	}
 	f.rev = norm.Revision
 	f.synced = true
+	f.legacy.Store(false)
 	f.cache.Store(&cachedSnap{snap: norm})
 	ch := f.ensureReady()
 	f.readyOnce.Do(func() { close(ch) })
