@@ -141,7 +141,7 @@ export function InPlaceEditBubble({
             if (error) onClearError?.();
           }}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+            if (ime.busy(e.nativeEvent)) {
               if (e.key === "Escape") e.stopPropagation();
               return;
             }
