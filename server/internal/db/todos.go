@@ -1260,6 +1260,12 @@ func (r *TodoRow) ProjectStartFailure(reason string, at time.Time) {
 	r.StateRevision++
 }
 
+// ClearStartFailure clears the v1 failed-start completion fields when a failed start is resolved without closing.
+func (r *TodoRow) ClearStartFailure(at time.Time) {
+	r.projectCompletion(nil, "", "", "")
+	r.UpdatedAt = at
+}
+
 func (r *TodoRow) projectCompletion(at *time.Time, by, reason, startError string) {
 	r.DoneAt, r.DoneBy, r.DoneReason, r.StartError = at, by, reason, startError
 }

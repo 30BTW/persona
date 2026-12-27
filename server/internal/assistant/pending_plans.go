@@ -184,8 +184,8 @@ func (s *Service) planPresentation(ctx context.Context, p *TaskPlan, live bool) 
 		if task.TodoID != "" && (task.Error != "" || task.ErrorCode != "" || task.WorkspaceError != nil || task.Start != nil) {
 			if todo := s.todos.todos[task.TodoID]; todo != nil {
 				closedClean := todo.DoneAt != nil && !todo.failedStart()
-				startedClean := todo.DoneAt == nil && todo.StartError == "" && todoHasStartedAgent(*todo)
-				if closedClean || startedClean {
+				openClean := todo.DoneAt == nil && todo.StartError == "" && (todoHasStartedAgent(*todo) || todo.Supervision.state(*todo) == reviewParked || todo.Supervision.state(*todo) == reviewNeedsUser)
+				if closedClean || openClean {
 					task.Error, task.ErrorCode, task.ErrorArgs = "", "", nil
 					task.WorkspaceError, task.RetryWith, task.Start = nil, nil, nil
 					changed = true

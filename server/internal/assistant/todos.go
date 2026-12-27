@@ -2688,6 +2688,12 @@ func (s *Service) writeTodoAgentMembership(ctx context.Context, todoID, mid, sid
 	return nil
 }
 
+func (b *todoBook) applyStartFailureLocked(t *Todo, doneAt *time.Time, startError string, updatedAt time.Time, stateRevision int64) {
+	b.indexTodoLocked(t, false)
+	t.DoneAt, t.StartError, t.UpdatedAt, t.StateRevision = doneAt, startError, updatedAt, cmp.Or(stateRevision, t.StateRevision)
+	b.indexTodoLocked(t, true)
+}
+
 // failTodo records a launch failure and retires the failed attempt’s work.
 func (s *Service) failTodo(ctx context.Context, id, reason string, runs ...*db.TodoRun) error {
 	_, err := s.failTodoIf(ctx, id, reason, nil, runs...)
@@ -2752,9 +2758,7 @@ func (s *Service) failTodoWithPlan(ctx context.Context, planID, id, reason strin
 		if !priorRound {
 			closing = larkhost.ThreadClosing(t.DoneAt == nil, reason, "")
 		}
-		s.todos.indexTodoLocked(t, false)
-		t.DoneAt, t.StartError, t.UpdatedAt, t.StateRevision = row.DoneAt, row.StartError, row.UpdatedAt, row.StateRevision
-		s.todos.indexTodoLocked(t, true)
+		s.todos.applyStartFailureLocked(t, row.DoneAt, row.StartError, row.UpdatedAt, row.StateRevision)
 		after = formatOwnedTodo(copyTodoLocked(t))
 		for _, a := range t.Agents {
 			if priorRound && a.StartError == "" {

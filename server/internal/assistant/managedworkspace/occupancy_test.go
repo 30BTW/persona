@@ -121,12 +121,31 @@ func TestBaseDirDispatchWarning(t *testing.T) {
 }
 
 func TestWorktreeInUseReason(t *testing.T) {
+	linkedKey, _ := DirScope(workspacenaming.Rules{}, "/home/me", "/data/home/me")
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 		same := WorktreeInUseReason(lang, "todo_occ", "Build release", "box", "/home/me/workspace/task-b", "/home/me/workspace/task-b")
 		for _, want := range []string{"todo_occ", "Build release", "box", "/home/me/workspace/task-b"} {
 			if !strings.Contains(same, want) {
 				t.Errorf("lang %s same-path reason %q missing %q", lang, same, want)
 			}
+		}
+		// Symlink-equivalent home paths on the same computer must render the single-path message, not duplicate both aliases.
+		linked := WorktreeInUseReason(lang, "todo_occ", "Build release", "box", "/home/me/workspace/task-b", "/data/home/me/workspace/task-b", linkedKey)
+		if linked != same {
+			t.Errorf("lang %s symlink-equivalent reason = %q, want single-path %q", lang, linked, same)
+		}
+		if strings.Contains(linked, "/data/home/me/workspace/task-b") {
+			t.Errorf("lang %s symlink-equivalent reason duplicated alias path: %q", lang, linked)
+		}
+		sameReal := WorktreeInUseReason(lang, "todo_occ", "Build release", "box", "/data/home/me/workspace/task-b", "/data/home/me/workspace/task-b")
+		linkedRev := WorktreeInUseReason(lang, "todo_occ", "Build release", "box", "/data/home/me/workspace/task-b", "/home/me/workspace/task-b", linkedKey)
+		if linkedRev != sameReal {
+			t.Errorf("lang %s reversed symlink-equivalent reason = %q, want single-path %q", lang, linkedRev, sameReal)
+		}
+		// A genuinely nested owner path under a symlinked home must still include owner_path.
+		linkedNested := WorktreeInUseReason(lang, "todo_occ", "Build release", "box", "/home/me/workspace/task-b", "/data/home/me/workspace/task-b/sub", linkedKey)
+		if !strings.Contains(linkedNested, "/data/home/me/workspace/task-b/sub") {
+			t.Errorf("lang %s symlinked nested reason %q missing owner path", lang, linkedNested)
 		}
 		nested := WorktreeInUseReason(lang, "todo_occ", "Build release", "box", "/home/me/workspace/task-b", "/home/me/workspace/task-b/sub")
 		if !strings.Contains(nested, "/home/me/workspace/task-b/sub") {

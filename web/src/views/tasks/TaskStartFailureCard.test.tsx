@@ -132,4 +132,15 @@ describe("TaskStartFailureCard", () => {
     expect(text(card, "task-start-error-line")).toBe("Didn't start: The connection to this computer dropped");
     expect(card.querySelector('[data-testid="task-start-retry"]')).not.toBeNull();
   });
+
+  it("strips task_workspace_worktree_in_use from the error line while preserving the raw text under Original", () => {
+    const sentence = "Workspace /home/me/workspace/task-a on box is occupied by task todo_b (Fix build); wait for that task to finish, cancel it, or start in a different workspace.";
+    const raw = `task_workspace_worktree_in_use: ${sentence}`;
+    const card = show({ startError: raw, failure: { retry: true } });
+    expect(text(card, "task-start-error-line")).toBe(`Didn't start: ${sentence}`);
+    expect(text(card, "task-start-error-line")).not.toContain("task_workspace_worktree_in_use");
+    expect(fold(card)?.textContent).toBe("Original");
+    click(fold(card));
+    expect(card.querySelector("pre")?.textContent).toBe(raw);
+  });
 });

@@ -162,7 +162,7 @@ func (Machine) SupervisionChange(row db.TodoStateRow, ledger db.TodoSupervisionR
 		stateadapt.LegacyActivity(false, row.SupervisionState, id, string(row.SupervisionReview), string(row.SupervisionWait), ""), epochs)
 	next := state.DeriveLegacy(completion,
 		stateadapt.LegacyActivity(false, ledger.State, id, string(latest), string(ledger.Waits), ""), epochs)
-	if next == old {
+	if next == old && row.State.ExecutionState != "start_failed" {
 		return Record{}, nil
 	}
 	record := Record(stateadapt.Store(next))

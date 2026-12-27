@@ -861,7 +861,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	if a.Findings != nil {
 		return "", errors.New("record findings_review with verdict findings before changing task state")
 	}
-	if t.DoneAt != nil && !t.followUpStartFailed() && (a.Verdict == reviewRework || a.Verdict == reviewNeedsUser) {
+	if a.Verdict == reviewRework && t.DoneAt != nil && !t.followUpStartFailed() || a.Verdict == reviewNeedsUser && t.closedForGood() {
 		return "", fmt.Errorf("task %s is done already (%s): hand out a new worker for what is left", t.ID, cmp.Or(t.DoneReason, "closed"))
 	}
 	var stillStopped func() bool
@@ -914,13 +914,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	if a.Verdict == reviewNeedsUser && up == "" {
 		return "", errors.New("your own task has nobody to hand a decision to: decide it yourself, or review the worker with the other verdicts")
 	}
-	checks := make([]ReviewCheck, 0, len(a.Checks))
-	for _, c := range a.Checks {
-		c.Criterion, c.Evidence = clip(oneLine(c.Criterion), 200), clip(strings.TrimSpace(c.Evidence), 600)
-		if c.Criterion != "" {
-			checks = append(checks, c)
-		}
-	}
+	checks := taskapp.ClipReviewChecks(a.Checks)
 	verdict, note := a.Verdict, clip(a.Note, 2000)
 	over, overSafetyCap, overCount := false, false, 0
 	var criteriaErr, findingErr, autoReviewErr, resumedErr error
@@ -938,11 +932,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	reviewEvidence := delivery.withUncheckedPRs(nil, time.Now().UTC())
 	var closing *taskReviewClose
 	if verdict == reviewAccepted || verdict == reviewCancelled {
-		reason := cmp.Or(clip(oneLine(note), 80), "验收通过") // i18n-ignore: done_reason, as a conversation's review writes it
-		if verdict == reviewCancelled {
-			reason = "取消：" + cmp.Or(clip(oneLine(note), 80), "不做了") // i18n-ignore: done_reason, as a conversation's review writes it
-		}
-		closing = &taskReviewClose{reason: reason, accepted: verdict == reviewAccepted, expected: delivery.guard(db.TodoReviewGuard{})}
+		closing = &taskReviewClose{reason: taskapp.ReviewCloseReason(verdict, note), accepted: verdict == reviewAccepted, expected: delivery.guard(db.TodoReviewGuard{})}
 	}
 	var cancelCheckedAgents []TodoAgent
 	cancelWorkersGone := false
@@ -980,6 +970,14 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 			}
 			return findingErr == nil
 		}
+	}
+	var leaderGuard db.TodoSupervisionGuard
+	if closing == nil && t.failedStart() {
+		run, err := s.readTodoRun(ctx, t.ID)
+		if err != nil {
+			return "", err
+		}
+		leaderGuard = db.TodoSupervisionGuard{Run: run, ClearStartFailureAt: t.DoneAt}
 	}
 	modelLed := s.modelLedOrchestration(ctx)
 	reworkCap := s.maxReworkRounds(ctx)
@@ -1034,7 +1032,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 		}
 		v.Reviews = append(v.Reviews, r)
 		return true
-	}, closing)
+	}, closing, leaderGuard)
 	if err != nil {
 		return "", s.taskCloseToolError(ctx, err, taskCloseGuideLeader)
 	}
@@ -1069,7 +1067,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	b.mu.Lock()
 	b.init()
 	var keys []string
-	for _, k := range []string{sigReview, sigIdle, sigUnjudged, sigOutageRecovery, sigNeedsYou, sigStalled, sigNoProgress, sigTimedOut, sigOrphaned, sigRecovered, sigEstimateDue} {
+	for _, k := range []string{sigReview, sigIdle, sigUnjudged, sigOutageRecovery, sigNeedsYou, sigStalled, sigNoProgress, sigTimedOut, sigOrphaned, sigRecovered, sigEstimateDue, sigFailed, sigStuck, sigStuckEscalated} {
 		key := t.ID + "|" + k
 		delete(b.pending, key) // reviewed: what waited is answered
 		keys = append(keys, key)

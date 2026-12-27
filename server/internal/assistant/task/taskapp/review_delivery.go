@@ -54,6 +54,26 @@ func CleanCheckArtifacts(checks []assistantwire.ReviewCheck, clean func([]assist
 	return nil
 }
 
+// ClipReviewChecks trims and bounds criterion/evidence fields and drops empty criteria.
+func ClipReviewChecks(raw []assistantwire.ReviewCheck) []assistantwire.ReviewCheck {
+	checks := make([]assistantwire.ReviewCheck, 0, len(raw))
+	for _, c := range raw {
+		c.Criterion, c.Evidence = textfmt.Clip(textfmt.OneLine(c.Criterion), 200), textfmt.Clip(strings.TrimSpace(c.Evidence), 600)
+		if c.Criterion != "" {
+			checks = append(checks, c)
+		}
+	}
+	return checks
+}
+
+// ReviewCloseReason formats the persisted done_reason for an accepted or cancelled review.
+func ReviewCloseReason(verdict, note string) string {
+	if verdict == "cancelled" {
+		return "取消：" + cmp.Or(textfmt.Clip(textfmt.OneLine(note), 80), "不做了") // i18n-ignore: done_reason, as a conversation's review writes it
+	}
+	return cmp.Or(textfmt.Clip(textfmt.OneLine(note), 80), "验收通过") // i18n-ignore: done_reason, as a conversation's review writes it
+}
+
 func DeliveryPRs(links []repository.TaskLink, stage []string, excluded map[string]bool, key func(string) string, isReview func(string) bool) []string {
 	candidates := make([]string, 0, len(links)+len(stage))
 	for _, raw := range stage {

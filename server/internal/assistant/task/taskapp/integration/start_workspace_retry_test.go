@@ -626,3 +626,179 @@ func TestFailedStartRetryNeverAttachesClosedTodoSession(t *testing.T) {
 		t.Fatalf("Todo B agents = %v, want a single fresh agent, never %s", agentsAfterStart, closedSessID)
 	}
 }
+
+// End-to-end regression for #44936 (symlink path deduplication + worktree adoption handoff):
+//   - On a node whose home directory is symlinked (/home/me -> /data/home/me), a worktree_in_use
+//     collision where the occupying agent reports its resolved /data/home/me/... cwd while the
+//     incoming task plans /home/me/... must render the single-path message without duplicating both aliases.
+//   - When Task A fails initial start on a branch worktree and Task B adopts that worktree for the
+//     same branch, retrying Task A must cleanly fail with worktree_in_use naming Task B (0 agents on
+//     Task A, single deduplicated path) and Task A can then be parked as covered_by Task B.
+func TestWorktreeInUseSymlinkDeduplicationAndAdoptedWorktreeRetry(t *testing.T) {
+	database, store := openTerminalTestDB(t)
+	ctx := t.Context()
+	if err := store.PutSetting(ctx, "assistant", map[string]any{
+		"machine_id":      "server",
+		"main":            "conv1",
+		"tasks_kernel":    true,
+		"covered_by_task": true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const homeDir = "/home/me"
+	const realHomeDir = "/data/home/me"
+	const repoRoot = homeDir + "/code/app"
+	const sharedBranch = "fix/shared-branch"
+
+	now := time.Now().UTC().Truncate(time.Second)
+	failedAt := now.Add(-2 * time.Minute)
+	const todoAID = "todo_a_adopted_wt"
+	const planAID = "plan_a_adopted_wt"
+	const opAID = "op_todo_a_adopted_wt"
+
+	snap, err := repositorywire.LocalSnapshot("assistant", todoAID, repositorywire.PreparationRepository{
+		RepoID:         "local",
+		DirectoryAlias: "app",
+		RequestedRef:   repositorywire.RequestedRef{Kind: "branch", Value: "main"},
+		Local: &repositorywire.LocalCheckout{
+			CommonDir: repoRoot + "/.git",
+			Commit:    strings.Repeat("a", 40),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	effRules, ruleSources := workspacenaming.Effective(workspacenaming.Rules{}, workspacenaming.Rules{})
+	prevA := workspacenaming.Resolve(workspacenaming.Source{
+		Manager:      "assistant",
+		TodoID:       todoAID,
+		Title:        "Task A initial failed",
+		MachineID:    "box",
+		Timezone:     "UTC",
+		PlannedAt:    failedAt,
+		Layout:       repositorywire.LayoutRoot,
+		Rules:        effRules,
+		RuleSources:  ruleSources,
+		TaskBranch:   sharedBranch,
+		Repositories: snap,
+	}, workspacenaming.NodeContext{Home: homeDir})
+	if prevA.Plan == nil {
+		t.Fatalf("construct naming plan: %+v", prevA.Diagnostics)
+	}
+	worktreeLinkPath := prevA.Plan.RootPath
+	worktreeRealPath := strings.Replace(worktreeLinkPath, homeDir, realHomeDir, 1)
+
+	if err := store.CreateTodo(ctx, db.TodoRow{
+		ID: todoAID, Title: "Task A initial failed", Origin: "conv1", PlanID: planAID,
+		ItemType: db.ItemTypeTask, CreatedAt: failedAt.Add(-time.Minute), UpdatedAt: failedAt.Add(-time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutTodoSupervision(ctx, db.TodoSupervisionRow{
+		TodoID: todoAID, Supervisor: "conv1", DoneWhen: []string{"Fix merged"},
+		State: "", Reviews: json.RawMessage(`[]`), UpdatedAt: failedAt.Add(-time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.FailTodo(ctx, todoAID, "transient launch error", failedAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SaveWorkspaceNamingPlan(ctx, todoAID, opAID, 0, *prevA.Plan); err != nil {
+		t.Fatal(err)
+	}
+	planTasks, err := json.Marshal([]map[string]any{{
+		"title":     "Task A initial failed",
+		"goal":      "Fix issue on shared branch",
+		"role":      "worker",
+		"machine":   "box",
+		"cwd":       worktreeLinkPath,
+		"prompt":    "Apply fix",
+		"done_when": []string{"Fix merged"},
+		"todo_id":   todoAID,
+		"workspace": map[string]any{"new": map[string]any{"branch": sharedBranch}},
+		"workspace_resolved": map[string]any{
+			"machine":      "box",
+			"path":         worktreeLinkPath,
+			"branch":       sharedBranch,
+			"operation_id": opAID,
+		},
+		"error": "transient launch error",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateTaskPlan(ctx, db.TaskPlanRow{
+		ID: planAID, Conversation: "conv1", State: "started", Tasks: planTasks, CreatedAt: failedAt, UpdatedAt: failedAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Task B adopted Task A's worktree for the same branch, with the node reporting its resolved /data/home/me path.
+	const todoBID = "todo_b_adopter"
+	if err := store.CreateTodo(ctx, db.TodoRow{
+		ID: todoBID, Title: "Task B adopting worktree", Origin: "conv1", ItemType: db.ItemTypeTask,
+		CreatedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.LinkTodoAgentWithSource(ctx, todoBID, "box", "sess-b-adopter", "Task B worker", worktreeRealPath, "codex", "", "manual", "", now.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	hub := newWorkspaceStartHub(homeDir, repoRoot)
+	hub.devices[1].HomeReal = realHomeDir
+	hub.setSessions("box", proto.Session{
+		SessionID: "sess-b-adopter", MachineID: "box", Agent: "codex",
+		Cwd: worktreeRealPath, Status: proto.StatusWorking, UpdatedAt: now,
+	})
+
+	s := newService(assistant.Options{
+		Hub:     hub,
+		Store:   func() assistant.Store { return store },
+		Modules: []modapi.Module{},
+		Logf:    safeTestLogf(t),
+	})
+	defer s.Close()
+
+	// Retry Task A while Task B holds the adopted worktree via the resolved symlink path.
+	code, body := resumeHTTPJSON(t, s, http.MethodPost, "/api/v1/todos/"+todoAID+"/retry", map[string]any{})
+	if code != http.StatusOK {
+		t.Fatalf("POST retry = %d: %s", code, body)
+	}
+
+	var startErr string
+	waitWorkspaceCond(t, "Task A fails retry with deduplicated worktree_in_use naming Task B", func() bool {
+		td, err := database.GetTodo(ctx, todoAID)
+		if err == nil && td.DoneAt != nil && strings.Contains(td.StartError, todoBID) {
+			startErr = td.StartError
+			return true
+		}
+		return false
+	})
+	for _, want := range []string{"task_workspace_worktree_in_use", todoBID, "Task B adopting worktree", worktreeLinkPath} {
+		if !strings.Contains(startErr, want) {
+			t.Fatalf("Task A retry StartError = %q, missing %q", startErr, want)
+		}
+	}
+	if strings.Contains(startErr, worktreeRealPath) {
+		t.Fatalf("Task A retry StartError duplicated symlink-equivalent path %q: %q", worktreeRealPath, startErr)
+	}
+	_, _, _, agentsAfterFail, found := findTodoByTitle(t, s, "Task A initial failed")
+	if !found || len(agentsAfterFail) != 0 {
+		t.Fatalf("after adopted-worktree retry failure Task A agents = %v, want 0", agentsAfterFail)
+	}
+
+	// Supervisor can cleanly park Task A as covered_by Task B instead of hitting the old deadlock.
+	if out, err := runToolJSON(t, s, "conv1", "task_review", map[string]any{
+		"todo_id":            todoAID,
+		"verdict":            "parked",
+		"covered_by_todo_id": todoBID,
+		"reason":             "Task B adopted the worktree and carries the same branch fix.",
+	}); err != nil {
+		t.Fatalf("task_review(parked, covered_by=%s) after retry conflict failed: %v (%s)", todoBID, err, out)
+	}
+	tdAfter, err := database.GetTodo(ctx, todoAID)
+	if err != nil || tdAfter.DoneAt != nil || tdAfter.StartError != "" || tdAfter.CoveredBy != todoBID {
+		t.Fatalf("after parking Task A = %+v (err=%v), want open with cleared StartError and covered_by=%s", tdAfter, err, todoBID)
+	}
+}

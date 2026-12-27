@@ -74,6 +74,30 @@ func CleanlyStoppedAgent(c proto.Session) bool {
 		(w == nil || w.Phase != proto.WorkBlocked && w.InteractionID == "" && w.WakeAt.IsZero())
 }
 
+// StartFailureAt returns doneAt when failed is true so callers can bind start_failed clearance
+// to the exact failed attempt they observed.
+func StartFailureAt(failed bool, doneAt *time.Time) *time.Time {
+	if !failed {
+		return nil
+	}
+	return doneAt
+}
+
+// ClearStartFailureForState keeps at only when the final supervision state resolves a start_failed
+// task by parking it or escalating it to needs_user.
+func ClearStartFailureForState(at *time.Time, state string) *time.Time {
+	if at != nil && (state == parkedState || state == "needs_user") {
+		return at
+	}
+	return nil
+}
+
+// SameFailureMoment reports whether two optional start-failure timestamps refer to the same instant
+// at microsecond storage precision.
+func SameFailureMoment(a, b *time.Time) bool {
+	return a != nil && b != nil && a.Truncate(time.Microsecond).Equal(b.Truncate(time.Microsecond))
+}
+
 func laterTime(a, b time.Time) time.Time {
 	if b.After(a) {
 		return b

@@ -253,6 +253,10 @@ type TodoSupervisionGuard struct {
 	// ledger and edge back together so a parked review can never survive without its carrier edge.
 	CoveredByTarget string
 	CoveredByScope  *CoveredByScopeGuard
+	// ClearStartFailureAt, when non-nil, binds an explicit task_review(parked / needs_user)
+	// transition out of start_failed to the observed failed attempt's done_at timestamp (matching
+	// RetryTodo's failureAt check) so a stale review cannot clear a newer concurrent start failure.
+	ClearStartFailureAt *time.Time
 }
 
 func (e todoStateEdit) checkSupervision(prior *time.Time) error {
@@ -308,7 +312,15 @@ func (d *DB) PutTodoSupervision(ctx context.Context, r TodoSupervisionRow) error
 		}
 		var change TodoStateRecord
 		answer := r.StateGuard.AnswerAskID
-		if !edit.completed() && edit.record.ExecutionState != "start_failed" {
+		clearingStartFailure := false
+		if r.StateGuard.ClearStartFailureAt != nil && (r.State == "parked" || r.State == "needs_user") &&
+			!edit.completed() && (edit.record.ExecutionState == "start_failed" || edit.row.Legacy.StartError != "") {
+			if !sameMoment(current.DoneAt, r.StateGuard.ClearStartFailureAt) {
+				return ErrTodoStateConflict
+			}
+			clearingStartFailure = true
+		}
+		if !edit.completed() && (edit.record.ExecutionState != "start_failed" || clearingStartFailure) {
 			change, err = d.todoState.SupervisionChange(edit.row, r)
 			if err != nil {
 				return err
@@ -328,7 +340,12 @@ func (d *DB) PutTodoSupervision(ctx context.Context, r TodoSupervisionRow) error
 				answer = ""
 			}
 		}
-		if err := edit.write(ctx, tx, change, answer, TodoStateProjection{Todo: edit.row.Legacy, Supervision: &r}); err != nil {
+		legacy := edit.row.Legacy
+		if clearingStartFailure {
+			current.ClearStartFailure(r.UpdatedAt)
+			legacy = legacyTodo(current)
+		}
+		if err := edit.write(ctx, tx, change, answer, TodoStateProjection{Todo: legacy, Supervision: &r}); err != nil {
 			return err
 		}
 		if err := putTodoRolePipelineTx(ctx, tx, r.TodoID, r.StateGuard.Pipeline); err != nil {

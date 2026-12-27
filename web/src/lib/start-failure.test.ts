@@ -60,4 +60,20 @@ describe("a failed start's reason", () => {
     expect(startFailurePlain(`${stop} exit status 1`)).toBeUndefined();
     expect(startFailurePlain("continues: unrecognized wrapper with 内部 ID")).toBeUndefined(); // i18n-ignore: synthetic hub text
   });
+
+  it("strips the raw task_workspace_worktree_in_use prefix before human sentences", () => {
+    const en = "Workspace /home/me/workspace/task-a on box is occupied by task todo_b (Fix build); wait for that task to finish, cancel it, or start in a different workspace.";
+    const zh = "电脑 box 上的工作区 /home/me/workspace/task-a 正被任务 todo_b（修复构建）占用；请等该任务结束、取消它，或换一个工作区启动。"; // i18n-ignore: synthetic hub text
+    const ja = "box 上のワークスペース /home/me/workspace/task-a はタスク todo_b が使用中です。"; // i18n-ignore: synthetic hub text
+    for (const sentence of [en, zh, ja]) {
+      expect(startFailurePlain(`task_workspace_worktree_in_use: ${sentence}`)).toBe(sentence);
+      expect(startFailureRowLine(`task_workspace_worktree_in_use: ${sentence}`)).toBe(sentence);
+      expect(startFailureCardLine(`task_workspace_worktree_in_use: ${sentence}`, true)).toBe(t("assistant-tasks.start_failed", { error: sentence }));
+    }
+    const stop = "continues: cannot stop agent box/session on to-do prior-task:";
+    expect(startFailurePlain(`${stop} task_workspace_worktree_in_use: ${en}`)).toBe(en);
+    expect(startFailurePlain("task_workspace_worktree_in_use")).toBeUndefined();
+    expect(startFailurePlain("task_workspace_worktree_in_use:   ")).toBeUndefined();
+    expect(startFailurePlain("task_workspace_worktree_in_use: exit status 1")).toBeUndefined();
+  });
 });

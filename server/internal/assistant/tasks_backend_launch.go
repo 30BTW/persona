@@ -242,7 +242,7 @@ func (s *Service) admitPreparedTaskWorkspace(ctx context.Context, t *PlanTask, o
 	use := "launch_" + taskworkspace.Hash([]string{t.planID, strconv.Itoa(t.planIndex), r.OperationID})[:32]
 	if t.nodeDispatchedWorkspace() {
 		if owner, ownerPath := s.preclaimWorkspaceWithOwner(ctx, t.Machine, t.Cwd, t.TodoID, true); owner != nil {
-			reason := managedworkspace.WorktreeInUseReason(s.lang(ctx), owner.ID, owner.Title, s.machineName(t.Machine), t.Cwd, ownerPath)
+			reason := managedworkspace.WorktreeInUseReason(s.lang(ctx), owner.ID, owner.Title, s.machineName(t.Machine), t.Cwd, ownerPath, s.taskDirKey(ctx, t.Machine))
 			return taskworkspace.FailureReason("worktree_in_use", "admission", op, "", t.Cwd, errors.New(reason))
 		}
 		t.WorkspaceResolved.Created = true

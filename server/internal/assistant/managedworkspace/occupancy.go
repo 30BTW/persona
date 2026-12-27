@@ -184,14 +184,20 @@ func BareWorktreeInUse(err error) (*taskworkspace.Problem, bool) {
 
 // WorktreeInUseReason formats the localized human detail for a worktree_in_use
 // admission failure naming the occupying task, path, and recovery options.
-func WorktreeInUseReason(lang i18n.Lang, ownerID, ownerTitle, machine, path, ownerPath string) string {
+// An optional dirKey normalizes symlink-equivalent paths on the same machine
+// before deciding whether ownerPath differs from path.
+func WorktreeInUseReason(lang i18n.Lang, ownerID, ownerTitle, machine, path, ownerPath string, dirKey ...func(string) string) string {
+	key := proto.NodeKey
+	if len(dirKey) > 0 && dirKey[0] != nil {
+		key = dirKey[0]
+	}
 	args := i18n.Args{
 		"id":      ownerID,
 		"title":   ownerTitle,
 		"machine": machine,
 		"path":    path,
 	}
-	if ownerPath != "" && DirSlash(proto.NodeKey(ownerPath)) != DirSlash(proto.NodeKey(path)) {
+	if ownerPath != "" && DirSlash(key(ownerPath)) != DirSlash(key(path)) {
 		args["owner_path"] = ownerPath
 		return i18n.T(lang, "assistant-tasks_workspace.worktree_in_use_task_at", args)
 	}

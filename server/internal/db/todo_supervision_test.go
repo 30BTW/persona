@@ -909,3 +909,122 @@ func TestReviewTodoCoveredByTargetInvalidRollsBackWholeCommit(t *testing.T) {
 		t.Fatalf("failed SetTodoCoveredBy changed existing edge: %+v %v", stored, err)
 	}
 }
+
+func TestPutTodoSupervisionClearStartFailureTransitionsExecutionAndClearsLegacyFields(t *testing.T) {
+	d := open(t)
+	ctx := t.Context()
+	at := time.Now().UTC().Truncate(time.Microsecond)
+
+	for _, tc := range []struct {
+		name      string
+		clear     bool
+		state     string
+		review    string
+		wantExec  string
+		wantDone  bool
+		wantError bool
+	}{
+		{
+			name:     "clear_parked_covered_by",
+			clear:    true,
+			state:    "parked",
+			review:   `[{"at":"2026-12-27T10:00:00Z","verdict":"parked","reason":"covered by carrier","waiting_on":"covered_by","evidence":{"kind":"covered_by","target":"carrier-1"}}]`,
+			wantExec: "waiting_external",
+		},
+		{
+			name:     "clear_needs_user",
+			clear:    true,
+			state:    "needs_user",
+			review:   `[{"at":"2026-12-27T10:00:00Z","verdict":"needs_user","reason":"choose next step"}]`,
+			wantExec: "waiting_owner",
+		},
+		{
+			name:      "rework_preserves_start_failed_even_with_clear_timestamp",
+			clear:     true,
+			state:     "rework",
+			review:    `[{"at":"2026-12-27T10:00:00Z","verdict":"rework","note":"try again"}]`,
+			wantExec:  "start_failed",
+			wantDone:  true,
+			wantError: true,
+		},
+		{
+			name:      "preserve_without_clear_timestamp",
+			clear:     false,
+			state:     "parked",
+			review:    `[{"at":"2026-12-27T10:00:00Z","verdict":"parked","by":"todo_wait","reason":"paint shop","waiting_on":"external_event"}]`,
+			wantExec:  "start_failed",
+			wantDone:  true,
+			wantError: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := "clear-start-fail-" + tc.name
+			createTodoState(t, d, id, at)
+			failedRow, err := d.FailTodo(ctx, id, "task_workspace_worktree_in_use: busy", at.Add(time.Minute))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var clearAt *time.Time
+			if tc.clear {
+				clearAt = failedRow.DoneAt
+			}
+			ledger := TodoSupervisionRow{
+				TodoID:     id,
+				Supervisor: "main",
+				State:      tc.state,
+				Reviews:    json.RawMessage(tc.review),
+				UpdatedAt:  at.Add(2 * time.Minute),
+				StateGuard: TodoSupervisionGuard{ClearStartFailureAt: clearAt},
+			}
+			if err := d.PutTodoSupervision(ctx, ledger); err != nil {
+				t.Fatalf("PutTodoSupervision: %v", err)
+			}
+			gotState := readTodoState(t, d, id)
+			if gotState.State.Lifecycle != "open" || gotState.State.ExecutionState != tc.wantExec {
+				t.Fatalf("state = (%s, %s), want (open, %s)", gotState.State.Lifecycle, gotState.State.ExecutionState, tc.wantExec)
+			}
+			row, err := d.GetTodo(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (row.DoneAt != nil) != tc.wantDone || (row.StartError != "") != tc.wantError {
+				t.Fatalf("todo row DoneAt=%v StartError=%q, want done=%v err=%v", row.DoneAt, row.StartError, tc.wantDone, tc.wantError)
+			}
+		})
+	}
+
+	t.Run("stale_clear_start_failure_at_rejected_after_newer_retry_failure", func(t *testing.T) {
+		id := "clear-start-fail-stale-attempt"
+		createTodoState(t, d, id, at)
+		firstFail, err := d.FailTodo(ctx, id, "first launch failed", at.Add(time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := d.RetryTodo(ctx, id, at.Add(2*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		secondFail, err := d.FailTodo(ctx, id, "second launch failed", at.Add(3*time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		staleLedger := TodoSupervisionRow{
+			TodoID:     id,
+			Supervisor: "main",
+			State:      "needs_user",
+			Reviews:    json.RawMessage(`[{"at":"2026-12-27T10:05:00Z","verdict":"needs_user","reason":"stale escalation"}]`),
+			UpdatedAt:  at.Add(4 * time.Minute),
+			StateGuard: TodoSupervisionGuard{ClearStartFailureAt: firstFail.DoneAt},
+		}
+		if err := d.PutTodoSupervision(ctx, staleLedger); !errors.Is(err, ErrTodoStateConflict) {
+			t.Fatalf("stale ClearStartFailureAt error = %v, want ErrTodoStateConflict", err)
+		}
+		gotState := readTodoState(t, d, id)
+		if gotState.State.ExecutionState != "start_failed" {
+			t.Fatalf("stale review cleared newer start_failed: state=%+v", gotState.State)
+		}
+		row, err := d.GetTodo(ctx, id)
+		if err != nil || row.StartError != "second launch failed" || !sameMoment(row.DoneAt, secondFail.DoneAt) {
+			t.Fatalf("newer failure row corrupted: row=%+v err=%v", row, err)
+		}
+	})
+}

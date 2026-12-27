@@ -33,8 +33,11 @@ export function readsAsSentence(text: string): boolean {
 
 /** The reason for people: the cause in words, the hub's own sentence, or undefined. */
 export function startFailurePlain(raw: string): string | undefined {
-  // Remove only the hub's stop/confirmation wrappers. Unknown formats may also contain internal IDs.
-  const text = raw.trim().replace(/^continues: cannot (?:stop agent [^/\s]+\/\S+ on to-do \S+|confirm agent [^/\s]+\/\S+ stopped):(?:\s+|$)/, "");
+  // Remove only known hub wrappers/codes before checking whether the remaining text reads as a sentence.
+  const text = raw
+    .trim()
+    .replace(/^continues: cannot (?:stop agent [^/\s]+\/\S+ on to-do \S+|confirm agent [^/\s]+\/\S+ stopped):(?:\s+|$)/, "")
+    .replace(/^task_workspace_worktree_in_use:\s*/, "");
   if (!text || text.startsWith("continues:")) return undefined;
   const sentence = readsAsSentence(text);
   // Quoted file paths in an actionable error can contain words like "timeout".

@@ -136,7 +136,7 @@ func executionAllowed(from, to executionKind) bool {
 		executionWaitingOwner:      1<<executionRunning | 1<<executionNeedsReview | 1<<executionIdle | 1<<executionQueued | 1<<executionWaitingExternal | 1<<executionWaitingOwner | 1<<executionStartFailed,
 		executionWaitingExternal:   1<<executionIdle | 1<<executionNeedsReview | 1<<executionRunning | 1<<executionQueued | 1<<executionWaitingExternal | 1<<executionWaitingOwner | 1<<executionWaitingAgentInput | 1<<executionStartFailed,
 		executionNeedsReview:       1<<executionRunning | 1<<executionWaitingOwner | 1<<executionWaitingExternal | 1<<executionIdle | 1<<executionQueued | 1<<executionWaitingAgentInput | 1<<executionStartFailed,
-		executionStartFailed:       1<<executionQueued | 1<<executionRunning | 1<<executionIdle,
+		executionStartFailed:       1<<executionQueued | 1<<executionRunning | 1<<executionIdle | 1<<executionWaitingOwner | 1<<executionWaitingExternal,
 	}
 	return table[from]&(1<<to) != 0
 }
