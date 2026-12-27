@@ -2014,9 +2014,9 @@ stop ([Control-plane evolution](../architecture/control-plane-evolution.md), "Do
   settings keep storing the selection under the same fields and own its commit; `main_chat.go` has the one conversion
   (`setMain`, `mainSelection`), and archguard's `TestMainSelectionHasOneWriter` lists who may write those fields. The
   same file adapts the root's providers to the package's narrow ports. A rotation still commits the profile, the
-  archive and the handoff in one write, in the adapter's `CommitArchived`, because the archive's book is the root's.
+  archive and the handoff in one write, the adapter's `CommitArchived`, to which the archive's owner adds its row.
   What stays in the root is not the main conversation's: the conversation start, the session lookup, the machine a
-  legacy selection is confirmed on (`confirmedMainMachine`, which many readers share), the rename and archive, and
+  legacy selection is confirmed on (`confirmedMainMachine`, which many readers share), the rename, and
   the transfer of to-dos, schedules and grants (`main_handover.go`), which writes the to-do table. The start op
   receipts serve every conversation's start and live in `sessionauth.Starts`.
 - **What may leave a conversation** is `assistant/outboundonce` (#43445). `Gate` decides whether a hand-off, a task
@@ -2036,6 +2036,16 @@ stop ([Control-plane evolution](../architecture/control-plane-evolution.md), "Do
   channel (the walk back to a visitor's root is `requestrole.VisitorTree`); `larkx_dm.go` is the Lark private-DM
   adapter in one block, which tells two facts of its own (`visitorGuest`, `visitorKept`). `guest.go` imports nothing of
   Lark's, which the same test checks.
+- **The archived conversations** are `assistant/conversation/archive` (#43445). `Archive` owns the book, its lock, its
+  loading and its settings row (`assistant.archived`), and what may not be archived. Readers get a `Snapshot`; an
+  unreadable book is an error, never an empty one. `Archive.Set` archives and brings back, then runs what follows in
+  order: the space's or the direction's end, the seen mark, the runtime cache, the hand-over of its open tasks, the
+  shares. A flow that archives inside its own write stages an `Edit`: a direction's replacement (`StageEntry`) and the
+  idle rotation (`SaveBeside`). The edit adds the archive's row to that write and takes effect once it is saved. After
+  a failed save `Set` reads the book again, and the other two keep the one in memory. The settings own the commit and
+  the lock that orders changes; the archive's lock is innermost and is not held while the store writes.
+  `conversations.go` adapts the root's providers. Archguard's `TestConversationArchiveHasOneOwner` lists who else may
+  name the row and who may stage an edit. Pins read the archive through the owner (`convpins`).
 - **The idle fresh_segment rotation** is `assistant/autofresh` (#7891): the minute loop over the main conversation and
   the direction leaders the policy names, the fences a conversation passes before it rotates (idle long enough, no
   turn, card, queued input, compaction or switch), the probe of its active segment's compactions and items, the

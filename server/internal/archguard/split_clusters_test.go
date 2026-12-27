@@ -591,6 +591,12 @@ var movedClusters = []struct {
 	// The walk back to a visitor's root and what a row says it came from (#43445): guest.go steps through the root's
 	// records, larkx_dm.go tells what larkx's books keep.
 	{"assistant", "assistant/requestrole", []string{"outward_reader"}, []string{"visitorTree", "cameFrom"}},
+	// The archived conversations (#43445): the book with its lock and loading, its stored row, and archiving, bringing back
+	// and what follows. conversations.go keeps the accessor and one adapter of the root's providers. The row lists the
+	// set's own top-level names that left; the rest were Service methods, which the check does not read:
+	// TestConversationArchiveHasOneOwner holds the row and the commits that archive.
+	{"assistant", "assistant/conversation/archive", nil, []string{"convArchived", "archiveBook", "archivedKey",
+		"errArchiveMain", "errArchiveBackground"}},
 	// The independent session review (#7891, #1808): the book, its two routes, the tick, the reviewer's turn end and
 	// the result card's Send and Dismiss. sessionreview_wire.go (the accessor whose routes service.go binds, the Host,
 	// the two reads of the fleet's book that hold its locks, and the forwarders supervise_autoreview.go,

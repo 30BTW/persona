@@ -669,12 +669,12 @@ func (s *Service) findingsTakeoverSupervisor(ctx context.Context, self string, t
 	if !taskapp.FindingsTakeoverEligible(true, true, sup, cfg.Main, s.isBackground(ctx, sup), s.isLeaderRef(sup)) {
 		return "", false
 	}
-	archived, archErr := s.archiveSnapshot(ctx)
+	archived, archErr := s.archive().Snapshot(ctx)
 	var d direction
 	if seat, _ := s.activeSupervisor(ctx, sup); seat.IsDirection() {
 		d, _, _ = s.directionSnapshot(ctx, sup)
 	}
-	if decided, allowed := taskapp.FindingsTakeoverStoreUnavailable(archErr != nil, archErr == nil && archived[sup] != nil, d.Outside != nil, false, false, false); decided {
+	if decided, allowed := taskapp.FindingsTakeoverStoreUnavailable(archErr != nil, archErr == nil && archived.Has(sup), d.Outside != nil, false, false, false); decided {
 		return origSup, allowed
 	}
 	machine := s.directionMachine(ctx, cfg, sup)

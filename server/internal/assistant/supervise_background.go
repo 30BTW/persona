@@ -635,7 +635,7 @@ func (s *Service) backgroundReviewerAvailable(ctx context.Context, cfg Settings,
 	if ownershipReviewProbeHook != nil {
 		ownershipReviewProbeHook()
 	}
-	if id == "" || id == cfg.Main || s.isArchived(id) {
+	if id == "" || id == cfg.Main || s.archive().Has(id) {
 		return false
 	}
 	if !s.backgroundOn(cfg) || slices.Contains(s.background.backgroundRetiredIDs(), id) {

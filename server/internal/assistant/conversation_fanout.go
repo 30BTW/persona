@@ -311,7 +311,7 @@ func (s *Service) runFanoutWake(ctx context.Context, w schedule.DelayedWait, per
 		machine = s.settings(ctx).MachineID
 	}
 	if machine != "" {
-		s.unarchiveOnSend(machine, target)
+		s.archive().ReopenForMessage(machine, target)
 		s.signalInTurn(ctx, machine, target)
 	}
 	s.publish(context.WithoutCancel(ctx))

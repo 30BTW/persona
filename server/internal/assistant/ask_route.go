@@ -474,7 +474,7 @@ func (s *Service) sideAskSupervisor(ctx context.Context, cfg Settings, t Todo, l
 	if machine == "" || !s.sideSupervisor(ctx, lead) || isFormerMain(cfg, lead) {
 		return false
 	}
-	if _, reports := s.reporterOf(ctx, lead); reports || s.isArchived(lead) {
+	if _, reports := s.reporterOf(ctx, lead); reports || s.archive().Has(lead) {
 		return false
 	}
 	inbox, known := s.inboxOrigin(ctx, machine, lead)

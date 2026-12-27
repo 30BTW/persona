@@ -153,7 +153,7 @@ func (c *Chat) find(ctx context.Context, now Profile) (string, proto.Session, bo
 }
 
 // putAway makes away no longer the main conversation: first among the former ones (its machine keeps listing it),
-// renamed and archived; sending to it again brings it back (unarchiveOnSend). The caller holds the lock.
+// renamed and archived; sending to it again brings it back (archive.ReopenForMessage). The caller holds the lock.
 func (c *Chat) putAway(ctx context.Context, away Former) error {
 	if err := c.profiles.Commit(ctx, func(p Profile) (Selection, error) { return p.selection.PutAway(away), nil }); err != nil {
 		return err

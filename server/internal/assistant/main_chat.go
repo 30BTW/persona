@@ -2,10 +2,10 @@ package assistant
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/mainchat"
 	"github.com/nwverse/persona/server/internal/assistant/maincompact"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -84,25 +84,13 @@ func (h mainChatHost) Amend(ctx context.Context, change mainchat.Change) error {
 	return err
 }
 
-// CommitArchived writes the profile, the archive and the rows beside in one transaction: the archive's book changes only
-// once it is saved.
+// CommitArchived writes the profile, the archive and the rows beside in one transaction.
 func (h mainChatHost) CommitArchived(ctx context.Context, change mainchat.Change, away mainchat.Former, beside map[string]any) error {
 	_, err := h.s.updateSettingsSave(ctx, h.withDefaults(ctx, change), func(ctx context.Context, w settings.ProfileEdit, profile storedSettings) error {
-		b := &h.s.archived
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		if !h.s.archivedLocked(ctx) {
-			return errors.New("archived conversations could not be read")
-		}
-		archived := maps.Clone(b.m)
-		archived[away.Session()] = &convArchived{MachineID: away.Machine(), At: away.Until(), By: titleByUser}
 		rows := maps.Clone(beside)
-		rows[settingsKey], rows[archivedKey] = profile, archived
-		if err := w.Put(ctx, rows); err != nil {
-			return err
-		}
-		b.m = archived
-		return nil
+		rows[settingsKey] = profile
+		return h.s.archive().SaveBeside(ctx, archive.NewEntry(away.Machine(), away.Session(), away.Until(), titleByUser), rows,
+			func(rows map[string]any) error { return w.Put(ctx, rows) })
 	})
 	return err
 }
@@ -172,12 +160,12 @@ func (h mainChatHost) Rename(machine, id, title string) {
 }
 
 func (h mainChatHost) Archive(ctx context.Context, machine, id string) error {
-	_, err := h.s.setArchived(ctx, machine, id, true, titleByUser)
+	_, err := h.s.archive().Set(ctx, machine, id, true, titleByUser)
 	return err
 }
 
 func (h mainChatHost) Archived(ctx context.Context, machine, id string) {
-	h.s.afterConversationArchived(ctx, machine, id)
+	h.s.archive().Archived(ctx, machine, id)
 }
 
 func (h mainChatHost) WithdrawCards(id string) { h.s.withdrawWaitingCards(id) }

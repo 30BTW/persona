@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/clubagentread"
 	"github.com/nwverse/persona/server/internal/assistant/commandgate"
 	"github.com/nwverse/persona/server/internal/assistant/convattention"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/mainchat"
 	"github.com/nwverse/persona/server/internal/assistant/convorganize"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
@@ -442,7 +443,7 @@ type Service struct {
 	guard            dispatchGuardBook                     // dispatch_guard.go
 	main             atomic.Pointer[mainchat.Chat]         // main_chat.go, made at first use
 	mainAutoCompact  maincompact.Book                      // main_auto_compact.go
-	archived         archiveBook                           // conversations.go
+	archived         atomic.Pointer[archive.Archive]       // conversations.go, made at first use
 	tags             convtags.Book[storedSettings]         // conversation_tags.go
 	directionFilings directionSessionsBook                 // direction_sessions.go
 	origins          originBook                            // origins.go
@@ -807,10 +808,13 @@ func New(o Options) *Service {
 	s.expireSupervisionHolds(context.Background(), time.Now())
 	// The kept old keys too while a rotation keeps them (keyrotate.go).
 	s.models().SetModelsSecret(secretkey.NewWithFallback(o.SecretKey))
-	s.archiveRoutes()
+	convpins.ArchiveRoutes(s.handle, validSessionID, func(ctx context.Context, id string, on bool) error {
+		_, err := s.archive().Set(ctx, s.directionMachine(ctx, s.settings(ctx), id), id, on, titleByUser)
+		return err
+	})
 	convtags.Routes(s.handle, s.tagEditor())
 	convorganize.Routes(s.handle, tagsHost{s, s})
-	convproject.Routes(s.handle, &s.archived.projects, convProjectHost{s})
+	convproject.Routes(s.handle, &s.directions.projects, convProjectHost{s})
 	s.topics().Routes()
 	s.conversationDeleteRoutes()
 	s.logicalSwitchRoutes()
@@ -1745,7 +1749,7 @@ func (s *Service) seedBookSessionViews(ctx context.Context, cfg Settings) (map[s
 	for id, t := range titles {
 		view(id, t.machine).Title = t.title
 	}
-	archived, ok := s.archivedSet()
+	archived, ok := s.archive().Machines()
 	partial = partial || !ok
 	origins, ok := s.conversationOrigins()
 	partial = partial || !ok
@@ -1905,7 +1909,7 @@ func (s *Service) UserSpokeMessage(ctx context.Context, r SessionRef, text, clie
 	s.releasePushes(ctx, r.SessionID) // the new input may still be queued behind the supervision round
 	s.withdrawWaitingCards(r.SessionID)
 	s.askLaterSpoke(ctx, r.SessionID) // one asked without waiting stays up; that they wrote is kept (ask_later.go)
-	s.unarchiveOnSend(r.MachineID, r.SessionID)
+	s.archive().ReopenForMessage(r.MachineID, r.SessionID)
 	dropped, promoted := s.suggestNext().Drop(r.MachineID, r.SessionID), s.agentPrefs().PromoteCaptured(ctx, r.MachineID, r.SessionID, wasFolded)
 	if dropped || promoted || s.supervisedQuietUnreadEnabled() || s.agentPrefs().UnreadQuietPolicy().Any() { // a message went in: its suggestion is spent (suggest_next.go) and quiet-unread surfaces
 		s.publishSessions(r.MachineID)

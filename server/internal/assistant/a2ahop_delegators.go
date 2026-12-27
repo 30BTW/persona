@@ -493,7 +493,7 @@ func newA2AHopPorts(s *Service) assembly.A2AHopPorts {
 		HiddenByDirectory: func(machine string, sess proto.Session) bool {
 			return s.hiddenByDirectory(machine, sess)
 		},
-		IsArchived: func(id string) bool { return s.isArchived(id) },
+		IsArchived: func(id string) bool { return s.archive().Has(id) },
 		IsBackground: func(ctx context.Context, id string) bool {
 			return s.isBackground(ctx, id)
 		},

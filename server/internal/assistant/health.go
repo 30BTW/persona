@@ -88,8 +88,8 @@ func (s *Service) healthTrainingChatOpen(ctx context.Context, machine, session s
 		row, ok := s.session(ctx, machine, session)
 		target := cmp.Or(string(row.ExecutionMachineID()), machine)
 		_, installed := s.device(ctx, target)
-		archived, err := s.archiveSnapshot(ctx)
-		return ok && installed && err == nil && archived[session] == nil &&
+		archived, err := s.archive().Snapshot(ctx)
+		return ok && installed && err == nil && !archived.Has(session) &&
 			row.Assistant && row.Space == SpaceHealth && !row.Archived && !row.IsDeleted()
 	}
 	_, ok := s.schedule().TaskSourceCwd(ctx, schedule.Task{Space: SpaceHealth, MachineID: machine, SessionID: session})

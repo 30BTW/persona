@@ -62,7 +62,7 @@ func (h larkxDMHost) SessionReusable(ctx context.Context, machine, session strin
 	arch, ok, _ := s.archivedRow(ctx, machine, eff)
 	_, deleted, _ := s.deletedConversation(ctx, machine, eff)
 	sess, p, err := s.sessionState(ctx, machine, eff)
-	return larkxdm.SessionReusableCheck(s.isArchived(session) || eff != session && s.isArchived(eff), ok && arch.Archived, deleted, err != nil, p == sessionPresenceMissing, p == sessionPresencePresent, sess.Archived, sess.IsDeleted())
+	return larkxdm.SessionReusableCheck(s.archive().Has(session) || eff != session && s.archive().Has(eff), ok && arch.Archived, deleted, err != nil, p == sessionPresenceMissing, p == sessionPresencePresent, sess.Archived, sess.IsDeleted())
 }
 func (h larkxDMHost) MemoryContents(ctx context.Context, names []string) (map[string]string, error) {
 	return larkxdm.DecodeMemoryList(func(out any) error { return h.s.memory(ctx, map[string]any{"op": "list", "names": names}, out) })

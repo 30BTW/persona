@@ -74,7 +74,7 @@ func (s *Service) serveDirectionRead(w http.ResponseWriter, r *http.Request) {
 		directionFilingRefusal(w, r, http.StatusServiceUnavailable, "direction_unavailable", errDirectionUnavailable)
 		return
 	}
-	record.Project = cmp.Or(record.Project, s.archived.projects.Project(ctx, s.store(), id))
+	record.Project = cmp.Or(record.Project, s.directions.projects.Project(ctx, s.store(), id))
 	projects, projectsOK := s.projectNames(ctx, record.Project)
 	all := s.treeTodos()
 	if ext && len(all) > 0 {
@@ -189,13 +189,13 @@ func (tb *treeBuild) treeConversationNames(ctx context.Context, cfg Settings, or
 	if len(wanted) == 0 {
 		return nil
 	}
-	archived, err := tb.s.archiveSnapshot(ctx)
+	archived, err := tb.s.archive().Snapshot(ctx)
 	if err != nil {
 		tb.result.partial = true
 		return nil
 	}
 	for id := range wanted {
-		if archived[id] != nil {
+		if archived.Has(id) {
 			delete(wanted, id)
 		}
 	}
@@ -362,7 +362,7 @@ func newDirectionLook(s *Service, tb *treeBuild) *directionLook {
 	}
 	archived := func(ctx context.Context, machine, id string) bool {
 		row, ok, _ := s.archivedRow(ctx, machine, id)
-		return ok && row.Archived || s.isArchived(id)
+		return ok && row.Archived || s.archive().Has(id)
 	}
 	lookup := sidebar.NewDirectionLookup(rows, listed, s.sessions, s.directionSessionInfo, archived, ErrNoDevice)
 	return &directionLook{DirectionLookup: lookup, s: s, computer: map[string]directionComputer{}, includeAgent: tb != nil}
@@ -495,7 +495,7 @@ func (s *Service) toolDirectionGet(ctx context.Context, self string, args json.R
 		}
 	}
 	names := s.todoDirectionLabels(ctx, cfg)
-	project := cmp.Or(d.Project, s.archived.projects.Project(ctx, s.store(), id))
+	project := cmp.Or(d.Project, s.directions.projects.Project(ctx, s.store(), id))
 	name := cmp.Or(names[id], s.leaderNames(ctx, []string{id})[id])
 	out := convpins.NewDirectionOverview(id, name, project, d.Notes, d.AutoReviewPolicy, d.EndedAt)
 	out.SetProgress(d.Progress)

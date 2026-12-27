@@ -1872,7 +1872,7 @@ func TestMainFindingsTakeoverForUnavailableParentSupervisor(t *testing.T) {
 			s, f, parent, child, reassigned := setup(t, "dir1", mode != "missing_side_session")
 			switch mode {
 			case "archived_direction":
-				_, err := s.setArchived(ctx, "server", "dir1", true, titleByUser)
+				_, err := s.archive().Set(ctx, "server", "dir1", true, titleByUser)
 				must(t, err)
 			case "deleted_direction":
 				s.refreshDurableConversationDeletion(ctx, "server", "dir1", deletedConversation{Machine: "server", ID: "dir1", At: time.Now().UTC()})

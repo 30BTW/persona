@@ -117,7 +117,7 @@ func (s *Service) filterMainPendingPlans(ctx context.Context, plans []*TaskPlan)
 		ids = append(ids, p.Conversation)
 	}
 	spaces := s.conversationSpaces(ctx, ids)
-	archived, ready := s.archivedSet()
+	archived, ready := s.archive().Machines()
 	if !ready {
 		return nil, errors.New("pending plans: archive state unavailable")
 	}

@@ -881,7 +881,7 @@ func (s *Service) postHandoffCard(ctx context.Context, to SessionRef, itemID str
 
 // The Inbox detail and the worker both evaluate the owning manager's current view.
 func (s *Service) handoffView(ctx context.Context, cfg Settings) inboxreconcile.HandoffView {
-	return inboxreconcile.NewHandoffView(s.devs, s.archivedSet, s.guestOf, func(machine string) func(*proto.Session) bool {
+	return inboxreconcile.NewHandoffView(s.devs, s.archive().Machines, s.guestOf, func(machine string) func(*proto.Session) bool {
 		background := s.backgroundMatcher(ctx, machine)
 		return func(row *proto.Session) bool {
 			return row.SessionID == cfg.Main || row.SessionID == cfg.BackgroundSupervisor || background.matches(row) ||
