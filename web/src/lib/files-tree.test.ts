@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { FsEntry, FsListing } from "./files";
 import { type GitStatus } from "./files";
 import { syncBadge } from "./file-panels";
-import { ancestors, CACHE_FOLDERS, ListingCache, listingBytes, listingCache, pruneRowsToTouched, revealDirs, sameTreePath, toggleExpanded, treePathKey, treeRows, visibleDirs, withExpanded, type Listed } from "./files-tree";
+import { ancestorKeysOfKey, ancestors, CACHE_FOLDERS, ListingCache, listingBytes, listingCache, pruneRowsToTouched, revealDirs, sameTreePath, toggleExpanded, treePathKey, treeRows, visibleDirs, withExpanded, type Listed } from "./files-tree";
 
 const file = (name: string, extra: Partial<FsEntry> = {}): FsEntry => ({ name, dir: false, size: 1, ...extra });
 const dir = (name: string, extra: Partial<FsEntry> = {}): FsEntry => ({ name, dir: true, size: 0, ...extra });
@@ -119,6 +119,58 @@ describe("rows", () => {
   it("returns no rows for an empty touched set", () => {
     const rows = treeRows("/w", new Set(["/w/src"]), at, false);
     expect(pruneRowsToTouched(rows, new Set())).toEqual([]);
+  });
+
+  it("keeps treePathKey idempotent on UNC paths while collapsing POSIX multi-slashes", () => {
+    const unc = treePathKey("\\\\host\\share\\docs\\intro.md");
+    expect(unc).toBe("//host/share/docs/intro.md");
+    expect(treePathKey(unc)).toBe("//host/share/docs/intro.md");
+    expect(treePathKey("//host/share/")).toBe("//host/share");
+    expect(treePathKey("///etc/hosts")).toBe("/etc/hosts");
+    expect(treePathKey("//a//b")).toBe("/a/b");
+    expect(ancestorKeysOfKey(unc)).toEqual(["//host/share", "//host/share/docs"]);
+  });
+
+  it("prunes Windows drive, UNC, and relative touched paths while retaining their ancestor folders", () => {
+    const winListings: Record<string, Listed> = {
+      "C:\\work": { listing: list("C:\\work", [dir("docs"), dir("unused"), file("root.txt")]) },
+      "C:\\work/docs": { listing: list("C:\\work/docs", [file("intro.md"), file("other.md")]) },
+    };
+    const winRows = treeRows("C:\\work", new Set(["C:\\work/docs"]), (d) => winListings[d], false);
+    const winPruned = pruneRowsToTouched(winRows, new Set([treePathKey("C:\\work\\docs\\intro.md")])).map((r) => r.path);
+    expect(winPruned).toEqual(["C:\\work/docs", "C:\\work/docs/intro.md"]);
+
+    const uncListings: Record<string, Listed> = {
+      "\\\\host\\share": { listing: list("\\\\host\\share", [dir("docs"), dir("unused")]) },
+      "\\\\host\\share/docs": { listing: list("\\\\host\\share/docs", [file("intro.md")]) },
+    };
+    const uncRows = treeRows("\\\\host\\share", new Set(["\\\\host\\share/docs"]), (d) => uncListings[d], false);
+    const uncPruned = pruneRowsToTouched(uncRows, new Set([treePathKey("\\\\host\\share\\docs\\intro.md")])).map((r) => r.path);
+    expect(uncPruned).toEqual(["\\\\host\\share/docs", "\\\\host\\share/docs/intro.md"]);
+
+    const relListings: Record<string, Listed> = {
+      repo: { listing: list("repo", [dir("src"), dir("other")]) },
+      "repo/src": { listing: list("repo/src", [file("app.ts"), file("skip.ts")]) },
+    };
+    const relRows = treeRows("repo", new Set(["repo/src"]), (d) => relListings[d], false);
+    const relPruned = pruneRowsToTouched(relRows, new Set([treePathKey("repo/src/app.ts")])).map((r) => r.path);
+    expect(relPruned).toEqual(["repo/src", "repo/src/app.ts"]);
+  });
+
+  it("drops orphaned nested status rows of pruned folders while keeping root and retained-folder status rows", () => {
+    const rows = treeRows("/w", new Set(["/w/src", "/w/src/deep", "/w/empty", "/w/gone"]), at, false);
+    const touched = new Set([treePathKey("/w/src/deep/child.go")]);
+    const pruned = pruneRowsToTouched(rows, touched).map((r) => `${r.kind}:${r.path}`);
+    expect(pruned).toContain("entry:/w/src");
+    expect(pruned).toContain("entry:/w/src/deep");
+    expect(pruned).toContain("loading:/w/src/deep");
+    expect(pruned).toContain("more:/w/src");
+    expect(pruned).not.toContain("empty:/w/empty");
+    expect(pruned).not.toContain("error:/w/gone");
+
+    // Root loading/error/empty rows at depth 0 remain visible so the tree can show top-level state.
+    const rootLoading = treeRows("/w", new Set(), () => undefined, false);
+    expect(pruneRowsToTouched(rootLoading, touched).map((r) => `${r.kind}:${r.path}`)).toEqual(["loading:/w"]);
   });
 });
 

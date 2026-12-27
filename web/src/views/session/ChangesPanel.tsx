@@ -3,7 +3,7 @@ import { CHANGES_TREE_INDENT, CHANGES_TREE_INDENT_MAX_SHARE, CHANGES_DIFF_MIN, C
 import { TreePaneSplitter, useResizableTreeWidth } from "../../ui/TreePaneSplitter";
 import { errorText } from "../../lib/api";
 import { relativeTo } from "../../lib/comments";
-import { toolFile } from "../../lib/files";
+import { normalizePath, toolFile } from "../../lib/files";
 import { below } from "../../lib/file-links";
 import { openPanel, type Panel } from "../../lib/panel";
 import { REVIEW_FEATURE } from "../../lib/session-review";
@@ -196,7 +196,7 @@ function ChangesPanelView({ mid, sid, opened, onClose, tr }: ChangesPanelProps &
   }, [shown, edits, cwd]);
   // Activity projection over the same visible steps: adds read-only files and the read/write/commit tints.
   const activity = useMemo(() => fileActivity(shown.flatMap((segment) => exchangeSteps(segment)), cwd), [shown, cwd]);
-  const activityByPath = useMemo(() => new Map(activity.files.map((file) => [file.path, file])), [activity]);
+  const activityByPath = useMemo(() => new Map(activity.files.map((file) => [normalizePath(file.path), file])), [activity]);
   const rows = useMemo<TreeRow[]>(() => {
     const byPath = new Map<string, TreeRow>();
     for (const file of files) {
@@ -204,7 +204,8 @@ function ChangesPanelView({ mid, sid, opened, onClose, tr }: ChangesPanelProps &
     }
     // Files the Agent only read (or committed without an edit diff) are activity rows without +/- counts.
     for (const item of activity.files) {
-      if (!byPath.has(item.path)) byPath.set(item.path, { path: item.path, shown: item.shown, activity: item });
+      const key = normalizePath(item.path);
+      if (!byPath.has(key)) byPath.set(key, { path: item.path, shown: item.shown, activity: item });
     }
     return [...byPath.values()];
   }, [files, activityByPath]);

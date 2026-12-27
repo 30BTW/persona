@@ -10,7 +10,7 @@ import { FILE_THUMB_FEATURE, markThumbFailed, thumbFailed, thumbSlots, thumbSrc 
 import { type FsEntry, type FsListing, type GitStatus } from "../../../lib/files";
 import { thumbable } from "../../../lib/file-panels";
 import { markFor } from "../../../lib/git-marks";
-import { listingCache, pruneRowsToTouched, sameTreePath, toggleExpanded, treePathKey, treeRows, visibleDirs, withExpanded, type Listed, type TreeRow } from "../../../lib/files-tree";
+import { ancestorKeysOfKey, listingCache, pruneRowsToTouched, sameTreePath, toggleExpanded, treePathKey, treeRows, visibleDirs, withExpanded, type Listed, type TreeRow } from "../../../lib/files-tree";
 import { keepOpen, keptOpen } from "../../../lib/panel-memory";
 import { hubHas, useStore } from "../../../lib/store";
 import { useFsLive } from "../../../lib/use-fs-live";
@@ -189,13 +189,7 @@ export function FilesTree({
     if (!touchedOnly) return [] as string[];
     const dirs = new Set<string>();
     for (const key of touchedKeys) {
-      const parts = key.split("/").filter(Boolean);
-      const absolute = key.startsWith("/");
-      let cur = absolute ? "/" : "";
-      for (const part of parts.slice(0, -1)) {
-        cur = cur === "/" ? `/${part}` : `${cur}/${part}`;
-        dirs.add(cur);
-      }
+      for (const ancestor of ancestorKeysOfKey(key)) dirs.add(ancestor);
     }
     return [...dirs];
   }, [touchedOnly, touchedKeys]);

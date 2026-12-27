@@ -100,4 +100,29 @@ describe("fileActivity", () => {
     ];
     expect(fileActivity(steps, "/repo").files).toEqual([]);
   });
+
+  it("preserves forward-slash UNC roots while staying aligned with changePath and collapsing POSIX multi-slashes", () => {
+    const steps: Step[] = [
+      tool({ id: "w1", seq: 1, tool_name: "Write", tool_input: { file_path: "docs/intro.md" } }, okResult("w1")),
+      tool({ id: "w2", seq: 2, tool_name: "Write", tool_input: { file_path: "docs\\mixed.md" } }, okResult("w2")),
+      tool({ id: "r1", seq: 3, tool_name: "Read", tool_input: { file_path: "docs/../main.ts" } }, okResult("r1")),
+      tool({ id: "r2", seq: 4, tool_name: "Read", tool_input: { file_path: "../../escaped.ts" } }, okResult("r2")),
+      tool({ id: "c1", seq: 5, tool_name: "Bash", tool_input: { command: "git commit -m sync -- docs/intro.md" } }, okResult("c1")),
+    ];
+    const set = fileActivity(steps, "//host/share");
+    const byPath = Object.fromEntries(set.files.map((f) => [f.path, f]));
+    expect(byPath["//host/share/docs/intro.md"]).toMatchObject({ shown: "docs/intro.md", write: 1, commit: 1 });
+    expect(byPath["//host/share/docs\\mixed.md"]).toMatchObject({ shown: "docs\\mixed.md", write: 1 });
+    expect(byPath["//host/share/main.ts"]).toMatchObject({ shown: "main.ts", read: 1 });
+    expect(byPath["/escaped.ts"]).toMatchObject({ shown: "/escaped.ts", read: 1 });
+
+    // Forward-slash UNC tool paths also survive when cwd uses backslashes, while POSIX multi-slashes still collapse.
+    const mixedSteps: Step[] = [
+      tool({ id: "r3", seq: 6, tool_name: "Read", tool_input: { file_path: "//host/share/docs/intro.md" } }, okResult("r3")),
+      tool({ id: "r4", seq: 7, tool_name: "Read", tool_input: { file_path: "///etc/hosts" } }, okResult("r4")),
+      tool({ id: "r5", seq: 8, tool_name: "Read", tool_input: { file_path: "//a//b" } }, okResult("r5")),
+    ];
+    const mixed = fileActivity(mixedSteps, "\\\\host\\share");
+    expect(mixed.files.map((f) => f.path)).toEqual(["//host/share/docs/intro.md", "/etc/hosts", "/a/b"]);
+  });
 });

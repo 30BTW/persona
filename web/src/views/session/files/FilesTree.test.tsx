@@ -6,7 +6,10 @@ vi.mock("../../../lib/use-fs-live", () => ({ useFsLive: () => {} }));
 import { setToken } from "../../../lib/api";
 import { t } from "../../../i18n";
 import { keepOpen, keptOpen } from "../../../lib/panel-memory";
-import type { FileActivity } from "../../../lib/file-activity";
+import { fileActivity, type FileActivity } from "../../../lib/file-activity";
+import { treePathKey } from "../../../lib/files-tree";
+import type { Step } from "../../../lib/turns";
+import type { Item } from "../../../lib/types";
 import { FilesTree } from "./FilesTree";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -250,5 +253,78 @@ describe("FilesTree", () => {
     expect(host.textContent).not.toContain("other.ts");
     // The ancestor folder is forced open so the touched nested file is visible.
     expect(host.querySelector('[data-activity="write"]')?.textContent).toContain("main.ts");
+  });
+
+  it("forces ancestor folders open and retains them in touched-only mode on Windows paths", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const u = new URL(String(input), "http://local.invalid");
+      const p = u.searchParams.get("path") ?? "";
+      if (p === "C:\\work\\demo") {
+        return Response.json({ path: p, entries: [{ name: "src", dir: true, size: 0 }, { name: "untouched", dir: true, size: 0 }], truncated: false });
+      }
+      if (p === "C:\\work\\demo/src") {
+        return Response.json({ path: p, entries: [{ name: "main.ts", dir: false, size: 24 }, { name: "other.ts", dir: false, size: 9 }], truncated: false });
+      }
+      return Response.json({ path: p, entries: [], truncated: false });
+    }));
+    const activityByPath = new Map<string, FileActivity>([
+      ["c:/work/demo/src/main.ts", { path: "C:\\work\\demo\\src\\main.ts", shown: "src/main.ts", kinds: ["write"], read: 0, write: 1, commit: 0, lastSeq: 7, lastKind: "write" as const }],
+    ]);
+
+    await act(async () => {
+      root.render(
+        <FilesTree mid="m1" sid="s1" cwd={"C:\\work\\demo"} root={"C:\\work\\demo"} reveal={[]} showHidden={false} touchedOnly activityByPath={activityByPath} git={null} reloads={0} onOpenFile={() => {}} onShowHidden={() => {}} />,
+      );
+    });
+    await flush();
+    expect(host.textContent).toContain("src");
+    expect(host.textContent).toContain("main.ts");
+    expect(host.textContent).not.toContain("other.ts");
+    expect(host.textContent).not.toContain("untouched");
+  });
+
+  it("matches fileActivity output in touched-only mode for forward-slash UNC roots", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const u = new URL(String(input), "http://local.invalid");
+      const p = u.searchParams.get("path") ?? "";
+      if (p === "//host/share") {
+        return Response.json({ path: p, entries: [{ name: "docs", dir: true, size: 0 }, { name: "untouched", dir: true, size: 0 }, { name: "main.ts", dir: false, size: 10 }], truncated: false });
+      }
+      if (p === "//host/share/docs") {
+        return Response.json({ path: p, entries: [{ name: "intro.md", dir: false, size: 24 }, { name: "other.md", dir: false, size: 9 }], truncated: false });
+      }
+      return Response.json({ path: p, entries: [], truncated: false });
+    }));
+    const steps: Step[] = [
+      {
+        kind: "tool",
+        id: "w1",
+        use: { id: "w1", kind: "tool_use", role: "assistant", seq: 1, tool_name: "Write", tool_input: { file_path: "docs/intro.md" } } as Item,
+        result: { id: "w1-r", kind: "tool_result", role: "user", tool_use_id: "w1", is_error: false } as Item,
+        images: [],
+      },
+      {
+        kind: "tool",
+        id: "r1",
+        use: { id: "r1", kind: "tool_use", role: "assistant", seq: 2, tool_name: "Read", tool_input: { file_path: "main.ts" } } as Item,
+        result: { id: "r1-r", kind: "tool_result", role: "user", tool_use_id: "r1", is_error: false } as Item,
+        images: [],
+      },
+    ];
+    const activityByPath = new Map(fileActivity(steps, "//host/share").files.map((file) => [treePathKey(file.path), file]));
+
+    await act(async () => {
+      root.render(
+        <FilesTree mid="m1" sid="s1" cwd="//host/share" root="//host/share" reveal={[]} showHidden={false} touchedOnly activityByPath={activityByPath} git={null} reloads={0} onOpenFile={() => {}} onShowHidden={() => {}} />,
+      );
+    });
+    await flush();
+    expect(host.textContent).toContain("docs");
+    expect(host.textContent).toContain("intro.md");
+    expect(host.textContent).toContain("main.ts");
+    expect(host.textContent).not.toContain("other.md");
+    expect(host.textContent).not.toContain("untouched");
+    expect(host.querySelector('[data-activity="write"]')?.textContent).toContain("intro.md");
+    expect(host.querySelector('[data-activity="read"]')?.textContent).toContain("main.ts");
   });
 });

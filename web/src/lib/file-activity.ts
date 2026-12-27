@@ -5,7 +5,7 @@
 // rather than guessed.
 import { relativeTo } from "./comments";
 import { changePath } from "./turn-changes";
-import { toolFile } from "./files";
+import { joinPath, toolFile } from "./files";
 import type { Step } from "./turns";
 
 /** The activity layer's three semantics. Order is also the tint precedence when a file has several. */
@@ -75,6 +75,21 @@ function addKind(map: Map<string, FileActivity>, path: string, cwd: string | und
   return file;
 }
 
+const ABSOLUTE_PATH = /^(?:\/|~|[A-Za-z]:[\\/]|\\\\)/;
+
+/** Like `changePath`, while keeping a forward-slash UNC prefix (`//host/share/...`) intact without diverging from `normalizePath`. */
+function activityPath(named: string, cwd?: string): string {
+  const raw = cwd && !ABSOLUTE_PATH.test(named) ? joinPath(cwd, named) : named;
+  const path = changePath(named, cwd);
+  if (!raw.startsWith("//")) return path;
+  const parts = raw.slice(2).split("/");
+  const host = parts[0];
+  const share = parts[1];
+  if (!host || !share || host === "." || host === ".." || share === "." || share === "..") return path;
+  const prefix = `/${host}/${share}`;
+  return path === prefix || path.startsWith(`${prefix}/`) ? `/${path}` : path;
+}
+
 /**
  * Aggregate file activity over the given steps (one exchange's steps or a whole session's). A failed tool call does
  * not count: a denied/failed read or edit never happened. Commit without pathspec promotes every file the window
@@ -91,7 +106,7 @@ export function fileActivity(steps: readonly Step[], cwd?: string): FileActivity
       // A folded run carries its successful edits as FoldChange; reads are not folded into this summary.
       for (const change of step.item.fold?.changes ?? []) {
         if (!change.path) continue;
-        const path = changePath(change.path, cwd);
+        const path = activityPath(change.path, cwd);
         const seq = step.item.seq;
         lastSeq = Math.max(lastSeq, seq);
         addKind(map, path, cwd, "write", seq);
@@ -107,13 +122,13 @@ export function fileActivity(steps: readonly Step[], cwd?: string): FileActivity
 
     if (isReadCall(name)) {
       const f = toolFile(name, use.tool_input);
-      if (f) addKind(map, changePath(f.path, cwd), cwd, "read", seq);
+      if (f) addKind(map, activityPath(f.path, cwd), cwd, "read", seq);
       continue;
     }
     if (isWriteCall(name)) {
       const f = toolFile(name, use.tool_input);
       if (f) {
-        const path = changePath(f.path, cwd);
+        const path = activityPath(f.path, cwd);
         addKind(map, path, cwd, "write", seq);
         writtenBeforeCommit.push(path);
       }
@@ -125,7 +140,7 @@ export function fileActivity(steps: readonly Step[], cwd?: string): FileActivity
       if (command && isGitCommit(command)) {
         const specs = commitPathspec(command);
         if (specs.length) {
-          for (const spec of specs) promoteCommit(changePath(spec, cwd), seq);
+          for (const spec of specs) promoteCommit(activityPath(spec, cwd), seq);
         } else {
           // No pathspec: promote the files this window saw written. De-duplicated by the map.
           for (const path of writtenBeforeCommit) promoteCommit(path, seq);

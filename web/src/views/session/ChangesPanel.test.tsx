@@ -9,6 +9,7 @@ const CWD = "/work/demo";
 const holder = vi.hoisted(() => ({
   transcript: null as any,
   features: [] as string[],
+  cwd: "/work/demo",
 }));
 vi.mock("../chat/transcript-share", () => ({ useSharedTranscript: () => holder.transcript }));
 vi.mock("../../lib/store", async (importOriginal) => {
@@ -17,7 +18,7 @@ vi.mock("../../lib/store", async (importOriginal) => {
     ...actual,
     useStore: (selector: (state: any) => unknown) => selector({
       features: holder.features,
-      sessions: { m: [{ machine_id: "m", session_id: "s", cwd: CWD }] },
+      sessions: { m: [{ machine_id: "m", session_id: "s", cwd: holder.cwd }] },
       sessionSummaries: [],
     }),
   };
@@ -99,6 +100,7 @@ async function click(selector: string) {
 beforeEach(() => {
   sequence = 0;
   holder.features = [];
+  holder.cwd = CWD;
   localStorage.removeItem("persona.changesTreeWidth");
   host = document.createElement("div");
   document.body.append(host);
@@ -431,5 +433,26 @@ describe("ChangesPanel", () => {
     const unselected = host.querySelector<HTMLButtonElement>(`[data-change-file="${CWD}/src/b.ts"]`)!;
     expect(unselected.className.split(" ")).toEqual(expect.arrayContaining(["h-7", "rounded-md", "text-tree-row", "hover:bg-hover"]));
     expect(unselected.className.split(" ")).not.toContain("bg-hover-2");
+  });
+
+  it("merges edited files and activity tints without duplicate rows on forward-slash UNC roots", async () => {
+    holder.cwd = "//host/share";
+    transcript([
+      user("u1"),
+      ...edit("e1", "docs/intro.md", "old", "new"),
+      ...edit("e2", "docs\\mixed.md", "old", "new"),
+      ...edit("e3", "../../escaped.ts", "old", "new"),
+      ...read("r1", "notes.md"),
+    ]);
+    render(opened("/host/share/docs/intro.md", "call-e1"));
+
+    const fileRows = [...host.querySelectorAll<HTMLButtonElement>("[data-change-file]")];
+    expect(fileRows).toHaveLength(4);
+    for (const label of ["intro.md", "mixed.md", "escaped.ts"]) {
+      const row = fileRows.find((el) => el.textContent?.includes(label));
+      expect(row?.querySelector('[data-activity="write"]'), label).not.toBeNull();
+    }
+    const readRow = fileRows.find((el) => el.dataset.changeFile === "//host/share/notes.md");
+    expect(readRow?.querySelector('[data-activity="read"]')).not.toBeNull();
   });
 });
