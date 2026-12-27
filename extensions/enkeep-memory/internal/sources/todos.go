@@ -6,12 +6,13 @@ import (
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/hubapi"
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 // todoEntries lists the to-dos touched since the day began (S5); todoDay says which of them had something that day.
 func (s *Source) todoEntries(ctx context.Context, since, end time.Time) []wire.KBEntry {
-	ts, err := s.Hub.Todos(ctx, since)
+	ts, err := s.Hub.Todos(hubapi.WithTodosUntil(ctx, end), since)
 	s.note(entry.SrcTodo, KindTodos, err)
 	if err != nil {
 		s.logf("to-dos not read: %v", err)

@@ -129,14 +129,34 @@ func DecodeMeta(d wire.KBDetail) Meta {
 // AggregateRecentSource marks a Source whose Recent/RecentForKinds bounds each RPC via ReadHooks.
 type AggregateRecentSource interface{ PerRPCBoundedRecent() }
 
-// ReadHooks carries per-RPC bounding, pause/yield checks, and content-free timing logs.
+// PerPageBoundedList marks a Source whose List bounds each page individually via ReadHooks.
+type PerPageBoundedList interface{ PerPageBoundedList() }
+
+// PerPageBoundedDay marks a Source whose Day bounds each page individually via ReadHooks.
+type PerPageBoundedDay interface{ PerPageBoundedDay() }
+
+// DayCall invokes src.Day, wrapping it in RunRPC when src does not bound pages itself.
+func DayCall(ctx context.Context, src Source, chat, day string) (wire.KBDayResult, error) {
+	if _, ok := src.(PerPageBoundedDay); ok {
+		return src.Day(ctx, chat, day)
+	}
+	return RunRPC(ctx, "kb.day", true, func(c context.Context) (wire.KBDayResult, error) {
+		return src.Day(c, chat, day)
+	})
+}
+
+// ReadHooks carries per-RPC/source bounding, pause/yield checks, checkpoints, and timing logs.
 type ReadHooks struct {
 	RunRPC     func(ctx context.Context, kind string, required bool, fn func(context.Context) error) error
+	RunSource  func(ctx context.Context, kind string, required bool, fn func(context.Context) error) error
 	CheckYield func(ctx context.Context) error
 	Logf       func(format string, args ...any)
+	LoadSource func(key string, dst any) bool
+	SaveSource func(key string, val any)
 }
 
 type readHooksKey struct{}
+type pageCountKey struct{}
 
 // WithReadHooks attaches h to ctx for composite Stage-1 reads.
 func WithReadHooks(ctx context.Context, h ReadHooks) context.Context {
@@ -150,8 +170,13 @@ func hooksOf(ctx context.Context) (h ReadHooks) {
 	return h
 }
 
-// RunRPC executes one bounded platform call via ReadHooks when installed on ctx.
+// RunRPC executes one bounded platform call via ReadHooks and counts pages for RunSource.
 func RunRPC[T any](ctx context.Context, kind string, required bool, fn func(context.Context) (T, error)) (out T, err error) {
+	if ctx != nil {
+		if n, _ := ctx.Value(pageCountKey{}).(*int); n != nil {
+			*n++
+		}
+	}
 	if h := hooksOf(ctx); h.RunRPC != nil {
 		err = h.RunRPC(ctx, kind, required, func(c context.Context) error { out, err = fn(c); return err })
 		return out, err
@@ -159,10 +184,51 @@ func RunRPC[T any](ctx context.Context, kind string, required bool, fn func(cont
 	return fn(ctx)
 }
 
+// RunSource bounds one multi-page source under its aggregate source ceiling and counts its RunRPC calls.
+func RunSource[T any](ctx context.Context, kind string, required bool, fn func(context.Context) (T, error)) (out T, pages int, err error) {
+	pctx := context.WithValue(ctx, pageCountKey{}, &pages)
+	if h := hooksOf(pctx); h.RunSource != nil {
+		err = h.RunSource(pctx, kind, required, func(c context.Context) error {
+			out, err = fn(c)
+			return err
+		})
+		return out, pages, err
+	}
+	out, err = fn(pctx)
+	return out, pages, err
+}
+
+// LoadSourceCheckpoint restores a saved Stage-1 source payload when available.
+func LoadSourceCheckpoint(ctx context.Context, key string, dst any) bool {
+	h := hooksOf(ctx)
+	return h.LoadSource != nil && h.LoadSource(key, dst)
+}
+
+// SaveSourceCheckpoint atomically persists a Stage-1 source payload.
+func SaveSourceCheckpoint(ctx context.Context, key string, val any) {
+	if h := hooksOf(ctx); h.SaveSource != nil {
+		h.SaveSource(key, val)
+	}
+}
+
+type yieldError struct{ err error }
+
+func (e yieldError) Error() string { return e.err.Error() }
+func (e yieldError) Unwrap() error { return e.err }
+
+// IsYieldError reports whether err came from a CheckYield hook (pause, suspend, or cancellation).
+func IsYieldError(err error) bool {
+	var y yieldError
+	return errors.As(err, &y)
+}
+
 // CheckYield checks pause, cancellation, and host-pressure yield via ReadHooks.
 func CheckYield(ctx context.Context) error {
 	if h := hooksOf(ctx); h.CheckYield != nil {
-		return h.CheckYield(ctx)
+		if err := h.CheckYield(ctx); err != nil {
+			return yieldError{err: err}
+		}
+		return nil
 	}
 	if ctx != nil {
 		return ctx.Err()
@@ -213,20 +279,34 @@ type Hub struct {
 // PerRPCBoundedRecent marks Hub as bounding each KB RPC individually via ReadHooks.
 func (Hub) PerRPCBoundedRecent() {}
 
+// PerPageBoundedList marks Hub as bounding each List page individually via ReadHooks.
+func (Hub) PerPageBoundedList() {}
+
+// PerPageBoundedDay marks Hub as bounding Day calls via ReadHooks.
+func (Hub) PerPageBoundedDay() {}
+
 func (h Hub) List(ctx context.Context, kind string) ([]wire.KBEntry, error) {
-	var out []wire.KBEntry
-	offset := 0
-	for {
-		r, err := h.H.KBList(ctx, wire.KBListParams{Kind: kind, Limit: 200, Offset: offset})
-		if err != nil {
-			return out, mapErr(err)
+	t0 := time.Now()
+	out, pages, err := RunSource(ctx, "kb.list:"+kind, kind != "people", func(c context.Context) (items []wire.KBEntry, err error) {
+		for offset := 0; ; {
+			if err = CheckYield(c); err != nil {
+				return items, err
+			}
+			r, rerr := RunRPC(c, "kb.list:"+kind, kind != "people", func(rc context.Context) (wire.KBListResult, error) {
+				return h.H.KBList(rc, wire.KBListParams{Kind: kind, Limit: 200, Offset: offset})
+			})
+			if rerr != nil {
+				return items, mapErr(rerr)
+			}
+			items = append(items, r.Items...)
+			if r.NextOffset == nil || *r.NextOffset <= offset {
+				return dedupe(items), nil
+			}
+			offset = *r.NextOffset
 		}
-		out = append(out, r.Items...)
-		if r.NextOffset == nil || *r.NextOffset <= offset {
-			return dedupe(out), nil
-		}
-		offset = *r.NextOffset
-	}
+	})
+	Logf(ctx, "source=kb.list:%s count=%d pages=%d elapsed=%.2fs", kind, len(out), pages, time.Since(t0).Seconds())
+	return out, err
 }
 
 // RecordingRecentChars is the upper bound passed to kb.get(recent_chars) for recordings so retained
@@ -255,7 +335,9 @@ func (h Hub) Recent(ctx context.Context, since, until time.Time) ([]wire.KBEntry
 // day began) but must list what the hub took in only up to the end of its day.
 func (h Hub) RecentForKinds(ctx context.Context, since, until time.Time, kinds []string) ([]wire.KBEntry, error) {
 	tBase := time.Now()
-	out, basePages, err := h.recentPaged(ctx, recentBase(since, until, kinds), "kb.recent")
+	out, basePages, err := RunSource(ctx, "kb.recent", true, func(c context.Context) ([]wire.KBEntry, error) {
+		return h.recentPaged(c, recentBase(since, until, kinds), "kb.recent")
+	})
 	Logf(ctx, "source=kb.recent pages=%d count=%d elapsed=%.2fs", basePages, len(out), time.Since(tBase).Seconds())
 	if err != nil {
 		return out, err
@@ -269,7 +351,9 @@ func (h Hub) RecentForKinds(ctx context.Context, since, until time.Time, kinds [
 		obsUntil, _ = ObservedUntil(ctx)
 	}
 	tObs := time.Now()
-	extra, obsPages, err := h.recentObserved(ctx, since, obsUntil, obs, out)
+	extra, obsPages, err := RunSource(ctx, "kb.observed", true, func(c context.Context) ([]wire.KBEntry, error) {
+		return h.recentObserved(c, since, obsUntil, obs, out)
+	})
 	Logf(ctx, "source=kb.observed pages=%d count=%d elapsed=%.2fs", obsPages, len(extra), time.Since(tObs).Seconds())
 	if err != nil {
 		return out, err
@@ -301,20 +385,19 @@ func recentBase(since, until time.Time, kinds []string) wire.KBRecentParams {
 	return p
 }
 
-func (h Hub) recentPaged(ctx context.Context, p wire.KBRecentParams, rpcKind string) (out []wire.KBEntry, pages int, err error) {
+func (h Hub) recentPaged(ctx context.Context, p wire.KBRecentParams, rpcKind string) (out []wire.KBEntry, err error) {
 	for {
 		if err = CheckYield(ctx); err != nil {
-			return out, pages, err
+			return out, err
 		}
 		var r wire.KBRecentResult
 		r, err = RunRPC(ctx, rpcKind, true, func(c context.Context) (wire.KBRecentResult, error) { return h.H.KBRecent(c, p) })
 		if err != nil {
-			return out, pages, mapErr(err)
+			return out, mapErr(err)
 		}
-		pages++
 		out = append(out, r.Items...)
 		if r.NextOffset == nil || *r.NextOffset <= p.Offset {
-			return dedupe(out), pages, nil
+			return dedupe(out), nil
 		}
 		p.Offset = *r.NextOffset
 	}
@@ -368,19 +451,16 @@ func observedRefused(h *ext.Hub) bool {
 // kb.recent. A hub before it refuses the parameter (invalid_params); the call is then not repeated for a while and
 // kb.list's observed_since stands in for it: bounded (ObservedBackfillCap entries, a few pages) and not repeating
 // what base, the plain kb.recent answer, already has. A refusal of that too (a hub even older) adds nothing.
-func (h Hub) recentObserved(ctx context.Context, since, until time.Time, kinds []string, base []wire.KBEntry) (extra []wire.KBEntry, pages int, err error) {
+func (h Hub) recentObserved(ctx context.Context, since, until time.Time, kinds []string, base []wire.KBEntry) (extra []wire.KBEntry, err error) {
 	if !observedRefused(h.H) {
 		p := recentBase(since, until, kinds)
 		p.ByObserved = true
-		var items []wire.KBEntry
-		var pPages int
-		items, pPages, err = h.recentPaged(ctx, p, "kb.recent(by_observed)")
-		pages += pPages
-		if err == nil {
-			return items, pages, nil
+		items, rerr := h.recentPaged(ctx, p, "kb.recent(by_observed)")
+		if rerr == nil {
+			return items, nil
 		}
-		if !invalidParams(err) {
-			return nil, pages, err
+		if !invalidParams(rerr) {
+			return nil, rerr
 		}
 		observedUnsupported.Store(h.H, time.Now().Add(observedUnsupportedFor))
 	}
@@ -392,7 +472,7 @@ func (h Hub) recentObserved(ctx context.Context, since, until time.Time, kinds [
 		offset := 0
 		for page := 0; page < observedBackfillPages; page++ {
 			if err = CheckYield(ctx); err != nil {
-				return nil, pages, err
+				return nil, err
 			}
 			var r wire.KBListResult
 			r, err = RunRPC(ctx, "kb.list:"+kind+":observed_since", true, func(c context.Context) (wire.KBListResult, error) {
@@ -400,11 +480,10 @@ func (h Hub) recentObserved(ctx context.Context, since, until time.Time, kinds [
 			})
 			if err != nil {
 				if invalidParams(err) {
-					return nil, pages, nil
+					return nil, nil
 				}
-				return nil, pages, mapErr(err)
+				return nil, mapErr(err)
 			}
-			pages++
 			for _, e := range r.Items {
 				if e.Kind == "" {
 					e.Kind = kind
@@ -430,7 +509,7 @@ func (h Hub) recentObserved(ctx context.Context, since, until time.Time, kinds [
 	if len(extra) > ObservedBackfillCap {
 		extra = extra[:ObservedBackfillCap]
 	}
-	return extra, pages, nil
+	return extra, nil
 }
 
 // ObservedAt is when the hub took an entry in, as kb.list's observed_since reads it: the later of its own time and
@@ -449,7 +528,9 @@ func invalidParams(err error) bool {
 }
 
 func (h Hub) Day(ctx context.Context, chat, day string) (wire.KBDayResult, error) {
-	r, err := h.H.KBDay(ctx, wire.KBDayParams{ID: chat, Day: day})
+	r, err := RunRPC(ctx, "kb.day", true, func(c context.Context) (wire.KBDayResult, error) {
+		return h.H.KBDay(c, wire.KBDayParams{ID: chat, Day: day})
+	})
 	return r, mapReadErr(err)
 }
 

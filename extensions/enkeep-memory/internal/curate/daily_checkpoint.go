@@ -58,6 +58,7 @@ import (
 const (
 	// DailyCheckpointRoot is the directory under the data directory that holds the per-day checkpoints.
 	DailyCheckpointRoot = "checkpoints"
+	dailyStage1Sources  = "stage1-sources.json"
 	// DailyCheckpointVersion is the on-disk format of meta.json and the stage files.
 	DailyCheckpointVersion = 1
 	// dailyCheckpointKeepDays bounds how long a completed day's checkpoint is kept.
@@ -293,6 +294,66 @@ func (cp *dailyCheckpoint) writeSignalsFrame(f *signals.Frame) {
 	}
 	if err := store.WriteJSONAtomic(filepath.Join(cp.dir, dailyStage4aFrame), f); err != nil {
 		cp.logf("daily %s checkpoint %s not written: %v", cp.day, dailyStage4aFrame, err)
+	}
+}
+
+type stage1SourceCache struct {
+	cp            *dailyCheckpoint
+	reused        int
+	Day           string                     `json:"day"`
+	Since         string                     `json:"since"`
+	Until         string                     `json:"until"`
+	PromptVersion string                     `json:"prompt_version"`
+	Ruleset       string                     `json:"ruleset"`
+	Sources       map[string]json.RawMessage `json:"sources"`
+}
+
+func (cp *dailyCheckpoint) openStage1Sources(since, until time.Time, promptVersion, ruleset string) *stage1SourceCache {
+	if cp == nil {
+		return nil
+	}
+	sc := &stage1SourceCache{
+		cp:            cp,
+		Day:           cp.day,
+		Since:         since.UTC().Format(time.RFC3339),
+		Until:         until.UTC().Format(time.RFC3339),
+		PromptVersion: promptVersion,
+		Ruleset:       ruleset,
+		Sources:       map[string]json.RawMessage{},
+	}
+	path := filepath.Join(cp.dir, dailyStage1Sources)
+	if b, err := os.ReadFile(path); err == nil {
+		var got stage1SourceCache
+		if json.Unmarshal(b, &got) == nil && got.Day == sc.Day && got.Since == sc.Since &&
+			got.Until == sc.Until && got.PromptVersion == sc.PromptVersion && got.Ruleset == sc.Ruleset && got.Sources != nil {
+			sc.Sources = got.Sources
+		} else {
+			_ = os.Remove(path)
+		}
+	}
+	return sc
+}
+
+func (sc *stage1SourceCache) load(key string, dst any) bool {
+	sc.cp.mu.Lock()
+	defer sc.cp.mu.Unlock()
+	if raw := sc.Sources[key]; len(raw) == 0 || json.Unmarshal(raw, dst) != nil {
+		return false
+	}
+	sc.reused++
+	return true
+}
+
+func (sc *stage1SourceCache) save(key string, val any) {
+	raw, err := json.Marshal(val)
+	if err != nil {
+		return
+	}
+	sc.cp.mu.Lock()
+	defer sc.cp.mu.Unlock()
+	sc.Sources[key] = raw
+	if !sc.cp.closed {
+		_ = store.WriteJSONAtomic(filepath.Join(sc.cp.dir, dailyStage1Sources), sc)
 	}
 }
 

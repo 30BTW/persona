@@ -335,17 +335,17 @@ func newAggTestCurator(t *testing.T, day string, srv *aggFakeKBServer, convR con
 	withSrc.Logf = logf
 	cm := &aggCaptureModel{}
 	c := &Curator{
-		Src:                        withSrc,
-		Collect:                    withSrc,
-		Hub:                        hapi,
-		Model:                      cm,
-		St:                         st,
-		Cfg:                        Defaults(),
-		Loc:                        time.UTC,
-		Now:                        func() time.Time { return time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC) },
-		Logf:                       logf,
-		Stage1ReadTimeout:          perRPC,
-		Stage1AggregateReadTimeout: aggLimit,
+		Src:                         withSrc,
+		Collect:                     withSrc,
+		Hub:                         hapi,
+		Model:                       cm,
+		St:                          st,
+		Cfg:                         Defaults(),
+		Loc:                         time.UTC,
+		Now:                         func() time.Time { return time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC) },
+		Logf:                        logf,
+		Stage1ReadTimeout:           perRPC,
+		Stage1OptionalSourceTimeout: aggLimit,
 	}
 	return c, st, withSrc, cm, &logs, &logMu
 }
@@ -709,4 +709,37 @@ func TestDailyStage1PrivateRecordingZeroListingGetsAndNeverLeaks(t *testing.T) {
 	if strings.Contains(string(rawState), secretTitle) || strings.Contains(string(rawState), secretBody) {
 		t.Fatalf("private recording title/body leaked into state.json")
 	}
+}
+
+// TestDailyStage1TwoOptionalSourcesHitCapStillSucceedsAndRequiredCapFails verifies §3:
+// without the 20m aggregate ceiling, two optional sources both hitting their own 10m caps
+// still allow the day to complete, while a required source exceeding its own 10m cap still fails the day.
+func TestDailyStage1TwoOptionalSourcesHitCapStillSucceedsAndRequiredCapFails(t *testing.T) {
+	const day = "2026-12-20"
+
+	t.Run("two optional sources hit their own caps and day completes", func(t *testing.T) {
+		srv := baseChatServer(day)
+		convR := &aggFakeConvReader{hang: true}
+		hapi := &aggFakeHubAPI{hangSource: "todos"}
+		c, _, _, _, _, _ := newAggTestCurator(t, day, srv, convR, hapi, 500*time.Millisecond, 100*time.Millisecond)
+
+		start := time.Now()
+		if _, err := c.RunDaily(context.Background(), day, false); err != nil {
+			t.Fatalf("RunDaily should succeed when two optional sources each hit their own source cap: %v", err)
+		}
+		if elapsed := time.Since(start); elapsed < 180*time.Millisecond {
+			t.Fatalf("elapsed = %v, expected both optional sources to hit ~100ms source caps", elapsed)
+		}
+	})
+
+	t.Run("required source exceeding its own cap fails the day", func(t *testing.T) {
+		srv := baseChatServer(day)
+		srv.delayPerRPC = 150 * time.Millisecond
+		c, _, _, _, _, _ := newAggTestCurator(t, day, srv, &aggFakeConvReader{}, &aggFakeHubAPI{}, 500*time.Millisecond, 80*time.Millisecond)
+
+		_, err := c.RunDaily(context.Background(), day, false)
+		if !errors.Is(err, ErrDailyStage1ReadTimeout) {
+			t.Fatalf("expected ErrDailyStage1ReadTimeout when required kb.recent exceeds source cap, got %v", err)
+		}
+	})
 }

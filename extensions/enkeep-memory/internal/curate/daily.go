@@ -282,6 +282,17 @@ func (c *Curator) runDaily(ctx context.Context, day string, dry bool, priorRefus
 	// lock released for every call to the knowledge base: ioCtx is this goroutine's own and never a worker's.
 	ioCtx := withStoreIO(ctx, sio)
 	s1Ctx := withStage1ReadBudget(ioCtx, day, c.stage1ReadTimeout())
+	if !dry && cp != nil {
+		if ds, perr := time.ParseInLocation("2006-01-02", day, c.loc()); perr == nil {
+			s1Ctx = withStage1SourceCache(s1Ctx, cp.openStage1Sources(ds, ds.AddDate(0, 0, 1), schema.DailyPrompt, schema.Ruleset))
+		}
+	}
+	clearProbe := func() {
+		if cl, ok := c.Src.(interface{ ClearProbeCache() }); ok {
+			cl.ClearProbeCache()
+		}
+	}
+	defer clearProbe()
 	prog := passProgressOf(ctx)
 	if prog != nil {
 		prog.EnterStage(DailyStageS1)
@@ -817,6 +828,10 @@ func (c *Curator) runDaily(ctx context.Context, day string, dry bool, priorRefus
 	}
 	cp.setRecordingByKind(run.RecordingByKind)
 	cp.complete(DailyStageS1)
+	if cp != nil {
+		_ = os.Remove(filepath.Join(cp.dir, dailyStage1Sources))
+	}
+	clearProbe()
 	if c.DailyStageHook != nil && !dry {
 		c.DailyStageHook(DailyStageS1)
 	}
@@ -1687,21 +1702,17 @@ func (c *Curator) fetchKnownEntitiesWithBudget(ctx context.Context, k7, k7group 
 		if ctx.Err() != nil {
 			return k, ctx.Err()
 		}
-		es, listErr := c.src(ctx).List(ctx, "people")
-		if ctx.Err() != nil {
-			return k, ctx.Err()
+		_, inDay := stage1ReadBudgetOf(ctx)
+		names, perr := c.ensurePeopleNames(ctx, !inDay)
+		if perr != nil {
+			return k, perr
 		}
-		if errors.Is(listErr, ErrDailyStage1ReadTimeout) {
-			return k, listErr
-		}
-		if listErr == nil {
-			for _, e := range es {
-				if ctx.Err() != nil {
-					return k, ctx.Err()
-				}
-				k.people[e.ID] = e.Name
-				index(e.Name, "people/"+e.ID)
+		for id, name := range names {
+			if ctx.Err() != nil {
+				return k, ctx.Err()
 			}
+			k.people[id] = name
+			index(name, "people/"+id)
 		}
 		if ctx.Err() != nil {
 			return k, ctx.Err()
@@ -1736,6 +1747,10 @@ func (c *Curator) fetchKnownEntitiesWithBudget(ctx context.Context, k7, k7group 
 	w := c.whoC()
 	w.mu.Lock()
 	for id, p := range w.details {
+		if k.people[id] == "" && p.Name != "" {
+			k.people[id] = p.Name
+			index(p.Name, "people/"+id)
+		}
 		if k.people[id] == "" {
 			continue
 		}

@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/kbsrc"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/people"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/pressure"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/speaker"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/store"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/voice"
@@ -28,12 +29,13 @@ import (
 // whoCache keeps what resolution reads from the knowledge base during a curator's life: kb.owner (re-read every few
 // minutes), every person's name (one kb.list), and the full entries (aliases, accounts) of the members it needed.
 type whoCache struct {
-	mu      sync.Mutex
-	ownerAt time.Time
-	owner   speaker.Owner
-	names   map[string]string
-	listed  bool
-	details map[string]speaker.Person
+	mu        sync.Mutex
+	ownerAt   time.Time
+	owner     speaker.Owner
+	names     map[string]string
+	listed    bool
+	listedDay string // daily pass day already loaded or degraded
+	details   map[string]speaker.Person
 }
 
 var whoInit sync.Mutex
@@ -78,27 +80,69 @@ func (c *Curator) speakerOwner(ctx context.Context) speaker.Owner {
 // reads.
 const fullMembers = 400
 
+// ensurePeopleNames reads kb.list(people) into whoCache once per daily pass (or on demand
+// for non-daily callers). Pause, suspend, and cancellation return verbatim; timeout or
+// other errors log once, keep existing cached names (empty if none), and skip retrying that day.
+func (c *Curator) ensurePeopleNames(ctx context.Context, forceRefresh bool) (map[string]string, error) {
+	b, inDay := stage1ReadBudgetOf(ctx)
+	w := c.whoC()
+	w.mu.Lock()
+	if !forceRefresh && ((inDay && w.listedDay == b.day) || (!inDay && w.listed)) {
+		names := w.names
+		w.mu.Unlock()
+		return names, nil
+	}
+	w.mu.Unlock()
+
+	src := c.src(ctx)
+	if src == nil {
+		return nil, nil
+	}
+	es, err := src.List(ctx, "people")
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if errors.Is(err, ErrBackgroundPaused) || errors.Is(err, pressure.ErrSuspended) {
+		return nil, err
+	}
+	if err != nil {
+		if inDay {
+			c.logf("daily %s people list degraded: %v", b.day, err)
+		}
+		w.mu.Lock()
+		if inDay {
+			w.listedDay = b.day
+		}
+		names := w.names
+		w.mu.Unlock()
+		return names, nil
+	}
+	names := make(map[string]string, len(es))
+	for _, e := range es {
+		names[e.ID] = e.Name
+	}
+	if inDay || !forceRefresh {
+		w.mu.Lock()
+		w.names = names
+		w.listed = true
+		if inDay {
+			w.listedDay = b.day
+		}
+		w.mu.Unlock()
+	}
+	return names, nil
+}
+
 // members are a unit's members as resolution needs them.
 func (c *Curator) members(ctx context.Context, ids []string, full bool) []speaker.Person {
 	w := c.whoC()
 	src := c.src(ctx)
+	var names map[string]string
 	if !full {
-		w.mu.Lock()
-		needList := !w.listed
-		w.mu.Unlock()
-		if needList && src != nil {
-			if es, err := src.List(ctx, "people"); err == nil {
-				names := make(map[string]string, len(es))
-				for _, e := range es {
-					names[e.ID] = e.Name
-				}
-				w.mu.Lock()
-				w.names = names
-				w.listed = true
-				w.mu.Unlock()
-			} else if errors.Is(err, ErrDailyStage1ReadTimeout) || (ctx != nil && ctx.Err() != nil) {
-				return nil
-			}
+		var err error
+		names, err = c.ensurePeopleNames(ctx, false)
+		if err != nil {
+			return nil
 		}
 	}
 	out := make([]speaker.Person, 0, len(ids))
@@ -110,9 +154,8 @@ func (c *Curator) members(ctx context.Context, ids []string, full bool) []speake
 			continue
 		}
 		if !full {
-			name := w.names[id]
 			w.mu.Unlock()
-			out = append(out, speaker.Person{ID: id, Name: name})
+			out = append(out, speaker.Person{ID: id, Name: names[id]})
 			continue
 		}
 		w.mu.Unlock()

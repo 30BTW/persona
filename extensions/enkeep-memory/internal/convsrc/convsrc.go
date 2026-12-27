@@ -11,6 +11,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -90,7 +91,11 @@ func (s *Source) logf(format string, args ...any) {
 }
 
 func (s *Source) entry(c Conversation) wire.KBEntry {
-	return wire.KBEntry{Kind: "chats", ID: Prefix + c.ID, Name: s.name(c), Updated: c.Updated, Source: "persona", Extra: "assistant"}
+	extra := "assistant"
+	if c.unverified {
+		extra = "assistant:unverified"
+	}
+	return wire.KBEntry{Kind: "chats", ID: Prefix + c.ID, Name: s.name(c), Updated: c.Updated, Source: "persona", Extra: extra}
 }
 
 func (s *Source) name(c Conversation) string {
@@ -115,18 +120,40 @@ func (s *Source) Get(ctx context.Context, kind, id string) (wire.KBDetail, error
 	return wire.KBDetail{Kind: kind, ID: id, Meta: meta}, nil
 }
 
+// ClearProbeCache releases in-memory conversation turns cached during Stage-1 probing.
+func (s *Source) ClearProbeCache() {
+	s.mu.Lock()
+	for id, c := range s.known {
+		c.probed = nil
+		s.known[id] = c
+	}
+	s.mu.Unlock()
+}
+
 // Day reads one conversation's turns in the local day.
 func (s *Source) Day(ctx context.Context, chat, day string) (wire.KBDayResult, error) {
 	if !strings.HasPrefix(chat, Prefix) {
-		return s.Source.Day(ctx, chat, day)
+		return kbsrc.DayCall(ctx, s.Source, chat, day)
 	}
 	start, err := time.ParseInLocation("2006-01-02", day, s.Loc)
 	if err != nil {
 		return wire.KBDayResult{}, err
 	}
-	ts, err := s.R.Messages(ctx, strings.TrimPrefix(chat, Prefix), start, start.AddDate(0, 0, 1))
-	if err != nil {
-		return wire.KBDayResult{}, err
+	end := start.AddDate(0, 0, 1)
+	s.mu.Lock()
+	c, ok := s.known[chat]
+	s.mu.Unlock()
+	var ts []Turn
+	if ok && c.probed != nil && start.Equal(c.probedStart) && end.Equal(c.probedEnd) {
+		ts = c.probed
+	} else {
+		ts, err = s.R.Messages(ctx, strings.TrimPrefix(chat, Prefix), start, end)
+		if err != nil {
+			return wire.KBDayResult{}, err
+		}
+		if ok && c.unverified && !hasRealUserTurn(ts) {
+			return wire.KBDayResult{}, kbsrc.ErrNotFound
+		}
 	}
 	if len(ts) == 0 {
 		return wire.KBDayResult{}, kbsrc.ErrNotFound
@@ -144,6 +171,12 @@ func (s *Source) Day(ctx context.Context, chat, day string) (wire.KBDayResult, e
 
 // PerRPCBoundedRecent marks Source as bounding each RPC individually via kbsrc.ReadHooks.
 func (*Source) PerRPCBoundedRecent() {}
+
+// PerPageBoundedList marks Source as forwarding per-page bounded List calls.
+func (*Source) PerPageBoundedList() {}
+
+// PerPageBoundedDay marks Source as bounding each Day page individually via ReadHooks.
+func (*Source) PerPageBoundedDay() {}
 
 // Recent adds the conversations active in [since, until). A reader that cannot be read now is reported and left
 // out: the other sources still go through.
@@ -164,14 +197,22 @@ func (s *Source) RecentForKinds(ctx context.Context, since, until time.Time, kin
 			return out, err
 		}
 		t0 := time.Now()
-		cs, cerr := kbsrc.RunRPC(ctx, "assistant.conversations", false, func(c context.Context) ([]Conversation, error) { return s.R.Conversations(c, since, until) })
-		kbsrc.Logf(ctx, "source=assistant.conversations count=%d elapsed=%.2fs", len(cs), time.Since(t0).Seconds())
+		cs, pages, cerr := kbsrc.RunSource(ctx, "assistant.conversations", false, func(c context.Context) ([]Conversation, error) {
+			return s.R.Conversations(c, since, until)
+		})
+		if errors.Is(cerr, errListIncomplete) {
+			kbsrc.Logf(ctx, "source=assistant.conversations count=%d pages=%d elapsed=%.2fs incomplete=true", len(cs), pages, time.Since(t0).Seconds())
+		} else {
+			kbsrc.Logf(ctx, "source=assistant.conversations count=%d pages=%d elapsed=%.2fs", len(cs), pages, time.Since(t0).Seconds())
+		}
 		if cerr != nil {
+			if errors.Is(cerr, ErrAway) || kbsrc.IsYieldError(cerr) {
+				return out, cerr
+			}
 			if yErr := kbsrc.CheckYield(ctx); yErr != nil {
 				return out, yErr
 			}
 			s.logf("Persona conversations not read: %v", cerr)
-			return out, nil
 		}
 		s.mu.Lock()
 		for _, c := range cs {

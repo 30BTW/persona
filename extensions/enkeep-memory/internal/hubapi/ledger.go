@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/kbsrc"
 	"github.com/nwverse/persona/sdk/go/ext"
 )
 
@@ -207,7 +208,12 @@ func (h *HTTP) Ledger(ctx context.Context, q LedgerQuery) ([]LedgerEntry, error)
 			After   string        `json:"after"`
 			HasMore bool          `json:"has_more"`
 		}
-		if err := h.Call(ctx, LedgerMethod, params, &r); err != nil {
+		if err := kbsrc.CheckYield(ctx); err != nil {
+			return nil, err
+		}
+		if _, err := kbsrc.RunRPC(ctx, "hub.ledger", false, func(c context.Context) (struct{}, error) {
+			return struct{}{}, h.Call(c, LedgerMethod, params, &r)
+		}); err != nil {
 			return nil, ledgerErr(err)
 		}
 		all = append(all, r.Entries...)

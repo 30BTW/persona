@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/sdk/go/ext"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,6 +16,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/kbsrc"
+	"github.com/nwverse/persona/sdk/go/ext"
 )
 
 // HTTP reads the hub's HTTP API with the extension's token. Route shapes follow the hub (server/internal/hub/http.go
@@ -165,7 +168,25 @@ func (h *HTTP) getHeader(ctx context.Context, kind, path string, q url.Values, o
 	return header, err
 }
 
-func (h *HTTP) doBufHeader(ctx context.Context, kind, method, path string, q url.Values, body any, out any, buf *[]byte) (int, http.Header, error) {
+type todosUntilKey struct{}
+
+// WithTodosUntil attaches the exclusive day upper bound to ctx for Todos pre-filtering.
+func WithTodosUntil(ctx context.Context, until time.Time) context.Context {
+	return context.WithValue(ctx, todosUntilKey{}, until)
+}
+
+func (h *HTTP) doBufHeader(ctx context.Context, kind, method, path string, q url.Values, body any, out any, buf *[]byte) (n int, hdr http.Header, err error) {
+	if err = kbsrc.CheckYield(ctx); err != nil {
+		return 0, nil, err
+	}
+	_, err = kbsrc.RunRPC(ctx, "hub."+kind, false, func(c context.Context) (struct{}, error) {
+		n, hdr, err = h.doBufHeaderOnce(c, kind, method, path, q, body, out, buf)
+		return struct{}{}, err
+	})
+	return n, hdr, err
+}
+
+func (h *HTTP) doBufHeaderOnce(ctx context.Context, kind, method, path string, q url.Values, body any, out any, buf *[]byte) (int, http.Header, error) {
 	u := strings.TrimRight(h.Base, "/") + path
 	if len(q) > 0 {
 		u += "?" + q.Encode()
@@ -892,11 +913,27 @@ func (h *HTTP) Todos(ctx context.Context, since time.Time) ([]Todo, error) {
 
 	seen := make(map[string]bool, len(tasks)+len(personal))
 	out := make([]Todo, 0, len(tasks)+len(personal))
+	until, _ := ctx.Value(todosUntilKey{}).(time.Time)
+	var cached map[string]hubTodo
+	_ = kbsrc.LoadSourceCheckpoint(ctx, "todos.details", &cached)
+	fresh, dirty := maps.Clone(cached), 0
+	if fresh == nil {
+		fresh = make(map[string]hubTodo)
+	}
+	defer func() {
+		if dirty > 0 {
+			kbsrc.SaveSourceCheckpoint(ctx, "todos.details", fresh)
+		}
+	}()
 	for _, task := range tasks {
-		if task.Updated.Before(since) || seen[task.ID] {
+		if task.Updated.Before(since) || seen[task.ID] || (!until.IsZero() && !task.Created.IsZero() && !task.Created.Before(until)) {
 			continue
 		}
 		seen[task.ID] = true
+		if c, ok := cached[task.ID]; ok && c.Updated.Equal(task.Updated) {
+			out = append(out, todoFromHub(c))
+			continue
+		}
 		// List projections omit close reasons and reopened_at. Only rows in
 		// the requested window need the extra detail read.
 		visible, err := h.hydrateTaskTodo(ctx, &task)
@@ -905,6 +942,12 @@ func (h *HTTP) Todos(ctx context.Context, since time.Time) ([]Todo, error) {
 		}
 		if !visible {
 			continue
+		}
+		fresh[task.ID] = task
+		dirty++
+		if dirty >= 20 {
+			kbsrc.SaveSourceCheckpoint(ctx, "todos.details", fresh)
+			dirty = 0
 		}
 		out = append(out, todoFromHub(task))
 	}

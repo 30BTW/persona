@@ -753,6 +753,11 @@ func TestDailyStage1ReadTimeouts_PerRPCTimeoutTraversal(t *testing.T) {
 			}
 
 			if err == nil {
+				// kb.list:people is optional-degraded on timeout: the pass completes cleanly
+				// without failing the day and without retrying the people list that day.
+				if rec.kind == "kb.list:people" {
+					return
+				}
 				// Outcome A: unit-scoped read recovered on end-of-S1 retry.
 				if rec.isCommon {
 					t.Fatalf("common read #%d (%s) timed out but RunDaily succeeded instead of failing the day", rec.seq, rec.kind)
