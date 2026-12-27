@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 )
 
@@ -488,6 +489,7 @@ func TestListOneCancelsGmailSearchOnOperationDeadline(t *testing.T) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", ln.Addr().String())
 	}
 	var imapWG sync.WaitGroup
+	var fallbackSearches atomic.Int32
 	host.dial = func(context.Context, *MailAccount) (*imapclient.Client, error) {
 		client, peer := net.Pipe()
 		imapWG.Add(1)
@@ -500,6 +502,9 @@ func TestListOneCancelsGmailSearchOnOperationDeadline(t *testing.T) {
 				tag, cmd, _ := strings.Cut(sc.Text(), " ")
 				if strings.HasPrefix(cmd, "EXAMINE ") {
 					fmt.Fprint(peer, "* 1 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n")
+				}
+				if strings.HasPrefix(cmd, "UID SEARCH ") {
+					fallbackSearches.Add(1)
 				}
 				fmt.Fprintf(peer, "%s OK done\r\n", tag)
 			}
@@ -515,6 +520,9 @@ func TestListOneCancelsGmailSearchOnOperationDeadline(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("ListMessages err = %v, want context.DeadlineExceeded", err)
 	}
+	if fallbackSearches.Load() != 0 {
+		t.Fatalf("GmailSearch timeout triggered %d fallback TEXT searches, want 0", fallbackSearches.Load())
+	}
 	select {
 	case <-rawReceived:
 	case <-time.After(2 * time.Second):
@@ -529,6 +537,709 @@ func TestListOneCancelsGmailSearchOnOperationDeadline(t *testing.T) {
 		host.cached.client.Close()
 	}
 	imapWG.Wait()
+}
+
+// mutableDeadlineContext simulates the runtime scheduling race where the
+// operation deadline has arrived (and the socket deadline has already fired)
+// before Go's context timer goroutine updates Err() or closes Done().
+type mutableDeadlineContext struct {
+	context.Context
+	mu       sync.Mutex
+	deadline time.Time
+}
+
+func newMutableDeadlineContext(parent context.Context, deadline time.Time) *mutableDeadlineContext {
+	return &mutableDeadlineContext{Context: parent, deadline: deadline}
+}
+
+func (c *mutableDeadlineContext) Deadline() (time.Time, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.deadline, true
+}
+
+func (c *mutableDeadlineContext) expireNow() {
+	c.mu.Lock()
+	c.deadline = time.Now().Add(-time.Second)
+	c.mu.Unlock()
+}
+
+type customTimeoutNetError struct{}
+
+func (customTimeoutNetError) Error() string   { return "synthetic i/o timeout" }
+func (customTimeoutNetError) Timeout() bool   { return true }
+func (customTimeoutNetError) Temporary() bool { return true }
+
+type hookedConn struct {
+	net.Conn
+	onRead  func(p []byte) (int, error, bool)
+	onWrite func(p []byte) (int, error, bool)
+}
+
+func (c *hookedConn) Read(p []byte) (int, error) {
+	if c.onRead != nil {
+		if n, err, handled := c.onRead(p); handled {
+			return n, err
+		}
+	}
+	return c.Conn.Read(p)
+}
+
+func (c *hookedConn) Write(p []byte) (int, error) {
+	if c.onWrite != nil {
+		if n, err, handled := c.onWrite(p); handled {
+			return n, err
+		}
+	}
+	return c.Conn.Write(p)
+}
+
+func TestRawConnNormalizesContextDeadlineAndCancel(t *testing.T) {
+	t.Run("read os.ErrDeadlineExceeded at context deadline with nil ctx.Err", func(t *testing.T) {
+		client, peer := net.Pipe()
+		defer client.Close()
+		defer peer.Close()
+
+		ctx := newMutableDeadlineContext(t.Context(), time.Now().Add(time.Minute))
+		hc := &hookedConn{
+			Conn: client,
+			onRead: func([]byte) (int, error, bool) {
+				ctx.expireNow()
+				return 0, &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}, true
+			},
+		}
+		rc := &rawConn{conn: hc, r: bufio.NewReader(hc)}
+		if _, err := rc.readLine(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("readLine err = %v, want context.DeadlineExceeded", err)
+		}
+	})
+
+	t.Run("read custom net.Error timeout at context deadline with nil ctx.Err", func(t *testing.T) {
+		client, peer := net.Pipe()
+		defer client.Close()
+		defer peer.Close()
+
+		ctx := newMutableDeadlineContext(t.Context(), time.Now().Add(time.Minute))
+		hc := &hookedConn{
+			Conn: client,
+			onRead: func([]byte) (int, error, bool) {
+				ctx.expireNow()
+				return 0, customTimeoutNetError{}, true
+			},
+		}
+		rc := &rawConn{conn: hc, r: bufio.NewReader(hc)}
+		if _, err := rc.readLine(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("readLine err = %v, want context.DeadlineExceeded", err)
+		}
+	})
+
+	t.Run("write timeout at context deadline with nil ctx.Err", func(t *testing.T) {
+		client, peer := net.Pipe()
+		defer client.Close()
+		defer peer.Close()
+
+		ctx := newMutableDeadlineContext(t.Context(), time.Now().Add(time.Minute))
+		hc := &hookedConn{
+			Conn: client,
+			onWrite: func([]byte) (int, error, bool) {
+				ctx.expireNow()
+				return 0, &net.OpError{Op: "write", Net: "tcp", Err: os.ErrDeadlineExceeded}, true
+			},
+		}
+		rc := &rawConn{conn: hc, r: bufio.NewReader(hc)}
+		if _, err := rc.command(ctx, "NOOP"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("command write timeout err = %v, want context.DeadlineExceeded", err)
+		}
+	})
+
+	t.Run("timeout before context deadline is not misclassified as context.DeadlineExceeded", func(t *testing.T) {
+		client, peer := net.Pipe()
+		defer client.Close()
+		defer peer.Close()
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+
+		readHC := &hookedConn{
+			Conn: client,
+			onRead: func([]byte) (int, error, bool) {
+				return 0, &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}, true
+			},
+		}
+		rc := &rawConn{conn: readHC, r: bufio.NewReader(readHC)}
+		if _, err := rc.readLine(ctx); err == nil || errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("premature read timeout err = %v, want os.ErrDeadlineExceeded (not context.DeadlineExceeded)", err)
+		}
+
+		writeHC := &hookedConn{
+			Conn: client,
+			onWrite: func([]byte) (int, error, bool) {
+				return 0, customTimeoutNetError{}, true
+			},
+		}
+		rcWrite := &rawConn{conn: writeHC, r: bufio.NewReader(writeHC)}
+		if _, err := rcWrite.command(ctx, "NOOP"); err == nil || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("premature write timeout err = %v, want non-context timeout error", err)
+		}
+	})
+
+	t.Run("canceled context maps conn error to context.Canceled", func(t *testing.T) {
+		client, peer := net.Pipe()
+		defer client.Close()
+		defer peer.Close()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		hc := &hookedConn{
+			Conn: client,
+			onRead: func([]byte) (int, error, bool) {
+				cancel()
+				return 0, net.ErrClosed, true
+			},
+		}
+		rc := &rawConn{conn: hc, r: bufio.NewReader(hc)}
+		if _, err := rc.readLine(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("readLine after cancel err = %v, want context.Canceled", err)
+		}
+	})
+}
+
+func TestSearchUIDsNoFallbackOnGmailDeadlineRaceAndPreservesServerRefusal(t *testing.T) {
+	newGmailAccount := func() *MailAccount {
+		return &MailAccount{
+			ID:           "gmail-race",
+			Email:        "me@gmail.com",
+			Username:     "me@gmail.com",
+			Password:     "pw",
+			Provider:     ProviderGmail,
+			Auth:         AuthPassword,
+			IMAPHost:     "example.test",
+			IMAPPort:     143,
+			IMAPSecurity: "none",
+		}
+	}
+
+	newPrimaryClient := func(t *testing.T, textSearchCalls *atomic.Int32) (*imapclient.Client, func()) {
+		t.Helper()
+		client, peer := net.Pipe()
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer peer.Close()
+			fmt.Fprint(peer, "* PREAUTH [CAPABILITY IMAP4rev1] ready\r\n")
+			sc := bufio.NewScanner(peer)
+			for sc.Scan() {
+				tag, cmd, _ := strings.Cut(sc.Text(), " ")
+				if strings.HasPrefix(cmd, "UID SEARCH ") {
+					textSearchCalls.Add(1)
+					fmt.Fprint(peer, "* SEARCH 42\r\n")
+				}
+				fmt.Fprintf(peer, "%s OK done\r\n", tag)
+			}
+		}()
+		c := imapclient.New(client, nil)
+		if err := c.WaitGreeting(); err != nil {
+			peer.Close()
+			wg.Wait()
+			t.Fatalf("WaitGreeting: %v", err)
+		}
+		return c, func() {
+			c.Close()
+			wg.Wait()
+		}
+	}
+
+	deadlineRaceCases := []struct {
+		name     string
+		query    string
+		dialHook func(t *testing.T, ctx *mutableDeadlineContext) (func(context.Context, *MailAccount, string) (net.Conn, error), func())
+	}{
+		{
+			name:  "read i/o timeout on UID SEARCH",
+			query: "from:alice@example.com",
+			dialHook: func(t *testing.T, ctx *mutableDeadlineContext) (func(context.Context, *MailAccount, string) (net.Conn, error), func()) {
+				var wg sync.WaitGroup
+				var searchHookHit atomic.Bool
+				return func(context.Context, *MailAccount, string) (net.Conn, error) {
+						client, peer := net.Pipe()
+						var inSearch atomic.Bool
+						wg.Add(1)
+						go func() {
+							defer wg.Done()
+							defer peer.Close()
+							br := bufio.NewReader(peer)
+							greeted := false
+							for {
+								line, err := br.ReadString('\n')
+								if err != nil {
+									return
+								}
+								tag, cmd, ok := strings.Cut(strings.TrimRight(line, "\r\n"), " ")
+								if !ok {
+									continue
+								}
+								if !greeted {
+									greeted = true
+									fmt.Fprint(peer, "* OK Gimap ready\r\n")
+								}
+								if strings.HasPrefix(cmd, "UID SEARCH ") {
+									_, _ = io.Copy(io.Discard, br)
+									return
+								}
+								fmt.Fprintf(peer, "%s OK done\r\n", tag)
+							}
+						}()
+						return &hookedConn{
+							Conn: client,
+							onWrite: func(p []byte) (int, error, bool) {
+								if strings.Contains(string(p), "UID SEARCH ") {
+									inSearch.Store(true)
+								}
+								return 0, nil, false
+							},
+							onRead: func([]byte) (int, error, bool) {
+								if inSearch.Load() {
+									searchHookHit.Store(true)
+									ctx.expireNow()
+									return 0, &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}, true
+								}
+								return 0, nil, false
+							},
+						}, nil
+					}, func() {
+						wg.Wait()
+						if !searchHookHit.Load() {
+							t.Fatal("read timeout hook never fired on UID SEARCH")
+						}
+					}
+			},
+		},
+		{
+			name:  "custom net.Error timeout on UID SEARCH",
+			query: "from:alice@example.com",
+			dialHook: func(t *testing.T, ctx *mutableDeadlineContext) (func(context.Context, *MailAccount, string) (net.Conn, error), func()) {
+				var wg sync.WaitGroup
+				var searchHookHit atomic.Bool
+				return func(context.Context, *MailAccount, string) (net.Conn, error) {
+						client, peer := net.Pipe()
+						var inSearch atomic.Bool
+						wg.Add(1)
+						go func() {
+							defer wg.Done()
+							defer peer.Close()
+							br := bufio.NewReader(peer)
+							greeted := false
+							for {
+								line, err := br.ReadString('\n')
+								if err != nil {
+									return
+								}
+								tag, cmd, ok := strings.Cut(strings.TrimRight(line, "\r\n"), " ")
+								if !ok {
+									continue
+								}
+								if !greeted {
+									greeted = true
+									fmt.Fprint(peer, "* OK Gimap ready\r\n")
+								}
+								if strings.HasPrefix(cmd, "UID SEARCH ") {
+									_, _ = io.Copy(io.Discard, br)
+									return
+								}
+								fmt.Fprintf(peer, "%s OK done\r\n", tag)
+							}
+						}()
+						return &hookedConn{
+							Conn: client,
+							onWrite: func(p []byte) (int, error, bool) {
+								if strings.Contains(string(p), "UID SEARCH ") {
+									inSearch.Store(true)
+								}
+								return 0, nil, false
+							},
+							onRead: func([]byte) (int, error, bool) {
+								if inSearch.Load() {
+									searchHookHit.Store(true)
+									ctx.expireNow()
+									return 0, customTimeoutNetError{}, true
+								}
+								return 0, nil, false
+							},
+						}, nil
+					}, func() {
+						wg.Wait()
+						if !searchHookHit.Load() {
+							t.Fatal("custom net.Error timeout hook never fired on UID SEARCH")
+						}
+					}
+			},
+		},
+		{
+			name:  "write i/o timeout on UID SEARCH",
+			query: "from:alice@example.com",
+			dialHook: func(t *testing.T, ctx *mutableDeadlineContext) (func(context.Context, *MailAccount, string) (net.Conn, error), func()) {
+				var wg sync.WaitGroup
+				var searchHookHit atomic.Bool
+				return func(context.Context, *MailAccount, string) (net.Conn, error) {
+						client, peer := net.Pipe()
+						wg.Add(1)
+						go func() {
+							defer wg.Done()
+							defer peer.Close()
+							br := bufio.NewReader(peer)
+							greeted := false
+							for {
+								line, err := br.ReadString('\n')
+								if err != nil {
+									return
+								}
+								tag, _, ok := strings.Cut(strings.TrimRight(line, "\r\n"), " ")
+								if !ok {
+									continue
+								}
+								if !greeted {
+									greeted = true
+									fmt.Fprint(peer, "* OK Gimap ready\r\n")
+								}
+								fmt.Fprintf(peer, "%s OK done\r\n", tag)
+							}
+						}()
+						return &hookedConn{
+							Conn: client,
+							onWrite: func(p []byte) (int, error, bool) {
+								if strings.Contains(string(p), "UID SEARCH ") {
+									searchHookHit.Store(true)
+									ctx.expireNow()
+									return 0, &net.OpError{Op: "write", Net: "tcp", Err: os.ErrDeadlineExceeded}, true
+								}
+								return 0, nil, false
+							},
+						}, nil
+					}, func() {
+						wg.Wait()
+						if !searchHookHit.Load() {
+							t.Fatal("write timeout hook never fired on UID SEARCH")
+						}
+					}
+			},
+		},
+		{
+			name:  "write i/o timeout on UTF-8 literal body",
+			query: "from:alice@example.com caf\u00e9",
+			dialHook: func(t *testing.T, ctx *mutableDeadlineContext) (func(context.Context, *MailAccount, string) (net.Conn, error), func()) {
+				var wg sync.WaitGroup
+				var literalHookHit atomic.Bool
+				return func(context.Context, *MailAccount, string) (net.Conn, error) {
+						client, peer := net.Pipe()
+						var awaitingLiteral atomic.Bool
+						wg.Add(1)
+						go func() {
+							defer wg.Done()
+							defer peer.Close()
+							br := bufio.NewReader(peer)
+							greeted := false
+							for {
+								line, err := br.ReadString('\n')
+								if err != nil {
+									return
+								}
+								tag, cmd, ok := strings.Cut(strings.TrimRight(line, "\r\n"), " ")
+								if !ok {
+									continue
+								}
+								if !greeted {
+									greeted = true
+									fmt.Fprint(peer, "* OK Gimap ready\r\n")
+								}
+								if strings.HasPrefix(cmd, "UID SEARCH ") {
+									awaitingLiteral.Store(true)
+									fmt.Fprint(peer, "+ go ahead\r\n")
+									_, _ = io.Copy(io.Discard, br)
+									return
+								}
+								fmt.Fprintf(peer, "%s OK done\r\n", tag)
+							}
+						}()
+						return &hookedConn{
+							Conn: client,
+							onWrite: func(p []byte) (int, error, bool) {
+								if awaitingLiteral.Load() {
+									literalHookHit.Store(true)
+									ctx.expireNow()
+									return 0, &net.OpError{Op: "write", Net: "tcp", Err: os.ErrDeadlineExceeded}, true
+								}
+								return 0, nil, false
+							},
+						}, nil
+					}, func() {
+						wg.Wait()
+						if !literalHookHit.Load() {
+							t.Fatal("literal write timeout hook never fired")
+						}
+					}
+			},
+		},
+		{
+			name:  "dial timeout at deadline with nil ctx.Err",
+			query: "from:alice@example.com",
+			dialHook: func(t *testing.T, ctx *mutableDeadlineContext) (func(context.Context, *MailAccount, string) (net.Conn, error), func()) {
+				return func(context.Context, *MailAccount, string) (net.Conn, error) {
+					ctx.expireNow()
+					return nil, &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}
+				}, func() {}
+			},
+		},
+		{
+			name:  "non-timeout failure after deadline elapsed with nil ctx.Err",
+			query: "from:alice@example.com",
+			dialHook: func(t *testing.T, ctx *mutableDeadlineContext) (func(context.Context, *MailAccount, string) (net.Conn, error), func()) {
+				return func(context.Context, *MailAccount, string) (net.Conn, error) {
+					ctx.expireNow()
+					return nil, errors.New("connection reset after deadline")
+				}, func() {}
+			},
+		},
+	}
+
+	for _, tc := range deadlineRaceCases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newGmailAccount()
+			host := newReaderHost(t, a)
+			ctx := newMutableDeadlineContext(t.Context(), time.Now().Add(5*time.Second))
+			dialFn, waitRaw := tc.dialHook(t, ctx)
+			host.dialTCP = dialFn
+
+			var textSearchCalls atomic.Int32
+			primary, closePrimary := newPrimaryClient(t, &textSearchCalls)
+			defer closePrimary()
+
+			s := NewIMAP(host, IMAPLimits{})
+			_, err := s.searchUIDs(ctx, primary, a, "INBOX", 0, tc.query, 10, time.Now())
+			waitRaw()
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("searchUIDs err = %v, want context.DeadlineExceeded", err)
+			}
+			if textSearchCalls.Load() != 0 {
+				t.Fatalf("searchUIDs fell back to %d TEXT searches after deadline, want 0", textSearchCalls.Load())
+			}
+		})
+	}
+
+	t.Run("canceled context does not fall back to TEXT search", func(t *testing.T) {
+		a := newGmailAccount()
+		host := newReaderHost(t, a)
+		ctx, cancel := context.WithCancel(t.Context())
+		host.dialTCP = func(context.Context, *MailAccount, string) (net.Conn, error) {
+			cancel()
+			return nil, errors.New("dial aborted")
+		}
+		var textSearchCalls atomic.Int32
+		primary, closePrimary := newPrimaryClient(t, &textSearchCalls)
+		defer closePrimary()
+
+		s := NewIMAP(host, IMAPLimits{})
+		_, err := s.searchUIDs(ctx, primary, a, "INBOX", 0, "from:alice@example.com", 10, time.Now())
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("searchUIDs err = %v, want context.Canceled", err)
+		}
+		if textSearchCalls.Load() != 0 {
+			t.Fatalf("searchUIDs fell back to %d TEXT searches after cancel, want 0", textSearchCalls.Load())
+		}
+	})
+
+	for _, refusal := range []struct {
+		name     string
+		response string
+	}{
+		{"server NO refusal falls back to TEXT search", "NO [CANNOT] X-GM-RAW unsupported"},
+		{"server BAD refusal falls back to TEXT search", "BAD unknown search key X-GM-RAW"},
+	} {
+		t.Run(refusal.name, func(t *testing.T) {
+			a := newGmailAccount()
+			host := newReaderHost(t, a)
+			var rawWG sync.WaitGroup
+			host.dialTCP = func(context.Context, *MailAccount, string) (net.Conn, error) {
+				client, peer := net.Pipe()
+				rawWG.Add(1)
+				go func() {
+					defer rawWG.Done()
+					defer peer.Close()
+					br := bufio.NewReader(peer)
+					greeted := false
+					for {
+						line, err := br.ReadString('\n')
+						if err != nil {
+							return
+						}
+						tag, cmd, ok := strings.Cut(strings.TrimRight(line, "\r\n"), " ")
+						if !ok {
+							continue
+						}
+						if !greeted {
+							greeted = true
+							fmt.Fprint(peer, "* OK Gimap ready\r\n")
+						}
+						if strings.HasPrefix(cmd, "UID SEARCH ") {
+							fmt.Fprintf(peer, "%s %s\r\n", tag, refusal.response)
+							continue
+						}
+						fmt.Fprintf(peer, "%s OK done\r\n", tag)
+					}
+				}()
+				return client, nil
+			}
+			var textSearchCalls atomic.Int32
+			primary, closePrimary := newPrimaryClient(t, &textSearchCalls)
+			defer closePrimary()
+
+			s := NewIMAP(host, IMAPLimits{})
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			found, err := s.searchUIDs(ctx, primary, a, "INBOX", 0, "from:alice@example.com", 10, time.Now())
+			rawWG.Wait()
+			if err != nil {
+				t.Fatalf("searchUIDs err = %v, want fallback success", err)
+			}
+			if !slices.Equal(found.uids, []imap.UID{42}) {
+				t.Fatalf("searchUIDs UIDs = %v, want [42]", found.uids)
+			}
+			if textSearchCalls.Load() != 1 {
+				t.Fatalf("TEXT fallback searches = %d, want 1", textSearchCalls.Load())
+			}
+		})
+	}
+}
+
+type singleAccountListHost struct {
+	*readerHost
+}
+
+func (h *singleAccountListHost) Accounts() []*MailAccount {
+	return []*MailAccount{h.account}
+}
+
+func TestListMessagesGmailDeadlineRaceNoFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		accountID MailAccountID
+	}{
+		{"single account", "gmail-list-race"},
+		{"cross account", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &MailAccount{
+				ID:           "gmail-list-race",
+				Email:        "me@gmail.com",
+				Username:     "me@gmail.com",
+				Password:     "pw",
+				Provider:     ProviderGmail,
+				Auth:         AuthPassword,
+				IMAPHost:     "example.test",
+				IMAPPort:     143,
+				IMAPSecurity: "none",
+			}
+			baseHost := newReaderHost(t, a)
+			ctx := newMutableDeadlineContext(t.Context(), time.Now().Add(5*time.Second))
+
+			var rawWG sync.WaitGroup
+			var searchHookHit atomic.Bool
+			baseHost.dialTCP = func(context.Context, *MailAccount, string) (net.Conn, error) {
+				client, peer := net.Pipe()
+				var inSearch atomic.Bool
+				rawWG.Add(1)
+				go func() {
+					defer rawWG.Done()
+					defer peer.Close()
+					br := bufio.NewReader(peer)
+					greeted := false
+					for {
+						line, err := br.ReadString('\n')
+						if err != nil {
+							return
+						}
+						tag, cmd, ok := strings.Cut(strings.TrimRight(line, "\r\n"), " ")
+						if !ok {
+							continue
+						}
+						if !greeted {
+							greeted = true
+							fmt.Fprint(peer, "* OK Gimap ready\r\n")
+						}
+						if strings.HasPrefix(cmd, "UID SEARCH ") {
+							_, _ = io.Copy(io.Discard, br)
+							return
+						}
+						fmt.Fprintf(peer, "%s OK done\r\n", tag)
+					}
+				}()
+				return &hookedConn{
+					Conn: client,
+					onWrite: func(p []byte) (int, error, bool) {
+						if strings.Contains(string(p), "UID SEARCH ") {
+							inSearch.Store(true)
+						}
+						return 0, nil, false
+					},
+					onRead: func([]byte) (int, error, bool) {
+						if inSearch.Load() {
+							searchHookHit.Store(true)
+							ctx.expireNow()
+							return 0, &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}, true
+						}
+						return 0, nil, false
+					},
+				}, nil
+			}
+
+			var imapWG sync.WaitGroup
+			var fallbackSearches atomic.Int32
+			baseHost.dial = func(context.Context, *MailAccount) (*imapclient.Client, error) {
+				client, peer := net.Pipe()
+				imapWG.Add(1)
+				go func() {
+					defer imapWG.Done()
+					defer peer.Close()
+					fmt.Fprint(peer, "* PREAUTH [CAPABILITY IMAP4rev1] ready\r\n")
+					sc := bufio.NewScanner(peer)
+					for sc.Scan() {
+						tag, cmd, _ := strings.Cut(sc.Text(), " ")
+						if strings.HasPrefix(cmd, "EXAMINE ") {
+							fmt.Fprint(peer, "* 1 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n")
+						}
+						if strings.HasPrefix(cmd, "UID SEARCH ") {
+							fallbackSearches.Add(1)
+							fmt.Fprint(peer, "* SEARCH 1\r\n")
+						}
+						fmt.Fprintf(peer, "%s OK done\r\n", tag)
+					}
+				}()
+				c := imapclient.New(client, nil)
+				return c, c.WaitGreeting()
+			}
+
+			s := NewIMAP(&singleAccountListHost{baseHost}, IMAPLimits{})
+			_, err := s.ListMessages(ctx, ListOptions{
+				AccountID: tc.accountID,
+				Mailbox:   "INBOX",
+				Query:     "from:alice@example.com",
+			})
+			rawWG.Wait()
+			if baseHost.cached.client != nil {
+				baseHost.cached.client.Close()
+			}
+			imapWG.Wait()
+
+			if !searchHookHit.Load() {
+				t.Fatal("read timeout hook never fired on UID SEARCH")
+			}
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("ListMessages err = %v, want context.DeadlineExceeded", err)
+			}
+			if fallbackSearches.Load() != 0 {
+				t.Fatalf("ListMessages fell back to %d TEXT searches after deadline, want 0", fallbackSearches.Load())
+			}
+		})
+	}
 }
 
 func TestPickFeishuServersCancelsLosingProbe(t *testing.T) {

@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -39,7 +41,7 @@ func (s *IMAP) GmailSearch(ctx context.Context, a *MailAccount, mailbox, query s
 
 	token, err := s.host.Authorize(ctx, a)
 	if err != nil {
-		return nil, err
+		return nil, ctxConnError(ctx, err)
 	}
 	if err := raw.login(ctx, a, token); err != nil {
 		return nil, err
@@ -104,10 +106,16 @@ func (s *IMAP) rawDial(ctx context.Context, a *MailAccount) (*rawConn, error) {
 	default:
 		return nil, fmt.Errorf("mail: unknown imap security %q", sec)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
+		return nil, context.DeadlineExceeded
+	}
 	host := strings.TrimSuffix(strings.TrimPrefix(a.IMAPHost, "["), "]")
 	c, err := s.host.DialTCP(ctx, a, net.JoinHostPort(host, strconv.Itoa(a.IMAPPort)))
 	if err != nil {
-		return nil, err
+		return nil, ctxConnError(ctx, err)
 	}
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	raw := &rawConn{conn: c, r: bufio.NewReader(c)}
@@ -119,7 +127,7 @@ func (s *IMAP) rawDial(ctx context.Context, a *MailAccount) (*rawConn, error) {
 			if !stopped {
 				return nil, ctx.Err()
 			}
-			return nil, err
+			return nil, ctxConnError(ctx, err)
 		}
 		if raw.r.Buffered() > 0 {
 			stop()
@@ -135,7 +143,7 @@ func (s *IMAP) rawDial(ctx context.Context, a *MailAccount) (*rawConn, error) {
 			if !stopped {
 				return nil, ctx.Err()
 			}
-			return nil, err
+			return nil, ctxConnError(ctx, err)
 		}
 		raw = &rawConn{conn: tc, r: bufio.NewReader(tc)}
 	case "none":
@@ -147,9 +155,42 @@ func (s *IMAP) rawDial(ctx context.Context, a *MailAccount) (*rawConn, error) {
 	return raw, nil
 }
 
+// isTimeoutError reports whether err is a deadline or network timeout error.
+func isTimeoutError(err error) bool {
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
+// ctxConnError normalizes a connection error to ctx's error once ctx has ended,
+// or to context.DeadlineExceeded when a connection timeout fires at or after
+// ctx's deadline before ctx's timer has updated ctx.Err().
+func ctxConnError(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if isTimeoutError(err) {
+		if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
+			return context.DeadlineExceeded
+		}
+	}
+	return err
+}
+
 // readLine reads one bounded CRLF-terminated line.
 func (rc *rawConn) readLine(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if d, ok := ctx.Deadline(); ok {
+		if !time.Now().Before(d) {
+			return "", context.DeadlineExceeded
+		}
 		rc.conn.SetReadDeadline(d)
 	}
 	var buf []byte
@@ -163,9 +204,25 @@ func (rc *rawConn) readLine(ctx context.Context) (string, error) {
 			return strings.TrimRight(string(buf), "\r\n"), nil
 		}
 		if !errors.Is(err, bufio.ErrBufferFull) {
-			return "", err
+			return "", ctxConnError(ctx, err)
 		}
 	}
+}
+
+func (rc *rawConn) writeString(ctx context.Context, s string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d, ok := ctx.Deadline(); ok {
+		if !time.Now().Before(d) {
+			return context.DeadlineExceeded
+		}
+		rc.conn.SetWriteDeadline(d)
+	}
+	if _, err := io.WriteString(rc.conn, s); err != nil {
+		return ctxConnError(ctx, err)
+	}
+	return nil
 }
 
 // command sends one command and returns its untagged response lines, or an
@@ -184,10 +241,7 @@ func (rc *rawConn) commandWithLiteral(ctx context.Context, head, literal string)
 func (rc *rawConn) execCommand(ctx context.Context, cmd string, literal *string) ([]string, error) {
 	rc.tag++
 	tag := fmt.Sprintf("J%d", rc.tag)
-	if d, ok := ctx.Deadline(); ok {
-		rc.conn.SetWriteDeadline(d)
-	}
-	if _, err := io.WriteString(rc.conn, tag+" "+cmd+"\r\n"); err != nil {
+	if err := rc.writeString(ctx, tag+" "+cmd+"\r\n"); err != nil {
 		return nil, err
 	}
 	var (
@@ -210,10 +264,7 @@ func (rc *rawConn) execCommand(ctx context.Context, cmd string, literal *string)
 		}
 		if strings.HasPrefix(line, "+") {
 			if literal != nil && !literalSent {
-				if d, ok := ctx.Deadline(); ok {
-					rc.conn.SetWriteDeadline(d)
-				}
-				if _, err := io.WriteString(rc.conn, *literal+"\r\n"); err != nil {
+				if err := rc.writeString(ctx, *literal+"\r\n"); err != nil {
 					return nil, err
 				}
 				literalSent = true
@@ -224,10 +275,7 @@ func (rc *rawConn) execCommand(ctx context.Context, cmd string, literal *string)
 				return nil, errors.New("imap: too many unexpected continuation responses")
 			}
 			// Unexpected continuation: abort it so the session can continue.
-			if d, ok := ctx.Deadline(); ok {
-				rc.conn.SetWriteDeadline(d)
-			}
-			if _, err := io.WriteString(rc.conn, "\r\n"); err != nil {
+			if err := rc.writeString(ctx, "\r\n"); err != nil {
 				return nil, err
 			}
 			continue
@@ -289,11 +337,15 @@ func needsIMAPUTF8Literal(s string) bool {
 }
 
 func (rc *rawConn) login(ctx context.Context, a *MailAccount, token string) error {
+	var err error
 	if a.Auth == AuthOAuth2 {
-		_, err := rc.command(ctx, "AUTHENTICATE XOAUTH2 "+base64.StdEncoding.EncodeToString(XOAUTH2Payload(a.Username, token)))
-		return LoginError(a, token, err)
+		_, err = rc.command(ctx, "AUTHENTICATE XOAUTH2 "+base64.StdEncoding.EncodeToString(XOAUTH2Payload(a.Username, token)))
+	} else {
+		_, err = rc.command(ctx, "LOGIN "+quoteIMAP(a.Username)+" "+quoteIMAP(a.Password))
 	}
-	_, err := rc.command(ctx, "LOGIN "+quoteIMAP(a.Username)+" "+quoteIMAP(a.Password))
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
 	return LoginError(a, token, err)
 }
 

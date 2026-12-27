@@ -75,15 +75,25 @@ func (s *IMAP) ListMessages(ctx context.Context, opts ListOptions) (*ListResult,
 
 	var all []MailSummary
 	hasMore, headersOnly := false, false
+	hasErr := false
 	for _, r := range results {
 		if r.err != nil {
-			// Never expose an incomplete merged page as a success, including to older clients which do not
-			// understand partial-result metadata. Upstream error text can contain account or credential data.
-			return nil, ErrIncompleteSearch
+			hasErr = true
+			if errors.Is(r.err, context.DeadlineExceeded) {
+				if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
+					return nil, context.DeadlineExceeded
+				}
+			}
+			continue
 		}
 		all = append(all, r.res.Messages...)
 		hasMore = hasMore || r.res.HasMore
 		headersOnly = headersOnly || r.res.HeadersOnly
+	}
+	if hasErr {
+		// Never expose an incomplete merged page as a success, including to older clients which do not
+		// understand partial-result metadata. Upstream error text can contain account or credential data.
+		return nil, ErrIncompleteSearch
 	}
 	sort.SliceStable(all, func(i, j int) bool {
 		if all[i].Date != all[j].Date {
@@ -129,8 +139,8 @@ func (s *IMAP) searchUIDs(ctx context.Context, c *imapclient.Client, a *MailAcco
 		if err == nil {
 			return uidSearch{uids: uids}, nil
 		}
-		if ctx.Err() != nil {
-			return uidSearch{}, ctx.Err()
+		if abortErr := searchAbortError(ctx, err); abortErr != nil {
+			return uidSearch{}, abortErr
 		}
 		s.host.Logf("mail: X-GM-RAW search failed, falling back to TEXT search")
 	}
@@ -164,6 +174,23 @@ func (s *IMAP) searchUIDs(ctx context.Context, c *imapclient.Client, a *MailAcco
 	uids := data.AllUIDs()
 	sort.Slice(uids, func(i, j int) bool { return uids[i] < uids[j] })
 	return uidSearch{uids: uids}, nil
+}
+
+// searchAbortError returns the context error when a Gmail search error must not
+// fall back to TEXT search: the context has ended, its deadline has already been
+// reached before ctx.Err() ran, or the search returned a context cancellation or
+// deadline error.
+func searchAbortError(ctx context.Context, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
+		return context.DeadlineExceeded
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return nil
 }
 
 // belowUID selects the messages with a UID lower than beforeUID (all of them for 0).
@@ -298,9 +325,15 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 			return FailedAt("select "+mailbox, err)
 		}
 		if res == nil || res.UIDValidity != sel.UIDValidity {
-			searchCtx, cancelSearch := context.WithDeadline(ctx, deadline)
+			searchCtx := ctx
+			var cancelSearch context.CancelFunc
+			if d, ok := ctx.Deadline(); !ok || deadline.Before(d) {
+				searchCtx, cancelSearch = context.WithDeadline(ctx, deadline)
+			}
 			found, err := s.searchUIDs(searchCtx, c, a, mailbox, beforeUID, query, limit+1, started)
-			cancelSearch()
+			if cancelSearch != nil {
+				cancelSearch()
+			}
 			if err != nil {
 				return FailedAt("search", err)
 			}
