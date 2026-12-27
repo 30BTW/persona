@@ -338,10 +338,9 @@
       error.textContent = "";
       let reply;
       try { reply = await onSelect(target); } catch { /* Keep the current destination. */ }
-      if (disposed) return;
+      if (disposed || pick !== selectionVersion) return;
       selecting = false;
       trigger.removeAttribute("aria-disabled");
-      if (pick !== selectionVersion) return;
       if (reply?.ok) selected = reply.target;
       else error.textContent = reply?.error || text("errorTargetUnavailable");
       renderValue();
@@ -391,7 +390,10 @@
     return {
       section,
       setSelected(target) {
+        if (disposed) return;
         ++selectionVersion;
+        selecting = false;
+        trigger.removeAttribute("aria-disabled");
         selected = target;
         error.textContent = "";
         renderValue();
@@ -405,6 +407,8 @@
         close();
         ++version;
         ++selectionVersion;
+        selecting = false;
+        trigger.removeAttribute("aria-disabled");
         disposed = true;
       },
     };
