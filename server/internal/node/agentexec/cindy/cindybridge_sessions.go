@@ -5,13 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/agentjson"
-	"github.com/nwverse/persona/server/internal/node/agentexec/agentutil"
+	"math"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentjson"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agentutil"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -64,21 +66,73 @@ func cindyPersonaSessionID(r cindyDBRow) (sid, transcript string) {
 	return "", ""
 }
 
+// maxCindyEpochMs is 9999-12-31T23:59:59.999Z, the upper bound of RFC 3339
+// timestamps accepted by Go's time.Time.MarshalJSON.
+const maxCindyEpochMs = 253_402_300_799_999
+
+func cindyEpochIntMillis(n int64) (int64, bool) {
+	if n <= 0 {
+		return 0, false
+	}
+	if n < 1e11 {
+		n *= 1000
+	}
+	if n <= 0 || n > maxCindyEpochMs {
+		return 0, false
+	}
+	return n, true
+}
+
+func cindyEpochFloatMillis(n float64) (int64, bool) {
+	if math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 || n > maxCindyEpochMs {
+		return 0, false
+	}
+	if n < 1e11 {
+		n *= 1000
+	}
+	ms := int64(math.Round(n))
+	if ms <= 0 || ms > maxCindyEpochMs {
+		return 0, false
+	}
+	return ms, true
+}
+
 func parseCindyTime(raw json.RawMessage, fallbackMs int64) (time.Time, int64) {
-	if len(raw) > 0 {
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && string(trimmed) != "null" {
 		var s string
-		if json.Unmarshal(raw, &s) == nil && s != "" {
-			if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
-				return t.UTC(), t.UnixMilli()
+		if json.Unmarshal(trimmed, &s) == nil {
+			s = strings.TrimSpace(s)
+			if s != "" {
+				if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+					return t.UTC(), t.UnixMilli()
+				}
+				if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+					if ms, ok := cindyEpochIntMillis(n); ok {
+						return time.UnixMilli(ms).UTC(), ms
+					}
+				} else if f, err := strconv.ParseFloat(s, 64); err == nil {
+					if ms, ok := cindyEpochFloatMillis(f); ok {
+						return time.UnixMilli(ms).UTC(), ms
+					}
+				}
 			}
 		}
-		var ms int64
-		if json.Unmarshal(raw, &ms) == nil && ms > 0 {
-			return time.UnixMilli(ms).UTC(), ms
+		var n int64
+		if json.Unmarshal(trimmed, &n) == nil {
+			if ms, ok := cindyEpochIntMillis(n); ok {
+				return time.UnixMilli(ms).UTC(), ms
+			}
+		} else {
+			var f float64
+			if json.Unmarshal(trimmed, &f) == nil {
+				if ms, ok := cindyEpochFloatMillis(f); ok {
+					return time.UnixMilli(ms).UTC(), ms
+				}
+			}
 		}
 	}
-	if fallbackMs > 0 {
-		return time.UnixMilli(fallbackMs).UTC(), fallbackMs
+	if ms, ok := cindyEpochIntMillis(fallbackMs); ok {
+		return time.UnixMilli(ms).UTC(), ms
 	}
 	now := time.Now().UTC()
 	return now, now.UnixMilli()
@@ -154,6 +208,7 @@ type cindyMessageRow struct {
 	Content   string          `json:"content"`
 	ToolUseID string          `json:"toolUseId"`
 	CreatedAt json.RawMessage `json:"createdAt"`
+	seq       int
 }
 
 func (b *cindyBridge) sessionItems(ctx context.Context, cindyID string, limit int, beforeSeq *int) (any, error) {
@@ -161,6 +216,10 @@ func (b *cindyBridge) sessionItems(ctx context.Context, cindyID string, limit in
 		limit = 200
 	}
 	var msgs []cindyMessageRow
+	toSeq := 0
+	rewound := 0
+	hasMore := false
+	fromSQLite := false
 	if b.writable() {
 		var wrapped struct {
 			Messages []cindyMessageRow `json:"messages"`
@@ -170,13 +229,18 @@ func (b *cindyBridge) sessionItems(ctx context.Context, cindyID string, limit in
 		} else {
 			_ = b.postJSON(ctx, "/api/messages/list", agentjson.Object{"sessionId": cindyID, "limit": 500}, &msgs)
 		}
+		toSeq = len(msgs)
 	} else if b.ep != nil && b.ep.DBPath != "" {
-		msgs, _ = readCindySQLiteMessages(ctx, b.ep.DBPath, cindyID)
+		fromSQLite = true
+		msgs, toSeq, rewound, hasMore, _ = readCindySQLiteMessages(ctx, b.ep.DBPath, cindyID, limit, beforeSeq)
 	}
 	items := make([]proto.Item, 0, len(msgs))
 	for i, m := range msgs {
 		ts, _ := parseCindyTime(m.CreatedAt, 0)
-		seq := i + 1
+		seq := m.seq
+		if seq <= 0 {
+			seq = i + 1
+		}
 		it := proto.Item{ID: m.ID, Seq: seq, TS: ts}
 		text := unwrapCindyMessageContent(m.Content)
 		switch m.Role {
@@ -195,31 +259,44 @@ func (b *cindyBridge) sessionItems(ctx context.Context, cindyID string, limit in
 		}
 		items = append(items, it)
 	}
-	toSeq := len(items)
-	if beforeSeq != nil {
-		var filtered []proto.Item
-		for _, it := range items {
-			if it.Seq < *beforeSeq {
-				filtered = append(filtered, it)
+	if !fromSQLite {
+		if beforeSeq != nil {
+			filtered := make([]proto.Item, 0, len(items))
+			for _, it := range items {
+				if it.Seq < *beforeSeq {
+					filtered = append(filtered, it)
+				}
 			}
+			items = filtered
 		}
-		items = filtered
+		if len(items) > limit {
+			items = items[len(items)-limit:]
+			hasMore = true
+		}
 	}
-	hasMore := false
-	if len(items) > limit {
-		items = items[len(items)-limit:]
-		hasMore = true
+	history := "cindy:" + cindyID
+	if rewound > 0 {
+		history = fmt.Sprintf("cindy:%s.r%d", cindyID, rewound)
 	}
 	return agentjson.Object{
 		"items":    items,
 		"to_seq":   toSeq,
 		"has_more": hasMore,
-		"history":  "cindy:" + cindyID,
+		"history":  history,
 	}, nil
 }
 
+func firstNonEmptyString(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func unwrapCindyMessageContent(raw string) string {
-	s := strings.TrimSpace(raw)
+	s := strings.TrimSpace(strings.TrimPrefix(raw, "\xef\xbb\xbf"))
 	if !strings.HasPrefix(s, "{") && !strings.HasPrefix(s, "[") {
 		return raw
 	}
@@ -229,7 +306,7 @@ func unwrapCindyMessageContent(raw string) string {
 		Content string `json:"content"`
 	}
 	if json.Unmarshal([]byte(s), &obj) == nil {
-		if v := agentutil.FirstNonEmpty(obj.Text, obj.Message, obj.Content); v != "" {
+		if v := firstNonEmptyString(obj.Text, obj.Message, obj.Content); v != "" {
 			return v
 		}
 	}
@@ -281,21 +358,64 @@ func readCindySQLiteSessions(ctx context.Context, dbPath string) ([]cindyDBRow, 
 	return rows, nil
 }
 
-func readCindySQLiteMessages(ctx context.Context, dbPath, sessionID string) ([]cindyMessageRow, error) {
+func readCindySQLiteMessages(ctx context.Context, dbPath, sessionID string, limit int, beforeSeq *int) ([]cindyMessageRow, int, int, bool, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 200
+	}
 	sqlite, err := exec.LookPath("sqlite3")
 	if err != nil || strings.ContainsAny(sessionID, "'\"\x00") {
-		return nil, err
+		return nil, 0, 0, false, err
 	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	q := fmt.Sprintf(`SELECT id, role, COALESCE(content, '') AS content, COALESCE(tool_use_id, '') AS toolUseId, `+
-		`COALESCE(created_at, 0) AS createdAt FROM messages `+
-		`WHERE session_id = '%s' AND rewind_at IS NULL ORDER BY created_at ASC, rowid ASC LIMIT 500`, sessionID)
+	beforeClause := ""
+	if beforeSeq != nil {
+		beforeClause = fmt.Sprintf(" AND seq < %d", *beforeSeq)
+	}
+	q := fmt.Sprintf(`WITH ordered AS (`+
+		`SELECT id, role, COALESCE(content, '') AS content, COALESCE(tool_use_id, '') AS toolUseId, `+
+		`COALESCE(created_at, 0) AS createdAt, rewind_at, `+
+		`ROW_NUMBER() OVER (ORDER BY COALESCE(created_at, 0) ASC, rowid ASC) AS seq `+
+		`FROM messages WHERE session_id = '%s'`+
+		`), page AS (`+
+		`SELECT id, role, content, toolUseId, createdAt, seq FROM ordered `+
+		`WHERE rewind_at IS NULL AND role IN ('user', 'assistant', 'tool_use', 'tool_result', 'error')%s `+
+		`ORDER BY seq DESC LIMIT %d`+
+		`) `+
+		`SELECT '' AS id, '__meta__' AS role, '' AS content, '' AS toolUseId, 0 AS createdAt, 0 AS seq, `+
+		`(SELECT COUNT(*) FROM ordered) AS total, `+
+		`(SELECT COALESCE(SUM(CASE WHEN rewind_at IS NOT NULL THEN 1 ELSE 0 END), 0) FROM ordered) AS rewound `+
+		`UNION ALL `+
+		`SELECT id, role, content, toolUseId, createdAt, seq, 0 AS total, 0 AS rewound FROM page `+
+		`ORDER BY seq ASC`, sessionID, beforeClause, limit+1)
 	out, err := exec.CommandContext(cctx, sqlite, "-readonly", "-bail", "-json", "-cmd", ".timeout 2000", dbPath, q).Output()
 	if err != nil || len(bytes.TrimSpace(out)) == 0 {
-		return nil, err
+		return nil, 0, 0, false, err
 	}
-	var rows []cindyMessageRow
-	_ = json.Unmarshal(out, &rows)
-	return rows, nil
+	var rawRows []struct {
+		cindyMessageRow
+		Seq     int `json:"seq"`
+		Total   int `json:"total"`
+		Rewound int `json:"rewound"`
+	}
+	if err := json.Unmarshal(out, &rawRows); err != nil {
+		return nil, 0, 0, false, err
+	}
+	total, rewound := 0, 0
+	msgs := make([]cindyMessageRow, 0, len(rawRows))
+	for _, r := range rawRows {
+		if r.Seq == 0 && r.Role == "__meta__" {
+			total, rewound = r.Total, r.Rewound
+			continue
+		}
+		row := r.cindyMessageRow
+		row.seq = r.Seq
+		msgs = append(msgs, row)
+	}
+	hasMore := false
+	if len(msgs) > limit {
+		hasMore = true
+		msgs = msgs[len(msgs)-limit:]
+	}
+	return msgs, total, rewound, hasMore, nil
 }
