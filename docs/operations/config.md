@@ -1,6 +1,6 @@
 # Configuration (so others can use this repo too)
 
-The repo hard-codes nobody's machines, accounts, domains, or preferences. Everything personal lives in two configs, and code and scripts only read the configs:
+The repo hard-codes nobody's machines, accounts, domains, or preferences. The table below lists configuration files and the programs that use them. See [Who owns a setting](#who-owns-a-setting) for overrides and settings saved in the app.
 
 | Config | Location | Read by | Covers |
 | --- | --- | --- | --- |
@@ -9,7 +9,7 @@ The repo hard-codes nobody's machines, accounts, domains, or preferences. Everyt
 | Link config | `~/.persona/link.json` on each computer with Persona Link (0600, contains its credentials; written by `persona-link pair`, `ssh`, `proxy` and the running link) | `persona-link` | Active and passive pairings, hub addresses, the optional SSH tunnel ([link.md](link.md), "SSH tunnel") and outbound proxy (`proxy`: a URL or `"off"`, [link.md](link.md), "Outbound proxy") |
 | Manager config | `~/.persona/managers/assistant/manager.json` for the built-in manager, `~/.persona/managers/<id>/manager.json` for one made in the app (0600) | the manager (`personad assistant`, `personad manager run`) | Whose assistant it is and what it should know, where it runs by default, the AI gateway and models, the Agents' triage, question delegation and launcher health, the Inbox and its AI twin, the knowledge base, how long hook cards wait; connectors, extensions written by hand, bots, mail sign-ins and the Gmail proxy, Lark and lark-cli, usage sources ("manager.json" below) |
 
-The configs live outside the repo: releases run in a clean worktree (`docs/operations/release.md`), where anything outside the repo would be missing; it also avoids committing them by accident.
+Keep the build and deploy config outside the repository so a [clean release worktree](release.md) can use the same file without committing it.
 `apple/Config.xcconfig` and `CLAUDE.local.md` are in `.gitignore`.
 
 <a id="命名与兼容"></a>
