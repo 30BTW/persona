@@ -4555,6 +4555,11 @@ nonisolated struct Item: Codable, Identifiable, Hashable, Sendable {
     var branchGroup: BranchGroup? = nil
     /// Present on `GET .../items/{iid}/full` when the requested item lives in an archived branch (`branch_ref`, #18238).
     var branchRef: BranchRef? = nil
+    /// Optional U7 transcript causal sequence (`causal_seq`): when present it replaces `seq` as the item's effective
+    /// causal sequence for chat timeline ordering; nil from older hubs.
+    var causalSeq: Int? = nil
+    /// Optional U7 transcript turn identity (`turn_id`) used by branch-rewind turn retirement; nil from older hubs.
+    var turnID: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, seq, ts, role, kind, text, image, queued, from, wake, fold, task, compact, injected, source, outcome, usage, model, botmux
@@ -4567,6 +4572,13 @@ nonisolated struct Item: Codable, Identifiable, Hashable, Sendable {
         case toolViews = "tool_views"
         case planSnapshot = "plan_snapshot"
         case beforeCompact = "before_compact", retiredSegment = "retired_segment", branchGroup = "branch_group", branchRef = "branch_ref"
+        case causalSeq = "causal_seq", turnID = "turn_id"
+    }
+
+    /// Effective U7 causal sequence of this transcript item: positive `causal_seq` when present, else positive `seq`, else 0.
+    var effectiveCausalSeq: Int {
+        if let causalSeq, causalSeq > 0 { return causalSeq }
+        return seq > 0 ? seq : 0
     }
 
     /// Claude Code took the message back unanswered (`withdrawn`); absent reads as false.

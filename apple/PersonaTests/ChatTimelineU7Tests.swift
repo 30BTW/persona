@@ -1,0 +1,907 @@
+import Foundation
+import PersonaKit
+import PersonaWire
+import Testing
+@testable import Persona
+
+@MainActor
+private final class DeferredGate {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func release() {
+        isOpen = true
+        let waiting = waiters
+        waiters.removeAll()
+        for waiter in waiting { waiter.resume() }
+    }
+}
+
+/// Wave 5 PR 4 Apple live integration: wire/model/cache propagation of the optional U7 causal fields, live TasksStore
+/// feed loading/pagination/reconnect, ChatLines causal merge holding cards ahead of user/assistant messages, deferred
+/// rewind reconciliation on pagination and conversation switch, and clear floor mapping.
+@MainActor
+@Suite(.serialized)
+struct ChatTimelineU7Tests {
+    private func item(
+        _ id: String, seq: Int, role: String, kind: ItemKind = .text, text: String? = nil, at: Date? = nil,
+        causalSeq: Int? = nil, turnID: String? = nil
+    ) -> Item {
+        var item = Item(
+            id: id, seq: seq, ts: at, role: role, kind: kind, text: text,
+            toolUseID: nil, toolName: nil, toolInput: nil, isError: nil, image: nil
+        )
+        item.causalSeq = causalSeq
+        item.turnID = turnID
+        return item
+    }
+
+    private func card(
+        _ id: String, conversation: String = "c1", at: Date, kind: FeedItem.Kind = .notice,
+        after: String? = nil, turnID: String? = nil, causalSeq: Int? = nil, causalEpoch: Int? = nil,
+        ref: String? = nil, body: JSONValue? = nil
+    ) -> FeedItem {
+        FeedItem(
+            id: id, conversation: conversation, at: at, kind: kind, ref: ref, body: body,
+            afterItemID: after, turnID: turnID, causalSeq: causalSeq, causalEpoch: causalEpoch
+        )
+    }
+
+    private func makeModel(folder: URL) throws -> AppModel {
+        let defaults = try #require(UserDefaults(suiteName: folder.lastPathComponent))
+        let model = AppModel(
+            stateFolder: folder, readHubRegistry: { .registry(HubRegistry()) }, hubSelectionDefaults: defaults
+        )
+        model.saveRegistryForTests = { _ in }
+        model.forgetRestoredForTests()
+        return model
+    }
+
+    private func sessionRow(
+        machineID: String, sessionID: String, group: String = "", deleted: Bool = false
+    ) throws -> Session {
+        let rowJSON: [String: Any] = [
+            "machine_id": machineID,
+            "session_id": sessionID,
+            "title": deleted ? "Deleted chat" : "Chat",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "deleted": deleted,
+            "archived": false,
+        ]
+        var row = try JSON.decoder.decode(
+            Session.self, from: try JSONSerialization.data(withJSONObject: rowJSON)
+        )
+        row.group = group
+        return row
+    }
+
+    // MARK: - Wire models, encoding and cache propagation
+
+    @Test func wireModelsDecodeEncodeAndCacheCausalFields() throws {
+        let feedJSON = #"""
+        {"items":[
+          {"id":"f1","conversation":"c1","at":"2027-01-15T10:00:01Z","kind":"notice",
+           "turn_id":"turn-1","after_item_id":"u1#0","causal_seq":7,"causal_epoch":2,
+           "body":{"text":"causal card"}},
+          {"id":"legacy","conversation":"c1","at":"2027-01-15T10:00:02Z","kind":"notice",
+           "body":{"text":"legacy card"}}
+        ],"clear_floor_seq":41,"clear_floor_at":"2027-01-15T09:00:00Z"}
+        """#
+        let response = try JSON.decoder.decode(APIClient.FeedResponse.self, from: Data(feedJSON.utf8))
+        #expect(response.clearFloorSeq == 41)
+        #expect(response.clearFloorAt != nil)
+        let causal = response.items[0]
+        #expect(causal.turnID == "turn-1")
+        #expect(causal.afterItemID == "u1#0")
+        #expect(causal.causalSeq == 7)
+        #expect(causal.causalEpoch == 2)
+        #expect(causal.hasCausalFields)
+        let legacy = response.items[1]
+        #expect(legacy.turnID == nil && legacy.afterItemID == nil && legacy.causalSeq == nil && legacy.causalEpoch == nil)
+        #expect(!legacy.hasCausalFields)
+
+        // Encoding preserves the optional causal fields; an older hub's row round-trips without fabricating anchors.
+        let encoded = try JSON.encoder.encode(causal)
+        let decoded = try JSON.decoder.decode(FeedItem.self, from: encoded)
+        #expect(decoded == causal)
+        let legacyEncoded = try JSON.encoder.encode(legacy)
+        let legacyDecoded = try JSON.decoder.decode(FeedItem.self, from: legacyEncoded)
+        #expect(legacyDecoded == legacy)
+        let legacyObject = try #require(
+            JSONSerialization.jsonObject(with: legacyEncoded) as? [String: Any]
+        )
+        #expect(legacyObject["turn_id"] == nil)
+        #expect(legacyObject["after_item_id"] == nil)
+        #expect(legacyObject["causal_seq"] == nil)
+        #expect(legacyObject["causal_epoch"] == nil)
+
+        // A feed response from an older hub omits clear_floor_seq.
+        let oldResponse = try JSON.decoder.decode(
+            APIClient.FeedResponse.self, from: Data(#"{"items":[]}"#.utf8)
+        )
+        #expect(oldResponse.clearFloorSeq == nil)
+
+        // Transcript items decode/encode the optional causal fields and derive only their documented effective sequence.
+        let transcriptJSON = #"""
+        {"items":[
+          {"id":"u1#0","seq":1,"ts":"2027-01-15T10:00:00Z","role":"user","kind":"text","text":"hi",
+           "causal_seq":6,"turn_id":"turn-1"},
+          {"id":"a1#0","seq":2,"ts":"2027-01-15T10:00:01Z","role":"assistant","kind":"text","text":"hello"}
+        ],"has_more":false,"clear_floor_seq":3}
+        """#
+        let itemsResponse = try JSON.decoder.decode(APIClient.ItemsResponse.self, from: Data(transcriptJSON.utf8))
+        #expect(itemsResponse.clearFloorSeq == 3)
+        let user = itemsResponse.items[0]
+        #expect(user.causalSeq == 6)
+        #expect(user.turnID == "turn-1")
+        #expect(user.effectiveCausalSeq == 6)
+        let assistant = itemsResponse.items[1]
+        #expect(assistant.causalSeq == nil && assistant.turnID == nil)
+        #expect(assistant.effectiveCausalSeq == 2, "legacy item falls back to its transcript seq, never epoch 0")
+        let itemRoundTrip = try JSON.decoder.decode(Item.self, from: try JSON.encoder.encode(user))
+        #expect(itemRoundTrip == user)
+        #expect(itemRoundTrip.causalSeq == 6 && itemRoundTrip.turnID == "turn-1")
+
+        // A live feed response frame (same decoder the WebSocket assistant_feed path uses) keeps both causal fields
+        // and the clear floor.
+        let framed = try JSON.decoder.decode(
+            APIClient.FeedResponse.self,
+            from: Data(#"{"items":[{"id":"f2","conversation":"c1","at":"2027-01-15T10:00:03Z","kind":"notice","turn_id":"t","after_item_id":"u1#0","causal_seq":8,"causal_epoch":3}],"clear_floor_seq":5}"#.utf8)
+        )
+        #expect(framed.items.first?.causalSeq == 8 && framed.items.first?.causalEpoch == 3)
+        #expect(framed.items.first?.turnID == "t" && framed.items.first?.afterItemID == "u1#0")
+        #expect(framed.clearFloorSeq == 5)
+
+        // Local chat persistence keeps the optional causal fields and the clear floor across a disk round trip.
+        let root = FileManager.default.temporaryDirectory.appending(path: "u7-cache-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let key = SessionKey(machineID: "m1", sessionID: "u7-cache")
+        let cachedItems = [
+            item("u1#0", seq: 1, role: "user", text: "hi", at: Date(timeIntervalSince1970: 1_800_000_000), causalSeq: 4, turnID: "turn-1"),
+            item("a1#0", seq: 2, role: "assistant", text: "hello", at: Date(timeIntervalSince1970: 1_800_000_001), causalSeq: 4),
+        ]
+        ChatCache.save(key, items: cachedItems, hasMore: false, history: "h1", covered: 2, clearFloorSeq: 3, in: root)
+        let loaded = try #require(ChatCache.load(key, in: root))
+        #expect(loaded.clearFloorSeq == 3)
+        #expect(loaded.items.count == 2)
+        #expect(loaded.items[0].causalSeq == 4 && loaded.items[0].turnID == "turn-1")
+        #expect(loaded.items[1].causalSeq == 4 && loaded.items[1].effectiveCausalSeq == 4)
+    }
+
+    // MARK: - TasksStore feed propagation across HTTP load, pagination, live frames and reconnect
+
+    @Test func tasksStoreFeedCarriesCausalFieldsClearFloorAndTimelineState() async throws {
+        let hub = FakeHub()
+        let todoStore = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {})
+        let store = TasksStore(todoStore: todoStore)
+        let conversation = "u7-feed-\(UUID().uuidString)"
+        defer {
+            store.forget()
+            ChatTimelineU7Store.shared.reset(conversation)
+        }
+        let feedPath = "/api/v1/assistant/conversations/\(conversation)/feed"
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let floorAt = "2027-01-15T08:00:00Z"
+        var earlierRequests = 0
+        hub.on("GET", feedPath) { request in
+            let query = request.query
+            if query["before_clear"] == "1" {
+                earlierRequests += 1
+                let json = #"""
+                {"items":[
+                  {"id":"c-old","conversation":"\#(conversation)","at":"2027-01-15T07:00:00Z","kind":"notice",
+                   "turn_id":"turn-old","after_item_id":"u-old#0","causal_seq":2,"causal_epoch":1,
+                   "body":{"text":"older"}}
+                ],"clear_floor_seq":3,"clear_floor_at":"\#(floorAt)"}
+                """#
+                return Data(json.utf8)
+            }
+            let json = #"""
+            {"items":[
+              {"id":"c1","conversation":"\#(conversation)","at":"2027-01-15T08:00:01Z","kind":"notice",
+               "turn_id":"turn-1","after_item_id":"u1#0","causal_seq":7,"causal_epoch":2,
+               "body":{"text":"causal card"}},
+              {"id":"legacy","conversation":"\#(conversation)","at":"2027-01-15T08:00:02Z","kind":"notice",
+               "body":{"text":"legacy card"}}
+            ],"clear_floor_seq":3,"clear_floor_at":"\#(floorAt)"}
+            """#
+            return Data(json.utf8)
+        }
+
+        let first = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await first.value
+        #expect(store.feeds[conversation]?.map(\.id) == ["c1", "legacy"])
+        let loadedCard = try #require(store.feeds[conversation]?.first { $0.id == "c1" })
+        #expect(loadedCard.turnID == "turn-1")
+        #expect(loadedCard.afterItemID == "u1#0")
+        #expect(loadedCard.causalSeq == 7 && loadedCard.causalEpoch == 2)
+        #expect(store.feeds[conversation]?.first { $0.id == "legacy" }?.hasCausalFields == false)
+        #expect(store.feedClearFloorSeq(for: conversation) == 3)
+        let timeline = ChatTimelineU7Store.shared.timeline(for: conversation)
+        #expect(timeline.hubCausal)
+        #expect(timeline.inclusiveClearFloor == 4, "clear_floor = wire clear_floor_seq + 1")
+
+        // Live WebSocket frame keeps its causal fields and advances the feed snapshot.
+        let live = card(
+            "c-live", conversation: conversation, at: t0.addingTimeInterval(3), after: "u2#0",
+            turnID: "turn-2", causalSeq: 8, causalEpoch: 2, body: .object(["text": .string("live")])
+        )
+        store.received(live, group: "")
+        let mergedLive = try #require(store.feeds[conversation]?.first { $0.id == "c-live" })
+        #expect(mergedLive.causalSeq == 8 && mergedLive.afterItemID == "u2#0" && mergedLive.turnID == "turn-2")
+
+        // Reconnect catch-up re-reads the same rows without losing causal fields or the clear floor.
+        let reconnect = try #require(store.reconnected(api: hub.client).last)
+        await reconnect.value
+        #expect(store.feedClearFloorSeq(for: conversation) == 3)
+        #expect(store.feeds[conversation]?.first { $0.id == "c1" }?.causalSeq == 7)
+        #expect(ChatTimelineU7Store.shared.timeline(for: conversation).inclusiveClearFloor == 4)
+
+        // Older-history pagination (before_clear=1) preserves causal fields in the earlier feed cache.
+        do {
+            try await store.loadEarlierFeed(conversation, api: hub.client)
+        } catch {
+            // The fake hub answers before_clear pages; a windowChanged refusal is a test failure.
+            Issue.record("loadEarlierFeed threw \(error)")
+        }
+        #expect(earlierRequests >= 1)
+        let older = try #require(store.feed(conversation, includeBeforeClear: true).first { $0.id == "c-old" })
+        #expect(older.afterItemID == "u-old#0" && older.turnID == "turn-old" && older.causalSeq == 2)
+
+        // Advancing the wire clear floor resets the superseded rewind/deferred/settled state (inclusive + 1).
+        hub.on("GET", feedPath) { _ in
+            Data(#"{"items":[],"clear_floor_seq":50,"clear_floor_at":"2027-01-15T09:00:00Z"}"#.utf8)
+        }
+        let cleared = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await cleared.value
+        #expect(store.feedClearFloorSeq(for: conversation) == 50)
+        #expect(ChatTimelineU7Store.shared.timeline(for: conversation).inclusiveClearFloor == 51)
+    }
+
+    // MARK: - ChatLines causal merge: held cards never jump ahead and reconcile
+
+    private func merged(
+        _ items: [Item], feed: [FeedItem], timeline: U7.LiveTimeline,
+        settled: Bool = true, error: Bool = false, hasMore: Bool = false,
+        clearFloor: Int64? = nil, beforeClear: Bool = false
+    ) -> [ChatLine] {
+        let lines = ChatLines(openWork: []).build(ChatStore.rebuild(items, settled: nil).blocks, live: nil)
+        let context = ChatLines.U7Context(
+            items: items, timeline: timeline, settled: settled, error: error, hasMore: hasMore,
+            clearFloor: clearFloor, beforeClear: beforeClear
+        )
+        return ChatLines.mergeFeed(lines, feed, earliest: nil, compactBackgroundSources: false, u7: context)
+    }
+
+    @Test func chatLinesHoldAnchoredCardUntilEchoAndNeverPlaceItAheadOfMessages() {
+        let timeline = U7.LiveTimeline(conversation: "u7-merge-\(UUID().uuidString)")
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let u1 = item("u1#0", seq: 1, role: "user", text: "one", at: t0, causalSeq: 1, turnID: "turn-1")
+        let a1 = item("a1#0", seq: 2, role: "assistant", text: "first", at: t0.addingTimeInterval(1), causalSeq: 1)
+        let u2 = item("u2#0", seq: 3, role: "user", text: "two", at: t0.addingTimeInterval(2), causalSeq: 2, turnID: "turn-2")
+        let a2 = item("a2#0", seq: 4, role: "assistant", text: "second", at: t0.addingTimeInterval(3), causalSeq: 2)
+        let u3 = item("u3#0", seq: 5, role: "user", text: "three", at: t0.addingTimeInterval(4), causalSeq: 3, turnID: "turn-3")
+        let tokenCard = card(
+            "f-turn2", conversation: "c", at: t0.addingTimeInterval(2.5), kind: .notice,
+            after: "u2#0", turnID: "turn-2", causalSeq: 12, causalEpoch: 1,
+            body: .object(["text": .string("card for turn two")])
+        )
+        // The hub emits the turn-2 card and the delayed user echo/transcript has not arrived yet.
+        let beforeEcho = merged([u1, a1], feed: [tokenCard], timeline: timeline, settled: false)
+        #expect(!beforeEcho.contains { $0.id == "feed-f-turn2" }, "held card must never render ahead of its user echo")
+
+        // The user echo arrives with its assistant reply and next turn; the card resolves between turn 2 and turn 3.
+        let afterEcho = merged([u1, a1, u2, a2, u3], feed: [tokenCard], timeline: timeline, settled: false)
+        let ids = afterEcho.map(\.id)
+        let cardIndex = ids.firstIndex(of: "feed-f-turn2")
+        if let cardIndex {
+            #expect(ids.firstIndex(of: "u2#0")! < cardIndex, "card never renders before its user echo")
+            #expect(cardIndex < ids.firstIndex(of: "u3#0")!, "card stays before the next user turn")
+            #expect(cardIndex > ids.firstIndex(of: "u2#0")!)
+        }
+        #expect(ids == ["u1#0", "a1#0", "u2#0", "a2#0", "feed-f-turn2", "u3#0"])
+    }
+
+    @Test func chatLinesHoldUnanchoredCardsUntilSettledAndRevealOnError() {
+        let timeline = U7.LiveTimeline(conversation: "u7-unanchored-\(UUID().uuidString)")
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let u1 = item("u1#0", seq: 1, role: "user", text: "one", at: t0, causalSeq: 1, turnID: "turn-1")
+        let a1 = item("a1#0", seq: 2, role: "assistant", text: "first", at: t0.addingTimeInterval(1), causalSeq: 1)
+        let unanchored = card(
+            "f-loose", conversation: "c", at: t0.addingTimeInterval(1.5), kind: .notice,
+            turnID: nil, causalSeq: 30, causalEpoch: 1, body: .object(["text": .string("loose")])
+        )
+        let held = merged([u1, a1], feed: [unanchored], timeline: timeline, settled: false)
+        #expect(!held.contains { $0.id == "feed-f-loose" })
+        let settled = merged([u1, a1], feed: [unanchored], timeline: timeline, settled: true)
+        let ids = settled.map(\.id)
+        #expect(ids.contains("feed-f-loose"))
+        #expect(ids.firstIndex(of: "u1#0")! < ids.firstIndex(of: "feed-f-loose")!, "fallback never jumps before a user")
+        // Error reveal with older history pending reveals missing-anchor cards after known user items.
+        let missing = card(
+            "f-missing", conversation: "c", at: t0.addingTimeInterval(2), kind: .notice,
+            after: "u-missing#0", turnID: "turn-x", causalSeq: 31, causalEpoch: 1,
+            body: .object(["text": .string("missing")])
+        )
+        let errorHeld = merged([u1, a1], feed: [missing], timeline: timeline, settled: true, error: false, hasMore: true)
+        #expect(!errorHeld.contains { $0.id == "feed-f-missing" })
+        let errorRevealed = merged([u1, a1], feed: [missing], timeline: timeline, settled: true, error: true, hasMore: true)
+        let errorIDs = errorRevealed.map(\.id)
+        #expect(errorIDs.contains("feed-f-missing"))
+        #expect(errorIDs.firstIndex(of: "u1#0")! < errorIDs.firstIndex(of: "feed-f-missing")!)
+    }
+
+    @Test func deferredRewindCardsReconcileOnPaginationAndConversationSwitch() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let u1 = item("u1#0", seq: 1, role: "user", text: "one", at: t0, causalSeq: 1, turnID: "turn-1")
+        let u2 = item("u2#0", seq: 2, role: "user", text: "two", at: t0.addingTimeInterval(10), causalSeq: 2, turnID: "turn-2")
+        let u4 = item("u4#0", seq: 4, role: "user", text: "four", at: t0.addingTimeInterval(30), causalSeq: 4, turnID: "turn-4")
+        let keep = card(
+            "c-keep", conversation: "c", at: t0.addingTimeInterval(1), kind: .notice,
+            after: "u1#0", turnID: "turn-1", causalSeq: 44, causalEpoch: 1,
+            body: .object(["text": .string("keep")])
+        )
+        let tail = card(
+            "c-tail", conversation: "c", at: t0.addingTimeInterval(31), kind: .notice,
+            after: "u4#0", turnID: "turn-4", causalSeq: 1, causalEpoch: 1,
+            body: .object(["text": .string("tail")])
+        )
+        let older = card(
+            "c-older", conversation: "c", at: t0.addingTimeInterval(11), kind: .notice,
+            after: "u2#0", turnID: "turn-2", causalSeq: 45, causalEpoch: 1,
+            body: .object(["text": .string("older")])
+        )
+        let conversation = "u7-rewind-\(UUID().uuidString)"
+        let timeline = ChatTimelineU7Store.shared.timeline(for: conversation)
+        defer { ChatTimelineU7Store.shared.reset(conversation) }
+
+        let initial = merged([u1, u4], feed: [keep, tail], timeline: timeline, settled: true)
+        let initialIDs = initial.map(\.id)
+        #expect(initialIDs.contains("feed-c-keep"))
+        #expect(initialIDs.contains("feed-c-tail"))
+
+        // Authoritative branch rewind to turn 1: c-tail retires, c-older (anchor not loaded) defers.
+        ChatTimelineU7Store.shared.applyBranchRewind(
+            conversation: conversation, items: [u1, u4], cards: [keep, tail], toTurn: 1, hasMore: true
+        )
+        let afterRewind = merged([u1], feed: [keep, tail, older], timeline: timeline, settled: true, hasMore: true)
+        let rewindIDs = afterRewind.map(\.id)
+        #expect(rewindIDs.contains("feed-c-keep"))
+        #expect(!rewindIDs.contains("feed-c-tail"))
+        #expect(!rewindIDs.contains("feed-c-older"), "deferred card stays hidden until its anchor page loads")
+        #expect(rewindIDs.firstIndex(of: "u1#0")! < rewindIDs.firstIndex(of: "feed-c-keep")!)
+
+        // A stale feed page replay cannot resurrect the retired card.
+        let stale = merged([u1], feed: [tail, keep, older], timeline: timeline, settled: true, hasMore: true)
+        #expect(!stale.map(\.id).contains("feed-c-tail"))
+
+        // Pagination prepends the older transcript page containing u2: c-older promotes and renders after u2.
+        let prepended = merged([u1, u2], feed: [keep, tail, older], timeline: timeline, settled: true, hasMore: false)
+        let prependedIDs = prepended.map(\.id)
+        #expect(prependedIDs.contains("feed-c-older"))
+        #expect(prependedIDs.firstIndex(of: "u2#0")! < prependedIDs.firstIndex(of: "feed-c-older")!)
+        #expect(!prependedIDs.contains("feed-c-tail"))
+
+        // Conversation switch reconciles deferred cards against the already-loaded cached transcript snapshot.
+        let switchConversation = "u7-switch-\(UUID().uuidString)"
+        let switchTimeline = ChatTimelineU7Store.shared.timeline(for: switchConversation)
+        defer { ChatTimelineU7Store.shared.reset(switchConversation) }
+        ChatTimelineU7Store.shared.applyBranchRewind(
+            conversation: switchConversation, items: [u1], cards: [keep, older], toTurn: 1, hasMore: true
+        )
+        let deferred = merged([u1], feed: [keep, older], timeline: switchTimeline, settled: true, hasMore: true)
+        #expect(!deferred.map(\.id).contains("feed-c-older"))
+        // Remount/switch with the cached snapshot [u1, u2] reconciles without another transcript mutation.
+        let switched = merged([u1, u2], feed: [keep, older], timeline: switchTimeline, settled: true, hasMore: false)
+        let switchedIDs = switched.map(\.id)
+        #expect(switchedIDs.contains("feed-c-older"))
+        #expect(switchedIDs.firstIndex(of: "u2#0")! < switchedIDs.firstIndex(of: "feed-c-older")!)
+    }
+
+    @Test func chatLinesClearFloorWireMappingClipsOlderEntriesAndKeepsLegacyWeave() throws {
+        let timeline = U7.LiveTimeline(conversation: "u7-floor-\(UUID().uuidString)")
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let u1 = item("u1#0", seq: 1, role: "user", text: "old", at: t0, causalSeq: 1, turnID: "turn-1")
+        let u2 = item("u2#0", seq: 2, role: "user", text: "kept", at: t0.addingTimeInterval(10), causalSeq: 2, turnID: "turn-2")
+        let oldCard = card(
+            "c1", conversation: "c", at: t0.addingTimeInterval(1), kind: .notice,
+            after: "u1#0", turnID: "turn-1", causalSeq: 1, causalEpoch: 1,
+            body: .object(["text": .string("old card")])
+        )
+        let keptCard = card(
+            "c2", conversation: "c", at: t0.addingTimeInterval(11), kind: .notice,
+            after: "u2#0", turnID: "turn-2", causalSeq: 2, causalEpoch: 2,
+            body: .object(["text": .string("kept card")])
+        )
+        let legacy = card(
+            "legacy", conversation: "c", at: t0.addingTimeInterval(5), kind: .notice,
+            body: .object(["text": .string("legacy")])
+        )
+        // Wire clear_floor_seq 1 is exclusive: the inclusive contract floor is 2.
+        timeline.recordClearFloorSeq(1)
+        #expect(timeline.inclusiveClearFloor == U7.clearFloorInclusive(1))
+        #expect(timeline.inclusiveClearFloor == 2)
+        let lines = merged(
+            [u1, u2], feed: [oldCard, keptCard, legacy], timeline: timeline,
+            settled: true, clearFloor: 2
+        )
+        let ids = lines.map(\.id)
+        #expect(!ids.contains("u1#0"))
+        #expect(!ids.contains("feed-c1"))
+        #expect(ids.contains("u2#0"))
+        #expect(ids.contains("feed-c2"))
+        // Legacy cards without causal fields keep the wall-clock weave instead of being fabricated as anchored.
+        #expect(ids.contains("feed-legacy"))
+
+        // Recording a newer wire clear floor advances the inclusive floor and keeps only the newer entries.
+        timeline.recordClearFloorSeq(2)
+        let clippedLines = merged(
+            [u1, u2], feed: [oldCard, keptCard], timeline: timeline, settled: true, clearFloor: 3
+        )
+        #expect(!clippedLines.map(\.id).contains("u2#0"))
+        #expect(!clippedLines.map(\.id).contains("feed-c2"))
+    }
+
+    // MARK: - Chat timeline store lifecycle retention
+
+    @Test func chatTimelineStoreEvictsDroppedEvictedDeletedAndProtectedConversations() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "u7-lifecycle-\(UUID().uuidString)")
+        defer {
+            ChatTimelineU7Store.shared.resetAll()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        ChatTimelineU7Store.shared.resetAll()
+        let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(HubRegistry()) })
+        model.forgetRestoredForTests()
+        func key(_ suffix: String) -> SessionKey {
+            SessionKey(machineID: "u7-machine", sessionID: "u7-\(suffix)-\(UUID().uuidString)")
+        }
+
+        // Opening AppModel.keptChats idle conversations retains their timeline state up to the explicit limit.
+        var idle: [SessionKey] = []
+        for index in 0..<AppModel.keptChats {
+            let k = key("idle-\(index)")
+            _ = model.chat(k)
+            _ = ChatTimelineU7Store.shared.timeline(for: k.sessionID)
+            idle.append(k)
+        }
+        #expect(ChatTimelineU7Store.shared.retainedConversations.isSuperset(of: Set(idle.map(\.sessionID))))
+        #expect(ChatTimelineU7Store.shared.retainedConversations.count <= AppModel.keptChats)
+
+        // Opening one more idle chat evicts the oldest ChatStore and its timeline entry together.
+        let extra = key("idle-extra")
+        _ = model.chat(extra)
+        _ = ChatTimelineU7Store.shared.timeline(for: extra.sessionID)
+        #expect(model.existingChat(idle[0]) == nil)
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(idle[0].sessionID))
+        #expect(ChatTimelineU7Store.shared.retainedConversations.contains(extra.sessionID))
+        #expect(ChatTimelineU7Store.shared.retainedConversations.count <= AppModel.keptChats)
+
+        // An explicit dropChat forgets the dropped conversation's timeline state.
+        let dropped = key("drop")
+        _ = model.chat(dropped)
+        _ = ChatTimelineU7Store.shared.timeline(for: dropped.sessionID)
+        model.dropChat(dropped)
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(dropped.sessionID))
+
+        // Dropping one of two retained chat keys sharing a session id keeps the timeline for the surviving key.
+        let sharedSession = "u7-shared-\(UUID().uuidString)"
+        let sharedA = SessionKey(machineID: "machine-a", sessionID: sharedSession)
+        let sharedB = SessionKey(machineID: "machine-b", sessionID: sharedSession)
+        _ = model.chat(sharedA)
+        _ = model.chat(sharedB)
+        _ = ChatTimelineU7Store.shared.timeline(for: sharedSession)
+        model.dropChat(sharedA)
+        #expect(model.existingChat(sharedB) != nil)
+        #expect(ChatTimelineU7Store.shared.retainedConversations.contains(sharedSession),
+                "a retained chat key with the same session id keeps the timeline")
+        model.dropChat(sharedB)
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(sharedSession))
+
+        // Deleting a conversation (landDeletedConversation -> dropChat) removes its timeline state.
+        let deleted = key("deleted")
+        _ = model.chat(deleted)
+        _ = ChatTimelineU7Store.shared.timeline(for: deleted.sessionID)
+        let rowJSON: [String: Any] = [
+            "machine_id": "u7-machine",
+            "session_id": deleted.sessionID,
+            "title": "Deleted chat",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "deleted": true,
+            "archived": false,
+        ]
+        let row = try JSON.decoder.decode(
+            Session.self, from: try JSONSerialization.data(withJSONObject: rowJSON)
+        )
+        _ = model.keepingUndeletedConversations([row])
+        #expect(model.isDeletedConversation(deleted))
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(deleted.sessionID))
+
+        // The store's explicit bounded retention never evicts a visible/active conversation.
+        let visible = key("visible")
+        _ = model.chat(visible)
+        let owner = UUID()
+        model.show(visible, by: owner)
+        defer { model.hide(by: owner) }
+        _ = ChatTimelineU7Store.shared.timeline(for: visible.sessionID)
+        for index in 0..<(AppModel.keptChats + 5) {
+            let capKey = key("cap-\(index)")
+            _ = ChatTimelineU7Store.shared.timeline(for: capKey.sessionID)
+        }
+        #expect(ChatTimelineU7Store.shared.retainedConversations.contains(visible.sessionID),
+                "active/visible conversations are never evicted by retention")
+        let unprotected = ChatTimelineU7Store.shared.retainedConversations.subtracting([visible.sessionID])
+        #expect(unprotected.count <= AppModel.keptChats)
+    }
+
+    // MARK: - Disconnect, deletion guard and shared-session lifecycle
+
+    @Test func unpairClearsTasksFeedAndChatTimelineState() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "u7-unpair-\(UUID().uuidString)")
+        defer {
+            TasksStore.shared.forget()
+            ChatTimelineU7Store.shared.resetAll()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        TasksStore.shared.forget()
+        ChatTimelineU7Store.shared.resetAll()
+        let model = try makeModel(folder: folder)
+        let conversation = "u7-unpair-\(UUID().uuidString)"
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        let early = card(
+            "early", conversation: conversation, at: at,
+            body: .object(["text": .string("early")])
+        )
+        TasksStore.shared.received(early, group: "")
+        #expect(TasksStore.shared.feeds[conversation]?.map(\.id) == ["early"])
+        #expect(ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+
+        model.unpair()
+
+        #expect(TasksStore.shared.feeds[conversation] == nil)
+        #expect(TasksStore.shared.feedClearFloorSeq(for: conversation) == nil)
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+        // A full unpair forgets the deleted-conversation guard too, so a later pairing starts clean.
+        let next = card(
+            "next", conversation: conversation, at: at.addingTimeInterval(1),
+            body: .object(["text": .string("next")])
+        )
+        TasksStore.shared.received(next, group: "")
+        #expect(TasksStore.shared.feeds[conversation]?.map(\.id) == ["next"])
+    }
+
+    @Test func deletedConversationStaysFailClosedAgainstLateFeedReconnectAndStaleLoad() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "u7-delete-\(UUID().uuidString)")
+        defer {
+            TasksStore.shared.forget()
+            ChatTimelineU7Store.shared.resetAll()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        TasksStore.shared.forget()
+        ChatTimelineU7Store.shared.resetAll()
+        let model = try makeModel(folder: folder)
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let conversation = "u7-delete-\(UUID().uuidString)"
+        let deletedKey = SessionKey(machineID: "u7-machine", sessionID: conversation)
+        _ = model.chat(deletedKey)
+        TasksStore.shared.received(
+            card("early", conversation: conversation, at: t0, body: .object(["text": .string("early")])),
+            group: ""
+        )
+        #expect(TasksStore.shared.feeds[conversation]?.map(\.id) == ["early"])
+        #expect(ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+
+        _ = model.keepingUndeletedConversations([
+            try sessionRow(machineID: "u7-machine", sessionID: conversation, deleted: true)
+        ])
+        #expect(model.isDeletedConversation(deletedKey))
+        #expect(TasksStore.shared.feeds[conversation] == nil)
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+
+        // Late live frame, reconnect, direct load and direct U7 mutations all stay fail-closed.
+        let late = card(
+            "late", conversation: conversation, at: t0.addingTimeInterval(5),
+            body: .object(["text": .string("late")])
+        )
+        TasksStore.shared.received(late, group: "")
+        #expect(TasksStore.shared.feeds[conversation] == nil)
+        #expect(TasksStore.shared.reconnected().isEmpty)
+        let directLoad = TasksStore.shared.load(
+            conversation, refreshTodos: false, api: FakeHub().client
+        )
+        #expect(directLoad == nil)
+        #expect(TasksStore.shared.feeds[conversation] == nil)
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+
+        ChatTimelineU7Store.shared.recordClearFloorSeq(conversation, 9)
+        ChatTimelineU7Store.shared.recordFeed(conversation, cards: [late])
+        let deletedItem = item(
+            "u1#0", seq: 1, role: "user", text: "late", at: t0, causalSeq: 1, turnID: "turn-1"
+        )
+        ChatTimelineU7Store.shared.syncTranscript(
+            conversation, items: [deletedItem], beforeClear: false, hasMore: false
+        )
+        ChatTimelineU7Store.shared.applyBranchRewind(
+            conversation: conversation, items: [deletedItem], cards: [late], toTurn: 1, hasMore: false
+        )
+        _ = ChatTimelineU7Store.shared.timeline(for: conversation)
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+
+        // A feed load in flight when deletion lands drops its stale page after the await.
+        let staleConversation = "u7-delete-stale-\(UUID().uuidString)"
+        let staleKey = SessionKey(machineID: "u7-machine", sessionID: staleConversation)
+        _ = model.chat(staleKey)
+        TasksStore.shared.received(
+            card(
+                "stale-early", conversation: staleConversation, at: t0,
+                body: .object(["text": .string("early")])
+            ),
+            group: ""
+        )
+        #expect(ChatTimelineU7Store.shared.retainedConversations.contains(staleConversation))
+        let hub = FakeHub()
+        let feedPath = "/api/v1/assistant/conversations/\(staleConversation)/feed"
+        let gate = DeferredGate()
+        defer { gate.release() }
+        hub.onAsync("GET", feedPath) { _ in
+            await gate.wait()
+            let json = #"""
+            {"items":[{"id":"stale-late","conversation":"\#(staleConversation)","at":"2027-01-15T08:00:05Z",
+              "kind":"notice","body":{"text":"stale"}}]}
+            """#
+            return Data(json.utf8)
+        }
+        let loading = try #require(
+            TasksStore.shared.load(staleConversation, refreshTodos: false, api: hub.client)
+        )
+        while hub.sent("GET", feedPath).isEmpty { await Task.yield() }
+        _ = model.keepingUndeletedConversations([
+            try sessionRow(machineID: "u7-machine", sessionID: staleConversation, deleted: true)
+        ])
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(staleConversation))
+        gate.release()
+        await loading.value
+        #expect(TasksStore.shared.feeds[staleConversation] == nil)
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(staleConversation))
+    }
+
+    @Test func groupRemovalClearsFeedsAndSharedSessionTimelineOnlyAfterLastReference() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "u7-groups-\(UUID().uuidString)")
+        defer {
+            TasksStore.shared.forget()
+            ChatTimelineU7Store.shared.resetAll()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        TasksStore.shared.forget()
+        ChatTimelineU7Store.shared.resetAll()
+        let model = try makeModel(folder: folder)
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+
+        // Two groups hold a retained chat key with the same session id: removing one keeps feed and timeline.
+        let sharedChat = "u7-shared-chat-\(UUID().uuidString)"
+        let first = SessionKey(group: "g1", machineID: "machine-a", sessionID: sharedChat)
+        let second = SessionKey(group: "g2", machineID: "machine-b", sessionID: sharedChat)
+        _ = model.chat(first)
+        _ = model.chat(second)
+        TasksStore.shared.received(
+            card("shared-feed", conversation: sharedChat, at: at, body: .object(["text": .string("shared")])),
+            group: "g1"
+        )
+        #expect(ChatTimelineU7Store.shared.retainedConversations.contains(sharedChat))
+        #expect(TasksStore.shared.feeds[sharedChat]?.map(\.id) == ["shared-feed"])
+
+        model.forgetGroups(["g1"])
+        #expect(model.existingChat(first) == nil)
+        #expect(model.existingChat(second) != nil)
+        #expect(ChatTimelineU7Store.shared.retainedConversations.contains(sharedChat))
+        #expect(TasksStore.shared.feeds[sharedChat]?.map(\.id) == ["shared-feed"])
+
+        model.forgetGroups(["g2"])
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(sharedChat))
+        #expect(TasksStore.shared.feeds[sharedChat] == nil)
+        #expect(TasksStore.shared.feedClearFloorSeq(for: sharedChat) == nil)
+
+        // Machine session rows sharing a session id across groups keep the timeline until the last group goes.
+        let sharedRows = "u7-shared-rows-\(UUID().uuidString)"
+        let refA = MachineRef(group: "g1", id: "machine-a")
+        let refB = MachineRef(group: "g2", id: "machine-b")
+        let rowA = try sessionRow(machineID: "machine-a", sessionID: sharedRows, group: "g1")
+        let rowB = try sessionRow(machineID: "machine-b", sessionID: sharedRows, group: "g2")
+        model.applySessions([refA: [rowA], refB: [rowB]])
+        _ = ChatTimelineU7Store.shared.timeline(for: sharedRows)
+        TasksStore.shared.received(
+            card("rows-feed", conversation: sharedRows, at: at, body: .object(["text": .string("rows")])),
+            group: "g1"
+        )
+        #expect(ChatTimelineU7Store.shared.retainedConversations.contains(sharedRows))
+
+        model.forgetGroups(["g1"])
+        #expect(ChatTimelineU7Store.shared.retainedConversations.contains(sharedRows))
+        #expect(TasksStore.shared.feeds[sharedRows]?.map(\.id) == ["rows-feed"])
+
+        model.forgetGroups(["g2"])
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(sharedRows))
+        #expect(TasksStore.shared.feeds[sharedRows] == nil)
+    }
+
+    @Test func deletedGroupReferenceDoesNotTombstoneSharedSessionOnRetainedGroup() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "u7-r3-1-\(UUID().uuidString)")
+        defer {
+            TasksStore.shared.forget()
+            ChatTimelineU7Store.shared.resetAll()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        TasksStore.shared.forget()
+        ChatTimelineU7Store.shared.resetAll()
+        let model = try makeModel(folder: folder)
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+
+        // g1/machine-a and g2/machine-b retain the same session id as session rows; only g1 has an open chat key.
+        let shared = "u7-r3-shared-\(UUID().uuidString)"
+        let keyA = SessionKey(group: "g1", machineID: "machine-a", sessionID: shared)
+        let keyB = SessionKey(group: "g2", machineID: "machine-b", sessionID: shared)
+        let refA = MachineRef(group: "g1", id: "machine-a")
+        let refB = MachineRef(group: "g2", id: "machine-b")
+        model.applySessions([
+            refA: [try sessionRow(machineID: "machine-a", sessionID: shared, group: "g1")],
+            refB: [try sessionRow(machineID: "machine-b", sessionID: shared, group: "g2")],
+        ])
+        _ = model.chat(keyA)
+        TasksStore.shared.received(
+            card("g1-before", conversation: shared, at: at, body: .object(["text": .string("g1")])),
+            group: "g1"
+        )
+        #expect(TasksStore.shared.feeds[shared]?.map(\.id) == ["g1-before"])
+        #expect(ChatTimelineU7Store.shared.retainedConversations.contains(shared))
+
+        // Delete only the g1 reference through the production deletion path. The g2 row keeps the session alive.
+        _ = model.keepingUndeletedConversations([
+            try sessionRow(machineID: "machine-a", sessionID: shared, group: "g1", deleted: true)
+        ])
+        #expect(model.isDeletedConversation(keyA))
+        #expect(!model.isDeletedConversation(keyB))
+
+        // Late frames and loads originating from the deleted group are rejected by the group-scoped guard.
+        TasksStore.shared.received(
+            card("g1-late", conversation: shared, at: at.addingTimeInterval(5),
+                 body: .object(["text": .string("late")])),
+            group: "g1"
+        )
+        #expect(TasksStore.shared.feeds[shared] == nil)
+        let g1Hub = FakeHub(url: "https://g1.invalid")
+        var g1Client = g1Hub.client
+        g1Client.group = "g1"
+        #expect(TasksStore.shared.load(shared, refreshTodos: false, api: g1Client) == nil)
+
+        // The retained g2 reference still receives live frames and HTTP loads into the shared feed and U7 timeline.
+        TasksStore.shared.received(
+            card("g2-live", conversation: shared, at: at.addingTimeInterval(2),
+                 body: .object(["text": .string("g2 live")])),
+            group: "g2"
+        )
+        #expect(TasksStore.shared.feeds[shared]?.map(\.id) == ["g2-live"])
+        #expect(ChatTimelineU7Store.shared.retainedConversations.contains(shared))
+
+        let g2Hub = FakeHub(url: "https://g2.invalid")
+        var g2Client = g2Hub.client
+        g2Client.group = "g2"
+        let feedPath = "/api/v1/assistant/conversations/\(shared)/feed"
+        g2Hub.on("GET", feedPath) { _ in
+            Data(#"{"items":[{"id":"g2-page","conversation":"\#(shared)","at":"2027-01-15T08:00:01Z","kind":"notice","body":{"text":"g2 page"}}],"clear_floor_seq":5}"#.utf8)
+        }
+        let load = try #require(TasksStore.shared.load(shared, refreshTodos: false, api: g2Client))
+        await load.value
+        #expect(TasksStore.shared.feeds[shared]?.contains { $0.id == "g2-page" } == true)
+        #expect(ChatTimelineU7Store.shared.retainedConversations.contains(shared))
+        #expect(ChatTimelineU7Store.shared.timeline(for: shared).inclusiveClearFloor == 6)
+
+        // Reconnect catch-up for g2 is not blocked either.
+        let reconnects = TasksStore.shared.reconnected(api: g2Client)
+        #expect(!reconnects.isEmpty)
+        for task in reconnects { await task.value }
+        #expect(TasksStore.shared.feeds[shared]?.contains { $0.id == "g2-page" } == true)
+
+        // A later g1 frame still cannot resurrect anything.
+        TasksStore.shared.received(
+            card("g1-late-2", conversation: shared, at: at.addingTimeInterval(9),
+                 body: .object(["text": .string("late2")])),
+            group: "g1"
+        )
+        #expect(!(TasksStore.shared.feeds[shared]?.contains { $0.id.hasPrefix("g1-late") } ?? false))
+
+        // Deleting the last retained reference clears both stores and stays fail-closed for every group.
+        _ = model.keepingUndeletedConversations([
+            try sessionRow(machineID: "machine-b", sessionID: shared, group: "g2", deleted: true)
+        ])
+        #expect(model.isDeletedConversation(keyB))
+        #expect(TasksStore.shared.feeds[shared] == nil)
+        #expect(TasksStore.shared.feedClearFloorSeq(for: shared) == nil)
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(shared))
+
+        TasksStore.shared.received(
+            card("g2-after-delete", conversation: shared, at: at.addingTimeInterval(11),
+                 body: .object(["text": .string("after")])),
+            group: "g2"
+        )
+        #expect(TasksStore.shared.feeds[shared] == nil)
+        #expect(TasksStore.shared.load(shared, refreshTodos: false, api: g2Client) == nil)
+        #expect(TasksStore.shared.reconnected(api: g2Client).isEmpty)
+    }
+
+    @Test func groupRemovalAllowsReconnectReapplyAndReopenWithoutDeletionTombstone() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "u7-r3-2-\(UUID().uuidString)")
+        defer {
+            TasksStore.shared.forget()
+            ChatTimelineU7Store.shared.resetAll()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        TasksStore.shared.forget()
+        ChatTimelineU7Store.shared.resetAll()
+        let model = try makeModel(folder: folder)
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let conversation = "u7-r3-reconnect-\(UUID().uuidString)"
+        let key = SessionKey(group: "g1", machineID: "machine-a", sessionID: conversation)
+        let ref = MachineRef(group: "g1", id: "machine-a")
+        model.applySessions([ref: [try sessionRow(machineID: "machine-a", sessionID: conversation, group: "g1")]])
+        _ = model.chat(key)
+        TasksStore.shared.received(
+            card("before-removal", conversation: conversation, at: at,
+                 body: .object(["text": .string("before")])),
+            group: "g1"
+        )
+        #expect(TasksStore.shared.feeds[conversation]?.map(\.id) == ["before-removal"])
+        #expect(ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+
+        // Remove the non-current group through the production group-removal path, without unpair or hub change.
+        model.forgetGroups(["g1"])
+        #expect(model.existingChat(key) == nil)
+        #expect(TasksStore.shared.feeds[conversation] == nil)
+        #expect(TasksStore.shared.feedClearFloorSeq(for: conversation) == nil)
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+
+        // The same machine/session returns via a fresh session list and the chat is reopened.
+        model.applySessions([ref: [try sessionRow(machineID: "machine-a", sessionID: conversation, group: "g1")]])
+        _ = model.chat(key)
+        #expect(model.existingChat(key) != nil)
+
+        // Live frames after re-apply are accepted (no permanent session tombstone).
+        TasksStore.shared.received(
+            card("after-reconnect", conversation: conversation, at: at.addingTimeInterval(2),
+                 body: .object(["text": .string("after")])),
+            group: "g1"
+        )
+        #expect(TasksStore.shared.feeds[conversation]?.map(\.id) == ["after-reconnect"])
+        #expect(ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+
+        let hub = FakeHub(url: "https://g1-return.invalid")
+        var client = hub.client
+        client.group = "g1"
+        let feedPath = "/api/v1/assistant/conversations/\(conversation)/feed"
+        hub.on("GET", feedPath) { _ in
+            Data(#"{"items":[{"id":"reload-page","conversation":"\#(conversation)","at":"2027-01-15T08:00:01Z","kind":"notice","body":{"text":"reload"}}],"clear_floor_seq":7}"#.utf8)
+        }
+        let load = try #require(TasksStore.shared.load(conversation, refreshTodos: false, api: client))
+        await load.value
+        #expect(TasksStore.shared.feeds[conversation]?.contains { $0.id == "reload-page" } == true)
+        #expect(ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+        #expect(ChatTimelineU7Store.shared.timeline(for: conversation).inclusiveClearFloor == 8)
+
+        let reconnects = TasksStore.shared.reconnected(api: client)
+        #expect(!reconnects.isEmpty)
+        for task in reconnects { await task.value }
+        #expect(TasksStore.shared.feeds[conversation]?.contains { $0.id == "reload-page" } == true)
+    }
+
+}

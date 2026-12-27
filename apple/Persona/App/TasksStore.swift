@@ -21,10 +21,12 @@ final class TasksStore {
         todoStore.listsEachTodoOnce ? todoStore.supersededFailedStarts(now: now) : nil
     }
     private(set) var plans: [String: TaskPlan] = [:]
-    /// Conversation id → its feed, oldest first.
+    /// Conversation id -> its feed, oldest first.
     private(set) var feeds: [String: [FeedItem]] = [:]
     /// Conversation id → its live task cards (`task_cards` on the feed response), oldest first.
     private(set) var taskCards: [String: [FeedTaskCard]] = [:]
+    /// Conversation id -> the exclusive wire `clear_floor_seq` reported by its feed responses (nil when none is active).
+    private(set) var feedClearFloorSeqs: [String: Int] = [:]
     /// Conversation id → the task the next message goes straight to (Message “xx”), set by @ or Message.
     var routes: [String: String] = [:]
     /// The task whose detail sheet is open, and whether the board is.
@@ -95,6 +97,23 @@ final class TasksStore {
     @ObservationIgnored private let viewStore: AssistantViewsStore
     @ObservationIgnored private var generation: UInt = 0
     @ObservationIgnored private var loading: [String: Task<Void, Never>] = [:]
+    /// Per-conversation fencing so `forget(conversation:group:)` drops stale pages even before the next load.
+    @ObservationIgnored private var conversationGenerations: [String: UInt] = [:]
+    /// Permanently forgotten conversations fail closed against late frames, pages and reconnects until `forget()`.
+    @ObservationIgnored private var forgottenConversations: Set<String> = []
+    @ObservationIgnored private var forgottenOrder: [String] = []
+    /// Deletion guards scoped to one `(group, conversation)` reference. A session id can stay live on another group
+    /// after one reference is deleted, so the global set is reserved for when no reference remains.
+    @ObservationIgnored private var forgottenGroupConversations: Set<GroupConversationKey> = []
+    @ObservationIgnored private var forgottenGroupOrder: [GroupConversationKey] = []
+    private static let forgottenLimit = 4096
+    /// Stable `(group, conversation)` tombstone key used for group-scoped deletion guards.
+    private struct GroupConversationKey: Hashable {
+        let group: String
+        let conversation: String
+    }
+    /// Conversation id -> the group its cached feed belongs to (used to clean up a removed group).
+    @ObservationIgnored private var feedGroups: [String: String] = [:]
     /// Conversation id → the day its Today card was asked for (once a day).
     @ObservationIgnored private var todayAsked: [String: String] = [:]
 
@@ -119,6 +138,9 @@ final class TasksStore {
         viewStore.forget()
         plans = [:]
         feeds = [:]
+        taskCards = [:]
+        feedClearFloorSeqs = [:]
+        ChatTimelineU7Store.shared.resetAll()
         routes = [:]
         detailTask = nil
         detailAgent = nil
@@ -150,6 +172,112 @@ final class TasksStore {
         feedWindows = [:]
         feedRecoveryPending = []
         messageWrites = [:]
+        conversationGenerations = [:]
+        forgottenConversations = []
+        forgottenOrder = []
+        forgottenGroupConversations = []
+        forgottenGroupOrder = []
+        feedGroups = [:]
+    }
+
+    private func isForgotten(_ conversation: String, group: String = "") -> Bool {
+        if forgottenConversations.contains(conversation) { return true }
+        return forgottenGroupConversations.contains(
+            GroupConversationKey(group: group, conversation: conversation)
+        )
+    }
+
+    private func conversationTicket(_ conversation: String) -> UInt {
+        conversationGenerations[conversation, default: 0]
+    }
+
+    private func rememberForgotten(_ conversation: String) {
+        guard forgottenConversations.insert(conversation).inserted else { return }
+        forgottenOrder.append(conversation)
+        if forgottenOrder.count > Self.forgottenLimit {
+            forgottenConversations.remove(forgottenOrder.removeFirst())
+        }
+        // The global guard supersedes every narrower group guard for the same conversation.
+        let remaining = forgottenGroupOrder.filter { $0.conversation != conversation }
+        if remaining.count != forgottenGroupOrder.count {
+            forgottenGroupOrder = remaining
+            forgottenGroupConversations = Set(remaining)
+        }
+    }
+
+    private func rememberGroupForgotten(_ group: String, _ conversation: String) {
+        let key = GroupConversationKey(group: group, conversation: conversation)
+        guard forgottenGroupConversations.insert(key).inserted else { return }
+        forgottenGroupOrder.append(key)
+        if forgottenGroupOrder.count > Self.forgottenLimit {
+            forgottenGroupConversations.remove(forgottenGroupOrder.removeFirst())
+        }
+    }
+
+    /// Drops every cached entry for one conversation and fences its in-flight loads. The feed cache is keyed by
+    /// session id, so callers decide whether the conversation remains live on another retained reference.
+    private func clearConversationState(_ conversation: String, group: String) {
+        conversationGenerations[conversation, default: 0] &+= 1
+        loading[conversation]?.cancel()
+        loading[conversation] = nil
+        feeds[conversation] = nil
+        taskCards[conversation] = nil
+        feedClearFloorSeqs[conversation] = nil
+        earlierFeeds[conversation] = nil
+        feedTimelineEntries[conversation] = nil
+        feedTimelineEntriesVersion[conversation, default: 0] &+= 1
+        earlierCursors[conversation] = nil
+        feedFloors[conversation] = nil
+        awaitingFeedFloor.remove(conversation)
+        feedWindows[conversation] = nil
+        feedCursors[conversation] = nil
+        feedAPIs[conversation] = nil
+        feedRecoveryPending.remove(conversation)
+        todayAsked[conversation] = nil
+        feedGroups[conversation] = nil
+        viewStore.forget(conversation: conversation, group: group)
+    }
+
+    /// Permanent user deletion for one reference: reject late frames and loads from its group. When the session id is
+    /// still retained by another chat key or machine row, only that group's guard is installed and the shared timeline
+    /// survives; otherwise the global guard and U7 tombstone apply until `forget()`.
+    func forget(conversation: String, group: String) {
+        forget(conversation: conversation, group: group, keepingTimeline: false)
+    }
+
+    func forget(conversation: String, group: String, keepingTimeline: Bool) {
+        clearConversationState(conversation, group: group)
+        if keepingTimeline {
+            rememberGroupForgotten(group, conversation)
+        } else {
+            rememberForgotten(conversation)
+            ChatTimelineU7Store.shared.forget(conversation)
+        }
+    }
+
+    /// Group removal is cache invalidation, not user deletion: fence in-flight loads and drop state without installing
+    /// a tombstone, so a reconnect, re-pair or session re-apply reopens the conversation normally.
+    func invalidateForGroupRemoval(conversation: String, group: String) {
+        clearConversationState(conversation, group: group)
+        ChatTimelineU7Store.shared.resetTimeline(conversation)
+    }
+
+    /// Removes group-scoped deletion guards for groups that went away, matching `AppModel`'s reset of its
+    /// deleted-conversation keys for the same removed groups.
+    func forgetGroupTombstones(_ groups: Set<String>) {
+        guard !groups.isEmpty else { return }
+        let remaining = forgottenGroupOrder.filter { !groups.contains($0.group) }
+        guard remaining.count != forgottenGroupOrder.count else { return }
+        forgottenGroupOrder = remaining
+        forgottenGroupConversations = Set(remaining)
+    }
+
+    /// Cached feed conversations belonging to one of the given groups, with the group each was loaded from.
+    func feedConversations(inGroups groups: Set<String>) -> [(conversation: String, group: String)] {
+        feedGroups.compactMap { conversation, group in
+            guard groups.contains(group), !isForgotten(conversation, group: group) else { return nil }
+            return (conversation, group)
+        }
     }
 
     /// Full Screen in the detail sheet: the sheet goes down and the agent's page is pushed onto the assistant page, the
@@ -200,16 +328,28 @@ final class TasksStore {
     @discardableResult
     func load(_ conversation: String, refreshTodos: Bool = true, api injected: APIClient? = nil) -> Task<Void, Never>? {
         guard let api = injected ?? feedAPIs[conversation] ?? AppModel.shared.api else { return nil }
+        let group = api.group
+        guard !isForgotten(conversation, group: group) else { return nil }
         // Pin the owner while this conversation is shown; Undo must not follow a later manager selection.
         feedAPIs[conversation] = api.manager(api.managerID ?? api.shownManager)
+        feedGroups[conversation] = group
         if let task = loading[conversation] { return task }
         // The list is the hub's, not the conversation's: read again only when it may be stale (#41256).
         if refreshTodos { todoStore.conversationOpened(api: injected) }
         let first = feeds[conversation]?.last?.at
         let window = feedWindows[conversation]
         let ticket = generation
+        let conversationGeneration = conversationTicket(conversation)
         let task = Task {
-            defer { if generation == ticket, feedWindows[conversation] == window { loading[conversation] = nil } }
+            defer {
+                if generation == ticket, feedWindows[conversation] == window,
+                   conversationGenerations[conversation, default: 0] == conversationGeneration,
+                   !isForgotten(conversation, group: group) {
+                    loading[conversation] = nil
+                }
+            }
+            guard !isForgotten(conversation, group: group),
+                  conversationGenerations[conversation, default: 0] == conversationGeneration else { return }
             var since = first
             var cursor = feedCursors[conversation]
             var seenCursors: Set<String> = []
@@ -217,21 +357,25 @@ final class TasksStore {
                 let writes = messageWrites
                 let res: APIClient.FeedResponse
                 do {
-                    let wantTimelineMeta = AppModel.shared.historySupportsFoldClasses(for: api.group)
+                    let wantTimelineMeta = AppModel.shared.historySupportsFoldClasses(for: group)
                     res = try await api.feed(conversation: conversation, since: since, cursor: cursor,
                                              timelineMeta: wantTimelineMeta)
                 } catch let error as APIError where error.status == 400 && cursor != nil {
-                    guard !Task.isCancelled, generation == ticket, feedWindows[conversation] == window else { return }
+                    guard !Task.isCancelled, generation == ticket, feedWindows[conversation] == window,
+                          conversationGenerations[conversation, default: 0] == conversationGeneration,
+                          !isForgotten(conversation, group: group) else { return }
                     // A cursor from before a remote clear is invalid at the hub. Read a fresh window.
                     cursor = nil
                     since = nil
                     feedCursors[conversation] = nil
                     continue
                 } catch { return }
-                guard !Task.isCancelled, generation == ticket, feedWindows[conversation] == window else { return }
+                guard !Task.isCancelled, generation == ticket, feedWindows[conversation] == window,
+                      conversationGenerations[conversation, default: 0] == conversationGeneration,
+                      !isForgotten(conversation, group: group) else { return }
                 if let floor = res.clearFloorAt, floor != feedFloors[conversation] {
                     guard floor >= (feedFloors[conversation] ?? .distantPast) else { return }
-                    resetFeedContents(conversation, group: api.group)
+                    resetFeedContents(conversation, group: group)
                     feedFloors[conversation] = floor
                     if since != nil || cursor != nil {
                         since = nil
@@ -241,6 +385,7 @@ final class TasksStore {
                 }
                 if awaitingFeedFloor.contains(conversation), res.clearFloorAt == nil { return }
                 awaitingFeedFloor.remove(conversation)
+                if let seq = res.clearFloorSeq { recordFeedClearFloorSeq(conversation, group: group, seq: seq) }
                 // A legacy hub ignores cursor; restart its timestamp request rather than applying that unrelated page.
                 if cursor != nil, res.nextCursor == nil {
                     cursor = nil
@@ -248,14 +393,14 @@ final class TasksStore {
                     continue
                 }
                 // The cards' snapshot comes whole with every page: what an event missed comes back here.
-                receiveSnapshot(res, conversation: conversation, group: api.group)
+                receiveSnapshot(res, conversation: conversation, group: group)
                 let items = res.items.filter {
                     $0.conversation == conversation && writes[$0.id] == messageWrites[$0.id]
                 }
-                for item in items { viewStore.receive(item, group: api.group) }
+                for item in items { viewStore.receive(item, group: group) }
                 for (id, plan) in res.plans ?? [:] where plan.conversation == conversation && plans[id] != plan { plans[id] = plan }
-                recordTimelineEntries(res.timelineEntries, for: conversation)
-                merge(items, into: conversation)
+                recordTimelineEntries(res.timelineEntries, for: conversation, group: group)
+                merge(items, into: conversation, group: group)
                 if let next = res.nextCursor {
                     guard !next.isEmpty else {
                         feedCursors[conversation] = nil
@@ -286,6 +431,7 @@ final class TasksStore {
 
     /// The operation receipt or the transcript stream superseded the feed's previous window.
     func resetFeedAfterClear(_ conversation: String, group: String, at floor: Date?, api: APIClient?) {
+        guard !isForgotten(conversation, group: group) else { return }
         if let floor, let current = feedFloors[conversation], floor <= current { return }
         loading[conversation]?.cancel()
         loading[conversation] = nil
@@ -301,34 +447,79 @@ final class TasksStore {
     }
 
     private func resetFeedContents(_ conversation: String, group: String) {
+        guard !isForgotten(conversation, group: group) else { return }
+        feedGroups[conversation] = group
         feeds[conversation] = []
         taskCards[conversation] = nil
+        feedClearFloorSeqs[conversation] = nil
         earlierFeeds[conversation] = nil
         feedTimelineEntries[conversation] = nil
         feedTimelineEntriesVersion[conversation, default: 0] &+= 1
         earlierCursors[conversation] = nil
         feedCursors[conversation] = nil
         feedRecoveryPending.remove(conversation)
+        ChatTimelineU7Store.shared.reset(conversation)
         viewStore.forget(conversation: conversation, group: group)
     }
 
+    private func recordFeedClearFloorSeq(_ conversation: String, group: String, seq: Int) {
+        guard !isForgotten(conversation, group: group), seq >= 0 else { return }
+        if let current = feedClearFloorSeqs[conversation], seq <= current { return }
+        feedClearFloorSeqs[conversation] = seq
+        ChatTimelineU7Store.shared.recordClearFloorSeq(conversation, seq)
+    }
+
+    /// The exclusive wire `clear_floor_seq` of the conversation's current feed generation; nil when none is active.
+    func feedClearFloorSeq(for conversation: String) -> Int? {
+        feedClearFloorSeqs[conversation]
+    }
+
+    /// Applies an authoritative branch rewind to the conversation's live U7 timeline and refreshes its feed snapshot
+    /// (the hub pruned retracted cards and may return replacement rows).
+    func resetFeedAfterRewind(
+        _ conversation: String, group: String, items: [Item], toTurn: Int64, hasMore: Bool, api: APIClient?
+    ) {
+        guard !isForgotten(conversation, group: group) else { return }
+        feedGroups[conversation] = group
+        ChatTimelineU7Store.shared.applyBranchRewind(
+            conversation: conversation, items: items, cards: feeds[conversation] ?? [],
+            toTurn: toTurn, hasMore: hasMore
+        )
+        loading[conversation]?.cancel()
+        loading[conversation] = nil
+        feedWindows[conversation] = UUID()
+        feeds[conversation] = []
+        earlierFeeds[conversation] = nil
+        earlierCursors[conversation] = nil
+        feedCursors[conversation] = nil
+        feedRecoveryPending.remove(conversation)
+        viewStore.forget(conversation: conversation, group: group)
+        load(conversation, refreshTodos: false, api: api)
+    }
+
     func loadEarlierFeed(_ conversation: String, api: APIClient) async throws {
+        let group = api.group
+        guard !isForgotten(conversation, group: group) else { return }
+        feedGroups[conversation] = group
         let window = feedWindows[conversation]
         let ticket = generation
+        let conversationGeneration = conversationTicket(conversation)
         var cursor = earlierCursors[conversation]
         if cursor == "" { return }
         var seenCursors: Set<String> = []
         for _ in 0..<FeedPaging.maxPages {
-            let wantTimelineMeta = AppModel.shared.historySupportsFoldClasses(for: api.group)
+            let wantTimelineMeta = AppModel.shared.historySupportsFoldClasses(for: group)
             let res = try await api.feed(conversation: conversation, cursor: cursor,
                                          beforeClear: true, timelineMeta: wantTimelineMeta)
             try Task.checkCancellation()
-            guard generation == ticket, feedWindows[conversation] == window else { return }
+            guard generation == ticket, feedWindows[conversation] == window,
+                  conversationGenerations[conversation, default: 0] == conversationGeneration,
+                  !isForgotten(conversation, group: group) else { return }
             guard let floor = res.clearFloorAt, !awaitingFeedFloor.contains(conversation), floor == feedFloors[conversation] else {
                 throw EarlierFeedError.windowChanged
             }
-            receiveSnapshot(res, conversation: conversation, group: api.group)
-            recordTimelineEntries(res.timelineEntries, for: conversation)
+            receiveSnapshot(res, conversation: conversation, group: group)
+            recordTimelineEntries(res.timelineEntries, for: conversation, group: group)
             let items = res.items.filter { $0.conversation == conversation }
             for item in items { viewStore.receive(item, group: api.group) }
             for (id, plan) in res.plans ?? [:] where plan.conversation == conversation && plans[id] != plan { plans[id] = plan }
@@ -386,16 +577,24 @@ final class TasksStore {
     /// The (re)connect: every conversation shown so far, again.
     @discardableResult
     func reconnected(api: APIClient? = nil) -> [Task<Void, Never>] {
-        feeds.keys.compactMap { load($0, refreshTodos: false, api: feedAPIs[$0] ?? api) }
+        feeds.keys.filter { conversation in
+            let group = feedGroups[conversation] ?? api?.group ?? ""
+            return !isForgotten(conversation, group: group)
+        }.compactMap { conversation in
+            let group = feedGroups[conversation] ?? api?.group ?? ""
+            return load(conversation, refreshTodos: false, api: feedAPIs[conversation] ?? api)
+        }
     }
 
     func received(_ item: FeedItem, group: String = "") {
+        guard !isForgotten(item.conversation, group: group) else { return }
+        feedGroups[item.conversation] = group
         // An authoritative push or write receipt wins over a snapshot already in flight, including a no-op Undo.
         if item.kind == .message { messageWrites[item.id, default: 0] &+= 1 }
         if !awaitingFeedFloor.contains(item.conversation) {
             if item.at > (feedFloors[item.conversation] ?? .distantPast) {
                 viewStore.receive(item, group: group)
-                merge([item], into: item.conversation)
+                merge([item], into: item.conversation, group: group)
             } else if let index = earlierFeeds[item.conversation]?.firstIndex(where: { $0.id == item.id }) {
                 earlierFeeds[item.conversation]?[index] = item
                 viewStore.receive(item, group: group)
@@ -431,7 +630,9 @@ final class TasksStore {
         }
     }
 
-    private func merge(_ items: [FeedItem], into conversation: String) {
+    private func merge(_ items: [FeedItem], into conversation: String, group: String = "") {
+        guard !isForgotten(conversation, group: group) else { return }
+        feedGroups[conversation] = group
         guard !items.isEmpty else {
             if feeds[conversation] == nil { feeds[conversation] = [] }
             return
@@ -452,6 +653,7 @@ final class TasksStore {
         guard changed else { return }
         list.sort { ($0.at, $0.id) < ($1.at, $1.id) }
         feeds[conversation] = list
+        ChatTimelineU7Store.shared.recordFeed(conversation, cards: list)
     }
 
     // MARK: What a conversation shows
@@ -474,9 +676,12 @@ final class TasksStore {
     /// were already cached without display metadata.
     func refreshTimelineMeta(_ conversation: String, api injected: APIClient? = nil) {
         guard let api = injected ?? feedAPIs[conversation] ?? AppModel.shared.api,
+              !isForgotten(conversation, group: api.group),
               AppModel.shared.historySupportsFoldClasses(for: api.group) else { return }
+        let group = api.group
         let window = feedWindows[conversation]
         let ticket = generation
+        let conversationGeneration = conversationTicket(conversation)
         Task {
             var cursor: String?
             var seenCursors: Set<String> = []
@@ -484,18 +689,23 @@ final class TasksStore {
             for _ in 0..<FeedPaging.maxPages {
                 guard let res = try? await api.feed(conversation: conversation, since: nil, cursor: cursor,
                                                     timelineMeta: true),
-                      !Task.isCancelled, generation == ticket, feedWindows[conversation] == window else { return }
+                      !Task.isCancelled, generation == ticket, feedWindows[conversation] == window,
+                      conversationGenerations[conversation, default: 0] == conversationGeneration,
+                      !isForgotten(conversation, group: group) else { return }
                 if let entries = res.timelineEntries { collected.append(contentsOf: entries) }
                 guard let next = res.nextCursor, !next.isEmpty, next != cursor, seenCursors.insert(next).inserted else {
                     break
                 }
                 cursor = next
             }
-            recordTimelineEntries(collected, for: conversation, replace: true)
+            recordTimelineEntries(collected, for: conversation, group: group, replace: true)
         }
     }
 
-    private func recordTimelineEntries(_ entries: [TimelineEntryMeta]?, for conversation: String, replace: Bool = false) {
+    private func recordTimelineEntries(
+        _ entries: [TimelineEntryMeta]?, for conversation: String, group: String = "", replace: Bool = false
+    ) {
+        guard !isForgotten(conversation, group: group) else { return }
         let incoming = entries ?? []
         if !replace && incoming.isEmpty { return }
         var byID: [TimelineEntryID: TimelineEntryMeta] = replace ? [:] : Dictionary(
@@ -706,14 +916,16 @@ final class TasksStore {
     @discardableResult
     func loadToday(_ conversation: String, api injected: APIClient? = nil) -> Task<Void, Never>? {
         let day = Date.now.formatted(.iso8601.year().month().day())
-        guard todayAsked[conversation] != day, let api = injected ?? AppModel.shared.api else { return nil }
+        guard let api = injected ?? AppModel.shared.api, todayAsked[conversation] != day,
+              !isForgotten(conversation, group: api.group) else { return nil }
         todayAsked[conversation] = day
+        let group = api.group
         let ticket = generation
         return Task {
-            guard generation == ticket else { return }
+            guard generation == ticket, !isForgotten(conversation, group: group) else { return }
             let item = try? await api.today(conversation: conversation)
-            guard generation == ticket else { return }
-            if let item { received(item, group: api.group) } else { todayAsked[conversation] = nil }
+            guard generation == ticket, !isForgotten(conversation, group: group) else { return }
+            if let item { received(item, group: group) } else { todayAsked[conversation] = nil }
         }
     }
 
