@@ -147,14 +147,20 @@ func TestSettingsVoiceAcceptsManifestVoiceIDs(t *testing.T) {
 		}
 	}
 
-	for _, value := range []string{
+	bad := []string{
 		strings.Repeat("a", maxVoiceRunes+1),
 		"voice\x00id",
 		"voice\u202Eid",
-	} {
-		raw, _ := json.Marshal(map[string]string{"tts_voice": value})
-		if _, err := decodeForm(raw); err == nil {
-			t.Fatalf("decodeForm accepted an out-of-contract voice %q", value)
+		"voice\nid",
+		"voice\rid",
+		"voice\tid",
+	}
+	for _, key := range []string{"tts_voice", "tts_model", "stt_model"} {
+		for _, value := range bad {
+			raw, _ := json.Marshal(map[string]string{key: value})
+			if _, err := decodeForm(raw); err == nil {
+				t.Fatalf("decodeForm(%s=%q) accepted an out-of-contract value", key, value)
+			}
 		}
 	}
 }
