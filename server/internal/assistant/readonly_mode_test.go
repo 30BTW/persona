@@ -19,14 +19,14 @@ import (
 func TestReadonlyModeToolConfirmation(t *testing.T) {
 	yes, no := true, false
 	for _, tc := range []struct {
-		name    string
-		answer  proto.Resolution
-		applied bool
+		name   string
+		answer proto.Resolution
+		want   string
 	}{
-		{"allow", proto.Resolution{Allow: &yes}, true},
-		{"deny", proto.Resolution{Allow: &no}, false},
-		{"assistant cannot approve", proto.Resolution{Allow: &yes, AnsweredBy: proto.AnsweredByAssistant}, false},
-		{"dismiss", proto.Resolution{Dismiss: true}, false},
+		{"allow", proto.Resolution{Allow: &yes}, readonlyPrompt},
+		{"deny", proto.Resolution{Allow: &no}, readonlySandbox},
+		{"assistant cannot approve", proto.Resolution{Allow: &yes, AnsweredBy: proto.AnsweredByAssistant}, readonlySandbox},
+		{"dismiss", proto.Resolution{Dismiss: true}, readonlySandbox},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -70,13 +70,9 @@ func TestReadonlyModeToolConfirmation(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("settings tool did not return")
 			}
-			want := readonlySandbox
-			if tc.applied {
-				want = readonlyPrompt
-			}
 			r := tool(`{"action":"get","key":"assistant.readonly_mode"}`)
-			if r.IsError || r.Content[0].Text != want {
-				t.Fatalf("confirmed setting = %+v, want %q", r, want)
+			if r.IsError || r.Content[0].Text != tc.want {
+				t.Fatalf("confirmed setting = %+v, want %q", r, tc.want)
 			}
 		})
 	}
@@ -101,16 +97,19 @@ func TestReadonlyModeTaskPlan(t *testing.T) {
 							t.Fatal(err)
 						}
 						synctest.Wait()
-						want := "plan"
+						want, wantEnforcement := "plan", mode != readonlyPrompt || launcher.Agent == "paseo"
 						if launcher.Agent == "claude" || launcher.AutoAccept {
 							want = "bypassPermissions"
 						} else if mode == readonlyPrompt {
 							want = "default"
 						}
 						p := readonlyFeedPlan(t, s, "readonly-chat")
-						if p.State != planStarted || !p.Tasks[0].Readonly || p.Tasks[0].Permission != want ||
-							len(f.starts) != 1 || f.starts[0]["permission_mode"] != want || p.Tasks[0].Resolved == nil || p.Tasks[0].Resolved.EnforcesReadonly() != (launcher.Agent != "claude" || mode != readonlyPrompt) || (f.starts[0]["enforce_readonly"] == true) != (launcher.Agent != "claude" || mode != readonlyPrompt) {
-							t.Fatalf("plan=%+v starts=%v, want mode %s", p.Tasks, f.starts, want)
+						if p.State != planStarted || !p.Tasks[0].Readonly || p.Tasks[0].Permission != want || p.Tasks[0].Resolved == nil ||
+							p.Tasks[0].Resolved.EnforcesReadonly() != wantEnforcement || len(f.starts) != 1 || f.starts[0]["permission_mode"] != want {
+							t.Fatalf("plan=%+v starts=%v, want mode %s and hard enforcement %t", p.Tasks, f.starts, want, wantEnforcement)
+						}
+						if flag, sent := f.starts[0]["enforce_readonly"]; sent != wantEnforcement || (sent && flag != true) {
+							t.Fatalf("enforce_readonly = %v (present: %t), want enforcement %t", flag, sent, wantEnforcement)
 						}
 						prompt, _ := f.starts[0]["prompt"].(string)
 						if strings.Count(prompt, prompts.RenderReadonlyTaskConstraint("")) != 1 {
@@ -191,8 +190,9 @@ func TestReadonlyModeStartAndRetryRecheckSetting(t *testing.T) {
 						t.Fatal(err)
 					}
 					synctest.Wait()
-					if len(f.starts) != 1 || f.starts[0]["permission_mode"] != want {
-						t.Fatalf("starts=%v, want mode %s", f.starts, want)
+					if len(f.starts) != 1 || f.starts[0]["permission_mode"] != want ||
+						(f.starts[0]["enforce_readonly"] == true) != (mode == readonlySandbox) {
+						t.Fatalf("starts=%v, want mode %s and hard enforcement %t", f.starts, want, mode == readonlySandbox)
 					}
 					prompt, _ := f.starts[0]["prompt"].(string)
 					if strings.Count(prompt, prompts.RenderReadonlyTaskConstraint("")) != 1 {

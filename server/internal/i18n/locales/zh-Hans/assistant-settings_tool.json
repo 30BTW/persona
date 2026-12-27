@@ -53,7 +53,7 @@
   "modules_saved": "内置模块设置已保存为 {after}。",
   "modules_saved_restart": "内置模块设置已保存为 {after}。其余更改将在助理重启后生效。",
   "title_readonly_mode": "只读任务保护",
-  "change_readonly_mode": "只读任务保护：{before} -> {after}。sandbox 保持现有保护（Codex 使用只读沙箱，Claude 使用指令约束）；prompt 只靠指令约束，不是安全隔离，仍遵循启动器原有权限。对新启动和重试的任务生效，不改变正在运行的任务。改回 sandbox 可恢复默认行为。",
+  "change_readonly_mode": "只读任务保护：{before} → {after}。sandbox 是默认模式，会在支持的启动器上强制只读。prompt 会关闭 Claude Code 和 Codex 的强制只读保护，仅用提示词要求只读，并按启动器原有权限运行。无法强制只读的启动器仍会被拒绝。设置在任务启动或重试时生效。切回 sandbox 可恢复默认保护。",
   "title_task_workspace_preference": "派发任务时优先使用",
   "change_task_workspace_preference": "派发任务时优先使用：{before} → {after}",
   "title_agent_reply_wake_default": "Agent 回复后要不要马上叫醒 Persona",

@@ -380,10 +380,10 @@ func (r ResolvedLaunchWire) WithReadonlyMode(mode string) ResolvedLaunchWire {
 	return r
 }
 
-// PromptOnlyReadonly reports whether this resolved launch explicitly opted canonical Claude Code into
-// instructions-only read-only behavior. Empty, unknown, and non-Claude combinations stay fail closed.
+// PromptOnlyReadonly reports whether a read-only Claude Code or Codex launch explicitly uses instructions alone.
+// Other read-only launches require hard protection.
 func (r ResolvedLaunchWire) PromptOnlyReadonly() bool {
-	return r.Capability == "readonly" && r.Runtime == "claude" && r.ReadonlyMode == "prompt"
+	return r.Capability == "readonly" && r.ReadonlyMode == "prompt" && (r.Runtime == "claude" || r.Runtime == "codex")
 }
 
 // EnforcesReadonly reports whether the resolved readonly capability requires the node's hard dispatch guard.

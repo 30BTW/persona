@@ -53,7 +53,7 @@
   "modules_saved": "Built-in module settings saved as {after}.",
   "modules_saved_restart": "Built-in module settings saved as {after}. Remaining changes apply at the next manager start.",
   "title_readonly_mode": "Read-only task protection",
-  "change_readonly_mode": "Read-only task protection: {before} -> {after}. sandbox keeps existing runtime protection (Codex uses a read-only sandbox; Claude uses instructions). prompt uses instructions only, not a security boundary; normal runtime permissions still apply. Applies to new task starts and retries, not running agents. Switch back to sandbox to restore the default.",
+  "change_readonly_mode": "Read-only task protection: {before} → {after}. sandbox (default) enforces read-only access on supported launchers. prompt turns off that protection for Claude Code and Codex. Their tasks rely on instructions alone and run with their usual permissions. Launchers that cannot enforce read-only access are still refused. The change applies when a task starts or retries. Switch back to sandbox to restore the default protection.",
   "title_task_workspace_preference": "Task workspace preference",
   "change_task_workspace_preference": "Task workspace preference: {before} → {after}",
   "title_agent_reply_wake_default": "Wake Persona after Agent replies",
