@@ -4,7 +4,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 )
 
 func TestCanonicalOrigin(t *testing.T) {
@@ -91,6 +94,14 @@ func TestIsPublicOrigin(t *testing.T) {
 		"https://my-mac.local",
 		"https://hub.internal",
 		"https://router.home.arpa",
+		// Non-canonical numeric IPv4 literals that URL parsers resolve to private
+		// addresses must fail closed instead of being treated as public hostnames.
+		"http://127.1:18660",
+		"http://127.0.1:18660",
+		"http://10.1:18660",
+		"http://192.168.1:18660",
+		"http://0177.0.0.1:18660",
+		"http://0x7f.0.0.1:18660",
 	}
 	for _, raw := range private {
 		if IsPublicOrigin(raw) {
@@ -135,4 +146,47 @@ func TestRankOrigin(t *testing.T) {
 	if got := RankOrigin("http://[::1", true); got != 1<<20 {
 		t.Fatalf("unparseable rank = %d", got)
 	}
+}
+
+// TestRapidPublicOriginRejectsNumericIPLiterals generates bounded dotted
+// numeric hosts in decimal, octal and hexadecimal notation. URL parsers treat
+// them as private IPv4 addresses, so the public-origin policy must fail closed
+// for every form while ordinary alphabetic domains stay accepted. The checked
+// counter is an anti-idle assertion proving the generator exercised the rule.
+func TestRapidPublicOriginRejectsNumericIPLiterals(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		checked := 0
+		for _, kind := range []string{"decimal", "octal", "hex"} {
+			// Decimal shorthand uses 2-3 labels; 4 all-decimal labels are
+			// canonical and take the netip path instead.
+			maxLabels := 4
+			if kind == "decimal" {
+				maxLabels = 3
+			}
+			labels := rapid.IntRange(2, maxLabels).Draw(t, "labels")
+			parts := make([]string, labels)
+			for i := range parts {
+				switch kind {
+				case "hex":
+					parts[i] = "0x" + rapid.StringMatching(`[0-9a-f]{1,2}`).Draw(t, "hex")
+				case "octal":
+					parts[i] = "0" + rapid.StringMatching(`[0-7]{1,2}`).Draw(t, "octal")
+				default:
+					parts[i] = rapid.StringMatching(`[0-9]{1,3}`).Draw(t, "decimal")
+				}
+			}
+			host := strings.Join(parts, ".")
+			checked++
+			if IsPublicOrigin("http://" + host + ":18660") {
+				t.Fatalf("numeric IPv4 literal accepted as public origin: %q", host)
+			}
+		}
+		domain := rapid.StringMatching(`[a-z]{3,10}\.[a-z]{2,5}`).Draw(t, "domain")
+		if !IsPublicOrigin("https://" + domain) {
+			t.Fatalf("ordinary alphabetic domain rejected: %q", domain)
+		}
+		if checked != 3 {
+			t.Fatalf("only checked %d numeric-literal classes, want 3", checked)
+		}
+	})
 }
