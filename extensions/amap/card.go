@@ -17,7 +17,7 @@ import (
 
 // renderCard renders the compact overview card (amap-card) from memory without spending quota.
 func (a *app) renderCard(_ context.Context, _ *ext.UIRequest) (*wire.View, error) {
-	cl := a.currentClient()
+	cl, _ := a.snapshot()
 	if cl.key == "" {
 		return &wire.View{
 			Title: "高德地图",

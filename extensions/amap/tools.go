@@ -228,11 +228,13 @@ func pointArg(lat, lng *float64, what string) (point, bool, error) {
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (wire.ConnectorCallResult, error) {
+	words := copyFor(a.locale())
 	var in args
-	if len(raw) > 0 && string(raw) != "null" {
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return wire.ConnectorCallResult{}, fmt.Errorf("参数不对：%v", err)
-		}
+	if err := decodeJSONObject(raw, maxJSONObjectBytes, &in, true); err != nil {
+		return wire.ConnectorCallResult{}, fmt.Errorf("%s: %w", words.paramsInvalid, err)
+	}
+	if err := validateArgsText(in, words); err != nil {
+		return wire.ConnectorCallResult{}, err
 	}
 	trim := func(s *string) { *s = strings.TrimSpace(*s) }
 	for _, s := range []*string{&in.Keywords, &in.City, &in.Place, &in.Sort, &in.Address, &in.Mode, &in.From, &in.To, &in.Prefer, &in.DepartAt, &in.Destination, &in.Name} {

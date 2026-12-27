@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -33,13 +34,17 @@ var keyGuide = []string{
 	"在 设置 › 扩展 › 高德地图 里填这把 Key",
 }
 
+var newSettingsCheckClient = ext.SettingsCheckClient
+
 // app is the running extension.
 type app struct {
-	logf     func(string, ...any)
-	clientMu sync.RWMutex
-	client   *client
-	probe    bool          // check the key once at start (off in tests that count requests)
-	tune     func(*client) // tests: point the client at a fake, change its clock
+	logf func(string, ...any)
+	mu   sync.RWMutex
+	gen  uint64
+
+	client *client
+	probe  bool          // check the key once at start (off in tests that count requests)
+	tune   func(*client) // tests: point the client at a fake, change its clock
 
 	placesMu     sync.Mutex
 	configPlaces []fixedPlace
@@ -47,48 +52,100 @@ type app struct {
 }
 
 func newApp() *app {
-	return &app{logf: log.Printf, client: newClient("", "", log.Printf), probe: true}
+	a := &app{logf: log.Printf, client: newClient("", "", log.Printf), probe: true}
+	a.client.owner = a
+	return a
+}
+
+// snapshot returns the client and lifecycle generation under one read lock.
+// A request captures both, so a response from a replaced generation cannot
+// write state or usage for the new credential.
+func (a *app) snapshot() (*client, uint64) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.client, a.gen
 }
 
 func (a *app) currentClient() *client {
-	a.clientMu.RLock()
-	defer a.clientMu.RUnlock()
-	return a.client
+	cl, _ := a.snapshot()
+	return cl
+}
+
+func (a *app) locale() string {
+	cl, _ := a.snapshot()
+	if cl == nil {
+		return ""
+	}
+	return cl.locale
+}
+
+func (a *app) installClient(next *client) {
+	a.mu.Lock()
+	old := a.client
+	a.gen++
+	if next != nil {
+		next.owner = a
+		next.gen = a.gen
+	}
+	a.client = next
+	a.mu.Unlock()
+
+	// Close idle connections outside the app lock. In-flight requests finish
+	// on their own, and their late side effects are ignored by generation.
+	if old != nil && old.http != nil {
+		old.http.CloseIdleConnections()
+	}
 }
 
 func (a *app) init(ctx context.Context, in *ext.Init, _ *ext.Hub) (map[string]any, error) {
+	if a == nil || in == nil {
+		return nil, errors.New("missing initialization parameters")
+	}
 	key := strings.TrimSpace(in.Secrets[keySecret])
 	dir := in.Info().DataDir
 	if dir == "" {
 		dir = os.Getenv("PERSONA_EXTENSION_DATA")
 	}
+	locale := in.Hub.Locale
+	words := copyFor(locale)
+	cfg, cfgErr := decodePlaceConfig(in.InitializeParams.Config)
+	if cfgErr != nil {
+		a.initPlaces(placeConfig{}, dir)
+		empty := newClient("", dir, a.logf)
+		empty.locale = locale
+		a.installClient(empty)
+		return nil, errors.New(localizedConfigError(locale, cfgErr))
+	}
+	if key != "" && !validAPIKey(key) {
+		a.initPlaces(placeConfig{}, dir)
+		empty := newClient("", dir, a.logf)
+		empty.locale = locale
+		a.installClient(empty)
+		return nil, errors.New(words.keyInvalidInit)
+	}
+
 	cl := newClient(key, dir, a.logf)
+	cl.locale = locale
 	if a.tune != nil {
 		a.tune(cl)
 	}
-	a.clientMu.Lock()
-	a.client = cl
-	a.clientMu.Unlock()
-	var cfg placeConfig
-	if err := in.Config(&cfg); err != nil {
-		a.logf("amap: config unread: %v", err)
-	}
+	a.installClient(cl)
 	a.initPlaces(cfg, dir)
 	if key != "" && a.probe {
 		// A key saved before the extension ever ran (its first settings) was not checked: try it once now, so a
 		// wrong one shows in the status rather than at the first question.
-		go func() {
-			ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		go func(cl *client) {
+			probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
-			_, _ = a.geocode(ctx, checkAddress, "")
-		}()
+			_, _ = cl.get(probeCtx, groupLBS, "/v3/geocode/geo", url.Values{"address": {checkAddress}}, 0)
+		}(cl)
 	}
 	return nil, nil
 }
 
 // status answers connector.status from memory.
 func (a *app) status() wire.ConnectorStatus {
-	cl := a.currentClient()
+	cl, _ := a.snapshot()
 	if cl.key == "" {
 		return wire.ConnectorStatus{State: wire.ConnectorStateNotConfigured, Error: "还没填高德 Key", Guide: keyGuide, GuideURL: consoleURL}
 	}
@@ -123,10 +180,9 @@ func usageLine(u usage) string {
 // connector answers the connector namespace.
 func (a *app) connector(ctx context.Context, method string, raw json.RawMessage) (any, error) {
 	var p wire.ConnectorCallParams
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &p); err != nil {
-			return nil, &ext.Error{Code: "invalid", Message: "参数读不懂"}
-		}
+	words := copyFor(a.locale())
+	if err := decodeJSONObject(raw, maxJSONObjectBytes, &p, false); err != nil {
+		return nil, &ext.Error{Code: "invalid", Message: words.paramsInvalid}
 	}
 	if p.Contribution != "" && p.Contribution != connectorID {
 		return nil, ext.NoContribution(p.Contribution)
@@ -157,28 +213,53 @@ func (a *app) settings(ctx context.Context, method string, raw json.RawMessage) 
 	if method != "check" {
 		return nil, ext.UnknownMethod("settings." + method)
 	}
-	var in struct {
-		Config  json.RawMessage   `json:"config"`
-		Secrets map[string]string `json:"secrets"`
+	var in wire.SettingsCheckParams
+	cur, _ := a.snapshot()
+	locale := ""
+	if cur != nil {
+		locale = cur.locale
 	}
+	words := copyFor(locale)
 	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, &ext.Error{Code: "invalid", Message: "设置读不懂"}
+		if err := decodeJSONObject(raw, maxJSONObjectBytes, &in, false); err != nil {
+			return nil, &ext.Error{Code: "invalid", Message: words.settingsInvalid}
 		}
 	}
 	if err := validatePlaceConfigRaw(in.Config); err != nil {
-		return map[string]any{"ok": false, "error": err.Error()}, nil
+		return map[string]any{"ok": false, "error": localizedConfigError(locale, err)}, nil
 	}
 	key := strings.TrimSpace(in.Secrets[keySecret])
 	if key == "" {
 		return map[string]any{"ok": true}, nil
 	}
-	if strings.ContainsAny(key, " \t\r\n") || len(key) > 64 {
-		return map[string]any{"ok": false, "error": "Key 里不该有空格或换行，也不会这么长：请从高德控制台重新复制那串 32 位的 Key"}, nil
+	if !validAPIKey(key) {
+		return map[string]any{"ok": false, "error": words.keyInvalidSettings}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, checkBudget)
 	defer cancel()
-	err := a.currentClient().try(ctx, key)
+
+	if cur == nil {
+		cur = newClient("", "", a.logf)
+	}
+	checkHTTP := cur.http
+	if in.Proxy != "" {
+		checkHTTP = newSettingsCheckClient(in)
+		defer checkHTTP.CloseIdleConnections()
+	}
+	check := &client{
+		base:      cur.base,
+		key:       key,
+		http:      checkHTTP,
+		now:       cur.now,
+		sleep:     cur.sleep,
+		gap:       cur.gap,
+		queueMost: cur.queueMost,
+		retryWait: cur.retryWait,
+		logf:      cur.logf,
+		cache:     map[string]cached{},
+		flights:   map[string]*flight{},
+	}
+	err := check.try(ctx, key)
 	if err == nil {
 		return map[string]any{"ok": true}, nil
 	}
@@ -192,7 +273,7 @@ func (a *app) settings(ctx context.Context, method string, raw json.RawMessage) 
 	default:
 		msg = "Key 没能试成：" + err.Error()
 	}
-	return map[string]any{"ok": false, "error": strings.ReplaceAll(msg, key, "***")}, nil
+	return map[string]any{"ok": false, "error": redactSecrets(msg, key)}, nil
 }
 
 // clip cuts s to n runes.

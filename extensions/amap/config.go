@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -306,17 +306,89 @@ func parseConfigPlaces(cfg placeConfig, strict bool, logf func(string, ...any)) 
 	return out, nil
 }
 
-func validatePlaceConfigRaw(raw json.RawMessage) error {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || trimmed == "null" {
-		return nil
+func validAPIKey(key string) bool {
+	if key == "" || len(key) > 64 || !utf8.ValidString(key) {
+		return false
 	}
+	for _, r := range key {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || isBidiControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+type configValidationKind string
+
+const (
+	configInvalidJSON configValidationKind = "invalid_json"
+	configUnsafeText  configValidationKind = "unsafe_text"
+	configTooMany     configValidationKind = "too_many_places"
+)
+
+type configValidationError struct {
+	kind configValidationKind
+}
+
+func (e *configValidationError) Error() string { return string(e.kind) }
+
+var (
+	errConfigInvalidJSON = &configValidationError{kind: configInvalidJSON}
+	errConfigUnsafeText  = &configValidationError{kind: configUnsafeText}
+	errConfigTooMany     = &configValidationError{kind: configTooMany}
+)
+
+func validateConfigText(cfg placeConfig) error {
+	for _, value := range []string{cfg.Home, cfg.Company} {
+		if utf8.RuneCountInString(value) > maxConfigTextRunes || hasUnsafeText(value) {
+			return errConfigUnsafeText
+		}
+	}
+	if len(cfg.Places) > 20 {
+		return errConfigTooMany
+	}
+	for _, value := range cfg.Places {
+		if utf8.RuneCountInString(value) > maxConfigTextRunes || hasUnsafeText(value) {
+			return errConfigUnsafeText
+		}
+	}
+	return nil
+}
+
+func decodePlaceConfig(raw json.RawMessage) (placeConfig, error) {
 	var cfg placeConfig
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return errors.New("常用地点配置读不懂")
+	if err := decodeJSONObject(raw, maxJSONObjectBytes, &cfg, true); err != nil {
+		return placeConfig{}, errConfigInvalidJSON
 	}
-	_, err := parseConfigPlaces(cfg, true, nil)
+	if err := validateConfigText(cfg); err != nil {
+		return placeConfig{}, err
+	}
+	return cfg, nil
+}
+
+func validatePlaceConfigRaw(raw json.RawMessage) error {
+	cfg, err := decodePlaceConfig(raw)
+	if err != nil {
+		return err
+	}
+	_, err = parseConfigPlaces(cfg, true, nil)
 	return err
+}
+
+func localizedConfigError(locale string, err error) string {
+	c := copyFor(locale)
+	var issue *configValidationError
+	if errors.As(err, &issue) {
+		switch issue.kind {
+		case configUnsafeText:
+			return c.configUnsafeText
+		case configTooMany:
+			return c.configTooManyPlaces
+		default:
+			return c.configInvalid
+		}
+	}
+	return err.Error()
 }
 
 func (a *app) initPlaces(cfg placeConfig, dataDir string) {
@@ -334,12 +406,18 @@ func (a *app) initPlaces(cfg placeConfig, dataDir string) {
 }
 
 func readUIPlaces(file string, logf func(string, ...any)) []fixedPlace {
-	b, err := os.ReadFile(file)
+	b, err := readRegularFile(file, placesFileMax)
 	if err != nil {
+		if logf != nil {
+			logf("amap: places.json unread: %v", err)
+		}
+		return nil
+	}
+	if len(b) == 0 {
 		return nil
 	}
 	var st storedPlaces
-	if err := json.Unmarshal(b, &st); err != nil {
+	if err := decodeJSONObject(b, placesFileMax, &st, false); err != nil {
 		if logf != nil {
 			logf("amap: places.json unread: %v", err)
 		}
@@ -350,7 +428,7 @@ func readUIPlaces(file string, logf func(string, ...any)) []fixedPlace {
 	for _, fp := range st.Places {
 		fp.Name = strings.TrimSpace(fp.Name)
 		fp.Target = strings.TrimSpace(fp.Target)
-		if fp.Name == "" {
+		if fp.Name == "" || hasUnsafeText(fp.Name) || hasUnsafeText(fp.Target) {
 			continue
 		}
 		if fp.HasCoord && !fp.coord().valid() {
