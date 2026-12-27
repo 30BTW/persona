@@ -38,6 +38,9 @@ type MCPData struct {
 	// historical schema byte-for-byte; the assistant passes the owner's covered_by_task setting.
 	CoveredByTask           bool
 	ExternalDeploymentWaits bool
+	// ActiveMemoryRecall renders the optional query argument and guidance into decisions_query only when active
+	// memory recall is enabled. Default false hides query so models search the knowledge base instead.
+	ActiveMemoryRecall bool
 }
 
 // SOTATool returns the compact Assistant version of a tool with a distinct SOTA surface.
@@ -243,8 +246,47 @@ func LocalizeTool(t MCPTool, lang string) MCPTool {
 				localized.Name = t.Name
 				return localized
 			}
+			if name == "decisions_query" && sameMCPDefinition(t, mcpDecisionsQueryActive()[source]) {
+				localized := DecisionsQueryTool(lang, true)
+				localized.Name = t.Name
+				return localized
+			}
 		}
 	}
+	return t
+}
+
+var mcpDecisionsQueryActive = sync.OnceValue(func() map[string]MCPTool {
+	out := make(map[string]MCPTool, 3)
+	for _, lang := range []string{"", "en", "ja"} {
+		tool, err := renderMCPTool("decisions_query", "mcp/entries/decisions_query", MCPData{Lang: lang, ActiveMemoryRecall: true})
+		if err != nil {
+			panic(err)
+		}
+		out[lang] = tool
+	}
+	return out
+})
+
+func canonicalMCPLang(lang string) string {
+	switch lang {
+	case "", "zh-Hans":
+		return ""
+	case "ja":
+		return "ja"
+	default:
+		return "en"
+	}
+}
+
+// DecisionsQueryTool renders the decisions_query definition with the optional query parameter
+// and active-recall guidance included only when activeRecall is true.
+func DecisionsQueryTool(lang string, activeRecall bool) MCPTool {
+	if !activeRecall {
+		return Tool("decisions_query", lang)
+	}
+	t := mcpDecisionsQueryActive()[canonicalMCPLang(lang)]
+	t.InputSchema = bytes.Clone(t.InputSchema)
 	return t
 }
 
@@ -328,6 +370,35 @@ func WireToolsWithWorkspaceFork(names []string, roles, workspaceFork bool) []pro
 		out = append(out, proto.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema})
 	}
 	return out
+}
+
+// AssistantWireToolOptions carries the runtime switches that shape built-in assistant MCP tool schemas.
+type AssistantWireToolOptions struct {
+	Lang               string
+	CollaborationRoles bool
+	WorkspaceFork      bool
+	ExecutionPools     bool
+	CoveredByTask      bool
+	ActiveMemoryRecall bool
+}
+
+// WireAssistantTools renders the assistant's built-in MCP tool list with runtime-gated tool variants applied.
+func WireAssistantTools(names []string, opts AssistantWireToolOptions) []proto.Tool {
+	tools := WireToolsWithWorkspaceFork(names, opts.CollaborationRoles, opts.WorkspaceFork)
+	for i := range tools {
+		switch {
+		case tools[i].Name == "task_plan" && opts.ExecutionPools:
+			plan := TaskPlanWithPools(opts.Lang, opts.CollaborationRoles)
+			tools[i].Description, tools[i].InputSchema = plan.Description, plan.InputSchema
+		case tools[i].Name == "task_review" && opts.CoveredByTask:
+			tr := TaskReviewTool(opts.Lang, true)
+			tools[i].Description, tools[i].InputSchema = tr.Description, tr.InputSchema
+		case tools[i].Name == "decisions_query" && opts.ActiveMemoryRecall:
+			dq := DecisionsQueryTool(opts.Lang, true)
+			tools[i].Description, tools[i].InputSchema = dq.Description, dq.InputSchema
+		}
+	}
+	return tools
 }
 
 // LeaderWireTools exposes the restricted leader tools under the names used in conversation.

@@ -36,29 +36,55 @@ func (h *queryCapableHost) RecallExtensionMemoryQuery(_ context.Context, machine
 }
 
 func TestDecisionsQuerySchemaIncludesOptionalQuery(t *testing.T) {
-	tool := prompts.Tool("decisions_query")
-	desc := strings.ToLower(tool.Description)
-	for _, want := range []string{"query", "3-8 keywords", "retry", "project"} {
-		if !strings.Contains(desc, want) {
-			t.Fatalf("decisions_query description missing %q: %q", want, tool.Description)
-		}
-	}
-	var schema struct {
+	type toolSchema struct {
 		Properties map[string]struct {
 			Type string `json:"type"`
 		} `json:"properties"`
 		Required             []string `json:"required"`
 		AdditionalProperties bool     `json:"additionalProperties"`
 	}
-	if err := json.Unmarshal(tool.InputSchema, &schema); err != nil {
-		t.Fatal(err)
-	}
-	if schema.Properties["query"].Type != "string" || slices.Contains(schema.Required, "query") {
-		t.Fatalf("query property = %+v required=%v", schema.Properties["query"], schema.Required)
-	}
-	if schema.AdditionalProperties {
-		t.Fatal("additionalProperties must remain false")
-	}
+
+	t.Run("default and active-recall-off omit query from description and schema", func(t *testing.T) {
+		for _, tool := range []prompts.MCPTool{prompts.Tool("decisions_query"), prompts.DecisionsQueryTool("", false)} {
+			desc := strings.ToLower(tool.Description)
+			if strings.Contains(desc, "query") {
+				t.Fatalf("decisions_query description must omit query when active recall is off: %q", tool.Description)
+			}
+			if !strings.Contains(desc, "project") {
+				t.Fatalf("decisions_query description missing project: %q", tool.Description)
+			}
+			var schema toolSchema
+			if err := json.Unmarshal(tool.InputSchema, &schema); err != nil {
+				t.Fatal(err)
+			}
+			if _, hasQuery := schema.Properties["query"]; hasQuery {
+				t.Fatalf("decisions_query schema must omit query property when active recall is off: %s", tool.InputSchema)
+			}
+			if schema.AdditionalProperties {
+				t.Fatal("additionalProperties must remain false")
+			}
+		}
+	})
+
+	t.Run("active-recall-on exposes optional query in description and schema", func(t *testing.T) {
+		tool := prompts.DecisionsQueryTool("", true)
+		desc := strings.ToLower(tool.Description)
+		for _, want := range []string{"query", "3-8 keywords", "retry", "project"} {
+			if !strings.Contains(desc, want) {
+				t.Fatalf("decisions_query description missing %q: %q", want, tool.Description)
+			}
+		}
+		var schema toolSchema
+		if err := json.Unmarshal(tool.InputSchema, &schema); err != nil {
+			t.Fatal(err)
+		}
+		if schema.Properties["query"].Type != "string" || slices.Contains(schema.Required, "query") {
+			t.Fatalf("query property = %+v required=%v", schema.Properties["query"], schema.Required)
+		}
+		if schema.AdditionalProperties {
+			t.Fatal("additionalProperties must remain false")
+		}
+	})
 }
 
 func TestDecisionsQueryOptionalQueryRoutingAndBounds(t *testing.T) {
