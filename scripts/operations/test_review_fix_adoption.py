@@ -269,6 +269,51 @@ class TextParserTests(unittest.TestCase):
         self.assertEqual(finding["line"], 7)
         self.assertEqual(finding["suggestion"], "fix it")
 
+    def test_pr_watch_suggestions_do_not_bleed_across_findings(self):
+        grouped_body = (
+            "1. **P1 `server/a.go:10`** — first issue without suggestion\n\n"
+            "2. **P2 `server/b.go:20`** — second issue\n"
+            "   **Suggestion:** fix b.go\n"
+        )
+        grouped = adoption.parse_finding_text(
+            grouped_body,
+            context="Automated semantic review at abc found 2 issue(s).")
+        self.assertEqual(len(grouped), 2)
+        self.assertEqual(grouped[0][1]["summary"], "first issue without suggestion")
+        self.assertEqual(grouped[0][1]["suggestion"], "")
+        self.assertEqual(grouped[1][1]["summary"], "second issue")
+        self.assertEqual(grouped[1][1]["suggestion"], "fix b.go")
+
+        inline_body = (
+            "**P1** — first inline issue\n\n"
+            "**P2** — second inline issue\n\n"
+            "**Suggestion:** rename helper\n"
+        )
+        inline = adoption.parse_finding_text(
+            inline_body,
+            context="Automated semantic review at abc",
+            path_hint="server/a.go",
+            line_hint=12)
+        self.assertEqual(len(inline), 2)
+        self.assertEqual(inline[0][1]["summary"], "first inline issue")
+        self.assertEqual(inline[0][1]["suggestion"], "")
+        self.assertEqual(inline[1][1]["summary"], "second inline issue")
+        self.assertEqual(inline[1][1]["suggestion"], "rename helper")
+
+        mixed_body = (
+            "**P1** — inline header without suggestion\n\n"
+            "1. **P2 `server/c.go:30`** — grouped follow-up\n"
+            "   **Suggestion:** guard nil\n"
+        )
+        mixed = adoption.parse_finding_text(
+            mixed_body,
+            context="Automated semantic review at abc",
+            path_hint="server/a.go",
+            line_hint=12)
+        self.assertEqual(len(mixed), 2)
+        self.assertEqual(mixed[0][1]["suggestion"], "")
+        self.assertEqual(mixed[1][1]["suggestion"], "guard nil")
+
     def test_single_review_body_with_multiple_findings_uses_own_segments(self):
         body = (
             "[P1] First issue\n\nLocation: `server/a.go:10`\n\n"
@@ -569,6 +614,79 @@ class RepositoryCollectionTests(unittest.TestCase):
         endpoints = [json.loads(line)[-1] for line in self.log.read_text().splitlines()]
         self.assertEqual(len(endpoints), 1)
         self.assertIn("page=1", endpoints[0])
+
+    def test_pagination_deduplicates_shifted_merged_prs(self):
+        base = "repos/example/repo/"
+        data = {
+            base + "pulls?state=closed&sort=updated&direction=desc&per_page=2&page=1": [
+                {"number": 10, "merged_at": "2026-01-03T00:00:00Z"},
+                {"number": 11, "merged_at": None},
+            ],
+            base + "pulls?state=closed&sort=updated&direction=desc&per_page=2&page=2": [
+                {"number": 10, "merged_at": "2026-01-03T00:00:00Z"},
+                {"number": 12, "merged_at": "2026-01-04T00:00:00Z"},
+            ],
+            "graphql": {"10": threads_payload([]), "12": threads_payload([])},
+        }
+        for number in (10, 12):
+            data[base + "pulls/%d/reviews?per_page=100" % number] = []
+            data[base + "issues/%d/comments?per_page=100" % number] = []
+            data[base + "pulls/%d/commits?per_page=100" % number] = []
+        self.write_responses(data)
+        with mock.patch.dict(os.environ, self.env()):
+            records = adoption.collect_repository("example/repo", 2)
+            report = adoption.evaluate(adoption.load_input(records, "gh api"))
+        self.assertEqual(records["pr_numbers"], [10, 12])
+        self.assertEqual(report["pr_count"], 2)
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        pr10_review_calls = [call for call in calls if call[-1] == base + "pulls/10/reviews?per_page=100"]
+        self.assertEqual(len(pr10_review_calls), 1)
+
+    def test_duplicate_findings_promote_resolved_thread_and_suggestion(self):
+        base = "repos/example/repo/"
+        data = {
+            base + "pulls?state=closed&sort=updated&direction=desc&per_page=1&page=1": [
+                {"number": 5, "merged_at": "2026-01-05T00:00:00Z"},
+            ],
+            base + "pulls/5/reviews?per_page=100": [],
+            base + "issues/5/comments?per_page=100": [],
+            base + "pulls/5/commits?per_page=100": [],
+            "graphql": {
+                "5": threads_payload([
+                    thread(False, "server/a.go", 12,
+                           "**P1** — missing guard",
+                           review_body="Automated semantic review at abc"),
+                    thread(True, "server/a.go", 12,
+                           "**P1** — missing guard\n\n**Suggestion:** add guard",
+                           review_body="Automated semantic review at abc"),
+                    thread(True, "server/b.go", 8,
+                           "**P2** — stale comment\n\n**Suggestion:** update comment",
+                           review_body="Automated semantic review at abc"),
+                    thread(False, "server/b.go", 8,
+                           "**P2** — stale comment",
+                           review_body="Automated semantic review at abc"),
+                    thread(None, "server/c.go", 4,
+                           "**P2** — missing resolution bool",
+                           review_body="Automated semantic review at abc"),
+                    thread(False, "server/c.go", 4,
+                           "**P2** — missing resolution bool",
+                           review_body="Automated semantic review at abc"),
+                ]),
+            },
+        }
+        self.write_responses(data)
+        with mock.patch.dict(os.environ, self.env()):
+            records = adoption.collect_repository("example/repo", 1)
+            report = adoption.evaluate(adoption.load_input(records, "gh api"))
+        pr5 = next(item for item in records["prs"] if item["number"] == 5 and item["source"] == "pr_watch")
+        self.assertEqual(len(pr5["findings"]), 3)
+        self.assertIs(pr5["findings"][0]["thread_resolved"], True)
+        self.assertEqual(pr5["findings"][0]["suggestion"], "add guard")
+        self.assertIs(pr5["findings"][1]["thread_resolved"], True)
+        self.assertIs(pr5["findings"][2]["thread_resolved"], False)
+        self.assertEqual(report["by_source"]["pr_watch"]["total"]["resolved"], 2)
+        self.assertEqual(report["by_source"]["pr_watch"]["total"]["adopted"], 2)
+        self.assertEqual(report["by_source"]["pr_watch"]["total"]["unresolved"], 1)
 
     def test_cli_repo_mode_json_and_failures(self):
         with mock.patch.dict(os.environ, self.env()):

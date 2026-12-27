@@ -476,16 +476,26 @@ def parse_finding_text(body, context="", path_hint=None, line_hint=None, created
         parsed.append((source, item))
 
     if source == "pr_watch":
-        for match in re.finditer(r"\*\*(P[012])\*\*\s*[—-]\s*([^\n]+)", body):
+        inline_matches = list(re.finditer(r"\*\*(P[012])\*\*\s*[—-]\s*([^\n]+)", body))
+        grouped_matches = list(re.finditer(r"\*\*(P[012])\s+`([^`]+):(\d+)`\*\*\s*[—-]\s*([^\n]+)", body))
+        heading_starts = sorted(match.start() for match in inline_matches + grouped_matches)
+
+        def next_heading_start(match):
+            for start in heading_starts:
+                if start > match.start():
+                    return start
+            return len(body)
+
+        for match in inline_matches:
             severity, summary = match.group(1), match.group(2).strip()
-            tail = body[match.end():]
+            tail = body[match.end():next_heading_start(match)]
             suggestion_match = re.search(r"\*\*Suggestion:\*\*\s*([^\n]+)", tail)
             suggestion = suggestion_match.group(1).strip() if suggestion_match else ""
             if path_hint:
                 add(severity, path_hint, line_hint, summary, suggestion)
-        for match in re.finditer(r"\*\*(P[012])\s+`([^`]+):(\d+)`\*\*\s*[—-]\s*([^\n]+)", body):
+        for match in grouped_matches:
             severity, path, line, summary = match.group(1), match.group(2), int(match.group(3)), match.group(4)
-            tail = body[match.end():]
+            tail = body[match.end():next_heading_start(match)]
             suggestion_match = re.search(r"\*\*Suggestion:\*\*\s*([^\n]+)", tail)
             suggestion = suggestion_match.group(1).strip() if suggestion_match else ""
             add(severity, path, line, summary, suggestion)
@@ -560,6 +570,7 @@ def collect_repository(repo, limit):
     _require(isinstance(limit, int) and not isinstance(limit, bool) and 1 <= limit <= 100,
              "limit must be an integer between 1 and 100")
     merged = []
+    seen_merged = set()
     page = 1
     while len(merged) < limit:
         endpoint = ("repos/%s/pulls?state=closed&sort=updated&direction=desc&per_page=%d&page=%d"
@@ -569,6 +580,12 @@ def collect_repository(repo, limit):
             break
         for pull in pulls:
             if isinstance(pull, dict) and pull.get("merged_at") and len(merged) < limit:
+                number = pull.get("number")
+                if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+                    raise AdoptionError("gh api returned a pull request without a valid number")
+                if number in seen_merged:
+                    continue
+                seen_merged.add(number)
                 merged.append(pull)
         if len(pulls) < limit:
             break
@@ -576,9 +593,7 @@ def collect_repository(repo, limit):
         _require(page <= 1000, "pulls pagination exceeded 1000 pages")
     records = []
     for pull in merged:
-        number = pull.get("number")
-        if not isinstance(number, int) or isinstance(number, bool) or number < 1:
-            raise AdoptionError("gh api returned a pull request without a valid number")
+        number = pull["number"]
         threads = _fetch_review_threads(repo, number)
         reviews = _gh_api_list(
             "repos/%s/pulls/%d/reviews?per_page=100" % (repo, number), paginate=True)
@@ -605,15 +620,22 @@ def collect_repository(repo, limit):
             commits.append({"sha": sha, "files": files, "committed_at": commit_date})
         findings_by_source = {source: [] for source in SOURCES}
         sources_seen = set()
-        seen = set()
+        seen = {}
 
         def add_items(pairs):
             for source, finding in pairs:
                 key = (source, finding["severity"], finding["path"], finding.get("line"),
                        finding["summary"])
-                if key in seen:
+                existing = seen.get(key)
+                if existing is not None:
+                    if finding.get("thread_resolved") is True:
+                        existing["thread_resolved"] = True
+                    elif finding.get("thread_resolved") is False and "thread_resolved" not in existing:
+                        existing["thread_resolved"] = False
+                    if finding.get("suggestion") and not existing.get("suggestion"):
+                        existing["suggestion"] = finding["suggestion"]
                     continue
-                seen.add(key)
+                seen[key] = finding
                 findings_by_source[source].append(finding)
 
         for thread in threads:
