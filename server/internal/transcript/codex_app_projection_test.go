@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"pgregory.net/rapid"
 )
 
 // Each kind of the app-server's ThreadItems the chat shows becomes the rollout item the transcript reader knows: the
@@ -110,6 +111,22 @@ func TestCodexAppHistoryKeepsAsyncQuestionFields(t *testing.T) {
 	if _, ok := withoutTime["timestamp_recorded"]; ok {
 		t.Fatalf("inherited display time was marked as recorded: %+v", withoutTime)
 	}
+	for _, raw := range []string{
+		`{"id":"q-null","text":"Done","delivery":"async","questions":null}`,
+		`{"id":"q-empty","text":"Done","delivery":"async","questions":[]}`,
+		`{"id":"q-obj","text":"Done","delivery":"async","questions":{}}`,
+	} {
+		got := projectedItemFields(t, "agentMessage", raw, true)
+		if _, ok := got["delivery"]; ok {
+			t.Errorf("empty/null questions projected delivery: %+v", got)
+		}
+		if _, ok := got["questions"]; ok {
+			t.Errorf("empty/null questions projected questions: %+v", got)
+		}
+		if _, ok := got["timestamp_recorded"]; ok {
+			t.Errorf("empty/null questions projected timestamp_recorded: %+v", got)
+		}
+	}
 }
 
 // The App's command line loses the login shell around it as a rollout's argv does, the command unquoted as a POSIX shell
@@ -130,10 +147,73 @@ func TestCodexShellArgv(t *testing.T) {
 		`/usr/bin/python3 -c 'print(1)'`:     `/usr/bin/python3 -c 'print(1)'`,
 		`ssh -c aes256-ctr`:                  `ssh -c aes256-ctr`,
 		`/opt/homebrew/bin/fish -c 'ls'`:     `ls`,
+		`/bin/bash -lc ''`:                   ``,
+		`/bin/bash -lc ""`:                   ``,
+		`/bin/bash -lc `:                     `/bin/bash -lc `,
+		"/bin/bash -lc \\\n":                 "/bin/bash -lc \\\n",
+		"/bin/bash -lc echo\\\nfoo":          "echofoo",
+		"/bin/bash -lc \"echo\\\nfoo\"":      "echofoo",
+		"/bin/bash -lc \\\n'git status'":     "git status",
 	} {
 		argv := codexShellArgv(in)
 		if got := argv[len(argv)-1]; got != want {
 			t.Errorf("codexShellArgv(%q) = %q, want last %q", in, argv, want)
 		}
 	}
+}
+
+func TestRapidShellWordPOSIX(t *testing.T) {
+	if _, ok := shellWord(""); ok {
+		t.Fatal("shellWord(\"\") = true, want false")
+	}
+	if _, ok := shellWord("\\\n"); ok {
+		t.Fatal("shellWord(\"\\\\\\n\") = true, want false")
+	}
+	rapid.Check(t, func(rt *rapid.T) {
+		nParts := rapid.IntRange(1, 5).Draw(rt, "n_parts")
+		var encoded, want strings.Builder
+		for range nParts {
+			switch rapid.IntRange(0, 3).Draw(rt, "kind") {
+			case 0: // single-quoted
+				s := rapid.StringOf(rapid.RuneFrom([]rune("abc 012\t\n\"\\$`"))).Draw(rt, "sq")
+				encoded.WriteByte('\'')
+				encoded.WriteString(s)
+				encoded.WriteByte('\'')
+				want.WriteString(s)
+			case 1: // double-quoted with escapes and line continuations
+				s := rapid.StringOf(rapid.RuneFrom([]rune("abc 012\t\"\\$`'"))).Draw(rt, "dq")
+				encoded.WriteByte('"')
+				for i := 0; i < len(s); i++ {
+					if strings.IndexByte("\\\"$`", s[i]) >= 0 {
+						encoded.WriteByte('\\')
+					}
+					encoded.WriteByte(s[i])
+					if rapid.Bool().Draw(rt, "dq_cont") {
+						encoded.WriteString("\\\n")
+					}
+				}
+				encoded.WriteByte('"')
+				want.WriteString(s)
+			case 2: // unquoted word chars with optional line continuation
+				s := rapid.StringOf(rapid.RuneFrom([]rune("abc012-_/."))).Draw(rt, "uq")
+				if s == "" {
+					s = "x"
+				}
+				encoded.WriteString(s)
+				if rapid.Bool().Draw(rt, "uq_cont") {
+					encoded.WriteString("\\\n")
+				}
+				want.WriteString(s)
+			case 3: // unquoted backslash-escaped char (not newline)
+				c := rapid.SampledFrom([]byte{' ', '\t', '\'', '"', '\\', '$', 'a'}).Draw(rt, "esc")
+				encoded.WriteByte('\\')
+				encoded.WriteByte(c)
+				want.WriteByte(c)
+			}
+		}
+		got, ok := shellWord(encoded.String())
+		if !ok || got != want.String() {
+			rt.Fatalf("shellWord(%q) = (%q, %v); want (%q, true)", encoded.String(), got, ok, want.String())
+		}
+	})
 }

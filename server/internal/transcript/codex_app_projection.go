@@ -24,9 +24,10 @@ func codexShellArgv(command string) []string {
 var codexShells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true}
 
 // shellWord unquotes s as one POSIX shell word: '…' as it is, "…" with \\ \" \$ \` and a backslashed newline, a
-// backslash outside quotes escaping the next character. false when s is not one whole word.
+// backslash outside quotes dropping a line continuation or escaping the next character. false when s is not one whole word.
 func shellWord(s string) (string, bool) {
 	var b strings.Builder
+	hasWord := false
 	for i := 0; i < len(s); i++ {
 		switch c := s[i]; c {
 		case '\'':
@@ -36,6 +37,7 @@ func shellWord(s string) (string, bool) {
 			}
 			b.WriteString(s[i+1 : i+1+j])
 			i += j + 1
+			hasWord = true
 		case '"':
 			for i++; ; i++ {
 				if i >= len(s) {
@@ -52,19 +54,33 @@ func shellWord(s string) (string, bool) {
 				}
 				b.WriteByte(s[i])
 			}
+			hasWord = true
 		case '\\':
 			if i+1 >= len(s) {
 				return "", false
 			}
 			i++
+			if s[i] == '\n' {
+				continue
+			}
 			b.WriteByte(s[i])
+			hasWord = true
 		case ' ', '\t', '\n':
 			return "", false // a second word
 		default:
 			b.WriteByte(c)
+			hasWord = true
 		}
 	}
+	if !hasWord {
+		return "", false
+	}
 	return b.String(), true
+}
+
+func hasJSONArrayItems(raw json.RawMessage) bool {
+	var items []json.RawMessage
+	return json.Unmarshal(raw, &items) == nil && len(items) > 0
 }
 
 // ProjectCodexAppItem turns one of the app-server's ThreadItems (v2, camelCase) into the JSON a rollout's item_completed
@@ -141,7 +157,7 @@ func ProjectCodexAppItem(kind string, raw []byte, recordedTime bool) json.RawMes
 		item["type"], item["content"] = "UserMessage", content
 	case "agentMessage":
 		item["type"], item["content"], item["phase"] = "AgentMessage", []map[string]string{{"type": "text", "text": v.Text}}, v.Phase
-		if v.Delivery == "async" && len(v.Questions) > 0 {
+		if v.Delivery == "async" && hasJSONArrayItems(v.Questions) {
 			item["delivery"], item["questions"] = v.Delivery, v.Questions
 			if recordedTime {
 				item["timestamp_recorded"] = true
