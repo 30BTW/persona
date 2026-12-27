@@ -286,6 +286,7 @@ function TranslationChatPicker({
   const [choices, setChoices] = useState<Awaited<ReturnType<typeof larkChatChoices>> | null>(null);
   const [error, setError] = useState("");
   const [failed, setFailed] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const abortRef = useRef<AbortController | null>(null);
 
@@ -293,17 +294,23 @@ function TranslationChatPicker({
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    // Retries keep the loading feedback visible while the new list is in flight.
+    setLoading(true);
     setFailed(false);
     setError("");
     larkChatChoices(getToken(), controller.signal)
       .then((list) => {
-        if (!controller.signal.aborted) setChoices(list);
+        if (!controller.signal.aborted) {
+          setChoices(list);
+          setLoading(false);
+        }
       })
       .catch((e) => {
         if (isAbort(e) || controller.signal.aborted) return;
         setError(errorText(e));
         setFailed(true);
         setChoices([]);
+        setLoading(false);
       });
   }, []);
 
@@ -369,7 +376,7 @@ function TranslationChatPicker({
         </div>
       )}
       <div className="mt-2 max-h-[46vh] overflow-y-auto">
-        {choices === null && !selected.length ? (
+        {loading && rows.length === 0 ? (
           <div className="py-4">
             <Loading label={t("settings-translationsettings.loading")} />
           </div>
@@ -408,7 +415,7 @@ function TranslationChatPicker({
             );
           })
         )}
-        {choices === null && selected.length > 0 && (
+        {loading && rows.length > 0 && (
           <div className="py-2">
             <Loading label={t("settings-translationsettings.loading")} />
           </div>

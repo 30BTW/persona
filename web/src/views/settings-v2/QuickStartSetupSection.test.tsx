@@ -529,6 +529,218 @@ describe("QuickStartSetupSection", () => {
     expect(host.querySelector("[data-onboarding-error]")).toBeNull();
   });
 
+  it("keeps a newer onboarding failure when an in-flight refresh resolves after the mutation fails", async () => {
+    const onboardGets: { resolve: (response: Response) => void }[] = [];
+    const initial = onboardingReply("in_progress", "claude", { computer: "completed" });
+    const stale = onboardingReply("in_progress", "model", { computer: "completed", claude: "completed" });
+    let failComplete = true;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const p = new URL(String(input), "http://localhost").pathname;
+      if (p.endsWith("/onboard-presets") || p.endsWith("/capability-matrix")) return Promise.resolve(json({}, 404));
+      if (p.endsWith("/onboarding")) {
+        return new Promise<Response>((resolve) => { onboardGets.push({ resolve }); });
+      }
+      if (p.endsWith("/onboarding/complete")) {
+        return failComplete ? Promise.resolve(json({ error: "transient" }, 500)) : Promise.resolve(json(initial));
+      }
+      return Promise.resolve(json({}, 404));
+    }));
+
+    await act(async () => root.render(<QuickStartSetupSection manager="assistant-a" onIntegrations={() => {}} />));
+    await flush(3);
+    await act(async () => onboardGets.shift()!.resolve(json(initial)));
+    await flush();
+
+    const refresh = () => host.querySelector<HTMLButtonElement>('[data-testid="quickstart-refresh"]')!;
+    const complete = () => host.querySelector<HTMLButtonElement>('[data-testid="onboarding-complete-claude"]')!;
+
+    // Hold a manual refresh open, then let the complete mutation fail underneath it.
+    await act(async () => refresh().click());
+    await flush(2);
+    const refreshRead = onboardGets.pop()!;
+    await act(async () => complete().click());
+    await flush();
+    expect(host.querySelector("[data-onboarding-error]")).not.toBeNull();
+
+    // The old read settles after the failure: it must not erase the alert or move the step.
+    await act(async () => refreshRead.resolve(json(stale)));
+    await flush();
+    expect(host.querySelector("[data-onboarding-error]")).not.toBeNull();
+    expect(host.querySelector('[data-onboarding-step="claude"]')?.getAttribute("aria-current")).toBe("step");
+
+    // A fresh refresh started after the failure is authoritative and clears it.
+    await act(async () => refresh().click());
+    await flush(2);
+    const recoveryRead = onboardGets.pop()!;
+    await act(async () => recoveryRead.resolve(json(initial)));
+    await flush();
+    expect(host.querySelector("[data-onboarding-error]")).toBeNull();
+    expect(host.querySelector('[data-onboarding-step="claude"]')?.getAttribute("aria-current")).toBe("step");
+  });
+
+  it("keeps a 409 onboarding notice and reconciled step when a stale refresh resolves afterwards", async () => {
+    const onboardGets: { resolve: (response: Response) => void }[] = [];
+    const initial = onboardingReply("in_progress", "claude", { computer: "completed" });
+    const reconciled = onboardingReply("in_progress", "model", { computer: "completed", claude: "completed" });
+    const stale = onboardingReply("in_progress", "first_message", {
+      computer: "completed", claude: "completed", model: "completed",
+    });
+    let conflictOnce = true;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const p = new URL(String(input), "http://localhost").pathname;
+      if (p.endsWith("/onboard-presets") || p.endsWith("/capability-matrix")) return Promise.resolve(json({}, 404));
+      if (p.endsWith("/onboarding")) {
+        return new Promise<Response>((resolve) => { onboardGets.push({ resolve }); });
+      }
+      if (p.endsWith("/onboarding/skip")) {
+        if (conflictOnce) {
+          conflictOnce = false;
+          return Promise.resolve(json({ error: "already settled" }, 409));
+        }
+        return Promise.resolve(json(reconciled));
+      }
+      return Promise.resolve(json({}, 404));
+    }));
+
+    await act(async () => root.render(<QuickStartSetupSection manager="assistant-a" onIntegrations={() => {}} />));
+    await flush(3);
+    await act(async () => onboardGets.shift()!.resolve(json(initial)));
+    await flush();
+
+    const refresh = () => host.querySelector<HTMLButtonElement>('[data-testid="quickstart-refresh"]')!;
+    const skip = () => host.querySelector<HTMLButtonElement>('[data-testid="onboarding-skip-claude"]')!;
+
+    await act(async () => refresh().click());
+    await flush(2);
+    const refreshRead = onboardGets.pop()!;
+
+    // The skip races the open refresh and resolves with a 409; the conflict reconciliation read wins.
+    await act(async () => skip().click());
+    await flush(3);
+    const reconcileRead = onboardGets.pop()!;
+    await act(async () => reconcileRead.resolve(json(reconciled)));
+    await flush();
+    expect(host.querySelector("[data-onboarding-notice]")?.textContent).toContain("another device");
+    expect(host.querySelector('[data-onboarding-step="model"]')?.getAttribute("aria-current")).toBe("step");
+
+    // The superseded refresh lands last: it must not clear the conflict notice or roll back the reconciled step.
+    await act(async () => refreshRead.resolve(json(stale)));
+    await flush();
+    expect(host.querySelector("[data-onboarding-notice]")).not.toBeNull();
+    expect(host.querySelector('[data-onboarding-step="model"]')?.getAttribute("aria-current")).toBe("step");
+  });
+
+  // Bounded seeded interleaving of reads vs onboarding writes: across seeds the refresh starts either before or after
+  // the mutation begins, and the mutation fails with a generic error or a 409. Whichever ordering, a read that began
+  // before the mutation settled must never erase its error/conflict notice or overwrite the reconciled step.
+  it("fences onboarding reads from mutation failures under bounded seeded interleavings", async () => {
+    const STEP_IDS = ["computer", "claude", "model", "first_message"] as const;
+    const mulberry32 = (seed: number) => () => {
+      seed |= 0;
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const SEEDS = 8;
+    let refreshFirstSeen = 0;
+    let mutationFirstSeen = 0;
+    let completeSeen = 0;
+    let conflictSeen = 0;
+    let raced = 0;
+
+    for (let seed = 1; seed <= SEEDS; seed += 1) {
+      const rnd = mulberry32(seed * 104729 + 7);
+      // Cover every combination of failure kind and refresh/mutation start order.
+      const kind = seed % 2 === 0 ? "complete" : "skip";
+      const refreshFirst = seed % 4 < 2;
+      const currentStep = kind === "skip" ? "model" : "claude";
+      const staleStep = STEP_IDS.filter((id) => id !== currentStep)[Math.floor(rnd() * 3)];
+      type Pending = { resolve: (response: Response) => void };
+      const onboardGets: Pending[] = [];
+      let resolveMutation: ((response: Response) => void) | null = null;
+
+      vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+        const p = new URL(String(input), "http://localhost").pathname;
+        if (p.endsWith("/onboard-presets") || p.endsWith("/capability-matrix")) return Promise.resolve(json({}, 404));
+        if (p.endsWith("/onboarding")) {
+          return new Promise<Response>((resolve) => { onboardGets.push({ resolve }); });
+        }
+        if (p.endsWith("/onboarding/complete") || p.endsWith("/onboarding/skip")) {
+          return new Promise<Response>((resolve) => { resolveMutation = resolve; });
+        }
+        return Promise.resolve(json({}, 404));
+      }));
+
+      await act(async () => root.render(<QuickStartSetupSection manager="assistant-a" onIntegrations={() => {}} />));
+      await flush(3);
+      await act(async () => onboardGets.shift()!.resolve(json(onboardingReply("in_progress", "claude", { computer: "completed" }))));
+      await flush();
+
+      const refresh = () => host.querySelector<HTMLButtonElement>('[data-testid="quickstart-refresh"]')!;
+      const action = () => host.querySelector<HTMLButtonElement>(`[data-testid="onboarding-${kind}-claude"]`)!;
+      let refreshRead: Pending;
+      if (refreshFirst) {
+        await act(async () => refresh().click());
+        await flush(2);
+        refreshRead = onboardGets.pop()!;
+        await act(async () => action().click());
+        await flush(1);
+      } else {
+        await act(async () => action().click());
+        await flush(1);
+        await act(async () => refresh().click());
+        await flush(2);
+        refreshRead = onboardGets.pop()!;
+      }
+
+      expect(resolveMutation).not.toBeNull();
+      const failure = kind === "complete"
+        ? json({ error: "transient" }, 500)
+        : json({ error: "already settled" }, 409);
+      await act(async () => resolveMutation!(failure));
+      await flush(2);
+
+      if (kind === "skip") {
+        const reconcileRead = onboardGets.pop()!;
+        await act(async () => reconcileRead.resolve(json(onboardingReply("in_progress", "model", { computer: "completed", claude: "completed" }))));
+        await flush();
+        conflictSeen += 1;
+        expect(host.querySelector("[data-onboarding-notice]")).not.toBeNull();
+      } else {
+        completeSeen += 1;
+        expect(host.querySelector("[data-onboarding-error]")).not.toBeNull();
+      }
+
+      // Settle the stale refresh last, after the mutation failure/conflict already rendered.
+      await act(async () => refreshRead.resolve(json(onboardingReply("in_progress", staleStep, {
+        computer: "completed", claude: "completed", model: "completed",
+      }))));
+      await flush();
+      raced += 1;
+      if (kind === "skip") {
+        expect(host.querySelector("[data-onboarding-notice]")).not.toBeNull();
+        expect(host.querySelector('[data-onboarding-step="model"]')?.getAttribute("aria-current")).toBe("step");
+      } else {
+        expect(host.querySelector("[data-onboarding-error]")).not.toBeNull();
+        expect(host.querySelector('[data-onboarding-step="claude"]')?.getAttribute("aria-current")).toBe("step");
+      }
+
+      if (refreshFirst) refreshFirstSeen += 1; else mutationFirstSeen += 1;
+      act(() => root.unmount());
+      root = createRoot(host);
+      resetManagerChoice();
+      setRosterDefault("assistant-a");
+    }
+
+    // Anti-vacuity: every seed ran the stale-read-after-failure race, and both kinds/orders were exercised.
+    expect(raced).toBe(SEEDS);
+    expect(completeSeen).toBeGreaterThan(0);
+    expect(conflictSeen).toBeGreaterThan(0);
+    expect(refreshFirstSeen).toBeGreaterThan(0);
+    expect(mutationFirstSeen).toBeGreaterThan(0);
+  });
+
   it("aborts the 409 reconciliation read when the assistant switches before it settles", async () => {
     let reconcileSignal: AbortSignal | undefined;
     let onboardGets = 0;

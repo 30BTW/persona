@@ -98,6 +98,7 @@ export function QuickStartSetupSection({ manager, linkedManager, onIntegrations 
   const previewAbortRef = useRef<AbortController | null>(null);
   const applyAbortRef = useRef<AbortController | null>(null);
   const onboardingAbortRef = useRef<AbortController | null>(null);
+  const onboardingMutationSeqRef = useRef(0);
   const previewSeqRef = useRef(0);
   const pendingReceiptRef = useRef<{ key: string; id: string } | null>(null);
 
@@ -120,6 +121,7 @@ export function QuickStartSetupSection({ manager, linkedManager, onIntegrations 
     readAbortRef.current = controller;
     const gen = genRef.current;
     const scope = captureSetupScope(targetManager);
+    const onboardMutationSeq = onboardingMutationSeqRef.current;
     if (silent) patch({ refreshing: true });
 
     const [presetRes, matrixRes, onboardRes] = await Promise.allSettled([
@@ -134,7 +136,9 @@ export function QuickStartSetupSection({ manager, linkedManager, onIntegrations 
     else if (!isAbort(presetRes.reason)) next.presets = mapSliceError(presetRes.reason);
     if (matrixRes.status === "fulfilled") next.matrix = matrixRes.value ? { status: "ready", data: matrixRes.value } : { status: "unsupported" };
     else if (!isAbort(matrixRes.reason)) next.matrix = mapSliceError(matrixRes.reason);
-    if (onboardRes.status === "fulfilled") {
+    // A read that overlapped a mutation must not overwrite its error, notice or state.
+    const onboardMutationCurrent = onboardingMutationSeqRef.current === onboardMutationSeq;
+    if (onboardRes.status === "fulfilled" && onboardMutationCurrent) {
       // A fresh authoritative read clears a stale mutation error or conflict notice the user has since retried/refresh.
       next.onboardingError = "";
       next.onboardingNotice = "";
@@ -145,7 +149,9 @@ export function QuickStartSetupSection({ manager, linkedManager, onIntegrations 
         next.onboarding = { status: "ready", data: reply.state };
         next.resumed = reply.state.status === "in_progress" && reply.state.receipts.length > 0;
       }
-    } else if (!isAbort(onboardRes.reason)) next.onboarding = mapSliceError(onboardRes.reason);
+    } else if (onboardRes.status === "rejected" && !isAbort(onboardRes.reason) && onboardMutationCurrent) {
+      next.onboarding = mapSliceError(onboardRes.reason);
+    }
     patch(next);
   }, [targetManager, isAlive, patch]);
 
@@ -155,6 +161,7 @@ export function QuickStartSetupSection({ manager, linkedManager, onIntegrations 
     abortAll();
     genRef.current += 1;
     previewSeqRef.current += 1;
+    onboardingMutationSeqRef.current = 0;
     pendingReceiptRef.current = null;
     setView(initialState());
     void loadAll();
@@ -229,6 +236,8 @@ export function QuickStartSetupSection({ manager, linkedManager, onIntegrations 
     onboardingAbortRef.current?.abort();
     const controller = new AbortController();
     onboardingAbortRef.current = controller;
+    // A read already in flight is stale once a mutation starts.
+    onboardingMutationSeqRef.current += 1;
     const receiptKey = `${targetManager}:${action}:${stepId ?? ""}`;
     const receiptId = pendingReceiptRef.current?.key === receiptKey
       ? pendingReceiptRef.current.id
@@ -240,9 +249,12 @@ export function QuickStartSetupSection({ manager, linkedManager, onIntegrations 
         : await settleOnboardingStep(scope, action, stepId!, receiptId, controller.signal);
       if (!isAlive(scope, gen) || controller.signal.aborted) return;
       pendingReceiptRef.current = null;
+      onboardingMutationSeqRef.current += 1;
       patch({ onboardingBusy: null, resumed: false, onboarding: reply.state.enabled ? { status: "ready", data: reply.state } : { status: "disabled" } });
     } catch (err) {
       if (isAbort(err) || !isAlive(scope, gen)) return;
+      // This failure is newer than any read in flight.
+      onboardingMutationSeqRef.current += 1;
       const kind = classifySetupError(err);
       if (kind === "forbidden") {
         pendingReceiptRef.current = null;
