@@ -169,6 +169,7 @@
         "web/src/views/shell/navigation/SidebarRail.tsx": {"containers": ["SidebarRail"]},
         "web/src/views/SidebarPageList.tsx": {"containers": ["SidebarPageList"], "builders": ["openPageMenu", "groupMenu"]},
         "web/src/views/SidebarParts.tsx": {"builders": ["morePagesMenu"]},
+        "web/src/views/shell/overlays/MacChrome.tsx": {"containers": ["MacBayTools"]},
         "web/src/views/shell/overlays/Palette.tsx": {"containers": ["PaletteView"], "builders": ["commands", "extra"]},
         "web/src/views/palette/TerminalPlaces.ts": {"builders": ["terminalCommands"]},
         "web/src/views/palette/ExtensionDiscoverSection.tsx": {"bindings": ["ExtensionOfferResultRow"]},
