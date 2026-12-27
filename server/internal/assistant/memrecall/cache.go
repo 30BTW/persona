@@ -25,13 +25,22 @@ func CacheRefreshReasonFromContext(ctx context.Context) string {
 	return reason
 }
 
+// ReadOutcome separates the authority of a completed read from the need to retry.
+type ReadOutcome uint8
+
+const (
+	ReadComplete ReadOutcome = iota
+	ReadPartial              // At least one provider answered, possibly with no entries.
+	ReadFailed               // No provider answered; a previous batch may still be used.
+)
+
 // BatchCache caches the merged batch of a generation-versioned memory source with
 // event-driven invalidation, calendar day-rollover refresh, 15m fallback TTL,
 // stale-while-revalidate retention on same-generation failures (up to CacheStaleMax)
 // and bounded exponential retry backoff (10s -> 20s -> 30s).
 // All fields are unexported; construct with NewBatchCache.
 type BatchCache[T any] struct {
-	read         func(context.Context) (T, bool)
+	read         func(context.Context) (T, ReadOutcome)
 	gen          func() uint64
 	nonEmpty     func(T) bool
 	now          func() time.Time
@@ -53,11 +62,11 @@ type BatchCache[T any] struct {
 	pendingCtx     context.Context
 }
 
-// NewBatchCache constructs a BatchCache. read returns the batch and whether any source
-// failed; gen returns the current source configuration generation; nonEmpty reports
+// NewBatchCache constructs a BatchCache. read returns a batch and its outcome;
+// gen returns the current source configuration generation; nonEmpty reports
 // whether a batch holds entries worth retaining stale; now overrides time.Now when non-nil.
 func NewBatchCache[T any](
-	read func(context.Context) (T, bool),
+	read func(context.Context) (T, ReadOutcome),
 	gen func() uint64,
 	nonEmpty func(T) bool,
 	now func() time.Time,
@@ -205,7 +214,7 @@ func (c *BatchCache[T]) current(ctx context.Context, requireFreshInv bool) (T, b
 func (c *BatchCache[T]) runRead(ctx context.Context, gen, inv uint64, done chan struct{}) {
 	reason := CacheRefreshReasonFromContext(ctx)
 	token := captureCacheReadToken(gen, inv)
-	b, failed := c.read(ctx)
+	b, outcome := c.read(ctx)
 	c.mu.Lock()
 	if c.guardCommits && c.cacheReadTokenChangedLocked(token) {
 		nextReason := CacheRefreshEvent
@@ -222,27 +231,25 @@ func (c *BatchCache[T]) runRead(ctx context.Context, gen, inv uint64, done chan 
 	}
 	now := c.now()
 	sameGen := !c.at.IsZero() && c.lastGen == gen
-	switch {
-	case !failed:
-		c.batch, c.failed, c.failures, c.goodAt, c.staleSince = b, false, 0, now, time.Time{}
-	case sameGen && !c.failed && c.nonEmpty != nil && c.nonEmpty(c.batch) && !c.goodAt.IsZero():
-		c.failed = true
-		c.failures = 1
-		c.staleSince = now
-	case CacheShouldKeepStale(sameGen, c.nonEmpty != nil && c.nonEmpty(c.batch), c.staleSince, now):
-		c.failed = true
+	c.failed = outcome != ReadComplete
+	if !sameGen || !c.failed {
+		c.failures = 0
+	}
+	if c.failed {
 		c.failures++
-	default:
-		if sameGen {
-			c.failures++
-			if !c.staleSince.IsZero() && now.Sub(c.staleSince) > CacheStaleMax {
-				var zero T
-				b = zero
-			}
-		} else {
-			c.failures = 1
+	}
+	if outcome != ReadFailed {
+		// A successful empty source can withdraw entries. Never roll its
+		// answer back just because a different provider needs a retry.
+		c.batch, c.goodAt, c.staleSince = b, now, time.Time{}
+	} else {
+		if c.staleSince.IsZero() && !c.goodAt.IsZero() {
+			c.staleSince = now
 		}
-		c.batch, c.failed, c.goodAt, c.staleSince = b, true, time.Time{}, time.Time{}
+		if !CacheShouldKeepStale(sameGen, c.nonEmpty != nil && c.nonEmpty(c.batch), c.staleSince, now) {
+			var zero T
+			c.batch, c.goodAt, c.staleSince = zero, time.Time{}, time.Time{}
+		}
 	}
 	c.at, c.lastGen, c.lastInv, c.lastReason = now, gen, inv, reason
 	var nextDone chan struct{}

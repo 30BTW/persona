@@ -31,7 +31,7 @@ func (f *fakeBatchSource) advance(d time.Duration) {
 	f.mu.Unlock()
 }
 
-func (f *fakeBatchSource) read(_ context.Context) ([]string, bool) {
+func (f *fakeBatchSource) read(_ context.Context) ([]string, ReadOutcome) {
 	f.mu.Lock()
 	f.reads++
 	n, b, failed, hook := f.reads, slices.Clone(f.batch), f.failed, f.onRead
@@ -39,7 +39,10 @@ func (f *fakeBatchSource) read(_ context.Context) ([]string, bool) {
 	if hook != nil {
 		hook(n)
 	}
-	return b, failed
+	if failed {
+		return b, ReadFailed
+	}
+	return b, ReadComplete
 }
 
 func (f *fakeBatchSource) generation() uint64 {
@@ -379,7 +382,7 @@ func TestBatchCacheNotifyChangeCancellation(t *testing.T) {
 	var readsMu sync.Mutex
 	reads := 0
 	c := NewBatchCache(
-		func(ctx context.Context) ([]string, bool) {
+		func(ctx context.Context) ([]string, ReadOutcome) {
 			readsMu.Lock()
 			reads++
 			n := reads
@@ -388,9 +391,9 @@ func TestBatchCacheNotifyChangeCancellation(t *testing.T) {
 				close(started)
 				<-ctx.Done()
 				canceledInRead <- true
-				return nil, true
+				return nil, ReadFailed
 			}
-			return []string{"unexpected"}, false
+			return []string{"unexpected"}, ReadComplete
 		},
 		func() uint64 { return 1 },
 		func(b []string) bool { return len(b) > 0 },
@@ -446,7 +449,7 @@ func TestBatchCacheEventDrivenAndDayRollover(t *testing.T) {
 		batch: []string{"entry-initial"},
 	}
 	c := NewBatchCache(
-		func(rctx context.Context) ([]string, bool) {
+		func(rctx context.Context) ([]string, ReadOutcome) {
 			reasonsMu.Lock()
 			reasons = append(reasons, CacheRefreshReasonFromContext(rctx))
 			reasonsMu.Unlock()

@@ -1873,14 +1873,16 @@ A malformed `where`/`who`/`when` block, an unknown `mode`/place kind/executor/ev
   included) is dropped alone, never repaired, and an id seen before is dropped too; the rest of the page is kept.
 - **Errors**: the base error codes, or `not_ready` (the entries are not loaded yet) and `failed` with a one-line
   message. A timeout, an answer that is too large, a page whose own fields (`entries` as an array, `tagged`, `has_more`,
-  `after`, `standing_bytes`) do not hold to the schema, a program that does not run, and every error mean the assemblies use
-  none of the extension's entries until the next read and log why. It never falls back to the extension's text.
+  `after`, `standing_bytes`) do not hold to the schema, or a program that does not run fails that contribution.
+  The manager logs the failure and commits the providers that answered, even if they returned no entries. A failed
+  provider cannot roll back another provider's corrections or withdrawals. Only when none answered can the previous
+  nonempty batch survive, for at most 15 minutes from the first such failure in the same configuration. The manager
+  never falls back to the extension's text.
 - **Who calls**: the manager only, for the owner's personal assemblies; no other extension, device or token can.
-- **How often**: every contribution that is on is read in one go, page by page, and the merged result is kept for a
-  minute (`memoryExtensionFresh`), so a burst of messages, triaged Inbox items and started Agents asks each extension
-  once. Any change to an extension (install, upgrade, removal, a switch, its settings) reads again at the next assembly;
-  a read in which a source failed (or the extensions had not started) is kept 10 seconds only (`memoryExtensionRetry`),
-  so `not_ready` is asked again soon without each message of a burst waiting out a source that does not answer. One
+- **How often**: `memory.changed` triggers a refresh, with a 15-minute fallback (`memoryExtensionFresh`) and a
+  refresh on day rollover. Any configuration change (install, upgrade, removal, a switch, settings) reads again
+  at the next assembly. If any provider failed, the next assembly can retry after 10 seconds
+  (`memoryExtensionRetry`), then 20 and at most 30 seconds until a complete read succeeds. One
   read runs at a time, in the background: once the result is older than that, an assembly still uses it and the read
   for the next one starts; only an assembly with no result of the current extensions (the first read, or right after
   a change) waits, for at most 3 seconds (`memoryExtensionWait`), and goes without the extension's entries after that;
