@@ -717,17 +717,21 @@ func readRegularBounded(path string, limit int64) ([]byte, error) {
 }
 
 func (w *nodeWorker) nlmDownload(ctx context.Context, notebook, artifact, kind string) (nlmSet, error) {
+	if err := ctx.Err(); err != nil {
+		return nlmSet{}, err
+	}
 	if !nlmID.MatchString(notebook) || !nlmID.MatchString(artifact) {
 		return nlmSet{}, errors.New("NotebookLM ID 不对")
 	}
 	if kind != "flashcards" && kind != "quiz" {
 		return nlmSet{}, errors.New("只能读闪卡或测验")
 	}
-	base := w.data
-	if base == "" {
-		base = os.TempDir()
-	} else if err := os.MkdirAll(base, 0o700); err != nil {
-		return nlmSet{}, err
+	base := strings.TrimSpace(w.data)
+	if base != "" {
+		base = filepath.Clean(base)
+		if err := os.MkdirAll(base, 0o700); err != nil {
+			return nlmSet{}, err
+		}
 	}
 	dir, err := os.MkdirTemp(base, "nlm-")
 	if err != nil {

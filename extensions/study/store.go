@@ -30,18 +30,22 @@ const (
 )
 
 const (
-	stateVersion  = 1
-	maxCards      = 20000
-	maxDrafts     = 400
-	maxReviews    = 20000
-	maxFront      = 600
-	maxBack       = 2000
-	maxTopic      = 80
-	maxAttempts   = 5000
-	maxExercises  = 100
-	maxGuides     = 100
-	maxStateBytes = 128 << 20
+	stateVersion = 1
+	maxCards     = 20000
+	maxDrafts    = 400
+	maxReviews   = 20000
+	maxFront     = 600
+	maxBack      = 2000
+	maxTopic     = 80
+	maxAttempts  = 5000
+	maxExercises = 100
+	maxGuides    = 100
+	// Sized above a full-capacity serialized CJK deck (maxCards full-length cards plus drafts,
+	// reviews, attempts, exercises, and guides) and enforced symmetrically on save and load.
+	maxStateBytes = 256 << 20
 )
+
+var errStateTooLarge = errors.New("复习记录超出大小上限")
 
 // Source says where a card or draft came from.
 type Source struct {
@@ -142,8 +146,15 @@ func (s state) clone() state {
 }
 
 func loadState(path string) (state, error) {
+	return loadStateWithLimit(path, maxStateBytes)
+}
+
+func loadStateWithLimit(path string, limit int) (state, error) {
 	if path == "" {
 		return emptyState(), nil
+	}
+	if limit < 0 {
+		return state{}, errStateTooLarge
 	}
 	fi, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -167,12 +178,15 @@ func loadState(path string) (state, error) {
 	if !os.SameFile(fi, fi2) || !fi2.Mode().IsRegular() {
 		return state{}, errors.New("复习记录文件损坏，没法读")
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxStateBytes+1))
+	if fi2.Size() > int64(limit) {
+		return state{}, errStateTooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	if err != nil {
 		return state{}, err
 	}
-	if len(data) > maxStateBytes {
-		return state{}, errors.New("复习记录文件损坏，没法读")
+	if len(data) > limit {
+		return state{}, errStateTooLarge
 	}
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -246,12 +260,22 @@ func loadState(path string) (state, error) {
 
 // saveState writes atomically: a temporary file in the same directory, synced, then renamed over path.
 func saveState(path string, s state) error {
+	return saveStateWithLimit(path, s, maxStateBytes)
+}
+
+func saveStateWithLimit(path string, s state, limit int) error {
 	if path == "" {
 		return nil
+	}
+	if limit < 0 {
+		return errStateTooLarge
 	}
 	data, err := json.Marshal(s)
 	if err != nil {
 		return err
+	}
+	if len(data) > limit {
+		return errStateTooLarge
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
