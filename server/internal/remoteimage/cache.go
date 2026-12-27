@@ -2,6 +2,7 @@ package remoteimage
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"math"
 	"os"
@@ -184,7 +185,9 @@ func (c *diskCache) size() int64 {
 // directory, so files removed by hand or another process are not counted twice).
 func (c *diskCache) trim() {
 	files := c.list()
-	slices.SortFunc(files, func(a, b cached) int { return a.used.Compare(b.used) })
+	slices.SortFunc(files, func(a, b cached) int {
+		return cmp.Or(a.used.Compare(b.used), strings.Compare(a.name, b.name))
+	})
 	var total int64
 	for _, f := range files {
 		total += f.size

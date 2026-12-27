@@ -791,3 +791,93 @@ func TestRapidPerCallerLimiterCapAndExpiryInvariants(t *testing.T) {
 		}
 	})
 }
+
+func TestFailedLatelyBackwardClockAndMakeNilGetterAndEmptyProfileSnap(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	f := New(Options{Profile: Avatars, CacheDir: t.TempDir(), now: func() time.Time { return now }})
+
+	// Nil getter must return CodeBadURL synchronously rather than panicking in a goroutine.
+	if _, err := f.Make(t.Context(), "phone", "telegram", "a.nil", 128, nil); code(err) != CodeBadURL {
+		t.Fatalf("Make with nil getter = %v, want %s", err, CodeBadURL)
+	}
+
+	// Empty Profile.Sizes must not panic in Snap.
+	if got := (Profile{DefaultSize: 128}).Snap(64); got != 128 {
+		t.Fatalf("Profile{DefaultSize:128}.Snap(64) = %d, want 128", got)
+	}
+	if got := (Profile{}).Snap(64); got != 64 {
+		t.Fatalf("Profile{}.Snap(64) = %d, want 64", got)
+	}
+
+	// Failed fetch cached at now must expire if wall clock steps backward (remaining TTL > failedFor).
+	bad := func(context.Context) ([]byte, error) { return nil, errors.New("transient") }
+	good := func(context.Context) ([]byte, error) { return pngBytes(t, 64, 64, false), nil }
+	if _, err := f.Make(t.Context(), "phone", "telegram", "a.back", 128, bad); code(err) != CodeFetchFailed {
+		t.Fatalf("initial Make = %v, want %s", err, CodeFetchFailed)
+	}
+	now = now.Add(-10 * time.Minute)
+	if _, err := f.Make(t.Context(), "phone", "telegram", "a.back", 128, good); err != nil {
+		t.Fatalf("Make after backward clock step = %v, want failure cache invalidated", err)
+	}
+}
+
+func TestDiskCacheTrimTieBreaksDeterministically(t *testing.T) {
+	dir := t.TempDir()
+	// 20 files of ~100 bytes each = ~2000 bytes; cap at 1000 -> trim to 800 (keeps 8 newest/largest names).
+	c := &diskCache{dir: dir, max: 1000, logf: func(string, ...any) {}}
+	payload := bytes.Repeat([]byte("x"), 80)
+	sameTime := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	for i := range 20 {
+		name := fmt.Sprintf("f-%02d", i)
+		p := c.path(name)
+		if err := os.WriteFile(p, append([]byte("image/png 1 1\n"), payload...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, sameTime, sameTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.trim()
+	// Eviction must drop the lexicographically smallest tied names first (f-00..), keeping f-19.
+	if _, err := os.Stat(c.path("f-00")); !os.IsNotExist(err) {
+		t.Fatalf("expected smallest tied file f-00 to be evicted, stat err=%v", err)
+	}
+	if _, err := os.Stat(c.path("f-19")); err != nil {
+		t.Fatalf("expected largest tied file f-19 to be retained, stat err=%v", err)
+	}
+}
+
+func TestRapidFailedLatelyAndProfileSnap(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		now := time.Unix(1_700_000_000, 0)
+		f := New(Options{Profile: Avatars, now: func() time.Time { return now }})
+		rememberedAt := now
+		f.remember("https://img.test/a.png", fail(CodeFetchFailed, http.StatusBadGateway, "boom"))
+
+		delta := time.Duration(rapid.Int64Range(-int64(time.Hour), int64(time.Hour)).Draw(rt, "deltaNs"))
+		now = rememberedAt.Add(delta)
+		got := f.failedLately("https://img.test/a.png")
+		wantCached := delta >= 0 && delta < failedFor
+		if (got != nil) != wantCached {
+			rt.Fatalf("failedLately(delta=%v) cached=%v, want %v", delta, got != nil, wantCached)
+		}
+
+		sizes := rapid.SliceOfN(rapid.IntRange(1, 4096), 0, 6).Draw(rt, "sizes")
+		defSize := rapid.IntRange(0, 1024).Draw(rt, "defaultSize")
+		reqSize := rapid.IntRange(-64, 8192).Draw(rt, "reqSize")
+		p := Profile{Sizes: sizes, DefaultSize: defSize}
+		snapped := p.Snap(reqSize)
+		if reqSize <= 0 && snapped != defSize {
+			rt.Fatalf("Snap(%d) = %d, want DefaultSize %d", reqSize, snapped, defSize)
+		}
+		if reqSize > 0 && len(sizes) == 0 {
+			want := defSize
+			if want <= 0 {
+				want = reqSize
+			}
+			if snapped != want {
+				rt.Fatalf("empty Sizes Snap(%d) = %d, want %d", reqSize, snapped, want)
+			}
+		}
+	})
+}
