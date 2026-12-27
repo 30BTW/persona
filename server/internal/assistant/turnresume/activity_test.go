@@ -1,13 +1,16 @@
 package turnresume
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // longTurn is an owner turn admitted age before the manager started, whose last
@@ -191,4 +194,37 @@ func TestSweepNotifiesTurnAfterRepeatedFollowUps(t *testing.T) {
 	}
 	h.sweepTwice(t, started)
 	h.expect(t, db.TurnNeedsManual, 0, 1)
+}
+
+// Only a turn at work when the restart killed its command is continued, never an old one.
+func TestSweepResumesKilledCommandOnlyWhenRecent(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		rest, stopped time.Duration // before the manager started: the last recorded work, the restart that stopped it
+		state         string
+		sends, notice int
+	}{
+		{"at work", time.Minute, time.Minute, db.TurnResuming, 1, 0},
+		{"at work on one long command", 41 * time.Minute, time.Second, db.TurnResuming, 1, 0},
+		{"at rest for hours", 3 * time.Hour, 3 * time.Hour, db.TurnNeedsManual, 0, 1},
+		{"at rest for days", 72 * time.Hour, 72 * time.Hour, db.TurnNeedsManual, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started := time.Now()
+			h := longTurn(started, tc.rest+time.Hour, tc.rest)
+			h.fh.execution.StopCause = proto.StopRestart
+			code, ran, at := -1, max(9*time.Second, tc.rest-tc.stopped).Milliseconds(), started.Add(-tc.stopped)
+			h.fh.items = append(h.fh.items,
+				proto.Item{ID: "abort", Seq: 13, TS: at, Role: "system", Kind: proto.KindNotice, Text: transcript.InterruptedNotice},
+				proto.Item{ID: "c#0", Seq: 14, TS: at, Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", ToolUseID: "c", ToolInput: json.RawMessage(`{"command":"make report"}`)},
+				proto.Item{ID: "c#1", Seq: 14, TS: at, Role: "user", Kind: proto.KindToolResult, ToolUseID: "c", Outcome: &proto.ToolOutcome{ExitCode: &code, DurationMS: &ran}})
+			h.sweepTwice(t, started)
+			h.expect(t, tc.state, tc.sends, tc.notice)
+			if tc.sends == 1 {
+				if text, _ := h.fh.sentParams[0]["text"].(string); !strings.Contains(text, "make report") {
+					t.Fatalf("the continuation does not name the command: %q", text)
+				}
+			}
+		})
+	}
 }

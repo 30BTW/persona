@@ -77,6 +77,7 @@ func (b TurnResumeBoundary) FailedBefore() bool { return b.failedBefore }
 // LastActivity is when the turn last showed work of its own: the owner's input, model
 // output, a tool call or its result. Notices, errors, placeholders and results written for
 // killed calls do not count, since a restarted runtime can add them to a long-dead turn.
+// The interruption by the restart itself does: the turn was at work until then.
 // It is zero when the transcript carries no time for any of these.
 func (b TurnResumeBoundary) LastActivity() time.Time { return b.lastActivity }
 
@@ -223,12 +224,17 @@ func IsSystemTurnID(id string) bool {
 // unexported so the verdict adds no exported record to the frozen transcript package;
 // the assistant layer reads it through the accessors.
 type TurnResumeDanglingCall struct {
-	name    string
-	summary string
+	name      string
+	summary   string
+	atRestart bool
 }
 
 func (c TurnResumeDanglingCall) Name() string    { return c.name }
 func (c TurnResumeDanglingCall) Summary() string { return c.summary }
+
+// EndedAtRestart reports that the runtime recorded the end of this command behind the
+// interruption of the restart: it was at work in the turn when the restart killed it.
+func (c TurnResumeDanglingCall) EndedAtRestart() bool { return c.atRestart }
 
 // The scan phase separates the owner's own interrupted segment from Persona-generated rounds that
 // may have been inserted after the kill and from the single fenced continuation prompt. Untyped
@@ -311,6 +317,7 @@ func assessTurnResume(items []proto.Item, ownerID string, wantHash []byte, cause
 	continuationAnswered := false
 	silentFinish := false
 	reactionFinish := -1
+	interruptedAt := 0 // the notice of the restart that stopped the turn
 	if systemTurn {
 		reactionFinish = silentReactionIndex(items[ownerIndex:])
 	}
@@ -319,18 +326,28 @@ func assessTurnResume(items []proto.Item, ownerID string, wantHash []byte, cause
 			if ownerAnswered || continuationAnswered || silentFinish {
 				// A short-circuit cancel/interrupt emitted after a completed silent
 				// supervision_finish or final answer does not undo the completed turn.
+				// Nor does the end of a command the restart killed behind it.
+				if phase == phaseOwner && cause == proto.StopRestart && restartTail(it, items[ownerIndex+offset+2:], uses, results) {
+					break
+				}
 				continue
 			}
 			// A runtime can report the restart itself as an interrupt. Only the
 			// trailing notice can belong to this stop. Keep it as the checkpoint
 			// so settlement recognizes it after the process clears its stop cause.
-			atRestart := cause == proto.StopRestart && restartTail(items[ownerIndex+offset+2:])
+			atRestart := cause == proto.StopRestart && restartTail(it, items[ownerIndex+offset+2:], uses, results)
 			atClaim := continuationID != "" && checkpointSeq > 0 && it.Seq == checkpointSeq
 			if phase != phaseOwner || (!atClaim && !atRestart) {
 				return out, TurnResumeStopped
 			}
 			out.lastSeq, out.lastItemID = it.Seq, it.ID
 			if atRestart {
+				interruptedAt = it.Seq
+				// The runtime interrupts only a turn at work, however long ago the
+				// transcript last showed any of it: one command can run for an hour.
+				if it.TS.After(out.lastActivity) {
+					out.lastActivity = it.TS
+				}
 				break
 			} // maintenance after the abort is not another checkpoint
 			continue
@@ -474,8 +491,9 @@ func assessTurnResume(items []proto.Item, ownerID string, wantHash []byte, cause
 		result, ok := results[id]
 		if !ok || result.Seq < use.Seq || unknownToolOutcome(result) {
 			dangling = append(dangling, TurnResumeDanglingCall{
-				name:    canonicalAutoResumeToolName(use.ToolName),
-				summary: summarizeToolInput(use.ToolInput),
+				name:      canonicalAutoResumeToolName(use.ToolName),
+				summary:   summarizeToolInput(use.ToolInput),
+				atRestart: ok && interruptedAt > 0 && result.Seq > interruptedAt,
 			})
 		}
 	}
@@ -540,7 +558,7 @@ func unknownToolOutcome(result proto.Item) bool {
 	}
 	if o.ExitCode != nil {
 		switch *o.ExitCode {
-		case 130, 137, 143: // ended by SIGINT, SIGKILL or SIGTERM
+		case -1, 130, 137, 143: // Codex ended it, or SIGINT, SIGKILL or SIGTERM did
 			return true
 		}
 	}
@@ -695,13 +713,39 @@ func isPlainHumanFollowup(it proto.Item) bool {
 	return strings.TrimSpace(compat.StripSnapshotBlocks(it.Text)) != ""
 }
 
-// A restart may leave bookkeeping after the interruption. A second stop,
-// new work or an unrecognized notice cannot attest the same interruption.
-func restartTail(items []proto.Item) bool {
+// A restart may leave bookkeeping after the interruption, and the end of a command
+// it killed (#8868). A second stop, new work or an unrecognized notice cannot attest
+// the same interruption. The commands join the turn's calls, so the caller still
+// judges what an unfinished one may have done.
+func restartTail(notice proto.Item, items []proto.Item, uses, results map[string]proto.Item) bool {
+	open := map[string]bool{} // commands first recorded here, by their end
 	for _, it := range items {
-		if meta, _ := IsCompactionMetaItem(it); !meta && !IsServerRestartNotice(it) {
-			return false
+		switch it.Kind {
+		case proto.KindToolUse:
+			if _, seen := uses[it.ToolUseID]; seen || it.ToolUseID == "" || it.ToolName != "Bash" {
+				return false
+			}
+			uses[it.ToolUseID], open[it.ToolUseID] = it, true
+		case proto.KindToolResult:
+			_, called := uses[it.ToolUseID]
+			if _, ended := results[it.ToolUseID]; !called || ended || open[it.ToolUseID] && !ranBefore(it, notice.TS) {
+				return false
+			}
+			results[it.ToolUseID] = it
+			delete(open, it.ToolUseID)
+		default:
+			if meta, _ := IsCompactionMetaItem(it); !meta && !IsServerRestartNotice(it) {
+				return false
+			}
 		}
 	}
-	return true
+	return len(open) == 0
+}
+
+// ranBefore reports that the call result ends had started by at. A result without a
+// recorded duration does not tell.
+func ranBefore(result proto.Item, at time.Time) bool {
+	o := result.Outcome
+	return o != nil && o.DurationMS != nil && !at.IsZero() && !result.TS.IsZero() &&
+		!result.TS.Add(-time.Duration(*o.DurationMS)*time.Millisecond).After(at)
 }

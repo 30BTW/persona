@@ -642,6 +642,9 @@ func (c *Component) resumeBlocker(ctx context.Context, t db.TurnExecution, conv 
 		return "unsupported assistant engine"
 	}
 	for _, call := range b.DanglingCalls() {
+		if call.EndedAtRestart() {
+			continue // the continuation names it and has the model check its effect first
+		}
 		switch call.Name() {
 		case "Read", "Glob", "Grep":
 			// The built-in file reads and searches can be repeated safely.

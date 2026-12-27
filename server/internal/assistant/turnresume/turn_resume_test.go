@@ -1205,6 +1205,9 @@ func TestRestartInterruptedNoticeRecovery(t *testing.T) {
 		{"new input", proto.StopRestart, proto.StopRestart, db.TurnCancelled, 0},
 		{"answered", proto.StopRestart, proto.StopRestart, db.TurnDone, 0},
 		{"unsafe tool", proto.StopRestart, proto.StopRestart, db.TurnNeedsManual, 0},
+		{"command ended behind the notice", proto.StopRestart, proto.StopRestart, db.TurnResuming, 1},
+		{"command killed behind the notice", proto.StopRestart, proto.StopRestart, db.TurnResuming, 1},
+		{"command killed behind an answer", proto.StopRestart, proto.StopRestart, db.TurnDone, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newResumeHarness()
@@ -1219,12 +1222,22 @@ func TestRestartInterruptedNoticeRecovery(t *testing.T) {
 				old := notice
 				old.ID, old.Seq = "old", 13
 				h.fh.items = append(h.fh.items, old)
-			case "answered":
+			case "answered", "command killed behind an answer":
 				h.fh.items = append(h.fh.items, proto.Item{ID: "answer", Seq: 13, Role: "assistant", Kind: proto.KindText, Text: "All done."})
 			case "unsafe tool":
 				h.fh.items = append(h.fh.items, proto.Item{ID: "write", Seq: 13, Role: "assistant", Kind: proto.KindToolUse, ToolName: "Write", ToolUseID: "w"})
 			}
+			notice.TS = time.Now().Add(-time.Minute)
 			h.fh.items = append(h.fh.items, notice)
+			if strings.HasPrefix(tc.name, "command ") {
+				code, ran := 0, int64(9000)
+				if strings.Contains(tc.name, "killed") {
+					code = -1
+				}
+				h.fh.items = append(h.fh.items,
+					proto.Item{ID: "c#0", Seq: 15, TS: notice.TS, Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", ToolUseID: "c"},
+					proto.Item{ID: "c#1", Seq: 15, TS: notice.TS, Role: "user", Kind: proto.KindToolResult, ToolUseID: "c", Outcome: &proto.ToolOutcome{ExitCode: &code, DurationMS: &ran}})
+			}
 			if tc.name == "new input" {
 				h.fh.items = append(h.fh.items, proto.Item{ID: "new", Seq: 15, Role: "user", Kind: proto.KindText, ClientMsgID: "other", Text: "New question"})
 			}
