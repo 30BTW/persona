@@ -3,7 +3,6 @@ package node
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -26,24 +25,18 @@ import (
 // Assistant Bash gate for skill command gates and lark-cli (docs/assistant/assistant.md, #25228).
 // Gated calls follow their rules/risk levels; secret exposure and Inbox limits always deny; other commands pass through.
 
-// larkGate decides an assistant Bash call (see the top of the file); nil leaves it to the usual permission flow.
-func (n *Node) larkGate(ctx context.Context, in hookInput, ix proto.Interaction) (any, error) {
-	var a struct {
-		Command string `json:"command"`
-	}
-	if json.Unmarshal(in.ToolInput, &a) != nil || a.Command == "" {
-		return nil, nil
-	}
-	out, err := n.larkCheckOutcomeWithMode(ctx, string(in.SessionID), in.Cwd, a.Command, ix, in.PermissionMode)
+// larkGate decides command, an assistant Bash call's (see the top of the file); zero leaves it to the usual permission flow.
+func (n *Node) larkGate(ctx context.Context, in hookInput, command string, ix proto.Interaction) (hooks.Decision, error) {
+	out, err := n.larkCheckOutcomeWithMode(ctx, string(in.SessionID), in.Cwd, command, ix, in.PermissionMode)
 	if err != nil || out.decision == "" {
-		return nil, err
+		return hooks.Decision{}, err
 	}
 	if out.decision == "allow" && out.card.Kind != proto.LarkThroughCard {
 		if guest, _, _, _, _ := n.guestSessionInfo(string(in.SessionID), in.Cwd); guest {
-			return nil, nil
+			return hooks.Decision{}, nil
 		}
 	}
-	return preToolDecision(out.decision, out.reason), nil
+	return hooks.ParseDecision(out.decision, out.reason), nil
 }
 
 // larkCheckOutcome carries the full decision details from larkCheckOutcome for callers that apply edited text or
@@ -691,12 +684,6 @@ func (n *Node) confirmLark(ctx context.Context, session string, ix proto.Interac
 		editedFrom: editedFrom,
 		approvalID: res.ApprovalID,
 	}, nil
-}
-
-func preToolDecision(decision, reason string) any {
-	return map[string]any{"hookSpecificOutput": map[string]any{
-		"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason,
-	}}
 }
 
 func (n *Node) larkAlways(session, pattern string) bool {
