@@ -21,7 +21,8 @@ import {
   buildReorganizePayload,
   buildTaskWorkspaceBoardPath,
   KANBAN_UNASSIGNED_COLUMN_KEY,
-  kanbanStatusLabelKey
+  kanbanStatusLabelKey,
+  normalizeKanbanStatusKey
 } from '../entry/src/main/ets/core/TodoKanban.ts';
 
 import {
@@ -461,6 +462,84 @@ test('TodoKanban enforces allowedTodoIds in local fallback, merges aliased statu
   assert.deepEqual(inProgCol.cards.map((c) => c.id), ['t1', 't2']);
   assert.equal(inProgCol.totalCount, 2);
   assert.equal(inProgCol.visibleCount, 2);
+});
+
+test('TodoKanban keeps cancelled and hidden done tasks out of open todo/direction columns and deduplicates repeated entries', () => {
+  const visibleOrder = TODO_BOARD_SECTION_KEYS.slice(0, 8); // omits "cancelled", matching TodoKanbanBoard.ets
+  const openOnlyOrder = TODO_BOARD_SECTION_KEYS.slice(0, 7); // omits "done" and "cancelled"
+  assert.equal(normalizeKanbanStatusKey('cancelled', visibleOrder), 'cancelled');
+  assert.equal(normalizeKanbanStatusKey('canceled', visibleOrder), 'cancelled');
+  assert.equal(normalizeKanbanStatusKey('done', openOnlyOrder), 'done');
+  assert.equal(normalizeKanbanStatusKey('completed', openOnlyOrder), 'done');
+
+  const lookups = [
+    { id: 't_open', title: 'Open task', notes: '', done: false, statusKey: 'todo', directionId: 'dir_a', directionName: 'Dir A', partOf: '', priority: '', dueLabel: '', updatedAt: '', hasPendingDecision: false },
+    { id: 't_cancel', title: 'Cancelled task', notes: '', done: false, statusKey: 'cancelled', directionId: 'dir_a', directionName: 'Dir A', partOf: '', priority: '', dueLabel: '', updatedAt: '', hasPendingDecision: false },
+    { id: 't_done', title: 'Done task', notes: '', done: true, statusKey: 'done', directionId: 'dir_a', directionName: 'Dir A', partOf: '', priority: '', dueLabel: '', updatedAt: '', hasPendingDecision: false }
+  ];
+
+  // 1. Server board with cancelled group + duplicate entries under standard 8-column visibleOrder
+  const serverBoard = {
+    status_groups: [
+      { key: 'todo', total_count: 1, visible_count: 1, entries: [{ todo_id: 't_open' }, { todo_id: 't_open' }] },
+      { key: 'cancelled', total_count: 1, visible_count: 1, entries: [{ todo_id: 't_cancel' }] },
+      { key: 'done', total_count: 1, visible_count: 1, entries: [{ todo_id: 't_done' }, { todo_id: 't_done' }] }
+    ],
+    direction_groups: [
+      { direction_id: 'dir_a', label: 'Dir A', counts: { needs_you: 0, in_progress: 0, pending_review: 0, waiting: 0, done: 1, total: 2 }, todo_ids: ['t_open', 't_cancel', 't_done'] }
+    ]
+  };
+  const board = buildKanbanBoardData(
+    serverBoard,
+    visibleOrder,
+    lookups,
+    new Map([['dir_a', 'Dir A']]),
+    {},
+    'Unassigned',
+    (k) => kanbanStatusLabelKey(k),
+    new Set(['t_open', 't_cancel', 't_done'])
+  );
+  const todoCol = board.statusColumns.find((c) => c.key === 'todo');
+  assert.deepEqual(todoCol.cards.map((c) => c.id), ['t_open'], 'cancelled task and duplicate open entry must not enter todo column');
+  assert.equal(todoCol.totalCount, 1);
+  assert.equal(todoCol.visibleCount, 1);
+  const doneCol = board.statusColumns.find((c) => c.key === 'done');
+  assert.deepEqual(doneCol.cards.map((c) => c.id), ['t_done'], 'duplicate done entry must be deduplicated');
+  const dirACol = board.directionColumns.find((c) => c.directionId === 'dir_a');
+  assert.deepEqual(dirACol.cards.map((c) => c.id), ['t_open'], 'cancelled task must not appear in Directions open cards');
+  assert.equal(dirACol.doneCount, 1, 'duplicate done entries must not double-count direction doneCount');
+  assert.equal(board.counts.openTotal, 1);
+  assert.equal(board.counts.done, 1);
+
+  // 2. Open-only visibleOrder omitting "done": done group must not fold into "todo" and counts.done stays accurate
+  const openOnlyBoard = buildKanbanBoardData(
+    serverBoard,
+    openOnlyOrder,
+    lookups,
+    new Map([['dir_a', 'Dir A']]),
+    {},
+    'Unassigned',
+    (k) => kanbanStatusLabelKey(k),
+    new Set(['t_open', 't_cancel', 't_done'])
+  );
+  assert.deepEqual(openOnlyBoard.statusColumns.find((c) => c.key === 'todo').cards.map((c) => c.id), ['t_open']);
+  assert.equal(openOnlyBoard.counts.openTotal, 1);
+  assert.equal(openOnlyBoard.counts.done, 1);
+
+  // 3. Local fallback (rawBoard = null) with a cancelled item must not place it into "todo" or Directions open cards
+  const localBoard = buildKanbanBoardData(
+    null,
+    visibleOrder,
+    lookups,
+    new Map([['dir_a', 'Dir A']]),
+    {},
+    'Unassigned',
+    (k) => kanbanStatusLabelKey(k)
+  );
+  assert.deepEqual(localBoard.statusColumns.find((c) => c.key === 'todo').cards.map((c) => c.id), ['t_open']);
+  assert.deepEqual(localBoard.directionColumns.find((c) => c.directionId === 'dir_a').cards.map((c) => c.id), ['t_open']);
+  assert.equal(localBoard.counts.openTotal, 1);
+  assert.equal(localBoard.counts.done, 1);
 });
 
 // ============================================================================
