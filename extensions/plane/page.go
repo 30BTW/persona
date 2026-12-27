@@ -522,7 +522,7 @@ func (a *app) createView(ctx context.Context, c *client, workspace string, r *ex
 		{Type: wire.ComponentField, Kind: "choice", Name: "priority", Label: t.priority, Value: priorityValue(st.Priority), Choices: priorityChoices(t)},
 		{Type: wire.ComponentField, Kind: "text", Name: "target_date", Label: t.due + " (YYYY-MM-DD)", Value: clipText(st.TargetDate, wire.StringMost)},
 	}
-	if choices := stateChoices(states); len(choices) > 0 {
+	if choices := stateChoices(states, st.StateID); len(choices) > 0 {
 		items = append(items, wire.Component{Type: wire.ComponentField, Kind: "choice", Name: "state_id", Label: t.state, Value: stateValue(st.StateID, choices), Choices: choices})
 	}
 	items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.review, Action: &wire.Action{ID: "review-create", Submit: true}}, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}})
@@ -536,34 +536,47 @@ func editView(r *ext.UIRequest, st pageState, states []workflowState) *wire.View
 	}
 	t := textsFor(locale)
 	if st.Mode == "review-edit" {
-		stateName := sanitizeInline(st.StateID)
-		for _, state := range states {
-			if state.ID == st.StateID {
-				if clean := sanitizeInline(state.Name); clean != "" {
-					stateName = clean
+		items := make([]wire.Component, 0, 4)
+		confirmLines := []string{t.save}
+		if st.StateID != "" {
+			stateName := sanitizeInline(st.StateID)
+			for _, state := range states {
+				if state.ID == st.StateID {
+					if clean := sanitizeInline(state.Name); clean != "" {
+						stateName = clean
+						break
+					}
 				}
-				break
 			}
+			items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(t.state+": "+stateName, 1800)})
+			confirmLines = append(confirmLines, t.state+": "+clipText(stateName, 200))
 		}
-		cleanPriority := sanitizeInline(st.Priority)
-		confirmText := clipText(t.save+"\n"+t.state+": "+clipText(stateName, 200)+"\n"+t.priority+": "+clipText(cleanPriority, 40), wire.StringMost)
-		return &wire.View{Title: t.review, State: ext.EncodeState(st), Sections: []wire.Section{{Items: []wire.Component{
-			{Type: wire.ComponentText, Text: clipText(t.state+": "+stateName, 1800)},
-			{Type: wire.ComponentText, Text: clipText(t.priority+": "+cleanPriority, 1800)},
-			{Type: wire.ComponentButton, Title: t.save, Action: &wire.Action{ID: "confirm-edit", Confirm: confirmText}},
-			{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "edit"}},
-		}}}}
+		if cleanPriority := sanitizeInline(st.Priority); cleanPriority != "" {
+			items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(t.priority+": "+cleanPriority, 1800)})
+			confirmLines = append(confirmLines, t.priority+": "+clipText(cleanPriority, 40))
+		}
+		confirmText := clipText(strings.Join(confirmLines, "\n"), wire.StringMost)
+		items = append(items,
+			wire.Component{Type: wire.ComponentButton, Title: t.save, Action: &wire.Action{ID: "confirm-edit", Confirm: confirmText}},
+			wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "edit"}},
+		)
+		return &wire.View{Title: t.review, State: ext.EncodeState(st), Sections: []wire.Section{{Items: items}}}
 	}
-	choices := stateChoices(states)
-	if len(choices) == 0 {
-		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.state}}}}}
+	choices := stateChoices(states, st.StateID)
+	items := make([]wire.Component, 0, 4)
+	if st.StateID != "" && hasChoice(choices, st.StateID) {
+		items = append(items, wire.Component{Type: wire.ComponentField, Kind: "choice", Name: "state_id", Label: t.state, Value: st.StateID, Choices: choices})
+	} else {
+		// Fail closed when the work item's current state cannot be represented in the bounded choice list:
+		// omitting state_id allows priority-only edits without silently overwriting the item's state.
+		st.StateID = ""
 	}
-	return &wire.View{Title: t.edit, State: ext.EncodeState(st), Sections: []wire.Section{{Items: []wire.Component{
-		{Type: wire.ComponentField, Kind: "choice", Name: "state_id", Label: t.state, Value: stateValue(st.StateID, choices), Choices: choices},
-		{Type: wire.ComponentField, Kind: "choice", Name: "priority", Label: t.priority, Value: priorityValue(st.Priority), Choices: priorityChoices(t)},
-		{Type: wire.ComponentButton, Title: t.review, Action: &wire.Action{ID: "review-edit", Submit: true}},
-		{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}},
-	}}}}
+	items = append(items,
+		wire.Component{Type: wire.ComponentField, Kind: "choice", Name: "priority", Label: t.priority, Value: priorityValue(st.Priority), Choices: priorityChoices(t)},
+		wire.Component{Type: wire.ComponentButton, Title: t.review, Action: &wire.Action{ID: "review-edit", Submit: true}},
+		wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}},
+	)
+	return &wire.View{Title: t.edit, State: ext.EncodeState(st), Sections: []wire.Section{{Items: items}}}
 }
 
 func detailView(r *ext.UIRequest, st pageState, item workItem, link string) *wire.View {
@@ -608,11 +621,14 @@ func detailView(r *ext.UIRequest, st pageState, item workItem, link string) *wir
 	return &wire.View{Title: clipText(workItemTitle(item), 1800), State: ext.EncodeState(st), Sections: sections}
 }
 
-func stateChoices(states []workflowState) []wire.Choice {
-	out := []wire.Choice{}
-	seen := map[string]bool{}
+const maxStateChoices = 50
+
+func stateChoices(states []workflowState, selected string) []wire.Choice {
+	out := make([]wire.Choice, 0, min(len(states), maxStateChoices))
+	seen := make(map[string]bool, min(len(states), maxStateChoices))
+	selectedIncluded := false
 	for _, state := range states {
-		if len(out) >= 50 {
+		if len(out) >= maxStateChoices {
 			break
 		}
 		if validID(state.ID) != nil || seen[state.ID] {
@@ -623,9 +639,39 @@ func stateChoices(states []workflowState) []wire.Choice {
 			continue
 		}
 		seen[state.ID] = true
+		if state.ID == selected {
+			selectedIncluded = true
+		}
 		out = append(out, wire.Choice{Value: state.ID, Title: clipText(name, 100)})
 	}
+	if selected != "" && !selectedIncluded && validID(selected) == nil {
+		for _, state := range states {
+			if state.ID != selected {
+				continue
+			}
+			name := sanitizeInline(state.Name)
+			if name == "" {
+				continue
+			}
+			choice := wire.Choice{Value: state.ID, Title: clipText(name, 100)}
+			if len(out) < maxStateChoices {
+				out = append(out, choice)
+			} else {
+				out[maxStateChoices-1] = choice
+			}
+			break
+		}
+	}
 	return out
+}
+
+func hasChoice(choices []wire.Choice, value string) bool {
+	for _, choice := range choices {
+		if choice.Value == value {
+			return true
+		}
+	}
+	return false
 }
 
 func stateValue(selected string, choices []wire.Choice) string {

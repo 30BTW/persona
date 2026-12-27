@@ -1082,3 +1082,538 @@ func TestApprovalSummarySpoofingViewLimitsLinksAndPreviousAction(t *testing.T) {
 		}
 	})
 }
+
+func findViewField(v *wire.View, name string) (wire.Component, bool) {
+	if v == nil {
+		return wire.Component{}, false
+	}
+	for _, s := range v.Sections {
+		for _, item := range s.Items {
+			if item.Type == wire.ComponentField && item.Name == name {
+				return item, true
+			}
+		}
+	}
+	return wire.Component{}, false
+}
+
+func TestEditViewPreservesCurrentStateBeyondChoiceCap(t *testing.T) {
+	t.Run("project with >50 valid states preserves current state in choices and priority-only edit keeps state unchanged", func(t *testing.T) {
+		states := make([]workflowState, 0, 65)
+		for i := range 65 {
+			states = append(states, workflowState{
+				ID:   fmt.Sprintf("state-%02d", i),
+				Name: fmt.Sprintf("State %02d", i),
+			})
+		}
+		item := sampleItem()
+		item.Priority = "high"
+		item.State = entityRef{ID: "state-58", Name: "State 58", Group: "started"}
+
+		var mu sync.Mutex
+		var patches []map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/workspaces/personal/projects/project-1/states/":
+				_ = json.NewEncoder(w).Encode(page[workflowState]{Results: states})
+			case "/workspaces/personal/projects/project-1/work-items/item-1/":
+				if r.Method == http.MethodPatch {
+					var in map[string]any
+					if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					mu.Lock()
+					patches = append(patches, in)
+					mu.Unlock()
+					updated := item
+					if p, _ := in["priority"].(string); p != "" {
+						updated.Priority = p
+					}
+					if s, _ := in["state"].(string); s != "" {
+						updated.State.ID = s
+					}
+					_ = json.NewEncoder(w).Encode(updated)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(item)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		a := &app{client: newClient(srv.URL, testToken), workspace: "personal", receipts: newWriteStore("")}
+		for _, locale := range []string{"en", "ja", "zh-Hans"} {
+			ev, err := a.render(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{
+				Locale:    locale,
+				UIVersion: 6,
+				State:     ext.EncodeState(pageState{Mode: "edit", ProjectID: "project-1", WorkItemID: "item-1", DraftID: "draft-58"}),
+			}})
+			if err != nil {
+				t.Fatalf("locale %s render edit: %v", locale, err)
+			}
+			if err := wire.CheckView(ev); err != nil {
+				t.Fatalf("locale %s edit CheckView: %v", locale, err)
+			}
+			stateField, ok := findViewField(ev, "state_id")
+			if !ok {
+				t.Fatalf("locale %s editView omitted state_id for valid current state state-58", locale)
+			}
+			if len(stateField.Choices) != 50 {
+				t.Fatalf("locale %s state choices len = %d, want 50", locale, len(stateField.Choices))
+			}
+			if stateField.Value != "state-58" {
+				t.Fatalf("locale %s state_id value = %q, want %q", locale, stateField.Value, "state-58")
+			}
+			seen := map[string]bool{}
+			foundCurrent := false
+			for _, ch := range stateField.Choices {
+				if seen[ch.Value] {
+					t.Fatalf("locale %s duplicate choice value %q", locale, ch.Value)
+				}
+				seen[ch.Value] = true
+				if ch.Value == "state-58" {
+					foundCurrent = true
+					if ch.Title != "State 58" {
+						t.Fatalf("locale %s current state choice title = %q, want %q", locale, ch.Title, "State 58")
+					}
+				}
+			}
+			if !foundCurrent {
+				t.Fatalf("locale %s current state state-58 missing from choices", locale)
+			}
+
+			if locale == "en" {
+				// Simulate a priority-only edit using the rendered form values.
+				rev, err := a.action(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{
+					Locale:    locale,
+					UIVersion: 6,
+					Action:    "review-edit",
+					State:     ev.State,
+					Values: map[string]string{
+						"state_id": stateField.Value,
+						"priority": "low",
+					},
+				}})
+				if err != nil || rev.View == nil {
+					t.Fatalf("review-edit failed: %v", err)
+				}
+				if err := wire.CheckView(rev.View); err != nil {
+					t.Fatalf("review-edit CheckView: %v", err)
+				}
+				confirm, err := a.action(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{
+					Locale:    locale,
+					UIVersion: 6,
+					Action:    "confirm-edit",
+					State:     rev.View.State,
+				}})
+				if err != nil || !confirm.Pop {
+					t.Fatalf("confirm-edit failed: %v %+v", err, confirm)
+				}
+			}
+		}
+
+		mu.Lock()
+		defer mu.Unlock()
+		if len(patches) != 1 {
+			t.Fatalf("patches = %d, want 1", len(patches))
+		}
+		if patches[0]["priority"] != "low" {
+			t.Fatalf("patch priority = %v, want low", patches[0]["priority"])
+		}
+		if patches[0]["state"] != "state-58" {
+			t.Fatalf("priority-only edit silently changed state to %v, want state-58", patches[0]["state"])
+		}
+	})
+
+	t.Run("unrepresentable current state fails closed by omitting state_id field so priority-only edit leaves state untouched", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			item   workItem
+			states []workflowState
+		}{
+			{
+				name: "archived state missing from project states",
+				item: func() workItem {
+					it := sampleItem()
+					it.State = entityRef{ID: "state-archived", Name: "Archived"}
+					return it
+				}(),
+				states: sampleStates(),
+			},
+			{
+				name: "current state beyond cap has blank sanitized name",
+				item: func() workItem {
+					it := sampleItem()
+					it.State = entityRef{ID: "state-55", Name: "   "}
+					return it
+				}(),
+				states: func() []workflowState {
+					out := make([]workflowState, 0, 56)
+					for i := range 55 {
+						out = append(out, workflowState{ID: fmt.Sprintf("state-%02d", i), Name: fmt.Sprintf("State %02d", i)})
+					}
+					out = append(out, workflowState{ID: "state-55", Name: " \u202e\n "})
+					return out
+				}(),
+			},
+			{
+				name: "current state ID fails validID",
+				item: func() workItem {
+					it := sampleItem()
+					it.State = entityRef{ID: strings.Repeat("x", 200), Name: "Overlong"}
+					return it
+				}(),
+				states: sampleStates(),
+			},
+			{
+				name: "item has empty state ID",
+				item: func() workItem {
+					it := sampleItem()
+					it.State = entityRef{}
+					return it
+				}(),
+				states: sampleStates(),
+			},
+			{
+				name:   "project returns zero valid states",
+				item:   sampleItem(),
+				states: []workflowState{{ID: "..", Name: "Bad"}},
+			},
+		}
+
+		for idx, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var mu sync.Mutex
+				var patches []map[string]any
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					switch r.URL.Path {
+					case "/workspaces/personal/projects/project-1/states/":
+						_ = json.NewEncoder(w).Encode(page[workflowState]{Results: tc.states})
+					case "/workspaces/personal/projects/project-1/work-items/item-1/":
+						if r.Method == http.MethodPatch {
+							var in map[string]any
+							if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+								w.WriteHeader(http.StatusBadRequest)
+								return
+							}
+							mu.Lock()
+							patches = append(patches, in)
+							mu.Unlock()
+							_ = json.NewEncoder(w).Encode(tc.item)
+							return
+						}
+						_ = json.NewEncoder(w).Encode(tc.item)
+					default:
+						w.WriteHeader(http.StatusNotFound)
+					}
+				}))
+				defer srv.Close()
+
+				a := &app{client: newClient(srv.URL, testToken), workspace: "personal", receipts: newWriteStore("")}
+				ev, err := a.render(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{
+					Locale:    "en",
+					UIVersion: 6,
+					State:     ext.EncodeState(pageState{Mode: "edit", ProjectID: "project-1", WorkItemID: "item-1", DraftID: fmt.Sprintf("draft-omitted-%d", idx)}),
+				}})
+				if err != nil {
+					t.Fatalf("render edit: %v", err)
+				}
+				if err := wire.CheckView(ev); err != nil {
+					t.Fatalf("edit CheckView: %v", err)
+				}
+				if stateField, ok := findViewField(ev, "state_id"); ok {
+					t.Fatalf("expected state_id field to be omitted fail-closed, got value=%q choices=%d", stateField.Value, len(stateField.Choices))
+				}
+				prioField, ok := findViewField(ev, "priority")
+				if !ok || prioField.Value != "high" {
+					t.Fatalf("priority field = (%+v, %v), want value=high", prioField, ok)
+				}
+
+				rev, err := a.action(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{
+					Locale:    "en",
+					UIVersion: 6,
+					Action:    "review-edit",
+					State:     ev.State,
+					Values:    map[string]string{"priority": "low"},
+				}})
+				if err != nil || rev.View == nil {
+					t.Fatalf("review-edit priority-only: %v", err)
+				}
+				if err := wire.CheckView(rev.View); err != nil {
+					t.Fatalf("review-edit CheckView: %v", err)
+				}
+				for _, comp := range rev.View.Sections[0].Items {
+					if comp.Type == wire.ComponentText && strings.HasPrefix(comp.Text, "State:") {
+						t.Fatalf("priority-only review-edit rendered blank/unexpected state line: %q", comp.Text)
+					}
+					if comp.Action != nil && strings.Contains(comp.Action.Confirm, "State:") {
+						t.Fatalf("priority-only review-edit confirm included state line: %q", comp.Action.Confirm)
+					}
+				}
+
+				confirm, err := a.action(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{
+					Locale:    "en",
+					UIVersion: 6,
+					Action:    "confirm-edit",
+					State:     rev.View.State,
+				}})
+				if err != nil || !confirm.Pop {
+					t.Fatalf("confirm-edit priority-only: %v %+v", err, confirm)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if len(patches) != 1 {
+					t.Fatalf("patches = %d, want 1", len(patches))
+				}
+				if patches[0]["priority"] != "low" {
+					t.Fatalf("patch priority = %v, want low", patches[0]["priority"])
+				}
+				if _, hasState := patches[0]["state"]; hasState {
+					t.Fatalf("priority-only edit unexpectedly sent state field: %v", patches[0])
+				}
+			})
+		}
+	})
+
+	t.Run("current state within first 50 keeps original order and createView preserves selected state", func(t *testing.T) {
+		states := make([]workflowState, 0, 60)
+		for i := range 60 {
+			states = append(states, workflowState{
+				ID:   fmt.Sprintf("state-%02d", i),
+				Name: fmt.Sprintf("State %02d", i),
+			})
+		}
+		ev := editView(&ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, pageState{
+			Mode: "edit", ProjectID: "project-1", WorkItemID: "item-1", Priority: "medium", StateID: "state-03", DraftID: "d-order",
+		}, states)
+		if err := wire.CheckView(ev); err != nil {
+			t.Fatalf("editView CheckView: %v", err)
+		}
+		stateField, ok := findViewField(ev, "state_id")
+		if !ok || len(stateField.Choices) != 50 || stateField.Value != "state-03" {
+			t.Fatalf("state field = (%+v, %v)", stateField, ok)
+		}
+		if stateField.Choices[0].Value != "state-00" || stateField.Choices[3].Value != "state-03" || stateField.Choices[49].Value != "state-49" {
+			t.Fatalf("unexpected choice ordering: [0]=%q [3]=%q [49]=%q", stateField.Choices[0].Value, stateField.Choices[3].Value, stateField.Choices[49].Value)
+		}
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path == "/workspaces/personal/projects/project-1/states/" {
+				_ = json.NewEncoder(w).Encode(page[workflowState]{Results: states})
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer srv.Close()
+		a := &app{client: newClient(srv.URL, testToken), workspace: "personal", receipts: newWriteStore("")}
+		cv, err := a.render(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{
+			Locale: "en", UIVersion: 6,
+			State: ext.EncodeState(pageState{Mode: "create", ProjectID: "project-1", StateID: "state-58", DraftID: "d-create"}),
+		}})
+		if err != nil || wire.CheckView(cv) != nil {
+			t.Fatalf("createView render: %v %v", err, wire.CheckView(cv))
+		}
+		createStateField, ok := findViewField(cv, "state_id")
+		if !ok || len(createStateField.Choices) != 50 || createStateField.Value != "state-58" {
+			t.Fatalf("createView state field = (ok=%v len=%d value=%q), want state-58 in 50 choices", ok, len(createStateField.Choices), createStateField.Value)
+		}
+	})
+}
+
+func TestEmptyMutationResponsesAndReadCreateFailClosed(t *testing.T) {
+	t.Run("PATCH update accepts HTTP 204 and empty 200/201, persists done receipt, and replays cleanly", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			status int
+			body   string
+		}{
+			{name: "204_no_content", status: http.StatusNoContent, body: ""},
+			{name: "200_empty_body", status: http.StatusOK, body: ""},
+			{name: "200_whitespace_body", status: http.StatusOK, body: "  \r\n\t  "},
+			{name: "201_empty_body", status: http.StatusCreated, body: ""},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var patches atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/workspaces/personal/projects/project-1/states/":
+						w.Header().Set("Content-Type", "application/json")
+						_ = json.NewEncoder(w).Encode(page[workflowState]{Results: sampleStates()})
+					case "/workspaces/personal/projects/project-1/work-items/item-1/":
+						if r.Method != http.MethodPatch {
+							w.WriteHeader(http.StatusMethodNotAllowed)
+							return
+						}
+						patches.Add(1)
+						w.WriteHeader(tc.status)
+						if tc.body != "" {
+							_, _ = w.Write([]byte(tc.body))
+						}
+					default:
+						w.WriteHeader(http.StatusNotFound)
+					}
+				}))
+				defer srv.Close()
+
+				// Direct client.update returns synthesized summary fields from inputs.
+				c := newClient(srv.URL, testToken)
+				gotItem, err := c.update(t.Context(), "personal", "project-1", "item-1", updateWorkItemBody{Priority: "low", State: "state-progress"})
+				if err != nil {
+					t.Fatalf("client.update(%s) failed: %v", tc.name, err)
+				}
+				if gotItem.ID != "item-1" || gotItem.Project != "project-1" || gotItem.Priority != "low" || gotItem.State.ID != "state-progress" {
+					t.Fatalf("client.update(%s) item = %+v, want input fields populated", tc.name, gotItem)
+				}
+				patches.Store(0)
+
+				// Full doAction path with persistent write store.
+				dir := t.TempDir()
+				store, err := openWriteStore(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				a := &app{client: c, workspace: "personal", receipts: store}
+				args := []byte(`{"project_id":"project-1","work_item_id":"item-1","priority":"low","state_id":"state-progress"}`)
+				reqID := "empty-patch-" + tc.name
+				res, err := a.doAction(t.Context(), reqID, "plane_update_work_item", args)
+				if err != nil {
+					t.Fatalf("doAction(%s) failed: %v", tc.name, err)
+				}
+				if res.Text != "Updated Plane work item item-1" {
+					t.Fatalf("doAction(%s) text = %q", tc.name, res.Text)
+				}
+				if patches.Load() != 1 {
+					t.Fatalf("patches = %d, want 1", patches.Load())
+				}
+
+				// Receipt must be persisted as done on disk and replay cleanly after restart without another PATCH.
+				reloaded, err := openWriteStore(dir)
+				if err != nil {
+					t.Fatalf("reopen store: %v", err)
+				}
+				if reloaded.entries[reqID].Status != "done" {
+					t.Fatalf("persisted receipt status = %q, want done", reloaded.entries[reqID].Status)
+				}
+				a.receipts = reloaded
+				replay, err := a.doAction(t.Context(), reqID, "plane_update_work_item", args)
+				if err != nil || replay.Text != res.Text {
+					t.Fatalf("replay(%s) = (%+v, %v), want cached success", tc.name, replay, err)
+				}
+				if patches.Load() != 1 {
+					t.Fatalf("replay sent another PATCH: count=%d", patches.Load())
+				}
+				// Mismatched args with same request_id still rejected.
+				if _, err := a.doAction(t.Context(), reqID, "plane_update_work_item", []byte(`{"project_id":"project-1","work_item_id":"item-1","priority":"urgent"}`)); err == nil {
+					t.Fatalf("mismatched replay succeeded for %s", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("PATCH update still rejects null and malformed non-empty JSON bodies fail-closed", func(t *testing.T) {
+		cases := []struct {
+			name string
+			body string
+		}{
+			{name: "literal_null", body: "null"},
+			{name: "spaced_null", body: "  null \n"},
+			{name: "malformed_json", body: "{broken"},
+			{name: "html_error_body", body: "<html>ok</html>"},
+			{name: "json_array", body: "[]"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write([]byte(tc.body))
+				}))
+				defer srv.Close()
+
+				dir := t.TempDir()
+				store, err := openWriteStore(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				a := &app{client: newClient(srv.URL, testToken), workspace: "personal", receipts: store}
+				args := []byte(`{"project_id":"project-1","work_item_id":"item-1","priority":"low"}`)
+				reqID := "bad-patch-" + tc.name
+				if _, err := a.doAction(t.Context(), reqID, "plane_update_work_item", args); err == nil {
+					t.Fatalf("doAction accepted %s body %q", tc.name, tc.body)
+				}
+				if store.entries[reqID].Status != "pending" {
+					t.Fatalf("bad body receipt status = %q, want pending", store.entries[reqID].Status)
+				}
+				if _, err := a.doAction(t.Context(), reqID, "plane_update_work_item", args); err == nil || !strings.Contains(err.Error(), "inspect") {
+					t.Fatalf("retry after malformed PATCH body returned %v, want unknown-outcome error", err)
+				}
+			})
+		}
+	})
+
+	t.Run("reads and POST create strictly reject 204, empty 200/201, and null responses", func(t *testing.T) {
+		responses := []struct {
+			name   string
+			status int
+			body   string
+		}{
+			{name: "204", status: http.StatusNoContent, body: ""},
+			{name: "200_empty", status: http.StatusOK, body: ""},
+			{name: "200_whitespace", status: http.StatusOK, body: " \t\n "},
+			{name: "201_empty", status: http.StatusCreated, body: ""},
+			{name: "200_null", status: http.StatusOK, body: "null"},
+			{name: "201_null", status: http.StatusCreated, body: " null "},
+		}
+
+		for _, tc := range responses {
+			t.Run(tc.name, func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(tc.status)
+					if tc.body != "" {
+						_, _ = w.Write([]byte(tc.body))
+					}
+				}))
+				defer srv.Close()
+				c := newClient(srv.URL, testToken)
+
+				if _, err := c.projects(t.Context(), "personal", ""); err == nil {
+					t.Fatalf("projects accepted %s", tc.name)
+				}
+				if _, err := c.workItems(t.Context(), "personal", "project-1", ""); err == nil {
+					t.Fatalf("workItems accepted %s", tc.name)
+				}
+				if _, err := c.workItem(t.Context(), "personal", "project-1", "item-1"); err == nil {
+					t.Fatalf("workItem accepted %s", tc.name)
+				}
+				if _, err := c.states(t.Context(), "personal", "project-1"); err == nil {
+					t.Fatalf("states accepted %s", tc.name)
+				}
+				if _, err := c.create(t.Context(), "personal", "project-1", createWorkItemBody{Name: "Task"}); err == nil {
+					t.Fatalf("create accepted %s", tc.name)
+				}
+
+				dir := t.TempDir()
+				store, err := openWriteStore(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				a := &app{client: c, workspace: "personal", receipts: store}
+				args := []byte(`{"project_id":"project-1","name":"Task"}`)
+				reqID := "create-empty-" + tc.name
+				if _, err := a.doAction(t.Context(), reqID, "plane_create_work_item", args); err == nil {
+					t.Fatalf("doAction(create) accepted %s", tc.name)
+				}
+				if store.entries[reqID].Status != "pending" {
+					t.Fatalf("create %s receipt status = %q, want pending", tc.name, store.entries[reqID].Status)
+				}
+			})
+		}
+	})
+}

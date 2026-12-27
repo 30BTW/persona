@@ -110,6 +110,10 @@ func sanitizeTransportError(ctx context.Context, err error, token string) error 
 }
 
 func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
+	return c.doRequest(ctx, method, path, query, in, out, false)
+}
+
+func (c *client) doRequest(ctx context.Context, method, path string, query url.Values, in, out any, allowEmpty bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -176,7 +180,13 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 			return nil
 		}
 		trimmed := bytes.TrimSpace(data)
-		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		if len(trimmed) == 0 {
+			if allowEmpty {
+				return nil
+			}
+			return errors.New("Plane returned invalid JSON")
+		}
+		if bytes.Equal(trimmed, []byte("null")) {
 			return errors.New("Plane returned invalid JSON")
 		}
 		if err := json.Unmarshal(trimmed, out); err != nil {
@@ -184,8 +194,11 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 		}
 		return nil
 	case http.StatusNoContent:
-		if out != nil {
+		if out != nil && !allowEmpty {
 			return errors.New("Plane returned an empty response")
+		}
+		if out != nil && len(bytes.TrimSpace(data)) > 0 {
+			return errors.New("Plane returned invalid JSON")
 		}
 		return nil
 	case http.StatusUnauthorized, http.StatusForbidden:
@@ -349,8 +362,34 @@ func (c *client) update(ctx context.Context, workspace, project, id string, body
 	if err := validID(id); err != nil {
 		return out, err
 	}
-	err := c.do(ctx, http.MethodPatch, c.itemPath(workspace, project, id), nil, body, &out)
-	return out, err
+	if err := c.doRequest(ctx, http.MethodPatch, c.itemPath(workspace, project, id), nil, body, &out, true); err != nil {
+		return out, err
+	}
+	if out.ID == "" {
+		out.ID = id
+	}
+	if out.Project == "" {
+		out.Project = project
+	}
+	switch patch := body.(type) {
+	case updateWorkItemBody:
+		if out.Priority == "" {
+			out.Priority = patch.Priority
+		}
+		if out.State.ID == "" {
+			out.State.ID = patch.State
+		}
+	case *updateWorkItemBody:
+		if patch != nil {
+			if out.Priority == "" {
+				out.Priority = patch.Priority
+			}
+			if out.State.ID == "" {
+				out.State.ID = patch.State
+			}
+		}
+	}
+	return out, nil
 }
 
 func httpsLink(raw string) bool {

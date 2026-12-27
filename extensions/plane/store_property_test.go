@@ -912,3 +912,169 @@ func TestCollectPagesBoundedSeededProperty(t *testing.T) {
 			filteredSkips, emptyStops, cycleStops, recordCapStops, pageCapStops, multiPageLoads)
 	}
 }
+
+func TestStateChoicesEditViewBoundedSeededProperty(t *testing.T) {
+	seeds := []uint64{101, 202, 303, 404}
+	locales := []string{"en", "ja", "zh-Hans"}
+	priorities := []string{"urgent", "high", "medium", "low", "none"}
+
+	inWindowPreserved := 0
+	overCapPreserved := 0
+	unrepresentableOmitted := 0
+	zeroValidOmitted := 0
+
+	for _, seed := range seeds {
+		rng := rand.New(rand.NewPCG(seed, seed^0x5a5a5a5a))
+		for trial := range 40 {
+			var states []workflowState
+			var validRenderableIDs []string
+			seenValid := map[string]bool{}
+
+			if trial%10 == 0 {
+				// Zero valid states profile.
+				states = []workflowState{{ID: "..", Name: "Bad"}, {ID: "blank-only", Name: " \u202e\n "}}
+			} else {
+				n := rng.IntN(110)
+				if trial%3 == 0 && n < 60 {
+					n = 60 + rng.IntN(40)
+				}
+				for i := range n {
+					switch rng.IntN(10) {
+					case 0:
+						states = append(states, workflowState{ID: "../bad", Name: "Bad"})
+					case 1:
+						states = append(states, workflowState{ID: fmt.Sprintf("blank-%d", i), Name: " \u202e\t\n "})
+					case 2:
+						if len(validRenderableIDs) > 0 {
+							dup := validRenderableIDs[rng.IntN(len(validRenderableIDs))]
+							states = append(states, workflowState{ID: dup, Name: "Dup " + dup})
+							continue
+						}
+						fallthrough
+					default:
+						id := fmt.Sprintf("st-%03d", i)
+						name := fmt.Sprintf("State %03d", i)
+						if rng.IntN(8) == 0 {
+							name = strings.Repeat("S", 140) + "\u202e\nInjected"
+						}
+						states = append(states, workflowState{ID: id, Name: name})
+						if !seenValid[id] {
+							seenValid[id] = true
+							validRenderableIDs = append(validRenderableIDs, id)
+						}
+					}
+				}
+			}
+
+			var selectedID string
+			expectPresent := false
+			switch trial % 5 {
+			case 0:
+				// Pick current state beyond first 50 when available.
+				if len(validRenderableIDs) > maxStateChoices {
+					selectedID = validRenderableIDs[maxStateChoices+rng.IntN(len(validRenderableIDs)-maxStateChoices)]
+					expectPresent = true
+				} else if len(validRenderableIDs) > 0 {
+					selectedID = validRenderableIDs[rng.IntN(len(validRenderableIDs))]
+					expectPresent = true
+				}
+			case 1:
+				// Pick current state inside first 50 when available.
+				if len(validRenderableIDs) > 0 {
+					limit := min(len(validRenderableIDs), maxStateChoices)
+					selectedID = validRenderableIDs[rng.IntN(limit)]
+					expectPresent = true
+				}
+			case 2:
+				selectedID = "state-archived-unlisted"
+			case 3:
+				selectedID = ""
+			case 4:
+				selectedID = "blank-only"
+			}
+
+			locale := locales[trial%len(locales)]
+			priority := priorities[rng.IntN(len(priorities))]
+			st := pageState{
+				Mode:       "edit",
+				ProjectID:  "project-1",
+				WorkItemID: "item-1",
+				Priority:   priority,
+				StateID:    selectedID,
+				DraftID:    fmt.Sprintf("draft-%d-%d", seed, trial),
+			}
+			v := editView(&ext.UIRequest{UIParams: wire.UIParams{Locale: locale, UIVersion: 6}}, st, states)
+			if err := wire.CheckView(v); err != nil {
+				t.Fatalf("seed %d trial %d: editView CheckView failed: %v", seed, trial, err)
+			}
+			if _, err := readState(&ext.UIRequest{UIParams: wire.UIParams{State: v.State}}); err != nil {
+				t.Fatalf("seed %d trial %d: editView state failed readState: %v", seed, trial, err)
+			}
+
+			stateField, hasField := findViewField(v, "state_id")
+			if expectPresent {
+				if !hasField {
+					t.Fatalf("seed %d trial %d: expected state_id field for valid state %q", seed, trial, selectedID)
+				}
+				if len(stateField.Choices) == 0 || len(stateField.Choices) > maxStateChoices {
+					t.Fatalf("seed %d trial %d: choices len=%d out of [1,%d]", seed, trial, len(stateField.Choices), maxStateChoices)
+				}
+				if stateField.Value != selectedID {
+					t.Fatalf("seed %d trial %d: state_id value=%q, want %q", seed, trial, stateField.Value, selectedID)
+				}
+				seenChoices := map[string]bool{}
+				found := false
+				for _, ch := range stateField.Choices {
+					if validID(ch.Value) != nil || seenChoices[ch.Value] || ch.Title == "" || len([]rune(ch.Title)) > 100 {
+						t.Fatalf("seed %d trial %d: invalid choice %+v", seed, trial, ch)
+					}
+					seenChoices[ch.Value] = true
+					if ch.Value == selectedID {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("seed %d trial %d: selected state %q missing from choices", seed, trial, selectedID)
+				}
+				// Classify whether selectedID was within first 50 or beyond.
+				idx := -1
+				for i, id := range validRenderableIDs {
+					if id == selectedID {
+						idx = i
+						break
+					}
+				}
+				if idx >= maxStateChoices {
+					overCapPreserved++
+				} else {
+					inWindowPreserved++
+				}
+			} else {
+				if hasField {
+					t.Fatalf("seed %d trial %d: unrepresentable state %q rendered state_id field with fallback %q", seed, trial, selectedID, stateField.Value)
+				}
+				if len(validRenderableIDs) == 0 {
+					zeroValidOmitted++
+				} else {
+					unrepresentableOmitted++
+				}
+			}
+
+			// Priority-only review view must always pass wire.CheckView too.
+			revSt := st
+			revSt.Mode = "review-edit"
+			if !hasField {
+				revSt.StateID = ""
+			}
+			rev := editView(&ext.UIRequest{UIParams: wire.UIParams{Locale: locale, UIVersion: 6}}, revSt, states)
+			if err := wire.CheckView(rev); err != nil {
+				t.Fatalf("seed %d trial %d: review-edit CheckView failed: %v", seed, trial, err)
+			}
+		}
+	}
+
+	if inWindowPreserved == 0 || overCapPreserved == 0 || unrepresentableOmitted == 0 || zeroValidOmitted == 0 {
+		t.Fatalf("anti-vacuity failure: inWindowPreserved=%d overCapPreserved=%d unrepresentableOmitted=%d zeroValidOmitted=%d",
+			inWindowPreserved, overCapPreserved, unrepresentableOmitted, zeroValidOmitted)
+	}
+}
