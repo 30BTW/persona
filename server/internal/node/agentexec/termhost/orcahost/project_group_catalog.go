@@ -33,7 +33,7 @@ type groupCatalog struct {
 	runtime string
 }
 
-func (h *Host) readGroupCatalog(ctx context.Context, id proto.PaneWorkspaceID) (groupCatalog, error) {
+func (h *Host) readGroupCatalog(ctx context.Context, id proto.ProjectGroupWorkspaceID) (groupCatalog, error) {
 	trees, err := composerCatalog(ctx, h)
 	if err != nil {
 		return groupCatalog{}, RuntimeError(err)
@@ -140,7 +140,7 @@ func (inv groupInventory) catalog(ctx context.Context, w Worktree, runtimeID str
 	}
 	out := groupCatalog{runtime: runtimeID}
 	out.Groups = make([]proto.WorkspaceProjectGroup, len(labels))
-	out.Projects = []proto.WorkspaceProject{}
+	out.Projects = []proto.WorkspaceProjectEntry{}
 	sortProjectMembers(inv.Repos)
 	members := map[string]int{}
 	for _, p := range inv.Repos {
@@ -152,7 +152,7 @@ func (inv groupInventory) catalog(ctx context.Context, w Worktree, runtimeID str
 			continue
 		}
 		members[p.Group]++
-		out.Projects = append(out.Projects, proto.WorkspaceProject{ID: proto.WorkspaceProjectID(p.ID),
+		out.Projects = append(out.Projects, proto.WorkspaceProjectEntry{ID: proto.WorkspaceProjectID(p.ID),
 			Name: p.Name, Path: p.Path, GroupID: proto.ProjectGroupID(p.Group)})
 	}
 	for _, g := range local {
@@ -164,7 +164,7 @@ func (inv groupInventory) catalog(ctx context.Context, w Worktree, runtimeID str
 			Name: strings.TrimSpace(g.Name), Path: label.name, ParentID: proto.ProjectGroupID(g.Parent),
 			ProjectCount: members[g.ID], CanDelete: foldersKnown && !blocked[g.ID] && g.Hooks == nil && g.ParentPath == "" && g.Origin == "manual"}
 	}
-	slices.SortStableFunc(out.Projects, func(a, b proto.WorkspaceProject) int {
+	slices.SortStableFunc(out.Projects, func(a, b proto.WorkspaceProjectEntry) int {
 		return cmp.Compare(labels[string(a.GroupID)].rank, labels[string(b.GroupID)].rank)
 	})
 
@@ -192,11 +192,11 @@ func (c groupCatalog) group(id proto.ProjectGroupID) (proto.WorkspaceProjectGrou
 	return proto.WorkspaceProjectGroup{}, false
 }
 
-func (c groupCatalog) project(id proto.WorkspaceProjectID) (proto.WorkspaceProject, bool) {
+func (c groupCatalog) project(id proto.WorkspaceProjectID) (proto.WorkspaceProjectEntry, bool) {
 	for _, p := range c.Projects {
 		if p.ID == id {
 			return p, true
 		}
 	}
-	return proto.WorkspaceProject{}, false
+	return proto.WorkspaceProjectEntry{}, false
 }

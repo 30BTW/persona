@@ -471,6 +471,13 @@ def ui_placement_usage():
             yield definition, f"{c['name']}.input.{key}", c["input"][key]
 
 
+def project_groups():
+    for where, case in domain_cases("project-groups"):
+        yield "ProjectGroupsRequest", f"{where}.input", case["input"]
+        if "expected" in case:
+            yield "ProjectGroupsResult", f"{where}.expected", case["expected"]
+
+
 SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
            "assistant-timeline.schema.json": assistant_timeline,
            "capabilities-catalog.schema.json": capabilities_catalogs,
@@ -490,6 +497,7 @@ SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
            "memory-quality.schema.json": memory_quality_values,
            "model-inheritance.schema.json": model_inheritance,
            "model-switch-all.schema.json": model_switch_all,
+           "project-groups.schema.json": project_groups,
            "recents.schema.json": recent_setups, "session-clear-support.schema.json": session_clear_support,
            "speech-setup.schema.json": speech_setups,
            "urgent-call.schema.json": urgent_call_values,

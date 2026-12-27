@@ -186,7 +186,7 @@ class ProjectGroupSheetTest {
             projects = listOf(host.app.copy(groupId = null), host.book)) }
         rule.onNode(hasAnyAncestor(confirmation) and hasText("Delete")).performClick()
         rule.onNodeWithText("Project groups updated").assertIsDisplayed()
-        assertEquals(listOf(null, ProjectGroupChange.ConfirmDelete("v1", "mobile")), host.requests)
+        assertEquals(listOf(null, ProjectGroupChange.ConfirmDelete("v1", host.mobile.id)), host.requests)
         assertEquals(1, changes)
     }
 }

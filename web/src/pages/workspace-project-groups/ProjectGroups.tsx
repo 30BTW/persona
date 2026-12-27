@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
-import type { OwnedWorkspaceTarget } from "../../lib/worktree-actions";
+import type { ProjectGroupID, ProjectGroupsResult, WorkspaceProjectID } from "../../lib/project-groups-wire";
 import { Button, cx, Dialog, Loading } from "../../ui/atoms";
 import { SearchableSelect, SEARCHABLE_SELECT_THRESHOLD } from "../../ui/SearchableSelect";
 import { onSegmentKey, SegmentedTrack } from "../../ui/Segmented";
-import { groupOptions, requestGroups, type GroupChange, type ProjectCatalog } from "./project-groups";
+import { groupOptions, requestGroups, type GroupChange, type ProjectGroupTarget } from "./project-groups";
 
 interface Props {
-  target: OwnedWorkspaceTarget;
+  target: ProjectGroupTarget;
   machineName?: string;
-  projectId?: string;
+  projectId?: WorkspaceProjectID;
   enabled: boolean;
   isCurrent: () => boolean;
   onChanged: () => void | Promise<unknown>;
@@ -26,12 +26,12 @@ const field = "w-full min-w-0 rounded-control border border-line bg-inset px-3 p
 
 export function ProjectGroups(props: Props) {
   const { enabled, machineName, onClose } = props;
-  const [catalog, setCatalog] = useState<ProjectCatalog>();
+  const [catalog, setCatalog] = useState<ProjectGroupsResult>();
   const [mode, setMode] = useState<Mode>("move");
-  const [projectId, setProjectId] = useState("");
-  const [groupId, setGroupId] = useState("");
-  const [destination, setDestination] = useState("");
-  const [parent, setParent] = useState("");
+  const [projectId, setProjectId] = useState<WorkspaceProjectID | "">("");
+  const [groupId, setGroupId] = useState<ProjectGroupID | "">("");
+  const [destination, setDestination] = useState<ProjectGroupID | "">("");
+  const [parent, setParent] = useState<ProjectGroupID | "">("");
   const [newName, setNewName] = useState("");
   const [rename, setRename] = useState<string>();
   const [confirm, setConfirm] = useState(false);
@@ -43,7 +43,7 @@ export function ProjectGroups(props: Props) {
   const live = useRef(props);
   live.current = props;
 
-  const request = useCallback(async (write?: { change: GroupChange; revision: string }) => {
+  const request = useCallback(async (write?: { change: GroupChange; revision: ProjectGroupsResult["revision"] }) => {
     if (pending.current || !live.current.enabled || !live.current.isCurrent()) return;
     const controller = new AbortController();
     pending.current = controller;
@@ -180,18 +180,23 @@ export function ProjectGroups(props: Props) {
   </Dialog>;
 }
 
-function Picker({ title, placeholder, value, options, disabled, onChange }: {
-  title: string; placeholder: string; value: string; options: { value: string; label: string }[];
-  disabled: boolean; onChange: (id: string) => void;
+function Picker<ID extends ProjectGroupID | WorkspaceProjectID>({ title, placeholder, value, options, disabled, onChange }: {
+  title: string; placeholder: string; value: NoInfer<ID> | ""; options: { value: ID; label: string }[];
+  disabled: boolean; onChange: (id: NoInfer<ID> | "") => void;
 }) {
   const id = useId();
   const missing = value && !options.some((o) => o.value === value);
   return <div className="flex min-w-0 flex-col gap-1">
     <label htmlFor={id}>{title}</label>
     {options.length > SEARCHABLE_SELECT_THRESHOLD ? (
-      <SearchableSelect id={id} title={title} placeholder={placeholder} disabled={disabled}
+      <SearchableSelect<ID> id={id} title={title} placeholder={placeholder} disabled={disabled}
         options={options.map((o) => ({ ...o, rawValue: "" }))} value={value || undefined} onChange={(v) => onChange(v ?? "")} />
-    ) : <select id={id} className={field} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+    ) : <select id={id} className={field} value={value} disabled={disabled} onChange={(e) => {
+      const raw = e.currentTarget.value;
+      if (!raw) return onChange("");
+      const selected = options.find((o) => o.value === raw);
+      if (selected) onChange(selected.value);
+    }}>
       <option value="">{placeholder}</option>
       {missing && <option value={value} disabled>{t("worktree-actions.group_missing")}</option>}
       {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}

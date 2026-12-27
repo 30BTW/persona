@@ -26,7 +26,7 @@ func managementFixture(t *testing.T) (*orcarttest.Fake, *Host, proto.ProjectGrou
 		return orcarttest.Params{"folderWorkspaces": []orcarttest.Params{}}
 	})
 	h := testHost(f)
-	req := proto.ProjectGroupsRequest{Kind: "orca", WorkspaceID: "app::/app", Op: proto.ProjectGroupList}
+	req := proto.ProjectGroupsRequest{Kind: "orca", WorkspaceID: "app::/app", Op: proto.ProjectGroupOperationList}
 	out, err := h.ProjectGroups(t.Context(), req)
 	if err != nil || len(out.Groups) != 1 || !out.Groups[0].CanDelete || len(out.Projects) != 1 || out.Revision == "" {
 		t.Fatalf("initial group catalog: %+v %v", out, err)
@@ -73,7 +73,7 @@ func TestOrcaGroupDeleteSafety(t *testing.T) {
 			if err != nil || len(current.Groups) == 0 || current.Groups[0].CanDelete {
 				t.Fatalf("expected protected group: %+v %v", current, err)
 			}
-			req.Revision, req.Op, req.GroupID, req.Confirm = current.Revision, proto.ProjectGroupDelete, "g", true
+			req.Revision, req.Op, req.GroupID, req.Confirm = current.Revision, proto.ProjectGroupOperationDelete, "g", true
 			if _, err := h.ProjectGroups(t.Context(), req); err == nil || f.Count("projectGroup.delete") != 0 {
 				t.Fatalf("delete not blocked: %v %v", err, f.Trace())
 			}
@@ -86,19 +86,19 @@ func TestOrcaGroupRejectsUnverifiedChanges(t *testing.T) {
 		"replaced checkout", "missing list", "partial list", "remote", "duplicate", "unsupported", "ambiguous group"} {
 		t.Run(reason, func(t *testing.T) {
 			f, h, req := managementFixture(t)
-			req.Op, req.GroupID, req.Confirm = proto.ProjectGroupDelete, "g", true
+			req.Op, req.GroupID, req.Confirm = proto.ProjectGroupOperationDelete, "g", true
 			switch reason {
 			case "confirm":
 				req.Confirm = false
 			case "unknown destination", "unknown source":
-				req.Op, req.ProjectID, req.Confirm = proto.ProjectGroupMove, "app", false
+				req.Op, req.ProjectID, req.Confirm = proto.ProjectGroupOperationMove, "app", false
 				if reason == "unknown destination" {
 					req.GroupID = "missing"
 				} else {
 					req.ProjectID = "missing"
 				}
 			case "unknown parent":
-				req.Op, req.GroupID, req.Confirm, req.ParentID, req.Name = proto.ProjectGroupCreate, "", false, "missing", "New"
+				req.Op, req.GroupID, req.Confirm, req.ParentID, req.Name = proto.ProjectGroupOperationCreate, "", false, "missing", "New"
 			case "missing list":
 				f.Handle("folderWorkspace.list", func(orcarttest.Params) any { return orcarttest.Params{} })
 			case "partial list":
@@ -137,7 +137,7 @@ func TestOrcaGroupWriteNeedsReceiptAndFreshRead(t *testing.T) {
 	for _, reason := range []string{"lost", "wrong id", "stale catalog", "read failed", "unauthorized"} {
 		t.Run(reason, func(t *testing.T) {
 			f, h, req := managementFixture(t)
-			req.Op, req.GroupID, req.Name = proto.ProjectGroupRename, "g", "Updated"
+			req.Op, req.GroupID, req.Name = proto.ProjectGroupOperationRename, "g", "Updated"
 			f.Handle("projectGroup.update", func(orcarttest.Params) any {
 				id := "g"
 				switch reason {
@@ -162,7 +162,7 @@ func TestOrcaGroupWriteNeedsReceiptAndFreshRead(t *testing.T) {
 
 func TestOrcaGroupSerializesEdits(t *testing.T) {
 	f, h, req := managementFixture(t)
-	req.Op, req.GroupID, req.Name = proto.ProjectGroupRename, "g", "Updated"
+	req.Op, req.GroupID, req.Name = proto.ProjectGroupOperationRename, "g", "Updated"
 	// New activity alone does not invalidate the group catalog.
 	f.Handle("projectGroup.list", func(orcarttest.Params) any {
 		return orcarttest.Params{"groups": []orcarttest.Params{{"id": "g", "name": "Design", "createdFrom": "manual", "createdAt": 1, "updatedAt": 2, "isCollapsed": true}}}
@@ -224,7 +224,7 @@ func TestOrcaGroupCanceledWriter(t *testing.T) {
 	if _, err := h.ProjectGroups(t.Context(), req); err != nil {
 		t.Fatalf("a writer should not block a read: %v", err)
 	}
-	req.Op, req.GroupID, req.Confirm = proto.ProjectGroupDelete, "g", true
+	req.Op, req.GroupID, req.Confirm = proto.ProjectGroupOperationDelete, "g", true
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := h.ProjectGroups(ctx, req); !errors.Is(err, context.Canceled) || f.Count("projectGroup.delete") != 0 {

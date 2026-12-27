@@ -8,6 +8,9 @@ import org.junit.Assert.*
 import org.junit.Test
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.api.*
+import persona.core.contracts.generated.ProjectGroupID
+import persona.core.contracts.generated.ProjectGroupWorkspaceID
+import persona.core.contracts.generated.WorkspaceProjectID
 import persona.core.hub.ProtocolCompatibilityMockServer as MockWebServer
 
 /** Orca's worktree calls on Android (#17054): the routes and bodies the web sends, and how their answers read. */
@@ -114,12 +117,17 @@ class WorktreeManagementTest {
             }
             val catalog = """{"revision":"snapshot","groups":[{"id":"g","name":"Team","path":"Projects / Team",
                 "parent_id":"projects","can_delete":false,"project_count":0}],"projects":[{"id":"repo","name":"Notes","path":"/code/notes"}]}"""
+            val workspace = ProjectGroupWorkspaceID("repo::/code/notes")
+            val group = ProjectGroupID("g")
+            val project = WorkspaceProjectID("repo")
             suspend fun check(change: ProjectGroupChange?, operation: String, vararg fields: Pair<String, String>) {
                 server.enqueue(MockResponse().setBody(catalog))
-                val result = api.projectGroups("box~group", "repo::/code/notes", change)
+                val result = api.projectGroups("box~group", workspace, change)
                 assertEquals("snapshot", result.revision)
                 assertFalse(result.groups.single().canDelete)
-                assertEquals("projects", result.groups.single().parentId)
+                assertEquals(ProjectGroupID("projects"), result.groups.single().parentId)
+                assertEquals(group, result.groups.single().id)
+                assertEquals(project, result.projects.single().id)
                 assertNull(result.projects.single().groupId)
                 assertEquals("POST /api/v1/machines/box/worktree/project-groups" to buildJsonObject {
                     put("op", operation)
@@ -132,15 +140,27 @@ class WorktreeManagementTest {
             }
             check(null, "list")
             check(ProjectGroupChange.Create("snapshot", "Team", null), "create", "name" to "Team")
-            check(ProjectGroupChange.Create("snapshot", "Team", "g"), "create", "name" to "Team", "parent_id" to "g")
-            check(ProjectGroupChange.Rename("snapshot", "g", "Plans"), "rename", "group_id" to "g", "name" to "Plans")
-            check(ProjectGroupChange.Move("snapshot", "repo", "g"), "move", "project_id" to "repo", "group_id" to "g")
-            check(ProjectGroupChange.Ungroup("snapshot", "repo"), "ungroup", "project_id" to "repo")
-            check(ProjectGroupChange.ConfirmDelete("snapshot", "g"), "delete", "group_id" to "g")
+            check(ProjectGroupChange.Create("snapshot", "Team", group), "create", "name" to "Team", "parent_id" to "g")
+            check(ProjectGroupChange.Rename("snapshot", group, "Plans"), "rename", "group_id" to "g", "name" to "Plans")
+            check(ProjectGroupChange.Move("snapshot", project, group), "move", "project_id" to "repo", "group_id" to "g")
+            check(ProjectGroupChange.Ungroup("snapshot", project), "ungroup", "project_id" to "repo")
+            check(ProjectGroupChange.ConfirmDelete("snapshot", group), "delete", "group_id" to "g")
             server.enqueue(MockResponse().setBody(catalog.replace("snapshot", "")))
-            assertTrue(runCatching { api.projectGroups("box~group", "repo::/code/notes") }.isFailure)
-            assertTrue(runCatching { api.projectGroups("box~group", "repo::/code/notes", ProjectGroupChange.ConfirmDelete("", "g")) }.isFailure)
+            assertTrue(runCatching { api.projectGroups("box~group", workspace) }.isFailure)
+            assertTrue(runCatching { api.projectGroups("box~group", workspace, ProjectGroupChange.ConfirmDelete("", group)) }.isFailure)
             assertEquals(8, server.requestCount)
+        }
+    }
+
+    @Test fun aPartialGroupCatalogCannotEnableEditsWithDefaults() = runBlocking {
+        MockWebServer().use { server ->
+            val api = service(server)
+            val body = """{"revision":"snapshot","groups":[{"id":"group","name":"Team","path":"Team",
+                "can_delete":true,"project_count":3}],"projects":[]}"""
+            for (field in listOf("revision", "groups", "projects", "can_delete", "project_count")) {
+                server.enqueue(MockResponse().setBody(body.replace("\"$field\"", "\"future_field\"")))
+                assertTrue(field, runCatching { api.projectGroups("box", ProjectGroupWorkspaceID("source")) }.isFailure)
+            }
         }
     }
 

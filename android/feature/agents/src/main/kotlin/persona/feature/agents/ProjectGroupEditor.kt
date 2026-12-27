@@ -7,9 +7,14 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import persona.core.contracts.api.ProjectGroupCatalog
 import persona.core.contracts.api.ProjectGroupChange
 import persona.core.contracts.api.WorktreeManagement
+import persona.core.contracts.generated.ProjectGroupID
+import persona.core.contracts.generated.ProjectGroupsResult
+import persona.core.contracts.generated.ProjectGroupWorkspaceID
+import persona.core.contracts.generated.WorkspaceProjectEntry
+import persona.core.contracts.generated.WorkspaceProjectGroup
+import persona.core.contracts.generated.WorkspaceProjectID
 import persona.core.designsystem.UiText
 import persona.core.designsystem.failureReasonText
 
@@ -18,24 +23,24 @@ internal enum class GroupEdit { Move, Create, Rename, Delete }
 /** A missing selection is distinct from the explicit "No group" choice. */
 internal sealed interface GroupDestination {
     data object Ungrouped : GroupDestination
-    data class Named(val id: String) : GroupDestination
+    data class Named(val id: ProjectGroupID) : GroupDestination
 }
 
 internal data class ProjectGroupDraft(
     val mode: GroupEdit = GroupEdit.Move,
-    val projectId: String? = null,
+    val projectId: WorkspaceProjectID? = null,
     val destination: GroupDestination? = null,
-    val parentId: String? = null,
+    val parentId: ProjectGroupID? = null,
     val createName: String = "",
-    val groupId: String? = null,
+    val groupId: ProjectGroupID? = null,
     val renameName: String = "",
 ) {
-    fun select(project: ProjectGroupCatalog.Project) = copy(projectId = project.id, destination = null)
-    fun select(group: ProjectGroupCatalog.Group) = copy(groupId = group.id, renameName = group.name)
+    fun select(project: WorkspaceProjectEntry) = copy(projectId = project.id, destination = null)
+    fun select(group: WorkspaceProjectGroup) = copy(groupId = group.id, renameName = group.name)
 
-    fun change(catalog: ProjectGroupCatalog): ProjectGroupChange? {
+    fun change(catalog: ProjectGroupsResult): ProjectGroupChange? {
         val revision = catalog.revision.takeIf(String::isNotBlank) ?: return null
-        fun group(id: String?) = catalog.groups.singleOrNull { it.id == id }
+        fun group(id: ProjectGroupID?) = catalog.groups.singleOrNull { it.id == id }
         return when (mode) {
             GroupEdit.Move -> {
                 val project = catalog.projects.singleOrNull { it.id == projectId } ?: return null
@@ -56,7 +61,7 @@ internal data class ProjectGroupDraft(
 }
 
 internal data class ProjectGroupState(
-    val catalog: ProjectGroupCatalog? = null,
+    val catalog: ProjectGroupsResult? = null,
     val draft: ProjectGroupDraft = ProjectGroupDraft(),
     val busy: Boolean = false,
     val error: UiText? = null,
@@ -73,6 +78,7 @@ internal class ProjectGroupEditor(
     private val gate: () -> WorktreeGate,
     private val changed: () -> Unit,
 ) {
+    private val workspaceId = ProjectGroupWorkspaceID(target.workspaceId)
     private val mutable = MutableStateFlow(ProjectGroupState())
     val state = mutable.asStateFlow()
 
@@ -100,7 +106,7 @@ internal class ProjectGroupEditor(
         mutable.value = old.copy(busy = true, saved = false)
         scope.launch {
             val fresh = try {
-                api.projectGroups(target.machineId, target.workspaceId, change).also { currentCoroutineContext().ensureActive() }
+                api.projectGroups(target.machineId, workspaceId, change).also { currentCoroutineContext().ensureActive() }
             } catch (cancelled: CancellationException) {
                 mutable.value = old.copy(saved = false, error = UiText.Res(R.string.agents_groups_reload))
                 throw cancelled
@@ -110,7 +116,8 @@ internal class ProjectGroupEditor(
             }
             val draft = when {
                 old.catalog == null -> {
-                    val project = fresh.projects.singleOrNull { it.id == source.projectId }
+                    val sourceId = source.projectId?.let(::WorkspaceProjectID)
+                    val project = fresh.projects.singleOrNull { it.id == sourceId }
                     val group = fresh.groups.singleOrNull { it.id == project?.groupId }
                     ProjectGroupDraft(projectId = project?.id, groupId = group?.id, renameName = group?.name.orEmpty())
                 }

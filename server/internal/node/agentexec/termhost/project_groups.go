@@ -37,7 +37,7 @@ func ProjectGroups(ctx context.Context, hosts *host.Registry, scoped bool, raw j
 }
 
 func validGroupRequest(r proto.ProjectGroupsRequest) bool {
-	if !r.Kind.Valid() || r.WorkspaceID == "" {
+	if !proto.PaneHostKind(r.Kind).Valid() || !r.Op.Valid() || r.WorkspaceID == "" {
 		return false
 	}
 	for _, value := range []string{r.WorkspaceID.String(), string(r.GroupID), string(r.ParentID), string(r.ProjectID), r.Revision} {
@@ -45,13 +45,13 @@ func validGroupRequest(r proto.ProjectGroupsRequest) bool {
 			return false
 		}
 	}
-	if r.Op == proto.ProjectGroupList {
+	if r.Op == proto.ProjectGroupOperationList {
 		return !r.Confirm && r.Revision == "" && r.Name == "" && r.GroupID == "" && r.ParentID == "" && r.ProjectID == ""
 	}
-	if r.Revision == "" || r.Confirm != (r.Op == proto.ProjectGroupDelete) {
+	if r.Revision == "" || r.Confirm != (r.Op == proto.ProjectGroupOperationDelete) {
 		return false
 	}
-	if r.Op == proto.ProjectGroupCreate || r.Op == proto.ProjectGroupRename {
+	if r.Op == proto.ProjectGroupOperationCreate || r.Op == proto.ProjectGroupOperationRename {
 		name := strings.TrimSpace(r.Name)
 		if name == "" || utf8.RuneCountInString(name) > 120 || strings.IndexFunc(r.Name, unicode.IsControl) >= 0 {
 			return false
@@ -60,13 +60,13 @@ func validGroupRequest(r proto.ProjectGroupsRequest) bool {
 		return false
 	}
 	switch r.Op {
-	case proto.ProjectGroupCreate:
+	case proto.ProjectGroupOperationCreate:
 		return r.ProjectID == "" && r.GroupID == ""
-	case proto.ProjectGroupRename, proto.ProjectGroupDelete:
+	case proto.ProjectGroupOperationRename, proto.ProjectGroupOperationDelete:
 		return r.ProjectID == "" && r.ParentID == "" && r.GroupID != ""
-	case proto.ProjectGroupMove:
+	case proto.ProjectGroupOperationMove:
 		return r.ProjectID != "" && r.ParentID == "" && r.GroupID != ""
-	case proto.ProjectGroupUngroup:
+	case proto.ProjectGroupOperationUngroup:
 		return r.ProjectID != "" && r.ParentID == "" && r.GroupID == ""
 	default:
 		return false

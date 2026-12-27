@@ -19,7 +19,7 @@ func (h *Host) ProjectGroups(ctx context.Context, req proto.ProjectGroupsRequest
 	}
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
-	if req.Op != proto.ProjectGroupList {
+	if req.Op != proto.ProjectGroupOperationList {
 		select {
 		case h.groupWrites <- struct{}{}:
 			defer func() { <-h.groupWrites }()
@@ -31,7 +31,7 @@ func (h *Host) ProjectGroups(ctx context.Context, req proto.ProjectGroupsRequest
 	if err != nil {
 		return empty, err
 	}
-	if req.Op == proto.ProjectGroupList {
+	if req.Op == proto.ProjectGroupOperationList {
 		return before.ProjectGroupsResult, nil
 	}
 	if before.Revision != req.Revision {
@@ -83,7 +83,7 @@ func (c groupCatalog) apply(ctx context.Context, client *orcart.Client, req prot
 	var err error
 	var ok bool
 	switch req.Op {
-	case proto.ProjectGroupCreate, proto.ProjectGroupRename:
+	case proto.ProjectGroupOperationCreate, proto.ProjectGroupOperationRename:
 		if strings.TrimSpace(req.Name) == "" {
 			return "", composerError(ctx, "group_invalid")
 		}
@@ -91,7 +91,7 @@ func (c groupCatalog) apply(ctx context.Context, client *orcart.Client, req prot
 			Group projectGroup `json:"group"`
 		}
 		parent := req.ParentID
-		if req.Op == proto.ProjectGroupCreate {
+		if req.Op == proto.ProjectGroupOperationCreate {
 			// Orca accepts even a missing parent, leaving an unreachable group.
 			if _, found := c.group(parent); parent != "" && !found {
 				return "", composerError(ctx, "group_changed")
@@ -112,7 +112,7 @@ func (c groupCatalog) apply(ctx context.Context, client *orcart.Client, req prot
 			ok = reply.Group.ID == string(id)
 		}
 		ok = ok && reply.Group.local() && reply.Group.Name == req.Name && reply.Group.Parent == string(parent)
-	case proto.ProjectGroupDelete:
+	case proto.ProjectGroupOperationDelete:
 		if !req.Confirm || !exists || !group.CanDelete {
 			return "", composerError(ctx, "group_protected")
 		}
@@ -121,10 +121,10 @@ func (c groupCatalog) apply(ctx context.Context, client *orcart.Client, req prot
 		}
 		err = client.ChangeProjectGroup(ctx, c.runtime, "projectGroup.delete", groupDelete{GroupID: id}, &reply)
 		ok = reply.Deleted
-	case proto.ProjectGroupMove, proto.ProjectGroupUngroup:
+	case proto.ProjectGroupOperationMove, proto.ProjectGroupOperationUngroup:
 		// A non-existent destination silently ungroups a project on Orca. Only
 		// the explicit ungroup action may pass a null group id.
-		if (req.Op == proto.ProjectGroupMove) != exists {
+		if (req.Op == proto.ProjectGroupOperationMove) != exists {
 			return "", composerError(ctx, "group_invalid")
 		}
 		project, found := c.project(req.ProjectID)
@@ -155,16 +155,16 @@ func (c groupCatalog) apply(ctx context.Context, client *orcart.Client, req prot
 func (c groupCatalog) confirmed(req proto.ProjectGroupsRequest, id proto.ProjectGroupID, after groupCatalog) bool {
 	g, found := after.group(id)
 	switch req.Op {
-	case proto.ProjectGroupCreate:
+	case proto.ProjectGroupOperationCreate:
 		return found && g.Name == req.Name && g.ParentID == req.ParentID
-	case proto.ProjectGroupRename:
+	case proto.ProjectGroupOperationRename:
 		was, _ := c.group(id)
 		return found && g.Name == req.Name && g.ParentID == was.ParentID
-	case proto.ProjectGroupMove, proto.ProjectGroupUngroup:
+	case proto.ProjectGroupOperationMove, proto.ProjectGroupOperationUngroup:
 		was, _ := c.project(req.ProjectID)
 		p, ok := after.project(req.ProjectID)
 		return ok && p.Path == was.Path && p.GroupID == id
-	case proto.ProjectGroupDelete:
+	case proto.ProjectGroupOperationDelete:
 		if found {
 			return false
 		}

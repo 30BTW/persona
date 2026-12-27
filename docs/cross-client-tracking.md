@@ -116,8 +116,8 @@
    - **Harmony** (`gap`): The project directory still groups by project alone.
 5. **Exit bar**: All clients preserve native groups and target the selected workspace by identity.
 6. **Evidence**:
-   - Issues: [#43704](https://github.com/nwverse/persona/issues/43704), [#43899](https://github.com/nwverse/persona/issues/43899)
-   - Paths: `server/internal/proto/workspaces.go`, `server/internal/proto/project_groups.go`, `server/internal/node/agentexec/termhost/orcahost/project_groups.go`, `web/src/lib/workspace-projects.ts`, `android/core/domain/src/main/kotlin/persona/core/domain/sort/WorkspaceProject.kt`
+   - Issues: [#43704](https://github.com/nwverse/persona/issues/43704), [#43899](https://github.com/nwverse/persona/issues/43899), [#44000](https://github.com/nwverse/persona/issues/44000)
+   - Paths: `server/internal/proto/workspaces.go`, `schema/wire/project-groups.schema.json`, `server/internal/proto/project_groups_gen.go`, `server/internal/node/agentexec/termhost/orcahost/project_groups.go`, `web/src/lib/workspace-projects.ts`, `android/core/domain/src/main/kotlin/persona/core/domain/sort/WorkspaceProject.kt`
 
 ### orca-bot-rows
 

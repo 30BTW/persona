@@ -28,10 +28,11 @@ items:
         note: The project directory still groups by project alone.
     exit_bar: All clients preserve native groups and target the selected workspace by identity.
     evidence:
-      issues: [43704, 43899]
+      issues: [43704, 43899, 44000]
       paths:
         - server/internal/proto/workspaces.go
-        - server/internal/proto/project_groups.go
+        - schema/wire/project-groups.schema.json
+        - server/internal/proto/project_groups_gen.go
         - server/internal/node/agentexec/termhost/orcahost/project_groups.go
         - web/src/lib/workspace-projects.ts
         - android/core/domain/src/main/kotlin/persona/core/domain/sort/WorkspaceProject.kt

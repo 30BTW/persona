@@ -15,6 +15,7 @@ import type { Machine, Session } from "../lib/types";
 import { useWorkspaceCatalog, type WorkspaceCatalogSnapshot } from "../lib/workspace-catalog";
 import { refreshWorkspaceCatalog } from "../lib/workspace-catalog-more";
 import { groupedProjectLabel } from "../lib/workspace-projects";
+import { projectGroupWorkspaceID, workspaceProjectID } from "../lib/project-groups-wire";
 import type { WorkspaceTarget } from "../lib/workspace-target";
 import { closeWorktreeActions, worktreeActionsCurrent, type OwnedWorkspaceTarget, type ResolvedWorktreeAction, type WorktreeActionsRequest } from "../lib/worktree-actions";
 import { firstDirectWorktreeAgent, resolveWorktreeAction, worktreeActionKey, worktreeSafetyStamp, type WorktreeActionContext } from "../lib/worktree-actions-context";
@@ -420,7 +421,10 @@ function WorktreeActionsBody({
 
   const canManageGroups = target.host === "orca" && context.writable && !state.dispatched && state.phase !== "invalid";
   if (view === "groups") return (
-    <ProjectGroups key={scopeEpoch} target={target} projectId={context.workspace?.project_id} machineName={context.machine?.name}
+    <ProjectGroups key={scopeEpoch}
+      target={{ machineId: target.machineId, manager: target.manager, workspaceId: projectGroupWorkspaceID(target.workspaceId) }}
+      projectId={context.workspace?.project_id ? workspaceProjectID(context.workspace.project_id) : undefined}
+      machineName={context.machine?.name}
       enabled={worktreePlacements.showProjectGroups && canManageGroups} isCurrent={() => isCurrent() && resolveRef.current().writable}
       onClose={close} onChanged={deps?.refreshWorkspaceCatalog ?? refreshWorkspaceCatalog} />
   );

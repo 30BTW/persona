@@ -1,8 +1,5 @@
 package proto
 
-// ProjectGroupID identifies one native project group within a machine and workspace source.
-type ProjectGroupID string
-
 // Workspace describes a host space independently of the agents running in it.
 // Node IDs are host-local (classic herdr's also per herdr session, herdr.QualifyID); the hub qualifies them by machine and
 // source.

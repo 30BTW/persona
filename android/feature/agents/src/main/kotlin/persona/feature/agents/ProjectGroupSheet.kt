@@ -25,12 +25,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import persona.core.contracts.api.ProjectGroupCatalog
 import persona.core.contracts.api.ProjectGroupChange
+import persona.core.contracts.generated.ProjectGroupID
+import persona.core.contracts.generated.ProjectGroupsResult
+import persona.core.contracts.generated.WorkspaceProjectGroup
 import persona.core.designsystem.*
 
 /** Only duplicate breadcrumbs need an ordinal. The underlying group IDs always identify the edits. */
-internal fun groupLabels(groups: List<ProjectGroupCatalog.Group>, separator: String): Map<String, String> {
+internal fun groupLabels(groups: List<WorkspaceProjectGroup>, separator: String): Map<ProjectGroupID, String> {
     val counts = groups.groupingBy { it.path }.eachCount()
     val ordinals = mutableMapOf<String, Int>()
     return groups.associate { group ->
@@ -102,7 +104,7 @@ internal fun ProjectGroupSheet(owner: OrcaWorktreeActions, target: WorktreeTarge
 
 @Composable
 private fun GroupForm(
-    catalog: ProjectGroupCatalog, labels: Map<String, String>, draft: ProjectGroupDraft, change: ProjectGroupChange?,
+    catalog: ProjectGroupsResult, labels: Map<ProjectGroupID, String>, draft: ProjectGroupDraft, change: ProjectGroupChange?,
     update: (ProjectGroupDraft) -> Unit, select: (GroupField) -> Unit, onConfirm: () -> Unit,
 ) {
     val modes = listOf(R.string.agents_groups_move, R.string.agents_groups_create,
@@ -166,7 +168,7 @@ private fun GroupForm(
 
 @Composable
 private fun GroupFieldSheet(
-    field: GroupField, catalog: ProjectGroupCatalog, labels: Map<String, String>, draft: ProjectGroupDraft,
+    field: GroupField, catalog: ProjectGroupsResult, labels: Map<ProjectGroupID, String>, draft: ProjectGroupDraft,
     onDismiss: () -> Unit, update: (ProjectGroupDraft) -> Unit,
 ) {
     val project = field == GroupField.Project
@@ -181,7 +183,7 @@ private fun GroupFieldSheet(
         key(query) {
             LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).imePadding()) {
                 if (project) {
-                    items(projects, key = { it.id }) { row ->
+                    items(projects, key = { it.id.raw }) { row ->
                         GroupChoice(row.name, row.path, row.id == draft.projectId) { update(draft.select(row)) }
                     }
                 } else {
@@ -195,7 +197,7 @@ private fun GroupFieldSheet(
                             update(draft.copy(destination = GroupDestination.Ungrouped))
                         }
                     }
-                    items(groups, key = { it.id }) { group ->
+                    items(groups, key = { it.id.raw }) { group ->
                         val selected = when (field) {
                             GroupField.Parent -> draft.parentId == group.id
                             GroupField.Destination -> draft.destination == GroupDestination.Named(group.id)

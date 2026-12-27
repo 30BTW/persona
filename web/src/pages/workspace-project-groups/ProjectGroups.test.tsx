@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, expectTypeOf, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { ProjectGroups } from "./ProjectGroups";
-import type { ProjectCatalog } from "./project-groups";
+import {
+  projectGroupID, projectGroupWorkspaceID, workspaceProjectID, type ProjectGroupID, type ProjectGroupWorkspaceID,
+  type ProjectGroupsRequest, type ProjectGroupsResult, type WorkspaceProjectID,
+} from "../../lib/project-groups-wire";
+import type { GroupChange, ProjectGroupTarget } from "./project-groups";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLElement;
@@ -14,20 +18,20 @@ let current: boolean;
 let calls: { url: string; headers: Headers; body: Record<string, unknown> }[];
 let reply: (body: Record<string, unknown>) => Promise<Response>;
 const onChanged = vi.fn();
-const catalog = (): ProjectCatalog => ({
+const catalog = (): ProjectGroupsResult => ({
   revision: "r1",
   groups: [
-    { id: "personal", name: "Personal", path: "Personal", can_delete: false, project_count: 0 },
-    { id: "notes", name: "Notes", path: "Personal / Notes", parent_id: "personal", can_delete: true, project_count: 1 },
+    { id: projectGroupID("personal"), name: "Personal", path: "Personal", can_delete: false, project_count: 0 },
+    { id: projectGroupID("notes"), name: "Notes", path: "Personal / Notes", parent_id: projectGroupID("personal"), can_delete: true, project_count: 1 },
   ],
   projects: [
-    { id: "editor", name: "Editor", path: "/notes/editor", group_id: "notes" },
-    { id: "second", name: "Editor", path: "/projects/editor" },
+    { id: workspaceProjectID("editor"), name: "Editor", path: "/notes/editor", group_id: projectGroupID("notes") },
+    { id: workspaceProjectID("second"), name: "Editor", path: "/projects/editor" },
   ],
 });
-const target = { owner: "owner", manager: "chosen", host: "orca", machineId: "computer", workspaceId: "selected", cwd: "/notes/editor" };
+const target: ProjectGroupTarget = { manager: "chosen", machineId: "computer", workspaceId: projectGroupWorkspaceID("selected") };
 const open = async (enabled = true) => {
-  await act(async () => root.render(<ProjectGroups target={target} enabled={enabled} projectId="editor"
+  await act(async () => root.render(<ProjectGroups target={target} enabled={enabled} projectId={workspaceProjectID("editor")}
     isCurrent={() => current} onChanged={onChanged} onClose={vi.fn()} />));
 };
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((el) => el.textContent === name)!;
@@ -59,10 +63,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("keeps the catalog workspace, project and group ids distinct through the editor", () => {
+  type Move = Extract<GroupChange, { op: "move" }>;
+  expectTypeOf<ProjectGroupTarget["workspaceId"]>().toEqualTypeOf<ProjectGroupsRequest["workspace_id"]>();
+  expectTypeOf<Move["project_id"]>().toEqualTypeOf<WorkspaceProjectID>();
+  expectTypeOf<Move["group_id"]>().toEqualTypeOf<ProjectGroupID>();
+  expectTypeOf<WorkspaceProjectID>().not.toExtend<ProjectGroupID>();
+  expectTypeOf<ProjectGroupWorkspaceID>().not.toExtend<WorkspaceProjectID>();
+  expectTypeOf<ProjectGroupWorkspaceID>().not.toExtend<ProjectGroupID>();
+});
+
 it("uses the selected manager and revision, moving and ungrouping projects by id even when names match", async () => {
   const data = catalog();
   reply = async (body) => {
-    if (body.op === "move") { data.projects[1].group_id = "personal"; data.revision = "r2"; }
+    if (body.op === "move") { data.projects[1].group_id = projectGroupID("personal"); data.revision = "r2"; }
     if (body.op === "ungroup") { delete data.projects[1].group_id; data.revision = "r3"; }
     return Response.json(data);
   };
@@ -146,7 +160,7 @@ it("rejects incomplete catalogs and refuses stale-owner callbacks", async () => 
 
 it("distinguishes duplicate breadcrumbs all the way through confirmation and never substitutes a vanished target", async () => {
   const data = catalog();
-  data.groups.push({ ...data.groups[1], id: "second-notes" });
+  data.groups.push({ ...data.groups[1], id: projectGroupID("second-notes") });
   reply = async () => Response.json(data);
   await open();
   await click("Delete");

@@ -10280,6 +10280,8 @@ host inventory. A project move can target any eligible project listed in that in
 | `delete` | `revision`, `group_id`, `confirm: true` after showing the impact |
 
 A success returns a fresh `revision`, ordered `groups` and `projects` arrays and optionally `changed_group_id`.
+The node, Web and Android share `schema/wire/project-groups.schema.json` (#44000). Group, project and
+workspace IDs have separate types and stay strings on the wire.
 Groups have `id`, editable `name`, display breadcrumb `path`, optional `parent_id`, `project_count` and `can_delete`.
 Projects have `id`, `name`, folder `path` and optional `group_id`. Only IDs select targets. Names are trimmed,
 nonempty and at most 120 Unicode code points, without control characters.

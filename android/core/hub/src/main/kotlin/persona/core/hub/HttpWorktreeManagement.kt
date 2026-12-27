@@ -10,6 +10,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.ProtocolCompatibility
 import persona.core.contracts.api.*
+import persona.core.contracts.generated.ProjectGroupHostKind
+import persona.core.contracts.generated.ProjectGroupOperation
+import persona.core.contracts.generated.ProjectGroupsRequest
+import persona.core.contracts.generated.ProjectGroupsResult
+import persona.core.contracts.generated.ProjectGroupWorkspaceID
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -141,43 +146,24 @@ internal class HttpWorktreeManagement(
             if (deletion.deleteBranch) put("delete_branch", true)
         }, slow))
 
-    override suspend fun projectGroups(machineId: String, workspaceId: String, change: ProjectGroupChange?): ProjectGroupCatalog {
-        require(workspaceId.isNotBlank() && (change == null || change.revision.isNotBlank()))
-        val answer = action(machineId, "project-groups", buildJsonObject {
-            put("kind", "orca")
-            put("workspace_id", workspaceId)
-            if (change != null) put("revision", change.revision)
-            when (change) {
-                null -> put("op", "list")
-                is ProjectGroupChange.Create -> {
-                    put("op", "create")
-                    put("name", change.name)
-                    change.parentId?.let { put("parent_id", it) }
-                }
-                is ProjectGroupChange.Rename -> {
-                    put("op", "rename")
-                    put("group_id", change.groupId)
-                    put("name", change.name)
-                }
-                is ProjectGroupChange.ConfirmDelete -> {
-                    put("op", "delete")
-                    put("group_id", change.groupId)
-                    put("confirm", true)
-                }
-                is ProjectGroupChange.Move -> {
-                    put("op", "move")
-                    put("project_id", change.projectId)
-                    put("group_id", change.groupId)
-                }
-                is ProjectGroupChange.Ungroup -> {
-                    put("op", "ungroup")
-                    put("project_id", change.projectId)
-                }
-            }
-        }, groups)
-        val catalog = JsonCodec.decodeFromJsonElement<ProjectGroupCatalog>(answer)
-        if (catalog.revision.isBlank() || catalog.groups.any { it.id.isBlank() || it.name.isBlank() || it.path.isBlank() || it.projectCount < 0 } ||
-            catalog.projects.any { it.id.isBlank() || it.name.isBlank() || it.path.isBlank() } ||
+    override suspend fun projectGroups(
+        machineId: String, workspaceId: ProjectGroupWorkspaceID, change: ProjectGroupChange?,
+    ): ProjectGroupsResult {
+        require(workspaceId.raw.isNotBlank() && (change == null || change.revision.isNotBlank()))
+        val base = ProjectGroupsRequest(kind = ProjectGroupHostKind("orca"), workspaceId = workspaceId,
+            op = ProjectGroupOperation.List, revision = change?.revision)
+        val request = when (change) {
+            null -> base
+            is ProjectGroupChange.Create -> base.copy(op = ProjectGroupOperation.Create, name = change.name, parentId = change.parentId)
+            is ProjectGroupChange.Rename -> base.copy(op = ProjectGroupOperation.Rename, groupId = change.groupId, name = change.name)
+            is ProjectGroupChange.ConfirmDelete -> base.copy(op = ProjectGroupOperation.Delete, groupId = change.groupId, confirm = true)
+            is ProjectGroupChange.Move -> base.copy(op = ProjectGroupOperation.Move, projectId = change.projectId, groupId = change.groupId)
+            is ProjectGroupChange.Ungroup -> base.copy(op = ProjectGroupOperation.Ungroup, projectId = change.projectId)
+        }
+        val answer = action(machineId, "project-groups", JsonCodec.encodeToJsonElement(request).jsonObject, groups)
+        val catalog = JsonCodec.decodeFromJsonElement<ProjectGroupsResult>(answer)
+        if (catalog.revision.isBlank() || catalog.groups.any { it.id.raw.isBlank() || it.name.isBlank() || it.path.isBlank() || it.projectCount < 0 } ||
+            catalog.projects.any { it.id.raw.isBlank() || it.name.isBlank() || it.path.isBlank() } ||
             catalog.groups.distinctBy { it.id }.size != catalog.groups.size || catalog.projects.distinctBy { it.id }.size != catalog.projects.size)
             throw HubFailure(HubError.Protocol)
         return catalog
