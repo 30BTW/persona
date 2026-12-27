@@ -453,14 +453,11 @@ func runWaitWakeRefusal(t *testing.T, sendErr error) (*TaskReview, int) {
 	expireWaitUntil(t, s, task.ID)
 	sends := 0
 	f.beforeNodeCall("session.send", func(context.Context, DeviceCall) error { sends++; return sendErr })
-	for _, at := range []time.Time{time.Now(), time.Now()} {
+	for _, at := range []time.Time{time.Now(), time.Now(), time.Now().Add(2 * time.Minute)} {
 		s.sweepAgentWaits(context.Background(), at)
 		s.agentWaitWg.Wait()
 	}
-	park := todoNow(s, task.ID).Supervision.parking()
-	s.sweepAgentWaits(context.Background(), time.Now().Add(2*time.Minute))
-	s.agentWaitWg.Wait()
-	return park, sends
+	return todoNow(s, task.ID).Supervision.parking(), sends
 }
 
 // A wake refused for a permanent cause is reported once and not replayed (#32334, #42881).
@@ -473,23 +470,25 @@ func TestAgentWaitPermanentWakeRefusalIsNotReplayed(t *testing.T) {
 		{"agent exited", "already exited", &rpc.Error{Code: "not_running", Message: "the agent already exited", Data: json.RawMessage(`{"reason":"agent_exited"}`)}},
 		{"terminal finished", "terminal finished", &rpc.Error{Code: "not_delivered", Message: "the terminal finished", Data: json.RawMessage(`{"reason":"terminal_finished"}`)}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			park, sends := runWaitWakeRefusal(t, tc.err)
-			if park == nil || park.AgentWait == nil || !park.AgentWait.Fallback || !park.AgentWait.NextAttemptAt.IsZero() {
-				t.Fatalf("a permanent refusal still retries: %+v", park)
-			}
-			if !strings.Contains(park.AgentWait.LastError, tc.want) || sends != 1 {
-				t.Fatalf("last error = %q (want %q), sends = %d", park.AgentWait.LastError, tc.want, sends)
-			}
-		})
+		park, sends := runWaitWakeRefusal(t, tc.err)
+		if park == nil || park.AgentWait == nil || !park.AgentWait.Fallback || !park.AgentWait.NextAttemptAt.IsZero() ||
+			!strings.Contains(park.AgentWait.LastError, tc.want) || sends != 1 {
+			t.Fatalf("%s: permanent refusal retried or lost its error: %+v sends=%d", tc.name, park, sends)
+		}
 	}
 }
 
-// The ordinary retry stays: a transient upstream refusal keeps its one-minute retry (#32334).
+// The ordinary retry stays: transient and shared not_running refusals keep their one-minute retry (#32334, #42881).
 func TestAgentWaitTransientWakeRefusalKeepsRetrying(t *testing.T) {
-	park, sends := runWaitWakeRefusal(t, errors.New("429 rate limit exceeded"))
-	if park == nil || park.AgentWait == nil || park.AgentWait.Fallback || park.AgentWait.NextAttemptAt.IsZero() || sends != 2 {
-		t.Fatalf("transient refusal = %+v sends=%d, want retry and 2 sends", park, sends)
+	for _, sendErr := range []error{
+		errors.New("429 rate limit exceeded"),
+		&rpc.Error{Code: "not_running", Message: "resume timed out", Data: json.RawMessage(`{"reason":"resume_timeout"}`)},
+		&rpc.Error{Code: "not_running", Message: "not_running: handover timed out"},
+	} {
+		park, sends := runWaitWakeRefusal(t, sendErr)
+		if park == nil || park.AgentWait == nil || park.AgentWait.Fallback || park.AgentWait.NextAttemptAt.IsZero() || sends != 2 {
+			t.Fatalf("%v: refusal = %+v sends=%d, want retry and 2 sends", sendErr, park, sends)
+		}
 	}
 }
 

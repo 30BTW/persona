@@ -181,15 +181,17 @@ func TestWakeRefusalPermanentClassifiesDeadTerminalRefusals(t *testing.T) {
 		err  error
 		want bool
 	}{
-		{"not running code", &rpc.Error{Code: "not_running", Message: "agent is not running"}, true},
-		{"agent exited reason", &rpc.Error{Code: "not_delivered", Message: "exited", Data: json.RawMessage(`{"reason":"agent_exited"}`)}, true},
+		{"agent exited reason", &rpc.Error{Code: "not_running", Message: "exited", Data: json.RawMessage(`{"reason":"agent_exited"}`)}, true},
 		{"terminal finished reason", &rpc.Error{Code: "not_delivered", Message: "finished", Data: json.RawMessage(`{"reason":"terminal_finished"}`)}, true},
 		{"terminal finished code", &rpc.Error{Code: "terminal_finished", Message: "finished"}, true},
-		{"wrapped structured refusal", fmt.Errorf("session.send: %w", &rpc.Error{Code: "not_running", Message: "gone"}), true},
+		{"wrapped structured refusal", fmt.Errorf("session.send: %w", &rpc.Error{Code: "not_running", Message: "gone", Data: json.RawMessage(`{"reason":"agent_exited"}`)}), true},
 		{"wire error without rpc type", wireOnlyRefusal{code: "not_delivered", data: json.RawMessage(`{"reason":"terminal_finished"}`)}, true},
-		{"not running text", errors.New("not_running: agent exited"), true},
+		{"flattened agent exited text", errors.New("not_running_agent_exited"), true},
 		{"agent exited text", errors.New("session.send failed: agent_exited"), true},
 		{"terminal finished text", errors.New("send failed: terminal_finished"), true},
+		{"resume timeout reason", &rpc.Error{Code: "not_running", Message: "agent_exited text is not authoritative", Data: json.RawMessage(`{"reason":"resume_timeout"}`)}, false},
+		{"bare not running code", &rpc.Error{Code: "not_running", Message: "not_running: handover timed out"}, false},
+		{"not running text", errors.New("not_running: handover timed out"), false},
 		{"herdr server still starting", errors.New("server_not_running: no herdr server is running"), false},
 		{"modes not running", errors.New("modes_not_running"), false},
 		{"not running suffix code", errors.New("not_running_yet"), false},

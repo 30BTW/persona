@@ -20,8 +20,10 @@ type wireRefusalError interface {
 
 // DeadTerminalRefusal reports whether a node send was refused because the session's agent or terminal is gone.
 // Replaying the same message cannot bring that agent back, so wake delivery must stop instead of scheduling another
-// retry. The structured code and data.reason are authoritative: rpc.Error.Error carries only the human message, and
-// an older peer or an intervening bus wrapper may leave just the stable code in the text.
+// retry. Only terminal_finished is dead by code alone. A structured data.reason is authoritative: agent_exited and
+// terminal_finished are dead, while any other nonempty reason (resume_timeout, for example) is retryable. Without a
+// reason, only an explicit agent_exited or terminal_finished marker in the text is dead: bare not_running also covers
+// transient resume, runtime-handover and daemon-delivery timeouts.
 func DeadTerminalRefusal(err error) bool {
 	if err == nil {
 		return false
@@ -37,7 +39,7 @@ func DeadTerminalRefusal(err error) bool {
 		}
 	}
 	code = strings.ToLower(strings.TrimSpace(code))
-	if code == refusalCodeNotRunning || code == refusalReasonTerminalFinished {
+	if code == refusalReasonTerminalFinished {
 		return true
 	}
 	if len(data) > 0 {
@@ -49,6 +51,9 @@ func DeadTerminalRefusal(err error) bool {
 			if reason == refusalReasonAgentExited || reason == refusalReasonTerminalFinished {
 				return true
 			}
+			if reason != "" {
+				return false
+			}
 		}
 	}
 	return deadTerminalRefusalText(err.Error())
@@ -57,27 +62,6 @@ func DeadTerminalRefusal(err error) bool {
 func deadTerminalRefusalText(text string) bool {
 	text = strings.ToLower(text)
 	// These two name an exited agent or finished terminal wherever an older peer put them, including as the suffix
-	// of not_running_agent_exited. Neither appears in a transient network or rate-limit failure.
-	if strings.Contains(text, refusalReasonAgentExited) || strings.Contains(text, refusalReasonTerminalFinished) {
-		return true
-	}
-	const marker = refusalCodeNotRunning
-	for start := 0; ; {
-		at := strings.Index(text[start:], marker)
-		if at < 0 {
-			return false
-		}
-		at += start
-		end := at + len(marker)
-		// Do not mistake herdr's transient server_not_running (or modes_not_running) for a dead session: the marker
-		// there is part of a longer snake_case code. Bounded on both sides, it is the node's refusal code.
-		if (at == 0 || !refusalCodeByte(text[at-1])) && (end == len(text) || !refusalCodeByte(text[end])) {
-			return true
-		}
-		start = end
-	}
-}
-
-func refusalCodeByte(b byte) bool {
-	return b == '_' || b == '-' || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
+	// of not_running_agent_exited. Neither appears in a transient network, handover or rate-limit failure.
+	return strings.Contains(text, refusalReasonAgentExited) || strings.Contains(text, refusalReasonTerminalFinished)
 }
