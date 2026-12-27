@@ -657,6 +657,12 @@ func (h *Manager) setExtensionSettings(id, title string, v json.RawMessage) (*se
 	if err := json.Unmarshal(v, &patch); err != nil || patch == nil || connector.HasRepeatedField(v) {
 		return nil, errors.New(`value must be an object of the fields to change, like {"<field>": <value>}`)
 	}
+	// Use the same spelling the value has after a restart: canonical keys and
+	// ordinary decimal numbers, so the card digest matches the replayed execution.
+	v = approval.ExecutionJSON(v)
+	if err := json.Unmarshal(v, &patch); err != nil || patch == nil {
+		return nil, errors.New(`value must be an object of the fields to change, like {"<field>": <value>}`)
+	}
 	p := h.extensions.reg.Snapshot(id)
 	if p == nil {
 		return nil, fmt.Errorf("no extension %s", id)

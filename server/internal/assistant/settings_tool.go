@@ -1160,11 +1160,11 @@ var settingCardWait = 15 * time.Minute
 
 // prepareOwnSettingAction runs a setter's validation without publishing a card or writing anything.
 func (s *Service) prepareOwnSettingAction(ctx context.Context, o ownSetting, action string, value json.RawMessage) (*ownChange, error) {
-	switch {
+	switch v := approvalops.ExecutionJSON(value); {
 	case action == "set" && o.set != nil:
-		return o.set(ctx, value)
+		return o.set(ctx, v)
 	case o.change != nil && slices.Contains(o.Actions, action):
-		return o.change(ctx, action, value)
+		return o.change(ctx, action, v)
 	default:
 		return nil, fmt.Errorf("%s does not take %q (it takes %s)", o.Key, action, strings.Join(o.Actions, ", "))
 	}

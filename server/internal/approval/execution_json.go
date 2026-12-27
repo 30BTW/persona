@@ -5,15 +5,32 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// maxExecutionNumberExponent bounds plain-integer expansion. A canonical number
+// maxExecutionNumberExponent bounds plain-decimal expansion. A canonical number
 // such as 1e1000000 stays scientific instead of allocating a huge decimal string.
 const maxExecutionNumberExponent = 100
 
-// executionJSON converts canonical numbers that are integers into plain decimal
-// integers for the operation that will run. Other values keep their exact number.
-// The descriptor's stored, canonical form is not changed.
+// ExecutionJSON returns an arbitrary JSON value in the form an executor sees
+// after a restart: canonicalized keys and numbers, with finite decimals written
+// as ordinary decimal notation (0.5 rather than 5e-1). The persistent canonical form
+// is unchanged; callers that persist identity still use proto.CanonicalJSON.
+func ExecutionJSON(raw json.RawMessage) json.RawMessage {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	canonical, err := proto.CanonicalJSON(raw)
+	if err != nil {
+		return bytes.Clone(raw)
+	}
+	return executionJSON(canonical)
+}
+
+// executionJSON converts canonical numbers into plain decimal notation for the
+// operation that will run. Other values keep their exact number. The descriptor's
+// stored, canonical form is not changed.
 func executionJSON(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 {
 		return nil
@@ -35,7 +52,7 @@ func executionJSON(raw json.RawMessage) json.RawMessage {
 func executionValue(value any) any {
 	switch v := value.(type) {
 	case json.Number:
-		return executionInteger(v)
+		return executionNumber(v)
 	case []any:
 		for i, item := range v {
 			v[i] = executionValue(item)
@@ -48,11 +65,10 @@ func executionValue(value any) any {
 	return value
 }
 
-// executionInteger spells an integer-valued canonical number without an exponent.
-// scale is the number of decimal zeroes following digits: the value is
-// digits * 10^scale. Canonical form has already removed trailing zeroes, so a
-// negative scale means a non-integer value.
-func executionInteger(number json.Number) json.Number {
+// executionNumber spells a finite canonical number as plain decimal notation.
+// scale is the power of ten after the significant digits: the value is
+// digits * 10^scale. Canonical form has already removed trailing zeroes.
+func executionNumber(number json.Number) json.Number {
 	raw := number.String()
 	mantissa := raw
 	exponent := 0
@@ -78,8 +94,13 @@ func executionInteger(number json.Number) json.Number {
 		return json.Number("0")
 	}
 	scale := exponent - fractionDigits
-	if scale < 0 {
-		return number
+	if scale >= 0 {
+		return json.Number(sign + digits + strings.Repeat("0", scale))
 	}
-	return json.Number(sign + digits + strings.Repeat("0", scale))
+	shift := -scale
+	if shift >= len(digits) {
+		return json.Number(sign + "0." + strings.Repeat("0", shift-len(digits)) + digits)
+	}
+	cut := len(digits) - shift
+	return json.Number(sign + digits[:cut] + "." + digits[cut:])
 }

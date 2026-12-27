@@ -127,7 +127,7 @@ func TestDurableExecutionNumbersExpandOnlyBoundedIntegers(t *testing.T) {
 		`{"decimal":1.5,"huge":1e1000000,"n":10,"negative":-15,"ninety_hundred":900}`; got != want {
 		t.Fatalf("execution args = %s, want %s", got, want)
 	}
-	if got, want := string(d.Meta()), `{"count":15,"ratio":5e-1}`; got != want {
+	if got, want := string(d.Meta()), `{"count":15,"ratio":0.5}`; got != want {
 		t.Fatalf("execution meta = %s, want %s", got, want)
 	}
 }

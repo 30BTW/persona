@@ -219,20 +219,61 @@ func TestRapidDurableExecutionJSONPreservesValuesAndIdentity(t *testing.T) {
 	})
 }
 
-func TestExecutionIntegerBoundary(t *testing.T) {
+func TestRapidExecutionJSONIsStableAndMatchesStorageReadback(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		value := rapidExecutionJSONValue(t, 4)
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatalf("marshal generated value: %v", err)
+		}
+		once := ExecutionJSON(raw)
+		twice := ExecutionJSON(once)
+		if !bytes.Equal(once, twice) {
+			t.Fatalf("ExecutionJSON not idempotent:\n once=%s\ntwice=%s", once, twice)
+		}
+
+		d, err := NewDurable(FamilyExtSetting, "persona_settings", raw)
+		if err != nil {
+			t.Fatalf("NewDurable(%s): %v", raw, err)
+		}
+		envelope, err := json.Marshal(d)
+		if err != nil {
+			t.Fatalf("marshal durable: %v", err)
+		}
+		readback := decodeExecutionJSON(t, envelope)
+		readback = jsonbIntegerReadback(readback)
+		rewritten, err := json.Marshal(readback)
+		if err != nil {
+			t.Fatalf("marshal JSONB-style readback: %v", err)
+		}
+		var restored Durable
+		if err := json.Unmarshal(rewritten, &restored); err != nil {
+			t.Fatalf("unmarshal readback %s: %v", rewritten, err)
+		}
+		if got := restored.CanonicalArgs(); !bytes.Equal(got, once) {
+			t.Fatalf("restored execution form %s != ExecutionJSON(%s) %s", got, raw, once)
+		}
+		requireSameJSONValue(t, decodeExecutionJSON(t, once), decodeExecutionJSON(t, raw), "value")
+	})
+}
+
+func TestExecutionNumberBoundary(t *testing.T) {
 	for _, tc := range []struct{ number, want string }{
 		{"1e1", "10"},
 		{"1.5e1", "15"},
 		{"9e2", "900"},
 		{"-1.5e1", "-15"},
 		{"1.5", "1.5"},
+		{"5e-1", "0.5"},
+		{"2.4e4", "24000"},
+		{"1.23e-2", "0.0123"},
 		{"1e100", "1" + strings.Repeat("0", 100)},
 		{"1e101", "1e101"},
 		{"1e1000000", "1e1000000"},
 	} {
-		got := executionInteger(json.Number(tc.number))
+		got := executionNumber(json.Number(tc.number))
 		if string(got) != tc.want {
-			t.Errorf("executionInteger(%s) = %s, want %s", tc.number, got, tc.want)
+			t.Errorf("executionNumber(%s) = %s, want %s", tc.number, got, tc.want)
 		}
 	}
 }
