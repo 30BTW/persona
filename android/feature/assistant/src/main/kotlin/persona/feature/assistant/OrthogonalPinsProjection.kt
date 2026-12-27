@@ -132,6 +132,7 @@ internal fun orthogonalConversationGroups(
         unarchivedChatCount = filtered.sidebarUnarchivedChatCount,
         sidebarGroups = sidebarGroups,
         conversationGroupsEditable = filtered.conversationGroupsConditional,
+        directionsGroupable = true,
     )
 }
 

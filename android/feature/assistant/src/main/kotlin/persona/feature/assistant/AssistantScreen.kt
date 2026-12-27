@@ -2748,7 +2748,9 @@ internal fun AssistantDrawer(
                 mode = SidebarTreeMode.Conversation, onOpenConversation = onOpen,
                 hiddenFiledKeys = pinnedKeys) { position, disclosure ->
                 val builtIn = session.sessionId == groups.background
-                val currentGroup = if (canEditGroups && !builtIn && !isLeader && external == null && !session.archived) {
+                val canGroup = canEditGroups && !builtIn && external == null && !session.archived &&
+                    (!isLeader || groups.directionsGroupable)
+                val currentGroup = if (canGroup) {
                     persona.core.domain.conversationGroupOf(session.tags, groupDefinitions)
                 } else null
                 val open: (() -> Unit)? = when {
@@ -2768,15 +2770,15 @@ internal fun AssistantDrawer(
                     onCopy = { onCopy(session) }, onArchive = onArchive?.takeIf { !builtIn && external == null }?.let { action -> { action(session) } },
                     onDelete = onDelete?.takeIf { !builtIn && external == null && canDelete(session) }?.let { action -> { action(session) } },
                     onRename = onRename?.takeIf { !builtIn && external == null }?.let { action -> { action(session) } },
-                    onEditTags = onEditTags?.takeIf { !builtIn && !isLeader && external == null }?.let { action -> { action(session) } },
+                    onEditTags = onEditTags?.takeIf { !builtIn && external == null }?.let { action -> { action(session) } },
                     onDiagnostics = onDiagnostics?.takeIf { external == null }?.let { action -> { action(session) } },
                     pinned = isPinned,
                     onPin = onPin?.takeIf { !builtIn && external == null && groups.conversationPinsSupported }?.let { action -> { action(session) } },
                     leader = isLeader,
                     onArrange = onArrange?.takeIf { !isLeader && external == null },
-                    onNewGroup = if (canEditGroups && !builtIn && !isLeader && external == null && !session.archived) ({ groupEditor = ConversationGroupEditorTarget.New(session) }) else null,
-                    onMoveToGroup = if (canEditGroups && !builtIn && !isLeader && external == null && !session.archived && groupDefinitions.isNotEmpty()) ({ moveToGroupChat = session }) else null,
-                    onRemoveFromGroup = if (canEditGroups && !builtIn && !isLeader && external == null && !session.archived && currentGroup != null) ({
+                    onNewGroup = if (canGroup) ({ groupEditor = ConversationGroupEditorTarget.New(session) }) else null,
+                    onMoveToGroup = if (canGroup && groupDefinitions.isNotEmpty()) ({ moveToGroupChat = session }) else null,
+                    onRemoveFromGroup = if (canGroup && currentGroup != null) ({
                         resolvedGroupActions?.onMoveChat?.invoke(session, "", null)
                     }) else null,
                     counts = if (isLeader) leaderCountsLabel(groups.counts[session.sessionId], resources)
@@ -3665,7 +3667,7 @@ internal fun conversationActions(
     onNewGroup: (() -> Unit)? = null, onMoveToGroup: (() -> Unit)? = null, onRemoveFromGroup: (() -> Unit)? = null,
 ): List<JAction> =
     buildList {
-        val hasGroupActions = !leader && (onNewGroup != null || onMoveToGroup != null || onRemoveFromGroup != null)
+        val hasGroupActions = onNewGroup != null || onMoveToGroup != null || onRemoveFromGroup != null
         if (hasGroupActions) {
             onNewGroup?.let {
                 add(JAction(resources.getString(R.string.assistant_group_new), PersonaIcons.add, onClick = it))

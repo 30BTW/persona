@@ -67,6 +67,8 @@ internal data class ConversationGroups(
     val sidebarGroups: List<ConversationGroupSection<Session>> = emptyList(),
     /** True only when the live hub and selected manager advertise atomic conditional group writes (`conversation_groups_conditional: true`). */
     val conversationGroupsEditable: Boolean = false,
+    /** True where directions share the conversation lists (orthogonal pins, #32533), so a group can show them. */
+    val directionsGroupable: Boolean = false,
 ) {
     val conversationHomes get() = tree?.takeIf { conversationTreeEnabled && it.conversationHomes }
 

@@ -244,6 +244,15 @@ class AssistantTest {
         assertEquals(listOf("排列对话", "复制会话 ID"),
             conversationActions(resources, false, true, {}, null, onArrange = {}).map { it.label })
         assertTrue(conversationActions(resources, false, true, {}, {}).last().destructive)
+        // #43664: a direction's row offers tags and groups like any other.
+        for (leader in listOf(false, true)) {
+            val grouped = conversationActions(resources, leader, false, {}, null,
+                onEditTags = {}, onNewGroup = {}, onMoveToGroup = {}, onRemoveFromGroup = {})
+            assertEquals("leader $leader",
+                listOf(R.string.assistant_group_new, R.string.assistant_group_move_to, R.string.assistant_group_remove_from,
+                    R.string.assistant_edit_tags_menu, R.string.assistant_copy_session_id).map(resources::getString),
+                grouped.map { it.label })
+        }
         // Unified instant Pin/Unpin without direction-role transitions; End… last, apart and red.
         val all = conversationActions(
             resources, false, true, {}, {}, onArchive = {}, onRename = {}, onDiagnostics = {},
@@ -330,6 +339,7 @@ class AssistantTest {
             val snapshot = AssistantSnapshot(main.key, chats, conversationPinsSupported = true, conversationPinsOrthogonal = orthogonal)
             val groups = orthogonalConversationGroups(snapshot, "", words)
             assertEquals("Recent, orthogonal pins $orthogonal", listOf("mine", "future"), groups.recent.map { it.sessionId })
+            assertEquals("only a list with directions in it can group them (#43664)", orthogonal, groups.directionsGroupable)
             assertEquals("All chats, orthogonal pins $orthogonal", listOf("mine", "future"), groups.others.map { it.sessionId })
             assertEquals(main, groups.main)
             val found = orthogonalConversationGroups(snapshot, "quick look", words)
