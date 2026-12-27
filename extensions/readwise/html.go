@@ -3,13 +3,22 @@ package main
 import (
 	"errors"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
 )
 
+const maxArticleHTMLBytes = 8 << 20
+
+var errArticleTooLarge = errors.New("Readwise returned article HTML that is too large")
+
 // articleText turns an article into bounded reading text, never executable markup.
 // Script/style/form content is excluded even if it contains instructions to the assistant.
 func articleText(source string) (string, error) {
+	if len(source) > maxArticleHTMLBytes {
+		return "", errArticleTooLarge
+	}
 	root, err := html.Parse(strings.NewReader(source))
 	if err != nil {
 		return "", err
@@ -76,7 +85,11 @@ func clipText(text string, limit int) string {
 }
 
 func validDocumentID(id string) error {
-	if len(id) == 0 || len(id) > 128 || strings.TrimSpace(id) != id || strings.ContainsAny(id, "\x00\r\n/") {
+	if !utf8.ValidString(id) || len(id) == 0 || len(id) > 128 || strings.TrimSpace(id) != id ||
+		strings.ContainsAny(id, "\x00\r\n/\\") || strings.Contains(id, "..") ||
+		strings.ContainsFunc(id, func(r rune) bool {
+			return unicode.IsSpace(r) || unicode.IsControl(r) || isBiDiControl(r)
+		}) {
 		return errors.New("document ID is invalid")
 	}
 	return nil

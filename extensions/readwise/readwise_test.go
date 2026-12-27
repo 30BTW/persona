@@ -278,11 +278,11 @@ func TestQueueLoadsMoreWithoutReplacingPreviousDocuments(t *testing.T) {
 	}))
 	defer server.Close()
 	a := &app{client: newClient(server.URL, testToken), receipts: newWriteStore("")}
-	page, err := a.readQueue(t.Context(), pageState{Location: "new", Page: 1})
+	page, err := a.readQueue(t.Context(), a.client, pageState{Location: "new", Page: 1})
 	if err != nil || len(page.Results) != 2 || page.Results[0].Title != "Article 1" || page.Results[1].Title != "Article 2" {
 		t.Fatalf("%v %+v", err, page)
 	}
-	filtered, err := a.readQueue(t.Context(), pageState{Location: "new", Query: "Article 2", Page: 1})
+	filtered, err := a.readQueue(t.Context(), a.client, pageState{Location: "new", Query: "Article 2", Page: 1})
 	if err != nil || len(filtered.Results) != 1 || filtered.Results[0].Title != "Article 2" || filtered.Count != 1 {
 		t.Fatalf("%v %+v", err, filtered)
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,14 +55,9 @@ func TestWriteStoreAtomicPersistsPrivateFile(t *testing.T) {
 	assertNoAtomicTempFiles(t, dir)
 }
 
-// TestWriteStoreAtomicReadOnlyDirPreservesFile pins the failure path: when the
-// data directory is not writable the write fails, the previously persisted file
-// is left untouched, and no temporary file remains.
-func TestWriteStoreAtomicReadOnlyDirPreservesFile(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root bypasses directory permission bits")
-	}
-
+// TestWriteStoreAtomicWriteFailurePreservesFile pins the failure path with an
+// injected writer so the test is deterministic even when running as root.
+func TestWriteStoreAtomicWriteFailurePreservesFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "private", "data")
 	s, err := openWriteStore(dir)
 	if err != nil {
@@ -76,14 +72,10 @@ func TestWriteStoreAtomicReadOnlyDirPreservesFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := os.Chmod(dir, 0o555); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-
+	s.writeFn = func(string, []byte) error { return errors.New("injected disk failure") }
 	s.entries["request-2"] = writeReceipt{Key: "key-2", Status: "pending"}
 	if err := s.write(); err == nil {
-		t.Fatal("expected the write to fail in a read-only directory")
+		t.Fatal("expected the write to fail")
 	}
 
 	after, err := os.ReadFile(s.path)

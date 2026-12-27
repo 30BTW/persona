@@ -20,28 +20,88 @@ type app struct {
 	client   *client
 	hub      hubNotifier
 	receipts *writeStore
+	gen      uint64
 	lastOK   time.Time
 	lastErr  error
 }
 
 type hubNotifier interface{ Invalidate(string) error }
 
-func newApp() *app { return &app{client: newClient(apiBase, ""), receipts: newWriteStore("")} }
+func newApp() *app {
+	return &app{client: newClient(apiBase, ""), receipts: newWriteStore("")}
+}
 
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if a == nil || in == nil {
+		return nil, errors.New("Readwise initialization parameters are missing")
+	}
+	token := strings.TrimSpace(in.Secrets["access_token"])
+	if token != "" {
+		if err := validToken(token); err != nil {
+			closeIdleClient(a.clearCredentials())
+			return nil, err
+		}
+	}
 	store, err := openWriteStore(in.Info().DataDir)
 	if err != nil {
+		closeIdleClient(a.clearCredentials())
 		return nil, err
 	}
+
+	var notifier hubNotifier
+	if hub != nil {
+		notifier = hub
+	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.client, a.hub, a.receipts = newClient(apiBase, in.Secrets["access_token"]), hub, store
+	oldClient := a.client
+	a.gen++
+	a.client = newClient(apiBase, token)
+	a.hub = notifier
+	a.receipts = store
+	a.lastOK = time.Time{}
+	a.lastErr = nil
+	a.mu.Unlock()
+
+	if oldClient != nil && oldClient.http != nil {
+		closeIdleClient(oldClient)
+	}
 	return nil, nil
 }
 
-func (a *app) record(err error) {
+func closeIdleClient(c *client) {
+	if c != nil && c.http != nil {
+		c.http.CloseIdleConnections()
+	}
+}
+
+// clearCredentials fences old asynchronous work and removes the usable client
+// after initialization fails. The caller closes the old client's idle pool.
+func (a *app) clearCredentials() *client {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	oldClient := a.client
+	a.gen++
+	a.client = newClient(apiBase, "")
+	a.lastOK = time.Time{}
+	a.lastErr = nil
+	return oldClient
+}
+
+func (a *app) snapshot() (*client, hubNotifier, *writeStore, uint64) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.client, a.hub, a.receipts, a.gen
+}
+
+func (a *app) record(gen uint64, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if gen != a.gen {
+		return
+	}
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
 	} else {
@@ -52,13 +112,17 @@ func (a *app) record(err error) {
 func (a *app) status() map[string]any {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	token := ""
+	if a.client != nil {
+		token = a.client.token
+	}
 	state := "ok"
-	if a.client.token == "" {
+	if token == "" {
 		state = "not_configured"
 	}
 	out := map[string]any{"state": state, "account": "Readwise Reader 阅读队列"}
 	if a.lastErr != nil {
-		out["error"] = clipText(a.lastErr.Error(), 200)
+		out["error"] = clipText(redactSecrets(a.lastErr.Error(), token), 200)
 		switch {
 		case errors.Is(a.lastErr, errToken):
 			out["state"] = "not_signed_in"
@@ -81,10 +145,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		Args         json.RawMessage `json:"args"`
 		RequestID    string          `json:"request_id"`
 	}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
-		}
+	if err := decodeEnvelopeObject(raw, maxEnvelopeBytes, &in); err != nil {
+		return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 	}
 	if in.Contribution != "" && in.Contribution != connectorID {
 		return nil, ext.NoContribution(in.Contribution)
@@ -107,8 +169,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "actions.describe":
 		return describeAction(in.Name, in.Args)
 	case "actions.do":
-		if len(in.RequestID) == 0 || len(in.RequestID) > 128 || strings.TrimSpace(in.RequestID) == "" {
-			return nil, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
+		if err := validRequestID(in.RequestID); err != nil {
+			return nil, err
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()

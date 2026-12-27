@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +8,8 @@ import (
 	"math"
 	"net/url"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 type tool struct {
@@ -81,26 +82,22 @@ func (in updateArgs) patch() (updatePatch, error) {
 }
 
 func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
-	}
-	if dec.More() {
-		return errors.New("invalid arguments: trailing JSON value")
-	}
-	return nil
+	return decodeStrictObject(raw, maxArgsBytes, out)
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
+	c, _, _, gen := a.snapshot()
+	if c == nil {
+		return "", errors.New("Readwise is not initialized")
+	}
 	switch name {
 	case "readwise_documents":
 		var in struct {
-			Location, Category, Query, Cursor string
-			Limit                             int
+			Location string `json:"location"`
+			Category string `json:"category"`
+			Query    string `json:"query"`
+			Cursor   string `json:"cursor"`
+			Limit    int    `json:"limit"`
 		}
 		if err := decode(raw, &in); err != nil {
 			return "", err
@@ -114,11 +111,11 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if !map[string]bool{"": true, "article": true, "email": true, "rss": true, "pdf": true, "epub": true, "tweet": true, "video": true}[in.Category] {
 			return "", errors.New("invalid category")
 		}
-		if in.Limit < 0 || in.Limit > 50 || len([]rune(in.Query)) > 200 || len(in.Cursor) > 256 {
+		if in.Limit < 0 || in.Limit > 50 || len([]rune(in.Query)) > 200 || !validCursor(in.Cursor) {
 			return "", errors.New("invalid query, cursor or limit")
 		}
-		page, err := a.client.list(ctx, listParams{Location: in.Location, Category: in.Category, Cursor: in.Cursor})
-		a.record(err)
+		page, err := c.list(ctx, listParams{Location: in.Location, Category: in.Category, Cursor: in.Cursor})
+		a.record(gen, err)
 		if err != nil {
 			return "", err
 		}
@@ -141,15 +138,17 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		return clipText(b.String(), 90000), nil
 	case "readwise_read":
-		var in struct{ ID string }
+		var in struct {
+			ID string `json:"id"`
+		}
 		if err := decode(raw, &in); err != nil {
 			return "", err
 		}
 		if err := validDocumentID(in.ID); err != nil {
 			return "", err
 		}
-		page, err := a.client.list(ctx, listParams{ID: in.ID, HTML: true})
-		a.record(err)
+		page, err := c.list(ctx, listParams{ID: in.ID, HTML: true})
+		a.record(gen, err)
 		if err != nil {
 			return "", err
 		}
@@ -161,7 +160,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if err != nil {
 			return "", err
 		}
-		highlights, err := a.client.highlights(ctx, item.ID)
+		highlights, err := c.highlights(ctx, item.ID)
 		if err != nil {
 			return "", err
 		}
@@ -202,14 +201,50 @@ func formatDocument(item document) string {
 	return b.String()
 }
 
+func validLocation(location string) error {
+	if !map[string]bool{"new": true, "later": true, "shortlist": true, "archive": true, "feed": true}[location] {
+		return errors.New("invalid Reader location")
+	}
+	return nil
+}
+
+func validCursor(cursor string) bool {
+	if len(cursor) > 256 || !utf8.ValidString(cursor) {
+		return false
+	}
+	return !strings.ContainsFunc(cursor, func(r rune) bool {
+		return unicode.IsControl(r) || isBiDiControl(r)
+	})
+}
+
 func validHTTPURL(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" || u.User != nil || u.Scheme != "http" && u.Scheme != "https" {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > 8192 || !utf8.ValidString(trimmed) {
 		return "", errors.New("url must be an absolute http(s) URL without embedded credentials")
 	}
+	if strings.Contains(trimmed, `\`) || strings.ContainsFunc(trimmed, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || isBiDiControl(r)
+	}) {
+		return "", errors.New("url must be an absolute http(s) URL without embedded credentials")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u == nil || u.Opaque != "" || u.Host == "" || u.Hostname() == "" || u.User != nil {
+		return "", errors.New("url must be an absolute http(s) URL without embedded credentials")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", errors.New("url must be an absolute http(s) URL without embedded credentials")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "." || host == ".." || strings.Contains(host, "%") || strings.HasSuffix(u.Host, ":") {
+		return "", errors.New("url must be an absolute http(s) URL without embedded credentials")
+	}
+	u.Scheme = scheme
 	u.Fragment = ""
-	if len(u.String()) > 8192 {
+	u.RawFragment = ""
+	out := u.String()
+	if len(out) > 8192 {
 		return "", errors.New("url is too long")
 	}
-	return u.String(), nil
+	return out, nil
 }

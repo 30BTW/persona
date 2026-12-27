@@ -11,6 +11,8 @@ import (
 	"math"
 	"net/url"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -28,10 +30,18 @@ type pageState struct {
 }
 
 const maxQueryChars = 200
+const maxViewPages = 3
 
 func readState(r *ext.UIRequest) (pageState, error) {
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || st.Page < 0 || len(st.Cursor) > 256 || len([]rune(st.Query)) > maxQueryChars || len(st.DocumentID) > 128 || len(st.DraftID) > 128 || len(st.SaveURL) > 8192 {
+	if err := r.DecodeState(&st); err != nil || st.Page < 0 || st.Page > maxViewPages ||
+		!validCursor(st.Cursor) || len([]rune(st.Query)) > maxQueryChars ||
+		len(st.DocumentID) > 128 || !utf8.ValidString(st.DocumentID) ||
+		len(st.DraftID) > maxDraftIDBytes || !utf8.ValidString(st.DraftID) ||
+		strings.ContainsFunc(st.DraftID, func(r rune) bool {
+			return unicode.IsSpace(r) || unicode.IsControl(r) || isBiDiControl(r)
+		}) ||
+		len(st.SaveURL) > 8192 || !utf8.ValidString(st.SaveURL) {
 		return pageState{}, errors.New("invalid page state")
 	}
 	if st.Location != "" && validLocation(st.Location) != nil {
@@ -39,6 +49,11 @@ func readState(r *ext.UIRequest) (pageState, error) {
 	}
 	if st.Mode != "" && st.Mode != "list" && st.Mode != "detail" && st.Mode != "save" && st.Mode != "review-save" {
 		return pageState{}, errors.New("invalid page state")
+	}
+	if st.SaveURL != "" {
+		if _, err := validHTTPURL(st.SaveURL); err != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
 	}
 	return st, nil
 }
@@ -69,7 +84,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if st.Cursor == "" {
 			return nil, errors.New("no further reading page")
 		}
-		st.Page = min(st.Page+1, 3)
+		st.Page = min(st.Page+1, maxViewPages)
 	case "detail":
 		if err := validDocumentID(r.Values["id"]); err != nil {
 			return nil, err
@@ -116,7 +131,8 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
-	if a.client.token == "" {
+	c, _, _, gen := a.snapshot()
+	if c == nil || c.token == "" {
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingToken}}}}}, nil
 	}
 	if st.Mode == "save" {
@@ -129,8 +145,8 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		if err := validDocumentID(st.DocumentID); err != nil {
 			return nil, err
 		}
-		page, err := a.client.list(ctx, listParams{ID: st.DocumentID, HTML: true})
-		a.record(err)
+		page, err := c.list(ctx, listParams{ID: st.DocumentID, HTML: true})
+		a.record(gen, err)
 		if err != nil {
 			return nil, err
 		}
@@ -138,7 +154,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			return nil, errNotFound
 		}
 		item := page.Results[0]
-		highlights, err := a.client.highlights(ctx, item.ID)
+		highlights, err := c.highlights(ctx, item.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -153,31 +169,44 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if err := validLocation(st.Location); err != nil {
 		return nil, err
 	}
-	page, err := a.readQueue(ctx, st)
-	a.record(err)
+	page, err := a.readQueue(ctx, c, st)
+	a.record(gen, err)
 	if err != nil {
 		return nil, err
 	}
-	// A page holds up to 100 documents: the queue is cut to fit the hub's 300 component limit, and then offers no more.
-	if len(page.Results) >= maxViewDocuments {
-		page.Results, page.Cursor = page.Results[:maxViewDocuments], ""
-		page.Count = len(page.Results)
+	truncated := len(page.Results) > maxViewDocuments ||
+		(len(page.Results) == maxViewDocuments && page.Cursor != "") ||
+		(st.Page >= maxViewPages && page.Cursor != "")
+	if len(page.Results) > maxViewDocuments {
+		page.Results = page.Results[:maxViewDocuments]
+	}
+	if truncated {
+		page.Cursor = ""
 	}
 	st.Cursor = page.Cursor
 	v := &wire.View{Title: t.new, State: ext.EncodeState(st), Search: &wire.Search{Placeholder: t.search, Value: st.Query, Action: wire.Action{ID: "search"}}}
 	v.Filter = &wire.Filter{Name: "location", Title: t.read, Value: st.Location, Action: wire.Action{ID: "location"}, Choices: []wire.Choice{
 		{Value: "new", Title: t.new}, {Value: "later", Title: t.later}, {Value: "shortlist", Title: t.shortlist}, {Value: "archive", Title: t.archive}, {Value: "feed", Title: t.feed},
 	}}
-	section := wire.Section{Title: fmt.Sprintf(t.results, page.Count), Items: []wire.Component{{
+	section := wire.Section{Items: []wire.Component{{
 		Type: wire.ComponentButton, Title: t.save, Action: &wire.Action{ID: "save-form", Push: &wire.Push{State: ext.EncodeState(pageState{Mode: "save", DraftID: randomID()}), Title: t.save}},
 	}}}
 	for _, item := range page.Results {
 		section.Items = append(section.Items, documentRow(item))
 	}
-	if page.Cursor != "" && st.Page < 3 {
+	shown := len(page.Results)
+	section.Title = fmt.Sprintf(t.results, shown)
+	if truncated {
+		if shown > 0 {
+			section.Footer = clipText(fmt.Sprintf(t.listTruncated, shown), 1800)
+		} else {
+			section.Footer = clipText(t.listTruncatedEmpty, 1800)
+		}
+	}
+	if page.Cursor != "" && st.Page < maxViewPages {
 		section.More = &wire.More{Title: textsFor(r.Locale).more, Action: wire.Action{ID: "more"}}
 	}
-	if len(page.Results) == 0 {
+	if shown == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noDocuments})
 	}
 	v.Sections = []wire.Section{section}
@@ -186,11 +215,11 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 
 const maxViewDocuments = 250
 
-func (a *app) readQueue(ctx context.Context, st pageState) (listPage, error) {
+func (a *app) readQueue(ctx context.Context, c *client, st pageState) (listPage, error) {
 	var out listPage
 	cursor, seenCursors, seenIDs := "", map[string]bool{}, map[string]bool{}
 	for n := 0; n <= st.Page; n++ {
-		page, err := a.client.list(ctx, listParams{Location: st.Location, Cursor: cursor})
+		page, err := c.list(ctx, listParams{Location: st.Location, Cursor: cursor})
 		if err != nil {
 			return listPage{}, err
 		}

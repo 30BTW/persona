@@ -5,14 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
+	"time"
 )
 
 func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 	var summary string
 	switch name {
 	case "readwise_save":
-		var in struct{ URL string }
+		var in struct {
+			URL string `json:"url"`
+		}
 		if err := decode(raw, &in); err != nil {
 			return nil, err
 		}
@@ -39,11 +41,24 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 }
 
 func (a *app) doAction(ctx context.Context, requestID, name string, raw json.RawMessage) (map[string]any, error) {
+	if err := validRequestID(requestID); err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	c, hub, receipts, gen := a.snapshot()
+	if c == nil || receipts == nil {
+		return nil, errors.New("Readwise is not initialized")
+	}
+
 	var key string
 	var fn func() (string, error)
 	switch name {
 	case "readwise_save":
-		var in struct{ URL string }
+		var in struct {
+			URL string `json:"url"`
+		}
 		if err := decode(raw, &in); err != nil {
 			return nil, err
 		}
@@ -54,12 +69,18 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		keyData, _ := json.Marshal(map[string]any{"action": name, "url": u})
 		key = string(keyData)
 		fn = func() (string, error) {
-			item, err := a.client.save(ctx, u)
+			writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			item, err := c.save(writeCtx, u)
 			if err != nil {
 				return "", err
 			}
 			if item.ID == "" {
 				return "", errors.New("Readwise returned no document ID")
+			}
+			a.record(gen, nil)
+			if hub != nil {
+				_ = hub.Invalidate(pageUI)
 			}
 			return "Saved to Readwise Reader: " + item.ID, nil
 		}
@@ -75,30 +96,24 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		keyData, _ := json.Marshal(map[string]any{"action": name, "id": in.ID, "patch": patch})
 		key = string(keyData)
 		fn = func() (string, error) {
-			if err := a.client.update(ctx, in.ID, patch); err != nil {
+			writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			if err := c.update(writeCtx, in.ID, patch); err != nil {
 				return "", err
+			}
+			a.record(gen, nil)
+			if hub != nil {
+				_ = hub.Invalidate(pageUI)
 			}
 			return "Updated Readwise document " + in.ID, nil
 		}
 	default:
 		return nil, fmt.Errorf("unknown action %q", name)
 	}
-	text, err := a.receipts.commit(requestID, key, fn)
+
+	text, _, err := receipts.commitCtx(ctx, requestID, key, fn)
 	if err != nil {
 		return nil, err
 	}
-	a.record(nil)
-	if a.hub != nil {
-		_ = a.hub.Invalidate(pageUI)
-	}
 	return map[string]any{"text": text}, nil
 }
-
-func validLocation(location string) error {
-	if !map[string]bool{"new": true, "later": true, "shortlist": true, "archive": true, "feed": true}[location] {
-		return errors.New("invalid Reader location")
-	}
-	return nil
-}
-
-var _ = strings.TrimSpace
