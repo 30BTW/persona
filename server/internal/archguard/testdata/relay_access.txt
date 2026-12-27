@@ -2,16 +2,17 @@
 # and field of relayState and relayBook. They move to assistant/conversation/relay as operations (#43445); the accesses
 # listed here only get fewer. After a move: RELAY_ACCESS_UPDATE=1 go test ./internal/archguard -run TestRelayStateAccess
 #
-# Moving with the next step, the queue's own operations: enqueueCardRelayLive and fallbackGoneCardReviewerCurrentOutcome
+# relayReceiver, relayStock, relayQueues and relayRecord lend the state to that package until it moves there. What is left of
+# supervision: relayLocked, normalizeRelayStateMaps and mergeRelayStateDelta go with the state, takeRelayHeadInState with
+# the retirement of a queue's head.
+#
+# Moving with the next step, the cards' own writes: enqueueCardRelayLive and fallbackGoneCardReviewerCurrentOutcome
 # take fleet.mu under the relay's lock to check the card's route and then change the queue. That order (relay, then
 # fleet) has to stay, and a failed save there puts back only the card it looked at.
 
 (*Service).RunConversationPatrol: patrol
-(*Service).activeTodoDeliveries: SupervisePending mu st
-(*Service).admitDeploymentWake: DeploymentFailures Queue mu st
-(*Service).admitRelay: Queue SupervisePending doubted draining mu
-(*Service).admitRelayLocked: Fanout Later LaterSends Queue draining loaded mu persisted retry rows st
-(*Service).askAlreadyQueued: mu
+(*Service).admitDeploymentWake: DeploymentFailures mu st
+(*Service).admitRelay: mu
 (*Service).askTick: setup
 (*Service).availabilityQueued: Queue mu st
 (*Service).backgroundLostWithOpts: Queue draining mu replacing st
@@ -20,34 +21,26 @@
 (*Service).call: refusals
 (*Service).chatReplyGoing: Queue draining mu st
 (*Service).clearRelayHeadBookLocked: Queue doubted msgBackoff msgFailedAt originChecked permanentFails placeholderGone st
-(*Service).commitCardlessClaim: SupervisePending mu st
 (*Service).commitExpiredQuestionAnswer: Queue loaded mu persisted rev rows st
 (*Service).commitRelayLocked: Later LaterSends draining persisted
 (*Service).commitRelayWithLocked: Later LaterSends persisted rev rows st
-(*Service).consumePendingAgentSendReplyTarget: SupervisePending mu st
 (*Service).conversationExecutionViewWith: Queue draining loaded mu patrol st
 (*Service).daemonAlertNode: daemonAlerts
-(*Service).deliverDigest: SupervisePending mu st
 (*Service).deliverKeptRelays: mu
 (*Service).drainAfter: mu
 (*Service).drainAfterLocked: holdCallbacks holds mu
 (*Service).drainHeldRelays: Queue Spoke draining mu ownerTurns st
 (*Service).drainRelays: Queue SetupNotified deliveredSupervise drainActive drainTurns draining failedAt loaded msgBackoff msgFailedAt mu offline originChecked permanentFails placeholderGone placeholderWait refusals roleChange setup st stuck
-(*Service).dropAnywhereSupervision: Queue doubted draining mu st
 (*Service).dropQueuedChatReplies: Queue draining mu st
 (*Service).dropQueuedNeeds: Queue draining mu st
-(*Service).dropQueuedSupervisionMatchingAtomic: Queue SupervisePending draining mu st
-(*Service).dropSupervisionFor: Queue mu st
 (*Service).enqueueCardRelayLive: Queue mu st
 (*Service).ensureFanoutLoaded: loaded mu
-(*Service).escalateStaleSupervisorRelays: doubted draining mu
+(*Service).escalateStaleSupervisorRelays: doubted
 (*Service).fallbackGoneCardReviewerCurrentOutcome: Queue mu st
 (*Service).finishCardWake: CardWakes Queue mu st
 (*Service).flushRelayLocked: loaded mu persisted rows st
 (*Service).forgetDoubt: doubted mu
 (*Service).forgetOwnerRelayLater: laterTrack mu
-(*Service).forgetSupervisePending: SupervisePending mu st
-(*Service).forgetSupervisePendingPrefix: SupervisePending mu st
 (*Service).forgetUnusedOwnerRelayLater: LaterSends laterTrack loaded mu st
 (*Service).handedOver: Handed mu st
 (*Service).handoffsPending: Later Queue mu st
@@ -57,11 +50,10 @@
 (*Service).isExternalQuietDuplicate: Later laterTrack mu st
 (*Service).keepCardWakes: CardWakes mu st
 (*Service).keepRelayLaterWithStatus: ConsumedConclusions Later laterTrack loaded mu st
-(*Service).legacyBackgroundNotice: LegacyBackground mu st
+(*Service).legacyBackgroundTold: LegacyBackground
 (*Service).loadRelayLaterLocked: Later LaterSends persisted rev
 (*Service).logicalHistory: mu ownerTurns
 (*Service).mergeChatReply: Queue draining mu st
-(*Service).moveOutsideDirectionDigests: Queue draining mu st
 (*Service).noteConsumedLocked: laterTrack
 (*Service).noteDoubt: doubted mu
 (*Service).noteHandedOver: Handed mu st
@@ -74,21 +66,17 @@
 (*Service).pruneRelayLaterConvLocked: ConsumedConclusions Later st
 (*Service).queueLeads: Queue mu st
 (*Service).queueObservedEvent: Queue draining failedAt msgFailedAt mu roleChange st stuck
-(*Service).queueRelaySaved: Queue draining mu st
-(*Service).queuedDigestSignals: Queue draining mu st
+(*Service).queueRelaySaved: mu
 (*Service).queuedEvents: Queue mu st
 (*Service).queuedFor: Queue mu st
-(*Service).queuedRelays: Later Queue mu st
+(*Service).queuedRelaysWith: Later Queue mu st
 (*Service).queuedRoutedWake: CardWakes mu st
-(*Service).raiseRewound: SupervisePending mu st
-(*Service).recheckQueuedDigestAtDetailed: Queue SupervisePending deliveredSupervise doubted draining mu st
+(*Service).recheckQueuedDigestAtDetailed: deliveredSupervise doubted
 (*Service).recheckSetupBlockedSupervision: mu setup
-(*Service).recheckSupervisionWhere: Queue draining mu st
 (*Service).reconcileStaleBackgroundRungs: mu replacing
 (*Service).recordFailedLocked: Queue st
 (*Service).recordQueuedDoubt: Queue doubted mu st
 (*Service).recoverCardWakes: CardWakes Queue cardWakeActions mu st
-(*Service).recoverOutsideDirectionDigests: Queue mu st
 (*Service).refusalCloses: refusals
 (*Service).refusalClosesRow: refusals
 (*Service).relayAdmit: mu
@@ -108,24 +96,14 @@
 (*Service).relayWaitsWith: Queue mu st
 (*Service).releaseBackground: mu replacing
 (*Service).releaseStaleQueuedOwnerTurn: mu ownerTurns
-(*Service).rememberLegacyBackground: LegacyBackground mu st
 (*Service).replaceQueuedNotice: Queue draining mu st
-(*Service).replaceQueuedSupervise: Queue SupervisePending doubted draining mu st
 (*Service).reportRelayRefused: mu setup
-(*Service).reserveSupervisionDelivery: SupervisePending mu st
 (*Service).restoreQueued: Queue mu st
-(*Service).restoreSupervisePending: SupervisePending mu st
 (*Service).resumeSetupRelays: Queue draining loaded mu setup st
 (*Service).resumeUpdates: refusals
-(*Service).retargetPendingAsksLocked: Queue SupervisePending mu st
 (*Service).retireInlineApprovalResult: Queue mu st
 (*Service).retireRelayHeadLocked: Queue draining loaded mu persisted rows st
 (*Service).retireRoutedCardWakes: CardWakes mu st
-(*Service).retractConfirmedStartUnknowns: mu
-(*Service).retractPendingAgentSendRepliesForTodo: SupervisePending mu st
-(*Service).retractStaleSupervisePending: SupervisePending mu st
-(*Service).retractSuperviseSignalLocked: Queue mu st
-(*Service).retractSupervisedIdle: Queue SupervisePending mu st
 (*Service).rollbackQueuedRelay: Queue mu st
 (*Service).saveRelayLaterSendLocked: LaterSends loaded st
 (*Service).scheduleQueuedRetry: failedAt mu
@@ -137,13 +115,12 @@
 (*Service).settleRelayLaterMarked: laterTrack mu
 (*Service).settleWithConclusionEvidenceLocked: ConsumedConclusions loaded st
 (*Service).signalAsk: setup
-(*Service).snapshot: Queue SetupNotified mu st
+(*Service).snapshotWith: Queue SetupNotified mu st
 (*Service).spawnPinAfterTurn: Spawned mu st
 (*Service).spawnReported: Spawned mu st
 (*Service).spawnedTurnSettled: Spawned mu st
-(*Service).startUnknownArmed: Queue SupervisePending mu st
-(*Service).stuckWakeDelivery: Queue SupervisePending mu ownerTurns st
-(*Service).supervisePendingDurably: SupervisePending mu st
+(*Service).stuckWakeDelivery: ownerTurns
+(*Service).superviseOutbox: SupervisePending
 (*Service).sweepKeptRelays: KeptNotes Later loaded mu st
 (*Service).sweepRelayQueueAlerts: Queue draining mu st
 (*Service).takeQueued: Queue draining mu st
@@ -152,12 +129,11 @@
 (*Service).toolConversationSend: failedAt mu
 (*Service).tryQueuedRelayText: Queue loaded mu st
 (*Service).turnEndSeen: Queue drainTurns mu st
-(*Service).updateSupervisePending: SupervisePending mu st
 (*Service).userSpoke: Handed Hops msgBackoff mu roundsFrom st
 (*Service).wakeRelaysFor: Queue failedAt msgFailedAt mu roleChange st stuck
-(*Service).withdrawRoutineSupervision: Queue SupervisePending draining mu st
-(*Service).withdrawSupervision: Queue SupervisePending draining mu st
 (*Service).writeRelayLocked: CardWakes Fanout Hops Queue Spawned Spoke loaded retry st
+(*digestRevision).Find: doubted
+(*digestRevision).Moved: deliveredSupervise
 (*quietRelease).Record: ConsumedConclusions st
 (*quietRelease).Withdraw: ConsumedConclusions st
 (*quietWake).Admit: Hops sent st
@@ -177,26 +153,42 @@
 (*relayBook).ownerRoundsSeenLocked: drainTurns ownerTurns
 (*relayBook).ownerSpokeLocked: Spoke ownerTurns st
 (*relayBook).pickLocked: Queue st stuck
-(*relayBook).queuedSupervision: Queue st
 (*relayBook).recordMsgFailedLocked: msgFailedAt
 (*relayBook).replacingLocked: drainHolds replacing
 (*relayBook).sentByLocked: doubted
 (*relayBook).startInflight: inflight inflightCount
 (*relayBook).timings: timingOverride
 (*relayBook).turnsLocked: roundsFrom sent
+(*relayStock).Admit: Fanout Later LaterSends draining loaded mu persisted retry rows st
+(*relayStock).Keep: st
+(*relayStock).QueueIn: Queue
+(*relayStock).SetQueueIn: Queue
+(*relayStock).paced: Queue
+(*relayStock).whole: Fanout persisted
 (conversationPatrolSource).ListPatrolSnapshots: Queue doubted draining mu ownerTurns st
+(relayEntry).Admitted: SupervisePending
+(relayEntry).Join: doubted
+(relayEntry).Message: doubted
+(relayQueues).All: Queue st
+(relayQueues).Left: doubted
+(relayQueues).SaveWithin: st
+(relayQueues).Sending: draining
+(relayQueues).SetAll: Queue st
 (relayReceiver).Busy: draining laterTrack
 (relayReceiver).Queue: Queue st
 (relayReceiver).Quiet: Later st
 (relayReceiver).Reload: loaded
 (relayReceiver).Reserved: LaterSends st
 (relayReceiver).SaveReleased: Later LaterSends persisted rev rows st
+(relayReceiver).Sending: draining
 (relayReceiver).SetQueue: Queue st
 (relayReceiver).SetQuiet: Later st
+(supersedingDigest).Blocked: doubted
 New: now
 drainServiceWork: holds inflight inflightCount mu
 mergeRelayStateDelta: CardWakes ConsumedConclusions DeploymentFailures Fanout Handed Hops KeptNotes Later LaterSends LegacyBackground Queue SetupNotified Spawned Spoke SupervisePending
 newA2AHopPorts: Hops Queue a2aSent external mu ownerTurns roundsFrom st
 normalizeRelayStateMaps: Hops LegacyBackground Queue Spawned SupervisePending
 registerHandoverParticipants: a2aSent doubted failedAt msgBackoff msgFailedAt mu ownerNoticeAnnounced ownerTurns permanentFails placeholderGone placeholderWait quoted roundsFrom sent woke
+relayOutbox: mu st
 takeRelayHeadInState: Queue SupervisePending

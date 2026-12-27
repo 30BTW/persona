@@ -1158,7 +1158,7 @@ func TestRapidCASConflictsAndReloadErrors(t *testing.T) {
 	}
 
 	// CommitOrFallback chooses the whole fallback when not Ready and the scoped
-	// path when Ready; RunAdmit best-effort applies live on failure.
+	// path when Ready.
 	{
 		st := newRapidRRStore()
 		book, live := rapidRROpenReady(t, st, initial)
@@ -1187,8 +1187,7 @@ func TestRapidCASConflictsAndReloadErrors(t *testing.T) {
 		hits.hit("commit_or_fallback")
 	}
 
-	// RunAdmit best-effort: failure applies live and notifies retry; durable
-	// failure returns the error and leaves live untouched.
+	// RunAdmit: a failure returns the error and leaves live untouched, for the caller to decide what waits there.
 	{
 		st := newRapidRRStore()
 		book, live := rapidRROpenReady(t, st, initial)
@@ -1198,25 +1197,15 @@ func TestRapidCASConflictsAndReloadErrors(t *testing.T) {
 		st.single = func(string, int64, any) (bool, int64, bool, error) {
 			return true, 0, false, errors.New("permanent write failure")
 		}
-		onErrCalls, onRetryCalls := 0, 0
+		before, onErrCalls := string(canonicalMust(live)), 0
 		mu.Lock()
 		committed, usedFallback, err := RunAdmit(ctx, book, &mu, &live, &persisted, &loaded, "c0", false, false,
-			func(cand *rapidRRDoc) bool { return true },
-			func(live *rapidRRDoc) {
-				if live.Queue == nil {
-					live.Queue = map[string][]testMsg{}
-				}
-				live.Queue["c0"] = append(live.Queue["c0"], testMsg{OnceID: "best-effort", Text: "live only"})
-			}, rapidRRMerge,
+			func(*rapidRRDoc) bool { return true }, rapidRRMerge,
 			func(context.Context) error { return errors.New("whole failed") },
-			func(bool, error) { onErrCalls++ },
-			func(error) { onRetryCalls++ })
+			func(bool, error) { onErrCalls++ }, nil)
 		mu.Unlock()
-		if err != nil || committed || usedFallback || onErrCalls != 1 || onRetryCalls != 1 {
-			t.Fatalf("RunAdmit best-effort: committed=%v used=%v err=%v onErr=%d onRetry=%d", committed, usedFallback, err, onErrCalls, onRetryCalls)
-		}
-		if len(live.Queue["c0"]) != 2 || live.Queue["c0"][1].OnceID != "best-effort" {
-			t.Fatalf("best-effort live not applied: %+v", live.Queue["c0"])
+		if err == nil || committed || usedFallback || onErrCalls != 1 || string(canonicalMust(live)) != before {
+			t.Fatalf("RunAdmit best-effort: committed=%v used=%v err=%v onErr=%d live=%s", committed, usedFallback, err, onErrCalls, canonicalMust(live))
 		}
 		hits.hit("run_admit_besteffort")
 		// Durable failure returns the error.
@@ -1228,8 +1217,7 @@ func TestRapidCASConflictsAndReloadErrors(t *testing.T) {
 		}
 		mu.Lock()
 		committed, usedFallback, err = RunAdmit(ctx, book, &mu, &live2, &persisted2, &loaded2, "c0", false, true,
-			func(*rapidRRDoc) bool { return true },
-			func(*rapidRRDoc) {}, rapidRRMerge,
+			func(*rapidRRDoc) bool { return true }, rapidRRMerge,
 			func(context.Context) error { return errors.New("whole failed") },
 			nil, nil)
 		mu.Unlock()

@@ -3,7 +3,7 @@ package supervisequeue
 // Formal trace refinement tests for the bounded SuperviseHoldU1 TLA+ model
 // (spec/formal/supervisequeue/SuperviseHoldU1.tla). Every scenario drives the
 // real production functions of this package (Hold, HoldForSessionAt,
-// HoldCallbacks, InsertQueued, OrderQueued, DrainTurns, HeldBack,
+// HoldCallbacks, relay.Insert, relay.Order, DrainTurns, HeldBack,
 // IdleParkedRuntimeQueue, SelectForParkedRuntimeQueue,
 // ParkedDeliveryQueuedRecheckWait, PickRelayIndex, DeliveredTracker,
 // AdvanceRelayLook, UnconfirmedRestDue, WakePhase and OfflineTracker) and
@@ -23,6 +23,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -510,7 +511,7 @@ func superviseTraceTimerClose(t *testing.T) *superviseTraceRecorder {
 }
 
 // ---------------------------------------------------------------------------
-// Queue scenarios (queue_order.go)
+// Queue scenarios (conversation/relay)
 // ---------------------------------------------------------------------------
 
 func superviseTraceQueueTierOrder(t *testing.T) *superviseTraceRecorder {
@@ -519,12 +520,12 @@ func superviseTraceQueueTierOrder(t *testing.T) *superviseTraceRecorder {
 	r := newSuperviseTraceRecorder("queue_tier_order", "queue", map[string]any{
 		"pinHead": false,
 	})
-	q := InsertQueued([]int(nil), 11, false, tierOf)
+	q := relay.Insert([]int(nil), 11, false, tierOf)
 	r.step([]string{"QueueInsert"}, map[string]any{"queueSeq": q})
-	q = InsertQueued(q, 20, false, tierOf)
+	q = relay.Insert(q, 20, false, tierOf)
 	r.step([]string{"QueueInsert"}, map[string]any{"queueSeq": q})
 	if len(q) != 2 || q[0] != 20 || q[1] != 11 {
-		t.Fatalf("InsertQueued = %v, want [20 11]", q)
+		t.Fatalf("relay.Insert = %v, want [20 11]", q)
 	}
 	return r
 }
@@ -535,14 +536,14 @@ func superviseTraceQueuePinnedHead(t *testing.T) *superviseTraceRecorder {
 	r := newSuperviseTraceRecorder("queue_pinned_head", "queue", map[string]any{
 		"pinHead": true,
 	})
-	q := InsertQueued([]int(nil), 11, true, tierOf)
+	q := relay.Insert([]int(nil), 11, true, tierOf)
 	r.step([]string{"QueueInsert"}, map[string]any{
 		"queueSeq": q, "pinnedHeadId": 1,
 	})
-	q = InsertQueued(q, 20, true, tierOf)
+	q = relay.Insert(q, 20, true, tierOf)
 	r.step([]string{"QueueInsert"}, map[string]any{"queueSeq": q})
 	if len(q) != 2 || q[0] != 11 || q[1] != 20 {
-		t.Fatalf("InsertQueued with pinned head = %v, want [11 20]", q)
+		t.Fatalf("relay.Insert with pinned head = %v, want [11 20]", q)
 	}
 	return r
 }
@@ -553,17 +554,17 @@ func superviseTraceQueueReorder(t *testing.T) *superviseTraceRecorder {
 	r := newSuperviseTraceRecorder("queue_reorder", "queue", map[string]any{
 		"pinHead": false,
 	})
-	q := InsertQueued([]int(nil), 10, false, tierOf)
+	q := relay.Insert([]int(nil), 10, false, tierOf)
 	r.step([]string{"QueueInsert"}, map[string]any{"queueSeq": q})
-	q = InsertQueued(q, 22, false, tierOf)
+	q = relay.Insert(q, 22, false, tierOf)
 	r.step([]string{"QueueInsert"}, map[string]any{"queueSeq": q})
 	coalesced := []int{12, 22}
-	ordered := OrderQueued(coalesced, false, tierOf)
+	ordered := relay.Order(coalesced, false, tierOf)
 	r.step([]string{"QueueReorder"}, map[string]any{
 		"queueSeq": ordered, "queueReorders": 1,
 	})
 	if len(ordered) != 2 || ordered[0] != 12 || ordered[1] != 22 {
-		t.Fatalf("OrderQueued = %v, want [12 22]", ordered)
+		t.Fatalf("relay.Order = %v, want [12 22]", ordered)
 	}
 	return r
 }
@@ -574,9 +575,9 @@ func superviseTraceQueueFifoTie(t *testing.T) *superviseTraceRecorder {
 	r := newSuperviseTraceRecorder("queue_fifo_tie", "queue", map[string]any{
 		"pinHead": false,
 	})
-	q := InsertQueued([]int(nil), 10, false, tierOf)
+	q := relay.Insert([]int(nil), 10, false, tierOf)
 	r.step([]string{"QueueInsert"}, map[string]any{"queueSeq": q})
-	q = InsertQueued(q, 20, false, tierOf)
+	q = relay.Insert(q, 20, false, tierOf)
 	r.step([]string{"QueueInsert"}, map[string]any{"queueSeq": q})
 	if len(q) != 2 || q[0] != 10 || q[1] != 20 {
 		t.Fatalf("FIFO within equal tier = %v, want [10 20]", q)

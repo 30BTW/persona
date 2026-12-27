@@ -686,22 +686,13 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 		// A daily parked summary is derived from the durable parking ledger, so reconstruction can present its next day
 		// before that replacement reached the outbox. Persist it before sending, without letting an older summary replace
 		// a newer pending one. The second check below still blocks the send if any outbox write failed (#5732).
-		r := &s.relays
-		r.mu.Lock()
-		if s.relayLocked(ctx) {
-			pending := maps.Clone(r.st.SupervisePending)
-			r.mu.Unlock()
+		var pending map[string]superviseSignal
+		if s.superviseOutbox().Read(ctx, func(_ map[string][]relayMsg, entries map[string]superviseSignal) { pending = maps.Clone(entries) }) {
 			for _, g := range kept {
-				if g.Kind != sigParkedSummary {
-					continue
+				if cur, ok := pending[g.id()]; g.Kind == sigParkedSummary && (!ok || !cur.At.After(g.At)) {
+					s.queueSignal(g)
 				}
-				if cur, ok := pending[g.id()]; ok && cur.At.After(g.At) {
-					continue
-				}
-				s.queueSignal(g)
 			}
-		} else {
-			r.mu.Unlock()
 		}
 	}
 	if !s.supervisePendingDurably(dir.RetryOr(kept)) {
@@ -1015,47 +1006,30 @@ func mergeSignals(a, b []superviseSignal) []superviseSignal {
 
 // replaceQueuedSupervise: a supervision message still waits in the queue: msg takes its place (true).
 func (s *Service) replaceQueuedSupervise(to string, msg relayMsg) bool {
-	b := &s.relays
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.relayLocked(context.Background()) {
-		return false
-	}
-	if !s.autoSupervisionOn(context.Background()) {
-		return false
-	}
-	previousQueue := b.st.Queue
-	previousPending := maps.Clone(b.st.SupervisePending)
-	q := slices.Clone(previousQueue[to])
-	// A withdrawn, tried, or doubtful supervision relay still owns the outcome of its original send. Let drainRelays
-	// reconcile and remove it before a replacement can replay any of the same signals under a new message id (#5732).
-	if slices.ContainsFunc(q, func(m relayMsg) bool {
-		return m.unresolvedSupervision() || m.Tool == superviseTool && !b.doubted[relayMsgID(to, m)].IsZero()
-	}) {
-		return false
-	}
-	for i := range q {
-		if q[i].Tool == superviseTool && (i > 0 || !b.draining[to]) {
-			q[i] = msg.replacing(q[i], time.Now()) // it waited since then (relay_drain.go)
-			if signals, structured := decodeDigestSignals(msg.Signals); structured {
-				ackSupervisePendingLocked(b.st.SupervisePending, signals)
-				if len(b.st.SupervisePending) == 0 {
-					b.st.SupervisePending = nil
-				}
-			}
-			b.st.Queue = maps.Clone(previousQueue)
-			b.st.Queue[to] = q
-			if err := s.saveRelayLocked(); err != nil {
-				// Restore the old queue and every outbox predecessor together. The caller's fallback must restore its
-				// reservation instead of finalizing new signals that were never admitted (#5732).
-				b.st.Queue = previousQueue
-				b.st.SupervisePending = previousPending
-				return false
-			}
-			return true
-		}
-	}
-	return false
+	return s.autoSupervisionOn(context.Background()) && s.superviseOutbox().Replace(context.Background(), to, supersedingDigest{s, to, msg})
+}
+
+// supersedingDigest is msg for the place of the supervision message that waits for to (relay.Replacement).
+type supersedingDigest struct {
+	s   *Service
+	to  string
+	msg relayMsg
+}
+
+// Blocked: a withdrawn, tried, or doubtful supervision relay still owns the outcome of its original send. drainRelays
+// reconciles and removes it before a replacement can replay any of the same signals under a new message id (#5732).
+func (r supersedingDigest) Blocked(m relayMsg) bool {
+	return m.unresolvedSupervision() || m.Tool == superviseTool && !r.s.relays.doubted[relayMsgID(r.to, m)].IsZero()
+}
+
+func (r supersedingDigest) Over(m relayMsg) (relayMsg, bool) {
+	return r.msg.replacing(m, time.Now()), m.Tool == superviseTool // it waited since then (relay_drain.go)
+}
+
+func (r supersedingDigest) Enter(pending map[string]superviseSignal) bool {
+	signals, _ := decodeDigestSignals(r.msg.Signals)
+	ackSupervisePendingLocked(pending, signals)
+	return len(signals) > 0
 }
 
 // digestEntryChecked revalidates a signal before delivery. A paused follow-up can leave the digest because

@@ -276,14 +276,11 @@ func (s *Service) commitCardlessClaim(ctx context.Context, g superviseSignal, st
 	if admit {
 		// A failed or ambiguously committed marker write retries the same claim, including its prospective legacy
 		// stamp. Replacing that identity could strand an earlier committed stamp with a different pending signal.
-		r := &s.relays
-		r.mu.Lock()
-		if s.relayLocked(ctx) {
-			if pending, exists := r.st.SupervisePending[g.id()]; exists && cardlessClaimMatches(current, pending) {
-				g.Key = pending.Key
+		s.superviseOutbox().Read(ctx, func(_ map[string][]relayMsg, pending map[string]superviseSignal) {
+			if p, exists := pending[g.id()]; exists && cardlessClaimMatches(current, p) {
+				g.Key = p.Key
 			}
-		}
-		r.mu.Unlock()
+		})
 		s.queueSignal(g)
 	}
 	if ctx.Err() != nil || !s.supervisePendingDurably([]superviseSignal{g}) {

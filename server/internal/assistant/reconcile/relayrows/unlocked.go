@@ -792,9 +792,8 @@ func CommitOrFallback[S any](
 	return committed, usedFallback, err
 }
 
-// RunAdmit persists an admitted relay via CommitOrFallback and applies the
-// best-effort retry policy when durable is false and persistence fails.
-// committed is true only when persistence succeeded.
+// RunAdmit persists an admitted relay via CommitOrFallback and hands a failure to onErr. The caller decides what it
+// leaves in live. committed is true only when persistence succeeded.
 func RunAdmit[S any](
 	ctx context.Context,
 	b *Book,
@@ -805,32 +804,24 @@ func RunAdmit[S any](
 	includeHead bool,
 	durable bool,
 	applyRow func(*S) bool,
-	applyWhole func(*S),
 	merge func(base, target, cur S) S,
 	commitWhole func(context.Context) error,
 	onErr func(usedFallback bool, err error),
-	onRetry func(error),
+	onPostCommitErr func(error),
 ) (committed, usedFallback bool, err error) {
 	committed, usedFallback, err = CommitOrFallback(ctx, b, mu, live, persisted, loaded, conv, includeHead, durable,
 		applyRow, merge,
 		func(fctx context.Context) (bool, error) {
 			ferr := commitWhole(fctx)
 			return ferr == nil, ferr
-		}, onRetry)
-	if err == nil {
-		return committed, usedFallback, nil
-	}
-	if onErr != nil {
-		onErr(usedFallback, err)
-	}
-	if !durable {
-		applyWhole(live)
-		if onRetry != nil {
-			onRetry(err)
+		}, onPostCommitErr)
+	if err != nil {
+		if onErr != nil {
+			onErr(usedFallback, err)
 		}
-		return false, usedFallback, nil
+		return false, usedFallback, err
 	}
-	return false, usedFallback, err
+	return committed, usedFallback, nil
 }
 
 // RetireOrFallback commits a queue-head retirement via CommitScopedUnlocked when b is

@@ -62,6 +62,7 @@ type node struct {
 	reads    int
 	pushes   []assistant.NotifyRequest
 	cards    []proto.Interaction              // as the apps last saw them
+	later    bool                             // a send is answered "queued": the conversation takes it up some time, if at all
 	refuse   func(session, text string) error // a refusal for good, before anything is taken
 	onSend   func(session, text string) bool  // before a send is taken; false: the node never gets it
 	onTaken  func(session, text string) error
@@ -148,7 +149,7 @@ func (n *node) call(method string, params json.RawMessage) (json.RawMessage, err
 		return json.Marshal(map[string]any{"items": items})
 	case assistant.DeviceSessionSend, assistant.DeviceSessionSendOnce, assistantwire.DeviceAssistantSend:
 		n.mu.Lock()
-		before, after, refuse := n.onSend, n.onTaken, n.refuse
+		before, after, refuse, later := n.onSend, n.onTaken, n.refuse, n.later
 		n.mu.Unlock()
 		if refuse != nil {
 			if err := refuse(in.SessionID, in.Text); err != nil {
@@ -159,6 +160,9 @@ func (n *node) call(method string, params json.RawMessage) (json.RawMessage, err
 			if !before(in.SessionID, in.Text) {
 				return nil, rpc.ErrClosed
 			}
+		}
+		if later {
+			return json.RawMessage(`{"ok":true,"queued":true}`), nil
 		}
 		once := in.OnceID
 		if once == "" {

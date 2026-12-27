@@ -2180,6 +2180,8 @@ after a restart read the stored row.
 
 - Ordinary admission already gave a second message with the same ID an ID of its own. Every other path that appends to the
   queue needs the same rule; `conversation/relay` holds it for the quiet messages.
+- Read the writer lease a save runs under after taking the lock, not before waiting for it. A retry is given up when the
+  lease was bound again since, so a lease read too early leaves a best-effort message in memory only.
 - An operation that is done again after a crash first asks whether its result is already there, and then only finishes.
 - To reproduce it the receiver has to be busy when the second manager starts. If it is idle, the first copy leaves
   before the wake runs again and nothing looks wrong.

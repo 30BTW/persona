@@ -9,10 +9,15 @@ import (
 	"time"
 )
 
-// note is a message: id is what it keeps through restarts, due when a quiet one wakes its receiver.
+// note is a message: id is what it keeps through restarts, due when a quiet one wakes its receiver. says is what it tells,
+// tier its place in line. tried: a send of it began; unsure: nobody knows whether it arrived, or it is struck.
 type note struct {
-	id  string
-	due time.Time
+	id            string
+	due           time.Time
+	says          string
+	tier          int
+	tried, unsure bool
+	struck        bool
 }
 
 func ids(notes []note) string {
@@ -69,16 +74,20 @@ func (m *manager) Load(context.Context) bool {
 	}
 	return m.loaded
 }
-func (m *manager) DropExpired()         {}
-func (m *manager) ID(n note) string     { return n.id }
-func (m *manager) Queue() []note        { return m.queue }
-func (m *manager) Quiet() []note        { return m.quiet }
-func (m *manager) SetQueue(q []note)    { m.queue = q }
-func (m *manager) SetQuiet(q []note)    { m.quiet = q }
-func (m *manager) Busy() bool           { return m.busy }
-func (m *manager) Reserved([]note) bool { return m.reserved }
-func (m *manager) OwnRows() bool        { return m.disk.own }
-func (m *manager) Reload()              { m.loaded = false }
+func (m *manager) DropExpired()              {}
+func (m *manager) Same(queued, n note) bool  { return queued.id == n.id }
+func (m *manager) Queued(n note, _ int) note { return n }
+func (m *manager) Queue() []note             { return m.queue }
+func (m *manager) Quiet() []note             { return m.quiet }
+func (m *manager) SetQueue(q []note)         { m.queue = q }
+func (m *manager) SetQuiet(q []note)         { m.quiet = q }
+func (m *manager) Tier(n note) int           { return n.tier }
+func (m *manager) Tried(n note) bool         { return n.tried || n.unsure || n.struck }
+func (m *manager) Sending() bool             { return m.busy }
+func (m *manager) Busy() bool                { return m.busy }
+func (m *manager) Reserved([]note) bool      { return m.reserved }
+func (m *manager) OwnRows() bool             { return m.disk.own }
+func (m *manager) Reload()                   { m.loaded = false }
 
 // write stores through store unless the fault of name says otherwise.
 func (m *manager) write(name string, store func()) error {

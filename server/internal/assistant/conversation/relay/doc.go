@@ -3,6 +3,9 @@
 // It does not know what a message is about. The feature a message comes from decides its words, its identity and how long
 // it is worth sending, and what that feature has saved beside the queue is carried, not read.
 //
+// A message enters a queue by Enqueue, Receiver.EnqueueOnce or EnqueueNoted, which differ in what a failed save leaves and in
+// what is saved with it. Outbox is what a feature still has to say, saved together with the queues its messages wait in.
+//
 // Two operations move quiet messages, kept for a receiver without waking it, into its queue, and they fail differently:
 //
 //   - Wake, when their time comes. Where quiet messages have rows of their own, the queue is saved first and the rows go

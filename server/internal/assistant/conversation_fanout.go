@@ -341,10 +341,20 @@ type relayReceiver struct {
 func (r relayReceiver) Load(ctx context.Context) bool { return r.s.relayLocked(ctx) }
 func (r relayReceiver) DropExpired()                  { r.s.dropExpiredQuietLocked(r.to, r.now) }
 func (r relayReceiver) ID(m relayMsg) string          { return relayMsgID(r.to, m) }
-func (r relayReceiver) Queue() []relayMsg             { return r.s.relays.st.Queue[r.to] }
-func (r relayReceiver) Quiet() []relayMsg             { return r.s.relays.st.Later[r.to] }
-func (r relayReceiver) SetQueue(queue []relayMsg)     { relay.Put(&r.s.relays.st.Queue, r.to, queue) }
-func (r relayReceiver) SetQuiet(quiet []relayMsg)     { relay.Put(&r.s.relays.st.Later, r.to, quiet) }
+func (r relayReceiver) Same(queued, m relayMsg) bool {
+	return r.ID(queued) == r.ID(m) || sameLegacyContinuationRelay(queued, m)
+}
+func (r relayReceiver) Queue() []relayMsg         { return r.s.relays.st.Queue[r.to] }
+func (r relayReceiver) Quiet() []relayMsg         { return r.s.relays.st.Later[r.to] }
+func (r relayReceiver) SetQueue(queue []relayMsg) { relay.Put(&r.s.relays.st.Queue, r.to, queue) }
+func (r relayReceiver) SetQuiet(quiet []relayMsg) { relay.Put(&r.s.relays.st.Later, r.to, quiet) }
+func (r relayReceiver) Queued(m relayMsg, depth int) relayMsg {
+	m.QueuedAt, m.Depth = r.now, depth
+	return m
+}
+func (r relayReceiver) Tier(m relayMsg) int   { return relayQueueTier(m) }
+func (r relayReceiver) Tried(m relayMsg) bool { return isRelayHeadPinned(m) }
+func (r relayReceiver) Sending() bool         { return r.s.relays.draining[r.to] }
 func (r relayReceiver) Busy() bool {
 	return r.s.relays.draining[r.to] || r.s.relays.laterTrack.HasOwnerInFlight(r.to, r.now)
 }

@@ -220,23 +220,21 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 	// Read the outbox once for the whole batch. Only real delivery or queue admission acknowledges a stretch. An exact
 	// outbox member under the fingerprint's Key may have crashed after reservation. A different Key retries only while
 	// that fingerprint's stretch is still one of its unacknowledged predecessors; a real predecessor ACK removes it.
-	r := &s.relays
-	r.mu.Lock()
-	if !s.relayLocked(ctx) {
-		r.mu.Unlock()
-		return nil, signals, nil, errors.New("load supervision outbox")
-	}
-	pending := maps.Clone(r.st.SupervisePending)
+	var pending map[string]superviseSignal
 	queued, onWay := make(map[[3]string]bool), []superviseSignal{}
-	for msg, batch := range r.queuedSupervision() {
-		for _, g := range batch {
-			if g.Key != "" && !msg.Withdrawn {
-				queued[queuedSignalKey(g)] = true
-				onWay = append(onWay, g)
+	if !s.superviseOutbox().Read(ctx, func(queues map[string][]relayMsg, entries map[string]superviseSignal) {
+		pending = maps.Clone(entries)
+		for msg, batch := range queuedSupervision(queues) {
+			for _, g := range batch {
+				if g.Key != "" && !msg.Withdrawn {
+					queued[queuedSignalKey(g)] = true
+					onWay = append(onWay, g)
+				}
 			}
 		}
+	}) {
+		return nil, signals, nil, errors.New("load supervision outbox")
 	}
-	r.mu.Unlock()
 	var resumingIDs [][2]string
 	resuming := delivery == leaderResumeDelivery
 	for i, entry := range entries {
@@ -617,29 +615,20 @@ func (s *Service) retractSuperviseSignal(g superviseSignal) bool {
 	return saved
 }
 
-func (s *Service) retractStaleSupervisePending(id string) (superviseSignal, bool, bool) {
-	r := &s.relays
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !s.relayLocked(context.Background()) {
+func (s *Service) retractStaleSupervisePending(id string) (stale superviseSignal, removed, ok bool) {
+	err := s.superviseOutbox().Register(context.Background(), func(pending map[string]superviseSignal) bool {
+		cur, waits := pending[id]
+		if _, valid := s.agentSendReplyStillValid(cur, false); !waits || valid {
+			return false
+		}
+		stale, removed = cur, true
+		ackSupervisePendingLocked(pending, []superviseSignal{cur})
+		return true
+	})
+	if err != nil {
 		return superviseSignal{}, false, false
 	}
-	cur, ok := r.st.SupervisePending[id]
-	if _, valid := s.agentSendReplyStillValid(cur, false); !ok || valid {
-		return superviseSignal{}, false, true
-	}
-	previous := maps.Clone(r.st.SupervisePending)
-	next := maps.Clone(previous)
-	ackSupervisePendingLocked(next, []superviseSignal{cur})
-	if len(next) == 0 {
-		next = nil
-	}
-	r.st.SupervisePending = next
-	if err := s.saveRelayLocked(); err != nil {
-		r.st.SupervisePending = previous
-		return superviseSignal{}, false, false
-	}
-	return cur, true, true
+	return stale, removed, true
 }
 
 // restoreDeferred is restoreDigest for signals that cannot go at now, each held (supervisequeue.Hold) for its backoff

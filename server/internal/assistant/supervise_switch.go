@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -153,7 +154,7 @@ type supervisionOff struct {
 	mu      sync.Mutex
 	was     bool                 // the last sync found it off
 	routine bool                 // the last sync found it in outcomes: its first withdrawal is logged
-	unsave  bool                 // a withdrawal changed the relay queue but its write failed: write again
+	unsave  bool                 // a withdrawal changed the relay queue but its write failed: write again (the relay's lock guards it)
 	cancel  map[string]time.Time // machine|session → when the node was last asked to cancel its waiting supervision input
 }
 
@@ -222,76 +223,11 @@ func (s *Service) withdrawRoutineSupervision(ctx context.Context) supervisionWit
 	}
 	b.mu.Unlock()
 
-	var emptied []string // conversations with no supervision message left in their queue
-	r := &s.relays
-	r.mu.Lock()
-	if s.relayLocked(ctx) {
-		changed := false
-		for id, g := range r.st.SupervisePending {
-			if routine(g) {
-				delete(r.st.SupervisePending, id)
-				out.Pending++
-				changed = true
-			}
-		}
-		if changed && len(r.st.SupervisePending) == 0 {
-			r.st.SupervisePending = nil
-		}
-		for to, queue := range r.st.Queue {
-			kept := make([]relayMsg, 0, len(queue))
-			removed, left := false, false
-			for i, m := range queue {
-				if m.Tool != superviseTool {
-					kept = append(kept, m)
-					continue
-				}
-				signals, structured := decodeDigestSignals(m.Signals)
-				if m.Withdrawn {
-					// Nothing of it is sent again; only what it would replay if the original never landed is checked.
-					if structured && slices.ContainsFunc(signals, routine) {
-						m.Signals = encodeDigestSignals(slices.DeleteFunc(signals, routine))
-						changed = true
-					}
-					kept, left = append(kept, m), true
-					continue
-				}
-				if !structured || len(signals) == 0 || slices.ContainsFunc(signals, func(g superviseSignal) bool { return !routine(g) }) {
-					kept, left = append(kept, m), true // legacy text, nothing to judge, or an outcome among its signals
-					continue
-				}
-				if i == 0 && r.draining[to] || !m.DoubtedAt.IsZero() {
-					// A send in flight (or whose answer was lost) still owns its outcome: keep the head, nothing to replay.
-					m.Withdrawn, m.Signals = true, encodeDigestSignals([]superviseSignal{})
-					kept, left = append(kept, m), true
-					changed = true
-					continue
-				}
-				out.Queued++
-				removed, changed = true, true
-			}
-			if removed && !left {
-				emptied = append(emptied, to)
-			}
-			if len(kept) == 0 {
-				delete(r.st.Queue, to)
-			} else {
-				r.st.Queue[to] = kept
-			}
-		}
-		off := &s.supervise.off
-		off.mu.Lock()
-		unsaved := off.unsave
-		off.mu.Unlock()
-		if changed || unsaved {
-			err := s.saveRelayLocked()
-			off.mu.Lock()
-			off.unsave = err != nil
-			off.mu.Unlock()
-		}
-	}
-	r.mu.Unlock()
-
-	if len(emptied) > 0 {
+	w := supervisequeue.NewOutcomesOnly(superviseMail{}, routine)
+	s.superviseOutbox().WithdrawAll(ctx, w, &s.supervise.off.unsave)
+	queued, pending := w.Taken()
+	out.Queued, out.Pending = queued, out.Pending+pending
+	if emptied := w.Emptied(); len(emptied) > 0 {
 		b.mu.Lock()
 		for _, to := range emptied {
 			b.setQueuedLocked(to, nil)
@@ -321,49 +257,10 @@ func (s *Service) withdrawSupervision(ctx context.Context, deferred bool) superv
 	b.noMainSince, b.noMainLogged = time.Time{}, time.Time{}
 	b.mu.Unlock()
 
-	r := &s.relays
-	r.mu.Lock()
-	if s.relayLocked(ctx) {
-		out.Pending += len(r.st.SupervisePending)
-		changed := r.st.SupervisePending != nil
-		r.st.SupervisePending = nil
-		for to, queue := range r.st.Queue {
-			kept := make([]relayMsg, 0, len(queue))
-			for i, m := range queue {
-				switch {
-				case m.Tool != superviseTool:
-					kept = append(kept, m)
-				case i == 0 && r.draining[to] || m.Withdrawn || !m.DoubtedAt.IsZero():
-					// A send in flight (or whose answer was lost) still owns its outcome: keep the head so a
-					// late-visible line is recognised, but with nothing left to replay.
-					if empty := encodeDigestSignals([]superviseSignal{}); !m.Withdrawn || m.Signals != empty {
-						m.Withdrawn, m.Signals = true, empty
-						changed = true
-					}
-					kept = append(kept, m)
-				default:
-					out.Queued++
-					changed = true
-				}
-			}
-			if len(kept) == 0 {
-				delete(r.st.Queue, to)
-			} else {
-				r.st.Queue[to] = kept
-			}
-		}
-		off := &s.supervise.off
-		off.mu.Lock()
-		unsaved := off.unsave
-		off.mu.Unlock()
-		if changed || unsaved {
-			err := s.saveRelayLocked()
-			off.mu.Lock()
-			off.unsave = err != nil
-			off.mu.Unlock()
-		}
-	}
-	r.mu.Unlock()
+	w := supervisequeue.NewSwitchedOff(superviseMail{})
+	s.superviseOutbox().WithdrawAll(ctx, w, &s.supervise.off.unsave)
+	queued, pending := w.Taken()
+	out.Queued, out.Pending = queued, out.Pending+pending
 
 	// Failed starts held for a cooldown would come back on the first digest after the switch is turned on again. Only
 	// the first withdrawal reads that document: nothing adds to it while the switch is off.

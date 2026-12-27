@@ -815,7 +815,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 				} else {
 					retry = relayWriteBackoff
 				}
-			} else if confirmExhausted && msg.Tool != superviseTool {
+			} else if confirmExhausted && strings.HasPrefix(msg.From, approvalResultFrom) {
 				s.logf("relay to %s: message %s: %v; it leaves the queue and the owner is told", short(id), relayMsgID(id, msg), approvaldurable.ErrResultUnconfirmed)
 				then = func(ctx context.Context) { s.approvalUnconfirmed(ctx, machine, id, msg) }
 			} else if confirmExhausted {

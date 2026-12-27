@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
-	"slices"
 	"strings"
 	"time"
 
@@ -108,17 +107,6 @@ func CoalesceWakeIndex[M any](queue []M, incoming M, draining bool, metaOf func(
 		}
 	}
 	return -1, wantKey, false
-}
-
-// AdmitWakeIntoQueue coalesces incoming into an existing eligible untried entry (skipping index 0
-// while draining) or appends incoming via appendItem so uncoalesced entries never collide on OnceID.
-func AdmitWakeIntoQueue[M any](queue []M, incoming M, draining bool, metaOf func(M) WakeMeta, mergeInto func(cur, inc M) M, appendItem func(q []M, inc M) M) []M {
-	if idx, _, ok := CoalesceWakeIndex(queue, incoming, draining, metaOf); ok {
-		next := slices.Clone(queue)
-		next[idx] = mergeInto(next[idx], incoming)
-		return next
-	}
-	return append(slices.Clone(queue), appendItem(queue, incoming))
 }
 
 // CoalescedTiming preserves earliest QueuedAt/Depth/DecisionAt, Urgent = old || new, and latest At.

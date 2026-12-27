@@ -6,11 +6,11 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/undeliveredbg"
@@ -174,28 +174,11 @@ func (s *Service) moveRelay(to string, msg relayMsg) bool {
 // queueRelaySaved queues msg for conversation to and reports whether the queue that holds it is saved. When the save
 // fails the queue is as before and the caller still has msg; a copy already there is enough.
 func (s *Service) queueRelaySaved(to string, msg relayMsg) bool {
-	b := &s.relays
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.relayLocked(context.Background()) {
-		return false
+	saved, added := relay.NewReceiver(&s.relays.mu, relayReceiver{s: s, to: to, now: time.Now().UTC()}).EnqueueOnce(context.Background(), msg)
+	if added {
+		go s.releaseHeldAsks(to) // as queueRelay: a turn to holds with its own question lets go of it for the answer
 	}
-	id := relayMsgID(to, msg)
-	q := b.st.Queue[to]
-	if slices.ContainsFunc(q, func(m relayMsg) bool { return relayMsgID(to, m) == id || sameLegacyContinuationRelay(m, msg) }) {
-		return true
-	}
-	msg.QueuedAt, msg.Depth = time.Now().UTC(), len(q)+1
-	b.st.Queue[to] = supervisequeue.InsertQueued(q, msg, b.draining[to] || len(q) > 0 && isRelayHeadPinned(q[0]), relayQueueTier)
-	if s.saveRelayLocked() != nil {
-		b.st.Queue[to] = q
-		if len(q) == 0 {
-			delete(b.st.Queue, to)
-		}
-		return false
-	}
-	go s.releaseHeldAsks(to) // as queueRelay: a turn to holds with its own question lets go of it for the answer
-	return true
+	return saved
 }
 
 // reportRelayRefused pushes the owner that conversation to refused a message of kind tool for good (code): it was not

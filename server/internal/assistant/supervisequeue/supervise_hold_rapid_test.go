@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	"github.com/nwverse/persona/server/internal/proto"
 	"pgregory.net/rapid"
 )
@@ -414,7 +415,7 @@ func TestRapidHoldSessionGate(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Queue ordering: InsertQueued and OrderQueued
+// Queue ordering: relay.Insert and relay.Order
 // ---------------------------------------------------------------------------
 
 func superviseTierOf(v int) int { return v % 10 }
@@ -458,12 +459,12 @@ func superviseQueueModeCheck(tb superviseRapidTB, hits map[string]int, mode stri
 	tierOf := superviseTierOf
 	switch mode {
 	case "insert_lower":
-		prev := InsertQueued([]int(nil), 12, false, tierOf)
+		prev := relay.Insert([]int(nil), 12, false, tierOf)
 		before := append([]int(nil), prev...)
-		out := InsertQueued(prev, 20, false, tierOf)
+		out := relay.Insert(prev, 20, false, tierOf)
 		want := superviseOracleStableOrder([]int{12, 20}, false)
 		if !superviseSameInts(out, want) {
-			tb.Fatalf("%s InsertQueued = %v, want %v", mode, out, want)
+			tb.Fatalf("%s relay.Insert = %v, want %v", mode, out, want)
 		}
 		if !superviseSameInts(prev, before) {
 			tb.Fatalf("%s mutated input %v -> %v", mode, before, prev)
@@ -472,48 +473,48 @@ func superviseQueueModeCheck(tb superviseRapidTB, hits map[string]int, mode stri
 			hits["insert_lower_before_head"]++
 		}
 	case "insert_higher":
-		prev := InsertQueued([]int(nil), 10, false, tierOf)
-		out := InsertQueued(prev, 22, false, tierOf)
+		prev := relay.Insert([]int(nil), 10, false, tierOf)
+		out := relay.Insert(prev, 22, false, tierOf)
 		want := superviseOracleStableOrder([]int{10, 22}, false)
 		if !superviseSameInts(out, want) {
-			tb.Fatalf("%s InsertQueued = %v, want %v", mode, out, want)
+			tb.Fatalf("%s relay.Insert = %v, want %v", mode, out, want)
 		}
 		if len(out) == 2 && out[1] == 22 {
 			hits["insert_higher_after"]++
 		}
 	case "insert_equal":
-		prev := InsertQueued([]int(nil), 11, false, tierOf)
-		out := InsertQueued(prev, 21, false, tierOf)
+		prev := relay.Insert([]int(nil), 11, false, tierOf)
+		out := relay.Insert(prev, 21, false, tierOf)
 		want := superviseOracleStableOrder([]int{11, 21}, false)
 		if !superviseSameInts(out, want) {
-			tb.Fatalf("%s InsertQueued = %v, want %v", mode, out, want)
+			tb.Fatalf("%s relay.Insert = %v, want %v", mode, out, want)
 		}
 		if superviseIndexOfInt(out, 21) > superviseIndexOfInt(out, 11) {
 			hits["insert_equal_fifo"]++
 		}
 	case "pin_lower":
-		prev := InsertQueued([]int(nil), 12, true, tierOf)
-		out := InsertQueued(prev, 20, true, tierOf)
+		prev := relay.Insert([]int(nil), 12, true, tierOf)
+		out := relay.Insert(prev, 20, true, tierOf)
 		want := superviseOracleStableOrder([]int{12, 20}, true)
 		if !superviseSameInts(out, want) {
-			tb.Fatalf("%s InsertQueued = %v, want %v", mode, out, want)
+			tb.Fatalf("%s relay.Insert = %v, want %v", mode, out, want)
 		}
 		if len(out) == 2 && out[0] == 12 && out[1] == 20 {
 			hits["pin_preserves_head"]++
 		}
 	case "coalesce_reorder":
-		q := InsertQueued([]int(nil), 10, false, tierOf)
-		q = InsertQueued(q, 21, false, tierOf)
-		q = InsertQueued(q, 32, false, tierOf)
+		q := relay.Insert([]int(nil), 10, false, tierOf)
+		q = relay.Insert(q, 21, false, tierOf)
+		q = relay.Insert(q, 32, false, tierOf)
 		input := []int{10, 21, 30}
 		if len(q) != 3 {
 			tb.Fatalf("%s built queue = %v", mode, q)
 		}
 		before := append([]int(nil), input...)
-		out := OrderQueued(input, false, tierOf)
+		out := relay.Order(input, false, tierOf)
 		want := superviseOracleStableOrder([]int{10, 21, 30}, false)
 		if !superviseSameInts(out, want) {
-			tb.Fatalf("%s OrderQueued = %v, want %v", mode, out, want)
+			tb.Fatalf("%s relay.Order = %v, want %v", mode, out, want)
 		}
 		if !superviseSameInts(input, before) {
 			tb.Fatalf("%s mutated input %v -> %v", mode, before, input)
@@ -522,18 +523,18 @@ func superviseQueueModeCheck(tb superviseRapidTB, hits map[string]int, mode stri
 			hits["coalesce_reorders"]++
 		}
 	case "coalesce_pin_reorder":
-		q := InsertQueued([]int(nil), 11, true, tierOf)
-		q = InsertQueued(q, 20, true, tierOf)
-		q = InsertQueued(q, 31, true, tierOf)
-		q = InsertQueued(q, 42, true, tierOf)
+		q := relay.Insert([]int(nil), 11, true, tierOf)
+		q = relay.Insert(q, 20, true, tierOf)
+		q = relay.Insert(q, 31, true, tierOf)
+		q = relay.Insert(q, 42, true, tierOf)
 		if len(q) != 4 {
 			tb.Fatalf("%s built queue = %v", mode, q)
 		}
 		input := []int{11, 20, 31, 40}
-		out := OrderQueued(input, true, tierOf)
+		out := relay.Order(input, true, tierOf)
 		want := superviseOracleStableOrder([]int{11, 20, 31, 40}, true)
 		if !superviseSameInts(out, want) {
-			tb.Fatalf("%s OrderQueued = %v, want %v", mode, out, want)
+			tb.Fatalf("%s relay.Order = %v, want %v", mode, out, want)
 		}
 		if len(out) == 4 && out[0] == 11 && !superviseSameInts(out[1:], input[1:]) {
 			hits["coalesce_pin_reorders"]++

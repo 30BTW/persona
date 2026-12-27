@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -134,10 +135,15 @@ func (s *Service) legacyBackgroundNotice(ctx context.Context, self, todoID strin
 	if granted {
 		return true
 	}
-	r := &s.relays
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return s.relayLocked(ctx) && legacyBackgroundGrant(r.st.LegacyBackground, self, todoID)
+	s.legacyBackgroundTold().Read(ctx, func(_ map[string][]relayMsg, told map[string]bool) {
+		granted = legacyBackgroundGrant(told, self, todoID)
+	})
+	return granted
+}
+
+// legacyBackgroundTold is the record of the old background notices, saved with the queue that holds them.
+func (s *Service) legacyBackgroundTold() relay.Outbox[relayMsg, bool] {
+	return relayOutbox(s, func(st *relayState) *map[string]bool { return &st.LegacyBackground })
 }
 
 // noMainOriginFallback identifies only the new delivery fallback that must not become closeout evidence. conversation
@@ -171,19 +177,12 @@ func (s *Service) rememberLegacyBackground(conversation string, list []supervise
 	if len(keys) == 0 {
 		return
 	}
-	r := &s.relays
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !s.relayLocked(context.Background()) {
-		return
-	}
-	if r.st.LegacyBackground == nil {
-		r.st.LegacyBackground = map[string]bool{}
-	}
-	for _, key := range keys {
-		r.st.LegacyBackground[key] = true
-	}
-	s.saveRelayBestEffortLocked()
+	s.legacyBackgroundTold().Settle(context.Background(), func(told map[string]bool) bool {
+		for _, key := range keys {
+			told[key] = true
+		}
+		return true
+	})
 }
 
 // followUpWords tells the caller who follows a newly handed-out task: the caller when it supervises the task itself

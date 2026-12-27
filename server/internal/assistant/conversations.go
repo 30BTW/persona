@@ -708,55 +708,55 @@ func (p conversationPatrolSource) SendQueuedNow(ctx context.Context, machine, co
 func (p conversationPatrolSource) Logf(format string, args ...any) { p.s.logf(format, args...) }
 
 func (s *Service) admitRelay(to string, msg relayMsg, durable bool) (int, error) {
-	b := &s.relays
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.relayLocked(context.Background()) {
-		return 0, errors.New("the relay queue cannot be read")
+	at := relayReceiver{s: s, to: to, now: time.Now().UTC()}
+	return relay.Enqueue(context.Background(), relay.NewReceiver(&s.relays.mu, at),
+		&relayStock{relayReceiver: at, from: msg.From, tool: msg.Tool}, relayEntry{at, msg}, durable)
+}
+
+// relayEntry is msg on its way into the queue (relay.Entry): a wake for the same reason as one that waits joins it, and
+// the signals of a supervision message are no longer pending.
+type relayEntry struct {
+	relayReceiver
+	msg relayMsg
+}
+
+func (e relayEntry) Message() relayMsg {
+	if e.msg.Tool == superviseTool && e.msg.DoubtedAt.IsZero() {
+		e.msg.DoubtedAt = e.s.relays.doubted[e.ID(e.msg)] // a direct send became doubtful before it was queued
 	}
-	if msg.Tool == superviseTool && msg.DoubtedAt.IsZero() {
-		msg.DoubtedAt = b.doubted[relayMsgID(to, msg)] // a direct send became doubtful before it was queued
+	return e.msg
+}
+
+func (e relayEntry) Join(queue []relayMsg, inc relayMsg, sending bool) (int, relayMsg, bool) {
+	at, _, ok := reconcile.CoalesceWakeIndex(queue, inc, sending, func(m relayMsg) reconcile.WakeMeta { return relayWakeMeta(e.to, m, e.s.relays.doubted) })
+	if !ok {
+		return at, inc, false
 	}
-	now := time.Now().UTC()
-	metaOf := func(m relayMsg) reconcile.WakeMeta { return relayWakeMeta(to, m, b.doubted) }
-	applyAdmit := func(rs *relayState) {
-		supervisequeue.Left(b.holdsLocked(rs), to, rs.Queue[to], b.sentByLocked(to), false) // however the earlier ones left
-		item := msg
-		item.QueuedAt, item.Depth = now, len(rs.Queue[to])+1
-		pinHead := b.draining[to] || len(rs.Queue[to]) > 0 && isRelayHeadPinned(rs.Queue[to][0])
-		queue := reconcile.AdmitWakeIntoQueue(rs.Queue[to], item, b.draining[to], metaOf,
-			func(cur, inc relayMsg) relayMsg {
-				if cur.OnceID == "" {
-					cur.OnceID = relayMsgID(to, cur)
-				}
-				cur.QueuedAt, cur.Depth, cur.Urgent, cur.DecisionAt, cur.At = reconcile.CoalescedTiming(cur.QueuedAt, inc.QueuedAt, cur.At, inc.At, cur.DecisionAt, inc.DecisionAt, now, cur.Depth, inc.Depth, cur.Urgent, inc.Urgent)
-				if oldSigs, okOld := decodeDigestSignals(cur.Signals); okOld && cur.Tool == superviseTool && inc.Tool == superviseTool {
-					if newSigs, okNew := decodeDigestSignals(inc.Signals); okNew {
-						merged, _ := supervisequeue.CompactSignals(append(slices.Clone(oldSigs), newSigs...), superviseSignalMeta, mergeTwoSignals)
-						cur.Signals = encodeDigestSignals(merged)
-					}
-				}
-				cur.Text, cur.FromTitle, cur.Title, cur.WakeReason = cmp.Or(inc.Text, cur.Text), cmp.Or(inc.FromTitle, cur.FromTitle), cmp.Or(inc.Title, cur.Title), cmp.Or(cur.WakeReason, inc.WakeReason)
-				cur.CoalescedCount += 1 + inc.CoalescedCount
-				return cur
-			},
-			func(q []relayMsg, inc relayMsg) relayMsg {
-				if inc.OnceID == "" {
-					if id := relayMsgID(to, inc); slices.ContainsFunc(q, func(e relayMsg) bool { return relayMsgID(to, e) == id }) {
-						inc.OnceID = fmt.Sprintf("%s-%d-%d", id, now.UnixNano(), len(q))
-					}
-				}
-				return inc
-			})
-		rs.Queue[to] = supervisequeue.OrderQueued(queue, pinHead, relayQueueTier)
-		if signals, structured := decodeDigestSignals(item.Signals); item.Tool == superviseTool && structured {
-			ackSupervisePendingLocked(rs.SupervisePending, signals)
-			if len(rs.SupervisePending) == 0 {
-				rs.SupervisePending = nil
-			}
+	cur := queue[at]
+	cur.OnceID = cmp.Or(cur.OnceID, e.ID(cur))
+	cur.QueuedAt, cur.Depth, cur.Urgent, cur.DecisionAt, cur.At = reconcile.CoalescedTiming(cur.QueuedAt, inc.QueuedAt, cur.At, inc.At, cur.DecisionAt, inc.DecisionAt, e.now, cur.Depth, inc.Depth, cur.Urgent, inc.Urgent)
+	if oldSigs, okOld := decodeDigestSignals(cur.Signals); okOld && cur.Tool == superviseTool && inc.Tool == superviseTool {
+		if newSigs, okNew := decodeDigestSignals(inc.Signals); okNew {
+			merged, _ := supervisequeue.CompactSignals(append(slices.Clone(oldSigs), newSigs...), superviseSignalMeta, mergeTwoSignals)
+			cur.Signals = encodeDigestSignals(merged)
 		}
 	}
-	return s.admitRelayLocked(to, msg.From, msg.Tool, durable, now, applyAdmit)
+	cur.Text, cur.FromTitle, cur.Title, cur.WakeReason = cmp.Or(inc.Text, cur.Text), cmp.Or(inc.FromTitle, cur.FromTitle), cmp.Or(inc.Title, cur.Title), cmp.Or(cur.WakeReason, inc.WakeReason)
+	cur.CoalescedCount += 1 + inc.CoalescedCount
+	return at, cur, true
+}
+
+func (e relayEntry) Apart(queue []relayMsg, inc relayMsg) relayMsg {
+	if id := e.ID(inc); inc.OnceID == "" && slices.ContainsFunc(queue, func(m relayMsg) bool { return e.ID(m) == id }) {
+		inc.OnceID = fmt.Sprintf("%s-%d-%d", id, e.now.UnixNano(), len(queue))
+	}
+	return inc
+}
+
+func (e relayEntry) Admitted(st *relayState, msg relayMsg) {
+	if signals, structured := decodeDigestSignals(msg.Signals); msg.Tool == superviseTool && structured {
+		ackSupervisePendingLocked(st.SupervisePending, signals)
+	}
 }
 
 // queueRelayDurable is the supervision delivery boundary. Unlike best-effort conversation relays, a supervision

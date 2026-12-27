@@ -3,11 +3,11 @@ package assistant
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -77,7 +77,7 @@ func (s *Service) retargetDirectionSignalsLocked(ctx context.Context, oldID, tar
 	return nil
 }
 func (s *Service) retargetPendingAsksLocked(ctx context.Context, oldID, target string, todos map[string]bool) error {
-	b, r := &s.supervise, &s.relays
+	b := &s.supervise
 	b.dedupMu.Lock()
 	defer b.dedupMu.Unlock()
 	cfg := s.settings(ctx)
@@ -150,23 +150,21 @@ func (s *Service) retargetPendingAsksLocked(ctx context.Context, oldID, target s
 		return g, false
 	}
 	// Release reservations before routes change, while old ask entries can still be reconstructed.
-	r.mu.Lock()
-	if !s.relayLocked(ctx) {
-		r.mu.Unlock()
-		return fmt.Errorf("supervisor saved; pending card queue unavailable: retry the transfer")
-	}
 	var release []superviseSignal
-	for msg, signals := range r.queuedSupervision() {
-		if msg.Withdrawn || !msg.TriedAt.IsZero() || !msg.DoubtedAt.IsZero() || msg.to == target {
-			continue
-		}
-		for _, g := range signals {
-			if matchesTodo(g.Todo, msg.to, g) && (g.Kind == sigAsk || (oldID != "" && msg.to == oldID) || s.digestTo(ctx, cfg, g) == target || (s.digestTarget(ctx, cfg, g) != "" && s.digestTarget(ctx, cfg, g) != msg.to)) {
-				release = append(release, g)
+	if !s.superviseOutbox().Read(ctx, func(queues map[string][]relayMsg, _ map[string]superviseSignal) {
+		for msg, signals := range queuedSupervision(queues) {
+			if msg.Withdrawn || !msg.TriedAt.IsZero() || !msg.DoubtedAt.IsZero() || msg.to == target {
+				continue
+			}
+			for _, g := range signals {
+				if matchesTodo(g.Todo, msg.to, g) && (g.Kind == sigAsk || (oldID != "" && msg.to == oldID) || s.digestTo(ctx, cfg, g) == target || (s.digestTarget(ctx, cfg, g) != "" && s.digestTarget(ctx, cfg, g) != msg.to)) {
+					release = append(release, g)
+				}
 			}
 		}
+	}) {
+		return fmt.Errorf("supervisor saved; pending card queue unavailable: retry the transfer")
 	}
-	r.mu.Unlock()
 	if err := s.forgetSupervision(ctx, release, s.webBase(ctx)); err != nil {
 		return err
 	}
@@ -207,86 +205,20 @@ func (s *Service) retargetPendingAsksLocked(ctx context.Context, oldID, target s
 			Session: p.ix.SessionID, Key: fmt.Sprintf("%s@0", id), At: now})
 	}
 	s.fleet.mu.Unlock()
-	b.mu.Lock()
-	b.init()
-	r.mu.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			r.mu.Unlock()
-			b.mu.Unlock()
-		}
-	}()
-	state := r.st
-	state.Queue = maps.Clone(state.Queue)
-	state.SupervisePending = maps.Clone(state.SupervisePending)
-	if state.SupervisePending == nil {
-		state.SupervisePending = map[string]superviseSignal{}
-	}
-	var moved []superviseSignal
-	var retargeted []superviseSignal
-	retargetedReview := map[string]bool{}
-	var emptied []string
-	for to, queue := range state.Queue {
-		next := make([]relayMsg, 0, len(queue))
-		for _, msg := range queue {
-			if msg.Tool != superviseTool || !msg.TriedAt.IsZero() || !msg.DoubtedAt.IsZero() || msg.Withdrawn {
-				next = append(next, msg)
-				continue
-			}
-			signals, ok := decodeDigestSignals(msg.Signals)
-			if !ok {
-				if to != target && s.legacySupervisionAllStaleFor(ctx, cfg, to, msg.Text) {
-					continue
-				}
-				next = append(next, msg)
-				continue
-			}
-			var kept []superviseSignal
-			for _, g := range signals {
-				n, changed := normalize(g)
-				if changed && n.Kind == sigReview {
-					retargetedReview[n.Todo] = true
-				}
-				dest := s.digestTarget(ctx, cfg, n)
-				if matchesTodo(g.Todo, to, g) && to != target && (n.To == target || (oldID != "" && to == oldID) || (dest != "" && dest != to)) {
-					moved = mergeSignals(moved, []superviseSignal{n})
-				} else {
-					kept = append(kept, n)
-				}
-			}
-			if len(kept) > 0 {
-				msg.Signals = encodeDigestSignals(kept)
-				next = append(next, msg)
-			}
-		}
-		if len(next) == 0 {
-			delete(state.Queue, to)
-			emptied = append(emptied, to)
-		} else {
-			state.Queue[to] = next
-		}
-	}
 	// The pending outbox is authoritative over older queued stretches. One checkpoint retires the old
 	// destination and admits the new one; an idle new supervisor need not wait for the old one's turn.
-	pending := mergeSignals(moved, fresh)
-	for _, src := range []map[string]superviseSignal{state.SupervisePending, b.pending} {
-		for _, g := range src {
-			n, changed := normalize(g)
-			if changed {
-				retargeted = append(retargeted, n)
-				if n.Kind == sigReview {
-					retargetedReview[n.Todo] = true
-				}
-			}
-			pending = mergeSignals(pending, []superviseSignal{n})
-		}
-	}
-	state.SupervisePending = map[string]superviseSignal{}
-	for _, g := range pending {
-		state.SupervisePending[g.id()] = g
-	}
-	committed, err := s.commitRelayLocked(ctx, state)
+	b.mu.Lock()
+	b.init()
+	moves := supervisequeue.NewReassigned(superviseMail{}, supervisorTransfer{meant: normalize,
+		leaves: func(to string, g, n superviseSignal) bool {
+			dest := s.digestTarget(ctx, cfg, n)
+			return matchesTodo(g.Todo, to, g) && to != target && (n.To == target || (oldID != "" && to == oldID) || (dest != "" && dest != to))
+		},
+		stale: func(to string, msg relayMsg) bool {
+			return to != target && s.legacySupervisionAllStaleFor(ctx, cfg, to, msg.Text)
+		},
+	}, fresh, b.pending)
+	committed, err := s.superviseOutbox().Reassign(ctx, moves)
 	if err != nil {
 		s.fleet.mu.Lock()
 		for id, snap := range previous {
@@ -295,31 +227,41 @@ func (s *Service) retargetPendingAsksLocked(ctx context.Context, oldID, target s
 			}
 		}
 		s.fleet.mu.Unlock()
+		b.mu.Unlock()
 		return fmt.Errorf("supervisor saved; pending card checkpoint failed: retry the transfer: %w", err)
 	}
-	b.pending = maps.Clone(committed.SupervisePending)
-	for _, to := range emptied {
-		if len(r.st.Queue[to]) == 0 {
-			r.clearRetryLocked(to)
-		}
-	}
-	for _, g := range moved {
-		delete(b.sent, g.id())
-	}
-	for _, g := range retargeted {
-		delete(b.sent, g.id())
-	}
-	for _, g := range fresh {
+	b.pending = committed
+	moved, requeued, retargeted := moves.Changed()
+	for _, g := range slices.Concat(moved, retargeted, fresh) {
 		delete(b.sent, g.id())
 	}
 	s.scheduleDigestLocked(now)
-	locked = false
-	r.mu.Unlock()
 	b.mu.Unlock()
-	for tid := range retargetedReview {
-		s.retargetTurnSignalRecipient(ctx, tid, target)
+	reviews := map[string]bool{}
+	for _, g := range slices.Concat(requeued, retargeted) {
+		if g.Kind == sigReview && !reviews[g.Todo] {
+			reviews[g.Todo] = true
+			s.retargetTurnSignalRecipient(ctx, g.Todo, target)
+		}
 	}
 	return nil
+}
+
+// supervisorTransfer says whom the moved tasks' signals are meant for now (supervisequeue.Assignment).
+type supervisorTransfer struct {
+	meant  func(superviseSignal) (superviseSignal, bool)
+	leaves func(to string, g, now superviseSignal) bool
+	stale  func(to string, msg relayMsg) bool
+}
+
+func (t supervisorTransfer) ID(g superviseSignal) string                     { return g.id() }
+func (t supervisorTransfer) Meant(g superviseSignal) (superviseSignal, bool) { return t.meant(g) }
+func (t supervisorTransfer) Leaves(to string, g, now superviseSignal) bool {
+	return t.leaves(to, g, now)
+}
+func (t supervisorTransfer) Stale(to string, msg relayMsg) bool { return t.stale(to, msg) }
+func (t supervisorTransfer) Merge(older, newer []superviseSignal) []superviseSignal {
+	return mergeSignals(older, newer)
 }
 
 // currentSupervisorSignal uses the same persisted ordinary recipient at admission, dispatch and queue recheck.
@@ -373,19 +315,13 @@ func (s *Service) askRelayDelivered(to string, msg relayMsg) {
 
 // A restored card already represented by a durable queued ask must not create a second notification while that
 // queue is being retargeted. The structured ask is rendered from the current held cards at the last boundary.
-func (s *Service) askAlreadyQueued(todo, to string) bool {
-	r := &s.relays
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !s.relayLocked(context.Background()) {
-		return false
-	}
-	for msg, list := range r.queuedSupervision() {
-		for _, g := range list {
-			if msg.TriedAt.IsZero() && !msg.Withdrawn && g.Todo == todo && g.Kind == sigAsk && s.currentSupervisorSignal(g).To == to {
-				return true
-			}
+func (s *Service) askAlreadyQueued(todo, to string) (queued bool) {
+	s.superviseOutbox().Read(context.Background(), func(queues map[string][]relayMsg, _ map[string]superviseSignal) {
+		for msg, list := range queuedSupervision(queues) {
+			queued = queued || msg.TriedAt.IsZero() && !msg.Withdrawn && slices.ContainsFunc(list, func(g superviseSignal) bool {
+				return g.Todo == todo && g.Kind == sigAsk && s.currentSupervisorSignal(g).To == to
+			})
 		}
-	}
-	return false
+	})
+	return queued
 }

@@ -25,13 +25,21 @@ type Book[M any] interface {
 	Load(ctx context.Context) bool
 	// DropExpired takes away the quiet messages kept past their time.
 	DropExpired()
-	// ID is the identity a message keeps through every try and restart.
-	ID(msg M) string
+	// Same reports whether queued is msg, by what a message keeps through every try and restart.
+	Same(queued, msg M) bool
 	// Queue is what waits to be sent to the receiver, Quiet what is kept for it without waking it.
 	Queue() []M
 	Quiet() []M
 	SetQueue(queue []M)
 	SetQuiet(quiet []M)
+	// Queued is msg as it waits as the depth-th message of the queue, from now on.
+	Queued(msg M, depth int) M
+	// Tier is msg's place among those that wait: a lower one goes first. Tried reports whether msg was ever sent, or stays
+	// only until it is known whether it arrived: then nothing goes before it.
+	Tier(msg M) int
+	Tried(msg M) bool
+	// Sending reports whether the first message of the queue is being sent.
+	Sending() bool
 	// Busy reports whether a send into the receiver is under way: it may be taking the quiet messages along.
 	Busy() bool
 	// Reserved reports whether another send has set any of quiet aside to take along.
@@ -49,8 +57,7 @@ type Book[M any] interface {
 }
 
 func holds[M any](b Book[M], msg M) bool {
-	id := b.ID(msg)
-	return slices.ContainsFunc(b.Queue(), func(queued M) bool { return b.ID(queued) == id })
+	return slices.ContainsFunc(b.Queue(), func(queued M) bool { return b.Same(queued, msg) })
 }
 
 // Put sets the list of key in lists. An empty list leaves no entry.

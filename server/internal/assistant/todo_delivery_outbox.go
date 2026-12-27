@@ -196,29 +196,24 @@ func (s *Service) confirmTodoRelay(ctx context.Context, msg relayMsg) bool {
 }
 
 func (s *Service) activeTodoDeliveries(ctx context.Context) (map[todoruntime.Key]string, bool) {
-	b := &s.relays
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.relayLocked(ctx) {
-		return nil, false
-	}
 	active := make(map[todoruntime.Key]string)
 	mark := func(g superviseSignal, relayID string) {
 		for _, key := range g.Deliveries {
 			active[key] = relayID
 		}
 	}
-	for _, g := range b.st.SupervisePending {
-		mark(g, "")
-	}
-	for msg, list := range b.queuedSupervision() {
-		for _, g := range list {
-			if msg.TodoDeliveryID != "" {
-				mark(g, msg.TodoDeliveryID)
+	return active, s.superviseOutbox().Read(ctx, func(queues map[string][]relayMsg, pending map[string]superviseSignal) {
+		for _, g := range pending {
+			mark(g, "")
+		}
+		for msg, list := range queuedSupervision(queues) {
+			for _, g := range list {
+				if msg.TodoDeliveryID != "" {
+					mark(g, msg.TodoDeliveryID)
+				}
 			}
 		}
-	}
-	return active, true
+	})
 }
 
 func (s *Service) replayTodoOutbox(ctx context.Context) error {

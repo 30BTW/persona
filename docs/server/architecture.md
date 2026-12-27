@@ -2073,12 +2073,19 @@ stop ([Control-plane evolution](../architecture/control-plane-evolution.md), "Do
   long it is worth sending. What such a feature keeps beside the queue in `relayState` (the wake cap and the notes of
   `keptwatch`, the conclusions of `scheduledrun`, the failures of `deploymentwake`, the cards' wakes, supervision's
   pending signals, the conversations a conversation opened) is saved in the same write and not interpreted.
-  Two operations are there. `Receiver.Wake` moves quiet messages into the queue at their time: with rows of their own,
+  A message enters a queue by `Enqueue` (it may join one that waits; the caller says whether a failed save gives it back
+  or keeps it in memory for a later save), `Receiver.EnqueueOnce` (saved, and there once) or `EnqueueNoted` (with a note
+  its feature keeps, such as the 24 hours of a deployment failure). `Outbox` is what one feature still has to say
+  together with the queues its messages wait in: `Register`, `Settle`, `Restore`, `Withdraw`, `WithdrawAll`, `Replace`,
+  `Revise`, `Move` and `Reassign` each change both in one save, and never take out or reword a message that is being
+  sent or may have arrived. Supervision's signals go through it; which of them still hold, how two become one and which
+  may be taken back is `supervisequeue`'s (`queued.go`). `Receiver.Wake` moves quiet messages into the queue at their time: with rows of their own,
   the queue is saved first and the rows are deleted after it, so a stop in between repeats a message and never loses
   one, and the wake done again finds the message queued and only deletes the rows. `Receiver.Release` moves all of them
   when the owner asks: queue, rows and wakes in one transaction. Which messages are due and how several become one is
-  `keptwatch`'s (`move.go`). The state and its lock are still the root's; `relayReceiver` in `conversation_fanout.go`
-  lends them to the package, and moves with them last. Archguard's `TestRelayStateAccess` lists every root function
+  `keptwatch`'s (`move.go`). The state and its lock are still the root's; `relayReceiver` in
+  `conversation_fanout.go`, `relayStock` in `state_cas.go` and `relayQueues` in `supervise_signals.go` lend them to the
+  package, and move with them last. Archguard's `TestRelayStateAccess` lists every root function
   that touches them, by field and by type, so that an alias counts too.
 - **The idle fresh_segment rotation** is `assistant/autofresh` (#7891): the minute loop over the main conversation and
   the direction leaders the policy names, the fences a conversation passes before it rotates (idle long enough, no

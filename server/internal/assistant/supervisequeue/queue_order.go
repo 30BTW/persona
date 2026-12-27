@@ -5,37 +5,6 @@ import (
 	"slices"
 )
 
-// InsertQueued returns a newly allocated queue slice with msg inserted according to its ascending
-// priority tier (lower goes first), preserving FIFO order within each tier and across all normal-tier
-// items. When pinHead is true and queue is non-empty, queue[0] remains pinned at index 0 so an
-// in-flight draining head is never displaced. The input queue slice is never mutated in place.
-func InsertQueued[M any](queue []M, msg M, pinHead bool, tierOf func(M) int) []M {
-	out := make([]M, len(queue)+1)
-	copy(out, queue)
-	out[len(queue)] = msg
-	orderQueued(out, pinHead, tierOf)
-	return out
-}
-
-// OrderQueued applies the same stable priority ordering after an existing entry was coalesced.
-func OrderQueued[M any](queue []M, pinHead bool, tierOf func(M) int) []M {
-	out := slices.Clone(queue)
-	orderQueued(out, pinHead, tierOf)
-	return out
-}
-
-func orderQueued[M any](queue []M, pinHead bool, tierOf func(M) int) {
-	start := 0
-	if pinHead && len(queue) > 0 {
-		start = 1
-	}
-	if len(queue) > start+1 && tierOf != nil {
-		slices.SortStableFunc(queue[start:], func(a, b M) int {
-			return cmp.Compare(tierOf(a), tierOf(b))
-		})
-	}
-}
-
 // MergeQueueMapDelta rebuilds only the queues changed by the local writer.
 func MergeQueueMapDelta[M any](base, target, fresh map[string][]M, clone func([]M) []M, equal func([]M, []M) bool, merge func(string, []M, []M, []M) []M) map[string][]M {
 	out := make(map[string][]M, len(fresh))
