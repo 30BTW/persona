@@ -123,9 +123,11 @@ import Testing
                                               writeScope: global, current: nil,
                                               target: .inside, state: .new),
             ]
+            // Encoded here: the sendable readPlan closure cannot capture a variable that is still being changed.
+            let augmentedJSON = try JSON.encoder.encode(augmented)
             let readerWithUnknowns = AppleShellPlacements.makeReader(for: item.scope)
             await readerWithUnknowns.hello(hello, readPlan: { _, _ in
-                try JSON.encoder.encode(augmented)
+                augmentedJSON
             }) {
                 try JSON.encoder.encode(State(layout: layout, recommendation: recommendation))
             }?.value

@@ -54,7 +54,7 @@ func TestReleaseBase(t *testing.T) {
 	for _, tc := range []struct{ base, version, want string }{
 		{"https://github.com/nwverse/persona/releases/latest/download", "0.6.1", "https://github.com/nwverse/persona/releases/download/v0.6.1"},
 		{"https://github.com/nwverse/persona/releases/latest/download/", "0.6.1", "https://github.com/nwverse/persona/releases/download/v0.6.1"},
-		{"https://github.com/nwverse/.github/releases/latest/download", "0.6.1", "https://github.com/nwverse/.github/releases/download/v0.6.1"},
+		{"https://github.com/example/.github/releases/latest/download", "0.6.1", "https://github.com/example/.github/releases/download/v0.6.1"},
 		{"https://github.com/nwverse/persona/releases/download/beta-channel", "0.18.0-beta.4", "https://github.com/nwverse/persona/releases/download/v0.18.0-beta.4"},
 		{"https://github.com/nwverse/persona/releases/download/beta-channel/", "0.18.0-beta.4", "https://github.com/nwverse/persona/releases/download/v0.18.0-beta.4"},
 		{"https://mirror.example/nwverse/persona/releases/download/beta-channel", "0.18.0-beta.4", ""},
@@ -65,7 +65,7 @@ func TestReleaseBase(t *testing.T) {
 		{"https://github.com//nwverse/persona/releases/latest/download", "0.6.1", ""},
 		{"https://github.com/nwverse/persona//releases/download/beta-channel", "0.18.0-beta.4", ""},
 		{"https://github.com//nwverse/persona/releases/download/beta-channel", "0.18.0-beta.4", ""},
-		{"https://github.com/nwverse/../releases/latest/download", "0.6.1", ""},
+		{"https://github.com/example/../releases/latest/download", "0.6.1", ""},
 		{"https://github.com/./persona/releases/download/beta-channel", "0.18.0-beta.4", ""},
 		{"https://github.com/nwverse/persona%3Ffoo/releases/latest/download", "0.6.1", ""},
 		{"https://github.com/nwverse/persona%23frag/releases/latest/download", "0.6.1", ""},
