@@ -9,7 +9,7 @@ import { toast } from "../ui/atoms";
 import { stripBase } from "./base";
 import { answerCard } from "./card-answer";
 import { postNotification } from "./notify";
-import { allowBody, denyBody, needsFieldValues } from "./quick-answers";
+import { allowBody, denyBody, needsFieldValues, requiresReview } from "./quick-answers";
 import { href, navigate } from "./router";
 import { getState } from "./store";
 import type { Resolution } from "./answered";
@@ -53,8 +53,12 @@ export function planClick(m: unknown, interactions: readonly Interaction[], now:
   if (!isNote(m) || now > m.until) return undefined;
   if (m.action === "open") return m.url?.startsWith("/") && !m.url.startsWith("//") ? { open: m.url } : undefined;
   const ix = interactions.find((x) => x.id === m.ix && (m.created_at === undefined || x.created_at === m.created_at));
-  if (ix?.kind !== "permission" || needsFieldValues(ix) || answering.has(ix.id)) return undefined;
+  if (ix?.kind !== "permission" || answering.has(ix.id)) return undefined;
   const allow = m.action === "allow";
+  // #44271: a review-required card only answers Allow from its full card; the worker opens it. Deny stays quick.
+  if (allow && requiresReview(ix)) return undefined;
+  // Fields, sender pickers, secrets and command lines block every quick answer; a review card's quick Deny is preserved.
+  if (needsFieldValues(ix) && !requiresReview(ix)) return undefined;
   if (allow && confirmationEnabled() && approvalImpact(ix)) return undefined; // the worker opens the request
   return { ix, allow, body: allow ? allowBody() : denyBody() };
 }

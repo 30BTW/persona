@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { approvalRules } from "./approval-impact-load";
-import { quickAnswers, withHeld, type HeldRow } from "./quick-answers";
+import { needsFieldValues, quickAnswers, requiresReview, withHeld, type HeldRow } from "./quick-answers";
 import type { Interaction } from "./types";
 
 const ix = (o: Partial<Interaction>): Interaction => ({ id: "i", machine_id: "m", session_id: "s", kind: "permission", ...o }) as Interaction;
@@ -20,6 +20,34 @@ describe("quickAnswers (#4090, as iOS's 需要你 cards)", () => {
 
   it("leaves a permission with fields to fill in to its chat", () => {
     expect(quickAnswers(ix({ fields: [{ key: "password", label: "授权码", secret: true }] }))).toBeNull();
+  });
+
+  it("keeps quick Deny but drops one-tap Allow for a review-required card, from either wire field", () => {
+    const top = ix({ requires_review: true });
+    const mirrored = ix({ card: { requires_review: true } });
+    expect(needsFieldValues(top)).toBe(true);
+    expect(needsFieldValues(mirrored)).toBe(true);
+    expect(requiresReview(top)).toBe(true);
+    expect(requiresReview(mirrored)).toBe(true);
+    for (const card of [top, mirrored]) {
+      const choices = quickAnswers(card)!;
+      expect(choices.map((c) => c.key)).toEqual(["deny"]);
+      expect(choices.some((c) => c.body.allow === true)).toBe(false);
+      expect(choices[0]?.body.allow).toBe(false);
+    }
+  });
+
+  it("keeps quick answers for an ordinary permission when review is absent or false", () => {
+    const cases = [
+      ix({}),
+      ix({ requires_review: false }),
+      ix({ card: { requires_review: false } }),
+    ];
+    for (const card of cases) {
+      expect(requiresReview(card)).toBe(false);
+      expect(needsFieldValues(card)).toBe(false);
+      expect(quickAnswers(card)).not.toBeNull();
+    }
   });
 
   it("leaves a permission with sender_options to its chat so the owner inspects the sender picker", () => {
