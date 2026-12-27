@@ -182,10 +182,10 @@ func TestConversationRelayQuietDeadline(t *testing.T) {
 	s.keepRelayLater("conv1", m)
 	m.NoWake, m.DeferredWake, m.WakeAt, m.Text = false, true, now.Add(time.Minute), "deadline"
 	s.keepRelayLater("conv1", m)
-	if ok, _, _, _, _ := s.promoteFanoutWake(ctx, "lead", "conv1", now); ok || len(laterFor(s, "conv1")) != 2 || s.inTurnBlock(ctx, "conv1", true, inturn.MaxInlineToolResultBytes) != "" {
+	if s.promoteFanoutWake(ctx, "lead", "conv1", now).Moved() || len(laterFor(s, "conv1")) != 2 || s.inTurnBlock(ctx, "conv1", true, inturn.MaxInlineToolResultBytes) != "" {
 		t.Fatal("a quiet or future message entered the turn")
 	}
-	if ok, _, _, _, _ := s.promoteFanoutWake(ctx, "lead", "conv1", m.WakeAt); !ok {
+	if !s.promoteFanoutWake(ctx, "lead", "conv1", m.WakeAt).Moved() {
 		t.Fatal("missed wake deadline")
 	}
 	got := s.inTurnBlock(ctx, "conv1", true, inturn.MaxInlineToolResultBytes)

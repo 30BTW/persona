@@ -2168,3 +2168,18 @@ environment did the same.
   confirmed the block, and leave the variable unset when the file is missing.
 - "Background tasks only" is not a stable state: each task that ends wakes a turn. A rule that lets a message in only
   between turns still refuses many retries.
+
+## A relay queue that is merged by message ID cannot hold one message twice (#44214)
+
+A quiet message's timed wake saves the queue, then deletes the message's own row. A manager stopped in between, and the
+next one did the wake again: the queue held the message twice, under one ID. With the relay stored as one document the
+message only went out twice. With a row per conversation the queue stopped: retiring the head saved a queue without the
+first copy, but the change is then replayed on the state in memory by ID, and an ID that is still in the saved queue was
+not removed. So the head stayed, was sent and retired again without end, and what waited behind it was delivered only
+after a restart read the stored row.
+
+- Ordinary admission already gave a second message with the same ID an ID of its own. Every other path that appends to the
+  queue needs the same rule; `conversation/relay` holds it for the quiet messages.
+- An operation that is done again after a crash first asks whether its result is already there, and then only finishes.
+- To reproduce it the receiver has to be busy when the second manager starts. If it is idle, the first copy leaves
+  before the wake runs again and nothing looks wrong.

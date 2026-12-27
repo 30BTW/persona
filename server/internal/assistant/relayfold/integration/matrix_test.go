@@ -407,7 +407,8 @@ var points = []struct {
 	}},
 }
 
-// The quiet message is saved in the queue first and taken off its own table after that. The manager stops in between.
+// The quiet message is saved in the queue first and taken off its own table after that. The manager stops in between. The
+// next one must not queue it a second time: with a row per conversation that copy blocked the queue (#44214).
 func TestQuietWakeCutBetweenItsTwoSaves(t *testing.T) {
 	layouts(t, func(t *testing.T) {
 		r := newRig(t)
@@ -427,21 +428,18 @@ func TestQuietWakeCutBetweenItsTwoSaves(t *testing.T) {
 		for end := time.Now().Add(12 * time.Second); time.Now().Before(end); {
 			r.pass(0)
 		}
-		stuck := len(r.queued(k.to))
+		if left := len(r.queued(k.to)); left != 0 {
+			t.Errorf("%d left in the queue after the restart, want 0", left)
+		}
 		if _, err := r.p.svc.QueueWake(t.Context(), k.to, "conv_main", "Main", "conversation_send", "", "LATER", time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		for range 6 {
 			r.pass(11 * time.Second)
 		}
-		behind := r.node.arrived(k.to, "LATER")
-		r.p.kill()
-		r.launch(k, r.start)
-		for range 6 {
-			r.pass(11 * time.Second)
+		if n, left := r.node.arrived(k.to, "LATER"), len(r.queued(k.to)); n != 1 || left != 0 {
+			t.Errorf("a message queued behind it arrived %d time(s) in 66s with %d left, want 1 with 0", n, left)
 		}
-		t.Logf("NOTE %s: %d left in the queue; a message queued behind it arrived %d time(s) in 66s, %d after another restart, with %d left",
-			t.Name(), stuck, behind, r.node.arrived(k.to, "LATER"), len(r.queued(k.to)))
 		r.judge("quiet message woken on time/3b queue saved, quiet message not removed", k.class, r.node.arrived(k.to, mark), "")
 	})
 }

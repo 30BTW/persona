@@ -2067,6 +2067,19 @@ stop ([Control-plane evolution](../architecture/control-plane-evolution.md), "Do
   the lock that orders changes; the archive's lock is innermost and is not held while the store writes.
   `conversations.go` adapts the root's providers. Archguard's `TestConversationArchiveHasOneOwner` lists who else may
   name the row and who may stage an edit. Pins read the archive through the owner (`convpins`).
+- **Delivery between conversations** is moving to `assistant/conversation/relay` (#43445), one group of operations at a
+  time. The package owns how a message waits for its receiver: a queue holds each message once, what is saved in which
+  order, what is put back when a save fails. The feature a message comes from decides its words, its identity and how
+  long it is worth sending. What such a feature keeps beside the queue in `relayState` (the wake cap and the notes of
+  `keptwatch`, the conclusions of `scheduledrun`, the failures of `deploymentwake`, the cards' wakes, supervision's
+  pending signals, the conversations a conversation opened) is saved in the same write and not interpreted.
+  Two operations are there. `Receiver.Wake` moves quiet messages into the queue at their time: with rows of their own,
+  the queue is saved first and the rows are deleted after it, so a stop in between repeats a message and never loses
+  one, and the wake done again finds the message queued and only deletes the rows. `Receiver.Release` moves all of them
+  when the owner asks: queue, rows and wakes in one transaction. Which messages are due and how several become one is
+  `keptwatch`'s (`move.go`). The state and its lock are still the root's; `relayReceiver` in `conversation_fanout.go`
+  lends them to the package, and moves with them last. Archguard's `TestRelayStateAccess` lists every root function
+  that touches them, by field and by type, so that an alias counts too.
 - **The idle fresh_segment rotation** is `assistant/autofresh` (#7891): the minute loop over the main conversation and
   the direction leaders the policy names, the fences a conversation passes before it rotates (idle long enough, no
   turn, card, queued input, compaction or switch), the probe of its active segment's compactions and items, the

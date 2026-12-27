@@ -1021,6 +1021,15 @@ func CollectConclusionOnceIDs[T any](items []T, toolOf, onceOf func(T) string) [
 	return out
 }
 
+// ConsumeConclusions is RecordConsumedConclusions for the conclusions among items, and cur itself when there is none.
+func ConsumeConclusions[T any](cur map[string]time.Time, items []T, toolOf, onceOf func(T) string, now, cutoff time.Time) map[string]time.Time {
+	onceIDs := CollectConclusionOnceIDs(items, toolOf, onceOf)
+	if len(onceIDs) == 0 {
+		return cur
+	}
+	return RecordConsumedConclusions(cur, onceIDs, now, cutoff)
+}
+
 // MarkConsumedConclusionRuns marks each conclusion relay's run ID (routine_done or schedule_failed) via mark
 // and returns the OnceIDs whose durable marker persistence failed (Carbon P2-1).
 func MarkConsumedConclusionRuns[T any](items []T, toolOf, onceOf func(T) string, mark func(runID string) bool) []string {

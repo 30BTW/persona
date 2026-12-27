@@ -1,24 +1,22 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // conversation_send broadcast pacing: a sender past its wake cap (keptwatch.Wide in keptwatch.Window) keeps the excess messages in relay_later with a durable deferred wake (#14352) ordered by keptwatch.NextSlot; any earlier receiver wake piggybacks and drops the wake (no double wake). wake_by deadlines use NotBefore and are isolated from cap ordering; explicit wake:false never wakes later; already-woken targets and owner quotes go immediately.
-
-// fanoutInFlightDelay is how long a due deferred wake waits for an in-flight delivery carrying Later to settle. Var so tests can shorten it.
-var fanoutInFlightDelay = 2 * time.Second
 
 type fanoutTimer struct {
 	t       *time.Timer
@@ -293,17 +291,17 @@ func (s *Service) runFanoutWake(ctx context.Context, w schedule.DelayedWait, per
 		retryAt(schedule.DelayedWaitRetryAt(), false)
 		return
 	}
-	promoted, waitUntil, useQueue, transient, rearmAt := s.promoteFanoutWake(ctx, sender, target, time.Now())
-	if transient {
-		retryAt(waitUntil, useQueue)
+	woken := s.promoteFanoutWake(ctx, sender, target, time.Now())
+	if at, behind, again := woken.Again(); again {
+		retryAt(at, behind)
 		return
 	}
-	if !rearmAt.IsZero() {
-		retryAt(rearmAt, false) // re-arm at the next remaining deadline; the drain's carry settles it
+	if next := woken.Next(); !next.IsZero() {
+		retryAt(next, false) // re-arm at the next remaining deadline; the drain's carry settles it
 	} else {
 		complete()
 	}
-	if !promoted {
+	if !woken.Moved() {
 		return
 	}
 	machine := w.Fanout.MachineID
@@ -321,186 +319,113 @@ func (s *Service) runFanoutWake(ctx context.Context, w schedule.DelayedWait, per
 	}
 }
 
-// promoteFanoutWake moves due DeferredWake sender messages from Later[target] into Queue[target] in one write; rearmAt is the earliest later same-sender deadline left in rest (caller re-arms instead of completing).
-func (s *Service) promoteFanoutWake(ctx context.Context, sender, target string, now time.Time) (promoted bool, retryAt time.Time, useQueue bool, transient bool, rearmAt time.Time) {
-	now = now.UTC()
+// promoteFanoutWake moves what sender's due deferred wakes keep for target into target's queue (relay.Receiver.Wake).
+func (s *Service) promoteFanoutWake(ctx context.Context, sender, target string, now time.Time) relay.Woken {
+	at := relayReceiver{s: s, to: target, now: now.UTC()}
 	route := s.relayRouteFor(ctx, sender)
 	route.queue = true
-	b := &s.relays
-	b.mu.Lock()
-	if !s.relayLocked(ctx) {
-		b.mu.Unlock()
-		return false, schedule.DelayedWaitRetryAt(), false, true, time.Time{}
+	woken := relay.NewReceiver(&s.relays.mu, at).Wake(ctx, &quietWake{relayReceiver: at, sender: sender, route: route}, at.now)
+	if why := woken.Refused(); why != nil {
+		s.logf("deferred fanout wake %s -> %s refused by relay limits: %v", short(sender), short(target), why)
 	}
-	ls := s.relayLaterStore()
-	if ls != nil {
-		if expiredIDs, noted := s.pruneRelayLaterConvLocked(target, now); len(expiredIDs) > 0 {
-			s.deleteRelayLaterBestEffortLocked(ls, expiredIDs, nil, noted)
-		}
-	} else {
-		s.pruneRelayLaterLocked(now)
-	}
-	q := b.st.Later[target]
-	var matched, rest []relayMsg
-	var futureWakeAt []time.Time
-	for _, m := range q {
-		if m.DeferredWake && m.From == sender && (m.WakeAt.IsZero() || !m.WakeAt.After(now)) {
-			matched = append(matched, m)
-		} else {
-			rest = append(rest, m)
-			if m.DeferredWake && m.From == sender && !m.WakeAt.IsZero() {
-				futureWakeAt = append(futureWakeAt, m.WakeAt)
-			}
-		}
-	}
-	rearmAt = keptwatch.EarliestFutureWakeAt(futureWakeAt, now)
-	if len(matched) == 0 {
-		b.mu.Unlock()
-		return false, time.Time{}, false, false, rearmAt
-	}
-	if b.draining[target] || b.laterTrack.HasOwnerInFlight(target, now) {
-		b.mu.Unlock()
-		return false, now.Add(fanoutInFlightDelay), false, true, time.Time{}
-	}
-	admitted, prevFanout, hadPrevFanout, nextSlot := s.sendFanout.AdmitReturningPrev(sender, target, now)
-	if !admitted {
-		b.mu.Unlock()
-		return false, nextSlot, true, true, time.Time{}
-	}
-	// Check relay hops, round trips, and per-pair/per-sender rate while holding b.mu so rollback is atomic on error.
-	prevHop, hadHop := b.st.Hops[sender]
-	sentKey := [2]string{sender, target}
-	prevSent := slices.Clone(b.sent[sentKey])
-	adm, err := s.relayAdmitLocked(route, sender, target, now, false)
+	return woken
+}
+
+// relayReceiver is conversation to's part of the relay state at now, as conversation/relay works on it (relay.Book).
+type relayReceiver struct {
+	s   *Service
+	to  string
+	now time.Time
+}
+
+func (r relayReceiver) Load(ctx context.Context) bool { return r.s.relayLocked(ctx) }
+func (r relayReceiver) DropExpired()                  { r.s.dropExpiredQuietLocked(r.to, r.now) }
+func (r relayReceiver) ID(m relayMsg) string          { return relayMsgID(r.to, m) }
+func (r relayReceiver) Queue() []relayMsg             { return r.s.relays.st.Queue[r.to] }
+func (r relayReceiver) Quiet() []relayMsg             { return r.s.relays.st.Later[r.to] }
+func (r relayReceiver) SetQueue(queue []relayMsg)     { relay.Put(&r.s.relays.st.Queue, r.to, queue) }
+func (r relayReceiver) SetQuiet(quiet []relayMsg)     { relay.Put(&r.s.relays.st.Later, r.to, quiet) }
+func (r relayReceiver) Busy() bool {
+	return r.s.relays.draining[r.to] || r.s.relays.laterTrack.HasOwnerInFlight(r.to, r.now)
+}
+func (r relayReceiver) Reserved(quiet []relayMsg) bool {
+	return keptwatch.AnyCarried(r.s.relays.st.LaterSends, func(c relayLaterSend) []relayMsg { return c.Items }, quiet, sameKept)
+}
+func (r relayReceiver) OwnRows() bool { return r.s.relayLaterStore() != nil }
+func (r relayReceiver) Save() error   { return r.s.saveRelayLocked() }
+func (r relayReceiver) Reload()       { r.s.relays.loaded = false }
+func (r relayReceiver) DeleteRows(quiet []relayMsg) bool {
+	return keptwatch.PersistSweep(r.s.runCtx(), r.s.relayLaterStore(), keptwatch.CollectLaterIDs(quiet, relayMsgLaterID), nil, nil, r.s.observeStoreWriteErr)
+}
+func (r relayReceiver) UpdateRows(quiet []relayMsg) bool {
+	return keptwatch.PersistSweep(r.s.runCtx(), r.s.relayLaterStore(), nil, nil, keptwatch.EncodeKept(r.to, quiet, relayMsgLaterID, encodeRelayLaterRow), r.s.observeStoreWriteErr)
+}
+func (r relayReceiver) SaveReleased(ctx context.Context, quiet []relayMsg) error {
+	b := &r.s.relays
+	saved := b.st
+	saved.Later, saved.LaterSends = nil, nil
+	rev, err := keptwatch.PromoteRelayLater(ctx, r.s.store(), &b.rows, relayKey, r.to, keptwatch.CollectLaterIDs(quiet, relayMsgLaterID), b.rev, saved)
 	if err != nil {
-		s.sendFanout.Restore(sender, target, prevFanout, hadPrevFanout, now)
-		if strings.Contains(err.Error(), "already wait for the rate") {
-			b.mu.Unlock()
-			return false, schedule.DelayedWaitRetryAt(), false, true, time.Time{}
-		}
-		// Permanent hop/round-trip refusal: keep messages in Later, clear DeferredWake, tell the sender; LookBy still applies.
-		var updates []db.RelayLaterRow
-		for i := range q {
-			if q[i].DeferredWake && q[i].From == sender {
-				q[i].DeferredWake = false
-				if q[i].LookBy.IsZero() {
-					q[i].LookBy = now.Add(keptwatch.LookBy)
-				}
-				s.noteKeptLocked(keptwatch.WakeRefused, target, q[i], err.Error())
-				if ls != nil && q[i].LaterID > 0 {
-					if row, encErr := encodeRelayLaterRow(target, q[i], ""); encErr == nil {
-						updates = append(updates, row)
-					}
-				}
-			}
-		}
-		b.st.Later[target] = q
-		if ls != nil && len(updates) > 0 {
-			wctx, cancel := s.relayLaterWriteCtx()
-			updErr := ls.UpdateRelayLaterItems(wctx, updates)
-			cancel()
-			if updErr != nil {
-				s.observeStoreWriteErr(updErr)
-				b.loaded = false
-			}
-		}
-		if saveErr := s.saveRelayLocked(); saveErr != nil {
-			b.loaded = false
-		}
-		b.mu.Unlock()
-		s.logf("deferred fanout wake %s -> %s refused by relay limits: %v", short(sender), short(target), err)
-		return false, time.Time{}, false, false, time.Time{}
+		return err
 	}
-	parts := make([]string, 0, len(matched))
-	title := matched[0].FromTitle
-	for _, m := range matched {
-		if m.FromTitle != "" {
-			title = m.FromTitle
-		}
-		parts = append(parts, m.Text)
+	b.persisted, b.rev = cloneRelayState(saved), rev
+	return nil
+}
+
+// quietWake is the messages of sender's that wake the receiver at their time: keptwatch's, under the sender's wake cap and
+// relay limits (relay.Waking).
+type quietWake struct {
+	relayReceiver
+	sender string
+	route  relayRoute
+	woke   time.Time // when sender woke the receiver before, if again
+	again  bool
+	hops   map[string]relayHop
+	sent   []time.Time
+}
+
+func (w *quietWake) Due(quiet []relayMsg) (due, rest []relayMsg, next time.Time) {
+	return keptwatch.Due(quiet, w.sender, w.now, relayMsgWake)
+}
+func (w *quietWake) Message(due []relayMsg) relayMsg {
+	title, text := keptwatch.Joined(due, relayMsgWords)
+	return relayMsg{From: w.sender, FromTitle: title, Tool: "conversation_send", Text: text, At: due[0].At}
+}
+func (w *quietWake) TakeSlot() (next time.Time, ok bool) {
+	ok, w.woke, w.again, next = w.s.sendFanout.AdmitReturningPrev(w.sender, w.to, w.now)
+	return next, ok
+}
+func (w *quietWake) ReturnSlot() { w.s.sendFanout.Restore(w.sender, w.to, w.woke, w.again, w.now) }
+func (w *quietWake) Admit(m relayMsg) (relayMsg, error) {
+	b := &w.s.relays
+	w.hops, w.sent = maps.Clone(b.st.Hops), slices.Clone(b.sent[[2]string{w.sender, w.to}])
+	adm, err := w.s.relayAdmitLocked(w.route, w.sender, w.to, w.now, false)
+	if err != nil {
+		return relayMsg{}, err
 	}
-	msg := relayMsg{
-		From:      sender,
-		FromTitle: title,
-		Tool:      "conversation_send",
-		Text:      strings.Join(parts, "\n\n"),
-		Hop:       adm.hop,
-		Answer:    adm.answer,
-		At:        matched[0].At,
-		QueuedAt:  now,
-		Depth:     len(b.st.Queue[target]) + 1,
+	supervisequeue.Left(b.holdsLocked(&b.st), w.to, w.Queue(), b.sentByLocked(w.to), false)
+	m.Hop, m.Answer, m.Due, m.QueuedAt, m.Depth = adm.hop, adm.answer, adm.due.UTC(), w.now, len(w.Queue())+1
+	return m, nil
+}
+func (w *quietWake) Withdraw() {
+	w.s.relays.st.Hops = w.hops
+	relay.Put(&w.s.relays.sent, [2]string{w.sender, w.to}, w.sent)
+}
+func (w *quietWake) Refused(quiet []relayMsg, why error) (kept, changed []relayMsg) {
+	kept, changed = keptwatch.Unwoken(quiet, w.sender, w.now, relayMsgWake, relayMsg.keptUnwoken)
+	for _, m := range changed {
+		w.s.noteKeptLocked(keptwatch.WakeRefused, w.to, m, why.Error())
 	}
-	if !adm.due.IsZero() {
-		msg.Due = adm.due.UTC()
-	}
-	prevLater := b.st.Later[target]
-	prevQueue, hadQueue := b.st.Queue[target]
-	supervisequeue.Left(b.holdsLocked(&b.st), target, prevQueue, b.sentByLocked(target), false)
-	rollback := func() {
-		b.st.Later[target] = prevLater
-		if hadQueue {
-			b.st.Queue[target] = prevQueue
-		} else {
-			delete(b.st.Queue, target)
-		}
-		if hadHop {
-			b.st.Hops[sender] = prevHop
-		} else {
-			delete(b.st.Hops, sender)
-		}
-		if len(prevSent) == 0 {
-			delete(b.sent, sentKey)
-		} else {
-			b.sent[sentKey] = prevSent
-		}
-		s.sendFanout.Restore(sender, target, prevFanout, hadPrevFanout, now)
-		b.loaded = false
-	}
-	if ls != nil {
-		// Commit Queue[target] first so a crash before deleting Later[target] is at-least-once and never loses messages.
-		b.st.Queue[target] = append(slices.Clone(prevQueue), msg)
-		if err := s.saveRelayLocked(); err != nil {
-			rollback()
-			b.mu.Unlock()
-			return false, schedule.DelayedWaitRetryAt(), false, true, time.Time{}
-		}
-		var delIDs []int64
-		for _, m := range matched {
-			if m.LaterID > 0 {
-				delIDs = append(delIDs, m.LaterID)
-			}
-		}
-		if len(rest) == 0 {
-			delete(b.st.Later, target)
-		} else {
-			b.st.Later[target] = rest
-		}
-		if len(delIDs) > 0 {
-			wctx, cancel := s.relayLaterWriteCtx()
-			delErr := ls.DeleteRelayLaterItems(wctx, delIDs, nil)
-			cancel()
-			if delErr != nil {
-				s.observeStoreWriteErr(delErr)
-				b.loaded = false
-			}
-		}
-		b.mu.Unlock()
-		return true, time.Time{}, false, false, rearmAt
-	}
-	if len(rest) == 0 {
-		delete(b.st.Later, target)
-	} else {
-		b.st.Later[target] = rest
-	}
-	b.st.Queue[target] = append(slices.Clone(prevQueue), msg)
-	if err := s.saveRelayLocked(); err != nil {
-		// Roll back every in-memory mutation so a later retry sees the untouched state.
-		rollback()
-		b.mu.Unlock()
-		return false, schedule.DelayedWaitRetryAt(), false, true, time.Time{}
-	}
-	b.mu.Unlock()
-	return true, time.Time{}, false, false, rearmAt
+	return kept, changed
+}
+
+func relayMsgWake(m relayMsg) (from string, waits bool, at time.Time) {
+	return m.From, m.DeferredWake, m.WakeAt
+}
+func relayMsgWords(m relayMsg) (title, text string) { return m.FromTitle, m.Text }
+func (m relayMsg) keptUnwoken(lookBy time.Time) relayMsg {
+	m.DeferredWake, m.LookBy = false, cmp.Or(m.LookBy, lookBy)
+	return m
 }
 
 func (s *Service) releaseFanoutWake(ctx context.Context, w schedule.DelayedWait, token string, minAt time.Time, useQueue bool) {

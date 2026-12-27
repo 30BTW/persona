@@ -16,11 +16,9 @@ import (
 
 func shortFanoutWindow(t *testing.T, d time.Duration) {
 	t.Helper()
-	oldWin, oldDelay := keptwatch.Window, fanoutInFlightDelay
-	keptwatch.Window, fanoutInFlightDelay = d, 25*time.Millisecond
-	t.Cleanup(func() {
-		keptwatch.Window, fanoutInFlightDelay = oldWin, oldDelay
-	})
+	old := keptwatch.Window
+	keptwatch.Window = d
+	t.Cleanup(func() { keptwatch.Window = old })
 }
 
 // fanoutBubble runs fn in a synctest bubble with a fanout window of window, a durable store st and a hub f: the windows
@@ -654,8 +652,8 @@ func TestRefusedDeferredWakeIsToldToItsSender(t *testing.T) {
 	s.relays.mu.Lock()
 	s.relays.st.Hops = map[string]relayHop{"worker": {Hop: relayMaxHops, At: now}}
 	s.relays.mu.Unlock()
-	if promoted, retry, _, transient, rearm := s.promoteFanoutWake(ctx, "worker", "lead3", now); promoted || transient || !retry.IsZero() || !rearm.IsZero() {
-		t.Fatalf("promote = %v, %v, transient %v, rearm %v; want a permanent refusal", promoted, retry, transient, rearm)
+	if woken := s.promoteFanoutWake(ctx, "worker", "lead3", now); woken.Refused() == nil {
+		t.Fatalf("wake = %+v; want a permanent refusal", woken)
 	}
 	if kept := keptFor(s, "lead3"); len(kept) != 1 || kept[0].DeferredWake || kept[0].LookBy.IsZero() {
 		t.Fatalf("the refused message is not kept with a look-by: %+v", kept)

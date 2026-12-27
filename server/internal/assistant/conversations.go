@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/availability"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
@@ -546,7 +547,7 @@ func (s *Service) relayAdmitLocked(r relayRoute, from, to string, now time.Time,
 				}
 			}
 			if waiting >= relayQueueMax {
-				return relayAdmission{}, fmt.Errorf("not sent: %d messages to that conversation already wait for the rate (at most %d). Wait for them to go in, or put what you have together in one message", waiting, relayQueueMax)
+				return relayAdmission{}, relay.BacklogFull(waiting, relayQueueMax)
 			}
 			a.due, a.what = due, what
 		}

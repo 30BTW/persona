@@ -232,6 +232,7 @@ go server/internal/assistant/commandgate core
 go server/internal/assistant/convattention core
 go server/internal/assistant/conversation/archive core
 go server/internal/assistant/conversation/mainchat core
+go server/internal/assistant/conversation/relay core
 go server/internal/assistant/conversationhistory core
 go server/internal/assistant/conversationtopics core
 go server/internal/assistant/conversationtopics/conversationtopicsadapt core

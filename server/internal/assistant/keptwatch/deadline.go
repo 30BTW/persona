@@ -139,7 +139,7 @@ func LookByFor(queuedAt, wakeAt time.Time) time.Time {
 }
 
 // EarliestFutureWakeAt returns the earliest time in ats strictly after now (UTC), or the zero time when none is
-// future. promoteFanoutWake uses it to re-arm the shared deferred wait at the next remaining caller deadline when
+// future. The timed wake (Due) uses it to re-arm the shared deferred wait at the next remaining caller deadline when
 // the due batch is promoted while later same-sender deadline messages stay in Later.
 func EarliestFutureWakeAt(ats []time.Time, now time.Time) time.Time {
 	now = now.UTC()

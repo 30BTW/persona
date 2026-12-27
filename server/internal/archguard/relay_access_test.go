@@ -1,0 +1,287 @@
+package archguard
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The relay's saved state and its lock are moving to assistant/conversation/relay one operation at a time (#43445). Until
+// they are there, testdata/relay_access.txt lists each function of the assistant root package that touches them, with the
+// fields it touches. The list is exact, and the accesses on it only get fewer: a new writer of the relay's state is an
+// operation in that package.
+//
+// An access is a use of a field of relayState or relayBook as the type checker sees it, never a spelling: the code nearly
+// always goes through a local (b := &s.relays, b, r := &s.supervise, &s.relays), a parameter (rs *relayState) or a
+// closure's variable, and a search for s.relays finds a tenth of it.
+//
+// RELAY_ACCESS_UPDATE=1 takes the accesses that are gone off the list. It adds none.
+const (
+	relayAccessList   = "relay_access.txt"
+	relayAccessUpdate = "RELAY_ACCESS_UPDATE"
+	relayAccessWhy    = "the relay's queue, its lock and what is saved with them get one owner, and a write from anywhere else is one it cannot order or undo"
+)
+
+var relayStateTypes = []string{"relayBook", "relayState"}
+
+// relayAccesses lists the uses of the state's fields in files, "<function> <field>" once each, sorted.
+func relayAccesses(pkg *types.Package, info *types.Info, files []*ast.File) ([]string, error) {
+	fields := map[types.Object]bool{}
+	for _, name := range relayStateTypes {
+		obj := pkg.Scope().Lookup(name)
+		if obj == nil {
+			return nil, fmt.Errorf("%s has no type %s: when it has moved, take it off relayStateTypes", pkg.Path(), name)
+		}
+		s, ok := obj.Type().Underlying().(*types.Struct)
+		if !ok {
+			return nil, fmt.Errorf("%s is no struct any more", name)
+		}
+		for f := range s.Fields() {
+			fields[f] = true
+		}
+	}
+	found := map[string]bool{}
+	for _, f := range files {
+		for _, d := range f.Decls {
+			ast.Inspect(d, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok && fields[info.Uses[id]] {
+					found[relayAccessor(d)+" "+id.Name] = true
+				}
+				return true
+			})
+		}
+	}
+	return slices.Sorted(maps.Keys(found)), nil
+}
+
+// relayAccessor names a declaration: a method with its receiver's type, or the first name a var declares.
+func relayAccessor(d ast.Decl) string {
+	switch d := d.(type) {
+	case *ast.FuncDecl:
+		if d.Recv == nil {
+			return d.Name.Name
+		}
+		return "(" + types.ExprString(d.Recv.List[0].Type) + ")." + d.Name.Name
+	case *ast.GenDecl:
+		for _, spec := range d.Specs {
+			if v, ok := spec.(*ast.ValueSpec); ok {
+				return "var " + v.Names[0].Name
+			}
+		}
+	}
+	return "a declaration"
+}
+
+// parseRelayAccess reads a list, "<function>: <field> <field> ..." per line, as relayAccesses gives it.
+func parseRelayAccess(text string) (listed []string, problems []string) {
+	for n, line := range strings.Split(text, "\n") {
+		if line = listLine(line); line == "" {
+			continue
+		}
+		function, fields, ok := strings.Cut(line, ": ")
+		if !ok {
+			problems = append(problems, fmt.Sprintf("testdata/%s:%d: want \"<function>: <field> ...\"", relayAccessList, n+1))
+			continue
+		}
+		for field := range strings.FieldsSeq(fields) {
+			listed = append(listed, function+" "+field)
+		}
+	}
+	slices.Sort(listed)
+	return listed, problems
+}
+
+// judgeRelayAccess holds the accesses there are to the list, and the list to the one at the merge base (nil without one).
+func judgeRelayAccess(now, listed, base []string) (failures []string) {
+	for _, access := range now {
+		if _, ok := slices.BinarySearch(listed, access); !ok {
+			failures = append(failures, "touches the relay's state and is not listed: "+access)
+		}
+	}
+	for _, access := range listed {
+		if _, ok := slices.BinarySearch(now, access); !ok {
+			failures = append(failures, "is listed and touches it no more, take it off: "+access)
+		}
+	}
+	if base != nil && len(listed) > len(base) {
+		failures = append(failures, fmt.Sprintf("testdata/%s lists %d accesses, %d at the merge base: they only get fewer", relayAccessList, len(listed), len(base)))
+	}
+	return failures
+}
+
+func TestRelayStateAccess(t *testing.T) {
+	path := serverModule + "/" + assistantRootPkg
+	listed, err := listPackages(serverDir, []string{path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := listed[path]
+	imports := maps.Clone(listed)
+	delete(imports, path)
+	imp, err := sourceTypes.load(imports, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := filepath.Glob(filepath.Join(root.Dir, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	var files []*ast.File
+	for _, file := range all {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, file, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(root.GoFiles, filepath.Base(file)) {
+			files = append(files, f)
+			continue
+		}
+		// Another build's file has no types here, so it may not name the state at all.
+		ast.Inspect(f, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && (id.Name == "relays" || slices.Contains(relayStateTypes, id.Name)) {
+				t.Errorf("%s touches the relay's state in another build", fset.Position(id.Pos()))
+			}
+			return true
+		})
+	}
+	info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
+	pkg, err := (&types.Config{Importer: imp, GoVersion: "go" + root.Module.GoVersion}).Check(path, fset, files, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now, err := relayAccesses(pkg, info, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(now) == 0 {
+		t.Fatal("found no access at all")
+	}
+	text := readTestdata(t, relayAccessList)
+	allowed, problems := parseRelayAccess(text)
+	if os.Getenv(relayAccessUpdate) != "" && len(problems) == 0 {
+		head, _, _ := strings.Cut(text, "\n\n")
+		allowed = slices.DeleteFunc(allowed, func(access string) bool { return !slices.Contains(now, access) })
+		if err := os.WriteFile(filepath.Join("testdata", relayAccessList), []byte(head+"\n\n"+formatRelayAccess(allowed)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var base []string
+	if text, ok := testdataAtBase(t, domainMergeBase(t), relayAccessList); ok {
+		base, _ = parseRelayAccess(text)
+	}
+	for _, failure := range slices.Concat(problems, judgeRelayAccess(now, allowed, base)) {
+		t.Error(guardDiagnostic(t.Name(), failure+". WHY "+relayAccessWhy, "make it an operation of server/internal/assistant/conversation/relay"))
+	}
+	t.Logf("%d functions touch the relay's state, %d accesses", strings.Count(formatRelayAccess(now), "\n"), len(now))
+}
+
+// formatRelayAccess writes accesses as the list has them, a line for each function.
+func formatRelayAccess(accesses []string) string {
+	var b strings.Builder
+	last := ""
+	for _, access := range accesses {
+		at := strings.LastIndex(access, " ")
+		if function := access[:at]; function != last {
+			if last != "" {
+				b.WriteString("\n")
+			}
+			b.WriteString(function + ":")
+			last = function
+		}
+		b.WriteString(access[at:])
+	}
+	return b.String() + "\n"
+}
+
+func TestRelayAccessesAreFound(t *testing.T) {
+	const state = `package assistant
+type lock struct{}
+func (*lock) Lock() {}
+type relayState struct { DeploymentFailures, Queue map[string]int }
+type relayBook struct { mu lock; st relayState; draining map[string]bool }
+func (b *relayBook) clock() int { return 0 }
+type other struct { mu lock; Queue map[string]int; st struct{ Queue int } }
+type Service struct { relays relayBook; supervise other }
+`
+	for _, tc := range []struct {
+		name, src string
+		want      []string
+	}{
+		{"the field itself", `func f(s *Service) { s.relays.mu.Lock() }`, []string{"f mu"}},
+		{"a local for the book", `func (s *Service) f() { b := &s.relays; b.st.DeploymentFailures = nil }`, []string{"(*Service).f DeploymentFailures", "(*Service).f st"}},
+		{"two locals at once", `func f(s *Service) { b, r := &s.supervise, &s.relays; b.mu.Lock(); _ = r.draining }`, []string{"f draining"}},
+		{"a local for the state", `func f(s *Service) { st := &s.relays.st; delete(st.Queue, "") }`, []string{"f Queue", "f st"}},
+		{"a copy", `func f(s *Service) { next := s.relays.st; next.Queue = nil }`, []string{"f Queue", "f st"}},
+		{"a parameter", `func f(rs *relayState) { rs.Queue["a"] = 1 }`, []string{"f Queue"}},
+		{"a closure's variable", `func f(s *Service) { b := &s.relays; func() { b.mu.Lock() }() }`, []string{"f mu"}},
+		{"another function's result", `func g(s *Service) *relayBook { return &s.relays }
+func f(s *Service) { g(s).mu.Lock() }`, []string{"f mu"}},
+		{"a literal", `func f() any { return relayState{Queue: nil} }`, []string{"f Queue"}},
+		{"another name for the type", `type again = relayState
+type shape relayState
+func f(a again, b shape) { a.Queue, b.DeploymentFailures = nil, nil }`, []string{"f DeploymentFailures", "f Queue"}},
+		{"a package variable", `var kept = func(b *relayBook) { b.mu.Lock() }`, []string{"var kept mu"}},
+		{"the book's own methods", `func f(s *Service) int { return s.relays.clock() }`, nil},
+		{"other types with the same names", `func f(s *Service) { b := &s.supervise; b.mu.Lock(); b.Queue = nil; b.st.Queue++ }`, nil},
+		{"words", `func f() string { return "s.relays.mu" } // s.relays.st.Queue`, nil},
+	} {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, "planted.go", state+tc.src, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
+		pkg, err := new(types.Config).Check("assistant", fset, []*ast.File{f}, info)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got, err := relayAccesses(pkg, info, []*ast.File{f}); err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: found %q, %v; want %q", tc.name, got, err, tc.want)
+		}
+	}
+}
+
+func TestRelayAccessListOnlyShrinks(t *testing.T) {
+	list := func(text string) []string {
+		listed, problems := parseRelayAccess(text)
+		if len(problems) > 0 {
+			t.Fatal(problems)
+		}
+		return listed
+	}
+	base := list("f: Queue mu # why\n\n# a comment\ng: mu")
+	if text := formatRelayAccess(base); !slices.Equal(list(text), base) {
+		t.Fatalf("written and read again: %q", text)
+	}
+	for _, tc := range []struct {
+		name        string
+		now, listed string
+		failures    int
+	}{
+		{"as listed", "f: Queue mu\ng: mu", "f: Queue mu\ng: mu", 0},
+		{"one gone", "g: mu", "g: mu", 0},
+		{"one gone, still listed", "g: mu", "f: Queue mu\ng: mu", 2},
+		{"another function", "f: Queue mu\ng: mu\nh: mu", "f: Queue mu\ng: mu", 1},
+		{"another field of a listed function", "f: DeploymentFailures Queue mu\ng: mu", "f: Queue mu\ng: mu", 1},
+		{"a longer list", "f: Queue mu\ng: mu\nh: mu", "f: Queue mu\ng: mu\nh: mu", 1},
+	} {
+		if got := judgeRelayAccess(list(tc.now), list(tc.listed), base); len(got) != tc.failures {
+			t.Errorf("%s: %q, want %d failures", tc.name, got, tc.failures)
+		}
+	}
+	if _, problems := parseRelayAccess("f Queue"); len(problems) != 1 {
+		t.Errorf("problems = %q", problems)
+	}
+}
