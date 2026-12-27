@@ -33,18 +33,21 @@ func codexHooksFileIssues(home string, lang i18n.Lang, installed *bool) []string
 			Hooks   []json.RawMessage
 		}
 	}
-	if json.Unmarshal(body, &file) != nil || file.Hooks == nil {
+	if json.Unmarshal(trimUTF8BOM(body), &file) != nil || file.Hooks == nil {
 		return issue("node-doctor.codex_hooks_invalid")
 	}
 	seen := map[string]bool{}
 	var issues []string
+	unsafeReported := false
 	for event, groups := range file.Hooks {
 		for _, group := range groups {
 			for _, raw := range group.Hooks {
 				if !codexhooks.IsPersonaHook(raw) {
 					continue
 				}
-				*installed = true
+				if installed != nil {
+					*installed = true
+				}
 				var hook struct {
 					Type    string
 					Async   bool
@@ -53,7 +56,10 @@ func codexHooksFileIssues(home string, lang i18n.Lang, installed *bool) []string
 				_ = json.Unmarshal(raw, &hook)
 				if !slices.Contains(codexhooks.Events[:], event) || !hook.Async || hook.Type != "command" || hook.Timeout <= 0 || hook.Timeout > 5 ||
 					(event == codexhooks.EventPreTool || event == codexhooks.EventPostTool) && group.Matcher != codexhooks.EventQuestion {
-					issues = append(issues, issue("node-doctor.codex_hooks_unsafe")...)
+					if !unsafeReported {
+						issues = append(issues, issue("node-doctor.codex_hooks_unsafe")...)
+						unsafeReported = true
+					}
 				} else {
 					seen[event] = true
 				}

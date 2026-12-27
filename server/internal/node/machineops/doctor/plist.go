@@ -42,6 +42,9 @@ func plistTop(b []byte) (map[string]plistEntry, int64, error) {
 		switch t := tok.(type) {
 		case xml.StartElement:
 			if t.Name.Local == "key" {
+				if haveKey {
+					return nil, 0, fmt.Errorf("key %q without a value", key)
+				}
 				if err := d.DecodeElement(&key, &t); err != nil {
 					return nil, 0, err
 				}
@@ -65,6 +68,9 @@ func plistTop(b []byte) (map[string]plistEntry, int64, error) {
 			entries[key] = e
 			key, haveKey = "", false
 		case xml.EndElement:
+			if haveKey {
+				return nil, 0, fmt.Errorf("key %q without a value", key)
+			}
 			if t.Name.Local != "dict" || at == d.InputOffset() { // <dict/> closes where it opens: no room for a key
 				return nil, 0, errors.New("empty top-level dictionary")
 			}

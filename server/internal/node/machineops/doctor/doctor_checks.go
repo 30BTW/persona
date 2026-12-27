@@ -93,15 +93,34 @@ func (o Options) claudeProbe() func(context.Context) (string, bool) {
 // in sync with node.agentplugin's gate (the two checks must agree).
 var pluginMinVersion = [3]int{2, 1, 0}
 
-// versionAtLeast says whether version v ("2.1.318", "2.1.0-beta") is min or
+// versionAtLeast says whether version v ("2.1.318", "2.1.0-beta", "v2.1.3+build") is min or
 // later; false when it is not one. The node root keeps the same comparator for
 // its start gates; this copy keeps the diagnostic core node-free.
 func versionAtLeast(v string, min [3]int) bool {
-	parts := strings.SplitN(strings.SplitN(v, "-", 2)[0], ".", 3)
+	fields := strings.Fields(v)
+	if len(fields) == 0 {
+		return false
+	}
+	tok := fields[0]
+	if strings.HasPrefix(tok, "v") || strings.HasPrefix(tok, "V") {
+		tok = tok[1:]
+	}
+	if i := strings.IndexAny(tok, "-+"); i >= 0 {
+		tok = tok[:i]
+	}
+	parts := strings.Split(tok, ".")
 	if len(parts) != 3 {
 		return false
 	}
 	for i, p := range parts {
+		if len(p) == 0 {
+			return false
+		}
+		for j := 0; j < len(p); j++ {
+			if p[j] < '0' || p[j] > '9' {
+				return false
+			}
+		}
 		n, err := strconv.Atoi(p)
 		if err != nil {
 			return false
@@ -214,7 +233,7 @@ func checkGlobalPermissionHooksIn(configDir, dataDir string, lang i18n.Lang, own
 			} `json:"hooks"`
 		} `json:"hooks"`
 	}
-	if json.Unmarshal(b, &f) != nil {
+	if json.Unmarshal(trimUTF8BOM(b), &f) != nil {
 		c.Status, c.Detail = DoctorWarn, i18n.T(lang, "node-doctor.global_hooks_invalid")
 		c.Hint = i18n.T(lang, "node-doctor.global_hooks_invalid_hint")
 		return c

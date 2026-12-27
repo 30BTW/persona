@@ -106,7 +106,7 @@ func packageName(dir string) string {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	}
-	if json.Unmarshal(b, &m) != nil || !extension.ValidID(m.ID) {
+	if json.Unmarshal(trimUTF8BOM(b), &m) != nil || !extension.ValidID(m.ID) {
 		return ""
 	}
 	if name := strings.TrimSpace(m.Name); name != "" {

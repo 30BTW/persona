@@ -122,6 +122,10 @@ func allPrefix(items []string, prefix string) bool {
 	return !slices.ContainsFunc(items, func(s string) bool { return !strings.HasPrefix(s, prefix) })
 }
 
+var utf8BOM = []byte{0xef, 0xbb, 0xbf}
+
+func trimUTF8BOM(b []byte) []byte { return bytes.TrimPrefix(b, utf8BOM) }
+
 // configCommands are the programs a settings file or hooks plugin (top-level "hooks") runs: a shell-form hook's first
 // word, an exec-form one's (with "args") command as it is.
 func configCommands(b []byte) []string {
@@ -136,7 +140,7 @@ func configCommands(b []byte) []string {
 			Command string `json:"command"`
 		} `json:"mcpServers"`
 	}
-	if json.Unmarshal(b, &f) != nil {
+	if json.Unmarshal(trimUTF8BOM(b), &f) != nil {
 		return nil
 	}
 	var out []string
@@ -170,17 +174,48 @@ func shellFirstWord(cmd string) string {
 		var w strings.Builder
 		i := 0
 		for i < len(rest) && rest[i] != ' ' && rest[i] != '\t' {
-			switch q := rest[i]; {
-			case q == '\'' || q == '"':
-				j := strings.IndexByte(rest[i+1:], q)
+			switch rest[i] {
+			case '\'':
+				j := strings.IndexByte(rest[i+1:], '\'')
 				if j < 0 {
 					return "" // not a command line shellQuote writes
 				}
 				w.WriteString(rest[i+1 : i+1+j])
 				i += j + 2
-			case rest[i] == '\\' && i+1 < len(rest):
-				w.WriteByte(rest[i+1])
-				i += 2
+			case '"':
+				i++
+				closed := false
+				for i < len(rest) {
+					if rest[i] == '\\' && i+1 < len(rest) {
+						switch rest[i+1] {
+						case '"', '\\', '$', '`':
+							w.WriteByte(rest[i+1])
+						default:
+							w.WriteByte('\\')
+							w.WriteByte(rest[i+1])
+						}
+						i += 2
+						continue
+					}
+					if rest[i] == '"' {
+						i++
+						closed = true
+						break
+					}
+					w.WriteByte(rest[i])
+					i++
+				}
+				if !closed {
+					return ""
+				}
+			case '\\':
+				if i+1 < len(rest) {
+					w.WriteByte(rest[i+1])
+					i += 2
+				} else {
+					w.WriteByte('\\')
+					i++
+				}
 			default:
 				w.WriteByte(rest[i])
 				i++
