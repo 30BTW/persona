@@ -42,5 +42,7 @@
   "node_no_track_spaces": "このスペースを使うには、{machine} の Persona Link を更新してください。何も書き込んでいません。",
   "borrow_card": "メイン会話に、あなたの {space} スペースの{scope}を一度だけ読み取り専用で読ませます。この回答にだけ使い、記憶・ナレッジベース・チャット検索には残しません。",
   "borrow_scope_recent": "最新の会話の直近 {turns} ターン",
-  "borrow_scope_chosen": "指定された会話の直近 {turns} ターン"
+  "borrow_scope_chosen": "指定された会話の直近 {turns} ターン",
+  "claim_notice_title": "健康機能の設定が必要です",
+  "claim_notice_body": "健康機能は拡張機能になりました。記録は残っていますが、設定が終わるまで記録の追加、健康ページ、リマインダーは停止しています。Web で「設定 › 連携と拡張機能」を開き、Health をインストールして記録を引き継いでください。"
 }

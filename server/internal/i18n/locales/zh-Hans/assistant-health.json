@@ -42,5 +42,7 @@
   "node_no_track_spaces": "请先更新 {machine} 上的 Persona Link，才能在那里使用这个空间。什么都没写入。",
   "borrow_card": "让主对话只读一次你的 {space} 空间里{scope}。只用于这一次回答，不会记进记忆、知识库或聊天搜索。",
   "borrow_scope_recent": "最近那个对话的最后 {turns} 轮",
-  "borrow_scope_chosen": "它指定的那个对话的最后 {turns} 轮"
+  "borrow_scope_chosen": "它指定的那个对话的最后 {turns} 轮",
+  "claim_notice_title": "健康功能还差一步",
+  "claim_notice_body": "健康现在是一个扩展。你的记录都还在，但在设置好之前，新增记录、健康页面和提醒都是停用的。请在网页打开“设置 › 集成与扩展”，安装 Health 并让它接管你的记录。"
 }

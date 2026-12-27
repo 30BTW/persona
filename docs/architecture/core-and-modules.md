@@ -855,6 +855,10 @@ and explicitly claimed by the owner (X5-A).
   require a full credential; only the two sample routes are in `health.archive.read`'s scope map.
   `server/internal/db/health_record_history.go` routes reads by persisted `health_authority` (`LEGACY`/`FROZEN` from
   legacy tables, `CLAIMED` directly from the claimed RecordStore space) without starting an extension runtime.
+- **An upgraded owner is told once** (`TellToClaim` in `server/internal/assistant/healthtell`): when the manager starts, nobody has
+  claimed Health or started to, the owner did not switch it off, and either its switch is on or a legacy table has a row.
+  The push opens the extension's page in the official market, where it can be installed and then set up. A new
+  installation has neither sign of use and hears nothing. Nothing is installed or claimed for the owner.
 
 ### Knowledge history import
 

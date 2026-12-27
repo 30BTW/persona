@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 )
@@ -80,16 +79,6 @@ func (s *Service) actionLines(ctx context.Context, head string, list []kb.Minute
 		b.WriteByte('\n')
 	}
 	return b.String()
-}
-
-// minutesTodoRow is the plain to-do (no conversation, no task) action a becomes: due on its date when it has one.
-func minutesTodoRow(id string, a kb.MinutesAction, notes string) db.TodoRow {
-	now := time.Now().UTC()
-	row := db.TodoRow{ID: id, Title: minutesTodoTitle(a), Notes: strings.TrimSpace(notes), CreatedAt: now, UpdatedAt: now}
-	if d, err := time.Parse("2006-01-02", a.DueDate); err == nil {
-		db.TodoEdit{SetDue: true, DueDate: &d}.Apply(&row, now)
-	}
-	return row
 }
 
 // dedupe is list without repeats, in order.

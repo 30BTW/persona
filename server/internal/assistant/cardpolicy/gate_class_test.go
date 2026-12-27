@@ -75,8 +75,8 @@ func expectedSourceGate(source string, cat int) assistantwire.PushGateClass {
 // the original class.
 func TestCardLayerSourceMapping(t *testing.T) {
 	// Every baseline source row must map exactly as the merge-base cardCategoryOf/cardGateClass table.
-	if len(CategoryTable) != 81 {
-		t.Fatalf("baseline source table has %d rows, want 81", len(CategoryTable))
+	if len(CategoryTable) != 82 {
+		t.Fatalf("baseline source table has %d rows, want 82", len(CategoryTable))
 	}
 	for source, cat := range CategoryTable {
 		// Use the independent literal oracle, not a gate derived from the same mutated table.
@@ -182,6 +182,7 @@ var independentSourceExpectations = map[string]sourceExpectation{
 	"owner_direction":            {1, assistantwire.PushGateDecision},
 	"todo_remind":                {7, assistantwire.PushGateSubscribed},
 	"health_water":               {7, assistantwire.PushGateSubscribed},
+	"health_claim":               {7, assistantwire.PushGateSubscribed},
 	"page_alert":                 {7, assistantwire.PushGateSubscribed},
 	"external_watch":             {7, assistantwire.PushGateSubscribed},
 	"minutes_ready":              {7, assistantwire.PushGateSubscribed},
@@ -235,11 +236,11 @@ var independentSourceExpectations = map[string]sourceExpectation{
 // TestCardLayerSourceMappingOracle pins every baseline source to an independent literal (category, gate). It fails on
 // any single CategoryTable mapping mutation, including settings_in_person 6 -> 0 and weekly_review 7 -> 0.
 func TestCardLayerSourceMappingOracle(t *testing.T) {
-	if len(independentSourceExpectations) != 81 {
-		t.Fatalf("independent oracle has %d rows, want 81", len(independentSourceExpectations))
+	if len(independentSourceExpectations) != 82 {
+		t.Fatalf("independent oracle has %d rows, want 82", len(independentSourceExpectations))
 	}
-	if len(CategoryTable) != 81 {
-		t.Fatalf("CategoryTable has %d rows, want 81", len(CategoryTable))
+	if len(CategoryTable) != 82 {
+		t.Fatalf("CategoryTable has %d rows, want 82", len(CategoryTable))
 	}
 	for source, want := range independentSourceExpectations {
 		if gotCat := CategoryOf(source); gotCat != want.cat {

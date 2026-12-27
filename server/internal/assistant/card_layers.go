@@ -38,6 +38,7 @@ const (
 	cardDecision           = "decision"           // todo_ask.go pushDecision: legacy/fallback decision source kept for historical rows
 	cardTodoRemind         = "todo_remind"        // todo_plan.go: a reminder the owner set
 	cardHealthWater        = "health_water"       // health_water.go: the water reminders the owner switched on
+	cardHealthClaim        = "health_claim"       // service_run.go, healthtell.TellToClaim: Health needs its extension after an upgrade
 	cardPageAlert          = "page_alert"         // views/pages_alert.go: a watch page's alert rule newly tripped
 	cardExternalWatch      = "external_watch"     // inbox_external_watch.go: a deterministic external watch rule matched
 	cardMinutesReady       = "minutes_ready"      // kb_minutes.go: a recording's minutes

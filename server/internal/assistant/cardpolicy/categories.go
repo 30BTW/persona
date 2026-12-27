@@ -38,6 +38,7 @@ var CategoryTable = map[string]int{
 	"owner_direction":            LedgerCatDirection,
 	"todo_remind":                LedgerCatSubscribed,
 	"health_water":               LedgerCatSubscribed,
+	"health_claim":               LedgerCatSubscribed,
 	"page_alert":                 LedgerCatSubscribed,
 	"external_watch":             LedgerCatSubscribed,
 	"minutes_ready":              LedgerCatSubscribed,

@@ -199,6 +199,17 @@ func (d *DB) HealthAuthorityState(ctx context.Context) (string, int64, error) {
 	return state, epoch, err
 }
 
+// HasLegacyHealthRecords reports whether any table of the retired built-in Health module has a row.
+func (d *DB) HasLegacyHealthRecords(ctx context.Context) (bool, error) {
+	parts := make([]string, len(healthLegacyTables))
+	for i, table := range healthLegacyTables {
+		parts[i] = "EXISTS(SELECT FROM " + pgx.Identifier{table}.Sanitize() + ")"
+	}
+	var has bool
+	err := d.pool.QueryRow(ctx, "SELECT "+strings.Join(parts, " OR ")).Scan(&has)
+	return has, err
+}
+
 // InstallHealthAuthorityGuards idempotently installs the conditional triggers without changing lease enforcement.
 // It is safe during hot-handover probation: LEGACY remains transparent and FROZEN/CLAIMED remain SQL-enforced.
 func (d *DB) InstallHealthAuthorityGuards(ctx context.Context) error {

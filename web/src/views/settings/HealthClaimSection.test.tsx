@@ -341,7 +341,7 @@ describe("HealthClaimSection", () => {
     expect(disclosureBtn).not.toBeNull();
     expect(disclosureBtn.getAttribute("aria-expanded")).toBe("false");
     expect(disclosureBtn.textContent).toContain("Health 数据接管");
-    expect(disclosureBtn.textContent).toContain("当前沿用内置 Health");
+    expect(disclosureBtn.textContent).toContain("健康功能停用中，接管后恢复");
 
     // Expand section: takeover button is disabled before preflight.
     act(() => disclosureBtn.click());
@@ -559,7 +559,7 @@ describe("HealthClaimSection", () => {
     const abortReq = claimRequests().find((r) => r.method === "POST" && r.url.includes("/abort"))!;
     expect(abortReq.body).toEqual({ migration_id: "hm4_paused_run_99" });
     expect(host.querySelector('[data-health-claim-state="LEGACY"]')).not.toBeNull();
-    expect(host.textContent).toContain("已恢复为内置 Health 管理");
+    expect(host.textContent).toContain("在此扩展接管之前健康功能仍然停用");
   });
 
   it("surfaces recovery guidance when execute fails with 409 health_claim_failed", async () => {

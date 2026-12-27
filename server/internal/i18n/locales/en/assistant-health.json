@@ -42,5 +42,7 @@
   "node_no_track_spaces": "Update Persona Link on {machine} to use this space there. Nothing was written.",
   "borrow_card": "Let the main conversation read {scope} from your {space} space, once and read-only. It is used for this answer only and is not kept in memory, the knowledge base or chat search.",
   "borrow_scope_recent": "the latest {turns} turns of its most recent conversation",
-  "borrow_scope_chosen": "the latest {turns} turns of the conversation it named"
+  "borrow_scope_chosen": "the latest {turns} turns of the conversation it named",
+  "claim_notice_title": "Health needs one more step",
+  "claim_notice_body": "Health is now an extension. Your records are kept, but logging, Health pages and reminders are off until you set it up. On the web, open Settings › Integrations & Extensions, install Health and let it take over your records."
 }
