@@ -22,13 +22,18 @@ type pageState struct {
 	Mode         string `json:"m,omitempty"`
 	DraftID      string `json:"d,omitempty"`
 	SaveURL      string `json:"u,omitempty"`
+	Pages        int    `json:"n,omitempty"`
 }
 
 const maxQueryChars = 200
 
 func readState(r *ext.UIRequest) (pageState, error) {
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || st.CollectionID < 0 || st.LinkID < 0 || len([]rune(st.Query)) > maxQueryChars || len(st.DraftID) > 128 || len(st.SaveURL) > 8192 {
+	if err := r.DecodeState(&st); err != nil ||
+		st.CollectionID < 0 || st.LinkID < 0 ||
+		len([]rune(st.Query)) > maxQueryChars ||
+		!validDraftIDOrEmpty(st.DraftID) || len(st.SaveURL) > 8192 ||
+		st.Pages < 0 || st.Pages >= maxSearchPages {
 		return pageState{}, errors.New("invalid page state")
 	}
 	if st.Mode != "" && st.Mode != "list" && st.Mode != "detail" && st.Mode != "save" && st.Mode != "review-save" {
@@ -52,13 +57,15 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	}
 	switch r.Action {
 	case "search":
-		st.Query, st.Mode = clipText(strings.TrimSpace(r.Values["q"]), maxQueryChars), "list"
+		st.Query, st.Mode, st.Pages = clipText(strings.TrimSpace(r.Values["q"]), maxQueryChars), "list", 0
 	case "collection":
 		id, err := strconv.ParseInt(r.Values["collection"], 10, 64)
 		if err != nil || id < 0 {
 			return nil, errors.New("invalid collection ID")
 		}
-		st.CollectionID, st.Mode = id, "list"
+		st.CollectionID, st.Mode, st.Pages = id, "list", 0
+	case "more":
+		st.Pages = min(st.Pages+1, maxSearchPages-1)
 	case "detail":
 		id, err := strconv.ParseInt(r.Values["id"], 10, 64)
 		if err != nil || id <= 0 {
@@ -66,7 +73,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 		st.LinkID, st.Mode, st.DraftID = id, "detail", randomID()
 	case "back":
-		st.Mode, st.LinkID, st.DraftID = "list", 0, ""
+		st.Mode, st.LinkID, st.DraftID, st.Pages = "list", 0, "", 0
 	case "save-form":
 		st.Mode, st.DraftID = "save", randomID()
 	case "review-save":
@@ -106,7 +113,8 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
-	if a.client.base == "" {
+	c, _, _ := a.snapshot()
+	if c == nil || c.base == "" {
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
 	}
 	if st.Mode == "save" {
@@ -119,12 +127,12 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		if st.LinkID <= 0 {
 			return nil, errors.New("invalid link ID")
 		}
-		item, err := a.client.link(ctx, st.LinkID)
-		a.record(err)
+		item, err := c.link(ctx, st.LinkID)
+		a.record(c, err)
 		if err != nil {
 			return nil, err
 		}
-		highlights, err := a.client.highlights(ctx, st.LinkID)
+		highlights, err := c.highlights(ctx, st.LinkID)
 		if err != nil {
 			return nil, err
 		}
@@ -136,40 +144,47 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if st.Mode != "" && st.Mode != "list" {
 		return nil, errors.New("invalid links view")
 	}
-	items, err := a.client.search(ctx, st.Query, st.CollectionID)
-	a.record(err)
+	pagesWanted := st.Pages + 1
+	items, serverMore, err := collectSearch(ctx, c, st.Query, st.CollectionID, pagesWanted)
+	a.record(c, err)
 	if err != nil {
 		return nil, err
 	}
 	v := &wire.View{Title: t.links, State: ext.EncodeState(st), Search: &wire.Search{Placeholder: t.search, Value: clipText(st.Query, maxQueryChars), Action: wire.Action{ID: "search"}}}
-	if collections, err := a.client.collections(ctx); err == nil {
-		// A drop-down has 2 to 100 choices: the first collections, and the one being looked at in the last place
-		// when it is beyond them.
+
+	collectionsTruncated := false
+	if collections, err := c.collections(ctx); err == nil {
+		// A drop-down has at most maxFilterChoices choices: the first collections,
+		// and the one being looked at in the last place when it is beyond them.
 		choices := []wire.Choice{{Value: "0", Title: t.all}}
 		seenCol := map[int64]bool{0: true}
 		selected := st.CollectionID == 0
-		for _, c := range collections {
-			if c.ID <= 0 || seenCol[c.ID] {
+		validCols := 0
+		for _, col := range collections {
+			if col.ID <= 0 || seenCol[col.ID] {
 				continue
 			}
-			seenCol[c.ID] = true
-			title := strings.TrimSpace(c.Name)
+			seenCol[col.ID] = true
+			validCols++
+			title := strings.TrimSpace(col.Name)
 			if title == "" {
-				title = "#" + strconv.FormatInt(c.ID, 10)
+				title = "#" + strconv.FormatInt(col.ID, 10)
 			}
-			choice := wire.Choice{Value: strconv.FormatInt(c.ID, 10), Title: clipText(title, wire.StringMost)}
+			choice := wire.Choice{Value: strconv.FormatInt(col.ID, 10), Title: clipText(title, wire.StringMost)}
 			switch {
 			case len(choices) < maxFilterChoices:
 				choices = append(choices, choice)
-			case c.ID == st.CollectionID:
+			case col.ID == st.CollectionID:
 				choices[len(choices)-1] = choice
 			}
-			selected = selected || c.ID == st.CollectionID
+			selected = selected || col.ID == st.CollectionID
 		}
+		collectionsTruncated = validCols > maxFilterChoices-1
 		if selected && len(choices) >= 2 {
 			v.Filter = &wire.Filter{Name: "collection", Title: t.collections, Value: strconv.FormatInt(st.CollectionID, 10), Choices: choices, Action: wire.Action{ID: "collection"}}
 		}
 	}
+
 	section := wire.Section{Items: []wire.Component{{
 		Type: wire.ComponentButton, Title: t.save, Action: &wire.Action{ID: "save-form", Push: &wire.Push{State: ext.EncodeState(pageState{Mode: "save", DraftID: randomID()}), Title: t.save}},
 	}}}
@@ -186,17 +201,55 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			break
 		}
 	}
-	section.Title = fmt.Sprintf(t.results, rendered)
-	if rendered == 0 {
-		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noLinks})
+
+	// Record the real number of bookmark rows before adding the empty state, so
+	// the empty component is never counted as a row.
+	shown := rendered
+	atPageCap := pagesWanted >= maxSearchPages
+	hardCut := serverMore && (atPageCap || shown >= maxViewLinks)
+	moreOffered := serverMore && !atPageCap && shown < maxViewLinks
+
+	switch {
+	case shown > 0:
+		section.Title = fmt.Sprintf(t.results, shown)
+	case serverMore:
+		// Every fetched row was filtered out (invalid or duplicate) while the
+		// server still has more; use a count-free message rather than "0".
+		section.Title = t.links
+	default:
+		section.Title = fmt.Sprintf(t.results, 0)
+	}
+	if shown == 0 {
+		title := t.noLinks
+		if serverMore {
+			title = t.listFiltered
+		}
+		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: title})
+	}
+	if moreOffered {
+		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more"}}
+	}
+
+	var footers []string
+	if collectionsTruncated && v.Filter != nil {
+		footers = append(footers, fmt.Sprintf(t.collectionsTruncated, maxFilterChoices-1))
+	}
+	if hardCut && shown > 0 {
+		// The notice lives in the footer so it never consumes the item budget.
+		footers = append(footers, fmt.Sprintf(t.listTruncated, shown))
+	}
+	if len(footers) > 0 {
+		section.Footer = clipText(strings.Join(footers, "\n"), 1800)
 	}
 	v.Sections = []wire.Section{section}
 	return v, nil
 }
 
 const (
-	// maxFilterChoices is the most choices a filter has.
-	maxFilterChoices = 100
+	// maxFilterChoices is the most choices a collection filter offers.
+	maxFilterChoices = 50
+	// maxSearchPages bounds sequential cursor reads per view/tool call.
+	maxSearchPages = 5
 	// maxViewLinks and maxViewItems keep the list and detail views within the SDK's 300 component limit.
 	maxViewLinks        = 250
 	maxViewItems        = 250

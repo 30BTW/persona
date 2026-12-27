@@ -34,8 +34,8 @@ func serveCollections(t *testing.T, n int) *app {
 	return &app{client: newClient(srv.URL, testKey), receipts: newWriteStore("")}
 }
 
-// The collection filter is a drop-down of at most 100 choices, and a Linkwarden account with nested collections can
-// have more than 99.
+// The collection filter is a drop-down of at most 50 choices, and a Linkwarden account with nested collections can
+// have more than that.
 func TestListOfAnAccountWithManyCollectionsOpens(t *testing.T) {
 	a := serveCollections(t, 150)
 	v, err := a.page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 3}}, pageState{Mode: "list"})
@@ -45,8 +45,14 @@ func TestListOfAnAccountWithManyCollectionsOpens(t *testing.T) {
 	if err := wire.CheckView(v); err != nil {
 		t.Fatal(err)
 	}
-	if v.Filter == nil || v.Filter.Choices[1].Title != "Collection 1" {
-		t.Fatalf("the filter is lost or does not start at the first collection: %+v", v.Filter)
+	if v.Filter == nil || len(v.Filter.Choices) > 50 {
+		t.Fatalf("filter lost or has %d choices, want <=50: %+v", len(v.Filter.Choices), v.Filter)
+	}
+	if v.Filter.Choices[1].Title != "Collection 1" {
+		t.Fatalf("the filter does not start at the first collection: %+v", v.Filter)
+	}
+	if v.Sections[0].Footer == "" {
+		t.Fatal("expected a footer disclosing the collection truncation")
 	}
 }
 

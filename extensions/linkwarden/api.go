@@ -32,6 +32,16 @@ func newClient(base, token string) *client {
 	}}
 }
 
+// close releases idle connections when the client is replaced, such as after
+// credentials are removed or rotated. An in-flight call holds the same pointer
+// and keeps reading it; the old client becomes unreachable once it finishes.
+func (c *client) close() {
+	if c == nil || c.http == nil {
+		return
+	}
+	c.http.CloseIdleConnections()
+}
+
 func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
 	if c.token == "" {
 		return errors.New("Linkwarden API key is not configured")
@@ -58,26 +68,46 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", errUnavailable, err)
+		if isContextCanceled(ctx, err) {
+			return context.Canceled
+		}
+		return fmt.Errorf("%w: %s", errUnavailable, redactNetworkError(err.Error(), c.token))
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
 	if err != nil {
+		if isContextCanceled(ctx, err) {
+			return context.Canceled
+		}
 		return errUnavailable
 	}
 	if len(data) > 4<<20 {
+		// Drain a bounded remainder so the connection can be reused, then the
+		// deferred Close still runs.
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
 		return errors.New("Linkwarden returned an oversized response")
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
 	switch res.StatusCode {
 	case http.StatusOK, http.StatusCreated:
-		if out == nil || len(data) == 0 {
+		// Writes (out == nil) may return an empty body; reads must be complete.
+		if out == nil {
 			return nil
+		}
+		trimmed := bytes.TrimSpace(data)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			return errors.New("Linkwarden returned an empty response")
 		}
 		if err := json.Unmarshal(data, out); err != nil {
 			return errors.New("Linkwarden returned invalid JSON")
 		}
 		return nil
 	case http.StatusNoContent:
+		// Reads decode a JSON body, so 204 is a malformed response rather than
+		// an empty zero value. Writes with out == nil legitimately use 204.
+		if out != nil {
+			return errors.New("Linkwarden returned an empty response")
+		}
 		return nil
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return errToken
@@ -92,7 +122,13 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 }
 
-func (c *client) search(ctx context.Context, query string, collectionID int64) ([]link, error) {
+type searchResult struct {
+	links      []link
+	nextCursor int64
+	hasMore    bool
+}
+
+func (c *client) search(ctx context.Context, query string, collectionID int64, cursor int64) (searchResult, error) {
 	q := url.Values{}
 	if query != "" {
 		q.Set("searchQueryString", query)
@@ -100,22 +136,58 @@ func (c *client) search(ctx context.Context, query string, collectionID int64) (
 	if collectionID > 0 {
 		q.Set("collectionId", strconv.FormatInt(collectionID, 10))
 	}
+	if cursor > 0 {
+		q.Set("cursor", strconv.FormatInt(cursor, 10))
+	}
 	// The links are in data.links; data is an empty array when nothing matched.
 	var out struct {
 		Data json.RawMessage `json:"data"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/search", q, nil, &out); err != nil {
-		return nil, err
+		return searchResult{}, err
+	}
+	if len(out.Data) == 0 || out.Data[0] != '{' {
+		return searchResult{}, nil
 	}
 	var found struct {
-		Links []link `json:"links"`
+		Links      []link `json:"links"`
+		NextCursor *int64 `json:"nextCursor"`
 	}
-	if len(out.Data) > 0 && out.Data[0] == '{' {
-		if err := json.Unmarshal(out.Data, &found); err != nil {
-			return nil, errors.New("Linkwarden returned invalid JSON")
+	if err := json.Unmarshal(out.Data, &found); err != nil {
+		return searchResult{}, errors.New("Linkwarden returned invalid JSON")
+	}
+	res := searchResult{links: found.Links}
+	// A non-positive cursor is not a usable next page; treat 0 and negatives as
+	// end-of-data so a server echoing cursor 0 cannot re-fetch the first page.
+	if found.NextCursor != nil && *found.NextCursor > 0 {
+		res.nextCursor = *found.NextCursor
+		res.hasMore = true
+	}
+	return res, nil
+}
+
+// collectSearch follows the opaque cursor for up to pages pages. It walks from
+// offset zero each time so page state stays small and replayable. A repeated
+// cursor or an empty page ends the walk as a normal end, never a truncation.
+func collectSearch(ctx context.Context, c *client, query string, collectionID int64, pages int) (items []link, serverMore bool, err error) {
+	if pages < 1 {
+		pages = 1
+	}
+	cursor := int64(0)
+	seen := map[int64]bool{0: true}
+	for range pages {
+		res, err := c.search(ctx, query, collectionID, cursor)
+		if err != nil {
+			return nil, false, err
 		}
+		items = append(items, res.links...)
+		if len(res.links) == 0 || !res.hasMore || seen[res.nextCursor] {
+			return items, false, nil
+		}
+		seen[res.nextCursor] = true
+		cursor = res.nextCursor
 	}
-	return found.Links, nil
+	return items, true, nil
 }
 
 // answer is what Linkwarden answers for a call other than the search: the result in response.
@@ -149,6 +221,16 @@ func (c *client) save(ctx context.Context, rawURL string) (link, error) {
 
 func (c *client) archive(ctx context.Context, id int64) error {
 	return c.do(ctx, http.MethodPut, "/links/"+strconv.FormatInt(id, 10)+"/archive", nil, nil, nil)
+}
+
+// isContextCanceled recognizes a canceled request both through the wrapped
+// transport error and the request context, so callers can match it with
+// errors.Is even when a transport wraps the error in a non-sentinel string.
+func isContextCanceled(ctx context.Context, err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return true
+	}
+	return ctx != nil && errors.Is(ctx.Err(), context.Canceled)
 }
 
 func clipText(text string, limit int) string {

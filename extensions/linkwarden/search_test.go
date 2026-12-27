@@ -33,10 +33,11 @@ func serveSearch(t *testing.T) *app {
 
 func TestSearchSendsSearchQueryStringAndReadsDataLinks(t *testing.T) {
 	a := serveSearch(t)
-	items, err := a.client.search(t.Context(), "context", 0)
+	res, err := a.client.search(t.Context(), "context", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
+	items := res.links
 	if len(items) != 1 || items[0].ID != 101 {
 		t.Fatalf("wrong links: %+v", items)
 	}
@@ -44,8 +45,8 @@ func TestSearchSendsSearchQueryStringAndReadsDataLinks(t *testing.T) {
 
 func TestSearchWithNothingFoundIsEmpty(t *testing.T) {
 	a := serveSearch(t)
-	items, err := a.client.search(t.Context(), "nothing", 0)
-	if err != nil || len(items) != 0 {
-		t.Fatalf("%v %+v", err, items)
+	res, err := a.client.search(t.Context(), "nothing", 0, 0)
+	if err != nil || len(res.links) != 0 {
+		t.Fatalf("%v %+v", err, res.links)
 	}
 }

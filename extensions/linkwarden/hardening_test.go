@@ -45,12 +45,12 @@ func TestLongSearchQueryDuplicateLinksAndPrettyJSON(t *testing.T) {
 	defer srv.Close()
 	a := &app{client: newClient(srv.URL, testKey), receipts: newWriteStore("")}
 
-	items, err := a.client.search(t.Context(), "context", 0)
+	items, err := a.client.search(t.Context(), "context", 0, 0)
 	if err != nil {
 		t.Fatalf("client.search pretty JSON: %v", err)
 	}
-	if len(items) != 3 {
-		t.Fatalf("client.search returned %d links on pretty-printed JSON, want 3", len(items))
+	if len(items.links) != 3 {
+		t.Fatalf("client.search returned %d links on pretty-printed JSON, want 3", len(items.links))
 	}
 
 	res, err := a.action(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{

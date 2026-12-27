@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,22 +33,11 @@ var actionTools = []tool{
 		InputSchema: map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{"id": map[string]any{"type": "integer", "minimum": 1}}}},
 }
 
-func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
-	}
-	if dec.More() {
-		return errors.New("invalid arguments: trailing JSON value")
-	}
-	return nil
-}
-
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
+	c, _, _ := a.snapshot()
+	if c == nil {
+		return "", errors.New("Linkwarden is not configured")
+	}
 	switch name {
 	case "linkwarden_search":
 		var in struct {
@@ -62,8 +50,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if len([]rune(in.Query)) > 200 || in.CollectionID < 0 {
 			return "", errors.New("invalid search or collection ID")
 		}
-		items, err := a.client.search(ctx, in.Query, in.CollectionID)
-		a.record(err)
+		items, serverMore, err := collectSearch(ctx, c, in.Query, in.CollectionID, maxSearchPages)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
@@ -73,22 +61,26 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		if len(items) == 0 {
 			b.WriteString("No Linkwarden bookmarks match.\n")
+		} else if serverMore {
+			b.WriteString(fmt.Sprintf("\nOnly the first %d bookmarks are shown; narrow the search to see more.\n", len(items)))
 		}
 		return b.String(), nil
 	case "linkwarden_read":
-		var in struct{ ID int64 }
+		var in struct {
+			ID int64 `json:"id"`
+		}
 		if err := decode(raw, &in); err != nil {
 			return "", err
 		}
 		if in.ID <= 0 {
 			return "", errors.New("link ID must be positive")
 		}
-		item, err := a.client.link(ctx, in.ID)
-		a.record(err)
+		item, err := c.link(ctx, in.ID)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
-		highlights, err := a.client.highlights(ctx, in.ID)
+		highlights, err := c.highlights(ctx, in.ID)
 		if err != nil {
 			return "", err
 		}
@@ -105,8 +97,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		return clipText(b.String(), 90000), nil
 	case "linkwarden_collections":
-		items, err := a.client.collections(ctx)
-		a.record(err)
+		items, err := c.collections(ctx)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}

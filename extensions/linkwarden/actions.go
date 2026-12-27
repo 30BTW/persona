@@ -25,7 +25,9 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 	var summary string
 	switch name {
 	case "linkwarden_save":
-		var in struct{ URL string }
+		var in struct {
+			URL string `json:"url"`
+		}
 		if err := decode(raw, &in); err != nil {
 			return nil, err
 		}
@@ -35,7 +37,9 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 		}
 		summary = "Save to Linkwarden: " + u
 	case "linkwarden_archive":
-		var in struct{ ID int64 }
+		var in struct {
+			ID int64 `json:"id"`
+		}
 		if err := decode(raw, &in); err != nil {
 			return nil, err
 		}
@@ -50,11 +54,27 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 }
 
 func (a *app) doAction(ctx context.Context, requestID, name string, raw json.RawMessage) (map[string]any, error) {
+	c, hub, receipts := a.snapshot()
+	if c == nil {
+		return nil, errors.New("Linkwarden is not configured")
+	}
+	// syncAfterWrite runs inside the detached write leader, after the remote
+	// write succeeds and without holding the receipt lock. A leader whose
+	// caller was cancelled still updates the last-sync time and invalidates the
+	// UI; a done replay never runs the write closure, so these fire exactly once.
+	syncAfterWrite := func() {
+		a.record(c, nil)
+		if hub != nil {
+			_ = hub.Invalidate(pageUI)
+		}
+	}
 	var key string
-	var fn func() (string, error)
+	var fn func(context.Context) (string, error)
 	switch name {
 	case "linkwarden_save":
-		var in struct{ URL string }
+		var in struct {
+			URL string `json:"url"`
+		}
 		if err := decode(raw, &in); err != nil {
 			return nil, err
 		}
@@ -64,18 +84,21 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		}
 		keyData, _ := json.Marshal(map[string]any{"action": name, "url": u})
 		key = string(keyData)
-		fn = func() (string, error) {
-			item, err := a.client.save(ctx, u)
+		fn = func(writeCtx context.Context) (string, error) {
+			item, err := c.save(writeCtx, u)
 			if err != nil {
 				return "", err
 			}
 			if item.ID <= 0 {
 				return "", errors.New("Linkwarden returned no link ID")
 			}
+			syncAfterWrite()
 			return fmt.Sprintf("Saved to Linkwarden: %d", item.ID), nil
 		}
 	case "linkwarden_archive":
-		var in struct{ ID int64 }
+		var in struct {
+			ID int64 `json:"id"`
+		}
 		if err := decode(raw, &in); err != nil {
 			return nil, err
 		}
@@ -84,24 +107,19 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		}
 		keyData, _ := json.Marshal(map[string]any{"action": name, "id": in.ID})
 		key = string(keyData)
-		fn = func() (string, error) {
-			if err := a.client.archive(ctx, in.ID); err != nil {
+		fn = func(writeCtx context.Context) (string, error) {
+			if err := c.archive(writeCtx, in.ID); err != nil {
 				return "", err
 			}
+			syncAfterWrite()
 			return fmt.Sprintf("Archived Linkwarden link %d", in.ID), nil
 		}
 	default:
 		return nil, fmt.Errorf("unknown action %q", name)
 	}
-	text, err := a.receipts.commit(requestID, key, fn)
+	text, err := receipts.commitCtx(ctx, requestID, key, fn)
 	if err != nil {
 		return nil, err
 	}
-	a.record(nil)
-	if a.hub != nil {
-		_ = a.hub.Invalidate(pageUI)
-	}
 	return map[string]any{"text": text}, nil
 }
-
-var _ = strings.TrimSpace
