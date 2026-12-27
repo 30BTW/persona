@@ -351,6 +351,11 @@ func TestNodeRPCBindings(t *testing.T) {
 	}
 }
 
+// nodeDispatchCallers are the functions that may call Node.handleMethod: handle, and those that still send a call through
+// the dispatch a second time (#33387). Take a name off once it calls the typed operation; never add one.
+var nodeDispatchCallers = []string{"handle", "assistantSegment", "startChannelTurn", "sideSend", "sideStart", "sideRecord",
+	"handleSessionImage", "resumeSessionOnce", "GitCall"}
+
 func nodeBindingProblems(tree *sourceTree, dir string, f *ast.File) []string {
 	r := nodeRefusalsOnce()
 	var problems []string
@@ -370,6 +375,8 @@ func nodeBindingProblems(tree *sourceTree, dir string, f *ast.File) []string {
 			case "handleMethod":
 				if fn != nil && fn.Name.Name == "handleMethod" && fn.Name != id {
 					problems = append(problems, pos(tree.fset, id)+": dispatch typed operations without recurring into handleMethod")
+				} else if fn != nil && fn.Name != id && !slices.Contains(nodeDispatchCallers, fn.Name.Name) {
+					problems = append(problems, pos(tree.fset, id)+": "+fn.Name.Name+" goes back into handleMethod: call the typed operation")
 				}
 			case "Node":
 				if serverPath(tree.fset.Position(id.Pos()).Filename) == nodeMethodsFile {
@@ -434,9 +441,11 @@ func TestPlantedNodeRPCBindings(t *testing.T) {
 	tree := newSourceTree(nil)
 	const invalid = `package node
 func bypass() { _ = Admission{} }
-func (n *Node) handleMethod() { n.handleMethod() }`
-	if problems := nodeBindingProblems(tree, "internal/node", parseGo(t, invalid)); len(problems) != 2 {
-		t.Errorf("fabricated admission and recursive dispatch: %v", problems)
+func (n *Node) handleMethod() { n.handleMethod() }
+func (h localWorkspaceHost) StartSession() { h.n.handleMethod() }
+func (h localWorkspaceHost) GitCall() { h.n.handleMethod() }`
+	if problems := nodeBindingProblems(tree, "internal/node", parseGo(t, invalid)); len(problems) != 3 {
+		t.Errorf("fabricated admission, recursive dispatch and a start that dispatches again: %v", problems)
 	}
 	for _, call := range []string{
 		`rpcnode.Bind(t, "session."+"send", send)`,
