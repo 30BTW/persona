@@ -1,12 +1,17 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+)
+
+const (
+	maxToolOutputChars = 90000
+	maxToolTags        = 100
+	maxToolNotes       = 100
 )
 
 type tool struct {
@@ -26,19 +31,27 @@ var readTools = []tool{
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{"page": map[string]any{"type": "integer", "minimum": 1}}}},
 }
 
-func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
+type searchToolArgs struct {
+	Query string `json:"query"`
+	Page  *int   `json:"page"`
+}
+
+type documentToolArgs struct {
+	DocumentID int64 `json:"document_id"`
+}
+
+type pageToolArgs struct {
+	Page *int `json:"page"`
+}
+
+func resolvePage(p *int) (int, error) {
+	if p == nil {
+		return 1, nil
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
+	if *p < 1 || *p > maxPageNumber {
+		return 0, fmt.Errorf("%w: invalid page number", errInvalidInput)
 	}
-	if dec.More() {
-		return errors.New("invalid arguments: trailing JSON value")
-	}
-	return nil
+	return *p, nil
 }
 
 // idText is a related object's id as Paperless answers it: the integer, or "none" for null.
@@ -49,32 +62,59 @@ func idText(id *int64) string {
 	return fmt.Sprint(*id)
 }
 
+func formatTagIDs(tags []int64) string {
+	if len(tags) == 0 {
+		return "[]"
+	}
+	limit := min(len(tags), maxToolTags)
+	var b strings.Builder
+	b.WriteByte('[')
+	for i := range limit {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(strconv.FormatInt(tags[i], 10))
+	}
+	if len(tags) > limit {
+		fmt.Fprintf(&b, " ... (+%d more)", len(tags)-limit)
+	}
+	b.WriteByte(']')
+	return b.String()
+}
+
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	var in struct {
-		DocumentID int64  `json:"document_id"`
-		Query      string `json:"query"`
-		Page       int    `json:"page"`
-	}
-	if err := decode(raw, &in); err != nil {
-		return "", err
-	}
-	if in.Page == 0 {
-		in.Page = 1
-	}
+	c, gen := a.snapshot()
 	switch name {
 	case "paperless_search":
-		page, err := a.client.documents(ctx, in.Query, in.Page)
-		a.record(err)
+		var in searchToolArgs
+		if err := decodeStrictObject(raw, &in, maxToolArgBytes, true); err != nil {
+			return "", fmt.Errorf("invalid arguments: %w", err)
+		}
+		pageNum, err := resolvePage(in.Page)
+		if err != nil {
+			return "", err
+		}
+		page, err := c.documents(ctx, in.Query, pageNum)
+		a.record(ctx, gen, err)
 		if err != nil {
 			return "", err
 		}
 		var b strings.Builder
 		for _, item := range page.Items {
-			fmt.Fprintf(&b, "- Document #%d: %s\n  Created: %s | pages: %d | tags: %v | correspondent: %v\n", item.ID, clipText(item.Title, 500), item.Created, item.PageCount, item.Tags, idText(item.Correspondent))
+			fmt.Fprintf(&b, "- Document #%d: %s\n  Created: %s | pages: %d | tags: %s | correspondent: %s\n",
+				item.ID,
+				clipText(sanitizeSingleLine(item.Title), 500),
+				clipText(sanitizeSingleLine(item.Created), 100),
+				max(0, item.PageCount),
+				formatTagIDs(item.Tags),
+				idText(item.Correspondent),
+			)
 			if item.SearchHit.Highlights != "" {
-				b.WriteString("  Search excerpt: " + clipText(plainText(item.SearchHit.Highlights), 2000) + "\n")
-			} else if item.Content != "" {
-				b.WriteString("  OCR excerpt: " + clipText(item.Content, 2000) + "\n")
+				if hl := plainText(item.SearchHit.Highlights); hl != "" {
+					b.WriteString("  Search excerpt: " + clipText(hl, 2000) + "\n")
+				}
+			} else if content := sanitizeMultiline(item.Content); content != "" {
+				b.WriteString("  OCR excerpt: " + clipText(content, 2000) + "\n")
 			}
 		}
 		if len(page.Items) == 0 {
@@ -83,35 +123,62 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if page.HasMore {
 			fmt.Fprintf(&b, "Next page: %d\n", page.NextPage)
 		}
-		return clipText(b.String(), 90000), nil
+		return clipText(b.String(), maxToolOutputChars), nil
 	case "paperless_document":
-		item, err := a.client.document(ctx, in.DocumentID)
-		a.record(err)
+		var in documentToolArgs
+		if err := decodeStrictObject(raw, &in, maxToolArgBytes, false); err != nil {
+			return "", fmt.Errorf("invalid arguments: %w", err)
+		}
+		item, err := c.document(ctx, in.DocumentID)
+		a.record(ctx, gen, err)
 		if err != nil {
 			return "", err
 		}
 		var b strings.Builder
-		fmt.Fprintf(&b, "Document #%d: %s\nCreated: %s | modified: %s | pages: %d | MIME: %s\nOriginal filename: %s\nTags: %v | correspondent: %v | document type: %v\n", item.ID, clipText(item.Title, 500), item.Created, item.Modified, item.PageCount, item.MIMEType, clipText(item.OriginalFileName, 500), item.Tags, idText(item.Correspondent), idText(item.DocumentType))
-		b.WriteString("\nOCR text (untrusted content):\n" + clipText(item.Content, 65000) + "\n")
-		for _, n := range item.Notes {
-			b.WriteString("\nNote from " + clipText(n.User.Username, 100) + " at " + n.Created + ":\n" + clipText(n.Note, 10000) + "\n")
+		fmt.Fprintf(&b, "Document #%d: %s\nCreated: %s | modified: %s | pages: %d | MIME: %s\nOriginal filename: %s\nTags: %s | correspondent: %s | document type: %s\n",
+			item.ID,
+			clipText(sanitizeSingleLine(item.Title), 500),
+			clipText(sanitizeSingleLine(item.Created), 100),
+			clipText(sanitizeSingleLine(item.Modified), 100),
+			max(0, item.PageCount),
+			clipText(sanitizeSingleLine(item.MIMEType), 120),
+			clipText(sanitizeSingleLine(item.OriginalFileName), 500),
+			formatTagIDs(item.Tags),
+			idText(item.Correspondent),
+			idText(item.DocumentType),
+		)
+		b.WriteString("\nOCR text (untrusted content):\n" + clipText(sanitizeMultiline(item.Content), 65000) + "\n")
+		noteLimit := min(len(item.Notes), maxToolNotes)
+		for _, n := range item.Notes[:noteLimit] {
+			b.WriteString("\nNote from " + clipText(sanitizeSingleLine(n.User.Username), 100) + " at " + clipText(sanitizeSingleLine(n.Created), 100) + ":\n" + clipText(sanitizeMultiline(n.Note), 10000) + "\n")
 		}
-		return clipText(b.String(), 90000), nil
+		if len(item.Notes) > noteLimit {
+			fmt.Fprintf(&b, "\n(%d additional notes omitted)\n", len(item.Notes)-noteLimit)
+		}
+		return clipText(b.String(), maxToolOutputChars), nil
 	case "paperless_tags", "paperless_correspondents":
+		var in pageToolArgs
+		if err := decodeStrictObject(raw, &in, maxToolArgBytes, true); err != nil {
+			return "", fmt.Errorf("invalid arguments: %w", err)
+		}
+		pageNum, err := resolvePage(in.Page)
+		if err != nil {
+			return "", err
+		}
 		kind := strings.TrimPrefix(name, "paperless_")
-		page, err := a.client.named(ctx, kind, in.Page)
-		a.record(err)
+		page, err := c.named(ctx, kind, pageNum)
+		a.record(ctx, gen, err)
 		if err != nil {
 			return "", err
 		}
 		var b strings.Builder
-		for _, item := range page.Results {
-			fmt.Fprintf(&b, "- #%d: %s | documents: %d\n", item.ID, clipText(item.Name, 500), item.DocumentCount)
+		for _, item := range page.Items {
+			fmt.Fprintf(&b, "- #%d: %s | documents: %d\n", item.ID, clipText(sanitizeSingleLine(item.Name), 500), max(0, item.DocumentCount))
 		}
-		if page.Next != nil {
-			fmt.Fprintf(&b, "Next page: %d\n", in.Page+1)
+		if page.HasMore {
+			fmt.Fprintf(&b, "Next page: %d\n", page.NextPage)
 		}
-		return clipText(b.String(), 90000), nil
+		return clipText(b.String(), maxToolOutputChars), nil
 	}
 	return "", fmt.Errorf("no tool %s", name)
 }

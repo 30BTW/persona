@@ -49,3 +49,10 @@ type documentPage struct {
 	HasMore  bool
 	NextPage int
 }
+
+type namedPage struct {
+	Items    []namedObject
+	Count    int
+	HasMore  bool
+	NextPage int
+}

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,13 +10,26 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/nwverse/persona/sdk/go/ext"
+	"github.com/nwverse/persona/sdk/go/wire"
+)
+
+const (
+	maxResponseBytes = 4 << 20
+	maxQueryChars    = 500
+	maxPageNumber    = 100000
 )
 
 var (
-	errToken       = errors.New("Paperless-ngx rejected the API token; replace it in extension settings")
-	errUnavailable = errors.New("Paperless-ngx could not be reached; try again later")
-	errNotFound    = errors.New("Paperless-ngx could not find that document")
-	errRateLimited = errors.New("Paperless-ngx rate limit reached; try again later")
+	errToken         = errors.New("Paperless-ngx rejected the API token; replace it in extension settings")
+	errUnavailable   = errors.New("Paperless-ngx could not be reached; try again later")
+	errNotFound      = errors.New("Paperless-ngx could not find that document")
+	errRateLimited   = errors.New("Paperless-ngx rate limit reached; try again later")
+	errInvalidInput  = errors.New("invalid Paperless-ngx input")
+	errNotConfigured = errors.New("Paperless-ngx is not configured")
 )
 
 type client struct {
@@ -26,18 +38,86 @@ type client struct {
 }
 
 func newClient(base, token string) *client {
-	return &client{base: strings.TrimRight(base, "/"), token: strings.TrimSpace(token), http: &http.Client{
-		Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	return &client{
+		base:  strings.TrimRight(strings.TrimSpace(base), "/"),
+		token: strings.TrimSpace(token),
+		http:  ext.NewSafeHTTPClient(20 * time.Second),
+	}
+}
+
+var unconfiguredClient = newClient("", "")
+
+func hasForbiddenTokenControl(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	if !utf8.ValidString(raw) {
+		return true
+	}
+	for _, r := range raw {
+		if unicode.IsControl(r) || isUnsafeControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func validToken(token string) bool {
+	if token == "" || !utf8.ValidString(token) {
+		return false
+	}
+	for _, r := range token {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || isUnsafeControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func validQuery(query string) error {
+	if !utf8.ValidString(query) {
+		return fmt.Errorf("%w: search query must be valid UTF-8", errInvalidInput)
+	}
+	if utf8.RuneCountInString(query) > maxQueryChars {
+		return fmt.Errorf("%w: search query must be at most 500 characters", errInvalidInput)
+	}
+	for _, r := range query {
+		if isUnsafeControl(r) {
+			return fmt.Errorf("%w: search query contains unsupported control characters", errInvalidInput)
+		}
+	}
+	return nil
+}
+
+func sanitizeTransportError(ctx context.Context, err error, token string) error {
+	if errors.Is(err, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
+		return fmt.Errorf("%w: %w", errUnavailable, context.Canceled)
+	}
+	if errors.Is(err, context.DeadlineExceeded) || (ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
+		return fmt.Errorf("%w: %w", errUnavailable, context.DeadlineExceeded)
+	}
+	return fmt.Errorf("%w: %s", errUnavailable, redactText(err.Error(), token))
 }
 
 func (c *client) get(ctx context.Context, path string, query url.Values, out any) error {
+	if c == nil || c.base == "" {
+		return fmt.Errorf("%w: Paperless-ngx instance URL is not configured", errNotConfigured)
+	}
+	if _, err := instanceURL(c.base); err != nil {
+		return fmt.Errorf("%w: %v", errInvalidInput, err)
+	}
 	if c.token == "" {
-		return errors.New("Paperless-ngx API token is not configured")
+		return fmt.Errorf("%w: Paperless-ngx API token is not configured", errNotConfigured)
+	}
+	if !validToken(c.token) {
+		return errToken
+	}
+	if c.http == nil {
+		return errUnavailable
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
 	if err != nil {
-		return err
+		return sanitizeTransportError(ctx, err, c.token)
 	}
 	req.Header.Set("Authorization", "Token "+c.token)
 	req.Header.Set("Accept", "application/json")
@@ -46,43 +126,73 @@ func (c *client) get(ctx context.Context, path string, query url.Values, out any
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", errUnavailable, err)
+		return sanitizeTransportError(ctx, err, c.token)
 	}
 	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
-	if err != nil {
-		return errUnavailable
-	}
-	if len(data) > 4<<20 {
-		return errors.New("Paperless-ngx returned an oversized response")
-	}
+
 	switch res.StatusCode {
 	case http.StatusOK:
-		if err := json.Unmarshal(data, out); err != nil {
+		data, err := ext.ReadBounded(res.Body, maxResponseBytes)
+		if errors.Is(err, ext.ErrResponseTooLarge) {
+			return errors.New("Paperless-ngx returned an oversized response")
+		}
+		if err != nil {
+			return sanitizeTransportError(ctx, err, c.token)
+		}
+		if err := decodeStrictAPIObject(data, out); err != nil {
 			return errors.New("Paperless-ngx returned invalid JSON")
 		}
 		return nil
 	case http.StatusUnauthorized, http.StatusForbidden:
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
 		return errToken
 	case http.StatusNotFound:
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
 		return errNotFound
 	case http.StatusTooManyRequests:
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
 		return errRateLimited
 	default:
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
 		return fmt.Errorf("Paperless-ngx returned HTTP %d", res.StatusCode)
 	}
 }
 
-const maxQueryChars = 500
+func parseNextPage(next *string, current int) (bool, int, error) {
+	if next == nil {
+		return false, 0, nil
+	}
+	raw := strings.TrimSpace(*next)
+	if raw == "" {
+		return false, 0, errors.New("Paperless-ngx returned an invalid next link")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false, 0, errors.New("Paperless-ngx returned an invalid next link")
+	}
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return false, 0, errors.New("Paperless-ngx returned an invalid next link")
+	}
+	vals := q["page"]
+	if len(vals) != 1 {
+		return false, 0, errors.New("Paperless-ngx returned a non-advancing page link")
+	}
+	nextPage, err := strconv.Atoi(vals[0])
+	if err != nil || nextPage <= current || nextPage > maxPageNumber {
+		return false, 0, errors.New("Paperless-ngx returned a non-advancing page link")
+	}
+	return true, nextPage, nil
+}
 
 func (c *client) documents(ctx context.Context, query string, pageNumber int) (documentPage, error) {
-	if pageNumber < 1 || pageNumber > 100000 {
-		return documentPage{}, errors.New("invalid page number")
+	if pageNumber < 1 || pageNumber > maxPageNumber {
+		return documentPage{}, fmt.Errorf("%w: invalid page number", errInvalidInput)
 	}
 	q := url.Values{"page": {strconv.Itoa(pageNumber)}, "page_size": {"25"}, "ordering": {"-added"}}
 	if query = strings.TrimSpace(query); query != "" {
-		if len([]rune(query)) > maxQueryChars {
-			return documentPage{}, errors.New("search query must be at most 500 characters")
+		if err := validQuery(query); err != nil {
+			return documentPage{}, err
 		}
 		q.Set("query", query)
 	}
@@ -90,53 +200,66 @@ func (c *client) documents(ctx context.Context, query string, pageNumber int) (d
 	if err := c.get(ctx, "/api/documents/", q, &raw); err != nil {
 		return documentPage{}, err
 	}
-	out := documentPage{Items: raw.Results, Count: raw.Count}
-	if raw.Next != nil {
-		u, err := url.Parse(*raw.Next)
-		if err != nil {
-			return documentPage{}, errors.New("Paperless-ngx returned an invalid next link")
-		}
-		next, err := strconv.Atoi(u.Query().Get("page"))
-		if err != nil || next <= pageNumber || next > 100000 {
-			return documentPage{}, errors.New("Paperless-ngx returned a non-advancing page link")
-		}
-		out.HasMore, out.NextPage = true, next
+	hasMore, nextPage, err := parseNextPage(raw.Next, pageNumber)
+	if err != nil {
+		return documentPage{}, err
 	}
-	return out, nil
+	return documentPage{
+		Items:    raw.Results,
+		Count:    max(0, raw.Count),
+		HasMore:  hasMore,
+		NextPage: nextPage,
+	}, nil
 }
 
 func (c *client) document(ctx context.Context, id int64) (document, error) {
 	if id <= 0 {
-		return document{}, errors.New("document ID must be positive")
+		return document{}, fmt.Errorf("%w: document ID must be positive", errInvalidInput)
 	}
 	var out document
-	err := c.get(ctx, "/api/documents/"+strconv.FormatInt(id, 10)+"/", nil, &out)
-	return out, err
+	if err := c.get(ctx, "/api/documents/"+strconv.FormatInt(id, 10)+"/", nil, &out); err != nil {
+		return document{}, err
+	}
+	if out.ID != id {
+		return document{}, errors.New("Paperless-ngx returned a mismatched document")
+	}
+	return out, nil
 }
 
-func (c *client) named(ctx context.Context, kind string, pageNumber int) (page[namedObject], error) {
+func (c *client) named(ctx context.Context, kind string, pageNumber int) (namedPage, error) {
 	if kind != "tags" && kind != "correspondents" {
-		return page[namedObject]{}, errors.New("invalid Paperless-ngx lookup")
+		return namedPage{}, fmt.Errorf("%w: invalid Paperless-ngx lookup", errInvalidInput)
 	}
-	if pageNumber < 1 || pageNumber > 100000 {
-		return page[namedObject]{}, errors.New("invalid page number")
+	if pageNumber < 1 || pageNumber > maxPageNumber {
+		return namedPage{}, fmt.Errorf("%w: invalid page number", errInvalidInput)
 	}
-	var out page[namedObject]
-	err := c.get(ctx, "/api/"+kind+"/", url.Values{"page": {strconv.Itoa(pageNumber)}, "page_size": {"100"}}, &out)
-	return out, err
+	var raw page[namedObject]
+	if err := c.get(ctx, "/api/"+kind+"/", url.Values{"page": {strconv.Itoa(pageNumber)}, "page_size": {"100"}}, &raw); err != nil {
+		return namedPage{}, err
+	}
+	hasMore, nextPage, err := parseNextPage(raw.Next, pageNumber)
+	if err != nil {
+		return namedPage{}, err
+	}
+	return namedPage{
+		Items:    raw.Results,
+		Count:    max(0, raw.Count),
+		HasMore:  hasMore,
+		NextPage: nextPage,
+	}, nil
 }
 
 func (c *client) originalURL(id int64) string {
-	if id <= 0 || !strings.HasPrefix(c.base, "https://") {
+	if c == nil || id <= 0 {
 		return ""
 	}
-	return c.base + "/api/documents/" + strconv.FormatInt(id, 10) + "/download/?original=true"
-}
-
-func clipText(text string, limit int) string {
-	r := []rune(text)
-	if len(r) > limit {
-		return string(r[:max(0, limit-1)]) + "…"
+	base, err := instanceURL(c.base)
+	if err != nil || !strings.HasPrefix(base, "https://") {
+		return ""
 	}
-	return text
+	target := base + "/api/documents/" + strconv.FormatInt(id, 10) + "/download/?original=true"
+	if err := wire.CheckHTTPS(target, "link"); err != nil {
+		return ""
+	}
+	return target
 }
