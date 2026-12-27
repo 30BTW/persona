@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveTargetTasksCapability } from "../features/tasks/target-capability";
 import { parse, routePath } from "./router";
-import { readPersonalItem, todosSplitTarget } from "./todos-split";
+import { readPersonalItem, todosSplitTarget } from "./todos-split-target";
 
 const roster = {
   default: "m-0a0a0a",

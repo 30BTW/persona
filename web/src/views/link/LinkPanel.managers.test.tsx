@@ -22,8 +22,14 @@ const POST = "https://example.feishu.cn/client/moments/detail?postId=12345";
 let host: HTMLDivElement;
 let root: Root;
 const calls: { url: string; header: string | null }[] = [];
-const flush = async (n = 8) => {
-  for (let i = 0; i < n; i++) await act(async () => { await Promise.resolve(); });
+// Lets the panel work until `done`, one turn at a time, and fails after two seconds of real time: what a test waits for
+// is what it then looks at, not a count of turns that depends on how many files the panel has to load first.
+const waitUntil = async (done: () => boolean) => {
+  const until = Date.now() + 2000;
+  while (!done()) {
+    if (Date.now() > until) throw new Error("the panel did not get there in two seconds");
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  }
 };
 
 beforeEach(() => {
@@ -101,7 +107,8 @@ describe("the panel of another manager's link", () => {
   it("reads the document, its comments and its media as that manager, and opens links inside it as that manager", async () => {
     const doc = "https://example.feishu.cn/docx/Panel1";
     act(() => root.render(<LinkPanel url={doc} manager="m-2" onClose={() => {}} />));
-    await flush();
+    // until the document, its comments and its media are read, however many turns loading the panel takes
+    await waitUntil(() => host.querySelector("img") !== null && calls.filter((c) => c.url.includes("/lark/")).length >= 4);
     const lark = calls.filter((c) => c.url.includes("/lark/"));
     expect(lark.map((c) => new URL(c.url, "http://hub").pathname)).toEqual(expect.arrayContaining(["/api/v1/lark/raw/documents/read", "/api/v1/lark/raw/documents/reader/info", "/api/v1/lark/raw/documents/ai-summary", "/api/v1/lark/raw/documents/comments"]));
     expect(lark.map((c) => c.header)).toEqual(lark.map(() => "m-2"));
@@ -114,7 +121,7 @@ describe("the panel of another manager's link", () => {
 
   it("reads a Moments post and its comments as that manager", async () => {
     act(() => root.render(<LinkPanel url={POST} manager="m-2" onClose={() => {}} />));
-    await flush();
+    await waitUntil(() => calls.filter((c) => c.url.includes("/lark/moments/")).length >= 2 && host.querySelector("span.rounded-full") !== null);
     const moments = calls.filter((c) => c.url.includes("/lark/moments/"));
     expect(moments.map((c) => new URL(c.url, "http://hub").pathname).sort()).toEqual(["/api/v1/lark/moments/posts/12345", "/api/v1/lark/moments/posts/12345/comments"]);
     expect(moments.map((c) => c.header)).toEqual(["m-2", "m-2"]);
@@ -125,7 +132,7 @@ describe("the panel of another manager's link", () => {
   it("names none for the default's", async () => {
     const doc = "https://example.feishu.cn/docx/Default1";
     act(() => root.render(<LinkPanel url={doc} onClose={() => {}} />));
-    await flush();
+    await waitUntil(() => host.querySelector("img") !== null && calls.some((c) => c.url.includes("/lark/")));
     const lark = calls.filter((c) => c.url.includes("/lark/"));
     expect(lark.length).toBeGreaterThan(0);
     expect(lark.map((c) => c.header)).toEqual(lark.map(() => null));

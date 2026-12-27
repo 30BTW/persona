@@ -5,7 +5,8 @@ import { lazyPage } from "../lib/lazy-page";
 import { useChosenManager } from "../lib/manager-choice";
 import { loadRoster, useRoster } from "../lib/managers";
 import { navigate, routePath, type Route } from "../lib/router";
-import { isPersonalTodosAddress, probeTodosTarget, readPersonalItem, todosLinkFailure, todosSplitTarget, usePersonalTodosReady, type TodosRoute } from "../lib/todos-split";
+import { isPersonalTodosAddress, type TodosRoute } from "../lib/todos-split";
+import { probeTodosTarget, readPersonalItem, todosLinkFailure, todosSplitTarget, usePersonalTodosReady } from "../lib/todos-split-target";
 import { PageLoading } from "../ui/atoms";
 
 const PersonalTodosStarting = lazyPage(() => import("./PersonalTodosStarting").then((m) => m.PersonalTodosStarting), { listed: false });

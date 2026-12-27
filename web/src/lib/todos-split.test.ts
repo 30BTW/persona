@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveTargetTasksCapability } from "../features/tasks/target-capability";
 import { api, ApiError } from "./api";
 import { parse, routePath } from "./router";
-import { isPersonalTodosAddress, probeTodosTarget, readPersonalItem, todosSplitTarget } from "./todos-split";
+import { isPersonalTodosAddress } from "./todos-split";
+import { probeTodosTarget, readPersonalItem, todosSplitTarget } from "./todos-split-target";
 
 vi.mock("./api", async (original) => ({ ...await original<typeof import("./api")>(), api: vi.fn() }));
 const answer = vi.mocked(api);
