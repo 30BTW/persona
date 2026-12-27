@@ -467,7 +467,11 @@ type FleetItem struct {
 	Progress             *FleetProgress `json:"progress,omitempty"`
 	Interaction          string         `json:"interaction,omitempty"`          // what "Allow" / "Deny" / "Approve" resolve
 	InteractionCreatedAt string         `json:"interactionCreatedAt,omitempty"` // exact occurrence those buttons displayed
-	Since                float64        `json:"since,omitempty"`
+	// AllowBlocked withholds quick Allow / Approve on the Live Activity because the card needs in-app input or
+	// full-card review (apple/Shared/FleetState.swift allowBlocked; Interaction.requiresInput). The interaction id
+	// stays for review-gated cards so permission rows keep Deny; omitted when false.
+	AllowBlocked bool    `json:"allowBlocked,omitempty"`
+	Since        float64 `json:"since,omitempty"`
 }
 
 // FleetProgress is a background workflow's agents done of those it started so far, as Detail prints them ("169/185"):

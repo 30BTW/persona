@@ -65,6 +65,7 @@ func ForDevice(s assistantwire.FleetState, p LiveActivityPrefs, stats assistantw
 			if k := d.Items[i].Kind; k == "permission" || k == "plan" { // the kinds with buttons; others keep naming their card
 				d.Items[i].Interaction = ""
 				d.Items[i].InteractionCreatedAt = ""
+				d.Items[i].AllowBlocked = false
 			}
 		}
 	}

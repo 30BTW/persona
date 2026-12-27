@@ -1,6 +1,8 @@
 package app_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -116,5 +118,54 @@ func TestLiveActivityPayload(t *testing.T) {
 	end := app.LiveActivityPayload("end", st, now)["aps"].(map[string]any)
 	if end["dismissal-date"] != now.Unix() {
 		t.Fatalf("end %v", end)
+	}
+}
+
+// The APNs content-state carries the camelCase allowBlocked marker a review/input-gated card needs; false is omitted
+// so ordinary cards keep the payload byte-for-byte (#28613, docs/apple/live-activity.md).
+func TestLiveActivityPayloadEncodesAllowBlocked(t *testing.T) {
+	now := time.Unix(1761700000, 0)
+	st := assistantwire.FleetState{Phase: "needsYou", NeedsYou: 1, Details: true, Items: []assistantwire.FleetItem{
+		{ID: "m/s1", Kind: proto.IxPermission, Detail: "Bash: tone proposal", Interaction: "ix_review", InteractionCreatedAt: "2026-12-27T10:00:00Z", AllowBlocked: true},
+		{ID: "m/s2", Kind: proto.IxPermission, Detail: "Bash: go test", Interaction: "ix_ok"},
+	}}
+	payload := app.LiveActivityPayload("update", st, now)
+	state := payload["aps"].(map[string]any)["content-state"]
+	b, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := string(b)
+	if !bytes.Contains(b, []byte(`"allowBlocked":true`)) {
+		t.Fatalf("content-state %s must encode allowBlocked true", raw)
+	}
+	if bytes.Contains(b, []byte(`"allowBlocked":false`)) {
+		t.Fatalf("false allowBlocked must be omitted: %s", raw)
+	}
+	var decoded assistantwire.FleetState
+	if err := json.Unmarshal(b, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Items) != 2 || !decoded.Items[0].AllowBlocked || decoded.Items[1].AllowBlocked {
+		t.Fatalf("decoded items = %+v", decoded.Items)
+	}
+}
+
+// Hiding lock-screen details drops the interaction binding and the block marker together, as the app's tailored copy
+// does; the manager's shared state is left untouched.
+func TestForDeviceClearsAllowBlockedWithoutDetails(t *testing.T) {
+	st := assistantwire.FleetState{Items: []assistantwire.FleetItem{{
+		ID: "m/s", Kind: proto.IxPermission, Interaction: "ix", AllowBlocked: true,
+	}}}
+	hidden := app.ForDevice(st, app.LiveActivityPrefs{LockDetails: false}, assistantwire.FleetStats{})
+	if hidden.Items[0].Interaction != "" || hidden.Items[0].AllowBlocked {
+		t.Fatalf("details-off item = %+v, want no interaction and no block marker", hidden.Items[0])
+	}
+	shown := app.ForDevice(st, app.LiveActivityPrefs{LockDetails: true}, assistantwire.FleetStats{})
+	if shown.Items[0].Interaction != "ix" || !shown.Items[0].AllowBlocked {
+		t.Fatalf("details-on item = %+v, want binding and block marker kept", shown.Items[0])
+	}
+	if st.Items[0].Interaction != "ix" || !st.Items[0].AllowBlocked {
+		t.Fatalf("manager state mutated: %+v", st.Items[0])
 	}
 }

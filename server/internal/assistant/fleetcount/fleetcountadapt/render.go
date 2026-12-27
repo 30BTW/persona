@@ -87,6 +87,7 @@ func needItem(l i18n.Lang, s *seat, ix *proto.Interaction, title func(*proto.Ses
 		if !ix.CreatedAt.IsZero() {
 			item.InteractionCreatedAt = ix.CreatedAt.UTC().Format(time.RFC3339Nano)
 		}
+		item.AllowBlocked = liveActivityAllowBlocked(ix)
 		if len(ix.Fields) > 0 || ix.ToolName == proto.SecretHandoffTool || ix.TerminalOnly || !decidable(*ix) {
 			// What it asks for (a password) is filled in in the app, or (a hand-off) approved on the card only
 			// (hub/secret_handoff.go), or it is a card to read, or the card cannot say what approving does (#12982): no
@@ -96,6 +97,35 @@ func needItem(l i18n.Lang, s *seat, ix *proto.Interaction, title func(*proto.Ses
 		}
 	}
 	return item
+}
+
+// liveActivityAllowBlocked reports whether the Live Activity must withhold quick Allow / Approve for ix. It mirrors
+// the Apple client's Interaction.requiresInput (apple/Shared/Models.swift): form or password-run input, a secret
+// hand-off, an elicitation, an interactive outbound approval, or a manager-required full-card review (the top-level
+// requires_review flag, mirrored in card.requires_review). Terminal-only cards are read-only and lose their
+// interaction binding in needItem as well. The binding stays for the review/interactive cases so Deny remains.
+func liveActivityAllowBlocked(ix *proto.Interaction) bool {
+	if ix == nil {
+		return false
+	}
+	switch {
+	case ix.RequiresReview:
+		return true
+	case len(ix.Fields) > 0:
+		return true
+	case ix.Kind == proto.IxPermission && ix.ToolName == proto.SecretRunTool:
+		return true
+	case ix.Kind == proto.IxPermission && ix.ToolName == proto.SecretHandoffTool:
+		return true
+	case ix.Kind == proto.IxElicitation:
+		return true
+	case ix.Kind == proto.IxPermission && (len(ix.SenderOptions) > 0 || ix.EditableText != "" || ix.HasVoiceLintHardBlocks()):
+		return true
+	case ix.TerminalOnly:
+		return true
+	default:
+		return false
+	}
 }
 
 // decidable: a card the Live Activity offers buttons for (a permission: Allow / Deny, a plan: Approve) says what

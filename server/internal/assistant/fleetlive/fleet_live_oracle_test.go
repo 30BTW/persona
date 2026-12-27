@@ -96,6 +96,7 @@ func oracleBuildFleetIn(l i18n.Lang, agents []oracleInput, ixs []proto.Interacti
 			if !ix.CreatedAt.IsZero() {
 				item.InteractionCreatedAt = ix.CreatedAt.UTC().Format(time.RFC3339Nano)
 			}
+			item.AllowBlocked = oracleLiveActivityAllowBlocked(ix)
 			// #12982: no buttons for a permission without a summary or a plan without a title.
 			blind := ix.Kind == proto.IxPermission && strings.TrimSpace(ix.Summary) == "" ||
 				ix.Kind == proto.IxPlan && strings.TrimSpace(textfmt.PlanTitle(ix.Plan)) == ""
@@ -338,6 +339,31 @@ func cardStands(ix proto.Interaction) bool { return ix.Kind != proto.IxElicitati
 // supervisor still holds (a delegating card other than a question, #38710).
 func liveCardStands(ix proto.Interaction) bool {
 	return cardStands(ix) && (!ix.Delegating || ix.Kind == proto.IxQuestion)
+}
+
+// oracleLiveActivityAllowBlocked mirrors fleetcountadapt.liveActivityAllowBlocked (and the Apple client's
+// Interaction.requiresInput) for the byte-for-byte fleet oracle. The random generator currently draws form fields,
+// but the whole quick-Allow gate is mirrored so a new random card shape cannot silently drift from the projection.
+func oracleLiveActivityAllowBlocked(ix *proto.Interaction) bool {
+	if ix == nil {
+		return false
+	}
+	switch {
+	case ix.RequiresReview:
+		return true
+	case len(ix.Fields) > 0:
+		return true
+	case ix.Kind == proto.IxPermission && (ix.ToolName == proto.SecretRunTool || ix.ToolName == proto.SecretHandoffTool):
+		return true
+	case ix.Kind == proto.IxElicitation:
+		return true
+	case ix.Kind == proto.IxPermission && (len(ix.SenderOptions) > 0 || ix.EditableText != "" || ix.HasVoiceLintHardBlocks()):
+		return true
+	case ix.TerminalOnly:
+		return true
+	default:
+		return false
+	}
 }
 
 func agentTitle(sess *proto.Session, n int) string {
