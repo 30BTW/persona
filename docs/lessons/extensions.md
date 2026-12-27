@@ -17,6 +17,12 @@
   its own endpoint and deduplicate original commits across pull requests
   before counting authors. A committer alone cannot establish authorship.
 
+- An album cursor can repeat an asset while the album size stays constant
+  (#44989). Count unique IDs, reject conflicting repeats, and separate
+  visible dates from missing timestamps and excluded assets. Test a clock
+  change where a later photo has an earlier local time and an edit on a
+  different report page. An incomplete scan cannot establish a missing day.
+
 - The GitHub comparison endpoint returns a diff from the common ancestor
   (#42487). Check that ancestor against the submitted review before using the
   files. Test a force push with a convincing patch, a renamed path reused by

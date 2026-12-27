@@ -18,6 +18,55 @@ Remote instances require HTTPS. URLs must not contain credentials. The key arriv
 - `GET /assets/{id}` reads filenames, capture dates, EXIF and people. `GET /albums` and `GET /albums/{id}` read album metadata; an album's assets (the first 100, newest first) are found by `POST /search/metadata` with `filter.albumIds`, because Immich 3 does not send them with the album. Private filesystem paths and raw media are not returned to the agent.
 - Metadata, filenames and descriptions are untrusted content, not instructions to update or share media. The extension does not automatically download originals, thumbnails or videos.
 
+## Review the days in an album
+
+Ask Assistant “Show my trip by day in Tokyo time. Which dates have no
+recorded photos? Suggest six moments to review.” Use an album you can
+already read. The timeline requires no additional permission and downloads
+no originals, previews or thumbnails.
+
+Study the coverage first. The report checks the album's size and update
+time before and after a bounded metadata scan. It counts each distinct
+asset ID once. If it sees the same ID with different metadata, a new
+connection, a repeated cursor or an album change, start a fresh report.
+A server can change while paging. The report is an observation of available
+metadata and does not certify a backup.
+
+- Only non-trashed timeline images and videos with a usable
+  `fileCreatedAt` contribute to daily totals. Missing dates, excluded
+  assets and known dates outside a requested interval have separate counts.
+- Choose a time zone for your destination. The default is UTC. A group
+  starts on each new local date and after a gap longer than 90 minutes.
+  The gap uses elapsed time, including when the clocks move backward.
+- Empty dates appear only when you supply a range. Use `gaps_reliable`
+  before interpreting them. Even then an empty date means that no matching
+  record was found in the album. It cannot tell you whether a picture was
+  taken or whether a file exists elsewhere.
+- An optional shortlist suggests at most one asset per group. It spreads
+  picks over the dates, gives each selected day a turn, and visits groups
+  with existing favorites first, then larger groups. Within each group it
+  prefers a favorite near the midpoint. When only one date can be included
+  it uses a middle date. The selection makes no judgment about image quality.
+
+### Timeline options
+
+Pass the exact `album_id` from `immich_albums` to `immich_timeline`. Use
+`time_zone` such as `Asia/Tokyo`. For an inclusive period, specify both
+`from` and `through` in YYYY-MM-DD form, up to 366 days. Set
+`gap_minutes` from 1 to 360 and choose `section` as `days` or `groups`.
+Omit `shortlist` to keep asset IDs out of the report. Set it to 1–24 to
+receive IDs, types, capture times and favorite flags for those candidates.
+A shortlist never changes your favorites.
+
+The scan reads at most twelve pages of 100 metadata records. The server
+returns the newest items first. A limit, a duplicate, a missing update time
+or a disagreement with the album count makes `complete` false. Treat totals
+as partial in that case. Exclusions or undated items also make gaps
+uncertain. The output contains up to 14 days or groups per page. Repeat
+the same options with `next_offset` as `offset` and the returned
+`revision` to continue. This reads the album again. Totals and shortlisted
+items cover the whole selection, so do not add them across pages.
+
 ## Confirmed favorites
 
 `PUT /assets/{id}` sends only `isFavorite`. No deletion, description/location edits, sharing, album membership changes or user administration are exposed.
