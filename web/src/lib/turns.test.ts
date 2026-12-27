@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { CONTEXT_TOO_LONG_CODE, MEDIA_BUDGET_CODE } from "./api-errors";
 import { PERSONA_SERVERS } from "./compatibility";
 import { readPersonaToolCall } from "./persona-tool-call";
-import { chatLines, foldAPIErrors, freshWords, humanizeTool, insideFold, isLoopTick, mcpServerName, mergeItems, withoutFolded, withoutTrailingEmptyResponse, emptyResponseKey, exhaustedEmptyOwnerIds, retryEmptyAllowed, unconfirmedEmptyResponses, withoutEmptyResponses, parseUserText, pickSubject, segments, openRecap, personaToolVerb, supervisionVisible, toolChip, toolDisplayName, toolLabel, withSessionTurnError } from "./turns";
+import { chatLines, foldAPIErrors, freshWords, humanizeTool, insideFold, isLoopTick, mcpServerName, mergeItems, withoutFolded, withoutTrailingEmptyResponse, emptyResponseKey, exhaustedEmptyOwnerIds, retryEmptyAllowed, unconfirmedEmptyResponses, withoutEmptyResponses, parseUserText, segments, openRecap, supervisionVisible, toolDisplayName, toolLabel, withSessionTurnError } from "./turns";
+import { pickSubject, personaToolVerb, toolChip } from "./tool-chips";
 import { formatDuration } from "./turn-words";
 import type { Item, Session } from "./types";
 

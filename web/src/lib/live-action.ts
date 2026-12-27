@@ -5,7 +5,8 @@ import { fileName } from "./files";
 import { isNestedSubagentStep } from "./tasks";
 import { baseToolName } from "./tool-detail";
 import { readPersonaToolCall } from "./persona-tool-call";
-import { isPersonaTool, mcpServer } from "./turns";
+import { mcpServer } from "./turns";
+import { isPersonaTool } from "./tool-chips";
 import type { Item } from "./types";
 import type { ToolStep, WorkGroupNode, WorkNode } from "./work-groups";
 

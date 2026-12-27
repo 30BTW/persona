@@ -13,7 +13,8 @@ import { interactionAwaitsCall, resultIsApprovalDenied } from "../../lib/approva
 import { AwaitingMapContext } from "../../lib/awaiting-context";
 import { readPersonaToolCall } from "../../lib/persona-tool-call";
 import { taskBadge, type TaskIndex } from "../../lib/tasks";
-import { ownEntry, personaToolVerb, SUBJECT_KEYS, toolChip, toolDisplayName, toolLabel } from "../../lib/turns";
+import { ownEntry, toolDisplayName, toolLabel } from "../../lib/turns";
+import { personaToolVerb, SUBJECT_KEYS, toolChip } from "../../lib/tool-chips";
 import type { Item } from "../../lib/types";
 import { toolDurationLabel, toolDurationMs, type ToolStep } from "../../lib/work-groups";
 import { Button, cx, Spinner } from "../../ui/atoms";

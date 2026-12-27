@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { compatibleSession, setCompatibilityFeatures } from "./compatibility";
-import { isPersonaTool, parseUserText } from "./turns";
+import { parseUserText } from "./turns";
+import { isPersonaTool } from "./tool-chips";
 import { linkRoute } from "./links";
 
 // Run only against the coordinator's disposable hub. Credentials are environment input, never fixtures or logs.
