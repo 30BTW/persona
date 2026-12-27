@@ -141,6 +141,9 @@ func (r *ReportRate) Allow(machine, session string, now time.Time, limit int, wi
 // AllowRetry records a report at now if the session has made fewer than limit reports in the window.
 // When rejected, retryAfter is the remaining duration until the oldest active timestamp expires.
 func (r *ReportRate) AllowRetry(machine, session string, now time.Time, limit int, window time.Duration) (bool, time.Duration) {
+	if limit <= 0 {
+		return false, max(window, time.Second)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.seen == nil {
@@ -155,9 +158,6 @@ func (r *ReportRate) AllowRetry(machine, session string, now time.Time, limit in
 	}
 	if len(kept) >= limit {
 		r.seen[key] = kept
-		if len(kept) == 0 {
-			return false, window
-		}
 		oldest := kept[0]
 		for _, at := range kept[1:] {
 			if at.Before(oldest) {
@@ -165,12 +165,17 @@ func (r *ReportRate) AllowRetry(machine, session string, now time.Time, limit in
 			}
 		}
 		retry := window - now.Sub(oldest)
+		if window > 0 && retry > window {
+			retry = window
+		}
 		if retry < time.Second {
 			retry = time.Second
 		}
 		return false, retry
 	}
-	r.seen[key] = append(kept, now)
+	kept = append(kept, now)
+	slices.SortFunc(kept, time.Time.Compare)
+	r.seen[key] = kept
 	for other, list := range r.seen {
 		if other != key && (len(list) == 0 || now.Sub(list[len(list)-1]) >= window) {
 			delete(r.seen, other)

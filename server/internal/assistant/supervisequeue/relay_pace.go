@@ -297,7 +297,7 @@ func RecordFailed[M any](h *HeldQueues, label, conv, machine, on string, tried S
 	var oldest time.Time
 	for _, msg := range queues[conv] {
 		by := sentBy(msg)
-		if by.id == tried.id {
+		if tried.id != "" && by.id == tried.id {
 			by = tried
 		}
 		if oldest.IsZero() || by.queued.Before(oldest) {

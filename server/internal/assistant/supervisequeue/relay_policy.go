@@ -616,8 +616,10 @@ func PickRelayIndex(items []RelayCandidate, now time.Time, maxWait time.Duration
 			}
 			continue
 		}
-		if m.stuck && stuck < 0 && (m.queuedSince.IsZero() || now.Sub(m.queuedSince) < maxWait) {
-			stuck = j
+		if m.stuck && (m.queuedSince.IsZero() || now.Sub(m.queuedSince) < maxWait) {
+			if stuck < 0 {
+				stuck = j
+			}
 			continue
 		}
 		m = normalize(m)
@@ -861,11 +863,12 @@ func CollectSentWindow(sent map[[2]string][]time.Time, from, to string, now time
 // RelayRateDue returns when the rate window has room again (zero if immediately eligible) along with the limiting count, limit, and description.
 func RelayRateDue(pairTs, fromTs []time.Time, window time.Duration, pairMax, fromMax int, exemptFrom bool) (due time.Time, count, limit int, what string) {
 	over := func(ts []time.Time, lim int) time.Time {
-		if len(ts) < lim {
+		if lim <= 0 || len(ts) < lim {
 			return time.Time{}
 		}
-		slices.SortFunc(ts, time.Time.Compare)
-		return ts[len(ts)-lim].Add(window)
+		sorted := slices.Clone(ts)
+		slices.SortFunc(sorted, time.Time.Compare)
+		return sorted[len(sorted)-lim].Add(window)
 	}
 	due, count, limit, what = over(pairTs, pairMax), len(pairTs), pairMax, "messages to that conversation"
 	if !exemptFrom {
@@ -935,8 +938,9 @@ func MissingSupervisors(ctx context.Context, primary string, machines, ids []str
 	}
 	listed := map[string]bool{}
 	for _, row := range list {
-		listed[row.SessionID] = row.Status != proto.StatusOffline
+		listed[row.SessionID] = listed[row.SessionID] || row.Status != proto.StatusOffline
 	}
+	machines = slices.Clone(machines)
 	homes := map[string][2]string{}
 	for _, id := range ids {
 		if _, ok := homes[id]; ok {
