@@ -371,6 +371,8 @@ func TestDayAudioPublicErrorMapping(t *testing.T) {
 		{bridgeCode: "final", status: 409, code: "final"},
 		{bridgeCode: "expired", status: 410, code: "expired"},
 		{bridgeCode: "kb_read_only", status: 403, code: "kb_read_only"},
+		{bridgeCode: "kb_disabled", status: 503, code: "kb_disabled"},
+		{bridgeCode: "kb_unavailable", status: 503, code: "kb_unavailable"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.bridgeCode, func(t *testing.T) {

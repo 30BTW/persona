@@ -116,7 +116,7 @@ func (s *Service) UpdateLive(ctx context.Context, id string, fn func(*Live) (boo
 		}
 		if isLiveCASConflict(err) || kbdoc.ErrorCodeOf(err) == kbdoc.CodeUnavailable {
 			if ae := kbport.AsError(err); ae != nil {
-				if ae.Code() == "kb_read_only" || strings.Contains(strings.ToLower(ae.Error()), "read-only") {
+				if ae.Code() == kbport.CodeReadOnly {
 					return Live{}, ErrReadOnly
 				}
 				if ae.Field() == "domain_id" {

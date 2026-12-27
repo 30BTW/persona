@@ -566,7 +566,8 @@ func writeAPIError(w http.ResponseWriter, status int, code, message string) {
 }
 
 // writeOwnerSetError answers a knowledge base the owner made read-only or switched off, which the phone stops sending to
-// and says so; false for any other error.
+// and says so; false for any other error. Only the host's code tells: one from before the codes answers a read-only
+// knowledge base and a failure that passes with the same words, so it stays unavailable and the phone tries again.
 func writeOwnerSetError(w http.ResponseWriter, err error) bool {
 	code := ""
 	if bridge := kbport.AsError(err); bridge != nil {
@@ -575,8 +576,7 @@ func writeOwnerSetError(w http.ResponseWriter, err error) bool {
 	switch {
 	case code == kbport.CodeOff:
 		writeAPIError(w, http.StatusServiceUnavailable, kbport.CodeOff, "the knowledge base is off")
-	case code == kbport.CodeReadOnly, errors.Is(err, docwriter.ErrReadOnly),
-		strings.Contains(strings.ToLower(err.Error()), "read-only"): // a host from before the code
+	case code == kbport.CodeReadOnly, errors.Is(err, docwriter.ErrReadOnly):
 		writeAPIError(w, http.StatusForbidden, kbport.CodeReadOnly, "knowledge base is read-only")
 	default:
 		return false

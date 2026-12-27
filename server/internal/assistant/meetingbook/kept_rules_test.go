@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -152,6 +153,44 @@ func TestTheBridgeSaysWhatTheOwnerSet(t *testing.T) {
 			}
 			if name == "not open yet" && strings.Contains(out.Message, "read-only") {
 				t.Errorf("a failure is called read-only: %s", out.Message)
+			}
+		})
+	}
+}
+
+// failingDayAudio is a knowledge base whose day audio cannot be sealed now, for err.
+type failingDayAudio struct {
+	recordingDayAudioCore
+	err error
+}
+
+func (failingDayAudio) Now() time.Time { return time.Time{} }
+
+func (c failingDayAudio) SealDayAudioState(recordingwire.ID, time.Time) ([][2]float64, recordingwire.AudioStagingMeta, bool, error) {
+	return nil, recordingwire.AudioStagingMeta{}, false, c.err
+}
+
+// Sealing day audio tells the owner's settings apart from a failure too, whether the knowledge base was closed before the
+// request or while it ran.
+func TestSealingDayAudioSaysWhatTheOwnerSet(t *testing.T) {
+	for name, tc := range map[string]struct {
+		core   any
+		err    error
+		status int
+		code   string
+	}{
+		"read-only":             {core: failingDayAudio{err: kb.ErrReadOnly}, status: http.StatusForbidden, code: "kb_read_only"},
+		"off":                   {err: kbwire.ErrKBOff, status: http.StatusServiceUnavailable, code: "kb_disabled"},
+		"switched off since":    {core: failingDayAudio{err: fmt.Errorf("seal: %w", kbwire.ErrKBOff)}, status: http.StatusServiceUnavailable, code: "kb_disabled"},
+		"a failure that passes": {core: failingDayAudio{err: errors.New("disk I/O error")}, status: http.StatusServiceUnavailable, code: "kb_unavailable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			NewSessionHandler(nil, func(context.Context) (any, error) { return tc.core, tc.err }).
+				ServeHTTP(rec, httptest.NewRequest(http.MethodPost, RecordingSessionPrefix+"day-audio/seal", strings.NewReader(`{"domain_id":"`+returnRecID+`"}`)))
+			var out struct{ Error string }
+			if _ = json.Unmarshal(rec.Body.Bytes(), &out); rec.Code != tc.status || out.Error != tc.code {
+				t.Errorf("%d %s, want %d %s", rec.Code, rec.Body, tc.status, tc.code)
 			}
 		})
 	}

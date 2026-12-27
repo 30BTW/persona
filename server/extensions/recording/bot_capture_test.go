@@ -50,11 +50,19 @@ type captureHost struct {
 	delivered          []sessionport.DeliverRequest // every notice, as the host gets it
 	answers            func(slot string) string     // the model's, by slot; outside mu, as it may take its time
 	broken             string                       // requests that end so fail
-	ownerSet           [2]string                    // its answer about a knowledge base the owner closed: code, message
+	kbAnswer           kbAnswer                     // its answer while the knowledge base takes no writes; zero: it takes them
 	phone              string                       // what becomes of a notice for the phone, "sent" when empty
 	todos              []sessionport.EnsureSourceTodoRequest
 	asked              []string  // what the model was given
 	room               *roomHost // the assistant's part for meetings' rooms; nil: a host without it
+}
+
+// kbAnswer is what a host answers about its knowledge base, word for word, and whether it is still read.
+type kbAnswer struct {
+	status int
+	body   string
+	reads  bool
+	times  int // how many requests it answers so, 0: every one
 }
 
 type hostRecord struct {
@@ -124,11 +132,13 @@ func (h *captureHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		answer(map[string]any{"error": code, "message": "no"})
 	}
-	// A read-only knowledge base is still read; only one that is off or out of reach refuses that too.
 	reads := strings.Contains(r.URL.Path, "/read") || strings.HasSuffix(r.URL.Path, "/list") || strings.HasSuffix(r.URL.Path, "/get-asset")
-	if h.ownerSet[0] != "" && strings.HasPrefix(r.URL.Path, "/recording/kbdoc/") && !(reads && strings.Contains(h.ownerSet[1], "read-only")) {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		answer(map[string]any{"error": h.ownerSet[0], "message": h.ownerSet[1]})
+	if h.kbAnswer.status != 0 && strings.HasPrefix(r.URL.Path, "/recording/kbdoc/") && !(reads && h.kbAnswer.reads) {
+		w.WriteHeader(h.kbAnswer.status)
+		_, _ = io.WriteString(w, h.kbAnswer.body)
+		if h.kbAnswer.times--; h.kbAnswer.times == 0 {
+			h.kbAnswer = kbAnswer{}
+		}
 		return
 	}
 	if r.URL.Path == transcribeport.PathInfo {

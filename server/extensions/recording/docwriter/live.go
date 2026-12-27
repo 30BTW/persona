@@ -581,7 +581,7 @@ func (s *Service) LiveAppend(ctx context.Context, id string, from int, segs []Li
 		}
 		if isLiveCASConflict(err) || kbdoc.ErrorCodeOf(err) == kbdoc.CodeUnavailable {
 			if ae := kbport.AsError(err); ae != nil {
-				if ae.Code() == "kb_read_only" || strings.Contains(strings.ToLower(ae.Error()), "read-only") {
+				if ae.Code() == kbport.CodeReadOnly {
 					return Live{}, ErrReadOnly
 				}
 				// The host rejects a trimmed/deleted recording with a domain

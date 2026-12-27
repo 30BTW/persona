@@ -633,6 +633,8 @@ func writeRecordingDayAudioError(w http.ResponseWriter, err error) {
 		writeDomainBridgeError(w, http.StatusGone, "expired", "recording has expired")
 	case errors.Is(err, kb.ErrReadOnly):
 		writeDomainBridgeError(w, http.StatusForbidden, "kb_read_only", "knowledge base is read-only")
+	case errors.Is(err, kbwire.ErrKBOff):
+		writeDomainBridgeError(w, http.StatusServiceUnavailable, assistantwire.CodeKBDisabled, "knowledge base is off")
 	default:
 		writeDomainBridgeError(w, http.StatusServiceUnavailable, "kb_unavailable", "day-audio state is unavailable")
 	}
