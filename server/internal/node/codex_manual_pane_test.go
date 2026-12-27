@@ -52,12 +52,11 @@ func TestManualCodexPaneOwnsItsFirstConversation(t *testing.T) {
 		t.Fatalf("setup history: id=%s pane=%q status=%q title=%q updated=%v", history.SessionID, history.PaneID, history.Status, history.Title, history.UpdatedAt)
 	}
 	snapshotOf("", true)
-	var waiting proto.Session
-	for _, row := range listSessions(t, n) {
-		if row.PaneID == "w1:p2" {
-			waiting = row
-		}
+	rows := rowsIn(t, n, "w1:p2")
+	if len(rows) != 1 {
+		t.Fatalf("new tab listed as %+v", rows)
 	}
+	waiting := rows[0]
 	if !isCodexWaitID(waiting.SessionID) || !waiting.AwaitingFirstMessage || waiting.Title != "test agent" || waiting.SpaceName != "Playground" || waiting.StartedByPersona || !waiting.UpdatedAt.After(history.UpdatedAt) {
 		t.Fatalf("new tab: id=%q awaiting=%v title=%q was_started_by_persona=%v updated=%v; finished id=%s", waiting.SessionID, waiting.AwaitingFirstMessage, waiting.Title, waiting.StartedByPersona, waiting.UpdatedAt, old)
 	}

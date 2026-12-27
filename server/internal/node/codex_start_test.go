@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
 )
@@ -152,19 +153,9 @@ func TestCodexStartAnswersWithTheThread(t *testing.T) {
 	}
 	// One session for the pane, the thread's, and it says why it is on the terminal route.
 	f.reply("session.snapshot", snapshot(nil, nil, []any{agentOf("codex", "", proto.StatusIdle, "w1:p2", "w1:t2", "w1", cwd, "")}, nil))
-	list := listSessions(t, n)
-	live := 0
-	for _, x := range list {
-		if x.PaneID == "w1:p2" {
-			live++
-			if x.SessionID != startThread || x.CodexRoute != codexRouteTerminal || !strings.Contains(x.CodexRouteNote, "「cx」") ||
-				!strings.Contains(x.CodexRouteNote, "-c") {
-				t.Errorf("listed %+v", x)
-			}
-		}
-	}
-	if live != 1 {
-		t.Errorf("%d sessions for the pane: %+v", live, list)
+	if rows := rowsIn(t, n, "w1:p2"); len(rows) != 1 || rows[0].SessionID != startThread || rows[0].CodexRoute != codexRouteTerminal ||
+		!strings.Contains(rows[0].CodexRouteNote, "「cx」") || !strings.Contains(rows[0].CodexRouteNote, "-c") {
+		t.Errorf("sessions for the pane: %+v", rows)
 	}
 }
 
@@ -178,7 +169,8 @@ func TestCodexStartInAReusedPaneIsNoOlderSession(t *testing.T) {
 	const older = "5b0e9a52-6f3c-4d21-9a7e-2c8b1d4f6e30" // ran in a tab w1:p2 before herdr's restart
 	n.state.put(older, sessionState{Launcher: "claude", Cwd: mkdir(t, filepath.Join(n.home, "elsewhere")), Pane: "w1:p2"})
 	n.mu.Lock()
-	n.panes.Bind(n.paneGrantsLocked(), "w1:p2", older) // as the hub's stored bindings come back (fetchState)
+	n.panes.AddManualWait(panes.NewWait(codexWaitID(), "w1:p2", cwd, time.Now(), true, "")) // a Codex waited there too
+	n.panes.Bind(n.paneGrantsLocked(), "w1:p2", older)                                      // as the hub's stored bindings come back (fetchState)
 	n.mu.Unlock()
 	typed := make(chan struct{}, 1)
 	f.after(func(c herdrCall) {
@@ -208,16 +200,14 @@ func TestCodexStartInAReusedPaneIsNoOlderSession(t *testing.T) {
 			t.Errorf("while the start waits for its thread, the older session is listed as the new tab's: %+v", s)
 		}
 	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, <-done)
 	for _, s := range listSessions(t, n) {
 		if s.SessionID == older && (s.Agent == "codex" || s.PaneID != "" || s.Cwd == cwd) {
 			t.Errorf("after the start, the older session is listed as the new tab's: %+v", s)
 		}
 	}
-	if st, _ := n.state.get(older); st.Pane != "" {
-		t.Errorf("the older session's record still names the pane: %+v", st)
+	if st, _ := n.state.get(older); st.Pane != "" || n.codexWaitOf("w1:p2") != nil {
+		t.Errorf("the older session's record %+v still names the pane, or the row that waited there stays: %v", st, n.codexWaitOf("w1:p2"))
 	}
 }
 

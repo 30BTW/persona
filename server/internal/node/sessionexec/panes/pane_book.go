@@ -124,6 +124,18 @@ func (b *PaneBook) Forget(grants PaneGrants, pane string) {
 	grants.RevokePane(pane)
 }
 
+// Evict ends what pane was bound to together with the row that waits there, for the pane itself is gone: a Codex seen
+// under its id later is another one. It returns the row it ended, nil for none. A manual thread stays for the next scan,
+// which ends it when the pane does not run it, and the mark of a start stays for that start to end.
+func (b *PaneBook) Evict(grants PaneGrants, pane string) (ended *Wait) {
+	r := b.rows[pane]
+	ended = r.wait
+	r.session, r.wait = "", nil
+	b.put(pane, r)
+	grants.RevokePane(pane)
+	return ended
+}
+
 // ReleaseIf drops the binding of pane if it is still session's; another session's stays, with its grant.
 func (b *PaneBook) ReleaseIf(grants PaneGrants, pane, session string) {
 	if b.Session(pane) == session {

@@ -51,13 +51,7 @@ func TestCodexStartWithoutAMessage(t *testing.T) {
 		t.Fatalf("keys %q", keys)
 	}
 	// Listed as the waiting row while herdr says the pane works (Codex starting its MCP servers): idle, not a turn.
-	list := listSessions(t, n)
-	var rows []proto.Session
-	for _, x := range list {
-		if x.PaneID == "w1:p2" {
-			rows = append(rows, x)
-		}
-	}
+	rows := rowsIn(t, n, "w1:p2")
 	if len(rows) != 1 || rows[0].SessionID != s.SessionID || !rows[0].AwaitingFirstMessage || rows[0].Status != proto.StatusIdle ||
 		rows[0].Capabilities == nil || !rows[0].Capabilities.Send || !rows[0].Capabilities.Terminal {
 		t.Fatalf("rows for the pane %+v", rows)
@@ -407,16 +401,10 @@ func TestCodexWaitingRowAfterARestart(t *testing.T) {
 	n.mu.Lock()
 	n.panes = boundPanes(n.state.panes()) // what a new process has: the binding and the record only
 	n.mu.Unlock()
-	list := listSessions(t, n)
-	found := false
-	for _, x := range list {
-		if x.PaneID == "w1:p2" {
-			found = x.SessionID == old.ID() && x.AwaitingFirstMessage && x.Status == proto.StatusIdle
-		}
-	}
+	rows := rowsIn(t, n, "w1:p2")
 	again := n.codexWaitByID(old.ID())
-	if !found || again == nil || again == old {
-		t.Fatalf("not known again: %+v", list)
+	if len(rows) != 1 || rows[0].SessionID != old.ID() || !rows[0].AwaitingFirstMessage || rows[0].Status != proto.StatusIdle || again == nil || again == old {
+		t.Fatalf("not known again: %+v", rows)
 	}
 	if n.attachCodexWait(t.Context(), old, startThread, "a look begun before") || n.codexWaitByID(old.ID()) != again || boundTo(n, "w1:p2") != old.ID() {
 		t.Fatal("a row that is gone took a thread for the one that has its id now")
@@ -446,6 +434,28 @@ func TestCodexWaitingRowGoesWithCodex(t *testing.T) {
 	}
 	if bound := boundTo(n, "w1:p2"); bound != "" || n.readonlyRegistry().Has(token) {
 		t.Errorf("pane still bound to %q, or its grant stayed", bound)
+	}
+}
+
+// A rename that finds the row's pane gone ends the row with the pane's binding and grant. A Codex opened in a pane of
+// that id later is then another one, listed under a row of its own.
+func TestCodexWaitingRowGoesWithItsLostPane(t *testing.T) {
+	n, f, _, cwd := codexWaitNode(t)
+	f.reply("session.snapshot", snapshot(nil, nil, []any{agentOf("codex", "", proto.StatusIdle, "w1:p2", "w1:t2", "w1", cwd, "")}, nil))
+	n.openCodexWait(context.Background(), "w1:p2", cwd, "codex", "", modelExecution{}, time.Now(), "")
+	w := n.codexWaitOf("w1:p2")
+	token := bindReadonlyReport(t, n, "w1:p2", w.ID())
+	f.reply("pane.read", herdrFail{Code: "pane_not_found", Message: "gone"})
+	if _, err := request(t, n, "session.rename", map[string]any{"session_id": w.ID(), "title": "x"}); err == nil {
+		t.Fatal("renamed a row whose pane is gone")
+	}
+	st, _ := n.state.get(w.ID())
+	if n.codexWaitByID(w.ID()) != nil || boundTo(n, "w1:p2") != "" || n.readonlyRegistry().Has(token) || st.Pane != "" {
+		t.Errorf("row waits %v, pane bound to %q, granted %v, saved as %q", n.codexWaitByID(w.ID()) != nil, boundTo(n, "w1:p2"), n.readonlyRegistry().Has(token), st.Pane)
+	}
+	// The host lists a Codex there again.
+	if rows := rowsIn(t, n, "w1:p2"); len(rows) != 1 || !isCodexWaitID(rows[0].SessionID) || rows[0].SessionID == w.ID() {
+		t.Fatalf("the Codex opened there later is listed as %+v, want one new row", rows)
 	}
 }
 

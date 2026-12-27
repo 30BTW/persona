@@ -204,17 +204,15 @@ func (n *Node) bindPane(pane, id string) {
 	n.state.setPane(id, pane)
 }
 
-// forgetPane drops every binding of pane: the node's, and the pane an older session's record keeps, which the hub hands
-// back on every connection (stateFile.panes). pane is a tab the engine just made, so nothing that ran in a pane of that
-// id before runs in it. herdr numbers its workspaces again after its server restarts: without this, a Codex started in
-// such a tab was listed as that older session until its thread was known, which then stayed as an extra offline Codex
-// row in the new folder (#14682).
+// forgetPane drops every binding of pane, a tab the engine just made: the node's, with a row that waited there, and the
+// pane an older session's record keeps, which the hub hands back on every connection (stateFile.panes). herdr numbers its
+// workspaces again after a restart: a Codex started there was listed as the older session, left as an extra row (#14682).
 func (n *Node) forgetPane(pane string) {
 	if pane == "" {
 		return
 	}
 	n.mu.Lock()
-	n.panes.Forget(n.paneGrantsLocked(), pane)
+	n.panes.Evict(n.paneGrantsLocked(), pane) // the row's record is among those below
 	n.mu.Unlock()
 	if n.state != nil {
 		n.state.forgetPane(pane)

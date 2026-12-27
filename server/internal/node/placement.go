@@ -116,21 +116,18 @@ func (n *Node) drivenAgentsWhileDown(kind string) []host.Agent {
 	return kept
 }
 
-func (n *Node) forgetPaneAgentsLocked(pane, kind string) uint64 {
+func (n *Node) forgetPaneAgentsLocked(pane, kind string) (ended *panes.Wait, seq uint64) {
 	panes.ForgetAgents(n.agents, &n.onAgentsList, n.hostAgents, pane, kind)
 	panes.ForgetAliases(n.idAlias, pane, func(a paneAlias) string { return a.pane })
-	n.panes.Forget(n.paneGrantsLocked(), pane)
-	return panes.CommitFence(&n.hostAgentsSeq, &n.agentsGen, &n.agentsCommitted, n.nextHostSnapSeqLocked, kind)
+	return n.panes.Evict(n.paneGrantsLocked(), pane), panes.CommitFence(&n.hostAgentsSeq, &n.agentsGen, &n.agentsCommitted, n.nextHostSnapSeqLocked, kind)
 }
 
-func (n *Node) evictHerdrPane(h *herdrHost, pane string) {
+func (n *Node) evictHerdrPane(h *herdrHost, pane string) *panes.Wait {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	h.NamedSessions().EvictPane(pane)
-	seq := n.forgetPaneAgentsLocked(pane, host.Herdr)
-	if raw := n.hostAgyRaw[host.Herdr]; raw != nil {
-		delete(raw, pane)
-	}
+	ended, seq := n.forgetPaneAgentsLocked(pane, host.Herdr)
+	delete(n.hostAgyRaw[host.Herdr], pane)
 	if l, ok := n.layouts[host.Herdr]; ok {
 		l.panes = panes.WithoutPane(l.panes, pane)
 		l.paneIndex = maps.Clone(l.paneIndex)
@@ -141,6 +138,7 @@ func (n *Node) evictHerdrPane(h *herdrHost, pane string) {
 		n.hostLayoutSeq = map[string]uint64{}
 	}
 	n.hostLayoutSeq[host.Herdr] = seq
+	return ended
 }
 
 func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool, failed map[string]bool, proof *func() bool, only ...host.Host) error {

@@ -90,6 +90,10 @@ func TestPaneBookOperations(t *testing.T) {
 		}, map[string]string{"p1": "a", "p2": "b"}, nil},
 		{"scan", func(b *PaneBook, _ PaneGrants) { b.Relabel("p1", "b") }, map[string]string{"p1": "b", "p2": "b"}, nil},
 		{"forget", func(b *PaneBook, g PaneGrants) { b.Forget(g, "p1") }, map[string]string{"p2": "b"}, []string{"revoke p1 of "}},
+		{"eviction", func(b *PaneBook, g PaneGrants) {
+			b.AddWait(g, testWait("w", "p1", false), "tok")
+			b.Evict(g, "p1")
+		}, map[string]string{"p2": "b"}, []string{"bind tok waiting p1 of w", "revoke p1 of "}},
 		{"release", func(b *PaneBook, g PaneGrants) { b.ReleaseIf(g, "p1", "a") }, map[string]string{"p2": "b"}, []string{"revoke p1 of "}},
 		{"release after the pane moved on", func(b *PaneBook, g PaneGrants) { b.ReleaseIf(g, "p1", "b") }, map[string]string{"p1": "a", "p2": "b"}, nil},
 		{"clear", func(b *PaneBook, g PaneGrants) { b.ClearPane(g, "p1", "a") }, map[string]string{"p2": "b"}, []string{"revoke p1 of "}},

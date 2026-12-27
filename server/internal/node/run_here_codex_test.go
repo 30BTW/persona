@@ -59,6 +59,12 @@ func codexHereLayout(cwd string) map[string]any {
 	)
 }
 
+// rowsIn are the listed sessions of pane.
+func rowsIn(t *testing.T, n *Node, pane string) []proto.Session {
+	t.Helper()
+	return slices.DeleteFunc(listSessions(t, n), func(x proto.Session) bool { return x.PaneID != pane })
+}
+
 // startFileOf is the start file a typed codex-start line names, read before the start removes it.
 func startFileOf(t *testing.T, line string) (codexStartFile, bool) {
 	path := codexStartFilePath(line)
@@ -118,12 +124,7 @@ func TestRunCodexInAShellPane(t *testing.T) {
 	}
 
 	// The pane lists as that waiting row, not as a thread its title names.
-	var rows []proto.Session
-	for _, x := range listSessions(t, n) {
-		if x.PaneID == "w1:p2" {
-			rows = append(rows, x)
-		}
-	}
+	rows := rowsIn(t, n, "w1:p2")
 	if len(rows) != 1 || rows[0].SessionID != id || !rows[0].AwaitingFirstMessage || rows[0].Agent != "codex" || rows[0].Cwd != cwd ||
 		rows[0].Capabilities == nil || !rows[0].Capabilities.Send {
 		t.Fatalf("rows for the pane %+v", rows)

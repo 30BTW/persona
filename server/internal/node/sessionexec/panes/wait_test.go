@@ -67,6 +67,36 @@ func TestPaneBookUnbindingLeavesTheRestOfTheRow(t *testing.T) {
 	}
 }
 
+// A pane that is gone takes its waiting row along, whoever is bound to it. The scan ends the manual thread, and a start
+// its own mark.
+func TestEvictionEndsTheRowThatWaits(t *testing.T) {
+	for _, bound := range []string{"w", "b", ""} {
+		var b PaneBook
+		g := &paneGrantLog{book: &b, held: map[string]string{}}
+		first, w := testWait("w0", "p", true), testWait("w", "p", false)
+		b.AddManualWait(first)
+		b.Promote(g, first, "a", "", testBegan)
+		b.AddWait(g, w, "tok")
+		b.MarkStarting("p")
+		switch bound {
+		case "b":
+			b.Bind(g, "p", "b")
+			b.BindGrant(g, "tok", "p", "b")
+		case "":
+			b.Forget(g, "p")
+		}
+		if ended := b.Evict(g, "p"); ended != w || b.Wait("p") != nil || b.Session("p") != "" || len(g.held) != 0 {
+			t.Fatalf("bound to %q: ended %p, want %p; still waits %p, bound to %q, granted %v", bound, ended, w, b.Wait("p"), b.Session("p"), g.held)
+		}
+		if maps.Collect(b.Manuals())["p"] != "a" || !b.Starting("p") {
+			t.Fatalf("manual %v, starting %v", maps.Collect(b.Manuals()), b.Starting("p"))
+		}
+		if b.Evict(g, "p") != nil || b.DropWait(g, w) || b.Promote(g, w, "c", "", testBegan) {
+			t.Fatal("the row ended twice, or took a thread after its pane was gone")
+		}
+	}
+}
+
 // The three questions whether a thread is free differ, and must: see Promote.
 func TestThreadIsFreeForAStartAndForEachKindOfRow(t *testing.T) {
 	for _, tc := range []struct {
@@ -234,7 +264,7 @@ func (m *paneModel) check(t *rapid.T, op string, b *PaneBook, g *paneGrantLog, r
 // for a session that is not the one bound to it.
 func TestPaneBookMatchesOneMapForEachColumn(t *testing.T) {
 	ops := []string{"start", "start again", "found", "restart", "restore", "opening", "opened", "claim", "unclaim", "promote", "promote",
-		"drop", "bind", "grant", "forget", "release", "clear", "manual gone", "scan"}
+		"drop", "bind", "grant", "forget", "evict", "release", "clear", "manual gone", "scan"}
 	rapid.Check(t, func(t *rapid.T) {
 		b, m, now := &PaneBook{}, newPaneModel(), testBegan
 		g := &paneGrantLog{book: b, held: map[string]string{}}
@@ -372,6 +402,13 @@ func TestPaneBookMatchesOneMapForEachColumn(t *testing.T) {
 			case "forget":
 				b.Forget(g, p)
 				delete(m.bound, p)
+				delete(m.grants, p)
+			case "evict":
+				if ended := b.Evict(g, p); ended != m.waits[p] {
+					t.Fatalf("evicting %s ended %p, want %p", p, ended, m.waits[p])
+				}
+				delete(m.bound, p)
+				delete(m.waits, p)
 				delete(m.grants, p)
 			case "release":
 				b.ReleaseIf(g, p, s)

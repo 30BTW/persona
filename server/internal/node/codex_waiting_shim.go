@@ -549,11 +549,18 @@ func (n *Node) codexWaitGone(ctx context.Context, w *panes.Wait) bool {
 	dropped := n.panes.DropWait(n.paneGrantsLocked(), w)
 	n.mu.Unlock()
 	if dropped { // else it went before, and the record under its id may be another row's now
+		n.codexWaitEnded(w)
+	}
+	return true
+}
+
+// codexWaitEnded finishes what the book began by ending w (nil: no row ended), once the caller has let go of n.mu.
+func (n *Node) codexWaitEnded(w *panes.Wait) {
+	if w != nil {
 		n.state.setPane(w.ID(), "")
 		n.logf("codex %s: left its pane before it had a thread; row %s goes", w.Pane(), w.ID())
 		n.notifySessions()
 	}
-	return true
 }
 
 // attachCodexByScreen is rule 4, for the rows whose codex process holds no rollout (the TUI of a shared app-server):
@@ -588,9 +595,6 @@ func (n *Node) attachCodexByScreen(ctx context.Context, waits []*panes.Wait, hel
 			continue
 		}
 		t := threads[0]
-		if time.Since(t.began) < 2*time.Second {
-			continue
-		}
 		var on []string
 		for _, o := range all {
 			if codexMessageShown(screenOf(o.Pane()), t.first) {
