@@ -447,58 +447,49 @@ func TestSweepAgentWaitsReleasesWakeMutexOnStoreError(t *testing.T) {
 	}
 }
 
-// A wake refused for a permanent cause is reported once and not replayed (#32334): the same request cannot get past it,
-// so the wait records the cause and stops instead of looping on it.
-func TestAgentWaitPermanentWakeRefusalIsNotReplayed(t *testing.T) {
+func runWaitWakeRefusal(t *testing.T, sendErr error) (*TaskReview, int) {
+	t.Helper()
 	s, f, task := newWaitUntilFixture(t, nil)
 	expireWaitUntil(t, s, task.ID)
 	sends := 0
-	f.beforeNodeCall("session.send", func(context.Context, DeviceCall) error {
-		sends++
-		return errors.New("400 INVALID_ARGUMENT: messages: text content blocks must be non-empty")
-	})
-	s.sweepAgentWaits(context.Background(), time.Now()) // records the timeout outcome
-	s.agentWaitWg.Wait()
-	s.sweepAgentWaits(context.Background(), time.Now()) // the wake itself
-	s.agentWaitWg.Wait()
+	f.beforeNodeCall("session.send", func(context.Context, DeviceCall) error { sends++; return sendErr })
+	for _, at := range []time.Time{time.Now(), time.Now()} {
+		s.sweepAgentWaits(context.Background(), at)
+		s.agentWaitWg.Wait()
+	}
 	park := todoNow(s, task.ID).Supervision.parking()
-	if park == nil || park.AgentWait == nil {
-		t.Fatalf("wait gone: %+v", park)
-	}
-	if !park.AgentWait.Fallback || !park.AgentWait.NextAttemptAt.IsZero() {
-		t.Fatalf("a permanent refusal still retries: %+v", park.AgentWait)
-	}
-	if !strings.Contains(park.AgentWait.LastError, "INVALID_ARGUMENT") {
-		t.Fatalf("last error = %q", park.AgentWait.LastError)
-	}
 	s.sweepAgentWaits(context.Background(), time.Now().Add(2*time.Minute))
 	s.agentWaitWg.Wait()
-	if sends != 1 {
-		t.Fatalf("replayed a permanent refusal: %d sends", sends)
+	return park, sends
+}
+
+// A wake refused for a permanent cause is reported once and not replayed (#32334, #42881).
+func TestAgentWaitPermanentWakeRefusalIsNotReplayed(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		err        error
+	}{
+		{"invalid argument", "INVALID_ARGUMENT", errors.New("400 INVALID_ARGUMENT: messages: text content blocks must be non-empty")},
+		{"agent exited", "already exited", &rpc.Error{Code: "not_running", Message: "the agent already exited", Data: json.RawMessage(`{"reason":"agent_exited"}`)}},
+		{"terminal finished", "terminal finished", &rpc.Error{Code: "not_delivered", Message: "the terminal finished", Data: json.RawMessage(`{"reason":"terminal_finished"}`)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			park, sends := runWaitWakeRefusal(t, tc.err)
+			if park == nil || park.AgentWait == nil || !park.AgentWait.Fallback || !park.AgentWait.NextAttemptAt.IsZero() {
+				t.Fatalf("a permanent refusal still retries: %+v", park)
+			}
+			if !strings.Contains(park.AgentWait.LastError, tc.want) || sends != 1 {
+				t.Fatalf("last error = %q (want %q), sends = %d", park.AgentWait.LastError, tc.want, sends)
+			}
+		})
 	}
 }
 
 // The ordinary retry stays: a transient upstream refusal keeps its one-minute retry (#32334).
 func TestAgentWaitTransientWakeRefusalKeepsRetrying(t *testing.T) {
-	s, f, task := newWaitUntilFixture(t, nil)
-	expireWaitUntil(t, s, task.ID)
-	sends := 0
-	f.beforeNodeCall("session.send", func(context.Context, DeviceCall) error {
-		sends++
-		return errors.New("429 rate limit exceeded")
-	})
-	s.sweepAgentWaits(context.Background(), time.Now()) // records the timeout outcome
-	s.agentWaitWg.Wait()
-	s.sweepAgentWaits(context.Background(), time.Now()) // the wake itself
-	s.agentWaitWg.Wait()
-	park := todoNow(s, task.ID).Supervision.parking()
-	if park == nil || park.AgentWait == nil || park.AgentWait.Fallback || park.AgentWait.NextAttemptAt.IsZero() {
-		t.Fatalf("a transient refusal stopped retrying: %+v", park.AgentWait)
-	}
-	s.sweepAgentWaits(context.Background(), time.Now().Add(2*time.Minute))
-	s.agentWaitWg.Wait()
-	if sends != 2 {
-		t.Fatalf("transient wake attempts = %d, want 2", sends)
+	park, sends := runWaitWakeRefusal(t, errors.New("429 rate limit exceeded"))
+	if park == nil || park.AgentWait == nil || park.AgentWait.Fallback || park.AgentWait.NextAttemptAt.IsZero() || sends != 2 {
+		t.Fatalf("transient refusal = %+v sends=%d, want retry and 2 sends", park, sends)
 	}
 }
 

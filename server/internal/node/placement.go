@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -115,52 +116,31 @@ func (n *Node) drivenAgentsWhileDown(kind string) []host.Agent {
 	return kept
 }
 
-func withoutPane(agents []host.Agent, pane string) []host.Agent {
-	return slices.DeleteFunc(slices.Clone(agents), func(a host.Agent) bool { return a.PaneID == pane })
+func (n *Node) forgetPaneAgentsLocked(pane, kind string) uint64 {
+	panes.ForgetAgents(n.agents, &n.onAgentsList, n.hostAgents, pane, kind)
+	panes.ForgetAliases(n.idAlias, pane, func(a paneAlias) string { return a.pane })
+	n.panes.Forget(n.paneGrantsLocked(), pane)
+	return panes.CommitFence(&n.hostAgentsSeq, &n.agentsGen, &n.agentsCommitted, n.nextHostSnapSeqLocked, kind)
 }
 
 func (n *Node) evictHerdrPane(h *herdrHost, pane string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	h.NamedSessions().EvictPane(pane)
-	if agents, ok := n.hostAgents[host.Herdr]; ok {
-		n.hostAgents[host.Herdr] = withoutPane(agents, pane)
-	}
+	seq := n.forgetPaneAgentsLocked(pane, host.Herdr)
 	if raw := n.hostAgyRaw[host.Herdr]; raw != nil {
 		delete(raw, pane)
 	}
 	if l, ok := n.layouts[host.Herdr]; ok {
-		l.panes = withoutPane(l.panes, pane)
+		l.panes = panes.WithoutPane(l.panes, pane)
 		l.paneIndex = maps.Clone(l.paneIndex)
 		delete(l.paneIndex, pane)
 		n.layouts[host.Herdr] = l
 	}
-	for id, a := range n.agents {
-		if a.PaneID == pane {
-			delete(n.agents, id)
-			if n.onAgentsList[id] {
-				n.onAgentsList = maps.Clone(n.onAgentsList)
-				delete(n.onAgentsList, id)
-			}
-		}
-	}
-	n.panes.Forget(n.paneGrantsLocked(), pane)
-	for id, alias := range n.idAlias {
-		if alias.pane == pane {
-			delete(n.idAlias, id)
-		}
-	}
-	// Fence snapshots and merges already reading the old placement.
-	seq := n.nextHostSnapSeqLocked(host.Herdr)
-	if n.hostAgentsSeq == nil {
-		n.hostAgentsSeq = map[string]uint64{}
-	}
 	if n.hostLayoutSeq == nil {
 		n.hostLayoutSeq = map[string]uint64{}
 	}
-	n.hostAgentsSeq[host.Herdr], n.hostLayoutSeq[host.Herdr] = seq, seq
-	n.agentsGen++
-	n.agentsCommitted = n.agentsGen
+	n.hostLayoutSeq[host.Herdr] = seq
 }
 
 func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool, failed map[string]bool, proof *func() bool, only ...host.Host) error {

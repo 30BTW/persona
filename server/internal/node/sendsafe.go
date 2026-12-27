@@ -256,6 +256,10 @@ func (n *Node) checkPane(ctx context.Context, pane, kind, clearDraft string) err
 // checkPaneFor checks that a pane is ready for input and reconciles a vanished pane before refusing.
 func (n *Node) checkPaneFor(ctx context.Context, pane, kind string, opts sendOpts) error {
 	err := n.checkPaneReady(ctx, pane, kind, opts)
+	if errors.Is(err, errShellOnly) {
+		n.refreshExitedPane(pane)
+		return shellOnlyRefusal()
+	}
 	if !errors.Is(err, errTerminalFinished) {
 		return err
 	}

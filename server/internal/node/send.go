@@ -515,9 +515,7 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 			})
 		}
 	}
-	if errors.Is(err, errTerminalFinished) {
-		n.refreshFinishedHerdrPane(pane)
-	}
+	n.reconcilePromptFailure(pane, err)
 	if r := deliveryRefusal(err); r != nil {
 		log.Printf("send %s: the host refused it, nothing typed: %v", id, err) // which check refused, in its words
 		return r
@@ -552,15 +550,35 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 	return uncertain(err)
 }
 
-func (n *Node) refreshFinishedHerdrPane(pane string) {
-	h, _ := n.hosts.Pane(pane)
+func (n *Node) refreshFinishedHerdrPane(pane string) { n.refreshPaneAfterExit(pane, true) }
+
+// refreshExitedPane also clears a non-herdr shell-only agent; its live terminal pane stays in the layout.
+func (n *Node) refreshExitedPane(pane string) { n.refreshPaneAfterExit(pane, false) }
+
+func (n *Node) refreshPaneAfterExit(pane string, herdrOnly bool) {
+	h, ref := n.hosts.Pane(pane)
 	if h, ok := h.(*herdrHost); ok {
 		n.evictHerdrPane(h, pane)
-		n.panesChanged()
-		n.notifySessionsSoon()
-		if n.events != nil {
-			n.events.Poke(false)
+	} else {
+		if herdrOnly {
+			return
 		}
+		n.mu.Lock()
+		n.forgetPaneAgentsLocked(pane, ref.Kind)
+		n.mu.Unlock()
+	}
+	n.panesChanged()
+	n.notifySessionsSoon()
+	if n.events != nil {
+		n.events.Poke(false)
+	}
+}
+
+func (n *Node) reconcilePromptFailure(pane string, err error) {
+	if errors.Is(err, errShellOnly) {
+		n.refreshExitedPane(pane)
+	} else if errors.Is(err, errTerminalFinished) {
+		n.refreshFinishedHerdrPane(pane)
 	}
 }
 
