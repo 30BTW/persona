@@ -1536,6 +1536,68 @@ func f() S {
 	}
 }
 
+// TestTimerGuardLocalTypeShadowAndDeref covers lexical type shadowing and
+// dereferenced composite literals.
+func TestTimerGuardLocalTypeShadowAndDeref(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want int
+	}{
+		{
+			name: "local struct shadows package slice",
+			src: `package p
+import "time"
+type T []*time.Timer
+func f() T {
+	type T struct{ timer *time.Timer }
+	original := T{}
+	h := original
+	h.timer = time.NewTimer(time.Second)
+	return original
+}
+`,
+			want: 1,
+		},
+		{
+			name: "dereferenced struct copy is tracked but does not escape",
+			src: `package p
+import "time"
+type H struct{ timer *time.Timer }
+func f() {
+	original := *(&H{})
+	h := original
+	h.timer = time.NewTimer(time.Second)
+	_ = original
+}
+`,
+			want: 1,
+		},
+		{
+			name: "dereferenced named slice stays a shared reference host",
+			src: `package p
+import "time"
+type MySlice []*time.Timer
+func f() []*time.Timer {
+	original := *(&MySlice{})
+	h := original
+	h[0] = time.NewTimer(time.Second)
+	return original
+}
+`,
+			want: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			findings := timerGuardScan(t, tc.src)
+			if len(findings) != tc.want {
+				t.Fatalf("want %d finding(s), got %d: %v", tc.want, len(findings), findings)
+			}
+		})
+	}
+}
+
 // TestExtensionsNoNewTimerLeaks scans the real extensions/ tree and enforces
 // the shrink-only timer_leak_baseline.json. Set UPDATE_TIMERGUARD_BASELINE=1 to
 // regenerate it; new files and raised counts are refused.

@@ -134,7 +134,8 @@ func (b *timerGuardBinding) timerGuardRestore(st timerGuardBindingState) {
 type timerGuardScope struct {
 	parent       *timerGuardScope
 	vars         map[string]*timerGuardBinding
-	closureDepth int // nesting depth of the function literal owning this scope (0 = ordinary function)
+	types        map[string]ast.Expr // local TypeSpec underlying types shadow package names
+	closureDepth int                 // nesting depth of the function literal owning this scope (0 = ordinary function)
 }
 
 func timerGuardNewScope(parent *timerGuardScope) *timerGuardScope {
@@ -142,7 +143,12 @@ func timerGuardNewScope(parent *timerGuardScope) *timerGuardScope {
 	if parent != nil {
 		depth = parent.closureDepth
 	}
-	return &timerGuardScope{parent: parent, vars: map[string]*timerGuardBinding{}, closureDepth: depth}
+	return &timerGuardScope{
+		parent:       parent,
+		vars:         map[string]*timerGuardBinding{},
+		types:        map[string]ast.Expr{},
+		closureDepth: depth,
+	}
 }
 
 func (s *timerGuardScope) lookup(name string) *timerGuardBinding {
@@ -152,6 +158,20 @@ func (s *timerGuardScope) lookup(name string) *timerGuardBinding {
 		}
 	}
 	return nil
+}
+
+// lookupType walks local scopes for a shadowing type declaration.
+func (s *timerGuardScope) lookupType(name string) ast.Expr {
+	for sc := s; sc != nil; sc = sc.parent {
+		if t, ok := sc.types[name]; ok {
+			return t
+		}
+	}
+	return nil
+}
+
+func (s *timerGuardScope) declareType(name string, typ ast.Expr) {
+	s.types[name] = typ
 }
 
 func (s *timerGuardScope) declare(name string) *timerGuardBinding {
@@ -735,6 +755,11 @@ func (a *timerGuardAnalyzer) walkCaseClauses(body *ast.BlockStmt, parent *timerG
 
 func (a *timerGuardAnalyzer) walkGenDecl(gen *ast.GenDecl, scope *timerGuardScope, loopDepth int) {
 	for _, spec := range gen.Specs {
+		if ts, ok := spec.(*ast.TypeSpec); ok && ts.Name != nil {
+			// Record local type shadowing in the current lexical scope.
+			scope.declareType(ts.Name.Name, ts.Type)
+			continue
+		}
 		vs, ok := spec.(*ast.ValueSpec)
 		if !ok {
 			continue
@@ -945,19 +970,15 @@ func (a *timerGuardAnalyzer) timerGuardRHSState(expr ast.Expr, scope *timerGuard
 	var slots map[string][]int
 	group := 0
 	hostRef := false
-	// Strip only parentheses so an outer "&" is still visible: (&H{}).
-	core := timerGuardUnparen(expr)
-	if lit, ok := core.(*ast.CompositeLit); ok {
+	// Peel parentheses and &/* operators while tracking pointer depth so
+	// (&H{}) and *(&H{}) resolve to the underlying composite literal.
+	core, ptrDepth := timerGuardPeelHost(expr)
+	if lit, ok := core.(*ast.CompositeLit); ok && ptrDepth >= 0 {
 		slots = a.timerSlotMap(expr, "", scope)
-		if u, isUnary := core.(*ast.UnaryExpr); isUnary && u.Op == token.AND {
+		if ptrDepth > 0 {
 			hostRef = true
 		} else {
-			hostRef = a.timerGuardTypeIsReference(lit.Type, map[string]bool{})
-		}
-	} else if u, isUnary := core.(*ast.UnaryExpr); isUnary && u.Op == token.AND {
-		if _, ok := timerGuardUnparen(u.X).(*ast.CompositeLit); ok {
-			slots = a.timerSlotMap(expr, "", scope)
-			hostRef = true
+			hostRef = a.timerGuardTypeIsReference(lit.Type, scope, map[string]bool{})
 		}
 	} else if id, ok := timerGuardUnwrap(expr).(*ast.Ident); ok {
 		// Copy the nil-versus-empty sentinel too: an empty local composite
@@ -977,11 +998,62 @@ func (a *timerGuardAnalyzer) timerGuardRHSState(expr ast.Expr, scope *timerGuard
 	return st
 }
 
+// timerGuardPeelHost strips parentheses and "&"/"*" operators from a host
+// expression, returning the underlying expression and the net pointer depth
+// (& adds one, * subtracts one). Other unary operators stop the peel.
+func timerGuardPeelHost(expr ast.Expr) (ast.Expr, int) {
+	cur := expr
+	depth := 0
+	for {
+		switch e := cur.(type) {
+		case *ast.ParenExpr:
+			cur = e.X
+		case *ast.UnaryExpr:
+			switch e.Op {
+			case token.AND:
+				depth++
+				cur = e.X
+			case token.MUL:
+				depth--
+				cur = e.X
+			default:
+				return cur, depth
+			}
+		case *ast.StarExpr:
+			// Dereference in expression position (also represented by StarExpr).
+			depth--
+			cur = e.X
+		default:
+			return cur, depth
+		}
+	}
+}
+
+// lookupTypeDef resolves a named type in lexical scope first, then the
+// current file's declarations and finally same-package siblings. The bool
+// reports whether the definition came from a local scope.
+func (a *timerGuardAnalyzer) lookupTypeDef(name string, scope *timerGuardScope) (ast.Expr, bool) {
+	if scope != nil {
+		if t := scope.lookupType(name); t != nil {
+			return t, true
+		}
+	}
+	if t := a.typeDefs[name]; t != nil {
+		return t, false
+	}
+	if t := a.pkgTypes[name]; t != nil {
+		return t, false
+	}
+	return nil, false
+}
+
 // timerGuardTypeIsReference reports whether a composite literal type is
 // reference-typed (slice, map or pointer). Named types are resolved through
-// local/type-alias chains and sibling files of the same package. A fixed array
-// or struct is a value type and returns false.
-func (a *timerGuardAnalyzer) timerGuardTypeIsReference(t ast.Expr, seen map[string]bool) bool {
+// local/package aliases and definition chains. Once a name resolves at
+// package level, recursive resolution drops the local scope so a same-named
+// function-local type cannot shadow the package definition. A struct or fixed
+// array returns false.
+func (a *timerGuardAnalyzer) timerGuardTypeIsReference(t ast.Expr, scope *timerGuardScope, seen map[string]bool) bool {
 	switch typ := timerGuardUnparen(t).(type) {
 	case *ast.MapType:
 		return true
@@ -995,14 +1067,15 @@ func (a *timerGuardAnalyzer) timerGuardTypeIsReference(t ast.Expr, seen map[stri
 			return false
 		}
 		seen[name] = true
-		def := a.typeDefs[name]
-		if def == nil {
-			def = a.pkgTypes[name]
-		}
+		def, fromLocal := a.lookupTypeDef(name, scope)
 		if def == nil {
 			return false // external or unknown named type: conservative value copy
 		}
-		return a.timerGuardTypeIsReference(def, seen)
+		nextScope := scope
+		if !fromLocal {
+			nextScope = nil
+		}
+		return a.timerGuardTypeIsReference(def, nextScope, seen)
 	default:
 		return false
 	}
