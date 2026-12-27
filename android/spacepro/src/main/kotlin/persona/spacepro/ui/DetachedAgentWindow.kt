@@ -480,7 +480,7 @@ fun DetachedAgentWindow(
                                 maxLines = 1,
                             )
                         }
-                        val machine = computer?.takeIf { !it.pending && AgentToolbar.Detached.remoteScreen }
+                        val machine = computer?.takeIf { !it.pending && AgentToolbar.Detached.remoteScreen && state.screenShareAllowed }
                         if (machine != null && machine.online) {
                             SpatialSecondaryIconButton(
                                 onClick = {

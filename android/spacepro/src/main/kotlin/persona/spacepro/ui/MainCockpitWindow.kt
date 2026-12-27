@@ -2294,16 +2294,18 @@ private fun CockpitContextPane(
                                 if (machinePending > 0) {
                                     CountPill(count = machinePending, accent = palette.needsYouText)
                                 }
-                                SpatialSecondaryIconButton(
-                                    onClick = { onOpenRemoteScreen(machine) },
-                                    enabled = !machine.pending && (machine.online || state.workspaceMode == WorkspaceMode.Demo),
-                                    modifier = Modifier.spatialCompactHitTarget(),
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_spacepro_screen),
-                                        contentDescription = stringResource(R.string.spacepro_open_remote_screen),
-                                        modifier = Modifier.size(20.dp),
-                                    )
+                                if (state.screenShareAllowed) {
+                                    SpatialSecondaryIconButton(
+                                        onClick = { onOpenRemoteScreen(machine) },
+                                        enabled = !machine.pending && (machine.online || state.workspaceMode == WorkspaceMode.Demo),
+                                        modifier = Modifier.spatialCompactHitTarget(),
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_spacepro_screen),
+                                            contentDescription = stringResource(R.string.spacepro_open_remote_screen),
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
                                 }
                             }
                         },

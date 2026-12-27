@@ -75,6 +75,7 @@ internal fun SpatialDeskChoices(state: SpatialUiState, onChoose: (SpatialDeskPre
     val plans = remember(
         state.machineTelemetry.hubGeneration, state.sessions, state.machines, state.agentLifecycle.pendingRemovals,
         state.actionableCountBySession, state.activeRemoteScreenMachineId, state.activeAssistantSession?.key,
+        state.screenShareAllowed,
     ) {
         SpatialDeskPresetsModel.previewPlans(state).mapValues { DeskPreview.from(it.value) }
     }
@@ -89,7 +90,7 @@ internal fun SpatialDeskChoices(state: SpatialUiState, onChoose: (SpatialDeskPre
         verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
     ) {
         plans.forEach { (preset, after) ->
-            DeskChoice(preset, before, after, state.activeDeskPreset == preset) { onChoose(preset) }
+            DeskChoice(preset, before, after, state.activeDeskPreset == preset, state.screenShareAllowed) { onChoose(preset) }
         }
     }
 }
@@ -100,6 +101,7 @@ private fun DeskChoice(
     before: DeskPreview,
     after: DeskPreview,
     active: Boolean,
+    screenOffered: Boolean,
     onChoose: () -> Unit,
 ) {
     val palette = LocalSpatialPalette.current
@@ -132,9 +134,9 @@ private fun DeskChoice(
                     color = palette.secondaryInk,
                 )
                 val missing = when {
-                    preset == SpatialDeskPresetKind.MultiAgentCommand && !after.screen && after.agentWindows == 0 ->
+                    preset == SpatialDeskPresetKind.MultiAgentCommand && screenOffered && !after.screen && after.agentWindows == 0 ->
                         R.string.spacepro_desk_no_companions
-                    preset == SpatialDeskPresetKind.MultiAgentCommand && !after.screen ->
+                    preset == SpatialDeskPresetKind.MultiAgentCommand && screenOffered && !after.screen ->
                         R.string.spacepro_desk_no_screen
                     preset != SpatialDeskPresetKind.Focus && after.agentWindows == 0 ->
                         R.string.spacepro_desk_no_agent

@@ -100,10 +100,14 @@ object SpatialDeskPresetsModel {
     private fun resolveTargets(state: SpatialUiState) = Targets(
         agents = prioritizedAgentSessions(state),
         hasVisibleNeedsYouAgent = state.agentSessions.any(state::isSessionNeedsYou),
-        onlineScreenMachine = state.activeRemoteScreenMachineId
-            ?.let { id -> state.machineById[id]?.takeIf { it.online } }
-            ?: state.firstOnlineScreenSharingMachine
-            ?: state.firstOnlineMachine,
+        onlineScreenMachine = if (!state.screenShareAllowed) {
+            null
+        } else {
+            state.activeRemoteScreenMachineId
+                ?.let { id -> state.machineById[id]?.takeIf { it.online } }
+                ?: state.firstOnlineScreenSharingMachine
+                ?: state.firstOnlineMachine
+        },
         activeAssistantKey = state.activeAssistantSession?.takeIf { !it.archived }?.key
             ?: state.assistantSessions.firstOrNull { !it.archived }?.key,
     )

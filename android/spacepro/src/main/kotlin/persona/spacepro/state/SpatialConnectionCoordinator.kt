@@ -2070,6 +2070,23 @@ internal class SpatialConnectionCoordinator(
         previousHubId?.let { sshTunnel.ways.close(it) }
     }
 
+    /**
+     * Takes the module flags among [features], which the default assistant runs with now: from each hello, and from the
+     * managers roster, because a module switched while the connection stays up brings no new hello.
+     * Caller MUST hold [SpatialHubRuntime.hubStorageLock].
+     */
+    fun onHubModulesLocked(features: Collection<String>) {
+        val flags = HubModuleFlags.of(features)
+        if (flags == state.value.hubModuleFlags) return
+        state.update { it.copy(hubModuleFlags = flags) }
+        val hubId = runtime.activeHubId ?: return
+        runtime.appContext?.let { HubModuleFlags.save(it, hubId, flags) }
+    }
+
+    internal fun connectLiveHubForTest(hubId: String, address: String): Boolean = synchronized(runtime.hubStorageLock) {
+        connectLiveHubLocked(hubId = hubId, address = address, token = "tok", fingerprint = null, deviceId = null) != null
+    }
+
     private fun connectLiveHubLocked(
         hubId: String,
         address: String,
@@ -2237,6 +2254,7 @@ internal class SpatialConnectionCoordinator(
         val savedHubCustomPresets = runtime.appContext?.let {
             SpatialWorkspacePrefs.loadCustomPresets(it, hubId)
         }.orEmpty()
+        val savedHubModuleFlags = runtime.appContext?.let { HubModuleFlags.load(it, hubId) }.orEmpty()
 
         val preparedRecovery = composerRecovery?.let {
             messageSendCoordinator.prepareAndRestoreComposerRecoveryLocked(it)
@@ -2258,6 +2276,7 @@ internal class SpatialConnectionCoordinator(
                 overviewFocusEpoch = runtime.overviewFocusEpoch,
                 detachedFocusEpoch = sessionStreamCoordinator.detachedFocusEpochLocked(),
                 savedWorkspace = savedHubWorkspace,
+                hubModuleFlags = savedHubModuleFlags,
                 activeDeskPreset = null,
                 customDeskPresets = savedHubCustomPresets,
                 activeCustomDeskPresetId = null,
@@ -2427,6 +2446,7 @@ internal class SpatialConnectionCoordinator(
             connection.currentHello.collect { hello ->
                 synchronized(runtime.hubStorageLock) {
                     if (runtime.isCurrentLiveConnection(hubGen, connection)) {
+                        hello?.let { onHubModulesLocked(it.hello.features) }
                         extensionsCoordinator?.onSocketHelloChangedLocked(hubGen, connection, hello?.generation)
                         extensionMarketsCoordinator?.onSocketHelloChangedLocked(hubGen, connection, hello?.generation)
                         machineManagementCoordinator?.onSocketHelloChangedLocked(hubGen, connection, hello?.generation)
@@ -3257,6 +3277,7 @@ internal class SpatialConnectionCoordinator(
                 activeRemoteScreenMachineId = null,
                 approvalReceipt = null,
                 hubFeatures = emptySet(),
+                hubModuleFlags = emptySet(),
                 sessionReviews = emptyMap(),
                 secondOpinions = emptyMap(),
                 savedPrompts = SpatialSavedPromptsState(),

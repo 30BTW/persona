@@ -1416,6 +1416,8 @@ data class SpatialUiState(
     val customDeskPresets: List<SpatialCustomDeskPreset> = emptyList(),
     val activeCustomDeskPresetId: String? = null,
     val hubFeatures: Set<String> = emptySet(),
+    /** The module flags last known for this hub ([HubModuleFlags]), from its hello or its managers roster. */
+    val hubModuleFlags: Set<String> = emptySet(),
     val sessionReviews: Map<SessionKey, SpatialSessionReviewState> = emptyMap(),
     val agentModes: SpatialAgentModesState = SpatialAgentModesState(),
     val swarmBoard: SpatialSwarmBoardState = SpatialSwarmBoardState(),
@@ -1454,6 +1456,9 @@ data class SpatialUiState(
         photoNotice != null -> copy(photoNotice = null)
         else -> copy(approvalReceipt = null)
     }
+
+    /** Whether this hub's computers offer their live screens. Every entry and an open window ask this. */
+    val screenShareAllowed: Boolean get() = HubModuleFlags.offersLiveScreens(hubModuleFlags)
 
     val quickSwitcherAvailable: Boolean get() = workspaceMode != WorkspaceMode.Unpaired
 

@@ -205,6 +205,7 @@ internal class SpatialCompanionWindowsCoordinator(
             if (expectedHubGen != null && runtime.lifecycleGen != expectedHubGen) return
             if (expectedLayoutVersion != null && runtime.presetLayoutVersion != expectedLayoutVersion) return
             val currentState = state.value
+            if (!currentState.screenShareAllowed) return
             val isDemo = currentState.workspaceMode == WorkspaceMode.Demo
             val currentMachine = currentState.machineById[machine.id] ?: machine
             if (currentMachine.pending) return
@@ -773,7 +774,8 @@ internal class SpatialCompanionWindowsCoordinator(
             val isDemo = current.workspaceMode == WorkspaceMode.Demo
             val isUnpaired = current.workspaceMode == WorkspaceMode.Unpaired
             when {
-                machine != null && (isDemo || machine.online) -> {
+                // With screen sharing off the request still gets its window below, which says why there is no screen.
+                machine != null && current.screenShareAllowed && (isDemo || machine.online) -> {
                     resolvedMachine = machine
                     capturedGen = runtime.lifecycleGen
                 }

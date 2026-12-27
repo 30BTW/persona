@@ -888,6 +888,7 @@
     <string name="spacepro_remote_ergo_shortcuts_toggle">%1$s ショートカット</string>
     <string name="spacepro_remote_ergo_shortcuts_hint">Bluetooth キーボードはそのまま透過されます。リモート画面で %1$s+C/V/Z/F や %1$s+Tab を使用できます。</string>
     <string name="spacepro_remote_screen_offline_machine">このコンピューターは現在オフラインです。オンラインに戻るとリモート画面に再接続できます。</string>
+    <string name="spacepro_remote_screen_module_off">Persona サーバーで画面共有がオフになっています</string>
     <string name="spacepro_telemetry_trend_summary">CPU推移（%1$s）：最新 %2$d%%、範囲 %3$d%%〜%4$d%%</string>
     <string name="spacepro_telemetry_trend_summary_with_gaps">CPU推移（%1$s）：最新 %2$d%%、範囲 %3$d%%〜%4$d%%、監視欠損 %5$d 件</string>
     <!-- Wave 19: Native Persona Server Updates, Paired Devices & Notification Quiet Hours -->

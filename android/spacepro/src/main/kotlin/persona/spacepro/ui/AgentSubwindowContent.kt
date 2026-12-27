@@ -240,7 +240,7 @@ internal fun CompanionSubwindowContent(
                             }
                         }
                         val inspectedMachine = inspectedSession?.let { s ->
-                            state.machineById[s.machineId]?.takeIf { !it.pending && it.online && AgentToolbar.Inspector.remoteScreen }
+                            state.machineById[s.machineId]?.takeIf { !it.pending && it.online && AgentToolbar.Inspector.remoteScreen && state.screenShareAllowed }
                         }
                         if (inspectedMachine != null && onOpenRemoteScreen != null) {
                             SpatialSecondaryIconButton(

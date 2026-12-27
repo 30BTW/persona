@@ -771,6 +771,7 @@ fun RemoteScreenWindow(
                     text = stringResource(
                         when {
                             hubMismatched -> R.string.spacepro_remote_screen_empty
+                            slice.screenShareOff -> R.string.spacepro_remote_screen_module_off
                             slice.boundMachineOffline -> R.string.spacepro_remote_screen_offline_machine
                             boundMachineId == null || !slice.hasCredentials -> R.string.spacepro_remote_screen_empty
                             slice.machinesEmpty -> R.string.spacepro_remote_screen_waiting_machine

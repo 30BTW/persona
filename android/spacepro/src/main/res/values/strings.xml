@@ -918,6 +918,7 @@
     <string name="spacepro_remote_ergo_shortcuts_toggle">%1$s shortcuts</string>
     <string name="spacepro_remote_ergo_shortcuts_hint">Bluetooth keyboard passes through directly. Use %1$s+C/V/Z/F and %1$s+Tab on the remote desktop.</string>
     <string name="spacepro_remote_screen_offline_machine">This computer is currently offline. Reconnect will resume once it comes back online.</string>
+    <string name="spacepro_remote_screen_module_off">Screen sharing is turned off on the Persona server</string>
     <string name="spacepro_telemetry_trend_summary">CPU trend (%1$s): latest %2$d%%, range %3$d%%–%4$d%%</string>
     <string name="spacepro_telemetry_trend_summary_with_gaps">CPU trend (%1$s): latest %2$d%%, range %3$d%%–%4$d%%, %5$d monitoring gaps</string>
     <!-- Wave 19: Native Persona Server Updates, Paired Devices & Notification Quiet Hours -->

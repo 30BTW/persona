@@ -461,24 +461,26 @@ internal fun SpatialMachinesWorkbench(
                             contentColor = palette.primaryInk,
                         )
                         val readyOnline = cardActionsFresh && machine.online && !machine.pending
-                        Button(
-                            onClick = { onOpenRemoteScreen(machine) },
-                            enabled = readyOnline,
-                            size = ButtonDefaults.Regular,
-                            modifier = Modifier.spatialCompactHitTarget(),
-                            colors = if (readyOnline) {
-                                ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White)
-                            } else {
-                                secondaryColors
-                            },
-                            leadingIcon = {
-                                SpatialLeadingIcon(
-                                    drawableRes = R.drawable.ic_spacepro_screen,
-                                    tint = if (readyOnline) Color.White else palette.secondaryInk,
-                                )
-                            },
-                        ) {
-                            Text(stringResource(R.string.spacepro_open_remote_screen), style = spatialMetaStyle(), maxLines = 1)
+                        if (state.screenShareAllowed) {
+                            Button(
+                                onClick = { onOpenRemoteScreen(machine) },
+                                enabled = readyOnline,
+                                size = ButtonDefaults.Regular,
+                                modifier = Modifier.spatialCompactHitTarget(),
+                                colors = if (readyOnline) {
+                                    ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White)
+                                } else {
+                                    secondaryColors
+                                },
+                                leadingIcon = {
+                                    SpatialLeadingIcon(
+                                        drawableRes = R.drawable.ic_spacepro_screen,
+                                        tint = if (readyOnline) Color.White else palette.secondaryInk,
+                                    )
+                                },
+                            ) {
+                                Text(stringResource(R.string.spacepro_open_remote_screen), style = spatialMetaStyle(), maxLines = 1)
+                            }
                         }
                         Button(
                             onClick = { onOpenComputerSessions(machine.id) },

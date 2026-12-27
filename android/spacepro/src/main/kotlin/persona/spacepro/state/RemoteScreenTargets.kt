@@ -27,6 +27,8 @@ data class RemoteScreenCredentials(
 object RemoteScreenTargets {
     /** An explicitly opened target wins; otherwise the target is hydrated from online confirmed [SpatialUiState.machines]. */
     fun resolve(state: SpatialUiState, machineId: String): RemoteScreenTarget? {
+        // Without a target an open window drops its page, which ends the stream.
+        if (!state.screenShareAllowed) return null
         val machine = state.machineById[machineId]
         // P1-01: Unconfirmed pending computers can never be resolved as Remote Screen targets
         // (including restored windows, cached targets, or cold-start fallback launches).

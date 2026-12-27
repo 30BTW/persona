@@ -888,6 +888,7 @@
     <string name="spacepro_remote_ergo_shortcuts_toggle">%1$s 快捷键</string>
     <string name="spacepro_remote_ergo_shortcuts_hint">蓝牙键盘直接透传。在远程桌面中使用 %1$s+C/V/Z/F 与 %1$s+Tab。</string>
     <string name="spacepro_remote_screen_offline_machine">这台电脑当前离线，上线后即可重新连接远程屏幕。</string>
+    <string name="spacepro_remote_screen_module_off">Persona 服务器已关闭屏幕共享</string>
     <string name="spacepro_telemetry_trend_summary">CPU 趋势（%1$s）：当前 %2$d%%，区间 %3$d%%–%4$d%%</string>
     <string name="spacepro_telemetry_trend_summary_with_gaps">CPU 趋势（%1$s）：当前 %2$d%%，区间 %3$d%%–%4$d%%，含 %5$d 处采集缺口</string>
     <!-- Wave 19: Native Persona Server Updates, Paired Devices & Notification Quiet Hours -->

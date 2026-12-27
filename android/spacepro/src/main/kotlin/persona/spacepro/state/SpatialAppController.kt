@@ -158,6 +158,7 @@ class SpatialAppController(
             sessionStreamCoordinator.selectAssistantSession(key, expectedHubGen, departedKey)
         },
         onInvalidateMetricsHistoryLocked = { machineMetricsCoordinator.clearLocked() },
+        onDefaultManagerModulesLocked = { connectionCoordinator.onHubModulesLocked(it) },
         onNextTelemetryOrderSeqLocked = { machineMetricsCoordinator.nextTelemetryOrderSeqLocked() },
         onBeginDashboardTelemetryLocked = { dashboardOrderSeq ->
             machineMetricsCoordinator.onBeginDashboardTelemetryLocked(dashboardOrderSeq)

@@ -392,7 +392,7 @@ object SpatialWorkspacePrefs {
                 }
         }
         val validScreen = snapshot.remoteScreenMachineId?.takeIf { id ->
-            id in onlineMachineIds
+            state.screenShareAllowed && id in onlineMachineIds
         }
         val validOverview = snapshot.overviewOpen
         val validAssistant = snapshot.activeAssistantSessionKey?.takeIf { key ->

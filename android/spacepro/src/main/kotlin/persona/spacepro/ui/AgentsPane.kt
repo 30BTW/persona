@@ -298,7 +298,7 @@ fun AgentsPane(
                         requestCount = state.actionableCountBySession[session.key] ?: 0,
                         onOpen = { onInspectSession(session.key) },
                         onPopOut = { onPopOutSession(session.key) },
-                        onOpenRemoteScreen = machine?.takeIf { !it.pending && it.online && AgentToolbar.Row.remoteScreen }
+                        onOpenRemoteScreen = machine?.takeIf { !it.pending && it.online && AgentToolbar.Row.remoteScreen && state.screenShareAllowed }
                             ?.let { m -> { onOpenRemoteScreen(m) } },
                     )
                 }

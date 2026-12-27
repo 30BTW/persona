@@ -56,6 +56,7 @@ internal class SpatialWorkspaceCoordinator(
         val capturedPresetVersion: Long
         val capturedHubId: String?
         val resolved: SpatialWorkspaceSnapshot
+        val kept: SpatialWorkspaceSnapshot
         val screenMachine: Machine?
         val overviewAlreadyOpen: Boolean
         val hadSubwindow: Boolean
@@ -78,6 +79,8 @@ internal class SpatialWorkspaceCoordinator(
                 state = current,
                 requireCompanionTarget = requireCompanionTarget,
             ) ?: return false
+            // The saved layout keeps its screen while screen sharing is off, for when it is on again.
+            kept = if (current.screenShareAllowed) resolved else resolved.copy(remoteScreenMachineId = sourceSnapshot?.remoteScreenMachineId)
             capturedHubGen = runtime.lifecycleGen
             capturedHubId = runtime.currentWorkspaceHubIdLocked()
             runtime.workspaceLayoutVersion += 1L
@@ -149,7 +152,7 @@ internal class SpatialWorkspaceCoordinator(
                     sidebarCollapsed = resolved.sidebarCollapsed ?: it.sidebarCollapsed,
                     activeDeskPreset = if (customPresetId != null) null else (resolved.activePreset ?: it.activeDeskPreset),
                     activeCustomDeskPresetId = customPresetId,
-                    savedWorkspace = if (persistResolvedWorkspace) resolved else it.savedWorkspace,
+                    savedWorkspace = if (persistResolvedWorkspace) kept else it.savedWorkspace,
                     selectedMachineFilterId = if (customPresetId != null || resolved.activePreset != null || resolved.primaryDestination != null) {
                         resolved.selectedMachineId
                     } else {
@@ -229,7 +232,7 @@ internal class SpatialWorkspaceCoordinator(
         }
         val targetContext = context ?: runtime.appContext
         if (persistResolvedWorkspace && targetContext != null && isCurrentWorkspaceLayout(capturedHubGen, capturedLayoutVersion)) {
-            SpatialWorkspacePrefs.save(targetContext, resolved, hubId = capturedHubId)
+            SpatialWorkspacePrefs.save(targetContext, kept, hubId = capturedHubId)
         }
         if (runtime.isCurrentHubGen(capturedHubGen)) {
             onReconcileSwarmVisibility()

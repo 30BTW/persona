@@ -184,7 +184,7 @@ object SpatialQuickSwitcherModel {
             )
         }
 
-        state.onlineMachines.forEach { machine ->
+        if (state.screenShareAllowed) state.onlineMachines.forEach { machine ->
             entries += QuickSwitchEntry(
                 id = "screen:${machine.id}",
                 title = computerName(machine),
