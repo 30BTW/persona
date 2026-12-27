@@ -228,9 +228,7 @@ func TestDoneTaskAgentIsClosed(t *testing.T) {
 	if got := f.retires(); len(got) != 0 {
 		t.Fatalf("closed at once: %v", got)
 	}
-	old := taskCloseIdle
-	taskCloseIdle = 0
-	t.Cleanup(func() { taskCloseIdle = old })
+	shorten(t, &taskCloseIdle, 0)
 	s.closeDoneTaskAgents(ctx, refused, seen)
 	if got := f.retires(); len(got) != 1 || got[0] != "s1" {
 		t.Fatalf("retired %v", got)
@@ -261,9 +259,7 @@ func TestRefusedRetireIsNotRepeated(t *testing.T) {
 	ctx := context.Background()
 	s, f := newTaskService(t)
 	todo := startedTask(t, s, f)
-	old := taskCloseIdle
-	taskCloseIdle = 0
-	t.Cleanup(func() { taskCloseIdle = old })
+	shorten(t, &taskCloseIdle, 0)
 	f.mu.Lock()
 	f.retireErr = &rpc.Error{Code: "not_retirable", Message: "this session belongs to another tool"}
 	f.mu.Unlock()
@@ -304,9 +300,7 @@ func TestRefusedRetireIsNotRepeated(t *testing.T) {
 	if asked = count(); asked != 2 {
 		t.Fatalf("asked again at once: %d", asked)
 	}
-	oldRetry := taskCloseRetry
-	taskCloseRetry = 0
-	t.Cleanup(func() { taskCloseRetry = oldRetry })
+	shorten(t, &taskCloseRetry, 0)
 	s.closeDoneTaskAgents(ctx, refused, seen)
 	if got := f.retires(); count() != 3 || len(got) != 1 {
 		t.Fatalf("not asked again after a while: %d (%v closed)", count(), got)
@@ -330,9 +324,7 @@ func doneTaskAgentClosed(t *testing.T) (*Service, *fakeHub, Todo, taskCloseRefus
 	ctx := context.Background()
 	s, f := newTaskService(t)
 	todo := startedTask(t, s, f)
-	old := taskCloseIdle
-	taskCloseIdle = 0
-	t.Cleanup(func() { taskCloseIdle = old })
+	shorten(t, &taskCloseIdle, 0)
 	f.setSessions("box", idleAgent(time.Now().Add(-time.Hour)))
 	if ok, err := s.autoDoneTodo(ctx, todo.ID, "做完了", time.Time{}); err != nil || !ok {
 		t.Fatalf("auto done: %v %v", ok, err)
@@ -438,9 +430,7 @@ func TestLaunchingAgentOfDoneTaskIsNoResume(t *testing.T) {
 	ctx := context.Background()
 	s, f := newTaskService(t)
 	todo := startedTask(t, s, f)
-	old := taskCloseIdle
-	taskCloseIdle = 0
-	t.Cleanup(func() { taskCloseIdle = old })
+	shorten(t, &taskCloseIdle, 0)
 	at := time.Now().Add(-time.Hour)
 	launching := idleAgent(at)
 	launching.Starting, launching.PaneID = true, ""
@@ -476,9 +466,7 @@ func TestFirstSightHoldsOffTheStop(t *testing.T) {
 	if got := f.retires(); len(got) != 0 {
 		t.Fatalf("stopped on first sight: %v", got)
 	}
-	old := taskCloseIdle
-	taskCloseIdle = 0
-	t.Cleanup(func() { taskCloseIdle = old })
+	shorten(t, &taskCloseIdle, 0)
 	s.closeDoneTaskAgents(ctx, refused, seen)
 	if got := f.retires(); len(got) != 1 {
 		t.Fatalf("not stopped once still since first sight: %v", got)

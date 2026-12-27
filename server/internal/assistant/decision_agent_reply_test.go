@@ -70,9 +70,8 @@ func TestUserPromptSubmitPausesPendingAgentDecision(t *testing.T) {
 func TestHookPromptReadOnceItLandsDecidesTheDecision(t *testing.T) {
 	// The production second and window scaled down (they took 11 s here): the prompt lands after the first look and a
 	// retry well inside the window finds it, then the test waits past the window and its last retry, as before.
-	oldWait, oldRetry := hookPromptSyncWait, hookPromptRetry
-	hookPromptSyncWait, hookPromptRetry = 500*time.Millisecond, 100*time.Millisecond
-	t.Cleanup(func() { hookPromptSyncWait, hookPromptRetry = oldWait, oldRetry })
+	shorten(t, &hookPromptSyncWait, 500*time.Millisecond)
+	shorten(t, &hookPromptRetry, 100*time.Millisecond)
 	for _, tc := range []struct {
 		text  string
 		pause bool
@@ -101,9 +100,9 @@ func TestHookPromptReadOnceItLandsDecidesTheDecision(t *testing.T) {
 
 // On a computer that reports its Agents' lines, a hook prompt waits for its line's judgement, the deadline default with it (#28478): the owner's typed line pauses the default, another sender's does not, and a prompt whose line never comes pauses it as before, so the owner's words are never taken for a script's.
 func TestHookPromptWaitsForItsLinesJudgement(t *testing.T) {
-	old := promptHoldFor
-	promptHoldFor = 400 * time.Millisecond
-	t.Cleanup(func() { promptHoldFor = old })
+	shorten(t, &promptHoldFor, 400*time.Millisecond)
+	shorten(t, &hookPromptSyncWait, 20*time.Millisecond) // no prompt reaches the transcript here: the hold starts after it
+	shorten(t, &hookPromptRetry, 5*time.Millisecond)
 	for _, tc := range []struct {
 		name         string
 		judged, mine bool // a line judged (NodeLines; its rule: ownerwords), the owner's
@@ -463,9 +462,8 @@ func agentChatLine(seq int, at time.Time, from, text string, queued bool) proto.
 // Another session's message leaves the pending decision and its default alone. The owner's own reply pauses it, also
 // when it lands in the transcript only after the other session's was read (#41246).
 func TestAnotherSessionsMessageLeavesTheDecisionToTheOwner(t *testing.T) {
-	oldWait, oldRetry := hookPromptSyncWait, hookPromptRetry
-	hookPromptSyncWait, hookPromptRetry = 500*time.Millisecond, 100*time.Millisecond
-	t.Cleanup(func() { hookPromptSyncWait, hookPromptRetry = oldWait, oldRetry })
+	shorten(t, &hookPromptSyncWait, 500*time.Millisecond)
+	shorten(t, &hookPromptRetry, 100*time.Millisecond)
 	s, f, todo := decisionAgentReplyService(t)
 	a := askOf(s, todo.ID)
 	submit := func() {

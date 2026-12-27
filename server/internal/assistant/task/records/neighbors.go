@@ -197,7 +197,10 @@ func OptionalInventory(ctx context.Context) context.Context {
 
 var ErrInventoryBusy = errors.New("inventory is loading")
 
-const loadRetryDelay = 250 * time.Millisecond
+var loadRetryDelay = 250 * time.Millisecond
+
+// LoadRetryDelay is how long a failed inventory load is held before the next, for a test that reads a failing one often.
+func LoadRetryDelay() *time.Duration { return &loadRetryDelay }
 
 // LoadOnce shares one result, including a database failure, with all callers
 // waiting on that attempt. Only the publisher runs post-load recovery. A fresh

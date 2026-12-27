@@ -8,8 +8,9 @@ import (
 )
 
 // ModelUsageBatchWindow is how long the first concurrent model-usage writer waits so calls finishing in the same
-// burst share one upsert. Callers that arrive while a flush is running only enqueue their delta and return.
-const ModelUsageBatchWindow = time.Second
+// burst share one upsert. Callers that arrive while a flush is running only enqueue their delta and return. Only the
+// TestMain of a package whose tests wait for these writes shortens it.
+var ModelUsageBatchWindow = time.Second
 
 const (
 	modelUsageWriteTimeout = BackgroundWriteTimeout
