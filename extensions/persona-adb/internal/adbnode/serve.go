@@ -1,26 +1,54 @@
 package adbnode
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 
 	"github.com/nwverse/persona-extensions/extensions/persona-adb/internal/adbwire"
 )
+
+type pingResult struct {
+	OK   bool `json:"ok"`
+	Pong bool `json:"pong"`
+}
+
+func decodeCallParams(raw json.RawMessage, dst *adbwire.Call) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil
+	}
+	if trimmed[0] != '{' {
+		return errors.New("call params must be a JSON object")
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return errors.New("unexpected trailing tokens in call params")
+	}
+	return nil
+}
 
 // Serve handles one node-side connector call. The hub forwards a single
 // "call" method carrying adbwire.Call; the node answers the matching result.
 // It also answers "ping" for the doctor/online check.
 func Serve(ctx context.Context, r *Runner, method string, params json.RawMessage) (any, error) {
+	if r == nil {
+		r = New("")
+	}
 	switch method {
 	case "ping":
-		return map[string]any{"ok": true, "pong": true}, nil
+		return pingResult{OK: true, Pong: true}, nil
 	case "call":
 		var c adbwire.Call
-		if len(params) > 0 {
-			if err := json.Unmarshal(params, &c); err != nil {
-				return nil, fmt.Errorf("invalid call params: %w", err)
-			}
+		if err := decodeCallParams(params, &c); err != nil {
+			return nil, fmt.Errorf("invalid call params: %w", err)
 		}
 		return Dispatch(ctx, r, c), nil
 	default:
@@ -30,6 +58,9 @@ func Serve(ctx context.Context, r *Runner, method string, params json.RawMessage
 
 // Dispatch executes one adbwire.Call.
 func Dispatch(ctx context.Context, r *Runner, c adbwire.Call) any {
+	if r == nil {
+		r = New("")
+	}
 	switch c.Op {
 	case "ping":
 		return adbwire.Result{OK: true, ExitCode: 0, Stdout: "pong"}
@@ -85,24 +116,16 @@ func Dispatch(ctx context.Context, r *Runner, c adbwire.Call) any {
 		}
 		return out
 	case "install":
-		return install(ctx, r, c)
+		return r.Install(ctx, c.Serial, c.Path, c.Reinstall, c.TimeoutSeconds)
 	case "connect":
 		return r.Connect(ctx, c.Address)
 	case "disconnect":
-		return r.Shell(ctx, "", []string{"disconnect"}, 15, 4096)
+		target := c.Address
+		if target == "" {
+			target = c.Serial
+		}
+		return r.Disconnect(ctx, target)
 	default:
-		return adbwire.Result{OK: false, Error: "unknown_op", Message: "unknown op " + c.Op}
+		return adbwire.Result{OK: false, ExitCode: -1, Error: "unknown_op", Message: "unknown op " + c.Op}
 	}
-}
-
-func install(ctx context.Context, r *Runner, c adbwire.Call) adbwire.Result {
-	if c.Path == "" {
-		return adbwire.Result{OK: false, Error: "bad_args", Message: "install requires a local apk path on the node"}
-	}
-	args := []string{"install"}
-	if c.Reinstall {
-		args = append(args, "-r")
-	}
-	args = append(args, c.Path)
-	return r.Shell(ctx, c.Serial, args, 300, 8192)
 }

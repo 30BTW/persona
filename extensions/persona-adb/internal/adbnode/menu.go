@@ -110,11 +110,11 @@ type menuError struct{ msg string }
 
 func (e *menuError) Error() string { return e.msg }
 
-// boundsCenter parses "[x1,y1][x2,y2]" into its center.
+// boundsCenter parses "[x1,y1][x2,y2]" into its non-negative center.
 func boundsCenter(b string) (int, int, bool) {
 	b = strings.TrimSpace(b)
 	// Expect two bracket pairs.
-	if !strings.HasPrefix(b, "[") {
+	if !strings.HasPrefix(b, "[") || !strings.HasSuffix(b, "]") {
 		return 0, 0, false
 	}
 	parts := strings.Split(b, "][")
@@ -132,8 +132,8 @@ func boundsCenter(b string) (int, int, bool) {
 	y1, err2 := strconv.Atoi(strings.TrimSpace(a[1]))
 	x2, err3 := strconv.Atoi(strings.TrimSpace(c[0]))
 	y2, err4 := strconv.Atoi(strings.TrimSpace(c[1]))
-	if err1 != nil || err2 != nil || err3 != nil || err4 != nil || x2 <= x1 || y2 <= y1 {
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil || x1 < 0 || y1 < 0 || x2 <= x1 || y2 <= y1 {
 		return 0, 0, false
 	}
-	return (x1 + x2) / 2, (y1 + y2) / 2, true
+	return x1 + (x2-x1)/2, y1 + (y2-y1)/2, true
 }

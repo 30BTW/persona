@@ -1,35 +1,48 @@
 package adbnode
 
-import "strings"
+import "bytes"
 
 // boundedBuffer captures command output up to Limit bytes; writes beyond the
-// limit are discarded but Truncated is set. It is safe for single-writer use
-// (exec writes stdout/stderr to distinct buffers).
+// limit are discarded, Truncated is set, and onTrunc (if configured) is invoked
+// once when truncation first occurs. It is safe for single-writer use (exec
+// writes stdout/stderr to distinct buffers).
 type boundedBuffer struct {
-	buf       strings.Builder
+	buf       bytes.Buffer
 	Limit     int
 	written   int
 	Truncated bool
+	onTrunc   func()
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
 	n := len(p)
+	if n == 0 {
+		return 0, nil
+	}
 	if b.Limit <= 0 {
 		b.Limit = DefaultMaxOutputBytes
 	}
 	remaining := b.Limit - b.written
 	if remaining > 0 {
 		if n <= remaining {
-			b.buf.Write(p)
-		} else {
-			b.buf.Write(p[:remaining])
-			b.Truncated = true
+			_, _ = b.buf.Write(p)
+			b.written += n
+			return n, nil
 		}
-	} else {
-		b.Truncated = true
+		_, _ = b.buf.Write(p[:remaining])
+		b.written = b.Limit
 	}
-	b.written += n
+	if !b.Truncated {
+		b.Truncated = true
+		if b.onTrunc != nil {
+			b.onTrunc()
+		}
+	}
 	return n, nil
+}
+
+func (b *boundedBuffer) Bytes() []byte {
+	return b.buf.Bytes()
 }
 
 func (b *boundedBuffer) String() string {

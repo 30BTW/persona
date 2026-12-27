@@ -55,22 +55,47 @@ type StepRecord struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+func isCtxStop(ctx context.Context, res adbwire.Result) bool {
+	return res.Error == "canceled" || res.Error == "timeout" || ctx.Err() != nil
+}
+
 // InputText runs the ordered fallback chain. The primary path is the verified
-// 12-16 procedure: clipboard -> long-press field -> tap system Paste menu.
+// procedure: clipboard -> long-press field -> tap system Paste menu.
 func (r *Runner) InputText(ctx context.Context, opt TextOptions) TextReport {
 	rep := TextReport{Path: "failed"}
+	cleanSerial, err := validateOptionalSerial(opt.Serial)
+	if err != nil {
+		rep.Result = adbwire.Result{OK: false, ExitCode: -1, Error: "bad_args", Message: err.Error()}
+		return rep
+	}
+	opt.Serial = cleanSerial
 	if strings.TrimSpace(opt.Text) == "" {
-		rep.Result = adbwire.Result{OK: false, Error: "bad_args", Message: "text is empty"}
+		rep.Result = adbwire.Result{OK: false, ExitCode: -1, Error: "bad_args", Message: "text is empty"}
+		return rep
+	}
+	if len(opt.Text) > MaxTextBytes {
+		rep.Result = adbwire.Result{OK: false, ExitCode: -1, Error: "bad_args", Message: fmt.Sprintf("text exceeds %d bytes", MaxTextBytes)}
+		return rep
+	}
+	if adbwire.ContainsNUL(opt.Text) {
+		rep.Result = adbwire.Result{OK: false, ExitCode: -1, Error: "bad_args", Message: "text must not contain NUL bytes"}
 		return rep
 	}
 	if opt.X <= 0 || opt.Y <= 0 {
-		rep.Result = adbwire.Result{OK: false, Error: "bad_args", Message: "x/y target coordinates are required for the long-press menu path"}
+		rep.Result = adbwire.Result{OK: false, ExitCode: -1, Error: "bad_args", Message: "x/y target coordinates are required for the long-press menu path"}
+		return rep
+	}
+	if opt.PasteX < 0 || opt.PasteY < 0 {
+		rep.Result = adbwire.Result{OK: false, ExitCode: -1, Error: "bad_args", Message: "paste coordinates must be non-negative"}
+		return rep
+	}
+	if err := ctx.Err(); err != nil {
+		rep.Result = ctxErrorResult(ctx, err)
 		return rep
 	}
 
 	// Step 1: clipboard. Callers that already placed the text on the phone
-	// clipboard through another channel (e.g. the Persona phone app while it is
-	// foreground) skip the broken `cmd clipboard` path and mark it external.
+	// clipboard through another channel skip `cmd clipboard` and mark external.
 	if opt.ClipboardExternal {
 		rep.Clipboard = "external"
 		rep.Steps = append(rep.Steps, StepRecord{Name: "clipboard", OK: true, Detail: "set by caller/another channel"})
@@ -78,6 +103,13 @@ func (r *Runner) InputText(ctx context.Context, opt TextOptions) TextReport {
 		cb := r.SetClipboard(ctx, opt.Serial, opt.Text)
 		rep.Clipboard = cb.Method
 		rep.Steps = append(rep.Steps, StepRecord{Name: "clipboard", OK: cb.OK, Detail: cb.Message})
+		if isCtxStop(ctx, cb.Result) {
+			rep.Result = cb.Result
+			if rep.Result.Error == "" {
+				rep.Result = ctxErrorResult(ctx, ctx.Err())
+			}
+			return rep
+		}
 		if !cb.OK {
 			// Without a phone-side clipboard the menu path cannot paste; try IME.
 			if opt.UseADBKeyboard {
@@ -92,6 +124,13 @@ func (r *Runner) InputText(ctx context.Context, opt TextOptions) TextReport {
 	if opt.TryKey279First {
 		k := r.Key(ctx, opt.Serial, 279)
 		rep.Steps = append(rep.Steps, StepRecord{Name: "key279", OK: k.OK})
+		if isCtxStop(ctx, k) {
+			rep.Result = k
+			if rep.Result.Error == "" {
+				rep.Result = ctxErrorResult(ctx, ctx.Err())
+			}
+			return rep
+		}
 		if k.OK {
 			if rb, ok := r.readFocusedText(ctx, opt.Serial); ok {
 				rep.Readback = rb
@@ -105,6 +144,9 @@ func (r *Runner) InputText(ctx context.Context, opt TextOptions) TextReport {
 					rep.Result = adbwire.Result{OK: true, ExitCode: 0}
 					return rep
 				}
+			} else if err := ctx.Err(); err != nil {
+				rep.Result = ctxErrorResult(ctx, err)
+				return rep
 			} else {
 				// No readback available; the key event itself succeeded.
 				rep.Path = "key279"
@@ -117,8 +159,15 @@ func (r *Runner) InputText(ctx context.Context, opt TextOptions) TextReport {
 	// Step 2: focus the field, then long-press.
 	tap := r.Tap(ctx, opt.Serial, opt.X, opt.Y)
 	rep.Steps = append(rep.Steps, StepRecord{Name: "focus_tap", OK: tap.OK, Detail: tap.Message})
-	if err := r.Sleep(ctx, 250*time.Millisecond); err != nil {
-		rep.Result = adbwire.Result{OK: false, Error: "canceled", Message: err.Error()}
+	if isCtxStop(ctx, tap) {
+		rep.Result = tap
+		if rep.Result.Error == "" {
+			rep.Result = ctxErrorResult(ctx, ctx.Err())
+		}
+		return rep
+	}
+	if err := r.sleep(ctx, 250*time.Millisecond); err != nil {
+		rep.Result = ctxErrorResult(ctx, err)
 		return rep
 	}
 	lp := r.LongPress(ctx, opt.Serial, opt.X, opt.Y, opt.LongPressMs)
@@ -129,8 +178,8 @@ func (r *Runner) InputText(ctx context.Context, opt TextOptions) TextReport {
 	}
 
 	// Step 3: wait for the system action menu, then locate Paste in the tree.
-	if err := r.Sleep(ctx, pasteMenuWait); err != nil {
-		rep.Result = adbwire.Result{OK: false, Error: "canceled", Message: err.Error()}
+	if err := r.sleep(ctx, pasteMenuWait); err != nil {
+		rep.Result = ctxErrorResult(ctx, err)
 		return rep
 	}
 	xmlRes := r.UIXML(ctx, opt.Serial)
@@ -152,23 +201,27 @@ func (r *Runner) InputText(ctx context.Context, opt TextOptions) TextReport {
 	if menuErr != nil {
 		rep.Steps = append(rep.Steps, StepRecord{Name: "find_paste_menu", OK: false, Detail: menuErr.Error()})
 		// Retry once: some ROMs render the menu slightly later.
-		if sleepErr := r.Sleep(ctx, 700*time.Millisecond); sleepErr == nil {
-			xml2 := r.UIXML(ctx, opt.Serial)
-			if xml2.OK {
-				if m2, e2 := FindPasteMenu(xml2.Stdout); e2 == nil {
-					menu = m2
-					menuErr = nil
-				}
-			}
+		if sleepErr := r.sleep(ctx, 700*time.Millisecond); sleepErr != nil {
+			rep.Result = ctxErrorResult(ctx, sleepErr)
+			return rep
 		}
-		if menuErr != nil && opt.PasteX > 0 && opt.PasteY > 0 {
-			menu = &menuTarget{X: opt.PasteX, Y: opt.PasteY, Label: "粘贴", Source: "caller_coordinate_retry"}
-			menuErr = nil
-			rep.Steps = append(rep.Steps, StepRecord{Name: "find_paste_menu", OK: true, Detail: fmt.Sprintf("caller coordinate@%d,%d", opt.PasteX, opt.PasteY)})
+		xml2 := r.UIXML(ctx, opt.Serial)
+		if isCtxStop(ctx, xml2) {
+			rep.Result = xml2
+			if rep.Result.Error == "" {
+				rep.Result = ctxErrorResult(ctx, ctx.Err())
+			}
+			return rep
+		}
+		if xml2.OK {
+			if m2, e2 := FindPasteMenu(xml2.Stdout); e2 == nil {
+				menu = m2
+				menuErr = nil
+			}
 		}
 		if menuErr != nil {
 			rep.Result = adbwire.Result{
-				OK: false, Error: "paste_menu_not_found",
+				OK: false, ExitCode: -1, Error: "paste_menu_not_found",
 				Message: "long-press did not expose a Paste menu in the UI tree and no paste_coordinate was supplied; the ROM floating toolbar may be invisible to uiautomator",
 			}
 			if opt.UseADBKeyboard {
@@ -189,8 +242,8 @@ func (r *Runner) InputText(ctx context.Context, opt TextOptions) TextReport {
 		rep.Result = pt
 		return rep
 	}
-	if err := r.Sleep(ctx, 600*time.Millisecond); err != nil {
-		rep.Result = adbwire.Result{OK: false, Error: "canceled", Message: err.Error()}
+	if err := r.sleep(ctx, 600*time.Millisecond); err != nil {
+		rep.Result = ctxErrorResult(ctx, err)
 		return rep
 	}
 	rep.Path = "menu"
@@ -205,10 +258,13 @@ func (r *Runner) InputText(ctx context.Context, opt TextOptions) TextReport {
 		rep.Readback = rb
 		rep.Steps = append(rep.Steps, StepRecord{Name: "readback", OK: true, Detail: fmt.Sprintf("%d chars", len([]rune(rb)))})
 		if !textContainsAll(rb, opt.Text) {
-			rep.Result = adbwire.Result{OK: false, Error: "paste_readback_mismatch",
+			rep.Result = adbwire.Result{OK: false, ExitCode: -1, Error: "paste_readback_mismatch",
 				Message: "paste action completed but focused field readback does not contain the expected text; verify by screenshot"}
 			return rep
 		}
+	} else if err := ctx.Err(); err != nil {
+		rep.Result = ctxErrorResult(ctx, err)
+		return rep
 	} else {
 		rep.Steps = append(rep.Steps, StepRecord{Name: "readback", OK: false, Detail: "focused text not exposed in UI tree; screenshot verification required"})
 	}
@@ -277,22 +333,43 @@ func textContainsAll(readback, expected string) bool {
 // The IME must already be installed and selected; the hub/tool setup guides
 // the owner through that once.
 func (r *Runner) inputViaADBKeyboard(ctx context.Context, opt TextOptions, rep TextReport) TextReport {
+	if err := ctx.Err(); err != nil {
+		rep.Path = "failed"
+		rep.Result = ctxErrorResult(ctx, err)
+		return rep
+	}
 	// A broadcast with no registered receiver can still print
 	// "Broadcast completed: result=0", so verify the IME package exists first.
 	pre := r.Shell(ctx, opt.Serial, []string{"pm", "list", "packages", "com.android.adbkeyboard"}, 15, 4096)
+	if isCtxStop(ctx, pre) {
+		rep.Path = "failed"
+		rep.Result = pre
+		if rep.Result.Error == "" {
+			rep.Result = ctxErrorResult(ctx, ctx.Err())
+		}
+		return rep
+	}
 	if !pre.OK || !strings.Contains(pre.Stdout, "package:com.android.adbkeyboard") {
 		rep.Steps = append(rep.Steps, StepRecord{Name: "adbkeyboard_preflight", OK: false, Detail: clip(pre.Stdout+pre.Stderr, 160)})
 		rep.Path = "failed"
-		rep.Result = adbwire.Result{OK: false, Error: "adbkeyboard_unavailable", Message: "ADBKeyboard IME is not installed; install/select it or provide a screenshot-derived paste_coordinate with a working clipboard"}
+		rep.Result = adbwire.Result{OK: false, ExitCode: -1, Error: "adbkeyboard_unavailable", Message: "ADBKeyboard IME is not installed; install/select it or provide a screenshot-derived paste_coordinate with a working clipboard"}
 		return rep
 	}
 	b64 := B64(opt.Text)
 	cmd := fmt.Sprintf("am broadcast -a ADB_INPUT_B64 --es msg %s", shellSingleQuote(b64))
 	res := r.Shell(ctx, opt.Serial, []string{cmd}, 20, 4096)
 	rep.Steps = append(rep.Steps, StepRecord{Name: "adbkeyboard", OK: res.OK, Detail: clip(res.Stdout+res.Stderr, 200)})
+	if isCtxStop(ctx, res) {
+		rep.Path = "failed"
+		rep.Result = res
+		if rep.Result.Error == "" {
+			rep.Result = ctxErrorResult(ctx, ctx.Err())
+		}
+		return rep
+	}
 	if !res.OK || strings.Contains(strings.ToLower(res.Stdout), "result=-1") {
 		rep.Path = "failed"
-		rep.Result = adbwire.Result{OK: false, Error: "adbkeyboard_failed", Message: "ADBKeyboard broadcast failed; install/select the ADBKeyboard IME or use the long-press menu path"}
+		rep.Result = adbwire.Result{OK: false, ExitCode: -1, Error: "adbkeyboard_failed", Message: "ADBKeyboard broadcast failed; install/select the ADBKeyboard IME or use the long-press menu path"}
 		return rep
 	}
 	if rb, ok := r.readFocusedText(ctx, opt.Serial); ok {
@@ -300,9 +377,13 @@ func (r *Runner) inputViaADBKeyboard(ctx context.Context, opt TextOptions, rep T
 		rep.Steps = append(rep.Steps, StepRecord{Name: "readback", OK: true, Detail: fmt.Sprintf("%d chars", len([]rune(rb)))})
 		if !textContainsAll(rb, opt.Text) {
 			rep.Path = "failed"
-			rep.Result = adbwire.Result{OK: false, Error: "paste_readback_mismatch", Message: "ADBKeyboard broadcast returned success but field readback does not contain the expected text"}
+			rep.Result = adbwire.Result{OK: false, ExitCode: -1, Error: "paste_readback_mismatch", Message: "ADBKeyboard broadcast returned success but field readback does not contain the expected text"}
 			return rep
 		}
+	} else if err := ctx.Err(); err != nil {
+		rep.Path = "failed"
+		rep.Result = ctxErrorResult(ctx, err)
+		return rep
 	}
 	rep.Path = "adbkeyboard"
 	rep.Result = adbwire.Result{OK: true, ExitCode: 0}
@@ -310,9 +391,5 @@ func (r *Runner) inputViaADBKeyboard(ctx context.Context, opt TextOptions, rep T
 }
 
 func clip(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) > n {
-		return s[:n] + "…"
-	}
-	return s
+	return adbwire.ClipUTF8(strings.TrimSpace(s), n, "…")
 }

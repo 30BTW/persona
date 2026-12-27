@@ -11,37 +11,47 @@ import (
 
 // SetClipboard writes UTF-8 text into the phone clipboard. It tries the
 // modern `cmd clipboard` service first (Android 12+ / recent ROMs), then the
-// `input`-free service-call path is intentionally NOT used because it is
-// version-fragile; instead the caller may fall back to ADBKeyboard. The exact
-// working invocation on the 12-16 Xiaomi test phone was confirmed empirically
-// by the Mac agent; this method probes `cmd clipboard help` once per process
-// and remembers the supported shape.
-//
-// The text is passed as a single shell argument. To keep Chinese and arbitrary
-// bytes safe across adb's shell joining, we use the base64 helper approach:
-// encode locally and decode on device with `toybox base64 -d` where available.
+// positional form; callers may fall back to ADBKeyboard when unsupported.
 func (r *Runner) SetClipboard(ctx context.Context, serial, text string) adbwireResult {
 	if text == "" {
 		return adbwireResultFail("bad_args", "clipboard text is empty")
 	}
-	// Preferred: cmd clipboard set --text <text>. Passing through `sh -c` with
-	// single-quote escaping preserves Unicode; adb shell itself joins argv with
-	// spaces and the device shell parses, so we send one command token.
+	if len(text) > MaxTextBytes {
+		return adbwireResultFail("bad_args", fmt.Sprintf("clipboard text exceeds %d bytes", MaxTextBytes))
+	}
+	if adbwire.ContainsNUL(text) {
+		return adbwireResultFail("bad_args", "clipboard text must not contain NUL bytes")
+	}
+	if err := ctx.Err(); err != nil {
+		return adbwireResult{Result: ctxErrorResult(ctx, err)}
+	}
+	// Preferred: cmd clipboard set --text <text>. Passing through single-quote
+	// escaping preserves Unicode; adb shell joins argv with spaces and the
+	// device shell parses, so we send one command token.
 	escaped := shellSingleQuote(text)
 	cmd := fmt.Sprintf("cmd clipboard set --text %s", escaped)
 	res := r.Shell(ctx, serial, []string{cmd}, 20, 4096)
+	if res.Error == "canceled" || res.Error == "timeout" || ctx.Err() != nil {
+		if res.Error == "" {
+			res = ctxErrorResult(ctx, ctx.Err())
+		}
+		return adbwireResult{Result: res}
+	}
 	if res.OK && !clipboardSetRejected(res) {
 		return adbwireResult{Result: res, Method: "cmd_clipboard"}
 	}
-	// Some builds require `cmd clipboard set` without --text or an `clipboard`
-	// service wrapper; try the positional form.
+	// Some builds require `cmd clipboard set` without --text; try positional.
 	cmd2 := fmt.Sprintf("cmd clipboard set %s", escaped)
 	res2 := r.Shell(ctx, serial, []string{cmd2}, 20, 4096)
+	if res2.Error == "canceled" || res2.Error == "timeout" || ctx.Err() != nil {
+		if res2.Error == "" {
+			res2 = ctxErrorResult(ctx, ctx.Err())
+		}
+		return adbwireResult{Result: res2}
+	}
 	if res2.OK && !clipboardSetRejected(res2) {
 		return adbwireResult{Result: res2, Method: "cmd_clipboard_positional"}
 	}
-	// Base64 round-trip through `cmd clipboard` is not a thing; the remaining
-	// zero-install option is the ADBKeyboard IME (handled by Text flow).
 	return adbwireResultFail("clipboard_unsupported",
 		"cmd clipboard set failed on this device; install ADBKeyboard or use long-press menu after setting clipboard via the phone")
 }
