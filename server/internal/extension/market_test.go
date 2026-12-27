@@ -8,9 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/i18n"
+	"pgregory.net/rapid"
 )
 
 func TestParseMarket(t *testing.T) {
@@ -169,6 +173,112 @@ func TestRetryIn(t *testing.T) {
 			t.Errorf("%v: %q, want %q", c.header, got, c.want)
 		}
 	}
+}
+
+func TestRetryInHTTPDateAndOverflow(t *testing.T) {
+	now := time.Date(2026, 10, 21, 7, 20, 0, 0, time.UTC)
+	cases := []struct {
+		name      string
+		header    map[string]string
+		wantKey   string
+		wantCount int
+	}{
+		{
+			name:      "RFC 9110 IMF-fixdate Retry-After",
+			header:    map[string]string{"Retry-After": now.Add(5*time.Minute + 1*time.Second).Format(http.TimeFormat)},
+			wantKey:   "extension-market_read.retry_minutes",
+			wantCount: 6,
+		},
+		{
+			name:    "past HTTP-date Retry-After",
+			header:  map[string]string{"Retry-After": now.Add(-2 * time.Minute).Format(http.TimeFormat)},
+			wantKey: "extension-market_read.retry_minute",
+		},
+		{
+			name:      "large delta-seconds past int64 duration range",
+			header:    map[string]string{"Retry-After": "9223372037"},
+			wantKey:   "extension-market_read.retry_minutes",
+			wantCount: 153722868,
+		},
+		{
+			name:    "extreme delta-seconds falls back to retry_later",
+			header:  map[string]string{"Retry-After": "999999999999999"},
+			wantKey: "extension-market_read.retry_later",
+		},
+		{
+			name:    "extreme X-RateLimit-Reset falls back to retry_later without negative count",
+			header:  map[string]string{"X-RateLimit-Reset": "9000000000000000000"},
+			wantKey: "extension-market_read.retry_later",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := http.Header{}
+			for k, v := range tc.header {
+				h.Set(k, v)
+			}
+			err := retryIn(h, now)
+			var msg *i18n.Message
+			if !errors.As(err, &msg) {
+				t.Fatalf("expected *i18n.Message, got %T (%v)", err, err)
+			}
+			if msg.Key != tc.wantKey {
+				t.Fatalf("key = %q (args=%v), want %q", msg.Key, msg.Args, tc.wantKey)
+			}
+			if tc.wantCount > 0 {
+				if got, ok := msg.Args["count"].(int); !ok || got != tc.wantCount {
+					t.Fatalf("count = %v, want %d", msg.Args["count"], tc.wantCount)
+				}
+			}
+		})
+	}
+}
+
+func TestSameOriginLeadingZeroAndInvalidPorts(t *testing.T) {
+	if !sameOrigin("https://example.invalid:0443/a", "https://example.invalid/b") {
+		t.Fatal("leading-zero default HTTPS port should match default HTTPS origin")
+	}
+	if !sameOrigin("http://example.invalid:0080/a", "http://example.invalid/b") {
+		t.Fatal("leading-zero default HTTP port should match default HTTP origin")
+	}
+	if !sameOrigin("https://example.invalid:08443/a", "https://example.invalid:8443/b") {
+		t.Fatal("leading-zero explicit port should match canonical explicit port")
+	}
+	if sameOrigin("https://example.invalid:99999/a", "https://example.invalid:99999/b") {
+		t.Fatal("out-of-range port should not match")
+	}
+	if sameOrigin("https://example.invalid:0/a", "https://example.invalid:0/b") {
+		t.Fatal("port 0 should not match")
+	}
+}
+
+func TestRetryInNeverProducesNonPositiveCountProperty(t *testing.T) {
+	now := time.Date(2026, 10, 21, 7, 20, 0, 500_000_000, time.UTC)
+	rapid.Check(t, func(rt *rapid.T) {
+		h := http.Header{}
+		switch rapid.IntRange(0, 2).Draw(rt, "mode") {
+		case 0:
+			secs := rapid.Int64Range(-10, 1<<62).Draw(rt, "secs")
+			h.Set("Retry-After", strconv.FormatInt(secs, 10))
+		case 1:
+			offset := rapid.Int64Range(-3600, 365*24*3600).Draw(rt, "dateOffset")
+			h.Set("Retry-After", now.Add(time.Duration(offset)*time.Second).UTC().Format(http.TimeFormat))
+		case 2:
+			reset := rapid.Int64Range(0, 1<<62).Draw(rt, "reset")
+			h.Set("X-RateLimit-Reset", strconv.FormatInt(reset, 10))
+		}
+		err := retryIn(h, now)
+		var msg *i18n.Message
+		if !errors.As(err, &msg) {
+			rt.Fatalf("expected *i18n.Message, got %T", err)
+		}
+		if msg.Key == "extension-market_read.retry_minutes" {
+			count, ok := msg.Args["count"].(int)
+			if !ok || count < 2 {
+				rt.Fatalf("header=%v produced invalid retry_minutes count=%v", h, msg.Args["count"])
+			}
+		}
+	})
 }
 
 // A 404 is still notFound (an index then falls back to its old name), with or without a token.

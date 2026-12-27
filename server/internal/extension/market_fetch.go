@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -97,21 +98,74 @@ func rateLimited(res *http.Response) bool {
 	return strings.Contains(strings.ToLower(string(head)), "rate limit")
 }
 
-// retryIn says when a rate-limited request may be tried again, from Retry-After (seconds) or X-RateLimit-Reset
-// (Unix seconds); "later" when neither says. It is a sentence of its own, read in the reader's language.
+// retryIn says when a rate-limited request may be tried again, from Retry-After (delta-seconds or HTTP-date)
+// or X-RateLimit-Reset (Unix seconds); "later" when neither says. It is a sentence of its own, read in the
+// reader's language.
 func retryIn(h http.Header, now time.Time) error {
-	var wait time.Duration
-	if s, err := strconv.ParseInt(strings.TrimSpace(h.Get("Retry-After")), 10, 64); err == nil && s >= 0 {
-		wait = time.Duration(s) * time.Second
-	} else if s, err := strconv.ParseInt(strings.TrimSpace(h.Get("X-RateLimit-Reset")), 10, 64); err == nil && s > 0 {
-		wait = time.Unix(s, 0).Sub(now)
-	} else {
+	if raw := strings.TrimSpace(h.Get("Retry-After")); raw != "" {
+		if s, err := strconv.ParseInt(raw, 10, 64); err == nil && s >= 0 {
+			return retryMinutesError(retryMinutesForSeconds(s))
+		}
+		if at, err := http.ParseTime(raw); err == nil {
+			return retryMinutesError(retryMinutesUntil(at, now))
+		}
+	}
+	if s, err := strconv.ParseInt(strings.TrimSpace(h.Get("X-RateLimit-Reset")), 10, 64); err == nil && s > 0 {
+		return retryMinutesError(retryMinutesUntil(time.Unix(s, 0), now))
+	}
+	return i18n.Err("extension-market_read.retry_later")
+}
+
+func retryMinutesForSeconds(s int64) (int, bool) {
+	if s <= 60 {
+		return 1, true
+	}
+	mins := s / 60
+	if s%60 != 0 {
+		mins++
+	}
+	if mins > math.MaxInt32 {
+		return 0, false
+	}
+	return int(mins), true
+}
+
+func retryMinutesUntil(at, now time.Time) (int, bool) {
+	if !at.After(now) {
+		return 1, true
+	}
+	if at.Sub(now) <= time.Minute {
+		return 1, true
+	}
+	nowUnix := now.Unix()
+	atUnix := at.Unix()
+	if nowUnix < 0 && atUnix > math.MaxInt64+nowUnix {
+		return 0, false
+	}
+	secs := atUnix - nowUnix
+	nanos := int64(at.Nanosecond() - now.Nanosecond())
+	if nanos < 0 {
+		secs--
+		nanos += int64(time.Second)
+	}
+	mins := secs / 60
+	if secs%60 != 0 || nanos > 0 {
+		mins++
+	}
+	if mins <= 0 || mins > math.MaxInt32 {
+		return 0, false
+	}
+	return int(mins), true
+}
+
+func retryMinutesError(mins int, ok bool) error {
+	if !ok {
 		return i18n.Err("extension-market_read.retry_later")
 	}
-	if wait <= time.Minute {
+	if mins <= 1 {
 		return i18n.Err("extension-market_read.retry_minute")
 	}
-	return i18n.Err("extension-market_read.retry_minutes", i18n.Args{"count": int((wait + time.Minute - 1) / time.Minute)})
+	return i18n.Err("extension-market_read.retry_minutes", i18n.Args{"count": mins})
 }
 
 // notFound is a catalog or package that the origin could not find.
@@ -125,20 +179,26 @@ func sameOrigin(a, b string) bool {
 	if err1 != nil || err2 != nil || ua.Scheme == "" || ua.Hostname() == "" || !strings.EqualFold(ua.Scheme, ub.Scheme) {
 		return false
 	}
-	return strings.EqualFold(ua.Hostname(), ub.Hostname()) && canonicalPort(ua) == canonicalPort(ub)
+	pa, oka := canonicalPort(ua)
+	pb, okb := canonicalPort(ub)
+	return oka && okb && strings.EqualFold(ua.Hostname(), ub.Hostname()) && pa == pb
 }
 
-func canonicalPort(u *url.URL) string {
+func canonicalPort(u *url.URL) (string, bool) {
 	if p := u.Port(); p != "" {
-		return p
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return "", false
+		}
+		return strconv.Itoa(n), true
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "https":
-		return "443"
+		return "443", true
 	case "http":
-		return "80"
+		return "80", true
 	default:
-		return ""
+		return "", true
 	}
 }
 
