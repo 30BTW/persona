@@ -279,8 +279,8 @@ func TestLeaderCanRetryItsFailedStart(t *testing.T) {
 	ctx := context.Background()
 	requireSupervisionOK(t, s.failTodo(ctx, todo.ID, "workspace was not created"))
 	args, _ := json.Marshal(map[string]any{"todo_id": todo.ID, "reason": "the workspace is ready now"})
-	if _, err := s.toolTaskRetry(ctx, "lead2", args); err == nil {
-		t.Fatal("another leader retried the task")
+	if _, err := s.toolTaskRetry(ctx, "lead2", args); err == nil || !strings.Contains(err.Error(), "current supervising conversation") {
+		t.Fatalf("another leader retried the task: %v", err)
 	}
 	f.setFailStart(nil)
 	if out, err := s.toolTaskRetry(ctx, "lead1", args); err != nil {

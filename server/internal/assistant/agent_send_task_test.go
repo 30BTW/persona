@@ -244,7 +244,7 @@ func TestAgentSendTaskRefusesWhatIsNotItsOwn(t *testing.T) {
 		if n := len(s.todosOf(ctx, "*")); n != before {
 			t.Fatalf("origin %q: %d todos, %d before", origin, n, before)
 		}
-		if err := s.failTodo(ctx, theirs.ID, "test"); err != nil {
+		if err := s.ownerDoneTodo(ctx, theirs.ID, "test"); err != nil {
 			t.Fatal(err)
 		}
 	}
