@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net"
 	"os"
@@ -17,8 +18,11 @@ import (
 	"testing"
 	"time"
 
+	"pgregory.net/rapid"
+
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	repository "github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -38,8 +42,9 @@ type acme struct {
 	caps map[string]bool
 
 	mu     sync.Mutex
-	log    []string // "pull <launcher>", "start <session>" and "typed" (terminal), in the order they came
+	log    []string // "pull <launcher>", "start <session>", "close <session>" and "typed" (terminal), in the order they came
 	answer func(c net.Conn, p map[string]any) (any, error)
+	stays  bool // it refuses to close a session
 	peer   *rpc.Peer
 }
 
@@ -56,9 +61,11 @@ func (a *acme) noted() []string {
 }
 
 // starts is how many session.start requests reached it.
-func (a *acme) starts() (n int) {
+func (a *acme) starts() int { return a.count("start ") }
+
+func (a *acme) count(prefix string) (n int) {
 	for _, line := range a.noted() {
-		if strings.HasPrefix(line, "start ") {
+		if strings.HasPrefix(line, prefix) {
 			n++
 		}
 	}
@@ -83,9 +90,16 @@ func (a *acme) connect(name string, launchers ...string) {
 		var p map[string]any
 		_ = json.Unmarshal(raw, &p)
 		a.mu.Lock()
-		answer := a.answer
+		answer, stays := a.answer, a.stays
 		a.mu.Unlock()
 		switch method {
+		case "session.close":
+			if stays {
+				return nil, errors.New("the session cannot be closed now")
+			}
+			a.note(fmt.Sprint("close ", p["session_id"]))
+		case "session.items":
+			return map[string]any{"items": []any{}, "closed": slices.Contains(a.noted(), fmt.Sprint("close ", p["session_id"]))}, nil
 		case "session.start":
 			id, _ := p["session_id"].(string)
 			a.note("start " + id)
@@ -182,7 +196,7 @@ func (w *checkout) workspace(verb string) (r taskworkspace.Record) {
 func (w *checkout) intent() *taskworkspace.Launch { w.t.Helper(); return w.workspace("inspect").Launch }
 
 // ask sends method and gives what the manager reads: "session <id>", "problem <code>" for one in a workspace's answer,
-// or "refused <code>".
+// or "refused <code>", with ", may run" when it says that the outcome is unknown.
 func (w *checkout) ask(method string, params map[string]any) string {
 	w.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -193,6 +207,9 @@ func (w *checkout) ask(method string, params map[string]any) string {
 	}
 	if err := w.peer.Call(ctx, method, params, &out); err != nil {
 		if re, ok := errors.AsType[*rpc.Error](err); ok && re.Code != "" {
+			if sessionexec.MaybeDelivered(err) {
+				return "refused " + re.Code + ", may run"
+			}
 			return "refused " + re.Code
 		}
 		return "refused: " + err.Error()
@@ -270,6 +287,28 @@ func (w *checkout) terminal(id string) {
 	defer w.herdr.mu.Unlock()
 	w.herdr.started, w.herdr.closed = false, false
 	w.herdr.cwd, w.herdr.sessionID, w.herdr.onTyped = w.req.Plan.RootPath, id, func(string) { w.acme.note("typed") }
+}
+
+// writable answers a start with a session that may write, whatever was asked.
+func writable(_ net.Conn, p map[string]any) (any, error) {
+	return map[string]any{"session": map[string]any{"session_id": acmeOther, "cwd": p["cwd"], "status": "idle",
+		"permission_mode": proto.ModeBypass}}, nil
+}
+
+// relisting answers a start after the runtime said its launchers again, as Antigravity does once it knows its modes.
+func (a *acme) relisting(_ net.Conn, p map[string]any) (any, error) {
+	return a.after("runtime.launchers", map[string]any{"launchers": []map[string]any{{"name": "acme", "agent": "acme"}}}, p["cwd"])
+}
+
+// after answers a start in cwd once the node has taken in what the runtime tells it.
+func (a *acme) after(event string, told map[string]any, cwd any) (any, error) {
+	if err := a.peer.Notify(event, told); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = a.peer.Call(ctx, "acme.after", nil, nil) // unknown, but answered after what was told was taken in
+	return map[string]any{"session": map[string]any{"session_id": acmeOther, "cwd": cwd, "status": "idle"}}, nil
 }
 
 func hangUp(c net.Conn, _ map[string]any) (any, error) { return nil, c.Close() }
@@ -590,37 +629,24 @@ func (w *checkout) holdAgy(conversation string) {
 	}
 }
 
-// As it is now, for a start refused once its intent is on disk. A read-only refusal says that nothing was delivered and
-// clears the intent, also when it came after the runtime's answer, so the same use starts another session. A visitor's
-// refusal says nothing about delivery and keeps the intent, although nothing was dispatched, so the use stays taken.
+// A start refused once its intent is on disk. A visitor's is refused before anything is dispatched: the manager reads why,
+// and the use is free again. So is a read-only start's whose runtime changed meanwhile.
 func TestWorkspaceStartRefusedAfterIntent(t *testing.T) {
 	visitor := func(runtime string) map[string]any {
 		return map[string]any{"visitor": true, "visitor_runtime": runtime, "session_id": acmeSession}
 	}
-	for name, params := range map[string]map[string]any{
-		"visitor on a runtime whose processes cannot be told apart": visitor("acme"), "visitor for another runtime": visitor("elsewhere"),
+	for name, c := range map[string]struct{ runtime, code string }{
+		"visitor on a runtime whose processes cannot be told apart": {"acme", "visitor_system_unsupported"},
+		"visitor for another runtime":                               {"elsewhere", "visitor_session_mismatch"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newCheckout(t, "remote_agent")
-			is(t, "start", w.start(params), "problem operation_unknown")
-			is(t, "a start that is not a visitor's", w.start(nil), "problem operation_unknown")
-			w.dispatched(0, true)
+			is(t, "start", w.start(visitor(c.runtime)), "refused "+c.code)
+			w.dispatched(0, false)
+			is(t, "a start that is not a visitor's", w.start(nil), "session "+acmeSession)
+			w.dispatched(1, true)
 		})
 	}
-	t.Run("read-only answered with a writable session", func(t *testing.T) {
-		w := newCheckout(t, "enforce_readonly")
-		w.acme.set(func() {
-			w.acme.answer = func(_ net.Conn, p map[string]any) (any, error) {
-				return map[string]any{"session": map[string]any{"session_id": acmeOther, "cwd": p["cwd"], "status": "idle",
-					"permission_mode": proto.ModeBypass}}, nil
-			}
-		})
-		is(t, "start", w.start(map[string]any{"enforce_readonly": true}), "problem engine_start_failed")
-		w.dispatched(1, false)
-		w.acme.set(func() { w.acme.answer = nil })
-		is(t, "the same use again", w.start(nil), "session "+acmeSession)
-		w.dispatched(2, true)
-	})
 	// The runtime says hello again and again, so what it can do changes between the check and the dispatch.
 	for name, more := range map[string]map[string]any{"read-only runtime changed": {"enforce_readonly": true}, "plain runtime changed": nil} {
 		t.Run(name, func(t *testing.T) {
@@ -639,6 +665,163 @@ func TestWorkspaceStartRefusedAfterIntent(t *testing.T) {
 			t.Error("the runtime never changed in time")
 		})
 	}
+}
+
+// A read-only start that is refused although the runtime answered it: the session is there and may write. It is closed
+// before the use is free again, and one that stays keeps the use, so there is never a second beside it.
+func TestWorkspaceStartRefusedAfterAnswer(t *testing.T) {
+	readonly := map[string]any{"enforce_readonly": true, "exclusive_workspace": true} // as the manager starts a task
+	for name, answer := range map[string]func(a *acme) func(net.Conn, map[string]any) (any, error){
+		"a writable session": func(*acme) func(net.Conn, map[string]any) (any, error) { return writable },
+		"launchers changed":  func(a *acme) func(net.Conn, map[string]any) (any, error) { return a.relisting },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newCheckout(t, "enforce_readonly", "close")
+			w.acme.set(func() { w.acme.answer = answer(w.acme) })
+			is(t, "start", w.start(readonly), "problem engine_start_failed")
+			if got := w.acme.noted(); !slices.Equal(got, []string{"start ", "close " + acmeOther}) {
+				t.Errorf("the runtime was asked %v", got)
+			}
+			w.dispatched(1, false)
+			w.acme.set(func() { w.acme.answer = nil })
+			is(t, "the same use again", w.start(readonly), "session "+acmeSession)
+			w.dispatched(2, true)
+		})
+	}
+	for name, caps := range map[string][]string{
+		"a runtime that closes none": {"enforce_readonly"}, "a runtime that refuses to close it": {"enforce_readonly", "close"},
+	} {
+		for _, dispatch := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, for a task %v", name, dispatch), func(t *testing.T) {
+				w := newCheckout(t, caps...)
+				w.req.TaskDispatch = dispatch
+				w.acme.set(func() {
+					w.acme.stays = true
+					w.acme.answer = func(c net.Conn, p map[string]any) (any, error) {
+						_ = w.acme.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{"session_id": acmeOther,
+							"agent": "acme", "status": "idle", "cwd": w.req.Plan.RootPath, "permission_mode": proto.ModeBypass}}})
+						return writable(c, p)
+					}
+				})
+				is(t, "start", w.start(readonly), "refused readonly_unsupported, may run")
+				w.dispatched(1, true)
+				if row := w.rows()[acmeOther]; row.PermissionMode != proto.ModeBypass {
+					t.Fatalf("the session is listed as %+v", row)
+				}
+				// It may write, so it is no answer to a read-only start, although it is this use's.
+				is(t, "again", w.start(readonly), "problem operation_unknown")
+				w.dispatched(1, true)
+				if l := w.intent(); l != nil && l.SessionID != acmeOther {
+					t.Errorf("the use is taken by %+v, want %s", l, acmeOther)
+				}
+				// Once it is known to have ended the use is free.
+				w.acme.set(func() { w.acme.answer = nil })
+				w.acme.note("close " + acmeOther)
+				if err := w.acme.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{}}); err != nil {
+					t.Fatal(err)
+				}
+				w.rows()
+				is(t, "after it ended", w.start(nil), "session "+acmeSession)
+				w.dispatched(2, true)
+			})
+		}
+	}
+	t.Run("a plain start whose runtime changed its profile", func(t *testing.T) {
+		w := newCheckout(t, "close")
+		w.acme.set(func() {
+			w.acme.answer = func(_ net.Conn, p map[string]any) (any, error) {
+				return w.acme.after("runtime.data_dir", map[string]any{"data_dir": w.home}, p["cwd"])
+			}
+		})
+		is(t, "start", w.start(nil), "refused runtime_away, may run")
+		w.dispatched(1, true)
+		w.lists(acmeOther)
+		is(t, "again", w.start(nil), "session "+acmeOther) // it is what was asked for
+		w.dispatched(1, true)
+	})
+	t.Run("a plain start answered with a refused session", func(t *testing.T) {
+		w := newCheckout(t, "enforce_readonly")
+		w.acme.set(func() { w.acme.answer = writable })
+		elsewhere := map[string]any{"cwd": w.herdr.cwd, "launcher": "acme", "prompt": "begin", "enforce_readonly": true}
+		is(t, "read-only start elsewhere", w.ask("session.start", elsewhere), "refused readonly_unsupported")
+		// The session refused there is not taken for this start's, nor closed: it may be another start's.
+		is(t, "start", w.start(nil), "refused runtime_away, may run")
+		w.dispatched(2, true)
+		is(t, "again", w.start(nil), "problem operation_unknown")
+		w.dispatched(2, true)
+	})
+	t.Run("a session that was there before", func(t *testing.T) {
+		w := newCheckout(t, "enforce_readonly", "close")
+		w.acme.set(func() {
+			w.acme.answer = func(_ net.Conn, p map[string]any) (any, error) {
+				return map[string]any{"session": map[string]any{"session_id": acmeOther, "cwd": p["cwd"], "status": "idle"}}, nil
+			}
+		})
+		is(t, "start elsewhere", w.ask("session.start", map[string]any{"cwd": w.herdr.cwd, "launcher": "acme", "prompt": "begin"}), "session "+acmeOther)
+		if err := w.acme.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{}}); err != nil {
+			t.Fatal(err)
+		}
+		w.rows()
+		w.acme.set(func() { w.acme.answer = writable })
+		is(t, "start", w.start(readonly), "refused readonly_unsupported, may run")
+		if n := w.acme.count("close "); n != 0 {
+			t.Errorf("a session of another start was closed: %v", w.acme.noted())
+		}
+		w.dispatched(2, true)
+	})
+}
+
+// Whatever starts of one use follow each other, at most one session is there, and the use is taken exactly while one is.
+func TestRapidWorkspaceStartsOfOneUse(t *testing.T) {
+	visitor := func(runtime string) map[string]any {
+		return map[string]any{"visitor": true, "visitor_runtime": runtime, "session_id": acmeSession}
+	}
+	readonly := map[string]any{"enforce_readonly": true, "exclusive_workspace": true}
+	answered := func(w *checkout, answer func(net.Conn, map[string]any) (any, error), stays bool, more map[string]any) string {
+		w.acme.set(func() { w.acme.answer, w.acme.stays = answer, stays })
+		defer w.acme.set(func() { w.acme.answer, w.acme.stays = nil, false })
+		return w.start(more)
+	}
+	steps := map[string]func(w *checkout){
+		"visitor elsewhere": func(w *checkout) { w.start(visitor("elsewhere")) },
+		"visitor here":      func(w *checkout) { w.start(visitor("acme")) },
+		"starts":            func(w *checkout) { w.start(nil) },
+		"starts and is listed": func(w *checkout) {
+			if w.start(nil) == "session "+acmeSession {
+				w.lists(acmeSession)
+			}
+		},
+		"starts read-only":              func(w *checkout) { w.start(readonly) },
+		"read-only, writable":           func(w *checkout) { answered(w, writable, false, readonly) },
+		"read-only, writable and stays": func(w *checkout) { answered(w, writable, true, readonly) },
+		"read-only, launchers changed":  func(w *checkout) { answered(w, w.acme.relisting, false, readonly) },
+		"launchers changed":             func(w *checkout) { answered(w, w.acme.relisting, false, nil) },
+		"goes away": func(w *checkout) {
+			answered(w, hangUp, false, nil)
+			w.acme.connect("acme", "acme")
+		},
+	}
+	names := slices.Sorted(maps.Keys(steps))
+	rapid.Check(t, func(r *rapid.T) {
+		caps := rapid.SampledFrom([]string{"remote_agent", "enforce_readonly", "enforce_readonly close"}).Draw(r, "caps")
+		plan := rapid.SliceOfN(rapid.SampledFrom(names), 1, 4).Draw(r, "starts")
+		if !t.Run(caps+": "+strings.Join(plan, ", "), func(t *testing.T) {
+			w := newCheckout(t, strings.Fields(caps)...)
+			there := func() int { return w.acme.starts() - w.acme.count("close ") }
+			for _, name := range plan {
+				steps[name](w)
+				if n := there(); n < 0 || n > 1 {
+					t.Fatalf("%d sessions are there after %q: %v", n, name, w.acme.noted())
+				}
+				w.dispatched(w.acme.starts(), there() == 1)
+			}
+			if there() == 0 {
+				is(t, "a free use", w.start(nil), "session "+acmeSession)
+			}
+		}) {
+			r.Fatalf("%s: starts %q", caps, plan)
+		}
+	})
 }
 
 // keepsChanging has the runtime say hello with other abilities each time until stop.

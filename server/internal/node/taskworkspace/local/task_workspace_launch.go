@@ -25,6 +25,7 @@ type Launch struct {
 	use          string
 	taskDispatch bool
 	pinned       bool
+	refused      bool // KeepRefused
 }
 
 func LaunchFrom(ctx context.Context) *Launch {
@@ -49,6 +50,25 @@ func (b *Launch) BeforeDispatch(expectedID string) error {
 		return err
 	}
 	return nil
+}
+
+// NotDispatched is err, which refused the start before its command was dispatched. It takes a fresh start's intent back, so
+// that the use can start again. A nil b is a start outside a task workspace.
+func (b *Launch) NotDispatched(err error) error {
+	if b == nil || !b.Fresh() {
+		return err
+	}
+	return errors.Join(err, b.executor.RejectLaunch("", true))
+}
+
+// KeepRefused records session id as a fresh start's although the start is refused, as it may still run: the use stays taken
+// until the session has stopped, and the refusal goes to the caller as it is.
+func (b *Launch) KeepRefused(id string) error {
+	if !b.Fresh() {
+		return nil
+	}
+	b.refused = true
+	return b.executor.RecordLaunchSession(id)
 }
 
 // ClearConfirmedClosedLaunch releases a fresh launch receipt once its newly
@@ -91,6 +111,7 @@ func (e *Executor) startSession(ctx context.Context, req taskworkspace.Request, 
 		Task      string `json:"task_id"`
 		Launcher  string `json:"launcher"`
 		Async     bool   `json:"async"`
+		Readonly  bool   `json:"enforce_readonly"`
 	}
 	if err := json.Unmarshal(params, &in); err != nil {
 		return nil, err
@@ -101,7 +122,7 @@ func (e *Executor) startSession(ctx context.Context, req taskworkspace.Request, 
 	}
 	if j.Launch != nil {
 		if j.Launch.UseID == req.UseID {
-			if observed := e.ObservedLaunch(ctx); observed != nil {
+			if observed := e.observedFor(ctx, in.Readonly); observed != nil {
 				return sessionReply{observed}, nil
 			}
 			if e.launchStopped(ctx) {
@@ -137,7 +158,7 @@ func (e *Executor) startSession(ctx context.Context, req taskworkspace.Request, 
 		if rpcCode(err) == "backend_workspace_unsupported" {
 			return problem("unsupported")
 		}
-		if b.taskDispatch && j.Launch != nil && j.Launch.SessionID != "" {
+		if b.refused || b.taskDispatch && j.Launch != nil && j.Launch.SessionID != "" {
 			return nil, err // Desktop creation can succeed before its prompt is accepted.
 		}
 		if j.Launch != nil && (e.n.host.StartFailed(err) || rpcCode(err) == "backend_workspace_start_refused") {
@@ -151,7 +172,7 @@ func (e *Executor) startSession(ctx context.Context, req taskworkspace.Request, 
 			return problem("engine_start_failed")
 		}
 		if j.Launch != nil {
-			if observed := e.ObservedLaunch(ctx); observed != nil {
+			if observed := e.observedFor(ctx, in.Readonly); observed != nil {
 				return sessionReply{observed}, nil
 			}
 			return problem("operation_unknown", err)
@@ -295,6 +316,16 @@ func (e *Executor) ObservedLaunch(ctx context.Context) *proto.Session {
 		}
 	}
 	return nil
+}
+
+// observedFor is the session that answers a start asked again. One that says it may write answers no read-only start; the
+// read-only names are Claude Code's and Codex's.
+func (e *Executor) observedFor(ctx context.Context, readonly bool) *proto.Session {
+	s := e.ObservedLaunch(ctx)
+	if s != nil && readonly && !slices.Contains([]string{"", proto.ModeDefault, proto.ModePlan, "readonly", "read-only"}, s.PermissionMode) {
+		return nil
+	}
+	return s
 }
 
 // A disconnected engine or an empty inventory alone cannot release a checkout.

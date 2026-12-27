@@ -1845,6 +1845,9 @@ func (c *codexRemote) message(m codexMessage) {
 	}
 }
 
+// codexRequestKey fingerprints a JSON-RPC request id.
+func codexRequestKey(raw json.RawMessage) string { return codex.RequestKey(raw) }
+
 func remoteInteractionID(machine, instance, generation, thread string, id json.RawMessage) string {
 	return codexdaemon.InteractionID(machine, instance, generation, thread, codexRequestKey(id))
 }

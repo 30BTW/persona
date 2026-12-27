@@ -2,10 +2,12 @@ package sessionexec
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // startOpKeep is how long a finished op_id is answered from memory (matching the 24h held-start expiry). The session's
@@ -112,4 +114,15 @@ func (l *StartOps) State(opID string) (session string, running bool) {
 	default:
 		return op.session.SessionID, false
 	}
+}
+
+// MayHaveStarted is err, which refuses a start that its runtime had answered, with the outcome said to be unknown.
+func MayHaveStarted(err error) error {
+	refused, ok := errors.AsType[*rpc.Error](err)
+	if !ok {
+		return err
+	}
+	out := *refused
+	out.Data = mergeDeliveredUnknown(refused.Data)
+	return &out
 }

@@ -25,6 +25,7 @@ import (
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
 
+	"github.com/nwverse/persona/server/internal/imageorient"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -294,3 +295,9 @@ func runTool(ctx context.Context, name string, args ...string) bool {
 	}
 	return err == nil
 }
+
+// jpegThumbOrientation reads headers only, within the thumbnail source-size bound. Bad metadata means identity.
+func jpegThumbOrientation(src io.Reader) int { return imageorient.JPEG(src, thumbMaxSource) }
+
+// orientedThumb presents display coordinates to the scaler without allocating another full-size image.
+type orientedThumb = imageorient.Image

@@ -15,6 +15,7 @@ import (
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -449,7 +450,7 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 	defer n.runtimes.underWay.Begin(h.id(), p.SessionID)()
 	answered, err := n.startVisitorAs(ctx, h, before, p.SessionID, p.Cwd, p.Launcher)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, localws.LaunchFrom(ctx).NotDispatched(err)
 	}
 	if err := h.peer.CallWithCancelGrace(ctx, "session.start", params, &res, grace); err != nil {
 		_ = answered("", err)
@@ -519,7 +520,7 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 		}
 	}
 	if enforceRO && !h.isDaemon() && s.PermissionMode != "" && s.PermissionMode != proto.ModeDefault {
-		return nil, nil, readonlyStartUnsupported()
+		return nil, nil, n.refusedAnswer(ctx, h, p, s.SessionID, beforeOwned, readonlyStartUnsupported())
 	}
 	acceptedTranscript := runtimeextras.StartTranscriptPath(s.SessionID, row.Transcript, namesTranscript, n.transcriptPath)
 	started, err := n.listStartedAtGenWith(h, startGen, startCapGen, plainStartSeq, expectedPlainID, enforceRO, wantEnforceRO && !enforceRO, false, roWindowID, runtimeextras.OwnPredictionCount(roPredictedIDs, s.SessionID), s, row.Transcript, func(accepted *proto.Session) {
@@ -532,7 +533,7 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 		}
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, n.refusedAnswer(ctx, h, p, s.SessionID, beforeOwned, err)
 	}
 	roStartOK = enforceRO && roStartID != ""
 	if binding != nil && started.SessionID == inputSession {
@@ -545,6 +546,20 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 	}
 	instead := runtimereg.CleanInstead(res.Instead, func(effort string) bool { return validModes("", effort) == nil }, maxLauncherText)
 	return started, instead, nil
+}
+
+// refusedAnswer is err, which refuses a new start that h has answered with session id, for its caller. A session that a
+// read-only start made (before: the ones there already, nil for other starts) is closed, and err stays as it is. In a task
+// workspace any other keeps the workspace, as it may run, and err no longer says that nothing was delivered.
+func (n *Node) refusedAnswer(ctx context.Context, h *runtimeConn, p runtimeStartParams, id string, before map[string]bool, err error) error {
+	if p.Resume != "" || !runtimeIDRe.MatchString(id) || !sessionexec.ConfirmedNotDelivered(err) ||
+		before != nil && !n.readonlyExcludedID(h, before)(id) && h.closes() && n.closeUnattestedRuntimeSession(ctx, h, id) == nil || localws.LaunchFrom(ctx) == nil {
+		return err
+	}
+	if unsaved := localws.LaunchFrom(ctx).KeepRefused(id); unsaved != nil {
+		n.logf("runtime %s: refused start: session %s not in the workspace's receipt: %v", h.id(), id, unsaved)
+	}
+	return sessionexec.MayHaveStarted(err)
 }
 
 // recordAgyRuntimeStart persists an explicit Antigravity mode because the companion keeps it in memory only.
