@@ -435,6 +435,55 @@ nonisolated enum AssistantPickStore {
     }
 }
 
+/// Each hub group's assistant roster as last read, persisted the moment `managerRosters` changes rather than waiting for
+/// the minute-throttled full snapshot (#42652). A launch killed right after the first connection still resolves the picked
+/// assistant and its assistant-scoped caches offline. One file holds every group, so a hub is isolated by its group key;
+/// the write is synchronous for the same reason as `AssistantPickStore` (a test reads it back at once).
+nonisolated enum ManagerRosterStore {
+    private static let key = "assistant.managers"
+    /// The file's name in a test's state folder, one `StateCache` keeps as it is.
+    private static let fileName = "assistant-roster"
+
+    struct Record: Codable, Equatable, Sendable {
+        var managers: [HubManager]
+        var defaultID: String?
+    }
+
+    private static func file(_ folder: URL) -> URL { folder.appending(path: fileName + ".json") }
+
+    static func load(folder: URL?) -> [String: Record] {
+        if let folder {
+            return StateCache.load(fileName, as: [String: Record].self, in: folder) ?? [:]
+        }
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let records = try? JSON.decoder.decode([String: Record].self, from: data) else { return [:] }
+        return records
+    }
+
+    static func save(_ rosters: [String: ManagerRoster], folder: URL?) {
+        let records = rosters.mapValues { Record(managers: $0.managers, defaultID: $0.defaultID) }
+        let data = try? CacheWrites.encoder.encode(records)
+        if let folder {
+            guard let data else { return }
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? data.write(to: file(folder), options: .atomic)
+        } else if let data {
+            UserDefaults.standard.set(data, forKey: key)
+        } else {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
+    /// Drops every group's roster (Disconnect and Forget Hub): no old hub's assistant list may return at the next launch.
+    static func removeAll(folder: URL?) {
+        if let folder {
+            try? FileManager.default.removeItem(at: file(folder))
+        } else {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+}
+
 extension ManagerRoster {
     /// `AppModel.pushedBy` with the default manager's id, nil until a roster is read.
     static func pushed(by manager: String?, defaultID: String?) -> String? {
