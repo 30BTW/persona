@@ -92,6 +92,8 @@ export interface EvalContext {
   pins: AgentPins;
   interactions: Interaction[];
   now: number;
+  /** The active By repo view supplies catalog labels without loading discovery for other views. */
+  repositoryText?: (s: Session) => string | undefined;
 }
 
 /** Pluggable contract for extension-backed Search as Code (`search_as_code` capability). */
@@ -353,7 +355,7 @@ export function scopeHaystacks(s: Session, scope: SearchScope, ctx: EvalContext)
   const errText = [s.start_error, s.turn_error, failureReason(s), s.attention_reason, s.work?.phase === "blocked" ? s.work.line : ""]
     .filter(Boolean)
     .join(" · ");
-  const meta = [s.cwd, s.repo_root, s.branch, spaceLabel(s), s.slot_name, searchableHarnessLabel(s), sessionModelId(s), s.activity]
+  const meta = [s.cwd, s.repo_root, s.branch, spaceLabel(s), s.slot_name, searchableHarnessLabel(s), sessionModelId(s), s.activity, ctx.repositoryText?.(s)]
     .filter(Boolean)
     .join(" · ");
 

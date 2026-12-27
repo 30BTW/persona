@@ -220,6 +220,14 @@ func TestOrcaIsolatedWorktreeCreateRemove(t *testing.T) {
 	}
 }
 
+func TestOrcaIsolatedGroupedWorktree(t *testing.T) {
+	o := startOrcaIso(t)
+	n := o.node(t)
+	o.CheckGroupedWorktree(t, func(method string, p map[string]any) (map[string]any, error) {
+		return request(t, n, method, p)
+	}, func() map[string]proto.Workspace { return catalog(t, n) })
+}
+
 // #19323: a worktree pinned with Orca's own Pin (worktree.set {isPinned}, which the test sends as Orca's sidebar would)
 // is a pinned space of the catalog, and unpinned again after Orca's Unpin; reading it writes nothing.
 func TestOrcaIsolatedPinnedWorktree(t *testing.T) {

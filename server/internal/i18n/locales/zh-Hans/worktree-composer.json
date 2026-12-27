@@ -21,6 +21,7 @@
   "main_checkout": "不能删除仓库的主检出目录",
   "children": "请先移动或删除此工作树的子项",
   "update_delete": "请更新 Orca 后再删除工作区，以保护分支和归档钩子",
+  "update_folder_rename": "请更新 Orca 后再从 Persona 重命名文件夹工作区，或直接在 Orca 中重命名。",
   "deleting": "Orca 仍在删除此工作树，请刷新查看状态",
   "source_changed": "所选 GitHub 来源已变化，请重新选择",
   "branch_taken": "分支 {branch} 已在 {path} 检出",

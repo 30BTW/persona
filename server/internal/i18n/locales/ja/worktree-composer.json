@@ -21,6 +21,7 @@
   "main_checkout": "リポジトリのメインチェックアウトは削除できません",
   "children": "先にこのワークスペースの子項目を移動または削除してください",
   "update_delete": "ブランチとアーカイブフックを保護するため、削除前に Orca を更新してください",
+  "update_folder_rename": "Persona でフォルダーワークスペースの名前を変更するには、Orca を更新してください。Orca で直接変更することもできます。",
   "deleting": "Orca はまだこのワークツリーを削除中です。更新して状態を確認してください",
   "source_changed": "選択した GitHub の作成元が変わりました。選択し直してください",
   "branch_taken": "ブランチ {branch} は {path} でチェックアウト済みです",

@@ -1,5 +1,11 @@
 # Lessons: Android
 
+## Keep the distinguishing text in the action label (#43704)
+
+The worktree parent picker uses `JActionSheet`, which draws only the action label. A folder path in the
+subtitle left two worktrees with the same name indistinguishable. Include the host's group and project in the
+label and show the folder when labels still collide. Send only the selected workspace ID to the server.
+
 ## A local read must cover the Agent view for the same reply (#42093)
 
 Overview can return from a chat before its session list receives the read or the start of the next turn.

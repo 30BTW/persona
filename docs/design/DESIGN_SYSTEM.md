@@ -1238,6 +1238,11 @@ on upgrade; existing shared structured-question components and explicit decision
 
 - Web History (#10240) is an Agents destination for non-running sessions, grouped by local activity day. It shares folded sidebar state and visibility before filtering; day counts equal the displayed filtered rows, including only loaded content-search matches. The primary switch stays Assistant / Agents. Agents + offers New agent, New shell and Browse tabs; History never starts on a remembered terminal inventory (details in `docs/web/web.md`).
 
+- **Native project groups** (#43704). For people who already group projects in their host, Web and Android Agents
+  show the group name above the matching repositories. The workspace picker, search and action confirmations
+  use the same context to distinguish projects with similar names. Keep headings separate from editable names,
+  honor pinned workspaces and user folds, and keep the previous layout when the host supplies no group.
+
 - **Native workspace pins** (#9300): the Agents workspace tree shows a host-pinned workspace with the existing pin mark,
   ordered before its unpinned siblings (newest pin first, then the existing stable order). Its repository moves ahead
   of unpinned repositories. Match the exact machine/source/workspace identity, never the folder or project name; empty

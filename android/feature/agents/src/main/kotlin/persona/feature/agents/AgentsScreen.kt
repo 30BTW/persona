@@ -742,6 +742,9 @@ internal fun AgentsScreen(
                     }
                     is TreeGroupEntry -> item(entry.key, contentType = if (entry.space) "space" else "section") {
                         val group = entry.group
+                        if (entry.startsProjectGroup) JSectionHeader(
+                            group.workspaceProject?.group?.name ?: stringResource(R.string.agents_other_projects),
+                        )
                         LaunchedEffect(entry.key, page.pagination.counts.revision, page.settings.query, page.settings.quick, page.settings.grouping, group.projectCountGroupId) {
                             model.countGroup(group)
                         }
@@ -781,14 +784,10 @@ internal fun AgentsScreen(
                                 { sheet = false }, title = groupTitle, note = worktree.first.note(worktree.second))
                             AgentWorktreeLine(groupTitle, main = group.repo == RepoLevel.MainCheckout, folded = group.folded,
                                 onToggle = { model.fold(group) }, modifier = Modifier.repoCard(slot.first, slot.last), level = slot.level,
-                                branch = line?.branch, detached = line?.detached == true, tally = line?.tally?.let { tally ->
-                                    when (tally) {
-                                        WorktreeTally.Idle -> stringResource(persona.core.designsystem.R.string.designsystem_worktree_idle)
-                                        is WorktreeTally.Agents -> pluralStringResource(persona.core.designsystem.R.plurals.designsystem_tab_agents, tally.count, tally.count)
-                                    }
-                                }, quiet = entry.quiet, offline = line?.offline == true, pinned = line?.pinned == true,
+                                branch = line?.branch, detached = line?.detached == true, tally = line?.tally?.label(),
+                                quiet = entry.quiet, offline = line?.offline == true, pinned = line?.pinned == true,
                                 onLongClick = if (hasWorktreeActions) ({ sheet = true }) else null,
-                                empty = line?.emptyPin != null, actionsLabel = stringResource(R.string.agents_worktree_actions))
+                                empty = line?.emptyWorkspace != null, actionsLabel = stringResource(R.string.agents_worktree_actions))
                         } else if (entry.space) {
                             AgentsSpaceGroupHeader(
                                 entry = entry,
@@ -1374,6 +1373,12 @@ private fun AgentsRepositoryMenus(
         worktrees?.let { w -> w.targetOf(repo.rows.map { it.session })?.let { w.note(it) } }
     }
     return remember(actions, note) { AgentsRepositoryMenus(actions, note) }
+}
+
+@Composable
+private fun WorktreeTally.label(): String = when (this) {
+    WorktreeTally.Idle -> stringResource(persona.core.designsystem.R.string.designsystem_worktree_idle)
+    is WorktreeTally.Agents -> pluralStringResource(persona.core.designsystem.R.plurals.designsystem_tab_agents, count, count)
 }
 
 @Composable

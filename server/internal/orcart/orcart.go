@@ -48,7 +48,8 @@ type Client struct {
 	// logged. nil: silent. The auth token is never logged.
 	Log func(format string, args ...any)
 	// ReadOnly refuses, without sending, every method that could change Orca: only status.get, terminal.list,
-	// worktree.ps, agentActivity.marks, terminal.read, terminal.agentStatus, terminal.inspectProcess, session.tabs.listAll, the bots.* reads
+	// worktree.ps, projectGroup.list, repo.list, folderWorkspace.list, agentActivity.marks,
+	// terminal.read, terminal.agentStatus, terminal.inspectProcess, session.tabs.listAll, the bots.* reads
 	// (bots.roster, bots.list, bots.chats, bots.items.list) and the structured sessions' reads (agentSession.history, .item, .options,
 	// .currentRequests, .readVisual, .readVisualImage) go out (live checks against the user's own Orca).
 	ReadOnly bool
@@ -309,6 +310,7 @@ func gaveUp(ctx context.Context) bool {
 
 // readOnlyMethods are the calls a ReadOnly client makes.
 var readOnlyMethods = map[string]bool{"status.get": true, "terminal.list": true, "worktree.ps": true, "terminal.read": true,
+	"projectGroup.list": true, "repo.list": true, "folderWorkspace.list": true,
 	"terminal.agentStatus": true, "terminal.inspectProcess": true, "session.tabs.listAll": true, "bots.roster": true,
 	"bots.list": true, "bots.chats": true, "bots.items.list": true, "agentSession.history": true, "agentSession.item": true, "agentSession.options": true,
 	"agentSession.currentRequests": true, "agentSession.readVisual": true, "agentSession.readVisualImage": true,

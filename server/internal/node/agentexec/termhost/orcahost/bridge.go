@@ -282,7 +282,7 @@ func (b *Bridge) refresh(ctx context.Context) {
 	b.mu.Lock()
 	after := b.treesID
 	b.mu.Unlock()
-	trees, id, unchanged, err := b.c.Worktrees(ctx, after)
+	trees, id, unchanged, err := displayWorktrees(ctx, b.c, after)
 	running := !errors.Is(err, orcart.ErrNotRunning)
 	b.mu.Lock()
 	switch {

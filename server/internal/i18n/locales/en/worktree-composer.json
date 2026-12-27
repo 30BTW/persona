@@ -21,6 +21,7 @@
   "main_checkout": "The repository's main checkout cannot be deleted",
   "children": "Move or delete this workspace's children before deleting it",
   "update_delete": "Update Orca before deleting workspaces so branches and archive hooks are protected",
+  "update_folder_rename": "Update Orca to rename folder workspaces from Persona, or rename this one in Orca.",
   "deleting": "Orca is still deleting this worktree; refresh to check its status",
   "source_changed": "The selected GitHub source changed; select it again",
   "branch_taken": "Branch {branch} is already checked out at {path}",

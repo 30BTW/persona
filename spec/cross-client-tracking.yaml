@@ -1,5 +1,38 @@
 schema_version: 1
 items:
+  - id: workspace-project-groups
+    title: Preserve native project groups when choosing an Agent workspace
+    priority: P2
+    kind: feature
+    client_changes:
+      - Read the optional project group ID, display path and both host ranks from the workspace catalog.
+      - Use the group to find a project and to distinguish similar worktree targets. Keep pins and workspace identities intact.
+    impact: People who group projects on their computer can find the same projects in Agents.
+    rollout: Older clients ignore the placement. Older nodes keep the original flat list.
+    clients:
+      server:
+        status: shipped
+        note: The node joins local project and folder membership to the host catalog. Snapshots keep it offline.
+      web:
+        status: shipped
+        note: By repo, workspace search, New Agent and worktree actions show group context.
+      ios:
+        status: gap
+        note: The workspace list shows individual projects without native group headings.
+      android:
+        status: shipped
+        note: The Agents list and workspace picker show groups and support group search.
+      harmony:
+        status: gap
+        note: The project directory still groups by project alone.
+    exit_bar: All clients preserve native groups and target the selected workspace by identity.
+    evidence:
+      issues: [43704]
+      paths:
+        - server/internal/proto/workspaces.go
+        - server/internal/node/agentexec/termhost/orcahost/project_groups.go
+        - web/src/lib/workspace-projects.ts
+        - android/core/domain/src/main/kotlin/persona/core/domain/sort/WorkspaceProject.kt
   - id: orca-bot-rows
     title: Say on a bot's row what it is doing and needs, and open its own chat
     priority: P2

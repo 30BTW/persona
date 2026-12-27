@@ -1,5 +1,8 @@
 package proto
 
+// ProjectGroupID identifies one native project group within a machine and workspace source.
+type ProjectGroupID string
+
 // Workspace describes a host space independently of the agents running in it.
 // Node IDs are host-local (classic herdr's also per herdr session, herdr.QualifyID); the hub qualifies them by machine and
 // source.
@@ -13,8 +16,14 @@ type Workspace struct {
 	ProjectID      string `json:"project_id,omitempty"`
 	ProjectName    string `json:"project_name,omitempty"`
 	ProjectPath    string `json:"project_path,omitempty"`
-	IsMain         *bool  `json:"is_main,omitempty"`
-	Unread         *bool  `json:"unread,omitempty"`
+	// Project groups belong to a machine and source. The name includes any ancestor groups.
+	// Ranks start at one, first among groups on that host and then among projects in the group.
+	ProjectGroupID    ProjectGroupID `json:"project_group_id,omitempty"`
+	ProjectGroupName  string         `json:"project_group_name,omitempty"`
+	ProjectGroupOrder int            `json:"project_group_order,omitempty"`
+	ProjectOrder      int            `json:"project_order,omitempty"`
+	IsMain            *bool          `json:"is_main,omitempty"`
+	Unread            *bool          `json:"unread,omitempty"`
 	// PinnedAt is the host's native workspace pin time (RFC3339), absent when unpinned or unsupported. It belongs to
 	// this exact workspace, independently of Persona's session/project pins and Assistant directions.
 	PinnedAt string `json:"pinned_at,omitempty"`

@@ -14,6 +14,7 @@ import { getState, useStore } from "../lib/store";
 import type { Machine, Session } from "../lib/types";
 import { useWorkspaceCatalog, type WorkspaceCatalogSnapshot } from "../lib/workspace-catalog";
 import { refreshWorkspaceCatalog } from "../lib/workspace-catalog-more";
+import { groupedProjectLabel } from "../lib/workspace-projects";
 import type { WorkspaceTarget } from "../lib/workspace-target";
 import { closeWorktreeActions, worktreeActionsCurrent, type OwnedWorkspaceTarget, type ResolvedWorktreeAction, type WorktreeActionsRequest } from "../lib/worktree-actions";
 import { firstDirectWorktreeAgent, resolveWorktreeAction, worktreeActionKey, worktreeSafetyStamp, type WorktreeActionContext } from "../lib/worktree-actions-context";
@@ -53,6 +54,7 @@ export interface WorktreeActionsMenuViewProps {
   headerAsWritten: boolean;
   items: MenuItem[];
   renameName: string;
+  projectLabel?: string;
   machineName?: string;
   model: WorktreeMutationLike;
   onClose: () => void;
@@ -244,6 +246,7 @@ export function WorktreeActionsMenuView({
   headerAsWritten,
   items,
   renameName,
+  projectLabel,
   machineName,
   model,
   onClose,
@@ -261,10 +264,10 @@ export function WorktreeActionsMenuView({
           header={header} headerAsWritten={headerAsWritten} items={items} />)}
     {view === "rename" && (renderRenameDialog
       ? renderRenameDialog({ target, name: renameName, model, onClose, dialogKey: viewKey })
-      : <RenameWorktreeDialog key={viewKey} target={target} name={renameName} model={model as WorktreeMutation} onClose={onClose} />)}
+      : <RenameWorktreeDialog key={viewKey} target={target} name={renameName} projectLabel={projectLabel} model={model as WorktreeMutation} onClose={onClose} />)}
     {(view === "delete" || view === "close") && (renderDeleteDialog
       ? renderDeleteDialog({ target, machineName, closeOnly: view === "close", model, onClose, dialogKey: `${viewKey ?? ""}:${view}` })
-      : <DeleteWorktreeDialog key={`${viewKey ?? ""}:${view}`} target={target} machineName={machineName} closeOnly={view === "close"} model={model as WorktreeMutation} onClose={onClose} />)}
+      : <DeleteWorktreeDialog key={`${viewKey ?? ""}:${view}`} target={target} projectLabel={projectLabel} machineName={machineName} closeOnly={view === "close"} model={model as WorktreeMutation} onClose={onClose} />)}
   </>;
 }
 
@@ -607,6 +610,7 @@ function WorktreeActionsBody({
     headerAsWritten: Boolean(context.workspace?.title || target.label),
     items,
     renameName: context.workspace?.title || target.label || "",
+    projectLabel: groupedProjectLabel(context.workspace),
     machineName: context.machine?.name,
     model,
     onClose: close,

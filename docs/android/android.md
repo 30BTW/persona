@@ -552,9 +552,11 @@ Android yet.
   heading and the space page) offers **New worktree…**, as the web's space menu. A line or space is an Orca worktree when
   every Orca session in it runs in the same one (`Session.orcaWorktreeId`: the terminal's `workspace_id`, a chat's
   `space_id`) and the hub's workspace catalog lists it (`AgentsWorkspaceCatalog.orcaRows`, read with the repository rows
-  every 60 s while the page is shown, also for Orca computers without Paseo; they never join the repository grouping, but
-  a worktree pinned in Orca lends its pin to the line at its folder and stays listed while empty, in the hub's `pin_order`,
-  #19323; `AgentsWorkspaceCatalog.listed`).
+  every 60 s while the page is shown, also for Orca computers without Paseo). A worktree pinned in Orca lends its pin
+  to the line at its folder and stays listed while empty, in the hub's `pin_order` (#19323).
+- **Project groups** (#43704). A grouped Git worktree can also appear while empty. The repository list and New Agent
+  picker show host group names and support finding a workspace by group. Group and project positions come from the node.
+  Pins retain priority. A group name never becomes part of a rename or changes the target of a worktree action.
 - **Empty pins** (#42023). A pinned worktree with no sessions shows **No sessions**. When the existing menu
   has visible actions, tapping or holding the row opens it. The target comes from the pin's machine, source ID
   and folder. A failed refresh keeps the pin visible for reference and suspends changes until a successful read.
