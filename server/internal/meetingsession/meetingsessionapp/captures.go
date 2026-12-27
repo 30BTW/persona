@@ -101,11 +101,11 @@ func (s *Service) ProjectCaptureSnapshot(domainID meetingsessionwire.DomainID, t
 	}
 	p.TopicCount = topics
 	p.HighlightCount = highlights
-	p.ArtifactCount = len(artifactNs)
 	seen := make(map[int]struct{}, len(artifactNs))
 	for _, n := range artifactNs {
 		seen[n] = struct{}{}
 	}
+	p.ArtifactCount = len(seen)
 	s.captureArtifacts[domainID] = seen
 	p.State = meetingsessionwire.CaptureStateActive
 	s.bumpCaptureRevisionLocked(p)

@@ -125,7 +125,9 @@ func (s *Service) GuestRecord(ctx context.Context, session string) (meetingsessi
 	if guest == nil {
 		return meetingsessionwire.GuestRecord{}, false, nil
 	}
-	return *guest, true, nil
+	out := *guest
+	out.Tools = slices.Clone(guest.Tools)
+	return out, true, nil
 }
 
 // GuestKindOf returns the guest record's closed kind ("" for a plain extension-opened guest) for machine's session.
@@ -193,12 +195,13 @@ func (s *Service) PutGuest(ctx context.Context, session string, guest meetingses
 	}
 	now := s.clock.Now().UTC()
 	for key, existing := range s.guests {
-		if existing.Kind != meetingsessionwire.GuestKindMeeting && now.Sub(existing.At) > guestKeep {
+		if existing == nil || (existing.Kind != meetingsessionwire.GuestKindMeeting && now.Sub(existing.At) > guestKeep) {
 			delete(s.guests, key)
 		}
 	}
 	guest.At = now
 	row := guest
+	row.Tools = slices.Clone(guest.Tools)
 	s.guests[session] = &row
 	return s.saveGuestsLocked(ctx)
 }

@@ -168,6 +168,11 @@ func (s *Service) loadGuestsLocked(ctx context.Context) error {
 	if m == nil {
 		m = map[string]*meetingsessionwire.GuestRecord{}
 	}
+	for key, rec := range m {
+		if rec == nil {
+			delete(m, key)
+		}
+	}
 	s.guests = m
 	s.guestLoaded = true
 	return nil

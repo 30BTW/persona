@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/meetingsession/meetingsessionapp"
 	"github.com/nwverse/persona/server/internal/meetingsessionwire"
+	"pgregory.net/rapid"
 )
 
 func newCaptureService(t *testing.T) (*meetingsessionapp.Service, *fakeClock) {
@@ -372,4 +373,67 @@ func TestCaptureProjectionConcurrent(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+func TestProjectCaptureSnapshotDeduplicatesArtifactCount(t *testing.T) {
+	t.Parallel()
+	s, _ := newCaptureService(t)
+	s.ProjectCaptureSnapshot("rec-dup", 2, 3, []int{1, 2, 1, 3, 2}, false)
+	got, ok := s.CaptureOf("rec-dup")
+	if !ok {
+		t.Fatal("capture must exist")
+	}
+	if got.ArtifactCount != 3 {
+		t.Fatalf("ArtifactCount with duplicate snapshot IDs = %d, want 3", got.ArtifactCount)
+	}
+	// Upserting an already-seen ID keeps 3; a fresh ID advances to 4.
+	s.ProjectCaptureArtifact("rec-dup", 2)
+	got, _ = s.CaptureOf("rec-dup")
+	if got.ArtifactCount != 3 {
+		t.Fatalf("ArtifactCount after existing ID = %d, want 3", got.ArtifactCount)
+	}
+	s.ProjectCaptureArtifact("rec-dup", 4)
+	got, _ = s.CaptureOf("rec-dup")
+	if got.ArtifactCount != 4 {
+		t.Fatalf("ArtifactCount after new ID = %d, want 4", got.ArtifactCount)
+	}
+}
+
+func TestProjectCaptureArtifactCountProperty(t *testing.T) {
+	t.Parallel()
+	rapid.Check(t, func(rt *rapid.T) {
+		s, _ := newCaptureService(t)
+		const dom = meetingsessionwire.DomainID("rec-prop")
+		seen := map[int]struct{}{}
+		steps := rapid.IntRange(1, 20).Draw(rt, "steps")
+		for range steps {
+			switch rapid.IntRange(0, 2).Draw(rt, "op") {
+			case 0:
+				nums := rapid.SliceOfN(rapid.IntRange(0, 8), 0, 12).Draw(rt, "snapshotNs")
+				s.ProjectCaptureSnapshot(dom, 1, 1, nums, false)
+				seen = map[int]struct{}{}
+				for _, n := range nums {
+					seen[n] = struct{}{}
+				}
+			case 1:
+				n := rapid.IntRange(0, 8).Draw(rt, "artifactN")
+				s.ProjectCaptureArtifact(dom, n)
+				seen[n] = struct{}{}
+			case 2:
+				s.ProjectCaptureEnd(dom)
+				seen = map[int]struct{}{}
+				if _, ok := s.CaptureOf(dom); ok {
+					rt.Fatalf("ended capture must not exist")
+				}
+				continue
+			}
+			got, ok := s.CaptureOf(dom)
+			if !ok {
+				rt.Fatalf("active capture missing")
+			}
+			if got.ArtifactCount != len(seen) {
+				rt.Fatalf("ArtifactCount = %d, want unique set size %d", got.ArtifactCount, len(seen))
+			}
+		}
+	})
 }

@@ -259,7 +259,14 @@ func (s *Service) TurnAgentRunning(ctx context.Context, machine string) (bool, e
 	}
 	prefix := s.canonicalMachine(machine) + "/"
 	for key, rec := range s.turns {
-		if strings.HasPrefix(key, prefix) && !rec.Persona && rec.EndedAt.IsZero() {
+		if rec == nil || !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		turn, fail := decodeTurn(*rec)
+		if fail != nil {
+			continue
+		}
+		if !turn.IsPersona() && turn.IsOpen() {
 			return true, nil
 		}
 	}

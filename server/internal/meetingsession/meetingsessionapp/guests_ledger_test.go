@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/meetingsession/meetingsessionapp"
 	"github.com/nwverse/persona/server/internal/meetingsessionwire"
+	"pgregory.net/rapid"
 )
 
 func putGuest(t *testing.T, s *meetingsessionapp.Service, ctx context.Context, id string, rec meetingsessionwire.GuestRecord) {
@@ -384,4 +385,111 @@ func TestGuestJSONShapeMatchesHistoricalBook(t *testing.T) {
 	if got := s.EffectiveGuestSession(ctx, "server", "dm-old"); got != "rt-old" {
 		t.Fatalf("legacy runtime resolution = %q, want rt-old", got)
 	}
+}
+
+func TestPutGuestPrunesNullEntriesAndClonesTools(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore()
+	store.seed(meetingsessionapp.GuestsKey, `{"corrupt-null":null,"existing":{"machine_id":"m","tools":["safe_tool"],"at":"2026-12-18T12:00:00Z"}}`)
+	s := newTestService(t, store, newFakeClock(appBase))
+
+	// PutGuest must not panic on persisted null entries and must clone the caller's Tools slice.
+	callerTools := []string{"tool_a", "tool_b"}
+	if err := s.PutGuest(ctx, "ph", meetingsessionwire.GuestRecord{
+		MachineID: "m",
+		Tools:     callerTools,
+	}); err != nil {
+		t.Fatalf("PutGuest with persisted null entry failed: %v", err)
+	}
+	callerTools[0] = "tampered_caller"
+
+	// A persisted null entry must not block adopting that id as a runtime session.
+	if err := s.AdoptGuestRuntime(ctx, "m", "ph", "corrupt-null"); err != nil {
+		t.Fatalf("AdoptGuestRuntime over persisted null entry failed: %v", err)
+	}
+
+	// GuestRecord must return a cloned Tools slice so mutating it does not alter stored permissions.
+	rec, ok, err := s.GuestRecord(ctx, "ph")
+	if err != nil || !ok {
+		t.Fatalf("GuestRecord(ph) = %+v, %v, %v", rec, ok, err)
+	}
+	if len(rec.Tools) != 2 || rec.Tools[0] != "tool_a" || rec.Tools[1] != "tool_b" {
+		t.Fatalf("stored Tools mutated by caller slice: %v", rec.Tools)
+	}
+	rec.Tools[0] = "tampered_reader"
+
+	again, ok, err := s.GuestOf(ctx, "m", "ph")
+	if err != nil || !ok {
+		t.Fatalf("GuestOf(ph) = %v, %v, %v", again, ok, err)
+	}
+	if len(again) != 2 || again[0] != "tool_a" || again[1] != "tool_b" {
+		t.Fatalf("stored Tools mutated via GuestRecord return value: %v", again)
+	}
+}
+
+func TestAdoptGuestRuntimePersistedEntriesProperty(t *testing.T) {
+	t.Parallel()
+	rapid.Check(t, func(rt *rapid.T) {
+		ctx := context.Background()
+		store := newFakeStore()
+		rows := map[string]any{
+			"ph": map[string]any{
+				"machine_id": "m",
+				"tools":      []string{"meeting_lines"},
+				"at":         appBase.Format(time.RFC3339),
+			},
+		}
+		extra := rapid.IntRange(0, 4).Draw(rt, "extra")
+		for i := range extra {
+			id := fmt.Sprintf("other-%d", i)
+			if rapid.Bool().Draw(rt, "extraNull") {
+				rows[id] = nil
+			} else {
+				rows[id] = map[string]any{
+					"machine_id": "m",
+					"tools":      []string{"t"},
+					"at":         appBase.Format(time.RFC3339),
+				}
+			}
+		}
+		targetState := rapid.SampledFrom([]string{"absent", "null", "occupied"}).Draw(rt, "targetState")
+		switch targetState {
+		case "null":
+			rows["rt-target"] = nil
+		case "occupied":
+			rows["rt-target"] = map[string]any{
+				"machine_id": "m",
+				"tools":      []string{"other_tool"},
+				"at":         appBase.Format(time.RFC3339),
+			}
+		}
+		raw, err := json.Marshal(rows)
+		if err != nil {
+			rt.Fatal(err)
+		}
+		store.seed(meetingsessionapp.GuestsKey, string(raw))
+		// Fresh service calling AdoptGuestRuntime directly after restart without PutGuest.
+		s := meetingsessionapp.NewService(store, meetingsessionapp.WithClock(newFakeClock(appBase)))
+
+		err = s.AdoptGuestRuntime(ctx, "m", "ph", "rt-target")
+		if targetState == "occupied" {
+			if err == nil {
+				rt.Fatal("AdoptGuestRuntime must refuse legitimately occupied runtime id")
+			}
+			if got := s.EffectiveGuestSession(ctx, "m", "ph"); got != "ph" {
+				rt.Fatalf("refused adoption mutated placeholder target to %q", got)
+			}
+			return
+		}
+		if err != nil {
+			rt.Fatalf("AdoptGuestRuntime(%s) failed: %v", targetState, err)
+		}
+		if got := s.EffectiveGuestSession(ctx, "m", "ph"); got != "rt-target" {
+			rt.Fatalf("EffectiveGuestSession = %q, want rt-target", got)
+		}
+		rec, ok, err := s.GuestRecord(ctx, "rt-target")
+		if err != nil || !ok || len(rec.Tools) != 1 || rec.Tools[0] != "meeting_lines" {
+			rt.Fatalf("adopted mirror = %+v, %v, %v", rec, ok, err)
+		}
+	})
 }

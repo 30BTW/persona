@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/meetingsession"
 	"github.com/nwverse/persona/server/internal/meetingsession/meetingsessionapp"
 	"github.com/nwverse/persona/server/internal/meetingsessionwire"
+	"pgregory.net/rapid"
 )
 
 var appBase = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
@@ -567,6 +568,102 @@ func TestServiceJustMeSurvivesMachineAbsorption(t *testing.T) {
 		}
 		if snap.JustMe == nil || !snap.JustMe.Started {
 			t.Fatalf("collision must keep newer absorbed Just-me mark, got %+v", snap.JustMe)
+		}
+	})
+}
+
+func TestTurnAgentRunningIgnoresMalformedPersistedRows(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore()
+	// Missing session_id fails decodeTurn; sweepTurnsLocked preserves malformed rows untouched.
+	store.seed(meetingsessionapp.TurnsKey, `{
+		"m1/bad-row": {"machine_id":"m1","started":true}
+	}`)
+	s := newTestService(t, store, newFakeClock(appBase))
+
+	if running, err := s.TurnRunning(ctx, "m1", "bad-row"); err != nil || running {
+		t.Fatalf("TurnRunning(m1, bad-row) = %v, %v; want false, nil", running, err)
+	}
+	if running, err := s.TurnAgentRunning(ctx, "m1"); err != nil || running {
+		t.Fatalf("TurnAgentRunning(m1) on malformed row = %v, %v; want false, nil", running, err)
+	}
+
+	// A valid open non-Persona turn on the same machine must still report true.
+	if _, err := s.TurnSent(ctx, "m1", "good-row", "rec-1", false); err != nil {
+		t.Fatal(err)
+	}
+	if running, err := s.TurnAgentRunning(ctx, "m1"); err != nil || !running {
+		t.Fatalf("TurnAgentRunning(m1) with valid open turn = %v, %v; want true, nil", running, err)
+	}
+}
+
+func TestTurnAgentRunningProperty(t *testing.T) {
+	t.Parallel()
+	rapid.Check(t, func(rt *rapid.T) {
+		ctx := context.Background()
+		store := newFakeStore()
+		clock := newFakeClock(appBase)
+		canon := func(m string) string {
+			if m == "m1-old" {
+				return "m1"
+			}
+			return m
+		}
+		rows := map[string]any{}
+		wantOpen := map[string]bool{}
+		count := rapid.IntRange(1, 12).Draw(rt, "rows")
+		for i := range count {
+			m := rapid.SampledFrom([]string{"m1", "m1-old", "m2"}).Draw(rt, "machine")
+			sid := "s-" + itoa(i)
+			key := m + "/" + sid
+			kind := rapid.IntRange(0, 5).Draw(rt, "kind")
+			switch kind {
+			case 0: // valid open non-Persona turn (within RunMax)
+				rows[key] = map[string]any{
+					"machine_id": m, "session_id": sid, "recording": "rec-" + itoa(i),
+					"sent_at": appBase.Add(-time.Minute).Format(time.RFC3339), "started": true,
+				}
+				wantOpen[canon(m)] = true
+			case 1: // valid ended non-Persona turn
+				rows[key] = map[string]any{
+					"machine_id": m, "session_id": sid, "recording": "rec-" + itoa(i),
+					"sent_at":  appBase.Add(-5 * time.Minute).Format(time.RFC3339),
+					"started":  true,
+					"ended_at": appBase.Add(-time.Minute).Format(time.RFC3339),
+				}
+			case 2: // valid open Persona turn (excluded from TurnAgentRunning)
+				rows[key] = map[string]any{
+					"machine_id": m, "session_id": sid, "recording": "rec-" + itoa(i),
+					"sent_at": appBase.Add(-time.Minute).Format(time.RFC3339), "started": true, "persona": true,
+				}
+			case 3: // malformed: missing session_id
+				rows[key] = map[string]any{"machine_id": m, "started": true}
+			case 4: // malformed: missing machine_id
+				rows[key] = map[string]any{
+					"session_id": sid, "recording": "rec-" + itoa(i),
+					"sent_at": appBase.Add(-time.Minute).Format(time.RFC3339), "started": true,
+				}
+			case 5: // persisted JSON null entry
+				rows[key] = nil
+			}
+		}
+		raw, err := json.Marshal(rows)
+		if err != nil {
+			rt.Fatal(err)
+		}
+		store.seed(meetingsessionapp.TurnsKey, string(raw))
+		s := meetingsessionapp.NewService(store,
+			meetingsessionapp.WithClock(clock),
+			meetingsessionapp.WithCanonicalMachine(canon),
+		)
+		for _, target := range []string{"m1", "m1-old", "m2", "m3"} {
+			got, err := s.TurnAgentRunning(ctx, target)
+			if err != nil {
+				rt.Fatalf("TurnAgentRunning(%q) error: %v", target, err)
+			}
+			if got != wantOpen[canon(target)] {
+				rt.Fatalf("TurnAgentRunning(%q) = %v, want %v (rows=%s)", target, got, wantOpen[canon(target)], raw)
+			}
 		}
 	})
 }
