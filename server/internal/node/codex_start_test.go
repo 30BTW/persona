@@ -225,9 +225,7 @@ func TestCodexStartUsesThePurposeModel(t *testing.T) {
 	withCodexLaunchers(t, map[string][]string{"cx": {"codex", "--model=old", "-c", "model_reasoning_effort=low"}})
 	n, _, _, _ := codexStartHerdr(t, 0)
 	_, err := request(t, n, "session.start", map[string]any{"cwd": "~/proj", "launcher": "cx", "prompt": "hello", "model": "purpose-model"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	want := []string{"codex", "-c", "model_reasoning_effort=low", "--model", "purpose-model"}
 	if strings.Join(ran, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("runs %q, want %q", ran, want)
@@ -253,9 +251,7 @@ func TestCodexStartKeepsPinWhenLauncherDefaultChanges(t *testing.T) {
 					_, err := request(t, n, "session.start", map[string]any{
 						"cwd": "~/proj", "launcher": "cx", "prompt": "hello", "model": tc.model,
 					})
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 					if !slices.Equal(ran, tc.want) {
 						t.Fatalf("runs %q, want %q", ran, tc.want)
 					}
@@ -301,9 +297,7 @@ func TestCodexPromptOnlyTaskKeepsLauncherPermissions(t *testing.T) {
 		"cwd": "~/proj", "launcher": "task-codex", "permission_mode": "default",
 		"prompt": "Inspect the project. Do not edit files, commit, or make external changes.",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !slices.Equal(ran, args) {
 		t.Fatalf("prompt-only launch changed runtime permissions: %q, want %q", ran, args)
 	}
@@ -344,9 +338,7 @@ func TestCodexStartPermissionModes(t *testing.T) {
 			_, err := request(t, n, "session.start", map[string]any{
 				"cwd": "~/proj", "launcher": launcher, "permission_mode": tc.mode, "prompt": "Inspect the project",
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			want := append(base, tc.want...)
 			if tc.mode == "plan" {
 				want = wantReadonlyReports(want, n.bin)
@@ -424,9 +416,7 @@ func TestCodexStartBypassLauncherArguments(t *testing.T) {
 			// Native starts read shell rc files; keep the fake launcher away from the user's rc.
 			t.Setenv("ZDOTDIR", dir)
 			self, err := os.Executable()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			n.bin = filepath.Join(dir, "personad")
 			writeFile(t, n.bin, "#!/bin/sh\nNODE_TEST_LAUNCH=1 exec "+shellQuote(self)+" \"$@\"\n")
 			if err := os.Chmod(n.bin, 0o755); err != nil {
@@ -448,16 +438,12 @@ func TestCodexStartBypassLauncherArguments(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			ln, err := n.listenOnce(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer ln.Close()
 			_, err = request(t, n, "session.start", map[string]any{
 				"cwd": "~/proj", "launcher": launcher, "permission_mode": tc.mode, "prompt": "Inspect the project",
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			file := filepath.Join(dir, "start.json")
 			b, _ := json.Marshal(codexStartFile{Argv: ran, Prompt: "Inspect the project"})
 			writeFile(t, file, string(b))
@@ -468,9 +454,7 @@ func TestCodexStartBypassLauncherArguments(t *testing.T) {
 				t.Fatalf("codex-start: %v: %s", err, out)
 			}
 			got, err := os.ReadFile(os.Getenv("OUT"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			want := append(slices.Clone(tc.want), "--", "Inspect the project")
 			if string(got) != strings.Join(want, "\n")+"\n" {
 				t.Errorf("executed args %q, want %q", strings.Split(strings.TrimSuffix(string(got), "\n"), "\n"), want)
@@ -543,9 +527,7 @@ func TestCodexStartFailures(t *testing.T) {
 func codexTrustDialogs(t *testing.T) map[string]string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", "codexstart", "trust-0.167.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return map[string]string{
 		"0.167": string(b),
 		"0.163": "  Trust this folder? Codex can read, edit, and run files here.\n\n› 1. Trust and continue\n  2. Quit\n\n  enter continue · esc quit\n",
@@ -589,9 +571,7 @@ func TestCodexStartTrustsTheFolder(t *testing.T) {
 			// The rollout only comes 2 s after the command: the start waits on, and the dialog stays until it is answered.
 			f.screenSteps("w1:p2", isKeys("enter"), dialog, "› Ask Codex to do anything\n")
 			res, err := request(t, n, "session.start", map[string]any{"cwd": "~/proj", "launcher": "codex", "prompt": "hello"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if s := decodeSessions(t, []any{res["session"]})[0]; s.SessionID != startThread {
 				t.Errorf("answered %+v", s)
 			}
@@ -660,9 +640,7 @@ func TestCodexStartThroughASymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := request(t, n, "session.start", map[string]any{"cwd": "~/link", "launcher": "codex", "prompt": "hello", "workspace_id": "w1"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if s := decodeSessions(t, []any{res["session"]})[0]; s.SessionID != startThread {
 		t.Errorf("answered %+v", s)
 	}
@@ -702,9 +680,7 @@ func TestCodexStartHelper(t *testing.T) {
 		t.Fatalf("%v: %s", err, b)
 	}
 	got, err := os.ReadFile(out)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if string(got) != "--|"+specialPrompt {
 		t.Errorf("passed %q", got)
 	}

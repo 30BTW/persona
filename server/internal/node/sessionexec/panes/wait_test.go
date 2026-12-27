@@ -126,16 +126,22 @@ func TestAttachedRowsAreForgottenAfterAnHour(t *testing.T) {
 	}
 }
 
-// Two starts of one pane share its mark (MarkStarting).
-func TestTheFirstStartToEndEndsTheMark(t *testing.T) {
-	var b PaneBook
-	b.MarkStarting("p")
-	b.MarkStarting("p")
-	if waiting, starting := b.Counts(); waiting != 0 || starting != 1 {
-		t.Fatalf("%d waiting, %d starting", waiting, starting)
-	}
-	if b.EndStarting("p"); b.Starting("p") || len(b.rows) != 0 {
-		t.Fatalf("starting %v, rows %v", b.Starting("p"), b.rows)
+// Two starts of one pane, whichever ends first: the pane is being opened until both have ended.
+func TestAStartEndsOnlyItself(t *testing.T) {
+	for _, order := range [][2]int{{0, 1}, {1, 0}} {
+		var b PaneBook
+		starts := []*Start{b.MarkStarting("p"), b.MarkStarting("p")}
+		first, last := starts[order[0]], starts[order[1]]
+		b.EndStarting(first)
+		if b.EndStarting(first); !b.Starting("p") || b.Starting("p2") {
+			t.Fatalf("start %d ended: p opening %v, p2 opening %v", order[0], b.Starting("p"), b.Starting("p2"))
+		}
+		if _, starting := b.Counts(); starting != 1 {
+			t.Fatalf("%d starts under way, want 1", starting)
+		}
+		if b.EndStarting(last); b.Starting("p") || len(b.starts) != 0 {
+			t.Fatalf("both ended: opening %v, kept %v", b.Starting("p"), b.starts)
+		}
 	}
 }
 
@@ -143,13 +149,13 @@ func TestTheFirstStartToEndEndsTheMark(t *testing.T) {
 type paneModel struct {
 	bound, manual, claims, thread, grants map[string]string
 	waits                                 map[string]*Wait
-	starting                              map[string]bool
+	starting                              map[*Start]string // each start's pane
 	at                                    map[string]time.Time
 }
 
 func newPaneModel() *paneModel {
 	return &paneModel{bound: map[string]string{}, manual: map[string]string{}, claims: map[string]string{}, thread: map[string]string{},
-		grants: map[string]string{}, waits: map[string]*Wait{}, starting: map[string]bool{}, at: map[string]time.Time{}}
+		grants: map[string]string{}, waits: map[string]*Wait{}, starting: map[*Start]string{}, at: map[string]time.Time{}}
 }
 
 func (m *paneModel) unbind(pane, session string) {
@@ -213,8 +219,13 @@ func (m *paneModel) check(t *rapid.T, op string, b *PaneBook, g *paneGrantLog, r
 		}
 	}
 	for pane, r := range b.rows {
-		if r == (paneRow{}) || r.starting != m.starting[pane] || b.Starting(pane) != m.starting[pane] {
-			t.Fatalf("after %s: row of %s %+v, starting %v", op, pane, r, m.starting[pane])
+		if r == (paneRow{}) {
+			t.Fatalf("after %s: kept an empty row of %s", op, pane)
+		}
+	}
+	for _, pane := range []string{"p1", "p2", "p3"} {
+		if want := slices.Contains(slices.Collect(maps.Values(m.starting)), pane); b.Starting(pane) != want {
+			t.Fatalf("after %s: %s is being opened %v, want %v", op, pane, !want, want)
 		}
 	}
 }
@@ -227,7 +238,8 @@ func TestPaneBookMatchesOneMapForEachColumn(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		b, m, now := &PaneBook{}, newPaneModel(), testBegan
 		g := &paneGrantLog{book: b, held: map[string]string{}}
-		var rows []*Wait // every row ever made: a look or a message may still hold one that is gone
+		var rows []*Wait    // every row ever made: a look or a message may still hold one that is gone
+		var starts []*Start // every start, ended or not
 		row := func(id, pane string, manual bool) *Wait {
 			w := testWait(id, pane, manual)
 			rows = append(rows, w)
@@ -274,11 +286,17 @@ func TestPaneBookMatchesOneMapForEachColumn(t *testing.T) {
 					}
 				}
 			case "opening":
-				b.MarkStarting(p)
-				m.starting[p] = true
+				start := b.MarkStarting(p)
+				if m.starting[start] != "" {
+					t.Fatalf("two starts of %s share one mark", p)
+				}
+				starts, m.starting[start] = append(starts, start), p
 			case "opened":
-				b.EndStarting(p)
-				delete(m.starting, p)
+				if len(starts) > 0 {
+					start := rapid.SampledFrom(starts).Draw(t, "start")
+					b.EndStarting(start)
+					delete(m.starting, start)
+				}
 			case "claim":
 				free := !m.taken(m.bound, p, s) && !m.claimed(p, s)
 				if b.Claim(p, s) != free {

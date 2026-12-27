@@ -369,9 +369,9 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	}
 	pane := created.Pane.String()
 	n.mu.Lock()
-	n.panes.MarkStarting(pane) // no guessing a thread for it meanwhile (setAgentsAt)
+	opening := n.panes.MarkStarting(pane) // no guessing a thread for it meanwhile (setAgentsAt)
 	n.mu.Unlock()
-	defer func() { n.mu.Lock(); n.panes.EndStarting(pane); n.mu.Unlock() }()
+	defer func() { n.mu.Lock(); n.panes.EndStarting(opening); n.mu.Unlock() }()
 	began := time.Now()
 	if err := n.settleShell(ctx, pane); err != nil { // the fresh shell at rest first (shellsettle.go, #2570)
 		return nil, n.startTabFailed(ctx, launch, created, ws, anchor, err)

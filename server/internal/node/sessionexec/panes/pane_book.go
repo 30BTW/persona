@@ -33,15 +33,18 @@ type PaneBook struct {
 	rows     map[string]paneRow  // by pane; an empty row is not kept
 	attached map[string]attached // waiting row's id → the thread it became
 	claims   map[string]string   // thread → the pane whose start has claimed it but not bound it yet
+	starts   map[*Start]struct{} // the Codex starts under way
 }
+
+// Start is one Codex start's hold on the pane it opens. Two starts can be in one pane, and each ends only its own.
+type Start struct{ pane string }
 
 // paneRow is what the book has of one pane. Each column ends by its own operation: ending the binding leaves the others
 // to the flow that wrote them.
 type paneRow struct {
-	session  string // bound to the pane
-	wait     *Wait  // its Codex has no known thread yet
-	manual   string // the thread attached to a Codex the user opened, only while that Codex still runs in the pane
-	starting bool   // a Codex start is opening it
+	session string // bound to the pane
+	wait    *Wait  // its Codex has no known thread yet
+	manual  string // the thread attached to a Codex the user opened, only while that Codex still runs in the pane
 }
 
 type attached struct {
@@ -177,17 +180,14 @@ func (b *PaneBook) Waits() []*Wait {
 	return waits
 }
 
-// Counts are how many panes have a waiting row and how many a start is opening.
+// Counts are how many panes have a waiting row, and how many starts are under way.
 func (b *PaneBook) Counts() (waiting, starting int) {
 	for _, r := range b.rows {
 		if r.wait != nil {
 			waiting++
 		}
-		if r.starting {
-			starting++
-		}
 	}
-	return waiting, starting
+	return waiting, len(b.starts)
 }
 
 // AddWait gives w's pane to w, a Codex Persona just started in it, and the start's token to the row. It returns the row
@@ -291,21 +291,28 @@ func (b *PaneBook) DropManual(grants PaneGrants, pane string) {
 	b.ReleaseIf(grants, pane, thread)
 }
 
-// MarkStarting says that a Codex start is opening pane, so no thread is guessed for it meanwhile. It is one mark, not a
-// count: the first EndStarting ends it for every start of the pane.
-func (b *PaneBook) MarkStarting(pane string) { b.setStarting(pane, true) }
-
-// EndStarting ends the mark of MarkStarting.
-func (b *PaneBook) EndStarting(pane string) { b.setStarting(pane, false) }
-
-func (b *PaneBook) setStarting(pane string, on bool) {
-	r := b.rows[pane]
-	r.starting = on
-	b.put(pane, r)
+// MarkStarting says that a Codex start is opening pane, so no thread is guessed for it until that start ends.
+func (b *PaneBook) MarkStarting(pane string) *Start {
+	s := &Start{pane: pane}
+	if b.starts == nil {
+		b.starts = map[*Start]struct{}{}
+	}
+	b.starts[s] = struct{}{}
+	return s
 }
 
+// EndStarting ends s alone: the pane is still being opened while another start of it is under way.
+func (b *PaneBook) EndStarting(s *Start) { delete(b.starts, s) }
+
 // Starting says whether a Codex start is opening pane.
-func (b *PaneBook) Starting(pane string) bool { return b.rows[pane].starting }
+func (b *PaneBook) Starting(pane string) bool {
+	for s := range b.starts {
+		if s.pane == pane {
+			return true
+		}
+	}
+	return false
+}
 
 // Claim reserves thread for the start in pane until it is bound, and says whether it could: no other pane is bound to
 // the thread or has claimed it.

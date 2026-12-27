@@ -561,7 +561,7 @@ func (n *Node) watchLateCodex(c *engineCarry, prompt string) {
 	began := c.legs[len(c.legs)-1].Until // before the start: its thread began after it
 	n.mu.Lock()
 	n.panes.ReleaseIf(n.paneGrantsLocked(), pane, c.id)
-	n.panes.MarkStarting(pane)
+	opening := n.panes.MarkStarting(pane)
 	n.mu.Unlock()
 	// The switch is dropped (applyEngineSwitch), yet a thread may still come: listed as waiting, a row of its own if need be.
 	looked := n.switches().looking(proto.Session{SessionID: c.id, Cwd: p.cwd, Launcher: p.own, Agent: p.from, Status: proto.StatusOffline,
@@ -576,7 +576,7 @@ func (n *Node) watchLateCodex(c *engineCarry, prompt string) {
 	n.firstWait.Add(1)
 	go func() {
 		defer n.firstWait.Done()
-		defer func() { n.mu.Lock(); n.panes.EndStarting(pane); n.mu.Unlock(); looked(); n.notifySessions() }()
+		defer func() { n.mu.Lock(); n.panes.EndStarting(opening); n.mu.Unlock(); looked(); n.notifySessions() }()
 		ctx, cancel := context.WithTimeout(context.Background(), lateCodexWait)
 		defer cancel()
 		for ctx.Err() == nil && !n.paneAtShell(ctx, pane) {
