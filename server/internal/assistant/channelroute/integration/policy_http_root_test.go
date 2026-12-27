@@ -62,7 +62,7 @@ func TestPolicyFieldsProjectFromLegacyModeWithoutChangingRevision(t *testing.T) 
 
 	// Default suggestion is per_topic for thread-capable plugins; the view projects topic/target.
 	d := getPolicyDetail(t, s, "examplechat")
-	if d.PrivatePolicy != channel.PrivatePolicyTarget || d.GroupPolicy != channel.GroupPolicyTopic {
+	if d.PrivatePolicy != channel.PrivatePolicyTarget() || d.GroupPolicy != channel.GroupPolicyTopic() {
 		t.Fatalf("default projection = %q/%q, want target/topic", d.PrivatePolicy, d.GroupPolicy)
 	}
 	revision := d.Revision
@@ -72,7 +72,7 @@ func TestPolicyFieldsProjectFromLegacyModeWithoutChangingRevision(t *testing.T) 
 	if status != http.StatusOK {
 		t.Fatalf("legacy PUT: %d", status)
 	}
-	if d.PrivatePolicy != channel.PrivatePolicyPerChat || d.GroupPolicy != channel.GroupPolicyHybrid {
+	if d.PrivatePolicy != channel.PrivatePolicyPerChat() || d.GroupPolicy != channel.GroupPolicyHybrid() {
 		t.Fatalf("legacy PUT projection = %q/%q", d.PrivatePolicy, d.GroupPolicy)
 	}
 	if d.Revision == "" || d.Revision == revision {
@@ -80,6 +80,55 @@ func TestPolicyFieldsProjectFromLegacyModeWithoutChangingRevision(t *testing.T) 
 	}
 	if again := getPolicyDetail(t, s, "examplechat"); again.Revision != d.Revision {
 		t.Fatalf("GET revision changed without a write: %q vs %q", again.Revision, d.Revision)
+	}
+}
+
+func TestPolicyDetailCompletesSavedPartialSettings(t *testing.T) {
+	s, store := policyChannelService(t)
+	const saved = `{"examplechat":{"thread_mode":"per_group_and_topic","group_policy":"message"}}`
+	if err := store.PutSetting(t.Context(), "channels", json.RawMessage(saved)); err != nil {
+		t.Fatal(err)
+	}
+	d := getPolicyDetail(t, s, "examplechat")
+	if d.PrivatePolicy != channel.PrivatePolicyTarget() || d.GroupPolicy != channel.GroupPolicyMessage() {
+		t.Fatalf("partial settings projected to %q/%q, want target/message", d.PrivatePolicy, d.GroupPolicy)
+	}
+	if again := getPolicyDetail(t, s, "examplechat"); again.Revision != d.Revision {
+		t.Fatalf("reading projected settings changed the revision: %q to %q", d.Revision, again.Revision)
+	}
+	var raw json.RawMessage
+	if _, err := store.Setting(t.Context(), "channels", &raw); err != nil || string(raw) != saved {
+		t.Fatalf("reading projected settings changed storage: %s (%v)", raw, err)
+	}
+}
+
+func TestPolicyPartialPutKeepsOtherPolicyVisible(t *testing.T) {
+	s, _ := policyChannelService(t)
+
+	for _, step := range []struct {
+		body    string
+		private channel.PrivatePolicy
+		group   channel.GroupPolicy
+		mode    channel.ThreadMode
+	}{
+		{`{"thread_mode":"per_chat_and_topic"}`, channel.PrivatePolicyPerChat(), channel.GroupPolicyHybrid(), channel.ThreadModePerChatAndTopic},
+		{`{"group_policy":"topic"}`, channel.PrivatePolicyPerChat(), channel.GroupPolicyTopic(), channel.ThreadModePerChatAndTopic},
+		{`{"private_policy":"target"}`, channel.PrivatePolicyTarget(), channel.GroupPolicyTopic(), channel.ThreadModePerTopic},
+	} {
+		status, updated := putPolicy(t, s, "examplechat", step.body)
+		if status != http.StatusOK {
+			t.Fatalf("PUT %s: %d", step.body, status)
+		}
+		current := getPolicyDetail(t, s, "examplechat")
+		for _, d := range []channel.Detail{updated, current} {
+			if d.PrivatePolicy != step.private || d.GroupPolicy != step.group || d.ThreadMode != step.mode {
+				t.Fatalf("after PUT %s: routing = %q/%q (%q), want %q/%q (%q)",
+					step.body, d.PrivatePolicy, d.GroupPolicy, d.ThreadMode, step.private, step.group, step.mode)
+			}
+		}
+		if current.Revision != updated.Revision {
+			t.Fatalf("GET revision = %q, want PUT revision %q", current.Revision, updated.Revision)
+		}
 	}
 }
 
@@ -94,7 +143,7 @@ func TestPolicyWriteAndLegacyWriteAreMutuallyExclusive(t *testing.T) {
 	if d.ThreadMode != channel.ThreadModePerChatAndTopic {
 		t.Fatalf("projected thread_mode = %q, want per_chat_and_topic", d.ThreadMode)
 	}
-	if d.PrivatePolicy != channel.PrivatePolicyPerChat || d.GroupPolicy != channel.GroupPolicyMessage {
+	if d.PrivatePolicy != channel.PrivatePolicyPerChat() || d.GroupPolicy != channel.GroupPolicyMessage() {
 		t.Fatalf("policy fields = %q/%q", d.PrivatePolicy, d.GroupPolicy)
 	}
 	if got := d.GroupOverrides; len(got) != 2 || got[0].ChatID() != "oc_a" || got[1].ChatID() != "oc_b" {
@@ -113,7 +162,7 @@ func TestPolicyWriteAndLegacyWriteAreMutuallyExclusive(t *testing.T) {
 		t.Fatalf("thread_mode = %q", d.ThreadMode)
 	}
 	// The stored additive fields are gone, so GET projection comes from the legacy default.
-	if got := getPolicyDetail(t, s, "examplechat"); got.GroupPolicy != channel.GroupPolicyDefault ||
+	if got := getPolicyDetail(t, s, "examplechat"); got.GroupPolicy != channel.GroupPolicyDefault() ||
 		len(got.GroupOverrides) != 0 {
 		t.Fatalf("after legacy clear: policy=%q overrides=%+v", got.GroupPolicy, got.GroupOverrides)
 	}
@@ -143,9 +192,12 @@ func TestPolicyOverridesValidationAndCanonicalization(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("canonical PUT: %d", status)
 	}
-	want := []struct{ chat, policy string }{
-		{"oc_a", "default"},
-		{"oc_b", "hybrid"},
+	want := []struct {
+		chat   string
+		policy channel.GroupPolicy
+	}{
+		{"oc_a", channel.GroupPolicyDefault()},
+		{"oc_b", channel.GroupPolicyHybrid()},
 	}
 	if len(d.GroupOverrides) != 2 {
 		t.Fatalf("overrides len = %d, want 2: %+v", len(d.GroupOverrides), d.GroupOverrides)

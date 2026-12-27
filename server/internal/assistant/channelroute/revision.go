@@ -11,19 +11,19 @@ import (
 // Revision hashes the saved routing choices. Translated labels, live status, recent conversations and
 // effective routing hints can change independently of channel settings.
 func Revision(v channel.View, version uint64, target *channel.Target, mode channel.ThreadMode, idleHours int, features map[string]bool) string {
-	return revision(v, version, target, mode, idleHours, features, "", "", nil)
+	return revision(v, version, target, mode, idleHours, features, channel.PrivatePolicy{}, channel.GroupPolicy{}, nil)
 }
 
 // RevisionWithPolicy hashes the legacy choices together with the additive orthogonal policy. When no policy was
 // written it hashes the exact legacy payload, so unchanged configs keep the same revision.
-func RevisionWithPolicy(v channel.View, version uint64, target *channel.Target, mode channel.ThreadMode, idleHours int, features map[string]bool, privatePolicy, groupPolicy string, overrides []channel.GroupOverride) string {
+func RevisionWithPolicy(v channel.View, version uint64, target *channel.Target, mode channel.ThreadMode, idleHours int, features map[string]bool, privatePolicy channel.PrivatePolicy, groupPolicy channel.GroupPolicy, overrides []channel.GroupOverride) string {
 	if !PolicyActive(privatePolicy, groupPolicy, overrides) {
 		return Revision(v, version, target, mode, idleHours, features)
 	}
 	return revision(v, version, target, mode, idleHours, features, privatePolicy, groupPolicy, SortOverrides(overrides))
 }
 
-func revision(v channel.View, version uint64, target *channel.Target, mode channel.ThreadMode, idleHours int, features map[string]bool, privatePolicy, groupPolicy string, overrides []channel.GroupOverride) string {
+func revision(v channel.View, version uint64, target *channel.Target, mode channel.ThreadMode, idleHours int, features map[string]bool, privatePolicy channel.PrivatePolicy, groupPolicy channel.GroupPolicy, overrides []channel.GroupOverride) string {
 	if v.ID == channel.Feishu {
 		target = v.Target
 		features = make(map[string]bool, len(v.Features))
@@ -50,8 +50,8 @@ func revision(v channel.View, version uint64, target *channel.Target, mode chann
 			ThreadMode      channel.ThreadMode
 			ThreadIdleHours int
 			Features        map[string]bool
-			PrivatePolicy   string
-			GroupPolicy     string
+			PrivatePolicy   channel.PrivatePolicy
+			GroupPolicy     channel.GroupPolicy
 			GroupOverrides  []channel.GroupOverride
 		}{v.ID, version, v.Enabled, target, mode, idleHours, features, privatePolicy, groupPolicy, overrides})
 	} else {

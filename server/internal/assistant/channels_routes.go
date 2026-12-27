@@ -216,8 +216,8 @@ type channelUpdate struct {
 	Target          *channel.Target          `json:"target"`
 	ThreadMode      *channel.ThreadMode      `json:"thread_mode"`
 	ThreadIdleHours *int                     `json:"thread_idle_hours"`
-	PrivatePolicy   *string                  `json:"private_policy"`
-	GroupPolicy     *string                  `json:"group_policy"`
+	PrivatePolicy   *channel.PrivatePolicy   `json:"private_policy"`
+	GroupPolicy     *channel.GroupPolicy     `json:"group_policy"`
 	GroupOverrides  *[]channel.GroupOverride `json:"group_overrides"`
 	Features        map[string]bool          `json:"features"`
 }
@@ -306,7 +306,7 @@ func (s *Service) updateChannelFields(ctx context.Context, v channel.View, in ch
 		}
 		if threadMode != nil || privatePolicy != nil || groupPolicy != nil || groupOverrides != nil {
 			projected, nextPrivate, nextGroup, nextOverrides, err := channelroute.ApplyRoutingUpdate(
-				threadMode, privatePolicy, groupPolicy, groupOverrides,
+				v, threadMode, privatePolicy, groupPolicy, groupOverrides,
 				p.ThreadMode, p.PrivatePolicy, p.GroupPolicy, p.GroupOverrides)
 			if err != nil {
 				return err

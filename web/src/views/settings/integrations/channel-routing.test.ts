@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { HubTimeoutError } from "../../../lib/api";
 import type { ChannelDetail } from "../../../lib/channels";
 import type { ConfigurationDocument } from "../../../lib/configuration/contract";
 import type { ManagerList } from "../../../lib/managers";
@@ -30,7 +31,7 @@ vi.mock("../../../lib/store", () => ({
   },
 }));
 
-const { channelRoutingSource } = await import("./model");
+const { channelRoutingSource, saveChannelFields } = await import("./model");
 
 function makeChannel(overrides: Partial<ChannelDetail> = {}): ChannelDetail {
   return {
@@ -133,4 +134,20 @@ describe("channelRoutingSource L2 decoupling", () => {
     await r3.refresh();
     expect((await readDoc(s3)).groups[0].fields[0].read_only).toBe(true);
   });
+});
+
+it("recognizes a cleared override list after a lost save response", async () => {
+  const saved = makeChannel({ revision: "rev-2" });
+  const read = vi.fn()
+    .mockResolvedValueOnce(makeChannel({ group_overrides: [{ chat_id: "group", group_policy: "topic" }] }))
+    .mockResolvedValueOnce(saved);
+  const request = vi.fn().mockRejectedValue(new HubTimeoutError());
+  const client = { request } as unknown as ConstructorParameters<typeof ResourceConfiguration<ChannelDetail>>[1];
+  const resource = new ResourceConfiguration<ChannelDetail>(saved.id, client, { read });
+  await resource.refresh();
+
+  await expect(saveChannelFields(resource, "routing", { group_overrides: [] })).resolves.toEqual(saved);
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(resource.snapshot().saveError).toBeNull();
 });

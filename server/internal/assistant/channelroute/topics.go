@@ -40,7 +40,7 @@ func CloneTopics(b *assistantwire.ChannelTopics) *assistantwire.ChannelTopics {
 
 // MatchingKeys protects a different structured topic from an opaque key that the producer has reused.
 func MatchingKeys(b *assistantwire.ChannelTopics, keys Keys) Keys {
-	if keys.alias == "" || b == nil {
+	if keys.alias == "" || b == nil || keys.groupPrimary {
 		return keys
 	}
 	legacy := keys.primary

@@ -275,8 +275,8 @@ type View struct {
 	// legacy thread_mode drives routing; older hubs ignore these unknown fields. channelroute.DisplayPolicy fills
 	// them for routing-capable channels so clients can tell a new hub from an older one; the stored prefs stay empty
 	// until an explicit policy write, keeping the legacy revision stable.
-	PrivatePolicy  string          `json:"private_policy,omitempty"`
-	GroupPolicy    string          `json:"group_policy,omitempty"`
+	PrivatePolicy  PrivatePolicy   `json:"private_policy,omitzero"`
+	GroupPolicy    GroupPolicy     `json:"group_policy,omitzero"`
 	GroupOverrides []GroupOverride `json:"group_overrides,omitempty"`
 	Features       []Feature       `json:"features,omitempty"`
 	Revision       string          `json:"revision,omitempty"` // opaque version of the committed channel settings

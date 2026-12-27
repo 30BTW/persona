@@ -154,6 +154,35 @@ func TestMessageGroupTopicRoutingFieldsAndEmpty(t *testing.T) {
 	}
 }
 
+func TestRoutingPolicyWireValues(t *testing.T) {
+	var legacy View
+	if err := json.Unmarshal([]byte(`{"thread_mode":"per_chat_and_topic"}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "_policy") || legacy.ThreadMode != ThreadModePerChatAndTopic {
+		t.Fatalf("legacy settings changed wire shape: %s", raw)
+	}
+
+	var detail View
+	if err := json.Unmarshal([]byte(`{"private_policy":"per_chat","group_policy":"message"}`), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.PrivatePolicy != PrivatePolicyPerChat() || detail.GroupPolicy != GroupPolicyMessage() {
+		t.Fatalf("wire policies = %q/%q", detail.PrivatePolicy, detail.GroupPolicy)
+	}
+	raw, err = json.Marshal(detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"private_policy":"per_chat","group_policy":"message"`) {
+		t.Fatalf("explicit policies changed wire shape: %s", raw)
+	}
+}
+
 func TestThreadModeAndIdleHoursValidation(t *testing.T) {
 	for _, tc := range []struct {
 		mode ThreadMode

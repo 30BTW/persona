@@ -196,7 +196,9 @@ const GROUP_POLICY_CHOICES: ReadonlyArray<{ value: ChannelGroupPolicy; titleKey:
 
 function sameOverrides(a: ChannelGroupOverride[] | undefined, b: ChannelGroupOverride[] | undefined): boolean {
   if (a === b) return true;
-  if (!a || !b || a.length !== b.length) return false;
+  a ??= [];
+  b ??= [];
+  if (a.length !== b.length) return false;
   const key = (o: ChannelGroupOverride) => `${o.chat_id}\u0000${o.group_policy}`;
   return a.map(key).sort().join("\n") === b.map(key).sort().join("\n");
 }

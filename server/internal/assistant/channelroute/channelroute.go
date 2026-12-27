@@ -33,6 +33,7 @@ func For(v channel.View, configured channel.ThreadMode) Routing {
 type Keys struct {
 	primary, alias string
 	topic          string
+	groupPrimary   bool // the primary and its alias are stable group and topic keys
 	// directChat is the chat id of a bare top-level direct message (no topic) resolved under the empty legacy mode,
 	// whose primary is the producer's unique per-message thread. It enables a pinned stable direct-chat route.
 	directChat string
@@ -52,7 +53,7 @@ func (k Keys) DirectChat() string { return k.directChat }
 
 // Keys are the route keys of the message m.
 func (r Routing) Keys(m channel.Message) Keys {
-	if r.policy != nil && m.GuestWindowRoute && r.policy.private != channel.PrivatePolicyPerChat {
+	if r.policy != nil && m.GuestWindowRoute && r.policy.private != channel.PrivatePolicyPerChat() {
 		// The full-session visitor anchor is an internal legacy mechanism. Under the target private policy it keeps
 		// the shipped empty-mode behavior (opaque thread primary rewritten to the stable direct-chat key); the
 		// per-chat policy already owns that key natively and must not collapse topics into the window.
