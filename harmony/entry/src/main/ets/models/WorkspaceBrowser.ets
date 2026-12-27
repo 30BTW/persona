@@ -59,11 +59,23 @@ export function joinedFilePath(parent:string,name:string):string {
 }
 
 export function isWithinFolderPath(directory: string, candidate: string): boolean {
-  const cleanDir = directory.replace(/[\\/]+$/, '');
-  const cleanCandidate = candidate.replace(/[\\/]+$/, '');
+  if (!directory || !candidate) return false;
+  const windows = /^[A-Za-z]:[\\/]/.test(directory) || directory.startsWith('\\\\') ||
+    /^[A-Za-z]:[\\/]/.test(candidate) || candidate.startsWith('\\\\');
+  const normalize = (raw: string): string => {
+    const unified = windows ? raw.replace(/\\/g, '/') : raw;
+    if (unified === '/') return '/';
+    if (windows && /^[A-Za-z]:\/+$/.test(unified)) return unified.slice(0, 2).toLowerCase() + '/';
+    const trimmed = unified.replace(/\/+$/, '');
+    if (!trimmed) return !raw.startsWith('\\\\') && unified.startsWith('/') ? '/' : '';
+    return windows ? trimmed.toLowerCase() : trimmed;
+  };
+  const cleanDir = normalize(directory);
+  const cleanCandidate = normalize(candidate);
   if (!cleanDir || !cleanCandidate) return false;
-  const sep = cleanDir.includes('\\') && !cleanDir.includes('/') ? '\\' : '/';
-  return cleanCandidate === cleanDir || cleanCandidate.startsWith(cleanDir + sep) || cleanCandidate.startsWith(cleanDir + '/');
+  if (cleanDir === '/') return cleanCandidate.startsWith('/');
+  if (windows && /^[a-z]:\/$/.test(cleanDir)) return cleanCandidate.startsWith(cleanDir);
+  return cleanCandidate === cleanDir || cleanCandidate.startsWith(cleanDir + '/');
 }
 
 export function duplicateTargetName(name: string, attempt: number = 2): string {
@@ -127,7 +139,7 @@ export function patchLines(text:string, fileOnly:boolean = false):PatchLine[] {
   if (!text) return [];
   let oldNo = 0, newNo = 0, inHunk = false;
   const lines:PatchLine[] = [];
-  for (const line of text.split('\n')) {
+  for (const line of text.split(/\r?\n/)) {
     const match=/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
     if (match) {
       oldNo=Number(match[1]); newNo=Number(match[2]); inHunk=true; lines.push(new PatchLine('hunk','','',line));
@@ -135,7 +147,7 @@ export function patchLines(text:string, fileOnly:boolean = false):PatchLine[] {
     else if (inHunk && line.startsWith('-')) lines.push(new PatchLine('removed',String(oldNo++),'',line));
     else if (inHunk && line.startsWith(' ')) lines.push(new PatchLine('context',String(oldNo++),String(newNo++),line));
     else {
-      if (line.startsWith('diff --git ') || line.startsWith('index ')) inHunk=false;
+      if (line.startsWith('diff --git ') || line.startsWith('diff --cc ') || line.startsWith('diff --combined ') || line.startsWith('index ')) inHunk=false;
       lines.push(new PatchLine('meta','','',line));
     }
   }
@@ -148,7 +160,7 @@ export function patchLines(text:string, fileOnly:boolean = false):PatchLine[] {
 
 /** Git quotes control characters and, with core.quotePath, UTF-8 bytes in path headers. */
 function gitPatchPath(value: string): string {
-  const path = value.split('\t')[0];
+  const path = value.replace(/\r$/, '').split('\t')[0];
   if (!path.startsWith('"') || !path.endsWith('"')) return path;
   try {
     let bytes = '';
@@ -157,19 +169,34 @@ function gitPatchPath(value: string): string {
       if (/^\\[0-7]{3}$/.test(part)) bytes += '%' + parseInt(part.slice(1), 8).toString(16).padStart(2, '0');
       else if (part.startsWith('\\')) {
         const escaped = part[1];
-        bytes += encodeURIComponent(escaped === 't' ? '\t' : escaped === 'n' ? '\n' : escaped === 'r' ? '\r' : escaped);
+        const decoded = escaped === 't' ? '\t' : escaped === 'n' ? '\n' : escaped === 'r' ? '\r' :
+          escaped === 'b' ? '\b' : escaped === 'f' ? '\f' : escaped === 'v' ? '\v' : escaped === 'a' ? '\x07' : escaped;
+        bytes += encodeURIComponent(decoded);
       } else bytes += encodeURIComponent(part);
     }
     return decodeURIComponent(bytes);
   } catch (_) { return path; }
 }
 
+function matchesDiffHeaderPath(header: string, path: string): boolean {
+  if (header === 'diff --git a/' + path + ' b/' + path) return true;
+  if (header.startsWith('diff --cc ')) return gitPatchPath(header.slice('diff --cc '.length)) === path;
+  if (header.startsWith('diff --combined ')) return gitPatchPath(header.slice('diff --combined '.length)) === path;
+  const bothQuoted = /^diff --git ("(?:\\.|[^"\\])*") ("(?:\\.|[^"\\])*")$/.exec(header);
+  if (bothQuoted) return gitPatchPath(bothQuoted[2]) === 'b/' + path;
+  const srcQuoted = /^diff --git ("(?:\\.|[^"\\])*") (b\/.+)$/.exec(header);
+  if (srcQuoted) return srcQuoted[2] === 'b/' + path;
+  const dstQuoted = /^diff --git (a\/.+) ("(?:\\.|[^"\\])*")$/.exec(header);
+  if (dstQuoted) return gitPatchPath(dstQuoted[2]) === 'b/' + path;
+  return false;
+}
+
 /** Select only the requested file from the commit's immutable patch, including additions, deletions and renames. */
 export function commitFilePatch(diff: string, path: string): string {
   if (!path || !diff) return '';
-  const sections = diff.split(/\n(?=diff --(?:git |cc |combined ))/);
+  const sections = diff.split(/\r?\n(?=diff --(?:git |cc |combined ))/);
   for (const section of sections) {
-    const lines = section.split('\n');
+    const lines = section.split(/\r?\n/);
     const header = lines[0];
     if (!header.startsWith('diff --')) continue;
     let source = '', destination = '';
@@ -180,11 +207,7 @@ export function commitFilePatch(diff: string, path: string): string {
       else if (line.startsWith('rename to ') || line.startsWith('copy to ')) destination = 'b/' + gitPatchPath(line.slice(line.indexOf(' to ') + 4));
     }
     if (destination === 'b/' + path || ((destination === '/dev/null' || !destination) && source === 'a/' + path)) return section;
-    if (!source && !destination) {
-      if (header === 'diff --git a/' + path + ' b/' + path || header === 'diff --cc ' + path || header === 'diff --combined ' + path) return section;
-      const quoted = /^diff --git ("(?:\\.|[^"\\])*") ("(?:\\.|[^"\\])*")$/.exec(header);
-      if (quoted && gitPatchPath(quoted[2]) === 'b/' + path) return section;
-    }
+    if (!source && !destination && matchesDiffHeaderPath(header, path)) return section;
   }
   return '';
 }

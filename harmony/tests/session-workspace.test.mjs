@@ -826,3 +826,103 @@ test('hidden terminal defers renderTerminal while advancing seq and flushes exac
   assert.equal(renderCalls, 1, 'resume must render exactly once');
   assert.match(workspace.terminalText, /L100/);
 });
+
+test('isWithinFolderPath handles filesystem roots, UNC shares, and Windows case/separator rules', async () => {
+  const { isWithinFolderPath } = await import('../entry/src/main/ets/models/WorkspaceBrowser.ets');
+  assert.equal(isWithinFolderPath('/', '/etc/hosts'), true);
+  assert.equal(isWithinFolderPath('/', '/'), true);
+  assert.equal(isWithinFolderPath('/', 'relative/path'), false);
+  assert.equal(isWithinFolderPath('/repo/', '/repo/sub'), true);
+  assert.equal(isWithinFolderPath('/repo', '/repo2'), false);
+  assert.equal(isWithinFolderPath('/Repo', '/repo/sub'), false);
+
+  assert.equal(isWithinFolderPath('C:\\', 'C:\\Users\\app'), true);
+  assert.equal(isWithinFolderPath('C:\\', 'C:\\'), true);
+  assert.equal(isWithinFolderPath('C:/', 'c:\\Users\\app'), true);
+  assert.equal(isWithinFolderPath('C:\\', 'D:\\Users\\app'), false);
+  assert.equal(isWithinFolderPath('C:\\Repo', 'c:/repo/sub/file.txt'), true);
+  assert.equal(isWithinFolderPath('C:\\Repo', 'C:\\Repo2\\file.txt'), false);
+  assert.equal(isWithinFolderPath('\\\\Host\\Share', '\\\\host\\share\\dir'), true);
+  assert.equal(isWithinFolderPath('\\\\Host\\Share', '\\\\host\\share2\\dir'), false);
+  assert.equal(isWithinFolderPath('', '/repo'), false);
+  assert.equal(isWithinFolderPath('/repo', ''), false);
+});
+
+test('commitFilePatch handles CRLF diffs, single-side quoted diff --git headers, and quoted combined diff headers', async () => {
+  const { commitFilePatch } = await import('../entry/src/main/ets/models/WorkspaceBrowser.ets');
+  const crlfFirst = [
+    'diff --git a/src/a.ts b/src/a.ts',
+    '--- a/src/a.ts',
+    '+++ b/src/a.ts',
+    '@@ -1 +1 @@',
+    '-old',
+    '+new'
+  ].join('\r\n');
+  const crlfSecond = [
+    'diff --git a/src/b.ts b/src/b.ts',
+    '--- a/src/b.ts',
+    '+++ b/src/b.ts',
+    '@@ -1 +1 @@',
+    '-x',
+    '+y'
+  ].join('\r\n');
+  assert.equal(commitFilePatch(crlfFirst + '\r\n' + crlfSecond, 'src/a.ts'), crlfFirst);
+  assert.equal(commitFilePatch(crlfFirst + '\r\n' + crlfSecond, 'src/b.ts'), crlfSecond);
+
+  const dstQuotedOnly = String.raw`diff --git a/assets/old.png "b/assets/\303\251.png"
+Binary files a/assets/old.png and "b/assets/\303\251.png" differ`;
+  const srcQuotedOnly = String.raw`diff --git "a/assets/\303\251.png" b/assets/new name.png
+Binary files "a/assets/\303\251.png" and b/assets/new name.png differ`;
+  const combinedQuoted = String.raw`diff --cc "docs/\303\251.png"
+Binary files differ`;
+  const combinedLongQuoted = String.raw`diff --combined "docs/more \303\251.png"
+Binary files differ`;
+  const mixed = [dstQuotedOnly, srcQuotedOnly, combinedQuoted, combinedLongQuoted].join('\n');
+  assert.equal(commitFilePatch(mixed, 'assets/é.png'), dstQuotedOnly);
+  assert.equal(commitFilePatch(mixed, 'assets/new name.png'), srcQuotedOnly);
+  assert.equal(commitFilePatch(mixed, 'docs/é.png'), combinedQuoted);
+  assert.equal(commitFilePatch(mixed, 'docs/more é.png'), combinedLongQuoted);
+});
+
+test('patchLines resets hunk numbering across diff --cc / diff --combined boundaries and strips CRLF', async () => {
+  const { patchLines } = await import('../entry/src/main/ets/models/WorkspaceBrowser.ets');
+  const multi = [
+    'diff --git a/first.ts b/first.ts',
+    '--- a/first.ts',
+    '+++ b/first.ts',
+    '@@ -1 +1 @@',
+    '-a',
+    '+b',
+    'diff --cc second.ts',
+    '--- a/second.ts',
+    '+++ b/second.ts',
+    '@@ -5 +5 @@',
+    '-old',
+    '+new',
+    'diff --combined third.ts',
+    '--- a/third.ts',
+    '+++ b/third.ts'
+  ].join('\r\n');
+  const parsed = patchLines(multi);
+  assert.ok(parsed.every((line) => !line.text.endsWith('\r')));
+  assert.deepEqual(
+    parsed.map((line) => [line.kind, line.oldLine, line.newLine, line.text]),
+    [
+      ['meta', '', '', 'diff --git a/first.ts b/first.ts'],
+      ['meta', '', '', '--- a/first.ts'],
+      ['meta', '', '', '+++ b/first.ts'],
+      ['hunk', '', '', '@@ -1 +1 @@'],
+      ['removed', '1', '', '-a'],
+      ['added', '', '1', '+b'],
+      ['meta', '', '', 'diff --cc second.ts'],
+      ['meta', '', '', '--- a/second.ts'],
+      ['meta', '', '', '+++ b/second.ts'],
+      ['hunk', '', '', '@@ -5 +5 @@'],
+      ['removed', '5', '', '-old'],
+      ['added', '', '5', '+new'],
+      ['meta', '', '', 'diff --combined third.ts'],
+      ['meta', '', '', '--- a/third.ts'],
+      ['meta', '', '', '+++ b/third.ts']
+    ]
+  );
+});
