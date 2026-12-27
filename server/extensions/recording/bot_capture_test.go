@@ -26,6 +26,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/extensions/recording/audioport"
 	"github.com/nwverse/persona/server/extensions/recording/kbport"
+	"github.com/nwverse/persona/server/extensions/recording/meetingroom"
 	"github.com/nwverse/persona/server/extensions/recording/sessionport"
 	"github.com/nwverse/persona/server/extensions/recording/transcribeport"
 )
@@ -464,6 +465,31 @@ func TestAQuietBotMeetingIsRemindedThenEnded(t *testing.T) {
 				t.Errorf("reminders after the end = %q", told)
 			}
 		})
+	}
+}
+
+// A bot that connects as its meeting ends, or after, is told to leave as one connected before.
+func TestABotThatConnectsToAnEndedMeetingIsToldToLeave(t *testing.T) {
+	app := newCaptureHost(t).start(t)
+	upload(t, app, botMeeting, botUpload(1, "listener", nil))
+	at := time.Now().UTC()
+	if _, err := app.rooms.EndMeeting(t.Context(), botMeeting, meetingroom.StopOptions{At: &at}); err != nil {
+		t.Fatal(err)
+	}
+	app.stopPhoneAudio(botMeeting, "recording_stopped")
+	feed := dialCapture(t, app, "/capture/recordings/"+botMeeting+"/feed")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, raw, err := feed.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ev struct {
+		Type, Code string
+		Fatal      bool
+	}
+	if err := json.Unmarshal(raw, &ev); err != nil || ev.Type != "error" || ev.Code != "recording_stopped" || !ev.Fatal {
+		t.Errorf("the bot was told %s, want to leave", raw)
 	}
 }
 

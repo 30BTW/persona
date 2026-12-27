@@ -85,6 +85,12 @@ func (s *Service) handleFeed(w http.ResponseWriter, r *http.Request, id string) 
 		s.feedMu.Unlock()
 		s.SpeakerGone(id, f)
 	}()
+	// Asked once EndFeeds knows this feed: a stop stored before is seen here, and a later one tells the feed itself.
+	if s.stopped != nil && s.stopped(ctx, id) {
+		_ = f.writeEvent(feedEvent{Type: "error", Code: codeRecordingStopped, Fatal: true})
+		_ = conn.Close(websocket.StatusNormalClosure, codeRecordingStopped)
+		return
+	}
 
 	// The feed starts with the ready frame carrying the resume offset. The
 	// Core client treats "ready" as the first event and updates its position.

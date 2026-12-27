@@ -435,6 +435,7 @@ func (t *fakeTranscriber) Dial(context.Context) (TranscriptionSession, error) {
 
 // scriptedSession replays queued frames and records sent audio.
 type scriptedSession struct {
+	heard     chan struct{} // when set, Read says nothing until the first audio came, as a recognizer does
 	mu        sync.Mutex
 	frames    []wire.TranscriptionFrame
 	idx       int
@@ -454,10 +455,20 @@ func (s *scriptedSession) SendAudio(_ context.Context, pcm []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sentAudio = append(s.sentAudio, append([]byte(nil), pcm...))
+	if s.heard != nil && len(s.sentAudio) == 1 {
+		close(s.heard)
+	}
 	return nil
 }
 
-func (s *scriptedSession) Read(_ context.Context) (wire.TranscriptionFrame, error) {
+func (s *scriptedSession) Read(ctx context.Context) (wire.TranscriptionFrame, error) {
+	if s.heard != nil {
+		select {
+		case <-s.heard:
+		case <-ctx.Done():
+			return wire.TranscriptionFrame{}, ctx.Err()
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.idx >= len(s.frames) {

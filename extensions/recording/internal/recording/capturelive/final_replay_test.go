@@ -92,7 +92,8 @@ func TestSubscribeInterimLifecycle(t *testing.T) {
 // through the shared run reaches the transcriber and its sentences/captions
 // reach subscribers (the phone audio socket).
 func TestIngestPhoneAudioBroadcastsLineAndInterim(t *testing.T) {
-	sess := &scriptedSession{frames: []wire.TranscriptionFrame{
+	// The script ends the session, so it must not run out before the audio is written.
+	sess := &scriptedSession{heard: make(chan struct{}), frames: []wire.TranscriptionFrame{
 		{Type: wire.TFInterim, Start: floatPtr2(0.5), Text: strPtr2("hel")},
 		{Type: wire.TFSentence, Start: floatPtr2(0), End: floatPtr2(1), Text: strPtr2("hello")},
 	}}

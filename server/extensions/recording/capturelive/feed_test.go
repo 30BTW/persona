@@ -83,6 +83,22 @@ func TestFeedReadyAndEndFlush(t *testing.T) {
 
 // TestFeedBinaryAudioPersistsAndAcks verifies feed Audio() binary frames go
 // through AudioStore and get an ack after durable sync.
+// The stop is looked for only once EndFeeds would reach the feed, so none falls between the two.
+func TestFeedLooksForAStopOnceItCanBeTold(t *testing.T) {
+	var s *Service
+	known := make(chan bool, 1)
+	s, _, _ = newTestService(t, WithStopped(func(_ context.Context, id string) bool {
+		known <- s.hasActiveFeed(id)
+		return true
+	}))
+	if ev := readFeedEvent(t, dialFeed(t, s, "rec-1")); ev.Type != "error" || ev.Code != codeRecordingStopped || !ev.Fatal {
+		t.Errorf("the bot was told %+v, want to leave", ev)
+	}
+	if !<-known {
+		t.Error("the stop was looked for before the feed could be told of one")
+	}
+}
+
 func TestFeedBinaryAudioPersistsAndAcks(t *testing.T) {
 	s, audio, _ := newTestService(t)
 	c := dialFeed(t, s, "rec-audio")
