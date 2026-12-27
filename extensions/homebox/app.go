@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -27,46 +26,105 @@ type app struct {
 
 type hubNotifier interface{ Invalidate(string) error }
 
-func newApp() *app { return &app{client: newClient("", ""), receipts: newWriteStore("")} }
+func newApp() *app {
+	return &app{client: newClient("", ""), receipts: newWriteStore("")}
+}
+
+// hubNotifierFrom normalizes a typed-nil *ext.Hub before storing it in the
+// interface: a typed-nil pointer would otherwise make a.hub non-nil and panic
+// on the first Invalidate call.
+func hubNotifierFrom(hub *ext.Hub) hubNotifier {
+	if hub == nil {
+		return nil
+	}
+	return hub
+}
+
+// snapshot publishes the current collaborators under the read lock so a
+// request never reads a field while init replaces it.
+func (a *app) snapshot() (*client, hubNotifier, *writeStore) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.client, a.hub, a.receipts
+}
+
+// install atomically swaps runtime state and closes the previous client's idle
+// connections so replaced, failed or cleared credentials cannot linger.
+func (a *app) install(next *client, hub hubNotifier, store *writeStore) {
+	a.mu.Lock()
+	old := a.client
+	a.client = next
+	a.hub = hub
+	if store != nil {
+		a.receipts = store
+	}
+	a.lastOK, a.lastErr = time.Time{}, nil
+	a.mu.Unlock()
+	if old != nil && old.http != nil {
+		old.http.CloseIdleConnections()
+	}
+}
 
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if a == nil || in == nil {
+		return nil, errors.New("missing Homebox initialization parameters")
+	}
 	var cfg struct {
 		InstanceURL string `json:"instance_url"`
 	}
 	if err := in.Config(&cfg); err != nil {
+		a.install(newClient("", ""), hubNotifierFrom(hub), newWriteStore(""))
 		return nil, err
 	}
-	if strings.TrimSpace(cfg.InstanceURL) == "" && strings.TrimSpace(in.Secrets["api_token"]) == "" {
+	token := ""
+	if in.Secrets != nil {
+		token = in.Secrets["api_token"]
+	}
+	token = strings.TrimSpace(token)
+	urlProvided := strings.TrimSpace(cfg.InstanceURL) != ""
+
+	// Both empty means disabled: drop the previous client so a removed token or
+	// URL cannot keep serving reads or writes.
+	if !urlProvided && token == "" {
+		a.install(newClient("", ""), hubNotifierFrom(hub), newWriteStore(""))
 		return nil, nil
+	}
+	// Half configuration (an instance URL but no token) must be a visible error,
+	// not a silent disabled state: clear the previous credentials first.
+	if token == "" {
+		a.install(newClient("", ""), hubNotifierFrom(hub), newWriteStore(""))
+		return nil, errTokenMissing
+	}
+	if err := validateToken(token); err != nil {
+		a.install(newClient("", ""), hubNotifierFrom(hub), newWriteStore(""))
+		return nil, err
 	}
 	base, err := instanceURL(cfg.InstanceURL)
 	if err != nil {
+		a.install(newClient("", ""), hubNotifierFrom(hub), newWriteStore(""))
 		return nil, err
 	}
 	store, err := openWriteStore(in.Info().DataDir)
 	if err != nil {
+		a.install(newClient("", ""), hubNotifierFrom(hub), newWriteStore(""))
 		return nil, err
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.client, a.hub, a.receipts = newClient(base, in.Secrets["api_token"]), hub, store
+	a.install(newClient(base, token), hubNotifierFrom(hub), store)
 	return nil, nil
 }
 
-func instanceURL(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("Homebox instance URL must be a clean absolute address")
+// record stores an outcome only when it belongs to the client that made the
+// call, so a result arriving after credential rotation cannot overwrite the
+// new client's status. Cancellation is not an operational error.
+func (a *app) record(c *client, err error) {
+	if a == nil || c == nil || errors.Is(err, context.Canceled) {
+		return
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1")) {
-		return "", errors.New("Homebox requires HTTPS except on the local machine")
-	}
-	return strings.TrimRight(u.String(), "/"), nil
-}
-
-func (a *app) record(err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.client != c {
+		return
+	}
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
 	} else {
@@ -75,41 +133,54 @@ func (a *app) record(err error) {
 }
 
 func (a *app) status() map[string]any {
+	// Read every status field in one critical section so an init swap cannot
+	// pair the old client's token/configuration with the new client's error.
 	a.mu.RLock()
-	defer a.mu.RUnlock()
+	c := a.client
+	lastOK, lastErr := a.lastOK, a.lastErr
+	a.mu.RUnlock()
+
+	var token string
+	configured := false
+	if c != nil {
+		token = c.token
+		configured = c.base != "" && token != ""
+	}
+
 	state := "ok"
-	if a.client.token == "" {
+	if !configured {
 		state = "not_configured"
 	}
 	out := map[string]any{"state": state, "account": "Homebox 家庭物品库"}
-	if a.lastErr != nil {
-		out["error"] = clipText(a.lastErr.Error(), 200)
+	if lastErr != nil {
+		out["error"] = clipText(redactSecrets(lastErr.Error(), token), 200)
 		switch {
-		case errors.Is(a.lastErr, errToken):
+		case errors.Is(lastErr, errToken):
 			out["state"] = "not_signed_in"
-		case errors.Is(a.lastErr, errRateLimited):
+		case errors.Is(lastErr, errRateLimited):
 			out["state"] = "rate_limited"
 		case state == "ok":
 			out["state"] = "error"
 		}
 	}
-	if !a.lastOK.IsZero() {
-		out["last_sync"] = a.lastOK
+	if !lastOK.IsZero() {
+		out["last_sync"] = lastOK
 	}
 	return out
 }
 
 func (a *app) connector(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var in struct {
 		Contribution string          `json:"contribution"`
 		Name         string          `json:"name"`
 		Args         json.RawMessage `json:"args"`
 		RequestID    string          `json:"request_id"`
 	}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
-		}
+	if err := decodeEnvelopeObject(raw, &in); err != nil {
+		return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 	}
 	if in.Contribution != "" && in.Contribution != connectorID {
 		return nil, ext.NoContribution(in.Contribution)
@@ -120,9 +191,9 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "tools.list":
 		return map[string]any{"tools": readTools}, nil
 	case "tools.call":
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		text, err := a.callTool(ctx, in.Name, in.Args)
+		text, err := a.callTool(callCtx, in.Name, in.Args)
 		if err != nil {
 			return nil, err
 		}
@@ -132,12 +203,12 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "actions.describe":
 		return describeAction(in.Name, in.Args)
 	case "actions.do":
-		if len(in.RequestID) == 0 || len(in.RequestID) > 128 || strings.TrimSpace(in.RequestID) == "" {
-			return nil, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
+		if !validRequestID(in.RequestID) {
+			return nil, errInvalidRequestID
 		}
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		return a.doAction(ctx, in.RequestID, in.Name, in.Args)
+		return a.doAction(callCtx, in.RequestID, in.Name, in.Args)
 	}
 	return nil, ext.UnknownMethod("connector." + method)
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -61,15 +62,12 @@ func TestWriteStoreAtomicPersistsPrivateFile(t *testing.T) {
 	}
 }
 
-// TestWriteStoreAtomicReadOnlyDirLeavesNoTemp pins the failure path: when the
-// data directory is not writable the write returns an error, the previously
-// persisted file is left untouched, and no temporary file remains.
-func TestWriteStoreAtomicReadOnlyDirLeavesNoTemp(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root bypasses directory permission bits")
-	}
-
-	dir := filepath.Join(t.TempDir(), "private", "data")
+// TestWriteStoreInjectedWriteFailureLeavesFileUntouched pins the failure path
+// deterministically via the writeFn seam (no permission-bit chmod, which root
+// bypasses): a failed persist returns an error, the previously persisted file is
+// left untouched, and no temporary file remains.
+func TestWriteStoreInjectedWriteFailureLeavesFileUntouched(t *testing.T) {
+	dir := t.TempDir()
 	store, err := openWriteStore(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -83,14 +81,12 @@ func TestWriteStoreAtomicReadOnlyDirLeavesNoTemp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := os.Chmod(dir, 0o555); err != nil {
-		t.Fatal(err)
+	store.writeFn = func(path string, data []byte) error {
+		return errors.New("injected disk failure")
 	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-
 	store.entries["receipt-2"] = writeReceipt{Status: "pending"}
 	if err := store.write(); err == nil {
-		t.Fatal("expected the write to fail in a read-only directory")
+		t.Fatal("expected the injected write to fail")
 	}
 
 	after, err := os.ReadFile(store.path)
@@ -100,7 +96,6 @@ func TestWriteStoreAtomicReadOnlyDirLeavesNoTemp(t *testing.T) {
 	if string(after) != string(original) {
 		t.Fatalf("existing receipt file changed after a failed write")
 	}
-
 	assertNoAtomicTempFiles(t, dir)
 }
 

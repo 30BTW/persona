@@ -39,7 +39,7 @@ func validMode(mode string) bool {
 
 func readState(r *ext.UIRequest) (pageState, error) {
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || !validMode(st.Mode) || st.Page < 0 || len([]rune(st.Query)) > maxQueryChars || len(st.EntityID) > 128 || len(st.EntityTypeID) > 128 || len(st.LocationID) > 128 || len(st.DraftID) > 128 || len([]rune(st.Name)) > maxNameChars || len([]rune(st.Description)) > maxDescriptionChars || math.IsNaN(st.Quantity) || math.IsInf(st.Quantity, 0) || st.Quantity < 0 || st.Quantity > 1000000 {
+	if err := r.DecodeState(&st); err != nil || !validMode(st.Mode) || st.Page < 0 || st.Page > maxInventoryPage || !validSearchQuery(st.Query) || len(st.EntityID) > 128 || len(st.EntityTypeID) > 128 || len(st.LocationID) > 128 || !validDraftIDOrEmpty(st.DraftID) || len([]rune(st.Name)) > maxNameChars || len([]rune(st.Description)) > maxDescriptionChars || math.IsNaN(st.Quantity) || math.IsInf(st.Quantity, 0) || st.Quantity < 0 || st.Quantity > 1000000 {
 		return pageState{}, errors.New("invalid page state")
 	}
 	return st, nil
@@ -60,12 +60,17 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	}
 	switch r.Action {
 	case "search":
-		st.Query, st.Page = strings.TrimSpace(clipText(r.Values["q"], maxQueryChars)), 1
+		query := strings.TrimSpace(clipText(r.Values["q"], maxQueryChars))
+		if !validSearchQuery(query) {
+			return nil, errors.New("invalid search query")
+		}
+		st.Query, st.Page = query, 1
 	case "more":
-		st.Page, err = strconv.Atoi(r.Values["page"])
-		if err != nil || st.Page < 2 {
+		page, err := strconv.Atoi(r.Values["page"])
+		if err != nil || page < 2 || page > maxInventoryPage {
 			return nil, errors.New("invalid next page")
 		}
+		st.Page = page
 	case "detail":
 		if !validEntityID(r.Values["id"]) {
 			return nil, errors.New("invalid entity ID")
@@ -94,11 +99,11 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 	case "confirm-create":
 		in := createArgs{EntityTypeID: st.EntityTypeID, LocationID: st.LocationID, Name: st.Name, Description: st.Description, Quantity: st.Quantity}
-		if err := in.validate(); err != nil || st.Mode != "review-create" || st.DraftID == "" {
+		if err := in.validate(); err != nil || st.Mode != "review-create" || st.DraftID == "" || !validDraftID(st.DraftID) {
 			return nil, errors.New("a valid reviewed item draft is required")
 		}
 		raw, _ := json.Marshal(in)
-		out, err := a.doAction(ctx, "ui-create:"+st.DraftID, "homebox_create_item", raw)
+		out, err := a.doAction(ctx, uiCreatePrefix+st.DraftID, "homebox_create_item", raw)
 		if err != nil {
 			return nil, err
 		}
@@ -112,39 +117,71 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 
 const maxViewRecords = 250
 
-// collectEntities reads page 1 through the current page so that Load more answers the whole list, longer. The page it
-// returns holds every entity read and the paging fields of the last page. It stops at maxViewRecords to keep the view
-// within the SDK's component limit, and reports whether another page can be loaded.
-func (a *app) collectEntities(ctx context.Context, query string, current int) (entityPage, bool, error) {
+// maxInventoryPage is the last accumulated page reachable under the view cap:
+// the client asks for entityPageSize records per page.
+const maxInventoryPage = (maxViewRecords + entityPageSize - 1) / entityPageSize
+
+// collectEntities reads page 1 through the current page so Load more answers the
+// whole list. It stops at maxViewRecords and early on an empty or duplicate
+// page. more reports whether another page can be loaded without looping, and
+// truncated reports that records beyond the hard cap (or pages the server would
+// not return) were not shown.
+func (a *app) collectEntities(ctx context.Context, c *client, query string, current int) (entityPage, bool, bool, error) {
+	if current < 1 {
+		current = 1
+	}
+	if current > maxInventoryPage {
+		current = maxInventoryPage
+	}
 	var out entityPage
+	lastPage := 0
+	earlyStop := false
+	overflow := false
 	for pageNumber := 1; pageNumber <= current && len(out.Items) < maxViewRecords; pageNumber++ {
-		batch, err := a.client.entities(ctx, query, pageNumber)
+		batch, err := c.entities(ctx, query, pageNumber)
 		if err != nil {
-			return entityPage{}, false, err
+			return entityPage{}, false, false, err
 		}
 		out.Items = append(out.Items, batch.Items...)
 		out.Page, out.PageSize, out.Total = batch.Page, batch.PageSize, batch.Total
-		if batch.Page*batch.PageSize >= batch.Total {
+		if len(batch.Items) == 0 {
+			earlyStop = true
+			break
+		}
+		if lastPage != 0 && batch.Page != 0 && batch.Page <= lastPage {
+			earlyStop = true
+			break
+		}
+		if batch.Page > 0 {
+			lastPage = batch.Page
+		}
+		if batch.Page > 0 && batch.Page*batch.PageSize >= batch.Total {
 			break
 		}
 	}
 	if len(out.Items) > maxViewRecords {
+		overflow = true
 		out.Items = out.Items[:maxViewRecords]
 	}
-	return out, out.Page*out.PageSize < out.Total && len(out.Items) < maxViewRecords, nil
+	serverMore := out.Page > 0 && out.Page*out.PageSize < out.Total
+	// An empty/repeated page is an early stop: offering another page would let
+	// the UI loop forever. The hard page/view cap also ends pagination.
+	more := serverMore && !earlyStop && !overflow && current < maxInventoryPage
+	truncated := overflow || (earlyStop && serverMore) || (serverMore && current >= maxInventoryPage)
+	return out, more, truncated, nil
 }
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
-	t := textsFor(r.Locale)
-	if a.client.base == "" || a.client.token == "" {
-		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
+	c, _, _ := a.snapshot()
+	if c == nil || c.base == "" || c.token == "" {
+		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: textsFor(r.Locale).missingConfig}}}}}, nil
 	}
 	if st.Mode == "create" || st.Mode == "review-create" {
 		return createView(r, st)
 	}
 	if st.Mode == "detail" {
-		item, err := a.client.entity(ctx, st.EntityID)
-		a.record(err)
+		item, err := c.entity(ctx, st.EntityID)
+		a.record(c, err)
 		if err != nil {
 			return nil, err
 		}
@@ -156,31 +193,43 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if st.Page == 0 {
 		st.Page = 1
 	}
-	page, more, err := a.collectEntities(ctx, st.Query, st.Page)
-	a.record(err)
+	page, more, truncated, err := a.collectEntities(ctx, c, st.Query, st.Page)
+	a.record(c, err)
 	if err != nil {
 		return nil, err
 	}
-	v := &wire.View{Title: t.inventory, State: ext.EncodeState(st), Search: &wire.Search{Placeholder: t.search, Value: st.Query, Action: wire.Action{ID: "search"}}}
-	section := wire.Section{Title: fmt.Sprintf(t.results, page.Total)}
+	v := &wire.View{Title: textsFor(r.Locale).inventory, State: ext.EncodeState(st), Search: &wire.Search{Placeholder: textsFor(r.Locale).search, Value: st.Query, Action: wire.Action{ID: "search"}}}
+	section := wire.Section{}
 	seen := map[string]bool{}
+	shown := 0
 	for _, item := range page.Items {
 		if !validEntityID(item.ID) || strings.TrimSpace(item.Name) == "" || item.Archived || seen[item.ID] {
 			continue
 		}
 		seen[item.ID] = true
-		if len(section.Items) >= maxViewRecords {
+		if shown >= maxViewRecords {
 			break
 		}
+		shown++
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "entity-" + item.ID, Title: clipText(item.Name, 1800), Subtitle: clipText(fmt.Sprintf("%g · %s · %s", item.Quantity, item.AssetID, locationName(item)), 1800), Action: &wire.Action{ID: "detail", Values: map[string]string{"id": item.ID}}})
 	}
-	if len(section.Items) == 0 {
-		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noItems})
+	if shown == 0 {
+		// Keep the ordinary no-match empty component; the countless truncation
+		// notice is a footer, not an item, when every loaded row was filtered.
+		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: textsFor(r.Locale).noItems})
+	}
+	if truncated {
+		if shown > 0 {
+			section.Footer = clipText(fmt.Sprintf(textsFor(r.Locale).listTruncated, shown), 1800)
+		} else {
+			section.Footer = clipText(textsFor(r.Locale).listTruncatedEmpty, 1800)
+		}
 	}
 	if more {
-		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more", Values: map[string]string{"page": fmt.Sprint(page.Page + 1)}}}
+		section.More = &wire.More{Title: textsFor(r.Locale).more, Action: wire.Action{ID: "more", Values: map[string]string{"page": fmt.Sprint(page.Page + 1)}}}
 	}
-	create, err := a.createChoices(ctx, r.Locale)
+	section.Title = fmt.Sprintf(textsFor(r.Locale).results, shown)
+	create, err := a.createChoices(ctx, c, r.Locale)
 	if err != nil {
 		return nil, err
 	}
@@ -188,9 +237,11 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	return v, nil
 }
 
-func (a *app) createChoices(ctx context.Context, locale string) (wire.Section, error) {
+const maxLocationChoices = 20
+
+func (a *app) createChoices(ctx context.Context, c *client, locale string) (wire.Section, error) {
 	t := textsFor(locale)
-	types, err := a.client.entityTypes(ctx)
+	types, err := c.entityTypes(ctx)
 	if err != nil {
 		return wire.Section{}, err
 	}
@@ -201,26 +252,31 @@ func (a *app) createChoices(ctx context.Context, locale string) (wire.Section, e
 			break
 		}
 	}
-	locations, err := a.client.locations(ctx)
+	locations, err := c.locations(ctx)
 	if err != nil {
 		return wire.Section{}, err
 	}
-	flat := flattenLocations(locations, 0)
+	flat := flattenLocations(locations, 0, newLocationBudget())
 	if typeChoice == nil || len(flat) == 0 {
 		return wire.Section{Title: t.create, Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.noCreateChoices}}}, nil
 	}
 	section := wire.Section{Title: t.create}
 	seen := map[string]bool{}
 	subtitle := clipText(typeChoice.Name, 500)
+	unique := 0
 	for _, location := range flat {
 		if !validEntityID(location.ID) || strings.TrimSpace(location.Name) == "" || seen[location.ID] {
 			continue
 		}
 		seen[location.ID] = true
-		if len(section.Items) >= 20 {
-			break
+		unique++
+		if len(section.Items) >= maxLocationChoices {
+			continue
 		}
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "create-" + location.ID, Title: clipText(location.Name, 1800), Subtitle: subtitle, Action: &wire.Action{ID: "create", Values: map[string]string{"entity_type_id": typeChoice.ID, "location_id": location.ID}, Push: &wire.Push{Title: t.create, State: ext.EncodeState(pageState{Mode: "create", EntityTypeID: typeChoice.ID, LocationID: location.ID, DraftID: randomID()})}}})
+	}
+	if unique > maxLocationChoices {
+		section.Footer = clipText(fmt.Sprintf(t.choicesTruncated, maxLocationChoices), 1800)
 	}
 	if len(section.Items) == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noCreateChoices})

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,37 +34,33 @@ var actionTools = []tool{
 		}}},
 }
 
-func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
-	}
-	if dec.More() {
-		return errors.New("invalid arguments: trailing JSON value")
-	}
-	return nil
+type searchArgs struct {
+	Query string `json:"query"`
+	Page  int    `json:"page"`
 }
 
+type itemArgs struct {
+	EntityID string `json:"entity_id"`
+}
+
+type emptyArgs struct{}
+
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	var in struct {
-		EntityID string `json:"entity_id"`
-		Query    string `json:"query"`
-		Page     int    `json:"page"`
-	}
-	if err := decode(raw, &in); err != nil {
-		return "", err
-	}
-	if in.Page == 0 {
-		in.Page = 1
+	c, _, _ := a.snapshot()
+	if c == nil {
+		return "", errors.New("Homebox is not initialized")
 	}
 	switch name {
 	case "homebox_search":
-		page, err := a.client.entities(ctx, in.Query, in.Page)
-		a.record(err)
+		var in searchArgs
+		if err := decodeArgsObject(raw, &in); err != nil {
+			return "", err
+		}
+		if in.Page == 0 {
+			in.Page = 1
+		}
+		page, err := c.entities(ctx, in.Query, in.Page)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
@@ -84,8 +79,12 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		return clipText(b.String(), 90000), nil
 	case "homebox_item":
-		item, err := a.client.entity(ctx, in.EntityID)
-		a.record(err)
+		var in itemArgs
+		if err := decodeArgsObject(raw, &in); err != nil {
+			return "", err
+		}
+		item, err := c.entity(ctx, in.EntityID)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
@@ -103,8 +102,12 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		b.WriteString("Tags: " + strings.Join(tags, ", ") + "\n")
 		return clipText(b.String(), 90000), nil
 	case "homebox_types":
-		items, err := a.client.entityTypes(ctx)
-		a.record(err)
+		var in emptyArgs
+		if err := decodeArgsObject(raw, &in); err != nil {
+			return "", err
+		}
+		items, err := c.entityTypes(ctx)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
@@ -114,19 +117,27 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		return clipText(b.String(), 90000), nil
 	case "homebox_locations":
-		items, err := a.client.locations(ctx)
-		a.record(err)
+		var in emptyArgs
+		if err := decodeArgsObject(raw, &in); err != nil {
+			return "", err
+		}
+		items, err := c.locations(ctx)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
 		var b strings.Builder
-		for _, item := range flattenLocations(items, 0) {
+		for _, item := range flattenLocations(items, 0, newLocationBudget()) {
 			fmt.Fprintf(&b, "- Location %s: %s%s\n", item.ID, strings.Repeat("  ", item.depth), clipText(item.Name, 500))
 		}
 		return clipText(b.String(), 90000), nil
 	case "homebox_tags":
-		items, err := a.client.tags(ctx)
-		a.record(err)
+		var in emptyArgs
+		if err := decodeArgsObject(raw, &in); err != nil {
+			return "", err
+		}
+		items, err := c.tags(ctx)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
@@ -144,15 +155,27 @@ type flatLocation struct {
 	depth    int
 }
 
-func flattenLocations(items []treeItem, depth int) []flatLocation {
+const maxLocationNodes = 2000
+
+type locationBudget struct {
+	nodes int
+}
+
+func newLocationBudget() *locationBudget { return &locationBudget{nodes: maxLocationNodes} }
+
+func flattenLocations(items []treeItem, depth int, budget *locationBudget) []flatLocation {
 	var out []flatLocation
-	if depth > 50 {
-		return nil
+	if depth > 50 || budget == nil {
+		return out
 	}
 	for _, item := range items {
+		if budget.nodes <= 0 {
+			return out
+		}
+		budget.nodes--
 		if item.Type == "location" && validEntityID(item.ID) {
 			out = append(out, flatLocation{ID: item.ID, Name: item.Name, depth: depth})
-			out = append(out, flattenLocations(item.Children, depth+1)...)
+			out = append(out, flattenLocations(item.Children, depth+1, budget)...)
 		}
 	}
 	return out

@@ -128,7 +128,12 @@ func TestCanonicalActionScopedReceiptKey(t *testing.T) {
 	if err := json.Unmarshal(data, &saved); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(saved["canon-1"].Key, "homebox_create_item:") {
-		t.Fatalf("receipt key %q is not action-scoped", saved["canon-1"].Key)
+	key := saved["canon-1"].Key
+	if !strings.HasPrefix(key, "sha256:") || len(key) != len("sha256:")+64 {
+		t.Fatalf("receipt key %q is not a bounded SHA-256 digest", key)
+	}
+	canonical := `{"entity_type_id":"` + typeID + `","location_id":"` + locationID + `","name":"Spare reader","quantity":1}`
+	if key != receiptKeyDigest("homebox_create_item:"+canonical) {
+		t.Fatalf("digest does not cover the action-scoped canonical arguments")
 	}
 }

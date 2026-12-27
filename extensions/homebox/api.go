@@ -15,10 +15,14 @@ import (
 )
 
 var (
-	errToken       = errors.New("Homebox rejected the API token; replace it in extension settings")
-	errUnavailable = errors.New("Homebox could not be reached; try again later")
-	errNotFound    = errors.New("Homebox could not find that entity")
-	errRateLimited = errors.New("Homebox rate limit reached; try again later")
+	errToken         = errors.New("Homebox rejected the API token; replace it in extension settings")
+	errUnavailable   = errors.New("Homebox could not be reached; try again later")
+	errNotFound      = errors.New("Homebox could not find that entity")
+	errRateLimited   = errors.New("Homebox rate limit reached; try again later")
+	errNotConfigured = errors.New("Homebox API token is not configured")
+	errEmptyResponse = errors.New("Homebox returned an empty response")
+	errInvalidJSON   = errors.New("Homebox returned invalid JSON")
+	errOversized     = errors.New("Homebox returned an oversized response")
 )
 
 type client struct {
@@ -38,7 +42,7 @@ func newClient(base, token string) *client {
 
 func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
 	if c.token == "" {
-		return errors.New("Homebox API token is not configured")
+		return errNotConfigured
 	}
 	var body io.Reader
 	if in != nil {
@@ -62,22 +66,58 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", errUnavailable, err)
+		// net/http may return a non-nil response alongside a redirect/transport
+		// error; close its body so the connection is not leaked.
+		if res != nil && res.Body != nil {
+			_ = res.Body.Close()
+		}
+		if errors.Is(err, context.Canceled) {
+			// Preserve the original cancellation chain so callers can detect it
+			// and avoid polluting lastErr; do not flatten it with %s/%v.
+			return err
+		}
+		return fmt.Errorf("%w: %s", errUnavailable, redactSecrets(err.Error(), c.token))
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
 	if err != nil {
-		return errUnavailable
+		if errors.Is(err, context.Canceled) {
+			return err
+		}
+		return fmt.Errorf("%w: %s", errUnavailable, redactSecrets(err.Error(), c.token))
 	}
 	if len(data) > 4<<20 {
-		return errors.New("Homebox returned an oversized response")
+		return errOversized
 	}
+
+	read := method == http.MethodGet
 	switch res.StatusCode {
 	case http.StatusOK, http.StatusCreated:
-		if out != nil {
-			if err := json.Unmarshal(data, out); err != nil {
-				return errors.New("Homebox returned invalid JSON")
+		trimmed := bytes.TrimSpace(data)
+		if read {
+			if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+				return errEmptyResponse
 			}
+			if out != nil {
+				if err := json.Unmarshal(trimmed, out); err != nil {
+					return errInvalidJSON
+				}
+			}
+			return nil
+		}
+		// Writes legitimately return an empty body or a single null.
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			return nil
+		}
+		if out != nil {
+			if err := json.Unmarshal(trimmed, out); err != nil {
+				return errInvalidJSON
+			}
+		}
+		return nil
+	case http.StatusNoContent:
+		if read {
+			return errEmptyResponse
 		}
 		return nil
 	case http.StatusUnauthorized, http.StatusForbidden:
@@ -96,14 +136,16 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 // maxQueryChars is the longest search query: the client, the page clip, the tool schema and the page state check use it.
 const maxQueryChars = 200
 
+const entityPageSize = 30
+
 func (c *client) entities(ctx context.Context, query string, page int) (entityPage, error) {
 	if page < 1 || page > 100000 {
 		return entityPage{}, errors.New("invalid page number")
 	}
-	q := url.Values{"page": {strconv.Itoa(page)}, "pageSize": {"30"}, "orderBy": {"updatedAt"}, "orderDirection": {"desc"}}
+	q := url.Values{"page": {strconv.Itoa(page)}, "pageSize": {strconv.Itoa(entityPageSize)}, "orderBy": {"updatedAt"}, "orderDirection": {"desc"}}
 	if query = strings.TrimSpace(query); query != "" {
-		if len([]rune(query)) > maxQueryChars {
-			return entityPage{}, errors.New("search query must be at most 200 characters")
+		if !validSearchQuery(query) {
+			return entityPage{}, errors.New("search query must be at most 200 characters without control characters")
 		}
 		q.Set("q", query)
 	}
@@ -146,10 +188,19 @@ func (c *client) createItem(ctx context.Context, typeID, locationID, name, descr
 	body := map[string]any{"entityTypeId": typeID, "parentId": locationID, "name": name, "description": description, "quantity": quantity, "tagIds": tagIDs}
 	var out entity
 	err := c.do(ctx, http.MethodPost, "/v1/entities", nil, body, &out)
-	if !validEntityID(out.ID) && err == nil {
-		return entity{}, errors.New("Homebox returned an invalid created entity ID")
+	if err != nil {
+		return entity{}, err
 	}
-	return out, err
+	// A 204/empty/null write response carries no id: accept it as success
+	// without inventing one. A non-empty but malformed id is a bad server
+	// response and must not be silently reported as a created item.
+	if out.ID == "" {
+		return entity{}, nil
+	}
+	if !validEntityID(out.ID) {
+		return entity{}, errors.New("Homebox returned an invalid created entity id")
+	}
+	return out, nil
 }
 
 func clipText(text string, limit int) string {
