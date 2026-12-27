@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "household",
   "name": "家庭管家",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "icon": "assets/icon.png",
   "description": "管家里的库存、采购、家务和餐食：物品少了、快过期或用完时提醒，一键补货，家务到期提醒，按库存推荐今天吃什么。页面和总览卡片在 Persona 里直接用；助手可以查库存、记用量、补货、完成家务和排餐食；把小票、冰箱照片、订单截图或一段文字发给助手，它会整理成一份待确认的导入，你点头后才写进去，记错了可以撤销。页面上也能直接粘贴清单。每天按库存、过期日和家务给出今天的建议：先吃什么、能做什么菜、该买什么、哪些家务到期，每条都写明原因。",
   "publisher": "nwverse",
@@ -25,11 +25,55 @@
     "mcp_tools": [
       {
         "id": "household_status",
-        "description": "Review household supplies, shopping, due chores and meals. To plan chore responsibilities, pass roster alone with available people and dates. Existing owners keep their work. Explain gaps and overloads before suggesting assignments. To compare actual stock with today's estimates, pass stocktake alone with absolute counts including zero. Never infer a delivery from a discrepancy.",
+        "description": "Review household supplies, shopping, due chores and meals. Use roster alone to plan responsibilities. Use stocktake alone for absolute physical counts including zero, never inferred deliveries. Use checkout alone with actual quantities received for open shopping records. Review any overage, remaining amounts, expired stock and unlinked purchases before confirmation.",
         "access": "read",
         "input_schema": {
           "additionalProperties": false,
           "properties": {
+            "checkout": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "lines": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 8,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "buy_id": {
+                        "type": "string",
+                        "description": "Exact open shopping record ID."
+                      },
+                      "unit": {
+                        "type": "string",
+                        "description": "Exact unit on the shopping line and linked item. Omit only if both are unitless."
+                      },
+                      "received": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "maximum": 1000000,
+                        "description": "Actual amount received, in decimal notation with up to three decimal places."
+                      },
+                      "close_remainder": {
+                        "type": "boolean",
+                        "description": "Only when explicitly requested, close an underfilled line instead of keeping the missing amount open. Default false."
+                      }
+                    },
+                    "required": [
+                      "buy_id",
+                      "received"
+                    ]
+                  },
+                  "description": "One line per distinct shopping record, in review order."
+                }
+              },
+              "required": [
+                "lines"
+              ],
+              "description": "Pass checkout alone to review actual received amounts, remaining purchases and stock updates."
+            },
             "stocktake": {
               "additionalProperties": false,
               "description": "Compare actual counts with today's estimates. Pass stocktake alone. No records change.",
@@ -457,12 +501,61 @@
       },
       {
         "id": "household_purchase",
-        "description": "关闭采购：bought 为真（默认）时标为已买，并把物品补进库存（物品已过期的，旧数量作废，只剩这次买的数量，过期日清掉）；为假时标为不买，库存不变。",
+        "description": "For whole lines, bought defaults to true and adds the requested amounts to stock. False skips them without changing stock. For actual receipts, omit bought and pass checkout with the original lines and revision from household_status plus its ordered ids. Keep shortages open unless explicitly declined. Past expiry dates are cleared and expired quantities replaced. Confirm all effects before writing.",
         "access": "write",
         "input_schema": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "checkout": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "lines": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 8,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "buy_id": {
+                        "type": "string",
+                        "description": "Exact open shopping record ID."
+                      },
+                      "unit": {
+                        "type": "string",
+                        "description": "Exact unit on the shopping line and linked item. Omit only if both are unitless."
+                      },
+                      "received": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "maximum": 1000000,
+                        "description": "Actual amount received, in decimal notation with up to three decimal places."
+                      },
+                      "close_remainder": {
+                        "type": "boolean",
+                        "description": "Only when explicitly requested, close an underfilled line instead of keeping the missing amount open. Default false."
+                      }
+                    },
+                    "required": [
+                      "buy_id",
+                      "received"
+                    ]
+                  },
+                  "description": "One line per distinct shopping record, in review order."
+                },
+                "revision": {
+                  "type": "string",
+                  "description": "Exact revision from the reviewed checkout."
+                }
+              },
+              "required": [
+                "lines",
+                "revision"
+              ],
+              "description": "Use the reviewed lines with matching ids in order. Omit bought. Never include a purchase that has not arrived."
+            },
             "ids": {
               "type": "array",
               "minItems": 1,

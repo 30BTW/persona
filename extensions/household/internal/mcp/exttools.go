@@ -128,6 +128,11 @@ func (h *ExtHandler) handleDo(raw json.RawMessage) (any, error) {
 	if strings.TrimSpace(reqID) == "" || utf8.RuneCountInString(reqID) > maxRequestIDRunes {
 		return nil, invalidParams("需要有效的 request_id（1 到 64 个字符）")
 	}
+	if tool.Name == "household_purchase" && hasCheckout(json.RawMessage(params.Args)) {
+		if _, _, err := parseCheckout(json.RawMessage(params.Args), true); err != nil {
+			return nil, h.toolError(err)
+		}
+	}
 	if tool.Name == "household_save" && hasStocktake(json.RawMessage(params.Args)) {
 		if _, err := parseStocktake(json.RawMessage(params.Args), true); err != nil {
 			return nil, h.toolError(err)

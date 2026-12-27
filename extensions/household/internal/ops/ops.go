@@ -275,13 +275,7 @@ func stock(nb *kernel.Base, sp *kernel.Space, buyID string, now time.Time, loc *
 	if !ok {
 		return model.NotFoundf("没有记录「%s」", buy.ItemID)
 	}
-	amount := buy.Amount
-	if amount == 0 {
-		amount = it.Refill
-	}
-	if amount == 0 {
-		amount = 1
-	}
+	amount, _ := rules.RequestedAmount(buy, it)
 	vals := stockValues(it, amount, false, today)
 	if len(vals) == 0 {
 		return nil

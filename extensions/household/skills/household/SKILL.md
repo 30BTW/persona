@@ -9,6 +9,13 @@ description: 用户的家庭管家：家里的库存（食材、调味、日用�
 
 The sixteen tools are available after installation. `household_status`, `household_list`, `household_meal_suggest`, `household_import_preview`, `household_import_list` and `household_advise` are reads. Import preview holds a temporary draft for 24 hours and keeps formal records unchanged. Persona shows a confirmation card before each of the ten writes.
 
+### Receive an actual shopping order
+
+- Use `household_list` to find open purchase IDs and verify their units. For a partial delivery or an amount above the original request, use `household_status` with `checkout` alone. Include only actual positive quantities the owner supplied. Never infer receipt from a shopping plan or a stock count.
+- Show each requested and received amount, the amount left open and the combined stock change per linked item. Explain any fallback, overage, expired stock replacement, untracked item or purchase without an item link. Keep a shortage open unless the owner explicitly declines it.
+- After confirmation use `household_purchase` with the preview's ordered `ids` and `checkout` containing the original `lines` and `revision`. Omit `bought`. To change a quantity, unit, choice or selection, preview again. Keep a repeated request on its original request ID. Review the list before retrying any uncertain delivery.
+- For an ordinary whole-line purchase or skip, keep using `ids` with optional `bought` and no `checkout`.
+
 ### Reconcile a stock count
 
 - Use `household_list` to verify exact item IDs and units. Only use physical counts the owner supplies. Zero is valid. Never guess a conversion or treat a pending purchase as a delivery.

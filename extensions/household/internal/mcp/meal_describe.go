@@ -47,6 +47,9 @@ func (h *ExtHandler) describeMealWrite(b *kernel.Base, tool Tool, raw json.RawMe
 	if err != nil {
 		return "", err
 	}
+	if received, ok := value.(ops.CheckoutReceipt); ok {
+		return checkoutSummary(h.locale, received.Plan)
+	}
 	if recorded, ok := value.(ops.StocktakeReceipt); ok {
 		return stocktakeSummary(h.locale, recorded)
 	}

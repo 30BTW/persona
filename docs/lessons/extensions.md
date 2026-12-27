@@ -168,6 +168,12 @@
   external decimal receipt separately from internal thousandths and reject
   ambiguous amounts before reading an earlier request receipt.
 
+- For a partial shopping delivery, keep the original pending record
+  for the outstanding amount and record the actual receipt separately
+  (#45288). Aggregate received quantities before replacing expired stock.
+  Check two deliveries against one pending ID and replay the first
+  request after a restart. The remainder must not be stocked twice.
+
 - A household preview copied through JSON loses the typed relation slices
   until `Base.Check` restores them (#42513). Check the copy before simulating
   a write. Test the same approval against a reopened store. A pending purchase

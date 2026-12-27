@@ -9,6 +9,84 @@ time zone. The daily notification becomes eligible after that time.
 
 [Reminder preferences](../../extensions/household/persona-extension.json)
 
+## Receive a shopping order
+
+Ask Assistant “I asked for three bags of rice and brought home two.
+Add those two to stock and leave the last bag on my list.” Check the
+shopping record and unit first. A shopping request is not proof of a
+delivery. Use a [physical count](#count-household-stock) instead if
+you know the total now in the cupboard.
+
+For a direct preview use `household_status` with `checkout` alone.
+Replace the example IDs with the open purchase IDs from your list.
+
+```json
+{
+  "checkout": {
+    "lines": [
+      {"buy_id": "e10", "unit": "bag", "received": 2},
+      {"buy_id": "e12", "unit": "kg", "received": 0.625, "close_remainder": true}
+    ]
+  }
+}
+```
+
+Each batch can contain one to eight different purchases. Enter the
+quantity actually received, greater than zero and at most 1,000,000,
+in decimal notation with up to three decimal places. Use the exact
+unit on the line and its linked item. Omit the unit only if neither
+has one. The tool never converts units.
+
+### Read the preview
+
+- `requested_from` identifies the listed quantity, the linked item's
+  refill setting or the default of one. The preview always distinguishes
+  this target from `received`.
+- If you receive less, `still_wanted` stays open on the original record.
+  A separate bought record keeps the actual amount, unit, linked item,
+  category and reason. Any private note stays on the original.
+- Set `close_remainder` only when you explicitly give up a shortage.
+  The original record then closes with the amount received, and the
+  preview and receipt report `no_longer_wanted`. A full or larger delivery
+  also closes the original. `extra` shows any excess.
+- Each tracked stock item receives the total across its lines once,
+  after accounting for daily use. The new count date is today. A past
+  expiry clears the old date and replaces the expired quantity with the
+  amount received. An item expiring today is still counted. Record a new
+  expiry separately if needed.
+- An untracked item stays untracked. A past expiry is still cleared.
+  An unlinked purchase only changes the shopping records.
+
+### Confirm the reviewed batch
+
+Check every line and the stock totals. To accept the example, send
+`household_purchase` the same ordered list of purchase IDs, the original
+lines and the returned revision. Omit `bought` in this mode.
+
+```json
+{
+  "ids": ["e10", "e12"],
+  "checkout": {
+    "lines": [
+      {"buy_id": "e10", "unit": "bag", "received": 2},
+      {"buy_id": "e12", "unit": "kg", "received": 0.625, "close_remainder": true}
+    ],
+    "revision": "<revision from the preview>"
+  }
+}
+```
+
+If a line did not arrive, omit it and request a fresh preview. Any
+change to the reviewed amounts, relevant records or local date requires
+another review. An approval that cannot display every effect requires
+a smaller batch. The whole batch is saved together. `bought_id` names
+the completed purchase and `open_id` names any remaining line. A
+repeated host request with the same request ID and arguments can return
+the stored receipt after restart.
+
+For a full purchase at the requested quantity or a decision to skip it,
+the original `ids` and `bought` form remains available without `checkout`.
+
 ## Count household stock
 
 Ask Assistant “I counted 1.25 kg of flour and no tea bags. How does that

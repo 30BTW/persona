@@ -4,6 +4,7 @@ Household (家庭管家) keeps a home's stock, shopping list, chores and meal pl
 
 - [Extension guide and configuration](../../docs/extensions/household.md)
 - [Fill open meal times from pantry stock](../../docs/extensions/household.md#fill-open-meals-from-the-pantry)
+- [Record actual deliveries and keep missing amounts on the list](../../docs/extensions/household.md#receive-a-shopping-order)
 - [Compare and record physical stock counts](../../docs/extensions/household.md#count-household-stock)
 - [Plan and confirm chore assignments](../../docs/extensions/household.md#share-recurring-chores)
 - [Installation](../../docs/installation.md)
