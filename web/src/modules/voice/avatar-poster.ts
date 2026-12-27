@@ -143,6 +143,8 @@ export class AvatarPosterLoader {
       this.evict();
     } else if (this.loaded?.version !== v && this.failed !== v && this.inflight !== v) {
       void this.fetch(v);
+    } else if (this.inflight !== null && this.inflight !== v) {
+      this.stopFetch();
     }
     if (before !== v) this.deps.onChange();
   }

@@ -541,8 +541,25 @@ export class VoiceAvatarController {
       : new AvatarVideoDecoder((stamp, pic) => this.onDecodedFrame(epoch, stamp, pic), undefined, (line) => this.log(line));
     this.decoder = decoder;
 
-    const sock = this.deps.openAvatarSocket(url);
-    sock.binaryType = "arraybuffer";
+    let sock: AvatarSocketLike | undefined;
+    try {
+      sock = this.deps.openAvatarSocket(url);
+      sock.binaryType = "arraybuffer";
+    } catch {
+      if (sock) {
+        try {
+          sock.close(1000);
+        } catch {
+          // already closed
+        }
+      }
+      this.closeDecoder();
+      this.stopTickLoop();
+      this.cancelStallTimer();
+      this.setShowing(false);
+      if (this.wanted) this.scheduleRetry();
+      return;
+    }
     this.socket = sock;
     sock.onopen = () => {
       if (epoch !== this.socketEpoch) return;
@@ -723,35 +740,42 @@ export class VoiceAvatarController {
 
   private ensureTickLoop(): void {
     const win = this.activeWindow();
-    if (this.rafId !== null && this.rafWin === win) return;
+    const hasRAF = Boolean(win && typeof win.requestAnimationFrame === "function");
+    if (hasRAF && this.rafId !== null && this.rafWin === win) return;
+    if (!hasRAF && this.rafId === null && this.tickTimer !== undefined) return;
     this.stopTickLoop();
-    if (win && typeof win.requestAnimationFrame === "function") {
+    if (hasRAF && win) {
       this.rafWin = win;
       const step = () => {
         this.rafId = null;
         if (!this.wanted || !this.socket) return;
         this.tick();
         if (this.wanted && this.socket) {
-          const nextWin = this.activeWindow();
-          if (nextWin && typeof nextWin.requestAnimationFrame === "function") {
-            this.rafWin = nextWin;
-            this.rafId = nextWin.requestAnimationFrame(step);
-          }
+          this.ensureTickLoop();
         }
       };
-      this.rafId = win.requestAnimationFrame(step);
+      try {
+        this.rafId = win.requestAnimationFrame(step);
+      } catch {
+        this.rafWin = null;
+        this.scheduleTickTimer();
+      }
     } else {
-      // Fallback for non-rAF environments (e.g. headless unit tests with fake timers).
-      const step = () => {
-        this.tickTimer = undefined;
-        if (!this.wanted || !this.socket) return;
-        this.tick();
-        if (this.wanted && this.socket) {
-          this.tickTimer = this.deps.setTimer(step, 33);
-        }
-      };
-      this.tickTimer = this.deps.setTimer(step, 33);
+      this.scheduleTickTimer();
     }
+  }
+
+  private scheduleTickTimer(): void {
+    // Fallback for non-rAF environments (e.g. headless unit tests with fake timers or after a PiP window closes).
+    const step = () => {
+      this.tickTimer = undefined;
+      if (!this.wanted || !this.socket) return;
+      this.tick();
+      if (this.wanted && this.socket) {
+        this.ensureTickLoop();
+      }
+    };
+    this.tickTimer = this.deps.setTimer(step, 33);
   }
 
   private stopTickLoop(): void {

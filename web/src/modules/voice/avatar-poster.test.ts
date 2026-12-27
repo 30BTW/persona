@@ -166,4 +166,95 @@ describe("AvatarPosterLoader", () => {
     next.loader.want("p1");
     expect(next.loader.getSnapshot().avatarPosterState).toBe("loading");
   });
+
+  it("cancels a superseded in-flight fetch when want() returns to an already loaded or failed version", async () => {
+    // 1. Loaded "p1" -> start fetching "p2" -> revert to "p1" before "p2" resolves: "p2" must never overwrite "p1".
+    const h1 = harness("voice");
+    h1.loader.want("p1");
+    await h1.answer(0, "p1");
+    await h1.decoded(0);
+    expect(h1.loader.getSnapshot().avatarPoster).toBe("blob:p1");
+
+    h1.loader.want("p2");
+    expect(h1.fetches).toHaveLength(2);
+    h1.loader.want("p1"); // already loaded: must still cancel the in-flight "p2" fetch
+    await h1.answer(1, "p2");
+    expect(h1.decodes.map((d) => d.version)).toEqual(["p1"]);
+    expect(h1.loader.getSnapshot().avatarPoster).toBe("blob:p1");
+
+    // 2. Failed "p1" -> start fetching "p2" -> revert to "p1" before "p2" resolves: must stay failed, never install "p2".
+    resetAvatarPosterCache();
+    const h2 = harness("voice");
+    h2.loader.want("p1");
+    await h2.answer(0, null);
+    expect(h2.loader.getSnapshot().avatarPosterState).toBe("failed");
+
+    h2.loader.want("p2");
+    expect(h2.fetches).toHaveLength(2);
+    h2.loader.want("p1"); // already failed: must cancel the in-flight "p2" fetch
+    await h2.answer(1, "p2");
+    expect(h2.decodes).toHaveLength(0);
+    expect(h2.loader.getSnapshot().avatarPosterState).toBe("failed");
+    expect(h2.loader.getSnapshot().avatarPoster).toBeNull();
+  });
+
+  it("preserves wanted-version consistency across bounded seeded want/fetch/decode/end interleavings", async () => {
+    const versions = [null, "p1", "p2", "p3"] as const;
+    for (let seed = 1; seed <= 40; seed++) {
+      resetAvatarPosterCache();
+      let s = seed >>> 0;
+      const rand = () => {
+        s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+        return s;
+      };
+      const h = harness(`voice-${seed}`);
+      const answered = new Set<number>();
+      const finishedDecodes = new Set<number>();
+      let wanted: string | null = null;
+      let loadedVersion: string | null = null;
+
+      for (let step = 0; step < 20; step++) {
+        const op = rand() % 5;
+        if (op === 0) {
+          const next = versions[rand() % versions.length]!;
+          wanted = next;
+          if (next === null) loadedVersion = null;
+          h.loader.want(next);
+        } else if (op === 1 && h.fetches.length > answered.size) {
+          const pendingIdx = [...h.fetches.keys()].filter((i) => !answered.has(i));
+          const idx = pendingIdx[rand() % pendingIdx.length]!;
+          answered.add(idx);
+          const ans = rand() % 4 === 0 ? null : versions[1 + (rand() % 3)]!;
+          await h.answer(idx, ans);
+        } else if (op === 2 && h.decodes.length > finishedDecodes.size) {
+          const pendingIdx = [...h.decodes.keys()].filter((i) => !finishedDecodes.has(i));
+          const idx = pendingIdx[rand() % pendingIdx.length]!;
+          finishedDecodes.add(idx);
+          await h.decoded(idx);
+        } else if (op === 3) {
+          wanted = null;
+          h.loader.end();
+        } else if (op === 4) {
+          const cur = h.loader.getSnapshot().avatarPoster;
+          if (cur) {
+            h.loader.broken(cur);
+            loadedVersion = null;
+          }
+        }
+
+        const snap = h.loader.getSnapshot();
+        if (wanted === null) {
+          expect(snap.avatarPosterState).toBe("none");
+          expect(snap.avatarPoster).toBeNull();
+        } else if (loadedVersion === wanted && snap.avatarPoster !== null) {
+          expect(snap.avatarPoster).toBe(`blob:${wanted}`);
+        }
+        if (snap.avatarPoster?.startsWith("blob:")) {
+          loadedVersion = snap.avatarPoster.slice("blob:".length);
+        } else if (snap.avatarPosterState === "failed") {
+          loadedVersion = null;
+        }
+      }
+    }
+  });
 });
