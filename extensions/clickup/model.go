@@ -50,5 +50,4 @@ type listPage struct {
 
 type taskPage struct {
 	Tasks []task `json:"tasks"`
-	Last  bool   `json:"last_page"`
 }

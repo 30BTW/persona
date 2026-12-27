@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 type createArgs struct {
@@ -28,6 +29,9 @@ const (
 )
 
 func validText(value string, limit int, multiline bool) error {
+	if !utf8.ValidString(value) {
+		return errors.New("task text must be valid UTF-8")
+	}
 	if len([]rune(value)) > limit {
 		return errors.New("task text exceeds the extension limit")
 	}

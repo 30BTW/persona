@@ -69,7 +69,7 @@ func newFakeClickUp(t *testing.T) *fakeClickUp {
 			if r.URL.Query().Get("page") != "0" {
 				items = nil
 			}
-			_ = json.NewEncoder(w).Encode(taskPage{Tasks: items, Last: len(items) == 0})
+			_ = json.NewEncoder(w).Encode(taskPage{Tasks: items})
 		case "/space/space-1/list":
 			_ = json.NewEncoder(w).Encode(listPage{Lists: []taskList{{ID: "list-1", Name: "Reading"}, {ID: "list-2", Name: "Archived", Archived: true}}})
 		case "/list/list-1":

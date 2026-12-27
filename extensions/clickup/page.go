@@ -164,8 +164,9 @@ const (
 	maxViewTasks = 250 // keeps the accumulated list within the SDK's component limit
 )
 
-// collectTasks reads pages 0 through page so that Load more extends the list instead of replacing it. It reads
-// whole pages only. The two booleans report another loadable page and a remote remainder hidden by the view cap.
+// collectTasks reads pages 0 through page so that Load more extends the list instead of replacing it.
+// Filtered Team Tasks returns only tasks, so only a short page proves the end; a full page may have a successor.
+// The two booleans report another page to check and a possible remote remainder hidden by the view cap.
 func (a *app) collectTasks(ctx context.Context, c *client, teamID string, userID int64, page int) ([]task, bool, bool, error) {
 	var out []task
 	more := false
@@ -175,7 +176,7 @@ func (a *app) collectTasks(ctx context.Context, c *client, teamID string, userID
 			return nil, false, false, err
 		}
 		out = append(out, batch.Tasks...)
-		more = !batch.Last && len(batch.Tasks) == taskBatch
+		more = len(batch.Tasks) == taskBatch
 		if !more {
 			break
 		}

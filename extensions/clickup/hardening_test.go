@@ -112,7 +112,7 @@ func TestListDedupBoundedKeysAndLongIDSubtitle(t *testing.T) {
 			t1 := sampleTask()
 			tLong := sampleTask()
 			tLong.ID, tLong.Name = longID, "Long task"
-			_ = json.NewEncoder(w).Encode(taskPage{Tasks: []task{t1, t1, tLong}, Last: true})
+			_ = json.NewEncoder(w).Encode(taskPage{Tasks: []task{t1, t1, tLong}})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}

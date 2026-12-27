@@ -14,7 +14,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
-// moreClickUp holds total assigned tasks and answers them in pages of 100 (page is 0-based), flagging the last page.
+// moreClickUp holds total assigned tasks and answers in pages of 100 using only the tasks array, like the real endpoint.
 type moreClickUp struct {
 	srv   *httptest.Server
 	mu    sync.Mutex
@@ -41,7 +41,6 @@ func newMoreClickUp(t *testing.T, total int) *moreClickUp {
 			for n := page * 100; n < (page+1)*100 && n < f.total; n++ {
 				out.Tasks = append(out.Tasks, task{ID: fmt.Sprintf("t%d", n+1), Name: fmt.Sprintf("task-%d", n+1)})
 			}
-			out.Last = (page+1)*100 >= f.total
 			_ = json.NewEncoder(w).Encode(out)
 		default:
 			w.WriteHeader(http.StatusNotFound)

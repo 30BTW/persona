@@ -131,7 +131,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if len(page.Tasks) == 0 {
 			b.WriteString("No assigned open tasks in this workspace.\n")
 		}
-		if !page.Last && len(page.Tasks) == 100 {
+		// Filtered Team Tasks has no end marker: a full page only means another page may exist.
+		if len(page.Tasks) == taskBatch {
 			fmt.Fprintf(&b, "Next page: %d\n", in.Page+1)
 		}
 		return clipText(b.String(), 90000), nil

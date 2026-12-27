@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 )
@@ -54,7 +55,7 @@ func newClient(base, token string) *client {
 }
 
 func validAPIToken(token string) error {
-	if len(token) > 4096 || strings.IndexFunc(token, func(r rune) bool {
+	if !utf8.ValidString(token) || len(token) > 4096 || strings.IndexFunc(token, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r) || isUnsafeDisplayRune(r)
 	}) >= 0 {
 		return errBadToken
@@ -191,7 +192,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 }
 
 func validID(value string) error {
-	if len(value) == 0 || len(value) > 100 || value == "." || value == ".." || strings.TrimSpace(value) != value || strings.ContainsAny(value, "\\/?#") {
+	if !utf8.ValidString(value) || len(value) == 0 || len(value) > 100 || value == "." || value == ".." || strings.TrimSpace(value) != value || strings.ContainsAny(value, "\\/?#") {
 		return errors.New("task, list or workspace ID must be a single path segment")
 	}
 	for _, r := range value {

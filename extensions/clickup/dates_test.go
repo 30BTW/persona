@@ -61,7 +61,7 @@ func datedClickUp(t *testing.T) *app {
 		case "/user":
 			fmt.Fprint(w, `{"user":{"id":42,"username":"reader"}}`)
 		case "/team/team-1/task":
-			fmt.Fprint(w, `{"tasks":[`+dated+`,`+undated+`],"last_page":true}`)
+			fmt.Fprint(w, `{"tasks":[`+dated+`,`+undated+`]}`)
 		case "/task/task-due":
 			fmt.Fprint(w, dated)
 		case "/task/task-free":

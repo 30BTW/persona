@@ -124,6 +124,36 @@ func TestRegressionIDTokenAndApprovalBoundaries(t *testing.T) {
 	}
 }
 
+func TestInvalidUTF8IsRejectedAtTextIDAndTokenBoundaries(t *testing.T) {
+	invalid := "before" + string([]byte{0xff}) + "after"
+	for name, err := range map[string]error{
+		"task text": validText(invalid, maxNameChars, false),
+		"ID":        validID(invalid),
+		"token":     validAPIToken(invalid),
+	} {
+		if err == nil {
+			t.Errorf("%s accepted an invalid UTF-8 byte", name)
+		}
+	}
+	if err := (createArgs{ListID: "list-1", Name: "safe", Description: invalid}).validate(); err == nil {
+		t.Error("task description accepted an invalid UTF-8 byte")
+	}
+	if err := (statusArgs{TaskID: "task-1", Status: invalid}).validate(); err == nil {
+		t.Error("task status accepted an invalid UTF-8 byte")
+	}
+
+	// A properly encoded replacement rune is valid input; only malformed bytes are rejected.
+	for name, err := range map[string]error{
+		"task text": validText("before�after", maxNameChars, false),
+		"ID":        validID("task-�"),
+		"token":     validAPIToken("pk-�"),
+	} {
+		if err != nil {
+			t.Errorf("%s rejected properly encoded UTF-8: %v", name, err)
+		}
+	}
+}
+
 type regressionRoundTripFunc func(*http.Request) (*http.Response, error)
 
 func (fn regressionRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -208,7 +238,7 @@ func TestRegressionDraftIDFitsReceiptPrefix(t *testing.T) {
 	}
 }
 
-func TestRegressionLastPageFieldStopsPagination(t *testing.T) {
+func TestTeamTasksPaginationUsesOnlyPageLength(t *testing.T) {
 	tasks := make([]task, 100)
 	for i := range tasks {
 		tasks[i] = task{ID: fmt.Sprintf("task-%d", i), Name: "Task"}
@@ -219,19 +249,31 @@ func TestRegressionLastPageFieldStopsPagination(t *testing.T) {
 		case "/user":
 			fmt.Fprint(w, `{"user":{"id":42,"username":"reader"}}`)
 		case "/team/team-1/task":
-			_ = json.NewEncoder(w).Encode(map[string]any{"tasks": tasks, "last_page": true})
+			switch r.URL.Query().Get("page") {
+			case "0":
+				_ = json.NewEncoder(w).Encode(map[string]any{"tasks": tasks})
+			case "2":
+				_ = json.NewEncoder(w).Encode(map[string]any{"tasks": tasks[:1]})
+			default:
+				_ = json.NewEncoder(w).Encode(map[string]any{"tasks": []task{}})
+			}
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	t.Cleanup(srv.Close)
 	a := &app{client: newClient(srv.URL, testToken), receipts: newWriteStore("")}
+
+	// This endpoint returns only tasks. A full page means another page may exist, not that one is guaranteed.
 	text, err := a.callTool(t.Context(), "clickup_tasks", json.RawMessage(`{"team_id":"team-1"}`))
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || !strings.Contains(text, "Next page: 1") {
+		t.Fatalf("a full page should offer to check the next page: %v\n%s", err, text)
 	}
-	if strings.Contains(text, "Next page:") {
-		t.Fatal("the documented last_page field was ignored and another page was advertised")
+	for _, raw := range []string{`{"team_id":"team-1","page":1}`, `{"team_id":"team-1","page":2}`} {
+		text, err = a.callTool(t.Context(), "clickup_tasks", json.RawMessage(raw))
+		if err != nil || strings.Contains(text, "Next page:") {
+			t.Fatalf("an empty or short page must stop pagination: %v\n%s", err, text)
+		}
 	}
 }
 
