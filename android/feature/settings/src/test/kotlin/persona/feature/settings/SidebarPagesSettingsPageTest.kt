@@ -90,6 +90,7 @@ class SidebarPagesSettingsPageTest {
         val visibilityEdits = mutableListOf<Pair<String, Boolean>>()
         val enabledEdits = mutableListOf<Pair<String, Boolean>>()
         var visibilityResets = 0
+        var onSetEnabled: ((String, Boolean) -> Unit)? = null
         override suspend fun setOmitted(page: String, omitted: Boolean): Boolean {
             visibilityEdits += page to omitted
             val keys = mutable.value.sidebarOmitted
@@ -98,9 +99,15 @@ class SidebarPagesSettingsPageTest {
         }
         override suspend fun setEnabled(page: String, enabled: Boolean): Boolean {
             enabledEdits += page to enabled
-            val keys = mutable.value.sidebarEnabled
-            mutable.value = mutable.value.copy(sidebarEnabled = if (enabled) (keys + page).distinct() else keys - page)
+            val cur = mutable.value
+            val nextEnabled = if (enabled) (cur.sidebarEnabled + page).distinct() else cur.sidebarEnabled - page
+            val nextOmitted = if (enabled && !cur.canEditVisibility) cur.sidebarOmitted - page else cur.sidebarOmitted
+            mutable.value = cur.copy(sidebarEnabled = nextEnabled, sidebarOmitted = nextOmitted)
+            onSetEnabled?.invoke(page, enabled)
             return true
+        }
+        fun pushPrefs(prefs: SidebarPrefs) {
+            mutable.value = mutable.value.copy(prefs = prefs)
         }
         override suspend fun resetVisibility(): Boolean {
             visibilityResets++
@@ -217,6 +224,82 @@ class SidebarPagesSettingsPageTest {
         rule.onNodeWithText("Hide").assertDoesNotExist()
         assertTrue(store.visibilityEdits.isEmpty())
         assertTrue(store.enabledEdits.isEmpty())
+    }
+
+    @Test fun v1OnlyHubAllowsLocalBuiltInOptInAndClearsRemoteOmission() {
+        val store = FakeStore(
+            SidebarNavigationState(
+                sidebarOmitted = listOf("inbox"),
+                syncStatus = NavigationSyncStatus.Synced,
+                sidebarVisibilityAvailable = true,
+                sidebarVisibilityV2Available = false,
+            ),
+        )
+        rule.setContent {
+            PersonaTheme(reduceMotion = true) { SidebarPagesSettingsPage(store, samplePages(), {}) }
+        }
+        // On a v1-only hub (Synced, canEditVisibility = true, canEditEnabled = false), Restore must stay available
+        // for built-in pages (including Settings and previously omitted Inbox) via device-local fallback (#44659).
+        rule.onNodeWithContentDescription("Restore Inbox to its previous location").assertIsEnabled().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Restore Settings to its previous location").assertIsEnabled().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("inbox" to true, "settings" to true), store.enabledEdits)
+        assertEquals(listOf("inbox" to false), store.visibilityEdits)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("sidebar-organizer-row-inbox"))
+        rule.onNodeWithTag("sidebar-organizer-toggle-inbox").assertIsOn()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("sidebar-organizer-row-settings"))
+        rule.onNodeWithTag("sidebar-organizer-toggle-settings").assertIsOn()
+    }
+
+    @Test fun localOnlyBuiltInRestoreClearsCachedOmissionAndShowsEntry() {
+        val store = FakeStore(
+            SidebarNavigationState(
+                sidebarOmitted = listOf("inbox"),
+                syncStatus = NavigationSyncStatus.LocalOnly,
+                sidebarVisibilityAvailable = false,
+                sidebarVisibilityV2Available = false,
+            ),
+        )
+        rule.setContent {
+            PersonaTheme(reduceMotion = true) { SidebarPagesSettingsPage(store, samplePages(), {}) }
+        }
+        rule.onNodeWithContentDescription("Restore Inbox to its previous location").assertIsEnabled().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("inbox" to true), store.enabledEdits)
+        assertTrue(store.visibilityEdits.isEmpty())
+        assertFalse("inbox" in store.state.value.sidebarOmitted)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("sidebar-organizer-row-inbox"))
+        rule.onNodeWithTag("sidebar-organizer-toggle-inbox").assertIsOn()
+    }
+
+    @Test fun enablingBuiltInReReadsLatestPrefsAfterSuspendingVisibilityWrite() {
+        val initialPrefs = SidebarPrefs(order = listOf("inbox", "todos", "settings"))
+        val pushedPrefs = SidebarPrefs(
+            order = listOf("todos", "inbox", "settings"),
+            groups = listOf(SidebarPageGroup("u:work", "Work"), SidebarPageGroup("")),
+            assign = mapOf("todos" to "u:work"),
+        )
+        val store = FakeStore(
+            SidebarNavigationState(
+                prefs = initialPrefs,
+                syncStatus = NavigationSyncStatus.Synced,
+                sidebarVisibilityAvailable = true,
+                sidebarVisibilityV2Available = true,
+            ),
+        )
+        // Simulate a concurrent WebSocket navigation push updating prefs while setEnabled suspends (#44659).
+        store.onSetEnabled = { _, _ -> store.pushPrefs(pushedPrefs) }
+        rule.setContent {
+            PersonaTheme(reduceMotion = true) { SidebarPagesSettingsPage(store, samplePages(), {}) }
+        }
+        rule.onNodeWithContentDescription("Restore Inbox to its previous location").performClick()
+        rule.waitForIdle()
+        val updated = store.updates.single()
+        assertEquals(pushedPrefs.order, updated.order)
+        assertEquals(pushedPrefs.groups, updated.groups)
+        assertEquals(pushedPrefs.assign, updated.assign)
+        assertEquals(listOf("inbox"), updated.shown)
     }
 
     @Test fun defaultSwitchesMatchWebAndSettingsCanToggleGroupAndReset() {

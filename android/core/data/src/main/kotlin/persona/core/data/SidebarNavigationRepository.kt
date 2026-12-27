@@ -111,6 +111,7 @@ class SidebarNavigationRepository(
             mutableState.update { it.copy(syncStatus = NavigationSyncStatus.LocalOnly, errorMessage = null) }
             return@withLock
         }
+        val helloAtStart = connection?.currentHello?.value
         val seqAtStart = editSeq.get()
         val fetched = try {
             remoteApi.readNavigation()
@@ -127,12 +128,18 @@ class SidebarNavigationRepository(
                 mutableState.update { it.copy(syncStatus = NavigationSyncStatus.LocalOnly, errorMessage = null) }
             }
             is NavigationFetchResult.Loaded -> {
-                val visibilityChanged = fetched.sidebarOmitted != null || fetched.sidebarEnabled != null
+                val latestHello = connection?.currentHello?.value
+                val sameSession = helloAtStart == null || latestHello == null || latestHello.generation == helloAtStart.generation
+                val v2Authoritative = sameSession && (
+                    "navigation_sidebar_visibility_v2" in (latestHello?.hello?.features ?: helloAtStart?.hello?.features).orEmpty()
+                )
+                val nextEnabled = fetched.sidebarEnabled ?: if (v2Authoritative) emptyList() else null
+                val visibilityChanged = fetched.sidebarOmitted != null || nextEnabled != null
                 if (visibilityChanged) {
                     mutableState.update {
                         it.copy(
                             sidebarOmitted = fetched.sidebarOmitted ?: it.sidebarOmitted,
-                            sidebarEnabled = fetched.sidebarEnabled ?: it.sidebarEnabled,
+                            sidebarEnabled = nextEnabled ?: it.sidebarEnabled,
                         )
                     }
                 }
@@ -245,8 +252,15 @@ class SidebarNavigationRepository(
             // Read-only devices cannot mutate shared or local visibility; older hubs without v2 fall back to device-local cache.
             if (currentState.syncStatus == NavigationSyncStatus.ReadOnly ||
                 connection?.currentHello?.value?.hello?.readOnly == true) return@withLock false
-            val next = if (enabled) (currentState.sidebarEnabled + key).distinct() else currentState.sidebarEnabled.filterNot { it == key }
-            acceptVisibility(sidebarEnabled = next)
+            val nextEnabled = if (enabled) (currentState.sidebarEnabled + key).distinct() else currentState.sidebarEnabled.filterNot { it == key }
+            val hasRemoteV1 = remoteApi != null && currentState.canEditVisibility &&
+                connection?.currentHello?.value?.hello?.canEditSidebarVisibility() == true
+            // When restoring a built-in locally without v1 write capability (e.g. LocalOnly after hub downgrade),
+            // clear any stale cached omission for this key so it does not keep masking the restored page.
+            val nextOmitted = if (enabled && !hasRemoteV1 && key in currentState.sidebarOmitted) {
+                currentState.sidebarOmitted.filterNot { it == key }
+            } else null
+            acceptVisibility(sidebarOmitted = nextOmitted, sidebarEnabled = nextEnabled)
             return@withLock true
         }
         val result = try {
@@ -286,7 +300,7 @@ class SidebarNavigationRepository(
             return@withLock true
         }
         val result = try {
-            remoteApi!!.putSidebarVisibility(
+            remoteApi.putSidebarVisibility(
                 sidebarEnabled = if (canPutV2) emptyList() else null,
                 sidebarOmitted = if (canPutV1) emptyList() else null,
             )

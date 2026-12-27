@@ -65,8 +65,11 @@ internal fun rememberSidebarVisibility(
         }
     }
     val readOnly = state.syncStatus == NavigationSyncStatus.ReadOnly
-    val editableBuiltIn = state.canEditEnabled ||
-        (!readOnly && state.syncStatus == NavigationSyncStatus.LocalOnly)
+    val editableBuiltIn = !readOnly && (
+        state.canEditEnabled ||
+            state.canEditVisibility ||
+            state.syncStatus == NavigationSyncStatus.LocalOnly
+        )
     val editable = state.canEditVisibility || editableBuiltIn
     val canEditPage: (SidebarOrganizerPage) -> Boolean = { page ->
         val key = canonicalSidebarPageKey(page.key)
@@ -77,7 +80,6 @@ internal fun rememberSidebarVisibility(
             saving = page.key
             scope.launch {
                 try {
-                    val current = store.state.value
                     val key = canonicalSidebarPageKey(page.key)
                     val builtIn = isBuiltInSidebarPage(key)
                     val saved = if (builtIn) {
@@ -85,12 +87,17 @@ internal fun rememberSidebarVisibility(
                         if (!enableOk) {
                             false
                         } else {
-                            val clearOmitOk = if (!hide && key in current.sidebarOmitted.map(::canonicalSidebarPageKey)) {
-                                if (current.canEditVisibility) store.setOmitted(key, false) else true
+                            val afterEnable = store.state.value
+                            val stillOmitted = key in afterEnable.sidebarOmitted.map(::canonicalSidebarPageKey)
+                            val clearOmitOk = if (!hide && stillOmitted) {
+                                if (afterEnable.canEditVisibility) store.setOmitted(key, false) else false
                             } else true
                             if (clearOmitOk && !hide) {
-                                val nextPrefs = current.prefs.withTurnedOnSidebarPage(key)
-                                if (nextPrefs != current.prefs) store.update(nextPrefs)
+                                // Re-read latest prefs after suspending visibility writes so concurrent refreshes
+                                // or WebSocket pushes are not overwritten by a stale pre-write snapshot (#44659).
+                                val latestPrefs = store.state.value.prefs
+                                val nextPrefs = latestPrefs.withTurnedOnSidebarPage(key)
+                                if (nextPrefs != latestPrefs) store.update(nextPrefs)
                             }
                             clearOmitOk
                         }

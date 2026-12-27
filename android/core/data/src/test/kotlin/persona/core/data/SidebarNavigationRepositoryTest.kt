@@ -394,4 +394,64 @@ class SidebarNavigationRepositoryTest {
         assertEquals(NavigationSyncStatus.Synced, repo.state.value.syncStatus)
         assertEquals(2, api.puts.size)
     }
+
+    @Test fun authoritativeV2ReadClearsStaleLocalOptInsWhilePreV2PreservesFallback() = withScope { scope ->
+        val disk = ListSnapshotStore(temporary.newFolder())
+        // 1. Pre-v2 (v1-only) hub: user opts in built-in pages locally via device fallback.
+        val v1Conn = FakeConnection().apply {
+            currentHello.value = SocketHello(1, Hello(features = listOf("navigation_sidebar_visibility_v1")))
+        }
+        val v1Api = FakeNavigationApi(fetch = { NavigationFetchResult.Loaded(SidebarPrefs.Empty, emptyList(), null) })
+        val v1Repo = SidebarNavigationRepository(v1Api, v1Conn, scope, disk)
+        withTimeout(5000) { v1Repo.state.first { it.syncStatus == NavigationSyncStatus.Synced && it.canEditVisibility } }
+        assertFalse(v1Repo.state.value.canEditEnabled)
+        assertTrue(v1Repo.setEnabled("inbox", true))
+        assertTrue(v1Repo.setEnabled("settings", true))
+        assertEquals(listOf("inbox", "settings"), v1Repo.state.value.sidebarEnabled)
+        assertTrue(v1Api.enabledPatches.isEmpty())
+
+        // Re-reading a pre-v2 hub whose GET omits sidebar_enabled retains the local fallback opt-ins.
+        v1Repo.refresh()
+        assertEquals(listOf("inbox", "settings"), v1Repo.state.value.sidebarEnabled)
+
+        // 2. Hub upgrades to advertise navigation_sidebar_visibility_v2 and returns sidebar_enabled absent (null).
+        val v2Conn = FakeConnection().apply {
+            currentHello.value = SocketHello(2, Hello(features = listOf("navigation_sidebar_visibility_v1", "navigation_sidebar_visibility_v2")))
+        }
+        val v2Api = FakeNavigationApi(fetch = { NavigationFetchResult.Loaded(SidebarPrefs.Empty, emptyList(), null) })
+        val v2Repo = SidebarNavigationRepository(v2Api, v2Conn, scope, disk)
+        withTimeout(5000) { v2Repo.state.first { it.syncStatus == NavigationSyncStatus.Synced && it.canEditEnabled } }
+        assertTrue("Authoritative v2 read with absent sidebar_enabled must clear stale local cache", v2Repo.state.value.sidebarEnabled.isEmpty())
+
+        // Cold restart after authoritative v2 clear also reads empty sidebarEnabled from disk.
+        val restarted = SidebarNavigationRepository(null, null, scope, disk)
+        restarted.refresh()
+        assertTrue(restarted.state.value.sidebarEnabled.isEmpty())
+    }
+
+    @Test fun localOnlyBuiltInRestoreClearsStaleCachedOmission() = withScope { scope ->
+        val disk = ListSnapshotStore(temporary.newFolder())
+        // Seed disk cache with an omission from a previous v1-capable hub.
+        val v1Api = FakeNavigationApi(fetch = { NavigationFetchResult.Loaded(SidebarPrefs.Empty, listOf("inbox", "kb"), emptyList()) })
+        val v1Repo = SidebarNavigationRepository(v1Api, FakeConnection(), scope, disk)
+        withTimeout(5000) { v1Repo.state.first { it.syncStatus == NavigationSyncStatus.Synced } }
+        assertEquals(listOf("inbox", "kb"), v1Repo.state.value.sidebarOmitted)
+
+        // Downgrade to LocalOnly (hub returns 404/405 or offline null api).
+        val localRepo = SidebarNavigationRepository(null, null, scope, disk)
+        localRepo.refresh()
+        assertEquals(NavigationSyncStatus.LocalOnly, localRepo.state.value.syncStatus)
+        assertEquals(listOf("inbox", "kb"), localRepo.state.value.sidebarOmitted)
+
+        // Restoring built-in "inbox" locally clears its cached omission while leaving unrelated "kb" intact.
+        assertTrue(localRepo.setEnabled("inbox", true))
+        assertEquals(listOf("inbox"), localRepo.state.value.sidebarEnabled)
+        assertEquals(listOf("kb"), localRepo.state.value.sidebarOmitted)
+
+        // Disabling locally does not re-add an omission and persists cleanly to disk.
+        val restarted = SidebarNavigationRepository(null, null, scope, disk)
+        restarted.refresh()
+        assertEquals(listOf("inbox"), restarted.state.value.sidebarEnabled)
+        assertEquals(listOf("kb"), restarted.state.value.sidebarOmitted)
+    }
 }
