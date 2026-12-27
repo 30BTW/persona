@@ -2,6 +2,9 @@ package httpguard
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -193,7 +196,7 @@ func TestLogSecretGuardExemptions(t *testing.T) {
 		{"sanitize helper", "package x\nimport \"log\"\nfunc f(token string) { log.Print(sanitize(token)) }"},
 		{"sha256 hash", "package x\nimport (\n \"log\"\n \"crypto/sha256\"\n)\nfunc f(token string) { log.Print(sha256.Sum256([]byte(token))) }"},
 		{"hmac hash", "package x\nimport (\n \"log\"\n \"crypto/hmac\"\n \"crypto/sha256\"\n)\nfunc f(token string) { log.Print(hmac.New(sha256.New, []byte(token))) }"},
-		{"percent t verb", "package x\nimport \"fmt\"\nfunc f(token string) { fmt.Printf(\"%t\", token) }"},
+		{"percent t boolean comparison", "package x\nimport \"fmt\"\nfunc f(token string) { fmt.Printf(\"%t\", token != \"\") }"},
 		{"static message", "package x\nimport \"fmt\"\nfunc f() error { return fmt.Errorf(\"missing API token\") }"},
 		{"input tokens count", "package x\nimport \"log\"\nfunc f(inputTokens int) { log.Printf(\"%d\", inputTokens) }"},
 		{"max tokens count", "package x\nimport \"log\"\nfunc f(maxTokens int) { log.Print(maxTokens) }"},
@@ -299,5 +302,150 @@ func TestLogSecretGuardScanSkipsTestsAndTestdata(t *testing.T) {
 func TestLogSecretGuardKindConstant(t *testing.T) {
 	if logSecretGuardKindLeak != FindingKind("log_secret_leak") {
 		t.Fatalf("unexpected kind %q", logSecretGuardKindLeak)
+	}
+}
+
+// TestLogSecretGuardReviewRoundFixes locks the P1 corrections from review.
+func TestLogSecretGuardReviewRoundFixes(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want int
+	}{
+		{"file const resolved in func", "package x\nimport (\n \"log\"\n \"os\"\n)\nconst envToken = \"PERSONA_HUB_TOKEN\"\nfunc f() { t := os.Getenv(envToken); log.Print(t) }", 1},
+		{"dot imported os Getenv", "package x\nimport (\n \"log\"\n . \"os\"\n)\nfunc f() { t := Getenv(\"PERSONA_HUB_TOKEN\"); log.Print(t) }", 1},
+		{"log printf percent t string leaks", "package x\nimport \"log\"\nfunc f(token string) { log.Printf(\"%t\", token) }", 1},
+		{"log fatalf percent t string leaks", "package x\nimport \"log\"\nfunc f(token string) { log.Fatalf(\"%t\", token) }", 1},
+		{"log printf percent t bool expr safe", "package x\nimport \"log\"\nfunc f(token string) { log.Printf(\"%t\", token != \"\") }", 0},
+		{"explicit index verb conservatively checked", "package x\nimport \"log\"\nfunc f(token string) { log.Printf(\"%[1]s\", token) }", 1},
+		{"dynamic width verb conservatively checked", "package x\nimport \"log\"\nfunc f(n int, token string) { log.Printf(\"%*s\", n, token) }", 1},
+		{"replace newline inside secret is not redaction", "package x\nimport (\n \"errors\"\n \"strings\"\n)\nfunc f(apiKey string) error { return errors.New(strings.ReplaceAll(apiKey, \"\\n\", \"\")) }", 1},
+		{"replace secret with mask stays safe", "package x\nimport (\n \"errors\"\n \"strings\"\n)\nfunc f(err error, apiKey string) error { return errors.New(strings.ReplaceAll(err.Error(), apiKey, \"[redacted]\")) }", 0},
+		{"fake sha256 without import not exempt", "package x\nimport \"log\"\nfunc f(token string) { log.Print(sha256.Sum256([]byte(token))) }", 1},
+		{"real sha256 import exempt", "package x\nimport (\n \"log\"\n \"crypto/sha256\"\n)\nfunc f(token string) { log.Print(sha256.Sum256([]byte(token))) }", 0},
+		{"lookupenv value tainted", "package x\nimport (\n \"log\"\n \"os\"\n)\nfunc f() { val, ok := os.LookupEnv(\"CLIENT_SECRET\"); _ = ok; log.Print(val) }", 1},
+		{"lookupenv ok bool not tainted", "package x\nimport (\n \"log\"\n \"os\"\n)\nfunc f() { val, ok := os.LookupEnv(\"CLIENT_SECRET\"); _ = val; log.Print(ok) }", 0},
+		{"nested closure param does not shadow outer log", "package x\nimport \"log\"\nfunc f(token string) {\n\tlog.Print(token)\n\tg := func(log string) { _ = log }\n\t_ = g\n}", 1},
+		{"closure inherits outer taint", "package x\nimport (\n \"log\"\n \"os\"\n)\nfunc f() {\n\ttoken := os.Getenv(\"TOKEN\")\n\tgo func() { log.Print(token) }()\n}", 1},
+		{"closure local assignment propagates", "package x\nimport (\n \"log\"\n \"os\"\n)\nfunc f() {\n\tg := func() {\n\t\ttoken := os.Getenv(\"TOKEN\")\n\t\tlog.Print(token)\n\t}\n\t_ = g\n}", 1},
+		{"type switch case body assignment propagates", "package x\nimport (\n \"log\"\n \"net/http\"\n)\nfunc f(r *http.Request) {\n\tvar t string\n\tswitch v := any(0).(type) {\n\tcase int:\n\t\t_ = v\n\t\tt = r.Header.Get(\"Authorization\")\n\t\tlog.Print(t)\n\t}\n}", 1},
+		{"issuerSecret is credential despite is prefix", "package x\nimport \"log\"\nfunc f(issuerSecret string) { log.Print(issuerSecret) }", 1},
+		{"issueToken is credential despite is prefix", "package x\nimport \"log\"\nfunc f(issueToken string) { log.Print(issueToken) }", 1},
+		{"hasSecret boolean exempt by word", "package x\nimport \"log\"\nfunc f(hasSecret bool) { log.Print(hasSecret) }", 0},
+		{"isSecret boolean exempt by word", "package x\nimport \"log\"\nfunc f(isSecret bool) { log.Print(isSecret) }", 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := logSecretGuardScanSrc(t, tc.src)
+			if len(got) != tc.want {
+				t.Fatalf("want %d finding(s), got %d lines=%v", tc.want, len(got), logSecretGuardFindingLines(got))
+			}
+		})
+	}
+}
+
+// TestLogSecretGuardReviewRoundTwoFixes locks the second review round.
+func TestLogSecretGuardReviewRoundTwoFixes(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want int
+	}{
+		{"sensitive key generic ident", "package x\nimport \"log/slog\"\nfunc f(v string) { slog.Info(\"msg\", \"token\", v) }", 1},
+		{"sensitive api_key key generic ident", "package x\nimport \"log/slog\"\nfunc f(v string) { slog.Info(\"msg\", \"api_key\", v) }", 1},
+		{"sensitive secret key generic ident", "package x\nimport \"log/slog\"\nfunc f(v string) { slog.Error(\"msg\", \"secret\", v) }", 1},
+		{"sensitive group key propagates", "package x\nimport \"log/slog\"\nfunc f(v string) { slog.Info(\"m\", slog.Group(\"token\", \"k\", v)) }", 1},
+		{"non sensitive group key generic ident", "package x\nimport \"log/slog\"\nfunc f(v string) { slog.Info(\"m\", slog.Group(\"attempt\", \"k\", v)) }", 0},
+		{"sensitive key attr generic ident", "package x\nimport \"log/slog\"\nfunc f(v string) { slog.Info(\"msg\", slog.Any(\"token\", v)) }", 1},
+		{"sensitive key static literal", "package x\nimport \"log/slog\"\nfunc f() { slog.Info(\"msg\", \"token\", \"static\") }", 0},
+		{"sensitive key bool constant", "package x\nimport \"log/slog\"\nfunc f() { slog.Info(\"msg\", \"token\", true) }", 0},
+		{"sensitive key number literal", "package x\nimport \"log/slog\"\nfunc f() { slog.Info(\"msg\", \"token\", 3) }", 0},
+		{"sensitive key comparison safe", "package x\nimport \"log/slog\"\nfunc f(token string) { slog.Info(\"msg\", \"token\", token != \"\") }", 0},
+		{"non sensitive key generic ident", "package x\nimport \"log/slog\"\nfunc f(v string) { slog.Info(\"msg\", \"attempt\", v) }", 0},
+		{"stdlib typed logger printf", "package x\nimport \"log\"\nfunc f(l *log.Logger, token string) { l.Printf(\"%s\", token) }", 1},
+		{"stdlib typed logger print", "package x\nimport \"log\"\nfunc f(l *log.Logger, token string) { l.Print(token) }", 1},
+		{"stdlib typed logger fatalf", "package x\nimport \"log\"\nfunc f(l *log.Logger, token string) { l.Fatalf(\"%s\", token) }", 1},
+		{"stdlib constructor logger", "package x\nimport \"log\"\nimport \"os\"\nfunc f(token string) { logger := log.New(os.Stderr, \"\", 0); logger.Printf(\"%s\", token) }", 1},
+		{"stdlib default logger", "package x\nimport \"log\"\nfunc f(token string) { logger := log.Default(); logger.Print(token) }", 1},
+		{"stdlib struct field logger", "package x\nimport \"log\"\ntype S struct{ logger *log.Logger }\nfunc f(s S, token string) { s.logger.Printf(\"%s\", token) }", 1},
+		{"stdlib logger percent t string leaks", "package x\nimport \"log\"\nfunc f(l *log.Logger, token string) { l.Printf(\"%t\", token) }", 1},
+		{"wrapped direct credential reported", "package x\nimport \"fmt\"\nfunc f(token string) error { return fmt.Errorf(\"x: %w\", token) }", 1},
+		{"wrapped scrubber result skipped", "package x\nimport \"fmt\"\nfunc scrub(token string, err error) error { return err }\nfunc f(token string, err error) error { return fmt.Errorf(\"x: %w\", scrub(token, err)) }", 0},
+		{"scrubber result not tainted", "package x\nimport \"log\"\nfunc scrub(token string, err error) error { return err }\nfunc f(token string, err error) { err = scrub(token, err); log.Print(err) }", 0},
+		{"custom error method still ignored", "package x\nfunc f(err error) { _ = err.Error() }", 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := logSecretGuardScanSrc(t, tc.src)
+			if len(got) != tc.want {
+				t.Fatalf("want %d, got %d lines=%v", tc.want, len(got), logSecretGuardFindingLines(got))
+			}
+		})
+	}
+}
+
+// TestLogSecretGuardReviewRoundThreeFixes locks the Group pairing and
+// nested-function-literal scope corrections.
+func TestLogSecretGuardReviewRoundThreeFixes(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want int
+	}{
+		{"group inner sensitive pair", "package x\nimport \"log/slog\"\nfunc f(v string) { slog.Info(\"m\", slog.Group(\"req\", \"token\", v)) }", 1},
+		{"group inner sensitive attr", "package x\nimport \"log/slog\"\nfunc f(v string) { slog.Info(\"m\", slog.Group(\"req\", slog.Any(\"secret\", v))) }", 1},
+		{"group inherited sensitive pair", "package x\nimport \"log/slog\"\nfunc f(v string) { slog.Info(\"m\", slog.Group(\"token\", \"attempt\", v)) }", 1},
+		{"group non sensitive pair", "package x\nimport \"log/slog\"\nfunc f(v string) { slog.Info(\"m\", slog.Group(\"req\", \"attempt\", v)) }", 0},
+		{"group nested group sensitive", "package x\nimport \"log/slog\"\nfunc f(v string) { slog.Info(\"m\", slog.Group(\"req\", slog.Group(\"api_key\", \"k\", v))) }", 1},
+		{"closure std logger still detected", "package x\nimport (\n \"log\"\n \"os\"\n)\nfunc f(token string) {\n\tgo func(l *log.Logger) { l.Printf(\"%s\", token) }(log.New(os.Stderr, \"\", 0))\n}", 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := logSecretGuardScanSrc(t, tc.src)
+			if len(got) != tc.want {
+				t.Fatalf("want %d, got %d lines=%v", tc.want, len(got), logSecretGuardFindingLines(got))
+			}
+		})
+	}
+}
+
+// TestLogSecretGuardLoggerVarsSkipFuncLit ensures logger names declared only
+// inside a nested function literal do not leak into the outer collector maps.
+func TestLogSecretGuardLoggerVarsSkipFuncLit(t *testing.T) {
+	src := `package x
+import "log"
+func f() {
+	g := func(inner *log.Logger) { _ = inner }
+	_ = g
+}`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "x.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &logSecretGuardAnalyzer{
+		fset:         fset,
+		file:         file,
+		pkgNames:     map[string]string{},
+		dotPaths:     map[string]bool{},
+		consts:       map[string]string{},
+		slogFields:   map[string]bool{},
+		stdLogFields: map[string]bool{},
+	}
+	a.collectImports()
+	var fn *ast.FuncDecl
+	for _, decl := range file.Decls {
+		if f, ok := decl.(*ast.FuncDecl); ok {
+			fn = f
+			break
+		}
+	}
+	if fn == nil {
+		t.Fatal("function declaration not found")
+	}
+	slogOut, stdOut := map[string]bool{}, map[string]bool{}
+	a.collectLoggerVars(fn, map[string]bool{}, slogOut, stdOut)
+	if stdOut["inner"] || slogOut["inner"] {
+		t.Fatalf("closure-local logger leaked into outer maps: std=%v slog=%v", stdOut, slogOut)
 	}
 }

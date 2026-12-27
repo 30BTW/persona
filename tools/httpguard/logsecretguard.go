@@ -61,6 +61,12 @@ type logSecretGuardAnalyzer struct {
 
 	// loggerVars names local values statically typed as *slog.Logger.
 	loggerVars map[string]bool
+	// stdLogVars names local values statically typed as *log.Logger.
+	stdLogVars map[string]bool
+	// slogFields/stdLogFields name struct fields in this file whose static
+	// type is the corresponding logger pointer.
+	slogFields   map[string]bool
+	stdLogFields map[string]bool
 }
 
 // logSecretGuardScanFile parses one Go source buffer and returns credential
@@ -129,15 +135,18 @@ func logSecretGuardScanExtensionsDir(repoRoot string) ([]Finding, int, error) {
 // logSecretGuardScanParsedFile runs the analyzer over a parsed file.
 func logSecretGuardScanParsedFile(fset *token.FileSet, relPath string, file *ast.File) []Finding {
 	a := &logSecretGuardAnalyzer{
-		fset:     fset,
-		relPath:  relPath,
-		file:     file,
-		pkgNames: map[string]string{},
-		dotPaths: map[string]bool{},
-		consts:   map[string]string{},
+		fset:         fset,
+		relPath:      relPath,
+		file:         file,
+		pkgNames:     map[string]string{},
+		dotPaths:     map[string]bool{},
+		consts:       map[string]string{},
+		slogFields:   map[string]bool{},
+		stdLogFields: map[string]bool{},
 	}
 	a.collectImports()
 	a.collectConsts()
+	a.collectLoggerFields()
 	a.scanPackageLevel()
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
@@ -252,9 +261,19 @@ func logSecretGuardFuncBoundNames(fn *ast.FuncDecl) map[string]bool {
 		addFieldList(fn.Type.Params)
 		addFieldList(fn.Type.Results)
 	}
+	// Only names defined in this function's own scope shadow an imported
+	// package. Nested function literals have their own scope and must not
+	// leak their parameters/locals into the outer shadow set, and ordinary
+	// "=" assignments do not introduce a new name.
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
 		switch x := n.(type) {
 		case *ast.AssignStmt:
+			if x.Tok != token.DEFINE {
+				return true
+			}
 			for _, lhs := range x.Lhs {
 				if id, ok := lhs.(*ast.Ident); ok {
 					bound[id.Name] = true
@@ -278,12 +297,6 @@ func logSecretGuardFuncBoundNames(fn *ast.FuncDecl) map[string]bool {
 						bound[id.Name] = true
 					}
 				}
-			}
-		case *ast.FuncLit:
-			// Parameters of nested literals are still local shadow names;
-			// collecting them only makes resolution more conservative.
-			if x.Type != nil {
-				addFieldList(x.Type.Params)
 			}
 		}
 		return true
@@ -322,15 +335,24 @@ func (a *logSecretGuardAnalyzer) analyzeFunc(fn *ast.FuncDecl) {
 	tainted := map[string]bool{}
 	writers := map[string]bool{}
 	loggerVars := map[string]bool{}
-	a.collectLoggerVars(fn, shadow, loggerVars)
+	stdLogVars := map[string]bool{}
+	a.collectLoggerVars(fn, shadow, loggerVars, stdLogVars)
 	a.loggerVars = loggerVars
-	defer func() { a.loggerVars = nil }()
-	// Local constants inside the function are resolvable for env/header args.
-	localConsts := map[string]string{}
-	a.collectLocalConsts(fn.Body, localConsts)
-	saved := a.consts
-	a.consts = localConsts
-	defer func() { a.consts = saved }()
+	a.stdLogVars = stdLogVars
+	defer func() {
+		a.loggerVars = nil
+		a.stdLogVars = nil
+	}()
+	// Resolve constants from file scope first, then overlay constants declared
+	// inside this function so package-level constants are not lost.
+	mergedConsts := make(map[string]string, len(a.consts)+8)
+	for name, value := range a.consts {
+		mergedConsts[name] = value
+	}
+	a.collectLocalConsts(fn.Body, mergedConsts)
+	savedConsts := a.consts
+	a.consts = mergedConsts
+	defer func() { a.consts = savedConsts }()
 	a.walkBlock(fn.Body.List, tainted, writers, shadow)
 }
 
@@ -379,7 +401,7 @@ func (a *logSecretGuardAnalyzer) walkStmt(stmt ast.Stmt, tainted, writers map[st
 				}
 				for i, v := range vs.Values {
 					a.scanExpr(v, tainted, writers, shadow)
-					if i < len(vs.Names) && a.exprCarriesSecret(v, tainted, shadow) {
+					if i < len(vs.Names) && a.exprPropagatesTaint(v, tainted, shadow) {
 						tainted[vs.Names[i].Name] = true
 					}
 					if i < len(vs.Names) && a.isWriterExpr(v, writers, shadow) {
@@ -432,7 +454,16 @@ func (a *logSecretGuardAnalyzer) walkStmt(stmt ast.Stmt, tainted, writers map[st
 		if s.Init != nil {
 			a.walkStmt(s.Init, tainted, writers, shadow)
 		}
-		a.walkBlock(s.Body.List, tainted, writers, shadow)
+		if s.Assign != nil {
+			a.walkStmt(s.Assign, tainted, writers, shadow)
+		}
+		for _, cc := range s.Body.List {
+			cl, ok := cc.(*ast.CaseClause)
+			if !ok {
+				continue
+			}
+			a.walkBlock(cl.Body, tainted, writers, shadow)
+		}
 	case *ast.SelectStmt:
 		for _, cc := range s.Body.List {
 			cl, ok := cc.(*ast.CommClause)
@@ -485,7 +516,7 @@ func (a *logSecretGuardAnalyzer) handleAssign(s *ast.AssignStmt, tainted, writer
 			if !ok || id.Name == "_" {
 				continue
 			}
-			if a.exprCarriesSecret(s.Rhs[i], tainted, shadow) {
+			if a.exprPropagatesTaint(s.Rhs[i], tainted, shadow) {
 				tainted[id.Name] = true
 			}
 			if a.isWriterExpr(s.Rhs[i], writers, shadow) {
@@ -494,14 +525,22 @@ func (a *logSecretGuardAnalyzer) handleAssign(s *ast.AssignStmt, tainted, writer
 		}
 		return
 	}
-	// Multi-value RHS (e.g. token, err := lookup()). A credential source call
-	// taints every simple identifier on the left.
+	// Multi-value RHS (e.g. token, ok := os.LookupEnv(...)). Only the value
+	// position carries the credential; the boolean "ok" must not be tainted.
 	if len(s.Rhs) == 1 {
 		call, ok := s.Rhs[0].(*ast.CallExpr)
 		if ok && a.isSecretSourceCall(call, shadow) {
-			for _, lhs := range s.Lhs {
-				if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
-					tainted[id.Name] = true
+			if a.isLookupEnvCall(call, shadow) {
+				if len(s.Lhs) > 0 {
+					if id, ok := s.Lhs[0].(*ast.Ident); ok && id.Name != "_" {
+						tainted[id.Name] = true
+					}
+				}
+			} else {
+				for _, lhs := range s.Lhs {
+					if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
+						tainted[id.Name] = true
+					}
 				}
 			}
 		}
@@ -516,16 +555,166 @@ func (a *logSecretGuardAnalyzer) handleAssign(s *ast.AssignStmt, tainted, writer
 }
 
 // scanExpr walks an expression and checks every call it contains as a sink.
+// Function literals are analyzed as their own statement-level scope so
+// assignments inside the closure propagate taint to sinks within it.
 func (a *logSecretGuardAnalyzer) scanExpr(e ast.Expr, tainted, writers map[string]bool, shadow map[string]bool) {
 	if e == nil {
 		return
 	}
 	ast.Inspect(e, func(n ast.Node) bool {
+		if lit, ok := n.(*ast.FuncLit); ok {
+			a.analyzeFuncLit(lit, tainted, writers, shadow)
+			return false
+		}
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
 		}
 		a.checkCall(call, tainted, writers, shadow)
+		return true
+	})
+}
+
+// analyzeFuncLit walks a closure body with its own taint/writer/shadow maps,
+// inheriting the enclosing scope so captured credential variables stay
+// tainted. Closure-local definitions shadow package names only inside it.
+func (a *logSecretGuardAnalyzer) analyzeFuncLit(lit *ast.FuncLit, tainted, writers, shadow map[string]bool) {
+	childTaint := logSecretGuardCopyMap(tainted)
+	childWriters := logSecretGuardCopyMap(writers)
+	childShadow := logSecretGuardCopyMap(shadow)
+	for name := range logSecretGuardFuncLitBoundNames(lit) {
+		childShadow[name] = true
+	}
+
+	childConsts := logSecretGuardCopyMap(a.consts)
+	a.collectLocalConsts(lit.Body, childConsts)
+	savedConsts := a.consts
+	a.consts = childConsts
+
+	childLoggers := logSecretGuardCopyMap(a.loggerVars)
+	childStdLoggers := logSecretGuardCopyMap(a.stdLogVars)
+	a.collectFuncLitLoggerVars(lit, childShadow, childLoggers, childStdLoggers)
+	savedLoggers := a.loggerVars
+	savedStdLoggers := a.stdLogVars
+	a.loggerVars = childLoggers
+	a.stdLogVars = childStdLoggers
+
+	defer func() {
+		a.consts = savedConsts
+		a.loggerVars = savedLoggers
+		a.stdLogVars = savedStdLoggers
+	}()
+	a.walkBlock(lit.Body.List, childTaint, childWriters, childShadow)
+}
+
+func logSecretGuardCopyMap[V any](in map[string]V) map[string]V {
+	out := make(map[string]V, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+// logSecretGuardFuncLitBoundNames collects a closure's own parameters and
+// outer-scope definitions, skipping nested function literals.
+func logSecretGuardFuncLitBoundNames(lit *ast.FuncLit) map[string]bool {
+	bound := map[string]bool{}
+	addFields := func(fl *ast.FieldList) {
+		if fl == nil {
+			return
+		}
+		for _, field := range fl.List {
+			for _, n := range field.Names {
+				bound[n.Name] = true
+			}
+		}
+	}
+	if lit.Type != nil {
+		addFields(lit.Type.Params)
+		addFields(lit.Type.Results)
+	}
+	ast.Inspect(lit.Body, func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
+		switch x := n.(type) {
+		case *ast.AssignStmt:
+			if x.Tok != token.DEFINE {
+				return true
+			}
+			for _, lhs := range x.Lhs {
+				if id, ok := lhs.(*ast.Ident); ok {
+					bound[id.Name] = true
+				}
+			}
+		case *ast.ValueSpec:
+			for _, n := range x.Names {
+				bound[n.Name] = true
+			}
+		case *ast.RangeStmt:
+			if id, ok := x.Key.(*ast.Ident); ok {
+				bound[id.Name] = true
+			}
+			if id, ok := x.Value.(*ast.Ident); ok {
+				bound[id.Name] = true
+			}
+		}
+		return true
+	})
+	return bound
+}
+
+// collectFuncLitLoggerVars records closure-local logger parameters, typed
+// declarations and constructor assignments for both slog and stdlib log.
+func (a *logSecretGuardAnalyzer) collectFuncLitLoggerVars(lit *ast.FuncLit, shadow map[string]bool, slogOut, stdOut map[string]bool) {
+	if lit.Type != nil {
+		for _, field := range lit.Type.Params.List {
+			for _, n := range field.Names {
+				if a.isSlogLoggerType(field.Type, shadow) {
+					slogOut[n.Name] = true
+				}
+				if a.isStdLogLoggerType(field.Type, shadow) {
+					stdOut[n.Name] = true
+				}
+			}
+		}
+	}
+	ast.Inspect(lit.Body, func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
+		switch x := n.(type) {
+		case *ast.ValueSpec:
+			if x.Type != nil {
+				if a.isSlogLoggerType(x.Type, shadow) {
+					for _, name := range x.Names {
+						slogOut[name.Name] = true
+					}
+				}
+				if a.isStdLogLoggerType(x.Type, shadow) {
+					for _, name := range x.Names {
+						stdOut[name.Name] = true
+					}
+				}
+			}
+		case *ast.AssignStmt:
+			for i, rhs := range x.Rhs {
+				call, ok := rhs.(*ast.CallExpr)
+				if !ok || i >= len(x.Lhs) {
+					continue
+				}
+				id, ok := x.Lhs[i].(*ast.Ident)
+				if !ok {
+					continue
+				}
+				if a.isSlogConstructor(call, shadow) {
+					slogOut[id.Name] = true
+				}
+				if a.isStdLogConstructor(call, shadow) {
+					stdOut[id.Name] = true
+				}
+			}
+		}
 		return true
 	})
 }
@@ -590,6 +779,8 @@ func logSecretGuardPackageFuncs(path, name string) bool {
 		return logSecretGuardFmtMethods[name]
 	case "errors":
 		return logSecretGuardErrorsMethods[name]
+	case "os":
+		return name == "Getenv" || name == "LookupEnv"
 	}
 	return false
 }
@@ -627,7 +818,11 @@ func (a *logSecretGuardAnalyzer) checkStdlibCall(call *ast.CallExpr, tainted, wr
 		switch path {
 		case "log":
 			if logSecretGuardLogMethods[name] {
-				a.inspectPlainSink(call, name, 0, tainted, shadow)
+				if strings.HasSuffix(name, "f") {
+					a.inspectFormattedSink(call, name, 0, tainted, shadow)
+				} else {
+					a.inspectPlainSink(call, name, 0, tainted, shadow)
+				}
 				return true
 			}
 		case "log/slog":
@@ -668,8 +863,14 @@ func (a *logSecretGuardAnalyzer) checkStdlibCall(call *ast.CallExpr, tainted, wr
 	switch path {
 	case "log":
 		if logSecretGuardLogMethods[name] {
-			a.inspectPlainSink(call, name, 0, tainted, shadow)
+			if strings.HasSuffix(name, "f") {
+				a.inspectFormattedSink(call, name, 0, tainted, shadow)
+			} else {
+				a.inspectPlainSink(call, name, 0, tainted, shadow)
+			}
 		}
+	case "os":
+		// Getenv/LookupEnv are credential sources, not sinks; nothing to scan.
 	case "log/slog":
 		if logSecretGuardSlogMethods[name] {
 			a.inspectSlogSink(call, name, tainted, shadow)
@@ -743,38 +944,101 @@ func (a *logSecretGuardAnalyzer) checkErrorCall(call *ast.CallExpr, tainted, sha
 }
 
 // checkLoggerMethod handles slog logger methods such as logger.Info and
-// logger.ErrorContext. Receivers are restricted to known logger names or
-// variables typed as *slog.Logger so err.Error()/http.Error stay out.
+// checkLoggerMethod recognizes slog logger methods and standard-library
+// *log.Logger instance methods (log.New/log.Default, typed params/vars/fields).
+// Receivers are restricted to known loggers so err.Error()/http.Error stay out.
 func (a *logSecretGuardAnalyzer) checkLoggerMethod(call *ast.CallExpr, tainted, shadow map[string]bool) bool {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
 		return false
 	}
 	name := sel.Sel.Name
-	if !logSecretGuardSlogMethods[name] {
-		return false
-	}
 	if len(call.Args) == 0 {
 		return false
 	}
-	if !a.isLoggerReceiver(sel.X, shadow) {
-		return false
+	switch a.loggerReceiverKind(sel.X, shadow) {
+	case "slog":
+		if logSecretGuardSlogMethods[name] {
+			a.inspectSlogSink(call, name, tainted, shadow)
+			return true
+		}
+	case "stdlog":
+		if logSecretGuardStdLogMethods[name] {
+			a.inspectStdLogCall(call, name, tainted, shadow)
+			return true
+		}
+	case "named":
+		if logSecretGuardSlogMethods[name] {
+			a.inspectSlogSink(call, name, tainted, shadow)
+			return true
+		}
+		if logSecretGuardStdLogMethods[name] {
+			a.inspectStdLogCall(call, name, tainted, shadow)
+			return true
+		}
 	}
-	a.inspectSlogSink(call, name, tainted, shadow)
-	return true
+	return false
+}
+
+// inspectStdLogCall checks a standard-library logger call. Printf/Fatalf/
+// Panicf carry a format string and use verb-aware analysis.
+func (a *logSecretGuardAnalyzer) inspectStdLogCall(call *ast.CallExpr, name string, tainted, shadow map[string]bool) {
+	if strings.HasSuffix(name, "f") {
+		a.inspectFormattedSink(call, name, 0, tainted, shadow)
+	} else {
+		a.inspectPlainSink(call, name, 0, tainted, shadow)
+	}
+}
+
+// logSecretGuardStdLogMethods is the method set of stdlib *log.Logger.
+var logSecretGuardStdLogMethods = map[string]bool{
+	"Print": true, "Printf": true, "Println": true,
+	"Fatal": true, "Fatalf": true, "Fatalln": true,
+	"Panic": true, "Panicf": true, "Panicln": true,
+}
+
+// loggerReceiverKind classifies a method receiver as "slog", "stdlog", or the
+// name-only "named" fallback, or returns "" for unrelated receivers.
+func (a *logSecretGuardAnalyzer) loggerReceiverKind(e ast.Expr, shadow map[string]bool) string {
+	switch x := e.(type) {
+	case *ast.Ident:
+		if a.loggerVars[x.Name] {
+			return "slog"
+		}
+		if a.stdLogVars[x.Name] {
+			return "stdlog"
+		}
+		if !shadow[x.Name] && logSecretGuardLoggerName(x.Name) {
+			return "named"
+		}
+	case *ast.SelectorExpr:
+		if a.stdLogFields[x.Sel.Name] {
+			return "stdlog"
+		}
+		if a.slogFields[x.Sel.Name] {
+			return "slog"
+		}
+		if logSecretGuardLoggerName(x.Sel.Name) {
+			return "named"
+		}
+	}
+	return ""
 }
 
 // collectLoggerVars records parameters, results, receivers, typed locals and
-// slog constructor assignments that hold a *slog.Logger.
-func (a *logSecretGuardAnalyzer) collectLoggerVars(fn *ast.FuncDecl, shadow map[string]bool, out map[string]bool) {
+// constructor assignments that hold a slog.Logger or stdlib log.Logger.
+func (a *logSecretGuardAnalyzer) collectLoggerVars(fn *ast.FuncDecl, shadow map[string]bool, slogOut, stdOut map[string]bool) {
 	addFieldList := func(fl *ast.FieldList) {
 		if fl == nil {
 			return
 		}
 		for _, field := range fl.List {
-			if a.isSlogLoggerType(field.Type, shadow) {
-				for _, n := range field.Names {
-					out[n.Name] = true
+			for _, n := range field.Names {
+				if a.isSlogLoggerType(field.Type, shadow) {
+					slogOut[n.Name] = true
+				}
+				if a.isStdLogLoggerType(field.Type, shadow) {
+					stdOut[n.Name] = true
 				}
 			}
 		}
@@ -785,28 +1049,105 @@ func (a *logSecretGuardAnalyzer) collectLoggerVars(fn *ast.FuncDecl, shadow map[
 		addFieldList(fn.Type.Results)
 	}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		// Nested function literals have their own logger scope; their params
+		// and locals must not be aggregated into the outer function's maps.
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
 		switch x := n.(type) {
 		case *ast.ValueSpec:
-			if x.Type != nil && a.isSlogLoggerType(x.Type, shadow) {
-				for _, name := range x.Names {
-					out[name.Name] = true
+			if x.Type != nil {
+				if a.isSlogLoggerType(x.Type, shadow) {
+					for _, name := range x.Names {
+						slogOut[name.Name] = true
+					}
+				}
+				if a.isStdLogLoggerType(x.Type, shadow) {
+					for _, name := range x.Names {
+						stdOut[name.Name] = true
+					}
 				}
 			}
 		case *ast.AssignStmt:
 			for i, rhs := range x.Rhs {
 				call, ok := rhs.(*ast.CallExpr)
-				if !ok || !a.isSlogConstructor(call, shadow) {
+				if !ok || i >= len(x.Lhs) {
 					continue
 				}
-				if i < len(x.Lhs) {
-					if id, ok := x.Lhs[i].(*ast.Ident); ok {
-						out[id.Name] = true
-					}
+				id, ok := x.Lhs[i].(*ast.Ident)
+				if !ok {
+					continue
+				}
+				if a.isSlogConstructor(call, shadow) {
+					slogOut[id.Name] = true
+				}
+				if a.isStdLogConstructor(call, shadow) {
+					stdOut[id.Name] = true
 				}
 			}
 		}
 		return true
 	})
+}
+
+// collectLoggerFields records struct field names statically typed as a
+// logger pointer, enabling receiver-selector resolution (p.logger.Printf).
+func (a *logSecretGuardAnalyzer) collectLoggerFields() {
+	for _, decl := range a.file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			ts, ok := spec.(*ast.TypeSpec)
+			if !ok {
+				continue
+			}
+			st, ok := ts.Type.(*ast.StructType)
+			if !ok {
+				continue
+			}
+			for _, field := range st.Fields.List {
+				for _, name := range field.Names {
+					if a.isSlogLoggerType(field.Type, nil) {
+						a.slogFields[name.Name] = true
+					}
+					if a.isStdLogLoggerType(field.Type, nil) {
+						a.stdLogFields[name.Name] = true
+					}
+				}
+			}
+		}
+	}
+}
+
+// isStdLogLoggerType reports whether an AST type is log.Logger or *log.Logger.
+func (a *logSecretGuardAnalyzer) isStdLogLoggerType(t ast.Expr, shadow map[string]bool) bool {
+	switch x := t.(type) {
+	case *ast.StarExpr:
+		return a.isStdLogLoggerType(x.X, shadow)
+	case *ast.SelectorExpr:
+		id, ok := x.X.(*ast.Ident)
+		if !ok {
+			return false
+		}
+		path, ok := a.importPath(id.Name, shadow)
+		return ok && path == "log" && x.Sel.Name == "Logger"
+	}
+	return false
+}
+
+// isStdLogConstructor reports whether a call builds a *log.Logger.
+func (a *logSecretGuardAnalyzer) isStdLogConstructor(call *ast.CallExpr, shadow map[string]bool) bool {
+	pkg, name, isSel := logSecretGuardCallName(call.Fun)
+	if !isSel {
+		return false
+	}
+	path, ok := a.importPath(pkg, shadow)
+	if !ok || path != "log" {
+		return false
+	}
+	return name == "New" || name == "Default"
 }
 
 // isSlogLoggerType reports whether an AST type is slog.Logger or *slog.Logger.
@@ -836,26 +1177,6 @@ func (a *logSecretGuardAnalyzer) isSlogConstructor(call *ast.CallExpr, shadow ma
 		return false
 	}
 	return name == "New" || name == "Default" || name == "With"
-}
-
-// isLoggerReceiver reports whether a method receiver is a slog logger. It
-// accepts a root identifier named logger/log/slog/logs or a selector field
-// with such a name (for example a.log), and is conservative about everything
-// else.
-func (a *logSecretGuardAnalyzer) isLoggerReceiver(e ast.Expr, shadow map[string]bool) bool {
-	switch x := e.(type) {
-	case *ast.Ident:
-		if a.loggerVars[x.Name] {
-			return true
-		}
-		if shadow[x.Name] {
-			return false
-		}
-		return logSecretGuardLoggerName(x.Name)
-	case *ast.SelectorExpr:
-		return logSecretGuardLoggerName(x.Sel.Name)
-	}
-	return false
 }
 
 func logSecretGuardLoggerName(name string) bool {
@@ -905,7 +1226,11 @@ func (a *logSecretGuardAnalyzer) inspectPlainSink(call *ast.CallExpr, sinkName s
 
 // inspectFormattedSink checks a Printf-style sink. The format string at
 // formatIndex is inspected when dynamic; value arguments after it are mapped
-// to verbs so %t (and %T) output is treated as safe.
+// inspectFormattedSink checks a Printf-style sink. The format string at
+// formatIndex is inspected when dynamic; every value argument is checked on
+// its own merits. A %t verb must not suppress a bare string value: Go renders
+// %!t(string=<secret>) and still leaks it. Boolean safety comes only from the
+// expression itself (comparison, predicate, boolean constant).
 func (a *logSecretGuardAnalyzer) inspectFormattedSink(call *ast.CallExpr, sinkName string, formatIndex int, tainted, shadow map[string]bool) {
 	if formatIndex >= len(call.Args) {
 		return
@@ -923,11 +1248,55 @@ func (a *logSecretGuardAnalyzer) inspectFormattedSink(call *ast.CallExpr, sinkNa
 		if k < len(verbs) {
 			verb = verbs[k]
 		}
-		if verb == 't' || verb == 'T' || verb == 'w' {
+		// %T prints only the dynamic type and is always safe. %w wraps an error;
+		// flag a direct credential root passed as the error, but do not descend
+		// into an arbitrary helper call whose returned error may have been
+		// sanitized (for example LoginError(a, token, err)). Lowercase %t is
+		// deliberately not skipped: fmt renders a string under %t as
+		// %!t(string=<value>), leaking it.
+		if verb == 'T' {
+			continue
+		}
+		if verb == 'w' {
+			a.checkWrappedErrorArg(call.Args[j], sinkName, tainted, shadow)
 			continue
 		}
 		a.checkValueArg(call.Args[j], sinkName, string(rune(verb)), tainted, shadow, false)
 	}
+}
+
+// checkWrappedErrorArg checks a %w argument for a direct credential root
+// without recursing into error-returning helper calls.
+func (a *logSecretGuardAnalyzer) checkWrappedErrorArg(e ast.Expr, sinkName string, tainted, shadow map[string]bool) {
+	if e == nil || a.exprIsSafeTransform(e, tainted, shadow) {
+		return
+	}
+	if a.exprIsDirectCredential(e, tainted, shadow) {
+		a.addFindingFromExpr(e, sinkName, "w", shadow)
+	}
+}
+
+// exprIsDirectCredential recognizes a credential expression at its root
+// (identifier, field, sensitive header/env source) without descending into
+// arbitrary function calls.
+func (a *logSecretGuardAnalyzer) exprIsDirectCredential(e ast.Expr, tainted, shadow map[string]bool) bool {
+	switch x := e.(type) {
+	case *ast.ParenExpr:
+		return a.exprIsDirectCredential(x.X, tainted, shadow)
+	case *ast.Ident:
+		return tainted[x.Name] || logSecretGuardIsCredentialName(x.Name)
+	case *ast.SelectorExpr:
+		if logSecretGuardIsCredentialName(x.Sel.Name) {
+			return true
+		}
+		if root := logSecretGuardRootIdent(x.X); root != nil && tainted[root.Name] {
+			return true
+		}
+		return false
+	case *ast.CallExpr:
+		return a.isSecretSourceCall(x, shadow)
+	}
+	return false
 }
 
 // inspectSlogSink handles slog's message plus alternating key/value pairs
@@ -944,21 +1313,28 @@ func (a *logSecretGuardAnalyzer) inspectSlogSink(call *ast.CallExpr, method stri
 		a.checkValueArg(msgExpr, "slog", "", tainted, shadow, false)
 	}
 	args := call.Args[msgIndex+1:]
+	a.inspectSlogArgs(args, false, tainted, shadow)
+}
+
+// inspectSlogArgs parses slog variadic arguments: alternating string-key/
+// value pairs followed by Attr constructors or bare values. inheritedSensitive
+// carries the context of an enclosing sensitive Group key.
+func (a *logSecretGuardAnalyzer) inspectSlogArgs(args []ast.Expr, inheritedSensitive bool, tainted, shadow map[string]bool) {
 	i := 0
 	for i < len(args) {
 		arg := args[i]
 		if lit, ok := arg.(*ast.BasicLit); ok && lit.Kind == token.STRING {
 			// Alternating key followed by its value. The string key itself is
 			// never a credential value; only the paired value is inspected.
-			sensitiveKey := logSecretGuardIsSensitiveSlogKey(logSecretGuardUnquote(lit.Value))
+			keySensitive := inheritedSensitive || logSecretGuardIsSensitiveSlogKey(logSecretGuardUnquote(lit.Value))
 			if i+1 < len(args) {
-				a.inspectSlogValue(args[i+1], sensitiveKey, tainted, shadow)
+				a.inspectSlogValue(args[i+1], keySensitive, tainted, shadow)
 			}
 			i += 2
 			continue
 		}
-		// An Attr-producing call or a bare Attr value.
-		a.inspectSlogValue(arg, false, tainted, shadow)
+		// An Attr-producing call, nested Group, or bare Attr value.
+		a.inspectSlogValue(arg, inheritedSensitive, tainted, shadow)
 		i++
 	}
 }
@@ -995,9 +1371,8 @@ func (a *logSecretGuardAnalyzer) inspectSlogValue(e ast.Expr, sensitiveKey bool,
 					}
 					childSensitive := sensitiveKey || logSecretGuardIsSensitiveSlogKey(attrKey)
 					if name == "Group" {
-						for _, v := range call.Args[1:] {
-							a.inspectSlogValue(v, false, tainted, shadow)
-						}
+						// Group contents are alternating key/value pairs, Attrs and nested Groups.
+						a.inspectSlogArgs(call.Args[1:], childSensitive, tainted, shadow)
 						return
 					}
 					for _, v := range logSecretGuardSlogAttrValues(name, call.Args) {
@@ -1022,6 +1397,9 @@ func logSecretGuardIsSensitiveSlogKey(key string) bool {
 	}
 	n := logSecretGuardNormalizeName(key)
 	if logSecretGuardIsNonCredentialName(n) {
+		return false
+	}
+	if logSecretGuardIsBooleanPrefix(logSecretGuardCredentialWords(key)) {
 		return false
 	}
 	for _, kw := range logSecretGuardCredentialKeywords {
@@ -1061,7 +1439,7 @@ func (a *logSecretGuardAnalyzer) checkValueArg(e ast.Expr, sinkName, verb string
 	if e == nil {
 		return
 	}
-	if a.exprIsSafeTransform(e) {
+	if a.exprIsSafeTransform(e, tainted, shadow) {
 		return
 	}
 	prev := a.abbrevOK
@@ -1069,7 +1447,51 @@ func (a *logSecretGuardAnalyzer) checkValueArg(e ast.Expr, sinkName, verb string
 	defer func() { a.abbrevOK = prev }()
 	if a.exprCarriesSecret(e, tainted, shadow) {
 		a.addFindingFromExpr(e, sinkName, verb, shadow)
+		return
 	}
+	// A sensitive slog key (token/api_key/secret/...) puts every paired value
+	// in a credential context: an ordinary identifier such as v is presumed
+	// to be the credential unless it is a static/bool literal or a safe
+	// boolean/length/redaction/hash expression.
+	if sensitiveKey && !a.slogValueProvablySafe(e, tainted, shadow) {
+		a.addSlogContextFinding(e, sinkName)
+	}
+}
+
+// slogValueProvablySafe reports the value forms that cannot reveal a raw
+// credential even when paired with a sensitive slog key.
+func (a *logSecretGuardAnalyzer) slogValueProvablySafe(e ast.Expr, tainted, shadow map[string]bool) bool {
+	switch x := e.(type) {
+	case *ast.ParenExpr:
+		return a.slogValueProvablySafe(x.X, tainted, shadow)
+	case *ast.BasicLit:
+		return true
+	case *ast.Ident:
+		return x.Name == "true" || x.Name == "false"
+	case *ast.BinaryExpr:
+		switch x.Op {
+		case token.EQL, token.NEQ, token.LSS, token.GTR, token.LEQ, token.GEQ,
+			token.LAND, token.LOR:
+			return true
+		}
+		return false
+	case *ast.UnaryExpr:
+		return x.Op == token.NOT
+	case *ast.CallExpr:
+		return a.exprIsSafeTransform(x, tainted, shadow)
+	}
+	return false
+}
+
+// addSlogContextFinding records a non-safe value under a sensitive slog key.
+func (a *logSecretGuardAnalyzer) addSlogContextFinding(e ast.Expr, sinkName string) {
+	pos := a.fset.Position(e.Pos())
+	a.findings = append(a.findings, Finding{
+		File:   a.relPath,
+		Line:   pos.Line,
+		Kind:   logSecretGuardKindLeak,
+		Detail: fmt.Sprintf("value %q paired with a sensitive slog key passed to %s", logSecretGuardRootName(e), sinkName),
+	})
 }
 
 // logSecretGuardIsAbbrevTokenName reports the abbreviated token spellings that
@@ -1124,6 +1546,82 @@ func logSecretGuardRootName(e ast.Expr) string {
 		return logSecretGuardRootName(x.X)
 	}
 	return "value"
+}
+
+// exprPropagatesTaint decides whether assigning the expression to a variable
+// should mark that variable tainted. Unlike sink detection, it does not
+// descend into arbitrary helper calls: a scrubbing function such as
+// LoginError(a, token, err) returns a sanitized error even though one of its
+// arguments is the credential. Only high-certainty sources and known
+// content-preserving string builders propagate taint.
+func (a *logSecretGuardAnalyzer) exprPropagatesTaint(e ast.Expr, tainted, shadow map[string]bool) bool {
+	switch x := e.(type) {
+	case nil:
+		return false
+	case *ast.ParenExpr:
+		return a.exprPropagatesTaint(x.X, tainted, shadow)
+	case *ast.Ident:
+		return tainted[x.Name] || logSecretGuardIsCredentialName(x.Name)
+	case *ast.SelectorExpr:
+		if logSecretGuardIsCredentialName(x.Sel.Name) {
+			return true
+		}
+		if root := logSecretGuardRootIdent(x.X); root != nil && tainted[root.Name] {
+			return true
+		}
+		return false
+	case *ast.IndexExpr:
+		if root := logSecretGuardRootIdent(x.X); root != nil && tainted[root.Name] {
+			return true
+		}
+		return false
+	case *ast.BinaryExpr:
+		if x.Op == token.ADD {
+			return a.exprPropagatesTaint(x.X, tainted, shadow) ||
+				a.exprPropagatesTaint(x.Y, tainted, shadow)
+		}
+		return false
+	case *ast.UnaryExpr:
+		if x.Op == token.MUL || x.Op == token.AND {
+			return a.exprPropagatesTaint(x.X, tainted, shadow)
+		}
+		return false
+	case *ast.CallExpr:
+		if a.isSecretSourceCall(x, shadow) {
+			return true
+		}
+		if a.exprIsSafeTransform(x, tainted, shadow) {
+			return false
+		}
+		if logSecretGuardIsPreservingCall(x, shadow) {
+			for _, arg := range x.Args {
+				if a.exprPropagatesTaint(arg, tainted, shadow) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return false
+}
+
+// logSecretGuardIsPreservingCall reports string builders/conversions that
+// keep credential content and therefore propagate taint to their result.
+func logSecretGuardIsPreservingCall(call *ast.CallExpr, shadow map[string]bool) bool {
+	_, name, isSel := logSecretGuardCallName(call.Fun)
+	if !isSel {
+		if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "string" {
+			return true
+		}
+		return false
+	}
+	switch name {
+	case "Sprintf", "Sprint", "Sprintln", "Join", "Replace", "ReplaceAll",
+		"TrimSpace", "Trim", "TrimPrefix", "TrimSuffix", "ToLower", "ToUpper",
+		"ToUpperSpecial", "ToLowerSpecial", "Repeat":
+		return true
+	}
+	return false
 }
 
 // exprCarriesSecret reports whether an expression evaluates to a raw
@@ -1181,17 +1679,18 @@ func (a *logSecretGuardAnalyzer) exprCarriesSecret(e ast.Expr, tainted, shadow m
 			return false
 		}
 	case *ast.CallExpr:
-		if a.exprIsSafeTransform(x) {
+		if a.exprIsSafeTransform(x, tainted, shadow) {
 			return false
 		}
 		if a.isSecretSourceCall(x, shadow) {
 			return true
 		}
-		if a.isStringPreservingCall(x, shadow) {
-			for _, arg := range x.Args {
-				if a.exprCarriesSecret(arg, tainted, shadow) {
-					return true
-				}
+		// Any other call may preserve or wrap the credential; descend into
+		// its arguments so a same-named non-hash package or unknown helper
+		// cannot bypass the gate.
+		for _, arg := range x.Args {
+			if a.exprCarriesSecret(arg, tainted, shadow) {
+				return true
 			}
 		}
 		return false
@@ -1202,7 +1701,7 @@ func (a *logSecretGuardAnalyzer) exprCarriesSecret(e ast.Expr, tainted, shadow m
 // exprIsSafeTransform reports expressions that never reveal the raw secret:
 // length, emptiness/predicate booleans, redaction/hashing and type conversions
 // that are not string-preserving in a revealing way.
-func (a *logSecretGuardAnalyzer) exprIsSafeTransform(e ast.Expr) bool {
+func (a *logSecretGuardAnalyzer) exprIsSafeTransform(e ast.Expr, tainted, shadow map[string]bool) bool {
 	call, ok := e.(*ast.CallExpr)
 	if !ok {
 		return false
@@ -1210,7 +1709,7 @@ func (a *logSecretGuardAnalyzer) exprIsSafeTransform(e ast.Expr) bool {
 	if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "len" {
 		return true
 	}
-	if a.isRedactionReplace(call) {
+	if a.isRedactionReplace(call, tainted, shadow) {
 		return true
 	}
 	pkg, name, isSel := logSecretGuardCallName(call.Fun)
@@ -1221,12 +1720,15 @@ func (a *logSecretGuardAnalyzer) exprIsSafeTransform(e ast.Expr) bool {
 		if logSecretGuardIsRedactionName(name) {
 			return true
 		}
-		// sha256.Sum256, hmac.New, md5.Sum, ...
-		if logSecretGuardIsHashPackage(pkg) {
-			return true
-		}
-		if pkg == "hex" && logSecretGuardIsHashCallWithDigest(call) {
-			return true
+		// Verify the real import path and respect local shadowing before
+		// treating a same-named package as a hash/encoding primitive.
+		if path, ok := a.importPath(pkg, shadow); ok {
+			if logSecretGuardIsHashImportPath(path) {
+				return true
+			}
+			if path == "encoding/hex" && name == "EncodeToString" && a.isDigestArgument(call.Args, shadow) {
+				return true
+			}
 		}
 		return false
 	}
@@ -1239,14 +1741,22 @@ func (a *logSecretGuardAnalyzer) exprIsSafeTransform(e ast.Expr) bool {
 }
 
 // isRedactionReplace recognizes strings.ReplaceAll(s, secret, mask) where the
-// replacement is an empty string or an explicit masking placeholder, which is
-// a safe redaction even though ReplaceAll itself preserves content.
-func (a *logSecretGuardAnalyzer) isRedactionReplace(call *ast.CallExpr) bool {
-	_, name, isSel := logSecretGuardCallName(call.Fun)
+// replacement is an empty string or an explicit masking placeholder and the
+// operated string itself is not the credential. Replacing characters inside
+// the credential value (e.g. stripping newlines) is not redaction.
+func (a *logSecretGuardAnalyzer) isRedactionReplace(call *ast.CallExpr, tainted, shadow map[string]bool) bool {
+	pkg, name, isSel := logSecretGuardCallName(call.Fun)
 	if !isSel || (name != "Replace" && name != "ReplaceAll") {
 		return false
 	}
+	path, ok := a.importPath(pkg, shadow)
+	if !ok || path != "strings" {
+		return false
+	}
 	if len(call.Args) < 3 {
+		return false
+	}
+	if a.exprCarriesSecret(call.Args[0], tainted, shadow) {
 		return false
 	}
 	lit, ok := call.Args[2].(*ast.BasicLit)
@@ -1282,26 +1792,24 @@ func (a *logSecretGuardAnalyzer) isRedactionReplace(call *ast.CallExpr) bool {
 	return false
 }
 
-// isStringPreservingCall reports functions that keep the secret contents and
-// therefore propagate taint to their result (Sprintf, Join, TrimSpace, ...).
-func (a *logSecretGuardAnalyzer) isStringPreservingCall(call *ast.CallExpr, shadow map[string]bool) bool {
-	_, name, isSel := logSecretGuardCallName(call.Fun)
-	if !isSel {
-		if id, ok := call.Fun.(*ast.Ident); ok {
-			switch id.Name {
-			case "string": // []byte -> string conversion preserves content
-				return true
-			}
-		}
+// isDigestArgument reports whether hex.EncodeToString's sole argument is a
+// hash digest call (or an explicit redaction helper).
+func (a *logSecretGuardAnalyzer) isDigestArgument(args []ast.Expr, shadow map[string]bool) bool {
+	if len(args) != 1 {
 		return false
 	}
-	switch name {
-	case "Sprintf", "Sprint", "Sprintln", "Join", "Replace", "ReplaceAll",
-		"TrimSpace", "Trim", "TrimPrefix", "TrimSuffix", "ToLower", "ToUpper",
-		"ToUpperSpecial", "ToLowerSpecial", "Repeat", "Builder.String":
+	inner, ok := args[0].(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	pkg, name, isSel := logSecretGuardCallName(inner.Fun)
+	if !isSel {
+		return false
+	}
+	if path, ok := a.importPath(pkg, shadow); ok && logSecretGuardIsHashImportPath(path) {
 		return true
 	}
-	return false
+	return logSecretGuardIsRedactionName(name)
 }
 
 func logSecretGuardIsPredicateName(name string) bool {
@@ -1328,29 +1836,24 @@ func logSecretGuardIsRedactionName(name string) bool {
 	return false
 }
 
-func logSecretGuardIsHashPackage(pkg string) bool {
-	switch pkg {
-	case "sha256", "sha512", "sha1", "md5", "hmac", "sha3", "blake2b", "blake2s":
+func logSecretGuardIsHashImportPath(path string) bool {
+	switch path {
+	case "crypto/sha256", "crypto/sha512", "crypto/sha1", "crypto/md5", "crypto/hmac",
+		"golang.org/x/crypto/sha3", "golang.org/x/crypto/blake2b", "golang.org/x/crypto/blake2s":
 		return true
 	}
 	return false
 }
 
-// logSecretGuardIsHashCallWithDigest detects hex.EncodeToString(sha256...).
-func logSecretGuardIsHashCallWithDigest(call *ast.CallExpr) bool {
-	if len(call.Args) != 1 {
-		return false
-	}
-	inner, ok := call.Args[0].(*ast.CallExpr)
-	if !ok {
-		return false
-	}
-	_, name, isSel := logSecretGuardCallName(inner.Fun)
+// isLookupEnvCall reports an os.LookupEnv call (the (value, ok) form).
+func (a *logSecretGuardAnalyzer) isLookupEnvCall(call *ast.CallExpr, shadow map[string]bool) bool {
+	pkg, name, isSel := logSecretGuardCallName(call.Fun)
 	if !isSel {
-		return false
+		path, ok := a.dotImportPath(name)
+		return ok && path == "os" && name == "LookupEnv"
 	}
-	pkg, _, _ := logSecretGuardCallName(inner.Fun)
-	return logSecretGuardIsHashPackage(pkg) || logSecretGuardIsRedactionName(name)
+	path, ok := a.importPath(pkg, shadow)
+	return ok && path == "os" && name == "LookupEnv"
 }
 
 // isSecretSourceCall detects the high-certainty sources: sensitive header
@@ -1472,6 +1975,9 @@ func logSecretGuardEnvNameSensitive(name string) bool {
 	if logSecretGuardIsNonCredentialName(n) {
 		return false
 	}
+	if logSecretGuardIsBooleanPrefix(logSecretGuardCredentialWords(name)) {
+		return false
+	}
 	for _, kw := range logSecretGuardCredentialKeywords {
 		if strings.Contains(n, kw) {
 			return true
@@ -1528,6 +2034,20 @@ func logSecretGuardIsLower(r rune) bool { return r >= 'a' && r <= 'z' }
 // logSecretGuardIsCredentialName reports whether an identifier/field name
 // clearly denotes a raw credential value, applying explicit non-credential
 // and LLM token-count exemptions first.
+// logSecretGuardIsBooleanPrefix reports whether the first camel word is a
+// boolean-style prefix (is/has/can/should). Matching on the word boundary
+// avoids treating issuerSecret or issueToken as an "is" name.
+func logSecretGuardIsBooleanPrefix(words []string) bool {
+	if len(words) == 0 {
+		return false
+	}
+	switch words[0] {
+	case "is", "has", "can", "should":
+		return true
+	}
+	return false
+}
+
 func logSecretGuardIsCredentialName(name string) bool {
 	if logSecretGuardIsEnvNameConstant(name) {
 		return false
@@ -1547,6 +2067,12 @@ func logSecretGuardIsCredentialName(name string) bool {
 		// Error sentinels (ErrSecretDetected, errCredential) wrap messages;
 		// they are not raw credential values.
 		if first == "err" || first == "error" || last == "err" || last == "error" {
+			return false
+		}
+		// Boolean presence names (hasToken/isSecret) are evaluated by their
+		// first camel word, not a naive string prefix: issuerSecret must still
+		// be recognized because its first word is "issuer", not "is".
+		if logSecretGuardIsBooleanPrefix(words) {
 			return false
 		}
 	}
@@ -1634,11 +2160,6 @@ func logSecretGuardIsNonCredentialName(norm string) bool {
 	if norm == "" {
 		return false
 	}
-	// Prefix booleans.
-	if strings.HasPrefix(norm, "has") || strings.HasPrefix(norm, "is") ||
-		strings.HasPrefix(norm, "can") || strings.HasPrefix(norm, "should") {
-		return true
-	}
 	suffixes := []string{
 		"path", "paths", "file", "files", "dir", "directory", "url", "uri",
 		"id", "ids", "keyid", "keyname", "env", "envs", "count", "counts",
@@ -1707,23 +2228,31 @@ func logSecretGuardFormatVerbs(formatExpr ast.Expr) []byte {
 			continue
 		}
 		i++
+		// Explicit argument indices (%[1]s) reorder the values, and '*' width
+		// or precision consumes an extra argument. Both break positional
+		// alignment, so refuse verb mapping rather than risk a missed value.
+		if i < len(s) && s[i] == '[' {
+			return nil
+		}
 		// Skip flags.
 		for i < len(s) && strings.ContainsRune("+-# 0", rune(s[i])) {
 			i++
 		}
-		// Skip width.
+		// Skip width; a dynamic '*' width invalidates alignment.
+		if i < len(s) && s[i] == '*' {
+			return nil
+		}
 		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
 			i++
 		}
 		if i < len(s) && s[i] == '.' {
 			i++
+			if i < len(s) && s[i] == '*' {
+				return nil
+			}
 			for i < len(s) && s[i] >= '0' && s[i] <= '9' {
 				i++
 			}
-		}
-		// Precision may also be '*'; skip it.
-		if i < len(s) && s[i] == '*' {
-			i++
 		}
 		if i < len(s) {
 			verbs = append(verbs, s[i])
