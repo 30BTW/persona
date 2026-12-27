@@ -223,9 +223,8 @@ func TestPromptWorkerSlimAgentStart(t *testing.T) {
 	}
 }
 
-// slimOutputs renders what the three prompt-slimming switches shape (effective = stored || autonomous): the main
-// conversation's prepared instructions and supervision policy, a supervision wakeup, a worker's first instruction and
-// compaction recovery.
+// slimOutputs renders what the three prompt-slimming switches shape: the main conversation's instructions and
+// supervision policy, a supervision wakeup, a worker's first instruction and compaction recovery.
 func slimOutputs(t *testing.T, policy string, runtime, dedup, worker *bool) [4]string {
 	t.Helper()
 	set := func(v *Settings) {
@@ -240,6 +239,7 @@ func slimOutputs(t *testing.T, policy string, runtime, dedup, worker *bool) [4]s
 		t.Fatal(err)
 	}
 	main, _ := json.Marshal([]any{f.prepared[len(f.prepared)-1], s.settings(t.Context()).supervisionPolicyFor(supervisionrole.RoleMain())})
+	mainJSON := strings.ReplaceAll(string(main), s.knowledge.Dir(), "<hub>/data") // #41795: normalize per-render TempDir KB path so byte parity compares prompts
 	entry := prompts.SuperviseEntry{ID: "todo_one", Title: "Update the build", Kind: sigIdle, Detail: "The worker left a checkpoint",
 		DoneWhen: []string{"Build passes"}, Asked: "Use the updated build inputs.", Last: "Latest worker answer", LastAt: time.Unix(200, 0)}
 	digest := s.renderQueuedDigest(t.Context(), "main-1", []prompts.SuperviseEntry{entry, entry})
@@ -251,11 +251,11 @@ func slimOutputs(t *testing.T, policy string, runtime, dedup, worker *bool) [4]s
 	rs, _ := notesEnv(t)
 	setSettings(t, rs, func(v *Settings) { v.Notes = new("Use my local time."); set(v) })
 	recovery := rs.compactRecoveryContext(t.Context(), ContextParams{MachineID: "server", SessionID: "conv_lead", RecoveryID: "checkpoint"}).Recovery
-	return [4]string{string(main), digest, taskHandoffTestCall(t, ws, wf, "task_plan", args), recovery}
+	return [4]string{mainJSON, digest, taskHandoffTestCall(t, ws, wf, "task_plan", args), recovery}
 }
 
-// Under guided (and retired model_led) all-false matches the pre-slimming baseline, unset defaults enable runtime/dedup
-// (worker stays off), each true takes effect alone, and autonomous turns all three on whatever is stored.
+// Under guided (and retired model_led) all-false matches the pre-slimming baseline; unset defaults enable runtime/dedup
+// (worker stays off), each true takes effect alone, autonomous turns all three on regardless of stored values.
 func TestPromptSlimTierByteParityAndOr(t *testing.T) {
 	off, on := new(false), new(true)
 	pristine, defaultOn := slimOutputs(t, "", off, off, off), slimOutputs(t, "", on, on, off)

@@ -11,12 +11,12 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 )
 
-// A track whose template is space has a directory of its own (#13472): tracks/<slug> on the assistant's machine,
-// prepared with its first SPACE.md and the space baseline, only on a node that keeps track directories; the health
-// space and the assistant's own are prepared as before.
+// A track whose template is space has its own directory (#13472): tracks/<slug> with its first SPACE.md and baseline,
+// only on a node keeping track directories; the health space and the assistant's own are prepared as before.
 func TestSpaceTrackPrepare(t *testing.T) {
 	ctx := context.Background()
 	s, f := spaceTrackService(t)
+	newClaimedHealthExt(s) // #38749: the Health directory is prepared only while Health is on
 	if got := s.spaceTracks(ctx); len(got) != 1 || got[0] != "qa-plain" {
 		t.Fatalf("space tracks = %v, want qa-plain only", got)
 	}

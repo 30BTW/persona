@@ -351,8 +351,7 @@ func TestConnectorCallContext(t *testing.T) {
 	}
 }
 
-// Tagging timeouts (context.DeadlineExceeded) use only the source space's default categories for every registered
-// space, while sensitive-default and unknown tracks stay strict across scenes 2-7.
+// Tagging timeouts use only the source space's default categories; sensitive-default and unknown tracks stay strict.
 func TestTaggingTimeoutUsesSourceSpaceDefaultCategories(t *testing.T) {
 	ctx := context.Background()
 	s, _, _ := infoUseService(t)
@@ -438,10 +437,11 @@ func TestPutConversationCategories(t *testing.T) {
 	}
 }
 
-// SendParams uses manager-attested categories and strips client-supplied category fields.
+// SendParams uses manager-attested categories and strips client category fields.
 func TestSendParamsAttestsConversationCategories(t *testing.T) {
 	ctx := context.Background()
 	s, f, _ := infoUseService(t)
+	newClaimedHealthExt(s) // #38749: a Health conversation's send is refused while Health is off
 	f.sessions["qa-machine"] = []proto.Session{
 		{SessionID: "qa-main", Cwd: "/home/me/.persona/assistant", Assistant: true, Agent: "claude"},
 		{SessionID: "qa-health-1", Cwd: "/home/me/.persona/health", Space: SpaceHealth, Assistant: true, Agent: "claude"},

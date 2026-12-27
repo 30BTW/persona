@@ -155,11 +155,11 @@ func quietKindNodeCalls(path, launcher string) map[string]int {
 		}
 		return calls
 	}
-	calls := map[string]int{"*/devices.list": 4, "server/session.get": 2, "box/launchers.list": 1,
-		"box/session.start": 1, "box/sessions.list": 1} // #29912 reads the caller's Space and host and the target first
+	// #29912 reads Space/host first; #41549's outbound Gate adds caller/device/policy reads (devices.list, two session.get, box row).
+	calls := map[string]int{"*/devices.list": 6, "server/session.get": 5, "box/launchers.list": 1,
+		"box/session.get": 1, "box/session.start": 1, "box/sessions.list": 1}
 	if path == "adopted" {
-		// #5732 first reconciles the lost start by its task creation id, then the existing exact-id / heuristic adoption
-		// reads the list once more. The actual Agent kind assertions above remain unchanged.
+		// #5732 reconciles the lost start by creation id then exact-id/heuristic adoption; kind assertions stay as-is.
 		calls["box/sessions.list"] += 2
 	}
 	if launcher == "codex" {

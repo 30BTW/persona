@@ -51,7 +51,6 @@ func TestContextInjectsAnchorOnlyInMatchingSpace(t *testing.T) {
 	}
 }
 
-// Track conversations stay isolated while the main space keeps its snapshot.
 func TestContextOfATrackConversationIsItsOwn(t *testing.T) {
 	f := newFakeHub().withMachine()
 	f.settings = &Settings{MachineID: "server", Main: "m1"}
@@ -109,12 +108,15 @@ func nodeContextAnswer(t *testing.T, s *Service, machine string, body map[string
 	return res
 }
 
-// Even older nodes without cwd need space isolation before the session is published (#17557).
+// Even older nodes without cwd need space isolation before publication (#17557).
 func TestSpaceFirstMessageContextDuringStart(t *testing.T) {
 	for _, space := range []string{SpaceHealth, "qa-plain", ""} {
 		t.Run("space="+space, func(t *testing.T) {
 			ctx := context.Background()
 			s, hub, _ := spaceMDService(t)
+			if space == SpaceHealth {
+				newClaimedHealthExt(s)
+			} // #38749: starting a Health conversation is refused while Health is off
 			const sid = "00000000-0000-4000-8000-000000000757"
 			var cwd string
 			queried := false
@@ -179,7 +181,6 @@ func TestSpaceFirstMessageContextDuringStart(t *testing.T) {
 	}
 }
 
-// Concurrent starts keep the main snapshot out of ambiguous sessions.
 func TestSpaceConcurrentStartsContextIsolation(t *testing.T) {
 	ctx := context.Background()
 	s, hub, _ := spaceMDService(t)
@@ -282,7 +283,6 @@ func TestSpaceConcurrentStartsContextIsolation(t *testing.T) {
 	}
 }
 
-// A failed start releases its in-flight space record so later requests do not stay pinned to that space.
 func TestSpaceFailedStartClearsInFlightSpace(t *testing.T) {
 	ctx := context.Background()
 	s, hub, _ := spaceMDService(t)
