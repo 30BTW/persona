@@ -52,6 +52,10 @@ type PairConflict struct {
 	RuntimeFiles   []string `json:"runtime_files,omitempty"`
 }
 
+func hasDrivePrefix(s string) bool {
+	return len(s) >= 2 && s[1] == ':' && ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z'))
+}
+
 // NormalizePrefix canonicalizes a declared write prefix into a clean repo-relative POSIX path.
 // Whole-repo wildcards ("." and "*") normalize to ".".
 // Trailing slashes and trailing wildcard markers ("/*" or "/**") are stripped.
@@ -62,10 +66,11 @@ func NormalizePrefix(raw string) (string, bool) {
 		return "", false
 	}
 	s = strings.ReplaceAll(s, "\\", "/")
-	if strings.HasPrefix(s, "/") {
+	if strings.HasPrefix(s, "/") || hasDrivePrefix(s) {
 		return "", false
 	}
 	for {
+		s = strings.TrimRight(s, "/")
 		switch {
 		case strings.HasSuffix(s, "/**"):
 			s = strings.TrimSuffix(s, "/**")
@@ -98,14 +103,14 @@ func NormalizeFile(raw string) (string, bool) {
 		return "", false
 	}
 	s = strings.ReplaceAll(s, "\\", "/")
-	if strings.HasPrefix(s, "/") {
+	if strings.HasPrefix(s, "/") || hasDrivePrefix(s) {
 		return "", false
 	}
 	if s == "*" || s == "**" {
 		return "", false
 	}
 	cleaned := path.Clean(s)
-	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+	if cleaned == "." || cleaned == ".." || cleaned == "*" || cleaned == "**" || strings.HasPrefix(cleaned, "../") {
 		return "", false
 	}
 	return cleaned, true
@@ -297,10 +302,15 @@ func Detect(tasks []TaskScope) []PairConflict {
 		return nil
 	}
 
-	// Sort normalized tasks by TodoID before pairwise evaluation so duplicate-ID handling is order-independent.
+	// Sort and merge duplicate (RepoKey, TodoID) entries so pairwise evaluation is order-independent
+	// and never drops a static or runtime layer from an earlier or later scope record.
 	slices.SortFunc(norm, func(a, b normalizedTask) int {
 		return cmp.Or(strings.Compare(a.repoKey, b.repoKey), strings.Compare(a.todoID, b.todoID))
 	})
+	norm = mergeDuplicateTasks(norm)
+	if len(norm) < 2 {
+		return nil
+	}
 
 	type pairKey struct {
 		repo  string
@@ -337,4 +347,34 @@ func Detect(tasks []TaskScope) []PairConflict {
 		)
 	})
 	return out
+}
+
+func mergeDuplicateTasks(sorted []normalizedTask) []normalizedTask {
+	if len(sorted) < 2 {
+		return sorted
+	}
+	merged := make([]normalizedTask, 0, len(sorted))
+	for _, t := range sorted {
+		n := len(merged)
+		if n == 0 || merged[n-1].repoKey != t.repoKey || merged[n-1].todoID != t.todoID {
+			merged = append(merged, t)
+			continue
+		}
+		dst := &merged[n-1]
+		dst.forceParallel = dst.forceParallel && t.forceParallel
+		if len(t.prefixes) > 0 {
+			combined := append(slices.Clone(dst.prefixes), t.prefixes...)
+			slices.Sort(combined)
+			dst.prefixes = slices.Compact(combined)
+		}
+		if len(t.changedFiles) > 0 {
+			if dst.changedFiles == nil {
+				dst.changedFiles = make(map[string]struct{}, len(t.changedFiles))
+			}
+			for f := range t.changedFiles {
+				dst.changedFiles[f] = struct{}{}
+			}
+		}
+	}
+	return merged
 }

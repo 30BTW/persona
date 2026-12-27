@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 )
 
 // TestConflictStaysPure guards the package against accidental IO, network, clock,
@@ -56,13 +58,23 @@ func TestNormalizePrefix(t *testing.T) {
 		{"**", ".", true},
 		{"web/src/*", "web/src", true},
 		{"web/src/**", "web/src", true},
+		{"web/src/*/", "web/src", true},
+		{"web/src/**/", "web/src", true},
+		{"web/src/*/**/", "web/src", true},
+		{"*/", ".", true},
+		{"**/", ".", true},
+		{"./*/", ".", true},
 		{"", "", false},
 		{"   ", "", false},
 		{"..", "", false},
 		{"../outside", "", false},
+		{"../*/", "", false},
 		{"a/../../outside", "", false},
 		{"/etc/passwd", "", false},
 		{`\windows\abs`, "", false},
+		{`C:\repo\web\src`, "", false},
+		{`C:/repo/web/src`, "", false},
+		{`C:rel/path`, "", false},
 	}
 	for _, tc := range cases {
 		got, ok := NormalizePrefix(tc.raw)
@@ -85,9 +97,15 @@ func TestNormalizeFile(t *testing.T) {
 		{".", "", false},
 		{"./", "", false},
 		{"*", "", false},
+		{"*/", "", false},
+		{"**/", "", false},
+		{"./*", "", false},
 		{"..", "", false},
 		{"../secret.txt", "", false},
 		{"/abs/file.go", "", false},
+		{`C:\repo\file.go`, "", false},
+		{`C:/repo/file.go`, "", false},
+		{`c:rel.go`, "", false},
 	}
 	for _, tc := range cases {
 		got, ok := NormalizeFile(tc.raw)
@@ -385,4 +403,86 @@ func TestDetectMultiTaskDeterministicOrdering(t *testing.T) {
 	if gotRev := Detect(rev); !reflect.DeepEqual(gotRev, want) {
 		t.Fatalf("Detect not deterministic on reversed input:\ngot:  %+v\nwant: %+v", gotRev, want)
 	}
+}
+
+func TestDetectMergesDuplicateTodoIDsOrderIndependently(t *testing.T) {
+	tasks := []TaskScope{
+		{
+			TodoID:        "todo_1",
+			RepoKey:       "repo/alpha",
+			WritePrefixes: []string{"web/src/*/"},
+			ForceParallel: true,
+		},
+		{
+			TodoID:        "todo_1",
+			RepoKey:       "repo/alpha",
+			ChangedFiles:  []string{"web/src/shared.ts"},
+			ForceParallel: false,
+		},
+		{
+			TodoID:        "todo_2",
+			RepoKey:       "repo/alpha",
+			WritePrefixes: []string{"web/src/a.ts"},
+			ChangedFiles:  []string{"web/src/shared.ts"},
+			ForceParallel: false,
+		},
+	}
+	want := []PairConflict{{
+		TodoA:          "todo_1",
+		TodoB:          "todo_2",
+		RepoKey:        "repo/alpha",
+		Layer:          LayerBoth,
+		Action:         ActionSerialize,
+		StaticOverlaps: []string{"web/src/a.ts"},
+		RuntimeFiles:   []string{"web/src/shared.ts"},
+	}}
+	got := Detect(tasks)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Detect(duplicate todo_1) = %+v, want %+v", got, want)
+	}
+	rev := slices.Clone(tasks)
+	slices.Reverse(rev)
+	if gotRev := Detect(rev); !reflect.DeepEqual(gotRev, want) {
+		t.Fatalf("Detect(reversed duplicate todo_1) = %+v, want %+v", gotRev, want)
+	}
+}
+
+func TestRapidConflictNormalizationAndPermutationInvariance(t *testing.T) {
+	segGen := rapid.StringMatching(`[a-z0-9_-]{1,6}`)
+	rapid.Check(t, func(rt *rapid.T) {
+		depth := rapid.IntRange(1, 3).Draw(rt, "depth")
+		segs := make([]string, depth)
+		for i := range segs {
+			segs[i] = segGen.Draw(rt, "seg")
+		}
+		base := strings.Join(segs, "/")
+		wild := base + rapid.SampledFrom([]string{"/*", "/**", "/*/", "/**/", "/*/**/"}).Draw(rt, "wild")
+		got, ok := NormalizePrefix(wild)
+		if !ok || got != base {
+			rt.Fatalf("NormalizePrefix(%q) = (%q, %v), want (%q, true)", wild, got, ok, base)
+		}
+		child := base + "/" + segGen.Draw(rt, "child")
+		if !PrefixesOverlap(wild, child) {
+			rt.Fatalf("PrefixesOverlap(%q, %q) = false, want true", wild, child)
+		}
+
+		// Detect must be invariant under arbitrary input permutations even with duplicate TodoIDs.
+		n := rapid.IntRange(2, 6).Draw(rt, "n")
+		tasks := make([]TaskScope, n)
+		for i := range n {
+			tasks[i] = TaskScope{
+				TodoID:        rapid.SampledFrom([]string{"todo_a", "todo_b", "todo_c"}).Draw(rt, "tid"),
+				RepoKey:       rapid.SampledFrom([]string{"r1", "r2"}).Draw(rt, "repo"),
+				WritePrefixes: rapid.SliceOfN(rapid.SampledFrom([]string{"a", "a/b", "a/*/", "c", "*/"}), 0, 2).Draw(rt, "wp"),
+				ChangedFiles:  rapid.SliceOfN(rapid.SampledFrom([]string{"a/x.go", "a/b/y.go", "c/z.go"}), 0, 2).Draw(rt, "cf"),
+				ForceParallel: rapid.Bool().Draw(rt, "fp"),
+			}
+		}
+		baseOut := Detect(tasks)
+		perm := slices.Clone(tasks)
+		slices.Reverse(perm)
+		if revOut := Detect(perm); !reflect.DeepEqual(baseOut, revOut) {
+			rt.Fatalf("Detect not permutation-invariant:\nbase=%+v\nrev =%+v", baseOut, revOut)
+		}
+	})
 }
