@@ -17,6 +17,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -254,30 +255,34 @@ func (s *originGuardImportSet) selectorPath(sel *ast.SelectorExpr, path string) 
 }
 
 type originGuardAnalyzer struct {
-	fset         *token.FileSet
-	relPath      string
-	file         *ast.File
-	imports      *originGuardImportSet
-	dirConsts    map[string]string
-	fileConsts   map[*ast.Object]ast.Expr
-	assignValues map[*ast.Object]ast.Expr
-	funcDecls    map[*ast.Object]*ast.FuncDecl
-	findings     []Finding
+	fset          *token.FileSet
+	relPath       string
+	file          *ast.File
+	imports       *originGuardImportSet
+	dirConsts     map[string]string
+	constValues   map[*ast.Object]ast.Expr
+	varValues     map[*ast.Object]ast.Expr
+	assignValues  map[*ast.Object]ast.Expr
+	assignHistory map[*ast.Object][]ast.Expr
+	funcDecls     map[*ast.Object]*ast.FuncDecl
+	findings      []Finding
 }
 
 func originGuardNewAnalyzer(fset *token.FileSet, relPath string, file *ast.File, dirConsts map[string]string) *originGuardAnalyzer {
 	a := &originGuardAnalyzer{
-		fset:         fset,
-		relPath:      relPath,
-		file:         file,
-		imports:      originGuardNewImportSet(),
-		dirConsts:    dirConsts,
-		fileConsts:   map[*ast.Object]ast.Expr{},
-		assignValues: map[*ast.Object]ast.Expr{},
-		funcDecls:    map[*ast.Object]*ast.FuncDecl{},
+		fset:          fset,
+		relPath:       relPath,
+		file:          file,
+		imports:       originGuardNewImportSet(),
+		dirConsts:     dirConsts,
+		constValues:   map[*ast.Object]ast.Expr{},
+		varValues:     map[*ast.Object]ast.Expr{},
+		assignValues:  map[*ast.Object]ast.Expr{},
+		assignHistory: map[*ast.Object][]ast.Expr{},
+		funcDecls:     map[*ast.Object]*ast.FuncDecl{},
 	}
 	a.imports.collect(file)
-	a.indexConsts()
+	a.indexDeclarations()
 	return a
 }
 
@@ -318,7 +323,11 @@ func (a *originGuardAnalyzer) scan() []Finding {
 
 // ---- constants -------------------------------------------------------------
 
-func (a *originGuardAnalyzer) indexConsts() {
+// indexDeclarations records function declarations, CONST values (only token.CONST
+// may be resolved as constants) and VAR/short-assignment initializers used to
+// resolve callbacks, booleans and slices. Both package-level and function-local
+// const/var declarations are indexed.
+func (a *originGuardAnalyzer) indexDeclarations() {
 	for _, decl := range a.file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if ok && fn.Name.Obj != nil {
@@ -327,22 +336,109 @@ func (a *originGuardAnalyzer) indexConsts() {
 	}
 	ast.Inspect(a.file, func(n ast.Node) bool {
 		switch node := n.(type) {
-		case *ast.ValueSpec:
-			for i, name := range node.Names {
-				if i >= len(node.Values) {
+		case *ast.GenDecl:
+			for _, spec := range node.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
 					continue
 				}
-				a.fileConsts[name.Obj] = node.Values[i]
+				for i, name := range vs.Names {
+					if name.Obj == nil || i >= len(vs.Values) {
+						continue
+					}
+					if node.Tok == token.CONST {
+						a.constValues[name.Obj] = vs.Values[i]
+					} else {
+						a.varValues[name.Obj] = vs.Values[i]
+						a.assignHistory[name.Obj] = append(a.assignHistory[name.Obj], vs.Values[i])
+					}
+				}
 			}
 		case *ast.AssignStmt:
-			if len(node.Lhs) == 1 && len(node.Rhs) == 1 {
-				if id, ok := node.Lhs[0].(*ast.Ident); ok && id.Obj != nil {
-					a.assignValues[id.Obj] = node.Rhs[0]
+			for i, lhs := range node.Lhs {
+				id, ok := lhs.(*ast.Ident)
+				if !ok || id.Obj == nil || i >= len(node.Rhs) {
+					continue
 				}
+				a.assignValues[id.Obj] = node.Rhs[i]
+				a.assignHistory[id.Obj] = append(a.assignHistory[id.Obj], node.Rhs[i])
 			}
 		}
 		return true
 	})
+}
+
+// originGuardLatestValueBefore returns the most recent initializer/assignment
+// of obj that precedes pos in source order, giving an order-aware view of local
+// variables for a field assignment.
+func (a *originGuardAnalyzer) originGuardLatestValueBefore(obj *ast.Object, pos token.Pos) ast.Expr {
+	var latest ast.Expr
+	for _, rhs := range a.assignHistory[obj] {
+		if rhs.Pos() < pos {
+			latest = rhs
+		}
+	}
+	if latest == nil {
+		if rhs, ok := a.varValues[obj]; ok && rhs.Pos() < pos {
+			return rhs
+		}
+	}
+	return latest
+}
+
+// originGuardPriorValues returns every initializer/assignment of obj that
+// precedes the use site, in source order.
+func (a *originGuardAnalyzer) originGuardPriorValues(obj *ast.Object, pos token.Pos) []ast.Expr {
+	var out []ast.Expr
+	for _, rhs := range a.assignHistory[obj] {
+		if rhs.Pos() < pos {
+			out = append(out, rhs)
+		}
+	}
+	if len(out) == 0 {
+		if rhs, ok := a.varValues[obj]; ok {
+			out = append(out, rhs)
+		}
+	}
+	return out
+}
+
+// originGuardIsAllowlistObject reports whether a declared variable is an
+// explicit map/slice allowlist (including make(...)) rather than an arbitrary
+// scalar that merely compares equal to the origin.
+func (a *originGuardAnalyzer) originGuardIsAllowlistObject(obj *ast.Object) bool {
+	if obj == nil {
+		return false
+	}
+	for _, expr := range []ast.Expr{a.varValues[obj], a.assignValues[obj], a.constValues[obj]} {
+		if originGuardIsContainerLiteral(expr) {
+			return true
+		}
+	}
+	return false
+}
+
+func originGuardIsContainerLiteral(expr ast.Expr) bool {
+	for {
+		switch e := expr.(type) {
+		case *ast.ParenExpr:
+			expr = e.X
+		case *ast.CompositeLit:
+			switch e.Type.(type) {
+			case *ast.MapType, *ast.ArrayType:
+				return true
+			default:
+				return false
+			}
+		case *ast.CallExpr:
+			if id, ok := e.Fun.(*ast.Ident); ok && id.Name == "make" {
+				return true
+			}
+			return false
+		default:
+			return false
+		}
+	}
 }
 
 func originGuardCollectTopLevelConsts(file *ast.File, into map[string]string) {
@@ -368,21 +464,28 @@ func originGuardCollectTopLevelConsts(file *ast.File, into map[string]string) {
 	}
 }
 
-// constString evaluates a constant string expression, resolving identifier
-// constants from the file and directory index.
 func (a *originGuardAnalyzer) constString(expr ast.Expr) (string, bool) {
-	return originGuardConstString(expr, a.constResolver())
+	return a.resolveConstString(expr, map[*ast.Object]bool{})
 }
 
-func (a *originGuardAnalyzer) constResolver() func(*ast.Ident) (string, bool) {
-	return func(id *ast.Ident) (string, bool) {
-		// A resolved identifier (local or same-file declaration) must use its own
-		// value; never fall back to a same-named package constant through shadowing.
+func (a *originGuardAnalyzer) resolveConstString(expr ast.Expr, seen map[*ast.Object]bool) (string, bool) {
+	return originGuardConstString(expr, func(id *ast.Ident) (string, bool) {
+		// A resolved identifier must use its own CONST value; never fall back to a
+		// same-named package constant through shadowing.
 		if id.Obj != nil {
-			if rhs, ok := a.fileConsts[id.Obj]; ok {
-				return originGuardConstString(rhs, a.constResolver())
+			if seen[id.Obj] {
+				return "", false
 			}
-			return "", false
+			seen[id.Obj] = true
+			// Release the marker once this reference is resolved so the same
+			// constant can appear twice in one expression (e.g. a + a) without
+			// being mistaken for a recursive cycle.
+			defer delete(seen, id.Obj)
+			rhs, ok := a.constValues[id.Obj]
+			if !ok {
+				return "", false
+			}
+			return a.resolveConstString(rhs, seen)
 		}
 		// Unresolved bare identifier: a package-level constant from a sibling file.
 		if a.dirConsts != nil {
@@ -391,7 +494,7 @@ func (a *originGuardAnalyzer) constResolver() func(*ast.Ident) (string, bool) {
 			}
 		}
 		return "", false
-	}
+	})
 }
 
 func originGuardConstString(expr ast.Expr, resolve func(*ast.Ident) (string, bool)) (string, bool) {
@@ -426,20 +529,36 @@ func originGuardConstString(expr ast.Expr, resolve func(*ast.Ident) (string, boo
 }
 
 func originGuardConstBool(expr ast.Expr, a *originGuardAnalyzer) (bool, bool) {
+	return a.resolveConstBool(expr, map[*ast.Object]bool{})
+}
+
+func (a *originGuardAnalyzer) resolveConstBool(expr ast.Expr, seen map[*ast.Object]bool) (bool, bool) {
 	switch e := expr.(type) {
 	case *ast.ParenExpr:
-		return originGuardConstBool(e.X, a)
+		return a.resolveConstBool(e.X, seen)
 	case *ast.Ident:
-		// true/false are predeclared identifiers in the Go AST, not literals.
-		switch e.Name {
-		case "true":
-			return true, true
-		case "false":
-			return false, true
+		// true/false are predeclared identifiers; only trust them when the parser
+		// did not resolve a shadowing local of the same name.
+		if e.Obj == nil {
+			switch e.Name {
+			case "true":
+				return true, true
+			case "false":
+				return false, true
+			}
 		}
 		if e.Obj != nil {
-			if rhs, ok := a.fileConsts[e.Obj]; ok {
-				return originGuardConstBool(rhs, a)
+			if seen[e.Obj] {
+				return false, false
+			}
+			seen[e.Obj] = true
+			// See resolveConstString: allow repeated references in one expression
+			// while still breaking genuine cycles.
+			defer delete(seen, e.Obj)
+			// Only a compile-time constant is provably immutable; a var or an
+			// assignment may change at runtime.
+			if rhs, ok := a.constValues[e.Obj]; ok {
+				return a.resolveConstBool(rhs, seen)
 			}
 		}
 	}
@@ -457,14 +576,24 @@ func (a *originGuardAnalyzer) scanWebSocketUpgraders() {
 		switch node := n.(type) {
 		case *ast.ValueSpec:
 			for i, name := range node.Names {
-				if name.Obj == nil || i >= len(node.Values) {
+				if name.Obj == nil {
 					continue
 				}
-				if a.isGorillaUpgraderType(node.Values[i]) {
+				// A zero-value declaration such as `var opts websocket.AcceptOptions`
+				// carries its type in node.Type and no initializer.
+				if node.Type != nil && a.isGorillaUpgraderType(node.Type) {
 					upgraders[name.Obj] = true
 				}
-				if a.isAcceptOptionsType(node.Values[i]) {
+				if node.Type != nil && a.isAcceptOptionsType(node.Type) {
 					acceptOpts[name.Obj] = true
+				}
+				if i < len(node.Values) {
+					if a.isGorillaUpgraderType(node.Values[i]) {
+						upgraders[name.Obj] = true
+					}
+					if a.isAcceptOptionsType(node.Values[i]) {
+						acceptOpts[name.Obj] = true
+					}
 				}
 			}
 		case *ast.AssignStmt:
@@ -514,7 +643,7 @@ func (a *originGuardAnalyzer) scanWebSocketUpgraders() {
 					}
 				case "InsecureSkipVerify":
 					if acceptOpts[id.Obj] {
-						if v, known := a.optionBoolValue(node.Rhs[i], nil); known && v {
+						if v, known := a.optionBoolValue(node.Rhs[i], node.Pos()); known && v {
 							a.add(node.Pos(), OriginGuardKindWebSocketInsecure,
 								"websocket AcceptOptions InsecureSkipVerify=true disables origin verification")
 						}
@@ -571,6 +700,12 @@ func (a *originGuardAnalyzer) isAcceptOptionsType(expr ast.Expr) bool {
 			expr = e.X
 		case *ast.CompositeLit:
 			expr = e.Type
+		case *ast.CallExpr:
+			if id, ok := e.Fun.(*ast.Ident); ok && id.Name == "new" && len(e.Args) == 1 {
+				expr = e.Args[0]
+				continue
+			}
+			return false
 		default:
 			_, ok := a.acceptOptionsSelector(expr)
 			return ok
@@ -642,74 +777,86 @@ func (a *originGuardAnalyzer) acceptOptionsSelector(expr ast.Expr) (*ast.Selecto
 // checkAcceptOptionsLiteral inspects keyed fields of an AcceptOptions literal.
 func (a *originGuardAnalyzer) checkAcceptOptionsLiteral(lit *ast.CompositeLit, owner *ast.Object) {
 	if expr, ok := originGuardKeyValue(lit, "InsecureSkipVerify"); ok {
-		if v, known := a.optionBoolValue(expr, owner); known && v {
+		if v, known := a.optionBoolValue(expr, expr.Pos()); known && v {
 			a.add(lit.Pos(), OriginGuardKindWebSocketInsecure,
 				"websocket AcceptOptions InsecureSkipVerify=true disables origin verification")
 		}
 	}
 	if expr, ok := originGuardKeyValue(lit, "OriginPatterns"); ok {
-		a.checkOriginPatternsValue(expr, owner)
+		a.checkOriginPatternsValue(expr, owner, expr.Pos())
 	}
 }
 
-// optionBoolValue resolves a boolean option value expression to a constant.
-func (a *originGuardAnalyzer) optionBoolValue(expr ast.Expr, owner *ast.Object) (bool, bool) {
-	if v, ok := originGuardConstBool(expr, a); ok {
-		return v, true
-	}
-	if id, ok := expr.(*ast.Ident); ok && id.Obj != nil {
-		// Search assignments in the same function for a single consistent literal.
-		if v, ok := a.funcLocalBool(id.Obj); ok {
-			return v, true
-		}
-	}
-	return false, false
+// optionBoolValue resolves a boolean option value expression at a use site to
+// a constant, following the most recent preceding assignment in source order.
+func (a *originGuardAnalyzer) optionBoolValue(expr ast.Expr, pos token.Pos) (bool, bool) {
+	return a.resolveBoolAt(expr, pos, map[*ast.Object]bool{})
 }
 
-// funcLocalBool returns the value of a local variable when every assignment to
-// it in the file is the same literal boolean.
-func (a *originGuardAnalyzer) funcLocalBool(obj *ast.Object) (bool, bool) {
-	var values []bool
-	ast.Inspect(a.file, func(n ast.Node) bool {
-		switch node := n.(type) {
-		case *ast.ValueSpec:
-			for i, name := range node.Names {
-				if name.Obj != obj || i >= len(node.Values) {
-					continue
-				}
-				if v, ok := originGuardConstBool(node.Values[i], a); ok {
-					values = append(values, v)
+func (a *originGuardAnalyzer) resolveBoolAt(expr ast.Expr, pos token.Pos, seen map[*ast.Object]bool) (bool, bool) {
+	for {
+		switch e := expr.(type) {
+		case *ast.ParenExpr:
+			expr = e.X
+			continue
+		case *ast.Ident:
+			if e.Obj == nil {
+				switch e.Name {
+				case "true":
+					return true, true
+				case "false":
+					return false, true
 				}
 			}
-		case *ast.AssignStmt:
-			for i, lhs := range node.Lhs {
-				id, ok := lhs.(*ast.Ident)
-				if !ok || id.Obj != obj || i >= len(node.Rhs) {
-					continue
+			if e.Obj != nil {
+				if seen[e.Obj] {
+					return false, false
 				}
-				if v, ok := originGuardConstBool(node.Rhs[i], a); ok {
+				seen[e.Obj] = true
+				defer delete(seen, e.Obj)
+				if rhs, ok := a.constValues[e.Obj]; ok {
+					return a.resolveBoolAt(rhs, pos, seen)
+				}
+				// A local may be reassigned across branches. It is a constant
+				// only when every reaching assignment is static and agrees; a
+				// single non-static assignment (e.g. skip = isDev()) makes the
+				// value unknown and must not be ignored in favor of an earlier
+				// literal.
+				var values []bool
+				for _, rhs := range a.originGuardPriorValues(e.Obj, pos) {
+					v, ok := a.resolveBoolAt(rhs, pos, seen)
+					if !ok {
+						return false, false
+					}
 					values = append(values, v)
 				}
+				if len(values) > 0 {
+					first := values[0]
+					for _, v := range values[1:] {
+						if v != first {
+							return false, false
+						}
+					}
+					return first, true
+				}
+			}
+		case *ast.BasicLit:
+			if e.Value == "true" {
+				return true, true
+			}
+			if e.Value == "false" {
+				return false, true
 			}
 		}
-		return true
-	})
-	if len(values) == 0 {
 		return false, false
 	}
-	for _, v := range values {
-		if v != values[0] {
-			return false, false
-		}
-	}
-	return values[0], true
 }
 
-func (a *originGuardAnalyzer) checkOriginPatternsValue(expr ast.Expr, owner *ast.Object) {
-	patterns := a.stringSliceValue(expr)
+func (a *originGuardAnalyzer) checkOriginPatternsValue(expr ast.Expr, owner *ast.Object, pos token.Pos) {
+	patterns := a.stringSliceValue(expr, pos)
 	for _, p := range patterns {
 		if p == "*" {
-			a.add(expr.Pos(), OriginGuardKindWebSocketWildcard,
+			a.add(pos, OriginGuardKindWebSocketWildcard,
 				`websocket AcceptOptions OriginPatterns contains "*", allowing every origin`)
 			return
 		}
@@ -717,12 +864,13 @@ func (a *originGuardAnalyzer) checkOriginPatternsValue(expr ast.Expr, owner *ast
 }
 
 func (a *originGuardAnalyzer) checkPatternAssignment(stmt *ast.AssignStmt, owner *ast.Object, expr ast.Expr) {
-	a.checkOriginPatternsValue(expr, owner)
+	a.checkOriginPatternsValue(expr, owner, stmt.Pos())
 }
 
 // stringSliceValue deterministically expands a []string literal or a named
-// local/package slice to its string elements.
-func (a *originGuardAnalyzer) stringSliceValue(expr ast.Expr) []string {
+// local/package slice to its string elements, using the latest preceding
+// assignment at the use site.
+func (a *originGuardAnalyzer) stringSliceValue(expr ast.Expr, pos token.Pos) []string {
 	if values := a.sliceLiteralStrings(expr); values != nil {
 		return values
 	}
@@ -730,32 +878,15 @@ func (a *originGuardAnalyzer) stringSliceValue(expr ast.Expr) []string {
 	if !ok || id.Obj == nil {
 		return nil
 	}
-	var found []string
-	ast.Inspect(a.file, func(n ast.Node) bool {
-		switch node := n.(type) {
-		case *ast.ValueSpec:
-			for i, name := range node.Names {
-				if name.Obj != id.Obj || i >= len(node.Values) {
-					continue
-				}
-				if vals := a.sliceLiteralStrings(node.Values[i]); vals != nil {
-					found = vals
-				}
-			}
-		case *ast.AssignStmt:
-			for i, lhs := range node.Lhs {
-				lid, ok := lhs.(*ast.Ident)
-				if !ok || lid.Obj != id.Obj || i >= len(node.Rhs) {
-					continue
-				}
-				if vals := a.sliceLiteralStrings(node.Rhs[i]); vals != nil {
-					found = vals
-				}
-			}
+	if rhs := a.originGuardLatestValueBefore(id.Obj, pos); rhs != nil {
+		if values := a.sliceLiteralStrings(rhs); values != nil {
+			return values
 		}
-		return true
-	})
-	return found
+	}
+	if rhs, ok := a.varValues[id.Obj]; ok {
+		return a.sliceLiteralStrings(rhs)
+	}
+	return nil
 }
 
 func (a *originGuardAnalyzer) sliceLiteralStrings(expr ast.Expr) []string {
@@ -786,40 +917,52 @@ func (a *originGuardAnalyzer) sliceLiteralStrings(expr ast.Expr) []string {
 // unconditionally true: a function literal or a named function/variable whose
 // body returns only the literal true.
 func (a *originGuardAnalyzer) callbackAlwaysAllows(expr ast.Expr) bool {
+	return a.callbackAlwaysAllowsAt(expr, expr.Pos())
+}
+
+func (a *originGuardAnalyzer) callbackAlwaysAllowsAt(expr ast.Expr, pos token.Pos) bool {
+	return a.callbackAllowsSeen(expr, pos, map[*ast.Object]bool{})
+}
+
+func (a *originGuardAnalyzer) callbackAllowsSeen(expr ast.Expr, pos token.Pos, seen map[*ast.Object]bool) bool {
+	resolve := func(id *ast.Ident) (bool, bool) {
+		return a.resolveConstBool(id, map[*ast.Object]bool{})
+	}
 	switch e := expr.(type) {
+	case *ast.ParenExpr:
+		return a.callbackAllowsSeen(e.X, pos, seen)
 	case *ast.FuncLit:
-		return originGuardBlockAlwaysAllows(e.Body)
+		return originGuardBlockAlwaysAllows(e.Body, resolve)
 	case *ast.Ident:
 		// Same-file function declarations resolve to an object.
 		if fn := a.funcDecls[e.Obj]; fn != nil {
-			return originGuardBlockAlwaysAllows(fn.Body)
+			return originGuardBlockAlwaysAllows(fn.Body, resolve)
 		}
 		if e.Obj == nil {
 			if fn := a.findNamedFunc(e.Name); fn != nil {
-				return originGuardBlockAlwaysAllows(fn.Body)
+				return originGuardBlockAlwaysAllows(fn.Body, resolve)
 			}
 			return false
 		}
-		// Local/global variable holding a function literal or another name.
-		if rhs := a.variableExpr(e.Obj); rhs != nil {
-			if lit, ok := rhs.(*ast.FuncLit); ok {
-				return originGuardBlockAlwaysAllows(lit.Body)
+		if seen[e.Obj] {
+			return false
+		}
+		seen[e.Obj] = true
+		// Local/global variable holding a function literal or another name. Every
+		// reaching assignment must resolve to an always-allow callback.
+		values := a.originGuardPriorValues(e.Obj, pos)
+		if len(values) == 0 {
+			if rhs := a.variableExpr(e.Obj); rhs != nil {
+				values = []ast.Expr{rhs}
 			}
-			if id, ok := rhs.(*ast.Ident); ok {
-				if fn := a.funcDecls[id.Obj]; fn != nil {
-					return originGuardBlockAlwaysAllows(fn.Body)
-				}
-				if fn := a.findNamedFunc(id.Name); fn != nil {
-					return originGuardBlockAlwaysAllows(fn.Body)
-				}
-				if id.Obj != nil {
-					if nested := a.variableExpr(id.Obj); nested != nil {
-						if fl, ok := nested.(*ast.FuncLit); ok {
-							return originGuardBlockAlwaysAllows(fl.Body)
-						}
-					}
+		}
+		if len(values) > 0 {
+			for _, rhs := range values {
+				if !a.callbackAllowsSeen(rhs, pos, seen) {
+					return false
 				}
 			}
+			return true
 		}
 	}
 	return false
@@ -836,18 +979,18 @@ func (a *originGuardAnalyzer) findNamedFunc(name string) *ast.FuncDecl {
 }
 
 func (a *originGuardAnalyzer) variableExpr(obj *ast.Object) ast.Expr {
-	if rhs, ok := a.fileConsts[obj]; ok {
-		return rhs
-	}
-	if rhs, ok := a.assignValues[obj]; ok {
-		return rhs
+	for _, values := range []map[*ast.Object]ast.Expr{a.constValues, a.varValues, a.assignValues} {
+		if rhs, ok := values[obj]; ok {
+			return rhs
+		}
 	}
 	return nil
 }
 
 // originGuardBlockAlwaysAllows walks a function body without descending into
-// nested function literals. Every return must yield the literal true.
-func originGuardBlockAlwaysAllows(block *ast.BlockStmt) bool {
+// nested function literals. Every return must yield an unshadowed true, a
+// parenthesized true, or a constant boolean that resolves to true.
+func originGuardBlockAlwaysAllows(block *ast.BlockStmt, resolve func(*ast.Ident) (bool, bool)) bool {
 	if block == nil {
 		return false
 	}
@@ -859,7 +1002,7 @@ func originGuardBlockAlwaysAllows(block *ast.BlockStmt) bool {
 			switch s := stmt.(type) {
 			case *ast.ReturnStmt:
 				hasReturn = true
-				if len(s.Results) != 1 || !originGuardIsTrueIdent(s.Results[0]) {
+				if len(s.Results) != 1 || !originGuardReturnIsTrue(s.Results[0], resolve) {
 					allTrue = false
 				}
 			case *ast.BlockStmt:
@@ -905,9 +1048,25 @@ func originGuardBlockAlwaysAllows(block *ast.BlockStmt) bool {
 	return hasReturn && allTrue
 }
 
-func originGuardIsTrueIdent(expr ast.Expr) bool {
-	id, ok := expr.(*ast.Ident)
-	return ok && id.Name == "true"
+func originGuardReturnIsTrue(expr ast.Expr, resolve func(*ast.Ident) (bool, bool)) bool {
+	for {
+		switch e := expr.(type) {
+		case *ast.ParenExpr:
+			expr = e.X
+		case *ast.Ident:
+			if e.Obj == nil {
+				return e.Name == "true"
+			}
+			if resolve != nil {
+				if v, ok := resolve(e); ok {
+					return v
+				}
+			}
+			return false
+		default:
+			return false
+		}
+	}
 }
 
 // originGuardKeyValue returns the value of a keyed composite literal field.
@@ -933,6 +1092,14 @@ type originGuardCORSState struct {
 	hosts     map[*ast.Object]string
 	headers   map[*ast.Object]bool
 	requests  map[*ast.Object]bool
+	writers   map[*ast.Object]bool
+	// credsTrue and wildcard track whether the current flow path has written
+	// Access-Control-Allow-Credentials=true and a wildcard Allow-Origin. They
+	// are carried through branches so the pair is only reported when both are
+	// reachable on the same path, covering either write order while avoiding
+	// false positives across mutually exclusive if/else branches.
+	credsTrue bool
+	wildcard  bool
 }
 
 func originGuardNewCORSState() *originGuardCORSState {
@@ -942,6 +1109,7 @@ func originGuardNewCORSState() *originGuardCORSState {
 		hosts:     map[*ast.Object]string{},
 		headers:   map[*ast.Object]bool{},
 		requests:  map[*ast.Object]bool{},
+		writers:   map[*ast.Object]bool{},
 	}
 }
 
@@ -962,6 +1130,11 @@ func (s *originGuardCORSState) clone() *originGuardCORSState {
 	for k, v := range s.requests {
 		c.requests[k] = v
 	}
+	for k, v := range s.writers {
+		c.writers[k] = v
+	}
+	c.credsTrue = s.credsTrue
+	c.wildcard = s.wildcard
 	return c
 }
 
@@ -995,6 +1168,16 @@ func (s *originGuardCORSState) merge(others ...*originGuardCORSState) *originGua
 				delete(merged.requests, k)
 			}
 		}
+		for k := range merged.writers {
+			if !o.writers[k] {
+				delete(merged.writers, k)
+			}
+		}
+		// A flag survives the merge only when every reachable branch set it; a
+		// credentials write in one if-branch and a wildcard write in the
+		// mutually exclusive else-branch must not combine afterwards.
+		merged.credsTrue = merged.credsTrue && o.credsTrue
+		merged.wildcard = merged.wildcard && o.wildcard
 	}
 	return merged
 }
@@ -1004,7 +1187,6 @@ type originGuardCORSFn struct {
 	params *ast.FieldList
 	body   *ast.BlockStmt
 	state  *originGuardCORSState
-	creds  bool
 }
 
 func (a *originGuardAnalyzer) scanCORSBoundFunc(params *ast.FieldList, body *ast.BlockStmt) {
@@ -1019,7 +1201,6 @@ func (a *originGuardAnalyzer) scanCORSBoundFunc(params *ast.FieldList, body *ast
 	}
 	ctx.indexParams()
 	ctx.collectHeaderAliases(body)
-	ctx.creds = ctx.functionHasCredentialsTrue(body)
 	ctx.walkBlock(body.List, ctx.state)
 }
 
@@ -1068,7 +1249,7 @@ func (c *originGuardCORSFn) indexParams() {
 			case "Request":
 				c.state.requests[name.Obj] = true
 			case "ResponseWriter":
-				// ResponseWriter objects are recognized through their Header() call.
+				c.state.writers[name.Obj] = true
 			}
 		}
 	}
@@ -1095,28 +1276,33 @@ func (c *originGuardCORSFn) typeName(expr ast.Expr) string {
 	}
 }
 
-func (c *originGuardCORSFn) functionHasCredentialsTrue(body *ast.BlockStmt) bool {
-	found := false
-	ast.Inspect(body, func(n ast.Node) bool {
-		switch node := n.(type) {
-		case *ast.CallExpr:
-			if name, ok := c.headerCallName(node); ok && name == originGuardACAC {
-				if len(node.Args) >= 2 {
-					if v, known := c.a.constString(node.Args[1]); known && strings.EqualFold(v, "true") {
-						found = true
-					}
-				}
-			}
-		case *ast.AssignStmt:
-			if name, value, ok := c.headerIndexWrite(node); ok && name == originGuardACAC {
-				if v, known := c.a.constString(value); known && strings.EqualFold(v, "true") {
-					found = true
-				}
+// applyHeaderWrite records a response header write on the current flow state
+// and evaluates the wildcard-origin/credentials pairing. Both Set/Add calls
+// and []string index writes route here. The pairing is only reported when both
+// values have been written on the same reachable path, in either order.
+func (c *originGuardCORSFn) applyHeaderWrite(name string, value ast.Expr, state *originGuardCORSState, pos token.Pos) {
+	switch name {
+	case originGuardACAC:
+		if c.headerValueIsTrue(value) {
+			state.credsTrue = true
+			if state.wildcard {
+				c.a.add(pos, OriginGuardKindCORSWildcardCreds,
+					"Access-Control-Allow-Credentials=\"true\" is set together with Access-Control-Allow-Origin=\"*\"")
 			}
 		}
-		return true
-	})
-	return found
+	case originGuardACAO:
+		c.checkACAOValue(name, value, state, pos)
+	}
+}
+
+// headerValueIsTrue accepts a scalar "true" or a []string{"true"} value.
+func (c *originGuardCORSFn) headerValueIsTrue(value ast.Expr) bool {
+	for _, element := range originGuardValueElements(value) {
+		if v, known := c.a.constString(element); known && strings.EqualFold(strings.TrimSpace(v), "true") {
+			return true
+		}
+	}
+	return false
 }
 
 // headerCallName resolves a header Set/Add call to its canonical header name.
@@ -1139,11 +1325,17 @@ func (c *originGuardCORSFn) headerCallName(call *ast.CallExpr) (string, bool) {
 }
 
 // isResponseHeaderReceiver reports whether expr denotes a response http.Header
-// map: an h := w.Header() alias, a w.Header() call, or a w.Header field.
+// map: an h := w.Header() alias, a w.Header() method call, or a w.Header field
+// on a parameter known to be an http.ResponseWriter. A request r.Header field is
+// deliberately excluded.
 func (c *originGuardCORSFn) isResponseHeaderReceiver(expr ast.Expr) bool {
 	switch e := expr.(type) {
 	case *ast.Ident:
-		return c.state.headers[e.Obj]
+		if c.state.headers[e.Obj] {
+			return true
+		}
+		// A writer parameter is not itself a header map; only its Header() call is.
+		return false
 	case *ast.CallExpr:
 		sel, ok := e.Fun.(*ast.SelectorExpr)
 		if !ok || sel.Sel.Name != "Header" {
@@ -1151,9 +1343,13 @@ func (c *originGuardCORSFn) isResponseHeaderReceiver(expr ast.Expr) bool {
 		}
 		return true
 	case *ast.SelectorExpr:
-		if e.Sel.Name == "Header" {
+		if e.Sel.Name != "Header" {
+			return false
+		}
+		if id, ok := e.X.(*ast.Ident); ok && c.state.writers[id.Obj] {
 			return true
 		}
+		return false
 	}
 	return false
 }
@@ -1221,17 +1417,22 @@ func (c *originGuardCORSFn) walkStmt(stmt ast.Stmt, state *originGuardCORSState)
 	case *ast.IfStmt:
 		return c.handleIf(s, state)
 	case *ast.ForStmt:
+		// Loop init/body/post share a scoped state; clone so bindings and
+		// validation discovered inside the loop never leak to the outer block.
+		loopState := state.clone()
 		if s.Init != nil {
-			c.walkStmt(s.Init, state)
+			loopState, _ = c.walkStmt(s.Init, loopState)
 		}
-		c.walkBlock(s.Body.List, state)
+		bodyState := loopState.clone()
+		c.walkBlock(s.Body.List, bodyState)
 		if s.Post != nil {
-			c.walkStmt(s.Post, state)
+			c.walkStmt(s.Post, bodyState)
 		}
 		// Validation established only inside the loop is not guaranteed afterwards.
 		return state, false
 	case *ast.RangeStmt:
-		c.walkBlock(s.Body.List, state)
+		bodyState := state.clone()
+		c.walkBlock(s.Body.List, bodyState)
 		return state, false
 	case *ast.SwitchStmt:
 		return c.handleSwitch(s.Body, state)
@@ -1324,28 +1525,53 @@ func (c *originGuardCORSFn) handleSwitch(body *ast.BlockStmt, state *originGuard
 		return state, false
 	}
 	var ends []*originGuardCORSState
-	allTerminates := true
+	hasDefault := false
 	for _, stmt := range body.List {
 		clause, ok := stmt.(*ast.CaseClause)
 		if !ok {
 			continue
 		}
-		end, term := c.walkBlock(clause.Body, state)
+		if clause.List == nil {
+			hasDefault = true
+		}
+		// Each clause gets an independent clone so bindings made in one case
+		// cannot leak into another or into the code after the switch.
+		clauseState := state.clone()
+		// `case e1, e2` matches when any expression is true (OR semantics), so a
+		// key is proven in the body only when every expression validates it:
+		// intersect the per-expression true-key sets rather than union them.
+		var proven []string
+		haveExpr := false
+		for _, caseExpr := range clause.List {
+			keys, _ := originGuardConditionKeys(caseExpr, clauseState, c.a)
+			if !haveExpr {
+				proven = keys
+				haveExpr = true
+			} else {
+				proven = originGuardIntersectKeySets(proven, keys)
+			}
+		}
+		for _, key := range proven {
+			clauseState.validated[key] = true
+		}
+		end, term := c.walkBlock(clause.Body, clauseState)
 		if !term {
-			allTerminates = false
 			ends = append(ends, end)
 		}
 	}
+	// Without a default clause an unmatched value skips every case and reaches
+	// the code after the switch, so the pre-switch state is always a path.
+	if !hasDefault {
+		ends = append(ends, state)
+	}
 	if len(ends) == 0 {
+		// A default clause exists and every clause terminates; nothing reaches
+		// the code after the switch.
 		return state, true
 	}
 	merged := ends[0]
 	for _, e := range ends[1:] {
 		merged = merged.merge(e)
-	}
-	// The default/absent path also reaches the code after the switch.
-	if !allTerminates {
-		merged = merged.merge(state)
 	}
 	return merged, false
 }
@@ -1365,7 +1591,7 @@ func (c *originGuardCORSFn) handleAssign(stmt *ast.AssignStmt, state *originGuar
 			c.bindValue(l.Obj, rhs, state)
 		case *ast.IndexExpr:
 			if name, value, ok := c.headerIndexWrite(stmt); ok {
-				c.checkACAOValue(name, value, state, stmt.Pos())
+				c.applyHeaderWrite(name, value, state, stmt.Pos())
 				return
 			}
 		}
@@ -1412,7 +1638,7 @@ func (c *originGuardCORSFn) handleHeaderCall(call *ast.CallExpr, state *originGu
 	if !ok || len(call.Args) < 2 {
 		return
 	}
-	c.checkACAOValue(name, call.Args[1], state, call.Pos())
+	c.applyHeaderWrite(name, call.Args[1], state, call.Pos())
 }
 
 func (c *originGuardCORSFn) checkACAOValue(name string, value ast.Expr, state *originGuardCORSState, pos token.Pos) {
@@ -1422,9 +1648,12 @@ func (c *originGuardCORSFn) checkACAOValue(name string, value ast.Expr, state *o
 	// Header map index assignments often use a []string literal.
 	for _, element := range originGuardValueElements(value) {
 		if literal, ok := c.a.constString(element); ok {
-			if literal == "*" && c.creds {
-				c.a.add(pos, OriginGuardKindCORSWildcardCreds,
-					"Access-Control-Allow-Origin=\"*\" is set together with Access-Control-Allow-Credentials=\"true\"")
+			if literal == "*" {
+				state.wildcard = true
+				if state.credsTrue {
+					c.a.add(pos, OriginGuardKindCORSWildcardCreds,
+						"Access-Control-Allow-Origin=\"*\" is set together with Access-Control-Allow-Credentials=\"true\"")
+				}
 			}
 			continue
 		}
@@ -1610,14 +1839,19 @@ func originGuardConditionKeys(cond ast.Expr, state *originGuardCORSState, a *ori
 		}
 	case *ast.BinaryExpr:
 		switch e.Op {
-		case token.AND:
+		case token.LAND:
+			// True implies both operands hold (union of validations); false may
+			// come from either operand, so only keys validated on both false
+			// sides are guaranteed.
 			lt, lf := originGuardConditionKeys(e.X, state, a)
 			rt, rf := originGuardConditionKeys(e.Y, state, a)
-			return mergeKeySets(lt, rt), mergeKeySets(lf, rf)
-		case token.OR:
+			return originGuardMergeKeySets(lt, rt), originGuardIntersectKeySets(lf, rf)
+		case token.LOR:
+			// True may come from either operand, so only keys validated on both
+			// true sides are guaranteed; false implies both operands hold.
 			lt, lf := originGuardConditionKeys(e.X, state, a)
 			rt, rf := originGuardConditionKeys(e.Y, state, a)
-			return mergeKeySets(lt, rt), intersectKeySets(lf, rf)
+			return originGuardIntersectKeySets(lt, rt), originGuardMergeKeySets(lf, rf)
 		case token.EQL:
 			return originGuardComparisonKeys(e, state, a, true)
 		case token.NEQ:
@@ -1625,8 +1859,10 @@ func originGuardConditionKeys(cond ast.Expr, state *originGuardCORSState, a *ori
 			return f, t
 		}
 	case *ast.IndexExpr:
-		if keys := originGuardExpressionKeys(e.Index, state, a); len(keys) > 0 {
-			return keys, nil
+		if originGuardIndexIsAllowlist(e, state, a) {
+			if keys := originGuardExpressionKeys(e.Index, state, a); len(keys) > 0 {
+				return keys, nil
+			}
 		}
 	case *ast.CallExpr:
 		if keys := originGuardValidatorCallKeys(e, state, a); len(keys) > 0 {
@@ -1644,9 +1880,9 @@ func originGuardComparisonKeys(e *ast.BinaryExpr, state *originGuardCORSState, a
 	}
 	// One side must denote the origin; the other must be an allow/same-host target.
 	var originKeys []string
-	if len(lkeys) > 0 && originGuardIsAllowTarget(e.Y, state) {
+	if len(lkeys) > 0 && originGuardIsAllowTarget(e.Y, state, a) {
 		originKeys = lkeys
-	} else if len(rkeys) > 0 && originGuardIsAllowTarget(e.X, state) {
+	} else if len(rkeys) > 0 && originGuardIsAllowTarget(e.X, state, a) {
 		originKeys = rkeys
 	}
 	if len(originKeys) == 0 {
@@ -1656,8 +1892,9 @@ func originGuardComparisonKeys(e *ast.BinaryExpr, state *originGuardCORSState, a
 }
 
 // originGuardIsAllowTarget reports whether expr is a concrete same-origin,
-// loopback or allowlist comparison target rather than an arbitrary value.
-func originGuardIsAllowTarget(expr ast.Expr, state *originGuardCORSState) bool {
+// loopback or explicit allowlist comparison target rather than an arbitrary
+// variable or a broad scheme prefix.
+func originGuardIsAllowTarget(expr ast.Expr, state *originGuardCORSState, a *originGuardAnalyzer) bool {
 	for {
 		switch e := expr.(type) {
 		case *ast.ParenExpr:
@@ -1667,7 +1904,7 @@ func originGuardIsAllowTarget(expr ast.Expr, state *originGuardCORSState) bool {
 			// strings.ToLower/TrimSpace(r.Host) etc.
 			if sel, ok := e.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "ToLower" ||
 				sel.Sel.Name == "ToUpper" || sel.Sel.Name == "TrimSpace") && len(e.Args) == 1 {
-				return originGuardIsAllowTarget(e.Args[0], state)
+				return originGuardIsAllowTarget(e.Args[0], state, a)
 			}
 			return false
 		case *ast.SelectorExpr:
@@ -1680,27 +1917,73 @@ func originGuardIsAllowTarget(expr ast.Expr, state *originGuardCORSState) bool {
 				return false
 			}
 			v, err := strconv.Unquote(e.Value)
-			if err != nil || v == "" || v == "*" {
+			if err != nil {
 				return false
 			}
-			if originGuardIsLoopbackLiteral(v) || strings.Contains(v, ".") || strings.Contains(v, ":") {
-				return true
-			}
-			return false
+			return originGuardIsConcreteOriginLiteral(v)
 		case *ast.Ident:
 			if e.Name == "" || e.Name == "true" || e.Name == "false" || e.Name == "nil" {
 				return false
 			}
-			// Any named allowlist/slice/map variable is an explicit target.
-			return true
+			// An explicit map/slice allowlist is a valid target.
+			if a.originGuardIsAllowlistObject(e.Obj) {
+				return true
+			}
+			// A constant or initialized scalar that resolves to one concrete
+			// origin/host literal is an explicit single-entry allowlist; an
+			// unresolvable arbitrary variable is not.
+			if value, ok := a.originGuardStringValue(e); ok {
+				return originGuardIsConcreteOriginLiteral(value)
+			}
+			return false
 		case *ast.CompositeLit:
-			return true
+			return originGuardIsContainerLiteral(expr)
 		case *ast.IndexExpr:
-			return true
+			return originGuardIndexIsAllowlist(e, state, a)
 		default:
 			return false
 		}
 	}
+}
+
+// originGuardStringValue resolves a string constant or a string variable's
+// literal initializer to its value.
+func (a *originGuardAnalyzer) originGuardStringValue(id *ast.Ident) (string, bool) {
+	if id.Obj != nil {
+		if rhs, ok := a.constValues[id.Obj]; ok {
+			return a.constString(rhs)
+		}
+		if rhs := a.variableExpr(id.Obj); rhs != nil {
+			return a.constString(rhs)
+		}
+		return "", false
+	}
+	return a.constString(id)
+}
+
+// originGuardIsConcreteOriginLiteral accepts a full origin or a concrete host
+// (loopback or dotted), but rejects scheme-only prefixes such as "https://".
+func originGuardIsConcreteOriginLiteral(v string) bool {
+	v = strings.TrimSpace(v)
+	if v == "" || v == "*" {
+		return false
+	}
+	if originGuardIsLoopbackLiteral(v) {
+		return true
+	}
+	host := v
+	if strings.Contains(v, "://") {
+		u, err := url.Parse(v)
+		if err != nil || u.Host == "" {
+			return false
+		}
+		host = u.Host
+	}
+	host = strings.SplitN(host, ":", 2)[0]
+	if host == "" || host == "*" {
+		return false
+	}
+	return strings.Contains(host, ".") || originGuardIsLoopbackLiteral(host)
 }
 
 func originGuardIsLoopbackLiteral(v string) bool {
@@ -1719,7 +2002,7 @@ func originGuardValidatorCallKeys(call *ast.CallExpr, state *originGuardCORSStat
 	name := originGuardCallName(call)
 	lower := strings.ToLower(name)
 
-	// String comparisons: strings.EqualFold(host, r.Host), HasPrefix(origin, loopback).
+	// String comparisons against a precise same-origin or loopback target.
 	switch lower {
 	case "equalfold", "equal", "compare":
 		if len(call.Args) == 2 {
@@ -1730,37 +2013,35 @@ func originGuardValidatorCallKeys(call *ast.CallExpr, state *originGuardCORSStat
 				return keys
 			}
 		}
-	case "hasprefix", "hassuffix":
+	case "hasprefix":
+		// Only a precise loopback prefix validates; arbitrary scheme/domain
+		// prefixes and HasSuffix/Contains substring checks do not.
 		if len(call.Args) == 2 {
-			if originGuardIsNeedleTarget(call.Args[1]) {
-				if keys := originGuardExpressionKeys(call.Args[0], state, a); len(keys) > 0 {
-					return keys
+			if lit, ok := call.Args[1].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if v, err := strconv.Unquote(lit.Value); err == nil && originGuardIsLoopbackNeedle(v) {
+					if keys := originGuardExpressionKeys(call.Args[0], state, a); len(keys) > 0 {
+						return keys
+					}
 				}
 			}
 		}
 	case "contains":
-		if len(call.Args) == 2 {
-			// strings.Contains(origin, needle): the origin is the receiver.
-			if keys0 := originGuardExpressionKeys(call.Args[0], state, a); len(keys0) > 0 {
-				if originGuardIsNeedleTarget(call.Args[1]) {
-					return keys0
-				}
-			}
-			// slices.Contains(allowlist, origin): the origin is the element.
-			if keys1 := originGuardExpressionKeys(call.Args[1], state, a); len(keys1) > 0 {
-				return keys1
+		// slices.Contains(allowlist, origin) is membership validation. The
+		// strings.Contains(origin, needle) form is a substring check and is
+		// deliberately not accepted as origin validation.
+		if len(call.Args) == 2 && len(originGuardExpressionKeys(call.Args[0], state, a)) == 0 {
+			if keys := originGuardExpressionKeys(call.Args[1], state, a); len(keys) > 0 &&
+				originGuardContainerArg(call.Args[0], a) {
+				return keys
 			}
 		}
 	}
 
-	recognized := false
-	switch {
-	case strings.Contains(lower, "origin") || strings.Contains(lower, "cors") ||
-		strings.Contains(lower, "sameorigin") || strings.Contains(lower, "loopback") ||
-		strings.Contains(lower, "allow") || strings.Contains(lower, "valid") ||
-		strings.Contains(lower, "check"):
-		recognized = true
-	}
+	// Only functions explicitly about origin/CORS/same-origin/loopback may
+	// validate; a generic name containing "check"/"valid"/"allow" (e.g.
+	// checkAuth) must not be treated as an origin guard.
+	recognized := strings.Contains(lower, "origin") || strings.Contains(lower, "cors") ||
+		strings.Contains(lower, "sameorigin") || strings.Contains(lower, "loopback")
 	if !recognized {
 		return nil
 	}
@@ -1771,7 +2052,23 @@ func originGuardValidatorCallKeys(call *ast.CallExpr, state *originGuardCORSStat
 			keys = append(keys, originGuardRequestKey(id.Obj))
 		}
 	}
-	return dedupeKeys(keys)
+	return originGuardDedupeKeys(keys)
+}
+
+// originGuardContainerArg reports whether an argument is a known map/slice
+// allowlist (slices.Contains / map membership).
+func originGuardContainerArg(expr ast.Expr, a *originGuardAnalyzer) bool {
+	switch e := expr.(type) {
+	case *ast.Ident:
+		return a.originGuardIsAllowlistObject(e.Obj)
+	case *ast.CompositeLit:
+		return originGuardIsContainerLiteral(e)
+	case *ast.CallExpr:
+		if id, ok := e.Fun.(*ast.Ident); ok && id.Name == "make" {
+			return true
+		}
+	}
+	return false
 }
 
 // originGuardComparedKeys returns origin keys when one side is the origin and the
@@ -1781,24 +2078,46 @@ func originGuardComparedKeys(originExpr, targetExpr ast.Expr, state *originGuard
 	if len(keys) == 0 {
 		return nil
 	}
-	if originGuardIsAllowTarget(targetExpr, state) {
+	if originGuardIsAllowTarget(targetExpr, state, a) {
 		return keys
 	}
 	return nil
 }
 
-// originGuardIsNeedleTarget reports whether a prefix/contains needle is a
-// loopback or host literal (not an arbitrary substring).
-func originGuardIsNeedleTarget(expr ast.Expr) bool {
-	lit, ok := expr.(*ast.BasicLit)
-	if !ok || lit.Kind != token.STRING {
+// originGuardIndexIsAllowlist reports whether an index expression indexes an
+// explicit map/slice allowlist (rather than a string or arbitrary value).
+func originGuardIndexIsAllowlist(idx *ast.IndexExpr, state *originGuardCORSState, a *originGuardAnalyzer) bool {
+	switch x := idx.X.(type) {
+	case *ast.Ident:
+		return a.originGuardIsAllowlistObject(x.Obj)
+	case *ast.CompositeLit:
+		return originGuardIsContainerLiteral(x)
+	case *ast.CallExpr:
+		if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "make" {
+			return true
+		}
+	}
+	return false
+}
+
+// originGuardIsLoopbackNeedle reports whether a HasPrefix needle is a precise
+// loopback origin/host prefix. The trailing ":" is a host boundary so that a
+// bare "http://localhost" cannot match "http://localhost.evil.com", and a bare
+// "127." cannot match arbitrary 127.x addresses. Only the port-bearing forms
+// are accepted.
+func originGuardIsLoopbackNeedle(v string) bool {
+	v = strings.ToLower(strings.TrimSpace(v))
+	switch {
+	case strings.HasPrefix(v, "http://localhost:") ||
+		strings.HasPrefix(v, "https://localhost:"):
+		return true
+	case strings.HasPrefix(v, "127.0.0.1:"):
+		return true
+	case strings.HasPrefix(v, "[::1]:"):
+		return true
+	default:
 		return false
 	}
-	v, err := strconv.Unquote(lit.Value)
-	if err != nil || v == "" || v == "*" {
-		return false
-	}
-	return originGuardIsLoopbackLiteral(v) || strings.Contains(v, ".") || strings.Contains(v, ":")
 }
 
 func originGuardCallName(call *ast.CallExpr) string {
@@ -1811,11 +2130,11 @@ func originGuardCallName(call *ast.CallExpr) string {
 	return ""
 }
 
-func mergeKeySets(a, b []string) []string {
-	return dedupeKeys(append(append([]string{}, a...), b...))
+func originGuardMergeKeySets(a, b []string) []string {
+	return originGuardDedupeKeys(append(append([]string{}, a...), b...))
 }
 
-func intersectKeySets(a, b []string) []string {
+func originGuardIntersectKeySets(a, b []string) []string {
 	set := map[string]bool{}
 	for _, k := range a {
 		set[k] = true
@@ -1826,10 +2145,10 @@ func intersectKeySets(a, b []string) []string {
 			out = append(out, k)
 		}
 	}
-	return dedupeKeys(out)
+	return originGuardDedupeKeys(out)
 }
 
-func dedupeKeys(keys []string) []string {
+func originGuardDedupeKeys(keys []string) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, k := range keys {
