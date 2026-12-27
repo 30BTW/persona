@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -66,9 +65,9 @@ type call struct {
 	TrustErr            func(ctx context.Context, id string) error
 }
 
-// PathValid reports whether p is an absolute or home-relative (~/...) path.
+// PathValid reports whether p is an absolute (Unix, Windows drive, or UNC) or home-relative (~/...) path.
 func PathValid(p string) bool {
-	return p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "/") || filepath.VolumeName(p) != "" || IsWindowsAbs(p)
+	return p == "~" || strings.HasPrefix(p, "~/") || proto.NodeAbs(p)
 }
 
 // IsWindowsAbs reports whether p starts with a Windows drive prefix (C:\... or C:/...).
