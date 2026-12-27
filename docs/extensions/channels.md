@@ -315,7 +315,7 @@ Errors beyond the error code include only `message`, never content or secrets. I
   | Plan | Approve with automatic file edits, approve and run (confirmed), Send back |
   | Terminal dialog | Each option that wants no typing |
   | Several questions | One message at a time, each with its own buttons; the message before says the answer |
-  | Several choices, a free answer, more buttons than fit | None: answered by typing |
+  | Several choices, a free answer, more buttons than fit, a question whose text needs more than one message (`max_text`) | None: answered by typing |
   | A card the hub refuses from a channel (`channel.ReplyRefused`), a payment, an irreversible decision, one that needs the owner in person, a secret, a form, an extension's page, an owner action whose text is cut | None: the text says to use the App |
 
 

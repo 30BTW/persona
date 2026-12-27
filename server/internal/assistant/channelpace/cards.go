@@ -21,7 +21,7 @@ type CardPort interface {
 	// CardRules are ButtonApprovable's arguments for ix.
 	CardRules(ix proto.Interaction) (settingsCard bool, uiConfirmTool string)
 	// SendCard sends text with ask's buttons, once: channel.ErrNoButtons says that nothing was sent because the chat app
-	// takes no buttons; after any other error the message may be there.
+	// takes no buttons or text needs more than one message; after any other error the message may be there.
 	SendCard(ctx context.Context, id, ref, text, replyTo string, ask *wire.ChannelAsk) (messageID string, err error)
 	// EditCard replaces a message's text and takes its buttons off, in the background.
 	EditCard(id, messageID, text string)

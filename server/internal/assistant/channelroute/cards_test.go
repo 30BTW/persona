@@ -35,20 +35,17 @@ func TestSendCard(t *testing.T) {
 	view := channel.View{ID: "bot", Capabilities: channel.Capabilities{MaxText: 20}}
 	ask := &wire.ChannelAsk{Token: "tok", Actions: []wire.MessagingAction{{ID: "allow", Title: "Allow"}}}
 	a := &app{}
-	id, err := SendCard(t.Context(), a.call, view, "ask:1", "The first line\nThe second line", "m0", ask)
-	n := len(a.calls)
-	if err != nil || n < 2 || id != fmt.Sprintf("m%d", n) {
+	id, err := SendCard(t.Context(), a.call, view, "ask:1", "Go on?", "m0", ask)
+	if err != nil || id != "m1" || len(a.calls) != 1 {
 		t.Fatalf("sent %q, %v: %q", id, err, a.calls)
 	}
-	for i, call := range a.calls {
-		ref := fmt.Sprintf(`"ref":"ask:1#%d"`, i)
-		if i == n-1 {
-			ref = `"ref":"ask:1"`
-		}
-		if !strings.HasPrefix(call, `channels.send {"channel":"bot",`+ref) || !strings.Contains(call, `"kind":"ask","reply_to":"m0"`) ||
-			strings.Contains(call, `"token":"tok"`) != (i == n-1) {
-			t.Errorf("piece %d of %d: %s", i+1, n, call)
-		}
+	if call := a.calls[0]; !strings.HasPrefix(call, `channels.send {"channel":"bot","ref":"ask:1","text":"Go on?","kind":"ask","reply_to":"m0"`) || !strings.Contains(call, `"token":"tok"`) {
+		t.Errorf("sent %s", call)
+	}
+	// More than one message: nothing is sent, so that the question can go in text without a part of it being there twice.
+	a = &app{}
+	if id, err := SendCard(t.Context(), a.call, view, "ask:1", "The first line\nThe second line", "m0", ask); !errors.Is(err, channel.ErrNoButtons) || id != "" || len(a.calls) != 0 {
+		t.Errorf("a long question: %q, %v, sent %q", id, err, a.calls)
 	}
 	away := errors.New("away")
 	for name, c := range map[string]struct{ err, want error }{

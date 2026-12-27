@@ -3,7 +3,6 @@ package channelroute
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -18,23 +17,16 @@ type ChannelsCall func(ctx context.Context, method string, params, result any) e
 // editTimeout bounds one channels.edit with the hub's retries, as a send is bounded.
 const editTimeout = 30 * time.Second
 
-// SendCard sends text with ask's buttons under its last piece and answers that piece's message id. channel.ErrNoButtons
-// says that the chat app took no buttons and nothing was sent.
+// SendCard sends text with ask's buttons as one message and answers its id. channel.ErrNoButtons says that nothing was
+// sent: the chat app took no buttons, or text needs more than one message. Of several the last could be turned down with
+// the others in the chat already.
 func SendCard(ctx context.Context, call ChannelsCall, view channel.View, ref, text, replyTo string, ask *wire.ChannelAsk) (string, error) {
 	pieces := channel.Split(text, view.Capabilities.MaxText)
-	for index, piece := range pieces {
-		p := channel.SendParams{Ref: ref, Text: piece, Kind: channel.OutAsk, ReplyTo: replyTo}
-		if index == len(pieces)-1 {
-			p.Ask = ask
-			sent, err := sendOne(ctx, call, view.ID, p)
-			return sent.MessageID, err
-		}
-		p.Ref = fmt.Sprintf("%s#%d", ref, index)
-		if _, err := sendOne(ctx, call, view.ID, p); err != nil {
-			return "", err
-		}
+	if len(pieces) != 1 {
+		return "", channel.ErrNoButtons
 	}
-	return "", channel.ErrNoButtons
+	sent, err := sendOne(ctx, call, view.ID, channel.SendParams{Ref: ref, Text: pieces[0], Kind: channel.OutAsk, ReplyTo: replyTo, Ask: ask})
+	return sent.MessageID, err
 }
 
 func sendOne(ctx context.Context, call ChannelsCall, id string, p channel.SendParams) (sent channel.SendResult, err error) {
