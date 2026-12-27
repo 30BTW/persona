@@ -202,12 +202,28 @@ func (b *PaneBook) Counts() (waiting, starting int) {
 	return waiting, len(b.starts)
 }
 
-// AddWait gives w's pane to w, a Codex Persona just started in it, and the start's token to the row. It returns the row
-// that waited there before, nil for none.
+// AddWait gives w's pane to w, a Codex Persona just started in it, and the start's token to the row; any prior grant on
+// the pane ends when the start has no token or the token is not bound, and w's id leaves any other pane. It returns the
+// row that waited there before, nil for none.
 func (b *PaneBook) AddWait(grants PaneGrants, w *Wait, token string) (previous *Wait) {
 	previous = b.Wait(w.pane)
+	for other, r := range b.rows {
+		if other == w.pane {
+			continue
+		}
+		if r.session == w.id {
+			b.Forget(grants, other)
+		}
+		if r.wait != nil && r.wait.id == w.id {
+			cur := b.rows[other]
+			cur.wait = nil
+			b.put(other, cur)
+		}
+	}
 	b.addWait(w)
-	grants.Bind(token, w.pane, w.id, true)
+	if token == "" || !grants.Bind(token, w.pane, w.id, true) {
+		grants.RevokePane(w.pane)
+	}
 	return previous
 }
 

@@ -288,13 +288,32 @@ func TestPaneBookMatchesOneMapForEachColumn(t *testing.T) {
 			case "start", "start again": // again: a clear that failed starts the same row anew
 				id := fresh()
 				if op == "start again" && w != nil {
-					id, p = w.id, w.pane
+					id = w.id
+					if rapid.Bool().Draw(t, "same pane") {
+						p = w.pane
+					}
 				}
 				next := row(id, p, false)
-				if previous := b.AddWait(g, next, "tok"); previous != m.waits[p] {
+				token := rapid.SampledFrom([]string{"tok", "", "rejected"}).Draw(t, "token")
+				if previous := b.AddWait(g, next, token); previous != m.waits[p] {
 					t.Fatalf("the row before was %p, want %p", previous, m.waits[p])
 				}
-				m.bound[p], m.waits[p], m.grants[p] = id, next, id
+				for other := range maps.Clone(m.bound) {
+					if other != p {
+						m.unbind(other, id)
+					}
+				}
+				for other, waiting := range maps.Clone(m.waits) {
+					if other != p && waiting.id == id {
+						delete(m.waits, other)
+					}
+				}
+				m.bound[p], m.waits[p] = id, next
+				if token == "tok" {
+					m.grants[p] = id
+				} else {
+					delete(m.grants, p)
+				}
 			case "found":
 				if m.bound[p] == "" {
 					next := row(fresh(), p, true)

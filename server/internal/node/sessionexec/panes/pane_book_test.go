@@ -26,6 +26,9 @@ func (g *paneGrantLog) note(what, pane string) {
 }
 
 func (g *paneGrantLog) Bind(token, pane, session string, waiting bool) bool {
+	if token == "" || token == "rejected" {
+		return false
+	}
 	if waiting {
 		token += " waiting"
 	}
@@ -64,6 +67,7 @@ func TestPaneBookOperations(t *testing.T) {
 		{"the session moves", func(b *PaneBook, g PaneGrants) { b.Bind(g, "p3", "a") }, map[string]string{"p2": "b", "p3": "a"}, []string{"revoke p3 of ", "revoke p1 of "}},
 		{"the session moves onto another", func(b *PaneBook, g PaneGrants) { b.Bind(g, "p2", "a") }, map[string]string{"p2": "a"}, []string{"revoke p2 of b", "revoke p1 of "}},
 		{"waiting row", func(b *PaneBook, g PaneGrants) { b.AddWait(g, testWait("w", "p1", false), "tok") }, map[string]string{"p1": "w", "p2": "b"}, []string{"bind tok waiting p1 of w"}},
+		{"waiting row moves", func(b *PaneBook, g PaneGrants) { b.AddWait(g, testWait("b", "p1", false), "tok") }, map[string]string{"p1": "b"}, []string{"revoke p2 of ", "bind tok waiting p1 of b"}},
 		{"waiting row of a Codex the user opened", func(b *PaneBook, _ PaneGrants) { b.AddManualWait(testWait("w", "p3", true)) }, map[string]string{"p1": "a", "p2": "b", "p3": "w"}, nil},
 		{"promotion", func(b *PaneBook, g PaneGrants) {
 			w := testWait("w", "p1", false)
@@ -110,6 +114,36 @@ func TestPaneBookOperations(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct{ name, token string }{
+		{"waiting row without a token", ""},
+		{"waiting row with a rejected token", "rejected"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var b PaneBook
+			b.RestoreMissing(map[string]string{"p1": "a"})
+			g := &paneGrantLog{book: &b, held: map[string]string{"p1": "a"}}
+			b.AddWait(g, testWait("w", "p1", false), tc.token)
+			if _, held := g.held["p1"]; held || !slices.Equal(g.log, []string{"revoke p1 of w"}) {
+				t.Fatalf("held %v, calls %q", g.held, g.log)
+			}
+		})
+	}
+	t.Run("waiting row moves from another waiting pane", func(t *testing.T) {
+		var b PaneBook
+		g := &paneGrantLog{book: &b, held: map[string]string{}}
+		old := testWait("w", "p2", false)
+		b.AddWait(g, old, "tok1")
+		moved := testWait("w", "p1", false)
+		if prev := b.AddWait(g, moved, ""); prev != nil {
+			t.Fatalf("previous %p, want nil", prev)
+		}
+		if b.Session("p2") != "" || b.Wait("p2") != nil || b.Session("p1") != "w" || b.Wait("p1") != moved || b.WaitByID("w") != moved {
+			t.Fatalf("state after move: p2=(%q,%p) p1=(%q,%p) byID=%p", b.Session("p2"), b.Wait("p2"), b.Session("p1"), b.Wait("p1"), b.WaitByID("w"))
+		}
+		if len(g.held) != 0 {
+			t.Fatalf("grants after move with empty token: %v", g.held)
+		}
+	})
 }
 
 func TestPaneBookReturnsThePreviousSession(t *testing.T) {
