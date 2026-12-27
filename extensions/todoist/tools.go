@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -81,26 +82,38 @@ func taskFields(create bool) map[string]any {
 }
 
 func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		trimmed = []byte(`{}`)
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
+	if err := checkStrictJSONObject(trimmed, maxToolArgBytes, true, true); err != nil {
+		return errors.New("invalid arguments: expected a single JSON object without duplicate keys")
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
 		return fmt.Errorf("invalid arguments: %w", err)
 	}
-	if dec.More() {
+	if _, err := dec.Token(); err != io.EOF {
 		return errors.New("invalid arguments: trailing JSON value")
 	}
 	return nil
 }
 
 func (a *app) callTool(ctx context.Context, r *ext.UIRequest, name string, raw json.RawMessage) (string, error) {
+	tz := ""
+	if r != nil {
+		tz = r.TZ
+	}
+	c := a.api()
 	switch name {
 	case "todoist_tasks":
 		var in struct {
-			View, Query, ProjectID string
-			Pages, Limit           int
+			View      string `json:"view"`
+			Query     string `json:"query"`
+			ProjectID string `json:"project_id"`
+			Pages     *int   `json:"pages"`
+			Limit     *int   `json:"limit"`
 		}
 		if err := decode(raw, &in); err != nil {
 			return "", err
@@ -108,34 +121,52 @@ func (a *app) callTool(ctx context.Context, r *ext.UIRequest, name string, raw j
 		if in.View == "" {
 			in.View = "today"
 		}
-		if !map[string]bool{"today": true, "overdue": true, "upcoming": true, "all": true, "search": true}[in.View] {
+		switch in.View {
+		case "today", "overdue", "upcoming", "all", "search":
+		default:
 			return "", errors.New("view must be today, overdue, upcoming, all or search")
 		}
-		if in.Pages < 0 || in.Pages > maxTaskPages || in.Limit < 0 || in.Limit > 50 || len([]rune(in.Query)) > 200 {
+		if err := validText(in.Query, 200, false); err != nil {
 			return "", errors.New("invalid search, pagination or limit")
+		}
+		if in.ProjectID != "" {
+			if err := validID(in.ProjectID); err != nil {
+				return "", err
+			}
+		}
+		pages := maxTaskPages
+		if in.View == "all" {
+			pages = 1
+		}
+		if in.Pages != nil {
+			if *in.Pages < 1 || *in.Pages > maxTaskPages {
+				return "", errors.New("invalid search, pagination or limit")
+			}
+			pages = *in.Pages
+		}
+		limit := 30
+		if in.Limit != nil {
+			if *in.Limit < 1 || *in.Limit > 50 {
+				return "", errors.New("invalid search, pagination or limit")
+			}
+			limit = *in.Limit
 		}
 		if in.View == "search" && strings.TrimSpace(in.Query) == "" {
 			return "", errors.New("query is required for search")
 		}
-		if in.Pages == 0 && in.View != "all" {
-			in.Pages = maxTaskPages
-		}
-		items, more, err := a.client.tasks(ctx, in.ProjectID, in.Pages)
-		a.record(err)
+		now, err := timeInZone(tz)
 		if err != nil {
 			return "", err
 		}
-		now, err := timeInZone(r.TZ)
+		items, more, err := c.tasks(ctx, in.ProjectID, pages)
+		a.recordFor(c, err)
 		if err != nil {
 			return "", err
 		}
 		filtered := filterTasks(items, in.View, in.Query, now)
-		if in.Limit == 0 {
-			in.Limit = 30
-		}
 		matches := len(filtered)
-		if matches > in.Limit {
-			filtered = filtered[:in.Limit]
+		if matches > limit {
+			filtered = filtered[:limit]
 		}
 		data, err := a.contextRead(ctx)
 		if err != nil {
@@ -147,7 +178,7 @@ func (a *app) callTool(ctx context.Context, r *ext.UIRequest, name string, raw j
 		} else {
 			fmt.Fprintf(&b, "Todoist %s: %d of %d matches shown.\n", in.View, len(filtered), matches)
 			if more {
-				fmt.Fprintf(&b, "Incomplete results: reached the page limit (%d). More tasks may match.\n", in.Pages)
+				fmt.Fprintf(&b, "Incomplete results: reached the page limit (%d). More tasks may match.\n", pages)
 			}
 		}
 		for _, item := range filtered {
@@ -155,19 +186,21 @@ func (a *app) callTool(ctx context.Context, r *ext.UIRequest, name string, raw j
 		}
 		return b.String(), nil
 	case "todoist_task":
-		var in struct{ ID string }
+		var in struct {
+			ID string `json:"id"`
+		}
 		if err := decode(raw, &in); err != nil {
 			return "", err
 		}
 		if err := validID(in.ID); err != nil {
 			return "", err
 		}
-		now, err := timeInZone(r.TZ)
+		now, err := timeInZone(tz)
 		if err != nil {
 			return "", err
 		}
-		item, err := a.client.task(ctx, in.ID)
-		a.record(err)
+		item, err := c.task(ctx, in.ID)
+		a.recordFor(c, err)
 		if err != nil {
 			return "", err
 		}
@@ -177,6 +210,10 @@ func (a *app) callTool(ctx context.Context, r *ext.UIRequest, name string, raw j
 		}
 		return formatTask(item, data, now.Location(), true), nil
 	case "todoist_projects":
+		var empty struct{}
+		if err := decode(raw, &empty); err != nil {
+			return "", err
+		}
 		data, err := a.contextRead(ctx)
 		if err != nil {
 			return "", err

@@ -31,8 +31,28 @@ type pageState struct {
 }
 
 func (a *app) state(r *ext.UIRequest) (pageState, error) {
+	if r == nil {
+		return pageState{}, errors.New("missing UI request")
+	}
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || st.Pages < 0 || st.Pages > 5 || len([]rune(st.Query)) > 200 || len(st.TaskID) > 128 || len(st.CreateID) > 128 {
+	if r.State != "" {
+		if len(r.State) > wire.StateMost || checkStrictJSONObject([]byte(r.State), wire.StateMost, true, false) != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+		if err := json.Unmarshal([]byte(r.State), &st); err != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+	}
+	if st.Pages < 0 || st.Pages > 5 || validText(st.Query, 200, false) != nil {
+		return pageState{}, errors.New("invalid page state")
+	}
+	if st.TaskID != "" && validID(st.TaskID) != nil {
+		return pageState{}, errors.New("invalid page state")
+	}
+	if st.Mode == "detail" && validID(st.TaskID) != nil {
+		return pageState{}, errors.New("invalid page state")
+	}
+	if st.CreateID != "" && !validDraftID(st.CreateID) {
 		return pageState{}, errors.New("invalid page state")
 	}
 	return st, nil
@@ -43,7 +63,8 @@ func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) 
 	if err != nil {
 		return nil, err
 	}
-	return a.page(ctx, r, st)
+	v, err := a.page(ctx, r, st)
+	return v, a.scrubFor(nil, err)
 }
 
 func (a *app) action(ctx context.Context, r *ext.UIRequest) (result *wire.ActionResult, err error) {
@@ -53,24 +74,27 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (result *wire.Action
 	}
 	switch r.Action {
 	case "search":
-		if len([]rune(r.Values["q"])) > 200 {
-			return nil, errors.New("search query is too long")
+		if err := validText(r.Values["q"], 200, false); err != nil {
+			return nil, errors.New("search query is invalid or too long")
 		}
 		st.View, st.Query, st.Pages, st.Mode = "search", r.Values["q"], 0, "list"
+		st.TaskID, st.Create = "", createArgs{}
 	case "view":
 		st.View, st.Pages, st.Mode = r.Values["view"], 0, "list"
+		st.TaskID, st.Create = "", createArgs{}
 	case "more":
 		st.Pages = min(st.Pages+1, 5)
+		st.Create = createArgs{}
 	case "detail":
 		if err := validID(r.Values["id"]); err != nil {
 			return nil, err
 		}
 		st.TaskID, st.Mode = r.Values["id"], "detail"
-		st.CreateID = randomID()
+		st.CreateID, st.Create = randomID(), createArgs{}
 	case "back":
-		st.Mode, st.TaskID = "list", ""
+		st.Mode, st.TaskID, st.Create = "list", "", createArgs{}
 	case "create":
-		st.Mode, st.CreateID = "create", randomID()
+		st.Mode, st.CreateID, st.Create = "create", randomID(), createArgs{}
 	case "submit-create":
 		priority, err := strconv.Atoi(r.Values["priority"])
 		if err != nil {
@@ -88,59 +112,71 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (result *wire.Action
 			return nil, err
 		}
 		st.Create, st.Mode = in, "review"
-		if st.CreateID == "" {
+		if !validDraftID(st.CreateID) {
 			st.CreateID = randomID()
 		}
 		if len(ext.EncodeState(st)) > wire.StateMost {
 			return nil, errors.New("task draft exceeds page state limit")
 		}
 	case "confirm-create":
-		if st.CreateID == "" {
+		if !validDraftID(st.CreateID) {
 			return nil, errors.New("the create form expired; reopen it")
 		}
 		raw, _ := json.Marshal(st.Create)
 		result, err := a.doAction(ctx, "ui-create:"+st.CreateID, "todoist_create", raw)
 		if err != nil {
-			return nil, err
+			return nil, a.scrubFor(nil, err)
 		}
 		return &wire.ActionResult{Toast: result["text"].(string), Pop: true}, nil
 	case "complete":
 		if err := validID(st.TaskID); err != nil {
 			return nil, err
 		}
-		if st.CreateID == "" {
+		if !validDraftID(st.CreateID) {
 			return nil, errors.New("the task view expired; reopen it")
 		}
 		result, err := a.doAction(ctx, "ui-complete:"+st.CreateID, "todoist_complete", []byte(`{"id":`+strconv.Quote(st.TaskID)+`}`))
 		if err != nil {
-			return nil, err
+			return nil, a.scrubFor(nil, err)
 		}
 		return &wire.ActionResult{Toast: result["text"].(string), Pop: true}, nil
 	default:
 		return nil, fmt.Errorf("unknown page action %q", r.Action)
 	}
 	v, err := a.page(ctx, r, st)
-	return &wire.ActionResult{View: v}, err
+	return &wire.ActionResult{View: v}, a.scrubFor(nil, err)
 }
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
+	if r == nil {
+		return nil, errors.New("missing UI request")
+	}
 	t := textsFor(r.Locale)
-	if a.client.token == "" {
+	c := a.api()
+	if c == nil || c.token == "" {
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingToken}}}}}, nil
 	}
+	if c.err != nil {
+		return nil, c.err
+	}
 	if st.Mode == "create" {
+		st.Create = createArgs{}
 		return a.createView(ctx, r, st)
 	}
 	if st.Mode == "review" {
 		return a.reviewCreateView(ctx, r, st)
 	}
+	st.Create = createArgs{}
 	now, err := timeInZone(r.TZ)
 	if err != nil {
 		return nil, err
 	}
 	if st.Mode == "detail" {
-		item, err := a.client.task(ctx, st.TaskID)
-		a.record(err)
+		if err := validID(st.TaskID); err != nil {
+			return nil, err
+		}
+		item, err := c.task(ctx, st.TaskID)
+		a.recordFor(c, err)
 		if err != nil {
 			return nil, err
 		}
@@ -159,19 +195,22 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if st.View == "all" {
 		pages = st.Pages + 1
 	}
-	items, incomplete, err := a.client.tasks(ctx, "", pages)
-	a.record(err)
+	items, incomplete, err := c.tasks(ctx, "", pages)
+	a.recordFor(c, err)
 	if err != nil {
 		return nil, err
 	}
 	filtered := filterTasks(items, st.View, st.Query, now)
 	dedup := make([]task, 0, len(filtered))
 	seen := map[string]bool{}
+	seenKey := map[string]bool{}
 	for _, item := range filtered {
-		if seen[item.ID] {
+		key := boundedKey("task-", item.ID)
+		if seen[item.ID] || seenKey[key] {
 			continue
 		}
 		seen[item.ID] = true
+		seenKey[key] = true
 		dedup = append(dedup, item)
 	}
 	// Filtered views page through matches, independently of the API cursor.
@@ -222,10 +261,10 @@ func timeInZone(zone string) (time.Time, error) {
 }
 
 func taskTitle(item task) string {
-	if title := clipText(strings.TrimSpace(item.Content), 2000); title != "" {
+	if title := clipText(sanitizeOneLine(item.Content), 2000); title != "" {
 		return title
 	}
-	if id := clipText(strings.TrimSpace(item.ID), 2000); id != "" {
+	if id := clipText(sanitizeOneLine(item.ID), 2000); id != "" {
 		return id
 	}
 	return "Task"
@@ -234,47 +273,90 @@ func taskTitle(item task) string {
 func taskRow(item task, data contextData, loc *time.Location) wire.Component {
 	parts := []string{}
 	if p, ok := data.Projects[item.ProjectID]; ok {
-		parts = append(parts, p.Name)
+		if name := sanitizeOneLine(p.Name); name != "" {
+			parts = append(parts, name)
+		}
 	}
 	if item.Due != nil {
-		parts = append(parts, item.Due.label(loc))
+		if lbl := sanitizeOneLine(item.Due.label(loc)); lbl != "" {
+			parts = append(parts, lbl)
+		}
 		if item.Due.IsRecurring {
 			parts = append(parts, "↻")
 		}
 	}
 	if len(item.Labels) > 0 {
-		parts = append(parts, strings.Join(item.Labels, ", "))
+		cleanLabels := make([]string, 0, len(item.Labels))
+		for _, l := range item.Labels {
+			if cl := sanitizeOneLine(l); cl != "" {
+				cleanLabels = append(cleanLabels, cl)
+			}
+		}
+		if len(cleanLabels) > 0 {
+			parts = append(parts, strings.Join(cleanLabels, ", "))
+		}
 	}
-	return wire.Component{Type: wire.ComponentRow, Key: boundedKey("task-", item.ID), Title: taskTitle(item),
-		Subtitle: clipText(strings.Join(parts, " · "), 2000), Action: &wire.Action{ID: "detail", Values: map[string]string{"id": item.ID}}}
+	row := wire.Component{
+		Type:     wire.ComponentRow,
+		Key:      boundedKey("task-", item.ID),
+		Title:    taskTitle(item),
+		Subtitle: clipText(strings.Join(parts, " · "), 2000),
+	}
+	if validID(item.ID) == nil {
+		row.Action = &wire.Action{ID: "detail", Values: map[string]string{"id": item.ID}}
+	}
+	return row
 }
 
 func detailView(r *ext.UIRequest, st pageState, item task, data contextData, loc *time.Location) *wire.View {
-	t := textsFor(r.Locale)
+	locale := ""
+	if r != nil {
+		locale = r.Locale
+	}
+	t := textsFor(locale)
+	st.Create = createArgs{}
 	title := taskTitle(item)
 	items := []wire.Component{{Type: wire.ComponentText, Text: title}}
 	if p, ok := data.Projects[item.ProjectID]; ok {
-		items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(t.project+": "+p.Name, 2000), Style: wire.TextStyleSecondary})
+		if name := sanitizeOneLine(p.Name); name != "" {
+			items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(t.project+": "+name, 2000), Style: wire.TextStyleSecondary})
+		}
 	}
 	if item.Due != nil {
-		due := t.due + ": " + item.Due.label(loc)
+		due := t.due + ": " + sanitizeOneLine(item.Due.label(loc))
 		if item.Due.IsRecurring {
 			due += " · " + t.recurring
 		}
 		items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(due, 2000)})
 	}
 	if len(item.Labels) > 0 {
-		items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(t.labels+": "+strings.Join(item.Labels, ", "), 2000)})
+		cleanLabels := make([]string, 0, len(item.Labels))
+		for _, l := range item.Labels {
+			if cl := sanitizeOneLine(l); cl != "" {
+				cleanLabels = append(cleanLabels, cl)
+			}
+		}
+		if len(cleanLabels) > 0 {
+			items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(t.labels+": "+strings.Join(cleanLabels, ", "), 2000)})
+		}
 	}
-	link := "https://app.todoist.com/app/task/" + url.PathEscape(item.ID)
+	linkID := item.ID
+	if linkID == "" {
+		linkID = st.TaskID
+	}
+	if validID(linkID) == nil {
+		link := "https://app.todoist.com/app/task/" + url.PathEscape(linkID)
+		if len(link) <= 2000 && wire.CheckHTTPS(link, "link") == nil {
+			items = append(items, wire.Component{Type: wire.ComponentLink, Title: t.open, URL: link})
+		}
+	}
 	items = append(items,
-		wire.Component{Type: wire.ComponentLink, Title: t.open, URL: link},
 		wire.Component{Type: wire.ComponentButton, Title: t.complete, Action: &wire.Action{ID: "complete", Confirm: clipText(t.complete+"\n"+title, 1800)}},
 		wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}},
 	)
 	v := &wire.View{Title: title, State: ext.EncodeState(st), Sections: []wire.Section{{Title: t.detail, Items: items}}}
 	if item.Description != "" {
-		desc := capComponents(textComponents(item.Description), maxViewItems-len(items))
+		desc := capComponents(textComponents(sanitizeMultiline(item.Description)), maxViewItems-len(items))
 		if len(desc) > 0 {
 			v.Sections = append(v.Sections, wire.Section{Title: t.description, Items: desc})
 		}
@@ -283,44 +365,68 @@ func detailView(r *ext.UIRequest, st pageState, item task, data contextData, loc
 }
 
 func (a *app) reviewCreateView(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
-	t := textsFor(r.Locale)
+	encoded := ext.EncodeState(st)
+	if len(encoded) > wire.StateMost {
+		return nil, errors.New("task draft exceeds page state limit")
+	}
+	locale := ""
+	if r != nil {
+		locale = r.Locale
+	}
+	t := textsFor(locale)
 	data, err := a.contextRead(ctx)
 	if err != nil {
 		return nil, err
 	}
-	title := clipText(strings.TrimSpace(st.Create.Content), 2000)
+	title := clipText(sanitizeOneLine(st.Create.Content), 2000)
 	if title == "" {
 		title = t.create
 	}
 	items := []wire.Component{{Type: wire.ComponentText, Text: title}}
 	if st.Create.ProjectID != "" {
-		name := data.Projects[st.Create.ProjectID].Name
+		name := sanitizeOneLine(data.Projects[st.Create.ProjectID].Name)
 		if name == "" {
-			name = st.Create.ProjectID
+			name = sanitizeOneLine(st.Create.ProjectID)
 		}
-		items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(t.project+": "+name, 2000)})
+		if name != "" {
+			items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(t.project+": "+name, 2000)})
+		}
 	}
 	if st.Create.DueDate != "" {
-		items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(t.due+": "+st.Create.DueDate, 2000)})
+		if due := sanitizeOneLine(st.Create.DueDate); due != "" {
+			items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(t.due+": "+due, 2000)})
+		}
 	}
 	if len(st.Create.Labels) > 0 {
-		items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(t.labels+": "+strings.Join(st.Create.Labels, ", "), 2000)})
+		cleanLabels := make([]string, 0, len(st.Create.Labels))
+		for _, l := range st.Create.Labels {
+			if cl := sanitizeOneLine(l); cl != "" {
+				cleanLabels = append(cleanLabels, cl)
+			}
+		}
+		if len(cleanLabels) > 0 {
+			items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(t.labels+": "+strings.Join(cleanLabels, ", "), 2000)})
+		}
 	}
 	if st.Create.Description != "" {
-		items = append(items, capComponents(textComponents(st.Create.Description), maxViewItems-len(items)-1)...)
+		items = append(items, capComponents(textComponents(sanitizeMultiline(st.Create.Description)), maxViewItems-len(items)-1)...)
 	}
 	items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.confirm, Action: &wire.Action{ID: "confirm-create", Confirm: clipText(t.create+"\n"+title, 1800)}})
-	return &wire.View{Title: t.create, State: ext.EncodeState(st), Sections: []wire.Section{{Items: items}}}, nil
+	return &wire.View{Title: t.create, State: encoded, Sections: []wire.Section{{Items: items}}}, nil
 }
 
 func (a *app) createView(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
+	st.Create = createArgs{}
 	data, err := a.contextRead(ctx)
 	if err != nil {
 		return nil, err
 	}
 	list := make([]project, 0, len(data.Projects))
 	for _, p := range data.Projects {
+		if validID(p.ID) != nil {
+			continue
+		}
 		list = append(list, p)
 	}
 	sort.Slice(list, func(i, j int) bool {
@@ -335,7 +441,7 @@ func (a *app) createView(ctx context.Context, r *ext.UIRequest, st pageState) (*
 	})
 	projects := make([]wire.Choice, 0, len(list))
 	for _, p := range list {
-		name := clipText(strings.TrimSpace(p.Name), 80)
+		name := clipText(sanitizeOneLine(p.Name), 80)
 		if name == "" {
 			name = clipText(p.ID, 80)
 		}

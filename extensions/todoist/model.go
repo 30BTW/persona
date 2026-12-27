@@ -34,6 +34,9 @@ func (d *dueDate) localDay(loc *time.Location) (day, clock string) {
 	if d == nil {
 		return "", ""
 	}
+	if loc == nil {
+		loc = time.UTC
+	}
 	if t, err := time.Parse(time.DateOnly, d.Date); err == nil {
 		return t.Format(time.DateOnly), ""
 	}

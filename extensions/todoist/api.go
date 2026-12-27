@@ -3,39 +3,224 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
+
+	"github.com/nwverse/persona/sdk/go/ext"
 )
 
-const apiBase = "https://api.todoist.com/api/v1"
+const (
+	apiBase         = "https://api.todoist.com/api/v1"
+	maxResponseBody = 4 << 20
+)
 
 var (
+	errNoToken     = errors.New("Todoist API token is not configured")
+	errBadToken    = errors.New("Todoist API token contains whitespace or control characters; replace it in extension settings")
 	errToken       = errors.New("Todoist rejected the access token; replace it in extension settings")
 	errNotFound    = errors.New("Todoist could not find that task or project")
 	errUnavailable = errors.New("Todoist could not be reached; try again later")
 	errRateLimited = errors.New("Todoist rate limit reached; try again shortly")
+	errRedirect    = errors.New("Todoist answered with a redirect, which is refused so the access token stays on api.todoist.com")
+	errForeignHost = errors.New("refusing to send the Todoist access token to an unexpected host")
+	errBadRequest  = errors.New("Todoist rejected the task fields")
 )
 
 type client struct {
-	base, token string
-	http        *http.Client
+	base    *url.URL
+	token   string
+	http    *http.Client
+	err     error
+	secrets []string
 }
 
 func newClient(base, token string) *client {
-	return &client{base: strings.TrimRight(base, "/"), token: strings.TrimSpace(token), http: &http.Client{
-		Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	c := &client{
+		token: strings.TrimSpace(token),
+		http:  ext.NewSafeHTTPClient(15 * time.Second),
+	}
+	if c.token != "" {
+		appendSecrets(&c.secrets, "Bearer "+c.token, c.token, basicToken(c.token))
+		if err := validAPIToken(c.token); err != nil {
+			c.err = err
+		}
+	}
+	u, err := parseBaseURL(base)
+	if err != nil {
+		if c.err == nil {
+			c.err = err
+		}
+	} else {
+		c.base = u
+		if envProxy, perr := http.ProxyFromEnvironment(&http.Request{URL: u}); perr == nil && envProxy != nil {
+			addProxySecrets(&c.secrets, envProxy)
+		}
+	}
+	slices.SortFunc(c.secrets, func(a, b string) int { return len(b) - len(a) })
+	return c
+}
+
+func parseBaseURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimRight(strings.TrimSpace(raw), "/"))
+	if err != nil || u == nil || u.Host == "" || u.Hostname() == "" ||
+		(u.Scheme != "https" && u.Scheme != "http") ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return nil, errForeignHost
+	}
+	return u, nil
+}
+
+func validAPIToken(token string) error {
+	if strings.IndexFunc(token, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || isUnsafeDisplayRune(r)
+	}) >= 0 {
+		return errBadToken
+	}
+	return nil
+}
+
+func basicToken(token string) string {
+	return base64.StdEncoding.EncodeToString([]byte(token + ":"))
+}
+
+func appendSecrets(dst *[]string, values ...string) {
+	for _, v := range values {
+		if v == "" || slices.Contains(*dst, v) {
+			continue
+		}
+		*dst = append(*dst, v)
+	}
+}
+
+func addProxySecrets(dst *[]string, p *url.URL) {
+	if p == nil || p.User == nil {
+		return
+	}
+	user := p.User.Username()
+	pw, hasPW := p.User.Password()
+	appendSecrets(dst, p.User.String())
+	if hasPW && pw != "" {
+		appendSecrets(dst,
+			pw,
+			url.PathEscape(pw),
+			url.QueryEscape(pw),
+			user+":"+pw,
+			base64.StdEncoding.EncodeToString([]byte(user+":"+pw)),
+		)
+		if user != "" {
+			appendSecrets(dst, user+":", url.PathEscape(user)+":")
+		}
+		return
+	}
+	if user != "" {
+		appendSecrets(dst,
+			user,
+			url.PathEscape(user),
+			url.QueryEscape(user),
+			base64.StdEncoding.EncodeToString([]byte(user+":")),
+		)
+	}
+}
+
+// redact removes the API token, its Bearer/Basic encodings, and any proxy or
+// URL userinfo credentials from error strings before returning or storing them.
+func (c *client) redact(text string) string {
+	text = redactURLUserinfo(text)
+	if c == nil {
+		return text
+	}
+	for _, s := range c.secrets {
+		if s != "" {
+			text = strings.ReplaceAll(text, s, "[redacted]")
+		}
+	}
+	return text
+}
+
+// redactURLUserinfo scrubs scheme://userinfo@ segments (including token-only
+// usernames that (*url.URL).Redacted leaves exposed) from arbitrary error text.
+func redactURLUserinfo(text string) string {
+	if !strings.Contains(text, "://") || !strings.Contains(text, "@") {
+		return text
+	}
+	var out strings.Builder
+	out.Grow(len(text))
+	i := 0
+	for i < len(text) {
+		idx := strings.Index(text[i:], "://")
+		if idx < 0 {
+			out.WriteString(text[i:])
+			break
+		}
+		authStart := i + idx + 3
+		out.WriteString(text[i:authStart])
+		rest := text[authStart:]
+		end := strings.IndexAny(rest, "/?# \t\r\n\"'<>()")
+		if end < 0 {
+			end = len(rest)
+		}
+		authority := rest[:end]
+		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+			out.WriteString("[redacted]@")
+			out.WriteString(authority[at+1:])
+		} else {
+			out.WriteString(authority)
+		}
+		i = authStart + end
+	}
+	return out.String()
+}
+
+func validAPIPath(path string) bool {
+	if !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "\\?#") {
+		return false
+	}
+	if strings.IndexFunc(path, func(r rune) bool {
+		return unicode.IsControl(r) || isUnsafeDisplayRune(r)
+	}) >= 0 {
+		return false
+	}
+	for _, seg := range strings.Split(path, "/") {
+		if seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
+	if c == nil {
+		return errNoToken
+	}
+	if c.err != nil {
+		return c.err
+	}
 	if c.token == "" {
-		return errors.New("Todoist API token is not configured")
+		return errNoToken
+	}
+	if c.base == nil || !validAPIPath(path) {
+		return errForeignHost
+	}
+	if c.http == nil {
+		return errUnavailable
+	}
+	basePrefix := strings.TrimRight(c.base.Path, "/")
+	target, err := url.Parse(strings.TrimRight(c.base.String(), "/") + path)
+	if err != nil || target == nil || !ext.SameOrigin(target, c.base) || target.User != nil ||
+		target.Fragment != "" || !strings.HasPrefix(target.Path, basePrefix+"/") {
+		return errForeignHost
+	}
+	if query != nil {
+		target.RawQuery = query.Encode()
 	}
 	var body io.Reader
 	if in != nil {
@@ -45,33 +230,45 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 		}
 		body = bytes.NewReader(data)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, target.String(), body)
 	if err != nil {
-		return err
+		return errors.New("invalid Todoist request")
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if query != nil {
-		req.URL.RawQuery = query.Encode()
-	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", errUnavailable, err)
+		if cerr := ctx.Err(); cerr != nil {
+			return fmt.Errorf("%w: %w", errUnavailable, cerr)
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %w", errUnavailable, context.DeadlineExceeded)
+		}
+		return fmt.Errorf("%w: %s", errUnavailable, clipText(c.redact(err.Error()), 300))
 	}
 	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
-	if err != nil {
-		return errUnavailable
+	if res.StatusCode >= 300 && res.StatusCode < 400 {
+		return errRedirect
 	}
-	if len(data) > 4<<20 {
-		return errors.New("Todoist returned an oversized response")
+	data, err := ext.ReadBounded(res.Body, maxResponseBody)
+	if err != nil {
+		if errors.Is(err, ext.ErrResponseTooLarge) {
+			return errors.New("Todoist returned an oversized response")
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			return fmt.Errorf("%w: %w", errUnavailable, cerr)
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %w", errUnavailable, context.DeadlineExceeded)
+		}
+		return errUnavailable
 	}
 	switch res.StatusCode {
 	case http.StatusOK, http.StatusCreated:
-		if out == nil || len(data) == 0 {
+		if out == nil || len(bytes.TrimSpace(data)) == 0 {
 			return nil
 		}
 		if err := json.Unmarshal(data, out); err != nil {
@@ -87,7 +284,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	case http.StatusTooManyRequests:
 		return errRateLimited
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
-		return fmt.Errorf("Todoist rejected the task fields (HTTP %d)", res.StatusCode)
+		return fmt.Errorf("%w (HTTP %d)", errBadRequest, res.StatusCode)
 	default:
 		return fmt.Errorf("Todoist returned HTTP %d", res.StatusCode)
 	}
@@ -125,6 +322,9 @@ const maxTaskPages = 6
 func (c *client) tasks(ctx context.Context, projectID string, pages int) ([]task, bool, error) {
 	q := url.Values{}
 	if projectID != "" {
+		if err := validID(projectID); err != nil {
+			return nil, false, err
+		}
 		q.Set("project_id", projectID)
 	}
 	var out []task
@@ -196,6 +396,9 @@ func (c *client) pages[T any](ctx context.Context, path string, out *[]T) error 
 }
 
 func (c *client) task(ctx context.Context, id string) (task, error) {
+	if err := validID(id); err != nil {
+		return task{}, err
+	}
 	var out task
 	err := c.do(ctx, http.MethodGet, "/tasks/"+url.PathEscape(id), nil, nil, &out)
 	return out, err
@@ -208,11 +411,17 @@ func (c *client) create(ctx context.Context, in map[string]any) (task, error) {
 }
 
 func (c *client) update(ctx context.Context, id string, patch taskPatch) (task, error) {
+	if err := validID(id); err != nil {
+		return task{}, err
+	}
 	var out task
 	err := c.do(ctx, http.MethodPost, "/tasks/"+url.PathEscape(id), nil, patch, &out)
 	return out, err
 }
 
 func (c *client) complete(ctx context.Context, id string) error {
+	if err := validID(id); err != nil {
+		return err
+	}
 	return c.do(ctx, http.MethodPost, "/tasks/"+url.PathEscape(id)+"/close", nil, nil, nil)
 }

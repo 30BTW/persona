@@ -101,8 +101,13 @@ func (in createArgs) request() map[string]any {
 }
 
 func validID(id string) error {
-	if len(id) == 0 || len(id) > 128 || strings.TrimSpace(id) != id || strings.ContainsAny(id, "\x00\r\n/") {
+	if len(id) == 0 || len(id) > 128 || id == "." || id == ".." || strings.TrimSpace(id) != id || strings.ContainsAny(id, "/\\?#") {
 		return errors.New("task, project or section ID is invalid")
+	}
+	for _, r := range id {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || isUnsafeDisplayRune(r) {
+			return errors.New("task, project or section ID is invalid")
+		}
 	}
 	return nil
 }
@@ -112,7 +117,7 @@ func validText(text string, limit int, multiline bool) error {
 		return errors.New("task text exceeds its documented limit")
 	}
 	for _, r := range text {
-		if r == 0 || unicode.IsControl(r) && (!multiline || r != '\n' && r != '\t') {
+		if isUnsafeDisplayRune(r) || unicode.IsControl(r) && (!multiline || r != '\n' && r != '\t') {
 			return errors.New("task text contains control characters")
 		}
 	}
@@ -130,14 +135,14 @@ func (a *app) describe(name string, raw json.RawMessage) (map[string]any, error)
 		if err := in.validate(); err != nil {
 			return nil, err
 		}
-		summary = "Create Todoist task: " + in.Content
+		summary = "Create Todoist task: " + sanitizeOneLine(in.Content)
 		if in.ProjectID != "" {
 			summary += "\nProject ID: " + in.ProjectID
 		}
 		if in.SectionID != "" {
 			summary += "\nSection ID: " + in.SectionID
 		}
-		summary += dueSummary(in.DueString, in.DueDate, in.DueDatetime)
+		summary += dueSummary(sanitizeOneLine(in.DueString), in.DueDate, in.DueDatetime)
 	case "todoist_update":
 		var in updateArgs
 		if err := decode(raw, &in); err != nil {
@@ -150,9 +155,12 @@ func (a *app) describe(name string, raw json.RawMessage) (map[string]any, error)
 		if err != nil {
 			return nil, err
 		}
-		summary = "Update Todoist task " + in.ID + "\nOnly these fields: " + string(data)
+		summary = clipText("Update Todoist task "+in.ID+"\nOnly these fields: "+sanitizeMultiline(string(data)), 4000)
 	case "todoist_complete":
-		var in struct{ ID, Content string }
+		var in struct {
+			ID      string `json:"id"`
+			Content string `json:"content"`
+		}
 		if err := decode(raw, &in); err != nil {
 			return nil, err
 		}
@@ -164,7 +172,9 @@ func (a *app) describe(name string, raw json.RawMessage) (map[string]any, error)
 			if err := validText(in.Content, 500, false); err != nil {
 				return nil, err
 			}
-			summary = "Complete Todoist task: " + in.Content
+			if clean := sanitizeOneLine(in.Content); clean != "" {
+				summary = "Complete Todoist task " + in.ID + ": " + clean
+			}
 		}
 	default:
 		return nil, fmt.Errorf("unknown action %q", name)
@@ -183,16 +193,16 @@ func dueSummary(natural, date, datetime string) string {
 
 type updateArgs struct {
 	ID          string    `json:"id"`
-	Content     *string   `json:"content"`
-	Description *string   `json:"description"`
-	Priority    *int      `json:"priority"`
-	DueString   *string   `json:"due_string"`
-	DueDate     *string   `json:"due_date"`
-	DueDatetime *string   `json:"due_datetime"`
-	ClearDue    bool      `json:"clear_due"`
-	Labels      *[]string `json:"labels"`
-	ProjectID   *string   `json:"project_id"`
-	SectionID   *string   `json:"section_id"`
+	Content     *string   `json:"content,omitempty"`
+	Description *string   `json:"description,omitempty"`
+	Priority    *int      `json:"priority,omitempty"`
+	DueString   *string   `json:"due_string,omitempty"`
+	DueDate     *string   `json:"due_date,omitempty"`
+	DueDatetime *string   `json:"due_datetime,omitempty"`
+	ClearDue    bool      `json:"clear_due,omitempty"`
+	Labels      *[]string `json:"labels,omitempty"`
+	ProjectID   *string   `json:"project_id,omitempty"`
+	SectionID   *string   `json:"section_id,omitempty"`
 }
 
 func (in updateArgs) patch() (taskPatch, error) {
@@ -261,10 +271,16 @@ func (in updateArgs) patch() (taskPatch, error) {
 		if len(*in.Labels) > 20 {
 			return patch, errors.New("too many labels")
 		}
+		seen := map[string]bool{}
 		for _, label := range *in.Labels {
 			if err := validText(label, 60, false); err != nil || strings.TrimSpace(label) == "" {
 				return patch, errors.New("invalid label")
 			}
+			key := strings.ToLower(strings.TrimSpace(label))
+			if seen[key] {
+				return patch, errors.New("duplicate label " + label)
+			}
+			seen[key] = true
 		}
 		patch.Labels = in.Labels
 	}
@@ -287,6 +303,11 @@ func (in updateArgs) patch() (taskPatch, error) {
 }
 
 func (a *app) doAction(ctx context.Context, requestID, name string, raw json.RawMessage) (map[string]any, error) {
+	if !validReceiptID(requestID) {
+		return nil, errInvalidReceiptID
+	}
+	c := a.api()
+	store := a.store()
 	var key string
 	var fn func() (string, error)
 	switch name {
@@ -301,7 +322,8 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		keyData, _ := json.Marshal(map[string]any{"action": name, "args": in.body()})
 		key = string(keyData)
 		fn = func() (string, error) {
-			item, err := a.client.create(ctx, in.request())
+			item, err := c.create(ctx, in.request())
+			a.recordFor(c, err)
 			if err != nil {
 				return "", err
 			}
@@ -322,24 +344,35 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		keyData, _ := json.Marshal(map[string]any{"action": name, "id": in.ID, "patch": patch})
 		key = string(keyData)
 		fn = func() (string, error) {
-			item, err := a.client.update(ctx, in.ID, patch.request())
+			item, err := c.update(ctx, in.ID, patch.request())
+			a.recordFor(c, err)
 			if err != nil {
 				return "", err
 			}
 			return fmt.Sprintf("Updated Todoist task %s: %s", item.ID, item.Content), nil
 		}
 	case "todoist_complete":
-		var in struct{ ID string }
+		var in struct {
+			ID      string `json:"id"`
+			Content string `json:"content"`
+		}
 		if err := decode(raw, &in); err != nil {
 			return nil, err
 		}
 		if err := validID(in.ID); err != nil {
 			return nil, err
 		}
+		if in.Content != "" {
+			if err := validText(in.Content, 500, false); err != nil {
+				return nil, err
+			}
+		}
 		keyData, _ := json.Marshal(map[string]any{"action": name, "id": in.ID})
 		key = string(keyData)
 		fn = func() (string, error) {
-			if err := a.client.complete(ctx, in.ID); err != nil {
+			err := c.complete(ctx, in.ID)
+			a.recordFor(c, err)
+			if err != nil {
 				return "", err
 			}
 			return "Closed Todoist task " + in.ID, nil
@@ -347,13 +380,12 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 	default:
 		return nil, fmt.Errorf("unknown action %q", name)
 	}
-	text, err := a.receipts.commit(requestID, key, fn)
+	text, executed, err := store.commitContext(ctx, requestID, key, fn)
 	if err != nil {
-		return nil, err
+		return nil, a.scrubFor(c, err)
 	}
-	a.record(nil)
-	if a.hub != nil {
-		_ = a.hub.Invalidate(pageUI)
+	if executed {
+		a.invalidate()
 	}
 	return map[string]any{"text": text}, nil
 }

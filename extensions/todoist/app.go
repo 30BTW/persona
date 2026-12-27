@@ -1,11 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"log"
-	"strings"
 	"sync"
 	"time"
 
@@ -37,40 +37,112 @@ func newApp() *app {
 }
 
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if in == nil {
+		return nil, errors.New("missing Todoist initialization parameters")
+	}
 	store, err := openWriteStore(in.Info().DataDir)
 	if err != nil {
 		return nil, err
 	}
+	next := newClient(apiBase, in.Secrets["api_token"])
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.client, a.hub, a.receipts = newClient(apiBase, in.Secrets["api_token"]), hub, store
+	a.client, a.receipts = next, store
+	if hub != nil {
+		a.hub = hub
+	} else {
+		a.hub = nil
+	}
 	a.context, a.at = contextData{}, time.Time{}
+	a.lastOK, a.lastErr = time.Time{}, next.err
 	a.timezone = in.Hub.Timezone
 	return nil, nil
+}
+
+func (a *app) api() *client {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.client
+}
+
+func (a *app) store() *writeStore {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.receipts
+}
+
+func (a *app) tz() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.timezone
+}
+
+func (a *app) invalidate() {
+	a.mu.RLock()
+	hub := a.hub
+	a.mu.RUnlock()
+	if hub != nil {
+		_ = hub.Invalidate(pageUI)
+	}
 }
 
 func (a *app) record(err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.recordLocked(a.client, err)
+}
+
+func (a *app) recordFor(c *client, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.recordLocked(c, err)
+}
+
+func (a *app) recordLocked(c *client, err error) {
+	if c != nil && a.client != c {
+		return
+	}
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
-	} else {
+	} else if !requestOnly(err) && !errors.Is(err, context.Canceled) {
 		a.lastErr = err
 	}
+}
+
+func requestOnly(err error) bool {
+	return errors.Is(err, errNotFound) || errors.Is(err, errBadRequest)
+}
+
+func (a *app) scrubFor(c *client, err error) error {
+	if err == nil {
+		return nil
+	}
+	orig := err.Error()
+	text := redactURLUserinfo(orig)
+	if c != nil {
+		text = c.redact(text)
+	}
+	if cur := a.api(); cur != nil && cur != c {
+		text = cur.redact(text)
+	}
+	if text == orig {
+		return err
+	}
+	return errors.New(text)
 }
 
 func (a *app) status() map[string]any {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	state := "ok"
-	if a.client.token == "" {
+	if a.client == nil || a.client.token == "" {
 		state = "not_configured"
 	}
 	out := map[string]any{"state": state, "account": "Todoist 个人任务"}
 	if a.lastErr != nil {
-		out["error"] = clipText(a.lastErr.Error(), 200)
+		out["error"] = clipText(a.client.redact(a.lastErr.Error()), 200)
 		switch {
-		case errors.Is(a.lastErr, errToken):
+		case errors.Is(a.lastErr, errToken), errors.Is(a.lastErr, errBadToken):
 			out["state"] = "not_signed_in"
 		case errors.Is(a.lastErr, errRateLimited):
 			out["state"] = "rate_limited"
@@ -91,8 +163,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		Args         json.RawMessage `json:"args"`
 		RequestID    string          `json:"request_id"`
 	}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := decodeStrictEnvelope(raw, &in, maxRPCParamBytes); err != nil {
 			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 		}
 	}
@@ -107,41 +179,45 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "tools.call":
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		r := &ext.UIRequest{UIParams: wire.UIParams{TZ: a.timezone}}
+		r := &ext.UIRequest{UIParams: wire.UIParams{TZ: a.tz()}}
 		text, err := a.callTool(ctx, r, in.Name, in.Args)
 		if err != nil {
-			return nil, err
+			return nil, a.scrubFor(nil, err)
 		}
 		return map[string]any{"text": text}, nil
 	case "actions.list":
 		return map[string]any{"tools": actionTools}, nil
 	case "actions.describe":
-		return a.describe(in.Name, in.Args)
+		out, err := a.describe(in.Name, in.Args)
+		return out, a.scrubFor(nil, err)
 	case "actions.do":
-		if len(in.RequestID) == 0 || len(in.RequestID) > 128 || strings.TrimSpace(in.RequestID) == "" {
-			return nil, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
+		if !validReceiptID(in.RequestID) {
+			return nil, errInvalidReceiptID
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		return a.doAction(ctx, in.RequestID, in.Name, in.Args)
+		out, err := a.doAction(ctx, in.RequestID, in.Name, in.Args)
+		return out, a.scrubFor(nil, err)
 	}
 	return nil, ext.UnknownMethod("connector." + method)
 }
 
 func (a *app) contextRead(ctx context.Context) (contextData, error) {
 	a.mu.RLock()
-	ctxData, at := a.context, a.at
+	c, ctxData, at := a.client, a.context, a.at
 	a.mu.RUnlock()
 	if !at.IsZero() && time.Since(at) < 2*time.Minute {
 		return ctxData, nil
 	}
-	read, err := a.client.context(ctx)
-	a.record(err)
+	read, err := c.context(ctx)
+	a.recordFor(c, err)
 	if err != nil {
 		return contextData{}, err
 	}
 	a.mu.Lock()
-	a.context, a.at = read, time.Now()
+	if a.client == c {
+		a.context, a.at = read, time.Now()
+	}
 	a.mu.Unlock()
 	return read, nil
 }
