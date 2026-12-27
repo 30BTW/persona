@@ -32,23 +32,46 @@ func (a *app) currentClient() *client {
 }
 
 func (a *app) init(_ context.Context, in *ext.Init, _ *ext.Hub) (map[string]any, error) {
+	if a == nil || in == nil {
+		return nil, errors.New("Zulip initialization parameters are missing")
+	}
 	var cfg struct {
 		InstanceURL string `json:"instance_url"`
 	}
-	if err := in.Config(&cfg); err != nil {
-		return nil, err
+	if err := decodeStrictObject(in.InitializeParams.Config, maxArgsBytes, &cfg, false, "instance_url"); err != nil {
+		return nil, errors.New("invalid Zulip configuration")
 	}
-	if strings.TrimSpace(cfg.InstanceURL) == "" && strings.TrimSpace(in.Secrets["api_email"]) == "" && strings.TrimSpace(in.Secrets["api_token"]) == "" {
+	email := strings.TrimSpace(in.Secrets["api_email"])
+	token := strings.TrimSpace(in.Secrets["api_token"])
+	baseRaw := strings.TrimSpace(cfg.InstanceURL)
+	if baseRaw == "" {
+		a.replaceClient(newClient("", "", ""))
 		return nil, nil
 	}
-	base, err := instanceURL(cfg.InstanceURL)
+	base, err := instanceURL(baseRaw)
 	if err != nil {
+		// Never leave the previous client's credentials reachable after a rejected config change.
+		a.replaceClient(newClient("", "", ""))
 		return nil, err
 	}
-	a.mu.Lock()
-	a.client = newClient(base, in.Secrets["api_email"], in.Secrets["api_token"])
-	a.mu.Unlock()
+	if email == "" || token == "" {
+		a.replaceClient(newClient("", "", ""))
+		return nil, nil
+	}
+	a.replaceClient(newClient(base, email, token))
 	return nil, nil
+}
+
+func (a *app) replaceClient(next *client) {
+	a.mu.Lock()
+	old := a.client
+	a.client = next
+	a.lastOK = time.Time{}
+	a.lastErr = nil
+	a.mu.Unlock()
+	if old != nil && old.http != nil {
+		old.http.CloseIdleConnections()
+	}
 }
 
 func instanceURL(raw string) (string, error) {
@@ -62,9 +85,15 @@ func instanceURL(raw string) (string, error) {
 	return strings.TrimRight(u.String(), "/"), nil
 }
 
-func (a *app) record(err error) {
+func (a *app) record(c *client, err error) {
+	if a == nil || c == nil {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.client != c {
+		return
+	}
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
 	} else {
@@ -103,10 +132,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		Name         string          `json:"name"`
 		Args         json.RawMessage `json:"args"`
 	}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
-		}
+	if err := decodeConnectorObject(raw, &in); err != nil {
+		return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 	}
 	if in.Contribution != "" && in.Contribution != connectorID {
 		return nil, ext.NoContribution(in.Contribution)

@@ -16,6 +16,7 @@ type pageState struct {
 	StreamID int64  `json:"s,omitempty"`
 	Topic    string `json:"t,omitempty"`
 	Anchor   int64  `json:"a,omitempty"`
+	Pages    int    `json:"p,omitempty"`
 }
 
 func validTopic(topic string) bool {
@@ -24,7 +25,18 @@ func validTopic(topic string) bool {
 
 func readState(r *ext.UIRequest) (pageState, error) {
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || st.StreamID < 0 || st.Anchor < 0 || !validTopic(st.Topic) {
+	if r != nil && r.State != "" {
+		if err := validateSingleObject([]byte(r.State), wire.StateMost); err != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+		if err := validateTopLevelKeys([]byte(r.State), true, "m", "s", "t", "a", "p"); err != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+		if err := r.DecodeState(&st); err != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+	}
+	if st.StreamID < 0 || st.Anchor < 0 || st.Pages < 0 || st.Pages > maxMessagePages || !validTopic(st.Topic) {
 		return pageState{}, errors.New("invalid page state")
 	}
 	if st.Mode != "" && st.Mode != "topics" && st.Mode != "messages" {
@@ -60,11 +72,15 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if !validTopic(r.Values["topic"]) {
 			return nil, errors.New("invalid topic name")
 		}
-		st.Mode, st.Topic, st.Anchor = "messages", r.Values["topic"], 0
+		st.Mode, st.Topic, st.Anchor, st.Pages = "messages", r.Values["topic"], 0, 1
 	case "more":
 		st.Anchor, err = parsePositiveID(r.Values["anchor"])
 		if err != nil || st.Anchor == 0 {
 			return nil, errors.New("invalid older message anchor")
+		}
+		st, err = nextMessagePage(st, st.Anchor)
+		if err != nil {
+			return nil, err
 		}
 	case "back":
 		st = pageState{}
@@ -83,13 +99,14 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	}
 	if st.Mode == "topics" {
 		items, err := c.topics(ctx, st.StreamID)
-		a.record(err)
+		a.record(c, err)
 		if err != nil {
 			return nil, err
 		}
 		section := wire.Section{Title: t.topics}
 		// Zulip lists the most recent topic first; the view keeps the first maxViewTopics.
-		for i, item := range items[:min(len(items), maxViewTopics)] {
+		shown := min(len(items), maxViewTopics)
+		for i, item := range items[:shown] {
 			title := strings.TrimSpace(item.Name)
 			if title == "" {
 				title = t.emptyTopic
@@ -100,14 +117,19 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			}
 			section.Items = append(section.Items, row)
 		}
-		if len(section.Items) == 0 {
+		if shown == 0 {
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noTopics})
+		} else if len(items) > shown {
+			section.Footer = clipText(fmt.Sprintf(t.topicsTruncated, shown), 1800)
 		}
 		return &wire.View{Title: t.topics, State: ext.EncodeState(st), Sections: []wire.Section{section, {Items: []wire.Component{{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}}}}}}, nil
 	}
 	if st.Mode == "messages" {
+		pages := max(1, st.Pages)
+		st.Pages = pages
+		atPageLimit := pages >= maxMessagePages
 		page, err := c.messages(ctx, st.StreamID, st.Topic, st.Anchor, st.Anchor == 0)
-		a.record(err)
+		a.record(c, err)
 		if err != nil {
 			return nil, err
 		}
@@ -127,13 +149,24 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			}
 			shown = append(shown, textComponents(clipText(fmt.Sprintf("%s · %s\n%s", item.SenderFullName, item.Subject, item.Content), 12000)))
 		}
+		messageCount := len(shown)
 		for _, message := range fitMessages(shown, maxViewItems) {
 			section.Items = append(section.Items, message...)
 		}
-		if len(section.Items) == 0 {
+		if messageCount == 0 {
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noMessages})
 		}
-		if !page.FoundOldest && oldest > 0 && (st.Anchor == 0 || oldest < st.Anchor) {
+		var footerParts []string
+		if messageCount > maxViewItems {
+			footerParts = append(footerParts, fmt.Sprintf(t.messagesTruncated, maxViewItems))
+		}
+		if atPageLimit && !page.FoundOldest {
+			footerParts = append(footerParts, t.historyLimit)
+		}
+		if len(footerParts) > 0 {
+			section.Footer = clipText(strings.Join(footerParts, "\n"), 1800)
+		}
+		if !atPageLimit && !page.FoundOldest && oldest > 0 && (st.Anchor == 0 || oldest < st.Anchor) {
 			st.Anchor = oldest
 			section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more", Values: map[string]string{"anchor": fmt.Sprint(oldest)}}}
 		}
@@ -143,28 +176,32 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		return nil, errors.New("invalid inbox view")
 	}
 	items, err := c.streams(ctx)
-	a.record(err)
+	a.record(c, err)
 	if err != nil {
 		return nil, err
 	}
 	section := wire.Section{Title: t.streams}
 	seen := map[int64]bool{}
+	valid := make([]stream, 0, len(items))
 	for _, item := range items {
 		if item.IsArchived || item.ID <= 0 || seen[item.ID] {
 			continue
 		}
-		if len(section.Items) >= maxViewItems {
-			break
-		}
 		seen[item.ID] = true
+		valid = append(valid, item)
+	}
+	shown := min(len(valid), maxViewItems)
+	for _, item := range valid[:shown] {
 		title := strings.TrimSpace(item.Name)
 		if title == "" {
 			title = fmt.Sprintf("#%d", item.ID)
 		}
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: fmt.Sprintf("stream-%d", item.ID), Title: clipText(title, 1800), Subtitle: clipText(item.Description, 1800), Action: &wire.Action{ID: "stream", Values: map[string]string{"stream_id": fmt.Sprint(item.ID)}}})
 	}
-	if len(section.Items) == 0 {
+	if shown == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noStreams})
+	} else if len(valid) > shown {
+		section.Footer = clipText(fmt.Sprintf(t.streamsTruncated, shown), 1800)
 	}
 	return &wire.View{Title: t.inbox, State: ext.EncodeState(st), Sections: []wire.Section{section}}, nil
 }
@@ -174,6 +211,9 @@ const maxViewTopics = 250
 
 // maxViewItems keeps the messages page within the hub's 300 component limit, whatever the messages hold.
 const maxViewItems = 250
+
+// maxMessagePages bounds manual older-message navigation even when a server keeps returning IDs.
+const maxMessagePages = 10
 
 // fitMessages cuts the longest messages to a common length, so that together they have at most n components and the
 // short ones are whole. A cut message ends with a mark.
@@ -214,6 +254,22 @@ func parsePositiveID(raw string) (int64, error) {
 		return 0, errors.New("invalid positive ID")
 	}
 	return id, nil
+}
+
+func nextMessagePage(st pageState, anchor int64) (pageState, error) {
+	if st.Mode != "messages" {
+		return st, errors.New("invalid older messages action")
+	}
+	if anchor <= 0 {
+		return st, errors.New("invalid older message anchor")
+	}
+	pages := max(1, st.Pages)
+	if pages >= maxMessagePages {
+		return st, errors.New("message history page limit reached")
+	}
+	st.Anchor = anchor
+	st.Pages = pages + 1
+	return st, nil
 }
 
 func textComponents(text string) []wire.Component {

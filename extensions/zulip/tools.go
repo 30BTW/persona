@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -26,36 +24,42 @@ var readTools = []tool{
 		}}},
 }
 
-func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
+type toolArguments struct {
+	StreamID    int64  `json:"stream_id"`
+	Topic       string `json:"topic"`
+	Anchor      int64  `json:"anchor"`
+	FirstUnread bool   `json:"first_unread"`
+}
+
+func decodeToolArgs(name string, raw json.RawMessage) (toolArguments, error) {
+	var in toolArguments
+	var allowed []string
+	switch name {
+	case "zulip_streams":
+		allowed = nil
+	case "zulip_topics":
+		allowed = []string{"stream_id"}
+	case "zulip_messages":
+		allowed = []string{"stream_id", "topic", "anchor", "first_unread"}
+	default:
+		return in, fmt.Errorf("no tool %s", name)
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
+	if err := decodeStrictObject(raw, maxArgsBytes, &in, true, allowed...); err != nil {
+		return in, fmt.Errorf("invalid arguments: %w", err)
 	}
-	if dec.More() {
-		return errors.New("invalid arguments: trailing JSON value")
-	}
-	return nil
+	return in, nil
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	var in struct {
-		StreamID    int64  `json:"stream_id"`
-		Topic       string `json:"topic"`
-		Anchor      int64  `json:"anchor"`
-		FirstUnread bool   `json:"first_unread"`
-	}
-	if err := decode(raw, &in); err != nil {
+	in, err := decodeToolArgs(name, raw)
+	if err != nil {
 		return "", err
 	}
 	c := a.currentClient()
 	switch name {
 	case "zulip_streams":
 		items, err := c.streams(ctx)
-		a.record(err)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
@@ -68,7 +72,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		return clipText(b.String(), 90000), nil
 	case "zulip_topics":
 		items, err := c.topics(ctx, in.StreamID)
-		a.record(err)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
@@ -79,7 +83,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		return clipText(b.String(), 90000), nil
 	case "zulip_messages":
 		page, err := c.messages(ctx, in.StreamID, in.Topic, in.Anchor, in.FirstUnread)
-		a.record(err)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}

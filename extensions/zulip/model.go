@@ -32,8 +32,3 @@ type messagePage struct {
 	FoundNewest bool      `json:"found_newest"`
 	FoundAnchor bool      `json:"found_anchor"`
 }
-
-type apiError struct {
-	Result string `json:"result"`
-	Msg    string `json:"msg"`
-}
