@@ -24,12 +24,28 @@ type jsonFrame struct {
 	seen      map[string]struct{}
 }
 
+// foldRune returns the smallest rune in r's Unicode simple case-folding orbit
+// so keys equivalent under encoding/json (unicode.SimpleFold / strings.EqualFold)
+// map to the exact same canonical key.
+func foldRune(r rune) rune {
+	m := r
+	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+		m = min(m, f)
+	}
+	return m
+}
+
+func foldJSONKey(key string) string {
+	return strings.Map(foldRune, key)
+}
+
 // checkStrictJSONObject verifies that raw contains a single JSON object within
 // maxBytes and maxJSONNestDepth with no trailing tokens and no duplicate keys
-// at any nesting level. When caseInsensitive is true, keys are folded to
-// lowercase to block Go encoding/json case-insensitive shadowing. When
-// lowercaseKeysOnly is true, object keys containing uppercase ASCII letters are
-// rejected so parser differentials cannot bypass schema key names.
+// at any nesting level. When caseInsensitive is true (and always for nested
+// objects), keys are canonicalized with Unicode simple case folding
+// (unicode.SimpleFold) to match Go encoding/json and prevent shadowing. When
+// lowercaseKeysOnly is true, top-level keys must already be canonical lowercase
+// so uppercase or Unicode-folded variants cannot bypass schema key names.
 func checkStrictJSONObject(raw []byte, maxBytes int, caseInsensitive, lowercaseKeysOnly bool) error {
 	if len(raw) == 0 || (maxBytes > 0 && len(raw) > maxBytes) {
 		return errStrictJSON
@@ -94,12 +110,18 @@ func checkStrictJSONObject(raw []byte, maxBytes int, caseInsensitive, lowercaseK
 			if !ok {
 				return errStrictJSON
 			}
-			if lowercaseKeysOnly && hasASCIIUpper(key) {
-				return errStrictJSON
-			}
 			norm := key
-			if caseInsensitive {
-				norm = strings.ToLower(key)
+			if caseInsensitive || len(frames) > 1 {
+				norm = foldJSONKey(key)
+			}
+			if lowercaseKeysOnly && len(frames) == 1 {
+				folded := norm
+				if !caseInsensitive {
+					folded = foldJSONKey(key)
+				}
+				if key != strings.ToLower(folded) {
+					return errStrictJSON
+				}
 			}
 			seen := frames[len(frames)-1].seen
 			if _, dup := seen[norm]; dup {
@@ -114,15 +136,6 @@ func checkStrictJSONObject(raw []byte, maxBytes int, caseInsensitive, lowercaseK
 			frames[len(frames)-1].expectKey = true
 		}
 	}
-}
-
-func hasASCIIUpper(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 'A' && s[i] <= 'Z' {
-			return true
-		}
-	}
-	return false
 }
 
 func isBiDiControl(r rune) bool {

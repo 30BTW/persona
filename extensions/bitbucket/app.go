@@ -57,6 +57,10 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 		return nil, err
 	}
 	if strings.TrimSpace(cfg.InstanceURL) == "" && strings.TrimSpace(in.Secrets["access_token"]) == "" {
+		a.mu.Lock()
+		a.client, a.hub, a.receipts = newClient("", ""), hub, newWriteStore("")
+		a.lastOK, a.lastErr = time.Time{}, nil
+		a.mu.Unlock()
 		return nil, nil
 	}
 	base, err := instanceURL(cfg.InstanceURL)

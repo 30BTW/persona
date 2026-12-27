@@ -15,7 +15,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"unicode"
 
+	"github.com/nwverse/persona-extensions/pluginkit"
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
 )
@@ -390,22 +392,30 @@ func TestSecurityReceiptPersistFailureRollsBackMemory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var failWrite atomic.Bool
+	var writes atomic.Int32
+	injectedErr := errors.New("injected persist failure")
+	store.writeFn = func(path string, data []byte) error {
+		writes.Add(1)
+		if failWrite.Load() {
+			return injectedErr
+		}
+		return pluginkit.WriteFileAtomic(path, data, 0o600)
+	}
 	called := 0
 	key := `{"action":"bitbucket_approve","id":42,"project":"ENG","repo":"reader"}`
 	_, err = store.commit("req-rollback", key, func() (string, error) {
 		called++
-		if chmodErr := os.Chmod(dir, 0o500); chmodErr != nil {
-			t.Fatal(chmodErr)
-		}
+		failWrite.Store(true)
 		return "Approved PR #42", nil
 	})
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	if err == nil {
-		t.Fatal("expected persist failure on final receipt write")
+	if !errors.Is(err, injectedErr) {
+		t.Fatalf("expected injected persist failure on final receipt write, got %v", err)
 	}
-	if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
-		t.Fatal(chmodErr)
+	if writes.Load() != 2 {
+		t.Fatalf("write attempts = %d, want 2 (pending persist + failed done persist)", writes.Load())
 	}
+	failWrite.Store(false)
 	_, retryErr := store.commit("req-rollback", key, func() (string, error) {
 		called++
 		return "Approved PR #42", nil
@@ -415,6 +425,14 @@ func TestSecurityReceiptPersistFailureRollsBackMemory(t *testing.T) {
 	}
 	if called != 1 {
 		t.Fatalf("fn called %d times, want 1", called)
+	}
+	// Reload from disk to confirm on-disk receipt remained pending and aligned with memory.
+	reloaded, err := openWriteStore(dir)
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	if got := reloaded.entries["req-rollback"].Status; got != "pending" {
+		t.Fatalf("reloaded receipt status = %q, want pending", got)
 	}
 }
 
@@ -711,4 +729,193 @@ func TestSecurityConcurrentInitAndReadsNoRace(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+func TestSecurityStrictJSONUnicodeSimpleFoldAndNestedReceipts(t *testing.T) {
+	// 1. Direct checkStrictJSONObject must reject Unicode simple-fold collisions
+	// matching Go encoding/json (unicode.SimpleFold / strings.EqualFold):
+	// U+017F (ſ -> s/S), U+212A (K -> k/K), U+00B5 (µ -> μ/Μ), U+03C2 (ς -> σ/Σ).
+	foldedCollisions := []struct {
+		name string
+		raw  string
+	}{
+		{"long_s_single", `{"s":1,"` + "\u017f" + `":2}`},
+		{"long_s_args", `{"args":{},"arg` + "\u017f" + `":{}}`},
+		{"long_s_start", `{"start":0,"` + "\u017f" + `tart":50}`},
+		{"long_s_escaped", `{"start":0,"\u017ftart":50}`},
+		{"kelvin_key", `{"key":"a","` + "\u212a" + `ey":"b"}`},
+		{"kelvin_escaped", `{"key":"a","\u212aey":"b"}`},
+		{"long_s_and_upper", `{"START":0,"` + "\u017f" + `tart":50}`},
+		{"kelvin_and_upper", `{"KEY":"a","` + "\u212a" + `ey":"b"}`},
+		{"micro_vs_greek_mu", `{"` + "\u00b5" + `":"1","` + "\u03bc" + `":"2"}`},
+		{"final_vs_small_sigma", `{"` + "\u03c3" + `":"1","` + "\u03c2" + `":"2"}`},
+		{"nested_long_s", `{"outer":{"start":0,"` + "\u017f" + `tart":50}}`},
+		{"nested_kelvin", `{"outer":{"key":"a","` + "\u212a" + `ey":"b"}}`},
+	}
+	for _, tc := range foldedCollisions {
+		t.Run("strict/"+tc.name, func(t *testing.T) {
+			if err := checkStrictJSONObject([]byte(tc.raw), maxArgsBytes, true, false); err == nil {
+				t.Errorf("checkStrictJSONObject(caseInsensitive=true, lowercaseKeysOnly=false) accepted folded duplicate %s", tc.raw)
+			}
+			if err := checkStrictJSONObject([]byte(tc.raw), maxArgsBytes, true, true); err == nil {
+				t.Errorf("checkStrictJSONObject(caseInsensitive=true, lowercaseKeysOnly=true) accepted folded duplicate %s", tc.raw)
+			}
+		})
+	}
+
+	// 2. Single non-ASCII Unicode simple-fold keys at top level must be rejected
+	// when lowercaseKeysOnly=true so encoding/json cannot fold them onto lowercase ASCII tags.
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{"single_long_s", `{"project":"ENG","repo":"reader","` + "\u017f" + `tart":50}`},
+		{"single_kelvin", `{"` + "\u212a" + `ey":"val"}`},
+	} {
+		t.Run("lowercase/"+tc.name, func(t *testing.T) {
+			if err := checkStrictJSONObject([]byte(tc.raw), maxArgsBytes, true, true); err == nil {
+				t.Errorf("checkStrictJSONObject(lowercaseKeysOnly=true) accepted non-canonical key %s", tc.raw)
+			}
+		})
+	}
+
+	// 3. End-to-end tool call, connector envelope, and page state must reject folded keys.
+	f := newFakeBitbucket(t)
+	a := f.app()
+	if _, err := a.callTool(t.Context(), "bitbucket_prs", json.RawMessage(`{"project":"ENG","repo":"reader","start":0,"`+"\u017f"+`tart":50}`)); err == nil {
+		t.Errorf("callTool accepted Unicode-folded duplicate start key")
+	}
+	if _, err := a.callTool(t.Context(), "bitbucket_prs", json.RawMessage(`{"project":"ENG","repo":"reader","`+"\u017f"+`tart":50}`)); err == nil {
+		t.Errorf("callTool accepted single Unicode-folded start key")
+	}
+	envDupReqID := `{"contribution":"bitbucket","request_id":"req-1","reque` + "\u017f" + `t_id":"req-2","name":"bitbucket_approve","args":{"project":"ENG","repo":"reader","id":42}}`
+	if _, err := a.connector(t.Context(), "actions.do", json.RawMessage(envDupReqID)); err == nil {
+		t.Errorf("connector accepted Unicode-folded duplicate request_id")
+	}
+	envDupArgs := `{"contribution":"bitbucket","name":"bitbucket_prs","args":{"project":"ENG","repo":"reader"},"arg` + "\u017f" + `":{"project":"OTHER","repo":"evil"}}`
+	if _, err := a.connector(t.Context(), "tools.call", json.RawMessage(envDupArgs)); err == nil {
+		t.Errorf("connector accepted Unicode-folded duplicate args key")
+	}
+	if _, err := a.render(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{State: `{"p":"ENG","r":"reader","s":0,"` + "\u017f" + `":50}`}}); err == nil {
+		t.Errorf("render accepted Unicode-folded duplicate page state key")
+	}
+	if _, err := a.render(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{State: `{"p":"ENG","r":"reader","` + "\u017f" + `":50}`}}); err == nil {
+		t.Errorf("render accepted single Unicode-folded page state key")
+	}
+
+	// 4. Persistent write store must reject ASCII-case and Unicode simple-fold duplicate
+	// nested struct fields while preserving distinct case-sensitive top-level request_ids.
+	for name, payload := range map[string]string{
+		"upper_status":  `{"r1":{"key":"k","status":"pending","STATUS":"done"}}`,
+		"long_s_status": `{"r1":{"key":"k","status":"pending","` + "\u017f" + `tatus":"done"}}`,
+		"kelvin_key":    `{"r1":{"key":"k1","` + "\u212a" + `ey":"k2","status":"done"}}`,
+	} {
+		t.Run("store/"+name, func(t *testing.T) {
+			d := t.TempDir()
+			if err := os.WriteFile(filepath.Join(d, "write-receipts.json"), []byte(payload), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := openWriteStore(d); err == nil {
+				t.Errorf("openWriteStore accepted folded duplicate nested field %s", name)
+			}
+		})
+	}
+	validStoreDir := t.TempDir()
+	validPayload := `{"req-s":{"key":"k1","status":"done"},"req-` + "\u017f" + `":{"key":"k2","status":"done"},"REQ-S":{"key":"k3","status":"done"}}`
+	if err := os.WriteFile(filepath.Join(validStoreDir, "write-receipts.json"), []byte(validPayload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := openWriteStore(validStoreDir)
+	if err != nil {
+		t.Fatalf("openWriteStore rejected distinct case-sensitive top-level request_ids: %v", err)
+	}
+	if len(st.entries) != 3 {
+		t.Fatalf("expected 3 distinct top-level receipts, got %d", len(st.entries))
+	}
+
+	// 5. Distinct non-colliding Unicode keys remain valid.
+	if err := checkStrictJSONObject([]byte(`{"alpha":"1","beta":"2","`+"\u03b1"+`":"3","`+"\u03b2"+`":"4"}`), maxArgsBytes, true, false); err != nil {
+		t.Errorf("checkStrictJSONObject rejected distinct Unicode keys: %v", err)
+	}
+
+	// 6. Exhaustive check over the entire Unicode simple-fold space with anti-vacuity assertions.
+	var (
+		orbitsChecked     int
+		nonToLowerPairs   int
+		asciiFoldedTested int
+	)
+	canonicalByOrbit := map[rune]rune{}
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if unicode.SimpleFold(r) == r {
+			continue
+		}
+		orbitsChecked++
+		rep := foldRune(r)
+		if prev, ok := canonicalByOrbit[rep]; ok && !strings.EqualFold(string(prev), string(r)) {
+			t.Fatalf("foldRune collision across non-EqualFold runes U+%04X and U+%04X -> U+%04X", prev, r, rep)
+		}
+		canonicalByOrbit[rep] = r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if !strings.EqualFold(string(r), string(f)) {
+				t.Fatalf("SimpleFold runes U+%04X and U+%04X not EqualFold", r, f)
+			}
+			if foldJSONKey(string(r)) != foldJSONKey(string(f)) {
+				t.Fatalf("foldJSONKey mismatch for EqualFold pair U+%04X vs U+%04X", r, f)
+			}
+			if strings.ToLower(string(r)) != strings.ToLower(string(f)) {
+				nonToLowerPairs++
+				rawPair := []byte(`{` + string(mustJSONString(t, string(r))) + `:"1",` + string(mustJSONString(t, string(f))) + `:"2"}`)
+				if err := checkStrictJSONObject(rawPair, maxArgsBytes, true, false); err == nil {
+					t.Fatalf("checkStrictJSONObject accepted non-ToLower EqualFold pair U+%04X / U+%04X", r, f)
+				}
+			}
+			if f >= 'a' && f <= 'z' && r > unicode.MaxASCII {
+				asciiFoldedTested++
+				keyA := "x" + string(f)
+				keyB := "x" + string(r)
+				pair := []byte(`{` + string(mustJSONString(t, keyA)) + `:"1",` + string(mustJSONString(t, keyB)) + `:"2"}`)
+				if err := checkStrictJSONObject(pair, maxArgsBytes, true, false); err == nil {
+					t.Fatalf("accepted ASCII+Unicode folded duplicate %q / %q", keyA, keyB)
+				}
+				single := []byte(`{` + string(mustJSONString(t, keyB)) + `:"1"}`)
+				if err := checkStrictJSONObject(single, maxArgsBytes, true, true); err == nil {
+					t.Fatalf("lowercaseKeysOnly accepted non-ASCII ASCII-folding key %q (U+%04X)", keyB, r)
+				}
+			}
+		}
+	}
+	if orbitsChecked == 0 || nonToLowerPairs == 0 || asciiFoldedTested < 2 {
+		t.Fatalf("anti-vacuity failure: orbits=%d nonToLowerPairs=%d asciiFolded=%d",
+			orbitsChecked, nonToLowerPairs, asciiFoldedTested)
+	}
+}
+
+func mustJSONString(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestSecurityReinitEmptyClearsPreviousCredentials(t *testing.T) {
+	f := newFakeBitbucket(t)
+	a := f.app()
+	if a.status()["state"] != "ok" {
+		t.Fatalf("expected ok before clearing config, got %+v", a.status())
+	}
+	emptyIn := &ext.Init{InitializeParams: wire.InitializeParams{
+		Config:  json.RawMessage(`{"instance_url":""}`),
+		Secrets: map[string]string{},
+	}}
+	if _, err := a.init(t.Context(), emptyIn, nil); err != nil {
+		t.Fatalf("empty re-init failed: %v", err)
+	}
+	if got := a.status()["state"]; got != "not_configured" {
+		t.Fatalf("expected not_configured after clearing config, got %+v", a.status())
+	}
+	if _, err := a.callTool(t.Context(), "bitbucket_prs", json.RawMessage(`{"project":"ENG","repo":"reader"}`)); !errors.Is(err, errNotConfigured) {
+		t.Fatalf("expected errNotConfigured after clearing config, got %v", err)
+	}
 }
