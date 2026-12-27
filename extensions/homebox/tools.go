@@ -25,6 +25,8 @@ var readTools = []tool{
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}}},
 	{Name: "homebox_tags", Description: "List accessible Homebox tags and exact UUIDs for confirmed item creation.",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}}},
+	warrantyDefinition(false),
+	warrantyDefinition(true),
 }
 
 var actionTools = []tool{
@@ -51,6 +53,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		return "", errors.New("Homebox is not initialized")
 	}
 	switch name {
+	case warrantyDatesTool, warrantyCalendarTool:
+		return a.warrantyTool(ctx, c, raw, name == warrantyCalendarTool)
 	case "homebox_search":
 		var in searchArgs
 		if err := decodeArgsObject(raw, &in); err != nil {

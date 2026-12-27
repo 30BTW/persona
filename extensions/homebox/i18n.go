@@ -47,3 +47,11 @@ func textsFor(locale string) *texts {
 	}
 	return locales["en"]
 }
+
+// Calendar labels leave the conversation, so they carry an explicit locale
+// and a generic numbered fallback when names were not requested.
+var warrantyLabels = map[string]struct{ review, item string }{
+	"en":      {"Review warranty record", "Item %d"},
+	"zh-Hans": {"核对保修记录", "物品 %d"},
+	"ja":      {"保証記録を確認", "品目 %d"},
+}

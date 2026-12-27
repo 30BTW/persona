@@ -185,6 +185,11 @@
   then test that an import still finds only the original booking. Validate the
   reverse label in every field language. It has a shorter limit than a field name.
 
+- Homebox entity summaries omit warranty fields (#45149). Request details
+  only for the chosen IDs. A missing lifetime flag cannot establish that a
+  dated record is eligible. Verify the same selection on export and test a
+  connection replacement during a read, a leap day and a multiline label.
+
 - Keep hub calls outside the usage store lock (#42218). A pending notification or quota lookup
   can otherwise block a local card. In tests, have the fake hub wait for a local read before replying.
 

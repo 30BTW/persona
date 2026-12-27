@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +29,7 @@ var (
 
 type client struct {
 	base, token string
+	reviewScope string // Discard outstanding warranty previews on any connection replacement.
 	http        *http.Client
 }
 
@@ -36,7 +38,7 @@ func newClient(base, token string) *client {
 	if base != "" && !strings.HasSuffix(base, "/api") {
 		base += "/api"
 	}
-	return &client{base: base, token: strings.TrimSpace(token), http: &http.Client{
+	return &client{base: base, token: strings.TrimSpace(token), reviewScope: rand.Text(), http: &http.Client{
 		Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 }
