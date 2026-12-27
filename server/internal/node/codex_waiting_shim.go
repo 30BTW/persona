@@ -112,6 +112,9 @@ func (n *Node) waitCodexBox(ctx context.Context, pane string, maxWait time.Durat
 		if codexstart.SignInScreen(text) { // no input box comes before someone signs in (codex_start.go)
 			return codexNotLoggedIn()
 		}
+		if screen.CodexHooksReview(text) {
+			return codexHooksReview(ctx)
+		}
 		if n.answerCodexStartDialog(ctx, pane, text) {
 			continue
 		}

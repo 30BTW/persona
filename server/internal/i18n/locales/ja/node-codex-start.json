@@ -8,6 +8,7 @@
   "no_box": "コンピューターの新しいタブで Codex を起動しましたが、{seconds} 秒以内に入力欄が表示されませんでした。",
   "no_box_here": "選んだペインで Codex を起動しましたが、{seconds} 秒以内に入力欄が表示されませんでした。ペインはそのままです。",
   "not_logged_in": "コンピューターの Codex にサインインしていません。Codex がサインイン画面で止まったため、エージェントは起動していません。そのコンピューターのターミナルで codex login を実行してから、エージェントをもう一度起動してください。",
+  "hooks_review": "Codex が入力欄の前に「Hooks need review」の確認画面で止まったため、エージェントは起動していません。コンピューター上の Codex で hooks を確認してから、エージェントをもう一度起動してください。",
   "paste_unconfirmed": "Codex の入力欄で最初のメッセージを確認できませんでした（{view}）。Enter は押していません。",
   "session_cleanup_failed": "起動に失敗したペインは閉じましたが、セッションをアーカイブできませんでした：{reason}",
   "wrapper_remote": "Codex は起動していません：{script} が --remote を渡しており、セッションが Persona から追跡できない別の app-server で動きます。スクリプトから --remote を削除して、もう一度起動してください。",
