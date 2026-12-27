@@ -3038,14 +3038,18 @@ once and nothing is lost.
 Web-only, browser-local experiment under Settings › Labs › Knowledge, off by default. Its choice is stored in this
 browser under `persona.labs.project_workspace` (`1` on, `0` explicitly off; Reset removes the key and returns to off);
 no build-time or owner-specific default exists, and nothing is written to the hub for the switch. While on, the existing
-**Knowledge** entry in a direction chat's header and More menu becomes the linked project's contextual target (its label
-shows the project name and it opens that project's detail), the current row in **Project & notes** opens the same
-detail, and a project detail offers Overview / Workspace / Activity / Related tabs, a rename action and a link back to
-the direction; the one-click Ask Persona send is removed from the project surface and task lessons are collapsed under
-Activity. The Knowledge entry keeps its registered placement; no new header slot is added. Turning the switch off
-restores the original UI immediately, performs no workspace-index read, and leaves bindings, notes and files untouched.
+**Knowledge** entry in a direction chat's header and More menu keeps its **Knowledge** label and book icon and its
+registered placement; when the direction is bound to a project it opens that project's detail, otherwise the Knowledge
+home. The current row in **Project & notes** opens the same detail, and a project detail offers Overview / Workspace /
+Activity / Related tabs, a rename action and a link back to the direction; the one-click Ask Persona send is removed from
+the project surface and task lessons are collapsed under Activity. The project list can be collapsed from the detail
+header on wide (`@3xl`) layouts; that toggle is local to the current page and is neither persisted nor a global pin, and
+narrow layouts keep the existing pane navigation. In a direction header, the idle and stopped (`offline`) states are shown
+as a small neutral target icon whose tooltip keeps the precise state, while starting, working and other live states keep
+concise status text; with the switch off the previous pill is unchanged. Turning the switch off restores the original UI
+immediately, performs no workspace read, and leaves bindings, notes and files untouched.
 
-The workspace itself is optional and file-backed. With the trial on, the Web client reads exactly one file,
+The workspace itself is optional and file-backed. With the trial on, the Web client first reads
 `<assistant working directory>/workspaces/projects.json`, on the computer of the currently selected assistant, through
 the existing machine file endpoint and its owner/manager headers; another assistant, manager or owner never supplies a
 folder. The file is a JSON array of direction descriptors with this minimal shape (the example is fictitious):
@@ -3063,11 +3067,34 @@ folder. The file is a JSON array of direction descriptors with this minimal shap
 
 `project` must equal the knowledge-base project slug shown in the page; `direction_id` is the direction conversation
 id; `folder` is a relative path matching `<group>/directions/<name>` (letters, digits, `_` and `-` only), so absolute
-paths, `..` and extra file segments are rejected. Only descriptors matching the open project are shown, and only
-`CURRENT.md`, `DECISIONS.md`, `INDEX.md`, `FILES.md` and, for expanded cards, `WORKER.md` inside that folder are opened
-in the existing file panel. A missing, unreadable or malformed index shows an unavailable state with Retry; an index
-with no matching descriptor shows an honest "not linked yet" empty state. The file is never uploaded, generated or
-modified by the trial, and no directory listing or other file is read.
+paths, `..` and extra file segments are rejected. Only descriptors matching the open project are shown.
+
+Each descriptor owns a folder under `<cwd>/workspaces/<folder>`. The Overview tab reads that folder's `CURRENT.md` and
+`DECISIONS.md` only while the tab is mounted and shows at most two plain-text excerpts in their original order (heading,
+table, link and code lines are skipped; decisions prefer bullet lines), with an **Open source** link to the raw file in
+the existing file panel. The Workspace tab reads `FILES.md`, the generated local artifact index, only while mounted. Its
+recognized shape is a `## <category>` heading followed by one link per line:
+
+```markdown
+## Plans
+- [Walk plan](./topics/plans/files/walk.md) · 2026-12-26
+## Proof
+- [Route photo](./topics/proof/files/route.png) · 2026-12-27
+```
+
+Only links matching `./topics/<category>/files/<file>` are listed; the title is the link text, the type is the file
+extension and the date is the trailing `YYYY-MM-DD`. External URLs, `../` and absolute paths, other directories, and
+entries whose path contains `..` are ignored, so Markdown can never supply an arbitrary file target; every recognized
+entry is opened in the existing file panel, with `topics/` snapshots opened read-only. Categories are collapsible and
+search filters by title, type, category or date (a matching category reveals all its files); the search and collapse
+state are local. The shortcut row still opens `CURRENT.md`, `DECISIONS.md`, `INDEX.md`, `FILES.md` and, for expanded
+cards, `WORKER.md` directly, and **Open folder** opens the workspace folder in the file manager; an unrecognized or
+missing `FILES.md` keeps the raw index reachable through its shortcut. While the index loads the tab shows a loading
+state; a missing, unreadable or empty index shows the "No file preview available" empty state instead of guessing.
+Reads are aborted when the tab unmounts or the assistant, project or descriptor changes, so stale responses never render
+into a later project. The projects index failure keeps its unavailable state with Retry; an index with no matching
+descriptor shows an honest "not linked yet" empty state. No directory listing is performed, files of other directions are
+never read implicitly, and the index is never uploaded, generated or modified by the trial.
 
 **Expand main chat tasks in the sidebar** (#22401) is no longer in Labs: #29760 replaced it with **Expand tasks & agents
 in sidebar** under Settings › Appearance › Icons & Navigation (`web/src/lib/sidebar-conversation-tree.ts`), on by default

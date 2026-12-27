@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { projectDesks } from "./ProjectWorkspace";
+import { briefLines, materialGroups } from "./project-materials";
 import { projectWorkspaceSource } from "../../lib/labs-project-workspace";
 import { CONFIGURATION_VERSION } from "../../lib/configuration/contract";
 
@@ -64,5 +65,18 @@ describe("Project workspace pilot", () => {
       changes: { project_workspace: true },
     })).rejects.toMatchObject({ code: "configuration_conflict" });
     expect(localStorage.getItem(storageKey)).toBeNull();
+  });
+});
+
+describe("Project reading and browsing", () => {
+  it("separates a short overview from links and keeps decision order", () => {
+    expect(briefLines("# Goal\n\n**Planning** a walk\n[Files](./FILES.md)", false)).toEqual(["Planning a walk"]);
+    expect(briefLines("## Decisions\nBackground\n- Walk\n- Take the train\n- Pack", true)).toEqual(["Walk", "Take the train"]);
+  });
+  it("only lists local snapshot links in named groups", () => {
+    const groups = materialGroups("## Plans\n- [Plan](./topics/design/files/路线.md) · 2026-12-26\n## Proof\n- [Test](./topics/proof/files/v2.png)\n- [Other](../shared.md)\n- [Bad](./topics/x/files/../key)\n- [Web](https://example.com/)\n- [Bad](./topics/../files/secret)");
+    expect(groups.map(({ name, files }) => [name, files.length])).toEqual([["Plans", 1], ["Proof", 1]]);
+    expect(groups[0].files[0]).toMatchObject({ date: "2026-12-26", type: "MD", title: "Plan" });
+    expect(materialGroups("unknown")).toEqual([]);
   });
 });

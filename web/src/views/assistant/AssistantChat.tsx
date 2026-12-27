@@ -96,7 +96,7 @@ export function useAssistantMenu(session: Session | undefined, row?: { scope: nu
   const title = !isMain && session.title && session.title !== "Claude Code" ? session.title : undefined;
   const items: MenuItem[] = [
     { key: "profile", label: t("assistant-assistantchat.details"), icon: "person", onSelect: () => navigate({ name: "profile" }) } satisfies HeaderMenuItem<"profile">,
-    { key: "kb", label: binding?.project ? (binding.name || binding.project) : t("assistant-assistantchat.knowledge"), icon: "book", onSelect: () => navigate(binding?.project ? { name: "kb", kind: "projects", id: binding.project } : { name: "kb" }) },
+    { key: "kb", label: t("assistant-assistantchat.knowledge"), icon: "book", onSelect: () => navigate(binding?.project ? { name: "kb", kind: "projects", id: binding.project } : { name: "kb" }) },
     ...(assistant?.main && !isMain ? [{ key: "main", label: t("assistant-assistantchat.back_to_main"), icon: "home" as const, onSelect: () => navigate(conversationPage(assistant.main!, assistant.machine_id, shownManager())) } satisfies HeaderMenuItem<"main">] : []),
     ...(!isMain && !isBackgroundSupervisor(assistant, session.session_id) ? [conversationArchiveItem(session)] : []),
     // The knowledge-base project its new tasks go into (#31854); the main chat hands out every kind of work, so it has none.
