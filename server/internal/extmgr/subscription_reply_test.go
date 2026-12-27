@@ -34,7 +34,7 @@ func TestASubscriptionsRowIsRepliedToThroughItsConnector(t *testing.T) {
 	if _, err := store.CommitRun(ctx, subscriptions.RunCommit{Sub: sub, Revision: 1, Items: items, Now: now}); err != nil {
 		t.Fatal(err)
 	}
-	h.subs = subscriptions.New(h.subscriptionOptions(store))
+	h.subs.Use(subscriptions.New(h.subscriptionOptions(store)))
 	reply := func(source string, r connector.InboxReply) error {
 		raw, _ := json.Marshal(map[string]any{"source": source, "reply": r})
 		_, handled, err := h.AppCall(ctx, assistantwire.AppCall{AppID: assistantwire.AppInbox, Method: assistantwire.InboxReply, Params: raw})

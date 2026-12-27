@@ -43,24 +43,23 @@ func TestInboxVisibilityReview12UnsupportedSourceIsolatesSubscriptions(t *testin
 			if err := h.addConnector(ordinary); err != nil {
 				t.Fatal(err)
 			}
-			h.subs = subscriptions.New(h.subscriptionOptions(subscriptions.NewMemStore()))
-			h.subsLive.Store(h.subs)
+			h.subs.Use(subscriptions.New(h.subscriptionOptions(subscriptions.NewMemStore())))
 			recipe := subscriptions.Recipe{Mode: wire.ConnectorSubscriptionModeThings, Tool: subscriptions.InboxThingsTool,
 				ItemsPath: "$.things", Kind: "sub_message", GroupBy: "thread"}
-			blockedSub, err := h.subs.Migrate(ctx, subscriptions.Migration{Connector: blocked.id, Source: blocked.id, Label: "Synthetic blocked", Recipe: recipe}, true, subscriptions.Actor{})
+			blockedSub, err := h.Subscriptions().Migrate(ctx, subscriptions.Migration{Connector: blocked.id, Source: blocked.id, Label: "Synthetic blocked", Recipe: recipe}, true, subscriptions.Actor{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			ordinarySub, err := h.subs.Migrate(ctx, subscriptions.Migration{Connector: ordinary.id, Source: ordinary.id, Label: "Synthetic ordinary", Recipe: recipe}, true, subscriptions.Actor{})
+			ordinarySub, err := h.Subscriptions().Migrate(ctx, subscriptions.Migration{Connector: ordinary.id, Source: ordinary.id, Label: "Synthetic ordinary", Recipe: recipe}, true, subscriptions.Actor{})
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, sub := range []subscriptions.Subscription{blockedSub, ordinarySub} {
-				if _, err := h.subs.RunNow(ctx, sub.ID, subscriptions.Actor{}); err != nil {
+				if _, err := h.Subscriptions().RunNow(ctx, sub.ID, subscriptions.Actor{}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			h.subs.RunDue(ctx)
+			h.Subscriptions().RunDue(ctx)
 			if blocked.collects != 1 || ordinary.collects != 1 {
 				t.Fatalf("baseline subscription reads: blocked=%d ordinary=%d, want one each", blocked.collects, ordinary.collects)
 			}
@@ -70,29 +69,29 @@ func TestInboxVisibilityReview12UnsupportedSourceIsolatesSubscriptions(t *testin
 				selected = blockedSub.ID
 			}
 			h.cfg.Inbox.Visibility = &assistantwire.InboxVisibilityConfig{Sources: []string{selected}, DirectChats: true}
-			if info, ok := (subscriptionConnectors{h}).Find(ctx, ordinary.id); !ok || !info.Enabled {
+			if info, ok := h.sources().Connectors().Find(ctx, ordinary.id); !ok || !info.Enabled {
 				t.Errorf("unrelated subscription connector was globally disabled: %+v", info)
 			}
 			if !selectSubscriptionID {
-				if info, ok := (subscriptionConnectors{h}).Find(ctx, blocked.id); !ok || info.Enabled {
+				if info, ok := h.sources().Connectors().Find(ctx, blocked.id); !ok || info.Enabled {
 					t.Errorf("selected unsupported backing connector remained ready: %+v", info)
 				}
 			}
 
 			beforeBlocked, beforeOrdinary := blocked.collects, ordinary.collects
 			for _, sub := range []subscriptions.Subscription{blockedSub, ordinarySub} {
-				if _, err := h.subs.RunNow(ctx, sub.ID, subscriptions.Actor{}); err != nil {
+				if _, err := h.Subscriptions().RunNow(ctx, sub.ID, subscriptions.Actor{}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			h.subs.RunDue(ctx)
+			h.Subscriptions().RunDue(ctx)
 			if blocked.collects != beforeBlocked {
 				t.Errorf("selected unsupported subscription made %d body reads", blocked.collects-beforeBlocked)
 			}
 			if ordinary.collects != beforeOrdinary+1 {
 				t.Errorf("unrelated scheduled subscription reads = %d, want one", ordinary.collects-beforeOrdinary)
 			}
-			dryRun, err := h.subs.DryRun(ctx, subscriptions.DryRunRequest{ID: ordinarySub.ID})
+			dryRun, err := h.Subscriptions().DryRun(ctx, subscriptions.DryRunRequest{ID: ordinarySub.ID})
 			if err != nil || dryRun.Error != nil {
 				t.Errorf("unrelated subscription dry run was blocked: err=%v problem=%+v", err, dryRun.Error)
 			}

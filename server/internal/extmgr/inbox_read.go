@@ -120,7 +120,7 @@ func (h *Manager) readMail(ctx context.Context) (*assistantwire.InboxMailRead, c
 			round.note(connectorwire.SyncInboxSummaries, a.ID, summaries)
 		}
 		round.note(connectorwire.SyncInboxAccount, a.ID, code)
-		h.inboxReads.note("mail:"+a.ID.String(), now, string(code))
+		h.inboxReads.Note("mail:"+a.ID.String(), now, string(code))
 		if code != "" {
 			out.Failed = append(out.Failed, assistantwire.InboxMailFailed{ID: a.ID.String(), Email: a.Email, ReadError: string(code)})
 		}
@@ -228,13 +228,10 @@ func mailAddresses(list []mailwire.Address) []assistantwire.MailAddress {
 func (h *Manager) readConnectors(ctx context.Context, only ...string) []assistantwire.InboxSource {
 	out := []assistantwire.InboxSource{}
 	h.reconcileIMessageAI(ctx)
-	migrated := map[string]bool{}
-	if subs := h.subsLive.Load(); subs != nil {
-		var err error
-		if migrated, err = subs.Migrated(ctx); err != nil {
-			h.logf("inbox: migrated sources: %v", err)
-			return out // which built-ins to read is not known: none this round, rather than one twice
-		}
+	migrated, err := h.subs.Migrated(ctx)
+	if err != nil {
+		h.logf("inbox: migrated sources: %v", err)
+		return out // which built-ins to read is not known: none this round, rather than one twice
 	}
 	for _, c := range h.connectors.All() {
 		if len(only) > 0 && !slices.Contains(only, c.ID()) {
@@ -265,11 +262,11 @@ func (h *Manager) readConnectors(ctx context.Context, only ...string) []assistan
 		if err != nil {
 			h.logf("inbox: %s: %v", c.ID(), err)
 			src.ReadError = readErrorOf(err) // the manager keeps what it had and the apps say it is behind
-			h.inboxReads.note(c.ID(), time.Now(), src.ReadError)
+			h.inboxReads.Note(c.ID(), time.Now(), src.ReadError)
 			out = append(out, src)
 			continue
 		}
-		h.inboxReads.note(c.ID(), time.Now(), "")
+		h.inboxReads.Note(c.ID(), time.Now(), "")
 		h.vetThings(c, things)
 		src.Things = things
 		withAbilities(&src, c)

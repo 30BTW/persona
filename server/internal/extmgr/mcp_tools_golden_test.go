@@ -65,8 +65,8 @@ func TestGoldenConnectorTools(t *testing.T) {
 		return string(b) + "\n"
 	}
 	h.mail = testMail(t) // Tools() reads nothing from the service
-	// Subscriptions run in every manager: their tools are the assistant's (subscription_tools.go).
-	h.subs = subscriptions.New(subscriptions.Options{Store: subscriptions.NewMemStore(), Connectors: subscriptionConnectors{h}})
+	// Subscriptions run in every manager: their tools are the assistant's (sourcesubs/tools.go).
+	h.subs.Use(subscriptions.New(subscriptions.Options{Store: subscriptions.NewMemStore(), Connectors: h.sources().Connectors()}))
 	register := func() { // the connectors as the manager registers them (mail's and Feishu's tools come from them)
 		h.connectors = connector.NewRegistry(nil)
 		h.registerConnectors()

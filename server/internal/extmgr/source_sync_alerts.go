@@ -10,7 +10,6 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
-	"github.com/nwverse/persona/server/internal/subscriptions"
 )
 
 // SourceSyncIncidents reads durable health without calling provider APIs or
@@ -41,18 +40,11 @@ func (h *Manager) SourceSyncIncidents(ctx context.Context) ([]connectorwire.Sync
 			out = append(out, incidents...)
 		}
 	}
-	if subs := h.subsLive.Load(); subs != nil {
-		list, _, err := subs.List(ctx, subscriptions.Filter{})
-		if err != nil {
-			readErr = errors.Join(readErr, err)
-		}
-		for _, sub := range list {
-			if incident, ok := h.subscriptionIncident(sub, h.sourceHealthTime()); ok {
-				out = append(out, incident)
-			}
-		}
+	incidents, err := h.sources().Incidents(ctx, h.sourceHealthTime)
+	if err != nil {
+		readErr = errors.Join(readErr, err)
 	}
-	return out, readErr
+	return append(out, incidents...), readErr
 }
 
 type localSourceSync interface {
@@ -86,20 +78,6 @@ func (h *Manager) mailIncidents(state mailSyncState) []connectorwire.SyncInciden
 			OutageSince: state.Outages[record.Subject]})
 	}
 	return out
-}
-
-func (h *Manager) subscriptionIncident(sub subscriptions.Subscription, at time.Time) (connectorwire.SyncIncident, bool) {
-	_, migrated := subscriptions.MigratedFrom(sub)
-	inbox := (sub.ToInbox || migrated) && (!migrated || h.connectors.Feeds(sub.Connector, connector.FeedInbox))
-	archive := sub.ToKB && !h.kbOff() && !h.kbReadOnly()
-	if subscriptions.IsPush(sub) || h.connectors.Get(sub.Connector) == nil || !h.connectors.Enabled(sub.Connector) || !h.inboxVisibilitySubscriptionAllowed(sub.ID, sub.Connector) || !inbox && !archive {
-		return connectorwire.SyncIncident{}, false
-	}
-	health := sub.SyncHealthAt(at)
-	if health == nil {
-		return connectorwire.SyncIncident{}, false
-	}
-	return connectorwire.SyncIncident{Source: sub.ID, Category: connectorwire.SyncCategorySubscription, Health: *health, BlocksInbox: inbox && migrated, InboxSince: health.FailureSince}, true
 }
 
 // QueueSourceSyncNotices reserves each source's notices on the same row that
@@ -147,25 +125,7 @@ func (h *Manager) QueueSourceSyncNotices(ctx context.Context, at time.Time, buil
 			}
 		}
 	}
-	if subs := h.subsLive.Load(); subs != nil {
-		list, _, err := subs.List(ctx, subscriptions.Filter{})
-		if err != nil {
-			return err
-		}
-		for _, sub := range list {
-			incident, ok := h.subscriptionIncident(sub, at)
-			if !ok || len(connectorwire.SyncNotices([]connectorwire.SyncIncident{incident}, at, true)) == 0 {
-				continue
-			}
-			project := func(current subscriptions.Subscription) (connectorwire.SyncIncident, bool) {
-				return h.subscriptionIncident(current, at)
-			}
-			if err := subs.QueueSyncNotices(ctx, sub.ID, at, project, build); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return h.sources().QueueNotices(ctx, at, build)
 }
 
 type sourceSyncNoticeStore interface {

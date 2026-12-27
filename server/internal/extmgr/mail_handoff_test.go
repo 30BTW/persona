@@ -186,7 +186,7 @@ func TestMailStandardHandoffPostgres(t *testing.T) {
 		startHostedMail(m)
 		opts := m.subscriptionOptions(subscriptions.NewDBStore(store))
 		opts.Clock = clock
-		m.subs = subscriptions.New(opts)
+		m.subs.Use(subscriptions.New(opts))
 	}
 	start(h)
 	t.Cleanup(func() { stopHostedMail(h) })
@@ -263,16 +263,16 @@ func TestMailStandardHandoffPostgres(t *testing.T) {
 		cursor = next
 		if subID == "" {
 			recipe := subscriptions.Recipe{Mode: "items", Tool: "search", Args: json.RawMessage(`{"account_id":"acc1","mailbox":"Rules #v","query":"invoice"}`), ItemsPath: "$.messages", Fields: &connector.SubscriptionFields{ID: "$.id", Title: "$.title", Sender: "$.sender", Time: "$.time", Body: "$.body"}, Kind: "sub_mail", GroupBy: "source"}
-			sub, err := h.subs.Create(ctx, subscriptions.CreateRequest{Connector: id, Source: id, Recipe: &recipe}, subscriptions.Actor{})
+			sub, err := h.Subscriptions().Create(ctx, subscriptions.CreateRequest{Connector: id, Source: id, Recipe: &recipe}, subscriptions.Actor{})
 			must(err)
 			subID = sub.ID
 			on := true
-			_, err = h.subs.Update(ctx, subID, subscriptions.Patch{Revision: sub.Revision, ToInbox: &on}, subscriptions.Actor{})
+			_, err = h.Subscriptions().Update(ctx, subID, subscriptions.Patch{Revision: sub.Revision, ToInbox: &on}, subscriptions.Actor{})
 			must(err)
 		}
 		clock.advance(time.Hour)
-		h.subs.RunDue(ctx)
-		_, runs, err := h.subs.Get(ctx, subID)
+		h.Subscriptions().RunDue(ctx)
+		_, runs, err := h.Subscriptions().Get(ctx, subID)
 		must(err)
 		if len(runs) == 0 || runs[0].New != want || runs[0].Count != 1 || runs[0].Error != nil {
 			t.Fatalf("subscription: %+v", runs)

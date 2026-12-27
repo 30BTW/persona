@@ -12,7 +12,7 @@ Tracked by #38391 unless the table says otherwise. Each move gets its own issue.
 
 | Feature | What is missing today | Notes |
 | --- | --- | --- |
-| Source subscriptions | No permission lets an extension call another connector's read-only tools. `server/internal/extmgr` also imports `internal/subscriptions` directly (for example `manager.go`, `inbox_sources.go`, `integration_reads.go`), so that use must be narrowed first | The pilot |
+| Source subscriptions | No permission lets an extension call another connector's read-only tools. `server/internal/extmgr` reaches `internal/subscriptions` through one entry, `extmgr/sourcesubs` (#44694) | The pilot |
 | Personal to-dos | Not confirmed; depends on how the task domain is split | Tracked by #19908, which describes an optional built-in module. The target here is an extension, so this waits for that split |
 | Translation, server side | An extension can already call a model (`models`). There is no generic way for the apps to ask an extension for a translation: Core owns `/api/v1/translate`, and `text_lookup` only looks up words | The translation interface stays in the apps |
 | Running code reviews | `review.run` covers one review of a plan or pending decision. There is no entry point for an extension's review to feed the acceptance check | The acceptance decision stays in Core |

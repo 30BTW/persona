@@ -64,7 +64,7 @@ func TestSubscriptionPagesFitTheAppsVersion(t *testing.T) {
 	if err := store.CreateSubscription(ctx, sub); err != nil {
 		t.Fatal(err)
 	}
-	h.subs = subscriptions.New(h.subscriptionOptions(store))
+	h.subs.Use(subscriptions.New(h.subscriptionOptions(store)))
 	mux := http.NewServeMux()
 	h.subscriptionRoutes(mux)
 	draw := func(version int) map[string]any {

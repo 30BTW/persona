@@ -87,11 +87,11 @@ func (h *Manager) connectorChanged(id string, scope connector.Scope) {
 	case connector.ScopeChats, connector.ScopeItems:
 		h.kbKick(id, scope)
 	}
-	if subs := h.subsLive.Load(); subs != nil {
+	if h.subs.Running() {
 		go func() {
 			ctx, cancel := context.WithTimeout(db.Background(context.Background()), subscriptionKickWait)
 			defer cancel()
-			subs.ConnectorChanged(ctx, id)
+			h.subs.ConnectorChanged(ctx, id)
 		}()
 	}
 }

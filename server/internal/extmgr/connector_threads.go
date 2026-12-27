@@ -23,7 +23,6 @@ import (
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/subscriptions"
 )
 
 // A connector's inbox thread opened as a conversation (connector.Threads, docs/extensions/connectors.md "Interfaces: one manifest, dispatched by declaration"): a
@@ -70,7 +69,7 @@ func (h *Manager) noConversation(ctx context.Context, id, thread string) (connec
 	if !h.modules().On(id) {
 		return page, true
 	}
-	return page, subscriptions.OwnsThread(id, thread) || h.subs != nil && h.subs.IsSubscription(ctx, id)
+	return page, h.subs.Owns(ctx, id, thread)
 }
 
 // threadUsable writes why c cannot be read now (signed out, switched off, rate limited) and says whether it can.

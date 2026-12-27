@@ -56,7 +56,7 @@ func TestGitHubSearchSubscribesItemByItem(t *testing.T) {
 	clock := &stepClock{t: start}
 	opts := h.subscriptionOptions(subscriptions.NewMemStore())
 	opts.Clock = clock
-	h.subs = subscriptions.New(opts)
+	h.subs.Use(subscriptions.New(opts))
 	ctx := context.Background()
 	mux := http.NewServeMux()
 	h.subscriptionRoutes(mux)
@@ -111,7 +111,7 @@ func TestGitHubSearchSubscribesItemByItem(t *testing.T) {
 	}
 	rows := func() []string {
 		t.Helper()
-		srcs, err := h.subs.InboxSources(ctx)
+		srcs, err := h.Subscriptions().InboxSources(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -126,7 +126,7 @@ func TestGitHubSearchSubscribesItemByItem(t *testing.T) {
 		return out
 	}
 
-	h.subs.RunDue(ctx)
+	h.Subscriptions().RunDue(ctx)
 	if run := lastRun(); run["new"] != float64(2) || run["count"] != float64(2) || run["error"] != nil {
 		t.Fatalf("first run: %v", run)
 	}
@@ -138,7 +138,7 @@ func TestGitHubSearchSubscribesItemByItem(t *testing.T) {
 	merged = 3
 	mu.Unlock()
 	clock.advance(20 * time.Minute)
-	h.subs.RunDue(ctx)
+	h.Subscriptions().RunDue(ctx)
 	if run := lastRun(); run["new"] != float64(1) || run["count"] != float64(3) || run["error"] != nil {
 		t.Fatalf("second run: %v", run)
 	}
@@ -146,7 +146,7 @@ func TestGitHubSearchSubscribesItemByItem(t *testing.T) {
 		t.Fatalf("Inbox rows after the second run: %s", got)
 	}
 	clock.advance(20 * time.Minute)
-	h.subs.RunDue(ctx)
+	h.Subscriptions().RunDue(ctx)
 	if run := lastRun(); run["new"] != float64(0) || run["count"] != float64(3) {
 		t.Fatalf("nothing new: %v", run)
 	}

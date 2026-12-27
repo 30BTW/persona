@@ -241,7 +241,7 @@ func exerciseSourceSyncMail(t *testing.T, open func() connectorSettingsStore) {
 
 func testMailSource(t *testing.T, h *Manager) subscriptionsui.Builtin {
 	t.Helper()
-	for _, src := range (builtinSources{h}).List(t.Context()) {
+	for _, src := range h.sources().Builtin().List(t.Context()) {
 		if src.ID == "mail" {
 			return src
 		}

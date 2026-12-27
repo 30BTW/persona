@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botport"
@@ -20,7 +19,6 @@ import (
 	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
-	"github.com/nwverse/persona/server/internal/subscriptions"
 )
 
 func (h *Manager) IntegrationExtensions(ctx context.Context) ([]assistantwire.IntegrationExtensionRead, error) {
@@ -332,30 +330,10 @@ func identifyIntegrationConnector(c connector.Connector, row *assistantwire.Inte
 }
 
 func (h *Manager) IntegrationSubscriptions(ctx context.Context) ([]assistantwire.IntegrationSubscriptionRead, error) {
-	if !h.ready(ctx) || h.subs == nil {
+	if !h.ready(ctx) || !h.subs.Running() {
 		return nil, errAssistantOffline
 	}
-	list, _, err := h.subs.List(ctx, subscriptions.Filter{})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]assistantwire.IntegrationSubscriptionRead, 0, len(list))
-	for _, sub := range list {
-		push := subscriptions.IsPush(sub) || sub.RecipeOrigin == subscriptions.OriginPush
-		name := firstNonEmpty(sub.Label, sub.SourceName)
-		if push && name == "" {
-			name = i18n.T(h.contextLang(ctx), "subscriptions-pages.list.push_section")
-		}
-		availability, alert := subscriptionIntegrationState(sub.State)
-		var message string
-		if alert != "" && sub.Error != nil {
-			message = strings.TrimSpace(sub.Error.Message)
-		}
-		out = append(out, assistantwire.IntegrationSubscriptionRead{ID: assistantwire.IntegrationResourceID(sub.ID), Name: name,
-			Connector: assistantwire.IntegrationResourceID(sub.Connector), Extension: assistantwire.IntegrationResourceID(sub.Extension),
-			Availability: availability, Push: push, AlertState: alert, AlertMessage: message})
-	}
-	return out, nil
+	return h.sources().Integrations(ctx)
 }
 
 // IntegrationServices describes the host registrations and their provider switches, including dormant routes
@@ -561,24 +539,5 @@ func connectorIntegrationState(st connector.Status) assistantwire.IntegrationAva
 		}
 	default:
 		return integrationUnavailable(assistantwire.IntegrationReasonRuntimeError)
-	}
-}
-
-func subscriptionIntegrationState(state string) (assistantwire.IntegrationAvailability, assistantwire.IntegrationSubscriptionAlertState) {
-	switch state {
-	case subscriptions.StateOK:
-		return integrationAvailable(), ""
-	case subscriptions.StateOff:
-		return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateDisabled}, ""
-	case subscriptions.StateNeedsRecipe:
-		return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateNeedsSetup}, assistantwire.IntegrationSubscriptionAlertStateNeedsRecipe
-	case subscriptions.StateNotConnected:
-		return integrationUnavailable(assistantwire.IntegrationReasonNotConnected), assistantwire.IntegrationSubscriptionAlertStateNotConnected
-	case subscriptions.StateRateLimited:
-		return integrationUnavailable(assistantwire.IntegrationReasonRateLimited), assistantwire.IntegrationSubscriptionAlertStateRateLimited
-	case subscriptions.StateFailing:
-		return integrationUnavailable(assistantwire.IntegrationReasonRuntimeError), assistantwire.IntegrationSubscriptionAlertStateFailing
-	default:
-		return integrationUnavailable(assistantwire.IntegrationReasonRuntimeError), ""
 	}
 }

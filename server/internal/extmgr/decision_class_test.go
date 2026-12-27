@@ -62,35 +62,6 @@ func TestApproveCardWithClassStampsInteraction(t *testing.T) {
 	}
 }
 
-func TestSubscriptionCardStampsDecisionClass(t *testing.T) {
-	var seen []proto.Interaction
-	h := &Manager{opts: Options{
-		Logf: func(string, ...any) {},
-		Ask: func(_ context.Context, ix proto.Interaction) (proto.Resolution, error) {
-			seen = append(seen, ix)
-			allow := false
-			return proto.Resolution{Allow: &allow}, nil
-		},
-	}}
-	ctx := context.Background()
-	by := asker{machine: "m1", session: "s1"}
-	if _, err := h.askSubscriptionCard(ctx, by, "Feed", "create", "Create feed", "sub1", func(context.Context) (string, error) { return "ok", nil }); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.askSubscriptionCard(ctx, by, "Feed", "delete", "Delete feed", "sub1", func(context.Context) (string, error) { return "ok", nil }); err != nil {
-		t.Fatal(err)
-	}
-	if len(seen) != 2 {
-		t.Fatalf("saw %d subscription cards, want 2", len(seen))
-	}
-	if seen[0].DecisionClass != proto.DecisionOwnerKnows {
-		t.Errorf("create subscription class = %q, want %q", seen[0].DecisionClass, proto.DecisionOwnerKnows)
-	}
-	if seen[1].DecisionClass != proto.DecisionIrreversible {
-		t.Errorf("delete subscription class = %q, want %q", seen[1].DecisionClass, proto.DecisionIrreversible)
-	}
-}
-
 func TestAnswerComputerElicitStampsInPersonDecisionClass(t *testing.T) {
 	var seen proto.Interaction
 	h := &Manager{

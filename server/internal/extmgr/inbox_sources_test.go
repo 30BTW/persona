@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/sourcesubs"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/subscriptions"
 	"github.com/nwverse/persona/server/internal/subscriptionsui"
@@ -36,7 +37,7 @@ func TestInboxSourcesAreTheConnectors(t *testing.T) {
 	if err := h.addConnector(&feedConnector{}); err != nil {
 		t.Fatal(err)
 	}
-	b := builtinSources{h}
+	b := h.sources().Builtin()
 	list := connectorSources(b.List(ctx))
 	if len(list) != 1 || list[0].ID != "example" || list[0].Inbox == nil || !*list[0].Inbox || list[0].Archive == nil || !*list[0].Archive ||
 		list[0].InboxEvery != 120 || list[0].ArchiveEvery != 600 || !list[0].Mutable || list[0].Read != nil {
@@ -72,7 +73,7 @@ func TestInboxSourcesAreTheConnectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	h2.readConnectors(ctx)
-	if r := (builtinSources{h2}).List(ctx)[0].Read; r == nil || r.Error != assistantwire.ReadTimeout || r.OK != nil {
+	if r := h2.sources().Builtin().List(ctx)[0].Read; r == nil || r.Error != assistantwire.ReadTimeout || r.OK != nil {
 		t.Errorf("a read that failed keeps its code: %+v", r)
 	}
 	if err := b.SetRules(ctx, "example", "x", subscriptions.Actor{}); err == nil {
@@ -87,7 +88,7 @@ func TestInboxSourcesNative(t *testing.T) {
 	if err := h.addConnector(&hostConnector{}); err != nil {
 		t.Fatal(err)
 	}
-	b := builtinSources{h}
+	b := h.sources().Builtin()
 	if id, where := b.Native("chat:example.com"); id != "example" || where != "Example" {
 		t.Errorf("native: %q %q", id, where)
 	}
@@ -97,7 +98,7 @@ func TestInboxSourcesNative(t *testing.T) {
 	if err := h.connectors.SetEnabled("example", false); err != nil {
 		t.Fatal(err)
 	}
-	if id, _ := b.Native("chat:example.com"); id != "" || h.subscriptionNative("chat:example.com") != "" {
+	if id, where := b.Native("chat:example.com"); id != "" || where != "" {
 		t.Error("a switched-off connector reads nothing")
 	}
 }
@@ -115,7 +116,7 @@ func TestInboxSourcesAskTheAssistant(t *testing.T) {
 	a.on(assistantwire.MethodInboxTriagePreview, func(raw json.RawMessage) (any, error) {
 		return map[string]any{"verdicts": []assistantwire.InboxTriageVerdict{{Tier: "fyi", Summary: "A note"}}}, nil
 	})
-	b := builtinSources{h}
+	b := h.sources().Builtin()
 	mutes, err := b.Mutes(ctx, "example")
 	if err != nil || len(mutes) != 1 || mutes[0].Name != "a@example.com" {
 		t.Fatalf("mutes: %+v %v", mutes, err)
@@ -129,7 +130,7 @@ func TestInboxSourcesAskTheAssistant(t *testing.T) {
 	if got := string(lastParams(a, assistantwire.MethodInboxUnmute)); got != `{"id":"m1"}` {
 		t.Errorf("unmute params = %s", got)
 	}
-	v, err := h.triagePreview(ctx, subscriptions.TriagePreview{Source: "sub_x", Things: []connector.InboxThing{{Title: "Hello"}}})
+	v, err := h.sources().TriagePreview(ctx, subscriptions.TriagePreview{Source: "sub_x", Things: []connector.InboxThing{{Title: "Hello"}}})
 	if err != nil || len(v) != 1 || v[0].Tier != "fyi" {
 		t.Fatalf("triage preview: %+v %v", v, err)
 	}
@@ -138,11 +139,11 @@ func TestInboxSourcesAskTheAssistant(t *testing.T) {
 	}
 	refused := &rpc.Error{Code: assistantwire.CodeInboxUnavailable, Message: "the store is down"}
 	a.on(assistantwire.MethodInboxMutes, func(json.RawMessage) (any, error) { return nil, refused })
-	if _, err := b.Mutes(ctx, ""); !errors.Is(err, errInboxAway) || !errors.Is(err, refused) {
+	if _, err := b.Mutes(ctx, ""); !errors.Is(err, sourcesubs.ErrInboxAway) || !errors.Is(err, refused) {
 		t.Errorf("mutes error = %v, want inbox unavailable with the original RPC error", err)
 	}
 	h.opts.Assistant = nil
-	if _, err := b.Mutes(ctx, ""); !errors.Is(err, errInboxAway) {
+	if _, err := b.Mutes(ctx, ""); !errors.Is(err, sourcesubs.ErrInboxAway) {
 		t.Errorf("the assistant away: %v", err)
 	}
 }
@@ -227,36 +228,36 @@ func TestInboxSourcesAssistantRow(t *testing.T) {
 		}
 		return map[string]any{"on": on}, nil
 	})
-	b := builtinSources{h}
+	b := h.sources().Builtin()
 	list := b.List(ctx)
-	if len(list) != 1 || list[0].ID != assistantSource || list[0].Inbox == nil || *list[0].Inbox || list[0].Name == "" {
+	if len(list) != 1 || list[0].ID != sourcesubs.AssistantSource || list[0].Inbox == nil || *list[0].Inbox || list[0].Name == "" {
 		t.Fatalf("the row: %+v", list)
 	}
-	if err := b.SetFeed(ctx, assistantSource, true, true, subscriptions.Actor{}); err != nil || !on || !*b.List(ctx)[0].Inbox {
+	if err := b.SetFeed(ctx, sourcesubs.AssistantSource, true, true, subscriptions.Actor{}); err != nil || !on || !*b.List(ctx)[0].Inbox {
 		t.Fatalf("switched on: %v %v", err, on)
 	}
-	if err := b.SetFeed(ctx, assistantSource, true, false, subscriptions.Actor{}); err != nil || on {
+	if err := b.SetFeed(ctx, sourcesubs.AssistantSource, true, false, subscriptions.Actor{}); err != nil || on {
 		t.Fatalf("switched off: %v %v", err, on)
 	}
 	if got := a.got(assistantwire.MethodInboxPost); len(got) != 4 || string(got[0]) != `{}` ||
 		string(got[1]) != `{"on":true}` || string(got[2]) != `{}` || string(got[3]) != `{"on":false}` {
 		t.Errorf("post params = %s, want reads without on and writes with true and false", got)
 	}
-	if err := b.SetFeed(ctx, assistantSource, false, true, subscriptions.Actor{}); err == nil {
+	if err := b.SetFeed(ctx, sourcesubs.AssistantSource, false, true, subscriptions.Actor{}); err == nil {
 		t.Error("it has no knowledge-base feed")
 	}
 	h.opts.Assistant = nil
 	if l := b.List(ctx); !*l[len(l)-1].Inbox {
 		t.Error("the assistant away: the row shows its default, on")
 	}
-	if err := b.SetFeed(ctx, assistantSource, true, false, subscriptions.Actor{}); err == nil {
+	if err := b.SetFeed(ctx, sourcesubs.AssistantSource, true, false, subscriptions.Actor{}); err == nil {
 		t.Error("a change while the assistant is away is refused")
 	}
 }
 
 // connectorSources is the pages' list without the assistant's own source (#6430), which is always its last row.
 func connectorSources(l []subscriptionsui.Builtin) []subscriptionsui.Builtin {
-	if n := len(l); n > 0 && l[n-1].ID == assistantSource {
+	if n := len(l); n > 0 && l[n-1].ID == sourcesubs.AssistantSource {
 		return l[:n-1]
 	}
 	return l

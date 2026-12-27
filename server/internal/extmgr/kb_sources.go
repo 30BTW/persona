@@ -179,17 +179,15 @@ func (h *Manager) kbArchives(ctx context.Context) assistantwire.Archives {
 		out.Archives = append(out.Archives, src)
 	}
 	// The subscriptions with "Add to knowledge base" on (#2039): read like a connector's archive, kicked after a run.
-	if h.subs != nil {
-		ids, err := h.subs.Archives(ctx)
-		if err != nil {
-			h.logf("kb: subscriptions: %v", err)
+	ids, err := h.subs.Archives(ctx)
+	if err != nil {
+		h.logf("kb: subscriptions: %v", err)
+	}
+	for _, id := range ids {
+		if h.inboxVisibilityBlocksSource(id) {
+			continue
 		}
-		for _, id := range ids {
-			if h.inboxVisibilityBlocksSource(id) {
-				continue
-			}
-			out.Archives = append(out.Archives, assistantwire.ArchiveSource{ID: id})
-		}
+		out.Archives = append(out.Archives, assistantwire.ArchiveSource{ID: id})
 	}
 	return out
 }
@@ -204,8 +202,10 @@ func (h *Manager) kbArchive(ctx context.Context, id string) (connector.Archive, 
 	if id == imessagewire.ID && !h.imessageSharingAllowed(c) {
 		return nil, errArchiveOff
 	}
-	if c == nil && h.subs != nil && h.subs.IsSubscription(ctx, id) {
-		return subscriptionArchive{h.subs, id}, nil
+	if c == nil {
+		if a, ok := h.subs.Archive(ctx, id); ok {
+			return a, nil
+		}
 	}
 	a, ok := connector.As[connector.Archive](c)
 	if c == nil || !ok {

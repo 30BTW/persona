@@ -104,31 +104,30 @@ func TestInboxVisibilityUnsupportedSourceStopsSubscriptionRunner(t *testing.T) {
 	if err := h.addConnector(f); err != nil {
 		t.Fatal(err)
 	}
-	h.subs = subscriptions.New(h.subscriptionOptions(subscriptions.NewMemStore()))
-	h.subsLive.Store(h.subs)
+	h.subs.Use(subscriptions.New(h.subscriptionOptions(subscriptions.NewMemStore())))
 	recipe := subscriptions.Recipe{Mode: wire.ConnectorSubscriptionModeThings, Tool: subscriptions.InboxThingsTool,
 		ItemsPath: "$.things", Kind: "sub_message", GroupBy: "thread"}
-	sub, err := h.subs.Migrate(context.Background(), subscriptions.Migration{Connector: "example", Source: "example", Label: "Synthetic", Recipe: recipe}, true, subscriptions.Actor{})
+	sub, err := h.Subscriptions().Migrate(context.Background(), subscriptions.Migration{Connector: "example", Source: "example", Label: "Synthetic", Recipe: recipe}, true, subscriptions.Actor{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.subs.RunNow(context.Background(), sub.ID, subscriptions.Actor{}); err != nil {
+	if _, err := h.Subscriptions().RunNow(context.Background(), sub.ID, subscriptions.Actor{}); err != nil {
 		t.Fatal(err)
 	}
-	h.subs.RunDue(context.Background())
+	h.Subscriptions().RunDue(context.Background())
 	if f.collects == 0 {
 		t.Fatal("subscription fixture did not exercise the runner's direct Collect path")
 	}
 
 	h.cfg.Inbox.Visibility = &assistantwire.InboxVisibilityConfig{Sources: []string{"example"}, DirectChats: true}
 	before := f.collects
-	if info, ok := (subscriptionConnectors{h}).Find(context.Background(), "example"); !ok || info.Enabled {
+	if info, ok := h.sources().Connectors().Find(context.Background(), "example"); !ok || info.Enabled {
 		t.Fatalf("unsupported source remained ready to its subscription runner: %+v", info)
 	}
-	if _, err := h.subs.RunNow(context.Background(), sub.ID, subscriptions.Actor{}); err != nil {
+	if _, err := h.Subscriptions().RunNow(context.Background(), sub.ID, subscriptions.Actor{}); err != nil {
 		t.Fatal(err)
 	}
-	h.subs.RunDue(context.Background())
+	h.Subscriptions().RunDue(context.Background())
 	if f.collects != before {
 		t.Fatalf("blocked subscription runner made %d direct Collect calls", f.collects-before)
 	}

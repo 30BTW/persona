@@ -249,7 +249,7 @@ func TestThreadWithoutConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := subscriptions.NewMemStore()
-	h.subs = subscriptions.New(subscriptions.Options{Store: store})
+	h.subs.Use(subscriptions.New(subscriptions.Options{Store: store}))
 	if err := store.CreateSubscription(ctx, subscriptions.Subscription{ID: "sub_example1", Connector: "mail", Label: "示例邮件"}); err != nil {
 		t.Fatal(err)
 	}

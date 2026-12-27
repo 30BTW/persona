@@ -70,7 +70,7 @@ sharing redacts (`server/internal/transcript/share_sanitize.go`).
 
 | Area | Routes (examples) | Guard today |
 | --- | --- | --- |
-| Source subscriptions | `POST`, `PUT`, `DELETE /api/v1/subscriptions…`, `…/run` | Full role only (`server/internal/extmgr/subscriptions.go`) |
+| Source subscriptions | `POST`, `PUT`, `DELETE /api/v1/subscriptions…`, `…/run` | Full role only (`server/internal/extmgr/sourcesubs/routes.go`) |
 | Assistant and hub settings, memory | `PUT /api/v1/assistant`, `…/assistant/memory/{name}`, `/hub/update/settings`, `/machines/{mid}/claude-settings` | Full role, or none |
 | Model profiles, launchers and their keys | `…/model-profiles/{id}`, `…/apply`, `…/rollback`, `/launchers…`, `/launchers/import` | Full role; recorded as "hub" |
 | Extensions | `…/extensions/{id}/-/enabled`, `/config`, `/secrets/{name}`; install, upgrade, uninstall, sandbox, dev from loopback | Full role; loopback grants the owner flag (`X-Persona-Owner`) |

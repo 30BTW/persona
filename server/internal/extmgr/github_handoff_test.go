@@ -161,7 +161,7 @@ func TestGitHubStandardHandoffPostgres(t *testing.T) {
 		m.startConnectors(ctx)
 		subOpts := m.subscriptionOptions(subscriptions.NewDBStore(store))
 		subOpts.Clock = clock
-		m.subs = subscriptions.New(subOpts)
+		m.subs.Use(subscriptions.New(subOpts))
 	}
 	stop := func(m *Manager) {
 		m.extensions.ops.wg.Wait()
@@ -255,21 +255,21 @@ func TestGitHubStandardHandoffPostgres(t *testing.T) {
 			var input subscriptions.CreateRequest
 			must(json.Unmarshal([]byte(`{"connector":"github","source":"github","label":"Issues","recipe":{"mode":"items","tool":"search","args":{"query":"repo:example/repo"},"fields":{"id":"$.id","title":"$.title","sender":"$.author","time":"$.time","body":"$.body","link":"$.link"},"kind":"sub_update","group_by":"thread"}}`), &input))
 			actor := subscriptions.Actor{ID: "dev_phone"}
-			sub, err := h.subs.Create(ctx, input, actor)
+			sub, err := h.Subscriptions().Create(ctx, input, actor)
 			must(err)
 			on := true
-			_, err = h.subs.Update(ctx, sub.ID, subscriptions.Patch{Revision: sub.Revision, ToInbox: &on}, actor)
+			_, err = h.Subscriptions().Update(ctx, sub.ID, subscriptions.Patch{Revision: sub.Revision, ToInbox: &on}, actor)
 			must(err)
 			subID = sub.ID
 		}
 		clock.advance(time.Hour)
-		h.subs.RunDue(ctx)
-		_, runs, err := h.subs.Get(ctx, subID)
+		h.Subscriptions().RunDue(ctx)
+		_, runs, err := h.Subscriptions().Get(ctx, subID)
 		must(err)
 		if len(runs) == 0 || runs[0].New != want || runs[0].Count != 1 || runs[0].Error != nil {
 			t.Fatalf("runs: %+v", runs)
 		}
-		sources, err := h.subs.InboxSources(ctx)
+		sources, err := h.Subscriptions().InboxSources(ctx)
 		must(err)
 		if len(sources) != 1 || len(sources[0].Things) == 0 || sources[0].ID != subID {
 			t.Fatalf("missing subscription %q", subID)

@@ -1,8 +1,10 @@
-package extmgr
+package sourcesubs
 
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,36 +27,41 @@ import (
 // prompt, so the card is the only consent. Answers are JSON for the model; source content in them (dry runs, samples)
 // goes only to the conversation that asked, as on the pages.
 
-var subscriptionToolNames = []string{"subscription_list", "subscription_get", "subscription_sources", "subscription_dry_run",
+// ToolNames are the tools' names, in the order they are listed.
+var ToolNames = []string{"subscription_list", "subscription_get", "subscription_sources", "subscription_dry_run",
 	"subscription_save", "subscription_run"}
 
-// subscriptionTools are the assistant's while subscriptions run.
-func (h *Manager) subscriptionTools() []proto.Tool {
-	if h.subs == nil {
+// Tools are the assistant's while subscriptions run.
+func (h Sources) Tools() []proto.Tool {
+	if !h.subs.Running() {
 		return nil
 	}
-	out := make([]proto.Tool, 0, len(subscriptionToolNames))
-	for _, n := range subscriptionToolNames {
-		out = append(out, mcpTool(n))
+	out := make([]proto.Tool, 0, len(ToolNames))
+	for _, n := range ToolNames {
+		t := prompts.Tool(n)
+		out = append(out, proto.Tool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
 	}
 	return out
 }
 
-func isSubscriptionTool(name string) bool { return slices.Contains(subscriptionToolNames, name) }
+// IsTool says whether name is one of them.
+func IsTool(name string) bool { return slices.Contains(ToolNames, name) }
 
 // subscriptionActor is who the audit names for a change the user approved on the assistant's card.
 var subscriptionActor = subscriptions.Actor{ID: "assistant", Name: "Persona"}
 
-// Waits of subscription_run: how long it waits for the run by default and at most, and how often it looks.
+// Waits of subscription_run: how long it waits for the run by default and at most, and how often it looks (RunPoll,
+// exported for the manager's tests).
 var (
 	subscriptionRunWait    = 60 * time.Second
 	subscriptionRunWaitMax = 120 * time.Second
-	subscriptionRunPoll    = 2 * time.Second
+	RunPoll                = 2 * time.Second
 )
 
-// callSubscriptionTool runs one for the conversation by.
-func (h *Manager) callSubscriptionTool(ctx context.Context, by asker, name string, args json.RawMessage) proto.ToolResult {
-	if h.subs == nil {
+// CallTool runs one for the conversation session on machine.
+func (h Sources) CallTool(ctx context.Context, machine, session, name string, args json.RawMessage) proto.ToolResult {
+	by := asker{machine, session}
+	if !h.subs.Running() {
 		return proto.TextResult("subscriptions are not running yet; try again in a moment", true)
 	}
 	var out any
@@ -151,14 +158,14 @@ func subscriptionLine(s subscriptions.Subscription) subscriptionEntry {
 	return e
 }
 
-func (h *Manager) toolSubscriptionList(ctx context.Context, args json.RawMessage) (any, error) {
+func (h Sources) toolSubscriptionList(ctx context.Context, args json.RawMessage) (any, error) {
 	var a struct {
 		Connector string `json:"connector"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return nil, badArgs("bad arguments: %v", err)
 	}
-	list, _, err := h.subs.List(ctx, subscriptions.Filter{Connector: a.Connector})
+	list, _, err := h.subs.Service().List(ctx, subscriptions.Filter{Connector: a.Connector})
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +173,7 @@ func (h *Manager) toolSubscriptionList(ctx context.Context, args json.RawMessage
 	for _, s := range list {
 		out = append(out, subscriptionLine(s))
 	}
-	return map[string]any{"subscriptions": out, "time_zone": h.userLocation().String()}, nil
+	return map[string]any{"subscriptions": out, "time_zone": h.host.Location().String()}, nil
 }
 
 // heldSample is a held item as subscription_get shows it, its body cut.
@@ -193,7 +200,7 @@ func sampleOf(h subscriptions.Held) heldSample {
 		DueDate: h.DueDate, Body: body}
 }
 
-func (h *Manager) toolSubscriptionGet(ctx context.Context, args json.RawMessage) (any, error) {
+func (h Sources) toolSubscriptionGet(ctx context.Context, args json.RawMessage) (any, error) {
 	var a struct {
 		ID    string `json:"id"`
 		Runs  *int   `json:"runs"`
@@ -202,7 +209,7 @@ func (h *Manager) toolSubscriptionGet(ctx context.Context, args json.RawMessage)
 	if err := json.Unmarshal(args, &a); err != nil || a.ID == "" {
 		return nil, badArgs("give id (subscription_list)")
 	}
-	s, runs, err := h.subs.Get(ctx, a.ID)
+	s, runs, err := h.subs.Service().Get(ctx, a.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +217,7 @@ func (h *Manager) toolSubscriptionGet(ctx context.Context, args json.RawMessage)
 	if len(runs) > nRuns {
 		runs = runs[:nRuns]
 	}
-	held, err := h.subs.Recent(ctx, a.ID, nItems)
+	held, err := h.subs.Service().Recent(ctx, a.ID, nItems)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +225,7 @@ func (h *Manager) toolSubscriptionGet(ctx context.Context, args json.RawMessage)
 	for _, x := range held {
 		items = append(items, sampleOf(x))
 	}
-	return map[string]any{"subscription": s, "runs": runs, "items": items, "time_zone": h.userLocation().String()}, nil
+	return map[string]any{"subscription": s, "runs": runs, "items": items, "time_zone": h.host.Location().String()}, nil
 }
 
 func clampCount(p *int, def, most int) int {
@@ -271,7 +278,7 @@ func recipeFormat() map[string]any {
 	}
 }
 
-func (h *Manager) toolSubscriptionSources(ctx context.Context, args json.RawMessage) (any, error) {
+func (h Sources) toolSubscriptionSources(ctx context.Context, args json.RawMessage) (any, error) {
 	var a struct {
 		Connector string `json:"connector"`
 		Source    string `json:"source"`
@@ -280,7 +287,7 @@ func (h *Manager) toolSubscriptionSources(ctx context.Context, args json.RawMess
 		return nil, badArgs("bad arguments: %v", err)
 	}
 	if a.Connector != "" { // read now, with every tool's input schema
-		c, err := h.subs.Catalog(ctx, a.Connector)
+		c, err := h.subs.Service().Catalog(ctx, a.Connector)
 		if err != nil {
 			return nil, err
 		}
@@ -313,7 +320,7 @@ func (h *Manager) toolSubscriptionSources(ctx context.Context, args json.RawMess
 		Error     *subscriptions.Problem `json:"error,omitempty"`
 		Sources   []source               `json:"sources"`
 	}
-	cats, err := h.subs.Catalogs(ctx)
+	cats, err := h.subs.Service().Catalogs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -336,7 +343,7 @@ func (h *Manager) toolSubscriptionSources(ctx context.Context, args json.RawMess
 		out = append(out, line)
 	}
 	var notRead []string
-	if lines, err := h.subs.Summary(ctx); err == nil {
+	if lines, err := h.subs.Service().Summary(ctx); err == nil {
 		for _, l := range lines {
 			if !read[l.Connector] {
 				notRead = append(notRead, l.Connector)
@@ -426,7 +433,7 @@ func tried(dr subscriptions.DryRun, r *subscriptions.Recipe) map[string]any {
 	return out
 }
 
-func (h *Manager) toolSubscriptionDryRun(ctx context.Context, args json.RawMessage) (any, error) {
+func (h Sources) toolSubscriptionDryRun(ctx context.Context, args json.RawMessage) (any, error) {
 	var a struct {
 		ID        string          `json:"id"`
 		Connector string          `json:"connector"`
@@ -440,7 +447,7 @@ func (h *Manager) toolSubscriptionDryRun(ctx context.Context, args json.RawMessa
 	var base *subscriptions.Recipe
 	if a.ID != "" {
 		in.Connector, in.Source = "", ""
-		s, _, err := h.subs.Get(ctx, a.ID)
+		s, _, err := h.subs.Service().Get(ctx, a.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -451,7 +458,7 @@ func (h *Manager) toolSubscriptionDryRun(ctx context.Context, args json.RawMessa
 		return nil, err
 	}
 	in.Recipe, in.Unknown = r, unknown
-	dr, err := h.subs.DryRun(ctx, in)
+	dr, err := h.subs.Service().DryRun(ctx, in)
 	if err != nil {
 		return nil, err
 	}
@@ -527,7 +534,7 @@ func checkSchedule(next subscriptions.Subscription, p subscriptions.Patch) error
 	return nil
 }
 
-func (h *Manager) toolSubscriptionSave(ctx context.Context, by asker, args json.RawMessage) (any, error) {
+func (h Sources) toolSubscriptionSave(ctx context.Context, by asker, args json.RawMessage) (any, error) {
 	var a saveArgs
 	if err := json.Unmarshal(args, &a); err != nil {
 		return nil, badArgs("bad arguments: %v", err)
@@ -539,7 +546,7 @@ func (h *Manager) toolSubscriptionSave(ctx context.Context, by asker, args json.
 		if a.ID == "" || a.Revision == 0 {
 			return nil, badArgs("%s needs id and the revision subscription_get or subscription_list showed", a.Action)
 		}
-		cur, _, err := h.subs.Get(ctx, a.ID)
+		cur, _, err := h.subs.Service().Get(ctx, a.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -565,7 +572,7 @@ func refusedRecipe(dr subscriptions.DryRun, r *subscriptions.Recipe, why string)
 // unknownRefused: a recipe with keys the format does not know is not saved (they would be dropped without a word).
 func unknownRefused(unknown []string) bool { return len(unknown) > 0 }
 
-func (h *Manager) saveCreate(ctx context.Context, by asker, a saveArgs) (any, error) {
+func (h Sources) saveCreate(ctx context.Context, by asker, a saveArgs) (any, error) {
 	if a.Connector == "" || a.Source == "" {
 		return nil, badArgs("create needs connector and source (subscription_sources)")
 	}
@@ -576,7 +583,7 @@ func (h *Manager) saveCreate(ctx context.Context, by asker, a saveArgs) (any, er
 	if err != nil {
 		return nil, err
 	}
-	dr, err := h.subs.DryRun(ctx, subscriptions.DryRunRequest{Connector: a.Connector, Source: a.Source, Recipe: r, Unknown: unknown})
+	dr, err := h.subs.Service().DryRun(ctx, subscriptions.DryRunRequest{Connector: a.Connector, Source: a.Source, Recipe: r, Unknown: unknown})
 	if err != nil {
 		return nil, err
 	}
@@ -620,7 +627,7 @@ func (h *Manager) saveCreate(ctx context.Context, by asker, a saveArgs) (any, er
 	if err := checkSchedule(after, p); err != nil {
 		return nil, err
 	}
-	existingBefore, _, err := h.subs.List(ctx, subscriptions.Filter{Connector: a.Connector})
+	existingBefore, _, err := h.subs.Service().List(ctx, subscriptions.Filter{Connector: a.Connector})
 	if err != nil {
 		return nil, err
 	}
@@ -648,7 +655,7 @@ func (h *Manager) saveCreate(ctx context.Context, by asker, a saveArgs) (any, er
 		},
 		Warnings: warningsJSON,
 	}
-	text := subscriptionsui.Card(ctx, h.subs, h.subscriptionCardEnv(), subscriptionsui.Change{Action: "create", After: after, Source: src,
+	text := subscriptionsui.Card(ctx, h.subs.Service(), h.subscriptionCardEnv(), subscriptionsui.Change{Action: "create", After: after, Source: src,
 		Connector: h.subscriptionConnectorName(a.Connector), DryRun: &dr})
 	return h.askSubscriptionCardDurable(ctx, by, after.Label, "create", text, "create\x00"+a.Connector+"\x00"+a.Source+"\x00"+after.Label, &a, &durableMeta,
 		func(ctx context.Context) (string, error) {
@@ -673,7 +680,7 @@ func (h *Manager) saveCreate(ctx context.Context, by asker, a saveArgs) (any, er
 				!subscriptions.SameRecipe(currentAfter.Recipe, after.Recipe) {
 				return "", approval.ErrStale
 			}
-			existing, _, err := h.subs.List(ctx, subscriptions.Filter{Connector: a.Connector})
+			existing, _, err := h.subs.Service().List(ctx, subscriptions.Filter{Connector: a.Connector})
 			if err != nil {
 				return "", err
 			}
@@ -684,7 +691,7 @@ func (h *Manager) saveCreate(ctx context.Context, by asker, a saveArgs) (any, er
 					return "", approval.ErrStale
 				}
 			}
-			created, err := h.subs.Create(ctx, subscriptions.CreateRequest{Connector: a.Connector, Source: a.Source, Recipe: r, Label: deref(a.Label)},
+			created, err := h.subs.Service().Create(ctx, subscriptions.CreateRequest{Connector: a.Connector, Source: a.Source, Recipe: r, Label: deref(a.Label)},
 				subscriptionActor)
 			if err != nil {
 				return "", err
@@ -692,7 +699,7 @@ func (h *Manager) saveCreate(ctx context.Context, by asker, a saveArgs) (any, er
 			p.Label = nil // given to Create
 			if !emptyPatch(created, p) {
 				p.Revision = created.Revision
-				if created, err = h.subs.Update(ctx, created.ID, p, subscriptionActor); err != nil {
+				if created, err = h.subs.Service().Update(ctx, created.ID, p, subscriptionActor); err != nil {
 					return subscriptionApplyJSON(map[string]any{"saved": true, "subscription": nil,
 						"warning": "made with both destinations off; its other settings failed: " + err.Error()})
 				}
@@ -702,6 +709,12 @@ func (h *Manager) saveCreate(ctx context.Context, by asker, a saveArgs) (any, er
 		})
 }
 
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
 func deref(s *string) string {
 	if s == nil {
 		return ""
@@ -709,7 +722,7 @@ func deref(s *string) string {
 	return *s
 }
 
-func (h *Manager) saveUpdate(ctx context.Context, by asker, a saveArgs, cur subscriptions.Subscription) (any, error) {
+func (h Sources) saveUpdate(ctx context.Context, by asker, a saveArgs, cur subscriptions.Subscription) (any, error) {
 	if subscriptions.IsPush(cur) && (len(bytes.TrimSpace(a.Recipe)) > 0 || a.Interval != nil || a.DailyAt != nil) {
 		return nil, &subscriptions.Error{Code: "push_source", Message: "a push source has no recipe or schedule: its device sends its items"}
 	}
@@ -718,7 +731,7 @@ func (h *Manager) saveUpdate(ctx context.Context, by asker, a saveArgs, cur subs
 		return nil, err
 	}
 	if unknownRefused(unknown) { // even when what is left is the same recipe: the change asked for does nothing
-		d, err := h.subs.DryRun(ctx, subscriptions.DryRunRequest{ID: cur.ID, Recipe: r, Unknown: unknown})
+		d, err := h.subs.Service().DryRun(ctx, subscriptions.DryRunRequest{ID: cur.ID, Recipe: r, Unknown: unknown})
 		if err != nil {
 			return nil, err
 		}
@@ -739,7 +752,7 @@ func (h *Manager) saveUpdate(ctx context.Context, by asker, a saveArgs, cur subs
 	}
 	var dr *subscriptions.DryRun
 	if r != nil {
-		d, err := h.subs.DryRun(ctx, subscriptions.DryRunRequest{ID: cur.ID, Recipe: r, Unknown: unknown})
+		d, err := h.subs.Service().DryRun(ctx, subscriptions.DryRunRequest{ID: cur.ID, Recipe: r, Unknown: unknown})
 		if err != nil {
 			return nil, err
 		}
@@ -778,13 +791,13 @@ func (h *Manager) saveUpdate(ctx context.Context, by asker, a saveArgs, cur subs
 		HasDryRun: dr != nil,
 		Warnings:  warningsJSON,
 	}
-	text := subscriptionsui.Card(ctx, h.subs, h.subscriptionCardEnv(), subscriptionsui.Change{Action: "update", Before: &cur, After: after,
+	text := subscriptionsui.Card(ctx, h.subs.Service(), h.subscriptionCardEnv(), subscriptionsui.Change{Action: "update", Before: &cur, After: after,
 		Source: h.cachedSource(ctx, cur.Connector, cur.Source), Connector: h.subscriptionConnectorName(cur.Connector), DryRun: dr,
 		Existing: cmpOr(p.Existing, subscriptions.ExistingDigest)})
 	return h.askSubscriptionCardDurable(ctx, by, cur.Label, "update", text, cur.ID, &a, &durableMeta, func(ctx context.Context) (string, error) {
 		// Get is the immediate precondition check; Update repeats the same
 		// revision predicate atomically in the store.
-		current, _, err := h.subs.Get(ctx, cur.ID)
+		current, _, err := h.subs.Service().Get(ctx, cur.ID)
 		if err != nil {
 			if subscriptionConflict(err) {
 				return "", approval.ErrStale
@@ -802,7 +815,7 @@ func (h *Manager) saveUpdate(ctx context.Context, by asker, a saveArgs, cur subs
 			return "", approval.ErrStale
 		}
 		p.Revision = current.Revision
-		saved, err := h.subs.Update(ctx, current.ID, p, subscriptionActor)
+		saved, err := h.subs.Service().Update(ctx, current.ID, p, subscriptionActor)
 		if subscriptionConflict(err) {
 			return "", approval.ErrStale
 		}
@@ -848,16 +861,16 @@ func previousOf(cur subscriptions.Subscription, p subscriptions.Patch) map[strin
 	return out
 }
 
-func (h *Manager) saveDelete(ctx context.Context, by asker, a saveArgs, cur subscriptions.Subscription) (any, error) {
+func (h Sources) saveDelete(ctx context.Context, by asker, a saveArgs, cur subscriptions.Subscription) (any, error) {
 	durableMeta := extSubscriptionDurableMeta{
 		TargetID:         cur.ID,
 		ExpectedRevision: cur.Revision,
 		DeleteData:       a.DeleteData,
 	}
-	text := subscriptionsui.Card(ctx, h.subs, h.subscriptionCardEnv(), subscriptionsui.Change{Action: "delete", After: cur,
+	text := subscriptionsui.Card(ctx, h.subs.Service(), h.subscriptionCardEnv(), subscriptionsui.Change{Action: "delete", After: cur,
 		Source: h.cachedSource(ctx, cur.Connector, cur.Source), Connector: h.subscriptionConnectorName(cur.Connector), DeleteData: a.DeleteData})
 	return h.askSubscriptionCardDurable(ctx, by, cur.Label, "delete", text, cur.ID, &a, &durableMeta, func(ctx context.Context) (string, error) {
-		current, _, err := h.subs.Get(ctx, cur.ID)
+		current, _, err := h.subs.Service().Get(ctx, cur.ID)
 		if err != nil {
 			if subscriptionConflict(err) {
 				return "", approval.ErrStale
@@ -867,7 +880,7 @@ func (h *Manager) saveDelete(ctx context.Context, by asker, a saveArgs, cur subs
 		if current.Revision != cur.Revision {
 			return "", approval.ErrStale
 		}
-		if err := h.subs.DeleteAt(ctx, current.ID, current.Revision, a.DeleteData, subscriptionActor); err != nil {
+		if err := h.subs.Service().DeleteAt(ctx, current.ID, current.Revision, a.DeleteData, subscriptionActor); err != nil {
 			if subscriptionConflict(err) {
 				return "", approval.ErrStale
 			}
@@ -880,12 +893,12 @@ func (h *Manager) saveDelete(ctx context.Context, by asker, a saveArgs, cur subs
 // askSubscriptionCard retains one prepared mutation through clarification. Its
 // apply returns the successful tool response as JSON; non-approval responses
 // keep the existing {saved:false, why} shape. No captured resolution is reused.
-func (h *Manager) askSubscriptionCard(ctx context.Context, by asker, label, action, text, replacement string,
+func (h Sources) askSubscriptionCard(ctx context.Context, by asker, label, action, text, replacement string,
 	apply func(context.Context) (string, error)) (any, error) {
 	return h.askSubscriptionCardDurable(ctx, by, label, action, text, replacement, nil, nil, apply)
 }
 
-func (h *Manager) askSubscriptionCardDurable(ctx context.Context, by asker, label, action, text, replacement string,
+func (h Sources) askSubscriptionCardDurable(ctx context.Context, by asker, label, action, text, replacement string,
 	args *saveArgs, durableMeta *extSubscriptionDurableMeta,
 	apply func(context.Context) (string, error)) (any, error) {
 	shown, _ := json.Marshal(map[string]string{"subscription": label, "action": action})
@@ -896,7 +909,7 @@ func (h *Manager) askSubscriptionCardDurable(ctx context.Context, by asker, labe
 	}
 	ix := proto.Interaction{ID: "ix_" + randomHex(6), MachineID: by.machine, SessionID: by.session,
 		Kind: proto.IxPermission, ToolName: "subscription_save", Summary: text, ToolInput: shown, SessionTitle: "Persona",
-		Cwd: h.askerCwd(by), DecisionClass: class, CreatedAt: now, ExpiresAt: now.Add(15 * time.Minute)}
+		Cwd: h.host.Cwd(by.machine, by.session), DecisionClass: class, CreatedAt: now, ExpiresAt: now.Add(15 * time.Minute)}
 	repScope := by.machine + "\x00" + by.session + "\x00subscription\x00" + replacement
 	deniedText := "The user declined on the phone: nothing changed. Do not retry unless they ask."
 	unansweredText := prompts.RenderSettingUnanswered()
@@ -904,7 +917,7 @@ func (h *Manager) askSubscriptionCardDurable(ctx context.Context, by asker, labe
 	if args != nil && durableMeta != nil {
 		durable = buildSubscriptionDurable(by, *args, *durableMeta, ix, repScope, deniedText, unansweredText)
 	}
-	outcome, err := h.waitPrepared(ctx, ix, approval.Operation{
+	outcome, err := h.host.Confirm(ctx, ix, approval.Operation{
 		Replacement: repScope,
 		Denied:      deniedText,
 		Unanswered:  unansweredText,
@@ -927,7 +940,7 @@ func (h *Manager) askSubscriptionCardDurable(ctx context.Context, by asker, labe
 		return out, nil
 	}
 	if outcome.Text == "The user declined on the phone: nothing changed. Do not retry unless they ask." {
-		h.logf("subscription %s: declined on the phone", action)
+		h.host.Logf("subscription %s: declined on the phone", action)
 	}
 	return map[string]any{"saved": false, "why": outcome.Text}, nil
 }
@@ -943,14 +956,14 @@ func subscriptionConflict(err error) bool {
 }
 
 // subscriptionCardEnv is the card's language and zone: the user's.
-func (h *Manager) subscriptionCardEnv() subscriptionsui.Env {
-	return subscriptionsui.Env{Lang: h.userLang(), Loc: h.userLocation(), Now: time.Now(), Name: h.subscriptionConnectorName}
+func (h Sources) subscriptionCardEnv() subscriptionsui.Env {
+	return subscriptionsui.Env{Lang: h.host.Lang(), Loc: h.host.Location(), Now: time.Now(), Name: h.subscriptionConnectorName}
 }
 
 // cachedSource is a connector's source as last read (nil when not read or not there): names and tool titles for the
 // card. A dry run just before has read it.
-func (h *Manager) cachedSource(ctx context.Context, connector, source string) *subscriptions.CatalogSource {
-	cats, err := h.subs.Catalogs(ctx)
+func (h Sources) cachedSource(ctx context.Context, connector, source string) *subscriptions.CatalogSource {
+	cats, err := h.subs.Service().Catalogs(ctx)
 	if err != nil {
 		return nil
 	}
@@ -974,7 +987,7 @@ func cmpOr(s, def string) string {
 	return s
 }
 
-func (h *Manager) toolSubscriptionRun(ctx context.Context, args json.RawMessage) (any, error) {
+func (h Sources) toolSubscriptionRun(ctx context.Context, args json.RawMessage) (any, error) {
 	var a struct {
 		ID   string `json:"id"`
 		Wait *int   `json:"wait_seconds"`
@@ -987,12 +1000,12 @@ func (h *Manager) toolSubscriptionRun(ctx context.Context, args json.RawMessage)
 		wait = min(max(time.Duration(*a.Wait)*time.Second, 0), subscriptionRunWaitMax)
 	}
 	asked := time.Now() // the run it starts begins after this (a run under way already is not it)
-	if _, err := h.subs.RunNow(ctx, a.ID, subscriptionActor); err != nil {
+	if _, err := h.subs.Service().RunNow(ctx, a.ID, subscriptionActor); err != nil {
 		return nil, err
 	}
 	deadline := time.Now().Add(wait)
 	for {
-		s, runs, err := h.subs.Get(ctx, a.ID)
+		s, runs, err := h.subs.Service().Get(ctx, a.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -1000,7 +1013,7 @@ func (h *Manager) toolSubscriptionRun(ctx context.Context, args json.RawMessage)
 			run := runs[0]
 			items := []heldSample{}
 			if run.New > 0 {
-				held, err := h.subs.Recent(ctx, a.ID, min(run.New, 5))
+				held, err := h.subs.Service().Recent(ctx, a.ID, min(run.New, 5))
 				if err == nil {
 					for _, x := range held {
 						if !x.Stored.Before(run.At) {
@@ -1015,7 +1028,7 @@ func (h *Manager) toolSubscriptionRun(ctx context.Context, args json.RawMessage)
 			return map[string]any{"ran": false, "subscription": subscriptionLine(s),
 				"why": "asked; it runs as soon as the connector's limits allow (state and next_run_at say when): read it later with subscription_get"}, nil
 		}
-		t := time.NewTimer(subscriptionRunPoll)
+		t := time.NewTimer(RunPoll)
 		select {
 		case <-ctx.Done():
 			t.Stop()

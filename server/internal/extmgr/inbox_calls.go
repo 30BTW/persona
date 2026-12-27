@@ -212,7 +212,7 @@ func (h *Manager) inboxAppCall(ctx context.Context, p assistantwire.AppCall) (js
 		}
 		if err = json.Unmarshal(p.Params, &a); err == nil {
 			in, ok := connector.As[connector.Inbox](h.connectorOf(a.Source))
-			if !ok && h.subs != nil {
+			if !ok && h.subs.Running() {
 				// A subscription's row (#6198): its connector answers, by the thread it knows the row's item by. A row it
 				// cannot answer is refused as such (inbox_cannot_reply), not as a source that is not here (#9194).
 				target, thread, err := h.subs.ReplyTarget(ctx, a.Source, a.Reply.Thread, a.Reply.Last)

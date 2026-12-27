@@ -20,7 +20,7 @@ func TestMailInboxSwitch(t *testing.T) {
 	if read, _ := h.readMail(ctx); read == nil {
 		t.Fatal("on by default: the round has mail")
 	}
-	b := builtinSources{h}
+	b := h.sources().Builtin()
 	if l := connectorSources(b.List(ctx)); len(l) != 1 || l[0].Inbox == nil || !*l[0].Inbox || l[0].InboxAlways || l[0].InboxEvery != 180 {
 		t.Fatalf("Inbox Sources shows mail's switch: %+v", l)
 	}

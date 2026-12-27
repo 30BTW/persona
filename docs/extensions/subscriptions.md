@@ -105,7 +105,7 @@ The catalog stage checks parse, shape and references. The runner must additional
 
 ## Subscriptions in the manager
 
-The core is `server/internal/subscriptions`; the manager wires it to its connectors, database, audit and broadcasts in `server/internal/extmgr/subscriptions.go`. A subscription is one source of one connector, pulled by one recipe.
+The core is `server/internal/subscriptions`; the manager's routes, pages, assistant tools and approvals of it are `server/internal/extmgr/sourcesubs`, and `server/internal/extmgr/subscriptions.go`, the one file of the manager that imports the core, wires the two to its connectors, database, audit and broadcasts (#44694). A subscription is one source of one connector, pulled by one recipe.
 
 ### Read-only tools
 
@@ -224,7 +224,8 @@ can only view, switches disabled, fields shown as values and the buttons that ch
 is 403 `read_only_device`.
 
 **Inbox Sources** (#5278). Unnarrowed, the list is every source that brings things into the Inbox or the knowledge base: the
-manager's built-in sources (the connectors with an inbox or an archive that are set up, and mail; `server/internal/extmgr/inbox_sources.go`)
+manager's built-in sources (the connectors with an inbox or an archive that are set up, and mail; `server/internal/extmgr/sourcesubs/builtin.go`, with
+their switches, rules and mail's accounts from `server/internal/extmgr/inbox_sources.go`)
 beside the subscriptions, and the assistant's own source (#6430, `docs/assistant/inbox.md` "Assistant rows"), always last: a row named Assistant whose Add to Inbox switch says whether the assistant may put its conversations into the Inbox (`inbox.post`). Settings has an **Inbox Sources** row for it (iOS, Android and the web), and the Inbox's ⋯ menu
 opens the same page. The manager reports `inbox_sources` with these pages, and the apps show the Settings row only then.
 
@@ -321,7 +322,7 @@ failure. The unread folder or gap remains eligible on the next scheduled read.
 ### Assistant tools
 
 The assistant has six tools for subscriptions (#5240), served by the manager beside its other assistant-only tools while
-the service runs (`server/internal/extmgr/subscription_tools.go`; descriptions in `server/internal/prompts/mcp/subscriptions/`).
+the service runs (`server/internal/extmgr/sourcesubs/tools.go`; descriptions in `server/internal/prompts/mcp/subscriptions/`).
 They call the same `Service` methods as the API and the pages, so a change made by the assistant is the change the
 pages would make.
 
@@ -368,7 +369,7 @@ A built-in source's Inbox feed can be switched to its default subscription and b
   - While it is on, the page's Inbox destination says "Through its subscription" instead of offering the connector's own switch, and a row opens the subscription's page (runs, schedule, a recipe "provided by the connector").
   - The default subscriptions are left out of the list and the relationship view, which reads the built-in as through its subscription, so a source shows once. A default subscription's own page has no Inbox switch, only a line saying it is switched on its built-in's page; its stored switches stay off.
   - A default subscription's recipe is the manager's (origin `persona`, "Comes with Persona"): its page offers a try, not the assistant, another tool or the raw recipe, so its rows stay the built-in's. A things recipe's row reads "Provided by the connector", never its tool's name.
-  - The manager keeps each source's default (`migrations` in `server/internal/extmgr/inbox_sources.go`). iMessage's is a `things` recipe over its `inbox_things` tool (#6317), so its rows stay the ones its `Collect` makes. GitHub's (#6404) is a `things` recipe over the generic `inbox_things` (#6381), which answers its `Collect`; a test reads the same notifications both ways and compares the rows field by field. Lark's (#13672) is a `things` recipe over the generic `inbox_things` too, answering the Lark extension's `Collect`: chats, documents and moments of several accounts, with a conversation's batch of new messages beside its events' state under one thread; a test reads made-up rows of that shape both ways, through the extension protocol.
+  - The manager keeps each source's default (`Migrations` in `server/internal/extmgr/sourcesubs/builtin.go`). iMessage's is a `things` recipe over its `inbox_things` tool (#6317), so its rows stay the ones its `Collect` makes. GitHub's (#6404) is a `things` recipe over the generic `inbox_things` (#6381), which answers its `Collect`; a test reads the same notifications both ways and compares the rows field by field. Lark's (#13672) is a `things` recipe over the generic `inbox_things` too, answering the Lark extension's `Collect`: chats, documents and moments of several accounts, with a conversation's batch of new messages beside its events' state under one thread; a test reads made-up rows of that shape both ways, through the extension protocol.
   - A default can be held back until the source before it has had its week on the owner's hub (decision 6; `withheld`: GitHub's is offered since iMessage's week, #13599, and Lark's waits for GitHub's, #13672). Its source then has no How it's read section, and the manager refuses to switch it on; one already switched on keeps the section, so it can be switched back.
 
 ### Push sources

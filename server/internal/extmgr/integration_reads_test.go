@@ -162,7 +162,7 @@ func TestIntegrationFeishuFileCredentialsKeepBotControls(t *testing.T) {
 func TestIntegrationSubscriptionsUseEffectiveAlertState(t *testing.T) {
 	h := newTestManager(t)
 	store := subscriptions.NewMemStore()
-	h.subs = subscriptions.New(h.subscriptionOptions(store))
+	h.subs.Use(subscriptions.New(h.subscriptionOptions(store)))
 	cases := []struct {
 		id, runState string
 		on           bool

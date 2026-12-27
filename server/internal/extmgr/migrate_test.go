@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/extmgr/sourcesubs"
 	"github.com/nwverse/persona/server/internal/subscriptions"
 	"github.com/nwverse/persona/server/internal/subscriptionsui"
 )
@@ -34,8 +35,7 @@ func TestAMigratedBuiltinIsReadThroughItsSubscription(t *testing.T) {
 	if _, err := store.CommitRun(ctx, subscriptions.RunCommit{Sub: sub, Revision: 1, Items: items, Now: now.Add(-30 * time.Second)}); err != nil {
 		t.Fatal(err)
 	}
-	h.subs = subscriptions.New(h.subscriptionOptions(store))
-	h.subsLive.Store(h.subs)
+	h.subs.Use(subscriptions.New(h.subscriptionOptions(store)))
 
 	ofExample := func(r assistantwire.InboxRound) []assistantwire.InboxSource {
 		var out []assistantwire.InboxSource
@@ -54,7 +54,7 @@ func TestAMigratedBuiltinIsReadThroughItsSubscription(t *testing.T) {
 	if c.collect.Load() != collected {
 		t.Fatal("the built-in was read while its feed is the subscription")
 	}
-	if _, err := h.subs.Migrate(ctx, subscriptions.Migration{Connector: c.ID(), Source: "notices", Recipe: sub.Recipe}, false, subscriptions.Actor{}); err != nil {
+	if _, err := h.Subscriptions().Migrate(ctx, subscriptions.Migration{Connector: c.ID(), Source: "notices", Recipe: sub.Recipe}, false, subscriptions.Actor{}); err != nil {
 		t.Fatal(err)
 	}
 	got = ofExample(h.readInbox(ctx, roundPoll))
@@ -71,11 +71,10 @@ func TestABuiltinSwitchesToItsDefaultSubscription(t *testing.T) {
 	h.connectors = connector.NewRegistry(nil)
 	c := &inboxConnector{}
 	_ = h.addConnector(c)
-	h.subs = subscriptions.New(h.subscriptionOptions(subscriptions.NewMemStore()))
-	h.subsLive.Store(h.subs)
-	migrations[c.ID()] = subscriptions.Migration{Connector: c.ID(), Source: "notices", Recipe: migrations["imessage"].Recipe}
-	defer delete(migrations, c.ID())
-	b := builtinSources{h}
+	h.subs.Use(subscriptions.New(h.subscriptionOptions(subscriptions.NewMemStore())))
+	sourcesubs.Migrations[c.ID()] = subscriptions.Migration{Connector: c.ID(), Source: "notices", Recipe: sourcesubs.Migrations["imessage"].Recipe}
+	defer delete(sourcesubs.Migrations, c.ID())
+	b := h.sources().Builtin()
 	viaOf := func() *subscriptionsui.Via {
 		for _, s := range b.List(ctx) {
 			if s.ID == c.ID() {
@@ -94,7 +93,7 @@ func TestABuiltinSwitchesToItsDefaultSubscription(t *testing.T) {
 	if v := viaOf(); !v.On || v.Subscription != subscriptions.MigrationID(c.ID()) {
 		t.Fatalf("switched on: %+v", v)
 	}
-	s, _, err := h.subs.Get(ctx, subscriptions.MigrationID(c.ID()))
+	s, _, err := h.Subscriptions().Get(ctx, subscriptions.MigrationID(c.ID()))
 	if err != nil || s.Label != connector.DisplayName(ctx, c) || s.Recipe.Mode != wire.ConnectorSubscriptionModeThings || s.ToInbox ||
 		s.RecipeOrigin != subscriptions.OriginPersona {
 		t.Fatalf("its subscription: %+v %v", s, err)
@@ -106,19 +105,19 @@ func TestABuiltinSwitchesToItsDefaultSubscription(t *testing.T) {
 		t.Fatal("a source without a default switched")
 	}
 	// GitHub's default is offered since iMessage's week on the owner's hub (#6404, #13599).
-	if m := migrations["github"]; m.Recipe.Tool != subscriptions.InboxThingsTool || m.Recipe.Mode != wire.ConnectorSubscriptionModeThings || withheld["github"] {
-		t.Fatalf("GitHub's default: %+v (withheld %v)", m.Recipe, withheld["github"])
+	if m := sourcesubs.Migrations["github"]; m.Recipe.Tool != subscriptions.InboxThingsTool || m.Recipe.Mode != wire.ConnectorSubscriptionModeThings || sourcesubs.Withheld["github"] {
+		t.Fatalf("GitHub's default: %+v (withheld %v)", m.Recipe, sourcesubs.Withheld["github"])
 	}
 	// Lark's default is known, withheld until GitHub has had its week (#13672): its extension's rows, ready-made through
 	// the generic inbox_things, as connector/proc's TestASwitchedChatSourceHandsCollectsRows reads them.
-	if m := migrations["lark"]; m.Connector != "lark" || m.Source != "lark" || !subscriptions.SameRecipe(m.Recipe, subscriptions.Recipe{
+	if m := sourcesubs.Migrations["lark"]; m.Connector != "lark" || m.Source != "lark" || !subscriptions.SameRecipe(m.Recipe, subscriptions.Recipe{
 		Mode: wire.ConnectorSubscriptionModeThings, Tool: subscriptions.InboxThingsTool, ItemsPath: "$.things",
-		Kind: wire.ConnectorSubscriptionKindSubMessage, GroupBy: wire.ConnectorSubscriptionGroupThread}) || !withheld["lark"] {
-		t.Fatalf("Lark's default: %+v (withheld %v)", m, withheld["lark"])
+		Kind: wire.ConnectorSubscriptionKindSubMessage, GroupBy: wire.ConnectorSubscriptionGroupThread}) || !sourcesubs.Withheld["lark"] {
+		t.Fatalf("Lark's default: %+v (withheld %v)", m, sourcesubs.Withheld["lark"])
 	}
 	// A default known but withheld until the owner says (decision 6): no switch, and switching on is refused.
-	withheld[c.ID()] = true
-	defer delete(withheld, c.ID())
+	sourcesubs.Withheld[c.ID()] = true
+	defer delete(sourcesubs.Withheld, c.ID())
 	if v := viaOf(); v != nil {
 		t.Fatalf("a withheld default's switch is offered: %+v", v)
 	}
@@ -126,22 +125,22 @@ func TestABuiltinSwitchesToItsDefaultSubscription(t *testing.T) {
 		t.Fatal("a withheld default switched on")
 	}
 	// One switched on before it was withheld keeps its switch, to switch back.
-	delete(withheld, c.ID())
+	delete(sourcesubs.Withheld, c.ID())
 	if err := b.SetMigrated(ctx, c.ID(), true, subscriptions.Actor{}); err != nil {
 		t.Fatal(err)
 	}
-	withheld[c.ID()] = true
+	sourcesubs.Withheld[c.ID()] = true
 	if v := viaOf(); v == nil || !v.On {
 		t.Fatalf("a withheld default switched on lost its switch: %+v", v)
 	}
 	if err := b.SetMigrated(ctx, c.ID(), false, subscriptions.Actor{}); err != nil || viaOf() != nil {
 		t.Fatalf("a withheld default switched back: %v %+v", err, viaOf())
 	}
-	delete(withheld, c.ID())
-	if withheld["imessage"] {
+	delete(sourcesubs.Withheld, c.ID())
+	if sourcesubs.Withheld["imessage"] {
 		t.Fatal("iMessage's default is withheld")
 	}
-	if m := migrations["imessage"]; m.Recipe.Tool != "inbox_things" || m.Recipe.Mode != wire.ConnectorSubscriptionModeThings || m.Recipe.ItemsPath != "$.things" {
+	if m := sourcesubs.Migrations["imessage"]; m.Recipe.Tool != "inbox_things" || m.Recipe.Mode != wire.ConnectorSubscriptionModeThings || m.Recipe.ItemsPath != "$.things" {
 		t.Fatalf("iMessage's default: %+v", m.Recipe)
 	}
 }
@@ -156,11 +155,10 @@ func TestASwitchedSourceShowsItsSubscriptionsReads(t *testing.T) {
 	c := &inboxConnector{}
 	_ = h.addConnector(c)
 	store := subscriptions.NewMemStore()
-	h.subs = subscriptions.New(h.subscriptionOptions(store))
-	h.subsLive.Store(h.subs)
-	migrations[c.ID()] = subscriptions.Migration{Connector: c.ID(), Source: "notices", Recipe: migrations["imessage"].Recipe}
-	defer delete(migrations, c.ID())
-	b := builtinSources{h}
+	h.subs.Use(subscriptions.New(h.subscriptionOptions(store)))
+	sourcesubs.Migrations[c.ID()] = subscriptions.Migration{Connector: c.ID(), Source: "notices", Recipe: sourcesubs.Migrations["imessage"].Recipe}
+	defer delete(sourcesubs.Migrations, c.ID())
+	b := h.sources().Builtin()
 	readOf := func() *subscriptionsui.Read {
 		t.Helper()
 		for _, s := range b.List(ctx) {
@@ -190,7 +188,7 @@ func TestASwitchedSourceShowsItsSubscriptionsReads(t *testing.T) {
 		}
 	}
 	start := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
-	h.inboxReads.note(c.ID(), start, "")
+	h.inboxReads.Note(c.ID(), start, "")
 	if r := readOf(); r == nil || !r.At.Equal(start) || r.Error != "" {
 		t.Fatalf("before the switch, the round's read: %+v", r)
 	}
@@ -210,7 +208,7 @@ func TestASwitchedSourceShowsItsSubscriptionsReads(t *testing.T) {
 	if r := readOf(); r == nil || !r.At.Equal(failed) || r.OK == nil || !r.OK.Equal(worked) || r.Error != assistantwire.ReadRateLimited {
 		t.Fatalf("after a failed run: %+v", r)
 	}
-	h.inboxReads = sourceReads{} // the manager restarted: the round's record is gone, the subscription's stays
+	h.inboxReads = sourcesubs.Reads{} // the manager restarted: the round's record is gone, the subscription's stays
 	if r := readOf(); r == nil || !r.At.Equal(failed) || r.Error != assistantwire.ReadRateLimited {
 		t.Fatalf("after a restart: %+v", r)
 	}
@@ -250,8 +248,7 @@ func TestASwitchedSourceKeepsItsBuiltinsAbilities(t *testing.T) {
 	if _, err := store.CommitRun(ctx, subscriptions.RunCommit{Sub: sub, Revision: 1, Items: items, Now: now.Add(-30 * time.Second)}); err != nil {
 		t.Fatal(err)
 	}
-	h.subs = subscriptions.New(h.subscriptionOptions(store))
-	h.subsLive.Store(h.subs)
+	h.subs.Use(subscriptions.New(h.subscriptionOptions(store)))
 	var src *assistantwire.InboxSource
 	for _, s := range h.readInbox(ctx, roundPoll).Sources {
 		if s.ID == g.ID() {

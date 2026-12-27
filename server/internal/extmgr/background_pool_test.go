@@ -216,8 +216,7 @@ func TestInboxLoopAndConnectedUseBackgroundPool(t *testing.T) {
 		if err := h.addConnector(gh); err != nil {
 			t.Fatal(err)
 		}
-		h.subs = subscriptions.New(h.subscriptionOptions(subStore))
-		h.subsLive.Store(h.subs)
+		h.subs.Use(subscriptions.New(h.subscriptionOptions(subStore)))
 		fm := &fakeManager{items: map[string]json.RawMessage{}, repos: map[string][]string{}}
 		h.opts.Assistant = func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
 			out, err := fm.handle(ctx, method, params)
@@ -335,8 +334,7 @@ func TestInboxLoopAndConnectedUseBackgroundPool(t *testing.T) {
 		}}}
 		h.connectors = connector.NewRegistry(nil)
 		h.registerConnectors()
-		h.subs = subscriptions.New(h.subscriptionOptions(subscriptions.NewDBStore(database)))
-		h.subsLive.Store(h.subs)
+		h.subs.Use(subscriptions.New(h.subscriptionOptions(subscriptions.NewDBStore(database))))
 		fm := &fakeManager{items: map[string]json.RawMessage{}, repos: map[string][]string{}}
 		h.opts.Assistant = func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
 			out, err := fm.handle(ctx, method, params)
@@ -388,8 +386,7 @@ func TestStartConnectorsAndConnectorChangedUseBackgroundPool(t *testing.T) {
 	if err := h.addConnector(wc); err != nil {
 		t.Fatal(err)
 	}
-	h.subs = subscriptions.New(h.subscriptionOptions(subStore))
-	h.subsLive.Store(h.subs)
+	h.subs.Use(subscriptions.New(h.subscriptionOptions(subStore)))
 
 	ctx, cancel := context.WithCancel(db.WithRole(context.Background(), db.PoolForeground))
 	defer func() {

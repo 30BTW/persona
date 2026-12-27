@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/extmgr/sourcesubs"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/subscriptions"
@@ -82,8 +83,8 @@ func allowCard(proto.Interaction) proto.Resolution { yes := true; return proto.R
 func newToolEnv(t *testing.T) *toolEnv {
 	e := &toolEnv{t: t, h: newTestManager(t), conn: &toolConn{answer: toolNotices(2)}, store: subscriptions.NewMemStore(), reply: allowCard}
 	e.h.opts.Lang = func() i18n.Lang { return i18n.En } // the card is in the user's language
-	e.h.subs = subscriptions.New(subscriptions.Options{Store: e.store, Connectors: toolConns{e.conn},
-		Lang: func() i18n.Lang { return i18n.En }})
+	e.h.subs.Use(subscriptions.New(subscriptions.Options{Store: e.store, Connectors: toolConns{e.conn},
+		Lang: func() i18n.Lang { return i18n.En }}))
 	e.h.opts.Ask = func(_ context.Context, ix proto.Interaction) (proto.Resolution, error) {
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -122,11 +123,11 @@ func (e *toolEnv) made() subscriptions.Subscription {
 	var r subscriptions.Recipe
 	_ = json.Unmarshal([]byte(toolRecipe), &r)
 	ctx := context.Background()
-	s, err := e.h.subs.Create(ctx, subscriptions.CreateRequest{Connector: "example", Source: "notices", Recipe: &r}, subscriptions.Actor{ID: "device:phone"})
+	s, err := e.h.Subscriptions().Create(ctx, subscriptions.CreateRequest{Connector: "example", Source: "notices", Recipe: &r}, subscriptions.Actor{ID: "device:phone"})
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	if s, err = e.h.subs.Update(ctx, s.ID, subscriptions.Patch{Revision: s.Revision, ToInbox: ptrTo(true)}, subscriptions.Actor{ID: "device:phone"}); err != nil {
+	if s, err = e.h.Subscriptions().Update(ctx, s.ID, subscriptions.Patch{Revision: s.Revision, ToInbox: ptrTo(true)}, subscriptions.Actor{ID: "device:phone"}); err != nil {
 		e.t.Fatal(err)
 	}
 	return s
@@ -139,7 +140,7 @@ func TestSubscriptionToolsAreTheAssistantsWhileSubscriptionsRun(t *testing.T) {
 	if len(h.subscriptionTools()) != 0 {
 		t.Fatal("tools before the service runs")
 	}
-	h.subs = subscriptions.New(subscriptions.Options{Store: subscriptions.NewMemStore(), Connectors: toolConns{&toolConn{}}})
+	h.subs.Use(subscriptions.New(subscriptions.Options{Store: subscriptions.NewMemStore(), Connectors: toolConns{&toolConn{}}}))
 	var names []string
 	for _, tl := range h.subscriptionTools() {
 		names = append(names, tl.Name)
@@ -147,7 +148,7 @@ func TestSubscriptionToolsAreTheAssistantsWhileSubscriptionsRun(t *testing.T) {
 			t.Errorf("%s: %s", tl.Name, tl.InputSchema)
 		}
 	}
-	if strings.Join(names, ",") != strings.Join(subscriptionToolNames, ",") || !isSubscriptionTool("subscription_save") || isSubscriptionTool("subscription") {
+	if strings.Join(names, ",") != strings.Join(sourcesubs.ToolNames, ",") || !sourcesubs.IsTool("subscription_save") || sourcesubs.IsTool("subscription") {
 		t.Fatalf("tools: %v", names)
 	}
 }
@@ -155,7 +156,7 @@ func TestSubscriptionToolsAreTheAssistantsWhileSubscriptionsRun(t *testing.T) {
 func TestSubscriptionListGetAndSources(t *testing.T) {
 	e := newToolEnv(t)
 	s := e.made()
-	e.h.subs.RunDue(context.Background())
+	e.h.Subscriptions().RunDue(context.Background())
 	out, isErr := e.call("subscription_list", `{}`)
 	subs, _ := out["subscriptions"].([]any)
 	if isErr || len(subs) != 1 {
@@ -243,7 +244,7 @@ func TestSubscriptionSaveAsksTheUserAndAppliesOnlyTheirApproval(t *testing.T) {
 	if prev := out["previous"].(map[string]any); prev["label"] != "Notices" || len(prev) != 1 {
 		t.Fatalf("previous: %v", prev)
 	}
-	cur, _, _ := e.h.subs.Get(context.Background(), s.ID)
+	cur, _, _ := e.h.Subscriptions().Get(context.Background(), s.ID)
 	if cur.Label != "Work mail" {
 		t.Fatalf("not saved: %q", cur.Label)
 	}
@@ -263,7 +264,7 @@ func TestSubscriptionSaveAsksTheUserAndAppliesOnlyTheirApproval(t *testing.T) {
 		if isErr || out["saved"] != false || !strings.Contains(fmt.Sprint(out["why"]), c.why) {
 			t.Fatalf("%+v: %v", c.reply, out)
 		}
-		if now, _, _ := e.h.subs.Get(context.Background(), s.ID); now.Label != "Work mail" || now.Revision != cur.Revision {
+		if now, _, _ := e.h.Subscriptions().Get(context.Background(), s.ID); now.Label != "Work mail" || now.Revision != cur.Revision {
 			t.Fatalf("%+v changed it: %+v", c.reply, now)
 		}
 	}
@@ -307,7 +308,7 @@ func TestSubscriptionSaveDryRunsARecipeFirst(t *testing.T) {
 		t.Fatalf("previous: %v", prev)
 	}
 	// existing alone is refused: it goes with a recipe that changes.
-	cur, _, _ := e.h.subs.Get(context.Background(), s.ID)
+	cur, _, _ := e.h.Subscriptions().Get(context.Background(), s.ID)
 	if out, isErr := e.call("subscription_save", fmt.Sprintf(`{"action":"update","id":%q,"revision":%d,"existing":"deliver"}`, s.ID, cur.Revision)); !isErr || out["code"] != "bad_request" {
 		t.Fatalf("existing alone: %v", out)
 	}
@@ -341,7 +342,7 @@ func TestSubscriptionSaveCreatesPausesAndDeletes(t *testing.T) {
 	if card := e.lastCard().Summary; !strings.Contains(card, `Delete "Office notices"?`) || !strings.Contains(card, "can't be undone") {
 		t.Fatalf("the delete card:\n%s", card)
 	}
-	if _, _, err := e.h.subs.Get(context.Background(), id); err == nil {
+	if _, _, err := e.h.Subscriptions().Get(context.Background(), id); err == nil {
 		t.Fatal("still there")
 	}
 }
@@ -373,7 +374,7 @@ func TestSubscriptionSaveFallbackTierSchemaAndEmptyReset(t *testing.T) {
 	if prev := out["previous"].(map[string]any); prev["fallback_tier"] != "" {
 		t.Fatalf("previous fallback_tier: %v", prev)
 	}
-	cur, _, err := e.h.subs.Get(context.Background(), s.ID)
+	cur, _, err := e.h.Subscriptions().Get(context.Background(), s.ID)
 	if err != nil || cur.FallbackTier != "wait" {
 		t.Fatalf("stored fallback_tier = %q, err = %v", cur.FallbackTier, err)
 	}
@@ -386,7 +387,7 @@ func TestSubscriptionSaveFallbackTierSchemaAndEmptyReset(t *testing.T) {
 	if prev := out["previous"].(map[string]any); prev["fallback_tier"] != "wait" {
 		t.Fatalf("previous fallback_tier after clear: %v", prev)
 	}
-	cleared, _, err := e.h.subs.Get(context.Background(), s.ID)
+	cleared, _, err := e.h.Subscriptions().Get(context.Background(), s.ID)
 	if err != nil || cleared.FallbackTier != "" {
 		t.Fatalf("cleared fallback_tier = %q, err = %v", cleared.FallbackTier, err)
 	}
@@ -398,25 +399,25 @@ func TestSubscriptionSaveFallbackTierSchemaAndEmptyReset(t *testing.T) {
 }
 
 func TestSubscriptionRunWaitsForTheRun(t *testing.T) {
-	poll := subscriptionRunPoll
-	subscriptionRunPoll = 10 * time.Millisecond
-	t.Cleanup(func() { subscriptionRunPoll = poll })
+	poll := sourcesubs.RunPoll
+	sourcesubs.RunPoll = 10 * time.Millisecond
+	t.Cleanup(func() { sourcesubs.RunPoll = poll })
 	e := newToolEnv(t)
 	s := e.made()
 	runNow := make(chan struct{})
 	var recorded sync.Once
-	e.h.subs = toolRunService(e, e.store, func(action string) {
+	e.h.subs.Use(toolRunService(e, e.store, func(action string) {
 		if action == "subscription_run_now" {
 			recorded.Do(func() { close(runNow) })
 		}
-	})
+	}))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		select {
 		case <-runNow:
-			e.h.subs.RunDue(ctx)
+			e.h.Subscriptions().RunDue(ctx)
 		case <-ctx.Done():
 		}
 	}()

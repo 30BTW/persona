@@ -13,6 +13,9 @@ import (
 	"github.com/nwverse/persona/server/internal/subscriptions"
 )
 
+// subscriptionActor is who the tools name for a change the user approved.
+var subscriptionActor = subscriptions.Actor{ID: "assistant", Name: "Persona"}
+
 // prepareSubscriptionCall plays the coordinator's first accepted question: the
 // tool returns non-finally and the retained operation is applied later, after
 // the test has changed current state.
@@ -38,14 +41,14 @@ func TestSubscriptionSaveRechecksRevisionAfterClarification(t *testing.T) {
 		e := newToolEnv(t)
 		before := e.made()
 		retained := prepareSubscriptionCall(e, fmt.Sprintf(`{"action":"update","id":%q,"revision":%d,"label":"Approved name"}`, before.ID, before.Revision))
-		external, err := e.h.subs.Update(context.Background(), before.ID, subscriptions.Patch{Revision: before.Revision, Label: ptrTo("External name")}, subscriptionActor)
+		external, err := e.h.Subscriptions().Update(context.Background(), before.ID, subscriptions.Patch{Revision: before.Revision, Label: ptrTo("External name")}, subscriptionActor)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := retained.Apply(context.Background(), allowCard(proto.Interaction{})); !errors.Is(err, approval.ErrStale) {
 			t.Fatalf("stale update apply error = %v", err)
 		}
-		current, _, err := e.h.subs.Get(context.Background(), before.ID)
+		current, _, err := e.h.Subscriptions().Get(context.Background(), before.ID)
 		if err != nil || current.Label != external.Label || current.Revision != external.Revision {
 			t.Fatalf("stale update changed current state: %+v, %v", current, err)
 		}
@@ -55,14 +58,14 @@ func TestSubscriptionSaveRechecksRevisionAfterClarification(t *testing.T) {
 		e := newToolEnv(t)
 		before := e.made()
 		retained := prepareSubscriptionCall(e, fmt.Sprintf(`{"action":"delete","id":%q,"revision":%d}`, before.ID, before.Revision))
-		external, err := e.h.subs.Update(context.Background(), before.ID, subscriptions.Patch{Revision: before.Revision, Label: ptrTo("Do not delete")}, subscriptionActor)
+		external, err := e.h.Subscriptions().Update(context.Background(), before.ID, subscriptions.Patch{Revision: before.Revision, Label: ptrTo("Do not delete")}, subscriptionActor)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := retained.Apply(context.Background(), allowCard(proto.Interaction{})); !errors.Is(err, approval.ErrStale) {
 			t.Fatalf("stale delete apply error = %v", err)
 		}
-		current, _, err := e.h.subs.Get(context.Background(), before.ID)
+		current, _, err := e.h.Subscriptions().Get(context.Background(), before.ID)
 		if err != nil || current.Label != external.Label {
 			t.Fatalf("stale delete removed or changed the subscription: %+v, %v", current, err)
 		}
@@ -75,14 +78,14 @@ func TestSubscriptionSaveRechecksRevisionAfterClarification(t *testing.T) {
 		if err := json.Unmarshal([]byte(toolRecipe), &recipe); err != nil {
 			t.Fatal(err)
 		}
-		external, err := e.h.subs.Create(context.Background(), subscriptions.CreateRequest{Connector: "example", Source: "notices", Recipe: &recipe, Label: "Office notices"}, subscriptionActor)
+		external, err := e.h.Subscriptions().Create(context.Background(), subscriptions.CreateRequest{Connector: "example", Source: "notices", Recipe: &recipe, Label: "Office notices"}, subscriptionActor)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := retained.Apply(context.Background(), allowCard(proto.Interaction{})); !errors.Is(err, approval.ErrStale) {
 			t.Fatalf("equivalent create apply error = %v", err)
 		}
-		list, _, err := e.h.subs.List(context.Background(), subscriptions.Filter{Connector: "example"})
+		list, _, err := e.h.Subscriptions().List(context.Background(), subscriptions.Filter{Connector: "example"})
 		if err != nil || len(list) != 1 || list[0].ID != external.ID {
 			t.Fatalf("stale create made a duplicate: %+v, %v", list, err)
 		}
@@ -101,7 +104,7 @@ func TestSubscriptionSaveAppliesCurrentProposalAfterClarification(t *testing.T) 
 	if err := json.Unmarshal([]byte(text), &out); err != nil || out["saved"] != true {
 		t.Fatalf("fresh apply = %s, %v", text, err)
 	}
-	current, _, err := e.h.subs.Get(context.Background(), before.ID)
+	current, _, err := e.h.Subscriptions().Get(context.Background(), before.ID)
 	if err != nil || current.Label != "Approved after answer" {
 		t.Fatalf("fresh apply did not make the approved change: %+v, %v", current, err)
 	}

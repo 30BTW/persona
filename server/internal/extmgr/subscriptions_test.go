@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/extmgr/sourcesubs"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/subscriptions"
 )
@@ -39,7 +40,7 @@ func TestSubscriptionRoutes(t *testing.T) {
 	if !h.subscriptionsShown() {
 		t.Fatal("the apps are not told about subscriptions, which deliver now (#2039)")
 	}
-	if f := h.subs.Features(); !f.Deliver || !f.Generate {
+	if f := h.Subscriptions().Features(); !f.Deliver || !f.Generate {
 		t.Fatalf("features %+v: both deliver (#2039) and generate (#2040) are in", f)
 	}
 	if !subscriptions.New(subscriptions.Options{Features: subscriptions.Features{Deliver: true}}).Features().Deliver {
@@ -107,7 +108,7 @@ func TestSubscriptionGenerate(t *testing.T) {
 	var list struct {
 		Features subscriptions.Features `json:"features"`
 	}
-	if json.Unmarshal(lrec.Body.Bytes(), &list) != nil || !list.Features.Generate || !h.subs.Features().Generate {
+	if json.Unmarshal(lrec.Body.Bytes(), &list) != nil || !list.Features.Generate || !h.Subscriptions().Features().Generate {
 		t.Fatalf("features.generate is off: %s", lrec.Body.String())
 	}
 	if code, out := call(watch, "/api/v1/subscriptions/-/generate", `{"connector":"x","source":"y"}`); code != http.StatusForbidden || out["code"] != "read_only_device" {
@@ -128,7 +129,7 @@ func TestSubscriptionGenerate(t *testing.T) {
 		}
 	}
 
-	m := subscriptionModel{h}
+	m := h.sources().Model()
 	in := subscriptions.ModelCall{System: "s", Turns: []subscriptions.Turn{{Role: "user", Content: "tools"}}, Schema: json.RawMessage(`{"type":"object"}`),
 		MaxTokens: 1024, Label: "subscription pick"}
 	raw, err := m.JSON(ctx, in)
@@ -137,7 +138,7 @@ func TestSubscriptionGenerate(t *testing.T) {
 	}
 	p := got[len(got)-1]
 	if asked[len(asked)-1] != assistantwire.MethodModelsPurposeComplete || p.Purpose != assistantwire.PurposeSubscriptionRecipe ||
-		p.Params.System != "s" || len(p.Params.Messages) != 1 || p.Params.MaxTokens != 1024 || p.Params.TimeoutSeconds != subscriptionModelWait ||
+		p.Params.System != "s" || len(p.Params.Messages) != 1 || p.Params.MaxTokens != 1024 || p.Params.TimeoutSeconds != sourcesubs.ModelWait ||
 		string(p.Params.JSONSchema) != `{"type":"object"}` || p.Params.Label != "subscription pick" {
 		t.Fatalf("the assistant got %v %+v", asked, p)
 	}
@@ -168,26 +169,18 @@ func TestSubscriptionGenerate(t *testing.T) {
 		}
 		return json.RawMessage(`{"usable":true,"provider":"Example API","model":"small-model"}`), nil
 	}
-	if got := h.subs.RecipeModel(ctx); !got.OK || got.Provider != "Example API" || got.Model != "small-model" || asked[len(asked)-1] != assistantwire.MethodModelsUsable {
+	if got := h.Subscriptions().RecipeModel(ctx); !got.OK || got.Provider != "Example API" || got.Model != "small-model" || asked[len(asked)-1] != assistantwire.MethodModelsUsable {
 		t.Fatalf("recipe model %+v (asked %v)", got, asked)
 	}
-	if got := h.subs.ModelOf(ctx, "kb"); got.OK {
+	if got := h.Subscriptions().ModelOf(ctx, "kb"); got.OK {
 		t.Fatalf("an unusable purpose: %+v", got)
 	}
 	h.opts.Assistant = nil
-	if got := h.subs.RecipeModel(ctx); got.OK {
+	if got := h.Subscriptions().RecipeModel(ctx); got.OK {
 		t.Fatalf("the assistant away: %+v", got)
 	}
 	if _, err := m.JSON(ctx, in); err == nil || errors.Is(err, subscriptions.ErrNoModel) {
 		t.Fatalf("the assistant away: %v", err)
-	}
-	// A failed draft carries the draft for the manual editor.
-	rec := httptest.NewRecorder()
-	writeSubscriptionErr(rec, &subscriptions.Error{Status: http.StatusUnprocessableEntity, Code: subscriptions.CodeNoTitle, Message: "No item has a title.",
-		Draft: &subscriptions.Recipe{Tool: "list"}})
-	var body map[string]any
-	if json.Unmarshal(rec.Body.Bytes(), &body) != nil || body["code"] != "no_title" || body["recipe"].(map[string]any)["tool"] != "list" {
-		t.Fatalf("%s", rec.Body.String())
 	}
 }
 
@@ -214,7 +207,7 @@ func TestSubscriptionsAreInboxAndKnowledgeBaseSources(t *testing.T) {
 	if _, err := store.CommitRun(ctx, subscriptions.RunCommit{Sub: sub, Revision: 1, Items: items, Now: mark}); err != nil {
 		t.Fatal(err)
 	}
-	h.subs = subscriptions.New(h.subscriptionOptions(store))
+	h.subs.Use(subscriptions.New(h.subscriptionOptions(store)))
 
 	r := h.readInbox(ctx, roundPoll)
 	var src *assistantwire.InboxSource

@@ -30,7 +30,7 @@ func (h *Manager) changeGitHubMute(ctx context.Context, repo string, muted bool)
 		}
 		return h.setGitHubMutes(ctx, []string{repo}, true)
 	}
-	inbox := builtinSources{h}
+	inbox := h.sources().Builtin()
 	mutes, err := inbox.Mutes(ctx, "github")
 	if err != nil {
 		return err

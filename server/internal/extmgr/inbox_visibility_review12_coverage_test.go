@@ -18,42 +18,41 @@ func TestInboxVisibilityReview12DeniedDryRunAndNonMigratedOff(t *testing.T) {
 	if err := h.addConnector(blocked); err != nil {
 		t.Fatal(err)
 	}
-	h.subs = subscriptions.New(h.subscriptionOptions(subscriptions.NewMemStore()))
-	h.subsLive.Store(h.subs)
+	h.subs.Use(subscriptions.New(h.subscriptionOptions(subscriptions.NewMemStore())))
 	recipe := subscriptions.Recipe{Mode: wire.ConnectorSubscriptionModeThings, Tool: subscriptions.InboxThingsTool,
 		ItemsPath: "$.things", Kind: "sub_message", GroupBy: "thread"}
 	migration := subscriptions.Migration{Connector: blocked.id, Source: blocked.id, Label: "Synthetic blocked", Recipe: recipe}
-	sub, err := h.subs.Migrate(ctx, migration, true, subscriptions.Actor{})
+	sub, err := h.Subscriptions().Migrate(ctx, migration, true, subscriptions.Actor{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sub, err = h.subs.Migrate(ctx, migration, false, subscriptions.Actor{})
+	sub, err = h.Subscriptions().Migrate(ctx, migration, false, subscriptions.Actor{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	on := true
-	sub, err = h.subs.Update(ctx, sub.ID, subscriptions.Patch{Revision: sub.Revision, ToInbox: &on}, subscriptions.Actor{})
+	sub, err = h.Subscriptions().Update(ctx, sub.ID, subscriptions.Patch{Revision: sub.Revision, ToInbox: &on}, subscriptions.Actor{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if sub.Migrated != nil {
 		t.Fatalf("fixture remained migrated: %+v", sub.Migrated)
 	}
-	if _, err := h.subs.RunNow(ctx, sub.ID, subscriptions.Actor{}); err != nil {
+	if _, err := h.Subscriptions().RunNow(ctx, sub.ID, subscriptions.Actor{}); err != nil {
 		t.Fatal(err)
 	}
-	h.subs.RunDue(ctx)
+	h.Subscriptions().RunDue(ctx)
 	if blocked.collects != 1 {
 		t.Fatalf("baseline non-migrated subscription reads = %d, want one", blocked.collects)
 	}
 
 	// Selecting only the subscription leaves its backing connector enabled, so DryRun reaches its own readAllowed fence.
 	h.cfg.Inbox.Visibility = &assistantwire.InboxVisibilityConfig{Sources: []string{sub.ID}, DirectChats: true}
-	if info, ok := (subscriptionConnectors{h}).Find(ctx, blocked.id); !ok || !info.Enabled {
+	if info, ok := h.sources().Connectors().Find(ctx, blocked.id); !ok || !info.Enabled {
 		t.Fatalf("per-subscription selection disabled its backing connector: %+v", info)
 	}
 	before := blocked.collects
-	dryRun, err := h.subs.DryRun(ctx, subscriptions.DryRunRequest{ID: sub.ID})
+	dryRun, err := h.Subscriptions().DryRun(ctx, subscriptions.DryRunRequest{ID: sub.ID})
 	if err != nil || dryRun.Error == nil || dryRun.Error.Code != subscriptions.CodeNotConnected {
 		t.Errorf("denied subscription dry run: err=%v problem=%+v, want CodeNotConnected", err, dryRun.Error)
 	}
@@ -91,7 +90,7 @@ func TestInboxVisibilityReview12SubscriptionConnectorsAllScopesEnabledPerSource(
 		t.Fatal(err)
 	}
 	h.cfg.Inbox.Visibility = &assistantwire.InboxVisibilityConfig{Sources: []string{"blocked"}, DirectChats: true}
-	infos := (subscriptionConnectors{h}).All(ctx)
+	infos := h.sources().Connectors().All(ctx)
 	got := map[string]bool{}
 	for _, info := range infos {
 		got[info.ID] = info.Enabled

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/extmgr/sourcesubs"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/subscriptions"
 )
@@ -79,21 +80,21 @@ func (s *scheduledFirstStore) releaseOnNextGet(release chan struct{}) {
 }
 
 func TestSubscriptionRunWaitsForNowAfterAScheduledRunWins(t *testing.T) {
-	poll := subscriptionRunPoll
-	subscriptionRunPoll = time.Millisecond
-	t.Cleanup(func() { subscriptionRunPoll = poll })
+	poll := sourcesubs.RunPoll
+	sourcesubs.RunPoll = time.Millisecond
+	t.Cleanup(func() { sourcesubs.RunPoll = poll })
 
 	e := newToolEnv(t)
 	s := e.made()
 	store := &scheduledFirstStore{MemStore: e.store}
 	runSecond := make(chan struct{})
-	e.h.subs = toolRunService(e, store, func(action string) {
+	e.h.subs.Use(toolRunService(e, store, func(action string) {
 		if action == "subscription_run_now" {
 			// RunNow has recorded its request. The tool's first poll still reads the scheduled run, then releases this one.
 			store.releaseOnNextGet(runSecond)
 		}
-	})
-	store.beforeGet = func() { e.h.subs.RunDue(context.Background()) }
+	}))
+	store.beforeGet = func() { e.h.Subscriptions().RunDue(context.Background()) }
 
 	ctx, cancel := context.WithCancel(context.Background())
 	secondDone := make(chan struct{})
@@ -101,7 +102,7 @@ func TestSubscriptionRunWaitsForNowAfterAScheduledRunWins(t *testing.T) {
 		defer close(secondDone)
 		select {
 		case <-runSecond:
-			e.h.subs.RunDue(ctx)
+			e.h.Subscriptions().RunDue(ctx)
 		case <-ctx.Done():
 		}
 	}()
@@ -116,7 +117,7 @@ func TestSubscriptionRunWaitsForNowAfterAScheduledRunWins(t *testing.T) {
 	if isErr || out["ran"] != true || run["trigger"] != subscriptions.TriggerNow || run["new"] != float64(0) || run["count"] != float64(2) || len(items) != 0 {
 		t.Fatalf("the requested run, not the scheduled run that found the items: %v", out)
 	}
-	_, runs, err := e.h.subs.Get(context.Background(), s.ID)
+	_, runs, err := e.h.Subscriptions().Get(context.Background(), s.ID)
 	if err != nil || len(runs) != 2 || runs[0].Trigger != subscriptions.TriggerNow || runs[0].New != 0 ||
 		runs[1].Trigger != subscriptions.TriggerSchedule || runs[1].New != 2 {
 		t.Fatalf("the scheduled and requested runs: %+v, %v", runs, err)
