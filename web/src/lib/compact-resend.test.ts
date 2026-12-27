@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 // Unit tests for #13045: image-limit error recognition and safe "Compact and send again" recovery.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { t } from "../i18n";
+import * as api from "./api";
+import * as store from "./store";
 import { CONTEXT_TOO_LONG_CODE, IMAGE_LIMIT_CODE, MEDIA_BUDGET_CODE, imageLimitError, parseAPIError, parseRetryAPIError, retryable } from "./api-errors";
 import {
   canResendFailedTurn,
@@ -15,6 +18,8 @@ import {
 import {
   hasPostCommandBoundary,
   hasPostCommandError,
+  runCompactAndResend,
+  type CompactAndResendParams,
   snapshotTerminalCompaction,
   waitForAssistantCompaction,
   waitForTerminalCompaction,
@@ -384,6 +389,119 @@ describe("failedTurnToResend & resolveFailedTurnPayload", () => {
     const tail = lines[lines.length - 1];
     expect(failedTurnToResend(lines, tail.id)).toBeNull();
     expect(canResendFailedTurn(failedTurnToResend(lines, tail.id))).toBe(false);
+  });
+});
+
+describe("runCompactAndResend (#45102)", () => {
+  const done = { state: "done" as const, started_at: "2026-11-22T12:00:00Z", finished_at: "2026-11-22T12:00:01Z" };
+
+  afterEach(() => vi.restoreAllMocks());
+
+  function setup(mode: CompactAndResendParams["mode"], completed = true) {
+    vi.useFakeTimers();
+    const ctl = new AbortController();
+    const session = baseSession({ assistant: mode === "assistant", turn_error_after_work: completed });
+    upsertSession(session);
+    const items: Item[] = [
+      { id: "u", seq: 1, role: "user", kind: "text", text: "Check the file" },
+      { id: "e", seq: 2, role: "assistant", kind: "text", text: "Request too large (max 32MB)." },
+    ];
+    const lines = chatLines(items);
+    const unsubItems = vi.fn();
+    const params = {
+      mid: "box", sid: "s1", draftKey: "draft", tailKey: "tail", mode, session,
+      bannerErrorId: lines[lines.length - 1].id, bannerCompactKind: IMAGE_LIMIT_CODE,
+      hubSupportsAssistantSegments: false, signal: ctl.signal, lines,
+      internalCompactIds: new Set<string>(), deliveredPayloads: new Map(),
+      getItems: () => items, subscribeItems: vi.fn(() => unsubItems),
+      deliver: vi.fn(async () => true), sendMessageNow: vi.fn(async () => true),
+      backToComposer: vi.fn(), setErrorRetried: vi.fn(), notify: vi.fn(),
+    } satisfies CompactAndResendParams;
+    return { params, items, ctl, unsubItems, post: vi.spyOn(api, "api").mockResolvedValue(undefined) };
+  }
+
+  it.each(["assistant", "claude-terminal", "agy"] as const)("finishes %s recovery without repeating completed work", async (mode) => {
+    const { params, items, post } = setup(mode);
+    if (mode === "assistant") {
+      post.mockImplementation(async () => {
+        upsertSession({ ...params.session, compaction: done });
+      });
+    } else {
+      params.deliver.mockImplementation(async () => {
+        upsertSession({ ...params.session, status: "working", state: "working" });
+        items.push({ id: "c", seq: 3, role: "assistant", kind: "notice", compact: { trigger: "manual" } });
+        upsertSession({ ...params.session, state: "idle" });
+        return true;
+      });
+    }
+    await runCompactAndResend(params);
+    expect(params.sendMessageNow).not.toHaveBeenCalled();
+    expect(params.setErrorRetried).toHaveBeenCalledWith("tail");
+    expect(params.backToComposer).toHaveBeenCalledOnce();
+    expect(params.notify).toHaveBeenCalledWith(t("assistant-assistantchat.compacted"), "ok");
+  });
+
+  it("observes running during the assistant POST even when both done timestamps repeat", async () => {
+    const { params, post } = setup("assistant", false);
+    upsertSession({ ...params.session, compaction: done });
+    post.mockImplementation(async () => {
+      upsertSession({ ...params.session, compaction: { state: "running", started_at: done.started_at } });
+      upsertSession({ ...params.session, compaction: { ...done } });
+    });
+    let settled = false;
+    const pending = runCompactAndResend(params).finally(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    const settledBeforeTimeout = settled;
+    if (!settled) await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await pending;
+    expect(settledBeforeTimeout).toBe(true);
+    expect(params.sendMessageNow).toHaveBeenCalledWith({ text: "Check the file", images: [] });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not clear the banner or confirm compaction when terminal compaction fails", async () => {
+    const { params } = setup("claude-terminal");
+    params.deliver.mockImplementation(async () => {
+      upsertSession({ ...params.session, status: "working", state: "working" });
+      upsertSession({ ...params.session, state: "idle" });
+      return true;
+    });
+    const pending = runCompactAndResend(params);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await pending;
+    expect(params.setErrorRetried).not.toHaveBeenCalled();
+    expect(params.backToComposer).not.toHaveBeenCalled();
+    expect(params.notify).not.toHaveBeenCalled();
+  });
+
+  it("passes the abort signal to the POST and ignores a late response", async () => {
+    const { params, ctl, post } = setup("assistant");
+    const dispatch = vi.spyOn(window, "dispatchEvent");
+    const pending = runCompactAndResend(params);
+    ctl.abort();
+    await pending;
+    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "persona:compact-requested" }));
+    expect(post).toHaveBeenCalledWith("/assistant/conversations/s1/compact", expect.objectContaining({
+      method: "POST", signal: ctl.signal,
+    }));
+    expect(params.notify).not.toHaveBeenCalled();
+  });
+
+  it.each(["assistant", "claude-terminal", "agy"] as const)("cleans up the %s watcher when delivery rejects", async (mode) => {
+    const { params, post, unsubItems } = setup(mode);
+    const unsubStore = vi.fn();
+    vi.spyOn(store, "subscribe").mockReturnValue(unsubStore);
+    const remove = vi.spyOn(params.signal, "removeEventListener");
+    const timers = vi.getTimerCount();
+    const failure = new Error("Delivery failed");
+    if (mode === "assistant") post.mockRejectedValue(failure);
+    else params.deliver.mockRejectedValue(failure);
+    await runCompactAndResend(params);
+    expect(params.notify).toHaveBeenCalledWith(expect.any(String), "error");
+    expect(unsubStore).toHaveBeenCalledOnce();
+    if (mode !== "assistant") expect(unsubItems).toHaveBeenCalledOnce();
+    expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
+    expect(vi.getTimerCount()).toBe(timers);
   });
 });
 

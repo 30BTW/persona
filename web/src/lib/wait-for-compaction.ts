@@ -75,63 +75,84 @@ export function waitForAssistantCompaction(
   signal: AbortSignal,
   timeoutMs = DEFAULT_WAIT_MS,
 ): Promise<"done" | "failed" | "cancelled"> {
-  if (signal.aborted) return Promise.resolve("cancelled");
+  const watcher = watchAssistantCompaction(mid, sid, before, signal, timeoutMs);
+  watcher.markDelivered();
+  return watcher.promise;
+}
+
+/** Observe running during the POST, even if the final timestamps match the previous compaction. */
+export function watchAssistantCompaction(
+  mid: string,
+  sid: string,
+  before: Compaction | undefined,
+  signal: AbortSignal,
+  timeoutMs = DEFAULT_WAIT_MS,
+): CompactionWatcher {
+  let delivered = false;
+  let settled = false;
+  let timer = 0;
+  let unsub: (() => void) | undefined;
+  let resolvePromise!: (outcome: "done" | "failed" | "cancelled") => void;
+  const promise = new Promise<"done" | "failed" | "cancelled">((resolve) => {
+    resolvePromise = resolve;
+  });
+
+  const finish = (outcome: "done" | "failed" | "cancelled") => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onAbort);
+    unsub?.();
+    resolvePromise(outcome);
+  };
+  const onAbort = () => finish("cancelled");
   const prevSig = compactionSig(before);
   const prevStart = before?.started_at ?? "";
   const prevFinish = before?.finished_at ?? "";
   let sawRunning = false;
 
-  const inspect = (): "done" | "failed" | null => {
+  const check = () => {
+    if (settled) return;
     const c = getSession(mid, sid)?.compaction;
-    if (!c) return null;
+    if (!c) return;
     if (c.state === "running") {
       sawRunning = true;
-      return null;
+      return;
     }
+    if (!delivered) return;
     const fresh = sawRunning || compactionSig(c) !== prevSig || c.started_at !== prevStart || (c.finished_at ?? "") !== prevFinish;
-    if (!fresh) return null;
-    if (c.state === "done") return "done";
-    if (c.state === "failed") return "failed";
-    return null;
+    if (fresh && (c.state === "done" || c.state === "failed")) finish(c.state);
   };
 
-  const immediate = inspect();
-  if (immediate) return Promise.resolve(immediate);
-
-  return new Promise((resolve) => {
-    let settled = false;
-    let timer = 0;
-    let unsub: (() => void) | undefined;
-
-    const finish = (outcome: "done" | "failed" | "cancelled") => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-      unsub?.();
-      resolve(outcome);
-    };
-    const onAbort = () => finish("cancelled");
-    const check = () => {
-      const result = inspect();
-      if (result) finish(result);
-    };
-
+  if (signal.aborted) {
+    finish("cancelled");
+  } else {
     signal.addEventListener("abort", onAbort, { once: true });
     unsub = subscribe(check);
     timer = window.setTimeout(() => finish("cancelled"), timeoutMs);
     check();
-  });
+  }
+
+  return {
+    markDelivered: () => {
+      delivered = true;
+      check();
+    },
+    cancel: () => finish("cancelled"),
+    promise,
+  };
 }
 
-export interface TerminalCompactionWatcher {
-  /** Call once `/compact` has been delivered so idle settlement may finish. */
+export interface CompactionWatcher {
+  /** Call once the compaction request has been delivered. */
   markDelivered: () => void;
   /** Cancel and clean up subscriptions immediately (e.g. if `/compact` failed to send). */
   cancel: () => void;
   /** Resolves to `"done"`, `"failed"`, or `"cancelled"`. */
   promise: Promise<"done" | "failed" | "cancelled">;
 }
+
+export type TerminalCompactionWatcher = CompactionWatcher;
 
 /**
  * Starts watching for a terminal Claude Code `/compact` BEFORE `/compact` is sent, avoiding a race if the terminal
@@ -315,9 +336,17 @@ export async function runCompactAndResend(params: CompactAndResendParams): Promi
       }
     } else if (mode === "assistant") {
       const before = getSession(mid, sid)?.compaction;
-      await api(compactPath(sid), { method: "POST", json: compactBody(mid) });
-      window.dispatchEvent(new CustomEvent("persona:compact-requested", { detail: { mid, sid } }));
-      const outcome = await waitForAssistantCompaction(mid, sid, before, signal);
+      const watcher = watchAssistantCompaction(mid, sid, before, signal);
+      let outcome: "done" | "failed" | "cancelled";
+      try {
+        await api(compactPath(sid), { method: "POST", json: compactBody(mid), signal });
+        if (signal.aborted) return;
+        window.dispatchEvent(new CustomEvent("persona:compact-requested", { detail: { mid, sid } }));
+        watcher.markDelivered();
+        outcome = await watcher.promise;
+      } finally {
+        watcher.cancel();
+      }
       if (signal.aborted) return;
       if (outcome !== "done") {
         const cur = getSession(mid, sid);
@@ -340,16 +369,22 @@ export async function runCompactAndResend(params: CompactAndResendParams): Promi
       internalCompactIds.add(compactId);
       const snapshot = snapshotTerminalCompaction(getItems(), compactId);
       const watcher = watchTerminalCompaction(mid, sid, snapshot, getItems, subscribeItems, signal);
-      const sent = await deliver({ text: "/compact", images: [] }, compactId);
-      if (!sent || signal.aborted) {
+      try {
+        const sent = await deliver({ text: "/compact", images: [] }, compactId);
+        if (!sent || signal.aborted) return;
+        watcher.markDelivered();
+        const outcome = await watcher.promise;
+        if (signal.aborted || outcome !== "done") return;
+      } finally {
         watcher.cancel();
-        return;
       }
-      watcher.markDelivered();
-      const outcome = await watcher.promise;
-      if (signal.aborted || outcome !== "done") return;
     }
-    if (!resendPayload) return;
+    if (!resendPayload) {
+      if (key) setErrorRetried(key);
+      backToComposer();
+      notify(t("assistant-assistantchat.compacted"), "ok");
+      return;
+    }
     // Local composer picker commands (/model, /permissions) open their picker without marking errorRetried or posting.
     if (openPickerCommand(draftKey, resendPayload.text, resendPayload.images.length)) {
       backToComposer();
