@@ -559,17 +559,26 @@ func (c *Component) checkScope(ctx context.Context, in scopeInput) error {
 		}
 	}
 	named := []string{}
-	for m := range in.MachineBaseURLs {
-		named = append(named, m)
+	// Only a non-empty value writes a computer's entry, so it names a computer the hub must know. A nil, empty or
+	// whitespace value removes an entry, including one for a computer that has since left the inventory; the deletion
+	// must not be blocked by the existence check below.
+	for m, base := range in.MachineBaseURLs {
+		if keyGiven(base) {
+			named = append(named, m)
+		}
 	}
 	if in.ScopeMachines != nil {
 		named = append(named, *in.ScopeMachines...)
 	}
-	for m := range in.MachineKeys {
-		named = append(named, m)
+	for m, v := range in.MachineKeys {
+		if keyGiven(v) {
+			named = append(named, m)
+		}
 	}
-	for m := range in.MachineKeyReferences {
-		named = append(named, m)
+	for m, v := range in.MachineKeyReferences {
+		if keyGiven(v) {
+			named = append(named, m)
+		}
 	}
 	if len(named) == 0 {
 		return nil

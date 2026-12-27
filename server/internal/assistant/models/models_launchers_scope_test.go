@@ -10,7 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"pgregory.net/rapid"
+
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -286,4 +289,214 @@ func TestOwnServiceActiveCallerRPCErrorStillCachesUnknown(t *testing.T) {
 	if !fresh || cached.Known || cached.Agent != "claude" {
 		t.Fatalf("cached own service = %+v, fresh=%v, want fresh unknown", cached, fresh)
 	}
+}
+
+const errScopeUnknownMachineKey = "assistant-models_launchers.err_scope_unknown_machine"
+
+func scopeMessageKey(t *testing.T, err error) string {
+	t.Helper()
+	var msg *i18n.Message
+	if !errors.As(err, &msg) {
+		t.Fatalf("want an i18n.Message, got %T: %v", err, err)
+	}
+	return msg.Key
+}
+
+func scopeDeviceList(ids ...string) []assistantwire.Device {
+	out := make([]assistantwire.Device, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, assistantwire.Device{ID: id, Name: id, Online: true, Reachable: true})
+	}
+	return out
+}
+
+// A computer whose entry the hub no longer lists can still be removed: nil, "" and whitespace values are deletions,
+// so the device-existence check must not block them. Non-empty values remain writes and stay checked.
+func TestScopeCheckClearsEntriesForMachinesOutsideInventory(t *testing.T) {
+	s, f := scopeService(t)
+	f.devices = scopeDeviceList("server", "mac", "work")
+	gone := "retired-pc"
+	strPtr := func(v string) *string { return &v }
+
+	clearCases := map[string]scopeInput{
+		"machine_base_urls nil":         {MachineBaseURLs: map[string]*string{gone: nil}},
+		"machine_base_urls empty":       {MachineBaseURLs: map[string]*string{gone: strPtr("")}},
+		"machine_base_urls whitespace":  {MachineBaseURLs: map[string]*string{gone: strPtr(" \t\n")}},
+		"machine_keys nil":              {MachineKeys: map[string]*string{gone: nil}},
+		"machine_keys empty":            {MachineKeys: map[string]*string{gone: strPtr("")}},
+		"machine_keys whitespace":       {MachineKeys: map[string]*string{gone: strPtr("  ")}},
+		"machine_key_references nil":    {MachineKeyReferences: map[string]*string{gone: nil}},
+		"machine_key_references empty":  {MachineKeyReferences: map[string]*string{gone: strPtr("")}},
+		"machine_key_references spaces": {MachineKeyReferences: map[string]*string{gone: strPtr("\t")}},
+		"all three maps cleared together": {
+			MachineBaseURLs:      map[string]*string{gone: strPtr("")},
+			MachineKeys:          map[string]*string{gone: strPtr("")},
+			MachineKeyReferences: map[string]*string{gone: strPtr("")},
+		},
+		"known machine base url cleared": {MachineBaseURLs: map[string]*string{"mac": strPtr("")}},
+	}
+	for name, in := range clearCases {
+		t.Run(name, func(t *testing.T) {
+			if err := s.checkScope(context.Background(), in); err != nil {
+				t.Fatalf("a clearing value for %q was refused: %v", gone, err)
+			}
+		})
+	}
+
+	writeCases := map[string]scopeInput{
+		"machine_base_urls":      {MachineBaseURLs: map[string]*string{gone: strPtr("https://gw.example.com")}},
+		"machine_keys":           {MachineKeys: map[string]*string{gone: strPtr("sk-test-retired-000000")}},
+		"machine_key_references": {MachineKeyReferences: map[string]*string{gone: strPtr("exv://Example/item/x")}},
+		"mixed maps one write": {
+			MachineBaseURLs:      map[string]*string{gone: strPtr("")},
+			MachineKeys:          map[string]*string{gone: strPtr("sk-test-retired-000000")},
+			MachineKeyReferences: map[string]*string{"mac": strPtr("")},
+		},
+		"scope_machines": {ScopeMachines: &[]string{gone}},
+	}
+	for name, in := range writeCases {
+		t.Run(name, func(t *testing.T) {
+			err := s.checkScope(context.Background(), in)
+			if err == nil {
+				t.Fatalf("a non-empty write for %q was accepted", gone)
+			}
+			if key := scopeMessageKey(t, err); key != errScopeUnknownMachineKey {
+				t.Fatalf("error key = %q, want %q", key, errScopeUnknownMachineKey)
+			}
+		})
+	}
+}
+
+// The endpoint path the clients use: after a computer leaves the inventory, PUT explicit empty strings to drop its
+// per-computer Base URL, including an id never stored (idempotent), while a new non-empty override is still refused.
+func TestMachineBaseURLsRemovalAfterComputerLeavesInventory(t *testing.T) {
+	s, f := scopeService(t)
+	addProviderM7(t, s, `{"name":"gate","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-gate-00000",`+
+		`"machine_base_urls":{"mac":"https://mac-gw.example.com","work":"https://work-gw.example.com"}}`)
+	f.devices = scopeDeviceList("server")
+
+	// Clear every stored override, with a whitespace value and an id that never existed: all deletions must apply.
+	body := `{"base_url":"https://gw.example.com","model":"m1",` +
+		`"machine_base_urls":{"mac":"","work":"   ","retired-pc":""}}`
+	if r := request(s, "PUT", "/api/v1/launchers/gate", body); r.Code != http.StatusOK {
+		t.Fatalf("clear removed machines: %d %s", r.Code, r.Body)
+	}
+	l, _ := s.ManagedNamed(context.Background(), "gate")
+	if len(l.MachineBaseURLs) != 0 {
+		t.Fatalf("cleared overrides remain: %+v", l.MachineBaseURLs)
+	}
+
+	// Repeating the same deletions is idempotent.
+	if r := request(s, "PUT", "/api/v1/launchers/gate", body); r.Code != http.StatusOK {
+		t.Fatalf("repeat clear: %d %s", r.Code, r.Body)
+	}
+
+	// A non-empty override for a machine outside the inventory stays a 400 with the unknown-machine key.
+	if r := request(s, "PUT", "/api/v1/launchers/gate",
+		`{"base_url":"https://gw.example.com","model":"m1","machine_base_urls":{"mac":"https://mac-gw.example.com"}}`); r.Code != http.StatusBadRequest {
+		t.Fatalf("write to removed machine: %d %s", r.Code, r.Body)
+	}
+
+	// Writes for a computer still listed keep working.
+	if r := request(s, "PUT", "/api/v1/launchers/gate",
+		`{"base_url":"https://gw.example.com","model":"m1","machine_base_urls":{"server":"https://server-gw.example.com"}}`); r.Code != http.StatusOK {
+		t.Fatalf("write to known machine: %d %s", r.Code, r.Body)
+	}
+	l, _ = s.ManagedNamed(context.Background(), "gate")
+	if got := l.MachineBaseURLs["server"]; got != "https://server-gw.example.com" {
+		t.Fatalf("server override = %q, want its URL", got)
+	}
+}
+
+// Removing a per-computer key for a computer that left the inventory succeeds and drops the stored row; a new key for
+// that computer is still refused by the same device-existence check.
+func TestMachineKeyRemovalAfterComputerLeavesInventory(t *testing.T) {
+	s, f := scopeService(t)
+	addProviderM7(t, s, `{"name":"anchor","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-anchor-000"}`)
+	addProviderM7(t, s, `{"name":"gw","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-main-00000","own_service":"use"}`)
+	if r := request(s, "PUT", "/api/v1/launchers/gw",
+		`{"base_url":"https://gw.example.com","model":"m1","machine_keys":{"mac":"sk-test-mac-000000"}}`); r.Code != http.StatusOK {
+		t.Fatalf("set mac key: %d %s", r.Code, r.Body)
+	}
+	f.devices = scopeDeviceList("server")
+
+	if r := request(s, "PUT", "/api/v1/launchers/gw",
+		`{"base_url":"https://gw.example.com","model":"m1","machine_keys":{"mac":""}}`); r.Code != http.StatusOK {
+		t.Fatalf("remove key of removed machine: %d %s", r.Code, r.Body)
+	}
+	keys, err := s.ReadMachineKeys(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range keys {
+		if k.Launcher == "gw" && k.Machine == "mac" {
+			t.Fatalf("mac's stored key survived removal: %+v", k)
+		}
+	}
+
+	if r := request(s, "PUT", "/api/v1/launchers/gw",
+		`{"base_url":"https://gw.example.com","model":"m1","machine_keys":{"mac":"sk-test-new-mac-00000"}}`); r.Code != http.StatusBadRequest {
+		t.Fatalf("new key for removed machine: %d %s", r.Code, r.Body)
+	}
+}
+
+// Across generated maps, the check refuses exactly when a non-empty entry names a machine the inventory lacks;
+// nil/blank values for unknown ids are deletions and never block. Bounded by rapid's default iteration count.
+func TestScopeCheckMachineMapValuesProperty(t *testing.T) {
+	s, f := scopeService(t)
+	f.devices = scopeDeviceList("server", "mac")
+	known := map[string]bool{"server": true, "mac": true}
+	ids := []string{"server", "mac", "gone", "retired"}
+	baseValues := []*string{nil, ptr(""), ptr("   "), ptr("https://gw.example.com")}
+	secretValues := []*string{nil, ptr(""), ptr("  "), ptr("sk-test-000000")}
+
+	rapid.Check(t, func(rt *rapid.T) {
+		in := scopeInput{
+			MachineBaseURLs:      map[string]*string{},
+			MachineKeys:          map[string]*string{},
+			MachineKeyReferences: map[string]*string{},
+		}
+		wantRefusal := false
+		for _, id := range ids {
+			if !rapid.Bool().Draw(rt, "include-base-url") {
+				continue
+			}
+			v := rapid.SampledFrom(baseValues).Draw(rt, "base-url-value")
+			in.MachineBaseURLs[id] = v
+			if !known[id] && keyGiven(v) {
+				wantRefusal = true
+			}
+		}
+		for _, id := range ids {
+			if !rapid.Bool().Draw(rt, "include-machine-key") {
+				continue
+			}
+			v := rapid.SampledFrom(secretValues).Draw(rt, "machine-key-value")
+			in.MachineKeys[id] = v
+			if !known[id] && keyGiven(v) {
+				wantRefusal = true
+			}
+		}
+		for _, id := range ids {
+			if !rapid.Bool().Draw(rt, "include-key-reference") {
+				continue
+			}
+			v := rapid.SampledFrom(secretValues).Draw(rt, "key-reference-value")
+			in.MachineKeyReferences[id] = v
+			if !known[id] && keyGiven(v) {
+				wantRefusal = true
+			}
+		}
+
+		err := s.checkScope(context.Background(), in)
+		if wantRefusal {
+			if err == nil || scopeMessageKey(t, err) != errScopeUnknownMachineKey {
+				t.Fatalf("want unknown-machine refusal, got %v", err)
+			}
+			return
+		}
+		if err != nil {
+			t.Fatalf("deletion/known-only input refused: %v (input %+v)", err, in)
+		}
+	})
 }
