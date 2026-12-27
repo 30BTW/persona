@@ -118,17 +118,19 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		if err != nil {
 			return "", err
 		}
-		return "Created YouTrack issue " + item.IDReadable + ": " + item.Summary, nil
-	}
-	text, replayed, err := receipts.commitCtx(ctx, requestID, key, key, fn)
-	if err != nil {
-		return nil, err
-	}
-	if !replayed {
+		// Bind the success side effects to the remote write itself, which runs in
+		// this worker regardless of whether the leader keeps waiting. This runs
+		// exactly once per singleflight (the closure executes once); waiters and
+		// done-cache replays never reach it. The store mutex is not held here.
 		a.record(gen, nil)
 		if hub != nil {
 			_ = hub.Invalidate(pageUI)
 		}
+		return "Created YouTrack issue " + item.IDReadable + ": " + item.Summary, nil
+	}
+	text, _, err := receipts.commitCtx(ctx, requestID, key, key, fn)
+	if err != nil {
+		return nil, err
 	}
 	return map[string]any{"text": text}, nil
 }

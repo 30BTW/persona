@@ -277,6 +277,8 @@ func TestLeaderCancelDoesNotKillConcurrentWaiterWrite(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	a := &app{client: newClient(srv.URL, testToken), receipts: newWriteStore("")}
+	hub := &countingHub{}
+	a.hub = hub
 	waiterWaiting := make(chan struct{}, 1)
 	a.receipts.onWait = func() { waiterWaiting <- struct{}{} }
 
@@ -331,6 +333,28 @@ func TestLeaderCancelDoesNotKillConcurrentWaiterWrite(t *testing.T) {
 	}
 	if got := posts.Load(); got != 1 {
 		t.Fatalf("createIssue calls=%d, want exactly 1", got)
+	}
+	// The detached write succeeded even though the leader stopped waiting; the
+	// first successful write itself must record sync and invalidate exactly once.
+	if got := hub.count(); got != 1 || hub.last != pageUI {
+		t.Fatalf("hub invalidations=%d contribution=%q, want exactly 1 for %q", got, hub.last, pageUI)
+	}
+	syncAt, ok := a.status()["last_sync"]
+	if !ok {
+		t.Fatal("successful detached write did not update last_sync")
+	}
+
+	// A later replay of the same request_id is a done-cache hit and must not
+	// record sync or invalidate the hub again.
+	if _, err := a.doAction(context.Background(), "cancel-1", "youtrack_create_issue",
+		[]byte(`{"project_id":"0-7","summary":"Cancel leader"}`)); err != nil {
+		t.Fatalf("replay after detached write failed: %v", err)
+	}
+	if got := hub.count(); got != 1 {
+		t.Fatalf("replay invalidated the hub again: %d calls", got)
+	}
+	if got := a.status()["last_sync"]; got != syncAt {
+		t.Fatalf("replay changed last_sync: %v -> %v", syncAt, got)
 	}
 }
 
