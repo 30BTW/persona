@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona-extensions/pluginkit"
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -804,4 +805,89 @@ func TestInboxIncrementalSyncWaitCompensateRestartAndDedup(t *testing.T) {
 	if err := pluginkit.CheckThings(allThings, rules, true); err != nil {
 		t.Fatalf("pluginkit.CheckThings after restart: %v", err)
 	}
+}
+
+func TestSanitizeAttachmentFilenameUTF8SafeTruncation(t *testing.T) {
+	t.Run("long CJK filename with extension preserves UTF-8 and extension", func(t *testing.T) {
+		// "a" + 70 3-byte CJK runes = 211 bytes > 180; slicing base[:150] cuts rune 50 at byte 1+49*3+2 = 150.
+		raw := "a" + strings.Repeat("附", 70) + ".pdf"
+		got, err := sanitizeAttachmentFilename(raw, 42)
+		if err != nil {
+			t.Fatalf("sanitizeAttachmentFilename error: %v", err)
+		}
+		if !utf8.ValidString(got) {
+			t.Fatalf("sanitizeAttachmentFilename produced invalid UTF-8: %x", []byte(got))
+		}
+		if !strings.HasSuffix(got, ".pdf") {
+			t.Fatalf("got %q, want .pdf suffix", got)
+		}
+		if len(got) > 180 {
+			t.Fatalf("len(got) = %d, want <= 180", len(got))
+		}
+		base := strings.TrimSuffix(got, ".pdf")
+		if len(base) > 150 {
+			t.Fatalf("len(base) = %d, want <= 150", len(base))
+		}
+		if want := "a" + strings.Repeat("附", 49) + ".pdf"; got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("long 4-byte emoji filename without extension", func(t *testing.T) {
+		// 50 4-byte emojis = 200 bytes > 180; 150 % 4 == 2 so base[:150] cuts an emoji in half.
+		raw := strings.Repeat("📄", 50)
+		got, err := sanitizeAttachmentFilename(raw, 7)
+		if err != nil {
+			t.Fatalf("sanitizeAttachmentFilename error: %v", err)
+		}
+		if !utf8.ValidString(got) {
+			t.Fatalf("sanitizeAttachmentFilename produced invalid UTF-8: %x", []byte(got))
+		}
+		if len(got) > 150 {
+			t.Fatalf("len(got) = %d, want <= 150", len(got))
+		}
+		if want := strings.Repeat("📄", 37); got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("safeAttachmentPath writes cleanly for long multibyte filename", func(t *testing.T) {
+		raw := "a" + strings.Repeat("报", 70) + ".docx"
+		dest, safeName, err := safeAttachmentPath(t.TempDir(), "scope1", 10, 20, raw)
+		if err != nil {
+			t.Fatalf("safeAttachmentPath error: %v", err)
+		}
+		if !utf8.ValidString(safeName) || !utf8.ValidString(dest) {
+			t.Fatalf("invalid UTF-8 in safeName=%x or dest=%x", []byte(safeName), []byte(dest))
+		}
+		if !strings.HasSuffix(safeName, ".docx") || len(safeName) > 180 {
+			t.Fatalf("unexpected safeName=%q (bytes=%d)", safeName, len(safeName))
+		}
+	})
+
+	t.Run("long filename with overlong extension drops extension cleanly", func(t *testing.T) {
+		// Extension > 24 bytes is dropped; truncation still preserves UTF-8 boundaries.
+		raw := "a" + strings.Repeat("文", 60) + "." + strings.Repeat("x", 30)
+		got, err := sanitizeAttachmentFilename(raw, 9)
+		if err != nil {
+			t.Fatalf("sanitizeAttachmentFilename error: %v", err)
+		}
+		if !utf8.ValidString(got) || len(got) > 150 {
+			t.Fatalf("got %q (valid=%v, bytes=%d), want valid UTF-8 <= 150 bytes", got, utf8.ValidString(got), len(got))
+		}
+		if want := "a" + strings.Repeat("文", 49); got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("truncation trims trailing whitespace on base before appending extension", func(t *testing.T) {
+		raw := strings.Repeat("a", 148) + "   " + strings.Repeat("b", 40) + ".txt"
+		got, err := sanitizeAttachmentFilename(raw, 11)
+		if err != nil {
+			t.Fatalf("sanitizeAttachmentFilename error: %v", err)
+		}
+		if want := strings.Repeat("a", 148) + ".txt"; got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
 }

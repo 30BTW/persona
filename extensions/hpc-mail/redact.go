@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona-extensions/pluginkit"
 )
@@ -399,6 +400,29 @@ func clipText(s string, limit int) string {
 	return string(r[:limit-1]) + "…"
 }
 
+// truncateUTF8Bytes returns the longest prefix of s whose byte length does not
+// exceed maxBytes without splitting a multi-byte UTF-8 rune.
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	end := 0
+	for i, r := range s {
+		w := utf8.RuneLen(r)
+		if w < 0 {
+			w = 1
+		}
+		if i+w > maxBytes {
+			break
+		}
+		end = i + w
+	}
+	return s[:end]
+}
+
 // sanitizeAttachmentFilename rejects separators, traversal segments, and NUL bytes before path resolution.
 func sanitizeAttachmentFilename(raw string, attachmentID int64) (string, error) {
 	trimmed := strings.TrimSpace(raw)
@@ -432,10 +456,11 @@ func sanitizeAttachmentFilename(raw string, attachmentID int64) (string, error) 
 			ext = ""
 		}
 		base := strings.TrimSuffix(name, ext)
-		if len(base) > 150 {
-			base = base[:150]
-		}
+		base = strings.TrimSpace(truncateUTF8Bytes(base, 150))
 		name = base + ext
+		if name == "" || name == "." || name == ".." {
+			return "", errors.New("attachment filename is invalid after sanitization")
+		}
 	}
 	return name, nil
 }
