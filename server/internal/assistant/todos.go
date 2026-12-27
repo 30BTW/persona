@@ -781,7 +781,7 @@ func (s *Service) removeTodoIn(ctx context.Context, personal db.PersonalTodoStor
 		if err == nil {
 			err = s.investigationParentDeleteError(ctx, current)
 		}
-		if err == nil && current.Supervision != nil && current.Supervision.Investigation != nil && current.Supervision.Investigation.Version != 0 {
+		if err == nil && current.Supervision != nil && current.Supervision.Investigation != nil && (current.Supervision.Investigation.Version != 0 || current.Supervision.Investigation.Stale) {
 			err = s.investigationTransitionErrorWithProbe(ctx, current, current.Supervision, nil, staleChecked, staleGone)
 		}
 		if err == nil && lockedSupervise {

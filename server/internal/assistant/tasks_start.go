@@ -840,7 +840,7 @@ func (s *Service) supervisePlanTask(ctx context.Context, id, supervisor string, 
 		}
 		if t.MultiIssueReport {
 			v.Investigation = cmp.Or(v.Investigation, &investigationFindings{})
-			v.Investigation.Required = true
+			v.Investigation.Required, v.Investigation.Items = true, append([]recordedFinding{}, v.Investigation.Items...)
 		}
 		if t.Continues == "" {
 			v.Supervisor, v.DoneWhen, v.ExpectMinutes = supervisor, cleanDoneWhen(t.DoneWhen), t.ExpectMinutes

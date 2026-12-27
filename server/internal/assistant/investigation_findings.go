@@ -169,7 +169,7 @@ func (s *Service) recordInvestigationFindings(ctx context.Context, t Todo, worke
 		return true
 	}, func(v *Supervision) bool {
 		if v.Investigation == nil && readonly {
-			v.Investigation = &investigationFindings{Required: true}
+			v.Investigation = &investigationFindings{Required: true, Items: []recordedFinding{}}
 		}
 		if v.Investigation == nil {
 			if len(in) == 0 {
@@ -223,7 +223,7 @@ func (s *Service) recordInvestigationFindings(ctx context.Context, t Todo, worke
 	return version, blocked
 }
 func (r *investigationFindings) unreportedEmpty() bool {
-	return r == nil || closeoutgate.UnreportedInvestigation(r.Version, r.Confirmed, r.Round, r.Stale, r.Required, r.ReportedAt, r.Worker.MachineID, r.Worker.SessionID, len(r.Items))
+	return r == nil || closeoutgate.UnreportedInvestigation(r.Version, r.Confirmed, r.Round, r.Stale, r.Required, r.Items != nil, r.ReportedAt, r.Worker.MachineID, r.Worker.SessionID, len(r.Items))
 }
 func (r *investigationFindings) review(t Todo, v *Supervision, in findingReview, allowStale bool) error {
 	if r.unreportedEmpty() {
