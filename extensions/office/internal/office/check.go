@@ -768,6 +768,7 @@ func checkSlide(files map[string]*zip.File, g *checkGuard, name string) (map[str
 	title, pictures, tables, paras := "", 0, 0, 0
 	var text strings.Builder
 	inShape, isTitle, inT := false, false, false
+	hidden := false
 	xmlDepth := 0
 	for {
 		tok, err := g.nextToken(d, &xmlDepth)
@@ -779,6 +780,9 @@ func checkSlide(files map[string]*zip.File, g *checkGuard, name string) (map[str
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
+			if xmlDepth == 1 {
+				hidden = slideHidden(t)
+			}
 			switch t.Name.Local {
 			case "sp":
 				inShape, isTitle = true, false
@@ -813,7 +817,28 @@ func checkSlide(files map[string]*zip.File, g *checkGuard, name string) (map[str
 			}
 		}
 	}
-	return map[string]any{"title": title, "paragraphs": paras, "pictures": pictures, "tables": tables}, nil
+	info := map[string]any{"title": title, "paragraphs": paras, "pictures": pictures, "tables": tables}
+	if hidden {
+		info["hidden"] = true
+	}
+	return info, nil
+}
+
+// Only an explicit false value on the slide root hides it from the default show.
+func slideHidden(root xml.StartElement) bool {
+	if root.Name.Local != "sld" {
+		return false
+	}
+	switch root.Name.Space {
+	case "http://schemas.openxmlformats.org/presentationml/2006/main", "http://purl.oclc.org/ooxml/presentationml/main":
+		for _, a := range root.Attr {
+			if a.Name == (xml.Name{Local: "show"}) {
+				show := strings.TrimSpace(a.Value)
+				return show == "0" || show == "false"
+			}
+		}
+	}
+	return false
 }
 
 // relTargets are a relationships file's targets by id, as part names (relative ones from dir).

@@ -104,6 +104,16 @@ private text. Do this only when you need to check the wording. Excerpts
 for a deletion stop at the end of that deletion even if its enclosing
 hidden run contains more text.
 
+## Hidden PowerPoint slides
+
+From Office 1.6.0, `office check deck.pptx` marks a slide with `"hidden": true` when it
+is hidden from the default slide show. If the second of three slides is hidden, the
+report still contains three entries in file order. Only the second has the marker.
+
+The slide and its title stay in the file, and the raw report still contains the title.
+The check does not change the presentation or predict which slides a custom show will
+play. Ordinary slides and older versions omit the marker.
+
 ## Compare two Excel files
 
 From Office 1.3, ask “What changed in the revised budget?” or run

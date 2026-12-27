@@ -545,6 +545,33 @@ func makeZip(t *testing.T, entries map[string]string) []byte {
 	return buf.Bytes()
 }
 
+func TestCheckPptxHiddenSlides(t *testing.T) {
+	const strict = `xmlns:p="http://purl.oclc.org/ooxml/presentationml/main"`
+	for _, tc := range []struct {
+		name, slide string
+		hidden      bool
+	}{
+		{"zero", `<p:sld ` + presMLNS + ` show="0"/>`, true},
+		{"strict false", `<p:sld ` + strict + ` show="false"/>`, true},
+		{"padded false", `<p:sld ` + presMLNS + ` show=" false "/>`, true},
+		{"visible", `<p:sld ` + presMLNS + ` show="1"/>`, false},
+		{"default", `<p:sld ` + presMLNS + `/>`, false},
+		{"unknown", `<p:sld ` + presMLNS + ` show="off"/>`, false},
+		{"other attribute", `<p:sld ` + presMLNS + ` xmlns:x="urn:other" x:show="0"/>`, false},
+		{"other root", `<x:sld xmlns:x="urn:other" show="0"/>`, false},
+		{"nested", `<p:sld ` + presMLNS + `><p:extLst><p:ext><p:sld show="0"/></p:ext></p:extLst></p:sld>`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entries := repeatedTargetPptx(1, "slides/slide1.xml", tc.slide)
+			slides := check(t, makeZip(t, entries), ".pptx")["slides"].([]any)
+			got, present := slides[0].(map[string]any)["hidden"]
+			if present != tc.hidden || (present && got != true) {
+				t.Fatalf("want hidden marker %t, got %v", tc.hidden, slides)
+			}
+		})
+	}
+}
+
 func TestCheckOOXMLEdges(t *testing.T) {
 	docxBytes := makeZip(t, map[string]string{
 		"word/document.xml": `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` +

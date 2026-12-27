@@ -35,6 +35,17 @@ Use the bundled program. The built-in `personad office` may return fewer check f
 
 ## PowerPoint（pptx）：写 Markdown，16:9
 
+### Review an existing presentation
+
+For `office check`, count all entries in `slides`. If any have `hidden: true`, say in the user's
+language how many slides the file contains and which positions the default show skips. Count
+from 1 in file order. For example, “The file has three slides. The default show skips slide 2.”
+Hidden slides still travel with the file. Omit their titles unless asked to inspect them.
+Do not remove slides or assume a custom show follows the default order. Older tools may omit
+the marker.
+
+### Create slides
+
 - 分页：有 `---` 就按 `---` 分页，没有就每个 `#` / `##` 开一页。每页第一个标题是这页的标题。
 - 封面：第一页只有 `#` 标题和一两段文字时，做成封面，文字是副标题。
 - 每页的要点用列表，编号列表带编号。别的段落是不带圆点的行。每页最多一张图和一个表（多的不放）：有文字时图放右边、表放下面；图和表都有时，图在右边，文字和表在左边上下排。

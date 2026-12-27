@@ -80,6 +80,10 @@
   a write. Test the same approval against a reopened store. A pending purchase
   can reduce the shopping gap without increasing the stock available to cook.
 
+- In PowerPoint the slide root controls whether the default show skips a page (#44806).
+  A nested element or a namespaced attribute can also say `show="0"`. Check both cases
+  and preserve file order so the reported positions still point to the right pages.
+
 - Excel stores sheet visibility on the workbook entry (#44288). Two entries pointing at the
   same worksheet part can have different states. Test both hidden states next to a visible
   entry and a namespaced lookalike attribute. The first row can still contain private data.
