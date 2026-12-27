@@ -32,10 +32,11 @@ func TestRapidCacheMachineFenceAndBudgetInvariants(t *testing.T) {
 		sess := Session{listed: true, rev: 1}
 
 		type minted struct {
-			key        Key
-			ticket     Ticket
-			coldAtMint bool
-			invalid    bool
+			key           Key
+			ticket        Ticket
+			coldAtMint    bool
+			invalid       bool
+			machineFenced bool
 		}
 		var tickets []*minted
 		histSeq := 0
@@ -74,21 +75,54 @@ func TestRapidCacheMachineFenceAndBudgetInvariants(t *testing.T) {
 			}
 		}
 
-		steps := rapid.IntRange(8, 24).Draw(rt, "steps")
+		steps := rapid.IntRange(14, 28).Draw(rt, "steps")
 		for range steps {
-			switch rapid.IntRange(0, 7).Draw(rt, "op") {
-			case 0: // mint ticket (often on a cold key)
-				k := drawKey("mint")
+			switch rapid.IntRange(0, 10).Draw(rt, "op") {
+			case 0, 8: // mint ticket (often on a cold key)
+				c.mu.Lock()
+				var coldKeys []Key
+				for _, m := range machines {
+					for _, s := range sids {
+						ck := NewKey(m, s)
+						if c.entries[ck] == nil && c.fences[ck].epoch == 0 {
+							coldKeys = append(coldKeys, ck)
+						}
+					}
+				}
+				c.mu.Unlock()
+				var k Key
+				if len(coldKeys) > 0 && rapid.IntRange(0, 3).Draw(rt, "prefer-cold-key") != 0 {
+					k = coldKeys[rapid.IntRange(0, len(coldKeys)-1).Draw(rt, "cold-key-idx")]
+				} else {
+					k = drawKey("mint")
+				}
 				c.mu.Lock()
 				cold := c.entries[k] == nil && c.fences[k].epoch == 0
 				c.mu.Unlock()
 				tickets = append(tickets, &minted{key: k, ticket: c.BeginRead(k), coldAtMint: cold})
 
-			case 1: // InvalidateMachine
-				mid := rapid.SampledFrom(machines).Draw(rt, "inv-m")
+			case 1, 9: // InvalidateMachine
+				var coldLiveMachines []string
+				for _, m := range machines {
+					for _, tk := range tickets {
+						if !tk.invalid && tk.coldAtMint && tk.key.machineID == m {
+							coldLiveMachines = append(coldLiveMachines, m)
+							break
+						}
+					}
+				}
+				var mid string
+				if len(coldLiveMachines) > 0 && rapid.IntRange(0, 3).Draw(rt, "inv-cold-machine") != 0 {
+					mid = coldLiveMachines[rapid.IntRange(0, len(coldLiveMachines)-1).Draw(rt, "inv-cold-m-idx")]
+				} else {
+					mid = rapid.SampledFrom(machines).Draw(rt, "inv-m")
+				}
 				c.InvalidateMachine(mid)
 				for _, tk := range tickets {
 					if tk.key.machineID == mid {
+						if !tk.invalid {
+							tk.machineFenced = true
+						}
 						tk.invalid = true
 					}
 				}
@@ -103,7 +137,7 @@ func TestRapidCacheMachineFenceAndBudgetInvariants(t *testing.T) {
 				}
 
 			case 3: // Clear (occasional so cache builds realistic multi-entry state)
-				if rapid.IntRange(0, 3).Draw(rt, "do-clear") == 0 {
+				if rapid.IntRange(0, 4).Draw(rt, "do-clear") == 0 {
 					c.Clear()
 					for _, tk := range tickets {
 						tk.invalid = true
@@ -133,17 +167,17 @@ func TestRapidCacheMachineFenceAndBudgetInvariants(t *testing.T) {
 					}
 				}
 
-			case 4: // StoreRead using an existing or fresh ticket
+			case 4, 10: // StoreRead using an existing or fresh ticket
 				var tk *minted
 				if len(tickets) > 0 && rapid.IntRange(0, 3).Draw(rt, "reuse-ticket") != 0 {
-					// Prefer testing invalidated cold tickets when present.
+					// Prefer testing cold tickets invalidated by InvalidateMachine when present.
 					var coldInv []*minted
 					for _, cand := range tickets {
-						if cand.invalid && cand.coldAtMint {
+						if cand.invalid && cand.coldAtMint && cand.machineFenced {
 							coldInv = append(coldInv, cand)
 						}
 					}
-					if len(coldInv) > 0 && rapid.Bool().Draw(rt, "pick-cold-inv") {
+					if len(coldInv) > 0 && rapid.IntRange(0, 3).Draw(rt, "pick-cold-inv") != 0 {
 						tk = coldInv[rapid.IntRange(0, len(coldInv)-1).Draw(rt, "cold-idx")]
 					} else {
 						tk = tickets[rapid.IntRange(0, len(tickets)-1).Draw(rt, "tk-idx")]
@@ -166,7 +200,7 @@ func TestRapidCacheMachineFenceAndBudgetInvariants(t *testing.T) {
 					h = nextHistory()
 				}
 				p := latestPage(h, false, userItem(1, "q"), assistantItem(2, "a"), assistantItem(10, "tail"))
-				if rapid.Bool().Draw(rt, "with-watermark") {
+				if rapid.IntRange(0, 3).Draw(rt, "with-watermark") != 0 {
 					p.committedToSeq = ptr(3)
 				}
 				committed := c.StoreRead(tk.key, tk.ticket, sess, Query{limit: 10}, p)
@@ -180,7 +214,7 @@ func TestRapidCacheMachineFenceAndBudgetInvariants(t *testing.T) {
 					if _, staleOK := c.StaleRead(tk.key, sess, Query{limit: 10}, tk.ticket); staleOK {
 						rt.Fatalf("invalidated ticket served StaleRead for %+v", tk.key)
 					}
-					if tk.coldAtMint {
+					if tk.coldAtMint && tk.machineFenced {
 						coldMachineFenceRejected++
 					}
 				} else if committed {
@@ -275,13 +309,11 @@ func TestRapidCacheMachineFenceAndBudgetInvariants(t *testing.T) {
 	if validStoreCommitted == 0 {
 		t.Fatal("anti-vacuity: valid StoreRead commit never triggered")
 	}
-	if !testing.Short() {
-		if coldMachineFenceRejected == 0 {
-			t.Fatal("anti-vacuity: cold InvalidateMachine ticket rejection never triggered")
-		}
-		if budgetRecountObserved == 0 {
-			t.Fatal("anti-vacuity: raised-watermark tailBranches recount never triggered")
-		}
+	if coldMachineFenceRejected == 0 {
+		t.Fatal("anti-vacuity: cold InvalidateMachine ticket rejection never triggered")
+	}
+	if budgetRecountObserved == 0 {
+		t.Fatal("anti-vacuity: raised-watermark tailBranches recount never triggered")
 	}
 }
 
@@ -295,11 +327,11 @@ func TestRapidHeldNeedsClassificationInvariants(t *testing.T) {
 
 	rapid.Check(t, func(rt *rapid.T) {
 		machines := []string{"m1", "m2"}
-		sessions := []string{"s1", "s2", "s3"}
+		sessions := []string{"s1", "s2"}
 		kinds := []string{proto.IxPermission, proto.IxScreen, proto.IxQuestion}
 		levels := []string{"", assistantwire.LevelP0, assistantwire.LevelP1, assistantwire.LevelP2}
 
-		n := rapid.IntRange(1, 14).Draw(rt, "cardCount")
+		n := rapid.IntRange(2, 16).Draw(rt, "cardCount")
 		crossMachine := rapid.Bool().Draw(rt, "crossMachine")
 		cards := make([]proto.Interaction, 0, n)
 		for i := range n {
@@ -523,7 +555,7 @@ func TestRapidOriginBookRecoveryAndSilentReclamation(t *testing.T) {
 
 func TestRapidHistoryReadsKeyIsolationAndCapacityBounds(t *testing.T) {
 	oldMax := HistoryReadMax
-	HistoryReadMax = 4
+	HistoryReadMax = 3
 	t.Cleanup(func() { HistoryReadMax = oldMax })
 
 	var (
@@ -542,10 +574,10 @@ func TestRapidHistoryReadsKeyIsolationAndCapacityBounds(t *testing.T) {
 		machines := []string{"a", "a\x00b", "m1"}
 		sids := []string{"c", "b\x00c", "s1", "s2"}
 
-		steps := rapid.IntRange(10, 28).Draw(rt, "steps")
+		steps := rapid.IntRange(14, 28).Draw(rt, "steps")
 		for range steps {
-			switch rapid.IntRange(0, 2).Draw(rt, "op") {
-			case 0: // advance clock
+			switch rapid.IntRange(0, 9).Draw(rt, "op") {
+			case 0, 1: // advance clock
 				delta := rapid.SampledFrom([]time.Duration{
 					0,
 					time.Minute,
@@ -554,7 +586,7 @@ func TestRapidHistoryReadsKeyIsolationAndCapacityBounds(t *testing.T) {
 				}).Draw(rt, "delta")
 				now = now.Add(delta)
 
-			case 1: // Remember
+			case 2, 3, 4, 5, 6: // Remember
 				m := rapid.SampledFrom(machines).Draw(rt, "m")
 				s := rapid.SampledFrom(sids).Draw(rt, "s")
 				if strings.Contains(m, "\x00") || strings.Contains(s, "\x00") {
@@ -587,7 +619,7 @@ func TestRapidHistoryReadsKeyIsolationAndCapacityBounds(t *testing.T) {
 				}
 				oracle[k] = now
 
-			case 2: // Readable
+			default: // Readable
 				var m, s string
 				var expired []Key
 				for ok, at := range oracle {
@@ -595,7 +627,7 @@ func TestRapidHistoryReadsKeyIsolationAndCapacityBounds(t *testing.T) {
 						expired = append(expired, ok)
 					}
 				}
-				if len(expired) > 0 && rapid.Bool().Draw(rt, "read-expired") {
+				if len(expired) > 0 && rapid.IntRange(0, 3).Draw(rt, "read-expired") != 0 {
 					slices.SortFunc(expired, func(a, b Key) int {
 						if keyLess(a, b) {
 							return -1
@@ -639,11 +671,7 @@ func TestRapidHistoryReadsKeyIsolationAndCapacityBounds(t *testing.T) {
 		}
 	})
 
-	if sawNulKey == 0 || sawHit == 0 {
-		t.Fatalf("anti-vacuity failed: nul=%d eviction=%d expired=%d hit=%d",
-			sawNulKey, sawEviction, sawExpiredCleanup, sawHit)
-	}
-	if !testing.Short() && (sawEviction == 0 || sawExpiredCleanup == 0) {
+	if sawNulKey == 0 || sawEviction == 0 || sawExpiredCleanup == 0 || sawHit == 0 {
 		t.Fatalf("anti-vacuity failed: nul=%d eviction=%d expired=%d hit=%d",
 			sawNulKey, sawEviction, sawExpiredCleanup, sawHit)
 	}

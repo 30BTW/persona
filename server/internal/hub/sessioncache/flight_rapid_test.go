@@ -566,23 +566,91 @@ func (m *readFlightModel) StartOrJoin(rt *rapid.T) {
 		}
 	}
 	vacatedKeys := m.sortedVacatedKeys()
-	switch {
-	case len(fencedActive) > 0 && rapid.Bool().Draw(rt, "start-after-fence"):
-		afk := fencedActive[rapid.IntRange(0, len(fencedActive)-1).Draw(rt, "fenced-idx")]
-		key, session, query = afk.ticket.key, afk.session, afk.query
-	case len(siblingRev) > 0 && rapid.Bool().Draw(rt, "start-sibling-rev"):
-		vk := siblingRev[rapid.IntRange(0, len(siblingRev)-1).Draw(rt, "sibling-rev-idx")]
-		key, session, query = vk.key, vk.session, vk.query
-	case len(reenterAbandoned) > 0 && rapid.IntRange(0, 3).Draw(rt, "reenter-abandoned") != 0:
+	var vacatedGoexit, vacatedDone []vacatedKey
+	for _, vk := range vacatedKeys {
+		fk := flightKey{ticket: m.c.BeginRead(vk.key), session: vk.session, query: vk.query}
+		if m.active[fk] != nil {
+			continue
+		}
+		switch m.vacated[vk] {
+		case "goexit":
+			vacatedGoexit = append(vacatedGoexit, vk)
+		case "done":
+			vacatedDone = append(vacatedDone, vk)
+		}
+	}
+	var joinableActive []*flightModelEntry
+	for _, afk := range m.sortedActiveKeys() {
+		mf := m.active[afk]
+		if len(mf.waiters) < m.maxWaiters && m.c.BeginRead(afk.ticket.key) == afk.ticket {
+			joinableActive = append(joinableActive, mf)
+		}
+	}
+
+	var freeTriples []vacatedKey
+	if len(m.active) < m.maxActive {
+		for _, k := range m.keys {
+			tk := m.c.BeginRead(k)
+			for _, s := range m.sessions {
+				for _, q := range m.queries {
+					candFK := flightKey{ticket: tk, session: s, query: q}
+					if mf, exists := m.active[candFK]; !exists || len(mf.waiters) < m.maxWaiters {
+						freeTriples = append(freeTriples, vacatedKey{key: k, session: s, query: q})
+					}
+				}
+			}
+		}
+	}
+
+	modes := make([]string, 0, 12)
+	if len(reenterAbandoned) > 0 && len(m.active) < m.maxActive {
+		modes = append(modes, "reenter-abandoned", "reenter-abandoned", "reenter-abandoned")
+	}
+	if len(fencedActive) > 0 && len(m.active) < m.maxActive {
+		modes = append(modes, "fenced-active", "fenced-active")
+	}
+	if len(vacatedGoexit) > 0 && len(m.active) < m.maxActive {
+		modes = append(modes, "vacated-goexit", "vacated-goexit")
+	}
+	if len(vacatedDone) > 0 && len(m.active) < m.maxActive {
+		modes = append(modes, "vacated-done")
+	}
+	if len(siblingRev) > 0 && len(m.active) < m.maxActive {
+		modes = append(modes, "sibling-rev", "sibling-rev")
+	}
+	if len(joinableActive) > 0 {
+		modes = append(modes, "join-active", "join-active")
+	}
+	if len(freeTriples) > 0 {
+		modes = append(modes, "random")
+	}
+	if len(modes) == 0 {
+		rt.Skip("active flight and waiter caps reached")
+	}
+
+	switch rapid.SampledFrom(modes).Draw(rt, "start-mode") {
+	case "reenter-abandoned":
 		ab := reenterAbandoned[rapid.IntRange(0, len(reenterAbandoned)-1).Draw(rt, "abandoned-reenter-idx")]
 		key, session, query = ab.fk.ticket.key, ab.fk.session, ab.fk.query
-	case len(vacatedKeys) > 0 && rapid.Bool().Draw(rt, "reuse-vacated"):
-		vk := vacatedKeys[rapid.IntRange(0, len(vacatedKeys)-1).Draw(rt, "vacated-idx")]
+	case "fenced-active":
+		afk := fencedActive[rapid.IntRange(0, len(fencedActive)-1).Draw(rt, "fenced-idx")]
+		key, session, query = afk.ticket.key, afk.session, afk.query
+	case "vacated-goexit":
+		vk := vacatedGoexit[rapid.IntRange(0, len(vacatedGoexit)-1).Draw(rt, "vacated-goexit-idx")]
 		key, session, query = vk.key, vk.session, vk.query
+	case "vacated-done":
+		vk := vacatedDone[rapid.IntRange(0, len(vacatedDone)-1).Draw(rt, "vacated-done-idx")]
+		key, session, query = vk.key, vk.session, vk.query
+	case "sibling-rev":
+		vk := siblingRev[rapid.IntRange(0, len(siblingRev)-1).Draw(rt, "sibling-rev-idx")]
+		key, session, query = vk.key, vk.session, vk.query
+	case "join-active":
+		mf := joinableActive[rapid.IntRange(0, len(joinableActive)-1).Draw(rt, "start-join-idx")]
+		m.joinFlight(rt, mf)
+		return
 	default:
-		key = rapid.SampledFrom(m.keys).Draw(rt, "key")
-		session = rapid.SampledFrom(m.sessions).Draw(rt, "session")
-		query = rapid.SampledFrom([]Query{m.queries[0], m.queries[0], m.queries[1]}).Draw(rt, "query")
+		vk := freeTriples[rapid.IntRange(0, len(freeTriples)-1).Draw(rt, "triple-idx")]
+		key, session, query = vk.key, vk.session, vk.query
 	}
 
 	fk := flightKey{ticket: m.c.BeginRead(key), session: session, query: query}
@@ -620,14 +688,17 @@ func (m *readFlightModel) JoinActive(rt *rapid.T) {
 // cancellation (leader stays alive) and full cancellation (leader canceled and slot freed).
 func (m *readFlightModel) CancelWaiter(rt *rapid.T) {
 	keys := m.sortedActiveKeys()
-	if len(keys) == 0 {
-		rt.Skip("no active flight to cancel")
+	var cancelable []flightKey
+	for _, k := range keys {
+		if len(m.active[k].waiters) > 1 || len(m.abandoned) < m.maxAbandoned {
+			cancelable = append(cancelable, k)
+		}
 	}
-	fk := keys[rapid.IntRange(0, len(keys)-1).Draw(rt, "cancel-flight-idx")]
+	if len(cancelable) == 0 {
+		rt.Skip("no cancelable active flight")
+	}
+	fk := cancelable[rapid.IntRange(0, len(cancelable)-1).Draw(rt, "cancel-flight-idx")]
 	mf := m.active[fk]
-	if len(mf.waiters) == 1 && len(m.abandoned) >= m.maxAbandoned {
-		rt.Skip("abandoned flight cap reached")
-	}
 
 	wIdx := rapid.IntRange(0, len(mf.waiters)-1).Draw(rt, "cancel-waiter-idx")
 	w := mf.waiters[wIdx]
@@ -674,7 +745,18 @@ func (m *readFlightModel) FinishActive(rt *rapid.T) {
 	if len(keys) == 0 {
 		rt.Skip("no active flight to finish")
 	}
-	fk := keys[rapid.IntRange(0, len(keys)-1).Draw(rt, "finish-flight-idx")]
+	var multiWaiter []flightKey
+	for _, k := range keys {
+		if len(m.active[k].waiters) >= 2 {
+			multiWaiter = append(multiWaiter, k)
+		}
+	}
+	var fk flightKey
+	if len(multiWaiter) > 0 && rapid.IntRange(0, 3).Draw(rt, "prefer-multi-waiter") != 0 {
+		fk = multiWaiter[rapid.IntRange(0, len(multiWaiter)-1).Draw(rt, "finish-multi-idx")]
+	} else {
+		fk = keys[rapid.IntRange(0, len(keys)-1).Draw(rt, "finish-flight-idx")]
+	}
 	mf := m.active[fk]
 	outcome := rapid.SampledFrom([]flightOutcome{
 		flightOutcomePage,
@@ -767,7 +849,7 @@ func (m *readFlightModel) FinishAbandoned(rt *rapid.T) {
 		}
 	}
 	var idx int
-	if len(overlapping) > 0 && rapid.IntRange(0, 3).Draw(rt, "prefer-overlapping") != 0 {
+	if len(overlapping) > 0 && rapid.IntRange(0, 7).Draw(rt, "prefer-overlapping") != 0 {
 		idx = overlapping[rapid.IntRange(0, len(overlapping)-1).Draw(rt, "overlap-idx")]
 	} else {
 		idx = rapid.IntRange(0, len(m.abandoned)-1).Draw(rt, "abandoned-idx")
@@ -822,7 +904,7 @@ func (m *readFlightModel) InvalidateFence(rt *rapid.T) {
 // BypassOrPrecanceled verifies non-coalesced reads (assistant, deleted, strict)
 // and pre-canceled contexts never disturb active flights or enter the flight map.
 func (m *readFlightModel) BypassOrPrecanceled(rt *rapid.T) {
-	if m.nextID == 0 || m.bypassOps >= 2 {
+	if m.nextID == 0 || m.bypassOps >= 3 {
 		rt.Skip("bypass budget reached for this trace")
 	}
 	m.bypassOps++
@@ -894,13 +976,130 @@ func (m *readFlightModel) BypassOrPrecanceled(rt *rapid.T) {
 	m.cov.isolatedByBypass++
 }
 
+func (m *readFlightModel) hasJoinableActive() bool {
+	for fk, mf := range m.active {
+		if len(mf.waiters) < m.maxWaiters && m.c.BeginRead(fk.ticket.key) == fk.ticket {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *readFlightModel) canCancelAny() bool {
+	for _, mf := range m.active {
+		if len(mf.waiters) > 1 || len(m.abandoned) < m.maxAbandoned {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *readFlightModel) hasReenterableAbandoned() bool {
+	for _, ab := range m.abandoned {
+		if m.active[ab.fk] == nil && m.c.BeginRead(ab.fk.ticket.key) == ab.fk.ticket {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *readFlightModel) hasOverlappingAbandoned() bool {
+	for _, ab := range m.abandoned {
+		if m.active[ab.fk] != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *readFlightModel) hasFencedActive() bool {
+	for fk := range m.active {
+		curTicket := m.c.BeginRead(fk.ticket.key)
+		if curTicket != fk.ticket {
+			curFK := flightKey{ticket: curTicket, session: fk.session, query: fk.query}
+			if m.active[curFK] == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (m *readFlightModel) hasFreeCurrentTriple() bool {
+	for _, k := range m.keys {
+		tk := m.c.BeginRead(k)
+		for _, s := range m.sessions {
+			for _, q := range m.queries {
+				candFK := flightKey{ticket: tk, session: s, query: q}
+				if mf, exists := m.active[candFK]; !exists || len(mf.waiters) < m.maxWaiters {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (m *readFlightModel) step(rt *rapid.T) {
+	actions := make([]string, 0, 16)
+	if m.hasJoinableActive() || (len(m.active) < m.maxActive && m.hasFreeCurrentTriple()) {
+		actions = append(actions, "start-or-join", "start-or-join", "start-or-join")
+		if m.hasReenterableAbandoned() || m.hasFencedActive() {
+			actions = append(actions, "start-or-join")
+		}
+	}
+	if m.hasJoinableActive() {
+		actions = append(actions, "join-active", "join-active")
+	}
+	if len(m.active) > 0 && m.canCancelAny() {
+		actions = append(actions, "cancel-waiter", "cancel-waiter")
+	}
+	if len(m.active) > 0 {
+		actions = append(actions, "finish-active", "finish-active")
+	}
+	if len(m.abandoned) > 0 {
+		if m.hasOverlappingAbandoned() {
+			actions = append(actions, "finish-abandoned", "finish-abandoned", "finish-abandoned")
+		} else {
+			actions = append(actions, "finish-abandoned")
+		}
+	}
+	if len(m.active) > 0 {
+		actions = append(actions, "invalidate-fence")
+	}
+	if m.nextID > 0 && m.bypassOps < 3 {
+		actions = append(actions, "bypass-or-precanceled")
+	}
+	switch rapid.SampledFrom(actions).Draw(rt, "action") {
+	case "start-or-join":
+		m.StartOrJoin(rt)
+	case "join-active":
+		m.JoinActive(rt)
+	case "cancel-waiter":
+		m.CancelWaiter(rt)
+	case "finish-active":
+		m.FinishActive(rt)
+	case "finish-abandoned":
+		m.FinishAbandoned(rt)
+	case "invalidate-fence":
+		m.InvalidateFence(rt)
+	case "bypass-or-precanceled":
+		m.BypassOrPrecanceled(rt)
+	}
+}
+
 func TestRapidReadFlightStateMachine(t *testing.T) {
 	var cov flightModelCoverage
 
 	rapid.Check(t, func(rt *rapid.T) {
 		sm := newReadFlightModel(&cov)
 		defer sm.cleanup()
-		rt.Repeat(rapid.StateMachineActions(sm))
+		sm.Check(rt)
+		steps := rapid.IntRange(20, 36).Draw(rt, "steps")
+		for range steps {
+			sm.step(rt)
+			sm.Check(rt)
+		}
 	})
 
 	if cov.started == 0 || cov.joined == 0 {
@@ -910,35 +1109,21 @@ func TestRapidReadFlightStateMachine(t *testing.T) {
 		t.Fatalf("anti-vacuity: waiter cancellation branches not covered: partial=%d all=%d",
 			cov.partialCancel, cov.allCancel)
 	}
-	if cov.completedOK+cov.completedErr == 0 || cov.abortedGoexit == 0 {
+	if cov.isolatedByRev == 0 || cov.isolatedByFence == 0 || cov.isolatedByBypass == 0 || cov.precanceledNoStart == 0 {
+		t.Fatalf("anti-vacuity: isolation/precancel branches not covered: rev=%d fence=%d bypass=%d precancel=%d",
+			cov.isolatedByRev, cov.isolatedByFence, cov.isolatedByBypass, cov.precanceledNoStart)
+	}
+	if cov.completedOK == 0 || cov.completedErr == 0 || cov.abortedGoexit == 0 {
 		t.Fatalf("anti-vacuity: completion branches not covered: ok=%d err=%d goexit=%d",
 			cov.completedOK, cov.completedErr, cov.abortedGoexit)
 	}
-	if cov.reenteredAfterDone+cov.reenteredAfterGoexit+cov.reenteredAfterAllCancel == 0 {
+	if cov.reenteredAfterDone == 0 || cov.reenteredAfterGoexit == 0 || cov.reenteredAfterAllCancel == 0 {
 		t.Fatalf("anti-vacuity: re-entry branches not covered: done=%d goexit=%d allCancel=%d",
 			cov.reenteredAfterDone, cov.reenteredAfterGoexit, cov.reenteredAfterAllCancel)
 	}
-	if cov.isolatedByBypass == 0 || cov.precanceledNoStart == 0 {
-		t.Fatalf("anti-vacuity: bypass/precancel branches not covered: bypass=%d precancel=%d",
-			cov.isolatedByBypass, cov.precanceledNoStart)
-	}
-	if !testing.Short() {
-		if cov.isolatedByRev == 0 || cov.isolatedByFence == 0 {
-			t.Fatalf("anti-vacuity: isolation branches not covered: rev=%d fence=%d",
-				cov.isolatedByRev, cov.isolatedByFence)
-		}
-		if cov.completedOK == 0 || cov.completedErr == 0 {
-			t.Fatalf("anti-vacuity: ok/err completion branches not covered: ok=%d err=%d",
-				cov.completedOK, cov.completedErr)
-		}
-		if cov.reenteredAfterDone == 0 || cov.reenteredAfterGoexit == 0 || cov.reenteredAfterAllCancel == 0 {
-			t.Fatalf("anti-vacuity: per-reason re-entry branches not covered: done=%d goexit=%d allCancel=%d",
-				cov.reenteredAfterDone, cov.reenteredAfterGoexit, cov.reenteredAfterAllCancel)
-		}
-		if cov.staleLeaderFinishedOverLive == 0 || cov.pageIsolationChecked == 0 {
-			t.Fatalf("anti-vacuity: stale-leader/page-isolation not covered: stale=%d pageIso=%d",
-				cov.staleLeaderFinishedOverLive, cov.pageIsolationChecked)
-		}
+	if cov.staleLeaderFinishedOverLive == 0 || cov.pageIsolationChecked == 0 {
+		t.Fatalf("anti-vacuity: stale-leader/page-isolation not covered: stale=%d pageIso=%d",
+			cov.staleLeaderFinishedOverLive, cov.pageIsolationChecked)
 	}
 	t.Logf("read-flight rapid coverage: started=%d joined=%d isoRev=%d isoFence=%d isoBypass=%d partialCancel=%d allCancel=%d ok=%d err=%d goexit=%d reDone=%d reGoexit=%d reAllCancel=%d staleOverLive=%d precancel=%d pageIso=%d",
 		cov.started, cov.joined, cov.isolatedByRev, cov.isolatedByFence, cov.isolatedByBypass,
