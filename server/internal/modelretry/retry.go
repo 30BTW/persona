@@ -332,7 +332,11 @@ func DelayWithHintRand(base, minDelay, maxDelay time.Duration, attempt int, retr
 	}
 	ceiling := min(base, maxDelay)
 	for i := 0; i < max(attempt, 0) && ceiling < maxDelay; i++ {
-		ceiling = min(ceiling, maxDelay/2) * 2
+		if ceiling >= maxDelay-ceiling {
+			ceiling = maxDelay
+			break
+		}
+		ceiling *= 2
 	}
 	ceiling = max(min(ceiling, maxDelay), minDelay)
 
@@ -378,7 +382,12 @@ func StartRetryDelay(base, maxDelay, retryAfter time.Duration) time.Duration {
 		return 0
 	}
 	if base <= 0 {
-		base = retryAfter
+		capDelay := maxDelay
+		if capDelay <= 0 {
+			capDelay = MaxDelay
+		}
+		base = min(retryAfter, capDelay)
+		return DelayWithHint(base, base, capDelay, 0, retryAfter, true)
 	}
 	return DelayWithHint(base, base, max(base, maxDelay), 0, retryAfter, true)
 }
