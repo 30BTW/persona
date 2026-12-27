@@ -452,9 +452,15 @@ func TestStrictJSONDecodingRejectsDuplicatesFoldedAndUnknownToolArgs(t *testing.
 		}
 	}
 
-	// Forward-compatible additive unknown fields on host RPC envelopes must still be accepted (A6 rolling upgrade).
+	// Forward-compatible additive unknown fields on host RPC envelopes must still be accepted (A6 rolling upgrade),
+	// and direct Handle callers omitting params on read-only listing/status methods keep working.
 	if _, err := c.Handle(ctx, "status", json.RawMessage(`{"contribution":"imessage","future_additive_flag":true}`)); err != nil {
 		t.Errorf("Handle(status) rejected additive envelope field: %v", err)
+	}
+	for _, method := range []string{"status", "tools.list", "catalog.list", "inbox.collect"} {
+		if _, err := c.Handle(ctx, method, nil); err != nil {
+			t.Errorf("Handle(%s, nil) failed: %v", method, err)
+		}
 	}
 
 	if calls := node.recorded(); len(calls) != 0 {

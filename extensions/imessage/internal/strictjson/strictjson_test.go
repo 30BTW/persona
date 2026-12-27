@@ -71,9 +71,22 @@ func TestValidateAndDecodeObject(t *testing.T) {
 		if err := ValidateObject([]byte("   "), strictOpts); err != nil {
 			t.Fatalf("empty input rejected with AllowEmpty: %v", err)
 		}
+		nullOpts := Options{AllowEmpty: true, AllowNull: true, AllowUnknown: true}
+		for _, raw := range []string{"null", "  \t\nnull\r\n "} {
+			var zero struct {
+				ID string `json:"id"`
+			}
+			if err := DecodeObject([]byte(raw), &zero, nullOpts); err != nil {
+				t.Fatalf("DecodeObject(%q) with AllowNull rejected: %v", raw, err)
+			}
+			if zero.ID != "" {
+				t.Fatalf("DecodeObject(%q) mutated zero struct: %+v", raw, zero)
+			}
+		}
 	})
 
 	t.Run("rejects malformed non-object duplicate folded and trailing payloads", func(t *testing.T) {
+		nullOpts := Options{AllowEmpty: true, AllowNull: true, AllowUnknown: true}
 		cases := []struct {
 			name string
 			raw  string
@@ -81,6 +94,13 @@ func TestValidateAndDecodeObject(t *testing.T) {
 			want error
 		}{
 			{"null", `null`, strictOpts, ErrNotObject},
+			{"null trailing scalar with AllowNull", `null 1`, nullOpts, ErrTrailingToken},
+			{"null trailing object with AllowNull", `null {}`, nullOpts, ErrTrailingToken},
+			{"null trailing null with AllowNull", `null null`, nullOpts, ErrTrailingToken},
+			{"uppercase NULL with AllowNull", `NULL`, nullOpts, ErrInvalidJSON},
+			{"invalid utf8 with AllowNull", "\xffnull", nullOpts, ErrInvalidJSON},
+			{"oversized padded null with AllowNull", strings.Repeat(" ", 40) + "null", Options{MaxBytes: 32, AllowNull: true}, ErrTooLarge},
+			{"array with AllowNull", `[1,2]`, nullOpts, ErrNotObject},
 			{"array", `[1,2]`, strictOpts, ErrNotObject},
 			{"string", `"hello"`, strictOpts, ErrNotObject},
 			{"empty disallowed", `   `, Options{AllowEmpty: false}, ErrNotObject},

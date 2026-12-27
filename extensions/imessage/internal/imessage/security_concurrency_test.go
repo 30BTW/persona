@@ -2,6 +2,7 @@ package imessage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,6 +11,108 @@ import (
 	"testing"
 	"time"
 )
+
+func TestServeAllowsParameterlessAndNullConnectorList(t *testing.T) {
+	sqlite := sqlite3WithJSON(t)
+	r := &Reader{Home: messagesHome, SQLite: sqlite, Via: "launchd"}
+	ctx := context.Background()
+
+	allowed := []struct {
+		name   string
+		params json.RawMessage
+	}{
+		{"nil omitted", nil},
+		{"empty", json.RawMessage("")},
+		{"whitespace", json.RawMessage("   \t\n ")},
+		{"null handoff", json.RawMessage("null")},
+		{"padded null", json.RawMessage("  null\n")},
+		{"empty object", json.RawMessage(`{}`)},
+		{"additive object", json.RawMessage(`{"future_hint":true}`)},
+	}
+	for _, tc := range allowed {
+		t.Run("packaged/"+tc.name, func(t *testing.T) {
+			res, err := ServePackaged(ctx, r, "connector.list", tc.params)
+			if err != nil {
+				t.Fatalf("ServePackaged(connector.list, %q) failed: %v", string(tc.params), err)
+			}
+			raw, err := json.Marshal(res)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got struct {
+				Connectors []struct {
+					ID     string `json:"id"`
+					Status string `json:"status"`
+				} `json:"connectors"`
+			}
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatalf("decode connector.list result %s: %v", raw, err)
+			}
+			if len(got.Connectors) != 1 || got.Connectors[0].ID != ID || got.Connectors[0].Status != "ok" {
+				t.Fatalf("ServePackaged(connector.list, %q) = %s, want one ok imessage entry", string(tc.params), raw)
+			}
+		})
+		t.Run("serve_mac/"+tc.name, func(t *testing.T) {
+			res, err := Serve(ctx, r, true, "connector.list", tc.params)
+			if err != nil {
+				t.Fatalf("Serve(mac=true, connector.list, %q) failed: %v", string(tc.params), err)
+			}
+			raw, _ := json.Marshal(res)
+			if !strings.Contains(string(raw), `"id":"imessage"`) {
+				t.Fatalf("Serve(mac=true, connector.list, %q) = %s", string(tc.params), raw)
+			}
+		})
+		t.Run("serve_not_mac/"+tc.name, func(t *testing.T) {
+			res, err := Serve(ctx, r, false, "connector.list", tc.params)
+			if err != nil {
+				t.Fatalf("Serve(mac=false, connector.list, %q) failed: %v", string(tc.params), err)
+			}
+			if raw, _ := json.Marshal(res); string(raw) != `{"connectors":[]}` {
+				t.Fatalf("Serve(mac=false, connector.list, %q) = %s, want empty connectors", string(tc.params), raw)
+			}
+		})
+	}
+
+	rejected := []struct {
+		name   string
+		params string
+	}{
+		{"null with trailing scalar", `null 1`},
+		{"null with trailing object", `null {}`},
+		{"uppercase NULL", `NULL`},
+		{"array", `[1]`},
+		{"string", `"imessage"`},
+		{"number", `123`},
+		{"boolean", `true`},
+		{"malformed json", `{`},
+		{"trailing token after object", `{} {}`},
+		{"duplicate key", `{"a":1,"a":2}`},
+		{"case-folded duplicate key", `{"a":1,"A":2}`},
+		{"unicode kelvin folded duplicate", `{"k":1,"\u212a":2}`},
+		{"unicode long-s folded duplicate", `{"s":1,"\u017f":2}`},
+	}
+	for _, tc := range rejected {
+		t.Run("reject/"+tc.name, func(t *testing.T) {
+			res, err := ServePackaged(ctx, r, "connector.list", json.RawMessage(tc.params))
+			if err == nil {
+				t.Fatalf("ServePackaged(connector.list, %s) unexpectedly succeeded: %+v", tc.params, res)
+			}
+			_, msg := extCodeMessage(t, err)
+			if msg != "invalid parameters" {
+				t.Fatalf("ServePackaged(connector.list, %s) error = %q, want invalid parameters", tc.params, msg)
+			}
+		})
+	}
+
+	// Unknown methods called without params (or with handoff null) keep their unknown-method error.
+	for _, raw := range []json.RawMessage{nil, json.RawMessage("null")} {
+		_, err := ServePackaged(ctx, r, "connector.nope", raw)
+		code, msg := extCodeMessage(t, err)
+		if code != "" || msg != "unknown method connector.nope" {
+			t.Fatalf("ServePackaged(connector.nope, %q) = {%q, %q}, want unknown method connector.nope", string(raw), code, msg)
+		}
+	}
+}
 
 func TestServePackagedRejectsUnicodeFoldedAndDuplicateKeepBypass(t *testing.T) {
 	sqlite := sqlite3WithJSON(t)

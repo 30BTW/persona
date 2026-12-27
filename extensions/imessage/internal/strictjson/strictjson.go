@@ -44,6 +44,8 @@ type Options struct {
 	MaxBytes int
 	// AllowEmpty accepts empty or whitespace-only input as an empty object without decoding into out.
 	AllowEmpty bool
+	// AllowNull accepts a single top-level JSON null as an empty object without decoding into out.
+	AllowNull bool
 	// AllowUnknown permits additive unknown top-level keys (rolling-upgrade compatibility) while still
 	// rejecting duplicate/folded keys and non-canonical spellings of AllowedTopLevel keys.
 	AllowUnknown bool
@@ -121,6 +123,10 @@ func ValidateObject(raw []byte, opts Options) error {
 			}
 			if err != nil {
 				return ErrInvalidJSON
+			}
+			if tok == nil && opts.AllowNull {
+				done = true
+				continue
 			}
 			delim, ok := tok.(json.Delim)
 			if !ok || delim != '{' {
@@ -223,7 +229,7 @@ func DecodeObject(raw []byte, out any, opts Options) error {
 		return err
 	}
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || out == nil {
+	if len(trimmed) == 0 || (opts.AllowNull && bytes.Equal(trimmed, []byte("null"))) || out == nil {
 		return nil
 	}
 	return json.Unmarshal(trimmed, out)

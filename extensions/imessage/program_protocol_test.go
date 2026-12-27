@@ -167,6 +167,101 @@ func TestNodeProgramDarwinInitAndScope(t *testing.T) {
 	}
 }
 
+func TestNodeProgramParameterlessAndNullConnectorListOverWire(t *testing.T) {
+	sqlite, err := exec.LookPath("sqlite3")
+	if err != nil {
+		t.Skip("sqlite3 is required for the synthetic reader fixture")
+	}
+	home := filepath.Join(packageDir(t), "testdata", "home")
+	r := &imessage.Reader{Home: home, SQLite: sqlite, Via: "launchd"}
+
+	client, server := net.Pipe()
+	if err := client.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- ext.Serve(t.Context(), server, server, nodeProgram("darwin", func() (*imessage.Reader, error) {
+			return r, nil
+		}))
+	}()
+	t.Cleanup(func() {
+		_ = client.Close()
+		_ = server.Close()
+		select {
+		case err := <-done:
+			if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.ErrClosedPipe) {
+				t.Errorf("extension serve: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("extension serve did not stop")
+		}
+	})
+
+	dec := json.NewDecoder(client)
+	sendRaw := func(line string) (json.RawMessage, *ext.Error) {
+		t.Helper()
+		if _, err := io.WriteString(client, line+"\n"); err != nil {
+			t.Fatalf("write %s: %v", line, err)
+		}
+		var reply struct {
+			Result json.RawMessage `json:"result"`
+			Error  *ext.Error      `json:"error"`
+		}
+		if err := dec.Decode(&reply); err != nil {
+			t.Fatalf("decode reply for %s: %v", line, err)
+		}
+		return reply.Result, reply.Error
+	}
+
+	if _, extErr := sendRaw(`{"id":"init","method":"initialize","params":` + selectedInit + `}`); extErr != nil {
+		t.Fatalf("initialize: %+v", extErr)
+	}
+
+	// Both parameterless JSON-RPC calls (omitted params) and package-handoff null params must answer connector.list.
+	for _, line := range []string{
+		`{"id":"1","method":"connector.list"}`,
+		`{"id":"2","method":"connector.list","params":null}`,
+		`{"id":"3","method":"connector.list","params":{}}`,
+		`{"id":"4","method":"connector.list","params":{"future_flag":true}}`,
+	} {
+		res, extErr := sendRaw(line)
+		if extErr != nil {
+			t.Fatalf("%s failed: %+v", line, extErr)
+		}
+		var got struct {
+			Connectors []struct {
+				ID     string `json:"id"`
+				Status string `json:"status"`
+			} `json:"connectors"`
+		}
+		if err := json.Unmarshal(res, &got); err != nil {
+			t.Fatalf("%s decode result %s: %v", line, res, err)
+		}
+		if len(got.Connectors) != 1 || got.Connectors[0].ID != about.ID || got.Connectors[0].Status != "ok" {
+			t.Fatalf("%s result = %s, want one ok imessage connector", line, res)
+		}
+	}
+
+	// Non-object non-null and duplicate/folded objects on connector.list remain strictly rejected,
+	// and content reads still reject null params.
+	for _, line := range []string{
+		`{"id":"5","method":"connector.list","params":[1]}`,
+		`{"id":"6","method":"connector.list","params":{"a":1,"A":2}}`,
+		`{"id":"7","method":"connector.list","params":{"k":1,"\u212a":2}}`,
+		`{"id":"8","method":"connector.chats","params":null}`,
+	} {
+		if res, extErr := sendRaw(line); extErr == nil || extErr.Message != "invalid parameters" {
+			t.Fatalf("%s = (%s, %+v), want invalid parameters", line, res, extErr)
+		}
+	}
+
+	// Unknown method with null handoff params still reports unknown method.
+	if res, extErr := sendRaw(`{"id":"9","method":"connector.nope","params":null}`); extErr == nil || extErr.Message != "unknown method connector.nope" {
+		t.Fatalf("connector.nope(null) = (%s, %+v), want unknown method connector.nope", res, extErr)
+	}
+}
+
 func TestManagerProgramAdmission(t *testing.T) {
 	cases := []struct {
 		name string

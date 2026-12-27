@@ -1,7 +1,6 @@
 package imessage
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -66,6 +65,28 @@ func ServePackaged(ctx context.Context, r *Reader, method string, params json.Ra
 }
 
 func serve(ctx context.Context, r *Reader, method string, params json.RawMessage, packaged bool) (any, error) {
+	if method == imessagewire.MethodList {
+		// connector.list takes no required parameters (docs/protocol/protocol.md), and plugin.node.call package
+		// handoff forwards omitted params as JSON null. Accept omitted/empty/null params while still rejecting
+		// malformed, non-object non-null, trailing, or duplicate/Unicode-folded JSON objects.
+		if err := strictjson.ValidateObject(params, strictjson.Options{
+			AllowEmpty:   true,
+			AllowNull:    true,
+			AllowUnknown: true,
+		}); err != nil {
+			return nil, &ext.Error{Message: "invalid parameters"}
+		}
+		list := []imessagewire.ReaderEntry{}
+		if r != nil {
+			list = append(list, imessagewire.ReaderEntry{ID: imessagewire.ReaderID(ID), ReaderStatus: r.Status(ctx)})
+		}
+		return imessagewire.ReaderList{Connectors: list}, nil
+	}
+	switch method {
+	case imessagewire.MethodChats, imessagewire.MethodOlder, imessagewire.MethodChanges, imessagewire.MethodSearch:
+	default:
+		return nil, &ext.Error{Message: "unknown method " + method}
+	}
 	var p struct {
 		ID     string `json:"id"`
 		Chat   string `json:"chat"`
@@ -76,25 +97,12 @@ func serve(ctx context.Context, r *Reader, method string, params json.RawMessage
 		Days   int    `json:"days"` // connector.changes: where the first page starts; connector.search: how far back
 		Keep   string `json:"keep"` // contacts (default) | all
 	}
-	if raw := bytes.TrimSpace(params); len(raw) > 0 {
-		if err := strictjson.DecodeObject(raw, &p, strictjson.Options{
-			AllowUnknown:    true,
-			AllowedTopLevel: []string{"id", "chat", "before", "limit", "cursor", "query", "days", "keep"},
-		}); err != nil {
-			return nil, &ext.Error{Message: "invalid parameters"}
-		}
-	}
-	if method == imessagewire.MethodList {
-		list := []imessagewire.ReaderEntry{}
-		if r != nil {
-			list = append(list, imessagewire.ReaderEntry{ID: imessagewire.ReaderID(ID), ReaderStatus: r.Status(ctx)})
-		}
-		return map[string]any{"connectors": list}, nil
-	}
-	switch method {
-	case imessagewire.MethodChats, imessagewire.MethodOlder, imessagewire.MethodChanges, imessagewire.MethodSearch:
-	default:
-		return nil, &ext.Error{Message: "unknown method " + method}
+	if err := strictjson.DecodeObject(params, &p, strictjson.Options{
+		AllowEmpty:      true,
+		AllowUnknown:    true,
+		AllowedTopLevel: []string{"id", "chat", "before", "limit", "cursor", "query", "days", "keep"},
+	}); err != nil {
+		return nil, &ext.Error{Message: "invalid parameters"}
 	}
 	if r == nil || p.ID != ID {
 		return nil, &ext.Error{Message: "no connector " + p.ID + " on this machine"}
