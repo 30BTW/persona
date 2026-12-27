@@ -35,8 +35,8 @@ var conversationQueueReceipts = i18n.NewCatalogMatcher(func(key string) bool {
 })
 
 // parseConversationSendReceipt classifies a conversation_send tool_result text produced by toolConversationSend.
-// Only an explicit non-error "Sent to ..." receipt counts as delivered; queued, kept/Later, error, and unknown texts
-// never prove delivery.
+// Only an explicit non-error "Sent to ..." or "Sent urgently to ..." receipt counts as delivered; queued,
+// kept/Later, error, and unknown texts never prove delivery.
 func parseConversationSendReceipt(res proto.Item) (delivered, queued bool, targetID string) {
 	if res.IsError {
 		return false, false, ""
@@ -48,14 +48,41 @@ func parseConversationSendReceipt(res proto.Item) (delivered, queued bool, targe
 	if strings.HasPrefix(text, "Kept for ") || strings.HasPrefix(text, "Queued for ") || strings.Contains(text, "is queued (") || conversationQueueReceipts.Key(text) != "" {
 		return false, true, ""
 	}
-	if !strings.HasPrefix(text, "Sent to ") {
-		return false, false, ""
-	}
 	first := text
 	if nl := strings.IndexByte(first, '\n'); nl >= 0 {
 		first = first[:nl]
 	}
-	if dot := strings.Index(first, ")."); dot > 0 {
+	if strings.HasPrefix(first, "Sent urgently to ") {
+		const marker = ") by interjecting into its running turn."
+		if end := strings.LastIndex(first, marker); end > 0 {
+			if open := strings.LastIndexByte(first[:end], '('); open >= 0 {
+				id := strings.TrimSpace(first[open+1 : end])
+				if id != "" && !strings.ContainsAny(id, " \t\r\n") {
+					return true, false, id
+				}
+			}
+		}
+		return true, false, ""
+	}
+	if !strings.HasPrefix(first, "Sent to ") {
+		return false, false, ""
+	}
+	const (
+		openQuoteReceipt  = "Sent to \u300c" // i18n-ignore: matches toolConversationSend receipt format, not display copy
+		closeQuoteReceipt = "\u300d ("       // i18n-ignore: matches toolConversationSend receipt format, not display copy
+	)
+	if strings.HasPrefix(first, openQuoteReceipt) {
+		if closeQuote := strings.LastIndex(first, closeQuoteReceipt); closeQuote > 0 {
+			rest := first[closeQuote+len(closeQuoteReceipt):]
+			if dot := strings.Index(rest, ")."); dot > 0 {
+				id := strings.TrimSpace(rest[:dot])
+				if id != "" && !strings.ContainsAny(id, " \t\r\n") {
+					return true, false, id
+				}
+			}
+		}
+	}
+	if dot := strings.LastIndex(first, ")."); dot > 0 {
 		if open := strings.LastIndexByte(first[:dot], '('); open >= 0 {
 			id := strings.TrimSpace(first[open+1 : dot])
 			if id != "" && !strings.ContainsAny(id, " \t\r\n") {

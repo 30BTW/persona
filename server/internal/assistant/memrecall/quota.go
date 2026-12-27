@@ -178,6 +178,13 @@ func isToolsFacet(facet string) bool {
 	return strings.ToLower(strings.TrimSpace(facet)) == "tools"
 }
 
+func percentOf(total, pct int) int {
+	if total <= 0 || pct <= 0 {
+		return 0
+	}
+	return (total/100)*pct + (total%100)*pct/100
+}
+
 func defaultNormText(s string) string {
 	return strings.ToLower(strings.Join(strings.Fields(s), " "))
 }
@@ -297,25 +304,35 @@ func SelectRecallOrRecent(
 	}
 	var out []SelectedEntry
 	ledger.selectAndCommitWithSubjects(session, func(delivered func(string, string, []string) bool, commit func(string, string)) {
-		elig := make([]RecallEntry, 0, len(entries))
-		norms := make([]string, 0, len(entries))
-		for _, e := range entries {
-			n := normText(e.text)
-			if !delivered(e.id, n, recallEntrySubjects(e)) {
-				elig = append(elig, e)
-				norms = append(norms, n)
+		pickedIDs := make(map[string]bool)
+		pickedNorms := make(map[string]bool)
+		var revEntries []RecallEntry
+		var revNorms []string
+		left := maxBytes
+		for i := len(entries) - 1; i >= 0; i-- {
+			e := entries[i]
+			id := strings.TrimSpace(e.id)
+			n := strings.TrimSpace(normText(e.text))
+			if (id != "" && pickedIDs[id]) || (n != "" && pickedNorms[n]) || delivered(id, n, recallEntrySubjects(e)) {
+				continue
 			}
-		}
-		start, left := len(elig), maxBytes
-		for i := len(elig) - 1; i >= 0; i-- {
-			if left -= len(elig[i].text); left < 0 {
+			if len(e.text) > left {
 				break
 			}
-			start = i
+			left -= len(e.text)
+			if id != "" {
+				pickedIDs[id] = true
+			}
+			if n != "" {
+				pickedNorms[n] = true
+			}
+			revEntries = append(revEntries, e)
+			revNorms = append(revNorms, n)
 		}
-		for i := start; i < len(elig); i++ {
-			commit(elig[i].id, norms[i])
-			out = append(out, SelectedEntry{entry: elig[i]})
+		out = make([]SelectedEntry, 0, len(revEntries))
+		for i := len(revEntries) - 1; i >= 0; i-- {
+			commit(revEntries[i].id, revNorms[i])
+			out = append(out, SelectedEntry{entry: revEntries[i]})
 		}
 	})
 	return out
@@ -419,13 +436,24 @@ func selectRecallLegacy(
 	slices.SortStableFunc(candidates, compareLegacy)
 	var out []SelectedEntry
 	left := maxBytes
+	pickedIDs := make(map[string]bool, len(candidates))
+	pickedNorms := make(map[string]bool, len(candidates))
 	ledger.selectAndCommitWithSubjects(session, func(delivered func(string, string, []string) bool, commit func(string, string)) {
 		for _, c := range candidates {
-			if delivered(c.entry.id, c.norm, recallEntrySubjects(c.entry)) || len(c.entry.text) > left {
+			id := strings.TrimSpace(c.entry.id)
+			norm := strings.TrimSpace(c.norm)
+			if (id != "" && pickedIDs[id]) || (norm != "" && pickedNorms[norm]) ||
+				delivered(id, norm, recallEntrySubjects(c.entry)) || len(c.entry.text) > left {
 				continue
 			}
 			left -= len(c.entry.text)
-			commit(c.entry.id, c.norm)
+			if id != "" {
+				pickedIDs[id] = true
+			}
+			if norm != "" {
+				pickedNorms[norm] = true
+			}
+			commit(id, norm)
 			out = append(out, SelectedEntry{entry: c.entry, layer: c.layer, matchTier: c.matchTier})
 			if left == 0 {
 				break
@@ -660,7 +688,7 @@ func selectWithinBudget(
 	pickedIDs := make(map[string]bool, len(sorted))
 	pickedNorms := make(map[string]bool, len(sorted))
 	skippedBehavior := make(map[int]bool, len(ruleBehaviorStrong))
-	summaryMaxBytes := maxBytes * SummaryBudgetPercent / 100
+	summaryMaxBytes := percentOf(maxBytes, SummaryBudgetPercent)
 	summaryCount := 0
 	toolsBytes := 0
 	behaviorBytes := 0
@@ -727,7 +755,7 @@ func selectWithinBudget(
 
 	// Phase 1: Dual-layer anti-starvation reserve (>= 2 entries or >= 30% budget each).
 	if dualLayerActive {
-		minLayerBytes := maxBytes * DualLayerMinBudgetPercent / 100
+		minLayerBytes := percentOf(maxBytes, DualLayerMinBudgetPercent)
 		ruleCount, ruleBytes := 0, 0
 		factCount, factBytes := 0, 0
 

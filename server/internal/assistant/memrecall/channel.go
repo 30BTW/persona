@@ -122,6 +122,22 @@ func (e RecallEntry) WithOrigin(space string) RecallEntry {
 	return e
 }
 
+func hasFoldedTag(tags []string, want string) bool {
+	for _, tag := range tags {
+		if folded(tag) == want {
+			return true
+		}
+	}
+	return false
+}
+
+func effectiveRawID(e RecallEntry) string {
+	if strings.TrimSpace(e.rawID) != "" {
+		return e.rawID
+	}
+	return e.id
+}
+
 func matchesSpace(term, origin string, tags []string) bool {
 	term = folded(term)
 	return spaceSelector.MatchString(term) && (folded(origin) == strings.TrimPrefix(term, "space:") || slices.ContainsFunc(tags, func(tag string) bool { return folded(tag) == term }))
@@ -144,11 +160,11 @@ func (q Query) InSpace(space string, known bool, entries []RecallEntry) Query {
 			continue
 		}
 		switch {
-		case slices.Contains(e.tags, "track:work"):
+		case hasFoldedTag(e.tags, "track:work"):
 			work++
-		case slices.Contains(e.tags, "track:life"):
+		case hasFoldedTag(e.tags, "track:life"):
 			life++
-		case slices.Contains(e.tags, "track:portrait"):
+		case hasFoldedTag(e.tags, "track:portrait"):
 			portrait++
 		}
 	}
@@ -175,7 +191,7 @@ func (c channel) priority(e RecallEntry, portrait, life bool) int {
 	if !c.personal() {
 		return 0
 	}
-	person := folded(e.facet) == "people" || strings.HasPrefix(strings.TrimPrefix(folded(e.rawID), memoryExtensionIDPrefix), "person:")
+	person := folded(e.facet) == "people" || strings.HasPrefix(strings.TrimPrefix(folded(effectiveRawID(e)), memoryExtensionIDPrefix), "person:")
 	if c == routePortrait && portrait || c == routeLife && life || c == routePeople && person {
 		return 2
 	}
@@ -208,10 +224,10 @@ func (q Query) Select(snr bool, entries []RecallEntry, slug, name string, ledger
 		if slices.ContainsFunc(spaces, func(s string) bool { return !matchesSpace(s, e.origin, e.tags) }) {
 			continue
 		}
-		layer := ClassifyLayer(e.rawID, e.facet)
-		portrait := layer == LayerSummary || slices.Contains(e.tags, "track:portrait")
-		life := slices.Contains(e.tags, "track:life")
-		work := slices.Contains(e.tags, "track:work")
+		layer := ClassifyLayer(effectiveRawID(e), e.facet)
+		portrait := layer == LayerSummary || hasFoldedTag(e.tags, "track:portrait")
+		life := hasFoldedTag(e.tags, "track:life")
+		work := hasFoldedTag(e.tags, "track:work")
 		if c == routeWork && (portrait || life && !work) {
 			continue
 		}
@@ -252,22 +268,23 @@ func packChannel(candidates []channelHit, ledger *TurnRecallLedger, session stri
 	ledger.selectAndCommitWithSubjects(session, func(delivered func(string, string, []string) bool, commit func(string, string)) {
 		for _, hit := range candidates {
 			e := hit.selected.entry
-			if len(e.text) > budget || pickedIDs[e.id] {
+			id := strings.TrimSpace(e.id)
+			if len(e.text) > budget || (id != "" && pickedIDs[id]) {
 				continue
 			}
-			n := norm(e.text)
-			if pickedNorms[n] || delivered(e.id, n, recallEntrySubjects(e)) {
+			n := strings.TrimSpace(norm(e.text))
+			if (n != "" && pickedNorms[n]) || delivered(id, n, recallEntrySubjects(e)) {
 				continue
 			}
 			out = append(out, hit.selected)
 			budget -= len(e.text)
-			if e.id != "" {
-				pickedIDs[e.id] = true
+			if id != "" {
+				pickedIDs[id] = true
 			}
 			if n != "" {
 				pickedNorms[n] = true
 			}
-			commit(e.id, n)
+			commit(id, n)
 		}
 	})
 	return out

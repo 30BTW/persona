@@ -2,6 +2,7 @@ package memrecall
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,7 +43,10 @@ func NewToolErrorInput(enabled bool, sessionID wire.MemoryBriefSessionID, toolSc
 	}
 }
 
-func (in ToolErrorInput) WithProjects(v []string) ToolErrorInput     { in.projects = v; return in }
+func (in ToolErrorInput) WithProjects(v []string) ToolErrorInput {
+	in.projects = slices.Clone(v)
+	return in
+}
 func (in ToolErrorInput) WithTimeout(v time.Duration) ToolErrorInput { in.timeout = v; return in }
 
 // ExecuteToolErrorRecall invokes O(1) memory.recall(trigger="tool_error"),
@@ -58,13 +62,17 @@ func ExecuteToolErrorRecall(
 	if !in.enabled || caller == nil {
 		return assistantwire.ToolErrorRecallReply{}
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	session := strings.TrimSpace(string(in.sessionID))
 	scope := strings.TrimSpace(in.toolScope)
 	sig := strings.TrimSpace(in.errorSig)
 	if session == "" || scope == "" || sig == "" {
 		return assistantwire.ToolErrorRecallReply{}
 	}
-	ownership := in.ownership.withProjects(in.projects)
+	projects := MergeRecallProjects(in.projects, "")
+	ownership := in.ownership.withProjects(projects)
 	domain, ok := ResolveRecallDomainFor(ownership)
 	if !ok {
 		return assistantwire.ToolErrorRecallReply{}
@@ -76,6 +84,10 @@ func ExecuteToolErrorRecall(
 	timeout := ToolErrorRecallTimeout
 	if in.timeout > 0 {
 		timeout = in.timeout
+	}
+	budgetMS := int(timeout / time.Millisecond)
+	if budgetMS < 1 {
+		budgetMS = 1
 	}
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -89,12 +101,12 @@ func ExecuteToolErrorRecall(
 		IsOwnerPrivateSpace: isPrivate,
 		CallerScene:         callerScene,
 		AuthorizedTiers:     authTiers,
-		Projects:            in.projects,
+		Projects:            projects,
 		ToolScopes:          []string{scope},
 		ErrorSig:            sig,
 		ExcludeIds:          excludeIDs,
 		MaxBytes:            ToolErrorAntidoteMaxBytes,
-		BudgetMs:            int(timeout / time.Millisecond),
+		BudgetMs:            budgetMS,
 	}
 
 	res, err := caller.MemoryRecall(callCtx, "", params)
@@ -113,7 +125,7 @@ func ExecuteToolErrorRecall(
 		if antidote == "" {
 			continue
 		}
-		itemID := it.ID
+		itemID := wire.MemoryRecallItemID(strings.TrimSpace(string(it.ID)))
 		if itemID == "" {
 			itemID = wire.MemoryRecallItemID(scope + ":" + sig)
 		}

@@ -3,7 +3,6 @@ package topicsnapshot
 import (
 	"cmp"
 	"slices"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -31,7 +30,7 @@ func Fit(snap *db.AssistantConversationTopicSnapshot, language string, maxBytes 
 		if row.DeletedAt != nil {
 			continue
 		}
-		if textfmt.OneLine(strings.TrimSpace(row.Title)) == "" {
+		if cleanSnapshotText(row.Title) == "" {
 			continue
 		}
 		switch row.Status {
@@ -114,18 +113,22 @@ func Fit(snap *db.AssistantConversationTopicSnapshot, language string, maxBytes 
 	return rendered
 }
 
+func cleanSnapshotText(s string) string {
+	return textfmt.OneLine(strings.ToValidUTF8(s, ""))
+}
+
 func entryOf(row db.AssistantConversationTopicRow) prompts.ConversationTopicEntry {
-	title := textfmt.ClipBytes(textfmt.OneLine(strings.TrimSpace(row.Title)), titleMaxBytes)
+	title := textfmt.ClipBytes(cleanSnapshotText(row.Title), titleMaxBytes)
 	detail := ""
 	switch row.Status {
 	case "resolved":
-		if res := textfmt.OneLine(strings.TrimSpace(row.Resolution)); res != "" {
+		if res := cleanSnapshotText(row.Resolution); res != "" {
 			detail = textfmt.ClipBytes(res, detailMaxBytes)
 		}
 	case "handed_off":
-		if res := textfmt.OneLine(strings.TrimSpace(row.Resolution)); res != "" {
+		if res := cleanSnapshotText(row.Resolution); res != "" {
 			detail = textfmt.ClipBytes(res, detailMaxBytes)
-		} else if todoID := textfmt.OneLine(strings.TrimSpace(row.TodoID)); todoID != "" {
+		} else if todoID := cleanSnapshotText(row.TodoID); todoID != "" {
 			detail = textfmt.ClipBytes(todoID, detailMaxBytes)
 		}
 	}
@@ -140,25 +143,7 @@ func fitFirst(language string, entry prompts.ConversationTopicEntry, omitted, ma
 	if entry.Title == "" || maxBytes <= 0 {
 		return prompts.ConversationTopicEntry{}, false
 	}
-	fits := func(titleBytes int) (string, bool) {
-		clipped := textfmt.ClipBytes(entry.Title, titleBytes)
-		if clipped == "" || clipped == "…" {
-			return "", false
-		}
-		try := prompts.ConversationTopicsSnapshot{
-			Language: language,
-			Entries:  []prompts.ConversationTopicEntry{{Status: entry.Status, Title: clipped}},
-			Omitted:  omitted,
-		}
-		rendered := prompts.RenderConversationTopicsSnapshot(try)
-		return clipped, len(rendered) <= maxBytes && utf8.ValidString(rendered)
-	}
-	if _, ok := fits(len(entry.Title)); ok {
-		return entry, true
-	}
-	// Find the first byte budget that overflows rendered size, then step back to the largest valid clipped title.
-	firstOver := sort.Search(len(entry.Title)+1, func(budget int) bool {
-		clipped := textfmt.ClipBytes(entry.Title, budget)
+	check := func(clipped string) bool {
 		if clipped == "" || clipped == "…" {
 			return false
 		}
@@ -167,10 +152,24 @@ func fitFirst(language string, entry prompts.ConversationTopicEntry, omitted, ma
 			Entries:  []prompts.ConversationTopicEntry{{Status: entry.Status, Title: clipped}},
 			Omitted:  omitted,
 		}
-		return len(prompts.RenderConversationTopicsSnapshot(try)) > maxBytes
-	})
-	for b := firstOver - 1; b > 0; b-- {
-		if clipped, ok := fits(b); ok {
+		rendered := prompts.RenderConversationTopicsSnapshot(try)
+		return len(rendered) <= maxBytes && utf8.ValidString(rendered)
+	}
+	if check(entry.Title) {
+		return entry, true
+	}
+	// ContextBody escaping can make rendered length non-monotonic across clip boundaries
+	// (for example, an appended ellipsis introducing a word boundary on a context tag).
+	// entry.Title is already capped to titleMaxBytes, so scan downward to find the
+	// largest valid clipped title without relying on binary-search monotonicity.
+	lastClipped := ""
+	for b := len(entry.Title) - 1; b > 0; b-- {
+		clipped := textfmt.ClipBytes(entry.Title, b)
+		if clipped == lastClipped {
+			continue
+		}
+		lastClipped = clipped
+		if check(clipped) {
 			entry.Title = clipped
 			return entry, true
 		}

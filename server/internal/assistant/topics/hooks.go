@@ -19,7 +19,11 @@ import (
 func (c *Component) WorkersState() *ConversationTopicWorkerBook { return &c.conversationTopicWorkers }
 
 // SetJSONModel makes m the topics' model instead of the configured knowledge model.
-func (c *Component) SetJSONModel(m JSONModel) { c.conversationTopicJSON = m }
+func (c *Component) SetJSONModel(m JSONModel) {
+	c.conversationTopicWorkers.Mu.Lock()
+	c.conversationTopicJSON = m
+	c.conversationTopicWorkers.Mu.Unlock()
+}
 
 // ResolveTopics resolves conversation id on machine to its board's key, logical conversation and store.
 func (c *Component) ResolveTopics(ctx context.Context, machine, id string) (ConversationTopicResolved, error) {

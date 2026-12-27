@@ -232,6 +232,32 @@ func (c *Component) conversationTopicsRead(ctx context.Context, resolved Convers
 	return out
 }
 
+func (c *Component) normalizeAndVerifyConversationTopic(ctx context.Context, resolved ConversationTopicResolved,
+	current *db.AssistantConversationTopicSnapshot, topic *db.AssistantConversationTopicRow) (string, error) {
+	var items []proto.Item
+	loaded := false
+	loadItems := func() []proto.Item {
+		if !loaded {
+			items = c.conversationTopicProofItems(ctx, resolved, topic.SourceItemID)
+			loaded = true
+		}
+		return items
+	}
+	if topic.TargetConversationID != "" {
+		if target, ok := c.resolveConversationTopicTarget(ctx, resolved, topic.TargetConversationID); ok {
+			topic.TargetConversationID = target.SessionID
+		} else if topic.SourceItemID != "" {
+			topic.TargetConversationID = c.normalizeConversationTopicTarget(ctx, resolved, topic.TargetConversationID, topic.SourceItemID, loadItems())
+		} else {
+			topic.TargetConversationID = strings.TrimSpace(topic.TargetConversationID)
+		}
+	}
+	if topic.Status != "handed_off" {
+		return "none", nil
+	}
+	return c.conversationTopicProofFromItems(ctx, resolved, current, *topic, loadItems()), nil
+}
+
 func conversationTopicUser(record conversationtopicsadapt.Record, proof string) (conversationtopicsadapt.Record, error) {
 	verified := proof == "todo" && record.TodoID != "" || proof == "delivered" && record.TargetConversationID != ""
 	if record.Status == "handed_off" && !verified {
@@ -326,10 +352,7 @@ func (c *Component) Routes() {
 		topic := db.AssistantConversationTopicRow{LogicalConversationID: resolved.Key.LogicalConversationID,
 			ID: string(in.ID), Title: in.Title, Status: string(in.Status), Resolution: in.Resolution, TodoID: string(in.TodoID),
 			TargetConversationID: string(in.TargetConversationID), SourceItemID: string(in.SourceItemID), UserOverride: true, UpdatedAt: now}
-		if topic.TargetConversationID != "" {
-			topic.TargetConversationID = c.normalizeConversationTopicTarget(ctx, resolved, topic.TargetConversationID, topic.SourceItemID, nil)
-		}
-		proof, err := c.conversationTopicProof(ctx, resolved, nil, topic)
+		proof, err := c.normalizeAndVerifyConversationTopic(ctx, resolved, nil, &topic)
 		var normalized conversationtopicsadapt.Record
 		if err == nil {
 			normalized, err = conversationTopicUser(conversationTopicRecord(topic), proof)
@@ -414,10 +437,7 @@ func (c *Component) Routes() {
 			return
 		}
 		topic.UpdatedAt = now
-		if topic.TargetConversationID != "" {
-			topic.TargetConversationID = c.normalizeConversationTopicTarget(ctx, resolved, topic.TargetConversationID, topic.SourceItemID, nil)
-		}
-		proof, err := c.conversationTopicProof(ctx, resolved, current, topic)
+		proof, err := c.normalizeAndVerifyConversationTopic(ctx, resolved, current, &topic)
 		var normalized conversationtopicsadapt.Record
 		if err == nil {
 			normalized, err = conversationTopicUser(conversationTopicRecord(topic), proof)
@@ -447,6 +467,9 @@ type conversationTopicNotifications struct {
 
 // conversationTopicsChanged persists first and coalesces only the invalidation, like the other conversation views.
 func (c *Component) conversationTopicsChanged(key db.AssistantConversationTopicKey, version int64) {
+	if c.runCtx().Err() != nil {
+		return
+	}
 	b := &c.conversationTopicEvents
 	b.mu.Lock()
 	if b.pending == nil {
@@ -467,7 +490,11 @@ func (c *Component) conversationTopicsChanged(key db.AssistantConversationTopicK
 		latest := b.pending[id]
 		delete(b.pending, id)
 		b.mu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		runCtx := c.runCtx()
+		if runCtx.Err() != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(runCtx, 5*time.Second)
 		defer cancel()
 		c.host.ConversationEvent(ctx, id, assistantwire.ConversationTopicsEvent{
 			Conversation: latest.Conversation, Type: assistantwire.ConversationTopicsChanged, Version: latest.Version,

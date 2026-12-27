@@ -97,7 +97,7 @@ func (e RecallEntry) score(terms []string) (int, int, int, bool) {
 
 func scoreWithOrigin(text, facet string, tags, categories, terms []string, origin string) (matched, subjectHits, exactSubjectHits int, discriminativeHit bool) {
 	textLower := strings.ToLower(text)
-	facetLower := strings.ToLower(facet)
+	facetLower := folded(facet)
 	tagsLower := make([]string, len(tags))
 	for i, v := range tags {
 		tagsLower[i] = folded(v)

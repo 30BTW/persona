@@ -266,6 +266,9 @@ func ExecuteActiveRecall(
 	session := strings.TrimSpace(string(in.sessionID))
 	excludeIDs := ledger.ActiveRecallExcludeIDs(session)
 
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 

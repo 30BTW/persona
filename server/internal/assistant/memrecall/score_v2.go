@@ -47,10 +47,10 @@ func recallScoreV2FromEnvironment() bool {
 // partial tag/facet > category > body before the accumulated score is compared.
 func weightedLexicalScore(text, facet string, tags, categories, terms []string) (matchClass, score int) {
 	textLower := strings.ToLower(text)
-	facetLower := strings.ToLower(facet)
+	facetLower := folded(facet)
 	tagsLower := make([]string, len(tags))
 	for i, tag := range tags {
-		tagsLower[i] = strings.ToLower(tag)
+		tagsLower[i] = folded(tag)
 	}
 	categoriesLower := make([]string, len(categories))
 	for i, category := range categories {

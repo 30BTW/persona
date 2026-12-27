@@ -18,23 +18,18 @@ func projectAliasEnabled(getenv func(string) string) bool {
 	return memorycontrols.UniqueProjectAliasEnabled(legacy)
 }
 
-// resolveExactProjectAlias resolves only complete query/tag equality. Exact slugs
-// outrank exact names and aliases; ambiguity at the highest matched tier fails closed.
-func resolveExactProjectAlias(queryNorm, tagNorm string, catalog []KnownProject) (KnownProject, bool, bool) {
-	terms := make(map[string]struct{}, 2)
-	for _, text := range []string{queryNorm, tagNorm} {
-		if term := NormalizeProject(text); term != "" {
-			terms[term] = struct{}{}
-		}
-	}
-	if len(terms) == 0 {
+// resolveExactProjectAliasForInput resolves complete equality for a single input
+// (query or tag). Exact slugs outrank exact names and aliases for that input;
+// ambiguity at the highest matched tier fails closed.
+func resolveExactProjectAliasForInput(textNorm string, catalog []KnownProject) (KnownProject, bool, bool) {
+	term := NormalizeProject(textNorm)
+	if term == "" {
 		return KnownProject{}, false, false
 	}
 
 	slugMatches := make(map[string]KnownProject)
 	for _, p := range catalog {
-		slug := NormalizeProject(p.slug)
-		if _, ok := terms[slug]; slug != "" && ok {
+		if slug := NormalizeProject(p.slug); slug != "" && slug == term {
 			recordExactProject(slugMatches, p)
 		}
 	}
@@ -44,13 +39,10 @@ func resolveExactProjectAlias(queryNorm, tagNorm string, catalog []KnownProject)
 
 	aliasMatches := make(map[string]KnownProject)
 	for _, p := range catalog {
-		matched := false
-		if _, ok := terms[normalizeBareName(p.name)]; ok {
-			matched = true
-		}
+		matched := normalizeBareName(p.name) == term
 		if !matched {
 			for _, alias := range p.aliases {
-				if _, ok := terms[normalizeBareName(alias)]; ok {
+				if normalizeBareName(alias) == term {
 					matched = true
 					break
 				}

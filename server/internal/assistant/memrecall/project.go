@@ -222,31 +222,38 @@ func ResolveProjectWithContext(explicitProject string, isLeader bool, boundSlug,
 		explicitTagSlug = NormalizeProject(tagNorm)
 	}
 
-	exactMatched := false
-	if projectAliasResolutionEnabled() {
-		if p, found, unique := resolveExactProjectAlias(queryNorm, tagNorm, ctx.catalog); found {
-			if !unique {
-				return "", ""
-			}
-			record(p)
-			exactMatched = true
+	aliasEnabled := projectAliasResolutionEnabled()
+	resolveInput := func(textNorm, explicitSlug string) bool {
+		if textNorm == "" {
+			return true
 		}
-	}
-
-	if !exactMatched && (queryNorm != "" || tagNorm != "") {
+		if aliasEnabled {
+			if p, found, unique := resolveExactProjectAliasForInput(textNorm, ctx.catalog); found {
+				if !unique {
+					return false
+				}
+				record(p)
+				return true
+			}
+		}
 		for _, p := range ctx.catalog {
 			s := canonicalKnownSlug(p)
 			if s == "" {
 				continue
 			}
-			if explicitTagSlug != "" && explicitTagSlug == s {
+			if explicitSlug != "" && explicitSlug == s {
 				record(p)
 				continue
 			}
-			if projectMatchesText(p, queryNorm) || projectMatchesText(p, tagNorm) {
+			if projectMatchesText(p, textNorm) {
 				record(p)
 			}
 		}
+		return true
+	}
+
+	if !resolveInput(queryNorm, "") || !resolveInput(tagNorm, explicitTagSlug) {
+		return "", ""
 	}
 
 	if len(matched) != 1 {
