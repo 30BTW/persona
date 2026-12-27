@@ -117,28 +117,44 @@ func TestFormDefaultsAndClamping(t *testing.T) {
 }
 
 func TestSettingsVoiceAcceptsManifestVoiceIDs(t *testing.T) {
-	// The manifest only bounds tts_voice by maxLength 128 and describes it as
-	// an arbitrary local voice ID, so saved values must not be narrowed to the
-	// request-override charset. Otherwise an existing schema-valid config is
-	// rejected on initialization and its runtime settings are cleared.
-	for _, voice := range []string{"alloy", "local/voice@1", "custom:id.v2_x-1", "  alloy "} {
-		raw, err := json.Marshal(map[string]string{"tts_voice": voice})
+	// The manifest only bounds the model/voice strings by maxLength 128 and
+	// the hub schema adds no pattern, so saved values must not be narrowed to
+	// the request-override charset. Otherwise an existing schema-valid config
+	// is rejected on initialization and its runtime settings are cleared.
+	cases := []struct {
+		key   string
+		value string
+		want  func(settingsForm) string
+	}{
+		{"tts_voice", "alloy", func(f settingsForm) string { return f.ttsVoice() }},
+		{"tts_voice", "local/voice@1", func(f settingsForm) string { return f.ttsVoice() }},
+		{"tts_voice", "custom:id.v2_x-1", func(f settingsForm) string { return f.ttsVoice() }},
+		{"tts_voice", "  alloy ", func(f settingsForm) string { return f.ttsVoice() }},
+		{"tts_model", "local tts model", func(f settingsForm) string { return f.ttsModel() }},
+		{"stt_model", "local whisper model", func(f settingsForm) string { return f.sttModel() }},
+	}
+	for _, tc := range cases {
+		raw, err := json.Marshal(map[string]string{tc.key: tc.value})
 		if err != nil {
 			t.Fatal(err)
 		}
 		f, err := decodeForm(raw)
 		if err != nil {
-			t.Fatalf("decodeForm(%q) rejected a manifest-valid voice: %v", voice, err)
+			t.Fatalf("decodeForm(%s=%q) rejected a manifest-valid value: %v", tc.key, tc.value, err)
 		}
-		if got := f.ttsVoice(); got != strings.TrimSpace(voice) {
-			t.Fatalf("ttsVoice() = %q, want %q", got, strings.TrimSpace(voice))
+		if got := tc.want(f); got != strings.TrimSpace(tc.value) {
+			t.Fatalf("%s = %q, want %q", tc.key, got, strings.TrimSpace(tc.value))
 		}
 	}
 
-	for _, voice := range []string{strings.Repeat("a", maxVoiceRunes+1), "voice\nid"} {
-		raw, _ := json.Marshal(map[string]string{"tts_voice": voice})
+	for _, value := range []string{
+		strings.Repeat("a", maxVoiceRunes+1),
+		"voice\x00id",
+		"voice\u202Eid",
+	} {
+		raw, _ := json.Marshal(map[string]string{"tts_voice": value})
 		if _, err := decodeForm(raw); err == nil {
-			t.Fatalf("decodeForm accepted an out-of-contract voice %q", voice)
+			t.Fatalf("decodeForm accepted an out-of-contract voice %q", value)
 		}
 	}
 }

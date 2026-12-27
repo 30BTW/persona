@@ -116,13 +116,18 @@ func (f settingsForm) validate() error {
 			return err
 		}
 	}
-	if !validBoundedText(strings.TrimSpace(f.STTModel), maxModelRunes, false) {
+	// The manifest bounds these free-form identifiers by rune count only and
+	// the hub schema adds no pattern, so ordinary internal whitespace is
+	// accepted (for example a local model id such as "local whisper model").
+	// Only invisible control/BiDi marks are rejected, which cannot occur in a
+	// legitimate identifier and could spoof display or log output.
+	if !validBoundedText(strings.TrimSpace(f.STTModel), maxModelRunes, true) {
 		return errInvalidConfig
 	}
-	if !validBoundedText(strings.TrimSpace(f.TTSModel), maxModelRunes, false) {
+	if !validBoundedText(strings.TrimSpace(f.TTSModel), maxModelRunes, true) {
 		return errInvalidConfig
 	}
-	if v := strings.TrimSpace(f.TTSVoice); v != "" && !validBoundedText(v, maxVoiceRunes, false) {
+	if v := strings.TrimSpace(f.TTSVoice); v != "" && !validBoundedText(v, maxVoiceRunes, true) {
 		return errInvalidConfig
 	}
 	if lang := strings.TrimSpace(f.Advanced.Language); lang != "" {
