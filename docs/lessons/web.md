@@ -2168,6 +2168,10 @@ every time they reached the bottom. Recover by reading a fresh view as deep as t
 keeping the old rows on screen until it arrives (web `SessionList.reread`, #4431; iOS `SessionListModel.rebaseline`); any
 recovery that publishes fewer rows than are on screen moves the reader.
 
+The same applies to the open Tasks list after another client changes a task (#44279). The shared list refresh is a
+signal to revalidate the current query, not its answer: its scope, filter and cursors can differ. A page's validator
+only covers that page. Follow the fresh cursor chain to the loaded depth before replacing multiple pages together.
+
 ## Running an assistant's HTML card (2026-11-12, #4215)
 
 - **WebKit runs no listener in a frame without `allow-scripts`, the parent's included**: a listener the page adds to a sandboxed `srcdoc` frame's document never fires in Safari ("Blocked script execution in 'about:srcdoc'"), while Chromium runs it. To hear what the user does in such a frame, the frame needs a script of its own: `sandbox="allow-scripts"` without `allow-same-origin` (an opaque origin), a CSP whose `script-src` is a per-frame nonce, and only that script in it. It must sit at the end of the body: from the head, `document.body` is still null.

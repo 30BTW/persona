@@ -40,6 +40,8 @@ export interface TaskListCacheEntry {
   includeOwnerRows?: boolean;
   tasks: TaskSummary[];
   counts: TaskListCounts;
+  /** Number of cursor pages currently visible in this scope. */
+  pages?: number;
   nextCursor?: string;
   etag?: string;
   revision?: string;
@@ -143,8 +145,9 @@ export function setCachedTaskList(
       next = {
         ...entry,
         tasks: merged,
-        // Keep the first page's ETag/revision for revalidation, update cursor to latest page.
-        etag: prev.etag ?? entry.etag,
+        pages: (prev.pages ?? 1) + 1,
+        // A page validator cannot cover the combined list, even if only a later page changed.
+        etag: undefined,
         revision: entry.revision ?? prev.revision,
       };
     }

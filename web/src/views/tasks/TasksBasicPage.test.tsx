@@ -14,6 +14,7 @@ import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "../../lib/man
 import { resetRoster, setRoster } from "../../lib/managers";
 import { applyCompleteSessions, getState, patchAssistant, reset } from "../../lib/store";
 import { stateName } from "../../lib/state-labels";
+import { todoReadsChanged } from "../../lib/todo-read-changes";
 import { RESIZE_STEP } from "../../ui/ResizeHandle";
 import {
   resetTasksRailCollapsedForTest,
@@ -1010,6 +1011,62 @@ describe("TasksBasicPage", () => {
     expect(needsTab.querySelector(".text-attention")?.textContent).toBe(String(counts.needs_you));
     expect(host.querySelector('[data-testid="tasks-load-more-sentinel"]')).toBeNull();
     expect(requestedCursors).toEqual([null, "page2"]);
+  });
+
+  it("retries a transient push failure with the same scope, then stops on unmount", async () => {
+    vi.useFakeTimers();
+    try {
+      let requests = 0;
+      vi.stubGlobal("fetch", vi.fn((input: string) => {
+        if (new URL(String(input), "http://hub").pathname !== "/api/v1/tasks") return json({});
+        requests++;
+        if (requests % 2 === 0) throw new TypeError("Failed to fetch");
+        return json({ tasks: [{ id: "a", title: "Task " + requests, phase: "working", manager: "assistant",
+          updated_at: "2026-12-01T11:00:00Z" }], counts: { open: 1, closed: 0, needs_you: 0 } });
+      }));
+      act(() => root.render(<TasksBasicPage />));
+      await flush();
+      const push = () => act(async () => {
+        todoReadsChanged();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      await push();
+      expect(requests).toBe(2);
+      expect(host.textContent).toContain("Task 1");
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+      expect(host.textContent).toContain("Task 3");
+      await push();
+      act(() => root.render(null));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(requests).toBe(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refreshes a paged task list from the new cursor chain after a push without changing tabs", async () => {
+    let updated = false;
+    const requests: Array<[string | null, string | null]> = [];
+    vi.stubGlobal("fetch", vi.fn((input: string, init?: RequestInit) => {
+      const url = new URL(String(input), "http://hub");
+      if (url.pathname !== "/api/v1/tasks") return json({});
+      const cursor = url.searchParams.get("cursor");
+      requests.push([cursor, new Headers(init?.headers).get("If-None-Match")]);
+      const row = { id: cursor ? "b" : "a", title: cursor ? "More" : "Review", phase: "needs_you", manager: "assistant",
+        freshness: updated ? "recheck" : "current", needs: { kind: "decision" }, updated_at: "2026-12-01T11:00:00Z" };
+      return json({ tasks: [row], counts: { open: 2, closed: 0, needs_you: 2 },
+        next_cursor: cursor ? undefined : updated ? "new" : "old" }, 200, { ETag: cursor ? '"tail"' : '"head"' });
+    }));
+    act(() => root.render(<TasksBasicPage />));
+    await flush();
+    act(() => triggerIntersection(host.querySelector('[data-testid="tasks-load-more-sentinel"]')!, true));
+    await flush();
+    expect(host.querySelectorAll('[data-needs-you="true"]')).toHaveLength(2);
+    updated = true;
+    act(() => { for (let i = 0; i < 6; i++) todoReadsChanged(); });
+    await flush();
+    expect(requests).toEqual([[null, null], ["old", null], [null, null], ["new", null]]);
+    expect(host.querySelectorAll('[data-task-row][data-needs-you="false"]')).toHaveLength(2);
   });
 
   it("includes standalone questions on a cold visit without reusing their rows or ETag for a read-only view", async () => {
