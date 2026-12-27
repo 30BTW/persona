@@ -2,10 +2,12 @@ package livesnapshot
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"pgregory.net/rapid"
 )
 
 func missedTestTask() schedule.Task {
@@ -224,4 +226,127 @@ func TestScheduleHealthTerminalTodoClearsFailure(t *testing.T) {
 			t.Fatalf("open to-do should keep the failure visible: %+v", got)
 		}
 	}
+}
+
+func TestMissedRoutineRespectsCalendarCursorAndManualRuns(t *testing.T) {
+	now := time.Date(2030, 1, 10, 12, 0, 0, 0, time.UTC)
+	due := time.Date(2030, 1, 10, 9, 0, 0, 0, time.UTC)
+	manualAt := time.Date(2030, 1, 10, 9, 5, 0, 0, time.UTC)
+	manualRun := schedule.ScheduleRun{
+		ID:     "run_manual",
+		RefID:  "routine_example",
+		At:     manualAt,
+		Status: schedule.RunOK,
+		Phase:  "succeeded",
+		Manual: true,
+	}
+
+	t.Run("manual run with prior CalendarCursor does not hide missed scheduled slot", func(t *testing.T) {
+		prev := time.Date(2030, 1, 9, 9, 5, 0, 0, time.UTC)
+		task := missedTestTask()
+		task.LastRun = manualAt
+		task.StatusRun = manualAt
+		task.CalendarCursor = &prev
+
+		got := assertMissedCount(t, task, []schedule.ScheduleRun{manualRun}, now, nil, 1)
+		if got[0].Reason != "not_triggered" || !got[0].At.Equal(due) {
+			t.Fatalf("alert = %+v, want not_triggered at %v", got[0], due)
+		}
+	})
+
+	t.Run("manual run with zero CalendarCursor on newly armed routine preserves first slot", func(t *testing.T) {
+		zero := time.Time{}
+		task := missedTestTask()
+		task.ArmedAt = time.Date(2030, 1, 10, 8, 0, 0, 0, time.UTC)
+		task.LastRun = manualAt
+		task.StatusRun = manualAt
+		task.CalendarCursor = &zero
+
+		got := assertMissedCount(t, task, []schedule.ScheduleRun{manualRun}, now, nil, 1)
+		if got[0].Reason != "not_triggered" || !got[0].At.Equal(due) {
+			t.Fatalf("alert = %+v, want not_triggered at %v", got[0], due)
+		}
+	})
+
+	t.Run("unrecorded manual start does not trigger false unrecorded_start alert", func(t *testing.T) {
+		prev := time.Date(2030, 1, 9, 9, 5, 0, 0, time.UTC)
+		task := missedTestTask()
+		task.LastRun = manualAt
+		task.StatusRun = prev
+		task.CalendarCursor = &prev
+
+		// Within grace (09:20): neither unrecorded_start nor not_triggered should fire.
+		assertMissedCount(t, task, nil, time.Date(2030, 1, 10, 9, 20, 0, 0, time.UTC), nil, 0)
+		// Past grace (12:00): reports not_triggered for the missed 09:00 slot.
+		got := assertMissedCount(t, task, nil, now, nil, 1)
+		if got[0].Reason != "not_triggered" || !got[0].At.Equal(due) {
+			t.Fatalf("alert = %+v, want not_triggered at %v", got[0], due)
+		}
+	})
+
+	t.Run("unrecorded automatic start followed by manual run still detects unrecorded_start", func(t *testing.T) {
+		prev := time.Date(2030, 1, 9, 9, 5, 0, 0, time.UTC)
+		lostAuto := due
+		task := missedTestTask()
+		task.StatusRun = prev
+		task.LastRun = manualAt
+		task.CalendarCursor = &lostAuto
+
+		got := assertMissedCount(t, task, []schedule.ScheduleRun{manualRun}, now, nil, 1)
+		if got[0].Reason != "unrecorded_start" || !got[0].At.Equal(due) {
+			t.Fatalf("alert = %+v, want unrecorded_start at %v", got[0], due)
+		}
+	})
+
+	t.Run("manual briefing refresh still satisfies scheduled briefing slot", func(t *testing.T) {
+		task := missedTestTask()
+		task.Facts = true
+		task.LastRun = manualAt
+		task.StatusRun = manualAt
+		task.CalendarCursor = nil // startManual leaves CalendarCursor nil for briefings
+
+		assertMissedCount(t, task, []schedule.ScheduleRun{manualRun}, now, nil, 0)
+	})
+}
+
+func TestRapidMissedRoutineManualRunsNeverHideDueSlot(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		hour := rapid.IntRange(0, 20).Draw(t, "hour")
+		minute := rapid.IntRange(0, 59).Draw(t, "minute")
+		due := time.Date(2030, 1, 10, hour, minute, 0, 0, time.UTC)
+		manualDelay := rapid.IntRange(1, 120).Draw(t, "manualDelayMin")
+		nowDelay := rapid.IntRange(46, 180).Draw(t, "nowDelayMin")
+		manualAt := due.Add(time.Duration(manualDelay) * time.Minute)
+		now := due.Add(time.Duration(nowDelay) * time.Minute)
+		if manualAt.After(now) {
+			manualAt = now.Add(-time.Minute)
+		}
+
+		prior := due.Add(-24 * time.Hour)
+		useZeroCursor := rapid.Bool().Draw(t, "zeroCursor")
+		task := schedule.Task{
+			ID:        "rapid_routine",
+			Title:     "Daily check",
+			Repeat:    schedule.RepeatDaily,
+			Time:      fmt.Sprintf("%02d:%02d", hour, minute),
+			Enabled:   true,
+			ArmedAt:   due.Add(-2 * time.Hour),
+			LastRun:   manualAt,
+			StatusRun: manualAt,
+		}
+		if useZeroCursor {
+			z := time.Time{}
+			task.CalendarCursor = &z
+		} else {
+			task.CalendarCursor = &prior
+		}
+
+		runs := []schedule.ScheduleRun{
+			{ID: "run_manual", RefID: task.ID, At: manualAt, Status: schedule.RunOK, Phase: "succeeded", Manual: true},
+		}
+		got := missedRoutineFailures([]schedule.Task{task}, runs, nil, now, func(schedule.Task) string { return "main" })
+		if len(got) != 1 || got[0].Reason != "not_triggered" || !got[0].At.Equal(due) {
+			t.Fatalf("manual run hid missed slot %v (now=%v, manualAt=%v, zeroCursor=%v): got %+v", due, now, manualAt, useZeroCursor, got)
+		}
+	})
 }
