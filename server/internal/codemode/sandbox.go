@@ -133,8 +133,12 @@ func NewExecutor(caller Caller, catalog []ToolSpec, opts ...Option) *Executor {
 	})
 
 	maxWrites := 0
-	if cfg.writeHook != nil {
-		maxWrites = cfg.maxWrites
+	if cfg.writeHook != nil || cfg.planHook != nil {
+		if cfg.maxWritesSet {
+			maxWrites = cfg.maxWrites
+		} else {
+			maxWrites = 1
+		}
 	}
 
 	return &Executor{
@@ -276,7 +280,7 @@ func (r *sandboxRun) addPlanItem(req WriteRequest) (map[string]any, string, stri
 }
 
 func (r *sandboxRun) preparePlan(summary string) (map[string]any, string, string) {
-	if r.exec.planHook == nil {
+	if r.exec.planHook == nil || r.maxWrites <= 0 {
 		code, msg := "plan_not_allowed", "write plans are not enabled for this session"
 		r.recordError("plan.prepare", code, msg)
 		return nil, code, msg
@@ -1511,7 +1515,9 @@ func writeCallName(expr ast.Expression) (string, bool) {
 		}
 	case *ast.DotExpression:
 		if e.Identifier.Name.String() == "requestWrite" {
-			return "requestWrite", true
+			if left, ok := e.Left.(*ast.Identifier); ok && left.Name.String() == "tools" {
+				return "requestWrite", true
+			}
 		}
 		if e.Identifier.Name.String() == "add" {
 			if left, ok := e.Left.(*ast.Identifier); ok && left.Name.String() == "plan" {
@@ -1540,19 +1546,23 @@ func (e *Executor) writeUnsupportedReason(tool string) string {
 	return fmt.Sprintf("tool %q is not supported for code_exec writes; use the normal tool outside code_exec or the offered dispatch tool. Accepted code_exec write tools: %s", tool, strings.Join(e.writeTargets.names, ", "))
 }
 
-// planUnsupportedReason is writeUnsupportedReason for plan.add. A plan item is
-// also a write, so a host that announced only its write list still gets that check.
+// planUnsupportedReason is writeUnsupportedReason for plan.add. An explicit
+// plan target list decides first, while a host that announced only its write
+// list still falls back to that check.
 func (e *Executor) planUnsupportedReason(tool string) string {
-	if reason := e.writeUnsupportedReason(tool); reason != "" {
-		return reason
+	if e.planTargets.known {
+		if e.planTargets.has(tool) {
+			return ""
+		}
+		if reason := e.writeUnsupportedReason(tool); reason != "" {
+			return reason
+		}
+		if _, ok := e.catalog[tool]; !ok {
+			return unknownToolMessage(tool, e.catalog)
+		}
+		return fmt.Sprintf("tool %q cannot go in a plan; send it with requestWrite in its own script. plan.add accepts: %s", tool, strings.Join(e.planTargets.names, ", "))
 	}
-	if !e.planTargets.known || e.planTargets.has(tool) {
-		return ""
-	}
-	if _, ok := e.catalog[tool]; !ok {
-		return unknownToolMessage(tool, e.catalog)
-	}
-	return fmt.Sprintf("tool %q cannot go in a plan; send it with requestWrite in its own script. plan.add accepts: %s", tool, strings.Join(e.planTargets.names, ", "))
+	return e.writeUnsupportedReason(tool)
 }
 
 // describeWriteTargets answers tools.writeTargets(). A nil list becomes null:
@@ -1569,7 +1579,7 @@ func (e *Executor) describeWriteTargets() map[string]any {
 			out[key] = nil
 		}
 	}
-	canWrite, canPlan := e.writeHook != nil && e.maxWrites > 0, e.planHook != nil
+	canWrite, canPlan := e.writeHook != nil && e.maxWrites > 0, e.planHook != nil && e.maxWrites > 0
 	describe("request_write", canWrite, e.writeTargets)
 	describe("plan_add", canPlan, e.planTargets)
 	switch {
