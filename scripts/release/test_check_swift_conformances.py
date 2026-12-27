@@ -545,6 +545,34 @@ class ContainerAndFailClosedTests(unittest.TestCase):
             with self.subTest("nul-ipa-entry"), self.assertRaises(csc.CheckError):
                 csc.check(str(nul_ipa), run=FakeDyldInfo({"": fixups}))
 
+            # Corrupt LZMA-compressed IPA member raises CheckError rather than lzma.LZMAError
+            lzma_ipa = root / "CorruptLzma.ipa"
+            with zipfile.ZipFile(lzma_ipa, "w", compression=zipfile.ZIP_LZMA) as zf:
+                zf.writestr("Payload/Persona.app/Info.plist", plistlib.dumps({"CFBundleExecutable": "Persona"}))
+            raw_lzma = bytearray(lzma_ipa.read_bytes())
+            lzma_hdr = raw_lzma.index(b"Payload/Persona.app/Info.plist")
+            lzma_data = lzma_hdr + len(b"Payload/Persona.app/Info.plist")
+            # Corrupt LZMA properties byte (offset +4 after 2-byte version + 2-byte props size) to invalid (> 224).
+            raw_lzma[lzma_data + 4] = 0xFF
+            lzma_ipa.write_bytes(bytes(raw_lzma))
+            with self.subTest("corrupt-ipa-lzma"), self.assertRaises(csc.CheckError):
+                csc.check(str(lzma_ipa), run=FakeDyldInfo({"": fixups}))
+
+            # Central-directory filename flagged UTF-8 with invalid UTF-8 bytes raises CheckError rather than UnicodeDecodeError
+            bad_utf8_ipa = root / "BadUtf8Name.ipa"
+            with zipfile.ZipFile(bad_utf8_ipa, "w") as zf:
+                zf.writestr("Payload/Persona.app/Info.plist", b"placeholder")
+            raw_utf8 = bytearray(bad_utf8_ipa.read_bytes())
+            cd_sig = raw_utf8.rindex(b"PK\x01\x02")
+            # Set UTF-8 flag bit (0x0800) in central directory general purpose bit flag (offset +8, uint16 LE).
+            flags = struct.unpack_from("<H", raw_utf8, cd_sig + 8)[0]
+            struct.pack_into("<H", raw_utf8, cd_sig + 8, flags | 0x0800)
+            # Overwrite first two bytes of the central-directory filename (offset +46) with invalid UTF-8.
+            raw_utf8[cd_sig + 46 : cd_sig + 48] = b"\xff\xfe"
+            bad_utf8_ipa.write_bytes(bytes(raw_utf8))
+            with self.subTest("invalid-utf8-ipa-filename"), self.assertRaises(csc.CheckError):
+                csc.check(str(bad_utf8_ipa), run=FakeDyldInfo({"": fixups}))
+
             # Fat Mach-O slice overlapping the fat header itself is rejected (even when slice begins with MH_MAGIC_64)
             overlap_fat = struct.pack(">II", csc.FAT_MAGIC, 1) + struct.pack(
                 ">IIIII", 0x0100000C, 0, 8, len(good_bytes), 14

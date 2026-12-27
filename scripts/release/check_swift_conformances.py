@@ -28,6 +28,12 @@ import xml.parsers.expat
 import zipfile
 import zlib
 
+try:
+    import lzma
+    _LZMA_ERRORS: tuple[type[BaseException], ...] = (lzma.LZMAError,)
+except ImportError:  # pragma: no cover
+    _LZMA_ERRORS = ()
+
 TIMEOUT = 120
 
 MH_MAGIC_64 = 0xFEEDFACF
@@ -499,7 +505,18 @@ def check(path: str, required=REQUIRED_CONFORMANCES, run=None) -> tuple[int, lis
         with tempfile.TemporaryDirectory(prefix="check-swift-conformances-") as tmp:
             try:
                 apps = _extract_ipa_apps(target, Path(tmp))
-            except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, RuntimeError, NotImplementedError) as error:
+            except (
+                OSError,
+                EOFError,
+                ValueError,
+                struct.error,
+                zipfile.BadZipFile,
+                zipfile.LargeZipFile,
+                zlib.error,
+                RuntimeError,
+                NotImplementedError,
+                *_LZMA_ERRORS,
+            ) as error:
                 raise CheckError(f"{path}: {error}") from error
             return _check_apps(apps, required=required, run=run)
 
