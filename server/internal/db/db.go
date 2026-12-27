@@ -71,6 +71,7 @@ type DB struct {
 	pids *pidSet
 	// writerLease, when set on a manager pool, fences all setting writes against the active epoch (writer_lease.go).
 	writerLease      atomic.Pointer[ManagerWriterLease]
+	writerRenewed    atomic.Pointer[chan struct{}]
 	healthAuthority  healthAuthorityRuntime
 	healthSettings   healthSettingsGuard
 	writerFence      writerFenceState

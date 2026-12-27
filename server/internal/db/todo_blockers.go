@@ -269,11 +269,13 @@ func ListTodoIncomingBlockersTx(ctx context.Context, tx pgx.Tx, target string) (
 	return scanTodoBlockerRows(rows)
 }
 
+const pendingWakeSQL = `SELECT DISTINCT ON (todo_id) ` + TodoBlockerColumns + `
+		FROM todo_blockers WHERE wake_pending AND state <> 'active'
+		ORDER BY todo_id, resolved_at DESC, id DESC`
+
 // PendingTodoBlockerWakes returns the newest live receipt per to-do.
 func (d *DB) PendingTodoBlockerWakes(ctx context.Context) ([]TodoBlockerRow, error) {
-	rows, err := d.pool.Query(ctx, `SELECT DISTINCT ON (todo_id) `+TodoBlockerColumns+`
-		FROM todo_blockers WHERE wake_pending
-		ORDER BY todo_id, resolved_at DESC, id DESC`)
+	rows, err := d.pool.Query(ctx, pendingWakeSQL)
 	if err != nil {
 		return nil, err
 	}

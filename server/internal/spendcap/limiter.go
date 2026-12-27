@@ -115,6 +115,9 @@ type Limiter struct {
 	persistTimer       *time.Timer
 	persistTimerGen    uint64
 	persistClosed      bool
+	leaseLost          error
+	leaseRetry         windowRetry
+	stopLeaseWait      chan struct{}
 	usageObserver      UsageObserver
 	safetyMode         assistantwire.BudgetMode
 	safetyDailyUSD     float64

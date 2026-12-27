@@ -741,6 +741,7 @@ go server/internal/deeplink core
 go server/internal/depguard core
 go server/internal/devicecontrol core
 go server/internal/devices core
+go server/internal/devices/maintenance core
 go server/internal/devicewire core
 go server/internal/dialogwire core
 go server/internal/domainkit/clock core
