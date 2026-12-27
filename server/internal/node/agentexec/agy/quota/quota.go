@@ -8,7 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
-	"strconv"
+	"math/big"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -71,12 +71,30 @@ func minutes(window, bucketID string) int {
 	case "weekly":
 		return 10080
 	}
-	if parts := durationRE.FindStringSubmatch(window); parts != nil {
-		value, err := strconv.ParseFloat(parts[1], 64)
-		factors := map[string]float64{"s": 1.0 / 60, "m": 1, "h": 60, "d": 1440, "w": 10080}
-		minutes := value * factors[parts[2]]
-		if err == nil && minutes > 0 && minutes <= min(float64(math.MaxInt), 1<<53-1) && minutes == math.Trunc(minutes) {
-			return int(minutes)
+	if parts := durationRE.FindStringSubmatch(window); parts != nil && len(parts[1]) <= 64 {
+		if r, ok := new(big.Rat).SetString(parts[1]); ok && r.Sign() > 0 {
+			var factor *big.Rat
+			switch parts[2] {
+			case "s":
+				factor = big.NewRat(1, 60)
+			case "m":
+				factor = big.NewRat(1, 1)
+			case "h":
+				factor = big.NewRat(60, 1)
+			case "d":
+				factor = big.NewRat(1440, 1)
+			case "w":
+				factor = big.NewRat(10080, 1)
+			}
+			if factor != nil {
+				r.Mul(r, factor)
+				maxMinutes := min(uint64(math.MaxInt), uint64(1<<53-1))
+				if r.IsInt() && r.Num().IsUint64() {
+					if v := r.Num().Uint64(); v > 0 && v <= maxMinutes {
+						return int(v)
+					}
+				}
+			}
 		}
 	}
 	id := strings.ReplaceAll(strings.ToLower(bucketID), "_", "-")

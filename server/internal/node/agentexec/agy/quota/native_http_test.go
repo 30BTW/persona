@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -141,5 +142,60 @@ func TestReadNativeJSONCSRFQueryUserStatusAndWaitHTTPPort(t *testing.T) {
 	}
 	if got := WaitHTTPPort(t.Context(), logPath); got != 43210 {
 		t.Fatalf("WaitHTTPPort = %d, want 43210", got)
+	}
+}
+
+func TestNativeHTTPNilAndInvalidInputs(t *testing.T) {
+	if ProbeACP(nil, nil) {
+		t.Fatal("ProbeACP(nil, nil) must return false")
+	}
+	var reqs strings.Builder
+	if ProbeACP(json.NewEncoder(&reqs), nil) {
+		t.Fatal("ProbeACP(enc, nil) must return false")
+	}
+	if ProbeACP(nil, bufio.NewScanner(strings.NewReader(""))) {
+		t.Fatal("ProbeACP(nil, lines) must return false")
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer server.Close()
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+	client := NativeHTTPClient()
+
+	if _, err := ReadNativeJSON(nil, client, port, "", "GetUserStatus", `{}`, 1024); err == nil {
+		t.Fatal("nil context must fail")
+	}
+	if _, err := ReadNativeJSON(t.Context(), nil, port, "", "GetUserStatus", `{}`, 1024); err == nil {
+		t.Fatal("nil client must fail")
+	}
+	for _, badPort := range []int{-1, 0, 65536} {
+		if _, err := ReadNativeJSON(t.Context(), client, badPort, "", "GetUserStatus", `{}`, 1024); err == nil {
+			t.Fatalf("invalid port %d must fail", badPort)
+		}
+	}
+	if _, err := ReadNativeJSON(t.Context(), client, port, "", "GetUserStatus", `{}`, -1); err == nil {
+		t.Fatal("negative limit must fail")
+	}
+	body, err := ReadNativeJSON(t.Context(), client, port, "", "GetUserStatus", `{}`, math.MaxInt64)
+	if err != nil || string(body) != `{"ok":true}` {
+		t.Fatalf("ReadNativeJSON(MaxInt64) = (%q, %v), want {\"ok\":true}", body, err)
+	}
+	if _, ok := QueryUserStatusPort(nil, client, port, ""); ok {
+		t.Fatal("QueryUserStatusPort(nil ctx) must return false")
+	}
+	if _, ok := QueryUserStatusPort(t.Context(), nil, port, ""); ok {
+		t.Fatal("QueryUserStatusPort(nil client) must return false")
+	}
+	if got := WaitHTTPPort(nil, ""); got != 0 {
+		t.Fatalf("WaitHTTPPort(nil, empty) = %d, want 0", got)
+	}
+	logPath := filepath.Join(t.TempDir(), "native.log")
+	if err := os.WriteFile(logPath, []byte("random port at 54321 for HTTP\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := WaitHTTPPort(nil, logPath); got != 54321 {
+		t.Fatalf("WaitHTTPPort(nil, logPath) = %d, want 54321", got)
 	}
 }

@@ -41,7 +41,7 @@ var portRE = lazyre.New(`(?m)random port at (\d+) for HTTP(?:\r?\n|$)`)
 type list[T any] []T
 
 func (l *list[T]) UnmarshalJSON(data []byte) error {
-	if bytes.Equal(data, []byte("null")) {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
 		return errors.New("quota collection must be an array")
 	}
 	return json.Unmarshal(data, (*[]T)(l))
@@ -79,6 +79,16 @@ func decodeNativeBucket(raw json.RawMessage) (bucket, bool) {
 	return bucket(b), true
 }
 
+func firstResetTime(primary, fallback any) any {
+	if s, ok := primary.(string); ok && strings.TrimSpace(s) != "" {
+		return s
+	}
+	if s, ok := fallback.(string); ok && strings.TrimSpace(s) != "" {
+		return s
+	}
+	return cmp.Or(primary, fallback)
+}
+
 // decodeCLIBucket decodes the `agy usage --json` bucket spelling (snake_case with camelCase fallbacks).
 func decodeCLIBucket(raw json.RawMessage) (bucket, bool) {
 	var b struct {
@@ -98,7 +108,7 @@ func decodeCLIBucket(raw json.RawMessage) (bucket, bool) {
 	}
 	return bucket{
 		ID: cmp.Or(b.ID, b.BucketID), Window: b.Window, RemainingFraction: cmp.Or(b.RemainingFraction, b.RemainingCamel),
-		ResetTime: cmp.Or(b.ResetTime, b.ResetCamel), ModelID: cmp.Or(b.ModelID, b.ModelCamel), Disabled: b.Disabled,
+		ResetTime: firstResetTime(b.ResetTime, b.ResetCamel), ModelID: cmp.Or(b.ModelID, b.ModelCamel), Disabled: b.Disabled,
 	}, true
 }
 
