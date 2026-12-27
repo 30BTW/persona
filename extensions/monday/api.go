@@ -52,11 +52,14 @@ func (c *client) query(ctx context.Context, query string, out any) error {
 		return fmt.Errorf("%w: %v", errUnavailable, err)
 	}
 	defer res.Body.Close()
-	data, err = io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
+	}()
+	data, err = io.ReadAll(io.LimitReader(res.Body, maxGraphQLBytes+1))
 	if err != nil {
 		return errUnavailable
 	}
-	if len(data) > 4<<20 {
+	if len(data) > maxGraphQLBytes {
 		return errors.New("monday returned an oversized response")
 	}
 	switch res.StatusCode {
@@ -69,6 +72,9 @@ func (c *client) query(ctx context.Context, query string, out any) error {
 		return errRateLimited
 	default:
 		return fmt.Errorf("monday returned HTTP %d", res.StatusCode)
+	}
+	if err := checkStrictJSONObject(data, maxGraphQLBytes, true); err != nil {
+		return errors.New("monday returned invalid GraphQL JSON")
 	}
 	var envelope graphqlResponse
 	if err := json.Unmarshal(data, &envelope); err != nil {
@@ -191,7 +197,13 @@ func (c *client) createItem(ctx context.Context, boardID int64, name string) (it
 	query := fmt.Sprintf(`mutation { create_item(board_id: %d, item_name: %s) { id name url } }`, boardID, nameJSON)
 	var out createPage
 	err := c.query(ctx, query, &out)
-	return out.CreateItem, err
+	if err != nil {
+		return item{}, err
+	}
+	if out.CreateItem.ID <= 0 {
+		return item{}, errors.New("monday returned no created item")
+	}
+	return out.CreateItem, nil
 }
 
 func (c *client) updateStatusColumn(ctx context.Context, boardID, itemID int64, columnID, label string) (item, error) {
@@ -203,7 +215,13 @@ func (c *client) updateStatusColumn(ctx context.Context, boardID, itemID int64, 
 	query := fmt.Sprintf(`mutation { change_multiple_column_values(board_id: %d, item_id: %d, column_values: %s) { id name url column_values { id text value } } }`, boardID, itemID, valueString)
 	var out updatePage
 	err := c.query(ctx, query, &out)
-	return out.ChangeMultipleColumnValues, err
+	if err != nil {
+		return item{}, err
+	}
+	if out.ChangeMultipleColumnValues.ID <= 0 {
+		return item{}, errors.New("monday returned no updated item")
+	}
+	return out.ChangeMultipleColumnValues, nil
 }
 
 func safeBoardLink(raw string) string {

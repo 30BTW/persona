@@ -132,7 +132,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		return nil, fmt.Errorf("unknown action %q", name)
 	}
 	keyData, _ := json.Marshal(keyArgs)
-	text, err := a.receipts.commit(requestID, name+":"+string(keyData), fn)
+	text, _, err := a.receipts.commitContext(ctx, requestID, name+":"+string(keyData), fn)
 	if err != nil {
 		return nil, err
 	}

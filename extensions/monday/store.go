@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -19,32 +21,75 @@ type writeReceipt struct {
 	Text      string    `json:"text,omitempty"`
 }
 
-type writeStore struct {
-	mu      sync.Mutex
-	path    string
-	entries map[string]writeReceipt
+type inflightWrite struct {
+	key      string
+	done     chan struct{}
+	text     string
+	err      error
+	panicked bool
 }
 
+type writeStore struct {
+	mu             sync.Mutex
+	path           string
+	entries        map[string]writeReceipt
+	inflight       map[string]*inflightWrite
+	onInflightWait func(string)
+}
+
+var errUnsafeReceiptPath = errors.New("monday write receipt path is unsafe")
+
 func newWriteStore(path string) *writeStore {
-	return &writeStore{path: path, entries: map[string]writeReceipt{}}
+	return &writeStore{
+		path:     path,
+		entries:  map[string]writeReceipt{},
+		inflight: map[string]*inflightWrite{},
+	}
 }
 
 func openWriteStore(dir string) (*writeStore, error) {
 	if dir == "" {
 		return newWriteStore(""), nil
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := newWriteStore(filepath.Join(dir, "write-receipts.json"))
-	data, err := os.ReadFile(s.path)
+	dirInfo, err := os.Lstat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
+		return nil, errUnsafeReceiptPath
+	}
+
+	path := filepath.Join(dir, "write-receipts.json")
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return nil, errUnsafeReceiptPath
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+
+	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
+		return newWriteStore(path), nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > 2<<20 || json.Unmarshal(data, &s.entries) != nil || s.entries == nil {
+	defer f.Close()
+
+	data, err := io.ReadAll(io.LimitReader(f, maxReceiptBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxReceiptBytes || checkStrictJSONObject(data, maxReceiptBytes, false) != nil {
+		return nil, errors.New("monday write receipts are invalid")
+	}
+
+	s := newWriteStore(path)
+	if err := json.Unmarshal(data, &s.entries); err != nil || s.entries == nil {
 		return nil, errors.New("monday write receipts are invalid")
 	}
 	for id, r := range s.entries {
@@ -55,34 +100,134 @@ func openWriteStore(dir string) (*writeStore, error) {
 	return s, nil
 }
 
-func (s *writeStore) commit(id, key string, fn func() (string, error)) (string, error) {
+func (s *writeStore) commit(ctx context.Context, id, key string, fn func() (string, error)) (string, error) {
+	text, _, err := s.commitContext(ctx, id, key, fn)
+	return text, err
+}
+
+// commitContext runs fn at most once for id. Distinct ids run concurrently;
+// duplicate ids join the same flight. The lock is held only for state changes,
+// never across the external write.
+func (s *writeStore) commitContext(ctx context.Context, id, key string, fn func() (string, error)) (string, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if fn == nil {
+		return "", false, errors.New("monday write operation is missing")
+	}
+
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	if s.entries == nil {
+		s.entries = map[string]writeReceipt{}
+	}
+	if s.inflight == nil {
+		s.inflight = map[string]*inflightWrite{}
+	}
+
+	if flight, ok := s.inflight[id]; ok {
+		if flight.key != key {
+			s.mu.Unlock()
+			return "", false, errors.New("request_id was already used for different monday parameters")
+		}
+		hook := s.onInflightWait
+		if hook != nil {
+			hook(id)
+		}
+		s.mu.Unlock()
+
+		select {
+		case <-flight.done:
+			if flight.panicked {
+				return "", false, errors.New("the previous monday change panicked; inspect it before retrying")
+			}
+			return flight.text, false, flight.err
+		case <-ctx.Done():
+			return "", false, ctx.Err()
+		}
+	}
+
 	if old, ok := s.entries[id]; ok {
+		s.mu.Unlock()
 		if old.Key != key {
-			return "", errors.New("request_id was already used for different monday parameters")
+			return "", false, errors.New("request_id was already used for different monday parameters")
 		}
 		if old.Status == "done" {
-			return old.Text, nil
+			return old.Text, false, nil
 		}
-		return "", errors.New("the previous monday change has an unknown outcome; inspect it before retrying")
+		return "", false, errors.New("the previous monday change has an unknown outcome; inspect it before retrying")
 	}
 	if len(s.entries) >= 256 {
-		return "", errors.New("monday write receipt history is full; preserve it before more changes")
+		s.mu.Unlock()
+		return "", false, errors.New("monday write receipt history is full; preserve it before more changes")
 	}
-	s.entries[id] = writeReceipt{Key: key, Status: "pending", StartedAt: time.Now().UTC()}
+
+	pending := writeReceipt{Key: key, Status: "pending", StartedAt: time.Now().UTC()}
+	s.entries[id] = pending
 	if err := s.write(); err != nil {
 		delete(s.entries, id)
-		return "", err
+		s.mu.Unlock()
+		return "", false, err
 	}
-	text, err := fn()
+
+	flight := &inflightWrite{key: key, done: make(chan struct{})}
+	s.inflight[id] = flight
+	s.mu.Unlock()
+
+	text, err := s.runInflight(id, pending, flight, fn)
+	return text, true, err
+}
+
+func (s *writeStore) runInflight(id string, pending writeReceipt, flight *inflightWrite, fn func() (string, error)) (text string, err error) {
+	locked := false
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("monday change panicked; inspect it before retrying: %v", recovered)
+			if locked {
+				s.mu.Unlock()
+			}
+			s.mu.Lock()
+			flight.err = err
+			flight.panicked = true
+			delete(s.inflight, id)
+			close(flight.done)
+			s.mu.Unlock()
+		}
+	}()
+
+	text, err = fn()
 	if err != nil {
-		return "", fmt.Errorf("monday change outcome is unknown; inspect it before retrying: %w", err)
+		outErr := fmt.Errorf("monday change outcome is unknown; inspect it before retrying: %w", err)
+		s.mu.Lock()
+		locked = true
+		flight.err = outErr
+		delete(s.inflight, id)
+		close(flight.done)
+		s.mu.Unlock()
+		locked = false
+		return "", outErr
 	}
-	s.entries[id] = writeReceipt{Key: key, Status: "done", StartedAt: time.Now().UTC(), Text: text}
-	if err := s.write(); err != nil {
-		return "", fmt.Errorf("the monday change may have completed; inspect it before retrying: %w", err)
+
+	done := writeReceipt{Key: pending.Key, Status: "done", StartedAt: pending.StartedAt, Text: text}
+	s.mu.Lock()
+	locked = true
+	s.entries[id] = done
+	if writeErr := s.write(); writeErr != nil {
+		// Keep memory aligned with the pending record that remains on disk.
+		s.entries[id] = pending
+		outErr := fmt.Errorf("the monday change may have completed; inspect it before retrying: %w", writeErr)
+		flight.err = outErr
+		delete(s.inflight, id)
+		close(flight.done)
+		s.mu.Unlock()
+		locked = false
+		return "", outErr
 	}
+
+	flight.text = text
+	delete(s.inflight, id)
+	close(flight.done)
+	s.mu.Unlock()
+	locked = false
 	return text, nil
 }
 
@@ -90,9 +235,35 @@ func (s *writeStore) write() error {
 	if s.path == "" {
 		return nil
 	}
+	if err := checkWriteTarget(s.path); err != nil {
+		return err
+	}
 	data, err := json.Marshal(s.entries)
 	if err != nil {
 		return err
 	}
+	if len(data) > maxReceiptBytes {
+		return errors.New("monday write receipts exceed the size limit")
+	}
 	return pluginkit.WriteFileAtomic(s.path, data, 0o600)
+}
+
+func checkWriteTarget(path string) error {
+	parent := filepath.Dir(path)
+	if info, err := os.Lstat(parent); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return errUnsafeReceiptPath
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return errUnsafeReceiptPath
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
