@@ -2,7 +2,6 @@ package larksync
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -37,7 +36,7 @@ func (r runStore) Index(ctx context.Context, keys []string) (map[string]syncread
 func (r runStore) OutboxAfter(ctx context.Context, kind syncrun.Kind, after int64, limit int) ([]syncrun.Row, error) {
 	rows, err := r.store.LarkSyncOutboxAfter(ctx, larksyncwire.OutboxKind(kind), after, limit)
 	return each(rows, func(o larksyncwire.OutboxRow) syncrun.Row {
-		return syncrun.Row{Seq: o.Seq, Kind: syncrun.Kind(o.Kind), CanonicalKey: o.CanonicalKey, Payload: json.RawMessage(o.Payload), CreatedAt: o.CreatedAt}
+		return syncrun.Row{Seq: o.Seq, Kind: syncrun.Kind(o.Kind), CanonicalKey: o.CanonicalKey, Payload: syncrun.RowPayload(o.Payload), CreatedAt: o.CreatedAt}
 	}), err
 }
 

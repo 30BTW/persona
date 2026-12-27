@@ -6,7 +6,7 @@ import "time"
 // binding and the extension in its store, as the same JSON, so it goes along when the sync changes hands.
 type State struct {
 	Health       string    `json:"health,omitempty"`
-	LastError    string    `json:"last_error,omitempty"`
+	LastError    Failure   `json:"last_error,omitzero"`
 	LastRunAt    time.Time `json:"last_run_at,omitzero"`
 	NextRunAt    time.Time `json:"next_run_at,omitzero"`
 	LastIMRunAt  time.Time `json:"last_im_run_at,omitzero"`

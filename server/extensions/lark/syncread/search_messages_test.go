@@ -131,7 +131,7 @@ func (sr *syncRuns) run() wire.Result {
 	}
 	maps.Copy(sr.cursors, MovedCursors(res))
 	for _, m := range res.Messages {
-		sr.stored[m.ID]++
+		sr.stored[string(m.ID)]++
 	}
 	return res
 }

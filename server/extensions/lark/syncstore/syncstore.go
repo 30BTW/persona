@@ -92,7 +92,7 @@ type cursorDoc struct {
 }
 
 type indexDoc struct {
-	Kind     string               `json:"kind"`
+	Kind     syncread.RecordKind  `json:"kind"`
 	Revision int64                `json:"rev"`
 	BodyHash string               `json:"hash"`
 	Sources  []syncread.SourceRef `json:"sources"`
@@ -151,7 +151,7 @@ func indexChange(r syncread.IndexRecord) (change, error) {
 }
 
 func rowChanges(r syncrun.Row) ([]change, error) {
-	raw, err := encodeClean(rowDoc{r.Seq, r.CanonicalKey, r.CreatedAt, r.Payload})
+	raw, err := encodeClean(rowDoc{r.Seq, r.CanonicalKey, r.CreatedAt, json.RawMessage(r.Payload)})
 	return cut(string(r.Kind), seqKey(r.Seq), raw), err
 }
 
@@ -536,7 +536,7 @@ func (s *Store) Page(ctx context.Context, kind syncrun.Kind, after int64, limit,
 		if err := json.Unmarshal(raw, &d); err != nil {
 			return false, err
 		}
-		rows = append(rows, syncrun.Row{Seq: d.Seq, Kind: kind, CanonicalKey: d.Key, Payload: d.Payload, CreatedAt: d.At})
+		rows = append(rows, syncrun.Row{Seq: d.Seq, Kind: kind, CanonicalKey: d.Key, Payload: syncrun.RowPayload(d.Payload), CreatedAt: d.At})
 		size -= len(d.Payload)
 		return true, nil
 	})

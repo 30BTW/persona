@@ -282,7 +282,7 @@ func (s *Service) tellMessages(ctx context.Context, theirs *syncstore.Store, hel
 			by := map[string][]larksyncwire.Message{}
 			for i, m := range batch.Messages {
 				if from := index[keys[i]].Sources; len(from) > 0 {
-					by[from[0].Binding] = append(by[from[0].Binding], larksyncwire.Message{ID: m.ID, ChatID: batch.Chat.ID, SenderID: m.SenderID, Type: m.Type, At: m.At})
+					by[from[0].Binding] = append(by[from[0].Binding], larksyncwire.Message{ID: m.ID, ChatID: string(batch.Chat.ID), SenderID: m.SenderID, Type: m.Type, At: m.At})
 				}
 			}
 			for binding, messages := range by {
@@ -362,7 +362,7 @@ func (f fromHub) Cursor(binding, resource, value string, at time.Time) error {
 }
 func (f fromHub) Index(r larksyncwire.IndexRecord) error { return f.to.Index(readerRecord(r)) }
 func (f fromHub) Row(o larksyncwire.OutboxRow) error {
-	return f.to.Row(syncrun.Row{Seq: o.Seq, Kind: syncrun.Kind(o.Kind), CanonicalKey: o.CanonicalKey, Payload: json.RawMessage(o.Payload), CreatedAt: o.CreatedAt})
+	return f.to.Row(syncrun.Row{Seq: o.Seq, Kind: syncrun.Kind(o.Kind), CanonicalKey: o.CanonicalKey, Payload: syncrun.RowPayload(o.Payload), CreatedAt: o.CreatedAt})
 }
 func (f fromHub) Seq(last int64) error { return f.to.Seq(last) }
 

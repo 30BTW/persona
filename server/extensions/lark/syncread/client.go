@@ -217,7 +217,7 @@ func classify(op string, a answer, raw bool, out any) *wire.Error {
 	}
 	jerr := json.Unmarshal(a.body, &env)
 	after := retryWait(a.header, a.status, env.Code)
-	fail := func(kind string) *wire.Error {
+	fail := func(kind wire.ErrorKind) *wire.Error {
 		msg := env.Msg
 		if msg == "" {
 			msg = "HTTP " + strconv.Itoa(a.status)

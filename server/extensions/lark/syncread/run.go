@@ -12,11 +12,10 @@ import (
 	"github.com/nwverse/persona/server/extensions/lark/internal/wire"
 )
 
-// Index record kinds (wire.IndexRecord.Kind).
 const (
-	recMessage = "message"
-	recDoc     = "doc"
-	recMinute  = "minute"
+	recMessage = wire.RecordMessage
+	recDoc     = wire.RecordDoc
+	recMinute  = wire.RecordMinute
 )
 
 // lookupBatch is how many keys one Index.Lookup asks for.
@@ -123,9 +122,9 @@ type msgState struct {
 // docState is a document seen in this run: the best content read for it (the highest revision) and every sighting.
 type docState struct {
 	doc       wire.Doc
-	kind      string // recDoc | recMinute
-	fetched   bool   // doc holds the content of doc.Revision
-	hasMeta   bool   // a docx's revision was asked for (metaRev; 0 when it could not be read)
+	kind      wire.RecordKind // recDoc | recMinute
+	fetched   bool            // doc holds the content of doc.Revision
+	hasMeta   bool            // a docx's revision was asked for (metaRev; 0 when it could not be read)
 	metaRev   int64
 	lastErr   error // non-nil when consider recorded a revision-0 unreadable stub for this document
 	sightings []sighting
@@ -133,7 +132,8 @@ type docState struct {
 
 // chatInfo is a chat the chat list gave.
 type chatInfo struct {
-	id, name, kind string
+	id, name string
+	kind     wire.ChatType
 }
 
 // docLead is a cloud document or wiki link found in a synced message.
@@ -304,7 +304,7 @@ func (r *run) isOwner(id string) bool {
 
 // addMessage records a sighting of m in resource, through entry.
 func (r *run) addMessage(resource string, m wire.Message, entry string) {
-	key := wire.KeyMessage + m.ID
+	key := wire.KeyMessage + string(m.ID)
 	st := r.msgs[key]
 	if st == nil {
 		st = &msgState{msg: m}

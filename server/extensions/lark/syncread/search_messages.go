@@ -316,7 +316,7 @@ func (r *run) takeSearchHits(ctx context.Context, ids []string, firstPass bool) 
 		if ok {
 			found = append(found, m)
 			if len(urls) > 0 {
-				extraURLs[m.ID] = urls
+				extraURLs[string(m.ID)] = urls
 			}
 		}
 	}
@@ -330,7 +330,7 @@ func (r *run) takeSearchHits(ctx context.Context, ids []string, firstPass bool) 
 		r.addMessage(searchResource, m, wire.EntrySearch)
 		backfill := firstPass && !m.At.IsZero() && r.start.Sub(m.At) > recentLinkWindow
 		r.findMessageLeads(searchResource, wire.EntryMessage, m.Text, m.At, backfill)
-		for _, u := range extraURLs[m.ID] {
+		for _, u := range extraURLs[string(m.ID)] {
 			r.findMessageLeads(searchResource, wire.EntryMessage, u, m.At, backfill)
 		}
 	}
@@ -375,7 +375,7 @@ func (r *run) takeP2PHits(ctx context.Context, ids []string) (bool, error) {
 			r.p2pHits[id] = true
 			continue
 		}
-		if existing, known := r.chats[am.ChatID]; known && existing.kind != "" && existing.kind != "p2p" {
+		if existing, known := r.chats[am.ChatID]; known && existing.kind != "" && existing.kind != wire.ChatP2P {
 			r.p2pHits[id] = true
 			continue // never reclassify a group/topic chat returned by listChats
 		}
@@ -384,7 +384,7 @@ func (r *run) takeP2PHits(ctx context.Context, ids []string) (bool, error) {
 			if r.overBudget() {
 				return false, nil
 			}
-			ci := chatInfo{id: am.ChatID, name: r.p2pChats[am.ChatID], kind: "p2p"}
+			ci := chatInfo{id: am.ChatID, name: r.p2pChats[am.ChatID], kind: wire.ChatP2P}
 			r.chats[am.ChatID] = ci
 			if err := r.readChat(ctx, ci); err != nil {
 				return false, err

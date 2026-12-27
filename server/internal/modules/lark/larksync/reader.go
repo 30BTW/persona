@@ -27,7 +27,7 @@ type tokenFunc = func(ctx context.Context) (string, error)
 
 // readerApp is what the reader needs of an app: never its secret.
 func readerApp(a larksyncwire.App) syncread.App {
-	return syncread.App{AppID: a.AppID, Domain: a.Domain}
+	return syncread.App{AppID: syncread.AppID(a.AppID), Domain: a.Domain}
 }
 
 // each converts a slice, keeping nil nil.
@@ -53,8 +53,7 @@ func readerToken(token tokenFunc) tokenFunc {
 func readerError(err error) error {
 	var e *larksyncwire.Error
 	if errors.As(err, &e) && e != nil {
-		own := syncread.Error(*e)
-		return &own
+		return &syncread.Error{Kind: syncread.ErrorKind(e.Kind), Op: e.Op, Code: e.Code, HTTPStatus: e.HTTPStatus, Msg: e.Msg, RetryAfter: e.RetryAfter}
 	}
 	return err
 }
@@ -64,8 +63,7 @@ func hubError(err error) error {
 	var e *syncread.Error
 	switch {
 	case errors.As(err, &e) && e != nil:
-		own := larksyncwire.Error(*e)
-		return &own
+		return &larksyncwire.Error{Kind: string(e.Kind), Op: e.Op, Code: e.Code, HTTPStatus: e.HTTPStatus, Msg: e.Msg, RetryAfter: e.RetryAfter}
 	case errors.Is(err, syncread.ErrTooLarge):
 		return fmt.Errorf("%w%s", botcard.ErrTooLarge, strings.TrimPrefix(err.Error(), syncread.ErrTooLarge.Error()))
 	}
@@ -76,17 +74,19 @@ func readerSource(r larksyncwire.SourceRef) syncread.SourceRef { return syncread
 func hubSource(r syncread.SourceRef) larksyncwire.SourceRef    { return larksyncwire.SourceRef(r) }
 
 func readerRecord(r larksyncwire.IndexRecord) syncread.IndexRecord {
-	return syncread.IndexRecord{Key: r.Key, Kind: r.Kind, Revision: r.Revision, BodyHash: r.BodyHash, Sources: each(r.Sources, readerSource), Updated: r.Updated}
+	return syncread.IndexRecord{Key: r.Key, Kind: syncread.RecordKind(r.Kind), Revision: r.Revision, BodyHash: r.BodyHash, Sources: each(r.Sources, readerSource), Updated: r.Updated}
 }
 
 func hubRecord(r syncread.IndexRecord) larksyncwire.IndexRecord {
-	return larksyncwire.IndexRecord{Key: r.Key, Kind: r.Kind, Revision: r.Revision, BodyHash: r.BodyHash, Sources: each(r.Sources, hubSource), Updated: r.Updated}
+	return larksyncwire.IndexRecord{Key: r.Key, Kind: string(r.Kind), Revision: r.Revision, BodyHash: r.BodyHash, Sources: each(r.Sources, hubSource), Updated: r.Updated}
 }
 
 func hubMessage(m syncread.Message) larksyncwire.Message {
-	return larksyncwire.Message{ID: m.ID, ChatID: m.ChatID, ChatName: m.ChatName, ChatType: m.ChatType, ThreadID: m.ThreadID,
-		SenderID: m.SenderID, SenderName: m.SenderName, Mine: m.Mine, Type: m.Type, Text: m.Text, At: m.At,
-		Files:   each(m.Files, func(a syncread.Attachment) larksyncwire.Attachment { return larksyncwire.Attachment(a) }),
+	return larksyncwire.Message{ID: string(m.ID), ChatID: string(m.ChatID), ChatName: m.ChatName, ChatType: string(m.ChatType), ThreadID: string(m.ThreadID),
+		SenderID: string(m.SenderID), SenderName: m.SenderName, Mine: m.Mine, Type: string(m.Type), Text: m.Text, At: m.At,
+		Files: each(m.Files, func(a syncread.Attachment) larksyncwire.Attachment {
+			return larksyncwire.Attachment{Ref: a.Ref, Name: a.Name, Kind: string(a.Kind)}
+		}),
 		Sources: each(m.Sources, hubSource)}
 }
 

@@ -226,7 +226,7 @@ func (s *Store) Read(ctx context.Context, to Saved) error {
 			if err := json.Unmarshal(raw, &d); err != nil {
 				return false, err
 			}
-			return true, to.Row(syncrun.Row{Seq: d.Seq, Kind: kind, CanonicalKey: d.Key, Payload: d.Payload, CreatedAt: d.At})
+			return true, to.Row(syncrun.Row{Seq: d.Seq, Kind: kind, CanonicalKey: d.Key, Payload: syncrun.RowPayload(d.Payload), CreatedAt: d.At})
 		}); err != nil {
 			return err
 		}

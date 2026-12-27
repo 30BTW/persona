@@ -84,7 +84,7 @@ func TestLarkSyncBindingsFailOnTheirOwn(t *testing.T) {
 		t.Fatalf("refreshes: %d, want only A's", n)
 	}
 	now := w.now()
-	if b := w.binding(t, keyA); b.Health != larksyncwire.HealthNeedsReauth || b.LastError == "" || len(w.store.cursorsOf(keyA)) != 0 {
+	if b := w.binding(t, keyA); b.Health != larksyncwire.HealthNeedsReauth || b.LastError.Detail == "" || len(w.store.cursorsOf(keyA)) != 0 {
 		t.Fatalf("A: %+v cursors %v", b, w.store.cursorsOf(keyA))
 	}
 	if b := w.binding(t, keyB); b.Health != larksyncwire.HealthRateLimited || b.Failures != 0 || !b.NextRunAt.Equal(now.Add(syncrun.PartialNext)) || b.LastDocs != 1 {

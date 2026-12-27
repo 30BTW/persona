@@ -75,7 +75,7 @@ func TestLarkSyncSenderNamesTimeoutDegradesHealthOnly(t *testing.T) {
 				t.Fatalf("the run failed on a names error: %v", err)
 			}
 			b := w.binding(t, key)
-			if b.Health != larksyncwire.HealthOK || b.LastError != "" || b.Failures != 0 {
+			if b.Health != larksyncwire.HealthOK || b.LastError.Detail != "" || b.Failures != 0 {
 				t.Fatalf("health = %q, error = %q, failures = %d; want ok, none, 0", b.Health, b.LastError, b.Failures)
 			}
 			if b.NamesWarning == "" || b.NamesRounds != 1 || b.BackfillVersion != 2 {

@@ -65,7 +65,7 @@ func TestChatMembersReadOnDemandPastTheOldCap(t *testing.T) {
 	}
 	got := map[string]string{}
 	for _, m := range res.Messages {
-		got[m.ID] = m.SenderName
+		got[string(m.ID)] = m.SenderName
 	}
 	if got["om_1"] != "Named ou_far" || got["om_2"] != "Named ou_farther" {
 		t.Fatalf("senders = %v", got)

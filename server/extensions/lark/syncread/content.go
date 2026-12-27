@@ -83,7 +83,7 @@ func (r *run) considerDoc(ctx context.Context, resource, entry string, c docCand
 	key := wire.KeyDoc + c.objToken
 	st := r.docs[key]
 	if st == nil {
-		st = &docState{kind: recDoc, doc: wire.Doc{Key: key, Kind: "docs", ObjToken: c.objToken, ObjType: c.objType, Revision: -1}}
+		st = &docState{kind: recDoc, doc: wire.Doc{Key: key, Kind: wire.ItemDocs, ObjToken: c.objToken, ObjType: c.objType, Revision: -1}}
 		r.docs[key] = st
 		r.docOrder = append(r.docOrder, key)
 	}
@@ -463,7 +463,7 @@ func (r *run) readMinutes(ctx context.Context) error {
 func (r *run) readMinute(ctx context.Context, resource, key string, l minuteLead) error {
 	st := r.docs[key]
 	if st == nil {
-		st = &docState{kind: recMinute, doc: wire.Doc{Key: key, Kind: "meetings", ObjToken: l.token, ObjType: "minutes", URL: l.url, Revision: -1}}
+		st = &docState{kind: recMinute, doc: wire.Doc{Key: key, Kind: wire.ItemMeetings, ObjToken: l.token, ObjType: "minutes", URL: l.url, Revision: -1}}
 		r.docs[key] = st
 		r.docOrder = append(r.docOrder, key)
 	}
@@ -615,7 +615,7 @@ func (r *run) recordUnreadableDoc(resource, entry, token, objType, alias, u, not
 	if st == nil {
 		st = &docState{kind: recDoc, doc: wire.Doc{
 			Key:      key,
-			Kind:     "docs",
+			Kind:     wire.ItemDocs,
 			ObjToken: token,
 			ObjType:  objType,
 			Title:    cmpString(u, token),

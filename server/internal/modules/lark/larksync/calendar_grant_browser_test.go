@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/extensions/lark/syncrun"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 	"github.com/nwverse/persona/server/internal/modules/lark/larkauth"
 )
@@ -465,7 +466,7 @@ func TestBrowserGrantKeepsScopeNamedInSyncError(t *testing.T) {
 	if _, err := w.svc.change(t.Context(), func(st *syncState) error {
 		b := st.binding(key)
 		b.Health = larksyncwire.HealthScopeMissing
-		b.LastError = "Access denied. One of the following scopes is required: [sheets:spreadsheet:readonly, " + legacy + "]"
+		b.LastError = syncrun.NewFailure("Access denied. One of the following scopes is required: [sheets:spreadsheet:readonly, " + legacy + "]")
 		return nil
 	}); err != nil {
 		t.Fatal(err)

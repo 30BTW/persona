@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/extensions/lark/syncread"
+	"github.com/nwverse/persona/server/extensions/lark/syncrun"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 )
@@ -25,7 +26,7 @@ func docRun(w *serviceWorld, rev int64, fail error) syncRunFn {
 		}
 		at := w.now().Add(-time.Minute)
 		return syncread.Result{
-			Messages: []syncread.Message{{ID: "om_" + string(rune('a'+rev)), ChatID: "oc_1", ChatName: "Team", ChatType: "group", Text: "hi", At: at}},
+			Messages: []syncread.Message{{ID: syncread.MessageID("om_" + string(rune('a'+rev))), ChatID: "oc_1", ChatName: "Team", ChatType: "group", Text: "hi", At: at}},
 			Docs:     []syncread.Doc{{Key: key, Kind: "docs", ObjToken: "dox000000000001xxxxxxxxxxxx", Title: "Plan", Revision: rev, Body: "rev", At: at}},
 			Cursors:  map[string]string{"drive": "c"},
 		}, fail
@@ -164,7 +165,7 @@ func TestSourceSyncLarkBindingOutage(t *testing.T) {
 	bad, _ := w.adopt(t, larksyncwire.PrimaryBot, "ou_bad", "acc", "ref", time.Hour)
 	if _, err := w.svc.change(ctx, func(st *syncState) error {
 		st.binding(bad).Health = larksyncwire.HealthNeedsReauth
-		st.binding(bad).LastError = "private provider detail"
+		st.binding(bad).LastError = syncrun.NewFailure("private provider detail")
 		return nil
 	}); err != nil {
 		t.Fatal(err)

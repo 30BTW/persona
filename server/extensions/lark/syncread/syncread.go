@@ -713,8 +713,8 @@ func (s *Syncer) Media(ctx context.Context, b wire.Binding, token func(ctx conte
 
 // attachmentRef is the Ref of a message's file or image: the binding it was read through comes first, so the
 // knowledge base's lazy fetch goes back to a binding that can read it.
-func attachmentRef(binding, messageID, key, kind string) string {
-	return binding + "|" + messageID + "|" + key + "|" + kind
+func attachmentRef(binding, messageID, key string, kind wire.AttachmentKind) string {
+	return binding + "|" + messageID + "|" + key + "|" + string(kind)
 }
 
 // parseRef splits an attachmentRef. The parts after the binding key never hold a "|", so they are taken from the

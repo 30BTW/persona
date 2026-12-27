@@ -903,7 +903,7 @@ func TestLarkSyncInvalidGrantPreservesNumericCodeWithoutAdvancingFullSyncAttempt
 	if b.Health != larksyncwire.HealthNeedsReauth {
 		t.Fatalf("health = %q, want %q", b.Health, larksyncwire.HealthNeedsReauth)
 	}
-	if !strings.Contains(b.LastError, "code 20073") || !strings.Contains(b.LastError, "invalid_grant") {
+	if !strings.Contains(b.LastError.Detail, "code 20073") || !strings.Contains(b.LastError.Detail, "invalid_grant") {
 		t.Fatalf("LastError = %q, want invalid_grant with code 20073", b.LastError)
 	}
 	if !b.FullSync.LastAttemptAt.Equal(prevAttempt) {
@@ -914,7 +914,7 @@ func TestLarkSyncInvalidGrantPreservesNumericCodeWithoutAdvancingFullSyncAttempt
 		t.Fatalf("logs missing numeric code 20073: %q", joinedLogs)
 	}
 	for _, secret := range []string{"ref-secret-1", "ou_code", "primary-secret"} {
-		if strings.Contains(b.LastError, secret) || strings.Contains(joinedLogs, secret) {
+		if strings.Contains(b.LastError.Detail, secret) || strings.Contains(joinedLogs, secret) {
 			t.Fatalf("leaked %q in LastError=%q or logs=%q", secret, b.LastError, joinedLogs)
 		}
 	}
@@ -1082,7 +1082,7 @@ func TestLarkSyncFinishRunPreservesReauthCodeOnContextCancellation(t *testing.T)
 			if b.Health != larksyncwire.HealthNeedsReauth {
 				t.Fatalf("Health = %q, want %q", b.Health, larksyncwire.HealthNeedsReauth)
 			}
-			if b.LastError != wantErr {
+			if b.LastError.Detail != wantErr {
 				t.Fatalf("LastError = %q, want preserved %q", b.LastError, wantErr)
 			}
 		})

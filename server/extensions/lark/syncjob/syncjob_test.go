@@ -255,7 +255,7 @@ func TestSyncPushesDocumentsInBatches(t *testing.T) {
 	// 230 small ones, one of them twice, then 9 whose size alone fills a message.
 	var rows []syncrun.Row
 	add := func(id string, rev, size int) {
-		raw, err := json.Marshal(syncrun.Item{Kind: "docs", ID: id, Title: id, Revision: int64(rev), Content: strings.Repeat("x", size)})
+		raw, err := json.Marshal(syncrun.Item{Kind: "docs", ID: syncrun.ItemID(id), Title: id, Revision: int64(rev), Content: strings.Repeat("x", size)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -319,7 +319,7 @@ func TestSyncAnswersChatsBySequence(t *testing.T) {
 	w := newSyncWorld(t)
 	var rows []syncrun.Row
 	add := func(id string, size int) {
-		raw, err := json.Marshal(syncrun.ChatBatch{Chat: syncrun.SourceChat{ID: id, Name: id, Kind: "group"}})
+		raw, err := json.Marshal(syncrun.ChatBatch{Chat: syncrun.SourceChat{ID: syncread.ChatID(id), Name: id, Kind: "group"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -330,7 +330,7 @@ func TestSyncAnswersChatsBySequence(t *testing.T) {
 	}
 	big := strings.Repeat("y", 12<<20)
 	for i := range 3 {
-		raw, err := json.Marshal(syncrun.ChatBatch{Chat: syncrun.SourceChat{ID: fmt.Sprintf("big%d", i), Name: big, Kind: "dm"}})
+		raw, err := json.Marshal(syncrun.ChatBatch{Chat: syncrun.SourceChat{ID: syncread.ChatID(fmt.Sprintf("big%d", i)), Name: big, Kind: "dm"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -408,7 +408,7 @@ func TestSyncFollowsTheHostsAccounts(t *testing.T) {
 	if len(w.open.AuthHeaders()) != 0 {
 		t.Fatal("read an account that is off")
 	}
-	blocked := syncstore.Run{AuthorizedAt: a.AuthorizedAt, State: syncrun.State{Health: syncrun.HealthNeedsReauth, LastError: "gone", Failures: 4, BackfillVersion: 3}}
+	blocked := syncstore.Run{AuthorizedAt: a.AuthorizedAt, State: syncrun.State{Health: syncrun.HealthNeedsReauth, LastError: syncrun.NewFailure("gone"), Failures: 4, BackfillVersion: 3}}
 	if err := w.sync.store.SaveRun(t.Context(), a.Key, blocked); err != nil {
 		t.Fatal(err)
 	}

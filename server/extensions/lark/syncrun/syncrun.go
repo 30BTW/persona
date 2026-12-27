@@ -39,6 +39,9 @@ type (
 	ChatBatch  = wire.ChatBatch
 	SourceChat = wire.SourceChat
 	Item       = wire.Item
+	ItemID     = wire.ItemID
+	RowPayload = wire.RowPayload
+	Failure    = wire.Failure
 )
 
 // What an outbox row carries.
@@ -73,7 +76,7 @@ func (r *run) handed() string {
 	return r.last
 }
 
-func errorKind(err error) string {
+func errorKind(err error) syncread.ErrorKind {
 	var e *syncread.Error
 	if errors.As(err, &e) && e != nil {
 		return e.Kind
@@ -158,7 +161,7 @@ func Do(ctx context.Context, env Env, job Job) (Outcome, error) {
 		} else {
 			// A lookup that timed out, was rate limited or failed passingly only degrades naming: the messages are
 			// already committed, and the next round goes on from the saved progress.
-			out.NamesWarning = strings.TrimSpace(syncread.SenderNamesCursor + " " + kind + " " + detail(err))
+			out.NamesWarning = strings.TrimSpace(syncread.SenderNamesCursor + " " + string(kind) + " " + detail(err))
 		}
 	}
 	return out, nil
@@ -203,7 +206,7 @@ func madeProgress(prev map[string]string, res syncread.Result, moved map[string]
 // namesBlocking says whether a sender-name lookup error of kind is the owner's to fix (authorize again,
 // approve a scope) and so shows in the binding's health. Anything else (a timeout, a rate limit, a passing failure)
 // only degrades naming.
-func namesBlocking(kind string) bool {
+func namesBlocking(kind syncread.ErrorKind) bool {
 	switch kind {
 	case syncread.ErrKindAuth, syncread.ErrKindInvalidGrant, syncread.ErrKindScope:
 		return true

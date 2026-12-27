@@ -77,27 +77,13 @@ type SourceRef struct {
 
 // App is the app a run reads through. Domain is "", "feishu", "lark" or the open platform's URL.
 type App struct {
-	AppID  string
+	AppID  AppID
 	Domain string
 }
 
-// Errors the readers and the OAuth return are *Error with one of these kinds, so the manager can tell what to do.
-const (
-	ErrKindAuth         = "auth"          // the access token was refused (refresh, or authorize again if that fails)
-	ErrKindInvalidGrant = "invalid_grant" // the refresh token was refused: authorize again
-	ErrKindScope        = "scope"         // a scope is missing (not granted or not approved)
-	ErrKindRateLimited  = "rate_limited"  // still limited after the backoff
-	ErrKindTransient    = "transient"     // a network or 5xx failure
-	// ErrKindUnreadable: the open platform never hands out this resource's content through the API, whatever the
-	// scopes (a group chat in restricted mode, which forbids copying and forwarding messages). The resource is skipped,
-	// not failed: the run goes on and the binding's health stays as it is.
-	ErrKindUnreadable = "unreadable"
-	ErrKindOther      = "other"
-)
-
 // Error is an open-platform failure.
 type Error struct {
-	Kind       string
+	Kind       ErrorKind
 	Op         string
 	Code       int
 	HTTPStatus int
@@ -112,7 +98,7 @@ func (e *Error) Error() string {
 	if e == nil {
 		return "<nil>"
 	}
-	return "lark " + e.Op + ": " + e.Kind + " " + e.Msg
+	return "lark " + e.Op + ": " + string(e.Kind) + " " + e.Msg
 }
 
 // Sync modes (Binding.Mode): ModeFull ("", the default) runs the full daily sync; ModeIM runs only the lightweight
@@ -147,22 +133,22 @@ type Binding struct {
 // Attachment is a file or image of a message; the knowledge base fetches it lazily through the connector
 // (connector.ArchiveMedia) with Ref.
 type Attachment struct {
-	Ref  string `json:"ref"` // "<binding key>|<message id>|<file key>|<image|file>"
-	Name string `json:"name,omitempty"`
-	Kind string `json:"kind"` // image | file
+	Ref  string         `json:"ref"` // "<binding key>|<message id>|<file key>|<kind>"
+	Name string         `json:"name,omitempty"`
+	Kind AttachmentKind `json:"kind"`
 }
 
 // Message is one chat message read as the owner.
 type Message struct {
-	ID         string       `json:"id"` // om_…
-	ChatID     string       `json:"chat_id"`
+	ID         MessageID    `json:"id"`
+	ChatID     ChatID       `json:"chat_id"`
 	ChatName   string       `json:"chat_name,omitempty"`
-	ChatType   string       `json:"chat_type,omitempty"` // p2p | group | topic
-	ThreadID   string       `json:"thread_id,omitempty"`
-	SenderID   string       `json:"sender_id,omitempty"`
+	ChatType   ChatType     `json:"chat_type,omitempty"`
+	ThreadID   ThreadID     `json:"thread_id,omitempty"`
+	SenderID   SenderID     `json:"sender_id,omitempty"`
 	SenderName string       `json:"sender_name,omitempty"`
 	Mine       bool         `json:"mine,omitempty"`
-	Type       string       `json:"type,omitempty"` // text | post | image | file | interactive …
+	Type       MessageType  `json:"type,omitempty"`
 	Text       string       `json:"text"`
 	At         time.Time    `json:"at"`
 	Files      []Attachment `json:"files,omitempty"`
@@ -171,10 +157,10 @@ type Message struct {
 
 // Doc is one document's current revision: a docx, sheet, bitable, file or minutes, keyed by Key.
 type Doc struct {
-	Key      string `json:"key"`  // KeyDoc+obj_token or KeyMinute+token
-	Kind     string `json:"kind"` // kbwire item kind: docs | meetings
-	ObjToken string `json:"obj_token"`
-	ObjType  string `json:"obj_type"` // docx | sheet | bitable | file | doc | mindnote | minutes
+	Key      string   `json:"key"` // KeyDoc+obj_token or KeyMinute+token
+	Kind     ItemKind `json:"kind"`
+	ObjToken string   `json:"obj_token"`
+	ObjType  string   `json:"obj_type"` // docx | sheet | bitable | file | doc | mindnote | minutes
 	// Aliases are other tokens the same content is known by (a wiki node token), for aligning with what is already
 	// in the knowledge base.
 	Aliases  []string    `json:"aliases,omitempty"`
@@ -193,9 +179,9 @@ type Doc struct {
 
 // ResourceError is one resource a run could not read: its cursor did not move.
 type ResourceError struct {
-	Resource string `json:"resource"` // a cursor key
-	Kind     string `json:"kind"`     // ErrKind*
-	Detail   string `json:"detail,omitempty"`
+	Resource string    `json:"resource"` // a cursor key
+	Kind     ErrorKind `json:"kind"`
+	Detail   string    `json:"detail,omitempty"`
 	// Name is the resource's display name where it has one (a chat's name), so the owner can tell which it is.
 	Name string `json:"name,omitempty"`
 }
@@ -217,7 +203,7 @@ type Result struct {
 // IndexRecord is the dedup index's line for one canonical key.
 type IndexRecord struct {
 	Key      string
-	Kind     string // message | doc | minute
+	Kind     RecordKind
 	Revision int64
 	BodyHash string
 	Sources  []SourceRef

@@ -78,7 +78,7 @@ type hubSaved struct {
 }
 
 func (s hubSaved) Index(r larksyncwire.IndexRecord) error {
-	rec := syncread.IndexRecord{Key: r.Key, Kind: r.Kind, Revision: r.Revision, BodyHash: r.BodyHash, Updated: r.Updated}
+	rec := syncread.IndexRecord{Key: r.Key, Kind: syncread.RecordKind(r.Kind), Revision: r.Revision, BodyHash: r.BodyHash, Updated: r.Updated}
 	for _, src := range r.Sources {
 		rec.Sources = append(rec.Sources, syncread.SourceRef(src))
 	}
@@ -86,7 +86,7 @@ func (s hubSaved) Index(r larksyncwire.IndexRecord) error {
 }
 func (s hubSaved) Seq(last int64) error { *s.last = last; return s.Saved.Seq(last) }
 func (s hubSaved) Row(o larksyncwire.OutboxRow) error {
-	return s.Saved.Row(syncrun.Row{Seq: o.Seq, Kind: syncrun.Kind(o.Kind), CanonicalKey: o.CanonicalKey, Payload: json.RawMessage(o.Payload), CreatedAt: o.CreatedAt})
+	return s.Saved.Row(syncrun.Row{Seq: o.Seq, Kind: syncrun.Kind(o.Kind), CanonicalKey: o.CanonicalKey, Payload: syncrun.RowPayload(o.Payload), CreatedAt: o.CreatedAt})
 }
 
 // The sync goes to the extension's real storage and back to the real tables, with a cursor, documents and an index over

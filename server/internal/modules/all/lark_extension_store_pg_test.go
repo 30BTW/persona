@@ -179,7 +179,7 @@ func (s tables) Index(ctx context.Context, keys []string) (map[string]syncread.I
 	got, err := s.d.LarkSyncIndex(ctx, keys)
 	out := map[string]syncread.IndexRecord{}
 	for k, r := range got {
-		rec := syncread.IndexRecord{Key: r.Key, Kind: r.Kind, Revision: r.Revision, BodyHash: r.BodyHash}
+		rec := syncread.IndexRecord{Key: r.Key, Kind: syncread.RecordKind(r.Kind), Revision: r.Revision, BodyHash: r.BodyHash}
 		for _, src := range r.Sources {
 			rec.Sources = append(rec.Sources, syncread.SourceRef(src))
 		}
@@ -192,7 +192,7 @@ func (s tables) OutboxAfter(ctx context.Context, kind syncrun.Kind, after int64,
 	got, err := s.d.LarkSyncOutboxAfter(ctx, larksyncwire.OutboxKind(kind), after, limit)
 	var out []syncrun.Row
 	for _, o := range got {
-		out = append(out, syncrun.Row{Seq: o.Seq, Kind: syncrun.Kind(o.Kind), CanonicalKey: o.CanonicalKey, Payload: json.RawMessage(o.Payload)})
+		out = append(out, syncrun.Row{Seq: o.Seq, Kind: syncrun.Kind(o.Kind), CanonicalKey: o.CanonicalKey, Payload: syncrun.RowPayload(o.Payload)})
 	}
 	return out, err
 }
@@ -200,7 +200,7 @@ func (s tables) OutboxAfter(ctx context.Context, kind syncrun.Kind, after int64,
 func (s tables) Commit(ctx context.Context, cursors map[string]string, recs []syncread.IndexRecord, rows []syncrun.Row) error {
 	var index []larksyncwire.IndexRecord
 	for _, r := range recs {
-		rec := larksyncwire.IndexRecord{Key: r.Key, Kind: r.Kind, Revision: r.Revision, BodyHash: r.BodyHash}
+		rec := larksyncwire.IndexRecord{Key: r.Key, Kind: string(r.Kind), Revision: r.Revision, BodyHash: r.BodyHash}
 		for _, src := range r.Sources {
 			rec.Sources = append(rec.Sources, larksyncwire.SourceRef(src))
 		}
@@ -288,7 +288,7 @@ func TestExtensionStoreKeepsWhatTheTablesKeep(t *testing.T) {
 			cursors := rapid.MapOfN(rapid.SampledFrom([]string{"drive", "wiki:s", "im:oc_1", "links_queue"}), rapid.StringMatching(`[a-z{}":]{0,20}`), 0, 3).Draw(t, "cursors")
 			var recs []syncread.IndexRecord
 			for _, k := range rapid.SliceOfN(rapid.SampledFrom(keys), 0, 5).Draw(t, "index") {
-				recs = append(recs, syncread.IndexRecord{Key: k, Kind: rapid.SampledFrom([]string{"", "doc"}).Draw(t, "kind"), Revision: rapid.Int64Range(0, 3).Draw(t, "revision"),
+				recs = append(recs, syncread.IndexRecord{Key: k, Kind: rapid.SampledFrom([]syncread.RecordKind{"", "doc"}).Draw(t, "kind"), Revision: rapid.Int64Range(0, 3).Draw(t, "revision"),
 					BodyHash: rapid.SampledFrom([]string{"", "x", "y"}).Draw(t, "hash"), Sources: []syncread.SourceRef{{Channel: "larksync", Binding: b,
 						Entry: rapid.SampledFrom([]string{"drive", "chat"}).Draw(t, "entry"), SeenAt: time.Unix(5, 0).UTC()}}})
 			}

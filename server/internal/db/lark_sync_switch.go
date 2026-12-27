@@ -175,6 +175,8 @@ func (t *larkSyncTables) Seq(last int64) error {
 	if err := t.flush(); err != nil {
 		return err
 	}
-	_, err := t.tx.Exec(t.ctx, `SELECT setval('lark_sync_outbox_seq_seq', $1) FROM lark_sync_outbox_seq_seq WHERE last_value < $1`, last)
+	// A sequence that never gave one out stands at 1 as well, not called.
+	_, err := t.tx.Exec(t.ctx, `SELECT setval('lark_sync_outbox_seq_seq', $1) FROM lark_sync_outbox_seq_seq
+		WHERE last_value < $1 OR last_value = $1 AND NOT is_called`, last)
 	return err
 }

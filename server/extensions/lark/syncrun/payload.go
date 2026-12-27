@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/history"
+	"github.com/nwverse/persona/server/extensions/lark/internal/wire"
 	"github.com/nwverse/persona/server/extensions/lark/larkauth"
 	"github.com/nwverse/persona/server/extensions/lark/syncread"
 )
@@ -84,7 +85,7 @@ func (x *index) records() []syncread.IndexRecord {
 func detail(err error) string {
 	var e *syncread.Error
 	if errors.As(err, &e) && e != nil {
-		return larkauth.FormatErrorDetail(e.Kind, e.Code, e.Msg)
+		return larkauth.FormatErrorDetail(string(e.Kind), e.Code, e.Msg)
 	}
 	s := err.Error()
 	if len(s) > 300 {
@@ -98,16 +99,16 @@ var unsafeID = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(
 // Rows turn a run's result into the outbox's rows: one chat batch per chat (filed as
 // "larksync-<chat id>", whichever binding read it) and one item per document. It also says how many of each.
 func Rows(b syncread.Binding, res syncread.Result, now time.Time) (rows []Row, chats, docs int) {
-	byChat := map[string]*ChatBatch{}
-	var order []string
+	byChat := map[syncread.ChatID]*ChatBatch{}
+	var order []syncread.ChatID
 	for _, m := range res.Messages {
 		cb := byChat[m.ChatID]
 		if cb == nil {
-			kind := "group"
-			if m.ChatType == "p2p" {
-				kind = "dm"
+			kind := wire.ConversationGroup
+			if m.ChatType == wire.ChatP2P {
+				kind = wire.ConversationDM
 			}
-			cb = &ChatBatch{Chat: SourceChat{ID: m.ChatID, Name: m.ChatName, Kind: kind, Topic: m.ChatType == "topic"}}
+			cb = &ChatBatch{Chat: SourceChat{ID: m.ChatID, Name: m.ChatName, Kind: kind, Topic: m.ChatType == wire.ChatTopic}}
 			byChat[m.ChatID] = cb
 			order = append(order, m.ChatID)
 		}
@@ -118,8 +119,8 @@ func Rows(b syncread.Binding, res syncread.Result, now time.Time) (rows []Row, c
 		for _, f := range m.Files {
 			media = append(media, f.Ref)
 		}
-		cb.Messages = append(cb.Messages, history.SourceMessage{ID: m.ID, SenderID: m.SenderID, SenderName: m.SenderName,
-			Mine: m.Mine, Type: m.Type, Text: m.Text, At: m.At, Media: media})
+		cb.Messages = append(cb.Messages, history.SourceMessage{ID: string(m.ID), SenderID: string(m.SenderID), SenderName: m.SenderName,
+			Mine: m.Mine, Type: string(m.Type), Text: m.Text, At: m.At, Media: media})
 	}
 	for _, id := range order {
 		cb := byChat[id]
@@ -128,7 +129,7 @@ func Rows(b syncread.Binding, res syncread.Result, now time.Time) (rows []Row, c
 		if err != nil {
 			continue
 		}
-		rows = append(rows, Row{Kind: Chat, CanonicalKey: "chat:" + id, Payload: raw})
+		rows = append(rows, Row{Kind: Chat, CanonicalKey: "chat:" + string(id), Payload: raw})
 		chats++
 	}
 	for _, d := range res.Docs {
@@ -138,17 +139,17 @@ func Rows(b syncread.Binding, res syncread.Result, now time.Time) (rows []Row, c
 		}
 		kind := d.Kind
 		if kind == "" {
-			kind = "docs"
+			kind = wire.ItemDocs
 		}
 		sources := d.Sources
 		if len(sources) == 0 {
 			sources = []syncread.SourceRef{{Channel: syncread.ConnectorID, Binding: b.Key, Account: b.AccountID, SeenAt: now}}
 		}
 		var signals []string
-		if kind == "docs" {
+		if kind == wire.ItemDocs {
 			signals = syncread.CanonicalSignals(d.Signals)
 		}
-		it := Item{Kind: kind, Source: syncread.ConnectorID, ID: safeID(token), Title: d.Title, URL: d.URL, At: d.At,
+		it := Item{Kind: kind, Source: syncread.ConnectorID, ID: wire.ItemID(safeID(token)), Title: d.Title, URL: d.URL, At: d.At,
 			Note: d.Note, Seen: now, Signals: signals, CanonicalKey: d.Key, Aliases: d.Aliases, Revision: d.Revision, BodyHash: d.BodyHash, Content: d.Body,
 			Sources: sources}
 		raw, err := json.Marshal(it)

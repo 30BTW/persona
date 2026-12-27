@@ -41,19 +41,19 @@ const (
 
 // apiChat is one chat of GET /open-apis/im/v1/chats (as the user: the chats they are in).
 type apiChat struct {
-	ChatID   string `json:"chat_id"`
-	Name     string `json:"name"`
-	ChatMode string `json:"chat_mode"` // p2p | group | topic, when the answer carries it
+	ChatID   string        `json:"chat_id"`
+	Name     string        `json:"name"`
+	ChatMode wire.ChatType `json:"chat_mode"` // when the answer carries it
 }
 
 // apiMessage is one message of the im/v1 message APIs.
 type apiMessage struct {
-	MessageID  string `json:"message_id"`
-	ThreadID   string `json:"thread_id"`
-	MsgType    string `json:"msg_type"`
-	CreateTime string `json:"create_time"` // milliseconds
-	Deleted    bool   `json:"deleted"`
-	ChatID     string `json:"chat_id"`
+	MessageID  string           `json:"message_id"`
+	ThreadID   string           `json:"thread_id"`
+	MsgType    wire.MessageType `json:"msg_type"`
+	CreateTime string           `json:"create_time"` // milliseconds
+	Deleted    bool             `json:"deleted"`
+	ChatID     string           `json:"chat_id"`
 	Sender     struct {
 		ID         string `json:"id"`
 		IDType     string `json:"id_type"`
@@ -97,7 +97,7 @@ func (r *run) readIM(ctx context.Context) error {
 	all := make([]chatInfo, 0, len(listed)+len(r.p2pChats))
 	for _, c := range listed {
 		seenListed[c.id] = true
-		if c.kind == "p2p" {
+		if c.kind == wire.ChatP2P {
 			if c.name == "" && r.p2pChats[c.id] != "" {
 				c.name = r.p2pChats[c.id]
 				r.chats[c.id] = c
@@ -110,7 +110,7 @@ func (r *run) readIM(ctx context.Context) error {
 		if seenListed[id] {
 			continue
 		}
-		ci := chatInfo{id: id, name: r.p2pChats[id], kind: "p2p"}
+		ci := chatInfo{id: id, name: r.p2pChats[id], kind: wire.ChatP2P}
 		r.chats[id] = ci
 		all = append(all, ci)
 	}
@@ -186,7 +186,7 @@ func (r *run) listChats(ctx context.Context) ([]chatInfo, error) {
 			}
 			ci := chatInfo{id: c.ChatID, name: c.Name, kind: c.ChatMode}
 			if ci.kind == "" {
-				ci.kind = "group"
+				ci.kind = wire.ChatGroup
 			}
 			r.chats[c.ChatID] = ci
 			out = append(out, ci)
@@ -363,7 +363,7 @@ func (r *run) readChat(ctx context.Context, c chatInfo) error {
 		return nil
 	}
 
-	if c.kind == "p2p" {
+	if c.kind == wire.ChatP2P {
 		peer := c.name
 		if peer == "" {
 			for _, m := range committedMsgs {
@@ -396,7 +396,7 @@ func (r *run) readChat(ctx context.Context, c chatInfo) error {
 		r.addMessage(resource, m, wire.EntryChat)
 		backfill := old == 0 && !m.At.IsZero() && r.start.Sub(m.At) > recentLinkWindow
 		r.findMessageLeads(resource, wire.EntryMessage, m.Text, m.At, backfill)
-		for _, u := range extraURLs[m.ID] {
+		for _, u := range extraURLs[string(m.ID)] {
 			r.findMessageLeads(resource, wire.EntryMessage, u, m.At, backfill)
 		}
 	}
@@ -528,12 +528,12 @@ func (r *run) message(am apiMessage, c chatInfo) wire.Message {
 		chatID = c.id
 	}
 	return wire.Message{
-		ID:       am.MessageID,
-		ChatID:   chatID,
+		ID:       wire.MessageID(am.MessageID),
+		ChatID:   wire.ChatID(chatID),
 		ChatName: c.name,
 		ChatType: c.kind,
-		ThreadID: am.ThreadID,
-		SenderID: am.Sender.ID,
+		ThreadID: wire.ThreadID(am.ThreadID),
+		SenderID: wire.SenderID(am.Sender.ID),
 		Mine:     r.owner != "" && am.Sender.ID == r.owner,
 		Type:     am.MsgType,
 		Text:     text,
@@ -580,7 +580,7 @@ func (r *run) fetchMessageWithURLs(ctx context.Context, id string) (wire.Message
 // extraMessageURLs extracts URLs stored in interactive card action/link fields ("url", "href", "pc_url", "android_url",
 // "ios_url") that cardText omits when flattening plain text.
 func extraMessageURLs(am apiMessage) []string {
-	if am.MsgType != "interactive" || strings.TrimSpace(am.Body.Content) == "" {
+	if am.MsgType != wire.MessageInteractive || strings.TrimSpace(am.Body.Content) == "" {
 		return nil
 	}
 	var raw any
@@ -729,7 +729,7 @@ func messageText(am apiMessage) (string, []wire.Attachment) {
 	_ = json.Unmarshal([]byte(am.Body.Content), &c)
 	str := func(k string) string { s, _ := c[k].(string); return s }
 	switch am.MsgType {
-	case "text":
+	case wire.MessageText:
 		text := str("text")
 		for _, m := range am.Mentions {
 			if m.Key != "" {
@@ -737,26 +737,26 @@ func messageText(am apiMessage) (string, []wire.Attachment) {
 			}
 		}
 		return text, nil
-	case "post":
+	case wire.MessagePost:
 		return postText(c)
-	case "image":
-		return "[image]", attachment(str("image_key"), "", "image")
-	case "file":
-		return "[file " + str("file_name") + "]", attachment(str("file_key"), str("file_name"), "file")
-	case "media":
-		return "[file " + str("file_name") + "]", attachment(str("file_key"), str("file_name"), "file")
-	case "audio":
-		return "[audio]", attachment(str("file_key"), "", "file")
-	case "interactive":
+	case wire.MessageImage:
+		return "[image]", attachment(str("image_key"), "", wire.AttachmentImage)
+	case wire.MessageFile:
+		return "[file " + str("file_name") + "]", attachment(str("file_key"), str("file_name"), wire.AttachmentFile)
+	case wire.MessageMedia:
+		return "[file " + str("file_name") + "]", attachment(str("file_key"), str("file_name"), wire.AttachmentFile)
+	case wire.MessageAudio:
+		return "[audio]", attachment(str("file_key"), "", wire.AttachmentFile)
+	case wire.MessageInteractive:
 		return cardText(c), nil
 	}
 	if am.MsgType == "" {
 		return "[message]", nil
 	}
-	return "[" + am.MsgType + "]", nil
+	return "[" + string(am.MsgType) + "]", nil
 }
 
-func attachment(key, name, kind string) []wire.Attachment {
+func attachment(key, name string, kind wire.AttachmentKind) []wire.Attachment {
 	if key == "" {
 		return nil
 	}
@@ -801,10 +801,10 @@ func postText(c map[string]any) (string, []wire.Attachment) {
 				b.WriteString("@" + cmpString(s("user_name"), s("user_id")))
 			case "img":
 				b.WriteString("[image]")
-				files = append(files, attachment(s("image_key"), "", "image")...)
+				files = append(files, attachment(s("image_key"), "", wire.AttachmentImage)...)
 			case "media":
 				b.WriteString("[video]")
-				files = append(files, attachment(s("file_key"), "", "file")...)
+				files = append(files, attachment(s("file_key"), "", wire.AttachmentFile)...)
 			case "code_block":
 				b.WriteString("\n" + s("text") + "\n")
 			case "emotion":
@@ -853,44 +853,45 @@ func (r *run) nameSenders(ctx context.Context, msgs []wire.Message) {
 		if m.SenderName != "" {
 			continue
 		}
-		if isContactUser(m.SenderID, r.senderTypes[m.SenderID]) {
-			if name, ok := r.names[m.SenderID]; ok && name != "" {
+		sender, chat := string(m.SenderID), string(m.ChatID)
+		if isContactUser(sender, r.senderTypes[sender]) {
+			if name, ok := r.names[sender]; ok && name != "" {
 				m.SenderName = name
-			} else if name := r.memberNames[m.SenderID]; name != "" {
+			} else if name := r.memberNames[sender]; name != "" {
 				m.SenderName = name
-			} else if m.ChatID != "" && r.chatMembers[m.ChatID] != nil {
+			} else if chat != "" && r.chatMembers[chat] != nil {
 				// This chat already missed contact/v3 (an external group): its member list, read on, names the rest.
-				if m.SenderName = r.chatMemberName(ctx, m.ChatID, m.SenderID); m.SenderName == "" {
-					m.SenderName = r.senderName(ctx, m.SenderID)
+				if m.SenderName = r.chatMemberName(ctx, chat, sender); m.SenderName == "" {
+					m.SenderName = r.senderName(ctx, sender)
 				}
 			} else {
-				m.SenderName = r.senderName(ctx, m.SenderID)
+				m.SenderName = r.senderName(ctx, sender)
 			}
 			// Free before paging a large group's member list: a name a message carried, or the book's (a member who
 			// left the group is in no list).
 			if m.SenderName == "" {
-				m.SenderName = r.msgNames[m.SenderID]
+				m.SenderName = r.msgNames[sender]
 			}
 			if m.SenderName == "" {
-				m.SenderName = r.nameBook().name(m.SenderID)
+				m.SenderName = r.nameBook().name(sender)
 			}
-			if m.SenderName == "" && m.ChatID != "" {
-				m.SenderName = r.chatMemberName(ctx, m.ChatID, m.SenderID)
+			if m.SenderName == "" && chat != "" {
+				m.SenderName = r.chatMemberName(ctx, chat, sender)
 			}
 		}
-		if m.SenderName == "" && m.SenderID != "" {
-			m.SenderName = r.msgNames[m.SenderID]
+		if m.SenderName == "" && sender != "" {
+			m.SenderName = r.msgNames[sender]
 		}
-		if m.SenderName == "" && m.SenderID != "" {
-			m.SenderName = r.nameBook().name(m.SenderID) // a bot named by an earlier @mention
+		if m.SenderName == "" && sender != "" {
+			m.SenderName = r.nameBook().name(sender) // a bot named by an earlier @mention
 		}
 		if m.SenderName != "" {
-			r.nameBook().learn(m.SenderID, m.SenderName, r.s.now())
+			r.nameBook().learn(sender, m.SenderName, r.s.now())
 		}
 	}
-	peers := map[string]string{}
+	peers := map[wire.ChatID]string{}
 	for _, m := range msgs {
-		if m.ChatType == "p2p" && m.ChatName == "" && !m.Mine && m.SenderName != "" {
+		if m.ChatType == wire.ChatP2P && m.ChatName == "" && !m.Mine && m.SenderName != "" {
 			if _, ok := peers[m.ChatID]; !ok {
 				peers[m.ChatID] = m.SenderName
 			}
@@ -1004,7 +1005,7 @@ func extractMessageNames(am apiMessage, dst map[string]string) {
 			put(m.ID, m.Name)
 		}
 	}
-	if am.MsgType != "post" || strings.TrimSpace(am.Body.Content) == "" {
+	if am.MsgType != wire.MessagePost || strings.TrimSpace(am.Body.Content) == "" {
 		return
 	}
 	var c map[string]any

@@ -98,6 +98,33 @@ func TestRunPayloadsAreTheHubs(t *testing.T) {
 	}
 }
 
+// A type of message or chat the sync does not know is handed on under the platform's own name, to the hub and to the
+// knowledge base.
+func TestUnknownMessageTypesAreKept(t *testing.T) {
+	m := syncread.Message{ID: "om_1", ChatID: "oc_1", ChatType: "forum", ThreadID: "omt_1", SenderID: "cli_1", Type: "hologram", Text: "[hologram]",
+		Files: []syncread.Attachment{{Ref: "b|om_1|k|scent", Kind: "scent"}}}
+	got := hubMessage(m)
+	if got.Type != "hologram" || got.ChatType != "forum" || got.SenderID != "cli_1" || got.Files[0].Kind != "scent" {
+		t.Fatalf("%+v", got)
+	}
+	rows, chats, _ := syncrun.Rows(syncread.Binding{Key: "b"}, syncread.Result{Messages: []syncread.Message{m}}, time.Unix(9, 0).UTC())
+	var batch connectorwire.ChatBatch
+	if err := json.Unmarshal(rows[0].Payload, &batch); err != nil || chats != 1 {
+		t.Fatal(chats, err)
+	}
+	if kept := batch.Messages[0]; batch.Chat.ID != "oc_1" || batch.Chat.Kind != "group" || kept.Type != "hologram" || kept.Text != "[hologram]" || kept.Media[0] != "b|om_1|k|scent" {
+		t.Fatalf("%s", rows[0].Payload)
+	}
+}
+
+// A failure passes between the hub and the shared reader whole, in both directions.
+func TestReaderErrorConversionsLoseNothing(t *testing.T) {
+	want := filled[larksyncwire.Error]()
+	if got := hubError(readerError(&want)); !reflect.DeepEqual(got, error(&want)) {
+		t.Fatalf("%+v, want %+v", got, &want)
+	}
+}
+
 // Both sides decide alike whether content is new, whatever the index holds.
 func TestReaderDecidesAsTheHub(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {

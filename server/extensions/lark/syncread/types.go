@@ -26,6 +26,10 @@ type (
 	LinkObjType          = wire.LinkObjType
 	PendingLinkCandidate = wire.PendingLinkCandidate
 	Error                = wire.Error
+	ErrorKind            = wire.ErrorKind
+	AppID                = wire.AppID
+	MessageID            = wire.MessageID
+	RecordKind           = wire.RecordKind
 )
 
 // ErrTooLarge is an attachment over the caller's limit.

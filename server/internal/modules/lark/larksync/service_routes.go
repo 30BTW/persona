@@ -98,8 +98,8 @@ func bindingMissingScopes(tier string, b syncBinding, health string) []string {
 			missingSet[s] = true
 		}
 	}
-	if health == larksyncwire.HealthScopeMissing && b.LastError != "" {
-		for _, s := range larksyncwire.MissingScopesFromError(tier, b.LastError, b.GrantedScopes) {
+	if health == larksyncwire.HealthScopeMissing {
+		for _, s := range larksyncwire.MissingScopesFromError(tier, b.LastError.Detail, b.GrantedScopes) {
 			missingSet[s] = true
 		}
 	}
@@ -165,7 +165,7 @@ func (s *Service) view(ctx context.Context) (syncView, error) {
 			health = larksyncwire.HealthAwaiting
 		}
 		bv := bindingView{Key: b.Key, BotID: b.BotID, AccountID: b.AccountID, Label: label, Tier: st.effectiveTier(b),
-			Enabled: b.Enabled, Health: health, Error: b.LastError, GrantedScopes: b.GrantedScopes, AuthorizedAt: b.AuthorizedAt,
+			Enabled: b.Enabled, Health: health, Error: b.LastError.Detail, GrantedScopes: b.GrantedScopes, AuthorizedAt: b.AuthorizedAt,
 			LastRunAt: b.LastRunAt, NextRunAt: b.NextRunAt, LastMessages: b.LastMessages, LastDocs: b.LastDocs,
 			Running: s.runtime(b.Key).running.Load(), UnreadableChats: b.UnreadableChats}
 		bv.MissingScopes = bindingMissingScopes(bv.Tier, b, health)

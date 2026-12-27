@@ -2,7 +2,6 @@ package wire
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/history"
@@ -21,7 +20,7 @@ type Row struct {
 	Seq          int64
 	Kind         Kind
 	CanonicalKey string
-	Payload      json.RawMessage
+	Payload      RowPayload
 	CreatedAt    time.Time
 }
 
@@ -34,18 +33,18 @@ type ChatBatch struct {
 
 // SourceChat is a batch's conversation.
 type SourceChat struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Kind      string    `json:"kind"` // dm | group
-	Topic     bool      `json:"topic,omitempty"`
-	UpdatedAt time.Time `json:"updated_at,omitempty"` // never set, and written all the same
+	ID        ChatID           `json:"id"`
+	Name      string           `json:"name"`
+	Kind      ConversationKind `json:"kind"`
+	Topic     bool             `json:"topic,omitempty"`
+	UpdatedAt time.Time        `json:"updated_at,omitempty"` // never set, and written all the same
 }
 
 // Item is a document row's payload: the knowledge base's item (kbwire.Item), in the part the sync fills.
 type Item struct {
-	Kind         string      `json:"kind"`
+	Kind         ItemKind    `json:"kind"`
 	Source       string      `json:"source,omitempty"`
-	ID           string      `json:"id"`
+	ID           ItemID      `json:"id"`
 	Title        string      `json:"title"`
 	URL          string      `json:"url,omitempty"`
 	At           time.Time   `json:"at,omitempty"`

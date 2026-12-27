@@ -284,7 +284,7 @@ func (s *Service) accessToken(ctx context.Context, key, refused string) (string,
 			s.host.Logf("lark sync: %s: the refresh token was refused (%s): authorize again", key, detail)
 			_, _ = s.change(context.WithoutCancel(ctx), func(st *syncState) error {
 				if b := st.binding(key); b != nil {
-					b.Health, b.LastError, b.AuthFailedAt = larksyncwire.HealthNeedsReauth, detail, now
+					b.Health, b.LastError, b.AuthFailedAt = larksyncwire.HealthNeedsReauth, syncrun.NewFailure(detail), now
 				}
 				return nil
 			})
@@ -693,7 +693,7 @@ func (s *Service) remind(ctx context.Context) {
 			}
 			days := daysLeft(*b, now)
 			if days <= 0 {
-				b.Health, b.LastError = larksyncwire.HealthNeedsReauth, "authorization ended"
+				b.Health, b.LastError = larksyncwire.HealthNeedsReauth, syncrun.NewFailure("authorization ended")
 				b.FullSync = b.FullSync.Observe(now, 0, connectorwire.SyncReadLoginRefused)
 				continue
 			}

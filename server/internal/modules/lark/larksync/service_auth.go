@@ -136,7 +136,7 @@ func (s *Service) authorizeWith(ctx context.Context, botID, redirect, tier, owne
 				missingScopes = true
 			}
 			for _, sc := range b.GrantedScopes {
-				if b.Health != larksyncwire.HealthScopeMissing || b.LastError == "" || !larksyncwire.ContainsScopeToken(b.LastError, sc) {
+				if b.Health != larksyncwire.HealthScopeMissing || !larksyncwire.ContainsScopeToken(b.LastError.Detail, sc) {
 					existingGranted = append(existingGranted, sc)
 				}
 			}

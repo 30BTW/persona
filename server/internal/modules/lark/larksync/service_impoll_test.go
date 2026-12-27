@@ -396,7 +396,7 @@ func TestLarkSyncSenderRepairRetriesAfterReauthorization(t *testing.T) {
 				t.Fatal(err)
 			}
 			b := w.binding(t, key)
-			if b.Health != larksyncwire.HealthScopeMissing || b.BackfillVersion != 0 || !strings.Contains(b.LastError, "contact:contact.base:readonly") {
+			if b.Health != larksyncwire.HealthScopeMissing || b.BackfillVersion != 0 || !strings.Contains(b.LastError.Detail, "contact:contact.base:readonly") {
 				t.Fatalf("repair refusal not exposed or incorrectly completed: health=%s version=%d error=%s", b.Health, b.BackfillVersion, b.LastError)
 			}
 			if got := w.store.cursorsOf(key)["im:oc_example"]; got != "200" {

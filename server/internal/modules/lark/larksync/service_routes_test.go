@@ -224,7 +224,7 @@ func TestLarkSyncViewReportsExactMissingScopes(t *testing.T) {
 	if _, err := w.svc.change(ctx, func(st *syncState) error {
 		b := st.binding(keyLegacy)
 		b.Health = larksyncwire.HealthScopeMissing
-		b.LastError = "wiki scope Access denied. One of the following scopes is required: [wiki:node:retrieve]"
+		b.LastError = syncrun.NewFailure("wiki scope Access denied. One of the following scopes is required: [wiki:node:retrieve]")
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -262,7 +262,7 @@ func TestLarkSyncSheetScopeGapKeepsHealthAndCounts(t *testing.T) {
 	if _, err := w.svc.change(ctx, func(st *syncState) error {
 		b := st.binding(key)
 		b.Tier, b.GrantedScopes = larksyncwire.TierDocs, granted
-		b.Health, b.LastError = larksyncwire.HealthScopeMissing, "drive scope lark list sheets: "+sheetsScopeRefused
+		b.Health, b.LastError = larksyncwire.HealthScopeMissing, syncrun.NewFailure("drive scope lark list sheets: "+sheetsScopeRefused)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -282,7 +282,7 @@ func TestLarkSyncSheetScopeGapKeepsHealthAndCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := w.binding(t, key)
-	if b.Health != larksyncwire.HealthOK || b.LastError != "" || b.Failures != 0 || b.LastDocs != 1 {
+	if b.Health != larksyncwire.HealthOK || b.LastError.Detail != "" || b.Failures != 0 || b.LastDocs != 1 {
 		t.Fatalf("health %q error %q failures %d docs %d, want ok, none, 0, 1", b.Health, b.LastError, b.Failures, b.LastDocs)
 	}
 	if !slices.Equal(b.SkippedScopes, []string{"sheets:spreadsheet:read"}) {
@@ -317,7 +317,7 @@ func TestLarkSyncSheetScopeGapKeepsHealthAndCounts(t *testing.T) {
 	if err := w.svc.runMode(ctx, key, larksyncwire.ModeFull); err != nil {
 		t.Fatal(err)
 	}
-	if b := w.binding(t, key); b.Health != larksyncwire.HealthScopeMissing || b.LastError == "" || len(b.SkippedScopes) != 0 {
+	if b := w.binding(t, key); b.Health != larksyncwire.HealthScopeMissing || b.LastError.Detail == "" || len(b.SkippedScopes) != 0 {
 		t.Fatalf("unnamed gap: health %q error %q skipped %v", b.Health, b.LastError, b.SkippedScopes)
 	}
 
@@ -391,7 +391,7 @@ func TestLarkSyncRestrictedChatKeepsHealthAndIsListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := w.binding(t, key)
-	if b.Health != larksyncwire.HealthOK || b.LastError != "" || b.Failures != 0 || b.LastMessages != 1 || b.LastDocs != 1 {
+	if b.Health != larksyncwire.HealthOK || b.LastError.Detail != "" || b.Failures != 0 || b.LastMessages != 1 || b.LastDocs != 1 {
 		t.Fatalf("health %q error %q failures %d messages %d docs %d, want ok, none, 0, 1, 1",
 			b.Health, b.LastError, b.Failures, b.LastMessages, b.LastDocs)
 	}
@@ -655,7 +655,7 @@ func TestLarkSyncViewAndAuthLegacyCoarseAndFineGrainedScopes(t *testing.T) {
 		b := st.binding(key)
 		b.GrantedScopes = nil
 		b.Health = larksyncwire.HealthScopeMissing
-		b.LastError = "lark sheet values: scope Access denied. One of the following scopes is required: [drive:drive, drive:drive:readonly, sheets:spreadsheet, sheets:spreadsheet:readonly]"
+		b.LastError = syncrun.NewFailure("lark sheet values: scope Access denied. One of the following scopes is required: [drive:drive, drive:drive:readonly, sheets:spreadsheet, sheets:spreadsheet:readonly]")
 		return nil
 	}); err != nil {
 		t.Fatal(err)

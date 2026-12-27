@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/history"
+	"github.com/nwverse/persona/server/extensions/lark/internal/wire"
 	"github.com/nwverse/persona/server/extensions/lark/syncread"
 )
 
@@ -35,8 +36,8 @@ func (r *run) backfillSenderNames(ctx context.Context, nameBook, progress string
 	}
 	candidates := map[string]candidate{}
 	var order []string
-	unnamedDMs := map[string]dmCandidate{}
-	var dmOrder []string
+	unnamedDMs := map[syncread.ChatID]dmCandidate{}
+	var dmOrder []syncread.ChatID
 	var after int64
 	for {
 		rows, err := r.env.Store.OutboxAfter(ctx, Chat, after, 100)
@@ -50,7 +51,7 @@ func (r *run) backfillSenderNames(ctx context.Context, nameBook, progress string
 			if err := json.Unmarshal(row.Payload, &cb); err != nil {
 				continue
 			}
-			if cb.Chat.Kind == "dm" && cb.Chat.ID != "" {
+			if cb.Chat.Kind == wire.ConversationDM && cb.Chat.ID != "" {
 				if strings.TrimSpace(cb.Chat.Name) != "" {
 					delete(unnamedDMs, cb.Chat.ID)
 				} else {
@@ -83,7 +84,7 @@ func (r *run) backfillSenderNames(ctx context.Context, nameBook, progress string
 				}
 				// Skip bot/app senders in group/topic chats (contact/v3 and chat/members omit bots); keep bot
 				// senders in 1-on-1 DMs because GET /chats/:chat_id can name them.
-				if strings.HasPrefix(m.SenderID, "cli_") && cb.Chat.Kind != "dm" {
+				if strings.HasPrefix(m.SenderID, "cli_") && cb.Chat.Kind != wire.ConversationDM {
 					continue
 				}
 				if _, exists := candidates[m.ID]; !exists {
@@ -113,7 +114,7 @@ func (r *run) backfillSenderNames(ctx context.Context, nameBook, progress string
 			}
 		}
 	}
-	var dmIDs []string
+	var dmIDs []syncread.ChatID
 	for _, cid := range dmOrder {
 		if dc, ok := unnamedDMs[cid]; ok {
 			dmIDs = append(dmIDs, cid)
@@ -155,8 +156,8 @@ func (r *run) backfillSenderNames(ctx context.Context, nameBook, progress string
 			ownedOrder = append(ownedOrder, id)
 		}
 	}
-	ownedDMs := map[string]SourceChat{}
-	var ownedDMOrder []string
+	ownedDMs := map[syncread.ChatID]SourceChat{}
+	var ownedDMOrder []syncread.ChatID
 	for _, cid := range dmIDs {
 		dc := unnamedDMs[cid]
 		if isOwned(dc.sampleMsgID) {
@@ -170,7 +171,7 @@ func (r *run) backfillSenderNames(ctx context.Context, nameBook, progress string
 
 	uniqueSenders := map[string]bool{}
 	var openIDs []string
-	chatSenderSets := map[string]map[string]bool{}
+	chatSenderSets := map[syncread.ChatID]map[string]bool{}
 	sampleMessages := map[string]string{}
 	sampleTimes := map[string]time.Time{}
 	sampleChats := map[string]string{}
@@ -190,7 +191,7 @@ func (r *run) backfillSenderNames(ctx context.Context, nameBook, progress string
 		if sampleMessages[sid] == "" {
 			sampleMessages[sid] = id
 			sampleTimes[sid] = c.msg.At
-			sampleChats[sid] = c.chat.ID
+			sampleChats[sid] = string(c.chat.ID)
 		}
 	}
 	slices.Sort(openIDs)
@@ -201,7 +202,7 @@ func (r *run) backfillSenderNames(ctx context.Context, nameBook, progress string
 			list = append(list, sid)
 		}
 		slices.Sort(list)
-		chatSenders[cid] = list
+		chatSenders[string(cid)] = list
 	}
 	p2pChatIDs := slices.Clone(ownedDMOrder)
 	slices.Sort(p2pChatIDs)
@@ -210,17 +211,13 @@ func (r *run) backfillSenderNames(ctx context.Context, nameBook, progress string
 	for i, id := range openIDs {
 		typedOpenIDs[i] = syncread.OpenID(id)
 	}
-	typedP2P := make([]syncread.ChatID, len(p2pChatIDs))
-	for i, cid := range p2pChatIDs {
-		typedP2P[i] = syncread.ChatID(cid)
-	}
 
 	resolveBinding := r.job.Binding
 	resolveBinding.Budget = namesBudget
 	req := syncread.NameResolveRequest{
 		OpenIDs:        typedOpenIDs,
 		ChatSenders:    chatSenders,
-		P2PChatIDs:     typedP2P,
+		P2PChatIDs:     p2pChatIDs,
 		SampleMessages: sampleMessages,
 		SampleTimes:    sampleTimes,
 		SampleChats:    sampleChats,
@@ -263,14 +260,14 @@ func (r *run) backfillSenderNames(ctx context.Context, nameBook, progress string
 		return 0, complete, err
 	}
 
-	byChat := map[string]*ChatBatch{}
-	var chatOrder []string
-	resolvedDMNames := map[string]string{}
+	byChat := map[syncread.ChatID]*ChatBatch{}
+	var chatOrder []syncread.ChatID
+	resolvedDMNames := map[syncread.ChatID]string{}
 	for _, id := range ownedOrder {
 		c := owned[id]
 		name := strings.TrimSpace(res.UserNames[c.msg.SenderID])
-		if name == "" && c.chat.Kind == "dm" {
-			name = strings.TrimSpace(res.P2PChatNames[c.chat.ID])
+		if name == "" && c.chat.Kind == wire.ConversationDM {
+			name = strings.TrimSpace(res.P2PChatNames[string(c.chat.ID)])
 		}
 		if name == "" {
 			continue
@@ -284,8 +281,8 @@ func (r *run) backfillSenderNames(ctx context.Context, nameBook, progress string
 		}
 		msgCopy := c.msg
 		msgCopy.SenderName = name
-		if cb.Chat.Kind == "dm" && cb.Chat.Name == "" && !msgCopy.Mine {
-			peer := strings.TrimSpace(res.P2PChatNames[c.chat.ID])
+		if cb.Chat.Kind == wire.ConversationDM && cb.Chat.Name == "" && !msgCopy.Mine {
+			peer := strings.TrimSpace(res.P2PChatNames[string(c.chat.ID)])
 			if peer == "" {
 				peer = name
 			}
@@ -295,7 +292,7 @@ func (r *run) backfillSenderNames(ctx context.Context, nameBook, progress string
 		cb.Messages = append(cb.Messages, msgCopy)
 	}
 	for _, cid := range ownedDMOrder {
-		peer := strings.TrimSpace(res.P2PChatNames[cid])
+		peer := strings.TrimSpace(res.P2PChatNames[string(cid)])
 		if peer == "" {
 			continue
 		}
@@ -319,12 +316,12 @@ func (r *run) backfillSenderNames(ctx context.Context, nameBook, progress string
 		if merr != nil {
 			continue
 		}
-		repairRows = append(repairRows, Row{Kind: Chat, CanonicalKey: "chat:" + cid, Payload: raw})
+		repairRows = append(repairRows, Row{Kind: Chat, CanonicalKey: "chat:" + string(cid), Payload: raw})
 	}
 	if len(resolvedDMNames) > 0 {
 		if existingCursors, cerr := r.env.Store.Cursors(ctx); cerr == nil {
 			const p2pKey = syncread.ResIM + ":p2p_chats"
-			saved := map[string]string{}
+			saved := map[syncread.ChatID]string{}
 			if raw := strings.TrimSpace(existingCursors[p2pKey]); raw != "" {
 				_ = json.Unmarshal([]byte(raw), &saved)
 			}

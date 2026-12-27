@@ -134,7 +134,7 @@ func TestRunsAreWholeWhereverTheProcessEnds(t *testing.T) {
 			for i := range rapid.IntRange(0, 5).Draw(t, "rows") {
 				kind := rapid.SampledFrom([]syncrun.Kind{syncrun.Chat, syncrun.Doc}).Draw(t, "row")
 				nextSeq++
-				rows = append(rows, syncrun.Row{Kind: kind, CanonicalKey: fmt.Sprint("k", i), Payload: json.RawMessage(fmt.Sprintf(`{"n":%d}`, nextSeq))})
+				rows = append(rows, syncrun.Row{Kind: kind, CanonicalKey: fmt.Sprint("k", i), Payload: syncrun.RowPayload(fmt.Sprintf(`{"n":%d}`, nextSeq))})
 				next.Rows = append(next.Rows, fmt.Sprintf(`%d %s k%d {"n":%d}`, nextSeq, kind, i, nextSeq))
 			}
 			slices.Sort(next.Rows)
@@ -211,7 +211,7 @@ func TestPruneKeepsTheSequence(t *testing.T) {
 	s := New(syncstoretest.New(Collections), func() time.Time { return now })
 	add := func() {
 		t.Helper()
-		if err := s.For("b").Commit(t.Context(), nil, nil, []syncrun.Row{{Kind: syncrun.Chat, Payload: json.RawMessage(`{}`)}, {Kind: syncrun.Doc, Payload: json.RawMessage(`{}`)}}); err != nil {
+		if err := s.For("b").Commit(t.Context(), nil, nil, []syncrun.Row{{Kind: syncrun.Chat, Payload: syncrun.RowPayload(`{}`)}, {Kind: syncrun.Doc, Payload: syncrun.RowPayload(`{}`)}}); err != nil {
 			t.Fatal(err)
 		}
 	}

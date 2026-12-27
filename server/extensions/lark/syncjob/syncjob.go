@@ -200,7 +200,7 @@ func (s *Sync) run(ctx context.Context, a syncstore.Account, run syncstore.Run, 
 
 func binding(a syncstore.Account) syncread.Binding {
 	return syncread.Binding{Key: a.Key, BotID: string(a.BotID), AccountID: string(a.AccountID), Label: a.Label, Tier: a.Tier,
-		App: syncread.App{AppID: string(a.AppID), Domain: a.Domain}, Backfill: syncrun.Backfill, AuthorizedAt: a.AuthorizedAt, GrantedScopes: a.GrantedScopes}
+		App: syncread.App{AppID: a.AppID, Domain: a.Domain}, Backfill: syncrun.Backfill, AuthorizedAt: a.AuthorizedAt, GrantedScopes: a.GrantedScopes}
 }
 
 func (s *Sync) reader(key string) *syncread.Syncer {

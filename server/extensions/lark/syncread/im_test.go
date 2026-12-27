@@ -500,7 +500,7 @@ func TestMessageTextByType(t *testing.T) {
 	msg := func(typ string, content any, mentions ...map[string]string) apiMessage {
 		raw, _ := json.Marshal(content)
 		var am apiMessage
-		am.MsgType = typ
+		am.MsgType = wire.MessageType(typ)
 		am.Body.Content = string(raw)
 		for _, m := range mentions {
 			am.Mentions = append(am.Mentions, struct {
@@ -713,7 +713,7 @@ func TestIMNameSendersSkipsBotsAndIsolatesPerSenderFailures(t *testing.T) {
 	}
 	byID := map[string]wire.Message{}
 	for _, m := range res.Messages {
-		byID[m.ID] = m
+		byID[string(m.ID)] = m
 	}
 	wantNames := map[string]string{
 		"om_bot_app":    "",
@@ -775,7 +775,7 @@ func TestIMNameSendersScopeErrorStopsRemainingLookupsButKeepsCache(t *testing.T)
 	}
 	byID := map[string]wire.Message{}
 	for _, m := range res.Messages {
-		byID[m.ID] = m
+		byID[string(m.ID)] = m
 	}
 	if byID["om_1"].SenderName != "Name ou_ok" || byID["om_4"].SenderName != "Name ou_ok" {
 		t.Errorf("cached user names: om_1=%q om_4=%q", byID["om_1"].SenderName, byID["om_4"].SenderName)
@@ -910,7 +910,7 @@ func TestP2PDiscoveryFiltersChatTypePaginatesBackfillsAndNamesPeer(t *testing.T)
 
 	byID := map[string]wire.Message{}
 	for _, m := range res.Messages {
-		byID[m.ID] = m
+		byID[string(m.ID)] = m
 	}
 	wantPeers := map[string]string{
 		"om_p1_hist":   "Name ou_alice",
@@ -1128,7 +1128,7 @@ func TestP2POneWayDMFallsBackToChatMetadataForPeerName(t *testing.T) {
 	}
 	byID := map[string]wire.Message{}
 	for _, m := range res.Messages {
-		byID[m.ID] = m
+		byID[string(m.ID)] = m
 	}
 	if m := byID["om_bot_dm"]; m.ChatType != "p2p" || m.ChatName != "Deploy Bot" {
 		t.Errorf("bot dm = %+v", m)
@@ -1191,7 +1191,7 @@ func TestP2PDiscoveryIsolatesFailingChatAndProtectsGroupChatType(t *testing.T) {
 	}
 	byID := map[string]wire.Message{}
 	for _, m := range res.Messages {
-		byID[m.ID] = m
+		byID[string(m.ID)] = m
 	}
 	if m := byID["om_g1"]; m.ChatType != "group" || m.ChatName != "Eng" {
 		t.Errorf("group message = %+v", m)
@@ -1329,7 +1329,7 @@ func TestModeIMLargeTopicBacklogAdvancesCursorAndNeverStarvesOtherChatsOrSteps(t
 	}
 	byID1 := map[string]wire.Message{}
 	for _, m := range res1.Messages {
-		byID1[m.ID] = m
+		byID1[string(m.ID)] = m
 	}
 	for i := 1; i <= imChatPagesMost; i++ {
 		if _, ok := byID1["om_big_"+strconv.Itoa(i)]; !ok {
@@ -1368,7 +1368,7 @@ func TestModeIMLargeTopicBacklogAdvancesCursorAndNeverStarvesOtherChatsOrSteps(t
 	}
 	byID2 := map[string]wire.Message{}
 	for _, m := range res2.Messages {
-		byID2[m.ID] = m
+		byID2[string(m.ID)] = m
 	}
 	for i := imChatPagesMost + 1; i <= 8; i++ {
 		if _, ok := byID2["om_big_"+strconv.Itoa(i)]; !ok {
@@ -1599,7 +1599,7 @@ func TestModeIMThreadPaginationResumeAndOverlapBurstProgress(t *testing.T) {
 	}
 	byID1 := map[string]bool{}
 	for _, m := range res1.Messages {
-		byID1[m.ID] = true
+		byID1[string(m.ID)] = true
 	}
 	for _, want := range []string{"om_root", "om_tr_1", "om_tr_2", "om_tr_3"} {
 		if !byID1[want] {
@@ -1622,7 +1622,7 @@ func TestModeIMThreadPaginationResumeAndOverlapBurstProgress(t *testing.T) {
 	}
 	byID2 := map[string]bool{}
 	for _, m := range res2.Messages {
-		byID2[m.ID] = true
+		byID2[string(m.ID)] = true
 	}
 	if !byID2["om_tr_4"] || !byID2["om_tr_5"] {
 		t.Fatalf("run 2 missing remaining replies: %v", byID2)
@@ -1761,7 +1761,7 @@ func TestReadChatThreadErrorDoesNotPrematurelyCommitThreadCursor(t *testing.T) {
 	}
 	byID3 := map[string]bool{}
 	for _, m := range res3.Messages {
-		byID3[m.ID] = true
+		byID3[string(m.ID)] = true
 	}
 	for _, want := range []string{"om_r4", "om_r5", "om_2", "om_2_r1"} {
 		if !byID3[want] {
@@ -1846,7 +1846,7 @@ func TestReadChatNextPageErrorDoesNotPrematurelyCommitThreadCursor(t *testing.T)
 	}
 	byID2 := map[string]bool{}
 	for _, m := range res2.Messages {
-		byID2[m.ID] = true
+		byID2[string(m.ID)] = true
 	}
 	if !byID2["om_p1_late"] || !byID2["om_p2_msg"] {
 		t.Fatalf("run 2 missing messages: %v", byID2)
@@ -1956,7 +1956,7 @@ func TestIMExternalGroupAndP2PNameFallbacksCachedPerChat(t *testing.T) {
 	}
 	byID := map[string]wire.Message{}
 	for _, m := range res.Messages {
-		byID[m.ID] = m
+		byID[string(m.ID)] = m
 	}
 	wantSenders := map[string]string{
 		"om_m1":        "External One",

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"pgregory.net/rapid"
+
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 )
 
@@ -147,4 +149,52 @@ func TestLarkSyncChangesHandsWithItsTables(t *testing.T) {
 	if rows, err := d.LarkSyncOutboxAfter(ctx, LarkSyncDoc, 900, 10); err != nil || len(rows) != 1 || rows[0].Seq != 901 {
 		t.Fatalf("the next row is %+v, %v; the knowledge base has read to 900", rows, err)
 	}
+}
+
+// The sequence goes on after the last one either side gave out, whether or not the tables ever gave one: a sequence that
+// was never used reads as 1 too.
+func TestLarkSyncTakesBackASequenceOfAnyLength(t *testing.T) {
+	d, ctx := openSyncTables(t), context.Background()
+	takeBack := func(t rapid.TB, ours, theirs int64) {
+		t.Helper()
+		if _, err := d.pool.Exec(ctx, `TRUNCATE capability_owners, lark_sync_cursors, lark_sync_index, lark_sync_outbox RESTART IDENTITY`); err != nil {
+			t.Fatal(err)
+		}
+		held := larksyncwire.FirstTenure()
+		for i := range ours {
+			if err := commitDoc(ctx, d, held, fmt.Sprint("ours", i)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := &kept{}
+		held, err := d.HandOverLarkSync(ctx, held, before)
+		if err != nil || before.last != ours {
+			t.Fatalf("handed over at %d, want %d, %v", before.last, ours, err)
+		}
+		back := &kept{last: theirs}
+		if theirs > 0 {
+			_ = back.Row(larksyncwire.OutboxRow{Seq: theirs, Kind: LarkSyncDoc, CanonicalKey: "theirs", Payload: larksyncwire.OutboxPayload(`{}`), CreatedAt: time.Unix(5, 0).UTC()})
+		}
+		after := &kept{}
+		if held, err = d.TakeBackLarkSync(ctx, held, back.replay, after); err != nil {
+			t.Fatalf("the tables gave out %d, the extension %d: %v", ours, theirs, err)
+		}
+		if want := max(ours, theirs); after.last != want {
+			t.Fatalf("the tables gave out %d, the extension %d: the sequence is at %d", ours, theirs, after.last)
+		}
+		if err := commitDoc(ctx, d, held, "next"); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := d.LarkSyncOutboxAfter(ctx, LarkSyncDoc, max(ours, theirs), 10)
+		if err != nil || len(rows) != 1 || rows[0].Seq != max(ours, theirs)+1 {
+			t.Fatalf("the tables gave out %d, the extension %d: next come %+v, %v", ours, theirs, rows, err)
+		}
+	}
+	t.Run("the first one is the extension's", func(t *testing.T) { takeBack(t, 0, 1) })
+	t.Run("nobody gave one out", func(t *testing.T) { takeBack(t, 0, 0) })
+	t.Run("any", func(t *testing.T) {
+		rapid.Check(t, func(t *rapid.T) {
+			takeBack(t, rapid.Int64Range(0, 3).Draw(t, "ours"), rapid.Int64Range(0, 4).Draw(t, "theirs"))
+		})
+	})
 }

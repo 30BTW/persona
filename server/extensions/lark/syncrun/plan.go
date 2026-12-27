@@ -52,10 +52,13 @@ const (
 // failBackoff is the wait after the third, fourth and later consecutive failed runs (an account's circuit).
 var failBackoff = [...]time.Duration{time.Hour, 6 * time.Hour, 24 * time.Hour}
 
+// NewFailure is the failure a text tells of (State.LastError).
+func NewFailure(detail string) Failure { return wire.NewFailure(detail) }
+
 // Reauthorized makes an account the owner has just authorized due at once, with nothing held against it. The repairs
 // already done stay done.
 func Reauthorized(st *State, now time.Time) {
-	st.Health, st.LastError, st.Failures, st.SkippedScopes = wire.HealthOK, "", 0, nil
+	st.Health, st.LastError, st.Failures, st.SkippedScopes = wire.HealthOK, Failure{}, 0, nil
 	st.NextRunAt, st.NextIMRunAt = now, now
 }
 
@@ -132,17 +135,17 @@ func Finish(st *State, a Account, mode string, now time.Time, out Outcome) Repor
 	case out.CommitErr != nil:
 		health, text = wire.HealthFailing, detail(out.CommitErr)
 	case len(errs) > 0:
-		worst := ""
+		var worst syncread.ErrorKind
 		for _, e := range errs {
 			if severityOf(e.Kind) > severityOf(worst) {
 				worst = e.Kind
-				text = strings.TrimSpace(e.Resource + " " + e.Kind + " " + e.Detail)
+				text = strings.TrimSpace(e.Resource + " " + string(e.Kind) + " " + e.Detail)
 			}
 		}
 		health = healthOf(worst)
 	}
 	if st.Health == wire.HealthNeedsReauth && out.Err != nil && health != wire.HealthNeedsReauth {
-		health, text = wire.HealthNeedsReauth, larkauth.PreserveReauthError(st.LastError, text, out.Err)
+		health, text = wire.HealthNeedsReauth, larkauth.PreserveReauthError(st.LastError.Detail, text, out.Err)
 	}
 	report := Report{Health: health}
 	if failed {
@@ -155,7 +158,7 @@ func Finish(st *State, a Account, mode string, now time.Time, out Outcome) Repor
 	}
 	if !imOnly || health != wire.HealthOK || st.Health != wire.HealthScopeMissing {
 		// A chat run leaves a full run's missing scope (Drive or Wiki, say) until the next full run clears it.
-		st.Health, st.LastError = health, cutText(text)
+		st.Health, st.LastError = health, NewFailure(cutText(text))
 	}
 	if !failed {
 		st.SkippedScopes = skipped
@@ -285,7 +288,7 @@ func mergeUnreadableChats(prev []UnreadableChat, found []syncread.ResourceError,
 }
 
 // healthOf is the health an error kind leaves an account in.
-func healthOf(kind string) string {
+func healthOf(kind syncread.ErrorKind) string {
 	switch kind {
 	case "":
 		return wire.HealthOK
@@ -302,7 +305,7 @@ func healthOf(kind string) string {
 
 // severityOf orders error kinds by what the owner must do about them: authorize again, then approve a scope,
 // then wait.
-func severityOf(kind string) int {
+func severityOf(kind syncread.ErrorKind) int {
 	switch kind {
 	case "":
 		return 0

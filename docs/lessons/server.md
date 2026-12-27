@@ -23,6 +23,18 @@ transaction waits at the insert and reads what the first wrote. Insert in one fi
 Test it with a second transaction that `pg_blocking_pids` shows waiting, not with goroutines that may never meet
 (`TestLarkSyncIndexMergesConcurrentNewKeys`, `TestLarkSyncIndexOverlappingCommits`).
 
+## A sequence that was never used also has `last_value` 1 (2026-12-27, #44300)
+
+`SELECT setval(…) … WHERE last_value < $1` did not move a sequence nobody had used to 1: it already read 1, only with
+`is_called` false. The next value would have been 1 again. Compare with `last_value` and `is_called` together, and let a
+property test draw 0 as "never used" (`TestLarkSyncTakesBackASequenceOfAnyLength`).
+
+## A type that stands for a string in kept JSON needs `MarshalText`, not `MarshalJSON` (2026-12-27, #44300)
+
+A `MarshalJSON` that calls `json.Marshal` escapes `<`, `>` and `&` whatever the encoder around it was told, so records
+written with `SetEscapeHTML(false)` changed their bytes. The encoder writes the text of a `MarshalText` as it writes a
+string (`TestFailureIsKeptAsItsWords`). With `omitempty` such a struct is always written: use `omitzero`.
+
 ## Compare a thing with the last list that showed it, not with the last list (2026-12-25, #41280)
 
 To notice that a workspace got another name at its computer, the list before and the new one look enough. They are not

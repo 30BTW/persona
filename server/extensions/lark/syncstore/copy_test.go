@@ -1,7 +1,6 @@
 package syncstore
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -23,7 +22,7 @@ func oldSync(to Saved) error {
 		errs = append(errs, to.Cursor("primary~a", fmt.Sprintf("im:oc_%d", i), strings.Repeat(fmt.Sprint(i), 1+i*partBytes), copyTime),
 			to.Index(syncread.IndexRecord{Key: fmt.Sprint("feishu_doc:", i), Kind: "doc", Revision: int64(i), Updated: copyTime}),
 			to.Row(syncrun.Row{Seq: int64(10 + i), Kind: []syncrun.Kind{syncrun.Chat, syncrun.Doc}[i%2], CanonicalKey: "k", CreatedAt: copyTime.Add(time.Duration(i) * 3 * 24 * time.Hour),
-				Payload: json.RawMessage(fmt.Sprintf(`{"b":%d,"a":"%s"}`, i, strings.Repeat("x", i*partBytes)))}))
+				Payload: syncrun.RowPayload(fmt.Sprintf(`{"b":%d,"a":"%s"}`, i, strings.Repeat("x", i*partBytes)))}))
 	}
 	return errors.Join(append(errs, to.Seq(40))...)
 }
@@ -56,7 +55,7 @@ func TestSizeIsWhatFillStores(t *testing.T) {
 	}
 
 	// 1 GiB in all, less the room a run needs.
-	row := syncrun.Row{Seq: 1, Kind: syncrun.Doc, CanonicalKey: "k", Payload: json.RawMessage(`"` + strings.Repeat("x", 1<<20) + `"`)}
+	row := syncrun.Row{Seq: 1, Kind: syncrun.Doc, CanonicalKey: "k", Payload: syncrun.RowPayload(`"` + strings.Repeat("x", 1<<20) + `"`)}
 	size = Size{}
 	for range 890 {
 		if err := size.Row(row); err != nil {
@@ -111,7 +110,7 @@ func TestFillStartsOverAndGoesOn(t *testing.T) {
 	if pushed, err := s.Pushed(t.Context()); err != nil || pushed != 11 { // the document of day 3, not that of day 9
 		t.Fatalf("offers documents after %d, %v", pushed, err)
 	}
-	if err := s.For("b").Commit(t.Context(), nil, nil, []syncrun.Row{{Kind: syncrun.Doc, CanonicalKey: "new", Payload: json.RawMessage(`{}`)}}); err != nil {
+	if err := s.For("b").Commit(t.Context(), nil, nil, []syncrun.Row{{Kind: syncrun.Doc, CanonicalKey: "new", Payload: syncrun.RowPayload(`{}`)}}); err != nil {
 		t.Fatal(err)
 	}
 	if rows, err := s.OutboxAfter(t.Context(), syncrun.Doc, 40, 5); err != nil || len(rows) != 1 || rows[0].Seq != 41 {
@@ -123,7 +122,7 @@ func TestFillStartsOverAndGoesOn(t *testing.T) {
 func TestDigestSeesEveryDifference(t *testing.T) {
 	src := []syncread.SourceRef{{Channel: "larksync", Binding: "b", SeenAt: copyTime}}
 	index := syncread.IndexRecord{Key: "k", Kind: "doc", Revision: 2, BodyHash: "h", Updated: copyTime, Sources: src}
-	row := syncrun.Row{Seq: 3, Kind: syncrun.Doc, CanonicalKey: "c", CreatedAt: copyTime, Payload: json.RawMessage(`{"a":1,"b":[1.50,"x"]}`)}
+	row := syncrun.Row{Seq: 3, Kind: syncrun.Doc, CanonicalKey: "c", CreatedAt: copyTime, Payload: syncrun.RowPayload(`{"a":1,"b":[1.50,"x"]}`)}
 	sum := func(change func(cursor *[3]string, at *time.Time, i *syncread.IndexRecord, r *syncrun.Row, last *int64), reversed bool) *Digest {
 		c, at, i, r, last := [3]string{"b", "drive", "v"}, copyTime, index, row, int64(9)
 		i.Sources = slices.Clone(src)
@@ -151,7 +150,7 @@ func TestDigestSeesEveryDifference(t *testing.T) {
 	want := sum(func(C, T, I, R, L) {}, false)
 	for name, change := range map[string]func(C, T, I, R, L){
 		"nothing":               func(C, T, I, R, L) {},
-		"the JSON's writing":    func(_ C, _ T, _ I, r R, _ L) { r.Payload = json.RawMessage(`{"b": [1.50, "\u0078"], "a": 1}`) },
+		"the JSON's writing":    func(_ C, _ T, _ I, r R, _ L) { r.Payload = syncrun.RowPayload(`{"b": [1.50, "\u0078"], "a": 1}`) },
 		"the zone":              func(_ C, at T, _ I, _ R, _ L) { *at = at.In(time.FixedZone("", 3600)) },
 		"a sequence further on": func(_ C, _ T, _ I, _ R, last L) { *last = 10 },
 	} {
@@ -169,7 +168,7 @@ func TestDigestSeesEveryDifference(t *testing.T) {
 		"sources":       func(_ C, _ T, i I, _ R, _ L) { i.Sources = nil },
 		"sequence":      func(_ C, _ T, _ I, r R, _ L) { r.Seq++ },
 		"kind":          func(_ C, _ T, _ I, r R, _ L) { r.Kind = syncrun.Chat },
-		"payload":       func(_ C, _ T, _ I, r R, _ L) { r.Payload = json.RawMessage(`{"a":1,"b":[1.5,"y"]}`) },
+		"payload":       func(_ C, _ T, _ I, r R, _ L) { r.Payload = syncrun.RowPayload(`{"a":1,"b":[1.5,"y"]}`) },
 		"last sequence": func(_ C, _ T, _ I, _ R, last L) { *last = 8 },
 	} {
 		if got := sum(change, false); got.Holds(want) {
