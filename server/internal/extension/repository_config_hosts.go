@@ -123,6 +123,21 @@ func (m *Manifest) repositoryHostsWith(config json.RawMessage) []string {
 	return out
 }
 
+// repositoryHostSources are the contributions of m that claim each host while its configuration is config, in manifest
+// order. A host is one contribution's, as Validate asks of the hosts a manifest names: only a setting can bring two
+// together.
+func (m *Manifest) repositoryHostSources(config json.RawMessage) map[string][]string {
+	out := map[string][]string{}
+	for _, p := range m.RepositoryProviders() {
+		for _, host := range hostsWith(p, config) {
+			if !slices.Contains(out[host], p.ID) {
+				out[host] = append(out[host], p.ID)
+			}
+		}
+	}
+	return out
+}
+
 // repositoryHostsOf are the exact hosts each of extensions claims now, on or off.
 func repositoryHostsOf(extensions map[string]*Extension) map[string][]string {
 	out := make(map[string][]string, len(extensions))
@@ -146,10 +161,18 @@ func repositoryHostClash(id string, hosts []string, held map[string][]string) (h
 	return "", "", false
 }
 
-// checkRepositoryHostClash refuses m with configuration config while another extension holds one of its hosts.
+// checkRepositoryHostClash refuses m with configuration config while another extension holds one of its hosts, or two of
+// its own contributions claim the same one.
 func checkRepositoryHostClash(m *Manifest, config json.RawMessage, held map[string][]string) error {
-	if host, owner, clash := repositoryHostClash(m.ID, m.repositoryHostsWith(config), held); clash {
+	hosts := m.repositoryHostsWith(config)
+	if host, owner, clash := repositoryHostClash(m.ID, hosts, held); clash {
 		return fmt.Errorf("repository_providers: the host %q is already extension %s's", host, owner)
+	}
+	sources := m.repositoryHostSources(config)
+	for _, host := range hosts {
+		if ids := sources[host]; len(ids) > 1 {
+			return fmt.Errorf("repository_providers: the host %q is in both %s and %s", host, ids[0], ids[1])
+		}
 	}
 	return nil
 }
@@ -205,14 +228,16 @@ func sameAddress(a, b string) bool {
 }
 
 // checkRepositoryAddresses refuses an address in next that would take a host from its owner: one Persona reads itself,
-// unless the extension names it in its manifest, or one another extension claims, on or off. An address p has already
-// is not asked about again, so that its other settings can still be saved. Called with r.mu held.
+// unless the extension names it in its manifest, one another extension claims, on or off, or one another contribution of
+// p claims. An address p has already is not asked about again, so that its other settings can still be saved. Called
+// with r.mu held.
 func (r *Registry) checkRepositoryAddresses(p *Extension, next json.RawMessage) error {
 	fields := p.Full.repositoryHostSettings()
 	if len(fields) == 0 {
 		return nil
 	}
 	held := repositoryHostsOf(r.extensions)
+	sources := p.Full.repositoryHostSources(next)
 	for _, field := range fields {
 		address := settingAddress(next, field)
 		host := addressHost(address)
@@ -224,6 +249,9 @@ func (r *Registry) checkRepositoryAddresses(p *Extension, next json.RawMessage) 
 		}
 		if _, owner, clash := repositoryHostClash(p.Record.ID, []string{host}, held); clash {
 			return fieldError(field, i18n.Err("extension-status.repository_address_claimed", i18n.Args{"host": host, "id": owner}))
+		}
+		if len(sources[host]) > 1 {
+			return fieldError(field, i18n.Err("extension-status.repository_address_twice", i18n.Args{"host": host}))
 		}
 	}
 	return nil

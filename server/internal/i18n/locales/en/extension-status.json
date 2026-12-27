@@ -96,6 +96,7 @@
   "read_only": "{id} is defined in manager.json. Edit it there or in the admin page",
   "repository_address_reserved": "{host} is read by Persona itself. Enter the address of your own instance",
   "repository_address_claimed": "{host} already belongs to the extension {id}. Change it there first",
+  "repository_address_twice": "{host} is already used by another repository source of this extension. Enter a different address",
   "repository_address_moved": "The address changed, so its saved secrets were deleted and the extension was switched off. Enter the secret for the new address, check the permissions, then switch it on again",
   "repository_address_warning": "Changing this address deletes the extension's saved secrets and switches it off until you switch it on again",
   "upgrade_not_installed": "Extension {id} is not installed (built-in extensions and those in manager.json cannot be upgraded)",

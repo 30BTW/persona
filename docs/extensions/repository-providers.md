@@ -40,8 +40,10 @@ GitHub and GitLab stay built in and work exactly as before (`server/internal/ass
     the program's business. No address, an `http` one (an instance on this machine) or an IP address claims nothing, and
     the extension's other features go on.
   - An address on a reserved host that the manifest does not name, or on a host another extension claims (from its
-    manifest or its settings, on or off), is refused on that field (400 `invalid_config`) and nothing is saved. A package
-    that names a host held through another extension's settings fails the preview, the install and the upgrade.
+    manifest or its settings, on or off), is refused on that field (400 `invalid_config`) and nothing is saved. So is one
+    on a host another contribution of the same manifest claims. A package that names a host held through another
+    extension's settings, or whose own contributions would share a host with the saved address, fails the preview, the
+    install and the upgrade.
   - The digest holds `config:<field>`, not the address. The install and upgrade pages and the extension's page name the
     setting and the host there now.
   - **Another address is agreed to again**: an address with another host or port, or none, deletes the extension's fixed

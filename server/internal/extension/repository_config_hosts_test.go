@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"pgregory.net/rapid"
+
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -363,4 +365,125 @@ func TestRepositoryHostSettingStoredReservedHost(t *testing.T) {
 	if got := claimedBy(again, "github.com"); got != "" {
 		t.Errorf("claimed by %s", got)
 	}
+}
+
+// twoSources makes id an extension with two sources: one on hosts of its own, one on the address in instance_url.
+func twoSources(id string, hosts ...string) func(map[string]any) {
+	return func(m map[string]any) {
+		selfHosted(id)(m)
+		repositoryContrib(repositoryItem(id, hosts...), repositoryItem(id+"-own", "config:instance_url"))(m)
+	}
+}
+
+// One host is one source's inside an extension too (#38391): an address on the host another of its sources names is
+// refused on its field, and nothing changes.
+func TestRepositoryHostSettingRefusesAHostOfItsOwnManifest(t *testing.T) {
+	ctx := t.Context()
+	r, _, _ := newTestRegistry(t)
+	installWith(t, r, twoSources("acme-code", "code.example.test"))
+	mustSave(t, r, "acme-code", "https://own.example.test")
+	if err := r.SetSecret(ctx, "acme-code", "access_token", "synthetic", "test"); err != nil {
+		t.Fatal(err)
+	}
+	for _, url := range []string{"https://code.example.test", "https://CODE.example.test:8443/git/"} {
+		_, err := r.SetConfigClearing(ctx, "acme-code", address(url), "test")
+		var fe *FieldError
+		if !errors.As(err, &fe) || fe.Path != "instance_url" || !strings.Contains(fe.Message, "code.example.test") {
+			t.Errorf("%s: %v", url, err)
+		}
+	}
+	p := r.Get("acme-code")
+	if own, _ := r.RepositoryProviderForHost("own.example.test"); own.Contribution != "acme-code-own" || !p.Record.Enabled ||
+		!r.SecretsSet(ctx, p)["access_token"] {
+		t.Errorf("a refused address changed something: %+v", p.Record)
+	}
+	// One source may name the host and have its address there: it is still one source's.
+	installWith(t, r, selfHosted("acme-lab", "lab.example.test"))
+	mustSave(t, r, "acme-lab", "https://lab.example.test")
+}
+
+// An upgrade is held to the address already saved: a version whose sources would share it is refused at the preview, and
+// at the commit when the address was saved in between.
+func TestRepositoryHostSettingUpgradeRefusesAHostTwice(t *testing.T) {
+	r, _, _ := newTestRegistry(t)
+	installWith(t, r, func(m map[string]any) {
+		selfHosted("acme-code")(m)
+		repositoryContrib(repositoryItem("acme-code", "old.example.test"))(m)
+	})
+	next := func(m map[string]any) { twoSources("acme-code", "code.example.test")(m); m["version"] = "9.0.0" }
+	early, err := previewWith(t, r, "acme-code", next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustSave(t, r, "acme-code", "https://code.example.test")
+	const why = `the host "code.example.test" is in both acme-code and acme-code-own`
+	if _, err := r.Upgrade(t.Context(), "acme-code", early.ID, early.Digest, "test"); err == nil || !strings.Contains(err.Error(), why) {
+		t.Errorf("commit: %v", err)
+	}
+	if _, err := previewWith(t, r, "acme-code", next); err == nil || !strings.Contains(err.Error(), why) {
+		t.Errorf("preview: %v", err)
+	}
+	if v := r.Get("acme-code").Record.Version; v == "9.0.0" {
+		t.Error("upgraded anyway")
+	}
+}
+
+// Whatever addresses are saved in turn, no host is ever two sources': a save is refused exactly when it would make one
+// so, and an install with those settings is refused with it.
+func TestRepositoryHostSettingOneSourcePerHostProperty(t *testing.T) {
+	names := []string{"a.example.test", "b.example.test", "c.example.test"}
+	fields := []string{"first_url", "second_url"}
+	rapid.Check(t, func(t *rapid.T) {
+		// Each name and each setting is declared by one source or by none, as the manifest's own check asks.
+		declared := make([][]string, 3)
+		for _, h := range append(slices.Clone(names), "config:first_url", "config:second_url") {
+			if i := rapid.IntRange(-1, len(declared)-1).Draw(t, "source of "+h); i >= 0 {
+				declared[i] = append(declared[i], h)
+			}
+		}
+		var items []map[string]any
+		for i, hosts := range declared {
+			if len(hosts) > 0 {
+				items = append(items, repositoryItem([]string{"one", "two", "three"}[i], hosts...))
+			}
+		}
+		raw, _ := json.Marshal(items)
+		m := &Manifest{ID: "acme-code", Contributes: map[string]json.RawMessage{"repository_providers": raw}}
+		p := &Extension{Record: Record{ID: m.ID}, Full: m, Manifest: m}
+		r := &Registry{extensions: map[string]*Extension{m.ID: p}}
+		for range rapid.IntRange(1, 6).Draw(t, "saves") {
+			hostOf := map[string]string{} // the host each setting's address is on, "" when it claims none
+			values := map[string]string{}
+			for _, f := range fields {
+				host := rapid.SampledFrom(append([]string{""}, names...)).Draw(t, f)
+				if host == "" {
+					values[f] = rapid.SampledFrom([]string{"", "http://a.example.test", "https://192.0.2.1"}).Draw(t, f+" without a host")
+					continue
+				}
+				hostOf["config:"+f] = host
+				values[f] = "https://" + rapid.SampledFrom([]string{host, strings.ToUpper(host), host + ".", host + ":8443"}).Draw(t, f+" spelled") +
+					rapid.SampledFrom([]string{"", "/", "/git"}).Draw(t, f+" path")
+			}
+			twice := false
+			for _, name := range names {
+				sources := 0
+				for _, hosts := range declared {
+					if slices.ContainsFunc(hosts, func(h string) bool { return h == name || hostOf[h] == name }) {
+						sources++
+					}
+				}
+				twice = twice || sources > 1
+			}
+			next, _ := json.Marshal(values)
+			if err := r.checkRepositoryAddresses(p, next); (err != nil) != twice {
+				t.Fatalf("save %s with %v: %v, want refused=%v", next, declared, err, twice)
+			}
+			if err := checkRepositoryHostClash(m, next, nil); (err != nil) != twice {
+				t.Fatalf("install %s with %v: %v, want refused=%v", next, declared, err, twice)
+			}
+			if !twice {
+				p.Record.Config = next
+			}
+		}
+	})
 }
