@@ -16,6 +16,8 @@ const state = vi.hoisted(() => {
     calls: [] as { path: string; method?: string; json?: unknown }[],
     accounts: [] as { id: string; email: string; web_url?: string }[],
     messages: {} as Record<number, MailMessage>,
+    flagsHandler: null as null | ((path: string, init?: { method?: string; json?: unknown }) => Promise<unknown>),
+    toasts: [] as { text: string; tone?: string }[],
   };
 });
 
@@ -24,7 +26,7 @@ vi.mock("../../lib/api", async (orig) => ({
   api: vi.fn((path: string, init?: { method?: string; json?: unknown }) => {
     state.calls.push({ path, method: init?.method, json: init?.json });
     if (path === "/mail/accounts") return Promise.resolve({ accounts: state.accounts });
-    if (path.includes("/flags")) return Promise.resolve({ ok: true });
+    if (path.includes("/flags")) return state.flagsHandler ? state.flagsHandler(path, init) : Promise.resolve({ ok: true });
     const match = /\/mail\/messages\/[^/]+\/(\d+)/.exec(path);
     if (match) {
       const uid = Number(match[1]);
@@ -33,6 +35,16 @@ vi.mock("../../lib/api", async (orig) => ({
     return Promise.resolve({});
   }),
 }));
+vi.mock("../../ui/atoms", async (orig) => {
+  const actual = await orig<typeof import("../../ui/atoms")>();
+  return {
+    ...actual,
+    toast: vi.fn((text: string, tone?: "ok" | "error") => {
+      state.toasts.push({ text, tone });
+      return actual.toast(text, tone);
+    }),
+  };
+});
 vi.mock("../../lib/translate", async (orig) => ({
   ...(await orig<typeof import("../../lib/translate")>()),
   useTranslatePrefs: () => ({ enabled: false, target: "en" }),
@@ -68,6 +80,8 @@ beforeEach(async () => {
   await initI18n("en");
   resetMailForTests();
   state.calls = [];
+  state.flagsHandler = null;
+  state.toasts = [];
   state.accounts = [{ id: "acc", email: "me@example.com", web_url: "https://mail.google.com/mail/u/?authuser=me%40example.com" }];
   state.messages = {
     101: {
@@ -217,5 +231,120 @@ describe("FullMailBody actions and safety", () => {
     expect(isExactMailDeepLink("https://mail.google.com/mail/u/?authuser=a%40b.com#search/rfc822msgid%3Ax")).toBe(true);
     expect(isExactMailDeepLink("https://mail.qq.com")).toBe(false);
     expect(mailProviderName("https://mail.feishu.cn")).toBe("Feishu Mail");
+  });
+
+  it("fences rapid double-clicks on Mark as read to a single POST /flags call", async () => {
+    let resolveFlags!: () => void;
+    state.flagsHandler = () => new Promise<unknown>((resolve) => {
+      resolveFlags = () => resolve({ ok: true });
+    });
+
+    await act(async () => root.render(<FullMailBody item={mailItem([101])} />));
+    await flush();
+
+    const markBtn = host.querySelector<HTMLButtonElement>('[data-testid="mail-mark-read"]')!;
+    expect(markBtn).not.toBeNull();
+
+    // Two synchronous clicks before React commits the busy state must issue only one flag write.
+    await act(async () => {
+      markBtn.click();
+      markBtn.click();
+    });
+
+    expect(state.calls.filter((c) => c.path.includes("/flags"))).toHaveLength(1);
+    resolveFlags();
+    await flush();
+
+    expect(state.toasts).toHaveLength(1);
+    expect(state.toasts[0].tone).toBe("ok");
+    expect(host.querySelector('[data-testid="mail-mark-read"]')).toBeNull();
+  });
+
+  it("re-enables Mark as read for retry after a failed POST /flags call", async () => {
+    let attempt = 0;
+    state.flagsHandler = () => {
+      attempt += 1;
+      if (attempt === 1) return Promise.reject(new Error("temporary failure"));
+      return Promise.resolve({ ok: true });
+    };
+
+    await act(async () => root.render(<FullMailBody item={mailItem([101])} />));
+    await flush();
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="mail-mark-read"]')!.click());
+    await flush();
+    expect(state.toasts).toHaveLength(1);
+    expect(state.toasts[0].tone).toBe("error");
+
+    const retryBtn = host.querySelector<HTMLButtonElement>('[data-testid="mail-mark-read"]')!;
+    expect(retryBtn).not.toBeNull();
+    expect(retryBtn.disabled).toBe(false);
+    await act(async () => retryBtn.click());
+    await flush();
+    expect(state.calls.filter((c) => c.path.includes("/flags"))).toHaveLength(2);
+    expect(host.querySelector('[data-testid="mail-mark-read"]')).toBeNull();
+  });
+
+  it("tracks in-flight markRead independently per thread message across switches", async () => {
+    state.messages[100] = { ...state.messages[100], seen: false };
+    const resolvers = new Map<string, () => void>();
+    state.flagsHandler = (path) => new Promise<unknown>((resolve) => {
+      resolvers.set(path, () => resolve({ ok: true }));
+    });
+
+    await act(async () => root.render(<FullMailBody item={mailItem([100, 101])} />));
+    await flush();
+
+    // Start marking uid 101 read, then switch to uid 100 and start marking uid 100 read.
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="mail-mark-read"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="mail-thread-prev"]')!.click());
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="mail-mark-read"]')!.click());
+
+    // Switch back to uid 101 while its request is still pending: its busy state must remain intact and clicks must be ignored.
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="mail-thread-next"]')!.click());
+    await flush();
+    const markBtn101 = host.querySelector<HTMLButtonElement>('[data-testid="mail-mark-read"]')!;
+    expect(markBtn101).not.toBeNull();
+    expect(markBtn101.disabled).toBe(true);
+    await act(async () => markBtn101.click());
+
+    expect(state.calls.filter((c) => c.path === "/mail/messages/acc/101/flags")).toHaveLength(1);
+    expect(state.calls.filter((c) => c.path === "/mail/messages/acc/100/flags")).toHaveLength(1);
+
+    resolvers.get("/mail/messages/acc/101/flags")!();
+    resolvers.get("/mail/messages/acc/100/flags")!();
+    await flush();
+    expect(host.querySelector('[data-testid="mail-mark-read"]')).toBeNull();
+  });
+
+  it("suppresses stale toast and state updates when unmounted while Mark as read is in flight", async () => {
+    let resolveFlags!: () => void;
+    let rejectFlags!: (err: Error) => void;
+    let attempt = 0;
+    state.flagsHandler = () => new Promise<unknown>((resolve, reject) => {
+      attempt += 1;
+      if (attempt === 1) resolveFlags = () => resolve({ ok: true });
+      else rejectFlags = reject;
+    });
+
+    // 1. Unmount before success settles.
+    await act(async () => root.render(<FullMailBody item={mailItem([101])} />));
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="mail-mark-read"]')!.click());
+    await act(async () => root.unmount());
+    resolveFlags();
+    await flush();
+    expect(state.toasts).toEqual([]);
+
+    // 2. Remount and unmount before failure settles.
+    root = createRoot(host);
+    await act(async () => root.render(<FullMailBody item={mailItem([101])} />));
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="mail-mark-read"]')!.click());
+    await act(async () => root.unmount());
+    rejectFlags(new Error("network failed"));
+    await flush();
+    expect(state.toasts).toEqual([]);
   });
 });

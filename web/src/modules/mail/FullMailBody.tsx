@@ -37,8 +37,11 @@ export function FullMailBody({ item, onLatest }: { item: InboxItem; onLatest?: (
   const [loaded, setLoaded] = useState<{ key: string; msg: MailMessage } | null>(null);
   const [fetchError, setFetchError] = useState<{ key: string; text: string } | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
-  const [markingSeenKey, setMarkingSeenKey] = useState<string | null>(null);
+  const [markingSeenKeys, setMarkingSeenKeys] = useState<Record<string, boolean>>({});
   const [markedSeenKeys, setMarkedSeenKeys] = useState<Record<string, boolean>>({});
+  const mountedRef = useRef(true);
+  const markingSeenRef = useRef(new Set<string>());
+  const markedSeenRef = useRef(new Set<string>());
   const [preferPlainByKey, setPreferPlainByKey] = useState<Record<string, boolean>>({});
   // "Reply" open: its template & draft key captured on open so incoming thread updates never discard or reassign it (#4563).
   const [replying, setReplying] = useState<{ item: string; draftKey: string; initial: ComposeDraft } | null>(null);
@@ -53,6 +56,13 @@ export function FullMailBody({ item, onLatest }: { item: InboxItem; onLatest?: (
   const error = fetchError?.key === msgKey ? fetchError.text : "";
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (uid === undefined || !path) return;
     let live = true;
     let releaseBody: (() => void) | undefined;
@@ -65,6 +75,8 @@ export function FullMailBody({ item, onLatest }: { item: InboxItem; onLatest?: (
         if (!live) return;
         setLoaded({ key: requestKey, msg: r.message });
         if (typeof r.message?.seen === "boolean") {
+          if (r.message.seen) markedSeenRef.current.add(requestKey);
+          else markedSeenRef.current.delete(requestKey);
           setMarkedSeenKeys((prev) => ({ ...prev, [requestKey]: r.message.seen === true }));
         }
         // Only register the newest thread UID for AI handoff (handoff-content indexes by item.mail.uids.at(-1)).
@@ -188,21 +200,33 @@ export function FullMailBody({ item, onLatest }: { item: InboxItem; onLatest?: (
   const canToggleFormat = !shown && hasHTML && hasText;
   const markedSeen = msg.seen === true || Boolean(markedSeenKeys[msgKey]);
   const showMarkRead = msg.seen === false && !markedSeen;
-  const markingSeen = markingSeenKey === msgKey;
+  const markingSeen = Boolean(markingSeenKeys[msgKey]);
 
   const markRead = async () => {
     const targetKey = msgKey;
     const targetUid = uid;
-    if (markingSeenKey === targetKey) return;
-    setMarkingSeenKey(targetKey);
+    if (!targetKey || targetUid === undefined || markingSeenRef.current.has(targetKey) || markedSeenRef.current.has(targetKey)) return;
+    markingSeenRef.current.add(targetKey);
+    setMarkingSeenKeys((prev) => (prev[targetKey] ? prev : { ...prev, [targetKey]: true }));
     try {
       await setMailSeen(m.account_id, targetUid, mailbox, true, manager);
+      markedSeenRef.current.add(targetKey);
+      if (!mountedRef.current) return;
       setMarkedSeenKeys((prev) => ({ ...prev, [targetKey]: true }));
       toast(t("inbox-inboxbodies.marked_read"), "ok");
     } catch (e) {
+      if (!mountedRef.current) return;
       toast(t("inbox-inboxbodies.mark_read_failed", { error: errorText(e) }), "error");
     } finally {
-      setMarkingSeenKey((cur) => (cur === targetKey ? null : cur));
+      markingSeenRef.current.delete(targetKey);
+      if (mountedRef.current) {
+        setMarkingSeenKeys((prev) => {
+          if (!prev[targetKey]) return prev;
+          const next = { ...prev };
+          delete next[targetKey];
+          return next;
+        });
+      }
     }
   };
 
