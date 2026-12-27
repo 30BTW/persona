@@ -181,7 +181,11 @@ func collectSearch(ctx context.Context, c *client, query string, collectionID in
 			return nil, false, err
 		}
 		items = append(items, res.links...)
-		if len(res.links) == 0 || !res.hasMore || seen[res.nextCursor] {
+		// Stop only when the server signals the end (no positive nextCursor) or
+		// repeats a cursor. An empty page with a fresh positive cursor still
+		// advances: a concurrent deletion or server-side filter can empty one
+		// page without ending the result set.
+		if !res.hasMore || seen[res.nextCursor] {
 			return items, false, nil
 		}
 		seen[res.nextCursor] = true

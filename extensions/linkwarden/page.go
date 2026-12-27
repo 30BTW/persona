@@ -190,23 +190,28 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	}}}
 	seenLinks := map[int64]bool{}
 	rendered := 0
+	droppedValid := false
 	for _, item := range items {
 		if item.ID <= 0 || seenLinks[item.ID] {
 			continue
 		}
 		seenLinks[item.ID] = true
+		if rendered >= maxViewLinks {
+			// A valid unique row exists beyond the view budget. Remember it even
+			// when the server reports no next page, so the footer discloses the
+			// drop instead of silently hiding it.
+			droppedValid = true
+			continue
+		}
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "link-" + strconv.FormatInt(item.ID, 10), Title: clipText(linkTitle(item), 2000), Subtitle: clipText(item.URL, 2000), Action: &wire.Action{ID: "detail", Values: map[string]string{"id": strconv.FormatInt(item.ID, 10)}}})
 		rendered++
-		if rendered >= maxViewLinks {
-			break
-		}
 	}
 
 	// Record the real number of bookmark rows before adding the empty state, so
 	// the empty component is never counted as a row.
 	shown := rendered
 	atPageCap := pagesWanted >= maxSearchPages
-	hardCut := serverMore && (atPageCap || shown >= maxViewLinks)
+	hardCut := droppedValid || (serverMore && (atPageCap || shown >= maxViewLinks))
 	moreOffered := serverMore && !atPageCap && shown < maxViewLinks
 
 	switch {

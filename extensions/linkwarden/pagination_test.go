@@ -164,6 +164,80 @@ func TestShownZeroWithMoreUsesCountFreeEmpty(t *testing.T) {
 	}
 }
 
+func TestFinalPageOverViewLimitShowsFooterWithoutMore(t *testing.T) {
+	// One final search page carrying more valid links than the view budget,
+	// with no nextCursor: the omitted links must still produce a truncation
+	// footer, and there must be no dead Load more.
+	var body strings.Builder
+	body.WriteString(`{"data":{"links":[`)
+	for id := 1; id <= maxViewLinks+1; id++ {
+		if id > 1 {
+			body.WriteByte(',')
+		}
+		fmt.Fprintf(&body, `{"id":%d,"name":"L%d","url":"https://example.com/%d"}`, id, id, id)
+	}
+	body.WriteString(`],"nextCursor":null}}`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/search" {
+			fmt.Fprint(w, body.String())
+			return
+		}
+		fmt.Fprint(w, `{"response":[]}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	a := &app{client: newClient(srv.URL, testKey), receipts: newWriteStore("")}
+	v, err := a.page(context.Background(), uiRequest("en", 6), pageState{Mode: "list", Pages: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(v); err != nil {
+		t.Fatal(err)
+	}
+	rows := 0
+	for _, item := range v.Sections[0].Items {
+		if item.Type == wire.ComponentRow {
+			rows++
+		}
+	}
+	if rows != maxViewLinks {
+		t.Fatalf("rows=%d want %d", rows, maxViewLinks)
+	}
+	if v.Sections[0].More != nil {
+		t.Fatal("More must be hidden on the final page even when rows were dropped")
+	}
+	if v.Sections[0].Footer == "" {
+		t.Fatal("dropped valid links on the final page must show a truncation footer")
+	}
+	if !strings.Contains(v.Sections[0].Footer, strconv.Itoa(maxViewLinks)) {
+		t.Fatalf("footer %q should state the shown count %d", v.Sections[0].Footer, maxViewLinks)
+	}
+}
+
+func TestEmptyPageWithNewPositiveCursorContinues(t *testing.T) {
+	rec := &cursorRequestRecorder{}
+	srv := cursorServer(t, map[int]string{
+		0:  `{"data":{"links":[],"nextCursor":50}}`,
+		50: `{"data":{"links":[{"id":1},{"id":2}],"nextCursor":null}}`,
+	}, rec)
+	c := newClient(srv.URL, testKey)
+
+	items, serverMore, err := collectSearch(context.Background(), c, "", 0, maxSearchPages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if serverMore {
+		t.Fatal("walk should end after the page carrying a null cursor")
+	}
+	if len(items) != 2 {
+		t.Fatalf("items=%d want 2 bookmarks from the page after the empty one", len(items))
+	}
+	if len(rec.cursors) != 2 || rec.cursors[0] != 0 || rec.cursors[1] != 50 {
+		t.Fatalf("cursors=%v want [0 50] with no early stop", rec.cursors)
+	}
+}
+
 func TestDraftIDBoundRejectsOverlongUIRequest(t *testing.T) {
 	base := pageState{Mode: "detail", LinkID: 101}
 	ok := base
