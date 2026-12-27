@@ -281,9 +281,9 @@ func newTestHubWithDeployCtx(t *testing.T, deployCtx context.Context) *Hub {
 	h.push.hubID = h.hubID
 	h.push.onZeroAccepted = h.pushZeroAccepted
 	h.upd = newUpdater(h)
-	h.upd.dir = filepath.Join(cfg.dir, "update")
-	h.upd.exec = func(string) error { return errors.New("exec is not run in tests") }
-	h.upd.startWatch = func(string, string) error { return nil }
+	h.upd.Dir = filepath.Join(cfg.dir, "update")
+	h.upd.Exec = func(string) error { return errors.New("exec is not run in tests") }
+	h.upd.StartWatch = func(string, string) error { return nil }
 	h.startHelloWriters()
 	t.Cleanup(h.stopHelloWriters)
 	return h

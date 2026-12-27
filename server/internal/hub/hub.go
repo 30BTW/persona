@@ -382,12 +382,12 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 	h.upd = newUpdater(h)
 	h.upd.controlledBoot = controlled
 	h.upd.requestCutoverStop = requestStop
-	h.upd.setConfirmed(!updating) // an update under way is confirmed by this process (its watchdog waits for that)
-	h.upd.logSource()
+	h.upd.SetConfirmed(!updating) // an update under way is confirmed by this process (its watchdog waits for that)
+	h.upd.LogSource()
 	var replayCutover func()
 	if controlled != nil {
 		var err error
-		replayCutover, err = h.upd.executeControlled(stop, *controlled)
+		replayCutover, err = h.upd.ExecuteControlled(stop, *controlled)
 		if err != nil {
 			return err
 		}
@@ -408,7 +408,7 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 			if !h.stopping.Load() {
 				stopped = errors.Join(stopped, errors.New("controlled switch requires a planned Hub shutdown"))
 			}
-			runErr = errors.Join(runErr, h.upd.finishControlledShutdown(*p, errors.Join(runErr, stopped)))
+			runErr = errors.Join(runErr, h.upd.FinishControlledShutdown(*p, errors.Join(runErr, stopped)))
 		}
 	}()
 	h.store = database

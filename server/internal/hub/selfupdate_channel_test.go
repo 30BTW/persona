@@ -32,7 +32,7 @@ func TestWebDevelopmentBuildChecksReleaseAndBeta(t *testing.T) {
 			h := newTestHub(t)
 			h.version = "web-dev-fixture"
 			h.build = update.Make(h.version, update.Release, "202611171200", "")
-			h.upd.settings.Source = "web-dev"
+			h.upd.Settings.Source = "web-dev"
 			manifest := update.Manifest{
 				Version: tc.version, Build: 202611161200, Channel: tc.source, Edition: h.build.Edition.Marker(),
 				Files: map[string]update.File{"linux-amd64": {Name: "personad-linux-amd64.gz"}},
@@ -41,7 +41,7 @@ func TestWebDevelopmentBuildChecksReleaseAndBeta(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			h.upd.client = &http.Client{Transport: updateLoopTransport(func(r *http.Request) (*http.Response, error) {
+			h.upd.Client = &http.Client{Transport: updateLoopTransport(func(r *http.Request) (*http.Response, error) {
 				if want := tc.url + "/" + update.FeedName(h.build.Edition); r.Method != http.MethodGet || r.URL.String() != want {
 					t.Errorf("feed request = %s %s, want GET %s", r.Method, r.URL, want)
 					return nil, http.ErrNotSupported
@@ -73,7 +73,7 @@ func TestBetaSettingsPersistAndInvalidateTheOtherChannel(t *testing.T) {
 	h := newTestHub(t)
 	h.build = update.Make("v1", update.Release, "202611171200", "https://github.com/nwverse/persona/releases/latest/download")
 	h.store = &settingsStore{vals: map[string][]byte{}}
-	h.upd.release = &update.Published{Manifest: &update.Manifest{Version: "0.7.0", Build: 1}}
+	h.upd.Release = &update.Published{Manifest: &update.Manifest{Version: "0.7.0", Build: 1}}
 	srv := httptest.NewServer(h.routes())
 	defer srv.Close()
 	call := func(body string) (int, updateView) {
@@ -90,7 +90,7 @@ func TestBetaSettingsPersistAndInvalidateTheOtherChannel(t *testing.T) {
 	if code != http.StatusOK || view.Source != update.ChannelBeta || !strings.HasSuffix(view.UpdateURL, "/releases/download/beta-channel") {
 		t.Fatalf("beta selection: %d %+v", code, view)
 	}
-	if h.upd.release != nil {
+	if h.upd.Release != nil {
 		t.Fatal("kept the stable candidate after choosing beta")
 	}
 	var saved updateSettings
@@ -100,11 +100,11 @@ func TestBetaSettingsPersistAndInvalidateTheOtherChannel(t *testing.T) {
 	if got := h.androidUpdateDir(); !strings.HasSuffix(got, "apps/android/beta") {
 		t.Fatalf("Android beta cache: %q", got)
 	}
-	h.upd.release = &update.Published{Manifest: &update.Manifest{Version: "0.7.0-beta.1", Build: 2}}
+	h.upd.Release = &update.Published{Manifest: &update.Manifest{Version: "0.7.0-beta.1", Build: 2}}
 	if code, view = call(`{"source":"release"}`); code != http.StatusOK || view.Source != "release" || !strings.HasSuffix(view.UpdateURL, "/releases/latest/download") {
 		t.Fatalf("stable rollback: %d %+v", code, view)
 	}
-	if h.upd.release != nil || h.androidUpdateDir() == "" || strings.HasSuffix(h.androidUpdateDir(), "/beta") {
+	if h.upd.Release != nil || h.androidUpdateDir() == "" || strings.HasSuffix(h.androidUpdateDir(), "/beta") {
 		t.Fatal("kept beta state after returning to stable")
 	}
 }
@@ -112,13 +112,13 @@ func TestBetaSettingsPersistAndInvalidateTheOtherChannel(t *testing.T) {
 func TestBetaInstallSourcePinsTheSelectedImmutableTag(t *testing.T) {
 	h := newTestHub(t)
 	h.build = update.Make("v1", update.Release, "202611171200", "https://github.com/nwverse/persona/releases/latest/download")
-	h.upd.settings.Source = update.ChannelBeta
+	h.upd.Settings.Source = update.ChannelBeta
 	m := &update.Manifest{Version: "0.7.0-beta.1", Channel: update.ChannelBeta}
-	source, err := h.upd.installSource(m)
+	source, err := h.upd.InstallSource(m)
 	if err != nil || source.URL != "https://github.com/nwverse/persona/releases/download/v0.7.0-beta.1" {
 		t.Fatalf("beta install source %q, %v", source.URL, err)
 	}
-	if _, err := h.upd.installSource(&update.Manifest{Version: "0.7.0"}); err == nil {
+	if _, err := h.upd.InstallSource(&update.Manifest{Version: "0.7.0"}); err == nil {
 		t.Fatal("accepted a stable manifest for a beta install")
 	}
 }
@@ -134,13 +134,13 @@ func TestBetaSettingsRejectCustomSourcesAndBusySwitches(t *testing.T) {
 		w := httptest.NewRecorder()
 		srv.Config.Handler.ServeHTTP(w, req)
 		srv.Close()
-		if w.Code != http.StatusConflict || h.upd.settings.Source == update.ChannelBeta {
+		if w.Code != http.StatusConflict || h.upd.Settings.Source == update.ChannelBeta {
 			t.Fatalf("custom source %s: %d", custom, w.Code)
 		}
 	}
 	h := newTestHub(t)
 	h.build = update.Make("v1", update.Release, "202611171200", "https://github.com/nwverse/persona/releases/latest/download")
-	h.upd.settings.Source, h.upd.running = update.ChannelBeta, true
+	h.upd.Settings.Source, h.upd.Running = update.ChannelBeta, true
 	srv := httptest.NewServer(h.routes())
 	defer srv.Close()
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/hub/update/settings", strings.NewReader(`{"source":"release"}`))
@@ -148,7 +148,7 @@ func TestBetaSettingsRejectCustomSourcesAndBusySwitches(t *testing.T) {
 	req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w := httptest.NewRecorder()
 	srv.Config.Handler.ServeHTTP(w, req)
-	if w.Code != http.StatusConflict || h.upd.settings.Source != update.ChannelBeta {
+	if w.Code != http.StatusConflict || h.upd.Settings.Source != update.ChannelBeta {
 		t.Fatalf("busy switch: %d", w.Code)
 	}
 }
@@ -158,8 +158,8 @@ func TestFreshReleaseDoesNotOverwriteSwitchedChannelOrRace(t *testing.T) {
 	h.version = "0.7.0"
 	h.build = update.Make(h.version, update.Release, "202611171200", "https://github.com/nwverse/persona/releases/latest/download")
 	h.store = &settingsStore{vals: map[string][]byte{}}
-	h.upd.settings.Source = update.ChannelBeta
-	h.upd.loaded = true
+	h.upd.Settings.Source = update.ChannelBeta
+	h.upd.Loaded = true
 	manifest := update.Manifest{
 		Version: "0.9.0-beta.1", Build: 202612011200, Channel: update.ChannelBeta, Edition: h.build.Edition.Marker(),
 		Files: map[string]update.File{"linux-amd64": {Name: "personad-linux-amd64.gz"}},
@@ -171,7 +171,7 @@ func TestFreshReleaseDoesNotOverwriteSwitchedChannelOrRace(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
-	h.upd.client = &http.Client{Transport: updateLoopTransport(func(r *http.Request) (*http.Response, error) {
+	h.upd.Client = &http.Client{Transport: updateLoopTransport(func(r *http.Request) (*http.Response, error) {
 		once.Do(func() {
 			close(entered)
 			<-release
@@ -204,7 +204,7 @@ func TestFreshReleaseDoesNotOverwriteSwitchedChannelOrRace(t *testing.T) {
 		t.Fatal("freshRelease did not finish")
 	}
 
-	view := h.upd.view()
+	view := h.upd.View()
 	if view.Source != "release" {
 		t.Fatalf("source = %q, want release", view.Source)
 	}
@@ -221,8 +221,8 @@ func TestSyncAndroidConcurrentChannelSwitchNoRace(t *testing.T) {
 	h.version = "0.7.0"
 	h.build = update.Make(h.version, update.Release, "202611171200", "https://github.com/nwverse/persona/releases/latest/download")
 	h.store = &settingsStore{vals: map[string][]byte{}}
-	h.upd.loaded = true
-	h.upd.client = &http.Client{Transport: updateLoopTransport(func(r *http.Request) (*http.Response, error) {
+	h.upd.Loaded = true
+	h.upd.Client = &http.Client{Transport: updateLoopTransport(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
 	})}
 	handler := h.routes()
@@ -239,7 +239,7 @@ func TestSyncAndroidConcurrentChannelSwitchNoRace(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				h.upd.syncAndroid(t.Context())
+				h.upd.SyncAndroid(t.Context())
 			}
 		}
 	}()
@@ -267,7 +267,7 @@ func TestCheckModeMidCheckRecoveryFailureClearsCheckingState(t *testing.T) {
 	h := newTestHub(t)
 	h.version = "0.7.0"
 	h.build = update.Make(h.version, update.Release, "202611171200", "https://github.com/nwverse/persona/releases/latest/download")
-	h.upd.dir = filepath.Join(t.TempDir(), "update")
+	h.upd.Dir = filepath.Join(t.TempDir(), "update")
 	manifest := update.Manifest{
 		Version: "0.7.0", Build: 202611171200, Channel: update.ChannelStable, Edition: h.build.Edition.Marker(),
 		Files: map[string]update.File{"linux-amd64": {Name: "personad-linux-amd64.gz"}},
@@ -278,9 +278,9 @@ func TestCheckModeMidCheckRecoveryFailureClearsCheckingState(t *testing.T) {
 	}
 	var store installupgrade.InstallState
 	var attemptID installupgrade.AttemptID
-	h.upd.client = &http.Client{Transport: updateLoopTransport(func(r *http.Request) (*http.Response, error) {
+	h.upd.Client = &http.Client{Transport: updateLoopTransport(func(r *http.Request) (*http.Response, error) {
 		var p update.Pending
-		store, p = prepareControlledAttempt(t, h.upd.dir)
+		store, p = prepareControlledAttempt(t, h.upd.Dir)
 		attemptID, _ = installupgrade.ParseAttemptID(p.ControlledAttempt)
 		if err := store.MarkMayCommit(attemptID); err != nil {
 			t.Errorf("MarkMayCommit: %v", err)
@@ -291,16 +291,16 @@ func TestCheckModeMidCheckRecoveryFailureClearsCheckingState(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
 	})}
 
-	if _, err := h.upd.check(t.Context()); !errors.Is(err, errUpgradeRecovery) {
+	if _, err := h.upd.Check(t.Context()); !errors.Is(err, errUpgradeRecovery) {
 		t.Fatalf("check err = %v, want errUpgradeRecovery", err)
 	}
 	if err := store.Resolve(attemptID); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.upd.admitUpdate(); err != nil {
+	if err := h.upd.AdmitUpdate(); err != nil {
 		t.Fatalf("admitUpdate after resolve: %v", err)
 	}
-	if got := h.upd.view().State; got != "idle" {
+	if got := h.upd.View().State; got != "idle" {
 		t.Fatalf("state after mid-check recovery resolved = %q, want idle (stuck checking)", got)
 	}
 }

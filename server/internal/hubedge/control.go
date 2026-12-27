@@ -63,7 +63,7 @@ const (
 	MsgReady       = "ready"     // listening on its sockets: the route may move to it
 	MsgFailed      = "failed"    // could not start (Reason); it exits
 	MsgSwitch      = "switch"    // the active slot asks to be replaced by Binary (Kind update or rollback)
-	MsgConfirmed   = "confirmed" // the update this slot is the result of is confirmed (selfupdate.go confirm)
+	MsgConfirmed   = "confirmed" // the update this slot is the result of is confirmed (updateprogram/coordinator.go Confirm)
 	MsgRefreshEdge = "refresh_edge"
 	MsgIdle        = "idle" // reply to ask_idle: Seq, OK (true when still idle, false when busy)
 

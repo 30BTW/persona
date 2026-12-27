@@ -69,7 +69,7 @@ var degradationCodes = map[string]bool{
 	"child_extensions_restarted": true, "stage_b_failed": true, "epoch_fence_absent": true, "fallback_restart": true,
 }
 
-// hubStates maps the hub's update states (hub/selfupdate.go) onto the state closed set.
+// hubStates maps the hub's update states (hub/updateprogram/coordinator.go) onto the state closed set.
 var hubStates = map[string]assistantwire.SwitchState{
 	"idle": StateNotNeeded, "checking": StatePending, "available": StatePending,
 	"downloading": StatePreparing, "resolving": StatePreparing, "building": StatePreparing,
@@ -91,7 +91,7 @@ type HubInput struct {
 	degraded []string
 }
 
-// NewHubInput is the hub's own update: its state (hub/selfupdate.go's), the versions it moves between, the §11
+// NewHubInput is the hub's own update: its state (hub/updateprogram/coordinator.go's), the versions it moves between, the §11
 // blockers the update is waiting on and the §9 paths this update took (degraded). Conversation refs carry the
 // session id; a node-level blocker has no refs.
 func NewHubInput(state string, from, to assistantwire.SwitchVersion, blockers []assistantwire.SwitchBlock, degraded []string) HubInput {

@@ -32,11 +32,11 @@ func TestDevelopmentBackupBrowseRoutes(t *testing.T) {
 		t.Run(tc.operation, func(t *testing.T) {
 			h := newTestHub(t)
 			u := h.upd
-			u.loaded, u.settings.Source = true, "web-dev"
-			u.target = func() (string, error) { return filepath.Join(h.cfg.dir, "personad"), nil }
+			u.Loaded, u.Settings.Source = true, "web-dev"
+			u.Target = func() (string, error) { return filepath.Join(h.cfg.dir, "personad"), nil }
 			h.cfg.DatabaseURL = "fixture-private-connection"
 			const path = "data/Notes & Plans"
-			u.devRun = func(_ context.Context, cfg *update.DevelopmentConfig, _, operation string, input map[string]any, result any, resume func(), report func(update.DevelopmentProgress)) error {
+			u.DevRun = func(_ context.Context, cfg *update.DevelopmentConfig, _, operation string, input map[string]any, result any, resume func(), report func(update.DevelopmentProgress)) error {
 				if operation != tc.operation || input["path"] != path || input["runtime"] != h.cfg.dir ||
 					resume != nil || report != nil || !cfg.Backup.Builtin {
 					t.Fatal("route passed an unexpected inspection request")
@@ -75,9 +75,9 @@ func TestDevelopmentBackupBrowseRoutes(t *testing.T) {
 func TestDevelopmentBackupBrowseRoutesRequireCredentialsAndAvailableConfig(t *testing.T) {
 	h := newTestHub(t)
 	u := h.upd
-	u.loaded, u.settings.Source = true, "release"
+	u.Loaded, u.Settings.Source = true, "release"
 	h.cfg.Token = "fixture-full-token"
-	u.target = func() (string, error) { return filepath.Join(h.cfg.dir, "personad"), nil }
+	u.Target = func() (string, error) { return filepath.Join(h.cfg.dir, "personad"), nil }
 	mux := updateTestMux(u)
 	handler := h.auth(mux)
 	for _, path := range []string{"/api/v1/hub/update/backup-scope", "/api/v1/hub/update/backups/" + browseBackupID + "/entries"} {
@@ -90,7 +90,7 @@ func TestDevelopmentBackupBrowseRoutesRequireCredentialsAndAvailableConfig(t *te
 			token string
 			want  int
 		}{{"", http.StatusUnauthorized}, {h.cfg.Token, http.StatusConflict}} {
-			u.devRun = func(context.Context, *update.DevelopmentConfig, string, string, map[string]any, any, func(), func(update.DevelopmentProgress)) error {
+			u.DevRun = func(context.Context, *update.DevelopmentConfig, string, string, map[string]any, any, func(), func(update.DevelopmentProgress)) error {
 				t.Fatal("unauthorized or unconfigured request reached the helper")
 				return nil
 			}
@@ -112,7 +112,7 @@ func TestDevelopmentBackupBrowseRoutesRequireCredentialsAndAvailableConfig(t *te
 		}
 	}
 
-	u.settings.Source = "web-dev"
+	u.Settings.Source = "web-dev"
 	h.cfg.Update.Development = &update.DevelopmentConfig{
 		Backup: update.DevelopmentBackupConfig{Quiesce: []string{"pause"}},
 	}
@@ -130,7 +130,7 @@ func TestDevelopmentBackupBrowseRoutesRequireCredentialsAndAvailableConfig(t *te
 			t.Errorf("ambiguous or malformed query: %d: %s", w.Code, w.Body.String())
 		}
 	}
-	u.devRun = func(context.Context, *update.DevelopmentConfig, string, string, map[string]any, any, func(), func(update.DevelopmentProgress)) error {
+	u.DevRun = func(context.Context, *update.DevelopmentConfig, string, string, map[string]any, any, func(), func(update.DevelopmentProgress)) error {
 		return errors.New("fixture-private-connection")
 	}
 	w = httptest.NewRecorder()

@@ -33,18 +33,18 @@ func TestUpdateSourceFromHubJSON(t *testing.T) {
 	h, _, _, _ := updatingHub(t, stale, update.Release)
 	u := h.upd
 
-	if v := u.view(); v.UpdateURL != stale.srv.URL+"/dl" || v.UpdateFrom != "build" || v.UpdateProxy != "" {
+	if v := u.View(); v.UpdateURL != stale.srv.URL+"/dl" || v.UpdateFrom != "build" || v.UpdateProxy != "" {
 		t.Fatalf("the build's source: %+v", v)
 	}
 	h.cfg.Update.URL = fresh.srv.URL + "/dl/" // the trailing slash goes
-	r, err := u.check(context.Background())
+	r, err := u.Check(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if r.Manifest.Build != 202611110749 || len(asked) != 1 || asked[0] != "fresh "+testFeedPath() {
 		t.Fatalf("checked %v, got build %d", asked, r.Manifest.Build)
 	}
-	v := u.view()
+	v := u.View()
 	if v.UpdateURL != fresh.srv.URL+"/dl" || v.UpdateFrom != "hub.json" || !v.CanUpdate || v.Latest == nil || !v.Latest.Newer {
 		t.Fatalf("hub.json's source: %+v", v)
 	}
@@ -63,8 +63,8 @@ func TestUpdateSourceFromHubJSON(t *testing.T) {
 		t.Fatal("a source in hub.json alone")
 	}
 	h.cfg.Update.URL = ""
-	if h.selfUpdates() || u.view().UpdateURL != "" || u.view().UpdateFrom != "" {
-		t.Fatalf("no source at all: %+v", u.view())
+	if h.selfUpdates() || u.View().UpdateURL != "" || u.View().UpdateFrom != "" {
+		t.Fatalf("no source at all: %+v", u.View())
 	}
 }
 
@@ -108,15 +108,15 @@ func TestUpdateSourceRefusesABadURL(t *testing.T) {
 			if h.selfUpdates() || h.updateURL() != "" {
 				t.Fatalf("still a source: %q", h.updateURL())
 			}
-			v := h.upd.view()
+			v := h.upd.View()
 			if v.CanUpdate || !strings.Contains(v.Why, "update.url") || !strings.Contains(v.Why, why) {
 				t.Fatalf("why_not %q, want %q", v.Why, why)
 			}
-			if _, err := h.upd.check(context.Background()); err == nil || asked != 0 {
+			if _, err := h.upd.Check(context.Background()); err == nil || asked != 0 {
 				t.Fatalf("checked anyway (%d requests): %v", asked, err)
 			}
-			err := h.upd.begin(context.Background(), false)
-			h.upd.logSource()
+			err := h.upd.Begin(context.Background(), false)
+			h.upd.LogSource()
 			b, _ := json.Marshal(v)
 			for _, text := range []string{string(b), logged.String(), i18n.Localize(err, i18n.Lang("en"))} {
 				if strings.Contains(text, "s3cret") {
@@ -184,13 +184,13 @@ func TestUpdateProxyOnlyForUpdates(t *testing.T) {
 	h.logger = log.New(&logged, "", 0)
 	pu, _ := url.Parse(proxy.URL)
 	h.cfg.Update.Proxy = "http://user:s3cret@" + pu.Host
-	h.upd.client = newUpdater(h).client // the hub's own client, not the test publisher's
+	h.upd.Client = newUpdater(h).Client // the hub's own client, not the test publisher's
 
-	r, err := h.upd.check(context.Background())
+	r, err := h.upd.Check(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := update.Download(context.Background(), h.upd.client, h.updateURL(), r.Manifest.Files[runtime.GOOS+"-"+runtime.GOARCH], t.TempDir()); err != nil {
+	if _, err := update.Download(context.Background(), h.upd.Client, h.updateURL(), r.Manifest.Files[runtime.GOOS+"-"+runtime.GOARCH], t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	asked, auth := proxy.requests()
@@ -207,8 +207,8 @@ func TestUpdateProxyOnlyForUpdates(t *testing.T) {
 	if asked, _ := proxy.requests(); len(asked) != 2 {
 		t.Fatalf("another client went through the update proxy: %v", asked)
 	}
-	v := h.upd.view()
-	h.upd.logSource()
+	v := h.upd.View()
+	h.upd.LogSource()
 	b, _ := json.Marshal(v)
 	if v.UpdateProxy != "http://"+pu.Host || strings.Contains(string(b), "s3cret") || strings.Contains(string(b), "user") {
 		t.Fatalf("the app's view of the proxy: %s", b)
@@ -227,13 +227,13 @@ func TestUpdateProxyThatDoesNotReadFailsChecks(t *testing.T) {
 	var logged bytes.Buffer
 	h.logger = log.New(&logged, "", 0)
 	h.cfg.Update.Proxy = "socks5://user:s3cret@proxy.example:1080"
-	h.upd.client = newUpdater(h).client
-	_, err := h.upd.check(context.Background())
+	h.upd.Client = newUpdater(h).Client
+	_, err := h.upd.Check(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "update.proxy") || strings.Contains(err.Error(), "s3cret") || asked != 0 {
 		t.Fatalf("checked around a proxy that does not read (%d requests): %v", asked, err)
 	}
-	h.upd.logSource()
-	b, _ := json.Marshal(h.upd.view())
+	h.upd.LogSource()
+	b, _ := json.Marshal(h.upd.View())
 	if !strings.Contains(string(b), "update.proxy") || strings.Contains(string(b), "s3cret") || strings.Contains(logged.String(), "s3cret") {
 		t.Fatalf("view %s, log %q", b, logged.String())
 	}
@@ -283,7 +283,7 @@ const behindLog = "looks stopped"
 func TestUpdateSourceBehind(t *testing.T) {
 	p := newPublisher(t, "v0.1.17-177-g563f7fde5b-202611071005", 202611071005)
 	h, logs := behindHub(t, p)
-	if _, err := h.upd.check(context.Background()); err != nil {
+	if _, err := h.upd.Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	v, raw := getUpdate(t, h.upd)
@@ -323,7 +323,7 @@ func TestUpdateSourceNotBehind(t *testing.T) {
 			p := newPublisher(t, c.version, c.build)
 			h, logs := behindHub(t, p)
 			for range 2 {
-				if _, err := h.upd.check(context.Background()); err != nil {
+				if _, err := h.upd.Check(context.Background()); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -351,14 +351,14 @@ func TestUpdateSourceBehindLogsOnce(t *testing.T) {
 	ctx := context.Background()
 	check := func() {
 		t.Helper()
-		if _, err := u.check(ctx); err != nil {
+		if _, err := u.Check(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for range 3 {
 		check()
 	}
-	u.releaseRead = u.releaseRead.Add(-2 * releaseFreshFor) // an install script reads latest.json again
+	u.ReleaseRead = u.ReleaseRead.Add(-2 * releaseFreshFor) // an install script reads latest.json again
 	u.freshRelease(ctx)
 	if n := logs.about(behindLog); n != 1 {
 		t.Fatalf("three checks and a re-read logged the stopped source %d times: %v", n, logs.lines)
@@ -366,7 +366,7 @@ func TestUpdateSourceBehindLogsOnce(t *testing.T) {
 
 	// hub.json update.url names another copy, as stopped: said again, as hub.json's.
 	other := newPublisher(t, "0.4.0", 202611080000)
-	u.client = other.srv.Client()
+	u.Client = other.srv.Client()
 	h.cfg.Update.URL = other.srv.URL + "/dl"
 	check()
 	check()
@@ -379,13 +379,13 @@ func TestUpdateSourceBehindLogsOnce(t *testing.T) {
 
 	// The source catches up, then falls behind again on the same release: said again.
 	current := newPublisher(t, "0.5.3", 202611140822)
-	u.client = current.srv.Client()
+	u.Client = current.srv.Client()
 	h.cfg.Update.URL = current.srv.URL + "/dl"
 	check()
-	if v := u.view(); v.SourceBehind {
+	if v := u.View(); v.SourceBehind {
 		t.Fatal("source_behind stayed after the source caught up")
 	}
-	u.client = other.srv.Client()
+	u.Client = other.srv.Client()
 	h.cfg.Update.URL = other.srv.URL + "/dl"
 	check()
 	if n := logs.about(behindLog); n != 3 {

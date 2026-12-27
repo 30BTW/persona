@@ -11,7 +11,7 @@ import (
 // signed-APK cache so version codes never keep a phone on the other channel.
 func (h *Hub) androidUpdateDir() string {
 	dir := filepath.Join(h.cfg.dir, "apps", "android")
-	if h.upd != nil && h.upd.selectedBeta() {
+	if h.upd != nil && h.upd.SelectedBeta() {
 		return filepath.Join(dir, "beta")
 	}
 	return dir

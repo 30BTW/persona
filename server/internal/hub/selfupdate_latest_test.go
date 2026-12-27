@@ -19,7 +19,7 @@ func TestDevelopmentPreviewAndLatestTarget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newTestHub(t)
 		u := h.upd
-		u.loaded, u.settings.Source, u.settings.DevelopmentAuto = true, "web-dev", true
+		u.Loaded, u.Settings.Source, u.Settings.DevelopmentAuto = true, "web-dev", true
 		h.build.Commit = strings.Repeat("a", 40)
 		h.cfg.Update.Development = &update.DevelopmentConfig{}
 		mux := updateTestMux(u)
@@ -37,7 +37,7 @@ func TestDevelopmentPreviewAndLatestTarget(t *testing.T) {
 		var resolveErr error
 		var resume chan struct{}
 		resolves := 0
-		u.devRun = func(_ context.Context, _ *update.DevelopmentConfig, _, op string, input map[string]any, result any, _ func(), _ func(update.DevelopmentProgress)) error {
+		u.DevRun = func(_ context.Context, _ *update.DevelopmentConfig, _, op string, input map[string]any, result any, _ func(), _ func(update.DevelopmentProgress)) error {
 			switch op {
 			case "resolve":
 				resolves++
@@ -62,20 +62,20 @@ func TestDevelopmentPreviewAndLatestTarget(t *testing.T) {
 		}
 		post("/check", `{"preview":true}`, 200)
 		cached := remote
-		before := u.view()
-		if !u.wantsAuto() || before.Latest.Commit != cached.Commit || before.LastCheck == nil || len(built) != 0 {
+		before := u.View()
+		if !u.WantsAuto() || before.Latest.Commit != cached.Commit || before.LastCheck == nil || len(built) != 0 {
 			t.Fatalf("preview on an automatic hub: %+v, builds %v", before, built)
 		}
-		u.lastCheck = before.LastCheck.Add(-time.Hour)
-		before = u.view()
+		u.LastCheck = before.LastCheck.Add(-time.Hour)
+		before = u.View()
 		resolveErr = errors.New("remote unreachable")
 		post("/check", `{"preview":true}`, 502)
-		if v := u.view(); !v.LastCheck.Equal(*before.LastCheck) || v.Latest.Commit != cached.Commit {
+		if v := u.View(); !v.LastCheck.Equal(*before.LastCheck) || v.Latest.Commit != cached.Commit {
 			t.Fatalf("failed preview changed the cached result: %+v", v)
 		}
 		post("", `{"target":"latest"}`, 200)
-		failed := u.view()
-		if failed.State != "failed" || failed.Error == "" || u.running || !failed.LastCheck.Equal(*before.LastCheck) || failed.Latest.Commit != cached.Commit || len(built) != 0 {
+		failed := u.View()
+		if failed.State != "failed" || failed.Error == "" || u.Running || !failed.LastCheck.Equal(*before.LastCheck) || failed.Latest.Commit != cached.Commit || len(built) != 0 {
 			t.Fatalf("failed resolution: %+v, builds %v", failed, built)
 		}
 
@@ -90,7 +90,7 @@ func TestDevelopmentPreviewAndLatestTarget(t *testing.T) {
 
 		resume = make(chan struct{})
 		post("", `{"target":"latest"}`, 200)
-		if v := u.view(); v.State != "resolving" || !u.running {
+		if v := u.View(); v.State != "resolving" || !u.Running {
 			t.Fatalf("no reservation: %+v", v)
 		}
 		if w := nodePolicyRequest(t, u, http.MethodPut, `{"source":"release"}`); w.Code != 409 {
@@ -105,7 +105,7 @@ func TestDevelopmentPreviewAndLatestTarget(t *testing.T) {
 
 		remote.Commit = h.build.Commit
 		post("", `{"target":"latest"}`, 200)
-		if v := u.view(); v.State != "idle" || v.Latest.Newer || v.Latest.Commit != remote.Commit || v.Error != "" || u.running || len(built) != 2 {
+		if v := u.View(); v.State != "idle" || v.Latest.Newer || v.Latest.Commit != remote.Commit || v.Error != "" || u.Running || len(built) != 2 {
 			t.Fatalf("current revision: %+v, builds %v", v, built)
 		}
 	})

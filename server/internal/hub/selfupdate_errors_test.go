@@ -43,15 +43,15 @@ func TestUpdateSettingsReadFailureIsRetried(t *testing.T) {
 			} else {
 				st.readErr = errors.New("database unavailable")
 			}
-			if err := u.load(ctx); err == nil || u.loaded {
-				t.Fatalf("load = %v, loaded = %v", err, u.loaded)
+			if err := u.Load(ctx); err == nil || u.Loaded {
+				t.Fatalf("load = %v, loaded = %v", err, u.Loaded)
 			}
-			if !reflect.DeepEqual(u.settings, updateSettings{}) {
-				t.Fatalf("failed read published partial settings: %+v", u.settings)
+			if !reflect.DeepEqual(u.Settings, updateSettings{}) {
+				t.Fatalf("failed read published partial settings: %+v", u.Settings)
 			}
 			st.readErr = nil
-			if err := u.load(context.Background()); err != nil || !u.loaded || !reflect.DeepEqual(u.settings, want) {
-				t.Fatalf("retry: err = %v, loaded = %v, settings = %+v", err, u.loaded, u.settings)
+			if err := u.Load(context.Background()); err != nil || !u.Loaded || !reflect.DeepEqual(u.Settings, want) {
+				t.Fatalf("retry: err = %v, loaded = %v, settings = %+v", err, u.Loaded, u.Settings)
 			}
 			if st.reads != 2 {
 				t.Fatalf("reads = %d, want 2", st.reads)
@@ -63,11 +63,11 @@ func TestUpdateSettingsReadFailureIsRetried(t *testing.T) {
 func TestUpdateSettingsMissingRowIsLoaded(t *testing.T) {
 	u, st, _ := updaterWithStoredSettings(t)
 	delete(st.vals, updateSettingsKey)
-	if err := u.load(context.Background()); err != nil || !u.loaded || !u.settings.AutoEnabled() {
-		t.Fatalf("missing row: err = %v, loaded = %v, settings = %+v", err, u.loaded, u.settings)
+	if err := u.Load(context.Background()); err != nil || !u.Loaded || !u.Settings.AutoEnabled() {
+		t.Fatalf("missing row: err = %v, loaded = %v, settings = %+v", err, u.Loaded, u.Settings)
 	}
 	st.readErr = errors.New("database unavailable")
-	if err := u.load(context.Background()); err != nil || st.reads != 1 {
+	if err := u.Load(context.Background()); err != nil || st.reads != 1 {
 		t.Fatalf("cached empty settings: err = %v, reads = %d", err, st.reads)
 	}
 }
@@ -98,7 +98,7 @@ func TestUpdateRoutesRefuseUnreadableSettings(t *testing.T) {
 					t.Fatalf("%s: status = %d, body = %s", lang, w.Code, w.Body.String())
 				}
 			}
-			if st.puts != 1 || u.loaded || len(u.settings.History) != 0 || u.running {
+			if st.puts != 1 || u.Loaded || len(u.Settings.History) != 0 || u.Running {
 				t.Fatalf("failed load changed settings or started an update: puts = %d, updater = %+v", st.puts, u)
 			}
 		})
@@ -142,10 +142,10 @@ func TestUpdateSettingsFailedWriteKeepsStoredSettings(t *testing.T) {
 	if w.Code != http.StatusServiceUnavailable || st.puts != 1 {
 		t.Fatalf("failed write: status = %d, puts = %d, body = %s", w.Code, st.puts, w.Body.String())
 	}
-	if !reflect.DeepEqual(u.settings, want) {
-		t.Fatalf("unsaved settings kept in memory: %+v", u.settings)
+	if !reflect.DeepEqual(u.Settings, want) {
+		t.Fatalf("unsaved settings kept in memory: %+v", u.Settings)
 	}
-	if v := u.view(); v.Auto || !v.AutoNotice {
+	if v := u.View(); v.Auto || !v.AutoNotice {
 		t.Fatalf("view shows the unsaved choice: auto = %v, auto_notice = %v", v.Auto, v.AutoNotice)
 	}
 }
@@ -154,20 +154,20 @@ func TestUpdateRecordWaitsForSettingsRecovery(t *testing.T) {
 	u, st, want := updaterWithStoredSettings(t)
 	st.readErr = errors.New("database unavailable")
 	r := updateRecord{ToBuild: 202611021800, Result: "rolled_back"}
-	if err := u.record(context.Background(), r); err == nil || st.puts != 1 || len(u.settings.History) != 0 {
-		t.Fatalf("record after failed read: err = %v, puts = %d, settings = %+v", err, st.puts, u.settings)
+	if err := u.Record(context.Background(), r); err == nil || st.puts != 1 || len(u.Settings.History) != 0 {
+		t.Fatalf("record after failed read: err = %v, puts = %d, settings = %+v", err, st.puts, u.Settings)
 	}
 	st.readErr = nil
-	if err := u.record(context.Background(), r); err != nil {
+	if err := u.Record(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}
 	// The record keeps the layers' summary at the time it was written (selfupdate_layers.go); the rest is what was given.
-	if got := u.settings.History; len(got) > 0 {
+	if got := u.Settings.History; len(got) > 0 {
 		got[len(got)-1].Layers = nil
-		u.settings.History = got
+		u.Settings.History = got
 	}
-	if !reflect.DeepEqual(u.settings.History, append(want.History, r)) || !slices.Equal(u.settings.Bad, append(want.Bad, r.ToBuild)) {
-		t.Fatalf("record lost existing history or bad builds: %+v", u.settings)
+	if !reflect.DeepEqual(u.Settings.History, append(want.History, r)) || !slices.Equal(u.Settings.Bad, append(want.Bad, r.ToBuild)) {
+		t.Fatalf("record lost existing history or bad builds: %+v", u.Settings)
 	}
 }
 
@@ -175,7 +175,7 @@ func TestUpdateRollbackMarkerSurvivesSettingsFailure(t *testing.T) {
 	for _, failure := range []string{"read", "write"} {
 		t.Run(failure, func(t *testing.T) {
 			u, st, want := updaterWithStoredSettings(t)
-			path := update.RolledBackPath(u.dir)
+			path := update.RolledBackPath(u.Dir)
 			rb := update.RolledBack{ToBuild: 202611021800, ToVersion: "v2", FromVersion: "v1"}
 			if err := update.Save(path, rb); err != nil {
 				t.Fatal(err)
@@ -185,17 +185,17 @@ func TestUpdateRollbackMarkerSurvivesSettingsFailure(t *testing.T) {
 			} else {
 				st.writeErr = errors.New("database unavailable")
 			}
-			u.recordRolledBack(context.Background())
+			u.RecordRolledBack(context.Background())
 			if _, err := os.Stat(path); err != nil {
 				t.Fatalf("unsaved rollback marker was removed: %v", err)
 			}
 			st.readErr, st.writeErr = nil, nil
-			u.recordRolledBack(context.Background())
+			u.RecordRolledBack(context.Background())
 			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("saved rollback marker remains: %v", err)
 			}
-			if len(u.settings.History) != len(want.History)+1 || !slices.Equal(u.settings.Bad, append(want.Bad, rb.ToBuild)) {
-				t.Fatalf("rollback recovery lost or duplicated history: %+v", u.settings)
+			if len(u.Settings.History) != len(want.History)+1 || !slices.Equal(u.Settings.Bad, append(want.Bad, rb.ToBuild)) {
+				t.Fatalf("rollback recovery lost or duplicated history: %+v", u.Settings)
 			}
 		})
 	}
@@ -207,14 +207,14 @@ func TestUpdateAutomaticCheckWaitsForSettings(t *testing.T) {
 	var reads atomic.Int32
 	p.asked = func(string) { reads.Add(1) }
 	u.h.build = update.Make("v1-202611021500", "release", "202611021500", p.srv.URL+"/dl")
-	u.client = p.srv.Client()
-	u.release = &update.Published{Manifest: &update.Manifest{Build: 202611021700}}
+	u.Client = p.srv.Client()
+	u.Release = &update.Published{Manifest: &update.Manifest{Build: 202611021700}}
 	st.readErr = errors.New("database unavailable")
-	if _, err := u.check(context.Background()); err == nil || reads.Load() != 0 || u.wantsAuto() {
+	if _, err := u.Check(context.Background()); err == nil || reads.Load() != 0 || u.WantsAuto() {
 		t.Fatalf("checked or offered an automatic update before loading settings: err = %v, reads = %d", err, reads.Load())
 	}
 	st.readErr = nil
-	if _, err := u.check(context.Background()); err != nil || reads.Load() == 0 || u.wantsAuto() {
+	if _, err := u.Check(context.Background()); err != nil || reads.Load() == 0 || u.WantsAuto() {
 		t.Fatalf("recovery ignored stored update policy: err = %v, reads = %d", err, reads.Load())
 	}
 }
@@ -232,13 +232,13 @@ func TestUpdateHTTPCheckRecoversRollbackBeforeAutomaticUpdate(t *testing.T) {
 	if err := st.PutSetting(context.Background(), updateSettingsKey, updateSettings{}); err != nil {
 		t.Fatal(err)
 	}
-	path := update.RolledBackPath(u.dir)
+	path := update.RolledBackPath(u.Dir)
 	rb := update.RolledBack{ToBuild: 202611021800, ToVersion: "v2-202611021800", FromVersion: h.version}
 	if err := update.Save(path, rb); err != nil {
 		t.Fatal(err)
 	}
 	st.readErr = errors.New("database unavailable")
-	u.recordRolledBack(context.Background())
+	u.RecordRolledBack(context.Background())
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("failed startup recording lost rollback marker: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestUpdateHTTPCheckRecoversRollbackBeforeAutomaticUpdate(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
 		t.Fatal(err)
 	}
-	if w.Code != http.StatusOK || view.Latest == nil || !view.Latest.Bad || u.wantsAuto() || len(execs()) != 0 {
+	if w.Code != http.StatusOK || view.Latest == nil || !view.Latest.Bad || u.WantsAuto() || len(execs()) != 0 {
 		t.Fatalf("HTTP check offered the rolled-back build again: status = %d, body = %s", w.Code, w.Body.String())
 	}
 	var saved updateSettings

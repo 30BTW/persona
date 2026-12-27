@@ -122,8 +122,8 @@ pattern is the durable anchor.
 | Watch driver / rename target / history marker | `server/internal/update/watch.go:31 / 98 / 81` |
 | **B2** `Unclaim` (`.watch` → pending) | `update/watch.go:126` |
 | **B2** boot calls `Unclaim` before the phase branch | `server/internal/hub/updateprogram/boot.go:94` |
-| Real boot recovery entry for drills | `hub/selfupdate.go:342` (`BootRecoveryForTest`) |
-| Begin-cutover save callback wiring | `server/internal/hub/selfupdate_cutover.go:41` |
+| Real boot recovery entry for drills | `hub/selfupdate.go:177` (`BootRecoveryForTest`) |
+| Begin-cutover save callback wiring | `server/internal/hub/updateprogram/coordinator_cutover.go:11` |
 | Watchdog atomic claim before rename | `server/internal/hubcli/updatewatch.go:61` |
 | Restored-group SHA-256 identity | `server/internal/update/restore_identity.go:17` |
 | **B3** strict `ReconcileNoAttemptPending` gate | `server/internal/upgrade/retired_rollback.go:47` |

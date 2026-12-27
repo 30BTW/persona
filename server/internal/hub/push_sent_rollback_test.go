@@ -331,8 +331,8 @@ func TestPushSentWrittenAtStopAndBeforeGoingBack(t *testing.T) {
 	t.Run("going back", func(t *testing.T) {
 		h, entries := start(t)
 		atExec := -1
-		h.upd.exec = func(string) error { atExec = entries(); return nil }
-		h.upd.rollback(update.Pending{FromVersion: "v1-202611021500", ToBuild: 202611021700}, "test")
+		h.upd.Exec = func(string) error { atExec = entries(); return nil }
+		h.upd.Rollback(update.Pending{FromVersion: "v1-202611021500", ToBuild: 202611021700}, "test")
 		if atExec != 1 {
 			t.Fatalf("the setting held %d entries when the old binary ran, want the delivered push", atExec)
 		}

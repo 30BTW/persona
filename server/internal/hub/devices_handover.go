@@ -54,7 +54,7 @@ func (h *Hub) devicesConfigFor(id string) devicewire.Config {
 			}
 		}
 	}
-	out.AutoUpdateNodes = h.upd.nodesEnabled() && h.upd.isConfirmed() && !h.drQuarantined()
+	out.AutoUpdateNodes = h.upd.nodesEnabled() && h.upd.IsConfirmed() && !h.drQuarantined()
 	for _, mc := range h.cfgEntries() {
 		if h.entryOwner(mc.ID) != id {
 			continue
@@ -71,7 +71,7 @@ func (h *Hub) devicesConfigFor(id string) devicewire.Config {
 	}
 	out.NodePackagesURL, out.NodePackagesProxy = managerPackageSource(h, id)
 	if h.upd != nil {
-		target, hold := h.upd.confirmedDevelopment()
+		target, hold := h.upd.ConfirmedDevelopment()
 		if id != assistantwire.AssistantID {
 			var err error
 			out.ManagerFromGeneration, err = managerPredecessor()
@@ -83,7 +83,7 @@ func (h *Hub) devicesConfigFor(id string) devicewire.Config {
 			}
 		}
 		if !hold && h.managerCan(id, devicewire.PublishedPackagesCapability) {
-			out.PublishedTarget = h.upd.publishedBuild()
+			out.PublishedTarget = h.upd.PublishedBuild()
 		}
 		if target != nil && id != assistantwire.AssistantID {
 			if h.managerCan(id, devicewire.DevelopmentPackagesCapability) {
@@ -292,7 +292,7 @@ func (h *Hub) queueDevicesConfig(checkNodes bool) {
 		d.nodeUpdateDue = false
 		d.mu.Unlock()
 		h.pushDevicesConfigNow()
-		if checkNodes && h.upd.nodesEnabled() && h.upd.isConfirmed() && !h.drQuarantined() {
+		if checkNodes && h.upd.nodesEnabled() && h.upd.IsConfirmed() && !h.drQuarantined() {
 			h.updateNodes(context.Background())
 		}
 	})

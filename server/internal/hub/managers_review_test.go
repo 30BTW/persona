@@ -520,10 +520,10 @@ func TestManagerInstallScriptCarriesChecksums(t *testing.T) {
 		h.upd = newUpdater(h)
 	}
 	sum := strings.Repeat("ab", 32)
-	h.upd.mu.Lock()
-	h.upd.release = &update.Published{Manifest: &update.Manifest{Version: "1.2.3", Files: map[string]update.File{
+	h.upd.Mu.Lock()
+	h.upd.Release = &update.Published{Manifest: &update.Manifest{Version: "1.2.3", Files: map[string]update.File{
 		"linux-amd64": {Name: "personad-linux-amd64.gz", SHA256: sum}, "bad": {Name: "x';rm -rf /;'", SHA256: sum}}}}
-	h.upd.mu.Unlock()
+	h.upd.Mu.Unlock()
 	version, sums := h.releaseSums()
 	script := managerInstallScript(managerScript{ID: "m-0a1b2c", Name: "工作", Hub: "https://[fd00::20]:18662", Code: "mi_x",
 		DL: "https://dl.example/dl", Version: version, Sums: sums, HubVersion: "1.2.2"})
@@ -688,7 +688,7 @@ func TestManagerInstallScriptReadsTheReleaseAgain(t *testing.T) {
 		}
 	}
 	h.build = update.Make("v1.2.3-202611021500", update.Release, "202611021500", p.srv.URL+"/dl")
-	h.upd.client = p.srv.Client()
+	h.upd.Client = p.srv.Client()
 	platform := runtime.GOOS + "-" + runtime.GOARCH
 	name := "personad-" + platform + ".gz"
 	servedName := update.ThisEdition.Served(name)
@@ -698,13 +698,13 @@ func TestManagerInstallScriptReadsTheReleaseAgain(t *testing.T) {
 		file.Served = servedName
 	}
 	setRelease := func(read time.Time) {
-		h.upd.mu.Lock()
-		h.upd.release = &update.Published{Manifest: &update.Manifest{
+		h.upd.Mu.Lock()
+		h.upd.Release = &update.Published{Manifest: &update.Manifest{
 			Version: "v1.2.3", Build: 202611021500, Edition: update.ThisEdition.Marker(),
 			Files: map[string]update.File{platform: file},
 		}}
-		h.upd.lastCheck, h.upd.releaseRead, h.upd.refreshTried = read, read, time.Time{}
-		h.upd.mu.Unlock()
+		h.upd.LastCheck, h.upd.ReleaseRead, h.upd.RefreshTried = read, read, time.Time{}
+		h.upd.Mu.Unlock()
 	}
 	script := func() string {
 		t.Helper()
@@ -781,9 +781,9 @@ func TestManagerInstallScriptReadsTheReleaseAgain(t *testing.T) {
 	}
 	// A minute after that try, with the site back: read again.
 	p.srv.Config.Handler = served200
-	h.upd.mu.Lock()
-	h.upd.refreshTried = time.Now().Add(-releaseRefreshEvery - time.Second)
-	h.upd.mu.Unlock()
+	h.upd.Mu.Lock()
+	h.upd.RefreshTried = time.Now().Add(-releaseRefreshEvery - time.Second)
+	h.upd.Mu.Unlock()
 	fresh("a minute after a failed read")
 
 	// The periodic check failing just now does not make the release from hours ago fresh.
@@ -791,7 +791,7 @@ func TestManagerInstallScriptReadsTheReleaseAgain(t *testing.T) {
 	p.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "down", http.StatusBadGateway)
 	})
-	if _, err := h.upd.check(context.Background()); err == nil {
+	if _, err := h.upd.Check(context.Background()); err == nil {
 		t.Fatal("the check worked against a site that is down")
 	}
 	p.srv.Config.Handler = served200

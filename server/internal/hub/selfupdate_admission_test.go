@@ -45,18 +45,18 @@ func TestHubUpgradeRecoveryBlocksAllUpdateTriggers(t *testing.T) {
 	t.Parallel()
 	h := newTestHub(t)
 	u := h.upd
-	u.dir = filepath.Join(t.TempDir(), "update")
-	store, p := prepareControlledAttempt(t, u.dir)
+	u.Dir = filepath.Join(t.TempDir(), "update")
+	store, p := prepareControlledAttempt(t, u.Dir)
 	id, _ := installupgrade.ParseAttemptID(p.ControlledAttempt)
 	if err := store.MarkMayCommit(id); err != nil {
 		t.Fatal(err)
 	}
 	app := wsApp(t, h)
-	if _, err := u.check(t.Context()); !errors.Is(err, errUpgradeRecovery) {
+	if _, err := u.Check(t.Context()); !errors.Is(err, errUpgradeRecovery) {
 		t.Fatalf("scheduled check: %v", err)
 	}
-	u.install(t.Context(), true)
-	if u.running || u.now {
+	u.Install(t.Context(), true)
+	if u.Running || u.Now {
 		t.Fatal("the scheduler reserved an update")
 	}
 	live := testUpdateEvent(t, nextTyped(t, app, "hub_update"))

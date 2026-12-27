@@ -26,17 +26,17 @@ func updatingHub(t *testing.T, p *fakePublisher, channel string) (*Hub, *Machine
 	h.build = update.Make("v1-202611021500", channel, "202611021500", p.srv.URL+"/dl")
 	h.version = h.build.Version
 	u := h.upd
-	u.client = p.srv.Client()
-	u.idleEvery, u.confirmIn, u.manualIdle = 20*time.Millisecond, 300*time.Millisecond, 2*time.Second
+	u.Client = p.srv.Client()
+	u.IdleEvery, u.ConfirmIn, u.ManualIdle = 20*time.Millisecond, 300*time.Millisecond, 2*time.Second
 	target := filepath.Join(t.TempDir(), "personad")
 	if err := os.WriteFile(target, []byte("#!/bin/sh\necho old\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	u.target = func() (string, error) { return target, nil }
-	u.services = serviceFinder{} // not this computer's
+	u.Target = func() (string, error) { return target, nil }
+	u.Services = serviceFinder{} // not this computer's
 	var mu sync.Mutex
 	var execd []string
-	u.exec = func(path string) error { mu.Lock(); execd = append(execd, path); mu.Unlock(); return nil }
+	u.Exec = func(path string) error { mu.Lock(); execd = append(execd, path); mu.Unlock(); return nil }
 	execs := func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(execd) }
 	m := newMachine(h, MachineConfig{ID: "box", Name: "Box", Kind: "ssh"})
 	m.online, m.listedOnce, m.info.MachineUID = true, true, "box"
@@ -82,7 +82,7 @@ func waitForUpdate(t *testing.T, u *updater, what string, ok func() bool) {
 			return
 		}
 	}
-	v := u.view()
+	v := u.View()
 	t.Fatalf("timed out waiting for %s: update %q %q %q\n%s", what, v.State, v.Progress, v.Error, updateStacks())
 }
 
@@ -92,7 +92,7 @@ func updateStacks() string {
 	buf = buf[:runtime.Stack(buf, true)]
 	var out []string
 	for _, g := range strings.Split(string(buf), "\n\n") {
-		if strings.Contains(g, "hub.(*coordinator)") || strings.Contains(g, "/internal/update.") {
+		if strings.Contains(g, "updateprogram.(*coordinator)") || strings.Contains(g, "/internal/update.") {
 			out = append(out, g)
 		}
 	}

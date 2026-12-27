@@ -59,18 +59,18 @@ func TestClientCompatibilityPausesAutomaticUpdates(t *testing.T) {
 			}
 			updater := server.upd
 			var notices []string
-			updater.notify = func(title, body string) { notices = append(notices, title+body) }
+			updater.Notify = func(title, body string) { notices = append(notices, title+body) }
 			for range 2 {
-				if _, err := updater.check(t.Context()); err != nil {
+				if _, err := updater.Check(t.Context()); err != nil {
 					t.Fatal(err)
 				}
-				if updater.wantsAuto() {
+				if updater.WantsAuto() {
 					t.Fatal("automatic update accepted a client warning")
 				}
-				updater.noteHeld(t.Context())
+				updater.NoteHeld(t.Context())
 			}
-			if len(notices) != 1 || notices[0] == "" || strings.Contains(notices[0], "tablet") || len(execs()) != 0 || len(updater.settings.Bad) != 0 {
-				t.Fatalf("automatic pause: notices=%v execs=%v bad=%v", notices, execs(), updater.settings.Bad)
+			if len(notices) != 1 || notices[0] == "" || strings.Contains(notices[0], "tablet") || len(execs()) != 0 || len(updater.Settings.Bad) != 0 {
+				t.Fatalf("automatic pause: notices=%v execs=%v bad=%v", notices, execs(), updater.Settings.Bad)
 			}
 			view := postCompatibility(t, updater, `{"now":true}`, http.StatusConflict)
 			if view.Upgrade == nil || len(view.Upgrade.AffectedClients) != 1 || view.Upgrade.AffectedClients[0].Online != online ||
@@ -85,22 +85,22 @@ func TestClientCompatibilityNotifiesOnlyForNewImpact(t *testing.T) {
 	server, _, _ := compatibilityHub(t)
 	updater := server.upd
 	var notices int
-	updater.notify = func(string, string) { notices++ }
+	updater.Notify = func(string, string) { notices++ }
 	old := server.apps.byCred["tablet"]
 	old.MinHubProtocol = proto.Protocol + 1
 	server.apps.byCred["tablet"] = old
 	check := func(wantNotices int) {
 		t.Helper()
-		if _, err := updater.check(t.Context()); err != nil {
+		if _, err := updater.Check(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		updater.noteHeld(t.Context())
-		if notices != wantNotices || updater.wantsAuto() != (wantNotices == 0) {
-			t.Fatalf("unexpected automatic decision: notices=%d, status=%+v", notices, updater.view().Upgrade)
+		updater.NoteHeld(t.Context())
+		if notices != wantNotices || updater.WantsAuto() != (wantNotices == 0) {
+			t.Fatalf("unexpected automatic decision: notices=%d, status=%+v", notices, updater.View().Upgrade)
 		}
 	}
 	check(0)
-	if view := updater.view(); view.ConfirmClientCompat != "" || view.Upgrade.PreviouslyIncompatibleCount != 1 {
+	if view := updater.View(); view.ConfirmClientCompat != "" || view.Upgrade.PreviouslyIncompatibleCount != 1 {
 		t.Fatal("an already incompatible app prompted for confirmation")
 	}
 	old.MinHubProtocol = proto.Protocol // keep the current 2/1 pair; zero min-hub would already be previously incompatible
@@ -117,7 +117,7 @@ func TestClientCompatibilityConfirmationScope(t *testing.T) {
 	updater := server.upd
 	check := func() string {
 		t.Helper()
-		if _, err := updater.check(t.Context()); err != nil {
+		if _, err := updater.Check(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		return postCompatibility(t, updater, `{"now":true}`, http.StatusConflict).ConfirmClientCompat
@@ -137,7 +137,7 @@ func TestClientCompatibilityConfirmationScope(t *testing.T) {
 		}
 		token = view.ConfirmClientCompat
 	}
-	updater.clientConfirmation.Token(time.Now().Add(15*time.Minute), func() string { return "asked when the first was over" })
+	updater.ClientConfirmation.Token(time.Now().Add(15*time.Minute), func() string { return "asked when the first was over" })
 	stale()
 	server.apps.byCred["second"] = server.apps.byCred["tablet"]
 	check()
@@ -151,14 +151,14 @@ func TestClientCompatibilityConfirmationScope(t *testing.T) {
 	server.apps.byCred["other"] = changed
 	check()
 	stale()
-	other := *updater.release
+	other := *updater.Release
 	manifest := *other.Manifest
 	manifest.Files = map[string]update.File{"other": {SHA256: "replacement"}}
 	other.Manifest = &manifest
-	updater.release = &other
-	updater.setPreflightLocked(&other, updater.candidatePreflight(t.Context(), &other, ""))
+	updater.Release = &other
+	updater.SetPreflightLocked(&other, updater.CandidatePreflight(t.Context(), &other, ""))
 	stale()
-	updater.setPreflightLocked(&other, updateprogram.NewPreflightResult(append(updater.upgradeStatus.Checks, updateprogram.TopologyFinding("upgrade_database"))))
+	updater.SetPreflightLocked(&other, updateprogram.NewPreflightResult(append(updater.UpgradeStatus.Checks, updateprogram.TopologyFinding("upgrade_database"))))
 	view := postCompatibility(t, updater, fmt.Sprintf(`{"confirm_client_compat":%q}`, token), http.StatusConflict)
 	if view.CanUpdate || view.Upgrade.Risk != proto.HubUpgradeRiskHardBlock || view.ConfirmClientCompat != "" {
 		t.Fatal("hard block was confirmable")
@@ -168,15 +168,15 @@ func TestClientCompatibilityConfirmationScope(t *testing.T) {
 func TestClientCompatibilityRechecksAtSwitch(t *testing.T) {
 	server, _, execs := compatibilityHub(t)
 	updater := server.upd
-	if _, err := updater.check(t.Context()); err != nil {
+	if _, err := updater.Check(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	token := postCompatibility(t, updater, `{}`, http.StatusConflict).ConfirmClientCompat
 	server.apps.byCred["new"] = server.apps.byCred["tablet"]
 	postCompatibility(t, updater, fmt.Sprintf(`{"now":true,"confirm_client_compat":%q}`, token), http.StatusOK)
-	waitForUpdate(t, updater, "changed impact", func() bool { return updater.view().State == "available" })
-	view := updater.view()
-	if view.ConfirmClientCompat == "" || view.ConfirmClientCompat == token || view.Upgrade.NewlyIncompatibleCount != 2 || len(execs()) != 0 || len(updater.settings.History) != 0 {
+	waitForUpdate(t, updater, "changed impact", func() bool { return updater.View().State == "available" })
+	view := updater.View()
+	if view.ConfirmClientCompat == "" || view.ConfirmClientCompat == token || view.Upgrade.NewlyIncompatibleCount != 2 || len(execs()) != 0 || len(updater.Settings.History) != 0 {
 		t.Fatalf("new devices were not held: %+v", view.Upgrade)
 	}
 }
@@ -185,11 +185,11 @@ func TestClientCompatibilityRechecksAtSwitch(t *testing.T) {
 func TestClientCompatibilityAsksAgainWhenAWarningReturns(t *testing.T) {
 	server, _, execs := compatibilityHub(t)
 	updater := server.upd
-	_, err := updater.check(t.Context())
+	_, err := updater.Check(t.Context())
 	requireNoError(t, err)
 	token := postCompatibility(t, updater, `{}`, http.StatusConflict).ConfirmClientCompat
 	warned, switches := server.apps.byCred, make(chan bool, 3)
-	updater.handover = func(context.Context, string, int64) error {
+	updater.Handover = func(context.Context, string, int64) error {
 		switches <- true
 		server.apps.mu.Lock()
 		defer server.apps.mu.Unlock()
@@ -201,8 +201,8 @@ func TestClientCompatibilityAsksAgainWhenAWarningReturns(t *testing.T) {
 		return hubedge.ErrBusy
 	}
 	postCompatibility(t, updater, fmt.Sprintf(`{"now":true,"confirm_client_compat":%q}`, token), http.StatusOK)
-	waitForUpdate(t, updater, "a new decision", func() bool { return updater.view().State == "available" || len(switches) > 2 })
-	view := updater.view()
+	waitForUpdate(t, updater, "a new decision", func() bool { return updater.View().State == "available" || len(switches) > 2 })
+	view := updater.View()
 	requireThat(t, len(switches) == 2 && view.ConfirmClientCompat != "" && view.ConfirmClientCompat != token && len(execs()) == 0,
 		"the old approval covered the returned warning: %d switches, %+v", len(switches), view)
 }
@@ -212,21 +212,21 @@ func TestClientCompatibilityCannotConvertAutomaticAttempt(t *testing.T) {
 	updater := server.upd
 	apps := server.apps.byCred
 	server.apps.byCred = nil
-	if _, err := updater.check(t.Context()); err != nil || !updater.wantsAuto() {
+	if _, err := updater.Check(t.Context()); err != nil || !updater.WantsAuto() {
 		t.Fatal("compatible update not scheduled", err)
 	}
 	setSessions(server.machines[0], proto.Session{SessionID: "busy", Status: proto.StatusWorking})
 	notified := make(chan struct{}, 1)
-	updater.notify = func(string, string) { notified <- struct{}{} }
-	go updater.install(t.Context(), true)
-	waitForUpdate(t, updater, "automatic idle wait", func() bool { return updater.view().State == "waiting_idle" })
+	updater.Notify = func(string, string) { notified <- struct{}{} }
+	go updater.Install(t.Context(), true)
+	waitForUpdate(t, updater, "automatic idle wait", func() bool { return updater.View().State == "waiting_idle" })
 	server.apps.mu.Lock()
 	server.apps.byCred = apps
 	server.apps.mu.Unlock()
 	postCompatibility(t, updater, `{"now":true,"confirm_client_compat":"old"}`, http.StatusConflict)
 	postCompatibility(t, updater, `{"now":true}`, http.StatusOK)
 	receiveWithin(t, notified, 5*time.Second, "no notification for a late automatic warning")
-	if view := updater.view(); view.State != "available" || view.ConfirmClientCompat == "" || len(execs()) != 0 || len(updater.settings.History) != 0 {
+	if view := updater.View(); view.State != "available" || view.ConfirmClientCompat == "" || len(execs()) != 0 || len(updater.Settings.History) != 0 {
 		t.Fatalf("automatic attempt bypassed confirmation: %+v", view.Upgrade)
 	}
 }
@@ -234,15 +234,15 @@ func TestClientCompatibilityCannotConvertAutomaticAttempt(t *testing.T) {
 func TestClientCompatibilityDoesNotOverrideLiveDatabaseBlock(t *testing.T) {
 	server, _, execs := compatibilityHub(t)
 	updater := server.upd
-	if _, err := updater.check(t.Context()); err != nil {
+	if _, err := updater.Check(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	token := postCompatibility(t, updater, `{}`, http.StatusConflict).ConfirmClientCompat
 	releaseAdmissionDatabases(t, server, db.HubMigrationTrack())
 	postCompatibility(t, updater, fmt.Sprintf(`{"confirm_client_compat":%q}`, token), http.StatusOK)
-	waitForUpdate(t, updater, "database refusal", func() bool { return updater.view().State == "failed" })
-	view := updater.view()
-	if view.CanUpdate || view.ConfirmClientCompat != "" || view.Upgrade.Risk != proto.HubUpgradeRiskHardBlock || len(execs()) != 0 || update.HasPendingRecovery(updater.dir) {
+	waitForUpdate(t, updater, "database refusal", func() bool { return updater.View().State == "failed" })
+	view := updater.View()
+	if view.CanUpdate || view.ConfirmClientCompat != "" || view.Upgrade.Risk != proto.HubUpgradeRiskHardBlock || len(execs()) != 0 || update.HasPendingRecovery(updater.Dir) {
 		t.Fatalf("database block was bypassed: %+v", view.Upgrade)
 	}
 }
@@ -250,19 +250,19 @@ func TestClientCompatibilityDoesNotOverrideLiveDatabaseBlock(t *testing.T) {
 func TestConfirmedClientUpgradeFailedSlot(t *testing.T) {
 	server, target, execs := compatibilityHub(t)
 	updater := server.upd
-	if _, err := updater.check(t.Context()); err != nil {
+	if _, err := updater.Check(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	challenge := postCompatibility(t, updater, `{}`, http.StatusConflict).ConfirmClientCompat
 	confirmed := fmt.Sprintf(`{"confirm_client_compat":%q}`, challenge)
 	var standbyStarted bool
-	updater.handover = func(ctx context.Context, program string, build int64) error {
-		standbyStarted = program == target && build == 202611021700 && update.HasPendingRecovery(updater.dir)
+	updater.Handover = func(ctx context.Context, program string, build int64) error {
+		standbyStarted = program == target && build == 202611021700 && update.HasPendingRecovery(updater.Dir)
 		return errors.New("standby exited before it was ready")
 	}
 	postCompatibility(t, updater, confirmed, http.StatusOK)
-	waitForUpdate(t, updater, "standby rollback", func() bool { return updater.view().State == "failed" })
-	if !standbyStarted || len(execs()) != 0 || update.HasPendingRecovery(updater.dir) {
+	waitForUpdate(t, updater, "standby rollback", func() bool { return updater.View().State == "failed" })
+	if !standbyStarted || len(execs()) != 0 || update.HasPendingRecovery(updater.Dir) {
 		t.Fatal("failed handover did not return control to the original slot")
 	}
 	if data, err := os.ReadFile(target); err != nil || string(data) != "#!/bin/sh\necho old\n" {
@@ -278,7 +278,7 @@ func TestConfirmedClientUpgradeFailedSlot(t *testing.T) {
 func TestConfirmedClientUpgradeWatchdogRollback(t *testing.T) {
 	server, target, execs := compatibilityHub(t)
 	updater := server.upd
-	if _, err := updater.check(t.Context()); err != nil {
+	if _, err := updater.Check(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	challenge := postCompatibility(t, updater, `{}`, http.StatusConflict).ConfirmClientCompat
@@ -287,7 +287,7 @@ func TestConfirmedClientUpgradeWatchdogRollback(t *testing.T) {
 	}
 	confirmed := fmt.Sprintf(`{"now":false,"confirm_client_compat":%q}`, challenge)
 	watch := make(chan string, 1)
-	updater.startWatch = func(previous, pending string) error {
+	updater.StartWatch = func(previous, pending string) error {
 		if previous != target+".prev" {
 			t.Errorf("watchdog did not start from previous program: %s", previous)
 		}
@@ -314,28 +314,28 @@ func TestConfirmedClientUpgradeWatchdogRollback(t *testing.T) {
 	pending.HealthURL = unhealthy.URL
 	restarted := false
 	err := update.Watch(t.Context(), unhealthy.Client(), pending, path, time.Now(), time.Second,
-		func() error { return installState(updater.dir).CheckRollback(pending.ControlledAttempt) },
-		func() error { return updateprogram.RestorePrograms(updater.rollbackDeps(), pending) }, func() error {
+		func() error { return installState(updater.Dir).CheckRollback(pending.ControlledAttempt) },
+		func() error { return updateprogram.RestorePrograms(updater.RollbackDeps(), pending) }, func() error {
 			restarted = true
 			return nil
 		})
-	if err != nil || !restarted || update.HasPendingRecovery(updater.dir) {
+	if err != nil || !restarted || update.HasPendingRecovery(updater.Dir) {
 		t.Fatal("watchdog did not finish recovery", err)
 	}
 	if data, err := os.ReadFile(target); err != nil || string(data) != "#!/bin/sh\necho old\n" {
 		t.Fatalf("restored program: %q, %v", data, err)
 	}
 	restored := newUpdater(server)
-	restored.dir, restored.target, restored.services = updater.dir, updater.target, updater.services
-	restored.notify, restored.exec = func(string, string) {}, updater.exec // recorded: a rollback must not really exec
+	restored.Dir, restored.Target, restored.Services = updater.Dir, updater.Target, updater.Services
+	restored.Notify, restored.Exec = func(string, string) {}, updater.Exec // recorded: a rollback must not really exec
 	server.upd = restored
 	if bootUpdater(t, restored) {
 		t.Fatal("restored program has a pending confirmation")
 	}
-	if _, err := restored.check(t.Context()); err != nil {
+	if _, err := restored.Check(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(restored.settings.Bad, pending.ToBuild) || restored.wantsAuto() {
+	if !slices.Contains(restored.Settings.Bad, pending.ToBuild) || restored.WantsAuto() {
 		t.Fatal("watchdog rollback did not suppress automatic retry")
 	}
 	for _, body := range []string{`{"now":true}`, confirmed} {
@@ -354,10 +354,10 @@ func TestOnlinePreflightComparesWithTheRunningRules(t *testing.T) {
 	beta.Channel = "beta"
 	server.apps.byCred["beta"] = beta
 	addTestClient(server, &client{device: "live", role: roleFull, meta: clientMeta{Platform: "ios-app", Channel: "beta", ClientProtocol: proto.MinClientProtocol, MinHubProtocol: proto.Protocol}})
-	if _, err := server.upd.check(t.Context()); err != nil {
+	if _, err := server.upd.Check(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if status := server.upd.view().Upgrade; status == nil || status.NewlyIncompatibleCount != 1 || status.PreviouslyIncompatibleCount != 2 {
+	if status := server.upd.View().Upgrade; status == nil || status.NewlyIncompatibleCount != 1 || status.PreviouslyIncompatibleCount != 2 {
 		t.Fatalf("impact against the running rules: %+v", status)
 	}
 }

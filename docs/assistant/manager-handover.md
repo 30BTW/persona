@@ -415,7 +415,7 @@ order is fixed:
      switch.
 6. **The manager confirms**, as in [§4.8](#48-confirm).
 7. **The new slot confirms to the edge** (`MsgConfirmed`), and the edge commits. The hub's update confirmation
-   (`finishConfirmation` in `server/internal/hub/selfupdate.go`, which calls the edge's `Confirmed`) additionally waits
+   (`FinishConfirmation` in `server/internal/hub/updateprogram/coordinator.go`, which calls the edge's `Confirmed`) additionally waits
    for its child manager's `confirmed`, or for the switch to be marked a degraded restart (`fallback_restart`).
 
 **Rollback after activation already exists.** This was verified in `server/internal/hubedge/edge_loop.go`.

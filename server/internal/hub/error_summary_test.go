@@ -94,7 +94,7 @@ func TestHubErrorSummary(t *testing.T) {
 	if view.Errors != 7 || view.ErrorsHours != 24 || len(view.Buckets) != 6 {
 		t.Fatalf("wrong summary: %+v", view)
 	}
-	h.upd.loaded = true
+	h.upd.Loaded = true
 	update, _ := getUpdate(t, h.upd)
 	if update.Process.Errors != view.Errors || update.Process.ErrorsHours != view.ErrorsHours {
 		t.Fatalf("process count %+v disagrees with summary %+v", update.Process, view)

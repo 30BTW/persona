@@ -1,12 +1,9 @@
 package hub
 
 import (
-	"context"
 	"sync"
 
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/hub/updateprogram"
-	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/update"
 	installupgrade "github.com/nwverse/persona/server/internal/upgrade"
 )
@@ -36,76 +33,4 @@ func loadStartupConfig(controlled *update.Pending) (*Config, error) {
 		return runningHubConfig()
 	}
 	return LoadConfig()
-}
-
-func (u *coordinator) prepareControlled(p *update.Pending, plan installupgrade.CutoverPlan) error {
-	return updateprogram.PrepareControlled(updateprogram.PrepareControlledDeps{
-		Dir:           u.dir,
-		Logf:          u.hub.Logf,
-		ClearProgress: u.clearControlledProgress,
-		Progress:      u.controlledProgress,
-	}, p, plan)
-}
-
-func (u *coordinator) switchControlled(p update.Pending) error {
-	var slotSwitch func(context.Context, string, int64, bool) error
-	if u.hub.Slot() != nil {
-		slotSwitch = u.hub.Slot().SwitchControlled
-	}
-	return updateprogram.SwitchControlled(updateprogram.SwitchControlledDeps{
-		Dir:              u.dir,
-		StorePending:     u.hub.Stopping,
-		HasSlot:          u.hub.Slot() != nil,
-		SlotSwitch:       slotSwitch,
-		ForceRequested:   u.forceRequested,
-		RequestStop:      u.hub.Stop(),
-		StartWatch:       u.startWatch,
-		VerifyIdleRoster: func() error { return u.hub.Activity.CheckIdle(true) },
-		BusyErr:          errUpdateBusy,
-	}, p)
-}
-
-// finishControlledShutdown runs after the previous Hub's last DB writes and pool close. The standby can
-// read its configuration beforehand, but the durable writer acknowledgement is required before any dump.
-func (u *coordinator) finishControlledShutdown(p update.Pending, stopped error) error {
-	return updateprogram.FinishControlledShutdown(updateprogram.ControlledShutdownDeps{
-		Rollback: u.rollbackDeps(),
-		Lang:     u.hub.Lang,
-		HasSlot:  u.hub.Slot() != nil,
-	}, p, stopped)
-}
-
-func (u *coordinator) executeControlled(ctx context.Context, p update.Pending) (func(), error) {
-	cfg := u.hub.Config()
-	return updateprogram.ExecuteControlled(ctx, updateprogram.ExecuteControlledDeps{
-		Dir:           u.dir,
-		ConfigDir:     cfg.Dir,
-		DatabaseURL:   cfg.DatabaseURL,
-		Topology:      cfg.Topology(),
-		Lang:          u.hub.Lang(),
-		QuiesceWait:   developmentQuiesceWait,
-		Registry:      hubCutoverRegistry,
-		Policy:        hubCutoverPolicy,
-		Compatibility: hubCutoverCompatibility,
-		Logf:          u.hub.Logf,
-		Progress:      u.controlledProgress,
-	}, p)
-}
-
-func (u *coordinator) controlledProgress(candidate installupgrade.CandidateID, id installupgrade.AttemptID, phase proto.HubUpgradePhase, percent *int) {
-	u.mu.Lock()
-	var checks []proto.HubUpgradeCheck
-	if u.upgradeStatus != nil {
-		checks = u.upgradeStatus.Checks
-	}
-	u.setUpgradeStatusLocked(proto.HubUpgradeCandidateID(candidate.String()), checks,
-		&proto.HubUpgradeAttempt{ID: proto.HubUpgradeAttemptID(id.String()), Phase: phase, Percent: percent})
-	u.mu.Unlock()
-	u.broadcastStatus()
-}
-
-func (u *updateState) clearControlledProgress() {
-	u.mu.Lock()
-	u.setUpgradeStatusLocked("", nil, nil)
-	u.mu.Unlock()
 }

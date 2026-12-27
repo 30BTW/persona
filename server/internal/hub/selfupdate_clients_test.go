@@ -27,23 +27,23 @@ func TestUpgradeRiskGatesActionAndUnconfirmedInstallation(t *testing.T) {
 	server.build.Commit = strings.Repeat("a", 40)
 	updater := server.upd
 	candidate := &update.Published{Manifest: &update.Manifest{Build: 202611021700, Commit: server.build.Commit}}
-	updater.release = candidate
-	if !updater.view().CanUpdate || !updater.wantsAuto() {
+	updater.Release = candidate
+	if !updater.View().CanUpdate || !updater.WantsAuto() {
 		t.Fatal("the compatible candidate should be installable")
 	}
 	client := proto.HubUpgradeCheck{Category: proto.HubUpgradeCategoryClient, Code: proto.HubUpgradeCodeClientIncompatible,
 		Severity: proto.HubUpgradeSeverityWarning, Affected: []proto.HubUpgradeAffected{proto.HubUpgradeAffectedOfflineClients}, NextStep: proto.HubUpgradeNextStepUpdateClient}
-	updater.setPreflightLocked(candidate, updateprogram.NewPreflightResult([]proto.HubUpgradeCheck{client}))
-	if view := updater.view(); !view.CanUpdate || updater.wantsAuto() || !preflightBlocked(view.Upgrade.Checks) || view.Error != "" {
+	updater.SetPreflightLocked(candidate, updateprogram.NewPreflightResult([]proto.HubUpgradeCheck{client}))
+	if view := updater.View(); !view.CanUpdate || updater.WantsAuto() || !preflightBlocked(view.Upgrade.Checks) || view.Error != "" {
 		t.Fatalf("offline warning must allow the action but not the install: %+v", view)
 	}
-	updater.setPreflightLocked(candidate, updateprogram.NewPreflightResult([]proto.HubUpgradeCheck{client, updateprogram.TopologyFinding("upgrade_database")}))
-	if view := updater.view(); view.CanUpdate || updater.wantsAuto() || view.Upgrade.Risk != proto.HubUpgradeRiskHardBlock || view.Error == "" {
+	updater.SetPreflightLocked(candidate, updateprogram.NewPreflightResult([]proto.HubUpgradeCheck{client, updateprogram.TopologyFinding("upgrade_database")}))
+	if view := updater.View(); view.CanUpdate || updater.WantsAuto() || view.Upgrade.Risk != proto.HubUpgradeRiskHardBlock || view.Error == "" {
 		t.Fatalf("mixed risk allowed an update: %+v", view)
 	}
 	server.build.Channel = update.Dev
-	updater.setPreflightLocked(candidate, updateprogram.NewPreflightResult([]proto.HubUpgradeCheck{client}))
-	if updater.view().CanUpdate {
+	updater.SetPreflightLocked(candidate, updateprogram.NewPreflightResult([]proto.HubUpgradeCheck{client}))
+	if updater.View().CanUpdate {
 		t.Fatal("a warning enabled self-update on an unsupported channel")
 	}
 }
@@ -92,9 +92,9 @@ func TestUpgradeClientInventory(t *testing.T) {
 	addTestClient(server, &client{device: "online", role: roleFull, meta: clientMeta{Platform: "ios-app", Version: "1.2+12", ClientProtocol: proto.MinClientProtocol, MinHubProtocol: 1}})
 	manifest := &update.Manifest{Protocol: proto.Protocol, MinClientProtocol: proto.MinClientProtocol + 1}
 	candidate := &update.Published{Manifest: manifest}
-	result := server.upd.candidatePreflight(t.Context(), candidate, "")
-	server.upd.setPreflightLocked(candidate, result)
-	status := server.upd.upgradeStatus
+	result := server.upd.CandidatePreflight(t.Context(), candidate, "")
+	server.upd.SetPreflightLocked(candidate, result)
+	status := server.upd.UpgradeStatus
 	if status == nil || status.Risk != proto.HubUpgradeRiskClientCompatWarning || status.NewlyIncompatibleCount != 3 ||
 		status.PreviouslyIncompatibleCount != 1 || len(status.AffectedClients) != 4 {
 		t.Fatalf("wrong impact: %+v", status)
@@ -107,13 +107,13 @@ func TestUpgradeClientInventory(t *testing.T) {
 		t.Fatalf("wrong devices: %+v", rows)
 	}
 	patch := &update.Published{Manifest: &update.Manifest{Protocol: proto.Protocol, MinClientProtocol: 1}}
-	server.upd.setPreflightLocked(patch, server.upd.candidatePreflight(t.Context(), patch, ""))
-	status = server.upd.upgradeStatus
+	server.upd.SetPreflightLocked(patch, server.upd.CandidatePreflight(t.Context(), patch, ""))
+	status = server.upd.UpgradeStatus
 	if status.Risk != "" || status.NewlyIncompatibleCount != 0 || status.PreviouslyIncompatibleCount != 1 || preflightBlocked(status.Checks) {
 		t.Fatalf("historical incompatibility interrupted a patch: %+v", status)
 	}
-	server.upd.carryPreflightLocked(candidate)
-	if cleared := server.upd.upgradeStatus; cleared.CandidateID != "" || len(cleared.AffectedClients) > 0 || cleared.PreviouslyIncompatibleCount != 0 {
+	server.upd.CarryPreflightLocked(candidate)
+	if cleared := server.upd.UpgradeStatus; cleared.CandidateID != "" || len(cleared.AffectedClients) > 0 || cleared.PreviouslyIncompatibleCount != 0 {
 		t.Fatalf("another selection inherited devices: %+v", cleared)
 	}
 }
@@ -141,7 +141,7 @@ printf '%s\n' '{"format":1,"checks":[{"category":"client","code":"client_incompa
 		t.Fatal(err)
 	}
 	candidate := &update.Published{Manifest: &update.Manifest{Protocol: proto.Protocol, HubPreflight: json.RawMessage(`{"format":1,"client":{"min_client_protocol":3}}`)}}
-	result := server.upd.candidatePreflight(t.Context(), candidate, program)
+	result := server.upd.CandidatePreflight(t.Context(), candidate, program)
 	if result.Problem() != "" || len(result.Clients()) != 1 || result.Clients()[0].Name != device.Name || len(result.Checks()) != 1 || result.Checks()[0].Severity != proto.HubUpgradeSeverityBlocking {
 		t.Fatalf("anonymous candidate check: %+v", result)
 	}

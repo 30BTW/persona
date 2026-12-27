@@ -927,7 +927,7 @@ func (m *Machine) updateAfterHub(ctx context.Context, start bool) bool {
 }
 
 // updateOnConnect gives a machine that comes back on another node build the hub's own (conn.go serve has just
-// connected it). Only a hub that updates itself asks the manager to redeploy (selfupdate.go confirm ->
+// connected it). Only a hub that updates itself asks the manager to redeploy (updateprogram/coordinator.go Confirm ->
 // devices.update_nodes); scripts/deploy/deploy.sh writes the hub's binaries where Redeploy takes them and restarts
 // the hub, which is a plain start, so a machine that was asleep then, or that it could not reach, kept the old
 // node: serve only logged the mismatch and the machine showed the version mismatch until someone pressed Redeploy.

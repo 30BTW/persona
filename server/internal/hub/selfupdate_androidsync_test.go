@@ -40,8 +40,8 @@ func TestAndroidAppFromTheRelease(t *testing.T) {
 	manifest, _ := json.Marshal(release)
 	p.extra = map[string][]byte{"/dl/android.json": manifest, "/dl/Persona-0.3.0-android.apk": apk}
 
-	h.upd.syncAndroid(context.Background())
-	h.upd.syncAndroid(context.Background()) // the next check: already there
+	h.upd.SyncAndroid(context.Background())
+	h.upd.SyncAndroid(context.Background()) // the next check: already there
 	if n := logs.about("offered the release's Android app"); n != 1 {
 		t.Fatalf("logged the new Android app %d times: %v", n, logs.lines)
 	}
@@ -77,8 +77,8 @@ func TestAndroidAppFromTheRelease(t *testing.T) {
 	release["version_code"], release["certificate_sha256"] = 106000, strings.Repeat("d", 64)
 	manifest, _ = json.Marshal(release)
 	p.extra["/dl/android.json"] = manifest
-	h.upd.syncAndroid(context.Background())
-	h.upd.syncAndroid(context.Background())
+	h.upd.SyncAndroid(context.Background())
+	h.upd.SyncAndroid(context.Background())
 	if n := logs.about("signed with another key"); n != 1 {
 		t.Fatalf("logged the refusal %d times: %v", n, logs.lines)
 	}
@@ -93,15 +93,15 @@ func TestAndroidAppWithoutUpdateSource(t *testing.T) {
 	h.version = "v1"
 	h.build = update.Make(h.version, update.Release, "202611021500", "")
 	asked := false
-	h.upd.client = &http.Client{Transport: updateLoopTransport(func(r *http.Request) (*http.Response, error) {
+	h.upd.Client = &http.Client{Transport: updateLoopTransport(func(r *http.Request) (*http.Response, error) {
 		asked = true
 		return nil, http.ErrHandlerTimeout
 	})}
-	h.upd.syncAndroid(context.Background())
-	if _, err := h.upd.check(context.Background()); !errors.Is(err, errNotRelease) {
+	h.upd.SyncAndroid(context.Background())
+	if _, err := h.upd.Check(context.Background()); !errors.Is(err, errNotRelease) {
 		t.Fatalf("check without a source: %v", err)
 	}
-	if v := h.upd.view(); v.CanUpdate || v.Auto || h.upd.wantsAuto() {
+	if v := h.upd.View(); v.CanUpdate || v.Auto || h.upd.WantsAuto() {
 		t.Fatalf("updates enabled without a source: %+v", v)
 	}
 	if asked {
@@ -115,7 +115,7 @@ func TestAndroidAppFromBetaRelease(t *testing.T) {
 	h := newTestHub(t)
 	h.version = "0.18.0-beta.3"
 	h.build = update.Make(h.version, update.Release, "202612131000", "https://github.com/nwverse/persona/releases/latest/download")
-	h.upd.settings.Source = update.ChannelBeta
+	h.upd.Settings.Source = update.ChannelBeta
 	logs := &syncLog{}
 	h.logger = log.New(logs, "", 0)
 
@@ -134,7 +134,7 @@ func TestAndroidAppFromBetaRelease(t *testing.T) {
 
 	pointerAPKRequests := 0
 	tagAPKRequests := 0
-	h.upd.client = &http.Client{Transport: updateLoopTransport(func(r *http.Request) (*http.Response, error) {
+	h.upd.Client = &http.Client{Transport: updateLoopTransport(func(r *http.Request) (*http.Response, error) {
 		switch r.URL.String() {
 		case "https://github.com/nwverse/persona/releases/download/beta-channel/android.json":
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(manifest))}, nil
@@ -149,8 +149,8 @@ func TestAndroidAppFromBetaRelease(t *testing.T) {
 		}
 	})}
 
-	h.upd.syncAndroid(context.Background())
-	h.upd.syncAndroid(context.Background())
+	h.upd.SyncAndroid(context.Background())
+	h.upd.SyncAndroid(context.Background())
 	if pointerAPKRequests != 0 {
 		t.Fatalf("requested beta APK from pointer %d times, want 0", pointerAPKRequests)
 	}

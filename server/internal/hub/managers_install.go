@@ -147,7 +147,7 @@ func (h *Hub) releaseSums() (string, map[string]string) {
 	if h.upd == nil {
 		return "", nil
 	}
-	r := h.upd.offered()
+	r := h.upd.Offered()
 	if r == nil || r.Development != nil || r.Manifest == nil || len(r.Manifest.Files) == 0 {
 		return "", nil
 	}

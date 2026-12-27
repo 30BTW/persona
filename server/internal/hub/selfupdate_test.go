@@ -52,7 +52,7 @@ func TestUpdateWithoutEdgeNeedsNativeProof(t *testing.T) {
 			if stage == "before install" {
 				m.peer = nil
 			}
-			h.upd.startWatch = func(string, string) error {
+			h.upd.StartWatch = func(string, string) error {
 				watched.Store(true)
 				m.mu.Lock()
 				m.peer = nil
@@ -60,14 +60,14 @@ func TestUpdateWithoutEdgeNeedsNativeProof(t *testing.T) {
 				return nil
 			}
 			ctx := context.Background()
-			h.upd.manualIdle = 300 * time.Millisecond
-			if _, err := h.upd.check(ctx); err != nil {
+			h.upd.ManualIdle = 300 * time.Millisecond
+			if _, err := h.upd.Check(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if err := h.upd.begin(ctx, false); err != nil {
+			if err := h.upd.Begin(ctx, false); err != nil {
 				t.Fatal(err)
 			}
-			waitFor(t, "deferred or exec", func() bool { return h.upd.view().State == "failed" || len(execs()) != 0 })
+			waitFor(t, "deferred or exec", func() bool { return h.upd.View().State == "failed" || len(execs()) != 0 })
 			if len(execs()) != 0 {
 				t.Fatal("standalone restart accepted a display-only list without a native check")
 			}
@@ -77,7 +77,7 @@ func TestUpdateWithoutEdgeNeedsNativeProof(t *testing.T) {
 			if b, _ := os.ReadFile(target); string(b) != "#!/bin/sh\necho old\n" {
 				t.Fatal("replaced the serving program")
 			}
-			if _, err := os.Stat(update.PendingPath(h.upd.dir)); !os.IsNotExist(err) {
+			if _, err := os.Stat(update.PendingPath(h.upd.Dir)); !os.IsNotExist(err) {
 				t.Fatalf("pending marker after refusal: %v", err)
 			}
 		})
@@ -95,8 +95,8 @@ func TestUpdateViewReleaseTimestamp(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTestHub(t)
-			h.upd.release = &update.Published{Manifest: &update.Manifest{Version: "v1.0.0", Build: 202611201504, Released: tc.released}}
-			data, err := json.Marshal(h.upd.view())
+			h.upd.Release = &update.Published{Manifest: &update.Manifest{Version: "v1.0.0", Build: 202611201504, Released: tc.released}}
+			data, err := json.Marshal(h.upd.View())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -123,17 +123,17 @@ func TestUpdateWaitsForIdle(t *testing.T) {
 	h, m, target, execs := updatingHub(t, p, "release")
 	setSessions(m, proto.Session{SessionID: "s1", Title: "migrate the db", Status: proto.StatusWorking})
 	ctx := context.Background()
-	if _, err := h.upd.check(ctx); err != nil {
+	if _, err := h.upd.Check(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.upd.begin(ctx, false); err != nil {
+	if err := h.upd.Begin(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "waiting for idle", func() bool { v := h.upd.view(); return v.State == "waiting_idle" && len(v.Busy) == 1 })
+	waitFor(t, "waiting for idle", func() bool { v := h.upd.View(); return v.State == "waiting_idle" && len(v.Busy) == 1 })
 	if b, _ := os.ReadFile(target); string(b) != "#!/bin/sh\necho old\n" {
 		t.Fatal("replaced while an agent was working")
 	}
-	if v := h.upd.view(); v.Busy[0].Title == "" || v.Busy[0].MachineID != "box" {
+	if v := h.upd.View(); v.Busy[0].Title == "" || v.Busy[0].MachineID != "box" {
 		t.Fatalf("busy %+v", v.Busy)
 	}
 	setSessions(m, proto.Session{SessionID: "s1", Status: proto.StatusIdle})
@@ -145,7 +145,7 @@ func TestUpdateWaitsForIdle(t *testing.T) {
 		t.Fatal("the old binary was not kept")
 	}
 	var pend update.Pending
-	if ok, _ := update.Load(update.PendingPath(h.upd.dir), &pend); !ok || pend.ToBuild != 202611021700 || !slices.Equal(pend.Online, []string{"box"}) {
+	if ok, _ := update.Load(update.PendingPath(h.upd.Dir), &pend); !ok || pend.ToBuild != 202611021700 || !slices.Equal(pend.Online, []string{"box"}) {
 		t.Fatalf("pending %+v", pend)
 	}
 }
@@ -155,10 +155,10 @@ func TestUpdateNowSkipsTheWait(t *testing.T) {
 	p := newPublisher(t, "v2-202611021700", 202611021700)
 	h, m, _, execs := updatingHub(t, p, "release")
 	setSessions(m, proto.Session{SessionID: "s1", Status: proto.StatusWorking})
-	if _, err := h.upd.check(context.Background()); err != nil {
+	if _, err := h.upd.Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.upd.begin(context.Background(), true); err != nil {
+	if err := h.upd.Begin(context.Background(), true); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the restart", func() bool { return len(execs()) == 1 })
@@ -169,15 +169,15 @@ func TestUpdateBadDownloadChangesNothing(t *testing.T) {
 	p := newPublisher(t, "v2-202611021700", 202611021700)
 	p.corrupt = true
 	h, _, target, execs := updatingHub(t, p, "release")
-	h.upd.check(context.Background())
-	if err := h.upd.begin(context.Background(), false); err != nil {
+	h.upd.Check(context.Background())
+	if err := h.upd.Begin(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the failure", func() bool { return h.upd.view().State == "failed" })
+	waitFor(t, "the failure", func() bool { return h.upd.View().State == "failed" })
 	if b, _ := os.ReadFile(target); string(b) != "#!/bin/sh\necho old\n" || len(execs()) != 0 {
 		t.Fatal("a bad download replaced the binary")
 	}
-	if hs := h.upd.settings.History; len(hs) != 1 || hs[0].Result != "failed" {
+	if hs := h.upd.Settings.History; len(hs) != 1 || hs[0].Result != "failed" {
 		t.Fatalf("history %+v", hs)
 	}
 }
@@ -191,20 +191,20 @@ func TestUpdateFailureLeavesNoDownload(t *testing.T) {
 	h, _, target, execs := updatingHub(t, p, "release")
 	h.cfg.AutoUpdateNodes = true // the node binaries are staged before the check
 	ctx := context.Background()
-	if _, err := h.upd.check(ctx); err != nil {
+	if _, err := h.upd.Check(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.upd.begin(ctx, true); err != nil {
+	if err := h.upd.Begin(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the failure", func() bool { return h.upd.view().State == "failed" })
+	waitFor(t, "the failure", func() bool { return h.upd.View().State == "failed" })
 	if b, _ := os.ReadFile(target); string(b) != "#!/bin/sh\necho old\n" || len(execs()) != 0 {
 		t.Fatal("a binary that is not the release's was installed")
 	}
-	if !strings.Contains(h.upd.view().Error, "v2-202611021700-other") {
-		t.Fatalf("failed for another reason: %q", h.upd.view().Error)
+	if !strings.Contains(h.upd.View().Error, "v2-202611021700-other") {
+		t.Fatalf("failed for another reason: %q", h.upd.View().Error)
 	}
-	if left, err := os.ReadDir(filepath.Join(h.upd.dir, "202611021700")); !os.IsNotExist(err) {
+	if left, err := os.ReadDir(filepath.Join(h.upd.Dir, "202611021700")); !os.IsNotExist(err) {
 		t.Fatalf("the failed update's downloads stayed: %v (%v)", left, err)
 	}
 }
@@ -228,7 +228,7 @@ func TestUpdateConfirmRemovesStagedDownload(t *testing.T) {
 			}
 			os.WriteFile(target+".prev", []byte("#!/bin/sh\necho old\n"), 0o755)
 			os.WriteFile(target, p.script, 0o755)
-			staged := filepath.Join(h.upd.dir, "202611021700")
+			staged := filepath.Join(h.upd.Dir, "202611021700")
 			for name, body := range map[string]string{
 				"personad-" + runtime.GOOS + "-" + runtime.GOARCH:                     string(p.script),
 				"personad-" + runtime.GOOS + "-" + runtime.GOARCH + ".gz":             "the download",
@@ -247,16 +247,16 @@ func TestUpdateConfirmRemovesStagedDownload(t *testing.T) {
 			pending := update.Pending{FromVersion: "v1-202611021500", FromBuild: 202611021500, ToVersion: "v2-202611021700",
 				ToBuild: 202611021700, Target: target, Prev: target + ".prev", Online: []string{"box"}, Started: time.Now(),
 				Nodes: filepath.Join(staged, "nodes")}
-			if err := update.Save(update.PendingPath(h.upd.dir), pending); err != nil {
+			if err := update.Save(update.PendingPath(h.upd.Dir), pending); err != nil {
 				t.Fatal(err)
 			}
-			h.upd.confirm(context.Background(), pending)
+			h.upd.Confirm(context.Background(), pending)
 			if back {
 				if b, _ := os.ReadFile(target); string(b) != "#!/bin/sh\necho old\n" || len(execs()) != 1 {
 					t.Fatal("did not go back to the old binary")
 				}
 			} else {
-				if !h.upd.view().Confirmed {
+				if !h.upd.View().Confirmed {
 					t.Fatal("not confirmed")
 				}
 				if b, _ := os.ReadFile(filepath.Join(nodes, "personad-darwin-arm64")); string(b) != "node for macs" {
@@ -281,8 +281,8 @@ func TestUpdateStartPrunesOldDownloads(t *testing.T) {
 	m.mu.Lock()
 	m.online = false // the update stays being confirmed while the test looks
 	m.mu.Unlock()
-	h.upd.confirmIn = time.Hour
-	dir := h.upd.dir
+	h.upd.ConfirmIn = time.Hour
+	dir := h.upd.Dir
 	older, current, other := filepath.Join(dir, "202611011200"), filepath.Join(dir, "202611021700"), filepath.Join(dir, "notes")
 	for _, d := range []string{filepath.Join(older, "nodes"), filepath.Join(current, "nodes"), other} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
@@ -326,21 +326,21 @@ func TestUpdateConfirmOrRollBack(t *testing.T) {
 	os.WriteFile(target, p.script, 0o755)
 	pending := update.Pending{FromVersion: "v1-202611021500", FromBuild: 202611021500, ToVersion: "v2-202611021700", ToBuild: 202611021700,
 		Target: target, Prev: target + ".prev", Online: []string{"box"}, Started: time.Now(), Auto: true}
-	update.Save(update.PendingPath(h.upd.dir), pending)
+	update.Save(update.PendingPath(h.upd.Dir), pending)
 	var told []string
-	h.upd.notify = func(title, body string) { told = append(told, title) }
+	h.upd.Notify = func(title, body string) { told = append(told, title) }
 	bootUpdater(t, h.upd)
-	if h.upd.view().Confirmed {
+	if h.upd.View().Confirmed {
 		t.Fatal("confirmed before checking")
 	}
-	h.upd.confirm(context.Background(), pending)
-	if !h.upd.view().Confirmed || h.upd.settings.History[0].Result != "updated" {
-		t.Fatalf("a good update was not confirmed: %+v", h.upd.settings.History)
+	h.upd.Confirm(context.Background(), pending)
+	if !h.upd.View().Confirmed || h.upd.Settings.History[0].Result != "updated" {
+		t.Fatalf("a good update was not confirmed: %+v", h.upd.Settings.History)
 	}
 	if len(told) != 1 || !strings.Contains(told[0], "v2-202611021700") {
 		t.Fatalf("an automatic update did not tell the phones: %v", told)
 	}
-	if _, err := os.Stat(update.PendingPath(h.upd.dir)); !os.IsNotExist(err) {
+	if _, err := os.Stat(update.PendingPath(h.upd.Dir)); !os.IsNotExist(err) {
 		t.Fatal("the pending marker stayed")
 	}
 
@@ -348,31 +348,31 @@ func TestUpdateConfirmOrRollBack(t *testing.T) {
 	m.mu.Lock()
 	m.online = false
 	m.mu.Unlock()
-	update.Save(update.PendingPath(h.upd.dir), pending)
-	h.upd.confirm(context.Background(), pending)
+	update.Save(update.PendingPath(h.upd.Dir), pending)
+	h.upd.Confirm(context.Background(), pending)
 	if b, _ := os.ReadFile(target); string(b) != "#!/bin/sh\necho old\n" || len(execs()) != 1 || execs()[0] != target {
 		t.Fatal("did not go back to the old binary")
 	}
 	// The old version starts and records it.
 	old := newTestHub(t)
 	old.build, old.version = update.Make("v1-202611021500", "release", "202611021500", p.srv.URL+"/dl"), "v1-202611021500"
-	old.upd.dir, old.upd.client = h.upd.dir, p.srv.Client()
+	old.upd.Dir, old.upd.Client = h.upd.Dir, p.srv.Client()
 	var oldTold []string
-	old.upd.notify = func(title, body string) { oldTold = append(oldTold, body) }
+	old.upd.Notify = func(title, body string) { oldTold = append(oldTold, body) }
 	old.upd.start(context.Background())
-	waitFor(t, "the record", func() bool { return len(old.upd.view().Error) > 0 })
+	waitFor(t, "the record", func() bool { return len(old.upd.View().Error) > 0 })
 	if len(oldTold) != 1 || !strings.Contains(oldTold[0], "box") {
 		t.Fatalf("going back did not tell the phones why: %v", oldTold)
 	}
-	hs := old.upd.settings.History
-	if len(hs) != 1 || hs[0].Result != "rolled_back" || !strings.Contains(hs[0].Reason, "box") || !slices.Contains(old.upd.settings.Bad, int64(202611021700)) {
-		t.Fatalf("history %+v, bad %v", hs, old.upd.settings.Bad)
+	hs := old.upd.Settings.History
+	if len(hs) != 1 || hs[0].Result != "rolled_back" || !strings.Contains(hs[0].Reason, "box") || !slices.Contains(old.upd.Settings.Bad, int64(202611021700)) {
+		t.Fatalf("history %+v, bad %v", hs, old.upd.Settings.Bad)
 	}
-	old.upd.check(context.Background())
-	if old.upd.wantsAuto() {
+	old.upd.Check(context.Background())
+	if old.upd.WantsAuto() {
 		t.Fatal("the build that went back would be installed automatically again")
 	}
-	if !old.upd.view().Latest.Bad {
+	if !old.upd.View().Latest.Bad {
 		t.Fatal("the app is not told this build went back")
 	}
 }
@@ -384,15 +384,15 @@ func TestUpdateConfirmLeavesAClaimedUpdateToTheWatchdog(t *testing.T) {
 	h, _, target, _ := updatingHub(t, p, "release")
 	h.build = update.Make("v2-202611021700", "release", "202611021700", p.srv.URL+"/dl")
 	told := 0
-	h.upd.notify = func(string, string) { told++ }
-	h.upd.edgeConfirmed = func() { told++ }
+	h.upd.Notify = func(string, string) { told++ }
+	h.upd.EdgeConfirmed = func() { told++ }
 	pending := update.Pending{FromBuild: 202611021500, ToBuild: 202611021700, Target: target, Prev: target + ".prev", Online: []string{"box"}, Auto: true}
-	update.Save(update.PendingPath(h.upd.dir), pending)
+	update.Save(update.PendingPath(h.upd.Dir), pending)
 	bootUpdater(t, h.upd)
-	os.Rename(update.PendingPath(h.upd.dir), update.PendingPath(h.upd.dir)+".watch") // the watchdog's claim
-	h.upd.confirm(context.Background(), pending)
-	if h.upd.view().Confirmed || len(h.upd.settings.History) != 0 || told != 0 {
-		t.Fatalf("confirmed an update the watchdog is undoing: history %+v, told %d", h.upd.settings.History, told)
+	os.Rename(update.PendingPath(h.upd.Dir), update.PendingPath(h.upd.Dir)+".watch") // the watchdog's claim
+	h.upd.Confirm(context.Background(), pending)
+	if h.upd.View().Confirmed || len(h.upd.Settings.History) != 0 || told != 0 {
+		t.Fatalf("confirmed an update the watchdog is undoing: history %+v, told %d", h.upd.Settings.History, told)
 	}
 }
 
@@ -420,7 +420,7 @@ func TestUpdateNeverOnDevOrDocker(t *testing.T) {
 		if ch == "docker" && !strings.Contains(body.Error, "docker compose") {
 			t.Fatalf("docker: %q", body.Error)
 		}
-		if v := h.upd.view(); v.CanUpdate || v.Auto || v.AutoNotice {
+		if v := h.upd.View(); v.CanUpdate || v.Auto || v.AutoNotice {
 			t.Fatalf("%s: %+v", ch, v)
 		}
 	}
@@ -431,14 +431,14 @@ func TestUpdateNoDowngrade(t *testing.T) {
 	p := newPublisher(t, "v2-202611021700", 202611021700)
 	h, _, _, _ := updatingHub(t, p, "release")
 	h.build = update.Make("deployed-202611021800", "release", "202611021800", p.srv.URL+"/dl")
-	h.upd.check(context.Background())
-	if v := h.upd.view(); v.State != "idle" || v.Latest.Newer {
+	h.upd.Check(context.Background())
+	if v := h.upd.View(); v.State != "idle" || v.Latest.Newer {
 		t.Fatalf("an older release looks newer: %+v %+v", v.State, v.Latest)
 	}
-	if err := h.upd.begin(context.Background(), false); !errors.Is(err, errNoUpdate) {
+	if err := h.upd.Begin(context.Background(), false); !errors.Is(err, errNoUpdate) {
 		t.Fatalf("downgrade: %v", err)
 	}
-	if h.upd.wantsAuto() {
+	if h.upd.WantsAuto() {
 		t.Fatal("would downgrade automatically")
 	}
 }
@@ -465,28 +465,28 @@ func TestUpdateHeldWhenTheReleaseIsBehind(t *testing.T) {
 	h, _, _, execs := updatingHub(t, p, "release")
 	h.build.Commit = gitD
 	ctx := context.Background()
-	if _, err := h.upd.check(ctx); err != nil {
+	if _, err := h.upd.Check(ctx); err != nil {
 		t.Fatal(err)
 	}
-	v := h.upd.view()
+	v := h.upd.View()
 	if v.State != "available" || !v.Latest.Newer || !strings.Contains(v.Latest.Held, "不包含") {
 		t.Fatalf("view %+v %+v", v.State, v.Latest)
 	}
-	if h.upd.wantsAuto() {
+	if h.upd.WantsAuto() {
 		t.Fatal("would install a release behind this hub's code by itself")
 	}
-	h.upd.noteHeld(ctx)
-	h.upd.noteHeld(ctx) // the next check, an hour on: written once
+	h.upd.NoteHeld(ctx)
+	h.upd.NoteHeld(ctx) // the next check, an hour on: written once
 	var held []updateRecord
-	for _, r := range h.upd.settings.History {
+	for _, r := range h.upd.Settings.History {
 		if r.Result == "held" {
 			held = append(held, r)
 		}
 	}
 	if len(held) != 1 || held[0].ToBuild != 202611021700 || !held[0].Auto || !strings.Contains(held[0].Reason, gitB[:8]) {
-		t.Fatalf("history %+v", h.upd.settings.History)
+		t.Fatalf("history %+v", h.upd.Settings.History)
 	}
-	if err := h.upd.begin(ctx, true); err != nil {
+	if err := h.upd.Begin(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the update the user asked for", func() bool { return len(execs()) == 1 })
@@ -498,15 +498,15 @@ func TestUpdateAutoWhenTheReleaseContainsIt(t *testing.T) {
 	h, _, _, _ := updatingHub(t, p, "release")
 	h.build.Commit = gitA
 	ctx := context.Background()
-	if _, err := h.upd.check(ctx); err != nil {
+	if _, err := h.upd.Check(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if v := h.upd.view(); v.Latest.Held != "" || !h.upd.wantsAuto() {
-		t.Fatalf("held %q, auto %v", v.Latest.Held, h.upd.wantsAuto())
+	if v := h.upd.View(); v.Latest.Held != "" || !h.upd.WantsAuto() {
+		t.Fatalf("held %q, auto %v", v.Latest.Held, h.upd.WantsAuto())
 	}
-	h.upd.noteHeld(ctx)
-	if len(h.upd.settings.History) != 0 {
-		t.Fatalf("history %+v", h.upd.settings.History)
+	h.upd.NoteHeld(ctx)
+	if len(h.upd.Settings.History) != 0 {
+		t.Fatalf("history %+v", h.upd.Settings.History)
 	}
 }
 
@@ -516,11 +516,11 @@ func TestUpdateHeldNotNotedWithAutoOff(t *testing.T) {
 	h, _, _, _ := updatingHub(t, p, "release")
 	h.build.Commit = gitD
 	off := false
-	h.upd.settings.Auto = &off
-	h.upd.check(context.Background())
-	h.upd.noteHeld(context.Background())
-	if len(h.upd.settings.History) != 0 {
-		t.Fatalf("history %+v", h.upd.settings.History)
+	h.upd.Settings.Auto = &off
+	h.upd.Check(context.Background())
+	h.upd.NoteHeld(context.Background())
+	if len(h.upd.Settings.History) != 0 {
+		t.Fatalf("history %+v", h.upd.Settings.History)
 	}
 }
 
@@ -537,8 +537,8 @@ func TestUpdateSettings(t *testing.T) {
 	if w := nodePolicyRequest(t, u, http.MethodPut, `{"auto":false,"check_interval_minutes":15}`); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &v) != nil || v.Auto || v.AutoNotice || v.CheckIntervalMinutes != 15 {
 		t.Fatalf("save settings: %d %s %+v", w.Code, w.Body.String(), v)
 	}
-	u.loaded, u.settings = false, updateSettings{}
-	if v, _ := getUpdate(t, u); v.CheckIntervalMinutes != 15 || u.checkInterval() != 15*time.Minute {
+	u.Loaded, u.Settings = false, updateSettings{}
+	if v, _ := getUpdate(t, u); v.CheckIntervalMinutes != 15 || u.CheckInterval() != 15*time.Minute {
 		t.Fatalf("interval did not persist: %+v", v)
 	}
 	for _, body := range []string{`{"check_interval_minutes":4}`, `{"check_interval_minutes":1441}`} {
@@ -546,7 +546,7 @@ func TestUpdateSettings(t *testing.T) {
 			t.Fatalf("out-of-range interval: %d %s", w.Code, w.Body.String())
 		}
 	}
-	if u.check(context.Background()); u.wantsAuto() {
+	if u.Check(context.Background()); u.WantsAuto() {
 		t.Fatal("updates automatically with auto off")
 	}
 }
@@ -597,7 +597,7 @@ func TestUpdateDownloadsEveryNodePlatformInTheRelease(t *testing.T) {
 	fresh := newMachine(h, MachineConfig{ID: "fresh", Name: "Fresh", Kind: "ssh"})
 	h.machines, h.byID["fresh"] = append(h.machines, fresh), fresh
 
-	if _, err := h.upd.check(context.Background()); err != nil {
+	if _, err := h.upd.Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	// A never-connected machine cannot prove idle. Exercise the platform
@@ -605,7 +605,7 @@ func TestUpdateDownloadsEveryNodePlatformInTheRelease(t *testing.T) {
 	if h.verifyIdleRoster(true) == nil {
 		t.Fatal("a never-connected node authorized a planned restart")
 	}
-	if err := h.upd.begin(context.Background(), true); err != nil {
+	if err := h.upd.Begin(context.Background(), true); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the restart", func() bool { return len(execs()) == 1 })
@@ -614,7 +614,7 @@ func TestUpdateDownloadsEveryNodePlatformInTheRelease(t *testing.T) {
 	// platform added later is deployed to from this file.
 	own := runtime.GOOS + "-" + runtime.GOARCH
 	want := []string{known, unknown, own}
-	staged := filepath.Join(h.upd.dir, fmt.Sprint(int64(202611021700)), "nodes")
+	staged := filepath.Join(h.upd.Dir, fmt.Sprint(int64(202611021700)), "nodes")
 	for _, plat := range want {
 		if _, err := os.Stat(filepath.Join(staged, "personad-"+plat)); err != nil {
 			t.Fatalf("the release's node binary for %s was not downloaded: %v", plat, err)
@@ -648,7 +648,7 @@ func TestUpdateDownloadsEveryNodePlatformInTheRelease(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(nodes, "personad-windows-amd64.exe"), []byte("the old Windows build"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	h.upd.updateNodes(update.Pending{Nodes: staged})
+	h.upd.UpdateNodes(update.Pending{Nodes: staged})
 	for _, plat := range want {
 		if _, err := os.Stat(filepath.Join(nodes, "personad-"+plat)); err != nil {
 			t.Fatalf("no node binary for %s in NodeBinaryDir: %v", plat, err)
@@ -678,14 +678,14 @@ func TestUpdateDockerSaysNewImage(t *testing.T) {
 	host := strings.TrimPrefix(reg.URL, "http://")
 	h := newTestHub(t)
 	h.build, h.version = update.Make("0.3.0", "docker", "", ""), "0.3.0"
-	h.upd.client = reg.Client()
+	h.upd.Client = reg.Client()
 	ctx := context.Background()
 
 	t.Setenv("PERSONA_IMAGE", host+"/owner/persona:latest")
-	if _, err := h.upd.check(ctx); err != nil {
+	if _, err := h.upd.Check(ctx); err != nil {
 		t.Fatal(err)
 	}
-	v := h.upd.view()
+	v := h.upd.View()
 	if v.State != "available" || v.Latest == nil || v.Latest.Version != "0.4.0" || !v.Latest.Newer || v.CanUpdate {
 		t.Fatalf("a newer image is not offered: %+v %+v", v, v.Latest)
 	}
@@ -693,30 +693,30 @@ func TestUpdateDockerSaysNewImage(t *testing.T) {
 		t.Fatalf("image %+v", v.Image)
 	}
 	t.Setenv("PERSONA_IMAGE", host+"/owner/persona:0.3.0")
-	if v := h.upd.view(); v.Image == nil || !v.Image.Pinned {
+	if v := h.upd.View(); v.Image == nil || !v.Image.Pinned {
 		t.Fatalf("a pinned tag: %+v", v.Image)
 	}
 
 	h.version = "0.4.0"
-	h.upd.check(ctx)
-	if v := h.upd.view(); v.State != "idle" || v.Latest.Newer {
+	h.upd.Check(ctx)
+	if v := h.upd.View(); v.State != "idle" || v.Latest.Newer {
 		t.Fatalf("the newest image offered again: %+v", v)
 	}
 
 	private = true
-	h.upd.check(ctx)
-	if v := h.upd.view(); !strings.Contains(v.Error, "PERSONA_REGISTRY_TOKEN") {
+	h.upd.Check(ctx)
+	if v := h.upd.View(); !strings.Contains(v.Error, "PERSONA_REGISTRY_TOKEN") {
 		t.Fatalf("a private image does not say what to set: %q", v.Error)
 	}
 
 	t.Setenv("PERSONA_IMAGE", "")
-	if _, err := h.upd.check(ctx); err == nil || !strings.Contains(h.upd.view().Error, "PERSONA_IMAGE") {
-		t.Fatalf("no image to look at: %v, %q", err, h.upd.view().Error)
+	if _, err := h.upd.Check(ctx); err == nil || !strings.Contains(h.upd.View().Error, "PERSONA_IMAGE") {
+		t.Fatalf("no image to look at: %v, %q", err, h.upd.View().Error)
 	}
 	h.build.Image = host + "/owner/persona"
 	private = false
-	if _, err := h.upd.check(ctx); err != nil || h.upd.view().Image.Tag != "latest" {
-		t.Fatalf("the image it was built as: %v %+v", err, h.upd.view().Image)
+	if _, err := h.upd.Check(ctx); err != nil || h.upd.View().Image.Tag != "latest" {
+		t.Fatalf("the image it was built as: %v %+v", err, h.upd.View().Image)
 	}
 }
 
@@ -737,10 +737,10 @@ func TestUpdateSwapsPrograms(t *testing.T) {
 	p.extra = map[string][]byte{"/dl/" + pf.Name: pgz}
 	h, _, target, execs := updatingHub(t, p, "release")
 	ctx := context.Background()
-	if _, err := h.upd.check(ctx); err != nil {
+	if _, err := h.upd.Check(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.upd.begin(ctx, true); err != nil {
+	if err := h.upd.Begin(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the restart", func() bool { return len(execs()) == 1 })
@@ -749,11 +749,11 @@ func TestUpdateSwapsPrograms(t *testing.T) {
 		t.Fatal("the program is not next to the hub's binary")
 	}
 	var pend update.Pending
-	if ok, _ := update.Load(update.PendingPath(h.upd.dir), &pend); !ok || !pend.RecoveryReady || !pend.InstallComplete ||
+	if ok, _ := update.Load(update.PendingPath(h.upd.Dir), &pend); !ok || !pend.RecoveryReady || !pend.InstallComplete ||
 		len(pend.Programs) != 1 || pend.Programs[0].Target != placed || pend.Programs[0].Prev != "" {
 		t.Fatalf("pending %+v", pend)
 	}
-	h.upd.rollback(pend, "test")
+	h.upd.Rollback(pend, "test")
 	if _, err := os.Stat(placed); !os.IsNotExist(err) {
 		t.Fatal("going back left the new program")
 	}
@@ -778,26 +778,26 @@ func TestUpdateRefusesAWrongProgram(t *testing.T) {
 	p.extra = map[string][]byte{"/dl/" + pf.Name: pgz}
 	h, _, target, execs := updatingHub(t, p, "release")
 	ctx := context.Background()
-	h.upd.check(ctx)
-	if err := h.upd.begin(ctx, true); err != nil {
+	h.upd.Check(ctx)
+	if err := h.upd.Begin(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the failure", func() bool { return h.upd.view().State == "failed" })
+	waitFor(t, "the failure", func() bool { return h.upd.View().State == "failed" })
 	if len(execs()) != 0 {
 		t.Fatal("restarted")
 	}
 	if b, _ := os.ReadFile(target); string(b) != "#!/bin/sh\necho old\n" {
 		t.Fatal("the hub's binary was swapped")
 	}
-	if !strings.Contains(h.upd.view().Error, "persona-examplechat") {
-		t.Fatalf("error %q", h.upd.view().Error)
+	if !strings.Contains(h.upd.View().Error, "persona-examplechat") {
+		t.Fatalf("error %q", h.upd.View().Error)
 	}
 }
 
 func TestUpdateDelayedProbeCannotForceAnotherAttempt(t *testing.T) {
 	h := serviceCase{programs: []string{"persona-manager"}, files: map[string]string{"user/old.service": unitRunningHub}}.hub(t)
 	u := h.upd
-	if _, err := u.check(context.Background()); err != nil {
+	if _, err := u.Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	setSessions(h.machine, proto.Session{SessionID: "busy", Status: proto.StatusWorking})
@@ -807,7 +807,7 @@ func TestUpdateDelayedProbeCannotForceAnotherAttempt(t *testing.T) {
 	var once sync.Once
 	defer once.Do(func() { close(release) })
 	var calls atomic.Int32
-	u.services = u.services.WithState(func(bool, string) (bool, bool) {
+	u.Services = u.Services.WithState(func(bool, string) (bool, bool) {
 		if calls.Add(1) == 1 {
 			close(probing)
 			<-release
@@ -815,27 +815,27 @@ func TestUpdateDelayedProbeCannotForceAnotherAttempt(t *testing.T) {
 		return false, true
 	})
 	done := make(chan error, 1)
-	go func() { done <- u.begin(ctx, true) }()
+	go func() { done <- u.Begin(ctx, true) }()
 	select {
 	case <-probing:
 	case <-time.After(time.Second):
 		t.Fatal("delayed request did not reach service discovery")
 	}
-	if err := u.begin(ctx, false); err != nil {
+	if err := u.Begin(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	u.mu.Lock()
-	acceptedNormally := u.running && !u.now
-	u.mu.Unlock()
+	u.Mu.Lock()
+	acceptedNormally := u.Running && !u.Now
+	u.Mu.Unlock()
 	if !acceptedNormally {
 		t.Fatal("ordinary attempt was not reserved with its own idle policy")
 	}
 	once.Do(func() { close(release) })
 	select {
 	case err := <-done:
-		u.mu.Lock()
-		forced := u.now
-		u.mu.Unlock()
+		u.Mu.Lock()
+		forced := u.Now
+		u.Mu.Unlock()
 		if !errors.Is(err, errUpdateBusy) || forced {
 			t.Fatalf("delayed request changed another attempt: err=%v now=%v", err, forced)
 		}
@@ -843,7 +843,7 @@ func TestUpdateDelayedProbeCannotForceAnotherAttempt(t *testing.T) {
 		t.Fatal("delayed request did not finish")
 	}
 	cancel()
-	waitFor(t, "cancelled ordinary attempt", func() bool { u.mu.Lock(); defer u.mu.Unlock(); return !u.running })
+	waitFor(t, "cancelled ordinary attempt", func() bool { u.Mu.Lock(); defer u.Mu.Unlock(); return !u.Running })
 }
 
 func TestUpdateSourceRejectsEveryInvalidValueWithoutSideEffects(t *testing.T) {
@@ -853,19 +853,19 @@ func TestUpdateSourceRejectsEveryInvalidValueWithoutSideEffects(t *testing.T) {
 				t.Run(fmt.Sprintf("active=%v/current=%q/input=%q", active, current, invalid), func(t *testing.T) {
 					u, st, _ := updaterWithStoredSettings(t)
 					u.h.cfg.Update.Development = &update.DevelopmentConfig{Backup: update.DevelopmentBackupConfig{Quiesce: []string{"pause"}, Resume: []string{"resume"}}}
-					if err := u.load(context.Background()); err != nil {
+					if err := u.Load(context.Background()); err != nil {
 						t.Fatal(err)
 					}
-					u.settings.Source = current
-					u.running = active
-					before := u.settings
+					u.Settings.Source = current
+					u.Running = active
+					before := u.Settings
 					stored := append([]byte(nil), st.vals[updateSettingsKey]...)
 					candidate := &update.Published{Manifest: &update.Manifest{Version: "selected", Build: 2}}
-					u.release = candidate
+					u.Release = candidate
 					body, _ := json.Marshal(map[string]any{"source": invalid, "auto": true, "auto_update_nodes": true})
 					w := nodePolicyRequest(t, u, http.MethodPut, string(body))
-					if w.Code != http.StatusConflict || !reflect.DeepEqual(u.settings, before) || string(st.vals[updateSettingsKey]) != string(stored) || u.release != candidate {
-						t.Fatalf("invalid source changed settings/selection: status=%d before=%+v after=%+v", w.Code, before, u.settings)
+					if w.Code != http.StatusConflict || !reflect.DeepEqual(u.Settings, before) || string(st.vals[updateSettingsKey]) != string(stored) || u.Release != candidate {
+						t.Fatalf("invalid source changed settings/selection: status=%d before=%+v after=%+v", w.Code, before, u.Settings)
 					}
 				})
 			}
@@ -879,17 +879,17 @@ func TestUpdateNowConfirmsAcceptedWaitingAttempt(t *testing.T) {
 	setSessions(m, proto.Session{SessionID: "busy", Status: proto.StatusWorking})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if _, err := h.upd.check(ctx); err != nil {
+	if _, err := h.upd.Check(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.upd.begin(ctx, false); err != nil {
+	if err := h.upd.Begin(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "accepted idle wait", func() bool { return h.upd.view().State == "waiting_idle" })
+	waitFor(t, "accepted idle wait", func() bool { return h.upd.View().State == "waiting_idle" })
 	if len(execs()) != 0 {
 		t.Fatal("ordinary attempt interrupted a busy session")
 	}
-	if err := h.upd.begin(ctx, true); err != nil {
+	if err := h.upd.Begin(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "explicitly confirmed restart", func() bool { return len(execs()) == 1 })
@@ -919,7 +919,7 @@ func TestFinishConfirmationPrunesStaleDeployedCommits(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.upd.finishConfirmation(context.Background(), update.Pending{
+	h.upd.FinishConfirmation(context.Background(), update.Pending{
 		FromVersion: "v1.0.0-202612090300",
 		ToVersion:   h.build.Version,
 		ToBuild:     h.build.Number,

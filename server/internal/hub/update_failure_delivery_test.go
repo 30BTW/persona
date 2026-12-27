@@ -35,12 +35,12 @@ func TestUpdateFailureIsPublishedAfterHistoryWrite(t *testing.T) {
 	app := &client{out: make(chan []byte, 64), role: roleFull}
 	addTestClient(h, app)
 	t.Cleanup(func() { removeTestClient(h, app) })
-	h.upd.handover = func(context.Context, string, int64) error { return errors.New("edge could not start") }
+	h.upd.Handover = func(context.Context, string, int64) error { return errors.New("edge could not start") }
 	ctx := t.Context()
-	if _, err := h.upd.check(ctx); err != nil {
+	if _, err := h.upd.Check(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.upd.begin(ctx, false); err != nil {
+	if err := h.upd.Begin(ctx, false); err != nil {
 		t.Fatal(err)
 	}
 	select {

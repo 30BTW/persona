@@ -18,7 +18,7 @@ const (
 	// DefaultChildHandoverConfirmWait bounds Stage-A adopt -> Verify -> Confirm for a child-mode manager.
 	// Strictly larger than DefaultChildHandoverHold (15s) and strictly smaller than hub updateConfirmIn (2m).
 	DefaultChildHandoverConfirmWait = 20 * time.Second
-	// DefaultHubUpdateConfirmIn mirrors hub selfupdate.go updateConfirmIn (2m) for timeout-order validation.
+	// DefaultHubUpdateConfirmIn mirrors hub/updateprogram updateConfirmIn (2m) for timeout-order validation.
 	DefaultHubUpdateConfirmIn = 2 * time.Minute
 	// DefaultEdgeConfirmWait mirrors hubedge defaultConfirmWait (3m) for timeout-order validation.
 	DefaultEdgeConfirmWait = 3 * time.Minute

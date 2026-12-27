@@ -47,7 +47,7 @@ func runningAs(t *testing.T, h *Hub, target, name string) string {
 	if err := os.WriteFile(self, []byte("#!/bin/sh\necho old "+name+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	h.upd.self = func() (string, error) { return self, nil }
+	h.upd.Self = func() (string, error) { return self, nil }
 	return self
 }
 
@@ -58,10 +58,10 @@ func TestUpdateGoesOnAsPersonaHub(t *testing.T) {
 	h, _, target, execs := updatingHub(t, p, "release")
 	self := runningAs(t, h, target, "persona-hub")
 	ctx := context.Background()
-	if _, err := h.upd.check(ctx); err != nil {
+	if _, err := h.upd.Check(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.upd.begin(ctx, true); err != nil {
+	if err := h.upd.Begin(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the restart", func() bool { return len(execs()) == 1 })
@@ -69,13 +69,13 @@ func TestUpdateGoesOnAsPersonaHub(t *testing.T) {
 		t.Fatalf("restarted into %q, not the hub's own program %q", execs()[0], self)
 	}
 	var pend update.Pending
-	if ok, _ := update.Load(update.PendingPath(h.upd.dir), &pend); !ok || pend.Target != target || pend.Run != self {
+	if ok, _ := update.Load(update.PendingPath(h.upd.Dir), &pend); !ok || pend.Target != target || pend.Run != self {
 		t.Fatalf("pending %+v", pend)
 	}
 	if b, _ := os.ReadFile(self); string(b) == "#!/bin/sh\necho old persona-hub\n" {
 		t.Fatal("persona-hub was not swapped")
 	}
-	h.upd.rollback(pend, "test")
+	h.upd.Rollback(pend, "test")
 	if got := execs(); len(got) != 2 || got[1] != self {
 		t.Fatalf("going back ran %v", got)
 	}
@@ -100,14 +100,14 @@ func TestReleaseJournalsAllProgramsBeforeReplacingThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := h.upd
-	r, err := u.check(t.Context())
+	r, err := u.Check(t.Context())
 	requireNoError(t, err)
-	updateprogram.Install(t.Context(), u.installDeps(), r, false, nil)
-	if u.view().State != "failed" || len(execs()) != 0 {
+	updateprogram.Install(t.Context(), u.InstallDeps(), r, false, nil)
+	if u.View().State != "failed" || len(execs()) != 0 {
 		t.Fatal("partial replacement was restarted")
 	}
 	var pended update.Pending
-	if ok, err := update.Load(update.PendingPath(u.dir), &pended); err != nil || !ok || !pended.RecoveryReady || pended.InstallComplete ||
+	if ok, err := update.Load(update.PendingPath(u.Dir), &pended); err != nil || !ok || !pended.RecoveryReady || pended.InstallComplete ||
 		pended.Prev != target+".prev" || len(pended.Programs) != 2 || pended.Programs[0].Prev != self+".prev" {
 		t.Fatalf("partial replacement lost its full recovery manifest: %+v, %v", pended, err)
 	}
@@ -117,7 +117,7 @@ func TestReleaseJournalsAllProgramsBeforeReplacingThem(t *testing.T) {
 	if bootUpdater(t, u) {
 		t.Fatal("previous Hub started in confirmation after recovery")
 	}
-	if _, err := os.Stat(update.PendingPath(u.dir)); !os.IsNotExist(err) {
+	if _, err := os.Stat(update.PendingPath(u.Dir)); !os.IsNotExist(err) {
 		t.Fatalf("startup did not retire the recovered manifest: %v", err)
 	}
 }
@@ -129,12 +129,12 @@ func TestReleaseRetryPreservesPendingProgramRecovery(t *testing.T) {
 			h, _, target, execs := updatingHub(t, pub, "release")
 			self := runningAs(t, h, target, "persona-hub")
 			u := h.upd
-			r, err := u.check(t.Context())
+			r, err := u.Check(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
-			updateprogram.Install(t.Context(), u.installDeps(), r, false, nil)
-			path := update.PendingPath(u.dir)
+			updateprogram.Install(t.Context(), u.InstallDeps(), r, false, nil)
+			path := update.PendingPath(u.Dir)
 			if suffix != "" {
 				if err := os.Rename(path, path+suffix); err != nil {
 					t.Fatal(err)
@@ -145,7 +145,7 @@ func TestReleaseRetryPreservesPendingProgramRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			updateprogram.Install(t.Context(), u.installDeps(), r, false, nil)
+			updateprogram.Install(t.Context(), u.InstallDeps(), r, false, nil)
 			if len(execs()) != 1 {
 				t.Fatal("retried an unresolved installation")
 			}
@@ -168,17 +168,17 @@ func TestUpdateHandsOverToPersonaHub(t *testing.T) {
 	self := runningAs(t, h, target, "persona-hub")
 	var mu sync.Mutex
 	var handed []string
-	h.upd.handover = func(ctx context.Context, bin string, build int64) error {
+	h.upd.Handover = func(ctx context.Context, bin string, build int64) error {
 		mu.Lock()
 		handed = append(handed, bin)
 		mu.Unlock()
 		return nil
 	}
 	ctx := context.Background()
-	if _, err := h.upd.check(ctx); err != nil {
+	if _, err := h.upd.Check(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.upd.begin(ctx, true); err != nil {
+	if err := h.upd.Begin(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the handover", func() bool { mu.Lock(); defer mu.Unlock(); return len(handed) == 1 })
@@ -202,20 +202,20 @@ func TestUpdateStaysOnPersonadWithoutAPersonaHub(t *testing.T) {
 			p := splitRelease(t, c.programs...)
 			h, _, target, execs := updatingHub(t, p, "release")
 			if c.runs == "personad" {
-				h.upd.self = func() (string, error) { return target, nil }
+				h.upd.Self = func() (string, error) { return target, nil }
 			} else {
 				runningAs(t, h, target, c.runs)
 			}
 			ctx := context.Background()
-			if _, err := h.upd.check(ctx); err != nil {
+			if _, err := h.upd.Check(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if err := h.upd.begin(ctx, true); err != nil {
+			if err := h.upd.Begin(ctx, true); err != nil {
 				t.Fatal(err)
 			}
 			waitFor(t, "the restart", func() bool { return len(execs()) == 1 })
 			var pend update.Pending
-			if ok, _ := update.Load(update.PendingPath(h.upd.dir), &pend); !ok || pend.Run != "" || execs()[0] != target {
+			if ok, _ := update.Load(update.PendingPath(h.upd.Dir), &pend); !ok || pend.Run != "" || execs()[0] != target {
 				t.Fatalf("restarted into %v, pending %+v; want %q", execs(), pend, target)
 			}
 		})

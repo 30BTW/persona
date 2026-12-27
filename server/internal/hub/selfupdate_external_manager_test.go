@@ -19,7 +19,7 @@ import (
 func committedHubPending(t *testing.T, h *Hub, online []string) update.Pending {
 	t.Helper()
 	h.build.Number = 202611021700
-	state, pending := prepareControlledAttemptTo(t, h.upd.dir, h.build.Number)
+	state, pending := prepareControlledAttemptTo(t, h.upd.Dir, h.build.Number)
 	id, err := installupgrade.ParseAttemptID(pending.ControlledAttempt)
 	if err != nil {
 		t.Fatal(err)
@@ -32,14 +32,14 @@ func committedHubPending(t *testing.T, h *Hub, online []string) update.Pending {
 	}
 	pending.FromVersion, pending.ToVersion, pending.Started = "v1-202611021500", h.version, time.Now()
 	pending.Online, pending.ControlledReady, pending.InstallComplete = online, true, true
-	path := update.PendingPath(h.upd.dir)
+	path := update.PendingPath(h.upd.Dir)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := update.Save(path, pending); err != nil {
 		t.Fatal(err)
 	}
-	h.upd.confirmed.Store(false)
+	h.upd.Confirmed.Store(false)
 	return pending
 }
 
@@ -54,7 +54,7 @@ func TestCommittedReleaseResumesConfirmationOnRestart(t *testing.T) {
 				h := newTestHub(t)
 				h.cfg.Assistant.Mode = AssistantModeService
 				p := committedHubPending(t, h, nil)
-				dir := h.upd.dir
+				dir := h.upd.Dir
 				marker := update.PendingPath(dir)
 				if claimed {
 					if err := update.ClaimConfirmation(dir); err != nil {
@@ -83,7 +83,7 @@ func TestCommittedReleaseResumesConfirmationOnRestart(t *testing.T) {
 					t.Fatalf("Edge did not admit a confirmation-only restart: controlled=%t, %v", controlled, err)
 				}
 				u := newUpdater(h)
-				u.dir, u.exec = dir, h.upd.exec // newTestHub's: a rollback must fail the test, not exec
+				u.Dir, u.Exec = dir, h.upd.Exec // newTestHub's: a rollback must fail the test, not exec
 				h.upd = u
 				if updating, err := u.boot(); err != nil || !updating || u.controlledBoot != nil {
 					t.Fatalf("boot did not resume confirmation: updating=%t controlled=%v err=%v", updating, u.controlledBoot, err)
@@ -93,7 +93,7 @@ func TestCommittedReleaseResumesConfirmationOnRestart(t *testing.T) {
 				u.start(ctx)
 				synctest.Wait()
 				status, err := installState(dir).Inspect()
-				if err != nil || status.Phase() != installupgrade.Committed() || !status.BlocksRollback() || u.view().Confirmed {
+				if err != nil || status.Phase() != installupgrade.Committed() || !status.BlocksRollback() || u.View().Confirmed {
 					t.Fatalf("restart retired the fence without the Manager: %v, %v", status.Phase(), err)
 				}
 				if after, err := os.ReadFile(marker); err != nil || string(after) != string(before) {
@@ -108,7 +108,7 @@ func TestCommittedReleaseResumesConfirmationOnRestart(t *testing.T) {
 				synctest.Wait()
 				status, err = installState(dir).Inspect()
 				id, _ := installupgrade.ParseAttemptID(p.ControlledAttempt)
-				if err != nil || !status.Resolved(id) || !u.view().Confirmed || update.AdoptionUnresolved(dir) || update.HasPendingRecovery(dir) {
+				if err != nil || !status.Resolved(id) || !u.View().Confirmed || update.AdoptionUnresolved(dir) || update.HasPendingRecovery(dir) {
 					t.Fatalf("confirmation failed after the Manager handshake: %v, %v", status.Phase(), err)
 				}
 			})
@@ -125,11 +125,11 @@ func TestControlledHubConfirmsWhileExternalNodeIsOffline(t *testing.T) {
 		if missing := (hubActivity{h}).Offline(p.Online); len(missing) != 1 {
 			t.Fatalf("offline Nodes = %v, want the sleeping Node in diagnostics", missing)
 		}
-		h.upd.confirm(t.Context(), p)
-		if !h.upd.view().Confirmed {
+		h.upd.Confirm(t.Context(), p)
+		if !h.upd.View().Confirmed {
 			t.Fatal("controlled confirmation waited for a sleeping Node")
 		}
-		if _, err := os.Stat(update.PendingPath(h.upd.dir)); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(update.PendingPath(h.upd.Dir)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("Hub pending marker remained: %v", err)
 		}
 	})
@@ -142,16 +142,16 @@ func TestControlledHubWaitsForBuiltinManagerWithoutAnyNodes(t *testing.T) {
 				h := newTestHub(t)
 				h.cfg.Assistant.Mode = mode
 				p := committedHubPending(t, h, nil)
-				h.upd.confirmIn = time.Second
+				h.upd.ConfirmIn = time.Second
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				done := make(chan struct{})
 				go func() {
 					defer close(done)
-					h.upd.confirm(ctx, p)
+					h.upd.Confirm(ctx, p)
 				}()
 				synctest.Wait()
-				if h.upd.view().Confirmed {
+				if h.upd.View().Confirmed {
 					t.Fatal("confirmed without a built-in Manager")
 				}
 				h.bus.mu.Lock()
@@ -161,10 +161,10 @@ func TestControlledHubWaitsForBuiltinManagerWithoutAnyNodes(t *testing.T) {
 				defer timer.Stop()
 				<-timer.C
 				synctest.Wait()
-				if h.upd.view().Confirmed {
+				if h.upd.View().Confirmed {
 					t.Fatal("confirmed with the previous built-in Manager")
 				}
-				status, err := installState(h.upd.dir).Inspect()
+				status, err := installState(h.upd.Dir).Inspect()
 				if err != nil || status.Phase() != installupgrade.Committed() {
 					t.Fatalf("slow Manager changed commit state: %s, %v", status.Phase(), err)
 				}
@@ -172,7 +172,7 @@ func TestControlledHubWaitsForBuiltinManagerWithoutAnyNodes(t *testing.T) {
 				h.bus.current[busAssistant].presence.Version = p.ToVersion
 				h.bus.mu.Unlock()
 				<-done
-				if !h.upd.view().Confirmed {
+				if !h.upd.View().Confirmed {
 					t.Fatal("committed Hub did not confirm after its Manager became ready")
 				}
 			})

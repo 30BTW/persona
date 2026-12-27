@@ -158,7 +158,7 @@ func TestEdgeRestoreAndConfirmationHaveOneWinner(t *testing.T) {
 		var confirmErr, restoreErr error
 		var ok bool
 		var wg sync.WaitGroup
-		wg.Go(func() { confirmErr = os.Remove(update.PendingPath(dir)) }) // hub/selfupdate.go confirm
+		wg.Go(func() { confirmErr = os.Remove(update.PendingPath(dir)) }) // coordinator.go Confirm
 		wg.Go(func() { _, ok, restoreErr = RestoreEdgeUpdate(dir, 2, nil, nil) })
 		wg.Wait()
 		if restoreErr != nil || ok == (confirmErr == nil) {

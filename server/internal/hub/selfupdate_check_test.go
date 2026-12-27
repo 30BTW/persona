@@ -39,37 +39,37 @@ func TestUpdateCheckPreservesInstall(t *testing.T) {
 					h, _, _, _ := updatingHub(t, p, update.Release)
 					u := h.upd
 					previous := &update.Published{Manifest: &update.Manifest{Version: "previous", Build: 202611021400}}
-					u.release = previous
-					u.lastCheck = time.Now().Add(-time.Hour)
-					beforeCheck := u.lastCheck
+					u.Release = previous
+					u.LastCheck = time.Now().Add(-time.Hour)
+					beforeCheck := u.LastCheck
 					activate := func() {
-						u.mu.Lock()
-						defer u.mu.Unlock()
-						u.state, u.progress, u.errText = phase, "hub", "existing install error"
-						u.running = phase != "confirming" && phase != "before_confirm"
-						u.confirmed.Store(u.running)
+						u.Mu.Lock()
+						defer u.Mu.Unlock()
+						u.State, u.Progress, u.ErrText = phase, "hub", "existing install error"
+						u.Running = phase != "confirming" && phase != "before_confirm"
+						u.Confirmed.Store(u.Running)
 						if phase == "before_confirm" {
-							u.state = "idle" // boot has run, but confirm has not started yet.
+							u.State = "idle" // boot has run, but confirm has not started yet.
 						}
-						u.busy = []busyItem{{MachineID: "box", SessionID: "s1", Title: "working"}}
+						u.Busy = []busyItem{{MachineID: "box", SessionID: "s1", Title: "working"}}
 					}
 					var active updateView
 					if !inFlight {
 						activate()
-						active = u.view()
+						active = u.View()
 					}
 					app := appClient(h)
 					transport := p.srv.Client().Transport
-					u.client = &http.Client{Transport: updateCheckTransport(func(r *http.Request) (*http.Response, error) {
+					u.Client = &http.Client{Transport: updateCheckTransport(func(r *http.Request) (*http.Response, error) {
 						if inFlight {
-							if v := u.view(); v.State != "checking" {
+							if v := u.View(); v.State != "checking" {
 								t.Errorf("inactive check state = %q", v.State)
 							}
 							broadcasts(app, "hub_update") // The initial checking event precedes the install.
 							activate()
-							active = u.view()
+							active = u.View()
 						} else {
-							assertUpdateInstallView(t, u.view(), active)
+							assertUpdateInstallView(t, u.View(), active)
 						}
 						if result == "error" {
 							return nil, errors.New("publisher unavailable")
@@ -86,16 +86,16 @@ func TestUpdateCheckPreservesInstall(t *testing.T) {
 					if w.Code != wantCode {
 						t.Fatalf("check status = %d, want %d: %s", w.Code, wantCode, w.Body.String())
 					}
-					v := u.view()
+					v := u.View()
 					assertUpdateInstallView(t, v, active)
-					if len(u.settings.History) != 0 {
+					if len(u.Settings.History) != 0 {
 						t.Fatal("check recorded a held release during an active update")
 					}
 					if v.LastCheck == nil || !v.LastCheck.After(beforeCheck) {
 						t.Fatalf("last_check was not refreshed: %+v", v.LastCheck)
 					}
 					if result == "error" {
-						if u.release != previous {
+						if u.Release != previous {
 							t.Fatal("failed check replaced the cached release")
 						}
 					} else if v.Latest == nil || v.Latest.Build != build {
@@ -137,15 +137,15 @@ func TestUpdateCheckWhileWaitingForIdle(t *testing.T) {
 	p := newPublisher(t, "v2-202611021700", 202611021700)
 	h, m, _, _ := updatingHub(t, p, update.Release)
 	u := h.upd
-	u.idleEvery = time.Hour // A later install tick must not hide a check that reset the state.
+	u.IdleEvery = time.Hour // A later install tick must not hide a check that reset the state.
 	setSessions(m, proto.Session{SessionID: "s1", Title: "working", Status: proto.StatusWorking})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if _, err := u.check(ctx); err != nil {
+	if _, err := u.Check(ctx); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
-	go func() { defer close(done); u.install(ctx, false) }()
+	go func() { defer close(done); u.Install(ctx, false) }()
 	defer func() {
 		cancel()
 		select {
@@ -154,12 +154,12 @@ func TestUpdateCheckWhileWaitingForIdle(t *testing.T) {
 			t.Error("install did not stop")
 		}
 	}()
-	waitFor(t, "waiting for idle", func() bool { return u.view().State == "waiting_idle" })
-	before := u.view()
-	if _, err := u.check(ctx); err != nil {
+	waitFor(t, "waiting for idle", func() bool { return u.View().State == "waiting_idle" })
+	before := u.View()
+	if _, err := u.Check(ctx); err != nil {
 		t.Fatal(err)
 	}
-	assertUpdateInstallView(t, u.view(), before)
+	assertUpdateInstallView(t, u.View(), before)
 }
 
 // Install scripts refresh published checksums independently of the settings
@@ -173,14 +173,14 @@ func TestInstallScriptRefreshPreservesNewerOperation(t *testing.T) {
 			u := h.upd
 			h.cfg.Update.Development = &update.DevelopmentConfig{}
 			ctx := context.Background()
-			if err := u.load(ctx); err != nil {
+			if err := u.Load(ctx); err != nil {
 				t.Fatal(err)
 			}
 			candidate := &update.Published{Manifest: &update.Manifest{Version: "web-dev-selected", Build: 202611021800},
 				Development: &update.DevelopmentCandidate{Branch: "main", Commit: gitA}}
 			transport := p.srv.Client().Transport
 			interleaved := false
-			u.client = &http.Client{Transport: updateCheckTransport(func(r *http.Request) (*http.Response, error) {
+			u.Client = &http.Client{Transport: updateCheckTransport(func(r *http.Request) (*http.Response, error) {
 				if !interleaved {
 					interleaved = true
 					if next == "development" {
@@ -188,14 +188,14 @@ func TestInstallScriptRefreshPreservesNewerOperation(t *testing.T) {
 						if w.Code != http.StatusOK {
 							t.Fatalf("channel switch failed: %d", w.Code)
 						}
-						u.mu.Lock()
-						u.release = candidate
-						u.mu.Unlock()
+						u.Mu.Lock()
+						u.Release = candidate
+						u.Mu.Unlock()
 					} else {
-						u.mu.Lock()
-						u.running = true // begin reserved the install before its first progress event
-						u.progress, u.errText = "hub", "retained install detail"
-						u.mu.Unlock()
+						u.Mu.Lock()
+						u.Running = true // begin reserved the install before its first progress event
+						u.Progress, u.ErrText = "hub", "retained install detail"
+						u.Mu.Unlock()
 					}
 				}
 				return transport.RoundTrip(r)
@@ -205,10 +205,10 @@ func TestInstallScriptRefreshPreservesNewerOperation(t *testing.T) {
 				t.Fatal("fixture did not reach the publisher")
 			}
 			if next == "development" {
-				if u.release != candidate || !u.lastCheck.IsZero() || u.state != "idle" {
+				if u.Release != candidate || !u.LastCheck.IsZero() || u.State != "idle" {
 					t.Fatal("late published release replaced the development selection")
 				}
-			} else if u.state != "idle" || u.progress != "hub" || u.errText != "retained install detail" {
+			} else if u.State != "idle" || u.Progress != "hub" || u.ErrText != "retained install detail" {
 				t.Fatal("late published release replaced the reserved install state")
 			}
 		})
@@ -228,12 +228,12 @@ func TestInstallScriptRefreshLoadsSelectedChannel(t *testing.T) {
 				st.readErr = errors.New("settings unavailable")
 			}
 			requested := false
-			u.client = &http.Client{Transport: updateCheckTransport(func(r *http.Request) (*http.Response, error) {
+			u.Client = &http.Client{Transport: updateCheckTransport(func(r *http.Request) (*http.Response, error) {
 				requested = true
 				return nil, errors.New("unexpected release request")
 			})}
 			u.freshRelease(context.Background())
-			if requested || st.reads != 1 || u.release != nil {
+			if requested || st.reads != 1 || u.Release != nil {
 				t.Fatal("install script refreshed a release without a loaded release selection")
 			}
 		})

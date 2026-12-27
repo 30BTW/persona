@@ -35,7 +35,7 @@ func TestPublishedPackagesArePinnedToServingHubBuild(t *testing.T) {
 	h.cfg.AutoUpdateNodes = true
 	const preflight = `{"format":1,"manager_from_generation":1}`
 	pending := update.Pending{ToVersion: version, ToBuild: number, Nodes: staged, HubPreflight: json.RawMessage(preflight)}
-	path := update.PendingPath(h.upd.dir)
+	path := update.PendingPath(h.upd.Dir)
 	if err := update.Save(path, pending); err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestPublishedPackagesArePinnedToServingHubBuild(t *testing.T) {
 	if ok, err := update.Load(path, &resumed); err != nil || !ok {
 		t.Fatalf("pending package publication = %t, %v", ok, err)
 	}
-	if err := h.upd.updateNodes(resumed); err != nil {
+	if err := h.upd.UpdateNodes(resumed); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
@@ -62,9 +62,9 @@ func TestPublishedPackagesArePinnedToServingHubBuild(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	h.upd.confirmed.Store(false)
+	h.upd.Confirmed.Store(false)
 	request("manifest.json", token, http.StatusGone)
-	h.upd.confirmed.Store(true)
+	h.upd.Confirmed.Store(true)
 	request("manifest.json", "", http.StatusUnauthorized)
 	manifest, err := update.ParseManifest([]byte(request("manifest.json", token, http.StatusOK)))
 	if err != nil || manifest.Version != version || manifest.Commit != commit || manifest.Build != number {
@@ -126,8 +126,8 @@ func TestManagerPackageHandoverDoesNotFollowDevicesOwner(t *testing.T) {
 			h.cfg.DevicesOwner = owner
 			target := devicewire.DevelopmentBuild(strings.Repeat("a", 40), "web-dev-aaaaaaaaaaaa-202611230910", 202611230910)
 			h.version, h.build.Number, h.build.Commit = target.Version, target.Build, target.Commit
-			h.upd.settings.ConfirmedDevelopment = &target
-			h.upd.loaded = true
+			h.upd.Settings.ConfirmedDevelopment = &target
+			h.upd.Loaded = true
 			h.bus.current = map[string]*busConn{}
 			for _, id := range []string{assistantwire.AssistantID, "carrier", "remote"} {
 				h.bus.current[id] = &busConn{presence: busPresence{Capabilities: []string{devicewire.DevelopmentPackagesCapability}}}
@@ -153,9 +153,9 @@ func TestDevelopmentPackagesRequireConfirmedAdoptionAndManagerAuth(t *testing.T)
 	}
 	target := devicewire.DevelopmentBuild(strings.Repeat("a", 40), "web-dev-aaaaaaaaaaaa-202611230910", 202611230910)
 	h.version, h.build.Number, h.build.Commit = target.Version, target.Build, target.Commit
-	h.upd.settings.ConfirmedDevelopment = &target
-	h.upd.loaded = true
-	dir := filepath.Join(h.upd.packageStore(), target.Version)
+	h.upd.Settings.ConfirmedDevelopment = &target
+	h.upd.Loaded = true
+	dir := filepath.Join(h.upd.PackageStore(), target.Version)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -209,10 +209,10 @@ func TestDevelopmentPackagesRequireConfirmedAdoptionAndManagerAuth(t *testing.T)
 		get("manifest.json", token, http.StatusGone)
 		get("persona-node-linux-amd64.gz", token, http.StatusGone)
 	}
-	h.upd.confirmed.Store(false)
+	h.upd.Confirmed.Store(false)
 	held()
-	h.upd.confirmed.Store(true)
-	journal := update.DevelopmentAdoptionPath(h.upd.dir)
+	h.upd.Confirmed.Store(true)
+	journal := update.DevelopmentAdoptionPath(h.upd.Dir)
 	if err := update.Save(journal, update.Pending{}); err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestDevelopmentPackagesRequireConfirmedAdoptionAndManagerAuth(t *testing.T)
 	h.build.Commit = strings.Repeat("b", 40)
 	held()
 	h.build.Commit = target.Commit
-	if err := h.upd.record(t.Context(), updateRecord{Source: "web-dev", Result: "rolled_back", ToBuild: target.Build, Commit: target.Commit}); err != nil {
+	if err := h.upd.Record(t.Context(), updateRecord{Source: "web-dev", Result: "rolled_back", ToBuild: target.Build, Commit: target.Commit}); err != nil {
 		t.Fatal(err)
 	}
 	held()
@@ -240,20 +240,20 @@ func TestDevelopmentRollbackCanOfferTheRestoredGoodVersion(t *testing.T) {
 	good := devicewire.DevelopmentBuild(strings.Repeat("a", 40), "web-dev-aaaaaaaaaaaa-202611230910", 202611230910)
 	failed := devicewire.DevelopmentBuild(strings.Repeat("b", 40), "web-dev-bbbbbbbbbbbb-202611230911", 202611230911)
 	h.version, h.build.Number, h.build.Commit = good.Version, good.Build, good.Commit
-	u.loaded = true
+	u.Loaded = true
 	for _, target := range []devicewire.DevelopmentTarget{good, failed} {
-		if err := u.record(t.Context(), updateRecord{Source: "web-dev", Result: "updated", ToVersion: target.Version, ToBuild: target.Build, Commit: target.Commit}); err != nil {
+		if err := u.Record(t.Context(), updateRecord{Source: "web-dev", Result: "updated", ToVersion: target.Version, ToBuild: target.Build, Commit: target.Commit}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := u.record(t.Context(), updateRecord{Source: "web-dev", Result: "rolled_back", ToVersion: failed.Version, ToBuild: failed.Build, Commit: failed.Commit}); err != nil {
+	if err := u.Record(t.Context(), updateRecord{Source: "web-dev", Result: "rolled_back", ToVersion: failed.Version, ToBuild: failed.Build, Commit: failed.Commit}); err != nil {
 		t.Fatal(err)
 	}
-	if target, hold := u.confirmedDevelopment(); hold || target == nil || *target != good {
+	if target, hold := u.ConfirmedDevelopment(); hold || target == nil || *target != good {
 		t.Fatal("previous confirmation unavailable after rollback", target)
 	}
 	h.version, h.build.Number, h.build.Commit = failed.Version, failed.Build, failed.Commit
-	if target, hold := u.confirmedDevelopment(); !hold || target != nil {
+	if target, hold := u.ConfirmedDevelopment(); !hold || target != nil {
 		t.Fatal("rolled-back receipt accepted", target)
 	}
 }

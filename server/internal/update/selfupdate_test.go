@@ -339,7 +339,7 @@ func TestWatchLeavesAnUpdateConfirmedAtTheDeadline(t *testing.T) {
 			dir := t.TempDir()
 			pending := PendingPath(dir)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				os.Remove(pending) // the new version confirms (hub/selfupdate.go confirm)
+				os.Remove(pending) // the new version confirms (hub/updateprogram Confirm)
 				tc.answer(w, r)
 			}))
 			defer srv.Close()

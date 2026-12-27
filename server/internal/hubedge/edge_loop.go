@@ -27,7 +27,7 @@ const (
 	defaultStandbyWait  = 90 * time.Second  // a new binary starts and checks itself (config, database)
 	defaultReleaseWait  = 20 * time.Second  // the old slot stops (the hub's own stop budget is 8 s)
 	defaultActivateWait = 120 * time.Second // the new slot migrates its database and listens
-	defaultConfirmWait  = 3 * time.Minute   // an update's new slot confirms it (selfupdate.go: 2 minutes)
+	defaultConfirmWait  = 3 * time.Minute   // an update's new slot confirms it (updateConfirmIn: 2 minutes)
 	maxWaiting          = 4096              // connections held at once (the socket unit's backlog)
 	maxFailedStarts     = 5                 // the active slot dying this many times in a row ends the edge (the service manager takes over)
 )

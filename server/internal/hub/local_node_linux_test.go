@@ -127,7 +127,7 @@ func TestConfirmedUpdateRequestsOneManagedResidentHandover(t *testing.T) {
 			h.version = "v2"
 			h.build = update.Build{Version: h.version, Number: build}
 			h.cfg.AutoUpdateNodes = true
-			h.upd.services = service
+			h.upd.Services = service
 			p := update.Pending{FromVersion: "v1", ToVersion: "v2", ToBuild: build, Target: target, Started: time.Now()}
 			if mode == "split-node" {
 				p.Nodes = t.TempDir()
@@ -138,10 +138,10 @@ func TestConfirmedUpdateRequestsOneManagedResidentHandover(t *testing.T) {
 			} else if err := update.InstallPrepared(target, new); err != nil {
 				t.Fatal(err)
 			}
-			if err := update.Save(update.PendingPath(h.upd.dir), p); err != nil {
+			if err := update.Save(update.PendingPath(h.upd.Dir), p); err != nil {
 				t.Fatal(err)
 			}
-			h.upd.confirm(t.Context(), p)
+			h.upd.Confirm(t.Context(), p)
 			if exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", cmd.Process.Pid)); !strings.HasSuffix(exe, " (deleted)") {
 				t.Fatalf("fixture must still drain on the old inode: %q", exe)
 			}

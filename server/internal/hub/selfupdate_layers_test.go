@@ -42,9 +42,9 @@ func hubLayerOf(t *testing.T, v updateView) map[string]any {
 
 func TestHubLayersWireViewIsRedacted(t *testing.T) {
 	u, _, _ := updaterWithStoredSettings(t)
-	u.state = "waiting_idle"
-	u.busy = []busyItem{{MachineID: "m1", Machine: "laptop", SessionID: "sess-7", Title: "PRIVATE-TITLE"}}
-	v := u.viewIn(i18n.En)
+	u.State = "waiting_idle"
+	u.Busy = []busyItem{{MachineID: "m1", Machine: "laptop", SessionID: "sess-7", Title: "PRIVATE-TITLE"}}
+	v := u.ViewIn(i18n.En)
 	hub := hubLayerOf(t, v)
 	if hub["state"] != "waiting" {
 		t.Fatalf("hub state = %v, want waiting", hub["state"])
@@ -58,15 +58,15 @@ func TestHubLayersWireViewIsRedacted(t *testing.T) {
 // their own codes and conversation ids. The status busy list still shows all rows.
 func TestHubLayersKeepNodeAndConversationBlockersDistinct(t *testing.T) {
 	u, _, _ := updaterWithStoredSettings(t)
-	u.state = "waiting_idle"
-	u.busy = []busyItem{
+	u.State = "waiting_idle"
+	u.Busy = []busyItem{
 		{MachineID: "offline", Machine: "offline", Title: "offline", Code: busyOther},
 		{MachineID: "box", Machine: "box", SessionID: "sess-7", Title: "working", Code: busyConversationTurn},
 		{MachineID: "box", Machine: "box", SessionID: "sess-8", Title: "needed", Code: busyConversationNeedsYou},
 	}
-	u.mu.Lock()
-	hub := u.layersLocked(time.Now(), nil, nil).Items[0]
-	u.mu.Unlock()
+	u.Mu.Lock()
+	hub := u.LayersLocked(time.Now(), nil, nil).Items[0]
+	u.Mu.Unlock()
 	want := []struct {
 		code string
 		refs int
@@ -89,15 +89,15 @@ func TestHubLayersKeepNodeAndConversationBlockersDistinct(t *testing.T) {
 			}
 		}
 	}
-	if busy := u.viewIn(i18n.En).Busy; len(busy) != 3 || busy[0].Code != busyOther || busy[0].SessionID != "" {
+	if busy := u.ViewIn(i18n.En).Busy; len(busy) != 3 || busy[0].Code != busyOther || busy[0].SessionID != "" {
 		t.Fatalf("status busy rows = %+v", busy)
 	}
 }
 
 func TestHubLayersDetailIsAuthorizedOnlyAndCarriesTitles(t *testing.T) {
 	u, _, _ := updaterWithStoredSettings(t)
-	u.state = "waiting_idle"
-	u.busy = []busyItem{{MachineID: "m1", Machine: "laptop", SessionID: "sess-7", Title: "PRIVATE-TITLE"}}
+	u.State = "waiting_idle"
+	u.Busy = []busyItem{{MachineID: "m1", Machine: "laptop", SessionID: "sess-7", Title: "PRIVATE-TITLE"}}
 	mux := updateTestMux(u)
 	handler := logRequests(u.h, mux)
 
@@ -115,32 +115,32 @@ func TestHubLayersDetailIsAuthorizedOnlyAndCarriesTitles(t *testing.T) {
 
 func TestHubLayersRevisionMovesOnlyOnChange(t *testing.T) {
 	u, _, _ := updaterWithStoredSettings(t)
-	u.state = "idle"
-	u.viewIn(i18n.En)
-	rev := u.lastLayers.Revision
-	u.viewIn(i18n.En)
-	if u.lastLayers.Revision != rev {
-		t.Fatalf("revision moved without a change: %d -> %d", rev, u.lastLayers.Revision)
+	u.State = "idle"
+	u.ViewIn(i18n.En)
+	rev := u.LastLayers.Revision
+	u.ViewIn(i18n.En)
+	if u.LastLayers.Revision != rev {
+		t.Fatalf("revision moved without a change: %d -> %d", rev, u.LastLayers.Revision)
 	}
-	u.state = "failed"
-	u.viewIn(i18n.En)
-	if u.lastLayers.Revision != rev+1 {
-		t.Fatalf("revision after a change = %d, want %d", u.lastLayers.Revision, rev+1)
+	u.State = "failed"
+	u.ViewIn(i18n.En)
+	if u.LastLayers.Revision != rev+1 {
+		t.Fatalf("revision after a change = %d, want %d", u.LastLayers.Revision, rev+1)
 	}
-	if u.lastLayers.Epoch == "" {
+	if u.LastLayers.Epoch == "" {
 		t.Fatal("no epoch")
 	}
 }
 
 func TestHistoryRecordCarriesLayerSummary(t *testing.T) {
 	u, _, _ := updaterWithStoredSettings(t)
-	u.state = "updated"
-	if err := u.record(context.Background(), updateRecord{ToBuild: 202612100001, Result: "updated"}); err != nil {
+	u.State = "updated"
+	if err := u.Record(context.Background(), updateRecord{ToBuild: 202612100001, Result: "updated"}); err != nil {
 		t.Fatal(err)
 	}
-	u.mu.Lock()
-	got := u.settings.History[len(u.settings.History)-1]
-	u.mu.Unlock()
+	u.Mu.Lock()
+	got := u.Settings.History[len(u.Settings.History)-1]
+	u.Mu.Unlock()
 	if len(got.Layers) == 0 || got.Layers[0].Layer != "hub" || got.Layers[0].State != "switched" {
 		t.Fatalf("history layers = %+v", got.Layers)
 	}

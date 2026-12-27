@@ -68,8 +68,8 @@ func TestDevelopmentCancelUntilAdoption(t *testing.T) {
 			h.store = newMeshStore()
 			h.cfg.Token = "fixture-update-owner"
 			u := h.upd
-			u.client = newUpdater(h).client
-			u.settings.Source, u.loaded = "web-dev", true
+			u.Client = newUpdater(h).Client
+			u.Settings.Source, u.Loaded = "web-dev", true
 			h.build.Commit = strings.Repeat("a", 40)
 			t.Setenv("PERSONA_NODE_BINARIES", filepath.Join(t.TempDir(), "nodes"))
 			h.cfg.Update.Development = &update.DevelopmentConfig{}
@@ -110,7 +110,7 @@ func TestDevelopmentCancelUntilAdoption(t *testing.T) {
 				}
 			}
 			first := true
-			u.devRun = func(ctx context.Context, cfg *update.DevelopmentConfig, dir, op string, in map[string]any, out any, resume func(), report func(update.DevelopmentProgress)) error {
+			u.DevRun = func(ctx context.Context, cfg *update.DevelopmentConfig, dir, op string, in map[string]any, out any, resume func(), report func(update.DevelopmentProgress)) error {
 				if first && (phase == op || phase == "backup_failure" && op == "backup") {
 					first = false
 					close(entered)
@@ -145,10 +145,10 @@ func TestDevelopmentCancelUntilAdoption(t *testing.T) {
 				}
 			}
 			handed := make(chan struct{})
-			u.handover = func(context.Context, string, int64) error { close(handed); return nil }
+			u.Handover = func(context.Context, string, int64) error { close(handed); return nil }
 			if phase == "waiting_idle" {
 				setSessions(machine, proto.Session{SessionID: "working", Status: proto.StatusWorking})
-				u.idleEvery = time.Hour
+				u.IdleEvery = time.Hour
 			}
 			mux := updateTestMux(u)
 			mux.HandleFunc("POST /test-write", func(http.ResponseWriter, *http.Request) {})
@@ -186,10 +186,10 @@ func TestDevelopmentCancelUntilAdoption(t *testing.T) {
 					t.Fatal("handover did not run", status())
 				}
 				request("POST", route+"/cancel", "", 409)
-				if v := status(); v.CanCancel || v.Cancelling || !u.adoptionUnresolved() {
+				if v := status(); v.CanCancel || v.Cancelling || !u.AdoptionUnresolved() {
 					t.Fatal("late cancel disturbed adoption", v)
 				}
-				for _, path := range []string{target + ".prev", update.PendingPath(u.dir)} {
+				for _, path := range []string{target + ".prev", update.PendingPath(u.Dir)} {
 					if _, err := os.Stat(path); err != nil {
 						t.Fatal(err)
 					}
@@ -230,7 +230,7 @@ func TestDevelopmentCancelUntilAdoption(t *testing.T) {
 			}
 
 			if phase == "preflight" {
-				if _, err := os.Stat(filepath.Join(u.dir, "development", "backup.log")); !os.IsNotExist(err) {
+				if _, err := os.Stat(filepath.Join(u.Dir, "development", "backup.log")); !os.IsNotExist(err) {
 					t.Fatal("early cancellation started a snapshot", err)
 				}
 			}
@@ -274,7 +274,7 @@ func TestDevelopmentCancelUntilAdoption(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for _, pattern := range []string{filepath.Join(u.dir, "development", "build-*"), filepath.Join(u.dir, "[0-9]*"), update.DevelopmentAdoptionPath(u.dir), update.PendingPath(u.dir), target + ".prev"} {
+			for _, pattern := range []string{filepath.Join(u.Dir, "development", "build-*"), filepath.Join(u.Dir, "[0-9]*"), update.DevelopmentAdoptionPath(u.Dir), update.PendingPath(u.Dir), target + ".prev"} {
 				if paths, _ := filepath.Glob(pattern); len(paths) > 0 {
 					t.Fatal("cancel retained", paths)
 				}

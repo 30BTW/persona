@@ -37,7 +37,7 @@ func TestErrorCountByTheHour(t *testing.T) {
 // panics), whether or not an extension takes error reports, and nothing of what they said.
 func TestHubUpdateTellsTheProcess(t *testing.T) {
 	h := newTestHub(t)
-	h.upd.loaded = true
+	h.upd.Loaded = true
 	h.logger = log.New(io.Discard, "", log.LstdFlags)
 	h.teeErrors()
 	h.logf("relay: dial failed: connection refused")

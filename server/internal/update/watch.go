@@ -26,7 +26,7 @@ type Health struct {
 // version hangs, or dies before it can roll back by itself), it restores the old binary, writes why, and restarts
 // the hub on it. Someone else finishing the update (the pending marker gone) ends it too, also while the last health
 // check was still out: before going back it claims the marker with a rename, and a confirm that finds the marker
-// claimed leaves the update to this watchdog (hub/selfupdate.go confirm). A claim left behind by a watchdog that died
+// claimed leaves the update to this watchdog (hub/updateprogram Confirm). A claim left behind by a watchdog that died
 // goes back at the hub's next start (Unclaim).
 func Watch(ctx context.Context, client *http.Client, p Pending, pendingPath string, deadline time.Time, every time.Duration,
 	checkRollback, restore, restart func() error) error {

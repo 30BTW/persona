@@ -324,7 +324,7 @@ func CandidatePreflight(ctx context.Context, r *update.Published, bin string, d 
 
 func stageHubPreflight(ctx context.Context, r *update.Published, dir string, d preflightDeps) (string, error) {
 	self, err := d.Self()
-	return StageCandidate(ctx, d.Client, r, err == nil && IsProgram(self, "persona-hub"), dir, updateDownloadLimit,
+	return StageCandidate(ctx, d.Client, r, err == nil && IsProgram(self, "persona-hub"), dir, UpdateDownloadLimit,
 		func() (string, error) { return d.InstallSource(r.Manifest) },
 		func(stage Stage) { d.SetCheckStage(ctx, stage, r.Manifest.Version) }, d.Logf)
 }
@@ -501,8 +501,8 @@ func IsProgram(p, name string) bool {
 	return strings.TrimSuffix(filepath.Base(p), filepath.Ext(p)) == name
 }
 
-// updateDownloadLimit is the candidate staging download bound (mirrors the root constant).
-const updateDownloadLimit = 10 * time.Minute
+// UpdateDownloadLimit bounds each download of a release.
+const UpdateDownloadLimit = 10 * time.Minute
 
 // Exported aliases to the unexported port/inventory shapes.
 type (

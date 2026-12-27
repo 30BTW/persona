@@ -142,7 +142,7 @@ func TestControlledShutdownRequiresEventLogHandover(t *testing.T) {
 				store := newShutdownOrderStore()
 				store.hub, store.eventLogFailure = h, tc.fail
 				h.store = store
-				journal, pending := prepareControlledAttempt(t, h.upd.dir)
+				journal, pending := prepareControlledAttempt(t, h.upd.Dir)
 				before, err := journal.Inspect()
 				if err != nil {
 					t.Fatal(err)
@@ -153,7 +153,7 @@ func TestControlledShutdownRequiresEventLogHandover(t *testing.T) {
 				if got, _ := store.snapshot(); !slices.Equal(got, []string{"event log attempted", "database closed"}) {
 					t.Fatalf("shutdown steps = %v", got)
 				}
-				if err := h.upd.finishControlledShutdown(pending, stopped); !errors.Is(err, tc.want) {
+				if err := h.upd.FinishControlledShutdown(pending, stopped); !errors.Is(err, tc.want) {
 					t.Fatalf("controlled shutdown returned %v, want %v", err, tc.want)
 				}
 				status, err := journal.Inspect()

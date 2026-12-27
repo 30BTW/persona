@@ -23,15 +23,15 @@ func TestDevelopmentCompatibility(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			server, target, execs := compatibilityHub(t)
 			updater := server.upd
-			updater.client = newUpdater(server).client
-			updater.loaded, updater.settings.Source, updater.settings.DevelopmentAuto = true, "web-dev", scenario == "automatic"
+			updater.Client = newUpdater(server).Client
+			updater.Loaded, updater.Settings.Source, updater.Settings.DevelopmentAuto = true, "web-dev", scenario == "automatic"
 			server.cfg.Update.Development = &update.DevelopmentConfig{Backup: update.DevelopmentBackupConfig{Quiesce: []string{"pause"}, Resume: []string{"resume"}}}
 			t.Setenv("PERSONA_NODE_BINARIES", t.TempDir())
 			commit := strings.Repeat("b", 40)
 			saved := update.DevelopmentVersion{ID: "snapshot-fixture", Version: "v0.9.0", Build: 202611010001, Commit: commit}
 			var builds, resolutions, backups, notices int
-			updater.notify = func(string, string) { notices++ }
-			updater.devRun = func(ctx context.Context, config *update.DevelopmentConfig, dir, operation string, input map[string]any, result any, resume func(), report func(update.DevelopmentProgress)) error {
+			updater.Notify = func(string, string) { notices++ }
+			updater.DevRun = func(ctx context.Context, config *update.DevelopmentConfig, dir, operation string, input map[string]any, result any, resume func(), report func(update.DevelopmentProgress)) error {
 				var response any
 				switch operation {
 				case "resolve":
@@ -65,45 +65,45 @@ func TestDevelopmentCompatibility(t *testing.T) {
 				return json.Unmarshal(data, result)
 			}
 			if scenario == "restore" {
-				if err := updater.beginDevelopmentRestore(t.Context(), saved.ID); err != nil {
+				if err := updater.BeginDevelopmentRestore(t.Context(), saved.ID); err != nil {
 					t.Fatal(err)
 				}
 			} else {
-				preview, err := updater.checkMode(t.Context(), true)
-				if err != nil || preview.Manifest.Protocol != 0 || updater.view().Latest.Notes == "" || updater.view().Upgrade != nil || builds != 0 {
+				preview, err := updater.CheckMode(t.Context(), true)
+				if err != nil || preview.Manifest.Protocol != 0 || updater.View().Latest.Notes == "" || updater.View().Upgrade != nil || builds != 0 {
 					t.Fatalf("unexpected compatibility claim before build: %+v, %v", preview, err)
 				}
 				if scenario == "automatic" {
 					setSessions(server.machines[0], proto.Session{SessionID: "busy", Status: proto.StatusWorking})
-					updater.install(t.Context(), true)
+					updater.Install(t.Context(), true)
 					setSessions(server.machines[0])
-					if notices != 1 || updater.wantsAuto() {
+					if notices != 1 || updater.WantsAuto() {
 						t.Fatalf("automatic build was not held: %d notifications", notices)
 					}
 				} else {
 					postCompatibility(t, updater, `{"target":"latest","now":true}`, http.StatusOK)
 				}
 			}
-			waitForUpdate(t, updater, "staged warning", func() bool { return updater.view().ConfirmClientCompat != "" })
+			waitForUpdate(t, updater, "staged warning", func() bool { return updater.View().ConfirmClientCompat != "" })
 			view := postCompatibility(t, updater, `{"now":true}`, http.StatusConflict)
 			if view.State != "available" || view.CanCancel || view.Latest.Notes != "" || view.Upgrade.Risk != proto.HubUpgradeRiskClientCompatWarning ||
-				len(view.Upgrade.AffectedClients) != 1 || builds != 1 || backups != 0 || len(updater.settings.History) != 0 || len(execs()) != 0 {
+				len(view.Upgrade.AffectedClients) != 1 || builds != 1 || backups != 0 || len(updater.Settings.History) != 0 || len(execs()) != 0 {
 				t.Fatalf("incorrect hold: %+v, builds=%d backups=%d", view, builds, backups)
 			}
-			stage := updater.stagedDir(view.Latest.Build)
+			stage := updater.StagedDir(view.Latest.Build)
 			if _, err := os.Stat(filepath.Join(stage, "packages", "manifest.json")); err != nil {
 				t.Fatal("missing verified packages", err)
 			}
 			if scenario != "restore" {
-				contract := updater.release.Manifest
+				contract := updater.Release.Manifest
 				if contract.Protocol != 3 || contract.MinClientProtocol != proto.MinClientProtocol+1 || contract.MinAppBuild != 5 {
 					t.Fatal("staged manifest lost the candidate's compiled contract")
 				}
-				if _, err := updater.check(t.Context()); err != nil {
+				if _, err := updater.Check(t.Context()); err != nil {
 					t.Fatal(err)
 				}
-				updater.noteHeld(t.Context())
-				if updater.view().ConfirmClientCompat != view.ConfirmClientCompat || updater.wantsAuto() || notices > 1 {
+				updater.NoteHeld(t.Context())
+				if updater.View().ConfirmClientCompat != view.ConfirmClientCompat || updater.WantsAuto() || notices > 1 {
 					t.Fatal("unchanged poll dropped the staging decision or repeated the notice")
 				}
 			}
@@ -111,11 +111,11 @@ func TestDevelopmentCompatibility(t *testing.T) {
 			before := resolutions
 			confirm := fmt.Sprintf(`{"target":"latest","confirm_client_compat":%q}`, view.ConfirmClientCompat)
 			if scenario == "new commit" {
-				if _, err := updater.check(t.Context()); err != nil {
+				if _, err := updater.Check(t.Context()); err != nil {
 					t.Fatal(err)
 				}
 				postCompatibility(t, updater, confirm, http.StatusConflict)
-				if _, err := os.Stat(stage); !os.IsNotExist(err) || updater.view().ConfirmClientCompat != "" {
+				if _, err := os.Stat(stage); !os.IsNotExist(err) || updater.View().ConfirmClientCompat != "" {
 					t.Fatal("another commit inherited the previous stage")
 				}
 				return
@@ -130,21 +130,21 @@ func TestDevelopmentCompatibility(t *testing.T) {
 			switch scenario {
 			case "self-check failed":
 				wantBackups = 0
-				waitForUpdate(t, updater, "candidate refusal", func() bool { return updater.view().State == "failed" })
-				if refused := updater.view(); refused.CanUpdate || refused.ConfirmClientCompat != "" || refused.Upgrade.Risk != proto.HubUpgradeRiskHardBlock {
+				waitForUpdate(t, updater, "candidate refusal", func() bool { return updater.View().State == "failed" })
+				if refused := updater.View(); refused.CanUpdate || refused.ConfirmClientCompat != "" || refused.Upgrade.Risk != proto.HubUpgradeRiskHardBlock {
 					t.Fatal("confirmation bypassed a failed self-check")
 				}
 			case "backup failed":
-				waitForUpdate(t, updater, "backup refusal", func() bool { return updater.view().State == "failed" })
+				waitForUpdate(t, updater, "backup refusal", func() bool { return updater.View().State == "failed" })
 			case "new device during backup":
-				waitForUpdate(t, updater, "new risk after backup", func() bool { return updater.view().State == "available" })
-				if next := updater.view(); next.ConfirmClientCompat == "" || next.ConfirmClientCompat == view.ConfirmClientCompat || next.Upgrade.NewlyIncompatibleCount != 2 || len(updater.settings.History) != 0 {
+				waitForUpdate(t, updater, "new risk after backup", func() bool { return updater.View().State == "available" })
+				if next := updater.View(); next.ConfirmClientCompat == "" || next.ConfirmClientCompat == view.ConfirmClientCompat || next.Upgrade.NewlyIncompatibleCount != 2 || len(updater.Settings.History) != 0 {
 					t.Fatalf("backup recheck did not require a new decision: %+v", next)
 				}
 			default:
 				waitForUpdate(t, updater, "adoption of the confirmed stage", func() bool { return len(execs()) == 1 })
 				var pending update.Pending
-				if ok, err := update.Load(update.PendingPath(updater.dir), &pending); !ok || err != nil || pending.ToBuild != view.Latest.Build || pending.Development.Commit != saved.Commit || pending.Auto {
+				if ok, err := update.Load(update.PendingPath(updater.Dir), &pending); !ok || err != nil || pending.ToBuild != view.Latest.Build || pending.Development.Commit != saved.Commit || pending.Auto {
 					t.Fatalf("wrong confirmed adoption: %+v, %v", pending.Development, err)
 				}
 			}
@@ -152,7 +152,7 @@ func TestDevelopmentCompatibility(t *testing.T) {
 				t.Fatalf("confirmed stage was not reused: builds=%d resolves=%d (was %d) backups=%d", builds, resolutions, before, backups)
 			}
 			if scenario == "self-check failed" || scenario == "backup failed" || scenario == "new device during backup" {
-				if data, err := os.ReadFile(target); err != nil || !strings.Contains(string(data), "echo old") || len(execs()) != 0 || update.HasPendingRecovery(updater.dir) {
+				if data, err := os.ReadFile(target); err != nil || !strings.Contains(string(data), "echo old") || len(execs()) != 0 || update.HasPendingRecovery(updater.Dir) {
 					t.Fatal("unsafe switch after backup", err)
 				}
 			}

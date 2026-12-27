@@ -2,9 +2,11 @@ package updateprogram
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/update"
@@ -65,7 +67,7 @@ func (c databaseConfig) Topology() AssistantTopologyConfig {
 
 // hubPorts is what the updater needs from the hub it runs in. The functions are asked at every use, because the hub
 // gets its store, its Edge slot and its language after the updater was made. Store, Config, Version, Build, Logf, Lang,
-// Process, Source and SelfUpdates are also asked with the updater's lock held, so they must not call back into it.
+// Process, Source, SelfUpdates and Requester are also asked with the updater's lock held, so they must not call back into it.
 type hubPorts struct {
 	Activity Activity
 	Writers  Writers
@@ -80,8 +82,11 @@ type hubPorts struct {
 	Lang    func() i18n.Lang // the owner's
 
 	RequestLang func(*http.Request) i18n.Lang
-	Lifetime    func() context.Context // ends with the hub
-	Process     func(now time.Time) ProcessView
+	Requester   func(context.Context) Requester // who made the request
+	// CheckObjectKeys refuses a JSON body that names a key twice.
+	CheckObjectKeys func(body []byte) error
+	Lifetime        func() context.Context // ends with the hub
+	Process         func(now time.Time) ProcessView
 	// Layers are the managers and computers of the status layers. It takes their locks, so not with the updater's held.
 	Layers      func() ([]updatelayers.ManagerInput, []updatelayers.NodeInput)
 	Source      func() Source
@@ -96,6 +101,11 @@ type hubPorts struct {
 	ControlPath func() string             // the Edge's socket
 	Stopping    func(*update.Pending)     // the controlled update this process stops for, nil when it does not after all
 	Stop        func() context.CancelFunc // stops this process without an Edge; nil when it cannot
+
+	// The rules of a controlled update.
+	CutoverRegistry      func() installupgrade.Registry
+	CutoverPolicy        func() (json.RawMessage, error)
+	CutoverCompatibility func(db.MigrationTrack) db.CompatibilityPolicy
 
 	// The confirmation of an update.
 	ManagerReady func(version string) bool

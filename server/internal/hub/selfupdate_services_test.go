@@ -58,7 +58,7 @@ func (c serviceCase) hub(t *testing.T) serviceHub {
 	if c.self != "" {
 		self = filepath.Join(bin, c.self)
 	}
-	h.upd.self = func() (string, error) { return self, nil }
+	h.upd.Self = func() (string, error) { return self, nil }
 	f := updateprogram.NewFinder(
 		t.TempDir(),
 		[]updateprogram.UnitScope{
@@ -70,7 +70,7 @@ func (c serviceCase) hub(t *testing.T) serviceHub {
 	if c.state != nil {
 		f = f.WithState(func(user bool, name string) (bool, bool) { s, ok := c.state[name]; return s == "on", ok })
 	}
-	h.upd.services = f
+	h.upd.Services = f
 	return serviceHub{Hub: h, machine: m, target: target, dir: dir, execs: execs}
 }
 
@@ -97,20 +97,20 @@ const unitRunningHub = "[Unit]\nDescription=hub\n\n[Service]\nExecStart=\"%s/per
 func TestUpdateServiceProbeDoesNotBlockStatusOrReserveStaleCandidate(t *testing.T) {
 	h := serviceCase{programs: []string{"persona-manager"}, files: map[string]string{"user/old.service": unitRunningHub}}.hub(t)
 	u := h.upd
-	if _, err := u.check(context.Background()); err != nil {
+	if _, err := u.Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	probing, release := make(chan struct{}), make(chan struct{})
-	u.services = u.services.WithState(func(bool, string) (bool, bool) { close(probing); <-release; return false, true })
+	u.Services = u.Services.WithState(func(bool, string) (bool, bool) { close(probing); <-release; return false, true })
 	done := make(chan error, 1)
-	go func() { done <- u.begin(context.Background(), false) }()
+	go func() { done <- u.Begin(context.Background(), false) }()
 	<-probing
 	viewed := make(chan struct{})
 	go func() {
-		u.view()
-		u.mu.Lock()
-		u.release = nil // A settings/source change invalidates the probed object.
-		u.mu.Unlock()
+		u.View()
+		u.Mu.Lock()
+		u.Release = nil // A settings/source change invalidates the probed object.
+		u.Mu.Unlock()
 		close(viewed)
 	}()
 	select {
@@ -124,7 +124,7 @@ func TestUpdateServiceProbeDoesNotBlockStatusOrReserveStaleCandidate(t *testing.
 	if err := <-done; err != errUpdateBusy {
 		t.Fatalf("stale candidate accepted: %v", err)
 	}
-	if u.view().State == "downloading" || len(h.execs()) != 0 {
+	if u.View().State == "downloading" || len(h.execs()) != 0 {
 		t.Fatal("stale candidate started installing")
 	}
 }
@@ -167,25 +167,25 @@ func TestUpdateRefusedWhileAServiceRunsAProgramItLacks(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			h := c.hub(t)
 			ctx := context.Background()
-			if _, err := h.upd.check(ctx); err != nil {
+			if _, err := h.upd.Check(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if v := h.upd.view(); v.Latest == nil || !strings.Contains(v.Latest.Held, c.missing) {
+			if v := h.upd.View(); v.Latest == nil || !strings.Contains(v.Latest.Held, c.missing) {
 				t.Fatalf("latest %+v", v.Latest)
 			}
-			if h.upd.wantsAuto() {
+			if h.upd.WantsAuto() {
 				t.Fatal("would install it by itself")
 			}
-			h.upd.noteHeld(ctx)
-			h.upd.noteHeld(ctx)
-			if hist := h.upd.settings.History; len(hist) != 1 || hist[0].Result != "held" || !strings.Contains(hist[0].Reason, c.missing) {
+			h.upd.NoteHeld(ctx)
+			h.upd.NoteHeld(ctx)
+			if hist := h.upd.Settings.History; len(hist) != 1 || hist[0].Result != "held" || !strings.Contains(hist[0].Reason, c.missing) {
 				t.Fatalf("history %+v", hist)
 			}
-			if err := h.upd.begin(ctx, true); err == nil || !strings.Contains(err.Error(), c.missing) {
+			if err := h.upd.Begin(ctx, true); err == nil || !strings.Contains(err.Error(), c.missing) {
 				t.Fatalf("installing it by hand: %v", err)
 			}
-			h.upd.install(ctx, true) // the hourly check's, had the services changed since it read the release
-			if hist := h.upd.settings.History; len(hist) != 2 || hist[1].Result != "failed" || !strings.Contains(hist[1].Reason, c.missing) {
+			h.upd.Install(ctx, true) // the hourly check's, had the services changed since it read the release
+			if hist := h.upd.Settings.History; len(hist) != 2 || hist[1].Result != "failed" || !strings.Contains(hist[1].Reason, c.missing) {
 				t.Fatalf("history %+v", hist)
 			}
 			nothingReplaced(t, h)
@@ -241,13 +241,13 @@ func TestUpdateLeavesAProgramNoServiceRuns(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			h := c.hub(t)
 			ctx := context.Background()
-			if _, err := h.upd.check(ctx); err != nil {
+			if _, err := h.upd.Check(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if v := h.upd.view(); v.Latest == nil || v.Latest.Held != "" || !h.upd.wantsAuto() {
-				t.Fatalf("latest %+v, auto %v", v.Latest, h.upd.wantsAuto())
+			if v := h.upd.View(); v.Latest == nil || v.Latest.Held != "" || !h.upd.WantsAuto() {
+				t.Fatalf("latest %+v, auto %v", v.Latest, h.upd.WantsAuto())
 			}
-			go h.upd.install(ctx, true)
+			go h.upd.Install(ctx, true)
 			waitFor(t, "the restart", func() bool { return len(h.execs()) == 1 })
 			if c.self == "" && h.execs()[0] != h.target {
 				t.Fatalf("restarted into %v, not personad", h.execs())
@@ -269,24 +269,24 @@ func TestUpdateLooksAgainBeforeTheSwap(t *testing.T) {
 	h := serviceCase{programs: []string{"persona-manager"}}.hub(t)
 	setSessions(h.machine, proto.Session{SessionID: "s1", Status: proto.StatusWorking})
 	ctx := context.Background()
-	if _, err := h.upd.check(ctx); err != nil {
+	if _, err := h.upd.Check(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.upd.begin(ctx, false); err != nil {
+	if err := h.upd.Begin(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "waiting for idle", func() bool { return h.upd.view().State == "waiting_idle" })
+	waitFor(t, "waiting for idle", func() bool { return h.upd.View().State == "waiting_idle" })
 	writeService(t, h.dir, "user/personad.service", strings.ReplaceAll(unitRunningHub, "%s", filepath.Dir(h.target)))
 	setSessions(h.machine, proto.Session{SessionID: "s1", Status: proto.StatusIdle})
 	// The failed state is published before its history is recorded. Wait for both, and read the history under its lock.
 	var hist []updateRecord
 	waitFor(t, "the failed update's history", func() bool {
-		h.upd.mu.Lock()
-		defer h.upd.mu.Unlock()
-		if h.upd.state != "failed" || len(h.upd.settings.History) == 0 {
+		h.upd.Mu.Lock()
+		defer h.upd.Mu.Unlock()
+		if h.upd.State != "failed" || len(h.upd.Settings.History) == 0 {
 			return false
 		}
-		hist = slices.Clone(h.upd.settings.History)
+		hist = slices.Clone(h.upd.Settings.History)
 		return true
 	})
 	if len(hist) != 1 || !strings.Contains(hist[0].Reason, "persona-hub") {

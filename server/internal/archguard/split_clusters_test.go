@@ -1423,8 +1423,9 @@ var movedClusters = []struct {
 	// Hub Stage 2 U1 (#34788): the self-update service discovery, systemd/launchd and process topology, update
 	// admission/Edge fences, development-backup browse shapes, database generation inspection, standalone upgrade
 	// check, status projection and candidate preflight converged from the eight flat selfupdate_*.go files into the
-	// existing hub/updateprogram application package beside its candidate staging and macOS signing. The root keeps
-	// the *updater/*Hub state, locks, orchestration and HTTP/CLI wiring and thin lowercase adapters/aliases; those
+	// existing hub/updateprogram application package beside its candidate staging and macOS signing. Its
+	// coordinator owns the updates' state, lock and work (#42316). The root keeps the updater that embeds it, the ports it
+	// reaches the Hub through, how this process stops for a controlled update, and thin lowercase adapters/aliases; those
 	// unexported seam names are not exports and so are not listed. With names left nil the automatic exported-name
 	// cross-check locks every updateprogram export from being redeclared as an exported root symbol. The one
 	// coexistence is the public hub.AdmitDirectSwitch CLI entry hubcli calls; it delegates to the package and is

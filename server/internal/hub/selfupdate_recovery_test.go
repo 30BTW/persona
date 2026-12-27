@@ -50,19 +50,19 @@ func TestControlledDevelopmentBindsAdoptionWithoutWebOverride(t *testing.T) {
 	if err := os.WriteFile(p.Target, []byte("old program"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := update.BeginDevelopmentAdoption(u.dir, p); err != nil {
+	if err := update.BeginDevelopmentAdoption(u.Dir, p); err != nil {
 		t.Fatal(err)
 	}
-	if err := update.PrepareDevelopmentAdoption(u.dir, &p); err != nil {
+	if err := update.PrepareDevelopmentAdoption(u.Dir, &p); err != nil {
 		t.Fatal(err)
 	}
-	if err := u.prepareControlled(&p, plan); err != nil {
+	if err := u.PrepareControlled(&p, plan); err != nil {
 		t.Fatal(err)
 	}
-	if err := u.detachDevelopmentWeb(&p); err != nil {
+	if err := u.DetachDevelopmentWeb(&p); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{update.PendingPath(u.dir), update.DevelopmentAdoptionPath(u.dir)} {
+	for _, path := range []string{update.PendingPath(u.Dir), update.DevelopmentAdoptionPath(u.Dir)} {
 		var journal update.Pending
 		if ok, err := update.Load(path, &journal); err != nil || !ok ||
 			journal.ControlledAttempt == "" || journal.ControlledAttempt != p.ControlledAttempt || journal.Web != "" {
@@ -77,16 +77,16 @@ func TestConfirmedDevelopmentAdoptionResumesAfterRestart(t *testing.T) {
 			h := newTestHub(t)
 			u := h.upd
 			t.Setenv("PERSONA_NODE_BINARIES", t.TempDir())
-			u.exec = func(string) error {
+			u.Exec = func(string) error {
 				t.Error("startup tried to roll back a confirmed development build")
 				return nil
 			}
-			store := installState(u.dir)
+			store := installState(u.Dir)
 			var id installupgrade.AttemptID
 			p := update.Pending{FromBuild: 1, ToBuild: 2,
 				Target: filepath.Join(t.TempDir(), "personad")}
 			if point != "ordinary confirmation" {
-				store, p = prepareControlledAttemptTo(t, u.dir, 202611021700)
+				store, p = prepareControlledAttemptTo(t, u.Dir, 202611021700)
 				var err error
 				id, err = installupgrade.ParseAttemptID(p.ControlledAttempt)
 				if err != nil {
@@ -110,21 +110,21 @@ func TestConfirmedDevelopmentAdoptionResumesAfterRestart(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			staged := filepath.Join(u.stagedDir(p.ToBuild), "packages")
+			staged := filepath.Join(u.StagedDir(p.ToBuild), "packages")
 			if err := os.MkdirAll(staged, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(filepath.Join(staged, "manifest.json"), []byte("verified package fixture"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := update.Save(update.PendingPath(u.dir), p); err != nil {
+			if err := update.Save(update.PendingPath(u.Dir), p); err != nil {
 				t.Fatal(err)
 			}
-			adopting := update.DevelopmentAdoptionPath(u.dir)
+			adopting := update.DevelopmentAdoptionPath(u.Dir)
 			if err := os.MkdirAll(filepath.Dir(adopting), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Rename(update.PendingPath(u.dir), adopting); err != nil {
+			if err := os.Rename(update.PendingPath(u.Dir), adopting); err != nil {
 				t.Fatal(err)
 			}
 			if point == "attempt resolved" || point == "packages published" {
@@ -133,10 +133,10 @@ func TestConfirmedDevelopmentAdoptionResumesAfterRestart(t *testing.T) {
 				}
 			}
 			if point == "packages published" {
-				if err := updateprogram.PublishDevelopmentPackages(u.dir, p); err != nil {
+				if err := updateprogram.PublishDevelopmentPackages(u.Dir, p); err != nil {
 					t.Fatal(err)
 				}
-				if err := u.record(t.Context(), updateRecord{ToVersion: p.ToVersion, ToBuild: p.ToBuild,
+				if err := u.Record(t.Context(), updateRecord{ToVersion: p.ToVersion, ToBuild: p.ToBuild,
 					Commit: p.Development.Commit, Started: p.Started, Result: "updated", Source: "web-dev"}); err != nil {
 					t.Fatal(err)
 				}
@@ -150,24 +150,24 @@ func TestConfirmedDevelopmentAdoptionResumesAfterRestart(t *testing.T) {
 				h.bus.mu.Unlock()
 			}
 			u.start(t.Context())
-			waitForUpdate(t, u, "confirmation cleanup", func() bool { return !u.adoptionUnresolved() && u.view().State == "updated" })
+			waitForUpdate(t, u, "confirmation cleanup", func() bool { return !u.AdoptionUnresolved() && u.View().State == "updated" })
 			if status, err := store.Inspect(); err != nil || status.Phase() != installupgrade.NoAttempt() {
 				t.Fatalf("confirmation left an active cutover: %v, %v", status.Phase(), err)
 			}
 			if program, err := os.ReadFile(p.Target); err != nil || string(program) != "confirmed program" {
 				t.Fatalf("confirmed program was replaced: %q, %v", program, err)
 			}
-			retained := filepath.Join(u.packageStore(), p.ToVersion, "manifest.json")
+			retained := filepath.Join(u.PackageStore(), p.ToVersion, "manifest.json")
 			if got, err := os.ReadFile(retained); err != nil || string(got) != "verified package fixture" {
 				t.Fatalf("confirmation did not publish the staged packages: %q, %v", got, err)
 			}
-			if _, err := os.Stat(update.RolledBackPath(u.dir)); !os.IsNotExist(err) {
+			if _, err := os.Stat(update.RolledBackPath(u.Dir)); !os.IsNotExist(err) {
 				t.Fatalf("confirmed build recorded a rollback: %v", err)
 			}
-			u.mu.Lock()
-			defer u.mu.Unlock()
-			if len(u.settings.History) != 1 || u.settings.History[0].Result != "updated" {
-				t.Fatalf("confirmation should have one history record: %+v", u.settings.History)
+			u.Mu.Lock()
+			defer u.Mu.Unlock()
+			if len(u.Settings.History) != 1 || u.Settings.History[0].Result != "updated" {
+				t.Fatalf("confirmation should have one history record: %+v", u.Settings.History)
 			}
 		})
 	}
@@ -182,7 +182,7 @@ func TestDevelopmentCrashRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		u := newUpdater(&Hub{cfg: &Config{dir: filepath.Join(root, "runtime")}})
-		u.dir = filepath.Join(root, "update")
+		u.Dir = filepath.Join(root, "update")
 		must := func(err error) {
 			t.Helper()
 			if err != nil {
@@ -194,8 +194,8 @@ func TestDevelopmentCrashRecovery(t *testing.T) {
 				os.Exit(23)
 			}
 		}
-		must(update.BeginDevelopmentAdoption(u.dir, p))
-		must(update.PrepareDevelopmentAdoption(u.dir, &p))
+		must(update.BeginDevelopmentAdoption(u.Dir, p))
+		must(update.PrepareDevelopmentAdoption(u.Dir, &p))
 		cut("prepared")
 		must(update.InstallPrepared(p.Target, filepath.Join(root, "new")))
 		cut("hub")
@@ -205,11 +205,11 @@ func TestDevelopmentCrashRecovery(t *testing.T) {
 		cut("programs")
 		if os.Getenv("PERSONA_TEST_ADOPTION_CUT") == "web-intent" {
 			p.Web = filepath.Join(u.h.cfg.dir, "web")
-			p.WebPrev = filepath.Join(u.dir, "development", "web-previous-2")
-			must(update.Save(update.DevelopmentAdoptionPath(u.dir), p))
+			p.WebPrev = filepath.Join(u.Dir, "development", "web-previous-2")
+			must(update.Save(update.DevelopmentAdoptionPath(u.Dir), p))
 			cut("web-intent")
 		}
-		must(u.detachDevelopmentWeb(&p))
+		must(u.DetachDevelopmentWeb(&p))
 		cut("web") // after rename, before pending.json
 		t.Fatal("unknown crash point")
 	}
@@ -246,9 +246,9 @@ func TestDevelopmentCrashRecovery(t *testing.T) {
 				h := newTestHub(t)
 				h.build.Number = runningBuild
 				u := h.upd
-				u.dir = filepath.Join(root, "update")
+				u.Dir = filepath.Join(root, "update")
 				executed := false
-				u.exec = func(path string) error {
+				u.Exec = func(path string) error {
 					if path != target {
 						t.Fatal("wrong restored executable", path)
 					}
@@ -256,13 +256,13 @@ func TestDevelopmentCrashRecovery(t *testing.T) {
 					return nil
 				}
 				var journal update.Pending
-				if ok, err := update.Load(update.DevelopmentAdoptionPath(u.dir), &journal); !ok || err != nil {
+				if ok, err := update.Load(update.DevelopmentAdoptionPath(u.Dir), &journal); !ok || err != nil {
 					t.Fatal(err)
 				}
 				if !journal.RecoveryReady || journal.Prev == "" || len(journal.Programs) != 2 {
 					t.Fatal("incomplete recovery journal")
 				}
-				staged := u.stagedDir(2)
+				staged := u.StagedDir(2)
 				if err := os.MkdirAll(staged, 0700); err != nil {
 					t.Fatal(err)
 				}
@@ -274,7 +274,7 @@ func TestDevelopmentCrashRecovery(t *testing.T) {
 						t.Errorf("%s: %q %v", filepath.Base(path), got, err)
 					}
 				}
-				for _, path := range []string{added, staged, update.DevelopmentAdoptionPath(u.dir)} {
+				for _, path := range []string{added, staged, update.DevelopmentAdoptionPath(u.Dir)} {
 					if _, err := os.Stat(path); !os.IsNotExist(err) {
 						t.Errorf("recovery did not finish %s: %v", path, err)
 					}
@@ -301,13 +301,13 @@ func TestDevelopmentFailedRestoreRetainsRecovery(t *testing.T) {
 	if err := os.WriteFile(target, []byte("new program"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := update.Save(update.PendingPath(u.dir), p); err != nil {
+	if err := update.Save(update.PendingPath(u.Dir), p); err != nil {
 		t.Fatal(err)
 	}
-	if err := update.BeginDevelopmentAdoption(u.dir, p); err != nil {
+	if err := update.BeginDevelopmentAdoption(u.Dir, p); err != nil {
 		t.Fatal(err)
 	}
-	staged := u.stagedDir(p.ToBuild)
+	staged := u.StagedDir(p.ToBuild)
 	if err := os.MkdirAll(staged, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -315,18 +315,18 @@ func TestDevelopmentFailedRestoreRetainsRecovery(t *testing.T) {
 	if err := os.WriteFile(artifact, []byte("verified staged package"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	u.exec = func(string) error { t.Fatal("executed after failed restore"); return nil }
-	u.rollback(p, "fixture: missing preimage")
+	u.Exec = func(string) error { t.Fatal("executed after failed restore"); return nil }
+	u.Rollback(p, "fixture: missing preimage")
 	// A refused retry of the same build also must not delete retained staging.
-	updateprogram.Install(context.Background(), u.installDeps(), &update.Published{Manifest: &update.Manifest{Build: p.ToBuild}, Development: p.Development}, false, nil)
+	updateprogram.Install(context.Background(), u.InstallDeps(), &update.Published{Manifest: &update.Manifest{Build: p.ToBuild}, Development: p.Development}, false, nil)
 	// A normal startup must not discard material retained by a failed restore.
-	u.pruneDownloads(0)
-	for _, path := range []string{update.PendingPath(u.dir), update.DevelopmentAdoptionPath(u.dir), artifact} {
+	u.PruneDownloads(0)
+	for _, path := range []string{update.PendingPath(u.Dir), update.DevelopmentAdoptionPath(u.Dir), artifact} {
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("lost recovery file %s: %v", filepath.Base(path), err)
 		}
 	}
-	if _, err := os.Stat(update.RolledBackPath(u.dir)); !os.IsNotExist(err) {
+	if _, err := os.Stat(update.RolledBackPath(u.Dir)); !os.IsNotExist(err) {
 		t.Fatal("reported rollback before programs were restored", err)
 	}
 }
@@ -347,12 +347,12 @@ func pausingRelease(t *testing.T, edit func(*update.Manifest)) *fakePublisher {
 func savedVersion(t *testing.T, h *Hub, policy int) *update.Published {
 	t.Helper()
 	u := h.upd
-	u.client = newUpdater(h).client
-	u.loaded, u.settings.Source, h.build.Commit = true, "web-dev", gitA
+	u.Client = newUpdater(h).Client
+	u.Loaded, u.Settings.Source, h.build.Commit = true, "web-dev", gitA
 	h.cfg.Update.Development = &update.DevelopmentConfig{Backup: update.DevelopmentBackupConfig{Quiesce: []string{"pause"}, Resume: []string{"resume"}}}
 	t.Setenv("PERSONA_NODE_BINARIES", t.TempDir())
 	saved := update.DevelopmentVersion{ID: "snapshot-old", Version: "web-dev-old", Build: 202611010001, Commit: gitB}
-	u.devRun = savedVersionHelper(t, u, saved, policy)
+	u.DevRun = savedVersionHelper(t, u, saved, policy)
 	return &update.Published{Manifest: &update.Manifest{Version: saved.Version, Build: saved.Build, Commit: saved.Commit, Edition: h.build.Edition.Marker()},
 		Development: &update.DevelopmentCandidate{Branch: "main", Commit: saved.Commit, BackupID: saved.ID}}
 }
@@ -363,7 +363,7 @@ func installWhilePausing(t *testing.T, u *updater, r *update.Published, act func
 	t.Helper()
 	quiesce, done := &u.h.quiesce, make(chan struct{})
 	requireThat(t, quiesce.begin(), "writes were paused before the switch")
-	go func() { defer close(done); updateprogram.Install(context.Background(), u.installDeps(), r, false, nil) }()
+	go func() { defer close(done); updateprogram.Install(context.Background(), u.InstallDeps(), r, false, nil) }()
 	waitForUpdate(t, u, "the writers to pause", func() bool { quiesce.mu.Lock(); defer quiesce.mu.Unlock(); return quiesce.paused })
 	act()
 	quiesce.end()
@@ -374,13 +374,13 @@ func installWhilePausing(t *testing.T, u *updater, r *update.Published, act func
 // one failure in the history that says why, and a hub that takes writes.
 func requireRunningVersionKept(t *testing.T, u *updater, target, why string) {
 	t.Helper()
-	v := u.view()
+	v := u.View()
 	requireThat(t, v.State == "failed" && strings.Contains(v.Error, why), "state %q, error %q; want the failure to say %q", v.State, v.Error, why)
-	requireThat(t, len(u.settings.History) == 1 && u.settings.History[0].Result == "failed", "history %+v", u.settings.History)
+	requireThat(t, len(u.Settings.History) == 1 && u.Settings.History[0].Result == "failed", "history %+v", u.Settings.History)
 	program, err := os.ReadFile(target)
 	requireThat(t, err == nil && strings.Contains(string(program), "echo old"), "the running program was not put back: %q, %v", program, err)
-	requireThat(t, !update.HasPendingRecovery(u.dir) && !u.adoptionUnresolved(), "a completed restore kept its recovery record")
-	staged, _ := filepath.Glob(filepath.Join(u.dir, "2026*"))
+	requireThat(t, !update.HasPendingRecovery(u.Dir) && !u.AdoptionUnresolved(), "a completed restore kept its recovery record")
+	staged, _ := filepath.Glob(filepath.Join(u.Dir, "2026*"))
 	requireThat(t, len(staged) == 0, "the failed update's downloads stayed: %v", staged)
 	requireThat(t, u.h.quiesce.begin(), "writes stayed paused")
 	u.h.quiesce.end()
@@ -388,24 +388,24 @@ func requireRunningVersionKept(t *testing.T, u *updater, target, why string) {
 
 func TestInstallGoesBackWhenTheRestartFails(t *testing.T) {
 	h, _, target, _ := updatingHub(t, pausingRelease(t, func(*update.Manifest) {}), "release")
-	h.upd.exec = func(string) error {
+	h.upd.Exec = func(string) error {
 		program, _ := os.ReadFile(target)
 		requireThat(t, !strings.Contains(string(program), "echo old"), "restarted before the new program was in place")
 		return errors.New("fixture: cannot run it")
 	}
-	r, err := h.upd.check(t.Context())
+	r, err := h.upd.Check(t.Context())
 	requireNoError(t, err)
-	updateprogram.Install(t.Context(), h.upd.installDeps(), r, false, nil)
+	updateprogram.Install(t.Context(), h.upd.InstallDeps(), r, false, nil)
 	requireRunningVersionKept(t, h.upd, target, "fixture: cannot run it")
 }
 
 func TestInstallGoesBackWhenTheFinishedRecordCannotBeSaved(t *testing.T) {
 	h, _, target, execs := updatingHub(t, pausingRelease(t, func(*update.Manifest) {}), "release")
-	r, err := h.upd.check(t.Context())
+	r, err := h.upd.Check(t.Context())
 	requireNoError(t, err)
 	installWhilePausing(t, h.upd, r, func() {
-		requireThat(t, update.HasPendingRecovery(h.upd.dir), "paused writers before the recovery record was saved")
-		requireNoError(t, os.Mkdir(update.PendingPath(h.upd.dir)+".new", 0o700)) // the record is replaced through this name
+		requireThat(t, update.HasPendingRecovery(h.upd.Dir), "paused writers before the recovery record was saved")
+		requireNoError(t, os.Mkdir(update.PendingPath(h.upd.Dir)+".new", 0o700)) // the record is replaced through this name
 	})
 	requireRunningVersionKept(t, h.upd, target, "pending.json.new")
 	requireThat(t, len(execs()) == 0, "restarted without a finished record")
@@ -415,16 +415,16 @@ func TestInstallGoesBackWhenTheFinishedRecordCannotBeSaved(t *testing.T) {
 func TestInstallGivesUpOnAWriteThatNeverEnds(t *testing.T) {
 	p := pausingRelease(t, func(*update.Manifest) {})
 	h, _, target, execs := updatingHub(t, p, "release")
-	r, err := h.upd.check(t.Context())
+	r, err := h.upd.Check(t.Context())
 	requireNoError(t, err)
-	h.upd.client = newUpdater(h).client // reads the release from files: an idle connection would hold the fake clock
+	h.upd.Client = newUpdater(h).Client // reads the release from files: an idle connection would hold the fake clock
 	r.Source = "file://" + t.TempDir()
 	requireNoError(t, os.WriteFile(filepath.Join(strings.TrimPrefix(r.Source, "file://"), r.Manifest.Files[runtime.GOOS+"-"+runtime.GOARCH].Name), gz(p.script), 0o600))
 	synctest.Test(t, func(t *testing.T) {
 		requireThat(t, h.quiesce.begin(), "writes were paused before the switch")
-		h.upd.running, h.upd.now = true, true
+		h.upd.Running, h.upd.Now = true, true
 		started := time.Now()
-		updateprogram.Install(t.Context(), h.upd.installDeps(), r, false, nil)
+		updateprogram.Install(t.Context(), h.upd.InstallDeps(), r, false, nil)
 		requireThat(t, time.Since(started) == developmentQuiesceWait, "gave up after %v, want %v", time.Since(started), developmentQuiesceWait)
 		h.quiesce.end()
 	})
@@ -435,10 +435,10 @@ func TestInstallGivesUpOnAWriteThatNeverEnds(t *testing.T) {
 func TestInstallRemovesABuildItCannotUse(t *testing.T) {
 	h, _, _, _ := updatingHub(t, newPublisher(t, "unused", 202611021700), "release")
 	r := savedVersion(t, h, update.MachineToolsBackupPolicyVersion)
-	h.upd.target = func() (string, error) { return "", errors.New("fixture: no program") }
-	updateprogram.Install(t.Context(), h.upd.installDeps(), r, false, nil)
-	left, err := os.ReadDir(filepath.Join(h.upd.dir, "development"))
-	requireThat(t, err == nil && len(left) == 0 && strings.Contains(h.upd.view().Error, "fixture: no program"), "left %v, %v after %q", left, err, h.upd.view().Error)
+	h.upd.Target = func() (string, error) { return "", errors.New("fixture: no program") }
+	updateprogram.Install(t.Context(), h.upd.InstallDeps(), r, false, nil)
+	left, err := os.ReadDir(filepath.Join(h.upd.Dir, "development"))
+	requireThat(t, err == nil && len(left) == 0 && strings.Contains(h.upd.View().Error, "fixture: no program"), "left %v, %v after %q", left, err, h.upd.View().Error)
 }
 
 func TestInstallGoesBackWhenTheWebOverrideCannotMove(t *testing.T) {
@@ -447,8 +447,8 @@ func TestInstallGoesBackWhenTheWebOverrideCannotMove(t *testing.T) {
 	web := filepath.Join(h.cfg.dir, "web", "index.html")
 	requireNoError(t, os.MkdirAll(filepath.Dir(web), 0o700))
 	requireNoError(t, os.WriteFile(web, []byte("old web"), 0o600))
-	requireNoError(t, os.MkdirAll(filepath.Join(h.upd.dir, "development", fmt.Sprintf("web-previous-%d", r.Manifest.Build)), 0o700))
-	updateprogram.Install(t.Context(), h.upd.installDeps(), r, false, nil)
+	requireNoError(t, os.MkdirAll(filepath.Join(h.upd.Dir, "development", fmt.Sprintf("web-previous-%d", r.Manifest.Build)), 0o700))
+	updateprogram.Install(t.Context(), h.upd.InstallDeps(), r, false, nil)
 	requireRunningVersionKept(t, h.upd, target, "previous Web recovery directory already exists")
 	page, err := os.ReadFile(web)
 	requireThat(t, err == nil && string(page) == "old web" && len(execs()) == 0, "Web override %q, %v; restarts %v", page, err, execs())
@@ -470,7 +470,7 @@ func TestInstallGoesBackWhenTheToolLayoutCannot(t *testing.T) {
 	current, err := os.ReadFile(record)
 	requireThat(t, err == nil && strings.Contains(string(current), "machine-tools"), "the fixture is not in the current layout: %s, %v", current, err)
 
-	updateprogram.Install(t.Context(), h.upd.installDeps(), r, false, nil)
+	updateprogram.Install(t.Context(), h.upd.InstallDeps(), r, false, nil)
 	requireRunningVersionKept(t, h.upd, target, "is not a real directory")
 	after, err := os.ReadFile(record)
 	requireThat(t, err == nil && string(after) == string(current) && len(execs()) == 0, "tool layout %s, %v; restarts %v", after, err, execs())
@@ -495,22 +495,22 @@ func TestInstallGoesBackWhenAControlledSwitchCannotStart(t *testing.T) {
 			u := h.upd
 			releaseAdmissionDatabases(t, h, db.MigrationTrack{})
 			upgradetest.OwnManager(t, os.Getenv(dbtest.Env), h.cfg.dir) // a controlled switch needs the Manager in a database of its own
-			r, err := u.check(t.Context())
+			r, err := u.Check(t.Context())
 			requireNoError(t, err)
-			t.Cleanup(func() { os.Chmod(u.dir, 0o700) })
+			t.Cleanup(func() { os.Chmod(u.Dir, 0o700) })
 			installWhilePausing(t, u, r, func() {
-				status, err := installState(u.dir).Inspect()
+				status, err := installState(u.Dir).Inspect()
 				requireThat(t, err == nil && status.Phase() == installupgrade.Prepared(), "paused writers in phase %v, %v", status.Phase(), err)
 				if tc.atPause != nil {
-					requireNoError(t, tc.atPause(u.dir))
+					requireNoError(t, tc.atPause(u.Dir))
 				}
 			})
-			requireNoError(t, os.Chmod(u.dir, 0o700))
+			requireNoError(t, os.Chmod(u.Dir, 0o700))
 			if tc.why == os.ErrPermission.Error() {
-				u.removeDownloads(u.stagedDir(r.Manifest.Build)) // the installer could not either: the fixture hid the directory
+				u.RemoveDownloads(u.StagedDir(r.Manifest.Build)) // the installer could not either: the fixture hid the directory
 			}
 			requireRunningVersionKept(t, u, target, tc.why)
-			status, err := installState(u.dir).Inspect()
+			status, err := installState(u.Dir).Inspect()
 			requireThat(t, err == nil && status.Phase() == installupgrade.NoAttempt(), "the attempt stayed in phase %v, %v", status.Phase(), err)
 			requireThat(t, len(execs()) == 0 && u.cutoverShutdown.Load() == nil, "a refused switch went on")
 		})
@@ -525,23 +525,23 @@ func TestInstallKeepsARecoveryRecordItCouldNotSync(t *testing.T) {
 	}
 	h, _, target, execs := updatingHub(t, pausingRelease(t, func(*update.Manifest) {}), "release")
 	u := h.upd
-	r, err := u.check(t.Context())
+	r, err := u.Check(t.Context())
 	requireNoError(t, err)
-	requireNoError(t, os.MkdirAll(u.dir, 0o700))
-	requireNoError(t, os.Chmod(u.dir, 0o300)) // entries can be made, but the directory cannot be opened to sync it
-	t.Cleanup(func() { os.Chmod(u.dir, 0o700) })
-	updateprogram.Install(t.Context(), u.installDeps(), r, false, nil)
-	requireNoError(t, os.Chmod(u.dir, 0o700))
-	requireThat(t, u.view().State == "failed" && strings.Contains(u.view().Error, os.ErrPermission.Error()), "update %+v", u.view())
+	requireNoError(t, os.MkdirAll(u.Dir, 0o700))
+	requireNoError(t, os.Chmod(u.Dir, 0o300)) // entries can be made, but the directory cannot be opened to sync it
+	t.Cleanup(func() { os.Chmod(u.Dir, 0o700) })
+	updateprogram.Install(t.Context(), u.InstallDeps(), r, false, nil)
+	requireNoError(t, os.Chmod(u.Dir, 0o700))
+	requireThat(t, u.View().State == "failed" && strings.Contains(u.View().Error, os.ErrPermission.Error()), "update %+v", u.View())
 	var record update.Pending
-	ok, err := update.Load(update.PendingPath(u.dir), &record)
+	ok, err := update.Load(update.PendingPath(u.Dir), &record)
 	requireThat(t, ok && err == nil && record.RecoveryReady && !record.InstallComplete, "recovery record %+v, %v, %v", record, ok, err)
-	before, _ := os.ReadFile(update.PendingPath(u.dir))
+	before, _ := os.ReadFile(update.PendingPath(u.Dir))
 
-	requireNoError(t, u.begin(t.Context(), true))
-	waitForUpdate(t, u, "the refused retry", func() bool { u.mu.Lock(); defer u.mu.Unlock(); return len(u.settings.History) == 2 })
-	requireThat(t, u.view().Error == su(h.userLang(), "broadcast_recovery"), "retry failed with %q", u.view().Error)
-	after, _ := os.ReadFile(update.PendingPath(u.dir))
+	requireNoError(t, u.Begin(t.Context(), true))
+	waitForUpdate(t, u, "the refused retry", func() bool { u.Mu.Lock(); defer u.Mu.Unlock(); return len(u.Settings.History) == 2 })
+	requireThat(t, u.View().Error == su(h.userLang(), "broadcast_recovery"), "retry failed with %q", u.View().Error)
+	after, _ := os.ReadFile(update.PendingPath(u.Dir))
 	program, _ := os.ReadFile(target)
 	requireThat(t, string(after) == string(before) && strings.Contains(string(program), "echo old") && len(execs()) == 0,
 		"the retry changed the record or the program: %s, %s", after, program)
@@ -554,24 +554,24 @@ func TestInstallKeepsARecoveryRecordItCouldNotSync(t *testing.T) {
 func TestInstallKeepsWritesPausedAfterAFailedRestore(t *testing.T) {
 	h, _, target, _ := updatingHub(t, pausingRelease(t, func(*update.Manifest) {}), "release")
 	u := h.upd
-	u.exec = func(string) error {
+	u.Exec = func(string) error {
 		return errors.Join(os.Rename(target+".prev", target+".lost"), errors.New("fixture: cannot run it"))
 	}
-	r, err := u.check(t.Context())
+	r, err := u.Check(t.Context())
 	requireNoError(t, err)
-	updateprogram.Install(t.Context(), u.installDeps(), r, false, nil)
-	requireThat(t, u.view().State == "failed" && strings.Contains(u.view().Error, "fixture: cannot run it"), "update %+v", u.view())
+	updateprogram.Install(t.Context(), u.InstallDeps(), r, false, nil)
+	requireThat(t, u.View().State == "failed" && strings.Contains(u.View().Error, "fixture: cannot run it"), "update %+v", u.View())
 	requireThat(t, !h.quiesce.begin(), "a hub that could not restore its programs takes writes")
 	var record update.Pending
-	ok, err := update.Load(update.PendingPath(u.dir), &record)
+	ok, err := update.Load(update.PendingPath(u.Dir), &record)
 	requireThat(t, ok && err == nil && record.RecoveryReady && record.InstallComplete, "recovery record %+v, %v, %v", record, ok, err)
-	_, err = os.Stat(u.stagedDir(r.Manifest.Build))
+	_, err = os.Stat(u.StagedDir(r.Manifest.Build))
 	requireNoError(t, err)
 
 	requireNoError(t, os.Rename(target+".lost", target+".prev"))
 	requireThat(t, !bootUpdater(t, u), "the previous version started in confirmation")
 	program, _ := os.ReadFile(target)
-	requireThat(t, strings.Contains(string(program), "echo old") && !update.HasPendingRecovery(u.dir), "the next start did not finish the restore: %s", program)
+	requireThat(t, strings.Contains(string(program), "echo old") && !update.HasPendingRecovery(u.Dir), "the next start did not finish the restore: %s", program)
 }
 
 // A development install that went back to waiting has passed the point of cancelling: its attempt ended with the
@@ -582,8 +582,8 @@ func TestDevelopmentCannotBeCancelledAfterGoingBackToWaiting(t *testing.T) {
 	r := savedVersion(t, h, update.MachineToolsBackupPolicyVersion)
 	var switches atomic.Int32
 	handed, done := make(chan struct{}), make(chan struct{})
-	u.handover = func(context.Context, string, int64) error {
-		requireThat(t, u.adoptionUnresolved() && update.HasPendingRecovery(u.dir), "handed over without a recovery record")
+	u.Handover = func(context.Context, string, int64) error {
+		requireThat(t, u.AdoptionUnresolved() && update.HasPendingRecovery(u.Dir), "handed over without a recovery record")
 		if switches.Add(1) == 1 {
 			setSessions(m, proto.Session{SessionID: "s1", Title: "Working turn", Status: proto.StatusWorking})
 			return hubedge.ErrBusy
@@ -591,16 +591,16 @@ func TestDevelopmentCannotBeCancelledAfterGoingBackToWaiting(t *testing.T) {
 		close(handed)
 		return nil
 	}
-	u.manualIdle = 30 * time.Second
-	u.mu.Lock()
-	u.running, u.release = true, r
-	u.reserveDevelopmentLocked(context.Background())
-	u.mu.Unlock()
-	go func() { defer close(done); updateprogram.Install(context.Background(), u.installDeps(), r, false, nil) }()
-	waitForUpdate(t, u, "the wait after a busy switch", func() bool { return switches.Load() == 1 && u.view().State == "waiting_idle" })
-	requireThat(t, !u.view().CanCancel && u.requestCancel() != nil, "the retried switch can be cancelled")
+	u.ManualIdle = 30 * time.Second
+	u.Mu.Lock()
+	u.Running, u.Release = true, r
+	u.ReserveDevelopmentLocked(context.Background())
+	u.Mu.Unlock()
+	go func() { defer close(done); updateprogram.Install(context.Background(), u.InstallDeps(), r, false, nil) }()
+	waitForUpdate(t, u, "the wait after a busy switch", func() bool { return switches.Load() == 1 && u.View().State == "waiting_idle" })
+	requireThat(t, !u.View().CanCancel && u.RequestCancel() != nil, "the retried switch can be cancelled")
 	program, _ := os.ReadFile(target)
-	requireThat(t, strings.Contains(string(program), "echo old") && !u.adoptionUnresolved() && !update.HasPendingRecovery(u.dir),
+	requireThat(t, strings.Contains(string(program), "echo old") && !u.AdoptionUnresolved() && !update.HasPendingRecovery(u.Dir),
 		"waiting again with %q in place or a recovery record", program)
 	setSessions(m)
 	awaitDone(t, handed, 5*time.Second, "the switch was not tried again")
@@ -615,8 +615,8 @@ func ordinaryConfirmation(t *testing.T, failure string) (*updater, *updateSettin
 	nodes := filepath.Join(t.TempDir(), "nodes")
 	t.Setenv("PERSONA_NODE_BINARIES", nodes)
 	p := update.Pending{FromBuild: 1, ToVersion: u.h.version, ToBuild: u.h.build.Number, Started: time.Now(), InstallComplete: true,
-		Nodes: filepath.Join(u.stagedDir(u.h.build.Number), "nodes")}
-	if err := errors.Join(os.MkdirAll(p.Nodes, 0o700), update.Save(update.PendingPath(u.dir), p)); err != nil {
+		Nodes: filepath.Join(u.StagedDir(u.h.build.Number), "nodes")}
+	if err := errors.Join(os.MkdirAll(p.Nodes, 0o700), update.Save(update.PendingPath(u.Dir), p)); err != nil {
 		t.Fatal(err)
 	}
 	if failure == "packages" {
@@ -629,7 +629,7 @@ func ordinaryConfirmation(t *testing.T, failure string) (*updater, *updateSettin
 
 func TestUnfinishedOrdinaryUpdateResumesAtStartAndCheck(t *testing.T) {
 	u, _, _, nodes := ordinaryConfirmation(t, "packages")
-	if err := update.ClaimConfirmation(u.dir); err != nil {
+	if err := update.ClaimConfirmation(u.Dir); err != nil {
 		t.Fatal(err)
 	}
 	source := t.TempDir() // a check that works would otherwise clear the message
@@ -642,18 +642,18 @@ func TestUnfinishedOrdinaryUpdateResumesAtStartAndCheck(t *testing.T) {
 		t.Fatal("a confirmed update asked for another confirmation")
 	}
 	u.start(t.Context())
-	waitForUpdate(t, u, "the first try", func() bool { return u.view().Error != "" })
-	if _, err := u.check(t.Context()); err != nil {
+	waitForUpdate(t, u, "the first try", func() bool { return u.View().Error != "" })
+	if _, err := u.Check(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if v := u.view(); v.State != "updated" || v.Error == "" || !v.Confirmed || !u.adoptionUnresolved() {
+	if v := u.View(); v.State != "updated" || v.Error == "" || !v.Confirmed || !u.AdoptionUnresolved() {
 		t.Fatalf("the unfinished update is not shown after a check: %q %q", v.State, v.Error)
 	}
 	if err := os.Remove(nodes); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = u.check(t.Context())
-	if history := u.settings.History; u.adoptionUnresolved() || len(history) != 2 || history[1].Result != "updated" || history[1].Reason != "" {
+	_, _ = u.Check(t.Context())
+	if history := u.Settings.History; u.AdoptionUnresolved() || len(history) != 2 || history[1].Result != "updated" || history[1].Reason != "" {
 		t.Fatalf("the check did not finish the update: %+v", history)
 	}
 }
@@ -666,13 +666,13 @@ func TestOrdinaryConfirmationWritesNoFinishingRecord(t *testing.T) {
 			if failure == "history" {
 				store.writeErr = errors.New("database is down")
 			}
-			unrecorded := func() bool { return !update.HasPendingRecovery(u.dir) && !u.adoptionUnresolved() }
+			unrecorded := func() bool { return !update.HasPendingRecovery(u.Dir) && !u.AdoptionUnresolved() }
 			before := false
-			u.edgeConfirmed = func() { before = unrecorded() } // the marker goes before any finishing work
-			u.confirmed.Store(false)
-			u.confirm(t.Context(), p)
-			_, err := os.Stat(u.stagedDir(p.ToBuild))
-			if v := u.view(); !before || !unrecorded() || v.State != "updated" || !v.Confirmed ||
+			u.EdgeConfirmed = func() { before = unrecorded() } // the marker goes before any finishing work
+			u.Confirmed.Store(false)
+			u.Confirm(t.Context(), p)
+			_, err := os.Stat(u.StagedDir(p.ToBuild))
+			if v := u.View(); !before || !unrecorded() || v.State != "updated" || !v.Confirmed ||
 				(v.Error != "") != (failure == "packages") || os.IsNotExist(err) != (failure != "packages") {
 				t.Fatalf("the confirmation ended differently: %t %q %q, downloads %v", before, v.State, v.Error, err)
 			}

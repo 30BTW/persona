@@ -495,7 +495,7 @@ type fakePublisher struct {
 // updateTestMux is a mux with the component-owned update API mounted for the root's HTTP tests.
 func updateTestMux(u *updater) *http.ServeMux {
 	mux := http.NewServeMux()
-	u.routesDeps().RegisterRoutes(mux)
+	u.RoutesDeps().RegisterRoutes(mux)
 	return mux
 }
 

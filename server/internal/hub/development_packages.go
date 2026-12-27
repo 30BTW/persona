@@ -7,67 +7,15 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/devicewire"
-	"github.com/nwverse/persona/server/internal/hub/updateprogram"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/update"
 )
 
-// Both the handover and every download consult the installed identity. A check,
-// a staged build, or an unresolved adoption can never authorize distribution.
-func (u *coordinator) confirmedDevelopment() (*devicewire.DevelopmentTarget, bool) {
-	return u.confirmedTarget(u.dir, u.hub.Version(), u.hub.Build())
-}
-
-func (u *updateState) confirmedTarget(dir, version string, build update.Build) (*devicewire.DevelopmentTarget, bool) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if update.AdoptionUnresolved(dir) {
-		return nil, true
-	}
-	if !strings.HasPrefix(version, "web-dev-") {
-		return nil, false
-	}
-	installed := devicewire.DevelopmentBuild(build.Commit, version, build.Number)
-	if !u.confirmed.Load() || !u.loaded || !installed.Valid() || slices.Contains(u.settings.DevelopmentBad, installed.Commit) {
-		return nil, true
-	}
-	if receipt := u.settings.ConfirmedDevelopment; receipt != nil && *receipt == installed {
-		return &installed, false
-	}
-	// An earlier Hub wrote history without a separate receipt. A rollback
-	// can also restore the previous binary after its successor wrote history.
-	for i := len(u.settings.History) - 1; i >= 0; i-- {
-		r := u.settings.History[i]
-		if r.Source == "web-dev" && r.Commit == installed.Commit && r.ToVersion == installed.Version && r.ToBuild == installed.Build {
-			if r.Result == "updated" && r.Reason == "" {
-				return &installed, false
-			}
-			break
-		}
-	}
-	return nil, true
-}
-
-func (u *coordinator) packageStore() string { return updateprogram.DevelopmentPackageStore(u.dir) }
-
 var developmentArchive = lazyre.New(`^(?:personad|persona-manager|persona-node)-[a-z0-9]+-[a-z0-9]+(?:\.exe)?\.gz$`)
-
-func (u *coordinator) publishedBuild() *devicewire.DevelopmentTarget {
-	if u.hub.Build().Channel != update.Release || !u.isConfirmed() || u.adoptionUnresolved() {
-		return nil
-	}
-	t := devicewire.PublishedBuild(u.hub.Build().Commit, u.hub.Version(), u.hub.Build().Number)
-	if !t.ValidPublished() {
-		return nil
-	}
-	return &t
-}
 
 func (h *Hub) serveDevelopmentPackage(w http.ResponseWriter, r *http.Request) {
 	ident, ok := h.busCaller(w, r, bus.RoleManager)
@@ -75,7 +23,7 @@ func (h *Hub) serveDevelopmentPackage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
-	if t := h.upd.publishedBuild(); t != nil && t.Commit == r.PathValue("commit") && t.Version == r.PathValue("version") {
+	if t := h.upd.PublishedBuild(); t != nil && t.Commit == r.PathValue("commit") && t.Version == r.PathValue("version") {
 		if ident.Role != bus.RoleManager {
 			w.WriteHeader(http.StatusForbidden)
 			return
@@ -83,7 +31,7 @@ func (h *Hub) serveDevelopmentPackage(w http.ResponseWriter, r *http.Request) {
 		servePublishedPackage(w, r, *t)
 		return
 	}
-	t, _ := h.upd.confirmedDevelopment()
+	t, _ := h.upd.ConfirmedDevelopment()
 	if t == nil || t.Commit != r.PathValue("commit") || t.Version != r.PathValue("version") {
 		// Distinct from a missing file of the current target: no source fallback.
 		w.WriteHeader(http.StatusGone)
@@ -95,7 +43,7 @@ func (h *Hub) serveDevelopmentPackage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	f, err := os.OpenInRoot(filepath.Join(h.upd.packageStore(), t.Version), name)
+	f, err := os.OpenInRoot(filepath.Join(h.upd.PackageStore(), t.Version), name)
 	if errors.Is(err, os.ErrNotExist) {
 		http.NotFound(w, r)
 		return

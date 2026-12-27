@@ -67,8 +67,8 @@ func TestHealthAnswersWhileTheDatabaseHangs(t *testing.T) {
 	ask()
 	store.settings.mu.Lock() // no setting is read while it is held
 	defer store.settings.mu.Unlock()
-	h.upd.mu.Lock()
-	defer h.upd.mu.Unlock()
+	h.upd.Mu.Lock()
+	defer h.upd.Mu.Unlock()
 	h.ownersChanged()
 	time.AfterFunc(time.Second, func() { answer <- "nothing within a second" })
 	go ask()
