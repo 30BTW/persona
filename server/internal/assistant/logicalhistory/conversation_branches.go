@@ -946,16 +946,21 @@ func (c *Component) OverlayBranches(ctx context.Context, machine string, reqRaw,
 	if rawFloor, ok := doc["clear_floor_seq"]; ok {
 		_ = json.Unmarshal(rawFloor, &clearFloorSeq)
 	}
+	originFloor := 0
+	if !hp.IncludeBeforeClear && clearFloorSeq > 0 {
+		originFloor = clearFloorSeq
+	}
 	isLatestPage := (hp.Before == nil || *hp.Before <= 0) && hp.Through == nil && !moreAfter
 	startsAtOrigin := !hasMore &&
-		(hp.After == nil || *hp.After <= clearFloorSeq) &&
-		(hp.From == nil || *hp.From <= clearFloorSeq+1) &&
-		fromSeq <= clearFloorSeq
+		(hp.After == nil || *hp.After <= originFloor) &&
+		(hp.From == nil || *hp.From <= originFloor+1) &&
+		fromSeq <= originFloor
 
 	// Auto-bind unbound committed Hub branches when their replacement user item is now active.
 	if isLatestPage && len(hubBranches) > 0 {
 		preferredGroup := c.peekEditGroup(machine, hp.SessionID)
 		groupReplaced := branchGroupReplacedLines(hubBranches)
+		nodeReplaced := visibleNodeBranchLines(nodePoints, logicalSegID)
 		bindOrder := make([]int, 0, len(hubBranches))
 		for i, b := range hubBranches {
 			if b.ItemCount > 0 && b.SupersededByItemID == "" && b.GroupID == preferredGroup {
@@ -977,7 +982,7 @@ func (c *Component) OverlayBranches(ctx context.Context, machine string, reqRaw,
 			if b.AnchorItemID == "" && !startsAtOrigin {
 				continue
 			}
-			if repl := findReplacementUserItem(items, b.AnchorItemID, b.ReplacedItemID); repl != "" && !groupReplaced[b.GroupID][itemLineKey(repl)] {
+			if repl := findReplacementUserItem(items, b.AnchorItemID, b.ReplacedItemID); repl != "" && !isSuppressedBranchReplacement(b.GroupID, repl, groupReplaced, nodeReplaced) {
 				if _, bindErr := c.bindBranchReplacement(ctx, machine, hp.SessionID, b.GroupID, repl); bindErr == nil {
 					hubBranches[idx].SupersededByItemID = repl
 					boundGroups[b.GroupID] = repl
@@ -1244,8 +1249,6 @@ func mergeConversationBranchGroups(
 	return out
 }
 
-// isVisibleNodeBranch requires a recorded rewind. Inferred siblings also arise when a
-// runtime restarts or a user resends an interrupted prompt, even if some reply text exists.
 func branchGroupReplacedLines(branches []db.ConversationBranch) map[proto.BranchGroupID]map[string]bool {
 	out := map[proto.BranchGroupID]map[string]bool{}
 	for _, b := range branches {
@@ -1261,6 +1264,54 @@ func branchGroupReplacedLines(branches []db.ConversationBranch) map[proto.Branch
 	return out
 }
 
+func visibleNodeBranchLines(nodePoints []proto.BranchPoint, logicalSegID string) map[string]bool {
+	var out map[string]bool
+	add := func(line string) {
+		if line == "" {
+			return
+		}
+		if out == nil {
+			out = map[string]bool{}
+		}
+		out[line] = true
+	}
+	for _, bp := range nodePoints {
+		if !isVisibleNodeBranch(bp) {
+			continue
+		}
+		if bp.ReplacedItemID != "" {
+			id := bp.ReplacedItemID
+			if logicalSegID != "" {
+				id = proto.ItemID(publicBranchID(logicalSegID, string(id)))
+			}
+			add(itemLineKey(id))
+		}
+		if bp.RootUUID != "" {
+			root := string(bp.RootUUID)
+			if logicalSegID != "" {
+				root = publicBranchID(logicalSegID, root)
+			}
+			add(itemLineKey(proto.ItemID(root)))
+		}
+	}
+	return out
+}
+
+func isSuppressedBranchReplacement(
+	groupID proto.BranchGroupID,
+	repl proto.ItemID,
+	groupReplaced map[proto.BranchGroupID]map[string]bool,
+	nodeReplaced map[string]bool,
+) bool {
+	line := itemLineKey(repl)
+	if line == "" {
+		return false
+	}
+	return groupReplaced[groupID][line] || nodeReplaced[line]
+}
+
+// isVisibleNodeBranch requires a recorded rewind. Inferred siblings also arise when a
+// runtime restarts or a user resends an interrupted prompt, even if some reply text exists.
 func isVisibleNodeBranch(bp proto.BranchPoint) bool {
 	return bp.Manual && bp.RootUUID != "" && bp.ItemCount > 0
 }
@@ -1973,13 +2024,14 @@ func (c *Component) readBranchGroupsForPayload(ctx context.Context, mid, sid str
 	}
 	activeItems, activeWhole := c.readActiveItemsForBranchMeta(ctx, mid, sid, logical, wantUUIDs, segID)
 	groupReplaced := branchGroupReplacedLines(hubBranches)
+	nodeReplaced := visibleNodeBranchLines(nodePoints, segID)
 	for i := range hubBranches {
 		b := &hubBranches[i]
 		if b.ItemCount > 0 && b.SupersededByItemID == "" {
 			if b.AnchorItemID == "" && !activeWhole {
 				continue
 			}
-			if repl := findReplacementUserItem(activeItems, b.AnchorItemID, b.ReplacedItemID); repl != "" && !groupReplaced[b.GroupID][itemLineKey(repl)] {
+			if repl := findReplacementUserItem(activeItems, b.AnchorItemID, b.ReplacedItemID); repl != "" && !isSuppressedBranchReplacement(b.GroupID, repl, groupReplaced, nodeReplaced) {
 				b.SupersededByItemID = repl
 			}
 		}
