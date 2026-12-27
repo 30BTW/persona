@@ -37,21 +37,9 @@ func autoHandoffHub(t *testing.T, auto bool, persist ...bool) (*Manager, string,
 	h.opts.Store = store
 	storeBase := store.marketTestStore.extensionStore
 	h.SyncModules(moduleswitch.Set{}) // the fixture module is not the harness's default-off set
-	reg := extension.NewRegistry(h.extensions.root, h.store.(extension.Store), nil, h.build.Number)
-	reg.PlanGuard = h.guardExtensionPlan
-	reg.OnChange = h.extensions.changed
-	h.extensions.mu.Lock()
-	h.extensions.reg = reg
-	h.extensions.mu.Unlock()
 	desc := standardFixture()
 	desc.AutoHandoff = auto
-	if err := h.addStandardBuiltin(reg, desc); err != nil {
-		t.Fatal(err)
-	}
-	ctx := t.Context()
-	if err := reg.Load(ctx); err != nil {
-		t.Fatal(err)
-	}
+	reg, ctx := restartWithBuiltin(t, h, standardID, desc), t.Context()
 	if len(persist) == 0 || persist[0] {
 		// A fresh standard built-in writes no default row; an owner switch is the first valid modification.
 		if err := reg.SetEnabled(ctx, standardID, false, "test"); err != nil {

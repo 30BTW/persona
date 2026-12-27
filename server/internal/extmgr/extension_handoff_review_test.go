@@ -1,15 +1,15 @@
 package extmgr
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -18,13 +18,21 @@ import (
 func unsavedBuiltinHub(t *testing.T, on bool) (*Manager, string, *extensionStore) {
 	t.Helper()
 	h, phone, _, store := autoHandoffHub(t, true, false)
-	if hp := h.extensions.get(standardID); hp != nil && hp.proc != nil {
+	desc := standardFixture()
+	desc.AutoHandoff, desc.EnabledByDefault = true, on
+	restartWithBuiltin(t, h, standardID, desc)
+	return h, phone, store
+}
+
+// restartWithBuiltin starts the extensions again with built-in id (desc) over the saved rows, as another build of
+// Persona does, and forgets what the upgrades held in memory.
+func restartWithBuiltin(t *testing.T, h *Manager, id string, desc builtinext.StandardExtension) *extension.Registry {
+	t.Helper()
+	if hp := h.extensions.get(id); hp != nil && hp.proc != nil {
 		hp.proc.Stop()
 	}
 	reg := extension.NewRegistry(h.extensions.root, h.store.(extension.Store), nil, h.build.Number)
 	reg.PlanGuard, reg.OnChange = h.guardExtensionPlan, h.extensions.changed
-	desc := standardFixture()
-	desc.AutoHandoff, desc.EnabledByDefault = true, on
 	if err := h.addStandardBuiltin(reg, desc); err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +42,8 @@ func unsavedBuiltinHub(t *testing.T, on bool) (*Manager, string, *extensionStore
 	h.extensions.mu.Lock()
 	h.extensions.reg = reg
 	h.extensions.mu.Unlock()
-	return h, phone, store
+	h.extensions.upgrades = extensionUpgrades{}
+	return reg
 }
 
 // reviewShown is the upgrades list as an app reads it in Chinese, with query.
@@ -66,27 +75,9 @@ func requireNoRow(t *testing.T, store *extensionStore) {
 func moreNetworkDir(t *testing.T) string {
 	t.Helper()
 	dir := fixtureMarketDir(t, "9.9.9")
-	path := filepath.Join(dir, extension.ManifestFile)
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		t.Fatal(err)
-	}
-	permissions, _ := m["permissions"].(map[string]any)
-	if permissions == nil {
-		permissions = map[string]any{}
-	}
-	permissions["network"] = []string{"more.example.com"}
-	m["permissions"] = permissions
-	if raw, err = json.Marshal(m); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	editManifest(t, dir, func(m map[string]any) {
+		m["permissions"].(map[string]any)["network"] = []string{"more.example.com"}
+	})
 	return dir
 }
 
@@ -169,28 +160,99 @@ func TestHandoffReviewNeedsPermission(t *testing.T) {
 	}
 }
 
+// A built-in whose own newer build asks for more waits for the owner, whatever its package asks for: the owner is told
+// once per version, across restarts and never while it is off, and the push names the page that confirms it. Nothing is
+// granted or installed before that, and the approval, given either way, lets it move.
+func TestPendingBuiltinTellsTheOwnerOnce(t *testing.T) {
+	for _, offer := range []string{"asks for as much", "asks for less", "is refused until the approval"} {
+		t.Run("the package "+offer, func(t *testing.T) {
+			ready, named := offer != "is refused until the approval", offer != "asks for less"
+			ctx := t.Context()
+			h, phone, reg, _ := autoHandoffHub(t, true)
+			granted := reg.SnapshotExact(standardID).Record.GrantedDigest
+			desc := standardFixture()
+			desc.AutoHandoff = true
+			desc.Manifest = bytes.Replace(desc.Manifest, []byte(`"permissions": {`), []byte(`"permissions": {"network": ["more.example.com"], `), 1)
+			reg = restartWithBuiltin(t, h, standardID, desc)
+			dir := fixtureMarketDir(t, "9.9.9")
+			if offer == "asks for as much" {
+				dir = moreNetworkDir(t)
+			} else if !ready {
+				editManifest(t, dir, func(m map[string]any) { // a package without the built-in's second page
+					ui := m["contributes"].(map[string]any)
+					ui["ui"] = ui["ui"].([]any)[:1]
+					delete(m, "off_by_default")
+				})
+			}
+			publishFixtureMarket(t, h, phone, dir)
+			told := func() (n int) {
+				t.Helper()
+				th := hubOf(h)
+				th.mu.Lock()
+				defer th.mu.Unlock()
+				for _, p := range th.pushes {
+					payload, _ := p["payloads"].(map[string]any)["zh-Hans"].(map[string]any)
+					up, _ := payload["extension_upgrade"].(map[string]any)
+					if up["extension"] != standardID || up["kind"] != upgradeNeedsConsent {
+						continue
+					}
+					n++
+					if up["version"] != "9.9.9" || payload["link"] != "/settings/integrations" || strings.Contains(fmt.Sprint(payload["aps"]), "more.example.com") != named {
+						t.Errorf("push = %v", payload)
+					}
+				}
+				return n
+			}
+			look := func(want int) {
+				t.Helper()
+				h.extensionUpgrades().check(ctx)
+				h.extensionUpgrades().check(ctx)
+				p := reg.SnapshotExact(standardID)
+				if p.PendingBuiltin == nil || p.Record.Source != extension.SourceBuiltin || p.Record.GrantedDigest != granted {
+					t.Fatalf("changed unasked: %+v", p.Record)
+				}
+				if n := told(); n != want {
+					t.Fatalf("told %d times, want %d", n, want)
+				}
+			}
+			for want, on := range []bool{false, true} { // never while it is off
+				if err := reg.SetEnabled(ctx, standardID, on, "test"); err != nil {
+					t.Fatal(err)
+				}
+				look(want)
+			}
+			reg = restartWithBuiltin(t, h, standardID, desc)
+			look(1)
+
+			v := reviewShown(t, h, phone, "")
+			if len(v.HandoffReview) != 1 || v.HandoffReview[0].Ready != ready || v.HandoffReview[0].Reason != upgradeNeedsConsent ||
+				v.MarketHandoffs[standardID] != upgradeNeedsConsent || strings.Contains(v.HandoffReview[0].Detail, "--approve-builtin") == ready || (len(v.Upgrades) == 1) != ready {
+				t.Fatalf("nowhere to confirm: %+v", v)
+			}
+			if offer == "asks for as much" {
+				if code, out := confirmReview(t, h, phone, v.HandoffReview[0], v.HandoffReview[0].Digest); code != 200 {
+					t.Fatalf("confirm: %d %v", code, out)
+				}
+			} else if err := reg.ApproveBuiltinUpgrade(ctx, standardID, extension.Digest(reg.SnapshotExact(standardID).PendingBuiltin), "test"); err != nil {
+				t.Fatal(err)
+			}
+			h.extensionUpgrades().check(ctx)
+			if got := reg.SnapshotExact(standardID).Record; offer == "asks for as much" && got.Source != extension.SourceInstalled || told() != 1 {
+				t.Fatalf("after the approval: told %d times, %+v", told(), got)
+			}
+		})
+	}
+}
+
 // A package that brings other extensions, or needs one no marketplace has, cannot be confirmed in the list, which
 // installs one package at a time: the line is ready exactly when the preview the owner would confirm brings nothing else.
 func TestHandoffReviewBringsOthers(t *testing.T) {
 	const dependency = "review-dependency"
 	needing := func(t *testing.T) string {
 		dir := fixtureMarketDir(t, "9.9.9")
-		path := filepath.Join(dir, extension.ManifestFile)
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var m map[string]any
-		if err := json.Unmarshal(raw, &m); err != nil {
-			t.Fatal(err)
-		}
-		m["depends"] = []any{map[string]any{"id": dependency, "version": ">=1.0.0"}}
-		if raw, err = json.Marshal(m); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, raw, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		editManifest(t, dir, func(m map[string]any) {
+			m["depends"] = []any{map[string]any{"id": dependency, "version": ">=1.0.0"}}
+		})
 		return dir
 	}
 	// check compares the line with the preview of the same package, as the confirmation reads it.

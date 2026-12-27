@@ -2,6 +2,7 @@ package extmgr
 
 import (
 	"context"
+	"slices"
 
 	"github.com/nwverse/persona/server/internal/extension"
 )
@@ -64,12 +65,12 @@ func (h *Manager) builtinHandoffHold(p *extension.Extension) string {
 
 // marketHandoff is where built-in p stands on its way to the official market
 // (ExtensionView.MarketHandoff), "" for any other extension. up is its newer
-// version when found: its state says it all.
+// version when found: its state says it all, unless the built-in itself waits.
 func (h *Manager) marketHandoff(p *extension.Extension, up ExtensionUpgrade, found bool) string {
 	if p.Record.Source != extension.SourceBuiltin {
 		return ""
 	}
-	if found {
+	if found && p.PendingBuiltin == nil {
 		return up.State
 	}
 	if hold := h.builtinHandoffHold(p); hold != "" {
@@ -85,14 +86,13 @@ func (h *Manager) marketHandoff(p *extension.Extension, up ExtensionUpgrade, fou
 
 // upgradeMarketFor returns the market an installed extension upgrades from and
 // whether this is the first SourceBuiltin -> market handoff (which skips
-// cross-source version ordering). Ordinary market installs keep their recorded
-// origin and compare SemVer as before. The bool is false when the extension
-// has no automatic upgrade source.
+// cross-source version ordering). A built-in held only by its own pending grant
+// has one too: candidateIn never lets it in unasked, and the owner is told.
 func (h *Manager) upgradeMarketFor(p *extension.Extension) (mid string, builtin bool, ok bool) {
 	if mid := upgradesFrom(p); mid != "" {
 		return mid, false, true
 	}
-	if p.Record.Source == extension.SourceBuiltin && h.autoHandoffEligible(p) {
+	if p.Record.Source == extension.SourceBuiltin && slices.Contains([]string{"", upgradeNeedsConsent}, h.builtinHandoffHold(p)) {
 		if mid, exists := h.builtinAutoHandoffMarket(); exists {
 			return mid, true, true
 		}

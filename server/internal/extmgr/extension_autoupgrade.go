@@ -455,15 +455,7 @@ func (u *extensionUpgrades) candidateIn(p *extension.Extension, l i18n.Lang) (up
 	}
 	m := e.Parsed
 	version, engineProblem := m.Version, e.EngineProblem(u.h.build.Number)
-	// The first SourceBuiltin -> official-market handoff does not order the
-	// host's built-in version against the package SemVer: a same-or-lower
-	// market release still replaces the compiled implementation. Version
-	// ordering applies again only after the row is a market installation.
-	newer := fromBuiltin
-	if !fromBuiltin {
-		newer = extension.NewerVersion(version, p.Record.Version)
-	}
-	if !newer {
+	if !HandoffVersionAccepted(fromBuiltin, version, p.Record.Version) {
 		// The active release is already installed. A later release can still explain how to get an update.
 		version, engineProblem = e.LatestIncompatible()
 		if engineProblem == nil || (!fromBuiltin && !extension.NewerVersion(version, p.Record.Version)) {
@@ -478,15 +470,17 @@ func (u *extensionUpgrades) candidateIn(p *extension.Extension, l i18n.Lang) (up
 			return up, rec, nil, false
 		}
 	}
-	if fromBuiltin && !u.h.builtinAutoMarketUpgrade(rec, e) {
-		// Same contribution/runtime/grant compatibility the explicit catalog
-		// handoff requires; an incompatible offer is not an automatic candidate.
-		return up, rec, nil, false
-	}
-	id := p.Record.StorageKey()
+	id, pending := p.Record.StorageKey(), p.PendingBuiltin != nil
 	up = ExtensionUpgrade{ID: p.Record.ID, Name: p.Manifest.Name, Market: mid, From: p.Record.Version, To: version, MovedFrom: movedFrom}
 	if m.ID != p.Record.ID {
 		up.RenameFrom, up.RenameTo = p.Record.ID, m.ID
+	}
+	// A pending grant leaves only the explicit handoff. A package refused meanwhile is no candidate, but the owner is told.
+	if fromBuiltin && !(pending && u.h.builtinMarketUpgrade(rec, e)) && !u.h.builtinAutoMarketUpgrade(rec, e) {
+		if pending {
+			up.State, up.AddedPermissions = upgradeNeedsConsent, extension.AddedWith(l, p.Full, p.PendingBuiltin, u.h.extensions.reg.SavedConfig(p))
+		}
+		return up, rec, nil, false
 	}
 	if engineProblem != nil {
 		up.State, up.Detail = upgradeIncompatible, i18n.Localize(engineProblem, l)
@@ -530,7 +524,7 @@ func (u *extensionUpgrades) candidateIn(p *extension.Extension, l i18n.Lang) (up
 		up.State, up.Detail = upgradeOff, i18n.T(l, "hub-extension_autoupgrade.moved_to_official")
 	case up.MovedFrom != "":
 		up.State, up.Detail = upgradeNeedsConsent, i18n.T(l, "hub-extension_autoupgrade.moved_to_official")
-	case extension.AutoUpgradeNeedsConsent(p, m):
+	case pending, extension.AutoUpgradeNeedsConsent(p, m):
 		up.State, up.AddedPermissions = upgradeNeedsConsent, extension.AddedWith(l, p.Full, m, saved)
 	case bundleConsent:
 		up.State, up.Detail = upgradeNeedsConsent, i18n.T(l, "hub-extension_autoupgrade.bundle_confirmation")
@@ -557,7 +551,7 @@ func (u *extensionUpgrades) upgrade(ctx context.Context) {
 	for _, p := range h.extensions.reg.Snapshots() {
 		id := p.Record.StorageKey()
 		up, rec, e, ok := u.candidate(p)
-		if !ok {
+		if !ok && up.State != upgradeNeedsConsent {
 			u.mu.Lock()
 			n, had := u.settings.Last[id]
 			u.mu.Unlock()
@@ -806,12 +800,13 @@ func (u *extensionUpgrades) watched(ctx context.Context, id, from, to string, ve
 }
 
 // tell tells the apps (the plugin's page) and sends a quiet push, like the hub's own update. The push's title and
-// body are hub-extension_autoupgrade.<what>_title / _body, each device's in its language.
+// body are hub-extension_autoupgrade.<what>_title / _body, each device's in its language. One that asks names the
+// page that confirms it.
 func (u *extensionUpgrades) tell(id string, n ExtensionUpgradeNote, what string, args func(i18n.Lang) i18n.Args) {
 	u.h.broadcastExtension("upgrade", id, map[string]any{"note": n})
 	u.h.pushLocalized(func(l i18n.Lang) map[string]any {
 		a := args(l)
-		return map[string]any{
+		push := map[string]any{
 			"aps": map[string]any{"alert": map[string]any{
 				"title": i18n.T(l, "hub-extension_autoupgrade."+what+"_title", a),
 				"body":  i18n.T(l, "hub-extension_autoupgrade."+what+"_body", a),
@@ -819,6 +814,10 @@ func (u *extensionUpgrades) tell(id string, n ExtensionUpgradeNote, what string,
 			"plugin_upgrade":    map[string]any{"plugin": id, "kind": n.Kind, "version": n.To},
 			"extension_upgrade": map[string]any{"extension": id, "kind": n.Kind, "version": n.To},
 		}
+		if n.Kind == upgradeNeedsConsent {
+			push["link"] = "/settings/integrations"
+		}
+		return push
 	}, "plugin_upgrade."+id)
 }
 
@@ -840,7 +839,6 @@ func (u *extensionUpgrades) isInflight(key, v string) bool {
 	return u.inflight[key] == v
 }
 
-// isInflight reports whether the hub's automatic loop installed version v of
 func (u *extensionUpgrades) auto(id string) (global, own bool) {
 	id = u.storageKey(id)
 	u.mu.Lock()
