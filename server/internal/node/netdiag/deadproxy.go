@@ -111,9 +111,12 @@ func ProxyAddr(raw string) string {
 		return ""
 	}
 	if u.Port() != "" {
-		return u.Host
+		return net.JoinHostPort(u.Hostname(), u.Port())
 	}
-	port := map[string]string{"http": "80", "https": "443", "socks": "1080", "socks5": "1080", "socks5h": "1080"}[strings.ToLower(u.Scheme)]
+	port := map[string]string{
+		"http": "80", "https": "443",
+		"socks": "1080", "socks4": "1080", "socks4a": "1080", "socks5": "1080", "socks5h": "1080",
+	}[strings.ToLower(u.Scheme)]
 	if port == "" {
 		return ""
 	}
@@ -129,30 +132,59 @@ func ProxyShown(raw string) string {
 }
 
 // WithoutDeadProxies is env (KEY=value entries) without the proxy variables it inherited, the ones own (what the
-// launcher sets) does not name, whose proxy does not answer, when the gateway at base answers without them. warn is
-// told of each one dropped.
+// launcher sets) does not name, whose effective (last) proxy does not answer, when the gateway at base answers
+// without them. warn is told of each variable dropped.
 func WithoutDeadProxies(env, own []string, base string, warn func(string)) []string {
 	set := map[string]bool{}
 	for _, kv := range own {
 		k, _, _ := strings.Cut(kv, "=")
 		set[k] = true
 	}
-	dead := func(kv string) bool {
-		k, v, _ := strings.Cut(kv, "=")
-		return !set[k] && slices.Contains(ProxyVars, k) && v != "" && !ProxyAnswers(v)
+	effective := map[string]string{}
+	var order []string
+	for _, kv := range env {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || set[k] || !slices.Contains(ProxyVars, k) {
+			continue
+		}
+		if _, seen := effective[k]; !seen {
+			order = append(order, k)
+		}
+		effective[k] = v
 	}
-	if !slices.ContainsFunc(env, dead) || !GatewayAnswers(base) {
+	var deadKeys map[string]string
+	checkedGateway := false
+	for _, k := range order {
+		v := effective[k]
+		if v == "" || ProxyAnswers(v) {
+			continue
+		}
+		if !checkedGateway {
+			checkedGateway = true
+			if !GatewayAnswers(base) {
+				return env
+			}
+			deadKeys = map[string]string{}
+		}
+		deadKeys[k] = v
+	}
+	if len(deadKeys) == 0 {
 		return env
 	}
+	if warn != nil {
+		for _, k := range order {
+			if v, dead := deadKeys[k]; dead {
+				warn("the proxy " + ProxyShown(v) + " (" + k + ") does not answer; going without it")
+			}
+		}
+	}
 	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
-		if !dead(kv) {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok {
 			return false
 		}
-		if warn != nil {
-			k, v, _ := strings.Cut(kv, "=")
-			warn("the proxy " + ProxyShown(v) + " (" + k + ") does not answer; going without it")
-		}
-		return true
+		_, dead := deadKeys[k]
+		return dead
 	})
 }
 
