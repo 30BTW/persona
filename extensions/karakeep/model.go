@@ -34,9 +34,9 @@ type bookmarkContent struct {
 // displayTitle prefers the user's title, then crawled or file metadata, the
 // bookmarked URL, the first line of a text bookmark and finally its source.
 func (b bookmark) displayTitle() string {
-	firstLine, _, _ := strings.Cut(strings.TrimSpace(b.Content.Text), "\n")
+	firstLine, _, _ := strings.Cut(strings.TrimSpace(sanitizeMultilineText(b.Content.Text)), "\n")
 	for _, s := range []string{b.Title, b.Content.Title, b.Content.FileName, b.Content.URL, clipText(firstLine, 120), b.Content.SourceURL} {
-		if s = strings.TrimSpace(s); s != "" {
+		if s = sanitizeSingleLine(s); s != "" {
 			return s
 		}
 	}

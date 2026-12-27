@@ -1,12 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 type tool struct {
@@ -40,39 +40,48 @@ var actionTools = []tool{
 		}}},
 }
 
+type bookmarksArgs struct {
+	Query  string `json:"query"`
+	Cursor string `json:"cursor"`
+	Limit  *int   `json:"limit"`
+}
+
+type readArgs struct {
+	ID string `json:"id"`
+}
+
+type listsArgs struct{}
+
 func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
-	}
-	if dec.More() {
-		return errors.New("invalid arguments: trailing JSON value")
-	}
-	return nil
+	return decodeStrictObject(raw, maxArgsBytes, out)
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
+	if a == nil {
+		return "", errors.New("Karakeep extension is not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	c, _, _ := a.deps()
 	switch name {
 	case "karakeep_bookmarks":
-		var in struct {
-			Query, Cursor string
-			Limit         int
-		}
-		if err := decode(raw, &in); err != nil {
+		var in bookmarksArgs
+		if err := decodeStrictObject(raw, maxArgsBytes, &in, "query", "cursor", "limit"); err != nil {
 			return "", err
 		}
-		if in.Limit < 0 || in.Limit > 50 || len([]rune(in.Query)) > 200 || len(in.Cursor) > 256 {
+		limit := 20
+		if in.Limit != nil {
+			if *in.Limit < 1 || *in.Limit > maxBookmarkLimit {
+				return "", errors.New("invalid query, cursor or limit")
+			}
+			limit = *in.Limit
+		}
+		if validQuery(in.Query) != nil || (in.Cursor != "" && validCursor(in.Cursor) != nil) {
 			return "", errors.New("invalid query, cursor or limit")
 		}
-		if in.Limit == 0 {
-			in.Limit = 20
-		}
-		page, err := a.client.bookmarks(ctx, in.Query, in.Cursor, in.Limit)
-		a.record(err)
+		page, err := c.bookmarks(ctx, in.Query, in.Cursor, limit)
+		a.recordFor(c, err)
 		if err != nil {
 			return "", err
 		}
@@ -81,61 +90,79 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 			b.WriteString(formatBookmark(item))
 		}
 		if page.NextCursor != nil && *page.NextCursor != "" {
-			fmt.Fprintf(&b, "\nNext cursor: %s\n", *page.NextCursor)
+			if cleanCursor := sanitizeSingleLine(*page.NextCursor); cleanCursor != "" && len(cleanCursor) <= maxCursorBytes {
+				fmt.Fprintf(&b, "\nNext cursor: %s\n", cleanCursor)
+			}
 		}
-		return b.String(), nil
+		return clipText(b.String(), 90000), nil
 	case "karakeep_read":
-		var in struct{ ID string }
-		if err := decode(raw, &in); err != nil {
+		var in readArgs
+		if err := decodeStrictObject(raw, maxArgsBytes, &in, "id"); err != nil {
 			return "", err
 		}
 		if err := validID(in.ID); err != nil {
 			return "", err
 		}
-		item, err := a.client.bookmark(ctx, in.ID)
-		a.record(err)
+		item, err := c.bookmark(ctx, in.ID)
+		a.recordFor(c, err)
 		if err != nil {
 			return "", err
 		}
-		highlights, err := a.client.bookmarkHighlights(ctx, in.ID)
+		highlights, err := c.bookmarkHighlights(ctx, in.ID)
+		a.recordFor(c, err)
 		if err != nil {
 			return "", err
 		}
 		var b strings.Builder
 		b.WriteString(formatBookmark(item))
-		if item.Note != "" {
-			b.WriteString("\nNote:\n" + clipText(item.Note, 10000) + "\n")
+		if note := sanitizeMultilineText(item.Note); note != "" {
+			b.WriteString("\nNote:\n" + clipText(note, 10000) + "\n")
 		}
-		if item.Content.Text != "" {
-			b.WriteString("\nText:\n" + clipText(item.Content.Text, 30000) + "\n")
+		if text := sanitizeMultilineText(item.Content.Text); text != "" {
+			b.WriteString("\nText:\n" + clipText(text, 30000) + "\n")
 		}
 		for _, h := range highlights {
-			fmt.Fprintf(&b, "\nHighlight %s:\n%s\n", h.ID, clipText(h.Text, 6000))
-			if h.Note != "" {
-				b.WriteString("Note: " + clipText(h.Note, 3000) + "\n")
+			if h.BookmarkID != "" && h.BookmarkID != item.ID && h.BookmarkID != in.ID {
+				continue
+			}
+			fmt.Fprintf(&b, "\nHighlight %s:\n%s\n", sanitizeSingleLine(h.ID), clipText(sanitizeMultilineText(h.Text), 6000))
+			if hNote := sanitizeMultilineText(h.Note); hNote != "" {
+				b.WriteString("Note: " + clipText(hNote, 3000) + "\n")
 			}
 		}
 		return clipText(b.String(), 90000), nil
 	case "karakeep_lists":
-		lists, err := a.client.lists(ctx)
-		a.record(err)
+		var in listsArgs
+		if err := decodeStrictObject(raw, maxArgsBytes, &in); err != nil {
+			return "", err
+		}
+		lists, err := c.lists(ctx)
+		a.recordFor(c, err)
 		if err != nil {
 			return "", err
 		}
 		var b strings.Builder
 		for _, list := range lists {
-			fmt.Fprintf(&b, "- %s (%s, id %s)\n", list.Name, list.Type, list.ID)
+			fmt.Fprintf(&b, "- %s (%s, id %s)\n",
+				clipText(sanitizeSingleLine(list.Name), 500),
+				clipText(sanitizeSingleLine(list.Type), 100),
+				clipText(sanitizeSingleLine(list.ID), 128),
+			)
 		}
-		return b.String(), nil
+		return clipText(b.String(), 90000), nil
 	}
 	return "", fmt.Errorf("no tool %s", name)
 }
 
 func formatBookmark(item bookmark) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n- %s\n  ID: %s | type: %s", clipText(item.displayTitle(), 500), item.ID, item.kind())
-	if link := item.link(); link != "" {
-		b.WriteString("\n  " + link)
+	fmt.Fprintf(&b, "\n- %s\n  ID: %s | type: %s",
+		clipText(item.displayTitle(), 500),
+		clipText(sanitizeSingleLine(item.ID), 128),
+		clipText(sanitizeSingleLine(item.kind()), 100),
+	)
+	if link := sanitizeSingleLine(item.link()); link != "" {
+		b.WriteString("\n  " + clipText(link, 2048))
 	}
 	if item.Favourited {
 		b.WriteString(" | favourite")
@@ -143,16 +170,48 @@ func formatBookmark(item bookmark) string {
 	if item.Archived {
 		b.WriteString(" | archived")
 	}
-	if item.Content.Description != "" {
-		b.WriteString("\n  " + clipText(item.Content.Description, 1000))
+	if desc := sanitizeSingleLine(item.Content.Description); desc != "" {
+		b.WriteString("\n  " + clipText(desc, 1000))
 	}
 	b.WriteString("\n")
 	return b.String()
 }
 
 func validID(id string) error {
-	if len(id) == 0 || len(id) > 128 || strings.TrimSpace(id) != id || strings.ContainsAny(id, "\x00\r\n/") {
+	if len(id) == 0 || len(id) > maxBookmarkIDBytes || !utf8.ValidString(id) || strings.TrimSpace(id) != id || id == "." || id == ".." || strings.ContainsAny(id, `\/?#%`) {
 		return errors.New("invalid bookmark ID")
+	}
+	for _, r := range id {
+		if hasUnsafeInlineChar(r) {
+			return errors.New("invalid bookmark ID")
+		}
+	}
+	if containsPercentEncodedTraversal(id) {
+		return errors.New("invalid bookmark ID")
+	}
+	return nil
+}
+
+func validQuery(query string) error {
+	if !utf8.ValidString(query) || len([]rune(query)) > maxQueryChars {
+		return errors.New("invalid search query")
+	}
+	for _, r := range query {
+		if hasUnsafeInlineChar(r) {
+			return errors.New("invalid search query")
+		}
+	}
+	return nil
+}
+
+func validCursor(cursor string) error {
+	if len(cursor) == 0 || len(cursor) > maxCursorBytes || !utf8.ValidString(cursor) || strings.TrimSpace(cursor) != cursor {
+		return errors.New("invalid cursor")
+	}
+	for _, r := range cursor {
+		if hasUnsafeInlineChar(r) {
+			return errors.New("invalid cursor")
+		}
 	}
 	return nil
 }
