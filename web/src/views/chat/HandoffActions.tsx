@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { t } from "../../i18n";
 import { enc, errorText } from "../../lib/api";
+import { uuid } from "../../lib/format";
 import { managerHeaderFor } from "../../lib/manager-choice";
 import { apiTaskTwin, taskOwnerHeaders } from "../../lib/task-twin";
 import { resolveCollaborationRole, roleMention } from "../../lib/collaboration-roles";
@@ -62,7 +63,7 @@ export function HandoffActions({ todo, machine }: { todo: string; machine?: stri
     if (!target || !choice || busy) return;
     setBusy(true);
     setError("");
-    const operationId = operation || crypto.randomUUID();
+    const operationId = operation || uuid();
     setOperation(operationId);
     try {
       const todoId = enc(todo);

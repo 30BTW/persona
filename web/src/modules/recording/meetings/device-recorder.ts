@@ -4,6 +4,7 @@
 // and completes the recording with full segments + ended_at so the hub's existing minutes pipeline runs without audio upload.
 import type { DesktopBridge, DesktopMeetingTranscriptionErrorCode, DesktopMeetingTranscriptionEvent } from "../../../lib/desktop-types";
 import { api } from "../../../lib/api";
+import { uuid } from "../../../lib/format";
 import type { MeetingExplainerStart } from "./kept-sound";
 import type { Caption, Recording } from "./recorder";
 
@@ -131,7 +132,7 @@ function defaultDeps(): DeviceRecorderDeps {
     upload: (id, body, opts) => api(`/recordings/${id}`, { method: "PUT", json: body, keepalive: opts?.keepalive }),
     postLive: (id, body) => api(`/recordings/${id}/live`, { method: "POST", json: body }),
     now: () => Date.now(),
-    uuid: () => crypto.randomUUID(),
+    uuid,
     language: () => normalizeMeetingLanguage(typeof navigator !== "undefined" ? navigator.language : "zh-CN"),
     setTimer: (f, ms) => setTimeout(f, ms),
     clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),

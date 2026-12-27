@@ -24,6 +24,7 @@
 // …/keep), which silences that reminder for an hour.
 import { t } from "../../../i18n";
 import { api } from "../../../lib/api";
+import { uuid } from "../../../lib/format";
 import { BASE } from "../../../lib/base";
 import { openSignedSocket } from "../../../lib/url-sign";
 import { setDesktopRecording } from "../../../lib/desktop-live";
@@ -141,7 +142,7 @@ const browserDeps: RecorderDeps = {
   postLive: (id, body) => api(`/recordings/${id}/live`, { method: "POST", json: body }),
   keep: (id, reason) => api(`/recordings/${id}/keep`, { method: "POST", json: { reason } }),
   now: () => Date.now(),
-  uuid: () => crypto.randomUUID(),
+  uuid,
   setTimer: (f, ms) => setTimeout(f, ms),
   clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
   kept: browserKeptSound(),

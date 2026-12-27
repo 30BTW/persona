@@ -84,6 +84,19 @@ beforeEach(() => vi.resetModules());
 afterEach(() => vi.unstubAllGlobals());
 
 describe("a meeting recorded in this browser", () => {
+  it("creates a hub-mode recording ID when randomUUID is unavailable", async () => {
+    const browserCrypto = globalThis.crypto;
+    vi.stubGlobal("crypto", { getRandomValues: browserCrypto.getRandomValues.bind(browserCrypto) });
+    const h = harness();
+    const r = await import("./recorder");
+    const { uuid: _uuid, ...deps } = h.deps;
+    r.setRecorderDeps(deps);
+    await r.startRecording("mic", "Weekly review");
+    const id = r.recording()?.id;
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(h.deps.upload).toHaveBeenCalledWith(id, expect.objectContaining({ transcription: "hub" }));
+  });
+
   it("tells the desktop app's tray once it records, paused or not, and nothing while it starts or once it ends (#21379)", async () => {
     const sent: { recording?: { name: string; paused: boolean } }[] = [];
     let pick: ((action: string) => void) | null = null;

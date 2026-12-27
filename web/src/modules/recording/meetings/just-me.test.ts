@@ -1,14 +1,28 @@
 // Just me while a meeting records in this browser (docs/web/web.md "Meetings", Just me): the question goes to the hub
 // with its id and text, where it went is kept, a failure is asked again under a new id, another meeting starts the list
 // again; and the answer is the assistant's texts after the message, up to the next user text, as the phone reads it.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Item } from "../../../lib/types";
 
 const item = (seq: number, role: Item["role"], text: string, extra: Partial<Item> = {}): Item => ({ id: `i${seq}`, seq, role, kind: "text", text, ...extra });
 
 beforeEach(() => vi.resetModules());
+afterEach(() => vi.unstubAllGlobals());
 
 describe("Just me", () => {
+  it("sends a question with a v4 ID when randomUUID is unavailable", async () => {
+    const browserCrypto = globalThis.crypto;
+    vi.stubGlobal("crypto", { getRandomValues: browserCrypto.getRandomValues.bind(browserCrypto) });
+    const j = await import("./just-me");
+    const post = vi.fn(async () => ({}));
+    j.setJustMeDeps({ post });
+    await j.askJustMe("rec-1", "Did we agree on the date?");
+    const [ask] = j.justMeAsks();
+    expect(ask.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(post).toHaveBeenCalledWith("rec-1", { id: ask.id, text: ask.text, accept_direct: true });
+    expect(ask).toMatchObject({ state: "sent", mode: "main_chat", clientMsgId: `just-me-${ask.id}` });
+  });
+
   it("sends the question with accept_direct and keeps where it went", async () => {
     const j = await import("./just-me");
     const post = vi.fn(async () => ({ conversation: { machine_id: "m1", session_id: "s1" }, client_msg_id: "just-me-q1" }));

@@ -6,6 +6,7 @@
 // - Explicit ("main_chat") mode: preserves the legacy flow sending the question to the main chat and reading
 //   its answer back from the main chat's items.
 import { api } from "../../../lib/api";
+import { uuid } from "../../../lib/format";
 import type { PrivateAsk } from "../../../lib/kb";
 import type { Item } from "../../../lib/types";
 
@@ -52,7 +53,7 @@ export interface JustMeDeps {
 
 const browserDeps: JustMeDeps = {
   post: (recording, body) => api(`/recordings/${recording}/just-me`, { method: "POST", json: body }),
-  uuid: () => crypto.randomUUID(),
+  uuid,
 };
 
 let deps: JustMeDeps = browserDeps;

@@ -137,6 +137,26 @@ describe("desktop meeting transcription detection and language normalization", (
 });
 
 describe("device-mode meeting recorder", () => {
+  it("creates an on-device recording ID with the default generator when randomUUID is unavailable", async () => {
+    const browserCrypto = globalThis.crypto;
+    vi.stubGlobal("crypto", { getRandomValues: browserCrypto.getRandomValues.bind(browserCrypto) });
+    const mock = createBridgeMock();
+    const h = createHarness();
+    const { uuid: _uuid, ...deps } = h.deps;
+    const setInitial = vi.fn<(recording: Recording) => void>();
+    const controller = new DeviceMeetingController({
+      setInitial, patch: vi.fn(), meter: vi.fn(), state: () => null, guard: vi.fn(),
+    }, { ...deps, bridge: () => mock.bridge });
+    try {
+      await controller.start("Weekly review");
+      const id = setInitial.mock.calls[0]?.[0].id;
+      expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(h.uploads).toMatchObject([{ id, body: { transcription: "device" } }]);
+    } finally {
+      controller.dispose();
+    }
+  });
+
   it("creates a device-mode recording, streams lines to POST /live, and finishes with complete + ended_at", async () => {
     const mock = createBridgeMock(true);
     vi.stubGlobal("window", {

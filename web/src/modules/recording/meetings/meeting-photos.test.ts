@@ -1,7 +1,7 @@
 // Photos of a meeting recorded in this browser (docs/web/web.md "Meetings", Photos): shown at once from this computer's
 // copy, sent with the recording's second as a JPEG, said when they could not go up and sent again under their own id,
 // and started again for another recording.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 function harness() {
   const posts: { recording: string; body: Record<string, unknown> }[] = [];
@@ -17,8 +17,23 @@ function harness() {
 }
 
 beforeEach(() => vi.resetModules());
+afterEach(() => vi.unstubAllGlobals());
 
 describe("a meeting's photos", () => {
+  it("sends a photo with a v4 ID when randomUUID is unavailable", async () => {
+    const browserCrypto = globalThis.crypto;
+    vi.stubGlobal("crypto", { getRandomValues: browserCrypto.getRandomValues.bind(browserCrypto) });
+    const h = harness();
+    const p = await import("./meeting-photos");
+    const { uuid: _uuid, ...deps } = h.deps;
+    p.setPhotoDeps(deps);
+    expect(await p.addPhoto("rec-1", 3, new Blob(["png"], { type: "image/png" }))).toBe(true);
+    const [photo] = p.livePhotos();
+    expect(photo.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(h.posts).toMatchObject([{ recording: "rec-1", body: { id: photo.id, at: 3 } }]);
+    expect(photo.state).toBe("sent");
+  });
+
   it("are shown at once, then sent as a JPEG at the recording's second", async () => {
     const h = harness();
     const p = await import("./meeting-photos");
