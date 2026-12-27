@@ -20,7 +20,7 @@ type ScopeKey = "web:regular" | "web:compact";
 const BASELINE: Record<string, Vis> = { [TASKS]: "pinned", [FILES]: "pinned" };
 const COMPACT_TEMPLATE: Record<string, Vis> = { [TASKS]: "pinned", [FILES]: "more" };
 
-function createMockPlacementsHub() {
+function createMockPlacementsHub({ templates = true }: { templates?: boolean } = {}) {
   let revision = 1;
   let mode: "standard" | "compact" | "custom" = "standard";
   const overrides: Record<ScopeKey, Record<string, Vis>> = {
@@ -82,7 +82,7 @@ function createMockPlacementsHub() {
         { scope: "web:compact", region_id: HEADER, entries: wireEntries(compactVals) },
       ],
       resolved: [bucketFor("web:regular", regularVals), bucketFor("web:compact", compactVals)],
-      web_template: { mode, has_custom: hasCustom },
+      ...(templates ? { web_template: { mode, has_custom: hasCustom } } : {}),
     };
   };
 
@@ -186,7 +186,10 @@ test.describe("Interface Layout tools menu popovers and dialogs", () => {
       await page.getByTestId("uil-history-trigger").click();
 
       const popover = page.getByTestId("uil-history-popover");
+      const restoreBtn = popover.locator("[data-history-restore]").first();
       await expect(popover).toBeVisible();
+      await expect(popover.locator(".uil-history-list")).toBeVisible();
+      await expect(restoreBtn).toBeVisible();
       await maybeSaveShot(page, `history-${c.label}`);
 
       const metrics = await popover.evaluate((el) => {
@@ -221,7 +224,6 @@ test.describe("Interface Layout tools menu popovers and dialogs", () => {
       expect(metrics.listTop, `${c.label}: history list must sit below header`).not.toBeNull();
       expect(metrics.listTop!).toBeGreaterThanOrEqual(metrics.headerBottom! - 2);
 
-      const restoreBtn = popover.locator("[data-history-restore]").first();
       await expectInsideViewport(restoreBtn);
       expect(metrics.hitMatchesButton, `${c.label}: Restore button center must be unobstructed and hit-testable`).toBe(true);
 
@@ -348,6 +350,223 @@ test.describe("Interface Layout tools menu popovers and dialogs", () => {
       await maybeSaveShot(page, `import-dialog-${v.label}`);
       await page.keyboard.press("Escape");
       await expect(importDialog).toBeHidden();
+    }
+  });
+
+  test("Timeline takeover confirmation dialog stays inside viewport and keeps preset group/row styles", async ({
+    openApp,
+  }) => {
+    test.setTimeout(60_000);
+    const tlCatalog = [
+      { class_id: "supervision", hosts: ["web"], default_position: "inside" },
+      { class_id: "conversation_relay", hosts: ["web"], default_position: "inside" },
+      { class_id: "mode_change", hosts: ["web"], default_position: "outside" },
+    ];
+    const tlBaseline = {
+      scope: "global",
+      entries: tlCatalog.map((c) => ({ class_id: c.class_id, position: c.default_position })),
+      initial_disclosure: "collapsed",
+      grouping: "adjacent",
+      style: "compact",
+    };
+    const processBucket = {
+      scope: "web:regular",
+      region_id: "core/message.process-blocks",
+      entries: [
+        { id: "core/message.background-activity", visibility: "hidden", binding: { hosts: ["web"] } },
+        { id: "core/message.thinking-block", visibility: "pinned", binding: { hosts: ["web"] } },
+        { id: "core/message.work-steps", visibility: "pinned", binding: { hosts: ["web"] } },
+        { id: "core/message.answer-body", visibility: "pinned", binding: { hosts: ["web"] } },
+      ],
+    };
+
+    const viewports = [
+      { label: "1440-light", theme: "light" as const, viewport: { width: 1440, height: 900 } },
+      { label: "390-dark", theme: "dark" as const, viewport: { width: 390, height: 844 } },
+    ];
+
+    for (const v of viewports) {
+      const scope = v.viewport.width < 768 ? "web:compact" : "web:regular";
+      const page = await openApp({
+        path: "/settings?tab=interface-layout",
+        theme: v.theme,
+        viewport: v.viewport,
+        features: [...FEATURES, "ui_placements_timeline_v2"],
+        hello: { ui_placements_owner: OWNER },
+        api: (req) => {
+          if (req.path !== "/navigation/placements" || req.method !== "GET") return undefined;
+          return {
+            body: {
+              layout: {
+                owner: OWNER,
+                revision: "r1",
+                baseline: [processBucket],
+                overrides: [],
+                timeline: { adopted: false, baseline: [], overrides: [] },
+              },
+              recommendation: {
+                digest: "d-tl-1",
+                baseline: [processBucket],
+                timeline: {
+                  catalog: tlCatalog,
+                  baseline: [tlBaseline],
+                  disclosures: ["collapsed", "expanded"],
+                  groupings: ["adjacent", "same_class", "single"],
+                  styles: ["compact", "card"],
+                },
+              },
+              effective: [{ ...processBucket, scope }],
+              effective_timeline: [
+                {
+                  scope,
+                  entries: tlCatalog.map((c) => ({ class_id: c.class_id, position: c.default_position })),
+                  initial_disclosure: "collapsed",
+                  grouping: "adjacent",
+                  style: "compact",
+                },
+              ],
+            },
+          };
+        },
+      });
+
+      await page.getByTestId("uil-scene-trigger").click();
+      await page.locator('[data-scene-btn="timeline"]').click();
+      const posBtn = page.locator('[data-tl-pos-btn="supervision:outside"]');
+      await expect(posBtn).toBeVisible();
+      await posBtn.click();
+
+      const dialog = page.getByTestId("uil-timeline-takeover-dialog");
+      await expectInsideViewport(dialog);
+      await maybeSaveShot(page, `takeover-${v.label}`);
+
+      const styles = await dialog.evaluate((el) => {
+        const head = el.querySelector<HTMLElement>(".uil-preset-group-head");
+        const title = el.querySelector<HTMLElement>(".uil-preset-group-title");
+        const count = el.querySelector<HTMLElement>(".uil-preset-group-count");
+        const row = el.querySelector<HTMLElement>(".uil-preset-row");
+        return {
+          headDisplay: head ? getComputedStyle(head).display : null,
+          headJustify: head ? getComputedStyle(head).justifyContent : null,
+          titleDisplay: title ? getComputedStyle(title).display : null,
+          titleGap: title ? getComputedStyle(title).gap : null,
+          countWeight: count ? getComputedStyle(count).fontWeight : null,
+          countWhiteSpace: count ? getComputedStyle(count).whiteSpace : null,
+          rowCursor: row ? getComputedStyle(row).cursor : null,
+        };
+      });
+      expect(styles, `${v.label}: Timeline takeover dialog must keep restored preset group/row styles`).toEqual({
+        headDisplay: "flex",
+        headJustify: "space-between",
+        titleDisplay: "flex",
+        titleGap: "6px",
+        countWeight: "500",
+        countWhiteSpace: "nowrap",
+        rowCursor: "default",
+      });
+
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+    }
+  });
+
+  test("Overall recommended layout update dialog stays inside viewport and keeps preset intro/group styles", async ({
+    openApp,
+  }) => {
+    test.setTimeout(60_000);
+    const viewports = [
+      { label: "1440-light", theme: "light" as const, viewport: { width: 1440, height: 900 } },
+      { label: "390-dark", theme: "dark" as const, viewport: { width: 390, height: 844 } },
+    ];
+
+    for (const v of viewports) {
+      const scope = v.viewport.width < 768 ? "web:compact" : "web:regular";
+      const hub = createMockPlacementsHub({ templates: false });
+      const page = await openApp({
+        path: "/settings?tab=interface-layout",
+        theme: v.theme,
+        viewport: v.viewport,
+        // Omit ui_placements_templates_v1 (legacy hub) so the overall recommended update banner is shown on Web.
+        features: ["ui_placements_v1", "ui_placements_entry_presentation_v1", "ui_placements_resolved_v1", "ui_placements_plan_v1"],
+        hello: { ui_placements_owner: OWNER },
+        api: (req) => {
+          if (req.path === "/navigation/placements/plan" && req.method === "GET") {
+            return {
+              body: {
+                owner: OWNER,
+                revision: "r1",
+                scope,
+                source: { kind: "recommendation" },
+                plan_digest: "plan-digest-e2e-1",
+                changes: [
+                  {
+                    key: `${HEADER}:${FILES}:visibility`,
+                    region_id: HEADER,
+                    id: FILES,
+                    leaf: "visibility",
+                    write_scope: scope,
+                    current: { visibility: "pinned" },
+                    target: { visibility: "more" },
+                    state: "update",
+                  },
+                ],
+              },
+            };
+          }
+          return hub.api(req);
+        },
+      });
+
+      const trigger = page.getByTestId("uil-overall-adopt-trigger");
+      await expect(trigger).toBeVisible();
+      await trigger.click();
+
+      const dialog = page.getByTestId("uil-overall-adopt-dialog");
+      await expectInsideViewport(dialog);
+      await expect(dialog.getByTestId("uil-overall-adopt-intro")).toBeVisible();
+      await maybeSaveShot(page, `overall-adopt-${v.label}`);
+
+      const styles = await dialog.evaluate((el) => {
+        const intro = el.querySelector<HTMLElement>(".uil-preset-intro");
+        const desc = el.querySelector<HTMLElement>(".uil-preset-intro-desc");
+        const head = el.querySelector<HTMLElement>(".uil-preset-group-head");
+        const title = el.querySelector<HTMLElement>(".uil-preset-group-title");
+        const count = el.querySelector<HTMLElement>(".uil-preset-group-count");
+        const introCs = intro ? getComputedStyle(intro) : null;
+        const descCs = desc ? getComputedStyle(desc) : null;
+        return {
+          introDisplay: introCs?.display ?? null,
+          introDirection: introCs?.flexDirection ?? null,
+          introPaddingTop: introCs ? parseFloat(introCs.paddingTop) : 0,
+          introBorderTopWidth: introCs ? parseFloat(introCs.borderTopWidth) : 0,
+          introBgNonTransparent: Boolean(introCs && introCs.backgroundColor !== "rgba(0, 0, 0, 0)"),
+          descFontSize: descCs ? parseFloat(descCs.fontSize) : 0,
+          headDisplay: head ? getComputedStyle(head).display : null,
+          headJustify: head ? getComputedStyle(head).justifyContent : null,
+          titleDisplay: title ? getComputedStyle(title).display : null,
+          titleGap: title ? getComputedStyle(title).gap : null,
+          countWeight: count ? getComputedStyle(count).fontWeight : null,
+          countWhiteSpace: count ? getComputedStyle(count).whiteSpace : null,
+        };
+      });
+      expect(styles.descFontSize, `${v.label}: preset intro desc must use label font size`).toBeGreaterThan(0);
+      expect(styles.descFontSize, `${v.label}: preset intro desc must use label font size`).toBeLessThanOrEqual(14);
+      expect(styles, `${v.label}: Overall recommended update dialog must keep restored preset intro/group styles`).toMatchObject({
+        introDisplay: "flex",
+        introDirection: "column",
+        introPaddingTop: 10,
+        introBorderTopWidth: 1,
+        introBgNonTransparent: true,
+        headDisplay: "flex",
+        headJustify: "space-between",
+        titleDisplay: "flex",
+        titleGap: "6px",
+        countWeight: "500",
+        countWhiteSpace: "nowrap",
+      });
+
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
     }
   });
 });

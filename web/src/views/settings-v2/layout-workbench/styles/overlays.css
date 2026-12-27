@@ -1685,6 +1685,51 @@
   color: var(--ink-3);
 }
 
+/* Shared intro, group header, and read-only row styles used by ServerPlanDialogs & BackgroundTakeoverDialog */
+.uil-preset-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line);
+  background: var(--inset);
+  flex-shrink: 0;
+}
+
+.uil-preset-intro-desc {
+  margin: 0;
+  font-size: var(--text-label);
+  color: var(--ink);
+  line-height: 1.45;
+}
+
+.uil-preset-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.uil-preset-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.uil-preset-group-count {
+  font-size: var(--text-submeta);
+  font-weight: 500;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.uil-preset-row {
+  cursor: default;
+}
+
 /* Multi-Region Overall Recommended Layout Update Dialog (#38412) */
 .uil-overall-adopt-dialog {
   width: min(560px, calc(100vw - 24px));
