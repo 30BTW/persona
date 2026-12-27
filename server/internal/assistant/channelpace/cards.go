@@ -42,7 +42,7 @@ func takeDown(p CardPort, a channel.Ask, how string) {
 func overText(l i18n.Lang) string { return EndedHow(l, proto.Interaction{}, nil, nil) }
 
 // sendAsk asks ix in channel id, with buttons where the channel draws them and the question has some, else in text.
-// waits is channel.AskText's.
+// waits is channel.AskText's, and true for a choice of sender without its buttons, which goes to the app.
 func sendAsk(ctx context.Context, p AskFlowPort, id string, ix proto.Interaction) (a *channel.Ask, waits bool, err error) {
 	l, reply, ref := p.BotLang(ctx), channel.ApprovalReplyTo(p.Runs(id), ix.MachineID, ix.SessionID), "ask:"+ix.ID
 	if p.DrawsButtons(ctx, id) {
@@ -54,6 +54,10 @@ func sendAsk(ctx context.Context, p AskFlowPort, id string, ix proto.Interaction
 		}
 		if a.MessageID, err = p.SendCard(ctx, id, ref+":"+ask.Token, a.Text, reply, ask); !errors.Is(err, channel.ErrNoButtons) {
 			return a, waits, err
+		}
+		if len(ix.SenderOptions) > 0 { // as in ButtonAsk: a typed yes would not say which
+			a.Text = channel.RefuseInApp(l, ix, a)
+			return a, true, p.Send(ctx, id, ref, a.Text, channel.OutAsk, reply)
 		}
 	}
 	a = channel.NewAsk(id, ix, p.Now())

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -135,6 +136,48 @@ func TestLongNextQuestionIsAskedOnce(t *testing.T) {
 				c.typed(t, "2")
 				want(t, "answers", c.given[0].Answers, map[string]string{"A?": "Red", long: "Blue"})
 			})
+		})
+	}
+}
+
+// A permission whose buttons cannot be sent, being too long for one message or turned down, is asked in text. With a choice
+// of sender a typed yes would not say which, so the text says to use the app, and a yes sends nothing: not as the default
+// sender, and not as the answer to an earlier question. Without that choice a typed yes allows it.
+func TestPermissionWithoutItsButtons(t *testing.T) {
+	long, _ := longQuestion()
+	for name, c := range map[string]struct {
+		summary string
+		refuses bool
+		senders bool
+	}{
+		"senders, too long":       {long, false, true},
+		"senders, turned down":    {"Send the notes", true, true},
+		"no senders, too long":    {long, false, false},
+		"no senders, turned down": {"Send the notes", true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ix := permission("ix_1")
+			ix.Summary = c.summary
+			if c.senders {
+				ix.SenderOptions, ix.DefaultSender = []proto.SenderOption{{Key: "bot", Label: "Bot"}, {Key: "me", Label: "Me"}}, "bot"
+			}
+			chat := &piecesChat{pressChat: newPressChat(choices("ix_0", "A?"), ix), refuses: c.refuses}
+			for _, ix := range slices.Clone(chat.up) {
+				channelpace.InteractionFanout(t.Context(), chat, ix)
+			}
+			all := strings.Join(chat.shown, "\n")
+			want(t, "says to use the app", strings.Contains(all, "needs the app"), c.senders)
+			want(t, "says how to reply", strings.Contains(all, "Reply “allow”"), !c.senders)
+			want(t, "questions waiting", len(chat.asks), 2)
+			chat.typed(t, "allow")
+			if c.senders {
+				want(t, "answers", chat.given, nil)
+				want(t, "questions waiting after it", len(chat.asks), 2)
+				return
+			}
+			want(t, "answers", len(chat.given), 1)
+			want(t, "answered", chat.givenTo[0].ID, "ix_1")
+			want(t, "allowed", chat.given[0].Allow, true)
 		})
 	}
 }

@@ -311,7 +311,7 @@ Errors beyond the error code include only `message`, never content or secrets. I
   | Question with one choice, up to 5 options | Each option, Dismiss |
   | Tool permission | Allow, Deny, and Always allow (confirmed) where the hub keeps it |
   | Permission with a choice of sender | Each usable sender, Deny. The text lists the senders with their whole names and details, numbered as the buttons are |
-  | Permission whose senders read the same, one without a name, more senders than fit, or no usable default sender | None: the text says to use the App. Without a usable default the hub refuses a yes from any channel, even when another sender could be used |
+  | Permission whose senders read the same, one without a name, more senders than fit, no usable default sender, or a choice of sender whose buttons cannot be sent (the text needs more than one message, or the chat app turned them down) | None: the text says to use the App. Without a usable default the hub refuses a yes from any channel, even when another sender could be used |
   | Plan | Approve with automatic file edits, approve and run (confirmed), Send back |
   | Terminal dialog | Each option that wants no typing |
   | Several questions | One message at a time, each with its own buttons; the message before says the answer |
