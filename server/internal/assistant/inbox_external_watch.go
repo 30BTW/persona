@@ -12,8 +12,10 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 type externalWatchWakeMark struct {
@@ -33,10 +35,9 @@ func (s *Service) noteExternalWatchWake(machine, session string, watchID w.Exter
 }
 
 func (s *Service) clearExternalWatchWake(session string) {
-	if session == "" {
-		return
+	if session != "" {
+		s.inbox.watchWakes.Delete(session)
 	}
-	s.inbox.watchWakes.Delete(session)
 }
 
 func (s *Service) activeExternalWatchWake(machine, session string, now time.Time) (externalWatchWakeMark, bool) {
@@ -157,10 +158,6 @@ func (s *Service) deliverExternalWatchNotify(ctx context.Context, watch w.Extern
 }
 
 func (s *Service) deliverExternalWatchWake(ctx context.Context, watch w.ExternalWatch, work w.ExternalInboxWork, now time.Time) error {
-	triggeredAt := watch.LastTriggeredAt
-	if triggeredAt.IsZero() {
-		triggeredAt = now
-	}
 	message, msgSource := inboxview.WatchWakeMessage(s.lang(ctx), answerLanguage(s.hello(ctx).Locale), watch, work)
 	machine := string(watch.MachineID)
 	if machine == "" {
@@ -182,10 +179,13 @@ func (s *Service) deliverExternalWatchWake(ctx context.Context, watch w.External
 		}
 		err = safetyrefusal.ErrWaits
 		if !s.refusalStops(ctx, machine, string(watch.SessionID)) {
-			s.noteExternalWatchWake(machine, string(watch.SessionID), watch.ID, now, triggeredAt)
+			s.noteExternalWatchWake(machine, string(watch.SessionID), watch.ID, now, watch.LastTriggeredAt)
 			err = s.call(safetyrefusal.Automatic(ctx), machine, DeviceAssistantSend, params, nil)
 		}
-		if errors.Is(err, safetyrefusal.ErrWaits) {
+		switch {
+		case err == nil:
+			return nil
+		case errors.Is(err, safetyrefusal.ErrWaits):
 			s.clearExternalWatchWake(string(watch.SessionID))
 			if s.queueRelay(string(watch.SessionID), relayMsg{From: string(watch.ID), FromTitle: firstNonEmpty(watch.Title, work.Title), Tool: noticeTool, Text: prompts.RenderExternalWatchWake(delivery),
 				At: now.UTC(), ContentTaint: &proto.ContentTaint{SourceClass: proto.TaintSourceInbox}}) == 0 {
@@ -193,11 +193,11 @@ func (s *Service) deliverExternalWatchWake(ctx context.Context, watch w.External
 			}
 			s.publish(ctx)
 			return nil
-		}
-		if err == nil {
-			return nil
-		}
-		if !schedule.TaskSourceDefinitelyUnsent(err, string(watch.SessionID)) {
+		case !schedule.TaskSourceDefinitelyUnsent(err, string(watch.SessionID)):
+			if (errors.Is(err, rpc.ErrNotSent) || buswire.NotDispatched(err)) && !sendUnknown(err) {
+				s.clearExternalWatchWake(string(watch.SessionID))
+				return err
+			}
 			// Ambiguous delivery after the hit was durably claimed: do not risk opening a duplicate conversation.
 			s.logf("inbox: external watch %s wake into %s uncertain: %v", watch.ID, short(string(watch.SessionID)), err)
 			return nil
@@ -221,7 +221,7 @@ func (s *Service) deliverExternalWatchWake(ctx context.Context, watch w.External
 			})
 		})
 	if sess.SessionID != "" {
-		s.noteExternalWatchWake(cmp.Or(sess.MachineID, machine), sess.SessionID, watch.ID, now, triggeredAt)
+		s.noteExternalWatchWake(cmp.Or(sess.MachineID, machine), sess.SessionID, watch.ID, now, watch.LastTriggeredAt)
 	}
 	if err != nil {
 		if sess.SessionID != "" || startResultUnknown(err) || sendUnknown(err) {
