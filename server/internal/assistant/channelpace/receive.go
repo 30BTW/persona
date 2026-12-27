@@ -104,9 +104,14 @@ func Receive(ctx context.Context, b ReceiveBook, binding Binding, m channel.Mess
 			binding = refreshed
 			return nil
 		}
-		cmdHandled, rest, cmdErr := HandleCommand(ctx, b, binding, m.ID, text, plugin, hooks.inDelivery,
-			hooks.commandReply, applyRoute, hooks.commandCheckpoint)
+		cmdHandled, rest, cmdErr := handleCommand(ctx, b, binding, m.ID, text,
+			func() (channel.View, error) { return plugin(), pluginErr },
+			hooks.inDelivery, hooks.commandReply, applyRoute, hooks.commandCheckpoint)
 		if cmdHandled {
+			var retry *Retry
+			if errors.As(cmdErr, &retry) {
+				return nil, false, cmdErr
+			}
 			return nil, true, cmdErr
 		}
 		// What a command did not take ("/new help me…") goes on without its name: answering a pending ask must not

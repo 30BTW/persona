@@ -95,27 +95,33 @@ func InteractionAway(ctx context.Context, b AskBook, ix proto.Interaction) {
 // without sending it a second time. Buttons name the asking they are for, so those are asked anew: the old message says
 // so.
 func InteractionBack(ctx context.Context, p AskFlowPort, ix proto.Interaction) {
-	var anew []*channel.Ask
-	updateAsks(ctx, p, func(a *channel.Ask) bool {
-		switch {
-		case a.ID != ix.ID || a.AwayAt.IsZero():
-			return false
-		case a.MessageID != "":
-			anew = append(anew, a)
-			return false
-		}
-		a.AwayAt, a.CreatedAt = time.Time{}, ix.CreatedAt
-		return true
-	})
-	if len(anew) == 0 {
-		return
-	}
+	var anew []channel.Ask
 	p.Lock()
-	p.SetAsks(slices.DeleteFunc(p.Asks(), func(a *channel.Ask) bool { return slices.Contains(anew, a) }))
-	_ = p.SaveStateLocked(ctx)
+	if p.StateLoaded() {
+		changed := false
+		p.SetAsks(slices.DeleteFunc(p.Asks(), func(a *channel.Ask) bool {
+			if a.ID != ix.ID || a.AwayAt.IsZero() {
+				return false
+			}
+			if !a.CreatedAt.IsZero() && !ix.CreatedAt.IsZero() && ix.CreatedAt.Before(a.CreatedAt) {
+				return false
+			}
+			if a.MessageID != "" {
+				anew = append(anew, *a)
+				changed = true
+				return true
+			}
+			a.AwayAt, a.CreatedAt = time.Time{}, ix.CreatedAt
+			changed = true
+			return false
+		}))
+		if changed {
+			_ = p.SaveStateLocked(ctx)
+		}
+	}
 	p.Unlock()
 	for _, a := range anew {
-		takeDown(p, *a, i18n.T(p.BotLang(ctx), "channel-asks.press_asked_again"))
+		takeDown(p, a, i18n.T(p.BotLang(ctx), "channel-asks.press_asked_again"))
 		AskInChannel(ctx, p, a.Channel, ix)
 	}
 }

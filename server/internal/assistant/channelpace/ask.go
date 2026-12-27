@@ -74,7 +74,17 @@ func AnswerAsk(ctx context.Context, b AskBook, binding Binding, m channel.Messag
 	id := binding.Channel()
 	b.Lock()
 	b.LoadState(ctx)
-	waits := slices.ContainsFunc(b.Asks(), func(a *channel.Ask) bool { return a.Channel == id })
+	var existing map[*channel.Ask]struct{}
+	waits := false
+	for _, x := range b.Asks() {
+		if x.Channel == id {
+			waits = true
+		}
+		if existing == nil {
+			existing = make(map[*channel.Ask]struct{}, len(b.Asks()))
+		}
+		existing[x] = struct{}{}
+	}
 	b.Unlock()
 	if !waits {
 		return AnsweredElsewhere(ctx, b, id, m, text, reply), nil
@@ -102,7 +112,17 @@ func AnswerAsk(ctx context.Context, b AskBook, binding Binding, m channel.Messag
 		}
 	}()
 	end := func(a channel.Ask, how string) { over = append(over, func() { takeDown(b, a, how) }) }
+	askedAfterSnapshot := func(x *channel.Ask) bool {
+		if _, known := existing[x]; known {
+			return false
+		}
+		at, ok := pending[x.ID]
+		return !ok || (!x.CreatedAt.IsZero() && !at.IsZero() && x.CreatedAt.After(at))
+	}
 	asks := slices.DeleteFunc(b.Asks(), func(a *channel.Ask) bool {
+		if askedAfterSnapshot(a) {
+			return false // asked after PendingIDs was read; not missing from the hub
+		}
 		at, ok := pending[a.ID]
 		if !ok && putAway[a.ID] && a.AwayAt.IsZero() { // InteractionAway has not said so yet
 			a.AwayAt, changed = b.Now(), true
@@ -127,6 +147,9 @@ func AnswerAsk(ctx context.Context, b AskBook, binding Binding, m channel.Messag
 	b.SetAsks(asks)
 	var a *channel.Ask
 	for _, x := range b.Asks() {
+		if askedAfterSnapshot(x) {
+			continue // asked after PendingIDs was read: this reply predates it
+		}
 		switch away := !x.AwayAt.IsZero(); {
 		case x.Channel != id:
 		case x.Refused != "" && !away && !channel.ReadsAsAnswer(x, text):
@@ -182,8 +205,12 @@ func AnswerAsk(ctx context.Context, b AskBook, binding Binding, m channel.Messag
 	// A question ask can sit at its final step while it is otherwise still pending: after a crash between ReadAnswer
 	// and its resolve, or while the final resolve is still in flight. ReadAnswer only says "answer it in the app"
 	// there, so step its last question back first, letting this reply finish it.
-	if a.Kind == proto.IxQuestion && a.Step == len(a.Questions) {
-		RewindLastAnswer(a)
+	if a.Kind == proto.IxQuestion {
+		if a.Step < 0 {
+			a.Step = 0
+		} else if len(a.Questions) > 0 && a.Step == len(a.Questions) {
+			RewindLastAnswer(a)
+		}
 	}
 	r, done, again := channel.ReadAnswer(l, a, text)
 	if done && r.Answers != nil {
@@ -192,9 +219,12 @@ func AnswerAsk(ctx context.Context, b AskBook, binding Binding, m channel.Messag
 		// the resolution's copy here under the lock so the two never touch the same map concurrently.
 		r.Answers = maps.Clone(r.Answers)
 	}
+	var next nextAskStep
 	if !done && again == "" {
 		a.At = b.Now() // asked now: what ended before this is not what a number answers
+		next = prepareNextAskLocked(l, a)
 	}
+	askID, createdAt := a.ID, a.CreatedAt
 	_ = b.SaveStateLocked(ctx)
 	b.Unlock()
 	switch {
@@ -202,20 +232,21 @@ func AnswerAsk(ctx context.Context, b AskBook, binding Binding, m channel.Messag
 		reply(again)
 		return true, nil
 	case !done:
-		askNext(ctx, b, a, reply)
+		askNext(ctx, b, a, next, reply)
 		return true, nil
 	}
 	var expected *time.Time
-	if !a.CreatedAt.IsZero() {
-		expected = &a.CreatedAt
+	if !createdAt.IsZero() {
+		at := createdAt
+		expected = &at
 	}
-	receipt, err := b.ResolveAt(ctx, id, a.ID, r, action, expected)
+	receipt, err := b.ResolveAt(ctx, id, askID, r, action, expected)
 	how := channel.Answered(l, r) // what the owner is told, and the message says
 	if !receipt.OK {
 		how = fleetview.EndedText(l, receipt.EndedKey(), "assistant-channels_plugin.answered_elsewhere")
 	}
 	sameOccurrence := func(x *channel.Ask) bool {
-		return x.ID == a.ID && x.CreatedAt.Equal(a.CreatedAt)
+		return x.ID == askID && x.CreatedAt.Equal(createdAt)
 	}
 	b.Lock()
 	// Its card went while the reply was on its way, put away or not said yet (pending): it may come back, and if it ended
@@ -229,12 +260,14 @@ func AnswerAsk(ctx context.Context, b AskBook, binding Binding, m channel.Messag
 			}
 			return gone
 		}))
-		b.ForgetEnded(id, a) // answered here: interaction.ended came before the resolve returned
+		b.ForgetEnded(id, &channel.Ask{ID: askID, CreatedAt: createdAt}) // answered here: interaction.ended came before the resolve returned
 	} else {
 		// The answer never reached the hub: keep the ask so the owner can send it again, instead of losing a
 		// multi-question ask's answers so far. ReadAnswer took its last question's answer and moved Step on; step back
-		// so the re-sent reply answers that same question again.
-		RewindLastAnswer(a)
+		// only while this exact occurrence still waits in the book.
+		if slices.Contains(b.Asks(), a) && sameOccurrence(a) {
+			RewindLastAnswer(a)
+		}
 	}
 	more := 0
 	for _, x := range b.Asks() {

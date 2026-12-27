@@ -2,6 +2,7 @@ package channelpace
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -62,7 +63,21 @@ func RunSnapshots(runs []*channel.Run, id string) []channel.Run {
 	var out []channel.Run
 	for _, r := range runs {
 		if id == "" || r.Channel == id {
-			out = append(out, *r)
+			snap := *r
+			snap.MsgIDs = slices.Clone(r.MsgIDs)
+			if len(r.Folded) > 0 {
+				snap.Folded = make([]channel.Folded, len(r.Folded))
+				for i, f := range r.Folded {
+					f.Ext = maps.Clone(f.Ext)
+					snap.Folded[i] = f
+				}
+			} else {
+				snap.Folded = slices.Clone(r.Folded)
+			}
+			snap.Ext = maps.Clone(r.Ext)
+			snap.RelatedIDs = slices.Clone(r.RelatedIDs)
+			snap.RelatedProbes = slices.Clone(r.RelatedProbes)
+			out = append(out, snap)
 		}
 	}
 	return out

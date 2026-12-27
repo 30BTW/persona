@@ -97,7 +97,7 @@ func StartRun(ctx context.Context, h StartHost, r *channel.Run, bindingValid fun
 	}
 	h.Lock()
 	h.LoadState(ctx)
-	if !bindingValid() {
+	if bindingValid != nil && !bindingValid() {
 		h.Unlock()
 		return
 	}

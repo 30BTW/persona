@@ -65,39 +65,64 @@ func sendAsk(ctx context.Context, p AskFlowPort, id string, ix proto.Interaction
 	return a, waits, p.Send(ctx, id, ref, a.Text, channel.OutAsk, reply)
 }
 
+type nextAskStep struct {
+	step   int
+	before channel.Ask
+	answer string
+	text   string
+}
+
+// prepareNextAskLocked captures the completed step's card snapshot and clears
+// MessageID before persisting the step transition, so concurrent completions or
+// endings cannot double-edit the previous card or observe a stale MessageID.
+func prepareNextAskLocked(l i18n.Lang, a *channel.Ask) nextAskStep {
+	step, before := a.Step, *a
+	if step <= 0 || step >= len(a.Questions) {
+		return nextAskStep{}
+	}
+	answer := a.Answers[a.Questions[step-1].Question]
+	before.Answers = nil // detach mutable map reference before leaving the lock
+	a.MessageID, a.Text = "", channel.QuestionText(l, a, step)
+	return nextAskStep{step: step, before: before, answer: answer, text: a.Text}
+}
+
 // askNext asks the question a is at now, the one before it answered: that one's message says the answer, and this one
 // comes with its own buttons, or through reply where it has none.
-func askNext(ctx context.Context, b AskBook, a *channel.Ask, reply func(string)) {
+func askNext(ctx context.Context, b AskBook, a *channel.Ask, next nextAskStep, reply func(string)) {
 	l := b.BotLang(ctx)
-	b.Lock()
-	step, before := a.Step, *a
-	answer := a.Answers[a.Questions[step-1].Question]
-	a.MessageID, a.Text = "", channel.QuestionText(l, a, step)
-	text := a.Text
-	b.Unlock()
-	takeDown(b, before, i18n.T(l, "channel-asks.press_chose", i18n.Args{"answer": i18n.Verbatim(answer)}))
-	ask := stepAsk(l, &before)
-	if ask == nil || !b.DrawsButtons(ctx, a.Channel) {
-		reply(text)
+	takeDown(b, next.before, i18n.T(l, "channel-asks.press_chose", i18n.Args{"answer": i18n.Verbatim(next.answer)}))
+	if next.text == "" {
 		return
 	}
-	message, err := b.SendCard(ctx, a.Channel, "ask:"+a.ID+":"+ask.Token+":"+ask.Actions[0].ID, text, "", ask)
+	b.Lock()
+	waits := a.Step == next.step && slices.Contains(b.Asks(), a)
+	b.Unlock()
+	if !waits {
+		return
+	}
+	ask := stepAsk(l, &next.before)
+	if ask == nil || !b.DrawsButtons(ctx, next.before.Channel) {
+		reply(next.text)
+		return
+	}
+	message, err := b.SendCard(ctx, next.before.Channel, "ask:"+next.before.ID+":"+ask.Token+":"+ask.Actions[0].ID, next.text, "", ask)
 	if errors.Is(err, channel.ErrNoButtons) {
-		reply(text)
+		reply(next.text)
 		return
 	}
 	if err != nil {
 		return // it may be there: a second one would ask twice
 	}
 	b.Lock()
-	waits := a.Step == step && slices.Contains(b.Asks(), a)
+	waits = a.Step == next.step && slices.Contains(b.Asks(), a)
 	if waits {
 		a.MessageID = message
 		_ = b.SaveStateLocked(ctx)
 	}
 	b.Unlock()
 	if !waits { // answered or over while it was on its way
-		before.MessageID, before.Text = message, text
+		before := next.before
+		before.MessageID, before.Text = message, next.text
 		takeDown(b, before, overText(l))
 	}
 }

@@ -97,8 +97,15 @@ func (l *Ledger) AnsweredAt(machine, session string) (time.Time, bool) {
 
 // AnsweredWithin reports whether machine/session was answered within window before now.
 func (l *Ledger) AnsweredWithin(machine, session string, window time.Duration, now time.Time) bool {
+	if window <= 0 {
+		return false
+	}
 	at, ok := l.answered[[2]string{machine, session}]
-	return ok && now.Sub(at) < window
+	if !ok {
+		return false
+	}
+	d := now.Sub(at)
+	return d >= 0 && d < window
 }
 
 // AnsweredRecent prunes answer marks older than an hour and returns a copy of the rest for the channels report.
@@ -244,7 +251,7 @@ func (l *Ledger) EndedFor(ix proto.Interaction) bool {
 // ReopenScreenEnd clears an ended marker when a screen card is explicitly escalated again as a new occurrence.
 func (l *Ledger) ReopenScreenEnd(ix proto.Interaction) {
 	if endedAt, ok := l.endedOccurrence[ix.ID]; ok {
-		if !endedAt.IsZero() && !ix.CreatedAt.IsZero() && ix.CreatedAt.Before(endedAt) {
+		if !endedAt.IsZero() && (ix.CreatedAt.IsZero() || ix.CreatedAt.Before(endedAt)) {
 			return
 		}
 		if !endedAt.Equal(ix.CreatedAt) {

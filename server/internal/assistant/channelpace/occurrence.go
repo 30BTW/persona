@@ -37,7 +37,7 @@ func ApplyAnnounce(
 		return false
 	}
 	if endedAtValue, ok := endedAt[id]; ok {
-		if !endedAtValue.IsZero() && !createdAt.IsZero() && createdAt.Before(endedAtValue) {
+		if !endedAtValue.IsZero() && !createdAt.IsZero() && !createdAt.After(endedAtValue) {
 			return false
 		}
 		if !createdAt.Equal(endedAtValue) {
@@ -118,7 +118,12 @@ func MarkPushed(notified map[[3]string]time.Time, key [3]string, now time.Time) 
 
 // PushedLately reports whether the key received a push within PushedWindow.
 func PushedLately(notified map[[3]string]time.Time, key [3]string, now time.Time) bool {
-	return now.Sub(notified[key]) < PushedWindow
+	at, ok := notified[key]
+	if !ok {
+		return false
+	}
+	d := now.Sub(at)
+	return d >= 0 && d < PushedWindow
 }
 
 // CatchUpResult is the reconciled catch-up plan.
@@ -154,19 +159,26 @@ func ReconcileCatchUp(
 	var missed []proto.Interaction
 	for _, ix := range interactions {
 		announcedAtValue, hasOccurrence := announcedAt[ix.ID]
-		currentAt := announcedAtValue
-		if !announced[ix.ID] {
-			currentAt = time.Time{}
+		liveAt := time.Time{}
+		if announced[ix.ID] {
+			liveAt = announcedAtValue
 		}
-		if endedAtValue, ok := endedAt[ix.ID]; ok && endedAtValue.After(currentAt) {
-			currentAt = endedAtValue
+		if endedAtValue, isEnded := endedAt[ix.ID]; isEnded && !endedAtValue.IsZero() && !ix.CreatedAt.IsZero() && !ix.CreatedAt.After(endedAtValue) &&
+			(liveAt.IsZero() || !liveAt.After(endedAtValue)) {
+			// Already ended with no newer live announcement: never re-announce or fabricate a pending entry.
+			continue
 		}
-		if !currentAt.IsZero() && !ix.CreatedAt.IsZero() && ix.CreatedAt.Before(currentAt) {
+		if !liveAt.IsZero() && !ix.CreatedAt.IsZero() && ix.CreatedAt.Before(liveAt) {
 			// A delayed snapshot must not downgrade newer live state before the
 			// announcement guard runs. Keep the newer occurrence in the pending
 			// identity used by cleanup, and do not queue the older card as missed.
-			ix.CreatedAt = currentAt
-			pending[ix.ID] = ix
+			if _, exists := pending[ix.ID]; !exists {
+				ix.CreatedAt = liveAt
+				pending[ix.ID] = ix
+			}
+			continue
+		}
+		if prev, exists := pending[ix.ID]; exists && !prev.CreatedAt.IsZero() && !ix.CreatedAt.IsZero() && ix.CreatedAt.Before(prev.CreatedAt) {
 			continue
 		}
 		pending[ix.ID] = ix

@@ -27,6 +27,8 @@ type sentRequest struct {
 func (l *Ledger) NoteRequests(r *channel.Run, now time.Time, ids ...string) {
 	if len(ids) == 0 {
 		ids = slices.Clone(r.MsgIDs)
+	} else {
+		ids = slices.Clone(ids)
 	}
 	m := &l.requests
 	m.sent = slices.DeleteFunc(m.sent, func(q sentRequest) bool { return now.Sub(q.at) > channel.RunMost })
@@ -66,6 +68,9 @@ func (l *Ledger) Relate(r *channel.Run, runs []*channel.Run) {
 
 // NoteReplied records that channel_reply answered message ref of channel ch.
 func (l *Ledger) NoteReplied(ch, ref string, now time.Time) {
+	if ch == "" || ref == "" {
+		return
+	}
 	m := &l.requests
 	if m.replied == nil {
 		m.replied = map[[2]string]time.Time{}
@@ -80,7 +85,13 @@ func (l *Ledger) NoteReplied(ch, ref string, now time.Time) {
 
 // Replied reports whether channel_reply already answered r's message, or one folded into it.
 func (l *Ledger) Replied(r *channel.Run) bool {
-	has := func(ref string) bool { _, ok := l.requests.replied[[2]string{r.Channel, ref}]; return ok }
+	has := func(ref string) bool {
+		if ref == "" {
+			return false
+		}
+		_, ok := l.requests.replied[[2]string{r.Channel, ref}]
+		return ok
+	}
 	return has(r.ReplyTo) || slices.ContainsFunc(r.Folded, func(f channel.Folded) bool { return has(f.ReplyTo) })
 }
 
@@ -125,7 +136,7 @@ func Settling(unsure bool, now time.Time, since *time.Time) bool {
 		*since = time.Time{}
 		return false
 	}
-	if since.IsZero() {
+	if since.IsZero() || now.Before(*since) {
 		*since = now
 	}
 	return now.Sub(*since) < channel.AnswerSettle

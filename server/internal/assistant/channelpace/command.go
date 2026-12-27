@@ -28,6 +28,11 @@ type CommandPort interface {
 // whose route failures are returned rather than announced as a note.
 func HandleCommand(ctx context.Context, p CommandPort, b Binding, messageID, text string, plugin func() channel.View, inDelivery bool,
 	reply func(string), applyRoute func(target string) error, checkpoint func() error) (bool, string, error) {
+	return handleCommand(ctx, p, b, messageID, text, func() (channel.View, error) { return plugin(), nil }, inDelivery, reply, applyRoute, checkpoint)
+}
+
+func handleCommand(ctx context.Context, p CommandPort, b Binding, messageID, text string, plugin func() (channel.View, error), inDelivery bool,
+	reply func(string), applyRoute func(target string) error, checkpoint func() error) (bool, string, error) {
 	id := b.Channel()
 	name, rest, _ := strings.Cut(text, " ")
 	rest = strings.TrimSpace(rest)
@@ -62,7 +67,11 @@ func HandleCommand(ctx context.Context, p CommandPort, b Binding, messageID, tex
 		}
 		return false, rest, nil // "/new help me…": the rest starts it
 	case "/stop", "/停": // i18n-ignore: command alias typed by the user
-		rt, err := Route(ctx, p, b, plugin(), channel.Message{})
+		v, perr := plugin()
+		if perr != nil {
+			return true, "", NewRetry(perr)
+		}
+		rt, err := Route(ctx, p, b, v, channel.Message{})
 		if !p.ThreadBindingCurrent(b) {
 			return true, "", ErrAdmissionChanged
 		}
@@ -90,7 +99,11 @@ func HandleCommand(ctx context.Context, p CommandPort, b Binding, messageID, tex
 			reply(i18n.T(l, "assistant-channels_plugin.stopped"))
 		}
 	case "/status", "/状态": // i18n-ignore: command alias typed by the user
-		reply(StatusText(ctx, p, b, plugin()))
+		v, perr := plugin()
+		if perr != nil {
+			return true, "", NewRetry(perr)
+		}
+		reply(StatusText(ctx, p, b, v))
 	default:
 		return false, text, nil
 	}

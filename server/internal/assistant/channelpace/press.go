@@ -67,6 +67,14 @@ func Press(ctx context.Context, p PressPort, in assistantwire.ChannelPress) wire
 	step := 0
 	if a != nil {
 		step = a.Step
+		if a.Kind == proto.IxQuestion {
+			if step < 0 {
+				step = 0
+			} else if len(a.Questions) > 0 && step == len(a.Questions) {
+				// Heal a persisted final-step ask after a crash between ReadAnswer and ResolveAt.
+				step = len(a.Questions) - 1
+			}
+		}
 	}
 	p.Unlock()
 	switch {
@@ -90,9 +98,16 @@ func Press(ctx context.Context, p PressPort, in assistantwire.ChannelPress) wire
 	}
 	if len(answer.Answers) > 0 && len(ix.Questions) > 1 {
 		p.Lock()
-		if a.Step != step || !slices.Contains(p.Asks(), a) { // pressed twice, or typed meanwhile
+		healedNeg := a.Kind == proto.IxQuestion && a.Step < 0 && step == 0
+		healedFinal := a.Kind == proto.IxQuestion && len(a.Questions) > 0 && a.Step == len(a.Questions) && step == len(a.Questions)-1
+		if (!healedNeg && !healedFinal && a.Step != step) || !slices.Contains(p.Asks(), a) { // pressed twice, or typed meanwhile
 			p.Unlock()
 			return over
+		}
+		if healedNeg {
+			a.Step = 0
+		} else if healedFinal {
+			RewindLastAnswer(a)
 		}
 		if a.Answers == nil {
 			a.Answers = map[string]string{}
@@ -100,12 +115,13 @@ func Press(ctx context.Context, p PressPort, in assistantwire.ChannelPress) wire
 		maps.Copy(a.Answers, answer.Answers)
 		if step+1 < len(ix.Questions) {
 			a.Step, a.At = step+1, p.Now()
+			next := prepareNextAskLocked(l, a)
 			_ = p.SaveStateLocked(ctx)
 			p.Unlock()
 			go func() {
 				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ChannelSendTimeout)
 				defer cancel()
-				askNext(ctx, p, a, func(text string) { _ = p.Tell(ctx, in.Channel, "", text, channel.OutNote) })
+				askNext(ctx, p, a, next, func(text string) { _ = p.Tell(ctx, in.Channel, "", text, channel.OutNote) })
 			}()
 			return say(wire.ChannelPressStatusAnswered, channel.Answered(l, answer))
 		}
@@ -127,7 +143,9 @@ func Press(ctx context.Context, p PressPort, in assistantwire.ChannelPress) wire
 	}
 	go func() {
 		if r := <-done; r.Status != wire.ChannelPressStatusAnswered { // else the message says it
-			_ = p.Tell(context.WithoutCancel(ctx), in.Channel, string(in.MessageID), r.Text, channel.OutNote)
+			tellCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ChannelSendTimeout)
+			defer cancel()
+			_ = p.Tell(tellCtx, in.Channel, string(in.MessageID), r.Text, channel.OutNote)
 		}
 	}()
 	return say(wire.ChannelPressStatusProcessing, i18n.T(l, "channel-asks.press_processing"))
