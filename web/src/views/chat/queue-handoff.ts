@@ -91,6 +91,74 @@ export function removeWithdrawnQueuedIds<T extends Pick<HandoffTrackable, "id">>
 
 export const QUEUE_RESTORE_RETRY_MS = [2_000, 4_000, 8_000, 16_000] as const;
 export const QUEUE_RESTORE_MAX_WAIT_MS = 30_000;
+/** Cumulative online ceiling across disconnect/reconnect flaps so a flapping link never keeps a phantom queue forever. */
+export const QUEUE_RESTORE_MAX_ONLINE_CAP_MS = 90_000;
+
+export interface QueueRestoreWaitState {
+  /** Timestamp (ms) when the current continuous online reconciliation streak started, or null while offline/idle. */
+  onlineSince: number | null;
+  /** Accumulated online milliseconds spent reconciling across earlier online streaks. */
+  onlineElapsedMs: number;
+}
+
+export function resetQueueRestoreWait(): QueueRestoreWaitState {
+  return { onlineSince: null, onlineElapsedMs: 0 };
+}
+
+/** Tracks bounded online-only wait time for unverified restored queue rows (#44398).
+ *  Offline intervals never burn recovery budget and return `remainingMs: null` (no degradation while offline).
+ *  Reconnecting starts a fresh bounded online reconciliation window (`QUEUE_RESTORE_MAX_WAIT_MS`), capped across
+ *  repeated disconnect/reconnect flaps at `QUEUE_RESTORE_MAX_ONLINE_CAP_MS`. */
+export function syncQueueRestoreWait(
+  prev: QueueRestoreWaitState,
+  opts: { active: boolean; online: boolean; now: number },
+): { next: QueueRestoreWaitState; remainingMs: number | null } {
+  if (!opts.active) return { next: resetQueueRestoreWait(), remainingMs: null };
+  if (!opts.online) {
+    if (prev.onlineSince === null) return { next: prev, remainingMs: null };
+    const onlineElapsedMs = Math.min(
+      QUEUE_RESTORE_MAX_ONLINE_CAP_MS,
+      prev.onlineElapsedMs + Math.max(0, opts.now - prev.onlineSince),
+    );
+    return { next: { onlineSince: null, onlineElapsedMs }, remainingMs: null };
+  }
+  const onlineSince = prev.onlineSince ?? opts.now;
+  const next: QueueRestoreWaitState = prev.onlineSince === null ? { onlineSince, onlineElapsedMs: prev.onlineElapsedMs } : prev;
+  const streakBudget = Math.min(
+    QUEUE_RESTORE_MAX_WAIT_MS,
+    Math.max(0, QUEUE_RESTORE_MAX_ONLINE_CAP_MS - next.onlineElapsedMs),
+  );
+  const streakElapsed = Math.max(0, opts.now - onlineSince);
+  return { next, remainingMs: Math.max(0, streakBudget - streakElapsed) };
+}
+
+export interface QueueSurfaceLayout {
+  showQueueStrip: boolean;
+  hasSession: boolean;
+  short: boolean;
+  pickerOpen: boolean;
+  composerLockedByHistory: boolean;
+  takeover: boolean;
+  readOnlySession: boolean;
+  readOnlyContinue: boolean;
+  childReadOnly: boolean;
+  readOnlyTakeover: boolean;
+}
+
+/** Whether `<QueueStrip>` is actually mounted and visible in ChatView (#44398):
+ *  either in the short landscape bar (`dockAbove`, hidden during picker/history lock) or in the regular
+ *  composer dock (`composerBox`, hidden during takeover/picker/history lock and unmounted in read-only,
+ *  continuation, child-read-only, and takeover-footer branches). */
+export function isQueueSurfaceVisible(layout: QueueSurfaceLayout): boolean {
+  if (!layout.showQueueStrip || !layout.hasSession) return false;
+  if (layout.pickerOpen || layout.composerLockedByHistory) return false;
+  if (layout.short) return true;
+  return !layout.takeover
+    && !layout.readOnlySession
+    && !layout.readOnlyContinue
+    && !layout.childReadOnly
+    && !layout.readOnlyTakeover;
+}
 
 export interface QueueSnapshotStatus {
   online: boolean;
@@ -198,7 +266,7 @@ export function partitionRestoredQueued<T extends RestoredQueuedEntry>(
       claimedFullIndices.add(remainingOwn[idx].index);
       remainingOwn.splice(idx, 1);
       verifiedIds.add(e.id);
-      hiddenOutboxIds.add(e.id);
+      if (canShowQueueSurface) hiddenOutboxIds.add(e.id);
     } else if (opts.authoritative) {
       dequeuedReverse.push(e.id);
     } else {

@@ -10,8 +10,12 @@ import { FakeSocket, SyncHub, type SyncCase } from "./sync/fake-hub";
 import { matchesQueuedEntry } from "./queue-match";
 import {
   isAuthoritativeQueueSnapshot,
+  isQueueSurfaceVisible,
   partitionRestoredQueued,
+  QUEUE_RESTORE_MAX_ONLINE_CAP_MS,
   QUEUE_RESTORE_MAX_WAIT_MS,
+  resetQueueRestoreWait,
+  syncQueueRestoreWait,
 } from "./queue-handoff";
 
 vi.hoisted(() => {
@@ -121,6 +125,76 @@ describe("queue-restore pure helpers", () => {
     expect(afterDequeue.unclaimedQueued).toEqual([]);
     expect(afterDequeue.hiddenOutboxIds.has("m1")).toBe(false);
     expect(afterDequeue.hiddenOutboxIds.has("m2")).toBe(true);
+
+    // When QueueStrip cannot mount (`canShowQueueSurface: false`), neither verified nor unverified entries are hidden.
+    const hiddenSurfaceDelayed = partitionRestoredQueued(entries, [], { authoritative: false, canShowQueueSurface: false });
+    expect(hiddenSurfaceDelayed.unverifiedRestored.map((e) => e.id)).toEqual(["m1", "m2"]);
+    expect(hiddenSurfaceDelayed.hiddenOutboxIds.size).toBe(0);
+    const hiddenSurfaceVerified = partitionRestoredQueued(entries, ["Same caption", "Same caption"], {
+      authoritative: true,
+      canShowQueueSurface: false,
+      fullQueued: ["Same caption", "Same caption"],
+    });
+    expect([...hiddenSurfaceVerified.verifiedIds].sort()).toEqual(["m1", "m2"]);
+    expect(hiddenSurfaceVerified.hiddenOutboxIds.size).toBe(0);
+  });
+
+  it("pauses restore wait while offline, grants a full bounded window on reconnect, and caps repeated flaps", () => {
+    let wait = resetQueueRestoreWait();
+    // Offline reload for 2 minutes burns 0 ms and schedules no degradation.
+    let step = syncQueueRestoreWait(wait, { active: true, online: false, now: 10_000 });
+    expect(step.remainingMs).toBeNull();
+    step = syncQueueRestoreWait(step.next, { active: true, online: false, now: 130_000 });
+    expect(step.remainingMs).toBeNull();
+    expect(step.next.onlineElapsedMs).toBe(0);
+
+    // Reconnect starts a full 30s online window.
+    step = syncQueueRestoreWait(step.next, { active: true, online: true, now: 130_000 });
+    expect(step.remainingMs).toBe(QUEUE_RESTORE_MAX_WAIT_MS);
+    // 10s online leaves 20s remaining.
+    step = syncQueueRestoreWait(step.next, { active: true, online: true, now: 140_000 });
+    expect(step.remainingMs).toBe(QUEUE_RESTORE_MAX_WAIT_MS - 10_000);
+    // Going offline pauses and accumulates only the 10s online streak.
+    step = syncQueueRestoreWait(step.next, { active: true, online: false, now: 140_000 });
+    expect(step.remainingMs).toBeNull();
+    expect(step.next.onlineElapsedMs).toBe(10_000);
+    // Staying offline another 90s does not burn budget; reconnecting gets a fresh 30s window.
+    step = syncQueueRestoreWait(step.next, { active: true, online: true, now: 230_000 });
+    expect(step.remainingMs).toBe(QUEUE_RESTORE_MAX_WAIT_MS);
+
+    // Repeated flaps still terminate once cumulative online time reaches QUEUE_RESTORE_MAX_ONLINE_CAP_MS.
+    wait = { onlineSince: null, onlineElapsedMs: QUEUE_RESTORE_MAX_ONLINE_CAP_MS };
+    step = syncQueueRestoreWait(wait, { active: true, online: true, now: 300_000 });
+    expect(step.remainingMs).toBe(0);
+  });
+
+  it("computes queue surface visibility from every real QueueStrip mount condition", () => {
+    const base = {
+      showQueueStrip: true,
+      hasSession: true,
+      short: false,
+      pickerOpen: false,
+      composerLockedByHistory: false,
+      takeover: false,
+      readOnlySession: false,
+      readOnlyContinue: false,
+      childReadOnly: false,
+      readOnlyTakeover: false,
+    };
+    expect(isQueueSurfaceVisible(base)).toBe(true);
+    expect(isQueueSurfaceVisible({ ...base, showQueueStrip: false })).toBe(false);
+    expect(isQueueSurfaceVisible({ ...base, hasSession: false })).toBe(false);
+    expect(isQueueSurfaceVisible({ ...base, pickerOpen: true })).toBe(false);
+    expect(isQueueSurfaceVisible({ ...base, composerLockedByHistory: true })).toBe(false);
+    expect(isQueueSurfaceVisible({ ...base, takeover: true })).toBe(false);
+    expect(isQueueSurfaceVisible({ ...base, readOnlySession: true })).toBe(false);
+    expect(isQueueSurfaceVisible({ ...base, readOnlyContinue: true })).toBe(false);
+    expect(isQueueSurfaceVisible({ ...base, childReadOnly: true })).toBe(false);
+    expect(isQueueSurfaceVisible({ ...base, readOnlyTakeover: true })).toBe(false);
+    // Landscape short bar mounts queue in dockAbove unless picker or history lock hides dockAbove.
+    expect(isQueueSurfaceVisible({ ...base, short: true, readOnlySession: true, takeover: true })).toBe(true);
+    expect(isQueueSurfaceVisible({ ...base, short: true, pickerOpen: true })).toBe(false);
+    expect(isQueueSurfaceVisible({ ...base, short: true, composerLockedByHistory: true })).toBe(false);
   });
 });
 
@@ -180,16 +254,25 @@ describe("ChatView Web queue recovery across reload and reconnect (#44284)", () 
     await act(async () => { await vi.advanceTimersByTimeAsync(20); });
   }
 
-  async function mountChat(sid = SID) {
+  async function mountChat(sid = SID, assistant = true) {
     root = createRoot(host);
-    await act(async () => root.render(<ChatView mid={MID} sid={sid} assistant />));
+    await act(async () => root.render(<ChatView mid={MID} sid={sid} assistant={assistant} />));
     await settle(100);
   }
 
-  async function setupChat(opts: { initialSummaryOnly?: boolean; initialMissingRow?: boolean; sid?: string } = {}) {
+  async function setupChat(opts: {
+    initialSummaryOnly?: boolean;
+    initialMissingRow?: boolean;
+    sid?: string;
+    offline?: boolean;
+    readOnlySession?: boolean;
+    assistant?: boolean;
+    rowOverride?: Partial<Session>;
+  } = {}) {
     const sid = opts.sid ?? SID;
+    const isAssistant = opts.assistant ?? true;
     const chat: SyncCase = {
-      name: "queue_restore", description: "", chat: { machine_id: MID, session_id: sid, assistant: true }, devices: ["a"],
+      name: "queue_restore", description: "", chat: { machine_id: MID, session_id: sid, assistant: isAssistant }, devices: ["a"],
       start: {
         hub: {
           history: "h1",
@@ -221,12 +304,22 @@ describe("ChatView Web queue recovery across reload and reconnect (#44284)", () 
       }
       return hub.fetch(input, init);
     });
-    await act(async () => { store.connect(); });
-    await settle(50);
+    if (opts.offline) {
+      await act(async () => { store.disconnect(); });
+      await settle(50);
+    } else {
+      await act(async () => { store.connect(); });
+      await settle(50);
+    }
     // Enable sessions_lookup so exact detail fetch drives complete row authoritative status.
     await act(async () => {
-      const row = opts.initialSummaryOnly ? summaryRow({ session_id: sid }) : completeRow({ session_id: sid });
+      const row = opts.initialSummaryOnly
+        ? summaryRow({ session_id: sid, assistant: isAssistant, ...opts.rowOverride })
+        : completeRow({ session_id: sid, assistant: isAssistant, ...opts.rowOverride });
       store.applyCompleteSessions([], [], {});
+      if (opts.readOnlySession) {
+        (store.getState() as { readOnlySession: boolean }).readOnlySession = true;
+      }
       if (opts.initialMissingRow) {
         store.patchAssistant({
           machine_id: MID,
@@ -236,11 +329,13 @@ describe("ChatView Web queue recovery across reload and reconnect (#44284)", () 
         store.getState().sessions[MID] = [];
       } else if (opts.initialSummaryOnly) {
         // Seed summary row into assistant conversations (no complete-row mark, `waiting` boolean present).
-        store.patchAssistant({
-          machine_id: MID,
-          main: sid,
-          conversations: [row],
-        } as unknown as Parameters<typeof store.patchAssistant>[0]);
+        if (isAssistant) {
+          store.patchAssistant({
+            machine_id: MID,
+            main: sid,
+            conversations: [row],
+          } as unknown as Parameters<typeof store.patchAssistant>[0]);
+        }
         // Replace machine sessions with the summary row only.
         store.getState().sessions[MID] = [row];
       } else {
@@ -248,10 +343,10 @@ describe("ChatView Web queue recovery across reload and reconnect (#44284)", () 
       }
       (store.getState() as { features: string[] }).features = [SESSIONS_LOOKUP_FEATURE];
     });
-    await mountChat(sid);
+    await mountChat(sid, isAssistant);
   }
 
-  async function reloadChat(opts: { initialSummaryOnly?: boolean; initialMissingRow?: boolean; sid?: string } = {}) {
+  async function reloadChat(opts: Parameters<typeof setupChat>[0] = {}) {
     await act(async () => root.unmount());
     store.disconnect();
     store.reset();
@@ -687,5 +782,263 @@ describe("ChatView Web queue recovery across reload and reconnect (#44284)", () 
     expect(queueRows()[1]).toContain(second);
     expect(outboxIds()).toEqual([]);
     expect(host.querySelectorAll("[data-queue-edit]")).toHaveLength(2);
+  });
+
+  it("does not exhaust bounded recovery wait while offline and grants a full bounded reconciliation window on reconnect (#44398)", async () => {
+    const first = "Offline restored follow-up 1";
+    const second = "Offline restored follow-up 2";
+    await setupChat();
+    await sendFromComposer(first);
+    await settle(10);
+    await sendFromComposer(second);
+    const postsBeforeReload = messagePosts.length;
+    currentQueued = [first, second];
+    await act(async () => store.applyCompleteSessions([completeRow()]));
+    await settle(50);
+
+    // Reload >60s later while disconnected (`conn !== "online"`); stay offline past QUEUE_RESTORE_MAX_WAIT_MS (45s > 30s).
+    await settle(75_000);
+    let resolveDetail!: (res: Response) => void;
+    detailResponse = () => new Promise<Response>((resolve) => { resolveDetail = resolve; });
+    await reloadChat({ initialSummaryOnly: true, offline: true });
+    expect(store.getState().conn).not.toBe("online");
+
+    await settle(QUEUE_RESTORE_MAX_WAIT_MS + 15_000);
+    // Offline time must NOT clear queued evidence or degrade to Waiting-to-be-read / Check.
+    expect(queueRows()).toHaveLength(2);
+    expect(queueRows()[0]).toContain(first);
+    expect(queueRows()[1]).toContain(second);
+    expect(outboxIds()).toEqual([]);
+    expect(host.querySelector('[data-outbox] [role="status"], [data-outbox] [role="alert"]')).toBeNull();
+    expect(host.querySelector("[data-queue-edit]")).toBeNull();
+    expect(messagePosts).toHaveLength(postsBeforeReload);
+
+    // Reconnect on a `sessions_lookup`-capable hub (only summary row available while exact detail lookup is delayed).
+    // Must NOT degrade immediately at 0ms on reconnect; stays intact across 10s online wait.
+    await act(async () => {
+      hub.open = (s, resumed) => {
+        s.readyState = 1;
+        s.onopen?.();
+        hub.socket = s;
+        hub.push({
+          type: "hello", server_version: "test", client_id: "c-a", hub_id: "hub1", hub_name: "Hub",
+          features: ["client_msg_id", "client_ops", "send_refusals", "sessions_delta", "error_codes", "client_hello", "app_ping", "resumable_interactions", "assistant_start_ops", SESSIONS_LOOKUP_FEATURE],
+          event_stream: hub.truth.stream, event_seq: hub.truth.seq, resumed,
+        });
+        hub.push({ type: "machines", machines: [{ id: MID, name: "Hub machine", online: true }] });
+      };
+      hub.accepting = true;
+      store.connect();
+    });
+    await settle(100);
+    await settle(10_000);
+    expect(store.getState().conn).toBe("online");
+    expect(queueRows()).toHaveLength(2);
+    expect(outboxIds()).toEqual([]);
+    expect(messagePosts).toHaveLength(postsBeforeReload);
+
+    // Authoritative snapshot arrives within the post-reconnect window -> verifies smoothly with controls enabled.
+    await act(async () => {
+      resolveDetail(json({ sessions: [completeRow()], remove: [], has_more: false, revision: "rev-reconnected", total: 1 }));
+    });
+    await settle(100);
+    expect(queueRows()).toHaveLength(2);
+    expect(queueRows()[0]).toContain(first);
+    expect(queueRows()[1]).toContain(second);
+    expect(outboxIds()).toEqual([]);
+    expect(host.querySelectorAll("[data-queue-edit]")).toHaveLength(2);
+  });
+
+  it("still bounds online reconciliation to 30s after reconnecting from a long offline reload when snapshots keep failing (#44398)", async () => {
+    await setupChat();
+    await sendFromComposer("Offline then failed reconnect");
+    const postsBeforeReload = messagePosts.length;
+    await settle(75_000);
+
+    detailCalls = 0;
+    detailResponse = async () => json({ error: "still down" }, 503);
+    await reloadChat({ initialSummaryOnly: true, offline: true });
+    expect(store.getState().conn).not.toBe("online");
+
+    // 45s offline: stays queued, never degraded.
+    await settle(QUEUE_RESTORE_MAX_WAIT_MS + 15_000);
+    expect(queueRows()).toHaveLength(1);
+    expect(outboxIds()).toEqual([]);
+
+    // Reconnect on a `sessions_lookup`-capable hub: 20s online is still inside the fresh 30s post-reconnect window.
+    await act(async () => {
+      hub.open = (s, resumed) => {
+        s.readyState = 1;
+        s.onopen?.();
+        hub.socket = s;
+        hub.push({
+          type: "hello", server_version: "test", client_id: "c-a", hub_id: "hub1", hub_name: "Hub",
+          features: ["client_msg_id", "client_ops", "send_refusals", "sessions_delta", "error_codes", "client_hello", "app_ping", "resumable_interactions", "assistant_start_ops", SESSIONS_LOOKUP_FEATURE],
+          event_stream: hub.truth.stream, event_seq: hub.truth.seq, resumed,
+        });
+        hub.push({ type: "machines", machines: [{ id: MID, name: "Hub machine", online: true }] });
+      };
+      hub.accepting = true;
+      store.connect();
+    });
+    await settle(100);
+    await settle(20_000);
+    expect(store.getState().conn).toBe("online");
+    expect(queueRows()).toHaveLength(1);
+    expect(outboxIds()).toEqual([]);
+
+    // Past the full 30s online window: bounded fallback degrades cleanly with zero blind replay.
+    await settle(12_000);
+    expect(messagePosts).toHaveLength(postsBeforeReload);
+    expect(queueRows()).toHaveLength(0);
+    expect(outboxIds()).toHaveLength(1);
+    const statusButtons = [...host.querySelectorAll('[data-outbox] [role="status"] button')].map((b) => b.textContent);
+    expect(statusButtons).toEqual([t("chat-outboxbubbles.check"), t("chat-outboxbubbles.copy"), t("chat-outboxbubbles.delete")]);
+  });
+
+  it("preserves queued evidence across a recoverable temporary missing-row lookup until revival, while terminal deletion clears immediately (#44398)", async () => {
+    const first = "Recoverable miss follow-up 1";
+    const second = "Recoverable miss follow-up 2";
+    await setupChat();
+    await sendFromComposer(first);
+    await settle(10);
+    await sendFromComposer(second);
+    const [firstId, secondId] = messagePosts.map((p) => p.id);
+    const postsBeforeReload = messagePosts.length;
+    currentQueued = [first, second];
+    await act(async () => store.applyCompleteSessions([completeRow()]));
+    await settle(50);
+
+    // Reload >60s later: first exact lookup returns empty (transient missing row / index lag), second revives it.
+    await settle(75_000);
+    detailCalls = 0;
+    detailResponse = async () => {
+      if (detailCalls === 1) {
+        return json({ sessions: [], remove: [], has_more: false, revision: "rev-miss-1", total: 0 });
+      }
+      return json({ sessions: [completeRow()], remove: [], has_more: false, revision: "rev-revived", total: 1 });
+    };
+    await reloadChat({ initialSummaryOnly: true });
+    await settle(500);
+
+    // After the first empty exact lookup, entries stay visible as calm sent bubbles with queued evidence intact
+    // (never degraded to Check/Copy/Delete or failed alerts).
+    expect(detailCalls).toBe(1);
+    expect(queueRows()).toHaveLength(0);
+    expect(outboxIds()).toEqual([firstId, secondId]);
+    expect(host.querySelector('[data-outbox] [role="status"], [data-outbox] [role="alert"]')).toBeNull();
+    expect(store.getState().outbox[`${MID}/${SID}`]?.every((e) => e.state === "sent" && e.queued === true)).toBe(true);
+    expect(messagePosts).toHaveLength(postsBeforeReload);
+
+    // Next retry revives the complete row -> both move cleanly into QueueStrip with verified controls.
+    await settle(2_500);
+    expect(detailCalls).toBeGreaterThanOrEqual(2);
+    expect(queueRows()).toHaveLength(2);
+    expect(queueRows()[0]).toContain(first);
+    expect(queueRows()[1]).toContain(second);
+    expect(outboxIds()).toEqual([]);
+    expect(host.querySelectorAll("[data-queue-edit]")).toHaveLength(2);
+
+    // Terminal deletion clears queued evidence and outbox immediately without waiting for timeout.
+    await act(async () => {
+      store.markConversationDeleted(MID, SID);
+    });
+    await settle(50);
+    expect(store.getState().outbox[`${MID}/${SID}`] ?? []).toEqual([]);
+    expect(localStorage.getItem(`outbox-msg:${MID}/${SID}/${firstId}`)).toBeNull();
+  });
+
+  it("keeps restored queued messages visible once in readOnlySession without hiding them or exposing unsafe controls (#44398)", async () => {
+    const first = "Read-only session follow-up 1";
+    const second = "Read-only session follow-up 2";
+    await setupChat();
+    await sendFromComposer(first);
+    await settle(10);
+    await sendFromComposer(second);
+    const [firstId, secondId] = messagePosts.map((p) => p.id);
+    const postsBeforeReload = messagePosts.length;
+    currentQueued = [first, second];
+    await act(async () => store.applyCompleteSessions([completeRow()]));
+    await settle(50);
+
+    // Reload >60s later in readOnlySession mode (non-short desktop: composer replaced by read-only notice, no QueueStrip).
+    await settle(75_000);
+    let resolveDetail!: (res: Response) => void;
+    detailResponse = () => new Promise<Response>((resolve) => { resolveDetail = resolve; });
+    await reloadChat({ initialSummaryOnly: true, readOnlySession: true });
+    await settle(300);
+
+    // Unverified phase: QueueStrip is NOT mounted, so both restored messages stay visible once in outbox (no blackout!).
+    expect(host.querySelector("[data-readonly-session-composer]")).not.toBeNull();
+    expect(queueRows()).toHaveLength(0);
+    expect(outboxIds()).toEqual([firstId, secondId]);
+    expect(host.querySelector('[data-outbox] [role="status"], [data-outbox] [role="alert"]')).toBeNull();
+    expect(host.querySelector("[data-queue-edit], [data-queue-delete], [data-send-now]")).toBeNull();
+    expect(messagePosts).toHaveLength(postsBeforeReload);
+
+    // Verified phase: complete row arrives with session.queued; still no QueueStrip mounted, so both stay visible once!
+    await act(async () => {
+      resolveDetail(json({ sessions: [completeRow()], remove: [], has_more: false, revision: "rev-ro", total: 1 }));
+    });
+    await settle(100);
+    expect(queueRows()).toHaveLength(0);
+    expect(outboxIds()).toEqual([firstId, secondId]);
+    expect(host.querySelector("[data-queue-edit], [data-queue-delete], [data-send-now]")).toBeNull();
+
+    // Once message 1 echoes in the transcript, only message 2 remains in outbox (zero duplicates).
+    const echo1: Item = { id: `u-${seq}#0`, seq: seq++, role: "user", kind: "text", text: first, client_msg_id: firstId, ts: new Date(Date.now()).toISOString() };
+    hub.apply({ append: [echo1] });
+    await act(async () => hub.push({ type: "items", machine_id: MID, session_id: SID, items: [echo1], history: hub.truth.history, from_seq: echo1.seq - 1, to_seq: hub.truth.toSeq }));
+    await settle(50);
+    expect(host.querySelectorAll(`[data-user-bubble][data-items="${echo1.id}"]`)).toHaveLength(1);
+    expect(outboxIds()).toEqual([secondId]);
+  });
+
+  it("keeps restored queued messages visible once in readOnlyTakeover layout when composer and QueueStrip are unmounted (#44398)", async () => {
+    const queuedText = "Takeover layout follow-up";
+    const codexTakeoverOverride: Partial<Session> = {
+      agent: "codex",
+      assistant: false,
+      source_kind: "codex_history",
+      capabilities: { read: true, send: false, takeover: true },
+    };
+    await setupChat({ assistant: false });
+    await sendFromComposer(queuedText);
+    const [queuedId] = messagePosts.map((p) => p.id);
+    currentQueued = [queuedText];
+    await act(async () => store.applyCompleteSessions([completeRow({ assistant: false })]));
+    await settle(50);
+
+    // Reload >60s later when the session is now an external read-only Codex session with takeover footer (no QueueStrip).
+    await settle(75_000);
+    let resolveDetail!: (res: Response) => void;
+    detailResponse = () => new Promise<Response>((resolve) => { resolveDetail = resolve; });
+
+    await reloadChat({
+      initialSummaryOnly: true,
+      assistant: false,
+      rowOverride: codexTakeoverOverride,
+    });
+    await settle(300);
+
+    // Non-short Codex read-only takeover renders CodexReadOnlyLine instead of CollapsibleComposer/QueueStrip.
+    expect(queueRows()).toHaveLength(0);
+    expect(outboxIds()).toEqual([queuedId]);
+    expect(host.querySelector("[data-queue-edit], [data-queue-delete], [data-send-now]")).toBeNull();
+
+    // Even after the authoritative complete row confirms `session.queued`, no QueueStrip is mounted so bubble stays visible once.
+    await act(async () => {
+      resolveDetail(json({
+        sessions: [completeRow(codexTakeoverOverride)],
+        remove: [],
+        has_more: false,
+        revision: "rev-takeover",
+        total: 1,
+      }));
+    });
+    await settle(100);
+    expect(queueRows()).toHaveLength(0);
+    expect(outboxIds()).toEqual([queuedId]);
+    expect(host.querySelector("[data-queue-edit], [data-queue-delete], [data-send-now]")).toBeNull();
   });
 });
