@@ -38,7 +38,20 @@ func (r WorkspaceRetention) Grace() (time.Duration, bool) {
 	return time.Duration(hours) * time.Hour, ok && err == nil && hours > 0 && hours <= MaxWorkspaceRetentionHours && strconv.Itoa(hours) == text
 }
 
-const WorkspaceRetentionSettingKey = "assistant.workspace_cleanup_retention"
+const (
+	WorkspaceRetentionSettingKey = "assistant.workspace_cleanup_retention"
+	// WorkspaceReclaimPolicySettingKey persists the newer lifecycle boolean switches
+	// in a dedicated setting row so older Managers rewriting assistant.workspace_cleanup_retention
+	// into the legacy two-field struct cannot erase them during rolling upgrades or rollback.
+	WorkspaceReclaimPolicySettingKey = "assistant.workspace_reclaim_policy"
+)
+
+// WorkspaceReclaimPolicySetting holds the opt-in lifecycle policy switches stored
+// independently of WorkspaceRetentionSetting for rolling-upgrade safety.
+type WorkspaceReclaimPolicySetting struct {
+	ReclaimOnPRMerged bool `json:"reclaim_on_pr_merged,omitempty"`
+	ReclaimOnArchive  bool `json:"reclaim_on_archive,omitempty"`
+}
 
 // WorkspaceRetentionSetting keeps the upgrade boundary even when older Managers write
 // the general profile. An empty override inherits the legacy configuration.

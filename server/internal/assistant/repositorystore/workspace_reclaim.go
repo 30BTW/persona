@@ -140,6 +140,13 @@ func (d *Store) claimWorkspaceReclaim(ctx context.Context, candidate taskworkspa
 			!(selected != nil && errors.Is(err, pgx.ErrNoRows)) {
 			return err
 		}
+		var policy taskworkspace.ReclaimPolicySetting
+		if err := tx.QueryRow(ctx, `SELECT value FROM settings WHERE key=$1 FOR SHARE`, taskworkspace.ReclaimPolicySettingKey).Scan(&policy); err == nil {
+			setting.ReclaimOnPRMerged = policy.ReclaimOnPRMerged
+			setting.ReclaimOnArchive = policy.ReclaimOnArchive
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
 		if setting.Override != window.Setting.Override || !setting.Since.Equal(window.Setting.Since) ||
 			setting.ReclaimOnPRMerged != window.Setting.ReclaimOnPRMerged || setting.ReclaimOnArchive != window.Setting.ReclaimOnArchive {
 			return workspaceProblem("retention_changed", r.OperationID)

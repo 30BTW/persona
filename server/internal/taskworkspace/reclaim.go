@@ -10,6 +10,7 @@ import (
 
 type Retention = assistantwire.WorkspaceRetention
 type RetentionSetting = assistantwire.WorkspaceRetentionSetting
+type ReclaimPolicySetting = assistantwire.WorkspaceReclaimPolicySetting
 type PolicyPatch = assistantwire.WorkspacePolicyPatch
 type ReclaimWindow = assistantwire.WorkspaceReclaimWindow
 type MergeProof = repositorywire.WorkspaceMergeProof
@@ -17,13 +18,14 @@ type ReclaimClaim = repositorywire.WorkspaceReclaimClaim
 type ReclaimRequest = repositorywire.WorkspaceReclaimRequest
 
 const (
-	RetentionOff          = assistantwire.WorkspaceRetentionOff
-	RetentionImmediate    = assistantwire.WorkspaceRetentionImmediate
-	RetentionSettingKey   = assistantwire.WorkspaceRetentionSettingKey
-	MaxRetentionHours     = assistantwire.MaxWorkspaceRetentionHours
-	ReclaimMethod         = "reclaim"
-	ReclaimPreviewMethod  = "reclaim-preview"
-	ReclaimSelectedMethod = "reclaim-selected"
+	RetentionOff            = assistantwire.WorkspaceRetentionOff
+	RetentionImmediate      = assistantwire.WorkspaceRetentionImmediate
+	RetentionSettingKey     = assistantwire.WorkspaceRetentionSettingKey
+	ReclaimPolicySettingKey = assistantwire.WorkspaceReclaimPolicySettingKey
+	MaxRetentionHours       = assistantwire.MaxWorkspaceRetentionHours
+	ReclaimMethod           = "reclaim"
+	ReclaimPreviewMethod    = "reclaim-preview"
+	ReclaimSelectedMethod   = "reclaim-selected"
 )
 
 func RetentionFromLegacy(hours *int) Retention {

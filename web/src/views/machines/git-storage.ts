@@ -451,6 +451,7 @@ const KNOWN_SKIP_REASON_KEYS: Readonly<Record<string, string>> = {
   busy_process: "machines-storage.git_skip_busy_process",
   worktree_busy_process: "machines-storage.git_skip_busy_process",
   worktree_process_unobservable: "machines-storage.git_skip_process_unobservable",
+  occupancy_unverified: "machines-storage.git_skip_occupancy_unverified",
   operation_busy: "machines-storage.git_skip_operation_busy",
   busy: "machines-storage.git_skip_operation_busy",
   workspace_retained: "machines-storage.git_skip_workspace_retained",

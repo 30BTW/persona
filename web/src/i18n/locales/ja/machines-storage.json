@@ -185,5 +185,6 @@
   "git_skip_persistence_failed": "ディスクからは削除されましたが、Persona サーバーの記録の更新に失敗しました",
   "git_skip_reclaim_cancelled": "削除がキャンセルされました",
   "git_skip_invalid_input": "無効な削除対象またはオプションです",
+  "git_skip_occupancy_unverified": "進行中のタスクやセッションがこのワークツリーを使用しているか完全に確認できませんでした",
   "git_skip_unknown": "削除不可（{code}）"
 }

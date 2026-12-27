@@ -66,26 +66,41 @@ func readRetentionSetting(ctx context.Context, st platform.Store, now time.Time)
 	if st == nil {
 		return saved, errors.New("workspace cleanup needs the Manager store")
 	}
-	if ok, err := st.Setting(ctx, taskworkspace.RetentionSettingKey, &saved); ok || err != nil || now.IsZero() {
-		return saved, err
-	}
-	updater, ok := st.(interface {
-		UpdateSetting(context.Context, string, func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error)
-	})
-	if !ok {
-		return saved, errors.New("workspace cleanup cannot save its activation time")
-	}
-	raw, err := updater.UpdateSetting(ctx, taskworkspace.RetentionSettingKey, func(previous json.RawMessage) (json.RawMessage, error) {
-		if previous != nil {
-			return nil, nil
-		}
-		return json.Marshal(taskworkspace.RetentionSetting{Since: now.UTC()})
-	})
+	ok, err := st.Setting(ctx, taskworkspace.RetentionSettingKey, &saved)
 	if err != nil {
 		return saved, err
 	}
-	err = json.Unmarshal(raw, &saved)
-	return saved, err
+	if !ok && !now.IsZero() {
+		updater, canUpdate := st.(interface {
+			UpdateSetting(context.Context, string, func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error)
+		})
+		if !canUpdate {
+			return saved, errors.New("workspace cleanup cannot save its activation time")
+		}
+		raw, err := updater.UpdateSetting(ctx, taskworkspace.RetentionSettingKey, func(previous json.RawMessage) (json.RawMessage, error) {
+			if previous != nil {
+				return nil, nil
+			}
+			return json.Marshal(taskworkspace.RetentionSetting{Since: now.UTC()})
+		})
+		if err != nil {
+			return saved, err
+		}
+		if err := json.Unmarshal(raw, &saved); err != nil {
+			return saved, err
+		}
+	}
+	// Dedicated policy row takes precedence over any legacy fields embedded in the
+	// retention row so older Managers rewriting assistant.workspace_cleanup_retention
+	// never wipe the newer switches during rolling upgrades or rollback.
+	var policy taskworkspace.ReclaimPolicySetting
+	if pOK, pErr := st.Setting(ctx, taskworkspace.ReclaimPolicySettingKey, &policy); pErr != nil {
+		return saved, pErr
+	} else if pOK {
+		saved.ReclaimOnPRMerged = policy.ReclaimOnPRMerged
+		saved.ReclaimOnArchive = policy.ReclaimOnArchive
+	}
+	return saved, nil
 }
 
 func (c Component) effectiveRetention(ctx context.Context, saved taskworkspace.RetentionSetting) taskworkspace.Retention {
@@ -124,7 +139,10 @@ func (c Component) RetentionEdit(ctx context.Context, st platform.Store, value t
 	return c.PolicyEdit(ctx, st, taskworkspace.PolicyPatch{Retention: &value}, now)
 }
 
-// PolicyEdit prepares the workspace cleanup policy row on the same store as the profile that commits it.
+// PolicyEdit prepares the workspace cleanup retention and dedicated policy rows on the
+// same store as the profile that commits them. Policy booleans are written into their own
+// key (assistant.workspace_reclaim_policy) while assistant.workspace_cleanup_retention
+// retains only the two legacy fields for rolling-upgrade compatibility with older Managers.
 func (c Component) PolicyEdit(ctx context.Context, st platform.Store, patch taskworkspace.PolicyPatch, now time.Time) (taskworkspace.RetentionSetting, error) {
 	saved, err := readRetentionSetting(ctx, st, time.Time{})
 	if err != nil {
@@ -143,6 +161,35 @@ func (c Component) PolicyEdit(ctx context.Context, st platform.Store, patch task
 		saved.ReclaimOnArchive = *patch.ReclaimOnArchive
 	}
 	return saved, nil
+}
+
+// PolicyRows prepares the exact setting keys to write atomically for a workspace policy patch.
+func (c Component) PolicyRows(ctx context.Context, st platform.Store, patch taskworkspace.PolicyPatch, now time.Time) (map[string]any, error) {
+	saved, err := c.PolicyEdit(ctx, st, patch, now)
+	if err != nil {
+		return nil, err
+	}
+	rows := map[string]any{}
+	if patch.Retention != nil {
+		rows[taskworkspace.RetentionSettingKey] = taskworkspace.RetentionSetting{
+			Override: saved.Override,
+			Since:    saved.Since,
+		}
+	}
+	if patch.ReclaimOnPRMerged != nil || patch.ReclaimOnArchive != nil {
+		rows[taskworkspace.ReclaimPolicySettingKey] = taskworkspace.ReclaimPolicySetting{
+			ReclaimOnPRMerged: saved.ReclaimOnPRMerged,
+			ReclaimOnArchive:  saved.ReclaimOnArchive,
+		}
+		if patch.Retention == nil {
+			// Ensure the activation timestamp exists when enabling policy switches before
+			// an explicit retention edit has written the retention row.
+			if ok, err := st.Setting(ctx, taskworkspace.RetentionSettingKey, &taskworkspace.RetentionSetting{}); err == nil && !ok {
+				rows[taskworkspace.RetentionSettingKey] = taskworkspace.RetentionSetting{Since: saved.Since}
+			}
+		}
+	}
+	return rows, nil
 }
 
 // ReclaimClosed runs the automatic sweep over closed managed workspaces and,

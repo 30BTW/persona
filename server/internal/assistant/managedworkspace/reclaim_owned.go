@@ -2,20 +2,49 @@ package managedworkspace
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/archiveread"
+	"github.com/nwverse/persona/server/internal/assistant/spacework"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
+
+// CheckSessionOccupancy returns "occupancy_unverified" on lookup errors or incomplete
+// inventories and "worktree_in_use" if any other live or unarchived session references path.
+func CheckSessionOccupancy(sessions []proto.Session, complete bool, err error, path, ignoreSession string) string {
+	if err != nil || !complete {
+		return "occupancy_unverified"
+	}
+	for _, s := range sessions {
+		sid := archiveread.SessionIDOf(s)
+		if s.SessionID == ignoreSession || sid == ignoreSession {
+			continue
+		}
+		if s.Archived && s.Status == proto.StatusOffline {
+			continue
+		}
+		if PathInsideOrEqual(s.Cwd, path) {
+			return "worktree_in_use"
+		}
+	}
+	return ""
+}
 
 // workspaceUsageObserver is an optional host extension implemented by the assistant
 // Manager so owned linked worktree eligibility can cross-check live/unarchived
 // sessions and open to-dos without widening managedworkspace.Host.
 type workspaceUsageObserver interface {
 	OwnedWorktreeBlocked(ctx context.Context, machine, path, ignoreSession string) string
+}
+
+// workspaceCompleteSessionsObserver is an optional host extension that exposes
+// session list completeness so automatic owned-worktree sweeps can verify archived
+// session timestamps and fail closed when a machine's inventory is incomplete.
+type workspaceCompleteSessionsObserver interface {
+	CompleteSessions(ctx context.Context, machine string) ([]proto.Session, bool, error)
 }
 
 // ReclaimOnArchiveAsync evaluates whether an archived Agent session's Persona-owned
@@ -83,72 +112,108 @@ func (c Component) ReclaimArchivedSessionWorktree(ctx context.Context, machine, 
 }
 
 // ownedWorktreeUsageBlock checks whether any open to-do or unarchived/live session
-// (excluding ignoreSession) still references path on machine.
+// (excluding ignoreSession) still references path on machine. Unknown or incomplete
+// occupancy data always fails closed.
 func (c Component) ownedWorktreeUsageBlock(ctx context.Context, machine, path, ignoreSession string) string {
+	if strings.TrimSpace(path) == "" {
+		return "invalid_input"
+	}
 	if obs, ok := c.host.(workspaceUsageObserver); ok {
 		if reason := obs.OwnedWorktreeBlocked(ctx, machine, path, ignoreSession); reason != "" {
 			return reason
 		}
 		return ""
 	}
-	// Fallback when the host does not expose to-do/archive bindings: check live sessions directly.
-	sessions, err := c.host.Sessions(ctx, machine)
-	if err != nil {
-		return ""
-	}
-	target := cleanSlashPath(path)
-	for _, s := range sessions {
-		if s.SessionID == ignoreSession || s.Archived || s.Status == proto.StatusOffline {
-			continue
-		}
-		if sameOrChildPath(s.Cwd, target) {
-			return "worktree_in_use"
-		}
-	}
-	return ""
+	// Fallback when the host does not expose full to-do/archive bindings: check sessions
+	// and fail closed on lookup error or incomplete inventory.
+	sessions, complete, err := c.readCompleteSessions(ctx, machine)
+	return CheckSessionOccupancy(sessions, complete, err, path, ignoreSession)
 }
 
-func cleanSlashPath(p string) string {
-	p = strings.TrimSpace(p)
-	if p == "" {
-		return ""
+func (c Component) readCompleteSessions(ctx context.Context, machine string) ([]proto.Session, bool, error) {
+	if obs, ok := c.host.(workspaceCompleteSessionsObserver); ok {
+		return obs.CompleteSessions(ctx, machine)
 	}
-	return filepath.Clean(p)
+	list, err := c.host.Sessions(ctx, machine)
+	return list, err == nil, err
 }
 
-// PathInsideOrEqual reports whether candidate is equal to or nested inside root.
+// PathInsideOrEqual reports whether candidate equals root or lies nested inside it,
+// using platform-independent node path semantics (POSIX slashes and Windows drive/case rules).
 func PathInsideOrEqual(candidate, root string) bool {
-	return sameOrChildPath(candidate, cleanSlashPath(root))
-}
-
-func sameOrChildPath(candidate, root string) bool {
-	c := cleanSlashPath(candidate)
-	if c == "" || root == "" {
+	c := strings.TrimSpace(candidate)
+	r := strings.TrimSpace(root)
+	if c == "" || r == "" {
 		return false
 	}
-	if c == root {
-		return true
+	return spacework.PathWithin(c, r)
+}
+
+// archivedSessionTimeForWorktree returns the most recent archived timestamp among
+// offline archived sessions pointing into path on machine. ok is false when no
+// archived session attributes the worktree (or when an unarchived/live session still
+// references it, which is also rejected by ownedWorktreeUsageBlock).
+func archivedSessionTimeForWorktree(sessions []proto.Session, path string) (time.Time, bool) {
+	var latest time.Time
+	var found bool
+	for _, s := range sessions {
+		if !PathInsideOrEqual(s.Cwd, path) {
+			continue
+		}
+		if !s.Archived || s.Status != proto.StatusOffline {
+			return time.Time{}, false
+		}
+		var at time.Time
+		if s.ArchiveChangedAt != nil && !s.ArchiveChangedAt.IsZero() {
+			at = *s.ArchiveChangedAt
+		} else if !s.UpdatedAt.IsZero() {
+			at = s.UpdatedAt
+		}
+		if at.IsZero() {
+			return time.Time{}, false
+		}
+		if !found || at.After(latest) {
+			latest = at
+			found = true
+		}
 	}
-	rel, err := filepath.Rel(root, c)
-	return err == nil && rel != "." && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel)
+	return latest, found
 }
 
 // ReclaimOwnedWorktrees sweeps Persona/herdr-owned linked worktrees on reachable
-// machines when automatic retention is enabled (not "off") and removes only those
-// that pass both Manager occupancy checks and Node Git safety checks.
+// machines only when BOTH automatic retention is enabled (not "off") AND the
+// reclaim_on_archive lifecycle switch is enabled. Each candidate must:
+//   - pass fail-closed Manager occupancy checks (no open to-do, no unarchived/live
+//     session, complete to-do and session inventories),
+//   - be attributable to an offline archived session whose archive timestamp falls
+//     within the configured reclaim window (respecting Since and grace Cutoff), and
+//   - pass every Node-side ownership, Git safety, upstream-head, and process check.
 func (c Component) ReclaimOwnedWorktrees(ctx context.Context, now time.Time) {
 	saved, err := c.retentionSetting(ctx, now)
 	if err != nil {
 		return
 	}
-	if _, enabled := c.effectiveRetention(ctx, saved).Grace(); !enabled {
+	if !saved.ReclaimOnArchive || saved.Since.IsZero() {
 		return
+	}
+	grace, enabled := c.effectiveRetention(ctx, saved).Grace()
+	if !enabled {
+		return
+	}
+	window := taskworkspace.ReclaimWindow{
+		Setting: saved,
+		Cutoff:  now.Add(-grace),
+		Now:     now,
 	}
 	for _, d := range c.host.DeviceList(ctx) {
 		if ctx.Err() != nil {
 			return
 		}
 		if !d.Reachable && !d.Online {
+			continue
+		}
+		sessions, complete, sErr := c.readCompleteSessions(ctx, d.ID)
+		if sErr != nil || !complete {
 			continue
 		}
 		nodeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -166,6 +231,10 @@ func (c Component) ReclaimOwnedWorktrees(ctx context.Context, now time.Time) {
 				continue
 			}
 			if c.ownedWorktreeUsageBlock(ctx, d.ID, item.Path, "") != "" {
+				continue
+			}
+			archivedAt, attributed := archivedSessionTimeForWorktree(sessions, item.Path)
+			if !attributed || !window.Includes(archivedAt) {
 				continue
 			}
 			callCtx, done := context.WithTimeout(ctx, 25*time.Second)

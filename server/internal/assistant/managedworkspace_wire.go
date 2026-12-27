@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
@@ -36,73 +35,72 @@ type managedWorkspaceHost struct {
 func (h managedWorkspaceHost) ManagerIdentity() string       { return h.s.managerIdentity() }
 func (h managedWorkspaceHost) TaskStartOnWay(id string) bool { return h.s.taskStartOnWay(id) }
 
+func (h managedWorkspaceHost) CompleteSessions(ctx context.Context, machine string) ([]proto.Session, bool, error) {
+	list, _, complete, err := h.s.sessionsMutedWithCompleteness(ctx, machine)
+	if err != nil || !complete {
+		return nil, false, err
+	}
+	return h.s.deletionRows(ctx, machine, list, false), true, nil
+}
+
 func (h managedWorkspaceHost) OwnedWorktreeBlocked(ctx context.Context, machine, path, ignoreSession string) string {
 	if strings.TrimSpace(path) == "" {
 		return "invalid_input"
 	}
-	if h.s.todosLoaded() {
-		h.s.todos.mu.RLock()
-		for _, td := range h.s.todos.todos {
-			for _, a := range td.Agents {
-				if td.DoneAt == nil && a.ReleasedAt == nil && a.DismissedAt == nil && a.MachineID == machine && managedworkspace.PathInsideOrEqual(a.Cwd, path) {
-					h.s.todos.mu.RUnlock()
-					return "task_open"
-				}
-			}
-		}
-		h.s.todos.mu.RUnlock()
+	if !h.s.todosLoaded() {
+		return "occupancy_unverified"
 	}
-	if sessions, err := h.s.sessions(ctx, machine); err == nil {
-		for _, row := range sessions {
-			if row.SessionID != ignoreSession && archiveread.SessionIDOf(row) != ignoreSession && !(row.Archived && row.Status == proto.StatusOffline) && managedworkspace.PathInsideOrEqual(row.Cwd, path) {
-				return "worktree_in_use"
+	h.s.todos.mu.RLock()
+	for _, td := range h.s.todos.todos {
+		for _, a := range td.Agents {
+			if td.DoneAt == nil && a.ReleasedAt == nil && a.DismissedAt == nil && a.MachineID == machine && managedworkspace.PathInsideOrEqual(a.Cwd, path) {
+				h.s.todos.mu.RUnlock()
+				return "task_open"
 			}
 		}
 	}
-	return ""
+	h.s.todos.mu.RUnlock()
+	sessions, complete, err := h.CompleteSessions(ctx, machine)
+	return managedworkspace.CheckSessionOccupancy(sessions, complete, err, path, ignoreSession)
 }
 
 func (s *Service) workspacePolicyWriter(patch taskworkspace.PolicyPatch, digestTouched bool) profileSave {
 	return func(ctx context.Context, w settings.ProfileEdit, profile storedSettings) error {
-		saved, err := s.managedWorkspace().PolicyEdit(ctx, w.Store(), patch, time.Now())
+		rows, err := s.managedWorkspace().PolicyRows(ctx, w.Store(), patch, time.Now())
 		if err != nil {
 			return err
 		}
+		rows[settingsKey] = profile
 		var digest *int
 		if digestTouched {
 			digest = profile.Value().attentionDigest
 		}
-		return w.PutWithDigest(ctx, map[string]any{settingsKey: profile, taskworkspace.RetentionSettingKey: saved}, digest)
+		return w.PutWithDigest(ctx, rows, digest)
 	}
 }
 
 func (h managedWorkspaceHost) PrepareWithMirrors(ctx context.Context, req taskworkspace.Request, inlineMirrorSupported bool, prepare func(context.Context, taskworkspace.Request) (taskworkspace.Record, error)) (taskworkspace.Record, error) {
 	return h.s.repoMirrors().PrepareWorkspace(ctx, req, inlineMirrorSupported, prepare)
 }
-
 func (h managedWorkspaceHost) NamingSettings(ctx context.Context) (workspacenaming.Rules, string, bool) {
 	cfg, ok := h.s.savedSettings(ctx)
 	return cfg.WorkspaceRules, cfg.Timezone, ok
 }
-
 func (h managedWorkspaceHost) TaskTitle(ctx context.Context, id string) (string, error) {
 	if err := h.s.ensureTodosLoaded(ctx); err != nil {
 		return "", err
 	}
-	todo, ok := h.s.todoNow(id)
-	if !ok {
-		return "", db.ErrTodoNotFound
+	if todo, ok := h.s.todoNow(id); ok {
+		return todo.Title, nil
 	}
-	return todo.Title, nil
+	return "", db.ErrTodoNotFound
 }
-
 func (h managedWorkspaceHost) TaskRepositories(ctx context.Context, id string, importLegacy bool) (repository.TaskSet, error) {
 	if importLegacy {
 		return h.s.readTodoRepositories(ctx, id)
 	}
 	return h.s.savedTodoRepositories(ctx, id)
 }
-
 func (h managedWorkspaceHost) RepositoryCatalog(ctx context.Context) (repository.Catalog, error) {
 	doc, err := h.s.repositoryDocument(ctx)
 	return doc.taskCatalog(), err

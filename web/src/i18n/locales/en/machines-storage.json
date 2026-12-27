@@ -185,5 +185,6 @@
   "git_skip_persistence_failed": "Removed on disk, but failed to update the Persona server's record",
   "git_skip_reclaim_cancelled": "Cleanup was cancelled",
   "git_skip_invalid_input": "Invalid cleanup target or option",
+  "git_skip_occupancy_unverified": "Could not verify whether open tasks or sessions still use this worktree",
   "git_skip_unknown": "Cannot reclaim ({code})"
 }

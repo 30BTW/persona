@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/settingshape"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
@@ -209,8 +210,63 @@ func TestWorkspaceReclaimPolicySettingsRoundTrip(t *testing.T) {
 	if string(view["workspace_reclaim_on_pr_merged"]) != "true" || string(view["workspace_reclaim_on_archive"]) != "true" {
 		t.Fatalf("unrelated PUT dropped switches: (%s, %s)", view["workspace_reclaim_on_pr_merged"], view["workspace_reclaim_on_archive"])
 	}
-	var saved taskworkspace.RetentionSetting
-	if ok, err := store.Setting(t.Context(), taskworkspace.RetentionSettingKey, &saved); err != nil || !ok || !saved.ReclaimOnPRMerged || !saved.ReclaimOnArchive {
-		t.Fatalf("persisted setting = %+v ok=%t err=%v", saved, ok, err)
+	var savedPolicy taskworkspace.ReclaimPolicySetting
+	if ok, err := store.Setting(t.Context(), taskworkspace.ReclaimPolicySettingKey, &savedPolicy); err != nil || !ok || !savedPolicy.ReclaimOnPRMerged || !savedPolicy.ReclaimOnArchive {
+		t.Fatalf("persisted policy setting = %+v ok=%t err=%v", savedPolicy, ok, err)
+	}
+	// Simulate an older Manager overwriting assistant.workspace_cleanup_retention
+	// with only the legacy two fields (retention + effective_since); newer policy
+	// switches stored in assistant.workspace_reclaim_policy must survive intact.
+	store.SetRaw(taskworkspace.RetentionSettingKey, []byte(`{"retention":"72h","effective_since":"2026-12-01T00:00:00Z"}`))
+	view = call(http.MethodGet, "", http.StatusOK)
+	if string(view["workspace_cleanup_retention"]) != `"72h"` || string(view["workspace_reclaim_on_pr_merged"]) != "true" || string(view["workspace_reclaim_on_archive"]) != "true" {
+		t.Fatalf("older manager retention write erased policy switches: retention=%s pr=%s archive=%s",
+			view["workspace_cleanup_retention"], view["workspace_reclaim_on_pr_merged"], view["workspace_reclaim_on_archive"])
+	}
+}
+
+type unloadedTodoStorageHub struct {
+	*batchTestHub
+	t *testing.T
+}
+
+func (h *unloadedTodoStorageHub) DeviceCall(ctx context.Context, call assistant.DeviceCall) (json.RawMessage, error) {
+	switch call.Method {
+	case "machine.storage.git":
+		return json.RawMessage(`{"machine_id":"box","managed_worktrees":[{"resource_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","resource_kind":"owned_worktree","repo_id":"app","path":"/home/dev/.herdr/worktrees/app/wt","physical_identity":"phys-1","expected_version":"ver-1","estimated_bytes":2048,"can_reclaim":true}],"workspace_object_stores":[],"repo_mirrors":[]}`), nil
+	case "sessions.list":
+		return json.RawMessage(`{"sessions":[],"incomplete":false}`), nil
+	}
+	return h.batchTestHub.DeviceCall(ctx, call)
+}
+
+func TestOwnedWorktreeOccupancyFailsClosedWhenTodosUnloaded(t *testing.T) {
+	store := &platformtest.MemStore{}
+	hub := &unloadedTodoStorageHub{
+		batchTestHub: newBatchTestHub("en", false, assistant.Device{ID: "box", Reachable: true, Online: true}),
+		t:            t,
+	}
+	// Fresh Service has todosLoaded()==false because no todo inventory has been loaded yet.
+	service := assistant.New(assistant.Options{
+		Hub:     hub,
+		Store:   func() assistant.Store { return store },
+		Modules: []modapi.Module{},
+		Logf:    safeBatchLogf(t),
+	})
+	resp := assistantHTTPRequest(t, service, http.MethodGet, "/api/v1/machines/box/storage/git", "assistant", "full", "")
+	if resp.Code != http.StatusOK {
+		t.Fatalf("storage/git = %d %s", resp.Code, resp.Body)
+	}
+	var report struct {
+		ManagedWorktrees []struct {
+			CanReclaim bool   `json:"can_reclaim"`
+			SkipReason string `json:"skip_reason"`
+		} `json:"managed_worktrees"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.ManagedWorktrees) != 1 || report.ManagedWorktrees[0].CanReclaim || report.ManagedWorktrees[0].SkipReason != "occupancy_unverified" {
+		t.Fatalf("expected fail-closed occupancy_unverified when todos are unloaded, got %+v", report.ManagedWorktrees)
 	}
 }
