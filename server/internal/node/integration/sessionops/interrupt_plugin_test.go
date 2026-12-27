@@ -40,6 +40,9 @@ func stoppable(id string, answer func(*pluginConn) (any, error)) plugin {
 	}}
 }
 
+// errBusy is an error of a plugin's own, with every field the manager may read.
+var errBusy = &rpc.Error{Code: "busy", Message: "not now", Data: json.RawMessage(`{"retry":true}`)}
+
 // away is the refusal of a node that started less than a minute ago: it takes a plugin that is not there for restarting.
 func away(name string) reply {
 	return notSent("runtime_away", i18n.T(i18n.Default, "rpc-errors.runtime_away_restarting", i18n.Args{"app": name}))
@@ -74,7 +77,7 @@ func got(t *testing.T, have, want reply, sent map[*pluginConn]int) {
 // What the manager reads for a turn running in a plugin: whether it ended or is still being cancelled, the plugin's own
 // error as it is, and a refusal that never reaches a plugin which did not declare the operation.
 func TestInterruptPluginTurn(t *testing.T) {
-	const running = `{"session_id":"` + chat + `"}`
+	const running = `{"reason":"interrupt","session_id":"` + chat + `","source":"rpc_interrupt"}`
 	for _, c := range []struct {
 		name string
 		can  bool
@@ -89,8 +92,8 @@ func TestInterruptPluginTurn(t *testing.T) {
 		{name: "still ending", can: true, says: map[string]any{"ok": true}, sent: running,
 			want: reply{result: `{"ok":true,"state":"cancelling"}`}},
 		{name: "a person's stop", can: true, says: map[string]any{"ok": true}, more: map[string]any{"interactive": true},
-			sent: `{"interactive":true,"session_id":"` + chat + `"}`, want: reply{result: `{"ok":true,"state":"cancelling"}`}},
-		{name: "refused by the plugin", can: true, err: &rpc.Error{Code: "busy", Message: "not now", Data: json.RawMessage(`{"retry":true}`)},
+			sent: `{"interactive":true,"reason":"interactive_stop","session_id":"` + chat + `","source":"user_interrupt"}`, want: reply{result: `{"ok":true,"state":"cancelling"}`}},
+		{name: "refused by the plugin", can: true, err: errBusy,
 			sent: running, want: reply{code: "busy", message: "not now", data: `{"retry":true}`}},
 		{name: "not declared", want: reply{code: "unsupported", message: "unsupported: acme 的会话不支持中断"}},
 	} {

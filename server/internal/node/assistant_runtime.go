@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/localext"
@@ -37,6 +38,7 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/telemetry"
+	"github.com/nwverse/persona/server/internal/wireids"
 	"github.com/nwverse/persona/server/internal/writeboundary"
 )
 
@@ -1294,30 +1296,27 @@ func (n *Node) assistantInterruptRuntime(ctx context.Context, id string, sourceR
 	return err
 }
 
-// interruptRuntimeTurn asks the current owner to stop just the turn. Only
-// an explicit Stop revokes the conversation's startup authorizations.
+// interruptRuntimeTurn stops just the turn, through h's own driver. Only an explicit Stop revokes startup authorizations.
 func (n *Node) interruptRuntimeTurn(ctx context.Context, h *runtimeConn, id string, interactive bool, sourceReason ...string) (bool, error) {
 	if h != nil && h.quarantined() {
 		return false, runtimeextras.ErrRuntimeQuarantined(h.label())
 	}
-	dctx := runtimeDispatchFrom(ctx)
-	if n.runtimes != nil {
-		if _, err := n.runtimes.checkDispatchCtx(h, id, isAgyDesktopSessionID(id), dctx); err != nil {
-			return false, err
-		}
+	if _, err := n.runtimes.checkDispatchCtx(h, id, isAgyDesktopSessionID(id), runtimeDispatchFrom(ctx)); err != nil {
+		return false, err
 	}
 	cctx, cancel := context.WithTimeout(ctx, runtimeCallTimeout)
 	defer cancel()
-	var out json.RawMessage
 	n.invalidateRuntimeReadFlights(id)
 	defer n.invalidateRuntimeReadFlights(id)
 	source, reason := nodekit.ResolveInterruptMeta(interactive, sourceReason...)
 	n.logf("runtime %s session.interrupt (session=%s, source=%s, reason=%s, interactive=%v)", h.id(), id, source, reason, interactive)
+	h.mu.Lock()
+	driver := h.driverHello.Driver()
+	h.mu.Unlock()
 	finishAgy := n.runtimes.agyWorkBegin(h, "session.interrupt", id)
-	err := h.peer.Call(cctx, "session.interrupt", nodekit.InterruptParams(id, interactive, source, reason), &out)
-	settled := runtimeAnswerFlag(out, "settled")
-	finishAgy(err, settled)
-	return settled, err
+	outcome, err := driver.Interrupt(cctx, agentexec.Binding{SessionID: wireids.SessionID(id)}, agentexec.InterruptRequest{Interactive: interactive, Source: source, Reason: reason})
+	finishAgy(err, outcome == agentexec.InterruptSettled)
+	return outcome == agentexec.InterruptSettled, err
 }
 
 // closeUnattestedRuntimeSession immediately terminates a runtime session that failed origin attestation or

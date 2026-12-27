@@ -730,18 +730,15 @@ func (h *runtimeConn) driverBridgeAllowed() bool {
 // attachRuntimeDriver bridges a relay-origin hello into the dynamic registry.
 // Direct/daemon/builtin conns keep native adapters; the Table gives builtins priority.
 func (rh *RuntimeHost) attachRuntimeDriver(h *runtimeConn, hello runtimeHello) {
-	if rh.remoteBridge == nil || h.peer == nil || !h.driverBridgeAllowed() {
-		return
-	}
 	// A reconnect marks this conn superseded before its async close; skip a
 	// late hello so the older lower-serial Attach cannot preempt the new owner.
 	rh.reg.mu.Lock()
-	superseded := h.superseded
+	superseded, own := h.superseded, h.driverHello
 	rh.reg.mu.Unlock()
-	if superseded {
+	if superseded || !h.driverBridgeAllowed() {
 		return
 	}
-	if _, err := rh.remoteBridge.AttachNode(remotedriver.NewNodeHello(h.peer, hello.Runtime, hello.Agent, hello.Name, hello.Caps.Start, hello.Caps.Send, hello.Caps.Interrupt, hello.Caps.Close, hello.Caps.DriverSPI, hello.Driver, h.serial).WithExtID(h.relayExt)); err != nil {
+	if _, err := rh.remoteBridge.AttachNode(own); err != nil {
 		runtimeextras.LogRuntime(rh.logger.Printf, "driver_attach_failed", hello.Runtime, h.serial, "", err)
 	}
 }

@@ -3,6 +3,7 @@ package sessionops_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net"
 	"slices"
 	"sync"
@@ -15,6 +16,7 @@ import (
 type plugin struct {
 	id     string          // the runtime id, and the agent its sessions run
 	caps   map[string]bool // what the hello declares: "start", "send", "interrupt", "close", …
+	many   bool            // names no process in its hello: several of them may be connected at once
 	answer func(c *pluginConn, method string, params json.RawMessage) (any, error)
 }
 
@@ -49,19 +51,28 @@ func (n *testNode) connect(p plugin) *pluginConn {
 	var done sync.WaitGroup
 	done.Go(func() { _ = c.peer.Serve(n.ctx, conn) })
 	n.t.Cleanup(func() { _ = conn.Close(); done.Wait() })
-	caps := map[string]bool{"driver_spi": true}
-	for name, has := range p.caps {
-		caps[name] = has
-	}
-	ctx, cancel := context.WithTimeout(n.ctx, patience)
-	defer cancel()
-	if err := c.peer.Call(ctx, "runtime.hello", map[string]any{
-		"runtime": p.id, "agent": p.id, "name": p.id, "instance": p.id + "-process", "version": "test", "caps": caps,
-		"driver": proto.DriverDescriptorWire{Version: 1, DisplayName: p.id, RuntimeID: proto.DriverRuntimeID(p.id)},
-	}, nil); err != nil {
-		n.t.Fatalf("runtime.hello: %v", err)
-	}
+	c.hello(p)
 	return c
+}
+
+// hello introduces the connection as p. A plugin may say it again on the same connection, with other capabilities. Its
+// launcher is its id: a plugin that declares "assistant" runs assistant conversations under that name.
+func (c *pluginConn) hello(p plugin) {
+	c.n.t.Helper()
+	caps := map[string]bool{"driver_spi": true}
+	maps.Copy(caps, p.caps)
+	hello := map[string]any{
+		"runtime": p.id, "agent": p.id, "name": p.id, "launcher": p.id, "version": "test", "caps": caps,
+		"driver": proto.DriverDescriptorWire{Version: 1, DisplayName: p.id, RuntimeID: proto.DriverRuntimeID(p.id)},
+	}
+	if !p.many {
+		hello["instance"] = p.id + "-process"
+	}
+	ctx, cancel := context.WithTimeout(c.n.ctx, patience)
+	defer cancel()
+	if err := c.peer.Call(ctx, "runtime.hello", hello, nil); err != nil {
+		c.n.t.Fatalf("runtime.hello: %v", err)
+	}
 }
 
 // list says which sessions run in the plugin now and waits until the manager sees them there.

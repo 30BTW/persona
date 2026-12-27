@@ -32,7 +32,8 @@ type testNode struct {
 	drivers   *agentexec.Registry // a resident node's capability registry; nil on a standalone node
 
 	mu      sync.Mutex
-	changed chan struct{} // closed at each list the node pushes, then replaced
+	asked   func(method string) // called when the node asks the manager something, before the answer; nil does nothing
+	changed chan struct{}       // closed at each list the node pushes, then replaced
 	rows    map[string]proto.Session
 }
 
@@ -82,7 +83,15 @@ func startNode(t *testing.T, drivers *agentexec.Registry) *testNode {
 	n.ctx = ctx
 	nodeEnd, hubEnd := net.Pipe()
 	n.hub = rpc.New("hub", hubEnd)
-	n.hub.OnRequest = func(context.Context, string, json.RawMessage) (any, error) { return map[string]any{}, nil }
+	n.hub.OnRequest = func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+		n.mu.Lock()
+		asked := n.asked
+		n.mu.Unlock()
+		if asked != nil {
+			asked(method)
+		}
+		return map[string]any{}, nil
+	}
 	n.hub.OnEvent = n.event
 	var done sync.WaitGroup
 	t.Cleanup(func() {
