@@ -76,13 +76,21 @@ var launchEnvName = lazyre.New(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // findLaunchFile is the launch.json for a session in dir: dir's own, else the nearest folder above it up to the
 // repository's root (or the home folder) that has one.
 func findLaunchFile(dir string) string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return ""
+	}
+	dir = filepath.Clean(dir)
 	home, _ := os.UserHomeDir()
+	if home != "" {
+		home = filepath.Clean(home)
+	}
 	for i := 0; i < 12 && dir != ""; i++ {
 		p := filepath.Join(dir, launchFile)
 		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
 			return p
 		}
-		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil || dir == home {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil || (home != "" && dir == home) {
 			return ""
 		}
 		up := filepath.Dir(dir)
@@ -163,22 +171,39 @@ func launchServer(root string, e launchEntry) previewServer {
 		s.Problem = problemNoName
 		return s
 	}
-	if p, err := strconv.Atoi(e.Port.String()); err == nil {
-		s.Port = p
-	}
+	var urlPort int
 	if u := strings.TrimSpace(e.URL); u != "" {
 		pu, err := url.Parse(u)
 		if err != nil || (pu.Scheme != "http" && pu.Scheme != "https") || !loopbackHost(pu.Hostname()) {
 			s.Problem = problemNotLocal
 			return s
 		}
-		if p, err := strconv.Atoi(pu.Port()); err == nil && s.Port == 0 {
-			s.Port = p
+		if rawURLPort := pu.Port(); rawURLPort != "" {
+			p, err := strconv.Atoi(rawURLPort)
+			if err != nil || p <= 0 || p > 65535 {
+				s.Problem = problemNoPort
+				return s
+			}
+			urlPort = p
+		} else if pu.Scheme == "https" {
+			urlPort = 443
+		} else {
+			urlPort = 80
 		}
 		s.URL = pu.String()
 	}
+	if rawPort := strings.TrimSpace(e.Port.String()); rawPort != "" {
+		p, err := strconv.Atoi(rawPort)
+		if err != nil || p <= 0 || p > 65535 {
+			s.Problem, s.Port, s.URL = problemNoPort, 0, ""
+			return s
+		}
+		s.Port = p
+	} else if urlPort > 0 {
+		s.Port = urlPort
+	}
 	if s.Port <= 0 || s.Port > 65535 {
-		s.Problem, s.Port = problemNoPort, 0
+		s.Problem, s.Port, s.URL = problemNoPort, 0, ""
 		return s
 	}
 	if exe := strings.TrimSpace(e.RuntimeExecutable); exe != "" {
@@ -212,9 +237,13 @@ var (
 // jsonc is a JSON-with-comments text (what VS Code writes launch.json as) as JSON: comments and trailing commas out,
 // strings untouched.
 func jsonc(b []byte) []byte {
+	b = bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF})
 	b = jsoncComment.ReplaceAllFunc(b, func(m []byte) []byte {
 		if m[0] == '"' {
 			return m
+		}
+		if len(m) >= 2 && m[1] == '*' {
+			return []byte{' '}
 		}
 		return nil
 	})
@@ -295,8 +324,8 @@ func Start(ctx context.Context, params json.RawMessage, panePrefix string,
 		Workspace string `json:"workspace"`
 		Kind      string `json:"kind"`
 	}
-	if err := json.Unmarshal(params, &p); err != nil || p.Cwd == "" || p.Name == "" || p.Workspace == "" {
-		return nil, errors.New("preview.start: need cwd, name and workspace")
+	if err := json.Unmarshal(params, &p); err != nil || p.Cwd == "" || !filepath.IsAbs(p.Cwd) || p.Name == "" || p.Workspace == "" {
+		return nil, errors.New("preview.start: need an absolute cwd, name and workspace")
 	}
 
 	file := findLaunchFile(filepath.Clean(p.Cwd))
