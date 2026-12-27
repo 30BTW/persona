@@ -5560,10 +5560,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // one-line layout.
   const [barShown, setBarShown] = useState(false);
   const inBarRow = barShown && !short;
-  // centred on the row where there is room for them between two equal halves (from `sm` up);
-  // a narrow row keeps them at its start, clear of the time's card
-  const wideRow = useMedia("(min-width: 640px)");
-  const centrePills = inBarRow && wideRow;
+  // centred on the row between two equal halves where the conversation is at least 680 px wide (its own width, not the
+  // window's: a side panel in a wide window is narrow, #45203); a narrower one keeps them at its start, clear of the
+  // time's card, which under 470 px drops its tokens beside the pill (RunningSpeedCard.tsx SPARE)
   const running = chromePlacements.showRunningStatusBar && session && (dockBarShown || assistantSpeedShown || canStopBackgroundRound) ? (
     <Suspense fallback={null}>
       <RunningStatusBar mid={mid} sid={sid} working={runningWorking} done={done} withdrawn={withdrawnTail}
@@ -6627,9 +6626,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
             (no box of its own otherwise), so the pill and a flyout pinned on it stay when the phone turns */}
         {(pills || running || (short && queue)) && (
           <div className={short ? "flex shrink-0 items-center gap-2" : "flex min-w-0 items-center gap-2"}>
-            {pills && centrePills && <div aria-hidden className="min-w-0 flex-1" style={{ flexBasis: 0 }} />}
+            {pills && inBarRow && <div aria-hidden className="flex-1 min-w-0 @max-[680px]:hidden" style={{ flexBasis: 0 }} />}
             {pills && <div className={short ? "shrink-0" : "contents"}>{pills}</div>}
-            {running && <div className={short ? "shrink-0" : "min-w-0 flex-1 empty:hidden"} style={pills && centrePills ? { flexBasis: 0 } : undefined}>{running}</div>}
+            {running && <div className={short ? "shrink-0" : "min-w-0 flex-1 empty:hidden"}>{running}</div>}
             {short && queue && <div className="min-w-0 flex-1">{queue}</div>}
           </div>
         )}
