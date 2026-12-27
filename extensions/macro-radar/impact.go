@@ -107,6 +107,9 @@ type AlignedOverlayPoint struct {
 }
 
 func clampImpact(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
 	if v > 3.0 {
 		v = 3.0
 	}
@@ -177,7 +180,7 @@ func parseSingleNumber(raw string) (float64, bool) {
 	}
 	s = strings.TrimSpace(s)
 	v, err := strconv.ParseFloat(s, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0, false
 	}
 	return v * mult, true
@@ -648,13 +651,14 @@ func buildMarketOverlay(markets map[string]MarketSeries, events []Event, now tim
 		}
 		val := 0.0
 		for _, pt := range ms.Points {
-			if pt.Date <= d {
-				val = pt.Close
-			} else {
+			if pt.Date > d {
 				break
 			}
+			if finitePositive(pt.Close) {
+				val = pt.Close
+			}
 		}
-		if val == 0 {
+		if val == 0 && len(ms.Points) > 0 && finitePositive(ms.Points[0].Close) {
 			val = ms.Points[0].Close
 		}
 		return val
@@ -667,7 +671,7 @@ func buildMarketOverlay(markets map[string]MarketSeries, events []Event, now tim
 	baseAS := lastKnown(marketAShare, dates[0])
 
 	pctChange := func(cur, base float64) float64 {
-		if base <= 0 || cur <= 0 {
+		if !finitePositive(cur) || !finitePositive(base) {
 			return 0
 		}
 		return round2((cur - base) / base * 100)

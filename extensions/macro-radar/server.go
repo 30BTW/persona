@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -73,6 +72,10 @@ func (a *app) serveAPI(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "min_importance 必须为 0–4 的整数")
 			return
 		}
+		if !validQueryFilter(q) {
+			writeErr(w, http.StatusBadRequest, "筛选参数含非法字符或过长")
+			return
+		}
 		f := EventFilter{
 			Days:          days,
 			IncludePast:   boolParam(q.Get("include_past")),
@@ -99,6 +102,10 @@ func (a *app) serveAPI(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "limit 必须为 1–200 的整数")
 			return
 		}
+		if !validQueryFilter(q) {
+			writeErr(w, http.StatusBadRequest, "筛选参数含非法字符或过长")
+			return
+		}
 		items := queryEvents(st.Snapshot(), cfg, now, loc, EventFilter{
 			ReleasesOnly: true,
 			PastDays:     days,
@@ -115,8 +122,17 @@ func (a *app) serveAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "recurring_rules": d.RecurringRules})
 
 	case route == "GET /impact":
+		month := strings.TrimSpace(q.Get("month"))
+		if month != "" && !validMonth(month) {
+			writeErr(w, http.StatusBadRequest, "month 必须为 YYYY-MM")
+			return
+		}
+		if region := q.Get("region"); region != "" && !validRegionCode(region) {
+			writeErr(w, http.StatusBadRequest, "region 含非法字符")
+			return
+		}
 		d := st.Snapshot()
-		monthStart := pageState{Month: strings.TrimSpace(q.Get("month"))}.activeMonth(now, loc)
+		monthStart := pageState{Month: month}.activeMonth(now, loc)
 		evs := eventsInMonth(d, cfg, loc, monthStart, normalizeRegionCode(q.Get("region")), "", false)
 		trend := buildImpactTrend(evs, loc)
 		overlay := buildMarketOverlay(d.Markets, d.Events, now, loc, 35)
@@ -134,9 +150,17 @@ func (a *app) serveAPI(w http.ResponseWriter, r *http.Request) {
 			market = marketUS10Y
 		}
 		month := strings.TrimSpace(q.Get("month"))
+		if month != "" && !validMonth(month) {
+			writeErr(w, http.StatusBadRequest, "month 必须为 YYYY-MM")
+			return
+		}
+		if !validChartMarket(market) {
+			writeErr(w, http.StatusBadRequest, "未知的 market 参数")
+			return
+		}
 		pngBytes, err := renderAnnotatedChartPNG(market, month, st.Snapshot(), now, loc)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeErr(w, http.StatusInternalServerError, a.sanitizeError(err.Error()))
 			return
 		}
 		w.Header().Set("Content-Type", "image/png")
@@ -161,7 +185,7 @@ func (a *app) serveAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		ev, err := st.UpsertEvent(in)
 		if err != nil {
-			writeStoreErr(w, err)
+			a.writeStoreErr(w, err)
 			return
 		}
 		a.notifyUpdated()
@@ -175,7 +199,7 @@ func (a *app) serveAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		ev, err := st.MutateEvent(id, func(e *Event) { e.Archived = true })
 		if err != nil {
-			writeStoreErr(w, err)
+			a.writeStoreErr(w, err)
 			return
 		}
 		a.notifyUpdated()
@@ -189,7 +213,7 @@ func (a *app) serveAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		rule, err := st.UpsertRecurring(in)
 		if err != nil {
-			writeStoreErr(w, err)
+			a.writeStoreErr(w, err)
 			return
 		}
 		a.notifyUpdated()
@@ -216,18 +240,54 @@ func (a *app) authorized(header string) bool {
 }
 
 func decodeStrict(body []byte, dst any) error {
-	if len(bytes.TrimSpace(body)) == 0 {
-		return errors.New("请求体不能为空")
+	return decodeStrictObject(body, dst)
+}
+
+// validQueryFilter validates every free-text/identifier query parameter the
+// read routes accept. Empty values are allowed; malformed values are rejected.
+func validQueryFilter(q urlValues) bool {
+	for _, key := range []string{"region", "theme", "kind", "source", "q"} {
+		v := strings.TrimSpace(q.Get(key))
+		if v == "" {
+			continue
+		}
+		if key == "region" || key == "kind" || key == "source" {
+			if !validRegionCode(v) {
+				return false
+			}
+			continue
+		}
+		if !validText(v, maxFilterRunes) {
+			return false
+		}
 	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return errors.New("JSON 解析失败：" + err.Error())
+	return true
+}
+
+// urlValues is the small subset of url.Values the validator needs.
+type urlValues interface {
+	Get(string) string
+}
+
+func validChartMarket(market string) bool {
+	switch market {
+	case marketUSEquity, marketUSBond, marketUS10Y, marketGold, marketHKEquity, marketAShare:
+		return true
+	default:
+		return false
 	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return errors.New("请求体只能包含单个 JSON 对象")
+}
+
+func (a *app) writeStoreErr(w http.ResponseWriter, err error) {
+	msg := a.sanitizeError(err.Error())
+	switch {
+	case errors.Is(err, errNotFound):
+		writeErr(w, http.StatusNotFound, msg)
+	case errors.Is(err, errBadInput):
+		writeErr(w, http.StatusBadRequest, msg)
+	default:
+		writeErr(w, http.StatusInternalServerError, msg)
 	}
-	return nil
 }
 
 func intParam(raw string, def, minV, maxV int) (int, bool) {
@@ -247,17 +307,6 @@ func boolParam(raw string) bool {
 		return true
 	default:
 		return false
-	}
-}
-
-func writeStoreErr(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, errNotFound):
-		writeErr(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, errBadInput):
-		writeErr(w, http.StatusBadRequest, err.Error())
-	default:
-		writeErr(w, http.StatusInternalServerError, err.Error())
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"sort"
 	"strings"
@@ -11,6 +12,10 @@ import (
 )
 
 const defaultYahooBaseURL = "https://query1.finance.yahoo.com/v8/finance/chart"
+
+// maxMarketPoints bounds how many daily closes one benchmark keeps, so a
+// pathological response cannot inflate storage or chart rendering.
+const maxMarketPoints = 400
 
 type benchmarkSpec struct {
 	Key    string
@@ -79,6 +84,9 @@ func (f *Fetcher) fetchMarkets(ctx context.Context, now time.Time, loc *time.Loc
 }
 
 func parseYahooSeries(spec benchmarkSpec, body []byte, stamp string, loc *time.Location) (MarketSeries, error) {
+	if err := requireJSONBody(body, "行情数据"); err != nil {
+		return MarketSeries{}, err
+	}
 	var resp yahooChartResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return MarketSeries{}, err
@@ -92,7 +100,7 @@ func parseYahooSeries(spec benchmarkSpec, body []byte, stamp string, loc *time.L
 
 	byDate := map[string]float64{}
 	for i := 0; i < len(ts) && i < len(closes); i++ {
-		if closes[i] == nil || *closes[i] <= 0 {
+		if closes[i] == nil || !finitePositive(*closes[i]) {
 			continue
 		}
 		// Convert Yahoo market timestamp cleanly to calendar date.
@@ -114,9 +122,12 @@ func parseYahooSeries(spec benchmarkSpec, body []byte, stamp string, loc *time.L
 	}
 	sort.Strings(dates)
 
-	pts := make([]MarketPoint, 0, len(dates))
+	pts := make([]MarketPoint, 0, min(len(dates), maxMarketPoints))
 	for _, d := range dates {
 		pts = append(pts, MarketPoint{Date: d, Close: byDate[d]})
+	}
+	if len(pts) > maxMarketPoints {
+		pts = pts[len(pts)-maxMarketPoints:]
 	}
 	latest := pts[len(pts)-1].Close
 	chgPct := 0.0
@@ -136,7 +147,14 @@ func parseYahooSeries(spec benchmarkSpec, body []byte, stamp string, loc *time.L
 	}, nil
 }
 
+func finitePositive(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0
+}
+
 func round2(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
 	if v >= 0 {
 		return float64(int64(v*100+0.5)) / 100
 	}

@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	connectorID    = "macroradar"
-	routineFactsID = "macro-brief"
+	connectorID      = "macroradar"
+	routineFactsID   = "macro-brief"
+	maxSettleThreads = 100
 )
 
 func (a *app) connectorHandler() ext.Handler {
@@ -28,19 +29,25 @@ func (a *app) connectorHandler() ext.Handler {
 
 // connStatus answers connector.status purely from memory (no network; hub polls every 30s).
 func (a *app) connStatus(ctx context.Context, _ wire.ConnectorParams) (wire.ConnectorStatus, error) {
-	st := a.getStore()
+	cfg, st, loc, _, token, lastErr, _ := a.atomicState()
 	if st == nil {
 		return wire.ConnectorStatus{
 			State: wire.ConnectorStateStarting,
 			Error: "宏观经济日历扩展正在初始化。",
 		}, nil
 	}
+	if loc == nil {
+		loc = time.Local
+	}
 	d := st.Snapshot()
-	cfg := a.getConfig()
 	status := wire.ConnectorStatus{
 		State:   wire.ConnectorStateOk,
 		Account: fmt.Sprintf("关注 %s · %d 个持仓主题", strings.Join(cfg.Regions, "/"), len(cfg.WatchThemes)),
 		Via:     "公开宏观日历 + 自定义催化",
+	}
+	if lastErr != "" {
+		// Status errors are never secrets and stay within a short sentence.
+		status.Error = clipRunes(redactSecrets(lastErr, token), 200)
 	}
 	if d.LastSyncAt != "" {
 		if t, err := time.Parse(time.RFC3339, d.LastSyncAt); err == nil {
@@ -111,6 +118,34 @@ func (a *app) connToolsList(ctx context.Context, _ wire.ConnectorParams) (wire.C
 	}, nil
 }
 
+func invalidToolArgs(msg string) error {
+	return &ext.Error{Code: "invalid", Message: msg}
+}
+
+type upcomingToolArgs struct {
+	Days          int    `json:"days"`
+	Region        string `json:"region"`
+	Theme         string `json:"theme"`
+	MinImportance int    `json:"min_importance"`
+	WatchOnly     bool   `json:"watch_only"`
+	CustomOnly    bool   `json:"custom_only"`
+}
+
+type recentToolArgs struct {
+	Days   int    `json:"days"`
+	Region string `json:"region"`
+	Theme  string `json:"theme"`
+}
+
+type detailToolArgs struct {
+	ID string `json:"id"`
+}
+
+type trendToolArgs struct {
+	Month  string `json:"month"`
+	Region string `json:"region"`
+}
+
 func (a *app) connToolsCall(ctx context.Context, p wire.ConnectorCallParams) (wire.ConnectorCallResult, error) {
 	st := a.getStore()
 	if st == nil {
@@ -121,18 +156,18 @@ func (a *app) connToolsCall(ctx context.Context, p wire.ConnectorCallParams) (wi
 	now := a.now()
 	loc := a.getLoc()
 
+	// Unknown tools are rejected before any argument decoding.
 	switch p.Name {
 	case connectorID + "_upcoming":
-		var args struct {
-			Days          int    `json:"days"`
-			Region        string `json:"region"`
-			Theme         string `json:"theme"`
-			MinImportance int    `json:"min_importance"`
-			WatchOnly     bool   `json:"watch_only"`
-			CustomOnly    bool   `json:"custom_only"`
+		var args upcomingToolArgs
+		if err := decodeStrictObject(p.Args, &args); err != nil {
+			return wire.ConnectorCallResult{}, invalidToolArgs(err.Error())
 		}
-		if len(p.Args) > 0 {
-			_ = json.Unmarshal(p.Args, &args)
+		if args.Region != "" && !validRegionCode(args.Region) {
+			return wire.ConnectorCallResult{}, invalidToolArgs("region 含非法字符")
+		}
+		if args.Theme != "" && !validText(args.Theme, maxFilterRunes) {
+			return wire.ConnectorCallResult{}, invalidToolArgs("theme 含非法字符或过长")
 		}
 		if args.Days <= 0 || args.Days > 180 {
 			args.Days = 14
@@ -148,13 +183,15 @@ func (a *app) connToolsCall(ctx context.Context, p wire.ConnectorCallParams) (wi
 		return wire.ConnectorCallResult{Text: formatEventsPlain(items, now, loc, fmt.Sprintf("未来 %d 天宏观与催化事件（共 %d 条）", args.Days, len(items)), 30)}, nil
 
 	case connectorID + "_recent":
-		var args struct {
-			Days   int    `json:"days"`
-			Region string `json:"region"`
-			Theme  string `json:"theme"`
+		var args recentToolArgs
+		if err := decodeStrictObject(p.Args, &args); err != nil {
+			return wire.ConnectorCallResult{}, invalidToolArgs(err.Error())
 		}
-		if len(p.Args) > 0 {
-			_ = json.Unmarshal(p.Args, &args)
+		if args.Region != "" && !validRegionCode(args.Region) {
+			return wire.ConnectorCallResult{}, invalidToolArgs("region 含非法字符")
+		}
+		if args.Theme != "" && !validText(args.Theme, maxFilterRunes) {
+			return wire.ConnectorCallResult{}, invalidToolArgs("theme 含非法字符或过长")
 		}
 		if args.Days <= 0 || args.Days > 30 {
 			args.Days = 7
@@ -168,19 +205,25 @@ func (a *app) connToolsCall(ctx context.Context, p wire.ConnectorCallParams) (wi
 		return wire.ConnectorCallResult{Text: formatEventsPlain(items, now, loc, fmt.Sprintf("近 %d 天已落地宏观数据与政策（共 %d 条）", args.Days, len(items)), 25)}, nil
 
 	case connectorID + "_detail":
-		var args struct {
-			ID string `json:"id"`
+		var args detailToolArgs
+		if err := decodeStrictObject(p.Args, &args); err != nil {
+			return wire.ConnectorCallResult{}, invalidToolArgs(err.Error())
 		}
-		if len(p.Args) > 0 {
-			_ = json.Unmarshal(p.Args, &args)
+		id := strings.TrimSpace(args.ID)
+		if !validID(id) {
+			return wire.ConnectorCallResult{}, invalidToolArgs("id 无效")
 		}
-		ev, ok := st.GetEvent(strings.TrimSpace(args.ID))
+		ev, ok := st.GetEvent(id)
 		if !ok {
-			return wire.ConnectorCallResult{Text: "未找到 ID 为 " + args.ID + " 的事件。"}, nil
+			return wire.ConnectorCallResult{Text: "未找到 ID 为 " + id + " 的事件。"}, nil
 		}
 		return wire.ConnectorCallResult{Text: formatSingleEventPlain(ev, loc)}, nil
 
 	case connectorID + "_status":
+		var args struct{}
+		if err := decodeStrictObject(p.Args, &args); err != nil {
+			return wire.ConnectorCallResult{}, invalidToolArgs(err.Error())
+		}
 		sum := summarizeData(d, cfg, now, loc)
 		var b strings.Builder
 		fmt.Fprintf(&b, "宏观经济日历状态：活跃订阅 %d 条，未来 7 天 %d 条（高影响 %d 条），关联持仓主题 %d 条，近 3 天已落地 %d 条。\n",
@@ -195,7 +238,8 @@ func (a *app) connToolsCall(ctx context.Context, p wire.ConnectorCallParams) (wi
 		}
 		for name, stat := range sum.Sources {
 			if stat.LastError != "" {
-				fmt.Fprintf(&b, "- 数据源 %s：最近失败（%s），上次成功 %s\n", name, stat.LastError, emptyFallback(stat.LastSuccess, "尚无"))
+				safeErr := clipRunes(a.sanitizeError(stat.LastError), 200)
+				fmt.Fprintf(&b, "- 数据源 %s：最近失败（%s），上次成功 %s\n", name, safeErr, emptyFallback(stat.LastSuccess, "尚无"))
 			} else {
 				fmt.Fprintf(&b, "- 数据源 %s：正常（%d 条，同步于 %s）\n", name, stat.ItemCount, emptyFallback(stat.LastSuccess, "尚无"))
 			}
@@ -203,12 +247,15 @@ func (a *app) connToolsCall(ctx context.Context, p wire.ConnectorCallParams) (wi
 		return wire.ConnectorCallResult{Text: strings.TrimSpace(b.String())}, nil
 
 	case connectorID + "_impact_trend":
-		var args struct {
-			Month  string `json:"month"`
-			Region string `json:"region"`
+		var args trendToolArgs
+		if err := decodeStrictObject(p.Args, &args); err != nil {
+			return wire.ConnectorCallResult{}, invalidToolArgs(err.Error())
 		}
-		if len(p.Args) > 0 {
-			_ = json.Unmarshal(p.Args, &args)
+		if args.Region != "" && !validRegionCode(args.Region) {
+			return wire.ConnectorCallResult{}, invalidToolArgs("region 含非法字符")
+		}
+		if strings.TrimSpace(args.Month) != "" && !validMonth(strings.TrimSpace(args.Month)) {
+			return wire.ConnectorCallResult{}, invalidToolArgs("month 必须为 YYYY-MM")
 		}
 		monthStart := pageState{Month: strings.TrimSpace(args.Month)}.activeMonth(now, loc)
 		evs := eventsInMonth(d, cfg, loc, monthStart, normalizeRegionCode(args.Region), "", false)
@@ -415,9 +462,15 @@ func (a *app) connInboxSettle(ctx context.Context, p wire.ConnectorSettleParams)
 	now := a.now().In(a.getLoc())
 	loc := a.getLoc()
 	settled := map[string]string{}
-	for _, thread := range p.Threads {
+	for i, thread := range p.Threads {
+		if i >= maxSettleThreads {
+			break
+		}
 		if strings.HasPrefix(thread, "macro_pre_") {
 			id := strings.TrimPrefix(thread, "macro_pre_")
+			if !validID(id) {
+				continue
+			}
 			ev, ok := st.GetEvent(id)
 			if !ok {
 				settled[thread] = "事件已移除"
@@ -436,6 +489,9 @@ func (a *app) connInboxSettle(ctx context.Context, p wire.ConnectorSettleParams)
 			}
 		} else if strings.HasPrefix(thread, "macro_rel_") {
 			id := strings.TrimPrefix(thread, "macro_rel_")
+			if !validID(id) {
+				continue
+			}
 			ev, ok := st.GetEvent(id)
 			if !ok {
 				settled[thread] = "事件已移除"

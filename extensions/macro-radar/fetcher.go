@@ -1,13 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -96,6 +97,9 @@ func (f *Fetcher) SyncAll(ctx context.Context, cfg Config, rules []ThemeRule, no
 	var wscnErr error
 	wscnOK := false
 	for _, win := range windows {
+		if ctx.Err() != nil {
+			break
+		}
 		items, err := f.fetchWSCN(ctx, win.start.Unix(), win.end.Unix(), cfg, rules, loc)
 		if err != nil {
 			if wscnErr == nil {
@@ -115,6 +119,9 @@ func (f *Fetcher) SyncAll(ctx context.Context, cfg Config, rules []ThemeRule, no
 		wscnStat.LastError = wscnErr.Error()
 	}
 	stats[sourceWSCN] = wscnStat
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return all, nil, stats
+	}
 
 	// 2. Secondary / fallback source: Faireconomy (ForexFactory weekly JSON).
 	if cfg.faireconomyEnabled() {
@@ -140,6 +147,9 @@ func (f *Fetcher) SyncAll(ctx context.Context, cfg Config, rules []ThemeRule, no
 		}
 		stats[sourceFaireconomy] = ffStat
 	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return all, nil, stats
+	}
 
 	// 3. Official policy feed: Federal Reserve Monetary Policy Press Releases RSS.
 	if cfg.fedRSSEnabled() {
@@ -152,6 +162,9 @@ func (f *Fetcher) SyncAll(ctx context.Context, cfg Config, rules []ThemeRule, no
 			fedStat.ItemCount = addDedup(fedItems)
 		}
 		stats[sourceFedRSS] = fedStat
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return all, nil, stats
 	}
 
 	// 4. Real market daily benchmark closes (S&P 500, TLT, US 10Y Yield, Hang Seng, Shanghai Composite).
@@ -196,6 +209,9 @@ func (f *Fetcher) fetchWSCN(ctx context.Context, startUnix, endUnix int64, cfg C
 	url := fmt.Sprintf("%s?start=%d&end=%d", strings.TrimRight(f.WSCNBaseURL, "?"), startUnix, endUnix)
 	body, err := f.doGet(ctx, url)
 	if err != nil {
+		return nil, err
+	}
+	if err := requireJSONBody(body, "华尔街见闻日历"); err != nil {
 		return nil, err
 	}
 	var resp wscnResponse
@@ -280,6 +296,9 @@ func (f *Fetcher) fetchFaireconomy(ctx context.Context, cfg Config, rules []Them
 	if err != nil {
 		return nil, err
 	}
+	if err := requireJSONBody(body, "ForexFactory 日历"); err != nil {
+		return nil, err
+	}
 	var items []faireconomyItem
 	if err := json.Unmarshal(body, &items); err != nil {
 		return nil, fmt.Errorf("解析 ForexFactory 日历失败: %w", err)
@@ -351,6 +370,9 @@ func (f *Fetcher) fetchFedRSS(ctx context.Context, rules []ThemeRule, now time.T
 	if err != nil {
 		return nil, err
 	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return nil, errors.New("美联储 RSS 返回为空")
+	}
 	var feed rssFeed
 	if err := xml.Unmarshal(body, &feed); err != nil {
 		return nil, fmt.Errorf("解析美联储 RSS 失败: %w", err)
@@ -408,13 +430,33 @@ func (f *Fetcher) doGet(ctx context.Context, url string) ([]byte, error) {
 	req.Header.Set("Accept", "application/json, application/xml, text/xml, */*")
 	resp, err := f.Client.Do(req)
 	if err != nil {
+		// On a transport/redirect error the response body can still be
+		// non-nil; close it so the connection is not leaked.
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, maxFetchBytes))
+	body, err := ext.ReadBounded(resp.Body, maxFetchBytes)
+	if err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+// requireJSONBody fails closed on an empty, whitespace-only or literal null
+// payload. An empty array/object is still valid JSON and decodes to an empty
+// result, which callers handle explicitly.
+func requireJSONBody(body []byte, what string) error {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return fmt.Errorf("%s返回为空或 null", what)
+	}
+	return nil
 }
 
 func parseRSSDate(raw string) time.Time {

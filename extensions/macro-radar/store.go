@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,6 +27,11 @@ var (
 	retentionDays = 90
 )
 
+const (
+	// maxRecurringRules bounds user-created monthly subscriptions.
+	maxRecurringRules = 60
+)
+
 // Store manages atomic persistence and thread-safe queries over macro-radar.json.
 type Store struct {
 	mu   sync.RWMutex
@@ -33,13 +39,89 @@ type Store struct {
 	loc  *time.Location
 	now  func() time.Time
 	data Data
+	// writeFn overrides the file writer so tests can inject a deterministic
+	// persistence failure without permission tricks.
+	writeFn func(path string, data []byte) error
+}
+
+// ensureRealDir rejects symlinks and non-directories before creating the data
+// directory, then re-checks the created entry so a replacement in the gap
+// cannot redirect writes elsewhere.
+func ensureRealDir(dir string) error {
+	info, err := os.Lstat(dir)
+	if err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return errors.New("扩展数据目录必须是真实目录")
+		}
+		return nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	info, err = os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return errors.New("扩展数据目录必须是真实目录")
+	}
+	return nil
+}
+
+// loadDataFile reads and validates the persisted JSON while closing the
+// symlink/size TOCTOU window: Lstat -> size -> Open -> f.Stat -> SameFile ->
+// bounded read through the open descriptor.
+func loadDataFile(path string) (Data, error) {
+	var d Data
+	lstat, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return d, os.ErrNotExist
+	}
+	if err != nil {
+		return d, err
+	}
+	if lstat.Mode()&os.ModeSymlink != 0 || !lstat.Mode().IsRegular() {
+		return d, errCorrupt
+	}
+	if lstat.Size() > maxStoreBytes {
+		return d, errCorrupt
+	}
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return d, os.ErrNotExist
+	}
+	if err != nil {
+		return d, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return d, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxStoreBytes || !os.SameFile(lstat, info) {
+		return d, errCorrupt
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxStoreBytes+1))
+	if err != nil {
+		return d, err
+	}
+	if len(raw) > maxStoreBytes {
+		return d, errCorrupt
+	}
+	if err := decodeStoredData(raw, &d); err != nil {
+		return d, err
+	}
+	return d, nil
 }
 
 func openStore(dir string, loc *time.Location, nowFn func() time.Time) (*Store, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, errors.New("扩展数据目录为空")
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := ensureRealDir(dir); err != nil {
 		return nil, err
 	}
 	if loc == nil {
@@ -53,7 +135,7 @@ func openStore(dir string, loc *time.Location, nowFn func() time.Time) (*Store, 
 		loc:  loc,
 		now:  nowFn,
 	}
-	raw, err := os.ReadFile(s.path)
+	d, err := loadDataFile(s.path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		s.data = seedInitialData(loc, nowFn())
@@ -63,10 +145,6 @@ func openStore(dir string, loc *time.Location, nowFn func() time.Time) (*Store, 
 	case err != nil:
 		return nil, err
 	default:
-		var d Data
-		if err := json.Unmarshal(raw, &d); err != nil {
-			return nil, fmt.Errorf("%w: %v", errCorrupt, err)
-		}
 		if d.SchemaVersion == 0 {
 			d.SchemaVersion = schemaVersion
 		}
@@ -107,7 +185,23 @@ func (s *Store) saveLocked() error {
 		return err
 	}
 	b = append(b, '\n')
+	if s.writeFn != nil {
+		return s.writeFn(s.path, b)
+	}
 	return pluginkit.WriteFileAtomic(s.path, b, 0o600)
+}
+
+// commitLocked runs mutate against the in-memory state and persists it. When
+// the write fails it restores the pre-mutation snapshot so memory never diverges
+// from the last durable file. The caller must hold s.mu.
+func (s *Store) commitLocked(mutate func()) error {
+	backup := cloneData(s.data)
+	mutate()
+	if err := s.saveLocked(); err != nil {
+		s.data = backup
+		return err
+	}
+	return nil
 }
 
 func (s *Store) Snapshot() Data {
@@ -121,6 +215,13 @@ func cloneData(d Data) Data {
 	out.Events = make([]Event, len(d.Events))
 	for i, ev := range d.Events {
 		ev.Themes = append([]string(nil), ev.Themes...)
+		// Deep-copy optional impact pointers so a rolled-back snapshot cannot
+		// share a mutated float with the live state.
+		ev.USEquityImpact = copyFloatPtr(ev.USEquityImpact)
+		ev.USBondImpact = copyFloatPtr(ev.USBondImpact)
+		ev.GoldImpact = copyFloatPtr(ev.GoldImpact)
+		ev.HKEquityImpact = copyFloatPtr(ev.HKEquityImpact)
+		ev.AShareImpact = copyFloatPtr(ev.AShareImpact)
 		out.Events[i] = ev
 	}
 	out.RecurringRules = make([]RecurringRule, len(d.RecurringRules))
@@ -145,6 +246,14 @@ func cloneData(d Data) Data {
 	return out
 }
 
+func copyFloatPtr(p *float64) *float64 {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
 // MergeSynced merges freshly fetched events and market series while preserving
 // custom/recurring events and user customizations (Pinned, Muted, Archived, Note, Impact overrides).
 func (s *Store) MergeSynced(fetched []Event, markets map[string]MarketSeries, sourceStats map[string]SourceSync) (added int, updated int, err error) {
@@ -154,99 +263,100 @@ func (s *Store) MergeSynced(fetched []Event, markets map[string]MarketSeries, so
 	now := s.now().In(s.loc)
 	stamp := now.Format(time.RFC3339)
 
-	byID := make(map[string]int, len(s.data.Events))
-	for i, ev := range s.data.Events {
-		byID[ev.ID] = i
-	}
-
-	for _, incoming := range fetched {
-		incoming.Region = normalizeRegionCode(incoming.Region)
-		incoming.Kind = normalizeKind(incoming.Kind)
-		incoming.URL = sanitizeHTTPS(incoming.URL)
-		incoming.Themes = tagThemes(incoming.Title, incoming.Note, incoming.Region, incoming.Themes, s.data.ThemeRules)
-		if incoming.UpdatedAt == "" {
-			incoming.UpdatedAt = stamp
+	err = s.commitLocked(func() {
+		byID := make(map[string]int, len(s.data.Events))
+		for i, ev := range s.data.Events {
+			byID[ev.ID] = i
 		}
-		if idx, ok := byID[incoming.ID]; ok {
-			cur := s.data.Events[idx]
-			changed := cur.Actual != incoming.Actual ||
-				cur.Forecast != incoming.Forecast ||
-				cur.Previous != incoming.Previous ||
-				cur.ScheduledAt != incoming.ScheduledAt ||
-				cur.Title != incoming.Title ||
-				cur.Importance != incoming.Importance
-			// Preserve user overrides.
-			incoming.Pinned = cur.Pinned
-			incoming.Muted = cur.Muted
-			incoming.Archived = cur.Archived
-			incoming.USEquityImpact = cur.USEquityImpact
-			incoming.USBondImpact = cur.USBondImpact
-			incoming.GoldImpact = cur.GoldImpact
-			incoming.HKEquityImpact = cur.HKEquityImpact
-			incoming.AShareImpact = cur.AShareImpact
-			if strings.TrimSpace(cur.ImpactNote) != "" {
-				incoming.ImpactNote = cur.ImpactNote
-			}
-			if strings.TrimSpace(cur.Note) != "" {
-				incoming.Note = cur.Note
-			}
-			// Keep any manually added themes too.
-			incoming.Themes = tagThemes(incoming.Title, incoming.Note, incoming.Region, append(cur.Themes, incoming.Themes...), s.data.ThemeRules)
-			s.data.Events[idx] = incoming
-			if changed {
-				updated++
-			}
-		} else {
-			s.data.Events = append(s.data.Events, incoming)
-			byID[incoming.ID] = len(s.data.Events) - 1
-			added++
-		}
-	}
 
-	// Ensure recurring rules stay materialized for upcoming months.
-	materializeRecurring(&s.data, now, s.loc)
-
-	// Prune stale unpinned synced events older than retentionDays.
-	cutoff := now.AddDate(0, 0, -retentionDays)
-	kept := s.data.Events[:0]
-	for _, ev := range s.data.Events {
-		if !ev.isCustomOrRecurring() && !ev.Pinned {
-			st := ev.scheduledTime(s.loc)
-			if !st.IsZero() && st.Before(cutoff) {
-				continue
+		for _, incoming := range fetched {
+			incoming.Region = normalizeRegionCode(incoming.Region)
+			incoming.Kind = normalizeKind(incoming.Kind)
+			incoming.URL = sanitizeHTTPS(incoming.URL)
+			incoming.Themes = tagThemes(incoming.Title, incoming.Note, incoming.Region, incoming.Themes, s.data.ThemeRules)
+			if incoming.UpdatedAt == "" {
+				incoming.UpdatedAt = stamp
+			}
+			if idx, ok := byID[incoming.ID]; ok {
+				cur := s.data.Events[idx]
+				changed := cur.Actual != incoming.Actual ||
+					cur.Forecast != incoming.Forecast ||
+					cur.Previous != incoming.Previous ||
+					cur.ScheduledAt != incoming.ScheduledAt ||
+					cur.Title != incoming.Title ||
+					cur.Importance != incoming.Importance
+				// Preserve user overrides.
+				incoming.Pinned = cur.Pinned
+				incoming.Muted = cur.Muted
+				incoming.Archived = cur.Archived
+				incoming.USEquityImpact = cur.USEquityImpact
+				incoming.USBondImpact = cur.USBondImpact
+				incoming.GoldImpact = cur.GoldImpact
+				incoming.HKEquityImpact = cur.HKEquityImpact
+				incoming.AShareImpact = cur.AShareImpact
+				if strings.TrimSpace(cur.ImpactNote) != "" {
+					incoming.ImpactNote = cur.ImpactNote
+				}
+				if strings.TrimSpace(cur.Note) != "" {
+					incoming.Note = cur.Note
+				}
+				// Keep any manually added themes too.
+				incoming.Themes = tagThemes(incoming.Title, incoming.Note, incoming.Region, append(cur.Themes, incoming.Themes...), s.data.ThemeRules)
+				s.data.Events[idx] = incoming
+				if changed {
+					updated++
+				}
+			} else {
+				s.data.Events = append(s.data.Events, incoming)
+				byID[incoming.ID] = len(s.data.Events) - 1
+				added++
 			}
 		}
-		kept = append(kept, ev)
-	}
-	s.data.Events = kept
 
-	if s.data.Sources == nil {
-		s.data.Sources = map[string]SourceSync{}
-	}
-	if s.data.Markets == nil {
-		s.data.Markets = map[string]MarketSeries{}
-	}
-	for k, ms := range markets {
-		if len(ms.Points) > 0 {
-			s.data.Markets[k] = ms
-		}
-	}
-	anySuccess := false
-	for name, stat := range sourceStats {
-		prev := s.data.Sources[name]
-		if stat.LastSuccess == "" && prev.LastSuccess != "" {
-			stat.LastSuccess = prev.LastSuccess
-		}
-		if stat.LastError == "" && stat.LastSuccess != "" {
-			anySuccess = true
-		}
-		s.data.Sources[name] = stat
-	}
-	if anySuccess {
-		s.data.LastSyncAt = stamp
-	}
+		// Ensure recurring rules stay materialized for upcoming months.
+		materializeRecurring(&s.data, now, s.loc)
 
-	return added, updated, s.saveLocked()
+		// Prune stale unpinned synced events older than retentionDays.
+		cutoff := now.AddDate(0, 0, -retentionDays)
+		kept := s.data.Events[:0]
+		for _, ev := range s.data.Events {
+			if !ev.isCustomOrRecurring() && !ev.Pinned {
+				st := ev.scheduledTime(s.loc)
+				if !st.IsZero() && st.Before(cutoff) {
+					continue
+				}
+			}
+			kept = append(kept, ev)
+		}
+		s.data.Events = kept
+
+		if s.data.Sources == nil {
+			s.data.Sources = map[string]SourceSync{}
+		}
+		if s.data.Markets == nil {
+			s.data.Markets = map[string]MarketSeries{}
+		}
+		for k, ms := range markets {
+			if len(ms.Points) > 0 {
+				s.data.Markets[k] = ms
+			}
+		}
+		anySuccess := false
+		for name, stat := range sourceStats {
+			prev := s.data.Sources[name]
+			if stat.LastSuccess == "" && prev.LastSuccess != "" {
+				stat.LastSuccess = prev.LastSuccess
+			}
+			if stat.LastError == "" && stat.LastSuccess != "" {
+				anySuccess = true
+			}
+			s.data.Sources[name] = stat
+		}
+		if anySuccess {
+			s.data.LastSyncAt = stamp
+		}
+	})
+	return added, updated, err
 }
 
 // CustomEventInput is used by both the UI form and the assistant local HTTP API.
@@ -284,6 +394,32 @@ func (s *Store) UpsertEvent(in CustomEventInput) (Event, error) {
 
 	now := s.now().In(s.loc)
 	stamp := now.Format(time.RFC3339)
+
+	if strings.TrimSpace(in.ID) != "" && !validID(in.ID) {
+		return Event{}, fmt.Errorf("%w: id 含非法字符或过长", errBadInput)
+	}
+	if in.Title != "" && !validText(strings.TrimSpace(in.Title), 160) {
+		return Event{}, fmt.Errorf("%w: title 含非法字符或过长", errBadInput)
+	}
+	if in.Note != nil && !validText(strings.TrimSpace(*in.Note), 1200) {
+		return Event{}, fmt.Errorf("%w: note 含非法字符或过长", errBadInput)
+	}
+	if in.ImpactNote != nil && !validText(strings.TrimSpace(*in.ImpactNote), maxImpactNoteRunes) {
+		return Event{}, fmt.Errorf("%w: impact_note 含非法字符或过长", errBadInput)
+	}
+	if in.Region != "" && !validRegionCode(in.Region) {
+		return Event{}, fmt.Errorf("%w: region 含非法字符", errBadInput)
+	}
+	for _, th := range in.Themes {
+		if !validText(strings.TrimSpace(th), maxThemeRunes) {
+			return Event{}, fmt.Errorf("%w: 主题含非法字符或过长", errBadInput)
+		}
+	}
+	for _, ptr := range []*string{in.Actual, in.Forecast, in.Previous, in.Unit} {
+		if ptr != nil && !validText(strings.TrimSpace(*ptr), 80) {
+			return Event{}, fmt.Errorf("%w: 数值字段含非法字符或过长", errBadInput)
+		}
+	}
 
 	idx := -1
 	if strings.TrimSpace(in.ID) != "" {
@@ -446,12 +582,13 @@ func (s *Store) UpsertEvent(in CustomEventInput) (Event, error) {
 	}
 	ev.UpdatedAt = stamp
 
-	if idx >= 0 {
-		s.data.Events[idx] = ev
-	} else {
-		s.data.Events = append(s.data.Events, ev)
-	}
-	if err := s.saveLocked(); err != nil {
+	if err := s.commitLocked(func() {
+		if idx >= 0 {
+			s.data.Events[idx] = ev
+		} else {
+			s.data.Events = append(s.data.Events, ev)
+		}
+	}); err != nil {
 		return Event{}, err
 	}
 	return ev, nil
@@ -459,14 +596,19 @@ func (s *Store) UpsertEvent(in CustomEventInput) (Event, error) {
 
 // MutateEvent applies a small mutation (pin/mute/archive) by ID.
 func (s *Store) MutateEvent(id string, fn func(*Event)) (Event, error) {
+	if !validID(id) {
+		return Event{}, fmt.Errorf("%w: id 含非法字符或过长", errBadInput)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.data.Events {
 		if s.data.Events[i].ID == id {
-			fn(&s.data.Events[i])
-			s.data.Events[i].UpdatedAt = s.now().In(s.loc).Format(time.RFC3339)
-			ev := s.data.Events[i]
-			if err := s.saveLocked(); err != nil {
+			var ev Event
+			if err := s.commitLocked(func() {
+				fn(&s.data.Events[i])
+				s.data.Events[i].UpdatedAt = s.now().In(s.loc).Format(time.RFC3339)
+				ev = s.data.Events[i]
+			}); err != nil {
 				return Event{}, err
 			}
 			return ev, nil
@@ -484,6 +626,29 @@ func (s *Store) UpsertRecurring(r RecurringRule) (RecurringRule, error) {
 	r.Title = strings.TrimSpace(r.Title)
 	if r.Title == "" && r.ID == "" {
 		return RecurringRule{}, fmt.Errorf("%w: title 不能为空", errBadInput)
+	}
+	if r.ID != "" && !validID(r.ID) {
+		return RecurringRule{}, fmt.Errorf("%w: id 含非法字符或过长", errBadInput)
+	}
+	if !validText(r.Title, 160) {
+		return RecurringRule{}, fmt.Errorf("%w: title 含非法字符或过长", errBadInput)
+	}
+	if !validText(r.Note, 1200) {
+		return RecurringRule{}, fmt.Errorf("%w: note 含非法字符或过长", errBadInput)
+	}
+	for _, th := range r.Themes {
+		if !validText(strings.TrimSpace(th), maxThemeRunes) {
+			return RecurringRule{}, fmt.Errorf("%w: 主题含非法字符或过长", errBadInput)
+		}
+	}
+	if r.DayOfMonth < -1 || r.DayOfMonth > 31 {
+		return RecurringRule{}, fmt.Errorf("%w: day_of_month 必须为 -1 或 1–31", errBadInput)
+	}
+	if r.Hour < 0 || r.Hour > 23 || r.Minute < 0 || r.Minute > 59 {
+		return RecurringRule{}, fmt.Errorf("%w: 时间必须为合法 HH:MM", errBadInput)
+	}
+	if r.Region != "" && !validRegionCode(r.Region) {
+		return RecurringRule{}, fmt.Errorf("%w: region 含非法字符", errBadInput)
 	}
 	idx := -1
 	if r.ID != "" {
@@ -518,9 +683,11 @@ func (s *Store) UpsertRecurring(r RecurringRule) (RecurringRule, error) {
 			cur.Themes = r.Themes
 		}
 		cur.Enabled = r.Enabled
-		s.data.RecurringRules[idx] = cur
 		r = cur
 	} else {
+		if len(s.data.RecurringRules) >= maxRecurringRules {
+			return RecurringRule{}, fmt.Errorf("%w: 周期订阅最多 %d 条", errBadInput, maxRecurringRules)
+		}
 		if r.ID == "" {
 			r.ID = slugID(r.Title)
 		}
@@ -540,27 +707,37 @@ func (s *Store) UpsertRecurring(r RecurringRule) (RecurringRule, error) {
 			r.Hour = 9
 		}
 		r.Themes = tagThemes(r.Title, r.Note, r.Region, r.Themes, s.data.ThemeRules)
-		s.data.RecurringRules = append(s.data.RecurringRules, r)
 	}
 
-	materializeRecurring(&s.data, s.now(), s.loc)
-	if err := s.saveLocked(); err != nil {
+	if err := s.commitLocked(func() {
+		if idx >= 0 {
+			s.data.RecurringRules[idx] = r
+		} else {
+			s.data.RecurringRules = append(s.data.RecurringRules, r)
+		}
+		materializeRecurring(&s.data, s.now(), s.loc)
+	}); err != nil {
 		return RecurringRule{}, err
 	}
 	return r, nil
 }
 
 func (s *Store) ToggleRecurring(id string) (RecurringRule, error) {
+	if !validID(id) {
+		return RecurringRule{}, fmt.Errorf("%w: id 含非法字符或过长", errBadInput)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.data.RecurringRules {
 		if s.data.RecurringRules[i].ID == id {
-			s.data.RecurringRules[i].Enabled = !s.data.RecurringRules[i].Enabled
-			r := s.data.RecurringRules[i]
-			if r.Enabled {
-				materializeRecurring(&s.data, s.now(), s.loc)
-			}
-			if err := s.saveLocked(); err != nil {
+			var r RecurringRule
+			if err := s.commitLocked(func() {
+				s.data.RecurringRules[i].Enabled = !s.data.RecurringRules[i].Enabled
+				r = s.data.RecurringRules[i]
+				if r.Enabled {
+					materializeRecurring(&s.data, s.now(), s.loc)
+				}
+			}); err != nil {
 				return RecurringRule{}, err
 			}
 			return r, nil

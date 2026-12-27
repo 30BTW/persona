@@ -78,6 +78,9 @@ func (a *app) serveChartImage(ctx context.Context, r *ext.ImageRequest) (*wire.U
 		return nil, fmt.Errorf("扩展尚未初始化")
 	}
 	ref := strings.TrimSpace(r.Ref)
+	if !validID(ref) || len(ref) > 256 {
+		return nil, fmt.Errorf("无效图表引用")
+	}
 	marketKey := marketUS10Y
 	switch {
 	case strings.HasPrefix(ref, "chart_us_equity"):
@@ -91,7 +94,7 @@ func (a *app) serveChartImage(ctx context.Context, r *ext.ImageRequest) (*wire.U
 	case strings.HasPrefix(ref, "chart_a_share"):
 		marketKey = marketAShare
 	default:
-		return nil, fmt.Errorf("未知图表引用: %s", ref)
+		return nil, fmt.Errorf("未知图表引用")
 	}
 	monthStr := parseChartMonthFromRef(ref)
 	pngBytes, err := renderAnnotatedChartPNG(marketKey, monthStr, st.Snapshot(), a.now(), a.getLoc())
@@ -111,6 +114,39 @@ func (ps pageState) activeMonth(now time.Time, loc *time.Location) time.Time {
 	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, loc)
 }
 
+// normalizePageState clamps a client-supplied UI state to safe, known values.
+// State is not persisted, but an overlong or malformed field must never reach
+// substring slicing or navigation logic and panic the render.
+func normalizePageState(ps pageState) pageState {
+	if ps.Month != "" && !validMonth(ps.Month) {
+		ps.Month = ""
+	}
+	if ps.SelectedDay != "" && !validDay(ps.SelectedDay) {
+		ps.SelectedDay = ""
+	}
+	if ps.Region != "" && !validRegionCode(ps.Region) {
+		ps.Region = ""
+	}
+	if ps.ID != "" && !validID(ps.ID) {
+		ps.ID = ""
+	}
+	if ps.Q != "" {
+		if validText(ps.Q, maxFilterRunes) {
+			ps.Q = strings.TrimSpace(ps.Q)
+		} else {
+			ps.Q = ""
+		}
+	}
+	switch ps.Page {
+	case "detail", "edit":
+	default:
+		ps.Page = ""
+	}
+	ps.Tab = ps.activeTab()
+	ps.ChartMode = ps.activeChartMode()
+	return ps
+}
+
 var weekdayShortZH = [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
 
 func weekdayZH(w time.Weekday) string {
@@ -120,6 +156,7 @@ func weekdayZH(w time.Weekday) string {
 func (a *app) renderHome(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
 	var ps pageState
 	_ = r.DecodeState(&ps)
+	ps = normalizePageState(ps)
 	st := a.getStore()
 	if st == nil {
 		return msgView("扩展尚未初始化"), nil
@@ -135,7 +172,7 @@ func (a *app) renderHome(ctx context.Context, r *ext.UIRequest) (*wire.View, err
 	case "edit":
 		return a.renderEdit(d, ps, now, loc, r.UIVersion), nil
 	default:
-		return a.renderDashboard(d, cfg, ps, now, loc, r.UIVersion), nil
+		return a.renderDashboard(d, cfg, ps, now, loc, r.UIVersion, r.Locale), nil
 	}
 }
 
@@ -221,7 +258,7 @@ func (a *app) renderOverviewCard(ctx context.Context, r *ext.UIRequest) (*wire.V
 	return &wire.View{RefreshAfter: 300, Sections: sections}, nil
 }
 
-func (a *app) renderDashboard(d Data, cfg Config, ps pageState, now time.Time, loc *time.Location, uiVersion int) *wire.View {
+func (a *app) renderDashboard(d Data, cfg Config, ps pageState, now time.Time, loc *time.Location, uiVersion int, locale string) *wire.View {
 	localNow := now.In(loc)
 	todayStart := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc)
 	todayStr := todayStart.Format("2006-01-02")
@@ -364,7 +401,7 @@ func (a *app) renderDashboard(d Data, cfg Config, ps pageState, now time.Time, l
 			if ps.SelectedDay != "" {
 				gridItems = append(gridItems, wire.Component{
 					Type:   wire.ComponentButton,
-					Title:  fmt.Sprintf("显示 %s 全部日程（当前已筛选 %s）", monthTitle, ps.SelectedDay[5:]),
+					Title:  fmt.Sprintf("显示 %s 全部日程（当前已筛选 %s）", monthTitle, shortDateMD(ps.SelectedDay)),
 					Action: &wire.Action{ID: "clear_day"},
 				})
 			}
@@ -471,7 +508,7 @@ func (a *app) renderDashboard(d Data, cfg Config, ps pageState, now time.Time, l
 					break
 				}
 				tRows = append(tRows, []string{
-					dr.Event.Date[5:],
+					shortDateMD(dr.Event.Date),
 					truncateRunes(dr.Event.Title, 12),
 					signedScore(dr.Assessment.USEquity),
 					signedScore(dr.Assessment.USBond),
@@ -549,8 +586,13 @@ func (a *app) renderDashboard(d Data, cfg Config, ps pageState, now time.Time, l
 		sections = append(sections, buildEventSection("自定义与周期催化时间线（未来 1 年）", customEvents, cfg, todayStart, loc, 30))
 
 		if len(d.RecurringRules) > 0 {
-			recItems := make([]wire.Component, 0, len(d.RecurringRules))
-			for _, rule := range d.RecurringRules {
+			const maxUIRecurringRules = 20
+			shownRules := min(len(d.RecurringRules), maxUIRecurringRules)
+			recItems := make([]wire.Component, 0, shownRules)
+			for i, rule := range d.RecurringRules {
+				if i >= maxUIRecurringRules {
+					break
+				}
 				dayDesc := fmt.Sprintf("每月 %d 日", rule.DayOfMonth)
 				if rule.DayOfMonth <= 0 {
 					dayDesc = "每月最后一日"
@@ -573,9 +615,13 @@ func (a *app) renderDashboard(d Data, cfg Config, ps pageState, now time.Time, l
 					Action:   &wire.Action{ID: "toggle_rec:" + rule.ID},
 				})
 			}
+			recFooter := "启用后自动滚动生成当月及未来 2 个月的日程实例。"
+			if len(d.RecurringRules) > maxUIRecurringRules {
+				recFooter += " " + uiText(locale, "recurring_limit", maxUIRecurringRules)
+			}
 			sections = append(sections, wire.Section{
 				Title:  "月度周期订阅规则（点击切换启停）",
-				Footer: "启用后自动滚动生成当月及未来 2 个月的日程实例。",
+				Footer: recFooter,
 				Items:  recItems,
 			})
 		}
@@ -601,7 +647,7 @@ func (a *app) renderDashboard(d Data, cfg Config, ps pageState, now time.Time, l
 					break
 				}
 				tblRows = append(tblRows, []string{
-					ev.Date[5:],
+					shortDateMD(ev.Date),
 					regionLabel(ev.Region),
 					truncateRunes(ev.Title, 24),
 					emptyFallback(ev.Actual+ev.Unit, "已发布"),
@@ -1309,6 +1355,7 @@ func (a *app) renderEdit(d Data, ps pageState, now time.Time, loc *time.Location
 func (a *app) homeAction(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
 	var ps pageState
 	_ = r.DecodeState(&ps)
+	ps = normalizePageState(ps)
 	st := a.getStore()
 	if st == nil {
 		return &wire.ActionResult{Toast: "扩展尚未初始化"}, nil
@@ -1380,6 +1427,10 @@ func (a *app) homeAction(ctx context.Context, r *ext.UIRequest) (*wire.ActionRes
 
 	case strings.HasPrefix(r.Action, "select_day:"):
 		day := strings.TrimPrefix(r.Action, "select_day:")
+		if !validDay(day) {
+			r.State = ext.EncodeState(ps)
+			return nil, nil
+		}
 		if ps.SelectedDay == day {
 			ps.SelectedDay = ""
 		} else {
@@ -1412,7 +1463,7 @@ func (a *app) homeAction(ctx context.Context, r *ext.UIRequest) (*wire.ActionRes
 		id := strings.TrimPrefix(r.Action, "toggle_rec:")
 		rule, err := st.ToggleRecurring(id)
 		if err != nil {
-			return &wire.ActionResult{Toast: err.Error()}, nil
+			return &wire.ActionResult{Toast: a.sanitizeError(err.Error())}, nil
 		}
 		a.notifyUpdated()
 		stateText := "已暂停"
@@ -1424,7 +1475,7 @@ func (a *app) homeAction(ctx context.Context, r *ext.UIRequest) (*wire.ActionRes
 	case r.Action == "toggle_pin":
 		ev, err := st.MutateEvent(ps.ID, func(e *Event) { e.Pinned = !e.Pinned })
 		if err != nil {
-			return &wire.ActionResult{Toast: err.Error()}, nil
+			return &wire.ActionResult{Toast: a.sanitizeError(err.Error())}, nil
 		}
 		a.notifyUpdated()
 		if ev.Pinned {
@@ -1435,7 +1486,7 @@ func (a *app) homeAction(ctx context.Context, r *ext.UIRequest) (*wire.ActionRes
 	case r.Action == "toggle_mute":
 		ev, err := st.MutateEvent(ps.ID, func(e *Event) { e.Muted = !e.Muted })
 		if err != nil {
-			return &wire.ActionResult{Toast: err.Error()}, nil
+			return &wire.ActionResult{Toast: a.sanitizeError(err.Error())}, nil
 		}
 		a.notifyUpdated()
 		if ev.Muted {
@@ -1445,7 +1496,7 @@ func (a *app) homeAction(ctx context.Context, r *ext.UIRequest) (*wire.ActionRes
 
 	case r.Action == "archive_event":
 		if _, err := st.MutateEvent(ps.ID, func(e *Event) { e.Archived = true }); err != nil {
-			return &wire.ActionResult{Toast: err.Error()}, nil
+			return &wire.ActionResult{Toast: a.sanitizeError(err.Error())}, nil
 		}
 		a.notifyUpdated()
 		return &wire.ActionResult{Pop: true, Toast: "已归档"}, nil
@@ -1519,7 +1570,7 @@ func (a *app) homeAction(ctx context.Context, r *ext.UIRequest) (*wire.ActionRes
 			in.Themes = themes
 		}
 		if _, err := st.UpsertEvent(in); err != nil {
-			return &wire.ActionResult{Toast: err.Error()}, nil
+			return &wire.ActionResult{Toast: a.sanitizeError(err.Error())}, nil
 		}
 		a.notifyUpdated()
 		return &wire.ActionResult{Pop: true, Toast: "已保存订阅"}, nil

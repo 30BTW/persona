@@ -5,12 +5,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/nwverse/persona-extensions/pluginkit"
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -19,18 +21,29 @@ import (
 
 const assistantContributionID = "macro-radar"
 
+// hubNotifier is the subset of *ext.Hub this extension calls. Keeping it as an
+// interface and only assigning a non-nil concrete pointer prevents a typed-nil
+// *ext.Hub from satisfying the interface and panicking on method calls.
+type hubNotifier interface {
+	Invalidate(string) error
+	ConnectorChanged(string, string) error
+	Badge(string, string, string) error
+}
+
 type app struct {
 	mu          sync.RWMutex
 	cfg         Config
 	store       *Store
 	fetcher     *Fetcher
-	hub         *ext.Hub
+	hub         hubNotifier
 	loc         *time.Location
 	dataDir     string
 	token       string
 	socket      string
 	now         func() time.Time
 	disableAuto bool // tests can disable background polling
+	gen         uint64
+	lastSyncErr string
 }
 
 func newApp() *app {
@@ -45,6 +58,9 @@ func newApp() *app {
 func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
 	cfg := defaultConfig()
 	if err := in.Config(&cfg); err != nil {
+		// A rejected configuration must not leave the previous store, hub or
+		// credential live. Close idle transports so no old connection remains.
+		a.resetRuntime()
 		return nil, err
 	}
 	cfg = cfg.normalized()
@@ -54,6 +70,7 @@ func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]
 		dir = strings.TrimSpace(ext.Env().Data)
 	}
 	if dir == "" {
+		a.resetRuntime()
 		return nil, errors.New("扩展数据目录不可用")
 	}
 
@@ -67,6 +84,7 @@ func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]
 	}
 
 	if err := a.setup(dir, loc, cfg, hub); err != nil {
+		a.resetRuntime()
 		return nil, err
 	}
 
@@ -75,6 +93,21 @@ func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]
 		go a.syncLoop(ctx)
 	}
 	return nil, nil
+}
+
+// resetRuntime drops every in-memory runtime handle and invalidates any
+// in-flight generation. Idle HTTP connections are closed outside the lock.
+func (a *app) resetRuntime() {
+	a.mu.Lock()
+	old := a.fetcher
+	a.store = nil
+	a.hub = nil
+	a.lastSyncErr = ""
+	a.gen++
+	a.mu.Unlock()
+	if old != nil && old.Client != nil {
+		old.Client.CloseIdleConnections()
+	}
 }
 
 func (a *app) setup(dir string, loc *time.Location, cfg Config, hub *ext.Hub) error {
@@ -86,15 +119,35 @@ func (a *app) setup(dir string, loc *time.Location, cfg Config, hub *ext.Hub) er
 	if err != nil {
 		return err
 	}
+	var notifier hubNotifier
+	if hub != nil {
+		notifier = hub
+	}
 	a.mu.Lock()
 	a.store = st
 	a.dataDir = dir
 	a.token = tok
 	a.loc = loc
 	a.cfg = cfg.normalized()
-	a.hub = hub
+	a.hub = notifier
+	a.lastSyncErr = ""
+	a.gen++
 	a.mu.Unlock()
 	return nil
+}
+
+func (a *app) currentGeneration() uint64 {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.gen
+}
+
+// atomicState reads every runtime handle under a single lock so status and
+// notifications never observe a half-replaced generation.
+func (a *app) atomicState() (cfg Config, st *Store, loc *time.Location, hub hubNotifier, token, lastErr string, gen uint64) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.cfg, a.store, a.loc, a.hub, a.token, a.lastSyncErr, a.gen
 }
 
 func (a *app) getStore() *Store {
@@ -163,6 +216,7 @@ func (a *app) syncNow(ctx context.Context) (int, int, map[string]SourceSync) {
 	if st == nil || a.fetcher == nil {
 		return 0, 0, nil
 	}
+	gen := a.currentGeneration()
 	d := st.Snapshot()
 	cfg := a.getConfig()
 	now := a.now()
@@ -172,11 +226,59 @@ func (a *app) syncNow(ctx context.Context) (int, int, map[string]SourceSync) {
 	defer cancel()
 
 	fetched, markets, stats := a.fetcher.SyncAll(syncCtx, cfg, d.ThemeRules, now, loc)
+
+	// A caller cancellation (shutdown or re-init) must not be persisted as a
+	// source failure or merged into state. The error chain stays intact in the
+	// fetcher; here we only branch on the context, never string-match it.
+	if errors.Is(syncCtx.Err(), context.Canceled) {
+		return 0, 0, stats
+	}
+	// A re-init replaced the store while this refresh was in flight. Discard
+	// the late result instead of writing the old generation's data.
+	if a.currentGeneration() != gen || a.getStore() != st {
+		return 0, 0, stats
+	}
+
+	a.redactStats(stats)
 	added, updated, err := st.MergeSynced(fetched, markets, stats)
 	if err == nil {
+		a.recordSyncHealth(stats)
 		a.notifyUpdated()
+	} else {
+		a.setLastSyncErr(a.sanitizeError(err.Error()))
 	}
 	return added, updated, stats
+}
+
+// redactStats strips credentials from every per-source health error before it
+// is persisted or returned over the local API.
+func (a *app) redactStats(stats map[string]SourceSync) {
+	for name, stat := range stats {
+		if stat.LastError != "" {
+			stat.LastError = clipRunes(a.sanitizeError(stat.LastError), 300)
+			stats[name] = stat
+		}
+	}
+}
+
+// recordSyncHealth keeps the most recent non-empty source error for status.
+func (a *app) recordSyncHealth(stats map[string]SourceSync) {
+	lastErr := ""
+	for _, stat := range stats {
+		if stat.LastError != "" {
+			lastErr = stat.LastError
+			break
+		}
+	}
+	a.mu.Lock()
+	a.lastSyncErr = lastErr
+	a.mu.Unlock()
+}
+
+func (a *app) setLastSyncErr(msg string) {
+	a.mu.Lock()
+	a.lastSyncErr = clipRunes(msg, 200)
+	a.mu.Unlock()
 }
 
 func (a *app) notifyUpdated() {
@@ -205,12 +307,27 @@ func (a *app) notifyUpdated() {
 	}
 }
 
+const maxTokenBytes = 1 << 10
+
 func loadOrCreateToken(dir string) (string, error) {
 	p := filepath.Join(dir, "api-token")
-	if raw, err := os.ReadFile(p); err == nil {
-		if t := strings.TrimSpace(string(raw)); len(t) >= 32 {
-			return t, nil
+	if lstat, err := os.Lstat(p); err == nil {
+		if lstat.Mode()&os.ModeSymlink != 0 || !lstat.Mode().IsRegular() || lstat.Size() > maxTokenBytes {
+			return "", errors.New("本地调用令牌文件不安全")
 		}
+		if f, err := os.Open(p); err == nil {
+			info, statErr := f.Stat()
+			raw, readErr := io.ReadAll(io.LimitReader(f, maxTokenBytes+1))
+			_ = f.Close()
+			if statErr == nil && readErr == nil && info.Mode().IsRegular() &&
+				info.Size() <= maxTokenBytes && os.SameFile(lstat, info) {
+				if t := strings.TrimSpace(string(raw)); len(t) >= 32 && validTokenText(t) {
+					return t, nil
+				}
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
 	}
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -221,4 +338,15 @@ func loadOrCreateToken(dir string) (string, error) {
 		return "", err
 	}
 	return tok, nil
+}
+
+// validTokenText ensures a token read from disk is plain hex/base64-ish text
+// without control or bidi spoofing characters.
+func validTokenText(t string) bool {
+	for _, r := range t {
+		if unicode.IsControl(r) || isBidiControl(r) {
+			return false
+		}
+	}
+	return true
 }

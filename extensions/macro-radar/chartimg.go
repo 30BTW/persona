@@ -275,19 +275,26 @@ func renderAnnotatedChartPNG(marketKey, monthStr string, d Data, now time.Time, 
 	if isPastMonth {
 		curveEndStr = endStr
 	}
-	pts := make([]MarketPoint, 0, len(ms.Points))
+	pts := make([]MarketPoint, 0, min(len(ms.Points), maxMarketPoints))
 	for _, pt := range ms.Points {
-		if pt.Date >= startStr && pt.Date <= curveEndStr && pt.Close > 0 {
+		if pt.Date >= startStr && pt.Date <= curveEndStr && finitePositive(pt.Close) {
 			pts = append(pts, pt)
 		}
+	}
+	if len(pts) > maxMarketPoints {
+		pts = pts[len(pts)-maxMarketPoints:]
 	}
 	if len(pts) == 0 && !isPastMonth && len(ms.Points) > 0 {
 		// Fall back to last 30 points if clock differs from latest fetched dates.
 		n := len(ms.Points)
+		start := 0
 		if n > 30 {
-			pts = append(pts, ms.Points[n-30:]...)
-		} else {
-			pts = append(pts, ms.Points...)
+			start = n - 30
+		}
+		for _, pt := range ms.Points[start:] {
+			if finitePositive(pt.Close) {
+				pts = append(pts, pt)
+			}
 		}
 	}
 
