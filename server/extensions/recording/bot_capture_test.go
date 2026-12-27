@@ -500,6 +500,10 @@ func TestTheGuardReadsOnlyRecordingsInProgress(t *testing.T) {
 		if told := host.told(); len(told) != 1 {
 			t.Fatalf("after a restart the meeting in progress is not looked at: reminders %q", told)
 		}
+		// The first round also has the meeting's room looked at once, beside it: that is over before the reads are counted.
+		if err := app.gate.drain(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 		host.mu.Lock()
 		host.reads, host.lists = map[string]int{}, 0
 		host.mu.Unlock()

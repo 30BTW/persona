@@ -313,6 +313,56 @@ func TestQuestionsForTheRoom(t *testing.T) {
 	})
 }
 
+// A question can wait minutes for the room. It asks how the room is once an interval, not all the time.
+func TestAWaitingQuestionAsksAtItsInterval(t *testing.T) {
+	const poll = 20 * time.Millisecond
+	for name, set := range map[string]struct{ wait, over func(*roomHost) }{
+		"busy": {func(h *roomHost) { h.busy = true }, func(h *roomHost) { h.busy = false }},
+		"compacted": {func(h *roomHost) { h.compact = &sessionport.RoomCompaction{State: "running", StartedAt: h.now()} },
+			func(h *roomHost) { h.compact.State = "done" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newRoomTest(t, "listener")
+			x.ready()
+			x.app.askLivePoll = poll
+			x.host.set(func() { set.wait(x.host); x.host.probes = 0 })
+			began := time.Now()
+			x.ask(`{"id":"` + roomAskID + `","question":"Who signs off?","at":5}`)
+			<-time.After(15 * poll)
+			var asked int
+			x.host.set(func() { asked = x.host.probes })
+			if most := int(time.Since(began)/poll) + 1; asked > most {
+				t.Errorf("asked %d times, want at most %d", asked, most)
+			}
+			if n := len(x.host.calls("send")); n != 0 {
+				t.Errorf("%d messages went into the room meanwhile", n)
+			}
+			x.host.set(func() { set.over(x.host) })
+			if q := x.answered(false); q.Answer != "The answer." || q.Via != "room" {
+				t.Errorf("ask = %+v", q)
+			}
+		})
+	}
+	t.Run("taken by another", func(t *testing.T) {
+		x := newRoomTest(t, "listener")
+		x.ready()
+		x.app.askLivePoll = time.Hour // only the release can wake it
+		release, _, ok := x.app.takeRoom(botMeeting)
+		if !ok {
+			t.Fatal("the room is taken")
+		}
+		x.ask(`{"id":"` + roomAskID + `","question":"Who signs off?","at":5}`)
+		<-time.After(5 * poll)
+		if n := len(x.host.calls("send")); n != 0 {
+			t.Errorf("%d messages went into the taken room", n)
+		}
+		release()
+		if q := x.answered(false); q.Answer != "The answer." || q.Via != "room" {
+			t.Errorf("ask = %+v", q)
+		}
+	})
+}
+
 func TestPhotosForTheRoom(t *testing.T) {
 	photo := func(x *roomTest, id string) {
 		x.t.Helper()

@@ -569,7 +569,8 @@ func (a *runtimeApp) roomForAsk(ctx context.Context, id string) (state *docwrite
 			return nil, nil, ""
 		case livealgo.RoomReady:
 			free, busy, ok := a.takeRoom(id)
-			if held = busy; !ok {
+			if !ok {
+				held = busy // another's; this question's own place is given back below, and the interval waited
 				break
 			}
 			at := roomMeeting{id: id, room: *state.Room}
