@@ -1300,10 +1300,11 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     await flush();
 
     // Non-fullscreen Feed shows all enabled public regions + 1 assistant-private Saved Prompts region;
-    // the 4 module-only regions (trailing-actions/voice, online-meetings/recording, health-starter/health,
+    // the 3 module-only regions (online-meetings/recording, health-starter/health,
     // direction-okr/task-workspace) stay hidden when their modules are not registered/enabled.
+    // composer.trailing-actions stays visible because the quota ring has no module dependency.
     // Filter to "agents" narrows to 6 regions, and "workspace" narrows to 18 enabled regions.
-    expect(host.querySelectorAll("[data-feed-slot]")).toHaveLength(WORKBENCH_REGIONS.length - 4 + 1);
+    expect(host.querySelectorAll("[data-feed-slot]")).toHaveLength(WORKBENCH_REGIONS.length - 3 + 1);
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-feed-filter="agents"]')!.click();
     });

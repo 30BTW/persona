@@ -2,6 +2,10 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { COMPOSER_VOICE_CALL, normalizeComposerSlot, resolveComposerLayout, type ComposerEntry } from "../views/chat/composer-layout/resolve";
 import {
+  COMPOSER_QUOTA_RING,
+  projectComposerQuotaRing,
+} from "../views/chat/composer-quota-ring-placements";
+import {
   CONVERSATION_HEADER_REGION, isHeaderPlacementID, projectConversationHeaderPlacements, resolveConversationHeaderPlacements,
 } from "../views/chat/conversation-header-placements";
 import { MESSAGE_FOOTER_REGION, resolveMessageFooterPlacements } from "../views/chat/message-footer-placements";
@@ -155,6 +159,20 @@ describe.each(fixture.web.scopes)("%s Web entry presentation", (scope) => {
           expect(projectSidebarFooter(saved, factor)).toMatchObject({ spacesVariant: expected, showSpaces: visibility === "pinned" });
         } else if (region_id === SIDEBAR_FOOTER_REGION && id === NAV_SIDEBAR_USAGE) {
           expect(projectSidebarFooter(saved, factor)).toMatchObject({ usageVariant: expected, showUsage: visibility === "pinned" });
+        } else if (region_id === uIPlacementRegionID("core/composer.trailing-actions")) {
+          if (id === COMPOSER_QUOTA_RING) {
+            expect(projectComposerQuotaRing(saved, factor).showRing).toBe(visibility !== "hidden");
+          } else {
+            const plan = resolveComposerLayout(saved, factor);
+            expect(plan.visibility[id as ComposerEntry["id"]]).toBe(visibility);
+            if (visibility === "pinned") {
+              expect(plan.inComposerRight.some((entry) => entry.id === id)).toBe(true);
+              expect(plan.hidden.some((entry) => entry.id === id)).toBe(false);
+            } else {
+              expect(plan.inComposerRight.some((entry) => entry.id === id)).toBe(false);
+              expect(plan.hidden.some((entry) => entry.id === id)).toBe(true);
+            }
+          }
         } else {
           throw new Error(`No Web projection for ${region_id}: ${id}`);
         }

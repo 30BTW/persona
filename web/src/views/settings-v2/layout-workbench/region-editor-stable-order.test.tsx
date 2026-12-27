@@ -518,6 +518,7 @@ describe("Workbench anti-jump stable list, popover, floatbar & filter retention 
     expect(host.querySelector('[data-testid="uil-composer-slot-groups"]')).not.toBeNull();
     expect(groupRowIds("in-composer-left")).toEqual(["core/composer.open-attachments", "core/composer.permission-mode"]);
     expect(groupRowIds("in-composer-right")).toEqual([
+      "core/composer.quota-ring",
       "core/composer.model",
       "module/voice/call",
       "module/voice/dictation",

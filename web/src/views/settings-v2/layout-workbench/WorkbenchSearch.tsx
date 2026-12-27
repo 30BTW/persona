@@ -40,7 +40,8 @@ const KNOWN_HOSTS: readonly WorkbenchPlatform[] = ["web", "ios", "android", "har
 const ENTRY_ALIASES: Readonly<Record<string, string>> = {
   "core/composer.context-meter": "上下文 token tokens 百分比 进度条 环形 余量 容量 窗口 context percentage percent ring bar meter capacity コンテキスト トークン パーセント リング", // i18n-ignore
   "core/composer.status-workspace": "分支 git 工作区 仓库 目录 branch repo repository workspace ブランチ リポジトリ ワークスペース", // i18n-ignore
-  "core/composer.status-quota": "额度 配额 用量 费用 余额 quota usage limit cost billing 使用量 残高 クォータ", // i18n-ignore
+  "core/composer.status-quota": "额度 配额 用量 费用 余额 圆环 订阅 套餐 quota usage ring subscription plan balance 使用量 残高 クォータ リング", // i18n-ignore
+  "core/composer.quota-ring": "额度 配额 用量 余额 圆环 订阅 套餐 quota usage ring subscription plan balance クォータ 残高 利用枠 リング", // i18n-ignore
   "core/composer.status-source": "来源 引擎 运行时 模型来源 source runtime provider engine ソース プロバイダ", // i18n-ignore
   "core/composer.open-attachments": "附件 加号 文件 图片 命令 attach attachment plus upload file 添付 プラス ファイル", // i18n-ignore
   "core/composer.add-files": "附件 上传 图片 文件 attach upload image photo file 添付 画像 アップロード", // i18n-ignore

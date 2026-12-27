@@ -204,8 +204,12 @@ class GuardTests(unittest.TestCase):
             (lambda data: data["web"]["entry_choices"][1].update(id="core/conversation.share"), "Web entry choices"),
             (lambda data: data["web"]["entry_choices"][0].update(slots=["bottom-bar"]), "unexpected Web entry fields"),
             (lambda data: data["web"]["entry_choices"][0].update(scope="ios:regular"), "unexpected Web entry fields"),
-            (lambda data: data["web"]["entry_choices"][-1]["variants"].reverse(), "wrong Web variants or default"),
-            (lambda data: data["web"]["entry_choices"][-2]["visibilities"].insert(1, "more"), "unsupported Web visibility"),
+            (lambda data: next(c for c in data["web"]["entry_choices"]
+                               if c["id"] == "core/navigation.sidebar-usage")["variants"].reverse(),
+             "wrong Web variants or default"),
+            (lambda data: next(c for c in data["web"]["entry_choices"]
+                               if c["id"] == "core/navigation.sidebar-usage")["visibilities"].insert(1, "more"),
+             "unsupported Web visibility"),
             (lambda data: data["web"]["slots"].append("in-composer-left"), "missing Web composer docks"),
             (lambda data: data["web"]["composer_slots"].update(capability="other"), "composer_slots capability"),
             (lambda data: data["web"]["composer_slots"].update(query="view=1"), "composer_slots capability"),

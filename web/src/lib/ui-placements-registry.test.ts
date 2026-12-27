@@ -9,6 +9,7 @@ import { routinesAttentionPlacementBinding } from "../views/assistant/routines-a
 import { schedulesAutomationToolbarPlacementBinding } from "../views/assistant/schedules-automation-placements";
 import { taskOutcomesPlacementBinding } from "../views/assistant/task-outcomes-placements";
 import { attachmentsMenuPlacementBinding, composerTrailingPlacementBinding, headerActionsPlacementBinding, headerOverflowPlacementBinding } from "../views/chat/fixed-chat-placements";
+import { composerQuotaRingPlacementBinding } from "../views/chat/composer-quota-ring-placements";
 import { backgroundActivityPlacementBinding } from "../views/chat/background-activity-placements";
 import { composerActionsPlacementBinding } from "../views/chat/composer-actions-placements";
 import { composerDraftPlacementBinding } from "../views/chat/composer-draft-placements";
@@ -91,6 +92,13 @@ const boundHosts: Readonly<Record<string, { region: string; entries: Readonly<Re
   "core/composer.actions:web/src/views/shell/chat/ComposerPanel.tsx": composerActionsPlacementBinding,
   "core/composer.actions:web/src/views/shell/chat/ComposerPinnedTool.tsx": composerActionsPlacementBinding,
   "core/composer.actions:web/src/views/chat/ContextMeter.tsx": composerActionsPlacementBinding,
+  "core/composer.trailing-actions:web/src/views/chat/ComposerQuotaRing.tsx": {
+    region: composerTrailingPlacementBinding.region,
+    entries: {
+      ...composerTrailingPlacementBinding.entries,
+      ...composerQuotaRingPlacementBinding.entries,
+    },
+  },
   "core/conversation.background-drawer:web/src/views/chat/BackgroundActivity.tsx": backgroundActivityPlacementBinding,
   "core/conversation.chrome:web/src/views/shell/chat/ChatView.tsx": conversationChromePlacementBinding,
   "core/conversation.checkpoint-fork:web/src/views/chat/CheckpointForkBar.tsx": checkpointForkPlacementBinding,
@@ -254,7 +262,6 @@ describe("Web placement composition root", () => {
       headerActionsPlacementBinding,
       headerOverflowPlacementBinding,
       attachmentsMenuPlacementBinding,
-      composerTrailingPlacementBinding,
       messageProcessBlocksPlacementBinding,
     ]) {
       const region = regions.find((r) => r.id === binding.region);
@@ -263,5 +270,16 @@ describe("Web placement composition root", () => {
         Object.keys(binding.entries).sort(),
       );
     }
+
+    // The trailing-actions region is shared by the first-screen voice-call resolver and the
+    // lazy quota-ring chunk, so its registry entries are reconciled as the union of both bindings.
+    const trailingRegion = regions.find((r) => r.id === composerTrailingPlacementBinding.region)!;
+    expect("entries" in trailingRegion && trailingRegion.entries.map(entryID).sort()).toEqual(
+      [
+        ...Object.keys(composerTrailingPlacementBinding.entries),
+        ...Object.keys(composerQuotaRingPlacementBinding.entries),
+      ].sort(),
+    );
+    expect(composerQuotaRingPlacementBinding.region).toBe(composerTrailingPlacementBinding.region);
   });
 });

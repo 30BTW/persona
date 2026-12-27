@@ -7646,13 +7646,15 @@
           "released": {
             "count_rule": "overflow",
             "order": [
-              "module/voice/call"
+              "module/voice/call",
+              "core/composer.quota-ring"
             ]
           },
           "recommended": {
             "count_rule": "overflow",
             "order": [
-              "module/voice/call"
+              "module/voice/call",
+              "core/composer.quota-ring"
             ]
           }
         },
@@ -7660,13 +7662,15 @@
           "released": {
             "count_rule": "overflow",
             "order": [
-              "module/voice/call"
+              "module/voice/call",
+              "core/composer.quota-ring"
             ]
           },
           "recommended": {
             "count_rule": "overflow",
             "order": [
-              "module/voice/call"
+              "module/voice/call",
+              "core/composer.quota-ring"
             ]
           }
         }
@@ -7703,6 +7707,37 @@
               "recommended": {
                 "visibility": "hidden",
                 "slot": "in-composer-right"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/composer.quota-ring",
+          "scopes": {
+            "web:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "fixed": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "web:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "fixed": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
               }
             }
           }

@@ -6,9 +6,13 @@ import type { PillSetup } from "../../lib/session-models";
 import { useUsageAlertAt } from "../../lib/sidebar-usage";
 import { useStore } from "../../lib/store";
 import { displayUsageAccounts, protectReserve, remainingPercent, remainingTone, resetLabel, useUsageWindows, type UsageAccount, type UsageWindow } from "../../lib/usage-windows";
+import { countUse } from "../../lib/ui-placement-activation";
+import { usePublicUIPlacements } from "../../lib/ui-placements-client";
+import { PHONE, useMedia } from "../../lib/viewport";
 import { cx } from "../../ui/atoms";
 import { placeBeside } from "../../ui/place-beside";
 import { useHoverPopover } from "../../ui/useHoverPopover";
+import { COMPOSER_QUOTA_RING, projectComposerQuotaRing } from "./composer-quota-ring-placements";
 import { TONE_TEXT } from "../UsageBars";
 
 function applicableWindows(account: UsageAccount, model?: string) {
@@ -44,6 +48,9 @@ export function ComposerQuotaRing({ machineId, selection }: { machineId: string;
 }
 
 function QuotaDisclosure({ accounts, active, tightest }: { accounts: UsageAccount[]; active: UsageAccount; tightest: UsageWindow }) {
+  const placements = usePublicUIPlacements();
+  const compact = useMedia(PHONE);
+  const ring = projectComposerQuotaRing(placements, compact ? "compact" : "regular");
   const alertAt = useUsageAlertAt();
   const { remaining, tone } = windowReading(tightest, alertAt);
   const pop = useHoverPopover();
@@ -69,16 +76,18 @@ function QuotaDisclosure({ accounts, active, tightest }: { accounts: UsageAccoun
 
   return (
     <>
-      <button type="button" ref={anchorRef} aria-haspopup="dialog" aria-expanded={!!open}
-        aria-label={t("usage.remaining_label", { name: active.name, percent: percent(remaining) })}
-        className={cx("touch-hit inline-flex h-7 w-16 shrink-0 items-center justify-center gap-1 rounded-full text-xs tabular-nums hover:bg-hover", open && "bg-hover", TONE_TEXT[tone])}
-        onPointerEnter={pop.enter} onPointerLeave={pop.leave} onClick={toggleExpanded}>
-        <svg viewBox="0 0 22 22" className="size-5 -rotate-90" fill="none" strokeWidth="3" aria-hidden="true">
-          <circle cx="11" cy="11" r="9" stroke={remaining === 0 ? "currentColor" : "var(--line-strong)"} />
-          {remaining > 0 && <circle cx="11" cy="11" r="9" stroke="currentColor" strokeLinecap="round" pathLength="100" strokeDasharray={`${remaining} 100`} />}
-        </svg>
-        <span className={tone === "green" ? "text-ink-2" : undefined}>{percent(remaining)}</span>
-      </button>
+      {ring.showRing && (
+        <button type="button" ref={anchorRef} data-ui-placement={COMPOSER_QUOTA_RING} aria-haspopup="dialog" aria-expanded={!!open}
+          aria-label={t("usage.remaining_label", { name: active.name, percent: percent(remaining) })}
+          className={cx("touch-hit inline-flex h-7 w-16 shrink-0 items-center justify-center gap-1 rounded-full text-xs tabular-nums hover:bg-hover", open && "bg-hover", TONE_TEXT[tone])}
+          onPointerEnter={pop.enter} onPointerLeave={pop.leave} onClick={(event) => { if (!open) countUse(COMPOSER_QUOTA_RING, false, compact ? "compact" : "regular"); toggleExpanded(event); }}>
+          <svg viewBox="0 0 22 22" className="size-5 -rotate-90" fill="none" strokeWidth="3" aria-hidden="true">
+            <circle cx="11" cy="11" r="9" stroke={remaining === 0 ? "currentColor" : "var(--line-strong)"} />
+            {remaining > 0 && <circle cx="11" cy="11" r="9" stroke="currentColor" strokeLinecap="round" pathLength="100" strokeDasharray={`${remaining} 100`} />}
+          </svg>
+          <span className={tone === "green" ? "text-ink-2" : undefined}>{percent(remaining)}</span>
+        </button>
+      )}
       {open && createPortal(
         <div role="dialog" aria-label={t("usage.remaining_quota")} tabIndex={-1} ref={popRef}
           onPointerEnter={pop.enter} onPointerLeave={pop.leave}

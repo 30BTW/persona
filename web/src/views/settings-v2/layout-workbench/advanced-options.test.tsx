@@ -59,7 +59,7 @@ const COMMON: Record<string, string[]> = {
     ["core/message.selection-copy", "core/message.selection-share", "core/message.selection-translate", "core/message.selection-ask-on-side"],
   "core/composer.actions":
     ["core/composer.open-attachments", "core/composer.model", "core/composer.context-meter", "core/composer.permission-mode", "core/composer.follow-up-mode", "core/composer.attach-local", "core/composer.attach-plan", "module/voice/dictation"],
-  "core/composer.trailing-actions": ["module/voice/call"],
+  "core/composer.trailing-actions": ["module/voice/call", "core/composer.quota-ring"],
   "core/composer.status-bar": ["core/composer.status-source", "core/composer.status-workspace", "core/composer.status-quota"],
   "core/overview.cards-and-sections":
     ["core/overview.computers", "core/overview.tokens", "core/overview.knowledge", "core/overview.persona"],
@@ -190,10 +190,10 @@ describe("the marks", () => {
   // These need no page.
   beforeEach(() => { root = createRoot(host); });
 
-  it("are exactly the 127 agreed controls, each in its region", () => {
+  it("are exactly the 128 agreed controls, each in its region", () => {
     const marked = WORKBENCH_REGIONS.flatMap((region) => region.items.filter((item) => item.common).map((item) => `${region.id} ${item.id}`));
     expect(marked.sort()).toEqual(Object.entries(COMMON).flatMap(([region, ids]) => ids.map((id) => `${region} ${id}`)).sort());
-    expect(marked).toHaveLength(127);
+    expect(marked).toHaveLength(128);
     // The sidebar's pages are not in the catalog: their region is marked instead, and no other is.
     expect(WORKBENCH_REGIONS.filter((region) => region.common).map((region) => region.id)).toEqual(["core/navigation.sidebar-pages"]);
   });

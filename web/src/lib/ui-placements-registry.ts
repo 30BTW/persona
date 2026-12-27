@@ -229,7 +229,10 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
       ...items("core/composer.draft-tools", "core/composer.draft-preview"),
       migratedHosts: ["web/src/views/shell/chat/Composer.tsx", "web/src/views/chat/ComposerOverlays.tsx"],
     },
-    items("core/composer.trailing-actions", "module/voice/call"),
+    {
+      ...items("core/composer.trailing-actions", "module/voice/call", "core/composer.quota-ring"),
+      migratedHosts: ["web/src/views/chat/ComposerQuotaRing.tsx"],
+    },
     {
       ...items("core/model.agy-accounts", "core/model.agy-manage-accounts"),
       migratedHosts: ["web/src/ui/model-panel/AgyAccountStrip.tsx"],

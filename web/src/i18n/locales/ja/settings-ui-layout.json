@@ -371,6 +371,8 @@
   "item_composer_voice": "音声入力",
   "item_composer_voice_call": "音声通話",
   "item_composer_voice_call_desc": "入力欄からリアルタイム音声通話を開始・管理します。",
+  "item_composer_quota_ring": "サブスクリプション使用枠リング",
+  "item_composer_quota_ring_desc": "モデル選択の横にサブスクリプションの残り使用枠を表示します。下部の使用枠ステータスとは独立して非表示にできます。",
   "item_composer_voice_desc": "リアルタイム音声文字起こしで入力。",
   "item_conv_menu_archive": "アーカイブ",
   "item_conv_menu_archive_desc": "アクティブ一覧からアーカイブします（取り消し可能）。",

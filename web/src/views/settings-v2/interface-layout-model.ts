@@ -80,6 +80,7 @@ import {
 } from "../sidebar-placements";
 import { DEFAULT_USAGE_POPOVER, USAGE_POPOVER_REGION } from "../usage-popover-placements";
 import {
+  COMPOSER_QUOTA_RING_ID,
   getWorkbenchRegion,
   limitConfigForScope,
   OVERVIEW_PLACEMENT_ID_BY_SECTION,
@@ -189,9 +190,11 @@ function orderComposerCatalog(
   };
 
   for (const id of canonicalOrder) {
+    if (id === "core/composer.model") pushIfPresent(COMPOSER_QUOTA_RING_ID);
     pushIfPresent(id);
     if (id === "core/composer.model") pushIfPresent(COMPOSER_VOICE_CALL);
   }
+  pushIfPresent(COMPOSER_QUOTA_RING_ID);
   pushIfPresent(COMPOSER_VOICE_CALL);
   for (const item of items) pushIfPresent(item.id);
   return ordered;
@@ -229,6 +232,15 @@ export function groupComposerWorkbenchItems(resolved: ResolvedWorkbenchRegion): 
   for (const row of plan.bottomBar) take(row.id, bottom);
   for (const row of plan.overflow) take(row.id, more);
   for (const row of plan.hidden) take(row.id, hidden);
+
+  // The quota ring is mounted inside its own lazy chunk rather than the first-screen composer
+  // layout resolver, so insert it explicitly ahead of the model control in the right group.
+  const quotaRing = byId.get(COMPOSER_QUOTA_RING_ID);
+  if (quotaRing && !placed.has(COMPOSER_QUOTA_RING_ID)) {
+    placed.add(COMPOSER_QUOTA_RING_ID);
+    if (quotaRing.visibility === "hidden") hidden.push(quotaRing);
+    else right.unshift(quotaRing);
+  }
 
   // Preserve any catalog entry omitted by planComposerBuckets (e.g. unadopted hidden voice call or menu-tucked trigger).
   for (const entry of resolved.items) {

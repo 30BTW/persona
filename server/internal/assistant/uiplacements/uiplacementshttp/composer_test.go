@@ -269,7 +269,11 @@ func TestNegotiatedPresentationCatalog(t *testing.T) {
 		for _, choice := range fixture.Web.EntryChoices {
 			choice.Scope = scope
 			requireChoice(t, rec, choice)
-			want := standard(scope, assistantwire.UIPlacementEntry{ID: choice.ID, Variant: choice.Variants[0]}, "", "")
+			wantEntry := assistantwire.UIPlacementEntry{ID: choice.ID}
+			if len(choice.Variants) != 0 {
+				wantEntry.Variant = choice.Variants[0]
+			}
+			want := standard(scope, wantEntry, "", "")
 			if got := composerEntry(composerBucket(rec.Baseline, scope, choice.RegionID), choice.ID); !reflect.DeepEqual(got, want) {
 				t.Errorf("%s default = %+v, want %+v", scope, got, want)
 			}
@@ -355,6 +359,9 @@ func TestWebVariantAdoptsOnlyItsBinding(t *testing.T) {
 	fixture := readComposerBehavior(t)
 	for _, scope := range fixture.Web.Scopes {
 		for _, choice := range fixture.Web.EntryChoices {
+			if len(choice.Variants) == 0 {
+				continue
+			}
 			t.Run(scope.String()+"/"+choice.ID.String(), func(t *testing.T) {
 				client := composerFixture(t, []assistantwire.UIPlacementBucket{}...)
 				before := client.get(t, presentationPath)

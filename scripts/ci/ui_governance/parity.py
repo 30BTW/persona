@@ -642,6 +642,7 @@ def check_behavior(fixture, scopes):
           ("search-chats", "open-split", "theme", "fullscreen")),
         ("core/navigation.sidebar-footer", "core/navigation.sidebar-spaces"),
         ("core/navigation.sidebar-footer", "core/navigation.sidebar-usage"),
+        ("core/composer.trailing-actions", "core/composer.quota-ring"),
     }
     entries = web["entry_choices"]
     require(len(entries) == len(targets) and {(item["region_id"], item["id"]) for item in entries} == targets <= bindings,
@@ -653,9 +654,14 @@ def check_behavior(fixture, scopes):
     }
     for item in entries:
         key = item["id"]
-        toggle = item["region_id"] == "core/navigation.sidebar-footer" or key in {"core/navigation.search-chats", "core/navigation.open-split"}
+        toggle = item["region_id"] == "core/navigation.sidebar-footer" or key in {
+            "core/navigation.search-chats", "core/navigation.open-split", "core/composer.quota-ring",
+        }
         require(set(item) == {"region_id", "id", "variants", "visibilities"}, f"unexpected Web entry fields for {key}")
-        require(item["variants"] == variants_by_id.get(key, ["icon", "icon-label"]), f"wrong Web variants or default for {key}")
+        expected_variants = variants_by_id.get(key, ["icon", "icon-label"])
+        if key == "core/composer.quota-ring":
+            expected_variants = []
+        require(item["variants"] == expected_variants, f"wrong Web variants or default for {key}")
         require(item["visibilities"] == (["pinned", "hidden"] if toggle else fixture["visibilities"]),
                 f"unsupported Web visibility for {key}")
     require(fixture["edit"] == {"id": meter, "variant": "ring"} and "ring" in choices[meter]["variants"],

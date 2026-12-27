@@ -580,6 +580,7 @@ export const WEB_UI_PLACEMENTS_RELEASED: Readonly<Record<string, Readonly<Partia
       count_rule: "overflow",
       entries: [
         { id: "module/voice/call", visibility: "pinned", slot: "in-composer-right" },
+        { id: "core/composer.quota-ring", visibility: "pinned" },
       ],
     },
     "web:regular": {
@@ -588,6 +589,7 @@ export const WEB_UI_PLACEMENTS_RELEASED: Readonly<Record<string, Readonly<Partia
       count_rule: "overflow",
       entries: [
         { id: "module/voice/call", visibility: "pinned", slot: "in-composer-right" },
+        { id: "core/composer.quota-ring", visibility: "pinned" },
       ],
     },
   },

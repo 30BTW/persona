@@ -68,6 +68,9 @@ import { projectCompactWindow } from "../views/chat/compact-window-placements";
 import { COMPOSER_ACTIONS_REGION } from "../views/chat/composer-actions-placements";
 import { COMPOSER_STATUS_BAR_REGION } from "../views/chat/composer-status-bar-placements";
 import { resolveComposerLayout, type ComposerScene } from "../views/chat/composer-layout/resolve";
+import {
+  releasedComposerQuotaRingSpec,
+} from "../views/chat/composer-quota-ring-placements";
 import { projectConversationChrome } from "../views/chat/conversation-chrome-placements";
 import {
   CONVERSATION_HEADER_REGION,
@@ -227,7 +230,14 @@ describe("Web hand-written released specs vs ui-placements-released.gen.ts (21 s
     { name: "core/composer.attachments-menu", build: () => fixedBindingToReleasedSpec(attachmentsMenuPlacementBinding) },
     { name: "core/composer.status-bar", build: releasedComposerStatusBarSpec },
     { name: "core/composer.draft-tools", build: releasedComposerDraftToolsSpec },
-    { name: "core/composer.trailing-actions", build: releasedComposerTrailingSpec },
+    {
+      name: "core/composer.trailing-actions",
+      build: () => {
+        const voice = releasedComposerTrailingSpec();
+        const ring = releasedComposerQuotaRingSpec();
+        return { ...voice, entries: [...voice.entries, ...ring.entries] };
+      },
+    },
     { name: "core/message.footer", build: releasedMessageFooterSpec },
     { name: "core/message.selection-toolbar", build: releasedSelectionToolbarSpec },
     { name: "core/navigation.mobile-tab-bar", build: releasedMobileTabBarSpec },

@@ -377,6 +377,8 @@
   "item_composer_voice": "Voice Input",
   "item_composer_voice_call": "Voice call",
   "item_composer_voice_call_desc": "Start or manage a live voice call from the composer.",
+  "item_composer_quota_ring": "Subscription Quota Ring",
+  "item_composer_quota_ring_desc": "Shows remaining subscription quota beside the model picker. Hide it independently without changing the quota status bar.",
   "item_composer_voice_desc": "Dictate messages with real-time speech.",
   "item_conv_menu_archive": "Archive",
   "item_conv_menu_archive_desc": "Archive the conversation out of the active sidebar list.",

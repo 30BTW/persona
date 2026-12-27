@@ -312,6 +312,7 @@ describe("Composer left/right free arrangement & dynamic module/extension gating
     expect(rightGroup).not.toBeNull();
     const rightRowIds = [...rightGroup.querySelectorAll<HTMLElement>("[data-deck-row]")].map((el) => el.dataset.deckRow);
     expect(rightRowIds).toEqual([
+      "core/composer.quota-ring",
       "core/composer.model",
       "module/voice/call",
       "module/voice/dictation",
@@ -490,6 +491,7 @@ describe("Composer left/right free arrangement & dynamic module/extension gating
     ]);
     expect(groups[0]!.items.map((e) => e.item.id)).toEqual(resolved.composerLayout!.inComposerLeft.map((e) => e.id));
     expect(groups[1]!.items.map((e) => e.item.id)).toEqual([
+      "core/composer.quota-ring",
       ...resolved.composerLayout!.inComposerRight.map((e) => e.id),
       "protected/composer.send",
     ]);

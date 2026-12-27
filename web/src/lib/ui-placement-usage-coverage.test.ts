@@ -183,7 +183,7 @@ const CORE_REGION_CLASSIFICATION: Record<
     deferred: [],
   },
   "core/composer.trailing-actions": {
-    bound: ["module/voice/call"],
+    bound: ["module/voice/call", "core/composer.quota-ring"],
     displayOnly: [],
     deferred: [],
   },

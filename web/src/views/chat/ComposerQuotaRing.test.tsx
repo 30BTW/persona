@@ -5,8 +5,39 @@ import { SIDEBAR_USAGE_ALERT_KEY, usageAlertAt } from "../../lib/sidebar-usage";
 import { HOVER_OPEN_MS } from "../../ui/useHoverPopover";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as usage from "../../lib/usage-windows";
+import * as placementsClient from "../../lib/ui-placements-client";
+import { installPlacementCounter } from "../../lib/ui-placement-activation";
+import type { PublicPlacements } from "../../lib/ui-placements-client";
+import { uIPlacementID, uIPlacementManagerID, uIPlacementRegionID, uIPlacementRevision, uIPlacementScope } from "../../lib/ui-placements-wire";
+import { COMPOSER_QUOTA_RING_REGION } from "./composer-quota-ring-placements";
 import { ComposerQuotaRing } from "./ComposerQuotaRing";
 import { LazyComposerQuotaRing } from "./LazyComposerQuotaRing";
+
+const compactMedia = vi.hoisted(() => ({ value: false }));
+
+vi.mock("../../lib/viewport", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/viewport")>()),
+  useMedia: () => compactMedia.value,
+}));
+
+function placementSnapshot(visibility: "pinned" | "hidden", scope: "web:regular" | "web:compact" = "web:regular", hosts = ["web"]): PublicPlacements {
+  return {
+    layout: {
+      owner: { kind: "hub_public", hub_scope: "example-hub", manager_id: uIPlacementManagerID("carrier") },
+      revision: uIPlacementRevision("ring-test"),
+      baseline: [],
+      overrides: [],
+    },
+    recommendation: { digest: "ring-test", baseline: [] },
+    effective: [
+      {
+        scope: uIPlacementScope(scope),
+        region_id: uIPlacementRegionID(COMPOSER_QUOTA_RING_REGION),
+        entries: [{ id: uIPlacementID("core/composer.quota-ring"), binding: { hosts }, visibility }],
+      },
+    ],
+  };
+}
 
 function account(provider: string, name: string, short: number, weekly: number): usage.UsageAccount {
   const resets_at = new Date(Date.now() + 600_000).toISOString();
@@ -35,6 +66,8 @@ const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  compactMedia.value = false;
+  vi.spyOn(placementsClient, "usePublicUIPlacements").mockReturnValue(undefined);
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -184,4 +217,39 @@ it("omits stale hide_stale_windows accounts from the disclosure while keeping un
   expect(panel!.textContent).not.toContain("Expired Agy");
   expect(panel!.textContent).not.toContain("63%");
   expect(panel!.textContent).not.toContain("72%");
+});
+
+it("stays visible without a hub placement snapshot and when the entry is pinned", () => {
+  show("codex");
+  expect(button().textContent).toBe("8%");
+
+  vi.mocked(placementsClient.usePublicUIPlacements).mockReturnValue(placementSnapshot("pinned"));
+  show("codex");
+  expect(button().textContent).toBe("8%");
+});
+
+it("hides on web regular and compact scopes when the placement is hidden", () => {
+  vi.mocked(placementsClient.usePublicUIPlacements).mockReturnValue(placementSnapshot("hidden", "web:regular"));
+  show("codex");
+  expect(host.querySelector("button")).toBeNull();
+
+  compactMedia.value = true;
+  vi.mocked(placementsClient.usePublicUIPlacements).mockReturnValue(placementSnapshot("hidden", "web:compact"));
+  show("codex");
+  expect(host.querySelector("button")).toBeNull();
+});
+
+it("does not apply a placement published for another host", () => {
+  vi.mocked(placementsClient.usePublicUIPlacements).mockReturnValue(placementSnapshot("hidden", "web:regular", ["ios"]));
+  show("codex");
+  expect(button().textContent).toBe("8%");
+});
+
+it("counts a direct click with the active form factor", () => {
+  const seen: Array<{ id: string; form: string | undefined; surface: string }> = [];
+  installPlacementCounter((form, _region, id, surface) => seen.push({ id, form, surface }));
+  compactMedia.value = true;
+  show("codex");
+  act(() => button().click());
+  expect(seen).toEqual([{ id: "core/composer.quota-ring", form: "compact", surface: "direct" }]);
 });

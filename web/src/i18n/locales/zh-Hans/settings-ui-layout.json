@@ -371,6 +371,8 @@
   "item_composer_voice": "语音输入",
   "item_composer_voice_call": "语音通话",
   "item_composer_voice_call_desc": "从输入框直接发起或管理实时语音通话。",
+  "item_composer_quota_ring": "订阅额度圆环",
+  "item_composer_quota_ring_desc": "在模型选择器旁显示当前订阅的剩余额度，可单独隐藏，不影响底部额度状态。",
   "item_composer_voice_desc": "实时语音转文字输入。",
   "item_conv_menu_archive": "归档",
   "item_conv_menu_archive_desc": "将对话归档并移出活跃列表，支持撤销。",

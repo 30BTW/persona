@@ -14,6 +14,11 @@ import type { UIPlacementVisibility } from "../../lib/ui-placements-wire";
 import type { IconName } from "../../ui/icons";
 
 export type WorkbenchDomainId = "navigation" | "chat" | "workspace" | "agents";
+
+// The quota ring ships in its own lazy composer chunk rather than the first-screen composer resolver, so the
+// workbench keeps the ID here instead of importing that chunk's placement module (which would add its file name
+// to the first-screen chunk's preload dependency table).
+export const COMPOSER_QUOTA_RING_ID = "core/composer.quota-ring" satisfies WebUIPlacementEntryID;
 export type WorkbenchScene =
   | "chat"
   | "timeline"
@@ -1520,6 +1525,15 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
           route: { category: "integrations", integrationSub: "builtin_module:voice" },
           assistantScoped: true,
         },
+      },
+      {
+        id: "core/composer.quota-ring",
+        common: true,
+        targetRegionId: "core/composer.trailing-actions",
+        titleKey: "settings-ui-layout.item_composer_quota_ring",
+        descKey: "settings-ui-layout.item_composer_quota_ring_desc",
+        icon: "gauge",
+        defaultVisibility: "hidden",
       },
     ],
   },

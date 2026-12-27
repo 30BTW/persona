@@ -11,6 +11,7 @@ import { IconButton, Menu, Pill, cx, useMenu, type MenuItem } from "../../../../
 import { Icon } from "../../../../../ui/icons";
 import { useChatSurface } from "../../../../chat/chat-surface";
 import { isMenuAction, isStatusControl, meterVariant, type ComposerEntry, type ComposerSlot } from "../../../../chat/composer-layout/resolve";
+import { COMPOSER_QUOTA_RING_ID } from "../../../interface-layout-catalog";
 import { ContextMeter } from "../../../../chat/ContextMeter";
 import {
   isHeaderPlacementID,
@@ -268,8 +269,18 @@ export function ChatScene({
         : composerStatusBarRegion;
   const composerItem = (id: string) => entryOf(regionFor(id), id);
   const composerAttach = composerItem("core/composer.open-attachments");
+  // The quota ring is resolved by its own lazy chunk, not planComposerBuckets, so fold its
+  // effective placement into the preview groups explicitly.
+  const quotaRingEntry = composerItem(COMPOSER_QUOTA_RING_ID);
+  const quotaRingPreview = quotaRingEntry
+    ? ({
+        id: COMPOSER_QUOTA_RING_ID,
+        slot: "in-composer-right",
+        visibility: quotaRingEntry.visibility,
+      } as unknown as ComposerEntry)
+    : undefined;
   const hidden: readonly (Omit<ComposerEntry, "slot"> & { slot: ComposerSlot | "in-composer" })[] = showHidden ? composer.hidden : [];
-  const hasCatalogEntry = ({ id }: { id: ComposerEntry["id"] }) => Boolean(composerItem(id));
+  const hasCatalogEntry = ({ id }: { id: string }) => Boolean(composerItem(id));
   const hasExplicitLRSlots = composerRegion.items.some((e) =>
     e.entryChoices?.slots?.some((s) => s === "in-composer-left" || s === "in-composer-right"),
   );
@@ -284,8 +295,10 @@ export function ChatScene({
     ...hidden.filter(({ slot, id }) => slot === "in-composer-left" && !isMenuAction(id)),
   ].filter(hasCatalogEntry) as ComposerEntry[];
   const rightEntries = [
+    ...(quotaRingPreview && quotaRingPreview.visibility !== "hidden" ? [quotaRingPreview] : []),
     ...composer.inComposerRight,
     ...hidden.filter(({ slot, id }) => slot === "in-composer-right" && !isMenuAction(id)),
+    ...(quotaRingPreview && quotaRingPreview.visibility === "hidden" && showHidden ? [quotaRingPreview] : []),
   ].filter(hasCatalogEntry) as ComposerEntry[];
   const bottom = [...composer.bottomBar, ...hidden.filter(({ slot }) => slot === "bottom-bar")].filter(hasCatalogEntry) as ComposerEntry[];
   const menuEntries = [...composer.overflow, ...hidden.filter(({ id }) => isMenuAction(id))].filter(hasCatalogEntry) as ComposerEntry[];
@@ -513,6 +526,15 @@ export function ChatScene({
         </div>
       ) : null;
     }
+    if ((id as string) === COMPOSER_QUOTA_RING_ID) return (
+      <div key={id} {...attributes} data-ui-placement={id} className="touch-hit inline-flex h-7 w-16 shrink-0 items-center justify-center gap-1 rounded-full text-xs tabular-nums text-ink-2">
+        <svg viewBox="0 0 22 22" className="size-5 -rotate-90" fill="none" strokeWidth="3" aria-hidden="true">
+          <circle cx="11" cy="11" r="9" stroke="var(--line-strong)" />
+          <circle cx="11" cy="11" r="9" stroke="currentColor" strokeLinecap="round" pathLength="100" strokeDasharray="68 100" />
+        </svg>
+        <span>68%</span>
+      </div>
+    );
     return <div key={id} {...attributes} data-ui-placement={id}><IconButton icon={item.icon} label={t(item.titleKey)} onClick={() => {}} /></div>;
   };
 

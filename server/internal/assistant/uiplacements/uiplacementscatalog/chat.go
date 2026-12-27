@@ -497,6 +497,7 @@ func chatRegionDecls() []regionDecl {
 			id: "core/composer.trailing-actions", domain: "chat", countRule: CountRuleOverflow,
 			entries: []entryDecl{
 				webEntry("module/voice/call", hidden).webSlot("in-composer-right").webFixedMount(pinned),
+				webEntry("core/composer.quota-ring", hidden).webFixedMount(pinned),
 			},
 		},
 		{
@@ -606,6 +607,7 @@ func BuildPresentationRecommendation(
 			add(scope, composerActions, "core/composer.permission-mode", "in-composer-left", menu, "label", "compact")
 			add(scope, composerActions, "core/composer.follow-up-mode", "in-composer-right", menu)
 			add(scope, "core/composer.trailing-actions", "module/voice/call", "in-composer-right", menu)
+			add(scope, "core/composer.trailing-actions", "core/composer.quota-ring", "", toggle)
 		} else {
 			add(scope, composerActions, "core/composer.context-meter", "in-composer", menu, "ring", "bar", "percent")
 			add(scope, composerActions, "core/composer.model", "in-composer", menu, "model", "full", "compact")
@@ -613,6 +615,7 @@ func BuildPresentationRecommendation(
 			add(scope, composerActions, "core/composer.status-workspace", "in-composer", menu, "branch", "workspace-branch", "compact")
 			add(scope, composerActions, "core/composer.status-source", "bottom-bar", menu, "label", "icon")
 			add(scope, composerActions, "core/composer.permission-mode", "in-composer", menu, "label", "compact")
+			add(scope, "core/composer.trailing-actions", "core/composer.quota-ring", "", toggle)
 		}
 
 		add(scope, MessageFooter, "core/message.turn-usage", "", menu, "compact", "summary")
