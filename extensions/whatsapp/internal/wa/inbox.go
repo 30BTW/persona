@@ -189,7 +189,7 @@ func (c *Conn) Reply(ctx context.Context, r connector.InboxReply) error {
 			c.replyMu.Unlock()
 			return nil
 		}
-		if prev, running := c.replyRunning[clientID]; running && prev.gen == c.replyGen {
+		if prev, running := c.replyRunning[clientID]; running && prev.gen == c.replyGen.Load() {
 			if prev.fingerprint != fp {
 				c.replyMu.Unlock()
 				return errReplyClientMismatch
@@ -216,7 +216,7 @@ func (c *Conn) Reply(ctx context.Context, r connector.InboxReply) error {
 		if c.replyRunning == nil {
 			c.replyRunning = map[string]*inflightReply{}
 		}
-		startGen = c.replyGen
+		startGen = c.replyGen.Load()
 		cur = &inflightReply{
 			done:        make(chan struct{}),
 			fingerprint: fp,
@@ -229,7 +229,7 @@ func (c *Conn) Reply(ctx context.Context, r connector.InboxReply) error {
 			return err
 		}
 		c.replyMu.Lock()
-		startGen = c.replyGen
+		startGen = c.replyGen.Load()
 		c.replyMu.Unlock()
 	}
 
@@ -239,7 +239,7 @@ func (c *Conn) Reply(ctx context.Context, r connector.InboxReply) error {
 			c.replyMu.Lock()
 			cur.panicked = true
 			cur.err = errReplyAborted
-			if c.replyGen == cur.gen && c.replyRunning[clientID] == cur {
+			if c.replyGen.Load() == cur.gen && c.replyRunning[clientID] == cur {
 				delete(c.replyRunning, clientID)
 			}
 			close(cur.done)
@@ -262,7 +262,7 @@ func (c *Conn) Reply(ctx context.Context, r connector.InboxReply) error {
 		if cur != nil {
 			c.replyMu.Lock()
 			cur.err = scrubbed
-			if c.replyGen == cur.gen && c.replyRunning[clientID] == cur {
+			if c.replyGen.Load() == cur.gen && c.replyRunning[clientID] == cur {
 				delete(c.replyRunning, clientID)
 			}
 			close(cur.done)
@@ -273,7 +273,7 @@ func (c *Conn) Reply(ctx context.Context, r connector.InboxReply) error {
 
 	completed = true
 	c.replyMu.Lock()
-	sameGen := c.replyGen == startGen
+	sameGen := c.replyGen.Load() == startGen
 	if cur != nil {
 		if sameGen && c.replyRunning[clientID] == cur {
 			delete(c.replyRunning, clientID)

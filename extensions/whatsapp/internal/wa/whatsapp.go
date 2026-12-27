@@ -76,7 +76,7 @@ type Conn struct {
 
 	// Idempotent inbox reply singleflight + bounded cache by ClientID
 	replyMu             sync.Mutex
-	replyGen            uint64
+	replyGen            atomic.Uint64
 	replyRunning        map[string]*inflightReply
 	sentReply           map[string]completedReply
 	replyOrder          []string
@@ -252,29 +252,26 @@ func (c *Conn) drainWake() {
 }
 
 func (c *Conn) currentReplyGen() uint64 {
-	c.replyMu.Lock()
-	gen := c.replyGen
-	c.replyMu.Unlock()
-	return gen
+	return c.replyGen.Load()
 }
 
 func (c *Conn) withStoreForGen(expectedGen uint64, fn func()) bool {
 	c.storeLifecycleMu.RLock()
 	defer c.storeLifecycleMu.RUnlock()
-	if c.currentReplyGen() != expectedGen {
+	if c.replyGen.Load() != expectedGen {
 		return false
 	}
 	fn()
 	return true
 }
 
-func (c *Conn) withStoreForSessionGen(gen uint64, fn func()) bool {
+func (c *Conn) withStoreForSessionGen(sessionGen uint64, expectedReplyGen *atomic.Uint64, fn func()) bool {
 	if c.store == nil {
 		return false
 	}
 	c.storeLifecycleMu.RLock()
 	defer c.storeLifecycleMu.RUnlock()
-	if c.sessionGen.Load() != gen {
+	if c.sessionGen.Load() != sessionGen || expectedReplyGen == nil || c.replyGen.Load() != expectedReplyGen.Load() {
 		return false
 	}
 	fn()
@@ -287,7 +284,7 @@ func (c *Conn) clearSessionCachesLocked() {
 	c.avatarMu.Unlock()
 
 	c.replyMu.Lock()
-	c.replyGen++
+	c.replyGen.Add(1)
 	c.replyRunning = map[string]*inflightReply{}
 	c.sentReply = map[string]completedReply{}
 	c.replyOrder = nil
@@ -310,8 +307,18 @@ func (c *Conn) wipeSessionStore() {
 }
 
 func (c *Conn) switchAccount(jid, lid string) {
+	c.applyAccountSwitch(jid, lid, false, 0, nil)
+}
+
+func (c *Conn) applyAccountSwitch(jid, lid string, fenced bool, sessionGen uint64, expectedReplyGen *atomic.Uint64) bool {
 	norm := NormalizeJID(jid)
 	c.storeLifecycleMu.Lock()
+	if fenced {
+		if c.sessionGen.Load() != sessionGen || expectedReplyGen == nil || c.replyGen.Load() != expectedReplyGen.Load() {
+			c.storeLifecycleMu.Unlock()
+			return false
+		}
+	}
 	c.mu.Lock()
 	prev := NormalizeJID(c.selfJID)
 	c.mu.Unlock()
@@ -335,13 +342,20 @@ func (c *Conn) switchAccount(jid, lid string) {
 	if storeWiped && !accountChanged {
 		c.clearSessionCachesLocked()
 	}
+	newReplyGen := c.replyGen.Load()
+	if fenced && expectedReplyGen != nil {
+		expectedReplyGen.Store(newReplyGen)
+	}
 	c.storeLifecycleMu.Unlock()
 	if (accountChanged || storeWiped) && c.agent != nil {
 		c.agent.resetForAccountChange()
 	}
 	if norm != "" && c.agent != nil {
-		c.agent.reconcileAccount(norm)
+		if !fenced || (c.sessionGen.Load() == sessionGen && c.replyGen.Load() == newReplyGen) {
+			c.agent.reconcileAccount(norm)
+		}
 	}
+	return true
 }
 
 // Run maintains the long-lived WhatsApp connection while a paired session exists, with exponential
@@ -384,7 +398,7 @@ func (c *Conn) Run(ctx context.Context) {
 		}
 
 		c.drainWake()
-		gen := c.sessionGen.Load()
+		gen := c.sessionGen.Add(1)
 		acc, jid, lid := c.backend.AccountInfo()
 		c.switchAccount(jid, lid)
 		c.mu.Lock()
@@ -457,16 +471,14 @@ func (c *Conn) callbacks() BackendCallbacks {
 }
 
 func (c *Conn) callbacksForGen(gen uint64) BackendCallbacks {
+	var expectedReplyGen atomic.Uint64
+	expectedReplyGen.Store(c.replyGen.Load())
 	active := func() bool {
-		return c.sessionGen.Load() == gen
+		return c.sessionGen.Load() == gen && c.replyGen.Load() == expectedReplyGen.Load()
 	}
 	return BackendCallbacks{
 		OnConnected: func(account, jid, lid string) {
-			if !active() {
-				return
-			}
-			c.switchAccount(jid, lid)
-			if !active() {
+			if !c.applyAccountSwitch(jid, lid, true, gen, &expectedReplyGen) {
 				return
 			}
 			c.mu.Lock()
@@ -505,6 +517,9 @@ func (c *Conn) callbacksForGen(gen uint64) BackendCallbacks {
 			c.mu.Unlock()
 		},
 		OnLoggedOut: func(reason string) {
+			if c.replyGen.Load() != expectedReplyGen.Load() {
+				return
+			}
 			if !c.sessionGen.CompareAndSwap(gen, gen+1) {
 				return
 			}
@@ -541,17 +556,22 @@ func (c *Conn) callbacksForGen(gen uint64) BackendCallbacks {
 			c.mu.Unlock()
 		},
 		OnLIDMapping: func(pair LIDPair) {
-			c.withStoreForSessionGen(gen, func() {
+			c.withStoreForSessionGen(gen, &expectedReplyGen, func() {
 				_ = c.store.PutLIDMapping(pair.LID, pair.PN)
 			})
 		},
 		OnContact: func(ct Contact) {
-			c.withStoreForSessionGen(gen, func() {
+			c.withStoreForSessionGen(gen, &expectedReplyGen, func() {
 				_ = c.store.UpsertContact(ct)
 			})
 		},
+		OnChat: func(ch Chat) {
+			c.withStoreForSessionGen(gen, &expectedReplyGen, func() {
+				_ = c.store.UpsertChat(ch)
+			})
+		},
 		OnGroup: func(jid, name string, members int) {
-			c.withStoreForSessionGen(gen, func() {
+			c.withStoreForSessionGen(gen, &expectedReplyGen, func() {
 				_ = c.store.UpsertChat(Chat{JID: jid, Kind: "group", Name: name, MemberCount: members})
 			})
 		},
@@ -566,7 +586,7 @@ func (c *Conn) callbacksForGen(gen uint64) BackendCallbacks {
 			}
 			var inserted bool
 			var err error
-			if !c.withStoreForSessionGen(gen, func() {
+			if !c.withStoreForSessionGen(gen, &expectedReplyGen, func() {
 				inserted, err = c.store.UpsertMessageWithOptions(msg, chatHint, isLive, skipInbox)
 			}) {
 				return
@@ -594,12 +614,12 @@ func (c *Conn) callbacksForGen(gen uint64) BackendCallbacks {
 			}
 		},
 		OnReaction: func(chatJID, targetID, senderJID, emoji string) {
-			c.withStoreForSessionGen(gen, func() {
+			c.withStoreForSessionGen(gen, &expectedReplyGen, func() {
 				_ = c.store.ApplyReaction(chatJID, targetID, senderJID, emoji)
 			})
 		},
 		OnEdit: func(chatJID, targetID, newText string) {
-			if c.withStoreForSessionGen(gen, func() {
+			if c.withStoreForSessionGen(gen, &expectedReplyGen, func() {
 				_ = c.store.ApplyEdit(chatJID, targetID, newText)
 			}) {
 				c.notifyChats()
@@ -607,7 +627,7 @@ func (c *Conn) callbacksForGen(gen uint64) BackendCallbacks {
 			}
 		},
 		OnRevoke: func(chatJID, targetID string) {
-			if c.withStoreForSessionGen(gen, func() {
+			if c.withStoreForSessionGen(gen, &expectedReplyGen, func() {
 				_ = c.store.ApplyRevoke(chatJID, targetID)
 			}) {
 				c.notifyChats()
@@ -615,21 +635,21 @@ func (c *Conn) callbacksForGen(gen uint64) BackendCallbacks {
 			}
 		},
 		OnChatRead: func(chatJID string, read bool) {
-			if c.withStoreForSessionGen(gen, func() {
+			if c.withStoreForSessionGen(gen, &expectedReplyGen, func() {
 				_ = c.store.SetChatRead(chatJID, read)
 			}) {
 				c.notifyInbox()
 			}
 		},
 		OnChatMute: func(chatJID string, mutedUntil int64) {
-			if c.withStoreForSessionGen(gen, func() {
+			if c.withStoreForSessionGen(gen, &expectedReplyGen, func() {
 				_ = c.store.SetChatMute(chatJID, mutedUntil)
 			}) {
 				c.notifyInbox()
 			}
 		},
 		OnChatArchive: func(chatJID string, archived bool) {
-			if c.withStoreForSessionGen(gen, func() {
+			if c.withStoreForSessionGen(gen, &expectedReplyGen, func() {
 				_ = c.store.SetChatArchive(chatJID, archived)
 			}) {
 				c.notifyInbox()

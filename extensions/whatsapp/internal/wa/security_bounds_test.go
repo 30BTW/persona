@@ -19,7 +19,12 @@ import (
 	"github.com/nwverse/persona-extensions/extensions/whatsapp/internal/connector"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waAdv"
+	"go.mau.fi/whatsmeow/proto/waHistorySync"
+	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	waLog "go.mau.fi/whatsmeow/util/log"
+	"google.golang.org/protobuf/proto"
 )
 
 type blockingSecrets struct {
@@ -1443,4 +1448,275 @@ func TestWALoginSessionPumpAbortsOnCancelWithoutFlushingVault(t *testing.T) {
 	if saves != 0 {
 		t.Fatalf("cancelled login session flushed %d time(s) to Hub secrets", saves)
 	}
+}
+
+type gatedLIDStore struct {
+	pn      types.JID
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (g *gatedLIDStore) PutManyLIDMappings(context.Context, []store.LIDMapping) error { return nil }
+func (g *gatedLIDStore) PutLIDMapping(context.Context, types.JID, types.JID) error    { return nil }
+func (g *gatedLIDStore) GetLIDForPN(context.Context, types.JID) (types.JID, error) {
+	return types.EmptyJID, nil
+}
+func (g *gatedLIDStore) GetManyLIDsForPNs(context.Context, []types.JID) (map[types.JID]types.JID, error) {
+	return nil, nil
+}
+func (g *gatedLIDStore) GetPNForLID(context.Context, types.JID) (types.JID, error) {
+	if g.entered != nil {
+		g.once.Do(func() { close(g.entered) })
+	}
+	if g.release != nil {
+		<-g.release
+	}
+	return g.pn, nil
+}
+
+// Repro P1: Backend processHistorySync (UpsertChat) and LID canonicalize (PutLIDMapping)
+// must be fenced by Conn's account lifecycle lock and generation check so concurrent Logout
+// or switchAccount never leaves stale chats or LID mappings in a wiped or new-account Store.
+func TestBackendHistorySyncAndCanonicalizeFencedAgainstAccountCleanup(t *testing.T) {
+	ctx := context.Background()
+	acctAJID := types.NewJID("12025550199", types.DefaultUserServer)
+	acctBJIDStr := "12025550288@s.whatsapp.net"
+	staleChatPN := "12025550777@s.whatsapp.net"
+	staleChatLID := "777000111@lid"
+
+	makeHistoryEvent := func() *events.HistorySync {
+		return &events.HistorySync{
+			Data: &waHistorySync.HistorySync{
+				Conversations: []*waHistorySync.Conversation{
+					{
+						ID:                    proto.String(staleChatPN),
+						PnJID:                 proto.String(staleChatPN),
+						LidJID:                proto.String(staleChatLID),
+						DisplayName:           proto.String("Account A Secret Chat"),
+						UnreadCount:           proto.Uint32(4),
+						ConversationTimestamp: proto.Uint64(uint64(time.Date(2026, 4, 15, 10, 0, 0, 0, time.UTC).Unix())),
+					},
+				},
+			},
+		}
+	}
+
+	t.Run("processHistorySync_vs_logout", func(t *testing.T) {
+		conn, _, st, _ := setupSeededConn(t, DefaultConfig())
+		cli := whatsmeow.NewClient(&store.Device{ID: &acctAJID}, waLog.Noop)
+		wc := &waClient{store: st}
+
+		baseCB := conn.callbacks()
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		wrappedCB := baseCB
+		wrappedCB.OnLIDMapping = func(pair LIDPair) {
+			once.Do(func() { close(entered) })
+			<-release
+			baseCB.OnLIDMapping(pair)
+		}
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			wc.processHistorySync(ctx, cli, makeHistoryEvent(), wrappedCB)
+		}()
+		<-entered
+
+		if err := conn.Logout(ctx); err != nil {
+			close(release)
+			<-done
+			t.Fatalf("Logout: %v", err)
+		}
+		close(release)
+		<-done
+
+		if ch, ok, err := st.GetChat(staleChatPN); err != nil || ok {
+			t.Fatalf("stale processHistorySync polluted wiped store with chat: ok=%v err=%v chat=%+v", ok, err, ch)
+		}
+		if pn, ok := st.ResolveLIDToPN(staleChatLID); ok {
+			t.Fatalf("stale processHistorySync polluted wiped store with LID mapping: %s -> %s", staleChatLID, pn)
+		}
+	})
+
+	t.Run("processHistorySync_vs_switchAccount", func(t *testing.T) {
+		conn, _, st, _ := setupSeededConn(t, DefaultConfig())
+		cli := whatsmeow.NewClient(&store.Device{ID: &acctAJID}, waLog.Noop)
+		wc := &waClient{store: st}
+
+		baseCB := conn.callbacks()
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		wrappedCB := baseCB
+		wrappedCB.OnLIDMapping = func(pair LIDPair) {
+			once.Do(func() { close(entered) })
+			<-release
+			baseCB.OnLIDMapping(pair)
+		}
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			wc.processHistorySync(ctx, cli, makeHistoryEvent(), wrappedCB)
+		}()
+		<-entered
+
+		conn.switchAccount(acctBJIDStr, "")
+		conn.mu.Lock()
+		conn.selfJID = acctBJIDStr
+		conn.mu.Unlock()
+		close(release)
+		<-done
+
+		if ch, ok, err := st.GetChat(staleChatPN); err != nil || ok {
+			t.Fatalf("stale processHistorySync polluted Account B store with chat: ok=%v err=%v chat=%+v", ok, err, ch)
+		}
+		if pn, ok := st.ResolveLIDToPN(staleChatLID); ok {
+			t.Fatalf("stale processHistorySync polluted Account B store with LID mapping: %s -> %s", staleChatLID, pn)
+		}
+	})
+
+	t.Run("canonicalize_PutLIDMapping_vs_logout", func(t *testing.T) {
+		conn, _, st, _ := setupSeededConn(t, DefaultConfig())
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		lids := &gatedLIDStore{
+			pn:      types.NewJID("12025550888", types.DefaultUserServer),
+			entered: entered,
+			release: release,
+		}
+		cli := whatsmeow.NewClient(&store.Device{ID: &acctAJID, LIDs: lids}, waLog.Noop)
+		wc := &waClient{store: st}
+		cb := conn.callbacks()
+		lidJID := types.NewJID("888000222", types.HiddenUserServer)
+
+		done := make(chan string, 1)
+		go func() {
+			done <- wc.canonicalize(cli, lidJID, cb)
+		}()
+		<-entered
+
+		if err := conn.Logout(ctx); err != nil {
+			close(release)
+			<-done
+			t.Fatalf("Logout: %v", err)
+		}
+		close(release)
+		<-done
+
+		if pn, ok := st.ResolveLIDToPN("888000222@lid"); ok {
+			t.Fatalf("stale canonicalize polluted wiped store with LID mapping: 888000222@lid -> %s", pn)
+		}
+	})
+
+	t.Run("canonicalize_PutLIDMapping_vs_switchAccount", func(t *testing.T) {
+		conn, _, st, _ := setupSeededConn(t, DefaultConfig())
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		lids := &gatedLIDStore{
+			pn:      types.NewJID("12025550888", types.DefaultUserServer),
+			entered: entered,
+			release: release,
+		}
+		cli := whatsmeow.NewClient(&store.Device{ID: &acctAJID, LIDs: lids}, waLog.Noop)
+		wc := &waClient{store: st}
+		cb := conn.callbacks()
+		lidJID := types.NewJID("888000222", types.HiddenUserServer)
+
+		done := make(chan string, 1)
+		go func() {
+			done <- wc.canonicalize(cli, lidJID, cb)
+		}()
+		<-entered
+
+		conn.switchAccount(acctBJIDStr, "")
+		conn.mu.Lock()
+		conn.selfJID = acctBJIDStr
+		conn.mu.Unlock()
+		close(release)
+		<-done
+
+		if pn, ok := st.ResolveLIDToPN("888000222@lid"); ok {
+			t.Fatalf("stale canonicalize polluted Account B store with LID mapping: 888000222@lid -> %s", pn)
+		}
+	})
+
+	t.Run("active_session_persists_history_chat_and_lid_mapping", func(t *testing.T) {
+		conn, _, st, _ := setupSeededConn(t, DefaultConfig())
+		lids := &gatedLIDStore{
+			pn: types.NewJID("12025550888", types.DefaultUserServer),
+		}
+		cli := whatsmeow.NewClient(&store.Device{ID: &acctAJID, LIDs: lids}, waLog.Noop)
+		wc := &waClient{store: st}
+		cb := conn.callbacks()
+
+		wc.processHistorySync(ctx, cli, makeHistoryEvent(), cb)
+		ch, ok, err := st.GetChat(staleChatPN)
+		if err != nil || !ok || ch.Name != "Account A Secret Chat" || ch.UnreadCount != 4 {
+			t.Fatalf("active processHistorySync failed to persist chat: ok=%v err=%v chat=%+v", ok, err, ch)
+		}
+		if pn, ok := st.ResolveLIDToPN(staleChatLID); !ok || pn != staleChatPN {
+			t.Fatalf("active processHistorySync failed to persist LID mapping: got (%q, %v)", pn, ok)
+		}
+
+		got := wc.canonicalize(cli, types.NewJID("888000222", types.HiddenUserServer), cb)
+		if got != "12025550888@s.whatsapp.net" {
+			t.Fatalf("canonicalize returned %q, want 12025550888@s.whatsapp.net", got)
+		}
+		if pn, ok := st.ResolveLIDToPN("888000222@lid"); !ok || pn != "12025550888@s.whatsapp.net" {
+			t.Fatalf("active canonicalize failed to persist LID mapping: got (%q, %v)", pn, ok)
+		}
+	})
+
+	t.Run("stale_client_handleEvent_and_OnConnected_fenced_after_swap_and_logout", func(t *testing.T) {
+		conn, _, st, _ := setupSeededConn(t, DefaultConfig())
+		sec := &blockingSecrets{}
+		vault, err := OpenDeviceVault(ctx, sec)
+		if err != nil {
+			t.Fatalf("OpenDeviceVault: %v", err)
+		}
+		defer vault.Close(ctx)
+		pairTestVaultDevice(t, vault)
+		vault.SetMeta("AccountB", acctBJIDStr, "999000222@lid", "AccountB")
+		if err := vault.Flush(ctx, true); err != nil {
+			t.Fatalf("vault Flush: %v", err)
+		}
+
+		cliOld := whatsmeow.NewClient(&store.Device{ID: &acctAJID}, waLog.Noop)
+		acctBJID := types.NewJID("12025550288", types.DefaultUserServer)
+		cliNew := whatsmeow.NewClient(&store.Device{ID: &acctBJID}, waLog.Noop)
+		wc := &waClient{vault: vault, store: st, cli: cliNew, connected: true}
+
+		staleCB := conn.callbacks()
+		if err := conn.Logout(ctx); err != nil {
+			t.Fatalf("Logout: %v", err)
+		}
+		// Late OnConnected from stale callback must not re-stamp account_jid or LID mapping into wiped store.
+		staleCB.OnConnected("AccountA", "12025550199@s.whatsapp.net", "111222333@lid")
+		if pn, ok := st.ResolveLIDToPN("111222333@lid"); ok {
+			t.Fatalf("stale OnConnected repopulated LID mapping after Logout: %s", pn)
+		}
+		if got := conn.Status(ctx).State; got != connector.StateNotSignedIn {
+			t.Fatalf("stale OnConnected clobbered status to %q", got)
+		}
+
+		// Late LoggedOut from replaced cliOld must neither flip wc.connected nor clear Account B's vault.
+		var finishedErr error
+		wc.handleEvent(ctx, cliOld, true, staleCB, &events.LoggedOut{}, func(err error) { finishedErr = err })
+		if finishedErr == nil {
+			t.Fatal("stale LoggedOut did not signal finish for old client")
+		}
+		wc.mu.Lock()
+		stillConnected := wc.connected && wc.cli == cliNew
+		wc.mu.Unlock()
+		if !stillConnected {
+			t.Fatal("stale cliOld LoggedOut clobbered active cliNew connected flag")
+		}
+		if !vault.HasPairedDevice(ctx) {
+			t.Fatal("stale cliOld LoggedOut cleared Account B's paired vault")
+		}
+	})
 }

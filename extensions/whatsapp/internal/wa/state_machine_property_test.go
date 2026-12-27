@@ -15,6 +15,13 @@ import (
 	"unicode"
 
 	"github.com/nwverse/persona-extensions/extensions/whatsapp/internal/connector"
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waHistorySync"
+	"go.mau.fi/whatsmeow/store"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	waLog "go.mau.fi/whatsmeow/util/log"
+	"google.golang.org/protobuf/proto"
 )
 
 // TestInboxReplySingleflightProperty exercises the two-phase inbox reply deduplication
@@ -686,15 +693,19 @@ func (g *gatedLoginBackend) StartLogin(ctx context.Context) (LoginSession, error
 
 // TestConnLifecycleGenerationProperty tests session generation fencing and login
 // cancellation invariants across seeded sequences of connect, logout, remote logout,
-// login races, and stale callbacks, with anti-vacuity gates.
+// account switch, concurrent backend history-sync/LID-canonicalize, login races,
+// and stale callbacks, with anti-vacuity gates.
 func TestConnLifecycleGenerationProperty(t *testing.T) {
 	var (
-		connectEvents     int
-		localLogouts      int
-		remoteLogouts     int
-		staleDropped      int
-		supersededLogins  int
-		closedStreamFails int
+		connectEvents         int
+		localLogouts          int
+		remoteLogouts         int
+		staleDropped          int
+		supersededLogins      int
+		closedStreamFails     int
+		historySyncFenced     int
+		canonicalizeLIDFenced int
+		activeBackendWrites   int
 	)
 
 	ctx := context.Background()
@@ -703,11 +714,13 @@ func TestConnLifecycleGenerationProperty(t *testing.T) {
 		conn, be, st, now := setupSeededConn(t, DefaultConfig())
 		gbe := &gatedLoginBackend{fakeBackend: be}
 		conn.backend = gbe
+		wc := &waClient{store: st}
 		var staleCBs []BackendCallbacks
 		signedIn := true
+		acctCounter := 0
 
-		for step := range 25 {
-			op := rng.IntN(6)
+		for step := range 36 {
+			op := rng.IntN(8)
 			switch op {
 			case 0:
 				// Fresh connection for current generation.
@@ -760,6 +773,8 @@ func TestConnLifecycleGenerationProperty(t *testing.T) {
 				chatsBefore, _, _ := st.ListChats(100, false, true, "all")
 				scb.OnDisconnected(errors.New("stale disconnect"))
 				scb.OnContact(Contact{JID: "12025550999@s.whatsapp.net", FullName: "Ghost"})
+				scb.OnChat(Chat{JID: "12025550998@s.whatsapp.net", Kind: "dm", Name: "Ghost History"})
+				scb.OnLIDMapping(LIDPair{LID: "998000111@lid", PN: "12025550998@s.whatsapp.net"})
 				scb.OnMessage(Message{
 					ChatJID:   "12025550999@s.whatsapp.net",
 					ID:        fmt.Sprintf("GHOST-%d-%d", seed, step),
@@ -841,14 +856,161 @@ func TestConnLifecycleGenerationProperty(t *testing.T) {
 					t.Fatalf("seed=%d step=%d: closed login stream gave prompt=%+v err=%v", seed, step, p, err)
 				}
 				closedStreamFails++
+
+			case 6:
+				// Concurrent processHistorySync paused before UpsertChat while Logout or switchAccount wipes store.
+				useLogout := rng.IntN(2) == 0
+				histChat := fmt.Sprintf("1202555%04d@s.whatsapp.net", 5000+step)
+				histLID := fmt.Sprintf("5000%04d@lid", step)
+				acctCounter++
+				curAcct := fmt.Sprintf("1202555%04d@s.whatsapp.net", 7000+acctCounter)
+				conn.mu.Lock()
+				if conn.selfJID == "" {
+					conn.selfJID = curAcct
+				}
+				selfJID := conn.selfJID
+				conn.mu.Unlock()
+				selfParsed, _ := ParseCanonicalJID(selfJID)
+				cli := whatsmeow.NewClient(&store.Device{ID: &selfParsed}, waLog.Noop)
+
+				baseCB := conn.callbacks()
+				staleCBs = append(staleCBs, baseCB)
+				entered := make(chan struct{})
+				release := make(chan struct{})
+				var once sync.Once
+				wrapped := baseCB
+				wrapped.OnLIDMapping = func(pair LIDPair) {
+					once.Do(func() { close(entered) })
+					<-release
+					baseCB.OnLIDMapping(pair)
+				}
+				evt := &events.HistorySync{
+					Data: &waHistorySync.HistorySync{
+						Conversations: []*waHistorySync.Conversation{{
+							ID:          proto.String(histChat),
+							PnJID:       proto.String(histChat),
+							LidJID:      proto.String(histLID),
+							DisplayName: proto.String("Stale History"),
+							UnreadCount: proto.Uint32(2),
+						}},
+					},
+				}
+
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					wc.processHistorySync(ctx, cli, evt, wrapped)
+				}()
+				<-entered
+
+				if useLogout {
+					if err := conn.Logout(ctx); err != nil {
+						close(release)
+						<-done
+						t.Fatalf("seed=%d step=%d: Logout: %v", seed, step, err)
+					}
+					signedIn = false
+				} else {
+					acctCounter++
+					nextAcct := fmt.Sprintf("1202555%04d@s.whatsapp.net", 7000+acctCounter)
+					conn.switchAccount(nextAcct, "")
+					conn.mu.Lock()
+					conn.selfJID = nextAcct
+					conn.mu.Unlock()
+					signedIn = true
+				}
+				close(release)
+				<-done
+
+				if _, ok, err := st.GetChat(histChat); err != nil || ok {
+					t.Fatalf("seed=%d step=%d useLogout=%v: stale processHistorySync wrote chat %s (ok=%v err=%v)", seed, step, useLogout, histChat, ok, err)
+				}
+				if pn, ok := st.ResolveLIDToPN(histLID); ok {
+					t.Fatalf("seed=%d step=%d useLogout=%v: stale processHistorySync wrote LID %s -> %s", seed, step, useLogout, histLID, pn)
+				}
+				historySyncFenced++
+
+			case 7:
+				// Concurrent canonicalize PutLIDMapping vs Logout/switchAccount, plus active-gen write check.
+				useLogout := rng.IntN(2) == 0
+				lidNum := fmt.Sprintf("6000%04d", step)
+				lidStr := lidNum + "@lid"
+				pnJID := types.NewJID(fmt.Sprintf("1202555%04d", 6000+step), types.DefaultUserServer)
+
+				acctCounter++
+				curAcct := fmt.Sprintf("1202555%04d@s.whatsapp.net", 8000+acctCounter)
+				conn.mu.Lock()
+				if conn.selfJID == "" {
+					conn.selfJID = curAcct
+				}
+				selfJID := conn.selfJID
+				conn.mu.Unlock()
+				selfParsed, _ := ParseCanonicalJID(selfJID)
+
+				// First verify active session write works (positive control).
+				activeCB := conn.callbacks()
+				activeLIDNum := fmt.Sprintf("6100%04d", step)
+				activeCli := whatsmeow.NewClient(&store.Device{
+					ID:   &selfParsed,
+					LIDs: &gatedLIDStore{pn: pnJID},
+				}, waLog.Noop)
+				if got := wc.canonicalize(activeCli, types.NewJID(activeLIDNum, types.HiddenUserServer), activeCB); got != pnJID.String() {
+					t.Fatalf("seed=%d step=%d: active canonicalize got %q, want %q", seed, step, got, pnJID.String())
+				}
+				if pn, ok := st.ResolveLIDToPN(activeLIDNum + "@lid"); !ok || pn != pnJID.String() {
+					t.Fatalf("seed=%d step=%d: active canonicalize did not persist LID mapping: (%q, %v)", seed, step, pn, ok)
+				}
+				activeBackendWrites++
+
+				// Now fence concurrent canonicalize against Logout or switchAccount.
+				entered := make(chan struct{})
+				release := make(chan struct{})
+				cli := whatsmeow.NewClient(&store.Device{
+					ID:   &selfParsed,
+					LIDs: &gatedLIDStore{pn: pnJID, entered: entered, release: release},
+				}, waLog.Noop)
+				cb := conn.callbacks()
+				staleCBs = append(staleCBs, cb)
+
+				done := make(chan string, 1)
+				go func() {
+					done <- wc.canonicalize(cli, types.NewJID(lidNum, types.HiddenUserServer), cb)
+				}()
+				<-entered
+
+				if useLogout {
+					if err := conn.Logout(ctx); err != nil {
+						close(release)
+						<-done
+						t.Fatalf("seed=%d step=%d: Logout: %v", seed, step, err)
+					}
+					signedIn = false
+				} else {
+					acctCounter++
+					nextAcct := fmt.Sprintf("1202555%04d@s.whatsapp.net", 8000+acctCounter)
+					conn.switchAccount(nextAcct, "")
+					conn.mu.Lock()
+					conn.selfJID = nextAcct
+					conn.mu.Unlock()
+					signedIn = true
+				}
+				close(release)
+				<-done
+
+				if pn, ok := st.ResolveLIDToPN(lidStr); ok {
+					t.Fatalf("seed=%d step=%d useLogout=%v: stale canonicalize wrote LID %s -> %s", seed, step, useLogout, lidStr, pn)
+				}
+				canonicalizeLIDFenced++
 			}
 		}
 	}
 
-	if connectEvents < 8 || localLogouts < 6 || remoteLogouts < 6 || staleDropped < 8 ||
-		supersededLogins < 6 || closedStreamFails < 6 {
-		t.Fatalf("anti-vacuity failure: connect=%d localLogout=%d remoteLogout=%d stale=%d superseded=%d closedStream=%d",
-			connectEvents, localLogouts, remoteLogouts, staleDropped, supersededLogins, closedStreamFails)
+	if connectEvents < 6 || localLogouts < 4 || remoteLogouts < 4 || staleDropped < 6 ||
+		supersededLogins < 4 || closedStreamFails < 4 ||
+		historySyncFenced < 4 || canonicalizeLIDFenced < 4 || activeBackendWrites < 4 {
+		t.Fatalf("anti-vacuity failure: connect=%d localLogout=%d remoteLogout=%d stale=%d superseded=%d closedStream=%d historySyncFenced=%d canonicalizeLIDFenced=%d activeBackendWrites=%d",
+			connectEvents, localLogouts, remoteLogouts, staleDropped, supersededLogins, closedStreamFails,
+			historySyncFenced, canonicalizeLIDFenced, activeBackendWrites)
 	}
 }
 

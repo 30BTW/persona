@@ -350,11 +350,15 @@ func setupAgentTest(t *testing.T, cfg Config, dataDir string) (*Conn, *fakeBacke
 	}
 	fh := newFakeHub(t)
 	rpc := &fakeRPC{}
-	conn := NewWithDepsHub(be, st, dataDir, time.UTC, cfg, fh.api(), rpc)
+	hub := fh.api()
+	conn := NewWithDepsHub(be, st, "", time.UTC, cfg, hub, rpc)
 	conn.now = func() time.Time { return now }
 	conn.selfJID = be.jid
 	conn.selfLID = be.lid
 	_ = st.PutLIDMapping(be.lid, be.jid)
+	if dataDir != "" {
+		conn.agent = newAgentRunner(conn, dataDir, hub, rpc)
+	}
 	conn.agent.since = now.Add(-time.Minute)
 	conn.status = connector.Status{State: connector.StateOK, Account: be.account, Via: conn.viaLabel()}
 	return conn, be, fh, rpc, &now
