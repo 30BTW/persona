@@ -507,3 +507,39 @@ func TestPRWindowBackwardClockDoesNotSuppressFreshEvents(t *testing.T) {
 		t.Fatalf("churn Decide after backward step > PRChurnWindow = %v, want emit", got)
 	}
 }
+
+func TestPRWindowNilReceiverAndDeterministicEviction(t *testing.T) {
+	var nilWin *coalesce.PRWindow
+	sample := obs(coalesce.PRClassCI, coalesce.PRSourceStatus, prBase)
+	if got := nilWin.Decide(sample); got != coalesce.VerdictEmit {
+		t.Fatalf("nil Decide = %v, want emit", got)
+	}
+	if got := nilWin.Peek(sample); got != coalesce.VerdictEmit {
+		t.Fatalf("nil Peek = %v, want emit", got)
+	}
+	nilWin.Commit(sample)
+	if got := nilWin.Len(); got != 0 {
+		t.Fatalf("nil Len = %d, want 0", got)
+	}
+	nilWin.Reset()
+
+	// When all scopes tie on lastSeen at cap, eviction must deterministically pick the
+	// lexicographically smallest (todoID, prURL) key rather than random Go map order.
+	for iter := range 8 {
+		w := &coalesce.PRWindow{}
+		for i := range 4096 {
+			key := coalesce.NewPRKey(fmt.Sprintf("todo-%04d", i), prTestURL)
+			w.Decide(coalesce.NewPRObservation(key, "sha1", coalesce.PRClassCI, coalesce.PRSourceStatus, prBase))
+		}
+		extra := coalesce.NewPRKey("todo-extra", prTestURL)
+		w.Decide(coalesce.NewPRObservation(extra, "sha1", coalesce.PRClassCI, coalesce.PRSourceStatus, prBase))
+		smallest := coalesce.NewPRKey("todo-0000", prTestURL)
+		if got := w.Peek(coalesce.NewPRObservation(smallest, "sha1", coalesce.PRClassCI, coalesce.PRSourceInbox, prBase)); got != coalesce.VerdictEmit {
+			t.Fatalf("iter %d: expected smallest tied key todo-0000 to be evicted (Peek=emit), got %v", iter, got)
+		}
+		second := coalesce.NewPRKey("todo-0001", prTestURL)
+		if got := w.Peek(coalesce.NewPRObservation(second, "sha1", coalesce.PRClassCI, coalesce.PRSourceInbox, prBase)); got != coalesce.VerdictDuplicate {
+			t.Fatalf("iter %d: expected non-smallest tied key todo-0001 to remain (Peek=duplicate), got %v", iter, got)
+		}
+	}
+}

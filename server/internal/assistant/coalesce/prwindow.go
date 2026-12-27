@@ -203,12 +203,12 @@ type PRWindow struct {
 // Decide records obs and reports whether it should be announced. Expired scopes and claims are evicted on
 // access; the map is capped so a long-running hub cannot grow it without bound.
 func (w *PRWindow) Decide(obs PRObservation) Verdict {
+	if w == nil || obs.key.todoID == "" || obs.key.prURL == "" {
+		// A nil window or unkeyed observation cannot be correlated: never suppress it.
+		return VerdictEmit
+	}
 	if obs.at.IsZero() {
 		obs.at = time.Now()
-	}
-	if obs.key.todoID == "" || obs.key.prURL == "" {
-		// An unkeyed observation cannot be correlated: never suppress it.
-		return VerdictEmit
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -239,11 +239,11 @@ func (w *PRWindow) Decide(obs PRObservation) Verdict {
 // and calls Commit only after the delivery is confirmed, so a failed attempt never writes the claim/churn that
 // would suppress its own retry (#34981). Peek never mutates the window.
 func (w *PRWindow) Peek(obs PRObservation) Verdict {
+	if w == nil || obs.key.todoID == "" || obs.key.prURL == "" {
+		return VerdictEmit
+	}
 	if obs.at.IsZero() {
 		obs.at = time.Now()
-	}
-	if obs.key.todoID == "" || obs.key.prURL == "" {
-		return VerdictEmit
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -275,11 +275,11 @@ func (w *PRWindow) Peek(obs PRObservation) Verdict {
 // must run only after the caller's delivery succeeded. It records unconditionally: the delivery already happened,
 // and a bounded claim/churn marker is what lets the next echo or repeat collapse.
 func (w *PRWindow) Commit(obs PRObservation) {
+	if w == nil || obs.key.todoID == "" || obs.key.prURL == "" {
+		return
+	}
 	if obs.at.IsZero() {
 		obs.at = time.Now()
-	}
-	if obs.key.todoID == "" || obs.key.prURL == "" {
-		return
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -408,7 +408,8 @@ func (w *PRWindow) evictIfNeededLocked(keep PRKey, now time.Time) {
 			if k == keep {
 				continue
 			}
-			if !haveOldest || sc.lastSeen.Before(oldest) {
+			if !haveOldest || sc.lastSeen.Before(oldest) ||
+				(sc.lastSeen.Equal(oldest) && (k.todoID < oldestKey.todoID || (k.todoID == oldestKey.todoID && k.prURL < oldestKey.prURL))) {
 				oldestKey, oldest = k, sc.lastSeen
 				haveOldest = true
 			}
@@ -422,6 +423,9 @@ func (w *PRWindow) evictIfNeededLocked(keep PRKey, now time.Time) {
 
 // Len reports the number of tracked scopes (tests and diagnostics).
 func (w *PRWindow) Len() int {
+	if w == nil {
+		return 0
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return len(w.scopes)
@@ -429,6 +433,9 @@ func (w *PRWindow) Len() int {
 
 // Reset clears all state.
 func (w *PRWindow) Reset() {
+	if w == nil {
+		return
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.scopes = nil
