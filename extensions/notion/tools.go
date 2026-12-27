@@ -6,8 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 )
+
+type searchArgs struct {
+	Query  string `json:"query"`
+	Cursor string `json:"cursor"`
+}
+
+type readArgs struct {
+	ID string `json:"id"`
+}
 
 type tool struct {
 	Name        string         `json:"name"`
@@ -41,31 +51,44 @@ var actionTools = []tool{
 }
 
 func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
+	if len(raw) > maxArgsBytes {
+		return errors.New("invalid arguments: payload exceeds limit")
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		trimmed = []byte(`{}`)
+	}
+	if err := checkStrictJSONObject(trimmed, maxArgsBytes, true); err != nil {
+		return errors.New("invalid arguments: malformed JSON object")
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
 		return fmt.Errorf("invalid arguments: %w", err)
 	}
-	if dec.More() {
+	if _, err := dec.Token(); err != io.EOF {
 		return errors.New("invalid arguments: trailing JSON value")
 	}
 	return nil
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
+	cl, _, _ := a.snapshot()
 	switch name {
 	case "notion_search":
-		var in struct{ Query, Cursor string }
+		var in searchArgs
 		if err := decode(raw, &in); err != nil {
 			return "", err
 		}
-		if len([]rune(in.Query)) > 200 || len(in.Cursor) > 256 {
-			return "", errors.New("query or cursor is too long")
+		if err := validQuery(in.Query); err != nil {
+			return "", err
 		}
-		page, err := a.client.search(ctx, in.Query, in.Cursor)
+		if in.Cursor != "" {
+			if err := validCursor(in.Cursor); err != nil {
+				return "", err
+			}
+		}
+		page, err := cl.search(ctx, in.Query, in.Cursor)
 		a.record(err)
 		if err != nil {
 			return "", err
@@ -77,24 +100,25 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if len(page.Results) == 0 {
 			b.WriteString("No shared Notion pages match.\n")
 		}
-		if page.HasMore && page.NextCursor != nil {
+		if page.HasMore && page.NextCursor != nil && *page.NextCursor != "" && validCursor(*page.NextCursor) == nil {
 			fmt.Fprintf(&b, "\nNext cursor: %s\n", *page.NextCursor)
 		}
-		return b.String(), nil
+		return clipText(b.String(), 90000), nil
 	case "notion_read":
-		var in struct{ ID string }
+		var in readArgs
 		if err := decode(raw, &in); err != nil {
 			return "", err
 		}
 		if err := validNotionID(in.ID); err != nil {
 			return "", err
 		}
-		page, err := a.client.page(ctx, in.ID)
-		a.record(err)
+		page, err := cl.page(ctx, in.ID)
 		if err != nil {
+			a.record(err)
 			return "", err
 		}
-		lines, err := a.readBlocks(ctx, in.ID, 0)
+		lines, err := readBlocksWithClient(ctx, cl, in.ID, 0)
+		a.record(err)
 		if err != nil {
 			return "", err
 		}

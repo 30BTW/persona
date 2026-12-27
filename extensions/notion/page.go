@@ -8,14 +8,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
-const maxViewItems = 250
+const (
+	maxViewItems    = 250
+	maxDraftIDBytes = maxRequestIDBytes - len("ui-create:")
+)
 
 type pageState struct {
 	Query    string `json:"q,omitempty"`
@@ -29,9 +36,55 @@ type pageState struct {
 	Kind     string `json:"k,omitempty"`
 }
 
+func validDraftID(id string) error {
+	if len(id) == 0 || len(id) > maxDraftIDBytes || strings.TrimSpace(id) != id || !utf8.ValidString(id) {
+		return errors.New("invalid draft ID")
+	}
+	for _, r := range id {
+		if unicode.IsControl(r) || isBiDiControl(r) {
+			return errors.New("invalid draft ID")
+		}
+	}
+	return nil
+}
+
+func validMode(mode string) bool {
+	switch mode {
+	case "", "list", "detail", "create", "review", "append", "review-append":
+		return true
+	default:
+		return false
+	}
+}
+
 func readState(r *ext.UIRequest) (pageState, error) {
+	if r == nil || len(r.State) > wire.StateMost {
+		return pageState{}, errors.New("invalid page state")
+	}
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || len([]rune(st.Query)) > 200 || len([]rune(st.Title)) > 500 || len([]rune(st.Content)) > 2000 || len(st.Cursor) > 256 || len(st.PageID) > 128 || len(st.DraftID) > 128 || len(st.ParentID) > 128 {
+	if r.State != "" {
+		raw := []byte(r.State)
+		if err := checkStrictJSONObject(raw, wire.StateMost, true); err != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+		dec := json.NewDecoder(strings.NewReader(r.State))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&st); err != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+		if _, err := dec.Token(); err != io.EOF {
+			return pageState{}, errors.New("invalid page state")
+		}
+	}
+	if !validMode(st.Mode) ||
+		validQuery(st.Query) != nil ||
+		!utf8.ValidString(st.Title) || utf8.RuneCountInString(st.Title) > 500 ||
+		!utf8.ValidString(st.Content) || utf8.RuneCountInString(st.Content) > 2000 ||
+		(st.Cursor != "" && validCursor(st.Cursor) != nil) ||
+		(st.PageID != "" && validNotionID(st.PageID) != nil) ||
+		(st.DraftID != "" && validDraftID(st.DraftID) != nil) ||
+		(st.ParentID != "" && validNotionID(st.ParentID) != nil) ||
+		(st.Kind != "" && st.Kind != "paragraph" && st.Kind != "todo") {
 		return pageState{}, errors.New("invalid page state")
 	}
 	return st, nil
@@ -42,6 +95,8 @@ func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) 
 	if err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	return a.page(ctx, r, st)
 }
 
@@ -50,30 +105,33 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	if err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	switch r.Action {
 	case "search":
-		if len([]rune(r.Values["q"])) > 200 {
-			return nil, errors.New("search query is too long")
+		if err := validQuery(r.Values["q"]); err != nil {
+			return nil, err
 		}
-		st.Query, st.Cursor, st.Mode = r.Values["q"], "", "list"
+		st = pageState{Mode: "list", Query: r.Values["q"]}
 	case "more":
 		if st.Cursor == "" {
 			return nil, errors.New("no further page")
 		}
+		st = pageState{Mode: "list", Query: st.Query, Cursor: st.Cursor}
 	case "detail":
 		if err := validNotionID(r.Values["id"]); err != nil {
 			return nil, err
 		}
-		st.PageID, st.Mode = r.Values["id"], "detail"
+		st = pageState{Mode: "detail", Query: st.Query, Cursor: st.Cursor, PageID: r.Values["id"]}
 	case "back":
-		st.Mode, st.PageID = "list", ""
+		st = pageState{Mode: "list", Query: st.Query, Cursor: st.Cursor}
 	case "create":
-		st.Mode, st.DraftID = "create", randomID()
+		st = pageState{Mode: "create", DraftID: randomID()}
 	case "review-create":
 		if err := validNotionID(r.Values["parent_id"]); err != nil {
 			return nil, err
 		}
-		if err := validNote(r.Values["title"], 500); err != nil {
+		if err := validTitle(r.Values["title"], 500); err != nil {
 			return nil, err
 		}
 		if r.Values["content"] != "" {
@@ -81,22 +139,34 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 				return nil, err
 			}
 		}
-		st.ParentID, st.Title, st.Content, st.Mode = r.Values["parent_id"], r.Values["title"], r.Values["content"], "review"
+		st = pageState{
+			Mode:     "review",
+			DraftID:  st.DraftID,
+			ParentID: r.Values["parent_id"],
+			Title:    r.Values["title"],
+			Content:  r.Values["content"],
+		}
 		if len(ext.EncodeState(st)) > wire.StateMost {
 			return nil, errors.New("page draft exceeds page state limit")
 		}
 	case "confirm-create":
-		if st.DraftID == "" {
+		if err := validDraftID(st.DraftID); err != nil {
 			return nil, errors.New("the create form expired")
 		}
-		raw, _ := json.Marshal(map[string]string{"parent_id": st.ParentID, "title": st.Title, "content": st.Content})
+		raw, err := json.Marshal(createArgs{ParentID: st.ParentID, Title: st.Title, Content: st.Content})
+		if err != nil {
+			return nil, err
+		}
 		out, err := a.doAction(ctx, "ui-create:"+st.DraftID, "notion_create", raw)
 		if err != nil {
 			return nil, err
 		}
-		return &wire.ActionResult{Toast: out["text"].(string), Pop: true}, nil
+		return &wire.ActionResult{Toast: out.Text, Pop: true}, nil
 	case "append":
-		st.Mode, st.DraftID = "append", randomID()
+		if err := validNotionID(st.PageID); err != nil {
+			return nil, err
+		}
+		st = pageState{Mode: "append", PageID: st.PageID, DraftID: randomID()}
 	case "review-append":
 		if err := validNotionID(st.PageID); err != nil {
 			return nil, err
@@ -107,20 +177,29 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if err := validNote(r.Values["text"], 2000); err != nil {
 			return nil, err
 		}
-		st.Kind, st.Content, st.Mode = r.Values["kind"], r.Values["text"], "review-append"
+		st = pageState{
+			Mode:    "review-append",
+			PageID:  st.PageID,
+			DraftID: st.DraftID,
+			Kind:    r.Values["kind"],
+			Content: r.Values["text"],
+		}
 		if len(ext.EncodeState(st)) > wire.StateMost {
 			return nil, errors.New("note draft exceeds page state limit")
 		}
 	case "confirm-append":
-		if st.DraftID == "" {
+		if err := validDraftID(st.DraftID); err != nil {
 			return nil, errors.New("the note form expired")
 		}
-		raw, _ := json.Marshal(map[string]string{"page_id": st.PageID, "kind": st.Kind, "text": st.Content})
+		raw, err := json.Marshal(appendArgs{PageID: st.PageID, Kind: st.Kind, Text: st.Content})
+		if err != nil {
+			return nil, err
+		}
 		out, err := a.doAction(ctx, "ui-append:"+st.DraftID, "notion_append", raw)
 		if err != nil {
 			return nil, err
 		}
-		return &wire.ActionResult{Toast: out["text"].(string), Pop: true}, nil
+		return &wire.ActionResult{Toast: out.Text, Pop: true}, nil
 	default:
 		return nil, fmt.Errorf("unknown page action %q", r.Action)
 	}
@@ -130,49 +209,97 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
-	if a.client.token == "" {
+	cl, _, _ := a.snapshot()
+	if cl == nil || cl.token == "" {
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingToken}}}}}, nil
 	}
 	if st.Mode == "create" {
-		return a.createView(ctx, r, st)
+		return a.createView(ctx, r, pageState{Mode: "create", DraftID: st.DraftID}, cl)
 	}
 	if st.Mode == "append" {
-		return a.appendView(r, st), nil
+		if err := validNotionID(st.PageID); err != nil {
+			return nil, err
+		}
+		return a.appendView(r, pageState{Mode: "append", PageID: st.PageID, DraftID: st.DraftID}), nil
 	}
 	if st.Mode == "review-append" {
-		return a.reviewAppendView(r, st), nil
+		if err := validNotionID(st.PageID); err != nil {
+			return nil, err
+		}
+		if st.Kind != "paragraph" && st.Kind != "todo" {
+			return nil, errors.New("choose paragraph or todo")
+		}
+		if err := validNote(st.Content, 2000); err != nil {
+			return nil, err
+		}
+		clean := pageState{Mode: "review-append", PageID: st.PageID, DraftID: st.DraftID, Kind: st.Kind, Content: st.Content}
+		if len(ext.EncodeState(clean)) > wire.StateMost {
+			return nil, errors.New("note draft exceeds page state limit")
+		}
+		return a.reviewAppendView(r, clean), nil
 	}
 	if st.Mode == "review" {
-		return a.reviewView(r, st), nil
+		if err := validNotionID(st.ParentID); err != nil {
+			return nil, err
+		}
+		if err := validTitle(st.Title, 500); err != nil {
+			return nil, err
+		}
+		if st.Content != "" {
+			if err := validNote(st.Content, 2000); err != nil {
+				return nil, err
+			}
+		}
+		clean := pageState{Mode: "review", DraftID: st.DraftID, ParentID: st.ParentID, Title: st.Title, Content: st.Content}
+		if len(ext.EncodeState(clean)) > wire.StateMost {
+			return nil, errors.New("page draft exceeds page state limit")
+		}
+		return a.reviewView(r, clean), nil
 	}
 	if st.Mode == "detail" {
-		page, err := a.client.page(ctx, st.PageID)
+		if err := validNotionID(st.PageID); err != nil {
+			return nil, err
+		}
+		page, err := cl.page(ctx, st.PageID)
+		if err != nil {
+			a.record(err)
+			return nil, err
+		}
+		lines, err := readBlocksWithClient(ctx, cl, st.PageID, 0)
 		a.record(err)
 		if err != nil {
 			return nil, err
 		}
-		lines, err := a.readBlocks(ctx, st.PageID, 0)
-		if err != nil {
-			return nil, err
-		}
-		return detailView(r, st, page, lines), nil
+		clean := pageState{Mode: "detail", Query: st.Query, Cursor: st.Cursor, PageID: st.PageID}
+		return detailView(r, clean, page, lines), nil
 	}
-	page, err := a.client.search(ctx, st.Query, st.Cursor)
+	page, err := cl.search(ctx, st.Query, st.Cursor)
 	a.record(err)
 	if err != nil {
 		return nil, err
 	}
-	v := &wire.View{Title: t.pages, State: ext.EncodeState(st), Search: &wire.Search{Placeholder: t.search, Value: st.Query, Action: wire.Action{ID: "search"}}}
-	rows := make([]wire.Component, 0, len(page.Results))
+	listState := pageState{Mode: "list", Query: st.Query, Cursor: st.Cursor}
+	v := &wire.View{Title: t.pages, State: ext.EncodeState(listState), Search: &wire.Search{Placeholder: t.search, Value: st.Query, Action: wire.Action{ID: "search"}}}
+	maxRows := maxViewItems - 1
+	rows := make([]wire.Component, 0, min(len(page.Results), maxRows))
 	seen := map[string]bool{}
+	seenKeys := map[string]bool{}
 	for _, item := range page.Results {
-		if seen[item.ID] {
+		if len(rows) >= maxRows {
+			break
+		}
+		if validNotionID(item.ID) != nil || seen[item.ID] {
+			continue
+		}
+		key := boundedKey("page-", item.ID)
+		if seenKeys[key] {
 			continue
 		}
 		seen[item.ID] = true
+		seenKeys[key] = true
 		rows = append(rows, wire.Component{
 			Type:     wire.ComponentRow,
-			Key:      boundedKey("page-", item.ID),
+			Key:      key,
 			Title:    clipText(pageTitle(item), 2000),
 			Subtitle: clipText(item.LastEditedTime, 2000),
 			Action:   &wire.Action{ID: "detail", Values: map[string]string{"id": item.ID}},
@@ -185,25 +312,51 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if len(rows) == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noPages})
 	}
-	if page.HasMore && page.NextCursor != nil && *page.NextCursor != "" {
-		st.Cursor = *page.NextCursor
-		v.State = ext.EncodeState(st)
-		section.More = &wire.More{Title: "Load more", Action: wire.Action{ID: "more"}}
+	if page.HasMore && page.NextCursor != nil && *page.NextCursor != "" && *page.NextCursor != st.Cursor && validCursor(*page.NextCursor) == nil {
+		nextState := pageState{Mode: "list", Query: st.Query, Cursor: *page.NextCursor}
+		if encoded := ext.EncodeState(nextState); len(encoded) <= wire.StateMost {
+			v.State = encoded
+			section.More = &wire.More{Title: "Load more", Action: wire.Action{ID: "more"}}
+		}
 	}
 	v.Sections = []wire.Section{section}
 	return v, nil
 }
 
-func httpsLink(raw string) bool {
+func safeNotionLink(raw string) string {
+	if raw == "" || !utf8.ValidString(raw) || utf8.RuneCountInString(raw) > wire.StringMost {
+		return ""
+	}
+	for _, r := range raw {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || isBiDiControl(r) {
+			return ""
+		}
+	}
 	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Opaque != "" || u.User != nil || u.Port() != "" {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" || strings.HasPrefix(host, ".") || strings.Contains(host, "..") {
+		return ""
+	}
+	if host != "notion.so" && !strings.HasSuffix(host, ".notion.so") && !strings.HasSuffix(host, ".notion.site") {
+		return ""
+	}
+	u.Scheme = "https"
+	u.Host = host
+	out := u.String()
+	if !strings.HasPrefix(out, "https://") || utf8.RuneCountInString(out) > wire.StringMost || wire.CheckHTTPS(out, "link") != nil {
+		return ""
+	}
+	return out
 }
 
 func detailView(r *ext.UIRequest, st pageState, page notionPage, lines []string) *wire.View {
 	t := textsFor(r.Locale)
 	items := []wire.Component{}
-	if httpsLink(page.URL) {
-		items = append(items, wire.Component{Type: wire.ComponentLink, Title: t.open, URL: page.URL})
+	if link := safeNotionLink(page.URL); link != "" {
+		items = append(items, wire.Component{Type: wire.ComponentLink, Title: t.open, URL: link})
 	}
 	items = append(items,
 		wire.Component{Type: wire.ComponentButton, Title: t.append, Action: &wire.Action{ID: "append", Push: &wire.Push{State: ext.EncodeState(pageState{Mode: "append", PageID: st.PageID, DraftID: randomID()}), Title: t.append}}},
@@ -215,7 +368,7 @@ func detailView(r *ext.UIRequest, st pageState, page notionPage, lines []string)
 		if len(body) > limit {
 			break
 		}
-		body = append(body, textComponents(line)...)
+		body = appendTextComponents(body, line, limit+1)
 	}
 	body = capComponents(body, limit)
 	if len(body) == 0 {
@@ -226,16 +379,20 @@ func detailView(r *ext.UIRequest, st pageState, page notionPage, lines []string)
 	return &wire.View{Title: clipText(pageTitle(page), 2000), State: ext.EncodeState(st), Sections: []wire.Section{{Title: t.read, Items: items}}}
 }
 
-func (a *app) createView(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
+func (a *app) createView(ctx context.Context, r *ext.UIRequest, st pageState, cl *client) (*wire.View, error) {
 	t := textsFor(r.Locale)
-	pages, err := a.client.search(ctx, "", "")
+	pages, err := cl.search(ctx, "", "")
+	a.record(err)
 	if err != nil {
 		return nil, err
 	}
-	choices := []wire.Choice{}
+	choices := make([]wire.Choice, 0, min(len(pages.Results), maxViewItems))
 	seen := map[string]bool{}
 	for _, item := range pages.Results {
-		if seen[item.ID] {
+		if len(choices) >= maxViewItems {
+			break
+		}
+		if validNotionID(item.ID) != nil || seen[item.ID] {
 			continue
 		}
 		seen[item.ID] = true
@@ -263,7 +420,8 @@ func (a *app) appendView(r *ext.UIRequest, st pageState) *wire.View {
 
 func (a *app) reviewAppendView(r *ext.UIRequest, st pageState) *wire.View {
 	t := textsFor(r.Locale)
-	items := capComponents(textComponents(st.Content), maxViewItems-2)
+	limit := maxViewItems - 2
+	items := capComponents(appendTextComponents(nil, st.Content, limit+1), limit)
 	items = append(items,
 		wire.Component{Type: wire.ComponentText, Text: clipText(t.parent+": "+st.PageID, 2000)},
 		wire.Component{Type: wire.ComponentButton, Title: t.save, Action: &wire.Action{ID: "confirm-append", Confirm: clipText(t.append+"\n"+st.Content, 1800)}},
@@ -281,7 +439,8 @@ func (a *app) reviewView(r *ext.UIRequest, st pageState) *wire.View {
 		{Type: wire.ComponentText, Text: title},
 		{Type: wire.ComponentText, Text: clipText(t.parent+": "+st.ParentID, 2000)},
 	}
-	items = append(items, capComponents(textComponents(st.Content), maxViewItems-len(items)-1)...)
+	limit := maxViewItems - len(items) - 1
+	items = append(items, capComponents(appendTextComponents(nil, st.Content, limit+1), limit)...)
 	items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.confirm, Action: &wire.Action{ID: "confirm-create", Confirm: clipText(t.create+"\n"+title, 1800)}})
 	return &wire.View{Title: t.review, State: ext.EncodeState(st), Sections: []wire.Section{{Items: items}}}
 }
@@ -307,11 +466,16 @@ func boundedKey(prefix, id string) string {
 	return prefix + hex.EncodeToString(sum[:16])
 }
 
-func textComponents(text string) []wire.Component {
-	var out []wire.Component
+func appendTextComponents(out []wire.Component, text string, maxItems int) []wire.Component {
 	for _, line := range strings.Split(text, "\n") {
+		if len(out) >= maxItems {
+			break
+		}
 		r := []rune(line)
 		for len(r) > 0 {
+			if len(out) >= maxItems {
+				break
+			}
 			n := min(len(r), 2000)
 			out = append(out, wire.Component{Type: wire.ComponentText, Text: string(r[:n])})
 			r = r[n:]
