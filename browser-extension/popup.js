@@ -29,7 +29,7 @@ import {
   saveAnnotateEnabled,
   saveInPageHotkeys,
   saveContextMenusEnabled,
-  saveUrlRules,
+  saveUrlRules as persistUrlRules,
 } from "./lib/storage.js";
 
 function msg(key, substitutions) {
@@ -92,12 +92,30 @@ let state = null;
 let activeChallenge = null;
 let activeHubMeta = null;
 let pollTimer = null;
+let urlRulesSaveTimer = null;
+let urlRulesSavedTimer = null;
 let flowSeq = 0;
 let forceLocalSignOut = false;
 
 function stopPolling() {
   clearTimeout(pollTimer);
   pollTimer = null;
+}
+
+function cancelPendingUrlRulesSave() {
+  clearTimeout(urlRulesSaveTimer);
+  urlRulesSaveTimer = null;
+}
+
+function saveUrlRules(patch) {
+  if (patch.rulesText !== undefined) cancelPendingUrlRulesSave();
+  return persistUrlRules(patch);
+}
+
+function clearUrlRulesTimers() {
+  cancelPendingUrlRulesSave();
+  clearTimeout(urlRulesSavedTimer);
+  urlRulesSavedTimer = null;
 }
 
 function stopLoginForUpgrade(messageKey) {
@@ -129,6 +147,8 @@ function showView(name) {
   if (name !== "connected") {
     destinationPicker?.dispose();
     destinationPicker = null;
+    clearUrlRulesTimers();
+    if (urlRulesSaved) urlRulesSaved.hidden = true;
   }
   viewSetup.hidden = name !== "setup";
   viewQr.hidden = name !== "qr";
@@ -367,11 +387,12 @@ async function pollOnce(seq) {
       return;
     }
     if (res.state === "confirm") {
+      const enteringConfirm = confirmForm.hidden;
       qrBox.hidden = true;
       qrWebAuthBtn.hidden = true;
       confirmForm.hidden = false;
       qrStatus.textContent = "";
-      confirmNumber.focus();
+      if (enteringConfirm) confirmNumber.focus();
       schedulePoll(seq);
       return;
     }
@@ -657,8 +678,6 @@ if (pickElementRetry) {
   });
 }
 
-let urlRulesSaveTimer = null;
-let urlRulesSavedTimer = null;
 function flashUrlRulesSaved() {
   if (!urlRulesSaved) return;
   urlRulesSaved.hidden = false;
@@ -676,7 +695,7 @@ urlRulesMode.addEventListener("change", async () => {
 
 urlRulesList.addEventListener("input", () => {
   renderRuleChips(urlRulesList.value);
-  clearTimeout(urlRulesSaveTimer);
+  cancelPendingUrlRulesSave();
   urlRulesSaveTimer = setTimeout(async () => {
     urlRulesSaveTimer = null;
     await saveUrlRules({ rulesText: urlRulesList.value });
@@ -743,6 +762,7 @@ window.addEventListener("unload", () => {
   destinationPicker?.dispose();
   flowSeq++;
   stopPolling();
+  clearUrlRulesTimers();
 });
 
 globalThis.PersonaExtensionTheme.apply(document, destinationCss);
