@@ -9,17 +9,47 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+
+const (
+	maxResponseBytes = 4 << 20
+	maxAPIKeyBytes   = 4096
+	maxObjectIDBytes = 256
+	maxOffset        = 100000
+	// maxQueryChars is the longest search query: the client, the page clip, the tool schema and the page state check use it.
+	maxQueryChars = 200
 )
 
 var (
-	errToken       = errors.New("Anytype rejected the API key; replace it in extension settings")
-	errUnavailable = errors.New("Anytype local API could not be reached; check the configured instance")
-	errNotFound    = errors.New("Anytype could not find that space, object or type")
-	errRateLimited = errors.New("Anytype rate limit reached; try again later")
+	errToken             = errors.New("Anytype rejected the API key; replace it in extension settings")
+	errUnavailable       = errors.New("Anytype local API could not be reached; check the configured instance")
+	errNotFound          = errors.New("Anytype could not find that space, object or type")
+	errRateLimited       = errors.New("Anytype rate limit reached; try again later")
+	errServer            = errors.New("Anytype returned an unexpected response")
+	errOversizedResponse = errors.New("Anytype returned an oversized response")
+
+	bearerSecretRe   = regexp.MustCompile(`(?i)\bBearer\s+\S+`)
+	basicSecretRe    = regexp.MustCompile(`(?i)\bBasic\s+\S+`)
+	urlCredentialsRe = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^\s/@"']+(@)`)
 )
+
+type searchRequest struct {
+	Query string `json:"query"`
+}
+
+type createObjectRequest struct {
+	Name    string `json:"name"`
+	Body    string `json:"body"`
+	TypeKey string `json:"type_key"`
+}
 
 type client struct {
 	base, token string
@@ -27,14 +57,54 @@ type client struct {
 }
 
 func newClient(base, token string) *client {
-	return &client{base: strings.TrimRight(base, "/"), token: strings.TrimSpace(token), http: &http.Client{
-		Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	return &client{
+		base:  strings.TrimRight(strings.TrimSpace(base), "/"),
+		token: strings.TrimSpace(token),
+		http:  ext.NewSafeHTTPClient(20 * time.Second),
+	}
+}
+
+func validAPIKey(token string) bool {
+	if token == "" || len(token) > maxAPIKeyBytes || !utf8.ValidString(token) {
+		return false
+	}
+	for _, r := range token {
+		if hasUnsafeInlineChar(r) || unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func redactSecrets(text, token string) string {
+	if token != "" {
+		text = strings.ReplaceAll(text, token, "[REDACTED]")
+	}
+	text = bearerSecretRe.ReplaceAllString(text, "Bearer [REDACTED]")
+	text = basicSecretRe.ReplaceAllString(text, "Basic [REDACTED]")
+	text = urlCredentialsRe.ReplaceAllString(text, "${1}[REDACTED]${2}")
+	return sanitizeSingleLine(text)
+}
+
+func sanitizeTransportError(ctx context.Context, err error, token string) error {
+	if errors.Is(err, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
+		return fmt.Errorf("%w: %w", errUnavailable, context.Canceled)
+	}
+	if errors.Is(err, context.DeadlineExceeded) || (ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
+		return fmt.Errorf("%w: %w", errUnavailable, context.DeadlineExceeded)
+	}
+	return fmt.Errorf("%w: %s", errUnavailable, redactSecrets(err.Error(), token))
 }
 
 func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
-	if c.token == "" {
+	if c == nil || c.base == "" || c.token == "" {
 		return errors.New("Anytype API key is not configured")
+	}
+	if !validAPIKey(c.token) {
+		return errToken
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	var body io.Reader
 	if in != nil {
@@ -46,7 +116,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
-		return err
+		return sanitizeTransportError(ctx, err, c.token)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Anytype-Version", "2025-11-08")
@@ -57,52 +127,82 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	if query != nil {
 		req.URL.RawQuery = query.Encode()
 	}
-	res, err := c.http.Do(req)
+	httpClient := ext.CloneNoRedirectClient(c.http)
+	res, err := httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", errUnavailable, err)
+		return sanitizeTransportError(ctx, err, c.token)
 	}
 	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
+	data, err := ext.ReadBounded(res.Body, maxResponseBytes)
+	if errors.Is(err, ext.ErrResponseTooLarge) {
+		return errOversizedResponse
+	}
 	if err != nil {
-		return errUnavailable
+		return sanitizeTransportError(ctx, err, c.token)
 	}
-	if len(data) > 4<<20 {
-		return errors.New("Anytype returned an oversized response")
-	}
-	switch res.StatusCode {
-	case http.StatusOK, http.StatusCreated:
-		if out == nil || len(data) == 0 {
+	switch {
+	case res.StatusCode == http.StatusOK || res.StatusCode == http.StatusCreated:
+		if out == nil {
 			return nil
 		}
+		if len(bytes.TrimSpace(data)) == 0 {
+			return fmt.Errorf("%w: Anytype returned an empty response", errServer)
+		}
 		if err := json.Unmarshal(data, out); err != nil {
-			return errors.New("Anytype returned invalid JSON")
+			return fmt.Errorf("%w: Anytype returned invalid JSON", errServer)
 		}
 		return nil
-	case http.StatusNoContent:
+	case res.StatusCode == http.StatusNoContent:
+		if out != nil {
+			return fmt.Errorf("%w: Anytype returned an empty response", errServer)
+		}
 		return nil
-	case http.StatusUnauthorized, http.StatusForbidden:
+	case res.StatusCode >= 300 && res.StatusCode < 400:
+		return fmt.Errorf("%w: Anytype unexpectedly redirected the request (HTTP %d)", errServer, res.StatusCode)
+	case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden:
 		return errToken
-	case http.StatusNotFound:
+	case res.StatusCode == http.StatusNotFound:
 		return errNotFound
-	case http.StatusTooManyRequests:
+	case res.StatusCode == http.StatusTooManyRequests:
 		return errRateLimited
-	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+	case res.StatusCode == http.StatusBadRequest || res.StatusCode == http.StatusUnprocessableEntity:
 		return errors.New("Anytype rejected the operation; check the fields and object type")
 	default:
-		return fmt.Errorf("Anytype returned HTTP %d", res.StatusCode)
+		return fmt.Errorf("%w: Anytype returned HTTP %d", errServer, res.StatusCode)
 	}
 }
 
 func validObjectID(value string) error {
-	if len(value) == 0 || len(value) > 256 || strings.TrimSpace(value) != value || strings.ContainsAny(value, "\x00\r\n/?#") {
+	if len(value) == 0 || len(value) > maxObjectIDBytes || !utf8.ValidString(value) || strings.TrimSpace(value) != value || value == "." || value == ".." || strings.ContainsAny(value, `\/?#%`) {
+		return errors.New("space, object or type ID must be a single path segment")
+	}
+	for _, r := range value {
+		if hasUnsafeInlineChar(r) {
+			return errors.New("space, object or type ID must be a single path segment")
+		}
+	}
+	lower := strings.ToLower(value)
+	if strings.Contains(lower, "%2e") || strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") || strings.Contains(lower, "%00") {
 		return errors.New("space, object or type ID must be a single path segment")
 	}
 	return nil
 }
 
 func validOffset(offset int) error {
-	if offset < 0 {
-		return errors.New("offset must not be negative")
+	if offset < 0 || offset > maxOffset {
+		return errors.New("offset must be between 0 and 100000")
+	}
+	return nil
+}
+
+func validSearchQuery(query string) error {
+	if !utf8.ValidString(query) || strings.TrimSpace(query) == "" || len([]rune(query)) > maxQueryChars {
+		return errors.New("search text must be nonempty and at most 200 characters")
+	}
+	for _, r := range query {
+		if hasUnsafeInlineChar(r) {
+			return errors.New("search text contains unsupported control characters")
+		}
 	}
 	return nil
 }
@@ -130,19 +230,16 @@ func (c *client) objects(ctx context.Context, spaceID string, offset int) (page[
 	return out, err
 }
 
-// maxQueryChars is the longest search query: the client, the page clip, the tool schema and the page state check use it.
-const maxQueryChars = 200
-
 func (c *client) search(ctx context.Context, query string, offset int) (page[knowledgeObject], error) {
-	if strings.TrimSpace(query) == "" || len([]rune(query)) > maxQueryChars || strings.ContainsRune(query, 0) {
-		return page[knowledgeObject]{}, errors.New("search text must be nonempty and at most 200 characters")
+	if err := validSearchQuery(query); err != nil {
+		return page[knowledgeObject]{}, err
 	}
 	if err := validOffset(offset); err != nil {
 		return page[knowledgeObject]{}, err
 	}
 	q := url.Values{"offset": {strconv.Itoa(offset)}, "limit": {"50"}}
 	var out page[knowledgeObject]
-	err := c.do(ctx, http.MethodPost, "/v1/search", q, map[string]any{"query": query}, &out)
+	err := c.do(ctx, http.MethodPost, "/v1/search", q, searchRequest{Query: query}, &out)
 	return out, err
 }
 
@@ -176,7 +273,7 @@ func (c *client) createObject(ctx context.Context, spaceID, name, markdown, type
 	if err := validObjectID(spaceID); err != nil {
 		return knowledgeObject{}, err
 	}
-	body := map[string]any{"name": name, "body": markdown, "type_key": typeKey}
+	body := createObjectRequest{Name: name, Body: markdown, TypeKey: typeKey}
 	var answer objectAnswer
 	err := c.do(ctx, http.MethodPost, "/v1/spaces/"+url.PathEscape(spaceID)+"/objects", nil, body, &answer)
 	return answer.Object, err
@@ -199,6 +296,9 @@ func objectText(item knowledgeObject) string {
 }
 
 func clipText(text string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
 	r := []rune(text)
 	if len(r) > limit {
 		return string(r[:max(0, limit-1)]) + "…"
