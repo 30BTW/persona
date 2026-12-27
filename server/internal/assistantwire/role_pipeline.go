@@ -478,8 +478,11 @@ type RolePipelineRecoveryReceipt struct {
 
 type RolePipeline struct {
 	// BlockedAt identifies the current blocked occurrence independently of later writes.
-	BlockedAt       time.Time             `json:"blocked_at,omitzero"`
-	Delivery        *RoleStageDelivery    `json:"delivery,omitempty"`
+	BlockedAt time.Time          `json:"blocked_at,omitzero"`
+	Delivery  *RoleStageDelivery `json:"delivery,omitempty"`
+	// HandoffPending records that the current stage entered running or rework (from a receipt advance, rework,
+	// or current-stage role swap) and still owes its handoff claim before an Agent is bound for this round.
+	HandoffPending  bool                  `json:"handoff_pending,omitempty"`
 	PersonalTurn    *RolePersonalTurn     `json:"personal_turn,omitempty"`
 	TodoID          RolePipelineTodoID    `json:"todo_id"`
 	Title           string                `json:"title,omitempty"`

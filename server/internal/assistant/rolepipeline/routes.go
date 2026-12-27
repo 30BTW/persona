@@ -355,7 +355,7 @@ func RegisterRoutes(s RouteHost, sanitizeDevice func(string) string) {
 			}
 			// Keep any in-flight start delivery claim so FinishDelivery/ReconcileDelivery can still reconcile and
 			// release the worker under its original idempotency key.
-			next.PersonalTurn, next.ReceiptNudge = nil, nil
+			next.PersonalTurn, next.ReceiptNudge, next.HandoffPending = nil, nil, false
 			endHandoff(next)
 			next.UpdatedAt = now
 			saved, err = s.Save(ctx, next, p.Revision, now)

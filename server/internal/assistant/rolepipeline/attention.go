@@ -341,7 +341,7 @@ func currentNudge(p *assistantwire.RolePipeline) *assistantwire.RolePipelineRece
 // NeedsReceiptWatch reports whether p is an active single stage with a bound session whose normal stop without a
 // receipt must be watched by the periodic self-heal sweep.
 func NeedsReceiptWatch(p *assistantwire.RolePipeline) bool {
-	if p == nil || p.Delivery != nil || p.HandedOffToSupervisor || !p.ArchivedAt.IsZero() || pendingManualNudge(p) {
+	if p == nil || p.Delivery != nil || p.HandedOffToSupervisor || !p.ArchivedAt.IsZero() || pendingManualNudge(p) || needsStageHandoff(p) {
 		return false
 	}
 	if p.State != assistantwire.RolePipelineRunning && p.State != assistantwire.RolePipelineStateRework {

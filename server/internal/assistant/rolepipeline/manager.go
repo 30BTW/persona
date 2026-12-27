@@ -476,6 +476,10 @@ func HandoffStageWithKey(ctx context.Context, h ManagerHost, todoID string, p *a
 			if key != "" && string(latest.Delivery.Key) == key && latest.Delivery.Target.StageIndex == stageIndex {
 				return recoveryInProgressErr(h.Lang(ctx))
 			}
+			if attempt > 0 && key == "" && latest.Delivery.Target.StageIndex == stageIndex &&
+				sameStageLaunch(p, latest) && latest.Delivery.HotSwapKey == pendingHotSwapKey(latest, stageIndex) {
+				return nil
+			}
 			return ErrConflict
 		}
 		if attempt > 0 {
@@ -484,6 +488,9 @@ func HandoffStageWithKey(ctx context.Context, h ManagerHost, todoID string, p *a
 				if key != "" {
 					return ErrConflict
 				}
+				return nil
+			}
+			if key == "" && !needsStageHandoff(latest) && boundThisRound(latest) {
 				return nil
 			}
 		}
@@ -729,6 +736,22 @@ func dispatchHotSwap(ctx context.Context, host RouteHost, todoID string, p *assi
 		return p, ErrConflict
 	}
 	if err := host.Dispatch(ctx, todoID, p); err != nil {
+		if !errors.Is(err, ErrConflict) {
+			return p, err
+		}
+		if cur, lerr := host.Load(ctx, todoID); lerr == nil && cur != nil && cur.ArchivedAt.IsZero() && cur.CreatedAt.Equal(p.CreatedAt) {
+			for i := len(cur.HotSwaps) - 1; i >= 0; i-- {
+				got := cur.HotSwaps[i]
+				if got.StageIndex != swap.StageIndex {
+					continue
+				}
+				if got.RequestKey == swap.RequestKey && got.At.Equal(swap.At) && got.ToRole == swap.ToRole &&
+					(got.HandoffSent || sameStageRound(p, cur) && cur.Delivery != nil && ownsHotSwapDelivery(cur.Delivery, got)) {
+					return cur, nil
+				}
+				break
+			}
+		}
 		return p, err
 	}
 	cur, err := host.Load(ctx, todoID)

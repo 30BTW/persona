@@ -164,7 +164,7 @@ func HasVerdictStage(p *assistantwire.RolePipeline) bool {
 
 // StageBoundToAgent says the current stage's prompt was delivered as the first prompt of this exact session.
 func StageBoundToAgent(p *assistantwire.RolePipeline, machine assistantwire.RolePipelineMachineID, session assistantwire.RolePipelineSessionID) bool {
-	if p == nil || p.Current < 0 || p.Current >= len(p.Stages) {
+	if p == nil || p.HandoffPending || p.Current < 0 || p.Current >= len(p.Stages) {
 		return false
 	}
 	ss, ok := StageSessionFor(p, p.Current)
@@ -366,6 +366,7 @@ func BindStageSession(p *assistantwire.RolePipeline, session assistantwire.RoleP
 	p.StageSessions = append(p.StageSessions, session)
 	if session.StageIndex == p.Current {
 		p.ReceiptNudge = nil
+		p.HandoffPending = false
 	}
 	return true
 }
@@ -413,6 +414,7 @@ func SyncTaskReviewWithRequest(p *assistantwire.RolePipeline, verdict, note stri
 		p.ReceiptNudge = nil
 		if p.State == assistantwire.RolePipelinePendingReview && FinalPassed(p) {
 			p.PersonalTurn = nil
+			p.HandoffPending = false
 			p.State = assistantwire.RolePipelineCompleted
 			p.UpdatedAt = now
 			return TaskReviewSync{Changed: true}
@@ -435,8 +437,8 @@ func SyncTaskReviewWithRequest(p *assistantwire.RolePipeline, verdict, note stri
 		if p.State == assistantwire.RolePipelineCompleted || p.State == assistantwire.RolePipelineCancelled {
 			return TaskReviewSync{}
 		}
-		changed := p.Delivery != nil || p.PersonalTurn != nil || p.ReceiptNudge != nil || p.HandedOffToSupervisor || !p.HandoffNotifiedAt.IsZero()
-		p.Delivery, p.PersonalTurn, p.ReceiptNudge = nil, nil, nil
+		changed := p.Delivery != nil || p.HandoffPending || p.PersonalTurn != nil || p.ReceiptNudge != nil || p.HandedOffToSupervisor || !p.HandoffNotifiedAt.IsZero()
+		p.Delivery, p.HandoffPending, p.PersonalTurn, p.ReceiptNudge = nil, false, nil, nil
 		endHandoff(p)
 		if p.State == assistantwire.RolePipelineNeedsUser || p.State == assistantwire.RolePipelineReady {
 			p.State = stageActiveState(p)

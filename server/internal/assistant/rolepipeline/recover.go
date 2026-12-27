@@ -171,6 +171,7 @@ func activeStateOf(p *assistantwire.RolePipeline) assistantwire.RolePipelineStat
 func clearBlocked(p *assistantwire.RolePipeline) {
 	endHandoff(p)
 	p.ReceiptNudge = nil
+	p.HandoffPending = false
 }
 
 func taskFactsClosed(f TaskFacts) bool {
@@ -370,6 +371,7 @@ func ApplyRecovery(p *assistantwire.RolePipeline, in assistantwire.RolePipelineR
 			retainSeats(p, p.Stages[p.Current].VerifySeats)
 		}
 		p.ReceiptNudge = nil
+		p.HandoffPending = false
 		endHandoff(p)
 		if FinalPassed(p) {
 			p.PersonalTurn = nil
@@ -399,6 +401,7 @@ func ApplyRecovery(p *assistantwire.RolePipeline, in assistantwire.RolePipelineR
 		p.HandoffNote = textfmt.Clip(textfmt.OneLine(in.Note), 300)
 		p.HandoffNotifiedAt = time.Time{}
 		p.ReceiptNudge = nil
+		p.HandoffPending = false
 		if p.State == assistantwire.RolePipelineNeedsUser || p.State == assistantwire.RolePipelineReady {
 			p.State = p.HandoffPriorState
 		}

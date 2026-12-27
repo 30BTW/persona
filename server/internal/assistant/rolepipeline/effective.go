@@ -393,6 +393,7 @@ func CloseForTask(p *assistantwire.RolePipeline, reason string, now time.Time) b
 		return false
 	}
 	p.PersonalTurn = nil
+	p.HandoffPending = false
 	p.ReceiptNudge = nil
 	endHandoff(p)
 	p.State = assistantwire.RolePipelineCancelled
@@ -651,6 +652,7 @@ func reopenTaskRework(p *assistantwire.RolePipeline, target int, note string, ch
 		p.Stages[from].VerifySeats = InitialSeats(p.Stages[from].ParallelRoles)
 	}
 	p.Current, p.State = target, assistantwire.RolePipelineStateRework
+	p.HandoffPending = len(p.Stages[target].ParallelRoles) == 0
 	p.PersonalTurn = nil
 	p.UpdatedAt = now
 }

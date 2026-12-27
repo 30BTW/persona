@@ -235,13 +235,8 @@ func stageNotStarted(p *assistantwire.RolePipeline) bool {
 	return !everBound && p.Current > 0 && len(p.StageSessions) > 0 && last.PersonalSession == "" && p.Stages[p.Current].PersonalAgent == nil
 }
 
-// boundThisRound reports whether an Agent was bound to the current stage since the pipeline came to it in this round, or
-// since its role was switched.
-func boundThisRound(p *assistantwire.RolePipeline) bool {
-	session, bound := StageSessionFor(p, p.Current)
-	if !bound {
-		return false
-	}
+// stageEnteredAt is when the pipeline entered its current stage, round or role swap.
+func stageEnteredAt(p *assistantwire.RolePipeline) time.Time {
 	came := p.CreatedAt
 	later := func(at time.Time) {
 		if at.After(came) {
@@ -264,7 +259,17 @@ func boundThisRound(p *assistantwire.RolePipeline) bool {
 			later(swap.At)
 		}
 	}
-	return !session.At.Before(came)
+	return came
+}
+
+// boundThisRound reports whether an Agent was bound to the current stage since the pipeline came to it in this round, or
+// since its role was switched.
+func boundThisRound(p *assistantwire.RolePipeline) bool {
+	session, bound := StageSessionFor(p, p.Current)
+	if !bound {
+		return false
+	}
+	return !session.At.Before(stageEnteredAt(p))
 }
 
 // supervisorRecorded finds in among the results this supervisor handed in before.
