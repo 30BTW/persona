@@ -1,6 +1,7 @@
 package logicalhistory
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -84,7 +85,7 @@ func (d *logicalDevices) projectSubagents(c *db.LogicalConversation, active []pr
 				}
 				return 1
 			}
-			return cmp.Compare(b.StartedAt.UnixNano(), a.StartedAt.UnixNano())
+			return b.StartedAt.Compare(a.StartedAt)
 		})
 	}
 	return out
@@ -212,7 +213,7 @@ func (s *Component) SubagentCall(ctx context.Context, st LogicalConversationStor
 	}
 	var first error
 	for _, seg := range segs {
-		b := subagentBinding{machine: seg.MachineID, session: seg.SessionID, params: raw}
+		b := subagentBinding{machine: seg.MachineID, session: seg.SessionID, params: bytes.Clone(raw)}
 		out, err := s.subagentPhysical(ctx, b, method, agent, p)
 		if err == nil {
 			if method == "session.watch" {
@@ -343,13 +344,19 @@ func (s *Component) rebindSubagents(ctx context.Context, c *db.LogicalConversati
 			to := next
 			to.params = old.params
 			err := call(to, agent, true)
+			releaseNew := false
 			s.logical.mu.Lock()
 			if cur, ok := (*m)[key]; ok && cur.same(old) { // else the client watched it again meanwhile
 				if (*m)[key] = to; err != nil {
 					delete(*m, key)
 				}
+			} else if err == nil && (!ok || !cur.same(to)) {
+				releaseNew = true
 			}
 			s.logical.mu.Unlock()
+			if releaseNew {
+				_ = call(to, agent, false)
+			}
 		}
 	}
 	move(&s.logical.subagentWatches, func(b subagentBinding, agent string, on bool) error {

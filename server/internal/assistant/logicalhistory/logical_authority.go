@@ -129,23 +129,36 @@ func (s *Component) LogicalNodeRequest(ctx context.Context, machine, method stri
 		err = s.logicalProjectNodeRequest(ctx, current, rootMachine, rootSession, machine, session, method, envelope, &ix)
 		reserved = err == nil && method == "interaction.create"
 	}
+	if reserved {
+		defer func() {
+			if !s.LogicalInteractionStillPending(ix.ID, out) {
+				if routes, ok := s.host.Store().(LogicalInteractionStore); ok {
+					cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+					defer cancel()
+					_ = routes.FinishConversationInteraction(cleanup, ix.ID)
+				}
+			}
+		}()
+	}
 	if err == nil {
-		live := make(chan struct{})
-		verified := LogicalAuthenticated{rootMachine, rootSession, machine, session, current.Epoch, live}
 		var projected json.RawMessage
 		projected, err = json.Marshal(envelope)
 		if err == nil {
-			authorized := context.WithValue(ctx, LogicalAuthenticatedKey{}, verified)
-			if method == "assistant.context" && current.ClearFloorSeq != nil {
-				if seat, _ := s.w.ActiveSupervisor(ctx, rootSession); !seat.IsSpace() {
-					authorized, err = s.directionClearContext(authorized, st, current)
+			func() {
+				live := make(chan struct{})
+				defer close(live)
+				verified := LogicalAuthenticated{rootMachine, rootSession, machine, session, current.Epoch, live}
+				authorized := context.WithValue(ctx, LogicalAuthenticatedKey{}, verified)
+				if method == "assistant.context" && current.ClearFloorSeq != nil {
+					if seat, _ := s.w.ActiveSupervisor(ctx, rootSession); !seat.IsSpace() {
+						authorized, err = s.directionClearContext(authorized, st, current)
+					}
 				}
-			}
-			if err == nil {
-				out, handled, err = next(authorized, rootMachine, method, projected)
-			}
+				if err == nil {
+					out, handled, err = next(authorized, rootMachine, method, projected)
+				}
+			}()
 		}
-		close(live)
 		if err == nil && method == "interaction.create" {
 			// Automatic grants need the same final authority check as UI answers.
 			// A switch may have started while the request prepared its card.
@@ -156,13 +169,6 @@ func (s *Component) LogicalNodeRequest(ctx context.Context, machine, method stri
 			if err != nil {
 				out = nil
 			}
-		}
-	}
-	if reserved && !s.LogicalInteractionStillPending(ix.ID, out) {
-		if routes, ok := s.host.Store().(LogicalInteractionStore); ok {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-			defer cancel()
-			_ = routes.FinishConversationInteraction(cleanup, ix.ID)
 		}
 	}
 	return out, handled || err != nil, err

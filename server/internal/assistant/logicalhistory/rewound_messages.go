@@ -1,6 +1,7 @@
 package logicalhistory
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -99,7 +100,9 @@ func (c *Component) NoteTold(ctx context.Context, sid, id string, at time.Time, 
 		for slot, signal := range signals {
 			(*told)[slot] = toldSignal{Message: id, At: at, Signal: signal}
 		}
-		newest := slices.SortedFunc(maps.Keys(*told), func(a, b string) int { return (*told)[b].At.Compare((*told)[a].At) })
+		newest := slices.SortedFunc(maps.Keys(*told), func(a, b string) int {
+			return cmp.Or((*told)[b].At.Compare((*told)[a].At), strings.Compare(a, b))
+		})
 		for i, slot := range newest {
 			if i >= toldMax || time.Since((*told)[slot].At) > rewindForget {
 				delete(*told, slot)
@@ -256,6 +259,12 @@ func (c *Component) SettleRewinds(ctx context.Context) {
 	reads, cancel := context.WithTimeout(ctx, settleBranchTimeout)
 	defer cancel()
 	for sid, r := range all {
+		if len(r.Messages) == 0 {
+			if err := c.takeOff(ctx, sid, func(unsettledRewind, relayedMessage) bool { return false }); err != nil {
+				c.host.Logf("rewind of %s settled: %v", textfmt.Short(sid), err)
+			}
+			continue
+		}
 		if time.Since(r.Asked) < rewindSoon {
 			continue
 		}
@@ -356,6 +365,9 @@ func (c *Component) goneMessages(ctx context.Context, sid string, r unsettledRew
 			}
 		}
 	}
+	if len(r.Messages) == 0 {
+		return gone, nil
+	}
 	oldest := slices.MinFunc(r.Messages, func(a, b relayedMessage) int { return a.At.Compare(b.At) }).At
 	partial := false
 	// What the owner cleared since is read as well: a message from before that is hidden, not rewound.
@@ -363,7 +375,7 @@ func (c *Component) goneMessages(ctx context.Context, sid string, r unsettledRew
 		partial = partial || lacks
 		return len(items) > 0 && !items[0].TS.IsZero() && items[0].TS.Before(oldest)
 	})
-	if partial || !whole && (len(items) == 0 || !items[0].TS.Before(oldest)) {
+	if partial || !whole && (len(items) == 0 || items[0].TS.IsZero() || !items[0].TS.Before(oldest)) {
 		return nil, errRewoundUnread
 	}
 	for _, m := range r.Messages {

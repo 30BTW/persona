@@ -1,6 +1,8 @@
 package logicalhistory
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"maps"
@@ -30,6 +32,7 @@ const (
 // replyMarkBook is the last round of each followed conversation, by machine and session.
 type replyMarkBook struct {
 	mu     sync.Mutex
+	seq    uint64
 	rounds map[[2]string]*replyMarkRound
 }
 
@@ -37,15 +40,16 @@ type replyMarkRound struct {
 	history string
 	floor   json.RawMessage // the pushes' clear_floor_seq, nil without one
 	items   []proto.Item
-	idle    bool // the session's row says no turn runs
-	through int  // where the last push ended (its to_seq): an app's cursor is there
+	idle    bool   // the session's row says no turn runs
+	through int    // where the last push ended (its to_seq): an app's cursor is there
+	touched uint64 // monotonic access order for bounded eviction
 	sent    map[string]bool
 }
 
 // take adds a push's items to the conversation's last round and returns the replies to send marked with it, in order:
 // those of settled rounds not marked before, and those the push itself carries again. The model requests
 // also apply to streaming replies when background folding is off. to is the push's to_seq.
-func (b *replyMarkBook) take(key [2]string, history string, floor json.RawMessage, to int, items []proto.Item) ([]proto.Item, map[string]string) {
+func (b *replyMarkBook) take(key [2]string, history string, floor json.RawMessage, to int, items []proto.Item) ([]proto.Item, []string, map[string]string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	r := b.rounds[key]
@@ -53,22 +57,43 @@ func (b *replyMarkBook) take(key [2]string, history string, floor json.RawMessag
 		if b.rounds == nil {
 			b.rounds = map[[2]string]*replyMarkRound{}
 		}
-		if len(b.rounds) >= replyMarkRounds {
+		if r == nil && len(b.rounds) >= replyMarkRounds {
 			maps.DeleteFunc(b.rounds, func(_ [2]string, old *replyMarkRound) bool { return old.idle })
+			if len(b.rounds) >= replyMarkRounds {
+				var evictKey [2]string
+				var evictTouch uint64
+				first := true
+				for k, old := range b.rounds {
+					if first || old.touched < evictTouch || (old.touched == evictTouch && (k[0] < evictKey[0] || k[0] == evictKey[0] && k[1] < evictKey[1])) {
+						evictKey, evictTouch, first = k, old.touched, false
+					}
+				}
+				if !first {
+					delete(b.rounds, evictKey)
+				}
+			}
 		}
 		r = &replyMarkRound{history: history, idle: r != nil && r.idle}
 		b.rounds[key] = r
 	}
-	r.floor, r.through = floor, max(r.through, to)
+	b.seq++
+	r.touched = b.seq
+	r.floor, r.through = bytes.Clone(floor), max(r.through, to)
 	pushed := make(map[string]bool, len(items))
 	at := make(map[string]int, len(r.items))
 	fresh := map[string]bool{}
 	for i, it := range r.items {
-		at[it.ID] = i
+		if it.ID != "" {
+			at[it.ID] = i
+		}
 	}
 	for _, it := range items {
-		pushed[it.ID] = true
 		r.through = max(r.through, it.Seq)
+		if it.ID == "" {
+			r.items = append(r.items, replyMarkItem(it))
+			continue
+		}
+		pushed[it.ID] = true
 		if i, ok := at[it.ID]; ok {
 			r.items[i] = replyMarkItem(it)
 			continue
@@ -76,13 +101,13 @@ func (b *replyMarkBook) take(key [2]string, history string, floor json.RawMessag
 		at[it.ID], fresh[it.ID] = len(r.items), true
 		r.items = append(r.items, replyMarkItem(it))
 	}
-	slices.SortStableFunc(r.items, func(a, b proto.Item) int { return a.Seq - b.Seq })
+	slices.SortStableFunc(r.items, func(a, b proto.Item) int { return cmp.Compare(a.Seq, b.Seq) })
 	start := transcript.LastRoundStart(r.items)
-	if start < len(r.items) && fresh[r.items[start].ID] {
+	if start < len(r.items) && r.items[start].ID != "" && fresh[r.items[start].ID] {
 		r.idle = false // the row still tells of the turn before this round's
 	}
 	models := transcript.ReplyTurnModels(r.items)
-	out := r.settled(pushed, models)
+	out, newlySent := r.settled(pushed, models)
 	r.items = slices.Clone(r.items[start:])
 	if len(r.items) > replyMarkItems {
 		r.items = nil
@@ -90,7 +115,7 @@ func (b *replyMarkBook) take(key [2]string, history string, floor json.RawMessag
 	maps.DeleteFunc(r.sent, func(id string, _ bool) bool {
 		return !slices.ContainsFunc(r.items, func(it proto.Item) bool { return it.ID == id })
 	})
-	return out, models
+	return out, newlySent, models
 }
 
 // advance notes a push that brought nothing to show but still moved the apps' cursor.
@@ -98,53 +123,78 @@ func (b *replyMarkBook) advance(key [2]string, history string, to int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if r := b.rounds[key]; r != nil && r.history == history {
+		b.seq++
+		r.touched = b.seq
 		r.through = max(r.through, to)
+	}
+}
+
+// unmark reverts reply ids marked by a call whose push was suppressed before delivery.
+func (b *replyMarkBook) unmark(key [2]string, history string, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if r := b.rounds[key]; r != nil && r.history == history {
+		for _, id := range ids {
+			delete(r.sent, id)
+		}
 	}
 }
 
 // rest records whether the session runs a turn and returns the push for the replies its end settled, nil without any.
 // The zero-width span sits where the pushes ended, so it moves no app's cursor: one behind it would make iOS 1.0.1
 // read the whole page again.
-func (b *replyMarkBook) rest(key [2]string, idle bool) map[string]any {
+func (b *replyMarkBook) rest(key [2]string, idle bool) (map[string]any, string, []string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	r := b.rounds[key]
 	if r == nil {
-		return nil
+		return nil, "", nil
 	}
+	b.seq++
+	r.touched = b.seq
 	r.idle = idle
 	if !idle {
-		return nil
+		return nil, "", nil
 	}
-	replies := r.settled(nil, transcript.ReplyTurnModels(r.items))
+	replies, newlySent := r.settled(nil, transcript.ReplyTurnModels(r.items))
 	if len(replies) == 0 {
-		return nil
+		return nil, "", nil
 	}
 	push := map[string]any{"session_id": key[1], "items": replies, "history": r.history, "from_seq": r.through, "to_seq": r.through}
 	if r.floor != nil {
 		push["clear_floor_seq"] = r.floor
 	}
-	return push
+	return push, r.history, newlySent
 }
 
-func (r *replyMarkRound) settled(pushed map[string]bool, models map[string]string) []proto.Item {
+func (r *replyMarkRound) settled(pushed map[string]bool, models map[string]string) ([]proto.Item, []string) {
 	var out []proto.Item
+	var newlySent []string
 	for _, i := range transcript.FormalReplies(r.items, r.idle) {
 		it := r.items[i]
+		if it.ID == "" {
+			continue
+		}
 		if r.sent[it.ID] && !pushed[it.ID] {
 			continue
 		}
 		if r.sent == nil {
 			r.sent = map[string]bool{}
 		}
-		r.sent[it.ID] = true
+		if !r.sent[it.ID] {
+			r.sent[it.ID] = true
+			newlySent = append(newlySent, it.ID)
+		}
 		if model := models[it.ID]; model != "" {
 			it.TurnModel = model
 		}
 		it.SupervisionUser = true
 		out = append(out, it)
 	}
-	return out
+	return out, newlySent
 }
 
 // replyMarkItem keeps what the round rules read: replies whole, short receipts, and only Persona's own calls with
@@ -183,8 +233,9 @@ func (s *Component) markLiveReplies(machine, session, history string, fields map
 		s.replyMarks.advance(key, history, to)
 		return params
 	}
-	marked, models := s.replyMarks.take(key, history, fields["clear_floor_seq"], to, items)
+	marked, newlySent, models := s.replyMarks.take(key, history, fields["clear_floor_seq"], to, items)
 	if len(marked) > 0 && !s.marksReplies(session) {
+		s.replyMarks.unmark(key, history, newlySent)
 		marked = nil
 	}
 	if len(marked) == 0 && len(models) == 0 {
@@ -192,18 +243,22 @@ func (s *Component) markLiveReplies(machine, session, history string, fields map
 	}
 	out := slices.Clone(items)
 	for i := range out {
-		if model := models[out[i].ID]; model != "" {
-			out[i].TurnModel = model
+		if out[i].ID != "" {
+			if model := models[out[i].ID]; model != "" {
+				out[i].TurnModel = model
+			}
 		}
 	}
 	for _, reply := range marked {
-		if i := slices.IndexFunc(out, func(it proto.Item) bool { return it.ID == reply.ID }); i >= 0 {
-			out[i].SupervisionUser = true
-		} else {
-			out = append(out, reply)
+		if reply.ID != "" {
+			if i := slices.IndexFunc(out, func(it proto.Item) bool { return it.ID == reply.ID }); i >= 0 {
+				out[i].SupervisionUser = true
+				continue
+			}
 		}
+		out = append(out, reply)
 	}
-	slices.SortStableFunc(out, func(a, b proto.Item) int { return a.Seq - b.Seq })
+	slices.SortStableFunc(out, func(a, b proto.Item) int { return cmp.Compare(a.Seq, b.Seq) })
 	raw, err := json.Marshal(out)
 	if err != nil {
 		return params
@@ -222,8 +277,13 @@ func (s *Component) settleReplyMarks(machine string, list []proto.Session) {
 		return
 	}
 	for _, row := range list {
-		push := s.replyMarks.rest([2]string{machine, row.SessionID}, row.Status != proto.StatusWorking && !row.Starting)
-		if push == nil || !s.marksReplies(row.SessionID) {
+		key := [2]string{machine, row.SessionID}
+		push, history, newlySent := s.replyMarks.rest(key, row.Status != proto.StatusWorking && !row.Starting)
+		if push == nil {
+			continue
+		}
+		if !s.marksReplies(row.SessionID) {
+			s.replyMarks.unmark(key, history, newlySent)
 			continue
 		}
 		if raw, err := json.Marshal(push); err == nil {
