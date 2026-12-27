@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 var (
@@ -20,11 +22,55 @@ var (
 	errUnavailable = errors.New("Mealie could not be reached; try again later")
 	errNotFound    = errors.New("Mealie could not find that recipe")
 	errRateLimited = errors.New("Mealie rate limit reached; try again later")
+	errURLInvalid  = errors.New("invalid URL")
 )
 
 type client struct {
 	base, token string
 	http        *http.Client
+}
+
+func isBiDiControl(r rune) bool {
+	switch {
+	case r == 0x061C || r == 0x200E || r == 0x200F:
+		return true
+	case r >= 0x202A && r <= 0x202E:
+		return true
+	case r >= 0x2066 && r <= 0x2069:
+		return true
+	default:
+		return false
+	}
+}
+
+func validToken(token string) error {
+	if token == "" || len(token) > 1024 || !utf8.ValidString(token) ||
+		strings.ContainsFunc(token, func(r rune) bool {
+			return unicode.IsSpace(r) || unicode.IsControl(r) || isBiDiControl(r)
+		}) {
+		return errors.New("Mealie API token is invalid; enter it again in extension settings")
+	}
+	return nil
+}
+
+func hasControlOrBiDi(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.IsControl(r) || isBiDiControl(r)
+	})
+}
+
+// validateURLText rejects control characters, whitespace, backslashes and
+// bidirectional marks before a URL is parsed.
+func validateURLText(raw string, maxLen int) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > maxLen || !utf8.ValidString(trimmed) ||
+		strings.ContainsRune(trimmed, '\\') ||
+		strings.ContainsFunc(trimmed, func(r rune) bool {
+			return unicode.IsSpace(r) || unicode.IsControl(r) || isBiDiControl(r)
+		}) {
+		return "", errURLInvalid
+	}
+	return trimmed, nil
 }
 
 func newClient(base, token string) *client {
@@ -37,7 +83,10 @@ func newClient(base, token string) *client {
 	}}
 }
 
-func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
+// do performs a JSON request. Read endpoints (write=false) must return a
+// non-empty JSON body: empty, whitespace, null and 204 fail closed. Write
+// endpoints may answer 200/201/204 with an empty body.
+func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any, write bool) error {
 	if c.token == "" {
 		return errors.New("Mealie API token is not configured")
 	}
@@ -63,11 +112,18 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", errUnavailable, err)
+		closeResponseBody(res)
+		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+			return context.Canceled
+		}
+		return fmt.Errorf("%w: %s", errUnavailable, redactSecrets(err.Error(), c.token))
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+			return context.Canceled
+		}
 		return errUnavailable
 	}
 	if len(data) > 4<<20 {
@@ -75,10 +131,24 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	switch res.StatusCode {
 	case http.StatusOK, http.StatusCreated:
-		if out != nil {
-			if err := json.Unmarshal(data, out); err != nil {
-				return errors.New("Mealie returned invalid JSON")
+		if out == nil {
+			return nil
+		}
+		trimmed := bytes.TrimSpace(data)
+		if !write {
+			if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+				return errors.New("Mealie returned an empty JSON response")
 			}
+		} else if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			return nil
+		}
+		if err := json.Unmarshal(data, out); err != nil {
+			return errors.New("Mealie returned invalid JSON")
+		}
+		return nil
+	case http.StatusNoContent:
+		if !write && out != nil {
+			return errors.New("Mealie returned no content for a JSON request")
 		}
 		return nil
 	case http.StatusUnauthorized, http.StatusForbidden:
@@ -103,13 +173,13 @@ func (c *client) recipes(ctx context.Context, query string, page int) (recipePag
 	}
 	q := url.Values{"page": {strconv.Itoa(page)}, "perPage": {"30"}, "orderBy": {"date_updated"}, "orderDirection": {"desc"}}
 	if query = strings.TrimSpace(query); query != "" {
-		if len([]rune(query)) > maxQueryChars {
+		if len([]rune(query)) > maxQueryChars || hasControlOrBiDi(query) {
 			return recipePage{}, errors.New("search query must be at most 200 characters")
 		}
 		q.Set("search", query)
 	}
 	var out recipePage
-	err := c.do(ctx, http.MethodGet, "/recipes", q, nil, &out)
+	err := c.do(ctx, http.MethodGet, "/recipes", q, nil, &out, false)
 	return out, err
 }
 
@@ -118,13 +188,13 @@ func (c *client) recipe(ctx context.Context, slug string) (recipe, error) {
 		return recipe{}, errors.New("invalid Mealie recipe slug")
 	}
 	var out recipe
-	err := c.do(ctx, http.MethodGet, "/recipes/"+slug, nil, nil, &out)
+	err := c.do(ctx, http.MethodGet, "/recipes/"+slug, nil, nil, &out, false)
 	return out, err
 }
 
 func (c *client) importRecipe(ctx context.Context, rawURL string) (string, error) {
 	var slug string
-	if err := c.do(ctx, http.MethodPost, "/recipes/create/url", nil, map[string]string{"url": rawURL}, &slug); err != nil {
+	if err := c.do(ctx, http.MethodPost, "/recipes/create/url", nil, map[string]string{"url": rawURL}, &slug, true); err != nil {
 		return "", err
 	}
 	if !validRecipeSlug(slug) {
@@ -134,9 +204,16 @@ func (c *client) importRecipe(ctx context.Context, rawURL string) (string, error
 }
 
 func publicImportURL(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || len(raw) > 2048 {
+	trimmed, err := validateURLText(raw, 2048)
+	if err != nil {
 		return "", errors.New("import URL must be a clean public HTTP(S) address of at most 2048 characters")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u == nil || u.Opaque != "" || u.Host == "" || u.User != nil {
+		return "", errors.New("import URL must be a clean public HTTP(S) address of at most 2048 characters")
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return "", errors.New("import URL must use HTTP or HTTPS")
 	}
 	hostname := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 	if hostname == "localhost" || strings.HasSuffix(hostname, ".local") || strings.HasSuffix(hostname, ".internal") {
@@ -154,4 +231,128 @@ func clipText(text string, limit int) string {
 		return string(r[:max(0, limit-1)]) + "…"
 	}
 	return text
+}
+
+func closeResponseBody(res *http.Response) {
+	if res != nil && res.Body != nil {
+		_ = res.Body.Close()
+	}
+}
+
+// --- credential redaction ---------------------------------------------------
+
+func isWordByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+}
+
+func asciiWordAt(s string, i int, word string) bool {
+	if i+len(word) > len(s) {
+		return false
+	}
+	for j := range word {
+		a, b := s[i+j], word[j]
+		if a >= 'A' && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		if a != b {
+			return false
+		}
+	}
+	return true
+}
+
+func isSecretStop(b byte) bool {
+	switch b {
+	case '\n', '\r', '"', '\'', ')', ']', '<', '>':
+		return true
+	default:
+		return false
+	}
+}
+
+// redactHeaderValue scans the original error bytes for an authorization
+// keyword and replaces its whole credential span. Spaces inside a header
+// value (for example "Bearer token" or "Basic user:pass") are part of the
+// value, so scanning only stops at line or structural delimiters. It never
+// lowercases the whole string, which keeps multibyte rune offsets valid.
+func redactHeaderValue(text, keyword string) string {
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		prevWord := i > 0 && isWordByte(text[i-1])
+		if !prevWord && asciiWordAt(text, i, keyword) {
+			j := i + len(keyword)
+			k := j
+			for k < len(text) && (text[k] == ' ' || text[k] == '\t') {
+				k++
+			}
+			if k < len(text) && (text[k] == ':' || text[k] == '=') {
+				k++
+				for k < len(text) && (text[k] == ' ' || text[k] == '\t') {
+					k++
+				}
+			}
+			if k > j && k < len(text) {
+				end := k
+				for end < len(text) && !isSecretStop(text[end]) {
+					end++
+				}
+				if end > k {
+					b.WriteString(text[i:k])
+					b.WriteString("[REDACTED]")
+					i = end
+					continue
+				}
+			}
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
+}
+
+func isURLAuthorityEnd(b byte) bool {
+	switch b {
+	case '/', '?', '#', '\\', ' ', '\t', '\r', '\n', '"', '\'', ')', ']':
+		return true
+	default:
+		return false
+	}
+}
+
+// redactURLUserInfo strips any userinfo in an http(s) authority, using the
+// last '@' so passwords containing '@' are handled correctly.
+func redactURLUserInfo(text string) string {
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		if asciiWordAt(text, i, "://") {
+			start := i + 3
+			stop := start
+			for stop < len(text) && !isURLAuthorityEnd(text[stop]) {
+				stop++
+			}
+			if at := strings.LastIndexByte(text[start:stop], '@'); at >= 0 {
+				b.WriteString(text[i : i+3])
+				b.WriteString("[REDACTED]@")
+				i = start + at + 1
+				continue
+			}
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
+}
+
+func redactSecrets(message, token string) string {
+	message = redactURLUserInfo(message)
+	if token != "" {
+		message = strings.ReplaceAll(message, token, "[REDACTED]")
+		if escaped := url.QueryEscape(token); escaped != token {
+			message = strings.ReplaceAll(message, escaped, "[REDACTED]")
+		}
+	}
+	for _, keyword := range []string{"authorization", "proxy-authorization", "x-api-key", "bearer", "basic", "token"} {
+		message = redactHeaderValue(message, keyword)
+	}
+	return message
 }

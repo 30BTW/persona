@@ -42,3 +42,10 @@ type recipePage struct {
 var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,250}$`)
 
 func validRecipeSlug(slug string) bool { return slugPattern.MatchString(slug) }
+
+// draftIDPattern only allows the hex/url-safe ids the UI generates; it keeps
+// the composed "ui-import:" request id within the receipt id length limit and
+// rejects traversal, whitespace, control and bidirectional marks.
+var draftIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,118}$`)
+
+func validDraftID(id string) bool { return draftIDPattern.MatchString(id) }

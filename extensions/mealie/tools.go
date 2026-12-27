@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,36 +27,28 @@ var actionTools = []tool{
 }
 
 func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
-	}
-	if dec.More() {
-		return errors.New("invalid arguments: trailing JSON value")
-	}
-	return nil
+	return decodeStrictObject(raw, maxArgsBytes, out)
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	var in struct {
-		Slug  string `json:"slug"`
-		Query string `json:"query"`
-		Page  int    `json:"page"`
-	}
-	if err := decode(raw, &in); err != nil {
-		return "", err
-	}
-	if in.Page == 0 {
-		in.Page = 1
+	c, _, _, gen := a.snapshot()
+	if c == nil {
+		return "", errors.New("Mealie is not initialized")
 	}
 	switch name {
 	case "mealie_recipes":
-		page, err := a.client.recipes(ctx, in.Query, in.Page)
-		a.record(err)
+		var in struct {
+			Query string `json:"query"`
+			Page  int    `json:"page"`
+		}
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		if in.Page == 0 {
+			in.Page = 1
+		}
+		page, err := c.recipes(ctx, in.Query, in.Page)
+		a.record(gen, err)
 		if err != nil {
 			return "", err
 		}
@@ -76,8 +67,14 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		return clipText(b.String(), 90000), nil
 	case "mealie_recipe":
-		item, err := a.client.recipe(ctx, in.Slug)
-		a.record(err)
+		var in struct {
+			Slug string `json:"slug"`
+		}
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		item, err := c.recipe(ctx, in.Slug)
+		a.record(gen, err)
 		if err != nil {
 			return "", err
 		}
