@@ -165,6 +165,33 @@ func TestNoticesSpeakTheOwnersLanguageAndOpenTheRecording(t *testing.T) {
 	}
 }
 
+func TestANoticeSaysOnlyWhatCouldBeRead(t *testing.T) {
+	t.Run("minutes", func(t *testing.T) {
+		host := newCaptureHost(t)
+		app := host.start(t)
+		u := meetingUpload(true)
+		u["title"] = "Weekly"
+		upload(t, app, doneMeeting, u) // no minutes are stored
+		(summaryNotifier{app: app}).OnMinutesWritten(t.Context(), summarywriter.MinutesWrittenEvent{ID: doneMeeting, Version: 1})
+		if got := host.one(t); got.Body != "Weekly" {
+			t.Errorf("body %q, want the recording's name", got.Body)
+		}
+	})
+	t.Run("day recap", func(t *testing.T) {
+		host := newCaptureHost(t)
+		app := host.start(t)
+		host.day(morningPart, "2026-12-01", `{"day":"2026-12-01","actions":[{"what":"a","at":1}]}`)
+		host.broken = "/list"
+		if _, err := (summaryNotifier{app: app}).OnDayRecapWritten(t.Context(), summarywriter.DayRecapWrittenEvent{
+			ID: morningPart, PendingChannels: []string{"app"}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := host.one(t); got.Title == "" || got.Body != "" {
+			t.Errorf("notice %q, %q; want the title alone", got.Title, got.Body)
+		}
+	})
+}
+
 // day stores an all-day recording's part with its recap.
 func (h *captureHost) day(id, day, recap string) {
 	h.mu.Lock()

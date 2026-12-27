@@ -198,7 +198,7 @@ func (a *recordingAPI) handlePut(w http.ResponseWriter, r *http.Request) {
 	}
 	a.app.trackGuard(out)
 	if out.Room {
-		a.app.queuePhotoForward(r.PathValue("id"))
+		a.app.kickRoom(r.PathValue("id"))
 	}
 	response := putRecordingResponse{
 		ID: r.PathValue("id"), Revision: out.MetaRevision, Status: string(out.Status),
@@ -447,7 +447,7 @@ func (a *recordingAPI) handlePhotoAdd(w http.ResponseWriter, r *http.Request) {
 		a.app.publishLiveEvent(id, []string{"photos"}, revs)
 		a.app.materialChanged(r.Context(), id)
 		if queued {
-			a.app.goPhotoForward(id)
+			a.app.kickRoom(id)
 		}
 	}
 	writeJSON(w, http.StatusOK, struct {
@@ -477,7 +477,7 @@ func (a *recordingAPI) handlePhotoDelete(w http.ResponseWriter, r *http.Request)
 		}
 		a.app.publishLiveEvent(id, []string{"photos"}, revs)
 		a.app.materialChanged(r.Context(), id)
-		a.app.goPhotoForward(id)
+		a.app.kickRoom(id)
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Deleted bool `json:"deleted"`

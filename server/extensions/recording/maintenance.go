@@ -19,15 +19,9 @@ const (
 	guardEveryDefault = 5 * time.Second
 )
 
-// roomStateTerminal reports room states that can no longer accept photos:
-// retries would only re-read forever without any chance of delivery.
-func roomStateTerminal(state string) bool {
-	return state == "ended" || state == "deleted"
-}
-
 // maintenanceLoop runs the periodic production work that has no HTTP caller:
 // the per-recording meeting guard (quiet/long reminders and unanswered
-// auto-end) and retries of queued room photo forwarding. It pauses for drain,
+// auto-end) and the looks at the meetings' rooms (room_loop.go). It pauses for drain,
 // waits for an in-flight round, and resumes with a rescan on the same instance.
 type maintenanceLoop struct {
 	app   *runtimeApp
@@ -62,7 +56,7 @@ func (l *maintenanceLoop) start(ctx context.Context) {
 		return
 	}
 	if l.app != nil {
-		l.app.markPhotoRescan()
+		l.app.rescanRooms()
 	}
 	l.kick()
 	go l.loop(ctx)
@@ -101,7 +95,7 @@ func (l *maintenanceLoop) run(ctx context.Context) {
 		l.app.capture.SweepIdleLiveTranscriptions(ctx, time.Now(), l.app.hasAttachedPhone, 0, 0)
 	}
 	l.app.runGuardChecks(ctx)
-	l.app.retryPendingPhotos(ctx)
+	l.app.runRoomLooks(ctx)
 }
 
 func (l *maintenanceLoop) finish() {
@@ -143,6 +137,7 @@ func (l *maintenanceLoop) resume() {
 	l.mu.Unlock()
 	if l.app != nil {
 		l.app.rescanGuard()
+		l.app.rescanRooms()
 	}
 	l.kick()
 }

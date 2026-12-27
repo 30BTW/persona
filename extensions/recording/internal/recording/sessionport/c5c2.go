@@ -185,6 +185,8 @@ type sendBoundRequest struct {
 	Text            string       `json:"text"`
 	Images          []imageInput `json:"images,omitempty"`
 	OwnerActionRef  string       `json:"owner_action_ref,omitempty"`
+	// Source is BoundSourceMeeting for what the meeting says to its room; "" is the owner's own words.
+	Source string `json:"source,omitempty"`
 }
 
 // SendBoundRequest sends into a bound conversation.

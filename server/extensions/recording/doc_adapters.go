@@ -184,6 +184,9 @@ func (d captureDocs) PutRecording(ctx context.Context, req docwriter.PutRecordin
 	}
 	if err == nil {
 		d.app.trackGuard(out)
+		if out.Room {
+			d.app.kickRoom(string(out.DomainID))
+		}
 	}
 	return out, err
 }

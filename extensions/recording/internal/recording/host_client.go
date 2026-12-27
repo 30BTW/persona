@@ -88,10 +88,8 @@ type runtimeApp struct {
 	captureIDs   []string
 	captureFound bool
 
-	// Photo forwarding retry bookkeeping.
-	photoMu      sync.Mutex
-	photoPending map[string]struct{}
-	photoRescan  bool
+	looks   roomLooks
+	roomNow func() time.Time // nil: the real clock
 
 	// Tunables (zero uses the production defaults; tests may shorten them).
 	zone              *time.Location

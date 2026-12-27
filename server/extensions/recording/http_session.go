@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -37,6 +38,7 @@ const (
 
 	handoffSendWait = 90 * time.Second // an Agent whose tools start cold is waited for
 	roomSendWait    = 2 * time.Minute  // a stopped conversation is resumed first
+	askRoomWait     = 12 * time.Minute // a start, a batch's turn or a compaction (ten minutes at most) goes first
 )
 
 type attendanceRequest struct {
@@ -444,12 +446,7 @@ func (a *recordingAPI) finishAskRun(id, askID string, ch chan struct{}) {
 func (a *recordingAPI) answerAsk(id string, ask docwriter.LiveAsk, state *docwriter.RecordingState, done chan struct{}, release func()) {
 	defer release()
 	defer a.finishAskRun(id, ask.ID, done)
-	ctx, cancel := context.WithTimeout(context.Background(), a.app.askTimeoutOr())
-	defer cancel()
-	out := a.answerOneAsk(ctx, id, ask, state)
-	if ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled) {
-		return
-	}
+	out := a.answerOneAsk(context.Background(), id, ask, state)
 	live, err := a.app.updateAsk(context.Background(), id, ask.ID, func(cur *docwriter.LiveAsk) error {
 		if !cur.AskedAt.Equal(ask.AskedAt) {
 			return docwriter.ErrLiveStale
@@ -472,6 +469,9 @@ func (a *recordingAPI) answerAsk(id string, ask docwriter.LiveAsk, state *docwri
 		if out.State == "answered" {
 			a.app.publishLiveEvent(id, []string{"asks"}, map[string]int64{"asks": live.AsksRev})
 		}
+	}
+	if state.RoomMeeting {
+		a.app.kickRoom(id) // what waited for the answer
 	}
 }
 
@@ -521,74 +521,130 @@ func (a *recordingAPI) awaitHeard(ctx context.Context, id string, ask docwriter.
 func (a *recordingAPI) answerOneAsk(ctx context.Context, id string, ask docwriter.LiveAsk, state *docwriter.RecordingState) docwriter.LiveAsk {
 	// Anyone in an online meeting can ask through its captions. The room may have read earlier meetings, so such a
 	// question never goes there.
-	if !ask.Captions && state.RoomMeeting && state.Room != nil && state.Room.State == "ready" && state.Room.SessionID != "" && a.app.sessions != nil {
-		text := ask.Question
-		var heard []docwriter.LiveSegment
-		if ask.QuestionSource == "heard" {
-			_, h, err := a.awaitHeard(ctx, id, ask)
-			if err != nil || len(h) == 0 {
-				return failedAsk(ask, "nothing_heard")
-			}
-			heard = h
-			parts := make([]string, len(h))
-			for i, sg := range h {
-				parts[i] = oneLineText(sg.Text)
-			}
-			text = strings.Join(parts, " ")
+	if !ask.Captions && state.RoomMeeting && state.Room != nil && a.app.sessions != nil {
+		room, release, why := a.app.roomForAsk(ctx, id)
+		if why != "" {
+			return failedAsk(ask, why)
 		}
-		nextK := 1
-		for _, attempt := range ask.Attempts {
-			if attempt.K >= nextK {
-				nextK = attempt.K + 1
-			}
+		if room != nil {
+			defer release()
+			ctx, cancel := context.WithTimeout(ctx, a.app.askTimeoutOr())
+			defer cancel()
+			return a.askInRoom(ctx, id, ask, room)
 		}
-		msgID := fmt.Sprintf("ask-%s-%d", ask.ID, nextK)
-		attempt := docwriter.AskAttempt{K: nextK, MsgID: msgID, SentAt: time.Now().UTC()}
-		ask.Via = "room"
-		ask.Heard = heard
-		if text != "" {
-			ask.Question = oneLineText(text)
+		if ask.Via == "room" {
+			return failedAsk(ask, meetingroom.AskErrorRoomUnavailable) // the app asks a new question
 		}
-		ask.Attempts = append(append([]docwriter.AskAttempt(nil), ask.Attempts...), attempt)
-		if _, err := a.app.updateAsk(ctx, id, ask.ID, func(cur *docwriter.LiveAsk) error {
-			cur.Via = ask.Via
-			cur.Heard = ask.Heard
-			cur.Question = ask.Question
-			replaced := false
-			for i := range cur.Attempts {
-				if cur.Attempts[i].K == attempt.K {
-					cur.Attempts[i] = attempt
-					replaced = true
-				}
-			}
-			if !replaced {
-				cur.Attempts = append(cur.Attempts, attempt)
-			}
-			return nil
-		}); err != nil {
-			return failedAsk(ask, meetingroom.AskErrorModelError)
-		}
-		sendCtx, cancel := context.WithTimeout(ctx, roomSendWait)
-		res, err := a.app.sessions.SendBound(sendCtx, sessionport.SendBoundRequest{
-			DomainRef:       sessionport.DomainRef{RecordingID: id},
-			Target:          sessionport.SessionRef{MachineID: state.Room.MachineID, SessionID: state.Room.SessionID},
-			Mode:            sessionport.BoundModeRoom,
-			ClientMessageID: msgID,
-			Text:            text,
-		})
-		cancel()
-		if err != nil || res.State != sessionport.BoundDeliverySent {
-			return failedAsk(ask, meetingroom.AskErrorModelError)
-		}
-		// Wait for the room turn to settle, then read its real reply through
-		// the narrow result port and write it back to the live log.
-		return a.waitRoomTurn(ctx, id, ask, state, msgID)
 	}
 	out := a.answerAskFromMaterial(ctx, id, ask, state)
 	if state.RoomMeeting && (out.Via == "" || ask.Captions) {
 		out.Via = "material"
 	}
 	return out
+}
+
+// roomForAsk waits until recording id's room can take a question: while it starts, while something else is on its way
+// into it, and while it works or is compacted. No room and no reason: there is none to ask, so the meeting's material
+// answers. why: nothing may be asked any more. The caller releases the room it gets.
+func (a *runtimeApp) roomForAsk(ctx context.Context, id string) (state *docwriter.RecordingState, release func(), why string) {
+	ctx, cancel := context.WithTimeout(ctx, askRoomWait)
+	defer cancel()
+	release = func() {}
+	for kicked := false; ; {
+		if a.gate.quiescingNow() {
+			return nil, nil, meetingroom.AskErrorInterrupted // it waits for work that is stopping
+		}
+		state, err := a.recordingState(ctx, id)
+		if err != nil || state == nil || state.Room == nil {
+			return nil, nil, meetingroom.AskErrorRoomUnavailable
+		}
+		if !state.Attending {
+			return nil, nil, meetingroom.AskErrorRoomUnavailable // turned off since it was asked
+		}
+		var held <-chan struct{}
+		switch livealgo.RoomState(state.Room.State) {
+		case livealgo.RoomEnded, livealgo.RoomDeleted:
+			return nil, nil, meetingroom.AskErrorRoomUnavailable
+		case livealgo.RoomUnavailable:
+			return nil, nil, ""
+		case livealgo.RoomReady:
+			free, busy, ok := a.takeRoom(id)
+			if held = busy; !ok {
+				break
+			}
+			at := roomMeeting{id: id, room: *state.Room}
+			st, err := a.sessions.RoomStatus(ctx, at.request())
+			if err != nil || st.State == sessionport.RoomOffline || st.State == sessionport.RoomGone {
+				free()
+				return nil, nil, ""
+			}
+			if _, compacting := compactionSeen(state.Room.Lean, st, 0, a.roomClock()); st.State == sessionport.RoomIdle && !compacting {
+				return state, free, ""
+			}
+			free()
+		case livealgo.RoomStarting:
+		default:
+			if a.maintenance == nil || a.roomPortsKnownMissing() || !roomUnderWay(state) {
+				return nil, nil, ""
+			}
+			if !kicked {
+				kicked = true
+				a.kickRoom(id)
+			}
+		}
+		poll := time.NewTimer(a.askLivePollOr())
+		select {
+		case <-ctx.Done():
+			poll.Stop()
+			return nil, nil, meetingroom.AskErrorModelTimeout
+		case <-held:
+		case <-poll.C:
+		}
+		poll.Stop()
+	}
+}
+
+// askInRoom asks the room, which is the caller's until this returns, and waits for its answer.
+func (a *recordingAPI) askInRoom(ctx context.Context, id string, ask docwriter.LiveAsk, state *docwriter.RecordingState) docwriter.LiveAsk {
+	text, source := ask.Question, ""
+	var heard []docwriter.LiveSegment
+	if ask.QuestionSource == "heard" {
+		_, h, err := a.awaitHeard(ctx, id, ask)
+		if err != nil || len(h) == 0 || ask.At == nil {
+			return failedAsk(ask, meetingroom.AskErrorNothingHeard)
+		}
+		heard = h
+		// What was said in the room is other people's words, whoever tapped.
+		d := meetingprompts.HeardData{Owner: a.app.owner.get().Name, At: livealgo.MeetingClock(*ask.At)}
+		said := make([]string, len(h))
+		for i, sg := range h {
+			said[i] = oneLineText(sg.Text)
+			d.Lines = append(d.Lines, meetingprompts.Line{At: livealgo.MeetingClock(sg.Start), Text: said[i]})
+		}
+		ask.Question = strings.Join(said, " ")
+		text, source = meetingprompts.RenderHeard(d), sessionport.BoundSourceMeeting
+	}
+	nextK := 1
+	for _, attempt := range ask.Attempts {
+		if attempt.K >= nextK {
+			nextK = attempt.K + 1
+		}
+	}
+	msgID := fmt.Sprintf("ask-%s-%d", ask.ID, nextK)
+	attempt := docwriter.AskAttempt{K: nextK, MsgID: msgID, SentAt: time.Now().UTC()}
+	ask.Via, ask.Heard = "room", heard
+	ask.Attempts = append(append([]docwriter.AskAttempt(nil), ask.Attempts...), attempt)
+	if _, err := a.app.updateAsk(ctx, id, ask.ID, func(cur *docwriter.LiveAsk) error {
+		cur.Via, cur.Heard, cur.Question = ask.Via, ask.Heard, ask.Question
+		cur.Attempts = append(slices.DeleteFunc(slices.Clone(cur.Attempts), func(have docwriter.AskAttempt) bool { return have.K == attempt.K }), attempt)
+		return nil
+	}); err != nil {
+		return failedAsk(ask, meetingroom.AskErrorModelError)
+	}
+	if a.app.sendRoom(ctx, roomMeeting{id: id, room: *state.Room}, source, msgID, text) != roomGot {
+		return failedAsk(ask, meetingroom.AskErrorModelError)
+	}
+	return a.waitRoomTurn(ctx, id, ask, state, msgID)
 }
 
 // waitRoomTurn polls the exact turn named by the persisted attempt. turn_pending is not an empty answer: the host
@@ -672,6 +728,8 @@ func (a *recordingAPI) finishRoomAskResult(ctx context.Context, id string, ask d
 }
 
 func (a *recordingAPI) answerAskFromMaterial(ctx context.Context, id string, ask docwriter.LiveAsk, state *docwriter.RecordingState) docwriter.LiveAsk {
+	ctx, cancelAll := context.WithTimeout(ctx, a.app.askTimeoutOr())
+	defer cancelAll()
 	failed := func(why string) docwriter.LiveAsk {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			why = meetingroom.AskErrorModelTimeout
@@ -1457,6 +1515,7 @@ func (a *recordingAPI) handleAttendance(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	a.app.publishLiveEvent(id, []string{"room"}, revs)
+	a.app.kickRoom(id)
 	writeJSON(w, http.StatusOK, struct {
 		Attendance string `json:"attendance"`
 		CanSpeak   bool   `json:"can_speak"`
@@ -1468,6 +1527,7 @@ func (a *runtimeApp) afterMeetingEnded(id string) {
 		return
 	}
 	a.stopExplainer(id)
+	a.kickRoom(id)
 	if a.background != nil {
 		a.background.wakeUp()
 	}

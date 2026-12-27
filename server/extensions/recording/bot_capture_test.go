@@ -44,6 +44,8 @@ type captureHost struct {
 	language           string                       // the owner's, "ja" when empty
 	delivered          []sessionport.DeliverRequest // every notice, as the host gets it
 	answers            func(slot string) string     // the model's, by slot; outside mu, as it may take its time
+	broken             string                       // requests that end so fail
+	room               *roomHost                    // the assistant's part for meetings' rooms; nil: a host without it
 }
 
 type hostRecord struct {
@@ -95,8 +97,15 @@ func (h *captureHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"text": h.answers(in.Slot), "model": "m", "stop_reason": "end_turn"})
 		return
 	}
+	if h.room != nil && h.room.serve(w, r) {
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.broken != "" && strings.HasSuffix(r.URL.Path, h.broken) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	answer := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 	refuse := func(status int, code kbdoc.ErrorCode) {
 		w.WriteHeader(status)
@@ -196,6 +205,31 @@ func (h *captureHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		data, found := rec.files[in.File]
 		answer(map[string]any{"found": found, "data": data, "sha256": fmt.Sprintf("%x", sha256.Sum256(data)), "bytes": len(data)})
+	case "/read-book", "/update-book", "/put-asset", "/get-asset":
+		var in struct {
+			Book    kbdoc.BookName  `json:"book"`
+			AssetID kbdoc.AssetID   `json:"asset_id"`
+			Patch   kbdoc.BookPatch `json:"patch"`
+			Asset   kbdoc.AssetPut  `json:"asset"`
+		}
+		_ = json.Unmarshal(body, &in)
+		name := string(in.Book) + string(in.Patch.Book) + string(in.AssetID) + string(in.Asset.ID)
+		switch {
+		case rec == nil:
+			refuse(http.StatusNotFound, kbdoc.CodeNotFound)
+		case strings.HasSuffix(r.URL.Path, "/update-book"):
+			rec.files[name] = in.Patch.Data
+			answer(map[string]any{"revision": in.Patch.Revision + 1})
+		case strings.HasSuffix(r.URL.Path, "/put-asset"):
+			rec.files[name] = in.Asset.Data
+			answer(kbdoc.AssetRef{ID: in.Asset.ID, Kind: in.Asset.Kind, MIME: in.Asset.MIME, Bytes: int64(len(in.Asset.Data)), Revision: 1})
+		case rec.files[name] == nil:
+			refuse(http.StatusNotFound, kbdoc.CodeNotFound)
+		case strings.HasSuffix(r.URL.Path, "/read-book"):
+			answer(kbdoc.BookPatch{Book: in.Book, Revision: 1, Data: rec.files[name]})
+		default:
+			answer(kbdoc.AssetChunk{Data: rec.files[name]})
+		}
 	default:
 		refuse(http.StatusNotFound, kbdoc.CodeNotFound)
 	}
@@ -462,7 +496,6 @@ func TestTheGuardReadsOnlyRecordingsInProgress(t *testing.T) {
 
 		app = host.start(t) // restarted: nothing in memory
 		app.guardAutoEnd = time.Hour
-		app.markPhotoRescan()
 		app.maintenance.run(t.Context())
 		if told := host.told(); len(told) != 1 {
 			t.Fatalf("after a restart the meeting in progress is not looked at: reminders %q", told)

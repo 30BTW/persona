@@ -151,6 +151,21 @@ type privateAsk struct {
 // PrivateAsk is the exported alias of one owner-private in-meeting Q&A record.
 type PrivateAsk = privateAsk
 
+// liveBatch is a batch on its way to the meeting's room: noted before it is sent, so that asking again after a lost
+// answer or a restart sends the same lines under the same message id.
+type liveBatch struct {
+	MsgID   string    `json:"msg_id"`
+	From    int       `json:"from"`
+	Upto    int       `json:"upto"`
+	SoFar   bool      `json:"so_far,omitempty"`
+	End     bool      `json:"end,omitempty"`
+	Asks    []string  `json:"asks,omitempty"`
+	DoubtAt time.Time `json:"doubt_at,omitzero"` // when it was first unknown whether it went
+}
+
+// LiveBatch is the exported alias of a batch on its way.
+type LiveBatch = liveBatch
+
 // liveDoc is live.json: the live log of an attended meeting and what became of it.
 type liveDoc struct {
 	Segments           []liveSegment     `json:"segments"`
@@ -160,6 +175,8 @@ type liveDoc struct {
 	FedAt              time.Time         `json:"fed_at,omitzero"`
 	EndedAt            time.Time         `json:"ended_at,omitzero"`
 	EndFed             bool              `json:"end_fed,omitempty"`
+	Feeding            *liveBatch        `json:"feeding,omitempty"`
+	Doubt              int               `json:"doubt,omitempty"` // lines in batches nobody knows the room got
 	Problem            string            `json:"problem,omitempty"`
 	Full               bool              `json:"full,omitempty"`
 	Asks               []liveAsk         `json:"asks,omitempty"`

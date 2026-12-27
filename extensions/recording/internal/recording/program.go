@@ -67,7 +67,7 @@ func ProgramWithManifest(manifestBytes []byte) ext.Program {
 					app.maintenance.kick()
 					var ev wire.KBChangedEvent
 					if json.Unmarshal(params, &ev) == nil && ev.Kind == "recordings" && ev.ID != "" {
-						app.queuePhotoForward(ev.ID)
+						app.kickRoom(ev.ID)
 						checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hostEventWait)
 						app.checkPhoneStopped(checkCtx, ev.ID)
 						cancel()
