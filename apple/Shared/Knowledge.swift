@@ -642,6 +642,25 @@ extension APIClient {
         let data = try await request("DELETE", "/api/v1/kb/projects/\(Self.kbID(projectID))/lessons/\(Self.kbID(lessonID))")
         return try JSON.decoder.decode(KBProjectLessonsList.self, from: data)
     }
+
+    /// Effective project memory (`GET /api/v1/kb/projects/{id}/memory`).
+    func kbProjectMemory(_ projectID: String) async throws -> KBProjectMemoryList {
+        try await get("/api/v1/kb/projects/\(Self.kbID(projectID))/memory")
+    }
+
+    /// Retires one project memory record (`DELETE /api/v1/kb/projects/{id}/memory/{recordID}`).
+    /// An empty reason sends no body; the hub also accepts an empty JSON object or reason field.
+    func kbRetireProjectMemory(projectID: String, recordID: String, reason: String) async throws -> KBProjectMemoryRetireResponse {
+        let path = "/api/v1/kb/projects/\(Self.kbID(projectID))/memory/\(Self.kbID(recordID))"
+        let data: Data
+        if reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            data = try await request("DELETE", path)
+        } else {
+            struct Body: Encodable { var reason: String }
+            data = try await request("DELETE", path, body: Body(reason: reason))
+        }
+        return try JSON.decoder.decode(KBProjectMemoryRetireResponse.self, from: data)
+    }
 }
 
 /// Source task reference attached to a project lesson (`sources` array in `GET /api/v1/kb/projects/{id}/lessons`).
@@ -678,6 +697,30 @@ nonisolated struct KBProjectLesson: Codable, Identifiable, Hashable, Sendable {
 nonisolated struct KBProjectLessonsList: Codable, Hashable, Sendable {
     var enabled: Bool
     var lessons: [KBProjectLesson]
+}
+
+/// One effective outcome, decision or pitfall in `GET /api/v1/kb/projects/{id}/memory`.
+nonisolated struct KBProjectMemoryRecord: Codable, Identifiable, Hashable, Sendable {
+    var id: String
+    var type: String
+    var text: String
+    var recordedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, type, text
+        case recordedAt = "recorded_at"
+    }
+}
+
+/// Response from `GET /api/v1/kb/projects/{id}/memory`.
+nonisolated struct KBProjectMemoryList: Decodable, Sendable {
+    var records: [KBProjectMemoryRecord]
+}
+
+/// Response from `DELETE /api/v1/kb/projects/{id}/memory/{record}`.
+nonisolated struct KBProjectMemoryRetireResponse: Decodable, Sendable {
+    var status: String?
+    var records: [KBProjectMemoryRecord]?
 }
 
 extension KBEntry {

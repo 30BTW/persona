@@ -1066,6 +1066,7 @@ struct KnowledgeDetailView: View {
                 #if os(iOS)
                 if horizontalSizeClass == .regular, d.kind == KBKind.projects.rawValue {
                     KBProjectLessonsSection(projectID: d.id)
+                    KBProjectMemorySection(projectID: d.id)
                 }
                 #endif
                 // Empty once the header's parts are taken out (a summary that is just the one line): no blank card.
