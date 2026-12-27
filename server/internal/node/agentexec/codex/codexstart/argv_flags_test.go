@@ -2,6 +2,7 @@ package codexstart
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"pgregory.net/rapid"
@@ -109,4 +110,126 @@ func TestRapidOwnProcessAndWithoutDefaultModel(t *testing.T) {
 			}
 		})
 	})
+
+	t.Run("PlanArgs rejects inline values on boolean flags", func(t *testing.T) {
+		ports := NewPorts(func(string) int { return 0 }, func(string) (string, bool) { return "", false })
+		rapid.Check(t, func(rt *rapid.T) {
+			flag := rapid.SampledFrom([]string{
+				"--yolo",
+				"--dangerously-bypass-approvals-and-sandbox",
+				"--no-alt-screen",
+			}).Draw(rt, "flag")
+			val := rapid.SampledFrom([]string{"", "false", "true", "0", "1", "never"}).Draw(rt, "val")
+			argv := []string{"codex", flag + "=" + val}
+			if plan := PlanArgs(argv, "/work", NewExecution("", "", ""), ports); plan.OK() {
+				rt.Fatalf("PlanArgs(%q) unexpectedly accepted inline boolean value", argv)
+			}
+		})
+	})
+}
+
+func TestPlanArgsRejectsInlineBooleanFlags(t *testing.T) {
+	t.Parallel()
+
+	ports := NewPorts(func(string) int { return 0 }, func(string) (string, bool) { return "", false })
+	for _, argv := range [][]string{
+		{"codex", "--yolo=false"},
+		{"codex", "--yolo=true"},
+		{"codex", "--yolo="},
+		{"codex", "--dangerously-bypass-approvals-and-sandbox=false"},
+		{"codex", "--no-alt-screen=false"},
+		{"codex", "--no-alt-screen=1"},
+	} {
+		if plan := PlanArgs(argv, "/work", NewExecution("", "", ""), ports); plan.OK() {
+			t.Errorf("PlanArgs(%q) = ok, want !ok", argv)
+		}
+	}
+
+	// Bare boolean flags remain accepted.
+	if plan := PlanArgs([]string{"codex", "--no-alt-screen", "--yolo"}, "/work", NewExecution("", "", ""), ports); !plan.OK() {
+		t.Fatal("PlanArgs bare --no-alt-screen --yolo should remain ok")
+	}
+}
+
+func TestBuildManagedLaunchArgvAttachedShortModelFlag(t *testing.T) {
+	t.Parallel()
+
+	stripModel := func(args []string) []string {
+		out := make([]string, 0, len(args))
+		for i := 0; i < len(args); i++ {
+			if args[i] == "--" {
+				out = append(out, args[i:]...)
+				break
+			}
+			if args[i] == "-m" || args[i] == "--model" {
+				if i+1 < len(args) && args[i+1] != "--" {
+					i++
+				}
+				continue
+			}
+			if strings.HasPrefix(args[i], "--model=") || strings.HasPrefix(args[i], "-m=") {
+				continue
+			}
+			out = append(out, args[i])
+		}
+		return out
+	}
+
+	cases := []struct {
+		name     string
+		args     []string
+		respArgs []string
+		want     []string
+	}{
+		{
+			name:     "caller -m= overrides respModel and strips respArgs model",
+			args:     []string{"-m=gpt-5", "--", "hello"},
+			respArgs: []string{"-m", "launcher-model", "--"},
+			want:     []string{"codex", "-m=gpt-5", "--", "hello"},
+		},
+		{
+			name:     "caller attached -m overrides respModel and strips respArgs model",
+			args:     []string{"-mgpt-5", "--", "hello"},
+			respArgs: []string{"--model=launcher-model", "--"},
+			want:     []string{"codex", "-mgpt-5", "--", "hello"},
+		},
+		{
+			name:     "respArgs -m= suppresses duplicate respModel injection",
+			args:     []string{"--", "hello"},
+			respArgs: []string{"-m=launcher-model", "--"},
+			want:     []string{"codex", "-m=launcher-model", "--", "hello"},
+		},
+		{
+			name:     "respArgs attached -m suppresses duplicate respModel injection",
+			args:     []string{"--", "hello"},
+			respArgs: []string{"-mlauncher-model", "--"},
+			want:     []string{"codex", "-mlauncher-model", "--", "hello"},
+		},
+		{
+			name:     "attached -m after -- separator is prompt text, not a model flag",
+			args:     []string{"--", "-m=not-a-flag"},
+			respArgs: []string{"--"},
+			want:     []string{"codex", "-m", "default-model", "--", "-m=not-a-flag"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := BuildManagedLaunchArgv(
+				"codex",
+				tc.args,
+				tc.respArgs,
+				"",
+				"default-model",
+				stripModel,
+				func(argv []string, _ int, _ string) []string { return argv },
+				func([]string) []string { return nil },
+				testCodexValueFlags,
+				func() string { return "" },
+			)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("BuildManagedLaunchArgv = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

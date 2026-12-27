@@ -127,6 +127,13 @@ func ProviderArgs(base string, hasKey bool, catalog string, bindings map[string]
 	return []string{"-c", `model_provider="persona-launcher"`, "-c", "model_providers.persona-launcher=" + provider + "}"}
 }
 
+func isManagedModelFlag(agent, arg string) bool {
+	if arg == "-m" || arg == "--model" || strings.HasPrefix(arg, "--model=") || strings.HasPrefix(arg, "-m=") {
+		return true
+	}
+	return agent == "codex" && len(arg) > 2 && strings.HasPrefix(arg, "-m")
+}
+
 // BuildManagedLaunchArgv assembles the argument vector for a managed launcher.
 // For Codex, provider overrides, default model flags, and caller options are
 // all placed before any "--" carried by respArgs.
@@ -151,7 +158,7 @@ func BuildManagedLaunchArgv(
 		if arg == "--" {
 			break
 		}
-		if arg == "-m" || arg == "--model" || strings.HasPrefix(arg, "--model=") {
+		if isManagedModelFlag(agent, arg) {
 			hasModelArg = true
 			cleanRespArgs = withoutModelArgs(cleanRespArgs)
 		}
@@ -163,7 +170,7 @@ func BuildManagedLaunchArgv(
 		if arg == "--" {
 			break
 		}
-		if arg == "-m" || arg == "--model" || strings.HasPrefix(arg, "--model=") {
+		if isManagedModelFlag(agent, arg) {
 			hasModelArg = true
 		}
 		if arg == "--settings" || strings.HasPrefix(arg, "--settings=") {
