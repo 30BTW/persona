@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { READ_TIMEOUT_MS, setPairedToken } from "./api";
 import { UI_PLACEMENTS_FEATURE } from "./early-contract";
 import { chooseManager, fromShownManager, setRosterDefault } from "./manager-choice";
+import { GRACE_MS } from "./reconnect";
 import { connect, getState, reset } from "./store";
 import {
   patchPrivateUIPlacements, patchPublicUIPlacements, privatePlacementsGeneration, privatePlacementsReadOnly,
   privatePlacementsSnapshot, publicPlacementsReadOnly, publicPlacementsSnapshot, subscribePrivateUIPlacements,
-  type PrivatePlacements, type PublicPlacements,
+  subscribePublicUIPlacements, type PrivatePlacements, type PublicPlacements,
 } from "./ui-placements-client";
 import {
   buildAdoptTimelineBaselineEdit, buildResetTimelineScopeOps, copyUIPlacementRegion, scopePlacementEdit,
@@ -26,6 +27,7 @@ class Socket {
   readyState = Socket.OPEN;
   onopen?: () => void;
   onmessage?: (event: { data: string }) => void;
+  onclose?: (event: { code: number; reason: string }) => void;
   sent: string[] = [];
   constructor(readonly url = "") { Socket.last = this; }
   send(message: string) { this.sent.push(message); }
@@ -336,6 +338,70 @@ describe("features_changed after the hello", () => {
   });
 });
 
+describe("a dropped connection", () => {
+  const drop = (socket: Socket) => { socket.readyState = 3; socket.onclose!({ code: 1006, reason: "" }); };
+  /** The page's own reconnect after a drop. */
+  async function reconnected(after: Socket) {
+    await vi.waitFor(() => expect(Socket.last).not.toBe(after));
+    Socket.last.onopen!();
+    return Socket.last;
+  }
+
+  it("never turns read-only over a quick reconnect, finishes the edit being saved and reads once in the background", async () => {
+    chooseManager("shown-assistant");
+    const readOnly: unknown[] = [];
+    onTestFinished(subscribePublicUIPlacements(() => readOnly.push(publicPlacementsReadOnly())));
+    onTestFinished(subscribePrivateUIPlacements(() => readOnly.push(privatePlacementsReadOnly())));
+    const socket = await load();
+    privateReads[0].finish(response("personal", { kind: "assistant_private", hub_scope: owner.hub_scope, manager_id: "shown-assistant" }));
+    await vi.waitFor(() => expect(privatePlacementsReadOnly()).toBeUndefined());
+    const shown = publicPlacementsSnapshot();
+    const saving = edit();
+    readOnly.length = 0;
+
+    drop(socket);
+    const back = await reconnected(socket);
+    expect(publicPlacementsSnapshot()).toBe(shown);
+    hello(back, { ...owner }, true);
+    expect(publicPlacementsSnapshot()).toBe(shown);
+    expect(reads).toHaveLength(2);
+    expect(privateReads).toHaveLength(2);
+
+    expect(writes[0].init.signal?.aborted).toBe(false);
+    writes[0].finish(Response.json({ layout: state("second").layout }));
+    expect(await saving).toEqual({ status: "saved", revision: "second" });
+    reads.at(-1)!.finish(Response.json(state("changed-meanwhile")));
+    await vi.waitFor(() => expect(revision()).toBe("changed-meanwhile"));
+    expect(readOnly.filter(Boolean)).toEqual([]);
+  });
+
+  it("saves nothing without the server, is read-only once the page shows the drop, and editable again after the hello", async () => {
+    vi.useFakeTimers();
+    drop(await load());
+    const unsent = edit();
+    writes[0].fail(new TypeError("fetch failed"));
+    await vi.waitFor(() => expect(reads).toHaveLength(2)); // whether it was saved after all
+    reads[1].fail(new TypeError("fetch failed"));
+    expect(await unsent).toMatchObject({ status: "conflict", reason: "outcome_unknown" });
+    expect(revision()).toBe("first");
+
+    for (let waited = 0; waited < GRACE_MS; waited += 500) {
+      await vi.advanceTimersByTimeAsync(500);
+      if (Socket.last.readyState === Socket.OPEN) drop(Socket.last);
+    }
+    expect(getState().conn).not.toBe("online");
+    expect(publicPlacementsReadOnly()).toBe("not_ready");
+    expect(revision()).toBe("first");
+    expect(await edit()).toEqual({ status: "read_only", reason: "not_ready" });
+    expect(writes).toHaveLength(1);
+
+    await load(state("second"));
+    expect(publicPlacementsReadOnly()).toBeUndefined();
+    void edit(state("second"));
+    expect(writes).toHaveLength(2);
+  });
+});
+
 describe("atomic public UI placement writes", () => {
   it("negotiates the public GET and PATCH together and retires that view on downgrade", async () => {
     const view = "ui_placements_entry_presentation_v1";
@@ -555,6 +621,7 @@ describe("atomic public UI placement writes", () => {
     await load();
     hello(open(), { ...owner }, true);
     reads.at(-1)!.finish(unavailable());
+    await vi.waitFor(() => expect(publicPlacementsReadOnly()).toBe("owner_unavailable"));
     await vi.waitFor(async () => expect(await edit()).toEqual({ status: "read_only", reason: "owner_unavailable" }));
     expect(writes).toHaveLength(0);
     expect(revision()).toBe("first");

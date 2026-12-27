@@ -1470,6 +1470,15 @@
   flex-shrink: 0;
 }
 
+/* On a phone the note and the buttons do not fit side by side in every language: the buttons take the next line. */
+.uil-tl-takeover-dialog .uil-copy-dialog-footer {
+  flex-wrap: wrap;
+}
+
+.uil-tl-takeover-dialog .uil-copy-dialog-actions {
+  margin-left: auto;
+}
+
 .uil-tl-takeover-impact-title {
   font-size: var(--text-label);
   font-weight: 600;

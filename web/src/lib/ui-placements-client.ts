@@ -3,7 +3,7 @@ import { ApiError, READ_TIMEOUT_MS, api, credentialOwner, subscribeCredentialOwn
 import { whenFirstMessages } from "./first-screen-gate";
 import { onDefaultManager, onManagerChoice, shownManager } from "./manager-choice";
 import { currentRoster, managerOf, onRoster } from "./managers";
-import { onAppSocket, onHubEvent, onUIPlacementMessage } from "./store";
+import { getState, onHubEvent, onUIPlacementMessage, subscribe } from "./store";
 import type { UIPlacementEdit } from "./ui-placements-edits";
 import { privatePlacementOwner, publicPlacementOwner, publicPlacementSource } from "./ui-placements-legacy-compat";
 import { webUIPlacementScope, type UIPlacementFormFactor } from "./ui-placements-projection";
@@ -426,10 +426,13 @@ onUIPlacementMessage((message) => {
       ? `${view}&resolved=web`
       : view;
     const live = publicStore.live;
-    // features_changed says every feature again: the same placements must not end an edit or be read once more.
-    const same = !hello && readable && owner && live && live.view === view && live.readView === readView
+    // The same placements again, from features_changed or after a short drop, must not end an edit. Only a hello reads
+    // them once more, in the background: a change made during the drop was not announced to this page.
+    const same = readable && owner && live && live.view === view && live.readView === readView
       && ownerKey(live.owner) === ownerKey(owner) && publicStore.readOnly !== "owner_unavailable";
-    if (!same) publicStore.activate(owner, readable, readable ? "not_ready" : owner ? "owner_unavailable" : "unsupported", 0, view, readView);
+    if (same) {
+      if (hello) publicStore.refresh(live);
+    } else publicStore.activate(owner, readable, readable ? "not_ready" : owner ? "owner_unavailable" : "unsupported", 0, view, readView);
     hubConnected = true;
     hubScope = owner?.hub_scope;
     hubReadable = readable;
@@ -464,12 +467,13 @@ const resetHub = () => {
   usageSync?.();
 };
 
-onAppSocket((connected) => {
-  if (!connected) {
-    resetHub();
-    publicStore.retire();
-    privateStore.retire();
-  }
+// A short drop leaves the page looking online (lib/reconnect.ts), the layout included. A write made meanwhile is still
+// sent, and only the server's answer makes it saved. Once the page shows the drop, the layout is read-only.
+subscribe(() => {
+  if (!hubConnected || getState().conn === "online") return;
+  resetHub();
+  publicStore.retire();
+  privateStore.retire();
 });
 
 if (typeof window !== "undefined") subscribeCredentialOwner(() => {
