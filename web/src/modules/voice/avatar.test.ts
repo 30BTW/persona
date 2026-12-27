@@ -703,6 +703,96 @@ describe("Opus and H.264 WebCodecs wrappers", () => {
     emitFrame(late);
     expect(late.closed).toBe(true);
   });
+
+  it("recreates and decodes a same-SPS keyframe immediately after the underlying VideoDecoder closes", () => {
+    const received: { stamp: AvatarMediaStamp; pic: FakePicture }[] = [];
+    const created: { state: string; emit: (f: AvatarPicture) => void; decoded: number[] }[] = [];
+    const dec = new AvatarVideoDecoder(
+      (stamp, pic) => received.push({ stamp, pic: pic as FakePicture }),
+      (output) => {
+        const entry = { state: "unconfigured", emit: output, decoded: [] as number[] };
+        created.push(entry);
+        return {
+          get state() {
+            return entry.state;
+          },
+          decodeQueueSize: 0,
+          configure() {
+            entry.state = "configured";
+          },
+          decode(chunk) {
+            entry.decoded.push(chunk.timestamp);
+            output(new FakePicture(`${chunk.type}@${chunk.timestamp}`, 512, 512, chunk.timestamp));
+          },
+          close() {
+            entry.state = "closed";
+          },
+        };
+      },
+      () => {},
+    );
+
+    dec.decode({ key: true, stamp: { gen: 1, ptsUs: 40_000 }, data: SYNTHETIC_KEY_AU });
+    expect(created).toHaveLength(1);
+    expect(received.map((r) => r.stamp.ptsUs)).toEqual([40_000]);
+
+    // Simulate OS/browser reclaiming the hardware VideoDecoder behind the wrapper's back.
+    created[0]!.state = "closed";
+
+    // Arriving same-SPS IDR keyframe must recreate the decoder and decode immediately instead of dropping a GOP.
+    dec.decode({ key: true, stamp: { gen: 1, ptsUs: 80_000 }, data: SYNTHETIC_KEY_AU });
+    expect(created).toHaveLength(2);
+    expect(received.map((r) => r.stamp.ptsUs)).toEqual([40_000, 80_000]);
+
+    // If closed before a delta frame, stale pending state is cleared and the delta waits for the next keyframe.
+    created[1]!.state = "closed";
+    dec.decode({ key: false, stamp: { gen: 1, ptsUs: 120_000 }, data: SYNTHETIC_DELTA_AU });
+    expect(created).toHaveLength(2);
+    dec.decode({ key: true, stamp: { gen: 1, ptsUs: 160_000 }, data: SYNTHETIC_KEY_AU });
+    expect(created).toHaveLength(3);
+    expect(received.map((r) => r.stamp.ptsUs)).toEqual([40_000, 80_000, 160_000]);
+  });
+
+  it("handles synchronous makeDecoder throws without escaping decode() and closes VideoFrame when onFrame throws", () => {
+    const logs: string[] = [];
+    const emitted: FakePicture[] = [];
+    let attempts = 0;
+    const dec = new AvatarVideoDecoder(
+      (_stamp, pic) => {
+        emitted.push(pic as FakePicture);
+        throw new Error("canvas consumer failed");
+      },
+      (output) => {
+        attempts++;
+        if (attempts === 1) throw new DOMException("decoder unavailable", "NotSupportedError");
+        let state = "unconfigured";
+        return {
+          get state() {
+            return state;
+          },
+          decodeQueueSize: 0,
+          configure() {
+            state = "configured";
+          },
+          decode(chunk) {
+            output(new FakePicture(`key@${chunk.timestamp}`, 512, 512, chunk.timestamp));
+          },
+          close() {
+            state = "closed";
+          },
+        };
+      },
+      (line) => logs.push(line),
+    );
+
+    expect(() => dec.decode({ key: true, stamp: { gen: 1, ptsUs: 40_000 }, data: SYNTHETIC_KEY_AU })).not.toThrow();
+    expect(logs).toHaveLength(1);
+
+    // Next keyframe constructs the decoder cleanly; throwing onFrame must still close the GPU VideoFrame.
+    expect(() => dec.decode({ key: true, stamp: { gen: 1, ptsUs: 80_000 }, data: SYNTHETIC_KEY_AU })).not.toThrow();
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]!.closed).toBe(true);
+  });
 });
 
 // ── 5. End-to-end VoiceConversation avatar flow ──
