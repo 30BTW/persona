@@ -904,4 +904,442 @@ struct ChatTimelineU7Tests {
         #expect(TasksStore.shared.feeds[conversation]?.contains { $0.id == "reload-page" } == true)
     }
 
+    // MARK: - U7 P1 follow-up scenarios
+
+    private func waitUntil(_ condition: @MainActor () -> Bool, attempts: Int = 300) async {
+        for _ in 0..<attempts {
+            if condition() { return }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    private func rewindModel(folder: URL, hub: FakeHub) throws -> AppModel {
+        let registry = HubRegistry(hubs: [PairedHub(config: hub.client.config)])
+        let defaults = try #require(UserDefaults(suiteName: folder.lastPathComponent))
+        let model = AppModel(
+            stateFolder: folder, readHubRegistry: { .registry(registry) }, hubSelectionDefaults: defaults
+        )
+        model.saveRegistryForTests = { _ in }
+        model.forgetRestoredForTests()
+        model.apiForTests = hub.client
+        model.linksUpForTests = true
+        return model
+    }
+
+    private func rewindSessionRow(machineID: String, sessionID: String) throws -> Session {
+        let rowJSON: [String: Any] = [
+            "machine_id": machineID,
+            "session_id": sessionID,
+            "title": "Chat",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "deleted": false,
+            "archived": false,
+            "capabilities": [
+                "read": true, "send": true, "rewind": true, "rewind_code": false,
+                "edit_in_place": true, "rewind_any_point": true,
+            ],
+        ]
+        var row = try JSON.decoder.decode(Session.self, from: try JSONSerialization.data(withJSONObject: rowJSON))
+        row.group = ""
+        return row
+    }
+
+    @Test func tasksStoreAndTimelineRejectPreClearCausalReplayByClearFence() async throws {
+        let hub = FakeHub()
+        let todoStore = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {})
+        let store = TasksStore(todoStore: todoStore)
+        let conversation = "u7-fence-\(UUID().uuidString)"
+        defer {
+            store.forget()
+            ChatTimelineU7Store.shared.reset(conversation)
+        }
+        let feedPath = "/api/v1/assistant/conversations/\(conversation)/feed"
+        let floorAt = "2027-01-15T08:00:00Z"
+        hub.on("GET", feedPath) { _ in
+            Data(#"""
+            {"items":[{"id":"post","conversation":"\#(conversation)","at":"2027-01-15T08:00:05Z","kind":"notice","turn_id":"turn-2","after_item_id":"u2#0","causal_seq":13,"causal_epoch":2,"body":{"text":"post"}}],"clear_floor_seq":100,"clear_floor_at":"\#(floorAt)"}
+            """#.utf8)
+        }
+        let load = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await load.value
+        #expect(store.feeds[conversation]?.map(\.id) == ["post"])
+        #expect(store.feedClearFloorSeq(for: conversation) == 100)
+        let timeline = ChatTimelineU7Store.shared.timeline(for: conversation)
+        #expect(timeline.feedClearFence == U7.FeedClearFence(clearEpoch: 2, clearBeforeSeq: 0))
+
+        let future = Date(timeIntervalSince1970: 1_900_000_000)
+        let stale = card(
+            "stale", conversation: conversation, at: future, kind: .notice,
+            after: "missing#0", turnID: "turn-old", causalSeq: 50, causalEpoch: 1,
+            body: .object(["text": .string("stale")])
+        )
+        store.received(stale, group: "")
+        #expect(!(store.feeds[conversation]?.contains { $0.id == "stale" } ?? false))
+        let u2 = item(
+            "u2#0", seq: 101, role: "user", text: "after",
+            at: future.addingTimeInterval(-100), causalSeq: 101, turnID: "turn-2"
+        )
+        let lines = merged(
+            [u2], feed: store.feed(conversation) + [stale], timeline: timeline,
+            settled: true, hasMore: false, clearFloor: 101
+        )
+        let ids = lines.map(\.id)
+        #expect(ids.contains("u2#0"))
+        #expect(ids.contains("feed-post"))
+        #expect(!ids.contains("feed-stale"))
+
+        let legacyTimeline = U7.LiveTimeline(conversation: "u7-fence-legacy-\(UUID().uuidString)")
+        let legacyCard = card(
+            "legacy", conversation: "legacy", at: future, body: .object(["text": .string("legacy")])
+        )
+        let legacyLines = merged(
+            [u2], feed: [legacyCard], timeline: legacyTimeline, settled: true, hasMore: false, clearFloor: 0
+        )
+        #expect(legacyLines.map(\.id).contains("feed-legacy"))
+    }
+
+    @Test func remoteTranscriptRewritePrunesTasksFeedAndRetiresCards() async throws {
+        TasksStore.shared.forget()
+        ChatTimelineU7Store.shared.resetAll()
+        let hub = FakeHub()
+        let conversation = "u7-remote-\(UUID().uuidString)"
+        defer {
+            TasksStore.shared.forget()
+            ChatTimelineU7Store.shared.resetAll()
+        }
+        let feedPath = "/api/v1/assistant/conversations/\(conversation)/feed"
+        var phase = 0
+        let keepJSON = #"{"id":"c-keep","conversation":"\#(conversation)","at":"2027-01-15T08:00:01Z","kind":"notice","turn_id":"turn-1","after_item_id":"u1#0","causal_seq":11,"causal_epoch":1,"body":{"text":"keep"}}"#
+        let tailJSON = #"{"id":"c-tail","conversation":"\#(conversation)","at":"2027-01-15T08:00:02Z","kind":"notice","turn_id":"turn-2","after_item_id":"u2#0","causal_seq":12,"causal_epoch":1,"body":{"text":"tail"}}"#
+        let tail2JSON = #"{"id":"c-tail2","conversation":"\#(conversation)","at":"2027-01-15T08:00:03Z","kind":"notice","turn_id":"turn-2","after_item_id":"a2#0","causal_seq":13,"causal_epoch":1,"body":{"text":"tail2"}}"#
+        hub.on("GET", feedPath) { _ in
+            if phase == 1 {
+                return Data(#"{"items":[\#(keepJSON)]}"#.utf8)
+            }
+            if phase == 2 {
+                return Data(#"{"items":[\#(keepJSON),\#(tailJSON),\#(tail2JSON)]}"#.utf8)
+            }
+            return Data(#"{"items":[\#(keepJSON),\#(tailJSON),\#(tail2JSON)]}"#.utf8)
+        }
+        let initial = try #require(TasksStore.shared.load(conversation, refreshTodos: false, api: hub.client))
+        await initial.value
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let u1 = item("u1#0", seq: 1, role: "user", text: "one", at: t0, causalSeq: 1, turnID: "turn-1")
+        let a1 = item("a1#0", seq: 2, role: "assistant", text: "first", at: t0.addingTimeInterval(1), causalSeq: 1)
+        let u2 = item("u2#0", seq: 3, role: "user", text: "two", at: t0.addingTimeInterval(2), causalSeq: 2, turnID: "turn-2")
+        let a2 = item("a2#0", seq: 4, role: "assistant", text: "second", at: t0.addingTimeInterval(3), causalSeq: 2)
+        let timeline = ChatTimelineU7Store.shared.timeline(for: conversation)
+        let before = merged(
+            [u1, a1, u2, a2], feed: TasksStore.shared.feed(conversation), timeline: timeline,
+            settled: true, hasMore: false
+        )
+        #expect(before.map(\.id).contains("feed-c-keep"))
+        #expect(before.map(\.id).contains("feed-c-tail"))
+        #expect(before.map(\.id).contains("feed-c-tail2"))
+
+        phase = 1
+        let after = merged(
+            [u1, a1], feed: TasksStore.shared.feed(conversation), timeline: timeline,
+            settled: true, hasMore: false
+        )
+        #expect(!after.map(\.id).contains("feed-c-tail"))
+        #expect(!after.map(\.id).contains("feed-c-tail2"))
+        await waitUntil {
+            TasksStore.shared.feeds[conversation]?.map(\.id) == ["c-keep"]
+                && hub.sent("GET", feedPath).count >= 2
+        }
+        #expect(timeline.retiredCardIDs.contains("c-tail"))
+        #expect(timeline.retiredCardIDs.contains("c-tail2"))
+        #expect(TasksStore.shared.feeds[conversation]?.map(\.id) == ["c-keep"])
+
+        phase = 2
+        let reconnects = TasksStore.shared.reconnected(api: hub.client)
+        for task in reconnects { await task.value }
+        #expect(TasksStore.shared.feeds[conversation]?.map(\.id) == ["c-keep"])
+    }
+
+    @Test func midTurnRewindKeepsCardsAnchoredToSurvivingUserTurn() async throws {
+        TasksStore.shared.forget()
+        ChatTimelineU7Store.shared.resetAll()
+        let hub = FakeHub()
+        let folder = FileManager.default.temporaryDirectory.appending(path: "u7-midturn-\(UUID().uuidString)")
+        defer {
+            TasksStore.shared.forget()
+            ChatTimelineU7Store.shared.resetAll()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let model = try rewindModel(folder: folder, hub: hub)
+        let conversation = "u7-midturn-\(UUID().uuidString)"
+        let row = try rewindSessionRow(machineID: "box", sessionID: conversation)
+        model.applySessions([row.key.machineRef: [row]])
+        let key = row.key
+        let store = model.chat(key)
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let u1 = item("u1#0", seq: 1, role: "user", text: "one", at: t0, causalSeq: 1, turnID: "turn-1")
+        let a1 = item("a1#0", seq: 2, role: "assistant", text: "first", at: t0.addingTimeInterval(1), causalSeq: 1)
+        let u2 = item("u2#0", seq: 3, role: "user", text: "two", at: t0.addingTimeInterval(2), causalSeq: 2, turnID: "turn-2")
+        let t2 = item("t2#0", seq: 4, role: "assistant", kind: .toolUse, text: "tool", at: t0.addingTimeInterval(3), causalSeq: 2, turnID: "turn-2")
+        let u3 = item("u3#0", seq: 5, role: "user", text: "three", at: t0.addingTimeInterval(4), causalSeq: 3, turnID: "turn-3")
+        _ = store.apply([u1, a1, u2, t2, u3], span: ItemSpan(history: "h1", from: nil, to: 5), backlog: true, hasMore: false)
+        let keepUser = card(
+            "c-keep", conversation: conversation, at: t0.addingTimeInterval(2.5), kind: .notice,
+            after: "u2#0", turnID: "turn-2", causalSeq: 41, causalEpoch: 1,
+            body: .object(["text": .string("keep")])
+        )
+        let retireTool = card(
+            "c-tool", conversation: conversation, at: t0.addingTimeInterval(3.5), kind: .notice,
+            after: "t2#0", turnID: "turn-2", causalSeq: 42, causalEpoch: 1,
+            body: .object(["text": .string("tool")])
+        )
+        let retireLater = card(
+            "c-later", conversation: conversation, at: t0.addingTimeInterval(4.5), kind: .notice,
+            after: "u3#0", turnID: "turn-3", causalSeq: 43, causalEpoch: 1,
+            body: .object(["text": .string("later")])
+        )
+        for entry in [keepUser, retireTool, retireLater] {
+            TasksStore.shared.received(entry, group: "")
+        }
+        let rewindPath = "/api/v1/sessions/box/\(conversation)/rewind"
+        hub.on("POST", rewindPath, json: #"{"restore":"conversation"}"#)
+        let feedPath = "/api/v1/assistant/conversations/\(conversation)/feed"
+        let feedJSON = #"""
+        {"items":[{"id":"c-keep","conversation":"\#(conversation)","at":"2027-01-15T08:00:03Z","kind":"notice","turn_id":"turn-2","after_item_id":"u2#0","causal_seq":41,"causal_epoch":1,"body":{"text":"keep"}}]}
+        """#
+        hub.on("GET", feedPath) { _ in Data(feedJSON.utf8) }
+        let itemsPath = "/api/v1/sessions/box/\(conversation)/items"
+        let itemsJSON = #"""
+        {"items":[
+          {"id":"u1#0","seq":1,"role":"user","kind":"text","text":"one","causal_seq":1,"turn_id":"turn-1"},
+          {"id":"a1#0","seq":2,"role":"assistant","kind":"text","text":"first","causal_seq":1},
+          {"id":"u2#0","seq":3,"role":"user","kind":"text","text":"two","causal_seq":2,"turn_id":"turn-2"}
+        ],"has_more":false,"history":"h2","from_seq":1,"to_seq":3}
+        """#
+        hub.on("GET", itemsPath) { _ in Data(itemsJSON.utf8) }
+        _ = try await model.rewind(key, to: .init(targetItemID: "t2#0"))
+        let timeline = ChatTimelineU7Store.shared.timeline(for: conversation)
+        #expect(timeline.retiredCardIDs.contains("c-tool"))
+        #expect(timeline.retiredCardIDs.contains("c-later"))
+        #expect(!timeline.retiredCardIDs.contains("c-keep"))
+        #expect(timeline.rewindContext?.toTurn == 2)
+        await waitUntil {
+            TasksStore.shared.feeds[conversation]?.map(\.id) == ["c-keep"]
+                && hub.sent("GET", feedPath).count >= 1
+        }
+        #expect(TasksStore.shared.feeds[conversation]?.map(\.id) == ["c-keep"])
+        let lines = merged(
+            [u1, a1, u2], feed: TasksStore.shared.feed(conversation), timeline: timeline,
+            settled: true, hasMore: false
+        )
+        let ids = lines.map(\.id)
+        #expect(ids.contains("u2#0"))
+        #expect(ids.contains("feed-c-keep"))
+        #expect(ids.firstIndex(of: "u2#0")! < ids.firstIndex(of: "feed-c-keep")!)
+        #expect(!ids.contains("feed-c-tool"))
+        #expect(!ids.contains("feed-c-later"))
+    }
+
+    @Test func rewindToUnloadedOrAlreadyRemovedTargetStillReconcilesFeed() async throws {
+        TasksStore.shared.forget()
+        ChatTimelineU7Store.shared.resetAll()
+        let hub = FakeHub()
+        let folder = FileManager.default.temporaryDirectory.appending(path: "u7-unloaded-\(UUID().uuidString)")
+        defer {
+            TasksStore.shared.forget()
+            ChatTimelineU7Store.shared.resetAll()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let model = try rewindModel(folder: folder, hub: hub)
+        let conversation = "u7-unloaded-\(UUID().uuidString)"
+        let row = try rewindSessionRow(machineID: "box", sessionID: conversation)
+        model.applySessions([row.key.machineRef: [row]])
+        let key = row.key
+        let store = model.chat(key)
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let u3 = item("u3#0", seq: 5, role: "user", text: "three", at: t0, causalSeq: 3, turnID: "turn-3")
+        let u4 = item("u4#0", seq: 6, role: "user", text: "four", at: t0.addingTimeInterval(1), causalSeq: 4, turnID: "turn-4")
+        _ = store.apply([u3, u4], span: ItemSpan(history: "h1", from: nil, to: 6), backlog: true, hasMore: false)
+        let late = card(
+            "c-late", conversation: conversation, at: t0.addingTimeInterval(2), kind: .notice,
+            after: "u3#0", turnID: "turn-3", causalSeq: 21, causalEpoch: 1,
+            body: .object(["text": .string("late")])
+        )
+        let older = card(
+            "c-older", conversation: conversation, at: t0.addingTimeInterval(2.5), kind: .notice,
+            after: "u0#0", turnID: "turn-0", causalSeq: 20, causalEpoch: 1,
+            body: .object(["text": .string("older")])
+        )
+        TasksStore.shared.received(late, group: "")
+        TasksStore.shared.received(older, group: "")
+        let rewindPath = "/api/v1/sessions/box/\(conversation)/rewind"
+        hub.on("POST", rewindPath, json: #"{"restore":"conversation"}"#)
+        let itemsPath = "/api/v1/sessions/box/\(conversation)/items"
+        let itemsJSON = #"""
+        {"items":[{"id":"u0#0","seq":1,"role":"user","kind":"text","text":"zero","causal_seq":1,"turn_id":"turn-0"}],"has_more":false,"history":"h2","from_seq":1,"to_seq":1}
+        """#
+        hub.on("GET", itemsPath) { _ in Data(itemsJSON.utf8) }
+        let feedPath = "/api/v1/assistant/conversations/\(conversation)/feed"
+        let feedJSON = #"""
+        {"items":[{"id":"c-older","conversation":"\#(conversation)","at":"2027-01-15T08:00:02Z","kind":"notice","turn_id":"turn-0","after_item_id":"u0#0","causal_seq":20,"causal_epoch":1,"body":{"text":"older"}}]}
+        """#
+        hub.on("GET", feedPath) { _ in Data(feedJSON.utf8) }
+        _ = try await model.rewind(key, to: .init(targetItemID: "u1#0"))
+        await waitUntil {
+            hub.sent("GET", itemsPath).count >= 1
+                && hub.sent("GET", feedPath).count >= 1
+                && TasksStore.shared.feeds[conversation]?.map(\.id) == ["c-older"]
+        }
+        #expect(hub.sent("GET", itemsPath).count >= 1, "authoritative transcript reload runs for an unloaded target")
+        #expect(hub.sent("GET", feedPath).count >= 1, "authoritative feed reload runs for an unloaded target")
+        #expect(TasksStore.shared.feeds[conversation]?.map(\.id) == ["c-older"])
+        let timeline = ChatTimelineU7Store.shared.timeline(for: conversation)
+        #expect(timeline.retiredCardIDs.contains("c-late"))
+        #expect(!timeline.retiredCardIDs.contains("c-older"))
+        #expect(timeline.rewindContext != nil)
+        #expect(timeline.transcriptItems.map(\.id) == ["u0#0"])
+        #expect(store.items.map(\.id) == ["u0#0"])
+    }
+
+    @Test func rewindToAlreadyRemovedTargetStillReconcilesFeed() async throws {
+        TasksStore.shared.forget()
+        ChatTimelineU7Store.shared.resetAll()
+        let hub = FakeHub()
+        let folder = FileManager.default.temporaryDirectory.appending(path: "u7-removed-\(UUID().uuidString)")
+        defer {
+            TasksStore.shared.forget()
+            ChatTimelineU7Store.shared.resetAll()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let model = try rewindModel(folder: folder, hub: hub)
+        let conversation = "u7-removed-\(UUID().uuidString)"
+        let row = try rewindSessionRow(machineID: "box", sessionID: conversation)
+        model.applySessions([row.key.machineRef: [row]])
+        let key = row.key
+        let store = model.chat(key)
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let u1 = item("u1#0", seq: 1, role: "user", text: "one", at: t0, causalSeq: 1, turnID: "turn-1")
+        let a1 = item("a1#0", seq: 2, role: "assistant", text: "first", at: t0.addingTimeInterval(1), causalSeq: 1)
+        let u2 = item("u2#0", seq: 3, role: "user", text: "two", at: t0.addingTimeInterval(2), causalSeq: 2, turnID: "turn-2")
+        let a2 = item("a2#0", seq: 4, role: "assistant", text: "second", at: t0.addingTimeInterval(3), causalSeq: 2, turnID: "turn-2")
+        let u3 = item("u3#0", seq: 5, role: "user", text: "three", at: t0.addingTimeInterval(4), causalSeq: 3, turnID: "turn-3")
+        _ = store.apply([u1, a1, u2, a2, u3], span: ItemSpan(history: "h1", from: nil, to: 5), backlog: true, hasMore: false)
+        let keepUser = card(
+            "c-keep", conversation: conversation, at: t0.addingTimeInterval(2.5), kind: .notice,
+            after: "u2#0", turnID: "turn-2", causalSeq: 31, causalEpoch: 1,
+            body: .object(["text": .string("keep")])
+        )
+        let retireA2 = card(
+            "c-a2", conversation: conversation, at: t0.addingTimeInterval(3.5), kind: .notice,
+            after: "a2#0", turnID: "turn-2", causalSeq: 32, causalEpoch: 1,
+            body: .object(["text": .string("a2")])
+        )
+        let retireU3 = card(
+            "c-u3", conversation: conversation, at: t0.addingTimeInterval(4.5), kind: .notice,
+            after: "u3#0", turnID: "turn-3", causalSeq: 33, causalEpoch: 1,
+            body: .object(["text": .string("u3")])
+        )
+        for entry in [keepUser, retireA2, retireU3] {
+            TasksStore.shared.received(entry, group: "")
+        }
+        ChatTimelineU7Store.shared.syncTranscript(
+            conversation, items: [u1, a1, u2, a2, u3], beforeClear: false, hasMore: false
+        )
+        // The transcript push already removed the target before the local reconciliation runs.
+        store.replace(
+            with: [u1, a1, u2], hasMore: false, span: ItemSpan(history: "h2", from: 0, to: 3)
+        )
+        #expect(store.items.map(\.id) == ["u1#0", "a1#0", "u2#0"])
+        let rewindPath = "/api/v1/sessions/box/\(conversation)/rewind"
+        hub.on("POST", rewindPath, json: #"{"restore":"conversation"}"#)
+        let itemsPath = "/api/v1/sessions/box/\(conversation)/items"
+        let itemsJSON = #"""
+        {"items":[
+          {"id":"u1#0","seq":1,"role":"user","kind":"text","text":"one","causal_seq":1,"turn_id":"turn-1"},
+          {"id":"a1#0","seq":2,"role":"assistant","kind":"text","text":"first","causal_seq":1},
+          {"id":"u2#0","seq":3,"role":"user","kind":"text","text":"two","causal_seq":2,"turn_id":"turn-2"}
+        ],"has_more":false,"history":"h2","from_seq":1,"to_seq":3}
+        """#
+        hub.on("GET", itemsPath) { _ in Data(itemsJSON.utf8) }
+        let feedPath = "/api/v1/assistant/conversations/\(conversation)/feed"
+        let feedJSON = #"""
+        {"items":[{"id":"c-keep","conversation":"\#(conversation)","at":"2027-01-15T08:00:03Z","kind":"notice","turn_id":"turn-2","after_item_id":"u2#0","causal_seq":31,"causal_epoch":1,"body":{"text":"keep"}}]}
+        """#
+        hub.on("GET", feedPath) { _ in Data(feedJSON.utf8) }
+        _ = try await model.rewind(key, to: .init(targetItemID: "a2#0"))
+        await waitUntil {
+            TasksStore.shared.feeds[conversation]?.map(\.id) == ["c-keep"]
+                && hub.sent("GET", itemsPath).count >= 1
+                && hub.sent("GET", feedPath).count >= 1
+        }
+        #expect(hub.sent("GET", itemsPath).count >= 1, "authoritative transcript reload runs for a removed target")
+        #expect(hub.sent("GET", feedPath).count >= 1, "authoritative feed reload runs for a removed target")
+        #expect(TasksStore.shared.feeds[conversation]?.map(\.id) == ["c-keep"])
+        let timeline = ChatTimelineU7Store.shared.timeline(for: conversation)
+        #expect(timeline.retiredCardIDs.contains("c-a2"))
+        #expect(timeline.retiredCardIDs.contains("c-u3"))
+        #expect(!timeline.retiredCardIDs.contains("c-keep"))
+        #expect(timeline.rewindContext != nil)
+        let lines = merged(
+            [u1, a1, u2], feed: TasksStore.shared.feed(conversation), timeline: timeline,
+            settled: true, hasMore: false
+        )
+        let ids = lines.map(\.id)
+        #expect(ids.contains("feed-c-keep"))
+        #expect(!ids.contains("feed-c-a2"))
+        #expect(!ids.contains("feed-c-u3"))
+    }
+
+    @Test func beforeClearEarlierHistoryPageCountsAsPendingAnchorHistory() async throws {
+        #expect(ChatView.u7PendingHistory(storeHasMore: false, beforeClear: true, earlierBefore: 20))
+        #expect(!ChatView.u7PendingHistory(storeHasMore: false, beforeClear: true, earlierBefore: nil))
+        #expect(!ChatView.u7PendingHistory(storeHasMore: false, beforeClear: false, earlierBefore: 20))
+        #expect(ChatView.u7PendingHistory(storeHasMore: true, beforeClear: false, earlierBefore: nil))
+
+        let key = SessionKey(machineID: "m", sessionID: "u7-before-\(UUID().uuidString)")
+        let store = ChatStore(key: key)
+        #expect(store.adoptClearBoundary(ItemSpan(history: "new", clearFloorSeq: 41)))
+        let page = try JSON.decoder.decode(
+            APIClient.ItemsResponse.self,
+            from: Data(#"{"items":[],"has_more":true,"history":"new","from_seq":10,"to_seq":41,"clear_floor_seq":41}"#.utf8)
+        )
+        store.appendEarlierHistory(page, requestedBefore: 42)
+        #expect(store.showingEarlierHistory)
+        #expect(store.earlierBefore == 11)
+        #expect(ChatView.u7PendingHistory(
+            storeHasMore: store.hasMore, beforeClear: store.showingEarlierHistory, earlierBefore: store.earlierBefore
+        ))
+
+        let timeline = U7.LiveTimeline(conversation: "u7-before-anchor-\(UUID().uuidString)")
+        timeline.recordClearFloorSeq(41)
+        let olderCard = card(
+            "c-old", conversation: "c", at: Date(timeIntervalSince1970: 1_800_000_000), kind: .notice,
+            after: "u-old#0", turnID: "turn-old", causalSeq: 2, causalEpoch: 1,
+            body: .object(["text": .string("old")])
+        )
+        let u2 = item(
+            "u2#0", seq: 42, role: "user", text: "after", at: Date(timeIntervalSince1970: 1_800_000_000),
+            causalSeq: 42, turnID: "turn-2"
+        )
+        let pending = merged(
+            [u2], feed: [olderCard], timeline: timeline, settled: true, hasMore: true,
+            clearFloor: 0, beforeClear: true
+        )
+        #expect(!pending.map(\.id).contains("feed-c-old"), "missing anchor stays held while an earlier page is pending")
+        let uOld = item(
+            "u-old#0", seq: 1, role: "user", text: "before", at: Date(timeIntervalSince1970: 1_799_999_000)
+        )
+        let loaded = merged(
+            [uOld, u2], feed: [olderCard], timeline: timeline, settled: true, hasMore: false,
+            clearFloor: 0, beforeClear: true
+        )
+        let ids = loaded.map(\.id)
+        #expect(ids.contains("u-old#0"))
+        #expect(ids.contains("feed-c-old"))
+        #expect(ids.firstIndex(of: "u-old#0")! < ids.firstIndex(of: "feed-c-old")!)
+    }
+
 }

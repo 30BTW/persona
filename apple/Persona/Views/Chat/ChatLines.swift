@@ -1661,6 +1661,7 @@ extension ChatLines {
         var hasMore = false
         var clearFloor: Int64? = nil
         var beforeClear = false
+        var transcriptAuthoritative = true
     }
 
     /// The feed items an assistant conversation draws (#8237, docs/assistant/unified-entry.md "Receipts"): a task's card
@@ -1769,7 +1770,8 @@ extension ChatLines {
             hasMore: u7.hasMore,
             clearFloorOverride: u7.clearFloor,
             beforeClear: u7.beforeClear,
-            earlierHistoryPending: u7.hasMore
+            earlierHistoryPending: u7.hasMore,
+            transcriptAuthoritative: u7.transcriptAuthoritative
         ))
         guard projection.causalActive else {
             return mergeFeedLegacy(lines, feed, earliest: earliest, compactBackgroundSources: compactBackgroundSources)

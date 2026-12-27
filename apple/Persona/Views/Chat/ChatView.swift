@@ -1134,6 +1134,13 @@ struct ChatView: View {
         )
     }
 
+    /// Pending-history signal for U7 anchor resolution: an explicit earlier pre-clear page still unloaded keeps
+    /// missing anchors held while the before-clear history view is active.
+    nonisolated static func u7PendingHistory(storeHasMore: Bool, beforeClear: Bool, earlierBefore: Int?) -> Bool {
+        if beforeClear, earlierBefore != nil { return true }
+        return storeHasMore
+    }
+
     private func currentLines() -> [ChatLine] {
         #if DEBUG || PERF_SIGNPOST
         ChatBaseline.count("transcriptProjection")
@@ -1190,7 +1197,11 @@ struct ChatView: View {
         let u7ClearFloorSeq = store.clearFloorSeq ?? TasksStore.shared.feedClearFloorSeq(for: u7Conversation)
         let u7BeforeClear = store.showingEarlierHistory && branchView == nil
         let u7ClearFloor: Int64? = u7BeforeClear ? 0 : U7.clearFloorInclusive(u7ClearFloorSeq.map(Int64.init))
-        let u7HasMore = usesPublishedBlocks ? store.blocksWindow.hasMore : store.hasMore
+        let u7HasMore = Self.u7PendingHistory(
+            storeHasMore: usesPublishedBlocks ? store.blocksWindow.hasMore : store.hasMore,
+            beforeClear: u7BeforeClear, earlierBefore: store.earlierBefore
+        )
+        let u7AuthoritativeTranscript = !(frozen != nil && cut < items.count)
         let u7Error = style == .assistant
             && ((session?.failureReason?.isEmpty == false) || (session?.turnError?.isEmpty == false))
         let u7Settled: Bool = {
@@ -1204,7 +1215,8 @@ struct ChatView: View {
         let u7Context: ChatLines.U7Context? = style == .assistant
             ? ChatLines.U7Context(
                 items: Array(visibleItems), timeline: u7Timeline, settled: u7Settled, error: u7Error,
-                hasMore: u7HasMore, clearFloor: u7ClearFloor, beforeClear: u7BeforeClear
+                hasMore: u7HasMore, clearFloor: u7ClearFloor, beforeClear: u7BeforeClear,
+                transcriptAuthoritative: u7AuthoritativeTranscript
             )
             : nil
         let kids = model.childRows(shownKey)

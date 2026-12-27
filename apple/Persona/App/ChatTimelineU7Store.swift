@@ -68,8 +68,42 @@ final class ChatTimelineU7Store {
             timeline = U7.LiveTimeline(conversation: conversation)
             timelines[conversation] = timeline
         }
+        installRemoteRewindHook(timeline, conversation: conversation)
         evictUnprotected(kept: Self.retainedUnprotectedLimit, protected: protectedConversations())
         return timeline
+    }
+
+    private func installRemoteRewindHook(_ timeline: U7.LiveTimeline, conversation: String) {
+        guard timeline.onRemoteRewind == nil else { return }
+        timeline.onRemoteRewind = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleRemoteRewind(conversation)
+            }
+        }
+    }
+
+    private func handleRemoteRewind(_ conversation: String) {
+        guard !isForgotten(conversation) else { return }
+        TasksStore.shared.reconcileFeedAfterRemoteRewind(conversation)
+    }
+
+    /// The timeline's last authoritative transcript snapshot (newest live items in transcript order).
+    func lastTranscriptItems(_ conversation: String) -> [U7.Item] {
+        guard !isForgotten(conversation) else { return [] }
+        return timelines[conversation]?.transcriptItems ?? []
+    }
+
+    /// Whether one card passes the conversation's active feed clear fence. When no clear boundary is known the
+    /// predicate accepts the card.
+    func cardSurvivesClearFence(_ conversation: String, _ item: FeedItem) -> Bool {
+        guard !isForgotten(conversation), let timeline = timelines[conversation] else { return true }
+        return timeline.cardSurvivesFeedClearFence(item.u7Card)
+    }
+
+    /// Whether one card is retired by the conversation's active branch-rewind context.
+    func cardIsRetiredByActiveRewind(_ conversation: String, card item: FeedItem) -> Bool {
+        guard !isForgotten(conversation), let timeline = timelines[conversation] else { return false }
+        return timeline.cardIsRetiredByActiveRewind(item.u7Card)
     }
 
     /// Deterministic least-recently-used eviction of unprotected conversations beyond the explicit retention bound.
@@ -102,6 +136,22 @@ final class ChatTimelineU7Store {
         timeline(for: conversation).recordClearFloorSeq(Int64(wireSeq))
     }
 
+    /// Record one clear boundary from the feed response or a clear receipt (wire exclusive `clear_floor_seq` and
+    /// `clear_floor_at`). Paired signals for the same clear advance the feed clear fence once.
+    func recordClearBoundary(_ conversation: String, clearFloorSeq: Int?, clearFloorAt: Date?) {
+        guard !isForgotten(conversation), clearFloorSeq != nil || clearFloorAt != nil else { return }
+        let atNs = clearFloorAt.flatMap { U7.Timestamp(date: $0).atNs }
+        timeline(for: conversation).recordClearBoundary(
+            clearFloorSeq: clearFloorSeq.map(Int64.init), clearFloorAtNs: atNs
+        )
+    }
+
+    /// Clear the transcript and feed window for a new clear generation while keeping the fence and generation state.
+    func resetFeedForClear(_ conversation: String) {
+        guard !isForgotten(conversation) else { return }
+        timelines[conversation]?.resetForClearBoundary()
+    }
+
     /// Sync a conversation's complete in-memory feed (initial load, continuation pages, live pushes and catch-up).
     func recordFeed(_ conversation: String, cards: [FeedItem]) {
         guard !isForgotten(conversation), !cards.isEmpty || timelines[conversation] != nil else { return }
@@ -119,13 +169,18 @@ final class ChatTimelineU7Store {
     /// Apply an authoritative branch rewind: classify every known card with the three-state keep/defer/retire verdict
     /// and rebuild the bounded rewind window from the post-rewrite transcript snapshot.
     func applyBranchRewind(
-        conversation: String, items: [Item], cards: [FeedItem], toTurn: Int64, hasMore: Bool
+        conversation: String, items: [Item], cards: [FeedItem], toTurn: Int64, hasMore: Bool,
+        evidence: U7.RewindEvidence? = nil
     ) {
         guard !isForgotten(conversation) else { return }
         let timeline = timeline(for: conversation)
-        timeline.syncTranscript(items.u7Items(), beforeClear: false, earlierHistoryPending: hasMore)
+        timeline.syncTranscript(
+            items.u7Items(), beforeClear: false, earlierHistoryPending: hasMore, allowsRemoteRewind: false
+        )
         timeline.syncFeed(cards.map(\.u7Card))
-        _ = timeline.applyBranchRewind(toTurn: toTurn, earlierHistoryPending: hasMore)
+        _ = timeline.applyBranchRewind(
+            toTurn: evidence?.toTurn ?? toTurn, earlierHistoryPending: hasMore, evidence: evidence
+        )
     }
 
     func reset(_ conversation: String) {

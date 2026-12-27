@@ -941,6 +941,111 @@ public nonisolated enum U7 {
         )
     }
 
+    public struct FeedClearFence: Equatable, Sendable {
+        public var clearEpoch: Int64
+        public var clearBeforeSeq: Int64
+
+        public init(clearEpoch: Int64, clearBeforeSeq: Int64) {
+            self.clearEpoch = clearEpoch
+            self.clearBeforeSeq = clearBeforeSeq
+        }
+    }
+
+    /// Whether one feed card passes the local feed clear fence. Legacy pre-U7 rows without causal fields keep the
+    /// wall-clock path; every other row must reach `clearEpoch` and exceed `clearBeforeSeq`.
+    public static func cardSurvivesClearFence(_ card: FeedCard, _ fence: FeedClearFence?) -> Bool {
+        guard let fence, fence.clearEpoch > 0 else { return true }
+        let epoch = positive(card.causalEpoch) ?? 0
+        let seq = positive(card.causalSeq) ?? 0
+        if epoch <= 0 && seq <= 0 { return true }
+        return epoch >= fence.clearEpoch && seq > fence.clearBeforeSeq
+    }
+
+    /// Explicit input to one branch rewind: the surviving boundary and exact retraction evidence derived before the
+    /// transcript snapshot is replaced.
+    public struct RewindEvidence: Sendable {
+        public var toTurn: Int64
+        public var removedItemIDs: Set<String>
+        public var removedTurnIDs: Set<String>
+        public var visibleItemIDs: [String]
+        public var survivingTurnIDs: Set<String>
+        public var anchorCausalSeqs: OrderedMap<String, Int64>
+        public var visibleTranscriptMinSeq: Int64?
+
+        public init(
+            toTurn: Int64, removedItemIDs: Set<String>, removedTurnIDs: Set<String>,
+            visibleItemIDs: [String], survivingTurnIDs: Set<String>,
+            anchorCausalSeqs: OrderedMap<String, Int64>, visibleTranscriptMinSeq: Int64?
+        ) {
+            self.toTurn = toTurn
+            self.removedItemIDs = removedItemIDs
+            self.removedTurnIDs = removedTurnIDs
+            self.visibleItemIDs = visibleItemIDs
+            self.survivingTurnIDs = survivingTurnIDs
+            self.anchorCausalSeqs = anchorCausalSeqs
+            self.visibleTranscriptMinSeq = visibleTranscriptMinSeq
+        }
+    }
+
+    /// Derive the rewind boundary and exact retraction evidence from a previous transcript snapshot and the items
+    /// that survive. Anchors keep their previous snapshot effective causal sequence; only turn identities that no
+    /// surviving item proves stay in `removedTurnIDs`, so a surviving user turn is never retired with same-turn
+    /// assistant or tool items.
+    public static func rewindEvidence(previous: [Item], current: [Item]) -> RewindEvidence {
+        let previousSorted = previous.sorted { compareTranscriptItems($0, $1) }
+        let currentSorted = current.sorted { compareTranscriptItems($0, $1) }
+        let currentIDs = Set(currentSorted.map(\.id))
+        var anchors = OrderedMap<String, Int64>()
+        for item in previousSorted { anchors[item.id] = itemCausalSeq(item) }
+        let previousIDs = Set(previousSorted.map(\.id))
+        let removed = previousIDs.subtracting(currentIDs)
+        var survivingTurnIDs = Set(currentSorted.map(\.id))
+        for item in currentSorted {
+            if let turnID = nonEmpty(item.turnID) { survivingTurnIDs.insert(turnID) }
+        }
+        var toTurn: Int64 = 0
+        for item in previousSorted where currentIDs.contains(item.id) {
+            let seq = itemCausalSeq(item)
+            if seq > toTurn { toTurn = seq }
+        }
+        var removedTurnIDs = removed
+        for item in previousSorted where removed.contains(item.id) {
+            if let turnID = nonEmpty(item.turnID), !survivingTurnIDs.contains(turnID) {
+                removedTurnIDs.insert(turnID)
+            }
+        }
+        var minSeq: Int64?
+        for item in currentSorted {
+            let seq = itemCausalSeq(item)
+            if seq > 0 {
+                if let existing = minSeq {
+                    if seq < existing { minSeq = seq }
+                } else {
+                    minSeq = seq
+                }
+            }
+        }
+        return RewindEvidence(
+            toTurn: toTurn, removedItemIDs: removed, removedTurnIDs: removedTurnIDs,
+            visibleItemIDs: currentSorted.map(\.id), survivingTurnIDs: survivingTurnIDs,
+            anchorCausalSeqs: anchors, visibleTranscriptMinSeq: minSeq
+        )
+    }
+
+    /// Detect an authoritative remote tail rewrite: the current snapshot removed a non-empty trailing slice of the
+    /// previous snapshot (pagination and prepend add items, while a leading-slice trim removes only a leading slice).
+    public static func remoteRewindEvidence(previous: [Item], current: [Item]) -> RewindEvidence? {
+        let previousSorted = previous.sorted { compareTranscriptItems($0, $1) }
+        let currentIDs = Set(current.map(\.id))
+        var indexByID: [String: Int] = [:]
+        for (index, item) in previousSorted.enumerated() { indexByID[item.id] = index }
+        let removed = previousSorted.filter { !currentIDs.contains($0.id) }
+        guard !removed.isEmpty else { return nil }
+        let lastRetained = previousSorted.lastIndex { currentIDs.contains($0.id) } ?? -1
+        guard removed.allSatisfy({ (indexByID[$0.id] ?? -1) > lastRetained }) else { return nil }
+        return rewindEvidence(previous: previousSorted, current: current)
+    }
+
     // MARK: - State
 
     public final class State {
@@ -963,6 +1068,9 @@ public nonisolated enum U7 {
         public var outOfBand: [OutOfBand]
         public var beforeClear: Bool
         public var anchorLimit: Int
+        /// Live wire reads treat `assistant_feed.causal_seq` as an independent feed counter, never clipping it against
+        /// the transcript clear_floor_seq coordinate; contract replay keeps the shared contract rule.
+        public var feedSequenceUsesTranscriptFloor: Bool = true
         public var deferredLimit: Int
         public var deferred = OrderedMap<String, FeedCard>()
         public var rewind: RewindContext?
@@ -1116,7 +1224,7 @@ public nonisolated enum U7 {
         }
 
         public func deliverFeedCard(_ card: FeedCard) {
-            if cardCausalSeq(card, floor: clearFloor) < clearFloor { return }
+            if feedSequenceUsesTranscriptFloor, cardCausalSeq(card, floor: clearFloor) < clearFloor { return }
             if let rewind {
                 let verdict = U7.rewindVerdict(card, rewind: rewind, limit: anchorLimit)
                 if verdict == .retire {
@@ -1231,9 +1339,14 @@ public nonisolated enum U7 {
             let floor = clearFloor
             // Evaluate every effective causal sequence before mutating transcript/optimistic so anchored cards
             // inherit their visible anchor's effective causal sequence and settled fallback uses the pre-clip user set.
-            let dropCards = received.keys.filter { cardID in
-                guard let card = received[cardID] else { return false }
-                return cardCausalSeq(card, floor: floor) < floor
+            let dropCards: [String]
+            if feedSequenceUsesTranscriptFloor {
+                dropCards = received.keys.filter { cardID in
+                    guard let card = received[cardID] else { return false }
+                    return cardCausalSeq(card, floor: floor) < floor
+                }
+            } else {
+                dropCards = []
             }
             let keepInboxFeed = Set(inboxFeed.filter { cardID in
                 guard let card = hubLog[cardID] else { return false }
@@ -1402,19 +1515,44 @@ public nonisolated enum U7 {
 
         public func applyBranchRewind(
             toTurn: Int64, replacement: Replacement, earlierHistoryPending: Bool? = nil,
-            rewriteEpoch: Int64? = nil
+            rewriteEpoch: Int64? = nil, evidence: RewindEvidence? = nil
         ) {
             rewritten = true
             let previous = rewind
-            let removedItems = Set(transcript.values.filter { U7.itemCausalSeq($0) > toTurn }.map(\.id))
-            let removedLogItems = Set(nodeLog.values.filter { U7.itemCausalSeq($0) > toTurn }.map(\.id))
+            let boundary = evidence?.toTurn ?? toTurn
+            let extraRemovedItems = evidence?.removedItemIDs ?? []
+            let survivingSnapshotIDs: Set<String>? = evidence.map { Set($0.visibleItemIDs) }
+            let removedItems = Set(transcript.values.filter { item in
+                if let survivingSnapshotIDs { return !survivingSnapshotIDs.contains(item.id) }
+                return U7.itemCausalSeq(item) > boundary
+            }.map(\.id)).union(extraRemovedItems)
+            let removedLogItems = Set(nodeLog.values.filter { item in
+                if let survivingSnapshotIDs { return !survivingSnapshotIDs.contains(item.id) }
+                return U7.itemCausalSeq(item) > boundary
+            }.map(\.id)).union(extraRemovedItems)
             let retractedItems = removedItems.union(removedLogItems)
-            var anchorCausalSeqs = OrderedMap<String, Int64>()
-            for item in transcript.values { anchorCausalSeqs[item.id] = U7.itemCausalSeq(item) }
+            var anchorCausalSeqs: OrderedMap<String, Int64>
+            if let evidence {
+                anchorCausalSeqs = evidence.anchorCausalSeqs
+            } else {
+                anchorCausalSeqs = OrderedMap<String, Int64>()
+                for item in transcript.values { anchorCausalSeqs[item.id] = U7.itemCausalSeq(item) }
+            }
             var removedTurnIDs = Set(retractedItems)
-            for itemID in retractedItems {
-                let item = transcript[itemID] ?? nodeLog[itemID]
-                if let turnID = U7.nonEmpty(item?.turnID) { removedTurnIDs.insert(turnID) }
+            removedTurnIDs.formUnion(evidence?.removedTurnIDs ?? [])
+            if let evidence {
+                let survivingTurns = evidence.survivingTurnIDs
+                for itemID in retractedItems {
+                    let item = transcript[itemID] ?? nodeLog[itemID]
+                    if let turnID = U7.nonEmpty(item?.turnID), !survivingTurns.contains(turnID) {
+                        removedTurnIDs.insert(turnID)
+                    }
+                }
+            } else {
+                for itemID in retractedItems {
+                    let item = transcript[itemID] ?? nodeLog[itemID]
+                    if let turnID = U7.nonEmpty(item?.turnID) { removedTurnIDs.insert(turnID) }
+                }
             }
             let replacementItems = replacement.items
             let replacementCards = replacement.cards
@@ -1426,14 +1564,16 @@ public nonisolated enum U7 {
             var retiredCardIDs = Set(previous?.retiredCardIDs ?? [])
             retiredCardIDs.subtract(replacementIDs)
             for (itemID, item) in transcript.entries
-            where retractedItems.contains(itemID) || U7.itemCausalSeq(item) > toTurn {
+            where retractedItems.contains(itemID)
+                || (survivingSnapshotIDs == nil && U7.itemCausalSeq(item) > boundary) {
                 transcript[itemID] = nil
             }
             for (itemID, item) in nodeLog.entries
-            where retractedItems.contains(itemID) || U7.itemCausalSeq(item) > toTurn {
+            where retractedItems.contains(itemID)
+                || (survivingSnapshotIDs == nil && U7.itemCausalSeq(item) > boundary) {
                 nodeLog[itemID] = nil
             }
-            for (bubbleID, bubble) in optimistic.entries where U7.itemCausalSeq(bubble) > toTurn {
+            for (bubbleID, bubble) in optimistic.entries where U7.itemCausalSeq(bubble) > boundary {
                 optimistic[bubbleID] = nil
             }
             pruneAcceptedEchoes()
@@ -1446,22 +1586,36 @@ public nonisolated enum U7 {
                 }
             }
             let postSnapshot = transcriptSnapshot()
-            var visibleIDs = postSnapshot.map(\.id)
+            var visibleIDs: [String]
+            if let evidence {
+                visibleIDs = evidence.visibleItemIDs
+            } else {
+                visibleIDs = postSnapshot.map(\.id)
+            }
             if visibleIDs.count > anchorLimit { visibleIDs = Array(visibleIDs.suffix(anchorLimit)) }
             let minSeqs = postSnapshot.map(U7.itemCausalSeq).filter { $0 > 0 }
-            let visibleMin = minSeqs.min() ?? previous?.visibleTranscriptMinSeq
+            let visibleMin: Int64? = evidence != nil
+                ? evidence!.visibleTranscriptMinSeq ?? minSeqs.min() ?? previous?.visibleTranscriptMinSeq
+                : minSeqs.min() ?? previous?.visibleTranscriptMinSeq
             var survivingTurnIDs = Set<String>()
-            for item in postSnapshot {
-                if !allRemovedTurnIDs.contains(item.id) && !removedItemIDs.contains(item.id) {
-                    survivingTurnIDs.insert(item.id)
+            if let evidence {
+                for id in evidence.survivingTurnIDs
+                where !allRemovedTurnIDs.contains(id) && !removedItemIDs.contains(id) {
+                    survivingTurnIDs.insert(id)
                 }
-                if let turnID = U7.nonEmpty(item.turnID),
-                   !allRemovedTurnIDs.contains(turnID), !removedItemIDs.contains(turnID) {
-                    survivingTurnIDs.insert(turnID)
+            } else {
+                for item in postSnapshot {
+                    if !allRemovedTurnIDs.contains(item.id) && !removedItemIDs.contains(item.id) {
+                        survivingTurnIDs.insert(item.id)
+                    }
+                    if let turnID = U7.nonEmpty(item.turnID),
+                       !allRemovedTurnIDs.contains(turnID), !removedItemIDs.contains(turnID) {
+                        survivingTurnIDs.insert(turnID)
+                    }
                 }
             }
             var context = RewindContext(
-                toTurn: toTurn,
+                toTurn: boundary,
                 anchorCausalSeqs: anchorCausalSeqs,
                 visibleItemIDs: visibleIDs,
                 removedItemIDs: removedItemIDs,
@@ -1575,11 +1729,11 @@ public nonisolated enum U7 {
             }
             inboxItems = inboxItems.filter { itemID in
                 guard let item = nodeLog[itemID] else { return false }
-                return U7.itemCausalSeq(item) <= toTurn
+                return U7.itemCausalSeq(item) <= boundary
             }
             missedItems = missedItems.filter { itemID in
                 guard let item = nodeLog[itemID] else { return false }
-                return U7.itemCausalSeq(item) <= toTurn
+                return U7.itemCausalSeq(item) <= boundary
             }
         }
 

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PersonaKit
 import PersonaWire
 #if canImport(UIKit)
 import UIKit
@@ -375,6 +376,9 @@ final class TasksStore {
                       !isForgotten(conversation, group: group) else { return }
                 if let floor = res.clearFloorAt, floor != feedFloors[conversation] {
                     guard floor >= (feedFloors[conversation] ?? .distantPast) else { return }
+                    ChatTimelineU7Store.shared.recordClearBoundary(
+                        conversation, clearFloorSeq: res.clearFloorSeq, clearFloorAt: floor
+                    )
                     resetFeedContents(conversation, group: group)
                     feedFloors[conversation] = floor
                     if since != nil || cursor != nil {
@@ -435,12 +439,17 @@ final class TasksStore {
     }
 
     /// The operation receipt or the transcript stream superseded the feed's previous window.
-    func resetFeedAfterClear(_ conversation: String, group: String, at floor: Date?, api: APIClient?) {
+    func resetFeedAfterClear(
+        _ conversation: String, group: String, at floor: Date?, clearFloorSeq: Int? = nil, api: APIClient?
+    ) {
         guard !isForgotten(conversation, group: group) else { return }
         if let floor, let current = feedFloors[conversation], floor <= current { return }
         loading[conversation]?.cancel()
         loading[conversation] = nil
         feedWindows[conversation] = UUID()
+        ChatTimelineU7Store.shared.recordClearBoundary(
+            conversation, clearFloorSeq: clearFloorSeq, clearFloorAt: floor
+        )
         resetFeedContents(conversation, group: group)
         if let floor {
             feedFloors[conversation] = floor
@@ -463,7 +472,7 @@ final class TasksStore {
         earlierCursors[conversation] = nil
         feedCursors[conversation] = nil
         feedRecoveryPending.remove(conversation)
-        ChatTimelineU7Store.shared.reset(conversation)
+        ChatTimelineU7Store.shared.resetFeedForClear(conversation)
         viewStore.forget(conversation: conversation, group: group)
     }
 
@@ -482,13 +491,14 @@ final class TasksStore {
     /// Applies an authoritative branch rewind to the conversation's live U7 timeline and refreshes its feed snapshot
     /// (the hub pruned retracted cards and may return replacement rows).
     func resetFeedAfterRewind(
-        _ conversation: String, group: String, items: [Item], toTurn: Int64, hasMore: Bool, api: APIClient?
+        _ conversation: String, group: String, items: [Item], toTurn: Int64, hasMore: Bool,
+        api: APIClient?, evidence: U7.RewindEvidence? = nil
     ) {
         guard !isForgotten(conversation, group: group) else { return }
         feedGroups[conversation] = group
         ChatTimelineU7Store.shared.applyBranchRewind(
             conversation: conversation, items: items, cards: feeds[conversation] ?? [],
-            toTurn: toTurn, hasMore: hasMore
+            toTurn: evidence?.toTurn ?? toTurn, hasMore: hasMore, evidence: evidence
         )
         loading[conversation]?.cancel()
         loading[conversation] = nil
@@ -500,6 +510,32 @@ final class TasksStore {
         feedRecoveryPending.remove(conversation)
         viewStore.forget(conversation: conversation, group: group)
         load(conversation, refreshTodos: false, api: api)
+    }
+
+    /// Reconciles one remote transcript rewind detected on the live timeline: prunes retired cards from the cached
+    /// feed and reloads the authoritative post-rewind feed window.
+    func reconcileFeedAfterRemoteRewind(_ conversation: String) {
+        let group = feedGroups[conversation] ?? ""
+        guard !isForgotten(conversation, group: group) else { return }
+        func prune(_ list: [FeedItem]) -> [FeedItem] {
+            list.filter { !ChatTimelineU7Store.shared.cardIsRetiredByActiveRewind(conversation, card: $0) }
+        }
+        if let list = feeds[conversation] {
+            let kept = prune(list)
+            if kept.count != list.count { feeds[conversation] = kept }
+        }
+        if let list = earlierFeeds[conversation] {
+            let kept = prune(list)
+            if kept.count != list.count { earlierFeeds[conversation] = kept }
+        }
+        guard feeds[conversation] != nil || feedGroups[conversation] != nil else { return }
+        loading[conversation]?.cancel()
+        loading[conversation] = nil
+        feedWindows[conversation] = UUID()
+        feeds[conversation] = []
+        feedCursors[conversation] = nil
+        feedRecoveryPending.remove(conversation)
+        load(conversation, refreshTodos: false, api: feedAPIs[conversation])
     }
 
     func loadEarlierFeed(_ conversation: String, api: APIClient) async throws {
@@ -603,8 +639,15 @@ final class TasksStore {
         if item.kind == .message { messageWrites[item.id, default: 0] &+= 1 }
         if !awaitingFeedFloor.contains(item.conversation) {
             if item.at > (feedFloors[item.conversation] ?? .distantPast) {
-                viewStore.receive(item, group: group)
-                merge([item], into: item.conversation, group: group)
+                let survivesFence = !item.hasCausalFields
+                    || ChatTimelineU7Store.shared.cardSurvivesClearFence(item.conversation, item)
+                let retiredByRewind = ChatTimelineU7Store.shared.cardIsRetiredByActiveRewind(
+                    item.conversation, card: item
+                )
+                if survivesFence && !retiredByRewind {
+                    viewStore.receive(item, group: group)
+                    merge([item], into: item.conversation, group: group)
+                }
             } else if let index = earlierFeeds[item.conversation]?.firstIndex(where: { $0.id == item.id }) {
                 earlierFeeds[item.conversation]?[index] = item
                 viewStore.receive(item, group: group)
@@ -651,7 +694,11 @@ final class TasksStore {
     private func merge(_ items: [FeedItem], into conversation: String, group: String = "") {
         guard !isForgotten(conversation, group: group) else { return }
         feedGroups[conversation] = group
-        guard !items.isEmpty else {
+        let accepted = items.filter {
+            (!$0.hasCausalFields || ChatTimelineU7Store.shared.cardSurvivesClearFence(conversation, $0))
+                && !ChatTimelineU7Store.shared.cardIsRetiredByActiveRewind(conversation, card: $0)
+        }
+        guard !accepted.isEmpty else {
             if feeds[conversation] == nil { feeds[conversation] = [] }
             return
         }
@@ -659,7 +706,7 @@ final class TasksStore {
         // Replace complete items, including receipt updates (#3834) and fields removed by draft Undo.
         var indexes = Dictionary(list.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { a, _ in a })
         var changed = false
-        for item in items {
+        for item in accepted {
             if let index = indexes[item.id] {
                 if list[index] != item { list[index] = item; changed = true }
             } else {
