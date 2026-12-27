@@ -63,27 +63,27 @@ export function resolveTodoDomainCapabilities(input: TodoDomainCapabilityInput):
   const defaultMgr = (input.defaultManager || '').trim();
   const lookupId = target || defaultMgr;
   const entry = roster.length > 0 && lookupId
-    ? roster.find((m) => m.id === lookupId)
+    ? roster.find((m: TodoDomainManagerEntry) => m.id.trim() === lookupId)
     : undefined;
 
   let coreTasks: boolean;
   if (entry) {
     coreTasks = entry.online !== false && entry.tasks_contracts_v1 === true;
   } else if (roster.length > 0) {
-    const online = roster.filter((m) => m.online !== false);
-    coreTasks = online.length > 0 && online.every((m) => m.tasks_contracts_v1 === true);
+    const online = roster.filter((m: TodoDomainManagerEntry) => m.online !== false);
+    coreTasks = online.length > 0 && online.every((m: TodoDomainManagerEntry) => m.tasks_contracts_v1 === true);
   } else {
     coreTasks = features.includes('tasks_contracts_v1');
   }
 
-  let personalTodos = false;
-  if (roster.length > 0) {
-    if (entry?.module_features?.includes(CAPABILITY_MODULE_PERSONAL_TODOS)) personalTodos = true;
-    else if (entry?.module_features?.includes(CAPABILITY_MODULES)) personalTodos = false;
-  }
-  if (!personalTodos) {
+  let personalTodos: boolean;
+  if (roster.length > 0 && entry?.module_features?.includes(CAPABILITY_MODULE_PERSONAL_TODOS)) {
+    personalTodos = true;
+  } else if (roster.length > 0 && entry?.module_features?.includes(CAPABILITY_MODULES)) {
+    personalTodos = false;
+  } else {
     const isDefault = !target || target === defaultMgr || (!defaultMgr && roster.length === 0);
-    if (isDefault) personalTodos = features.includes(CAPABILITY_MODULE_PERSONAL_TODOS);
+    personalTodos = isDefault && features.includes(CAPABILITY_MODULE_PERSONAL_TODOS);
   }
   return { coreTasks, personalTodos };
 }
@@ -144,18 +144,25 @@ function domainRank(domain: TodoDomain): number {
  */
 export function personalItemToWide(item: Record<string, Object>, manager: string): Record<string, Object> {
   const out: Record<string, Object> = {};
-  for (const key of Object.keys(item)) out[key] = item[key];
+  for (const key of Object.keys(item)) {
+    if (key !== '__proto__') out[key] = item[key];
+  }
   if (!Wire.text(out, 'manager')) out['manager'] = manager;
   if (!Wire.text(out, 'item_type')) out['item_type'] = 'personal';
-  if (!Wire.text(out, 'status')) out['status'] = Wire.bool(out, 'done_at') ? 'done' : 'open';
+  if (!Wire.text(out, 'status').trim()) {
+    out['status'] = Wire.text(out, 'done_at').trim() || Wire.bool(out, 'done_at') ? 'done' : 'open';
+  }
   return out;
 }
 
 /** Merge two records for the same identity; non-empty values from the richer row fill gaps. */
 function mergeRichRow(base: Record<string, Object>, incoming: Record<string, Object>): Record<string, Object> {
   const out: Record<string, Object> = {};
-  for (const key of Object.keys(base)) out[key] = base[key];
+  for (const key of Object.keys(base)) {
+    if (key !== '__proto__') out[key] = base[key];
+  }
   for (const key of Object.keys(incoming)) {
+    if (key === '__proto__') continue;
     const value = incoming[key];
     if (value === undefined || value === null || value === '') continue;
     const current = out[key];
