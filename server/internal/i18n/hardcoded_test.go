@@ -46,7 +46,6 @@ var hardcodedDirs = []string{
 	"internal/update",
 	"internal/modules/voice",
 	"internal/workspaceboard",
-	"plugins",
 }
 
 // hardcodedSkip are files in those packages that only write for a terminal or must keep the original, with why.
