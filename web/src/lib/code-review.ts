@@ -264,12 +264,7 @@ export const STEP = 20;
 export function reveal(g: Gap, shown: Shown, direction: "up" | "down" | "all"): { shown: Shown; need?: { from: number; to?: number } } {
   const size = gapSize(g);
   if (size === 0) return { shown: { top: 0, bottom: 0 } };
-  if (direction === "all") {
-    return {
-      shown: { top: size === Infinity ? Infinity : size, bottom: 0 },
-      ...(shown.top + shown.bottom < size ? { need: { from: g.from, to: g.to } } : {}),
-    };
-  }
+  if (direction === "all") return { shown: { top: size === Infinity ? Infinity : size, bottom: 0 }, need: { from: g.from, to: g.to } };
   if (direction === "down" || g.to === undefined) {
     const top = Math.max(0, Math.min(size - shown.bottom, shown.top + STEP));
     return top > shown.top

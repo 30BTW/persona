@@ -116,6 +116,7 @@ describe("hidden lines", () => {
     // fully revealed or empty gaps must not emit inverted need ranges (from > to)
     expect(reveal(g, { top: 22, bottom: 0 }, "down")).toEqual({ shown: { top: 22, bottom: 0 } });
     expect(reveal(g, { top: 2, bottom: 20 }, "up")).toEqual({ shown: { top: 2, bottom: 20 } });
+    expect(reveal(g, { top: 22, bottom: 0 }, "all")).toEqual({ shown: { top: 22, bottom: 0 }, need: { from: 9, to: 30 } });
     expect(reveal({ at: 0, from: 1, to: 0, delta: 0 }, { top: 0, bottom: 0 }, "all")).toEqual({ shown: { top: 0, bottom: 0 } });
   });
 
