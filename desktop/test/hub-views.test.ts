@@ -824,3 +824,55 @@ test("latency recheck guards use the active Hub even while a retained Hub has a 
   assert.match(main, /canRecheck: [^\n]*multiHub\.hubBusy\(hubViews\.active\.key\)/);
   assert.match(main, /reason === "latency"[\s\S]*?hubViews\.active\?\.window !== owner[\s\S]*?multiHub\.hubBusy\(hubViews\.active\.key\)/);
 });
+
+test("a throwing dispose in commit(), prepare(), or dispose() never leaks sibling retiring views or aborts commit", async () => {
+  const manager = new HubViewManager<ReturnType<typeof lease>>(2);
+  const a = await add(manager, "a");
+  const b = await add(manager, "b");
+  const c = lease("c");
+
+  // Mark foreground `b` unusable and let its dispose throw while `a` is also retiring as same-key/victim.
+  const bReplacement = lease("b");
+  a.alive = false; // unusable background -> obsolete
+  b.alive = false; // crashed foreground -> obsolete
+  a.dispose = () => {
+    a.disposed = true;
+    throw new Error("a already destroyed");
+  };
+  b.dispose = () => {
+    b.disposed = true;
+    throw new Error("b already destroyed");
+  };
+
+  assert.doesNotThrow(() => manager.commit(bReplacement));
+  assert.equal(manager.active, bReplacement);
+  assert.equal(bReplacement.visible, true);
+  assert.equal(a.disposed, true, "first obsolete view must be attempted");
+  assert.equal(b.disposed, true, "second obsolete view must still be disposed after first throws");
+  assert.deepEqual(manager.views, [bReplacement]);
+
+  // prepare() must evict all unusable background views even if the first throws during dispose().
+  const bg1 = await add(manager, "bg1");
+  const bg2 = await add(manager, "bg2");
+  // Move bReplacement back to foreground? limit=2 so bg1 and bg2 are in pool (bg2 foreground, bg1 background).
+  bg1.alive = false;
+  bg1.dispose = () => {
+    bg1.disposed = true;
+    throw new Error("bg1 dispose boom");
+  };
+  const preparedC = await manager.prepare("c", async () => c);
+  assert.equal(bg1.disposed, true);
+  assert.equal(preparedC.fresh, true);
+  manager.commit(preparedC.view);
+
+  // manager.dispose() must dispose all remaining views even when the first throws.
+  bg2.dispose = () => {
+    bg2.disposed = true;
+    throw new Error("bg2 dispose boom");
+  };
+  assert.doesNotThrow(() => manager.dispose());
+  assert.equal(bg2.disposed, true);
+  assert.equal(c.disposed, true, "remaining view must still be disposed after earlier view throws");
+  assert.equal(manager.views.length, 0);
+  assert.equal(manager.active, undefined);
+});

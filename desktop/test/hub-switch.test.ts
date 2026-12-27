@@ -405,3 +405,158 @@ test("a candidate crash during persistence restores the previous saved Hub befor
   assert.equal(rolledBack, true);
   assert.equal(saved, previous);
 });
+
+test("a throwing rollback falls back to recovery and reports recovery error instead of rejecting", async () => {
+  const previous: HubConnection = { hub: first, route };
+  const candidate: HubConnection = { hub: second, route: undefined };
+  const events: string[] = [];
+  const switcher = new HubSwitcher({
+    current: () => previous,
+    available: () => true,
+    confirm: () => true,
+    active: v => { events.push(v ? "start" : "end"); },
+    resolve: async () => candidate,
+    open: async () => { throw new Error("load failed"); },
+    persist: async () => { assert.fail("persist must not run after open fails"); },
+    rollback: () => {
+      events.push("rollback");
+      throw new Error("dispose failed");
+    },
+    recovery: async () => { events.push("recovery"); },
+    error: kind => kind,
+    report: error => { events.push(`report:${error}`); },
+  });
+
+  const result = await switcher.switchHub(second.url.href);
+  assert.deepEqual(result, { ok: false, error: "recovery" });
+  assert.deepEqual(events, ["start", "rollback", "recovery", "report:recovery", "end"]);
+});
+
+test("loss of availability during open() or persist() aborts without committing, rolls back candidate, and undoes persistence", async () => {
+  for (const dropDuring of ["open", "persist"] as const) {
+    const previous: HubConnection = { hub: first, route };
+    const candidate: HubConnection = { hub: second, route: undefined };
+    let available = true;
+    let saved: HubConnection = previous;
+    let committed = false;
+    let rolledBack = false;
+    let reported = false;
+    let recovered = false;
+    const activeEvents: boolean[] = [];
+
+    const switcher = new HubSwitcher({
+      current: () => previous,
+      available: () => available,
+      confirm: () => true,
+      active: v => { activeEvents.push(v); },
+      resolve: async () => candidate,
+      open: async () => {
+        if (dropDuring === "open") available = false;
+      },
+      persist: async target => {
+        saved = target;
+        if (dropDuring === "persist" && target === candidate) available = false;
+      },
+      commit: () => { committed = true; },
+      rollback: () => { rolledBack = true; },
+      recovery: async () => { recovered = true; },
+      error: kind => kind,
+      report: () => { reported = true; },
+    });
+
+    const result = await switcher.switchHub(second.url.href);
+    assert.deepEqual(result, { ok: false, error: "unavailable" }, dropDuring);
+    assert.equal(committed, false, `${dropDuring}: must not commit after availability drops`);
+    assert.equal(rolledBack, true, `${dropDuring}: must discard staged candidate`);
+    assert.equal(saved, previous, `${dropDuring}: must not leave uncommitted hub persisted`);
+    assert.equal(reported, false, `${dropDuring}: unavailable abort must not show error dialog`);
+    assert.equal(recovered, false, `${dropDuring}: unavailable abort must not open recovery`);
+    assert.deepEqual(activeEvents, [true, false], dropDuring);
+  }
+});
+
+test("seeded state-machine: HubSwitcher handles failures, rollback throws, and availability drops without rejecting or wedging active state", async () => {
+  const nextRand = (s: { v: number }) => {
+    s.v = (s.v * 1664525 + 1013904223) >>> 0;
+    return s.v / 0x100000000;
+  };
+  for (let seed = 0; seed < 30; seed++) {
+    const rng = { v: seed + 1 };
+    let current: HubConnection = { hub: first, route };
+    let saved: HubConnection = current;
+    let active = false;
+    let activeDepth = 0;
+    let available = true;
+    let failStage: "none" | "resolve" | "open" | "persist" | "commit" = "none";
+    let dropStage: "none" | "resolve" | "open" | "persist" = "none";
+    let throwRollback = false;
+    let staged: HubConnection | undefined;
+    let recoveryCount = 0;
+
+    const switcher = new HubSwitcher({
+      current: () => current,
+      available: () => available,
+      confirm: () => true,
+      active: v => {
+        if (v) {
+          assert.equal(active, false, `seed=${seed}: concurrent active switches`);
+          active = true;
+          activeDepth++;
+        } else {
+          assert.equal(active, true, `seed=${seed}: unmatched active(false)`);
+          active = false;
+          activeDepth--;
+        }
+      },
+      resolve: async target => {
+        if (dropStage === "resolve") available = false;
+        if (failStage === "resolve") throw new Error("resolve failed");
+        return { hub: target, route: target.url.href === first.url.href ? route : undefined };
+      },
+      open: async target => {
+        staged = target;
+        if (dropStage === "open") available = false;
+        if (failStage === "open") throw new Error("open failed");
+      },
+      persist: async target => {
+        if (failStage === "persist" && target === staged) throw new Error("persist failed");
+        saved = target;
+        if (dropStage === "persist" && target === staged) available = false;
+      },
+      commit: () => {
+        if (failStage === "commit") throw new Error("commit failed");
+        assert.equal(available, true, `seed=${seed}: committed while unavailable`);
+        current = staged!;
+        staged = undefined;
+      },
+      rollback: () => {
+        staged = undefined;
+        if (throwRollback) throw new Error("rollback threw");
+      },
+      recovery: async () => { recoveryCount++; },
+      error: kind => kind,
+      report: () => {},
+    });
+
+    for (let step = 0; step < 12; step++) {
+      available = true;
+      const stages = ["none", "resolve", "open", "persist", "commit"] as const;
+      const drops = ["none", "resolve", "open", "persist"] as const;
+      failStage = stages[Math.floor(nextRand(rng) * stages.length)]!;
+      dropStage = drops[Math.floor(nextRand(rng) * drops.length)]!;
+      throwRollback = nextRand(rng) < 0.35;
+      const target = current.hub.url.href === first.url.href ? second.url.href : first.url.href;
+      const prevRecovery = recoveryCount;
+      const res = await switcher.switchHub(target);
+      assert.equal(active, false, `seed=${seed} step=${step}: active wedged true`);
+      assert.equal(activeDepth, 0, `seed=${seed} step=${step}: active depth leaked`);
+      assert.equal(staged, undefined, `seed=${seed} step=${step}: staged candidate leaked`);
+      assert.equal(saved.hub.url.href, current.hub.url.href, `seed=${seed} step=${step}: persisted hub drifted from live hub`);
+      if (res.ok) {
+        assert.equal(current.hub.url.href, target);
+      } else if (res.error === "recovery") {
+        assert.equal(recoveryCount, prevRecovery + 1);
+      }
+    }
+  }
+});
