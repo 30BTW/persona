@@ -165,10 +165,14 @@ final class AppModel {
     }
     @ObservationIgnored private var machineStore: [Machine] = []
     private var managerComputerNamesByGroup: [String: ManagerComputerNames] = [:]
+    /// Paired computer names for `group`'s hub, updating when a computer is renamed.
+    func managerComputerNames(for group: String) -> ManagerComputerNames {
+        managerComputerNamesByGroup[group] ?? .init()
+    }
     /// Assistant views use the paired names from their hub and update when a computer is renamed.
     var managerComputerNames: ManagerComputerNames {
         guard let group = hub?.group else { return .init() }
-        return managerComputerNamesByGroup[group] ?? .init()
+        return managerComputerNames(for: group)
     }
     /// Moves on each heartbeat: what `lastSeen(_:)` observes instead of `machines`.
     private var machineHeartbeat = 0
@@ -3987,6 +3991,10 @@ final class AppModel {
                     link.sidebarTotals.identifyDefault(id)
                 }
             }
+            if managerRosters != oldValue {
+                let waiting = legacyWaitingAgentsByGroup()
+                if waiting != assistantWaitingByGroup { assistantWaitingByGroup = waiting }
+            }
             refreshHealthRelays()
         }
     }
@@ -4003,9 +4011,14 @@ final class AppModel {
     /// the hub told none for is not in it. Apart from `managerRosters`, which every page that names a manager reads: these
     /// move with every change of an inbox, and only the switcher shows them.
     var inboxNeedsYou: [String: [String: Int]] = [:]
-    /// The agents waiting for the user at each assistant of the hub-level group's hub, by manager id
+    /// The agents waiting for the user at each assistant of each hub group, by group then manager id
     /// (`AssistantBadges.waiting`): counted with the tab badges, set only when a number changes.
-    private(set) var assistantWaiting: [String: Int] = [:]
+    private(set) var assistantWaitingByGroup: [String: [String: Int]] = [:]
+    /// The agents waiting for the user at each assistant of the hub-level group's hub, by manager id.
+    var assistantWaiting: [String: Int] {
+        guard let group = hub?.group else { return [:] }
+        return assistantWaitingByGroup[group] ?? [:]
+    }
     /// The hub-level hub's sessions in Needs You, every assistant's, as last read from a hub with bounded lists
     /// (`readNeedsYou`); nil until read, or where the app's own lists are whole.
     @ObservationIgnored private(set) var needsYou: (group: String, rows: [Session])?
@@ -8462,8 +8475,8 @@ final class AppModel {
     func countBadges() {
         let b = resolvedTabBadges()
         if b != badges { badges = b }
-        let waiting = legacyWaitingAgents()
-        if waiting != assistantWaiting { assistantWaiting = waiting }
+        let waiting = legacyWaitingAgentsByGroup()
+        if waiting != assistantWaitingByGroup { assistantWaitingByGroup = waiting }
         if !watchingMutes { watchingMutes = true; watchMutes() }
     }
 

@@ -171,10 +171,12 @@ extension AppModel {
     /// No roster or no installed current assistant keeps the old Persona header.
     var showsAssistantHeader: Bool { managerRoster != nil && currentAssistant != nil }
 
-    /// Whether that header opens the assistant list. One installed assistant is a static title; a second installed one
-    /// reveals the switcher. Adding another stays in Settings › Assistants. Behavior gates (filtering, badges, extra
-    /// requests, and manager request parameters) also remain controlled by `ManagerRoster.isMulti`.
-    var showsAssistantSwitcher: Bool { showsAssistantHeader && managerRoster?.isMulti == true }
+    /// Whether that header opens the assistant list. On a single hub, one installed assistant stays a static title and a
+    /// second installed one reveals the switcher (adding another stays in Settings › Assistants). With several hubs, the
+    /// switcher always opens so the user can jump straight to any hub's assistants in one step. Behavior gates
+    /// (filtering, badges on a single hub, extra requests, manager request parameters, and default-chip marking) remain
+    /// controlled by `ManagerRoster.isMulti`.
+    var showsAssistantSwitcher: Bool { showsAssistantHeader && (managerRoster?.isMulti == true || isMultiHub) }
 
     /// `assistantManagerID` for group's Persona page.
     func assistantPick(in group: String) -> String? {

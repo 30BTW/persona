@@ -585,6 +585,30 @@ extension AppModel {
         refreshHealthRelays()
     }
 
+    /// Atomically switches to `group` and its `managerID` assistant in one step (passing `nil` resets a multi-assistant
+    /// hub to its default assistant, matching `selectAssistantManager(nil)`; use `selectHub(_:)` to keep the hub's
+    /// remembered assistant). Updating `assistantPicks[group]` before `rememberHubGroup`/`hubChanged` ensures the
+    /// initial refresh hits the destination hub and assistant directly without a second request or flicker.
+    func selectHub(_ group: String, assistant managerID: String?) {
+        if group == hub?.group {
+            selectAssistantManager(managerID)
+            return
+        }
+        guard link(group) != nil else { return }
+        if let roster = managerRosters[group], roster.isMulti {
+            if let managerID {
+                if roster.canPick(managerID) {
+                    assistantPicks[group] = managerID
+                }
+            } else {
+                assistantPicks[group] = nil
+            }
+        }
+        rememberHubGroup(group)
+        hubChanged()
+        refreshHealthRelays()
+    }
+
     static let hubGroupKey = "hub.group"
 
     /// A key from outside the app's own lists (a deep link, a notification, Siri, a launch argument). `group` nil:
