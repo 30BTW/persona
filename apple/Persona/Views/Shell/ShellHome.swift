@@ -10,6 +10,8 @@ struct ShellHome: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// iPhone Duo's bars down the side: the top bar is the side rail, and the page's top is free.
     @Environment(\.shellRailEdge) private var railEdge
+    /// The bar beside the status bar (the open iPhone Duo upright, #7682): the page starts that much higher.
+    @Environment(\.statusBarRow) private var statusRow
     var pending: PendingStart?
     var error: String?
     /// Clear context (#5100): the same composer, an empty middle. Not the centered new-chat page.
@@ -36,6 +38,9 @@ struct ShellHome: View {
 
     /// A start under way on Persona's page (a call's too, `AssistantStarts`): nothing else starts until it settles.
     private var starting: Bool { model.assistantStarts.busy(model.api?.group ?? "") }
+
+    /// What the page leaves free at its top for the bar.
+    private var topRoom: CGFloat { AssistantTopBar.room(railEdge) - statusRow.lift }
 
     /// How far the welcome fades out over Needs You and the composer, rather than being cut off at their edge.
     fileprivate static let fade = Theme.Space.xl
@@ -72,7 +77,7 @@ struct ShellHome: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .dismissesKeyboardOnTap()
-        .contentMargins(.top, AssistantTopBar.room(railEdge), for: .scrollContent)
+        .contentMargins(.top, topRoom, for: .scrollContent)
         // Room to scroll the last things to ask clear of the fade.
         .contentMargins(.bottom, pending == nil ? Self.fade : ChatView.newestGap, for: .scrollContent)
         .onPreferenceChange(WelcomeFold.self) { room.fold = $0 }
@@ -94,7 +99,7 @@ struct ShellHome: View {
                     .onDisappear { room.card = 0 }
                 }
                 if pending == nil, !mentionOpen, !cleared {
-                    ShellNeedsYou(maxHeight: room.needs(withError: shownError != nil, top: AssistantTopBar.room(railEdge)), openInbox: openInbox).shellScaled()
+                    ShellNeedsYou(maxHeight: room.needs(withError: shownError != nil, top: topRoom), openInbox: openInbox).shellScaled()
                 }
                 // A call's start holds the page (the call was hung up, or minimised): say why it waits (#31254).
                 if StarterOpeningLine.shows(starting: starting, pending: pending != nil, call: call, voice: model.voice) {
@@ -130,7 +135,7 @@ struct ShellHome: View {
             room.pageAtRest(size)
             if abs(listRoom.mentionPage - size.height) >= 1 { listRoom.mentionPage = size.height }
         }
-        .onChange(of: AssistantTopBar.room(railEdge), initial: true) { _, top in listRoom.mentionReserved = top }
+        .onChange(of: topRoom, initial: true) { _, top in listRoom.mentionReserved = top }
         .navigationTitle(model.assistantShownName)
         .task(id: launcher) { if pending == nil { await model.warmAssistant(launcher: launcher) } }
         .modifier(ReadinessRefresh())

@@ -1100,6 +1100,15 @@ Apps built with older Xcode do not extend under the status bar and camera on Duo
   Running workflows in this header are one line each, their head (name, status, done / started, time), and a tap opens the whole card: it never folds,
   and two full cards with the title and the tabs took half the outer display, leaving the chat a third (2026-11-09, #2161).
   Outside the shell, Persona's top bar remains custom at the content top; its fog extends horizontally under the side status bar (`BarFog`; limiting it to content width leaves a vertical edge in dark mode).
+- **Upright, the Assistant's bar shares the status bar's row** (#7682): there the clock and the battery take only the trailing end
+  of their row, and the system's own bars stand beside them. The bar the app draws (`AssistantTopBar.classicBar`) stood under the
+  safe area's top instead, a row of its own. `StatusBarRow` asks UIKit where a bar goes on the top edge
+  (`UIView.LayoutRegion.bar(onEdge:extent:)`, iOS 27.1, Apple's "Adjusting bar behavior on iPhone Duo"), never by screen size; the
+  bar, its fog, the screenshot banner and a space's chips move up by `lift`, their content keeps clear of the status bar, and the
+  page's room at the top shrinks as much. Read only on a phone's regular-width Assistant page. Where the region is not above the
+  safe area's top (on its side: measured at y 26 with no safe area over it), and when built with Xcode 26, nothing moves.
+  Measured upright (iOS 27.3 simulator): the region is (16, 26, 509, 44) under an 82 pt safe area, up to the status bar's (525, 0, 144, 82).
+  An Agent's chat keeps its header under the status bar.
 - **The shell's side rail** (2026-11-07, TestFlight: on the outer screen every button was at the top, out of reach of the hand holding the phone): with bars on the side, the shell's
   top bars (Assistant's, Agents', Messages' when it is on, and the moving bar while the strip slides) become a rail in that column (`ShellSideRail`; `ShellView` reads the edge once with `readsVerticalBarEdge` and
   hands it down as `\.shellRailEdge`; a page whose bar skipped it put the bar back across the top while it was in front, #2318). Following Apple's iPhone Duo guidance (navigation first, then the prominent action, the tab bar below), the face (the drawer) and the page's

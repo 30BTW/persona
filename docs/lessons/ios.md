@@ -485,6 +485,12 @@ steady typing.
   with ⌘← / ⌘→ (osascript to System Events, to Device Hub's window for that simulator), each a quarter turn from where it
   is. XCUITest's synthetic drags do not reach it either; a mouse drag in its window does (`CGEvent` left-button events at
   the screen's place in the window, found from `screencapture -l <window id>` and the device's bezel).
+- **With Xcode 27.3 a UI test folds and turns the Duo itself** (#7682): `XCUIDevice.shared.hinge?.angle` (radians: `.pi` open,
+  0 closed), then `orientation`, on the simulator. `.portrait` is the open Duo on its side (951 × 669 pt), `.landscapeLeft` upright.
+  A sidebar column folded by one run stays folded in the next: uninstall the app between runs that look for the column.
+- **A view SwiftUI hosts has no safe area, and `UIView.LayoutRegion` read on it is wrong** (#7682): in a `UIViewRepresentable`
+  behind a page, `safeAreaInsets.top` was 0 where the page's was 82, and the top bar's region ran on under the clock. Ask the
+  enclosing view controller's view for the layout guide and the insets (`StatusBarRow`).
 
 ## Tab selection and targeted opens are different navigation intents (#5641)
 

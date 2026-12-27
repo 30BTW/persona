@@ -51,6 +51,8 @@ struct AssistantTopBar: View {
     @Environment(\.shell) private var shell
     /// The system's bars down the side (iPhone Duo): the shell's bar is the side rail there.
     @Environment(\.shellRailEdge) private var railEdge
+    /// The room beside the status bar the bar stands in (the open iPhone Duo upright, #7682); none elsewhere.
+    @Environment(\.statusBarRow) private var statusRow
     /// The conversation on screen; nil on the new-conversation page.
     var key: SessionKey?
     /// The sidebar is a column beside the conversation (a wide display): the button shows or hides it.
@@ -425,10 +427,11 @@ struct AssistantTopBar: View {
                 }
             }
         }
-        .padding(.horizontal, Theme.Space.l)
+        .padding(.leading, max(Theme.Space.l, statusRow.leading))
+        .padding(.trailing, max(Theme.Space.l, statusRow.trailing))
         .padding(.top, Self.topInset)
         .frame(height: Self.height, alignment: .top)
-        .barScreenshotBanner(name: ownName)
+        .barScreenshotBanner(name: ownName, beside: statusRow)
         .background(alignment: .top) {
             // Solid down to the bar's bottom edge, fading out below it (fading under the pill let the messages show
             // through the name).
@@ -1113,7 +1116,8 @@ private extension View {
     /// is, #12243), and Persona's repository at the right (#10172), in its row of buttons, down to where the fog starts to fade (the fog under both carries on
     /// below). Under the bar the page's color with the fog's own over it, so at rest the bar looks as it did; under the
     /// banner the page's color alone.
-    func barScreenshotBanner(name: String) -> some View {
+    /// `beside`: what the bar keeps clear of the status bar in its row, the banner too (#7682).
+    func barScreenshotBanner(name: String, beside: StatusBarRow = .none) -> some View {
         screenshotBanner(solid: AssistantTopBar.fogSolid, fade: Theme.Space.m) {
             ZStack {
                 Theme.pageBackground
@@ -1123,7 +1127,7 @@ private extension View {
         } bannerBackdrop: {
             Theme.pageBackground
         } banner: {
-            ScreenshotBannerContent(row: (AssistantTopBar.topInset, Theme.Size.tapTarget), name: name)
+            ScreenshotBannerContent(row: (AssistantTopBar.topInset, Theme.Size.tapTarget), name: name, beside: beside)
         }
     }
 }

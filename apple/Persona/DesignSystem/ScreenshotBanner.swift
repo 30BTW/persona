@@ -44,10 +44,13 @@ struct ScreenshotBannerContent: View {
     /// The name the page's bar says (the Assistant chat's, with another assistant's conversation its own); nil: whose
     /// page it is (`AppModel.assistantTitleName`, #12243).
     var name: String? = nil
+    /// The status bar in the banner's row (the open iPhone Duo upright, #7682): kept clear of, as the bar does.
+    var beside = StatusBarRow.none
 
     var body: some View {
         PersonaBrandLockup(size: .banner, name: name)
-            .padding(.horizontal, Theme.Space.l)
+            .padding(.leading, max(Theme.Space.l, beside.leading))
+            .padding(.trailing, max(Theme.Space.l, beside.trailing))
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: row?.height)
             .padding(.top, row?.top ?? 0)
