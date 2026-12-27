@@ -1,0 +1,26 @@
+{
+  "name": "モデルバイタル",
+  "description": "選択したコンピューター上の Codex、Claude Code、Antigravity を横断し、モデル別の応答速度（TTFT・実測/推定 TPS）、推論挙動（推論トークンと可視推論プロキシ）、ツール利用と並列重複率を比較します。派生数値のみを集計し、プロンプトや会話本文は送信しません。",
+  "tags": [
+    "テレメトリ",
+    "速度",
+    "推論",
+    "ツール",
+    "モデル"
+  ],
+  "configuration": {
+    "machines": {
+      "title": "監視するコンピューター",
+      "description": "選択した Linux / macOS コンピューターで読み取り専用コレクターが Persona Link 経由で動作し、日次の派生数値のみを Hub へ送信します。"
+    },
+    "timezone": {
+      "title": "集計タイムゾーン（任意）",
+      "description": "日次集計に使う IANA タイムゾーン名（例: Asia/Tokyo、UTC）。空欄の場合は各コンピューターのローカルタイムゾーンを使用します。"
+    }
+  },
+  "ui": {
+    "overview": "モデルバイタル",
+    "summary": "モデルバイタル · 今日の概要",
+    "overview_card": "モデルバイタル · 今日"
+  }
+}

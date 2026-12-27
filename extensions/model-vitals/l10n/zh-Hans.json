@@ -1,0 +1,26 @@
+{
+  "name": "模型体检",
+  "description": "按模型、运行环境与思考档位对比本机模型的响应速度（首字耗时 TTFT、实测与估算 TPS）、思考行为（思考 token 与可见思考代理）以及多工具调用与并行重叠情况，覆盖 Codex、Claude Code 与 Antigravity。仅统计派生数值，不上传原始对话或日志内容。",
+  "tags": [
+    "模型体检",
+    "速度",
+    "思考",
+    "工具",
+    "统计"
+  ],
+  "configuration": {
+    "machines": {
+      "title": "要监测的电脑",
+      "description": "选中的 Linux 和 macOS 电脑会通过 Persona Link 运行只读采集程序，仅向 Hub 上报按天汇总的派生数值指标。"
+    },
+    "timezone": {
+      "title": "统计时区（可选）",
+      "description": "可选填 IANA 时区名（如 Asia/Tokyo、UTC）用于自然日切分；留空则使用各电脑的本机时区。"
+    }
+  },
+  "ui": {
+    "overview": "模型体检",
+    "summary": "模型体检 · 今日摘要",
+    "overview_card": "模型体检 · 今日"
+  }
+}

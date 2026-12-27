@@ -25,6 +25,14 @@
       "license_file": "assets/LICENSE",
       "attribution": "Original geometric artwork drawn for Knowledge Base Read-Only."
     },
+    "model-vitals-original": {
+      "repository": "https://github.com/nwverse/persona",
+      "revision": "main",
+      "license": "MIT",
+      "license_url": "https://raw.githubusercontent.com/nwverse/persona/main/LICENSE",
+      "license_file": "assets/LICENSE",
+      "attribution": "Original telemetry pulse and bar chart artwork drawn for Model Vitals."
+    },
     "archive": {
       "repository": "https://github.com/internetarchive/iaux",
       "revision": "751a9fff32b938a8ba27b6edf96226ceaab2682a",
@@ -1870,6 +1878,17 @@
       "height": 256,
       "trademark_owner": "None",
       "usage": "Original branching merge-radar icon for Graft Conflict Radar."
+    },
+    "model-vitals": {
+      "path": "assets/icon.png",
+      "source_id": "model-vitals-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/model-vitals/assets/icon.png",
+      "sha256": "edccbc5a796bb4e45262c747685b9341031cab4334bcabd6930ca551a56af320",
+      "format": "png",
+      "width": 512,
+      "height": 512,
+      "trademark_owner": "None",
+      "usage": "Original telemetry pulse and bar chart icon for Model Vitals."
     }
   }
 }

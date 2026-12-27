@@ -1,0 +1,229 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func syntheticLine(t *testing.T, id int, atMs int64, tools int64) []byte {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{
+		"id":    id,
+		"at":    atMs,
+		"tools": tools,
+		"text":  "confidential-payload",
+	})
+	if err != nil {
+		t.Fatalf("marshal synthetic line: %v", err)
+	}
+	return append(b, '\n')
+}
+
+func syntheticParsers() map[string]ParserFunc {
+	p := func(rec map[string]any, state map[string]any, emit EmitFunc) {
+		id, _ := StrictInt(rec["id"])
+		at, _ := StrictInt(rec["at"])
+		tools, _ := StrictInt(rec["tools"])
+		emit(intToStr(id), at, "sample", "medium", Counters{
+			Steps:     1,
+			ToolN:     1,
+			ToolSteps: boolToInt64(tools > 0),
+			Tools:     tools,
+			Multi:     boolToInt64(tools >= 2),
+			Peak:      tools,
+		})
+	}
+	return map[string]ParserFunc{
+		RuntimeCodex:       p,
+		RuntimeClaudeCode:  p,
+		RuntimeAntigravity: p,
+	}
+}
+
+func TestScannerResumePartialRotateCopyOverwriteAndRetention(t *testing.T) {
+	home := t.TempDir()
+	stateDir := filepath.Join(home, "state")
+	tracePath := filepath.Join(home, ".codex", "sessions", "2026", "12", "27", "r.jsonl")
+	if err := os.MkdirAll(filepath.Dir(tracePath), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	now := time.Date(2026, 12, 27, 15, 0, 0, 0, time.UTC)
+	atMs := now.UnixMilli()
+	parsers := syntheticParsers()
+
+	lineA := syntheticLine(t, 1, atMs, 1)
+	lineB := syntheticLine(t, 2, atMs, 2)
+
+	// Partial trailing line not committed yet
+	if err := os.WriteFile(tracePath, append(append([]byte{}, lineA...), lineB[:7]...), 0o600); err != nil {
+		t.Fatalf("write partial: %v", err)
+	}
+	res, err := RunLocalScan(home, stateDir, parsers, now, "UTC", DefaultChunk)
+	if err != nil {
+		t.Fatalf("scan 1: %v", err)
+	}
+	if res.Steps != 1 {
+		t.Fatalf("expected 1 step, got %d", res.Steps)
+	}
+
+	// Second scan reads 0 new bytes
+	res, err = RunLocalScan(home, stateDir, parsers, now, "UTC", DefaultChunk)
+	if err != nil || res.Bytes != 0 {
+		t.Fatalf("expected 0 new bytes, got %d (err=%v)", res.Bytes, err)
+	}
+
+	// Append remainder of lineB
+	f, err := os.OpenFile(tracePath, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatalf("open append: %v", err)
+	}
+	if _, err := f.Write(lineB[7:]); err != nil {
+		f.Close()
+		t.Fatalf("append: %v", err)
+	}
+	f.Close()
+
+	res, err = RunLocalScan(home, stateDir, parsers, now, "UTC", DefaultChunk)
+	if err != nil || res.Bytes != int64(len(lineB)) || res.Steps != 2 {
+		t.Fatalf("expected bytes=%d steps=2, got bytes=%d steps=%d err=%v", len(lineB), res.Bytes, res.Steps, err)
+	}
+
+	// Rotate to archived_sessions and recreate original with copied history + line 3
+	archived := filepath.Join(home, ".codex", "archived_sessions", "r.jsonl")
+	if err := os.MkdirAll(filepath.Dir(archived), 0o700); err != nil {
+		t.Fatalf("mkdir archived: %v", err)
+	}
+	if err := os.Rename(tracePath, archived); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	lineC := syntheticLine(t, 3, atMs, 3)
+	if err := os.WriteFile(tracePath, bytes.Join([][]byte{lineA, lineB, lineC}, nil), 0o600); err != nil {
+		t.Fatalf("write recreated: %v", err)
+	}
+	res, err = RunLocalScan(home, stateDir, parsers, now, "UTC", DefaultChunk)
+	if err != nil || res.Steps != 3 {
+		t.Fatalf("expected 3 deduplicated steps, got %d (err=%v)", res.Steps, err)
+	}
+
+	// Overwrite file twice with new facts
+	if err := os.WriteFile(tracePath, syntheticLine(t, 4, atMs, 4), 0o600); err != nil {
+		t.Fatalf("overwrite 4: %v", err)
+	}
+	res, err = RunLocalScan(home, stateDir, parsers, now, "UTC", DefaultChunk)
+	if err != nil || res.Steps != 4 {
+		t.Fatalf("expected 4 steps, got %d (err=%v)", res.Steps, err)
+	}
+
+	if err := os.WriteFile(tracePath, syntheticLine(t, 5, atMs, 5), 0o600); err != nil {
+		t.Fatalf("overwrite 5: %v", err)
+	}
+	res, err = RunLocalScan(home, stateDir, parsers, now, "UTC", DefaultChunk)
+	if err != nil || res.Steps != 5 {
+		t.Fatalf("expected 5 steps, got %d (err=%v)", res.Steps, err)
+	}
+	row := res.Snapshot.Rows[0]
+	if row.Tools != 15 || row.Peak != 5 {
+		t.Fatalf("expected tools=15 peak=5, got tools=%d peak=%d", row.Tools, row.Peak)
+	}
+
+	// Verify confidential text never entered state.gob or snapshot JSON
+	gobBytes, err := os.ReadFile(filepath.Join(stateDir, "state.gob"))
+	if err != nil {
+		t.Fatalf("read state.gob: %v", err)
+	}
+	snapBytes, _ := json.Marshal(res.Snapshot)
+	if bytes.Contains(gobBytes, []byte("confidential")) || bytes.Contains(snapBytes, []byte("confidential")) {
+		t.Fatalf("confidential prompt text leaked into stored state or snapshot")
+	}
+
+	// Verify 0700 state directory permissions
+	info, err := os.Stat(stateDir)
+	if err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("expected 0700 state dir mode, got %v (err=%v)", info.Mode().Perm(), err)
+	}
+
+	// Verify 30-day retention expiration
+	res, err = RunLocalScan(home, stateDir, parsers, now.AddDate(0, 0, 30), "UTC", DefaultChunk)
+	if err != nil || res.Steps != 0 {
+		t.Fatalf("expected 0 steps after 30 days, got %d (err=%v)", res.Steps, err)
+	}
+}
+
+func TestScannerBadLinesBudgetAndSymlinkSafety(t *testing.T) {
+	home := t.TempDir()
+	stateDir := filepath.Join(home, "state")
+	tracePath := filepath.Join(home, ".codex", "sessions", "2026", "12", "27", "r.jsonl")
+	if err := os.MkdirAll(filepath.Dir(tracePath), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	now := time.Date(2026, 12, 27, 15, 0, 0, 0, time.UTC)
+	atMs := now.UnixMilli()
+	content := bytes.Join([][]byte{syntheticLine(t, 1, atMs, 1), []byte("bad\n"), syntheticLine(t, 2, atMs, 2)}, nil)
+	if err := os.WriteFile(tracePath, content, 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	// Symlink inside trace root must be ignored
+	if err := os.Symlink(tracePath, filepath.Join(filepath.Dir(tracePath), "linked.jsonl")); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	parsers := syntheticParsers()
+	first, err := RunLocalScan(home, stateDir, parsers, now, "UTC", 5)
+	if err != nil {
+		t.Fatalf("scan with small budget: %v", err)
+	}
+	if first.Files != 1 || !first.Partial || first.Steps != 1 {
+		t.Fatalf("expected files=1 partial=true steps=1, got %+v", first)
+	}
+
+	second, err := RunLocalScan(home, stateDir, parsers, now, "UTC", DefaultChunk)
+	if err != nil {
+		t.Fatalf("second scan: %v", err)
+	}
+	if second.Partial || second.Steps != 2 || second.Errors != 1 {
+		t.Fatalf("expected partial=false steps=2 errors=1, got %+v", second)
+	}
+}
+
+func TestScannerDayCutAndSafeLabels(t *testing.T) {
+	home := t.TempDir()
+	stateDir := filepath.Join(home, "state")
+	tracePath := filepath.Join(home, ".codex", "sessions", "2026", "12", "27", "r.jsonl")
+	if err := os.MkdirAll(filepath.Dir(tracePath), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	midnight := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC).UnixMilli()
+	content := append(syntheticLine(t, 1, midnight, 1), syntheticLine(t, 2, midnight-1, 1)...)
+	if err := os.WriteFile(tracePath, content, 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	res, err := RunLocalScan(home, stateDir, syntheticParsers(), now, "UTC", DefaultChunk)
+	if err != nil {
+		t.Fatalf("scan day cut: %v", err)
+	}
+	if res.Groups != 2 {
+		t.Fatalf("expected 2 daily groups across midnight boundary, got %d", res.Groups)
+	}
+
+	if got := SafeLabel("High", true); got != "high" {
+		t.Fatalf("expected effort high, got %q", got)
+	}
+	if got := SafeLabel("claude@20261220", false); got != "claude@20261220" {
+		t.Fatalf("expected version-dated model preserved, got %q", got)
+	}
+	if got := SafeLabel("user@example.com", false); got != UnknownLabel {
+		t.Fatalf("expected email rejected, got %q", got)
+	}
+	if got := SafeLabel("sk-secret12345", false); got != UnknownLabel {
+		t.Fatalf("expected key-prefixed label rejected, got %q", got)
+	}
+}

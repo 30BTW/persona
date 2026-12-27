@@ -1,0 +1,125 @@
+{
+  "manifest_version": 1,
+  "id": "model-vitals",
+  "name": "Model Vitals",
+  "version": "0.1.0",
+  "icon": "assets/icon.png",
+  "description": "Compare local model speed (TTFT, measured and estimated TPS), reasoning behavior (reasoning tokens vs visible thinking proxy), and tool usage across Codex, Claude Code, and Antigravity runtimes on your selected computers. Read-only derived numeric telemetry; no prompts or transcripts leave your computer.",
+  "publisher": "nwverse",
+  "homepage": "https://github.com/nwverse/persona/blob/main/docs/extensions/model-vitals.md",
+  "tags": [
+    "Telemetry",
+    "Speed",
+    "Reasoning",
+    "Tools",
+    "Models"
+  ],
+  "engines": {
+    "persona": ">=202611092100",
+    "extension_protocol": 1
+  },
+  "runtime": {
+    "command": {
+      "linux-amd64": "bin/model-vitals-linux-amd64",
+      "linux-arm64": "bin/model-vitals-linux-arm64",
+      "darwin-amd64": "bin/model-vitals-darwin-amd64",
+      "darwin-arm64": "bin/model-vitals-darwin-arm64"
+    },
+    "rpc": "stdio"
+  },
+  "node": {
+    "command": {
+      "linux-amd64": "bin/model-vitals-linux-amd64",
+      "linux-arm64": "bin/model-vitals-linux-arm64",
+      "darwin-amd64": "bin/model-vitals-darwin-amd64",
+      "darwin-arm64": "bin/model-vitals-darwin-arm64"
+    },
+    "args": [
+      "node"
+    ],
+    "machines": "machines",
+    "keep_running": "lease",
+    "permissions": {
+      "files": true
+    }
+  },
+  "contributes": {
+    "ui": [
+      {
+        "id": "overview",
+        "title": "Model Vitals",
+        "placement": "nav_page",
+        "icon": "chart",
+        "fallback_ui": "summary",
+        "web_bundle": {
+          "tier": "privileged",
+          "entry": "index.html",
+          "allowed_queries": [
+            "snapshot"
+          ],
+          "files": [
+            {
+              "path": "app.js",
+              "sha256": "eefdaf776c6ca2bc449c90e6ad291f9dac75febfa6a4582a52344b29885cd854",
+              "bytes": 98478
+            },
+            {
+              "path": "index.html",
+              "sha256": "00d574f10acf41cbb9ae0b1cdfb7eb74d50c099fa5086e0ba8d6b2a8b39950b3",
+              "bytes": 530
+            },
+            {
+              "path": "styles.css",
+              "sha256": "1466ecba86a4601733b25f48efe650be832050abed727fa1d71f31ba603bd3cc",
+              "bytes": 26910
+            }
+          ]
+        }
+      },
+      {
+        "id": "summary",
+        "title": "Model Vitals · Today Summary",
+        "placement": "extension_page"
+      },
+      {
+        "id": "overview_card",
+        "title": "Model Vitals · Today",
+        "placement": "overview_card",
+        "opens": "overview"
+      }
+    ]
+  },
+  "permissions": {
+    "hub": [
+      "machines.read",
+      "extensions.call:model-vitals"
+    ]
+  },
+  "configuration": {
+    "type": "object",
+    "properties": {
+      "machines": {
+        "type": "array",
+        "title": "Computers to monitor",
+        "description": "Selected Linux and macOS computers run the read-only Model Vitals collector over Persona Link and send only derived daily numeric aggregates to the Hub.",
+        "items": {
+          "type": "string",
+          "format": "machine",
+          "x-os": [
+            "darwin",
+            "linux"
+          ]
+        },
+        "default": [],
+        "x-confirm": "When selected, a read-only Model Vitals collector runs on this computer with your user account permissions over Persona Link. It reads local session logs under ~/.codex/sessions, ~/.codex/archived_sessions, ~/.claude/projects, and ~/.gemini/antigravity-cli/brain without modifying or deleting any transcript files. It makes no external network calls and sends only derived daily numeric aggregates per (model, runtime, effort) plus source freshness timestamps and parse error counts to your Persona server. Raw prompts, message text, session IDs, and file paths never leave this computer."
+      },
+      "timezone": {
+        "type": "string",
+        "title": "Display timezone (optional)",
+        "description": "Optional IANA timezone name (for example America/Los_Angeles or UTC) for daily bucketing. Leave empty to use each computer's local timezone.",
+        "default": "",
+        "maxLength": 64
+      }
+    }
+  }
+}

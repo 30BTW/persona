@@ -3048,5 +3048,29 @@
         "セルフホスト"
       ]
     }
+  },
+  "model-vitals": {
+    "en": {
+      "name": "Model Vitals",
+      "description": "Compare local model speed (TTFT, measured and estimated TPS), reasoning behavior (reasoning tokens vs visible thinking proxy), and tool usage across Codex, Claude Code, and Antigravity runtimes on your selected computers. Read-only derived numeric telemetry; no prompts or transcripts leave your computer.",
+      "tags": [
+        "Telemetry",
+        "Speed",
+        "Reasoning",
+        "Tools",
+        "Models"
+      ]
+    },
+    "ja": {
+      "name": "モデルバイタル",
+      "description": "選択したコンピューター上の Codex、Claude Code、Antigravity を横断し、モデル別の応答速度（TTFT・実測/推定 TPS）、推論挙動（推論トークンと可視推論プロキシ）、ツール利用と並列重複率を比較します。派生数値のみを集計し、プロンプトや会話本文は送信しません。",
+      "tags": [
+        "テレメトリ",
+        "速度",
+        "推論",
+        "ツール",
+        "モデル"
+      ]
+    }
   }
 }

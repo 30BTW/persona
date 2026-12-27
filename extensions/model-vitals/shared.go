@@ -1,0 +1,251 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"math"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// UID hashes structured identity parts into a stable SHA-256 hex key.
+func UID(parts ...any) string {
+	b, err := json.Marshal(parts)
+	if err != nil {
+		b = []byte("fallback")
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// ParseTS converts an ISO-8601 timestamp string or numeric epoch (seconds or milliseconds) to Unix milliseconds.
+func ParseTS(value any) int64 {
+	switch v := value.(type) {
+	case nil:
+		return 0
+	case string:
+		s := strings.TrimSpace(v)
+		if s == "" {
+			return 0
+		}
+		if !isAllASCIIDigits(s) {
+			if t, ok := parseISO8601(s); ok {
+				ms := t.UnixMilli()
+				if ms > 0 {
+					return ms
+				}
+				return 0
+			}
+		}
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return 0
+		}
+		return floatToMillis(f)
+	case json.Number:
+		f, err := v.Float64()
+		if err != nil {
+			return 0
+		}
+		return floatToMillis(f)
+	case float64:
+		return floatToMillis(v)
+	case float32:
+		return floatToMillis(float64(v))
+	case int:
+		return floatToMillis(float64(v))
+	case int64:
+		return floatToMillis(float64(v))
+	case uint64:
+		return floatToMillis(float64(v))
+	default:
+		return 0
+	}
+}
+
+func floatToMillis(n float64) int64 {
+	if math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 {
+		return 0
+	}
+	if n >= 1e11 {
+		return int64(n)
+	}
+	return int64(n * 1000)
+}
+
+func isAllASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func parseISO8601(s string) (time.Time, bool) {
+	// Support RFC3339Nano, RFC3339, and fractional timestamps with Z or numeric offset.
+	layouts := []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02T15:04:05.999999999-0700",
+		"2006-01-02T15:04:05-0700",
+		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02 15:04:05Z07:00",
+	}
+	for _, layout := range layouts {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// StrictInt extracts an integer value from a JSON-decoded number, rejecting booleans and non-integral floats.
+func StrictInt(value any) (int64, bool) {
+	switch v := value.(type) {
+	case bool:
+		return 0, false
+	case int:
+		return int64(v), true
+	case int64:
+		return v, true
+	case json.Number:
+		if i, err := v.Int64(); err == nil {
+			return i, true
+		}
+		f, err := v.Float64()
+		if err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && math.Trunc(f) == f {
+			return int64(f), true
+		}
+		return 0, false
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || math.Trunc(v) != v {
+			return 0, false
+		}
+		return int64(v), true
+	default:
+		return 0, false
+	}
+}
+
+// StrictNumber extracts a finite numeric value from a JSON-decoded value, rejecting booleans.
+func StrictNumber(value any) (float64, bool) {
+	switch v := value.(type) {
+	case bool:
+		return 0, false
+	case int:
+		return float64(v), true
+	case int64:
+		return float64(v), true
+	case json.Number:
+		f, err := v.Float64()
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, false
+		}
+		return v, true
+	default:
+		return 0, false
+	}
+}
+
+func asMap(v any) map[string]any {
+	m, _ := v.(map[string]any)
+	return m
+}
+
+func asSlice(v any) []any {
+	s, _ := v.([]any)
+	return s
+}
+
+func asString(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func boolToInt64(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+var (
+	validEfforts = map[string]bool{
+		"none": true, "off": true, "minimal": true, "low": true,
+		"medium": true, "high": true, "xhigh": true, "max": true,
+		"ultra": true, "auto": true, "default": true, "adaptive": true,
+		"unknown": true,
+	}
+	modelLabelRe  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_./:+@-]{0,95}$`)
+	hex24Re       = regexp.MustCompile(`[a-fA-F0-9]{24}`)
+	secretTokenRe = regexp.MustCompile(`(?i)(?:^|/)(?:sk-|key-|token-)`)
+)
+
+// SafeLabel sanitizes a model identifier or reasoning effort value, rejecting secrets,
+// email addresses, long hex hashes, and control characters.
+func SafeLabel(value string, isEffort bool) string {
+	if isEffort {
+		low := strings.ToLower(strings.TrimSpace(value))
+		if validEfforts[low] {
+			return low
+		}
+		return UnknownLabel
+	}
+	if !modelLabelRe.MatchString(value) {
+		return UnknownLabel
+	}
+	if idx := strings.IndexByte(value, '@'); idx >= 0 {
+		rest := value[idx+1:]
+		if len(rest) < 6 || len(rest) > 10 || !isAllASCIIDigits(rest) {
+			return UnknownLabel
+		}
+	}
+	if hex24Re.MatchString(value) || secretTokenRe.MatchString(value) {
+		return UnknownLabel
+	}
+	return value
+}
+
+// ResolveLocation resolves an optional IANA timezone name, falling back to time.Local.
+func ResolveLocation(tz string) (*time.Location, string) {
+	tz = strings.TrimSpace(tz)
+	if tz != "" && !strings.EqualFold(tz, "auto") && !strings.EqualFold(tz, "local") {
+		if loc, err := time.LoadLocation(tz); err == nil {
+			return loc, loc.String()
+		}
+	}
+	return time.Local, detectLocalIANAName()
+}
+
+func detectLocalIANAName() string {
+	if tz := strings.TrimSpace(os.Getenv("TZ")); tz != "" && !strings.HasPrefix(tz, ":") {
+		if _, err := time.LoadLocation(tz); err == nil && !strings.EqualFold(tz, "Local") {
+			return tz
+		}
+	}
+	if name := time.Local.String(); name != "" && name != "Local" {
+		return name
+	}
+	if target, err := filepath.EvalSymlinks("/etc/localtime"); err == nil {
+		if _, after, ok := strings.Cut(target, "zoneinfo/"); ok && after != "" {
+			if _, err := time.LoadLocation(after); err == nil {
+				return after
+			}
+		}
+	}
+	return ""
+}

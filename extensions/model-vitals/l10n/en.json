@@ -1,0 +1,26 @@
+{
+  "name": "Model Vitals",
+  "description": "Compare local model speed (TTFT, measured and estimated TPS), reasoning behavior (reasoning tokens vs visible thinking proxy), and tool usage across Codex, Claude Code, and Antigravity runtimes on your selected computers. Read-only derived numeric telemetry; no prompts or transcripts leave your computer.",
+  "tags": [
+    "Telemetry",
+    "Speed",
+    "Reasoning",
+    "Tools",
+    "Models"
+  ],
+  "configuration": {
+    "machines": {
+      "title": "Computers to monitor",
+      "description": "Selected Linux and macOS computers run the read-only Model Vitals collector over Persona Link and send only derived daily numeric aggregates to the Hub."
+    },
+    "timezone": {
+      "title": "Display timezone (optional)",
+      "description": "Optional IANA timezone name (for example America/Los_Angeles or UTC) for daily bucketing. Leave empty to use each computer's local timezone."
+    }
+  },
+  "ui": {
+    "overview": "Model Vitals",
+    "summary": "Model Vitals · Today Summary",
+    "overview_card": "Model Vitals · Today"
+  }
+}
