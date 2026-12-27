@@ -2,8 +2,10 @@
 import { t } from "../../../i18n";
 import { ApiError } from "../../../lib/api";
 import {
-  forgetChannels, MAX_THREAD_IDLE_HOURS, normalizeThreadMode, supportsThreadRouting, updateChannel,
-  type ChannelDetail, type ChannelThreadMode, type ChannelUpdateBody,
+  forgetChannels, MAX_THREAD_IDLE_HOURS, normalizeThreadMode, routingPolicyFromChannel,
+  supportsRoutingPolicy, supportsThreadRouting, updateChannel,
+  type ChannelDetail, type ChannelGroupOverride, type ChannelGroupPolicy,
+  type ChannelPrivatePolicy, type ChannelThreadMode, type ChannelUpdateBody,
 } from "../../../lib/channels";
 import {
   checkUpdate, CONFIGURATION_VERSION, ConfigurationError,
@@ -179,8 +181,30 @@ export function isChannelSettingsMoved(error: unknown): boolean {
 
 type ManagerRoutingSupport = "supported" | "unsupported" | "unconfirmed";
 
+const PRIVATE_POLICY_CHOICES: ReadonlyArray<{ value: ChannelPrivatePolicy; titleKey: string; descKey: string }> = [
+  { value: "target", titleKey: "private_policy_target_title", descKey: "private_policy_target_desc" },
+  { value: "per_chat", titleKey: "private_policy_per_chat_title", descKey: "private_policy_per_chat_desc" },
+];
+
+const GROUP_POLICY_CHOICES: ReadonlyArray<{ value: ChannelGroupPolicy; titleKey: string; descKey: string }> = [
+  { value: "default", titleKey: "group_policy_default_title", descKey: "group_policy_default_desc" },
+  { value: "hybrid", titleKey: "group_policy_hybrid_title", descKey: "group_policy_hybrid_desc" },
+  { value: "topic", titleKey: "group_policy_topic_title", descKey: "group_policy_topic_desc" },
+  { value: "message", titleKey: "group_policy_message_title", descKey: "group_policy_message_desc" },
+  { value: "shared", titleKey: "group_policy_shared_title", descKey: "group_policy_shared_desc" },
+];
+
+function sameOverrides(a: ChannelGroupOverride[] | undefined, b: ChannelGroupOverride[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  const key = (o: ChannelGroupOverride) => `${o.chat_id}\u0000${o.group_policy}`;
+  return a.map(key).sort().join("\n") === b.map(key).sort().join("\n");
+}
+
 /**
- * Builds a ConfigurationDocument for a channel's `thread_mode` and `thread_idle_hours` settings.
+ * Builds a ConfigurationDocument for a channel's routing settings: the orthogonal private/group selectors plus the
+ * idle timeout. New hubs send the policy fields; older hubs keep the single thread_mode selector. The per-group
+ * override list is edited in a custom afterFields section (the generic contract has no array field kind).
  * Editability is governed by Manager capability/confirmation, channel support, resource read-only state,
  * session write permission, and available revision—never by legacy Labs flags.
  */
@@ -189,8 +213,9 @@ function channelRoutingDocument(
   managerSupport: ManagerRoutingSupport,
   readOnlySession = false,
 ): ConfigurationDocument {
-  // The server advertises both settings with thread_mode. It omits a zero (default) idle timeout.
+  // The server advertises routing settings with thread_mode. It omits a zero (default) idle timeout.
   const supported = supportsThreadRouting(d);
+  const policySupported = supportsRoutingPolicy(d);
   const editable = !d.read_only && d.source !== "market";
   const hasUsableRevision = d.revision === undefined || typeof d.revision === "string";
   const readOnly = !supported || !editable || readOnlySession || !hasUsableRevision || managerSupport !== "supported";
@@ -199,13 +224,86 @@ function channelRoutingDocument(
     : managerSupport === "unconfirmed"
       ? t("settings-integrations.routing_unconfirmed")
       : undefined;
-  const mode: ChannelThreadMode = normalizeThreadMode(d.thread_mode);
+  const legacyMode: ChannelThreadMode = normalizeThreadMode(d.thread_mode);
+  const policy = routingPolicyFromChannel(d);
+  const privatePolicy = policy.privatePolicy;
+  const groupPolicy = policy.groupPolicy;
+  const overrides = policy.overrides;
+  const modeForIdle = policySupported ? groupPolicy : legacyMode;
   const idleHours = typeof d.thread_idle_hours === "number" && Number.isFinite(d.thread_idle_hours)
     ? Math.max(0, Math.trunc(d.thread_idle_hours))
     : 0;
-  const showIdleHours = mode !== "channel_default";
-  const channelRevision = channelServerRevision(d) ?? `legacy:${supported ? "v2" : "ro"}:${mode}:${idleHours}:${editable ? "rw" : "ro"}`;
-  const revision = JSON.stringify([channelRevision, managerSupport, readOnlySession]);
+  const showIdleHours = modeForIdle !== "default" && modeForIdle !== "channel_default";
+  const channelRevision = channelServerRevision(d) ?? `legacy:${supported ? "v2" : "ro"}:${legacyMode}:${idleHours}:${editable ? "rw" : "ro"}`;
+  const revision = JSON.stringify([channelRevision, managerSupport, readOnlySession, policySupported ? "policy" : "legacy"]);
+  const readonlyFields = { ...(readOnly ? { read_only: true as const } : {}), ...(disabledReason && { disabled_reason: disabledReason }) };
+
+  const legacyThreadField = {
+    id: "thread_mode",
+    kind: "select" as const,
+    default: "channel_default",
+    title: t("settings-integrations.thread_mode_title"),
+    description: t("settings-integrations.thread_mode_description"),
+    ...readonlyFields,
+    select: {
+      presentation: "list" as const,
+      options: [
+        { value: "channel_default", title: t("settings-integrations.thread_mode_default_title"), description: t("settings-integrations.thread_mode_default_desc") },
+        { value: "per_group_and_topic", title: t("settings-integrations.thread_mode_group_topic_title"), description: t("settings-integrations.thread_mode_group_topic_desc") },
+        { value: "per_topic", title: t("settings-integrations.thread_mode_topic_title"), description: t("settings-integrations.thread_mode_topic_desc") },
+        { value: "per_chat_and_topic", title: t("settings-integrations.thread_mode_chat_topic_title"), description: t("settings-integrations.thread_mode_chat_topic_desc") },
+      ],
+    },
+  };
+
+  const privateField = {
+    id: "private_policy",
+    kind: "select" as const,
+    default: "target",
+    title: t("settings-integrations.private_policy_title"),
+    description: t("settings-integrations.private_policy_description"),
+    ...readonlyFields,
+    select: {
+      presentation: "list" as const,
+      options: PRIVATE_POLICY_CHOICES.map((o) => ({
+        value: o.value,
+        title: t(`settings-integrations.${o.titleKey}`),
+        description: t(`settings-integrations.${o.descKey}`),
+      })),
+    },
+  };
+
+  const groupField = {
+    id: "group_policy",
+    kind: "select" as const,
+    default: "default",
+    title: t("settings-integrations.group_policy_title"),
+    description: t("settings-integrations.group_policy_description"),
+    ...readonlyFields,
+    select: {
+      presentation: "list" as const,
+      options: GROUP_POLICY_CHOICES.map((o) => ({
+        value: o.value,
+        title: t(`settings-integrations.${o.titleKey}`),
+        description: t(`settings-integrations.${o.descKey}`),
+      })),
+    },
+  };
+
+  const idleField = showIdleHours ? [{
+    id: "thread_idle_hours",
+    kind: "number" as const,
+    default: 0,
+    title: t("settings-integrations.thread_idle_hours_title"),
+    description: t("settings-integrations.thread_idle_hours_description"),
+    ...readonlyFields,
+    number: { integer: true, minimum: 0, maximum: MAX_THREAD_IDLE_HOURS, step: 24 },
+  }] : [];
+
+  const fields = policySupported
+    ? [privateField, groupField, ...idleField]
+    : [legacyThreadField, ...idleField];
+
   return {
     schema_version: CONFIGURATION_VERSION,
     id: `channel-routing-${d.id}`,
@@ -215,62 +313,20 @@ function channelRoutingDocument(
       {
         id: "routing",
         title: t("settings-integrations.routing_group"),
-        fields: [
-          {
-            id: "thread_mode",
-            kind: "select",
-            default: "channel_default",
-            title: t("settings-integrations.thread_mode_title"),
-            description: t("settings-integrations.thread_mode_description"),
-            ...(readOnly && { read_only: true }),
-            ...(disabledReason && { disabled_reason: disabledReason }),
-            select: {
-              presentation: "list",
-              options: [
-                {
-                  value: "channel_default",
-                  title: t("settings-integrations.thread_mode_default_title"),
-                  description: t("settings-integrations.thread_mode_default_desc"),
-                },
-                {
-                  value: "per_group_and_topic",
-                  title: t("settings-integrations.thread_mode_group_topic_title"),
-                  description: t("settings-integrations.thread_mode_group_topic_desc"),
-                },
-                {
-                  value: "per_topic",
-                  title: t("settings-integrations.thread_mode_topic_title"),
-                  description: t("settings-integrations.thread_mode_topic_desc"),
-                },
-                {
-                  value: "per_chat_and_topic",
-                  title: t("settings-integrations.thread_mode_chat_topic_title"),
-                  description: t("settings-integrations.thread_mode_chat_topic_desc"),
-                },
-              ],
-            },
-          },
-          ...(showIdleHours ? [{
-            id: "thread_idle_hours",
-            kind: "number" as const,
-            default: 0,
-            title: t("settings-integrations.thread_idle_hours_title"),
-            description: t("settings-integrations.thread_idle_hours_description"),
-            ...(readOnly && { read_only: true }),
-            number: {
-              integer: true,
-              minimum: 0,
-              maximum: MAX_THREAD_IDLE_HOURS,
-              step: 24,
-            },
-          }] : []),
-        ],
+        fields,
       },
     ],
-    values: {
-      thread_mode: mode,
-      ...(showIdleHours && { thread_idle_hours: idleHours }),
-    },
+    values: policySupported
+      ? {
+          private_policy: privatePolicy,
+          group_policy: groupPolicy,
+          ...(showIdleHours && { thread_idle_hours: idleHours }),
+          group_overrides: overrides,
+        }
+      : {
+          thread_mode: legacyMode,
+          ...(showIdleHours && { thread_idle_hours: idleHours }),
+        },
   };
 }
 
@@ -295,6 +351,9 @@ export function saveChannelFields(
           (!body.target || (d.target?.kind === body.target.kind && d.target.machine_id === body.target.machine_id && d.target.session_id === body.target.session_id)) &&
           Object.entries(body.features ?? {}).every(([id, on]) => d.features?.some((f) => f.id === id && f.on === on)) &&
           (body.thread_mode === undefined || d.thread_mode === body.thread_mode) &&
+          (body.private_policy === undefined || d.private_policy === body.private_policy) &&
+          (body.group_policy === undefined || d.group_policy === body.group_policy) &&
+          (body.group_overrides === undefined || sameOverrides(d.group_overrides, body.group_overrides)) &&
           (body.thread_idle_hours === undefined || (supportsThreadRouting(d) && (d.thread_idle_hours ?? 0) === body.thread_idle_hours)),
       };
     },
@@ -364,23 +423,51 @@ export function channelRoutingSource(resource: ResourceConfiguration<ChannelDeta
       const refused = checkUpdate(doc, update);
       if (refused) throw refused;
       const expectedRevision = channelServerRevision(remoteAtStart);
-      const body: { thread_mode?: ChannelThreadMode; thread_idle_hours?: number } = {};
-      if (update.reset?.includes("thread_mode")) {
-        body.thread_mode = "channel_default";
-      } else if (typeof update.changes?.thread_mode === "string") {
-        body.thread_mode = normalizeThreadMode(update.changes.thread_mode);
+      const policyHub = supportsRoutingPolicy(remoteAtStart);
+      const body: ChannelUpdateBody = {};
+      if (policyHub) {
+        if (update.reset?.includes("private_policy")) {
+          body.private_policy = "target";
+        } else if (typeof update.changes?.private_policy === "string") {
+          body.private_policy = update.changes.private_policy === "per_chat" ? "per_chat" : "target";
+        }
+        if (update.reset?.includes("group_policy")) {
+          body.group_policy = "default";
+        } else if (typeof update.changes?.group_policy === "string") {
+          const g = update.changes.group_policy;
+          body.group_policy = g === "hybrid" || g === "topic" || g === "message" || g === "shared" ? g : "default";
+        }
+        if (update.reset?.includes("group_overrides")) {
+          body.group_overrides = [];
+        } else if (Array.isArray(update.changes?.group_overrides)) {
+          body.group_overrides = (update.changes.group_overrides as ChannelGroupOverride[]).map((o) => ({
+            chat_id: String(o?.chat_id ?? ""),
+            group_policy: o?.group_policy,
+          }));
+        }
+      } else {
+        if (update.reset?.includes("thread_mode")) {
+          body.thread_mode = "channel_default";
+        } else if (typeof update.changes?.thread_mode === "string") {
+          body.thread_mode = normalizeThreadMode(update.changes.thread_mode);
+        }
       }
       if (update.reset?.includes("thread_idle_hours")) {
         body.thread_idle_hours = 0;
       } else if (typeof update.changes?.thread_idle_hours === "number") {
         body.thread_idle_hours = Math.trunc(update.changes.thread_idle_hours);
       }
+      // The server validates and canonicalizes; only send a group override list when this update names it.
       try {
         const next = await saveChannelFields(resource, "routing", body, (remote) => {
           const latestState = routingState();
           const latest = channelRoutingDocument(remote, latestState.support, latestState.readOnlySession);
           for (const [id, value] of Object.entries(body)) {
+            if (id === "group_overrides") continue; // canonicalized by the hub; matches() compares it directly
             if (latest.values[id] !== doc.values[id] && latest.values[id] !== value) throw new ConfigurationError("configuration_conflict");
+          }
+          if (body.group_overrides !== undefined && !sameOverrides(remote.group_overrides, body.group_overrides)) {
+            throw new ConfigurationError("configuration_conflict");
           }
           const refused = checkUpdate(latest, { ...update, revision: latest.revision });
           if (refused) throw refused;

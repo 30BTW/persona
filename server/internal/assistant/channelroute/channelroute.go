@@ -20,6 +20,7 @@ import (
 type Routing struct {
 	mode          channel.ThreadMode
 	legacyThreads bool
+	policy        *policyConfig
 }
 
 // For is the routing of the channel v with the saved thread mode configured.
@@ -51,6 +52,19 @@ func (k Keys) DirectChat() string { return k.directChat }
 
 // Keys are the route keys of the message m.
 func (r Routing) Keys(m channel.Message) Keys {
+	if r.policy != nil && m.GuestWindowRoute && r.policy.private != channel.PrivatePolicyPerChat {
+		// The full-session visitor anchor is an internal legacy mechanism. Under the target private policy it keeps
+		// the shipped empty-mode behavior (opaque thread primary rewritten to the stable direct-chat key); the
+		// per-chat policy already owns that key natively and must not collapse topics into the window.
+		return Routing{mode: "", legacyThreads: r.legacyThreads}.legacyKeys(m)
+	}
+	if r.policy != nil {
+		return r.policyKeys(m)
+	}
+	return r.legacyKeys(m)
+}
+
+func (r Routing) legacyKeys(m channel.Message) Keys {
 	legacy := strings.TrimSpace(m.Thread)
 	chatID, topicID := strings.TrimSpace(m.ChatID), strings.TrimSpace(m.TopicID)
 	kind := m.ChatKind.Known()

@@ -39,6 +39,22 @@ export type ChannelThreadMode = "channel_default" | "per_group_and_topic" | "per
 
 export const CHANNEL_THREAD_MODES: readonly ChannelThreadMode[] = ["channel_default", "per_group_and_topic", "per_topic", "per_chat_and_topic"];
 
+/** Private (direct chat) routing policy; mirrors channel.PrivatePolicy*. */
+export type ChannelPrivatePolicy = "target" | "per_chat";
+
+export const CHANNEL_PRIVATE_POLICIES: readonly ChannelPrivatePolicy[] = ["target", "per_chat"];
+
+/** Group chat routing policy; mirrors channel.GroupPolicy*. "message" and "shared" are the new shared-group modes. */
+export type ChannelGroupPolicy = "default" | "hybrid" | "topic" | "message" | "shared";
+
+export const CHANNEL_GROUP_POLICIES: readonly ChannelGroupPolicy[] = ["default", "hybrid", "topic", "message", "shared"];
+
+/** A per-group routing override keyed by the channel's stable chat id. */
+export interface ChannelGroupOverride {
+  chat_id: string;
+  group_policy: ChannelGroupPolicy;
+}
+
 /** Matches channel.MaxThreadIdleHours on the hub (10 years). 0 means the default 30-day timeout. */
 export const MAX_THREAD_IDLE_HOURS = 3650 * 24;
 
@@ -70,6 +86,12 @@ export interface Channel {
   target?: ChannelTarget;
   /** Group/topic routing mode when integrations_v2 is enabled; omitted on older hubs. */
   thread_mode?: ChannelThreadMode;
+  /** Orthogonal private-chat policy; present (possibly "target") on hubs that support the new routing config. */
+  private_policy?: ChannelPrivatePolicy;
+  /** Orthogonal group policy; present on hubs that support the new routing config. */
+  group_policy?: ChannelGroupPolicy;
+  /** Per-group overrides; sorted by chat id by the hub. */
+  group_overrides?: ChannelGroupOverride[];
   /** Inactivity timeout in hours before a routed group/topic starts a new conversation (0 = default 30 days). */
   thread_idle_hours?: number;
   /** Deterministic server-computed revision of committed writable channel routing state; omitted on older hubs. */
@@ -111,6 +133,9 @@ export interface ChannelUpdateBody {
   features?: Record<string, boolean>;
   thread_mode?: ChannelThreadMode;
   thread_idle_hours?: number;
+  private_policy?: ChannelPrivatePolicy;
+  group_policy?: ChannelGroupPolicy;
+  group_overrides?: ChannelGroupOverride[];
   /** Server-supplied revision for optimistic concurrency; omit when talking to older hubs without revision. */
   expected_revision?: string;
 }
@@ -129,6 +154,75 @@ export function normalizeThreadMode(mode?: string): ChannelThreadMode {
 /** Whether the hub advertised thread_mode support on this channel (older hubs omit it). */
 export function supportsThreadRouting(c: Pick<Channel, "thread_mode">): boolean {
   return typeof c.thread_mode === "string" && c.thread_mode.length > 0;
+}
+
+/** Whether the hub understands the orthogonal private/group policy fields (a hub before this feature omits them). */
+export function supportsRoutingPolicy(c: Pick<Channel, "private_policy" | "group_policy">): boolean {
+  return typeof c.private_policy === "string" && c.private_policy.length > 0
+    && typeof c.group_policy === "string" && c.group_policy.length > 0;
+}
+
+function normalizePrivatePolicy(value?: string): ChannelPrivatePolicy {
+  return value === "per_chat" ? "per_chat" : "target";
+}
+
+function normalizeGroupPolicy(value?: string): ChannelGroupPolicy {
+  if (value === "hybrid" || value === "topic" || value === "message" || value === "shared") return value;
+  return "default";
+}
+
+/**
+ * The orthogonal policy shown for a channel. New hubs send the fields (display-projected from the legacy mode when
+ * only thread_mode is stored); older hubs are mapped from thread_mode for read-only display. The two mappings are
+ * inverse for the four legacy combinations.
+ */
+export function routingPolicyFromChannel(c: Pick<Channel, "thread_mode" | "private_policy" | "group_policy" | "group_overrides">): {
+  privatePolicy: ChannelPrivatePolicy;
+  groupPolicy: ChannelGroupPolicy;
+  overrides: ChannelGroupOverride[];
+} {
+  if (supportsRoutingPolicy(c)) {
+    return {
+      privatePolicy: normalizePrivatePolicy(c.private_policy),
+      groupPolicy: normalizeGroupPolicy(c.group_policy),
+      overrides: Array.isArray(c.group_overrides) ? c.group_overrides.filter(
+        (o): o is ChannelGroupOverride => !!o && typeof o.chat_id === "string" && o.chat_id.length > 0,
+      ).map((o) => ({ chat_id: o.chat_id, group_policy: normalizeGroupPolicy(o.group_policy) })) : [],
+    };
+  }
+  return legacyThreadModeToPolicy(normalizeThreadMode(c.thread_mode));
+}
+
+/** Inverse of the four legacy thread_mode values. */
+export function legacyThreadModeToPolicy(mode: ChannelThreadMode): {
+  privatePolicy: ChannelPrivatePolicy;
+  groupPolicy: ChannelGroupPolicy;
+  overrides: ChannelGroupOverride[];
+} {
+  switch (mode) {
+    case "per_chat_and_topic":
+      return { privatePolicy: "per_chat", groupPolicy: "hybrid", overrides: [] };
+    case "per_group_and_topic":
+      return { privatePolicy: "target", groupPolicy: "hybrid", overrides: [] };
+    case "per_topic":
+      return { privatePolicy: "target", groupPolicy: "topic", overrides: [] };
+    default:
+      return { privatePolicy: "target", groupPolicy: "default", overrides: [] };
+  }
+}
+
+/** Projects an orthogonal policy onto the legacy thread_mode for clients and managers that only know the enum. */
+export function policyToThreadMode(privatePolicy: ChannelPrivatePolicy, groupPolicy: ChannelGroupPolicy): ChannelThreadMode {
+  if (privatePolicy === "per_chat") return "per_chat_and_topic";
+  switch (groupPolicy) {
+    case "hybrid":
+      return "per_group_and_topic";
+    case "topic":
+      return "per_topic";
+    default:
+      // message/shared have no exact legacy enum; per_group_and_topic is the closest shared-group projection.
+      return groupPolicy === "message" || groupPolicy === "shared" ? "per_group_and_topic" : "channel_default";
+  }
 }
 
 /** Whether hours is a valid thread_idle_hours value (0 = default 30 days, up to MAX_THREAD_IDLE_HOURS). */

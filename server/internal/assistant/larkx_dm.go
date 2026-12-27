@@ -118,7 +118,7 @@ func (r guestThreadRoute) inspect(_, _ string) larkxdm.GuestThreadSnapshot {
 		return larkxdm.GuestThreadSnapshot{}
 	}
 	p := s.chans.prefsForUpdate(larkxdm.Channel)
-	k, ttl := channelroute.For(r.view, p.ThreadMode).Keys(r.message), channelroute.ThreadIdleTTL(p.ThreadIdleHours)
+	k, ttl := channelroute.ForSaved(r.view, p.ThreadMode, p.PrivatePolicy, p.GroupPolicy, p.GroupOverrides).Keys(r.message), channelroute.ThreadIdleTTL(p.ThreadIdleHours)
 	return channelroute.NewGuestThreadSnapshot(
 		true, k.Primary(), s.chans.bindings.Generation(larkxdm.Channel),
 		channelroute.GuestOccupants(p.ThreadTopics, k, s.chans.clock().UTC(), ttl),
@@ -134,7 +134,7 @@ func (r guestThreadRoute) commit(snapshot larkxdm.GuestThreadSnapshot, machine, 
 		return false
 	}
 	p := s.chans.prefsForUpdate(id)
-	k, ttl := channelroute.For(r.view, p.ThreadMode).Keys(r.message), channelroute.ThreadIdleTTL(p.ThreadIdleHours)
+	k, ttl := channelroute.ForSaved(r.view, p.ThreadMode, p.PrivatePolicy, p.GroupPolicy, p.GroupOverrides).Keys(r.message), channelroute.ThreadIdleTTL(p.ThreadIdleHours)
 	current := channelroute.GuestOccupants(p.ThreadTopics, k, s.chans.clock().UTC(), ttl)
 	if channelroute.GuestOwnershipChanged(snapshot.Owners(), current) {
 		return false

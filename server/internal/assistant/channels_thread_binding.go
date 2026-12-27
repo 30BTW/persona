@@ -70,7 +70,7 @@ func (s *Service) resolveThreadBindingLocked(ctx context.Context, id string, m c
 	}
 	p := c.prefsForUpdate(id)
 	ref := threadBindingRef{channel: id, channelGeneration: c.bindings.Generation(id), idleTTL: channelroute.ThreadIdleTTL(p.ThreadIdleHours)}
-	keys := channelroute.For(v, p.ThreadMode).Keys(m)
+	keys := channelroute.ForSaved(v, p.ThreadMode, p.PrivatePolicy, p.GroupPolicy, p.GroupOverrides).Keys(m)
 	if keys.Primary() == "" {
 		return ref, nil
 	}

@@ -35,7 +35,7 @@ export function integrationSearchGroups(): SearchGroup[] {
     { tab: "integrations", group: t("settings-extensions.secrets_title"), anchor: "integrations" },
     { tab: "integrations", group: t("settings-extensions.market_title"), anchor: "", sub: "-market" },
     { tab: "integrations", group: t("settings-extensionmarket.manage_markets"), hint: t("settings-extensionmarket.token_optional"), anchor: "", sub: "-markets" },
-    ...["thread_mode", "thread_idle_hours"].map((field): SearchGroup => ({
+    ...["thread_mode", "private_policy", "group_policy", "thread_idle_hours"].map((field): SearchGroup => ({
       tab: "integrations",
       group: joinPath(t("settings-integrations.routing_title"), t(`settings-integrations.${field}_title`)),
       hint: field,

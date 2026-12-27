@@ -271,9 +271,16 @@ type View struct {
 	Target          *Target      `json:"target,omitempty"` // saved default destination, with the channel default when unset
 	ThreadMode      ThreadMode   `json:"thread_mode,omitempty"`
 	ThreadIdleHours int          `json:"thread_idle_hours,omitempty"`
-	Features        []Feature    `json:"features,omitempty"`
-	Revision        string       `json:"revision,omitempty"` // opaque version of the committed channel settings
-	Bind            Bind         `json:"bind"`
+	// PrivatePolicy and GroupPolicy are the orthogonal routing choices added alongside ThreadMode. Empty means the
+	// legacy thread_mode drives routing; older hubs ignore these unknown fields. channelroute.DisplayPolicy fills
+	// them for routing-capable channels so clients can tell a new hub from an older one; the stored prefs stay empty
+	// until an explicit policy write, keeping the legacy revision stable.
+	PrivatePolicy  string          `json:"private_policy,omitempty"`
+	GroupPolicy    string          `json:"group_policy,omitempty"`
+	GroupOverrides []GroupOverride `json:"group_overrides,omitempty"`
+	Features       []Feature       `json:"features,omitempty"`
+	Revision       string          `json:"revision,omitempty"` // opaque version of the committed channel settings
+	Bind           Bind            `json:"bind"`
 	// Surfaces are the app channel's ends (iOS, Mac, …), for people.
 	Surfaces    []string  `json:"surfaces,omitempty"`
 	LastEventAt time.Time `json:"last_event_at,omitzero"`

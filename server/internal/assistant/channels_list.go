@@ -127,7 +127,7 @@ func (s *Service) channelViewWithRevision(ctx context.Context, v channel.View) (
 		return channel.View{}, channelPrefs{}, errChannelsUnread
 	}
 	v = s.channelWithPrefs(ctx, v, prefs)
-	v.Revision = channelroute.Revision(v, prefs.RoutingVersion, prefs.Target, prefs.ThreadMode, prefs.ThreadIdleHours, prefs.Features)
+	v.Revision = channelroute.RevisionWithPolicy(v, prefs.RoutingVersion, prefs.Target, prefs.ThreadMode, prefs.ThreadIdleHours, prefs.Features, prefs.PrivatePolicy, prefs.GroupPolicy, prefs.GroupOverrides)
 	return v, prefs, nil
 }
 
@@ -156,6 +156,8 @@ func (s *Service) channelWithPrefs(ctx context.Context, v channel.View, prefs ch
 		v.Target = &t
 		v.ThreadMode = prefs.ThreadMode.ForDisplay(v.Capabilities.Threads)
 		v.ThreadIdleHours = prefs.ThreadIdleHours
+		v.PrivatePolicy, v.GroupPolicy, v.GroupOverrides = channelroute.DisplayRouting(
+			v.ThreadMode, prefs.PrivatePolicy, prefs.GroupPolicy, prefs.GroupOverrides)
 		if v.Kind == channel.KindIM {
 			features := prefs.Features
 			if features == nil {
@@ -248,30 +250,7 @@ func (s *Service) channelDetailFrom(ctx context.Context, read channelRead) chann
 
 func (r channelRead) targetOverride() *channel.TargetOverride {
 	v := r.view
-	if channelReadOnly(v) || v.Target == nil {
-		return nil
-	}
-	plugin := v.Source == channel.SourcePlugin && v.Installed
-	if mode := r.prefs.ThreadMode; plugin && mode != "" {
-		switch mode {
-		case channel.ThreadModePerGroupAndTopic:
-			return &channel.TargetOverride{Mode: channel.TargetOverrideGroupsAndTopics}
-		case channel.ThreadModePerTopic:
-			return &channel.TargetOverride{Mode: channel.TargetOverrideTopics}
-		case channel.ThreadModePerChatAndTopic:
-			return &channel.TargetOverride{Mode: channel.TargetOverrideChatsAndTopics}
-		default:
-			return nil
-		}
-	}
-	if hint := r.overrides[v.ID]; hint != nil {
-		return hint
-	}
-	// A missing map is an older manager. A map without an entry explicitly clears the transport hint.
-	if r.overrides == nil && plugin && v.Capabilities.Threads {
-		return &channel.TargetOverride{Mode: channel.TargetOverrideThreads}
-	}
-	return nil
+	return channelroute.TargetOverrideFor(v, r.prefs.ThreadMode, r.prefs.PrivatePolicy, r.prefs.GroupPolicy, r.prefs.GroupOverrides, r.overrides)
 }
 
 // isAssistantConversation: session on machine is one of the assistant's conversations, as the hub lists it.

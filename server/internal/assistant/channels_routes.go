@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/channelroute"
 	"github.com/nwverse/persona/server/internal/assistant/integrationscompat"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -211,11 +212,14 @@ func writeChannelReadError(w http.ResponseWriter, err error) {
 }
 
 type channelUpdate struct {
-	Enabled         *bool               `json:"enabled"`
-	Target          *channel.Target     `json:"target"`
-	ThreadMode      *channel.ThreadMode `json:"thread_mode"`
-	ThreadIdleHours *int                `json:"thread_idle_hours"`
-	Features        map[string]bool     `json:"features"`
+	Enabled         *bool                    `json:"enabled"`
+	Target          *channel.Target          `json:"target"`
+	ThreadMode      *channel.ThreadMode      `json:"thread_mode"`
+	ThreadIdleHours *int                     `json:"thread_idle_hours"`
+	PrivatePolicy   *string                  `json:"private_policy"`
+	GroupPolicy     *string                  `json:"group_policy"`
+	GroupOverrides  *[]channel.GroupOverride `json:"group_overrides"`
+	Features        map[string]bool          `json:"features"`
 }
 
 // updateChannel applies the app's changes: only what is given.
@@ -229,6 +233,7 @@ func (s *Service) updateChannel(ctx context.Context, v channel.View, enabled *bo
 // callbacks can take it.
 func (s *Service) updateChannelFields(ctx context.Context, v channel.View, in channelUpdate) error {
 	enabled, target, threadMode, threadIdleHours, features := in.Enabled, in.Target, in.ThreadMode, in.ThreadIdleHours, in.Features
+	privatePolicy, groupPolicy, groupOverrides := in.PrivatePolicy, in.GroupPolicy, in.GroupOverrides
 	l := s.botLang(ctx)
 	if target != nil {
 		if err := target.Check(); err != nil {
@@ -248,6 +253,9 @@ func (s *Service) updateChannelFields(ctx context.Context, v channel.View, in ch
 			return err
 		}
 	}
+	if err := channelroute.ValidatePolicyInput(privatePolicy, groupPolicy, groupOverrides); err != nil {
+		return err
+	}
 	known := map[string]bool{}
 	for _, f := range v.Features {
 		known[f.ID] = true
@@ -258,7 +266,7 @@ func (s *Service) updateChannelFields(ctx context.Context, v channel.View, in ch
 		}
 	}
 	if v.ID == channel.Feishu {
-		if threadMode != nil || threadIdleHours != nil {
+		if threadMode != nil || threadIdleHours != nil || privatePolicy != nil || groupPolicy != nil || groupOverrides != nil {
 			return errors.New("thread_mode and thread_idle_hours are only supported for extension channels")
 		}
 	} else if v.Source != channel.SourcePlugin {
@@ -293,11 +301,17 @@ func (s *Service) updateChannelFields(ctx context.Context, v channel.View, in ch
 			t.Title = ""
 			p.Target = &t
 		}
-		if threadMode != nil {
-			p.ThreadMode = *threadMode
-		}
 		if threadIdleHours != nil {
 			p.ThreadIdleHours = *threadIdleHours
+		}
+		if threadMode != nil || privatePolicy != nil || groupPolicy != nil || groupOverrides != nil {
+			projected, nextPrivate, nextGroup, nextOverrides, err := channelroute.ApplyRoutingUpdate(
+				threadMode, privatePolicy, groupPolicy, groupOverrides,
+				p.ThreadMode, p.PrivatePolicy, p.GroupPolicy, p.GroupOverrides)
+			if err != nil {
+				return err
+			}
+			p.ThreadMode, p.PrivatePolicy, p.GroupPolicy, p.GroupOverrides = projected, nextPrivate, nextGroup, nextOverrides
 		}
 		if len(features) > 0 {
 			if p.Features == nil {

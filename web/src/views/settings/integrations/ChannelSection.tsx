@@ -1,8 +1,10 @@
 // Channel state and unified v2 sections (merged Send-to + routing + features, conditional idle timeout presets,
 // L3 folded recent chats & capabilities) for IntegrationDetail (#14847 / #18077).
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { t } from "../../../i18n";
-import { capabilityText, settingsTarget, type ChannelDetail } from "../../../lib/channels";
+import {
+  capabilityText, routingPolicyFromChannel, settingsTarget, type ChannelDetail,
+} from "../../../lib/channels";
 import type { ConfigurationField } from "../../../lib/configuration/contract";
 import type { ConfigurationController, FormState } from "../../../lib/configuration/controller";
 import { ago } from "../../../lib/format";
@@ -13,6 +15,7 @@ import { ConfigurationFormView } from "../configuration/ConfigurationForm";
 import { Group, Row, SettingsHint, Switch } from "../SettingsParts";
 import type { ChannelController } from "../useChannelController";
 import { ChannelTargetControls } from "./ChannelControls";
+import { GroupOverridesEditor } from "./GroupOverridesEditor";
 import type { IntegrationTarget } from "./model";
 import { DisclosureRow } from "./primitives";
 
@@ -66,14 +69,29 @@ function renderRoutingFieldExtra(field: ConfigurationField, ctl: ConfigurationCo
   );
 }
 
-function ChannelRoutingForm({ routing }: { routing: NonNullable<ChannelController["routing"]> }) {
+function ChannelRoutingForm({ ctl, routing, detail }: { ctl: ChannelController; routing: NonNullable<ChannelController["routing"]>; detail: ChannelDetail }) {
   useEffect(routing.start, [routing]);
+  const state = useSyncExternalStore(routing.form.subscribe, routing.form.snapshot);
+  const policy = routingPolicyFromChannel(detail);
+  const showOverrides = typeof detail.private_policy === "string" && detail.private_policy.length > 0;
+  const overridesNode = showOverrides ? (
+    <GroupOverridesEditor
+      overrides={policy.overrides}
+      canWrite={routing.form.canWrite("group_policy")}
+      formBusy={!!state.busy}
+      externalBusy={!!ctl.busy}
+      save={async (next) => {
+        await ctl.change("routing", { group_overrides: next });
+      }}
+    />
+  ) : null;
   return (
     <ConfigurationFormView
       ctl={routing.form}
       embedded
       hideDefaultWhenAtDefault
       fieldExtra={renderRoutingFieldExtra}
+      afterFields={overridesNode}
       onReload={() => void routing.reload()}
     />
   );
@@ -203,7 +221,7 @@ export function ChannelDeliveryBlock({
 
           {showRouting && ctl.routing && (
             <fieldset className="min-w-0" data-channel-routing disabled={!!ctl.busy && ctl.busy !== "routing"}>
-              <ChannelRoutingForm key={ctl.routing.form.source.key} routing={ctl.routing} />
+              <ChannelRoutingForm key={ctl.routing.form.source.key} ctl={ctl} routing={ctl.routing} detail={d} />
             </fieldset>
           )}
 

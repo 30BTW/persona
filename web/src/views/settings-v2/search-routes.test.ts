@@ -93,7 +93,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
   ["integrations", { category: "integrations" }, [
     "", "mirrors", "mail", "lark-display", "sent", "inbox-sources", "inbox-todo-forward", "integrations",
     "meetings", "meeting-companion", "meeting-reminders", "recordings", "voice-dictation",
-    "configuration-channel-routing-feishu-thread_mode", "configuration-channel-routing-feishu-thread_idle_hours",
+    "configuration-channel-routing-feishu-thread_mode", "configuration-channel-routing-feishu-private_policy", "configuration-channel-routing-feishu-group_policy", "configuration-channel-routing-feishu-thread_idle_hours",
   ]],
 ];
 

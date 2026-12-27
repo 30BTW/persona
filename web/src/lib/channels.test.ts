@@ -3,6 +3,7 @@ import {
   canBind, capabilityText, channelOf, channelStateText, channelSubtitle,
   conversationChannel, isPolled, isValidThreadIdleHours, MAX_THREAD_IDLE_HOURS, normalizeThreadMode,
   settingsTarget, supportsThreadRouting, targetText, type Channel,
+  policyToThreadMode, routingPolicyFromChannel,
 } from "./channels";
 
 const ch = (c: Partial<Channel> & Pick<Channel, "id">): Channel => ({
@@ -102,5 +103,37 @@ describe("where a message came from", () => {
     expect(isValidThreadIdleHours(-1)).toBe(false);
     expect(isValidThreadIdleHours(1.5)).toBe(false);
     expect(isValidThreadIdleHours(MAX_THREAD_IDLE_HOURS + 1)).toBe(false);
+  });
+
+  it("maps the orthogonal routing policy to and from the legacy thread_mode losslessly", () => {
+    const legacy = [
+      ["channel_default", "target", "default"],
+      ["per_group_and_topic", "target", "hybrid"],
+      ["per_topic", "target", "topic"],
+      ["per_chat_and_topic", "per_chat", "hybrid"],
+    ] as const;
+    for (const [mode, privatePolicy, groupPolicy] of legacy) {
+      expect(policyToThreadMode(privatePolicy, groupPolicy)).toBe(mode);
+      const fromLegacy = routingPolicyFromChannel({ thread_mode: mode });
+      expect(fromLegacy.privatePolicy).toBe(privatePolicy);
+      expect(fromLegacy.groupPolicy).toBe(groupPolicy);
+      expect(fromLegacy.overrides).toEqual([]);
+    }
+    // New hub fields win over the legacy enum; unknown values fall back to safe defaults.
+    expect(routingPolicyFromChannel({
+      thread_mode: "per_topic",
+      private_policy: "per_chat",
+      group_policy: "message",
+      group_overrides: [{ chat_id: "oc_1", group_policy: "shared" }],
+    })).toEqual({
+      privatePolicy: "per_chat",
+      groupPolicy: "message",
+      overrides: [{ chat_id: "oc_1", group_policy: "shared" }],
+    });
+    expect(routingPolicyFromChannel({ private_policy: "weird" as never, group_policy: "weird" as never }))
+      .toEqual({ privatePolicy: "target", groupPolicy: "default", overrides: [] });
+    // message/shared project to the closest legacy group mode but stay distinct on read.
+    expect(policyToThreadMode("target", "message")).toBe("per_group_and_topic");
+    expect(policyToThreadMode("target", "shared")).toBe("per_group_and_topic");
   });
 });

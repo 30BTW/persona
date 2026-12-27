@@ -31550,8 +31550,22 @@ def _channel_view(c, manager):
         return c
     prefs = CHANNEL_ROUTING.get((manager, c["id"]), {})
     inherit_topics = MANAGER_INTEGRATIONS_V2.get(manager, INTEGRATIONS_V2_DEFAULT) and c["capabilities"].get("threads")
-    return dict(c, thread_mode=prefs.get("thread_mode", "per_topic" if inherit_topics else "channel_default"),
-                **({"thread_idle_hours": prefs["thread_idle_hours"]} if prefs.get("thread_idle_hours") else {}))
+    mode = prefs.get("thread_mode", "per_topic" if inherit_topics else "channel_default")
+    view = dict(c, thread_mode=mode)
+    if prefs.get("private_policy") or prefs.get("group_policy") or prefs.get("group_overrides"):
+        view.update({k: prefs[k] for k in ("private_policy", "group_policy", "group_overrides") if k in prefs})
+    else:
+        # New hubs project the orthogonal policy from the legacy enum for the Settings form.
+        projected = {
+            "channel_default": ("target", "default"),
+            "per_group_and_topic": ("target", "hybrid"),
+            "per_topic": ("target", "topic"),
+            "per_chat_and_topic": ("per_chat", "hybrid"),
+        }.get(mode, ("target", "default"))
+        view["private_policy"], view["group_policy"] = projected
+    if prefs.get("thread_idle_hours"):
+        view["thread_idle_hours"] = prefs["thread_idle_hours"]
+    return view
 
 
 def _channel_detail(c, manager):
@@ -31591,14 +31605,41 @@ def channels_route(handler, p, body):
     if c.get("read_only") or c["source"] == "market":
         return handler.send_json({"error": c["name"] + " 不在这里设置", "code": "read_only"}, 409) or True
     if rest == [] and method == "PUT":
-        routing = {k: req[k] for k in ("thread_mode", "thread_idle_hours")
+        routing = {k: req[k] for k in ("thread_mode", "thread_idle_hours", "private_policy", "group_policy", "group_overrides")
                    if req.get(k) is not None and not os.environ.get("MOCK_LEGACY_HUB")}
         if routing and c["source"] != "plugin":
             return handler.send_json({"error": "Routing requires an extension channel", "code": "invalid"}, 400) or True
         if "thread_mode" in routing and routing["thread_mode"] not in ("channel_default", "per_group_and_topic", "per_topic", "per_chat_and_topic"):
             return handler.send_json({"error": "Invalid thread_mode", "code": "invalid"}, 400) or True
+        if "private_policy" in routing and routing["private_policy"] not in ("target", "per_chat"):
+            return handler.send_json({"error": "Invalid private_policy", "code": "invalid"}, 400) or True
+        if "group_policy" in routing and routing["group_policy"] not in ("default", "hybrid", "topic", "message", "shared"):
+            return handler.send_json({"error": "Invalid group_policy", "code": "invalid"}, 400) or True
+        if "group_overrides" in routing:
+            overrides = routing["group_overrides"]
+            if not isinstance(overrides, list) or len(overrides) > 100 or any(
+                not isinstance(o, dict)
+                or not isinstance(o.get("chat_id"), str) or not o["chat_id"].strip() or len(o["chat_id"]) > 256
+                or o.get("group_policy") not in ("default", "hybrid", "topic", "message", "shared")
+                for o in overrides
+            ):
+                return handler.send_json({"error": "Invalid group_overrides", "code": "invalid"}, 400) or True
+            seen = {}
+            for o in overrides:
+                seen[o["chat_id"].strip()] = o["group_policy"]
+            routing["group_overrides"] = [{"chat_id": chat, "group_policy": policy} for chat, policy in sorted(seen.items())]
         if "thread_idle_hours" in routing and (type(routing["thread_idle_hours"]) is not int or not 0 <= routing["thread_idle_hours"] <= 87600):
             return handler.send_json({"error": "Invalid thread_idle_hours", "code": "invalid"}, 400) or True
+        if any(k in routing for k in ("private_policy", "group_policy", "group_overrides")):
+            # The hub projects the legacy enum from the orthogonal policy so older managers keep working.
+            private = routing.get("private_policy") or CHANNEL_ROUTING.get((manager, c["id"]), {}).get("private_policy") or "target"
+            group = routing.get("group_policy") or CHANNEL_ROUTING.get((manager, c["id"]), {}).get("group_policy") or "default"
+            routing["thread_mode"] = (
+                "per_chat_and_topic" if private == "per_chat" else
+                "per_topic" if group == "topic" else
+                "per_group_and_topic" if group in ("hybrid", "message", "shared") else
+                "channel_default"
+            )
         if "enabled" in req:
             c["enabled"] = bool(req["enabled"])
             c["state"] = "disabled" if not c["enabled"] else ("connected" if c.get("account") else "not_connected")
