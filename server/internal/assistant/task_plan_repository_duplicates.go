@@ -4,16 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchmatch"
 	"github.com/nwverse/persona/server/internal/assistant/duphints"
+	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/sceneuse"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -28,136 +31,166 @@ func planRepositoryReferences(t PlanTask) (map[string]bool, error) {
 	return repository.PlanReferences(t.Title + "\n" + t.Goal + "\n" + t.Prompt)
 }
 
-// previewPlanParents reads the relationship signals before the normal plan can save a card or dispatch.
 func (s *Service) previewPlanParents(ctx context.Context, machine, self string, tasks []PlanTask) (string, error) {
-	result := make([]assistantwire.ParentPreview, len(tasks))
-	refs := make([]map[string]bool, len(tasks))
-	var needsCandidates, needsLinks bool
-	for i, task := range tasks {
-		result[i].TaskNumber = i + 1
-		result[i].PartOf = wireids.TodoID(strings.TrimSpace(task.PartOf))
-		if task.ReuseTodo != "" || strings.TrimSpace(task.Continues) != "" || result[i].PartOf != "" {
-			continue
-		}
-		links, err := planRepositoryReferences(task)
-		if err != nil {
-			return "", fmt.Errorf("task %d: %w", i+1, err)
-		}
-		refs[i] = links
-		needsCandidates = true
-		needsLinks = needsLinks || len(links) > 0
-	}
-	if needsCandidates {
-		if err := s.findPlanParents(ctx, machine, self, tasks, refs, needsLinks, result); err != nil {
-			return "", fmt.Errorf("verify parent candidate visibility: %w; nothing was dispatched", err)
-		}
-	}
-	return dispatchmatch.ParentPreviewReceipt(result)
+	return dispatchmatch.PreviewPlanParents(len(tasks),
+		func(i int) (string, string, string) { return tasks[i].ReuseTodo, tasks[i].Continues, tasks[i].PartOf },
+		func(i int) (map[string]bool, error) { return planRepositoryReferences(tasks[i]) },
+		func(refs []map[string]bool, needsLinks bool, result []assistantwire.ParentPreview) error {
+			return s.findPlanParents(ctx, machine, self, tasks, refs, needsLinks, result)
+		})
 }
 
 func (s *Service) findPlanParents(ctx context.Context, machine, self string, tasks []PlanTask, refs []map[string]bool, needsLinks bool, result []assistantwire.ParentPreview) error {
 	if self == "" {
 		return nil
 	}
+	now, wantParents := time.Now(), slices.ContainsFunc(refs, func(r map[string]bool) bool { return r != nil })
 	current, _ := s.todoOfSession(ctx, machine, self)
-	request := s.briefOrigin(ctx, machine, self).Request
-	isHost := s.hostDirs(ctx)
-	isLeader := s.supervisionRoleOf(ctx, self).IsLeader()
-	// Match within the caller's task scope. Follow only part_of to a root within that same scope.
-	book := map[string]Todo{}
-	s.todos.mu.RLock()
+	isHost, isLeader := s.hostDirs(ctx), s.supervisionRoleOf(ctx, self).IsLeader()
+	book, parents, openAgents, latestDone := map[string]Todo{}, map[string]string{}, map[[2]string]bool{}, map[[2]string]time.Time{}
 	var matchIDs []string
+	var recentTodos []Todo
+	s.todos.mu.RLock()
+	for key, tid := range s.todos.activeBySession {
+		if t := s.todos.todos[tid]; t != nil && (t.DoneAt == nil || t.followUpStartFailed()) {
+			openAgents[key] = true
+		}
+	}
 	for id, todo := range s.todos.todos {
+		if todo.DoneAt != nil && !todo.failedStart() {
+			for _, a := range todo.Agents {
+				if a.DismissedAt == nil && a.StartError == "" && a.MachineID != "" && a.SessionID != "" {
+					if key := [2]string{a.MachineID, a.SessionID}; todo.DoneAt.After(latestDone[key]) {
+						latestDone[key] = *todo.DoneAt
+					}
+				}
+			}
+		}
 		if todo.Cancelled() {
 			continue
 		}
-		supervisor := supervisorOf(*todo)
-		owned := id == current.ID || todo.Origin == self || supervisor == self ||
-			(supervisor == "" && todo.DirectionID == self && isLeader)
-		if owned || (todo.Origin == "" && supervisor == "" && todo.DirectionID == "") {
-			book[id] = copyTodoLocked(todo)
+		sup := supervisorOf(*todo)
+		owned := id == current.ID || todo.Origin == self || sup == self || (sup == "" && todo.DirectionID == self && isLeader)
+		if owned || (todo.Origin == "" && sup == "" && todo.DirectionID == "") {
+			book[id], parents[id] = copyTodoLocked(todo), todo.PartOf
 		}
 		if owned {
 			matchIDs = append(matchIDs, id)
+			if todo.DoneAt != nil && !todo.failedStart() && todo.Supervision != nil && todo.Supervision.state(*todo) == reviewAccepted && now.Sub(*todo.DoneAt) <= dispatchRecentClose {
+				recentTodos = append(recentTodos, book[id])
+			}
 		}
 	}
 	s.todos.mu.RUnlock()
 	slices.Sort(matchIDs)
+	var request *BriefRequest
 	var selected map[string]bool
 	var batch map[string]*taskBrief
-	if request != nil && request.MessageID != "" && request.Conversation != "" {
-		links := s.briefLinksNow()
-		selected = records.ConversationTodos(matchIDs, current.ID, request.Conversation, links.Of, links.Convs)
-		var err error
-		batch, err = links.history.Batch(ctx, &s.tbriefs.mu, links.hot, links.Of, selected)
-		if err != nil {
-			return err
-		}
-	}
-	candidates := make([][]assistantwire.ParentCandidate, len(tasks))
-	checkIDs := map[string]bool{}
-	for _, id := range matchIDs {
-		todo := book[id]
-		root := planParentRoot(book, todo)
-		if root == "" {
-			continue
-		}
-		var links []string
-		if needsLinks {
-			links, _ = s.savedPlanRepositoryLinks(ctx, id) // A missing signal cannot turn into a suggestion.
-			slices.Sort(links)
-		}
-		var source string
-		if id == current.ID {
-			source = "Source session is bound to this open task."
-		} else if selected[id] {
-			if brief, ok := s.briefFrom(id, batch); ok && brief.Request != nil &&
-				brief.Request.Conversation == request.Conversation && brief.Request.MessageID == request.MessageID {
-				source = "Task brief cites the same owner message."
+	if wantParents {
+		if request = s.briefOrigin(ctx, machine, self).Request; request != nil && request.MessageID != "" && request.Conversation != "" {
+			links := s.briefLinksNow()
+			selected = records.ConversationTodos(matchIDs, current.ID, request.Conversation, links.Of, links.Convs)
+			var err error
+			if batch, err = links.history.Batch(ctx, &s.tbriefs.mu, links.hot, links.Of, selected); err != nil {
+				return err
 			}
 		}
-		for i, task := range tasks {
-			if refs[i] == nil || slices.Contains(cleanIDs(task.After), root) {
-				continue
+	}
+	var recList []dispatchmatch.RecentTodoRecord
+	if len(recentTodos) > 0 {
+		stages := s.todoStages(ctx)
+		for _, todo := range recentTodos {
+			var links []dispatchmatch.RecentAgentLink
+			for _, a := range todo.Agents {
+				if a.DismissedAt == nil && a.StartError == "" {
+					links = append(links, dispatchmatch.NewRecentAgentLink(a.MachineID, a.SessionID, a.Cwd, a.LinkedAt))
+				}
 			}
-			similar, sameDir := duphints.SimilarTodoTitle(dupTask(task), dupTodo(&todo), isHost)
-			evidence := dispatchmatch.ParentSignals(source, links, refs[i], todo.DoneAt == nil && similar, sameDir)
-			if len(evidence) == 0 {
-				continue
-			}
-			candidates[i] = append(candidates[i], assistantwire.ParentCandidate{
-				TodoID: wireids.TodoID(id), Title: todo.Title, SuggestedPartOf: wireids.TodoID(root), Evidence: evidence,
-			})
-			checkIDs[id], checkIDs[root] = true, true
+			recList = append(recList, dispatchmatch.NewRecentTodoRecord(wireids.TodoID(todo.ID), todo.Title, *todo.DoneAt, stages[todo.ID].Readonly, links))
 		}
 	}
-	if len(checkIDs) == 0 {
-		return nil
-	}
-	visible, err := s.todoVerdictsReadFor(ctx, slices.Sorted(maps.Keys(checkIDs)), nil, nil, func(policy sceneuse.TrackPolicy) bool { return policy.DeniesMainRead() })
-	if err != nil {
-		return err
-	}
-	for i, matches := range candidates {
-		result[i].ParentCandidates = dispatchmatch.SelectParents(matches, func(id wireids.TodoID) bool {
-			return visible[string(id)] == todoShown
-		})
-		result[i].ConfirmParent = len(result[i].ParentCandidates) > 0
-	}
-	return nil
-}
-
-func planParentRoot(book map[string]Todo, todo Todo) string {
-	for hops := 0; hops < len(book); hops++ {
-		if todo.PartOf == "" {
-			return todo.ID
-		}
-		todo = book[todo.PartOf]
-		if todo.ID == "" {
+	return dispatchmatch.RunParentPreview(len(tasks), refs, dispatchmatch.NewParentPreviewHost(
+		wantParents, needsLinks, current.ID, matchIDs, parents,
+		func(id string) string { return book[id].Title },
+		func(id string) bool { return book[id].DoneAt != nil },
+		func(id string) []string { l, _ := s.savedPlanRepositoryLinks(ctx, id); return l },
+		func(id string) string {
+			if id == current.ID {
+				return "Source session is bound to this open task."
+			}
+			if selected[id] {
+				if brief, ok := s.briefFrom(id, batch); ok && brief.Request != nil && brief.Request.Conversation == request.Conversation && brief.Request.MessageID == request.MessageID {
+					return "Task brief cites the same owner message."
+				}
+			}
 			return ""
-		}
-	}
-	return ""
+		},
+		func(i int, root string) bool { return slices.Contains(cleanIDs(tasks[i].After), root) },
+		func(i int, id string) (bool, bool) {
+			t := book[id]
+			return duphints.SimilarTodoTitle(dupTask(tasks[i]), dupTodo(&t), isHost)
+		},
+		recList,
+		func(ids []string) (map[string]bool, error) {
+			v, err := s.todoVerdictsReadFor(ctx, ids, nil, nil, func(p sceneuse.TrackPolicy) bool { return p.DeniesMainRead() })
+			out := make(map[string]bool, len(v))
+			for id, verdict := range v {
+				out[id] = verdict == todoShown
+			}
+			return out, err
+		},
+		func() []dispatchmatch.RecentWorkerTask {
+			out := make([]dispatchmatch.RecentWorkerTask, len(tasks))
+			for i, t := range tasks {
+				mode, dir := dispatchmatch.EffectiveWorkspaceDir(t.Cwd, t.Workspace)
+				agy := ""
+				if t.AgyMode != nil {
+					agy = *t.AgyMode
+				}
+				bc, err := t.BoundaryConstraints.Normalize()
+				if err != nil {
+					continue
+				}
+				var tier *assistantwire.ModelTier
+				if strings.TrimSpace(t.Tier) != "" {
+					if _, rt, found, err := s.models().RolePolicy(ctx, t.Tier); err == nil && found {
+						tier = &rt
+					}
+				}
+				out[i] = dispatchmatch.NewRecentWorkerTask(placementrank.NormalizeAutoMachine(t.Machine), dir, mode, t.ReuseTodo, t.Continues).
+					WithLifecycle(t.Role, t.TaskType, t.OwnerStep, t.Pool, agy, len(cleanIDs(t.After)), t.RolePipeline != nil && t.RolePipeline.Enabled, t.DelegatedReadScopes != nil).
+					WithExecution(t.Readonly, t.Runtime, t.Launcher, t.Channel, t.Model, t.Host, t.Permission, t.Capability, bc).
+					WithPlacement(t.PlacementConstraints).WithTier(t.Tier, tier)
+			}
+			return out
+		},
+		func() dispatchmatch.RecentWorkerProbe {
+			devs, hubID, callerSpace := s.devices(ctx), s.settings(ctx).MachineID, s.agentCallerSpace(ctx, machine, self)
+			return dispatchmatch.NewRecentWorkerProbe(openAgents, latestDone,
+				func(mid string) (Device, bool) {
+					if d, ok := machineNamed(devs, mid); ok {
+						return d, true
+					}
+					return machineNamed(devs, s.canonical(mid))
+				},
+				func(d Device) bool { return d.Kind == "local" || d.ID == hubID },
+				func(mid string) []proto.Session { l, _ := s.sessions(ctx, mid); return l }, sessionNamesID,
+				func(d Device, sess proto.Session) bool {
+					ts := runSpace(sess)
+					if ts != "" && ts != callerSpace && s.trackPolicy(ctx, ts).DeniesMainRead() {
+						return false
+					}
+					if ts != callerSpace && !s.custodyAuthorize(ctx, machine, self, d.ID, sess.SessionID, ts, custody.ActionSend()).Allows() {
+						return false
+					}
+					return s.outboundGate().WorkspaceSend(ctx, machine, self, d.ID, sess.SessionID) &&
+						s.externalSessionRefusal(ctx, self, d, sess) == nil && s.leadTakeAllowed(ctx, self, d, sess) == nil
+				},
+				func(mid, sid string) *proto.BoundaryConstraints { return s.sessionBoundaryConstraints(ctx, mid, sid) },
+				contextFull, stoppedAgent, isHost, func(a, b string) bool { return s.samePlanScopeMachine(ctx, a, b) })
+		},
+		func() time.Time { return now }, dispatchRecentClose,
+	), result)
 }
 
 // checkPlanRepositoryDuplicates uses saved associations only, never the legacy
@@ -186,11 +219,8 @@ func (s *Service) checkPlanRepositoryDuplicatesAll(ctx context.Context, tasks []
 func (s *Service) scanPlanRepositoryDuplicates(ctx context.Context, tasks []PlanTask, skip map[int]bool, modelLed, collectAll bool) ([]string, []planOverlapConflict, error) {
 	var warnings []string
 	var foundConflicts []planOverlapConflict
-	type linkedTodo struct {
-		todo Todo
-		refs []string
-	}
-	var linked []linkedTodo
+	var openTodos []Todo
+	var linked []dispatchmatch.LinkedRepoTodo
 	loaded := false
 	for i := range tasks {
 		t := &tasks[i]
@@ -207,104 +237,60 @@ func (s *Service) scanPlanRepositoryDuplicates(ctx context.Context, tasks []Plan
 			}
 			continue
 		}
-		distinct := map[string]bool{}
-		for j := range t.DistinctFrom {
-			d := &t.DistinctFrom[j]
-			d.TodoID, d.Reason = strings.TrimSpace(d.TodoID), strings.TrimSpace(d.Reason)
-			if d.TodoID == "" || d.Reason == "" || distinct[d.TodoID] {
-				return nil, nil, fmt.Errorf("task %d: distinct_from for todo_id %q needs a unique todo_id and a nonempty reason", i+1, d.TodoID)
-			}
-			distinct[d.TodoID] = true
+		distinct, err := dispatchmatch.NormalizeDistinctReasons(i+1, len(t.DistinctFrom),
+			func(j int) (string, string) { return t.DistinctFrom[j].TodoID, t.DistinctFrom[j].Reason },
+			func(j int, id, reason string) { t.DistinctFrom[j].TodoID, t.DistinctFrom[j].Reason = id, reason })
+		if err != nil {
+			return nil, nil, err
 		}
 		if len(refs) == 0 {
 			continue
 		}
 		if !loaded {
 			s.todos.mu.RLock()
-			var open []Todo
 			for _, todo := range s.todos.todos {
 				if todo.DoneAt == nil && !todo.Cancelled() {
-					open = append(open, copyTodoLocked(todo))
+					openTodos = append(openTodos, copyTodoLocked(todo))
 				}
 			}
 			s.todos.mu.RUnlock()
-			slices.SortFunc(open, func(a, b Todo) int { return strings.Compare(a.ID, b.ID) })
-			for _, todo := range open {
+			slices.SortFunc(openTodos, func(a, b Todo) int { return strings.Compare(a.ID, b.ID) })
+			for _, todo := range openTodos {
 				links, err := s.savedPlanRepositoryLinks(ctx, todo.ID)
 				if err != nil {
 					return nil, nil, fmt.Errorf("task %d: %w; nothing was dispatched", i+1, err)
 				}
-				linked = append(linked, linkedTodo{todo: todo, refs: links})
+				linked = append(linked, dispatchmatch.NewLinkedRepoTodo(todo.ID, todo.Title, links))
 			}
 			loaded = true
 		}
-		var conflicts []string
-		var firstConflict Todo
-		var extraConflictIDs []wireids.TodoID
-		for _, row := range linked {
-			var shared []string
-			for _, ref := range row.refs {
-				if refs[ref] {
-					shared = append(shared, ref)
-				}
-			}
-			if len(shared) == 0 {
-				continue
-			}
-			if distinct[row.todo.ID] {
-				delete(distinct, row.todo.ID)
-				continue
-			}
-			if firstConflict.ID == "" {
-				firstConflict = row.todo
-			} else {
-				extraConflictIDs = append(extraConflictIDs, wireids.TodoID(row.todo.ID))
-			}
-			conflicts = append(conflicts, fmt.Sprintf("to-do %s (%q): %s", row.todo.ID, row.todo.Title, strings.Join(shared, ", ")))
+		conflicts, firstIdx, extraConflictIDs := dispatchmatch.MatchRepositoryDuplicates(linked, refs, distinct)
+		if len(conflicts) == 0 {
+			continue
 		}
-		if len(conflicts) != 0 {
-			if modelLed {
-				label := fmt.Sprintf("task %d (%s)", i+1, t.Title)
-				if strings.TrimSpace(t.Title) == "" {
-					label = fmt.Sprintf("task %d", i+1)
+		if modelLed {
+			for _, c := range conflicts {
+				if !slices.Contains(t.RepositoryDuplicateWarnings, c) {
+					t.RepositoryDuplicateWarnings = append(t.RepositoryDuplicateWarnings, c)
 				}
-				warn := fmt.Sprintf("Advisory: %s references repository links already bound to open %s.",
-					label, strings.Join(conflicts, "; "))
-				for _, c := range conflicts {
-					if !slices.Contains(t.RepositoryDuplicateWarnings, c) {
-						t.RepositoryDuplicateWarnings = append(t.RepositoryDuplicateWarnings, c)
-					}
-				}
-				warnings = append(warnings, warn)
-				continue
 			}
-			ovErr := dispatchOverlap{
-				error: fmt.Errorf("task %d (%s): repository references already belong to open %s. For the same work, send to its Agent with agent_send if available, or use continues "+
-					"with continues_why, or todo_id, naming that to-do; do not create another one. For different work, give "+
-					"distinct_from: [{\"todo_id\":\"<existing to-do>\",\"reason\":\"<why this is separate work>\"}] for every "+
-					"conflicting to-do; the reasons are kept in the new task's brief. Nothing was dispatched",
-					i+1, t.Title, strings.Join(conflicts, "; ")),
-				todoID:    firstConflict.ID,
-				todoTitle: firstConflict.Title,
-				taskIndex: i,
-				certainty: assistantwire.PlanOverlapCertaintySuspected,
-				todoState: s.todoOverlapState(ctx, firstConflict),
-			}
-			conflict := planOverlapConflict{
-				taskIndex:  i,
-				certainty:  assistantwire.PlanOverlapCertaintySuspected,
-				todo:       wireids.TodoID(firstConflict.ID),
-				extraTodos: extraConflictIDs,
-				todoTitle:  firstConflict.Title,
-				todoURL:    s.planOverlapTodoURL(ctx, firstConflict.ID),
-				todoState:  ovErr.todoState,
-				err:        ovErr,
-			}
-			if !collectAll {
-				return nil, []planOverlapConflict{conflict}, nil
-			}
-			foundConflicts = append(foundConflicts, conflict)
+			warnings = append(warnings, dispatchmatch.FormatRepositoryDuplicateWarning(i+1, t.Title, conflicts))
+			continue
 		}
+		firstConflict := openTodos[firstIdx]
+		ovErr := dispatchOverlap{
+			error: dispatchmatch.FormatRepositoryDuplicateRefusal(i+1, t.Title, conflicts), todoID: firstConflict.ID,
+			todoTitle: firstConflict.Title, taskIndex: i, certainty: assistantwire.PlanOverlapCertaintySuspected, todoState: s.todoOverlapState(ctx, firstConflict),
+		}
+		conflict := planOverlapConflict{
+			taskIndex: i, certainty: assistantwire.PlanOverlapCertaintySuspected, todo: wireids.TodoID(firstConflict.ID),
+			extraTodos: extraConflictIDs, todoTitle: firstConflict.Title, todoURL: s.planOverlapTodoURL(ctx, firstConflict.ID),
+			todoState: ovErr.todoState, err: ovErr,
+		}
+		if !collectAll {
+			return nil, []planOverlapConflict{conflict}, nil
+		}
+		foundConflicts = append(foundConflicts, conflict)
 	}
 	return warnings, foundConflicts, nil
 }

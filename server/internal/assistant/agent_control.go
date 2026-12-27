@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -20,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/matter/gate"
 	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/sceneuse"
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
@@ -439,6 +439,8 @@ type adoptionOptions struct {
 	govern        bool
 	update, quiet bool
 	role          string
+	partOf        string
+	createOnly    bool
 	contract      *taskContract // set by agent_supervise, including when both options were omitted
 	recipient     *outboundonce.Recipient
 }
@@ -469,12 +471,20 @@ func (s *Service) adoptAgentFor(ctx context.Context, self, supervisor string, am
 	if err := opts.recipient.CheckTask(t.ID); err != nil {
 		return Todo{}, false, err
 	}
+	if opts.createOnly {
+		if err := taskapp.CheckSendTaskPreconditions(agentLabel(c), c, stoppedAgent(c), open, true, false); err != nil {
+			return Todo{}, false, err
+		}
+	}
 	if open {
 		take := opts.govern && supervisorOf(t) != self
 		if take && !s.governsSpaceTask(ctx, self, t) {
 			return Todo{}, false, errors.New("the task is outside this supervisor's authority")
 		}
 		if err := othersTask(c, t, self); err != nil && !take {
+			return Todo{}, false, err
+		}
+		if err := taskapp.CheckSendTaskOpenPartOf(agentLabel(c), opts.partOf, t.PartOf, false); err != nil {
 			return Todo{}, false, err
 		}
 		if opts.role == roleLeader {
@@ -534,6 +544,7 @@ func (s *Service) adoptAgentFor(ctx context.Context, self, supervisor string, am
 	}
 	title, retitle := s.adoptedTitle(ctx, c, title, prompt)
 	row := s.newTaskTodoRow(ctx, "todo_"+randomHex(8), title, notes, self, "", "", "", "", "")
+	row.PartOf = opts.partOf
 	row.Quiet = opts.quiet || row.Quiet
 	if seat, _ := s.activeSupervisor(ctx, supervisor); seat.IsDirection() {
 		row.DirectionID = supervisor
@@ -646,57 +657,58 @@ type sendTask struct {
 	Title         string   `json:"title"`
 	DoneWhen      []string `json:"done_when"`
 	ExpectMinutes int      `json:"expect_minutes"`
+	PartOf        string   `json:"part_of,omitempty"`
+	CreateOnly    bool     `json:"create_only,omitempty"`
 }
 
-// givenTask is agent_send's task as sent, nil for a reply (#3386): left out, null, or an object of only title,
 func givenTask(raw json.RawMessage) *sendTask {
-	if len(raw) == 0 || string(raw) == "null" {
+	title, doneWhen, expect, partOf, createOnly, ok := taskapp.DecodeSendTask(raw, cleanDoneWhen)
+	if !ok {
 		return nil
 	}
-	var t sendTask
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&t); err == nil && t.none() {
-		return nil
-	}
-	return &t
+	return &sendTask{Title: title, DoneWhen: doneWhen, ExpectMinutes: expect, PartOf: partOf, CreateOnly: createOnly}
 }
 
-// none: task has only blank fields (no title, no non-blank done_when, no expect_minutes above 0); any real value in one
-func (t sendTask) none() bool {
-	return strings.TrimSpace(t.Title) == "" && len(cleanDoneWhen(t.DoneWhen)) == 0 && t.ExpectMinutes <= 0
-}
-
-// handedTask is the task agent_send with a task put the agent on: made now, or self's own that it worked for already
 type handedTask struct {
-	todo       Todo
-	made       bool
-	self       string
-	supervisor string
-	task       sendTask
-	// wake: its card's (taskCard), wakeResumed when the agent was closed and the message resumes it
+	todo          Todo
+	made          bool
+	self          string
+	supervisor    string
+	task          sendTask
 	wake          string
-	run           SessionRef // the agent the text goes to, which its routed line names (#10465)
+	run           SessionRef
 	otherWorkNote string
 }
 
-// sendTaskAllowed refuses agent_send's task before anything is sent: an agent working for the user's own todo or
 func (s *Service) sendTaskAllowed(ctx context.Context, self string, am Device, c proto.Session, task sendTask, text string) error {
 	if exitText(text) {
 		return fmt.Errorf("%s closes the agent, it hands it no work: send it without task", strings.TrimSpace(text))
-	}
-	if err := s.leadTakeAllowed(ctx, self, am, c); err != nil {
-		return fmt.Errorf("%w; nothing was sent", err)
 	}
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return err
 	}
 	t, ok := s.openTodoOfAgent(am.ID, c.SessionID)
+	if err := taskapp.CheckSendTaskPreconditions(agentLabel(c), c, stoppedAgent(c), ok, task.CreateOnly, true); err != nil {
+		return err
+	}
+	if err := s.leadTakeAllowed(ctx, self, am, c); err != nil {
+		return fmt.Errorf("%w; nothing was sent", err)
+	}
+	err := taskapp.CheckSendTaskPartOf(task.PartOf, func(id string) (bool, error) {
+		vis, verr := s.todoVerdictsReadFor(ctx, []string{id}, nil, nil, func(p sceneuse.TrackPolicy) bool { return p.DeniesMainRead() })
+		return vis[id] == todoShown, verr
+	}, func(id string) error { _, cerr := s.checkPieces("", pieceEdit{PartOf: &id}); return cerr })
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return nil
 	}
 	if err := othersTask(c, t, self); err != nil && !s.governsSpaceTask(ctx, self, t) {
 		return fmt.Errorf("%w; nothing was sent (send it without task to only send it)", err)
+	}
+	if err := taskapp.CheckSendTaskOpenPartOf(agentLabel(c), task.PartOf, t.PartOf, true); err != nil {
+		return err
 	}
 	if s.modelLedOrchestration(ctx) {
 		return nil
@@ -739,12 +751,8 @@ func exitRefused(c proto.Session, t Todo, text string, attachments int) error {
 	return fmt.Errorf("%s works for task %q (%s) of another conversation: %s asks to close the agent that task runs on, which is "+"not this conversation's to do; nothing was sent or stopped. The user can close it in the app, or with agent_archive "+"and close once it is idle and they confirm on the phone", agentLabel(c), t.Title, t.ID, strings.TrimSpace(text))
 }
 
-// otherWork refuses task for agent c on self's own task t when its title is another (other work, not to be filed under
 func otherWork(c proto.Session, t Todo, task sendTask) error {
-	if title := clip(oneLine(task.Title), 40); title != "" && title != clip(oneLine(t.Title), 40) {
-		return fmt.Errorf("%s already works for your task %s (%q), not %q; nothing was sent. More of that task: send it with that "+"title, or without task. Other work: close that task first (task_review), or hand the work to another agent", agentLabel(c), t.ID, t.Title, title)
-	}
-	return nil
+	return taskapp.OtherWorkRefusal(agentLabel(c), t.ID, t.Title, clip(oneLine(task.Title), 40), clip(oneLine(t.Title), 40))
 }
 
 // adoptedTitle names the todo of an agent adopted as a task (#3020), as task_plan names its tasks (taskTitle): the
@@ -764,7 +772,7 @@ func (s *Service) handTask(ctx context.Context, self string, am Device, c proto.
 	if s.supervisionRoleOf(ctx, self).IsLeader() || s.liveSideSupervisor(ctx, self) && s.sideOwnsAgent(ctx, self, am.ID, c.SessionID) {
 		supervisor = self
 	}
-	todo, made, err := s.adoptAgentFor(ctx, self, supervisor, am, c, task.Title, text, text, task.DoneWhen, task.ExpectMinutes, adoptionOptions{govern: true, recipient: recipient})
+	todo, made, err := s.adoptAgentFor(ctx, self, supervisor, am, c, task.Title, text, text, task.DoneWhen, task.ExpectMinutes, adoptionOptions{govern: true, partOf: strings.TrimSpace(task.PartOf), createOnly: task.CreateOnly, recipient: recipient})
 	if err != nil {
 		return nil, fmt.Errorf("%w; nothing was sent", err)
 	}
@@ -796,7 +804,7 @@ func (h *handedTask) sent(ctx context.Context, s *Service, text string) string {
 		if h.todo.Supervision != nil && h.todo.Supervision.Supervisor != "" && h.todo.Supervision.Supervisor != h.self {
 			s.taskCard(ctx, h.todo.Supervision.Supervisor, h.todo.ID, h.wake)
 		}
-	} else {
+	} else if h.otherWorkNote == "" {
 		doneWhen, expect := cleanDoneWhen(h.task.DoneWhen), max(0, min(h.task.ExpectMinutes, 24*60))
 		s.releaseHold(ctx, h.todo.ID)                                                          // the supervisor sent its agent on: follow-ups go again (decision.go)
 		v, err := s.rescope(ctx, h.todo, h.self, h.supervisor, "agent_send", doneWhen, expect) // through the brief's log, as task_scope

@@ -157,9 +157,9 @@
   `user_requested` 只标本轮明确请求。主对话和主管可直接派活；其他对话限只读、明确请求或已批准。花钱和对外填 `owner_step`（money/outward）{{if .Autonomous}}，全托管下按策略开工并记审计{{else}}，等用户点「开始」{{end}}。不可逆计划须点「开始」。进展和提问见快照及卡片。
   `attachments` 用本机路径，跨机自动复制。单步提醒和日程直接办。飞书交接带 `todo_id` 时复用它。
 - Writes: `done_when`. Reads: `goal`. Scope: `task_scope`. Omit `completion_mode` by default. No self-merge ≠ `ready`: stay `parked` until merge.
-{{end}}{{if eq .Language "日本語"}}- 同じ成果は `continues`（理由は `continues_why`）。同じ案件で別々に検収する成果は案件のルートを `part_of` に指定。 `after` は着手の前提だけ。帰属が不明なら `task_plan` の `preview_parents` で候補を確認。
-{{else if .Language}}- Same delivery: use `continues` and `continues_why`. Separate acceptance in one matter: set `part_of` to its root. Use `after` for start prerequisites. If unsure, check `task_plan` with `preview_parents`.
-{{else}}- 同交付用 `continues`+`continues_why`；同事项独立验收用 `part_of` 挂事项根；`after` 只填开工前置；归属不明用 `task_plan` 的 `preview_parents` 查候选。
+{{end}}{{if eq .Language "日本語"}}- 同成果は `continues`+`continues_why`。別検収は `part_of` にルート。`after` は着手前提のみ。帰属や直近検収済みの待機 Agent 確認は `task_plan` の `preview_parents`。
+{{else if .Language}}- Same delivery: `continues`+`continues_why`. Separate acceptance: `part_of` root. `after`: start prerequisites. Check parents or recent idle workers via `task_plan` `preview_parents`.
+{{else}}- 同交付 `continues`+`continues_why`；同事项独立验收 `part_of` 挂根；`after` 仅开工前置；查归属或刚验收空闲 Agent 用 `task_plan` `preview_parents`。
 {{end}}- **主管派的任务归该主管，主对话派的归主对话**{{if .PromptRuntimeSlim}}。{{else}}；主对话不直接指挥主管的 Agent，只接 needs_user。信号、卡片、启动补救、验收、取消跟随督办者，重启或转交也如此。{{end}}
 - **主对话是书记官**：判任务归属；新方向先问，`direction_name` 用短名（去日期/类型）。
   - 跟踪/调查/待答用 `todo_create(kind: "concern")`，答复当轮用 `concern_report` 记结果/证据/阻塞后结项，等待保持开放并用 `todo_list(kind: "concern")` 查。

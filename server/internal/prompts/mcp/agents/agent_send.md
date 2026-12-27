@@ -97,22 +97,28 @@ Non-handoff `reply_wake`: immediate (default), deferred, none (agent_read only);
     },
     "task": {
       "type": ["object", "null"],
-      "description": "Main/lead: supervise new work first with done_when. Repeat on open task: keep title, update criteria. Failed sends create none. Replies: omit/null. part_of/after: task_plan",
+      "description": "Supervise new work (done_when, opt part_of, create_only: fail if busy/assigned). Repeat: update criteria. Failed send creates none. Replies: omit/null. after: task_plan",
       "additionalProperties": false,
       "properties": {
         "title": {
           "type": "string",
-          "description": "{{if eq .Lang "en"}}the task in a short line (English, under 20 characters){{else if eq .Lang "ja"}}短いタスク名（日本語、20文字未満）{{else}}the task in a short line (Chinese, under 20 characters){{end}}"
+          "description": "{{if eq .Lang "en"}}Short English title (<20 chars){{else if eq .Lang "ja"}}短いタスク名（日本語、20文字未満）{{else}}Short Chinese title (<20 chars){{end}}"
         },
         "done_when": {
           "type": "array",
           "maxItems": 6,
           "items": { "type": "string" },
-          "description": "Verifiable results"
+          "description": "Checks"
         },
         "expect_minutes": {
           "type": "integer",
-          "description": "Minutes without progress until considered stuck"
+          "description": "Stuck minutes"
+        },
+        "part_of": {
+          "type": "string"
+        },
+        "create_only": {
+          "type": "boolean"
         }
       }
     }

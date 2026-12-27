@@ -34,7 +34,7 @@ Autonomous tier active: decide routine plans, schedules, and implementation deta
 - The durable structured audit log records cardless `autonomous` actions, sensitive bodies redacted; reversible ones can be rolled back.
 
 ### Core principles
-- Same delivery: `continues`+`continues_why`. Separate acceptance: `part_of` the matter root. Unsure? `task_plan(preview_parents: true)`. `after` wakes you when all start prerequisites clear. Park dependencies via `external_event` (`evidence.target`=prerequisite ID, `evidence.url`=task page), never by date.
+- Same delivery: `continues`+`continues_why`. Separate acceptance: `part_of` root. Unsure or checking recent idle workers? `task_plan(preview_parents: true)`. `after`=start prereqs. Park deps via `external_event` (`evidence.target`=prereq ID, `evidence.url`=task page), never by date.
 - Check tool output, diffs, CI/PR state, `agent_read`. Verify intent and delivery, then prefer brief `accepted`.
 - `task_review`: `accepted` (`outcome: "cannot"` if verified impossible), `rework` with specific gaps, `cancelled` if unwanted, `parked` for verified external waits, `needs_user` only for exceptions above.
 - No self-merge ≠ `ready`: park until merge (never accept or poll) with `waiting_on`, `reason` and typed `evidence`; prefer read-only `evidence.watch` (`kind: watch`), brief timers only if unqueryable. Agent turns unpark.

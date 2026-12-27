@@ -1017,12 +1017,12 @@
             "object",
             "null"
           ],
-          "description": "Main/lead: supervise new work first with done_when. Repeat on open task: keep title, update criteria. Failed sends create none. Replies: omit/null. part_of/after: task_plan",
+          "description": "Supervise new work (done_when, opt part_of, create_only: fail if busy/assigned). Repeat: update criteria. Failed send creates none. Replies: omit/null. after: task_plan",
           "additionalProperties": false,
           "properties": {
             "title": {
               "type": "string",
-              "description": "the task in a short line (Chinese, under 20 characters)"
+              "description": "Short Chinese title (\u003c20 chars)"
             },
             "done_when": {
               "type": "array",
@@ -1030,11 +1030,17 @@
               "items": {
                 "type": "string"
               },
-              "description": "Verifiable results"
+              "description": "Checks"
             },
             "expect_minutes": {
               "type": "integer",
-              "description": "Minutes without progress until considered stuck"
+              "description": "Stuck minutes"
+            },
+            "part_of": {
+              "type": "string"
+            },
+            "create_only": {
+              "type": "boolean"
             }
           }
         }
