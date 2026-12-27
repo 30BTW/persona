@@ -25,6 +25,7 @@ type apngFrameChunk struct {
 	delayMS   int
 	disposeOp byte
 	blendOp   byte
+	usesIDAT  bool
 	idatParts [][]byte
 }
 
@@ -41,6 +42,7 @@ func decodeAPNGOrPNG(raw []byte) (*Animation, error) {
 		hasACTL    bool
 		numFrames  uint32
 		seenIDAT   bool
+		seenFDAT   bool
 		expectedSq uint32
 		frames     []apngFrameChunk
 		cur        *apngFrameChunk
@@ -77,13 +79,16 @@ func decodeAPNGOrPNG(raw []byte) (*Animation, error) {
 		case "tRNS":
 			trns = append([]byte(nil), data...)
 		case "acTL":
-			if len(data) != 8 || ihdr == nil || seenIDAT {
+			if hasACTL || len(data) != 8 || ihdr == nil || seenIDAT {
 				return nil, ErrNotImage
 			}
 			hasACTL = true
 			numFrames = binary.BigEndian.Uint32(data[0:4])
 			if numFrames == 0 {
 				return nil, ErrNotImage
+			}
+			if numFrames > MaxSourceFrames {
+				return nil, ErrTooManyFrames
 			}
 			if numFrames > 1 {
 				if err := checkSourceFrameBudget(int(numFrames), w, h); err != nil {
@@ -92,6 +97,9 @@ func decodeAPNGOrPNG(raw []byte) (*Animation, error) {
 			}
 		case "fcTL":
 			if len(data) != 26 || ihdr == nil {
+				return nil, ErrNotImage
+			}
+			if !seenIDAT && len(frames) > 0 {
 				return nil, ErrNotImage
 			}
 			seq := binary.BigEndian.Uint32(data[0:4])
@@ -110,6 +118,10 @@ func decodeAPNGOrPNG(raw []byte) (*Animation, error) {
 			if fw <= 0 || fh <= 0 || fx < 0 || fy < 0 || int64(fx)+int64(fw) > int64(w) || int64(fy)+int64(fh) > int64(h) {
 				return nil, ErrNotImage
 			}
+			usesIDAT := !seenIDAT
+			if usesIDAT && (fw != w || fh != h || fx != 0 || fy != 0) {
+				return nil, ErrNotImage
+			}
 			if disposeOp > apngDisposePrevious || blendOp > apngBlendOver {
 				return nil, ErrNotImage
 			}
@@ -118,21 +130,22 @@ func decodeAPNGOrPNG(raw []byte) (*Animation, error) {
 				delayMS:   apngDelayMS(delayNum, delayDen),
 				disposeOp: disposeOp,
 				blendOp:   blendOp,
+				usesIDAT:  usesIDAT,
 			})
 			if err := checkSourceFrameBudget(len(frames), w, h); err != nil {
 				return nil, err
 			}
 			cur = &frames[len(frames)-1]
 		case "IDAT":
-			if hasACTL && len(frames) > 1 {
+			if hasACTL && (seenFDAT || len(frames) > 1 || (cur != nil && !cur.usesIDAT)) {
 				return nil, ErrNotImage
 			}
 			seenIDAT = true
-			if hasACTL && cur != nil && len(frames) == 1 {
+			if hasACTL && cur != nil && cur.usesIDAT {
 				cur.idatParts = append(cur.idatParts, data)
 			}
 		case "fdAT":
-			if !hasACTL || cur == nil || len(data) < 4 {
+			if !hasACTL || !seenIDAT || cur == nil || cur.usesIDAT || len(data) < 4 {
 				return nil, ErrNotImage
 			}
 			seq := binary.BigEndian.Uint32(data[0:4])
@@ -140,6 +153,7 @@ func decodeAPNGOrPNG(raw []byte) (*Animation, error) {
 				return nil, ErrNotImage
 			}
 			expectedSq++
+			seenFDAT = true
 			cur.idatParts = append(cur.idatParts, data[4:])
 		case "IEND":
 			pos = len(raw)

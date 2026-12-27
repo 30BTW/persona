@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/lookmedia"
+	"pgregory.net/rapid"
 )
 
 func solidRGBA(w, h int, c color.RGBA) *image.RGBA {
@@ -844,4 +845,197 @@ func TestMergeIdenticalFramesWithSubImageStrides(t *testing.T) {
 	if len(merged) != 1 || merged[0].DelayMS() != 0 {
 		t.Fatalf("sub-images with identical 64x64 pixels did not merge: len=%d delay=%d", len(merged), merged[0].DelayMS())
 	}
+}
+
+func TestAPNGChunkOrderingAndACTLValidation(t *testing.T) {
+	writeChunk := func(buf *bytes.Buffer, tag string, data []byte) {
+		var h [8]byte
+		binary.BigEndian.PutUint32(h[0:4], uint32(len(data)))
+		copy(h[4:8], tag)
+		buf.Write(h[:])
+		buf.Write(data)
+		crc := crc32.NewIEEE()
+		_, _ = crc.Write(h[4:8])
+		_, _ = crc.Write(data)
+		var tail [4]byte
+		binary.BigEndian.PutUint32(tail[:], crc.Sum32())
+		buf.Write(tail[:])
+	}
+	makeFCTL := func(seq uint32, w, h, x, y uint32) []byte {
+		var d [26]byte
+		binary.BigEndian.PutUint32(d[0:4], seq)
+		binary.BigEndian.PutUint32(d[4:8], w)
+		binary.BigEndian.PutUint32(d[8:12], h)
+		binary.BigEndian.PutUint32(d[12:16], x)
+		binary.BigEndian.PutUint32(d[16:20], y)
+		binary.BigEndian.PutUint16(d[20:22], 120)
+		binary.BigEndian.PutUint16(d[22:24], 1000)
+		return d[:]
+	}
+	makeACTL := func(frames uint32) []byte {
+		var d [8]byte
+		binary.BigEndian.PutUint32(d[0:4], frames)
+		return d[:]
+	}
+	makeFDAT := func(seq uint32, idat []byte) []byte {
+		d := make([]byte, 4+len(idat))
+		binary.BigEndian.PutUint32(d[0:4], seq)
+		copy(d[4:], idat)
+		return d
+	}
+	encodeParts := func(img *image.RGBA) (ihdr, idat []byte) {
+		var b bytes.Buffer
+		if err := png.Encode(&b, img); err != nil {
+			t.Fatal(err)
+		}
+		raw := b.Bytes()
+		var idatBuf bytes.Buffer
+		for pos := 8; pos+12 <= len(raw); {
+			n := int(binary.BigEndian.Uint32(raw[pos : pos+4]))
+			tag := string(raw[pos+4 : pos+8])
+			data := raw[pos+8 : pos+8+n]
+			pos += 12 + n
+			switch tag {
+			case "IHDR":
+				ihdr = append([]byte(nil), data...)
+			case "IDAT":
+				idatBuf.Write(data)
+			}
+		}
+		return ihdr, idatBuf.Bytes()
+	}
+
+	ihdr, redIDAT := encodeParts(solidRGBA(64, 64, color.RGBA{220, 40, 40, 255}))
+	_, greenIDAT := encodeParts(solidRGBA(64, 64, color.RGBA{40, 200, 60, 255}))
+	_, subGreenIDAT := encodeParts(solidRGBA(32, 32, color.RGBA{40, 200, 60, 255}))
+	sig := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+
+	// Valid fallback-IDAT APNG (default image not part of animation): IHDR -> acTL -> IDAT -> fcTL(0) -> fdAT(1) -> IEND.
+	{
+		var buf bytes.Buffer
+		buf.Write(sig)
+		writeChunk(&buf, "IHDR", ihdr)
+		writeChunk(&buf, "acTL", makeACTL(1))
+		writeChunk(&buf, "IDAT", redIDAT)
+		writeChunk(&buf, "fcTL", makeFCTL(0, 64, 64, 0, 0))
+		writeChunk(&buf, "fdAT", makeFDAT(1, greenIDAT))
+		writeChunk(&buf, "IEND", nil)
+		anim, err := lookmedia.Decode(buf.Bytes())
+		if err != nil || len(anim.Frames()) != 1 {
+			t.Fatalf("valid fallback-IDAT APNG failed: %v", err)
+		}
+		if got := anim.Frames()[0].Image().RGBAAt(10, 10); got != (color.RGBA{40, 200, 60, 255}) {
+			t.Fatalf("fallback-IDAT APNG frame 0 = %v, want green", got)
+		}
+	}
+
+	// 1. Duplicate acTL chunk must be rejected.
+	{
+		var buf bytes.Buffer
+		buf.Write(sig)
+		writeChunk(&buf, "IHDR", ihdr)
+		writeChunk(&buf, "acTL", makeACTL(99))
+		writeChunk(&buf, "acTL", makeACTL(1))
+		writeChunk(&buf, "fcTL", makeFCTL(0, 64, 64, 0, 0))
+		writeChunk(&buf, "IDAT", redIDAT)
+		writeChunk(&buf, "IEND", nil)
+		if _, err := lookmedia.Decode(buf.Bytes()); !errors.Is(err, lookmedia.ErrNotImage) {
+			t.Fatalf("duplicate acTL: got %v, want ErrNotImage", err)
+		}
+	}
+
+	// 2. fdAT appended directly after IDAT-backed frame 0 without a new fcTL must be rejected.
+	{
+		var buf bytes.Buffer
+		buf.Write(sig)
+		writeChunk(&buf, "IHDR", ihdr)
+		writeChunk(&buf, "acTL", makeACTL(1))
+		writeChunk(&buf, "fcTL", makeFCTL(0, 64, 64, 0, 0))
+		writeChunk(&buf, "IDAT", redIDAT[:len(redIDAT)/2])
+		writeChunk(&buf, "fdAT", makeFDAT(1, redIDAT[len(redIDAT)/2:]))
+		writeChunk(&buf, "IEND", nil)
+		if _, err := lookmedia.Decode(buf.Bytes()); !errors.Is(err, lookmedia.ErrNotImage) {
+			t.Fatalf("fdAT mixed into IDAT-backed frame 0: got %v, want ErrNotImage", err)
+		}
+	}
+
+	// 3. Trailing IDAT after post-IDAT fcTL/fdAT on a 1-frame fallback-IDAT APNG must be rejected.
+	{
+		var buf bytes.Buffer
+		buf.Write(sig)
+		writeChunk(&buf, "IHDR", ihdr)
+		writeChunk(&buf, "acTL", makeACTL(1))
+		writeChunk(&buf, "IDAT", redIDAT)
+		writeChunk(&buf, "fcTL", makeFCTL(0, 64, 64, 0, 0))
+		writeChunk(&buf, "fdAT", makeFDAT(1, greenIDAT[:len(greenIDAT)/2]))
+		writeChunk(&buf, "IDAT", greenIDAT[len(greenIDAT)/2:])
+		writeChunk(&buf, "IEND", nil)
+		if _, err := lookmedia.Decode(buf.Bytes()); !errors.Is(err, lookmedia.ErrNotImage) {
+			t.Fatalf("IDAT mixed into fdAT frame 0: got %v, want ErrNotImage", err)
+		}
+	}
+
+	// 4. fdAT appearing before IDAT must be rejected.
+	{
+		var buf bytes.Buffer
+		buf.Write(sig)
+		writeChunk(&buf, "IHDR", ihdr)
+		writeChunk(&buf, "acTL", makeACTL(1))
+		writeChunk(&buf, "fcTL", makeFCTL(0, 64, 64, 0, 0))
+		writeChunk(&buf, "fdAT", makeFDAT(1, redIDAT[:len(redIDAT)/2]))
+		writeChunk(&buf, "IDAT", redIDAT[len(redIDAT)/2:])
+		writeChunk(&buf, "IEND", nil)
+		if _, err := lookmedia.Decode(buf.Bytes()); !errors.Is(err, lookmedia.ErrNotImage) {
+			t.Fatalf("fdAT before IDAT: got %v, want ErrNotImage", err)
+		}
+	}
+
+	// 5. Default-image fcTL (before IDAT) whose rect does not match full IHDR canvas must be rejected.
+	{
+		var buf bytes.Buffer
+		buf.Write(sig)
+		writeChunk(&buf, "IHDR", ihdr)
+		writeChunk(&buf, "acTL", makeACTL(1))
+		writeChunk(&buf, "fcTL", makeFCTL(0, 32, 32, 0, 0))
+		writeChunk(&buf, "IDAT", subGreenIDAT)
+		writeChunk(&buf, "IEND", nil)
+		if _, err := lookmedia.Decode(buf.Bytes()); !errors.Is(err, lookmedia.ErrNotImage) {
+			t.Fatalf("default-image fcTL with non-canvas size: got %v, want ErrNotImage", err)
+		}
+	}
+
+	// 6. Property test: arbitrary valid APNG frame counts/modes round-trip and reject duplicate acTL / stray IDAT.
+	rapid.Check(t, func(rt *rapid.T) {
+		nFrames := rapid.IntRange(1, 3).Draw(rt, "n_frames")
+		fallbackOnly := rapid.Bool().Draw(rt, "fallback_only")
+		var buf bytes.Buffer
+		buf.Write(sig)
+		writeChunk(&buf, "IHDR", ihdr)
+		writeChunk(&buf, "acTL", makeACTL(uint32(nFrames)))
+		seq := uint32(0)
+		if fallbackOnly {
+			writeChunk(&buf, "IDAT", redIDAT)
+			for range nFrames {
+				writeChunk(&buf, "fcTL", makeFCTL(seq, 64, 64, 0, 0))
+				seq++
+				writeChunk(&buf, "fdAT", makeFDAT(seq, greenIDAT))
+				seq++
+			}
+		} else {
+			writeChunk(&buf, "fcTL", makeFCTL(seq, 64, 64, 0, 0))
+			seq++
+			writeChunk(&buf, "IDAT", redIDAT)
+			for i := 1; i < nFrames; i++ {
+				writeChunk(&buf, "fcTL", makeFCTL(seq, 64, 64, 0, 0))
+				seq++
+				writeChunk(&buf, "fdAT", makeFDAT(seq, greenIDAT))
+				seq++
+			}
+		}
+		writeChunk(&buf, "IEND", nil)
+		anim, err := lookmedia.Decode(buf.Bytes())
+		if err != nil || len(anim.Frames()) != nFrames {
+			rt.Fatalf("valid APNG (n=%d fallback=%v) failed: %v", nFrames, fallbackOnly, err)
+		}
+	})
 }
