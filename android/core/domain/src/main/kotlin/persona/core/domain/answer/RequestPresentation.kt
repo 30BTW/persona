@@ -66,9 +66,13 @@ val Interaction.hasVoiceGateMetadata: Boolean
 val Interaction.needsFieldValues: Boolean
     get() = kind == "permission" && (isSecretRun || isSecretHandoff || fields.orEmpty().any { !it.optional })
 
-/** Any permission card that must be reviewed in its full form instead of blindly 1-tap allowed. */
+/**
+ * Any permission card that must be reviewed in its full form instead of blindly 1-tap allowed. `requires_review`
+ * manager cards (tone proposals, #28614) are the newest case: notifications, the ongoing status, tray and list rows
+ * may only open the complete card; Allow stays on that full card.
+ */
 val Interaction.blocksQuickAllow: Boolean
-    get() = isTerminalOnly || needsFieldValues || hasSenderOptions || hasVoiceLintHardBlocks
+    get() = isTerminalOnly || needsFieldValues || hasSenderOptions || hasVoiceLintHardBlocks || requiresReview
 
 /**
  * A permission card that declares fields, other than a password card: in its conversation it is a form, one field per

@@ -136,8 +136,8 @@ internal fun RequestCard(
                     canAllow = enabled && AnswerBuilder.build(request, AnswerAction.Allow).allowed,
                     canAlways = enabled && AnswerBuilder.build(request, AnswerAction.Always).allowed,
                     onDeny = { answer(AnswerAction.Deny) }, onAllow = { answer(AnswerAction.Allow) }, onAlways = { answer(AnswerAction.Always) })
-                else if (request.hasSenderOptions || request.hasVoiceLintHardBlocks) DecisionButtons(
-                    // Cards with sender_options or voice-lint hard blocks must open the full form before allowing.
+                else if (request.hasSenderOptions || request.hasVoiceLintHardBlocks || request.requiresReview == true) DecisionButtons(
+                    // Cards with sender_options, voice-lint hard blocks or requires_review must open the full form before allowing (#28614).
                     primary = JAction(stringResource(R.string.agents_request_view), enabled = true, onClick = onOpen),
                     secondary = JAction(stringResource(R.string.agents_request_deny), enabled = enabled, onClick = { answer(AnswerAction.Deny) }),
                 )

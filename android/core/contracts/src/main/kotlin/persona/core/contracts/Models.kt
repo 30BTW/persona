@@ -1885,6 +1885,12 @@ data class Interaction(
     @SerialName("outward_write") val outwardWrite: Boolean? = null,
     /** Server-stamped classification for built-in approvals; absent on older hubs and ordinary tool cards. */
     @SerialName("decision_class") val decisionClass: String? = null,
+    /**
+     * The manager requires the owner to open the complete card before Allow is offered (#28614), e.g. an
+     * `ix_tone_proposal_` tone proposal. Absent or false keeps the existing quick-Allow behavior; the same flag is
+     * mirrored on the generated `PendingCard` shape (`card.requires_review`).
+     */
+    @SerialName("requires_review") val requiresReview: Boolean = false,
 ) {
     /** True when this card is an independent review card (`persona_session_review`). */
     val isSessionReview: Boolean get() = kind == "question" && toolName == SESSION_REVIEW_TOOL

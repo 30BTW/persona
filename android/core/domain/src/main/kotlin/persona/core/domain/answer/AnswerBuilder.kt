@@ -196,6 +196,12 @@ internal object KotlinAnswerBuilder {
                 (interaction.isSecretRun && draft.password.isEmpty()) ||
                 (interaction.isCommandInput && (action == AnswerAction.Always || draft.values["input"].isNullOrEmpty())) ||
                 (interaction.hasFieldsForm && (action == AnswerAction.Always || !fieldsFilled(interaction, draft))))) return blocked()
+        // A manager card marked requires_review (an ix_tone_proposal_ tone proposal, #28614) commits Allow only from
+        // the full conversation card. Notification, lock-screen, watch and Siri entries must open the card instead; Deny
+        // keeps its existing behavior, as does the full card itself.
+        if (interaction.requiresReview &&
+            action in listOf(AnswerAction.Allow, AnswerAction.Always) &&
+            context.entry != AnswerEntry.Conversation) return blocked()
         // Cards with sender_options or voice-lint hard_blocks never allow blind quick-allow outside the conversation,
         // never allow Always, and enforce strict Non-Auto-Promotion and explicit acknowledgement / edit rules.
         val textEdited = interaction.hasEditableText && OutboundDraftHash.isTextChanged(interaction.editableText, draft.editedText)
