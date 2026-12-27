@@ -70,18 +70,6 @@ func encodeBoundedState(st pageState) string {
 	return ext.EncodeState(pageState{View: "all"})
 }
 
-func pageLang(locale string) string {
-	lower := strings.ToLower(strings.TrimSpace(locale))
-	switch {
-	case lower == "", strings.HasPrefix(lower, "zh"):
-		return "zh-Hans"
-	case strings.HasPrefix(lower, "ja"):
-		return "ja"
-	default:
-		return "en"
-	}
-}
-
 func safePageTaskTitle(raw, locale string, limit int) string {
 	s := sanitizeSingleLine(raw)
 	if s == "" {
