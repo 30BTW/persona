@@ -104,6 +104,13 @@ func InteractionPayloadAt(l i18n.Lang, ix proto.Interaction, machine, level stri
 			body = strings.TrimSpace(body + "\n" + i18n.T(l, "card-answer_in.orca_push"))
 		}
 	}
+	// A permission the manager requires reviewing before approval offers no quick Allow: the input category only opens
+	// the card (#28613). The same flag is projected at top level and in the card mirror, so sealed and unsealed pushes
+	// both let clients gate the action without re-fetching the card.
+	reviewRequired := ix.RequiresReview && ix.Kind == proto.IxPermission
+	if reviewRequired {
+		category = "INTERACTION_INPUT"
+	}
 	out := map[string]any{
 		"aps": map[string]any{
 			"alert":              map[string]any{"title": title, "subtitle": joinPlace(subtitle, machine), "body": body},
@@ -113,6 +120,10 @@ func InteractionPayloadAt(l i18n.Lang, ix proto.Interaction, machine, level stri
 			"interruption-level": CardInterruption(level, ix),
 		},
 		"interaction_id": ix.ID, "machine_id": ix.MachineID, "session_id": ix.SessionID,
+	}
+	if reviewRequired {
+		out["requires_review"] = true
+		out["card"] = map[string]any{"requires_review": true}
 	}
 	if !ix.CreatedAt.IsZero() {
 		out["interaction_created_at"] = ix.CreatedAt.UTC().Format(time.RFC3339Nano)
