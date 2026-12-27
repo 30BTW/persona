@@ -277,3 +277,44 @@ func TestTitleRecordingsFailedAttemptDoesNotBlockRetryAfterInterval(t *testing.T
 		})
 	}
 }
+
+// The minutes' title is the recording's, also when the summary named it first and each time the minutes are made
+// again; the owner's own name and the calendar's stay before it.
+func TestMinutesTitleReplacesTheSummarysAndFollowsThem(t *testing.T) {
+	for name, tc := range map[string]struct {
+		meta        func(map[string]any)
+		first, last string
+	}{
+		"summary first": {func(m map[string]any) {
+			m["title"], m["ai_title"], m["ai_title_from"] = "", "From the summary", "summary"
+		}, "First minutes", "Second minutes"},
+		"an unnamed source": {func(m map[string]any) {
+			m["title"], m["ai_title"] = "", "Written long ago"
+		}, "First minutes", "Second minutes"},
+		"the owner's name": {func(m map[string]any) {
+			m["title"], m["renamed"], m["ai_title_from"] = "", "Mine", "summary"
+		}, "Mine", "Mine"},
+		"the calendar's": {func(m map[string]any) {
+			m["title"], m["calendar"], m["ai_title_from"] = "", map[string]any{"title": "Weekly sync"}, "summary"
+		}, "Weekly sync", "Weekly sync"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, model := newFakeStore(), newFakeModel()
+			svc := newTestService(t, st, model, nil)
+			seedMeeting(t, st, testRecID, tc.meta)
+			for i, title := range []string{"First minutes", "Second minutes"} {
+				model.setResponse(sw.PurposeMeetingMinutes, strings.Replace(validMinutesAnswer, `"title": "发布评审"`, `"title": "`+title+`"`, 1))
+				if _, err := svc.AskMinutes(t.Context(), testRecID); err != nil {
+					t.Fatal(err)
+				}
+				meta := st.meta(kbdoc.DomainID(testRecID))
+				if want := []string{tc.first, tc.last}[i]; meta["name"] != want {
+					t.Fatalf("after %q the recording is called %q, want %q", title, meta["name"], want)
+				}
+				if meta["ai_title"] != title || meta["ai_title_from"] != "minutes" {
+					t.Fatalf("after %q the model's title is %q, from %q", title, meta["ai_title"], meta["ai_title_from"])
+				}
+			}
+		})
+	}
+}

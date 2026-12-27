@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/extensions/recording/docwriter"
@@ -214,6 +215,10 @@ func serveMedia(t *testing.T, docs recordingDocs, app *runtimeApp, method, path,
 }
 
 func TestLivePostPersistsBeforePublishingAndShape(t *testing.T) {
+	synctest.Test(t, testLivePostPersistsBeforePublishingAndShape)
+}
+
+func testLivePostPersistsBeforePublishingAndShape(t *testing.T) {
 	order := []string{}
 	docs := &fakeMediaDocs{state: mediaTestState(), lc: mediaTestContext(), order: &order}
 	app := &runtimeApp{
@@ -228,6 +233,7 @@ func TestLivePostPersistsBeforePublishingAndShape(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
 	}
+	synctest.Wait() // the event goes out by itself
 	if len(order) != 2 || order[0] != "write" || order[1] != "event:meeting_live" {
 		t.Fatalf("write/publish order = %v, want write before event", order)
 	}
@@ -409,6 +415,10 @@ func TestLiveGetPartsLinesAsksAndRevs(t *testing.T) {
 }
 
 func TestPrivateExplicitBoolAndErrors(t *testing.T) {
+	synctest.Test(t, testPrivateExplicitBoolAndErrors)
+}
+
+func testPrivateExplicitBoolAndErrors(t *testing.T) {
 	order := []string{}
 	docs := &fakeMediaDocs{state: mediaTestState(), lc: mediaTestContext(), changed: true, order: &order}
 	app := &runtimeApp{
@@ -426,6 +436,7 @@ func TestPrivateExplicitBoolAndErrors(t *testing.T) {
 	if len(docs.privateCalls) != 1 || docs.privateCalls[0] != false {
 		t.Fatalf("private calls = %v", docs.privateCalls)
 	}
+	synctest.Wait() // the event goes out by itself
 	if len(order) != 2 || order[0] != "write" || order[1] != "event" {
 		t.Fatalf("order = %v", order)
 	}
@@ -443,6 +454,10 @@ func TestPrivateExplicitBoolAndErrors(t *testing.T) {
 }
 
 func TestSpeakerHandlersSwitchValidationAndAtomicResponse(t *testing.T) {
+	synctest.Test(t, testSpeakerHandlersSwitchValidationAndAtomicResponse)
+}
+
+func testSpeakerHandlersSwitchValidationAndAtomicResponse(t *testing.T) {
 	docs := &fakeMediaDocs{
 		state: mediaTestState(), lc: mediaTestContext(),
 		detail: &docwriter.SpeakerDetail{Rev: 1, State: "ready", People: []docwriter.SpeakerDetailPerson{{ID: "s1", Name: "Ada"}}},
@@ -478,6 +493,7 @@ func TestSpeakerHandlersSwitchValidationAndAtomicResponse(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("import = %d %s", rec.Code, rec.Body.String())
 	}
+	synctest.Wait() // the event goes out by itself
 	if len(order) != 2 || order[0] != "write" || order[1] != "event" {
 		t.Fatalf("import order = %v", order)
 	}

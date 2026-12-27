@@ -417,7 +417,7 @@ func (s *Service) saveMinutes(ctx context.Context, did kbdoc.DomainID, made *mad
 		if cur.MinutesAsks == m.MinutesAsks || !quietMinutes(cur) {
 			cur.MinutesQuiet = 0
 		}
-		if made.title != "" && cur.AITitleFrom != "summary" && cur.AITitleFrom != "minutes" {
+		if made.title != "" { // the recording's from now on, unless someone named it (docwriter nameSource)
 			cur.AITitle, cur.AITitleFrom = made.title, "minutes"
 		}
 		cur.Updated = doc.GeneratedAt

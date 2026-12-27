@@ -441,3 +441,10 @@ certificate validation. Verify that a wrong pin fails and that the correct pin d
 - A GitHub secondary limit can arrive as HTTP 403 with only a message in the response body.
   Classify the response locally, keep the thread eligible for retry and pass the retry delay through
   the snapshot error. Never forward the upstream message, which may echo credentials.
+
+## What the assistant hands out before the extensions are attached
+
+`assistant.New` runs first, `SetExtensions` after it (`main.go`). A port made during `New`, such as the recording
+bridge, that copies `s.trans` or another field `SetExtensions` fills keeps the empty value for good: the settings said
+the speech extension was ready while every meeting fell back to the device. Pass a function that reads the field at each
+use, and test in that order: make the service, take the port, then attach the extensions.

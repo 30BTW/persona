@@ -19,7 +19,7 @@ func TestTranscriptionTargetUsesCurrentInstallationIdentity(t *testing.T) {
 	transcribers := &recordingTranscriberFake{install: "install-current"}
 	p := newRecordingPorts(nil, nil, nil, nil, func(context.Context) (string, string, error) {
 		return "transcribe.example", "transcribe.example|install-stale", nil
-	}, transcribers)
+	}, func() Transcriptions { return transcribers })
 	ref, install, err := p.HostTranscriptionTarget(context.Background())
 	if err != nil || ref != "transcribe.example" || install != "install-current" {
 		t.Fatalf("target = %q, %q, %v", ref, install, err)
@@ -28,7 +28,7 @@ func TestTranscriptionTargetUsesCurrentInstallationIdentity(t *testing.T) {
 		t.Fatalf("installation lookups = %v, want only %q", transcribers.refs, ref)
 	}
 
-	p.transcribers = nil
+	p.transcribers = func() Transcriptions { return nil }
 	if _, _, err := p.HostTranscriptionTarget(context.Background()); err == nil {
 		t.Fatal("missing transcribers must fail closed")
 	}
@@ -37,7 +37,7 @@ func TestTranscriptionTargetUsesCurrentInstallationIdentity(t *testing.T) {
 func TestTranscriptionTargetRejectsMissingInstall(t *testing.T) {
 	p := newRecordingPorts(nil, nil, nil, nil, func(context.Context) (string, string, error) {
 		return "transcribe.example", "", nil
-	}, &recordingTranscriberFake{})
+	}, func() Transcriptions { return &recordingTranscriberFake{} })
 	if _, install, err := p.HostTranscriptionTarget(context.Background()); err == nil || install != "" {
 		t.Fatalf("empty installation pin = %q, %v; want fail-closed error", install, err)
 	}

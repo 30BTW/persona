@@ -88,6 +88,7 @@ type runtimeApp struct {
 	captureIDs   []string
 	captureFound bool
 
+	live    liveEventQueue
 	looks   roomLooks
 	roomNow func() time.Time // nil: the real clock
 
@@ -197,7 +198,7 @@ func newRuntimeApp(hub *ext.Hub, token string) (*runtimeApp, error) {
 		meetingroom.WithSettings(settings),
 		meetingroom.WithFollowupFinder(finder),
 		meetingroom.WithNotifier(&sessionMeetingNotifier{app: app}),
-		meetingroom.WithEventSink(publishMeetingEvent(hub)),
+		meetingroom.WithEventSink(app.meetingEvent),
 	)
 	app.rooms = rooms
 	capture, err := capturelive.New(
@@ -207,7 +208,7 @@ func newRuntimeApp(hub *ext.Hub, token string) (*runtimeApp, error) {
 		capturelive.WithDocWriter(captureDocs{docs, app}),
 		capturelive.WithOwnerAskedHandler(docs.MarkCaptureOwnerAsked),
 		capturelive.WithCaptionAskHandler(app.captionAsk),
-		capturelive.WithLiveEventSink(publishFeedEvent(hub)),
+		capturelive.WithLiveEventSink(app.captureEvent),
 		capturelive.WithLiveHints(app.liveHints),
 		capturelive.WithOpenCaptures(app.openCaptures),
 		capturelive.WithHubSegments(func(ctx context.Context, id string) ([]livealgo.TranscriptSegment, livealgo.TranscriptTiming, error) {
@@ -344,53 +345,4 @@ func (a *runtimeApp) resumeAdmission() {
 	a.final.resume()
 	a.maintenance.resume()
 	a.gate.resume()
-}
-
-type liveAPIEvent struct {
-	RecordingID string           `json:"recording_id"`
-	Changed     []string         `json:"changed,omitempty"`
-	Revs        map[string]int64 `json:"revs,omitempty"`
-}
-
-func publishMeetingEvent(hub *ext.Hub) meetingroom.EventSink {
-	return func(ev meetingroom.MeetingEvent) {
-		ctx, cancel := context.WithTimeout(context.Background(), hostEventWait)
-		defer cancel()
-		_ = hub.APIBroadcast(ctx, "meeting_live", liveAPIEvent{
-			RecordingID: ev.RecordingID, Changed: ev.Changed, Revs: ev.Revs,
-		})
-	}
-}
-
-type feedAPIEvent struct {
-	RecordingID string `json:"recording_id"`
-	capturelive.FeedEvent
-}
-
-func publishFeedEvent(hub *ext.Hub) func(string, capturelive.FeedEvent) {
-	return func(id string, ev capturelive.FeedEvent) {
-		ctx, cancel := context.WithTimeout(context.Background(), hostEventWait)
-		defer cancel()
-		_ = hub.APIBroadcast(ctx, "meeting_live", feedAPIEvent{RecordingID: id, FeedEvent: ev})
-	}
-}
-
-// publishLiveEvent announces that recording id's live-view parts changed with
-// their current revisions. It runs after the durable write it describes.
-func (a *runtimeApp) publishLiveEvent(id string, changed []string, revs map[string]int64) {
-	if a == nil || len(changed) == 0 {
-		return
-	}
-	broadcast := a.apiBroadcast
-	if broadcast == nil && a.hub != nil {
-		broadcast = a.hub.APIBroadcast
-	}
-	if broadcast == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), hostEventWait)
-	defer cancel()
-	_ = broadcast(ctx, "meeting_live", liveAPIEvent{
-		RecordingID: id, Changed: changed, Revs: revs,
-	})
 }

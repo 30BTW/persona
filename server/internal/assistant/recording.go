@@ -114,7 +114,7 @@ func (s *Service) RecordingCapture() recordingwire.Capture {
 	if s.backgroundComponents.recordingRuntime != nil {
 		capture = s.backgroundComponents.recordingRuntime.Capture()
 	}
-	return meetingbook.ProjectCaptureWithBridge(capture, s.meetingSession, s.knowledge, s.runCtx, s.defaultRoomTools, s.transcriptionTarget, s.trans, s.writerLease.EnterAudioStream)
+	return meetingbook.ProjectCaptureWithBridge(capture, s.meetingSession, s.knowledge, s.runCtx, s.defaultRoomTools, s.transcriptionTarget, func() meetingbook.Transcriptions { return s.trans }, s.writerLease.EnterAudioStream)
 }
 
 func (s *Service) recordingPorts() *meetingbook.Ports {
@@ -124,7 +124,7 @@ func (s *Service) recordingPorts() *meetingbook.Ports {
 	if s.backgroundComponents.recordingRuntime != nil && s.backgroundComponents.recordingRuntime.Ports() != nil {
 		return s.backgroundComponents.recordingRuntime.Ports()
 	}
-	ports := meetingbook.NewRecordingBridgeProvider(s.meetingSession, s.knowledge, s.runCtx, s.defaultRoomTools, s.transcriptionTarget, s.trans, s.writerLease.EnterAudioStream)
+	ports := meetingbook.NewRecordingBridgeProvider(s.meetingSession, s.knowledge, s.runCtx, s.defaultRoomTools, s.transcriptionTarget, func() meetingbook.Transcriptions { return s.trans }, s.writerLease.EnterAudioStream)
 	host := recordingHost{s: s, Port: meetingbook.NewPort(s.meetingSession, s.defaultRoomTools), Ports: ports}
 	mark := func(machine, session string) (func(), error) { return s.meetingSession().JustMeMarkE(machine, session) }
 	ports = ports.WithSpaceOwnership(func(ctx context.Context, rawID string) (bool, error) {

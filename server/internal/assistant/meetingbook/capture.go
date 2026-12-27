@@ -45,7 +45,7 @@ func ProjectCapture(inner recordingwire.Capture, sessionFn func() *meetingsessio
 // used by the Manager's recording transports.
 func ProjectCaptureWithBridge(inner recordingwire.Capture, sessions func() *meetingsessionapp.Service,
 	knowledge Knowledge, runCtx func() context.Context, roomTools func() []string,
-	target func(context.Context) (string, string, error), transcribers Transcriptions,
+	target func(context.Context) (string, string, error), transcribers func() Transcriptions,
 	audioAdmission ...func() (func(), bool)) recordingwire.Capture {
 	ports := NewRecordingBridgeProvider(sessions, knowledge, runCtx, roomTools, target, transcribers, audioAdmission...)
 	return wrapRecordingCapture(ProjectCapture(inner, sessions), ports)
@@ -53,9 +53,10 @@ func ProjectCaptureWithBridge(inner recordingwire.Capture, sessions func() *meet
 
 // NewRecordingBridgeProvider builds the host Ports independently of the legacy Capture. The Manager starts the
 // private document/audio/session bridges from this value even when the old writer is compiled out or switched off.
+// transcribers is asked at each use: the Assistant makes this value before the extensions are attached.
 func NewRecordingBridgeProvider(sessions func() *meetingsessionapp.Service,
 	knowledge Knowledge, runCtx func() context.Context, roomTools func() []string,
-	target func(context.Context) (string, string, error), transcribers Transcriptions,
+	target func(context.Context) (string, string, error), transcribers func() Transcriptions,
 	audioAdmission ...func() (func(), bool)) *Ports {
 	return newRecordingPorts(knowledge, runCtx, sessions, roomTools, target, transcribers, audioAdmission...)
 }
