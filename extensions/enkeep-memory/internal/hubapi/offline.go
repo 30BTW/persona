@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -379,6 +380,9 @@ func (o *Offline) Notify(_ context.Context, title, body string) error {
 
 var _ Hub = (*Offline)(nil)
 
+// maxFoldTools is how many tool names a fold lists.
+const maxFoldTools = 10
+
 // workFolder incrementally folds contiguous tool_use, tool_result, and thinking
 // items, and the folds a node already made of them, into single KindFold items
 // without retaining raw work items in memory.
@@ -449,7 +453,7 @@ func (w *workFolder) addFile(path string) {
 }
 
 func (w *workFolder) addTool(tool string) {
-	if w.fold.Known && tool != "" && !w.seenTool[tool] && len(w.fold.Tools) < 10 {
+	if w.fold.Known && tool != "" && !w.seenTool[tool] && len(w.fold.Tools) < maxFoldTools {
 		w.seenTool[tool] = true
 		w.fold.Tools = append(w.fold.Tools, tool)
 	}
@@ -525,6 +529,32 @@ func FoldWork(items []Item, known bool) []Item {
 		w.addItem(it)
 	}
 	return w.finish()
+}
+
+// JoinFolds is the one fold a stretch of work gives when it was read in two parts, b going on where a stopped.
+// Neither is changed.
+func JoinFolds(a, b Item) Item {
+	f := *a.Fold
+	f.To = b.Fold.To
+	f.Calls += b.Fold.Calls
+	f.Errors += b.Fold.Errors
+	f.Known = f.Known && b.Fold.Known
+	f.Files = withNew(f.Files, b.Fold.Files)
+	f.Tools = withNew(f.Tools, b.Fold.Tools)
+	f.Tools = f.Tools[:min(len(f.Tools), maxFoldTools)]
+	a.Fold = &f
+	return a
+}
+
+// withNew is a copy of list with what more adds to it, in order.
+func withNew(list, more []string) []string {
+	out := slices.Clone(list)
+	for _, x := range more {
+		if !slices.Contains(out, x) {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // editWriteKeywords must contain ONLY lowercase ASCII letters ('a'..'z'); the

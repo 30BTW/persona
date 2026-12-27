@@ -49,7 +49,10 @@ func (c *Curator) afterDailyCheckpointed(ctx context.Context, m model.Model, day
 	sio := storeIOOf(ctx)
 	so := signals.Options{Hub: c.Hub, Model: m, Tier: tier(c.Config().DailyTier),
 		Lang: c.language(), Loc: c.Loc, Now: c.now, Dir: sideDir, Observe: c.Observe, Run: run.ID, Logf: c.logf, Workers: c.Workers,
-		Unlocked: sio.do}
+		Unlocked: sio.do, Agents: c.Config().AgentFilter()}
+	if src := c.agentSource(); src != nil {
+		so.Items = src.SessionItems()
+	}
 	if cp != nil {
 		// A resumed Stage 4a reads the hub again but keeps only what the first read had (stage4a-frame.json): the
 		// requests are the first ones and are answered from the checkpoint. It runs again whole, also when it had

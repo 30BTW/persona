@@ -868,6 +868,10 @@ func (c *Curator) unitsWhereForKindsWithStatsAndResolutions(ctx context.Context,
 	if err != nil {
 		return nil, 0, err
 	}
+	if src := c.agentSource(); src != nil {
+		src.SetAgents(c.Config().AgentFilter())
+		defer src.LogItemReads(day)
+	}
 	// The next local midnight, not start+24h: a day is 23 or 25 hours long when daylight saving time changes.
 	end := start.AddDate(0, 0, 1)
 	var entries []wire.KBEntry
@@ -1286,6 +1290,20 @@ func kbChatsSource(src kbsrc.Source) kbsrc.Source {
 		}
 	}
 	return cur
+}
+
+// agentSource is the source that reads the agent sessions, also under a trial's *kbsrc.DryRun; nil when there is none.
+func (c *Curator) agentSource() *srcs.Source {
+	cur := c.Src
+	for {
+		dry, ok := cur.(*kbsrc.DryRun)
+		if !ok || dry == nil {
+			break
+		}
+		cur = dry.Source
+	}
+	src, _ := cur.(*srcs.Source)
+	return src
 }
 
 // cachedChatMeta memoizes Get("chats", id) metadata across days within one rhythm pass.

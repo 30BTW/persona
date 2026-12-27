@@ -314,8 +314,8 @@ func (c *Curator) RunFast(ctx context.Context) (int, error) {
 	stageSt := buildFastStagingStore(base, now)
 	stageSrc := c.Src
 	var stageCollect Collector
-	if wrapped, ok := c.Src.(*srcs.Source); ok {
-		cloned := wrapped.CloneForFast()
+	if src := c.agentSource(); src != nil {
+		cloned := src.CloneForFast()
 		stageSrc = cloned
 		stageCollect = cloned
 	}
@@ -323,7 +323,11 @@ func (c *Curator) RunFast(ctx context.Context) (int, error) {
 	stageC.Collect = stageCollect
 	stageC.collectBegin(day)
 
-	units, refusedSkipped, err := stageC.unitsWhereForKindsWithStats(ctx, day, []string{"chats", srcs.KindAgents}, func(kind, id string) bool {
+	kinds := []string{"chats"}
+	if c.Config().FastAgentsOn() {
+		kinds = append(kinds, srcs.KindAgents)
+	}
+	units, refusedSkipped, err := stageC.unitsWhereForKindsWithStats(ctx, day, kinds, func(kind, id string) bool {
 		return (kind == "chats" && strings.HasPrefix(id, "persona-")) || kind == srcs.KindAgents
 	})
 	if err != nil {
