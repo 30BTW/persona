@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"pgregory.net/rapid"
 )
 
 // blockTestService builds a paired, pushes-on bot with a controllable clock and distinct post ids.
@@ -635,4 +636,197 @@ func TestBlockCoalescerDoesNotTouchPermissionQuestionCards(t *testing.T) {
 	if got := s.layer.blocks.messageID(ref); got != "om_blk_2" {
 		t.Fatalf("block card id = %q, want om_blk_2 (ask took om_blk_1)", got)
 	}
+}
+
+func TestBlockCoalescerWaitAcrossRetire(t *testing.T) {
+	now := time.Unix(100, 0)
+	s, f := blockTestService(t, false, &now)
+	c, ref := s.layer.blocks, blockRef()
+	v := assistantwire.LarkAgentDone{Blocked: true, Text: "Waiting"}
+	c.wait(t.Context(), ref, v)
+
+	queued, retired, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var pauseOnce sync.Once
+	c.beforeLock = func() {
+		pauseOnce.Do(func() {
+			close(queued)
+			<-retired
+		})
+	}
+	t.Cleanup(func() { c.beforeLock = nil })
+	go func() {
+		defer close(done)
+		c.wait(t.Context(), ref, v)
+	}()
+	<-queued
+	c.retire(ref)
+	close(retired)
+	<-done
+	c.beforeLock = nil
+	if got := c.messageID(ref); got != "om_blk_2" {
+		t.Errorf("tracked after retirement = %q, want fresh card", got)
+	}
+	c.wait(t.Context(), ref, v)
+	updates := updateCards(f)
+	if len(postCards(f)) != 2 || len(updates) != 1 || updates[0]["message_id"] != "om_blk_2" || c.count(ref) != 2 {
+		t.Fatalf("want only one edit of the fresh card, got %d posts and edits %v", len(postCards(f)), updates)
+	}
+}
+
+func TestBlockCoalescerReapDuringFreshPost(t *testing.T) {
+	now := time.Unix(100, 0)
+	s, f := blockTestService(t, false, &now)
+	c, ref := s.layer.blocks, blockRef()
+	v := assistantwire.LarkAgentDone{Blocked: true, Text: "Waiting"}
+	c.wait(t.Context(), ref, v)
+	for i := 1; i < blockCoalesceMaxKeys; i++ {
+		c.cards[fmt.Sprint(i)] = &blockCardState{messageID: "idle", lastAt: now}
+	}
+	now = now.Add(blockCoalesceIdle + time.Second)
+	started, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	f.answerAppBlocking(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
+		close(started)
+		<-resume
+		return map[string]any{"message_id": "fresh"}, nil
+	})
+	go func() {
+		defer close(done)
+		c.wait(t.Context(), ref, v)
+	}()
+	<-started
+	f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
+		return nil, fmt.Errorf("post failed")
+	})
+	other := ref
+	other.SessionID = "other"
+	c.wait(t.Context(), other, v)
+	close(resume)
+	<-done
+	if len(c.cards) != 1 || c.cards[blockCardKey(other)] != nil {
+		t.Errorf("expected only the active session after reaping and failed post, got %v", c.cards)
+	}
+	c.wait(t.Context(), ref, v)
+	if updates := updateCards(f); len(updates) != 1 || updates[0]["message_id"] != "fresh" || c.count(ref) != 2 {
+		t.Fatalf("repeat did not edit fresh card: %v", updates)
+	}
+}
+
+func TestBlockCoalescerEmptyPostID(t *testing.T) {
+	now := time.Unix(100, 0)
+	s, f := blockTestService(t, false, &now)
+	c, ref := s.layer.blocks, blockRef()
+	v := assistantwire.LarkAgentDone{AwaitsReply: true, Text: "First?"}
+	c.wait(t.Context(), ref, v)
+	c.wait(t.Context(), ref, v)
+	f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
+		return map[string]any{"message_id": ""}, nil
+	})
+	v.Text = "Second?"
+	c.wait(t.Context(), ref, v)
+	if c.messageID(ref) != "om_blk_1" || c.count(ref) != 2 {
+		t.Error("empty replacement overwrote previous question")
+	}
+	c.retire(ref)
+	c.wait(t.Context(), ref, v)
+	if len(c.cards) != 0 {
+		t.Fatal("empty initial post leaked a session")
+	}
+}
+
+func TestBlockCoalescerStateMachine(t *testing.T) {
+	type episode struct {
+		id, reason string
+		blocked    bool
+		count      int
+		at         time.Time
+	}
+	rapid.Check(t, func(rt *rapid.T) {
+		now := time.Unix(100, 0)
+		s, f := blockTestService(t, false, &now)
+		c := s.layer.blocks
+		model := make(map[string]episode)
+		var editCode int
+		var postResult, id string
+		f.answerApp(AppFeishu, FeishuUpdateCard, func(json.RawMessage) (any, error) {
+			if editCode != 0 {
+				return nil, &botcard.APIError{Op: "update", Code: editCode}
+			}
+			return map[string]any{}, nil
+		})
+		f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
+			switch postResult {
+			case "fail":
+				return nil, fmt.Errorf("post failed")
+			case "empty":
+				return map[string]any{}, nil
+			}
+			return map[string]any{"message_id": id}, nil
+		})
+		// Mix small traces with runs above the reap threshold.
+		sessions := rapid.SampledFrom([]int{0, 1, 2, blockCoalesceMaxKeys + 1}).Draw(rt, "initial sessions")
+		for i := range sessions {
+			ref := blockRef()
+			ref.SessionID = fmt.Sprint(i)
+			id = "seed-" + ref.SessionID
+			c.wait(t.Context(), ref, assistantwire.LarkAgentDone{Blocked: true, Text: "A"})
+			model[blockCardKey(ref)] = episode{id: id, reason: "A", blocked: true, count: 1, at: now}
+		}
+		steps := rapid.IntRange(10, 35).Draw(rt, "steps")
+		for i := range steps {
+			ref := blockRef()
+			ref.SessionID = rapid.SampledFrom([]string{"0", "1", "new"}).Draw(rt, "session")
+			key := blockCardKey(ref)
+			switch rapid.IntRange(0, 7).Draw(rt, "action") {
+			case 0:
+				c.retire(ref)
+				delete(model, key)
+			case 1, 2:
+				now = now.Add(rapid.SampledFrom([]time.Duration{-time.Second, time.Minute, blockCoalesceIdle, blockCoalesceIdle + time.Second}).Draw(rt, "step"))
+			default:
+				blocked := rapid.Bool().Draw(rt, "blocked")
+				reason := rapid.SampledFrom([]string{"A", "B"}).Draw(rt, "reason")
+				editCode = rapid.SampledFrom([]int{0, 429, 230110, 400}).Draw(rt, "edit")
+				postResult = rapid.SampledFrom([]string{"ok", "ok", "fail", "empty"}).Draw(rt, "post")
+				id = fmt.Sprintf("card-%d", i)
+				c.wait(t.Context(), ref, assistantwire.LarkAgentDone{Blocked: blocked, AwaitsReply: !blocked, Text: reason})
+
+				old, exists := model[key]
+				active := func(e episode) bool { return !now.Before(e.at) && !now.After(e.at.Add(blockCoalesceIdle)) }
+				if !exists && len(model) >= blockCoalesceMaxKeys {
+					for k, e := range model {
+						if !active(e) {
+							delete(model, k)
+						}
+					}
+				}
+				post := true
+				if exists && active(old) && blocked == old.blocked && (blocked || reason == old.reason) {
+					old.count++
+					model[key] = old
+					switch editCode {
+					case 0:
+						old.at, old.reason = now, reason
+						model[key] = old
+						post = false
+					case 429:
+						post = false
+					case 230110:
+						delete(model, key)
+					}
+				}
+				if post && postResult == "ok" {
+					model[key] = episode{id, reason, blocked, 1, now}
+				}
+			}
+			if len(c.cards) != len(model) {
+				rt.Fatalf("step %d: tracked %d sessions, want %d", i, len(c.cards), len(model))
+			}
+			for k, st := range c.cards {
+				want := model[k]
+				if st.messageID == "" || st.messageID != want.id || st.count != want.count {
+					rt.Fatalf("step %d session %q: got (%q,%d), want (%q,%d)", i, k, st.messageID, st.count, want.id, want.count)
+				}
+			}
+		}
+	})
 }

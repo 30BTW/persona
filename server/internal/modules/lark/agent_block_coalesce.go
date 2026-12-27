@@ -45,14 +45,16 @@ func blockWaitKindOf(v assistantwire.LarkAgentDone) string {
 type blockCoalescer struct {
 	l *Layer
 
-	mu    sync.Mutex
-	cards map[string]*blockCardState
+	mu         sync.Mutex
+	cards      map[string]*blockCardState
+	beforeLock func() // test hook after reserve, before wait locks postMu
 }
 
 type blockCardState struct {
 	// postMu serializes the network post/edit for this session and is held across the call.
-	postMu sync.Mutex
-	mu     sync.Mutex
+	postMu  sync.Mutex
+	waiters int // active and queued waits, protected by blockCoalescer.mu
+	mu      sync.Mutex
 
 	messageID string
 	kind      string
@@ -86,8 +88,8 @@ func blockNormalize(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// forKey returns the session state, creating it once and reaping idle episodes at the map bound.
-func (c *blockCoalescer) forKey(key string) *blockCardState {
+// reserve pins the session against reaping before queuing for postMu.
+func (c *blockCoalescer) reserve(key string) *blockCardState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	st := c.cards[key]
@@ -95,10 +97,13 @@ func (c *blockCoalescer) forKey(key string) *blockCardState {
 		if len(c.cards) >= blockCoalesceMaxKeys {
 			now := c.l.chat().h.PostNow()
 			for k, old := range c.cards {
+				if old.waiters != 0 {
+					continue
+				}
 				old.mu.Lock()
-				idle := old.messageID != "" && now.Sub(old.lastAt) > blockCoalesceIdle
+				expired := old.messageID == "" || now.Before(old.lastAt) || now.Sub(old.lastAt) > blockCoalesceIdle
 				old.mu.Unlock()
-				if idle {
+				if expired {
 					delete(c.cards, k)
 				}
 			}
@@ -106,7 +111,40 @@ func (c *blockCoalescer) forKey(key string) *blockCardState {
 		st = &blockCardState{}
 		c.cards[key] = st
 	}
+	st.waiters++
 	return st
+}
+
+func (c *blockCoalescer) acquire(key string) *blockCardState {
+	for {
+		st := c.reserve(key)
+		if c.beforeLock != nil {
+			c.beforeLock()
+		}
+		st.postMu.Lock()
+		c.mu.Lock()
+		if c.cards[key] == st {
+			c.mu.Unlock()
+			return st
+		}
+		// Retirement won the lock. Retry against the current episode.
+		st.waiters--
+		c.mu.Unlock()
+		st.postMu.Unlock()
+	}
+}
+
+func (c *blockCoalescer) release(key string, st *blockCardState) {
+	st.mu.Lock()
+	empty := st.messageID == ""
+	st.mu.Unlock()
+	c.mu.Lock()
+	st.waiters--
+	if st.waiters == 0 && empty && c.cards[key] == st {
+		delete(c.cards, key)
+	}
+	c.mu.Unlock()
+	st.postMu.Unlock()
 }
 
 // retire ends the episode after failure/completion without changing the delivered card.
@@ -123,6 +161,10 @@ func (c *blockCoalescer) retire(to assistantwire.SessionRef) {
 	c.mu.Lock()
 	// Only delete if the map still points at this exact state (a later event may have replaced it).
 	if c.cards[key] == st {
+		st.mu.Lock()
+		st.messageID, st.kind, st.sig = "", "", ""
+		st.count, st.lastAt = 0, time.Time{}
+		st.mu.Unlock()
 		delete(c.cards, key)
 	}
 	c.mu.Unlock()
@@ -132,9 +174,8 @@ func (c *blockCoalescer) retire(to assistantwire.SessionRef) {
 // blocked reasons may evolve; asks must match the signature.
 func (c *blockCoalescer) wait(ctx context.Context, to assistantwire.SessionRef, v assistantwire.LarkAgentDone) {
 	key := blockCardKey(to)
-	st := c.forKey(key)
-	st.postMu.Lock()
-	defer st.postMu.Unlock()
+	st := c.acquire(key)
+	defer c.release(key, st)
 
 	s := c.l.chat()
 	now := s.h.PostNow()
@@ -173,7 +214,8 @@ func (c *blockCoalescer) wait(ctx context.Context, to assistantwire.SessionRef, 
 			if botcard.MessageGone(err) {
 				st.mu.Lock()
 				if st.messageID == mid {
-					st.messageID = ""
+					st.messageID, st.kind, st.sig = "", "", ""
+					st.count, st.lastAt = 0, time.Time{}
 				}
 				st.mu.Unlock()
 			}
@@ -183,8 +225,10 @@ func (c *blockCoalescer) wait(ctx context.Context, to assistantwire.SessionRef, 
 
 	card, fallback := agentDoneCard(s.botLang(ctx), v, s.openButton(ctx, to.MachineID, to.SessionID))
 	posted, err := s.botPost(ctx, "", card, fallback)
-	if err != nil && posted == "" {
-		s.logf("bots: blocked card: %v", err)
+	if posted == "" {
+		if err != nil {
+			s.logf("bots: blocked card: %v", err)
+		}
 		// Keep the prior episode intact where possible: the next event re-evaluates and retries.
 		return
 	}
