@@ -11124,10 +11124,11 @@ export interface SupervisorProjectionTrackSupervisor {
  * (the manager is away: try again); model_unavailable (nothing to call for this extension: the user picks a model for
  * it in Settings › Model configuration); model_paused (the connection is held for quota or load, nothing was sent;
  * data ModelPause: try again after until); model_failed (the upstream failed the request: an error status or a
- * dropped connection); model_refused (the model declined to answer this input, a refusal or a content filter: sending
- * it again unchanged gets the same answer, so split it, drop a part or report it; data ModelRefusal); timeout (past
- * timeout_seconds); invalid_output (with json_schema, the reply was still not JSON matching it after one more try;
- * data ModelInvalidOutput); image_input_unsupported (the selected model or launcher does not accept image input; data
+ * dropped connection; data ModelFailed when the failure carried an upstream HTTP status code); model_refused (the
+ * model declined to answer this input, a refusal or a content filter: sending it again unchanged gets the same
+ * answer, so split it, drop a part or report it; data ModelRefusal); timeout (past timeout_seconds); invalid_output
+ * (with json_schema, the reply was still not JSON matching it after one more try; data ModelInvalidOutput);
+ * image_input_unsupported (the selected model or launcher does not accept image input; data
  * ModelImageInputUnsupported: retry without images or pick a vision-capable model); model_candidates_failed (with two
  * or more candidates, every one failed; data ModelCandidatesFailed names how each did; a single candidate that fails
  * answers with its own code and data).
@@ -11328,6 +11329,11 @@ export interface ModelAttempt {
   message: string;
   /** model_paused: when its connection lets go, an RFC 3339 time. */
   until?: string;
+  /**
+   * Upstream provider HTTP status code (e.g. 400, 413, 422, 429, 503) when the failure carried one; omitted
+   * otherwise.
+   */
+  http_status?: number;
   seconds: number;
   usage: ModelUsage;
 }
@@ -11337,6 +11343,14 @@ export interface ModelAttempt {
  */
 export interface ModelNotOffered {
   model: string;
+}
+
+/**
+ * Optional data of model_failed when the upstream failure carried an HTTP status code.
+ */
+export interface ModelFailed {
+  /** Upstream provider HTTP status code (e.g. 400, 413, 422, 429, 503). */
+  http_status?: number;
 }
 
 /**

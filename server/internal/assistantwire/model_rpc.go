@@ -51,7 +51,8 @@ const (
 	// sent: try again after until.
 	CodeModelPaused = "model_paused"
 	// CodeModelFailed: the upstream failed the request (its message says why): an error status, a dropped
-	// connection. A declined request is CodeModelRefused instead.
+	// connection. Data is ModelFailed when the failure carried an upstream HTTP status code. A declined request is
+	// CodeModelRefused instead.
 	CodeModelFailed = "model_failed"
 	// CodeModelRefused: the model declined to answer this input (a refusal, a content filter); data ModelRefusal.
 	// Sending it again unchanged gets the same answer: split it, drop a part or report it instead.
@@ -304,9 +305,16 @@ type ModelAttempt struct {
 	Code    string      `json:"code"`
 	Message string      `json:"message"`
 	// Until is model_paused's: when its connection lets go (RFC 3339).
-	Until   string     `json:"until,omitempty"`
-	Seconds float64    `json:"seconds"`
-	Usage   ModelUsage `json:"usage"`
+	Until string `json:"until,omitempty"`
+	// HTTPStatus is model_failed's upstream HTTP status code when the failure carried one.
+	HTTPStatus int        `json:"http_status,omitempty"`
+	Seconds    float64    `json:"seconds"`
+	Usage      ModelUsage `json:"usage"`
+}
+
+// ModelFailed is the optional data of model_failed when the upstream failure carried an HTTP status code.
+type ModelFailed struct {
+	HTTPStatus int `json:"http_status,omitempty"`
 }
 
 // ModelNotOffered is the data of model_unavailable for a candidate no configured provider offers.

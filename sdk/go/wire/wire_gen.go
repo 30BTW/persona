@@ -10636,13 +10636,14 @@ type SupervisorProjectionTrackSupervisor struct {
 // assistant_offline (the manager is away: try again); model_unavailable (nothing to call for this extension: the user
 // picks a model for it in Settings › Model configuration); model_paused (the connection is held for quota or load,
 // nothing was sent; data ModelPause: try again after until); model_failed (the upstream failed the request: an error
-// status or a dropped connection); model_refused (the model declined to answer this input, a refusal or a content
-// filter: sending it again unchanged gets the same answer, so split it, drop a part or report it; data ModelRefusal);
-// timeout (past timeout_seconds); invalid_output (with json_schema, the reply was still not JSON matching it after
-// one more try; data ModelInvalidOutput); image_input_unsupported (the selected model or launcher does not accept
-// image input; data ModelImageInputUnsupported: retry without images or pick a vision-capable model);
-// model_candidates_failed (with two or more candidates, every one failed; data ModelCandidatesFailed names how each
-// did; a single candidate that fails answers with its own code and data).
+// status or a dropped connection; data ModelFailed when the failure carried an upstream HTTP status code);
+// model_refused (the model declined to answer this input, a refusal or a content filter: sending it again unchanged
+// gets the same answer, so split it, drop a part or report it; data ModelRefusal); timeout (past timeout_seconds);
+// invalid_output (with json_schema, the reply was still not JSON matching it after one more try; data
+// ModelInvalidOutput); image_input_unsupported (the selected model or launcher does not accept image input; data
+// ModelImageInputUnsupported: retry without images or pick a vision-capable model); model_candidates_failed (with two
+// or more candidates, every one failed; data ModelCandidatesFailed names how each did; a single candidate that fails
+// answers with its own code and data).
 const (
 	ModelErrorCodeInvalidParams         = "invalid_params"
 	ModelErrorCodeAssistantOffline      = "assistant_offline"
@@ -10835,14 +10836,22 @@ type ModelAttempt struct {
 	Code    string      `json:"code"`
 	Message string      `json:"message"`
 	// model_paused: when its connection lets go, an RFC 3339 time.
-	Until   string     `json:"until,omitempty"`
-	Seconds float64    `json:"seconds"`
-	Usage   ModelUsage `json:"usage"`
+	Until string `json:"until,omitempty"`
+	// Upstream provider HTTP status code (e.g. 400, 413, 422, 429, 503) when the failure carried one; omitted otherwise.
+	HTTPStatus int        `json:"http_status,omitempty"`
+	Seconds    float64    `json:"seconds"`
+	Usage      ModelUsage `json:"usage"`
 }
 
 // ModelNotOffered: the data of model_unavailable for a candidate no provider the user configured offers.
 type ModelNotOffered struct {
 	Model string `json:"model"`
+}
+
+// ModelFailed: optional data of model_failed when the upstream failure carried an HTTP status code.
+type ModelFailed struct {
+	// Upstream provider HTTP status code (e.g. 400, 413, 422, 429, 503).
+	HTTPStatus int `json:"http_status,omitempty"`
 }
 
 // ModelCandidatesFailed: the data of model_candidates_failed: every candidate's failure in order, and what they spent
@@ -17737,6 +17746,7 @@ var newDef = map[string]func() any{
 	"ModelCompleteResult":                 func() any { return new(ModelCompleteResult) },
 	"ModelAttempt":                        func() any { return new(ModelAttempt) },
 	"ModelNotOffered":                     func() any { return new(ModelNotOffered) },
+	"ModelFailed":                         func() any { return new(ModelFailed) },
 	"ModelCandidatesFailed":               func() any { return new(ModelCandidatesFailed) },
 	"ModelPause":                          func() any { return new(ModelPause) },
 	"ModelInvalidOutput":                  func() any { return new(ModelInvalidOutput) },
