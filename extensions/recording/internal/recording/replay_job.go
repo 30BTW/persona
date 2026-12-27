@@ -30,7 +30,7 @@ type replayJob struct {
 	exact   bool
 	labels  bool       // it tells voices apart: from ready until a window has sentences and none has a label
 	pos     int64      // the end of the audio it was sent
-	holes   [][2]int64 // what of [at, pos) the hub holds no audio for
+	holes   [][2]int64 // intervals skipped in [at, pos): missing audio and digital silence
 	acked   int64
 	over    bool // it was sent end
 	done    bool // and answered for all of its audio
@@ -151,9 +151,44 @@ func (j *replayJob) run(ctx context.Context, pcm []byte, ahead int64, more func(
 	}
 }
 
-// send sends the audio from sample at on, after a seek over a hole before it.
-// False: the job is over.
+// replayPart returns the byte length to send and the byte offset to resume at.
+// Skip only digital silence: even a one-bit PCM16 sample may be quiet speech
+// the live pass missed. Keep a second on each side for the transcriber. Each
+// read stands alone so a retry or a hole never needs the previous buffer.
+func replayPart(pcm []byte) (send, next int) {
+	const second = 2 * audioRate
+	for i := 0; i+1 < len(pcm); {
+		if pcm[i] != 0 || pcm[i+1] != 0 {
+			i += 2
+			continue
+		}
+		start := i
+		for i+1 < len(pcm) && pcm[i] == 0 && pcm[i+1] == 0 {
+			i += 2
+		}
+		if i-start >= 5*second {
+			return start + second, i - second
+		}
+	}
+	return len(pcm), len(pcm)
+}
+
+// send uses the same absolute seek for a pause as for missing audio so that
+// acknowledgements, retry budgets and sentence times stay on the recording clock.
 func (j *replayJob) send(ctx context.Context, cancel context.CancelCauseFunc, sess *transcribeport.Session, at int64, pcm []byte,
+	ahead int64, took <-chan struct{}) bool {
+	for len(pcm) > 0 {
+		n, next := replayPart(pcm)
+		if !j.sendPart(ctx, cancel, sess, at, pcm[:n], ahead, took) {
+			return false
+		}
+		at += int64(next / 2)
+		pcm = pcm[next:]
+	}
+	return true
+}
+
+func (j *replayJob) sendPart(ctx context.Context, cancel context.CancelCauseFunc, sess *transcribeport.Session, at int64, pcm []byte,
 	ahead int64, took <-chan struct{}) bool {
 	if at != j.pos { // only written here
 		if sess.Send(ctx, wire.TranscriptionFrame{Type: wire.TFSeek, At: sampleSeconds(at)}) != nil {

@@ -261,7 +261,12 @@ type finalRig struct {
 // newFinalRig is a meeting of seconds that completed ago, whose audio the hub holds in held (seconds).
 func newFinalRig(t *testing.T, seconds float64, ago time.Duration, held ...[2]float64) *finalRig {
 	t.Helper()
-	audio, audioClient := newFakeAudio(t)
+	// The scripted sentences need signal throughout the recording.
+	audio, audioClient := newFakeAudioWithPCM(t, func(pcm []byte) {
+		for i := 0; i < len(pcm); i += 2 * audioRate {
+			pcm[i] = 1
+		}
+	})
 	for _, h := range held {
 		audio.addLocked(int64(h[0]*audioRate), int64((h[1]-h[0])*audioRate))
 	}

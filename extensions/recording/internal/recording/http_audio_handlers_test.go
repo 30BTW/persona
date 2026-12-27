@@ -108,6 +108,11 @@ func writeFakeAudioErr(w http.ResponseWriter, f fakeAudioFault) {
 
 func newFakeAudio(t *testing.T) (*fakeAudioServer, *audioport.Client) {
 	t.Helper()
+	return newFakeAudioWithPCM(t, nil)
+}
+
+func newFakeAudioWithPCM(t *testing.T, fill func([]byte)) (*fakeAudioServer, *audioport.Client) {
+	t.Helper()
 	f := &fakeAudioServer{}
 	mux := http.NewServeMux()
 	auth := func(w http.ResponseWriter, r *http.Request) bool {
@@ -205,7 +210,7 @@ func newFakeAudio(t *testing.T) (*fakeAudioServer, *audioport.Client) {
 		if !auth(w, r) {
 			return
 		}
-		// Silence for the held span the read starts in, as the host answers: nothing at a hole.
+		// By default, silence for the held span the read starts in, as the host answers: nothing at a hole.
 		from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
 		most, _ := strconv.ParseInt(r.URL.Query().Get("max_bytes"), 10, 64)
 		f.mu.Lock()
@@ -221,7 +226,11 @@ func newFakeAudio(t *testing.T) (*fakeAudioServer, *audioport.Client) {
 		w.Header().Set("X-Audio-Next", strconv.FormatInt(next, 10))
 		w.Header().Set("X-Audio-EOF", strconv.FormatBool(eof))
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(make([]byte, 2*(next-from)))
+		pcm := make([]byte, 2*(next-from))
+		if fill != nil {
+			fill(pcm)
+		}
+		_, _ = w.Write(pcm)
 	})
 	mux.HandleFunc("/audio/final", func(w http.ResponseWriter, r *http.Request) {
 		if !auth(w, r) {
