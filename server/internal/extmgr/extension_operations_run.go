@@ -1,6 +1,7 @@
 package extmgr
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,22 +37,19 @@ func (h *Manager) settle(ctx context.Context, op *extOp, p *extension.Extension,
 }
 
 // waitStarted waits until extension id runs (or needs nothing to: no program, started by its first call, switched
-// off, waiting for its settings). An upgrade that does not come up is rolled back by watchUpgrade: that is the
-// failure then.
+// off, waiting for its settings). One whose program could not even be created has failed. An upgrade whose program
+// does not come up is rolled back by watchUpgrade: that is the failure then.
 func (h *Manager) waitStarted(ctx context.Context, id string, upgrade bool, op *extOp) error {
-	ps := h.extensions
-	hp := ps.get(id)
+	hp := h.extensions.get(id)
 	if hp == nil || hp.proc == nil {
+		if hp != nil && (hp.status == host.StateError || hp.status == extensionIncompatible) {
+			return i18n.Err("hub-extension_operations.start_failed", i18n.Args{"name": h.snapshot(op).Name, "why": cmp.Or(hp.err, hp.status)})
+		}
 		return nil
 	}
 	wait := host.ReadyWithin + 5*time.Second
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	opMeta := func() (name, version, from string) {
-		ps.ops.mu.Lock()
-		defer ps.ops.mu.Unlock()
-		return op.v.Name, op.v.Version, op.v.From
-	}
 	for {
 		// Subscribe before inspecting Status so a transition between Status and select cannot be missed.
 		changes := hp.proc.Changes()
@@ -60,16 +58,15 @@ func (h *Manager) waitStarted(ctx context.Context, id string, upgrade bool, op *
 		case host.StateRunning, host.StateStopped:
 			return nil
 		case host.StateError:
-			name, version, from := opMeta()
+			v := h.snapshot(op)
 			if upgrade {
-				return localizedKind(errRolledBack, "hub-extension_operations.rolled_back", i18n.Args{"name": name, "to": version, "from": from, "why": why})
+				return localizedKind(errRolledBack, "hub-extension_operations.rolled_back", i18n.Args{"name": v.Name, "to": v.Version, "from": v.From, "why": why})
 			}
-			return i18n.Err("hub-extension_operations.start_failed", i18n.Args{"name": name, "why": why})
+			return i18n.Err("hub-extension_operations.start_failed", i18n.Args{"name": v.Name, "why": why})
 		}
 		select {
 		case <-ctx.Done():
-			name, _, _ := opMeta()
-			return i18n.Err("hub-extension_operations.start_timeout", i18n.Args{"name": name, "seconds": int(wait / time.Second)})
+			return i18n.Err("hub-extension_operations.start_timeout", i18n.Args{"name": h.snapshot(op).Name, "seconds": int(wait / time.Second)})
 		case <-changes:
 		}
 	}

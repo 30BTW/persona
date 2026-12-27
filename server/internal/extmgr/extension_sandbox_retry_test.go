@@ -2,7 +2,9 @@ package extmgr
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/denohost"
 	"github.com/nwverse/persona/server/internal/extension/host"
@@ -266,6 +269,57 @@ func TestSandboxRetryEndsAtDefiniteFailure(t *testing.T) {
 	})
 	if hp := h.extensions.get("boxed"); hp.proc != nil || hp.sandboxRetry != nil {
 		t.Fatalf("a machine without a sandbox: %+v", hp)
+	}
+}
+
+// A package that took over what its built-in left and cannot be started, at once or once its sandbox check settled, has
+// failed: nobody is told it was upgraded, and the installation and its data stay.
+func TestAdoptedPackageCannotStart(t *testing.T) {
+	refused := sandbox.Support{OS: "linux", Why: i18n.T(i18n.Default, "extension-status.sandbox_no_bwrap")}
+	for _, first := range []sandbox.Support{refused, killedProbe} {
+		var settled atomic.Bool
+		useSandboxProbe(t, func() sandbox.Support {
+			if settled.Load() {
+				return refused
+			}
+			return first
+		})
+		ctx := t.Context()
+		h, phone, reg, _ := autoHandoffHub(t, true)
+		kept := filepath.Join(reg.DataDir(standardID), "kept")
+		if err := errors.Join(os.MkdirAll(filepath.Dir(kept), 0o755), os.WriteFile(kept, []byte("x"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		reg = restartWithBuiltin(t, h, standardID, builtinext.StandardExtension{})
+		h.extensions.sandboxes.settings.On = map[string]bool{standardID: true}
+		publishFixtureMarket(t, h, phone, fixtureMarketDir(t, "9.9.9"))
+		h.extensionUpgrades().upgrade(ctx)
+		settled.Store(true)
+		h.extensions.ops.mu.Lock()
+		ids := slices.Collect(maps.Keys(h.extensions.ops.byID))
+		h.extensions.ops.mu.Unlock()
+		if len(ids) != 1 {
+			t.Fatalf("operations = %v, want the one that took it over", ids)
+		}
+		if v := waitOp(t, h, ids[0], opFailed, opSucceeded); v.ErrorCode != "start_failed" || !strings.Contains(v.Error, refused.Why) {
+			t.Errorf("transient %v: operation %+v", first.Transient, v)
+		}
+		s, err := h.extensionUpgrades().settingsForTest(ctx)
+		if n := s.Last[standardID]; err != nil || n.Kind != upgradeFailed || !strings.Contains(n.Detail, refused.Why) {
+			t.Errorf("transient %v: note %+v, %v", first.Transient, n, err)
+		}
+		th := hubOf(h)
+		th.mu.Lock()
+		if told := fmt.Sprint(th.pushes); strings.Contains(told, "kind:upgraded") {
+			t.Errorf("transient %v: told %s", first.Transient, told)
+		}
+		th.mu.Unlock()
+		if got := reg.SnapshotExact(standardID).Record; got.Version != "9.9.9" || !got.Enabled || !got.VerifiedLegacyDataOwner() {
+			t.Errorf("transient %v: record %+v", first.Transient, got)
+		}
+		if _, err := os.Stat(kept); err != nil {
+			t.Error(err)
+		}
 	}
 }
 

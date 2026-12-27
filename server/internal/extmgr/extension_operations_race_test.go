@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -122,6 +123,18 @@ func TestWaitStartedDoesNotMissStateTransition(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Without a program there is nothing to wait for, unless there is none because it could not be created.
+func TestWaitStartedWithoutProgram(t *testing.T) {
+	for status, failed := range map[string]bool{host.StateRunning: false, extensionDisabled: false, extensionNeedsSetup: false,
+		host.StateError: true, extensionIncompatible: true} {
+		h := &Manager{extensions: &extensions{byID: map[string]*hubExtension{"demo": {status: status, err: "the reason"}}}}
+		err := h.waitStarted(t.Context(), "demo", true, &extOp{v: ExtensionOperation{Name: "Demo"}})
+		if (err != nil) != failed || failed && (errors.Is(err, errRolledBack) || !strings.Contains(err.Error(), "the reason")) {
+			t.Errorf("%s: %v, want failed %v", status, err, failed)
+		}
+	}
 }
 
 func watchOpState(h *Manager, wantState string) <-chan struct{} {

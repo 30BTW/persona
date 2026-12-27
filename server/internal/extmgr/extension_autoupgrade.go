@@ -712,7 +712,10 @@ func (u *extensionUpgrades) install(ctx context.Context, p *extension.Extension,
 			go func(ctx context.Context) {
 				if orphan { // no older program to go back to, so watchUpgrade does not watch it
 					verdict, why := watchConfirmed, ""
-					if err := h.waitStarted(ctx, id, false, op); err != nil {
+					ps := h.extensions
+					if hp := ps.get(id); hp != nil && ps.afterSandboxRetry(ps.runtimeContext(ctx), hp.started, hp) == nil {
+						verdict = watchSuperseded // changed, or the manager stopped, while its sandbox check was tried again
+					} else if err := h.waitStarted(ctx, id, false, op); err != nil {
 						verdict, why = watchUncertain, err.Error()
 					}
 					u.watched(ctx, id, up.From, up.To, verdict, why)
