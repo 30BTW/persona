@@ -402,6 +402,97 @@ class RecoveryIntegrationTests(unittest.TestCase):
         self.assertNotIn("Kimi", source)
         self.assertNotIn("Moonshot", source)
 
+    def _init_commit(self, repo):
+        env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                   GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.com",
+                   GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.com")
+        subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "base"],
+                       cwd=repo, env=env, check=True, capture_output=True)
+        return env
+
+    def test_suffixed_worktree_registration_is_removed_without_conflicting_with_sibling(self):
+        env = self._init_commit(self.checkout)
+        sibling = self.root / "elsewhere" / "persona-7-live"
+        sibling.parent.mkdir()
+        subprocess.run(["git", "worktree", "add", "-q", "--detach", str(sibling), "HEAD"],
+                       cwd=self.checkout, env=env, check=True, capture_output=True)
+        self.addCleanup(lambda: subprocess.run(["git", "worktree", "remove", "--force", str(sibling)],
+                                               cwd=self.checkout, env=env, capture_output=True))
+        registered = self.worktrees / "persona-7-live"
+        subprocess.run(["git", "worktree", "add", "-q", "--detach", str(registered), "HEAD"],
+                       cwd=self.checkout, env=env, check=True, capture_output=True)
+        self.assertTrue((self.checkout / ".git/worktrees/persona-7-live").is_dir())
+        self.assertTrue((self.checkout / ".git/worktrees/persona-7-live1").is_dir())
+
+        pr_watch_recovery.remove_worktree(self.checkout, self.state, registered)
+        self.assertFalse(registered.exists())
+        self.assertFalse((self.checkout / ".git/worktrees/persona-7-live1").exists())
+        self.assertTrue(sibling.exists())
+        self.assertTrue((self.checkout / ".git/worktrees/persona-7-live").is_dir())
+
+    def test_suffixed_worktree_registration_is_not_deleted_when_git_remove_fails(self):
+        env = self._init_commit(self.checkout)
+        sibling = self.root / "elsewhere" / "persona-7-live"
+        sibling.parent.mkdir()
+        subprocess.run(["git", "worktree", "add", "-q", "--detach", str(sibling), "HEAD"],
+                       cwd=self.checkout, env=env, check=True, capture_output=True)
+        registered = self.worktrees / "persona-7-live"
+        subprocess.run(["git", "worktree", "add", "-q", "--detach", str(registered), "HEAD"],
+                       cwd=self.checkout, env=env, check=True, capture_output=True)
+        self.addCleanup(lambda: subprocess.run(["git", "worktree", "remove", "--force", str(registered)],
+                                               cwd=self.checkout, env=env, capture_output=True))
+        subprocess.run(["git", "worktree", "remove", "--force", str(sibling)],
+                       cwd=self.checkout, env=env, check=True, capture_output=True)
+        self.assertFalse((self.checkout / ".git/worktrees/persona-7-live").exists())
+        suffixed = self.checkout / ".git/worktrees/persona-7-live1"
+        self.assertTrue(suffixed.is_dir())
+
+        with patch.object(pr_watch_recovery, "run",
+                          return_value=subprocess.CompletedProcess([], 1, "", "locked")):
+            with self.assertRaises(pr_watch_common.WatchError):
+                pr_watch_recovery.remove_worktree(self.checkout, self.state, registered)
+        self.assertTrue(registered.exists())
+        self.assertTrue(suffixed.exists())
+
+    def test_foreign_repo_worktree_is_rejected_even_without_same_named_registration(self):
+        other = self.root / "other-checkout"
+        other.mkdir()
+        env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        subprocess.run(["git", "init", "-q"], cwd=other, env=env, check=True, capture_output=True)
+        env = self._init_commit(other)
+        foreign = self.worktrees / "persona-9-foreign"
+        subprocess.run(["git", "worktree", "add", "-q", "--detach", str(foreign), "HEAD"],
+                       cwd=other, env=env, check=True, capture_output=True)
+        self.addCleanup(lambda: subprocess.run(["git", "worktree", "remove", "--force", str(foreign)],
+                                               cwd=other, env=env, capture_output=True))
+        self.assertFalse((self.checkout / ".git/worktrees/persona-9-foreign").exists())
+
+        with self.assertRaises(pr_watch_common.WatchError):
+            pr_watch_recovery.remove_worktree(self.checkout, self.state, foreign)
+        self.assertTrue(foreign.exists())
+
+    def test_suffixed_worktree_without_dotgit_marker_still_detects_registration(self):
+        env = self._init_commit(self.checkout)
+        sibling = self.root / "elsewhere" / "persona-7-markerless"
+        sibling.parent.mkdir()
+        subprocess.run(["git", "worktree", "add", "-q", "--detach", str(sibling), "HEAD"],
+                       cwd=self.checkout, env=env, check=True, capture_output=True)
+        registered = self.worktrees / "persona-7-markerless"
+        subprocess.run(["git", "worktree", "add", "-q", "--detach", str(registered), "HEAD"],
+                       cwd=self.checkout, env=env, check=True, capture_output=True)
+        subprocess.run(["git", "worktree", "remove", "--force", str(sibling)],
+                       cwd=self.checkout, env=env, check=True, capture_output=True)
+        suffixed = self.checkout / ".git/worktrees/persona-7-markerless1"
+        self.assertTrue(suffixed.is_dir())
+        (registered / ".git").unlink()
+
+        with patch.object(pr_watch_recovery, "run",
+                          return_value=subprocess.CompletedProcess([], 1, "", "still registered")):
+            with self.assertRaises(pr_watch_common.WatchError):
+                pr_watch_recovery.remove_worktree(self.checkout, self.state, registered)
+        self.assertTrue(registered.exists())
+        self.assertTrue(suffixed.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
