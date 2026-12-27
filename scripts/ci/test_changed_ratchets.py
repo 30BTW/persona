@@ -1899,7 +1899,14 @@ class CoreUIGovernanceTests(CommandCase):
         old = "web/src/lib/turns.ts"
         new = "web/src/lib/tool-chips.ts"
         kept = "export const humanize = (name) => name.replace(/_/g, \" \");\n"
+        # `.push(` is a parser signal (the real tool-chips.ts has one too), so the guard reads the new file as well
+        # and compares the filter it gained there with the one lost here.
         moved = (
+            "export function chipPaths(pick) {\n"
+            "  const paths = [];\n"
+            "  if (pick(\"path\")) paths.push(pick(\"path\"));\n"
+            "  return paths;\n"
+            "}\n"
             "export const CHIP = {\n"
             "  RemoteTrigger: (_, pick) => [humanize(pick(\"action\")), pick(\"trigger_id\")].filter(Boolean).join(\" \"),\n"
             "};\n"
