@@ -407,6 +407,7 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
     () => projectSidebarAgents(publicPlacements, placementFormFactor),
     [publicPlacements, placementFormFactor],
   );
+  const agentsSectionShown = agentsPlacement.showSection;
   const footerPlacement = useMemo(() => {
     const projected = projectSidebarFooter(publicPlacements, placementFormFactor);
     return agentsSidebar ? { ...projected, showSpaces: false } : projected;
@@ -426,7 +427,7 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
   // Agents browser that this route would suppress entirely.
   const agentsPageInDrawer = narrow && route.name === "agent-list";
   const lensInSidebar = !agentsPageInDrawer;
-  const codeProjectsSelected = codeProjectsLabs && codeProjectsView && lensInSidebar;
+  const codeProjectsSelected = agentsSectionShown && codeProjectsLabs && codeProjectsView && lensInSidebar;
   const codeProjects = codeProjectsSelected && !chatList;
   const mutes = useStore((s) => s.mutes);
   // the chats past the cap, shown after a click on the row that folds them (this page only)
@@ -747,7 +748,7 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
   const mainChat = { active: activeKey === "persona", go, main: assistant?.main ? (conversationOf(assistant.main) ?? mainConversation) : mainConversation, chord: bindings.persona, waiting: mainWaiting.count, badge: mainCounts.needs_you, background: conversationTreeEnabled ? mainCounts : undefined, onMenu: onMainMenu, reg };
   // If an explicit locate targets a BotMux-hidden Agent while showPending is active, report filter-hidden without leaving Pending;
   // when no Agents block is mounted to host the chat's own row, report missing so Locate can fall back to Bots (#41581).
-  const agentsBlockMounted = active && agentsPlacement.showSection && !showPending && !agentsPageInDrawer;
+  const agentsBlockMounted = active && agentsSectionShown && !showPending && !agentsPageInDrawer;
   useEffect(() => {
     const req = locate.request;
     if (!req?.session || agentsBlockMounted) return;
@@ -756,10 +757,10 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
       locate.contextValue.report(req.id, "hidden-by-filter");
       return;
     }
-    if (!agentsPlacement.showSection || agentsPageInDrawer || (showPending && !codeProjectsLabs)) {
+    if (!agentsSectionShown || agentsPageInDrawer || (showPending && !codeProjectsLabs)) {
       locate.contextValue.report(req.id, "missing");
     }
-  }, [agentsBlockMounted, showPending, codeProjectsLabs, agentsPageInDrawer, agentsPlacement.showSection, locate.request, locate.contextValue, botmuxHiddenForLocate]);
+  }, [agentsBlockMounted, showPending, codeProjectsLabs, agentsPageInDrawer, agentsSectionShown, locate.request, locate.contextValue, botmuxHiddenForLocate]);
   return (
     <LocateGeneration.Provider value={locate.locateGen}>
     <SidebarLocateContext.Provider value={locate.contextValue}>

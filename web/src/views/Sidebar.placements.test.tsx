@@ -94,10 +94,11 @@ import { SidebarRowDisplayMenu } from "./SidebarDisplayMenus";
 import { SidebarDirectionsSection } from "./SidebarDirections";
 import { SidebarRowHoverHost } from "./SidebarRowHover";
 import { SessionRow, SidebarConversationsPlacementContext } from "./shell/navigation/SidebarRows";
-import { personaChatOrder } from "./sidebar-persona-order";
+import * as personaOrder from "./sidebar-persona-order";
 import { sidebarOrderNow } from "./chat/ForwardDialog";
 import { UsageBars } from "./UsageBars";
 import { ConversationTopicsBarRow, MessageReactionsRow, RecentChatsRow, SidebarUsageRow } from "./settings/LookSettings";
+import { CODE_PROJECTS_LABS_KEY, CODE_PROJECTS_VIEW_KEY } from "../lib/code-projects-preferences";
 import { CONVERSATION_CHROME_REGION, CONVERSATION_TOPICS_BAR } from "./chat/conversation-chrome-placements";
 import {
   NAV_CONVERSATION_CREATE,
@@ -1461,6 +1462,60 @@ describe("Sidebar and AssistantSwitcherMenu runtime placement wiring", () => {
     expect(host.querySelector(`[data-ui-placement="${NAV_SIDEBAR_USAGE}"]`)).not.toBeNull();
   });
 
+  it("keeps Persona chat ordering out of code-projects mode when the Agents section is hidden (#44888)", async () => {
+    localStorage.setItem(CODE_PROJECTS_LABS_KEY, "1");
+    localStorage.setItem(CODE_PROJECTS_VIEW_KEY, "1");
+    placementsState.assistant = {
+      machine_id: "m1",
+      main: "main-chat",
+      sidebar_derived_nav: false,
+      conversations: [
+        { machine_id: "m1", session_id: "main-chat", title: "Persona", cwd: "/work", status: "idle", state: "idle", assistant: true },
+        ...chats,
+      ],
+    };
+
+    const orderSpy = vi.spyOn(personaOrder, "personaChatOrder");
+    const renderSidebar = async () => {
+      await act(async () => {
+        root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />);
+        await vi.dynamicImportSettled();
+        await Promise.resolve();
+      });
+    };
+
+    try {
+      // Agents section hidden by Interface Layout: labs + the active code-projects lens must not reach chat ordering.
+      placementsState.value = makeSnapshot([
+        {
+          scope: uIPlacementScope("web:regular"),
+          region_id: uIPlacementRegionID(SIDEBAR_AGENTS_REGION),
+          entries: [{ id: uIPlacementID(NAV_SIDEBAR_AGENTS_SECTION), visibility: "hidden" }],
+        },
+      ], { includePhase8: true });
+      await renderSidebar();
+
+      expect(orderSpy.mock.calls.length).toBeGreaterThan(0);
+      expect(orderSpy.mock.calls.map(([input]) => input.codeProjects).every((value) => value === false)).toBe(true);
+      const recentSection = host.querySelector<HTMLElement>(`[data-ui-placement="${NAV_CONVERSATION_RECENT_SECTION}"]`);
+      expect(recentSection).not.toBeNull();
+      const recentHrefs = [...(recentSection?.querySelectorAll<HTMLAnchorElement>('a[href^="/persona/"]') ?? [])]
+        .map((a) => a.getAttribute("href"));
+      expect(recentHrefs).toEqual(Array.from({ length: 5 }, (_, idx) => `/persona/chat-${idx + 1}`));
+      expect(host.querySelector("[data-code-project-chats]")).toBeNull();
+
+      // Control: with the same preferences and the section visible, code-projects ordering does activate.
+      orderSpy.mockClear();
+      placementsState.value = makeSnapshot([], { includePhase8: true });
+      await renderSidebar();
+      expect(orderSpy.mock.calls.some(([input]) => input.codeProjects === true)).toBe(true);
+    } finally {
+      orderSpy.mockRestore();
+      localStorage.removeItem(CODE_PROJECTS_LABS_KEY);
+      localStorage.removeItem(CODE_PROJECTS_VIEW_KEY);
+    }
+  });
+
   it("wires Phase 8-1 conversation sections, direction to-dos/details, row todo tag, and synced row metadata with SidebarRowDisplayMenu compatibility", async () => {
     localStorage.clear();
     resetSidebarRowDisplay();
@@ -1775,7 +1830,7 @@ describe("Sidebar and AssistantSwitcherMenu runtime placement wiring", () => {
     const projected = projectSidebarConversations(placementsState.value, "regular", 5);
 
     // Pure order + Forward target groups mirror section visibility/order and preserve waiting & tagged chats in Recent.
-    const order = personaChatOrder({
+    const order = personaOrder.personaChatOrder({
       assistant,
       conversations: assistant.conversations,
       preview: groupPreview(assistant),
