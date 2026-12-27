@@ -2350,3 +2350,335 @@ func run() {
 		}
 	})
 }
+
+// TestRedirectGuardMergeSafetyKeepsStripped pins rank-based merging so a
+// stripping policy is never upgraded to fully safe or collapsed to unsafe.
+func TestRedirectGuardMergeSafetyKeepsStripped(t *testing.T) {
+	cases := []struct {
+		a, b, want redirectGuardSafety
+	}{
+		{redirectGuardSafe, redirectGuardSensitiveStripped, redirectGuardSensitiveStripped},
+		{redirectGuardSensitiveStripped, redirectGuardSafe, redirectGuardSensitiveStripped},
+		{redirectGuardSensitiveStripped, redirectGuardSensitiveStripped, redirectGuardSensitiveStripped},
+		{redirectGuardUnsafe, redirectGuardSensitiveStripped, redirectGuardUnsafe},
+		{redirectGuardSensitiveStripped, redirectGuardMissing, redirectGuardMissing},
+		{redirectGuardSafe, redirectGuardUnsafe, redirectGuardUnsafe},
+		{redirectGuardUnknown, redirectGuardSensitiveStripped, redirectGuardSensitiveStripped},
+		{redirectGuardSensitiveStripped, redirectGuardUnknown, redirectGuardSensitiveStripped},
+		{redirectGuardUnknown, redirectGuardSafe, redirectGuardUnknown},
+	}
+	for _, tc := range cases {
+		if got := redirectGuardMergeSafety(tc.a, tc.b); got != tc.want {
+			t.Errorf("merge(%v, %v) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+// TestRedirectGuardMergeLoopKeepsStripped ensures loop-back state only worsens
+// by rank, so a stripping child downgrades a safe parent but never upgrades a
+// missing/unsafe parent.
+func TestRedirectGuardMergeLoopKeepsStripped(t *testing.T) {
+	a := &redirectGuardAnalyzer{}
+	parent := redirectGuardNewFlow()
+	child := redirectGuardNewFlow()
+	parent.clients["c"] = &redirectGuardClientVal{safety: redirectGuardSafe}
+	child.clients["c"] = &redirectGuardClientVal{safety: redirectGuardSensitiveStripped}
+	a.mergeLoop(parent, child)
+	if got := parent.clients["c"].safety; got != redirectGuardSensitiveStripped {
+		t.Fatalf("safe parent after stripped loop = %v, want stripped", got)
+	}
+
+	parent2 := redirectGuardNewFlow()
+	child2 := redirectGuardNewFlow()
+	parent2.clients["c"] = &redirectGuardClientVal{safety: redirectGuardMissing}
+	child2.clients["c"] = &redirectGuardClientVal{safety: redirectGuardSensitiveStripped}
+	a.mergeLoop(parent2, child2)
+	if got := parent2.clients["c"].safety; got != redirectGuardMissing {
+		t.Fatalf("missing parent after stripped loop = %v, want missing", got)
+	}
+
+	// A Safe loop body must not upgrade an unknown back-edge state.
+	parent3 := redirectGuardNewFlow()
+	child3 := redirectGuardNewFlow()
+	parent3.clients["c"] = &redirectGuardClientVal{safety: redirectGuardUnknown}
+	child3.clients["c"] = &redirectGuardClientVal{safety: redirectGuardSafe}
+	a.mergeLoop(parent3, child3)
+	if got := parent3.clients["c"].safety; got != redirectGuardUnknown {
+		t.Fatalf("unknown parent after safe loop = %v, want unknown", got)
+	}
+}
+
+// TestRedirectGuardBranchMergeSafeAndStripped covers the if/else merge path:
+// a safe branch merged with a stripping branch stays stripping, which exempts
+// standard headers but still reports custom vendor headers.
+func TestRedirectGuardBranchMergeSafeAndStripped(t *testing.T) {
+	src := `package p
+import (
+	"net/http"
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+var crossPolicy = ext.NewRedirectCheck(ext.RedirectPolicy{AllowCrossOrigin: true})
+func run(flag bool) {
+	c := &http.Client{}
+	if flag {
+		c.CheckRedirect = crossPolicy
+	} else {
+		c.CheckRedirect = ext.NoRedirectCheck
+	}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("Authorization", "k")
+	c.Do(req)
+}`
+	if findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src}); len(findings) != 0 {
+		t.Fatalf("safe+stripped merge must keep the standard header exempt, got %+v", findings)
+	}
+
+	srcCustom := `package p
+import (
+	"net/http"
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+var crossPolicy = ext.NewRedirectCheck(ext.RedirectPolicy{AllowCrossOrigin: true})
+func run(flag bool) {
+	c := &http.Client{}
+	if flag {
+		c.CheckRedirect = crossPolicy
+	} else {
+		c.CheckRedirect = ext.NoRedirectCheck
+	}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("X-Api-Key", "k")
+	c.Do(req)
+}`
+	if !redirectGuardHasKind(redirectGuardScanSources(t, map[string]string{"ext/x/a.go": srcCustom}), RedirectGuardKindCustomAuthUnprotected) {
+		t.Fatal("custom header must remain reported after safe+stripped merge")
+	}
+}
+
+// TestRedirectGuardConstructorUnknownReturnKeepsStripped verifies a constructor
+// with one stripping return and one unresolved return keeps the concrete
+// stripping state instead of collapsing to unknown.
+func TestRedirectGuardConstructorUnknownReturnKeepsStripped(t *testing.T) {
+	src := `package p
+import (
+	"net/http"
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+func newClient(flag bool, param *http.Client) *http.Client {
+	if flag {
+		return &http.Client{CheckRedirect: ext.NewRedirectCheck(ext.RedirectPolicy{AllowCrossOrigin: true})}
+	}
+	return param
+}
+func run(flag bool) {
+	c := newClient(flag, nil)
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("Authorization", "k")
+	c.Do(req)
+}`
+	if findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src}); len(findings) != 0 {
+		t.Fatalf("stripped constructor path must exempt the standard header, got %+v", findings)
+	}
+
+	srcCustom := `package p
+import (
+	"net/http"
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+func newClient(flag bool, param *http.Client) *http.Client {
+	if flag {
+		return &http.Client{CheckRedirect: ext.NewRedirectCheck(ext.RedirectPolicy{AllowCrossOrigin: true})}
+	}
+	return param
+}
+func run(flag bool) {
+	c := newClient(flag, nil)
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("X-Api-Key", "k")
+	c.Do(req)
+}`
+	if !redirectGuardHasKind(redirectGuardScanSources(t, map[string]string{"ext/x/a.go": srcCustom}), RedirectGuardKindCustomAuthUnprotected) {
+		t.Fatal("custom header must be reported even with an unresolved constructor return")
+	}
+}
+
+// TestRedirectGuardFnVarCycleDoesNotHang ensures a cyclic local alias chain
+// resolves to unsafe instead of recursing forever.
+func TestRedirectGuardFnVarCycleDoesNotHang(t *testing.T) {
+	flow := redirectGuardNewFlow()
+	a := &ast.Ident{Name: "a"}
+	b := &ast.Ident{Name: "b"}
+	flow.fnVars["a"] = b
+	flow.fnVars["b"] = a
+	got := redirectGuardCallbackSafety(nil, nil, a, flow, map[string]bool{})
+	if got != redirectGuardUnsafe {
+		t.Fatalf("cyclic fnVar chain = %v, want unsafe", got)
+	}
+}
+
+// TestRedirectGuardSetBasicAuthAndAddCookie tracks the two request methods
+// that write standard credential headers without going through Header.Set.
+func TestRedirectGuardSetBasicAuthAndAddCookie(t *testing.T) {
+	t.Run("SetBasicAuth on bare client", func(t *testing.T) {
+		src := `package p
+import "net/http"
+func run() {
+	c := &http.Client{}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.SetBasicAuth("user", "pass")
+	c.Do(req)
+}`
+		findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src})
+		var got *Finding
+		for i := range findings {
+			if findings[i].Kind == RedirectGuardKindCustomAuthUnprotected {
+				got = &findings[i]
+				break
+			}
+		}
+		if got == nil {
+			t.Fatalf("SetBasicAuth must be tracked, got %+v", findings)
+		}
+		if want := redirectGuardLineOf(src, "c.Do(req)"); got.Line != want {
+			t.Fatalf("line = %d, want %d: %+v", got.Line, want, got)
+		}
+	})
+
+	t.Run("AddCookie on bare client", func(t *testing.T) {
+		src := `package p
+import "net/http"
+func run() {
+	c := &http.Client{}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.AddCookie(&http.Cookie{Name: "s", Value: "v"})
+	c.Do(req)
+}`
+		findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src})
+		if !redirectGuardHasKind(findings, RedirectGuardKindCustomAuthUnprotected) {
+			t.Fatalf("AddCookie must be tracked, got %+v", findings)
+		}
+	})
+
+	t.Run("SetBasicAuth with no-redirect policy passes", func(t *testing.T) {
+		src := `package p
+import (
+	"net/http"
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+func run() {
+	c := &http.Client{CheckRedirect: ext.NoRedirectCheck}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.SetBasicAuth("user", "pass")
+	c.Do(req)
+}`
+		if findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src}); len(findings) != 0 {
+			t.Fatalf("safe client must exempt SetBasicAuth, got %+v", findings)
+		}
+	})
+}
+
+// TestRedirectGuardUnknownBranchKeepsStripped pins the merge between a
+// stripping branch and an unresolved parameter branch: the concrete stripped
+// policy must survive, so custom headers are still reported.
+func TestRedirectGuardUnknownBranchKeepsStripped(t *testing.T) {
+	src := `package p
+import (
+	"net/http"
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+func run(flag bool, param *http.Client) {
+	var c *http.Client
+	if flag {
+		c = &http.Client{CheckRedirect: ext.NewRedirectCheck(ext.RedirectPolicy{AllowCrossOrigin: true})}
+	} else {
+		c = param
+	}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("X-Api-Key", "k")
+	c.Do(req)
+}`
+	if !redirectGuardHasKind(redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src}), RedirectGuardKindCustomAuthUnprotected) {
+		t.Fatal("stripped+unknown merge must still report custom headers")
+	}
+
+	stdlib := `package p
+import (
+	"net/http"
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+func run(flag bool, param *http.Client) {
+	var c *http.Client
+	if flag {
+		c = &http.Client{CheckRedirect: ext.NewRedirectCheck(ext.RedirectPolicy{AllowCrossOrigin: true})}
+	} else {
+		c = param
+	}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("Authorization", "k")
+	c.Do(req)
+}`
+	if findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": stdlib}); len(findings) != 0 {
+		t.Fatalf("stripped+unknown merge must keep the standard header exempt, got %+v", findings)
+	}
+}
+
+// TestRedirectGuardCallbackRequestCredentialMethods ensures rule (a) sees
+// SetBasicAuth and AddCookie inside a CheckRedirect callback.
+func TestRedirectGuardCallbackRequestCredentialMethods(t *testing.T) {
+	t.Run("SetBasicAuth is a copy", func(t *testing.T) {
+		src := `package p
+import "net/http"
+func makeClient() *http.Client {
+	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		req.SetBasicAuth("user", "pass")
+		return nil
+	}}
+}`
+		findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src})
+		var got *Finding
+		for i := range findings {
+			if findings[i].Kind == RedirectGuardKindUnsafeCheckRedirect {
+				got = &findings[i]
+				break
+			}
+		}
+		if got == nil {
+			t.Fatalf("SetBasicAuth in callback must be reported, got %+v", findings)
+		}
+		if want := redirectGuardLineOf(src, `req.SetBasicAuth("user", "pass")`); got.Line != want {
+			t.Fatalf("line = %d, want %d: %+v", got.Line, want, got)
+		}
+	})
+
+	t.Run("AddCookie is a copy", func(t *testing.T) {
+		src := `package p
+import "net/http"
+func makeClient() *http.Client {
+	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		req.AddCookie(&http.Cookie{Name: "s", Value: "v"})
+		return nil
+	}}
+}`
+		findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src})
+		if !redirectGuardHasKind(findings, RedirectGuardKindUnsafeCheckRedirect) {
+			t.Fatalf("AddCookie in callback must be reported, got %+v", findings)
+		}
+	})
+
+	t.Run("guarded SetBasicAuth passes", func(t *testing.T) {
+		src := `package p
+import "net/http"
+func makeClient() *http.Client {
+	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
+			return http.ErrUseLastResponse
+		}
+		req.SetBasicAuth("user", "pass")
+		return nil
+	}}
+}`
+		if findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src}); len(findings) != 0 {
+			t.Fatalf("origin-guarded SetBasicAuth must pass, got %+v", findings)
+		}
+	})
+}

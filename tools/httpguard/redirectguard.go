@@ -1171,9 +1171,10 @@ func (pkg *redirectGuardPkg) resolveFuncSafety(key string, caller *redirectGuard
 	if !sawClientReturn {
 		worst = redirectGuardUnknown
 	}
-	// An unresolved return path prevents a safe aggregate unless a definite
-	// unsafe/missing return already establishes the worst case.
-	if hasUnknown && worst != redirectGuardUnsafe && worst != redirectGuardMissing {
+	// An unresolved return path prevents a fully safe aggregate. A definite
+	// unsafe/missing result still wins, and a stripping result is a concrete
+	// policy state that is preserved rather than collapsed to unknown.
+	if hasUnknown && worst == redirectGuardSafe {
 		worst = redirectGuardUnknown
 	}
 	pkg.funcSafety[key] = worst
@@ -1238,6 +1239,13 @@ func redirectGuardCallbackSafety(pf *redirectGuardFile, pkg *redirectGuardPkg, v
 		// Local func variable (check := ...) takes precedence.
 		if flow != nil {
 			if fnExpr, ok := flow.fnVars[v.Name]; ok {
+				key := "fnvar:" + v.Name
+				if busy[key] {
+					// Cyclic local alias chain: cannot prove safety.
+					return redirectGuardUnsafe
+				}
+				busy[key] = true
+				defer delete(busy, key)
 				return redirectGuardCallbackSafety(pf, pkg, fnExpr, flow, busy)
 			}
 		}
@@ -1871,6 +1879,28 @@ func redirectGuardCopiesInNode(pf *redirectGuardFile, pkg *redirectGuardPkg, nod
 						line:   pf.fset.Position(call.Pos()).Line,
 						detail: fmt.Sprintf("%s.Header.%s copies sensitive header %q in CheckRedirect", reqName, sel.Sel.Name, name),
 					})
+				}
+			}
+			// req.SetBasicAuth and req.AddCookie write Authorization and
+			// Cookie directly on the request, outside the Header setter.
+			if direct, ok := call.Fun.(*ast.SelectorExpr); ok {
+				if rid, ok := unwrapParen(direct.X).(*ast.Ident); ok && rid.Name == reqName {
+					switch direct.Sel.Name {
+					case "SetBasicAuth":
+						if len(call.Args) >= 2 {
+							copies = append(copies, redirectGuardCopyInfo{
+								line:   pf.fset.Position(call.Pos()).Line,
+								detail: fmt.Sprintf("%s.SetBasicAuth sets the authorization header in CheckRedirect", reqName),
+							})
+						}
+					case "AddCookie":
+						if len(call.Args) >= 1 {
+							copies = append(copies, redirectGuardCopyInfo{
+								line:   pf.fset.Position(call.Pos()).Line,
+								detail: fmt.Sprintf("%s.AddCookie sets the cookie header in CheckRedirect", reqName),
+							})
+						}
+					}
 				}
 			}
 			return true
@@ -2555,7 +2585,15 @@ func (a *redirectGuardAnalyzer) mergeLoop(parent, child *redirectGuardFlow) {
 		if pv == nil {
 			continue
 		}
-		if cv.safety == redirectGuardMissing || cv.safety == redirectGuardUnsafe {
+		// Only definite worsening policies (stripped/unsafe/missing) may
+		// replace the loop-back state. A Safe or Unknown child must never
+		// upgrade an Unknown parent to Safe by rank.
+		switch cv.safety {
+		case redirectGuardSensitiveStripped, redirectGuardUnsafe, redirectGuardMissing:
+		default:
+			continue
+		}
+		if redirectGuardSafetyRank(cv.safety) > redirectGuardSafetyRank(pv.safety) {
 			pv.safety = cv.safety
 		}
 	}
@@ -2677,20 +2715,27 @@ func redirectGuardMergeSafety(a, b redirectGuardSafety) redirectGuardSafety {
 		return redirectGuardSafe
 	}
 	if a == redirectGuardUnknown || b == redirectGuardUnknown {
-		// If the other branch is unsafe/missing, that wins; otherwise unknown.
+		// If the other branch is unsafe/missing, that wins; a concrete
+		// stripping result is preserved as well so custom headers are still
+		// reported. A safe result cannot clear an unresolved path.
 		if a == redirectGuardMissing || a == redirectGuardUnsafe {
 			return a
 		}
 		if b == redirectGuardMissing || b == redirectGuardUnsafe {
 			return b
 		}
+		if a == redirectGuardSensitiveStripped || b == redirectGuardSensitiveStripped {
+			return redirectGuardSensitiveStripped
+		}
 		return redirectGuardUnknown
 	}
-	// Both missing/unsafe or a mix: conservatively unsafe.
-	if a == redirectGuardMissing || b == redirectGuardMissing {
-		return redirectGuardMissing
+	// Both branches resolve to a known policy: the worst one wins. A
+	// stripping policy is weaker than a fully safe origin guard but stronger
+	// than an unsafe/missing policy, so safe+stripped merges to stripped.
+	if redirectGuardSafetyRank(a) >= redirectGuardSafetyRank(b) {
+		return a
 	}
-	return redirectGuardUnsafe
+	return b
 }
 
 func (a *redirectGuardAnalyzer) processSwitch(body *ast.BlockStmt, flow *redirectGuardFlow) {
@@ -3026,13 +3071,22 @@ func (a *redirectGuardAnalyzer) handleCall(call *ast.CallExpr, flow *redirectGua
 			if reqID, ok := unwrapParen(headerSel.X).(*ast.Ident); ok {
 				if (sel.Sel.Name == "Set" || sel.Sel.Name == "Add" || sel.Sel.Name == "SetCanonical") && len(call.Args) >= 1 {
 					if name, ok := redirectGuardResolveHeaderName(a.pkg, call.Args[0]); ok && redirectGuardIsRuleBCredentialHeader(name) {
-						req := flow.reqs[reqID.Name]
-						if req == nil {
-							req = &redirectGuardReqVal{headers: map[string]int{}}
-							flow.reqs[reqID.Name] = req
-						}
-						req.headers[name] = a.line(call)
+						a.recordReqCredentialHeader(flow, reqID.Name, name, a.line(call))
 					}
+				}
+			}
+		}
+		// req.SetBasicAuth(user, pass) writes Authorization; req.AddCookie
+		// writes Cookie. Both are direct methods on *http.Request.
+		if reqID, ok := unwrapParen(sel.X).(*ast.Ident); ok {
+			switch sel.Sel.Name {
+			case "SetBasicAuth":
+				if len(call.Args) >= 2 {
+					a.recordReqCredentialHeader(flow, reqID.Name, "authorization", a.line(call))
+				}
+			case "AddCookie":
+				if len(call.Args) >= 1 {
+					a.recordReqCredentialHeader(flow, reqID.Name, "cookie", a.line(call))
 				}
 			}
 		}
@@ -3043,6 +3097,18 @@ func (a *redirectGuardAnalyzer) handleCall(call *ast.CallExpr, flow *redirectGua
 		}
 	}
 	// Range over via headers inside CheckRedirect is handled by callback scan.
+}
+
+// recordReqCredentialHeader records a credential header set on a request,
+// creating the flow request entry when the request was not constructed in a
+// tracked NewRequest call.
+func (a *redirectGuardAnalyzer) recordReqCredentialHeader(flow *redirectGuardFlow, reqID, name string, line int) {
+	req := flow.reqs[reqID]
+	if req == nil {
+		req = &redirectGuardReqVal{headers: map[string]int{}}
+		flow.reqs[reqID] = req
+	}
+	req.headers[name] = line
 }
 
 func (a *redirectGuardAnalyzer) handleDo(call *ast.CallExpr, sel *ast.SelectorExpr, flow *redirectGuardFlow) {
