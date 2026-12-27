@@ -35,15 +35,16 @@ func IsMissingForwardResourceCode(code int) bool {
 // ForwardItem is one message item in a merge_forward message-detail response.
 // Fields stay unexported so the formats library remains free of exported-record types.
 type ForwardItem struct {
-	messageID      string
-	upperMessageID string
-	msgType        string
-	createTimeMs   int64
-	deleted        bool
-	senderType     string
-	senderID       string
-	content        string
-	mentions       [][4]string // {key, id, id_type, name}
+	messageID       string
+	upperMessageID  string
+	msgType         string
+	createTimeMs    int64
+	deleted         bool
+	senderType      string
+	senderID        string
+	content         string
+	fallbackContent string
+	mentions        [][4]string // {key, id, id_type, name}
 }
 
 // NewForwardItem constructs a ForwardItem from a decoded message-detail item.
@@ -137,9 +138,12 @@ func hasInteractiveForwardItem(items []ForwardItem) bool {
 	return false
 }
 
-func needsFormatACardLink(items []ForwardItem) bool {
+func needsFormatAFallback(items []ForwardItem) bool {
 	for _, it := range items {
-		if !it.deleted && strings.EqualFold(strings.TrimSpace(it.msgType), "interactive") && !HasCardLink(it.content) {
+		if it.deleted || !strings.EqualFold(strings.TrimSpace(it.msgType), "interactive") {
+			continue
+		}
+		if !HasCardLink(it.content) || IsCardUpgradeFallback(it.content) || !hasVisibleCardContent(it.content, buildMentionByID(it.mentions)) {
 			return true
 		}
 	}
@@ -164,10 +168,10 @@ func mergeForwardCardLinks(formatB, formatA []ForwardItem) []ForwardItem {
 	if len(formatB) == 0 || len(formatA) == 0 {
 		return formatB
 	}
-	aByID := make(map[string]string, len(formatA))
+	aByID := make(map[string]ForwardItem, len(formatA))
 	for _, it := range formatA {
 		if !it.deleted && strings.EqualFold(strings.TrimSpace(it.msgType), "interactive") && it.messageID != "" {
-			aByID[it.messageID] = it.content
+			aByID[it.messageID] = it
 		}
 	}
 	if len(aByID) == 0 {
@@ -179,13 +183,21 @@ func mergeForwardCardLinks(formatB, formatA []ForwardItem) []ForwardItem {
 		if it.deleted || !strings.EqualFold(strings.TrimSpace(it.msgType), "interactive") {
 			continue
 		}
-		rawA, ok := aByID[it.messageID]
+		itemA, ok := aByID[it.messageID]
 		if !ok {
 			continue
 		}
-		if (strings.TrimSpace(it.content) == "" || IsCardUpgradeFallback(it.content)) &&
-			strings.TrimSpace(rawA) != "" && !IsCardUpgradeFallback(rawA) {
-			out[i].content = rawA
+		if len(out[i].mentions) == 0 && len(itemA.mentions) > 0 {
+			out[i].mentions = itemA.mentions
+		}
+		rawA := itemA.content
+		if strings.TrimSpace(rawA) != "" {
+			out[i].fallbackContent = rawA
+		}
+		if strings.TrimSpace(it.content) == "" || IsCardUpgradeFallback(it.content) {
+			if strings.TrimSpace(rawA) != "" && !IsCardUpgradeFallback(rawA) {
+				out[i].content = MergeCardLink(rawA, it.content)
+			}
 			continue
 		}
 		out[i].content = MergeCardLink(it.content, rawA)
@@ -194,7 +206,7 @@ func mergeForwardCardLinks(formatB, formatA []ForwardItem) []ForwardItem {
 }
 
 func resolvedForwardCardText(item ForwardItem) string {
-	return resolveCardTextWithMentions(item.content, "", item.mentions)
+	return resolveCardTextWithMentions(item.content, item.fallbackContent, item.mentions)
 }
 
 // FormatForwardBody formats the display text of one forwarded child item.
@@ -218,7 +230,7 @@ func FormatForwardBody(item ForwardItem, nested bool, imagePlaceholder string) s
 			}
 		}
 	case "post":
-		if text := strings.TrimSpace(ReplaceMentionKeys(ExtractMessageText(json.RawMessage(item.content)), pairs)); text != "" {
+		if text := strings.TrimSpace(ReplaceMentionKeys(extractMessageTextWithMentions(json.RawMessage(item.content), item.mentions), pairs)); text != "" {
 			return text
 		}
 	case "image":
@@ -258,7 +270,7 @@ func FormatForwardBody(item ForwardItem, nested bool, imagePlaceholder string) s
 			Summary json.RawMessage `json:"summary"`
 		}
 		if json.Unmarshal([]byte(item.content), &v) == nil {
-			if summary := strings.TrimSpace(ReplaceMentionKeys(ExtractMessageText(v.Summary), pairs)); summary != "" {
+			if summary := strings.TrimSpace(ReplaceMentionKeys(extractMessageTextWithMentions(v.Summary, item.mentions), pairs)); summary != "" {
 				return "[todo] " + summary
 			}
 		}
@@ -310,12 +322,14 @@ func ResolveQuotedItemText(it ForwardItem, fetchCard func() ([]ForwardItem, erro
 		if fetchCard != nil {
 			if cards, err := fetchCard(); err == nil {
 				rawB = pickCardContent(cards, it.messageID)
-				if len(mentions) == 0 {
-					for _, c := range cards {
-						if !c.deleted && (c.messageID == it.messageID || len(cards) == 1) && len(c.mentions) > 0 {
+				for _, c := range cards {
+					if !c.deleted && (c.messageID == it.messageID || len(cards) == 1) && len(c.mentions) > 0 {
+						if len(mentions) == 0 {
 							mentions = c.mentions
-							break
+						} else {
+							mentions = append(append([][4]string(nil), mentions...), c.mentions...)
 						}
+						break
 					}
 				}
 			}
@@ -328,7 +342,7 @@ func ResolveQuotedItemText(it ForwardItem, fetchCard func() ([]ForwardItem, erro
 }
 
 func resolveCardTextWithMentions(formatB, formatA string, mentions [][4]string) string {
-	text := ResolveCardText(formatB, formatA)
+	text := resolveCardTextWithMentionMap(formatB, formatA, buildMentionByID(mentions))
 	if text == "" || len(mentions) == 0 {
 		return text
 	}
@@ -368,7 +382,7 @@ func ExpandMergeForward(
 		}
 	}
 	if isFormatB {
-		if len(formatA) == 0 && needsFormatACardLink(items) {
+		if len(formatA) == 0 && needsFormatAFallback(items) {
 			if a, errA := fetch(false); errA == nil {
 				formatA = a
 			}

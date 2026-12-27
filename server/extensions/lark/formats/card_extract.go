@@ -262,6 +262,10 @@ func extractPostCoverage(raw json.RawMessage) (coverage, reason string) {
 // ExtractCardText extracts visible text in deterministic reading order from a raw interactive
 // card payload (XML projection, Schema 2.0, Schema 1.0, or compact received card JSON).
 func ExtractCardText(raw json.RawMessage) (text, coverage, reason string) {
+	return extractCardTextOpts(raw, nil, true)
+}
+
+func extractCardTextOpts(raw json.RawMessage, mentionByID map[string]string, includeCardLink bool) (text, coverage, reason string) {
 	val, str, isStr, ok := unwrapCardJSON(raw)
 	if !ok {
 		return "", CardCoverageOpaque, CardReasonEmpty
@@ -270,9 +274,9 @@ func ExtractCardText(raw json.RawMessage) (text, coverage, reason string) {
 		return ExtractCardXML(str)
 	}
 	if m, ok := val.(map[string]any); ok {
-		return ExtractCardMap(m)
+		return extractCardMapOpts(m, mentionByID, includeCardLink)
 	}
-	w := newCardWalker()
+	w := newCardWalkerWithMentions(mentionByID)
 	w.walkNode(val, 0, false)
 	return w.result()
 }
@@ -280,12 +284,16 @@ func ExtractCardText(raw json.RawMessage) (text, coverage, reason string) {
 // ExtractCardMap extracts visible text in deterministic reading order from an already-unmarshaled
 // interactive card object.
 func ExtractCardMap(card map[string]any) (text, coverage, reason string) {
+	return extractCardMapOpts(card, nil, true)
+}
+
+func extractCardMapOpts(card map[string]any, mentionByID map[string]string, includeCardLink bool) (text, coverage, reason string) {
 	if len(card) == 0 {
 		return "", CardCoverageOpaque, CardReasonEmpty
 	}
 	inner, outerLink := unwrapUserDSLMap(card)
-	w := newCardWalker()
-	w.walkCardRoot(inner, true, outerLink)
+	w := newCardWalkerWithMentions(mentionByID)
+	w.walkCardRoot(inner, true, includeCardLink, outerLink)
 	return w.result()
 }
 
@@ -300,7 +308,7 @@ func ExtractCardBodyText(card map[string]any) string {
 	inner, _ := unwrapUserDSLMap(card)
 	w := newCardWalker()
 	w.splitTableCells = true
-	w.walkCardRoot(inner, false, nil)
+	w.walkCardRoot(inner, false, false, nil)
 	text, _, _ := w.result()
 	return text
 }
@@ -312,7 +320,7 @@ func IsCardUpgradeFallback(raw string) bool {
 	if trimmed == "" {
 		return false
 	}
-	text, _, _ := ExtractCardText(json.RawMessage(trimmed))
+	text, _, _ := extractCardTextOpts(json.RawMessage(trimmed), nil, false)
 	if strings.TrimSpace(text) == "" {
 		return false
 	}
@@ -336,12 +344,29 @@ func IsCardUpgradeFallback(raw string) bool {
 
 // HasCardLink reports whether a raw card JSON payload already carries a usable root card_link URL.
 func HasCardLink(raw string) bool {
+	return extractRawCardLinkURL(raw) != ""
+}
+
+func extractRawCardLinkURL(raw string) string {
 	m, ok := parseCardJSONMap(raw)
 	if !ok {
-		return false
+		return ""
 	}
 	inner, outerLink := unwrapUserDSLMap(m)
-	return extractCardLinkURL(inner["card_link"]) != "" || extractCardLinkURL(outerLink) != ""
+	if u := extractCardLinkURL(inner["card_link"]); u != "" {
+		return u
+	}
+	return extractCardLinkURL(outerLink)
+}
+
+func hasVisibleCardContent(raw string, mentionByID map[string]string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	text, _, _ := extractCardTextOpts(json.RawMessage(trimmed), mentionByID, false)
+	trimmedText := strings.TrimSpace(text)
+	return trimmedText != "" && !IsCardUpgradeFallback(trimmedText)
 }
 
 // MergeCardLink preserves the root card_link from a simplified Format A payload on top of a
@@ -386,9 +411,30 @@ func MergeCardLink(formatB, formatA string) string {
 // (user_card_content) complemented with Format A's card_link, and falling back to Format A
 // when Format B is absent, empty, wordless, or a pure client-upgrade placeholder.
 func ResolveCardText(formatB, formatA string) string {
+	return resolveCardTextWithMentionMap(formatB, formatA, nil)
+}
+
+func resolveCardTextWithMentionMap(formatB, formatA string, mentionByID map[string]string) string {
+	if hasVisibleCardContent(formatB, mentionByID) {
+		merged := MergeCardLink(formatB, formatA)
+		text, _, _ := extractCardTextOpts(json.RawMessage(merged), mentionByID, true)
+		if trimmed := strings.TrimSpace(text); trimmed != "" {
+			return trimmed
+		}
+	}
+	if hasVisibleCardContent(formatA, mentionByID) {
+		mergedA := MergeCardLink(formatA, formatB)
+		textA, _, _ := extractCardTextOpts(json.RawMessage(mergedA), mentionByID, true)
+		if trimmedA := strings.TrimSpace(textA); trimmedA != "" {
+			if linkB := extractRawCardLinkURL(formatB); linkB != "" && !strings.Contains(trimmedA, linkB) && !HasCardLink(formatA) {
+				return trimmedA + "\n" + linkB
+			}
+			return trimmedA
+		}
+	}
 	if strings.TrimSpace(formatB) != "" && !IsCardUpgradeFallback(formatB) {
 		merged := MergeCardLink(formatB, formatA)
-		text, _, _ := ExtractCardText(json.RawMessage(merged))
+		text, _, _ := extractCardTextOpts(json.RawMessage(merged), mentionByID, true)
 		if trimmed := strings.TrimSpace(text); trimmed != "" && !IsCardUpgradeFallback(trimmed) {
 			return trimmed
 		}
@@ -396,7 +442,8 @@ func ResolveCardText(formatB, formatA string) string {
 	if strings.TrimSpace(formatA) == "" {
 		return ""
 	}
-	textA, _, _ := ExtractCardText(json.RawMessage(formatA))
+	mergedA := MergeCardLink(formatA, formatB)
+	textA, _, _ := extractCardTextOpts(json.RawMessage(mergedA), mentionByID, true)
 	return strings.TrimSpace(textA)
 }
 
@@ -435,6 +482,11 @@ func ReplaceMentionKeys(text string, pairs [][2]string) string {
 // ExtractMessageText extracts visible text from any raw Lark message content (plain text,
 // rich post, XML card, or JSON interactive card) in deterministic order.
 func ExtractMessageText(raw json.RawMessage) string {
+	return extractMessageTextWithMentions(raw, nil)
+}
+
+func extractMessageTextWithMentions(raw json.RawMessage, mentions [][4]string) string {
+	mentionByID := buildMentionByID(mentions)
 	val, str, isStr, ok := unwrapCardJSON(raw)
 	if !ok {
 		return ""
@@ -444,22 +496,22 @@ func ExtractMessageText(raw json.RawMessage) string {
 	}
 	m, isMap := val.(map[string]any)
 	if !isMap {
-		w := newCardWalker()
+		w := newCardWalkerWithMentions(mentionByID)
 		w.walkNode(val, 0, false)
 		text, _, _ := w.result()
 		return text
 	}
 	if isCardObject(m) {
-		text, _, _ := ExtractCardMap(m)
+		text, _, _ := extractCardMapOpts(m, mentionByID, true)
 		return text
 	}
 	if text, ok := m["text"].(string); ok {
 		return CardText(text)
 	}
 	if post, ok := unwrapPostObject(m); ok {
-		return extractPostText(post)
+		return extractPostTextWithMentions(post, mentionByID)
 	}
-	w := newCardWalker()
+	w := newCardWalkerWithMentions(mentionByID)
 	w.walkFallbackMap(m, 0)
 	text, _, _ := w.result()
 	return text
@@ -557,8 +609,8 @@ func unwrapPostObject(m map[string]any) (map[string]any, bool) {
 	return nil, false
 }
 
-func extractPostText(m map[string]any) string {
-	w := newCardWalker()
+func extractPostTextWithMentions(m map[string]any, mentionByID map[string]string) string {
+	w := newCardWalkerWithMentions(mentionByID)
 	if title, ok := m["title"].(string); ok {
 		w.emit(title, true)
 	}
@@ -573,6 +625,29 @@ func extractPostText(m map[string]any) string {
 	return text
 }
 
+func buildMentionByID(mentions [][4]string) map[string]string {
+	if len(mentions) == 0 {
+		return nil
+	}
+	byID := make(map[string]string, len(mentions)*2)
+	for _, m := range mentions {
+		name := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(m[3]), "@"))
+		if name == "" {
+			continue
+		}
+		if id := strings.TrimSpace(m[1]); id != "" {
+			byID[id] = name
+		}
+		if key := strings.TrimSpace(m[0]); key != "" {
+			byID[key] = name
+		}
+	}
+	if len(byID) == 0 {
+		return nil
+	}
+	return byID
+}
+
 type cardWalker struct {
 	parts              []string
 	runes              int
@@ -581,10 +656,15 @@ type cardWalker struct {
 	skippedUnsupported bool
 	truncated          bool
 	splitTableCells    bool
+	mentionByID        map[string]string
 }
 
 func newCardWalker() *cardWalker {
 	return &cardWalker{}
+}
+
+func newCardWalkerWithMentions(mentionByID map[string]string) *cardWalker {
+	return &cardWalker{mentionByID: mentionByID}
 }
 
 func (w *cardWalker) emit(text string, isHeader bool) {
@@ -658,7 +738,7 @@ func (w *cardWalker) containsSubstring(needle string) bool {
 	return false
 }
 
-func (w *cardWalker) walkCardRoot(m map[string]any, includeHeader bool, outerCardLink any) {
+func (w *cardWalker) walkCardRoot(m map[string]any, includeHeader, includeCardLink bool, outerCardLink any) {
 	if includeHeader {
 		if title := cardTextField(m["title"]); title != "" {
 			w.emit(title, true)
@@ -677,7 +757,7 @@ func (w *cardWalker) walkCardRoot(m map[string]any, includeHeader bool, outerCar
 	} else if i18nElems, ok := m["i18n_elements"].(map[string]any); ok {
 		w.walkI18nElements(i18nElems, 1)
 	}
-	if includeHeader {
+	if includeHeader && includeCardLink {
 		link := extractCardLinkURL(m["card_link"])
 		if link == "" {
 			link = extractCardLinkURL(outerCardLink)
@@ -792,13 +872,13 @@ func (w *cardWalker) walkElementMap(m map[string]any, depth int, isHeader bool) 
 	case "a":
 		w.emit(formatLinkNode(m), isHeader)
 	case "at":
-		w.emit(formatAtNode(m), isHeader)
+		w.emit(w.formatAtNode(m), isHeader)
 	case "emotion":
 		if et := stringField(m, "emoji_type"); et != "" {
 			w.emit(":"+et+":", isHeader)
 		}
 	case "person":
-		if name := firstNonEmptyStr(stringField(m, "user_name"), stringField(m, "name")); name != "" {
+		if name := firstNonEmptyStr(stringField(m, "user_name"), stringField(m, "name"), w.lookupMentionName(m)); name != "" {
 			w.emit(name, isHeader)
 		}
 	case "person_list":
@@ -806,7 +886,7 @@ func (w *cardWalker) walkElementMap(m map[string]any, depth int, isHeader bool) 
 			var names []string
 			for _, p := range list {
 				if pm, ok := p.(map[string]any); ok {
-					if name := firstNonEmptyStr(stringField(pm, "user_name"), stringField(pm, "name")); name != "" {
+					if name := firstNonEmptyStr(stringField(pm, "user_name"), stringField(pm, "name"), w.lookupMentionName(pm)); name != "" {
 						names = append(names, name)
 					}
 				}
@@ -987,13 +1067,13 @@ func (w *cardWalker) walkInlineSlice(elems []any, depth int) {
 		case "a":
 			piece = formatLinkNode(m)
 		case "at":
-			piece = formatAtNode(m)
+			piece = w.formatAtNode(m)
 		case "emotion":
 			if et := stringField(m, "emoji_type"); et != "" {
 				piece = ":" + et + ":"
 			}
 		case "person":
-			piece = firstNonEmptyStr(stringField(m, "user_name"), stringField(m, "name"))
+			piece = firstNonEmptyStr(stringField(m, "user_name"), stringField(m, "name"), w.lookupMentionName(m))
 		default:
 			if line.Len() > 0 {
 				w.emit(line.String(), false)
@@ -1075,7 +1155,7 @@ func (w *cardWalker) walkTable(m map[string]any, depth int) {
 		cells := make([]string, 0, len(cols))
 		if len(cols) > 0 {
 			for _, col := range cols {
-				if cell := formatTableCell(rm[col.name]); cell != "" {
+				if cell := w.formatTableCell(rm[col.name]); cell != "" {
 					cells = append(cells, cell)
 				}
 			}
@@ -1088,7 +1168,7 @@ func (w *cardWalker) walkTable(m map[string]any, depth int) {
 			}
 			sort.Strings(keys)
 			for _, k := range keys {
-				if cell := formatTableCell(rm[k]); cell != "" {
+				if cell := w.formatTableCell(rm[k]); cell != "" {
 					cells = append(cells, cell)
 				}
 			}
@@ -1116,13 +1196,13 @@ func (w *cardWalker) emitTableCell(v any, depth int) {
 			w.emitTableCell(item, depth+1)
 		}
 	default:
-		if cell := formatTableCell(v); cell != "" {
+		if cell := w.formatTableCell(v); cell != "" {
 			w.emit(cell, false)
 		}
 	}
 }
 
-func formatTableCell(v any) string {
+func (w *cardWalker) formatTableCell(v any) string {
 	switch x := v.(type) {
 	case string:
 		return strings.TrimSpace(x)
@@ -1135,11 +1215,14 @@ func formatTableCell(v any) string {
 		if isInteractiveControlTag(tag) || isUnsupportedVisualTag(tag) {
 			return ""
 		}
-		return firstNonEmptyStr(cardTextField(x), stringField(x, "user_name"), stringField(x, "name"))
+		if tag == "at" {
+			return w.formatAtNode(x)
+		}
+		return firstNonEmptyStr(cardTextField(x), stringField(x, "user_name"), stringField(x, "name"), w.lookupMentionName(x))
 	case []any:
 		parts := make([]string, 0, len(x))
 		for _, item := range x {
-			if s := formatTableCell(item); s != "" {
+			if s := w.formatTableCell(item); s != "" {
 				parts = append(parts, s)
 			}
 		}
@@ -1324,16 +1407,32 @@ func formatButtonLink(m map[string]any) string {
 	return formatLabelURL(label, href)
 }
 
-func formatAtNode(m map[string]any) string {
-	uid := strings.ToLower(firstNonEmptyStr(stringField(m, "user_id"), stringField(m, "open_id")))
-	if uid == "all" {
-		return "@all"
+func (w *cardWalker) lookupMentionName(m map[string]any) string {
+	if len(w.mentionByID) == 0 {
+		return ""
 	}
-	name := firstNonEmptyStr(stringField(m, "user_name"), stringField(m, "name"))
+	for _, field := range []string{"user_id", "open_id", "union_id", "id", "key"} {
+		if id := stringField(m, field); id != "" {
+			if resolved := strings.TrimSpace(w.mentionByID[id]); resolved != "" {
+				return resolved
+			}
+		}
+	}
+	return ""
+}
+
+func (w *cardWalker) formatAtNode(m map[string]any) string {
+	for _, field := range []string{"user_id", "open_id", "id"} {
+		if strings.EqualFold(stringField(m, field), "all") {
+			return "@all"
+		}
+	}
+	name := firstNonEmptyStr(stringField(m, "user_name"), stringField(m, "name"), w.lookupMentionName(m))
+	name = strings.TrimSpace(strings.TrimPrefix(name, "@"))
 	if name == "" {
 		return ""
 	}
-	return "@" + strings.TrimPrefix(name, "@")
+	return "@" + name
 }
 
 func needsInlineSpace(prev, next string) bool {

@@ -665,4 +665,86 @@ func TestMergeCardLinkAndResolveCardText(t *testing.T) {
 			t.Fatalf("ReplaceMentionKeys = %q", got)
 		}
 	})
+
+	t.Run("IsCardUpgradeFallback ignores root card_link", func(t *testing.T) {
+		raw := `{"card_link":{"url":"https://app.example.com/item/1"},"elements":[[{"tag":"text","text":"请升级至最新版本客户端，以查看内容"}]]}` // i18n-ignore: Feishu third-party card upgrade fallback fixture
+		if !IsCardUpgradeFallback(raw) {
+			t.Fatalf("IsCardUpgradeFallback(%s) = false, want true", raw)
+		}
+	})
+
+	t.Run("ResolveCardText falls back to Format A when Format B has only visual blocks plus card_link", func(t *testing.T) {
+		formatB := `{"schema":"2.0","card_link":{"url":"https://charts.example.com/q1"},"body":{"elements":[{"tag":"chart","chart_spec":{"type":"bar"}}]}}`
+		formatA := `{"title":"Quarterly Metrics","elements":[[{"tag":"text","text":"DAU grew 14% WoW"}]]}`
+		got := ResolveCardText(formatB, formatA)
+		want := "Quarterly Metrics\nDAU grew 14% WoW\nhttps://charts.example.com/q1"
+		if got != want {
+			t.Fatalf("ResolveCardText visual-only B = %q, want %q", got, want)
+		}
+
+		userDSLB := `{"user_dsl":"{\"schema\":\"2.0\",\"card_link\":{\"url\":\"https://charts.example.com/dsl\"},\"body\":{\"elements\":[{\"tag\":\"chart\"}]}}"}`
+		gotDSL := ResolveCardText(userDSLB, formatA)
+		wantDSL := "Quarterly Metrics\nDAU grew 14% WoW\nhttps://charts.example.com/dsl"
+		if gotDSL != wantDSL {
+			t.Fatalf("ResolveCardText user_dsl visual-only B = %q, want %q", gotDSL, wantDSL)
+		}
+
+		if gotOnlyLink := ResolveCardText(formatB, ""); gotOnlyLink != "https://charts.example.com/q1" {
+			t.Fatalf("ResolveCardText visual-only B without A = %q, want card_link preserved", gotOnlyLink)
+		}
+	})
+
+	t.Run("ResolveCardText merges Format B card_link when Format B is upgrade fallback with card_link", func(t *testing.T) {
+		formatB := `{"card_link":{"url":"https://app.example.com/card/7"},"elements":[[{"tag":"text","text":"请升级至最新版本客户端，以查看内容"}]]}` // i18n-ignore: Feishu third-party card upgrade fallback fixture
+		formatA := `{"title":"Release Note","elements":[[{"tag":"text","text":"Shipped v3.1"}]]}`
+		got := ResolveCardText(formatB, formatA)
+		want := "Release Note\nShipped v3.1\nhttps://app.example.com/card/7"
+		if got != want {
+			t.Fatalf("ResolveCardText upgrade B with card_link = %q, want %q", got, want)
+		}
+	})
+}
+
+func TestExtractMessageTextWithMentionsResolvesAtNodes(t *testing.T) {
+	mentions := [][4]string{
+		{"@_user_1", "ou_alice", "open_id", "Alice"},
+		{"@_user_2", "u_bob", "user_id", "Bob"},
+		{"@_user_3", "on_carol", "union_id", "@Carol"},
+	}
+
+	t.Run("resolves user_id open_id union_id id and key on at nodes", func(t *testing.T) {
+		raw := json.RawMessage(`{"content":[[
+			{"tag":"at","user_id":"ou_alice"},
+			{"tag":"at","open_id":"u_bob"},
+			{"tag":"at","union_id":"on_carol"},
+			{"tag":"at","id":"ou_alice"},
+			{"tag":"at","key":"@_user_2"},
+			{"tag":"at","id":"all"}
+		]]}`)
+		got := extractMessageTextWithMentions(raw, mentions)
+		want := "@Alice @Bob @Carol @Alice @Bob @all"
+		if got != want {
+			t.Fatalf("extractMessageTextWithMentions = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("explicit user_name overrides mention lookup and unknown id emits nothing", func(t *testing.T) {
+		raw := json.RawMessage(`{"content":[[
+			{"tag":"at","user_id":"ou_alice","user_name":"Alice Lin"},
+			{"tag":"at","user_id":"ou_unknown"}
+		]]}`)
+		got := extractMessageTextWithMentions(raw, mentions)
+		if got != "@Alice Lin" {
+			t.Fatalf("extractMessageTextWithMentions = %q, want %q", got, "@Alice Lin")
+		}
+	})
+
+	t.Run("resolves at-only interactive card and table cell mentions", func(t *testing.T) {
+		rawCard := `{"schema":"2.0","body":{"elements":[{"tag":"at","user_id":"ou_alice"},{"tag":"table","columns":[{"name":"owner","display_name":"Owner"}],"rows":[{"owner":{"tag":"at","open_id":"u_bob"}}]}]}}`
+		got := resolveCardTextWithMentionMap(rawCard, "", buildMentionByID(mentions))
+		want := "@Alice\nOwner\n@Bob"
+		if got != want {
+			t.Fatalf("resolveCardTextWithMentionMap = %q, want %q", got, want)
+		}
+	})
 }

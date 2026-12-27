@@ -250,4 +250,213 @@ func TestExpandMergeForwardCardLinkComplementAndFallback(t *testing.T) {
 			t.Fatalf("unexpected text: %q", res.Text())
 		}
 	})
+
+	t.Run("fetches Format A and falls back when Format B has only chart plus card_link", func(t *testing.T) {
+		var calls []bool
+		res, err := ExpandMergeForward("om_root", nil, func(userCard bool) ([]ForwardItem, error) {
+			calls = append(calls, userCard)
+			if userCard {
+				return []ForwardItem{
+					NewForwardItem("om_root", "", "merge_forward", 1000, false, "user", "ou_u", "{}"),
+					NewForwardItem("om_card", "om_root", "interactive", 2000, false, "app", "cli_bot",
+						`{"schema":"2.0","card_link":{"url":"https://bi.example.com/chart/7"},"body":{"elements":[{"tag":"chart","chart_spec":{"type":"line"}}]}}`),
+				}, nil
+			}
+			return []ForwardItem{
+				NewForwardItem("om_root", "", "merge_forward", 1000, false, "user", "ou_u", "{}"),
+				NewForwardItem("om_card", "om_root", "interactive", 2000, false, "app", "cli_bot",
+					`{"title":"Traffic Summary","elements":[[{"tag":"text","text":"Peak QPS reached 48k"}]]}`),
+			}, nil
+		}, nil, "(clipped)", "(empty)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(calls) != 2 || !calls[0] || calls[1] {
+			t.Fatalf("fetch calls = %v, want [true false]", calls)
+		}
+		want := "Traffic Summary\nPeak QPS reached 48k\nhttps://bi.example.com/chart/7"
+		if res.Text() != want {
+			t.Fatalf("rendered text = %q, want %q", res.Text(), want)
+		}
+	})
+
+	t.Run("falls back to Format A body when Format B is visual-only without card_link", func(t *testing.T) {
+		var calls []bool
+		res, err := ExpandMergeForward("om_root", nil, func(userCard bool) ([]ForwardItem, error) {
+			calls = append(calls, userCard)
+			if userCard {
+				return []ForwardItem{
+					NewForwardItem("om_root", "", "merge_forward", 1000, false, "user", "ou_u", "{}"),
+					NewForwardItem("om_card", "om_root", "interactive", 2000, false, "app", "cli_bot",
+						`{"schema":"2.0","body":{"elements":[{"tag":"img","img_key":"img_v2_only"}]}}`),
+				}, nil
+			}
+			return []ForwardItem{
+				NewForwardItem("om_root", "", "merge_forward", 1000, false, "user", "ou_u", "{}"),
+				NewForwardItem("om_card", "om_root", "interactive", 2000, false, "app", "cli_bot",
+					`{"title":"Incident Snapshot","card_link":{"url":"https://inc.example.com/55"},"elements":[[{"tag":"text","text":"Latency recovered"}]]}`),
+			}, nil
+		}, nil, "(clipped)", "(empty)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(calls) != 2 || !calls[0] || calls[1] {
+			t.Fatalf("fetch calls = %v, want [true false]", calls)
+		}
+		want := "Incident Snapshot\nLatency recovered\nhttps://inc.example.com/55"
+		if res.Text() != want {
+			t.Fatalf("rendered text = %q, want %q", res.Text(), want)
+		}
+	})
+
+	t.Run("fetches Format A when Format B is upgrade fallback with card_link", func(t *testing.T) {
+		var calls []bool
+		res, err := ExpandMergeForward("om_root", nil, func(userCard bool) ([]ForwardItem, error) {
+			calls = append(calls, userCard)
+			if userCard {
+				return []ForwardItem{
+					NewForwardItem("om_root", "", "merge_forward", 1000, false, "user", "ou_u", "{}"),
+					NewForwardItem("om_card", "om_root", "interactive", 2000, false, "app", "cli_bot",
+						`{"card_link":{"url":"https://app.example.com/upgrade/1"},"elements":[[{"tag":"text","text":"请升级至最新版本客户端，以查看内容"}]]}`), // i18n-ignore: Feishu third-party card upgrade fallback fixture
+				}, nil
+			}
+			return []ForwardItem{
+				NewForwardItem("om_root", "", "merge_forward", 1000, false, "user", "ou_u", "{}"),
+				NewForwardItem("om_card", "om_root", "interactive", 2000, false, "app", "cli_bot",
+					`{"title":"Approval Notice","elements":[[{"tag":"text","text":"Budget approved"}]]}`),
+			}, nil
+		}, nil, "(clipped)", "(empty)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(calls) != 2 || !calls[0] || calls[1] {
+			t.Fatalf("fetch calls = %v, want [true false]", calls)
+		}
+		want := "Approval Notice\nBudget approved\nhttps://app.example.com/upgrade/1"
+		if res.Text() != want {
+			t.Fatalf("rendered text = %q, want %q", res.Text(), want)
+		}
+	})
+
+	t.Run("reuses existingFormatA without extra fetch when Format B is visual-only", func(t *testing.T) {
+		existing := []ForwardItem{
+			NewForwardItem("om_root", "", "merge_forward", 1000, false, "user", "ou_u", "{}"),
+			NewForwardItem("om_card", "om_root", "interactive", 2000, false, "app", "cli_bot",
+				`{"title":"Daily Digest","elements":[[{"tag":"text","text":"All green"}]]}`),
+		}
+		var calls []bool
+		res, err := ExpandMergeForward("om_root", existing, func(userCard bool) ([]ForwardItem, error) {
+			calls = append(calls, userCard)
+			return []ForwardItem{
+				NewForwardItem("om_root", "", "merge_forward", 1000, false, "user", "ou_u", "{}"),
+				NewForwardItem("om_card", "om_root", "interactive", 2000, false, "app", "cli_bot",
+					`{"schema":"2.0","card_link":{"url":"https://digest.example.com/today"},"body":{"elements":[{"tag":"chart"}]}}`),
+			}, nil
+		}, nil, "(clipped)", "(empty)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(calls) != 1 || !calls[0] {
+			t.Fatalf("fetch calls = %v, want [true]", calls)
+		}
+		want := "Daily Digest\nAll green\nhttps://digest.example.com/today"
+		if res.Text() != want {
+			t.Fatalf("rendered text = %q, want %q", res.Text(), want)
+		}
+	})
+
+	t.Run("skips Format A fetch when Format B has both visible text and card_link", func(t *testing.T) {
+		var calls []bool
+		res, err := ExpandMergeForward("om_root", nil, func(userCard bool) ([]ForwardItem, error) {
+			calls = append(calls, userCard)
+			return []ForwardItem{
+				NewForwardItem("om_root", "", "merge_forward", 1000, false, "user", "ou_u", "{}"),
+				NewForwardItem("om_card", "om_root", "interactive", 2000, false, "app", "cli_bot",
+					`{"schema":"2.0","card_link":{"url":"https://status.example.com/ok"},"body":{"elements":[{"tag":"markdown","content":"All systems nominal"}]}}`),
+			}, nil
+		}, nil, "(clipped)", "(empty)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(calls) != 1 || !calls[0] {
+			t.Fatalf("fetch calls = %v, want [true]", calls)
+		}
+		want := "All systems nominal\nhttps://status.example.com/ok"
+		if res.Text() != want {
+			t.Fatalf("rendered text = %q, want %q", res.Text(), want)
+		}
+	})
+}
+
+func TestForwardAndQuotedAtMentionResolution(t *testing.T) {
+	mentions := [][4]string{
+		{"@_user_1", "ou_alice", "open_id", "Alice"},
+		{"@_user_10", "ou_bob", "open_id", "Bob"},
+	}
+
+	t.Run("pure at-only post resolves mention instead of falling back to [post]", func(t *testing.T) {
+		item := NewForwardItem("om_post", "om_root", "post", 1000, false, "user", "ou_sender",
+			`{"content":[[{"tag":"at","user_id":"ou_alice"}]]}`, mentions...)
+		if got := FormatForwardBody(item, false, "[image]"); got != "@Alice" {
+			t.Fatalf("FormatForwardBody(post) = %q, want %q", got, "@Alice")
+		}
+		if got := ResolveQuotedItemText(item, nil); got != "@Alice" {
+			t.Fatalf("ResolveQuotedItemText(post) = %q, want %q", got, "@Alice")
+		}
+	})
+
+	t.Run("post mixes at user_id nodes with mention key placeholders without corrupting @_user_10", func(t *testing.T) {
+		item := NewForwardItem("om_post_mix", "om_root", "post", 1000, false, "user", "ou_sender",
+			`{"zh_cn":{"title":"Sync","content":[[{"tag":"at","user_id":"ou_alice"},{"tag":"text","text":"please check with @_user_10"}]]},"en_us":{"title":"Alt","content":[]}}`,
+			mentions...)
+		want := "Sync\n@Alice please check with @Bob"
+		if got := FormatForwardBody(item, false, "[image]"); got != want {
+			t.Fatalf("FormatForwardBody(mixed post) = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("todo summary with pure at node resolves mention", func(t *testing.T) {
+		item := NewForwardItem("om_todo", "om_root", "todo", 1000, false, "user", "ou_sender",
+			`{"summary":{"content":[[{"tag":"at","user_id":"ou_alice"},{"tag":"text","text":"follow up"}]]}}`,
+			mentions...)
+		want := "[todo] @Alice follow up"
+		if got := FormatForwardBody(item, false, "[image]"); got != want {
+			t.Fatalf("FormatForwardBody(todo) = %q, want %q", got, want)
+		}
+		if got := ResolveQuotedItemText(item, nil); got != want {
+			t.Fatalf("ResolveQuotedItemText(todo) = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("interactive card with pure at node resolves mention in forward and quote", func(t *testing.T) {
+		item := NewForwardItem("om_card", "om_root", "interactive", 1000, false, "app", "cli_bot",
+			`{"elements":[[{"tag":"at","user_id":"ou_alice"}]]}`, mentions...)
+		if got := FormatForwardBody(item, false, "[image]"); got != "@Alice" {
+			t.Fatalf("FormatForwardBody(card) = %q, want %q", got, "@Alice")
+		}
+		if got := ResolveQuotedItemText(item, func() ([]ForwardItem, error) {
+			return []ForwardItem{
+				NewForwardItem("om_card", "", "interactive", 1000, false, "app", "cli_bot",
+					`{"schema":"2.0","body":{"elements":[{"tag":"at","open_id":"ou_bob"}]}}`, mentions...),
+			}, nil
+		}); got != "@Bob" {
+			t.Fatalf("ResolveQuotedItemText(card) = %q, want %q", got, "@Bob")
+		}
+	})
+
+	t.Run("quoted visual-only Format B card with card_link falls back to Format A text", func(t *testing.T) {
+		itemA := NewForwardItem("om_qcard", "", "interactive", 1000, false, "app", "cli_bot",
+			`{"title":"Service Health","elements":[[{"tag":"at","user_id":"ou_alice"},{"tag":"text","text":"check latency"}]]}`,
+			mentions...)
+		got := ResolveQuotedItemText(itemA, func() ([]ForwardItem, error) {
+			return []ForwardItem{
+				NewForwardItem("om_qcard", "", "interactive", 1000, false, "app", "cli_bot",
+					`{"schema":"2.0","card_link":{"url":"https://metrics.example.com/svc"},"body":{"elements":[{"tag":"chart"}]}}`),
+			}, nil
+		})
+		want := "Service Health\n@Alice check latency\nhttps://metrics.example.com/svc"
+		if got != want {
+			t.Fatalf("ResolveQuotedItemText(visual-only B) = %q, want %q", got, want)
+		}
+	})
 }
