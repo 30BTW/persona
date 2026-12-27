@@ -299,6 +299,7 @@ TABLE = (
          ("scripts/test/test_prompt_english_ratchet.py", "scripts/ci/test_changed_ratchets.py",
           "scripts/test/test_merge_pr_sh.py")),
         (("scripts/ci/web_module_boundary_ratchet.py",), ("scripts/ci/test_web_module_boundary_ratchet.py",)),
+        (("scripts/ci/extension_name_ratchet.py",), ("scripts/ci/test_extension_name_ratchet.py",)),
         (("scripts/ci/web_token_ratchet.py", "scripts/ci/web_e2e_wait_ratchet.py"),
          ("scripts/ci/test_web_token_ratchet.py",)),
         (("scripts/ci/wire_types_ratchet.py", "scripts/ci/merge_wire_types.py", "scripts/ci/wire_types_baseline.json",

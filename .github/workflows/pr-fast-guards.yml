@@ -336,6 +336,30 @@ jobs:
             git -C "$GITHUB_WORKSPACE" show "$source:scripts/ci/_proc.py" > "$RUNNER_TEMP/_proc.py"
           fi
           python3 -I -B "$RUNNER_TEMP/archguard_delta.py" --base "$BASE"
+      # Count official extension ids named as string literals in non-test Core Go and hold each id to the
+      # base total (#45033). Run even when the archguard delta step above failed, so a ratchet rise is not
+      # hidden behind that failure. Bootstrap from the BASE copy (with ratchet_base.py beside it); only the
+      # PR that first adds the helper uses its own copy, so a later PR cannot edit the checker to pass itself.
+      - name: Extension name references only fall
+        if: "!cancelled()"
+        env:
+          BASE: ${{ needs.static.outputs.base }}
+        shell: bash
+        run: |
+          helper=scripts/ci/extension_name_ratchet.py
+          source="$BASE"
+          existing=$(git -C "$GITHUB_WORKSPACE" ls-tree --name-only "$BASE" -- "$helper")
+          if [[ -z "$existing" ]]; then source=HEAD; fi
+          dir="$RUNNER_TEMP/extname-ratchet"
+          mkdir -p "$dir"
+          git -C "$GITHUB_WORKSPACE" show "$source:$helper" > "$dir/extension_name_ratchet.py"
+          if git -C "$GITHUB_WORKSPACE" cat-file -e "$source:scripts/ci/ratchet_base.py" 2>/dev/null; then
+            git -C "$GITHUB_WORKSPACE" show "$source:scripts/ci/ratchet_base.py" > "$dir/ratchet_base.py"
+          else
+            cp scripts/ci/ratchet_base.py "$dir/ratchet_base.py"
+          fi
+          python3 -I -B "$dir/extension_name_ratchet.py" \
+            --root "$GITHUB_WORKSPACE" --base "$BASE" --head HEAD
       # Path-gated JSONL cross-check: export a deterministic trace from the real
       # turnfsm kernel and validate its edges/guards/invariants against the TLA
       # model. The script exits 0 immediately when no guarded path changed.

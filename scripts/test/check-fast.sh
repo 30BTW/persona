@@ -874,6 +874,53 @@ job_sleep_ratchet() {
   fi
 }
 
+# job_extension_name_ratchet counts official extension ids named as string literals in non-test Core Go and holds
+# each id's total to the merge base (scripts/ci/extension_name_ratchet.py, #45033). It has no baseline file; with no
+# base it has nothing to compare and passes, so --all without a resolved base is a no-op here.
+job_extension_name_ratchet() {
+  [ "$HAVE_PY" -eq 1 ] || skip "python3 not found"
+  if [ -n "$MB" ]; then
+    step "$TIMEOUT_OTHER" "python3 scripts/ci/extension_name_ratchet.py --base $MB" \
+      python3 scripts/ci/extension_name_ratchet.py --base "$MB" || return $?
+  else
+    step "$TIMEOUT_OTHER" "python3 scripts/ci/extension_name_ratchet.py" \
+      python3 scripts/ci/extension_name_ratchet.py || return $?
+  fi
+}
+
+extension_name_path() {
+  case "$1" in
+    server/internal/*.go|server/internal/**/*.go) return 0 ;;
+    scripts/ci/extension_name_ratchet.py|extensions/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# extension_name_ratchet_wanted is true when Core Go code, the id source (extensions/) or the checker changed.
+extension_name_ratchet_wanted() {
+  [ "$ALL" -eq 1 ] && return 0
+  local f
+  while IFS= read -r f; do
+    extension_name_path "$f" && return 0
+  done <<< "$CHANGED"
+  [ -n "$CHANGED_FROM" ] && return 1
+  local status path newpath
+  while IFS= read -r -d '' status; do
+    IFS= read -r -d '' path || return 1
+    case "$status" in
+      R*|C*)
+        IFS= read -r -d '' newpath || return 1
+        extension_name_path "$path" && return 0
+        path=$newpath
+        ;;
+    esac
+    extension_name_path "$path" && return 0
+  done < <(git diff --name-status --find-renames -z "$MB" HEAD
+           git diff --name-status --find-renames -z
+           git diff --cached --name-status --find-renames -z)
+  return 1
+}
+
 migration_freeze_path() {
   case "$1" in
     server/internal/db/migrations/*|server/internal/db/testdata/generations/*|\
@@ -1776,6 +1823,16 @@ if [ -f scripts/ci/sleep_ratchet.py ] && sleep_ratchet_wanted; then
     core_missing "python3 not found; fixed sleep check skipped"
   else
     INFO+=("SKIP  fixed sleeps: python3 not found")
+  fi
+fi
+
+if [ -f scripts/ci/extension_name_ratchet.py ] && extension_name_ratchet_wanted; then
+  if [ "$HAVE_PY" -eq 1 ]; then
+    schedule "core extension names" job_extension_name_ratchet ""
+  elif [ "$ALL" -eq 1 ]; then
+    core_missing "python3 not found; core extension name check skipped"
+  else
+    INFO+=("SKIP  core extension names: python3 not found")
   fi
 fi
 

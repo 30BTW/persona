@@ -21,6 +21,9 @@ ci_run 'Frozen migrations' 60 python3 scripts/ci/migration_freeze.py
 ci_run 'Migration expand-only contract DDL' 60 python3 scripts/ci/migration_contract_check.py
 # Fixed time.Sleep calls in Go tests may stay or fall, never rise. A // sleep-ok: <reason> line does not count.
 ci_run 'Fixed sleeps' 60 python3 scripts/ci/sleep_ratchet.py
+# How often non-test Core Go code names an official extension id as a string literal may stay or fall, never rise
+# (#45033). Ids come from extensions/; the merge base and the change are counted with the same ids, no baseline file.
+ci_run 'Core extension name references' 60 python3 scripts/ci/extension_name_ratchet.py
 # Hard-coded px font sizes in web/src may stay or fall, never rise (docs/design/task-cards.md 4.1).
 ci_run 'Web font sizes' 60 python3 scripts/ci/web_font_ratchet.py
 # Hex colors, arbitrary radii, shadows and motion past the web tokens, and sticky beside overflow-hidden, may stay or
