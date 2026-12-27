@@ -11,12 +11,18 @@ import (
 	"math"
 	"path"
 	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
-const maxViewRecords = 250
+const (
+	maxViewRecords  = 250
+	maxDraftIDBytes = maxRequestIDBytes - len("ui-create:")
+)
 
 func boundedKey(prefix, raw string) string {
 	key := prefix + raw
@@ -28,13 +34,13 @@ func boundedKey(prefix, raw string) string {
 }
 
 func fileTitle(displayName, relPath string) string {
-	if s := strings.TrimSpace(displayName); s != "" {
+	if s := sanitizeSingleLine(displayName); s != "" {
 		return s
 	}
-	if base := strings.TrimSpace(path.Base(relPath)); base != "" && base != "." && base != "/" {
+	if base := sanitizeSingleLine(path.Base(relPath)); base != "" && base != "." && base != "/" {
 		return base
 	}
-	if s := strings.TrimSpace(relPath); s != "" {
+	if s := sanitizeSingleLine(relPath); s != "" {
 		return s
 	}
 	return "File"
@@ -48,15 +54,55 @@ type pageState struct {
 	Text    string `json:"t,omitempty"`
 }
 
+func validDraftID(id string) error {
+	if len(id) == 0 || len(id) > maxDraftIDBytes || strings.TrimSpace(id) != id || !utf8.ValidString(id) {
+		return errors.New("invalid draft ID")
+	}
+	for _, r := range id {
+		if unicode.IsControl(r) || isBiDiControl(r) {
+			return errors.New("invalid draft ID")
+		}
+	}
+	return nil
+}
+
 func readState(r *ext.UIRequest) (pageState, error) {
+	if r == nil || len(r.State) > wire.StateMost {
+		return pageState{}, errors.New("invalid page state")
+	}
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || len([]rune(st.Query)) > maxQueryChars || len(st.Path) > 550 || len(st.DraftID) > 128 || len(st.Text) > 11000 || len(st.Mode) > 30 {
+	if r.State != "" {
+		if err := decodeStrictObject([]byte(r.State), wire.StateMost, &st, "m", "q", "p", "d", "t"); err != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+	}
+	if len(st.Mode) > 30 || len(st.Path) > 500 || !utf8.ValidString(st.Path) || len(st.Text) > 10000 || !utf8.ValidString(st.Text) {
 		return pageState{}, errors.New("invalid page state")
 	}
 	switch st.Mode {
 	case "", "detail", "create", "review-create":
 	default:
 		return pageState{}, errors.New("invalid page state")
+	}
+	if st.Query != "" {
+		if _, err := validQuery(st.Query); err != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+	}
+	if st.DraftID != "" {
+		if err := validDraftID(st.DraftID); err != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+	}
+	if st.Path != "" {
+		for _, rn := range st.Path {
+			if hasUnsafeInlineChar(rn) {
+				return pageState{}, errors.New("invalid page state")
+			}
+		}
+		if (st.Mode == "detail" || st.Mode == "review-create") && !validRemotePath(st.Path) {
+			return pageState{}, errors.New("invalid page state")
+		}
 	}
 	return st, nil
 }
@@ -66,6 +112,8 @@ func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) 
 	if err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	return a.page(ctx, r, st)
 }
 
@@ -74,42 +122,59 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	if err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	switch r.Action {
 	case "search":
-		st.Query, st.Mode = strings.TrimSpace(clipText(r.Values["q"], maxQueryChars)), ""
+		rawQ := r.Values["q"]
+		if !utf8.ValidString(rawQ) {
+			return nil, errors.New("filename search must be valid UTF-8")
+		}
+		for _, rn := range rawQ {
+			if rn == '%' || hasUnsafeInlineChar(rn) {
+				return nil, errors.New("filename search must be at most 100 characters without wildcards")
+			}
+		}
+		st = pageState{Mode: "", Query: clipText(strings.TrimSpace(rawQ), maxQueryChars)}
 	case "detail":
 		if !validRemotePath(r.Values["path"]) {
 			return nil, errors.New("invalid file path")
 		}
-		st.Mode, st.Path = "detail", r.Values["path"]
+		st = pageState{Mode: "detail", Query: st.Query, Path: r.Values["path"]}
 	case "back":
-		st.Mode, st.Path, st.DraftID, st.Text = "", "", "", ""
+		st = pageState{Query: st.Query}
 	case "create":
-		if st.Mode == "review-create" {
-			st.Mode = "create"
+		if st.Mode == "review-create" && validDraftID(st.DraftID) == nil {
+			st = pageState{Mode: "create", DraftID: st.DraftID, Path: st.Path, Text: st.Text}
 		} else {
 			st = pageState{Mode: "create", DraftID: randomID()}
 		}
 	case "review-create":
+		if err := validDraftID(st.DraftID); err != nil {
+			return nil, errors.New("a valid reviewed note draft is required")
+		}
 		in := createArgs{Path: strings.TrimSpace(r.Values["path"]), Text: strings.TrimSpace(r.Values["text"])}
 		if err := in.validate(); err != nil || len(in.Text) > 10000 {
 			return nil, errors.New("the Web note must have a new .md path and at most 10000 UTF-8 bytes")
 		}
-		st.Path, st.Text, st.Mode = in.Path, in.Text, "review-create"
+		st = pageState{Mode: "review-create", DraftID: st.DraftID, Path: in.Path, Text: in.Text}
 		if len(ext.EncodeState(st)) > wire.StateMost {
 			return nil, errors.New("note draft exceeds page state limit; use the nextcloud_create_note action")
 		}
 	case "confirm-create":
 		in := createArgs{Path: st.Path, Text: st.Text}
-		if err := in.validate(); err != nil || st.Mode != "review-create" || st.DraftID == "" || len(st.Text) > 10000 {
+		if err := in.validate(); err != nil || st.Mode != "review-create" || validDraftID(st.DraftID) != nil || len(st.Text) > 10000 {
 			return nil, errors.New("a valid reviewed note draft is required")
 		}
-		raw, _ := json.Marshal(in)
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return nil, err
+		}
 		out, err := a.doAction(ctx, "ui-create:"+st.DraftID, "nextcloud_create_note", raw)
 		if err != nil {
 			return nil, err
 		}
-		return &wire.ActionResult{Toast: out["text"].(string), Pop: true}, nil
+		return &wire.ActionResult{Toast: clipText(out.Text, wire.StringMost), Pop: true}, nil
 	default:
 		return nil, fmt.Errorf("unknown page action %q", r.Action)
 	}
@@ -118,41 +183,57 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 }
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
+	if r == nil {
+		return nil, errors.New("invalid page request")
+	}
 	t := textsFor(r.Locale)
-	if a.client.base == "" || a.client.username == "" || a.client.password == "" {
+	cl, _, _ := a.snapshot()
+	if cl == nil || cl.base == "" || cl.username == "" || cl.password == "" {
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
 	}
 	if st.Mode == "create" || st.Mode == "review-create" {
+		if st.Mode == "create" && st.DraftID == "" {
+			st.DraftID = randomID()
+		}
 		if st.Mode == "review-create" {
-			if err := (createArgs{Path: st.Path, Text: st.Text}).validate(); err != nil || len(st.Text) > 10000 {
+			if err := (createArgs{Path: st.Path, Text: st.Text}).validate(); err != nil || validDraftID(st.DraftID) != nil || len(st.Text) > 10000 {
 				return nil, errors.New("a valid reviewed note draft is required")
 			}
 		}
-		return createView(r, st), nil
+		clean := pageState{Mode: st.Mode, DraftID: st.DraftID, Path: st.Path, Text: st.Text}
+		if len(ext.EncodeState(clean)) > wire.StateMost {
+			return nil, errors.New("note draft exceeds page state limit; use the nextcloud_create_note action")
+		}
+		return createView(r, clean), nil
 	}
 	if st.Mode == "detail" {
-		item, text, err := a.client.file(ctx, a.client.username, st.Path)
+		if !validRemotePath(st.Path) {
+			return nil, errors.New("invalid file path")
+		}
+		item, text, err := cl.file(ctx, cl.username, st.Path)
 		a.record(err)
 		if err != nil {
 			return nil, err
 		}
-		return detailView(r, st, item, text), nil
+		clean := pageState{Mode: "detail", Query: st.Query, Path: st.Path}
+		return detailView(r, clean, item, text), nil
 	}
 	if st.Mode != "" {
 		return nil, errors.New("invalid file view")
 	}
-	v := &wire.View{Title: t.files, State: ext.EncodeState(st), Search: &wire.Search{Placeholder: t.search, Value: st.Query, Action: wire.Action{ID: "search"}}}
+	clean := pageState{Query: st.Query}
+	v := &wire.View{Title: t.files, State: ext.EncodeState(clean), Search: &wire.Search{Placeholder: t.search, Value: clean.Query, Action: wire.Action{ID: "search"}}}
 	section := wire.Section{Title: t.files}
-	if st.Query == "" {
+	if clean.Query == "" {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.searchHint})
 	} else {
-		items, err := a.client.search(ctx, a.client.username, st.Query)
+		items, err := cl.search(ctx, cl.username, clean.Query)
 		a.record(err)
 		if err != nil {
 			return nil, err
 		}
 		seen := map[string]bool{}
-		prefix := "/remote.php/dav/files/" + a.client.username + "/"
+		prefix := "/remote.php/dav/files/" + cl.username + "/"
 		for _, item := range items {
 			if item.Href == "" || seen[item.Href] {
 				continue
@@ -177,7 +258,7 @@ func createView(r *ext.UIRequest, st pageState) *wire.View {
 	if st.Mode == "review-create" {
 		items := []wire.Component{{Type: wire.ComponentText, Text: clipText(st.Path, 1800)}, {Type: wire.ComponentText, Text: t.noOverwrite}}
 		items = append(items, textComponents(st.Text)...)
-		items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "confirm-create", Confirm: t.create + "\n" + st.Path + "\n" + t.noOverwrite}}, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "create"}})
+		items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "confirm-create", Confirm: clipText(t.create+"\n"+st.Path+"\n"+t.noOverwrite, wire.StringMost)}}, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "create"}})
 		return &wire.View{Title: t.review, State: ext.EncodeState(st), Sections: []wire.Section{{Title: t.create, Items: items}}}
 	}
 	return &wire.View{Title: t.create, State: ext.EncodeState(st), Sections: []wire.Section{{Title: t.noOverwrite, Items: []wire.Component{
@@ -190,17 +271,20 @@ func createView(r *ext.UIRequest, st pageState) *wire.View {
 
 func fileMetadata(item fileEntry) string {
 	var parts []string
-	if kind := strings.TrimSpace(item.ContentType); kind != "" {
+	if kind := sanitizeSingleLine(item.ContentType); kind != "" {
 		parts = append(parts, kind)
 	}
 	parts = append(parts, fileSize(item.ContentLength))
-	if modified := strings.TrimSpace(item.LastModified); modified != "" {
+	if modified := sanitizeSingleLine(item.LastModified); modified != "" {
 		parts = append(parts, modified)
 	}
 	return clipText(strings.Join(parts, " · "), 1800)
 }
 
 func fileSize(n int64) string {
+	if n < 0 {
+		n = 0
+	}
 	if n < 1024 {
 		return fmt.Sprintf("%d B", n)
 	}
@@ -221,7 +305,7 @@ func detailView(r *ext.UIRequest, st pageState, item fileEntry, text []byte) *wi
 		{Type: wire.ComponentText, Text: fileMetadata(item)},
 		{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}},
 	}}}}
-	v.Sections = append(v.Sections, wire.Section{Title: t.text, Items: textComponents(clipText(string(text), 40000))})
+	v.Sections = append(v.Sections, wire.Section{Title: t.text, Items: textComponents(clipText(sanitizeMultilineText(string(text)), 40000))})
 	return v
 }
 

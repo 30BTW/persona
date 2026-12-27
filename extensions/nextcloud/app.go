@@ -1,14 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"log"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 )
@@ -27,44 +30,128 @@ type app struct {
 
 type hubNotifier interface{ Invalidate(string) error }
 
+type connectorToolsResponse struct {
+	Tools []tool `json:"tools"`
+}
+
+type connectorTextResponse struct {
+	Text string `json:"text"`
+}
+
 func newApp() *app { return &app{client: newClient("", "", ""), receipts: newWriteStore("")} }
 
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if in == nil {
+		return nil, errors.New("missing init parameters")
+	}
 	var cfg struct {
 		InstanceURL string `json:"instance_url"`
 	}
+	if cfgTrimmed := bytes.TrimSpace(in.InitializeParams.Config); len(cfgTrimmed) > 0 && !bytes.Equal(cfgTrimmed, []byte("null")) {
+		if err := checkStrictJSONObject(cfgTrimmed, maxArgsBytes, true); err != nil {
+			return nil, errors.New("invalid Nextcloud configuration")
+		}
+		if err := checkTopLevelKeyCase(cfgTrimmed, false, "instance_url"); err != nil {
+			return nil, errors.New("invalid Nextcloud configuration")
+		}
+	}
 	if err := in.Config(&cfg); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(cfg.InstanceURL) == "" && strings.TrimSpace(in.Secrets["username"]) == "" && strings.TrimSpace(in.Secrets["app_password"]) == "" {
-		return nil, nil
-	}
-	base, err := instanceURL(cfg.InstanceURL)
-	if err != nil {
 		return nil, err
 	}
 	store, err := openWriteStore(in.Info().DataDir)
 	if err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(cfg.InstanceURL) == "" && strings.TrimSpace(in.Secrets["username"]) == "" && strings.TrimSpace(in.Secrets["app_password"]) == "" {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.client, a.hub, a.receipts = newClient("", "", ""), hub, store
+		a.lastOK, a.lastErr = time.Time{}, nil
+		return nil, nil
+	}
+	base, err := instanceURL(cfg.InstanceURL)
+	if err != nil {
+		return nil, err
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.client, a.hub, a.receipts = newClient(base, in.Secrets["username"], in.Secrets["app_password"]), hub, store
+	a.lastOK, a.lastErr = time.Time{}, nil
 	return nil, nil
 }
 
+func (a *app) snapshot() (*client, hubNotifier, *writeStore) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.client, a.hub, a.receipts
+}
+
 func instanceURL(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if !utf8.ValidString(raw) {
+		return "", errors.New("Nextcloud instance URL must be valid UTF-8")
+	}
+	for _, r := range raw {
+		if hasUnsafeInlineChar(r) {
+			return "", errors.New("Nextcloud instance URL must not contain control characters")
+		}
+	}
+	trimmed := strings.Trim(raw, " ")
+	if trimmed == "" || len(trimmed) > 2048 || strings.ContainsAny(trimmed, `?#\`) {
 		return "", errors.New("Nextcloud instance URL must be a clean absolute address")
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1")) {
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Opaque != "" || u.Host == "" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" {
+		return "", errors.New("Nextcloud instance URL must be a clean absolute address")
+	}
+	if strings.HasSuffix(u.Host, ":") || strings.ContainsAny(u.Host, " \t") {
+		return "", errors.New("Nextcloud instance URL must be a clean absolute address")
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+			return "", errors.New("Nextcloud instance URL has an invalid port")
+		}
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if host == "." || host == ".." || strings.Contains(host, "%") {
+		return "", errors.New("Nextcloud instance URL must be a clean absolute address")
+	}
+	if scheme != "https" && !(scheme == "http" && (host == "127.0.0.1" || host == "localhost" || host == "::1")) {
 		return "", errors.New("Nextcloud requires HTTPS except on the local machine")
 	}
+	rawPath := u.EscapedPath()
+	lowerPath := strings.ToLower(rawPath)
+	if strings.Contains(lowerPath, "%2e") || strings.Contains(lowerPath, "%2f") || strings.Contains(lowerPath, "%5c") || strings.Contains(lowerPath, "%00") {
+		return "", errors.New("Nextcloud instance URL path contains unsafe segments")
+	}
+	cleanPath := strings.TrimRight(u.Path, "/")
+	if cleanPath != "" {
+		if !strings.HasPrefix(cleanPath, "/") {
+			return "", errors.New("Nextcloud instance URL path is invalid")
+		}
+		for _, seg := range strings.Split(strings.TrimPrefix(cleanPath, "/"), "/") {
+			if seg == "" || seg == "." || seg == ".." || strings.TrimSpace(seg) != seg {
+				return "", errors.New("Nextcloud instance URL path contains unsafe segments")
+			}
+		}
+	}
+	u.Scheme = scheme
+	u.Path = cleanPath
+	u.RawPath = ""
 	return strings.TrimRight(u.String(), "/"), nil
 }
 
+func isServiceHealthError(err error) bool {
+	return errors.Is(err, errToken) || errors.Is(err, errRateLimited) || errors.Is(err, errUnavailable) || errors.Is(err, errServer)
+}
+
 func (a *app) record(err error) {
+	if err != nil {
+		if errors.Is(err, context.Canceled) || !isServiceHealthError(err) {
+			return
+		}
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err == nil {
@@ -78,12 +165,18 @@ func (a *app) status() map[string]any {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	state := "ok"
-	if a.client.username == "" || a.client.password == "" {
+	var username, password string
+	if a.client != nil {
+		username, password = a.client.username, a.client.password
+	}
+	if a.client == nil || a.client.base == "" || username == "" || password == "" {
 		state = "not_configured"
+	} else if !validUsername(username) || !validPassword(password) {
+		state = "not_signed_in"
 	}
 	out := map[string]any{"state": state, "account": "Nextcloud 个人文件"}
 	if a.lastErr != nil {
-		out["error"] = clipText(a.lastErr.Error(), 200)
+		out["error"] = clipText(redactSecrets(a.lastErr.Error(), username, password), 200)
 		switch {
 		case errors.Is(a.lastErr, errToken):
 			out["state"] = "not_signed_in"
@@ -92,6 +185,8 @@ func (a *app) status() map[string]any {
 		case state == "ok":
 			out["state"] = "error"
 		}
+	} else if state == "not_signed_in" {
+		out["error"] = errToken.Error()
 	}
 	if !a.lastOK.IsZero() {
 		out["last_sync"] = a.lastOK
@@ -106,8 +201,18 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		Args         json.RawMessage `json:"args"`
 		RequestID    string          `json:"request_id"`
 	}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
+	if len(raw) > maxConnectorParamBytes {
+		return nil, &ext.Error{Code: "invalid", Message: "connector parameters exceed limit"}
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		if err := checkStrictJSONObject(trimmed, maxConnectorParamBytes, true); err != nil {
+			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
+		}
+		if err := checkTopLevelKeyCase(trimmed, false, "contribution", "name", "args", "request_id"); err != nil {
+			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
+		}
+		if err := json.Unmarshal(trimmed, &in); err != nil {
 			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 		}
 	}
@@ -118,7 +223,7 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "status":
 		return a.status(), nil
 	case "tools.list":
-		return map[string]any{"tools": readTools}, nil
+		return connectorToolsResponse{Tools: readTools}, nil
 	case "tools.call":
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
@@ -126,13 +231,13 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"text": text}, nil
+		return connectorTextResponse{Text: text}, nil
 	case "actions.list":
-		return map[string]any{"tools": actionTools}, nil
+		return connectorToolsResponse{Tools: actionTools}, nil
 	case "actions.describe":
 		return describeAction(in.Name, in.Args)
 	case "actions.do":
-		if len(in.RequestID) == 0 || len(in.RequestID) > 128 || strings.TrimSpace(in.RequestID) == "" {
+		if err := validRequestID(in.RequestID); err != nil {
 			return nil, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -150,6 +255,9 @@ func main() {
 var about = func() (out struct{ ID, Version string }) {
 	if err := json.Unmarshal(manifest, &out); err != nil {
 		panic(err)
+	}
+	if out.ID == "" || out.Version == "" {
+		panic("invalid embedded extension manifest: missing id or version")
 	}
 	return out
 }()
