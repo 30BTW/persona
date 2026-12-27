@@ -121,7 +121,8 @@ func startReviewSessionServer(t *testing.T) (*sessionport.Client, *reviewSession
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"text": text, "turn_error": turnErr, "owner_actionable": ownerActionable,
-			"sources": []map[string]string{{"kind": "recordings", "id": "earlier-1", "name": "Earlier", "when": "Yesterday"}},
+			"sources": []map[string]string{{"kind": "recordings", "id": "earlier-1", "name": "Earlier", "when": "Yesterday",
+				"start": "2026-12-20T10:00:00Z", "end": "2026-12-20T11:00:00Z"}},
 		})
 	})
 	mux.HandleFunc("/session/deliver", func(w http.ResponseWriter, r *http.Request) {
@@ -242,7 +243,7 @@ func TestRoomAskFailsClosedWithoutResultPortAndUsesResultWhenPresent(t *testing.
 	if got == nil || got.State != "answered" || !strings.Contains(got.Answer, "We kept the cap") || strings.Contains(got.Answer, "#") {
 		t.Fatalf("room ask with result port = %+v", got)
 	}
-	if got.Via != "room" || len(got.Sources) != 1 || got.Sources[0].ID != "earlier-1" {
+	if got.Via != "room" || len(got.Sources) != 1 || got.Sources[0].ID != "earlier-1" || got.Sources[0].End.Sub(got.Sources[0].Start) != time.Hour {
 		t.Fatalf("room answer via/sources = %q/%+v", got.Via, got.Sources)
 	}
 	srv.mu.Lock()

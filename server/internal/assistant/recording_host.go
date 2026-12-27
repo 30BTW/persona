@@ -221,12 +221,8 @@ func (h recordingHost) ConversationOrigins() (map[string]recordingwire.Conversat
 	}
 	return out, true
 }
-func (h recordingHost) OriginsOf(ctx context.Context, origin string) []recordingwire.ConversationOrigin {
-	var out []recordingwire.ConversationOrigin
-	for _, o := range h.s.originsOf(ctx, origin) {
-		out = append(out, recordingwire.ConversationOrigin{Origin: origin, Ref: o.ref, Machine: o.machine, Session: o.session})
-	}
-	return out
+func (h recordingHost) BeginRoomStart(machine string) func() {
+	return h.s.beginAssistantStartSpace(machine, "", "")
 }
 func (h recordingHost) OriginSet(ctx context.Context, machine, id, origin, ref, ext string) {
 	h.s.originSet(ctx, machine, id, origin, ref, ext)

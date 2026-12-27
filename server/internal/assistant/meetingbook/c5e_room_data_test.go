@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -55,8 +57,9 @@ func c5eBackend(material *c5eMaterial, readDoc func(bool) (recordingwire.Capture
 }
 
 func TestC5eEarlierRoomToolShowsTodoStateAndSources(t *testing.T) {
+	start := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 	material := &c5eMaterial{earlier: []recordingwire.EarlierMeeting{{
-		ID: "old-1", Name: "Old planning", When: "2026-12-20",
+		ID: "old-1", Name: "Old planning", When: "2026-12-20", Start: start, End: start.Add(time.Hour),
 		Minutes: recordingwire.Minutes{
 			Attendees: []string{" Ada "},
 			Actions:   []recordingwire.MinutesAction{{Who: "Ada", What: "Ship", TodoID: "a1"}},
@@ -89,8 +92,11 @@ func TestC5eEarlierRoomToolShowsTodoStateAndSources(t *testing.T) {
 	if len(actions) != 1 || actions[0].(map[string]any)["Todo"] != "done" {
 		t.Fatalf("action state missing: %+v", items[0])
 	}
-	if len(out.Sources) != 2 || out.Sources[0].Kind != recordingwire.KindRecording || out.Sources[1].Kind != recordingwire.KindProject {
-		t.Fatalf("sources=%+v", out.Sources)
+	if want := []recordingwire.AskSource{
+		{Kind: recordingwire.KindRecording, ID: "old-1", Name: "Old planning", When: "2026-12-20", Start: start, End: start.Add(time.Hour)},
+		{Kind: recordingwire.KindProject, ID: "proj-1", Name: "Project"},
+	}; !slices.Equal(out.Sources, want) {
+		t.Fatalf("sources = %+v, want %+v", out.Sources, want)
 	}
 }
 

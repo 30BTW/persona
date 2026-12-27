@@ -19,6 +19,7 @@ import (
 // sweepHost is the host's side of a sweep: its origin records and the node that is asked to delete rooms.
 type sweepHost struct {
 	MeetingRoomHost
+	book       Port // the real guest book: what is linked goes together
 	origins    map[string]recordingwire.ConversationOrigin
 	unreadable bool
 	offline    bool
@@ -33,7 +34,7 @@ func (h *sweepHost) ConversationOrigins() (map[string]recordingwire.Conversation
 }
 func (h *sweepHost) Call(_ context.Context, machine, method string, params, _ any) error {
 	p := params.(map[string]any)
-	if machine != "m1" || method != assistantwire.DeviceAssistantGuestDelete {
+	if machine != "m1" && machine != "m2" || method != assistantwire.DeviceAssistantGuestDelete {
 		return errors.New("unexpected call")
 	}
 	h.asked = append(h.asked, p["session_id"].(string))
@@ -46,10 +47,11 @@ func (h *sweepHost) Call(_ context.Context, machine, method string, params, _ an
 	}
 	return nil
 }
-func (h *sweepHost) GuestDrop(_ context.Context, id string) error {
+func (h *sweepHost) GuestDrop(ctx context.Context, id string) error {
 	h.guests = append(h.guests, id)
-	return nil
+	return h.book.GuestDrop(ctx, id)
 }
+func (h *sweepHost) SameMachine(a, b string) bool            { return a == b }
 func (h *sweepHost) OriginDrop(_ context.Context, id string) { delete(h.origins, id) }
 func (h *sweepHost) SessionsChanged(string)                  {}
 func (h *sweepHost) Logf(string, ...any)                     {}
@@ -66,7 +68,8 @@ func newSweepBench(t *testing.T) *sweepBench {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host := &sweepHost{origins: map[string]recordingwire.ConversationOrigin{}}
+	book, _ := newGuestPort(nil)
+	host := &sweepHost{book: book, origins: map[string]recordingwire.ConversationOrigin{}}
 	ports := (&Ports{}).WithC5c2Assistant(NewC5c2Assistant(host, C5c2Deps{RoomHost: host}))
 	runtime := NewRecordingRuntime(true, WriterCandidate, ports)
 	runtime.BindCandidateRun("run-1", 1)
@@ -74,8 +77,10 @@ func newSweepBench(t *testing.T) *sweepBench {
 	return &sweepBench{engine: &kb.Engine{Store: store}, host: host, runtime: runtime}
 }
 
-func (b *sweepBench) origin(session, recording string) {
-	b.host.origins[session] = recordingwire.ConversationOrigin{Machine: "m1", Origin: c5c2OriginMeeting, Ref: recording}
+func (b *sweepBench) origin(session, recording string) { b.originOn("m1", session, recording) }
+
+func (b *sweepBench) originOn(machine, session, recording string) {
+	b.host.origins[session] = recordingwire.ConversationOrigin{Machine: machine, Origin: c5c2OriginMeeting, Ref: recording}
 }
 
 const sweepRecID = "33333333-3333-4333-8333-333333333333"
@@ -99,7 +104,7 @@ func trimmed(r *recordingwire.Recording) {
 }
 
 func namedRoom(session string) *recordingwire.MeetingRoom {
-	return &recordingwire.MeetingRoom{State: recordingwire.RoomReady, Started: true, MachineID: "m1", SessionID: session}
+	return &recordingwire.MeetingRoom{Attendance: recordingwire.AttendanceListener, State: recordingwire.RoomReady, Started: true, MachineID: "m1", SessionID: session}
 }
 
 func TestSweepRoomsDeletesOnlyRoomsLeftBehind(t *testing.T) {
@@ -125,12 +130,27 @@ func TestSweepRoomsDeletesOnlyRoomsLeftBehind(t *testing.T) {
 			b.recording(t, trimmed, nil)
 			b.origin("room", sweepRecID)
 		}, []string{"room"}},
-		{"over, another room named", func(t *testing.T, b *sweepBench) {
+		{"over, another room named on another computer", func(t *testing.T, b *sweepBench) {
+			b.recording(t, ended, namedRoom("room"))
+			b.origin("room", sweepRecID)
+			b.originOn("m2", "stray", sweepRecID)
+		}, []string{"stray"}},
+		{"trimmed, with an extra room beside it", func(t *testing.T, b *sweepBench) {
+			b.recording(t, trimmed, namedRoom("room"))
+			b.origin("room", sweepRecID)
+			b.origin("stray", sweepRecID)
+		}, []string{"room", "stray"}},
+
+		{"over, another room named on the same computer: they share its directory", func(t *testing.T, b *sweepBench) {
 			b.recording(t, ended, namedRoom("room"))
 			b.origin("room", sweepRecID)
 			b.origin("stray", sweepRecID)
-		}, []string{"stray"}},
-
+		}, nil},
+		{"over, the derived id left beside the runtime's", func(t *testing.T, b *sweepBench) {
+			b.recording(t, ended, namedRoom("room"))
+			b.origin("room", sweepRecID)
+			b.originOn("m2", MeetingRoomSessionID(sweepRecID), sweepRecID)
+		}, nil},
 		{"in progress", func(t *testing.T, b *sweepBench) {
 			b.recording(t, nil, namedRoom("room"))
 			b.origin("room", sweepRecID)
@@ -222,23 +242,38 @@ func TestSweepRoomsAsksAnOfflineComputerAgain(t *testing.T) {
 	}
 }
 
-func sortedSet(ids []string) []string {
-	return slices.Compact(slices.Sorted(slices.Values(ids)))
-}
-
-// Found by TestSweepRoomsProperty: deleting an extra room of a meeting that is over dropped the records of the room
-// meeting.json names, when that has the id derived for the recording.
+// The room meeting.json names has the id its runtime gave it, linked in the guest book to the id derived for the
+// recording: deleting an extra room leaves both records, and with them the room's restrictions.
 func TestSweepRoomsKeepsTheRecordsOfTheNamedRoom(t *testing.T) {
-	b, named := newSweepBench(t), MeetingRoomSessionID(sweepRecID)
-	b.recording(t, ended, namedRoom(named))
-	b.origin(named, sweepRecID)
-	b.origin("stray", sweepRecID)
-	b.runtime.SweepRooms(t.Context(), b.engine)
-	if want := []string{"stray"}; !slices.Equal(b.host.asked, want) || !slices.Equal(b.host.guests, want) {
-		t.Fatalf("rooms deleted = %v, guests dropped = %v, want %v", b.host.asked, b.host.guests, want)
-	}
-	if _, ok := b.host.origins[named]; !ok || len(b.host.origins) != 1 {
-		t.Fatalf("origin records left = %v, want the named room's", b.host.origins)
+	derived := MeetingRoomSessionID(sweepRecID)
+	for _, runtime := range []string{"", "rt-room"} {
+		b := newSweepBench(t)
+		named := derived
+		if err := b.host.book.GuestSetRoom(t.Context(), "m1", derived, sweepRecID, "meeting_lines"); err != nil {
+			t.Fatal(err)
+		}
+		if runtime != "" {
+			named = runtime
+			if err := b.host.book.GuestAdoptRuntime(t.Context(), "m1", derived, runtime); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := b.host.book.GuestSetRoom(t.Context(), "m2", "stray", sweepRecID, "meeting_lines"); err != nil {
+			t.Fatal(err)
+		}
+		b.recording(t, ended, namedRoom(named))
+		b.origin(named, sweepRecID)
+		b.originOn("m2", "stray", sweepRecID)
+		b.runtime.SweepRooms(t.Context(), b.engine)
+		if want := []string{"stray"}; !slices.Equal(b.host.asked, want) {
+			t.Fatalf("named %s: rooms deleted = %v, want %v", named, b.host.asked, want)
+		}
+		if tools, guest, _ := b.host.book.GuestOf(t.Context(), "m1", named); !guest || !slices.Equal(tools, []string{"meeting_lines"}) || !b.host.book.IsRoom(derived) {
+			t.Fatalf("named %s: its guest record is gone", named)
+		}
+		if _, ok := b.host.origins[named]; !ok || len(b.host.origins) != 1 || b.host.book.IsRoom("stray") {
+			t.Fatalf("named %s: origin records left = %v", named, b.host.origins)
+		}
 	}
 }
 
@@ -250,7 +285,7 @@ func TestSweepRoomsReadsTheRecordingAfterTheDelete(t *testing.T) {
 		during func(t *testing.T, b *sweepBench, dir string)
 		keeps  bool
 	}{
-		{"still names another room", func(*testing.T, *sweepBench, string) {}, false},
+		{"still names another room", func(*testing.T, *sweepBench, string) {}, true},
 		{"now names the derived id", func(t *testing.T, b *sweepBench, _ string) { b.recording(t, ended, namedRoom(derived)) }, true},
 		{"unreadable meta.json", func(t *testing.T, _ *sweepBench, dir string) { breakFile(t, dir, "meta.json") }, true},
 		{"unreadable meeting.json", func(t *testing.T, _ *sweepBench, dir string) { breakFile(t, dir, "meeting.json") }, true},
@@ -269,7 +304,7 @@ func TestSweepRoomsReadsTheRecordingAfterTheDelete(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newSweepBench(t)
 			b.recording(t, ended, namedRoom("room"))
-			b.origin("stray", sweepRecID)
+			b.originOn("m2", "stray", sweepRecID)
 			b.host.during = func() { tc.during(t, b, filepath.Join(b.engine.Store.Dir, kb.KindRecording, sweepRecID)) }
 			b.runtime.SweepRooms(t.Context(), b.engine)
 			want := []string{"stray"}
@@ -290,31 +325,50 @@ func breakFile(t *testing.T, dir, name string) {
 	}
 }
 
-// The same rule as a property over recordings, the room meeting.json names, origin records and the computer: what a
-// pass deletes is what the plain rule below says, everything else keeps its records, an offline computer is asked again,
-// and a room once deleted is not asked for again.
+// The same rule as a property over recordings, the room meeting.json names, the records of it and of others, linked as
+// a runtime with ids of its own links them, and the computers: what a pass deletes is what the plain rule below says; a
+// room the recording keeps keeps its files and its guest record; an offline computer is asked again; and a room once
+// deleted is not asked for again.
 func TestSweepRoomsProperty(t *testing.T) {
+	derived := MeetingRoomSessionID(sweepRecID)
 	rapid.Check(t, func(rt *rapid.T) {
 		state := rapid.SampledFrom([]string{"in progress", "over", "trimmed", "deleted", "gone", "unreadable meta.json", "unreadable meeting.json"}).Draw(rt, "recording")
-		// The recording's own room, under the id the host derives for it or one its runtime gave it, and an extra one.
-		own := rapid.SampledFrom([]string{"room", MeetingRoomSessionID(sweepRecID)}).Draw(rt, "own room")
-		const extra = "stray"
-		named := rapid.SampledFrom([]string{"", own, extra}).Draw(rt, "named room")
-		role := rapid.Bool().Draw(rt, "a role without a room")
+		named := rapid.SampledFrom([]string{"", derived, "runtime", "stray"}).Draw(rt, "named room")
 		bookReadable := rapid.Bool().Draw(rt, "origin records readable")
 		offline := rapid.Bool().Draw(rt, "offline")
 
 		b := newSweepBench(t)
-		for _, session := range []string{own, extra} {
-			if rapid.Bool().Draw(rt, "origin record of "+session) {
-				b.origin(session, sweepRecID)
+		b.host.unreadable, b.host.offline = !bookReadable, offline
+		on := map[string]string{}
+		for _, session := range []string{derived, "runtime", "stray"} {
+			on[session] = rapid.SampledFrom([]string{"m1", "m2"}).Draw(rt, "computer of "+session)
+		}
+		linked := rapid.Bool().Draw(rt, "the runtime's id is linked to the derived one")
+		if linked {
+			on["runtime"] = on[derived]
+		}
+		put := func(session string) {
+			if err := b.host.book.GuestSetRoom(t.Context(), on[session], session, sweepRecID, "meeting_lines"); err != nil {
+				rt.Fatal(err)
 			}
 		}
-		b.host.unreadable, b.host.offline = !bookReadable, offline
+		put(derived)
+		put("stray")
+		if !linked {
+			put("runtime")
+		} else if err := b.host.book.GuestAdoptRuntime(t.Context(), on[derived], derived, "runtime"); err != nil {
+			rt.Fatal(err)
+		}
+		for session, machine := range on {
+			if rapid.Bool().Draw(rt, "origin record of "+session) {
+				b.originOn(machine, session, sweepRecID)
+			}
+		}
 		var room *recordingwire.MeetingRoom
 		if named != "" {
 			room = namedRoom(named)
-		} else if role {
+			room.MachineID = on[named]
+		} else if rapid.Bool().Draw(rt, "a role without a room") {
 			room = &recordingwire.MeetingRoom{Attendance: recordingwire.AttendanceNotes, State: recordingwire.RoomNone}
 		}
 		switch state {
@@ -347,31 +401,24 @@ func TestSweepRoomsProperty(t *testing.T) {
 		}
 
 		origins := maps.Clone(b.host.origins)
-		left := map[string]bool{}
-		if bookReadable {
-			for session := range origins {
-				switch state {
-				case "deleted", "gone", "trimmed":
-					left[session] = true
-				case "over":
-					left[session] = named != "" && session != named
-				}
-			}
-			if state == "trimmed" && named != "" {
-				left[named] = true
+		var want []string
+		goes := state == "deleted" || state == "gone" || state == "trimmed" // the recording keeps nothing
+		for session := range origins {
+			extra := state == "over" && named != "" && session != named && session != derived && on[session] != on[named]
+			if bookReadable && (goes || extra) {
+				want = append(want, session)
 			}
 		}
-		var want []string
-		kept := maps.Clone(origins)
-		for session, gone := range left {
-			if gone {
-				want = append(want, session)
-				delete(kept, session)
-			}
+		if bookReadable && state == "trimmed" && named != "" && !slices.Contains(want, named) {
+			want = append(want, named)
 		}
 		slices.Sort(want)
+		kept := maps.Clone(origins)
+		for _, session := range want {
+			delete(kept, session)
+		}
 		pass := func() []string {
-			b.host.asked = nil
+			b.host.asked, b.host.dirs = nil, nil
 			b.runtime.SweepRooms(t.Context(), b.engine)
 			slices.Sort(b.host.asked)
 			return b.host.asked
@@ -392,14 +439,19 @@ func TestSweepRoomsProperty(t *testing.T) {
 		if !maps.Equal(b.host.origins, kept) {
 			rt.Fatalf("origin records left = %v, want %v", b.host.origins, kept)
 		}
-		// A deleted room takes the record of the id derived for the recording with it, unless that is the room it keeps.
-		derived := MeetingRoomSessionID(sweepRecID)
-		guests := slices.Clone(want)
-		if len(want) > 0 && !(state == "over" && named == derived) {
-			guests = append(guests, derived)
+		for _, session := range want {
+			if b.host.book.IsRoom(session) {
+				rt.Fatalf("%s is deleted and still in the guest book", session)
+			}
+			if !goes && named != "" && on[session] == on[named] {
+				rt.Fatalf("%s was deleted with the directory of the room %s", session, named)
+			}
 		}
-		if got := sortedSet(b.host.guests); !slices.Equal(got, sortedSet(guests)) {
-			rt.Fatalf("guest records dropped = %v, want %v", got, sortedSet(guests))
+		if !goes && named != "" && !b.host.book.IsRoom(named) {
+			rt.Fatalf("the guest record of the recording's room %s is gone: deleted %v, dropped %v", named, want, b.host.guests)
+		}
+		if goes && len(want) > 0 && b.host.book.IsRoom(derived) {
+			rt.Fatalf("the derived id outlives the recording: deleted %v, dropped %v", want, b.host.guests)
 		}
 		if got := pass(); len(got) != 0 {
 			rt.Fatalf("a further pass asked for %v again", got)

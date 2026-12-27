@@ -174,11 +174,11 @@ func (s *Service) meetingRefuses(ctx context.Context, machine, session, name str
 	return meetingbook.MeetingTurnToolRefusal(running, err, name, s.lang(ctx))
 }
 func (s *Service) roomRefusesSend(ctx context.Context, machine, session, lang string) error {
-	if !s.recordingModuleOn() || s.recordingOn() {
+	if !s.recordingModuleOn() {
 		return nil
 	}
 	listed := func() (proto.Session, bool) { return s.nodeSession(machine, session) } // asked only when the guest book cannot be read
-	return meetingbook.CandidateRoomSendError(ctx, meetingbook.NewPort(s.meetingSession, s.defaultRoomTools), s.recordingOn(), machine, session, s.appLang(ctx, lang), listed)
+	return meetingbook.CandidateRoomSendError(ctx, meetingbook.NewPort(s.meetingSession, s.defaultRoomTools), s.recordingOn(), machine, session, s.appLang(ctx, lang), listed, s.knowledge)
 }
 func (s *Service) roomToolCall(ctx context.Context, recording, name string, args json.RawMessage) proto.ToolResult {
 	if !s.recordingModuleOn() {

@@ -662,7 +662,7 @@ func (a *recordingAPI) finishRoomAskResult(ctx context.Context, id string, ask d
 	ask.State, ask.Answer, ask.Error = "answered", answer, ""
 	ask.Sources = make([]docwriter.AskSource, 0, len(res.Sources))
 	for _, src := range res.Sources {
-		ask.Sources = append(ask.Sources, docwriter.AskSource{Kind: src.Kind, ID: src.ID, Name: src.Name, When: src.When})
+		ask.Sources = append(ask.Sources, docwriter.AskSource{Kind: src.Kind, ID: src.ID, Name: src.Name, When: src.When, Start: src.Start, End: src.End})
 	}
 	ask.AnsweredAt = &now
 	if ask.Via == "" {
@@ -700,9 +700,10 @@ func (a *recordingAPI) answerAskFromMaterial(ctx context.Context, id string, ask
 		question = strings.Join(texts, " ")
 	}
 	var earlier []meetingprompts.Earlier
+	var sources []docwriter.AskSource
 	earlierKnown := false
 	if !ask.Captions {
-		earlier, earlierKnown = a.app.earlierMeetings(ctx, id, question)
+		earlier, sources, earlierKnown = a.app.earlierMeetings(ctx, id, question)
 	}
 	in := meetingprompts.InputData{
 		Title: oneLineText(meetingName(state.Meta, a.app.zone)), Language: oneLineText(state.Meta.Language),
@@ -785,7 +786,7 @@ func (a *recordingAPI) answerAskFromMaterial(ctx context.Context, id string, ask
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	ask.State, ask.Answer, ask.Error = "answered", answer, ""
-	ask.Sources = earlierSources(earlier, out.Sources)
+	ask.Sources = earlierSources(earlier, sources, out.Sources)
 	ask.AnsweredAt = &now
 	return ask
 }

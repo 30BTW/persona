@@ -397,6 +397,7 @@ go server/internal/assistant/mcpdiscovery core
 go server/internal/assistant/mcpdiscovery/mcpdiscoverytest core
 go server/internal/assistant/mcpwaitreport core
 go server/internal/assistant/meetingbook core
+go server/internal/assistant/meetingbook/integration core
 go server/internal/assistant/meetingbook/meetingbooktest core
 go server/internal/assistant/meetingtools core
 go server/internal/assistant/memoryapp core

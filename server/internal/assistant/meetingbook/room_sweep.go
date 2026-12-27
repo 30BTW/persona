@@ -78,17 +78,21 @@ func leftRooms(e *kb.Engine, host MeetingRoomHost) []leftRoom {
 		if o.Origin != c5c2OriginMeeting || seen[session] {
 			continue
 		}
-		if id, ok := recordingwire.ParseID(o.Ref); ok && roomLeft(e, id, session) {
-			rooms = append(rooms, leftRoom{id, SessionRef{MachineID: o.Machine, SessionID: session}})
+		room := SessionRef{MachineID: o.Machine, SessionID: session}
+		if id, ok := recordingwire.ParseID(o.Ref); ok && roomLeft(e, host, id, room) {
+			rooms = append(rooms, leftRoom{id, room})
 		}
 	}
 	return rooms
 }
 
-// roomLeft: session, a room started for recording id, is no longer the recording's: the recording is deleted, gone or
-// trimmed, or its meeting is over and its meeting.json names another room. A meeting.json that names none decides
-// nothing: a room the host starts is known by its origin record only. A recording that cannot be read is not gone.
-func roomLeft(e *kb.Engine, id recordingwire.ID, session string) bool {
+// roomLeft: room, started for recording id, is no longer the recording's: the recording is deleted, gone or trimmed, or
+// its meeting is over and its meeting.json names another room, on another computer. One on the same computer waits for
+// the recording to go: a recording's rooms share its directory there, which goes with the first one deleted. So does the
+// id derived for the recording: the room named may be that one, under the id its runtime gave it. A meeting.json that
+// names none decides nothing: a room the host starts is known by its origin record only. A recording that cannot be
+// read is not gone.
+func roomLeft(e *kb.Engine, host MeetingRoomHost, id recordingwire.ID, room SessionRef) bool {
 	m, rec, err := e.MeetingRead(string(id))
 	switch {
 	case errors.Is(err, recordingwire.ErrRecordingDeleted):
@@ -102,7 +106,8 @@ func roomLeft(e *kb.Engine, id recordingwire.ID, session string) bool {
 		return true
 	}
 	over := rec.Complete || rec.EndedAt != nil
-	return over && m.Room != nil && m.Room.SessionID != "" && m.Room.SessionID != session
+	return over && m.Room != nil && m.Room.SessionID != "" && m.Room.SessionID != room.SessionID &&
+		room.SessionID != MeetingRoomSessionID(string(id)) && !host.SameMachine(m.Room.MachineID, room.MachineID)
 }
 
 // deleteRoom has the room's computer remove its process, transcript and files, then forgets it: meeting.json (while
@@ -137,7 +142,7 @@ func deleteRoom(ctx context.Context, host MeetingRoomHost, core recordingwire.Co
 
 // setRoom changes the room in the recording's meeting.json with fn, when that is the room it names. keepsDerived: the
 // records under the id derived for the recording are not this room's to take. The recording is there, untrimmed, and
-// its meeting.json names that id, or cannot be read (it then names no room).
+// its meeting.json names another room, whose guest record may be linked to that id and go with it, or cannot be read.
 func setRoom(host MeetingRoomHost, core recordingwire.Core, room leftRoom, fn func(*recordingwire.MeetingRoom)) (keepsDerived bool) {
 	keepsDerived = true // until the recording says otherwise
 	lock := core.Locks().Meeting
@@ -147,7 +152,7 @@ func setRoom(host MeetingRoomHost, core recordingwire.Core, room leftRoom, fn fu
 		if m.Room != nil {
 			named = m.Room.SessionID
 		}
-		keepsDerived = !rec.Trimmed() && (named == "" || named == MeetingRoomSessionID(string(room.recording)))
+		keepsDerived = !rec.Trimmed() && named != room.target.SessionID
 		if m.Room != nil && m.Room.SessionID == room.target.SessionID {
 			fn(m.Room)
 		}

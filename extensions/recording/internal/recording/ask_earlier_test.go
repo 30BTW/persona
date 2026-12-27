@@ -80,7 +80,10 @@ func TestAnAnswerDrawsOnEarlierMeetings(t *testing.T) {
 		"heard": {ID: "a", QuestionSource: "heard", At: &at, State: "pending"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := &earlierHost{reply: sessionport.RoomToolResult{Text: earlierReply}}
+			start := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+			h := &earlierHost{reply: sessionport.RoomToolResult{Text: earlierReply, Sources: json.RawMessage(`[{"kind":"recordings","id":"rec-old",` +
+				`"name":"Budget review","when":"2026-12-20","start":"2026-12-20T10:00:00Z","end":"2026-12-20T11:00:00Z"},` +
+				`{"kind":"projects","id":"budget","name":"Budget"}]`)}}
 			out := askEarlier(t, h, nil, ask)
 			if out.State != "answered" {
 				t.Fatalf("answer = %+v", out)
@@ -98,12 +101,21 @@ func TestAnAnswerDrawsOnEarlierMeetings(t *testing.T) {
 			if strings.Contains(h.system, "Earlier meetings are not available") {
 				t.Error("the model was told that earlier meetings are not available")
 			}
-			want := []docwriter.AskSource{{Kind: "recordings", ID: "rec-old", Name: "Budget review", When: "2026-12-20"},
+			want := []docwriter.AskSource{{Kind: "recordings", ID: "rec-old", Name: "Budget review", When: "2026-12-20", Start: start, End: start.Add(time.Hour)},
 				{Kind: "projects", ID: "budget", Name: "Budget"}}
 			if !slices.Equal(out.Sources, want) {
 				t.Errorf("sources = %+v, want %+v", out.Sources, want)
 			}
 		})
+	}
+}
+
+// A host that says no times for its sources: the apps show when.
+func TestAnAnswersSourcesWithoutTimes(t *testing.T) {
+	h := &earlierHost{reply: sessionport.RoomToolResult{Text: earlierReply, Sources: json.RawMessage(`[{"kind":"recordings","id":"rec-old","name":"Budget review","when":"2026-12-20"}]`)}}
+	out := askEarlier(t, h, nil, docwriter.LiveAsk{ID: "a", QuestionSource: "typed", Question: "What was the cap?", State: "pending"})
+	if want := (docwriter.AskSource{Kind: "recordings", ID: "rec-old", Name: "Budget review", When: "2026-12-20"}); len(out.Sources) != 2 || out.Sources[0] != want {
+		t.Errorf("sources = %+v, want %+v first", out.Sources, want)
 	}
 }
 
