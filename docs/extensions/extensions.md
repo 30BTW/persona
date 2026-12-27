@@ -3428,6 +3428,14 @@ The version is offered as `upgrade` with `needs_permission`, so the extension's 
 - Confirming uses the marketplace's own `POST …/-/catalog/preview` and `POST …/{id}/-/upgrade`, one line after another. The client installs a preview only when it takes over the built-in, has the digest that was listed and brings no other extension. One that fails leaves its feature as it was and does not stop the others.
 - A built-in that was never saved is saved as it stands just before its package goes in, when a valid confirmation arrives (`saveConfirmedBuiltin`; the marketplace page's own upgrade too) or when the hub moves it by itself (`saveUnchangedBuiltin`, after the package was downloaded and checked). The hub's own save is refused when the built-in changed meanwhile, so one switched off on the way stays off. The package then continues that installation. Without a row it would start as a new one, and Mail would no longer see the accounts added before. If the move fails, the built-in keeps running and only that row stays.
 
+**A build without the built-in (#44896).** The row its built-in left is set aside at start: nothing runs, and its settings, secrets and data stay. When the owner had it on, the official package takes the row over by itself, in the same look as any automatic upgrade and only once the marketplace was read; offline it waits.
+
+- It needs what any automatic move needs: automatic upgrades on for it, the assistant idle, and a package that fits the built-in and asks for nothing more than the row was granted. `Registry.AutoAdoptPlan` checks the row, its switch and the permissions again as it commits.
+- One that asks for more stays paused. The owner is told once and confirms it by installing the package from its marketplace page, which continues the same row.
+- A row that is off stays off, also one an uninstall left. One with settings an earlier uninstall left waits for the owner. A hub with no row gets nothing.
+- No list shows a paused row, so `GET …/-/upgrades` has it in `upgrades` with its `state` once the marketplace lists the package: `incompatible` when the package cannot take its place.
+- There is no older program to go back to: a package that does not start stays installed and shows its error, like one the owner installed.
+
 **What an update would pause.** A release names the standard built-ins it carries (`builtin_extensions`, [hub-update.md](../operations/hub-update.md#4-version-manifest)). With `?carried=<ids, comma-separated>` the same route adds `pauses`: the built-ins in use that are not among them. The web lists them in the update's confirmation. It is a reminder: when the list cannot be read the update starts as before, and automatic updates do not wait for it. Code: `server/internal/extmgr/extension_handoff_review.go`.
 
 ### Backup before an upgrade

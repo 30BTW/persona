@@ -32,6 +32,9 @@ func (h *Manager) builtinMarketUpgradePolicy(rec extension.MarketRecord, entry *
 	}
 	m := entry.Parsed
 	old := h.extensions.reg.SnapshotExact(m.ID)
+	if old == nil && auto {
+		old = h.extensions.reg.Orphan(m.ID)
+	}
 	if old == nil || old.Full == nil || old.Full.ID != m.ID || old.Record.ID != m.ID || old.ReadOnly() {
 		return false
 	}
@@ -78,43 +81,14 @@ func (h *Manager) builtinMarketUpgradePolicy(rec extension.MarketRecord, entry *
 	if old.Full.Runtime.SpeaksRPC() && !m.Runtime.SpeaksRPC() {
 		return false
 	}
-	if !coversNodeProgram(old.Full, m) {
+	if !extension.CoversNodeProgram(old.Full, m) {
 		return false
 	}
 	needed := old.Full.Contributions()
 	if len(needed) == 0 && old.Full.Runtime == nil && old.Full.NodeProgram() == nil {
 		return false
 	}
-	for point, required := range needed {
-		offered := m.Items(point)
-		for _, id := range required {
-			if !slices.Contains(offered, id) {
-				return false
-			}
-		}
-	}
-	return !h.extensions.voiceStaysBuiltin(context.Background(), old) && !h.imessageStaysBuiltin(old)
-}
-
-func coversNodeProgram(old, next *extension.Manifest) bool {
-	required := old.NodeProgram()
-	if required == nil {
-		return true
-	}
-	offered := next.NodeProgram()
-	if offered == nil || required.Machines != offered.Machines || !slices.Equal(required.Systems(), offered.Systems()) ||
-		required.HTTP && !offered.HTTP || required.SpeaksRPC() && !offered.SpeaksRPC() {
-		return false
-	}
-	for platform := range required.Command.ByPlatform {
-		if offered.Command.ByPlatform[platform] == "" {
-			return false
-		}
-	}
-	before, after := old.NodeMachines(), next.NodeMachines()
-	return before != nil && after != nil && before.Items != nil && after.Items != nil &&
-		reflect.DeepEqual(before.MinItems, after.MinItems) && reflect.DeepEqual(before.MaxItems, after.MaxItems) &&
-		slices.Equal(slices.Sorted(slices.Values(before.Items.OS)), slices.Sorted(slices.Values(after.Items.OS)))
+	return extension.OffersEvery(needed, m) && !h.extensions.voiceStaysBuiltin(context.Background(), old) && !h.imessageStaysBuiltin(old)
 }
 
 // builtinHandoffShape checks the host-owned shape without an installed manifest.
@@ -131,7 +105,7 @@ func archivedReaderHandoff(manifest *extension.Manifest, saved json.RawMessage) 
 		return false
 	}
 	node := manifest.NodeProgram()
-	if !node.SpeaksRPC() || node.HTTP || node.KeepRunning != "" && node.KeepRunning != extension.KeepLease || node.Machines != "machines" || !singleMachinePicker(manifest, "darwin", saved) {
+	if !node.SpeaksRPC() || node.HTTP || node.KeepRunning != "" && node.KeepRunning != extension.KeepLease || node.Machines != "machines" || !extension.SingleMachinePicker(manifest, "darwin", saved) {
 		return false
 	}
 	if !localReaderPermissions(manifest) {
@@ -151,24 +125,6 @@ func localReaderPermissions(manifest *extension.Manifest) bool {
 	return allowed.Covers(manifest.Permissions) && !manifest.Permissions.HubAPI && slices.Equal(manifest.Permissions.Hub, allowed.Hub) &&
 		node.Permissions.Files && node.Permissions.MacOSPrivacy && !node.Permissions.AgentRuntimes && len(node.Permissions.Network) == 0 && len(node.Secrets) == 0 &&
 		len(manifest.Secrets) == 0 && len(manifest.Tools) == 0 && len(manifest.HostIntegrations) == 0 && manifest.Auth == nil
-}
-
-func singleMachinePicker(manifest *extension.Manifest, system string, saved json.RawMessage) bool {
-	if !slices.Equal(manifest.Node.Systems(), []string{system}) {
-		return false
-	}
-	schema, err := extension.ParseSchema(manifest.Configuration)
-	if err != nil || schema == nil || len(schema.Fields) != 1 || schema.CheckSaved(saved) != nil {
-		return false
-	}
-	field := schema.Fields[0]
-	var defaults []string
-	if len(field.Default) != 0 && (json.Unmarshal(field.Default, &defaults) != nil || len(defaults) != 0) {
-		return false
-	}
-	return field.Name == manifest.Node.Machines && field.Type == "array" && field.Items != nil && field.Items.Format == "machine" &&
-		slices.Equal(field.Items.OS, []string{system}) && field.MaxItems != nil && *field.MaxItems == 1 &&
-		(field.MinItems == nil || *field.MinItems == 0) && !field.Required
 }
 
 // imessageTriageRulesExempt is the Registry.TriageRulesExempt policy for the Messages hand-off (#16271): only the

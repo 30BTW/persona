@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extmgr/storage"
@@ -158,15 +160,6 @@ func TestAutoHandoffZeroSilentInstall(t *testing.T) {
 	}
 }
 
-// A genuinely eligible enabled row is accepted by the predicate.
-func TestAutoHandoffEligiblePersistedRow(t *testing.T) {
-	h, _, _, _ := autoHandoffHub(t, true)
-	p := h.extensions.reg.SnapshotExact(standardID)
-	if !h.autoHandoffEligible(p) {
-		t.Fatalf("persisted enabled finalized row should be eligible: %+v", p.Record)
-	}
-}
-
 // ---- Built-ins the owner never changed ----
 
 // The package of a built-in that was never saved continues the installation that was running: what the built-in owned
@@ -251,6 +244,63 @@ func TestAutoHandoffNeverChangedFailsClosed(t *testing.T) {
 		if s, err := u.settingsForTest(t.Context()); err != nil || s.Last[standardID].Kind != upgradeFailed {
 			t.Fatalf("the reason was not kept: %+v, %v", s.Last, err)
 		}
+	}
+}
+
+// The official package takes the row over by itself once the market can be read, when the owner had it on and it asks
+// for nothing more. Otherwise the row stays as it was; the owner is told once of one that asks for more.
+func TestOrphanAdoptedAutomatically(t *testing.T) {
+	ctx := t.Context()
+	same := func(t *testing.T) string { return fixtureMarketDir(t, "9.9.9") }
+	for _, tc := range []struct {
+		name  string
+		dir   func(*testing.T) string
+		set   func(*extension.Registry, *extensionUpgrades) error
+		state string
+		taken bool
+	}{
+		{"on", same, nil, upgradeAvailable, true},
+		{"asks for more", moreNetworkDir, nil, upgradeNeedsConsent, false},
+		{"off", same, func(r *extension.Registry, _ *extensionUpgrades) error {
+			return r.SetEnabled(ctx, standardID, false, "test")
+		}, "", false},
+		{"automatic upgrades off", same, func(_ *extension.Registry, u *extensionUpgrades) error {
+			return u.change(ctx, func(s *extensionUpgradeSettings) { s.Off = []string{standardID} })
+		}, upgradeOff, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, phone, reg, store := autoHandoffHub(t, true)
+			if tc.set != nil && tc.set(reg, h.extensionUpgrades()) != nil {
+				t.Fatal("not set")
+			}
+			reg = restartWithBuiltin(t, h, standardID, builtinext.StandardExtension{})
+			before, u := store.rows[standardID], h.extensionUpgrades()
+			unchanged := func() bool {
+				return reflect.DeepEqual(store.rows[standardID], before) && reg.SnapshotExact(standardID) == nil
+			}
+			if u.upgrade(ctx); !unchanged() {
+				t.Fatal("changed without a market")
+			}
+			publishFixtureMarket(t, h, phone, tc.dir(t))
+			if ups := reviewShown(t, h, phone, "").Upgrades; (len(ups) == 0) != (tc.state == "") || len(ups) > 0 && ups[0].State != tc.state {
+				t.Fatalf("listed as %+v, want %q", ups, tc.state)
+			}
+			u.upgrade(ctx)
+			u.upgrade(ctx)
+			if !tc.taken {
+				if s, err := u.settingsForTest(ctx); !unchanged() || err != nil || (s.Notified[standardID] != "") != (tc.state == upgradeNeedsConsent) {
+					t.Fatalf("%+v; told: %+v, %v", store.rows[standardID], s.Notified, err)
+				}
+				return
+			}
+			waitLong(t, "the package to run and the owner to be told", func() bool {
+				s, err := u.settingsForTest(ctx)
+				return err == nil && s.Last[standardID].Kind == "upgraded" && h.extensions.view(ctx, reg.SnapshotExact(standardID)).Status == "running"
+			})
+			if got := reg.SnapshotExact(standardID).Record; !got.VerifiedLegacyDataOwner() || !got.Enabled || !got.InstalledAt.Equal(before.InstalledAt) {
+				t.Fatalf("not the same installation: %+v", got)
+			}
+		})
 	}
 }
 

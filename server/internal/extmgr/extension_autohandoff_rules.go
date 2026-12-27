@@ -1,22 +1,5 @@
 package extmgr
 
-import "github.com/nwverse/persona/server/internal/extension"
-
-// HandoffVersionAccepted decides whether a market release may be offered for a
-// slot. The first SourceBuiltin -> market handoff skips cross-source SemVer
-// ordering: an equal or lower market version still replaces the compiled
-// implementation. Once the row is a market installation, only NewerVersion
-// accepts. A malformed version is never accepted on the market path.
-func HandoffVersionAccepted(firstHandoff bool, marketVersion, installedVersion string) bool {
-	if marketVersion == "" {
-		return false
-	}
-	if firstHandoff {
-		return true
-	}
-	return extension.NewerVersion(marketVersion, installedVersion)
-}
-
 // candidateFacts are the ordering inputs of candidateIn's state switch.
 type candidateFacts struct {
 	NoPackage      bool

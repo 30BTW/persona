@@ -12,7 +12,8 @@ import (
 // built-in finds the built-in's row (an orphan), or the modules setting switched the module off. Load sets those rows
 // aside instead of reading them: they are not listed, nothing runs them and nothing in them changes, including their
 // sealed secrets and files. Load never fails because of one. An install from the official market adopts an orphan
-// in place (adoptDormant). A registered built-in can also be held and restored live.
+// in place (adoptDormant), confirmed by the owner or, when it adds no permission, by the hub itself (AutoAdoptPlan). A
+// registered built-in can also be held and restored live.
 
 type moduleHold struct {
 	off      bool
@@ -124,8 +125,9 @@ func (r *Registry) dormantFor(id string) (Record, bool) {
 // is marked as the built-in's verified successor, so its storage key, sealed secrets, data and the transcription
 // pinned to it stay the built-in's. guardHandoff pins the stored row, so the write fails when it changed since Load.
 // Called with r.mu held, from validatePlan: every install entry point (market, bundle, upload, command line) commits
-// through it.
-func (r *Registry) adoptDormant(ctx context.Context, held Record, pv *Preview, m *Manifest, requested string, row *Record) error {
+// through it. auto: nobody confirmed the package (AutoAdoptPlan), so the row must also be on, the package must ask for
+// nothing more than the row was granted, and no uninstalled generation may have left settings in the slot.
+func (r *Registry) adoptDormant(ctx context.Context, held Record, pv *Preview, m *Manifest, requested string, row *Record, auto bool) error {
 	if r.moduleHolds[held.ID].off || held.Source != SourceBuiltin || held.StorageKey() != m.ID || pv.replaces != "" {
 		return ErrIdentity
 	}
@@ -138,15 +140,16 @@ func (r *Registry) adoptDormant(ctx context.Context, held Record, pv *Preview, m
 		return ErrIdentity
 	}
 	needed := builtin.Contributions()
-	if len(needed) == 0 { // what the built-in served is unknown: nothing can stand in for it
+	if len(needed) == 0 || !OffersEvery(needed, m) { // none: what the built-in served is unknown, nothing can stand in for it
 		return ErrIdentity
 	}
-	for point, ids := range needed {
-		offered := m.Items(point)
-		for _, id := range ids {
-			if !slices.Contains(offered, id) {
-				return ErrIdentity
-			}
+	if auto {
+		orphan.Full = &builtin
+		if !held.Enabled || AutoUpgradeNeedsConsent(orphan, m) {
+			return ErrIdentity
+		}
+		if err := r.checkRetainedSlotCollision(ctx, &held); err != nil {
+			return err
 		}
 	}
 	row.Config = compactConfig(held.Config)
@@ -157,6 +160,36 @@ func (r *Registry) adoptDormant(ctx context.Context, held Record, pv *Preview, m
 	row.PreviousOrigin, row.PreviousVersion = builtinOrigin(m.ID), held.Version
 	row.NewInstallation = false
 	return r.guardHandoff(ctx, orphan, row)
+}
+
+// Orphan is the row that built-in id, which this registry does not have, left behind: its record and the manifest it
+// was saved with. It is nil when there is none, when its module is switched off, or when that manifest cannot be read.
+func (r *Registry) Orphan(id string) *Extension {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	row, ok := r.dormant[id]
+	if !ok || row.Source != SourceBuiltin || r.moduleHolds[id].off || r.extensions[id] != nil {
+		return nil
+	}
+	var m Manifest
+	if json.Unmarshal(row.Manifest, &m) != nil || m.ID != id {
+		return nil
+	}
+	return snapshotExtension(&Extension{Record: row, Full: &m, Manifest: &m})
+}
+
+// Orphans are the rows Orphan finds, by id. No list shows them.
+func (r *Registry) Orphans() []*Extension {
+	r.mu.Lock()
+	ids := slices.Sorted(maps.Keys(r.dormant))
+	r.mu.Unlock()
+	var out []*Extension
+	for _, id := range ids {
+		if p := r.Orphan(id); p != nil {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // DormantKeys are the storage keys of the rows Load set aside: still installed, though not listed.

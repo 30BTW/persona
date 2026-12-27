@@ -113,16 +113,16 @@ func TestRapidHandoffVersionGateMonotonic(t *testing.T) {
 			rt.Fatalf("ParseVersion failed: %v %v %v", errA, errB, errC)
 		}
 		// Post-cutover acceptance is exactly strictly-newer SemVer.
-		if got, want := HandoffVersionAccepted(false, b, a), pb.Compare(pa) > 0; got != want {
+		if got, want := extension.HandoffVersionAccepted(false, b, a), pb.Compare(pa) > 0; got != want {
 			rt.Fatalf("post-cutover acceptance for %s -> %s = %v, want %v", a, b, got, want)
 		}
-		if HandoffVersionAccepted(false, a, a) {
+		if extension.HandoffVersionAccepted(false, a, a) {
 			rt.Fatalf("equal version %s accepted as an upgrade", a)
 		}
-		if HandoffVersionAccepted(false, b, a) && HandoffVersionAccepted(false, a, b) {
+		if extension.HandoffVersionAccepted(false, b, a) && extension.HandoffVersionAccepted(false, a, b) {
 			rt.Fatalf("both %s -> %s and %s -> %s accepted", a, b, b, a)
 		}
-		if pb.Compare(pa) > 0 && HandoffVersionAccepted(false, a, b) {
+		if pb.Compare(pa) > 0 && extension.HandoffVersionAccepted(false, a, b) {
 			rt.Fatalf("downgrade %s -> %s accepted", b, a)
 		}
 		// Ordering is transitive.
@@ -131,7 +131,7 @@ func TestRapidHandoffVersionGateMonotonic(t *testing.T) {
 		}
 		// First handoff accepts every non-empty market version.
 		for _, market := range []string{"", a, b, "not-a-version"} {
-			if got, want := HandoffVersionAccepted(true, market, b), market != ""; got != want {
+			if got, want := extension.HandoffVersionAccepted(true, market, b), market != ""; got != want {
 				rt.Fatalf("first handoff acceptance(%q) = %v, want %v", market, got, want)
 			}
 		}
@@ -144,7 +144,7 @@ func TestRapidHandoffVersionGateMonotonic(t *testing.T) {
 			if err != nil {
 				rt.Fatalf("ParseVersion(%q): %v", candidate, err)
 			}
-			if HandoffVersionAccepted(false, candidate, installed) {
+			if extension.HandoffVersionAccepted(false, candidate, installed) {
 				if parsed.Compare(prev) <= 0 {
 					rt.Fatalf("accepted non-increasing upgrade %s -> %s", installed, candidate)
 				}

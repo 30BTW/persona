@@ -60,6 +60,16 @@ func Hold(f Facts) string {
 	return ""
 }
 
+// HoldOrphan is why the hub does not let the official package take over the row of a built-in this build does not
+// have, "" when it may. conflict: the built-in is in this build after all, so its own code may still serve the row, or
+// the store could not be read. retained is HoldUnsaved's.
+func HoldOrphan(enabled, conflict, retained bool) string {
+	if !enabled {
+		return Disabled
+	}
+	return HoldUnsaved(conflict, retained)
+}
+
 // HoldUnsaved is what still holds a built-in without a row that Hold lets go, once the store was read. conflict: the
 // store has a row of it after all, or could not be read. retained: an uninstalled installation left its settings in
 // the slot. Continuing would pick them up unasked, so only the owner's confirmation settles it.

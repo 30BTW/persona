@@ -80,3 +80,14 @@ func TestHoldUnsaved(t *testing.T) {
 		}
 	})
 }
+
+// A leftover row that is off is never taken over, whatever else is true; one that is on follows HoldUnsaved.
+func TestHoldOrphan(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		on, conflict, retained := rapid.Bool().Draw(rt, "on"), rapid.Bool().Draw(rt, "conflict"), rapid.Bool().Draw(rt, "retained")
+		got := autohandoff.HoldOrphan(on, conflict, retained)
+		if (got == "") != (on && !conflict && !retained) || !on && got != autohandoff.Disabled {
+			rt.Fatalf("hold = %q for on %v, conflict %v, retained %v", got, on, conflict, retained)
+		}
+	})
+}

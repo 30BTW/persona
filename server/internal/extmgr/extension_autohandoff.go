@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr/autohandoff"
 )
@@ -37,6 +38,11 @@ func (h *Manager) builtinHandoffHold(p *extension.Extension) string {
 	r, reg := p.Record, h.extensions.reg
 	if h.extensions.voice != nil && h.extensions.isVoice(p) {
 		return autohandoff.HubJSON // its id, switch and upstreams are the file's
+	}
+	if reg.Orphan(r.ID) != nil { // left by a built-in this build does not have
+		_, compiled := builtinext.LookupProgram(r.ID)
+		retained, err := reg.SlotRetained(context.Background(), r.StorageKey())
+		return autohandoff.HoldOrphan(r.Enabled, compiled || err != nil, retained)
 	}
 	hold := autohandoff.Hold(autohandoff.Facts{
 		OptedIn:        reg.AutoBuiltinHandoffOptedIn(r.ID),

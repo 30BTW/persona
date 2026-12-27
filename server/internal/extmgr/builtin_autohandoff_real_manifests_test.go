@@ -125,7 +125,7 @@ func TestBuiltinAutoHandoffRealPublishedManifests(t *testing.T) {
 				t.Fatal("published package failed the explicit handoff policy")
 			}
 			// First built-in -> market handoff skips cross-source SemVer order.
-			if !HandoffVersionAccepted(true, market.Version, old.Record.Version) {
+			if !extension.HandoffVersionAccepted(true, market.Version, old.Record.Version) {
 				t.Fatalf("first handoff must accept market version %q from built-in %q", market.Version, old.Record.Version)
 			}
 

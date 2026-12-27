@@ -38,7 +38,7 @@ func unsavedBuiltinHub(t *testing.T, on bool, retained ...bool) (*Manager, strin
 }
 
 // restartWithBuiltin starts the extensions again with built-in id (desc) over the saved rows, as another build of
-// Persona does, and forgets what the upgrades held in memory.
+// Persona does, and forgets what the upgrades held in memory. Without a manifest the build has no such built-in.
 func restartWithBuiltin(t *testing.T, h *Manager, id string, desc builtinext.StandardExtension) *extension.Registry {
 	t.Helper()
 	if hp := h.extensions.get(id); hp != nil && hp.proc != nil {
@@ -46,8 +46,10 @@ func restartWithBuiltin(t *testing.T, h *Manager, id string, desc builtinext.Sta
 	}
 	reg := extension.NewRegistry(h.extensions.root, h.store.(extension.Store), nil, h.build.Number)
 	reg.PlanGuard, reg.OnChange = h.guardExtensionPlan, h.extensions.changed
-	if err := h.addStandardBuiltin(reg, desc); err != nil {
-		t.Fatal(err)
+	if desc.Manifest != nil {
+		if err := h.addStandardBuiltin(reg, desc); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := reg.Load(t.Context()); err != nil {
 		t.Fatal(err)
