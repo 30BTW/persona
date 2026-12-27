@@ -344,6 +344,7 @@ func (b *WakeBook) checkRateLocked(target [2]string, senderKey string, now time.
 func (b *WakeBook) Begin(target [2]string, senderKey string, now time.Time, coalesce, window time.Duration, targetMax, senderMax int) (bool, string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.pruneCoalesceLocked(now, coalesce)
 	if b.isCoalescedLocked(target, now, coalesce) {
 		return false, WakeCoalescedWaitingReason
 	}
@@ -400,6 +401,20 @@ func (b *WakeBook) RefundLastWake(target [2]string, startedAt time.Time) {
 	defer b.mu.Unlock()
 	if last, ok := b.lastWake[target]; ok && last.Equal(startedAt) {
 		delete(b.lastWake, target)
+	}
+}
+
+// pruneCoalesceLocked drops coalesce markers whose window has elapsed. Such a
+// marker can no longer block a wake, and without this sweep the table would
+// retain one entry per woken target for the process lifetime.
+func (b *WakeBook) pruneCoalesceLocked(now time.Time, coalesce time.Duration) {
+	if len(b.lastWake) == 0 {
+		return
+	}
+	for target, at := range b.lastWake {
+		if now.Sub(at) >= coalesce {
+			delete(b.lastWake, target)
+		}
 	}
 }
 
