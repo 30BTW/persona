@@ -72,7 +72,7 @@ func CookieGuardScanFile(relPath string, src []byte) ([]CookieGuardFinding, erro
 		return nil, fmt.Errorf("parse %s: %w", relPath, err)
 	}
 	a := cookieGuardNewAnalyzer(fset, relPath, file)
-	a.analyze()
+	a.cookieGuardAnalyze()
 	sort.Slice(a.findings, func(i, j int) bool {
 		if a.findings[i].File != a.findings[j].File {
 			return a.findings[i].File < a.findings[j].File
@@ -251,19 +251,19 @@ func CookieGuardBaselineDelta(prev, next map[string]int) []string {
 // ---------------------------------------------------------------------------
 
 const (
-	cgTriUnknown = iota
-	cgTriTrue
-	cgTriFalse
+	cookieGuardTriUnknown = iota
+	cookieGuardTriTrue
+	cookieGuardTriFalse
 )
 
 type cookieGuardSameSite int
 
 const (
-	cgSameDefault cookieGuardSameSite = iota // omitted or SameSiteDefaultMode
-	cgSameLax
-	cgSameStrict
-	cgSameNone
-	cgSameUnknown // dynamic / not provable
+	cookieGuardSameDefault cookieGuardSameSite = iota // omitted or SameSiteDefaultMode
+	cookieGuardSameLax
+	cookieGuardSameStrict
+	cookieGuardSameNone
+	cookieGuardSameUnknown // dynamic / not provable
 )
 
 // cookieGuardCookie is the flow-sensitive state of one local cookie value.
@@ -282,10 +282,10 @@ type cookieGuardCookie struct {
 type cookieGuardReceiverKind int
 
 const (
-	cgReceiverUnknown cookieGuardReceiverKind = iota
-	cgReceiverWriter
-	cgReceiverRequest
-	cgReceiverCookie
+	cookieGuardReceiverUnknown cookieGuardReceiverKind = iota
+	cookieGuardReceiverWriter
+	cookieGuardReceiverRequest
+	cookieGuardReceiverCookie
 )
 
 type cookieGuardAnalyzer struct {
@@ -325,19 +325,28 @@ func cookieGuardNewAnalyzer(fset *token.FileSet, relPath string, file *ast.File)
 			a.aliases[spec.Name.Name] = true
 		}
 	}
+	// Only genuine constants participate in constant folding. A mutable var
+	// (even one initialized to true) must not be folded, because later
+	// assignments can change it to false.
 	ast.Inspect(file, func(n ast.Node) bool {
-		vs, ok := n.(*ast.ValueSpec)
-		if !ok {
+		gen, ok := n.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
 			return true
 		}
-		for i, name := range vs.Names {
-			if name.Obj == nil {
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
 				continue
 			}
-			if len(vs.Values) == len(vs.Names) && i < len(vs.Values) {
-				a.constValues[name.Obj] = vs.Values[i]
-			} else if len(vs.Values) == 1 {
-				a.constValues[name.Obj] = vs.Values[0]
+			for i, name := range vs.Names {
+				if name.Obj == nil {
+					continue
+				}
+				if len(vs.Values) == len(vs.Names) && i < len(vs.Values) {
+					a.constValues[name.Obj] = vs.Values[i]
+				} else if len(vs.Values) == 1 {
+					a.constValues[name.Obj] = vs.Values[0]
+				}
 			}
 		}
 		return true
@@ -345,10 +354,10 @@ func cookieGuardNewAnalyzer(fset *token.FileSet, relPath string, file *ast.File)
 	return a
 }
 
-// isHTTPSelector reports whether sel.X is a package qualifier bound to net/http.
+// cookieGuardIsHTTPSelector reports whether sel.X is a package qualifier bound to net/http.
 // A local identifier that shadows the package name carries a resolved Obj and is
 // therefore excluded, which is the local-shadowing requirement.
-func (a *cookieGuardAnalyzer) isHTTPSelector(expr ast.Expr, selName string) (*ast.SelectorExpr, bool) {
+func (a *cookieGuardAnalyzer) cookieGuardIsHTTPSelector(expr ast.Expr, selName string) (*ast.SelectorExpr, bool) {
 	sel, ok := expr.(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != selName {
 		return nil, false
@@ -360,10 +369,10 @@ func (a *cookieGuardAnalyzer) isHTTPSelector(expr ast.Expr, selName string) (*as
 	return sel, true
 }
 
-func (a *cookieGuardAnalyzer) isHTTPType(expr ast.Expr, typeName string) bool {
+func (a *cookieGuardAnalyzer) cookieGuardIsHTTPType(expr ast.Expr, typeName string) bool {
 	switch t := expr.(type) {
 	case *ast.SelectorExpr:
-		return t.Sel.Name == typeName && a.isHTTPPkgIdent(t.X)
+		return t.Sel.Name == typeName && a.cookieGuardIsHTTPPkgIdent(t.X)
 	case *ast.Ident:
 		return a.dotHTTP && t.Name == typeName && t.Obj == nil
 	default:
@@ -371,33 +380,33 @@ func (a *cookieGuardAnalyzer) isHTTPType(expr ast.Expr, typeName string) bool {
 	}
 }
 
-func (a *cookieGuardAnalyzer) isHTTPPkgIdent(expr ast.Expr) bool {
+func (a *cookieGuardAnalyzer) cookieGuardIsHTTPPkgIdent(expr ast.Expr) bool {
 	id, ok := expr.(*ast.Ident)
 	return ok && id.Obj == nil && a.aliases[id.Name]
 }
 
-func (a *cookieGuardAnalyzer) analyze() {
+func (a *cookieGuardAnalyzer) cookieGuardAnalyze() {
 	for _, decl := range a.file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Body == nil {
 			continue
 		}
-		kinds := a.buildReceiverKinds(fn.Recv, fn.Type.Params)
-		state := a.seedParams(fn.Type.Params, kinds)
-		a.processBlock(fn.Body.List, state, kinds)
+		kinds := a.cookieGuardBuildReceiverKinds(fn.Recv, fn.Type.Params)
+		state := a.cookieGuardSeedParams(fn.Type.Params, kinds)
+		a.cookieGuardProcessBlock(fn.Body.List, state, kinds)
 	}
 }
 
-// buildReceiverKinds classifies function parameters/receiver types for header
+// cookieGuardBuildReceiverKinds classifies function parameters/receiver types for header
 // receiver resolution and cookie parameter seeding.
-func (a *cookieGuardAnalyzer) buildReceiverKinds(recv, params *ast.FieldList) map[*ast.Object]cookieGuardReceiverKind {
+func (a *cookieGuardAnalyzer) cookieGuardBuildReceiverKinds(recv, params *ast.FieldList) map[*ast.Object]cookieGuardReceiverKind {
 	kinds := map[*ast.Object]cookieGuardReceiverKind{}
 	add := func(list *ast.FieldList) {
 		if list == nil {
 			return
 		}
 		for _, field := range list.List {
-			kind := a.classifyType(field.Type)
+			kind := a.cookieGuardClassifyType(field.Type)
 			for _, name := range field.Names {
 				if name.Obj != nil {
 					kinds[name.Obj] = kind
@@ -410,98 +419,103 @@ func (a *cookieGuardAnalyzer) buildReceiverKinds(recv, params *ast.FieldList) ma
 	return kinds
 }
 
-func (a *cookieGuardAnalyzer) classifyType(expr ast.Expr) cookieGuardReceiverKind {
+func (a *cookieGuardAnalyzer) cookieGuardClassifyType(expr ast.Expr) cookieGuardReceiverKind {
 	switch t := expr.(type) {
 	case *ast.StarExpr:
-		return a.classifyType(t.X)
+		return a.cookieGuardClassifyType(t.X)
 	case *ast.SelectorExpr:
-		if !a.isHTTPPkgIdent(t.X) {
-			return cgReceiverUnknown
+		if !a.cookieGuardIsHTTPPkgIdent(t.X) {
+			return cookieGuardReceiverUnknown
 		}
 		switch t.Sel.Name {
 		case "ResponseWriter":
-			return cgReceiverWriter
+			return cookieGuardReceiverWriter
 		case "Request":
-			return cgReceiverRequest
+			return cookieGuardReceiverRequest
 		case "Cookie":
-			return cgReceiverCookie
+			return cookieGuardReceiverCookie
 		}
 	case *ast.Ident:
 		if a.dotHTTP && t.Obj == nil {
 			switch t.Name {
 			case "ResponseWriter":
-				return cgReceiverWriter
+				return cookieGuardReceiverWriter
 			case "Request":
-				return cgReceiverRequest
+				return cookieGuardReceiverRequest
 			case "Cookie":
-				return cgReceiverCookie
+				return cookieGuardReceiverCookie
 			}
 		}
 	}
-	return cgReceiverUnknown
+	return cookieGuardReceiverUnknown
 }
 
-func (a *cookieGuardAnalyzer) seedParams(params *ast.FieldList, kinds map[*ast.Object]cookieGuardReceiverKind) map[*ast.Object]*cookieGuardCookie {
+func (a *cookieGuardAnalyzer) cookieGuardSeedParams(params *ast.FieldList, kinds map[*ast.Object]cookieGuardReceiverKind) map[*ast.Object]*cookieGuardCookie {
 	state := map[*ast.Object]*cookieGuardCookie{}
 	if params == nil {
 		return state
 	}
 	for _, field := range params.List {
-		if a.classifyType(field.Type) != cgReceiverCookie {
+		isCookie, isPointer := a.cookieGuardCookieType(field.Type)
+		if !isCookie {
 			continue
 		}
 		for _, name := range field.Names {
 			if name.Obj != nil {
-				state[name.Obj] = &cookieGuardCookie{}
+				state[name.Obj] = &cookieGuardCookie{pointer: isPointer}
 			}
 		}
 	}
 	return state
 }
 
-func (a *cookieGuardAnalyzer) analyzeFuncLit(lit *ast.FuncLit, outer map[*ast.Object]*cookieGuardCookie, kinds map[*ast.Object]cookieGuardReceiverKind) {
-	fkinds := a.buildReceiverKinds(nil, lit.Type.Params)
+func (a *cookieGuardAnalyzer) cookieGuardAnalyzeFuncLit(lit *ast.FuncLit, outer map[*ast.Object]*cookieGuardCookie, kinds map[*ast.Object]cookieGuardReceiverKind) {
+	fkinds := a.cookieGuardBuildReceiverKinds(nil, lit.Type.Params)
 	// Inherit outer receiver kinds for header root resolution in closures.
 	for obj, kind := range kinds {
 		if _, ok := fkinds[obj]; !ok {
 			fkinds[obj] = kind
 		}
 	}
-	state := cloneCookieState(outer)
-	state = mergeCookieStates(state, a.seedParams(lit.Type.Params, fkinds))
-	a.processBlock(lit.Body.List, state, fkinds)
+	state := cookieGuardCloneState(outer)
+	// Parameters shadow outer names and must overwrite, never merge into,
+	// captured outer cookie state (merging would erase the outer cookie fields).
+	for obj, cookie := range a.cookieGuardSeedParams(lit.Type.Params, fkinds) {
+		state[obj] = cookie
+	}
+	a.cookieGuardProcessBlock(lit.Body.List, state, fkinds)
 }
 
-// processBlock walks statements in order and returns the merged state after the
+// cookieGuardProcessBlock walks statements in order and returns the merged state after the
 // block. The state map is mutated as statements execute; branching statements
 // clone it first and merge conservatively.
-func (a *cookieGuardAnalyzer) processBlock(stmts []ast.Stmt, state map[*ast.Object]*cookieGuardCookie, kinds map[*ast.Object]cookieGuardReceiverKind) map[*ast.Object]*cookieGuardCookie {
+func (a *cookieGuardAnalyzer) cookieGuardProcessBlock(stmts []ast.Stmt, state map[*ast.Object]*cookieGuardCookie, kinds map[*ast.Object]cookieGuardReceiverKind) map[*ast.Object]*cookieGuardCookie {
 	for _, stmt := range stmts {
-		state = a.processStmt(stmt, state, kinds)
+		state = a.cookieGuardProcessStmt(stmt, state, kinds)
 	}
 	return state
 }
 
-func (a *cookieGuardAnalyzer) processStmt(stmt ast.Stmt, state map[*ast.Object]*cookieGuardCookie, kinds map[*ast.Object]cookieGuardReceiverKind) map[*ast.Object]*cookieGuardCookie {
+func (a *cookieGuardAnalyzer) cookieGuardProcessStmt(stmt ast.Stmt, state map[*ast.Object]*cookieGuardCookie, kinds map[*ast.Object]cookieGuardReceiverKind) map[*ast.Object]*cookieGuardCookie {
 	switch s := stmt.(type) {
 	case *ast.BlockStmt:
-		return a.processBlock(s.List, state, kinds)
+		return a.cookieGuardProcessBlock(s.List, state, kinds)
 	case *ast.ExprStmt:
-		a.scanExpr(s.X, state, kinds)
+		a.cookieGuardScanExpr(s.X, state, kinds)
 		return state
 	case *ast.AssignStmt:
-		a.processAssign(s, state, kinds)
+		a.cookieGuardProcessAssign(s, state, kinds)
 		for _, rhs := range s.Rhs {
-			a.scanExpr(rhs, state, kinds)
+			a.cookieGuardScanExpr(rhs, state, kinds)
 		}
 		return state
 	case *ast.DeclStmt:
 		if vs, ok := s.Decl.(*ast.GenDecl); ok {
 			for _, spec := range vs.Specs {
 				if v, ok := spec.(*ast.ValueSpec); ok {
-					a.processValueSpec(v, state)
+					a.cookieGuardProcessValueSpec(v, state)
 					for _, val := range v.Values {
-						a.scanExpr(val, state, kinds)
+						a.cookieGuardScanExpr(val, state, kinds)
 					}
 				}
 			}
@@ -509,107 +523,107 @@ func (a *cookieGuardAnalyzer) processStmt(stmt ast.Stmt, state map[*ast.Object]*
 		return state
 	case *ast.ReturnStmt:
 		for _, r := range s.Results {
-			a.scanExpr(r, state, kinds)
+			a.cookieGuardScanExpr(r, state, kinds)
 		}
 		return state
 	case *ast.IfStmt:
 		if s.Init != nil {
-			state = a.processStmt(s.Init, state, kinds)
+			state = a.cookieGuardProcessStmt(s.Init, state, kinds)
 		}
-		a.scanExpr(s.Cond, state, kinds)
-		thenState := a.processBlock(s.Body.List, cloneCookieState(state), kinds)
+		a.cookieGuardScanExpr(s.Cond, state, kinds)
+		thenState := a.cookieGuardProcessBlock(s.Body.List, cookieGuardCloneState(state), kinds)
 		if s.Else != nil {
 			var elseState map[*ast.Object]*cookieGuardCookie
 			if block, ok := s.Else.(*ast.BlockStmt); ok {
-				elseState = a.processBlock(block.List, cloneCookieState(state), kinds)
+				elseState = a.cookieGuardProcessBlock(block.List, cookieGuardCloneState(state), kinds)
 			} else {
-				elseState = a.processStmt(s.Else, cloneCookieState(state), kinds)
+				elseState = a.cookieGuardProcessStmt(s.Else, cookieGuardCloneState(state), kinds)
 			}
 			// Every path executes one of the two branches, so merge the branches
 			// directly; each clone already carries unchanged state from base.
-			return mergeCookieStates(thenState, elseState)
+			return cookieGuardMergeStates(thenState, elseState)
 		}
 		// Without else, falling through the condition leaves the base state.
-		return mergeCookieStates(state, thenState)
+		return cookieGuardMergeStates(state, thenState)
 	case *ast.ForStmt:
 		if s.Init != nil {
-			state = a.processStmt(s.Init, state, kinds)
+			state = a.cookieGuardProcessStmt(s.Init, state, kinds)
 		}
 		if s.Cond != nil {
-			a.scanExpr(s.Cond, state, kinds)
+			a.cookieGuardScanExpr(s.Cond, state, kinds)
 		}
-		body := a.processBlock(s.Body.List, cloneCookieState(state), kinds)
+		body := a.cookieGuardProcessBlock(s.Body.List, cookieGuardCloneState(state), kinds)
 		if s.Post != nil {
-			body = a.processStmt(s.Post, body, kinds)
+			body = a.cookieGuardProcessStmt(s.Post, body, kinds)
 		}
-		return mergeCookieStates(state, body)
+		return cookieGuardMergeStates(state, body)
 	case *ast.RangeStmt:
 		if s.Key != nil {
-			a.bindRangeVar(s.Key, state)
+			a.cookieGuardBindRangeVar(s.Key, state)
 		}
 		if s.Value != nil {
-			a.bindRangeVar(s.Value, state)
+			a.cookieGuardBindRangeVar(s.Value, state)
 		}
-		a.scanExpr(s.X, state, kinds)
-		body := a.processBlock(s.Body.List, cloneCookieState(state), kinds)
-		return mergeCookieStates(state, body)
+		a.cookieGuardScanExpr(s.X, state, kinds)
+		body := a.cookieGuardProcessBlock(s.Body.List, cookieGuardCloneState(state), kinds)
+		return cookieGuardMergeStates(state, body)
 	case *ast.SwitchStmt:
 		if s.Init != nil {
-			state = a.processStmt(s.Init, state, kinds)
+			state = a.cookieGuardProcessStmt(s.Init, state, kinds)
 		}
 		if s.Tag != nil {
-			a.scanExpr(s.Tag, state, kinds)
+			a.cookieGuardScanExpr(s.Tag, state, kinds)
 		}
-		return a.processCaseClauses(s.Body, state, kinds)
+		return a.cookieGuardProcessCaseClauses(s.Body, state, kinds)
 	case *ast.TypeSwitchStmt:
 		if s.Init != nil {
-			state = a.processStmt(s.Init, state, kinds)
+			state = a.cookieGuardProcessStmt(s.Init, state, kinds)
 		}
 		if s.Assign != nil {
-			state = a.processStmt(s.Assign, state, kinds)
+			state = a.cookieGuardProcessStmt(s.Assign, state, kinds)
 		}
-		return a.processCaseClauses(s.Body, state, kinds)
+		return a.cookieGuardProcessCaseClauses(s.Body, state, kinds)
 	case *ast.SelectStmt:
-		merged := cloneCookieState(state)
+		merged := cookieGuardCloneState(state)
 		for _, comm := range s.Body.List {
 			clause, ok := comm.(*ast.CommClause)
 			if !ok {
 				continue
 			}
-			branch := cloneCookieState(state)
+			branch := cookieGuardCloneState(state)
 			if clause.Comm != nil {
-				branch = a.processStmt(clause.Comm, branch, kinds)
+				branch = a.cookieGuardProcessStmt(clause.Comm, branch, kinds)
 			}
-			branch = a.processBlock(clause.Body, branch, kinds)
-			merged = mergeCookieStates(merged, branch)
+			branch = a.cookieGuardProcessBlock(clause.Body, branch, kinds)
+			merged = cookieGuardMergeStates(merged, branch)
 		}
 		return merged
 	case *ast.GoStmt:
-		a.scanExpr(s.Call, state, kinds)
+		a.cookieGuardScanExpr(s.Call, state, kinds)
 		return state
 	case *ast.DeferStmt:
-		a.scanExpr(s.Call, state, kinds)
+		a.cookieGuardScanExpr(s.Call, state, kinds)
 		return state
 	case *ast.SendStmt:
-		a.scanExpr(s.Chan, state, kinds)
-		a.scanExpr(s.Value, state, kinds)
+		a.cookieGuardScanExpr(s.Chan, state, kinds)
+		a.cookieGuardScanExpr(s.Value, state, kinds)
 		return state
 	case *ast.IncDecStmt:
-		a.scanExpr(s.X, state, kinds)
+		a.cookieGuardScanExpr(s.X, state, kinds)
 		return state
 	case *ast.LabeledStmt:
-		return a.processStmt(s.Stmt, state, kinds)
+		return a.cookieGuardProcessStmt(s.Stmt, state, kinds)
 	case *ast.BranchStmt:
 		return state
 	default:
 		// Fallback: still inspect expressions in any unhandled statement type.
 		ast.Inspect(stmt, func(n ast.Node) bool {
 			if lit, ok := n.(*ast.FuncLit); ok {
-				a.analyzeFuncLit(lit, state, kinds)
+				a.cookieGuardAnalyzeFuncLit(lit, state, kinds)
 				return false
 			}
 			if call, ok := n.(*ast.CallExpr); ok {
-				a.handleCall(call, state, kinds)
+				a.cookieGuardHandleCall(call, state, kinds)
 			}
 			return true
 		})
@@ -617,27 +631,27 @@ func (a *cookieGuardAnalyzer) processStmt(stmt ast.Stmt, state map[*ast.Object]*
 	}
 }
 
-func (a *cookieGuardAnalyzer) processCaseClauses(body *ast.BlockStmt, state map[*ast.Object]*cookieGuardCookie, kinds map[*ast.Object]cookieGuardReceiverKind) map[*ast.Object]*cookieGuardCookie {
+func (a *cookieGuardAnalyzer) cookieGuardProcessCaseClauses(body *ast.BlockStmt, state map[*ast.Object]*cookieGuardCookie, kinds map[*ast.Object]cookieGuardReceiverKind) map[*ast.Object]*cookieGuardCookie {
 	if body == nil {
 		return state
 	}
-	merged := cloneCookieState(state)
+	merged := cookieGuardCloneState(state)
 	for _, item := range body.List {
 		clause, ok := item.(*ast.CaseClause)
 		if !ok {
 			continue
 		}
-		branch := cloneCookieState(state)
+		branch := cookieGuardCloneState(state)
 		for _, expr := range clause.List {
-			a.scanExpr(expr, branch, kinds)
+			a.cookieGuardScanExpr(expr, branch, kinds)
 		}
-		branch = a.processBlock(clause.Body, branch, kinds)
-		merged = mergeCookieStates(merged, branch)
+		branch = a.cookieGuardProcessBlock(clause.Body, branch, kinds)
+		merged = cookieGuardMergeStates(merged, branch)
 	}
 	return merged
 }
 
-func (a *cookieGuardAnalyzer) bindRangeVar(expr ast.Expr, state map[*ast.Object]*cookieGuardCookie) {
+func (a *cookieGuardAnalyzer) cookieGuardBindRangeVar(expr ast.Expr, state map[*ast.Object]*cookieGuardCookie) {
 	id, ok := expr.(*ast.Ident)
 	if !ok || id.Obj == nil {
 		return
@@ -647,40 +661,50 @@ func (a *cookieGuardAnalyzer) bindRangeVar(expr ast.Expr, state map[*ast.Object]
 	}
 }
 
-func (a *cookieGuardAnalyzer) processAssign(s *ast.AssignStmt, state map[*ast.Object]*cookieGuardCookie, kinds map[*ast.Object]cookieGuardReceiverKind) {
-	// Multi-value RHS assignments cannot be a cookie literal; reset targets.
-	if len(s.Rhs) != 1 || len(s.Lhs) > 1 {
-		if len(s.Rhs) == 1 {
-			// `c1, c2 = f()`: keep field writes if any, but drop provable identity.
-			for _, lhs := range s.Lhs {
-				a.invalidateCookieTarget(lhs, state)
-			}
+func (a *cookieGuardAnalyzer) cookieGuardProcessAssign(s *ast.AssignStmt, state map[*ast.Object]*cookieGuardCookie, kinds map[*ast.Object]cookieGuardReceiverKind) {
+	// Equal-length pairing supports `a, b := c1, c2` / `a, b = lit1, lit2`.
+	if len(s.Rhs) == len(s.Lhs) && len(s.Lhs) > 0 {
+		for i, lhs := range s.Lhs {
+			a.cookieGuardAssignTarget(lhs, s.Rhs[i], state)
 		}
 		return
 	}
-	rhs := s.Rhs[0]
-	for _, lhs := range s.Lhs {
-		switch target := lhs.(type) {
-		case *ast.Ident:
-			if target.Obj == nil {
-				continue
-			}
-			cookie, known := a.cookieFromRHS(rhs, state)
-			if known {
-				state[target.Obj] = cookie
-			} else if existing, ok := state[target.Obj]; ok {
-				// Reassignment to an unknown value clears name/fields but keeps object.
-				*existing = cookieGuardCookie{pointer: existing.pointer}
-			}
-		case *ast.SelectorExpr:
-			a.assignCookieField(target, rhs, state)
+	// A single multi-result call (`c1, c2 = f()`) cannot be a cookie literal;
+	// drop provable identity for every target.
+	if len(s.Rhs) == 1 && len(s.Lhs) > 1 {
+		for _, lhs := range s.Lhs {
+			a.cookieGuardInvalidateCookieTarget(lhs, state)
 		}
+		return
+	}
+	// Defensive fallback for malformed/unusual assignment shapes.
+	for _, lhs := range s.Lhs {
+		a.cookieGuardInvalidateCookieTarget(lhs, state)
 	}
 }
 
-func (a *cookieGuardAnalyzer) invalidateCookieTarget(expr ast.Expr, state map[*ast.Object]*cookieGuardCookie) {
+func (a *cookieGuardAnalyzer) cookieGuardAssignTarget(lhs ast.Expr, rhs ast.Expr, state map[*ast.Object]*cookieGuardCookie) {
+	switch target := lhs.(type) {
+	case *ast.Ident:
+		if target.Obj == nil {
+			return
+		}
+		if cookie, known := a.cookieGuardCookieFromRHS(rhs, state); known {
+			state[target.Obj] = cookie
+			return
+		}
+		if existing, ok := state[target.Obj]; ok {
+			// Reassignment to an unknown value clears name/fields but keeps object.
+			*existing = cookieGuardCookie{pointer: existing.pointer}
+		}
+	case *ast.SelectorExpr:
+		a.cookieGuardAssignCookieField(target, rhs, state)
+	}
+}
+
+func (a *cookieGuardAnalyzer) cookieGuardInvalidateCookieTarget(expr ast.Expr, state map[*ast.Object]*cookieGuardCookie) {
 	if sel, ok := expr.(*ast.SelectorExpr); ok {
-		a.assignCookieField(sel, nil, state)
+		a.cookieGuardAssignCookieField(sel, nil, state)
 		return
 	}
 	if id, ok := expr.(*ast.Ident); ok && id.Obj != nil {
@@ -690,28 +714,33 @@ func (a *cookieGuardAnalyzer) invalidateCookieTarget(expr ast.Expr, state map[*a
 	}
 }
 
-// cookieFromRHS builds cookie state from a literal, new(), or an alias.
-func (a *cookieGuardAnalyzer) cookieFromRHS(rhs ast.Expr, state map[*ast.Object]*cookieGuardCookie) (*cookieGuardCookie, bool) {
+// cookieGuardCookieFromRHS builds cookie state from a literal, new(), or an alias.
+func (a *cookieGuardAnalyzer) cookieGuardCookieFromRHS(rhs ast.Expr, state map[*ast.Object]*cookieGuardCookie) (*cookieGuardCookie, bool) {
 	switch v := rhs.(type) {
 	case *ast.CompositeLit:
-		if a.isHTTPType(v.Type, "Cookie") {
-			return a.cookieFromLit(v), true
+		if a.cookieGuardIsHTTPType(v.Type, "Cookie") {
+			return a.cookieGuardCookieFromLit(v), true
 		}
 	case *ast.UnaryExpr:
 		if v.Op == token.AND {
-			if lit, ok := v.X.(*ast.CompositeLit); ok && a.isHTTPType(lit.Type, "Cookie") {
-				c := a.cookieFromLit(lit)
+			if lit, ok := v.X.(*ast.CompositeLit); ok && a.cookieGuardIsHTTPType(lit.Type, "Cookie") {
+				c := a.cookieGuardCookieFromLit(lit)
 				c.pointer = true
 				return c, true
 			}
 		}
 	case *ast.CallExpr:
-		if id, ok := v.Fun.(*ast.Ident); ok && id.Name == "new" && len(v.Args) == 1 && a.isHTTPType(v.Args[0], "Cookie") {
+		if id, ok := v.Fun.(*ast.Ident); ok && id.Name == "new" && len(v.Args) == 1 && a.cookieGuardIsHTTPType(v.Args[0], "Cookie") {
 			return &cookieGuardCookie{pointer: true}, true
 		}
 	case *ast.Ident:
 		if v.Obj != nil {
 			if src, ok := state[v.Obj]; ok {
+				// A pointer cookie (`c := &http.Cookie{}`) is shared by an
+				// alias; a value cookie is copied, matching Go assignment.
+				if src.pointer {
+					return src, true
+				}
 				clone := *src
 				return &clone, true
 			}
@@ -720,30 +749,40 @@ func (a *cookieGuardAnalyzer) cookieFromRHS(rhs ast.Expr, state map[*ast.Object]
 	return nil, false
 }
 
-func (a *cookieGuardAnalyzer) processValueSpec(vs *ast.ValueSpec, state map[*ast.Object]*cookieGuardCookie) {
-	typeIsCookie := a.isHTTPType(vs.Type, "Cookie")
+// cookieGuardCookieType unwraps an optional pointer and reports whether the
+// expression is an http.Cookie type and whether it is a pointer.
+func (a *cookieGuardAnalyzer) cookieGuardCookieType(expr ast.Expr) (isCookie bool, isPointer bool) {
+	if star, ok := expr.(*ast.StarExpr); ok {
+		isPointer = true
+		expr = star.X
+	}
+	return a.cookieGuardIsHTTPType(expr, "Cookie"), isPointer
+}
+
+func (a *cookieGuardAnalyzer) cookieGuardProcessValueSpec(vs *ast.ValueSpec, state map[*ast.Object]*cookieGuardCookie) {
+	typeIsCookie, typeIsPointer := a.cookieGuardCookieType(vs.Type)
 	for i, name := range vs.Names {
 		if name.Obj == nil {
 			continue
 		}
 		if len(vs.Values) == len(vs.Names) && i < len(vs.Values) {
-			if cookie, ok := a.cookieFromRHS(vs.Values[i], state); ok {
+			if cookie, ok := a.cookieGuardCookieFromRHS(vs.Values[i], state); ok {
 				state[name.Obj] = cookie
 				continue
 			}
 		} else if len(vs.Values) == 1 {
-			if cookie, ok := a.cookieFromRHS(vs.Values[0], state); ok {
+			if cookie, ok := a.cookieGuardCookieFromRHS(vs.Values[0], state); ok {
 				state[name.Obj] = cookie
 				continue
 			}
 		}
 		if typeIsCookie {
-			state[name.Obj] = &cookieGuardCookie{}
+			state[name.Obj] = &cookieGuardCookie{pointer: typeIsPointer}
 		}
 	}
 }
 
-func (a *cookieGuardAnalyzer) assignCookieField(sel *ast.SelectorExpr, rhs ast.Expr, state map[*ast.Object]*cookieGuardCookie) {
+func (a *cookieGuardAnalyzer) cookieGuardAssignCookieField(sel *ast.SelectorExpr, rhs ast.Expr, state map[*ast.Object]*cookieGuardCookie) {
 	root, ok := sel.X.(*ast.Ident)
 	if !ok || root.Obj == nil {
 		return
@@ -761,11 +800,11 @@ func (a *cookieGuardAnalyzer) assignCookieField(sel *ast.SelectorExpr, rhs ast.E
 		// Multi-value reset: field unknown.
 		switch sel.Sel.Name {
 		case "HttpOnly":
-			c.httpOnly = cgTriUnknown
+			c.httpOnly = cookieGuardTriUnknown
 		case "Secure":
-			c.secure = cgTriUnknown
+			c.secure = cookieGuardTriUnknown
 		case "SameSite":
-			c.sameSite = cgSameUnknown
+			c.sameSite = cookieGuardSameUnknown
 		case "Name":
 			c.hasName = false
 		case "MaxAge":
@@ -775,46 +814,44 @@ func (a *cookieGuardAnalyzer) assignCookieField(sel *ast.SelectorExpr, rhs ast.E
 	}
 	switch sel.Sel.Name {
 	case "Name":
-		if s, ok := a.evalString(rhs); ok {
+		if s, ok := a.cookieGuardEvalString(rhs); ok {
 			c.name = s
 			c.hasName = true
 		} else {
 			c.hasName = false
 		}
 	case "HttpOnly":
-		if b, ok := a.evalBool(rhs); ok {
+		if b, ok := a.cookieGuardEvalBool(rhs); ok {
 			if b {
-				c.httpOnly = cgTriTrue
+				c.httpOnly = cookieGuardTriTrue
 			} else {
-				c.httpOnly = cgTriFalse
+				c.httpOnly = cookieGuardTriFalse
 			}
 		} else {
-			c.httpOnly = cgTriUnknown
+			c.httpOnly = cookieGuardTriUnknown
 		}
 	case "Secure":
-		if b, ok := a.evalBool(rhs); ok {
+		if b, ok := a.cookieGuardEvalBool(rhs); ok {
 			if b {
-				c.secure = cgTriTrue
+				c.secure = cookieGuardTriTrue
 			} else {
-				c.secure = cgTriFalse
+				c.secure = cookieGuardTriFalse
 			}
 		} else {
-			c.secure = cgTriUnknown
+			c.secure = cookieGuardTriUnknown
 		}
 	case "SameSite":
-		c.sameSite = a.evalSameSite(rhs)
+		c.sameSite = a.cookieGuardEvalSameSite(rhs)
 	case "MaxAge":
-		if n, ok := a.evalInt(rhs); ok {
+		if n, ok := a.cookieGuardEvalInt(rhs); ok {
 			c.maxAge = int(n)
 			c.hasMaxAge = true
-			if n < 0 {
-				c.expiresPast = true
-			}
+			// Keep MaxAge and Expires independent; do not dirty expiresPast.
 		} else {
 			c.hasMaxAge = false
 		}
 	case "Expires":
-		if past, ok := a.evalExpiresPast(rhs); ok {
+		if past, ok := a.cookieGuardEvalExpiresPast(rhs); ok {
 			c.expiresPast = past
 		}
 	}
@@ -828,45 +865,45 @@ func cookieGuardIsCookieField(name string) bool {
 	return false
 }
 
-// scanExpr walks an expression for sink calls. It does not descend into nested
+// cookieGuardScanExpr walks an expression for sink calls. It does not descend into nested
 // function literals; those are analyzed as separate function scopes.
-func (a *cookieGuardAnalyzer) scanExpr(expr ast.Expr, state map[*ast.Object]*cookieGuardCookie, kinds map[*ast.Object]cookieGuardReceiverKind) {
+func (a *cookieGuardAnalyzer) cookieGuardScanExpr(expr ast.Expr, state map[*ast.Object]*cookieGuardCookie, kinds map[*ast.Object]cookieGuardReceiverKind) {
 	if expr == nil {
 		return
 	}
 	ast.Inspect(expr, func(n ast.Node) bool {
 		if lit, ok := n.(*ast.FuncLit); ok {
-			a.analyzeFuncLit(lit, state, kinds)
+			a.cookieGuardAnalyzeFuncLit(lit, state, kinds)
 			return false
 		}
 		if call, ok := n.(*ast.CallExpr); ok {
-			a.handleCall(call, state, kinds)
+			a.cookieGuardHandleCall(call, state, kinds)
 		}
 		return true
 	})
 }
 
-func (a *cookieGuardAnalyzer) handleCall(call *ast.CallExpr, state map[*ast.Object]*cookieGuardCookie, kinds map[*ast.Object]cookieGuardReceiverKind) {
+func (a *cookieGuardAnalyzer) cookieGuardHandleCall(call *ast.CallExpr, state map[*ast.Object]*cookieGuardCookie, kinds map[*ast.Object]cookieGuardReceiverKind) {
 	switch fun := call.Fun.(type) {
 	case *ast.SelectorExpr:
-		if sel, ok := a.isHTTPSelector(fun, "SetCookie"); ok {
+		if sel, ok := a.cookieGuardIsHTTPSelector(fun, "SetCookie"); ok {
 			_ = sel
-			a.handleSetCookie(call, state)
+			a.cookieGuardHandleSetCookie(call, state)
 			return
 		}
-		a.handleHeaderWrite(call, fun, state, kinds)
+		a.cookieGuardHandleHeaderWrite(call, fun, state, kinds)
 	case *ast.Ident:
 		if a.dotHTTP && fun.Name == "SetCookie" && fun.Obj == nil {
-			a.handleSetCookie(call, state)
+			a.cookieGuardHandleSetCookie(call, state)
 		}
 	}
 }
 
-func (a *cookieGuardAnalyzer) handleSetCookie(call *ast.CallExpr, state map[*ast.Object]*cookieGuardCookie) {
+func (a *cookieGuardAnalyzer) cookieGuardHandleSetCookie(call *ast.CallExpr, state map[*ast.Object]*cookieGuardCookie) {
 	if len(call.Args) < 2 {
 		return
 	}
-	cookie := a.resolveCookieArg(call.Args[1], state)
+	cookie := a.cookieGuardResolveCookieArg(call.Args[1], state)
 	if cookie == nil {
 		return
 	}
@@ -875,15 +912,15 @@ func (a *cookieGuardAnalyzer) handleSetCookie(call *ast.CallExpr, state map[*ast
 		return
 	}
 	cls := cookieGuardClassifyName(cookie)
-	a.checkHttpOnly(cookie, cls, line)
-	a.checkSameSite(cookie, line)
+	a.cookieGuardCheckHttpOnly(cookie, cls, line)
+	a.cookieGuardCheckSameSite(cookie, line)
 }
 
-func (a *cookieGuardAnalyzer) resolveCookieArg(arg ast.Expr, state map[*ast.Object]*cookieGuardCookie) *cookieGuardCookie {
+func (a *cookieGuardAnalyzer) cookieGuardResolveCookieArg(arg ast.Expr, state map[*ast.Object]*cookieGuardCookie) *cookieGuardCookie {
 	switch v := arg.(type) {
 	case *ast.UnaryExpr:
 		if v.Op == token.AND {
-			return a.resolveCookieArg(v.X, state)
+			return a.cookieGuardResolveCookieArg(v.X, state)
 		}
 	case *ast.Ident:
 		if v.Obj == nil {
@@ -893,25 +930,25 @@ func (a *cookieGuardAnalyzer) resolveCookieArg(arg ast.Expr, state map[*ast.Obje
 			return c
 		}
 	case *ast.CompositeLit:
-		if a.isHTTPType(v.Type, "Cookie") {
-			return a.cookieFromLit(v)
+		if a.cookieGuardIsHTTPType(v.Type, "Cookie") {
+			return a.cookieGuardCookieFromLit(v)
 		}
 	case *ast.CallExpr:
-		if id, ok := v.Fun.(*ast.Ident); ok && id.Name == "new" && len(v.Args) == 1 && a.isHTTPType(v.Args[0], "Cookie") {
+		if id, ok := v.Fun.(*ast.Ident); ok && id.Name == "new" && len(v.Args) == 1 && a.cookieGuardIsHTTPType(v.Args[0], "Cookie") {
 			return &cookieGuardCookie{pointer: true}
 		}
 	}
 	return nil
 }
 
-func (a *cookieGuardAnalyzer) checkHttpOnly(c *cookieGuardCookie, cls cookieGuardNameClass, line int) {
+func (a *cookieGuardAnalyzer) cookieGuardCheckHttpOnly(c *cookieGuardCookie, cls cookieGuardNameClass, line int) {
 	if cls.csrf || cls.ui {
 		return
 	}
-	if c.httpOnly == cgTriTrue {
+	if c.httpOnly == cookieGuardTriTrue {
 		return
 	}
-	explicitFalse := c.httpOnly == cgTriFalse
+	explicitFalse := c.httpOnly == cookieGuardTriFalse
 	if !explicitFalse && !cls.sensitive {
 		// Unknown / non-sensitive name and no explicit opt-out: avoid false positives.
 		return
@@ -928,16 +965,16 @@ func (a *cookieGuardAnalyzer) checkHttpOnly(c *cookieGuardCookie, cls cookieGuar
 		File:   a.relPath,
 		Line:   line,
 		Kind:   CookieGuardMissingHttpOnly,
-		Detail: fmt.Sprintf("cookie %q for %s; %s; add HttpOnly: true", name, cls.label(), reason),
+		Detail: fmt.Sprintf("cookie %q for %s; %s; add HttpOnly: true", name, cls.cookieGuardLabel(), reason),
 	})
 }
 
-func (a *cookieGuardAnalyzer) checkSameSite(c *cookieGuardCookie, line int) {
+func (a *cookieGuardAnalyzer) cookieGuardCheckSameSite(c *cookieGuardCookie, line int) {
 	switch c.sameSite {
-	case cgSameLax, cgSameStrict:
+	case cookieGuardSameLax, cookieGuardSameStrict:
 		return
-	case cgSameNone:
-		if c.secure != cgTriTrue {
+	case cookieGuardSameNone:
+		if c.secure != cookieGuardTriTrue {
 			a.findings = append(a.findings, CookieGuardFinding{
 				File:   a.relPath,
 				Line:   line,
@@ -955,8 +992,8 @@ func (a *cookieGuardAnalyzer) checkSameSite(c *cookieGuardCookie, line int) {
 	}
 }
 
-// handleHeaderWrite detects w.Header().Add/Set("Set-Cookie", value).
-func (a *cookieGuardAnalyzer) handleHeaderWrite(call *ast.CallExpr, fun *ast.SelectorExpr, state map[*ast.Object]*cookieGuardCookie, kinds map[*ast.Object]cookieGuardReceiverKind) {
+// cookieGuardHandleHeaderWrite detects w.Header().Add/Set("Set-Cookie", value).
+func (a *cookieGuardAnalyzer) cookieGuardHandleHeaderWrite(call *ast.CallExpr, fun *ast.SelectorExpr, state map[*ast.Object]*cookieGuardCookie, kinds map[*ast.Object]cookieGuardReceiverKind) {
 	if fun.Sel.Name != "Add" && fun.Sel.Name != "Set" {
 		return
 	}
@@ -969,13 +1006,13 @@ func (a *cookieGuardAnalyzer) handleHeaderWrite(call *ast.CallExpr, fun *ast.Sel
 		return
 	}
 	// Exclude request headers: r.Header() must never be treated as a response.
-	if a.headerReceiverIsRequest(hdrSel.X, kinds) {
+	if a.cookieGuardHeaderReceiverIsRequest(hdrSel.X, kinds) {
 		return
 	}
 	if len(call.Args) < 2 {
 		return
 	}
-	key, ok := a.evalString(call.Args[0])
+	key, ok := a.cookieGuardEvalString(call.Args[0])
 	if !ok || !strings.EqualFold(strings.TrimSpace(key), "Set-Cookie") {
 		return
 	}
@@ -999,12 +1036,12 @@ func (a *cookieGuardAnalyzer) handleHeaderWrite(call *ast.CallExpr, fun *ast.Sel
 		if !cls.sensitive || cls.csrf || cls.ui {
 			return
 		}
-		a.checkHeaderCookieState(c, line)
+		a.cookieGuardCheckHeaderCookieState(c, line)
 		return
 	}
 
 	// Form 2: static or concatenated header string.
-	skeleton := cookieGuardConcatString(valueExpr, a.evalString)
+	skeleton := cookieGuardConcatString(valueExpr, a.cookieGuardEvalString)
 	if skeleton == "" {
 		return
 	}
@@ -1016,7 +1053,7 @@ func (a *cookieGuardAnalyzer) handleHeaderWrite(call *ast.CallExpr, fun *ast.Sel
 	if !cls.sensitive || cls.csrf || cls.ui {
 		return
 	}
-	a.checkHeaderAttributes(name, attrs, present, line)
+	a.cookieGuardCheckHeaderAttributes(name, attrs, present, line)
 }
 
 func cookieGuardStringerCookie(expr ast.Expr) (*ast.Ident, *ast.SelectorExpr, bool) {
@@ -1035,7 +1072,7 @@ func cookieGuardStringerCookie(expr ast.Expr) (*ast.Ident, *ast.SelectorExpr, bo
 	return id, sel, true
 }
 
-func (a *cookieGuardAnalyzer) headerReceiverIsRequest(root ast.Expr, kinds map[*ast.Object]cookieGuardReceiverKind) bool {
+func (a *cookieGuardAnalyzer) cookieGuardHeaderReceiverIsRequest(root ast.Expr, kinds map[*ast.Object]cookieGuardReceiverKind) bool {
 	id, ok := root.(*ast.Ident)
 	if !ok {
 		// Selector receivers such as resp.Header() are response-side; only named
@@ -1043,8 +1080,15 @@ func (a *cookieGuardAnalyzer) headerReceiverIsRequest(root ast.Expr, kinds map[*
 		return false
 	}
 	if id.Obj != nil {
-		if kind, ok := kinds[id.Obj]; ok && kind == cgReceiverRequest {
-			return true
+		if kind, ok := kinds[id.Obj]; ok {
+			// An explicit response-writer type wins even if the identifier is
+			// named "r" or "req"; only a known request type is excluded.
+			if kind == cookieGuardReceiverWriter {
+				return false
+			}
+			if kind == cookieGuardReceiverRequest {
+				return true
+			}
 		}
 	}
 	name := strings.ToLower(id.Name)
@@ -1056,18 +1100,18 @@ func (a *cookieGuardAnalyzer) headerReceiverIsRequest(root ast.Expr, kinds map[*
 	return false
 }
 
-func (a *cookieGuardAnalyzer) checkHeaderCookieState(c *cookieGuardCookie, line int) {
+func (a *cookieGuardAnalyzer) cookieGuardCheckHeaderCookieState(c *cookieGuardCookie, line int) {
 	var missing []string
-	if c.httpOnly != cgTriTrue {
+	if c.httpOnly != cookieGuardTriTrue {
 		cls := cookieGuardClassifyName(c)
-		if !cls.csrf && !cls.ui && (c.httpOnly == cgTriFalse || cls.sensitive) {
+		if !cls.csrf && !cls.ui && (c.httpOnly == cookieGuardTriFalse || cls.sensitive) {
 			missing = append(missing, "HttpOnly")
 		}
 	}
 	switch c.sameSite {
-	case cgSameLax, cgSameStrict:
-	case cgSameNone:
-		if c.secure != cgTriTrue {
+	case cookieGuardSameLax, cookieGuardSameStrict:
+	case cookieGuardSameNone:
+		if c.secure != cookieGuardTriTrue {
 			missing = append(missing, "SameSite=None needs Secure")
 		}
 	default:
@@ -1083,25 +1127,33 @@ func (a *cookieGuardAnalyzer) checkHeaderCookieState(c *cookieGuardCookie, line 
 	}
 }
 
-func (a *cookieGuardAnalyzer) checkHeaderAttributes(name string, attrs map[string]string, present map[string]bool, line int) {
-	var missing []string
+func (a *cookieGuardAnalyzer) cookieGuardCheckHeaderAttributes(name string, attrs map[string]string, present map[string]bool, line int) {
+	var problems []string
 	if !present["httponly"] {
-		missing = append(missing, "HttpOnly")
+		problems = append(problems, "HttpOnly")
 	}
 	switch {
 	case !present["samesite"]:
-		missing = append(missing, "SameSite")
-	case strings.EqualFold(attrs["samesite"], "none"):
-		if !present["secure"] {
-			missing = append(missing, "Secure (required for SameSite=None)")
+		problems = append(problems, "SameSite")
+	default:
+		value := strings.ToLower(strings.TrimSpace(attrs["samesite"]))
+		switch value {
+		case "lax", "strict":
+			// valid
+		case "none":
+			if !present["secure"] {
+				problems = append(problems, "Secure (required for SameSite=None)")
+			}
+		default:
+			problems = append(problems, fmt.Sprintf("valid SameSite value (got %q)", value))
 		}
 	}
-	if len(missing) > 0 {
+	if len(problems) > 0 {
 		a.findings = append(a.findings, CookieGuardFinding{
 			File:   a.relPath,
 			Line:   line,
 			Kind:   CookieGuardHeaderMissingFlags,
-			Detail: fmt.Sprintf("Set-Cookie header for %q is missing %s", name, strings.Join(missing, ", ")),
+			Detail: fmt.Sprintf("Set-Cookie header for %q is missing/invalid %s", name, strings.Join(problems, ", ")),
 		})
 	}
 }
@@ -1110,7 +1162,11 @@ func (a *cookieGuardAnalyzer) checkHeaderAttributes(name string, attrs map[strin
 // Constant / literal evaluation
 // ---------------------------------------------------------------------------
 
-func (a *cookieGuardAnalyzer) evalString(expr ast.Expr) (string, bool) {
+func (a *cookieGuardAnalyzer) cookieGuardEvalString(expr ast.Expr) (string, bool) {
+	return a.cookieGuardEvalStringSeen(expr, map[*ast.Object]bool{})
+}
+
+func (a *cookieGuardAnalyzer) cookieGuardEvalStringSeen(expr ast.Expr, seen map[*ast.Object]bool) (string, bool) {
 	switch v := expr.(type) {
 	case *ast.BasicLit:
 		if v.Kind == token.STRING {
@@ -1120,16 +1176,35 @@ func (a *cookieGuardAnalyzer) evalString(expr ast.Expr) (string, bool) {
 			}
 		}
 	case *ast.Ident:
-		if v.Obj != nil {
-			if decl, ok := a.constValues[v.Obj]; ok {
-				return a.evalString(decl)
-			}
+		if decl, ok := a.cookieGuardConstExpr(v, seen); ok {
+			return a.cookieGuardEvalStringSeen(decl, seen)
 		}
 	}
 	return "", false
 }
 
-func (a *cookieGuardAnalyzer) evalBool(expr ast.Expr) (bool, bool) {
+// cookieGuardConstExpr resolves a constant identifier. The visited map breaks cyclic
+// const references (which are invalid Go but must not make the scanner loop).
+func (a *cookieGuardAnalyzer) cookieGuardConstExpr(id *ast.Ident, seen map[*ast.Object]bool) (ast.Expr, bool) {
+	if id.Obj == nil || id.Obj.Kind != ast.Con {
+		return nil, false
+	}
+	if seen[id.Obj] {
+		return nil, false
+	}
+	decl, ok := a.constValues[id.Obj]
+	if !ok {
+		return nil, false
+	}
+	seen[id.Obj] = true
+	return decl, true
+}
+
+func (a *cookieGuardAnalyzer) cookieGuardEvalBool(expr ast.Expr) (bool, bool) {
+	return a.cookieGuardEvalBoolSeen(expr, map[*ast.Object]bool{})
+}
+
+func (a *cookieGuardAnalyzer) cookieGuardEvalBoolSeen(expr ast.Expr, seen map[*ast.Object]bool) (bool, bool) {
 	switch v := expr.(type) {
 	case *ast.Ident:
 		if v.Name == "true" {
@@ -1138,22 +1213,20 @@ func (a *cookieGuardAnalyzer) evalBool(expr ast.Expr) (bool, bool) {
 		if v.Name == "false" {
 			return false, true
 		}
-		if v.Obj != nil {
-			if decl, ok := a.constValues[v.Obj]; ok {
-				return a.evalBool(decl)
-			}
+		if decl, ok := a.cookieGuardConstExpr(v, seen); ok {
+			return a.cookieGuardEvalBoolSeen(decl, seen)
 		}
 	case *ast.UnaryExpr:
 		if v.Op == token.NOT {
-			if b, ok := a.evalBool(v.X); ok {
+			if b, ok := a.cookieGuardEvalBoolSeen(v.X, seen); ok {
 				return !b, true
 			}
 		}
 	case *ast.BinaryExpr:
 		switch v.Op {
 		case token.LAND, token.LOR:
-			lb, lok := a.evalBool(v.X)
-			rb, rok := a.evalBool(v.Y)
+			lb, lok := a.cookieGuardEvalBoolSeen(v.X, seen)
+			rb, rok := a.cookieGuardEvalBoolSeen(v.Y, seen)
 			if lok && rok {
 				if v.Op == token.LAND {
 					return lb && rb, true
@@ -1165,7 +1238,11 @@ func (a *cookieGuardAnalyzer) evalBool(expr ast.Expr) (bool, bool) {
 	return false, false
 }
 
-func (a *cookieGuardAnalyzer) evalInt(expr ast.Expr) (int64, bool) {
+func (a *cookieGuardAnalyzer) cookieGuardEvalInt(expr ast.Expr) (int64, bool) {
+	return a.cookieGuardEvalIntSeen(expr, map[*ast.Object]bool{})
+}
+
+func (a *cookieGuardAnalyzer) cookieGuardEvalIntSeen(expr ast.Expr, seen map[*ast.Object]bool) (int64, bool) {
 	switch v := expr.(type) {
 	case *ast.BasicLit:
 		if v.Kind == token.INT {
@@ -1175,13 +1252,11 @@ func (a *cookieGuardAnalyzer) evalInt(expr ast.Expr) (int64, bool) {
 			}
 		}
 	case *ast.Ident:
-		if v.Obj != nil {
-			if decl, ok := a.constValues[v.Obj]; ok {
-				return a.evalInt(decl)
-			}
+		if decl, ok := a.cookieGuardConstExpr(v, seen); ok {
+			return a.cookieGuardEvalIntSeen(decl, seen)
 		}
 	case *ast.UnaryExpr:
-		if n, ok := a.evalInt(v.X); ok {
+		if n, ok := a.cookieGuardEvalIntSeen(v.X, seen); ok {
 			switch v.Op {
 			case token.SUB:
 				return -n, true
@@ -1191,8 +1266,8 @@ func (a *cookieGuardAnalyzer) evalInt(expr ast.Expr) (int64, bool) {
 		}
 	case *ast.BinaryExpr:
 		// Only the simple arithmetic needed for MaxAge constants.
-		ln, lok := a.evalInt(v.X)
-		rn, rok := a.evalInt(v.Y)
+		ln, lok := a.cookieGuardEvalIntSeen(v.X, seen)
+		rn, rok := a.cookieGuardEvalIntSeen(v.Y, seen)
 		if lok && rok {
 			switch v.Op {
 			case token.ADD:
@@ -1207,65 +1282,87 @@ func (a *cookieGuardAnalyzer) evalInt(expr ast.Expr) (int64, bool) {
 	return 0, false
 }
 
-func (a *cookieGuardAnalyzer) evalSameSite(expr ast.Expr) cookieGuardSameSite {
+func (a *cookieGuardAnalyzer) cookieGuardEvalSameSite(expr ast.Expr) cookieGuardSameSite {
+	return a.cookieGuardEvalSameSiteSeen(expr, map[*ast.Object]bool{})
+}
+
+func (a *cookieGuardAnalyzer) cookieGuardEvalSameSiteSeen(expr ast.Expr, seen map[*ast.Object]bool) cookieGuardSameSite {
 	switch v := expr.(type) {
 	case *ast.SelectorExpr:
-		if a.isHTTPPkgIdent(v.X) {
+		if a.cookieGuardIsHTTPPkgIdent(v.X) {
 			switch v.Sel.Name {
 			case "SameSiteDefaultMode":
-				return cgSameDefault
+				return cookieGuardSameDefault
 			case "SameSiteLaxMode":
-				return cgSameLax
+				return cookieGuardSameLax
 			case "SameSiteStrictMode":
-				return cgSameStrict
+				return cookieGuardSameStrict
 			case "SameSiteNoneMode":
-				return cgSameNone
+				return cookieGuardSameNone
 			}
 		}
 	case *ast.Ident:
 		if a.dotHTTP {
 			switch v.Name {
 			case "SameSiteDefaultMode":
-				return cgSameDefault
+				return cookieGuardSameDefault
 			case "SameSiteLaxMode":
-				return cgSameLax
+				return cookieGuardSameLax
 			case "SameSiteStrictMode":
-				return cgSameStrict
+				return cookieGuardSameStrict
 			case "SameSiteNoneMode":
-				return cgSameNone
+				return cookieGuardSameNone
 			}
 		}
-		if v.Obj != nil {
-			if decl, ok := a.constValues[v.Obj]; ok {
-				return a.evalSameSite(decl)
-			}
+		if decl, ok := a.cookieGuardConstExpr(v, seen); ok {
+			return a.cookieGuardEvalSameSiteSeen(decl, seen)
 		}
 	}
-	return cgSameUnknown
+	return cookieGuardSameUnknown
 }
 
-func (a *cookieGuardAnalyzer) evalExpiresPast(expr ast.Expr) (bool, bool) {
-	// time.Time{} is the zero value (year 1), always in the past. The Expires
-	// field context makes the selector name sufficient; the time package is not
-	// part of the net/http import alias set.
+func (a *cookieGuardAnalyzer) cookieGuardEvalExpiresPast(expr ast.Expr) (bool, bool) {
+	// time.Time{} is the zero value. net/http ignores a zero Expires (it emits
+	// no Expires attribute), so it must NOT be treated as a deletion.
 	if lit, ok := expr.(*ast.CompositeLit); ok {
 		switch t := lit.Type.(type) {
 		case *ast.SelectorExpr:
 			if t.Sel.Name == "Time" {
-				return true, true
+				return false, true
 			}
 		case *ast.Ident:
 			if t.Name == "Time" {
-				return true, true
+				return false, true
 			}
 		}
 	}
 	// time.Unix(sec, nsec) with a constant second in the past.
 	if call, ok := expr.(*ast.CallExpr); ok {
-		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Unix" {
-			if len(call.Args) >= 1 {
-				if sec, ok := a.evalInt(call.Args[0]); ok {
-					return sec < time.Now().Unix(), true
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+			switch sel.Sel.Name {
+			case "Unix":
+				if len(call.Args) >= 1 {
+					if sec, ok := a.cookieGuardEvalInt(call.Args[0]); ok {
+						return sec < time.Now().Unix(), true
+					}
+				}
+			case "Date":
+				// time.Date(year, month, day, hour, min, sec, nsec, loc).
+				if len(call.Args) >= 7 {
+					values := make([]int64, 7)
+					for i := 0; i < 7; i++ {
+						n, ok := a.cookieGuardEvalInt(call.Args[i])
+						if !ok {
+							return false, false
+						}
+						values[i] = n
+					}
+					t := time.Date(
+						int(values[0]), time.Month(values[1]), int(values[2]),
+						int(values[3]), int(values[4]), int(values[5]), int(values[6]),
+						time.UTC,
+					)
+					return t.Before(time.Now()), true
 				}
 			}
 		}
@@ -1273,8 +1370,8 @@ func (a *cookieGuardAnalyzer) evalExpiresPast(expr ast.Expr) (bool, bool) {
 	return false, false
 }
 
-// cookieFromLit evaluates a keyed (or positional) http.Cookie composite literal.
-func (a *cookieGuardAnalyzer) cookieFromLit(lit *ast.CompositeLit) *cookieGuardCookie {
+// cookieGuardCookieFromLit evaluates a keyed (or positional) http.Cookie composite literal.
+func (a *cookieGuardAnalyzer) cookieGuardCookieFromLit(lit *ast.CompositeLit) *cookieGuardCookie {
 	c := &cookieGuardCookie{}
 	fieldOrder := []string{
 		"Name", "Value", "Quoted", "Path", "Domain", "Expires", "RawExpires",
@@ -1291,7 +1388,7 @@ func (a *cookieGuardAnalyzer) cookieFromLit(lit *ast.CompositeLit) *cookieGuardC
 		if !ok {
 			continue
 		}
-		a.applyLiteralField(c, key.Name, kv.Value)
+		a.cookieGuardApplyLiteralField(c, key.Name, kv.Value)
 	}
 	if keyed {
 		return c
@@ -1300,46 +1397,44 @@ func (a *cookieGuardAnalyzer) cookieFromLit(lit *ast.CompositeLit) *cookieGuardC
 		if i >= len(fieldOrder) {
 			break
 		}
-		a.applyLiteralField(c, fieldOrder[i], elt)
+		a.cookieGuardApplyLiteralField(c, fieldOrder[i], elt)
 	}
 	return c
 }
 
-func (a *cookieGuardAnalyzer) applyLiteralField(c *cookieGuardCookie, name string, expr ast.Expr) {
+func (a *cookieGuardAnalyzer) cookieGuardApplyLiteralField(c *cookieGuardCookie, name string, expr ast.Expr) {
 	switch name {
 	case "Name":
-		if s, ok := a.evalString(expr); ok {
+		if s, ok := a.cookieGuardEvalString(expr); ok {
 			c.name = s
 			c.hasName = true
 		}
 	case "HttpOnly":
-		if b, ok := a.evalBool(expr); ok {
+		if b, ok := a.cookieGuardEvalBool(expr); ok {
 			if b {
-				c.httpOnly = cgTriTrue
+				c.httpOnly = cookieGuardTriTrue
 			} else {
-				c.httpOnly = cgTriFalse
+				c.httpOnly = cookieGuardTriFalse
 			}
 		}
 	case "Secure":
-		if b, ok := a.evalBool(expr); ok {
+		if b, ok := a.cookieGuardEvalBool(expr); ok {
 			if b {
-				c.secure = cgTriTrue
+				c.secure = cookieGuardTriTrue
 			} else {
-				c.secure = cgTriFalse
+				c.secure = cookieGuardTriFalse
 			}
 		}
 	case "SameSite":
-		c.sameSite = a.evalSameSite(expr)
+		c.sameSite = a.cookieGuardEvalSameSite(expr)
 	case "MaxAge":
-		if n, ok := a.evalInt(expr); ok {
+		if n, ok := a.cookieGuardEvalInt(expr); ok {
 			c.maxAge = int(n)
 			c.hasMaxAge = true
-			if n < 0 {
-				c.expiresPast = true
-			}
+			// MaxAge is tracked independently; it must not overwrite Expires.
 		}
 	case "Expires":
-		if past, ok := a.evalExpiresPast(expr); ok {
+		if past, ok := a.cookieGuardEvalExpiresPast(expr); ok {
 			c.expiresPast = past
 		}
 	}
@@ -1349,13 +1444,19 @@ func cookieGuardIsDeletion(c *cookieGuardCookie) bool {
 	if c == nil {
 		return false
 	}
-	if c.hasMaxAge && c.maxAge < 0 {
-		return true
+	if c.hasMaxAge {
+		// RFC 6265: Max-Age takes precedence over Expires. A negative MaxAge
+		// deletes the cookie now; a positive MaxAge keeps it alive regardless of
+		// a past Expires. MaxAge 0 means the attribute was omitted in Go's
+		// struct representation, so Expires still applies.
+		if c.maxAge < 0 {
+			return true
+		}
+		if c.maxAge > 0 {
+			return false
+		}
 	}
-	if c.expiresPast {
-		return true
-	}
-	return false
+	return c.expiresPast
 }
 
 func cookieGuardDisplayName(c *cookieGuardCookie) string {
@@ -1375,7 +1476,7 @@ type cookieGuardNameClass struct {
 	ui        bool
 }
 
-func (c cookieGuardNameClass) label() string {
+func (c cookieGuardNameClass) cookieGuardLabel() string {
 	switch {
 	case c.csrf:
 		return "CSRF double-submit cookie"
@@ -1400,6 +1501,14 @@ var cookieGuardUIKeywords = []string{
 	"collapsed", "font", "view", "dismissed", "onboarding",
 }
 
+var cookieGuardSessionNameWhitelist = map[string]bool{
+	"jsessionid":        true, // Java Servlet containers
+	"phpsessid":         true, // PHP sessions
+	"aspsessionid":      true, // Classic ASP
+	"asp_sessionid":     true,
+	"asp.net_sessionid": true,
+}
+
 func cookieGuardClassifyName(c *cookieGuardCookie) cookieGuardNameClass {
 	var cls cookieGuardNameClass
 	if c == nil || !c.hasName {
@@ -1415,16 +1524,20 @@ func cookieGuardClassifyName(c *cookieGuardCookie) cookieGuardNameClass {
 			break
 		}
 	}
-	if cls.csrf {
-		// A double-submit CSRF cookie is intentionally JavaScript-readable;
-		// it is exempt from the HttpOnly rule but still covered by SameSite.
-		return cls
+	if cookieGuardSessionNameWhitelist[name] {
+		cls.sensitive = true
 	}
 	for _, kw := range cookieGuardSensitiveKeywords {
 		if cookieGuardKeywordMatch(name, kw) {
 			cls.sensitive = true
 			break
 		}
+	}
+	if cls.sensitive {
+		// A high-confidence credential/session name wins over an incidental UI
+		// substring (for example "session_pref" must not be treated as a mere
+		// preference cookie).
+		cls.ui = false
 	}
 	return cls
 }
@@ -1508,8 +1621,11 @@ func cookieGuardConcatString(expr ast.Expr, eval func(ast.Expr) (string, bool)) 
 				walk(v.Y)
 			}
 		case *ast.CallExpr:
-			// const string call? not supported; leave dynamic fragment out.
-			_ = v
+			// fmt.Sprintf("session=%s; HttpOnly", tok): recover the format
+			// skeleton from its first argument; format verbs stay visible.
+			if sel, ok := v.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Sprintf" && len(v.Args) > 0 {
+				walk(v.Args[0])
+			}
 		}
 	}
 	walk(expr)
@@ -1546,13 +1662,22 @@ func cookieGuardParseSetCookie(header string) (name string, attrs map[string]str
 		// Keep the original value case: Expires is parsed with exact layouts.
 		attrs[lkey] = val
 	}
+	maxAgeWins := false
 	if mc, ok := attrs["max-age"]; ok {
-		if n, err := strconv.Atoi(strings.TrimSpace(mc)); err == nil && n <= 0 {
-			deletion = true
+		if n, err := strconv.Atoi(strings.TrimSpace(mc)); err == nil {
+			if n <= 0 {
+				// Max-Age=0/negative deletes the cookie now.
+				deletion = true
+			} else {
+				// A positive Max-Age takes precedence over Expires.
+				maxAgeWins = true
+			}
 		}
 	}
-	if exp, ok := attrs["expires"]; ok && cookieGuardExpiresIsPast(exp) {
-		deletion = true
+	if !maxAgeWins {
+		if exp, ok := attrs["expires"]; ok && cookieGuardExpiresIsPast(exp) {
+			deletion = true
+		}
 	}
 	return
 }
@@ -1582,69 +1707,86 @@ func cookieGuardExpiresIsPast(value string) bool {
 // State cloning / merging
 // ---------------------------------------------------------------------------
 
-func cloneCookieState(in map[*ast.Object]*cookieGuardCookie) map[*ast.Object]*cookieGuardCookie {
+func cookieGuardCloneState(in map[*ast.Object]*cookieGuardCookie) map[*ast.Object]*cookieGuardCookie {
 	out := make(map[*ast.Object]*cookieGuardCookie, len(in))
+	// Aliases of the same pointer cookie must keep sharing one cloned state
+	// within the branch, so clone each distinct underlying cookie once.
+	cloned := map[*cookieGuardCookie]*cookieGuardCookie{}
 	for obj, c := range in {
-		cp := *c
-		out[obj] = &cp
+		cp, ok := cloned[c]
+		if !ok {
+			copy := *c
+			cp = &copy
+			cloned[c] = cp
+		}
+		out[obj] = cp
 	}
 	return out
 }
 
-// mergeCookieStates conservatively merges alternative paths. A field is only
+// cookieGuardMergeStates conservatively merges alternative paths. A field is only
 // "provably set" when every path agrees; otherwise it becomes unknown so a
 // conditional branch that leaves a cookie unprotected is still reported.
-func mergeCookieStates(base map[*ast.Object]*cookieGuardCookie, branches ...map[*ast.Object]*cookieGuardCookie) map[*ast.Object]*cookieGuardCookie {
-	merged := cloneCookieState(base)
-	objects := map[*ast.Object]bool{}
+// Objects that alias the same pointer cookie in the base stay aliased to one
+// shared merged state.
+func cookieGuardMergeStates(base map[*ast.Object]*cookieGuardCookie, branches ...map[*ast.Object]*cookieGuardCookie) map[*ast.Object]*cookieGuardCookie {
+	merged := map[*ast.Object]*cookieGuardCookie{}
+
+	type cookieGroup struct {
+		objects []*ast.Object
+		seed    *cookieGuardCookie
+	}
+	groups := map[*cookieGuardCookie]*cookieGroup{}
+	var order []*cookieGuardCookie
+	for obj, c := range base {
+		g := groups[c]
+		if g == nil {
+			g = &cookieGroup{seed: c}
+			groups[c] = g
+			order = append(order, c)
+		}
+		g.objects = append(g.objects, obj)
+	}
+
+	handled := map[*ast.Object]bool{}
+	for _, seed := range order {
+		g := groups[seed]
+		cur := cookieGuardCloneCookie(seed)
+		for _, br := range branches {
+			// Within a branch, aliases share one cloned pointer, so any member
+			// yields the branch state for this cookie.
+			for _, obj := range g.objects {
+				if other, ok := br[obj]; ok {
+					cookieGuardMergeCookieInto(cur, other)
+					break
+				}
+			}
+		}
+		for _, obj := range g.objects {
+			merged[obj] = cur
+			handled[obj] = true
+		}
+	}
+
+	// Objects declared inside a branch (not present in base) are out of scope
+	// after the merge; merge them per object without disturbing base groups.
+	all := map[*ast.Object]bool{}
 	for obj := range base {
-		objects[obj] = true
+		all[obj] = true
 	}
 	for _, br := range branches {
 		for obj := range br {
-			objects[obj] = true
+			all[obj] = true
 		}
 	}
-	for obj := range objects {
-		var cur *cookieGuardCookie
-		if b, ok := base[obj]; ok {
-			cp := *b
-			cur = &cp
-		} else {
-			cur = &cookieGuardCookie{}
+	for obj := range all {
+		if handled[obj] {
+			continue
 		}
+		cur := &cookieGuardCookie{}
 		for _, br := range branches {
-			other, ok := br[obj]
-			if !ok {
-				// Path did not see the object; treat fields as unknown.
-				cur.httpOnly = cgTriUnknown
-				cur.secure = cgTriUnknown
-				cur.sameSite = cgSameUnknown
-				cur.hasName = false
-				cur.hasMaxAge = false
-				continue
-			}
-			cur.httpOnly = cookieGuardMergeTri(cur.httpOnly, other.httpOnly)
-			cur.secure = cookieGuardMergeTri(cur.secure, other.secure)
-			if cur.sameSite == cgSameUnknown || other.sameSite == cgSameUnknown {
-				cur.sameSite = cgSameUnknown
-			} else if cur.sameSite == other.sameSite {
-				// keep
-			} else {
-				cur.sameSite = cgSameUnknown
-			}
-			if cur.hasName && other.hasName && cur.name == other.name {
-				// same name
-			} else {
-				cur.hasName = false
-			}
-			if cur.hasMaxAge && other.hasMaxAge && cur.maxAge == other.maxAge {
-				// same
-			} else {
-				cur.hasMaxAge = false
-			}
-			if other.pointer {
-				cur.pointer = true
+			if other, ok := br[obj]; ok {
+				cookieGuardMergeCookieInto(cur, other)
 			}
 		}
 		merged[obj] = cur
@@ -1652,15 +1794,42 @@ func mergeCookieStates(base map[*ast.Object]*cookieGuardCookie, branches ...map[
 	return merged
 }
 
+func cookieGuardCloneCookie(c *cookieGuardCookie) *cookieGuardCookie {
+	cp := *c
+	return &cp
+}
+
+func cookieGuardMergeCookieInto(cur, other *cookieGuardCookie) {
+	cur.httpOnly = cookieGuardMergeTri(cur.httpOnly, other.httpOnly)
+	cur.secure = cookieGuardMergeTri(cur.secure, other.secure)
+	if cur.sameSite == cookieGuardSameUnknown || other.sameSite == cookieGuardSameUnknown {
+		cur.sameSite = cookieGuardSameUnknown
+	} else if cur.sameSite != other.sameSite {
+		cur.sameSite = cookieGuardSameUnknown
+	}
+	if !(cur.hasName && other.hasName && cur.name == other.name) {
+		cur.hasName = false
+	}
+	if !(cur.hasMaxAge && other.hasMaxAge && cur.maxAge == other.maxAge) {
+		cur.hasMaxAge = false
+	}
+	// Deletion is only provable when every path deletes the cookie.
+	cur.expiresPast = cur.expiresPast && other.expiresPast
+	if other.pointer {
+		cur.pointer = true
+	}
+}
+
+// cookieGuardMergeTri conservatively merges two boolean-provenance states.
+// An explicit false is sticky: if any path disables the flag, the merged
+// state stays false so a non-sensitive name with an explicit HttpOnly:false is
+// still reported. True survives only when every path is true.
 func cookieGuardMergeTri(a, b int) int {
-	if a == b {
-		return a
+	if a == cookieGuardTriFalse || b == cookieGuardTriFalse {
+		return cookieGuardTriFalse
 	}
-	if a == cgTriTrue && b == cgTriTrue {
-		return cgTriTrue
+	if a == cookieGuardTriTrue && b == cookieGuardTriTrue {
+		return cookieGuardTriTrue
 	}
-	if a == cgTriFalse && b == cgTriFalse {
-		return cgTriFalse
-	}
-	return cgTriUnknown
+	return cookieGuardTriUnknown
 }
