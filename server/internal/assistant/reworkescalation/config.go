@@ -96,13 +96,15 @@ func Parse(raw json.RawMessage) (Config, error) {
 		return Config{}, fmt.Errorf("rework escalation: top_action must be %q or %q", TopRetryTop, TopOwner)
 	}
 	if rawCfg.Excluded != nil {
+		normalized := make([]string, 0, len(rawCfg.Excluded))
 		for _, k := range rawCfg.Excluded {
 			k = strings.TrimSpace(k)
 			if !validKind(k) {
 				return Config{}, fmt.Errorf("rework escalation: excluded_kinds has unknown kind %q", k)
 			}
+			normalized = append(normalized, k)
 		}
-		cfg.excludedKinds = rawCfg.Excluded
+		cfg.excludedKinds = normalized
 	}
 	if len(rawCfg.Ladders) > 0 {
 		cfg.ladders = make(map[string][]string, len(rawCfg.Ladders))
