@@ -6,9 +6,11 @@ import (
 	"errors"
 	"log"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 )
@@ -29,16 +31,41 @@ type hubNotifier interface{ Invalidate(string) error }
 
 func newApp() *app { return &app{client: newClient("", ""), receipts: newWriteStore("")} }
 
+func (a *app) snapshot() (*client, hubNotifier, *writeStore) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.client, a.hub, a.receipts
+}
+
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if in == nil {
+		return nil, errors.New("missing Outline initialization parameters")
+	}
 	var cfg struct {
 		InstanceURL string `json:"instance_url"`
 	}
 	// A network permission tied to a user-provided URL cannot have a schema default.
 	cfg.InstanceURL = "https://app.getoutline.com"
-	if err := in.Config(&cfg); err != nil {
+	if err := decodeStrictJSONObject(in.InitializeParams.Config, &cfg, strictJSONOptions{
+		allowEmpty:       true,
+		allowNullAsEmpty: true,
+		allowUnknown:     true,
+	}); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(cfg.InstanceURL) == "" && strings.TrimSpace(in.Secrets["api_token"]) == "" {
+	token, err := parseToken(in.Secrets["api_token"])
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(cfg.InstanceURL) == "" && token == "" {
+		store, err := openWriteStore(in.Info().DataDir)
+		if err != nil {
+			return nil, err
+		}
+		a.mu.Lock()
+		a.client, a.hub, a.receipts = newClient("", ""), hub, store
+		a.lastOK, a.lastErr = time.Time{}, nil
+		a.mu.Unlock()
 		return nil, nil
 	}
 	base, err := instanceURL(cfg.InstanceURL)
@@ -50,25 +77,56 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 		return nil, err
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.client, a.hub, a.receipts = newClient(base, in.Secrets["api_token"]), hub, store
+	a.client, a.hub, a.receipts = newClient(base, token), hub, store
+	a.lastOK, a.lastErr = time.Time{}, nil
+	a.mu.Unlock()
 	return nil, nil
 }
 
 func instanceURL(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, "?#\\") || strings.ContainsFunc(trimmed, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.IsSpace(r) || isBidiControl(r)
+	}) {
 		return "", errors.New("Outline instance URL must be a clean absolute address")
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1")) {
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Opaque != "" || u.Host == "" || u.Hostname() == "" || strings.HasSuffix(u.Host, ":") ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" || u.RawPath != "" {
+		return "", errors.New("Outline instance URL must be a clean absolute address")
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return "", errors.New("Outline instance URL port is invalid")
+		}
+	}
+	for _, seg := range strings.Split(u.Path, "/") {
+		if seg == "." || seg == ".." {
+			return "", errors.New("Outline instance URL must not contain path traversal segments")
+		}
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if strings.Contains(host, "%") {
+		return "", errors.New("Outline instance URL must be a clean absolute address")
+	}
+	if scheme != "https" && !(scheme == "http" && (host == "127.0.0.1" || host == "localhost" || host == "::1")) {
 		return "", errors.New("Outline requires HTTPS except on the local machine")
 	}
+	u.Scheme = scheme
 	return strings.TrimRight(u.String(), "/"), nil
 }
 
-func (a *app) record(err error) {
+func (a *app) record(c *client, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if c != nil && a.client != c {
+		return
+	}
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
 	} else {
@@ -80,14 +138,26 @@ func (a *app) status() map[string]any {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	state := "ok"
-	if a.client.token == "" {
+	var tok string
+	if a.client == nil || a.client.base == "" || a.client.token == "" {
 		state = "not_configured"
+	} else {
+		tok = a.client.token
 	}
 	out := map[string]any{"state": state, "account": "Outline 知识库"}
+	if a.client != nil && a.client.tokenInvalid {
+		out["state"] = "not_signed_in"
+		out["error"] = errInvalidToken.Error()
+		return out
+	}
 	if a.lastErr != nil {
-		out["error"] = clipText(a.lastErr.Error(), 200)
+		msg := a.lastErr.Error()
+		if tok != "" {
+			msg = strings.ReplaceAll(msg, tok, "[redacted]")
+		}
+		out["error"] = clipText(sanitizeSingleLine(msg), 200)
 		switch {
-		case errors.Is(a.lastErr, errToken):
+		case errors.Is(a.lastErr, errToken), errors.Is(a.lastErr, errInvalidToken):
 			out["state"] = "not_signed_in"
 		case errors.Is(a.lastErr, errRateLimited):
 			out["state"] = "rate_limited"
@@ -109,7 +179,10 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		RequestID    string          `json:"request_id"`
 	}
 	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
+		if err := decodeStrictJSONObject(raw, &in, strictJSONOptions{
+			allowEmpty:   true,
+			allowUnknown: true,
+		}); err != nil {
 			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 		}
 	}
@@ -134,7 +207,7 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "actions.describe":
 		return describeAction(in.Name, in.Args)
 	case "actions.do":
-		if len(in.RequestID) == 0 || len(in.RequestID) > 128 || strings.TrimSpace(in.RequestID) == "" {
+		if !validRequestID(in.RequestID) {
 			return nil, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
