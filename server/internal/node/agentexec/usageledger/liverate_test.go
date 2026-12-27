@@ -1,6 +1,7 @@
 package usageledger
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"sync"
@@ -410,6 +411,86 @@ func TestRapidLiveRateSnapshotAndAlignOracle(t *testing.T) {
 		}
 		if rep.State != wantState {
 			rt.Fatalf("State = %q, want %q (observed=%v delta=%d)", rep.State, wantState, observed, deltaSec)
+		}
+	})
+}
+
+func TestLiveRateBackwardClockRecoveryAndZeroValue(t *testing.T) {
+	now := liveBase
+	l, clock := newTestLive(t, now)
+	l.observe(liveNanos(now.Unix()-4), "m", "claude", "s1", 10, true)
+
+	// Clock jumps backward by 1 hour: without a new event it reports idle.
+	*clock = now.Add(-time.Hour)
+	if rep := l.Snapshot(*clock, 180); rep.State != proto.LiveRateStateIdle {
+		t.Fatalf("before new event after backward step state = %q, want idle", rep.State)
+	}
+	// A fresh observation at the stepped-back time must recover State to live.
+	l.observe(liveNanos(clock.Unix()-2), "m", "claude", "s1", 15, true)
+	if rep := l.Snapshot(*clock, 180); rep.State != proto.LiveRateStateLive {
+		t.Fatalf("after fresh event on backward clock state = %q, want live", rep.State)
+	}
+
+	// Zero-value and nil receivers must not panic.
+	var zero LiveRate
+	zero.observe(liveNanos(time.Now().Unix()-2), "m", "claude", "s1", 10, true)
+	if f := zero.drain(time.Now()); f == nil || !f.Full {
+		t.Fatalf("zero-value drain = %+v, want full frame", f)
+	}
+	if rep := zero.Snapshot(time.Now(), 180); rep.WindowSeconds != 180 {
+		t.Fatalf("zero-value Snapshot window = %d, want 180", rep.WindowSeconds)
+	}
+
+	var nilLR *LiveRate
+	nilLR.observe(liveNanos(now.Unix()), "m", "claude", "s1", 10, true)
+	if f := nilLR.drain(now); f != nil {
+		t.Fatalf("nil drain = %+v, want nil", f)
+	}
+	if rep := nilLR.Snapshot(now, 180); rep.State != proto.LiveRateStateIdle || rep.WindowSeconds != 180 {
+		t.Fatalf("nil Snapshot = %+v, want idle/180", rep)
+	}
+}
+
+func TestLimiterWaitEdgeCases(t *testing.T) {
+	var nilLim *Limiter
+	if err := nilLim.Wait(context.Background(), 100); err != nil {
+		t.Fatalf("nil Limiter.Wait = %v", err)
+	}
+	for _, rate := range []float64{0, -1, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		l := &Limiter{Rate: rate, Start: time.Now()}
+		if err := l.Wait(context.Background(), 1024); err != nil {
+			t.Fatalf("Limiter(rate=%v).Wait = %v", rate, err)
+		}
+	}
+	l := &Limiter{Rate: 1 << 20, Start: time.Now(), Read: 50}
+	if err := l.Wait(nil, -100); err != nil {
+		t.Fatalf("Limiter.Wait(nil ctx, -100) = %v", err)
+	}
+	if l.Read != 50 {
+		t.Fatalf("negative n modified Read to %d, want 50", l.Read)
+	}
+}
+
+func TestRapidLiveRateBackwardClockRecovery(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		jumpSec := rapid.Int64Range(60, 7200).Draw(rt, "jumpSec")
+		ageSec := rapid.Int64Range(0, proto.LiveRateStateFreshSeconds).Draw(rt, "ageSec")
+		now := liveBase
+		l, clock := newTestLive(t, now)
+		l.observe(liveNanos(now.Unix()-2), "m", "claude", "s1", 10, true)
+
+		*clock = now.Add(-time.Duration(jumpSec) * time.Second)
+		if rep := l.Snapshot(*clock, 180); rep.State != proto.LiveRateStateIdle {
+			rt.Fatalf("before recovery expected idle, got %q", rep.State)
+		}
+		l.observe(liveNanos(clock.Unix()-ageSec), "m", "claude", "s1", 20, true)
+		snapAt := *clock
+		want := proto.LiveRateStateIdle
+		if snapAt.Unix()-alignStart(clock.Unix()-ageSec) <= proto.LiveRateStateFreshSeconds {
+			want = proto.LiveRateStateLive
+		}
+		if rep := l.Snapshot(snapAt, 180); rep.State != want {
+			rt.Fatalf("after backward-clock observe state = %q, want %q (jump=%d age=%d)", rep.State, want, jumpSec, ageSec)
 		}
 	})
 }
