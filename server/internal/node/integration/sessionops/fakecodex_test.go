@@ -3,6 +3,7 @@ package sessionops_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -28,6 +29,14 @@ type appServer struct {
 	interrupts []string // the parameters of each turn/interrupt
 	refusal    any      // the error a turn/interrupt is answered with, nil for none
 	hangsUp    bool     // a turn/interrupt closes the connection instead of an answer
+
+	waits   bool                     // the turn waits for an approval
+	moves   []string                 // each request that puts something into the thread, "method params", in order
+	resumed []string                 // the parameters of each thread/resume
+	skills  []map[string]any         // what skills/list finds
+	says    map[string]any           // by method: the whole answer, {"error": …} or {"result": …}, instead of the usual one
+	drops   map[string]bool          // the methods that close the connection instead of an answer
+	holds   map[string]chan struct{} // the methods answered only once the channel is closed
 }
 
 const thread = "11111111-2222-4333-8444-555555555555"
@@ -64,6 +73,17 @@ func (s *appServer) begin(turn string) {
 	s.n.untilRow("a turn on "+s.name, thread, func(row proto.Session) bool {
 		return row.Capabilities != nil && row.Capabilities.Interrupt
 	})
+}
+
+// end ends the turn, and waits until the manager sees the thread at rest.
+func (s *appServer) end(turn string) {
+	s.n.t.Helper()
+	s.mu.Lock()
+	s.turn = ""
+	socket := s.socket
+	s.mu.Unlock()
+	write(socket, map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": thread, "turn": map[string]any{"id": turn, "status": "completed"}}})
+	s.n.untilRow("the turn's end on "+s.name, thread, func(row proto.Session) bool { return row.Status == proto.StatusDone })
 }
 
 // stop ends the app-server and its connection.
@@ -110,8 +130,22 @@ func (s *appServer) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		answer["id"] = m.ID
+		s.mu.Lock()
+		hold := s.holds[m.Method]
+		s.mu.Unlock()
+		if hold != nil {
+			go func() { <-hold; write(socket, answer) }()
+			continue
+		}
 		write(socket, answer)
 	}
+}
+
+// moved is what was put into the thread.
+func (s *appServer) moved() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.moves)
 }
 
 func (s *appServer) answer(method string, params json.RawMessage) (answer map[string]any, hangUp bool) {
@@ -119,11 +153,32 @@ func (s *appServer) answer(method string, params json.RawMessage) (answer map[st
 	defer s.mu.Unlock()
 	result := map[string]any{}
 	switch method {
+	case "turn/start", "turn/steer", "thread/queue/add", "thread/compact/start":
+		s.moves = append(s.moves, method+" "+string(params))
+	case "thread/resume":
+		s.resumed = append(s.resumed, string(params))
+	}
+	if s.drops[method] {
+		return nil, true
+	}
+	if said, ok := s.says[method].(map[string]any); ok {
+		return maps.Clone(said), false
+	}
+	switch method {
+	case "turn/start":
+		s.turn = "turn-new"
+		result["turn"] = map[string]any{"id": s.turn}
+	case "thread/queue/add":
+		result["queuedSubmission"] = map[string]any{"id": "queued-1"}
+	case "thread/queue/list":
+		result["data"] = []any{}
+	case "skills/list":
+		result["data"] = []any{map[string]any{"cwd": s.n.codexHome, "skills": s.skills, "errors": []any{}}}
 	case "initialize":
 		result["codexHome"] = s.n.codexHome
 	case "thread/loaded/list":
 		result["data"] = []string{thread}
-	case "thread/read":
+	case "thread/read", "thread/resume":
 		var read struct {
 			IncludeTurns bool `json:"includeTurns"`
 		}
@@ -133,7 +188,11 @@ func (s *appServer) answer(method string, params json.RawMessage) (answer map[st
 			row["parentThreadId"] = s.parent
 		}
 		if s.turn != "" {
-			row["status"] = map[string]any{"type": "active", "activeFlags": []string{}}
+			flags := []string{}
+			if s.waits {
+				flags = append(flags, "waitingOnApproval")
+			}
+			row["status"] = map[string]any{"type": "active", "activeFlags": flags}
 			if read.IncludeTurns {
 				row["turns"] = []map[string]any{{"id": s.turn, "status": "inProgress"}}
 			}

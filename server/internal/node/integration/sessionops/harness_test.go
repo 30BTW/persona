@@ -24,8 +24,12 @@ import (
 
 const patience = 20 * time.Second
 
-// TestMain is also the runner of the conversations the node hosts, which it starts as its own program.
+// TestMain is also the runner of the conversations the node hosts, which it starts as its own program, and the process
+// of a plugin the node starts itself (fakecompanion_test.go).
 func TestMain(m *testing.M) {
+	if to := os.Getenv(relayTo); to != "" {
+		os.Exit(relay(to, os.Args[1:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "runner" {
 		if noderunner.Command(context.Background(), os.Args[2:], "test") != nil {
 			os.Exit(1)
@@ -44,6 +48,7 @@ type testNode struct {
 	socket    string              // where a runtime connects
 	drivers   *agentexec.Registry // a resident node's capability registry; nil on a standalone node
 	saved     map[string]any      // the state of each session the manager gives the node when it connects
+	engine    string              // the terminal engine the manager chose; "" is none
 	hangUp    func()              // ends the manager's connection, and with it the node
 	ended     chan struct{}       // closed once the node returned
 
@@ -177,6 +182,9 @@ func (n *testNode) configure(servers ...proto.CodexServer) {
 	n.t.Helper()
 	n.must("node.configure", map[string]any{"engine": "none", "machine_id": "box", "codex": map[string]any{
 		"homes": []string{n.codexHome}, "legacy_home": n.codexHome, "discovery": false, "servers": servers}})
+	if n.engine != "" {
+		n.must("engine.use", map[string]any{"engine": n.engine})
+	}
 	n.must("sessions.list", map[string]any{})
 }
 

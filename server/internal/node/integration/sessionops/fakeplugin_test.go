@@ -1,6 +1,7 @@
 package sessionops_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"maps"
@@ -18,6 +19,9 @@ type plugin struct {
 	caps   map[string]bool // what the hello declares: "start", "send", "interrupt", "close", …
 	many   bool            // names no process in its hello: several of them may be connected at once
 	answer func(c *pluginConn, method string, params json.RawMessage) (any, error)
+
+	instance string // the process its hello names, "" one of its own (many)
+	dataDir  string // the profile its hello names, "" none
 }
 
 // pluginConn is one connection of a plugin to the node.
@@ -39,6 +43,12 @@ func (n *testNode) connect(p plugin) *pluginConn {
 	if err != nil {
 		n.t.Fatal(err)
 	}
+	return n.attach(p, conn)
+}
+
+// attach is connect over a connection that is there already.
+func (n *testNode) attach(p plugin, conn net.Conn) *pluginConn {
+	n.t.Helper()
 	c := &pluginConn{n: n, id: p.id, conn: conn, peer: rpc.New("plugin", conn), got: map[string][]string{}}
 	c.peer.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
 		c.mu.Lock()
@@ -72,7 +82,10 @@ func (c *pluginConn) hello(p plugin) {
 		"driver": proto.DriverDescriptorWire{Version: 1, DisplayName: p.id, RuntimeID: proto.DriverRuntimeID(p.id)},
 	}
 	if !p.many {
-		hello["instance"] = p.id + "-process"
+		hello["instance"] = cmp.Or(p.instance, p.id+"-process")
+	}
+	if p.dataDir != "" {
+		hello["data_dir"] = p.dataDir
 	}
 	ctx, cancel := context.WithTimeout(c.n.ctx, patience)
 	defer cancel()
@@ -88,9 +101,7 @@ func (c *pluginConn) list(sessions ...string) {
 	for _, id := range sessions {
 		rows = append(rows, map[string]any{"session_id": id, "agent": c.id, "status": proto.StatusWorking, "cwd": "/w"})
 	}
-	if err := c.peer.Notify("runtime.sessions", map[string]any{"sessions": rows}); err != nil {
-		c.n.t.Fatal(err)
-	}
+	c.tell("runtime.sessions", map[string]any{"sessions": rows})
 	for _, id := range sessions {
 		c.n.untilRow(id+" in "+c.id, id, func(s proto.Session) bool { return s.Agent == c.id && s.Status == proto.StatusWorking })
 	}
@@ -101,4 +112,19 @@ func (c *pluginConn) asked(method string) []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return slices.Clone(c.got[method])
+}
+
+// tell sends the node an event.
+func (c *pluginConn) tell(event string, params any) {
+	c.n.t.Helper()
+	if err := c.peer.Notify(event, params); err != nil {
+		c.n.t.Fatal(err)
+	}
+}
+
+// lists says that the plugin has one session, in this status and at this version, and waits until the manager sees it.
+func (c *pluginConn) lists(id, status string, rev int64) {
+	c.n.t.Helper()
+	c.tell("runtime.sessions", map[string]any{"sessions": []map[string]any{{"session_id": id, "agent": c.id, "status": status, "cwd": "/w", "rev": rev}}})
+	c.n.untilRow(id+" "+status, id, func(s proto.Session) bool { return s.Agent == c.id && s.Status == status && s.Rev == rev })
 }
