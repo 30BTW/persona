@@ -1,8 +1,10 @@
 package livesnapshot
 
 import (
+	"cmp"
 	"math"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -24,7 +26,7 @@ import (
 // coarse: used percent in steps of 10 until 90, and the time to a reset in whole hours, then whole days from two days.
 
 const (
-	// quotaLimit: the accounts the line names (the fullest first); the rest are counted.
+	// quotaLimit: the accounts the line names (those with current numbers first, the fullest first); the rest are counted.
 	quotaLimit = 6
 	// quotaWhere: the computers or gateways named per account, each cut to quotaWhereRunes.
 	quotaWhere      = 2
@@ -39,6 +41,10 @@ const (
 // Windows that already started over are left out (their numbers belong to the last period), as are accounts with no
 // window left: a prepaid balance or an extension's notice is not an allowance that resets. A stale account keeps its
 // numbers marked stale with when they were read; it is never passed off as current.
+//
+// The order is the line's own, not the panel's, which lists an extension's rows last: accounts with current numbers
+// before stale ones, then by the fullest window shown, then by id. It compares the coarse percentages the line shows and
+// not the order of accounts, which follows exact use: a small change would swap two accounts and send the section again.
 func Quota(accounts []proto.UsageAccount, known bool, now time.Time, loc *time.Location, sources ...any) *prompts.SnapshotQuota {
 	out := &prompts.SnapshotQuota{Guardrails: quotaGuardrails(sources, now)}
 	if !known {
@@ -47,6 +53,12 @@ func Quota(accounts []proto.UsageAccount, known bool, now time.Time, loc *time.L
 		}
 		return out
 	}
+	type quotaRow struct {
+		prompts.SnapshotQuotaAccount
+		id   string
+		used int // the fullest window's, as the line shows it
+	}
+	var rows []quotaRow
 	seen := map[string]bool{}
 	for _, a := range devices.DisplayUsageAccounts(accounts, now) {
 		if a.ID != "" {
@@ -55,13 +67,15 @@ func Quota(accounts []proto.UsageAccount, known bool, now time.Time, loc *time.L
 			}
 			seen[a.ID] = true
 		}
-		row := prompts.SnapshotQuotaAccount{Name: textfmt.Cut(a.Name, quotaNameRunes), Failed: a.Problem != ""}
+		row := quotaRow{id: a.ID}
+		row.Name, row.Failed = textfmt.Cut(a.Name, quotaNameRunes), a.Problem != ""
 		if row.Name == "" {
 			row.Name = textfmt.Cut(a.Provider, quotaNameRunes)
 		}
 		for _, w := range a.Windows {
 			if qw, ok := quotaWindow(w, now, loc); ok {
 				row.Windows = append(row.Windows, qw)
+				row.used = max(row.used, qw.Used)
 			}
 		}
 		if len(row.Windows) == 0 {
@@ -75,12 +89,21 @@ func Quota(accounts []proto.UsageAccount, known bool, now time.Time, loc *time.L
 				row.Where = append(row.Where, textfmt.Cut(w, quotaWhereRunes))
 			}
 		}
-		if len(out.Accounts) == quotaLimit {
-			out.More++
-			continue
-		}
-		out.Accounts = append(out.Accounts, row)
+		rows = append(rows, row)
 	}
+	slices.SortStableFunc(rows, func(a, b quotaRow) int {
+		if a.Stale != b.Stale {
+			if a.Stale {
+				return 1
+			}
+			return -1
+		}
+		return cmp.Or(cmp.Compare(b.used, a.used), cmp.Compare(a.id, b.id))
+	})
+	for _, row := range rows[:min(len(rows), quotaLimit)] {
+		out.Accounts = append(out.Accounts, row.SnapshotQuotaAccount)
+	}
+	out.More = len(rows) - len(out.Accounts)
 	return out
 }
 

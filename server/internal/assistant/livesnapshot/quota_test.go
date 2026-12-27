@@ -3,6 +3,7 @@ package livesnapshot
 import (
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -52,9 +53,9 @@ func TestQuotaLine(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"Claude[MacBook] 5h 20%, resets 12-17 14:40 (1h left); 7d 0%, resets 12-24 02:50 (7d left)",
+		"): Codex Pro[Relay] (last read failed: earlier numbers) 5h 93%, resets 12-17 13:20 (<1h left); 7d 50%",
+		" | Claude[MacBook] 5h 20%, resets 12-17 14:40 (1h left); 7d 0%, resets 12-24 02:50 (7d left)",
 		" | Gemini[MacBook, devbox] (stale: read 12-17 09:50) Gemini Models 7d used up, resets 12-23 12:50 (6d left)",
-		" | Codex Pro[Relay] (last read failed: earlier numbers) 5h 93%, resets 12-17 13:20 (<1h left); 7d 50%",
 	} {
 		if !strings.Contains(line, want) {
 			t.Errorf("missing %q in\n%s", want, line)
@@ -171,5 +172,77 @@ func TestQuotaKeepsWindowsOfOneSource(t *testing.T) {
 	}
 	if want := map[string][]int{"Antigravity · Gemini|": {40}, "Antigravity|Claude and GPT models": {70}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("windows = %v, want %v", got, want)
+	}
+}
+
+// quotaOrder is the accounts' names in the order the line has them, "+n" standing for the rest it only counts.
+func quotaOrder(accounts []proto.UsageAccount, now time.Time) []string {
+	q := Quota(accounts, true, now, time.UTC)
+	var names []string
+	for _, a := range q.Accounts {
+		names = append(names, a.Name)
+	}
+	if q.More > 0 {
+		names = append(names, "+"+strconv.Itoa(q.More))
+	}
+	return names
+}
+
+// The six places go to the fullest accounts with current numbers, whoever reports them. The panel lists an extension's
+// rows, and so a folded Antigravity row, after all others: here they take the place their use gives them.
+func TestQuotaNamesTheFullestFirst(t *testing.T) {
+	now := time.Date(2026, 12, 17, 4, 50, 0, 0, time.UTC)
+	later, over := now.Add(100*time.Hour), now.Add(-time.Minute)
+	account := func(name string, used float64) proto.UsageAccount {
+		return proto.UsageAccount{ID: name, Provider: "codex", Name: name, SampledAt: now,
+			Windows: []proto.UsageWindow{{Label: "7d", WindowMinutes: 10080, UsedPercent: used, ResetsAt: &later}}}
+	}
+	extension := account("Extension", 95)
+	extension.Pass = true
+	stale := account("Stale", 100)
+	stale.Stale = true
+	expired := account("Expired", 99)
+	expired.StaleAt = &over
+	restarted := account("Restarted", 5)
+	restarted.Windows = append(restarted.Windows, proto.UsageWindow{Label: "5h", WindowMinutes: 300, UsedPercent: 100, ResetsAt: &over})
+	seats := []proto.UsageAccount{account("A", 80), account("B", 70), account("C", 60), account("D", 50), account("E", 20), account("F", 10)}
+	agy := snapshottest.AntigravityUsage(now, later) // one row at 40% once folded
+
+	for _, c := range []struct {
+		name     string
+		accounts []proto.UsageAccount
+		want     []string
+	}{
+		{"extension row", slices.Concat(seats, []proto.UsageAccount{extension}), []string{"Extension", "A", "B", "C", "D", "E", "+1"}},
+		{"folded row", slices.Concat(seats, agy), []string{"A", "B", "C", "D", "Antigravity · Gemini", "E", "+1"}},
+		{"stale rows", slices.Concat([]proto.UsageAccount{stale, expired}, seats), []string{"A", "B", "C", "D", "E", "F", "+2"}},
+		{"stale rows with room", slices.Concat([]proto.UsageAccount{stale, expired}, seats[:2]), []string{"A", "B", "Stale", "Expired"}},
+		{"window started over", slices.Concat([]proto.UsageAccount{restarted}, seats), []string{"A", "B", "C", "D", "E", "F", "+1"}},
+	} {
+		if got := quotaOrder(c.accounts, now); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// Use moving within a step leaves the line as it was, order included, although the accounts then arrive in another
+// order: they come sorted by exact use, and folding sorts them again.
+func TestQuotaOrderIsCoarse(t *testing.T) {
+	now := time.Date(2026, 12, 17, 4, 50, 0, 0, time.UTC)
+	later := now.Add(100 * time.Hour)
+	render := func(a, b float64) string {
+		accounts := snapshottest.AntigravityUsage(now, later)
+		for i, used := range []float64{a, b, 80, 70, 60, 50} {
+			name := string(rune('A' + i))
+			accounts = append(accounts, proto.UsageAccount{ID: name, Provider: "codex", Name: "Codex " + name, SampledAt: now,
+				Windows: []proto.UsageWindow{{Label: "7d", WindowMinutes: 10080, UsedPercent: used, ResetsAt: &later}}})
+		}
+		return prompts.RenderSnapshot(prompts.Snapshot{Now: now, Zone: "UTC", Quota: Quota(accounts, true, now, time.UTC)})
+	}
+	if before, after := render(38, 31), render(31, 38); before != after {
+		t.Fatalf("the line changed within a step:\n%s\n%s", before, after)
+	}
+	if before, after := render(38, 31), render(38, 41); before == after {
+		t.Fatal("the line did not change across a step")
 	}
 }
