@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,28 +15,43 @@ import (
 )
 
 var (
-	errToken       = errors.New("Jellyfin rejected the API key; replace it in extension settings")
-	errUnavailable = errors.New("Jellyfin could not be reached; try again later")
-	errNotFound    = errors.New("Jellyfin could not find that media item")
-	errRateLimited = errors.New("Jellyfin rate limit reached; try again later")
+	errToken         = errors.New("Jellyfin rejected the API key; replace it in extension settings")
+	errUnavailable   = errors.New("Jellyfin could not be reached; try again later")
+	errNotFound      = errors.New("Jellyfin could not find that media item")
+	errRateLimited   = errors.New("Jellyfin rate limit reached; try again later")
+	errEmptyResponse = errors.New("Jellyfin returned an empty response")
+	errInvalidJSON   = errors.New("Jellyfin returned invalid JSON")
+	errOversized     = errors.New("Jellyfin returned an oversized response")
+	errNotConfigured = errors.New("Jellyfin API key is not configured")
 )
 
 type client struct {
 	base, token string
 	http        *http.Client
+	// doer is the request executor; http is retained for idle-connection
+	// cleanup and is the default doer in production.
+	doer httpDoer
+}
+
+type httpDoer interface {
+	Do(*http.Request) (*http.Response, error)
 }
 
 func newClient(base, token string) *client {
-	return &client{base: strings.TrimRight(base, "/"), token: strings.TrimSpace(token), http: &http.Client{
+	hc := &http.Client{
 		Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	}
+	return &client{base: strings.TrimRight(base, "/"), token: strings.TrimSpace(token), http: hc, doer: hc}
 }
 
+// do performs one request. Calls that decode into out are reads and fail closed
+// on an empty/null/204 body; write calls pass out=nil and may legitimately
+// return an empty 200/204.
 func (c *client) do(ctx context.Context, method, path string, query url.Values, out any) error {
 	if c.token == "" {
-		return errors.New("Jellyfin API key is not configured")
+		return errNotConfigured
 	}
-	if strings.ContainsAny(c.token, "\",\r\n") {
+	if strings.ContainsAny(c.token, `",`+"\r\n") {
 		return errors.New("Jellyfin API key contains characters that are not allowed")
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, nil)
@@ -49,27 +65,62 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	if query != nil {
 		req.URL.RawQuery = query.Encode()
 	}
-	res, err := c.http.Do(req)
+	doer := c.doer
+	if doer == nil {
+		doer = c.http
+	}
+	res, err := doer.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", errUnavailable, err)
+		// A non-nil response can accompany a transport/redirect error; close
+		// its body so the connection is released instead of leaking.
+		if res != nil && res.Body != nil {
+			_ = res.Body.Close()
+		}
+		if errors.Is(err, context.Canceled) {
+			// Preserve the original cancellation chain so callers can detect it
+			// and avoid polluting lastErr; do not flatten it with %s/%v.
+			return err
+		}
+		return fmt.Errorf("%w: %s", errUnavailable, redactSecrets(err.Error(), c.token))
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
 	if err != nil {
-		return errUnavailable
+		if errors.Is(err, context.Canceled) {
+			return err
+		}
+		return fmt.Errorf("%w: %s", errUnavailable, redactSecrets(err.Error(), c.token))
 	}
 	if len(data) > 4<<20 {
-		return errors.New("Jellyfin returned an oversized response")
+		return errOversized
 	}
+	read := out != nil
 	switch res.StatusCode {
 	case http.StatusOK, http.StatusCreated:
+		trimmed := bytes.TrimSpace(data)
+		if read {
+			if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+				return errEmptyResponse
+			}
+			if err := json.Unmarshal(trimmed, out); err != nil {
+				return errInvalidJSON
+			}
+			return nil
+		}
+		// Writes may return an empty body or a single null.
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			return nil
+		}
 		if out != nil {
-			if err := json.Unmarshal(data, out); err != nil {
-				return errors.New("Jellyfin returned invalid JSON")
+			if err := json.Unmarshal(trimmed, out); err != nil {
+				return errInvalidJSON
 			}
 		}
 		return nil
 	case http.StatusNoContent:
+		if read {
+			return errEmptyResponse
+		}
 		return nil
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return errToken
@@ -96,8 +147,12 @@ func (c *client) currentUser(ctx context.Context) (user, error) {
 // maxQueryChars is the longest search query: the client, the page clip, the tool schema and the page state check use it.
 const maxQueryChars = 200
 
+// maxStartIndex bounds every startIndex accepted from page state, UI actions
+// and tools; the client rejects anything larger as well.
+const maxStartIndex = 1_000_000
+
 func (c *client) items(ctx context.Context, userID, view, query string, start int) (itemPage, error) {
-	if !validMediaID(userID) || start < 0 || start > 1000000 {
+	if !validMediaID(userID) || start < 0 || start > maxStartIndex {
 		return itemPage{}, errors.New("invalid user or start index")
 	}
 	path := "/Items"
@@ -111,8 +166,8 @@ func (c *client) items(ctx context.Context, userID, view, query string, start in
 		q.Set("sortOrder", "Ascending")
 	case "search":
 		query = strings.TrimSpace(query)
-		if query == "" || len([]rune(query)) > maxQueryChars {
-			return itemPage{}, errors.New("search requires at most 200 characters")
+		if query == "" || len([]rune(query)) > maxQueryChars || !validSearchQuery(query) {
+			return itemPage{}, errors.New("search requires at most 200 characters without control characters")
 		}
 		q.Set("searchTerm", query)
 		q.Set("sortBy", "SortName")

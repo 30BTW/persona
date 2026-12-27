@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,42 +26,43 @@ var actionTools = []tool{
 		InputSchema: map[string]any{"type": "object", "required": []string{"item_id", "favorite"}, "properties": map[string]any{"item_id": map[string]any{"type": "string", "minLength": 32, "maxLength": 36}, "favorite": map[string]any{"type": "boolean"}}}},
 }
 
-func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
-	}
-	if dec.More() {
-		return errors.New("invalid arguments: trailing JSON value")
-	}
-	return nil
+type itemsArgs struct {
+	View       string `json:"view"`
+	Query      string `json:"query"`
+	StartIndex int    `json:"start_index"`
+}
+
+type itemArgs struct {
+	ItemID string `json:"item_id"`
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	var in struct {
-		ItemID     string `json:"item_id"`
-		View       string `json:"view"`
-		Query      string `json:"query"`
-		StartIndex int    `json:"start_index"`
-	}
-	if err := decode(raw, &in); err != nil {
-		return "", err
-	}
-	me, err := a.client.currentUser(ctx)
-	if err != nil {
-		return "", err
+	c, _, _ := a.snapshot()
+	if c == nil || c.base == "" || c.token == "" {
+		return "", errNotConfigured
 	}
 	switch name {
 	case "jellyfin_items":
+		var in itemsArgs
+		if err := decodeArgsObject(raw, &in); err != nil {
+			return "", err
+		}
 		if in.View == "" {
 			in.View = "resume"
 		}
-		page, err := a.client.items(ctx, me.ID, in.View, in.Query, in.StartIndex)
-		a.record(err)
+		if in.StartIndex < 0 || in.StartIndex > maxStartIndex {
+			return "", errors.New("start_index is out of range")
+		}
+		if in.View == "search" && !validSearchQuery(in.Query) {
+			return "", errors.New("search requires at most 200 characters without control characters")
+		}
+		me, err := c.currentUser(ctx)
+		if err != nil {
+			a.record(c, err)
+			return "", err
+		}
+		page, err := c.items(ctx, me.ID, in.View, in.Query, in.StartIndex)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
@@ -73,13 +73,22 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if len(page.Items) == 0 {
 			b.WriteString("No media items in this view.\n")
 		}
-		if page.StartIndex+len(page.Items) < page.TotalRecordCount {
-			fmt.Fprintf(&b, "Next start index: %d\n", page.StartIndex+len(page.Items))
+		if next := page.StartIndex + len(page.Items); next <= maxStartIndex && next < page.TotalRecordCount {
+			fmt.Fprintf(&b, "Next start index: %d\n", next)
 		}
 		return clipText(b.String(), 90000), nil
 	case "jellyfin_item":
-		item, err := a.client.item(ctx, me.ID, in.ItemID)
-		a.record(err)
+		var in itemArgs
+		if err := decodeArgsObject(raw, &in); err != nil {
+			return "", err
+		}
+		me, err := c.currentUser(ctx)
+		if err != nil {
+			a.record(c, err)
+			return "", err
+		}
+		item, err := c.item(ctx, me.ID, in.ItemID)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}

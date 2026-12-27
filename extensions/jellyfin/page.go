@@ -23,9 +23,23 @@ type pageState struct {
 	DraftID    string `json:"d,omitempty"`
 }
 
+func validMode(mode string) bool {
+	return mode == "" || mode == "detail"
+}
+
+func validView(view string) bool {
+	return view == "" || view == "resume" || view == "favorites" || view == "search"
+}
+
 func readState(r *ext.UIRequest) (pageState, error) {
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || st.StartIndex < 0 || len([]rune(st.Query)) > maxQueryChars || len(st.ItemID) > 64 || len(st.DraftID) > 128 || len(st.Mode) > 30 || len(st.View) > 30 {
+	if err := r.DecodeState(&st); err != nil ||
+		!validMode(st.Mode) ||
+		!validView(st.View) ||
+		st.StartIndex < 0 || st.StartIndex > maxStartIndex ||
+		!validSearchQuery(st.Query) ||
+		len(st.ItemID) > 64 || (st.ItemID != "" && !validMediaID(st.ItemID)) ||
+		!validDraftID(st.DraftID) {
 		return pageState{}, errors.New("invalid page state")
 	}
 	return st, nil
@@ -51,17 +65,22 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 		st.View, st.StartIndex = r.Values["view"], 0
 	case "search":
-		st.Query, st.StartIndex = strings.TrimSpace(clipText(r.Values["q"], maxQueryChars)), 0
+		st.Query = strings.TrimSpace(clipText(r.Values["q"], maxQueryChars))
+		if !validSearchQuery(st.Query) {
+			return nil, errors.New("invalid search query")
+		}
+		st.StartIndex = 0
 		if st.Query == "" {
 			st.View = "resume"
 		} else {
 			st.View = "search"
 		}
 	case "more":
-		st.StartIndex, err = strconv.Atoi(r.Values["start_index"])
-		if err != nil || st.StartIndex <= 0 {
+		next, err := strconv.Atoi(r.Values["start_index"])
+		if err != nil || next <= 0 || next > maxStartIndex {
 			return nil, errors.New("invalid start index")
 		}
+		st.StartIndex = next
 	case "detail":
 		if !validMediaID(r.Values["id"]) {
 			return nil, errors.New("invalid media item ID")
@@ -70,15 +89,15 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	case "back":
 		st.Mode, st.ItemID, st.DraftID = "", "", ""
 	case "favorite":
-		if st.Mode != "detail" || !validMediaID(st.ItemID) || st.DraftID == "" {
-			return nil, errors.New("a favorite draft is required")
+		if st.Mode != "detail" || !validMediaID(st.ItemID) || st.DraftID == "" || !validDraftID(st.DraftID) {
+			return nil, errors.New("a valid favorite draft is required")
 		}
 		favorite, err := strconv.ParseBool(r.Values["favorite"])
 		if err != nil {
 			return nil, errors.New("invalid favorite value")
 		}
 		raw, _ := json.Marshal(favoriteArgs{ItemID: st.ItemID, Favorite: &favorite})
-		out, err := a.doAction(ctx, "ui-favorite:"+st.DraftID, "jellyfin_set_favorite", raw)
+		out, err := a.doAction(ctx, uiFavoritePrefix+st.DraftID, "jellyfin_set_favorite", raw)
 		if err != nil {
 			return nil, err
 		}
@@ -90,21 +109,49 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	return &wire.ActionResult{View: v}, err
 }
 
-const maxViewRecords = 250
+const (
+	maxViewRecords = 250
+	// collectPageSize matches the client's fixed limit per Jellyfin page.
+	collectPageSize = 30
+	// maxCollectPages bounds requests even when a server keeps returning
+	// overlapping pages or ignores the cursor.
+	maxCollectPages = 20
+)
 
-// collectItems reads the batches from the start through the one at start so that Load more answers the whole list,
-// longer. It stops at maxViewRecords to keep the view within the SDK's component limit, and reports whether another
-// batch can be loaded and where it starts.
-func (a *app) collectItems(ctx context.Context, userID, view, query string, start int) ([]mediaItem, int, bool, error) {
-	var out []mediaItem
+// collectItems reads the batches from the start through the one at start so
+// Load more answers the whole list. It stops at maxViewRecords or
+// maxCollectPages, and early on an empty page, a non-advancing server cursor or
+// a wholly duplicate page. truncated reports that records beyond the cap were
+// not shown; more reports whether another batch can still be loaded.
+func (a *app) collectItems(ctx context.Context, c *client, userID, view, query string, start int) (items []mediaItem, next int, truncated bool, more bool, err error) {
+	if start < 0 {
+		start = 0
+	}
+	if start > maxStartIndex {
+		start = maxStartIndex
+	}
 	seen := map[string]bool{}
-	next, more := 0, false
-	for pos := 0; len(out) < maxViewRecords; pos = next {
-		page, err := a.client.items(ctx, userID, view, query, pos)
-		if err != nil {
-			return nil, 0, false, err
+	var out []mediaItem
+	pos := 0
+	total := 0
+	pages := 0
+	canMore := false
+	for len(out) < maxViewRecords && pages < maxCollectPages {
+		requestPos := pos
+		batch, callErr := c.items(ctx, userID, view, query, requestPos)
+		if callErr != nil {
+			return nil, 0, false, false, callErr
 		}
-		for _, item := range page.Items {
+		pages++
+		if len(batch.Items) == 0 {
+			// Do not carry the previous page's canMore into a dead More.
+			canMore = false
+			break
+		}
+		total = batch.TotalRecordCount
+		canMore = batch.StartIndex+len(batch.Items) < total
+		newCount := 0
+		for _, item := range batch.Items {
 			if item.ID != "" {
 				if seen[item.ID] {
 					continue
@@ -112,31 +159,53 @@ func (a *app) collectItems(ctx context.Context, userID, view, query string, star
 				seen[item.ID] = true
 			}
 			out = append(out, item)
+			newCount++
 		}
-		next = pos + len(page.Items)
-		more = len(page.Items) > 0 && next < page.TotalRecordCount
-		if !more || pos >= start {
+		next = requestPos + len(batch.Items)
+		// A server-reported cursor that does not advance means the same page
+		// would be requested forever; stop and hide More.
+		if batch.StartIndex != requestPos {
+			truncated = true
+			break
+		}
+		if newCount == 0 || next <= requestPos {
+			truncated = true
+			break
+		}
+		pos = next
+		if next >= total || requestPos >= start {
 			break
 		}
 	}
 	if len(out) > maxViewRecords {
 		out = out[:maxViewRecords]
+		truncated = true
 	}
-	return out, next, more && len(out) < maxViewRecords, nil
+	hitRecordCap := len(out) >= maxViewRecords
+	hitPageCap := pages >= maxCollectPages
+	hitStartCap := pos > maxStartIndex
+	capped := hitRecordCap || hitPageCap || hitStartCap
+	if canMore && capped {
+		truncated = true
+	}
+	more = canMore && !truncated && !capped
+	return out, pos, truncated, more, nil
 }
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
+	c, _, _ := a.snapshot()
 	t := textsFor(r.Locale)
-	if a.client.base == "" || a.client.token == "" {
+	if c == nil || c.base == "" || c.token == "" {
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
 	}
-	me, err := a.client.currentUser(ctx)
+	me, err := c.currentUser(ctx)
 	if err != nil {
+		a.record(c, err)
 		return nil, err
 	}
 	if st.Mode == "detail" {
-		item, err := a.client.item(ctx, me.ID, st.ItemID)
-		a.record(err)
+		item, err := c.item(ctx, me.ID, st.ItemID)
+		a.record(c, err)
 		if err != nil {
 			return nil, err
 		}
@@ -149,32 +218,43 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if st.View == "" {
 		st.View = "resume"
 	}
-	if st.View != "resume" && st.View != "favorites" && st.View != "search" {
-		return nil, errors.New("invalid media view")
-	}
 	var items []mediaItem
 	var next int
-	var more bool
+	var truncated, more bool
 	if st.View != "search" || strings.TrimSpace(st.Query) != "" {
-		items, next, more, err = a.collectItems(ctx, me.ID, st.View, st.Query, st.StartIndex)
-		a.record(err)
+		items, next, truncated, more, err = a.collectItems(ctx, c, me.ID, st.View, st.Query, st.StartIndex)
+		a.record(c, err)
 		if err != nil {
 			return nil, err
 		}
 	}
 	v := &wire.View{Title: t.watching, State: ext.EncodeState(st), Search: &wire.Search{Placeholder: t.search, Value: st.Query, Action: wire.Action{ID: "search"}}, Filter: &wire.Filter{Name: "view", Title: t.watching, Value: st.View, Action: wire.Action{ID: "view"}, Choices: []wire.Choice{{Value: "resume", Title: t.resume}, {Value: "favorites", Title: t.favorites}, {Value: "search", Title: t.searchView}}}}
 	section := wire.Section{Title: t.items}
+	shown := 0
 	for _, item := range items {
 		if !validMediaID(item.ID) || item.Name == "" {
 			continue
 		}
+		if shown >= maxViewRecords {
+			break
+		}
+		shown++
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "item-" + item.ID, Title: clipText(item.Name, 1800), Subtitle: clipText(fmt.Sprintf("%s · %.0f%% · %s", item.Type, item.UserData.PlayedPercentage, item.SeriesName), 1800), Action: &wire.Action{ID: "detail", Values: map[string]string{"id": item.ID}}})
 	}
-	if len(section.Items) == 0 {
+	if shown == 0 {
+		// Keep the plain empty title; the count-free truncation explanation is a
+		// footer, not the empty-state title.
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noItems})
 	}
+	if truncated {
+		if shown > 0 {
+			section.Footer = clipText(fmt.Sprintf(t.listTruncated, shown), 1800)
+		} else {
+			section.Footer = clipText(t.listTruncatedEmpty, 1800)
+		}
+	}
 	if more {
-		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more", Values: map[string]string{"start_index": fmt.Sprint(next)}}}
+		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more", Values: map[string]string{"start_index": strconv.Itoa(next)}}}
 	}
 	v.Sections = []wire.Section{section}
 	return v, nil
