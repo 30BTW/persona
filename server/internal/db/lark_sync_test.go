@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -216,6 +217,141 @@ func TestLarkSyncIndexMergesAcrossBindings(t *testing.T) {
 	got, _ = d.LarkSyncIndex(ctx, []string{doc})
 	if r := got[doc]; r.BodyHash != "other" || r.Kind != "doc" || len(r.Sources) != 5 {
 		t.Fatalf("same revision, new body: %+v", r)
+	}
+}
+
+// Two bindings adding the same new key at once both keep their source, and the newest revision stays, whichever commits
+// first. The second commit starts while the first one's row is not visible yet, so it finds no row to lock.
+func TestLarkSyncIndexMergesConcurrentNewKeys(t *testing.T) {
+	doc := larksyncwire.KeyDoc + "dox1"
+	rec := func(binding string, revision int64) []larksyncwire.IndexRecord {
+		return []larksyncwire.IndexRecord{{Key: doc, Kind: "doc", Revision: revision, BodyHash: "h-" + binding,
+			Sources: []larksyncwire.SourceRef{larkRef(binding, "drive")}}}
+	}
+	for _, c := range []struct {
+		name          string
+		first, second int64
+		hash          string
+	}{{"newer second", 3, 5, "h-b2"}, {"older second", 5, 3, "h-b1"}} {
+		t.Run(c.name, func(t *testing.T) {
+			d := openSyncTables(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			first, err := d.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer first.Rollback(context.Background())
+			if err := mergeLarkSyncIndex(ctx, first, rec("b1", c.first)); err != nil {
+				t.Fatal(err)
+			}
+			second, err := d.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer second.Rollback(context.Background())
+			var pid int
+			if err := second.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				err := mergeLarkSyncIndex(ctx, second, rec("b2", c.second))
+				if err == nil {
+					err = second.Commit(ctx)
+				}
+				done <- err
+			}()
+			for waiting := false; !waiting; {
+				select {
+				case err := <-done:
+					t.Fatalf("the second commit did not wait for the first: %v", err)
+				case <-time.After(5 * time.Millisecond):
+				}
+				if err := d.pool.QueryRow(ctx, `SELECT cardinality(pg_blocking_pids($1)) > 0`, pid).Scan(&waiting); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := first.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			got, err := d.LarkSyncIndex(ctx, []string{doc})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := got[doc]
+			if len(r.Sources) != 2 || r.Sources[0].Binding != "b1" || r.Sources[1].Binding != "b2" {
+				t.Errorf("sources: %+v, want b1 and b2", r.Sources)
+			}
+			if r.Revision != 5 || r.BodyHash != c.hash || r.Kind != "doc" {
+				t.Errorf("record: %+v, want revision 5 with body %s", r, c.hash)
+			}
+		})
+	}
+}
+
+// Commits whose keys overlap, some stored before and some new to all of them, finish without a deadlock and keep every
+// source. The transactions are open before they start together, so they do meet.
+func TestLarkSyncIndexOverlappingCommits(t *testing.T) {
+	d := openSyncTables(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	const rounds, keys, writers = 5, 300, 4
+	for round := range rounds {
+		key := func(i int) string { return fmt.Sprintf("%sdox%d-%03d", larksyncwire.KeyDoc, round, i) }
+		recs := func(binding string, step int) []larksyncwire.IndexRecord {
+			var out []larksyncwire.IndexRecord
+			for i := 0; i < keys; i += step {
+				out = append(out, larksyncwire.IndexRecord{Key: key(i), Kind: "doc", Revision: 1, BodyHash: "h",
+					Sources: []larksyncwire.SourceRef{larkRef(binding, "drive")}})
+			}
+			return out
+		}
+		if err := d.PutLarkSyncIndex(ctx, recs("b0", 3)); err != nil {
+			t.Fatal(err)
+		}
+		start, errs := make(chan struct{}), make(chan error, writers)
+		for w := range writers {
+			tx, err := d.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(context.Background())
+			go func() {
+				<-start
+				err := mergeLarkSyncIndex(ctx, tx, recs(fmt.Sprintf("b%d", w+1), 1))
+				if err == nil {
+					err = tx.Commit(ctx)
+				}
+				errs <- err
+			}()
+		}
+		close(start)
+		for range writers {
+			if err := <-errs; err != nil {
+				t.Fatal(err)
+			}
+		}
+		all := make([]string, keys)
+		for i := range all {
+			all[i] = key(i)
+		}
+		got, err := d.LarkSyncIndex(ctx, all)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, k := range all {
+			want := writers
+			if i%3 == 0 {
+				want++
+			}
+			if len(got[k].Sources) != want {
+				t.Fatalf("round %d: %s has %d sources, want %d", round, k, len(got[k].Sources), want)
+			}
+		}
 	}
 }
 

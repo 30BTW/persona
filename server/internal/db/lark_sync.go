@@ -132,7 +132,10 @@ func (d *DB) CommitLarkSyncRun(ctx context.Context, binding string, cursors map[
 
 // mergeLarkSyncIndex writes recs over the index rows of their keys, locked for the transaction: the sources are
 // merged (larksyncwire.MergeSources) and the revision and body hash only ever move forward (larksyncwire.Decide), so
-// two bindings committing the same content in either order end with the newest revision and both sources.
+// two bindings committing the same content in either order end with the newest revision and both sources. A key without
+// a row has nothing to lock, so its row is inserted first: of two transactions adding one key, the second waits there for
+// the first to end and then merges into what it wrote. New keys, then stored ones, each in key order, so commits that
+// overlap never wait for each other in a circle.
 func mergeLarkSyncIndex(ctx context.Context, tx pgx.Tx, recs []larksyncwire.IndexRecord) error {
 	if len(recs) == 0 {
 		return nil
@@ -152,6 +155,19 @@ func mergeLarkSyncIndex(ctx context.Context, tx pgx.Tx, recs []larksyncwire.Inde
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	added, err := tx.Query(ctx, `INSERT INTO lark_sync_index (canonical_key) SELECT k FROM unnest($1::text[]) AS k ORDER BY k
+		ON CONFLICT (canonical_key) DO NOTHING RETURNING canonical_key`, keys)
+	if err != nil {
+		return err
+	}
+	fresh, err := pgx.CollectRows(added, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	isNew := make(map[string]bool, len(fresh))
+	for _, k := range fresh {
+		isNew[k] = true
+	}
 	rows, err := tx.Query(ctx, `SELECT canonical_key, kind, revision, body_hash, sources, updated_at
 		FROM lark_sync_index WHERE canonical_key = ANY($1) ORDER BY canonical_key FOR UPDATE`, keys)
 	if err != nil {
@@ -171,8 +187,7 @@ func mergeLarkSyncIndex(ctx context.Context, tx pgx.Tx, recs []larksyncwire.Inde
 		return err
 	}
 	for _, k := range keys {
-		have, ok := old[k]
-		r := mergeLarkSyncRecord(have, ok, byKey[k])
+		r := mergeLarkSyncRecord(old[k], !isNew[k], byKey[k])
 		sources, err := marshalSettingJSONB("lark_sync_index "+k, r.Sources) // jsonb too: no U+0000 (CommitLarkSyncRun)
 		if err != nil {
 			return err
@@ -180,10 +195,8 @@ func mergeLarkSyncIndex(ctx context.Context, tx pgx.Tx, recs []larksyncwire.Inde
 		if r.Sources == nil {
 			sources = []byte(`[]`)
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO lark_sync_index (canonical_key, kind, revision, body_hash, sources, updated_at)
-			VALUES ($1, $2, $3, $4, $5, now())
-			ON CONFLICT (canonical_key) DO UPDATE SET kind = EXCLUDED.kind, revision = EXCLUDED.revision,
-				body_hash = EXCLUDED.body_hash, sources = EXCLUDED.sources, updated_at = now()`,
+		if _, err := tx.Exec(ctx, `UPDATE lark_sync_index SET kind = $2, revision = $3, body_hash = $4, sources = $5,
+			updated_at = now() WHERE canonical_key = $1`,
 			r.Key, r.Kind, r.Revision, r.BodyHash, sources); err != nil {
 			return err
 		}
