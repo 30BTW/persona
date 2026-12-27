@@ -53,7 +53,9 @@ func (s *service) call(ctx context.Context, p wire.MCPToolCallParams) (wire.MCPT
 	name := string(p.Contribution)
 	var result any
 	var err error
-	if name == seriesTool || name == seriesCalendarTool {
+	if name == busyTool {
+		result, err = convertBusy(ctx, p.Args)
+	} else if name == seriesTool || name == seriesCalendarTool {
 		result, err = calculateSeries(ctx, name, p.Args, s.now())
 	} else {
 		result, err = calculate(ctx, name, p.Args, s.now())
@@ -88,7 +90,7 @@ func program(now func() time.Time) ext.Program {
 	return ext.Program{
 		ID: about.ID, Version: about.Version, Manifest: manifest, Init: svc.init,
 		Namespaces: map[string]ext.Handler{
-			ext.MCPToolsNamespace: ext.Methods{"call": ext.Method(svc.call)}.For(findTool, checkTool, calendarTool, seriesTool, seriesCalendarTool),
+			ext.MCPToolsNamespace: ext.Methods{"call": ext.Method(svc.call)}.For(findTool, checkTool, calendarTool, seriesTool, seriesCalendarTool, busyTool),
 		},
 	}
 }

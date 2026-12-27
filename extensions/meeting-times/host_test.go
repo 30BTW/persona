@@ -107,7 +107,7 @@ func TestMeetingToolMetadataMatchesThePackagedProgram(t *testing.T) {
 		len(prog.Namespaces) != 1 || len(prog.UI) != 0 {
 		t.Fatal("unexpected privileges or version", runtime)
 	}
-	expected := []string{findTool, checkTool, calendarTool, seriesTool, seriesCalendarTool}
+	expected := []string{findTool, checkTool, calendarTool, seriesTool, seriesCalendarTool, busyTool}
 	if len(runtime.Contributes.Tools) != len(expected) {
 		t.Fatal(runtime.Contributes)
 	}
@@ -119,6 +119,12 @@ func TestMeetingToolMetadataMatchesThePackagedProgram(t *testing.T) {
 		fields := tool.Input["properties"].(map[string]any)
 		if i == 0 {
 			participants = fields["participants"]
+		}
+		if tool.ID == busyTool {
+			if fields["participants"] != nil || fields["icalendar"] == nil || fields["zone"] == nil || fields["from"] == nil {
+				t.Fatal("missing calendar import fields", fields)
+			}
+			continue
 		}
 		if !reflect.DeepEqual(participants, fields["participants"]) {
 			t.Fatal("input schedules differ", tool.ID)
@@ -136,7 +142,7 @@ func TestMeetingRefusalsUseTheCurrentLanguageAndOmitPrivateLabels(t *testing.T) 
 		if err := json.Unmarshal(data, &labels); err != nil {
 			t.Fatal(err)
 		}
-		for _, code := range []error{errInput, errWindow, errZone, errInstant, errSelection, errScope, errSeries, errSeriesSelection} {
+		for _, code := range []error{errInput, errWindow, errZone, errInstant, errSelection, errScope, errSeries, errSeriesSelection, errBusyFormat, errBusyLimit, errBusySeries, errBusyClock, errBusyRange} {
 			if labels[code.Error()] == "" {
 				t.Error(lang, code)
 			}

@@ -253,6 +253,12 @@
   starts for the same date. Validate the full set of chosen instants
   before writing any events and reject two choices for one date.
 
+- A published free/busy range can be shorter than the dates someone
+  wants to check (#45279). Count the union of publication windows
+  separately from the time occupied. A local calendar day can differ
+  from 24 elapsed hours. Never return a truncated participant after the
+  merged interval count exceeds the planner limit.
+
 - A trip plan just outside a search date can still consume transfer time (#45124).
   Apply the connection allowance on the timeline before clipping to local hours.
   Merge nested bookings before measuring gaps and preserve both offsets when a

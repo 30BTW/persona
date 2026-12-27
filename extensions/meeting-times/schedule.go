@@ -15,15 +15,16 @@ import (
 )
 
 const (
-	findTool     = "meetingtimes_find"
-	checkTool    = "meetingtimes_check"
-	calendarTool = "meetingtimes_calendar"
-	maxArguments = 48 << 10
-	maxPeople    = 8
-	maxDates     = 14
-	maxMinutes   = 240
-	maxChoices   = 5
-	marginLimit  = 120
+	findTool       = "meetingtimes_find"
+	checkTool      = "meetingtimes_check"
+	calendarTool   = "meetingtimes_calendar"
+	maxArguments   = 48 << 10
+	maxPeople      = 8
+	maxBusyPeriods = 16
+	maxDates       = 14
+	maxMinutes     = 240
+	maxChoices     = 5
+	marginLimit    = 120
 )
 
 var (
@@ -121,7 +122,11 @@ func shape(d *json.Decoder, depth int) (map[string]bool, error) {
 }
 
 func decodeInput(raw []byte, target any) (map[string]bool, error) {
-	if len(raw) == 0 || len(raw) > maxArguments || !utf8.Valid(raw) {
+	return decodeBoundedInput(raw, target, maxArguments)
+}
+
+func decodeBoundedInput(raw []byte, target any, limit int) (map[string]bool, error) {
+	if len(raw) == 0 || len(raw) > limit || !utf8.Valid(raw) {
 		return nil, errInput
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -237,17 +242,24 @@ func effectiveHours(hours []window) []window {
 	return hours
 }
 
+func namedZone(name string) (*time.Location, error) {
+	if len(name) > 96 || name != "UTC" && !zonePattern.MatchString(name) || strings.HasPrefix(name, "right/") || strings.HasPrefix(name, "posix/") {
+		return nil, errZone
+	}
+	zone, err := time.LoadLocation(name)
+	if err != nil {
+		return nil, errZone
+	}
+	return zone, nil
+}
+
 func compile(p participant) (schedule, error) {
 	var none schedule
-	if len(p.Zone) > 96 || p.Zone != "UTC" && !zonePattern.MatchString(p.Zone) ||
-		strings.HasPrefix(p.Zone, "right/") || strings.HasPrefix(p.Zone, "posix/") {
-		return none, errZone
-	}
-	zone, err := time.LoadLocation(p.Zone)
+	zone, err := namedZone(p.Zone)
 	if err != nil {
-		return none, errZone
+		return none, err
 	}
-	if !labelOK(p.Label, 32) || len(p.Busy) > 16 || len(p.DaysOff) > 28 {
+	if !labelOK(p.Label, 32) || len(p.Busy) > maxBusyPeriods || len(p.DaysOff) > 28 {
 		return none, errInput
 	}
 	result := schedule{zone: zone, label: p.Label, off: map[int]bool{}}

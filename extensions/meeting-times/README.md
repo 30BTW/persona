@@ -189,9 +189,75 @@ does not generate additional occurrences, send invitations or keep later
 edits in sync. The file excludes the schedules and participant labels.
 Review the event title before sharing the file.
 
+## Bring busy times from a calendar
+
+Ask Assistant “Use this calendar export to check my busy times in Paris
+next week.” Supply only text you are comfortable sharing with Assistant.
+A free/busy export can avoid sharing private event descriptions. Use
+`meetingtimes_import_busy` with a single iCalendar 2.0 document, the
+participant's time zone and their first local date. For example
+
+```json
+{
+  "zone": "Europe/Paris",
+  "from": "2028-03-06",
+  "days": 7,
+  "icalendar": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VFREEBUSY\r\nDTSTART:20280305T230000Z\r\nDTEND:20280312T230000Z\r\nFREEBUSY:20280306T100000Z/PT1H\r\nEND:VFREEBUSY\r\nEND:VCALENDAR\r\n"
+}
+```
+
+The response contains a `participant` with the chosen time zone and UTC
+busy periods. The example reserves 11:00–12:00 on Monday in Paris. Use
+the result for that person in a meeting search, check or series within
+the selected dates. Keep any other working hours, days off and existing
+conflicts when putting the schedules together. Check extra dates when a
+meeting could run past the end of the supplied range.
+
+### Read the boundaries
+
+- Check 1–14 consecutive dates, default 7. `window_minutes` reflects
+  the actual local day lengths. `published_window_minutes` counts the
+  union of declared free/busy windows inside that range. If the published
+  windows cover only part of it, `free_busy_window_incomplete` is true.
+  An event list by itself cannot establish a complete view of someone's
+  availability. A free period never cancels a conflicting event.
+- Occupied intervals are clipped to the selected range and rounded out
+  to whole minutes. Overlapping and adjacent periods count once.
+  `busy_minutes` is their combined length. If you explicitly request
+  `join_gap_minutes` from 1 to 60, short gaps also become unavailable.
+  `additional_minutes` counts that extra time. The default is 0.
+- More than 16 remaining intervals produces `too_many_intervals` and
+  no participant. Shorten the date range or explicitly allow joining
+  gaps. The tool never discards a conflicting period to make a list fit.
+
+### What the converter accepts
+
+The reader supports [iCalendar events and free/busy data](https://www.rfc-editor.org/rfc/rfc5545.html).
+A timed event can use UTC, a named IANA zone or a floating clock time in
+the participant's zone. Floating events are counted. A date-only end is
+exclusive. Without an end or duration, a date occupies one local day and
+a timed event occupies no time. Durations can use calendar days or weeks
+and elapsed hours, minutes and seconds, up to 366 days. A canceled or
+transparent event does not block time. Tentative events do.
+
+Free/busy periods use UTC. Supply a calendar export, a publication or a
+free/busy reply. Export repeating events as individual occurrences first.
+The reader rejects incomplete or ambiguous input, recurring rules and
+exceptions, repeated event identifiers, nonexistent or repeated wall
+times, and unsupported components. Use UTC for ambiguous clock readings.
+Embedded time zone definitions do not override the installed time zone
+database.
+
+One request accepts up to 64 KiB of decoded calendar text, 128 events
+and free/busy components combined, 256 published periods and 16 named
+zones including the participant's. The limits are 4,096 physical lines
+and 8 KiB per unfolded line. The converter neither reads files nor opens
+links. It does not store the document or return event text, IDs, alarms,
+attendees or locations.
+
 ## Integration
 
-This standalone package uses five read-only Assistant tools and starts on
+This standalone package uses six read-only Assistant tools and starts on
 demand. It requires no settings, account, network access or storage. Weekly
 Review's own appointment flow remains independent. Install Meeting Times from
 the Persona extension marketplace when available.

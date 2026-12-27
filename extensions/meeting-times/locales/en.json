@@ -6,5 +6,10 @@
   "selection": "Check the time again and select a future match with its preview and an event title.",
   "scope": "The meeting time could not be checked. Try again.",
   "series": "Check the organizer date and time, 2–12 occurrences, a 1–4 week interval and up to 180 minutes of flexibility in 15-minute steps.",
-  "series_selection": "Review the series again. Add a title and choose one future option per included date, with the exact time and offset."
+  "series_selection": "Review the series again. Add a title and choose one future option per included date, with the exact time and offset.",
+  "busy_format": "Provide one complete iCalendar 2.0 document with concrete events or published free/busy periods.",
+  "busy_limit": "Use up to 64 KiB of calendar text, 128 components and 256 published periods. Try a shorter export.",
+  "busy_recurrence": "Export individual occurrences first. Recurrence rules, exceptions and repeated event IDs cannot be used directly.",
+  "busy_clock": "A local date or time is missing or repeated. Supply timed events in UTC and check the selected time zone.",
+  "busy_range": "Choose a valid first date, 1–14 calendar days and an optional gap of up to 60 minutes."
 }
