@@ -2,6 +2,7 @@ package askround
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -144,6 +145,10 @@ func TestRoutineReportBoundToOriginalAsk(t *testing.T) {
 	row := AskTodo{TodoID: "todo_ask_old", MachineID: "m", SessionID: "old", AskedAt: now.Add(-8 * 24 * time.Hour)}
 	h := &askBookHost{store: &platformtest.MemStore{}}
 	b := &AskTodoBook{loaded: true, list: []AskTodo{row}}
+	_, err := RecordCheck(t.Context(), h, b, "m", "old", string(row.TodoID), []byte(`{"id":"todo_ask_old","ask_valid":"first report"}`), now.Add(-25*time.Hour), func() {}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	report := func(prior *AskTodo) error {
 		_, err := RecordCheck(t.Context(), h, b, "m", "next", string(row.TodoID), []byte(`{"id":"todo_ask_old","ask_unknown":"source unavailable"}`), now, func() {}, prior)
 		return err
@@ -160,8 +165,13 @@ func TestRoutineReportBoundToOriginalAsk(t *testing.T) {
 		t.Fatal("stale report overwrote a fresh result")
 	}
 	after, ok := FindAskTodoRecord(t.Context(), h, &AskTodoBook{}, string(row.TodoID))
-	if !ok || after.Recheck == nil || after.SessionID != row.SessionID || !after.AnsweredAt.IsZero() || !after.AskerClosedAt.IsZero() ||
-		after.CheckNote("m", "next", false) != "" {
+	if !ok || after.Recheck == nil || after.Recheck.Basis != "first report" || after.SessionID != row.SessionID || !after.AnsweredAt.IsZero() || !after.AskerClosedAt.IsZero() ||
+		!after.SourceCheck(nil).At.Equal(now) || after.CheckNote("other", "next", false) != "" || after.CheckNote("m", "next", true) != "" || after.CheckNote("m", "third", false) != "" {
 		t.Fatal("handoff changed ownership, exposed a note, or lost the result")
+	}
+	old, next := after.CheckNote("m", "old", false), after.CheckNote("m", "next", false)
+	if !strings.Contains(old, "first report") || strings.Contains(old, "source unavailable") ||
+		!strings.Contains(next, "source unavailable") || strings.Contains(next, "first report") {
+		t.Fatal("private notes crossed reporter boundaries")
 	}
 }

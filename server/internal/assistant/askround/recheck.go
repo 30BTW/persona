@@ -13,12 +13,20 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/askround/askroundwire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
+
+func (a AskTodo) latestCheck() *askroundwire.AskRecheck {
+	if r := a.RoutineCheck; r != nil && (a.Recheck == nil || r.At.After(a.Recheck.At)) {
+		return r
+	}
+	return a.Recheck
+}
 
 // SourceCheck drops the private basis and any report predating the
 // owner's reopening of this question.
 func (a AskTodo) SourceCheck(reopened *time.Time) assistantwire.DecisionCheck {
-	c := a.Recheck
+	c := a.latestCheck()
 	if c == nil || c.At.IsZero() || c.At.Before(a.AskedAt) || !a.AskerClosedAt.IsZero() || reopened != nil && !c.At.After(*reopened) || strings.TrimSpace(c.Basis) == "" {
 		return assistantwire.DecisionCheck{}
 	}
@@ -43,10 +51,20 @@ func (a AskTodo) asker(machine, self string) bool {
 // CheckNote is private to the caller that recorded the source check. Do not
 // copy source material into the shared snapshot or the owner's original notes.
 func (a AskTodo) CheckNote(machine, self string, outward bool) string {
-	if outward || a.Recheck == nil || !a.asker(machine, self) {
+	if outward || self == "" || machine == "" || string(a.MachineID) != machine {
 		return ""
 	}
-	return fmt.Sprintf("asker source check (%s): %s, %q\n", a.Recheck.At.UTC().Format(time.RFC3339), a.Recheck.Outcome, a.Recheck.Basis)
+	c := a.Recheck
+	if !a.asker(machine, self) {
+		c = a.RoutineCheck
+		if c == nil || string(c.Reporter) != self {
+			return ""
+		}
+	}
+	if c == nil {
+		return ""
+	}
+	return fmt.Sprintf("asker source check (%s): %s, %q\n", c.At.UTC().Format(time.RFC3339), c.Outcome, c.Basis)
 }
 
 func parseCheck(raw json.RawMessage, now time.Time) (*askroundwire.AskRecheck, error) {
@@ -97,18 +115,23 @@ func RecordCheck(ctx context.Context, h checkHost, b *AskTodoBook, machine, self
 		return "", errors.New("only the asking conversation can record a question check")
 	}
 	a := b.list[i]
-	if !a.asker(machine, self) && (prior == nil || prior.TodoID != a.TodoID || prior.SessionID != a.SessionID ||
+	if !a.asker(machine, self) && (machine == "" || self == "" || machine != string(a.MachineID) || prior == nil || prior.TodoID != a.TodoID || prior.SessionID != a.SessionID ||
 		prior.MachineID != a.MachineID || !prior.AskedAt.Equal(a.AskedAt) || !a.recheckDue(now)) {
 		return "", errors.New("only the asker or its scheduled successor can record a question check")
 	}
 	if !a.AskerClosedAt.IsZero() || !a.AnsweredAt.IsZero() || !a.DroppedAt.IsZero() || a.ByDefault || a.Held(now) {
 		return "", errors.New("the question is already being handled")
 	}
-	if a.Recheck != nil && a.Recheck.At.After(check.At) {
+	if latest := a.latestCheck(); latest != nil && latest.At.After(check.At) {
 		return "", errors.New("the question has a newer check")
 	}
 	previous := slices.Clone(b.list)
-	b.list[i].Recheck = check
+	if a.asker(machine, self) {
+		b.list[i].Recheck = check
+	} else {
+		check.Reporter = wireids.SessionID(self)
+		b.list[i].RoutineCheck = check
+	}
 	if err := SaveAskTodos(ctx, h, b); err != nil {
 		b.list = previous
 		return "", err
