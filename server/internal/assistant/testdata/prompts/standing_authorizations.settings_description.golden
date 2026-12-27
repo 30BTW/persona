@@ -1,1 +1,1 @@
-读取或更改 Persona 设置。`list` 按 `category`/`query` 查找，`get` 读取。只改用户要求的设置，变更须经所有者确认（`autonomous` 下免卡审计），密钥在手机填写。设备设置用 `list` 加 `scope: "device"` 查找，选定的 `target` 传给 `get`/`set`/`reset`。遇 `unconfirmed` 先读当前值再重试。批量修改、模型和长期授权参见 `persona-settings` 技能。
+Persona 设置，`list` 后 `get`，分页拼接 `data`。只改用户要求项，须本人确认（`autonomous` 免卡审计）。密钥在手机填。设备用 `device` 和 `target`。`unconfirmed` 先读再重试。详见 `persona-settings`。

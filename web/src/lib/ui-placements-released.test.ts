@@ -20,7 +20,7 @@ import {
   releasedSidebarFooterSpec,
   releasedSidebarHeaderSpec,
   type MessageMoreMount,
-} from "./ui-placements-released";
+} from "../views/ui-placements-released";
 import { WEB_UI_PLACEMENTS_RELEASED, type UIPlacementReleasedRegion } from "./ui-placements-released.gen";
 import {
   resolveRegionPlacements,

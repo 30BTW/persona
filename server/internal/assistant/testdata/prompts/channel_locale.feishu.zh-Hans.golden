@@ -10,7 +10,7 @@ Example Owner在飞书里私聊 Persona 机器人发来这条消息。这一轮�
 </persona-context>
 <persona-context kind="context" title="引用的消息" url="">
 消息 ID: quoted_42
-Original Sender：**原始標題**
+Original Sender：原始標題
 原始引文
 </persona-context>
 Respuesta en español, por favor.

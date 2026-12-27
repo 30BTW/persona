@@ -37,13 +37,11 @@ type supervisionDecisionStore interface {
 	SupervisionBriefed(context.Context, []string, time.Time) error
 }
 
-// Eligibility is an allowlist. Owner decisions, return-of-control stops and active PR conflicts take the direct path.
+// Unjudged stops bypass this allowlist even when the judge failed: it shares the sorting model.
 func supervisionTriageEligible(g superviseSignal) bool {
 	switch g.Kind {
 	case sigIdle:
 		return !g.Handoff && !g.supervisorFollowUp()
-	case sigUnjudged:
-		return g.JudgeDown
 	case sigStalled, sigNoProgress, sigEstimateDue, sigOverdue, sigOrphaned, sigDraftPR, sigStaleTodo:
 		return true
 	case sigPREvent:

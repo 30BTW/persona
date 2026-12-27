@@ -189,8 +189,8 @@ func TestOmpNewAgentModelKeepsExplicitEffortForNodeRefusal(t *testing.T) {
 	p, err := s.AgentStartParams(t.Context(), AgentStartParams{MachineID: "box", Params: map[string]any{
 		"tier": "standard", "effort": "low", "permission_mode": "plan",
 	}})
-	if err != nil || p["model"] != "preset-model" || p["effort"] != "low" || p["permission_mode"] != "plan" {
-		t.Fatalf("explicit unsupported options lost before node validation: %+v, %v", p, err)
+	if err != nil || p["model"] != "preset-model" || p["effort"] != "low" || p["enforce_readonly"] != true || p["permission_mode"] != nil {
+		t.Fatalf("expected explicit effort and read-only fallback before node validation: %+v, %v", p, err)
 	}
 }
 

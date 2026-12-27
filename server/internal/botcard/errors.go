@@ -317,8 +317,8 @@ func GatewayEmpty403(err error) bool {
 }
 
 const (
-	fullWidthLT = "\uFF1C"
-	fullWidthGT = "\uFF1E"
+	fullWidthLT = "\uFF1C" // i18n-ignore: literal delimiter for escaping mention markup
+	fullWidthGT = "\uFF1E" // i18n-ignore: literal delimiter for escaping mention markup
 	leftQuote   = "\u201C"
 	rightQuote  = "\u201D"
 )

@@ -3,56 +3,56 @@
 // Only regions the first screen draws: a region file that imports this one shares its chunk with every region named here,
 // used or not. On-demand regions (selection toolbar, Agents history, phone tab bar, sidebar conversation menu,
 // sidebar hover card) each keep their own spec.
-import type { UIPlacementFormFactor } from "./ui-placements-projection";
+import type { UIPlacementFormFactor } from "../lib/ui-placements-projection";
 import {
   releasedSpecFromDefaults,
   type ReleasedEntrySpec,
   type ReleasedRegionSpec,
-} from "./ui-placements-resolve";
-import type { UIPlacementVisibility } from "./ui-placements-wire";
+} from "../lib/ui-placements-resolve";
+import type { UIPlacementVisibility } from "../lib/ui-placements-wire";
 import {
   COMPOSER_ACTIONS_DEFAULTS,
   COMPOSER_ACTIONS_ENTRY_IDS,
   COMPOSER_ACTIONS_REGION,
   type ComposerActionEntryID,
-} from "../views/chat/composer-actions-placements";
+} from "./chat/composer-actions-placements";
 import {
   COMPOSER_DRAFT_PREVIEW,
   COMPOSER_DRAFT_TOOLS,
-} from "../views/chat/composer-draft-placements";
+} from "./chat/composer-draft-placements";
 import {
   COMPOSER_SAVED_PROMPTS_REGION,
-} from "../views/chat/composer-saved-prompt-placements";
+} from "./chat/composer-saved-prompt-placements";
 import {
   COMPOSER_STATUS_BAR_REGION,
   COMPOSER_STATUS_QUOTA,
   COMPOSER_STATUS_SOURCE,
   COMPOSER_STATUS_WORKSPACE,
   type ComposerStatusBarEntryID,
-} from "../views/chat/composer-status-bar-placements";
+} from "./chat/composer-status-bar-placements";
 import {
   CONVERSATION_CHROME_REGION,
   conversationChromePlacementBinding,
   type ConversationChromeEntryID,
-} from "../views/chat/conversation-chrome-placements";
+} from "./chat/conversation-chrome-placements";
 import {
   CONVERSATION_HEADER_REGION,
   type PlacementID as ConversationHeaderEntryID,
-} from "../views/chat/conversation-header-placements";
+} from "./chat/conversation-header-placements";
 import {
   MESSAGE_FOOTER_DEFAULTS,
   MESSAGE_FOOTER_ENTRY_IDS,
   MESSAGE_FOOTER_REGION,
   messageMorePlacementBinding,
   type MessageFooterEntryID,
-} from "../views/chat/message-footer-placements";
+} from "./chat/message-footer-placements";
 import {
   DEFAULT_PROCESS_BLOCK_ORDER,
   MESSAGE_BACKGROUND_ACTIVITY,
   MESSAGE_PROCESS_BLOCKS_REGION,
   messageProcessBlocksPlacementBinding,
   type MessageProcessBlockID,
-} from "../views/chat/message-process-blocks-placements";
+} from "./chat/message-process-blocks-placements";
 import {
   CONVERSATION_ACTION_IDS,
   CONVERSATION_SECTION_IDS,
@@ -73,7 +73,7 @@ import {
   type SidebarConversationsEntryID,
   type SidebarFooterEntryID,
   type SidebarHeaderEntryID,
-} from "../views/sidebar-placements";
+} from "./sidebar-placements";
 
 export type MessageMoreEntryID = keyof typeof messageMorePlacementBinding.entries;
 export type MessageMoreMount = "desktop" | "context" | "side";

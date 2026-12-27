@@ -6,7 +6,7 @@
 import { shellProjection, type ShellContribution } from "../../core/ui-contracts";
 import type { PublicPlacements } from "../../lib/ui-placements-client";
 import type { UIPlacementFormFactor } from "../../lib/ui-placements-projection";
-import { releasedConversationChromeSpec } from "../../lib/ui-placements-released";
+import { releasedConversationChromeSpec } from "../ui-placements-released";
 import { resolveRegionPlacements } from "../../lib/ui-placements-resolve";
 import type { UIPlacementVisibility } from "../../lib/ui-placements-wire";
 

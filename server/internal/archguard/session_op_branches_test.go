@@ -451,7 +451,8 @@ func TestSessionOperationBranchesOnlyShrink(t *testing.T) {
 	// Nothing loaded here imports the root, and it takes the longest: it is checked once, below.
 	root := listed[nodePackage]
 	delete(listed, nodePackage)
-	imp, err := sourceTypes.load(listed, map[string]bool{})
+	// Other guards reuse these packages and need their syntax as well as their types.
+	imp, err := sourceTypes.load(listed, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

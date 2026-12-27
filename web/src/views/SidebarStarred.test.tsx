@@ -9,6 +9,7 @@ vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
 vi.mock("../lib/starred", () => ({ startStarred: vi.fn() }));
+import { resetLocalEnabledNavPages, restoreLocalEnabledNavPages } from "../lib/sidebar-display";
 import { getState, reset } from "../lib/store";
 import { setStarredEnabled, setStarredSummary, starredEnabled } from "../lib/starred-summary";
 import { initI18n } from "../i18n";
@@ -29,6 +30,7 @@ beforeEach(async () => {
   await initI18n("en");
   vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("{}", { headers: { "Content-Type": "application/json" } }))));
   Object.assign(getState() as unknown as Record<string, unknown>, { features: ["starred_messages"] });
+  restoreLocalEnabledNavPages(["starred"]);
   setStarredSummary(3, true);
   host = document.createElement("div");
   document.body.append(host);
@@ -37,6 +39,7 @@ beforeEach(async () => {
 afterEach(async () => {
   act(() => root.unmount());
   host.remove();
+  resetLocalEnabledNavPages();
   reset();
   setStarredSummary(undefined, false);
   vi.unstubAllGlobals();

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistant/answerlang"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -279,17 +280,36 @@ func TestWaitForPolicyTakesTheEarliestDue(t *testing.T) {
 	}
 }
 
-func TestSupervisionTriageUnusableVerdictsDefer(t *testing.T) {
-	for _, model := range []*cannedModel{
-		{err: errors.New("model timeout")},
-		{answer: `{"verdicts":[{"number":1,"decision":"drop","reason":"discarded"}]}`},
-		{answer: `{"verdicts":[{"number":1,"decision":"wake"}]}`},
-		{answer: `{"verdicts":[{"number":1,"decision":"wake","reason":"first"},{"number":1,"decision":"defer","reason":"second"}]}`},
+func TestSupervisionTriageUnusableVerdictsWake(t *testing.T) {
+	lang := i18n.Lang("en")
+	invalid := i18n.T(lang, "assistant-briefing.supervision_triage_invalid")
+	unavailable := i18n.T(lang, "assistant-briefing.supervision_triage_unavailable")
+	items := TriageBatch{{Number: 1, Signal: "stalled"}}
+	for _, tc := range []struct {
+		model  cannedModel
+		reason string
+	}{
+		{cannedModel{err: aiwire.ErrNotConfigured}, unavailable},
+		{cannedModel{err: context.DeadlineExceeded}, unavailable},
+		{cannedModel{err: aiwire.ErrNoObject}, invalid},
+		{cannedModel{answer: `not json`}, invalid},
+		{cannedModel{answer: `{"verdicts":[]}`}, invalid},
+		{cannedModel{answer: `{"verdicts":[{"number":1,"decision":"drop","reason":"discarded"}]}`}, invalid},
+		{cannedModel{answer: `{"verdicts":[{"number":1,"decision":"wake"}]}`}, invalid},
+		{cannedModel{answer: `{"verdicts":[{"number":1,"decision":"wake","reason":"first"},{"number":1,"decision":"defer","reason":"second"}]}`}, invalid},
 	} {
-		items := TriageBatch{{Number: 1, Signal: "stalled"}}
-		got := items.Decide(t.Context(), model, i18n.Lang("en"))
-		if len(got) != 1 || got[0].Decision != supervisionDefer || got[0].Reason == "" {
-			t.Errorf("unusable response %+v produced %+v", model, got)
+		got := items.Decide(t.Context(), &tc.model, lang)
+		if len(got) != 1 || got[0] != (supervisionTriageVerdict{1, supervisionWake, tc.reason}) {
+			t.Errorf("answer %q, error %v: got %+v, want wake with reason %q", tc.model.answer, tc.model.err, got, tc.reason)
 		}
+	}
+}
+
+func TestSupervisionTriageKeepsExplicitDeferral(t *testing.T) {
+	items := TriageBatch{{Number: 1, Signal: "stalled"}, {Number: 2, Signal: "idle"}}
+	model := &cannedModel{answer: `{"verdicts":[{"number":2,"decision":"defer","reason":"Can wait."}]}`}
+	got := items.Decide(t.Context(), model, i18n.Lang("en"))
+	if len(got) != 2 || got[0].Decision != supervisionWake || got[1] != (supervisionTriageVerdict{2, supervisionDefer, "Can wait."}) {
+		t.Fatalf("only the missing verdict should fall back to wake: %+v", got)
 	}
 }

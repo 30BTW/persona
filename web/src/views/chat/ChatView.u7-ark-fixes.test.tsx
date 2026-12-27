@@ -280,7 +280,8 @@ describe("ChatView U7 ARK remediations", () => {
     });
     renderSession(sid, "working");
     await settle();
-    expect(host.textContent).not.toContain("Pre-clear free card");
+    // Unanchored cards render immediately, even during an active turn.
+    expect(host.textContent).toContain("Pre-clear free card");
 
     await act(async () => {
       setFeedClearFloor(sid, clearAt);

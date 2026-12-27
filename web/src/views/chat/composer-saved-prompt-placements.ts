@@ -4,7 +4,7 @@ import { shellPlacements } from "../../core/ui-contracts";
 import type { SavedPromptRowSnapshot } from "../../lib/saved-prompt-rows";
 import type { PrivatePlacements } from "../../lib/ui-placements-client";
 import type { UIPlacementFormFactor } from "../../lib/ui-placements-projection";
-import { releasedComposerSavedPromptsSpec } from "../../lib/ui-placements-released";
+import { releasedComposerSavedPromptsSpec } from "../ui-placements-released";
 import { resolveRegionPlacements } from "../../lib/ui-placements-resolve";
 import { uIPlacementID, uIPlacementRegionID, type UIPlacementID } from "../../lib/ui-placements-wire";
 

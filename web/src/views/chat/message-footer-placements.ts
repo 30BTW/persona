@@ -3,7 +3,7 @@
 // Falls back to legacy behavior when no snapshot is available or the region has not been adopted yet.
 import type { PublicPlacements } from "../../lib/ui-placements-client";
 import type { UIPlacementFormFactor } from "../../lib/ui-placements-projection";
-import { releasedMessageFooterSpec, releasedMessageMoreSpec, type MessageMoreMount } from "../../lib/ui-placements-released";
+import { releasedMessageFooterSpec, releasedMessageMoreSpec, type MessageMoreMount } from "../ui-placements-released";
 import { resolveRegionPlacements } from "../../lib/ui-placements-resolve";
 import type { MessageActionID, MessageActionRegion } from "../shell/chat/message-action-model";
 import { uIPlacementRegionID, type UIPlacementVisibility } from "../../lib/ui-placements-wire";

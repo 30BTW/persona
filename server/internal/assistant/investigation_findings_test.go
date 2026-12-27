@@ -19,7 +19,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -720,47 +719,13 @@ func TestInvestigationFindingsParentDeleteBlockedUntilFollowUpResolved(t *testin
 	}
 }
 
-type investigationConnectedDevices struct {
-	*fakeDevices
-	mu   sync.Mutex
-	conn map[string]time.Time
-}
-
-func (d *investigationConnectedDevices) setConn(id string, at time.Time) {
-	d.mu.Lock()
-	if d.conn == nil {
-		d.conn = map[string]time.Time{}
-	}
-	d.conn[id] = at
-	d.mu.Unlock()
-}
-
-func (d *investigationConnectedDevices) ConnectedAt(id string) time.Time {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.conn[id]
-}
-
-func (d *investigationConnectedDevices) List() []devices.Summary {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	out := make([]devices.Summary, 0, len(d.conn))
-	for id := range d.conn {
-		out = append(out, devices.Summary{ID: id, Name: id, Online: true, Reachable: true})
-	}
-	return out
-}
-
-func (d *investigationConnectedDevices) Summary(id string) (devices.Summary, bool) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if _, ok := d.conn[id]; !ok {
-		return devices.Summary{}, false
-	}
-	return devices.Summary{ID: id, Name: id, Online: true, Reachable: true}, true
-}
-
 func TestInvestigationFindingsWorkerGoneFailClosedOnUnknownAndReconnect(t *testing.T) {
+	connect := func(devs *fleetDevs, id string, at time.Time) {
+		node := devs.add(id, "Computer")
+		devs.mu.Lock()
+		node.connected = at
+		devs.mu.Unlock()
+	}
 	ctx := context.Background()
 
 	t.Run("unknown_machine_stays_fail_closed", func(t *testing.T) {
@@ -794,14 +759,14 @@ func TestInvestigationFindingsWorkerGoneFailClosedOnUnknownAndReconnect(t *testi
 	})
 
 	t.Run("recent_reconnect_grace_blocks_stale_orphan_recovery", func(t *testing.T) {
-		devs := &investigationConnectedDevices{fakeDevices: &fakeDevices{}}
+		devs := newFleetDevs()
 		s, f, todo := findingTaskWithOpts(t, nil, Options{Devices: devs})
 		worker := todo.Agents[0]
 		now := time.Now().UTC()
 		f.mu.Lock()
 		f.sessions[worker.MachineID] = []proto.Session{}
 		f.mu.Unlock()
-		devs.setConn(worker.MachineID, now.Add(-30*time.Second))
+		connect(devs, worker.MachineID, now.Add(-30*time.Second))
 		s.orphans.mu.Lock()
 		s.orphans.now = map[string]TodoOrphan{
 			todo.ID: {Reason: orphanClosed, Since: now.Add(-10 * time.Minute), observed: now.Add(-10 * time.Minute), key: "orphaned:" + worker.MachineID + "/" + worker.SessionID + "@2026-11-28T00:00:00Z"},
@@ -817,14 +782,14 @@ func TestInvestigationFindingsWorkerGoneFailClosedOnUnknownAndReconnect(t *testi
 	})
 
 	t.Run("cached_orphan_predating_reconnect_blocks_recovery", func(t *testing.T) {
-		devs := &investigationConnectedDevices{fakeDevices: &fakeDevices{}}
+		devs := newFleetDevs()
 		s, f, todo := findingTaskWithOpts(t, nil, Options{Devices: devs})
 		worker := todo.Agents[0]
 		now := time.Now().UTC()
 		f.mu.Lock()
 		f.sessions[worker.MachineID] = []proto.Session{}
 		f.mu.Unlock()
-		devs.setConn(worker.MachineID, now.Add(-5*time.Minute))
+		connect(devs, worker.MachineID, now.Add(-5*time.Minute))
 		s.orphans.mu.Lock()
 		s.orphans.now = map[string]TodoOrphan{
 			todo.ID: {Reason: orphanClosed, Since: now.Add(-10 * time.Minute), observed: now.Add(-10 * time.Minute), key: "orphaned:" + worker.MachineID + "/" + worker.SessionID + "@2026-11-28T00:00:00Z"},
@@ -863,14 +828,14 @@ func TestInvestigationFindingsWorkerGoneFailClosedOnUnknownAndReconnect(t *testi
 	})
 
 	t.Run("fresh_post_connect_orphan_allows_recovery", func(t *testing.T) {
-		devs := &investigationConnectedDevices{fakeDevices: &fakeDevices{}}
+		devs := newFleetDevs()
 		s, f, todo := findingTaskWithOpts(t, nil, Options{Devices: devs})
 		worker := todo.Agents[0]
 		now := time.Now().UTC()
 		f.mu.Lock()
 		f.sessions[worker.MachineID] = []proto.Session{}
 		f.mu.Unlock()
-		devs.setConn(worker.MachineID, now.Add(-10*time.Minute))
+		connect(devs, worker.MachineID, now.Add(-10*time.Minute))
 		s.orphanWatch(ctx, now.Add(orphanReconnectWait+time.Minute))
 		if o, ok := s.orphanOf(todo.ID); !ok || o.Reason != orphanClosed {
 			t.Fatalf("expected fresh orphanClosed, got %+v ok=%v", o, ok)

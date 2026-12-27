@@ -65,7 +65,7 @@ beforeEach(() => {
   const assistant = new Promise<Response>((resolve) => { answerAssistant = resolve; });
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
     if (input === "/api/v1/managers") return roster.then((data) => Response.json(data));
-    if (input === "/api/v1/assistant") return assistant;
+    if (input === "/api/v1/assistant" || input === "/api/v1/assistant?startup=1") return assistant;
     return new Promise<Response>(() => {});
   }));
   host = document.createElement("div");
@@ -115,7 +115,7 @@ it("keeps the roster's first items read when the early assistant later confirms 
     await reading;
   });
   expect(getState().assistant?.main).toBe("hinted-chat");
-  expect(vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/v1/assistant")).toHaveLength(1);
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/v1/assistant" || url === "/api/v1/assistant?startup=1")).toHaveLength(1);
   expect(itemsReads()).toHaveLength(1);
 });
 

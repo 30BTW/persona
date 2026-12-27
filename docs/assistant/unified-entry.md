@@ -655,8 +655,9 @@ deferral and its background model calls are opt-in. When enabled, Persona asks t
 For a stale to-do the sorting request carries the clipped title, the reason and the elapsed minutes.
 The saved verdict applies to one period of inactivity. A wake checks again for a new next step before delivery.
 Direct owner escalation keeps its own deadline regardless of that verdict.
-An inconclusive, unavailable, or invalid result goes to the briefing. The model can choose only whether to wake the
-supervisor or save the signal for review. The manager records each verdict with the signal, destination, reason, and
+Unjudged stops bypass sorting even when the completion judge is unavailable, since it shares the Sorting model.
+Only an explicit `defer` with a reason sends a signal to the briefing. If the model fails or gives no usable verdict
+for a signal, that signal wakes the supervisor. The manager records each verdict with the signal, destination, reason, and
 time in Postgres (`supervision_triage`). A delivery can retry without changing a recorded verdict.
 The settings tool uses the key `assistant.supervision_triage` with the Boolean value `true` or `false` and asks the
 owner to approve a change. The manager logs how many routine signals the deterministic rules suppress in a batch.

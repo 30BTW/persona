@@ -206,7 +206,7 @@ describe("Sidebar Labs gating (sidebar-derived-nav)", () => {
     act(() => { setSidebarTimeSort("off"); });
     await flush();
     expect(order()).toEqual(["/persona/older", "/persona/lead"]);
-    expect(recent.querySelectorAll("[data-arrange-row]")).toHaveLength(1);
+    expect([...recent.querySelectorAll("[data-arrange-row]")].map((row) => row.getAttribute("data-arrange-row"))).toEqual(["older", "lead"]);
   });
 
   it("preserves classic when unset and toggles cleanly between classic Sidebar and 3-tab SidebarDerived", async () => {

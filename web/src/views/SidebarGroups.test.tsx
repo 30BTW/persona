@@ -11,7 +11,8 @@ vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
 import { setSidebarCollapsed } from "../lib/layout";
-import { resetSidebarPrefs, setPageGroup } from "../lib/sidebar-pages";
+import { resetLocalEnabledNavPages, restoreLocalEnabledNavPages } from "../lib/sidebar-display";
+import { resetSidebarPrefs, setPageGroup, setPageShown } from "../lib/sidebar-pages";
 import { addPageGroup } from "../lib/sidebar-page-more";
 import { reset } from "../lib/store";
 import { optInModules } from "../test/opt-in-modules";
@@ -37,6 +38,9 @@ beforeEach(() => {
   optInModules("health");
   localStorage.clear();
   setSidebarCollapsed(false);
+  const pages = ["home", "routines", "kb"];
+  restoreLocalEnabledNavPages(pages);
+  for (const page of pages) setPageShown(page, true);
   vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("{}", { headers: { "Content-Type": "application/json" } }))));
   history.replaceState(null, "", "/");
   host = document.createElement("div");
@@ -47,6 +51,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  resetLocalEnabledNavPages();
   resetSidebarPrefs();
   reset();
   vi.unstubAllGlobals();

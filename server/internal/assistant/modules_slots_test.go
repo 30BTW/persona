@@ -67,7 +67,7 @@ func TestHotModuleRouteKeepsTodoScopeAndLarkContext(t *testing.T) {
 		})
 	}}
 	m.info.HotReload, m.info.HubRoutes = true, []string{pattern}
-	st := newFailTodoLoadStore()
+	st := &memStore{}
 	s = New(Options{Hub: newFakeHub().withMachine(), Store: func() Store { return st }, Logf: testLogf(t),
 		Modules: []modapi.Module{m}, ModulesOff: []string{m.info.ID}})
 	get := func(role string) *httptest.ResponseRecorder {
@@ -86,6 +86,11 @@ func TestHotModuleRouteKeepsTodoScopeAndLarkContext(t *testing.T) {
 	if w := get(roleFull); w.Code != http.StatusOK || w.Body.String() != "a/b" || !slices.Contains(s.Routes(), pattern) {
 		t.Fatalf("hot route = %d %q", w.Code, w.Body)
 	}
+	broken := newFailTodoLoadStore()
+	s.setStore(func() Store { return broken })
+	s.todos.mu.Lock()
+	s.todos.loaded = false
+	s.todos.mu.Unlock()
 	if w := get(roleExtension); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("extension bypassed the to-do scope check: %d %s", w.Code, w.Body)
 	}

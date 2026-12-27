@@ -232,16 +232,16 @@ func TestTaskConversationRespectsContextNone(t *testing.T) {
 		t.Fatalf("context:none was bypassed: %+v", got)
 	}
 	e.s.trackReg.mu.Lock()
-	e.s.trackReg.list = append(e.s.trackReg.list, trackEntry{Slug: "private-only", Kind: trackKindOrchestration, Template: trackTemplateSpace, DirName: "tracks/private-only", Config: assistantwire.TrackKindConfig{Template: trackTemplateSpace, SpacePrivacy: true}})
+	e.s.trackReg.list = append(e.s.trackReg.list, trackEntry{Slug: "isolated-space", Kind: trackKindOrchestration, Template: trackTemplateSpace, DirName: "tracks/isolated-space", Config: assistantwire.TrackKindConfig{Template: trackTemplateSpace, SpacePrivacy: true}})
 	e.s.trackReg.at = time.Now()
 	e.s.trackReg.mu.Unlock()
 	setSettings(t, e.s, func(v *Settings) { v.Main = "conv1" })
-	privSess, err := e.s.Start(t.Context(), StartParams{Task: true, Space: "private-only", Text: "PRIVATE_ONLY_TITLE", MachineID: "server"})
+	privSess, err := e.s.Start(t.Context(), StartParams{Task: true, Space: "isolated-space", Text: "PRIVATE_ONLY_TITLE", MachineID: "server"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	unknown := Todo{ID: taskapp.ConversationID(proto.Session{MachineID: "server", SessionID: "unknown-sess"}), Agents: []TodoAgent{{MachineID: "server", SessionID: "unknown-sess", Via: taskapp.ConversationVia}}}
-	if task, ok := e.s.todoNow(taskapp.ConversationID(privSess)); !ok || driftTrackPolicyBlocked(e.s.trackPolicy(t.Context(), "private-only")) || task.Supervision != nil || strings.Contains(feedKinds(e.s, "conv1"), feedTask) || (taskConversationHost{e.s}).Supervisor(t.Context(), proto.Session{MachineID: "server", SessionID: "unknown-sess"}) != "" || e.s.todoPolicy(t.Context(), unknown) != sceneuse.StrictPolicy() {
+	if task, ok := e.s.todoNow(taskapp.ConversationID(privSess)); !ok || driftTrackPolicyBlocked(e.s.trackPolicy(t.Context(), "isolated-space")) || task.Supervision != nil || strings.Contains(feedKinds(e.s, "conv1"), feedTask) || (taskConversationHost{e.s}).Supervisor(t.Context(), proto.Session{MachineID: "server", SessionID: "unknown-sess"}) != "" || e.s.todoPolicy(t.Context(), unknown) != sceneuse.StrictPolicy() {
 		t.Fatalf("space_privacy or unknown source leaked to main: %+v feed=%q", task, feedKinds(e.s, "conv1"))
 	}
 }

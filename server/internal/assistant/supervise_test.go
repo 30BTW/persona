@@ -10,7 +10,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -776,8 +776,8 @@ func TestRoutineSupervisionSignalRules(t *testing.T) {
 			t.Errorf("%+v must take the direct path", g)
 		}
 	}
-	if supervisionTriageEligible(superviseSignal{Kind: sigUnjudged}) || !supervisionTriageEligible(superviseSignal{Kind: sigUnjudged, JudgeDown: true}) {
-		t.Errorf("sigUnjudged must bypass triage unless JudgeDown is true")
+	if supervisionTriageEligible(superviseSignal{Kind: sigUnjudged}) || supervisionTriageEligible(superviseSignal{Kind: sigUnjudged, JudgeDown: true}) {
+		t.Errorf("unjudged stops must bypass triage even when the judge is down")
 	}
 }
 
@@ -785,8 +785,7 @@ func TestSupervisionTriageDeliversWakeAndListsDeferral(t *testing.T) {
 	s, f, todo := newSupervisedServiceOn(t, todoTestDB(t))
 	stopSupervisionTimers(s)
 	ctx := t.Context()
-	var mu sync.Mutex
-	var requests []supervision.TriageBatch
+	var calls atomic.Int32
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Messages []struct{ Content string } }
 		var items supervision.TriageBatch
@@ -800,15 +799,18 @@ func TestSupervisionTriageDeliversWakeAndListsDeferral(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		mu.Lock()
-		requests = append(requests, items)
-		mu.Unlock()
+		calls.Add(1)
+		if len(items) != 2 {
+			t.Errorf("expected only the stalled and idle signals, got %+v", items)
+		}
 		var verdicts []map[string]any
 		for _, item := range items {
 			if item.Signal == sigStalled {
 				verdicts = append(verdicts, map[string]any{"number": item.Number, "decision": supervisionWake, "reason": "A live build needs intervention."})
-			} else {
+			} else if item.Signal == sigIdle {
 				verdicts = append(verdicts, map[string]any{"number": item.Number, "decision": supervisionDefer, "reason": "Can wait until the next briefing."})
+			} else {
+				t.Errorf("direct signal sent to the sorting model: %+v", item)
 			}
 		}
 		reply, _ := json.Marshal(map[string]any{"verdicts": verdicts})
@@ -826,13 +828,16 @@ func TestSupervisionTriageDeliversWakeAndListsDeferral(t *testing.T) {
 	}
 	now := time.Now()
 	wake := superviseSignal{Todo: todo.ID, Kind: sigStalled, Key: "build", At: now.Add(-time.Minute), Detail: "Build is stuck"}
-	deferSignal := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, JudgeDown: true, Key: "idle", At: now.Add(-time.Minute), Detail: "Judge unavailable"}
+	deferSignal := superviseSignal{Todo: todo.ID, Kind: sigIdle, Key: "idle", At: now.Add(-time.Minute), Detail: "Routine pause"}
+	down := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, JudgeDown: true, Key: "down", At: now.Add(-time.Minute), Detail: "Judge unavailable"}
 	failed := superviseSignal{Todo: todo.ID, Kind: sigFailed, Key: "launch", At: now.Add(-time.Minute), Detail: "Start failed"}
-	for _, g := range []superviseSignal{wake, deferSignal, failed} {
+	for _, g := range []superviseSignal{wake, deferSignal, down, failed} {
 		s.signal(g)
 	}
 	s.sendDigest(ctx)
-	if got := strings.Join(f.sentTexts("conv1"), "\n"); !strings.Contains(got, "signal="+sigStalled) || !strings.Contains(got, "signal="+sigFailed) || strings.Contains(got, "signal="+sigUnjudged) {
+	got := strings.Join(f.sentTexts("conv1"), "\n")
+	if !strings.Contains(got, "signal="+sigStalled) || !strings.Contains(got, "signal="+sigFailed) ||
+		!strings.Contains(got, "signal="+sigUnjudged) || strings.Contains(got, "signal="+sigIdle) {
 		t.Fatalf("supervision delivery: %q", got)
 	}
 	s.signal(superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "unsure-stop", At: now, Detail: "Judge unsure on read-only stop"})
@@ -840,23 +845,13 @@ func TestSupervisionTriageDeliversWakeAndListsDeferral(t *testing.T) {
 	if got := strings.Join(f.sentTexts("conv1"), "\n"); !strings.Contains(got, "Judge unsure on read-only stop") {
 		t.Fatalf("stopped-turn sigUnjudged (JudgeDown=false) was swallowed by triage: %q", got)
 	}
-	mu.Lock()
-	calls := slices.Clone(requests)
-	mu.Unlock()
-	if len(calls) != 1 || len(calls[0]) != 2 || calls[0][0].Signal == sigFailed || calls[0][1].Signal == sigFailed {
-		t.Fatalf("expected one cheap-model call without the direct exception: %+v", calls)
-	}
+	failSupervisionIf(t, calls.Load() != 1, "expected one sorting request, got %d", calls.Load())
 	failSupervisionIf(t, !s.noteOwnerWait(ctx, todo, time.Now(), "Please confirm the release scope."), "could not record the new owner decision")
 	s.sendDigest(ctx)
 	if got := strings.Join(f.sentTexts("conv1"), "\n"); !strings.Contains(got, "Please confirm the release scope.") {
 		t.Fatalf("a new owner decision did not reach the supervisor: %q", got)
 	}
-	mu.Lock()
-	if nCalls := len(requests); nCalls != 1 {
-		mu.Unlock()
-		t.Fatalf("the owner decision was submitted to the sorting model, calls = %d", nCalls)
-	}
-	mu.Unlock()
+	failSupervisionIf(t, calls.Load() != 1, "the owner decision was submitted to the sorting model")
 	if verdicts, err := s.store().(supervisionDecisionStore).SupervisionTriage(ctx, []string{supervisionTriageID(wake), supervisionTriageID(deferSignal)}); err != nil || verdicts[supervisionTriageID(wake)] != "wake" || verdicts[supervisionTriageID(deferSignal)] != "defer" {
 		t.Fatalf("durable verdicts: %v, %v", verdicts, err)
 	}

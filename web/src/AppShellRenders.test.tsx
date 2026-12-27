@@ -76,7 +76,8 @@ describe("a sessions push", () => {
   it("leaves the shell alone and still counts 需要你 in the tab title", async () => {
     await act(() => refresh());
     act(() => root.render(<App />));
-    await flush();
+    // Finish loading the shell before measuring renders caused by session pushes.
+    await act(async () => { await vi.dynamicImportSettled(); });
     expect(drawn.sidebar).toBeGreaterThan(0);
     expect(document.title).not.toMatch(/^\(\d+\)/);
     const sidebar = drawn.sidebar, home = drawn.home;

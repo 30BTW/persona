@@ -29,6 +29,7 @@ import {
 } from "./okr-presentation-model";
 
 vi.hoisted(() => {
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   window.matchMedia ??= ((media: string) => ({
     media,
     matches: false,
@@ -56,12 +57,9 @@ function json(body: unknown, status = 200) {
   );
 }
 
+// ContextView loads its renderer and sections on demand.
 const flush = async () => {
-  for (let i = 0; i < 10; i++) {
-    await act(async () => {
-      await Promise.resolve();
-    });
-  }
+  await act(async () => { await vi.dynamicImportSettled(); });
 };
 
 function makeBoard(overrides: Partial<OkrBoard> = {}): OkrBoard {

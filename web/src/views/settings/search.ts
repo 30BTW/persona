@@ -234,6 +234,7 @@ const SHARED_INDEX: SearchGroup[] = [
       t("settings-assistantsettings.auto_naming"), t("settings-assistantsettings.auto_naming_max"), t("settings-assistantsettings.auto_naming_periodic"),
       t("settings-assistantsettings.auto_naming_interval"), t("settings-assistantsettings.agent_tasks"), t("settings-assistantsettings.close_ended_terminals"),
       t("settings-assistantsettings.inbox_signals"), t("settings-assistantsettings.idle_close"), t("settings-assistantsettings.done_close"), t("settings-assistantsettings.archive_closed"),
+      t("settings-assistantsettings.keep_open_pr_sessions"), t("settings-assistantsettings.archive_merged_pr"),
     ),
     anchor: "agents",
   },

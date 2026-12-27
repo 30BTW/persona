@@ -3,9 +3,11 @@ package supervision
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistant/answerlang"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -282,7 +284,8 @@ func (items *TriageBatch) Add(kind, title, detail string, minutes int, orphan st
 	*items = append(*items, supervisionTriageItem{len(*items) + 1, kind, title, detail, minutes, orphan})
 }
 
-// Decide defers notices without a usable verdict to the briefing.
+// Decide wakes the supervisor for each notice without a usable verdict.
+// Only an explicit deferral may replace delivery with a briefing entry.
 func (items TriageBatch) Decide(ctx context.Context, m Model, lang i18n.Lang) []supervisionTriageVerdict {
 	var reply struct {
 		Verdicts []supervisionTriageVerdict `json:"verdicts"`
@@ -292,7 +295,7 @@ func (items TriageBatch) Decide(ctx context.Context, m Model, lang i18n.Lang) []
 	input, _ := json.Marshal(items)
 	err := m.JSON(ctx, prompts.RenderSupervisionTriage(answerlang.Of(string(lang))), string(input), &reply)
 	fallback := "assistant-briefing.supervision_triage_invalid"
-	if err != nil {
+	if err != nil && !invalidTriageReply(err) {
 		fallback = "assistant-briefing.supervision_triage_unavailable"
 	}
 	result := make([]supervisionTriageVerdict, len(items))
@@ -316,8 +319,15 @@ func (items TriageBatch) Decide(ctx context.Context, m Model, lang i18n.Lang) []
 	}
 	for i := range result {
 		if result[i].Decision == "" {
-			result[i] = supervisionTriageVerdict{i + 1, supervisionDefer, i18n.T(lang, fallback)}
+			result[i] = supervisionTriageVerdict{i + 1, supervisionWake, i18n.T(lang, fallback)}
 		}
 	}
 	return result
+}
+
+func invalidTriageReply(err error) bool {
+	var syntax *json.SyntaxError
+	var mismatch *json.UnmarshalTypeError
+	return errors.As(err, &syntax) || errors.As(err, &mismatch) ||
+		errors.Is(err, aiwire.ErrNoObject) || errors.Is(err, aiwire.ErrUnterminated) || errors.Is(err, aiwire.ErrTruncated)
 }

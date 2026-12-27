@@ -682,6 +682,10 @@ func TestStaleTodoPostgresTriage(t *testing.T) {
 	installStaleTestTodo(s, task)
 	s.sweepStaleTodos(ctx, time.Now())
 	g := queuedStaleSignal(t, s, task.ID)
+	row := db.SupervisionTriageRow{ID: supervisionTriageID(g), TodoID: task.ID, Signal: g.Kind, SignalKey: g.Key,
+		Recipient: "conv1", Decision: supervisionDefer, Reason: "Can wait", At: time.Now()}
+	_, err := database.SaveSupervisionTriage(ctx, []db.SupervisionTriageRow{row})
+	requireSupervisionOK(t, err)
 	dispatchSupervisionNow(t, s, g)
 	dispatchSupervisionNow(t, s, g)
 	rows, err := database.DeferredSupervision(ctx, old, time.Now().Add(time.Second))
@@ -692,16 +696,11 @@ func TestStaleTodoPostgresTriage(t *testing.T) {
 		t.Fatalf("deferred stale check woke main: %v", got)
 	}
 
-	// A saved wake for another to-do must yield to a newly scheduled reminder.
+	// With no model, save a wake. A retry must still yield to a newly scheduled reminder.
 	task.ID = "todo_triage_recheck"
 	installStaleTestTodo(s, task)
 	key, _, _ := staleTodoCandidate(task, time.Now(), defaultStaleTodoAfter)
 	g = superviseSignal{Todo: task.ID, Kind: sigStaleTodo, Key: key}
-	row := db.SupervisionTriageRow{ID: supervisionTriageID(g), TodoID: task.ID, Signal: g.Kind, SignalKey: g.Key,
-		Recipient: "conv1", Decision: supervisionWake, Reason: "Time sensitive", At: time.Now()}
-	if _, err := database.SaveSupervisionTriage(ctx, []db.SupervisionTriageRow{row}); err != nil {
-		t.Fatal(err)
-	}
 	entry := prompts.SuperviseEntry{ID: task.ID, Kind: g.Kind}
 	check := func(want int) {
 		t.Helper()
@@ -711,6 +710,9 @@ func TestStaleTodoPostgresTriage(t *testing.T) {
 		}
 	}
 	check(1)
+	if saved, err := database.SupervisionTriage(ctx, []string{supervisionTriageID(g)}); err != nil || saved[supervisionTriageID(g)] != supervisionWake {
+		t.Fatalf("expected a saved wake without a sorting model: %v, %v", saved, err)
+	}
 	next := time.Now().Add(time.Hour)
 	task.RemindAt = &next
 	installStaleTestTodo(s, task)

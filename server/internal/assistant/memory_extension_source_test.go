@@ -565,14 +565,14 @@ func TestContextTurnDedupAndLeaderFallback(t *testing.T) {
 	if got := queryIDs("qa-main", `{"tag":"deploy"}`); !slices.Contains(got, "qa-beta") {
 		t.Fatalf("main recall unexpectedly excluded qa-beta: %v", got)
 	}
-	// Main Context() starts turn 1, seeds standing + entity; Ack and RecoveryOnly keep turnGen unchanged.
+	// Main Context() starts turn 1, seeds standing but no legacy entity; Ack and RecoveryOnly keep turnGen unchanged.
 	s.Context(ctx, ContextParams{MachineID: "qa-machine", SessionID: "qa-main", Query: "check proj-alpha"})
 	s.Context(ctx, ContextParams{MachineID: "qa-machine", SessionID: "qa-main", Ack: []assistantwire.ViewErrorReceipt{{ItemID: "v1"}}})
 	s.Context(ctx, ContextParams{MachineID: "qa-machine", SessionID: "qa-main", RecoveryOnly: true, RecoveryID: "r1"})
 	if gen := s.live.turnRecall.SessionGen("qa-main"); gen != 1 {
 		t.Fatalf("main turnGen = %d, want 1", gen)
 	}
-	if got, want := queryIDs("qa-main", `{"tag":"deploy"}`), []string{"qa-beta", "qa-alpha-pref", "qa-global"}; !slices.Equal(got, want) {
+	if got, want := queryIDs("qa-main", `{"tag":"deploy"}`), []string{"qa-beta", "qa-ent", "qa-alpha-pref", "qa-global"}; !slices.Equal(got, want) {
 		t.Fatalf("main turn 1 recall = %v, want %v", got, want)
 	}
 	if got := queryIDs("qa-main", `{"tag":"deploy"}`); len(got) != 0 {
@@ -794,7 +794,8 @@ func TestDecisionsQuerySensitivePortraits(t *testing.T) {
 	if err := s.tagConversation(t.Context(), "qa-main", infoCategories, infoTaggedByModel, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := query(); len(got) != len(cards) {
+	// Tagging a conversation does not grant access to health memory.
+	if got := query(); len(got) != len(cards)-1 || slices.Contains(got, "portrait:cat:health:example") {
 		t.Fatalf("granted categories: %v", got)
 	}
 	if got := s.standingMemorySection(t.Context(), "qa-machine", "qa-main"); strings.Contains(got, "restricted") {

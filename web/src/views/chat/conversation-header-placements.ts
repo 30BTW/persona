@@ -5,7 +5,7 @@ import { onDemand } from "../../lib/on-demand";
 import type { PublicPlacements } from "../../lib/ui-placements-client";
 import { bundledConversationTasks } from "../../lib/ui-placements-legacy-compat";
 import { projectUIPlacements, webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
-import { releasedConversationHeaderSpec } from "../../lib/ui-placements-released";
+import { releasedConversationHeaderSpec } from "../ui-placements-released";
 import {
   findResolvedRegion,
   resolveRegionPlacements,

@@ -83,9 +83,9 @@ sender-ordinary          .AAAAAAAAAAAAA...AA.AAAAA follow:----- plan:.A. cards:6
 23 task:health
 24 task:gone
 25 page
-qa-main                  AAAAAAAA.A.AA....AA.AAAAA follow:----- plan:.A. cards:94299c239eec
-qa-plain-1               AAAAA..AAAAAAA...AA.AAAAA follow:----- plan:.A. cards:b9b052647ea6
+qa-main                  AAAAAAAAAAAAAAAAAAAAAAAAA follow:----- plan:AAA cards:3f3d2266b02c
+qa-plain-1               AAAAAAAAAAAAAAAAAAAAAAAAA follow:----- plan:AAA cards:9f91875f4fab
 qa-health-1              SSSSSSSSSSSSSSSSSSSSSSSSS follow:----- plan:AAA cards:2c19dbb4eda8
-missing-source           UUUUUUUUUUUUUU.UUUUUUUUUU follow:----- plan:AAA cards:2ab1f30ca92e
-task-parent              AAAAAAAAAAAAAA...AA.AAAAA follow:----- plan:.A. cards:8ff22146c6d5
-sender-ordinary          AAAAAAAAAAAAAA...AA.AAAAA follow:----- plan:.A. cards:f1c327a5fdfa
+missing-source           UUUUUUUUUUUUUUUUUUUUUUUUU follow:----- plan:AAA cards:d47d49914d9a
+task-parent              AAAAAAAAAAAAAAAAAAAAAAAAA follow:----- plan:AAA cards:c0629784b59a
+sender-ordinary          AAAAAAAAAAAAAAAAAAAAAAAAA follow:----- plan:AAA cards:6e4927e78ae5

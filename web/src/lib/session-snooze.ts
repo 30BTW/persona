@@ -43,7 +43,7 @@ export function formatSnoozeWakeTime(iso: string | undefined, now = new Date(), 
     }
     return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(d);
   } catch {
-    return d.toLocaleTimeString();
+    return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(d);
   }
 }
 

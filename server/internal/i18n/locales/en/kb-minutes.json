@@ -1,5 +1,4 @@
 {
-  "untitled": "Recording {when}",
   "when": "When: {when}",
   "where": "Location: {where}",
   "attendees": "Attendees: {names}",
@@ -8,23 +7,7 @@
   "decisions": "Decisions",
   "actions": "Action items",
   "open": "Open questions",
-  "conclusions": "Core conclusions",
-  "debates": "Disagreements",
-  "debate_open": "still disagreed",
-  "debate_settled": "settled",
-  "debate_status": " ({status})",
-  "debate_outcome": "Outcome: ",
-  "decided": "Decided: ",
-  "who": " ({who})",
-  "speaker": "Speaker {n}",
   "owner": "{who}: ",
   "by": " ({by})",
-  "photo": " (photo {n})",
-  "material": " (material {n})",
-  "material_named": " (material {n}: {title})",
-  "references": "Referenced material",
-  "material_unreadable": "content unavailable: {reason}",
-  "partial": "The transcript was too long: its end is not in these minutes.",
-  "materials_truncated": "Shared materials were trimmed to fit these minutes; open the referenced materials for full text.",
-  "ai_note": "AI-generated from the recording. Check anything important."
+  "partial": "The transcript was too long: its end is not in these minutes."
 }

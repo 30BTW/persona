@@ -535,6 +535,13 @@ func unwrapPostObject(m map[string]any) (map[string]any, bool) {
 	if _, ok := m["content"].([]any); ok {
 		return m, true
 	}
+	// Match the incoming post parser so quotes and attachments use the same edition.
+	for _, lang := range []string{"zh_cn", "en_us", "ja_jp"} {
+		inner, _ := m[lang].(map[string]any)
+		if _, ok := inner["content"].([]any); ok {
+			return inner, true
+		}
+	}
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)

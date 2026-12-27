@@ -13,7 +13,7 @@ import {
   releasedSidebarConversationsSpec,
   releasedSidebarFooterSpec,
   releasedSidebarHeaderSpec,
-} from "../lib/ui-placements-released";
+} from "./ui-placements-released";
 import { resolveRegionPlacements } from "../lib/ui-placements-resolve";
 import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../lib/ui-placements-registry";
 import type {

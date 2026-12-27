@@ -32,6 +32,7 @@ func TestSupervisionPolicyUsesTaskKernelWithSavedOptOut(t *testing.T) {
 
 func TestSupervisionInstructionsDispatchIsolation(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
+	newClaimedHealthExt(s)
 	ctx := context.Background()
 	yes, no := true, false
 	setSettings(t, s, func(v *Settings) {

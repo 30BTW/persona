@@ -1,6 +1,5 @@
 // Optional per-group routing overrides for a channel (docs/extensions/channels.md). The generic settings contract has
 // no array field, so this section owns its row drafts and PUTs the whole list through the channel's partial update.
-// It uses the shared DisclosureSection: native <details> is banned app-wide.
 import { useEffect, useState } from "react";
 import { t } from "../../../i18n";
 import {

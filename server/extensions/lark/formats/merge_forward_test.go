@@ -8,6 +8,17 @@ import (
 	"unicode/utf8"
 )
 
+func TestQuotedPostUsesSameEditionForTextAndMedia(t *testing.T) {
+	const content = `{"en_us":{"title":"Alternate","content":[]},"zh_cn":{"title":"Original","content":[[{"tag":"text","text":"See chart"},{"tag":"img","image_key":"chart"}]]}}`
+	item := NewForwardItem("post", "", "post", 0, false, "user", "sender", content)
+	if got := ResolveQuotedItemText(item, nil); got != "Original\nSee chart" {
+		t.Fatalf("quoted post = %q", got)
+	}
+	if media := ExtractForwardMedia("post", content); len(media) != 1 || media[0].key != "chart" {
+		t.Fatalf("quoted media = %+v", media)
+	}
+}
+
 func TestRenderMergeForwardNestedTreeAndAttachments(t *testing.T) {
 	items := []ForwardItem{
 		NewForwardItem("om_root", "", "merge_forward", 1000, false, "user", "ou_owner", "{}"),

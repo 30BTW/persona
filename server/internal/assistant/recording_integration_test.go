@@ -1026,7 +1026,9 @@ func TestRecordingFollowsItsModule(t *testing.T) {
 	}{{"build", nil, meetingbook.RecordingInBuild(moduleswitch.Set{})}, {"switched off", []string{"recording"}, false}} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFakeHub()
-			s := withSettings(t, f, New(Options{Hub: f, Logf: testLogf(t), ModulesOff: c.off, Store: func() Store { return &memStore{} }}))
+			st := &memStore{}
+			mustDo(t, st.PutSetting(t.Context(), meetingbook.WriterSettingKey, meetingbook.WriterSetting{Mode: meetingbook.WriterCandidate}))
+			s := withSettings(t, f, New(Options{Hub: f, Logf: testLogf(t), ModulesOff: c.off, Store: func() Store { return st }}))
 			if s.recordingModuleOn() != c.on {
 				t.Fatalf("recording module on = %v, want %v", s.recordingModuleOn(), c.on)
 			}
@@ -1034,7 +1036,7 @@ func TestRecordingFollowsItsModule(t *testing.T) {
 			// candidate process the audio socket fails closed (503) when enabled and 404 when disabled.
 			w := httptest.NewRecorder()
 			s.ServeSocket(w, httptest.NewRequest("GET", "/api/v1/recordings/"+meetingRec+"/audio", nil))
-			if (w.Code == http.StatusNotFound) == c.on {
+			if c.on && w.Code != http.StatusServiceUnavailable || !c.on && w.Code != http.StatusNotFound {
 				t.Errorf("the audio socket: %d (module on: %v)", w.Code, c.on)
 			}
 			if (len(s.meetingRoomTools()) > 0) != c.on || (len(s.meetingRoomToolNames()) > 0) != c.on {
