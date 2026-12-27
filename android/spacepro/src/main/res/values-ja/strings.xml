@@ -305,8 +305,8 @@
     <string name="spacepro_overview_due_soon">期限 %1$s</string>
     <string name="spacepro_overview_waiting">待機中</string>
     <string name="spacepro_overview_more_overdue">期限切れがあと %1$d 件</string>
-    <string name="spacepro_overview_computers">コンピューター</string>
-    <string name="spacepro_overview_computers_count">%1$d/%2$d オンライン</string>
+    <string name="spacepro_overview_computers">パソコン</string>
+    <string name="spacepro_overview_computers_count">%1$d/%2$d 接続中</string>
     <string name="spacepro_overview_computers_none">コンピューターはまだありません</string>
     <string name="spacepro_overview_offline">オフライン</string>
     <string name="spacepro_overview_cpu">CPU %1$s</string>

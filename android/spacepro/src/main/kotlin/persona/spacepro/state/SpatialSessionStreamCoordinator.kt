@@ -759,6 +759,9 @@ internal class SpatialSessionStreamCoordinator(
                         sessionKey = sessionKey,
                         tab = tab,
                         returnWebDestination = returnWebDestination,
+                        returnPrimaryDestination = if (returnWebDestination == HubWebDestination.Overview) {
+                            it.primaryDestination
+                        } else PrimaryDestination.Assistant,
                     ),
                 )
             }
@@ -874,11 +877,11 @@ internal class SpatialSessionStreamCoordinator(
             if (inspectingRemoved) terminalNavigationToken += 1L
             state.update { ui ->
                 val activeInspector = (ui.subwindowMode as? SubwindowMode.AgentInspector)?.takeIf { it.sessionKey == sessionKey }
-                val restoreDest = activeInspector?.returnWebDestination
+                val restore = activeInspector?.takeIf { it.returnWebDestination != null }
                 ui.copy(
                     subwindowMode = if (activeInspector != null) SubwindowMode.None else ui.subwindowMode,
-                    primaryDestination = if (restoreDest != null) PrimaryDestination.Assistant else ui.primaryDestination,
-                    activeWebDestination = restoreDest ?: ui.activeWebDestination,
+                    primaryDestination = restore?.returnPrimaryDestination ?: ui.primaryDestination,
+                    activeWebDestination = restore?.returnWebDestination ?: ui.activeWebDestination,
                     selectedAgentSessionKey = if (ui.selectedAgentSessionKey == sessionKey) null else ui.selectedAgentSessionKey,
                 )
             }
@@ -974,20 +977,17 @@ internal class SpatialSessionStreamCoordinator(
             terminalNavigationToken += 1L
             val closingKey = subwindowSessionKey(current)
             closingSession = ownedCockpitSubwindowDictationKeyLocked(current)
-            val restoreDest = if (restoreReturnDestination) {
-                (current.subwindowMode as? SubwindowMode.AgentInspector)?.returnWebDestination
-            } else {
-                null
-            }
+            val restore = (current.subwindowMode as? SubwindowMode.AgentInspector)
+                ?.takeIf { restoreReturnDestination && it.returnWebDestination != null }
             val resumedSession = (resume as? SubwindowMode.AgentInspector)?.sessionKey
             state.update { ui ->
                 if (resume != null) {
                     ui.copy(subwindowMode = resume, selectedAgentSessionKey = resumedSession ?: ui.selectedAgentSessionKey)
-                } else if (restoreDest != null) {
+                } else if (restore != null) {
                     ui.copy(
                         subwindowMode = SubwindowMode.None,
-                        primaryDestination = PrimaryDestination.Assistant,
-                        activeWebDestination = restoreDest,
+                        primaryDestination = restore.returnPrimaryDestination,
+                        activeWebDestination = restore.returnWebDestination,
                     )
                 } else {
                     ui.copy(subwindowMode = SubwindowMode.None)
@@ -1009,13 +1009,18 @@ internal class SpatialSessionStreamCoordinator(
         }
     }
 
-    fun reviewNextNeedsYou(expectedPreview: GlanceReview? = null) {
+    fun reviewNextNeedsYou(
+        expectedPreview: GlanceReview? = null,
+        request: Interaction? = null,
+        expectedHubGen: Long? = null,
+    ) {
         var nextKeyToLoad: SessionKey? = null
         val capturedHubGen: Long
         val departingComposer: SessionKey?
         val delta = synchronized(runtime.hubStorageLock) {
             capturedHubGen = runtime.lifecycleGen
             val current = state.value
+            if (request != null && (capturedHubGen != expectedHubGen || !current.canOpenOverviewRequest(request))) return
             if (expectedPreview != null && (
                     expectedPreview.hubGeneration != capturedHubGen ||
                         expectedPreview.focusEpoch != runtime.overviewFocusEpoch ||
@@ -1032,7 +1037,7 @@ internal class SpatialSessionStreamCoordinator(
             reviewReturn = origin?.let { SpatialReviewReturn(it, capturedHubGen, terminalNavigationToken) }
             departingComposer = ownedCockpitSubwindowDictationKeyLocked(current)
             val closingKey = subwindowSessionKey(current)
-            val next = current.nextReviewRequest
+            val next = request ?: current.nextReviewRequest
             if (next == null) {
                 state.update { it.copy(subwindowMode = SubwindowMode.NeedsYouReviewer(null)) }
                 buildCleanupDeltaLocked(listOfNotNull(closingKey))

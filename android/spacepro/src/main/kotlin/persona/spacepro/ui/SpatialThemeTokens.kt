@@ -107,6 +107,11 @@ object SpatialTokens {
     val CardInset = 12.dp
     val CardRadius = 16.dp
     val OrnamentClearance = HitMin - CardInset
+    val OverviewColumnsWidth = 740.dp
+    val OverviewTilesWidth = 840.dp
+    val OverviewTileHeight = 122.dp
+    val OverviewChartWidth = 62.dp
+    val OverviewChartHeight = 27.dp
     val CompactThreadWidth = 380.dp
     val WideThreadWidth = 640.dp
     val ControlRadius = 14.dp

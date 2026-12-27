@@ -86,6 +86,8 @@ enum class HubWebDestination(val routePath: String) {
     Machines("/machines"),
     Extensions("/settings?tab=extensions"),
     TokenUsage("/overview"),
+    // The web fallback already shares this path with Usage. The headset keeps two distinct native pages.
+    Overview("/overview"),
     Settings("/settings"),
 }
 
@@ -95,6 +97,7 @@ sealed interface SubwindowMode {
         val sessionKey: SessionKey,
         val tab: SubwindowTab = SubwindowTab.Terminal,
         val returnWebDestination: HubWebDestination? = null,
+        val returnPrimaryDestination: PrimaryDestination = PrimaryDestination.Assistant,
     ) : SubwindowMode
     data class TerminalPane(
         val paneKey: SessionKey,
@@ -438,7 +441,13 @@ data class TokenUsageSummary(
     val activeWindowsCount: Int = 0,
     val hourlyUsage: UsageHours? = null,
     val projectUsage: UsageProjects? = null,
-)
+) {
+    /** A missing local day is different from a measured zero, even if an older sample is available. */
+    internal fun sampleOn(day: java.time.LocalDate = java.time.LocalDate.now()): UsageDay? {
+        val date = day.toString()
+        return recentDays.lastOrNull { it.date == date }
+    }
+}
 
 data class HubParitySnapshot(
     val inboxItems: List<InboxItemSummary> = emptyList(),
@@ -457,6 +466,7 @@ data class HubParitySnapshot(
     val machineLoads: Map<String, MetricSample> = emptyMap(),
     val machineMetrics: Map<String, persona.core.contracts.MachineMetrics> = emptyMap(),
     val loading: Boolean = false,
+    val overviewData: OverviewData = OverviewData.Awaiting,
 ) {
     val openInboxCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) { inboxItems.count { !it.done } }
     val openTodosCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) { todos.count { it.doneAt.isNullOrBlank() } }
@@ -1340,6 +1350,7 @@ data class SpatialUiState(
     val remoteScreenRouteEpoch: Long = 0L,
     val hubWebAccess: HubWebAccess? = null,
     val activeWebDestination: HubWebDestination? = null,
+    val overviewLink: SpatialOverviewLink? = null,
     val forceWebParity: Boolean = false,
     val localHubProbe: LocalHubProbeState = LocalHubProbeState(),
     val autoPairingInProgress: Boolean = false,

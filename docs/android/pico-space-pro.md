@@ -262,11 +262,38 @@ What ships, what needs a headset to confirm, and what is still deferred. Nothing
 - **Photo attachments**: the composer's Take photo button asks the system camera app (`ACTION_IMAGE_CAPTURE`) for a picture through `android/spacepro/src/main/kotlin/persona/spacepro/photo/PhotoCaptureActivity.kt`, scales it on the phone composer's size ladder (`android/spacepro/src/main/kotlin/persona/spacepro/photo/PhotoSizingPolicy.kt`) within the hub's image limits for the session's agent, uploads it to the computer's attachments and sends it in an `<attached_images>` block as the phone does. Each missing piece degrades to a plain message: no camera, no camera app, refused access, cancelled (silent), offline, too large, an older hub. A message that fails keeps its words and the uploaded photo, so retrying does not upload again. The camera button sits next to the text field in the Assistant and session composers; Demo Mode hides it. The manifest declares `android.hardware.camera.any` as not required, so a headset without a camera can still install the app. Device-gated: whether PICO OS ships a camera app that answers the intent.
 - **Deferred**: a native RFB client in place of the hub `/screen` page, in-app camera capture (waits for device evidence that `CameraManager.getCameraIdList()` is non-empty on a Space Pro), and CameraX scanning.
 
+## Overview in the main window (#44151)
+
+For people checking the day and following several conversations, select **Overview** just below Persona in the
+sidebar, from either Assistant or Agents. In focus mode, use the title bar on the Assistant or Agents list.
+The regular start page and the two primary destinations stay unchanged. **Float overview** on the page opens the
+compact companion. **Bring overview here** recalls it. Opening a desk preset still controls the floating window
+independently.
+
+- The tiles open Computers, Usage, Knowledge and To-dos. The ring shows the online fraction. Each bar in Usage
+  corresponds to a calendar day, ending today. A missing day never inherits the previous day's total. Knowledge
+  reports only the displayed category or filter. Today's tasks are open to-dos due on the headset's local day.
+  The tile opens that same set. **All tasks** returns to the regular filters. A new quick task has no due date,
+  so adding one also reveals the open list.
+- **Needs you** uses the same actionable requests as the floating toolbar. Select a specific row to review that
+  occurrence in the right window. No choice is submitted by opening it. Sensitive requests omit their source
+  titles. To-do decisions and sessions awaiting attention without a card appear separately.
+- **In progress** and **Unread** use the shared Android Overview projections with the current mute preferences.
+  The headset lists unread Inbox summaries separately because these compact records do not carry all of the
+  phone's triage fields. Upcoming and completed work use the same local-day rules as the companion.
+- Select a pending or completed to-do, Inbox entry or Agent to open its existing view. Back returns to the
+  overview and restores the scroll position. Back again restores the original home, even after opening an
+  Agent or switching a workbench between native and web. A new server generation starts a separate visit.
+- The page reuses live session updates and the workbench refresh. If a companion is already refreshing the same
+  data it remains the single periodic reader. Explicit refresh also retries the live computer, session and
+  request snapshot. Offline and incomplete snapshots are identified. The page never
+  expands work, writes a decision or changes a connection on its own.
+
 ## Overview glance window (#21529)
 
 A small window (`persona_overview_window`, 440 × 640 dp) with the web Overview's morning glance, to read with a head turn while working in other windows: what needs you (with Review, which opens the cockpit's reviewer), what to follow up (overdue marked, at most three of the last week, then due today and in the next three days, then those waiting on someone; older or extra overdue ones are counted in one line), what was done yesterday, the computers online with their CPU and memory (75 % and 90 % raise the colour, as on the web), and today's and yesterday's tokens. `android/spacepro/src/main/kotlin/persona/spacepro/state/OverviewGlance.kt` builds it from what the cockpit already reads (to-dos, machines, pending interactions, `/usage/days`) plus each computer's latest `/metrics` sample, following `web/src/lib/morning.ts`; it is pinned by JVM tests. The window reads the hub again every minute while it is open. "Done yesterday" counts to-dos closed yesterday in the headset's time zone, not the briefing routine's `brief`, which this client does not read.
 
-**No head-locked or follow window on PICO OS 6.** PICO Spatial SDK 6.3.4 (checked with `javap` on the BOM's `ui-foundation`, `ui-platform` and `core` artifacts) gives a `WindowContainer` only a default size, form, world scale and a `Placement` beside another container (top, bottom, left or right); `SpatialNavigator` can open, close, minimize and restore one, and `SpatialContainerRecenterManager` only reports the system Recenter. Nothing moves an open window or keeps it in front of the head. Head anchoring exists only for ECS entities (`AnchorEntity` / `AnchorComponent` with `AnchorTarget.createCameraTarget()`), and PICO documents `AnchorEntity` as effective only in Full Space, which would hide every other window. So the Overview is an ordinary world-fixed window the user can drag anywhere, and the cockpit title bar's **Overview** button opens it; while it is open the same button reads **Bring overview here** and closes and reopens it, so the system places it again where the user looks. The system Recenter (hold the Home button) also brings every window back. Device-gated: where PICO OS 6 places a reopened window has not been checked on a headset.
+**No head-locked or follow window on PICO OS 6.** PICO Spatial SDK 6.3.4 (checked with `javap` on the BOM's `ui-foundation`, `ui-platform` and `core` artifacts) gives a `WindowContainer` only a default size, form, world scale and a `Placement` beside another container (top, bottom, left or right); `SpatialNavigator` can open, close, minimize and restore one, and `SpatialContainerRecenterManager` only reports the system Recenter. Nothing moves an open window or keeps it in front of the head. Head anchoring exists only for ECS entities (`AnchorEntity` / `AnchorComponent` with `AnchorTarget.createCameraTarget()`), and PICO documents `AnchorEntity` as effective only in Full Space, which would hide every other window. So the Overview is an ordinary world-fixed window the user can drag anywhere, and the **Float overview** button on the main Overview page opens it; while it is open the same button reads **Bring overview here** and closes and reopens it, so the system places it again where the user looks. The system Recenter (hold the Home button) also brings every window back. Device-gated: where PICO OS 6 places a reopened window has not been checked on a headset.
 
 ## Installing and launching on PICO Space Pro
 

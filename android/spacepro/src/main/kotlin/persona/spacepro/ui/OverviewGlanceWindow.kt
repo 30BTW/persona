@@ -443,9 +443,13 @@ private fun TokensCard(glance: OverviewGlance) {
 }
 
 @Composable
-private fun TokenFigure(label: String, tokens: Long, modifier: Modifier) {
+private fun TokenFigure(label: String, tokens: Long?, modifier: Modifier) {
     Column(modifier = modifier) {
         Text(text = label, style = spatialMetaStyle(), color = PicoTheme.colorScheme.labelTertiary, maxLines = 1)
-        Text(text = formatCompactTokens(tokens), style = spatialTitleStyle(), color = PicoTheme.colorScheme.labelPrimary, maxLines = 1)
+        Text(
+            text = tokens?.let(::formatCompactTokens) ?: stringResource(R.string.spacepro_overview_no_data),
+            style = if (tokens == null) spatialMetaStyle() else spatialTitleStyle(),
+            color = PicoTheme.colorScheme.labelPrimary, maxLines = 2,
+        )
     }
 }

@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,6 +87,7 @@ import persona.spacepro.state.SpatialUiState
 import persona.spacepro.state.SubwindowTab
 import persona.spacepro.state.SubwindowMode
 import persona.spacepro.state.WorkspaceMode
+import persona.spacepro.state.showingOverview
 import persona.spacepro.tunnel.SshTunnelForm
 
 private enum class MainContentSlot {
@@ -126,6 +128,10 @@ private fun CockpitContent(
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val hubGen = state.machineTelemetry.hubGeneration
     val answerDrafts = rememberSpatialAnswerDrafts(state)
+    val overviewViewState = rememberSaveableStateHolder()
+    DisposableEffect(overviewViewState, hubGen) {
+        onDispose { overviewViewState.removeState(hubGen) }
+    }
     val photoActions = remember(controller, context, hubGen) {
         PhotoComposerActions(
             onAttach = { key ->
@@ -748,7 +754,7 @@ private fun CockpitContent(
         state.workspaceMode == WorkspaceMode.Unpaired -> MainContentSlot.Connect
         state.subwindowMode is SubwindowMode.TerminalPane -> MainContentSlot.Session
         state.primaryDestination == PrimaryDestination.Agents && state.subwindowMode is SubwindowMode.AgentInspector -> MainContentSlot.Session
-        state.primaryDestination == PrimaryDestination.Assistant && state.activeWebDestination != null ->
+        state.showingOverview || (state.primaryDestination == PrimaryDestination.Assistant && state.activeWebDestination != null) ->
             MainContentSlot.WebParity
         state.primaryDestination == PrimaryDestination.Assistant -> MainContentSlot.Assistant
         else -> MainContentSlot.Agents
@@ -907,15 +913,19 @@ private fun CockpitContent(
                         state = state,
                         activeSlot = activeSlot,
                         onCloseSettings = controller::closeSettings,
-                        onCloseWebDestination = {
-                            controller.openHubWebDestination(null, expectedHubGen = state.machineTelemetry.hubGeneration)
-                        },
+                        onCloseWebDestination = { controller.closeWorkbench(expectedHubGen = hubGen) },
                         onExitDemo = controller::exitDemo,
                         onOpenQuickSwitcher = {
                             switcherOpenedByKeyboard = false
                             controller.openQuickSwitcher()
                         },
-                        onOverview = { controller.openOrRecallOverviewWindow(context) },
+                        onOverview = {
+                            if (state.showingOverview || state.workspaceMode == WorkspaceMode.Unpaired) {
+                                controller.openOrRecallOverviewWindow(context)
+                            } else {
+                                controller.openHubWebDestination(HubWebDestination.Overview, expectedHubGen = hubGen)
+                            }
+                        },
                         onToggleSidebar = { controller.toggleSidebarCollapsed(context) },
                     )
                 }
@@ -1435,8 +1445,12 @@ private fun CockpitContent(
                             }
 
                             MainContentSlot.WebParity -> {
-                                val dest = state.activeWebDestination ?: HubWebDestination.Inbox
-                                if (!state.forceWebParity && dest in NativeSpatialWorkbenchDestinations) {
+                                val dest = state.activeWebDestination ?: return@Crossfade
+                                if (dest == HubWebDestination.Overview) {
+                                    overviewViewState.SaveableStateProvider(hubGen) {
+                                        SpatialOverviewPage(state, controller)
+                                    }
+                                } else if (!state.forceWebParity && dest in NativeSpatialWorkbenchDestinations) {
                                     SpatialWorkbenchPane(
                                         destination = dest,
                                         state = state,
@@ -1466,7 +1480,9 @@ private fun CockpitContent(
                                             controller.openHubWebDestination(null, expectedHubGen = hubGen)
                                             controller.startQuickAgentSession(machineId = machineId, expectedHubGen = hubGen)
                                         },
-                                        onLoadInboxThread = controller::loadInboxThread,
+                                        onLoadInboxThread = { itemId, feedId ->
+                                            controller.loadInboxThread(itemId, feedId, expectedHubGen = hubGen)
+                                        },
                                         onReplyInboxItem = controller::replyToInboxItem,
                                         onLoadInboxDoneHistory = controller::loadInboxDoneHistory,
                                         onAnswerTodoAsk = controller::answerTodoAsk,
@@ -2063,6 +2079,18 @@ private fun CockpitContextPane(
             onCollapseSidebar = { controller.toggleSidebarCollapsed(context) },
         )
 
+        ContextPaneRow(
+            label = stringResource(R.string.spacepro_overview_title),
+            selected = state.showingOverview,
+            leading = { SpatialOverviewMark(selected = state.showingOverview) },
+            onClick = {
+                if (!state.showingOverview) {
+                    controller.openHubWebDestination(
+                        HubWebDestination.Overview, expectedHubGen = state.machineTelemetry.hubGeneration,
+                    )
+                }
+            },
+        )
         val activeAssistantKey = state.activeAssistantSession?.key
         val actionableBySession = state.actionableCountBySession
         val actionableByMachine = state.actionableCountByMachine
@@ -2231,7 +2259,7 @@ private fun CockpitContextPane(
                 item(key = "computers-all") {
                     ContextPaneRow(
                         label = stringResource(R.string.spacepro_all_computers),
-                        selected = !state.settingsOpen && state.selectedMachineFilterId == null,
+                        selected = !state.settingsOpen && !state.showingOverview && state.selectedMachineFilterId == null,
                         trailing = if (state.agentSessions.isNotEmpty()) {
                             {
                                 Text(
@@ -2251,7 +2279,7 @@ private fun CockpitContextPane(
                     val machinePending = actionableByMachine[machine.id] ?: 0
                     ContextPaneRow(
                         label = machine.displayName,
-                        selected = !state.settingsOpen && state.selectedMachineFilterId == machine.id,
+                        selected = !state.settingsOpen && !state.showingOverview && state.selectedMachineFilterId == machine.id,
                         leading = {
                             StatusDot(
                                 color = if (machine.online) palette.unreadDot else PicoTheme.colorScheme.labelQuaternary,
@@ -2389,21 +2417,22 @@ private fun SidebarSectionHeader(text: String) {
 internal fun workspaceBadgeMeta(state: SpatialUiState, destination: HubWebDestination): String? = when (destination) {
     HubWebDestination.Inbox -> state.hubParity.openInboxCount.takeIf { it > 0 }?.toString()
     HubWebDestination.Todos -> state.hubParity.openTodosCount.takeIf { it > 0 }?.toString()
-    HubWebDestination.TokenUsage -> state.hubParity.tokenUsage.todayTokens.takeIf { it > 0L }?.let(::formatCompactTokens)
+    HubWebDestination.TokenUsage -> state.hubParity.tokenUsage.sampleOn()?.total?.takeIf { it > 0L }?.let(::formatCompactTokens)
     HubWebDestination.Machines -> state.onlineMachineCount.takeIf { it > 0 }?.toString()
     HubWebDestination.Extensions -> state.hubParity.enabledExtensionsCount.takeIf { it > 0 }?.toString()
-    HubWebDestination.Knowledge, HubWebDestination.Settings -> null
+    HubWebDestination.Knowledge, HubWebDestination.Settings, HubWebDestination.Overview -> null
 }
 
 @Composable
 internal fun CountPill(
     count: Int,
     accent: androidx.compose.ui.graphics.Color,
+    fillAlpha: Float = 0.22f,
 ) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(SpatialTokens.PillRadius))
-            .background(accent.copy(alpha = 0.22f))
+            .background(accent.copy(alpha = fillAlpha))
             .padding(horizontal = 10.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -2554,7 +2583,14 @@ private fun CockpitTitleBar(
                         )
                     }
                 }
-                OverviewWindowButton(open = state.overviewWindowOpen && !state.overviewExcludedByFocus, onClick = onOverview)
+                // One Overview entry. When the sidebar is hidden it stays reachable from the title bar.
+                if (state.sidebarCollapsed || state.showingOverview || state.workspaceMode == WorkspaceMode.Unpaired) {
+                    OverviewWindowButton(
+                        open = state.overviewWindowOpen && !state.overviewExcludedByFocus,
+                        floating = state.showingOverview || state.workspaceMode == WorkspaceMode.Unpaired,
+                        onClick = onOverview,
+                    )
+                }
                 if (state.workspaceMode == WorkspaceMode.Demo) {
                     Button(
                         onClick = onExitDemo,
@@ -2574,11 +2610,11 @@ private fun CockpitTitleBar(
 }
 
 /**
- * Opens the Overview glance window, or, while it is open, brings it back in front of the user (#21529): PICO OS 6 has
- * no head-locked window, so a recall reopens it where the user is looking.
+ * The collapsed sidebar keeps Overview here. Inside the page, this controls its spatial companion.
+ * A recall reopens the companion in front of the user because the OS owns window positioning.
  */
 @Composable
-private fun OverviewWindowButton(open: Boolean, onClick: () -> Unit) {
+private fun OverviewWindowButton(open: Boolean, floating: Boolean, onClick: () -> Unit) {
     val palette = LocalSpatialPalette.current
     Button(
         onClick = onClick,
@@ -2588,10 +2624,17 @@ private fun OverviewWindowButton(open: Boolean, onClick: () -> Unit) {
             containerColor = palette.controlFill,
             contentColor = palette.primaryInk,
         ),
-        leadingIcon = { SpatialLeadingIcon(R.drawable.ic_spacepro_usage, tint = palette.primaryInk) },
+        leadingIcon = {
+            if (floating) SpatialLeadingIcon(R.drawable.ic_spacepro_popout, tint = palette.strongAccentInk)
+            else SpatialOverviewMark(selected = false)
+        },
     ) {
         Text(
-            text = stringResource(if (open) R.string.spacepro_overview_recall else R.string.spacepro_overview_open),
+            text = stringResource(when {
+                !floating -> R.string.spacepro_overview_open
+                open -> R.string.spacepro_overview_recall
+                else -> R.string.spacepro_overview_float
+            }),
             style = spatialMetaStyle(),
             maxLines = 1,
         )

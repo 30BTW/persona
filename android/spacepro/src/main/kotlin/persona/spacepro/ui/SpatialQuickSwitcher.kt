@@ -407,6 +407,7 @@ fun SpatialQuickSwitcherOverlay(
                 HubWebDestination.Inbox -> R.string.spacepro_switch_inbox
                 HubWebDestination.Todos -> R.string.spacepro_switch_todos
                 HubWebDestination.Machines -> R.string.spacepro_switch_computers
+                HubWebDestination.Overview -> R.string.spacepro_overview_title
                 HubWebDestination.TokenUsage -> R.string.spacepro_switch_usage
                 HubWebDestination.Knowledge -> R.string.spacepro_switch_knowledge
                 HubWebDestination.Extensions -> R.string.spacepro_switch_extensions
