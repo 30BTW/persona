@@ -29,6 +29,9 @@ var readDisplays = func(ctx context.Context) []proto.Display {
 	if runtime.GOOS != "darwin" {
 		return nil
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-l", "JavaScript", "-e", displaysScript).Output()
@@ -43,7 +46,16 @@ func ScreenDisplays(ctx context.Context, sharing bool) []proto.Display {
 	if !sharing {
 		return nil
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return readDisplays(ctx)
+}
+
+var utf8BOM = []byte{0xef, 0xbb, 0xbf}
+
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
 // parseDisplays turns displaysScript's output into frames in the global display space: origin at the main display's
@@ -63,23 +75,33 @@ func parseDisplays(out []byte) []proto.Display {
 			} `json:"size"`
 		} `json:"frame"`
 	}
-	if json.Unmarshal(bytes.TrimSpace(out), &screens) != nil || len(screens) == 0 {
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(out), utf8BOM))
+	if json.Unmarshal(trimmed, &screens) != nil || len(screens) == 0 {
 		return nil
 	}
-	mainHeight := screens[0].Frame.Size.Height
 	var displays []proto.Display
-	for i, s := range screens {
+	var mainHeight float64
+	for _, s := range screens {
 		f := s.Frame
-		if f.Size.Width <= 0 || f.Size.Height <= 0 {
+		if !isFinite(f.Origin.X) || !isFinite(f.Origin.Y) || !isFinite(f.Size.Width) || !isFinite(f.Size.Height) {
 			continue
+		}
+		w := int(math.Round(f.Size.Width))
+		h := int(math.Round(f.Size.Height))
+		if w <= 0 || h <= 0 {
+			continue
+		}
+		isMain := len(displays) == 0
+		if isMain {
+			mainHeight = f.Size.Height
 		}
 		displays = append(displays, proto.Display{
 			ID:     s.ID,
 			X:      int(math.Round(f.Origin.X)),
 			Y:      int(math.Round(mainHeight - f.Origin.Y - f.Size.Height)),
-			Width:  int(math.Round(f.Size.Width)),
-			Height: int(math.Round(f.Size.Height)),
-			Main:   i == 0,
+			Width:  w,
+			Height: h,
+			Main:   isMain,
 			Scale:  displayScale(s.Scale),
 		})
 	}
