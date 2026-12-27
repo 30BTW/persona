@@ -320,6 +320,14 @@ func checkXlsx(files map[string]*zip.File, g *checkGuard) (map[string]any, error
 	return map[string]any{"type": "xlsx", "sheets": out}, nil
 }
 
+func parseSheetRef(ref string) (col, row int) {
+	m := refRE.FindStringSubmatch(ref)
+	if m == nil {
+		return 0, 0
+	}
+	return colNumber(m[1]), atoi(m[2])
+}
+
 // checkSheet keeps the historical signature used by direct package tests; the
 // production path shares one guard across every sheet via checkSheetWith.
 func checkSheet(files map[string]*zip.File, name string, shared []string) (map[string]any, error) {
@@ -336,6 +344,7 @@ func checkSheetWith(files map[string]*zip.File, g *checkGuard, name string, shar
 	var first []string
 	var ref, typ string
 	var val, inline strings.Builder
+	var saved sheetErrors
 	in, rPh := "", 0
 	for {
 		tok, err := d.Token()
@@ -347,6 +356,7 @@ func checkSheetWith(files map[string]*zip.File, g *checkGuard, name string, shar
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
+			saved.start(t, val.Len())
 			switch t.Name.Local {
 			case "row":
 				if r := atoi(attr(t, "r")); r > 0 {
@@ -379,6 +389,7 @@ func checkSheetWith(files map[string]*zip.File, g *checkGuard, name string, shar
 				inline.Write(t)
 			}
 		case xml.EndElement:
+			saved.end(&val)
 			switch t.Name.Local {
 			case "rPh":
 				if rPh > 0 {
@@ -390,11 +401,7 @@ func checkSheetWith(files map[string]*zip.File, g *checkGuard, name string, shar
 				cells++
 				col, row := curCol, curRow
 				if ref != "" {
-					m := refRE.FindStringSubmatch(ref)
-					if m == nil {
-						continue
-					}
-					col, row = colNumber(m[1]), atoi(m[2])
+					col, row = parseSheetRef(ref)
 					if col <= 0 || row <= 0 {
 						continue
 					}
@@ -430,6 +437,10 @@ func checkSheetWith(files map[string]*zip.File, g *checkGuard, name string, shar
 		}
 	}
 	info := map[string]any{"cells": cells, "formulas": formulas, "first_row": capped(first, 30)}
+	if saved.count > 0 {
+		info["error_count"] = saved.count
+		info["error_samples"] = saved.samples
+	}
 	if firstCols > firstRowLimit {
 		// firstCols counts the columns' positions, so a sparse far-right cell reports the omitted span even though
 		// only the retained prefix was built.

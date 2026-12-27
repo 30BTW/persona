@@ -30,6 +30,10 @@
   a write. Test the same approval against a reopened store. A pending purchase
   can reduce the shopping gap without increasing the stock available to cook.
 
+- An Excel error and a string can both display `#DIV/0!` (#43990). Check the saved type and value.
+  Put an unrelated cell inside an XML extension between a real error and the next implicit address.
+  Verify that both error locations survive and that a text lookalike adds no warning.
+
 - An omitted model selects the global budget (#42229). Check tool arguments against the advertised
   field names before decoding into a struct. A typo or a null value can otherwise look like omission.
   Test the saved limits after a rejected call and a corrected retry in the same session.
