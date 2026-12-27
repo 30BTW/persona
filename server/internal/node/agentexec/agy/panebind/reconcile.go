@@ -23,12 +23,33 @@ const (
 	TranscriptPath = ".system_generated/logs/transcript.jsonl"
 	// FullTranscriptPath is the fallback full Antigravity transcript path inside a conversation brain directory.
 	FullTranscriptPath = ".system_generated/logs/transcript_full.jsonl"
+
+	maxProbeTranscriptBytes = 4 << 20
 )
 
 var (
+	utf8BOM             = []byte{0xef, 0xbb, 0xbf}
 	uuidRe              = lazyre.New(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	agySubagentSenderRe = lazyre.New(`(?i)\bsender=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b`)
 )
+
+func hasFoldKey(m map[string]bool, key string) bool {
+	if len(m) == 0 || key == "" {
+		return false
+	}
+	if m[key] {
+		return true
+	}
+	if lc := strings.ToLower(key); lc != key && m[lc] {
+		return true
+	}
+	for k, v := range m {
+		if v && strings.EqualFold(k, key) {
+			return true
+		}
+	}
+	return false
+}
 
 // RawReports is the uncontested per-pane pair of conversation IDs reported by herdr and Persona hooks.
 type RawReports struct {
@@ -49,7 +70,7 @@ func (r RawReports) Hook() string { return r.hook }
 
 // Single returns the sole conversation reported when only one reporter spoke or both agree.
 func (r RawReports) Single() (string, bool) {
-	if r.herdr == r.hook {
+	if strings.EqualFold(r.herdr, r.hook) {
 		return r.herdr, r.herdr != ""
 	}
 	if r.herdr == "" {
@@ -189,14 +210,17 @@ func IsSubagentHead(stepType, stepSource string) bool {
 
 // ProbeTranscriptFile inspects the opening step of rel inside root and extracts any sender=<uuid> parent reference.
 func ProbeTranscriptFile(root *os.Root, rel string) (TranscriptKind, string) {
-	info, err := root.Stat(rel)
+	if root == nil {
+		return TranscriptMissing, ""
+	}
+	linfo, err := root.Lstat(rel)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return TranscriptMissing, ""
 		}
 		return TranscriptUnreadable, ""
 	}
-	if !info.Mode().IsRegular() {
+	if !linfo.Mode().IsRegular() {
 		return TranscriptMissing, ""
 	}
 	f, err := root.Open(rel)
@@ -208,15 +232,30 @@ func ProbeTranscriptFile(root *os.Root, rel string) (TranscriptKind, string) {
 	}
 	defer f.Close()
 
-	r := bufio.NewReader(f)
-	for range 64 {
+	finfo, err := f.Stat()
+	if err != nil {
+		return TranscriptUnreadable, ""
+	}
+	if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+		return TranscriptMissing, ""
+	}
+
+	lr := &io.LimitedReader{R: f, N: maxProbeTranscriptBytes}
+	r := bufio.NewReader(lr)
+	for i := range 64 {
 		line, err := r.ReadBytes('\n')
 		if err != nil {
 			if errors.Is(err, io.EOF) {
+				if lr.N == 0 {
+					return TranscriptUnreadable, ""
+				}
 				// Ignore any trailing line without a newline so in-progress writes wait for completion.
 				return TranscriptEmpty, ""
 			}
 			return TranscriptUnreadable, ""
+		}
+		if i == 0 {
+			line = bytes.TrimPrefix(line, utf8BOM)
 		}
 		line = bytes.TrimSpace(line)
 		if len(line) == 0 || line[0] != '{' {
@@ -256,6 +295,9 @@ func (e Env) ProbeConversationWithSender(dir, conversation string) (TranscriptKi
 			return TranscriptMissing, ""
 		}
 		return TranscriptUnreadable, ""
+	}
+	if root == nil {
+		return TranscriptMissing, ""
 	}
 	defer root.Close()
 
@@ -300,7 +342,7 @@ func (e Env) IsSubagentOfCleared(candidate string, cleared map[string]bool) bool
 	if candidate == "" || len(cleared) == 0 {
 		return false
 	}
-	if cleared[candidate] {
+	if hasFoldKey(cleared, candidate) {
 		return true
 	}
 	kind, sender := e.ProbeConversationWithSender(e.dirFor(candidate, ""), candidate)
@@ -312,7 +354,7 @@ func (e Env) IsSubagentOfCleared(candidate string, cleared map[string]bool) bool
 			if curKind != TranscriptSubagent || curSender == "" || seen[curSender] {
 				break
 			}
-			if cleared[curSender] {
+			if hasFoldKey(cleared, curSender) {
 				return true
 			}
 			if hop == 3 {
@@ -324,9 +366,11 @@ func (e Env) IsSubagentOfCleared(candidate string, cleared map[string]bool) bool
 		}
 	}
 	if kind != TranscriptNormal {
-		lc := strings.ToLower(candidate)
-		for parent := range cleared {
-			if _, children := e.parentInfo(e.dirFor(parent, ""), parent); children[lc] {
+		for parent, ok := range cleared {
+			if !ok {
+				continue
+			}
+			if _, children := e.parentInfo(e.dirFor(parent, ""), parent); hasFoldKey(children, candidate) {
 				return true
 			}
 		}
@@ -341,7 +385,7 @@ func (e Env) ClassifyCandidate(dir, parent, candidate string) CandidateDecision 
 		return CandidateSubagent
 	}
 	hasInvoke, children := e.parentInfo(e.dirFor(parent, dir), parent)
-	if children[strings.ToLower(candidate)] {
+	if hasFoldKey(children, candidate) {
 		return CandidateSubagent
 	}
 	switch kind {
@@ -378,7 +422,7 @@ func (e Env) IsChildOfParent(parent, candidate string) bool {
 	}
 	if kind != TranscriptNormal {
 		_, children := e.parentInfo(e.dirFor(parent, dir), parent)
-		return children[strings.ToLower(candidate)]
+		return hasFoldKey(children, candidate)
 	}
 	return false
 }
@@ -392,7 +436,7 @@ func (e Env) resolveReport(raw string, bound Binding, cleared map[string]bool) r
 		}
 	}
 	dir := e.dirFor(raw, "")
-	if bound.conversation == "" || bound.conversation == raw {
+	if bound.conversation == "" || strings.EqualFold(bound.conversation, raw) {
 		switch e.ProbeConversation(dir, raw) {
 		case TranscriptSubagent:
 			if parent := e.ResolveSubagentParent(dir, raw); parent != "" {
@@ -431,7 +475,7 @@ func (e Env) resolveReport(raw string, bound Binding, cleared map[string]bool) r
 		confirmed := bound.verified
 		if confirmed {
 			if kind, sender := e.ProbeConversationWithSender(dir, raw); kind == TranscriptSubagent && sender != "" && !strings.EqualFold(sender, bound.conversation) {
-				if _, children := e.parentInfo(e.dirFor(bound.conversation, dir), bound.conversation); !children[strings.ToLower(raw)] {
+				if _, children := e.parentInfo(e.dirFor(bound.conversation, dir), bound.conversation); !hasFoldKey(children, raw) {
 					confirmed = false
 				}
 			}
@@ -482,17 +526,21 @@ func (e Env) ReconcileReports(rep RawReports, bound Binding, cleared map[string]
 			next, keepBound, result = herdrRes.binding, herdrRes.keepBound, herdrRes.binding.conversation
 		default:
 			if herdrRes.binding.conversation != "" && herdrRes.binding.verified &&
-				hookRes.binding.conversation != herdrRes.binding.conversation &&
+				!strings.EqualFold(hookRes.binding.conversation, herdrRes.binding.conversation) &&
 				e.IsChildOfParent(herdrRes.binding.conversation, rep.hook) {
 				hookRes = resolvedReport{binding: herdrRes.binding, confirmed: herdrRes.confirmed}
 			} else if hookRes.binding.conversation != "" && hookRes.binding.verified &&
-				herdrRes.binding.conversation != hookRes.binding.conversation &&
+				!strings.EqualFold(herdrRes.binding.conversation, hookRes.binding.conversation) &&
 				e.IsChildOfParent(hookRes.binding.conversation, rep.herdr) {
 				herdrRes = resolvedReport{binding: hookRes.binding, confirmed: hookRes.confirmed}
 			}
-			if herdrRes.binding.conversation != "" && herdrRes.binding.conversation == hookRes.binding.conversation {
+			if herdrRes.binding.conversation != "" && strings.EqualFold(herdrRes.binding.conversation, hookRes.binding.conversation) {
+				conv := herdrRes.binding.conversation
+				if !herdrRes.binding.verified && hookRes.binding.verified {
+					conv = hookRes.binding.conversation
+				}
 				next = Binding{
-					conversation: herdrRes.binding.conversation,
+					conversation: conv,
 					verified:     herdrRes.binding.verified || hookRes.binding.verified,
 				}
 				keepBound = herdrRes.keepBound || hookRes.keepBound
@@ -516,21 +564,21 @@ func (e Env) InspectHookSubagent(conversation, boundAtProbe, prevAtProbe string)
 	if probe.isSubagent {
 		probe.parent = e.ResolveSubagentParent(dir, conversation)
 		if probe.parent == "" {
-			if owner := cmp.Or(boundAtProbe, prevAtProbe); owner != "" && owner != conversation {
-				if _, children := e.parentInfo(e.dirFor(owner, dir), owner); children[strings.ToLower(conversation)] {
+			if owner := cmp.Or(boundAtProbe, prevAtProbe); owner != "" && !strings.EqualFold(owner, conversation) {
+				if _, children := e.parentInfo(e.dirFor(owner, dir), owner); hasFoldKey(children, conversation) {
 					probe.parent = owner
 				}
 			}
 		}
 	} else if kind != TranscriptNormal {
-		if owner := cmp.Or(boundAtProbe, prevAtProbe); owner != "" && owner != conversation {
-			if _, children := e.parentInfo(e.dirFor(owner, dir), owner); children[strings.ToLower(conversation)] {
+		if owner := cmp.Or(boundAtProbe, prevAtProbe); owner != "" && !strings.EqualFold(owner, conversation) {
+			if _, children := e.parentInfo(e.dirFor(owner, dir), owner); hasFoldKey(children, conversation) {
 				probe.isSubagent = true
 				probe.parent = owner
 			}
 		}
 	}
-	if probe.isSubagent && prevAtProbe != "" && prevAtProbe != conversation && prevAtProbe != probe.parent {
+	if probe.isSubagent && prevAtProbe != "" && !strings.EqualFold(prevAtProbe, conversation) && !strings.EqualFold(prevAtProbe, probe.parent) {
 		prevKind, _ := e.ProbeConversationWithSender(e.dirFor(prevAtProbe, dir), prevAtProbe)
 		probe.prevIsSubagent = prevKind == TranscriptSubagent
 	}
@@ -543,7 +591,7 @@ func DecideSubagentHook(probe HookProbe, conversation, prevConversation, prevAtP
 	if !probe.isSubagent {
 		return HookNormal, ""
 	}
-	if prevConversation != "" && prevConversation != conversation && !(probe.prevIsSubagent && prevConversation == prevAtProbe) {
+	if prevConversation != "" && !strings.EqualFold(prevConversation, conversation) && !(probe.prevIsSubagent && strings.EqualFold(prevConversation, prevAtProbe)) {
 		return HookDrop, ""
 	}
 	if probe.parent == "" {
