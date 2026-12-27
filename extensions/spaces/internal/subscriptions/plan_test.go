@@ -1,6 +1,7 @@
 package subscriptions_test
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -153,6 +154,17 @@ func TestEditedBoardRetainsMeaningAndRefusesMixedUnits(t *testing.T) {
 	if got.Unit != "元" || got.Complete || got.Omitted != 5 || got.Total.Renewals != 5 || got.PeakMonth != "" || got.Total.Active != "0" || got.Through != "2028-06-30" {
 		t.Fatal(got)
 	}
+	// Exercise user edits after a storage round trip, including the
+	// canonical value types restored when the base is checked.
+	raw, err := json.Marshal(b.base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reopened kernel.Base
+	if err := json.Unmarshal(raw, &reopened); err != nil {
+		t.Fatal(err)
+	}
+	b = bills{&reopened, reopened.Spaces[0]}
 	// Field display names may change without changing the stored meaning.
 	for _, typ := range b.space.Types {
 		for i, p := range typ.Props {
@@ -179,6 +191,9 @@ func TestEditedBoardRetainsMeaningAndRefusesMixedUnits(t *testing.T) {
 	}
 	if _, err := subscriptions.Plan(&kernel.Space{}, today, subscriptions.Options{}); err == nil {
 		t.Fatal("accepted an unrelated board")
+	}
+	if next := newBills(t, false).plan(t, subscriptions.Options{}); next.Unit != "元" {
+		t.Fatal("edited fields leaked into another space")
 	}
 }
 

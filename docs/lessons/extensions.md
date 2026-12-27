@@ -1,5 +1,11 @@
 # Lessons: extension settings lifecycle
 
+- A shallow copy of a template shares its editable fields across spaces
+  (#44871). Test a change with a sibling already open, create a third space
+  and check that the catalog still matches. For nested tool inputs, compare
+  the description and schema from the packaged manifest with the actual
+  standard input discovery reply. An empty request cannot exercise a menu.
+
 - A monthly renewal on the 31st can skip February if advanced with an
   unrestricted month addition (#44831). Derive every date from the saved
   day and the target month's first day. Test the March rebound, a yearly

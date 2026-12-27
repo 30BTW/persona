@@ -65,11 +65,18 @@ func Get(key string) (Template, bool) {
 // Apply creates a space from the template with the key, named name (the template's name when empty), with its sample
 // records when samples is set. The base changes only when the whole space is created; a failure leaves it as it was.
 func Apply(b *kernel.Base, key, name string, samples bool, now time.Time) (*kernel.Space, error) {
-	t, ok := Get(key)
-	if !ok {
+	if _, ok := Get(key); !ok {
 		return nil, fmt.Errorf("没有模板「%s」", key)
 	}
-	return apply(b, t, name, samples, now)
+	// Get and All share the read-only catalog. A board owns its editable
+	// stages, properties, view filters and sample references. Decode the
+	// chosen embedded bundle once per creation so nested slices and maps
+	// never alias another board, even before the first storage round trip.
+	selected, err := load(bundles, []string{key})
+	if err != nil {
+		return nil, err
+	}
+	return apply(b, selected[0], name, samples, now)
 }
 
 // apply works on a copy of the base, which replaces b only when every step succeeded.

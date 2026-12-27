@@ -15,12 +15,14 @@ func menuSlotInput() map[string]any {
 }
 
 func menuInput() map[string]any {
-	return object(map[string]any{
+	menu := object(map[string]any{
 		"slots":          map[string]any{"type": "array", "minItems": 1, "maxItems": rules.MaxMenuSlots, "items": menuSlotInput(), "description": "Distinct dates and meal times. Keep occupied meals."},
 		"recipe_ids":     map[string]any{"type": "array", "minItems": 1, "maxItems": rules.MaxMenuRecipes, "items": str("One saved recipe ID."), "description": "Optional shortlist. Use only recipes in this list."},
 		"max_minutes":    map[string]any{"type": "integer", "minimum": 1, "maximum": rules.MaxMenuMinutes, "description": "Optional cooking time limit per recipe. Excludes unknown durations."},
 		"max_per_recipe": map[string]any{"type": "integer", "minimum": 1, "maximum": rules.MaxMenuSlots, "description": "Maximum uses of each recipe among new meals. Default 1."},
 	}, "slots")
+	menu["description"] = "Requested meal times and optional recipe limits. Use the exact same menu for the preview and the confirmed schedule."
+	return menu
 }
 
 func menuField(key string, raw json.RawMessage) bool {
