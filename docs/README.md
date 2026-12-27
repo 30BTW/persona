@@ -34,7 +34,7 @@ Read the local `CLAUDE.md` when present. For reviews, apply [review guidance](..
 | [`native/iphone-bridge/`](../native/iphone-bridge/) | Optional Rust bridge on the node | [Device control](#device-control) |
 | [`native/persona-screen/`](../native/persona-screen/) | Capture and encode live video | [Screen helper](../native/persona-screen/README.md) |
 | [`native/terminal-vt/`](../native/terminal-vt/) | Parse terminal data and produce viewport snapshots | [Terminal library](../native/terminal-vt/README.md) |
-| [`skills/`](../skills/) | Reusable Agent instructions | [Space Pro setup](../skills/persona-spacepro/SKILL.md) |
+| [`.claude/skills/`](../.claude/skills/), [`.agents/skills`](../.agents/skills) | Reusable Agent instructions (symlinked via `.agents/skills`) | [Space Pro setup](../.claude/skills/persona-spacepro/SKILL.md) |
 | [`web/`](../web/), [`browser-extension/`](../browser-extension/) | Hub web app and browser extension | [Web](#web) |
 | [`desktop/`](../desktop/) | Electron shell for the hub web app on macOS and Windows | [Desktop](#desktop) |
 | [`scripts/`](../scripts/), [`tools/`](../tools/) | Builds, generators, tests, deployment and checks | [Development](#development) |

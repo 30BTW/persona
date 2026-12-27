@@ -278,7 +278,6 @@ ARCHITECTURE_PREFIXES = (
     "scripts/ci/",
     "scripts/test/",
     "scripts/hooks/",
-    "skills/",
 )
 ARCHITECTURE_FILES = frozenset({
     "CLAUDE.md", "AGENTS.md", "CONTRIBUTING.md", "REVIEW.md", "DESIGN.md",
