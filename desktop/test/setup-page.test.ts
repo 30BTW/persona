@@ -552,3 +552,140 @@ test("setup.js guards #retry against concurrent saveHub calls with #connect and 
   await flushMicrotasks();
   assert.equal(retryButton.disabled, false);
 });
+
+test("setup.js ignores superseded refreshLink during command recovery and preserves succeeded plugin toggle on refresh failure", async () => {
+  const statusQueue: Array<ReturnType<typeof deferred<Record<string, unknown>>>> = [];
+  const commandQueue: Array<{ value: unknown; d: ReturnType<typeof deferred<Record<string, unknown>>> }> = [];
+  const baseStatus = {
+    available: true,
+    running: true,
+    machine: "mac",
+    link: { state: "connected" },
+    claude_plugin: { state: "not_installed", auto: false, version: "" },
+  };
+  const { get } = await mountSetupScript({
+    getHub: async () => ({ address: "https://hub.example", connectionFailed: false, mode: "settings", platform: "darwin", locale: "en", strings: {}, shortcuts: [] }),
+    getLaunchAtLogin: async () => ({ enabled: false, requiresApproval: false }),
+    setLaunchAtLogin: async (enabled: boolean) => ({ enabled, requiresApproval: false }),
+    saveHub: async () => ({ ok: true }),
+    openExternal: () => {},
+    linkStatus: () => {
+      if (statusQueue.length === 0) return Promise.resolve(baseStatus);
+      return statusQueue.shift()!.promise;
+    },
+    linkCommand: (value: unknown) => {
+      const d = deferred<Record<string, unknown>>();
+      commandQueue.push({ value, d });
+      return d.promise;
+    },
+  });
+
+  const reconnectBtn = get("#link-reconnect");
+  const nodeInstallBtn = get("#node-install");
+  const linkRefreshBtn = get("#link-refresh");
+  const pluginToggle = get("#claude-plugin");
+
+  // 1. Superseded refreshLink from command 1 settling while command 2 is running must NOT re-enable controls.
+  const cmd1Refresh = deferred<Record<string, unknown>>();
+  const manualRefresh = deferred<Record<string, unknown>>();
+  statusQueue.push(cmd1Refresh, manualRefresh);
+
+  const cmd1 = reconnectBtn.dispatch("click");
+  commandQueue.shift()!.d.resolve({ ok: true, stdout: "reconnected" });
+  await flushMicrotasks();
+
+  // Manual refresh supersedes cmd1's refreshLink and enables controls.
+  const manual = linkRefreshBtn.dispatch("click");
+  manualRefresh.resolve(baseStatus);
+  await manual;
+  await flushMicrotasks();
+  assert.equal(reconnectBtn.disabled, false);
+
+  // Command 2 starts while cmd1's refreshLink is still pending.
+  const cmd2 = nodeInstallBtn.dispatch("click");
+  assert.equal(commandQueue.length, 1);
+  assert.equal(reconnectBtn.disabled, true);
+  assert.equal(nodeInstallBtn.disabled, true);
+  assert.equal(pluginToggle.disabled, true);
+
+  // Command 1's superseded refreshLink settles (resolves) while command 2 is still running.
+  cmd1Refresh.resolve(baseStatus);
+  await cmd1;
+  await flushMicrotasks();
+  assert.equal(reconnectBtn.disabled, true, "superseded refreshLink must not re-enable reconnect while command 2 runs");
+  assert.equal(nodeInstallBtn.disabled, true, "superseded refreshLink must not re-enable node-install while command 2 runs");
+  assert.equal(pluginToggle.disabled, true, "superseded refreshLink must not re-enable pluginToggle while command 2 runs");
+
+  // Finish command 2 cleanly.
+  commandQueue.shift()!.d.resolve({ ok: true, stdout: "installed" });
+  await cmd2;
+  await flushMicrotasks();
+  assert.equal(reconnectBtn.disabled, false);
+  assert.equal(pluginToggle.disabled, false);
+
+  // 2. When plugin-install linkCommand succeeds but trailing linkStatus fails, keep checked=true and re-enable toggle.
+  const failedRefreshAfterSuccess = deferred<Record<string, unknown>>();
+  statusQueue.push(failedRefreshAfterSuccess);
+  pluginToggle.checked = true;
+  const pluginInstall = pluginToggle.dispatch("change");
+  commandQueue.shift()!.d.resolve({ ok: true, stdout: "plugin installed" });
+  failedRefreshAfterSuccess.reject(new Error("status temporarily unavailable"));
+  await pluginInstall;
+  await flushMicrotasks();
+  assert.equal(pluginToggle.disabled, false, "pluginToggle must re-enable after trailing refreshLink fails");
+  assert.equal(pluginToggle.checked, true, "succeeded plugin-install must not revert checked state when only refreshLink fails");
+
+  // 3. When a manual refresh supersedes a command's refresh and then fails, controls must still recover.
+  const supersededRefresh = deferred<Record<string, unknown>>();
+  const failingManualRefresh = deferred<Record<string, unknown>>();
+  statusQueue.push(supersededRefresh, failingManualRefresh);
+  const cmd3 = reconnectBtn.dispatch("click");
+  commandQueue.shift()!.d.resolve({ ok: true, stdout: "ok" });
+  await flushMicrotasks();
+  const manualFail = linkRefreshBtn.dispatch("click");
+  failingManualRefresh.reject(new Error("linkStatus failed"));
+  await manualFail;
+  supersededRefresh.resolve(baseStatus);
+  await cmd3;
+  await flushMicrotasks();
+  assert.equal(reconnectBtn.disabled, false, "failing superseding manual refresh must still restore link controls");
+  assert.equal(pluginToggle.disabled, false, "failing superseding manual refresh must still restore pluginToggle");
+});
+
+test("setup.js synchronizes hub form busy feedback when #retry or #use-paired-hub is pending", async () => {
+  const saves: Array<{ raw: string; d: ReturnType<typeof deferred<Record<string, unknown>>> }> = [];
+  const { get } = await mountSetupScript({
+    getHub: async () => ({ address: "https://hub.example", connectionFailed: true, mode: "recovery", platform: "darwin", locale: "en", strings: {}, shortcuts: [] }),
+    getLaunchAtLogin: async () => ({ enabled: false, requiresApproval: false }),
+    setLaunchAtLogin: async (enabled: boolean) => ({ enabled, requiresApproval: false }),
+    saveHub: (raw: string) => {
+      const d = deferred<Record<string, unknown>>();
+      saves.push({ raw, d });
+      return d.promise;
+    },
+    openExternal: () => {},
+    linkStatus: async () => ({ available: false }),
+    linkCommand: async () => ({ ok: true }),
+  });
+
+  const retryButton = get("#retry");
+  const localSettingsButton = get("#local-settings");
+  const connectSubmit = get("#connect-submit");
+  const hubField = get("#hub");
+
+  const retryPromise = retryButton.dispatch("click");
+  // User switches to Local settings while retry is still in flight.
+  localSettingsButton.dispatch("click");
+  assert.equal(retryButton.disabled, true);
+  assert.equal(connectSubmit.disabled, true, "#connect-submit must reflect pending retry instead of staying enabled");
+  assert.equal(hubField.disabled, true, "#hub must stay disabled while retry saveHub is in flight");
+  assert.equal(connectSubmit.querySelector(".btn-spinner").hidden, false, "#connect-submit spinner must be visible during retry");
+
+  saves.shift()!.d.resolve({ ok: true });
+  await retryPromise;
+  await flushMicrotasks();
+  assert.equal(connectSubmit.disabled, false);
+  assert.equal(hubField.disabled, false);
+  assert.equal(retryButton.disabled, false);
+  assert.equal(connectSubmit.querySelector(".btn-spinner").hidden, true);
+});

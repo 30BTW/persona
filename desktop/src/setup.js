@@ -76,6 +76,7 @@ let isCommandRunning = false;
 let refreshLinkSeq = 0;
 let lastLinkAvailable = false;
 let lastPluginDisabled = true;
+let pluginApplySeq = 0;
 
 function t(key, variables = {}) {
   return (words[key] || key).replace(/\{(\w+)\}/g, (_, name) => variables[name] ?? "");
@@ -342,6 +343,8 @@ function setConnecting(busy) {
   connectLabel.textContent = busy
     ? t("connecting")
     : (["pair", "token"].includes(detectInputKind(field.value).kind) ? t("connect_and_signin") : t("continue"));
+  retryButton.disabled = busy;
+  usePairedHubButton.disabled = busy;
 }
 
 function setPairing(busy) {
@@ -376,15 +379,30 @@ function showLinkResult(text, tone) {
   result.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
+function restoreLinkControls() {
+  document.querySelector("#link-reconnect").disabled = !lastLinkAvailable;
+  document.querySelector("#node-install").disabled = !lastLinkAvailable;
+  if (!isPairing) {
+    pairInput.disabled = !lastLinkAvailable;
+    pairSubmit.disabled = !lastLinkAvailable;
+  }
+  pluginToggle.disabled = !lastLinkAvailable || lastPluginDisabled;
+}
+
 async function refreshLink() {
   const seq = ++refreshLinkSeq;
   let status;
   try {
     status = await window.desktopSetup.linkStatus();
   } catch {
-    return false;
+    if (seq === refreshLinkSeq && !isCommandRunning) restoreLinkControls();
+    return seq === refreshLinkSeq ? "failed" : "stale";
   }
-  if (seq !== refreshLinkSeq) return false;
+  if (seq !== refreshLinkSeq) return "stale";
+  if (!status || typeof status !== "object") {
+    if (!isCommandRunning) restoreLinkControls();
+    return "failed";
+  }
   if (!status.available) {
     lastLinkAvailable = false;
     lastPluginDisabled = true;
@@ -400,7 +418,7 @@ async function refreshLink() {
     document.querySelector("#link-install").hidden = false;
     pluginToggle.disabled = true;
     pluginStatus.textContent = "";
-    return true;
+    return "ok";
   }
   lastLinkAvailable = true;
   showPlugin(status.claude_plugin);
@@ -442,11 +460,12 @@ async function refreshLink() {
   linkGuideCard.hidden = true;
   document.querySelector("#link-install-guide").hidden = true;
   document.querySelector("#link-install").hidden = true;
-  return true;
+  return "ok";
 }
 
 // The Persona plugin for Claude Code, which the resident node keeps installed.
 function showPlugin(plugin) {
+  pluginApplySeq += 1;
   const pluginState = plugin && plugin.state;
   lastPluginDisabled = pluginState === "claude_missing" || pluginState === "unavailable";
   pluginToggle.disabled = isCommandRunning || lastPluginDisabled;
@@ -462,16 +481,16 @@ pluginToggle.addEventListener("change", async () => {
     pluginToggle.checked = !next;
     return;
   }
+  const beforePluginSeq = pluginApplySeq;
   pluginToggle.disabled = true;
-  const refreshed = await command({ action: next ? "plugin-install" : "plugin-uninstall" });
-  if (!refreshed) {
+  const outcome = await command({ action: next ? "plugin-install" : "plugin-uninstall" });
+  if (!outcome.ok && pluginApplySeq === beforePluginSeq && !isCommandRunning) {
     pluginToggle.checked = !next;
-    pluginToggle.disabled = !lastLinkAvailable || lastPluginDisabled;
   }
 });
 
 async function command(value) {
-  if (isCommandRunning) return false;
+  if (isCommandRunning) return { ok: false, refresh: "skipped" };
   isCommandRunning = true;
   refreshLinkSeq += 1;
   const pairing = value.action === "pair-active";
@@ -486,10 +505,12 @@ async function command(value) {
   pluginToggle.disabled = true;
   linkLoginPrompt.hidden = true;
   showLinkResult(pairing ? t("pairing_working") : t("working"), "");
-  let refreshed = false;
+  let ok = false;
+  let refresh = "failed";
   try {
     const response = await window.desktopSetup.linkCommand(value);
-    if (response.ok) {
+    ok = Boolean(response && response.ok);
+    if (ok) {
       showLinkResult(response.stdout?.trim() || t("done"), "ok");
       if (pairing) {
         pairInput.value = "";
@@ -499,23 +520,16 @@ async function command(value) {
         }
       }
     } else {
-      showLinkResult(response.stderr?.trim() || response.stdout?.trim() || t("generic_error"), "error");
+      showLinkResult(response?.stderr?.trim() || response?.stdout?.trim() || t("generic_error"), "error");
     }
   } catch (err) {
     showLinkResult(err instanceof Error ? err.message : t("generic_error"), "error");
   } finally {
     isCommandRunning = false;
     if (pairing) setPairing(false);
-    refreshed = await refreshLink();
-    if (!refreshed) {
-      document.querySelector("#link-reconnect").disabled = !lastLinkAvailable;
-      document.querySelector("#node-install").disabled = !lastLinkAvailable;
-      pairInput.disabled = !lastLinkAvailable;
-      pairSubmit.disabled = !lastLinkAvailable;
-      pluginToggle.disabled = !lastLinkAvailable || lastPluginDisabled;
-    }
+    refresh = await refreshLink();
   }
-  return refreshed;
+  return { ok, refresh };
 }
 
 form.addEventListener("submit", async event => {
@@ -587,7 +601,14 @@ extractHubOnlyButton.addEventListener("click", () => {
 retryButton.addEventListener("click", async () => {
   if (isConnecting) return;
   isConnecting = true;
+  const previousConnectLabel = connectLabel.textContent;
+  field.disabled = true;
+  clearButton.hidden = true;
+  connectSubmit.disabled = true;
+  connectSpinner.hidden = false;
+  connectLabel.textContent = t("connecting");
   retryButton.disabled = true;
+  usePairedHubButton.disabled = true;
   retrySpinner.hidden = false;
   retryLabel.textContent = t("working");
   clearError();
@@ -598,7 +619,13 @@ retryButton.addEventListener("click", async () => {
     showError({ errorCode: "retry_failed" });
   } finally {
     isConnecting = false;
+    field.disabled = false;
+    clearButton.hidden = field.value.length === 0;
+    connectSubmit.disabled = false;
+    connectSpinner.hidden = true;
+    connectLabel.textContent = previousConnectLabel;
     retryButton.disabled = false;
+    usePairedHubButton.disabled = false;
     retrySpinner.hidden = true;
     retryLabel.textContent = t("retry");
   }
@@ -641,6 +668,12 @@ backToHubButton.addEventListener("click", () => {
 usePairedHubButton.addEventListener("click", async () => {
   if (!pairedSuggestedHub || isConnecting) return;
   isConnecting = true;
+  field.disabled = true;
+  clearButton.hidden = true;
+  connectSubmit.disabled = true;
+  connectSpinner.hidden = false;
+  connectLabel.textContent = t("connecting");
+  retryButton.disabled = true;
   usePairedHubButton.disabled = true;
   usePairedHubSpinner.hidden = false;
   usePairedHubLabel.textContent = t("connecting");
@@ -661,9 +694,14 @@ usePairedHubButton.addEventListener("click", async () => {
     showError({ errorCode: "unknown" });
   } finally {
     isConnecting = false;
+    field.disabled = false;
+    connectSubmit.disabled = false;
+    connectSpinner.hidden = true;
+    retryButton.disabled = false;
     usePairedHubButton.disabled = false;
     usePairedHubSpinner.hidden = true;
     usePairedHubLabel.textContent = t("use_paired_hub");
+    updateInputDetection();
   }
 });
 
