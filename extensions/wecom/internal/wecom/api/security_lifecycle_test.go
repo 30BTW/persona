@@ -200,6 +200,79 @@ func TestRedactNestedURLErrorsAndEmbeddedCredentials(t *testing.T) {
 	}
 }
 
+func TestRedactPreservesOffsetsWithLengthChangingUnicode(t *testing.T) {
+	// U+023A (2 UTF-8 bytes) lowercases to U+2C65 (3 UTF-8 bytes), U+0130 (2 bytes)
+	// lowercases to "i\u0307" (3 bytes), and U+023E (2 bytes) lowercases to U+2C66 (3 bytes).
+	// Redacting embedded URLs must never slice the original string using indices computed
+	// from strings.ToLower, which either panics out of bounds or shifts start into the URL
+	// and copies userinfo/query credentials verbatim.
+	cases := []struct {
+		name      string
+		raw       string
+		wantSub   []string
+		forbidden []string
+	}{
+		{
+			name:      "many U+023A prefix would panic out of bounds",
+			raw:       strings.Repeat("\u023a", 80) + " https://alice:supersecret@proxy.example.test:8080/p?sig=tok",
+			wantSub:   []string{strings.Repeat("\u023a", 80) + " https://proxy.example.test"},
+			forbidden: []string{"alice", "supersecret", "tok"},
+		},
+		{
+			name:      "U+023A prefix equal to scheme length would expose userinfo",
+			raw:       strings.Repeat("\u023a", 15) + " https://alice:supersecret@proxy.example.test:8080/media?sign=signed-tok",
+			wantSub:   []string{strings.Repeat("\u023a", 15) + " https://proxy.example.test"},
+			forbidden: []string{"alice", "supersecret", "signed-tok"},
+		},
+		{
+			name:      "short U+023A prefix adjacent to URL",
+			raw:       "\u023a\u023ahttps://alice:pw@a.qpic.cn/x?k=secret1",
+			wantSub:   []string{"\u023a\u023ahttps://a.qpic.cn"},
+			forbidden: []string{"alice", "pw", "secret1"},
+		},
+		{
+			name:      "non-ASCII lookalike scheme does not shift following URL",
+			raw:       "http\u017f://ignored " + strings.Repeat("\u023a", 12) + " https://bob:secret2@c.qpic.cn/y?sig=s2",
+			wantSub:   []string{"http\u017f://ignored", strings.Repeat("\u023a", 12) + " https://c.qpic.cn"},
+			forbidden: []string{"bob", "secret2", "s2"},
+		},
+		{
+			name:      "multiple URLs with U+0130 U+023E mixed case schemes and unknown scheme",
+			raw:       strings.Repeat("\u0130", 12) + " ftp://ignored " + strings.Repeat("\u023e", 12) + " HTTPS://u1:p1@a.example.test/1?s=sec1 " + strings.Repeat("\u023a", 18) + " SOCKS5H://u2:p2@b.example.test:1080/2?q=sec2",
+			wantSub:   []string{"ftp://ignored", "https://a.example.test", "socks5h://b.example.test"},
+			forbidden: []string{"u1", "p1", "sec1", "u2", "p2", "sec2"},
+		},
+		{
+			name:      "invalid utf8 prefix with U+023A and ws/wss/socks5",
+			raw:       "\xff\xfe" + strings.Repeat("\u023a", 10) + " WSS://bot:cred@ws.example.test/sub?tk=abc (SOCKS5://u:pass@p.example.test:1080)",
+			wantSub:   []string{"wss://ws.example.test", "(socks5://p.example.test)"},
+			forbidden: []string{"cred", "abc", "pass"},
+		},
+		{
+			name:      "trailing scheme without host after U+023A",
+			raw:       strings.Repeat("\u023a", 20) + " https://",
+			wantSub:   []string{strings.Repeat("\u023a", 20) + " [redacted-url]"},
+			forbidden: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := api.Redact(errors.New(tc.raw))
+			for _, secret := range tc.forbidden {
+				if strings.Contains(got, secret) {
+					t.Fatalf("Redact leaked %q in %q", secret, got)
+				}
+			}
+			for _, sub := range tc.wantSub {
+				if !strings.Contains(got, sub) {
+					t.Fatalf("Redact = %q, missing expected %q", got, sub)
+				}
+			}
+		})
+	}
+}
+
 func TestSanitizeFileNameRejectsControlDisguisedTraversalAndBiDi(t *testing.T) {
 	for _, raw := range []string{
 		"..\x00",

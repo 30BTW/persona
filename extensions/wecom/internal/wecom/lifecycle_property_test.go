@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -306,6 +307,8 @@ func TestLifecycleStateMachineSeededProperty(t *testing.T) {
 		loginOK            int
 		loginBadCreds      int
 		loginSaveFail      int
+		sameBotRebind      int
+		postRebindDeduped  int
 		pairOK             int
 		pairWrong          int
 		pairVoided         int
@@ -323,7 +326,7 @@ func TestLifecycleStateMachineSeededProperty(t *testing.T) {
 
 	const (
 		seeds = 5
-		steps = 45
+		steps = 60
 	)
 	for seed := uint64(1); seed <= seeds; seed++ {
 		rng := rand.New(rand.NewPCG(seed+100, seed*7919+3))
@@ -357,14 +360,15 @@ func TestLifecycleStateMachineSeededProperty(t *testing.T) {
 
 		// Reference shadow model.
 		var (
-			modelBound    bool
-			modelPaired   bool
-			modelPairing  bool
-			modelWrong    int
-			modelGen      uint64
-			modelHubCount int
-			lastOwnerMsg  string
-			msgSeq        int
+			modelBound       bool
+			modelPaired      bool
+			modelPairing     bool
+			modelWrong       int
+			modelGen         uint64
+			modelHubCount    int
+			lastOwnerMsg     string
+			retainedOwnerMsg string
+			msgSeq           int
 		)
 
 		waitSession := func() {
@@ -409,6 +413,7 @@ func TestLifecycleStateMachineSeededProperty(t *testing.T) {
 			f.WaitConnected(t) // the Subscribe check
 			f.WaitConnected(t) // the long-lived serve connection
 			waitSession()
+			wasBound := modelBound
 			modelBound = true
 			modelPaired = false
 			modelPairing = true
@@ -416,6 +421,22 @@ func TestLifecycleStateMachineSeededProperty(t *testing.T) {
 			modelGen++
 			lastOwnerMsg = ""
 			cov.loginOK++
+			if wasBound {
+				cov.sameBotRebind++
+				if retainedOwnerMsg != "" {
+					bot.mu.Lock()
+					memHas := slices.Contains(bot.st.Seen, retainedOwnerMsg)
+					bot.mu.Unlock()
+					if !memHas {
+						t.Fatalf("seed %d step %d: same-bot rebind lost retained Seen ID %q in memory", seed, step, retainedOwnerMsg)
+					}
+					secData, _ := sec.Load(ctx)
+					var persisted state
+					if err := json.Unmarshal(secData, &persisted); err != nil || !slices.Contains(persisted.Seen, retainedOwnerMsg) {
+						t.Fatalf("seed %d step %d: same-bot rebind lost retained Seen ID %q in storage", seed, step, retainedOwnerMsg)
+					}
+				}
+			}
 		}
 
 		doLogout := func(seed uint64, step int, failDel bool) {
@@ -453,6 +474,7 @@ func TestLifecycleStateMachineSeededProperty(t *testing.T) {
 			modelWrong = 0
 			modelGen++
 			lastOwnerMsg = ""
+			retainedOwnerMsg = ""
 			cov.logoutOK++
 		}
 
@@ -581,6 +603,23 @@ func TestLifecycleStateMachineSeededProperty(t *testing.T) {
 					modelPaired = true
 					modelPairing = false
 					cov.pairOK++
+					if retainedOwnerMsg != "" {
+						bot.mu.Lock()
+						c := bot.client
+						g := bot.sessionGen
+						bot.mu.Unlock()
+						var dupMsg api.Message
+						dupMsg.ID = retainedOwnerMsg
+						dupMsg.ChatType = api.ChatSingle
+						dupMsg.From.UserID = ownerID
+						dupMsg.Kind = api.KindText
+						dupMsg.Text.Content = "post-rebind-dup"
+						bot.handle(ctx, c, g, dupMsg)
+						if len(hub.messages()) != modelHubCount {
+							t.Fatalf("seed %d step %d: post-rebind redelivery of %q forwarded twice", seed, step, retainedOwnerMsg)
+						}
+						cov.postRebindDeduped++
+					}
 				case op < 90:
 					doStrangerAndStale(seed, step)
 				default:
@@ -609,7 +648,13 @@ func TestLifecycleStateMachineSeededProperty(t *testing.T) {
 					f.Text(t, id, ownerID, "hello-"+id)
 					modelHubCount++
 					apitest.Eventually(t, "owner forwarded", func() bool { return len(hub.messages()) == modelHubCount })
+					apitest.Eventually(t, "owner seen recorded", func() bool {
+						bot.mu.Lock()
+						defer bot.mu.Unlock()
+						return slices.Contains(bot.st.Seen, id)
+					})
 					lastOwnerMsg = id
+					retainedOwnerMsg = id
 					cov.ownerForwarded++
 
 					// Synchronous redelivery of same msgid proves deduplication.
@@ -628,16 +673,18 @@ func TestLifecycleStateMachineSeededProperty(t *testing.T) {
 						t.Fatalf("seed %d step %d: duplicate msgid %q forwarded twice", seed, step, lastOwnerMsg)
 					}
 					cov.ownerDeduped++
-				case op < 52:
+				case op < 48:
 					doSend(seed, step)
-				case op < 68:
+				case op < 62:
 					doStrangerAndStale(seed, step)
-				case op < 76:
+				case op < 70:
 					doBadCreds(seed, step)
-				case op < 84:
+				case op < 78:
 					doLogin(seed, step, true)
-				case op < 92:
+				case op < 86:
 					doLogout(seed, step, true)
+				case op < 94:
+					doLogin(seed, step, false)
 				default:
 					doLogout(seed, step, false)
 				}
@@ -692,6 +739,7 @@ func TestLifecycleStateMachineSeededProperty(t *testing.T) {
 
 	// Anti-vacuity assertions: every modeled lifecycle transition must have fired.
 	if cov.loginOK == 0 || cov.loginBadCreds == 0 || cov.loginSaveFail == 0 ||
+		cov.sameBotRebind == 0 || cov.postRebindDeduped == 0 ||
 		cov.pairOK == 0 || cov.pairWrong == 0 || cov.pairVoided == 0 ||
 		cov.ownerForwarded == 0 || cov.ownerDeduped == 0 || cov.strangerHandled == 0 ||
 		cov.staleDropped == 0 || cov.logoutOK == 0 || cov.logoutDeleteFail == 0 ||

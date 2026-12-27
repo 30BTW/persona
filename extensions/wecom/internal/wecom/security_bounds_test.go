@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -685,5 +686,437 @@ func TestServeStaleGenerationDoesNotClobberProblemOrSession(t *testing.T) {
 	apitest.Eventually(t, "re-paired reply", func() bool { return len(r.sentTo(ownerID)) > sentBefore })
 	if st := r.bot.Status(context.Background()); st.State != wire.ConnectorStateOk || st.Error != "" {
 		t.Fatalf("status after re-pair = %+v, want Ok with empty error", st)
+	}
+}
+
+type hookedSecrets struct {
+	mu     sync.Mutex
+	data   []byte
+	onSave func(data []byte) error
+	saves  int
+}
+
+func (s *hookedSecrets) Load(context.Context) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.data), nil
+}
+
+func (s *hookedSecrets) Save(_ context.Context, d []byte) error {
+	s.mu.Lock()
+	hook := s.onSave
+	s.mu.Unlock()
+	if hook != nil {
+		if err := hook(slices.Clone(d)); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	s.data = slices.Clone(d)
+	s.saves++
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *hookedSecrets) Delete(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data = nil
+	return nil
+}
+
+func (s *hookedSecrets) setHook(fn func(data []byte) error) {
+	s.mu.Lock()
+	s.onSave = fn
+	s.mu.Unlock()
+}
+
+type gatingHub struct {
+	mu      sync.Mutex
+	gateID  string
+	started chan struct{}
+	release chan struct{}
+	msgs    []wire.ChannelMessage
+}
+
+func (h *gatingHub) Receive(_ context.Context, m wire.ChannelMessage) error {
+	h.mu.Lock()
+	gate := h.gateID != "" && m.ID == h.gateID
+	started := h.started
+	release := h.release
+	h.mu.Unlock()
+	if gate {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+	}
+	h.mu.Lock()
+	h.msgs = append(h.msgs, m)
+	h.mu.Unlock()
+	return nil
+}
+
+func (h *gatingHub) countID(id string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, m := range h.msgs {
+		if m.ID == id {
+			n++
+		}
+	}
+	return n
+}
+
+func TestRebindPreservesSeenIDsRecordedDuringSaveWindow(t *testing.T) {
+	f := apitest.New(t)
+	hub := &gatingHub{
+		gateID:  "m-during-rebind",
+		started: make(chan struct{}, 1),
+		release: make(chan struct{}),
+	}
+	sec := &hookedSecrets{}
+	bot := New(Options{
+		Hub:        hub,
+		KickedWait: time.Hour,
+		Code:       func() string { return code },
+		NewClient:  func(id, secret string) (*api.Client, error) { return api.New(f.Options(id, secret)) },
+	}, sec)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		bot.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-hub.release:
+		default:
+			close(hub.release)
+		}
+		cancel()
+		<-runDone
+	})
+
+	// Initial bind, pair, and deliver m-before.
+	if _, err := bot.LoginStep(ctx, stepCreds, map[string]string{"bot_id": apitest.BotID, "secret": apitest.Secret}); err != nil {
+		t.Fatal(err)
+	}
+	f.WaitConnected(t)
+	f.WaitConnected(t)
+	apitest.Eventually(t, "initial session", func() bool {
+		bot.mu.Lock()
+		defer bot.mu.Unlock()
+		return bot.session != nil
+	})
+	f.Text(t, "m-pair-1", ownerID, code)
+	apitest.Eventually(t, "initial paired", func() bool { return bot.Status(ctx).State == wire.ConnectorStateOk })
+
+	f.Text(t, "m-before", ownerID, "before rebind")
+	apitest.Eventually(t, "m-before seen", func() bool {
+		bot.mu.Lock()
+		defer bot.mu.Unlock()
+		return slices.Contains(bot.st.Seen, "m-before")
+	})
+
+	// Deliver m-during-rebind and hold it inside Hub.Receive before rebinding starts.
+	f.Text(t, "m-during-rebind", ownerID, "in flight during rebind")
+	select {
+	case <-hub.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("m-during-rebind never reached Hub.Receive")
+	}
+
+	// Trap the first sealed-state Save of same-bot LoginStep(stepCreds).
+	saveEntered := make(chan struct{}, 1)
+	releaseSave := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-releaseSave:
+		default:
+			close(releaseSave)
+		}
+	})
+	var hookOnce sync.Once
+	sec.setHook(func(data []byte) error {
+		var st state
+		if json.Unmarshal(data, &st) == nil && st.Owner == nil && st.BotID == apitest.BotID {
+			hookOnce.Do(func() {
+				saveEntered <- struct{}{}
+				<-releaseSave
+			})
+		}
+		return nil
+	})
+
+	rebindDone := make(chan error, 1)
+	go func() {
+		_, err := bot.LoginStep(ctx, stepCreds, map[string]string{"bot_id": apitest.BotID, "secret": apitest.Secret})
+		rebindDone <- err
+	}()
+
+	select {
+	case <-saveEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("LoginStep did not reach secrets.Save")
+	}
+
+	// While LoginStep is blocked inside secrets.Save (after snapshotting next.Seen), let the
+	// message worker finish Hub.Receive and record m-during-rebind into b.st.Seen.
+	close(hub.release)
+	apitest.Eventually(t, "m-during-rebind marked seen during rebind Save window", func() bool {
+		bot.mu.Lock()
+		defer bot.mu.Unlock()
+		return slices.Contains(bot.st.Seen, "m-during-rebind")
+	})
+
+	// Release LoginStep's sealed-state Save and wait for rebinding to complete.
+	close(releaseSave)
+	select {
+	case err := <-rebindDone:
+		if err != nil {
+			t.Fatalf("rebind LoginStep failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("rebind LoginStep did not finish")
+	}
+
+	// 1. In-memory Seen must preserve both m-before and m-during-rebind.
+	bot.mu.Lock()
+	memSeen := slices.Clone(bot.st.Seen)
+	bot.mu.Unlock()
+	if !slices.Contains(memSeen, "m-during-rebind") || !slices.Contains(memSeen, "m-before") {
+		t.Fatalf("in-memory Seen lost IDs recorded during rebind: %v", memSeen)
+	}
+
+	// 2. Persisted sealed state (reloaded into a fresh Bot simulating restart) must also preserve both IDs.
+	restarted := New(Options{KickedWait: time.Hour}, sec)
+	if err := restarted.load(ctx); err != nil {
+		t.Fatalf("restarted.load: %v", err)
+	}
+	restarted.mu.Lock()
+	persistedSeen := slices.Clone(restarted.st.Seen)
+	restarted.mu.Unlock()
+	if !slices.Contains(persistedSeen, "m-during-rebind") || !slices.Contains(persistedSeen, "m-before") {
+		t.Fatalf("persisted Seen lost IDs recorded during rebind: %v", persistedSeen)
+	}
+
+	// 3. Re-pair and redeliver m-during-rebind; hub must NOT receive a second copy.
+	f.WaitConnected(t) // check
+	f.WaitConnected(t) // resumed long connection
+	apitest.Eventually(t, "post-rebind session", func() bool {
+		bot.mu.Lock()
+		defer bot.mu.Unlock()
+		return bot.session != nil
+	})
+	sentBefore := len(f.Sent())
+	f.Text(t, "m-pair-2", ownerID, code)
+	apitest.Eventually(t, "re-paired", func() bool {
+		return len(f.Sent()) > sentBefore && bot.Status(ctx).State == wire.ConnectorStateOk
+	})
+
+	f.Text(t, "m-during-rebind", ownerID, "redelivered copy")
+	f.Text(t, "m-after-rebind", ownerID, "fresh message")
+	apitest.Eventually(t, "m-after-rebind delivered", func() bool {
+		return hub.countID("m-after-rebind") == 1
+	})
+	if got := hub.countID("m-during-rebind"); got != 1 {
+		t.Fatalf("m-during-rebind forwarded %d times across rebind, want 1", got)
+	}
+}
+
+func TestRebindPreservesSeenWhenHubCompletesAcrossCommit(t *testing.T) {
+	// Even if Hub.Receive completes right after same-bot LoginStep commits and advances sessionGen,
+	// the message ID already accepted by the hub must still be preserved in memory and persistence.
+	f := apitest.New(t)
+	hub := &gatingHub{
+		gateID:  "m-across-commit",
+		started: make(chan struct{}, 1),
+		release: make(chan struct{}),
+	}
+	sec := &hookedSecrets{}
+	bot := New(Options{
+		Hub:        hub,
+		KickedWait: time.Hour,
+		Code:       func() string { return code },
+		NewClient:  func(id, secret string) (*api.Client, error) { return api.New(f.Options(id, secret)) },
+	}, sec)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		bot.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-hub.release:
+		default:
+			close(hub.release)
+		}
+		cancel()
+		<-runDone
+	})
+
+	if _, err := bot.LoginStep(ctx, stepCreds, map[string]string{"bot_id": apitest.BotID, "secret": apitest.Secret}); err != nil {
+		t.Fatal(err)
+	}
+	f.WaitConnected(t)
+	f.WaitConnected(t)
+	apitest.Eventually(t, "session", func() bool {
+		bot.mu.Lock()
+		defer bot.mu.Unlock()
+		return bot.session != nil
+	})
+	f.Text(t, "m-pair-1", ownerID, code)
+	apitest.Eventually(t, "paired", func() bool { return bot.Status(ctx).State == wire.ConnectorStateOk })
+
+	f.Text(t, "m-across-commit", ownerID, "delivered right as rebind commits")
+	select {
+	case <-hub.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("m-across-commit never reached Hub.Receive")
+	}
+
+	// Complete same-bot rebind before Hub.Receive returns.
+	if _, err := bot.LoginStep(ctx, stepCreds, map[string]string{"bot_id": apitest.BotID, "secret": apitest.Secret}); err != nil {
+		t.Fatalf("same-bot rebind: %v", err)
+	}
+	f.WaitConnected(t)
+	f.WaitConnected(t)
+	apitest.Eventually(t, "rebound session", func() bool {
+		bot.mu.Lock()
+		defer bot.mu.Unlock()
+		return bot.session != nil
+	})
+
+	// Release Hub.Receive so the hub has accepted m-across-commit after sessionGen advanced.
+	close(hub.release)
+
+	// Verify m-across-commit is persisted by the post-rebind Seen save itself before any subsequent
+	// pairing message triggers another Save.
+	apitest.Eventually(t, "m-across-commit persisted before re-pair", func() bool {
+		raw, err := sec.Load(ctx)
+		if err != nil || len(raw) == 0 {
+			return false
+		}
+		var st state
+		return json.Unmarshal(raw, &st) == nil && slices.Contains(st.Seen, "m-across-commit")
+	})
+
+	// Re-pair and verify m-across-commit is recorded in memory and persisted state and not redelivered.
+	sentBefore := len(f.Sent())
+	f.Text(t, "m-pair-2", ownerID, code)
+	apitest.Eventually(t, "re-paired", func() bool {
+		return len(f.Sent()) > sentBefore && bot.Status(ctx).State == wire.ConnectorStateOk
+	})
+
+	bot.mu.Lock()
+	memSeen := slices.Clone(bot.st.Seen)
+	bot.mu.Unlock()
+	if !slices.Contains(memSeen, "m-across-commit") {
+		t.Fatalf("in-memory Seen missing m-across-commit: %v", memSeen)
+	}
+	restarted := New(Options{KickedWait: time.Hour}, sec)
+	if err := restarted.load(ctx); err != nil {
+		t.Fatalf("restarted.load: %v", err)
+	}
+	restarted.mu.Lock()
+	persistedSeen := slices.Clone(restarted.st.Seen)
+	restarted.mu.Unlock()
+	if !slices.Contains(persistedSeen, "m-across-commit") {
+		t.Fatalf("persisted Seen missing m-across-commit: %v", persistedSeen)
+	}
+
+	f.Text(t, "m-across-commit", ownerID, "redelivered")
+	f.Text(t, "m-fence", ownerID, "fence")
+	apitest.Eventually(t, "m-fence delivered", func() bool { return hub.countID("m-fence") == 1 })
+	if got := hub.countID("m-across-commit"); got != 1 {
+		t.Fatalf("m-across-commit forwarded %d times, want 1", got)
+	}
+}
+
+func TestRebindMergeSeenCapsAtMaxSeenAndIsolatesDifferentBot(t *testing.T) {
+	f := apitest.New(t)
+	sec := &hookedSecrets{}
+	bot := New(Options{
+		Hub:        &memHub{},
+		KickedWait: time.Hour,
+		Code:       func() string { return code },
+		NewClient: func(_, secret string) (*api.Client, error) {
+			return api.New(f.Options(apitest.BotID, secret))
+		},
+	}, sec)
+
+	ctx := context.Background()
+	initialSeen := make([]string, maxSeen)
+	for i := range initialSeen {
+		initialSeen[i] = "old-" + strconv.Itoa(i)
+	}
+	bot.mu.Lock()
+	bot.loaded = true
+	bot.st = state{BotID: apitest.BotID, Secret: apitest.Secret, Owner: &owner{UserID: ownerID}, Seen: slices.Clone(initialSeen)}
+	bot.mu.Unlock()
+
+	// 1. Same-bot rebind when Save window receives a new Seen ID at maxSeen boundary must keep the cap.
+	var injected sync.Once
+	sec.setHook(func(data []byte) error {
+		injected.Do(func() {
+			bot.mu.Lock()
+			bot.markSeenLocked("overflow-new")
+			bot.mu.Unlock()
+		})
+		return nil
+	})
+	if _, err := bot.LoginStep(ctx, stepCreds, map[string]string{"bot_id": apitest.BotID, "secret": apitest.Secret}); err != nil {
+		t.Fatalf("same-bot rebind: %v", err)
+	}
+	f.WaitConnected(t)
+
+	bot.mu.Lock()
+	gotSeen := slices.Clone(bot.st.Seen)
+	bot.mu.Unlock()
+	if len(gotSeen) != maxSeen {
+		t.Fatalf("len(Seen) after maxSeen rebind merge = %d, want %d", len(gotSeen), maxSeen)
+	}
+	if !slices.Contains(gotSeen, "overflow-new") || slices.Contains(gotSeen, "old-0") {
+		t.Fatalf("unexpected Seen window after maxSeen merge: first=%q last=%q", gotSeen[0], gotSeen[len(gotSeen)-1])
+	}
+	restarted := New(Options{KickedWait: time.Hour}, sec)
+	if err := restarted.load(ctx); err != nil {
+		t.Fatalf("restarted.load: %v", err)
+	}
+	restarted.mu.Lock()
+	persistedSeen := slices.Clone(restarted.st.Seen)
+	restarted.mu.Unlock()
+	if !slices.Equal(persistedSeen, gotSeen) {
+		t.Fatalf("persisted Seen len=%d != in-memory Seen len=%d", len(persistedSeen), len(gotSeen))
+	}
+
+	// 2. Switching to a different BotID must discard the previous robot's Seen IDs even if recorded during Save.
+	var injectedOther sync.Once
+	sec.setHook(func(data []byte) error {
+		injectedOther.Do(func() {
+			bot.mu.Lock()
+			bot.markSeenLocked("old-bot-late-id")
+			bot.mu.Unlock()
+		})
+		return nil
+	})
+	if _, err := bot.LoginStep(ctx, stepCreds, map[string]string{"bot_id": "other-bot", "secret": apitest.Secret}); err != nil {
+		t.Fatalf("different-bot rebind: %v", err)
+	}
+	f.WaitConnected(t)
+
+	bot.mu.Lock()
+	otherSeen := slices.Clone(bot.st.Seen)
+	bot.mu.Unlock()
+	if len(otherSeen) != 0 {
+		t.Fatalf("different-bot rebind leaked old Seen IDs: %v", otherSeen)
 	}
 }

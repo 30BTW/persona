@@ -259,19 +259,51 @@ func scrubURLs(s string) string {
 	return b.String()
 }
 
-var urlSchemes = []string{"https://", "http://", "wss://", "ws://", "socks5h://", "socks5://"}
+var urlSchemePrefixes = []string{"https", "http", "wss", "ws", "socks5h", "socks5"}
 
+// findURLScheme scans s by original byte offsets using ASCII-only case folding so
+// Unicode characters whose lowercase form changes UTF-8 byte length (e.g. U+023A)
+// can never shift slice indices out of bounds or into URL credentials.
 func findURLScheme(s string) (idx, schemeLen int) {
-	lower := strings.ToLower(s)
-	bestIdx := -1
-	bestLen := 0
-	for _, sc := range urlSchemes {
-		if pos := strings.Index(lower, sc); pos >= 0 && (bestIdx < 0 || pos < bestIdx) {
-			bestIdx = pos
-			bestLen = len(sc)
+	const sep = "://"
+	for off := 0; off < len(s); {
+		rel := strings.Index(s[off:], sep)
+		if rel < 0 {
+			return -1, 0
+		}
+		pos := off + rel
+		bestStart := -1
+		for _, p := range urlSchemePrefixes {
+			if pos < len(p) {
+				continue
+			}
+			start := pos - len(p)
+			if equalASCIIFold(s[start:pos], p) && (bestStart < 0 || start < bestStart) {
+				bestStart = start
+			}
+		}
+		if bestStart >= 0 {
+			return bestStart, pos + len(sep) - bestStart
+		}
+		off = pos + len(sep)
+	}
+	return -1, 0
+}
+
+func equalASCIIFold(s, lowerASCII string) bool {
+	if len(s) != len(lowerASCII) {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lowerASCII[i] {
+			return false
 		}
 	}
-	return bestIdx, bestLen
+	return true
 }
 
 func isURLStopByte(c byte) bool {

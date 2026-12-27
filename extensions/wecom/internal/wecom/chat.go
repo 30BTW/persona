@@ -51,6 +51,7 @@ func (b *Bot) handle(ctx context.Context, c *api.Client, gen uint64, m api.Messa
 		b.mu.Unlock()
 		return
 	}
+	botID := b.st.BotID
 	o := b.st.Owner
 	if o != nil && m.From.UserID == o.UserID {
 		b.mu.Unlock()
@@ -59,14 +60,26 @@ func (b *Bot) handle(ctx context.Context, c *api.Client, gen uint64, m api.Messa
 			return
 		}
 		b.mu.Lock()
-		if gen != b.sessionGen || b.st.BotID == "" || b.st.Owner == nil || b.st.Owner.UserID != m.From.UserID {
+		switch {
+		case gen == b.sessionGen && b.st.BotID == botID && b.st.Owner != nil && b.st.Owner.UserID == m.From.UserID:
+			b.markSeenLocked(m.ID)
+			b.last = b.opt.Now()
 			b.mu.Unlock()
-			return
+			b.save(ctx, gen)
+		case b.st.BotID == botID && !b.unreadable:
+			// The hub already accepted this message before a same-bot rebind advanced sessionGen;
+			// preserve its ID in Seen so redelivery after re-pairing does not duplicate it.
+			b.markSeenLocked(m.ID)
+			saveGen := b.sessionGen
+			saveCtx := b.genCtx
+			b.mu.Unlock()
+			if saveCtx == nil {
+				saveCtx = context.Background()
+			}
+			b.save(saveCtx, saveGen)
+		default:
+			b.mu.Unlock()
 		}
-		b.markSeenLocked(m.ID)
-		b.last = b.opt.Now()
-		b.mu.Unlock()
-		b.save(ctx, gen)
 		return
 	}
 	b.markSeenLocked(m.ID)
@@ -82,6 +95,9 @@ func (b *Bot) handle(ctx context.Context, c *api.Client, gen uint64, m api.Messa
 
 // markSeenLocked records id among the latest messages handled; b.mu is held.
 func (b *Bot) markSeenLocked(id string) {
+	if slices.Contains(b.st.Seen, id) {
+		return
+	}
 	b.st.Seen = append(b.st.Seen, id)
 	if len(b.st.Seen) > maxSeen {
 		b.st.Seen = b.st.Seen[len(b.st.Seen)-maxSeen:]

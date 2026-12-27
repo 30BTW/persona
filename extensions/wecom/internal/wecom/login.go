@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math/big"
 	"slices"
 	"strings"
@@ -98,8 +99,11 @@ func (b *Bot) LoginStep(ctx context.Context, step string, values map[string]stri
 			return wire.ConnectorPrompt{}, err
 		}
 		b.mu.Lock()
-		b.unpauseLocked()
-		paused = false
+		merged := false
+		if b.st.BotID == id && !b.unreadable && !slices.Equal(next.Seen, b.st.Seen) {
+			next.Seen = mergeSeen(next.Seen, b.st.Seen)
+			merged = true
+		}
 		b.unreadable = false // binding again replaces a stored state that did not read
 		b.advanceGenLocked()
 		b.st = next
@@ -109,9 +113,38 @@ func (b *Bot) LoginStep(ctx context.Context, step string, values map[string]stri
 		b.hubErrorTold = map[string]bool{}
 		b.problem = ""
 		b.pairing = &pairing{code: b.opt.Code(), expires: b.opt.Now().Add(pairFor)}
-		b.reconnectLocked()
 		p := b.pairing.prompt(l)
+		var mergedData []byte
+		var marshalErr error
+		if merged {
+			mergedData, marshalErr = json.Marshal(b.st)
+		} else {
+			b.unpauseLocked()
+			paused = false
+			b.reconnectLocked()
+		}
 		b.mu.Unlock()
+		if merged {
+			saveCtx := ctx
+			if saveCtx.Err() != nil {
+				b.mu.Lock()
+				if b.genCtx != nil {
+					saveCtx = b.genCtx
+				}
+				b.mu.Unlock()
+			}
+			if marshalErr == nil {
+				marshalErr = b.secrets.Save(saveCtx, mergedData)
+			}
+			if marshalErr != nil {
+				log.Printf("wecom: saving the state: %s", api.Redact(marshalErr))
+			}
+			b.mu.Lock()
+			b.unpauseLocked()
+			paused = false
+			b.reconnectLocked()
+			b.mu.Unlock()
+		}
 		return p, nil
 	case stepPair:
 		b.mu.Lock()
@@ -156,6 +189,31 @@ func (b *Bot) unpauseLocked() bool {
 	}
 	b.paused = b.pauseCount > 0
 	return !b.paused
+}
+
+// mergeSeen preserves ids from snapshot plus any newer ids recorded in current,
+// deduplicated in chronological order and capped to the latest maxSeen entries.
+func mergeSeen(snapshot, current []string) []string {
+	out := make([]string, 0, min(len(snapshot)+len(current), maxSeen))
+	seen := make(map[string]struct{}, len(snapshot)+len(current))
+	appendUnique := func(ids []string) {
+		for _, id := range ids {
+			if id == "" {
+				continue
+			}
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			out = append(out, id)
+		}
+	}
+	appendUnique(snapshot)
+	appendUnique(current)
+	if len(out) > maxSeen {
+		out = slices.Clone(out[len(out)-maxSeen:])
+	}
+	return out
 }
 
 func credsPrompt(l, errText string) wire.ConnectorPrompt {
