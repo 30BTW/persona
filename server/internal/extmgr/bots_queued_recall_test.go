@@ -2,6 +2,7 @@ package extmgr
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -667,5 +668,57 @@ func TestBotHandedDMRecallIdentityBinding(t *testing.T) {
 	w.send(t, botRecallEvent("oc_p2p", "om_dm", "message_owner"))
 	if !w.a.wasTold(assistantwire.EventFeishuRecalled) {
 		t.Fatal("the original bot's private recall was lost")
+	}
+}
+
+func TestLateRecallDuringAPIAwaitBlocksTopicsOffCommand(t *testing.T) {
+	needsLarkModule(t)
+	w := newBotWorld(t)
+	w.pair(t)
+	w.topicsOn(t, topicChat)
+	now := time.Now()
+	w.h.bots.mu.Lock()
+	w.h.bots.now = func() time.Time { return now }
+	w.h.bots.mu.Unlock()
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	w.api.mu.Lock()
+	w.api.readCode["om_late_topics_off"] = 500
+	w.api.beforeRead = func(_ context.Context, id string) {
+		if id == "om_late_topics_off" {
+			once.Do(func() { close(entered) })
+			<-release
+		}
+	}
+	w.api.mu.Unlock()
+
+	lateCmd := botMessageEvent("om_late_topics_off", "ou_me", "text", textContent("/topics off"), map[string]any{
+		"chat_type": "group", "chat_id": topicChat, "thread_id": "omt_cmd",
+		"create_time": fmt.Sprint(now.Add(-2 * time.Minute).UnixMilli()),
+	})
+	w.send(t, lateCmd)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("late recall check never reached api.Message")
+	}
+	w.send(t, botRecallEvent(topicChat, "om_late_topics_off", "message_owner"))
+	close(release)
+	finishBotQueue(t, w)
+
+	w.h.bots.mu.Lock()
+	stillOptedIn := w.h.bots.set.topicChat(topicChat)
+	ref := botMessageReference(w.h.bots.api, w.h.bots.set.Owner.OpenID, topicChat, "om_late_topics_off")
+	state := w.h.bots.recentMessages[ref]
+	w.h.bots.mu.Unlock()
+	if !stillOptedIn {
+		t.Fatal("recalled /topics off mutated topicChat opt-in after fail-open late-recall check")
+	}
+	if state != botMessageCanceled {
+		t.Fatalf("recentMessages state = %v, want botMessageCanceled", state)
+	}
+	if w.a.wasTold(assistantwire.EventFeishuRecalled) {
+		t.Fatal("locally canceled /topics off forwarded recall to assistant")
 	}
 }

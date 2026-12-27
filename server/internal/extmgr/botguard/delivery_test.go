@@ -1,84 +1,64 @@
-package extmgr
+package botguard
 
 import (
 	"context"
 	"encoding/json"
-	"io"
+	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/botcard"
-	"github.com/nwverse/persona/server/internal/botport"
 )
 
-type fakeRawFallbackResp struct {
-	httpStatus int // 0 defaults to 200
-	rawBody    string
-	code       int
-	msg        string
+type fakeDeliveryCall struct {
+	msgType string
+	content string
+	uuid    string
 }
 
-type fakeRawFallbackAPI struct {
-	srv     *httptest.Server
+type fakeHTTPStatusErr struct {
+	status int
+	msg    string
+}
+
+func (e fakeHTTPStatusErr) Error() string   { return e.msg }
+func (e fakeHTTPStatusErr) HTTPStatus() int { return e.status }
+
+type fakeDeliverySender struct {
 	mu      sync.Mutex
-	calls   []fakeFallbackCall
-	handler func(c fakeFallbackCall) fakeRawFallbackResp
+	calls   []fakeDeliveryCall
+	handler func(c fakeDeliveryCall) error
 }
 
-func newFakeRawFallbackAPI(t *testing.T, handler func(c fakeFallbackCall) fakeRawFallbackResp) *fakeRawFallbackAPI {
-	t.Helper()
-	f := &fakeRawFallbackAPI{handler: handler}
-	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		if strings.HasSuffix(r.URL.Path, "/tenant_access_token/internal") {
-			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "tenant_access_token": "tok", "expire": 7200})
-			return
+func (f *fakeDeliverySender) record(msgType, content, uuid string) (string, error) {
+	c := fakeDeliveryCall{msgType: msgType, content: content, uuid: uuid}
+	f.mu.Lock()
+	f.calls = append(f.calls, c)
+	fn := f.handler
+	f.mu.Unlock()
+	if fn != nil {
+		if err := fn(c); err != nil {
+			return "", err
 		}
-		var in map[string]any
-		_ = json.Unmarshal(body, &in)
-		call := fakeFallbackCall{
-			method: r.Method,
-			path:   r.URL.Path,
-		}
-		if v, ok := in["msg_type"].(string); ok {
-			call.msgType = v
-		}
-		if v, ok := in["content"].(string); ok {
-			call.content = v
-		}
-		if v, ok := in["uuid"].(string); ok {
-			call.uuid = v
-		}
-		f.mu.Lock()
-		f.calls = append(f.calls, call)
-		f.mu.Unlock()
-
-		resp := f.handler(call)
-		if resp.httpStatus != 0 {
-			w.WriteHeader(resp.httpStatus)
-			if resp.rawBody != "" {
-				_, _ = io.WriteString(w, resp.rawBody)
-			}
-			return
-		}
-		if resp.code != 0 {
-			_ = json.NewEncoder(w).Encode(map[string]any{"code": resp.code, "msg": resp.msg})
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"message_id": "om_ok"}})
-	}))
-	t.Cleanup(f.srv.Close)
-	return f
+	}
+	return "om_ok", nil
 }
 
-func (f *fakeRawFallbackAPI) snapshot() []fakeFallbackCall {
+func (f *fakeDeliverySender) Send(_ context.Context, _, _, msgType, content, uuid string) (string, error) {
+	return f.record(msgType, content, uuid)
+}
+
+func (f *fakeDeliverySender) Reply(_ context.Context, _, msgType, content, uuid string, _ bool) (string, error) {
+	return f.record(msgType, content, uuid)
+}
+
+func (f *fakeDeliverySender) snapshot() []fakeDeliveryCall {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]fakeFallbackCall{}, f.calls...)
+	return append([]fakeDeliveryCall{}, f.calls...)
 }
 
 func decodeTextContent(t *testing.T, content string) string {
@@ -92,27 +72,25 @@ func decodeTextContent(t *testing.T, content string) string {
 	return payload.Text
 }
 
-// When card and rich-text delivery both fail and degrade to plain text, botPostJSONKeyedOpt must
+// When card and rich-text delivery both fail and degrade to plain text, PostCard must
 // neutralize `<at ...>` / `</at>` tags before truncation so prose cannot trigger `@all` in a group.
 func TestNeutralizeLarkAtTagsInPlainTextFallback(t *testing.T) {
-	needsLarkModule(t)
-
-	f := newFakeRawFallbackAPI(t, func(c fakeFallbackCall) fakeRawFallbackResp {
-		switch c.msgType {
-		case botcard.TypeInteractive:
-			return fakeRawFallbackResp{code: 230099, msg: "Failed to create card content"}
-		case botcard.TypePost:
-			return fakeRawFallbackResp{code: 99992402, msg: "field validation failed"}
-		default:
-			return fakeRawFallbackResp{}
-		}
-	})
-	h := newTestManager(t)
-	api := botport.New("cli", "sec", f.srv.URL)
+	f := &fakeDeliverySender{
+		handler: func(c fakeDeliveryCall) error {
+			switch c.msgType {
+			case botcard.TypeInteractive:
+				return &botcard.APIError{Op: "reply", Code: 230099, Msg: "Failed to create card content"}
+			case botcard.TypePost:
+				return &botcard.APIError{Op: "reply", Code: 99992402, Msg: "field validation failed"}
+			default:
+				return nil
+			}
+		},
+	}
 	card := botcard.NewCard("Reply", botcard.Blue, "Reply").Markdown("body").JSON()
 	fallback := `Mention example: <at user_id="all">所有人</at> and orphan <AT id=all> / </at>` // i18n-ignore
 
-	id, err := h.botPostJSONKeyedOpt(context.Background(), api, "oc_group", "om_p", card, fallback, "at-key", false, false)
+	id, err := PostCard(context.Background(), f, "oc_group", "om_p", card, fallback, "at-key", false, false, nil, nil, nil)
 	if err != nil || id != "om_ok" {
 		t.Fatalf("id=%q err=%v", id, err)
 	}
@@ -139,21 +117,22 @@ func TestNeutralizeLarkAtTagsInPlainTextFallback(t *testing.T) {
 // Empty HTTP 403 gateway rejections recover once with QuoteInlineCode(fallback) under an independent
 // derived idempotency key, degrade to neutralized plain text if PostRejected, and never loop.
 func TestGatewayEmpty403InlineCodeRecovery(t *testing.T) {
-	needsLarkModule(t)
+	empty403 := fakeHTTPStatusErr{status: http.StatusForbidden, msg: "feishu reply: HTTP 403"}
 
 	t.Run("card empty 403 recovers once via quoted rich text with derived key", func(t *testing.T) {
-		f := newFakeRawFallbackAPI(t, func(c fakeFallbackCall) fakeRawFallbackResp {
-			if c.msgType == botcard.TypeInteractive {
-				return fakeRawFallbackResp{httpStatus: http.StatusForbidden}
-			}
-			return fakeRawFallbackResp{}
-		})
-		h := newTestManager(t)
-		api := botport.New("cli", "sec", f.srv.URL)
+		f := &fakeDeliverySender{
+			handler: func(c fakeDeliveryCall) error {
+				if c.msgType == botcard.TypeInteractive {
+					return empty403
+				}
+				return nil
+			},
+		}
 		card := botcard.NewCard("Cmd", botcard.Blue, "Cmd").Markdown("Run `sleep 70`").JSON()
 		fallback := "Run `sleep 70` to test."
+		var rememberedKind string
 
-		id, err := h.botPostJSONKeyedOpt(context.Background(), api, "oc_1", "om_p", card, fallback, "gw-key", false, false)
+		id, err := PostCard(context.Background(), f, "oc_1", "om_p", card, fallback, "gw-key", false, false, nil, func(_, kind string) { rememberedKind = kind }, nil)
 		if err != nil || id != "om_ok" {
 			t.Fatalf("id=%q err=%v", id, err)
 		}
@@ -170,29 +149,29 @@ func TestGatewayEmpty403InlineCodeRecovery(t *testing.T) {
 		if calls[0].uuid != "k:gw-key:c" || calls[1].uuid != "k:gw-key:q" {
 			t.Fatalf("uuids = [%s, %s], want [k:gw-key:c, k:gw-key:q]", calls[0].uuid, calls[1].uuid)
 		}
-		if kind := h.messageKind(id); kind != botcard.TypePost {
-			t.Fatalf("remembered messageKind = %q, want post", kind)
+		if rememberedKind != botcard.TypePost {
+			t.Fatalf("remembered kind = %q, want post", rememberedKind)
 		}
 	})
 
 	t.Run("quoted rich text PostRejected degrades to neutralized plain text within UUID cap", func(t *testing.T) {
-		f := newFakeRawFallbackAPI(t, func(c fakeFallbackCall) fakeRawFallbackResp {
-			switch c.msgType {
-			case botcard.TypeInteractive:
-				return fakeRawFallbackResp{httpStatus: http.StatusForbidden}
-			case botcard.TypePost:
-				return fakeRawFallbackResp{code: 99992402, msg: "field validation failed"}
-			default:
-				return fakeRawFallbackResp{}
-			}
-		})
-		h := newTestManager(t)
-		api := botport.New("cli", "sec", f.srv.URL)
+		f := &fakeDeliverySender{
+			handler: func(c fakeDeliveryCall) error {
+				switch c.msgType {
+				case botcard.TypeInteractive:
+					return empty403
+				case botcard.TypePost:
+					return &botcard.APIError{Op: "reply", Code: 99992402, Msg: "field validation failed"}
+				default:
+					return nil
+				}
+			},
+		}
 		card := botcard.NewCard("Cmd", botcard.Blue, "Cmd").Markdown("Run `sleep 70`").JSON()
 		fallback := `<at user_id="all">everyone</at> run ` + "`sleep 70`"
 		longKey := strings.Repeat("a", 60)
 
-		id, err := h.botPostJSONKeyedOpt(context.Background(), api, "oc_1", "om_p", card, fallback, longKey, false, false)
+		id, err := PostCard(context.Background(), f, "oc_1", "om_p", card, fallback, longKey, false, false, nil, nil, nil)
 		if err != nil || id != "om_ok" {
 			t.Fatalf("id=%q err=%v", id, err)
 		}
@@ -204,8 +183,8 @@ func TestGatewayEmpty403InlineCodeRecovery(t *testing.T) {
 			t.Fatalf("third call msgType = %q, want text", calls[2].msgType)
 		}
 		for i, c := range calls {
-			if len(c.uuid) > feishuMaxUUID {
-				t.Fatalf("call[%d] uuid len %d exceeds %d: %q", i, len(c.uuid), feishuMaxUUID, c.uuid)
+			if len(c.uuid) > MaxUUID {
+				t.Fatalf("call[%d] uuid len %d exceeds %d: %q", i, len(c.uuid), MaxUUID, c.uuid)
 			}
 		}
 		if calls[1].uuid == calls[2].uuid || calls[0].uuid == calls[2].uuid {
@@ -221,14 +200,10 @@ func TestGatewayEmpty403InlineCodeRecovery(t *testing.T) {
 	})
 
 	t.Run("repeated empty 403 stops after one recovery attempt without looping", func(t *testing.T) {
-		f := newFakeRawFallbackAPI(t, func(fakeFallbackCall) fakeRawFallbackResp {
-			return fakeRawFallbackResp{httpStatus: http.StatusForbidden}
-		})
-		h := newTestManager(t)
-		api := botport.New("cli", "sec", f.srv.URL)
+		f := &fakeDeliverySender{handler: func(fakeDeliveryCall) error { return empty403 }}
 		card := botcard.NewCard("Cmd", botcard.Blue, "Cmd").Markdown("Run `sleep 70`").JSON()
 
-		if _, err := h.botPostJSONKeyedOpt(context.Background(), api, "oc_1", "om_p", card, "Run `sleep 70`", "loop-key", false, false); !botcard.GatewayEmpty403(err) {
+		if _, err := PostCard(context.Background(), f, "oc_1", "om_p", card, "Run `sleep 70`", "loop-key", false, false, nil, nil, nil); !botcard.GatewayEmpty403(err) {
 			t.Fatalf("err = %v, want GatewayEmpty403", err)
 		}
 		if calls := f.snapshot(); len(calls) != 2 {
@@ -237,14 +212,10 @@ func TestGatewayEmpty403InlineCodeRecovery(t *testing.T) {
 	})
 
 	t.Run("empty 403 without inline code does not retry", func(t *testing.T) {
-		f := newFakeRawFallbackAPI(t, func(fakeFallbackCall) fakeRawFallbackResp {
-			return fakeRawFallbackResp{httpStatus: http.StatusForbidden}
-		})
-		h := newTestManager(t)
-		api := botport.New("cli", "sec", f.srv.URL)
+		f := &fakeDeliverySender{handler: func(fakeDeliveryCall) error { return empty403 }}
 		card := botcard.NewCard("Plain", botcard.Blue, "Plain").Markdown("plain body").JSON()
 
-		if _, err := h.botPostJSONKeyedOpt(context.Background(), api, "oc_1", "om_p", card, "plain body without code", "no-code", false, false); !botcard.GatewayEmpty403(err) {
+		if _, err := PostCard(context.Background(), f, "oc_1", "om_p", card, "plain body without code", "no-code", false, false, nil, nil, nil); !botcard.GatewayEmpty403(err) {
 			t.Fatalf("err = %v, want GatewayEmpty403", err)
 		}
 		if calls := f.snapshot(); len(calls) != 1 {
@@ -253,17 +224,14 @@ func TestGatewayEmpty403InlineCodeRecovery(t *testing.T) {
 	})
 
 	t.Run("HTTP 403 with business code 99991672 does not trigger empty 403 recovery", func(t *testing.T) {
-		f := newFakeRawFallbackAPI(t, func(fakeFallbackCall) fakeRawFallbackResp {
-			return fakeRawFallbackResp{
-				httpStatus: http.StatusForbidden,
-				rawBody:    `{"code":99991672,"msg":"no permission"}`,
-			}
-		})
-		h := newTestManager(t)
-		api := botport.New("cli", "sec", f.srv.URL)
+		f := &fakeDeliverySender{
+			handler: func(fakeDeliveryCall) error {
+				return &botcard.APIError{Op: "reply", Code: 99991672, Msg: "no permission"}
+			},
+		}
 		card := botcard.NewCard("Cmd", botcard.Blue, "Cmd").Markdown("Run `sleep 70`").JSON()
 
-		_, err := h.botPostJSONKeyedOpt(context.Background(), api, "oc_1", "om_p", card, "Run `sleep 70`", "perm-key", false, false)
+		_, err := PostCard(context.Background(), f, "oc_1", "om_p", card, "Run `sleep 70`", "perm-key", false, false, nil, nil, nil)
 		if err == nil || botcard.ErrorCode(err) != 99991672 {
 			t.Fatalf("err = %v, want APIError 99991672", err)
 		}
@@ -273,20 +241,20 @@ func TestGatewayEmpty403InlineCodeRecovery(t *testing.T) {
 	})
 
 	t.Run("rich text fallback hitting empty 403 recovers once via quoted rich text", func(t *testing.T) {
-		f := newFakeRawFallbackAPI(t, func(c fakeFallbackCall) fakeRawFallbackResp {
-			if c.msgType == botcard.TypeInteractive {
-				return fakeRawFallbackResp{code: 230099, msg: "Failed to create card content"}
-			}
-			if c.msgType == botcard.TypePost && strings.Contains(c.content, "`sleep 70`") {
-				return fakeRawFallbackResp{httpStatus: http.StatusForbidden}
-			}
-			return fakeRawFallbackResp{}
-		})
-		h := newTestManager(t)
-		api := botport.New("cli", "sec", f.srv.URL)
+		f := &fakeDeliverySender{
+			handler: func(c fakeDeliveryCall) error {
+				if c.msgType == botcard.TypeInteractive {
+					return &botcard.APIError{Op: "reply", Code: 230099, Msg: "Failed to create card content"}
+				}
+				if c.msgType == botcard.TypePost && strings.Contains(c.content, "`sleep 70`") {
+					return empty403
+				}
+				return nil
+			},
+		}
 		card := botcard.NewCard("Cmd", botcard.Blue, "Cmd").Markdown("Run `sleep 70`").JSON()
 
-		id, err := h.botPostJSONKeyedOpt(context.Background(), api, "oc_1", "om_p", card, "Run `sleep 70`", "post-403", false, false)
+		id, err := PostCard(context.Background(), f, "oc_1", "om_p", card, "Run `sleep 70`", "post-403", false, false, nil, nil, nil)
 		if err != nil || id != "om_ok" {
 			t.Fatalf("id=%q err=%v", id, err)
 		}
@@ -300,26 +268,26 @@ func TestGatewayEmpty403InlineCodeRecovery(t *testing.T) {
 	})
 
 	t.Run("plain text fallback hitting empty 403 recovers once via quoted plain text", func(t *testing.T) {
-		f := newFakeRawFallbackAPI(t, func(c fakeFallbackCall) fakeRawFallbackResp {
-			switch c.msgType {
-			case botcard.TypeInteractive:
-				return fakeRawFallbackResp{code: 230099, msg: "Failed to create card content"}
-			case botcard.TypePost:
-				return fakeRawFallbackResp{code: 99992402, msg: "field validation failed"}
-			case botcard.TypeText:
-				if strings.Contains(c.content, "`sleep 70`") {
-					return fakeRawFallbackResp{httpStatus: http.StatusForbidden}
+		f := &fakeDeliverySender{
+			handler: func(c fakeDeliveryCall) error {
+				switch c.msgType {
+				case botcard.TypeInteractive:
+					return &botcard.APIError{Op: "reply", Code: 230099, Msg: "Failed to create card content"}
+				case botcard.TypePost:
+					return &botcard.APIError{Op: "reply", Code: 99992402, Msg: "field validation failed"}
+				case botcard.TypeText:
+					if strings.Contains(c.content, "`sleep 70`") {
+						return empty403
+					}
+					return nil
+				default:
+					return nil
 				}
-				return fakeRawFallbackResp{}
-			default:
-				return fakeRawFallbackResp{}
-			}
-		})
-		h := newTestManager(t)
-		api := botport.New("cli", "sec", f.srv.URL)
+			},
+		}
 		card := botcard.NewCard("Cmd", botcard.Blue, "Cmd").Markdown("Run `sleep 70`").JSON()
 
-		id, err := h.botPostJSONKeyedOpt(context.Background(), api, "oc_1", "om_p", card, "Run `sleep 70`", "text-403", false, false)
+		id, err := PostCard(context.Background(), f, "oc_1", "om_p", card, "Run `sleep 70`", "text-403", false, false, nil, nil, nil)
 		if err != nil || id != "om_ok" {
 			t.Fatalf("id=%q err=%v", id, err)
 		}
@@ -339,18 +307,16 @@ func TestGatewayEmpty403InlineCodeRecovery(t *testing.T) {
 // Content-audit and permanent refusal codes must fail fast on the first card send without burning
 // link-strip, rich-text, or plain-text fallback retries.
 func TestSensitiveAndPermanentRefusalNoFallbackRetry(t *testing.T) {
-	needsLarkModule(t)
-
+	cardWithLink := botcard.NewCard("Title", botcard.Blue, "Title").Markdown("body").Link("Open", "https://example.com").JSON()
 	codes := []int{230028, 230022, 11312, 11248, 18054, 230019, 230029, 230038, 230054, 230075, 230111, 232009}
 	for _, code := range codes {
 		t.Run(strconv.Itoa(code), func(t *testing.T) {
-			f := newFakeRawFallbackAPI(t, func(fakeFallbackCall) fakeRawFallbackResp {
-				return fakeRawFallbackResp{code: code, msg: "card refused"}
-			})
-			h := newTestManager(t)
-			api := botport.New("cli", "sec", f.srv.URL)
-
-			_, err := h.botPostJSONKeyedOpt(context.Background(), api, "oc_1", "om_p", cardWithOpenURL(), "fallback body", "audit-key", false, true)
+			f := &fakeDeliverySender{
+				handler: func(fakeDeliveryCall) error {
+					return &botcard.APIError{Op: "reply", Code: code, Msg: "card refused"}
+				},
+			}
+			_, err := PostCard(context.Background(), f, "oc_1", "om_p", cardWithLink, "fallback body", "audit-key", false, true, nil, nil, nil)
 			if err == nil || botcard.ErrorCode(err) != code {
 				t.Fatalf("code %d: err = %v, want APIError %d", code, err, code)
 			}
@@ -361,5 +327,20 @@ func TestSensitiveAndPermanentRefusalNoFallbackRetry(t *testing.T) {
 				t.Fatalf("code %d triggered %d calls, want 1 (no fallback retries): %+v", code, len(calls), calls)
 			}
 		})
+	}
+}
+
+func TestReplyOrSendNetworkErrorDoesNotDetour(t *testing.T) {
+	f := &fakeDeliverySender{
+		handler: func(fakeDeliveryCall) error {
+			return errors.New("connection reset by peer")
+		},
+	}
+	id, rerouted, err := ReplyOrSend(context.Background(), f, "oc_1", "om_p", botcard.TypeText, botcard.TextContent("hi"), "r:om_p:t", false, false, nil)
+	if err == nil || id != "" || rerouted {
+		t.Fatalf("id=%q rerouted=%t err=%v, want transport error without detour", id, rerouted, err)
+	}
+	if calls := f.snapshot(); len(calls) != 1 {
+		t.Fatalf("calls = %d, want 1", len(calls))
 	}
 }

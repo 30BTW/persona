@@ -2,23 +2,17 @@ package extmgr
 
 import (
 	"context"
-	crand "crypto/rand"
-	"crypto/sha256"
-	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	mrand "math/rand/v2"
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
-
-	"github.com/nwverse/persona/server/internal/botport"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
+	"github.com/nwverse/persona/server/internal/botport"
 	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/extmgr/botguard"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/larkcommentwire"
 	"github.com/nwverse/persona/server/internal/larkmeetingwire"
@@ -438,45 +432,13 @@ func (h *Manager) forgetBotMessage(id string) {
 	b.seen = slices.DeleteFunc(b.seen, func(seen string) bool { return seen == id })
 }
 
-// feishuMaxUUID is the open platform's uuid length cap on the send/reply message APIs.
-const feishuMaxUUID = 50
+const feishuMaxUUID = botguard.MaxUUID
 
-// feishuReplyUUIDIn is the deterministic idempotency key for a reply: same parent message, same purpose (kind:
-// c card, f rich-text fallback, t plain text, n note) and same content replay the same key even across a restart;
-// different content (the several cards of one turn, or the card vs its fallback) gets a different key, so the
-// gateway does not dedupe it. inThread: the reply may go into the parent's thread. The thread flag is part of
-// the key: otherwise a plain reply and a thread reply with the same parent and content would share one, and the
-// gateway would drop whichever came second within its dedupe window. Not in a thread, the key is the same bytes as
-// ever.
 func feishuReplyUUIDIn(messageID, kind, content string, inThread bool) string {
-	if inThread {
-		content = "thread\x00" + content
-	}
-	sum := sha256.Sum256([]byte(content))
-	fp := hex.EncodeToString(sum[:6])
-	u := "r:" + messageID + ":" + kind + fp
-	if len(u) <= feishuMaxUUID {
-		return u
-	}
-	keep := feishuMaxUUID - len("r:") - len(":"+kind) - len(fp)
-	if keep < 1 {
-		keep = 1
-	}
-	return "r:" + messageID[:keep] + ":" + kind + fp
+	return botguard.ReplyUUID(messageID, kind, content, inThread)
 }
 
-// feishuSendUUID is a one-logical-send key for sends without a parent message to anchor to (pairing notes, test
-// messages): random per call, never content-derived, so two legitimate sends are never deduped; the client's retries
-// still replay this same key.
-func feishuSendUUID() string {
-	var b [8]byte
-	if _, err := crand.Read(b[:]); err != nil {
-		// crypto/rand failing is extraordinary; all-zero keys would make the gateway dedupe every send, so mix the
-		// clock with the process RNG instead.
-		binary.LittleEndian.PutUint64(b[:], uint64(time.Now().UnixNano())^mrand.Uint64())
-	}
-	return "s:" + hex.EncodeToString(b[:6])
-}
+func feishuSendUUID() string { return botguard.SendUUID() }
 
 // botTell refuses a non-owner, at most every 10 minutes per person: a stranger's client must not spam the owner's
 // bot. The pairing path has its own short window (botPairTellFor), so a legitimate retry is never swallowed.
@@ -539,56 +501,6 @@ func (h *Manager) botWelcome(openID, chatID string) {
 // this the message goes on anyway.
 func botTurnWait() time.Duration { return inboundWait + 25*time.Second }
 
-const (
-	// botLateRecallThreshold is the minimum message age before botMessage verifies with Feishu whether a redelivered
-	// message was already recalled or deleted while the hub was disconnected or restarting.
-	botLateRecallThreshold = 60 * time.Second
-	// botNamesCap bounds the positive Contact API display-name cache in memory.
-	botNamesCap = 500
-	// botNameMissesCap bounds the negative cache for definitive Contact API errors.
-	botNameMissesCap = 500
-	// botNameMissTTL is how long a definitive Contact API error suppresses repeat lookups before re-probing.
-	botNameMissTTL = 10 * time.Minute
-)
-
-// botLateRecallTimeout bounds the single message-existence check for late redeliveries; replaced in tests.
-var botLateRecallTimeout = 5 * time.Second
-
-// isLateMessageRecalled verifies a delayed (>60s) inbound message against Feishu so a message recalled during a
-// disconnect or restart never wakes the assistant. Real-time messages (<=60s or zero timestamp) cost zero API calls.
-// Any non-recall failure (timeout, network error, 5xx, missing read permission) fails open so live messages are never lost.
-func (h *Manager) isLateMessageRecalled(baseCtx context.Context, api botport.Client, ev botcard.MessageEvent, now time.Time) bool {
-	msgID := ev.Message.MessageID
-	if api == nil || msgID == "" {
-		return false
-	}
-	at := ev.At()
-	if at.IsZero() || now.Sub(at) <= botLateRecallThreshold {
-		return false
-	}
-	if baseCtx == nil {
-		baseCtx = context.Background()
-	}
-	checkCtx, cancel := context.WithTimeout(baseCtx, botLateRecallTimeout)
-	defer cancel()
-	items, err := api.Message(checkCtx, msgID)
-	if err != nil {
-		if botcard.MessageGone(err) {
-			h.logf("bots: dropping late recalled message %s (age=%s, code=%d)", msgID, now.Sub(at).Round(time.Second), botcard.ErrorCode(err))
-			return true
-		}
-		h.logf("bots: late recall check for %s failed open (age=%s): %v", msgID, now.Sub(at).Round(time.Second), err)
-		return false
-	}
-	for _, it := range items {
-		if (it.MessageID == msgID || (it.MessageID == "" && len(items) == 1)) && it.Deleted {
-			h.logf("bots: dropping late deleted message %s (age=%s)", msgID, now.Sub(at).Round(time.Second))
-			return true
-		}
-	}
-	return false
-}
-
 // botMessage handles one message to the bot, which came at since: the owner's go to the assistant, after the one
 // before it (prev; nil for none) is handed over. done is closed once this one is, whatever became of it.
 func (h *Manager) botMessage(ev botcard.MessageEvent, raw json.RawMessage, since time.Time, prev, done chan struct{}, queued *botQueuedMessage) {
@@ -634,22 +546,26 @@ func (h *Manager) botMessage(ev botcard.MessageEvent, raw json.RawMessage, since
 	if api == nil || ev.Sender.SenderType != "user" || sender == "" {
 		return
 	}
-	if msg.ChatType != "p2p" {
-		if set.Owner == nil || msg.ChatID == "" || set.groupChatBlocked(msg.ChatID) {
-			return
-		}
-		if sender != set.Owner.OpenID && set.guestAccess(sender, msg.ChatID) != "" {
-			h.botGroupMessage(api, set, ev, raw, since, pass)
-			return
-		}
-	}
-	if h.isLateMessageRecalled(baseCtx, api, ev, now) {
-		if queued != nil {
+	if msg.ChatType == "p2p" || set.Owner != nil && msg.ChatID != "" && !set.groupChatBlocked(msg.ChatID) && (sender == set.Owner.OpenID || set.guestAccess(sender, msg.ChatID) == "") {
+		if !botguard.VerifyInboundGate(baseCtx, api, ev, now, 0, h.logf, func(apiRecalled bool) bool {
+			if !apiRecalled && queued == nil {
+				return true
+			}
 			b.mu.Lock()
-			queued.recalled = true
-			b.mu.Unlock()
+			defer b.mu.Unlock()
+			if apiRecalled {
+				if queued != nil {
+					queued.recalled = true
+				}
+				return false
+			}
+			set = b.set.copy()
+			return !queued.recalled && b.api == api && set.Owner != nil &&
+				queued.ref == botMessageReference(b.api, set.Owner.OpenID, msg.ChatID, msg.MessageID) &&
+				b.recentMessages[queued.ref] != botMessageCanceled
+		}) {
+			return
 		}
-		return
 	}
 	if msg.ChatType != "p2p" {
 		// A group chat: the owner's messages in a topic of a chat the owner opted in, and the command that opts one in
@@ -953,112 +869,18 @@ func (h *Manager) botFeatures() BotFeatures {
 	return h.bots.set.Features
 }
 
-// isDefinitiveContactError reports Contact API errors that will not succeed on an immediate retry for the same
-// open_id: cross-app open_id (99992361), user outside app contact visibility scope (41050), no such user (41012),
-// or invalid parameter (40001). Rate limits, timeouts, network failures and 5xx errors return false.
-func isDefinitiveContactError(err error) bool {
-	switch botcard.ErrorCode(err) {
-	case 99992361, 41050, 41012, 40001:
-		return true
-	}
-	return false
-}
-
-func (h *Manager) botNameFallback(ctx context.Context, ownerOpenID, openID string) string {
-	if ownerOpenID != "" && ownerOpenID == openID {
-		return h.ownerName()
-	}
-	return i18n.T(h.botLang(ctx), "hub-bots_chat.meeting_someone")
-}
-
-func (b *botHub) rememberBotNameLocked(openID, name string) {
-	delete(b.nameMisses, openID)
-	if b.names == nil {
-		b.names = map[string]string{}
-	}
-	if _, exists := b.names[openID]; !exists {
-		b.nameOrder = append(b.nameOrder, openID)
-		for len(b.nameOrder) > botNamesCap {
-			evict := b.nameOrder[0]
-			b.nameOrder[0] = ""
-			b.nameOrder = b.nameOrder[1:]
-			delete(b.names, evict)
-		}
-	}
-	b.names[openID] = name
-}
-
-func (b *botHub) recordBotNameMissLocked(openID string, now time.Time) {
-	if b.nameMisses == nil {
-		b.nameMisses = map[string]time.Time{}
-	}
-	if _, exists := b.nameMisses[openID]; !exists && len(b.nameMisses) >= botNameMissesCap {
-		for k, exp := range b.nameMisses {
-			if !now.Before(exp) {
-				delete(b.nameMisses, k)
-			}
-		}
-		if len(b.nameMisses) >= botNameMissesCap {
-			var oldestKey string
-			var oldestExp time.Time
-			first := true
-			for k, exp := range b.nameMisses {
-				if first || exp.Before(oldestExp) {
-					oldestKey, oldestExp, first = k, exp, false
-				}
-			}
-			if !first {
-				delete(b.nameMisses, oldestKey)
-			}
-		}
-	}
-	b.nameMisses[openID] = now.Add(botNameMissTTL)
-}
-
-// botName resolves a user's display name via the Contact API, caching resolved names in a bounded map. Transient
-// failures are never cached so lookups recover automatically; only definitive Contact errors enter a bounded
-// short-TTL negative cache. Unresolved names fall back to the owner's configured name or the localized placeholder.
+// botName resolves a user's display name via Contact API with bounded caching and localized fallback.
 func (h *Manager) botName(ctx context.Context, api botport.Client, openID string) string {
 	b := &h.bots
 	b.mu.Lock()
-	var ownerOpenID string
-	if b.set.Owner != nil {
-		ownerOpenID = b.set.Owner.OpenID
-	}
-	if openID == "" || api == nil {
-		b.mu.Unlock()
-		return h.botNameFallback(ctx, ownerOpenID, openID)
-	}
-	if n, ok := b.names[openID]; ok {
-		b.mu.Unlock()
-		return n
-	}
-	now := b.clock()
-	if exp, ok := b.nameMisses[openID]; ok {
-		if now.Before(exp) {
-			b.mu.Unlock()
-			return h.botNameFallback(ctx, ownerOpenID, openID)
-		}
-		delete(b.nameMisses, openID)
-	}
+	isOwner := b.set.Owner != nil && b.set.Owner.OpenID == openID
 	b.mu.Unlock()
-
-	name, err := api.UserName(ctx, openID)
-	name = strings.TrimSpace(name)
-	if err != nil || name == "" {
-		if err != nil && isDefinitiveContactError(err) {
-			b.mu.Lock()
-			if _, ok := b.names[openID]; !ok {
-				b.recordBotNameMissLocked(openID, b.clock())
-			}
-			b.mu.Unlock()
+	return b.names.Resolve(ctx, api, openID, func() time.Time { b.mu.Lock(); defer b.mu.Unlock(); return b.clock() }, func() string {
+		if isOwner {
+			return h.ownerName()
 		}
-		return h.botNameFallback(ctx, ownerOpenID, openID)
-	}
-	b.mu.Lock()
-	b.rememberBotNameLocked(openID, name)
-	b.mu.Unlock()
-	return name
+		return i18n.T(h.botLang(ctx), "hub-bots_chat.meeting_someone")
+	})
 }
 
 // feishuKeyRE is what a caller's key (feishu.post / feishu.text uuid) may be made of: letters, digits, ":", "_" and "-".
@@ -1073,16 +895,7 @@ func callerKey(key string, max int) string {
 	return cutUTF8(key, max)
 }
 
-// cutUTF8 is s cut to at most n bytes without splitting a character.
-func cutUTF8(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
-}
+func cutUTF8(s string, n int) string { return botguard.CutUTF8(s, n) }
 
 // replyOrSend replies to replyTo when its parent still stands, or sends into chatID when replyTo is "". A definitive
 // 230011/230110 (parent withdrawn/deleted, which proves the reply never landed) reroutes the same content to a chat
@@ -1093,26 +906,8 @@ func (h *Manager) replyOrSend(ctx context.Context, api botport.Client, chatID, r
 	return h.replyOrSendOpt(ctx, api, chatID, replyTo, msgType, content, replyUUID, inThread, false)
 }
 
-// replyOrSendOpt is replyOrSend that, with noDetour, does not reroute a reply whose parent is gone: the error comes
-// back (botcard.MessageGone tells it). For a caller whose line belongs under that parent or nowhere (a to-do's line
-// into its topic): in the chat it would be a stray message.
 func (h *Manager) replyOrSendOpt(ctx context.Context, api botport.Client, chatID, replyTo, msgType, content, replyUUID string, inThread, noDetour bool) (id string, rerouted bool, err error) {
-	if replyTo == "" {
-		id, err = api.Send(ctx, "chat_id", chatID, msgType, content, feishuSendUUID())
-		return
-	}
-	id, err = api.Reply(ctx, replyTo, msgType, content, replyUUID, inThread)
-	if !botcard.MessageGone(err) {
-		return
-	}
-	if noDetour {
-		h.logf("bots: parent message %s was withdrawn or deleted; not resending the reply into chat %s (the caller asked not to)", replyTo, chatID)
-		return
-	}
-	h.logf("bots: parent message %s was withdrawn or deleted; resending the answer into chat %s", replyTo, chatID)
-	id, err = api.Send(ctx, "chat_id", chatID, msgType, content, feishuSendUUID())
-	rerouted = true
-	return
+	return botguard.ReplyOrSend(ctx, api, chatID, replyTo, msgType, content, replyUUID, inThread, noDetour, h.logf)
 }
 
 // errBotChatDenied is an rpc.Error with a code, so the assistant can tell a refusal (nothing was sent) from a call that
@@ -1191,148 +986,10 @@ func (h *Manager) botPostJSONKeyed(ctx context.Context, api botport.Client, chat
 	return h.botPostJSONKeyedOpt(ctx, api, chatID, replyTo, card, fallback, key, inThread, false)
 }
 
-// feishuPlainTextFallbackMaxBytes caps the last-resort plain-text fallback when even rich text is refused.
-const feishuPlainTextFallbackMaxBytes = 30000
-
-// botPostJSONKeyedOpt is botPostJSONKeyed with noDetour (replyOrSendOpt).
-// When Feishu rejects a card's content/parameters (CardRejected), it degrades step by step:
-//  1. strip img elements and retry as a card (if any img elements were present),
-//  2. strip open_url link buttons and retry as a card (if any link buttons were present),
-//  3. fall back to PostMarkdown rich text,
-//  4. if rich text is also refused for content/parameter validation (PostRejected), fall back to plain text
-//     with `<at>` mention tags neutralized so prose cannot trigger `@all` or unintended mentions.
-//
-// If delivery hits a gateway empty HTTP 403 (GatewayEmpty403) and QuoteInlineCode(fallback) rewrites inline
-// backtick spans without altering `<at>` tags, it retries once via rich text (falling back to neutralized
-// plain text only if PostRejected) under an independent derived idempotency key.
 func (h *Manager) botPostJSONKeyedOpt(ctx context.Context, api botport.Client, chatID, replyTo, card, fallback, key string, inThread, noDetour bool) (string, error) {
-	key = cutUTF8(key, feishuMaxUUID-4)
-	uuidFor := func(kind, content string) string {
-		switch {
-		case key != "": // the caller's key wins, for a reply too: it can tell two cards with the same words apart
-			return "k:" + key + ":" + kind
-		case replyTo != "":
-			return feishuReplyUUIDIn(replyTo, kind, content, inThread)
-		default:
-			return feishuSendUUID()
-		}
-	}
-	send := func(typ, content, uuid string) (string, error) {
-		var id string
-		var rerouted bool
-		var err error
-		if replyTo == "" && key != "" {
-			id, err = api.Send(ctx, "chat_id", chatID, typ, content, uuid) // the caller's key, not a fresh one
-		} else {
-			id, rerouted, err = h.replyOrSendOpt(ctx, api, chatID, replyTo, typ, content, uuid, inThread, noDetour)
-			if rerouted {
-				replyTo = "" // a fallback after the detour must go to the chat too, never retry the dead reply
-			}
-		}
-		// Preserve the landed type: a refused card that degrades to rich text/plain returns the
-		// fallback message's id, and a later card PATCH must not target that non-card message.
-		if err == nil && id != "" {
-			h.rememberMessageKind(id, typ)
-		}
-		return id, err
-	}
-	sendPlainText := func(text, kind string) (string, error) {
-		plain := botcard.NeutralizeLarkAtTags(text)
-		if len(plain) > feishuPlainTextFallbackMaxBytes {
-			plain = cutUTF8(plain, feishuPlainTextFallbackMaxBytes) + "…"
-		}
-		return send(botcard.TypeText, botcard.TextContent(plain), uuidFor(kind, plain))
-	}
-	recoverEmpty403 := func(origErr error, plainOnly bool) (string, error) {
-		quoted, ok := botcard.QuoteInlineCode(fallback)
-		if !ok {
-			return "", origErr
-		}
-		h.logf("bots: delivery refused with empty HTTP 403 (%v); retrying once with quoted inline code", origErr)
-		if plainOnly {
-			id, plainErr := sendPlainText(quoted, "q")
-			if plainErr != nil {
-				h.logf("bots: quoted plain text recovery failed (code=%d: %v)", botcard.ErrorCode(plainErr), plainErr)
-			}
-			return id, plainErr
-		}
-		id, postErr := send(botcard.TypePost, botcard.PostMarkdown(quoted), uuidFor("q", quoted))
-		if postErr == nil {
-			return id, nil
-		}
-		if botcard.PostRejected(postErr) {
-			h.logf("bots: quoted rich text recovery refused (code=%d: %v); sending it as plain text", botcard.ErrorCode(postErr), postErr)
-			id, plainErr := sendPlainText(quoted, "p")
-			if plainErr != nil {
-				h.logf("bots: quoted plain text recovery failed (code=%d: %v)", botcard.ErrorCode(plainErr), plainErr)
-			}
-			return id, plainErr
-		}
-		h.logf("bots: quoted rich text recovery failed (code=%d: %v)", botcard.ErrorCode(postErr), postErr)
-		return id, postErr
-	}
-	id, err := send(botcard.TypeInteractive, card, uuidFor("c", card))
-	if err == nil {
-		return id, nil
-	}
-	if !botcard.CardRejected(err) {
-		if botcard.GatewayEmpty403(err) {
-			return recoverEmpty403(err, false)
-		}
-		return id, err
-	}
-	if strippedImg, ok := botcard.StripImages(card); ok {
-		h.logf("bots: card refused (code=%d: %v); retrying without images", botcard.ErrorCode(err), err)
-		card = strippedImg
-		id, err = send(botcard.TypeInteractive, card, uuidFor("i", card))
-		if err == nil {
-			return id, nil
-		}
-		if !botcard.CardRejected(err) {
-			if botcard.GatewayEmpty403(err) {
-				return recoverEmpty403(err, false)
-			}
-			return id, err
-		}
-	}
-	if stripped, ok := botcard.StripLinkButtons(card); ok {
-		h.logf("bots: card refused (code=%d: %v); retrying without link buttons", botcard.ErrorCode(err), err)
-		id, err = send(botcard.TypeInteractive, stripped, uuidFor("s", stripped))
-		if err == nil {
-			return id, nil
-		}
-		if !botcard.CardRejected(err) {
-			if botcard.GatewayEmpty403(err) {
-				return recoverEmpty403(err, false)
-			}
-			return id, err
-		}
-	}
-	h.logf("bots: card refused (code=%d: %v); sending it as rich text", botcard.ErrorCode(err), err)
-	if fallback == "" {
-		fallback = i18n.T(h.botLang(ctx), "hub-bots_chat.card_refused")
-	}
-	id, err = send(botcard.TypePost, botcard.PostMarkdown(fallback), uuidFor("f", fallback))
-	if err == nil {
-		return id, nil
-	}
-	if botcard.PostRejected(err) {
-		h.logf("bots: rich text fallback refused (code=%d: %v); sending it as plain text", botcard.ErrorCode(err), err)
-		id, plainErr := sendPlainText(fallback, "t")
-		if plainErr == nil {
-			return id, nil
-		}
-		if botcard.GatewayEmpty403(plainErr) {
-			return recoverEmpty403(plainErr, true)
-		}
-		h.logf("bots: plain text fallback failed (code=%d: %v)", botcard.ErrorCode(plainErr), plainErr)
-		return id, plainErr
-	}
-	if botcard.GatewayEmpty403(err) {
-		return recoverEmpty403(err, false)
-	}
-	h.logf("bots: rich text fallback failed (code=%d: %v)", botcard.ErrorCode(err), err)
-	return id, err
+	return botguard.PostCard(ctx, api, chatID, replyTo, card, fallback, key, inThread, noDetour, func() string {
+		return i18n.T(h.botLang(ctx), "hub-bots_chat.card_refused")
+	}, h.rememberMessageKind, h.logf)
 }
 
 // uploadBytes saves a file on a machine (its temp directory, like the app's uploads) and returns the path.

@@ -1,0 +1,373 @@
+package botguard
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/botcard"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"pgregory.net/rapid"
+)
+
+// TestVerifyInboundGateInterleavingsRapid checks all state-machine invariants of VerifyInboundGate
+// across generated interleavings of message age, API outcomes (deleted, 230011/230110, fail-open
+// errors, child-only delete, live), concurrent live recall arrival (before/during/after the API
+// await), bot/owner identity shifts, and slash-command vs assistant-handoff execution.
+func TestVerifyInboundGateInterleavingsRapid(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+
+		ageKind := rapid.SampledFrom([]string{"fresh_1s", "boundary_60s", "late_61s", "late_5m", "zero_ts"}).Draw(rt, "age_kind")
+		apiOutcome := rapid.SampledFrom([]string{
+			"live", "deleted", "child_only_deleted", "gone_230011", "gone_230110",
+			"timeout", "http_500", "http_403", "scope_99991672", "empty",
+		}).Draw(rt, "api_outcome")
+		recallTiming := rapid.SampledFrom([]string{"none", "before_gate", "during_await", "after_gate_before_handoff", "after_handoff"}).Draw(rt, "recall_timing")
+		identityShift := rapid.SampledFrom([]string{"none", "bot_replaced", "owner_unpaired", "owner_changed"}).Draw(rt, "identity_shift")
+		isSlashCmd := rapid.Bool().Draw(rt, "is_slash_cmd")
+
+		var createTime string
+		isLate := false
+		switch ageKind {
+		case "fresh_1s":
+			createTime = strconv.FormatInt(now.Add(-1*time.Second).UnixMilli(), 10)
+		case "boundary_60s":
+			createTime = strconv.FormatInt(now.Add(-LateRecallThreshold).UnixMilli(), 10)
+		case "late_61s":
+			createTime = strconv.FormatInt(now.Add(-LateRecallThreshold-time.Second).UnixMilli(), 10)
+			isLate = true
+		case "late_5m":
+			createTime = strconv.FormatInt(now.Add(-5*time.Minute).UnixMilli(), 10)
+			isLate = true
+		case "zero_ts":
+			createTime = ""
+		}
+
+		// Model the extmgr pending/recent recall state machine protected by mu.
+		var mu sync.Mutex
+		queuedRecalled := false
+		queuedHanded := false
+		recentState := "none" // "none" | "canceled" | "handed"
+		apiSame := true
+		ownerPresent := true
+		ownerMatches := true
+		assistantNotifiedRecall := false
+		commandMutated := false
+		handedToAssistant := false
+
+		deliverLiveRecall := func() {
+			mu.Lock()
+			defer mu.Unlock()
+			if !apiSame || !ownerPresent || !ownerMatches {
+				return
+			}
+			if !queuedHanded && recentState != "handed" {
+				queuedRecalled = true
+				return
+			}
+			queuedRecalled = true
+			assistantNotifiedRecall = true
+		}
+
+		applyIdentityShift := func() {
+			mu.Lock()
+			defer mu.Unlock()
+			switch identityShift {
+			case "bot_replaced":
+				apiSame = false
+			case "owner_unpaired":
+				ownerPresent = false
+			case "owner_changed":
+				ownerMatches = false
+			}
+		}
+
+		if recallTiming == "before_gate" {
+			deliverLiveRecall()
+		}
+
+		enteredAwait := make(chan struct{})
+		releaseAwait := make(chan struct{})
+		client := &fakeClient{
+			messageFn: func(ctx context.Context, messageID string) ([]botcard.Item, error) {
+				close(enteredAwait)
+				<-releaseAwait
+				switch apiOutcome {
+				case "live":
+					return []botcard.Item{{MessageID: messageID, Deleted: false}}, nil
+				case "deleted":
+					return []botcard.Item{{MessageID: messageID, Deleted: true}}, nil
+				case "child_only_deleted":
+					return []botcard.Item{
+						{MessageID: messageID, Deleted: false},
+						{MessageID: "om_child", UpperMessageID: messageID, Deleted: true},
+					}, nil
+				case "gone_230011":
+					return nil, &botcard.APIError{Op: "read message", Code: 230011, Msg: "withdrawn"}
+				case "gone_230110":
+					return nil, &botcard.APIError{Op: "read message", Code: 230110, Msg: "deleted"}
+				case "timeout":
+					<-ctx.Done()
+					return nil, ctx.Err()
+				case "http_500":
+					return nil, &botcard.APIError{Op: "read message", Code: 500, Msg: "server error"}
+				case "http_403":
+					return nil, errors.New("feishu read message: HTTP 403")
+				case "scope_99991672":
+					return nil, &botcard.APIError{Op: "read message", Code: 99991672, Msg: "access denied"}
+				default:
+					return nil, nil
+				}
+			},
+		}
+
+		var concurrentDone sync.WaitGroup
+		if isLate {
+			concurrentDone.Add(1)
+			go func() {
+				defer concurrentDone.Done()
+				<-enteredAwait
+				if recallTiming == "during_await" {
+					deliverLiveRecall()
+				}
+				applyIdentityShift()
+				close(releaseAwait)
+			}()
+		} else {
+			close(releaseAwait)
+			if recallTiming == "during_await" {
+				// No API await occurs for real-time messages; model recall arriving right before commit.
+				deliverLiveRecall()
+			}
+			applyIdentityShift()
+		}
+
+		ev := makeEvent("om_rapid_gate", createTime)
+		proceed := VerifyInboundGate(context.Background(), client, ev, now, 15*time.Millisecond, nil, func(apiRecalled bool) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			if apiRecalled {
+				queuedRecalled = true
+				return false
+			}
+			return !queuedRecalled && apiSame && ownerPresent && ownerMatches && recentState != "canceled"
+		})
+		concurrentDone.Wait()
+
+		if proceed {
+			if recallTiming == "after_gate_before_handoff" {
+				deliverLiveRecall()
+			}
+			if isSlashCmd {
+				// Hub-side command (such as /topics off) mutates settings directly once past the gate.
+				commandMutated = true
+			} else {
+				// Assistant handoff re-checks queuedRecalled under lock (beginBotHandoff).
+				mu.Lock()
+				if !queuedRecalled && apiSame && ownerPresent && ownerMatches && recentState != "canceled" {
+					queuedHanded = true
+					recentState = "handed"
+					handedToAssistant = true
+				}
+				mu.Unlock()
+			}
+			if recallTiming == "after_handoff" {
+				deliverLiveRecall()
+			}
+		}
+
+		// Defer cleanup mirrors botMessage's queued cleanup.
+		mu.Lock()
+		if queuedRecalled && !queuedHanded && recentState != "handed" {
+			recentState = "canceled"
+		}
+		finalRecalled := queuedRecalled
+		finalState := recentState
+		finalNotified := assistantNotifiedRecall
+		mu.Unlock()
+
+		// Invariant 1: real-time / zero-timestamp messages cost zero API calls; late messages call once.
+		wantCalls := 0
+		if isLate {
+			wantCalls = 1
+		}
+		if got := client.messageCount(); got != wantCalls {
+			rt.Fatalf("api.Message calls = %d, want %d (age=%s)", got, wantCalls, ageKind)
+		}
+
+		// Invariant 2: expected gate decision.
+		apiSaysGone := isLate && (apiOutcome == "deleted" || apiOutcome == "gone_230011" || apiOutcome == "gone_230110")
+		recalledBeforeOrDuring := recallTiming == "before_gate" || recallTiming == "during_await"
+		identityValid := identityShift == "none"
+		wantProceed := !apiSaysGone && !recalledBeforeOrDuring && identityValid
+
+		if proceed != wantProceed {
+			rt.Fatalf("proceed=%t, want %t (age=%s api=%s recall=%s id=%s)",
+				proceed, wantProceed, ageKind, apiOutcome, recallTiming, identityShift)
+		}
+
+		// Invariant 3: a recalled or identity-invalidated message NEVER runs a slash command or handoff.
+		if !wantProceed && (commandMutated || handedToAssistant) {
+			rt.Fatalf("blocked message executed side effect: cmd=%t handed=%t", commandMutated, handedToAssistant)
+		}
+
+		// Invariant 4: API-confirmed gone or pre-gate/during-await recall transitions to canceled without notifying assistant.
+		if (apiSaysGone || (recalledBeforeOrDuring && identityValid)) && (!finalRecalled || finalState != "canceled" || finalNotified) {
+			rt.Fatalf("canceled invariant broken: recalled=%t state=%s notified=%t", finalRecalled, finalState, finalNotified)
+		}
+
+		// Invariant 5: post-handoff recall notifies assistant and never downgrades handed to canceled.
+		if wantProceed && !isSlashCmd && recallTiming == "after_handoff" && (!finalNotified || finalState != "handed") {
+			rt.Fatalf("post-handoff recall invariant broken: notified=%t state=%s", finalNotified, finalState)
+		}
+	})
+}
+
+// TestVerifyInboundGateRecallDuringFailOpenAwaitBlocksSlashCommand retains the concrete failing
+// interleaving from review (late /topics off + live recall during blocked API await + fail-open 500).
+func TestVerifyInboundGateRecallDuringFailOpenAwaitBlocksSlashCommand(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	queuedRecalled := false
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	client := &fakeClient{
+		messageFn: func(_ context.Context, _ string) ([]botcard.Item, error) {
+			close(entered)
+			<-release
+			return nil, &botcard.APIError{Op: "read message", Code: 500, Msg: "temporary outage"}
+		},
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-entered
+		mu.Lock()
+		queuedRecalled = true
+		mu.Unlock()
+		close(release)
+	}()
+
+	ev := makeEvent("om_topics_off_recalled", strconv.FormatInt(now.Add(-2*time.Minute).UnixMilli(), 10))
+	proceed := VerifyInboundGate(context.Background(), client, ev, now, time.Second, nil, func(apiRecalled bool) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if apiRecalled {
+			queuedRecalled = true
+			return false
+		}
+		return !queuedRecalled
+	})
+	<-done
+	if proceed {
+		t.Fatal("recalled slash command proceeded after fail-open API await")
+	}
+}
+
+// TestNameCacheInvariantsRapid verifies positive/negative cache bounds, transient non-poisoning,
+// definitive negative-cache TTL suppression/expiry, and localized fallback across random operations.
+func TestNameCacheInvariantsRapid(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		var cache NameCache
+		now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+		clock := func() time.Time { return now }
+
+		steps := rapid.IntRange(1, 80).Draw(rt, "steps")
+		userPool := rapid.IntRange(2, 16).Draw(rt, "user_pool")
+		langs := []i18n.Lang{i18n.En, i18n.Ja, i18n.ZhHans}
+
+		for i := 0; i < steps; i++ {
+			advanceSec := rapid.IntRange(0, 400).Draw(rt, fmt.Sprintf("adv_%d", i))
+			now = now.Add(time.Duration(advanceSec) * time.Second)
+			uid := fmt.Sprintf("ou_%d", rapid.IntRange(0, userPool-1).Draw(rt, fmt.Sprintf("uid_%d", i)))
+			lang := langs[rapid.IntRange(0, len(langs)-1).Draw(rt, fmt.Sprintf("lang_%d", i))]
+			outcome := rapid.SampledFrom([]string{
+				"ok", "empty", "transient_429", "transient_500", "transient_timeout",
+				"def_99992361", "def_41050", "def_41012", "def_40001",
+			}).Draw(rt, fmt.Sprintf("outcome_%d", i))
+
+			cache.mu.Lock()
+			_, wasPos := cache.names[uid]
+			prevExp, hadNeg := cache.misses[uid]
+			negActive := hadNeg && now.Before(prevExp)
+			cache.mu.Unlock()
+
+			called := false
+			client := &fakeClient{
+				userNameFn: func(_ context.Context, openID string) (string, error) {
+					called = true
+					switch outcome {
+					case "ok":
+						return "Name-" + openID, nil
+					case "empty":
+						return "", nil
+					case "transient_429":
+						return "", &botcard.APIError{Op: "user", Code: 99991400, Msg: "rate limited"}
+					case "transient_500":
+						return "", &botcard.APIError{Op: "user", Code: 500, Msg: "server error"}
+					case "transient_timeout":
+						return "", context.DeadlineExceeded
+					case "def_99992361":
+						return "", &botcard.APIError{Op: "user", Code: 99992361, Msg: "cross app"}
+					case "def_41050":
+						return "", &botcard.APIError{Op: "user", Code: 41050, Msg: "not visible"}
+					case "def_41012":
+						return "", &botcard.APIError{Op: "user", Code: 41012, Msg: "no such user"}
+					default:
+						return "", &botcard.APIError{Op: "user", Code: 40001, Msg: "invalid param"}
+					}
+				},
+			}
+
+			wantFallback := i18n.T(lang, "hub-bots_chat.meeting_someone")
+			got := cache.Resolve(context.Background(), client, uid, clock, func() string { return wantFallback })
+
+			if strings.Contains(got, "\u67d0\u4eba") {
+				rt.Fatalf("step %d returned legacy hardcoded fallback %q", i, got)
+			}
+			if wasPos && called {
+				rt.Fatalf("step %d called API for positively cached user %s", i, uid)
+			}
+			if !wasPos && negActive && (called || got != wantFallback) {
+				rt.Fatalf("step %d active negative cache violated: called=%t got=%q want=%q", i, called, got, wantFallback)
+			}
+			if !wasPos && !negActive {
+				if !called {
+					rt.Fatalf("step %d missed API probe for uncached/expired user %s", i, uid)
+				}
+				cache.mu.Lock()
+				_, nowPos := cache.names[uid]
+				_, nowNeg := cache.misses[uid]
+				cache.mu.Unlock()
+				switch outcome {
+				case "ok":
+					if got != "Name-"+uid || !nowPos || nowNeg {
+						rt.Fatalf("step %d ok outcome broke cache: got=%q pos=%t neg=%t", i, got, nowPos, nowNeg)
+					}
+				case "empty", "transient_429", "transient_500", "transient_timeout":
+					if got != wantFallback || nowPos || nowNeg {
+						rt.Fatalf("step %d transient outcome poisoned cache: got=%q pos=%t neg=%t", i, got, nowPos, nowNeg)
+					}
+				default:
+					if got != wantFallback || nowPos || !nowNeg {
+						rt.Fatalf("step %d definitive outcome missed negative cache: got=%q pos=%t neg=%t", i, got, nowPos, nowNeg)
+					}
+				}
+			}
+
+			cache.mu.Lock()
+			if len(cache.names) > NamesCap || len(cache.order) != len(cache.names) || len(cache.misses) > NameMissesCap {
+				rt.Fatalf("step %d cache bounds violated: names=%d order=%d misses=%d", i, len(cache.names), len(cache.order), len(cache.misses))
+			}
+			cache.mu.Unlock()
+		}
+	})
+}
