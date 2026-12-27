@@ -382,6 +382,17 @@ test('7. TimeRule future countdown, Markdown outward, and Agents priority/error 
   assert.equal(timeRuleMod.formatWhenAhead(nowMs + 3 * 3600 * 1000, 'en', nowMs), 'in 3 hr.');
   assert.equal(timeRuleMod.formatWhenAhead(nowMs + 15 * 60 * 1000, 'zh-Hans', nowMs), '15 分钟后');
   assert.equal(timeRuleMod.formatWhenAhead(nowMs + 2 * 86400 * 1000, 'ja', nowMs), '2日後');
+  // Rounding boundaries must roll over cleanly to the next unit instead of emitting 60 min / 24 hr.
+  assert.deepEqual(timeRuleMod.whenAheadForm(nowMs + 3570 * 1000, nowMs), { unit: 'hours', count: 1 });
+  assert.equal(timeRuleMod.formatWhenAhead(nowMs + 3570 * 1000, 'en', nowMs), 'in 1 hr.');
+  assert.equal(timeRuleMod.formatWhenAhead(nowMs + 3570 * 1000, 'zh-Hans', nowMs), '1 小时后');
+  assert.equal(timeRuleMod.formatWhenAhead(nowMs + 3570 * 1000, 'ja', nowMs), '1時間後');
+  assert.deepEqual(timeRuleMod.whenAheadForm(nowMs + 84600 * 1000, nowMs), { unit: 'days', count: 1 });
+  assert.equal(timeRuleMod.formatWhenAhead(nowMs + 84600 * 1000, 'en', nowMs), 'in 1 day');
+  assert.equal(timeRuleMod.formatWhenAhead(nowMs + 84600 * 1000, 'zh-Hans', nowMs), '1 天后');
+  assert.equal(timeRuleMod.formatWhenAhead(nowMs + 84600 * 1000, 'ja', nowMs), '1日後');
+  assert.equal(timeRuleMod.formatWhenExact('2026-12-08T00:05:00Z', 'zh-Hans', 'UTC', nowMs + 3600 * 1000), '2026年12月8日 00:05');
+  assert.equal(timeRuleMod.formatWhenExact('2026-12-08T00:05:00Z', 'ja', 'UTC', nowMs + 3600 * 1000), '2026年12月8日 00:05');
 
   assert.equal(markdownMod.outwardPlace('https://docs.example.com/path?q=1'), 'docs.example.com');
   assert.equal(markdownMod.outwardLinkHostSuffix('Click here', 'https://evil.example/phish'), ' (evil.example)');
