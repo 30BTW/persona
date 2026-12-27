@@ -67,6 +67,15 @@ type uiTexts struct {
 	confirmDelete              string
 	statusOpen                 string
 	statusDone                 string
+	partialListsNoteFmt        string
+	partialListsMoreNoteFmt    string
+	upstreamListsTruncatedFmt  string
+	partialTasksPagesNote      string
+	partialTasksShownFmt       string
+	browseAllListsBtnFmt       string
+	listsPageTitleFmt          string
+	prevListsPage              string
+	nextListsPage              string
 }
 
 func textsFor(locale string) uiTexts {
@@ -136,6 +145,15 @@ func textsFor(locale string) uiTexts {
 			confirmDelete:              "确认永久删除",
 			statusOpen:                 "未完成",
 			statusDone:                 "已完成",
+			partialListsNoteFmt:        "部分结果：上方计数与跨清单视图仅统计前 %d / 共 %d 个清单（已省略 %d 个清单）。可进入「清单」分页查看其余清单。",
+			partialListsMoreNoteFmt:    "部分结果：上方计数与跨清单视图仅统计前 %d / %d+ 个清单（已省略 %d+ 个清单，上游清单分页已截断）。可进入「清单」分页查看已加载清单。",
+			upstreamListsTruncatedFmt:  "部分结果：上游清单分页在 %d 个清单处截断，上方计数与任务不含未加载的其余清单。",
+			partialTasksPagesNote:      "部分结果：部分清单的任务超过 2 页扫描上限，当前计数与列表可能未包含全部任务。",
+			partialTasksShownFmt:       "当前视图仅展示前 %d / 共 %d 项匹配任务。",
+			browseAllListsBtnFmt:       "查看全部清单（%s）",
+			listsPageTitleFmt:          "清单（第 %d–%d / 共 %s 个）",
+			prevListsPage:              "← 上一页清单",
+			nextListsPage:              "下一页清单 →",
 		}
 	}
 	return uiTexts{
@@ -203,5 +221,14 @@ func textsFor(locale string) uiTexts {
 		confirmDelete:              "Confirm delete",
 		statusOpen:                 "Open",
 		statusDone:                 "Completed",
+		partialListsNoteFmt:        "Partial results: counts and cross-list views cover only the first %d of %d task lists (%d omitted). Open Lists to browse omitted lists.",
+		partialListsMoreNoteFmt:    "Partial results: counts and cross-list views cover only the first %d of %d+ task lists (%d+ omitted; upstream list pagination truncated). Open Lists to browse loaded lists.",
+		upstreamListsTruncatedFmt:  "Partial results: upstream list pagination stopped at %d task lists; counts and tasks exclude additional lists.",
+		partialTasksPagesNote:      "Partial results: one or more task lists exceeded the 2-page scan limit; counts and rows may be incomplete.",
+		partialTasksShownFmt:       "Showing the first %d of %d matching tasks in this view.",
+		browseAllListsBtnFmt:       "Browse all lists (%s)",
+		listsPageTitleFmt:          "Lists (%d–%d of %s)",
+		prevListsPage:              "← Previous lists",
+		nextListsPage:              "Next lists →",
 	}
 }

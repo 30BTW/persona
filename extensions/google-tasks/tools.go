@@ -156,16 +156,21 @@ func (a *app) callTool(ctx context.Context, r *ext.UIRequest, name string, raw j
 
 	var b strings.Builder
 	var lists []taskList
+	var listsMore bool
 	needLists := in.Mode == "lists" || in.Mode == "both" || in.TaskListID == "*"
 	if needLists {
 		var err error
-		lists, err = a.cachedListsFor(ctx, cli)
+		lists, listsMore, err = a.cachedListsWithMoreFor(ctx, cli)
 		if err != nil {
 			return "", err
 		}
 	}
 	if in.Mode == "lists" || in.Mode == "both" {
-		fmt.Fprintf(&b, "Google Tasks lists (%d):\n", len(lists))
+		if listsMore {
+			fmt.Fprintf(&b, "Google Tasks lists (%d, truncated; more lists exist upstream):\n", len(lists))
+		} else {
+			fmt.Fprintf(&b, "Google Tasks lists (%d):\n", len(lists))
+		}
 		for _, l := range lists {
 			fmt.Fprintf(&b, "- %s (id: %s)\n", sanitizeSingleLine(l.Title), l.ID)
 		}
@@ -186,19 +191,37 @@ func (a *app) callTool(ctx context.Context, r *ext.UIRequest, name string, raw j
 	}
 
 	var allItems []task
+	var (
+		scannedListCount  int
+		totalValidLists   int
+		omittedLists      int
+		listScanTruncated bool
+		tasksTruncated    bool
+	)
 	if in.TaskListID == "*" {
-		scanLists := lists
-		if len(scanLists) > maxPageLists {
-			scanLists = scanLists[:maxPageLists]
-		}
-		for _, l := range scanLists {
+		validLists := make([]taskList, 0, len(lists))
+		for _, l := range lists {
 			if validID(l.ID) != nil {
 				continue
 			}
-			items, err := cli.listTasks(ctx, l.ID, showCompleted, 2)
+			validLists = append(validLists, l)
+		}
+		totalValidLists = len(validLists)
+		scanLists := validLists
+		if len(scanLists) > maxPageLists {
+			omittedLists = len(scanLists) - maxPageLists
+			scanLists = scanLists[:maxPageLists]
+		}
+		scannedListCount = len(scanLists)
+		listScanTruncated = omittedLists > 0 || listsMore
+		for _, l := range scanLists {
+			items, more, err := cli.listTasksWithMore(ctx, l.ID, showCompleted, 2)
 			a.recordFor(cli, err)
 			if err != nil {
 				return "", err
+			}
+			if more {
+				tasksTruncated = true
 			}
 			allItems = append(allItems, items...)
 		}
@@ -210,19 +233,41 @@ func (a *app) callTool(ctx context.Context, r *ext.UIRequest, name string, raw j
 		if err := validID(listID); err != nil {
 			return "", err
 		}
-		items, err := cli.listTasks(ctx, listID, showCompleted, 2)
+		items, more, err := cli.listTasksWithMore(ctx, listID, showCompleted, 2)
 		a.recordFor(cli, err)
 		if err != nil {
 			return "", err
 		}
+		tasksTruncated = more
 		allItems = items
 	}
 
 	filtered := filterTasks(allItems, in.View, in.Status, in.Query, now)
+	totalFiltered := len(filtered)
 	if len(filtered) > in.Limit {
 		filtered = filtered[:in.Limit]
 	}
-	fmt.Fprintf(&b, "Google Tasks (%s/%s): %d shown (due is date-only YYYY-MM-DD).\n", in.View, in.Status, len(filtered))
+	limitTruncated := totalFiltered > len(filtered)
+	if listScanTruncated || tasksTruncated || limitTruncated {
+		fmt.Fprintf(&b, "Google Tasks (%s/%s): %d shown (partial/truncated; due is date-only YYYY-MM-DD).\n", in.View, in.Status, len(filtered))
+	} else {
+		fmt.Fprintf(&b, "Google Tasks (%s/%s): %d shown (due is date-only YYYY-MM-DD).\n", in.View, in.Status, len(filtered))
+	}
+	if listScanTruncated {
+		if omittedLists > 0 && listsMore {
+			fmt.Fprintf(&b, "Note: truncated scan — scanned %d of %d+ task lists (%d+ omitted; upstream list pagination truncated). Query omitted lists directly with tasklist_id.\n", scannedListCount, totalValidLists, omittedLists)
+		} else if omittedLists > 0 {
+			fmt.Fprintf(&b, "Note: truncated scan — scanned %d of %d task lists (%d omitted). Query omitted lists directly with tasklist_id (use mode=\"lists\" to list IDs).\n", scannedListCount, totalValidLists, omittedLists)
+		} else {
+			fmt.Fprintf(&b, "Note: truncated scan — upstream task list pagination stopped at %d task lists; additional lists were omitted.\n", scannedListCount)
+		}
+	}
+	if tasksTruncated {
+		b.WriteString("Note: truncated task pagination — one or more scanned lists exceeded the 2-page scan limit.\n")
+	}
+	if limitTruncated {
+		fmt.Fprintf(&b, "Note: output truncated by limit — showing %d of %d matching tasks.\n", len(filtered), totalFiltered)
+	}
 	for _, item := range filtered {
 		b.WriteString(formatTask(item, listNames))
 	}

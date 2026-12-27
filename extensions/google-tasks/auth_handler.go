@@ -245,7 +245,7 @@ func (a *app) stepWithCallback(ctx context.Context, step string, values map[stri
 		}
 		a.mu.Lock()
 		if a.client == cli {
-			a.lists, a.listsAt = nil, time.Time{}
+			a.clearListsCacheLocked()
 			a.lastErr = nil
 		}
 		a.mu.Unlock()
@@ -305,8 +305,10 @@ func (a *app) stepWithCallback(ctx context.Context, step string, values map[stri
 				return authorizePrompt(authURL, ts.tasksEnableURL(nil), "", err.Error()), nil
 			}
 			a.mu.Lock()
-			a.lists, a.listsAt = nil, time.Time{}
-			a.lastErr = nil
+			if a.client == cli {
+				a.clearListsCacheLocked()
+				a.lastErr = nil
+			}
 			a.mu.Unlock()
 			if callbackURL != "" {
 				flow, err := ts.startOAuthWithRedirect(callbackURL, true)
@@ -343,7 +345,7 @@ func (a *app) stepWithCallback(ctx context.Context, step string, values map[stri
 		if probeErr == nil {
 			a.mu.Lock()
 			if a.client == cli {
-				a.lists, a.listsAt = nil, time.Time{}
+				a.clearListsCacheLocked()
 			}
 			a.mu.Unlock()
 			a.clearReminderBackoff()
@@ -368,7 +370,7 @@ func (a *app) stepWithCallback(ctx context.Context, step string, values map[stri
 func (a *app) finishAuthorizedAndProbe(callCtx context.Context, cli *client, ts *tokenSource) wire.AuthPrompt {
 	a.mu.Lock()
 	if a.client == cli {
-		a.lists, a.listsAt = nil, time.Time{}
+		a.clearListsCacheLocked()
 		a.lastErr = nil
 	}
 	a.mu.Unlock()
@@ -399,7 +401,7 @@ func (a *app) Logout(ctx context.Context) (wire.AuthStatus, error) {
 	}
 	a.mu.Lock()
 	if a.client == cli {
-		a.lists, a.listsAt = nil, time.Time{}
+		a.clearListsCacheLocked()
 		a.lastErr = nil
 	}
 	a.mu.Unlock()

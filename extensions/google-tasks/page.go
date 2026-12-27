@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ const (
 type pageState struct {
 	View       string     `json:"v,omitempty"`
 	ListID     string     `json:"l,omitempty"`
+	ListPage   int        `json:"lp,omitempty"`
 	Query      string     `json:"q,omitempty"`
 	TaskID     string     `json:"t,omitempty"`
 	Mode       string     `json:"m,omitempty"`
@@ -132,6 +134,9 @@ func (a *app) state(r *ext.UIRequest) (pageState, error) {
 			return pageState{}, errors.New("invalid page state")
 		}
 	}
+	if st.ListPage < 0 {
+		return pageState{}, errors.New("invalid page state")
+	}
 	if st.ActionSeed != "" && !validActionSeed(st.ActionSeed) {
 		return pageState{}, errors.New("invalid page state")
 	}
@@ -166,11 +171,11 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	case "refresh":
 		a.mu.Lock()
 		if a.client == cli {
-			a.lists, a.listsAt = nil, time.Time{}
+			a.clearListsCacheLocked()
 			a.lastErr = nil
 		}
 		a.mu.Unlock()
-		st.Mode, st.Draft = "list", createArgs{}
+		st.Mode, st.Draft, st.ListPage = "list", createArgs{}, 0
 	case "oauth-setup-personal":
 		st.Mode, st.Draft = "setup-personal", createArgs{}
 	case "oauth-reauth":
@@ -195,7 +200,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 		a.mu.Lock()
 		if a.client == cli {
-			a.lists, a.listsAt = nil, time.Time{}
+			a.clearListsCacheLocked()
 			a.lastErr = nil
 		}
 		a.mu.Unlock()
@@ -235,7 +240,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 		a.mu.Lock()
 		if a.client == cli {
-			a.lists, a.listsAt = nil, time.Time{}
+			a.clearListsCacheLocked()
 			a.lastErr = nil
 		}
 		a.mu.Unlock()
@@ -261,7 +266,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 		a.mu.Lock()
 		if a.client == cli {
-			a.lists, a.listsAt = nil, time.Time{}
+			a.clearListsCacheLocked()
 			a.lastErr = nil
 		}
 		a.mu.Unlock()
@@ -276,7 +281,13 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if !validPageView(viewName) || viewName == "" {
 			return nil, errors.New("invalid view")
 		}
-		st.View, st.Mode, st.TaskID, st.Draft = viewName, "list", "", createArgs{}
+		st.View, st.Mode, st.TaskID, st.Draft, st.ListPage = viewName, "list", "", createArgs{}, 0
+	case "list-page":
+		p, err := strconv.Atoi(r.Values["page"])
+		if err != nil || p < 0 {
+			return nil, errors.New("invalid list page")
+		}
+		st.View, st.Mode, st.TaskID, st.Draft, st.ListPage = "lists", "list", "", createArgs{}, p
 	case "select-list":
 		if err := validID(r.Values["id"]); err != nil {
 			return nil, err
@@ -554,26 +565,23 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		return a.oauthConnectView(cli, t, st, true), nil
 	}
 
-	rawLists, err := a.cachedListsFor(ctx, cli)
+	rawLists, listsMore, err := a.cachedListsWithMoreFor(ctx, cli)
 	if err != nil {
 		return a.errorDiagnosticView(cli, t, st, err), nil
 	}
-	lists := make([]taskList, 0, min(len(rawLists), maxPageLists))
-	listNames := make(map[string]string, min(len(rawLists), maxPageLists))
+	validLists := make([]taskList, 0, len(rawLists))
+	listNames := make(map[string]string, len(rawLists))
 	for _, l := range rawLists {
 		if validID(l.ID) != nil {
 			continue
 		}
-		if len(lists) >= maxPageLists {
-			break
-		}
 		safeTitle := safePageListTitle(l.Title, r.Locale, 120)
-		lists = append(lists, taskList{ID: l.ID, Title: safeTitle, Updated: l.Updated})
+		validLists = append(validLists, taskList{ID: l.ID, Title: safeTitle, Updated: l.Updated})
 		listNames[l.ID] = safeTitle
 	}
 	if st.ListID == "" || validID(st.ListID) != nil {
-		if len(lists) > 0 {
-			st.ListID = lists[0].ID
+		if len(validLists) > 0 {
+			st.ListID = validLists[0].ID
 		} else {
 			st.ListID = a.defaultListID()
 		}
@@ -581,7 +589,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 
 	switch st.Mode {
 	case "create":
-		return a.createView(t, st, lists), nil
+		return a.createView(t, st, validLists, listsMore), nil
 	case "review":
 		return a.reviewCreateView(t, st, r.Locale, listNames), nil
 	case "detail", "confirm-delete":
@@ -608,12 +616,26 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		now = time.Now().UTC()
 	}
 
+	scanLists := validLists
+	omittedLists := 0
+	if len(scanLists) > maxPageLists {
+		omittedLists = len(scanLists) - maxPageLists
+		scanLists = scanLists[:maxPageLists]
+	}
+	scanTruncated := omittedLists > 0 || listsMore
+
 	var allItems []task
-	for _, l := range lists {
-		part, err := cli.listTasks(ctx, l.ID, false, 2)
+	var tasksTruncated bool
+	scannedListIDs := make(map[string]bool, len(scanLists))
+	for _, l := range scanLists {
+		part, more, err := cli.listTasksWithMore(ctx, l.ID, false, 2)
 		a.recordFor(cli, err)
 		if err != nil {
 			return a.errorDiagnosticView(cli, t, st, err), nil
+		}
+		scannedListIDs[l.ID] = true
+		if more {
+			tasksTruncated = true
 		}
 		allItems = append(allItems, part...)
 	}
@@ -624,12 +646,23 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	upcomingCount := len(filterTasks(allItems, "upcoming", "open", "", now))
 
 	items := allItems
+	selectedListMore := false
 	if st.View == "lists" {
 		items = nil
-		for _, item := range allItems {
-			if item.TaskListID == st.ListID {
-				items = append(items, item)
+		if scannedListIDs[st.ListID] {
+			for _, item := range allItems {
+				if item.TaskListID == st.ListID {
+					items = append(items, item)
+				}
 			}
+		} else if _, known := listNames[st.ListID]; known {
+			part, more, err := cli.listTasksWithMore(ctx, st.ListID, false, 2)
+			a.recordFor(cli, err)
+			if err != nil {
+				return a.errorDiagnosticView(cli, t, st, err), nil
+			}
+			items = part
+			selectedListMore = more
 		}
 	}
 
@@ -642,14 +675,20 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		query = st.Query
 	}
 	filtered := filterTasks(items, filterView, "open", query, now)
+	totalFiltered := len(filtered)
 	if len(filtered) > maxPageTasks {
 		filtered = filtered[:maxPageTasks]
 	}
 
+	countsPartial := scanTruncated || tasksTruncated
 	navLabel := func(label string, count int, active bool) string {
 		s := label
 		if count >= 0 {
-			s = fmt.Sprintf("%s (%d)", label, count)
+			if countsPartial {
+				s = fmt.Sprintf("%s (%d+)", label, count)
+			} else {
+				s = fmt.Sprintf("%s (%d)", label, count)
+			}
 		}
 		if active {
 			s = "● " + s
@@ -674,9 +713,74 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		}},
 	}
 
-	if st.View == "lists" && len(lists) > 0 {
+	totalListsLabel := strconv.Itoa(len(validLists))
+	if listsMore {
+		totalListsLabel += "+"
+	}
+
+	var noticeItems []wire.Component
+	if omittedLists > 0 {
+		if listsMore {
+			noticeItems = append(noticeItems, wire.Component{
+				Type: wire.ComponentText,
+				Text: fmt.Sprintf(t.partialListsMoreNoteFmt, len(scanLists), len(validLists), omittedLists),
+			})
+		} else {
+			noticeItems = append(noticeItems, wire.Component{
+				Type: wire.ComponentText,
+				Text: fmt.Sprintf(t.partialListsNoteFmt, len(scanLists), len(validLists), omittedLists),
+			})
+		}
+		if st.View != "lists" {
+			noticeItems = append(noticeItems, wire.Component{
+				Type:   wire.ComponentButton,
+				Title:  fmt.Sprintf(t.browseAllListsBtnFmt, totalListsLabel),
+				Action: &wire.Action{ID: "view", Values: map[string]string{"view": "lists"}},
+			})
+		}
+	} else if listsMore {
+		noticeItems = append(noticeItems, wire.Component{
+			Type: wire.ComponentText,
+			Text: fmt.Sprintf(t.upstreamListsTruncatedFmt, len(validLists)),
+		})
+	}
+	if tasksTruncated || selectedListMore {
+		noticeItems = append(noticeItems, wire.Component{
+			Type: wire.ComponentText,
+			Text: t.partialTasksPagesNote,
+		})
+	}
+	if totalFiltered > maxPageTasks {
+		noticeItems = append(noticeItems, wire.Component{
+			Type: wire.ComponentText,
+			Text: fmt.Sprintf(t.partialTasksShownFmt, maxPageTasks, totalFiltered),
+		})
+	}
+	if len(noticeItems) > 0 {
+		sections = append(sections, wire.Section{Items: noticeItems})
+	}
+
+	if st.View == "lists" && len(validLists) > 0 {
+		totalPages := (len(validLists) + maxPageLists - 1) / maxPageLists
+		if st.ListPage >= totalPages {
+			st.ListPage = totalPages - 1
+		}
+		if st.ListPage < 0 {
+			st.ListPage = 0
+		}
+		start := st.ListPage * maxPageLists
+		end := min(start+maxPageLists, len(validLists))
+		pageLists := validLists[start:end]
+
 		var listBtns []wire.Component
-		for _, l := range lists {
+		if totalPages > 1 && st.ListPage > 0 {
+			listBtns = append(listBtns, wire.Component{
+				Type:   wire.ComponentButton,
+				Title:  t.prevListsPage,
+				Action: &wire.Action{ID: "list-page", Values: map[string]string{"page": strconv.Itoa(st.ListPage - 1)}},
+			})
+		}
+		for _, l := range pageLists {
 			title := l.Title
 			if l.ID == st.ListID {
 				title = "● " + title
@@ -687,7 +791,18 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 				Action: &wire.Action{ID: "select-list", Values: map[string]string{"id": l.ID}},
 			})
 		}
-		sections = append(sections, wire.Section{Title: t.lists, Items: listBtns})
+		if totalPages > 1 && st.ListPage+1 < totalPages {
+			listBtns = append(listBtns, wire.Component{
+				Type:   wire.ComponentButton,
+				Title:  t.nextListsPage,
+				Action: &wire.Action{ID: "list-page", Values: map[string]string{"page": strconv.Itoa(st.ListPage + 1)}},
+			})
+		}
+		sectionTitle := t.lists
+		if totalPages > 1 {
+			sectionTitle = fmt.Sprintf(t.listsPageTitleFmt, start+1, end, totalListsLabel)
+		}
+		sections = append(sections, wire.Section{Title: sectionTitle, Items: listBtns})
 	}
 
 	var taskItems []wire.Component
@@ -740,7 +855,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	}, nil
 }
 
-func (a *app) createView(t uiTexts, st pageState, lists []taskList) *wire.View {
+func (a *app) createView(t uiTexts, st pageState, lists []taskList, listsMore bool) *wire.View {
 	var choices []wire.Choice
 	for _, l := range lists {
 		if validID(l.ID) != nil {
@@ -766,6 +881,9 @@ func (a *app) createView(t uiTexts, st pageState, lists []taskList) *wire.View {
 			defVal = choices[0].Value
 		}
 		items = append(items, wire.Component{Type: wire.ComponentField, Kind: "choice", Name: "tasklist_id", Label: t.tasklist, Value: defVal, Choices: choices})
+	}
+	if listsMore {
+		items = append(items, wire.Component{Type: wire.ComponentText, Text: fmt.Sprintf(t.upstreamListsTruncatedFmt, len(choices))})
 	}
 	items = append(items,
 		wire.Component{Type: wire.ComponentText, Text: t.dueDateOnlyNote},

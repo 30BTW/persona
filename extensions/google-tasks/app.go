@@ -41,6 +41,7 @@ type app struct {
 	lastOK          time.Time
 	lastErr         error
 	lists           []taskList
+	listsMore       bool
 	listsAt         time.Time
 	pollCancel      context.CancelFunc
 	pollDone        chan struct{}
@@ -109,7 +110,7 @@ func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]
 	a.reminderCfg = remCfg
 	a.defaultTaskList = defList
 	a.timezone = in.Hub.Timezone
-	a.lists, a.listsAt = nil, time.Time{}
+	a.clearListsCacheLocked()
 	a.lastOK = time.Time{}
 	a.lastErr = nil
 	a.mu.Unlock()
@@ -204,33 +205,43 @@ func (a *app) defaultListID() string {
 	return "@default"
 }
 
+func (a *app) clearListsCacheLocked() {
+	a.lists, a.listsMore, a.listsAt = nil, false, time.Time{}
+}
+
 func (a *app) cachedLists(ctx context.Context) ([]taskList, error) {
 	return a.cachedListsFor(ctx, a.snapshotClient())
 }
 
 func (a *app) cachedListsFor(ctx context.Context, cli *client) ([]taskList, error) {
+	lists, _, err := a.cachedListsWithMoreFor(ctx, cli)
+	return lists, err
+}
+
+func (a *app) cachedListsWithMoreFor(ctx context.Context, cli *client) ([]taskList, bool, error) {
 	if cli == nil {
-		return nil, errNotConfigured
+		return nil, false, errNotConfigured
 	}
 	a.mu.RLock()
 	if a.client == cli && !a.listsAt.IsZero() && a.nowTimeLocked().Sub(a.listsAt) < 2*time.Minute && len(a.lists) > 0 {
 		cached := slices.Clone(a.lists)
+		more := a.listsMore
 		a.mu.RUnlock()
-		return cached, nil
+		return cached, more, nil
 	}
 	a.mu.RUnlock()
 
-	fresh, err := cli.listTaskLists(ctx)
+	fresh, more, err := cli.listTaskListsWithMore(ctx)
 	a.recordFor(cli, err)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	a.mu.Lock()
 	if a.client == cli {
-		a.lists, a.listsAt = slices.Clone(fresh), a.nowTimeLocked()
+		a.lists, a.listsMore, a.listsAt = slices.Clone(fresh), more, a.nowTimeLocked()
 	}
 	a.mu.Unlock()
-	return fresh, nil
+	return fresh, more, nil
 }
 
 func (a *app) noteLocallyCreatedTask(item task) {

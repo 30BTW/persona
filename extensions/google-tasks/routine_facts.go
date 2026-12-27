@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -120,7 +121,7 @@ func (a *app) fetchOpenTasksAcrossListsFor(ctx context.Context, cli *client, use
 		err       error
 	)
 	if useCache {
-		lists, err = a.cachedListsFor(ctx, cli)
+		lists, truncated, err = a.cachedListsWithMoreFor(ctx, cli)
 	} else {
 		lists, truncated, err = cli.listTaskListsWithMore(ctx)
 		a.recordFor(cli, err)
@@ -144,6 +145,10 @@ func (a *app) fetchOpenTasksAcrossListsFor(ctx context.Context, cli *client, use
 	results := make([]listRes, len(lists))
 	childCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	var (
+		errMu      sync.Mutex
+		triggerErr error
+	)
 	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
 	for i, l := range lists {
@@ -160,8 +165,19 @@ func (a *app) fetchOpenTasksAcrossListsFor(ctx context.Context, cli *client, use
 				results[idx].err = childCtx.Err()
 				return
 			}
+			if childCtx.Err() != nil {
+				results[idx].err = childCtx.Err()
+				return
+			}
 			items, more, lerr := cli.listTasksWithMore(childCtx, listID, false, 2)
 			if lerr != nil {
+				if !errors.Is(lerr, context.Canceled) {
+					errMu.Lock()
+					if triggerErr == nil {
+						triggerErr = lerr
+					}
+					errMu.Unlock()
+				}
 				cancel()
 			}
 			results[idx] = listRes{items: items, truncated: more, err: lerr}
@@ -169,16 +185,35 @@ func (a *app) fetchOpenTasksAcrossListsFor(ctx context.Context, cli *client, use
 	}
 	wg.Wait()
 
-	var all []task
+	var (
+		all      []task
+		firstErr error
+	)
 	for _, r := range results {
 		if r.err != nil {
-			a.recordFor(cli, r.err)
-			return nil, nil, false, r.err
+			if firstErr == nil {
+				firstErr = r.err
+			}
+			if triggerErr == nil && !errors.Is(r.err, context.Canceled) {
+				triggerErr = r.err
+			}
+			continue
 		}
 		if r.truncated {
 			truncated = true
 		}
 		all = append(all, r.items...)
+	}
+	if triggerErr != nil {
+		a.recordFor(cli, triggerErr)
+		return nil, nil, false, triggerErr
+	}
+	if firstErr != nil {
+		if ctx.Err() != nil {
+			firstErr = ctx.Err()
+		}
+		a.recordFor(cli, firstErr)
+		return nil, nil, false, firstErr
 	}
 	a.recordFor(cli, nil)
 	return lists, all, truncated, nil

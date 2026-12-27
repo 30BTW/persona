@@ -671,9 +671,16 @@ func TestPageDeclarativeViewBoundsProperty(t *testing.T) {
 			locale := locales[rng.Intn(len(locales))]
 			mode := modes[rng.Intn(len(modes))]
 			viewName := views[rng.Intn(len(views))]
+			listID := "list-001"
+			listPage := 0
+			if i%5 == 0 {
+				listID = fmt.Sprintf("list-%03d", min(listCount-1, 55))
+				listPage = 1 + rng.Intn(4) // exercises both valid page 1 and out-of-range page clamping
+			}
 			st := pageState{
 				View:       viewName,
-				ListID:     "list-001",
+				ListID:     listID,
+				ListPage:   listPage,
 				TaskID:     "task-001",
 				Mode:       mode,
 				Query:      "Task",
