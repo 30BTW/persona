@@ -380,7 +380,7 @@ func apiRead(args []string) bool {
 				return false
 			}
 			continue
-		case "-X", "--method", "--jq", "-q", "-t", "--template", "-f", "--raw-field", "--preview", "-p", "--cache", "-H", "--header":
+		case "-X", "--method", "--jq", "-q", "-t", "--template", "-f", "--raw-field", "-F", "--field", "--preview", "-p", "--cache", "-H", "--header":
 		default:
 			return false
 		}
@@ -418,9 +418,12 @@ func apiRead(args []string) bool {
 			if strings.ContainsRune(v, '\x00') {
 				return false
 			}
-		case "-f", "--raw-field":
-			fieldKey, _, ok := strings.Cut(v, "=")
+		case "-f", "--raw-field", "-F", "--field":
+			fieldKey, fieldVal, ok := strings.Cut(v, "=")
 			if !ok || fieldKey == "" || strings.ContainsAny(v, "\r\n\x00") {
+				return false
+			}
+			if (key == "-F" || key == "--field") && strings.HasPrefix(strings.TrimSpace(fieldVal), "@") {
 				return false
 			}
 			hasRawField = true

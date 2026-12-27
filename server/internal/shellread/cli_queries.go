@@ -249,7 +249,7 @@ func stdinJq(args []string, requireFilter bool) bool {
 			afterEnd = true
 			continue
 		}
-		if !afterEnd && !filterSeen && strings.HasPrefix(a, "--") {
+		if !afterEnd && strings.HasPrefix(a, "--") {
 			switch a {
 			case "--raw-output", "--compact-output", "--exit-status", "--sort-keys",
 				"--monochrome-output", "--ascii-output", "--slurp", "--unbuffered",
@@ -272,7 +272,7 @@ func stdinJq(args []string, requireFilter bool) bool {
 				return false
 			}
 		}
-		if !afterEnd && !filterSeen && strings.HasPrefix(a, "-") && len(a) > 1 {
+		if !afterEnd && strings.HasPrefix(a, "-") && len(a) > 1 {
 			for j := 1; j < len(a); j++ {
 				if !strings.ContainsRune(shortBool, rune(a[j])) {
 					return false
