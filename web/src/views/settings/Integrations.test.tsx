@@ -3146,4 +3146,122 @@ describe("Integrations starter pack lazy discovery", () => {
       "replace",
     );
   });
+
+  it("redirects a missing extension in legacy catalog mode to its official marketplace install page", async () => {
+    setPairedToken("tok-legacy-missing");
+    state.features = ["extensions", "extension_manager", "extension_market_spec", "connectors"];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      const path = new URL(String(input), location.origin).pathname;
+      if (path === "/api/v1/managers") {
+        return new Response(JSON.stringify({
+          default: "assistant",
+          managers: [{ id: "assistant", name: "助手", online: true, builtin: true }],
+        }));
+      }
+      if (path === "/api/v1/extensions" || path === "/api/v1/plugins") {
+        return new Response(JSON.stringify({ extensions: [], markets: true }));
+      }
+      if (path === "/api/v1/connectors") {
+        return new Response(JSON.stringify({ connectors: [] }));
+      }
+      if (path === "/api/v1/auth/tokens") {
+        return new Response(JSON.stringify({ current: "", tokens: [] }));
+      }
+      if (path === "/api/v1/extensions/-/catalog" || path === "/api/v1/plugins/-/catalog") {
+        return new Response(JSON.stringify({
+          ...fullCatalogBody,
+          extensions: [
+            { market: "official", market_name: "Official extensions", id: "knowledge-history", name: "Chat history import", version: "1.0.0" },
+          ],
+        }));
+      }
+      return new Response(JSON.stringify({}));
+    }));
+
+    const onOpen = vi.fn();
+    await act(async () => root.render(show("knowledge-history", { onOpen })));
+    await flush();
+
+    expect(onOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ view: { kind: "item", market: "official", id: "knowledge-history" } }),
+      "replace",
+    );
+  });
+
+  it("does not misclassify a failed legacy catalog read as missing", async () => {
+    setPairedToken("tok-legacy-err");
+    state.features = ["extensions", "extension_manager", "extension_market_spec", "connectors"];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      const path = new URL(String(input), location.origin).pathname;
+      if (path === "/api/v1/managers") {
+        return new Response(JSON.stringify({
+          default: "assistant",
+          managers: [{ id: "assistant", name: "助手", online: true, builtin: true }],
+        }));
+      }
+      if (path === "/api/v1/extensions" || path === "/api/v1/plugins") {
+        return new Response(JSON.stringify({ error: "boom" }), { status: 500 });
+      }
+      if (path === "/api/v1/connectors") {
+        return new Response(JSON.stringify({ connectors: [] }));
+      }
+      if (path === "/api/v1/auth/tokens") {
+        return new Response(JSON.stringify({ current: "", tokens: [] }));
+      }
+      return new Response(JSON.stringify({}));
+    }));
+
+    const onOpen = vi.fn();
+    await act(async () => root.render(show("knowledge-history", { onOpen })));
+    await flush();
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("preserves the target assistant manager when redirecting a cross-assistant missing connector", async () => {
+    setPairedToken("tok-cross-missing");
+    state.features = ["extensions", "extension_manager", "extension_market_spec", "modules"];
+    const catalogManagers: Array<string | null> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = new URL(String(input), location.origin);
+      const path = url.pathname;
+      const mgr = new Headers(init?.headers).get("X-Persona-Manager");
+      if (path === "/api/v1/managers") {
+        return new Response(JSON.stringify({
+          default: "assistant",
+          managers: [
+            { id: "assistant", name: "助手", online: true, builtin: true, capabilities_catalog_v1: true },
+            { id: "work", name: "工作", online: true, builtin: false, capabilities_catalog_v1: true },
+          ],
+        }));
+      }
+      if (path === "/api/v1/assistant/capabilities") {
+        return new Response(JSON.stringify({ items: [], categories: [], total: 0 }));
+      }
+      if (path === "/api/v1/assistant/capabilities/connector/github") {
+        return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
+      }
+      if (path === "/api/v1/extensions/-/catalog" || path === "/api/v1/plugins/-/catalog") {
+        catalogManagers.push(mgr);
+        return new Response(JSON.stringify({
+          ...fullCatalogBody,
+          extensions: [
+            { market: "official", market_name: "Official extensions", id: "github", name: "GitHub", version: "0.8.0" },
+          ],
+        }));
+      }
+      return new Response(JSON.stringify({}));
+    }));
+    const onOpen = vi.fn();
+    await act(async () => root.render(show("connector:github@work", { onOpen })));
+    await flush();
+
+    expect(catalogManagers).toEqual(["work"]);
+    expect(onOpen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: { kind: "owned", manager: "work" },
+        view: { kind: "item", market: "official", id: "github" },
+      }),
+      "replace",
+    );
+  });
 });

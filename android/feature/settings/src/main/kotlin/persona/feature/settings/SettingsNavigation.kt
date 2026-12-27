@@ -75,7 +75,7 @@ fun isAssistantSettingsDestination(key: androidx.navigation3.runtime.NavKey): Bo
     persona.core.navigation.AssistantSettingsRoute, persona.core.navigation.SavedPromptsRoute,
     persona.core.navigation.AssistantRepositoriesRoute, persona.core.navigation.AssistantSkillsRoute,
     is persona.core.navigation.ModelPurposeRoute, is persona.core.navigation.ModelProviderRoute,
-    is persona.core.navigation.ExtensionRoute, is persona.core.navigation.ExtensionUiRoute, persona.core.navigation.ExtensionMarketRoute,
+    is persona.core.navigation.ExtensionRoute, is persona.core.navigation.ExtensionUiRoute, is persona.core.navigation.ExtensionMarketRoute,
     is persona.core.navigation.ExtensionCatalogRoute, persona.core.navigation.ExtensionMarketsRoute, is persona.core.navigation.ConnectorRoute,
     is persona.core.navigation.CapabilityDetailRoute,
     is persona.core.navigation.ChannelRoute -> true

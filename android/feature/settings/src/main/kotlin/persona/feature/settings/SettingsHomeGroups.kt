@@ -155,7 +155,7 @@ internal fun settingsHomeEntrySelected(rowKey: NavKey?, selected: NavKey?, searc
         return when (selected) {
             is SettingsPageRoute -> selected.page in integrationsChildPages
             is ChannelRoute, is ConnectorRoute, is CapabilityDetailRoute, is ExtensionRoute, is ExtensionUiRoute,
-            ExtensionMarketRoute, ExtensionMarketsRoute, is ExtensionCatalogRoute -> true
+            is ExtensionMarketRoute, ExtensionMarketsRoute, is ExtensionCatalogRoute -> true
             else -> false
         }
     }

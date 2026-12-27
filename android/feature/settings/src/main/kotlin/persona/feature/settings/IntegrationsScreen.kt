@@ -312,7 +312,7 @@ internal fun IntegrationsPage(
             onOpenInboxSources = {
                 onNavigate?.invoke(ExtensionUiRoute(SUBSCRIPTIONS_UI, "pages", inboxSourcesTitle))
             },
-            onOpenMarket = { onNavigate?.invoke(ExtensionMarketRoute) },
+            onOpenMarket = { onNavigate?.invoke(ExtensionMarketRoute()) },
         )
         if (showSlots) {
             extensionSlotItems(
@@ -980,7 +980,7 @@ private fun LazyListScope.integrationsQuickShortcuts(
                         title = stringResource(R.string.settings_ext_market),
                         subtitle = stringResource(R.string.settings_ext_market_subtitle),
                         leadingIcon = PersonaIcons.skills,
-                        selected = detailKey == ExtensionMarketRoute,
+                        selected = detailKey is ExtensionMarketRoute,
                         onClick = onOpenMarket,
                     )
                 }

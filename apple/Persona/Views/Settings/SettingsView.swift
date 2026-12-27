@@ -539,8 +539,10 @@ enum SettingsPage: Hashable {
     /// Inbox Sources' relationship view (#5741), pushed from its Source Relationships row.
     case sourcesGraph
     /// Settings › Extensions › Extension Market, one plugin of a market, and the markets (docs/extensions/extensions.md「Extension marketplace」).
+    /// `pluginMarketFor(manager:)` and `marketExtension(..., manager:)` target a specific assistant instead of the current one.
     case pluginMarket
-    case marketExtension(market: String, id: String)
+    case pluginMarketFor(manager: String)
+    case marketExtension(market: String, id: String, manager: String? = nil)
     case pluginMarkets
     /// Settings › Channels, and one channel by its id (docs/extensions/channels.md).
     case channels
@@ -694,7 +696,7 @@ private struct SettingsDestinations: ViewModifier {
         case .hubs, .sshTunnel, .inAppTunnel, .localProxy, .cloudflareAccess, .hubAddresses, .managers, .manager,
              .integrations, .connectors, .sent, .hub, .sharingLinks, .publishedPages, .skills, .plugins, .plugin,
              .extensionSlot, .pluginPage, .subscriptions, .inboxSources, .sourcesGraph, .pluginMarket,
-             .marketExtension, .pluginMarkets, .channels, .channel:
+             .pluginMarketFor, .marketExtension, .pluginMarkets, .channels, .channel:
             servicePage(page)
         }
     }
@@ -798,7 +800,8 @@ private struct SettingsDestinations: ViewModifier {
             ExtensionPageView(plugin: SubscriptionsUI.id, ui: SubscriptionsUI.page, title: String(localized: "Inbox Sources"), manager: model.assistantManagerID)
         case .sourcesGraph: SourcesGraphView(manager: model.assistantManagerID)
         case .pluginMarket: ExtensionMarketView()
-        case .marketExtension(let market, let id): MarketExtensionDetailView(market: market, id: id)
+        case .pluginMarketFor(let manager): ExtensionMarketView(manager: manager)
+        case .marketExtension(let market, let id, let manager): MarketExtensionDetailView(market: market, id: id, manager: manager)
         case .pluginMarkets: ExtensionMarketsView()
         case .channels: ChannelsView()
         case .channel(let id, let manager):

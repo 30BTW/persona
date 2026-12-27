@@ -112,8 +112,10 @@ struct ChannelsView: View {
     /// A market's opens its page in the plugin market; the rest their own.
     static func destination(_ c: HubChannel, manager: String? = nil) -> SettingsPage {
         if c.isMarket {
-            if let market = c.market, let plugin = c.plugin { return .marketExtension(market: market, id: plugin) }
-            return .pluginMarket
+            let trimmed = manager?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let owner = trimmed?.isEmpty == false ? trimmed : nil
+            if let market = c.market, let plugin = c.plugin { return .marketExtension(market: market, id: plugin, manager: owner) }
+            return owner.map { .pluginMarketFor(manager: $0) } ?? .pluginMarket
         }
         return .channel(c.id, manager: manager)
     }

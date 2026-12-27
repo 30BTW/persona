@@ -281,7 +281,7 @@ fun restoreSecondaryParents(stack: MutableList<NavKey>) {
         val parent = when (key) {
             PairingRoute, ConnectionSettingsRoute, SavedPromptsRoute, AssistantRepositoriesRoute, AssistantSkillsRoute, is SettingsPageRoute, is ExtensionRoute,
             is ModelProviderRoute, is ChannelRoute, is ManagerRoute, is ConnectorRoute, is CapabilityDetailRoute,
-            ExtensionMarketRoute, ExtensionMarketsRoute, is ExtensionCatalogRoute,
+            is ExtensionMarketRoute, ExtensionMarketsRoute, is ExtensionCatalogRoute,
             is WeeklyReviewSettingsRoute -> SettingsRoute.takeUnless { hasSettings }
             // An extension page keeps the Assistant, Inbox or Settings stack it was opened from.
             is ExtensionUiRoute -> null

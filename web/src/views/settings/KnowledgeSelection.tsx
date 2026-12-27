@@ -285,7 +285,7 @@ function ItemPicker({ kind, request, current, items, onAdd, manager }: {
     {cached && <p className="mt-2 text-[12px] text-ink-3">{text("cached")}</p>}
     {!busy && !error && historyUnavailable && canInstallMarket && (
       <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="knowledge-history-missing">
-        <p className="text-[12px] text-ink-3">{text("history_extension_missing")}</p>
+        <p className="text-xs text-ink-3">{text("history_extension_missing")}</p>
         <Button size="sm" tone="secondary" onClick={openHistoryInstall} testId="knowledge-history-install">
           {text("install_history_extension")}
         </Button>

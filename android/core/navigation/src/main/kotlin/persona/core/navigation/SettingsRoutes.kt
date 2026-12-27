@@ -34,7 +34,8 @@ data class ExtensionUiRoute(
 ) : NavKey
 
 /** Settings › Extensions › Extension market: what the hub's extension markets offer (docs/extensions/extensions.md "Extension market"). */
-@Serializable @SerialName("persona.core.navigation.PluginMarketRoute") data object ExtensionMarketRoute : NavKey
+@Serializable @SerialName("persona.core.navigation.PluginMarketRoute")
+data class ExtensionMarketRoute(val manager: String? = null) : NavKey
 
 /** One extension of a market's catalog: what it may do, and installing, upgrading or removing it. */
 @Serializable @SerialName("persona.core.navigation.PluginCatalogRoute")

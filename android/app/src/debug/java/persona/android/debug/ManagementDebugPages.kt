@@ -22,7 +22,7 @@ internal fun managementPage(name: String): ResolvedRoute? {
         "channel" -> argument?.let { ResolvedRoute(AppTab.Persona, ChannelRoute(it)) }
         "manager" -> argument?.let { ResolvedRoute(AppTab.Persona, ManagerRoute(it)) }
         "provider" -> argument?.let { ResolvedRoute(AppTab.Persona, ModelProviderRoute(it)) }
-        "market" -> ResolvedRoute(AppTab.Persona, ExtensionMarketRoute)
+        "market" -> ResolvedRoute(AppTab.Persona, ExtensionMarketRoute())
         "markets" -> ResolvedRoute(AppTab.Persona, ExtensionMarketsRoute)
         "market-plugin" -> argument?.let { market -> parts.getOrNull(2)?.takeIf { it.isNotBlank() }?.let { ResolvedRoute(AppTab.Persona, ExtensionCatalogRoute(market, it)) } }
         "launcher" -> argument?.let { machine -> parts.getOrNull(2)?.takeIf { it.isNotBlank() }?.let { ResolvedRoute(AppTab.Agents, LauncherRoute(machine, it)) } }

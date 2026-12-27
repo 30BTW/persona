@@ -25,4 +25,17 @@ class ExtensionCatalogRouteCompatibilityTest {
         assertEquals(route, json.decodeFromString(ExtensionCatalogRoute.serializer(),
             json.encodeToString(ExtensionCatalogRoute.serializer(), route)))
     }
+
+    @Test fun savedMarketWithoutManagerStillRestoresAndRetainsExplicitManager() {
+        val restored = json.decodeFromString(ExtensionMarketRoute.serializer(), "{}")
+        assertEquals(ExtensionMarketRoute(), restored)
+        assertNull(restored.manager)
+        assertEquals("persona.core.navigation.PluginMarketRoute", ExtensionMarketRoute.serializer().descriptor.serialName)
+        assertEquals(json.parseToJsonElement("{}"),
+            json.parseToJsonElement(json.encodeToString(ExtensionMarketRoute.serializer(), restored)))
+
+        val scoped = ExtensionMarketRoute(manager = "work")
+        assertEquals(scoped, json.decodeFromString(ExtensionMarketRoute.serializer(),
+            json.encodeToString(ExtensionMarketRoute.serializer(), scoped)))
+    }
 }

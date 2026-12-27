@@ -108,7 +108,7 @@ internal fun ExtensionsPage(extensions: ExtensionManagement?, onBack: () -> Unit
         if (state.markets && onMarket != null) item("market") {
             JGroupItem(GroupPosition.Single, Modifier.padding(top = Tokens.Space.m)) {
                 JRow(stringResource(R.string.settings_ext_market), subtitle = stringResource(R.string.settings_ext_market_subtitle), leadingIcon = PhIcons.Cube,
-                    selected = detail == ExtensionMarketRoute, onClick = onMarket)
+                    selected = detail is ExtensionMarketRoute, onClick = onMarket)
             }
         }
         // Cards and nav pages, above the installed list, as iOS Settings › Extensions (docs/extensions/extensions.md "UI slots").

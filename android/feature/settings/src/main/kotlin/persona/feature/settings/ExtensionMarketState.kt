@@ -217,8 +217,10 @@ internal fun resolveMissingExtensionRoute(
     manager: String? = null,
 ): NavKey? {
     if (!hasExtensionManager) return null
+    val owner = manager?.trim()?.takeIf { it.isNotEmpty() }
     val item = findOfficialMarketInstallItem(catalog, extensionId)
-    return if (item != null) ExtensionCatalogRoute(item.market, item.id, manager = manager) else ExtensionMarketRoute
+    return if (item != null) ExtensionCatalogRoute(item.market, item.id, manager = owner)
+    else ExtensionMarketRoute(manager = owner)
 }
 
 /** "Extension market": the catalog, searched and narrowed to a market by the hub. */

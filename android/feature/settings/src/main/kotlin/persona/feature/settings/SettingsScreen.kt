@@ -631,7 +631,7 @@ private fun SettingsPageContent(
                 onModel = onNavigate?.let { navigate -> { id, owner -> navigate(persona.core.navigation.ModelPurposeRoute(id, owner)) } }) }
             ?: ExtensionsPage(mine.extensions.takeUnless { services.demo }, back,
                 onExtension = { id, manager -> onNavigate?.invoke(persona.core.navigation.ExtensionRoute(id, manager = manager)) ?: run { extension = id; extensionManager = manager } },
-                onMarket = onNavigate?.let { navigate -> { navigate(persona.core.navigation.ExtensionMarketRoute) } },
+                onMarket = onNavigate?.let { navigate -> { navigate(persona.core.navigation.ExtensionMarketRoute()) } },
                 slots = {
                     if (onNavigate != null && (assistant.roster == null || assistant.id == assistant.roster?.defaultManagerId)) extensionSlotItems(slotsState, slotCards,
                         selected = { place -> detailKey == persona.core.navigation.ExtensionUiRoute(place.extension, place.id, place.title.ifBlank { place.id }) },
@@ -850,7 +850,7 @@ private fun SettingsPageContent(
         else -> if (page == "connector/imessage") {
             MessagesConnectorPage(connectorsService, onBack = back)
         } else if (page.startsWith("connector/")) {
-            HubConnectorPage(connectorsService, connectorId = page.removePrefix("connector/"), onBack = back, manager = connectorManager, extensions = mine.extensions.takeUnless { services.demo }, externalSources = externalSourcesApi, onOpenTodo = openTodo, onNavigate = onNavigate)
+            HubConnectorPage(connectorsService, connectorId = page.removePrefix("connector/"), onBack = back, manager = connectorManager, extensions = services.extensions.takeUnless { services.demo }, externalSources = externalSourcesApi, onOpenTodo = openTodo, onNavigate = onNavigate)
         } else if (page.startsWith("capability/")) {
             val rest = page.removePrefix("capability/")
             val capKind = rest.substringBefore('/')

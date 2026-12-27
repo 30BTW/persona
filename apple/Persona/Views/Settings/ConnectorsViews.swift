@@ -789,7 +789,16 @@ struct HubConnectorView: View {
     }
 
     var body: some View {
-        SettingsForm {
+        Group {
+            if notInstalled {
+                MissingExtensionInstallHost(
+                    extensionID: id,
+                    title: title,
+                    line: String(localized: "The hub doesn't have this connector"),
+                    manager: manager
+                )
+            } else {
+                SettingsForm {
             // A connector that is only a channel's binding (WeChat's): the channel is where it is set up.
             if ChannelDirectory.shared.list.contains(where: { $0.id == id && $0.source == "plugin" }) {
                 ChannelLinkSection(channelID: id, manager: manager)
@@ -837,9 +846,6 @@ struct HubConnectorView: View {
             if connector != nil {
                 SubscriptionsEntrySection(counts: subscriptions, state: SubscriptionsUI.state(connector: id), manager: manager)
             }
-            if notInstalled {
-                MissingExtensionInstallSection(extensionID: id, manager: manager)
-            }
             // Telegram switched off lists nothing until it runs: its switch is here all the same.
             if id == "github", let connector, connector.signsInHere {
                 GitHubConnectorSections(connector: connector, manager: manager, reload: { await load() })
@@ -872,8 +878,6 @@ struct HubConnectorView: View {
         .themedPage()
         .detailTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        // Again once paired (opened at launch, before the hub's address is known) or paired to another hub.
-        .task(id: model.config) { await load() }
         // Its own manager's subscriptions (the current assistant's in Settings), as everything else on the page.
         .subscriptionCounts($subscriptions, manager: manager) { [id] in $0.connector == id }
         // Switched on, its program takes a moment to start (1 s while undescribed, 3 s while reporting starting).
@@ -888,6 +892,10 @@ struct HubConnectorView: View {
             }
         }
         .refreshable { await load() }
+            }
+        }
+        // Again once paired (opened at launch, before the hub's address is known) or paired to another hub.
+        .task(id: model.config) { await load() }
     }
 
     nonisolated private enum StartPoll: Equatable, Hashable, Sendable { case undescribed, starting }

@@ -295,7 +295,7 @@ class IntegrationsUnifiedTest {
             ChannelRoute("wechat"),
             ConnectorRoute("github"),
             ExtensionRoute("larkx"),
-            ExtensionMarketRoute,
+            ExtensionMarketRoute(),
             ExtensionCatalogRoute("official", "wechat"),
             ExtensionUiRoute(SUBSCRIPTIONS_UI, "pages", "Inbox Sources"),
         ).forEach { child ->
@@ -340,7 +340,7 @@ class IntegrationsUnifiedTest {
         rule.runOnIdle { query = "market" }
         rule.onNodeWithText("Integrations & Extensions").assertExists()
         rule.onNodeWithText("Extension market").performClick()
-        assertEquals(listOf(ExtensionUiRoute(SUBSCRIPTIONS_UI, "pages", "Inbox Sources"), ExtensionMarketRoute), navigated)
+        assertEquals(listOf(ExtensionUiRoute(SUBSCRIPTIONS_UI, "pages", "Inbox Sources"), ExtensionMarketRoute()), navigated)
 
         rule.runOnIdle { query = "integrations" }
         rule.onNodeWithText("Integrations & Extensions").assertExists()
@@ -435,7 +435,7 @@ class IntegrationsUnifiedTest {
         assertEquals(
             listOf<NavKey>(
                 ExtensionUiRoute(SUBSCRIPTIONS_UI, "pages", "Inbox Sources"),
-                ExtensionMarketRoute,
+                ExtensionMarketRoute(),
             ),
             navigated,
         )

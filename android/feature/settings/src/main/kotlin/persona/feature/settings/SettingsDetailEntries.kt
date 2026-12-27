@@ -124,11 +124,17 @@ fun EntryProviderScope<NavKey>.settingsDetailEntries(navigator: Navigator, servi
             },
             onOpenTask = { id -> navigator.navigate(persona.core.navigation.TodoDetailRoute(id)) })
     }
-    // The market of the current assistant's Extensions (docs/assistant/managers.md "Clients"): what it installs is that one's.
-    entry<ExtensionMarketRoute> {
-        val mine = services.forCurrentAssistant()
-        val owner = currentAssistant().id
-        ExtensionMarketPage(mine.extensions.takeUnless { demo }, onBack = navigator::back,
+    // The market of the requested assistant's Extensions (docs/assistant/managers.md "Grouping"): falls back to current assistant when omitted.
+    entry<ExtensionMarketRoute> { route ->
+        val explicitManager = route.manager?.trim()?.takeIf(String::isNotEmpty)
+        val owner = explicitManager ?: currentAssistant().id
+        val marketExtensions = if (explicitManager != null) {
+            services.extensions.takeUnless { demo }
+        } else {
+            services.forCurrentAssistant().extensions.takeUnless { demo }
+        }
+        ExtensionMarketPage(marketExtensions, onBack = navigator::back,
+            manager = explicitManager,
             onExtension = { navigator.navigate(ExtensionCatalogRoute(it.market, it.id, manager = owner)) }, onMarkets = { navigator.navigate(ExtensionMarketsRoute) })
     }
     entry<ExtensionCatalogRoute> { route ->

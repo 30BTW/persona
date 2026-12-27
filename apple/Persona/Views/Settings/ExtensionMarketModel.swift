@@ -171,14 +171,55 @@ nonisolated struct ExtensionCatalog: Decodable, Sendable {
     }
 }
 
+/// How `MissingExtensionInstallHost` displays a page whose module is off or whose connector is absent.
+/// Keeps the original explanation line visible in every outcome because clients cannot tell a disabled
+/// built-in module apart from an uninstalled extension.
+enum MissingExtensionInstallPresentation: Equatable {
+    /// Show only the original explanation line (no extension market on hub, or catalog read failed).
+    case noticeOnly(notice: String)
+    /// Show the original explanation line above the official marketplace install page.
+    case marketExtension(market: String, id: String, manager: String?, notice: String)
+    /// Show the original explanation line above the marketplace list (catalog read succeeded with no official match).
+    case pluginMarket(manager: String?, notice: String)
+
+    var notice: String {
+        switch self {
+        case .noticeOnly(let notice),
+             .marketExtension(_, _, _, let notice),
+             .pluginMarket(_, let notice):
+            notice
+        }
+    }
+}
+
 /// Resolves the existing marketplace destination for an entry whose backing extension is not installed.
 enum MissingExtensionInstallRoute {
-    static func destination(extensionID: String, features: Set<String>, catalog: ExtensionCatalog?) -> SettingsPage? {
-        guard features.hasExtensionFeature("manager") else { return nil }
-        if let item = catalog?.officialInstallItem(id: extensionID) {
-            return .marketExtension(market: item.market, id: item.pluginID)
+    static func destination(extensionID: String, features: Set<String>, catalog: ExtensionCatalog?, manager: String? = nil) -> SettingsPage? {
+        guard features.hasExtensionFeature("manager"), let catalog else { return nil }
+        let trimmed = manager?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let owner = trimmed?.isEmpty == false ? trimmed : nil
+        if let item = catalog.officialInstallItem(id: extensionID) {
+            return .marketExtension(market: item.market, id: item.pluginID, manager: owner)
         }
-        return .pluginMarket
+        return owner.map { .pluginMarketFor(manager: $0) } ?? .pluginMarket
+    }
+
+    static func presentation(
+        extensionID: String,
+        features: Set<String>,
+        catalog: ExtensionCatalog?,
+        line: String,
+        manager: String? = nil
+    ) -> MissingExtensionInstallPresentation {
+        guard features.hasExtensionFeature("manager"), let catalog else {
+            return .noticeOnly(notice: line)
+        }
+        let trimmed = manager?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let owner = trimmed?.isEmpty == false ? trimmed : nil
+        if let item = catalog.officialInstallItem(id: extensionID) {
+            return .marketExtension(market: item.market, id: item.pluginID, manager: owner, notice: line)
+        }
+        return .pluginMarket(manager: owner, notice: line)
     }
 }
 
@@ -391,9 +432,14 @@ enum ExtensionMarketText {
     /// Whether plugins from the markets upgrade themselves (nil: a hub without auto-upgrade, or not read yet).
     private(set) var autoUpgrade: Bool?
     @ObservationIgnored private let deps: Deps
+    @ObservationIgnored let explicitManager: String?
     @ObservationIgnored private var capturedAPI: APIClient?
 
-    init(deps: Deps = .live) { self.deps = deps }
+    init(manager: String? = nil, deps: Deps = .live) {
+        let trimmed = manager?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.explicitManager = trimmed?.isEmpty == false ? trimmed : nil
+        self.deps = deps
+    }
 
     /// Reads the catalog for the query and the market chosen (`refresh`: every index read again first).
     func load(refresh: Bool = false) async {
@@ -532,7 +578,13 @@ enum ExtensionMarketText {
     }
 
     private func api() throws -> APIClient {
-        if capturedAPI == nil { capturedAPI = deps.api()?.currentAssistantSettings() }
+        if capturedAPI == nil {
+            if let explicitManager {
+                capturedAPI = deps.api()?.manager(explicitManager)
+            } else {
+                capturedAPI = deps.api()?.currentAssistantSettings()
+            }
+        }
         guard let api = capturedAPI else { throw APIError(status: 0, message: String(localized: "Not connected to the hub yet")) }
         return api
     }
@@ -584,15 +636,19 @@ enum ExtensionMarketText {
     @ObservationIgnored private var lastRemoval = (keepData: true, cascade: false, members: false)
     @ObservationIgnored private let deps: ExtensionMarketModel.Deps
     @ObservationIgnored private let operations: ExtensionOperations
+    @ObservationIgnored private let explicitManager: String?
     @ObservationIgnored private var capturedAPI: APIClient?
     var manager: String? {
         if let capturedAPI { return capturedAPI.managerID }
+        if let explicitManager { return explicitManager }
         return deps.api()?.currentAssistantSettings().managerID
     }
 
-    init(market: String, id: String, deps: ExtensionMarketModel.Deps = .live, operations: ExtensionOperations? = nil) {
+    init(market: String, id: String, manager: String? = nil, deps: ExtensionMarketModel.Deps = .live, operations: ExtensionOperations? = nil) {
         self.market = market
         self.pluginID = id
+        let trimmed = manager?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.explicitManager = trimmed?.isEmpty == false ? trimmed : nil
         self.deps = deps
         self.operations = operations ?? (deps.live ? .shared : ExtensionOperations(deps: .init(api: deps.api, features: { [] }, hub: { nil })))
     }
@@ -957,7 +1013,13 @@ enum ExtensionMarketText {
     }
 
     private func api() throws -> APIClient {
-        if capturedAPI == nil { capturedAPI = deps.api()?.currentAssistantSettings() }
+        if capturedAPI == nil {
+            if let explicitManager {
+                capturedAPI = deps.api()?.manager(explicitManager)
+            } else {
+                capturedAPI = deps.api()?.currentAssistantSettings()
+            }
+        }
         guard let api = capturedAPI else { throw APIError(status: 0, message: String(localized: "Not connected to the hub yet")) }
         return api
     }

@@ -506,7 +506,7 @@ function IntegrationsForManager({
   // compiled module controls), look up its official marketplace package and open the existing install page.
   const hasExtensionManager = useStore((s) => hubHasExt(s.features, "manager"));
   const missingDetailId = useMemo(() => {
-    if (!showDetail || isCrossAssistant || Boolean(offline) || !getToken() || !(markets || hasExtensionManager)) return "";
+    if (!showDetail || Boolean(offline) || !getToken() || !(markets || hasExtensionManager)) return "";
     if (data.detail.notFound && (view.kind === "builtin" || view.kind === "connector" || view.kind === "extension" || view.kind === "builtin_module")) {
       return view.id;
     }
@@ -514,7 +514,7 @@ function IntegrationsForManager({
       return data.detail.target.id;
     }
     return "";
-  }, [showDetail, isCrossAssistant, offline, markets, hasExtensionManager, data.detail.notFound, data.detail.ready, data.detail.target, data.detail.model, view]);
+  }, [showDetail, offline, markets, hasExtensionManager, data.detail.notFound, data.detail.ready, data.detail.target, data.detail.model, view]);
   const missingLookupKey = missingDetailId ? `${managerId}\0${missingDetailId}` : "";
   const [missingLookup, setMissingLookup] = useState<{ key: string; done: boolean }>({ key: "", done: false });
   const resolvingMissing = Boolean(missingLookupKey && missingLookup.key !== missingLookupKey);

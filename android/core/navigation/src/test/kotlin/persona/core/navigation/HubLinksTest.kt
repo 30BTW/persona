@@ -103,7 +103,7 @@ class HubLinksTest {
     @Test fun webIntegrationsAndSourcesLinksResolveUnifiedAndChildDestinations() {
         assertEquals(HubPage.Screen(SettingsPageRoute(SettingsPage.Integrations)), page("$hub/settings?tab=integrations"))
         assertEquals(HubPage.Screen(SettingsPageRoute(SettingsPage.Integrations)), page("$hub/settings/integrations"))
-        assertEquals(HubPage.Screen(ExtensionMarketRoute), page("$hub/settings?tab=integrations&integration=-market"))
+        assertEquals(HubPage.Screen(ExtensionMarketRoute()), page("$hub/settings?tab=integrations&integration=-market"))
         assertEquals(HubPage.Screen(ExtensionMarketsRoute), page("$hub/settings?tab=integrations&integration=-markets"))
         assertEquals(
             HubPage.Screen(ExtensionCatalogRoute("official", "chat-ext", "work")),

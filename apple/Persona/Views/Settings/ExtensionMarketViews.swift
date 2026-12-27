@@ -5,11 +5,23 @@ import PersonaWire
 /// market; a row each with its name, version, what it does, its tags and how it stands on this hub. The markets
 /// themselves are one tap away (Markets).
 struct ExtensionMarketView: View {
-    @State private var page = ExtensionMarketModel()
+    @State private var page: ExtensionMarketModel
     @State private var tokenFor: ExtensionMarket?
+    private let notice: String?
+
+    init(manager: String? = nil, notice: String? = nil) {
+        _page = State(initialValue: ExtensionMarketModel(manager: manager))
+        self.notice = notice
+    }
 
     var body: some View {
         SettingsForm {
+            if let notice, !notice.isEmpty {
+                Section {
+                    Text(notice).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("module-off-line")
+                }
+            }
             // Laid out as Knowledge's kind chips under its search field: a compact section whose row has no inset of its own,
             // so the chips sit right under the search field and line up with the cards below.
             if page.markets.count > 1 {
@@ -57,7 +69,7 @@ struct ExtensionMarketView: View {
                 } else {
                     Section {
                         ForEach(items) { p in
-                            NavigationLink(value: SettingsPage.marketExtension(market: p.market, id: p.pluginID)) {
+                            NavigationLink(value: SettingsPage.marketExtension(market: p.market, id: p.pluginID, manager: page.explicitManager)) {
                                 MarketExtensionRow(item: p, showsMarket: page.market == nil && page.markets.count > 1)
                             }
                             .accessibilityIdentifier("market-plugin-\(p.pluginID)")
@@ -211,11 +223,21 @@ struct MarketExtensionDetailView: View {
     @State private var confirmPurgeRetained = false
     /// The install ended waiting for a sign-in: the extension's page opens over this one.
     @State private var openSignIn = false
+    private let notice: String?
 
-    init(market: String, id: String) { _page = State(initialValue: MarketExtensionModel(market: market, id: id)) }
+    init(market: String, id: String, manager: String? = nil, notice: String? = nil) {
+        _page = State(initialValue: MarketExtensionModel(market: market, id: id, manager: manager))
+        self.notice = notice
+    }
 
     var body: some View {
         SettingsForm {
+            if let notice, !notice.isEmpty {
+                Section {
+                    Text(notice).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("module-off-line")
+                }
+            }
             if let p = page.item {
                 header(p)
                 if let op = page.operation {

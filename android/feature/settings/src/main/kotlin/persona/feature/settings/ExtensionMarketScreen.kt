@@ -99,14 +99,21 @@ internal fun ExtensionLogo(url: String?, api: ExtensionManagement? = null, pictu
 
 /** The catalog: search, narrow to a market, each extension's version, words, tags and how it stands here. */
 @Composable
-fun ExtensionMarketPage(extensions: ExtensionManagement?, onBack: () -> Unit, onExtension: (CatalogExtension) -> Unit, onMarkets: () -> Unit) {
+fun ExtensionMarketPage(
+    extensions: ExtensionManagement?,
+    onBack: () -> Unit,
+    onExtension: (CatalogExtension) -> Unit,
+    onMarkets: () -> Unit,
+    manager: String? = null,
+) {
     if (extensions == null) {
         JListPage(title = stringResource(R.string.settings_ext_market), onBack = onBack) { item { JNotice(stringResource(R.string.settings_ext_demo_none)) } }
         return
     }
     val res = LocalResources.current
     val assistant = currentAssistant()
-    val api = rememberPinned(extensions, listOf(listOf("extensions"), listOf("plugins")), assistant.id)
+    val targetOwner = remember(manager, assistant.id) { manager?.trim()?.takeIf(String::isNotEmpty) ?: assistant.id }
+    val api = rememberPinned(extensions, listOf(listOf("extensions"), listOf("plugins")), targetOwner)
     val model = remember(api, res) { CatalogModel(api, res) }
     val logoLoader = rememberExtensionLogoLoader(api)
     val state by model.state.collectAsState()

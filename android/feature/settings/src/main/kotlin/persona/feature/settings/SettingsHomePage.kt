@@ -146,7 +146,7 @@ internal fun SettingsHomePage(
         if (!extensionsAvailable) null else pageEntry(SettingsPage.Extensions, R.string.settings_section_extensions, PersonaIcons.skills, R.string.settings_home_extensions_detail, R.string.settings_search_extensions_aliases, extensionSummary),
         if (!channelsAvailable) null else pageEntry(SettingsPage.Channels, R.string.settings_src_channels_title, PersonaIcons.channels, R.string.settings_home_channels_detail),
         if (!extensionsAvailable || onNavigate == null) null else HomeEntry(
-            ExtensionMarketRoute,
+            ExtensionMarketRoute(),
             R.string.settings_ext_market,
             PersonaIcons.skills,
             R.string.settings_ext_market_subtitle,

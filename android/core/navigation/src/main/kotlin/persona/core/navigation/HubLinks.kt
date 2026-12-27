@@ -437,7 +437,7 @@ object HubLinks {
         val rest = sub.substringAfter("/", "").takeIf { "/" in sub }
         val owner = headOwner ?: queryManager
         return when {
-            sub == "-market" -> HubPage.Screen(ExtensionMarketRoute)
+            sub == "-market" -> HubPage.Screen(ExtensionMarketRoute(manager = queryManager))
             sub == "-markets" -> HubPage.Screen(ExtensionMarketsRoute)
             sub.startsWith("-market/") -> {
                 val parts = sub.removePrefix("-market/").split("/", limit = 2)
@@ -446,7 +446,7 @@ object HubLinks {
                 if (market != null && rawExt != null) {
                     val (extId, extOwner) = splitOwner(rawExt)
                     HubPage.Screen(ExtensionCatalogRoute(market, extId, manager = extOwner ?: queryManager))
-                } else HubPage.Screen(ExtensionMarketRoute)
+                } else HubPage.Screen(ExtensionMarketRoute(manager = queryManager))
             }
             head == "-sent" && rest == null -> HubPage.Screen(SettingsPageRoute(SettingsPage.Sent))
             head == "-sources" -> {

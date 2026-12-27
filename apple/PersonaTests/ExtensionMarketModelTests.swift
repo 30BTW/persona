@@ -443,6 +443,19 @@ struct ExtensionViewModelTests {
             MissingExtensionInstallRoute.destination(extensionID: "github", features: withMarket, catalog: catalog)
                 == .marketExtension(market: "official", id: "github")
         )
+        // Explicit manager is preserved on both direct install page and marketplace list fallback.
+        #expect(
+            MissingExtensionInstallRoute.destination(extensionID: "mail", features: withMarket, catalog: catalog, manager: "work")
+                == .marketExtension(market: "official", id: "mail", manager: "work")
+        )
+        #expect(
+            MissingExtensionInstallRoute.destination(extensionID: "recording", features: withMarket, catalog: catalog, manager: "work")
+                == .pluginMarketFor(manager: "work")
+        )
+        #expect(
+            MissingExtensionInstallRoute.destination(extensionID: "mail", features: withMarket, catalog: catalog, manager: "  ")
+                == .marketExtension(market: "official", id: "mail", manager: nil)
+        )
         // Already installed, problematic, errored market, or unofficial market fall back to the marketplace list.
         #expect(
             MissingExtensionInstallRoute.destination(extensionID: "recording", features: withMarket, catalog: catalog)
@@ -465,5 +478,103 @@ struct ExtensionViewModelTests {
             MissingExtensionInstallRoute.destination(extensionID: "mail", features: withoutMarket, catalog: catalog)
                 == nil
         )
+        // Catalog read failure offers no marketplace route so the page stays on the explanation line.
+        #expect(
+            MissingExtensionInstallRoute.destination(extensionID: "mail", features: withMarket, catalog: nil)
+                == nil
+        )
+    }
+
+    @Test func missingExtensionPresentationPreservesExplanationAcrossMatchFailureAndNoMatch() throws {
+        let json = #"""
+        {"markets":[
+            {"id":"official","spec":"github:nwverse/persona-extensions","name":"Official","official":true,"has_token":false}
+        ],
+        "extensions":[
+            {"market":"official","id":"mail","name":"Mail","version":"1.0.0"}
+        ]}
+        """#
+        let catalog = try JSON.decoder.decode(ExtensionCatalog.self, from: Data(json.utf8))
+        let withMarket: Set<String> = ["modules", "extension_manager"]
+        let withoutMarket: Set<String> = ["modules"]
+        let mailOffLine = MailModule.settingsOffLine
+        let connectorMissingLine = "The hub doesn't have this connector"
+
+        // 1. Module off + catalog has official match -> install page keeps explanation line at top.
+        let matched = MissingExtensionInstallRoute.presentation(
+            extensionID: "mail", features: withMarket, catalog: catalog, line: mailOffLine, manager: "work"
+        )
+        #expect(matched == .marketExtension(market: "official", id: "mail", manager: "work", notice: mailOffLine))
+        #expect(matched.notice == mailOffLine)
+
+        // 2. Module off + catalog read failed (nil) -> stays on explanation line only, never switches to market list.
+        let readFailed = MissingExtensionInstallRoute.presentation(
+            extensionID: "mail", features: withMarket, catalog: nil, line: mailOffLine, manager: "work"
+        )
+        #expect(readFailed == .noticeOnly(notice: mailOffLine))
+        #expect(readFailed.notice == mailOffLine)
+
+        // 3. Module off + catalog succeeded without official match -> market list keeps explanation line at top.
+        let noMatch = MissingExtensionInstallRoute.presentation(
+            extensionID: "recording", features: withMarket, catalog: catalog, line: connectorMissingLine, manager: "work"
+        )
+        #expect(noMatch == .pluginMarket(manager: "work", notice: connectorMissingLine))
+        #expect(noMatch.notice == connectorMissingLine)
+
+        // Hub without extension_manager keeps explanation line only.
+        #expect(
+            MissingExtensionInstallRoute.presentation(
+                extensionID: "mail", features: withoutMarket, catalog: catalog, line: mailOffLine
+            ) == .noticeOnly(notice: mailOffLine)
+        )
+    }
+
+    @Test func explicitManagerRoutesCatalogPreviewInstallAndOperationsToThatAssistant() async throws {
+        let hub = FakeHub()
+        let catalogJSON = #"""
+        {"markets":[{"id":"official","spec":"github:nwverse/persona-extensions","name":"Official","official":true,"has_token":false}],
+         "plugins":[{"market":"official","id":"mail","name":"Mail","version":"1.0.0"}]}
+        """#
+        let previewJSON = #"""
+        {"preview_id":"pv-1","permissions_digest":"sha256:abc","market":"official",
+         "manifest":{"id":"mail","name":"Mail","version":"1.0.0"},
+         "permissions":[]}
+        """#
+        let installedJSON = #"{"id":"mail","name":"Mail","kind":"connectors","status":"running"}"#
+        hub.on("GET", "/api/v1/plugins/-/catalog", json: catalogJSON)
+        hub.on("POST", "/api/v1/plugins/-/catalog/preview", json: previewJSON)
+        hub.on("POST", "/api/v1/plugins/-/install", json: installedJSON)
+        hub.on("GET", "/api/v1/plugins/-/operations", json: #"{"operations":[]}"#)
+
+        // Base API points to "current-assistant", while the opened market/detail page belongs to "work".
+        let currentClient = hub.client.manager("current-assistant")
+        let market = ExtensionMarketModel(manager: "work", deps: .init(api: { currentClient }))
+        await market.load()
+        #expect(hub.sent("GET", "/api/v1/plugins/-/catalog").last?.headers[APIClient.managerHeader] == "work")
+
+        let directOps = ExtensionOperations(deps: .init(api: { currentClient }, features: { [] }, hub: { "h1" }))
+        let detail = MarketExtensionModel(market: "official", id: "mail", manager: "work", deps: .init(api: { currentClient }), operations: directOps)
+        #expect(detail.manager == "work")
+        await detail.load()
+        await detail.prepare()
+        let agreed = try #require(detail.preview)
+        let ok = await detail.confirm(agreed)
+        #expect(ok)
+        #expect(!hub.sent("POST", "/api/v1/plugins/-/catalog/preview").isEmpty)
+        #expect(!hub.sent("POST", "/api/v1/plugins/-/install").isEmpty)
+
+        // Stepped operations reload also scopes to "work".
+        let steppedOps = ExtensionOperations(deps: .init(api: { currentClient }, features: { ["extension_operations"] }, hub: { "h1" }))
+        let steppedDetail = MarketExtensionModel(market: "official", id: "mail", manager: "work", deps: .init(api: { currentClient }), operations: steppedOps)
+        await steppedDetail.loadOperations()
+        #expect(!hub.sent("GET", "/api/v1/plugins/-/operations").isEmpty)
+        #expect(hub.requests.allSatisfy { $0.headers[APIClient.managerHeader] == "work" })
+
+        // Without an explicit manager, the page falls back to the current assistant as before.
+        let beforeCount = hub.requests.count
+        let defaultDetail = MarketExtensionModel(market: "official", id: "mail", deps: .init(api: { currentClient }), operations: directOps)
+        #expect(defaultDetail.manager == "current-assistant")
+        await defaultDetail.load()
+        #expect(hub.requests.dropFirst(beforeCount).allSatisfy { $0.headers[APIClient.managerHeader] == "current-assistant" })
     }
 }

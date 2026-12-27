@@ -7,11 +7,14 @@ extension SettingsPage {
         case .models, .agents, .labs, .assistantProfile, .defaultPermissions, .claude, .codex, .agy, .modelConfiguration, .triage, .standingAuthorizations, .agentFollowUp,
              .integrations, .connectors, .plugins, .channels, .extensionSlot,
              .feishuBot, .sent, .skills,
-             .knowledgeSelection, .pluginMarket, .marketExtension, .pluginMarkets, .inboxSources, .sourcesGraph, .computers:
+             .knowledgeSelection, .pluginMarket, .pluginMarkets, .inboxSources, .sourcesGraph, .computers:
             true
         case .connector(_, let manager), .plugin(_, let manager), .pluginPage(_, _, _, let manager), .channel(_, let manager),
-             .subscriptions(_, let manager), .feishu(let manager), .mail(let manager):
+             .subscriptions(_, let manager), .feishu(let manager), .mail(let manager),
+             .marketExtension(_, _, let manager):
             manager == nil || model.settingsRoute(manager) == nil
+        case .pluginMarketFor(let manager):
+            model.settingsRoute(manager) == nil
         #if os(iOS)
         case .assistant: false
         case .meetings, .repositories, .launcherQuota: true

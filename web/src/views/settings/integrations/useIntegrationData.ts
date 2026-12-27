@@ -213,7 +213,30 @@ export function useIntegrationData(route: IntegrationsRoute, manager: string, sp
   const activeCatalogErrorRaw = capabilities ? capCatalog.errorRaw : v1Catalog.errorRaw;
   const activeCatalogLoading = capabilities ? capCatalog.loading : v1Catalog.loading;
   const activeDetailError = useCapabilityDetail ? capDetail.error : v1Detail.error;
-  const activeDetailNotFound = useCapabilityDetail ? capDetail.notFound : useV1Detail ? v1Detail.notFound : false;
+  const legacyDetailNotFound = useMemo(() => {
+    if (!legacy || !showDetail) return false;
+    if (moduleId) {
+      return needsLegacyModules && !legacyModules.loading && !legacyModules.error &&
+        legacyModules.value !== null && legacyModules.value !== undefined && !legacyModule;
+    }
+    if (!legacyCatalog.loaded || legacyCatalog.loading || legacyCatalog.errors.length > 0) return false;
+    if (view.kind === "extension") {
+      return !catalogItems.some((it) => it.kind === "extension" && it.id === view.id && sameManager(it.manager, manager));
+    }
+    if (view.kind === "connector") {
+      return view.id !== "larkcli" && !catalogItems.some(
+        (it) => (it.connector?.id === view.id || it.extension?.contributes?.connectors?.includes(view.id)) && sameManager(it.manager, manager),
+      );
+    }
+    if (view.kind === "builtin") {
+      return !catalogItems.some((it) => it.kind === "builtin" && it.id === view.id && sameManager(it.manager, manager));
+    }
+    return false;
+  }, [
+    legacy, showDetail, moduleId, needsLegacyModules, legacyModules.loading, legacyModules.error, legacyModules.value,
+    legacyModule, legacyCatalog.loaded, legacyCatalog.loading, legacyCatalog.errors.length, view, catalogItems, manager,
+  ]);
+  const activeDetailNotFound = useCapabilityDetail ? capDetail.notFound : useV1Detail ? v1Detail.notFound : legacyDetailNotFound;
   const moduleDetailError = moduleId && !ready
     ? capabilities ? capCatalog.error
       : legacyModules.error ?? (needsLegacyModules && !legacyModules.loading
