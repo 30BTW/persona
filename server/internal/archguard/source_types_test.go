@@ -201,7 +201,7 @@ func (l *sourceLoader) load(listed map[string]listedPkg, judged map[string]bool)
 	if len(broken) > 0 {
 		return sourceImporter{}, fmt.Errorf("%w\n(%d packages import them)", errors.Join(broken...), importers)
 	}
-	return sourceImporter{pkgs: view}, nil
+	return sourceImporter{pkgs: view, basePkgs: base}, nil
 }
 
 // wantsSyntax reports whether the current request keeps the parsed syntax of a repository package.
@@ -250,8 +250,9 @@ func checkSource(fset *token.FileSet, p listedPkg, imp types.Importer, info *typ
 
 // sourceImporter imports what a sourceLoader has loaded. renamed is go list's ImportMap of the importing package.
 type sourceImporter struct {
-	pkgs    map[string]*sourcePkg
-	renamed map[string]string
+	pkgs     map[string]*sourcePkg
+	basePkgs map[string]*sourcePkg
+	renamed  map[string]string
 }
 
 func (i sourceImporter) find(path string) *sourcePkg {
@@ -259,6 +260,11 @@ func (i sourceImporter) find(path string) *sourcePkg {
 		path = to
 	}
 	return i.pkgs[path]
+}
+
+// baseImporter imports the stable type-only generation used by syntax checks.
+func (i sourceImporter) baseImporter() sourceImporter {
+	return sourceImporter{pkgs: i.basePkgs, renamed: i.renamed}
 }
 
 func (i sourceImporter) Import(path string) (*types.Package, error) {
