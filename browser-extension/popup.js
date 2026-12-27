@@ -147,6 +147,7 @@ function showView(name) {
   if (name !== "connected") {
     destinationPicker?.dispose();
     destinationPicker = null;
+    stopPickerRetry();
     clearUrlRulesTimers();
     if (urlRulesSaved) urlRulesSaved.hidden = true;
   }
@@ -354,7 +355,11 @@ function openWebAuthTab(hubUrl, requestId) {
 }
 
 async function completeSignIn(credential) {
+  // Advance flowSeq synchronously so any concurrent poll or confirmation for this
+  // challenge cannot error out, restart polling, or double-complete while saving.
+  const seq = ++flowSeq;
   stopPolling();
+  activeChallenge = null;
   const hubUrl = activeHubMeta?.hubUrl || state?.hubUrl || "";
   const hubName = activeHubMeta?.hubName || "";
   await savePairing({
@@ -363,8 +368,9 @@ async function completeSignIn(credential) {
     token: credential.token,
     deviceId: credential.id,
   });
-  activeChallenge = null;
+  if (seq !== flowSeq) return;
   const updated = await readState();
+  if (seq !== flowSeq) return;
   renderConnected(updated);
 }
 
@@ -446,8 +452,10 @@ async function beginAuthFlow(rawUrl, { openWebAuth = false } = {}) {
     }
 
     await saveHubUrl(health.hubUrl);
+    if (seq !== flowSeq) return;
     activeHubMeta = health;
     const latest = await readState();
+    if (seq !== flowSeq) return;
     const challenge = await startBrowserLogin(health.hubUrl, {
       name: msg("popupDeviceName"),
       replaces: latest.unrevokedDeviceId || "",
@@ -498,11 +506,14 @@ qrWebAuthBtn.addEventListener("click", () => {
 });
 
 qrBackBtn.addEventListener("click", async () => {
-  flowSeq++;
+  const seq = ++flowSeq;
   stopPolling();
   activeChallenge = null;
   await clearPendingPairing();
-  renderSetup(await readState());
+  if (seq !== flowSeq) return;
+  const latest = await readState();
+  if (seq !== flowSeq) return;
+  renderSetup(latest);
 });
 
 qrRefreshBtn.addEventListener("click", () => {
@@ -592,6 +603,14 @@ toggleInPageHotkeys.addEventListener("change", async () => {
 });
 
 let pickerTargetTabId = null;
+let pickerTimer = null;
+let pickerSeq = 0;
+
+function stopPickerRetry() {
+  pickerSeq++;
+  clearTimeout(pickerTimer);
+  pickerTimer = null;
+}
 
 function showPickerStatus(messageKey, { retry = false } = {}) {
   pickElementStatusText.textContent = msg(messageKey);
@@ -600,18 +619,24 @@ function showPickerStatus(messageKey, { retry = false } = {}) {
 }
 
 function hidePickerStatus() {
+  stopPickerRetry();
   if (pickElementStatus) pickElementStatus.hidden = true;
   if (pickElementRetry) pickElementRetry.hidden = true;
 }
 
-function sendPickerStart(tabId, attempt = 0) {
-  if (!toggleAnnotateBtn.checked) return;
+function sendPickerStart(tabId, attempt = 0, seq = pickerSeq) {
+  if (seq !== pickerSeq || !toggleAnnotateBtn.checked) return;
   chrome.tabs.sendMessage(tabId, { type: popup.pickElementBtn.message }, (res) => {
+    if (seq !== pickerSeq || !toggleAnnotateBtn.checked) return;
     const err = chrome.runtime?.lastError;
     if (err || !res) {
       // Right after a reload the content script is not listening yet; retry briefly.
       if (attempt < 12) {
-        setTimeout(() => sendPickerStart(tabId, attempt + 1), 250);
+        clearTimeout(pickerTimer);
+        pickerTimer = setTimeout(() => {
+          pickerTimer = null;
+          sendPickerStart(tabId, attempt + 1, seq);
+        }, 250);
         return;
       }
       showPickerStatus("popupPickElementStaleHint", { retry: true });
@@ -635,8 +660,10 @@ function sendPickerStart(tabId, attempt = 0) {
 function launchPickerForActiveTab() {
   hidePickerStatus();
   if (!toggleAnnotateBtn.checked) return;
+  const seq = pickerSeq;
   try {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      if (seq !== pickerSeq || !toggleAnnotateBtn.checked) return;
       const tab = tabs?.[0];
       if (!tab?.id) {
         showPickerStatus("popupPickElementNoTab");
@@ -647,7 +674,7 @@ function launchPickerForActiveTab() {
         return;
       }
       pickerTargetTabId = tab.id;
-      sendPickerStart(tab.id);
+      sendPickerStart(tab.id, 0, seq);
     });
   } catch {
     showPickerStatus("popupPickElementStaleHint", { retry: true });
@@ -663,14 +690,20 @@ if (pickElementRetry) {
     const tabId = pickerTargetTabId;
     if (!tabId) return;
     hidePickerStatus();
+    if (!toggleAnnotateBtn.checked) return;
+    const seq = pickerSeq;
     try {
       chrome.tabs.reload(tabId, () => {
+        if (seq !== pickerSeq || !toggleAnnotateBtn.checked) return;
         if (chrome.runtime?.lastError) {
           showPickerStatus("popupPickElementStaleHint", { retry: true });
           return;
         }
         // Give the reloaded document time to reach document_idle, then poll.
-        setTimeout(() => sendPickerStart(tabId), 700);
+        pickerTimer = setTimeout(() => {
+          pickerTimer = null;
+          sendPickerStart(tabId, 0, seq);
+        }, 700);
       });
     } catch {
       showPickerStatus("popupPickElementStaleHint", { retry: true });
@@ -762,6 +795,7 @@ window.addEventListener("unload", () => {
   destinationPicker?.dispose();
   flowSeq++;
   stopPolling();
+  stopPickerRetry();
   clearUrlRulesTimers();
 });
 
