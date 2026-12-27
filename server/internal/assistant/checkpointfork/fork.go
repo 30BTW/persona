@@ -330,11 +330,13 @@ func (c *Component) Resolve(ctx context.Context, machine, session string, in ass
 			if parentTodo == "" {
 				parentTodo = string(claimed.ParentTodoID)
 			}
+			linkedTodo := false
 			if parentTodo != "" {
 				if err := c.host.LinkTodoAgent(cctx, parentTodo, string(claimed.MachineID), string(claimed.CandidateSessionID), claimed.Title, claimed.WorktreePath, claimed.Runtime); err != nil {
 					c.releaseResolution(cctx, *claimed, token)
 					return out, newAPIError(http.StatusConflict, "todo_unavailable", err)
 				}
+				linkedTodo = true
 				next.ParentTodoID = assistantwire.CheckpointForkTodoID(parentTodo)
 				out.LinkedTodoID = next.ParentTodoID
 			}
@@ -352,7 +354,10 @@ func (c *Component) Resolve(ctx context.Context, machine, session string, in ass
 						return out, err
 					}
 				} else {
-					c.releaseResolution(cctx, *claimed, token)
+					// Keep the claim held once LinkTodoAgent succeeded so a failed persist cannot expose a linked candidate to Discard.
+					if !linkedTodo {
+						c.releaseResolution(cctx, *claimed, token)
+					}
 					return out, err
 				}
 			}
