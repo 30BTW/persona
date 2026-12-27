@@ -41,9 +41,13 @@ var tools = []Tool{
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{
 			"city":  cityParam,
 			"hours": map[string]any{"type": "integer", "minimum": 1, "maximum": 24, "description": "未来几小时，默认 12"}}}},
+	outingDefinition(),
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
+	if name == "weather_outings" {
+		return a.toolOutings(ctx, raw, time.Now)
+	}
 	var args struct {
 		City  string `json:"city"`
 		Days  int    `json:"days"`

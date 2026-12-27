@@ -94,6 +94,11 @@ func freshness(refresh bool) time.Duration {
 // read reads one endpoint and keeps how it went for the status.
 func (a *app) read(ctx context.Context, base, path string, fresh time.Duration) (reading, error) {
 	rd, err := a.client.get(ctx, base, path, fresh)
+	return a.recordRead(rd, err)
+}
+
+// A specialized reader can validate its response before reporting a sync.
+func (a *app) recordRead(rd reading, err error) (reading, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	switch {

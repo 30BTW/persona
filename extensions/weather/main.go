@@ -4,7 +4,7 @@
 //   - ui (nav_page "weather" and plugin_page "page"): the current weather (temperature, apparent temperature, wind,
 //     humidity and today's high and low), the next 24 hours as a temperature line, the 7-day forecast, and one air
 //     quality card; more than one configured city switches at the top, and a button refreshes.
-//   - connectors (id weather, tools): weather_now, weather_forecast and weather_air, for the assistant.
+//   - connectors (id weather, tools): current conditions, forecasts, air, pollen and outing comparisons.
 //
 // The hub's machine reads Open-Meteo (https://open-meteo.com), which needs no key.
 package main

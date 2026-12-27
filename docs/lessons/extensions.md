@@ -50,6 +50,12 @@
   An unchanged total can hide a replaced record. Compare both lists,
   including modification times, before publishing empty periods.
 
+- Open-Meteo reports hourly gust maxima and precipitation probabilities
+  at the end of each interval (#45132). Include the right boundary even
+  for a partial hour. Test different values on either side of the start,
+  a missing interior hour and a repeated local hour with two offsets.
+  Recheck elapsed time on a cache hit.
+
 - An album cursor can repeat an asset while the album size stays constant
   (#44989). Count unique IDs, reject conflicting repeats, and separate
   visible dates from missing timestamps and excluded assets. Test a clock
