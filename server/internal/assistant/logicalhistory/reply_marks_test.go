@@ -221,6 +221,17 @@ func TestSessionAtRestSettlesTheLastReply(t *testing.T) {
 	}
 }
 
+// A push has no timeline_entries, so a round that failed while the app was open carries the mark instead (#45094).
+func TestLivePushMarksAFailedRound(t *testing.T) {
+	lab := newMarkLab(t, true)
+	failed := markText("a1", "The remote endpoint timed out.")
+	failed.IsError = true
+	lab.push(markInput("u1", proto.SourcePatrol), markCall("sync", "Bash"), markResult("r1", "sync", "504"), failed)
+	lab.wantMarks() // its turn may still go on
+	lab.c.settleReplyMarks("server", []proto.Session{{SessionID: "main", Status: proto.StatusIdle}})
+	lab.wantMarks("The remote endpoint timed out.")
+}
+
 // The settling push starts where the pushes ended: iOS 1.0.1 reads the whole page again for one behind its cursor.
 func TestSettlingPushStaysAtTheAppsCursor(t *testing.T) {
 	for name, trailing := range map[string]bool{"reply last": false, "a push without items after it": true} {

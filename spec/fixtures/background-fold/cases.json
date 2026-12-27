@@ -1,0 +1,173 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "patrol_failed_reply",
+      "why": "A runtime's error row: an assistant message marked is_error.",
+      "folds": false,
+      "lock": "failure_or_alert",
+      "marked": "a2#0",
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "patrol", "title": "Nightly sync"}, "injected": {"kind": "followup", "state": "daily", "title": "Nightly sync", "line": "Nightly sync"}},
+        {"id": "a2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "assistant", "kind": "text", "text": "The remote endpoint timed out.", "is_error": true}
+      ]
+    },
+    {
+      "name": "scheduled_task_failed_turn",
+      "why": "Codex task_complete with an error.",
+      "folds": false,
+      "lock": "failure_or_alert",
+      "marked": "a4#0",
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "scheduled_task", "title": "Nightly sync"}},
+        {"id": "c2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "assistant", "kind": "tool_use", "tool_use_id": "call-2", "tool_name": "Bash", "tool_input": {"command": "date"}},
+        {"id": "r3#0", "seq": 3, "ts": "2026-12-21T08:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-2", "text": "ok"},
+        {"id": "a4#0", "seq": 4, "ts": "2026-12-21T08:04:00Z", "role": "assistant", "kind": "text", "text": "API Error: stream disconnected before completion", "is_error": true}
+      ]
+    },
+    {
+      "name": "scheduled_task_api_error_text",
+      "why": "Claude Code answers with the model service's error and sets no flag on the item.",
+      "folds": false,
+      "lock": "failure_or_alert",
+      "marked": "a2#0",
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "scheduled_task", "title": "Nightly sync"}},
+        {"id": "a2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "assistant", "kind": "text", "text": "API Error: 500 Internal server error"}
+      ]
+    },
+    {
+      "name": "patrol_usage_limit",
+      "why": "A usage limit ends the run.",
+      "folds": false,
+      "lock": "failure_or_alert",
+      "marked": "a2#0",
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "patrol", "title": "Nightly sync"}, "injected": {"kind": "followup", "state": "daily", "title": "Nightly sync", "line": "Nightly sync"}},
+        {"id": "a2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "assistant", "kind": "text", "text": "You've hit your weekly limit · resets 6pm"}
+      ]
+    },
+    {
+      "name": "relay_failed_reply",
+      "why": "The same rule for a message from another conversation.",
+      "folds": false,
+      "lock": "failure_or_alert",
+      "marked": "a2#0",
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "conversation", "title": "Release desk"}},
+        {"id": "a2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "assistant", "kind": "text", "text": "The remote endpoint timed out.", "is_error": true}
+      ]
+    },
+    {
+      "name": "supervision_failed_reply",
+      "why": "The same rule for supervision.",
+      "folds": false,
+      "lock": "failure_or_alert",
+      "marked": "a2#0",
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "line": "Supervision"}},
+        {"id": "a2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "assistant", "kind": "text", "text": "API Error: 529 Overloaded", "is_error": true}
+      ]
+    },
+    {
+      "name": "failed_tool_then_failed_reply",
+      "why": "The run failed after its tool failed.",
+      "folds": false,
+      "lock": "failure_or_alert",
+      "marked": "a4#0",
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "patrol", "title": "Nightly sync"}, "injected": {"kind": "followup", "state": "daily", "title": "Nightly sync", "line": "Nightly sync"}},
+        {"id": "c2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "assistant", "kind": "tool_use", "tool_use_id": "call-2", "tool_name": "Bash", "tool_input": {"command": "date"}},
+        {"id": "r3#0", "seq": 3, "ts": "2026-12-21T08:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-2", "text": "504 gateway timeout", "is_error": true},
+        {"id": "a4#0", "seq": 4, "ts": "2026-12-21T08:04:00Z", "role": "assistant", "kind": "text", "text": "The remote endpoint timed out.", "is_error": true}
+      ]
+    },
+    {
+      "name": "interrupted_run",
+      "why": "The run was stopped.",
+      "folds": false,
+      "lock": "failure_or_alert",
+      "marked": "n4#0",
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "patrol", "title": "Nightly sync"}, "injected": {"kind": "followup", "state": "daily", "title": "Nightly sync", "line": "Nightly sync"}},
+        {"id": "c2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "assistant", "kind": "tool_use", "tool_use_id": "call-2", "tool_name": "Bash", "tool_input": {"command": "date"}},
+        {"id": "r3#0", "seq": 3, "ts": "2026-12-21T08:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-2", "text": "ok"},
+        {"id": "n4#0", "seq": 4, "ts": "2026-12-21T08:04:00Z", "role": "system", "kind": "notice", "text": "已中断"}
+      ]
+    },
+    {
+      "name": "retries_exhausted",
+      "why": "Retries of the model call ran out.",
+      "folds": false,
+      "lock": "failure_or_alert",
+      "marked": "n2#0",
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "patrol", "title": "Nightly sync"}, "injected": {"kind": "followup", "state": "daily", "title": "Nightly sync", "line": "Nightly sync"}},
+        {"id": "n2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "system", "kind": "notice", "text": "API 错误：529 Overloaded（重试 10 次后放弃）"}
+      ]
+    },
+    {
+      "name": "open_question",
+      "why": "A question is waiting for the owner.",
+      "folds": false,
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "patrol", "title": "Nightly sync"}, "injected": {"kind": "followup", "state": "daily", "title": "Nightly sync", "line": "Nightly sync"}},
+        {"id": "c2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "assistant", "kind": "tool_use", "tool_use_id": "call-2", "tool_name": "mcp__persona__ask_user", "tool_input": {"questions": [{"question": "Keep the old route?"}]}}
+      ]
+    },
+    {
+      "name": "review_needs_owner",
+      "why": "A review that needs the owner.",
+      "folds": false,
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "line": "Supervision"}},
+        {"id": "c2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "assistant", "kind": "tool_use", "tool_use_id": "call-2", "tool_name": "mcp__persona__task_review", "tool_input": {"verdict": "needs_user"}},
+        {"id": "r3#0", "seq": 3, "ts": "2026-12-21T08:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-2", "text": "{}"}
+      ]
+    },
+    {
+      "name": "retry_in_progress",
+      "why": "A retry is not a failure.",
+      "folds": true,
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "patrol", "title": "Nightly sync"}, "injected": {"kind": "followup", "state": "daily", "title": "Nightly sync", "line": "Nightly sync"}},
+        {"id": "n2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "system", "kind": "notice", "text": "API 错误：529 Overloaded（正在重试）"},
+        {"id": "c3#0", "seq": 3, "ts": "2026-12-21T08:03:00Z", "role": "assistant", "kind": "tool_use", "tool_use_id": "call-3", "tool_name": "Bash", "tool_input": {"command": "date"}},
+        {"id": "r4#0", "seq": 4, "ts": "2026-12-21T08:04:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-3", "text": "ok"}
+      ]
+    },
+    {
+      "name": "recovered_tool_error",
+      "why": "A failed call inside a run is work in progress, not the run's outcome.",
+      "folds": true,
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "patrol", "title": "Nightly sync"}, "injected": {"kind": "followup", "state": "daily", "title": "Nightly sync", "line": "Nightly sync"}},
+        {"id": "c2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "assistant", "kind": "tool_use", "tool_use_id": "call-2", "tool_name": "Bash", "tool_input": {"command": "date"}},
+        {"id": "r3#0", "seq": 3, "ts": "2026-12-21T08:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-2", "text": "exit status 1", "is_error": true},
+        {"id": "c4#0", "seq": 4, "ts": "2026-12-21T08:04:00Z", "role": "assistant", "kind": "tool_use", "tool_use_id": "call-4", "tool_name": "Bash", "tool_input": {"command": "date"}},
+        {"id": "r5#0", "seq": 5, "ts": "2026-12-21T08:05:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-4", "text": "ok"}
+      ]
+    },
+    {
+      "name": "narration_mentions_error",
+      "why": "Progress text that quotes an error is not a failure.",
+      "folds": true,
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "patrol", "title": "Nightly sync"}, "injected": {"kind": "followup", "state": "daily", "title": "Nightly sync", "line": "Nightly sync"}},
+        {"id": "a2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "assistant", "kind": "text", "text": "The log shows an API Error: 500 from yesterday.", "narration": true},
+        {"id": "c3#0", "seq": 3, "ts": "2026-12-21T08:03:00Z", "role": "assistant", "kind": "tool_use", "tool_use_id": "call-3", "tool_name": "Bash", "tool_input": {"command": "date"}},
+        {"id": "r4#0", "seq": 4, "ts": "2026-12-21T08:04:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-3", "text": "ok"}
+      ]
+    },
+    {
+      "name": "quiet_patrol",
+      "why": "A healthy run with nothing to report.",
+      "folds": true,
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "patrol", "title": "Nightly sync"}, "injected": {"kind": "followup", "state": "daily", "title": "Nightly sync", "line": "Nightly sync"}},
+        {"id": "c2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "assistant", "kind": "tool_use", "tool_use_id": "call-2", "tool_name": "Bash", "tool_input": {"command": "date"}},
+        {"id": "r3#0", "seq": 3, "ts": "2026-12-21T08:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-2", "text": "ok"}
+      ]
+    }
+  ]
+}

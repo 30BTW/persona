@@ -56,7 +56,7 @@ export interface TimelineReadPolicy {
   foldClasses: string;
   key: string;
   /** Fail-visible ids allowed to leave the main feed lane under this policy. */
-  inside(items: readonly { id: string }[], meta: (id: string) => unknown): Set<string>;
+  inside(items: readonly { id: string; timeline?: unknown }[]): Set<string>;
 }
 
 export function timelineReadPolicy(
@@ -70,9 +70,9 @@ export function timelineReadPolicy(
     bucket,
     foldClasses: timelineFoldClasses(bucket),
     key: timelinePolicyFingerprint(bucket, owner, entryView),
-    inside(items, meta) {
+    inside(items) {
       const projection = projectTimeline(
-        items.map((item) => ({ key: item.id, meta: meta(item.id) })), bucket,
+        items.map((item) => ({ key: item.id, meta: item.timeline })), bucket,
       );
       return new Set(projection.entries.filter((entry) => entry.disposition === "inside").map((entry) => entry.key));
     },

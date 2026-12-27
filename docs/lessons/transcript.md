@@ -27,6 +27,10 @@ the closing reply and explicit receipts, not from what started the round, and co
 stands for. An app already installed cannot learn a new rule: give it a field it already obeys, on the display copy only.
 Such a field cannot be taken back, so set it only on a round that has ended, and never send it behind the app's cursor.
 
+The same gap hid failures (#45094). A page says why a round is locked, but a push, a cached page and the startup read do
+not, so the web judged the raw round again with an older, looser rule and folded it. When only some read paths carry a
+verdict, send it on the others too instead of teaching the client the rule a second time.
+
 ## Inline HTML is not one Markdown node (#9420)
 
 An inline script or style can have its tags in separate raw HTML nodes and its body in ordinary text, emphasis or code-span nodes. Track the hidden element across nodes when building searchable prose, but keep literal code examples and ordinary preview formatting. Render separate source fields independently so an unclosed tag in one cannot hide text from another; test the real search index, not only the text helper.

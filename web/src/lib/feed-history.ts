@@ -1,6 +1,6 @@
 // Loaded when the transcript reaches beyond the feed tail (scrolling, search or a jump).
 import { api, ApiError, enc } from "./api";
-import { getFeedState, type FeedPage, type FeedTail } from "./feed";
+import { feedMetaQuery, getFeedState, type FeedPage, type FeedTail } from "./feed";
 import { stampedHeaders } from "./manager-choice";
 import { timeNs } from "./times";
 
@@ -17,7 +17,7 @@ export async function readEarlierFeed(conversation: string, endpoint: string, ta
     while (tail.older && !(tail.oldest !== undefined && tail.oldest < earlier.through) && deps.current()) {
       const cursor = tail.older;
       const readingAt = deps.revision();
-      const page = await api<FeedPage>(`${endpoint}?older_cursor=${enc(cursor)}&plans=ref`, { headers });
+      const page = await api<FeedPage>(`${endpoint}?older_cursor=${enc(cursor)}&plans=ref${feedMetaQuery(tail.manager)}`, { headers });
       if (!deps.current()) return;
       if (timeNs(page.clear_floor_at) !== (deps.floor ?? null)) {
         deps.refresh(page.clear_floor_at);

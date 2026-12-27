@@ -68,7 +68,7 @@ describe("timeline read policy", () => {
       .not.toBe(timelinePolicyFingerprint(a, owner, true));
     expect(timelineReadPolicy([a], "regular", owner, true)).toMatchObject({ foldClasses: "mode_change,patrol_followup" });
     const policy = timelineReadPolicy([a], "regular", owner, true)!;
-    expect(policy.inside([{ id: "missing-metadata" }], () => undefined).size).toBe(0);
+    expect(policy.inside([{ id: "missing-metadata" }]).size).toBe(0);
   });
 
   it("fingerprints class/position pairs in class order independent of entry order", () => {

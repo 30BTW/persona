@@ -8503,6 +8503,11 @@ evidence stay together. Plans without feed entries can still appear in `plans`. 
 An item already in the first page's `items` is represented there. A historical page can revisit an item from the
 pending set. Pending status and plan and task projections reflect current state when each page is served.
 
+Add `timeline_meta=1` to a history page or feed read from a manager with `assistant_timeline_v1` to get
+`timeline_entries`: one class, `eligibility` and `lock_reason` per round or feed item
+(`schema/wire/assistant-timeline.schema.json`). A client never puts a `locked_outside` entry in a background group.
+Live pushes carry none. `spec/fixtures/background-fold/cases.json` has rounds with the lock and mark they get.
+
 Add `plans=ref` to any feed read to omit `body.plan` from a plan item when the same response's `plans` contains
 its `ref` for the same conversation. This applies to both `items` and `pending_items`. Clients read the plan by
 `ref` and fall back to `body.plan` when it is absent from the index. Older managers ignore the parameter.

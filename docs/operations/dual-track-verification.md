@@ -511,8 +511,8 @@ READMEs and `REVIEW.md` pointers are not counted as consumers.
 
 Post-snapshot note: Wave 5 PR 1 (#41857, merge commit `d2e5fa0e3c000fa0f7ad9dda2111dbe95af5f56f`) merged after the `9a09383e3740e42f7c480a2cc2867e666413c495` snapshot and added the 145th top-level directory `spec/fixtures/chat-timeline` (the U7 chat timeline causal ordering model, 13 shared contract fixtures and its validator). The audit below remains anchored to the 144-entry snapshot at `9a09383e3740e42f7c480a2cc2867e666413c495` and does not count `spec/fixtures/chat-timeline`; the U7 rows and section 11 record the later Wave 5 landing separately.
 
-Summary: 144 domains audited. Client test consumer counts: Go 95, Rust 13 (including in-src test modules and the C ABI
-smoke client), Web 74, Apple 69, Android 63 (including the copied `sharing/agent-sharing.json` resource), HarmonyOS 41,
+Summary: 145 domains audited. Client test consumer counts: Go 96, Rust 13 (including in-src test modules and the C ABI
+smoke client), Web 75, Apple 69, Android 63 (including the copied `sharing/agent-sharing.json` resource), HarmonyOS 41,
 Desktop 1 (`deep-links` only) and Browser Extension 0. Sixteen domains have no direct client test consumer: 12 are
 wire-schema fixtures validated by `scripts/test/test_wire_schema.py` and generated types (`agent-engine-switch`,
 `criterion-evidence`, `device-prefs`, `live-calls`, `machine-handoff`, `memory-dream`, `memory-dream-proposals`,
@@ -558,6 +558,7 @@ Honest gaps found by the audit:
 | `spec/fixtures/attention` | yes | Go: `server/internal/assistant/fleet_attention_test.go`<br>Web: `web/src/lib/attention-fixture.test.ts` | None recorded. |
 | `spec/fixtures/attention-decay` | no | Go: `server/internal/assistant/attentiondecay/store_test.go` | No domain README. |
 | `spec/fixtures/attention-decay-policy` | no | Go: `server/internal/assistant/attentiondecaypolicy/policy_test.go` | No domain README. |
+| `spec/fixtures/background-fold` | no | Go: `server/internal/transcript/fold_background_fixtures_test.go`<br>Web: `web/src/lib/background-fold-cases.test.ts`; `web/src/views/chat/ChatView.background-group.test.tsx` | No domain README. |
 | `spec/fixtures/botmux` | no | Go: `server/internal/transcript/botmux_test.go`<br>Android: `android/core/contracts/src/test/kotlin/persona/core/contracts/BotmuxWireTest.kt` | No domain README. |
 | `spec/fixtures/capabilities-catalog` | no | Web: `web/src/lib/capabilities-catalog.test.ts`<br>Apple: `apple/Packages/PersonaIntegrations/Tests/PersonaIntegrationsTests/CapabilitiesCatalogTests.swift`; `apple/PersonaTests/IntegrationsAdapterTests.swift`<br>Android: `android/core/contracts/src/test/kotlin/persona/core/contracts/CapabilitiesCatalogWireTest.kt`<br>Harmony: `harmony/tests/capabilities-catalog.test.mjs` | No domain README. |
 | `spec/fixtures/capability-matrix` | no | Go: `server/internal/assistant/capabilitymatrix/matrix_test.go` | No domain README. |

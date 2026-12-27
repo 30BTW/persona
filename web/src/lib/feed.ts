@@ -22,6 +22,7 @@ import { currentRoster, initialRosterRead, managerOf } from "./managers";
 import { readPersonaToolCall } from "./persona-tool-call";
 import { stripToolResultTimestampHeaders, type ChatLine } from "./turns";
 import { sameValue } from "./stable-lines";
+import type { TimelineEntryMeta } from "./assistant-timeline-wire";
 import type { Item } from "./types";
 import { upsertTaskCards, type TaskCardMetadata } from "./task-cards";
 import { newerTray } from "./conversation-tray";
@@ -226,6 +227,8 @@ export interface FeedItem {
   causal_seq?: number;
   causal_epoch?: number;
   body?: Record<string, unknown>;
+  /** The hub's class and lock for this body; absent on a live push and from an older manager. */
+  timeline?: TimelineEntryMeta;
 }
 
 /** A task a Today card lists. */
@@ -1090,7 +1093,7 @@ export function compareFeedTime(a: FeedItem, b: FeedItem): number {
  *  card sent) takes the new body. */
 export function mergeInto(list: FeedItem[], items: FeedItem[]): FeedItem[] {
   const have = new Map(list.map((i) => [i.id, i]));
-  const changed = new Map(items.filter((i) => have.has(i.id) && (!sameValue(i.body, have.get(i.id)!.body) || !sameFeedCausal(i, have.get(i.id)!))).map((i) => [i.id, i]));
+  const changed = new Map(items.filter((i) => have.has(i.id) && (!sameValue(i.body, have.get(i.id)!.body) || !sameFeedCausal(i, have.get(i.id)!) || i.timeline && !sameValue(i.timeline, have.get(i.id)!.timeline))).map((i) => [i.id, i]));
   const fresh = items.filter((i) => !have.has(i.id));
   if (!fresh.length && !changed.size) return list;
   const kept = changed.size ? list.map((i) => changed.get(i.id) ?? i) : list;
@@ -2096,7 +2099,17 @@ export interface FeedPage {
   pending_items?: FeedItem[];
   pending_cursor?: string;
   watermark?: string;
+  /** Each item's class and lock, when asked for with `timeline_meta=1`. */
+  timeline_entries?: TimelineEntryMeta[];
 }
+
+/** Cards whose lock follows a live to-do or plan rather than their own body: the chat reads that state itself. */
+const LIVE_STATE_FEED: ReadonlySet<FeedKind> = new Set(["plan", "task", "routed"]);
+export const lockedByBody = (item: FeedItem) => !LIVE_STATE_FEED.has(item.kind);
+
+/** Asks a manager that has them for the items' class and lock (docs/protocol/protocol.md, `timeline_meta`). */
+export const feedMetaQuery = (manager: string | undefined) =>
+  manager !== undefined && managerOf(currentRoster(), manager)?.assistant_timeline_v1 === true ? "&timeline_meta=1" : "";
 
 const feedEndpoint = (conversation: string) => `/assistant/conversations/${enc(conversation)}/feed`;
 const canApplyFeed = (conversation: string, scope: number, epoch: number) => epoch === feedEpoch && scope === conversationDeletionScope() && !deletedConversationID(conversation);
@@ -2169,7 +2182,7 @@ async function readFeedPages(conversation: string, { beforeClear = false, signal
   for (let n = 0; tail || n < FEED_PAGES; n++) {
     const readingAt = feedRevision;
     const query = cursor ? `?cursor=${enc(cursor)}&snapshot=0` : `?paginate=1${last ? `&since=${enc(last)}` : ""}`;
-    const res = await api<FeedPage>(endpoint + query + (beforeClear ? "&before_clear=1" : ""), { headers, signal });
+    const res = await api<FeedPage>(endpoint + query + (beforeClear ? "&before_clear=1" : "") + feedMetaQuery(tail?.manager ?? owner), { headers, signal });
     if (signal?.aborted || !canApplyFeed(conversation, scope, epoch)) return;
     if (res.clear_floor_at || res.clear_floor_seq !== undefined) {
       setFeedClearBoundary(conversation, { at: res.clear_floor_at, seq: res.clear_floor_seq });
@@ -2224,7 +2237,9 @@ function applyFeedPage(conversation: string, res: FeedPage, readingAt: number, o
     }
     set({ plans });
   }
-  const items = (res.items ?? []).filter((it) => (itemRevisions.get(feedKey(it)) ?? 0) <= readingAt);
+  const timeline = new Map<string, TimelineEntryMeta>((res.timeline_entries ?? []).map((entry) => [entry.anchor.item_id ?? "", entry]));
+  const items = (res.items ?? []).filter((it) => (itemRevisions.get(feedKey(it)) ?? 0) <= readingAt)
+    .map((it) => timeline.has(it.id) ? { ...it, timeline: timeline.get(it.id) } : it);
   if (history && items.length) {
     const tail = feedReads.get(conversation);
     if (tail) tail.historyLoaded = true;
@@ -2250,7 +2265,7 @@ async function readFeedTail(conversation: string, manager: string, tailSize: num
   const readingAt = feedRevision;
   const endpoint = feedEndpoint(conversation);
   const headers = stampedHeaders(manager);
-  const first = await api<FeedPage>(`${endpoint}?tail=${tailSize}&plans=ref`, { headers });
+  const first = await api<FeedPage>(`${endpoint}?tail=${tailSize}&plans=ref${feedMetaQuery(manager)}`, { headers });
   if (!canApplyFeed(conversation, scope, epoch)) return true;
   if (!first.watermark) return false; // the manager may have rolled back since the roster was read
   if (first.clear_floor_at || first.clear_floor_seq !== undefined) {
@@ -2262,13 +2277,14 @@ async function readFeedTail(conversation: string, manager: string, tailSize: num
   const items = [...(first.items ?? []), ...(first.pending_items ?? [])];
   const plans = { ...first.plans };
   const taskCards = [...(first.task_cards ?? [])];
+  const timeline = [...(first.timeline_entries ?? [])];
   const pendingIDs = new Set(first.pending_plan_ids);
   const seen = new Set<string>();
   let hasPendingIDs = Array.isArray(first.pending_plan_ids);
   for (let cursor = first.pending_cursor; cursor;) {
     if (seen.has(cursor)) throw new Error("Pending feed cursor did not advance");
     seen.add(cursor);
-    const page = await api<FeedPage>(`${endpoint}?pending_cursor=${enc(cursor)}&plans=ref`, { headers });
+    const page = await api<FeedPage>(`${endpoint}?pending_cursor=${enc(cursor)}&plans=ref${feedMetaQuery(manager)}`, { headers });
     if (!canApplyFeed(conversation, scope, epoch)) return true;
     if (page.clear_floor_at || page.clear_floor_seq !== undefined) {
       setFeedClearBoundary(conversation, { at: page.clear_floor_at, seq: page.clear_floor_seq });
@@ -2277,6 +2293,7 @@ async function readFeedTail(conversation: string, manager: string, tailSize: num
     items.push(...(page.pending_items ?? []));
     Object.assign(plans, page.plans);
     taskCards.push(...(page.task_cards ?? []));
+    timeline.push(...(page.timeline_entries ?? []));
     if (page.pending_plan_ids) {
       hasPendingIDs = true;
       for (const id of page.pending_plan_ids) pendingIDs.add(id);
@@ -2285,7 +2302,7 @@ async function readFeedTail(conversation: string, manager: string, tailSize: num
   }
   const oldest = first.items?.[0]?.at;
   feedReads.set(conversation, { manager, watermark: first.watermark, older: first.older_cursor, oldest: oldest ? Date.parse(oldest) : undefined });
-  applyFeedPage(conversation, { ...first, items, plans, task_cards: taskCards, pending_plan_ids: hasPendingIDs ? [...pendingIDs] : undefined }, readingAt, manager);
+  applyFeedPage(conversation, { ...first, items, plans, task_cards: taskCards, timeline_entries: timeline, pending_plan_ids: hasPendingIDs ? [...pendingIDs] : undefined }, readingAt, manager);
   return true;
 }
 

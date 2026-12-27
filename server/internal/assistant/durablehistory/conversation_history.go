@@ -634,13 +634,14 @@ func finalizeItems(items []proto.Item, p Params, tailTruncated bool) []proto.Ite
 	latest := p.Before == nil || *p.Before <= 0
 	if (p.FoldBackground || p.FoldClasses != "") && p.After == nil && p.Through == nil && !p.Strict {
 		opts := backgroundFoldOptions(items, p).WithPageTailTruncated(tailTruncated)
+		// A round still running, or cut off by the page's end, may yet finish silently: its latest words stay unmarked.
+		settled := !tailTruncated && !transcript.TailRoundLive(items)
 		if p.FoldClasses != "" {
 			items = transcript.FoldBackgroundSelected(items, opts, selectedFoldClasses(p.FoldClasses))
 		} else {
-			// A round still running, or cut off by the page's end, may yet finish silently: its latest words stay unmarked.
-			settled := !tailTruncated && !transcript.TailRoundLive(items)
-			items = transcript.MarkFormalReplies(transcript.FoldBackground(items, opts), settled)
+			items = transcript.FoldBackground(items, opts)
 		}
+		items = transcript.MarkFormalReplies(items, settled)
 	}
 	if p.FoldWork && p.After == nil && p.Through == nil {
 		if latest {

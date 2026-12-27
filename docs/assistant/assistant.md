@@ -2416,7 +2416,9 @@ explicit user-facing actions still follow the usual visibility rules.
   with `supervision_user`. Pages read with `fold_background=1` and live pushes of the folding conversations therefore
   carry that field on each formal reply (`transcript.MarkFormalReplies`, `logicalhistory/reply_marks.go`). A push marks
   it once the round has settled, by sending the same item again in a zero-width span at the last `to_seq`. A page leaves
-  its last round unmarked while that round runs or is cut off by the page's end: it may still finish silently. Only the copy bound for the apps has it: stored items,
+  its last round unmarked while that round runs or is cut off by the page's end: it may still finish silently. A round
+  that failed or was interrupted instead of answering has the mark on that last item (#45094), and pages read with
+  `fold_classes` are marked too: a push or a cached page has no `timeline_entries` to say the round is locked. Only the copy bound for the apps has it: stored items,
   attention, badges and notifications never see it, since there the field means an explicit promotion.
 - **Unified background boundary (Plan A, #36137, narrowed by #38608)**: with folding on, every other non-user round
   without an active owner-action demand is background activity, and consecutive such rounds merge into one fold group

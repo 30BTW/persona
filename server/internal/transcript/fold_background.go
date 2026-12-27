@@ -3,6 +3,7 @@ package transcript
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -454,20 +455,9 @@ func roundBoundaryFacts(group []proto.Item, pending, plans map[string]bool) time
 			continue
 		}
 	}
-	silentFinishIdx := silentReactionIndex(group)
-	if CompletedSilentSupervisionRound(group) {
-		silentFinishIdx = silentSupervisionFinishIndex(group, pairedToolUses(group))
-	}
-	for i, it := range group {
-		if it.ModelRefusal != nil {
-			facts.FailureOrAlert = true
-			continue
-		}
-		if terminalInterruptOrAPIError(it) {
-			if silentFinishIdx >= 0 && i > silentFinishIdx && silentFinishTailNoiseItem(it) {
-				continue
-			}
-			facts.FailureOrAlert = true
+	facts.FailureOrAlert = lastRoundFailure(group) >= 0
+	for _, it := range group {
+		if it.ModelRefusal != nil || terminalInterruptOrAPIError(it) {
 			continue
 		}
 		if it.SupervisionUser || it.Fold != nil && it.Fold.SupervisionUser {
@@ -519,6 +509,24 @@ func roundBoundaryFacts(group []proto.Item, pending, plans map[string]bool) time
 		facts.OwnerContent = true
 	}
 	return facts
+}
+
+// lastRoundFailure returns the index of the round's last refusal, interruption or failed reply, or -1. The runtime's own
+// noise after a silent finish is none. It locks the round and is what FormalReplies marks for the owner.
+func lastRoundFailure(round []proto.Item) int {
+	silentFinish := silentReactionIndex(round)
+	if CompletedSilentSupervisionRound(round) {
+		silentFinish = silentSupervisionFinishIndex(round, pairedToolUses(round))
+	}
+	for i, it := range slices.Backward(round) {
+		if it.ModelRefusal != nil {
+			return i
+		}
+		if terminalInterruptOrAPIError(it) && !(silentFinish >= 0 && i > silentFinish && silentFinishTailNoiseItem(it)) {
+			return i
+		}
+	}
+	return -1
 }
 
 // setLockReason records a precise wire reason in the fact set used by Decide.
@@ -827,7 +835,8 @@ func backgroundCategories(rounds []backgroundRound) []proto.FoldCategoryCount {
 }
 
 // TailRoundLive reports whether the page's final turn group lacks an explicit close marker and therefore may still
-// be running. A completed turn carries turn_duration, a compaction or an interrupt close; absence is fail-visible.
+// be running. A completed turn carries turn_duration, a compaction or an interrupt close, or its last words are the
+// failure that ended it; absence is fail-visible.
 func TailRoundLive(items []proto.Item) bool {
 	if len(items) == 0 {
 		return false
@@ -837,6 +846,9 @@ func TailRoundLive(items []proto.Item) bool {
 		return false
 	}
 	last := rounds[len(rounds)-1]
+	if lastRoundFailure(items[last.start:last.end]) == last.end-last.start-1 {
+		return false
+	}
 	for _, it := range items[last.start:last.end] {
 		switch {
 		case it.Kind == "turn_duration":

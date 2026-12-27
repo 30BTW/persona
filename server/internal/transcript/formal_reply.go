@@ -140,7 +140,8 @@ func quietRunRecorded(round []proto.Item) int {
 // FormalReplies returns the indexes of the replies an app that still folds every automated round on its own (iOS
 // 1.0.1, #38608) must be told to keep. Such an app splits at every automated input, also at one taken in while the
 // owner's turn ran, so each of those stretches is judged by itself. The page's last stretch counts only when settled:
-// while its turn runs, its latest words may still be progress text of a round that ends silently.
+// while its turn runs, its latest words may still be progress text of a round that ends silently. A stretch that failed
+// instead of answering names the failure: pushes and cached pages have no timeline_entries to say it is locked (#45094).
 func FormalReplies(items []proto.Item, settled bool) []int {
 	var starts []int
 	for i, it := range items {
@@ -169,6 +170,9 @@ func FormalReplies(items []proto.Item, settled bool) []int {
 			reply = lastFormalReply(stretch)
 		} else if !items[start].Queued {
 			ownerTurn = -1
+		}
+		if reply < 0 {
+			reply = lastRoundFailure(stretch)
 		}
 		if reply >= 0 && (settled || end < len(items) || supervisionRoundClosed(stretch)) {
 			replies = append(replies, start+reply)

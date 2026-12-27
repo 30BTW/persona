@@ -10,7 +10,7 @@ import { collaborationAgentName, isMarked, markId, providerAgent, sessionAgent }
 import { roleMention } from "../../lib/collaboration-role-reads";
 import { useCollaborationRole } from "../../lib/use-collaboration-role";
 import { sameManager, useShownManager } from "../../lib/manager-choice";
-import { field, isConfirmedInboxAutoForward, isInboxAutoForwardFeed, sentByPersona, startFailure, type DisplayLine, type FeedItem, type TaskPlan } from "../../lib/feed";
+import { field, isConfirmedInboxAutoForward, isInboxAutoForwardFeed, lockedByBody, sentByPersona, startFailure, type DisplayLine, type FeedItem, type TaskPlan } from "../../lib/feed";
 import { isSettledDispatchedFeed } from "../../lib/dispatched-feed";
 export { isSettledDispatchedFeed, isSettledDispatchedTodo, planTaskTodo } from "../../lib/dispatched-feed";
 import { startFailureCardLine } from "../../lib/start-failure";
@@ -436,6 +436,8 @@ export interface GroupAssistantOptions {
    *  dividers (`sectionKind === "auto"`) into inline background fold groups. True only when inline background folding
    *  is active; false in Leader legacy / Full log or when folding is off. */
   coalesceBackground?: boolean;
+  /** Feed cards the layout puts in the background group and the hub says may move (`TimelineReadPolicy.inside`). */
+  insideFeedIds?: ReadonlySet<string>;
   /** Live plans map for checking whether a `plan` feed item is already settled (no open Start card / deferred task). */
   plans?: Readonly<Record<string, TaskPlan>>;
   /** Live to-do rows used to verify a dispatched task/plan's real-time terminal settlement. Without them a dispatched
@@ -501,6 +503,9 @@ const isSettledDispatchedDisplay = (
 ): d is Extract<DisplayLine, { kind: "feed" }> =>
   d.kind === "feed" && isSettledDispatchedFeed(d.item, plans, todos);
 
+const isInsideFeedDisplay = (d: DisplayLine, opts: GroupAssistantOptions): d is Extract<DisplayLine, { kind: "feed" }> =>
+  d.kind === "feed" && lockedByBody(d.item) && opts.insideFeedIds?.has(d.item.id) === true;
+
 const isAutoRolloverDisplay = (d: DisplayLine): d is AutoSectionDisplayLine =>
   d.kind === "auto_section" && d.sectionKind === "auto";
 
@@ -530,7 +535,7 @@ export function groupAssistantLines(input: readonly DisplayLine[], opts: GroupAs
     isBackgroundFoldRound(d)
     || isServerBackgroundFold(d)
     || isInternalReviewDisplay(d, opts)
-    || (opts.coalesceBackground === true && (isAutomatedFeedDisplay(d) || isAutoRolloverDisplay(d)));
+    || (opts.coalesceBackground === true && (isAutomatedFeedDisplay(d) || isInsideFeedDisplay(d, opts) || isAutoRolloverDisplay(d)));
   const skipDays = (from: number) => {
     let k = from, lastDay: DisplayLine | undefined;
     while (k < lines.length && lines[k]!.kind === "day") lastDay = lines[k++]!;
@@ -549,6 +554,7 @@ export function groupAssistantLines(input: readonly DisplayLine[], opts: GroupAs
       let reviewCount = 0;
       let feedCount = 0;
       let sectionCount = 0;
+      let insideCount = 0;
       let allInboxForward = true;
       const addEntry = (d: DisplayLine) => {
         if (isBackgroundFoldRound(d)) {
@@ -566,9 +572,10 @@ export function groupAssistantLines(input: readonly DisplayLine[], opts: GroupAs
           groupLines.push(d.line);
           reviewCount++;
           allInboxForward = false;
-        } else if (isAutomatedFeedDisplay(d)) {
+        } else if (isAutomatedFeedDisplay(d) || isInsideFeedDisplay(d, opts)) {
           entries.push(d);
           feedCount++;
+          if (!isAutomatedBackgroundFeed(d.item)) insideCount++;
           if (!isInboxAutoForward(d.item)) allInboxForward = false;
         } else if (opts.coalesceBackground === true && isSettledDispatchedDisplay(d, opts.plans, opts.todos)) {
           entries.push(d);
@@ -596,7 +603,7 @@ export function groupAssistantLines(input: readonly DisplayLine[], opts: GroupAs
         j = k + 1;
       }
       const pureSameDayInboxForward = allInboxForward && !bridgedDay && bgCount === 0 && serverFoldCount === 0 && reviewCount === 0 && sectionCount === 0;
-      const singletonReview = !(bgCount > 0 || serverFoldCount > 0 || reviewCount >= 2
+      const singletonReview = !(bgCount > 0 || insideCount > 0 || serverFoldCount > 0 || reviewCount >= 2
         || (reviewCount > 0 && (feedCount > 0 || sectionCount > 0))
         || (feedCount >= 2 && !pureSameDayInboxForward));
       if (!singletonReview) {
