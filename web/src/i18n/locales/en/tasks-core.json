@@ -93,6 +93,7 @@
   "action_hand_over": "Hand to agent",
   "action_reopen": "Reopen",
   "action_done_check": "Re-check completion",
+  "quiet_status": "Muted",
   "action_quiet_on": "Quiet",
   "action_quiet_off": "Notify",
   "action_delete": "Delete",

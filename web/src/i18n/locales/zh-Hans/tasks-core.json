@@ -92,6 +92,7 @@
   "action_hand_over": "交给 Agent",
   "action_reopen": "重新打开",
   "action_done_check": "重新检查完成态",
+  "quiet_status": "已静音",
   "action_quiet_on": "静音",
   "action_quiet_off": "恢复提醒",
   "action_delete": "删除",

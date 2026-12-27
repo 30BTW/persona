@@ -48,6 +48,7 @@ import {
 import { stateName } from "../../lib/state-labels";
 import type { AgentState } from "../../lib/types";
 import { HandoverDialog } from "../../features/tasks/lazy-task-dialog";
+import { taskDecisionCue } from "./task-decision-cue";
 import { coreTaskGlance } from "../../features/tasks/glance";
 import { useReachableTask } from "../../features/tasks/todo-reads";
 import { agentName } from "../../lib/agent-kind";
@@ -1991,7 +1992,8 @@ export function TaskDetailView({
 
   const terminal = isTerminalTaskPhase(task.phase);
   const parsedPhase = parseCoreTaskPhase(task.phase);
-  const tone = taskPhaseTone(task.phase);
+  const cue = taskDecisionCue(task);
+  const tone = cue?.muted ? "muted" : taskPhaseTone(task.phase);
   const prAuthFailure = findPRAuthReadFailure(task, assistantDeliveryGate);
   const settingsManager = isMultiAssistant ? targetManager : undefined;
   const automationSettingsUrl = deliveryGateSettingsHref(settingsManager);
@@ -2030,6 +2032,9 @@ export function TaskDetailView({
   const lead = primaryActiveAgent && agentLookup(primaryActiveAgent.machine_id, primaryActiveAgent.session_id);
   const planned = plannedTaskForTodo(plans, task.id, task.plan_id);
   const glance = coreTaskGlance(task, criteria, { now, machines, session: agentLookup, lead, planned });
+  if (cue?.muted && glance.state === "needs_you") {
+    glance.status = { ...glance.status, tone: "idle", icon: "clock", text: cue.recheck ? t("tasks-core.recheck") : glance.status.text };
+  }
   const storyTodo = taskDetailStoryTodo(task);
   const legacyStory = taskStory({ todo: storyTodo, glance, now });
   const saidWait = WAIT_SAID.has(glance.state) || (tabbed && showProgressTimeline && progress?.latest.trim() === waitReasonText);
@@ -2464,10 +2469,14 @@ export function TaskDetailView({
                 )}
               </div>
 
+              {cue?.check && (
+                <div data-task-decision-check className="text-label text-ink-2 [overflow-wrap:anywhere]">{cue.check}</div>
+              )}
+
               {/* Single-assistant view omits redundant assistant name; shown only in multi-assistant hubs */}
               {(task.quiet || (!tabbed && managerDisplayName)) && (
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-label text-ink-3" data-testid="task-detail-meta">
-                  {task.quiet && <span className="tasks-core-pill" data-tone="muted">{t("tasks-core.action_quiet_on")}</span>}
+                  {task.quiet && <span className="tasks-core-pill" data-tone="muted">{t("tasks-core.quiet_status")}</span>}
                   {!tabbed && managerDisplayName && (
                     <span data-testid="task-detail-manager" className="text-ink-2">
                       {t("tasks-core.meta_manager", { name: managerDisplayName })}
@@ -2549,13 +2558,14 @@ export function TaskDetailView({
             {!later && (visibleAsk || activeDismissal) && (
               <section
                 className="tasks-core-card flex flex-col gap-3"
-                data-emphasis={visibleAsk ? "attention" : undefined}
+                data-emphasis={visibleAsk && !cue?.muted ? "attention" : undefined}
                 data-testid="task-ask-card"
               >
                 <div className="tasks-core-section-title mb-0">
-                  <span className={cx("flex items-center gap-1.5", visibleAsk ? "text-attention" : "text-ink-2")}>
-                    <Icon name="hand" size={14} />
-                    {visibleAsk ? t("tasks-core.section_ask") : t("tasks-core.ask_dismissed_label")}
+                  <span className={cx("flex items-center gap-1.5", visibleAsk && !cue?.muted ? "text-attention" : "text-ink-2")}>
+                    <Icon name={cue?.muted ? "clock" : "hand"} size={14} />
+                    {!visibleAsk ? t("tasks-core.ask_dismissed_label") : cue?.recheck ? t("tasks-core.recheck") :
+                      cue?.quiet ? t("tasks-core.cause_decision") : t("tasks-core.section_ask")}
                   </span>
                   {activeDismissal && canWrite && (
                     // undoes dismissing the active ask card in task detail body
@@ -2762,7 +2772,7 @@ export function TaskDetailView({
                 data-testid={tabbed ? "task-wait-info" : "task-detail-wait-banner"}
               >
                 <Icon
-                  name={parsedPhase === "needs_you" ? "hand" : "clock"}
+                  name={parsedPhase === "needs_you" && !cue?.muted ? "hand" : "clock"}
                   size={14}
                   stroke={2}
                   className="task-detail-wait-icon"

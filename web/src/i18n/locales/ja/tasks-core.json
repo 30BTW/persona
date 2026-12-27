@@ -92,6 +92,7 @@
   "action_hand_over": "エージェントに任せる",
   "action_reopen": "再開する",
   "action_done_check": "完了状態を再確認",
+  "quiet_status": "通知オフ",
   "action_quiet_on": "ミュート",
   "action_quiet_off": "通知を戻す",
   "action_delete": "削除",

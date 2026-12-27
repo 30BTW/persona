@@ -59,6 +59,7 @@ import {
   type TaskCreateRetry,
   type TaskSummary,
 } from "../../features/tasks";
+import { taskDecisionCue } from "./task-decision-cue";
 import { TaskDetailView } from "./TaskDetailView";
 import { TasksRailToggle } from "./TasksRailToggle";
 import { useTasksRailCollapsed, useTasksSplitWidth } from "./tasks-split-layout";
@@ -919,11 +920,12 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
                         const key = taskCompositeKey(task.manager, task.id);
                         const isSelected = selectedKey === key;
                         const parsedPhase = parseCoreTaskPhase(task.phase);
-                        const recheck = parsedPhase === "needs_you" && recheckDecision(task);
-                        const isNeedsYou = parsedPhase === "needs_you" && !recheck;
+                        const cue = taskDecisionCue(task);
+                        const isNeedsYou = parsedPhase === "needs_you" && !cue?.muted;
                         const isTerminal = isTerminalTaskPhase(task.phase);
-                        const statusTone = isTerminal || recheck ? "muted" : taskPhaseTone(task.phase);
-                        const statusText = recheck ? t("tasks-core.recheck") : taskStatusLabel(task);
+                        const statusTone = isTerminal || cue?.muted ? "muted" : taskPhaseTone(task.phase);
+                        const statusText = cue?.recheck ? t("tasks-core.recheck") : taskStatusLabel(task);
+                        const showQuiet = cue?.quiet && (cue.recheck || !cue.check);
                         const scopeLabel = taskScopeLabel(task);
                         const activityTime = taskActivityTime(task);
                         const rawWaitText = waitSummary(task);
@@ -953,7 +955,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
                               <TaskListRowContent
                                 title={task.title}
                                 timeText={ago(activityTime) || formatDate(activityTime)}
-                                statusText={statusText}
+                                statusText={cue?.quiet && !showQuiet ? t("tasks-core.quiet_status") : statusText}
                                 statusTone={statusTone}
                                 phase={typeof parsedPhase === "string" ? parsedPhase : "unknown"}
                                 scopeLabel={scopeLabel}
@@ -962,6 +964,13 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
                                 managerLabel={managerLabel || undefined}
                                 terminal={isTerminal}
                               />
+                              {(cue?.check || showQuiet) && (
+                                <span className="text-submeta text-ink-2 [overflow-wrap:anywhere]" data-task-decision-check>
+                                  {showQuiet && t("tasks-core.quiet_status")}
+                                  {showQuiet && cue?.check && " · "}
+                                  {cue?.check}
+                                </span>
+                              )}
                             </button>
                             {rolesOn && task.role_pipeline && (
                               <div className="px-3" onClick={(e) => e.stopPropagation()}>

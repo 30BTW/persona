@@ -1128,6 +1128,43 @@ describe("TasksBasicPage", () => {
     expect(getCachedTaskList(undefined, "active")?.counts.needs_you).toBe(0);
   });
 
+  it("keeps the source date distinct from age and a live approval distinct from a quiet decision", async () => {
+    const checked = "2026-12-02T12:30:00Z";
+    const row = { manager: "assistant", phase: "needs_you", needs: { kind: "decision" }, updated_at: "2026-12-01T11:00:00Z",
+      freshness_checked_at: checked, freshness: "recheck", freshness_reason: "source_unknown" };
+    vi.stubGlobal("fetch", vi.fn(() => json({ tasks: [
+      { ...row, id: "old", title: "Confirm booking" },
+      { ...row, id: "quiet", title: "Pick a date", quiet: true, freshness: "current", freshness_reason: "source_valid" },
+      { ...row, id: "live", title: "Approve the plan", needs: { kind: "plan" } },
+    ] })));
+    act(() => root.render(<TasksBasicPage />));
+    await flush();
+    const result = (id: string) => host.querySelector('[data-task-row="' + id + '"]')!;
+    expect(result("old").textContent).toContain(t("assistant-decisionrow.could_not_verify"));
+    expect(result("old").querySelector("time")?.dateTime).toBe(checked);
+    expect(result("quiet").getAttribute("data-needs-you")).toBe("false");
+    expect(result("quiet").textContent).toContain(t("tasks-core.quiet_status"));
+    expect(result("quiet").textContent).toContain(t("assistant-decisionrow.still_needed"));
+    expect(result("live").getAttribute("data-needs-you")).toBe("true");
+    expect(result("live").querySelector("[data-task-decision-check]")).toBeNull();
+  });
+
+  it("shows a later outcome on an open decision without prompting for an immediate response", async () => {
+    const manager = "team-mgr", checked = "2026-12-02T10:30:00Z";
+    const detail = makeRichDetail({ images: [], start_error: "", needs: { kind: "decision" }, freshness: "recheck",
+      freshness_reason: "source_superseded", freshness_checked_at: checked });
+    chooseManager(manager);
+    vi.stubGlobal("fetch", vi.fn((input: string) => json(/\/(timeline|rounds)/.test(String(input)) ? { events: [], rounds: [] } : detail)));
+    act(() => root.render(<TaskDetailView taskId={detail.task.id} manager={manager} />));
+    await flush();
+    expect(host.querySelector("[data-task-decision-check]")?.textContent).toContain(t("assistant-decisionrow.newer_outcome"));
+    expect(host.querySelector("[data-task-decision-check] time")?.getAttribute("datetime")).toBe(checked);
+    expect(host.querySelector('[data-testid="task-glance-status"]')?.textContent).toBe(t("tasks-core.recheck"));
+    const question = host.querySelector('[data-testid="task-ask-card"]')!;
+    expect(question.getAttribute("data-emphasis")).toBeNull();
+    expect(question.textContent).toContain(t("tasks-core.recheck"));
+  });
+
   it.each([undefined, 0, 2])("keeps the Requests total separate from the attention hint with a scoped count of %s", async (n) => {
     const roster = { default: "assistant", managers: [{ id: "assistant", name: "Assistant", online: true, counts_view: true, tasks_contracts_v1: true }] };
     setRoster(roster);
