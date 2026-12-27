@@ -144,6 +144,8 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
   const loadSeq = useRef(0);
   const loadAbort = useRef<AbortController | null>(null);
   const moveSeqRef = useRef<Map<string, number>>(new Map());
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
   const savedSectionsRef = useRef(savedSections);
   savedSectionsRef.current = savedSections;
 
@@ -188,6 +190,7 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
     loadAbort.current?.abort();
     const controller = new AbortController();
     loadAbort.current = controller;
+    const gen = scopeGen.current;
     const seq = ++loadSeq.current;
     if (!quiet) {
       setLoading(true);
@@ -196,21 +199,23 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
     }
     try {
       const page = await listPersonalTodosPage(controller.signal, manager);
-      if (seq !== loadSeq.current || controller.signal.aborted) return;
+      if (seq !== loadSeq.current || scopeGen.current !== gen || controller.signal.aborted) return;
+      itemsRef.current = page.items;
       setItems(page.items);
       setDue(page.due);
       setLoadedAt(Date.now());
     } catch (e) {
-      if (seq !== loadSeq.current || controller.signal.aborted || quiet) return;
+      if (seq !== loadSeq.current || scopeGen.current !== gen || controller.signal.aborted || quiet) return;
       // A direct visit can reach the collection before the roster arrives.
       if (e instanceof ApiError && e.status === 404 && !e.isJson) setUnavailable(true);
       else setError(errorText(e));
     } finally {
-      if (seq === loadSeq.current && !controller.signal.aborted) setLoading(false);
+      if (seq === loadSeq.current && scopeGen.current === gen && !controller.signal.aborted) setLoading(false);
     }
   }, [manager]);
 
   useEffect(() => {
+    itemsRef.current = [];
     setItems([]);
     setDue(undefined);
     setSavedSections(readSavedSections(manager));
@@ -224,6 +229,8 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
     return () => {
       scopeGen.current++;
       loadSeq.current++;
+      clearTimeout(dueReadTimer.current);
+      dueReadTimer.current = undefined;
       loadAbort.current?.abort();
       loadAbort.current = null;
     };
@@ -240,6 +247,8 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
 
   /** The bar's Refresh: the list and the calendar both read again. */
   const refresh = () => {
+    clearTimeout(dueReadTimer.current);
+    dueReadTimer.current = undefined;
     void load();
     bumpRefresh();
   };
@@ -248,31 +257,41 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
   // buckets it (#25804); several in a row make one read.
   const dueReadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const readDueAgain = useCallback(() => {
+    const gen = scopeGen.current;
     clearTimeout(dueReadTimer.current);
-    dueReadTimer.current = setTimeout(() => void load(true), 400);
+    dueReadTimer.current = setTimeout(() => {
+      dueReadTimer.current = undefined;
+      if (scopeGen.current !== gen) return;
+      void load(true);
+    }, 400);
   }, [load]);
-  useEffect(() => () => clearTimeout(dueReadTimer.current), []);
 
-  const upsertItem = useCallback((updated: PersonalTodo) => {
-    let moved = false;
-    setItems((prev) => {
-      const idx = prev.findIndex((x) => x.id === updated.id);
-      if (idx < 0) {
-        moved = !updated.schedule_only;
-        return updated.schedule_only ? prev : [updated, ...prev];
-      }
-      const was = prev[idx];
-      moved =
-        was.due_at !== updated.due_at ||
-        was.due_date !== updated.due_date ||
-        Boolean(was.done_at) !== Boolean(updated.done_at) ||
-        was.someday_until !== updated.someday_until;
+  const upsertItem = useCallback((updated: PersonalTodo, opts?: { refreshDue?: boolean }) => {
+    const prev = itemsRef.current;
+    const idx = prev.findIndex((x) => x.id === updated.id);
+    const dueChanged = idx < 0
+      ? !updated.schedule_only
+      : prev[idx].due_at !== updated.due_at ||
+        prev[idx].due_date !== updated.due_date ||
+        Boolean(prev[idx].done_at) !== Boolean(updated.done_at) ||
+        prev[idx].someday_until !== updated.someday_until;
+    const shouldRefreshDue = opts?.refreshDue ?? dueChanged;
+    if (idx < 0) {
+      if (!updated.schedule_only) itemsRef.current = [updated, ...prev];
+    } else {
       const next = [...prev];
       next[idx] = updated;
+      itemsRef.current = next;
+    }
+    setItems((cur) => {
+      const i = cur.findIndex((x) => x.id === updated.id);
+      if (i < 0) return updated.schedule_only ? cur : [updated, ...cur];
+      const next = [...cur];
+      next[i] = updated;
       return next;
     });
     setFetchedSelected((cur) => (cur?.id === updated.id ? updated : cur));
-    if (moved) readDueAgain();
+    if (shouldRefreshDue) readDueAgain();
   }, [readDueAgain]);
 
   const currentScopeGen = scopeGen.current;
@@ -420,12 +439,12 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
     const gen = scopeGen.current;
     const nextDone = !isItemDone(item);
     const previous = item;
-    // Optimistic local feedback before network round-trip
-    upsertItem({ ...item, done_at: nextDone ? new Date().toISOString() : null });
+    // Optimistic local feedback before network round-trip (defer due reload until server confirms)
+    upsertItem({ ...item, done_at: nextDone ? new Date().toISOString() : null }, { refreshDue: false });
     try {
       const saved = await editPersonalTodo(item.id, { done: nextDone }, manager);
       if (scopeGen.current !== gen) return;
-      upsertItem(saved);
+      upsertItem(saved, { refreshDue: true });
       bumpRefresh();
       toast(
         nextDone ? t("personal-todos.completed_toast") : t("personal-todos.reopened_toast"),
@@ -437,7 +456,7 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
             void editPersonalTodo(item.id, { done: !nextDone }, manager)
               .then((reverted) => {
                 if (scopeGen.current !== gen) return;
-                upsertItem(reverted);
+                upsertItem(reverted, { refreshDue: true });
                 bumpRefresh();
               })
               .catch((e) => {
@@ -448,7 +467,7 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
       );
     } catch (err) {
       if (scopeGen.current !== gen) return;
-      upsertItem(previous);
+      upsertItem(previous, { refreshDue: false });
       toast(errorText(err));
     }
   };
@@ -498,7 +517,9 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
     try {
       await deletePersonalTodo(item.id, manager);
       if (scopeGen.current !== gen) return;
+      itemsRef.current = itemsRef.current.filter((x) => x.id !== item.id);
       setItems((prev) => prev.filter((x) => x.id !== item.id));
+      if (!item.schedule_only) readDueAgain();
       if (selectedId === item.id) {
         closeDrawer();
       }
@@ -555,7 +576,7 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
     try {
       const saved = await editPersonalTodo(entry.id, { due_at: patch.due_at ?? null, due_date: patch.due_date ?? null }, manager);
       if (scopeGen.current !== gen) return false;
-      if (items.some((x) => x.id === saved.id)) upsertItem(saved);
+      if (itemsRef.current.some((x) => x.id === saved.id)) upsertItem(saved);
       return true;
     } catch (err) {
       if (scopeGen.current === gen) toast(t("personal-todos.move_failed", { error: errorText(err) }), "error");
@@ -628,7 +649,7 @@ export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar
 
       // Immediate optimistic local update
       const optimistic: PersonalTodo = { ...item, section: toSection || undefined };
-      upsertItem(optimistic);
+      upsertItem(optimistic, { refreshDue: false });
 
       try {
         const saved = await editPersonalTodo(item.id, { section: toSection }, manager);
