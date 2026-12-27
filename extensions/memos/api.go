@@ -12,7 +12,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/sdk/go/ext"
 )
+
+const maxResponseBytes = 4 << 20
 
 var (
 	errToken       = errors.New("Memos rejected the access token; replace it in extension settings")
@@ -26,15 +30,43 @@ type client struct {
 	http        *http.Client
 }
 
+type createMemoBody struct {
+	Content    string `json:"content"`
+	Visibility string `json:"visibility"`
+	State      string `json:"state"`
+}
+
+type updateContentBody struct {
+	Content string `json:"content"`
+}
+
+type updatePinnedBody struct {
+	Pinned bool `json:"pinned"`
+}
+
 func newClient(base, token string) *client {
-	return &client{base: strings.TrimRight(base, "/"), token: strings.TrimSpace(token), http: &http.Client{
-		Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	return &client{
+		base:  strings.TrimRight(strings.TrimSpace(base), "/"),
+		token: token,
+		http:  ext.NewSafeHTTPClient(20 * time.Second),
+	}
+}
+
+func (c *client) closeIdleConnections() {
+	if c != nil && c.http != nil {
+		c.http.CloseIdleConnections()
+	}
 }
 
 func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
-	if c.token == "" {
-		return errors.New("Memos access token is not configured")
+	if c == nil || c.base == "" || c.token == "" {
+		return inputError{msg: "Memos access token is not configured"}
+	}
+	if err := validAccessToken(c.token); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	var body io.Reader
 	if in != nil {
@@ -46,7 +78,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
-		return err
+		return inputError{msg: "invalid Memos request URL"}
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
@@ -56,20 +88,30 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	if query != nil {
 		req.URL.RawQuery = query.Encode()
 	}
-	res, err := c.http.Do(req)
-	if err != nil {
-		return fmt.Errorf("%w: %v", errUnavailable, err)
+	httpClient := c.http
+	if httpClient == nil {
+		httpClient = ext.NewSafeHTTPClient(20 * time.Second)
 	}
-	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
+	res, err := httpClient.Do(req)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		return errUnavailable
 	}
-	if len(data) > 4<<20 {
-		return errors.New("Memos returned an oversized response")
+	defer res.Body.Close()
+	data, err := ext.ReadBounded(res.Body, maxResponseBytes)
+	if err != nil {
+		if errors.Is(err, ext.ErrResponseTooLarge) {
+			return errors.New("Memos returned an oversized response")
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return errUnavailable
 	}
-	switch res.StatusCode {
-	case http.StatusOK, http.StatusCreated:
+	switch {
+	case res.StatusCode == http.StatusOK || res.StatusCode == http.StatusCreated:
 		if out == nil || len(data) == 0 {
 			return nil
 		}
@@ -77,33 +119,21 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 			return errors.New("Memos returned invalid JSON")
 		}
 		return nil
-	case http.StatusNoContent:
+	case res.StatusCode == http.StatusNoContent:
 		return nil
-	case http.StatusUnauthorized, http.StatusForbidden:
+	case res.StatusCode >= 300 && res.StatusCode < 400:
+		return fmt.Errorf("Memos returned an unexpected redirect (HTTP %d)", res.StatusCode)
+	case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden:
 		return errToken
-	case http.StatusNotFound:
+	case res.StatusCode == http.StatusNotFound:
 		return errNotFound
-	case http.StatusTooManyRequests:
+	case res.StatusCode == http.StatusTooManyRequests:
 		return errRateLimited
-	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+	case res.StatusCode == http.StatusBadRequest || res.StatusCode == http.StatusUnprocessableEntity:
 		return errors.New("Memos rejected the operation; check the content and permissions")
 	default:
 		return fmt.Errorf("Memos returned HTTP %d", res.StatusCode)
 	}
-}
-
-func validMemoID(value string) error {
-	if len(value) == 0 || len(value) > 80 || strings.TrimSpace(value) != value || strings.ContainsAny(value, "\x00\r\n/?#") {
-		return errors.New("memo ID must be a single path segment")
-	}
-	return nil
-}
-
-func validPageToken(value string) error {
-	if len(value) > 2048 || strings.ContainsAny(value, "\x00\r\n") {
-		return errors.New("invalid Memos page token")
-	}
-	return nil
 }
 
 func quoteCEL(value string) string {
@@ -115,16 +145,16 @@ const maxQueryChars = 200
 
 func (c *client) memos(ctx context.Context, creator, view, query, token string) (memoPage, error) {
 	if creator == "" || !strings.HasPrefix(creator, "users/") || validUsername(strings.TrimPrefix(creator, "users/")) != nil {
-		return memoPage{}, errors.New("invalid creator")
+		return memoPage{}, inputError{msg: "invalid creator"}
 	}
 	if view != "recent" && view != "pinned" && view != "search" {
-		return memoPage{}, errors.New("view must be recent, pinned or search")
+		return memoPage{}, inputError{msg: "view must be recent, pinned or search"}
 	}
 	if err := validPageToken(token); err != nil {
 		return memoPage{}, err
 	}
-	if len([]rune(query)) > maxQueryChars || strings.ContainsRune(query, 0) {
-		return memoPage{}, errors.New("invalid note search")
+	if err := validQuery(query); err != nil {
+		return memoPage{}, err
 	}
 	filter := "creator == " + quoteCEL(creator)
 	switch view {
@@ -132,7 +162,7 @@ func (c *client) memos(ctx context.Context, creator, view, query, token string) 
 		filter += " && pinned == true"
 	case "search":
 		if strings.TrimSpace(query) == "" {
-			return memoPage{}, errors.New("search text is required")
+			return memoPage{}, inputError{msg: "search text is required"}
 		}
 		filter += " && content.contains(" + quoteCEL(query) + ")"
 	}
@@ -167,23 +197,40 @@ func (c *client) currentUser(ctx context.Context, username string) (user, error)
 
 func (c *client) create(ctx context.Context, content string) (memo, error) {
 	var out memo
-	err := c.do(ctx, http.MethodPost, "/api/memos", nil, map[string]any{"content": content, "visibility": "PRIVATE", "state": "NORMAL"}, &out)
+	err := c.do(ctx, http.MethodPost, "/api/memos", nil, createMemoBody{
+		Content:    content,
+		Visibility: "PRIVATE",
+		State:      "NORMAL",
+	}, &out)
 	return out, err
 }
 
 func (c *client) updateContent(ctx context.Context, id, content string) (memo, error) {
 	var out memo
-	err := c.do(ctx, http.MethodPatch, memoPath(id), url.Values{"updateMask": {"content"}}, map[string]any{"content": content}, &out)
+	if err := validMemoID(id); err != nil {
+		return out, err
+	}
+	err := c.do(ctx, http.MethodPatch, memoPath(id), url.Values{"updateMask": {"content"}}, updateContentBody{
+		Content: content,
+	}, &out)
 	return out, err
 }
 
 func (c *client) updatePinned(ctx context.Context, id string, pinned bool) (memo, error) {
 	var out memo
-	err := c.do(ctx, http.MethodPatch, memoPath(id), url.Values{"updateMask": {"pinned"}}, map[string]any{"pinned": pinned}, &out)
+	if err := validMemoID(id); err != nil {
+		return out, err
+	}
+	err := c.do(ctx, http.MethodPatch, memoPath(id), url.Values{"updateMask": {"pinned"}}, updatePinnedBody{
+		Pinned: pinned,
+	}, &out)
 	return out, err
 }
 
 func clipText(text string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
 	r := []rune(text)
 	if len(r) > limit {
 		return string(r[:max(0, limit-1)]) + "…"

@@ -28,11 +28,42 @@ type pageState struct {
 }
 
 func readState(r *ext.UIRequest) (pageState, error) {
+	if r == nil {
+		return pageState{}, errors.New("missing UI request")
+	}
+	if len(r.State) > wire.StateMost {
+		return pageState{}, errors.New("invalid page state")
+	}
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || len(st.MemoID) > 80 || len(st.DraftID) > 128 || len([]rune(st.Content)) > maxContentStateChars || validPageToken(st.PageToken) != nil || validPageToken(st.NextToken) != nil || len([]rune(st.Query)) > maxQueryChars || len(st.History) >= maxViewPages {
+	if r.State != "" {
+		if err := decodeStrictObject([]byte(r.State), &st, strictJSONOpts{
+			maxBytes:        wire.StateMost,
+			allowNull:       false,
+			allowUnknown:    false,
+			caseFoldTopKeys: true,
+		}); err != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+	}
+	if len([]rune(st.Content)) > maxContentStateChars ||
+		validPageToken(st.PageToken) != nil ||
+		validPageToken(st.NextToken) != nil ||
+		validQuery(st.Query) != nil ||
+		len(st.History) >= maxViewPages {
+		return pageState{}, errors.New("invalid page state")
+	}
+	if st.MemoID != "" && validMemoID(st.MemoID) != nil {
+		return pageState{}, errors.New("invalid page state")
+	}
+	if st.DraftID != "" && validDraftID(st.DraftID) != nil {
 		return pageState{}, errors.New("invalid page state")
 	}
 	if st.View != "" && st.View != "recent" && st.View != "pinned" && st.View != "search" {
+		return pageState{}, errors.New("invalid page state")
+	}
+	switch st.Mode {
+	case "", "detail", "create", "review-create", "edit", "review-edit":
+	default:
 		return pageState{}, errors.New("invalid page state")
 	}
 	seen := map[string]bool{}
@@ -63,7 +94,8 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	}
 	switch r.Action {
 	case "search":
-		st.Query, st.PageToken, st.NextToken, st.History = clipText(r.Values["q"], maxQueryChars), "", "", nil
+		q := sanitizeSingleLine(r.Values["q"])
+		st.Query, st.PageToken, st.NextToken, st.History = clipText(q, maxQueryChars), "", "", nil
 		if strings.TrimSpace(st.Query) != "" {
 			st.View = "search"
 		} else {
@@ -95,7 +127,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if err := validMemoID(r.Values["id"]); err != nil {
 			return nil, err
 		}
-		st.Mode, st.MemoID = "detail", r.Values["id"]
+		st.Mode, st.MemoID, st.NextToken = "detail", r.Values["id"], ""
 	case "create":
 		if st.Mode != "review-create" {
 			st = pageState{Mode: "create", DraftID: randomID()}
@@ -103,10 +135,14 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			st.Mode = "create"
 		}
 	case "edit":
-		st.Mode = "edit"
+		if err := validMemoID(st.MemoID); err != nil {
+			return nil, err
+		}
+		st.Mode, st.NextToken = "edit", ""
 		if st.DraftID == "" {
 			st.DraftID = randomID()
 		}
+		st = fitBoundedState(st)
 	case "back":
 		st.Mode, st.MemoID, st.DraftID, st.Content = "", "", "", ""
 	case "review-create":
@@ -118,6 +154,9 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			return nil, errors.New("note is too large for the page editor; use the memos_create action")
 		}
 	case "review-edit":
+		if err := validMemoID(st.MemoID); err != nil {
+			return nil, err
+		}
 		if err := validContent(r.Values["content"]); err != nil {
 			return nil, err
 		}
@@ -126,27 +165,27 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			return nil, errors.New("note is too large for the page editor; use the memos_update action")
 		}
 	case "confirm-create":
-		if st.DraftID == "" {
+		if err := validDraftID(st.DraftID); err != nil {
 			return nil, errors.New("draft is required")
 		}
 		raw, _ := json.Marshal(createArgs{Content: st.Content})
-		out, err := a.doAction(ctx, "ui-create:"+st.DraftID, "memos_create", raw)
+		text, err := a.doActionText(ctx, "ui-create:"+st.DraftID, "memos_create", raw)
 		if err != nil {
 			return nil, err
 		}
-		return &wire.ActionResult{Toast: out["text"].(string), Pop: true}, nil
+		return &wire.ActionResult{Toast: clipText(sanitizeSingleLine(text), 500), Pop: true}, nil
 	case "confirm-edit":
-		if st.MemoID == "" || st.DraftID == "" {
+		if validMemoID(st.MemoID) != nil || validDraftID(st.DraftID) != nil {
 			return nil, errors.New("memo and draft are required")
 		}
 		raw, _ := json.Marshal(updateArgs{MemoID: st.MemoID, Content: st.Content})
-		out, err := a.doAction(ctx, "ui-edit:"+st.DraftID, "memos_update", raw)
+		text, err := a.doActionText(ctx, "ui-edit:"+st.DraftID, "memos_update", raw)
 		if err != nil {
 			return nil, err
 		}
-		return &wire.ActionResult{Toast: out["text"].(string), Pop: true}, nil
+		return &wire.ActionResult{Toast: clipText(sanitizeSingleLine(text), 500), Pop: true}, nil
 	case "pin":
-		if st.MemoID == "" || st.DraftID == "" {
+		if validMemoID(st.MemoID) != nil || validDraftID(st.DraftID) != nil {
 			return nil, errors.New("memo and draft are required")
 		}
 		pinned, err := strconvBool(r.Values["pinned"])
@@ -154,11 +193,11 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			return nil, err
 		}
 		raw, _ := json.Marshal(pinArgs{MemoID: st.MemoID, Pinned: &pinned})
-		out, err := a.doAction(ctx, "ui-pin:"+st.DraftID, "memos_toggle_pin", raw)
+		text, err := a.doActionText(ctx, "ui-pin:"+st.DraftID, "memos_toggle_pin", raw)
 		if err != nil {
 			return nil, err
 		}
-		return &wire.ActionResult{Toast: out["text"].(string), Pop: true}, nil
+		return &wire.ActionResult{Toast: clipText(sanitizeSingleLine(text), 500), Pop: true}, nil
 	default:
 		return nil, fmt.Errorf("unknown page action %q", r.Action)
 	}
@@ -173,6 +212,21 @@ const (
 	maxContentStateChars = 10000
 )
 
+func fitBoundedState(st pageState) pageState {
+	st.NextToken = ""
+	if len(ext.EncodeState(st)) <= wire.StateMost {
+		return st
+	}
+	st.History = nil
+	st.PageToken = ""
+	if len(ext.EncodeState(st)) <= wire.StateMost {
+		return st
+	}
+	st.Query = ""
+	st.View = ""
+	return st
+}
+
 func pageTokenRef(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return "sha256:" + hex.EncodeToString(sum[:])
@@ -180,12 +234,12 @@ func pageTokenRef(token string) string {
 
 func memoTitle(item memo, fallbackID string) string {
 	for _, candidate := range []string{item.Snippet, item.Content} {
-		if s := strings.TrimSpace(candidate); s != "" {
+		if s := sanitizeSingleLine(candidate); s != "" {
 			return s
 		}
 	}
 	if fallbackID != "" {
-		return "#" + fallbackID
+		return "#" + sanitizeSingleLine(fallbackID)
 	}
 	return "Memo"
 }
@@ -193,7 +247,7 @@ func memoTitle(item memo, fallbackID string) string {
 // collectMemos reads the pages the view has gone through, the tokens in History and then PageToken, so that Load more
 // answers the whole list, longer. It stops at maxViewRecords to keep the view within the SDK's component limit, and the
 // page it returns carries a NextPageToken only while another page can be loaded.
-func (a *app) collectMemos(ctx context.Context, st pageState) (memoPage, error) {
+func (a *app) collectMemos(ctx context.Context, snap appSnapshot, st pageState) (memoPage, error) {
 	var out memoPage
 	seenIDs := map[string]bool{}
 	seenTokens := map[string]bool{}
@@ -205,16 +259,16 @@ func (a *app) collectMemos(ctx context.Context, st pageState) (memoPage, error) 
 		if len(out.Memos) >= maxViewRecords {
 			break
 		}
-		batch, err := a.client.memos(ctx, a.creator, st.View, st.Query, token)
+		batch, err := snap.client.memos(ctx, snap.creator, st.View, st.Query, token)
 		if err != nil {
 			return memoPage{}, err
 		}
 		for _, item := range batch.Memos {
 			id := memoID(item.Name)
-			if id == "" || item.Creator != a.creator || seenIDs[id] {
+			if id == "" || item.Creator != snap.creator || seenIDs[id] {
 				continue
 			}
-			if strings.TrimSpace(item.Snippet) == "" && strings.TrimSpace(item.Content) == "" {
+			if sanitizeSingleLine(item.Snippet) == "" && sanitizeSingleLine(item.Content) == "" {
 				continue
 			}
 			seenIDs[id] = true
@@ -232,26 +286,31 @@ func (a *app) collectMemos(ctx context.Context, st pageState) (memoPage, error) 
 }
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
+	if r == nil {
+		return nil, errors.New("missing UI request")
+	}
+	snap := a.snapshot()
 	t := textsFor(r.Locale)
-	if a.client.base == "" || a.client.token == "" || a.creator == "" {
+	if snap.client.base == "" || snap.client.token == "" || snap.creator == "" {
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
 	}
 	switch st.Mode {
 	case "create", "review-create", "edit", "review-edit":
-		return a.editorView(r, st), nil
+		return a.editorView(r, st)
 	case "detail":
 		if err := validMemoID(st.MemoID); err != nil {
 			return nil, err
 		}
-		item, err := a.client.memo(ctx, st.MemoID)
-		a.record(err)
+		item, err := snap.client.memo(ctx, st.MemoID)
+		a.recordFor(snap.gen, err)
 		if err != nil {
 			return nil, err
 		}
-		if item.Creator != a.creator {
+		if item.Creator != snap.creator {
 			return nil, errors.New("this note belongs to another user")
 		}
 		st.DraftID = randomID()
+		st = fitBoundedState(st)
 		return detailView(r, st, item), nil
 	case "":
 	default:
@@ -266,8 +325,8 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	var page memoPage
 	if st.View != "search" || strings.TrimSpace(st.Query) != "" {
 		var err error
-		page, err = a.collectMemos(ctx, st)
-		a.record(err)
+		page, err = a.collectMemos(ctx, snap, st)
+		a.recordFor(snap.gen, err)
 		if err != nil {
 			return nil, err
 		}
@@ -299,21 +358,24 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	section := wire.Section{}
 	for _, item := range page.Memos {
 		id := memoID(item.Name)
-		if id == "" || item.Creator != a.creator {
+		if id == "" || item.Creator != snap.creator {
 			continue
 		}
-		title := item.Snippet
-		if title == "" {
-			title = item.Content
-		}
-		if title == "" {
+		if sanitizeSingleLine(item.Snippet) == "" && sanitizeSingleLine(item.Content) == "" {
 			continue
 		}
-		subtitle := item.UpdateTime
+		title := memoTitle(item, id)
+		subtitle := sanitizeSingleLine(item.UpdateTime)
 		if item.Pinned {
 			subtitle = "📌 " + subtitle
 		}
-		section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "memo-" + id, Title: clipText(title, 1800), Subtitle: clipText(subtitle, 1800), Action: &wire.Action{ID: "detail", Values: map[string]string{"id": id}}})
+		section.Items = append(section.Items, wire.Component{
+			Type:     wire.ComponentRow,
+			Key:      "memo-" + id,
+			Title:    clipText(title, 1800),
+			Subtitle: clipText(subtitle, 1800),
+			Action:   &wire.Action{ID: "detail", Values: map[string]string{"id": id}},
+		})
 	}
 	section.Title = fmt.Sprintf(t.results, len(section.Items))
 	if len(section.Items) == 0 {
@@ -326,45 +388,57 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	return v, nil
 }
 
-func (a *app) editorView(r *ext.UIRequest, st pageState) *wire.View {
+func (a *app) editorView(r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
+	encoded := ext.EncodeState(st)
+	if len(encoded) > wire.StateMost {
+		return nil, errors.New("page state limit reached")
+	}
 	if st.Mode == "review-create" || st.Mode == "review-edit" {
 		action := "confirm-create"
+		backAction := "create"
 		if st.Mode == "review-edit" {
 			action = "confirm-edit"
+			backAction = "edit"
 		}
-		items := textComponents(st.Content)
-		items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.save, Action: &wire.Action{ID: action, Confirm: t.save + "\n" + clipText(st.Content, 500)}}, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: map[bool]string{true: "edit", false: "create"}[st.Mode == "review-edit"]}})
-		return &wire.View{Title: t.review, State: ext.EncodeState(st), Sections: []wire.Section{{Title: t.review, Items: items}}}
+		safeContent := sanitizeMultiline(st.Content)
+		items := textComponents(safeContent)
+		items = append(items,
+			wire.Component{Type: wire.ComponentButton, Title: t.save, Action: &wire.Action{ID: action, Confirm: t.save + "\n" + clipText(safeContent, 500)}},
+			wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: backAction}},
+		)
+		return &wire.View{Title: t.review, State: encoded, Sections: []wire.Section{{Title: t.review, Items: items}}}, nil
 	}
 	action, title := "review-create", t.create
 	if st.Mode == "edit" {
 		action, title = "review-edit", t.edit
 	}
-	fieldValue := st.Content
+	fieldValue := sanitizeMultiline(st.Content)
 	if len([]rune(fieldValue)) > maxEditContentChars {
 		fieldValue = clipText(fieldValue, maxEditContentChars)
 	}
-	return &wire.View{Title: title, State: ext.EncodeState(st), Sections: []wire.Section{{Items: []wire.Component{
+	return &wire.View{Title: title, State: encoded, Sections: []wire.Section{{Items: []wire.Component{
 		{Type: wire.ComponentField, Kind: "text", Name: "content", Label: t.content, Value: fieldValue},
 		{Type: wire.ComponentButton, Title: t.review, Action: &wire.Action{ID: action, Submit: true}},
 		{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}},
-	}}}}
+	}}}}, nil
 }
 
 func detailView(r *ext.UIRequest, st pageState, item memo) *wire.View {
 	t := textsFor(r.Locale)
+	st = fitBoundedState(st)
 	pinTitle := t.pin
 	pinned := true
 	if item.Pinned {
 		pinTitle, pinned = t.unpin, false
 	}
 	var items []wire.Component
-	if strings.TrimSpace(item.UpdateTime) != "" {
-		items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(item.UpdateTime, 100)})
+	if updated := sanitizeSingleLine(item.UpdateTime); updated != "" {
+		items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(updated, 100)})
 	}
-	if len([]rune(item.Content)) <= maxEditContentChars {
-		editState := ext.EncodeState(pageState{Mode: "edit", MemoID: st.MemoID, Content: item.Content, DraftID: randomID()})
+	safeContent := sanitizeMultiline(item.Content)
+	if len([]rune(safeContent)) <= maxEditContentChars {
+		editState := ext.EncodeState(pageState{Mode: "edit", MemoID: st.MemoID, Content: safeContent, DraftID: randomID()})
 		if len(editState) <= wire.StateMost {
 			items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.edit, Action: &wire.Action{ID: "edit", Push: &wire.Push{Title: t.edit, State: editState}}})
 		}
@@ -375,8 +449,8 @@ func detailView(r *ext.UIRequest, st pageState, item memo) *wire.View {
 		wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}},
 	)
 	v := &wire.View{Title: clipText(title, 1800), State: ext.EncodeState(st), Sections: []wire.Section{{Title: t.notes, Items: items}}}
-	if item.Content != "" {
-		v.Sections = append(v.Sections, wire.Section{Title: t.content, Items: textComponents(clipText(item.Content, 60000))})
+	if safeContent != "" {
+		v.Sections = append(v.Sections, wire.Section{Title: t.content, Items: textComponents(clipText(safeContent, 60000))})
 	} else {
 		v.Sections = append(v.Sections, wire.Section{Title: t.content, Items: []wire.Component{{Type: wire.ComponentText, Text: t.noContent, Style: wire.TextStyleSecondary}}})
 	}

@@ -1,19 +1,27 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
-	"unicode"
 )
 
 type tool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"input_schema"`
+}
+
+type listArgs struct {
+	View      string `json:"view"`
+	Query     string `json:"query"`
+	PageToken string `json:"page_token"`
+}
+
+type getArgs struct {
+	MemoID string `json:"memo_id"`
 }
 
 var memoSchema = map[string]any{"type": "string", "minLength": 1, "maxLength": 80}
@@ -38,70 +46,57 @@ var actionTools = []tool{
 }
 
 func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
-	}
-	if dec.More() {
-		return errors.New("invalid arguments: trailing JSON value")
-	}
-	return nil
-}
-
-func validContent(content string) error {
-	if strings.TrimSpace(content) == "" || len([]rune(content)) > 10000 {
-		return errors.New("note content must be nonempty and at most 10000 characters")
-	}
-	for _, r := range content {
-		if r == 0 || unicode.IsControl(r) && r != '\n' && r != '\t' {
-			return errors.New("note content contains unsupported control characters")
-		}
-	}
-	return nil
+	return decodeStrictObject(raw, out, strictJSONOpts{
+		maxBytes:        maxJSONInputBytes,
+		allowNull:       true,
+		allowUnknown:    false,
+		caseFoldTopKeys: true,
+	})
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	var in struct {
-		View      string `json:"view"`
-		Query     string `json:"query"`
-		PageToken string `json:"page_token"`
-		MemoID    string `json:"memo_id"`
-	}
-	if err := decode(raw, &in); err != nil {
-		return "", err
-	}
+	snap := a.snapshot()
 	switch name {
 	case "memos_list":
+		var in listArgs
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
 		if in.View == "" {
 			in.View = "recent"
 		}
-		page, err := a.client.memos(ctx, a.creator, in.View, in.Query, in.PageToken)
-		a.record(err)
+		page, err := snap.client.memos(ctx, snap.creator, in.View, in.Query, in.PageToken)
+		a.recordFor(snap.gen, err)
 		if err != nil {
 			return "", err
 		}
 		var b strings.Builder
+		shown := 0
 		for _, item := range page.Memos {
+			if memoID(item.Name) == "" || snap.creator == "" || item.Creator != snap.creator {
+				continue
+			}
 			b.WriteString(formatMemo(item, false))
+			shown++
 		}
-		if len(page.Memos) == 0 {
+		if shown == 0 {
 			b.WriteString("No notes in this view.\n")
 		}
-		if page.NextPageToken != "" {
+		if page.NextPageToken != "" && validPageToken(page.NextPageToken) == nil {
 			fmt.Fprintf(&b, "Next page token: %s\n", page.NextPageToken)
 		}
 		return clipText(b.String(), 90000), nil
 	case "memos_get":
-		item, err := a.client.memo(ctx, in.MemoID)
-		a.record(err)
+		var in getArgs
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		item, err := snap.client.memo(ctx, in.MemoID)
+		a.recordFor(snap.gen, err)
 		if err != nil {
 			return "", err
 		}
-		if item.Creator != "" && item.Creator != a.creator {
+		if snap.creator == "" || item.Creator != snap.creator {
 			return "", errors.New("this memo belongs to another user; use Memos directly rather than editing it here")
 		}
 		return clipText(formatMemo(item, true), 90000), nil
@@ -122,9 +117,16 @@ func memoID(name string) string {
 
 func formatMemo(item memo, detail bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "- Memo %s: %s\n  Pinned: %v | state: %s | visibility: %s | updated: %s\n", item.Name, clipText(item.Snippet, 500), item.Pinned, item.State, item.Visibility, item.UpdateTime)
+	fmt.Fprintf(&b, "- Memo %s: %s\n  Pinned: %v | state: %s | visibility: %s | updated: %s\n",
+		sanitizeSingleLine(clipText(item.Name, 160)),
+		sanitizeSingleLine(clipText(item.Snippet, 500)),
+		item.Pinned,
+		sanitizeSingleLine(clipText(item.State, 64)),
+		sanitizeSingleLine(clipText(item.Visibility, 64)),
+		sanitizeSingleLine(clipText(item.UpdateTime, 100)),
+	)
 	if detail {
-		b.WriteString("\nMarkdown content:\n" + clipText(item.Content, 60000) + "\n")
+		b.WriteString("\nMarkdown content:\n" + clipText(sanitizeMultiline(item.Content), 60000) + "\n")
 	}
 	return b.String()
 }

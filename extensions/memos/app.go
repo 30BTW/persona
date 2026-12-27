@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -25,13 +24,57 @@ type app struct {
 	receipts *writeStore
 	lastOK   time.Time
 	lastErr  error
+	gen      uint64
+}
+
+type appSnapshot struct {
+	client   *client
+	username string
+	creator  string
+	hub      hubNotifier
+	receipts *writeStore
+	gen      uint64
+}
+
+type connectorParams struct {
+	Contribution string          `json:"contribution"`
+	Name         string          `json:"name"`
+	Args         json.RawMessage `json:"args"`
+	RequestID    string          `json:"request_id"`
 }
 
 type hubNotifier interface{ Invalidate(string) error }
 
 func newApp() *app { return &app{client: newClient("", ""), receipts: newWriteStore("")} }
 
+func (a *app) snapshot() appSnapshot {
+	if a == nil {
+		return appSnapshot{client: newClient("", ""), receipts: newWriteStore("")}
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	cli := a.client
+	if cli == nil {
+		cli = newClient("", "")
+	}
+	receipts := a.receipts
+	if receipts == nil {
+		receipts = newWriteStore("")
+	}
+	return appSnapshot{
+		client:   cli,
+		username: a.username,
+		creator:  a.creator,
+		hub:      a.hub,
+		receipts: receipts,
+		gen:      a.gen,
+	}
+}
+
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if a == nil || in == nil {
+		return nil, errors.New("missing init parameters")
+	}
 	var cfg struct {
 		InstanceURL string `json:"instance_url"`
 		Username    string `json:"username"`
@@ -39,7 +82,20 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	if err := in.Config(&cfg); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(cfg.InstanceURL) == "" && strings.TrimSpace(cfg.Username) == "" && strings.TrimSpace(in.Secrets["access_token"]) == "" {
+	token := in.Secrets["access_token"]
+	if strings.TrimSpace(cfg.InstanceURL) == "" && strings.TrimSpace(cfg.Username) == "" && strings.TrimSpace(token) == "" {
+		a.mu.Lock()
+		old := a.client
+		a.client = newClient("", "")
+		a.username = ""
+		a.creator = ""
+		a.hub = hub
+		a.receipts = newWriteStore("")
+		a.lastOK = time.Time{}
+		a.lastErr = nil
+		a.gen++
+		a.mu.Unlock()
+		old.closeIdleConnections()
 		return nil, nil
 	}
 	base, err := instanceURL(cfg.InstanceURL)
@@ -49,37 +105,40 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	if err := validUsername(cfg.Username); err != nil {
 		return nil, err
 	}
+	if err := validAccessToken(token); err != nil {
+		return nil, err
+	}
 	store, err := openWriteStore(in.Info().DataDir)
 	if err != nil {
 		return nil, err
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.client, a.username, a.creator, a.hub, a.receipts = newClient(base, in.Secrets["access_token"]), cfg.Username, "users/"+cfg.Username, hub, store
+	old := a.client
+	a.client = newClient(base, token)
+	a.username = cfg.Username
+	a.creator = "users/" + cfg.Username
+	a.hub = hub
+	a.receipts = store
+	a.lastOK = time.Time{}
+	a.lastErr = nil
+	a.gen++
+	a.mu.Unlock()
+	old.closeIdleConnections()
 	return nil, nil
 }
 
-func instanceURL(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("Memos instance URL must be a clean absolute address")
+func (a *app) recordFor(gen uint64, err error) {
+	if a == nil {
+		return
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1")) {
-		return "", errors.New("Memos requires HTTPS except on the local machine")
+	if err != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errNotFound) || isInputError(err)) {
+		return
 	}
-	return strings.TrimRight(u.String(), "/"), nil
-}
-
-func validUsername(value string) error {
-	if len(value) == 0 || len(value) > 80 || strings.TrimSpace(value) != value || strings.ContainsAny(value, "\x00\r\n/\"'") {
-		return errors.New("Memos username must be a single account name without slashes or quotes")
-	}
-	return nil
-}
-
-func (a *app) record(err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.gen != gen {
+		return
+	}
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
 	} else {
@@ -88,39 +147,46 @@ func (a *app) record(err error) {
 }
 
 func (a *app) status() map[string]any {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
 	state := "ok"
-	if a.client.token == "" || a.username == "" {
+	var lastErr error
+	var lastOK time.Time
+	if a == nil {
 		state = "not_configured"
+	} else {
+		a.mu.RLock()
+		if a.client == nil || a.client.base == "" || a.client.token == "" || a.username == "" {
+			state = "not_configured"
+		}
+		lastErr, lastOK = a.lastErr, a.lastOK
+		a.mu.RUnlock()
 	}
 	out := map[string]any{"state": state, "account": "Memos 个人笔记"}
-	if a.lastErr != nil {
-		out["error"] = clipText(a.lastErr.Error(), 200)
+	if lastErr != nil {
+		out["error"] = clipText(sanitizeSingleLine(lastErr.Error()), 200)
 		switch {
-		case errors.Is(a.lastErr, errToken):
+		case errors.Is(lastErr, errToken):
 			out["state"] = "not_signed_in"
-		case errors.Is(a.lastErr, errRateLimited):
+		case errors.Is(lastErr, errRateLimited):
 			out["state"] = "rate_limited"
 		case state == "ok":
 			out["state"] = "error"
 		}
 	}
-	if !a.lastOK.IsZero() {
-		out["last_sync"] = a.lastOK
+	if !lastOK.IsZero() {
+		out["last_sync"] = lastOK
 	}
 	return out
 }
 
 func (a *app) connector(ctx context.Context, method string, raw json.RawMessage) (any, error) {
-	var in struct {
-		Contribution string          `json:"contribution"`
-		Name         string          `json:"name"`
-		Args         json.RawMessage `json:"args"`
-		RequestID    string          `json:"request_id"`
-	}
+	var in connectorParams
 	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
+		if err := decodeStrictObject(raw, &in, strictJSONOpts{
+			maxBytes:        maxJSONInputBytes,
+			allowNull:       true,
+			allowUnknown:    true,
+			caseFoldTopKeys: true,
+		}); err != nil {
 			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 		}
 	}
@@ -145,8 +211,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "actions.describe":
 		return describeAction(in.Name, in.Args)
 	case "actions.do":
-		if len(in.RequestID) == 0 || len(in.RequestID) > 128 || strings.TrimSpace(in.RequestID) == "" {
-			return nil, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
+		if err := validRequestID(in.RequestID); err != nil {
+			return nil, err
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()

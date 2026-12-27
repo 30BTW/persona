@@ -54,7 +54,7 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 			return nil, err
 		}
 		if in.Pinned == nil {
-			return nil, errors.New("pinned must be true or false")
+			return nil, inputError{msg: "pinned must be true or false"}
 		}
 		summary = fmt.Sprintf("Set pinned=%v for Memos note %s", *in.Pinned, in.MemoID)
 	default:
@@ -63,43 +63,55 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 	return map[string]any{"action": map[string]any{"name": name, "visible": "owner"}, "summary": summary}, nil
 }
 
-func (a *app) doAction(ctx context.Context, requestID, name string, raw json.RawMessage) (map[string]any, error) {
+func (a *app) doActionText(ctx context.Context, requestID, name string, raw json.RawMessage) (string, error) {
+	if err := validRequestID(requestID); err != nil {
+		return "", err
+	}
+	snap := a.snapshot()
 	var keyArgs any
+	var preflight func() error
 	var fn func() (string, error)
 	switch name {
 	case "memos_create":
 		var in createArgs
 		if err := decode(raw, &in); err != nil {
-			return nil, err
+			return "", err
 		}
 		if err := validContent(in.Content); err != nil {
-			return nil, err
+			return "", err
 		}
 		keyArgs = in
 		fn = func() (string, error) {
-			item, err := a.client.create(ctx, in.Content)
+			item, err := snap.client.create(ctx, in.Content)
+			a.recordFor(snap.gen, err)
 			if err != nil {
 				return "", err
 			}
-			return "Created private Memos note " + item.Name, nil
+			noteName := sanitizeSingleLine(clipText(item.Name, 160))
+			if noteName == "" {
+				return "Created private Memos note", nil
+			}
+			return "Created private Memos note " + noteName, nil
 		}
 	case "memos_update":
 		var in updateArgs
 		if err := decode(raw, &in); err != nil {
-			return nil, err
+			return "", err
 		}
 		if err := validMemoID(in.MemoID); err != nil {
-			return nil, err
+			return "", err
 		}
 		if err := validContent(in.Content); err != nil {
-			return nil, err
-		}
-		if err := a.checkOwner(ctx, in.MemoID); err != nil {
-			return nil, err
+			return "", err
 		}
 		keyArgs = in
+		preflight = func() error {
+			return a.checkOwnerFor(ctx, snap, in.MemoID)
+		}
 		fn = func() (string, error) {
-			if _, err := a.client.updateContent(ctx, in.MemoID, in.Content); err != nil {
+			_, err := snap.client.updateContent(ctx, in.MemoID, in.Content)
+			a.recordFor(snap.gen, err)
+			if err != nil {
 				return "", err
 			}
 			return "Updated Memos note " + in.MemoID, nil
@@ -107,46 +119,59 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 	case "memos_toggle_pin":
 		var in pinArgs
 		if err := decode(raw, &in); err != nil {
-			return nil, err
+			return "", err
 		}
 		if err := validMemoID(in.MemoID); err != nil {
-			return nil, err
+			return "", err
 		}
 		if in.Pinned == nil {
-			return nil, errors.New("pinned must be true or false")
-		}
-		if err := a.checkOwner(ctx, in.MemoID); err != nil {
-			return nil, err
+			return "", inputError{msg: "pinned must be true or false"}
 		}
 		pinned := *in.Pinned
 		keyArgs = in
+		preflight = func() error {
+			return a.checkOwnerFor(ctx, snap, in.MemoID)
+		}
 		fn = func() (string, error) {
-			if _, err := a.client.updatePinned(ctx, in.MemoID, pinned); err != nil {
+			_, err := snap.client.updatePinned(ctx, in.MemoID, pinned)
+			a.recordFor(snap.gen, err)
+			if err != nil {
 				return "", err
 			}
 			return fmt.Sprintf("Set pinned=%v for Memos note %s", pinned, in.MemoID), nil
 		}
 	default:
-		return nil, fmt.Errorf("unknown action %q", name)
+		return "", fmt.Errorf("unknown action %q", name)
 	}
-	keyData, _ := json.Marshal(keyArgs)
-	text, err := a.receipts.commit(requestID, name+":"+string(keyData), fn)
+	keyData, err := json.Marshal(keyArgs)
+	if err != nil {
+		return "", err
+	}
+	text, replayed, err := snap.receipts.commit(ctx, requestID, name+":"+string(keyData), preflight, fn)
+	if err != nil {
+		return "", err
+	}
+	if !replayed && snap.hub != nil {
+		_ = snap.hub.Invalidate(pageUI)
+	}
+	return text, nil
+}
+
+func (a *app) doAction(ctx context.Context, requestID, name string, raw json.RawMessage) (map[string]any, error) {
+	text, err := a.doActionText(ctx, requestID, name, raw)
 	if err != nil {
 		return nil, err
-	}
-	a.record(nil)
-	if a.hub != nil {
-		_ = a.hub.Invalidate(pageUI)
 	}
 	return map[string]any{"text": text}, nil
 }
 
-func (a *app) checkOwner(ctx context.Context, id string) error {
-	item, err := a.client.memo(ctx, id)
+func (a *app) checkOwnerFor(ctx context.Context, snap appSnapshot, id string) error {
+	item, err := snap.client.memo(ctx, id)
+	a.recordFor(snap.gen, err)
 	if err != nil {
 		return err
 	}
-	if item.Creator != a.creator {
+	if snap.creator == "" || item.Creator != snap.creator {
 		return errors.New("this memo does not belong to the configured Memos user; no change was made")
 	}
 	return nil
