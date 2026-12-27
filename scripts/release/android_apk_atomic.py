@@ -54,23 +54,43 @@ def gzip_copy(apk, sha256):
     is checked to decode to the APK and flushed before publish() renames it into place.
     """
     copy = apk.with_name(apk.name + ".gz")
-    with apk.open("rb") as source, copy.open("wb") as raw:
-        # No name and a fixed time in the header: the same APK always gives the same bytes.
-        with gzip.GzipFile(filename="", mode="wb", compresslevel=6, fileobj=raw, mtime=0) as packed:
-            for chunk in iter(lambda: source.read(1024 * 1024), b""):
-                packed.write(chunk)
-        raw.flush()
-        os.fsync(raw.fileno())
-    decoded = hashlib.sha256()
+    if copy.is_symlink() or (copy.exists() and not copy.is_file()):
+        raise ValueError("staged gzip path is not a regular file")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    created = False
     try:
-        with gzip.open(copy, "rb") as unpacked:
-            for chunk in iter(lambda: unpacked.read(1024 * 1024), b""):
-                decoded.update(chunk)
-    except (EOFError, zlib.error) as error:
-        raise ValueError("gzip copy does not decode to the APK") from error
-    if decoded.hexdigest() != sha256:
-        raise ValueError("gzip copy does not decode to the APK")
-    return copy
+        with apk.open("rb") as source:
+            fd = os.open(copy, flags, 0o644)
+            created = True
+            try:
+                raw = os.fdopen(fd, "wb")
+            except BaseException:
+                os.close(fd)
+                raise
+            with raw:
+                # No name and a fixed time in the header: the same APK always gives the same bytes.
+                with gzip.GzipFile(filename="", mode="wb", compresslevel=6, fileobj=raw, mtime=0) as packed:
+                    for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                        packed.write(chunk)
+                raw.flush()
+                os.fsync(raw.fileno())
+        decoded = hashlib.sha256()
+        try:
+            with gzip.open(copy, "rb") as unpacked:
+                for chunk in iter(lambda: unpacked.read(1024 * 1024), b""):
+                    decoded.update(chunk)
+        except (EOFError, zlib.error) as error:
+            raise ValueError("gzip copy does not decode to the APK") from error
+        if decoded.hexdigest() != sha256:
+            raise ValueError("gzip copy does not decode to the APK")
+        return copy
+    except BaseException:
+        if created:
+            try:
+                copy.unlink()
+            except OSError:
+                pass
+        raise
 
 
 def sync_directory(directory):
@@ -97,6 +117,8 @@ def publish(directory, stage):
     with (directory / ".publish.lock").open("a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         manifest = directory / "latest.json"
+        if manifest.is_symlink() or (manifest.exists() and not manifest.is_file()):
+            raise ValueError("published manifest is not a regular file")
         if manifest.exists():
             current = json.loads(manifest.read_text())
             validate_release(current)
