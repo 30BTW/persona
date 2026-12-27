@@ -711,3 +711,429 @@ test("annotation composer focuses textarea only after screenshot capture unhides
 
   world.__personaStopAnnotation();
 });
+
+function createCaptureConcurrencyHarness() {
+  const docListeners = new Map();
+  let shadowRef = null;
+  let currentEl = null;
+  let captureId = 0;
+  const delayTimers = [];
+  const pendingRpcs = [];
+  let sendCount = 0;
+  let focusEvents = [];
+  let activeAnnotationHost = null;
+
+  function makeNode(tag) {
+    const children = [];
+    const classes = new Set();
+    const nodeListeners = new Map();
+    const styleProps = new Map();
+    const attrs = new Map();
+    const node = {
+      tagName: tag.toUpperCase(),
+      className: "",
+      isConnected: true,
+      hidden: false,
+      disabled: false,
+      value: "",
+      textContent: "",
+      offsetWidth: 320,
+      offsetHeight: 220,
+      style: {
+        setProperty(k, v) { styleProps.set(k, v); },
+        getPropertyValue(k) { return styleProps.get(k) || ""; },
+        removeProperty(k) { styleProps.delete(k); },
+      },
+      classList: {
+        add(...names) { for (const n of names) classes.add(n); },
+        remove(...names) { for (const n of names) classes.delete(n); },
+        contains(n) { return classes.has(n); },
+        toggle(n, force) { const on = force === undefined ? !classes.has(n) : Boolean(force); if (on) classes.add(n); else classes.delete(n); return on; },
+      },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      addEventListener(type, fn) { nodeListeners.set(type, fn); },
+      dispatch(type, ev = {}) { nodeListeners.get(type)?.(ev); },
+      contains(target) { return target === node || children.some((c) => c.contains?.(target)); },
+      remove() {
+        this.isConnected = false;
+        if (this.parentNode?._children) {
+          const idx = this.parentNode._children.indexOf(this);
+          if (idx >= 0) this.parentNode._children.splice(idx, 1);
+        }
+        if (activeAnnotationHost === this) activeAnnotationHost = null;
+      },
+      children,
+      _children: children,
+      append(...items) { for (const item of items) { item.parentNode = node; children.push(item); } },
+      appendChild(item) { item.parentNode = node; children.push(item); return item; },
+      insertBefore(item) { item.parentNode = node; children.unshift(item); return item; },
+      replaceChildren(...items) {
+        children.length = 0;
+        for (const item of items) { item.parentNode = node; children.push(item); }
+      },
+      focus() {
+        if (tag === "textarea") {
+          const hidden = activeAnnotationHost?.style.getPropertyValue("visibility") === "hidden";
+          focusEvents.push({ visible: !hidden });
+        }
+      },
+      matches() { return false; },
+      querySelector(sel) {
+        if (node._innerParts?.has(sel)) return node._innerParts.get(sel);
+        const matchNode = (n) => sel.startsWith(".") ? n.className.split(/\s+/).includes(sel.slice(1)) : n.tagName.toLowerCase() === sel.toLowerCase();
+        for (const c of children) {
+          if (matchNode(c)) return c;
+          const nested = c.querySelector?.(sel);
+          if (nested) return nested;
+        }
+        return null;
+      },
+      querySelectorAll() { return []; },
+      attachShadow() {
+        const s = makeNode("shadow");
+        this.shadow = s;
+        if (this.id === "persona-annotation-host") {
+          activeAnnotationHost = this;
+          shadowRef = s;
+        }
+        return s;
+      },
+    };
+    Object.defineProperty(node, "innerHTML", {
+      set() {
+        node._innerParts = new Map([
+          ["h4", makeNode("h4")],
+          [".meta", makeNode("div")],
+          ["textarea", makeNode("textarea")],
+          [".destination", makeNode("div")],
+          [".err", makeNode("div")],
+          [".cancel", makeNode("button")],
+          [".draft", makeNode("button")],
+          [".send", makeNode("button")],
+        ]);
+        node._innerParts.get(".err").hidden = true;
+      },
+      get() { return ""; },
+    });
+    return node;
+  }
+
+  const docEl = makeNode("html");
+  const document = {
+    hidden: false, visibilityState: "visible", title: "Test", documentElement: docEl,
+    elementFromPoint: () => currentEl,
+    addEventListener(type, fn) { docListeners.set(type, fn); },
+    removeEventListener(type, fn) { if (docListeners.get(type) === fn) docListeners.delete(type); },
+    createElement(tag) {
+      if (tag === "canvas") return { width: 0, height: 0, getContext: () => ({ drawImage() {} }), toDataURL: () => "data:image/jpeg;base64,AA" };
+      return makeNode(tag);
+    },
+  };
+  class FakeImage {
+    set src(_v) { this.width = 1000; this.height = 700; queueMicrotask(() => this.onload?.()); }
+  }
+  const location = { href: "https://example.com/page-a" };
+  const world = vm.createContext({
+    document, Image: FakeImage, URL,
+    DOMRect: class { constructor(x, y, width, height) { Object.assign(this, { x, y, width, height }); } },
+    location, innerWidth: 1000, innerHeight: 700, scrollX: 0, scrollY: 0, devicePixelRatio: 1,
+    scrollTo() {}, addEventListener() {}, removeEventListener() {},
+    setTimeout(fn, ms = 0) {
+      const entry = { fn, ms, cancelled: false, fired: false };
+      if (ms < 500) delayTimers.push(entry);
+      return entry;
+    },
+    clearTimeout(entry) { if (entry) entry.cancelled = true; },
+    chrome: {
+      i18n: { getMessage: (k) => k, getUILanguage: () => "en" },
+      runtime: {
+        id: "test-ext",
+        onMessage: { addListener() {} },
+        sendMessage(msg, cb) {
+          if (msg?.type === "persona.captureScreenshot") {
+            const rpc = { id: ++captureId, cb, settled: false };
+            pendingRpcs.push(rpc);
+            return;
+          }
+          if (typeof cb === "function") cb({ ok: true });
+          return Promise.resolve({ ok: true });
+        },
+      },
+    },
+    PersonaExtensionTheme: { apply() {} },
+    PersonaDestinationPicker: {
+      css: "",
+      create: () => ({ section: makeNode("div"), setSelected() {}, setDisabled() {}, dispose() {} }),
+    },
+    __personaAnnotationSent() {},
+  });
+  world.globalThis = world;
+  world.window = world;
+  for (const script of ["lib/compatibility.js", "lib/annotation-logic.js", "lib/draft-queue.js", "annotation-mode.js"]) {
+    vm.runInContext(read(script), world, { filename: script });
+  }
+
+  // Wrap PersonaDrafts.sender so tests can count annotation sends deterministically.
+  world.PersonaDrafts.sender = () => ({
+    locked: () => false,
+    send: async () => { sendCount += 1; return { ok: true }; },
+  });
+
+  // Seed one draft so the real PersonaDrafts host element exists on the page.
+  assert.equal(world.PersonaDrafts.add({ kind: "element", comment: "existing" }, { rect: () => ({ x: 10, y: 10, width: 20, height: 20 }) }), "");
+  const draftHost = docEl._children.find((c) => c.getAttribute("data-persona-role") === "annotation-drafts");
+  assert.ok(draftHost, "draft host should be mounted");
+
+  const makeTarget = (id, rect) => ({
+    nodeType: 1, tagName: "DIV", id, isConnected: true, classList: [],
+    getAttribute: () => null, innerText: id,
+    getBoundingClientRect: () => rect,
+  });
+
+  const clickTarget = (el) => {
+    currentEl = el;
+    docListeners.get("mouseup")({
+      button: 0, clientX: 50, clientY: 50, shiftKey: false,
+      composedPath: () => [], preventDefault() {}, stopPropagation() {},
+    });
+  };
+
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 6; i++) await new Promise(setImmediate);
+  };
+
+  return {
+    world, location, draftHost, delayTimers, pendingRpcs, makeTarget, clickTarget, flushMicrotasks,
+    getAnnotationHost: () => activeAnnotationHost,
+    getShadow: () => shadowRef,
+    getSendCount: () => sendCount,
+    getFocusEvents: () => focusEvents,
+    resetFocusEvents: () => { focusEvents = []; },
+  };
+}
+
+test("overlapping captureAndCompose skips stale screenshot RPC, preserves hidden overlays, and restores drafts immediately on stop", async () => {
+  const h = createCaptureConcurrencyHarness();
+  const elA = h.makeTarget("el-a", { x: 20, y: 30, width: 120, height: 40 });
+  const elB = h.makeTarget("el-b", { x: 200, y: 130, width: 120, height: 40 });
+  const elC = h.makeTarget("el-c", { x: 300, y: 230, width: 120, height: 40 });
+
+  assert.equal(h.world.__personaStartAnnotation(), true);
+  // Capture 1 starts; Capture 2 supersedes Capture 1 during its 60ms settle delay.
+  h.clickTarget(elA);
+  const timer1 = h.delayTimers[0];
+  h.clickTarget(elB);
+  const timer2 = h.delayTimers[1];
+  assert.equal(h.getAnnotationHost().style.getPropertyValue("visibility"), "hidden");
+  assert.equal(h.draftHost.style.getPropertyValue("visibility"), "hidden");
+
+  // Firing superseded Capture 1's 60ms timer must NOT issue a stale RPC and must NOT unhide either host.
+  timer1.fired = true;
+  timer1.fn();
+  await h.flushMicrotasks();
+  assert.equal(h.pendingRpcs.length, 0, "superseded capture must not send persona.captureScreenshot");
+  assert.equal(h.getAnnotationHost().style.getPropertyValue("visibility"), "hidden", "annotation host must stay hidden for active Capture 2");
+  assert.equal(h.draftHost.style.getPropertyValue("visibility"), "hidden", "draft host must stay hidden for active Capture 2");
+
+  // Now Capture 2 enters persona.captureScreenshot; Capture 3 supersedes it while Capture 2's RPC is still in flight.
+  timer2.fired = true;
+  timer2.fn();
+  await h.flushMicrotasks();
+  assert.equal(h.pendingRpcs.length, 1);
+  const rpc2 = h.pendingRpcs[0];
+
+  h.clickTarget(elC);
+  const timer3 = h.delayTimers[2];
+  timer3.fired = true;
+  timer3.fn();
+  await h.flushMicrotasks();
+  assert.equal(h.pendingRpcs.length, 2);
+  const rpc3 = h.pendingRpcs[1];
+
+  // Capture 3 completes BEFORE Capture 2's slow RPC resolves: overlays must unhide immediately and focus textarea.
+  h.resetFocusEvents();
+  rpc3.settled = true;
+  rpc3.cb({ ok: true, dataUrl: "data:image/png;base64,C" });
+  await h.flushMicrotasks();
+  assert.equal(h.getAnnotationHost().style.getPropertyValue("visibility"), "");
+  assert.equal(h.draftHost.style.getPropertyValue("visibility"), "");
+  assert.deepEqual(h.getFocusEvents(), [{ visible: true }]);
+
+  // Late completion of superseded rpc2 must be a no-op.
+  rpc2.settled = true;
+  rpc2.cb({ ok: true, dataUrl: "data:image/png;base64,B" });
+  await h.flushMicrotasks();
+  assert.equal(h.getAnnotationHost().style.getPropertyValue("visibility"), "");
+  assert.equal(h.draftHost.style.getPropertyValue("visibility"), "");
+
+  // Stopping annotation mode while a capture RPC is still pending must unhide drafts immediately.
+  h.clickTarget(elA);
+  const timer4 = h.delayTimers[3];
+  timer4.fired = true;
+  timer4.fn();
+  await h.flushMicrotasks();
+  assert.equal(h.draftHost.style.getPropertyValue("visibility"), "hidden");
+  h.world.__personaStopAnnotation();
+  assert.equal(h.draftHost.style.getPropertyValue("visibility"), "", "stopAnnotation must restore draft visibility immediately");
+});
+
+test("bounded seeded state-machine model: annotation capture interleavings maintain visibility and RPC invariants", async () => {
+  const mulberry32 = (seed) => {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+
+  for (const seed of [101, 202, 303, 404]) {
+    const rand = mulberry32(seed);
+    const h = createCaptureConcurrencyHarness();
+    const visibleTarget = h.makeTarget("vis", { x: 10, y: 10, width: 100, height: 50 });
+    const emptyTarget = h.makeTarget("empty", { x: 10, y: 10, width: 0, height: 0 });
+    let active = false;
+    let latestCaptureId = 0;
+    // Track state of each logical capture: { id, phase: 'delay'|'rpc'|'done', rpcObj }
+    let latest = null;
+    const timersMeta = [];
+    const rpcsMeta = [];
+
+    const checkInvariants = (step) => {
+      const expectHidden = active && latest !== null && latest.phase !== "done";
+      const expectedVis = expectHidden ? "hidden" : "";
+      assert.equal(
+        h.draftHost.style.getPropertyValue("visibility"),
+        expectedVis,
+        `seed=${seed} step=${step}: draftHost visibility mismatch`,
+      );
+      if (active) {
+        assert.equal(
+          h.getAnnotationHost().style.getPropertyValue("visibility"),
+          expectedVis,
+          `seed=${seed} step=${step}: annotationHost visibility mismatch`,
+        );
+      }
+    };
+
+    for (let step = 0; step < 35; step++) {
+      const pick = rand();
+      const pendingDelay = timersMeta.filter((m) => !m.fired);
+      const pendingRpc = rpcsMeta.filter((m) => !m.settled);
+
+      if (!active) {
+        assert.equal(h.world.__personaStartAnnotation(), true);
+        active = true;
+        latest = null;
+      } else if (pick < 0.25) {
+        // Trigger a new capture with a visible crop rect.
+        const beforeTimers = h.delayTimers.length;
+        h.clickTarget(visibleTarget);
+        assert.equal(h.delayTimers.length, beforeTimers + 1);
+        const cap = { id: ++latestCaptureId, phase: "delay" };
+        latest = cap;
+        timersMeta.push({ entry: h.delayTimers[beforeTimers], cap, fired: false });
+      } else if (pick < 0.38) {
+        // Trigger a capture with a 0x0 rect (no screenshot).
+        h.clickTarget(emptyTarget);
+        latest = { id: ++latestCaptureId, phase: "done" };
+      } else if (pick < 0.62 && pendingDelay.length > 0) {
+        const idx = Math.floor(rand() * pendingDelay.length);
+        const item = pendingDelay[idx];
+        item.fired = true;
+        const rpcsBefore = h.pendingRpcs.length;
+        item.entry.fired = true;
+        item.entry.fn();
+        await h.flushMicrotasks();
+        const isCurrent = active && latest && latest.id === item.cap.id;
+        if (isCurrent) {
+          assert.equal(h.pendingRpcs.length, rpcsBefore + 1, `seed=${seed} step=${step}: active capture must send RPC`);
+          item.cap.phase = "rpc";
+          rpcsMeta.push({ rpc: h.pendingRpcs[rpcsBefore], cap: item.cap, settled: false });
+        } else {
+          assert.equal(h.pendingRpcs.length, rpcsBefore, `seed=${seed} step=${step}: superseded capture must not send RPC`);
+          item.cap.phase = "done";
+        }
+      } else if (pick < 0.85 && pendingRpc.length > 0) {
+        const idx = Math.floor(rand() * pendingRpc.length);
+        const item = pendingRpc[idx];
+        item.settled = true;
+        item.rpc.settled = true;
+        item.rpc.cb(rand() < 0.8 ? { ok: true, dataUrl: "data:image/png;base64,OK" } : { ok: false });
+        await h.flushMicrotasks();
+        item.cap.phase = "done";
+      } else {
+        h.world.__personaStopAnnotation();
+        active = false;
+        latest = null;
+      }
+      checkInvariants(step);
+    }
+
+    // Drain any remaining timers/RPCs after stop and verify no stray visibility corruption.
+    h.world.__personaStopAnnotation();
+    active = false;
+    latest = null;
+    for (const item of timersMeta) {
+      if (!item.fired) { item.fired = true; item.entry.fn(); }
+    }
+    await h.flushMicrotasks();
+    for (const item of rpcsMeta) {
+      if (!item.settled) { item.settled = true; item.rpc.cb({ ok: true, dataUrl: "data:image/png;base64,LATE" }); }
+    }
+    await h.flushMicrotasks();
+    checkInvariants("drain");
+  }
+});
+
+test("SPA navigation before or during annotation submit keeps textarea enabled and shows an error instead of wedging", async () => {
+  const h = createCaptureConcurrencyHarness();
+  const el = h.makeTarget("el-nav", { x: 20, y: 30, width: 120, height: 40 });
+  assert.equal(h.world.__personaStartAnnotation(), true);
+  h.clickTarget(el);
+
+  const composer1 = h.getShadow().querySelector(".composer");
+  const ta1 = composer1.querySelector("textarea");
+  const sendBtn1 = composer1.querySelector(".send");
+  const addBtn1 = composer1.querySelector(".draft");
+  const err1 = composer1.querySelector(".err");
+  ta1.value = "important note to keep";
+
+  // Click Send while shotPromise is still awaiting its delay timer, then navigate via SPA.
+  sendBtn1.dispatch("click", { isTrusted: true });
+  assert.equal(ta1.disabled, true);
+  h.location.href = "https://example.com/page-b";
+
+  // Finish the pending capture delay; shotPromise resolves null due to URL change.
+  h.delayTimers[0].fired = true;
+  h.delayTimers[0].fn();
+  await h.flushMicrotasks();
+
+  assert.equal(h.getSendCount(), 0, "must not send annotation after SPA navigation");
+  assert.equal(ta1.disabled, false, "textarea must be re-enabled so the user can copy their note");
+  assert.equal(sendBtn1.disabled, true);
+  assert.equal(addBtn1.disabled, true);
+  assert.equal(err1.hidden, false, "error banner must explain why sending stopped");
+  assert.ok(err1.textContent.length > 0);
+
+  // Also test clicking Send/Add after SPA navigation has already occurred.
+  h.clickTarget(el);
+  const composer2 = h.getShadow().querySelector(".composer");
+  const ta2 = composer2.querySelector("textarea");
+  const addBtn2 = composer2.querySelector(".draft");
+  const sendBtn2 = composer2.querySelector(".send");
+  const err2 = composer2.querySelector(".err");
+  h.location.href = "https://example.com/page-c";
+  addBtn2.dispatch("click", { isTrusted: true });
+  assert.equal(ta2.disabled, false);
+  assert.equal(sendBtn2.disabled, true);
+  assert.equal(addBtn2.disabled, true);
+  assert.equal(err2.hidden, false);
+  assert.ok(err2.textContent.length > 0);
+
+  h.world.__personaStopAnnotation();
+});

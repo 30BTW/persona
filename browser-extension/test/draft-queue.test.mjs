@@ -183,6 +183,77 @@ test("draft-queue DOM markers place unionRect element anchors accurately and hid
   assert.equal(markerBox.children[0].hidden, true);
 });
 
+test("draft-queue hideForCapture ref-counts overlapping captures and makes restore callbacks idempotent", async () => {
+  const { readFileSync } = await import("node:fs");
+  const vm = await import("node:vm");
+  const makeEl = (tag) => {
+    const props = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: "",
+      hidden: false,
+      disabled: false,
+      textContent: "",
+      style: {
+        setProperty(k, v) { props.set(k, v); },
+        getPropertyValue(k) { return props.get(k) || ""; },
+        removeProperty(k) { props.delete(k); },
+      },
+      children: [],
+      attrs: {},
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      addEventListener() {},
+      append(...nodes) { this.children.push(...nodes); },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      attachShadow() {
+        const root = {
+          children: [],
+          append(...nodes) { this.children.push(...nodes); },
+        };
+        this.shadow = root;
+        return root;
+      },
+    };
+    return el;
+  };
+  const docEl = makeEl("html");
+  const document = { hidden: false, documentElement: docEl, createElement: makeEl };
+  const sandbox = {
+    document,
+    innerWidth: 1280,
+    innerHeight: 800,
+    addEventListener() {},
+    chrome: {
+      i18n: { getMessage: (k) => k, getUILanguage: () => "en" },
+      runtime: { id: "ext-id", onMessage: { addListener() {} }, sendMessage: async () => ({ ok: true }) },
+    },
+    PersonaExtensionTheme: { apply() {} },
+    PersonaDestinationPicker: {
+      css: "",
+      create: () => ({ section: makeEl("div"), setSelected() {}, setDisabled() {}, dispose() {} }),
+    },
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(readFileSync(new URL("../lib/draft-queue.js", import.meta.url), "utf8"), sandbox);
+
+  assert.equal(sandbox.PersonaDrafts.add({ kind: "element", comment: "first" }, { rect: () => ({ x: 10, y: 10, width: 20, height: 20 }) }), "");
+  const draftHost = docEl.children[0];
+  assert.equal(draftHost.style.getPropertyValue("visibility"), "");
+
+  const restore1 = sandbox.PersonaDrafts.hideForCapture();
+  const restore2 = sandbox.PersonaDrafts.hideForCapture();
+  assert.equal(draftHost.style.getPropertyValue("visibility"), "hidden");
+
+  // Restoring the first capture (even twice) must keep drafts hidden while the second is active.
+  restore1();
+  restore1();
+  assert.equal(draftHost.style.getPropertyValue("visibility"), "hidden");
+
+  // Only once the second capture restores should the draft overlay become visible again.
+  restore2();
+  assert.equal(draftHost.style.getPropertyValue("visibility"), "");
+});
+
 test("annotation-mode delegates composer placement to computeComposerPosition and clamps badge on narrow viewports", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../annotation-mode.js", import.meta.url), "utf8");

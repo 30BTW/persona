@@ -22,6 +22,27 @@
   let lastTarget = null;
   let lastKind = "element";
   let lastRect = null;
+  let captureSeq = 0;
+  let releaseActiveCapture = null;
+  const captureHideCounts = new WeakMap();
+
+  function hideHostForCapture(targetHost) {
+    if (!targetHost) return () => {};
+    captureHideCounts.set(targetHost, (captureHideCounts.get(targetHost) || 0) + 1);
+    targetHost.style.setProperty("visibility", "hidden", "important");
+    let restored = false;
+    return () => {
+      if (restored) return;
+      restored = true;
+      const remaining = (captureHideCounts.get(targetHost) || 1) - 1;
+      if (remaining <= 0) {
+        captureHideCounts.delete(targetHost);
+        targetHost.style.removeProperty("visibility");
+      } else {
+        captureHideCounts.set(targetHost, remaining);
+      }
+    };
+  }
 
   function i18n(key, fallback) {
     try {
@@ -420,6 +441,9 @@
     currentEl = null;
     picked = [];
     drag = null;
+    captureSeq += 1;
+    releaseActiveCapture?.();
+    releaseActiveCapture = null;
     removeHost();
   }
 
@@ -498,20 +522,35 @@
     const geometry = viewport();
     const hasRect = Boolean(rect) && Number.isFinite(rect.x) && Number.isFinite(rect.y);
     const hasCropRect = hasRect && Number.isFinite(rect.width) && Number.isFinite(rect.height) && rect.width > 0 && rect.height > 0;
-    const shotPromise = !hasCropRect ? Promise.resolve(null) : (async () => {
+    const seq = ++captureSeq;
+    const prevRelease = releaseActiveCapture;
+    releaseActiveCapture = null;
+    const shotPromise = !hasCropRect ? (prevRelease?.(), Promise.resolve(null)) : (() => {
       const currentHost = host;
       const restoreDrafts = globalThis.PersonaDrafts.hideForCapture();
-      if (currentHost) currentHost.style.setProperty("visibility", "hidden", "important");
-      try {
-        await new Promise((r) => setTimeout(r, 60));
-        if (host !== currentHost || document.hidden || geometry !== viewport()) return null;
-        const full = await requestScreenshot();
-        if (host !== currentHost || document.hidden || geometry !== viewport()) return null;
-        return await cropScreenshot(full, rect);
-      } finally {
+      const restoreHost = hideHostForCapture(currentHost);
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        if (releaseActiveCapture === release) releaseActiveCapture = null;
         restoreDrafts();
-        currentHost?.style.removeProperty("visibility");
-      }
+        restoreHost();
+      };
+      releaseActiveCapture = release;
+      // Release the superseded capture's hide lease only after acquiring the new one so overlays never flicker visible.
+      prevRelease?.();
+      return (async () => {
+        try {
+          await new Promise((r) => setTimeout(r, 60));
+          if (seq !== captureSeq || host !== currentHost || document.hidden || geometry !== viewport()) return null;
+          const full = await requestScreenshot();
+          if (seq !== captureSeq || host !== currentHost || document.hidden || geometry !== viewport()) return null;
+          return await cropScreenshot(full, rect);
+        } finally {
+          release();
+        }
+      })();
     })();
     const origin = hasRect ? { x: rect.x + scrollX, y: rect.y + scrollY } : null;
     const anchor = {
@@ -604,15 +643,29 @@
     const addBtn = box.querySelector(".draft");
     const image = () => resolvedShot ? [{ mime: resolvedShot.mime, data: base64FromDataUrl(resolvedShot.dataUrl) }] : [];
     const error = (message) => { err.hidden = false; err.textContent = message; };
+    const failPageChanged = () => {
+      destination.setDisabled(true);
+      sendBtn.disabled = addBtn.disabled = true;
+      ta.disabled = false;
+      error(i18n("annotationSendFailed", "Couldn't send annotation"));
+    };
     addBtn.textContent = i18n("draftAdd", "Add to drafts");
     addBtn.addEventListener("click", (event) => {
-      if (!event.isTrusted || sender.locked() || sendBtn.disabled || location.href !== capturedUrl) return;
+      if (!event.isTrusted || sender.locked() || sendBtn.disabled) return;
+      if (location.href !== capturedUrl) {
+        failPageChanged();
+        return;
+      }
       const failed = drafts.add({ kind, target, targets: list, comment: ta.value }, anchor, image);
       if (failed) error(failed);
       else stopAnnotation();
     });
     async function submit() {
-      if (sendBtn.disabled || location.href !== capturedUrl) return;
+      if (sendBtn.disabled) return;
+      if (location.href !== capturedUrl) {
+        failPageChanged();
+        return;
+      }
       destination.setDisabled(true);
       sendBtn.disabled = addBtn.disabled = ta.disabled = true;
       err.hidden = true;
@@ -621,7 +674,11 @@
       if (!sender.locked()) {
         try { await shotPromise; } catch { /* retain the note without an image */ }
       }
-      if (!box.isConnected || location.href !== capturedUrl) return;
+      if (!box.isConnected) return;
+      if (location.href !== capturedUrl) {
+        failPageChanged();
+        return;
+      }
       const res = await sender.send(() => ({
         text: logic().formatAnnotationMessage({ title: document.title, url: capturedUrl, comment: note, target, targets: list, kind }),
         images: image(),
