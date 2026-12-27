@@ -126,6 +126,118 @@ func TestCardMarkdownCommonMarkEdgeCases(t *testing.T) {
 			})
 		}
 	})
+	t.Run("indented code blocks and list-nested fenced code blocks stay verbatim", func(t *testing.T) {
+		cases := []struct {
+			name string
+			in   string
+			want string
+		}{
+			{
+				name: "four-space indented code block preserves angle brackets",
+				in:   "    <div>literal</div>\n\noutside <tag>",
+				want: "    <div>literal</div>\n\noutside &#60;tag>",
+			},
+			{
+				name: "tab-indented code block preserves angle brackets",
+				in:   "\t<div>literal</div>\n\noutside <tag>",
+				want: "\t<div>literal</div>\n\noutside &#60;tag>",
+			},
+			{
+				name: "standalone four-space indented fence preserves angle brackets",
+				in: strings.Join([]string{
+					"    ```html",
+					"    <div>literal</div>",
+					"    ```",
+					"outside <tag>",
+				}, "\n"),
+				want: strings.Join([]string{
+					"    ```html",
+					"    <div>literal</div>",
+					"    ```",
+					"outside &#60;tag>",
+				}, "\n"),
+			},
+			{
+				name: "list-nested four-space fenced code block preserves tags, urls, and strong text",
+				in: strings.Join([]string{
+					"- item",
+					"    ```html",
+					"    <div>literal</div>",
+					"    https://example.com/a_b",
+					"    **label:**text",
+					"    ```",
+					"    continuation <tag>",
+				}, "\n"),
+				want: strings.Join([]string{
+					"- item",
+					"    ```html",
+					"    <div>literal</div>",
+					"    https://example.com/a_b",
+					"    **label:**text",
+					"    ```",
+					"    continuation &#60;tag>",
+				}, "\n"),
+			},
+			{
+				name: "deeply nested list fenced code block preserves body and escapes sibling",
+				in: strings.Join([]string{
+					"- outer",
+					"  - inner",
+					"        ```html",
+					"        <div>nested</div>",
+					"        ```",
+					"  - sibling <tag>",
+				}, "\n"),
+				want: strings.Join([]string{
+					"- outer",
+					"    - inner",
+					"        ```html",
+					"        <div>nested</div>",
+					"        ```",
+					"    - sibling &#60;tag>",
+				}, "\n"),
+			},
+			{
+				name: "deeper inner fence inside list-nested fence does not prematurely close it",
+				in: strings.Join([]string{
+					"- item",
+					"    ```markdown",
+					"        ```",
+					"    <div>still code</div>",
+					"    ```",
+					"- after <tag>",
+				}, "\n"),
+				want: strings.Join([]string{
+					"- item",
+					"    ```markdown",
+					"        ```",
+					"    <div>still code</div>",
+					"    ```",
+					"- after &#60;tag>",
+				}, "\n"),
+			},
+			{
+				name: "indented code showing unclosed fence ends at unindented prose",
+				in: strings.Join([]string{
+					"    ```md",
+					"    unclosed example",
+					"outside <tag>",
+				}, "\n"),
+				want: strings.Join([]string{
+					"    ```md",
+					"    unclosed example",
+					"outside &#60;tag>",
+				}, "\n"),
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if got := CardMarkdown(tc.in); got != tc.want {
+					t.Fatalf("CardMarkdown(%q)\n got %q\nwant %q", tc.in, got, tc.want)
+				}
+			})
+		}
+	})
 }
 
 func TestCardMarkdownCommonMarkRapid(t *testing.T) {
@@ -138,18 +250,25 @@ func TestCardMarkdownCommonMarkRapid(t *testing.T) {
 		if fenceLen > 3 {
 			innerFence = strings.Repeat(fenceCh, fenceLen-1)
 		}
+		listIndented := rapid.Bool().Draw(t, "listIndented")
+		indent := ""
+		prefix := ""
+		if listIndented {
+			indent = strings.Repeat("    ", rapid.IntRange(1, 2).Draw(t, "indentLevels"))
+			prefix = "- item\n"
+		}
 
-		// A fenced block containing shorter inner fences and raw angle brackets must pass through verbatim.
+		// A fenced block (top-level or list-nested) containing shorter inner fences and raw angle brackets must pass through verbatim.
 		var fenced strings.Builder
-		fenced.WriteString(outerFence + "txt\n")
+		fenced.WriteString(indent + outerFence + "txt\n")
 		if innerFence != "" {
-			fenced.WriteString(innerFence + "\n")
+			fenced.WriteString(indent + innerFence + "\n")
 		}
-		fenced.WriteString(innerTag + "\n")
+		fenced.WriteString(indent + innerTag + "\n")
 		if innerFence != "" {
-			fenced.WriteString(innerFence + "\n")
+			fenced.WriteString(indent + innerFence + "\n")
 		}
-		fenced.WriteString(outerFence)
+		fenced.WriteString(indent + outerFence)
 
 		inlineTicks := strings.Repeat("`", rapid.IntRange(2, 4).Draw(t, "inlineTicks"))
 		innerTick := strings.Repeat("`", len(inlineTicks)-1)
@@ -159,7 +278,7 @@ func TestCardMarkdownCommonMarkRapid(t *testing.T) {
 		urlWord := rapid.SampledFrom([]string{"my_doc", "a_(1)", "v_2"}).Draw(t, "urlWord")
 		emphLine := emphasis + "see https://example.com/" + urlWord + emphasis
 
-		doc := fenced.String() + "\n" + inlineSpan + "\n" + emphLine
+		doc := prefix + fenced.String() + "\n" + inlineSpan + "\n" + emphLine
 		got := CardMarkdown(doc)
 
 		if !strings.Contains(got, fenced.String()) {

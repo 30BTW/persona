@@ -1,6 +1,7 @@
 package botcard
 
 import (
+	"math"
 	"net/url"
 	"strings"
 	"unicode"
@@ -58,26 +59,41 @@ func protectMarkdownURLs(s string) string {
 // transformMarkdownProseLines applies fn to each line outside fenced code blocks, indented code blocks, and reference
 // link definitions.
 func transformMarkdownProseLines(s string, fn func(string) string) string {
+	return transformMarkdownLines(s, true, fn)
+}
+
+func transformMarkdownLines(s string, skipRefDefs bool, fn func(string) string) string {
 	lines := strings.Split(s, "\n")
 	var (
 		fenceChar      byte
 		fenceLen       int
+		fenceMaxClose  int
 		inList         bool
 		prevBlank      = true
 		inIndentedCode bool
 	)
 	for i, line := range lines {
 		if fenceChar != 0 {
-			if isClosingFence(line, fenceChar, fenceLen) {
+			if isClosingFenceAt(line, fenceChar, fenceLen, fenceMaxClose) {
 				fenceChar = 0
 				fenceLen = 0
+				fenceMaxClose = 0
 			}
 			prevBlank = false
 			continue
 		}
-		if ch, n := openingFence(line); ch != 0 {
+		maxOpenIndent := 3
+		if inList {
+			maxOpenIndent = math.MaxInt
+		}
+		if ch, n, indentCols := openingFenceAt(line, maxOpenIndent); ch != 0 {
 			fenceChar = ch
 			fenceLen = n
+			if inList {
+				fenceMaxClose = indentCols + 3
+			} else {
+				fenceMaxClose = 3
+			}
 			inIndentedCode = false
 			prevBlank = false
 			continue
@@ -104,7 +120,7 @@ func transformMarkdownProseLines(s string, fn func(string) string) string {
 			inList = false
 		}
 		prevBlank = false
-		if isRefLinkDefLine(line) {
+		if skipRefDefs && isRefLinkDefLine(line) {
 			continue
 		}
 		lines[i] = fn(line)
@@ -112,57 +128,60 @@ func transformMarkdownProseLines(s string, fn func(string) string) string {
 	return strings.Join(lines, "\n")
 }
 
-func leadingIndentColumns(line string) int {
-	cols := 0
-	for i := 0; i < len(line); i++ {
-		switch line[i] {
+func leadingIndentPos(line string) (idx, cols int) {
+	for idx < len(line) {
+		switch line[idx] {
 		case ' ':
 			cols++
+			idx++
 		case '\t':
 			cols += 4 - (cols % 4)
+			idx++
 		default:
-			return cols
+			return idx, cols
 		}
 	}
+	return idx, cols
+}
+
+func leadingIndentColumns(line string) int {
+	_, cols := leadingIndentPos(line)
 	return cols
 }
 
-func openingFence(line string) (byte, int) {
-	spaces := 0
-	for spaces < len(line) && spaces < 3 && line[spaces] == ' ' {
-		spaces++
+func openingFenceAt(line string, maxIndent int) (byte, int, int) {
+	idx, cols := leadingIndentPos(line)
+	if cols > maxIndent || idx >= len(line) {
+		return 0, 0, 0
 	}
-	if spaces >= len(line) {
-		return 0, 0
-	}
-	ch := line[spaces]
+	ch := line[idx]
 	if ch != '`' && ch != '~' {
-		return 0, 0
+		return 0, 0, 0
 	}
-	j := spaces
+	j := idx
 	for j < len(line) && line[j] == ch {
 		j++
 	}
-	n := j - spaces
+	n := j - idx
 	if n < 3 {
-		return 0, 0
+		return 0, 0, 0
 	}
 	if ch == '`' && strings.IndexByte(line[j:], '`') >= 0 {
-		return 0, 0
+		return 0, 0, 0
 	}
-	return ch, n
+	return ch, n, cols
 }
 
-func isClosingFence(line string, ch byte, minLen int) bool {
-	spaces := 0
-	for spaces < len(line) && spaces < 3 && line[spaces] == ' ' {
-		spaces++
+func isClosingFenceAt(line string, ch byte, minLen, maxIndent int) bool {
+	idx, cols := leadingIndentPos(line)
+	if cols > maxIndent || idx >= len(line) {
+		return false
 	}
-	j := spaces
+	j := idx
 	for j < len(line) && line[j] == ch {
 		j++
 	}
-	if j-spaces < minLen {
+	if j-idx < minLen {
 		return false
 	}
 	for k := j; k < len(line); k++ {

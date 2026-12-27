@@ -492,25 +492,7 @@ var (
 // cards nest it (listIndent). The assistant's persona-card charts are written as numbers first (PersonaCards).
 func CardMarkdown(s string) string {
 	s = listIndent(repairStrongPunctuation(protectMarkdownURLs(rewriteAlerts(PersonaCards(s)))))
-	lines := strings.Split(s, "\n")
-	var (
-		fenceChar byte
-		fenceLen  int
-	)
-	for i, line := range lines {
-		if fenceChar != 0 {
-			if isClosingFence(line, fenceChar, fenceLen) {
-				fenceChar, fenceLen = 0, 0
-			}
-			continue
-		}
-		if ch, n := openingFence(line); ch != 0 {
-			fenceChar, fenceLen = ch, n
-			continue
-		}
-		lines[i] = cardProse(line)
-	}
-	return strings.Join(lines, "\n")
+	return transformMarkdownLines(s, false, cardProse)
 }
 
 // listIndent rewrites a list's indentation for cards: one nesting level is four leading spaces there (Lark's Markdown
