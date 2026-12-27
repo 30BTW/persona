@@ -14,13 +14,28 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
+const writeTimeout = 30 * time.Second
+
+// detachedWriteContext detaches an irreversible exchange call from the
+// caller's cancellation while bounding it to writeTimeout. Pre-write checks
+// and pending receipts still use the caller context.
+func detachedWriteContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
+}
+
 // do runs a write authorized by the Hub without an auto-confirm credential.
 func (a *app) do(ctx context.Context, requestID, name string, raw json.RawMessage) (map[string]any, error) {
 	return a.doWithApproval(ctx, wire.ConnectorDoParams{RequestID: requestID, Name: name, Args: raw})
 }
 
 // doWithApproval serializes token consumption and writes, then runs the current write guards.
-func (a *app) doWithApproval(ctx context.Context, in wire.ConnectorDoParams) (map[string]any, error) {
+func (a *app) doWithApproval(ctx context.Context, in wire.ConnectorDoParams) (out map[string]any, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
 	requestID, name, raw := in.RequestID, in.Name, in.Args
 	mkt, cancel, ok := marketOfAction(name)
 	accountWrite := name == setUSDMLeverage || name == transferUSDT
@@ -28,8 +43,25 @@ func (a *app) doWithApproval(ctx context.Context, in wire.ConnectorDoParams) (ma
 	if !ok && !accountWrite && !protectionWrite {
 		return nil, fmt.Errorf("unknown action %q", name)
 	}
+	if !validRequestID(requestID) {
+		return nil, errInvalidRequestID
+	}
 	a.writeMu.Lock()
 	defer a.writeMu.Unlock()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			// A panic must not leave the process or the lock in an unknown
+			// state; the pending ledger row still lets the next attempt
+			// reconcile rather than resend.
+			out = nil
+			err = fmt.Errorf("写操作内部异常，结果待核对，不会自动重发：%v", recovered)
+		}
+	}()
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Keep the caller context for every pre-write check and pending receipt.
+	// It is only detached when the irreversible remote write itself starts.
 	var grant *autoConfirmGrant
 	switch {
 	case in.ApprovalMode == "" && in.ApprovalToken == "":
@@ -211,8 +243,10 @@ func (a *app) doCancel(ctx context.Context, requestID, reqKey, mkt string, raw j
 	} else {
 		q.Set("origClientOrderId", c.ClientID)
 	}
+	writeCtx, cancelWrite := detachedWriteContext(ctx)
+	defer cancelWrite()
 	var st orderStatus
-	if err := a.client().signed(ctx, marketHost(mkt), "DELETE", orderPath(mkt), q, &st); err != nil {
+	if err := a.client().signed(writeCtx, marketHost(mkt), "DELETE", orderPath(mkt), q, &st); err != nil {
 		return nil, fmt.Errorf("撤单失败：%v", err)
 	}
 	r := writeResult{Text: fmt.Sprintf("已撤销 %s %s 订单 #%d（状态 %s，已成交 %s）", marketName(mkt), c.Symbol, st.OrderID,
@@ -282,7 +316,13 @@ func (a *app) doOrder(ctx context.Context, requestID, reqKey, name, mkt string, 
 		}
 	}
 	if isPaperAction(name) || env.cfg.PaperTrading {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return recordPaperOrder(env, requestID, reqKey, p)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	day := env.cfg.dayKey(env.now)
 	cid := clientOrderID(requestID)
@@ -324,10 +364,14 @@ func (a *app) doOrder(ctx context.Context, requestID, reqKey, name, mkt string, 
 	q.Set("newClientOrderId", cid)
 	q.Set("newOrderRespType", "RESULT")
 	var st orderStatus
-	err = a.client().signed(ctx, marketHost(mkt), "POST", orderPath(mkt), q, &st)
+	writeCtx, cancelWrite := detachedWriteContext(ctx)
+	defer cancelWrite()
+	err = a.client().signed(writeCtx, marketHost(mkt), "POST", orderPath(mkt), q, &st)
 	if err != nil && orderOutcomeUnknown(err) {
 		// The order may or may not be at Binance: never send it again; ask by the client id.
-		found, verdict := a.resolveUnknown(ctx, mkt, p.Args.Symbol, cid)
+		// The reconciliation read also runs detached so a lost caller still
+		// resolves the order by client id.
+		found, verdict := a.resolveUnknown(writeCtx, mkt, p.Args.Symbol, cid)
 		switch verdict {
 		case verdictFound:
 			st, err = found, nil

@@ -4,7 +4,6 @@ package main
 // is shown, and again in actions.do right before it is sent.
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,15 +74,7 @@ type orderPlan struct {
 }
 
 func decodeStrict(raw json.RawMessage, v any) error {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		raw = json.RawMessage("{}")
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if err := d.Decode(v); err != nil {
-		return fmt.Errorf("invalid arguments: %v", err)
-	}
-	return nil
+	return decodeArgsObject(raw, v)
 }
 
 func optionalDec(raw json.RawMessage, name string) (dec, error) {

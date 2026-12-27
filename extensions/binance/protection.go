@@ -422,7 +422,9 @@ func (a *app) doProtectionAction(ctx context.Context, requestID, reqKey, name st
 			q.Set("clientAlgoId", c.ClientID)
 		}
 		var cancelled algoOrderStatus
-		if err := a.client().signed(ctx, hostUSDM, "DELETE", usdmAlgoPath, q, &cancelled); err != nil {
+		writeCtx, cancelWrite := detachedWriteContext(ctx)
+		defer cancelWrite()
+		if err := a.client().signed(writeCtx, hostUSDM, "DELETE", usdmAlgoPath, q, &cancelled); err != nil {
 			return nil, fmt.Errorf("撤销保护单失败：%v", err)
 		}
 		status := "CANCELED"
@@ -453,6 +455,9 @@ func (a *app) doProtectionAction(ctx context.Context, requestID, reqKey, name st
 	if auto && !canAutoProtection(a.env(), p) {
 		return nil, errors.New("当前保护单不符合免确认条件")
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	cid := clientOrderID(requestID)
 	now := a.now()
 	order := placedOrder{Market: marketUSDM, Symbol: p.Args.Symbol, Algo: true, ClientID: cid, Side: p.Params.Get("side"),
@@ -470,10 +475,12 @@ func (a *app) doProtectionAction(ctx context.Context, requestID, reqKey, name st
 		q[k] = v
 	}
 	q.Set("clientAlgoId", cid)
+	writeCtx, cancelWrite := detachedWriteContext(ctx)
+	defer cancelWrite()
 	var st algoOrderStatus
-	err = a.client().signed(ctx, hostUSDM, "POST", usdmAlgoPath, q, &st)
+	err = a.client().signed(writeCtx, hostUSDM, "POST", usdmAlgoPath, q, &st)
 	if err != nil && orderOutcomeUnknown(err) {
-		found, verdict := a.resolveUnknownAlgo(ctx, p.Args.Symbol, cid)
+		found, verdict := a.resolveUnknownAlgo(writeCtx, p.Args.Symbol, cid)
 		switch verdict {
 		case verdictFound:
 			st, err = found, nil

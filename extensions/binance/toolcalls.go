@@ -575,8 +575,9 @@ func (a *app) toolOrder(ctx context.Context, raw json.RawMessage) (string, error
 	if err != nil {
 		return "", err
 	}
-	in.Symbol = strings.ToUpper(in.Symbol)
-	if !symbolRE.MatchString(in.Symbol) || (in.OrderID > 0) == (in.ClientID != "") || len(in.ClientID) > 36 {
+	in.Symbol = strings.ToUpper(strings.TrimSpace(in.Symbol))
+	in.ClientID = strings.TrimSpace(in.ClientID)
+	if !symbolRE.MatchString(in.Symbol) || (in.OrderID > 0) == (in.ClientID != "") || !validClientID(in.ClientID) {
 		return "", errors.New("symbol, and order_id or client_id")
 	}
 	st, err := a.queryOrder(ctx, mkt, in.Symbol, in.OrderID, in.ClientID)

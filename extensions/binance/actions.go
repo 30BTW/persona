@@ -208,8 +208,8 @@ func parseCancel(raw json.RawMessage) (cancelArgs, error) {
 		return c, errors.New("symbol 不是币安的交易对代码")
 	case (c.OrderID > 0) == (c.ClientID != ""):
 		return c, errors.New("撤单需要 order_id 或 client_id 之一")
-	case c.OrderID < 0, len(c.ClientID) > 36:
-		return c, errors.New("订单号不对")
+	case c.OrderID < 0, !validClientID(c.ClientID):
+		return c, errors.New("订单号或 client_id 不对")
 	}
 	return c, nil
 }

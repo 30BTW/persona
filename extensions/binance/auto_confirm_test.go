@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"math/rand"
 	"net/url"
 	"strings"
 	"sync"
@@ -309,5 +310,69 @@ func TestUSDMAutoCancelChecksOriginalOrderAndRevalidates(t *testing.T) {
 	}
 	if got := f.seen(write); got != 1 {
 		t.Fatalf("sent %d cancels, want 1", got)
+	}
+}
+
+// TestAutoConfirmTokenStateMachineSeeded exercises issue/consume/replay/bind
+// and expiry across deterministic seeds, with no wall-clock sleeps.
+func TestAutoConfirmTokenStateMachineSeeded(t *testing.T) {
+	actions := []string{"binance_spot_order", "binance_usdm_order", setUSDMLeverage}
+	raws := []json.RawMessage{
+		json.RawMessage(`{"symbol":"BTCUSDT","side":"BUY","type":"LIMIT"}`),
+		json.RawMessage(`{"symbol":"ETHUSDT","side":"SELL","type":"MARKET"}`),
+	}
+	var accepted, rejected, expiredCount int
+	for seed := 0; seed < propertySeeds; seed++ {
+		rng := rand.New(rand.NewSource(int64(seed + 1)))
+		a := newApp()
+		now := time.Unix(1700000000, 0)
+		a.now = func() time.Time { return now }
+
+		type issued struct {
+			token  string
+			action string
+			raw    json.RawMessage
+		}
+		n := 1 + rng.Intn(4)
+		issuedTokens := make([]issued, 0, n)
+		out := map[string]any{}
+		for i := 0; i < n; i++ {
+			action := actions[rng.Intn(len(actions))]
+			raw := raws[rng.Intn(len(raws))]
+			a.addAutoConfirm(out, action, raw, autoConfirmGrant{})
+			grant, ok := out["auto_confirm"].(*wire.ConnectorAutoConfirm)
+			if !ok || grant.Token == "" {
+				t.Fatalf("seed %d: missing token", seed)
+			}
+			issuedTokens = append(issuedTokens, issued{grant.Token, action, raw})
+		}
+
+		for _, tk := range issuedTokens {
+			g, err := a.consumeAutoConfirm(tk.token, tk.action, tk.raw)
+			if err != nil || g == nil {
+				t.Fatalf("seed %d: valid grant rejected: %v", seed, err)
+			}
+			accepted++
+			if _, err := a.consumeAutoConfirm(tk.token, tk.action, tk.raw); err == nil {
+				t.Fatalf("seed %d: replayed grant accepted", seed)
+			}
+			rejected++
+			if _, err := a.consumeAutoConfirm(tk.token, "binance_spot_cancel", raws[0]); err == nil {
+				t.Fatalf("seed %d: consumed token usable again", seed)
+			}
+			rejected++
+		}
+
+		expiredOut := map[string]any{}
+		a.addAutoConfirm(expiredOut, actions[0], raws[0], autoConfirmGrant{})
+		expToken := expiredOut["auto_confirm"].(*wire.ConnectorAutoConfirm).Token
+		now = now.Add(autoConfirmTTL + time.Second)
+		if _, err := a.consumeAutoConfirm(expToken, actions[0], raws[0]); err == nil {
+			t.Fatalf("seed %d: expired grant accepted", seed)
+		}
+		expiredCount++
+	}
+	if accepted == 0 || rejected == 0 || expiredCount == 0 {
+		t.Fatalf("anti-vacuity: accepted=%d rejected=%d expired=%d", accepted, rejected, expiredCount)
 	}
 }

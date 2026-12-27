@@ -35,7 +35,13 @@ func validUSDTTransferParams(q url.Values) bool {
 }
 
 func withinAmountLimit(amount dec, limit float64) bool {
-	return amount.r.Cmp(ratOf(strconv.FormatFloat(limit, 'f', -1, 64))) <= 0
+	limitRat := ratOf(strconv.FormatFloat(limit, 'f', -1, 64))
+	if limitRat == nil {
+		// NaN/Inf/non-finite limits cannot bound an amount; fail closed
+		// instead of comparing against a nil rational.
+		return false
+	}
+	return amount.r.Cmp(limitRat) <= 0
 }
 
 func planAccountAction(env *guardEnv, name string, raw json.RawMessage) (accountAction, error) {
@@ -124,6 +130,9 @@ func (a *app) doAccountAction(ctx context.Context, requestID, reqKey, name strin
 	if auto && !p.canAutoConfirm(env.cfg) {
 		return nil, errors.New("当前免确认额度不足或已关闭")
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// Universal transfer has no client id. Record the attempt before sending so a timeout or restart cannot resend it.
 	pending := writeResult{ArgsKey: reqKey, At: env.now, Error: "上次写操作结果待核对，请在币安确认状态。该请求不会自动重发。"}
 	if err := env.ledger.update(func(s *ledgerState) error {
@@ -133,13 +142,15 @@ func (a *app) doAccountAction(ctx context.Context, requestID, reqKey, name strin
 		return nil, fmt.Errorf("无法写入台账，操作未发送：%w", err)
 	}
 	r := writeResult{ArgsKey: reqKey, At: env.now}
+	writeCtx, cancelWrite := detachedWriteContext(ctx)
+	defer cancelWrite()
 	if name == setUSDMLeverage {
 		var result struct {
 			Symbol   string `json:"symbol"`
 			Leverage int    `json:"leverage"`
 		}
 		symbol := p.params.Get("symbol")
-		err = a.client().signed(ctx, hostUSDM, "POST", usdmLeveragePath, p.params, &result)
+		err = a.client().signed(writeCtx, hostUSDM, "POST", usdmLeveragePath, p.params, &result)
 		if err == nil && (result.Symbol != symbol || strconv.Itoa(result.Leverage) != p.params.Get("leverage")) {
 			err = errors.New("币安返回的杠杆与请求不符")
 		}
@@ -158,7 +169,7 @@ func (a *app) doAccountAction(ctx context.Context, requestID, reqKey, name strin
 		var result struct {
 			TranID int64 `json:"tranId"`
 		}
-		err = a.client().signed(ctx, hostSpot, "POST", usdtTransferPath, p.params, &result)
+		err = a.client().signed(writeCtx, hostSpot, "POST", usdtTransferPath, p.params, &result)
 		if err == nil && result.TranID <= 0 {
 			err = errors.New("币安没有返回有效的划转编号")
 		}

@@ -105,7 +105,11 @@ func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]
 		}
 	}
 	env := ext.Env()
+	loopCtx, cancel := context.WithCancel(context.Background())
+	var oldStop context.CancelFunc
 	a.mu.Lock()
+	oldCl := a.cl
+	oldStop = a.stop
 	a.cfg, a.cfgErr, a.keyErr, a.ledger, a.hub = cfg, cfgErr, keyErr, l, hub
 	a.paper = paper
 	a.autoTokens = nil
@@ -120,12 +124,17 @@ func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]
 	} else {
 		a.locked = "API Key 权限还没有检查完"
 	}
+	a.stop = cancel
 	a.mu.Unlock()
+	// Release the previous generation's idle sockets and stop its background
+	// loop; in-flight calls keep using the old client until they finish.
+	oldCl.CloseIdleConnections()
+	if oldStop != nil {
+		oldStop()
+	}
 	if cfgErr != nil {
 		log.Printf("binance: settings: %v", cfgErr)
 	}
-	loopCtx, cancel := context.WithCancel(context.Background())
-	a.stop = cancel
 	if !a.noLoop {
 		go a.loop(loopCtx)
 	}
@@ -148,10 +157,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		wire.ConnectorDoParams
 		ApprovalProtocol string `json:"approval_protocol"`
 	}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
-		}
+	if err := decodeEnvelopeObject(raw, &in); err != nil {
+		return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 	}
 	if in.Contribution != "" && in.Contribution != connectorID {
 		return nil, ext.NoContribution(in.Contribution)
@@ -179,8 +186,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		defer cancel()
 		return a.describeWithApproval(ctx, in.Name, in.Args, in.ApprovalProtocol)
 	case "actions.do":
-		if strings.TrimSpace(in.RequestID) == "" || len(in.RequestID) > 128 {
-			return nil, errors.New("actions.do needs a request_id of 1 to 128 characters")
+		if !validRequestID(in.RequestID) {
+			return nil, errInvalidRequestID
 		}
 		ctx, cancel := context.WithTimeout(ctx, 50*time.Second)
 		defer cancel()
@@ -213,7 +220,7 @@ func (a *app) status() map[string]any {
 	case a.perms.Checked && a.locked != "":
 		out["state"], out["error"] = "no_permission", a.locked
 	case a.lastErr != nil:
-		out["state"], out["error"] = "error", clip(a.lastErr.Error(), 200)
+		out["state"], out["error"] = "error", clip(redactSecrets(a.lastErr.Error(), a.apiKey, ""), 200)
 	}
 	if !a.lastOK.IsZero() {
 		out["last_sync"] = a.lastOK
@@ -280,6 +287,7 @@ func (a *app) checkSettings(ctx context.Context, rawCfg json.RawMessage, secrets
 	}
 	c := newClient(a.httpClient(cfg.proxy, 8*time.Second), s)
 	c.hostURL = a.hostURL
+	defer c.CloseIdleConnections()
 	opts := keyCheckOptions{
 		AllowExtraPerms:        cfg.AllowExtraKeyPerms,
 		AllowUniversalTransfer: cfg.AllowUSDTTransfer,
