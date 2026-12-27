@@ -42,7 +42,7 @@ WEBDEV_HELPER = Path("server/internal/update/webdev.py")
 # The parent of #19911, before personad could fence writes by database generation.
 LEGACY_REVISION = "32c1e23dd28bfcb3558960190800c81f199568cf"
 # Updates without a controlled migration.
-ORDINARY = ("normal", "edge-rollback", "watchdog-rollback")
+ORDINARY = ("normal", "edge-rollback", "node-missing-rollback", "watchdog-rollback")
 SCENARIOS = (*ORDINARY, "fresh-install", "controlled", "pre-commit-rollback", "post-commit-restore",
              "legacy-backup", "plain-packages", "release-confirm-restart", "dev-confirm-restart")
 PREVIOUS = "v0.16.0"
@@ -536,7 +536,7 @@ def run_sandbox(root, scenario):
     process = start(namespace(root, scenario), root / (scenario + ".log"), cwd=root,
                     env=clean_environment(os.environ), stdout=sys.stdout)
     timeout = {"client-compat": 1800, "client-protocol-3": 900, "history": 600,
-               "edge-rollback": 480, "watchdog-rollback": 480}.get(scenario, 240)
+               "edge-rollback": 480, "node-missing-rollback": 480, "watchdog-rollback": 480}.get(scenario, 240)
     require(finish_command(process, timeout) == 0, "isolated scenario failed")
 
 
@@ -1705,7 +1705,7 @@ esac
         self.update()
         log = self.directory / "hub.log"
         wait("handover to the Edge", lambda: HANDING_OVER + self.new["version"] in log.read_text())
-        # The candidate waits up to two minutes for the Node, which leaves time to freeze it unconfirmed.
+        # The candidate's own Node takes over eight seconds later, which leaves time to freeze it unconfirmed.
         stop_process(self.node_process)
 
         def unconfirmed():
@@ -1722,6 +1722,32 @@ esac
         check(f"the update to build {self.new['build']} {NOT_CONFIRMED}" in text and self.slot_pid() != frozen
               and self.hub_process.poll() is None and self.edge_status()["edge"] == edge["edge"],
               "the same Edge replaced the frozen candidate with the previous build")
+        self.went_back()
+
+    def node_missing_rollback(self):
+        """The resident Node never reconnects: the candidate stays unconfirmed and rolls itself back after two minutes."""
+        self.check_release()
+        edge = self.edge_status()
+        self.update()
+        log = self.directory / "hub.log"
+        wait("handover to the Edge", lambda: HANDING_OVER + self.new["version"] in log.read_text())
+        # Freeze the resident before the candidate's Manager connects: it keeps node-attach.sock and its .run lock, so
+        # the new stdio relays wait out the attach window and still cannot reach it. Stopping it would let the relay
+        # serve standalone after eight seconds.
+        os.killpg(self.node_process.pid, signal.SIGSTOP)
+
+        def unconfirmed():
+            health = self.api("/api/v1/health")
+            return health["build"] == self.new["build"] and health["update"]["confirmed"] is False
+
+        wait("candidate serving unconfirmed", unconfirmed)
+        wait("candidate rollback for the missing Node", lambda: self.hub_ready(self.old), timeout=300)
+        text = log.read_text()
+        check(re.search(rf"going back to {re.escape(self.old['version'])}: .*drill-node", text)
+              and NOT_CONFIRMED not in text
+              and self.hub_process.poll() is None and self.edge_status()["edge"] == edge["edge"],
+              "the candidate went back by itself, naming the computer that had not reconnected")
+        os.killpg(self.node_process.pid, signal.SIGCONT)
         self.went_back()
 
     def watchdog_rollback(self):
@@ -2121,6 +2147,8 @@ def run_case(root, scenario, variant):
                 lab.normal()
             elif scenario == "edge-rollback":
                 lab.edge_rollback()
+            elif scenario == "node-missing-rollback":
+                lab.node_missing_rollback()
             elif scenario == "watchdog-rollback":
                 lab.watchdog_rollback()
             elif fresh:

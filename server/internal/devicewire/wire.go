@@ -387,8 +387,10 @@ type State struct {
 	// Config is the machine's entry: hub.json's, or a member's (a derived machine), as the hub gave it.
 	Config json.RawMessage `json:"config"`
 	Info   proto.NodeInfo  `json:"info"`
-	// Connected: its node is connected, a call would go out now (Machine.Online counts the warm start too: what the
-	// apps see); ConnectedAt: when the node's connection began (a new one is a reconnect).
+	// Connected: a call would go out now (Machine.Online is what the apps see). It is true during the warm start too,
+	// while the node is still away and calls wait for it (#5356): the node is really back when WarmUntil is zero as well.
+	// Check for zero, not the time: it is the manager's clock. ConnectedAt: when the node's connection began (a new one
+	// is a reconnect).
 	Connected   bool      `json:"connected,omitempty"`
 	ConnectedAt time.Time `json:"connected_at,omitempty"`
 	// WarmUntil: shown as before the manager's restart until then, while its node reconnects.

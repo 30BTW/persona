@@ -334,8 +334,8 @@ func (h *Hub) applyDeviceReport(owner string, generation int64, st devicewire.St
 		was := m.online || m.warmLocked(now)
 		wasConn, wasAt := m.connected, m.connectedAt
 		snap := s.Machine
-		// online is the node connected now, as it was when the hub connected it (self-update waits for it, the node
-		// updates go to it); the manager's warm start is warmUntil, as the hub's own was (the apps see both as online).
+		// online is the manager's Connected: a call would go out now. It is true during the manager's warm start too, while
+		// its node is still away (#5356); warmUntil is zero once the node is really back (hubActivity.Offline).
 		m.snap, m.info, m.online, m.err = &snap, s.Info, s.Connected, s.Machine.Error
 		m.setName(name)
 		if s.Machine.LastSeen.After(m.lastSeen) {

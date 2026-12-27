@@ -181,7 +181,7 @@ func BootRecoveryForTest(dir string, build int64) (bool, error) {
 	}).Recover()
 }
 
-// Offline lists which of ids are not connected.
+// Offline lists which of ids are not connected; a manager still waiting for a node reports it online, with a WarmUntil.
 func (a hubActivity) Offline(ids []string) []string {
 	var out []string
 	for _, id := range ids {
@@ -190,7 +190,7 @@ func (a hubActivity) Offline(ids []string) []string {
 			continue // gone from the config: nothing to wait for
 		}
 		m.mu.Lock()
-		on := m.online
+		on := m.online && m.warmUntil.IsZero()
 		m.mu.Unlock()
 		if !on {
 			out = append(out, id)

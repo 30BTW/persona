@@ -517,21 +517,21 @@ func TestDeviceErrorsKeepWhatMayHaveBeenDone(t *testing.T) {
 	}
 }
 
-// A machine the manager shows as before its restart (warm) is online for the apps, but not connected: the hub's
-// self-update waits for its node to be back, and only then has the nodes updated.
+// A machine the manager shows as before its restart (warm) is online for the apps, and the manager reports it Connected
+// (#5356), but the hub's self-update waits until its node is really back: WarmUntil is zero then.
 func TestAWarmMachineIsNotConnectedYet(t *testing.T) {
 	h := newTestHub(t)
 	report := func(s devicewire.State) {
 		s.Machine.ID, s.Machine.Name, s.Machine.Kind = "box", "Box", "ssh"
 		h.applyDeviceStates(devicewire.States{Machines: []devicewire.State{s}})
 	}
-	report(devicewire.State{Machine: proto.Machine{Online: true}, WarmUntil: time.Now().Add(time.Minute)})
+	report(devicewire.State{Machine: proto.Machine{Online: true}, Connected: true, WarmUntil: time.Now().Add(time.Minute)})
 	m := h.machineByID("box")
 	if !m.snapshot().Online {
 		t.Fatal("the apps see a warm machine as before the restart")
 	}
-	if got := (hubActivity{h}).Offline([]string{"box"}); len(got) != 1 {
-		t.Fatalf("a warm machine counts as back: %v", got)
+	if got := (hubActivity{h}).Offline([]string{"box"}); len(got) != 1 || got[0] != "box" {
+		t.Fatalf("a warm machine must wait for the node: %v", got)
 	}
 	report(devicewire.State{Machine: proto.Machine{Online: true}, Connected: true, ConnectedAt: time.Now()})
 	if got := (hubActivity{h}).Offline([]string{"box"}); len(got) != 0 || !m.snapshot().Online {
