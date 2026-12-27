@@ -1255,6 +1255,11 @@ func (a *cookieGuardAnalyzer) cookieGuardEvalIntSeen(expr ast.Expr, seen map[*as
 		if decl, ok := a.cookieGuardConstExpr(v, seen); ok {
 			return a.cookieGuardEvalIntSeen(decl, seen)
 		}
+	case *ast.SelectorExpr:
+		// time.January..time.December are int constants used by time.Date.
+		if month, ok := cookieGuardMonthConstants[v.Sel.Name]; ok {
+			return int64(month), true
+		}
 	case *ast.UnaryExpr:
 		if n, ok := a.cookieGuardEvalIntSeen(v.X, seen); ok {
 			switch v.Op {
@@ -1509,6 +1514,12 @@ var cookieGuardSessionNameWhitelist = map[string]bool{
 	"asp.net_sessionid": true,
 }
 
+// cookieGuardMonthConstants mirrors time.January..time.December.
+var cookieGuardMonthConstants = map[string]int{
+	"January": 1, "February": 2, "March": 3, "April": 4, "May": 5, "June": 6,
+	"July": 7, "August": 8, "September": 9, "October": 10, "November": 11, "December": 12,
+}
+
 func cookieGuardClassifyName(c *cookieGuardCookie) cookieGuardNameClass {
 	var cls cookieGuardNameClass
 	if c == nil || !c.hasName {
@@ -1724,72 +1735,99 @@ func cookieGuardCloneState(in map[*ast.Object]*cookieGuardCookie) map[*ast.Objec
 	return out
 }
 
-// cookieGuardMergeStates conservatively merges alternative paths. A field is only
-// "provably set" when every path agrees; otherwise it becomes unknown so a
-// conditional branch that leaves a cookie unprotected is still reported.
-// Objects that alias the same pointer cookie in the base stay aliased to one
-// shared merged state.
+// cookieGuardMergeStates conservatively merges alternative paths.
+//
+// Each object is merged independently. If the object is missing from any path
+// (for example a branch-local value or a branch that did not carry it), the
+// merged result degrades to an unknown cookie so a field set on one path can
+// never survive across a path that never set it. Objects that aliased one
+// pointer in the base stay aliased after merging only when they still share the
+// same pointer in every branch; a reassignment of one alias breaks the group.
+//
+// The work is driven by a name-sorted object list so map iteration order can
+// never change the result.
 func cookieGuardMergeStates(base map[*ast.Object]*cookieGuardCookie, branches ...map[*ast.Object]*cookieGuardCookie) map[*ast.Object]*cookieGuardCookie {
-	merged := map[*ast.Object]*cookieGuardCookie{}
+	paths := make([]map[*ast.Object]*cookieGuardCookie, 0, len(branches)+1)
+	paths = append(paths, base)
+	paths = append(paths, branches...)
 
-	type cookieGroup struct {
-		objects []*ast.Object
-		seed    *cookieGuardCookie
-	}
-	groups := map[*cookieGuardCookie]*cookieGroup{}
-	var order []*cookieGuardCookie
-	for obj, c := range base {
-		g := groups[c]
-		if g == nil {
-			g = &cookieGroup{seed: c}
-			groups[c] = g
-			order = append(order, c)
+	objectSet := map[*ast.Object]bool{}
+	for _, p := range paths {
+		for obj := range p {
+			objectSet[obj] = true
 		}
-		g.objects = append(g.objects, obj)
+	}
+	objects := make([]*ast.Object, 0, len(objectSet))
+	for obj := range objectSet {
+		objects = append(objects, obj)
+	}
+	slices.SortFunc(objects, func(a, b *ast.Object) int {
+		if a.Name != b.Name {
+			return strings.Compare(a.Name, b.Name)
+		}
+		return 0
+	})
+
+	merged := make(map[*ast.Object]*cookieGuardCookie, len(objects))
+	for _, obj := range objects {
+		allPresent := true
+		var cur *cookieGuardCookie
+		for _, p := range paths {
+			c, ok := p[obj]
+			if !ok {
+				allPresent = false
+				break
+			}
+			if cur == nil {
+				cur = cookieGuardCloneCookie(c)
+			} else {
+				cookieGuardMergeCookieInto(cur, c)
+			}
+		}
+		if !allPresent {
+			// Missing on at least one path: do not carry any provable state.
+			merged[obj] = &cookieGuardCookie{}
+		} else {
+			merged[obj] = cur
+		}
 	}
 
-	handled := map[*ast.Object]bool{}
-	for _, seed := range order {
-		g := groups[seed]
-		cur := cookieGuardCloneCookie(seed)
+	// Preserve aliasing only when the objects share one pointer in the base and
+	// in every branch (a reassignment in any branch breaks the alias).
+	baseGroups := map[*cookieGuardCookie][]*ast.Object{}
+	for _, obj := range objects {
+		if c, ok := base[obj]; ok {
+			baseGroups[c] = append(baseGroups[c], obj)
+		}
+	}
+	for _, members := range baseGroups {
+		if len(members) < 2 {
+			continue
+		}
+		stillAliased := true
 		for _, br := range branches {
-			// Within a branch, aliases share one cloned pointer, so any member
-			// yields the branch state for this cookie.
-			for _, obj := range g.objects {
-				if other, ok := br[obj]; ok {
-					cookieGuardMergeCookieInto(cur, other)
+			ptr, ok := br[members[0]]
+			if !ok {
+				stillAliased = false
+				break
+			}
+			for _, member := range members[1:] {
+				other, ok := br[member]
+				if !ok || other != ptr {
+					stillAliased = false
 					break
 				}
 			}
-		}
-		for _, obj := range g.objects {
-			merged[obj] = cur
-			handled[obj] = true
-		}
-	}
-
-	// Objects declared inside a branch (not present in base) are out of scope
-	// after the merge; merge them per object without disturbing base groups.
-	all := map[*ast.Object]bool{}
-	for obj := range base {
-		all[obj] = true
-	}
-	for _, br := range branches {
-		for obj := range br {
-			all[obj] = true
-		}
-	}
-	for obj := range all {
-		if handled[obj] {
-			continue
-		}
-		cur := &cookieGuardCookie{}
-		for _, br := range branches {
-			if other, ok := br[obj]; ok {
-				cookieGuardMergeCookieInto(cur, other)
+			if !stillAliased {
+				break
 			}
 		}
-		merged[obj] = cur
+		if stillAliased {
+			shared := merged[members[0]]
+			for _, member := range members[1:] {
+				merged[member] = shared
+			}
+		}
 	}
 	return merged
 }
