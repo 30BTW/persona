@@ -70,7 +70,7 @@ struct ExtensionMarketView: View {
                     Section {
                         ForEach(items) { p in
                             NavigationLink(value: SettingsPage.marketExtension(market: p.market, id: p.pluginID, manager: page.explicitManager)) {
-                                MarketExtensionRow(item: p, showsMarket: page.market == nil && page.markets.count > 1)
+                                MarketExtensionRow(item: p, showsMarket: page.market == nil && page.markets.count > 1, manager: page.manager)
                             }
                             .accessibilityIdentifier("market-plugin-\(p.pluginID)")
                         }
@@ -145,6 +145,7 @@ struct ExtensionMarketView: View {
 private struct MarketExtensionRow: View {
     var item: ExtensionCatalogItem
     var showsMarket: Bool
+    var manager: String? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: Theme.Space.m) {
@@ -160,7 +161,7 @@ private struct MarketExtensionRow: View {
                 Text(item.name).font(Theme.Font.bodyStrong).lineLimit(1)
                 Text(item.version).font(Theme.Font.label.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: Theme.Space.s)
-                MarketStateChip(item: item)
+                MarketStateChip(item: item, manager: manager)
             }
             if let d = item.description, !d.isEmpty {
                 Text(d).font(Theme.Font.secondary).foregroundStyle(.secondary).lineLimit(2)
@@ -195,9 +196,15 @@ private struct MarketExtensionRow: View {
 private struct MarketStateChip: View {
     @Environment(AppModel.self) private var app
     var item: ExtensionCatalogItem
+    var manager: String? = nil
 
     var body: some View {
-        if let op = ExtensionOperations.shared.operation(for: item.pluginID, market: item.market, manager: app.assistantManagerID), let text = ExtensionOperationText.chip(op) {
+        if let op = ExtensionMarketText.operation(
+            for: item,
+            manager: manager,
+            currentManager: app.assistantManagerID,
+            in: .shared
+        ), let text = ExtensionOperationText.chip(op) {
             Chip(text: text, look: .tint(op.state == .failed ? Theme.danger : Theme.accent))
         } else {
             stateChip
@@ -380,7 +387,7 @@ struct MarketExtensionDetailView: View {
                     }
                 }
                 Spacer(minLength: Theme.Space.s)
-                MarketStateChip(item: p)
+                MarketStateChip(item: p, manager: page.manager)
             }
             .padding(.vertical, Theme.Space.xs)
             if let d = p.description, !d.isEmpty { Text(d).font(Theme.Font.secondary).foregroundStyle(.secondary) }

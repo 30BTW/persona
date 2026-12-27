@@ -577,4 +577,66 @@ struct ExtensionViewModelTests {
         await defaultDetail.load()
         #expect(hub.requests.dropFirst(beforeCount).allSatisfy { $0.headers[APIClient.managerHeader] == "current-assistant" })
     }
+
+    @Test func marketStateChipOperationLookupFollowsPageManagerAndFallsBackToCurrentAssistant() throws {
+        let hub = FakeHub()
+        let currentClient = hub.client.manager("current-assistant")
+        let ops = ExtensionOperations(deps: .init(api: { currentClient }, features: { ["extension_operations"] }, hub: { "h1" }))
+
+        let item = try JSON.decoder.decode(
+            ExtensionCatalogItem.self,
+            from: Data(#"{"market":"official","id":"mail","name":"Mail","version":"1.0.0"}"#.utf8)
+        )
+        var currentOp = ExtensionOperation(
+            id: "op-current",
+            kind: .install,
+            extensionID: "mail",
+            market: "official",
+            state: .failed
+        )
+        currentOp.manager = "current-assistant"
+        var workOp = ExtensionOperation(
+            id: "op-work",
+            kind: .install,
+            extensionID: "mail",
+            market: "official",
+            state: .running
+        )
+        workOp.manager = "work"
+        let defaultOp = ExtensionOperation(
+            id: "op-default",
+            kind: .upgrade,
+            extensionID: "mail",
+            market: "official",
+            state: .needsConsent
+        )
+        ops.received(currentOp)
+        ops.received(workOp)
+        ops.received(defaultOp)
+
+        // Market list and detail models opened for "work" expose manager == "work" even when current assistant differs.
+        let workMarket = ExtensionMarketModel(manager: "work", deps: .init(api: { currentClient }))
+        let workDetail = MarketExtensionModel(market: "official", id: "mail", manager: "work", deps: .init(api: { currentClient }), operations: ops)
+        #expect(workMarket.manager == "work")
+        #expect(workDetail.manager == "work")
+
+        // Chip lookup for a "work" page finds "work"'s running operation instead of "current-assistant"'s failed one.
+        let listChipOp = ExtensionMarketText.operation(for: item, manager: workMarket.manager, currentManager: "current-assistant", in: ops)
+        let detailChipOp = ExtensionMarketText.operation(for: item, manager: workDetail.manager, currentManager: "current-assistant", in: ops)
+        #expect(listChipOp?.id == "op-work" && listChipOp?.state == .running)
+        #expect(detailChipOp?.id == "op-work" && detailChipOp?.state == .running)
+        #expect(detailChipOp?.id == workDetail.operation?.id)
+
+        // When no page manager is specified, lookup falls back to the current assistant (or default nil) as before.
+        let defaultMarket = ExtensionMarketModel(deps: .init(api: { currentClient }))
+        #expect(defaultMarket.manager == "current-assistant")
+        let fallbackOp = ExtensionMarketText.operation(for: item, manager: nil, currentManager: "current-assistant", in: ops)
+        #expect(fallbackOp?.id == "op-current" && fallbackOp?.state == .failed)
+        let defaultAssistantOp = ExtensionMarketText.operation(for: item, manager: nil, currentManager: nil, in: ops)
+        #expect(defaultAssistantOp?.id == "op-default" && defaultAssistantOp?.state == .needsConsent)
+
+        // A page for an assistant with no operation does not pick up another assistant's operation.
+        let otherOp = ExtensionMarketText.operation(for: item, manager: "other", currentManager: "current-assistant", in: ops)
+        #expect(otherOp == nil)
+    }
 }

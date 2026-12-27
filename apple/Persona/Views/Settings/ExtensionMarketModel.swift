@@ -398,6 +398,19 @@ enum ExtensionMarketText {
         if let t = m.fetchedAt { let when = WhenText.text(of: t); parts.append(String(localized: "Read \(when)", comment: "When a market's index was read; the time is relative, e.g. 5 minutes ago")) }
         return parts.joined(separator: " · ")
     }
+
+    /// Resolves the operation shown on a market state chip, preferring the page's owning assistant (`manager`)
+    /// and falling back to `currentManager` when none is specified.
+    static func operation(
+        for item: ExtensionCatalogItem,
+        manager: String?,
+        currentManager: String?,
+        in operations: ExtensionOperations = .shared
+    ) -> ExtensionOperation? {
+        let trimmed = manager?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = (trimmed?.isEmpty == false ? trimmed : nil) ?? currentManager
+        return operations.operation(for: item.pluginID, market: item.market, manager: target)
+    }
 }
 
 /// Extension Market: the catalog (searched, filtered by market) and the markets (added, refreshed, given a token, removed).
@@ -434,6 +447,11 @@ enum ExtensionMarketText {
     @ObservationIgnored private let deps: Deps
     @ObservationIgnored let explicitManager: String?
     @ObservationIgnored private var capturedAPI: APIClient?
+    var manager: String? {
+        if let capturedAPI { return capturedAPI.managerID }
+        if let explicitManager { return explicitManager }
+        return deps.api()?.currentAssistantSettings().managerID
+    }
 
     init(manager: String? = nil, deps: Deps = .live) {
         let trimmed = manager?.trimmingCharacters(in: .whitespacesAndNewlines)

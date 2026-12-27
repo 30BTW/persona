@@ -141,6 +141,61 @@ export interface OfficialMarketInstallEntry {
   id: string;
 }
 
+export type ModuleOffConnectorPresentation = 'notice_only' | 'notice_with_install';
+
+export interface ModuleOffConnectorInstallInput {
+  features: readonly string[];
+  catalogLoaded: boolean;
+  markets: readonly Record<string, Object>[];
+  extensions: readonly Record<string, Object>[];
+  extensionId: string;
+}
+
+export interface ModuleOffConnectorInstallDecision {
+  presentation: ModuleOffConnectorPresentation;
+  showNotice: boolean;
+  showInstallCatalog: boolean;
+  autoPreview: boolean;
+  match: OfficialMarketInstallEntry | null;
+}
+
+/**
+ * Decides how a connector detail page renders when `connectorAllowed(id)` is false (`module_off`):
+ * keeps the read-only explanation at the top in every case; shows the existing install catalog below it
+ * only when the hub advertises extension management, the catalog loaded cleanly, and an uninstalled
+ * official catalog entry matches `extensionId`; never auto-opens permission preview.
+ */
+export function resolveModuleOffConnectorPresentation(
+  input: ModuleOffConnectorInstallInput
+): ModuleOffConnectorInstallDecision {
+  if (!hasExtensionManagerFeature(input.features) || !input.catalogLoaded) {
+    return {
+      presentation: 'notice_only',
+      showNotice: true,
+      showInstallCatalog: false,
+      autoPreview: false,
+      match: null,
+    };
+  }
+  const match = findOfficialMarketInstallEntry(input.markets, input.extensions, input.extensionId);
+  if (!match) {
+    return {
+      presentation: 'notice_only',
+      showNotice: true,
+      showInstallCatalog: false,
+      autoPreview: false,
+      match: null,
+    };
+  }
+  return {
+    presentation: 'notice_with_install',
+    showNotice: true,
+    showInstallCatalog: true,
+    autoPreview: false,
+    match,
+  };
+}
+
 export type ConnectorDetailOutcome = 'module_off' | 'load_error' | 'not_installed' | 'ready';
 
 export interface ConnectorDetailOutcomeInput {

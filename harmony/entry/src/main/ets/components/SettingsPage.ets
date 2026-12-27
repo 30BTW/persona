@@ -3,7 +3,8 @@ import {
   finalizeConnectorDetailLoad,
   findOfficialMarketInstallEntry,
   hasExtensionManagerFeature,
-  resolveConnectorDetailOutcome
+  resolveConnectorDetailOutcome,
+  resolveModuleOffConnectorPresentation
 } from '../core/HubModules';
 import { pendingModelNote } from '../core/QueuedModelChange';
 import { DeviceMark } from '../design/DeviceMark';
@@ -198,6 +199,7 @@ export struct SettingsPage {
   @Event onExitDemo: () => void = () => {};
   @Local management: ManagementModel = new ManagementModel();
   @Local missingConnectorCatalogFor: string = '';
+  @Local missingConnectorReadOnlyNotice: boolean = false;
   @Local connectorsListLoaded: boolean = false;
   @Local extensionConfigFieldsBindings: BoundRow<ManagementInput>[] = [];
   @Local extensionSecretFieldsBindings: BoundRow<ManagementInput>[] = [];
@@ -341,10 +343,15 @@ export struct SettingsPage {
     const current = (): boolean => this.mounted && this.active && this.page === page && this.model === owner && revision === this.machineRevision && owner.owns(generation, scope);
     this.management.setAdmission(current);
     this.missingConnectorCatalogFor = '';
+    this.missingConnectorReadOnlyNotice = false;
     this.connectorsListLoaded = false;
     const row = new ManagementRow(target.id, target.title, target.detail, target.data());
     if (page === 'channel_detail' && !this.channelAllowed(row.id) ||
         page === 'connector_detail' && !this.connectorAllowed(row.id)) {
+      if (page === 'connector_detail') {
+        await this.loadModuleOffConnectorPage(owner, row.id, current);
+        return;
+      }
       this.management.selectedId = row.id;
       this.management.channelDetail = {};
       this.management.error = '';
@@ -810,6 +817,39 @@ export struct SettingsPage {
     await this.management.load('extensions', owner, '');
     if (!current()) return;
     await this.loadCatalogAndAutoPreview(owner, targetId, current);
+  }
+  private async loadModuleOffConnectorPage(owner: ClientModel, connectorId: string, current: () => boolean): Promise<void> {
+    this.missingConnectorReadOnlyNotice = true;
+    this.management.selectedId = connectorId;
+    this.management.channelDetail = {};
+    this.management.error = '';
+    this.management.loading = false;
+    if (!hasExtensionManagerFeature(owner.features)) return;
+    const targetId = connectorId.trim();
+    if (!targetId) return;
+    await this.management.load('extensions', owner, '');
+    if (!current()) return;
+    const catalogLoaded = this.management.error.trim().length === 0
+      ? await this.management.loadExtensionCatalog(owner, targetId)
+      : false;
+    if (!current()) return;
+    const decision = resolveModuleOffConnectorPresentation({
+      features: owner.features,
+      catalogLoaded,
+      markets: this.management.catalogMarkets,
+      extensions: this.management.catalogRows.map((item: ManagementRow) => item.raw),
+      extensionId: targetId
+    });
+    if (decision.showInstallCatalog && decision.match) {
+      this.missingConnectorReadOnlyNotice = decision.showNotice;
+      this.missingConnectorCatalogFor = decision.match.id;
+    } else {
+      this.missingConnectorReadOnlyNotice = decision.showNotice;
+      this.missingConnectorCatalogFor = '';
+      this.management.selectedId = connectorId;
+      this.management.error = '';
+      this.management.loading = false;
+    }
   }
   private async openCatalog(): Promise<void> {
     this.openDetail('extension_catalog');
@@ -2433,6 +2473,15 @@ export struct SettingsPage {
 
   @Builder extensionCatalogPage() {
     List() {
+      if (this.page === 'connector_detail' && this.missingConnectorReadOnlyNotice) {
+        ListItem() {
+          Text(tr('read_only'))
+            .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('secondary'))
+            .maxFontScale(Tokens.typeMaxScale('secondary'))
+            .fontColor($r('sys.color.font_secondary')).padding(Tokens.inset)
+        }
+      }
       ListItem() {
         Row() {
           TextInput({ text: this.management.catalogQuery, placeholder: tr('search') })
@@ -3424,7 +3473,7 @@ export struct SettingsPage {
   }
   @Builder connectorDetailPage() {
     List() {
-      if (!this.connectorAllowed(this.management.selectedId)) {
+      if (this.missingConnectorReadOnlyNotice || !this.connectorAllowed(this.management.selectedId)) {
         ListItem() {
           Text(tr('read_only'))
             .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))

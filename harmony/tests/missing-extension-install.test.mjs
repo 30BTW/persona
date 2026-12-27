@@ -6,6 +6,7 @@ import {
   findOfficialMarketInstallEntry,
   hasExtensionManagerFeature,
   resolveConnectorDetailOutcome,
+  resolveModuleOffConnectorPresentation,
 } from '../entry/src/main/ets/core/HubModules.ts';
 
 test('hasExtensionManagerFeature detects extension_manager or legacy plugin_manager', () => {
@@ -153,15 +154,128 @@ test('finalizeConnectorDetailLoad preserves list-read error after openConnector 
   assert.equal(present.outcome, 'ready');
 });
 
+test('resolveModuleOffConnectorPresentation keeps read-only notice and shows install catalog only on clean official match without auto-preview', () => {
+  const withMarket = ['modules', 'extension_manager'];
+  const withoutMarket = ['modules'];
+  const markets = [
+    { id: 'official', official: true, signature: { state: 'signed' } },
+    { id: 'community', official: false },
+  ];
+  const extensions = [
+    { market: 'official', id: 'mail', name: 'Mail', version: '1.0.0' },
+    { market: 'official', id: 'larksync', name: 'Feishu', version: '1.0.0' },
+    { market: 'official', id: 'already-installed', name: 'Installed', version: '1.0.0', installed: '1.0.0' },
+    { market: 'community', id: 'community-only', name: 'Community', version: '1.0.0' },
+  ];
+
+  // Disabled module + hub has market + clean catalog load + official uninstalled match:
+  // keep read_only notice at top AND show install catalog below, without auto-opening preview.
+  const matchedMail = resolveModuleOffConnectorPresentation({
+    features: withMarket,
+    catalogLoaded: true,
+    markets,
+    extensions,
+    extensionId: 'mail',
+  });
+  assert.deepEqual(matchedMail, {
+    presentation: 'notice_with_install',
+    showNotice: true,
+    showInstallCatalog: true,
+    autoPreview: false,
+    match: { market: 'official', id: 'mail' },
+  });
+
+  const matchedFeishu = resolveModuleOffConnectorPresentation({
+    features: withMarket,
+    catalogLoaded: true,
+    markets,
+    extensions,
+    extensionId: 'larksync',
+  });
+  assert.deepEqual(matchedFeishu, {
+    presentation: 'notice_with_install',
+    showNotice: true,
+    showInstallCatalog: true,
+    autoPreview: false,
+    match: { market: 'official', id: 'larksync' },
+  });
+
+  // Catalog load failed -> notice only, no install catalog, no auto-preview.
+  assert.deepEqual(
+    resolveModuleOffConnectorPresentation({
+      features: withMarket,
+      catalogLoaded: false,
+      markets,
+      extensions,
+      extensionId: 'mail',
+    }),
+    {
+      presentation: 'notice_only',
+      showNotice: true,
+      showInstallCatalog: false,
+      autoPreview: false,
+      match: null,
+    },
+  );
+
+  // Catalog loaded cleanly but no official uninstalled match (absent, already installed, or unofficial) -> notice only.
+  for (const id of ['unknown-connector', 'already-installed', 'community-only']) {
+    assert.deepEqual(
+      resolveModuleOffConnectorPresentation({
+        features: withMarket,
+        catalogLoaded: true,
+        markets,
+        extensions,
+        extensionId: id,
+      }),
+      {
+        presentation: 'notice_only',
+        showNotice: true,
+        showInstallCatalog: false,
+        autoPreview: false,
+        match: null,
+      },
+    );
+  }
+
+  // Hub without extension market -> notice only, no install catalog, no auto-preview.
+  assert.deepEqual(
+    resolveModuleOffConnectorPresentation({
+      features: withoutMarket,
+      catalogLoaded: true,
+      markets,
+      extensions,
+      extensionId: 'mail',
+    }),
+    {
+      presentation: 'notice_only',
+      showNotice: true,
+      showInstallCatalog: false,
+      autoPreview: false,
+      match: null,
+    },
+  );
+});
+
 test('SettingsPage and KnowledgeWorkspacePage wire missing-extension install flows', () => {
   const settings = readFileSync(new URL('../entry/src/main/ets/components/SettingsPage.ets', import.meta.url), 'utf8');
   assert.match(settings, /openMissingConnectorCatalogInPlace/);
+  assert.match(settings, /loadModuleOffConnectorPage/);
   assert.match(settings, /missingConnectorCatalogFor/);
+  assert.match(settings, /missingConnectorReadOnlyNotice/);
   assert.match(settings, /connectorsListLoaded/);
   assert.match(settings, /finalizeConnectorDetailLoad/);
   assert.match(settings, /resolveConnectorDetailOutcome/);
+  assert.match(settings, /resolveModuleOffConnectorPresentation/);
   assert.match(settings, /tr\('read_only'\)/);
   assert.match(settings, /findOfficialMarketInstallEntry/);
+  // Ensure loadModuleOffConnectorPage never auto-opens permission preview.
+  const moduleOffBody = settings.slice(
+    settings.indexOf('private async loadModuleOffConnectorPage('),
+    settings.indexOf('private async openCatalog('),
+  );
+  assert.ok(moduleOffBody.length > 0);
+  assert.doesNotMatch(moduleOffBody, /previewCatalogRow|loadCatalogAndAutoPreview/);
 
   const kb = readFileSync(new URL('../entry/src/main/ets/components/KnowledgeWorkspacePage.ets', import.meta.url), 'utf8');
   assert.match(kb, /recordings\.module\.off\.install/);
