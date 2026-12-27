@@ -55,6 +55,7 @@ import {
   uIPlacementRegionID,
   uIPlacementRevision,
   uIPlacementScope,
+  UIPLACEMENT_TEMPLATES,
   uIPlacementSlotID,
   uIPlacementVariantID,
   type UIPlacementBucket,
@@ -356,6 +357,11 @@ function assertValidWireOp(op: UIPlacementOp) {
   }
   if (op.op === "undo_grouped_adoption") {
     expect(op.revision.length).toBeGreaterThan(0);
+    return;
+  }
+  if (op.op === "switch_template") {
+    expect(op.revision.length).toBeGreaterThan(0);
+    expect(UIPLACEMENT_TEMPLATES).toContain(op.template);
     return;
   }
   if (op.op === "adopt_timeline_baseline") {
