@@ -2,6 +2,7 @@ package codextakeover
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"io"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
+
+var utf8BOM = []byte{0xef, 0xbb, 0xbf}
 
 // Continuation reads the tail of a Codex rollout and returns the bounded plain
 // user/assistant conversation excerpts that seed the continuation prompt.
@@ -36,6 +39,9 @@ func Continuation(path string) ([]prompts.CodexContinuationMessage, error) {
 	var meta transcript.Meta
 	for seq := 0; ; seq++ {
 		line, readErr := r.ReadBytes('\n')
+		if seq == 0 && offset == 0 {
+			line = bytes.TrimPrefix(line, utf8BOM)
+		}
 		if len(line) > 0 {
 			for _, item := range transcript.ParseLine(seq, line, &meta) {
 				if item.Kind != "text" || (item.Role != "user" && item.Role != "assistant") || strings.TrimSpace(item.Text) == "" {

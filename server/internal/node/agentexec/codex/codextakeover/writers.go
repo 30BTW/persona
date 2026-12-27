@@ -23,8 +23,15 @@ const (
 func CorrelateWriters(procs []codexdiscovery.Process, openRollouts map[int][]string, home, thread string,
 	pathWithin func(path, root string) bool, threadID func(home, path string) string,
 	startMark func(pid int) string) ([]Writer, string) {
+	if pathWithin == nil || threadID == nil || startMark == nil {
+		return nil, BlockedUnavailable
+	}
 	var writers []Writer
+	seen := map[int]bool{}
 	for _, p := range procs {
+		if p.PID <= 0 {
+			continue
+		}
 		for _, path := range openRollouts[p.PID] {
 			if !pathWithin(path, home) || threadID(home, path) != thread {
 				continue
@@ -33,10 +40,14 @@ func CorrelateWriters(procs []codexdiscovery.Process, openRollouts map[int][]str
 			if p.Endpoint != "" {
 				return nil, BlockedUnsupported
 			}
+			if seen[p.PID] {
+				break
+			}
 			mark := startMark(p.PID)
 			if mark == "" {
 				return nil, BlockedUnavailable
 			}
+			seen[p.PID] = true
 			writers = append(writers, NewWriter(p.PID, mark))
 			break
 		}
