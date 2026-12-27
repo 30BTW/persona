@@ -79,7 +79,14 @@ it("explains an older Hub without treating the unknown state as off", async () =
   fetcher.mockResolvedValueOnce(Response.json({ error: "not found" }, { status: 404 }));
   await render();
   expect(toggle()).toBeNull();
-  expect(host.textContent).toContain("Update your Persona server to see and change this setting.");
+  const row = host.querySelector<HTMLElement>('[data-settings-row="inbox-twin"]')!;
+  expect(row.textContent).toContain("Update your Persona server to see and change this setting.");
+  // The old-hub sentence is a wrapping hint, not a right-side value that crushes the text column on a phone.
+  const hint = row.querySelector("[data-row-hint]");
+  expect(hint?.textContent).toContain("Update your Persona server");
+  // The right-side value slot stays empty: a long old-hub sentence must not be crammed beside the label.
+  expect(row.children[1]?.textContent ?? "").toBe("");
+  expect(row.children[1]?.querySelector("span,button")).toBeNull();
 });
 
 it("keeps the last known value if an older Hub only supports reading", async () => {

@@ -463,12 +463,17 @@ export function InboxTwinSettings({ manager, bare = false, onEnabledChange }: {
         anchor="inbox-twin"
         label={t("settings-inbox-twin.title")}
         wrapHint
-        hint={bare ? <span id={description} title={bareHint}>{bareHint}</span> : readOnlyHint}
+        hint={
+          state?.kind === "legacy"
+            ? t("settings-inbox-twin.legacy")
+            : bare
+              ? <span id={description} title={bareHint}>{bareHint}</span>
+              : readOnlyHint
+        }
       >
         {!state && <Loading />}
         {enabled !== undefined && <Switch label={t("settings-inbox-twin.title")} describedBy={description} on={enabled} onChange={(next) => void applyPatch({ enabled: next })}
           disabled={busy || !ready?.writable} />}
-        {state?.kind === "legacy" && <span className="text-ink-2">{t("settings-inbox-twin.legacy")}</span>}
       </Row>
       {ready?.supportsAutoStart && (
         <Row

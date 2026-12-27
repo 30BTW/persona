@@ -12,8 +12,9 @@ import {
   useMessagesHome,
   useMessagesMix,
 } from "../../lib/messages-prefs";
-import { resolveMessagingCapabilities, useMessagingSources } from "../../lib/messaging-sources";
+import { messagingSourcesStore, resolveMessagingCapabilities, useMessagingSources } from "../../lib/messaging-sources";
 import { showTurnedOnPage } from "../../lib/sidebar-page-more";
+import { Button } from "../../ui/atoms";
 import { CollabSettingsRows } from "../settings/CollabSettingsRows";
 import { Pill, Row, Switch } from "../settings/SettingsParts";
 
@@ -23,6 +24,7 @@ export function NotificationsMessagesCard() {
   const codingMix = useMessagesCodingMix();
   const disabled = useDisabledMessagingSources();
   const discovered = useMessagingSources(true);
+  const retry = () => void messagingSourcesStore.refresh();
 
   return (
     <>
@@ -47,10 +49,29 @@ export function NotificationsMessagesCard() {
         <Row label={t("settings-messages.sources_loading")} />
       ) : discovered.sources.length === 0 ? (
         <Row
-          label={t("settings-messages.sources_empty")}
-          hint={t("settings-messages.sources_empty_hint")}
+          label={
+            discovered.error
+              ? t("settings-messages.sources_load_failed_title")
+              : t("settings-messages.sources_empty")
+          }
+          hint={
+            discovered.error
+              ? t("settings-messages.sources_load_failed")
+              : t("settings-messages.sources_empty_hint")
+          }
           wrapHint
-        />
+        >
+          {discovered.error && (
+            <Button
+              tone="secondary"
+              testId="messaging-sources-retry"
+              className="pointer-coarse:min-h-11"
+              onClick={retry}
+            >
+              {t("settings-messages.sources_retry")}
+            </Button>
+          )}
+        </Row>
       ) : (
         discovered.sources.map((src) => {
           const caps = resolveMessagingCapabilities(src);

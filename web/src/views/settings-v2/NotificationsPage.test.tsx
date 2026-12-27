@@ -31,6 +31,7 @@ import { resetSourceConversationsForTest } from "../../lib/messaging-sources";
 import { writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
 import { getState, reset as resetStore } from "../../lib/store";
 import { NotificationsPage } from "./NotificationsPage";
+import { Toasts } from "../../ui/atoms";
 import { SettingsAdvancedReveal } from "../settings/SettingsParts";
 import { SettingsV2Shell } from "./SettingsV2Shell";
 
@@ -368,6 +369,110 @@ describe("Settings v2 NotificationsPage", () => {
     expect(feishuSwitch.getAttribute("aria-checked")).toBe("true");
     await act(async () => feishuSwitch.click());
     expect(feishuSwitch.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("shows a retryable failure for messaging sources instead of the empty state when discovery fails", async () => {
+    let messagingFails = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("/devices/") && url.includes("/prefs")) {
+          return json({ input: true, done: "long", quiet: { enabled: false, start: "23:00", end: "07:00" } });
+        }
+        if (url.includes("/push/ln-mode")) return json({ enabled: false });
+        if (url.includes("/assistant/urgent-call")) {
+          return json({ can_write: true, settings: { ring_computers: false } });
+        }
+        if (url.includes("/api/v1/messaging")) {
+          if (messagingFails) return json({ error: "gateway timeout" }, 502);
+          return json({
+            sources: [{ id: "feishu", name: "Feishu", capabilities: ["read", "send"] }],
+          });
+        }
+        return json({});
+      }),
+    );
+
+    await renderNotifications();
+
+    const messagesGroup = host.querySelector<HTMLElement>('[data-settings-group="messages-sources"]')!;
+    expect(messagesGroup.textContent).toContain(t("settings-messages.sources_load_failed"));
+    expect(messagesGroup.textContent).not.toContain(t("settings-messages.sources_empty"));
+
+    messagingFails = false;
+    const retry = [...messagesGroup.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes(t("settings-messages.sources_retry")),
+    )!;
+    expect(retry).toBeDefined();
+    await act(async () => retry.click());
+    await flush();
+
+    expect(host.querySelector('[data-messaging-source="feishu"]')).not.toBeNull();
+    expect(messagesGroup.textContent).not.toContain(t("settings-messages.sources_load_failed"));
+  });
+
+  it("rolls back the urgent-computers switch and shows a plain-language error when the save fails", async () => {
+    let resolvePut!: (response: Response) => void;
+    const putResponse = new Promise<Response>((resolve) => {
+      resolvePut = resolve;
+    });
+    const puts: { url: string; body: unknown }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const method = init?.method ?? "GET";
+        if (url.includes("/devices/") && url.includes("/prefs")) {
+          return json({ input: true, done: "long", quiet: { enabled: false, start: "23:00", end: "07:00" } });
+        }
+        if (url.includes("/push/ln-mode")) return json({ enabled: false });
+        if (url.includes("/assistant/urgent-call")) {
+          if (method === "PUT") {
+            puts.push({ url, body: typeof init?.body === "string" ? JSON.parse(init.body) : init?.body });
+            return putResponse;
+          }
+          return json({ can_write: true, settings: { ring_computers: false } });
+        }
+        if (url.includes("/api/v1/messaging")) return json({ sources: [] });
+        return json({});
+      }),
+    );
+
+    history.replaceState(null, "", "/settings?tab=notifications");
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <>
+            <SettingsV2Shell onToggleSidebar={() => {}} />
+            <Toasts />
+          </>
+        </Suspense>,
+      );
+    });
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+    await expandSoundQuiet();
+
+    const urgentSwitch = host.querySelector<HTMLButtonElement>(
+      '[data-settings-row="notify-urgent-computers"] [role="switch"]',
+    )!;
+    expect(urgentSwitch.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => urgentSwitch.click());
+    // Optimistic move while the request is in flight; the control is locked against a second toggle.
+    expect(urgentSwitch.getAttribute("aria-checked")).toBe("true");
+    expect(urgentSwitch.disabled).toBe(true);
+    expect(puts.at(-1)?.body).toEqual(expect.objectContaining({ ring_computers: true }));
+
+    await act(async () => resolvePut(json({ error: "internal" }, 500)));
+    await flush();
+
+    // Failed save rolls the switch back and tells the user in plain language (no HTTP code).
+    expect(urgentSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(urgentSwitch.disabled).toBe(false);
+    expect(document.body.textContent).toContain("Couldn't save");
+    expect(document.body.textContent).not.toContain("HTTP 500");
   });
 
   it.each([
