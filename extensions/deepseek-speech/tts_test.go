@@ -240,3 +240,28 @@ func TestSpeakAndProbeRejectNonPCMTTSContentTypes(t *testing.T) {
 		}
 	})
 }
+
+func TestSpeakStopsAtAudioByteLimit(t *testing.T) {
+	origURL := deepSeekTTSURL
+	origLimit := ttsAudioByteLimit
+	t.Cleanup(func() { deepSeekTTSURL = origURL; ttsAudioByteLimit = origLimit })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/pcm")
+		_, _ = w.Write(bytes.Repeat([]byte{1}, 100))
+	}))
+	defer srv.Close()
+	deepSeekTTSURL = srv.URL + "/v1/tools/tts"
+	ttsAudioByteLimit = 4
+
+	pl := newPlugin(settingsForm{}, "sk-test-key", "en", nil)
+	rec := httptest.NewRecorder()
+	pl.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/speech/deepseek/speak",
+		bytes.NewBufferString(`{"text":"hello"}`)))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status=%d body=%s, want 502 before audio commits", rec.Code, rec.Body.String())
+	}
+	if bytes.Count(rec.Body.Bytes(), []byte{1}) != 0 {
+		t.Fatalf("audio beyond the byte limit was forwarded: %d bytes", rec.Body.Len())
+	}
+}

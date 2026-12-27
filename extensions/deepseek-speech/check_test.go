@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -202,4 +204,111 @@ func TestSettingsCheckAndStatusPage(t *testing.T) {
 			t.Fatalf("rpc check result=%+v", rpcRes)
 		}
 	})
+}
+
+func TestBoardSaveDoesNotFollowSymlink(t *testing.T) {
+	dir := t.TempDir()
+	victim := filepath.Join(dir, "victim")
+	if err := os.WriteFile(victim, []byte("VICTIM-DATA"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "status.json.tmp")
+	if err := os.Symlink(victim, link); err != nil {
+		t.Fatal(err)
+	}
+
+	b := &board{path: filepath.Join(dir, "status.json"), print: "fingerprint"}
+	b.save("fingerprint", map[string]*serviceState{
+		serviceTTS: {OK: true, Source: sourceTest},
+	})
+
+	got, err := os.ReadFile(victim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "VICTIM-DATA" {
+		t.Fatalf("symlink target was overwritten: %q", got)
+	}
+}
+
+func TestReadStatusFileRejectsSymlinkAndOversized(t *testing.T) {
+	dir := t.TempDir()
+	victim := filepath.Join(dir, "victim.json")
+	payload := []byte(`{"print":"fp","tts":{"ok":true,"source":"test"}}`)
+	if err := os.WriteFile(victim, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, statusFile)
+	if err := os.Symlink(victim, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readStatusFile(link); err == nil {
+		t.Fatal("readStatusFile followed a symlink")
+	}
+	b := &board{}
+	b.load(dir, "fp")
+	if b.tts != nil {
+		t.Fatalf("load adopted symlinked status state: %+v", b.tts)
+	}
+
+	big := filepath.Join(t.TempDir(), statusFile)
+	if err := os.WriteFile(big, make([]byte, maxStatusFileBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readStatusFile(big); err == nil {
+		t.Fatal("readStatusFile accepted an oversized file")
+	}
+	b2 := &board{}
+	b2.load(filepath.Dir(big), "fp")
+	if b2.tts != nil {
+		t.Fatalf("load adopted oversized status state: %+v", b2.tts)
+	}
+}
+
+func TestBoardLoadResetsPreviousGeneration(t *testing.T) {
+	dir := t.TempDir()
+	b := &board{}
+	b.load(dir, "old-print")
+	b.put("old-print", serviceTTS, &serviceState{OK: true, Source: sourceTest})
+	if _, tts := b.get(); tts == nil {
+		t.Fatal("setup: expected persisted old-generation TTS state")
+	}
+
+	// Failed init: empty directory and fingerprint clear every in-memory state.
+	b.load("", "")
+	if asr, tts := b.get(); asr != nil || tts != nil {
+		t.Fatalf("load(\"\") kept stale states: asr=%+v tts=%+v", asr, tts)
+	}
+	if b.path != "" {
+		t.Fatalf("load(\"\") kept path %q", b.path)
+	}
+
+	// A changed key/fingerprint must not adopt the previous generation's file.
+	b.load(dir, "new-print")
+	if asr, tts := b.get(); asr != nil || tts != nil {
+		t.Fatalf("new fingerprint adopted old state: asr=%+v tts=%+v", asr, tts)
+	}
+
+	// The matching fingerprint still reloads the persisted generation.
+	b.load(dir, "old-print")
+	if _, tts := b.get(); tts == nil || !tts.OK {
+		t.Fatalf("matching fingerprint did not reload state: %+v", tts)
+	}
+}
+
+func TestBoardSaveRefusesSymlinkedDirectory(t *testing.T) {
+	realDir := t.TempDir()
+	linkDir := filepath.Join(t.TempDir(), "data-link")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Fatal(err)
+	}
+	b := &board{path: filepath.Join(linkDir, statusFile), print: "fp"}
+	b.save("fp", map[string]*serviceState{serviceTTS: {OK: true}})
+	entries, err := os.ReadDir(realDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("write escaped into symlinked directory: %v", entries)
+	}
 }

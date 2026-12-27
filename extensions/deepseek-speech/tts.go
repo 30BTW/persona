@@ -55,6 +55,7 @@ func synthesize(ctx context.Context, client *http.Client, endpoint, key, voice, 
 
 	resp, err := client.Do(req)
 	if err != nil {
+		closeResponseBody(resp)
 		return &failure{service: serviceTTS, kind: failNetwork, err: err}
 	}
 	defer resp.Body.Close()
