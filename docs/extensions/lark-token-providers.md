@@ -87,6 +87,23 @@ Code: `server/internal/extmgr/token_providers.go` (`Manager.larkTenantToken`, `M
   `user_refresh` or `endpoint` and `result` is `ok` or the error code. It reads with
   `GET /api/v1/extensions/-/audit?plugin=<provider>`.
 
+## The Lark extension as a provider
+
+The candidate in `server/extensions/lark` ([migration](lark-migration.md#moving-to-a-standalone-extension)) provides the
+tokens of the bot's app with the contribution `app`. No host registers it yet. Code: `server/extensions/lark/tokens.go`.
+
+- **It holds the App Secret**, as one of its own settings, for the one App ID set beside it. A call for another app is
+  `refused`, and one before the secret is set is `unavailable`. It follows no redirect with the secret.
+- **It never starts a refresh and never keeps a refresh token.** It trades the one the host sends and answers with the new
+  pair before it does anything else, since the old one no longer works by then.
+- **It keeps the access token** for its own reads. The call does not say whose token it is, so it asks the platform
+  afterwards and files the token under the cloud, tenant and open ID, as the host's bindings do. The tokens are kept in its
+  managed secret `user_tokens` over a restart. Without a valid one it waits for the host's next refresh. That happens when
+  it stops between the answer and the save, or when more accounts than fit in one managed secret (16 KiB) are connected.
+- **The host refreshes on time.** A built-in run refreshes a token that ends within 15 minutes. While the extension has the
+  sync, the host's scheduler does so for every binding whose sync is on, and tries a failed one again after 5 minutes
+  (`keepGrants`).
+
 ## Writing a provider
 
 - Declare the contribution, speak the protocol (a handler for the `lark_tokens` namespace), and answer the three methods for the

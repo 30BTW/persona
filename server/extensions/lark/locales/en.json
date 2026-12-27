@@ -1,0 +1,20 @@
+{
+  "name": "Lark",
+  "description": "Candidate to take over from the built-in Lark module. It is not enabled.",
+  "configuration": {
+    "app_id": {
+      "title": "App ID",
+      "description": "The Feishu or Lark app the bot uses."
+    },
+    "domain": {
+      "title": "Server address",
+      "description": "Only for a private deployment. Leave it empty for Feishu and Lark."
+    }
+  },
+  "secrets": {
+    "app_secret": {
+      "title": "App Secret",
+      "description": "The secret of the same app. It stays with this extension, which asks Feishu or Lark for the app's tokens when Persona needs them."
+    }
+  }
+}

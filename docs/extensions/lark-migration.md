@@ -114,7 +114,8 @@ Claude / Codex, host connections and the terminal keep using the Persona archite
 ## Moving to a standalone extension
 
 This is the plan for moving the built-in Lark module out into an extension of its own (#38391). The takeover is not
-built. Today `server/extensions/lark` holds a candidate that starts, says it is not enabled, and does nothing else.
+built. Today `server/extensions/lark` holds a candidate that says it is not enabled. It can trade the app's tokens for the
+host ([token providers](lark-token-providers.md#the-lark-extension-as-a-provider)), but no host asks it.
 File owners and steps are in the [migration inventory](lark-migration-inventory.md).
 
 ### What is decided

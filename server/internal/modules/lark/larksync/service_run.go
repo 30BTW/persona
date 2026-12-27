@@ -1796,7 +1796,7 @@ func isIMDue(b syncBinding, fallbackTier string, now time.Time) bool {
 
 // Loop is the scheduler: every tickEvery it runs the due bindings, reminds of authorizations that end
 // soon and prunes the outbox. A member hub and a hub without the database run none, and while an extension has the sync
-// only the reminders go on.
+// it reminds and keeps the grants fresh.
 func (s *Service) Loop(ctx context.Context) {
 	if !s.available() {
 		return
@@ -1835,6 +1835,7 @@ func (s *Service) tickOnce(ctx context.Context) {
 		return
 	}
 	if held.Owner != larksyncwire.OwnerBuiltin {
+		s.keepGrants(ctx)
 		return
 	}
 	if s.lastPrune.IsZero() || now.Sub(s.lastPrune) >= pruneEvery {
@@ -1881,6 +1882,28 @@ func (s *Service) tickOnce(ctx context.Context) {
 		}()
 	}
 	wg.Wait()
+}
+
+// keepGrants refreshes the grants an extension's sync reads with, as the built-in's runs do for their own. Only the host
+// holds the refresh tokens, so without a run here nobody else would: the extension keeps the access token of each refresh
+// it carried out, and never asks for one (docs/extensions/lark-token-providers.md).
+func (s *Service) keepGrants(ctx context.Context) {
+	st, err := s.load(ctx)
+	if err != nil {
+		return
+	}
+	now := s.clock()
+	for _, b := range st.bindings {
+		if !b.Enabled || !b.authorized() || b.Health == larksyncwire.HealthNeedsReauth || now.Before(s.grantRetry[b.Key]) {
+			continue
+		}
+		if _, err := s.accessToken(ctx, b.Key, ""); err != nil { // refreshes only what ends soon
+			s.host.Logf("lark sync: %s: refresh for the extension: %s", b.Key, errorDetail(err))
+			s.grantRetry[b.Key] = now.Add(grantRetryEvery)
+			continue
+		}
+		delete(s.grantRetry, b.Key)
+	}
 }
 
 // daysLeft is how many days (rounded up) b's authorization has left at now.

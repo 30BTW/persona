@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -20,17 +21,25 @@ import (
 	"github.com/nwverse/persona/sdk/go/exttest"
 )
 
-// The candidate asks for no permission, start or setting, and claims no ID that the Lark module, larkx or
-// feishu-sidebar holds.
-func TestManifestAsksForNothing(t *testing.T) {
+// The candidate asks for the platform's addresses and a place for its access tokens, starts nothing by itself, and
+// claims no ID that the Lark module, larkx or feishu-sidebar holds.
+func TestManifestAsksOnlyForTheTokens(t *testing.T) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(Manifest, &m); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"permissions", "activation_events", "configuration", "replaces"} {
+	for _, key := range []string{"activation_events", "replaces"} {
 		if m[key] != nil {
 			t.Errorf("the manifest declares %s: %s", key, m[key])
 		}
+	}
+	var permissions map[string]any
+	if err := json.Unmarshal(m["permissions"], &permissions); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"network": []any{"open.feishu.cn", "open.larksuite.com", "config:domain"},
+		"secrets": map[string]any{"keys": []any{userTokensKey}}}; !reflect.DeepEqual(permissions, want) {
+		t.Errorf("permissions %v, want %v", permissions, want)
 	}
 	var contributes map[string][]struct {
 		ID        string `json:"id"`
@@ -39,9 +48,10 @@ func TestManifestAsksForNothing(t *testing.T) {
 	if err := json.Unmarshal(m["contributes"], &contributes); err != nil {
 		t.Fatal(err)
 	}
-	pages := contributes["ui"]
-	if len(contributes) != 1 || len(pages) != 1 || pages[0].ID != statusPage || pages[0].Placement != "extension_page" {
-		t.Fatalf("contributes %s, want only the status page", m["contributes"])
+	pages, tokens := contributes["ui"], contributes["lark_token_providers"]
+	if len(contributes) != 2 || len(pages) != 1 || pages[0].ID != statusPage || pages[0].Placement != "extension_page" ||
+		len(tokens) != 1 || tokens[0].ID != tokensContribution {
+		t.Fatalf("contributes %s, want the status page and the token provider", m["contributes"])
 	}
 }
 

@@ -1,0 +1,20 @@
+{
+  "name": "飞书",
+  "description": "接替内置飞书模块的候选扩展，尚未启用。",
+  "configuration": {
+    "app_id": {
+      "title": "App ID",
+      "description": "机器人使用的飞书或 Lark 应用。"
+    },
+    "domain": {
+      "title": "服务器地址",
+      "description": "仅私有化部署需要填写，使用飞书或 Lark 时留空。"
+    }
+  },
+  "secrets": {
+    "app_secret": {
+      "title": "App Secret",
+      "description": "同一个应用的密钥，只保存在这个扩展里。Persona 需要令牌时，由它向飞书或 Lark 换取。"
+    }
+  }
+}

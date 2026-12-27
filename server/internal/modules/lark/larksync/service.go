@@ -70,6 +70,7 @@ const (
 	defaultHour         = 3                    // local time of the daily run when the owner never chose one
 	authFor             = 10 * time.Minute     // how long an authorization started on the page stays valid
 	authLasts           = 365 * 24 * time.Hour // how long an authorization lasts, at most (the platform's limit)
+	grantRetryEvery     = 5 * time.Minute      // keepGrants waits this long after a failed refresh
 	refreshAt           = 15 * time.Minute     // an access token closer than this to its end is refreshed first
 	backfillWindow      = 30 * 24 * time.Hour  // how far back a binding's first run reads
 	runBudget           = 20 * time.Minute     // one full run's budget: what is left is read next time
@@ -395,6 +396,8 @@ type Service struct {
 	auth     larksyncwire.UserAuth
 
 	lastPrune time.Time
+	// grantRetry is when a grant whose refresh failed is tried again, by binding (keepGrants; the scheduler's own).
+	grantRetry map[string]time.Time
 
 	// ownerBegin is held while AskOwner joins or starts the owner's authorization, so two asked at once (the meeting's
 	// and the calendar's) never both start one without the other's scopes: the second joins the first, or covers it.
@@ -412,7 +415,7 @@ type Service struct {
 
 // NewService constructs a Lark user sync service over host.
 func NewService(host Host) *Service {
-	return &Service{host: host}
+	return &Service{host: host, grantRetry: map[string]time.Time{}}
 }
 
 func (s *Service) clock() time.Time {

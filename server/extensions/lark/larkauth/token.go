@@ -55,7 +55,7 @@ func (a tokenAnswer) failed(status int) bool {
 // Exchange trades the code the authorization page redirected with for a token, then reads whose it is. The code works
 // once; a failure is not retried here.
 func (u *Client) Exchange(ctx context.Context, code, redirectURI, verifier string) (Token, error) {
-	return u.requestToken(ctx, "exchange", Grant{
+	return u.requestToken(ctx, Grant{
 		GrantType: wire.GrantAuthorizationCode, Code: code, RedirectURI: redirectURI, CodeVerifier: verifier,
 	})
 }
@@ -65,11 +65,28 @@ func (u *Client) Exchange(ctx context.Context, code, redirectURI, verifier strin
 // refresh token keeps the old one. Who the token belongs to is read again when the platform answers; a failed
 // read never fails the refresh (the new pair must not be lost over it).
 func (u *Client) Refresh(ctx context.Context, refreshToken string) (Token, error) {
-	return u.requestToken(ctx, "refresh", Grant{GrantType: wire.GrantRefreshToken, RefreshToken: refreshToken})
+	return u.requestToken(ctx, Grant{GrantType: wire.GrantRefreshToken, RefreshToken: refreshToken})
 }
 
-// Both issuers use the same expiry and identity rules. A provider failure is final.
-func (u *Client) requestToken(ctx context.Context, op string, grant Grant) (Token, error) {
+// Issue trades grant and answers what the platform did, without reading whose token it is: a caller that hands the
+// pair on must not lose it to a later request. The code or refresh token works once, so a failure is not retried.
+func (u *Client) Issue(ctx context.Context, grant Grant) (Credentials, error) {
+	ans, err := u.issue(ctx, grant)
+	return ans.Credentials, err
+}
+
+// Identify reads whose accessToken is.
+func (u *Client) Identify(ctx context.Context, accessToken string) (Token, error) {
+	tok := Token{AccessToken: accessToken}
+	err := u.identify(ctx, &tok)
+	return tok, err
+}
+
+func (u *Client) issue(ctx context.Context, grant Grant) (tokenAnswer, error) {
+	op := "exchange"
+	if grant.GrantType == wire.GrantRefreshToken {
+		op = "refresh"
+	}
 	var ans tokenAnswer
 	var h http.Header
 	var err error
@@ -94,10 +111,19 @@ func (u *Client) requestToken(ctx context.Context, op string, grant Grant) (Toke
 		ans, status, h, err = u.postToken(ctx, body)
 	}
 	if err != nil {
-		return Token{}, err
+		return tokenAnswer{}, err
 	}
 	if ans.failed(status) {
-		return Token{}, u.tokenError(op, status, h, ans)
+		return tokenAnswer{}, u.tokenError(op, status, h, ans)
+	}
+	return ans, nil
+}
+
+// Both issuers use the same expiry and identity rules. A provider failure is final.
+func (u *Client) requestToken(ctx context.Context, grant Grant) (Token, error) {
+	ans, err := u.issue(ctx, grant)
+	if err != nil {
+		return Token{}, err
 	}
 	tok := u.tokenFrom(ans, grant.RefreshToken)
 	// A new binding needs an owner. A rotated pair has to survive a failed identity read.

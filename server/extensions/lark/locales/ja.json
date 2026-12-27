@@ -1,0 +1,20 @@
+{
+  "name": "Lark",
+  "description": "内蔵の Lark モジュールを引き継ぐ候補の拡張機能です。まだ有効ではありません。",
+  "configuration": {
+    "app_id": {
+      "title": "App ID",
+      "description": "ボットが使う Feishu または Lark のアプリです。"
+    },
+    "domain": {
+      "title": "サーバーのアドレス",
+      "description": "プライベート環境でのみ入力します。Feishu と Lark では空欄のままにします。"
+    }
+  },
+  "secrets": {
+    "app_secret": {
+      "title": "App Secret",
+      "description": "同じアプリのシークレットです。この拡張機能だけが保持し、Persona が必要とするときに Feishu または Lark からトークンを取得します。"
+    }
+  }
+}

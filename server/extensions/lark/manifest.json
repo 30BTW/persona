@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "lark",
   "name": "Lark",
-  "description": "Candidate to take over from the built-in Lark module. It is not enabled: it connects to nothing and changes nothing.",
+  "description": "Candidate to take over from the built-in Lark module. It is not enabled.",
   "version": "0.1.0",
   "engines": {"extension_protocol": 1},
   "runtime": {
@@ -14,7 +14,23 @@
     },
     "rpc": "stdio"
   },
+  "permissions": {
+    "network": ["open.feishu.cn", "open.larksuite.com", "config:domain"],
+    "secrets": {"keys": ["user_tokens"]}
+  },
+  "configuration": {
+    "type": "object",
+    "required": ["app_id"],
+    "properties": {
+      "app_id": {"type": "string", "title": "App ID", "description": "The Feishu or Lark app the bot uses.", "maxLength": 128},
+      "domain": {"type": "string", "format": "uri", "title": "Server address", "description": "Only for a private deployment. Leave it empty for Feishu and Lark."}
+    }
+  },
+  "secrets": [
+    {"name": "app_secret", "title": "App Secret", "description": "The secret of the same app. It stays with this extension, which asks Feishu or Lark for the app's tokens when Persona needs them.", "required": true}
+  ],
   "contributes": {
+    "lark_token_providers": [{"id": "app", "name": "Lark", "kinds": ["feishu", "lark"]}],
     "ui": [{"id": "status", "title": "Lark", "placement": "extension_page"}]
   }
 }
