@@ -288,8 +288,10 @@ func (h *peer) savePeer(ctx context.Context, p db.Peer, group meshGroup) error {
 		return err
 	}
 	if had && old.CredentialID != "" && old.CredentialID != p.CredentialID {
-		if _, err := h.Store().RevokeDeviceToken(ctx, old.CredentialID); err != nil {
-			h.logf("mesh: revoke the old credential of %s: %v", p.HubID, err)
+		if h.Store() != nil {
+			if _, err := h.Store().RevokeDeviceToken(ctx, old.CredentialID); err != nil {
+				h.logf("mesh: revoke the old credential of %s: %v", p.HubID, err)
+			}
 		}
 		h.forgetToken(old.CredentialID)
 		h.closePeerLinksOf(old.CredentialID)
@@ -326,10 +328,14 @@ func (h *peer) persistJoinedPeer(ctx context.Context, p db.Peer, cur, group mesh
 	if cs == nil {
 		return cur, errMeshElection
 	}
+	ps := h.peerStore()
+	if ps == nil {
+		return cur, errors.New("no database")
+	}
 	if err := cs.SaveMeshGroup(ctx, self, group.Center, group.Term); err != nil {
 		return cur, err
 	}
-	if err := h.peerStore().SavePeer(ctx, p); err != nil {
+	if err := ps.SavePeer(ctx, p); err != nil {
 		undo, stopUndo := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer stopUndo()
 		return cur, errors.Join(err, cs.SaveMeshGroup(undo, self, cur.Center, cur.Term))
@@ -462,31 +468,43 @@ func (h *peer) unpairPeer(ctx context.Context, hubID string, tell bool) (bool, e
 		}
 	}
 	h.mu.Lock()
+	cur := h.peers[hubID]
 	delete(h.peers, hubID)
+	delete(h.committedPeers, hubID)
 	delete(h.dialErr, hubID)
+	delete(h.seenPending, hubID)
+	delete(h.peerReadRetry, hubID)
 	l := h.links[hubID]
+	delete(h.links, hubID)
 	h.mu.Unlock()
 	h.stopDialer(hubID)
-	if row.CredentialID != "" && h.Store() != nil {
-		if _, err := h.Store().RevokeDeviceToken(ctx, row.CredentialID); err != nil {
-			h.logf("mesh: revoke the credential of %s: %v", hubID, err)
+	revokeCred := func(credID string) {
+		if credID == "" {
+			return
 		}
-		h.forgetToken(row.CredentialID)
+		if h.Store() != nil {
+			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			if _, err := h.Store().RevokeDeviceToken(rctx, credID); err != nil {
+				h.logf("mesh: revoke the credential of %s: %v", hubID, err)
+			}
+			rcancel()
+		}
+		h.forgetToken(credID)
+	}
+	revokeCred(row.CredentialID)
+	if cur.CredentialID != row.CredentialID {
+		revokeCred(cur.CredentialID)
 	}
 	if l != nil {
 		l.close(peerCloseUnpaired, "unpaired")
-		h.mu.Lock()
-		if h.links[hubID] == l {
-			delete(h.links, hubID)
-		}
-		h.mu.Unlock()
 	}
 	h.meshTouch()
 	h.meshRebuild()
 	if v := h.Host.View(); v != nil && !v.Reachable(hubID) {
 		h.mu.Lock()
-		delete(h.records, hubID)
-		h.dirty = true
+		if _, paired := h.peers[hubID]; !paired {
+			h.forgetRecordLocked(hubID)
+		}
 		h.mu.Unlock()
 		h.meshRebuild()
 	}

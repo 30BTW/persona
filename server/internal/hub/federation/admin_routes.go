@@ -180,12 +180,21 @@ func (h *adminRoutes) joinPeer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The link comes up within moments: answer with it when it does.
-	deadline := time.Now().Add(5 * time.Second)
-	for h.d.LinkTo(p.HubID) == nil && time.Now().Before(deadline) {
-		select {
-		case <-ctx.Done():
-		case <-h.d.WaitMesh():
-		case <-time.After(200 * time.Millisecond):
+	if ctx.Err() == nil && h.d.LinkTo(p.HubID) == nil {
+		waitTimer := time.NewTimer(5 * time.Second)
+		defer waitTimer.Stop()
+		poll := time.NewTicker(200 * time.Millisecond)
+		defer poll.Stop()
+	wait:
+		for ctx.Err() == nil && h.d.LinkTo(p.HubID) == nil {
+			select {
+			case <-ctx.Done():
+				break wait
+			case <-waitTimer.C:
+				break wait
+			case <-h.d.WaitMesh():
+			case <-poll.C:
+			}
 		}
 	}
 	for _, it := range h.d.Peers() {

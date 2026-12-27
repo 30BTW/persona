@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,7 +41,7 @@ func (h *peer) meshCall(ctx context.Context, to, method string, params any, out 
 		return json.Unmarshal(b, out)
 	}
 	l := h.nextLink(to)
-	if l == nil {
+	if l == nil || l.RPC == nil {
 		return errHubUnreachable
 	}
 	return relayCall(ctx, l.RPC, meshRelayReq{To: to, From: self, TTL: meshTTL, Method: method, Params: raw}, out)
@@ -89,7 +90,7 @@ func (h *peer) meshRelay(ctx context.Context, from *peerLink, req meshRelayReq) 
 		return nil, errors.New("mesh: too many hops")
 	}
 	l := h.nextLink(req.To)
-	if l == nil || from != nil && l.HubID == from.HubID {
+	if l == nil || l.RPC == nil || from != nil && l.HubID == from.HubID {
 		return nil, errHubUnreachable
 	}
 	if err := checkCaller(); err != nil {
@@ -194,23 +195,38 @@ func (h *peer) sendRevocations(to []string) {
 	if cs == nil || len(to) == 0 {
 		return
 	}
+	h.mu.Lock()
+	parent := h.ctx
+	h.mu.Unlock()
+	if parent == nil {
+		parent = context.Background()
+	}
+	if parent.Err() != nil {
+		return
+	}
+	targets := slices.Clone(to)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 		list, err := cs.RevokedAppTokens(ctx)
 		cancel()
 		if err != nil {
-			h.logf("mesh: the revoked credentials: %v", err)
+			if parent.Err() == nil {
+				h.logf("mesh: the revoked credentials: %v", err)
+			}
 			return
 		}
 		if len(list) == 0 {
 			return
 		}
-		for _, id := range to {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		for _, id := range targets {
+			if parent.Err() != nil {
+				return
+			}
+			ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 			err := h.meshCall(ctx, id, "creds.revoked", map[string]any{"tokens": list}, nil)
 			cancel()
 			// A hub from before this cannot take it until it is updated.
-			if err != nil && !errors.Is(err, errHubUnreachable) && !strings.Contains(err.Error(), "unknown mesh call") {
+			if err != nil && parent.Err() == nil && !errors.Is(err, errHubUnreachable) && !strings.Contains(err.Error(), "unknown mesh call") {
 				h.logf("mesh: tell %s about the revoked credentials: %v", h.hubLabel(id), err)
 			}
 		}

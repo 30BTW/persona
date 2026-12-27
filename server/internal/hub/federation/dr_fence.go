@@ -2,6 +2,7 @@ package federation
 
 import (
 	"errors"
+	"math"
 
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -108,7 +109,7 @@ func evaluateDRFence(selfHubID, selfInstance string, cur Group, selfFenced bool,
 					observedFrom: peerHubID,
 				}
 			}
-			if proposalTerm >= cur.Term+db.DRPromoteEpochBump {
+			if cur.Term <= math.MaxInt64-db.DRPromoteEpochBump && proposalTerm >= cur.Term+db.DRPromoteEpochBump {
 				return DRFenceResult{
 					action:       DRFenceSelfFence,
 					reason:       "observed_dr_epoch_jump_same_hub_id",

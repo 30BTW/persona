@@ -433,8 +433,19 @@ func (h *peer) serveLinkTunnelConnect(w http.ResponseWriter, r *http.Request) {
 	defer h.TrackProxied(&ocancel)()
 
 	stopReq := context.AfterFunc(r.Context(), ocancel)
-	openTimer := time.AfterFunc(linkTunnelOpenWait, ocancel)
+	var openMu sync.Mutex
+	opened := false
+	openTimer := time.AfterFunc(linkTunnelOpenWait, func() {
+		openMu.Lock()
+		if !opened {
+			ocancel()
+		}
+		openMu.Unlock()
+	})
 	pipe, status, err := h.openLinkTunnel(octx, center, remoteIP(r))
+	openMu.Lock()
+	opened = true
+	openMu.Unlock()
 	openTimer.Stop()
 	reqCanceled := !stopReq()
 	if err != nil {
@@ -448,6 +459,11 @@ func (h *peer) serveLinkTunnelConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	if reqCanceled {
 		pipe.Close()
+		return
+	}
+	if octx.Err() != nil {
+		pipe.Close()
+		writeErr(w, http.StatusServiceUnavailable, errors.New("link tunnel canceled"))
 		return
 	}
 	defer pipe.Close()

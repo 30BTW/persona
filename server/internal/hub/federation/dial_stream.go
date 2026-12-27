@@ -74,8 +74,10 @@ func SpliceWS(a, b *websocket.Conn, movedReason string, why func() string, cut f
 						code, reason = websocket.StatusTryAgainLater, movedReason
 					} else {
 						code, reason = websocket.StatusGoingAway, "the other side went away"
-						if w := why(); w != "" && from == a {
-							reason = w
+						if from == a && why != nil {
+							if w := why(); w != "" {
+								reason = w
+							}
 						}
 					}
 				}
@@ -91,6 +93,7 @@ func SpliceWS(a, b *websocket.Conn, movedReason string, why func() string, cut f
 				} else {
 					_ = from.Close(websocket.StatusGoingAway, "the other side went away")
 				}
+				_ = to.CloseNow()
 				return
 			}
 		}

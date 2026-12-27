@@ -293,9 +293,12 @@ func (f *fallbackWriter) Flush() {
 }
 
 func (f *fallbackWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	f.decided = true
-	f.committed = true
-	return http.NewResponseController(f.w).Hijack()
+	conn, brw, err := http.NewResponseController(f.w).Hijack()
+	if err == nil {
+		f.decided = true
+		f.committed = true
+	}
+	return conn, brw, err
 }
 
 func (f *fallbackWriter) Unwrap() http.ResponseWriter { return f.w }
@@ -321,22 +324,34 @@ func WriteReplay(w http.ResponseWriter, status int, header http.Header, body []b
 func ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request, next http.Handler, extID, leaf string, d VoiceFallbackDeps) {
 	var bodyBytes []byte
 	var bufferedBody bool
-	if leaf == "speak" && r.Body != nil && r.Body != http.NoBody && r.ContentLength <= voiceSpeakBodyLimit {
-		b, err := io.ReadAll(io.LimitReader(r.Body, voiceSpeakBodyLimit+1))
-		if err == nil && len(b) <= voiceSpeakBodyLimit {
-			_ = r.Body.Close()
-			bodyBytes = b
-			bufferedBody = true
-			r2.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-			r2.ContentLength = int64(len(bodyBytes))
-			r2.TransferEncoding = nil
-		} else if err == nil {
-			// Oversized payload: stream once to primary without buffering.
-			orig := r.Body
-			r2.Body = struct {
-				io.Reader
-				io.Closer
-			}{io.MultiReader(bytes.NewReader(b), orig), orig}
+	var speakOverflowBody io.ReadCloser
+	var speakBodyUncached bool
+	var speakBodyReadErr bool
+	if leaf == "speak" && r.Body != nil && r.Body != http.NoBody {
+		if r.ContentLength > voiceSpeakBodyLimit {
+			speakBodyUncached = true
+		} else {
+			b, err := io.ReadAll(io.LimitReader(r.Body, voiceSpeakBodyLimit+1))
+			if err == nil && len(b) <= voiceSpeakBodyLimit {
+				_ = r.Body.Close()
+				bodyBytes = b
+				bufferedBody = true
+				r2.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+				r2.ContentLength = int64(len(bodyBytes))
+				r2.TransferEncoding = nil
+			} else if err == nil {
+				// Oversized payload: preserve the read prefix so either primary or local fallback sees the full stream.
+				orig := r.Body
+				speakOverflowBody = struct {
+					io.Reader
+					io.Closer
+				}{io.MultiReader(bytes.NewReader(b), orig), orig}
+				r2.Body = speakOverflowBody
+				speakBodyUncached = true
+			} else {
+				speakBodyUncached = true
+				speakBodyReadErr = true
+			}
 		}
 	}
 
@@ -346,6 +361,7 @@ func ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request, next http
 	var centerErr error
 	var centerUnreachable bool
 	var fallbackNeeded bool
+	var sentToPrimary bool
 
 	c := d.CenterID()
 	l := d.NextLink(c)
@@ -356,6 +372,7 @@ func ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request, next http
 		d.WriteCode(w, http.StatusLoopDetected, "mesh_loop", i18n.T(d.RequestLang(r), "hub-peer_http.loop", nil))
 		return
 	} else {
+		sentToPrimary = true
 		headerTimeout := d.HeaderTimeout(leaf)
 		tr := d.NewVoiceTransport(l, headerTimeout)
 		defer tr.CloseIdleConnections()
@@ -382,8 +399,12 @@ func ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request, next http
 				}
 				if res.StatusCode == http.StatusOK {
 					if leaf == "info" && res.Header.Get("Content-Encoding") == "" {
-						b, err := io.ReadAll(io.LimitReader(res.Body, voiceFallbackBodyLimit+1))
-						if err == nil && len(b) <= voiceFallbackBodyLimit {
+						orig := res.Body
+						b, err := io.ReadAll(io.LimitReader(orig, voiceFallbackBodyLimit+1))
+						if err != nil {
+							return err
+						}
+						if len(b) <= voiceFallbackBodyLimit {
 							if VoiceInfoNeedsSetup(b) {
 								return &voiceFallbackTrigger{
 									status:         res.StatusCode,
@@ -392,27 +413,41 @@ func ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request, next http
 									centerHadSetup: true,
 								}
 							}
+							_ = orig.Close()
 							res.Body = io.NopCloser(bytes.NewReader(b))
-						} else if err == nil {
+						} else {
 							res.Body = struct {
 								io.Reader
 								io.Closer
-							}{io.MultiReader(bytes.NewReader(b), res.Body), res.Body}
+							}{io.MultiReader(bytes.NewReader(b), orig), orig}
 						}
 					}
 					return nil
 				}
 				if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusBadGateway ||
 					res.StatusCode == http.StatusServiceUnavailable || res.StatusCode == http.StatusGatewayTimeout {
-					b, _ := io.ReadAll(io.LimitReader(res.Body, voiceFallbackBodyLimit))
-					if ShouldFallbackVoiceStatus(res.StatusCode, justVerified != nil, b) {
+					orig := res.Body
+					b, err := io.ReadAll(io.LimitReader(orig, voiceFallbackBodyLimit+1))
+					if err != nil {
+						return err
+					}
+					peek := b[:min(len(b), voiceFallbackBodyLimit)]
+					if ShouldFallbackVoiceStatus(res.StatusCode, justVerified != nil, peek) {
 						return &voiceFallbackTrigger{
 							status: res.StatusCode,
 							header: res.Header.Clone(),
-							body:   b,
+							body:   peek,
 						}
 					}
-					res.Body = io.NopCloser(bytes.NewReader(b))
+					if len(b) <= voiceFallbackBodyLimit {
+						_ = orig.Close()
+						res.Body = io.NopCloser(bytes.NewReader(b))
+					} else {
+						res.Body = struct {
+							io.Reader
+							io.Closer
+						}{io.MultiReader(bytes.NewReader(b), orig), orig}
+					}
 				}
 				return nil
 			},
@@ -452,6 +487,11 @@ func ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request, next http
 		}
 	}
 
+	if speakBodyUncached && (sentToPrimary || speakBodyReadErr) {
+		replayCenter()
+		return
+	}
+
 	admitted, local, signed := d.AdmitVoiceFallback(w, r, justVerified, centerUnreachable, replayCenter)
 	if admitted == nil {
 		return
@@ -472,6 +512,8 @@ func ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request, next http
 		localReq.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 		localReq.ContentLength = int64(len(bodyBytes))
 		localReq.TransferEncoding = nil
+	} else if speakOverflowBody != nil {
+		localReq.Body = speakOverflowBody
 	}
 
 	invokeLocal := func(dst http.ResponseWriter) {
@@ -674,12 +716,19 @@ func ServeMemberExtensionList(w http.ResponseWriter, r, r2 *http.Request, key st
 // MergeLocalVoiceExtensions overlays running local voice extensions onto a primary extension list that has no running
 // voice extension: replaces any non-running voice entry with the same id and appends any remaining local voice entries.
 func MergeLocalVoiceExtensions(primary, localVoice []json.RawMessage, localIDs []string) []json.RawMessage {
-	byID := make(map[string]json.RawMessage, len(localIDs))
-	for i, id := range localIDs {
-		byID[id] = localVoice[i]
+	n := min(len(localVoice), len(localIDs))
+	byID := make(map[string]json.RawMessage, n)
+	for i := range n {
+		id := localIDs[i]
+		if id == "" {
+			continue
+		}
+		if _, exists := byID[id]; !exists {
+			byID[id] = localVoice[i]
+		}
 	}
-	used := map[string]bool{}
-	out := make([]json.RawMessage, 0, len(primary)+len(localVoice))
+	used := make(map[string]bool, n)
+	out := make([]json.RawMessage, 0, len(primary)+n)
 	for _, raw := range primary {
 		var meta struct {
 			ID   string `json:"id"`
@@ -694,10 +743,13 @@ func MergeLocalVoiceExtensions(primary, localVoice []json.RawMessage, localIDs [
 		}
 		out = append(out, raw)
 	}
-	for i, id := range localIDs {
-		if !used[id] {
-			out = append(out, localVoice[i])
+	for i := range n {
+		id := localIDs[i]
+		if id == "" || used[id] {
+			continue
 		}
+		out = append(out, localVoice[i])
+		used[id] = true
 	}
 	return out
 }

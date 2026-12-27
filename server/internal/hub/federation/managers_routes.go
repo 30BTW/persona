@@ -428,13 +428,21 @@ func RegisterManagerRoutes(api *http.ServeMux, d ManagerDeps) {
 				return
 			}
 		}
+		var validatedName string
 		if req.Name != nil {
 			name, err := managerName(*req.Name)
 			if err != nil {
 				writeErr(w, http.StatusBadRequest, err)
 				return
 			}
-			if err := d.RenameIdentity(r.Context(), id, name); err != nil {
+			validatedName = name
+		}
+		if req.Default != nil && !*req.Default {
+			writeErr(w, http.StatusBadRequest, errors.New("make another manager the default instead"))
+			return
+		}
+		if req.Name != nil {
+			if err := d.RenameIdentity(r.Context(), id, validatedName); err != nil {
 				writeErr(w, http.StatusInternalServerError, err)
 				return
 			}
@@ -449,10 +457,6 @@ func RegisterManagerRoutes(api *http.ServeMux, d ManagerDeps) {
 		}
 		previous := "" // the default before this request: its prompts stop naming the sign-in identity
 		if req.Default != nil {
-			if !*req.Default {
-				writeErr(w, http.StatusBadRequest, errors.New("make another manager the default instead"))
-				return
-			}
 			if previous = d.DefaultOwner(r.Context()); previous == id {
 				previous = ""
 			}

@@ -161,6 +161,9 @@ func (v *topologyView) RouteHubs() []RouteHub {
 	}
 	out := make([]RouteHub, 0, len(v.hubs))
 	for id, vh := range v.hubs {
+		if vh == nil {
+			continue
+		}
 		var name string
 		if vh.Rec != nil {
 			name = vh.Rec.Name

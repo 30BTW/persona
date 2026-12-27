@@ -70,13 +70,20 @@ func (h *peer) storedPeer(ctx context.Context, id string) (db.Peer, bool, error)
 		}
 		return p, err == nil, err
 	}
-	rows, err := h.peerStore().Peers(ctx)
+	ps := h.peerStore()
+	if ps == nil {
+		return db.Peer{}, false, nil
+	}
+	rows, err := ps.Peers(ctx)
+	if err != nil {
+		return db.Peer{}, false, err
+	}
 	for _, p := range rows {
 		if p.HubID == id {
-			return p, true, err
+			return p, true, nil
 		}
 	}
-	return db.Peer{}, false, err
+	return db.Peer{}, false, nil
 }
 
 func (h *peer) confirmPeer(parent context.Context, hubID string) {
@@ -112,6 +119,8 @@ func (h *peer) confirmPeer(parent context.Context, hubID string) {
 	} else {
 		delete(h.peers, hubID)
 		delete(h.committedPeers, hubID)
+		delete(h.dialErr, hubID)
+		delete(h.seenPending, hubID)
 		if d := h.dialers[hubID]; d != nil {
 			d.cancel()
 			delete(h.dialers, hubID)
@@ -275,7 +284,9 @@ func (h *peer) dialLoop(ctx context.Context, hubID string, d *peerDialer) {
 			wait(time.Second) // the other link stays: wait until it is gone (top of the loop)
 			continue
 		}
-		h.setDialState(hubID, d, peerDialState{Error: err.Error()})
+		if err != nil {
+			h.setDialState(hubID, d, peerDialState{Error: err.Error()})
+		}
 		wait(b.next())
 	}
 }
@@ -362,7 +373,10 @@ func (h *peer) peerClient(fp string, fpNext ...string) *http.Client {
 			return h.plainPeerDial(ctx, d, network, addr)
 		},
 		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			reqCtx := ctx.Value(peerRequestContextKey{}).(context.Context)
+			reqCtx, ok := ctx.Value(peerRequestContextKey{}).(context.Context)
+			if !ok || reqCtx == nil {
+				reqCtx = ctx
+			}
 			handshake, cancel := context.WithTimeout(reqCtx, peerDialTimeout)
 			defer cancel()
 			stop := context.AfterFunc(ctx, cancel)
