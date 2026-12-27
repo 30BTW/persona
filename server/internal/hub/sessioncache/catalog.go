@@ -330,6 +330,8 @@ type originBook struct {
 	// silent: computers whose node answered without an identity (one from before identity_only): not asked again
 	// until then.
 	silent map[string]time.Time
+	// useSeq orders entry touches monotonically for deterministic LRU eviction when entries exceed OriginsKept.
+	useSeq uint64
 	// Now is the clock and Wait what a catalog waits in place of CatalogWait, for tests.
 	Now  func() time.Time
 	Wait time.Duration
@@ -348,6 +350,7 @@ type originEntry struct {
 	// asking is closed when the ask now out ends; nil when none is.
 	asking chan struct{}
 	used   time.Time
+	useSeq uint64
 }
 
 func (o *originBook) clock() time.Time {
@@ -374,7 +377,9 @@ func (o *originBook) OriginsOf(ctx context.Context, places []sessionlist.Place, 
 			e = &originEntry{}
 			o.entries[p] = e
 		}
+		o.useSeq++
 		e.used = now
+		e.useSeq = o.useSeq
 		if e.asking == nil && !now.Before(e.until) && !now.Before(o.silent[p.Machine]) {
 			e.asking = make(chan struct{})
 			slot := o.slots[p.Machine]
@@ -417,14 +422,49 @@ func (o *originBook) OriginsOf(ctx context.Context, places []sessionlist.Place, 
 	return origins, pending
 }
 
-// pruneLocked drops the directories no catalog used lately once there are too many; one being asked stays.
+// pruneLocked bounds o.entries to OriginsKept (preferring entries unused for OriginFresh, then oldest idle
+// entries) and reclaims expired silent records and unused per-machine slot channels; entries being asked stay.
 func (o *originBook) pruneLocked(now time.Time) {
-	if len(o.entries) <= OriginsKept {
-		return
+	for mid, until := range o.silent {
+		if !now.Before(until) {
+			delete(o.silent, mid)
+		}
 	}
-	for p, e := range o.entries {
-		if e.asking == nil && now.Sub(e.used) > OriginFresh {
-			delete(o.entries, p)
+	if len(o.entries) > OriginsKept {
+		for p, e := range o.entries {
+			if e.asking == nil && now.Sub(e.used) > OriginFresh {
+				delete(o.entries, p)
+			}
+		}
+	}
+	if len(o.entries) > OriginsKept {
+		type candidate struct {
+			place  sessionlist.Place
+			useSeq uint64
+		}
+		idle := make([]candidate, 0, len(o.entries))
+		for p, e := range o.entries {
+			if e.asking == nil {
+				idle = append(idle, candidate{place: p, useSeq: e.useSeq})
+			}
+		}
+		slices.SortFunc(idle, func(a, b candidate) int {
+			return cmp.Or(cmp.Compare(a.useSeq, b.useSeq), cmp.Compare(a.place.Machine, b.place.Machine), cmp.Compare(a.place.Key, b.place.Key))
+		})
+		drop := min(len(o.entries)-OriginsKept, len(idle))
+		for _, c := range idle[:drop] {
+			delete(o.entries, c.place)
+		}
+	}
+	if len(o.slots) > 0 {
+		active := make(map[string]bool, len(o.slots))
+		for p := range o.entries {
+			active[p.Machine] = true
+		}
+		for mid, slot := range o.slots {
+			if !active[mid] && len(slot) == 0 {
+				delete(o.slots, mid)
+			}
 		}
 	}
 }
@@ -465,24 +505,26 @@ func (o *originBook) ask(p sessionlist.Place, e *originEntry, slot chan struct{}
 	quiet := o.clock().Before(o.silent[p.Machine]) // an ask ahead of this one found the node does not answer these
 	o.mu.Unlock()
 	origin, answer := "", OriginUnanswered
+	defer func() {
+		now := o.clock()
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		switch answer {
+		case OriginSaid:
+			e.origin, e.answered, e.until = origin, true, now.Add(OriginFresh)
+		case OriginUnsupported:
+			// Its other directories are not asked either: an older node answers this with a whole status each time.
+			o.silent[p.Machine] = now.Add(OriginFresh)
+			e.answered, e.until = true, now.Add(OriginFresh)
+		default:
+			e.until = now.Add(OriginRetry)
+		}
+		close(e.asking)
+		e.asking = nil
+	}()
 	if !quiet && ask != nil {
 		origin, answer = ask(context.Background(), p)
 	}
-	now := o.clock()
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	switch answer {
-	case OriginSaid:
-		e.origin, e.answered, e.until = origin, true, now.Add(OriginFresh)
-	case OriginUnsupported:
-		// Its other directories are not asked either: an older node answers this with a whole status each time.
-		o.silent[p.Machine] = now.Add(OriginFresh)
-		e.answered, e.until = true, now.Add(OriginFresh)
-	default:
-		e.until = now.Add(OriginRetry)
-	}
-	close(e.asking)
-	e.asking = nil
 }
 
 // RepositoryOriginAsk is the hub's OriginAsker implementation: it resolves the machine and calls git.status.

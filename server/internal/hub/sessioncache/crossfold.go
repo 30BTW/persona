@@ -1,5 +1,7 @@
 package sessioncache
 
+import "slices"
+
 // CrossFoldBook tracks which child machines carry rows folding across machine boundaries under a parent machine.
 // It is the pure map/reconciliation core of the hub's listCache.crossFolded: parentMachine -> set of childMachine.
 // The hub keeps the lock and triggers re-index passes; this book only owns the sets and the re-entrancy guard. The
@@ -55,6 +57,7 @@ func (b *CrossFoldBook) Dependents(parentMid string, indexed func(mid string) bo
 			mids = append(mids, childMid)
 		}
 	}
+	slices.Sort(mids)
 	return mids
 }
 

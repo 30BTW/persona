@@ -27,8 +27,9 @@ type SpaceBook struct {
 
 // placedSessions are one computer's, by id.
 type placedSessions struct {
-	at     map[string]place
-	listed int // how many of them the last list had in a workspace; the others are remembered
+	at         map[string]place
+	listed     int       // how many of them the last list had in a workspace; the others are remembered
+	nextExpiry time.Time // earliest Gone+placeMemory among remembered gone sessions; zero when none
 }
 
 // place is a session's workspace. Kind is what the session runs in: a workspace (an ID) can hold sessions of several
@@ -63,6 +64,10 @@ func (b *SpaceBook) Take(machine string, list []proto.Session, now time.Time) (r
 	if last == nil {
 		last = &placedSessions{}
 	} else if last.holds(list) {
+		if !last.nextExpiry.IsZero() && now.After(last.nextExpiry) {
+			maps.DeleteFunc(last.at, func(_ string, was place) bool { return !was.Gone.IsZero() && now.Sub(was.Gone) > placeMemory })
+			last.nextExpiry = earliestExpiry(last.at)
+		}
 		return nil // as nearly every list
 	}
 	maps.DeleteFunc(last.at, func(_ string, was place) bool { return !was.Gone.IsZero() && now.Sub(was.Gone) > placeMemory })
@@ -123,6 +128,9 @@ func (b *SpaceBook) Take(machine string, list []proto.Session, now time.Time) (r
 		if was.Left = was.Left || answered[was.Kind]; was.Gone.IsZero() {
 			was.Gone = now
 		}
+		if exp := was.Gone.Add(placeMemory); next.nextExpiry.IsZero() || exp.Before(next.nextExpiry) {
+			next.nextExpiry = exp
+		}
 		next.at[id] = was
 	}
 	if b.machines == nil {
@@ -146,12 +154,27 @@ func (s *placedSessions) holds(list []proto.Session) bool {
 	return n == s.listed
 }
 
+func earliestExpiry(at map[string]place) time.Time {
+	var earliest time.Time
+	for _, p := range at {
+		if p.Gone.IsZero() {
+			continue
+		}
+		exp := p.Gone.Add(placeMemory)
+		if earliest.IsZero() || exp.Before(earliest) {
+			earliest = exp
+		}
+	}
+	return earliest
+}
+
 // CarryOver calls carry for each of renamed, off the caller's goroutine and after those of the calls before. One that
 // carry could not do (false) is tried again every so often, tries times in all, and the others wait for it.
 func (b *SpaceBook) CarryOver(renamed []assistantwire.TodoSpaceRenamed, carry func(assistantwire.TodoSpaceRenamed) bool, every time.Duration, tries int) {
-	if len(renamed) == 0 {
+	if len(renamed) == 0 || carry == nil {
 		return
 	}
+	renamed = slices.Clone(renamed)
 	done := make(chan struct{})
 	b.mu.Lock()
 	before := b.carried

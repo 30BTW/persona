@@ -2,6 +2,7 @@ package sessioncache
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 )
@@ -30,8 +31,15 @@ type WatchRetry struct {
 
 // Configure overrides retry delays and wait behavior for deterministic tests.
 func (r *WatchRetry) Configure(delays []time.Duration, wait func(context.Context, <-chan struct{}, time.Duration) error) {
+	if r == nil {
+		return
+	}
+	var cloned []time.Duration
+	if delays != nil {
+		cloned = slices.Clone(delays)
+	}
 	r.mu.Lock()
-	r.delays = delays
+	r.delays = cloned
 	r.wait = wait
 	r.mu.Unlock()
 }
@@ -69,7 +77,7 @@ func (r *WatchRetry) Schedule(parent context.Context, id string, done <-chan str
 	r.active[id] = entry
 	delays := r.delays
 	if delays == nil {
-		delays = DefaultWatchRetryDelays
+		delays = slices.Clone(DefaultWatchRetryDelays)
 	}
 	wait := r.wait
 	if wait == nil {

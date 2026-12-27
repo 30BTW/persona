@@ -114,7 +114,7 @@ func (r *RecentStarts) evictOldestLocked() {
 	var oldest time.Time
 	first := true
 	for k, e := range r.by {
-		if first || e.expiresAt.Before(oldest) {
+		if first || e.expiresAt.Before(oldest) || (e.expiresAt.Equal(oldest) && keyLess(k, oldestKey)) {
 			oldestKey, oldest, first = k, e.expiresAt, false
 		}
 	}

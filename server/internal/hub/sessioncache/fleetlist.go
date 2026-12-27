@@ -54,7 +54,7 @@ func (b *FleetList) Lost(epoch *byte, asked bool) { *b = FleetList{epoch: epoch,
 func (b *FleetList) Take(epoch *byte, p assistantwire.FleetSessions, raws []string, patches int) {
 	order := b.order
 	*b = FleetList{epoch: epoch}
-	if raws == nil || p.Incomplete {
+	if raws == nil || p.Incomplete || len(raws) != len(p.Sessions) {
 		return
 	}
 	order = order[:0]
@@ -157,5 +157,5 @@ func (b *FleetList) Apply(epoch *byte, p assistantwire.FleetSessionsPatch, limit
 			full = append(full, rows[id]...)
 		}
 	}
-	return append(full, tail...), order, b.patches + 1
+	return append(full, tail...), slices.Clone(order), b.patches + 1
 }

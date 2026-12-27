@@ -86,7 +86,12 @@ func (s *IndexState) NoteAlignment(mid string, aligned bool) {
 
 // MarkIndexed records that mid has a current indexed pass. It runs after the index replacement. Caller holds
 // sessionsMu.
-func (s *IndexState) MarkIndexed(mid string) { s.machines[mid] = true }
+func (s *IndexState) MarkIndexed(mid string) {
+	if s.machines == nil {
+		s.machines = map[string]bool{}
+	}
+	s.machines[mid] = true
+}
 
 // Indexed reports whether mid has an indexed pass. Caller holds sessionsMu.
 func (s *IndexState) Indexed(mid string) bool { return s.machines[mid] }

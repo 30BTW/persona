@@ -1,6 +1,8 @@
 package sessioncache
 
 import (
+	"slices"
+
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionlist"
@@ -42,7 +44,7 @@ func HeldNeedsIDs(interactions []proto.Interaction, crossMachine bool) (held, su
 		case sessionlist.SupervisorHeldCard(ix):
 			st.supervisor = true
 		case ix.Delegating:
-			st.other = true
+			st.hasP0, st.other = true, true
 		case ix.PushLevel == assistantwire.LevelP1 || ix.PushLevel == assistantwire.LevelP2:
 			st.hasHeld, st.other = true, true
 		default:
@@ -58,5 +60,7 @@ func HeldNeedsIDs(interactions []proto.Interaction, crossMachine bool) (held, su
 			held = append(held, sessionlist.ListID(k[0], k[1]))
 		}
 	}
+	slices.Sort(held)
+	slices.Sort(supervised)
 	return held, supervised
 }

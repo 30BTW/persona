@@ -268,7 +268,8 @@ func ApplyItemsRPCParams(params map[string]any, q url.Values) {
 // raw after_seq rows, which its folds must not replace and cannot be answered from.
 func (q Query) cacheable() bool {
 	return !q.strict && !q.userInputs && !q.includeBeforeClear && !q.foldRange && !q.timelineMeta && q.foldClasses == "" &&
-		!(q.after && q.foldWork)
+		!(q.after && q.foldWork) &&
+		(!q.foldBackground || q.backgroundFoldQuery())
 }
 
 // Kind names which read q is, the way telemetry sends it as persona.items.read (navigation reads, which never reach the
@@ -386,9 +387,10 @@ type entry struct {
 // or an offline fallback carrying a stale ticket is rejected. The epoch lives in fences independently of the
 // entries map, so evicting or deleting the cached entry does not forget the invalidation.
 type Ticket struct {
-	key    Key
-	epoch  uint64
-	global uint64
+	key        Key
+	epoch      uint64
+	machineGen uint64
+	global     uint64
 }
 
 // fenceState records the latest invalidation epoch for one key and when it happened, so the fence map can be
@@ -413,6 +415,9 @@ type Cache struct {
 	// fences is the independent invalidation record keyed by conversation. It must never be cleared by entry
 	// eviction: a late read's ticket is validated against it even after its entry is gone.
 	fences map[Key]fenceState
+	// machineGen tracks per-machine invalidation generations so InvalidateMachine also fences cold in-flight
+	// read tickets for keys that have no cached entry or per-key fence record yet.
+	machineGen map[string]uint64
 	// generation is bumped by a cache-wide Clear and fences every ticket minted before it.
 	generation uint64
 	total      int
@@ -427,7 +432,7 @@ func (c *Cache) BeginRead(key Key) Ticket {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return Ticket{key: key, epoch: c.fenceEpochLocked(key), global: c.generation}
+	return Ticket{key: key, epoch: c.fenceEpochLocked(key), machineGen: c.machineGen[key.machineID], global: c.generation}
 }
 
 // TicketValid reports whether t is still the current fence for its key.
@@ -448,7 +453,7 @@ func (c *Cache) fenceEpochLocked(key Key) uint64 {
 }
 
 func (c *Cache) ticketValidLocked(t Ticket) bool {
-	return c.generation == t.global && c.fenceEpochLocked(t.key) == t.epoch
+	return c.generation == t.global && c.machineGen[t.key.machineID] == t.machineGen && c.fenceEpochLocked(t.key) == t.epoch
 }
 
 // bumpFenceLocked invalidates every ticket minted for key before this moment.
@@ -531,27 +536,33 @@ func (c *Cache) Invalidate(machineID, sessionID string) {
 	c.deleteLocked(k)
 }
 
-// InvalidateMachine forgets every conversation of one computer and invalidates their in-flight tickets.
+// InvalidateMachine forgets every conversation of one computer and invalidates their in-flight tickets,
+// including cold read tickets for keys without an existing entry or per-key fence.
 func (c *Cache) InvalidateMachine(machineID string) {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	seen := map[Key]struct{}{}
+	if c.machineGen == nil {
+		c.machineGen = map[string]uint64{}
+	}
+	c.machineGen[machineID]++
+	if len(c.machineGen) > maxFenceKeys {
+		// Fail closed on overflow so unbounded machine IDs cannot grow machineGen without bound.
+		c.generation++
+		c.machineGen = nil
+		c.fences = nil
+	}
 	for k := range c.entries {
 		if k.machineID == machineID {
-			seen[k] = struct{}{}
+			c.deleteLocked(k)
 		}
 	}
 	for k := range c.fences {
 		if k.machineID == machineID {
-			seen[k] = struct{}{}
+			delete(c.fences, k)
 		}
-	}
-	for k := range seen {
-		c.bumpFenceLocked(k)
-		c.deleteLocked(k)
 	}
 }
 
@@ -566,6 +577,7 @@ func (c *Cache) Clear() {
 	c.generation++
 	c.entries = nil
 	c.fences = nil
+	c.machineGen = nil
 	c.total = 0
 }
 
@@ -797,7 +809,7 @@ func (c *Cache) insertLocked(e *entry) {
 	}
 	trimLocked(e)
 	e.imagesLazy = !imagesComplete(e.items)
-	if e.bytes > MaxBytes {
+	if e.bytes > MaxBytesPerSession || e.bytes > MaxBytes {
 		return
 	}
 	// Trimming empties the item slice only when a single seq group is itself larger than the per-session budget.
@@ -833,12 +845,10 @@ func (c *Cache) touchLocked(e *entry) {
 	e.lastUsed = c.stampLocked()
 }
 
-// recountLocked recomputes an in-map entry's footprint after an in-place metadata change (such as tail branches)
-// that bypasses insertLocked, keeping c.total exact.
+// recountLocked enforces per-session and global byte budgets after an in-place metadata change (such as
+// tail branches), keeping c.total exact and within MaxBytes.
 func (c *Cache) recountLocked(e *entry) {
-	old := e.bytes
-	e.bytes = entryBytes(e)
-	c.total += e.bytes - old
+	c.insertLocked(e)
 }
 
 // Answer serves q from the cache the way the hub's items read asks it first: while the computer cannot be reached

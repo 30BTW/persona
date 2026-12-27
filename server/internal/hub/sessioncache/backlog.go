@@ -157,6 +157,9 @@ func BacklogFrameState(after, page, maxPages int, p Page, tipSeq int) (nextAfter
 func BacklogErrorFrame(raw []byte, machineID, sid string, since, after int, err error, tip BacklogTip) map[string]any {
 	failure := map[string]any{}
 	_ = json.Unmarshal(raw, &failure)
+	if failure == nil {
+		failure = map[string]any{}
+	}
 	failure["type"] = "error"
 	failure["machine_id"] = machineID
 	failure["session_id"] = sid

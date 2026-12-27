@@ -70,7 +70,8 @@ func PlanIndexPass(in IndexPass) IndexPassResult {
 	var items []sessionlist.Item
 	if aligned && in.AllowReuse && in.ReuseItems != nil {
 		items = in.ReuseItems(ids) // what each row was indexed as, to compare
-	} else {
+	}
+	if len(items) != len(ids) {
 		items = make([]sessionlist.Item, len(ids))
 	}
 	var crossParents map[string]bool
