@@ -175,7 +175,10 @@ func openWriteStore(dir string) (*writeStore, error) {
 		return nil, errReceiptInvalid
 	}
 	for id, r := range entries {
-		if !validRequestID(id) || strings.TrimSpace(r.Key) == "" ||
+		// Historical keys use the legacy opaque-id policy; do not apply the
+		// stricter new-request validator here or upgrades would reject an
+		// existing receipts file and disable the connector.
+		if !validLegacyRequestID(id) || strings.TrimSpace(r.Key) == "" ||
 			(r.Status != "pending" && r.Status != "done") {
 			return nil, errReceiptInvalid
 		}

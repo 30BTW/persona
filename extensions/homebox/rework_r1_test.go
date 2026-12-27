@@ -169,7 +169,7 @@ func TestR4ResponseBodyClosedWhenDoReturnsError(t *testing.T) {
 		Transport:     redirectTransport{body: body},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect blocked") },
 	}
-	err := c.do(context.Background(), http.MethodGet, "/v1/entities", nil, nil, &entityPage{})
+	_, err := c.do(context.Background(), http.MethodGet, "/v1/entities", nil, nil, &entityPage{})
 	if err == nil {
 		t.Fatal("expected redirect error")
 	}

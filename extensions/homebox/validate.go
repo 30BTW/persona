@@ -42,6 +42,16 @@ func validRequestID(id string) bool {
 	return true
 }
 
+// validLegacyRequestID validates keys loaded from an existing write-receipts
+// file. Older connector protocol versions allowed opaque 1-128 byte ids that
+// may contain internal spaces or other characters the current entry validator
+// rejects. Loading must therefore stay compatible with persisted history and
+// only reject empty, blank-only or overlong keys; strict validRequestID still
+// guards every new request at the connector, action and store entry points.
+func validLegacyRequestID(id string) bool {
+	return len(id) > 0 && len(id) <= maxRequestIDBytes && strings.TrimSpace(id) != ""
+}
+
 // validDraftID validates the UI draft id before it is prefixed into a request
 // id. Empty is allowed for views that are not writing; the confirm action
 // additionally requires a non-empty draft.

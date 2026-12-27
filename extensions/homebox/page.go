@@ -164,10 +164,13 @@ func (a *app) collectEntities(ctx context.Context, c *client, query string, curr
 		out.Items = out.Items[:maxViewRecords]
 	}
 	serverMore := out.Page > 0 && out.Page*out.PageSize < out.Total
-	// An empty/repeated page is an early stop: offering another page would let
-	// the UI loop forever. The hard page/view cap also ends pagination.
-	more := serverMore && !earlyStop && !overflow && current < maxInventoryPage
-	truncated := overflow || (earlyStop && serverMore) || (serverMore && current >= maxInventoryPage)
+	// Reaching the row cap (exactly or by overflow) stops pagination even when
+	// the server still claims more: offering another page would re-fetch rows
+	// that the view can never show. An empty/repeated page is the same kind of
+	// early stop.
+	atRowCap := len(out.Items) >= maxViewRecords
+	more := serverMore && !earlyStop && !atRowCap && current < maxInventoryPage
+	truncated := overflow || (serverMore && (earlyStop || atRowCap || current >= maxInventoryPage))
 	return out, more, truncated, nil
 }
 
