@@ -376,6 +376,7 @@ func (c *Component) agentNewProvider(ctx context.Context, provider, machine stri
 	ctx = WithUnhidden(ctx, name)
 	snapshot, _ := c.ZshrcLaunchersLastSeen(ctx)
 	var out *ModelProvider
+	unrestricted := false
 	for _, m := range snapshot {
 		if machine != "" && m.MachineID != machine {
 			continue
@@ -391,6 +392,14 @@ func (c *Component) agentNewProvider(ctx context.Context, provider, machine stri
 		if out == nil {
 			out = &ModelProvider{ID: provider, Name: cmp.Or(l.DisplayName, l.Name), Kind: "launcher", Source: l.Source,
 				Agent: cmp.Or(l.AgentType, l.Agent), PermissionModes: l.PermissionModes}
+			unrestricted = l.PermissionModes == 0
+		} else if l.PermissionModes == 0 {
+			// As LauncherViewsFrom for a purpose bound to no computer: a computer with no set takes every mode,
+			// otherwise the sets are joined, whatever order the computers come in.
+			unrestricted = true
+			out.PermissionModes = 0
+		} else if !unrestricted {
+			out.PermissionModes |= l.PermissionModes
 		}
 		out.Machines = append(out.Machines, m.MachineID)
 	}
