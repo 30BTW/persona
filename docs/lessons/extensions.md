@@ -137,6 +137,10 @@
   Put an unrelated cell inside an XML extension between a real error and the next implicit address.
   Verify that both error locations survive and that a text lookalike adds no warning.
 
+- Subtracting one month from March 31 can land in March again (#45147). Find the last
+  date of the previous month using day zero in the reporting time zone. Test both sides
+  of local midnight and count a date with records from two computers only once.
+
 - An omitted model selects the global budget (#42229). Check tool arguments against the advertised
   field names before decoding into a struct. A typo or a null value can otherwise look like omission.
   Test the saved limits after a rejected call and a corrected retry in the same session.

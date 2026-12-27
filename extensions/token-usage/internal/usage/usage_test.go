@@ -44,6 +44,9 @@ func today() time.Time {
 
 func TestSummarizeRangeAndComparison(t *testing.T) {
 	r := Summarize(sample(), today(), 7, loc, Filter{})
+	if r.RecordedDays != 2 {
+		t.Fatalf("got %d recorded dates, want 2 across both machines", r.RecordedDays)
+	}
 	if r.Total.Total() != 2100 {
 		t.Fatalf("7 days total %d, want 2100 (the day 8 days ago is out)", r.Total.Total())
 	}
@@ -58,6 +61,18 @@ func TestSummarizeRangeAndComparison(t *testing.T) {
 	}
 	if r.Machines[0].Name != "m-a" || r.Machines[0].Total() != 1900 {
 		t.Fatalf("top machine %s %d, want m-a 1900", r.Machines[0].Name, r.Machines[0].Total())
+	}
+}
+
+func TestRecordedDaysRequireMatchingBuckets(t *testing.T) {
+	st := sample()
+	st.Days = append(st.Days,
+		store.Day{Date: "2026-11-10", Machine: "m-a"},
+		store.Day{Date: "2026-11-11", Machine: "m-b", Hourly: true, Buckets: []store.Bucket{{Model: "beta", Requests: 1}}},
+	)
+	r := Summarize(st, today(), 7, loc, Filter{Model: "beta"})
+	if r.RecordedDays != 2 || r.Total.Total() != 500 {
+		t.Fatalf("want two dates including a request-only record, got %d with %d tokens", r.RecordedDays, r.Total.Total())
 	}
 }
 

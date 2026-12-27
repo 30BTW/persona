@@ -3,18 +3,26 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/token-usage/internal/budget"
 	"github.com/nwverse/persona-extensions/extensions/token-usage/internal/store"
 	"github.com/nwverse/persona-extensions/extensions/token-usage/internal/usage"
 )
 
-const monthToDate = "month_to_date"
+const (
+	monthToDate = "month_to_date"
+	lastMonth   = "last_month"
+)
+
+func calendarMonth(name string) bool {
+	return name == monthToDate || name == lastMonth
+}
 
 // readUsage takes one clock reading so a rollover cannot change the end date
 // between choosing the length of the month and reading the snapshot.
 func (s *server) readUsage(name string) (usage.Range, error) {
-	now := s.now()
+	end := s.now().In(s.loc)
 	var days int
 	switch name {
 	case "today":
@@ -24,13 +32,18 @@ func (s *server) readUsage(name string) (usage.Range, error) {
 	case "30d":
 		days = 30
 	case monthToDate:
-		days = now.In(s.loc).Day()
+		days = end.Day()
+	case lastMonth:
+		// Day zero is the previous month's last date. Subtracting a month
+		// from March 31 can land back in March. Use noon to avoid midnight gaps.
+		end = time.Date(end.Year(), end.Month(), 0, 12, 0, 0, 0, s.loc)
+		days = end.Day()
 	default:
-		return usage.Range{}, fmt.Errorf("range must be today, 7d, 30d or month_to_date")
+		return usage.Range{}, fmt.Errorf("range must be today, 7d, 30d, month_to_date or last_month")
 	}
 	var r usage.Range
 	err := s.st.View(func(st *store.State) error {
-		r = usage.Summarize(st, now, days, s.loc, usage.Filter{})
+		r = usage.Summarize(st, end, days, s.loc, usage.Filter{})
 		return nil
 	})
 	return r, err
@@ -38,17 +51,20 @@ func (s *server) readUsage(name string) (usage.Range, error) {
 
 func (s *server) period(name string, r usage.Range) map[string]any {
 	out := map[string]any{"range": name}
-	if name == monthToDate {
+	if calendarMonth(name) {
 		out["start_date"] = r.Trend[0].Date
 		out["end_date"] = r.Trend[len(r.Trend)-1].Date
 		out["time_zone"] = s.loc.String()
+	}
+	if name == lastMonth {
+		out["recorded_days"] = r.RecordedDays
 	}
 	return out
 }
 
 // Keep the original wire shape for existing ranges.
 func rankedUsage(name string, shares []usage.Share) any {
-	if name != monthToDate {
+	if !calendarMonth(name) {
 		return shares
 	}
 	type entry struct {
@@ -84,8 +100,8 @@ func (s *server) summary(args json.RawMessage) (any, error) {
 	}
 	out := s.period(p.Range, r)
 	out["total"] = r.Total
-	if p.Range == monthToDate {
-		// The preceding equal-length window is not the same dates last month.
+	if calendarMonth(p.Range) {
+		// The preceding equal-length window can straddle calendar months.
 		out["token_count"] = r.Total.Total()
 	} else {
 		out["before"] = r.Before

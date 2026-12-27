@@ -59,6 +59,7 @@ func (f Filter) keeps(machine string, b store.Bucket) bool {
 // Range is one span of days ending today, with the same span before it for the comparison.
 type Range struct {
 	Days                int        // how many days, today included
+	RecordedDays        int        // distinct dates with at least one matching bucket
 	Total               Tokens     // the span's sums
 	Before              Tokens     // the span before it, for the change
 	Trend               []DayTotal // one entry per day of the span, oldest first, days with nothing included
@@ -76,6 +77,7 @@ func Summarize(st *store.State, today time.Time, days int, loc *time.Location, f
 	start := end.AddDate(0, 0, -(days - 1))
 	before := start.AddDate(0, 0, -days)
 	r := Range{Days: days, Trend: make([]DayTotal, days)}
+	recorded := make([]bool, days)
 	for i := range r.Trend {
 		r.Trend[i].Date = start.AddDate(0, 0, i).Format("2006-01-02")
 	}
@@ -91,6 +93,10 @@ func Summarize(st *store.State, today time.Time, days int, loc *time.Location, f
 				continue
 			}
 			if i >= 0 {
+				if !recorded[i] {
+					recorded[i] = true
+					r.RecordedDays++
+				}
 				r.Total.add(b)
 				r.Trend[i].add(b)
 				add(models, b.Model, b)

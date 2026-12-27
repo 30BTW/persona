@@ -1,6 +1,6 @@
 ---
 name: token-usage
-description: Use Token Usage to answer questions about token counts by model, computer, launcher or day, including this month's leading model and which groups account for increases or decreases. Check remaining budgets and manage daily or weekly limits when asked.
+description: Use Token Usage to answer questions about token counts by model, computer, launcher or day, including the leading model this month or last month and which groups account for changes. Check remaining budgets and manage daily or weekly limits when asked.
 ---
 
 # Token usage
@@ -8,18 +8,20 @@ description: Use Token Usage to answer questions about token counts by model, co
 Answer in the user's language. Use only records returned by the Token Usage tools.
 Input, output, cache reads and cache writes count as tokens. Requests do not.
 
-## This month
+## This month or last month
 
-For “Which model used the most tokens this month, and how many did I use in total?”,
-call `usage_summary` once with `{"range":"month_to_date","group_by":"model"}`.
+For “Which model used the most tokens last month, and how many did I use in total?”,
+call `usage_summary` once with `{"range":"last_month","group_by":"model"}`.
+For this month through today, use `month_to_date` instead.
 
-- First check that the tool offers `month_to_date`. If it is missing or rejected,
-  explain that this installation cannot report the calendar month. Never substitute `30d`.
+- Check that the tool offers the requested range. If it is missing or rejected,
+  explain that this installation cannot report that month. Never substitute `30d`.
 - Give the inclusive dates from `start_date` through `end_date` in `time_zone`.
-  Qualify the figures as recorded usage. A recent installation or a sync gap can leave days missing.
+  For `last_month`, say how many dates had records (`recorded_days`). Even a recorded day
+  may be incomplete. A recent installation or a sync gap can leave dates missing.
   An empty ranking means there are no records. Do not name a winner or claim zero use.
 - Use the top-level `token_count` for all models and each `by_model` entry's `token_count`
-  for that model. Report all models tied for first. There is no prior-month comparison.
+  for that model. Report all models tied for first. Neither range includes a comparison.
 - For a limited list such as the top three computers this month, use
   `usage_top` with `{"range":"month_to_date","dim":"machine","n":3}`.
 

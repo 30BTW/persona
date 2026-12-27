@@ -70,25 +70,30 @@ func TestMonthToDateBoundaries(t *testing.T) {
 		{"2024-02-29T16:00:00Z", "2024-03-01", "2024-03-01", 1},
 		{"2024-03-31T15:59:00Z", "2024-03-01", "2024-03-31", 31},
 	} {
-		t.Run(tc.utc, func(t *testing.T) {
-			now, err := time.Parse(time.RFC3339, tc.utc)
-			if err != nil {
-				t.Fatal(err)
-			}
-			reads := 0
-			s := server{st: store.Open(""), loc: loc, now: func() time.Time {
-				reads++
-				return now
-			}}
-			r, err := s.readUsage("month_to_date")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if reads != 1 || len(r.Trend) != tc.days || r.Trend[0].Date != tc.start || r.Trend[tc.days-1].Date != tc.end {
-				t.Fatalf("clock reads %d, wrong trend %v", reads, r.Trend)
-			}
-		})
+		checkMonthWindow(t, "month_to_date", tc.utc, tc.start, tc.end, tc.days)
 	}
+}
+
+func checkMonthWindow(t *testing.T, name, utc, start, end string, days int) {
+	t.Helper()
+	t.Run(utc, func(t *testing.T) {
+		now, err := time.Parse(time.RFC3339, utc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reads := 0
+		s := server{st: store.Open(""), loc: loc, now: func() time.Time {
+			reads++
+			return now
+		}}
+		r, err := s.readUsage(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reads != 1 || len(r.Trend) != days || r.Trend[0].Date != start || r.Trend[days-1].Date != end {
+			t.Fatalf("clock reads %d, wrong trend %v", reads, r.Trend)
+		}
+	})
 }
 
 func TestMonthToDateEmptyAndTiedLeaders(t *testing.T) {
@@ -107,6 +112,58 @@ func TestMonthToDateEmptyAndTiedLeaders(t *testing.T) {
 		t.Fatalf("missing tied leaders: %v", rows)
 	}
 }
+
+func TestLastMonthRanking(t *testing.T) {
+	// The test clock is November 13. The rolling leader has no October usage.
+	st := store.Open("")
+	at := func(day, hour int) int64 {
+		return time.Date(2026, time.October, day, hour, 0, 0, 0, loc).Unix()
+	}
+	if _, err := st.Merge("a", []store.Bucket{
+		{Minute: at(0, 23), Model: "earlier", Input: 9000, Requests: 1},
+		{Minute: at(1, 0), Model: "alpha", CacheRead: 2000, Requests: 1},
+		{Minute: at(31, 23), Model: "alpha", Output: 40, Requests: 1},
+		{Minute: at(32, 0), Model: "later", Input: 7000, Requests: 1},
+	}, loc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Merge("b", []store.Bucket{
+		{Minute: at(31, 15), Model: "beta", CacheWrite: 300, Requests: 1},
+	}, loc); err != nil {
+		t.Fatal(err)
+	}
+	summary := usageReply(t, st, `{"name":"usage_summary","arguments":{"range":"last_month"}}`)
+	top := usageReply(t, st, `{"name":"usage_top","arguments":{"range":"last_month","dim":"model","n":1}}`)
+	for _, result := range []map[string]any{summary, top} {
+		if result["range"] != "last_month" || result["time_zone"] != loc.String() ||
+			result["start_date"] != "2026-10-01" || result["end_date"] != "2026-10-31" || result["recorded_days"] != 2.0 {
+			t.Fatalf("wrong period or duplicate dates: %v", result)
+		}
+	}
+	if _, ok := summary["before"]; ok || summary["token_count"] != 2340.0 || len(summary["by_day"].([]any)) != 31 {
+		t.Fatalf("wrong monthly totals: %v", summary)
+	}
+	models := summary["by_model"].([]any)
+	if len(models) != 2 || !reflect.DeepEqual(top["top"], models[:1]) ||
+		models[0].(map[string]any)["name"] != "alpha" || models[0].(map[string]any)["token_count"] != 2040.0 {
+		t.Fatalf("wrong ranking: %v, %v", models, top)
+	}
+}
+
+func TestLastMonthEmpty(t *testing.T) {
+	r := usageReply(t, store.Open(""), `{"name":"usage_summary","arguments":{"range":"last_month","group_by":"model"}}`)
+	if r["recorded_days"] != 0.0 || r["token_count"] != 0.0 || !reflect.DeepEqual(r["by_model"], []any{}) || r["by_day"] != nil {
+		t.Fatalf("unexpected empty history: %v", r)
+	}
+}
+
+func TestLastMonthBoundaries(t *testing.T) {
+	checkMonthWindow(t, "last_month", "2024-02-29T15:59:59Z", "2024-01-01", "2024-01-31", 31)
+	checkMonthWindow(t, "last_month", "2024-02-29T16:00:00Z", "2024-02-01", "2024-02-29", 29)
+	checkMonthWindow(t, "last_month", "2025-03-31T01:00:00Z", "2025-02-01", "2025-02-28", 28)
+	checkMonthWindow(t, "last_month", "2025-12-31T16:00:00Z", "2025-12-01", "2025-12-31", 31)
+}
+
 func TestMonthToDateDiscovery(t *testing.T) {
 	st, bf := fixture(t)
 	res := call(t, st, bf, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`+"\n")
@@ -115,6 +172,9 @@ func TestMonthToDateDiscovery(t *testing.T) {
 		tool := entry.(map[string]any)
 		props := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
 		if field, ok := props["range"].(map[string]any); ok && slices.Contains(field["enum"].([]any), "month_to_date") {
+			if !slices.Contains(field["enum"].([]any), "last_month") {
+				t.Errorf("%s missing last_month", tool["name"])
+			}
 			found = append(found, tool["name"].(string))
 		}
 	}

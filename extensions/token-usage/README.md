@@ -40,14 +40,20 @@ One `usage_summary` call with `{"range":"month_to_date","group_by":"model"}` ret
 `token_count` and the ranked models with their own counts, including cache reads and writes.
 Use `usage_top` with `{"range":"month_to_date","dim":"model","n":3}` for a short list.
 
-Both tools report inclusive dates from the first of the month through today in the stored time zone.
-They count only synchronized records. The initial pull covers up to a week, so earlier days may be missing.
-The dates describe the query window and do not guarantee complete history. This range omits `before`
-because the preceding equal number of days can span two months.
+For “Which model used the most tokens last month?”, use
+`usage_summary` with `{"range":"last_month","group_by":"model"}`. For the top three computers
+last month, use `usage_top` with `{"range":"last_month","dim":"machine","n":3}`.
+Both tools use the stored time zone. `last_month` covers the previous calendar month from
+its first through its last date. `month_to_date` starts on the first of this month and ends today.
+Neither includes `before` because an equally long window can cross a month boundary.
 
-The computer running the assistant needs a `token-usage` command that advertises `month_to_date`
-in `tools/list` and reads the extension's data directory. An older command may only offer
-`today`, `7d` and `30d`. The last 30 days can include last month's activity or miss the first day of a 31-day month.
+For `last_month`, `recorded_days` counts dates with usage records across all computers.
+Two computers on the same date count once. The initial sync covers up to a week, so a new
+installation may have little or no history for last month. Even a date with records may
+be incomplete. An empty ranking cannot establish that there was no usage.
+
+Check that the installed `token-usage` command advertises the requested range in `tools/list`
+and reads the extension's data directory. The rolling `30d` window can rank a different model first.
 
 Omit `model` to target the global budget. For a single model, pass its name in `model`.
 Unknown fields and null arguments return a tool error before any budget changes.
