@@ -23,6 +23,9 @@ func TestC1PluginAskTimingTransitions(t *testing.T) {
 		if !PluginAskBeginAllowed(false, "old", "new", now, now) {
 			t.Fatal("a new rev must begin regardless of age")
 		}
+		if !PluginAskBeginAllowed(false, "rev", "rev", now.Add(time.Minute), now) {
+			t.Fatal("backward clock jump must not suppress same rev begin")
+		}
 	})
 	t.Run("end changed", func(t *testing.T) {
 		if !PluginAskEndChanged("r", "w", "r2", "w2") {
@@ -42,6 +45,9 @@ func TestC1PluginAskTimingTransitions(t *testing.T) {
 		}
 		if !PluginAskDueAllowed(false, now.Add(-every), now, every) {
 			t.Fatal("at exactly every must be due")
+		}
+		if !PluginAskDueAllowed(false, now.Add(time.Minute), now, every) {
+			t.Fatal("backward clock jump must allow due check")
 		}
 	})
 	t.Run("evict", func(t *testing.T) {
