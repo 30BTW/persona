@@ -112,7 +112,7 @@ func (c *Archive) Changes(ctx context.Context, cursor string, limit int, me stri
 		// (archive_state.go). A thread read in part waits for its whole read.
 		if whole {
 			original := len(msgs)
-			if line, ok := bodies.changed(it, me); ok {
+			if line, ok := bodies.changed(it, me, after); ok {
 				msgs = append(msgs, line)
 			}
 			// Advance the thread cursor to just before updated_at so recently updated old threads (whose
@@ -136,6 +136,7 @@ func (c *Archive) Changes(ctx context.Context, cursor string, limit int, me stri
 		if !whole {
 			if upTo.After(after) {
 				partial.CommentPages, partial.InlinePages = 0, 0
+				partial.CommentTail, partial.InlineTail = 0, 0
 			}
 			cur.Partial = partial
 			return false, nil
@@ -381,7 +382,7 @@ func (c *Archive) threadMessages(ctx context.Context, it Issue, after time.Time,
 	if !after.IsZero() {
 		since = "&since=" + url.QueryEscape(after.UTC().Format(time.RFC3339))
 	}
-	cs, more, err := archivePages[Remark](c, ctx, fmt.Sprintf("/repos/%s/issues/%d/comments?per_page=100%s", repo, n, since), partial.CommentPages)
+	cs, more, err := archivePages[Remark](c, ctx, fmt.Sprintf("/repos/%s/issues/%d/comments?per_page=100%s", repo, n, since), &partial.CommentPages, partial.CommentTail)
 	if err != nil {
 		return nil, after, false, err
 	}
@@ -391,12 +392,13 @@ func (c *Archive) threadMessages(ctx context.Context, it Issue, after time.Time,
 	if more {
 		if !cs[len(cs)-1].CreatedAt.After(after) {
 			partial.CommentPages += c.listPages
+			partial.CommentTail = cs[len(cs)-1].ID
 			return editWindow(out, partial), after, false, nil
 		}
 		end(cs[len(cs)-1].CreatedAt)
 	}
 	if it.PullRequest != nil {
-		rs, more, err := archivePages[Remark](c, ctx, fmt.Sprintf("/repos/%s/pulls/%d/reviews?per_page=100", repo, n), 0)
+		rs, more, err := archivePages[Remark](c, ctx, fmt.Sprintf("/repos/%s/pulls/%d/reviews?per_page=100", repo, n), nil, 0)
 		if err != nil {
 			return nil, after, false, err
 		}
@@ -423,7 +425,7 @@ func (c *Archive) threadMessages(ctx context.Context, it Issue, after time.Time,
 			CreatedAt time.Time `json:"created_at"`
 			UpdatedAt time.Time `json:"updated_at"`
 		}
-		ics, more, err := archivePages[inline](c, ctx, fmt.Sprintf("/repos/%s/pulls/%d/comments?per_page=100%s", repo, n, since), partial.InlinePages)
+		ics, more, err := archivePages[inline](c, ctx, fmt.Sprintf("/repos/%s/pulls/%d/comments?per_page=100%s", repo, n, since), &partial.InlinePages, partial.InlineTail)
 		if err != nil {
 			return nil, after, false, err
 		}
@@ -438,6 +440,7 @@ func (c *Archive) threadMessages(ctx context.Context, it Issue, after time.Time,
 		if more {
 			if !ics[len(ics)-1].CreatedAt.After(after) {
 				partial.InlinePages += c.listPages
+				partial.InlineTail = ics[len(ics)-1].ID
 				return editWindow(out[start:], partial), after, false, nil
 			}
 			end(ics[len(ics)-1].CreatedAt)
@@ -462,10 +465,30 @@ func (c *Archive) threadMessages(ctx context.Context, it Issue, after time.Time,
 }
 
 // archivePages reads a list (path asks per_page=100) up to ArchiveListPages pages; more says it goes on past them.
-func archivePages[T any](c *Archive, ctx context.Context, path string, skipped int) (all []T, more bool, err error) {
+func archivePages[T any](c *Archive, ctx context.Context, path string, checkpoint *int, tail int64) (all []T, more bool, err error) {
+	skipped := 0
+	if checkpoint != nil && *checkpoint > 0 {
+		// A deletion on an earlier page shifts the first unread comment back.
+		// Confirm the previous page still ends at the same ID. On drift or
+		// a legacy checkpoint, replay from the original time filter; the KB
+		// already has receipts for edits that were successfully ingested.
+		var previous []struct {
+			ID int64 `json:"id"`
+		}
+		if tail != 0 {
+			if _, err := c.request.get(ctx, fmt.Sprintf("%s&page=%d", path, *checkpoint), &previous); err != nil {
+				return nil, false, err
+			}
+		}
+		if len(previous) == 100 && previous[99].ID == tail {
+			skipped = *checkpoint
+		} else {
+			*checkpoint = 0
+		}
+	}
 	for i := 1; i <= c.listPages; i++ {
 		page := skipped + i
-		if skipped < 0 || page <= 0 {
+		if page <= 0 || checkpoint != nil && *checkpoint < 0 {
 			return nil, false, errors.New("invalid GitHub archive page in cursor")
 		}
 		var batch []T

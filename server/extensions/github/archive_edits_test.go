@@ -48,7 +48,11 @@ func TestArchiveRefreshesChangedTextWithoutReplayingOldMessages(t *testing.T) {
 		for _, b := range batches {
 			for _, m := range b.Messages {
 				ids = append(ids, string(m.ID))
-				if !m.At.Equal(edited) {
+				wantAt := edited
+				if strings.HasPrefix(string(m.ID), "body-edit-") {
+					wantAt = updated
+				}
+				if !m.At.Equal(wantAt) {
 					t.Fatalf("wrong entry time: %s", m.At)
 				}
 				if !strings.Contains(m.Text, body) && !strings.Contains(m.Text, comment) && !strings.Contains(m.Text, inline) {
@@ -71,6 +75,7 @@ func TestArchiveRefreshesChangedTextWithoutReplayingOldMessages(t *testing.T) {
 	edited = updated
 	body, comment, inline = "New description", "Amended answer", "Updated suggestion"
 	edits, next := read(cursor, 3)
+	updated = updated.Add(time.Minute) // more activity after ingestion but before the cursor was saved
 	retried, _ := read(cursor, 3)
 	unique := map[string]bool{}
 	for _, id := range append(originals, edits...) {
@@ -83,6 +88,12 @@ func TestArchiveRefreshesChangedTextWithoutReplayingOldMessages(t *testing.T) {
 }
 
 func TestArchiveFullWindowOfOldEditsKeepsEarlierUpdateOnNextPage(t *testing.T) {
+	t.Run("stable", func(t *testing.T) { testArchiveEditWindow(t, false) })
+	t.Run("deleted from previous page", func(t *testing.T) { testArchiveEditWindow(t, true) })
+}
+
+func testArchiveEditWindow(t *testing.T, shift bool) {
+	deleted := false
 	before := time.Now().UTC().Truncate(time.Second).Add(-3 * time.Hour)
 	start := before.Format(time.RFC3339)
 	old := before.Add(-time.Hour).Format(time.RFC3339)
@@ -108,10 +119,20 @@ func TestArchiveFullWindowOfOldEditsKeepsEarlierUpdateOnNextPage(t *testing.T) {
 			var lines []string
 			switch u.Query().Get("page") {
 			case "1":
-				for i := 1; i <= 100; i++ {
+				first := 1
+				if deleted {
+					first = 3
+				}
+				for i := first; i <= 100; i++ {
 					lines = append(lines, fmt.Sprintf(`{"id":%d,"created_at":%q,"updated_at":%q,"body":"revised"}`, i, old, late))
 				}
+				if deleted {
+					lines = append(lines, fmt.Sprintf(`{"id":101,"created_at":%q,"updated_at":%q,"body":"earlier change"}`, old, early))
+				}
 			case "2":
+				if deleted {
+					break
+				}
 				lines = append(lines, fmt.Sprintf(`{"id":101,"created_at":%q,"updated_at":%q,"body":"earlier change"}`, old, early))
 			default:
 				t.Fatal(path)
@@ -123,11 +144,19 @@ func TestArchiveFullWindowOfOldEditsKeepsEarlierUpdateOnNextPage(t *testing.T) {
 		return http.StatusOK, nil, json.Unmarshal([]byte(data), out)
 	}
 	low := func() bool { return false }
-	for i, n := range []int{100, 1} {
+	counts := []int{100, 1}
+	if shift {
+		counts[1] = 99
+	}
+	for i, n := range counts {
+		deleted = shift && i == 1
 		reader := NewArchive(req, low, low, 1, ArchiveForget)
 		batches, next, more, err := reader.Changes(t.Context(), cursor, 10, "me")
 		if err != nil || more != (i == 0) || len(batches) != 1 || len(batches[0].Messages) != n {
 			t.Fatalf("call %d: batches=%d, more=%v err=%v", i, len(batches), more, err)
+		}
+		if i == 1 && !strings.Contains(batches[0].Messages[0].Text, "earlier change") {
+			t.Fatal("missed the shifted comment")
 		}
 		cursor = next
 	}

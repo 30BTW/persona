@@ -55,7 +55,9 @@ type ArchivePartial struct {
 	// A whole window of edits can predate the creation watermark. Resume
 	// that list without skipping an older update beyond the window.
 	CommentPages  int       `json:"comment_pages,omitempty"`
+	CommentTail   int64     `json:"comment_tail,omitempty"`
 	InlinePages   int       `json:"inline_pages,omitempty"`
+	InlineTail    int64     `json:"inline_tail,omitempty"`
 	EditedThrough time.Time `json:"edited_through,omitzero"`
 }
 

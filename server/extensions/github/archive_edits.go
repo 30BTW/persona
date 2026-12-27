@@ -62,14 +62,16 @@ func descriptionMark(it Issue) bodyMark {
 // A legacy checkpoint cannot prove a description changed. Its first
 // observation establishes the baseline. Compare only complete reads so a
 // revision never advances the comment cursor through an incomplete page.
-func (marks bodyMarks) changed(it Issue, me string) (wire.ArchiveMessage, bool) {
+func (marks bodyMarks) changed(it Issue, me string, after time.Time) (wire.ArchiveMessage, bool) {
 	key := archiveThread(it)
 	old, mark := marks[key], descriptionMark(it)
 	marks[key] = mark
 	if old == (bodyMark{}) || old == mark {
 		return wire.ArchiveMessage{}, false
 	}
-	id := fmt.Sprintf("%s-%x", revisionID("body", it.UpdatedAt), mark)
+	// Other thread activity can change UpdatedAt between ingest and a
+	// checkpoint retry, even though the old and new descriptions still match.
+	id := fmt.Sprintf("%s-%x-%x", revisionID("body", after), old, mark)
 	return archiveTextLine(id, it.User, it.UpdatedAt, "[edit:body] "+description(it), me), true
 }
 
