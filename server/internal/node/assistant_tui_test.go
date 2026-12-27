@@ -595,7 +595,7 @@ func checkStopBeforeWrite(t *testing.T, cooldown bool) {
 		t.Skip("interactive Claude Code uses a Unix terminal")
 	}
 	dest := filepath.Join(t.TempDir(), "received")
-	fakeClaudeHome(t, fakeClaudeSignedIn+"read line\necho \"$line\" > "+dest+"\necho '{\"type\":\"system\",\"subtype\":\"init\"}'\nread line\n")
+	fakeClaudeHome(t, fakeClaudeSignedIn+"read line\necho \"$line\" > "+dest+"\necho '{\"type\":\"system\",\"subtype\":\"init\"}'\nwhile read line; do :; done\n") // reads on: a later message still finds it
 	resetTUICooldown(t)
 	n := codexTestNode(t)
 	withFakeHub(t, n)
