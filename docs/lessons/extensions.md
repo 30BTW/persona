@@ -82,6 +82,11 @@
   Reject unknown fields and duplicate model and span pairs before selecting reminders.
   Verify the original bytes survive a failed check and a corrected file works on the next read.
 
+- A Reader metadata item can have no progress value (#45229). A zero
+  fraction is different from missing progress. Check the remaining word
+  ceiling before rounding minutes and charge a transition only when the
+  next document enters the plan.
+
 - An archive keyed by ISO week can hold overlapping rolling reviews (#42429).
   Compare their actual local start dates and end times before taking differences.
   Test a year with week 53, the same local cutoff across a clock change and a

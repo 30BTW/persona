@@ -34,6 +34,57 @@ or media hosts.
 The assistant has `readwise_documents` and `readwise_read` for the same workflows. Document
 IDs are opaque strings, never converted to numbers.
 
+## Plan a reading session
+
+Ask “I have 20 minutes on the train. Should I finish a few articles or
+continue my longer read?” The read-only `readwise_session` tool compares
+two plans under the same time budget. It never opens article HTML, fetches
+a source file, moves a document or changes your progress.
+
+- **Finish more** chooses the most documents estimated to fit, then favors
+  finishing more of the ones already started and finally more remaining
+  words. Ties follow the same order as the resume plan.
+- **Resume first** starts with the highest recorded progress, then the
+  oldest known save time and finally document ID. If partial reading is
+  disabled, the plan skips documents that no longer fit.
+
+These are alternatives for the same session. Each charges time only for
+documents actually chosen. For example, 500 remaining words at an assumed
+200 words per minute take three whole minutes. A one-minute switch and a
+second document of 200 words bring the estimate to five minutes. Unused
+minutes, expected finishes, planned words and the remaining words after
+each step are shown separately. With partial reading enabled, the last
+document can be unfinished.
+
+For a direct call, try
+
+```json
+{
+  "minutes": 20,
+  "location": "later",
+  "category": "article",
+  "words_per_minute": 200,
+  "switch_minutes": 1,
+  "max_documents": 5,
+  "allow_partial": true
+}
+```
+
+Only `minutes` is required (1–180). Choose a pace of 30–1,200 words per
+minute, 0–10 minutes to switch, and 1–8 documents. Defaults are 200, 1
+and 5. These are adjustable assumptions. Your actual pace may vary by
+language and material. The location defaults to Later. The default scan
+covers up to two pages. Set `pages` to 1–4 for up to 50 documents per
+page. Set `include_titles` to false to keep titles out of the answer.
+
+The report uses the [Reader list fields](https://readwise.io/reader_api)
+for saved word counts and fractional progress. It excludes child items,
+notes, highlights, videos, finished documents, missing or unusable lengths
+and unknown progress. Those counts cover the checked pages. When
+`more_pages` is true, other documents may fit your session too. A broken
+or inconsistent page stops the comparison. Use `readwise_read` separately
+when you choose which document to open.
+
 ## Confirmed changes
 
 - `readwise_save`: save an absolute HTTP(S) URL. Reader may fetch the original page using

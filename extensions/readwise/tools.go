@@ -29,6 +29,7 @@ var readTools = []tool{
 		}}},
 	{Name: "readwise_read", Description: "Read one Reader document's sanitized article text, notes, highlights and metadata. HTML scripts, forms and embedded instructions are discarded. Use the opaque ID from readwise_documents.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{"id": map[string]any{"type": "string", "minLength": 1, "maxLength": 128}}}},
+	sessionDefinition(),
 }
 
 var actionTools = []tool{
@@ -91,6 +92,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		return "", errors.New("Readwise is not initialized")
 	}
 	switch name {
+	case sessionTool:
+		return a.readingSession(ctx, c, gen, raw)
 	case "readwise_documents":
 		var in struct {
 			Location string `json:"location"`

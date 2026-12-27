@@ -239,7 +239,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 }
 
-func (c *client) list(ctx context.Context, params listParams) (listPage, error) {
+func listQuery(params listParams) url.Values {
 	q := url.Values{}
 	if params.ID != "" {
 		q.Set("id", params.ID)
@@ -256,8 +256,12 @@ func (c *client) list(ctx context.Context, params listParams) (listPage, error) 
 	if params.Cursor != "" {
 		q.Set("pageCursor", params.Cursor)
 	}
+	return q
+}
+
+func (c *client) list(ctx context.Context, params listParams) (listPage, error) {
 	var page listPage
-	err := c.do(ctx, http.MethodGet, "/list/", q, nil, &page)
+	err := c.do(ctx, http.MethodGet, "/list/", listQuery(params), nil, &page)
 	return page, err
 }
 
