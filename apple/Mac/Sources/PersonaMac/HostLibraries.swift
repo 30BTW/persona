@@ -104,7 +104,7 @@ final class HostLibraries {
                   let kind = args[0].asString, let id = args[1].asString, let value = args[2].asString else {
                 return call.fail(.string("http"))
             }
-            let keepInactive = args[3].asBool ?? true
+            let keepInactive = if case .bool(let value) = args[3] { value } else { true }
             Task { @MainActor in
                 let outcome = await controller.editTimeline(kind: kind, id: id, value: value, keepInactive: keepInactive)
                 call.reply(outcome)

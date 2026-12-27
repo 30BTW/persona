@@ -342019,94 +342019,25 @@
         }
       }
     },
-    "Compact Focus Preset [Interface Layout]": {
+    "Couldn't load recommended layout updates.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Compact Focus Preset"
+            "value": "Couldn't load recommended layout updates."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "コンパクト集中プリセット"
+            "value": "おすすめレイアウトの更新を読み込めませんでした。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "紧凑聚焦预设"
-          }
-        }
-      }
-    },
-    "Preview and apply the server-curated focused layout preset. [Interface Layout]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preview and apply the server-curated focused layout preset."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "サーバー推奨の集中レイアウトプリセットをプレビューして適用します。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "预览并应用服务端精选的紧凑聚焦布局预设。"
-          }
-        }
-      }
-    },
-    "Your layout already matches this preset. [Interface Layout]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your layout already matches this preset."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "現在のレイアウトはこのプリセットと一致しています。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前布局已与该预设一致。"
-          }
-        }
-      }
-    },
-    "Apply Preset [Interface Layout]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apply Preset"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "プリセットを適用"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "应用预设"
+            "value": "推荐布局更新加载失败。"
           }
         }
       }

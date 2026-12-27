@@ -13,7 +13,7 @@ import Testing
     private let background = UIPlacementID("core/message.background-activity")
 
     @Test(arguments: AppleUIPlacementScope.allCases)
-    func compactFocusAppliesThroughServerPlanAndUndoesInOneStep(scope: AppleUIPlacementScope) async throws {
+    func previouslyAppliedCompactFocusPresetUndoesInOneStep(scope: AppleUIPlacementScope) async throws {
         let clientScope = UIPlacementScope(scope.rawValue)
         let allHosts = ["web", "ios", "macos"]
         let initial = UIPlacementLayout(
@@ -36,61 +36,30 @@ import Testing
         var restored = initial
         restored.revision = UIPlacementRevision("rev-3")
         let undo = UIPlacementProtectedUndo(revision: applied.revision, scopes: [clientScope, global], presetId: .compactFocus)
-        let recommendation = UIPlacementRecommendation(
-            digest: "digest-p1", baseline: initial.baseline,
-            presets: [UIPlacementPreset(id: .compactFocus, overrides: [])]
-        )
-        let presetPlan = UIPlacementPlan(
-            owner: owner, revision: initial.revision, scope: clientScope,
-            source: UIPlacementPlanSource(kind: .preset, presetId: .compactFocus), planDigest: "preset-digest-1",
-            changes: [
-                UIPlacementPlanChange(key: "preset:bg", regionId: process, id: background, leaf: .visibility,
-                                      writeScope: global, current: .init(visibility: .pinned),
-                                      target: .init(visibility: .hidden), state: .update),
-                UIPlacementPlanChange(key: "preset:files", regionId: header, id: files, leaf: .visibility,
-                                      writeScope: clientScope, current: .init(visibility: .pinned),
-                                      target: .init(visibility: .more), state: .update),
-            ]
-        )
-        var currentLayout = initial
-        var currentUndo: UIPlacementProtectedUndo?
+        let recommendation = UIPlacementRecommendation(digest: "digest-p1", baseline: initial.baseline)
+
+        var currentLayout = applied
+        var currentUndo: UIPlacementProtectedUndo? = undo
         var patches: [UIPlacementPatch] = []
         let reader = AppleShellPlacements.makeReader(for: scope)
-        let hello = UIPlacementHello(features: [UIPlacementHello.feature, UIPlacementHello.entryPresentationFeature, UIPlacementHello.planFeature],
+        let hello = UIPlacementHello(features: [UIPlacementHello.feature, UIPlacementHello.entryPresentationFeature],
                                      owner: owner)
         await reader.hello(hello, write: { patch in
             patches.append(patch)
-            if patch.operations.first?.op == "undo_grouped_adoption" {
-                currentLayout = restored
-                currentUndo = nil
-                return try JSON.encoder.encode(UIPlacementReceipt(layout: restored))
-            }
-            currentLayout = applied
-            currentUndo = undo
-            return try JSON.encoder.encode(UIPlacementReceipt(layout: applied, protectedUndo: undo))
-        }, readPlan: { _, source in
-            if currentLayout.revision == applied.revision {
-                return try JSON.encoder.encode(UIPlacementPlan(owner: owner, revision: applied.revision, scope: clientScope,
-                                                               source: source, planDigest: "empty", changes: []))
-            }
-            return try JSON.encoder.encode(presetPlan)
+            currentLayout = restored
+            currentUndo = nil
+            return try JSON.encoder.encode(UIPlacementReceipt(layout: restored))
         }) {
             try JSON.encoder.encode(State(layout: currentLayout, recommendation: recommendation, protectedUndo: currentUndo))
         }?.value
 
-        #expect(reader.planSupported)
-        #expect(reader.presets.map(\.id) == [.compactFocus])
-        #expect(await reader.applyPreset(.compactFocus) == .applied)
-        #expect(patches.count == 1)
-        #expect(patches.first?.operations == [.applyPlan(UIPlacementApplyPlan(
-            revision: initial.revision, planDigest: "preset-digest-1", scope: clientScope,
-            source: UIPlacementPlanSource(kind: .preset, presetId: .compactFocus),
-            selected: ["preset:bg", "preset:files"]
-        ))])
         #expect(reader.protectedUndo == undo)
+        #expect(reader.protectedUndo?.presetId == .compactFocus)
         #expect(MessageProcessLayout(reader.projection(in: process), on: scope).foldsBackgroundActivity == true)
 
         #expect(await reader.undoProtectedChange() == .restored)
+        #expect(patches.count == 1)
+        #expect(patches.first?.operations == [.undoGroupedAdoption(UIPlacementUndoGroupedAdoption(revision: applied.revision))])
         #expect(reader.protectedUndo == nil)
         #expect(MessageProcessLayout(reader.projection(in: process), on: scope).foldsBackgroundActivity == false)
     }

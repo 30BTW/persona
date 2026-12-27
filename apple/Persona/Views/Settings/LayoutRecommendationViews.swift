@@ -212,6 +212,21 @@ struct LayoutRecommendationSheet: View {
                     if editor.canRetry {
                         Button("Try Again") { reader.retry() }
                             .accessibilityIdentifier("layout-recommendation-sheet-retry")
+                    } else if editor.status == .ready, plan == nil {
+                        if reader.recommendationPlanStatus == .loading {
+                            HStack(spacing: Theme.Space.s) {
+                                RowProgress()
+                                Text("Loading layout…").font(Theme.Font.label).foregroundStyle(.secondary)
+                            }
+                            .accessibilityIdentifier("layout-recommendation-plan-loading")
+                        } else if reader.recommendationPlanStatus == .failed {
+                            Text("Couldn't load recommended layout updates.")
+                                .font(Theme.Font.label)
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("layout-recommendation-plan-failed")
+                            Button("Try Again") { retry() }
+                                .accessibilityIdentifier("layout-recommendation-plan-retry")
+                        }
                     }
                 }
                 if let plan {
@@ -342,173 +357,9 @@ struct LayoutRecommendationSheet: View {
             }
         }
     }
-}
 
-/// Preview and atomic `apply_plan` sheet for a server-computed layout preset (such as Compact Focus).
-struct LayoutPresetSheet: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    let reader: UIPlacementReader
-    let presetId: UIPlacementPresetID
-    @State private var plan: UIPlacementPlan?
-    @State private var loading = true
-    @State private var selection: Set<String> = []
-    @State private var selectionKey = ""
-
-    var body: some View {
-        let key = plan.map { "\($0.revision.rawValue)|\($0.planDigest)" } ?? ""
-        let chosen = plan.map { selectionKey == key ? selection : $0.defaultSelection } ?? []
-        let editor = reader.editor()
-        NavigationStack {
-            SettingsForm {
-                Section {
-                    Text("Only checked changes are applied together. You can undo this update afterward.")
-                        .font(Theme.Font.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    LayoutPlacementStatus(editor: editor, id: "layout-preset-sheet-status")
-                    if loading {
-                        HStack(spacing: Theme.Space.s) {
-                            RowProgress()
-                            Text("Loading layout…").font(Theme.Font.label).foregroundStyle(.secondary)
-                        }
-                    } else if let plan, !plan.hasAnyChanges {
-                        Text("Your layout already matches this preset. [Interface Layout]")
-                            .font(Theme.Font.label)
-                            .foregroundStyle(.secondary)
-                            .accessibilityIdentifier("layout-preset-already-matched")
-                    }
-                }
-                if let plan {
-                    ForEach(plan.regions) { region in
-                        Section {
-                            ForEach(region.safeChanges, id: \.key) { change in
-                                presetChangeRow(change, selected: chosen.contains(change.key),
-                                                enabled: editor.status == .ready, key: key, current: chosen)
-                            }
-                            if !region.customChanges.isEmpty {
-                                Text("Your Custom Settings (Unchecked to Keep)")
-                                    .font(Theme.Font.captionStrong)
-                                    .foregroundStyle(.secondary)
-                                ForEach(region.customChanges, id: \.key) { change in
-                                    presetChangeRow(change, selected: chosen.contains(change.key),
-                                                    enabled: editor.status == .ready, key: key, current: chosen)
-                                }
-                            }
-                        } header: {
-                            Text(LayoutRecommendationText.regionTitle(region.regionId))
-                        }
-                    }
-                    if !plan.timelineChangesList.isEmpty {
-                        Section {
-                            ForEach(plan.safeTimelineChanges, id: \.key) { change in
-                                presetTimelineRow(change, selected: chosen.contains(change.key),
-                                                  enabled: editor.status == .ready, key: key, current: chosen)
-                            }
-                            if !plan.customTimelineChanges.isEmpty {
-                                Text("Your Custom Settings (Unchecked to Keep)")
-                                    .font(Theme.Font.captionStrong)
-                                    .foregroundStyle(.secondary)
-                                ForEach(plan.customTimelineChanges, id: \.key) { change in
-                                    presetTimelineRow(change, selected: chosen.contains(change.key),
-                                                      enabled: editor.status == .ready, key: key, current: chosen)
-                                }
-                            }
-                        } header: {
-                            Text("Timeline Folding [Timeline Layout]")
-                        }
-                    }
-                }
-            }
-            .themedGroupedPage()
-            .navigationTitle(Text("Compact Focus Preset [Interface Layout]"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                SheetClose(id: "layout-preset-close", disabled: editor.status == .saving) {
-                    dismiss()
-                }
-                SheetConfirm(id: "layout-preset-confirm",
-                             name: String(localized: "Apply Preset [Interface Layout]"),
-                             disabled: loading || plan == nil || chosen.isEmpty || editor.status != .ready,
-                             busy: editor.status == .saving) {
-                    applyPresetSelection(selection: chosen)
-                }
-            }
-        }
-        .task(id: presetId) {
-            await loadPresetPlan()
-        }
-        .interactiveDismissDisabled(editor.status == .saving)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-    }
-
-    private func presetChangeRow(_ change: UIPlacementPlanChange, selected: Bool, enabled: Bool,
-                                 key: String, current: Set<String>) -> some View {
-        let title = LayoutRecommendationText.title(change)
-        let field = LayoutRecommendationText.fieldLabel(change)
-        let diff = LayoutRecommendationText.diff(change)
-        return Button {
-            togglePresetSelection(change.key, key: key, current: current)
-        } label: {
-            LayoutRecommendationChangeLabel(
-                title: title, field: field, diff: diff, selected: selected,
-                customized: !change.defaultSelected)
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .accessibilityLabel(Text(verbatim: title))
-        .accessibilityValue(Text(verbatim: diff))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("layout-preset-change-\(change.key)")
-    }
-
-    private func presetTimelineRow(_ change: UIPlacementTimelinePlanChange, selected: Bool, enabled: Bool,
-                                   key: String, current: Set<String>) -> some View {
-        let title = TimelineLayoutText.classTitle(change.classId)
-        let diff = LayoutRecommendationText.timelineDiff(change)
-        return Button {
-            togglePresetSelection(change.key, key: key, current: current)
-        } label: {
-            LayoutRecommendationChangeLabel(
-                title: title, field: nil, diff: diff, selected: selected,
-                customized: !change.defaultSelected)
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .accessibilityLabel(Text(verbatim: title))
-        .accessibilityValue(Text(verbatim: diff))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("layout-preset-timeline-\(change.key)")
-    }
-
-    private func togglePresetSelection(_ id: String, key: String, current: Set<String>) {
-        var next = current
-        if next.contains(id) { next.remove(id) } else { next.insert(id) }
-        selection = next
-        selectionKey = key
-        Haptics.tap()
-    }
-
-    private func loadPresetPlan() async {
-        loading = true
-        plan = await reader.fetchPresetPlan(presetId)
-        loading = false
-    }
-
-    private func applyPresetSelection(selection: Set<String>) {
-        guard model.hub?.uiPlacementEditor === reader, let plan else { return }
-        Task {
-            let outcome = await reader.applyPreset(presetId, plan: plan, selecting: selection)
-            switch outcome {
-            case .applied, .noChange:
-                dismiss()
-            case .conflict:
-                await loadPresetPlan()
-            case .failed, .readOnly, .unavailable:
-                break
-            }
-        }
+    private func retry() {
+        reader.retryRecommendationPlan()
     }
 }
 #endif

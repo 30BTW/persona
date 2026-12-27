@@ -93,7 +93,7 @@ import Testing
         }
     }
 
-    @Test func recommendationAndPresetPlansUseServerEndpointsOpaqueKeysAndProtectedUndo() async throws {
+    @Test func recommendationPlanUsesServerEndpointOpaqueKeysAndProtectedUndo() async throws {
         let scope = AppleUIPlacementScope.iPhone
         let clientScope = UIPlacementScope(scope.rawValue)
         let binding = UIPlacementBinding(hosts: ["ios", "macos"])
@@ -104,8 +104,7 @@ import Testing
         )
         let recommendation = UIPlacementRecommendation(
             digest: "digest-1",
-            baseline: initial.baseline,
-            presets: [UIPlacementPreset(id: .compactFocus, overrides: [])]
+            baseline: initial.baseline
         )
         var applied = initial
         applied.revision = UIPlacementRevision("rev-2")
@@ -133,25 +132,10 @@ import Testing
                                               target: .inside, state: .update),
             ]
         )
-        let presetPlan = UIPlacementPlan(
-            owner: owner, revision: initial.revision, scope: clientScope,
-            source: UIPlacementPlanSource(kind: .preset, presetId: .compactFocus), planDigest: "plan-preset-1",
-            changes: [
-                UIPlacementPlanChange(key: "opaque/preset/1", regionId: header, id: files, leaf: .visibility,
-                                      writeScope: clientScope, current: .init(visibility: .pinned),
-                                      target: .init(visibility: .more), state: .update),
-            ],
-            timelineChanges: [
-                UIPlacementTimelinePlanChange(key: "opaque/preset/timeline", classId: .modeChange,
-                                              writeScope: UIPlacementScope("global"), current: .outside,
-                                              target: .inside, state: .update),
-            ]
-        )
 
         var currentLayout = initial
         var currentUndo: UIPlacementProtectedUndo?
         var patches: [UIPlacementPatch] = []
-        var planRequests: [UIPlacementPlanSource] = []
         let reader = makeReader(scope: scope)
         await reader.hello(planHello, write: { patch in
             patches.append(patch)
@@ -164,20 +148,19 @@ import Testing
             currentUndo = undo
             return try JSON.encoder.encode(UIPlacementReceipt(layout: applied, protectedUndo: undo))
         }, readPlan: { _, source in
-            planRequests.append(source)
             if currentLayout.revision == applied.revision {
                 let empty = UIPlacementPlan(owner: owner, revision: applied.revision, scope: clientScope,
                                             source: source, planDigest: "empty-digest", changes: [])
                 return try JSON.encoder.encode(empty)
             }
-            return try JSON.encoder.encode(source.kind == .preset ? presetPlan : recPlan)
+            return try JSON.encoder.encode(recPlan)
         }) {
             try JSON.encoder.encode(State(layout: currentLayout, recommendation: recommendation, protectedUndo: currentUndo))
         }?.value
 
         #expect(reader.planSupported)
-        #expect(reader.presets.map(\.id) == [.compactFocus])
         let loadedPlan = try #require(await reader.refreshRecommendationPlan())
+        #expect(reader.recommendationPlanStatus == .loaded)
         #expect(loadedPlan.defaultSelection == Set(["opaque/new/key", "opaque/timeline/patrol"]))
         #expect(loadedPlan.safeCount == 2 && loadedPlan.overrideCount == 1 && loadedPlan.dormantCount == 1)
         #expect(loadedPlan.globalChangeCount == 2)
@@ -196,33 +179,9 @@ import Testing
         ))])
         #expect(reader.protectedUndo == undo)
 
-        // Undo restores pre-image and clears protected undo.
+        // Undo restores pre-image (including a previously applied compact_focus preset marker) and clears protected undo.
         #expect(await reader.undoProtectedChange() == .restored)
         #expect(reader.protectedUndo == nil)
-
-        // Apply preset using server plan endpoint.
-        currentLayout = initial
-        await reader.hello(planHello, write: { patch in
-            patches.append(patch)
-            currentLayout = applied
-            currentUndo = undo
-            return try JSON.encoder.encode(UIPlacementReceipt(layout: applied, protectedUndo: undo))
-        }, readPlan: { _, source in
-            planRequests.append(source)
-            return try JSON.encoder.encode(source.kind == .preset ? presetPlan : recPlan)
-        }) {
-            try JSON.encoder.encode(State(layout: currentLayout, recommendation: recommendation, protectedUndo: currentUndo))
-        }?.value
-
-        let fetchedPreset = try #require(await reader.fetchPresetPlan(.compactFocus))
-        #expect(fetchedPreset == presetPlan)
-        #expect(await reader.applyPreset(.compactFocus, plan: fetchedPreset) == .applied)
-        #expect(patches.last?.operations == [.applyPlan(UIPlacementApplyPlan(
-            revision: initial.revision, planDigest: "plan-preset-1", scope: clientScope,
-            source: UIPlacementPlanSource(kind: .preset, presetId: .compactFocus),
-            selected: ["opaque/preset/1", "opaque/preset/timeline"]
-        ))])
-        #expect(planRequests.contains(UIPlacementPlanSource(kind: .preset, presetId: .compactFocus)))
     }
 
     @Test func planConflictRereadsOnceWithoutReplaying() async throws {
@@ -284,12 +243,10 @@ import Testing
             try JSON.encoder.encode(State(layout: current, recommendation: recommendation))
         }?.value
 
-        // One-click recommendation adoption and presets are hidden/unavailable on older Hubs.
+        // One-click recommendation adoption is hidden/unavailable on older Hubs.
         #expect(!reader.planSupported)
-        #expect(reader.presets.isEmpty)
         #expect(reader.recommendationPlan == nil)
-        #expect(await reader.fetchPresetPlan(.compactFocus) == nil)
-        #expect(await reader.applyPreset(.compactFocus) == .unavailable)
+        #expect(reader.recommendationPlanStatus == .idle)
         #expect(await reader.applyRecommendationUpdate(selecting: ["any"]) == .unavailable)
         #expect(patches.isEmpty)
 
@@ -363,14 +320,11 @@ import Testing
         #expect(UIPlacementHello.publicQuery(hello: v2OnlyHello, resolvedHost: .ios, isPatch: true)["timeline"] == nil)
     }
 
-    @Test func planRevisionMismatchTriggersSingleRereadAndRefusesStaleSuppliedPlan() async throws {
+    @Test func planRevisionMismatchTriggersSingleRereadWithoutReplaying() async throws {
         let clientScope = UIPlacementScope("ios:compact")
         let rev1 = UIPlacementLayout(owner: owner, revision: UIPlacementRevision("rev-1"))
         let rev2 = UIPlacementLayout(owner: owner, revision: UIPlacementRevision("rev-2"))
-        let recommendation = UIPlacementRecommendation(
-            digest: "digest-1",
-            presets: [UIPlacementPreset(id: .compactFocus, overrides: [])]
-        )
+        let recommendation = UIPlacementRecommendation(digest: "digest-1")
         let rev2Plan = UIPlacementPlan(
             owner: owner, revision: rev2.revision, scope: clientScope,
             source: UIPlacementPlanSource(kind: .recommendation), planDigest: "digest-rev-2",
@@ -396,22 +350,8 @@ import Testing
         let fetched = await reader.refreshRecommendationPlan()
         #expect(fetched == nil || fetched?.revision == rev2.revision)
         #expect(reads == 2)
-        #expect(reader.editor().status == .ready)
-
-        // Applying a stale supplied preset plan (rev-1 against current rev-2) must NOT send PATCH,
-        // must trigger reread once, set conflict feedback, and return .conflict without replaying.
-        let stalePresetPlan = UIPlacementPlan(
-            owner: owner, revision: rev1.revision, scope: clientScope,
-            source: UIPlacementPlanSource(kind: .preset, presetId: .compactFocus), planDigest: "stale-preset-digest",
-            changes: [UIPlacementPlanChange(key: "p1", regionId: header, id: files, leaf: .visibility,
-                                            writeScope: clientScope, target: .init(visibility: .hidden), state: .update)]
-        )
-        let readsBeforeStaleApply = reads
-        let outcome = await reader.applyPreset(.compactFocus, plan: stalePresetPlan)
-        #expect(outcome == .conflict)
         #expect(writes == 0)
-        #expect(reads == readsBeforeStaleApply + 1)
-        #expect(reader.editor().feedback == .conflict)
+        #expect(reader.editor().status == .ready)
     }
 
     @Test func noOpApplyPlanReceiptWithUnchangedRevisionSucceedsAndMatchesOuterRevision() async throws {
@@ -491,33 +431,25 @@ import Testing
     @Test func decodePlanRejectsMismatchedScopeSourceAndUnexpectedRecommendationPresetId() async throws {
         let clientScope = UIPlacementScope("ios:compact")
         let initial = UIPlacementLayout(owner: owner, revision: UIPlacementRevision("rev-1"))
-        let recommendation = UIPlacementRecommendation(
-            digest: "digest-1",
-            presets: [UIPlacementPreset(id: .compactFocus, overrides: [])]
-        )
-        let badPlans: [(UIPlacementPlanSource, UIPlacementPlan)] = [
+        let recommendation = UIPlacementRecommendation(digest: "digest-1")
+        let badPlans: [UIPlacementPlan] = [
             // Wrong scope (ios:regular returned for ios:compact)
-            (UIPlacementPlanSource(kind: .recommendation), UIPlacementPlan(
+            UIPlacementPlan(
                 owner: owner, revision: initial.revision, scope: UIPlacementScope("ios:regular"),
                 source: UIPlacementPlanSource(kind: .recommendation), planDigest: "d1", changes: []
-            )),
+            ),
             // Wrong source kind (preset returned for recommendation)
-            (UIPlacementPlanSource(kind: .recommendation), UIPlacementPlan(
+            UIPlacementPlan(
                 owner: owner, revision: initial.revision, scope: clientScope,
                 source: UIPlacementPlanSource(kind: .preset, presetId: .compactFocus), planDigest: "d2", changes: []
-            )),
+            ),
             // Recommendation response carrying unexpected preset_id
-            (UIPlacementPlanSource(kind: .recommendation), UIPlacementPlan(
+            UIPlacementPlan(
                 owner: owner, revision: initial.revision, scope: clientScope,
                 source: UIPlacementPlanSource(kind: .recommendation, presetId: .compactFocus), planDigest: "d3", changes: []
-            )),
-            // Preset response carrying wrong preset_id
-            (UIPlacementPlanSource(kind: .preset, presetId: .compactFocus), UIPlacementPlan(
-                owner: owner, revision: initial.revision, scope: clientScope,
-                source: UIPlacementPlanSource(kind: .preset, presetId: UIPlacementPresetID("other_preset")), planDigest: "d4", changes: []
-            )),
+            ),
         ]
-        for (requested, returned) in badPlans {
+        for returned in badPlans {
             var reads = 0
             let reader = makeReader()
             await reader.hello(planHello, write: { _ in Data() }, readPlan: { _, _ in
@@ -526,15 +458,120 @@ import Testing
                 reads += 1
                 return try JSON.encoder.encode(State(layout: initial, recommendation: recommendation))
             }?.value
-            let result: UIPlacementPlan?
-            if requested.kind == .preset {
-                result = await reader.fetchPresetPlan(requested.presetId ?? .compactFocus)
-            } else {
-                result = await reader.refreshRecommendationPlan()
-            }
+            let result = await reader.refreshRecommendationPlan()
             #expect(result == nil)
+            #expect(reader.recommendationPlanStatus == .failed)
             #expect(reads == 1)
         }
+    }
+
+    @Test func transientRecommendationPlanFailureExposesFailedStatusAndRecoversOnRetry() async throws {
+        let clientScope = UIPlacementScope("ios:compact")
+        let initial = UIPlacementLayout(owner: owner, revision: UIPlacementRevision("rev-1"))
+        let recommendation = UIPlacementRecommendation(digest: "digest-1")
+        let goodPlan = UIPlacementPlan(
+            owner: owner, revision: initial.revision, scope: clientScope,
+            source: UIPlacementPlanSource(kind: .recommendation), planDigest: "plan-after-retry",
+            changes: [
+                UIPlacementPlanChange(key: "k-retry", regionId: header, id: files, leaf: .visibility,
+                                      writeScope: clientScope, current: .init(visibility: .pinned),
+                                      target: .init(visibility: .more), state: .update),
+            ]
+        )
+
+        @MainActor final class Control {
+            var shouldFailPlan = true
+            var planReads = 0
+        }
+        let control = Control()
+        let reader = makeReader()
+        await reader.hello(planHello, write: { _ in Data() }, readPlan: { _, _ in
+            control.planReads += 1
+            if control.shouldFailPlan {
+                throw UIPlacementReader.HTTPFailure(status: 503, code: "unavailable")
+            }
+            return try JSON.encoder.encode(goodPlan)
+        }) {
+            try JSON.encoder.encode(State(layout: initial, recommendation: recommendation))
+        }?.value
+
+        // Explicit refresh sees the transient failure while layout editor stays .ready (editor.canRetry == false).
+        let failedResult = await reader.refreshRecommendationPlan()
+        #expect(failedResult == nil)
+        #expect(reader.editor().status == .ready)
+        #expect(!reader.editor().canRetry)
+        #expect(reader.recommendationPlan == nil)
+        #expect(reader.recommendationPlanStatus == .failed)
+
+        // Manual retry via retryRecommendationPlan() recovers without requiring a full layout reread.
+        control.shouldFailPlan = false
+        let retryTask = try #require(reader.retryRecommendationPlan())
+        let recovered = try #require(await retryTask.value)
+        #expect(recovered == goodPlan)
+        #expect(reader.recommendationPlan == goodPlan)
+        #expect(reader.recommendationPlanStatus == .loaded)
+        #expect(control.planReads >= 2)
+    }
+
+    @Test func conflictRereadFollowedByTransientPlanFailureRecoversOnRetry() async throws {
+        let clientScope = UIPlacementScope("ios:compact")
+        let rev1 = UIPlacementLayout(owner: owner, revision: UIPlacementRevision("rev-1"))
+        let rev2 = UIPlacementLayout(owner: owner, revision: UIPlacementRevision("rev-2"))
+        let recommendation = UIPlacementRecommendation(digest: "digest-1")
+        let rev1Plan = UIPlacementPlan(
+            owner: owner, revision: rev1.revision, scope: clientScope,
+            source: UIPlacementPlanSource(kind: .recommendation), planDigest: "plan-rev-1",
+            changes: [
+                UIPlacementPlanChange(key: "k1", regionId: header, id: files, leaf: .visibility,
+                                      writeScope: clientScope, target: .init(visibility: .more), state: .new),
+            ]
+        )
+        let rev2Plan = UIPlacementPlan(
+            owner: owner, revision: rev2.revision, scope: clientScope,
+            source: UIPlacementPlanSource(kind: .recommendation), planDigest: "plan-rev-2",
+            changes: [
+                UIPlacementPlanChange(key: "k2", regionId: header, id: newChat, leaf: .visibility,
+                                      writeScope: clientScope, target: .init(visibility: .more), state: .new),
+            ]
+        )
+
+        @MainActor final class Control {
+            var currentLayout: UIPlacementLayout
+            var failRev2Plan = true
+            init(layout: UIPlacementLayout) { self.currentLayout = layout }
+        }
+        let control = Control(layout: rev1)
+        let reader = makeReader()
+        await reader.hello(planHello, write: { _ in
+            control.currentLayout = rev2
+            throw UIPlacementReader.HTTPFailure(status: 409, code: UIPlacementRejectCode.planConflict.rawValue)
+        }, readPlan: { _, _ in
+            if control.currentLayout.revision == rev1.revision {
+                return try JSON.encoder.encode(rev1Plan)
+            }
+            if control.failRev2Plan {
+                throw UIPlacementReader.HTTPFailure(status: 500)
+            }
+            return try JSON.encoder.encode(rev2Plan)
+        }) {
+            try JSON.encoder.encode(State(layout: control.currentLayout, recommendation: recommendation))
+        }?.value
+
+        #expect(await reader.refreshRecommendationPlan() == rev1Plan)
+        #expect(await reader.applyRecommendationUpdate(selecting: ["k1"]) == .conflict)
+        // Wait for the background plan refresh triggered by conflict reread to settle into .failed.
+        _ = await reader.refreshRecommendationPlan()
+        #expect(reader.editor().status == .ready)
+        #expect(!reader.editor().canRetry)
+        #expect(reader.recommendationPlan == nil)
+        #expect(reader.recommendationPlanStatus == .failed)
+
+        // Sheet retry recovers the rev-2 plan cleanly.
+        control.failRev2Plan = false
+        let retryTask = try #require(reader.retryRecommendationPlan())
+        #expect(await retryTask.value == rev2Plan)
+        #expect(reader.recommendationPlan == rev2Plan)
+        #expect(reader.recommendationPlanStatus == .loaded)
     }
 
     @Test func displayableFilterDropsUnknownItemsAndKeepsAllRealApplePlanChangesIntact() async throws {
