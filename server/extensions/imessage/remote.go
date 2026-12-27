@@ -153,7 +153,7 @@ func (c *Remote) Check(ctx context.Context) {
 		// One canceled request must never poison a healthy or otherwise current status.
 		return
 	}
-	if errors.Is(err, ErrNotHanded) {
+	if isNotHanded(err) {
 		// connector.list is a status read and is never gated; if the host still answers not_handed, keep the
 		// last status instead of replacing it with an error.
 		return
@@ -217,6 +217,16 @@ func validReaderState(state string) bool {
 	default:
 		return false
 	}
+}
+
+// isNotHanded recognizes both the local ErrNotHanded sentinel and the wire error code "not_handed".
+// ext.Error does not implement Is/Unwrap, so a coded error must be matched with errors.As.
+func isNotHanded(err error) bool {
+	if errors.Is(err, ErrNotHanded) {
+		return true
+	}
+	var coded *ext.Error
+	return errors.As(err, &coded) && coded.Code == "not_handed"
 }
 
 func (c *Remote) Explain(err error) string {

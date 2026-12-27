@@ -133,7 +133,7 @@ func ManagerProgram() ext.Program {
 			})
 			// Display-name resolution runs outside the status mutex with a bounded singleflight loader; Cached
 			// is non-blocking so status reads never wait on a host RPC.
-			resolver := newMachineNameResolver(id, slices.Contains(in.Granted.Hub, "machines.read"), ctx, hub)
+			resolver := newMachineNameResolver(id, slices.Contains(in.Granted.Hub, "machines.read"), ctx, hub.Call)
 			remote.name = resolver.Cached
 			remote.resolveName = resolver.Resolve
 			if zone, err := time.LoadLocation(in.Hub.Timezone); err == nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -93,6 +94,56 @@ func TestStaleCheckResultDoesNotOverwriteNewerStatus(t *testing.T) {
 	if got := c.Status(context.Background()).State; got != wire.ConnectorStateOk {
 		t.Fatalf("stale failed check overwrote newer ok status with %q", got)
 	}
+}
+
+func TestCheckKeepsStatusOnCodedNotHanded(t *testing.T) {
+	t.Run("ext error code", func(t *testing.T) {
+		var calls atomic.Int32
+		c := NewRemote("mac-1", "Mac", func(ctx context.Context, method string, _ any, out any) error {
+			if calls.Add(1) == 1 {
+				return listCall(t, string(reader.StateOK))(ctx, method, nil, out)
+			}
+			return &ext.Error{Code: "not_handed", Message: "sharing off"}
+		})
+		c.Check(context.Background())
+		if got := c.Status(context.Background()).State; got != wire.ConnectorStateOk {
+			t.Fatalf("initial state = %q, want ok", got)
+		}
+		c.Check(context.Background())
+		if got := c.Status(context.Background()).State; got != wire.ConnectorStateOk {
+			t.Fatalf("coded not_handed overwrote healthy status with %q", got)
+		}
+	})
+
+	t.Run("wrapped ext error code", func(t *testing.T) {
+		var calls atomic.Int32
+		c := NewRemote("mac-1", "Mac", func(ctx context.Context, method string, _ any, out any) error {
+			if calls.Add(1) == 1 {
+				return listCall(t, string(reader.StateOK))(ctx, method, nil, out)
+			}
+			return fmt.Errorf("hub call: %w", &ext.Error{Code: "not_handed", Message: "sharing off"})
+		})
+		c.Check(context.Background())
+		c.Check(context.Background())
+		if got := c.Status(context.Background()).State; got != wire.ConnectorStateOk {
+			t.Fatalf("wrapped coded not_handed overwrote healthy status with %q", got)
+		}
+	})
+
+	t.Run("sentinel still early exits", func(t *testing.T) {
+		var calls atomic.Int32
+		c := NewRemote("mac-1", "Mac", func(ctx context.Context, method string, _ any, out any) error {
+			if calls.Add(1) == 1 {
+				return listCall(t, string(reader.StateOK))(ctx, method, nil, out)
+			}
+			return ErrNotHanded
+		})
+		c.Check(context.Background())
+		c.Check(context.Background())
+		if got := c.Status(context.Background()).State; got != wire.ConnectorStateOk {
+			t.Fatalf("sentinel not_handed overwrote healthy status with %q", got)
+		}
+	})
 }
 
 func TestCheckRejectsInvalidReaderState(t *testing.T) {
