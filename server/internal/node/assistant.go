@@ -2924,22 +2924,15 @@ func (n *Node) recoverAssistantTasks(send func(id, text string) error) {
 }
 
 func (n *Node) recoverAssistantTaskBatch(ctx context.Context, send func(id, text string) error, attempted map[string]bool) {
-	n.state.mu.Lock()
-	lost := map[string]sessionState{}
-	for id, st := range n.state.Sessions {
-		if len(st.Tasks) > 0 && !attempted[id] {
-			lost[id] = st
-		}
-		if len(st.RewindHeld) > 0 {
-			go n.sendHeld(context.WithoutCancel(ctx), id)
-		}
+	lost, held := n.state.interruptedWork()
+	for _, id := range held {
+		go n.sendHeld(context.WithoutCancel(ctx), id)
 	}
-	n.state.mu.Unlock()
 	for id, st := range lost {
 		if ctx.Err() != nil {
 			return
 		}
-		if n.resolvedCodexAssistantDir(id, st, nil) == "" {
+		if attempted[id] || n.resolvedCodexAssistantDir(id, st, nil) == "" {
 			continue
 		}
 		tasks := st.Tasks

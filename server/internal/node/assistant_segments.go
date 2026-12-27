@@ -72,19 +72,6 @@ func (n *Node) flushSegmentInputs() {
 	}
 }
 
-// A positive persisted receipt can reconcile a lost manager reply. Absence is
-// deliberately unknown after a node restart: it never authorizes a second start.
-func (n *Node) segmentReceipt(operation string) (string, bool) {
-	n.state.mu.Lock()
-	defer n.state.mu.Unlock()
-	for id, st := range n.state.Sessions {
-		if st.SegmentOperation == operation {
-			return id, true
-		}
-	}
-	return "", false
-}
-
 // segmentShellAgent resolves the engine of a non-runtime, non-managed, non-external launcher for
 // assistant.segment.check. Unlike assistantAgent, unrecognized launcher names still fail closed (empty agent ->
 // unknown_engine), while discovered shell/PATH Claude and Codex wrappers stay switchable when a shell probe fails or
@@ -189,7 +176,9 @@ func (n *Node) assistantSegment(ctx context.Context, method string, raw json.Raw
 	if v, _ := p["visitor"].(bool); v {
 		return nil, refusal("visitor_unsupported", "Visitor sessions cannot prepare a conversation segment.", nil)
 	}
-	if id, ok := n.segmentReceipt(operation); ok {
+	// A positive persisted receipt can reconcile a lost manager reply. Absence is
+	// deliberately unknown after a node restart: it never authorizes a second start.
+	if id, ok := n.state.bySegmentOperation(operation); ok {
 		return map[string]any{"session_id": id, "prepared": true}, nil
 	}
 	if method == "assistant.segment.receipt" {

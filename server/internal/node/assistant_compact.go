@@ -619,15 +619,7 @@ func (d w122CompactDeps) RuntimeForItems(ctx context.Context, id string) (nodeas
 	return w122CompactRuntimeConn{h: h}, nil
 }
 func (d w122CompactDeps) RunningCompactionIDs() []string {
-	d.n.state.mu.Lock()
-	defer d.n.state.mu.Unlock()
-	var ids []string
-	for id, st := range d.n.state.Sessions {
-		if st.Compaction != nil && st.Compaction.State == proto.CompactionRunning {
-			ids = append(ids, id)
-		}
-	}
-	return ids
+	return d.n.state.compactingIDs()
 }
 func (d w122CompactDeps) RunningCompactionStart(id string) (time.Time, bool) {
 	st, ok := d.n.state.get(id)

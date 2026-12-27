@@ -49,6 +49,44 @@ func attachTestConns(n *Node, conns ...*runtimeConn) {
 	}
 }
 
+// serveTestSock serves node.sock to other processes until the test ends, and says where.
+func serveTestSock(t *testing.T, n *Node) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "guest-")
+	mustNoErr(t, err)
+	path, done := filepath.Join(dir, "n.sock"), make(chan struct{})
+	ln, err := net.Listen("unix", path)
+	mustNoErr(t, err)
+	t.Cleanup(func() { _ = ln.Close(); <-done; _ = os.RemoveAll(dir) })
+	go func() {
+		defer close(done)
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go n.serveSock(context.Background(), conn)
+		}
+	}()
+	return path
+}
+
+// askTestSock is what node.sock answers req from a caller it cannot identify.
+func askTestSock(t *testing.T, n *Node, req map[string]any) []byte {
+	t.Helper()
+	a, b := net.Pipe()
+	done := make(chan struct{})
+	go func() { defer close(done); n.serveSock(context.Background(), a) }()
+	raw, _ := json.Marshal(req)
+	_, err := b.Write(append(raw, '\n'))
+	mustNoErr(t, err)
+	line, err := bufio.NewReader(b).ReadBytes('\n')
+	_ = b.Close()
+	<-done
+	mustNoErr(t, err)
+	return line
+}
+
 func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("POSIX worker PID ancestry test")
@@ -1787,31 +1825,7 @@ func TestGuestRuntimeGuardsRound11Regressions(t *testing.T) {
 		h.assistantPIDs = map[string]int{guestID: os.Getpid()}
 		attachTestConns(n, h)
 
-		sockDir, err := os.MkdirTemp("/tmp", "pr11-")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
-		sockPath := filepath.Join(sockDir, "n.sock")
-		ln, err := net.Listen("unix", sockPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		srvDone := make(chan struct{})
-		defer func() {
-			_ = ln.Close()
-			<-srvDone
-		}()
-		go func() {
-			defer close(srvDone)
-			for {
-				conn, err := ln.Accept()
-				if err != nil {
-					return
-				}
-				go n.serveSock(context.Background(), conn)
-			}
-		}()
+		sockPath := serveTestSock(t, n)
 
 		for _, kind := range []string{"launcher.env", "launcher.pi", "secret.env"} {
 			c, err := net.Dial("unix", sockPath)
@@ -2061,26 +2075,7 @@ func TestGuestRuntimeGuardsRound12Regressions(t *testing.T) {
 		// Revoke non-guest worker (guestCaller=false, closedRuntimeWorkerCaller=true).
 		n.runtimes.demoteAttestedWorker(h, inboxID)
 
-		sockDir, err := os.MkdirTemp("/tmp", "pr12-")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
-		sockPath := filepath.Join(sockDir, "n.sock")
-		ln, err := net.Listen("unix", sockPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer ln.Close()
-		go func() {
-			for {
-				conn, err := ln.Accept()
-				if err != nil {
-					return
-				}
-				go n.serveSock(context.Background(), conn)
-			}
-		}()
+		sockPath := serveTestSock(t, n)
 
 		send := func(payload string) map[string]any {
 			t.Helper()
@@ -2679,22 +2674,7 @@ func TestGuestRuntimeGuardsRound16Regressions(t *testing.T) {
 
 		callSock := func(req map[string]any) map[string]any {
 			t.Helper()
-			a, b := net.Pipe()
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				n.serveSock(context.Background(), a)
-			}()
-			raw, _ := json.Marshal(req)
-			if _, err := b.Write(append(raw, '\n')); err != nil {
-				t.Fatal(err)
-			}
-			line, err := bufio.NewReader(b).ReadBytes('\n')
-			_ = b.Close()
-			<-done
-			if err != nil {
-				t.Fatal(err)
-			}
+			line := askTestSock(t, n, req)
 			var out map[string]any
 			if err := json.Unmarshal(line, &out); err != nil {
 				t.Fatalf("unmarshal %s: %v", line, err)
@@ -2719,31 +2699,7 @@ func TestGuestRuntimeGuardsRound16Regressions(t *testing.T) {
 
 		// Downgraded assistant=true from an unrelated local process over Unix socket must also be denied.
 		if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
-			sockDir, err := os.MkdirTemp("/tmp", "pr16-")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
-			sockPath := filepath.Join(sockDir, "n.sock")
-			ln, err := net.Listen("unix", sockPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			srvDone := make(chan struct{})
-			defer func() {
-				_ = ln.Close()
-				<-srvDone
-			}()
-			go func() {
-				defer close(srvDone)
-				for {
-					conn, err := ln.Accept()
-					if err != nil {
-						return
-					}
-					go n.serveSock(context.Background(), conn)
-				}
-			}()
+			sockPath := serveTestSock(t, n)
 			callUnix := func(req map[string]any) map[string]any {
 				t.Helper()
 				c, err := net.Dial("unix", sockPath)
@@ -2905,26 +2861,13 @@ func TestGuestRuntimeGuardsRound16Regressions(t *testing.T) {
 		}
 
 		// node.sock mcp.call naming revoked roomUUID must also be denied without hitting Hub.
-		a, b := net.Pipe()
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			n.serveSock(context.Background(), a)
-		}()
-		raw, _ := json.Marshal(map[string]any{
+		line := askTestSock(t, n, map[string]any{
 			"kind":       "mcp.call",
 			"session_id": roomUUID,
 			"assistant":  false,
 			"name":       "meeting_lines",
 			"args":       map[string]any{},
 		})
-		_, _ = b.Write(append(raw, '\n'))
-		line, err := bufio.NewReader(b).ReadBytes('\n')
-		_ = b.Close()
-		<-done
-		if err != nil {
-			t.Fatal(err)
-		}
 		if !strings.Contains(string(line), `"is_error":true`) {
 			t.Fatalf("node.sock mcp.call(revoked roomUUID) succeeded: %s", string(line))
 		}
@@ -3156,22 +3099,9 @@ func TestGuestRuntimeGuardsRound17Regressions(t *testing.T) {
 		if !isGuest || !isRoom || len(tools) != 0 {
 			t.Fatalf("after restart guestSessionInfo(roomUUID) = (guest=%v, room=%v, tools=%v), want (true, true, nil)", isGuest, isRoom, tools)
 		}
-		a, b := net.Pipe()
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			n2.serveSock(context.Background(), a)
-		}()
-		raw, _ := json.Marshal(map[string]any{
+		line := askTestSock(t, n2, map[string]any{
 			"kind": "mcp.call", "session_id": roomUUID, "assistant": false, "name": "meeting_lines", "args": map[string]any{},
 		})
-		_, _ = b.Write(append(raw, '\n'))
-		line, err := bufio.NewReader(b).ReadBytes('\n')
-		_ = b.Close()
-		<-done
-		if err != nil {
-			t.Fatal(err)
-		}
 		if !strings.Contains(string(line), `"is_error":true`) || hubCalls != 0 {
 			t.Fatalf("after restart node.sock mcp.call(roomUUID) = %s (hubCalls=%d), want denied without hitting hub", string(line), hubCalls)
 		}

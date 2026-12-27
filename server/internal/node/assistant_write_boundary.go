@@ -145,20 +145,12 @@ func (n *Node) refreshRuntimeWriteProfiles(cfg proto.AssistantWriteBoundary, gen
 	if n.state == nil || !n.runtimeWriteProfilesConnected() {
 		return
 	}
-	n.state.mu.Lock()
-	main := make(map[string]sessionState)
-	for id, st := range n.state.Sessions {
-		if st.IsMain && st.RuntimeAssistant && st.Origin != originInbox && st.Guest == nil && !st.SegmentRetired {
-			main[id] = st
-		}
-	}
-	n.state.mu.Unlock()
-	for id, st := range main {
+	for id, stored := range n.state.mainRuntimeCwds() {
 		h := n.runtimes.ownerOf(id)
 		if h == nil || !h.supportsWriteProfiles() || h.agent() != agyAgent || !h.assistantEnvironment() {
 			continue
 		}
-		cwd := n.runtimeAssistantCwd(id, "", st)
+		cwd := n.runtimeAssistantCwd(id, stored, sessionState{})
 		sandbox, sandboxErr := n.agyWriteSandbox(cfg, cwd)
 		policy := writeboundary.NewRuntimeProfile(!cfg.IsZero(), true, generation, sandbox).
 			WithConfinementKey(writeboundary.ConfinementKey(n.home, !cfg.IsZero(), cfg.OSSandbox && len(sandbox) > 0, n.writeBoundaryRoots(cfg, cwd)))

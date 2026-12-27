@@ -171,13 +171,9 @@ func (n *Node) claudeDirCandidates() claudeDirsSnapshot {
 		add(*dir, "start")
 	}
 	if n.state != nil {
-		n.state.mu.Lock()
-		for id := range n.state.Sessions {
-			if dir := n.state.Sessions[id].ConfigDir; dir != "" && dir != "default" {
-				add(dir, "session")
-			}
+		for _, dir := range n.state.configDirs() {
+			add(dir, "session")
 		}
-		n.state.mu.Unlock()
 	}
 	if d := n.cdirs; d != nil {
 		d.mu.Lock()

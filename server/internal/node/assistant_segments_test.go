@@ -98,7 +98,7 @@ func TestCodexSegmentRequiresDurableThreadBeforeReceipt(t *testing.T) {
 			t.Cleanup(func() { n.stopAssistantProcess(testThread) })
 			request := map[string]any{"operation_id": "prepare-codex", "launcher": "codex", "cwd": t.TempDir(), "title": tc.title}
 			_, err := nodeCall(t, n, "assistant.segment.prepare", request)
-			id, received := n.segmentReceipt("prepare-codex")
+			id, received := n.state.bySegmentOperation("prepare-codex")
 			if tc.refused {
 				var refusal *rpc.Error
 				if !errors.As(err, &refusal) || refusal.Code != "missing_generation" || received {

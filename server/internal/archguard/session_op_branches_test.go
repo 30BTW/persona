@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -438,15 +439,13 @@ func (c *typedFiles) generalSites() []sessionOpSite {
 	return sites
 }
 
-func TestSessionOperationBranchesOnlyShrink(t *testing.T) {
+// sessionPackages are the node root and what sessionexec holds for every CLI, by import path, with their types. They are
+// loaded once, for each check that reads the root.
+var sessionPackages = sync.OnceValues(func() (map[string]*typedFiles, error) {
 	const general = nodePackage + "/sessionexec"
-	list, err := os.ReadFile(sessionOpList)
-	if err != nil {
-		t.Fatal(err)
-	}
 	listed, err := listPackages(serverDir, []string{nodePackage, general + "/..."})
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	// Nothing loaded here imports the root, and it takes the longest: it is checked once, below.
 	root := listed[nodePackage]
@@ -454,10 +453,10 @@ func TestSessionOperationBranchesOnlyShrink(t *testing.T) {
 	// checkFiles parses the syntax itself; the shared cache only supplies types here.
 	imp, err := sourceTypes.load(listed, map[string]bool{})
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	listed[nodePackage] = root
-	var sites []sessionOpSite
+	out := map[string]*typedFiles{}
 	for _, path := range slices.Sorted(maps.Keys(listed)) {
 		if path != nodePackage && path != general && !strings.HasPrefix(path, general+"/") || path == general+"/assistant" {
 			continue
@@ -466,10 +465,25 @@ func TestSessionOperationBranchesOnlyShrink(t *testing.T) {
 		for _, name := range listed[path].GoFiles {
 			files[filepath.Join(listed[path].Dir, name)] = nil
 		}
-		c, err := checkFiles(path, files, imp)
-		if err != nil {
-			t.Fatal(err)
+		if out[path], err = checkFiles(path, files, imp); err != nil {
+			return nil, err
 		}
+	}
+	return out, nil
+})
+
+func TestSessionOperationBranchesOnlyShrink(t *testing.T) {
+	list, err := os.ReadFile(sessionOpList)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packages, err := sessionPackages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sites []sessionOpSite
+	for _, path := range slices.Sorted(maps.Keys(packages)) {
+		c := packages[path]
 		if path != nodePackage {
 			sites = append(sites, c.generalSites()...)
 			continue

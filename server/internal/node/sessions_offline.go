@@ -364,14 +364,7 @@ func (n *Node) codexAssistantsAtRestIn(seen map[string]bool, pass *codexListPass
 	if n.state == nil || n.codices == nil {
 		return nil
 	}
-	n.state.mu.Lock()
-	cwds := map[string]string{}
-	for id, st := range n.state.Sessions {
-		if !seen[id] && validID(id) && (st.Cwd != "" || canRestoreCodexAssistant(st)) {
-			cwds[id] = st.Cwd
-		}
-	}
-	n.state.mu.Unlock()
+	cwds := n.state.codexAssistantCwds()
 	keep := n.keptSessions()
 	type cand struct {
 		id, path, cwd string
@@ -379,6 +372,9 @@ func (n *Node) codexAssistantsAtRestIn(seen map[string]bool, pass *codexListPass
 	}
 	var cands []cand
 	for id, stored := range cwds {
+		if seen[id] {
+			continue
+		}
 		cwd := n.resolvedCodexAssistantDir(id, sessionState{Cwd: stored}, pass)
 		if cwd == "" {
 			continue

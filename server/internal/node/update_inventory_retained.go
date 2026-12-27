@@ -17,13 +17,7 @@ import (
 // child metadata can, however, expose work absent from a live parent's list and
 // must remain a blocker until its own authoritative completion is available.
 func (n *Node) observeUpdateRetained(ctx context.Context, target nodeclient.UpdateInventoryTarget) (string, error) {
-	n.state.mu.Lock()
-	states := map[string]sessionState{}
-	for id, state := range n.state.Sessions {
-		states[id] = state
-	}
-	loading := n.state.loading != nil
-	n.state.mu.Unlock()
+	states, loading := n.state.retained()
 	if loading {
 		return "", errors.New("retained session state is loading")
 	}

@@ -1152,10 +1152,8 @@ func (n *Node) fetchState(ctx context.Context) bool {
 	n.restoreBackendOrcaStarts(res.Sessions)
 	n.state.persistMu.Lock()
 	resident.ReconcileMerged(n.resident.StateDirty(), res.Sessions, n.state.merge, func(id string) (sessionState, bool, bool) {
-		n.state.mu.Lock()
-		cur, ok := n.state.Sessions[id]
-		_, rev := n.state.revokedGuests[id]
-		n.state.mu.Unlock()
+		cur, ok := n.state.get(id) // both reads see one state: whatever adds, drops or revokes a record holds persistMu
+		_, rev := n.state.revokedGuestKind(id)
 		return cur, ok, rev
 	}, func(v sessionState) bool { return v.Guest != nil && len(v.Guest) == 0 },
 		func(id string, v sessionState, ver, epoch uint64) { _ = n.notifyStateVer(id, v, ver, epoch) })

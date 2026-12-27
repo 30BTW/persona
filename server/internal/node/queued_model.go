@@ -160,13 +160,11 @@ func (n *Node) atRest(id, status string) {
 func (n *Node) checkMissingQueuedModels(agents map[string]host.Agent) {
 	var missing []string
 	if n.state != nil {
-		n.state.mu.Lock()
-		for id, st := range n.state.Sessions {
-			if st.PendingModel != nil && agents[id].Agent != "claude" {
+		for _, id := range n.state.queuedModelIDs() {
+			if agents[id].Agent != "claude" {
 				missing = append(missing, id)
 			}
 		}
-		n.state.mu.Unlock()
 	}
 	s := n.switches()
 	s.mu.Lock()

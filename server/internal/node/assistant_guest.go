@@ -869,13 +869,7 @@ func (d w122GuestDeps) StateSessionIDs() []string {
 	if d.n.state == nil {
 		return nil
 	}
-	d.n.state.mu.Lock()
-	defer d.n.state.mu.Unlock()
-	ids := make([]string, 0, len(d.n.state.Sessions))
-	for id := range d.n.state.Sessions {
-		ids = append(ids, id)
-	}
-	return ids
+	return d.n.state.sessionIDs()
 }
 func (d w122GuestDeps) NodeSessionIDs() (agents, codexWaiting []string) {
 	d.n.mu.Lock()

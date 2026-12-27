@@ -32,13 +32,14 @@ const (
 
 var relayStateTypes = []string{"relayBook", "relayState"}
 
-// relayAccesses lists the uses of the state's fields in files, "<function> <field>" once each, sorted.
-func relayAccesses(pkg *types.Package, info *types.Info, files []*ast.File) ([]string, error) {
+// structAccesses lists the uses in files of the fields of the package's structs called names, "<function> <field>" once
+// each, sorted.
+func structAccesses(pkg *types.Package, info *types.Info, files []*ast.File, names ...string) ([]string, error) {
 	fields := map[types.Object]bool{}
-	for _, name := range relayStateTypes {
+	for _, name := range names {
 		obj := pkg.Scope().Lookup(name)
 		if obj == nil {
-			return nil, fmt.Errorf("%s has no type %s: when it has moved, take it off relayStateTypes", pkg.Path(), name)
+			return nil, fmt.Errorf("%s has no type %s: when it has moved, point this check at it", pkg.Path(), name)
 		}
 		s, ok := obj.Type().Underlying().(*types.Struct)
 		if !ok {
@@ -80,15 +81,15 @@ func relayAccessor(d ast.Decl) string {
 	return "a declaration"
 }
 
-// parseRelayAccess reads a list, "<function>: <field> <field> ..." per line, as relayAccesses gives it.
-func parseRelayAccess(text string) (listed []string, problems []string) {
+// parseAccessList reads testdata/<name>, "<function>: <field> <field> ..." per line, as structAccesses gives it.
+func parseAccessList(name, text string) (listed []string, problems []string) {
 	for n, line := range strings.Split(text, "\n") {
 		if line = listLine(line); line == "" {
 			continue
 		}
 		function, fields, ok := strings.Cut(line, ": ")
 		if !ok {
-			problems = append(problems, fmt.Sprintf("testdata/%s:%d: want \"<function>: <field> ...\"", relayAccessList, n+1))
+			problems = append(problems, fmt.Sprintf("testdata/%s:%d: want \"<function>: <field> ...\"", name, n+1))
 			continue
 		}
 		for field := range strings.FieldsSeq(fields) {
@@ -99,11 +100,12 @@ func parseRelayAccess(text string) (listed []string, problems []string) {
 	return listed, problems
 }
 
-// judgeRelayAccess holds the accesses there are to the list, and the list to the one at the merge base (nil without one).
-func judgeRelayAccess(now, listed, base []string) (failures []string) {
+// judgeAccessList holds the accesses of what there are to testdata/<name>, and that list to the one at the merge base (nil
+// without one).
+func judgeAccessList(name, what string, now, listed, base []string) (failures []string) {
 	for _, access := range now {
 		if _, ok := slices.BinarySearch(listed, access); !ok {
-			failures = append(failures, "touches the relay's state and is not listed: "+access)
+			failures = append(failures, "touches "+what+" and is not listed: "+access)
 		}
 	}
 	for _, access := range listed {
@@ -112,7 +114,7 @@ func judgeRelayAccess(now, listed, base []string) (failures []string) {
 		}
 	}
 	if base != nil && len(listed) > len(base) {
-		failures = append(failures, fmt.Sprintf("testdata/%s lists %d accesses, %d at the merge base: they only get fewer", relayAccessList, len(listed), len(base)))
+		failures = append(failures, fmt.Sprintf("testdata/%s lists %d accesses, %d at the merge base: they only get fewer", name, len(listed), len(base)))
 	}
 	return failures
 }
@@ -161,7 +163,7 @@ func TestRelayStateAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now, err := relayAccesses(pkg, info, files)
+	now, err := structAccesses(pkg, info, files, relayStateTypes...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +171,7 @@ func TestRelayStateAccess(t *testing.T) {
 		t.Fatal("found no access at all")
 	}
 	text := readTestdata(t, relayAccessList)
-	allowed, problems := parseRelayAccess(text)
+	allowed, problems := parseAccessList(relayAccessList, text)
 	if os.Getenv(relayAccessUpdate) != "" && len(problems) == 0 {
 		head, _, _ := strings.Cut(text, "\n\n")
 		allowed = slices.DeleteFunc(allowed, func(access string) bool { return !slices.Contains(now, access) })
@@ -179,9 +181,9 @@ func TestRelayStateAccess(t *testing.T) {
 	}
 	var base []string
 	if text, ok := testdataAtBase(t, domainMergeBase(t), relayAccessList); ok {
-		base, _ = parseRelayAccess(text)
+		base, _ = parseAccessList(relayAccessList, text)
 	}
-	for _, failure := range slices.Concat(problems, judgeRelayAccess(now, allowed, base)) {
+	for _, failure := range slices.Concat(problems, judgeAccessList(relayAccessList, "the relay's state", now, allowed, base)) {
 		t.Error(guardDiagnostic(t.Name(), failure+". WHY "+relayAccessWhy, "make it an operation of server/internal/assistant/conversation/relay"))
 	}
 	t.Logf("%d functions touch the relay's state, %d accesses", strings.Count(formatRelayAccess(now), "\n"), len(now))
@@ -247,7 +249,7 @@ func f(a again, b shape) { a.Queue, b.DeploymentFailures = nil, nil }`, []string
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		if got, err := relayAccesses(pkg, info, []*ast.File{f}); err != nil || !slices.Equal(got, tc.want) {
+		if got, err := structAccesses(pkg, info, []*ast.File{f}, relayStateTypes...); err != nil || !slices.Equal(got, tc.want) {
 			t.Errorf("%s: found %q, %v; want %q", tc.name, got, err, tc.want)
 		}
 	}
@@ -255,7 +257,7 @@ func f(a again, b shape) { a.Queue, b.DeploymentFailures = nil, nil }`, []string
 
 func TestRelayAccessListOnlyShrinks(t *testing.T) {
 	list := func(text string) []string {
-		listed, problems := parseRelayAccess(text)
+		listed, problems := parseAccessList(relayAccessList, text)
 		if len(problems) > 0 {
 			t.Fatal(problems)
 		}
@@ -277,11 +279,11 @@ func TestRelayAccessListOnlyShrinks(t *testing.T) {
 		{"another field of a listed function", "f: DeploymentFailures Queue mu\ng: mu", "f: Queue mu\ng: mu", 1},
 		{"a longer list", "f: Queue mu\ng: mu\nh: mu", "f: Queue mu\ng: mu\nh: mu", 1},
 	} {
-		if got := judgeRelayAccess(list(tc.now), list(tc.listed), base); len(got) != tc.failures {
+		if got := judgeAccessList(relayAccessList, "the relay's state", list(tc.now), list(tc.listed), base); len(got) != tc.failures {
 			t.Errorf("%s: %q, want %d failures", tc.name, got, tc.failures)
 		}
 	}
-	if _, problems := parseRelayAccess("f Queue"); len(problems) != 1 {
+	if _, problems := parseAccessList(relayAccessList, "f Queue"); len(problems) != 1 {
 		t.Errorf("problems = %q", problems)
 	}
 }

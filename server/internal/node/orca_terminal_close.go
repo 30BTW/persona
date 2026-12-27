@@ -311,19 +311,7 @@ func (n *Node) closeOrcaTaskSpace(ctx context.Context, task, workspace string) (
 	if !ok {
 		return orca.TaskSpaceCloseResult{}, errors.New("Orca is unavailable")
 	}
-	n.state.mu.Lock()
-	members := map[string]bool{}
-	targets := map[string]sessionState{}
-	for id, st := range n.state.Sessions {
-		if st.WorkspaceHost != host.Orca || st.TaskID != task || st.WorkspaceID != workspace {
-			continue
-		}
-		members[st.Pane] = true
-		if o := st.OrcaTerminal; o != nil && o.TaskID == task && o.Workspace == workspace && o.Pane == st.Pane {
-			targets[id] = st
-		}
-	}
-	n.state.mu.Unlock()
+	members, targets := n.state.orcaTaskSpace(task, workspace)
 	if len(members) == 0 {
 		return orca.TaskSpaceCloseResult{}, refusal(notTaskSpace, "the node has no record of this task in the Orca workspace", nil)
 	}

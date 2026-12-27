@@ -218,10 +218,7 @@ func (d w122ModelDeps) W122Probe(ctx context.Context, launcher, model string) bo
 	return d.n.launcherModelAnswers(ctx, launcher, model)
 }
 func (d w122ModelDeps) W122StateRecovery(id string) *proto.ModelRecovery {
-	st, ok := d.n.state.get(id)
-	if !ok {
-		return nil
-	}
+	st, _ := d.n.state.get(id)
 	return st.ModelRecovery
 }
 
@@ -231,25 +228,11 @@ func (d w122ModelDeps) W122Session(id string) nodeassistant.W122ModelSession {
 }
 
 func (d w122ModelDeps) W122ProbeSnapshot() map[string]nodeassistant.W122ModelSession {
-	out := map[string]nodeassistant.W122ModelSession{}
-	if d.n.state == nil {
-		return out
-	}
-	d.n.state.mu.Lock()
-	defer d.n.state.mu.Unlock()
-	for id, st := range d.n.state.Sessions {
-		out[id] = nodeassistant.W122NewModelSession(true, st.Launcher, st.ModelFromRecovery, st.ModelRecovery)
-	}
-	return out
+	return d.n.state.modelSessions()
 }
 
 func (d w122ModelDeps) W122ProbeSession(id string, live *proto.ModelRecovery, fromLive bool) (string, *proto.ModelRecovery) {
-	if d.n.state == nil {
-		return "", live
-	}
-	d.n.state.mu.Lock()
-	defer d.n.state.mu.Unlock()
-	st := d.n.state.Sessions[id]
+	st, _ := d.n.state.get(id)
 	r := live
 	if r == nil && !fromLive {
 		r = st.ModelRecovery

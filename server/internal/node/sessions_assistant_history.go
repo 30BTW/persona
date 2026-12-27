@@ -121,14 +121,7 @@ func (n *Node) codexAssistantHistory(q historywire.Query, ownedOnly bool) ([]ses
 	if n.state == nil || n.codices == nil {
 		return nil, state
 	}
-	n.state.mu.Lock()
-	cwds := map[string]string{}
-	for id, st := range n.state.Sessions {
-		if validID(id) && (st.Cwd != "" || canRestoreCodexAssistant(st)) {
-			cwds[id] = st.Cwd
-		}
-	}
-	n.state.mu.Unlock()
+	cwds := n.state.codexAssistantCwds()
 	keep := n.keptSessions()
 	pass := newCodexListPass()
 	var out []sessionhistory.Item[historywire.Row]

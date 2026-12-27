@@ -337,14 +337,11 @@ func (n *Node) hasExplicitClaudeDefaultProfile(defaultUserDir string) bool {
 		return realPath(proto.ExpandHome(raw, n.home)) == defaultUserDir
 	}
 	if n.state != nil {
-		n.state.mu.Lock()
-		for _, s := range n.state.Sessions {
-			if matchesDefault(s.ConfigDir) {
-				n.state.mu.Unlock()
+		for _, dir := range n.state.configDirs() {
+			if matchesDefault(dir) {
 				return true
 			}
 		}
-		n.state.mu.Unlock()
 	}
 	if d := n.cdirs; d != nil {
 		d.mu.Lock()
