@@ -4,6 +4,7 @@ package kb
 // section 1; docs/architecture/core-and-modules.md "Recording").
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -186,7 +187,9 @@ func (e *Engine) trimPruned(r *Recording, now time.Time) (parts []string) {
 	trimmed, photos, artifacts, err := st.trimRecording(r, now)
 	if err != nil {
 		e.logf("recording %s: trim: %v", r.ID, err)
-	} else if trimmed {
+	}
+	done := err == nil || errors.Is(err, errImagesLeft)
+	if done && trimmed {
 		st.notify(KindRecording, string(r.ID), "metadata")
 		st.notify(KindRecording, string(r.ID), "messages")
 		st.notify(KindRecording, string(r.ID), "summary")
@@ -198,7 +201,7 @@ func (e *Engine) trimPruned(r *Recording, now time.Time) (parts []string) {
 	if artifacts {
 		parts = append(parts, PartArtifacts)
 	}
-	if err == nil {
+	if done {
 		parts = append(parts, e.trimTranscription(string(r.ID), now)...)
 	}
 	return parts

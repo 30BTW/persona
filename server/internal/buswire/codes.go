@@ -6,4 +6,6 @@ package buswire
 const (
 	// CodeStaleConnection: no handshake on this connection yet, or a newer one replaced it.
 	CodeStaleConnection = "stale_connection"
+	// CodeStoreUnavailable is the code of the hub's 503 when it cannot look tokens up (its database): try again.
+	CodeStoreUnavailable = "store_unavailable"
 )

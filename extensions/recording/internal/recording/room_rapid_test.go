@@ -1,6 +1,7 @@
 package recordingext
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -178,6 +179,175 @@ func TestAMeetingsRoomLifecycle(t *testing.T) {
 		for n := range x.lines {
 			if given[n] == 0 && !lost[n] {
 				r.Fatalf("line %d was never given", n)
+			}
+		}
+	})
+}
+
+// Shared documents come, change and cannot go in any order. The room is given each version once at most and never an older
+// one after a newer. One that failed three times in a row lets everything else go first. In the end the room has the last
+// version of each. What is expected is kept here, not asked of the program.
+func TestSharedDocumentsReachTheRoom(t *testing.T) {
+	type document struct {
+		contents []string
+		had      int // how many of them the room has been given, by the last one it got
+		changed  time.Time
+	}
+	rapid.Check(t, func(r *rapid.T) {
+		x := newRoomTest(t, "listener")
+		x.ready()
+		var (
+			docs    = map[string]*document{}
+			fails   = map[string]int{}  // of a message in a row, since the program started
+			went    = map[string]bool{} // by message
+			attends = true
+			checked int
+			given   = map[int]bool{}
+			batch   time.Time // the last one
+		)
+		// of tells the document and which of its contents a message has.
+		of := func(c roomCall) (string, int) {
+			for id, d := range docs {
+				for n, content := range d.contents {
+					if strings.Contains(c.text, content) {
+						return id, n + 1
+					}
+				}
+			}
+			r.Fatalf("%s has no document: %s", c.id, c.text)
+			return "", 0
+		}
+		check := func() {
+			calls := x.host.calls("send")
+			for i, c := range calls {
+				if i < checked {
+					continue
+				}
+				if strings.HasPrefix(c.id, "feed-") {
+					for _, n := range linesIn(c.text) {
+						given[n] = given[n] || c.went
+					}
+					batch = c.at // also when it was only asked about again: the next one is counted from the answer
+					continue
+				}
+				if !strings.HasPrefix(c.id, "artifact-") {
+					continue
+				}
+				if !attends {
+					r.Fatalf("%s although Persona does not attend", c.id)
+				}
+				id, version := of(c)
+				if c.went {
+					if went[c.id] || version <= docs[id].had {
+						r.Fatalf("%s: version %d of %s, the room has %d", c.id, version, id, docs[id].had)
+					}
+					went[c.id], docs[id].had = true, version
+				}
+				var state string
+				dead := false // the program could note nothing any more, and does nothing until it starts again
+				if x.host.set(func() { state, dead = x.host.ids[c.id], x.host.storeDown }); state == "sent" {
+					delete(fails, c.id)
+					continue
+				}
+				if fails[c.id]++; fails[c.id] < 3 || dead {
+					continue
+				}
+				// It holds nothing back any more: a batch that is due goes at the same look …
+				due := false
+				for n := range x.lines {
+					due = due || !given[n]
+				}
+				if next := i + 1; due && c.at.Sub(batch) >= 2*time.Minute &&
+					(next == len(calls) || !strings.HasPrefix(calls[next].id, "feed-") || !calls[next].at.Equal(c.at)) {
+					r.Fatalf("a batch is due and waits for %s, which failed %d times", c.id, fails[c.id])
+				}
+				// … and it is not tried before a document that failed less.
+				for other, d := range docs {
+					msg := fmt.Sprintf("artifact-%s-%d-v%d", botMeeting, slices.Index([]string{"d1", "d2", "d3"}, other)+1, len(d.contents))
+					if fails[c.id] > 3 && other != id && d.had == 0 && fails[msg] == 0 && !went[msg] && c.at.After(d.changed) {
+						r.Fatalf("%s failed %d times and goes before %s", c.id, fails[c.id], other)
+					}
+				}
+			}
+			checked = len(calls)
+		}
+		up := func() {
+			if x.host.storeDown {
+				r.Skip("down")
+			}
+		}
+		r.Repeat(map[string]func(*rapid.T){
+			"": func(*rapid.T) { check() },
+			"shared": func(r *rapid.T) {
+				up()
+				// The number the meeting gives a document is the order it came in, so the next new one is the next id.
+				id := fmt.Sprintf("d%d", rapid.IntRange(1, min(len(docs)+1, 3)).Draw(r, "document"))
+				if docs[id] == nil {
+					docs[id] = &document{}
+				}
+				d := docs[id]
+				d.contents, d.changed = append(d.contents, fmt.Sprintf("content %s.%d.", id, len(d.contents)+1)), x.now()
+				x.share(id, d.contents[len(d.contents)-1])
+			},
+			"shared once more": func(r *rapid.T) {
+				up()
+				if len(docs) > 0 {
+					id := fmt.Sprintf("d%d", rapid.IntRange(1, len(docs)).Draw(r, "document"))
+					x.share(id, docs[id].contents[len(docs[id].contents)-1])
+				}
+			},
+			"say": func(*rapid.T) {
+				if up(); attends {
+					x.say(1)
+				}
+			},
+			"a look": func(*rapid.T) { x.looksFor(1) },
+			"minutes pass": func(r *rapid.T) {
+				x.wait(rapid.SampledFrom([]time.Duration{time.Minute, 2 * time.Minute, 3 * time.Minute}).Draw(r, "for"))
+				x.host.turnEnds()
+			},
+			"the next document": func(r *rapid.T) {
+				outcome := rapid.SampledFrom([]string{"not_sent", "unknown"}).Draw(r, "is")
+				x.host.set(func() { x.host.docs = outcome })
+			},
+			"one cannot go": func(r *rapid.T) {
+				blocked := rapid.SampledFrom([]string{"", "1-", "2-"}).Draw(r, "is")
+				x.host.set(func() {
+					if x.host.blocked = blocked; blocked != "" {
+						x.host.blocked = "artifact-" + botMeeting + "-" + blocked
+					}
+				})
+			},
+			"dies once the next message went": func(*rapid.T) { x.host.set(func() { x.host.downAfter = true }) },
+			"restart": func(*rapid.T) {
+				check()
+				x.host.set(func() { x.host.storeDown, x.host.downAfter = false, false })
+				x.restart()
+				clear(fails)
+			},
+			"the role": func(r *rapid.T) {
+				up()
+				check()
+				attends = rapid.Bool().Draw(r, "attends")
+				role := "off"
+				if attends {
+					role = "listener"
+				}
+				x.upload(role, nil)
+			},
+		})
+		x.host.set(func() { x.host.storeDown, x.host.downAfter, x.host.docs, x.host.blocked = false, false, "", "" })
+		x.restart()
+		clear(fails)
+		x.upload("listener", nil)
+		attends = true
+		for range 20 {
+			x.looksFor(1)
+			check()
+		}
+		for id, d := range docs {
+			if d.had != len(d.contents) {
+				r.Fatalf("the room has version %d of %s, want %d", d.had, id, len(d.contents))
 			}
 		}
 	})

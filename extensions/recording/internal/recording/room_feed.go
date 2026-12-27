@@ -195,15 +195,15 @@ func (a *runtimeApp) sendRole(ctx context.Context, m roomMeeting, told string) (
 	return m.now.Add(roomRetryEvery), a.rooms == nil || a.rooms.SendFailed(msgID) < roomSendTries
 }
 
-// withdrawPhotos tells a free room, whose place the caller has, of a photo deleted after it went in: whether a turn of
-// it began.
-func (a *runtimeApp) withdrawPhotos(ctx context.Context, m roomMeeting) bool {
+// withdrawPhotos tells a free room, whose place the caller has, of a photo deleted after it went in. began: a turn of it
+// began. unsure: the room may still go by a deleted photo, as the list cannot be read or a withdrawal did not surely get
+// there. Neither: it knows of none.
+func (a *runtimeApp) withdrawPhotos(ctx context.Context, m roomMeeting) (began, unsure bool) {
 	_, withdraw, err := a.photosForRoom(ctx, m.id)
 	if err != nil {
-		return false
+		return false, true
 	}
-	sent, _ := a.sendRoomPhoto(ctx, m, nil, withdraw)
-	return sent
+	return a.sendRoomPhoto(ctx, m, nil, withdraw)
 }
 
 // sendRoomPhoto sends one withdrawal or one photo: sent, or failed when one is left that did not go.

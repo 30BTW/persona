@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -532,6 +533,12 @@ func (k *KBDoc) commitDomain(ctx context.Context, in commitInput) (receipt kbdoc
 		// above does not run; stale search entries for the removed document
 		// still have to be purged rather than lingering until periodic cleanup.
 		st.SearchIndexPurge()
+	}
+	if slices.Contains(bookParts, PartPhotos) {
+		// As UpdateBook does. The commit stands, and what is left goes with the next change of the photos.
+		if err := st.dropDeletedPhotos(rid); err != nil {
+			k.e.logf("recording %s: deleted photos: %v", rid, err)
+		}
 	}
 	if len(bookParts) > 0 {
 		k.e.meetingChanged(rid, bookParts)

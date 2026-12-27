@@ -37,6 +37,18 @@ func Answered(err error) bool {
 	return errors.As(err, &ce)
 }
 
+// Refused recognizes a hub answer that the same send would get again: Answered, but not one that asks for another try
+// (store_unavailable, try_again).
+func Refused(err error) bool {
+	var re *rpc.Error
+	var ce codedCarrier
+	return Answered(err) && !(errors.As(err, &re) && asksAgain(re.Code)) && !(errors.As(err, &ce) && asksAgain(ce.RelayCode()))
+}
+
+func asksAgain(code string) bool {
+	return code == buswire.CodeStoreUnavailable || code == assistantwire.CodeTryAgain
+}
+
 // ChannelRefused reports a channel's own coded refusal: a coded error after the hub's tries, which sending it again
 // would get too. Not a send that got no answer (no code: a time-out, its program not running), the hub's own (a link
 // that dropped, stale_connection) or one the hub asks to be sent again (try_again).

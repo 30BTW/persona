@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -128,6 +129,200 @@ func TestATrimThatCannotReadTheCitesKeepsTheImages(t *testing.T) {
 	}
 }
 
+// trimWatch is a meeting whose meeting.json has words Persona said, with the file of the cited photo and some audio in
+// attachments/, and what its trims were heard to do.
+type trimWatch struct {
+	t                *testing.T
+	e                *Engine
+	id               string
+	start            time.Time
+	indexed, changed int
+}
+
+func watchTrim(t *testing.T, id string) *trimWatch {
+	t.Helper()
+	w := &trimWatch{t: t, id: id, start: time.Now().Add(-time.Hour)}
+	var docs *KBDoc
+	w.e, docs = assetMeeting(t, id, w.start)
+	if _, err := docs.UpdateBook(t.Context(), kbdoc.DomainID(id), kbdoc.BookPatch{Book: kbdoc.BookMeeting, Data: []byte(
+		`{"transcription":{"mode":"hub","state":"final","timeline":{"speaking":[{"start":1,"end":2,"text":"SECRET"}]}}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	w.write("x", photosDir, w.photoFile(1))
+	w.write("x", photosDir, recordingwire.DirAudio, "0.pcm")
+	if !w.said() || !w.has("transcript.md") {
+		t.Fatal("the fixture has no words")
+	}
+	w.e.Index = func(string, string, string, Tagging, string, time.Time) { w.indexed++ }
+	w.e.Changed = func(c Change) {
+		if c.What == "messages" {
+			w.changed++
+		}
+	}
+	w.e.ObserveChanges()
+	return w
+}
+
+func (w *trimWatch) photoFile(n int) string {
+	return storedPhoto{N: n, Mime: photoUpload(n, 1, "", "").Mime}.FileName()
+}
+
+func (w *trimWatch) path(names ...string) string {
+	return w.e.Store.path(KindRecording, w.id, names...)
+}
+
+func (w *trimWatch) has(names ...string) bool {
+	_, err := os.Lstat(w.path(names...))
+	return err == nil
+}
+
+func (w *trimWatch) write(text string, names ...string) {
+	w.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(w.path(names...)), 0o700); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(w.path(names...), []byte(text), 0o600); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// lock makes a directory, with something in it, that cannot be removed until unlock.
+func (w *trimWatch) lock(names ...string) (unlock func()) {
+	w.t.Helper()
+	dir := w.path(names...)
+	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
+		if err := os.Remove(dir); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+	w.write("x", append(slices.Clone(names), "held")...)
+	mode := func(m os.FileMode) {
+		if err := os.Chmod(dir, m); err != nil && !os.IsNotExist(err) {
+			w.t.Error(err)
+		}
+	}
+	mode(0o500)
+	w.t.Cleanup(func() { mode(0o700) })
+	return func() { mode(0o700) }
+}
+
+func (w *trimWatch) said() bool {
+	w.t.Helper()
+	raw, err := os.ReadFile(w.path(meetingFile))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return strings.Contains(string(raw), "SECRET")
+}
+
+func (w *trimWatch) prune() { w.e.PruneRecordings(w.start.AddDate(0, 0, 30)) }
+
+// wordsGone checks that the trim did all but the images, and that the index and the clients heard of it once.
+func (w *trimWatch) wordsGone() {
+	w.t.Helper()
+	if w.said() || w.has("transcript.md") || w.has("segments.json") {
+		w.t.Errorf("what was said is still there: meeting.json %v, transcript.md %v, segments.json %v", w.said(), w.has("transcript.md"), w.has("segments.json"))
+	}
+	if w.has(photosDir, recordingwire.DirAudio) {
+		w.t.Error("the audio is still there")
+	}
+	if w.indexed != 1 || w.changed != 1 {
+		w.t.Errorf("indexed %d times, told %d times, want once", w.indexed, w.changed)
+	}
+}
+
+// What was said goes with the transcript although it cannot be told which images the minutes cite: Persona's own words in
+// meeting.json too. The index and the clients hear of it once, and only the images wait for a later pass.
+func TestATrimThatCannotReadTheCitesClearsWhatWasSaid(t *testing.T) {
+	for _, file := range []string{photosFile, artifactsFile, kbdocAssetManifestName} {
+		t.Run(file, func(t *testing.T) {
+			w := watchTrim(t, "55555555-5555-4555-8555-555555555555")
+			w.write("{", file)
+			for range 2 {
+				w.prune()
+				w.wordsGone()
+			}
+			if _, files := photosWithImage(t, w.e, w.id); files != 3 || !w.has(photosDir, w.photoFile(1)) {
+				t.Errorf("%d image files left, want all 3 and the one in attachments", files)
+			}
+		})
+	}
+}
+
+// Nor does an image, or a list of them, that cannot be changed hold back what was said. The cited one stays throughout,
+// and once the rest can go it goes.
+func TestAnImageThatCannotGoHoldsBackNothingElse(t *testing.T) {
+	for name, tc := range map[string]struct {
+		breaks func(w *trimWatch) (repair func())
+		passes int // that fail
+	}{
+		// The trim removes what blocks the list with the rest, so the next pass can write it.
+		"the photos' list": {func(w *trimWatch) func() { w.write("x", photosFile+".tmp", "held"); return func() {} }, 1},
+		"the documents' list": {func(w *trimWatch) func() {
+			w.write(`{"next":2,"artifacts":[{"n":1,"id":"d1","kind":"doc"}]}`, artifactsFile)
+			w.write("x", artifactsFile+".tmp", "held")
+			return func() {}
+		}, 1},
+		"a photo's file": {func(w *trimWatch) func() { return w.lock(photosDir, w.photoFile(2)) }, 2},
+		"a stored image": {func(w *trimWatch) func() { return w.lock(kbdocAssetBlobDir) }, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := watchTrim(t, "66666666-6666-4666-8666-666666666666")
+			_, before := photosWithImage(t, w.e, w.id)
+			repair := tc.breaks(w)
+			for range tc.passes {
+				w.prune()
+				w.wordsGone()
+				if _, files := photosWithImage(t, w.e, w.id); files < before || !w.has(photosDir, w.photoFile(1)) {
+					t.Errorf("%d image files left, want all %d and the one in attachments", files, before)
+				}
+			}
+			repair()
+			for range 2 {
+				w.prune()
+				have, files := photosWithImage(t, w.e, w.id)
+				if !slices.Equal(have, []int{1}) || files != 1 || !w.has(photosDir, w.photoFile(1)) || w.has(photosDir, w.photoFile(2)) {
+					t.Errorf("once they can go: images of %v in %d files", have, files)
+				}
+				if w.indexed != 2 || w.changed != 2 {
+					t.Errorf("indexed %d times, told %d times, want once more for the images", w.indexed, w.changed)
+				}
+			}
+		})
+	}
+}
+
+// Audio or a transcript that cannot be removed is no image: the trim is not done, whatever becomes of the images, and is
+// not told as done until a later pass removed it.
+func TestATrimThatLeavesWordsOrAudioIsNotDone(t *testing.T) {
+	for name, held := range map[string][]string{
+		"audio":      {photosDir, recordingwire.DirAudio},
+		"transcript": {"transcript.md"},
+	} {
+		for _, images := range []string{"images can go", "images are left too"} {
+			t.Run(name+", "+images, func(t *testing.T) {
+				w := watchTrim(t, "77777777-7777-4777-8777-777777777777")
+				if images == "images are left too" {
+					w.write("{", photosFile)
+				}
+				unlock := w.lock(held...)
+				for range 2 {
+					w.prune()
+					if !w.has(held...) {
+						t.Fatal("the fixture did not hold it")
+					}
+					if w.indexed != 0 || w.changed != 0 || !w.said() {
+						t.Errorf("told as done: indexed %d times, told %d times, words left %v", w.indexed, w.changed, w.said())
+					}
+				}
+				unlock()
+				w.prune()
+				w.wordsGone()
+			})
+		}
+	}
+}
+
 // withoutPhoto2 is the change of the photos book that deletes photo 2.
 func withoutPhoto2(t *testing.T, docs *KBDoc, id string) kbdoc.BookPatch {
 	t.Helper()
@@ -148,15 +343,29 @@ func withoutPhoto2(t *testing.T, docs *KBDoc, id string) kbdoc.BookPatch {
 	return kbdoc.BookPatch{Book: kbdoc.BookPhotos, Revision: current.Revision, Data: raw}
 }
 
-// A photo the owner deletes leaves no image behind; the others stay.
+// A photo the owner deletes leaves no image behind, whichever way the change comes; the others stay.
 func TestADeletedPhotosImageGoes(t *testing.T) {
 	const id = "22222222-2222-4222-8222-222222222222"
-	e, docs := assetMeeting(t, id, time.Now().Add(-time.Hour))
-	if _, err := docs.UpdateBook(t.Context(), id, withoutPhoto2(t, docs, id)); err != nil {
-		t.Fatal(err)
-	}
-	if have, files := photosWithImage(t, e, id); !slices.Equal(have, []int{1, 3}) || files != 2 {
-		t.Errorf("images of %v in %d files, want those of 1 and 3", have, files)
+	for name, change := range map[string]func(e *Engine, docs *KBDoc, p kbdoc.BookPatch) error{
+		"the book": func(_ *Engine, docs *KBDoc, p kbdoc.BookPatch) error {
+			_, err := docs.UpdateBook(t.Context(), id, p)
+			return err
+		},
+		"a group of changes": func(e *Engine, docs *KBDoc, p kbdoc.BookPatch) error {
+			r, _ := e.Store.Recording(id)
+			_, err := docs.CommitDomain(t.Context(), kbdoc.Commit{DomainID: id, BaseRevision: kbdocToken(r), IdempotencyKey: "k", ReplaceBooks: []kbdoc.BookPatch{p}})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, docs := assetMeeting(t, id, time.Now().Add(-time.Hour))
+			if err := change(e, docs, withoutPhoto2(t, docs, id)); err != nil {
+				t.Fatal(err)
+			}
+			if have, files := photosWithImage(t, e, id); !slices.Equal(have, []int{1, 3}) || files != 2 {
+				t.Errorf("images of %v in %d files, want those of 1 and 3", have, files)
+			}
+		})
 	}
 }
 

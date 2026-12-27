@@ -34,6 +34,7 @@ type roomHost struct {
 	probes    int                 // how often the room's status was asked for
 	outcome   string              // of the next message: "" sent, not_sent, unknown (it went), lost (unknown, it did not)
 	blocked   string              // messages whose id starts so do not go
+	docs      string              // outcome, of the next shared document only
 	rooms     map[string]roomMade // by recording
 	ids       map[string]string   // what became of each message id
 	busy      bool
@@ -178,6 +179,9 @@ func (h *roomHost) serve(w http.ResponseWriter, r *http.Request) bool {
 	}
 	outcome := orDefault(h.outcome, "sent")
 	h.outcome = ""
+	if h.docs != "" && strings.HasPrefix(in.ClientMessageID, "artifact-") {
+		outcome, h.docs = h.docs, ""
+	}
 	if h.blocked != "" && strings.HasPrefix(in.ClientMessageID, h.blocked) {
 		outcome = "not_sent"
 	}

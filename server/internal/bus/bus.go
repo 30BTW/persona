@@ -59,7 +59,7 @@ const (
 	// Only this explicit 401 code signals revocation.
 	CodeTokenRevoked = "token_revoked"
 	// CodeStoreUnavailable is the code of the hub's 503 when it cannot look tokens up (its database): try again.
-	CodeStoreUnavailable = "store_unavailable"
+	CodeStoreUnavailable = buswire.CodeStoreUnavailable
 	CodeUnknownMethod    = "unknown_method"
 	CodeInvalidParams    = "invalid_params"
 )

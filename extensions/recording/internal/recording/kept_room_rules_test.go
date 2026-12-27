@@ -179,12 +179,85 @@ func (x *roomTest) addPhoto(id string) {
 	if err := jpeg.Encode(&raw, image.NewGray(image.Rect(0, 0, 4, 4)), nil); err != nil {
 		x.t.Fatal(err)
 	}
-	if rec := x.post("/photos", `{"id":"`+id+`","at":3,"mime":"image/jpeg","data":"`+base64.StdEncoding.EncodeToString(raw.Bytes())+`"}`); rec.Code != http.StatusOK {
+	if rec := x.post("/photos", `{"id":"`+id+`","at":3,"text":"SECRET-BOARD","mime":"image/jpeg","data":"`+base64.StdEncoding.EncodeToString(raw.Bytes())+`"}`); rec.Code != http.StatusOK {
 		x.t.Fatalf("photo = %d %s", rec.Code, rec.Body)
 	}
 }
 
 const roomPhotoID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+
+// While nobody can say that the room was told of a deleted photo, a question is answered from the meeting's material,
+// which has no deleted photo, and not in the room. Told, the room answers again.
+func TestNoQuestionToARoomThatMayStillHaveADeletedPhoto(t *testing.T) {
+	for name, tc := range map[string]struct{ fails, works func(x *roomTest) }{
+		"the list cannot be read": {
+			func(x *roomTest) {
+				x.host.captureHost.mu.Lock()
+				defer x.host.captureHost.mu.Unlock()
+				x.host.broken = "/read-book"
+			},
+			func(x *roomTest) {
+				x.host.captureHost.mu.Lock()
+				defer x.host.captureHost.mu.Unlock()
+				x.host.broken = ""
+			},
+		},
+		"the withdrawal does not go": {
+			func(x *roomTest) { x.host.set(func() { x.host.blocked = "photo-withdrawn-" }) },
+			func(x *roomTest) { x.host.set(func() { x.host.blocked = "" }) },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newRoomTest(t, "listener")
+			x.host.answers = func(string) string { return `{"answer":"From the material."}` }
+			x.host.reply = "From the room."
+			x.ready()
+			x.addPhoto(roomPhotoID)
+			x.wait(20 * time.Second)
+			x.host.turnEnds()
+			if len(x.told("photo-"+roomPhotoID)) != 1 {
+				t.Fatal("the room never had the photo")
+			}
+			x.upload("off", nil)
+			wantAnswer(t, x.app, http.MethodDelete, botMeeting+"/photos/1", nil, http.StatusOK, "")
+			x.upload("listener", nil)
+			tc.fails(x)
+			x.ask(`{"id":"` + roomAskID + `","question":"What does the board say?","at":5}`)
+			if q := x.answered(true); q.State != "answered" || q.Via != "material" || q.Answer != "From the material." {
+				t.Errorf("ask = %+v, want an answer from the material", q)
+			}
+			if sent := x.told("ask-"); len(sent) != 0 {
+				t.Errorf("the room was asked %q", idsOf(sent))
+			}
+			x.host.captureHost.mu.Lock()
+			asked := strings.Join(x.host.captureHost.asked, "\n")
+			x.host.captureHost.mu.Unlock()
+			if !strings.Contains(asked, "What does the board say?") || strings.Contains(asked, "SECRET-BOARD") {
+				t.Errorf("the model was given %q", asked)
+			}
+			tc.works(x)
+			x.looksFor(3)
+			const again = "a0000000-0000-4000-8000-000000000009"
+			x.ask(`{"id":"` + again + `","question":"And now?","at":5}`)
+			for end := time.Now().Add(5 * time.Second); ; <-time.After(2 * time.Millisecond) {
+				if q := findLiveAsk(x.host.live(botMeeting).Asks, again); q != nil && q.State != "pending" {
+					if q.Via != "room" || len(x.told("photo-withdrawn-")) != 1 {
+						t.Errorf("once told: %+v", q)
+					}
+					break
+				}
+				if time.Now().After(end) {
+					t.Fatal("the second question was never answered")
+				}
+				x.app.runRoomLooks(t.Context())
+				x.host.turnEnds()
+			}
+			if err := x.app.gate.drain(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 // The room is told why a note was not kept: a photo that was withdrawn must not be described again.
 func TestWhyThePhotoNoteWasNotKept(t *testing.T) {

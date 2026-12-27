@@ -592,11 +592,15 @@ func (a *runtimeApp) roomForAsk(ctx context.Context, id string) (state *docwrite
 				return nil, nil, ""
 			}
 			if _, compacting := compactionSeen(state.Room.Lean, st, 0, a.roomClock()); st.State == sessionport.RoomIdle && !compacting {
-				if a.withdrawPhotos(ctx, at) {
-					free()
-					break // its turn first: the answer must not use what was deleted
+				began, unsure := a.withdrawPhotos(ctx, at)
+				if !began && !unsure {
+					return state, free, ""
 				}
-				return state, free, ""
+				free()
+				if !began {
+					return nil, nil, "" // the material has no deleted photo
+				}
+				break // its turn first: the answer must not use what was deleted
 			}
 			free()
 		case livealgo.RoomStarting:

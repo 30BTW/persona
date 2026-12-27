@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/recordingwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // C5c2Base is the existing recording host surface the backend reuses. *assistant.recordingHost satisfies it without
@@ -522,6 +523,9 @@ func (b *c5c2Backend) ResolveBound(ctx context.Context, req ResolveBoundRequest)
 	}
 }
 
+// sourceTodoNotesMost is the longest notes lifecycle.ValidateSourceTodo takes, in bytes.
+const sourceTodoNotesMost = 32 << 10
+
 func (b *c5c2Backend) EnsureSourceTodo(ctx context.Context, req EnsureSourceTodoRequest) (EnsureSourceTodoResult, error) {
 	a, err := b.assistant()
 	if err != nil {
@@ -532,7 +536,8 @@ func (b *c5c2Backend) EnsureSourceTodo(ctx context.Context, req EnsureSourceTodo
 	}
 	key, notes := fmt.Sprintf("%s:%d:%s", req.SourceRef, req.Revision, req.ItemKey), req.Notes
 	if link := deeplink.Web(a.WebBase(ctx), deeplink.Recording(req.SourceRef)); link != "" {
-		notes += "\n" + link
+		// The link stays whole: notes at the limit give way to it.
+		notes = textfmt.CutBytes(notes, sourceTodoNotesMost-len(link)-1) + "\n" + link
 	}
 	row, created, deleted, err := a.EnsureRecordingSourceTodo(ctx, key, req.Title, notes, req.DueDate, req.PriorTodoID)
 	if errors.Is(err, db.ErrSourceTodoPriorForeign) {
@@ -656,7 +661,7 @@ func (b *c5c2Backend) deliverPhone(ctx context.Context, a C5c2Assistant, req Del
 	n assistantwire.Notification) (assistantwire.NotifyResult, DestinationResult) {
 	res, err := a.Notify(ctx, n)
 	switch {
-	case err != nil && pushrefuse.Answered(err):
+	case err != nil && pushrefuse.Refused(err):
 		return res, DestinationResult{Destination: DestinationPhone, State: "refused", Detail: err.Error()}
 	case err != nil:
 		return res, DestinationResult{Destination: DestinationPhone, State: "unknown", Detail: err.Error()}

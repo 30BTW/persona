@@ -105,15 +105,7 @@ func (b *BusHub) reportedNow() <-chan struct{} {
 }
 
 // answered recognizes a final hub refusal; connection failures, timeouts and retry-asking hub errors stay uncertain.
-func answered(err error) bool {
-	var ce *codedError
-	var re *rpc.Error
-	if (errors.As(err, &ce) && (ce.code == bus.CodeStoreUnavailable || ce.code == assistantwire.CodeTryAgain)) ||
-		(errors.As(err, &re) && (re.Code == bus.CodeStoreUnavailable || re.Code == assistantwire.CodeTryAgain)) {
-		return false
-	}
-	return pushrefuse.Answered(err)
-}
+func answered(err error) bool { return pushrefuse.Refused(err) }
 
 // keep stores a JSON item for replay; false means the caller must report its original error.
 func (b *BusHub) keep(ctx context.Context, id, kind string, body []byte) bool {
