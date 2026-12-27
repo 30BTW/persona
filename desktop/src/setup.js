@@ -72,6 +72,10 @@ let lastSuggestedHub = "";
 let pairedSuggestedHub = "";
 let isConnecting = false;
 let isPairing = false;
+let isCommandRunning = false;
+let refreshLinkSeq = 0;
+let lastLinkAvailable = false;
+let lastPluginDisabled = true;
 
 function t(key, variables = {}) {
   return (words[key] || key).replace(/\{(\w+)\}/g, (_, name) => variables[name] ?? "");
@@ -373,8 +377,17 @@ function showLinkResult(text, tone) {
 }
 
 async function refreshLink() {
-  const status = await window.desktopSetup.linkStatus();
+  const seq = ++refreshLinkSeq;
+  let status;
+  try {
+    status = await window.desktopSetup.linkStatus();
+  } catch {
+    return false;
+  }
+  if (seq !== refreshLinkSeq) return false;
   if (!status.available) {
+    lastLinkAvailable = false;
+    lastPluginDisabled = true;
     state.textContent = t("link_absent");
     setLinkDot("muted");
     setLinkPill(t("not_running"), "muted");
@@ -387,8 +400,9 @@ async function refreshLink() {
     document.querySelector("#link-install").hidden = false;
     pluginToggle.disabled = true;
     pluginStatus.textContent = "";
-    return;
+    return true;
   }
+  lastLinkAvailable = true;
   showPlugin(status.claude_plugin);
   const link = status.link || {};
   const rawState = link.state || "";
@@ -418,22 +432,24 @@ async function refreshLink() {
     setLinkPill(displayState, "muted");
   }
 
-  document.querySelector("#link-reconnect").disabled = false;
+  document.querySelector("#link-reconnect").disabled = isCommandRunning;
   if (!isPairing) {
-    pairInput.disabled = false;
-    pairSubmit.disabled = false;
+    pairInput.disabled = isCommandRunning;
+    pairSubmit.disabled = isCommandRunning;
   }
-  document.querySelector("#node-install").disabled = false;
+  document.querySelector("#node-install").disabled = isCommandRunning;
   document.querySelector("#node-install").hidden = false;
   linkGuideCard.hidden = true;
   document.querySelector("#link-install-guide").hidden = true;
   document.querySelector("#link-install").hidden = true;
+  return true;
 }
 
 // The Persona plugin for Claude Code, which the resident node keeps installed.
 function showPlugin(plugin) {
   const pluginState = plugin && plugin.state;
-  pluginToggle.disabled = pluginState === "claude_missing" || pluginState === "unavailable";
+  lastPluginDisabled = pluginState === "claude_missing" || pluginState === "unavailable";
+  pluginToggle.disabled = isCommandRunning || lastPluginDisabled;
   pluginToggle.checked = Boolean(plugin && plugin.auto && ["installed", "outdated", "error"].includes(pluginState));
   const known = ["installed", "outdated", "disabled", "not_installed", "claude_missing", "unavailable", "error"];
   const key = known.includes(pluginState) ? pluginState : "unknown";
@@ -441,15 +457,36 @@ function showPlugin(plugin) {
 }
 
 pluginToggle.addEventListener("change", async () => {
+  const next = pluginToggle.checked;
+  if (isCommandRunning) {
+    pluginToggle.checked = !next;
+    return;
+  }
   pluginToggle.disabled = true;
-  await command({ action: pluginToggle.checked ? "plugin-install" : "plugin-uninstall" });
+  const refreshed = await command({ action: next ? "plugin-install" : "plugin-uninstall" });
+  if (!refreshed) {
+    pluginToggle.checked = !next;
+    pluginToggle.disabled = !lastLinkAvailable || lastPluginDisabled;
+  }
 });
 
 async function command(value) {
+  if (isCommandRunning) return false;
+  isCommandRunning = true;
+  refreshLinkSeq += 1;
   const pairing = value.action === "pair-active";
-  if (pairing) setPairing(true);
+  if (pairing) {
+    setPairing(true);
+  } else {
+    pairInput.disabled = true;
+    pairSubmit.disabled = true;
+  }
+  document.querySelector("#link-reconnect").disabled = true;
+  document.querySelector("#node-install").disabled = true;
+  pluginToggle.disabled = true;
   linkLoginPrompt.hidden = true;
   showLinkResult(pairing ? t("pairing_working") : t("working"), "");
+  let refreshed = false;
   try {
     const response = await window.desktopSetup.linkCommand(value);
     if (response.ok) {
@@ -464,12 +501,21 @@ async function command(value) {
     } else {
       showLinkResult(response.stderr?.trim() || response.stdout?.trim() || t("generic_error"), "error");
     }
-    await refreshLink();
   } catch (err) {
     showLinkResult(err instanceof Error ? err.message : t("generic_error"), "error");
   } finally {
+    isCommandRunning = false;
     if (pairing) setPairing(false);
+    refreshed = await refreshLink();
+    if (!refreshed) {
+      document.querySelector("#link-reconnect").disabled = !lastLinkAvailable;
+      document.querySelector("#node-install").disabled = !lastLinkAvailable;
+      pairInput.disabled = !lastLinkAvailable;
+      pairSubmit.disabled = !lastLinkAvailable;
+      pluginToggle.disabled = !lastLinkAvailable || lastPluginDisabled;
+    }
   }
+  return refreshed;
 }
 
 form.addEventListener("submit", async event => {
@@ -539,6 +585,8 @@ extractHubOnlyButton.addEventListener("click", () => {
 });
 
 retryButton.addEventListener("click", async () => {
+  if (isConnecting) return;
+  isConnecting = true;
   retryButton.disabled = true;
   retrySpinner.hidden = false;
   retryLabel.textContent = t("working");
@@ -549,6 +597,7 @@ retryButton.addEventListener("click", async () => {
   } catch {
     showError({ errorCode: "retry_failed" });
   } finally {
+    isConnecting = false;
     retryButton.disabled = false;
     retrySpinner.hidden = true;
     retryLabel.textContent = t("retry");
@@ -651,6 +700,8 @@ loginToggle.addEventListener("change", async () => {
     const login = await window.desktopSetup.setLaunchAtLogin(enabled);
     loginToggle.checked = login.enabled;
     loginStatus.textContent = login.requiresApproval ? t("launch_requires_approval") : "";
+  } catch {
+    loginToggle.checked = !enabled;
   } finally {
     loginToggle.disabled = false;
   }

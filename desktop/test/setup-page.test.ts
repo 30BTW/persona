@@ -298,3 +298,257 @@ test("beginner onboarding and connection-failure copy are complete, aligned with
     }
   }
 });
+
+interface MockElement {
+  id: string;
+  hidden: boolean;
+  disabled: boolean;
+  checked: boolean;
+  open: boolean;
+  value: string;
+  textContent: string;
+  className: string;
+  dataset: Record<string, string>;
+  attributes: Map<string, string>;
+  listeners: Map<string, Array<(event?: unknown) => unknown>>;
+  children: Map<string, MockElement>;
+  classList: { add: (...c: string[]) => void; toggle: (c: string, force?: boolean) => void; values: Set<string> };
+  addEventListener: (event: string, fn: (event?: unknown) => unknown) => void;
+  dispatch: (event: string, payload?: unknown) => Promise<void>;
+  setAttribute: (name: string, value: string) => void;
+  querySelector: (selector: string) => MockElement;
+  closest: (selector: string) => MockElement;
+  cloneNode: () => MockElement;
+  append: (...nodes: unknown[]) => void;
+  focus: () => void;
+  scrollIntoView: () => void;
+}
+
+function makeElement(id: string): MockElement {
+  const classes = new Set<string>();
+  const children = new Map<string, MockElement>();
+  const listeners = new Map<string, Array<(event?: unknown) => unknown>>();
+  const el: MockElement = {
+    id,
+    hidden: false,
+    disabled: false,
+    checked: false,
+    open: false,
+    value: "",
+    textContent: "",
+    className: "",
+    dataset: {},
+    attributes: new Map(),
+    listeners,
+    children,
+    classList: {
+      values: classes,
+      add(...names: string[]) { for (const n of names) classes.add(n); },
+      toggle(name: string, force?: boolean) {
+        if (force === undefined) {
+          if (classes.has(name)) classes.delete(name);
+          else classes.add(name);
+        } else if (force) classes.add(name);
+        else classes.delete(name);
+      },
+    },
+    addEventListener(event, fn) {
+      const list = listeners.get(event) ?? [];
+      list.push(fn);
+      listeners.set(event, list);
+    },
+    async dispatch(event, payload = { preventDefault() {} }) {
+      for (const fn of listeners.get(event) ?? []) {
+        await fn(payload);
+      }
+    },
+    setAttribute(name, value) { el.attributes.set(name, value); },
+    querySelector(selector) {
+      let child = children.get(selector);
+      if (!child) {
+        child = makeElement(`${id} ${selector}`);
+        children.set(selector, child);
+      }
+      return child;
+    },
+    closest(selector) {
+      return el.querySelector(selector);
+    },
+    cloneNode() {
+      return makeElement(`${id}:clone`);
+    },
+    append() {},
+    focus() {},
+    scrollIntoView() {},
+  };
+  return el;
+}
+
+async function mountSetupScript(desktopSetup: Record<string, unknown>) {
+  const { runInNewContext } = await import("node:vm");
+  const js = await source("setup.js");
+  const elements = new Map<string, MockElement>();
+  const get = (selector: string) => {
+    let el = elements.get(selector);
+    if (!el) {
+      el = makeElement(selector);
+      elements.set(selector, el);
+    }
+    return el;
+  };
+  const body = makeElement("body");
+  const document = {
+    body,
+    documentElement: { lang: "en" },
+    querySelector: get,
+    querySelectorAll: () => [],
+  };
+  const window = { desktopSetup };
+  runInNewContext(js, { document, window, URL, setTimeout, clearTimeout, console });
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  return { get };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function flushMicrotasks() {
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+}
+
+test("setup.js recovers pluginToggle on linkCommand rejection and prevents stale refreshLink or concurrent commands from stomping state", async () => {
+  const statusQueue: Array<ReturnType<typeof deferred<Record<string, unknown>>>> = [];
+  const commandQueue: Array<{ value: unknown; d: ReturnType<typeof deferred<Record<string, unknown>>> }> = [];
+  const baseStatus = {
+    available: true,
+    running: true,
+    machine: "mac",
+    link: { state: "connected" },
+    claude_plugin: { state: "not_installed", auto: false, version: "" },
+  };
+  const { get } = await mountSetupScript({
+    getHub: async () => ({ address: "https://hub.example", connectionFailed: false, mode: "settings", platform: "darwin", locale: "en", strings: {}, shortcuts: [] }),
+    getLaunchAtLogin: async () => ({ enabled: false, requiresApproval: false }),
+    setLaunchAtLogin: async (enabled: boolean) => ({ enabled, requiresApproval: false }),
+    saveHub: async () => ({ ok: true }),
+    openExternal: () => {},
+    linkStatus: () => {
+      if (statusQueue.length === 0) return Promise.resolve(baseStatus);
+      const next = statusQueue.shift()!;
+      return next.promise;
+    },
+    linkCommand: (value: unknown) => {
+      const d = deferred<Record<string, unknown>>();
+      commandQueue.push({ value, d });
+      return d.promise;
+    },
+  });
+
+  const pluginToggle = get("#claude-plugin");
+  const reconnectBtn = get("#link-reconnect");
+  const nodeInstallBtn = get("#node-install");
+  const linkRefreshBtn = get("#link-refresh");
+  const linkState = get("#link-state");
+  assert.equal(pluginToggle.disabled, false);
+  assert.equal(pluginToggle.checked, false);
+
+  // 1. Out-of-order refreshLink: older response arriving after newer response must not overwrite UI.
+  const slowRefresh = deferred<Record<string, unknown>>();
+  const fastRefresh = deferred<Record<string, unknown>>();
+  statusQueue.push(slowRefresh, fastRefresh);
+  const r1 = linkRefreshBtn.dispatch("click");
+  const r2 = linkRefreshBtn.dispatch("click");
+  fastRefresh.resolve(baseStatus);
+  await r2;
+  await flushMicrotasks();
+  assert.equal(reconnectBtn.disabled, false);
+  slowRefresh.resolve({ available: false });
+  await r1;
+  await flushMicrotasks();
+  assert.equal(reconnectBtn.disabled, false, "stale linkStatus must not disable link controls");
+  assert.notEqual(linkState.textContent, "link_absent", "stale linkStatus must not overwrite newer link state");
+
+  // 2. Concurrent link commands are serialized and stale refreshLink cannot prematurely re-enable controls.
+  const staleDuringCommand = deferred<Record<string, unknown>>();
+  statusQueue.push(staleDuringCommand);
+  const staleRefreshPromise = linkRefreshBtn.dispatch("click");
+
+  const reconnectPromise = reconnectBtn.dispatch("click");
+  const duplicateInstallPromise = nodeInstallBtn.dispatch("click");
+  assert.equal(commandQueue.length, 1, "concurrent link commands must be rejected while one is in flight");
+  assert.equal(reconnectBtn.disabled, true);
+  assert.equal(nodeInstallBtn.disabled, true);
+  assert.equal(pluginToggle.disabled, true);
+
+  // An in-flight refreshLink that started before command() resolves mid-command: must not re-enable controls.
+  staleDuringCommand.resolve(baseStatus);
+  await staleRefreshPromise;
+  await flushMicrotasks();
+  assert.equal(reconnectBtn.disabled, true, "stale refreshLink must not re-enable reconnect mid-command");
+  assert.equal(pluginToggle.disabled, true, "stale refreshLink must not re-enable pluginToggle mid-command");
+
+  // Toggle plugin while command is running: must revert immediately without sending another command.
+  pluginToggle.checked = true;
+  await pluginToggle.dispatch("change");
+  assert.equal(pluginToggle.checked, false, "pluginToggle must revert when blocked by an active command");
+  assert.equal(commandQueue.length, 1);
+
+  commandQueue.shift()!.d.resolve({ ok: true, stdout: "ok" });
+  await Promise.all([reconnectPromise, duplicateInstallPromise]);
+  await flushMicrotasks();
+  assert.equal(reconnectBtn.disabled, false);
+  assert.equal(pluginToggle.disabled, false);
+
+  // 3. Rejecting linkCommand on pluginToggle must still recover pluginToggle (not leave it stuck disabled/checked).
+  const refreshAfterReject = deferred<Record<string, unknown>>();
+  statusQueue.push(refreshAfterReject);
+  pluginToggle.checked = true;
+  const togglePromise = pluginToggle.dispatch("change");
+  assert.equal(commandQueue.length, 1);
+  assert.equal(pluginToggle.disabled, true);
+  commandQueue.shift()!.d.reject(new Error("ipc failed"));
+  refreshAfterReject.reject(new Error("status failed"));
+  await togglePromise;
+  await flushMicrotasks();
+  assert.equal(pluginToggle.disabled, false, "pluginToggle must recover when linkCommand and refreshLink reject");
+  assert.equal(pluginToggle.checked, false, "pluginToggle must revert checked state when refreshLink cannot confirm");
+  assert.equal(reconnectBtn.disabled, false, "link buttons must recover when refreshLink fails after a command");
+});
+
+test("setup.js guards #retry against concurrent saveHub calls with #connect and double-clicks", async () => {
+  const saves: Array<{ raw: string; d: ReturnType<typeof deferred<Record<string, unknown>>> }> = [];
+  const { get } = await mountSetupScript({
+    getHub: async () => ({ address: "https://hub.example", connectionFailed: true, mode: "recovery", platform: "darwin", locale: "en", strings: {}, shortcuts: [] }),
+    getLaunchAtLogin: async () => ({ enabled: false, requiresApproval: false }),
+    setLaunchAtLogin: async (enabled: boolean) => ({ enabled, requiresApproval: false }),
+    saveHub: (raw: string) => {
+      const d = deferred<Record<string, unknown>>();
+      saves.push({ raw, d });
+      return d.promise;
+    },
+    openExternal: () => {},
+    linkStatus: async () => ({ available: false }),
+    linkCommand: async () => ({ ok: true }),
+  });
+
+  const retryButton = get("#retry");
+  const form = get("#connect");
+
+  const retry1 = retryButton.dispatch("click");
+  const retry2 = retryButton.dispatch("click");
+  const formSubmit = form.dispatch("submit");
+  assert.equal(saves.length, 1, "retry double-click and overlapping form submit must share isConnecting");
+  assert.equal(retryButton.disabled, true);
+
+  saves.shift()!.d.resolve({ ok: true });
+  await Promise.all([retry1, retry2, formSubmit]);
+  await flushMicrotasks();
+  assert.equal(retryButton.disabled, false);
+});
