@@ -6,10 +6,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -50,11 +52,17 @@ func (c *Client) Download(ctx context.Context, m Media) ([]byte, error) {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, &Error{Code: CodeNetwork, Msg: "media download failed", Retry: true, err: err}
+		return nil, downloadIOError(ctx, cctx, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, &Error{Code: CodeHTTP, Msg: "media download answered HTTP " + resp.Status, Retry: resp.StatusCode >= 500}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, cdnAnswerMost))
+		return nil, &Error{
+			Code:   CodeHTTP,
+			Msg:    fmt.Sprintf("media download answered HTTP %d", resp.StatusCode),
+			Retry:  resp.StatusCode >= 500 || resp.StatusCode == 429,
+			status: resp.StatusCode,
+		}
 	}
 	limit := MaxMedia
 	switch m.Kind {
@@ -65,7 +73,7 @@ func (c *Client) Download(ctx context.Context, m Media) ([]byte, error) {
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit+aes.BlockSize+1)))
 	if err != nil {
-		return nil, &Error{Code: CodeNetwork, Msg: "media download failed", Retry: true, err: err}
+		return nil, downloadIOError(ctx, cctx, err)
 	}
 	if len(data) > limit+aes.BlockSize {
 		return nil, &Error{Code: CodeBadResponse, Msg: "media too large", err: ErrMediaTooLarge}
@@ -80,18 +88,31 @@ func (c *Client) Download(ctx context.Context, m Media) ([]byte, error) {
 	return plain, nil
 }
 
+func downloadIOError(ctx, cctx context.Context, err error) error {
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return &Error{Code: CodeTimeout, Msg: "media download timed out", Retry: true}
+	case ctx.Err() != nil:
+		return &Error{Code: CodeAborted, Msg: "media download cancelled", Retry: true}
+	case errors.Is(cctx.Err(), context.DeadlineExceeded):
+		return &Error{Code: CodeTimeout, Msg: "media download timed out", Retry: true}
+	}
+	return &Error{Code: CodeNetwork, Msg: "media download failed", Retry: true, err: err}
+}
+
 func mediaURL(m Media) (string, error) {
-	if m.URL != "" {
-		u, err := url.Parse(m.URL)
-		if err != nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") || !tencentHost(u.Hostname()) {
+	if rawURL := strings.TrimSpace(m.URL); rawURL != "" {
+		u, err := url.Parse(rawURL)
+		if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" || (u.Port() != "" && u.Port() != "443") || !tencentHost(u.Hostname()) {
 			return "", &Error{Code: CodeProtocol, Msg: "media URL is not a Tencent HTTPS URL (" + formatURLDiag("media_url", u, err, false) + ")"}
 		}
 		return u.String(), nil
 	}
-	if m.Query == "" {
+	query := strings.TrimSpace(m.Query)
+	if query == "" {
 		return "", &Error{Code: CodeProtocol, Msg: "media has no download reference"}
 	}
-	return cdnOrigin + "/c2c/download?" + url.Values{"encrypted_query_param": {m.Query}}.Encode(), nil
+	return cdnOrigin + "/c2c/download?" + url.Values{"encrypted_query_param": {query}}.Encode(), nil
 }
 
 // mediaKey is the 16-byte key: an image's hex key, else base64 of the raw key or of its hex text.

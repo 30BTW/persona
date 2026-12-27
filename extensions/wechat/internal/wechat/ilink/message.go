@@ -289,7 +289,9 @@ func media(it wireItem) (Media, bool) {
 	case it.Type == itemFile && it.FileItem != nil:
 		m := ref(MediaFile, it.FileItem.Media)
 		m.FileName = it.FileItem.FileName
-		m.Size, _ = strconv.ParseInt(strings.TrimSpace(it.FileItem.Len), 10, 64)
+		if n, err := strconv.ParseInt(strings.TrimSpace(it.FileItem.Len), 10, 64); err == nil && n > 0 {
+			m.Size = n
+		}
 		return m, true
 	case it.Type == itemVideo && it.VideoItem != nil:
 		return ref(MediaVideo, it.VideoItem.Media), true

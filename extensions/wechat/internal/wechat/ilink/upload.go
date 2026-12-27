@@ -85,13 +85,14 @@ func (c *Client) UploadImage(ctx context.Context, peer string, data []byte) (Upl
 // uploadURL is where the picture goes: getuploadurl's full URL (a Tencent HTTPS URL only), else the CDN's upload
 // with its encrypted parameter.
 func uploadURL(full, param, fileKey string) (string, error) {
-	if full != "" {
+	if full := strings.TrimSpace(full); full != "" {
 		u, err := url.Parse(full)
-		if err != nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") || !tencentHost(u.Hostname()) {
+		if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" || (u.Port() != "" && u.Port() != "443") || !tencentHost(u.Hostname()) {
 			return "", &Error{Code: CodeProtocol, Msg: "upload URL is not a Tencent HTTPS URL (" + formatURLDiag("upload_url", u, err, false) + ")"}
 		}
 		return u.String(), nil
 	}
+	param = strings.TrimSpace(param)
 	if param == "" {
 		return "", &Error{Code: CodeBadResponse, Msg: "iLink named no upload URL for the picture", Retry: true}
 	}

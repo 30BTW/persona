@@ -62,6 +62,7 @@ type quoteStore struct {
 	policy  quotePolicy
 	entries map[string]quoteEntry
 	bytes   int
+	epoch   uint64
 }
 
 func openQuoteStore(dir string, now func() time.Time) *quoteStore {
@@ -114,11 +115,25 @@ func openQuoteStoreWithPolicy(dir string, now func() time.Time, policy quotePoli
 }
 
 func readQuoteFile(path string) ([]byte, error) {
+	linfo, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !linfo.Mode().IsRegular() {
+		return nil, errors.New("quote cache path is not a regular file")
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	finfo, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+		return nil, errors.New("quote cache path is not a regular file")
+	}
 	data, err := io.ReadAll(io.LimitReader(f, quoteFileReadMost+1))
 	if err != nil {
 		return nil, err
@@ -153,7 +168,21 @@ func cleanQuoteMedia(media []quoteMedia) []quoteMedia {
 	return out
 }
 
+func (s *quoteStore) currentEpoch() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.epoch
+}
+
 func (s *quoteStore) put(id, text string, media []quoteMedia) {
+	s.putWithEpoch(0, false, id, text, media)
+}
+
+func (s *quoteStore) putIfEpoch(epoch uint64, id, text string, media []quoteMedia) {
+	s.putWithEpoch(epoch, true, id, text, media)
+}
+
+func (s *quoteStore) putWithEpoch(epoch uint64, checkEpoch bool, id, text string, media []quoteMedia) {
 	id, text = strings.TrimSpace(id), strings.TrimSpace(text)
 	media = cleanQuoteMedia(media)
 	if id == "" || len(id) > quoteIDMost || text == "" && len(media) == 0 {
@@ -161,6 +190,9 @@ func (s *quoteStore) put(id, text string, media []quoteMedia) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if checkEpoch && s.epoch != epoch {
+		return
+	}
 	changed := s.pruneLocked()
 	entry := quoteEntry{ID: id, Text: text, Media: media, StoredAt: s.now().UnixMilli()}
 	size := quoteEntrySize(entry)
@@ -182,6 +214,7 @@ func (s *quoteStore) put(id, text string, media []quoteMedia) {
 func (s *quoteStore) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.epoch++
 	s.entries = map[string]quoteEntry{}
 	s.bytes = 0
 	s.saveLocked()

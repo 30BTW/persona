@@ -31,12 +31,12 @@ func (c *Client) BeginQR(ctx context.Context, localTokens []string) (QR, error) 
 	if err != nil {
 		return QR{}, err
 	}
-	q := QR{Code: str(out, "qrcode"), Content: str(out, "qrcode_img_content")}
+	q := QR{Code: strings.TrimSpace(str(out, "qrcode")), Content: strings.TrimSpace(str(out, "qrcode_img_content"))}
 	if q.Code == "" {
 		return QR{}, &Error{Code: CodeBadResponse, Msg: "iLink answered no QR code", Retry: true}
 	}
 	u, err := url.Parse(q.Content)
-	if err != nil || u.Scheme != "https" || u.User != nil || !tencentHost(u.Hostname()) {
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" || !tencentHost(u.Hostname()) {
 		return QR{}, &Error{Code: CodeBadResponse, Msg: "iLink answered an invalid QR code (" + formatURLDiag("qrcode_img_content", u, err, false) + ")", Retry: true}
 	}
 	return q, nil
@@ -115,8 +115,14 @@ func (c *Client) PollQR(ctx context.Context, code, verifyCode, base string, wait
 		}
 		st.RedirectBase = r.String()
 	case QRConfirmed:
-		cr := Credentials{Token: str(out, "bot_token"), BotID: str(out, "ilink_bot_id"), UserID: str(out, "ilink_user_id"), BaseURL: str(out, "baseurl")}
-		if cr.Token == "" || cr.BotID == "" || cr.UserID == "" || cr.BaseURL == "" {
+		cr := Credentials{
+			Token:   strings.TrimSpace(str(out, "bot_token")),
+			BotID:   strings.TrimSpace(str(out, "ilink_bot_id")),
+			UserID:  strings.TrimSpace(str(out, "ilink_user_id")),
+			BaseURL: strings.TrimSpace(str(out, "baseurl")),
+		}
+		if cr.Token == "" || cr.BotID == "" || cr.UserID == "" || cr.BaseURL == "" ||
+			hasControlChar(cr.Token) || hasControlChar(cr.BotID) || hasControlChar(cr.UserID) {
 			return QRStatus{}, &Error{Code: CodeBadResponse, Msg: "iLink confirmed without credentials", Retry: true}
 		}
 		u, err := validateBaseURL("baseurl", cr.BaseURL)
@@ -129,6 +135,15 @@ func (c *Client) PollQR(ctx context.Context, code, verifyCode, base string, wait
 		return QRStatus{}, &Error{Code: CodeBadResponse, Msg: "iLink answered an unknown authorization status", Retry: true}
 	}
 	return st, nil
+}
+
+func hasControlChar(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 func invalidRedirectHostMessage(raw string) string {
