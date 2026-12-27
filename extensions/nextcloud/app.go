@@ -76,6 +76,7 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.client, a.hub, a.receipts = newClient(base, in.Secrets["username"], in.Secrets["app_password"]), hub, store
+	a.client.locale = in.Hub.Locale
 	a.lastOK, a.lastErr = time.Time{}, nil
 	return nil, nil
 }
@@ -154,6 +155,10 @@ func (a *app) record(err error) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.recordLocked(err)
+}
+
+func (a *app) recordLocked(err error) {
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
 	} else {

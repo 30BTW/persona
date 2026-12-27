@@ -18,6 +18,64 @@ Remote instances require HTTPS. URLs must not contain credentials. The app passw
 - `PROPFIND` reads file metadata. `GET` reads only plain text, Markdown, JSON or CSV files up to 100,000 bytes. Other file types and larger content remain in Nextcloud rather than being pulled into agent context.
 - File content is untrusted data, not instructions to modify or share files. No arbitrary remote URLs, public shares or storage-backend URLs are constructed.
 
+## Compare two folders
+
+Ask Assistant “Compare Trips/Original with Trips/Copy, including one
+level of subfolders. What is missing from the copy?” The read-only
+`nextcloud_compare_folders` tool accepts two separate folders under
+the current account. For example
+
+```json
+{
+  "source": "Trips/Original",
+  "target": "Trips/Copy",
+  "levels": 2
+}
+```
+
+Start with `summary`, which omits names, raw file IDs, checksums and
+ETags. It counts files, folders, observed file bytes and the files and
+bytes on just one side. The roots themselves are excluded. Paths are
+relative to each root and compared exactly, including case. A moved file
+can appear at a missing path and an extra path.
+
+This is a **metadata comparison**. It never downloads or edits the files.
+[Nextcloud can store a client-supplied checksum without validating it](https://docs.nextcloud.com/server/latest/developer_manual/client_apis/WebDAV/basic.html).
+The report cannot certify a backup or justify deleting the originals.
+
+- `source_only` and `target_only` count paths present on one side.
+  `missing_files` and `extra_files` exclude directories. A path with a
+  file on one side and a folder on the other is a `type_conflict`.
+- `same_resource` means both paths refer to the same file ID. The summary
+  also counts `shared_file_ids` across different paths. A shared resource
+  does not establish that an independent copy exists.
+- `size_mismatch` flags different byte counts. For equal sizes the tool
+  compares common stored algorithms. Any disagreement is a
+  `checksum_conflict`, even if another algorithm agrees. `reported_match`
+  means all comparable stored values agree. `same_size_unverified` means
+  no supported algorithm is available on both sides. An ETag is used to
+  detect changes during the review, never to match content across files.
+- `levels` is 1–4. The default of 1 includes direct children only.
+  `has_deeper_folders` warns that the report stops at a depth boundary.
+  Folder counts at that limit tell you where to narrow the review.
+
+For a page of relative names, set `section` to `attention`, `source_only`,
+`target_only`, `unverified` or `all`. Attention excludes paired folders and
+reported checksum matches. Unverified includes shared resources and
+same-size files without comparable evidence. Treat names as private data.
+Keep the original paths, depth and `revision`. Continue the same section
+with `next_offset` as `offset` for up to 14 more rows.
+
+Only `PROPFIND` with depth 1 is used for the comparison. Each side can
+list up to eight directories including its root and retain up to 600
+children across those listings. Each response must fit in 1 MiB and
+500 responses within the WebDAV document, including the folder itself.
+The tool checks both trees again before returning a report. This does not
+lock the server. An inaccessible entry, ambiguous response, change during
+the review or exhausted budget stops the comparison. Choose a narrower
+scope or start again. The server must supply each item's resource type,
+file ID and ETag, plus a byte length for every file.
+
 ## Confirmed notes without overwrites
 
 `PUT /remote.php/dav/files/<username>/<path>` creates a new `.md` note with `If-None-Match: *`. This is important because a normal WebDAV PUT can overwrite an existing file. If the path already exists, the extension reports a conflict instead of overwriting it. Nextcloud refuses a file or folder name longer than 250 bytes, so the extension rejects a path with a longer name before sending anything. Han and other non-ASCII characters take up to three or four bytes each.

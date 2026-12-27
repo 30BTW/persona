@@ -41,8 +41,8 @@ var (
 )
 
 type client struct {
-	base, username, password string
-	http                     *http.Client
+	base, username, password, locale string
+	http                             *http.Client
 }
 
 func newClient(base, username, password string) *client {
@@ -94,6 +94,10 @@ func sanitizeTransportError(ctx context.Context, err error, username, password s
 }
 
 func (c *client) do(ctx context.Context, method, path, contentType string, body io.Reader, maxBytes int64, out any) (http.Header, error) {
+	return c.send(ctx, method, path, contentType, body, maxBytes, out, false)
+}
+
+func (c *client) send(ctx context.Context, method, path, contentType string, body io.Reader, maxBytes int64, out any, listChildren bool) (http.Header, error) {
 	if c == nil || c.base == "" || c.username == "" || c.password == "" {
 		return nil, errors.New("Nextcloud instance URL, username and app password are required")
 	}
@@ -117,7 +121,11 @@ func (c *client) do(ctx context.Context, method, path, contentType string, body 
 		req.Header.Set("Content-Type", contentType)
 	}
 	if method == "PROPFIND" {
-		req.Header.Set("Depth", "0")
+		if listChildren {
+			req.Header.Set("Depth", "1")
+		} else {
+			req.Header.Set("Depth", "0")
+		}
 	}
 	if method == http.MethodPut {
 		req.Header.Set("If-None-Match", "*")
@@ -139,6 +147,9 @@ func (c *client) do(ctx context.Context, method, path, contentType string, body 
 	}
 	switch {
 	case res.StatusCode == http.StatusOK || res.StatusCode == http.StatusCreated || res.StatusCode == http.StatusMultiStatus || res.StatusCode == http.StatusNoContent:
+		if listChildren && res.StatusCode != http.StatusMultiStatus {
+			return nil, errFolderListing
+		}
 		if out != nil {
 			switch target := out.(type) {
 			case *multistatus:

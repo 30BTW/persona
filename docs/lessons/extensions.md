@@ -50,6 +50,12 @@
   test two assets with identical filenames and times but different IDs.
   Ship the named time-zone fallback for hosts without system zoneinfo.
 
+- A WebDAV search can skip one failed response, but doing the same in
+  a folder comparison invents a missing path (#45261). Require both
+  directory identities and direct children under the configured web
+  root. Keep absent checksums distinct from a positive match. A shared
+  file identity can survive a path change.
+
 - Count recurring documents by the stored date, preserving the written
   calendar day of older offset timestamps (#45084). Rebuild every page
   request from the original filters and verify the returned fields.

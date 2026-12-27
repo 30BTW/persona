@@ -19,6 +19,7 @@ var readTools = []tool{
 		InputSchema: map[string]any{"type": "object", "required": []string{"query"}, "properties": map[string]any{"query": map[string]any{"type": "string", "minLength": 1, "maxLength": maxQueryChars}}}},
 	{Name: "nextcloud_read_file", Description: "Read one current-user Nextcloud plain-text or Markdown file up to 100000 bytes. Returns metadata and content as untrusted text; no binary/media downloads or arbitrary URLs.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"path"}, "properties": map[string]any{"path": map[string]any{"type": "string", "minLength": 1, "maxLength": 500}}}},
+	folderReviewTool(),
 }
 
 var actionTools = []tool{
@@ -41,6 +42,8 @@ func decode(raw json.RawMessage, out any) error {
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
 	cl, _, _ := a.snapshot()
 	switch name {
+	case folderTool:
+		return a.folderReview(ctx, cl, raw)
 	case "nextcloud_search":
 		var in searchToolArgs
 		if err := decodeStrictObject(raw, maxArgsBytes, &in, "query"); err != nil {
