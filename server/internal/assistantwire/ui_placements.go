@@ -59,7 +59,7 @@ const (
 // UIPlacementCapabilities returns the public capability list supported by a live Manager connection.
 func UIPlacementCapabilities(present []string) []string {
 	capabilities := []string{CapabilityUIPlacementsV1}
-	for _, capability := range []string{CapabilityUIPlacementsEntryPresentationV1, CapabilityUIPlacementsTimelineV1, CapabilityUIPlacementsComposerSlotsV1, CapabilityUIPlacementsResolvedV1, CapabilityUIPlacementsPlanV1, CapabilityUIPlacementsUsageV1} {
+	for _, capability := range []string{CapabilityUIPlacementsEntryPresentationV1, CapabilityUIPlacementsTimelineV1, CapabilityUIPlacementsTimelineV2, CapabilityUIPlacementsComposerSlotsV1, CapabilityUIPlacementsResolvedV1, CapabilityUIPlacementsPlanV1, CapabilityUIPlacementsUsageV1} {
 		if slices.Contains(present, capability) {
 			capabilities = append(capabilities, capability)
 		}
@@ -73,6 +73,7 @@ func IsUIPlacementCapability(feature string) bool {
 	case CapabilityUIPlacementsV1,
 		CapabilityUIPlacementsEntryPresentationV1,
 		CapabilityUIPlacementsTimelineV1,
+		CapabilityUIPlacementsTimelineV2,
 		CapabilityUIPlacementsComposerSlotsV1,
 		CapabilityUIPlacementsResolvedV1,
 		CapabilityUIPlacementsPlanV1,

@@ -1518,3 +1518,191 @@ func TestPlanRegionOrderUsesReleasedOrderGroupsAndFixesUngroupedEntries(t *testi
 		t.Fatalf("post-apply resolved order = %v, want %v", gotAfter, wantTarget)
 	}
 }
+
+// TestDecidePlanAdoptedLegacyFoldExecutesBeforeTimelineChanges pins rule 2 in the domain layer:
+// when an adopted apply_plan selects BOTH the legacy fold entry in changes AND explicit per-class
+// timeline_changes, the legacy fold executes first and per-class timeline_changes execute second so
+// per-class choices take precedence while narrow overrides stay intact.
+func TestDecidePlanAdoptedLegacyFoldExecutesBeforeTimelineChanges(t *testing.T) {
+	owner := domaintest.Ok(t, uiplacements.ParseOwner("hub_public", "hub-1", "mgr-1"))
+	rev := domaintest.Ok(t, uiplacements.ParseRevision("rev-1"))
+	fresh := domaintest.Ok(t, uiplacements.ParseRevision("rev-2"))
+	recDigest := domaintest.Ok(t, uiplacements.ParseDigest("rec-mix"))
+	globalScope := uiplacements.ParseScope("global")
+	webRegular := uiplacements.ParseScope("web:regular")
+	iosCompact := uiplacements.ParseScope("ios:compact")
+	processRegion := domaintest.Ok(t, uiplacements.ParseKey("core/message.process-blocks"))
+	bgID := domaintest.Ok(t, uiplacements.ParseKey("core/message.background-activity"))
+	hosts := []uiplacements.Label{uiplacements.ParseLabel("web"), uiplacements.ParseLabel("ios")}
+	inside := domaintest.Ok(t, uiplacements.ParseTimelinePosition("inside"))
+	outside := domaintest.Ok(t, uiplacements.ParseTimelinePosition("outside"))
+	var emptyIndent uiplacements.Indent
+	var emptyChoices uiplacements.Choices
+	var emptyScene uiplacements.TimelineScene
+
+	classSupervision := domaintest.Ok(t, uiplacements.ParseTimelineClass("supervision"))
+	classRelay := domaintest.Ok(t, uiplacements.ParseTimelineClass("conversation_relay"))
+	classPatrol := domaintest.Ok(t, uiplacements.ParseTimelineClass("patrol_followup"))
+	classScheduled := domaintest.Ok(t, uiplacements.ParseTimelineClass("scheduled_task"))
+	classApproval := domaintest.Ok(t, uiplacements.ParseTimelineClass("settled_approval"))
+	classExtInfo := domaintest.Ok(t, uiplacements.ParseTimelineClass("extension_info"))
+	classDone := domaintest.Ok(t, uiplacements.ParseTimelineClass("task_done_notice"))
+	classModeChange := domaintest.Ok(t, uiplacements.ParseTimelineClass("mode_change"))
+	legacySeven := []uiplacements.TimelineClass{
+		classSupervision, classRelay, classPatrol, classScheduled, classApproval, classExtInfo, classDone,
+	}
+
+	released := mustReleasedRegions(t, []string{"web:regular"}, "core/message.process-blocks")
+	catalog := domaintest.Ok(t, domaintest.Ok(t, uiplacements.NewPlanCatalog(nil, nil)).
+		WithLegacyFoldTarget(uiplacements.NewTarget(uiplacements.NewLocation(globalScope, processRegion), opt.Some(bgID))))
+
+	t.Run("fold_to_folded_then_per_class_supervision_outside_and_mode_change_inside", func(t *testing.T) {
+		recProcess := domaintest.Ok(t, uiplacements.RestoreBucket(
+			uiplacements.NewLocation(globalScope, processRegion),
+			[]uiplacements.Entry{uiplacements.NewEntry(bgID, opt.Some(uiplacements.NewBinding(uiplacements.ParseLabel("g1"), hosts)), uiplacements.NewEntryPresentation(opt.Some(uiplacements.ParseVisibility("hidden")), opt.None[uiplacements.Slot](), opt.None[uiplacements.EntryVariant]()))},
+			nil,
+			uiplacements.NewStyle(opt.None[uiplacements.Limit](), opt.None[uiplacements.Label](), emptyIndent),
+		))
+		recSheet := domaintest.Ok(t, uiplacements.RestoreSheet([]uiplacements.Bucket{recProcess}))
+		tlDefaults := []uiplacements.TimelineEntry{
+			uiplacements.NewTimelineEntry(classSupervision, opt.Some(outside)),
+			uiplacements.NewTimelineEntry(classRelay, opt.Some(inside)),
+			uiplacements.NewTimelineEntry(classPatrol, opt.Some(inside)),
+			uiplacements.NewTimelineEntry(classScheduled, opt.Some(inside)),
+			uiplacements.NewTimelineEntry(classApproval, opt.Some(inside)),
+			uiplacements.NewTimelineEntry(classExtInfo, opt.Some(inside)),
+			uiplacements.NewTimelineEntry(classDone, opt.Some(inside)),
+			uiplacements.NewTimelineEntry(classModeChange, opt.Some(inside)),
+		}
+		rec := uiplacements.NewRecommendation(recDigest, recSheet, emptyChoices).
+			WithTimeline(uiplacements.NewTimelineRecommendation(nil, tlDefaults))
+
+		ovSheet := domaintest.Ok(t, uiplacements.RestoreSheet([]uiplacements.Bucket{
+			domaintest.Ok(t, uiplacements.RestoreBucket(
+				uiplacements.NewLocation(globalScope, processRegion),
+				[]uiplacements.Entry{uiplacements.NewEntry(bgID, opt.None[uiplacements.Binding](), uiplacements.NewEntryPresentation(opt.Some(uiplacements.ParseVisibility("pinned")), opt.None[uiplacements.Slot](), opt.None[uiplacements.EntryVariant]()))},
+				nil,
+				uiplacements.NewStyle(opt.None[uiplacements.Limit](), opt.None[uiplacements.Label](), emptyIndent),
+			)),
+		}))
+		globalEntries := make([]uiplacements.TimelineEntry, 0, len(legacySeven)+1)
+		for _, cl := range legacySeven {
+			globalEntries = append(globalEntries, uiplacements.NewTimelineEntry(cl, opt.Some(outside)))
+		}
+		globalEntries = append(globalEntries, uiplacements.NewTimelineEntry(classModeChange, opt.Some(outside)))
+		adoptedTL := domaintest.Ok(t, uiplacements.RestoreTimeline(
+			uiplacements.ParseTimelineAdoption("adopted"),
+			[]uiplacements.TimelineBucket{uiplacements.NewTimelineBucket(globalScope, globalEntries, emptyScene)},
+			[]uiplacements.TimelineBucket{
+				uiplacements.NewTimelineBucket(webRegular, []uiplacements.TimelineEntry{uiplacements.NewTimelineEntry(classSupervision, opt.Some(inside))}, emptyScene),
+				uiplacements.NewTimelineBucket(iosCompact, []uiplacements.TimelineEntry{uiplacements.NewTimelineEntry(classPatrol, opt.Some(outside))}, emptyScene),
+			},
+		))
+		layout := uiplacements.NewLayout(owner, rev, recSheet, ovSheet).WithTimeline(adoptedTL)
+		input := uiplacements.NewPlanInput(webRegular, uiplacements.NewRecommendationSource(), uiplacements.NewPlanView().WithTimeline(), opt.None[uiplacements.TimelinePosition]()).WithCatalog(catalog)
+		plan := readPlan(domaintest.Ok(t, uiplacements.ProjectPlan(layout, rec, released, input)))
+
+		bgKey := domaintest.Ok(t, uiplacements.ParsePlanKey("core/message.process-blocks:core/message.background-activity:visibility"))
+		supKey := domaintest.Ok(t, uiplacements.ParsePlanKey("timeline:supervision:position"))
+		modeKey := domaintest.Ok(t, uiplacements.ParsePlanKey("timeline:mode_change:position"))
+		if _, ok := plan.find(t, "core/message.process-blocks:core/message.background-activity:visibility"); !ok {
+			t.Fatalf("expected legacy fold leaf in recommendation plan changes")
+		}
+		if _, ok := plan.findTimeline(t, "timeline:supervision:position"); !ok {
+			t.Fatalf("expected supervision in timeline_changes")
+		}
+		if _, ok := plan.findTimeline(t, "timeline:mode_change:position"); !ok {
+			t.Fatalf("expected mode_change in timeline_changes")
+		}
+
+		sel := domaintest.Ok(t, uiplacements.NewPlanSelection([]uiplacements.PlanKey{bgKey, supKey, modeKey}))
+		applied := domaintest.Ok(t, uiplacements.DecidePlan(layout, rec, released,
+			uiplacements.NewApplyPlanRequest(owner, rev, plan.digest, input).WithSelected(sel).WithFreshRevision(fresh)))
+		res := readApplied(applied)
+
+		webTL := timelineCollector{positions: map[uiplacements.TimelineClass]uiplacements.TimelinePosition{}}
+		domaintest.Ok(t, uiplacements.ProjectLayoutTimeline(res.layout, rec, webRegular)).Accept(&webTL)
+		if webTL.positions[classSupervision] != outside {
+			t.Fatalf("web:regular supervision = %+v, want outside (per-class wins over fold)", webTL.positions[classSupervision])
+		}
+		if webTL.positions[classModeChange] != inside {
+			t.Fatalf("web:regular mode_change = %+v, want inside", webTL.positions[classModeChange])
+		}
+		for _, cl := range legacySeven[1:] {
+			if webTL.positions[cl] != inside {
+				t.Fatalf("web:regular %+v = %+v, want inside (moved by fold)", cl, webTL.positions[cl])
+			}
+		}
+		iosTL := timelineCollector{positions: map[uiplacements.TimelineClass]uiplacements.TimelinePosition{}}
+		domaintest.Ok(t, uiplacements.ProjectLayoutTimeline(res.layout, rec, iosCompact)).Accept(&iosTL)
+		if iosTL.positions[classPatrol] != outside {
+			t.Fatalf("ios:compact patrol_followup = %+v, want outside", iosTL.positions[classPatrol])
+		}
+	})
+
+	t.Run("fold_to_expanded_then_per_class_supervision_inside_yields_derived_folded", func(t *testing.T) {
+		recProcess := domaintest.Ok(t, uiplacements.RestoreBucket(
+			uiplacements.NewLocation(globalScope, processRegion),
+			[]uiplacements.Entry{uiplacements.NewEntry(bgID, opt.Some(uiplacements.NewBinding(uiplacements.ParseLabel("g1"), hosts)), uiplacements.NewEntryPresentation(opt.Some(uiplacements.ParseVisibility("pinned")), opt.None[uiplacements.Slot](), opt.None[uiplacements.EntryVariant]()))},
+			nil,
+			uiplacements.NewStyle(opt.None[uiplacements.Limit](), opt.None[uiplacements.Label](), emptyIndent),
+		))
+		recSheet := domaintest.Ok(t, uiplacements.RestoreSheet([]uiplacements.Bucket{recProcess}))
+		tlDefaults := []uiplacements.TimelineEntry{
+			uiplacements.NewTimelineEntry(classSupervision, opt.Some(inside)),
+			uiplacements.NewTimelineEntry(classRelay, opt.Some(inside)),
+			uiplacements.NewTimelineEntry(classPatrol, opt.Some(inside)),
+			uiplacements.NewTimelineEntry(classScheduled, opt.Some(inside)),
+			uiplacements.NewTimelineEntry(classApproval, opt.Some(inside)),
+			uiplacements.NewTimelineEntry(classExtInfo, opt.Some(inside)),
+			uiplacements.NewTimelineEntry(classDone, opt.Some(inside)),
+			uiplacements.NewTimelineEntry(classModeChange, opt.Some(outside)),
+		}
+		rec := uiplacements.NewRecommendation(recDigest, recSheet, emptyChoices).
+			WithTimeline(uiplacements.NewTimelineRecommendation(nil, tlDefaults))
+
+		ovSheet := domaintest.Ok(t, uiplacements.RestoreSheet([]uiplacements.Bucket{
+			domaintest.Ok(t, uiplacements.RestoreBucket(
+				uiplacements.NewLocation(globalScope, processRegion),
+				[]uiplacements.Entry{uiplacements.NewEntry(bgID, opt.None[uiplacements.Binding](), uiplacements.NewEntryPresentation(opt.Some(uiplacements.ParseVisibility("hidden")), opt.None[uiplacements.Slot](), opt.None[uiplacements.EntryVariant]()))},
+				nil,
+				uiplacements.NewStyle(opt.None[uiplacements.Limit](), opt.None[uiplacements.Label](), emptyIndent),
+			)),
+		}))
+		globalEntries := make([]uiplacements.TimelineEntry, 0, len(legacySeven)+1)
+		for _, cl := range legacySeven {
+			pos := inside
+			if cl == classSupervision {
+				pos = outside
+			}
+			globalEntries = append(globalEntries, uiplacements.NewTimelineEntry(cl, opt.Some(pos)))
+		}
+		globalEntries = append(globalEntries, uiplacements.NewTimelineEntry(classModeChange, opt.Some(outside)))
+		adoptedTL := domaintest.Ok(t, uiplacements.RestoreTimeline(
+			uiplacements.ParseTimelineAdoption("adopted"),
+			[]uiplacements.TimelineBucket{uiplacements.NewTimelineBucket(globalScope, globalEntries, emptyScene)},
+			nil,
+		))
+		layout := uiplacements.NewLayout(owner, rev, recSheet, ovSheet).WithTimeline(adoptedTL)
+		input := uiplacements.NewPlanInput(webRegular, uiplacements.NewRecommendationSource(), uiplacements.NewPlanView().WithTimeline(), opt.None[uiplacements.TimelinePosition]()).WithCatalog(catalog)
+		plan := readPlan(domaintest.Ok(t, uiplacements.ProjectPlan(layout, rec, released, input)))
+
+		bgKey := domaintest.Ok(t, uiplacements.ParsePlanKey("core/message.process-blocks:core/message.background-activity:visibility"))
+		supKey := domaintest.Ok(t, uiplacements.ParsePlanKey("timeline:supervision:position"))
+		sel := domaintest.Ok(t, uiplacements.NewPlanSelection([]uiplacements.PlanKey{bgKey, supKey}))
+		applied := domaintest.Ok(t, uiplacements.DecidePlan(layout, rec, released,
+			uiplacements.NewApplyPlanRequest(owner, rev, plan.digest, input).WithSelected(sel).WithFreshRevision(fresh)))
+		res := readApplied(applied)
+
+		webTL := timelineCollector{positions: map[uiplacements.TimelineClass]uiplacements.TimelinePosition{}}
+		domaintest.Ok(t, uiplacements.ProjectLayoutTimeline(res.layout, rec, webRegular)).Accept(&webTL)
+		if webTL.positions[classSupervision] != inside {
+			t.Fatalf("web:regular supervision = %+v, want inside (per-class wins over expanded fold)", webTL.positions[classSupervision])
+		}
+		for _, cl := range legacySeven[1:] {
+			if webTL.positions[cl] != outside {
+				t.Fatalf("web:regular %+v = %+v, want outside (moved by expanded fold)", cl, webTL.positions[cl])
+			}
+		}
+	})
+}

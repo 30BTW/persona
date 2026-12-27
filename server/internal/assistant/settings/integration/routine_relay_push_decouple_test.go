@@ -86,6 +86,11 @@ func (h *routineRelayPushHub) Hello(ctx context.Context) (assistant.Hello, error
 	hello, err := h.fleetTestHub.Hello(ctx)
 	hello.DoneDelayMS = 5
 	hello.Notify = assistantwire.NotifyTimings{DoneDelayMS: 5, LongTurnMS: 60_000}
+	hello.UIPlacementsOwner = assistantwire.UIPlacementOwnerRef{
+		Kind:      assistantwire.UIPlacementOwnerKindHubPublic,
+		HubScope:  "example",
+		ManagerID: assistantwire.AssistantID,
+	}
 	return hello, err
 }
 
@@ -471,6 +476,201 @@ func TestRoutineRelayPushDecoupledFromBackgroundFoldAndLayout(t *testing.T) {
 		}
 	}); pushed {
 		t.Fatal("direct PUT routine_relay_push_quiet changed push eligibility")
+	}
+
+	// 4. Timeline takeover, post-takeover fold change, and takeover undo all leave
+	// routine_relay_push_quiet, fold_routine_relay_replies, and push eligibility unchanged.
+	const timelinePath = assistantwire.UIPlacementsPath + "?view=" + assistantwire.CapabilityUIPlacementsEntryPresentationV1 + "&timeline=1"
+	doPlacement := func(svc *assistant.Service, method string, body any) *httptest.ResponseRecorder {
+		var raw string
+		if body != nil {
+			b, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw = string(b)
+		}
+		req := httptest.NewRequest(method, timelinePath, bytes.NewBufferString(raw))
+		if raw != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set(assistantwire.RoleHeader, "full")
+		req.Header.Set(assistantwire.UIPlacementHubHeader, "example")
+		rec := httptest.NewRecorder()
+		svc.ServeHTTP(rec, req)
+		return rec
+	}
+	assertPushFlagsUnchanged := func(step string, wantFold bool) {
+		saved, _ := relayReadStoredProfile(t, st)
+		if saved.RoutineRelayPushQuiet == nil || !*saved.RoutineRelayPushQuiet {
+			t.Fatalf("%s mutated RoutineRelayPushQuiet: %s", step, relayBoolLabel(saved.RoutineRelayPushQuiet))
+		}
+		if saved.FoldRoutineRelayReplies == nil || !*saved.FoldRoutineRelayReplies {
+			t.Fatalf("%s mutated FoldRoutineRelayReplies: %s", step, relayBoolLabel(saved.FoldRoutineRelayReplies))
+		}
+		if saved.MainBackgroundFolded == nil || *saved.MainBackgroundFolded != wantFold {
+			t.Fatalf("%s MainBackgroundFolded = %s, want %v", step, relayBoolLabel(saved.MainBackgroundFolded), wantFold)
+		}
+	}
+
+	// 4a. Take over timeline (seeding from fold=false and moving supervision inside to flip fold -> true in the same batch).
+	var takenRev assistantwire.UIPlacementRevision
+	var owner assistantwire.UIPlacementOwnerRef
+	if pushed := observeRoutineRelayPush(t, st, seed, false, func(svc *assistant.Service, _ *routineRelayPushHub) {
+		getRec := doPlacement(svc, http.MethodGet, nil)
+		if getRec.Code != http.StatusOK {
+			t.Fatalf("GET placements -> %d: %s", getRec.Code, getRec.Body.String())
+		}
+		var state assistantwire.UIPlacementState
+		if err := json.Unmarshal(getRec.Body.Bytes(), &state); err != nil {
+			t.Fatal(err)
+		}
+		owner = state.Layout.Owner
+		// Seed from fold=false via PUT first so a single trailing edit flips derived fold false -> true during takeover.
+		relayPutAssistant(t, svc, `{"main_background_folded":false}`)
+		patchRec := doPlacement(svc, http.MethodPatch, assistantwire.UIPlacementPatch{
+			Owner:    owner,
+			Revision: state.Layout.Revision,
+			Operations: []assistantwire.UIPlacementOp{
+				{
+					Op:                   assistantwire.UIPlacementOpTakeOverTimeline,
+					Revision:             state.Layout.Revision,
+					RecommendationDigest: state.Recommendation.Digest,
+				},
+				{
+					Op:       assistantwire.UIPlacementOpSetTimelinePosition,
+					Scope:    "global",
+					ClassID:  assistantwire.UIPlacementTimelineClassIDSupervision,
+					Position: assistantwire.UIPlacementTimelinePositionInside,
+				},
+			},
+		})
+		if patchRec.Code != http.StatusOK {
+			t.Fatalf("take_over_timeline -> %d: %s", patchRec.Code, patchRec.Body.String())
+		}
+		var receipt assistantwire.UIPlacementReceipt
+		if err := json.Unmarshal(patchRec.Body.Bytes(), &receipt); err != nil {
+			t.Fatal(err)
+		}
+		if receipt.Layout.Timeline == nil || !receipt.Layout.Timeline.Adopted || receipt.ProtectedUndo == nil {
+			t.Fatalf("take_over_timeline receipt missing adopted/protected_undo: %+v", receipt)
+		}
+		takenRev = receipt.Layout.Revision
+		assertPushFlagsUnchanged("take_over_timeline", true)
+	}); pushed {
+		t.Fatal("take_over_timeline changed routine relay push eligibility")
+	}
+
+	// 4b. Undo first takeover -> restores unadopted layout and pre-takeover fold=false without changing push flags or eligibility.
+	if pushed := observeRoutineRelayPush(t, st, seed, false, func(svc *assistant.Service, _ *routineRelayPushHub) {
+		undoRec := doPlacement(svc, http.MethodPatch, assistantwire.UIPlacementPatch{
+			Owner:    owner,
+			Revision: takenRev,
+			Operations: []assistantwire.UIPlacementOp{
+				{Op: assistantwire.UIPlacementOpUndoGroupedAdoption, Revision: takenRev},
+			},
+		})
+		if undoRec.Code != http.StatusOK {
+			t.Fatalf("undo_grouped_adoption -> %d: %s", undoRec.Code, undoRec.Body.String())
+		}
+		var receipt assistantwire.UIPlacementReceipt
+		if err := json.Unmarshal(undoRec.Body.Bytes(), &receipt); err != nil {
+			t.Fatal(err)
+		}
+		if receipt.Layout.Timeline == nil || receipt.Layout.Timeline.Adopted {
+			t.Fatalf("undo_grouped_adoption did not restore unadopted timeline: %+v", receipt.Layout.Timeline)
+		}
+		assertPushFlagsUnchanged("undo_grouped_adoption", false)
+	}); pushed {
+		t.Fatal("undo_grouped_adoption changed routine relay push eligibility")
+	}
+
+	// 4c. Take over again and flip fold after takeover (both via PUT main_background_folded and via timeline edit).
+	if pushed := observeRoutineRelayPush(t, st, seed, false, func(svc *assistant.Service, _ *routineRelayPushHub) {
+		getRec := doPlacement(svc, http.MethodGet, nil)
+		if getRec.Code != http.StatusOK {
+			t.Fatalf("GET placements before re-takeover -> %d: %s", getRec.Code, getRec.Body.String())
+		}
+		var state assistantwire.UIPlacementState
+		if err := json.Unmarshal(getRec.Body.Bytes(), &state); err != nil {
+			t.Fatal(err)
+		}
+		patchRec := doPlacement(svc, http.MethodPatch, assistantwire.UIPlacementPatch{
+			Owner:    state.Layout.Owner,
+			Revision: state.Layout.Revision,
+			Operations: []assistantwire.UIPlacementOp{{
+				Op:                   assistantwire.UIPlacementOpTakeOverTimeline,
+				Revision:             state.Layout.Revision,
+				RecommendationDigest: state.Recommendation.Digest,
+			}},
+		})
+		if patchRec.Code != http.StatusOK {
+			t.Fatalf("second take_over_timeline -> %d: %s", patchRec.Code, patchRec.Body.String())
+		}
+		// Flip fold false -> true via unified legacy PUT on adopted timeline.
+		relayPutAssistant(t, svc, `{"main_background_folded":true}`)
+		assertPushFlagsUnchanged("post-takeover PUT fold=true", true)
+		// Flip fold true -> false via unified legacy PUT on adopted timeline.
+		relayPutAssistant(t, svc, `{"main_background_folded":false}`)
+		assertPushFlagsUnchanged("post-takeover PUT fold=false", false)
+		// Mixed batch [background-activity=hidden, mode_change=inside] and [background-activity=pinned, supervision=inside]
+		// plus undo must keep routine_relay_push_quiet and fold_routine_relay_replies unchanged.
+		curRec := doPlacement(svc, http.MethodGet, nil)
+		if curRec.Code != http.StatusOK {
+			t.Fatalf("GET placements before mixed batch -> %d: %s", curRec.Code, curRec.Body.String())
+		}
+		var curState assistantwire.UIPlacementState
+		if err := json.Unmarshal(curRec.Body.Bytes(), &curState); err != nil {
+			t.Fatal(err)
+		}
+		mixRec := doPlacement(svc, http.MethodPatch, assistantwire.UIPlacementPatch{
+			Owner:    curState.Layout.Owner,
+			Revision: curState.Layout.Revision,
+			PresetID: "compact_focus",
+			Operations: []assistantwire.UIPlacementOp{
+				{
+					Op:                   assistantwire.UIPlacementOpAdoptRecommendation,
+					Revision:             curState.Layout.Revision,
+					RecommendationDigest: curState.Recommendation.Digest,
+					Confirmed: []assistantwire.UIPlacementConfirmation{{
+						Target: assistantwire.UIPlacementTarget{Scope: "global", RegionID: "core/message.process-blocks", ID: "core/message.background-activity"},
+						Leaf:   assistantwire.UIPlacementLeafBinding,
+					}},
+				},
+				{
+					Op:         assistantwire.UIPlacementOpSetVisibility,
+					Target:     &assistantwire.UIPlacementTarget{Scope: "global", RegionID: "core/message.process-blocks", ID: "core/message.background-activity"},
+					Visibility: assistantwire.UIPlacementVisibilityHidden,
+				},
+				{
+					Op:       assistantwire.UIPlacementOpSetTimelinePosition,
+					Scope:    "global",
+					ClassID:  assistantwire.UIPlacementTimelineClassIDModeChange,
+					Position: assistantwire.UIPlacementTimelinePositionInside,
+				},
+			},
+		})
+		if mixRec.Code != http.StatusOK {
+			t.Fatalf("mixed fold+timeline PATCH -> %d: %s", mixRec.Code, mixRec.Body.String())
+		}
+		var mixReceipt assistantwire.UIPlacementReceipt
+		if err := json.Unmarshal(mixRec.Body.Bytes(), &mixReceipt); err != nil {
+			t.Fatal(err)
+		}
+		assertPushFlagsUnchanged("post-takeover mixed fold+timeline PATCH", true)
+		undoMix := doPlacement(svc, http.MethodPatch, assistantwire.UIPlacementPatch{
+			Owner:    curState.Layout.Owner,
+			Revision: mixReceipt.Layout.Revision,
+			Operations: []assistantwire.UIPlacementOp{
+				{Op: assistantwire.UIPlacementOpUndoGroupedAdoption, Revision: mixReceipt.Layout.Revision},
+			},
+		})
+		if undoMix.Code != http.StatusOK {
+			t.Fatalf("undo mixed fold+timeline PATCH -> %d: %s", undoMix.Code, undoMix.Body.String())
+		}
+		assertPushFlagsUnchanged("undo mixed fold+timeline PATCH", false)
+	}); pushed {
+		t.Fatal("post-takeover fold change altered routine relay push eligibility")
 	}
 }
 

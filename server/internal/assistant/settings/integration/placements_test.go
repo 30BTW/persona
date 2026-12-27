@@ -231,3 +231,176 @@ func TestLayoutAutonomousBatchRollback(t *testing.T) {
 		})
 	}
 }
+
+// TestLayoutAdoptedTimelinePersonaSettingsBatchAndRollback exercises the persona_settings batch path when
+// appearance.ui_placements modifies core/message.background-activity alongside another layout leaf and another
+// setting on an adopted timeline with custom timeline positions, verifying full timeline preservation and rollback.
+func TestLayoutAdoptedTimelinePersonaSettingsBatchAndRollback(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	h := &layoutHub{labsTestHub: &labsTestHub{batchTestHub: newBatchTestHub("en", true, assistant.Device{ID: "server", Home: "/srv", Online: true, Reachable: true})}}
+	h.sessions["server"] = []proto.Session{{MachineID: "server", SessionID: "conv1", Assistant: true}}
+	st := &menuMCPStore{labsTestStore: &labsTestStore{durableBatchMemStore: newDurableBatchMemStore()}}
+	seedGuidedOwner(t, st, "conv1")
+	if err := st.PutSetting(ctx, settings.ProfileKey, assistant.Settings{
+		Main: "conv1", PinnedDirectionsMigrated: true, OrchestrationPolicy: "autonomous",
+		MainBackgroundFolded: new(true),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc := assistant.New(assistant.Options{Hub: h, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}, Logf: safeBatchLogf(t)})
+	defer svc.Close()
+
+	const timelinePath = w.UIPlacementsPath + "?view=" + w.CapabilityUIPlacementsEntryPresentationV1 + "&timeline=1"
+	doPlacement := func(method string, body any) *httptest.ResponseRecorder {
+		var raw string
+		if body != nil {
+			b, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw = string(b)
+		}
+		req := httptest.NewRequestWithContext(ctx, method, timelinePath, strings.NewReader(raw))
+		if raw != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set(assistant.RoleHeader, "full")
+		req.Header.Set(w.UIPlacementHubHeader, "example")
+		rec := httptest.NewRecorder()
+		svc.ServeHTTP(rec, req)
+		return rec
+	}
+
+	getRec := doPlacement("GET", nil)
+	if getRec.Code != 200 {
+		t.Fatalf("GET placements -> %d: %s", getRec.Code, getRec.Body.String())
+	}
+	var initState w.UIPlacementState
+	if err := json.Unmarshal(getRec.Body.Bytes(), &initState); err != nil {
+		t.Fatal(err)
+	}
+	takeOverRec := doPlacement("PATCH", w.UIPlacementPatch{
+		Owner:    initState.Layout.Owner,
+		Revision: initState.Layout.Revision,
+		Operations: []w.UIPlacementOp{
+			{Op: w.UIPlacementOpTakeOverTimeline, Revision: initState.Layout.Revision, RecommendationDigest: initState.Recommendation.Digest},
+			{Op: w.UIPlacementOpSetTimelinePosition, Scope: "global", ClassID: w.UIPlacementTimelineClassIDModeChange, Position: w.UIPlacementTimelinePositionInside},
+			{Op: w.UIPlacementOpSetTimelinePosition, Scope: "web:regular", ClassID: w.UIPlacementTimelineClassIDPatrolFollowup, Position: w.UIPlacementTimelinePositionOutside},
+		},
+	})
+	if takeOverRec.Code != 200 {
+		t.Fatalf("take_over_timeline -> %d: %s", takeOverRec.Code, takeOverRec.Body.String())
+	}
+
+	readState := func() w.UIPlacementState {
+		rec := doPlacement("GET", nil)
+		if rec.Code != 200 {
+			t.Fatalf("GET placements -> %d: %s", rec.Code, rec.Body.String())
+		}
+		var state w.UIPlacementState
+		if err := json.Unmarshal(rec.Body.Bytes(), &state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	posOf := func(state w.UIPlacementState, scope w.UIPlacementScope, class w.UIPlacementTimelineClassID) w.UIPlacementTimelinePosition {
+		for _, b := range state.EffectiveTimeline {
+			if b.Scope != scope {
+				continue
+			}
+			for _, e := range b.Entries {
+				if e.ClassID == class {
+					return e.Position
+				}
+			}
+		}
+		return ""
+	}
+	readFold := func() bool {
+		raw, ok := st.Raw(settings.ProfileKey)
+		if !ok {
+			t.Fatal("missing profile row")
+		}
+		var cfg assistant.Settings
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		return cfg.MainBackgroundFolded == nil || *cfg.MainBackgroundFolded
+	}
+	readMirrored := func() *bool {
+		key := "ui_placements/" + string(initState.Layout.Owner.Kind) + "/" + initState.Layout.Owner.HubScope + "/" + initState.Layout.Owner.ManagerID.String()
+		raw, ok := st.Raw(key)
+		if !ok {
+			t.Fatalf("missing layout row %s", key)
+		}
+		var doc struct {
+			Timeline struct {
+				MirroredFold *bool `json:"mirrored_fold"`
+			} `json:"timeline"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc.Timeline.MirroredFold
+	}
+
+	const multiLayoutPatch = `{"operations":[{"op":"set_visibility","target":{"scope":"global","region_id":"core/message.process-blocks","id":"core/message.thinking-block"},"visibility":"hidden"},{"op":"set_visibility","target":{"scope":"global","region_id":"core/message.process-blocks","id":"core/message.background-activity"},"visibility":"pinned"}]}`
+	res := callSettingsTool(ctx, svc, "conv1", map[string]any{
+		"changes": []map[string]any{
+			{"action": "set", "key": settings.UIPlacementsKey, "value": json.RawMessage(multiLayoutPatch)},
+			{"action": "set", "key": "assistant.max_rework_rounds", "value": 4},
+		},
+	})
+	if res.IsError {
+		t.Fatalf("persona_settings batch failed: %s", toolText(res))
+	}
+
+	after := readState()
+	for _, cl := range []w.UIPlacementTimelineClassID{
+		w.UIPlacementTimelineClassIDSupervision, w.UIPlacementTimelineClassIDConversationRelay,
+		w.UIPlacementTimelineClassIDPatrolFollowup, w.UIPlacementTimelineClassIDScheduledTask,
+		w.UIPlacementTimelineClassIDSettledApproval, w.UIPlacementTimelineClassIDExtensionInfo,
+		w.UIPlacementTimelineClassIDTaskDoneNotice,
+	} {
+		if got := posOf(after, "global", cl); got != w.UIPlacementTimelinePositionOutside {
+			t.Fatalf("global %s after batch = %q, want outside", cl, got)
+		}
+	}
+	if got := posOf(after, "global", w.UIPlacementTimelineClassIDModeChange); got != w.UIPlacementTimelinePositionInside {
+		t.Fatalf("global mode_change after batch = %q, want inside", got)
+	}
+	if got := posOf(after, "web:regular", w.UIPlacementTimelineClassIDPatrolFollowup); got != w.UIPlacementTimelinePositionOutside {
+		t.Fatalf("web:regular patrol_followup after batch = %q, want outside", got)
+	}
+	if readFold() {
+		t.Fatal("main_background_folded after batch = true, want false")
+	}
+	if m := readMirrored(); m == nil || *m {
+		t.Fatalf("mirrored_fold after batch = %v, want false", m)
+	}
+
+	// Autonomous rollback restores timeline (7 global classes back to inside, mode_change=inside),
+	// main_background_folded=true, mirrored_fold=true, and max_rework_rounds atomically.
+	var list w.AutonomousAuditList
+	auditRec := layoutAuditRequest(ctx, svc, "GET", "")
+	if json.Unmarshal(auditRec.Body.Bytes(), &list) != nil || len(list.Entries) != 1 || !list.Entries[0].Reversible {
+		t.Fatalf("missing reversible audit: %s", auditRec.Body)
+	}
+	if rb := layoutAuditRequest(ctx, svc, "POST", "/"+string(list.Entries[0].ID)+"/rollback"); rb.Code != 200 {
+		t.Fatalf("rollback failed: %d %s", rb.Code, rb.Body)
+	}
+	restored := readState()
+	if got := posOf(restored, "global", w.UIPlacementTimelineClassIDSupervision); got != w.UIPlacementTimelinePositionInside {
+		t.Fatalf("global supervision after rollback = %q, want inside", got)
+	}
+	if got := posOf(restored, "global", w.UIPlacementTimelineClassIDModeChange); got != w.UIPlacementTimelinePositionInside {
+		t.Fatalf("global mode_change after rollback = %q, want inside", got)
+	}
+	if !readFold() {
+		t.Fatal("main_background_folded after rollback = false, want true")
+	}
+	if m := readMirrored(); m == nil || !*m {
+		t.Fatalf("mirrored_fold after rollback = %v, want true", m)
+	}
+}

@@ -30,6 +30,9 @@ type storedProtectedUndo struct {
 	Previous          json.RawMessage                   `json:"previous"`
 	// TimelineOnly marks an adoption that touched no legacy background leaf, so its undo bypasses the profile bridge.
 	TimelineOnly bool `json:"timeline_only,omitempty"`
+	// PreviousFold records the public owner's legacy fold boolean before first timeline takeover so undoing
+	// takeover restores both the unadopted layout image and the original fold value together.
+	PreviousFold *bool `json:"previous_fold,omitempty"`
 }
 
 type storedBucket struct {

@@ -49,8 +49,7 @@ func TestUnimplementedContractOperationsAndResolvedQueryAreRejected(t *testing.T
 		t.Fatalf("GET uninjected ?resolved=web code = %q, want %q", uninjectedErr.Code, assistantwire.CodeUIPlacementsUnavailable)
 	}
 
-	// Without a real PlanCatalogSource injected, apply_plan fails closed with 503 ui_placements_unavailable;
-	// take_over_timeline stays rejected before server implementation, alone or mixed.
+	// Without a real PlanCatalogSource injected, apply_plan fails closed with 503 ui_placements_unavailable.
 	limit := 2
 	cases := []struct {
 		name       string
@@ -92,37 +91,6 @@ func TestUnimplementedContractOperationsAndResolvedQueryAreRejected(t *testing.T
 			},
 			wantStatus: http.StatusServiceUnavailable,
 			wantCode:   assistantwire.CodeUIPlacementsUnavailable,
-			wantReread: false,
-		},
-		{
-			name: "take_over_timeline_only",
-			ops: []assistantwire.UIPlacementOp{{
-				Op:                   assistantwire.UIPlacementOpTakeOverTimeline,
-				Revision:             initial.Layout.Revision,
-				RecommendationDigest: initial.Recommendation.Digest,
-				KeepInactiveChoices:  true,
-			}},
-			wantStatus: http.StatusBadRequest,
-			wantCode:   string(assistantwire.UIPlacementRejectCodeUnknownOperation),
-			wantReread: false,
-		},
-		{
-			name: "take_over_timeline_followed_by_timeline_edit",
-			ops: []assistantwire.UIPlacementOp{
-				{
-					Op:                   assistantwire.UIPlacementOpTakeOverTimeline,
-					Revision:             initial.Layout.Revision,
-					RecommendationDigest: initial.Recommendation.Digest,
-				},
-				{
-					Op:       assistantwire.UIPlacementOpSetTimelinePosition,
-					Scope:    "global",
-					ClassID:  assistantwire.UIPlacementTimelineClassIDSupervision,
-					Position: assistantwire.UIPlacementTimelinePositionOutside,
-				},
-			},
-			wantStatus: http.StatusBadRequest,
-			wantCode:   string(assistantwire.UIPlacementRejectCodeUnknownOperation),
 			wantReread: false,
 		},
 	}

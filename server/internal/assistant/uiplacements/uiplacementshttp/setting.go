@@ -64,29 +64,47 @@ func (s Setting) Available(ctx context.Context) bool {
 	return st != nil
 }
 
-func (s Setting) read(ctx context.Context) (w.UIPlacementState, json.RawMessage, error) {
+func (s Setting) read(ctx context.Context) (w.UIPlacementState, json.RawMessage, json.RawMessage, bool, bool, error) {
 	owner, st := s.source(ctx)
 	if st == nil {
-		return w.UIPlacementState{}, nil, ErrUnavailable
+		return w.UIPlacementState{}, nil, nil, true, false, ErrUnavailable
 	}
 	var raw json.RawMessage
 	found, err := st.Setting(ctx, settingKey(owner), &raw)
 	if err != nil {
-		return w.UIPlacementState{}, nil, err
+		return w.UIPlacementState{}, nil, nil, true, false, err
 	}
 	if !found {
 		// Preview the same initial state as the apps without committing a row before approval.
 		initial, err := uiplacementsadapt.Initialize(uiplacementsadapt.Record{}, owner, "initial", UpgradeBaseline())
 		if err != nil {
-			return w.UIPlacementState{}, nil, err
+			return w.UIPlacementState{}, nil, nil, true, false, err
 		}
 		raw = initial.Stored
 	}
-	state, err := readPresentation(raw)
+	profileFold := true
+	if s.backgroundActivity != nil {
+		if folded, foldErr := s.backgroundActivity.Folded(ctx); foldErr == nil {
+			profileFold = folded
+		}
+	}
+	view := presentationPlacementView()
+	reconciled, effectiveFold, adopted, err := reconcileReadWithFold(raw, view, profileFold)
+	if err != nil {
+		return w.UIPlacementState{}, nil, nil, true, false, err
+	}
+	workingRaw := raw
+	if reconciled.TimelineDiverged {
+		workingRaw = reconciled.Stored
+	}
+	state, err := readPresentation(workingRaw)
 	if err == nil && state.Layout.Owner != owner {
 		err = errLayoutChanged
 	}
-	return state, raw, err
+	if err == nil && (adopted || s.backgroundActivity != nil) {
+		ReconcileBackgroundActivityState(&state, effectiveFold)
+	}
+	return state, raw, workingRaw, effectiveFold, adopted, err
 }
 
 func readPresentation(raw json.RawMessage) (w.UIPlacementState, error) {
@@ -125,11 +143,14 @@ type proposal struct {
 	// derives explicit-leaf intent from them; a target-less restore carries no ops and relies on the committed
 	// before/after visibility diff instead.
 	backgroundOps []w.UIPlacementOp
+	// targetFold carries the derived fold boolean to commit alongside the layout row when the timeline is adopted.
+	targetFold *bool
+	adopted    bool
 }
 
 // Prepare validates the entire edit in memory. A nil proposal means no visible change.
 func (s Setting) Prepare(ctx context.Context, action string, value json.RawMessage) (*proposal, error) {
-	state, raw, err := s.read(ctx)
+	state, raw, workingRaw, _, adopted, err := s.read(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +158,7 @@ func (s Setting) Prepare(ctx context.Context, action string, value json.RawMessa
 	if err != nil || len(ops) == 0 && restore == nil {
 		return nil, err
 	}
-	p := &proposal{setting: s, owner: state.Layout.Owner, base: state.Layout.Revision, undo: undoLayout{Nonce: newRevision(), Previous: raw}}
+	p := &proposal{setting: s, owner: state.Layout.Owner, base: state.Layout.Revision, undo: undoLayout{Nonce: newRevision(), Previous: raw}, adopted: adopted}
 	if restore != nil {
 		p.scopes = restore.Scopes
 	} else {
@@ -145,6 +166,7 @@ func (s Setting) Prepare(ctx context.Context, action string, value json.RawMessa
 	}
 	p.undo.Scopes = p.scopes
 	p.next = p.undo.revision()
+	view := presentationPlacementView()
 	if restore != nil {
 		if restore.revision() != p.base {
 			return nil, errLayoutChanged
@@ -154,9 +176,22 @@ func (s Setting) Prepare(ctx context.Context, action string, value json.RawMessa
 			return nil, err
 		}
 		p.stored = rebound.Stored
+		restoredRec, err := uiplacementsadapt.DerivedTimelineRecord(view.record(p.stored), timelineRecommendationForView(view))
+		if err != nil {
+			return nil, err
+		}
+		if restoredRec.TimelineAdopted {
+			p.adopted = true
+			p.targetFold = restoredRec.TargetFold
+			p.stored = restoredRec.Stored
+		}
 	} else {
 		req := w.UIPlacementPatch{Owner: p.owner, Revision: p.base, Operations: ops}
-		result, err := uiplacementsadapt.Patch(uiplacementsadapt.Record{Stored: raw, EntryPresentation: true, ComposerSlots: true}, state.Recommendation, req, p.next)
+		rec := state.Recommendation
+		if adopted && rec.Timeline == nil {
+			rec.Timeline = timelineRecommendationForView(view).Timeline
+		}
+		result, err := uiplacementsadapt.Patch(uiplacementsadapt.Record{Stored: workingRaw, EntryPresentation: true, ComposerSlots: true}, rec, req, p.next)
 		if err != nil {
 			return nil, err
 		}
@@ -165,9 +200,12 @@ func (s Setting) Prepare(ctx context.Context, action string, value json.RawMessa
 		}
 		p.stored = result.Stored
 		p.backgroundOps = ops
-	}
-	if err != nil {
-		return nil, err
+		p.targetFold = result.TargetFold
+		for _, scope := range result.Scopes {
+			if scope != "" && !slices.Contains(p.scopes, scope) {
+				p.scopes = append(p.scopes, scope)
+			}
+		}
 	}
 	if len(p.stored) > maxRecordBytes {
 		return nil, errRecordTooLarge
@@ -179,13 +217,8 @@ func (s Setting) Prepare(ctx context.Context, action string, value json.RawMessa
 	if after.Layout.Owner != p.owner {
 		return nil, errLayoutChanged
 	}
-	// Diff against the same canonical projection Get returns, not the raw stored row. The canonical bool can have
-	// changed out of band (the dedicated main_background_folded setting writes only the profile), leaving the stored
-	// leaf stale. Without this overlay an explicit toggle equal to that stale stored value produced an empty diff and
-	// was swallowed as "unchanged", so the canonical value never converged. Reconciliation mutates only this read
-	// projection; p.undo.Previous still holds the true stored bytes for restore.
-	if s.backgroundActivity != nil {
-		_ = s.backgroundActivity.Reconcile(ctx, &state)
+	if p.targetFold != nil {
+		ReconcileBackgroundActivityState(&after, *p.targetFold)
 	}
 	if s.bots.now() { // on both sides, so that hiding a section shown by default is a change
 		showBots(&state)
@@ -248,8 +281,14 @@ func (s Setting) StorageKey(ctx context.Context) string {
 
 // BackgroundFold includes the linked profile change in the same transaction as the layout.
 func (p *proposal) BackgroundFold() (bool, bool) {
+	if p.setting.backgroundActivity == nil {
+		return false, false
+	}
+	if p.targetFold != nil {
+		return *p.targetFold, true
+	}
 	target, sync := backgroundCommittedSync(p.undo.Previous, p.stored, presentationPlacementView(), p.backgroundOps)
-	if !sync || p.setting.backgroundActivity == nil {
+	if !sync {
 		return false, false
 	}
 	return BackgroundActivityFolded(target)
@@ -263,13 +302,64 @@ func (p *proposal) Stage(ctx context.Context, stage func(string, json.RawMessage
 	return stage(settingKey(p.owner), p.undo.Previous, p.stored)
 }
 
-// Apply compares the approved revision under the same row lock as HTTP edits.
+// Apply compares the approved revision and commits the layout row (plus the linked profile fold when needed) in one
+// CompareSettingsRevisions transaction. Notifications run only after that transaction commits.
 func (p *proposal) Apply(ctx context.Context) (string, error) {
 	st := p.setting.store()
 	if st == nil || p.setting.hello(ctx).UIPlacementsOwner != p.owner {
 		return "", errLayoutChanged
 	}
-	_, err := st.UpdateSetting(ctx, settingKey(p.owner), func(current json.RawMessage) (json.RawMessage, error) {
+	targetFold, writeFold := p.BackgroundFold()
+	layoutKey := settingKey(p.owner)
+	if checked, ok := st.(checkedSettingsStore); ok {
+		for attempt := 1; ; attempt++ {
+			var currentLayout, profileRaw json.RawMessage
+			readMap := map[string]any{layoutKey: &currentLayout}
+			if writeFold && p.setting.backgroundActivity != nil {
+				readMap[backgroundActivityProfileKey] = &profileRaw
+			}
+			revisions, err := checked.SettingsWithRevisions(ctx, readMap)
+			if err != nil {
+				return "", err
+			}
+			if !(len(currentLayout) == 0 && p.base == "initial" || slices.Equal(currentLayout, p.undo.Previous)) {
+				return "", errLayoutChanged
+			}
+			values := map[string]any{layoutKey: p.stored}
+			expected := map[string]int64{layoutKey: revisions[layoutKey]}
+			profileWritten := false
+			if writeFold && p.setting.backgroundActivity != nil {
+				expected[backgroundActivityProfileKey] = revisions[backgroundActivityProfileKey]
+				if !p.adopted || BackgroundFoldedFromProfileJSON(profileRaw) != targetFold {
+					nextProfile, err := mergeBackgroundActivityFold(profileRaw, targetFold)
+					if err != nil {
+						return "", err
+					}
+					values[backgroundActivityProfileKey] = nextProfile
+					profileWritten = true
+				}
+			}
+			_, saved, err := checked.CompareSettingsRevisions(ctx, expected, values)
+			if err != nil {
+				return "", err
+			}
+			if !saved {
+				if attempt >= backgroundPatchAttempts {
+					return "", errLayoutChanged
+				}
+				continue
+			}
+			if profileWritten {
+				p.setting.backgroundActivity.profileCommitted(ctx)
+			}
+			p.Publish(ctx)
+			return "Interface Layout saved.", nil
+		}
+	}
+	if writeFold && p.setting.backgroundActivity != nil {
+		return "", errors.New("layout and profile changes require atomic settings storage")
+	}
+	_, err := st.UpdateSetting(ctx, layoutKey, func(current json.RawMessage) (json.RawMessage, error) {
 		if len(current) == 0 && p.base == "initial" || slices.Equal(current, p.undo.Previous) {
 			return p.stored, nil
 		}
@@ -278,31 +368,8 @@ func (p *proposal) Apply(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Converge the canonical fold bool from the committed result before broadcasting, so a failed canonical write
-	// is reported to the caller instead of leaving the two surfaces divergent.
-	if err := p.syncBackgroundActivity(ctx); err != nil {
-		return "", err
-	}
 	p.Publish(ctx)
 	return "Interface Layout saved.", nil
-}
-
-// syncBackgroundActivity mirrors the HTTP route's committed-result sync for persona_settings set/reset/restore. The
-// shared scope-aware decision diffs the restored/edited row against the previous image across every scope, so a
-// target-less restore that only brings back a legacy narrower override converges the canonical fold bool; an explicit
-// leaf operation always wins; unrelated layout edits leave a fold value changed from the canonical settings key
-// untouched.
-func (p *proposal) syncBackgroundActivity(ctx context.Context) error {
-	b := p.setting.backgroundActivity
-	if b == nil {
-		return nil
-	}
-	view := presentationPlacementView()
-	target, sync := backgroundCommittedSync(p.undo.Previous, p.stored, view, p.backgroundOps)
-	if !sync {
-		return nil
-	}
-	return b.SetVisibility(ctx, target)
 }
 
 // Publish invalidates affected scopes only after a successful commit.

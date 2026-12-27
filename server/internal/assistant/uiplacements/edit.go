@@ -146,6 +146,9 @@ func Decide(current Layout, recommendation Recommendation, batch Batch, fresh Re
 	if len(batch.commands) == 0 {
 		return out.Err(bad("operations"))
 	}
+	if failure := validateTimelineBatch(batch.commands); failure != nil {
+		return out.Err(failure)
+	}
 	next := current
 	for _, command := range batch.commands {
 		if command == nil {

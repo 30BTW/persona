@@ -492,8 +492,10 @@ func TestPlanHTTPNegotiatedViewIsolationAndRejections(t *testing.T) {
 func TestPlanHTTPCompactFocusPostTakeoverTimelineChangesAndUndo(t *testing.T) {
 	store := &platformtest.MemStore{}
 	bridgeWriteCalls := 0
+	// Five of the seven historical fold classes remain inside in the seeded adopted timeline below,
+	// so the derived mirrored fold is true.
 	bridge := NewBackgroundActivityBridge(
-		func(context.Context) (bool, error) { return false, nil },
+		func(context.Context) (bool, error) { return true, nil },
 		func(context.Context, bool) error { bridgeWriteCalls++; return nil },
 	)
 	var events []assistantwire.UIPlacementInvalidation

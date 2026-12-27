@@ -34,7 +34,7 @@ func TestRecordPlanProtectedUndoActualScopesAndNoOp(t *testing.T) {
 			Previous:          json.RawMessage(`{"revision":"rev-0"}`),
 		}
 		stored := storedLayout{Revision: "rev-1", ProtectedUndo: existing}
-		if err := recordPlanProtectedUndo(&stored, previous, []assistantwire.UIPlacementScope{"web:regular"}, "compact_focus", false, false, "rev-2"); err != nil {
+		if err := recordPlanProtectedUndo(&stored, previous, []assistantwire.UIPlacementScope{"web:regular"}, "compact_focus", false, false, "rev-2", nil); err != nil {
 			t.Fatal(err)
 		}
 		if stored.ProtectedUndo != existing {
@@ -42,7 +42,7 @@ func TestRecordPlanProtectedUndoActualScopesAndNoOp(t *testing.T) {
 		}
 
 		emptyStored := storedLayout{Revision: "rev-1"}
-		if err := recordPlanProtectedUndo(&emptyStored, previous, nil, "compact_focus", false, true, "rev-2"); err != nil {
+		if err := recordPlanProtectedUndo(&emptyStored, previous, nil, "compact_focus", false, true, "rev-2", nil); err != nil {
 			t.Fatal(err)
 		}
 		if emptyStored.ProtectedUndo != nil {
@@ -53,11 +53,14 @@ func TestRecordPlanProtectedUndoActualScopesAndNoOp(t *testing.T) {
 	t.Run("actual change records single-slot undo with actual written scopes and strips nested marker", func(t *testing.T) {
 		stored := storedLayout{Revision: "rev-2"}
 		actualScopes := []assistantwire.UIPlacementScope{"web:regular", "global"}
-		if err := recordPlanProtectedUndo(&stored, previous, actualScopes, "compact_focus", false, true, "rev-2"); err != nil {
+		if err := recordPlanProtectedUndo(&stored, previous, actualScopes, "compact_focus", false, true, "rev-2", nil); err != nil {
 			t.Fatal(err)
 		}
 		if stored.ProtectedUndo == nil {
 			t.Fatalf("expected protected_undo marker")
+		}
+		if stored.ProtectedUndo.PreviousFold != nil {
+			t.Fatalf("plan without fold write must not record PreviousFold, got %v", *stored.ProtectedUndo.PreviousFold)
 		}
 		if stored.ProtectedUndo.CommittedRevision != "rev-2" || stored.ProtectedUndo.PresetID != "compact_focus" {
 			t.Fatalf("unexpected marker metadata: %+v", stored.ProtectedUndo)
@@ -74,6 +77,17 @@ func TestRecordPlanProtectedUndoActualScopesAndNoOp(t *testing.T) {
 		}
 		if string(captured["future_field"]) != `"preserve-me"` {
 			t.Fatalf("captured pre-image lost unknown field: %s", string(captured["future_field"]))
+		}
+	})
+
+	t.Run("fold-writing plan preserves PreviousFold for atomic undo", func(t *testing.T) {
+		prev := false
+		stored := storedLayout{Revision: "rev-2"}
+		if err := recordPlanProtectedUndo(&stored, previous, []assistantwire.UIPlacementScope{"global"}, "compact_focus", false, true, "rev-2", &prev); err != nil {
+			t.Fatal(err)
+		}
+		if stored.ProtectedUndo == nil || stored.ProtectedUndo.PreviousFold == nil || *stored.ProtectedUndo.PreviousFold {
+			t.Fatalf("expected PreviousFold=false on fold-writing plan marker, got %+v", stored.ProtectedUndo)
 		}
 	})
 }

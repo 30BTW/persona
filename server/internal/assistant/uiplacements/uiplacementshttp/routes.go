@@ -79,6 +79,7 @@ func WithCapabilities(caps []string, store Store, released uiplacementsadapt.Rel
 		assistantwire.CapabilityUIPlacementsV1,
 		assistantwire.CapabilityUIPlacementsEntryPresentationV1,
 		assistantwire.CapabilityUIPlacementsTimelineV1,
+		assistantwire.CapabilityUIPlacementsTimelineV2,
 		assistantwire.CapabilityUIPlacementsComposerSlotsV1,
 	)
 	if released != nil {
@@ -386,21 +387,37 @@ func (h handler) get(w http.ResponseWriter, r *http.Request, st Store, owner ass
 		unavailable(w)
 		return
 	}
+	readRecord := view.record(stored)
+	var effectiveFold *bool
+	if owner.Kind == assistantwire.UIPlacementOwnerKindHubPublic {
+		profileFold := true
+		if h.backgroundActivity != nil {
+			if folded, foldErr := h.backgroundActivity.Folded(ctx); foldErr == nil {
+				profileFold = folded
+			}
+		}
+		if reconciled, resolvedFold, adopted, recErr := reconcileReadWithFold(stored, view, profileFold); recErr == nil {
+			readRecord = reconciled
+			if adopted || h.backgroundActivity != nil {
+				f := resolvedFold
+				effectiveFold = &f
+			}
+		}
+	}
 	var state assistantwire.UIPlacementState
 	if view.resolvedHost != "" {
-		state, err = uiplacementsadapt.ReadResolved(view.record(stored), view.recommendation, view.resolvedHost, h.released)
+		state, err = uiplacementsadapt.ReadResolved(readRecord, view.recommendation, view.resolvedHost, h.released)
 	} else {
-		state, err = uiplacementsadapt.Read(view.record(stored), view.recommendation)
+		state, err = uiplacementsadapt.Read(readRecord, view.recommendation)
 	}
 	if err != nil || state.Layout.Owner != owner {
 		unavailable(w)
 		return
 	}
-	// The canonical fold bool wins on every read (legacy and negotiated presentation views), so historical rows and
-	// rows edited from another side converge. A canonical read failure leaves the stored projection usable; the
-	// settings layer serves its last-good value.
-	if h.backgroundActivity != nil && owner.Kind == assistantwire.UIPlacementOwnerKindHubPublic {
-		_ = h.backgroundActivity.Reconcile(ctx, &state)
+	// Before takeover the canonical fold bool wins; after takeover the derived timeline fold wins (with rollback
+	// reconciliation already applied above). A canonical read failure leaves the stored projection usable.
+	if effectiveFold != nil {
+		ReconcileBackgroundActivityState(&state, *effectiveFold)
 	}
 	if owner.Kind == assistantwire.UIPlacementOwnerKindHubPublic && h.bots.now() {
 		showBots(&state)
@@ -477,9 +494,10 @@ func (h handler) patch(w http.ResponseWriter, r *http.Request, st Store, owner a
 			// Capture the pre-commit row bytes the adapter patches, so the post-commit sync can diff every scope
 			// (including legacy narrower sheets) and tell a leaf move (clear/adopt/undo) from an unrelated edit.
 			beforeRaw = append(json.RawMessage(nil), current...)
+			beforeAdopted := owner.Kind == assistantwire.UIPlacementOwnerKindHubPublic && timelineIsAdopted(current)
 			record := view.record(current)
 			record.TimelineFold = timelineFold
-			update, err := uiplacementsadapt.Patch(record, view.recommendation, req, newRevision())
+			update, err := uiplacementsadapt.Patch(record, recommendationWithTimeline(view, beforeAdopted), req, newRevision())
 			if err != nil {
 				return nil, err
 			}
@@ -502,28 +520,33 @@ func (h handler) patch(w http.ResponseWriter, r *http.Request, st Store, owner a
 		if len(scopes) == 0 {
 			scopes = changedScopes(req.Operations)
 		}
-		// Converge the canonical profile bool with the committed placement leaf on both wire views. The placement
-		// row remains the generic layout/revision record; read-side reconciliation makes the bool authoritative.
-		//
-		// Sync from the committed before/after rows rather than the request op: clear_override, adopt_recommendation
-		// and undo_grouped_adoption do not carry the final visibility, and the adapter resolves it. The diff covers
-		// every scope so a move confined to a legacy narrower sheet is not missed. An explicit leaf set always
-		// expresses intent (including a same-value rewrite that must win over an out-of-band canonical change); every
-		// other batch syncs only when a committed leaf actually moved, so an unrelated layout edit never clobbers a
-		// fold value changed from another surface.
+		// Converge the canonical profile bool with the committed placement leaf on both wire views. After timeline
+		// takeover (or when undoing first takeover), result.TargetFold is derived once from the final timeline and
+		// synced only when the effective fold actually changed. Before takeover, sync from the committed before/after
+		// rows rather than the request op: clear_override, adopt_recommendation and undo_grouped_adoption do not carry
+		// the final visibility, and the adapter resolves it.
 		if h.backgroundActivity != nil && owner.Kind == assistantwire.UIPlacementOwnerKindHubPublic && !result.TimelineOnly {
-			targetVis, sync := backgroundCommittedSync(beforeRaw, result.Stored, view, req.Operations)
-			requestedVis, explicitSet := backgroundActivityVisibility(req.Operations)
-			if sync {
-				if err := h.backgroundActivity.SetVisibility(r.Context(), targetVis); err != nil {
-					unavailable(w)
-					return
+			if result.TargetFold != nil {
+				if result.FoldChanged {
+					if err := h.backgroundActivity.SetVisibility(r.Context(), BackgroundActivityVisibility(*result.TargetFold)); err != nil {
+						unavailable(w)
+						return
+					}
 				}
-			} else if explicitSet {
-				// Projection unreadable but the validated request carries the value; preserve the direct-write seam.
-				if err := h.backgroundActivity.SetVisibility(r.Context(), requestedVis); err != nil {
-					unavailable(w)
-					return
+			} else {
+				targetVis, sync := backgroundCommittedSync(beforeRaw, result.Stored, view, req.Operations)
+				requestedVis, explicitSet := backgroundActivityVisibility(req.Operations)
+				if sync {
+					if err := h.backgroundActivity.SetVisibility(r.Context(), targetVis); err != nil {
+						unavailable(w)
+						return
+					}
+				} else if explicitSet {
+					// Projection unreadable but the validated request carries the value; preserve the direct-write seam.
+					if err := h.backgroundActivity.SetVisibility(r.Context(), requestedVis); err != nil {
+						unavailable(w)
+						return
+					}
 				}
 			}
 		}

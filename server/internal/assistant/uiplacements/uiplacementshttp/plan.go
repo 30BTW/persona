@@ -79,15 +79,29 @@ func (h handler) servePlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	record := view.record(stored)
-	record.BotsListed = h.bots.now()
+	profileFold := true
 	if h.backgroundActivity != nil {
 		folded, foldErr := h.backgroundActivity.Folded(ctx)
 		if foldErr != nil {
 			unavailable(w)
 			return
 		}
-		record.TimelineFold = &folded
+		profileFold = folded
+	}
+	reconciled, effectiveFold, adopted, err := reconcileReadWithFold(stored, view, profileFold)
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	workingRaw := stored
+	if reconciled.TimelineDiverged {
+		workingRaw = reconciled.Stored
+	}
+	record := view.record(workingRaw)
+	record.BotsListed = h.bots.now()
+	if h.backgroundActivity != nil || adopted {
+		f := effectiveFold
+		record.TimelineFold = &f
 	}
 	plan, rej, err := uiplacementsadapt.Plan(record, view.recommendation, h.released, h.resolvedPlanCatalog(), scope, source)
 	if err != nil {
@@ -240,10 +254,25 @@ func (h handler) patchApplyPlan(w http.ResponseWriter, r *http.Request, st Store
 			result.Rejection = &assistantwire.UIPlacementRejection{Code: assistantwire.UIPlacementRejectCodeRevisionConflict, Reread: true}
 		default:
 			beforeRaw = append(json.RawMessage(nil), current...)
-			record := view.record(current)
-			record.TimelineFold = legacyFold
+			profileFold := true
+			if legacyFold != nil {
+				profileFold = *legacyFold
+			}
+			reconciled, effectiveFold, adopted, recErr := reconcileReadWithFold(current, view, profileFold)
+			if recErr != nil {
+				return nil, recErr
+			}
+			workingRaw := current
+			if reconciled.TimelineDiverged {
+				workingRaw = reconciled.Stored
+			}
+			record := view.record(workingRaw)
+			if legacyFold != nil || adopted {
+				f := effectiveFold
+				record.TimelineFold = &f
+			}
 			record.BotsListed = owner.Kind == assistantwire.UIPlacementOwnerKindHubPublic && h.bots.now()
-			update, applyErr := uiplacementsadapt.ApplyPlan(record, view.recommendation, h.released, h.resolvedPlanCatalog(), req, newRevision())
+			update, applyErr := uiplacementsadapt.ApplyPlan(record, recommendationWithTimeline(view, adopted), h.released, h.resolvedPlanCatalog(), req, newRevision())
 			if applyErr != nil {
 				return nil, applyErr
 			}
@@ -268,7 +297,14 @@ func (h handler) patchApplyPlan(w http.ResponseWriter, r *http.Request, st Store
 			return
 		}
 		if h.backgroundActivity != nil && owner.Kind == assistantwire.UIPlacementOwnerKindHubPublic && !result.TimelineOnly {
-			if targetVis, sync := applyPlanBackgroundSync(beforeRaw, result.Stored, view, req.Operations); sync {
+			if result.TargetFold != nil {
+				if legacyFold == nil || *result.TargetFold != *legacyFold {
+					if syncErr := h.backgroundActivity.SetVisibility(ctx, BackgroundActivityVisibility(*result.TargetFold)); syncErr != nil {
+						unavailable(w)
+						return
+					}
+				}
+			} else if targetVis, sync := applyPlanBackgroundSync(beforeRaw, result.Stored, view, req.Operations); sync {
 				if syncErr := h.backgroundActivity.SetVisibility(ctx, targetVis); syncErr != nil {
 					unavailable(w)
 					return
@@ -287,8 +323,12 @@ func (h handler) patchApplyPlan(w http.ResponseWriter, r *http.Request, st Store
 func (h handler) patchApplyPlanChecked(w http.ResponseWriter, ctx context.Context, st checkedSettingsStore, owner assistantwire.UIPlacementOwnerRef, view placementView, req assistantwire.UIPlacementPatch) {
 	layoutKey := settingKey(owner)
 	for attempt := 1; ; attempt++ {
-		var beforeRaw json.RawMessage
-		revisions, err := st.SettingsWithRevisions(ctx, map[string]any{layoutKey: &beforeRaw})
+		var beforeRaw, profileRaw json.RawMessage
+		readMap := map[string]any{layoutKey: &beforeRaw}
+		if h.backgroundActivity != nil {
+			readMap[backgroundActivityProfileKey] = &profileRaw
+		}
+		revisions, err := st.SettingsWithRevisions(ctx, readMap)
 		if err != nil {
 			unavailable(w)
 			return
@@ -302,23 +342,24 @@ func (h handler) patchApplyPlanChecked(w http.ResponseWriter, ctx context.Contex
 			return
 		}
 
-		var legacyFold *bool
-		var profileRaw json.RawMessage
-		var profileRevisions map[string]int64
-		if h.backgroundActivity != nil {
-			profileRevisions, err = st.SettingsWithRevisions(ctx, map[string]any{backgroundActivityProfileKey: &profileRaw})
-			if err != nil {
-				unavailable(w)
-				return
-			}
-			folded := BackgroundFoldedFromProfileJSON(profileRaw)
-			legacyFold = &folded
+		profileFold := BackgroundFoldedFromProfileJSON(profileRaw)
+		reconciled, effectiveFold, beforeAdopted, err := reconcileReadWithFold(beforeRaw, view, profileFold)
+		if err != nil {
+			unavailable(w)
+			return
+		}
+		workingRaw := beforeRaw
+		if reconciled.TimelineDiverged {
+			workingRaw = reconciled.Stored
 		}
 
-		record := view.record(beforeRaw)
-		record.TimelineFold = legacyFold
+		record := view.record(workingRaw)
+		if h.backgroundActivity != nil || beforeAdopted {
+			f := effectiveFold
+			record.TimelineFold = &f
+		}
 		record.BotsListed = owner.Kind == assistantwire.UIPlacementOwnerKindHubPublic && h.bots.now()
-		update, err := uiplacementsadapt.ApplyPlan(record, view.recommendation, h.released, h.resolvedPlanCatalog(), req, newRevision())
+		update, err := uiplacementsadapt.ApplyPlan(record, recommendationWithTimeline(view, beforeAdopted), h.released, h.resolvedPlanCatalog(), req, newRevision())
 		if err != nil {
 			unavailable(w)
 			return
@@ -339,22 +380,40 @@ func (h handler) patchApplyPlanChecked(w http.ResponseWriter, ctx context.Contex
 		values := map[string]any{layoutKey: update.Stored}
 		expected := map[string]int64{layoutKey: revisions[layoutKey]}
 		writeFold := false
-		if !update.TimelineOnly && h.backgroundActivity != nil {
-			if targetVis, sync := applyPlanBackgroundSync(beforeRaw, update.Stored, view, req.Operations); sync {
-				folded, supported := BackgroundActivityFolded(targetVis)
-				if !supported {
-					unavailable(w)
-					return
+		var writeFoldValue bool
+		if h.backgroundActivity != nil {
+			if beforeAdopted {
+				targetFold := update.TargetFold
+				if targetFold == nil {
+					targetFold = reconciled.TargetFold
 				}
-				nextProfile, mergeErr := mergeBackgroundActivityFold(profileRaw, folded)
-				if mergeErr != nil {
-					unavailable(w)
-					return
+				if targetFold != nil {
+					expected[backgroundActivityProfileKey] = revisions[backgroundActivityProfileKey]
+					if *targetFold != profileFold {
+						writeFold = true
+						writeFoldValue = *targetFold
+					}
 				}
-				values[backgroundActivityProfileKey] = nextProfile
-				expected[backgroundActivityProfileKey] = profileRevisions[backgroundActivityProfileKey]
-				writeFold = true
+			} else if !update.TimelineOnly {
+				if targetVis, sync := applyPlanBackgroundSync(beforeRaw, update.Stored, view, req.Operations); sync {
+					folded, supported := BackgroundActivityFolded(targetVis)
+					if !supported {
+						unavailable(w)
+						return
+					}
+					expected[backgroundActivityProfileKey] = revisions[backgroundActivityProfileKey]
+					writeFold = true
+					writeFoldValue = folded
+				}
 			}
+		}
+		if writeFold {
+			nextProfile, mergeErr := mergeBackgroundActivityFold(profileRaw, writeFoldValue)
+			if mergeErr != nil {
+				unavailable(w)
+				return
+			}
+			values[backgroundActivityProfileKey] = nextProfile
 		}
 
 		_, saved, err := st.CompareSettingsRevisions(ctx, expected, values)

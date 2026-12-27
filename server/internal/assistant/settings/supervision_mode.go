@@ -67,6 +67,7 @@ type PreparedReversible[S any] struct {
 	current     func(S) any
 	assign      func(*S) error
 	applied     string
+	customSave  func(context.Context) (string, error)
 	afterSave   func(context.Context)
 	restoreArgs json.RawMessage
 }
@@ -118,6 +119,11 @@ func (r *PreparedReversible[S]) Assign() func(*S) error { return r.assign }
 
 // Applied returns the applied confirmation text.
 func (r *PreparedReversible[S]) Applied() string { return r.applied }
+
+// CustomSave returns the optional custom save closure for an automatic edit.
+func (r *PreparedReversible[S]) CustomSave() func(context.Context) (string, error) {
+	return r.customSave
+}
 
 // AfterSave returns the post-save side effect.
 func (r *PreparedReversible[S]) AfterSave() func(context.Context) { return r.afterSave }

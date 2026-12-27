@@ -587,6 +587,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	var labsSeenChanged, leadersReordered, notify bool
 	var beforeTodoSettings Settings
+	var publishFold func(context.Context)
 	var save profileSave
 	if in.TodosV2DigestWindowMinutes != nil && s.store() != nil {
 		save = saveSettingsWithAttentionDigest
@@ -598,7 +599,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if retentionTouched {
 		save = s.workspaceRetentionWriter(in.WorkspaceCleanupRetention, in.TodosV2DigestWindowMinutes != nil)
 	}
-	saved, err := s.updateSettingsSaveChecked(ctx, func(v *Settings) error {
+	saved, err := s.updateProfile(ctx, func(v *Settings, write settings.ProfileEdit) error {
 		beforeTodoSettings = *v
 		if err := settings.PatchLabs(&v.UILabs, &v.Record, in.UILabs, in.ExpectedUILabs, resets, in.FeatureEdit); err != nil {
 			return err
@@ -779,7 +780,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		settings.ApplyOptionalBools(
 			settings.CopyBool(&v.KBTopics, in.KBTopics),
 			settings.CopyBool(&v.Dashboards, in.Dashboards),
-			settings.CopyBool(&v.MainBackgroundFolded, in.MainBackgroundFolded),
 			settings.CopyBool(&v.MainBackgroundHoldsTurn, in.MainBackgroundHoldsTurn),
 			settings.CopyBool(&v.MainBackgroundToNotifications, in.MainBackgroundToNotifications),
 			settings.CopyBool(&v.WorkGuide, in.WorkGuide),
@@ -788,6 +788,12 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			settings.CopyBool(&v.ConversationTopicsAuto, in.ConversationTopicsAuto),
 			settings.CopyBool(&v.RestartAutoResume, in.RestartAutoResume),
 		)
+		if in.MainBackgroundFolded != nil {
+			var foldErr error
+			if publishFold, foldErr = s.applyLegacyBackgroundFold(ctx, v, write, in.MainBackgroundFolded); foldErr != nil {
+				return foldErr
+			}
+		}
 		if in.FoldRoutineRelayReplies != nil {
 			settings.SetFoldRoutineRelayReplies(&v.FoldRoutineRelayReplies, &v.RoutineRelayPushQuiet, *in.FoldRoutineRelayReplies)
 		}
@@ -1020,6 +1026,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeSettingsSaveError(w, err)
 		return
+	}
+	if publishFold != nil {
+		publishFold(ctx)
 	}
 	if labsSeenChanged {
 		settings.PublishLabsSeen(ctx, settingsHost{s, s}, saved.LabsSeen)
