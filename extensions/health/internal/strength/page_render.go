@@ -15,6 +15,20 @@ import (
 
 const pageSetLimit = 50
 
+// truncationNote returns a caption only when a list holds more rows than the
+// display limit. A list of exactly pageSetLimit rows is a normal last page and
+// must not claim truncation.
+func truncationNote(lang string, total int) *wire.Component {
+	if total <= pageSetLimit {
+		return nil
+	}
+	return &wire.Component{
+		Type:  "text",
+		Style: "caption",
+		Text:  tr(lang, "list.truncated", "count", strconv.Itoa(pageSetLimit)),
+	}
+}
+
 // Render draws one strength page. Every return path passes wire.CheckView and
 // read-only renders have all write controls removed a second time as a final
 // fail-closed pass.
@@ -120,6 +134,9 @@ func (s *Strength) overviewSections(ctx context.Context, state pageState, lang s
 			Action:   openAction("draft.open", "id", string(draft.ID)),
 		})
 	}
+	if note := truncationNote(lang, len(drafts)); note != nil {
+		draftItems = append(draftItems, *note)
+	}
 	sections = append(sections, wire.Section{Key: "drafts", Title: tr(lang, "overview.drafts"), Items: draftItems})
 
 	navigation := []wire.Component{
@@ -170,6 +187,9 @@ func (s *Strength) exercisesSections(ctx context.Context, state pageState, lang 
 			}}
 		}
 		items = append(items, row)
+	}
+	if note := truncationNote(lang, len(exercises)); note != nil {
+		items = append(items, *note)
 	}
 	sections := []wire.Section{{Key: "exercises", Title: tr(lang, "exercises.title"), Items: items}}
 	if canWrite {
@@ -331,9 +351,13 @@ func (s *Strength) exerciseSections(ctx context.Context, state pageState, lang s
 
 func (s *Strength) workoutsSections(ctx context.Context, lang string) (string, []wire.Section, error) {
 	now := s.clock.Now()
-	workouts, err := s.store.WorkoutsBetween(ctx, now.AddDate(0, 0, -90), now.Add(24*time.Hour), pageSetLimit)
+	workouts, err := s.store.WorkoutsBetween(ctx, now.AddDate(0, 0, -90), now.Add(24*time.Hour), pageSetLimit+1)
 	if err != nil {
 		return "", nil, err
+	}
+	truncated := len(workouts) > pageSetLimit
+	if truncated {
+		workouts = workouts[:pageSetLimit]
 	}
 	items := make([]wire.Component, 0, len(workouts)+1)
 	if len(workouts) == 0 {
@@ -346,6 +370,11 @@ func (s *Strength) workoutsSections(ctx context.Context, lang string) (string, [
 			Value:  tr(lang, "workout.open"),
 			Action: openAction("workout.open", "id", string(workout.ID)),
 		})
+	}
+	if truncated {
+		if note := truncationNote(lang, pageSetLimit+1); note != nil {
+			items = append(items, *note)
+		}
 	}
 	return tr(lang, "workouts.title"), []wire.Section{
 		{Key: "workouts", Title: tr(lang, "workouts.title"), Items: items},

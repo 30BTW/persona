@@ -80,6 +80,8 @@
   "muscle.traps": "僧帽筋",
   "muscle.triceps": "上腕三頭筋",
   "muscle.upper_back": "背中上部",
+  "muscle.lower_back": "腰下部",
+  "list.truncated": "最初の {count} 件のみ表示しています。",
   "not_found": "この記録は現在利用できません。",
   "overview.drafts": "開いている下書き",
   "overview.no_drafts": "開いている下書きはありません。",

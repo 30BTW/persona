@@ -65,7 +65,7 @@ func ValidSampleUUID(id SampleUUID) bool { return uuidPattern.MatchString(string
 
 func validText(texts ...string) bool {
 	for _, text := range texts {
-		if len(text) > MaxTextBytes {
+		if len(text) > MaxTextBytes || !validFreeText(text, false) {
 			return false
 		}
 	}

@@ -80,6 +80,8 @@
   "muscle.traps": "斜方肌",
   "muscle.triceps": "肱三头肌",
   "muscle.upper_back": "上背部",
+  "muscle.lower_back": "下背部",
+  "list.truncated": "仅显示前 {count} 条记录。",
   "not_found": "这条记录已不可用。",
   "overview.drafts": "未完成草稿",
   "overview.no_drafts": "没有未完成草稿。",

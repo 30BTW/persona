@@ -87,7 +87,8 @@ func (r *WorkoutReport) normalize(now time.Time) error {
 	r.Title = strings.TrimSpace(r.Title)
 	r.Activity = strings.TrimSpace(r.Activity)
 	r.Source = strings.TrimSpace(r.Source)
-	if !validWorkoutID(r.ID) || !utf8.ValidString(r.Title) || !utf8.ValidString(r.Activity) || !utf8.ValidString(r.Source) {
+	if !validWorkoutID(r.ID) || !utf8.ValidString(r.Title) || !utf8.ValidString(r.Activity) || !utf8.ValidString(r.Source) ||
+		!validFreeText(r.Title, false) || !validFreeText(r.Activity, false) || !validFreeText(r.Source, false) {
 		return ErrInvalidQuery
 	}
 	if len(r.Title) > 200 || len(r.Activity) > 80 || len(r.Source) > 256 {

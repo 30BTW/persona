@@ -10,6 +10,13 @@ import (
 	"github.com/nwverse/persona-extensions/extensions/health/internal/devices"
 )
 
+// maxMCPEnvelopeBytes bounds a host-dispatched MCP call.
+const maxMCPEnvelopeBytes = 4 << 20
+
+func decodeMCPEnvelope(raw json.RawMessage, dst any) error {
+	return strictJSONDecodeEnvelope(raw, dst, maxMCPEnvelopeBytes)
+}
+
 // mcpNamespace is the production mcp_tools namespace handler. The five
 // device tools are declared in the manifest; method routing and contribution
 // allowlisting are delegated to ext.Methods and the typed Tools dispatcher.
@@ -23,7 +30,7 @@ func (svc *service) mcpNamespace() ext.Handler {
 
 func (svc *service) mcpCall(ctx context.Context, raw json.RawMessage) (any, error) {
 	var params wire.MCPToolCallParams
-	if err := json.Unmarshal(raw, &params); err != nil {
+	if err := decodeMCPEnvelope(raw, &params); err != nil {
 		return nil, &ext.Error{Code: "invalid_params", Message: "invalid mcp_tools envelope"}
 	}
 	caller, err := svc.boundToolCaller(string(params.ConversationID), devices.SourceTool)
@@ -35,7 +42,7 @@ func (svc *service) mcpCall(ctx context.Context, raw json.RawMessage) (any, erro
 
 func (svc *service) mcpDescribe(ctx context.Context, raw json.RawMessage) (any, error) {
 	var params wire.MCPToolCallParams
-	if err := json.Unmarshal(raw, &params); err != nil {
+	if err := decodeMCPEnvelope(raw, &params); err != nil {
 		return nil, &ext.Error{Code: "invalid_params", Message: "invalid mcp_tools envelope"}
 	}
 	caller, err := svc.boundToolCaller(string(params.ConversationID), devices.SourceTool)
@@ -47,7 +54,7 @@ func (svc *service) mcpDescribe(ctx context.Context, raw json.RawMessage) (any, 
 
 func (svc *service) mcpDo(ctx context.Context, raw json.RawMessage) (any, error) {
 	var params wire.MCPToolDoParams
-	if err := json.Unmarshal(raw, &params); err != nil {
+	if err := decodeMCPEnvelope(raw, &params); err != nil {
 		return nil, &ext.Error{Code: "invalid_params", Message: "invalid mcp_tools do envelope"}
 	}
 	caller, err := svc.boundApprovedToolCaller(string(params.ConversationID), string(params.RequestID))

@@ -41,6 +41,7 @@
   "compat.error.archive_query": "カーソル、種類、期間、上限（1～2000）を確認してもう一度お試しください。",
   "compat.error.archive_not_found": "そのアップロードが見つかりませんでした。",
   "compat.error.archive_settings": "enabled と読み取った revision を送信してください。",
+  "compat.error.query": "健康記録の一覧は 1～366 日で指定してください。",
   "compat.error.archive_conflict": "健康アーカイブの設定はその間に変更されました。現在の設定を返します。",
   "compat.error.workout_task": "永続的なワークアウトタスクはまだ利用できません。作成後に再試行してください。",
   "compat.error.workout": "ワークアウトの時刻、測定値、心拍数系列、スプリットを確認してもう一度お試しください。",

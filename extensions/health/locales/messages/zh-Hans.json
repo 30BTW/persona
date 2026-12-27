@@ -41,6 +41,7 @@
   "compat.error.archive_query": "请检查游标、类型、时间范围和上限（1–2000）后重试。",
   "compat.error.archive_not_found": "未找到该上传记录。",
   "compat.error.archive_settings": "请同时发送开关状态和你读取到的修订号。",
+  "compat.error.query": "请选择 1–366 天的健康记录范围。",
   "compat.error.archive_conflict": "健康档案设置在此期间已更改，以下是当前设置。",
   "compat.error.workout_task": "持久化锻炼任务尚不可用，请在任务创建后重试。",
   "compat.error.workout": "请检查锻炼时间、测量数据、心率序列和分段数据后重试。",

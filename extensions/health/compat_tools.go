@@ -70,13 +70,13 @@ func newCompatUUID() string {
 // decodeCompatArgs decodes the legacy argument object strictly and rejects
 // fields not declared for the action and explicit null values.
 func decodeCompatArgs(r *http.Request, w http.ResponseWriter, lang, action string, allowed string, dst any) bool {
-	var raw map[string]json.RawMessage
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	if err := dec.Decode(&raw); err != nil {
+	rawBytes, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
 		compatWriteError(w, http.StatusBadRequest, "invalid_params", compatMessage(lang, "compat.error.entry"))
 		return false
 	}
-	if err := dec.Decode(new(any)); err != io.EOF {
+	var raw map[string]json.RawMessage
+	if err := strictJSONDecode(rawBytes, &raw, strictJSONOptions{MaxBytes: 1 << 20}); err != nil {
 		compatWriteError(w, http.StatusBadRequest, "invalid_params", compatMessage(lang, "compat.error.entry"))
 		return false
 	}

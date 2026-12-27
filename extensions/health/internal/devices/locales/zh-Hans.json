@@ -42,6 +42,7 @@
   "tell.state.received": "已收",
   "tell.state.delivered": "已投递",
   "tell.state.executed": "已执行",
+  "tell.state.failed": "失败",
   "tell.row.title": "告知记录",
   "tell.row.subtitle": "{state} · {time}",
   "tell.detail.title": "告知记录",

@@ -27,6 +27,18 @@ type pageState struct {
 	Revision int64  `json:"revision,omitempty"`
 }
 
+// entryPageSize is the newest-first entry window rendered on one page.
+const entryPageSize = 40
+
+// lastEntryPageStart clamps an offset to the start of the final valid window.
+// An empty list always starts at zero.
+func lastEntryPageStart(total int) int {
+	if total <= 0 {
+		return 0
+	}
+	return ((total - 1) / entryPageSize) * entryPageSize
+}
+
 func parsePageState(raw string) (pageState, error) {
 	state := pageState{Kind: string(KindWater), Days: 7}
 	if len(raw) > healthapi.MaxStateBytes {
@@ -182,7 +194,7 @@ func (in *Intake) render(ctx context.Context, req healthapi.PageRequest, state p
 		selectedEntries = dashboard.Protein.Entries
 	}
 	if state.Offset >= len(selectedEntries) {
-		state.Offset = 0
+		state.Offset = lastEntryPageStart(len(selectedEntries))
 	}
 	plan, err := in.ReminderPlan(ctx, now)
 	if err != nil {
@@ -247,9 +259,17 @@ func (in *Intake) render(ctx context.Context, req healthapi.PageRequest, state p
 	rangeItems := []wire.Component{
 		{Type: "button", Title: tr(lang, "range.7"), Action: &wire.Action{ID: "range", Values: map[string]string{"days": "7"}}},
 		{Type: "button", Title: tr(lang, "range.30"), Action: &wire.Action{ID: "range", Values: map[string]string{"days": "30"}}},
-		{Type: "button", Title: tr(lang, "older"), Action: &wire.Action{ID: "older"}},
-		{Type: "button", Title: tr(lang, "latest"), Action: &wire.Action{ID: "latest"}},
 	}
+	// "Older" is a real continuation affordance: hide it once the current
+	// window reaches the end so a tap cannot advance past the last page.
+	if state.Offset+entryPageSize < len(selectedEntries) {
+		rangeItems = append(rangeItems,
+			wire.Component{Type: "button", Title: tr(lang, "older"), Action: &wire.Action{ID: "older"}},
+		)
+	}
+	rangeItems = append(rangeItems,
+		wire.Component{Type: "button", Title: tr(lang, "latest"), Action: &wire.Action{ID: "latest"}},
+	)
 	if state.Edit || state.Panel != "" {
 		rangeItems = []wire.Component{{Type: "button", Title: tr(lang, "action.close"), Action: &wire.Action{ID: "close"}}}
 	}
@@ -311,7 +331,7 @@ func (in *Intake) entriesSection(lang string, state pageState, dashboard Dashboa
 	if len(summary.Entries) == 0 {
 		items = append(items, wire.Component{Type: "text", Text: tr(lang, "entries.empty"), Style: "secondary"})
 	}
-	end := min(state.Offset+40, len(summary.Entries))
+	end := min(state.Offset+entryPageSize, len(summary.Entries))
 	for _, entry := range summary.Entries[state.Offset:end] {
 		title := entry.Amount.String()
 		if entry.Kind == KindWater {
@@ -541,10 +561,10 @@ func (in *Intake) Action(ctx context.Context, req healthapi.PageRequest) (*wire.
 			state.Days = 7
 		}
 	case ui.Action == "older":
-		if state.Offset > math.MaxInt-40 {
+		if state.Offset > math.MaxInt-entryPageSize {
 			state.Offset = math.MaxInt
 		} else {
-			state.Offset += 40
+			state.Offset += entryPageSize
 		}
 	case ui.Action == "latest":
 		state.Offset = 0

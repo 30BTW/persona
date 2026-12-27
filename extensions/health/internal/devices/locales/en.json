@@ -42,6 +42,7 @@
   "tell.state.received": "Received",
   "tell.state.delivered": "Delivered",
   "tell.state.executed": "Executed",
+  "tell.state.failed": "Failed",
   "tell.row.title": "Told entry",
   "tell.row.subtitle": "{state} · {time}",
   "tell.detail.title": "Told entry",

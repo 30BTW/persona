@@ -393,16 +393,21 @@ func (a *Archive) changesSection(ctx context.Context, state pageState, location 
 			Value:    op,
 		})
 	}
-	after := page.Next
-	titleKey := "action.refresh"
-	if page.HasMore {
-		titleKey = "action.next"
+	if page.HasMore && page.Next != "" {
+		items = append(items, wire.Component{
+			Type:   "button",
+			Title:  tr(lang, "action.next"),
+			Action: &wire.Action{ID: "changes.next", Values: map[string]string{"after": page.Next}},
+		})
+	} else {
+		// Refresh the current window instead of advancing past the high-water
+		// mark, which would render an empty feed.
+		items = append(items, wire.Component{
+			Type:   "button",
+			Title:  tr(lang, "action.refresh"),
+			Action: &wire.Action{ID: "changes.refresh", Values: map[string]string{"after": strconv.FormatInt(state.After, 10)}},
+		})
 	}
-	items = append(items, wire.Component{
-		Type:   "button",
-		Title:  tr(lang, titleKey),
-		Action: &wire.Action{ID: "changes.next", Values: map[string]string{"after": after}},
-	})
 	section.Items = items
 	return section
 }
@@ -534,7 +539,7 @@ func (a *Archive) Action(ctx context.Context, req healthapi.PageRequest) (*wire.
 		state.Mode = "changes"
 		state.After = 0
 		state.Cursor, state.Batch = "", ""
-	case "changes.next":
+	case "changes.next", "changes.refresh":
 		after, err := strconv.ParseInt(req.Values["after"], 10, 64)
 		if err != nil || after < 0 {
 			return nil, invalidError(lang, "error.query")

@@ -41,6 +41,7 @@
   "compat.error.archive_query": "Check the cursor, type, time range and limit (1–2000), then try again.",
   "compat.error.archive_not_found": "That upload was not found.",
   "compat.error.archive_settings": "Send the archive switch as enabled and the revision you read.",
+  "compat.error.query": "Choose a health list range of 1 to 366 days.",
   "compat.error.archive_conflict": "The Health archive setting changed in the meantime. Here is the current one.",
   "compat.error.workout_task": "The durable workout task is not available yet. Retry after it has been created.",
   "compat.error.workout": "Check the workout times, measurements, heart-rate series and splits, then try again.",

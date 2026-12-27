@@ -80,6 +80,8 @@
   "muscle.traps": "Trapezius",
   "muscle.triceps": "Triceps",
   "muscle.upper_back": "Upper back",
+  "muscle.lower_back": "Lower back",
+  "list.truncated": "Showing the first {count} records.",
   "not_found": "This record is no longer available.",
   "overview.drafts": "Open drafts",
   "overview.no_drafts": "No open drafts.",

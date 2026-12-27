@@ -123,6 +123,10 @@ func (svc *service) compatWorkout(w http.ResponseWriter, r *http.Request) {
 		compatWriteError(w, http.StatusBadRequest, "bad_request", compatMessage(lang, "compat.error.workout"))
 		return
 	}
+	if err := strictJSONValidateObject(firstJSON, compatWorkoutMaxBody); err != nil {
+		compatWriteError(w, http.StatusBadRequest, "bad_request", compatMessage(lang, "compat.error.workout"))
+		return
+	}
 	if err := json.Unmarshal(firstJSON, &report); err != nil {
 		compatWriteError(w, http.StatusBadRequest, "bad_request", compatMessage(lang, "compat.error.workout"))
 		return

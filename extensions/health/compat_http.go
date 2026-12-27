@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -112,22 +111,22 @@ func (svc *service) compatLanguage(r *http.Request) string {
 func compatMessage(lang, key string) string { return text(lang, key) }
 
 func compatDecodeJSON(r *http.Request, w http.ResponseWriter, limit int64, dst any, disallowUnknown, requireEOF bool) error {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
-	if disallowUnknown {
-		dec.DisallowUnknownFields()
-	}
-	if err := dec.Decode(dst); err != nil {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if err != nil {
 		return err
 	}
-	if requireEOF {
-		if err := dec.Decode(new(any)); err != io.EOF {
-			if err == nil {
-				return errors.New("multiple JSON values")
-			}
-			return err
-		}
+	opts := strictJSONOptions{
+		MaxBytes:              int(limit),
+		DisallowUnknownFields: disallowUnknown,
+		// Exact spelling matters on the strict endpoints; legacy lenient
+		// endpoints keep accepting their historical case-insensitive keys.
+		ExactKeys: disallowUnknown,
 	}
-	return nil
+	if requireEOF {
+		return strictJSONDecode(body, dst, opts)
+	}
+	// The legacy tell endpoint intentionally reads only the first JSON value.
+	return strictJSONDecodeFirst(body, dst, opts)
 }
 
 type compatCatalogItem struct {
@@ -637,16 +636,12 @@ func (svc *service) compatTell(w http.ResponseWriter, r *http.Request) {
 		compatWriteError(w, http.StatusBadRequest, "bad_request", compatMessage(lang, "compat.error.tell"))
 		return
 	}
-	if !utf8.ValidString(req.Text) || !compatClientIDPattern.MatchString(req.ClientID) {
+	if !utf8.ValidString(req.Text) || !compatClientIDPattern.MatchString(req.ClientID) ||
+		!validFreeText(req.Text, true) {
 		compatWriteError(w, http.StatusBadRequest, "bad_request", compatMessage(lang, "compat.error.tell"))
 		return
 	}
-	req.Text = strings.TrimSpace(strings.Map(func(ch rune) rune {
-		if unicode.IsControl(ch) && ch != '\n' && ch != '\t' {
-			return -1
-		}
-		return ch
-	}, req.Text))
+	req.Text = strings.TrimSpace(req.Text)
 	if req.Text == "" || len(req.Text) > 8<<10 {
 		compatWriteError(w, http.StatusBadRequest, "bad_request", compatMessage(lang, "compat.error.tell"))
 		return
@@ -704,7 +699,7 @@ func (svc *service) compatImportWater(w http.ResponseWriter, r *http.Request) {
 	withConfig := false
 	validateOnly := false
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(body, &fields) == nil {
+	if err := strictJSONDecode(body, &fields, strictJSONOptions{MaxBytes: compatWaterImportMaxBody}); err == nil {
 		_, hasState := fields["state"]
 		_, hasTopLevelRecords := fields["records"]
 		if hasState && !hasTopLevelRecords {

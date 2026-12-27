@@ -2,6 +2,7 @@ package intake
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -249,4 +250,89 @@ func viewActionIDs(view *wire.View) []string {
 		}
 	}
 	return ids
+}
+
+// TestOlderPaginationClampsAtLastPage pins the navigation boundary: "Older"
+// is offered only while another page exists, and advancing past the end keeps
+// the last page instead of resetting to the newest page.
+func TestOlderPaginationClampsAtLastPage(t *testing.T) {
+	loc := time.UTC
+	now := time.Date(2026, 12, 23, 10, 0, 0, 0, loc)
+	env := newTestEnv(t, now, loc)
+	ctx := t.Context()
+
+	const entries = 41
+	for i := 0; i < entries; i++ {
+		id := EntryID(fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1))
+		if _, _, err := env.intake.Log(ctx, AddEntry{
+			ID: id, Kind: KindWater, Amount: AmountFromTenths(1000),
+			At: now.Add(-time.Duration(i) * time.Minute),
+		}); err != nil {
+			t.Fatalf("seed entry %d: %v", i, err)
+		}
+	}
+
+	access := healthapi.NoAccess
+	first := healthapi.PageRequest{
+		UIRequest: &ext.UIRequest{UIParams: wire.UIParams{
+			Locale: "en", State: `{"kind":"water","days":366}`,
+		}},
+		Access: access,
+	}
+	view, err := env.intake.Render(ctx, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !actionIDsContain(viewActionIDs(view), "older") {
+		t.Fatal("first page should offer Older when more entries exist")
+	}
+
+	older := healthapi.PageRequest{
+		UIRequest: &ext.UIRequest{UIParams: wire.UIParams{
+			Locale: "en", State: view.State, Action: "older",
+		}},
+		Access: access,
+	}
+	result, err := env.intake.Action(ctx, older)
+	if err != nil || result == nil || result.View == nil {
+		t.Fatalf("older action: result=%v err=%v", result, err)
+	}
+	lastState, err := parsePageState(result.View.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lastState.Offset != 40 {
+		t.Fatalf("offset after Older = %d, want 40", lastState.Offset)
+	}
+	if actionIDsContain(viewActionIDs(result.View), "older") {
+		t.Fatal("Older must be hidden on the last page")
+	}
+
+	// Even a stale client that sends Older past the end must clamp, not reset.
+	stale := healthapi.PageRequest{
+		UIRequest: &ext.UIRequest{UIParams: wire.UIParams{
+			Locale: "en", State: result.View.State, Action: "older",
+		}},
+		Access: access,
+	}
+	staleResult, err := env.intake.Action(ctx, stale)
+	if err != nil || staleResult == nil || staleResult.View == nil {
+		t.Fatalf("stale older action: result=%v err=%v", staleResult, err)
+	}
+	clamped, err := parsePageState(staleResult.View.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clamped.Offset != 40 {
+		t.Fatalf("offset after overshoot = %d, want clamped 40 (not reset to 0)", clamped.Offset)
+	}
+}
+
+func actionIDsContain(ids []string, want string) bool {
+	for _, id := range ids {
+		if id == want {
+			return true
+		}
+	}
+	return false
 }

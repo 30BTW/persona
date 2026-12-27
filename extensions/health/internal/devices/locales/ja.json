@@ -42,6 +42,7 @@
   "tell.state.received": "受信",
   "tell.state.delivered": "配信済み",
   "tell.state.executed": "実行済み",
+  "tell.state.failed": "失敗",
   "tell.row.title": "通知エントリ",
   "tell.row.subtitle": "{state} · {time}",
   "tell.detail.title": "通知エントリ",

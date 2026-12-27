@@ -2,7 +2,6 @@ package devices
 
 import (
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -132,15 +131,10 @@ func checkConversation(caller VerifiedCaller, envelopeConversation string) error
 }
 
 func cleanTellText(text string) (string, error) {
-	if !utf8.ValidString(text) {
+	if !utf8.ValidString(text) || !validFreeText(text, true) {
 		return "", ErrInvalidQuery
 	}
-	text = strings.TrimSpace(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) && r != '\n' && r != '\t' {
-			return -1
-		}
-		return r
-	}, text))
+	text = strings.TrimSpace(text)
 	if text == "" || len(text) > 8<<10 {
 		return "", ErrInvalidQuery
 	}

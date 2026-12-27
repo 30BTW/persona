@@ -232,7 +232,7 @@ func (in *Intake) Log(ctx context.Context, command AddEntry) (Entry, bool, error
 	if !validEntryID(command.ID) || !command.Kind.Valid() || !command.Amount.ValidFor(command.Kind) {
 		return Entry{}, false, ErrInvalidEntry
 	}
-	if len(command.Note) > 4096 || strings.ContainsRune(command.Note, '\x00') {
+	if len(command.Note) > 4096 || !validFreeText(command.Note, true) {
 		return Entry{}, false, ErrInvalidEntry
 	}
 	now := in.clock.Now()

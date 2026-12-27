@@ -326,3 +326,22 @@ func TestLocalesHaveMatchingKeysAndPlaceholders(t *testing.T) {
 		}
 	}
 }
+
+// TestChangesPageDoesNotOfferNextWithoutMore pins the changes feed: when the
+// server reports no more changes, the page must not emit a forward action that
+// advances past the high-water mark and renders an empty feed.
+func TestChangesPageDoesNotOfferNextWithoutMore(t *testing.T) {
+	service, store, _ := newTestArchive(t)
+	commitTestBatch(t, store, testBatch("b1", 1, 1), testNow)
+
+	view, err := service.Render(t.Context(), pageRequest("en", `{"page":"archive.changes"}`, "", healthapi.NoAccess))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if containsAction(view, "changes.next") {
+		t.Fatal("changes.next must not be rendered on the final changes page")
+	}
+	if err := wire.CheckView(view); err != nil {
+		t.Fatalf("CheckView: %v", err)
+	}
+}
