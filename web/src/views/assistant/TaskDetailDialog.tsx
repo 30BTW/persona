@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { t } from "../../i18n";
 import { isAbort } from "../../lib/api";
+import { useShownManager } from "../../lib/manager-choice";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { useMedia } from "../../lib/viewport";
 import { SHEET_QUERY } from "../../ui/overlay";
@@ -364,7 +365,7 @@ export function TaskDetailBody({ todoId, showPath = true, days, cutoffAt, onReso
     setDetail(null);
     fetchTaskOutcomeDetail(todoId, { days: days as 1 | 3 | 7, cutoffAt: cutoffAt ?? undefined, signal: c.signal })
       .then((d) => { if (!c.signal.aborted) setDetail(d); })
-      .catch((e) => { if (!isAbort(e)) setFailed(true); });
+      .catch((e) => { if (!c.signal.aborted && !isAbort(e)) setFailed(true); });
     return () => c.abort();
   }, [todoId, days, cutoffAt, tick]);
   // The backend detail title is the authoritative fallback when the list title is absent.
@@ -480,17 +481,18 @@ export function TaskDetailDialog({
   cutoffAt?: string | null;
   onClose: () => void;
 }) {
+  const manager = useShownManager();
   // The list may pass the row title immediately; once the detail loads its authoritative
   // task.title fills any missing/empty title. Reset per task so a previous title never leaks.
   const [resolvedTitle, setResolvedTitle] = useState<string | null>(null);
-  useEffect(() => { setResolvedTitle(null); }, [taskId]);
+  useEffect(() => { setResolvedTitle(null); }, [taskId, manager]);
   const handleTitle = useCallback((next: string) => setResolvedTitle((prev) => prev ?? next), []);
   const publicPlacements = usePublicUIPlacements();
   const phone = useMedia(SHEET_QUERY);
   const projected = projectTaskOutcomes(publicPlacements, phone ? "compact" : "regular");
   const dialogTitle = title || resolvedTitle || t("dispatch.detail.title");
   return (
-    <Dialog open={!!taskId} onClose={onClose} width={760} closeOnBack title={dialogTitle}>
+    <Dialog key={manager} open={!!taskId} onClose={onClose} width={760} closeOnBack title={dialogTitle}>
       {taskId && projected.originalVisible && (
         <a data-ui-placement={TASK_OUTCOMES_ORIGINAL} className="mx-4 mb-2 inline-flex text-meta text-accent-ink hover:underline"
           href={`${BASE}/todos/${encodeURIComponent(taskId)}`} target="_blank" rel="noopener noreferrer">

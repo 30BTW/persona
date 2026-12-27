@@ -21,6 +21,8 @@ const hub = vi.hoisted(() => ({
   fixture: null as unknown,
   // Optional replacement payload for the detail route (dialog regression tests).
   detailFixture: null as unknown,
+  // Optional hook invoked whenever /usage/task-outcomes/detail is requested.
+  onDetail: null as ((path: string) => void) | null,
   // When armed, the next outcomes list call returns a promise the test resolves/rejects by hand.
   armed: false,
   gates: [] as Gate[],
@@ -33,6 +35,7 @@ vi.mock("../../lib/api", async (orig) => {
     api: (path: string) => {
       hub.calls.push(path.split("?")[0]);
       if (path.startsWith("/usage/task-outcomes/detail")) {
+        hub.onDetail?.(path);
         if (!hub.detail) return Promise.reject(new real.ApiError(404, "off", {}));
         return Promise.resolve({ usage: hub.detailFixture ?? DETAIL_FIXTURE });
       }
@@ -134,6 +137,7 @@ vi.mock("../../lib/ui-placements-client", () => ({
   usePublicUIPlacements: () => placement.snapshot,
 }));
 
+import { chooseManager, resetManagerChoice, shownManager } from "../../lib/manager-choice";
 import { TaskOutcomesSection } from "./TaskOutcomesSection";
 
 const OUTCOMES_FIXTURE = {
@@ -219,6 +223,7 @@ beforeEach(() => {
   hub.gates = [];
   hub.fixture = null;
   hub.detailFixture = null;
+  hub.onDetail = null;
   placement.snapshot = enabledSnapshot();
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -229,6 +234,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  hub.onDetail = null;
+  resetManagerChoice();
 });
 
 async function show(node: React.ReactNode) {
@@ -1102,6 +1109,241 @@ describe("TaskOutcomesSection primary-model comparison", () => {
       if (original) globalThis.matchMedia = original;
       else delete (globalThis as Partial<typeof globalThis>).matchMedia;
       await initI18n("zh-Hans");
+    }
+  });
+});
+
+describe("TaskOutcomesSection manager switching", () => {
+  it("clears stale data, closes the open detail dialog, refetches on assistant switch, and ignores stale responses", async () => {
+    hub.armed = true;
+    await act(async () => root.render(<TaskOutcomesSection range={2} />));
+    expect(hub.gates).toHaveLength(1);
+    const firstGate = hub.gates[0];
+
+    await act(async () => chooseManager("m-1"));
+    expect(hub.gates).toHaveLength(2);
+    const secondGate = hub.gates[1];
+
+    // Resolve the active manager first with a distinct task.
+    await act(async () => {
+      secondGate.resolve({
+        usage: {
+          ...OUTCOMES_FIXTURE,
+          tasks: [{ ...OUTCOMES_FIXTURE.tasks[0], todo_id: "t_m1", title: "Work assistant task" }],
+          open_tasks: [],
+        },
+      });
+    });
+    await act(async () => {});
+    expect(host.querySelector("[data-task-row=t_m1]")?.textContent).toContain("Work assistant task");
+
+    // Late response from the previous manager must be ignored.
+    await act(async () => {
+      firstGate.resolve({
+        usage: {
+          ...OUTCOMES_FIXTURE,
+          tasks: [{ ...OUTCOMES_FIXTURE.tasks[0], todo_id: "t_stale", title: "Stale default task" }],
+          open_tasks: [],
+        },
+      });
+    });
+    await act(async () => {});
+    expect(host.querySelector("[data-task-row=t_m1]")).not.toBeNull();
+    expect(host.querySelector("[data-task-row=t_stale]")).toBeNull();
+
+    // Open task detail, then switch assistant: detail closes and previous tasks clear immediately.
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-task-row=t_m1]")!.click());
+    await act(async () => {});
+    expect(document.querySelector("[role=dialog]")).not.toBeNull();
+
+    await act(async () => chooseManager("m-2"));
+    expect(hub.gates).toHaveLength(3);
+    expect(host.querySelector("[data-task-row=t_m1]")).toBeNull();
+    await act(async () => new Promise((r) => setTimeout(r, 400)));
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+  });
+
+  it("unmounts the open detail dialog on the first render of an assistant switch without querying the new assistant for the old task", async () => {
+    const detailCalls: Array<{ manager: string; path: string }> = [];
+    hub.onDetail = (path) => detailCalls.push({ manager: shownManager(), path });
+    hub.fixture = {
+      ...OUTCOMES_FIXTURE,
+      tasks: [{ ...OUTCOMES_FIXTURE.tasks[0], todo_id: "t_m1", title: "Assistant A task" }],
+      open_tasks: [],
+    };
+    chooseManager("m-1");
+    await show(<TaskOutcomesSection range={2} />);
+    expect(host.querySelector("[data-task-row=t_m1]")).not.toBeNull();
+
+    // Open task detail under assistant A (m-1).
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-task-row=t_m1]")!.click());
+    await act(async () => {});
+    expect(document.querySelector("[data-task-detail=t_m1]")).not.toBeNull();
+    expect(detailCalls).toHaveLength(1);
+    expect(detailCalls[0]?.manager).toBe("m-1");
+    expect(detailCalls[0]?.path).toContain("todo_id=t_m1");
+
+    // Switch to assistant B (m-2): detail body must unmount on the first render with zero cross-assistant detail queries.
+    hub.armed = true;
+    await act(async () => chooseManager("m-2"));
+    expect(document.querySelector("[data-task-detail=t_m1]")).toBeNull();
+    expect(host.querySelector("[data-task-row=t_m1]")).toBeNull();
+    expect(detailCalls.filter((c) => c.manager === "m-2")).toEqual([]);
+    expect(detailCalls).toHaveLength(1);
+
+    await act(async () => new Promise((r) => setTimeout(r, 400)));
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(detailCalls).toHaveLength(1);
+  });
+
+  type FakeAnim = { el: Element; keyframes: Keyframe[]; finish: () => void; cancelled: boolean };
+
+  /** Install Element.prototype.animate + matchMedia so Dialog plays its real-browser exit animation. */
+  function installExitAnimations() {
+    const made: FakeAnim[] = [];
+    const origAnimate = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
+    const origMatchMedia = globalThis.matchMedia;
+    (Element.prototype as { animate?: unknown }).animate = function (this: Element, keyframes: Keyframe[]) {
+      let finish!: () => void;
+      let fail!: (e: unknown) => void;
+      const finished = new Promise<void>((res, rej) => {
+        finish = res;
+        fail = rej;
+      });
+      finished.catch(() => {});
+      const fake: FakeAnim = { el: this, keyframes, finish, cancelled: false };
+      made.push(fake);
+      return {
+        finished,
+        cancel: () => {
+          fake.cancelled = true;
+          fail(new DOMException("cancelled", "AbortError"));
+        },
+      } as unknown as Animation;
+    };
+    globalThis.matchMedia = ((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof matchMedia;
+    const restore = () => {
+      if (origAnimate) Object.defineProperty(Element.prototype, "animate", origAnimate);
+      else delete (Element.prototype as { animate?: unknown }).animate;
+      if (origMatchMedia) globalThis.matchMedia = origMatchMedia;
+      else delete (globalThis as Partial<typeof globalThis>).matchMedia;
+    };
+    return { made, restore };
+  }
+
+  it("destroys an open detail dialog immediately on assistant switch with Web Animations enabled and issues zero cross-assistant requests", async () => {
+    const anim = installExitAnimations();
+    try {
+      const detailCalls: Array<{ manager: string; path: string }> = [];
+      hub.onDetail = (path) => detailCalls.push({ manager: shownManager(), path });
+      hub.fixture = {
+        ...OUTCOMES_FIXTURE,
+        tasks: [{ ...OUTCOMES_FIXTURE.tasks[0], todo_id: "t_m1", title: "Assistant A task" }],
+        open_tasks: [],
+      };
+      chooseManager("m-1");
+      await show(<TaskOutcomesSection range={2} />);
+      expect(host.querySelector("[data-task-row=t_m1]")).not.toBeNull();
+
+      await act(async () => host.querySelector<HTMLButtonElement>("[data-task-row=t_m1]")!.click());
+      await act(async () => {});
+      expect(document.querySelector("[role=dialog] [data-task-detail=t_m1]")).not.toBeNull();
+      expect(detailCalls).toHaveLength(1);
+      expect(detailCalls[0]?.manager).toBe("m-1");
+      expect(detailCalls[0]?.path).toContain("todo_id=t_m1");
+
+      hub.armed = true;
+      await act(async () => chooseManager("m-2"));
+      expect(document.querySelector("[role=dialog]")).toBeNull();
+      expect(document.querySelector("[data-closing]")).toBeNull();
+      expect(document.querySelector("[data-task-detail=t_m1]")).toBeNull();
+      expect(anim.made).toHaveLength(0);
+      expect(detailCalls.filter((c) => c.manager === "m-2")).toEqual([]);
+      expect(detailCalls).toHaveLength(1);
+    } finally {
+      anim.restore();
+    }
+  });
+
+  it("destroys a closing detail dialog immediately when switching assistants mid-exit without cross-assistant detail requests", async () => {
+    const anim = installExitAnimations();
+    try {
+      const detailCalls: Array<{ manager: string; path: string }> = [];
+      hub.onDetail = (path) => detailCalls.push({ manager: shownManager(), path });
+      hub.fixture = {
+        ...OUTCOMES_FIXTURE,
+        tasks: [{ ...OUTCOMES_FIXTURE.tasks[0], todo_id: "t_m1", title: "Assistant A task" }],
+        open_tasks: [],
+      };
+      chooseManager("m-1");
+      await show(<TaskOutcomesSection range={2} />);
+      await act(async () => host.querySelector<HTMLButtonElement>("[data-task-row=t_m1]")!.click());
+      await act(async () => {});
+      expect(document.querySelector("[role=dialog] [data-task-detail=t_m1]")).not.toBeNull();
+      expect(detailCalls).toHaveLength(1);
+
+      // Manually close under the same assistant: exit animation starts and dialog stays mounted as data-closing.
+      const closeBtn = document.querySelector<HTMLButtonElement>("[role=dialog] h2 + button")!;
+      await act(async () => closeBtn.click());
+      const backdrop = document.querySelector<HTMLElement>("[role=dialog]")?.parentElement;
+      expect(backdrop?.dataset.closing).toBe("true");
+      expect(anim.made).toHaveLength(2);
+      expect(anim.made.every((m) => !m.cancelled)).toBe(true);
+
+      // Switch assistant before finish() fires: the exiting dialog and its kept body must unmount immediately.
+      hub.armed = true;
+      await act(async () => chooseManager("m-2"));
+      expect(document.querySelector("[role=dialog]")).toBeNull();
+      expect(document.querySelector("[data-closing]")).toBeNull();
+      expect(document.querySelector("[data-task-detail=t_m1]")).toBeNull();
+      expect(anim.made.every((m) => m.cancelled)).toBe(true);
+      expect(detailCalls.filter((c) => c.manager === "m-2")).toEqual([]);
+      expect(detailCalls).toHaveLength(1);
+    } finally {
+      anim.restore();
+    }
+  });
+
+  it("keeps the exit animation when manually closing the detail dialog under the same assistant", async () => {
+    const anim = installExitAnimations();
+    try {
+      const detailCalls: Array<{ manager: string; path: string }> = [];
+      hub.onDetail = (path) => detailCalls.push({ manager: shownManager(), path });
+      hub.fixture = {
+        ...OUTCOMES_FIXTURE,
+        tasks: [{ ...OUTCOMES_FIXTURE.tasks[0], todo_id: "t_m1", title: "Assistant A task" }],
+        open_tasks: [],
+      };
+      chooseManager("m-1");
+      await show(<TaskOutcomesSection range={2} />);
+      await act(async () => host.querySelector<HTMLButtonElement>("[data-task-row=t_m1]")!.click());
+      await act(async () => {});
+      expect(document.querySelector("[role=dialog] [data-task-detail=t_m1]")).not.toBeNull();
+      expect(detailCalls).toHaveLength(1);
+
+      // Manually close under the same assistant: Dialog stays mounted with data-closing until animations finish.
+      const closeBtn = document.querySelector<HTMLButtonElement>("[role=dialog] h2 + button")!;
+      await act(async () => closeBtn.click());
+      const backdrop = document.querySelector<HTMLElement>("[role=dialog]")?.parentElement;
+      expect(backdrop?.dataset.closing).toBe("true");
+      expect(document.querySelector("[role=dialog] [data-task-detail=t_m1]")).not.toBeNull();
+      expect(anim.made).toHaveLength(2);
+      expect(detailCalls).toHaveLength(1);
+
+      await act(async () => anim.made.forEach((m) => m.finish()));
+      expect(document.querySelector("[role=dialog]")).toBeNull();
+      expect(document.querySelector("[data-closing]")).toBeNull();
+      expect(detailCalls).toHaveLength(1);
+    } finally {
+      anim.restore();
     }
   });
 });
