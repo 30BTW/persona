@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"pgregory.net/rapid"
 )
 
 // fakeTmux writes a tmux stand-in running body as a shell script and returns its path and the file it logs calls to.
@@ -425,6 +427,17 @@ func TestKeysTranslatesPersonaNames(t *testing.T) {
 		{"ctrl+backspace", "C-h"},
 		{"ctrl+space", "C-Space"},
 		{"alt+esc", "M-Escape"},
+		{"alt+return", "M-Enter"},
+		{"option+return", "M-Enter"},
+		{"meta+escape", "M-Escape"},
+		{"shift+return", "M-Enter"},
+		{"control+backspace", "C-h"},
+		{"control+space", "C-Space"},
+		{"alt++", "M-+"},
+		{"option++", "M-+"},
+		{"meta++", "M-+"},
+		{"shift++", "+"},
+		{"alt+shift++", "M-+"},
 		{"ctrl+c", "C-c"},
 		{"ctrl+shift+u", "C-u"},
 		{"ctrl+]", "C-]"},
@@ -475,6 +488,9 @@ func TestKeysRefusesUnknownNamesBeforePressing(t *testing.T) {
 		{"shift+space"},
 		{"ctrl+tab"},
 		{"ctrl+"},
+		{"++"},
+		{"alt+++"},
+		{"ctrl++"},
 		{""},
 	} {
 		client, calls := keysTmux(t)
@@ -487,4 +503,69 @@ func TestKeysRefusesUnknownNamesBeforePressing(t *testing.T) {
 			t.Errorf("Keys(%q) ran tmux: %q", keys, got)
 		}
 	}
+}
+
+func TestTmuxKeyCtrlEnterAliases(t *testing.T) {
+	want := []string{"1b", "5b", "31", "33", "3b", "35", "75"}
+	for _, name := range []string{"ctrl+enter", "control+enter", "ctrl+return", "control+return", "CONTROL+RETURN"} {
+		args, raw, ok := tmuxKey(name)
+		if !ok || !raw || strings.Join(args, " ") != strings.Join(want, " ") {
+			t.Fatalf("tmuxKey(%q) = (%v, raw=%v, ok=%v), want (%v, raw=true, ok=true)", name, args, raw, ok, want)
+		}
+	}
+}
+
+func TestTmuxKeyAliasEquivalenceProperty(t *testing.T) {
+	ctrlAliases := []string{"ctrl", "control"}
+	altAliases := []string{"alt", "option", "meta"}
+	bases := [][2]string{
+		{"enter", "return"},
+		{"esc", "escape"},
+		{"backspace", "backspace"},
+		{"space", "space"},
+		{"tab", "tab"},
+		{"left", "left"},
+		{"delete", "delete"},
+		{"f5", "f5"},
+		{"+", "+"},
+		{"a", "a"},
+	}
+	rapid.Check(t, func(rt *rapid.T) {
+		useCtrl := rapid.Bool().Draw(rt, "ctrl")
+		useAlt := rapid.Bool().Draw(rt, "alt")
+		useShift := rapid.Bool().Draw(rt, "shift")
+		pair := rapid.SampledFrom(bases).Draw(rt, "base")
+
+		var canonMods, aliasMods []string
+		if useCtrl {
+			canonMods = append(canonMods, "ctrl")
+			aliasMods = append(aliasMods, rapid.SampledFrom(ctrlAliases).Draw(rt, "ctrlAlias"))
+		}
+		if useAlt {
+			canonMods = append(canonMods, "alt")
+			aliasMods = append(aliasMods, rapid.SampledFrom(altAliases).Draw(rt, "altAlias"))
+		}
+		if useShift {
+			canonMods = append(canonMods, "shift")
+			aliasMods = append(aliasMods, "shift")
+		}
+		if len(aliasMods) > 1 && rapid.Bool().Draw(rt, "reverseMods") {
+			for i, j := 0, len(aliasMods)-1; i < j; i, j = i+1, j-1 {
+				aliasMods[i], aliasMods[j] = aliasMods[j], aliasMods[i]
+			}
+		}
+
+		canonName := strings.Join(append(canonMods, pair[0]), "+")
+		aliasName := strings.Join(append(aliasMods, pair[1]), "+")
+		if len(aliasName) > 1 && rapid.Bool().Draw(rt, "upper") {
+			aliasName = strings.ToUpper(aliasName)
+		}
+
+		gotArgs, gotRaw, gotOK := tmuxKey(aliasName)
+		wantArgs, wantRaw, wantOK := tmuxKey(canonName)
+		if gotOK != wantOK || gotRaw != wantRaw || strings.Join(gotArgs, "|") != strings.Join(wantArgs, "|") {
+			rt.Fatalf("alias %q -> (%v, raw=%v, ok=%v), canonical %q -> (%v, raw=%v, ok=%v)",
+				aliasName, gotArgs, gotRaw, gotOK, canonName, wantArgs, wantRaw, wantOK)
+		}
+	})
 }

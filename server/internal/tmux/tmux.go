@@ -240,10 +240,18 @@ func tmuxKey(k string) (args []string, raw bool, ok bool) {
 	if r := []rune(k); len(r) == 1 && r[0] >= ' ' && r[0] != 0x7f {
 		return []string{tmuxArg(k)}, false, true // a character as itself (case kept)
 	}
-	parts := strings.Split(name, "+")
-	base := parts[len(parts)-1]
+	var mods []string
+	var base string
+	if strings.HasSuffix(name, "++") {
+		mods = strings.Split(name[:len(name)-2], "+")
+		base = "+"
+	} else {
+		parts := strings.Split(name, "+")
+		mods = parts[:len(parts)-1]
+		base = parts[len(parts)-1]
+	}
 	shift, alt, ctrl := false, false, false
-	for _, m := range parts[:len(parts)-1] {
+	for _, m := range mods {
 		switch m {
 		case "shift":
 			shift = true
@@ -257,6 +265,29 @@ func tmuxKey(k string) (args []string, raw bool, ok bool) {
 	}
 	if base == "" {
 		return nil, false, false
+	}
+	if ctrl || alt || shift {
+		canonBase := base
+		if canonBase == "return" {
+			canonBase = "enter"
+		}
+		var canonParts []string
+		if ctrl {
+			canonParts = append(canonParts, "ctrl")
+		}
+		if alt {
+			canonParts = append(canonParts, "alt")
+		}
+		if shift {
+			canonParts = append(canonParts, "shift")
+		}
+		canonFull := strings.Join(append(canonParts, canonBase), "+")
+		if b, ok := tmuxHexKeys[canonFull]; ok {
+			return b, true, true
+		}
+		if t, ok := tmuxFullKeys[canonFull]; ok {
+			return []string{t}, false, true
+		}
 	}
 	prefix := ""
 	if ctrl {
