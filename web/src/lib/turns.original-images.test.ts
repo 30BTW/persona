@@ -24,6 +24,76 @@ describe("preserved original chat images parsing and deduplication", () => {
     expect(parseOriginalImageLines(raw)).toEqual({ 0: "/home/demo/.persona/uploads/2026-12-27/full.png" });
   });
 
+  it("parses Windows drive and UNC absolute original paths while rejecting relative paths and control characters", () => {
+    const raw = [
+      "Windows capture",
+      "",
+      "<attached_images>",
+      String.raw`original[0]:C:\Users\demo\.persona\uploads\2026-12-27\Screenshot 1.png`,
+      "original[1]:d:/Users/demo/.persona/uploads/2026-12-27/forward.png",
+      String.raw`original[2]:\\fileserver\uploads\2026-12-27\unc.png`,
+      "original[3]://fileserver/uploads/2026-12-27/forward-unc.png",
+      "original[4]:relative/path.png",
+      "original[5]:C:relative.png",
+      "original[6]:",
+      String.raw`original[7]:\\server-only`,
+      String.raw`original[8]:\\`,
+      "original[9]:/home/demo/bad\x00ctrl.png",
+      String.raw`original[10]:C:\Users\demo\bad` + "\x07bell.png",
+      "original[11]:/home/demo/bad\x7fdel.png",
+      "original[12]:/home/demo/bad\ttab.png",
+      "original[-1]:/home/demo/neg.png",
+      "</attached_images>",
+    ].join("\n");
+
+    const parsed = parseUserText(raw);
+    expect(parsed.text).toBe("Windows capture");
+    expect(parsed.photos).toEqual([]);
+    expect(parseOriginalImageLines(raw)).toEqual({
+      0: String.raw`C:\Users\demo\.persona\uploads\2026-12-27\Screenshot 1.png`,
+      1: "d:/Users/demo/.persona/uploads/2026-12-27/forward.png",
+      2: String.raw`\\fileserver\uploads\2026-12-27\unc.png`,
+      3: "//fileserver/uploads/2026-12-27/forward-unc.png",
+    });
+
+    const items: Item[] = [
+      {
+        id: "w1#0",
+        seq: 1,
+        role: "user",
+        kind: "image",
+        image: { mime: "image/jpeg", data: "AAAA" },
+      },
+      {
+        id: "w1#1",
+        seq: 1,
+        role: "user",
+        kind: "image",
+        image: { mime: "image/jpeg", data: "BBBB" },
+      },
+      {
+        id: "w1#2",
+        seq: 1,
+        role: "user",
+        kind: "image",
+        image: { mime: "image/jpeg", data: "CCCC" },
+      },
+      {
+        id: "w1#3",
+        seq: 1,
+        role: "user",
+        kind: "text",
+        text: raw,
+      },
+    ];
+    const bound = bindOriginalImageItems(items);
+    expect(bound.map((it) => it.image?.original_path)).toEqual([
+      String.raw`C:\Users\demo\.persona\uploads\2026-12-27\Screenshot 1.png`,
+      "d:/Users/demo/.persona/uploads/2026-12-27/forward.png",
+      String.raw`\\fileserver\uploads\2026-12-27\unc.png`,
+    ]);
+  });
+
   it("binds original_path onto inline user image items as a fallback and prevents duplicate AttachedPhotos rendering", () => {
     const items: Item[] = [
       {

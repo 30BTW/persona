@@ -2,7 +2,10 @@
 // Imported only by lazy photo/viewer chunks (AttachedPhotos, InlinePhotos, ImageViewer), keeping the first screen untouched.
 import type { Item } from "./types";
 
-const ORIGINAL_LINE_RE = /^original\[(\d+)\]:([/~].*)$/;
+// Matches POSIX absolute/home paths (`/...`, `~...`, `//server/share/...`), Windows drive absolute paths
+// (`C:\...`, `C:/...`), and Windows UNC paths (`\\server\share\...`), while rejecting relative paths and
+// ASCII control characters (0x00-0x1f, 0x7f) to mirror Go's `validOriginalPathValue`.
+const ORIGINAL_LINE_RE = /^original\[(\d+)\]:((?:[/~]|[A-Za-z]:[\\/]|\\\\[^\\/\x00-\x1f\x7f]+[\\/][^\\/\x00-\x1f\x7f]+(?:[\\/]|$))[^\x00-\x1f\x7f]*)$/;
 const ATTACHED_BLOCK_RE = /<attached_images>([\s\S]*?)<\/attached_images>/g;
 
 /** Extract 0-based `original[<idx>]:<path>` mappings from any `<attached_images>` blocks inside `text`. */
