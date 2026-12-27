@@ -120,6 +120,9 @@ func NewReader(r io.Reader) (io.Reader, func(), error) {
 
 // OpenFile returns a streaming reader for f, decompressing through the shared zstd pool when f.Name() ends in .zst.
 func OpenFile(f *os.File) (io.Reader, func(), error) {
+	if f == nil {
+		return nil, func() {}, errors.New("usagezst: nil file")
+	}
 	if !IsZst(f.Name()) {
 		return f, func() {}, nil
 	}
@@ -183,7 +186,7 @@ func StartOffsetFrom(path string, size int64, cutoff time.Time, small int64) (of
 			if nl := bytes.IndexByte(chunk, '\n'); nl >= 0 {
 				lineStart = scan + int64(nl) + 1
 				sample = chunk[nl+1:]
-				if len(sample) < 256 && lineStart < size {
+				if lineStart < size && (len(sample) < 256 || (bytes.IndexByte(sample, '\n') < 0 && lineStart+int64(len(sample)) < size)) {
 					nr2, _ := f.ReadAt(buf, lineStart)
 					probed += int64(nr2)
 					sample = buf[:nr2]
@@ -207,6 +210,9 @@ func StartOffsetFrom(path string, size int64, cutoff time.Time, small int64) (of
 
 // StreamLive streams path through the pooled bounded zstd decoder and returns bytes read.
 func StreamLive(path string, compressedSize int64, open func(string) (*os.File, error), eachLine func(io.Reader, func([]byte)) int64, fn func([]byte)) (int64, bool) {
+	if open == nil || eachLine == nil {
+		return 0, false
+	}
 	fh, err := open(path)
 	if err != nil {
 		return 0, false
@@ -220,55 +226,83 @@ func StreamLive(path string, compressedSize int64, open func(string) (*os.File, 
 	return eachLine(LimitReader(reader, compressedSize), fn), true
 }
 
-// FirstTime returns the first "timestamp" or "created_at" RFC3339Nano value in b.
+// FirstTime returns the first valid RFC3339Nano "timestamp" or "created_at" value in b.
 func FirstTime(b []byte) time.Time {
-	bestIdx := -1
-	var bestRest []byte
-	for _, key := range [][]byte{[]byte(`"timestamp":"`), []byte(`"created_at":"`)} {
-		if i := bytes.Index(b, key); i >= 0 && (bestIdx < 0 || i < bestIdx) {
-			bestIdx = i
-			bestRest = b[i+len(key):]
+	keys := [2][]byte{[]byte(`"timestamp":"`), []byte(`"created_at":"`)}
+	for off := 0; off < len(b); {
+		bestIdx := -1
+		var bestKey []byte
+		for _, key := range keys {
+			if i := bytes.Index(b[off:], key); i >= 0 && (bestIdx < 0 || i < bestIdx) {
+				bestIdx = i
+				bestKey = key
+			}
 		}
+		if bestIdx < 0 {
+			return time.Time{}
+		}
+		keyStart := off + bestIdx
+		valStart := keyStart + len(bestKey)
+		if keyStart > 0 && b[keyStart-1] == '\\' {
+			off = valStart
+			continue
+		}
+		rest := b[valStart:]
+		j := bytes.IndexByte(rest, '"')
+		if j < 0 {
+			return time.Time{}
+		}
+		if t, err := time.Parse(time.RFC3339Nano, string(rest[:j])); err == nil && !t.IsZero() {
+			return t
+		}
+		off = valStart + j + 1
 	}
-	if bestIdx < 0 {
-		return time.Time{}
-	}
-	j := bytes.IndexByte(bestRest, '"')
-	if j < 0 {
-		return time.Time{}
-	}
-	t, _ := time.Parse(time.RFC3339Nano, string(bestRest[:j]))
-	return t
+	return time.Time{}
 }
 
-// FirstCwd returns the value of the first unescaped `"cwd":"..."` in b.
+// FirstCwd returns the value of the first non-empty unescaped `"cwd":"..."` in b.
 func FirstCwd(b []byte) string {
 	key := []byte(`"cwd":"`)
-	i := bytes.Index(b, key)
-	if i < 0 {
-		return ""
-	}
-	start := i + len(key) - 1
-	for j := start + 1; j < len(b); j++ {
-		switch b[j] {
-		case '\\':
-			j++
-		case '"':
-			var s string
-			if err := json.Unmarshal(b[start:j+1], &s); err != nil {
-				return ""
-			}
-			return s
-		case '\n':
+	for off := 0; off < len(b); {
+		rel := bytes.Index(b[off:], key)
+		if rel < 0 {
 			return ""
 		}
+		idx := off + rel
+		if idx > 0 && b[idx-1] == '\\' {
+			off = idx + len(key)
+			continue
+		}
+		start := idx + len(key) - 1
+		closed := false
+		nextOff := len(b)
+		for j := start + 1; j < len(b); j++ {
+			switch b[j] {
+			case '\\':
+				j++
+			case '"':
+				closed = true
+				nextOff = j + 1
+				var s string
+				if err := json.Unmarshal(b[start:j+1], &s); err == nil && s != "" {
+					return s
+				}
+			case '\n':
+				closed = true
+				nextOff = j + 1
+			}
+			if closed {
+				break
+			}
+		}
+		off = nextOff
 	}
 	return ""
 }
 
 // HeadCwd reads up to headMost bytes from path's head (decompressing .zst in bounded steps) and returns the first cwd.
 func HeadCwd(path string, open func(string) (*os.File, error), headMost int) string {
-	if headMost <= 0 {
+	if headMost <= 0 || open == nil {
 		return ""
 	}
 	f, err := open(path)
@@ -319,7 +353,7 @@ func ReadHead(
 	wrap func(io.Reader) io.Reader,
 	onPlainRead func(int),
 ) (time.Time, string) {
-	if len(buf) == 0 {
+	if len(buf) == 0 || open == nil {
 		return time.Time{}, ""
 	}
 	fh, err := open(path)

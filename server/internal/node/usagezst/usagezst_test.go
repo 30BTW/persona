@@ -690,3 +690,88 @@ func TestRapidScanSliceMatchesOracleAndPreservesBudget(t *testing.T) {
 		}
 	})
 }
+
+func TestFirstTimeAndFirstCwdScanPastInvalidOrEmptyMatches(t *testing.T) {
+	wantTS := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
+	tsInput := `{"timestamp":"","note":"example"}` + "\n" +
+		`{"timestamp":"not-a-timestamp","created_at":"bad"}` + "\n" +
+		`{"timestamp":"2026-02-03T04:05:06Z"}` + "\n"
+	if got := usagezst.FirstTime([]byte(tsInput)); !got.Equal(wantTS) {
+		t.Fatalf("FirstTime = %v, want %v", got, wantTS)
+	}
+
+	cwdInput := `{"cwd":"","type":"init"}` + "\n" +
+		`{"cwd":"/work/real-project"}` + "\n"
+	if got := usagezst.FirstCwd([]byte(cwdInput)); got != "/work/real-project" {
+		t.Fatalf("FirstCwd = %q, want /work/real-project", got)
+	}
+
+	// Still ignore escaped quotes inside string content before a real cwd.
+	escapedThenReal := `{"msg":"\"cwd\":\"/fake\""}` + "\n" + `{"cwd":"/work/ok"}` + "\n"
+	if got := usagezst.FirstCwd([]byte(escapedThenReal)); got != "/work/ok" {
+		t.Fatalf("FirstCwd(escapedThenReal) = %q, want /work/ok", got)
+	}
+}
+
+func TestStartOffsetFromReReadsLongTruncatedProbeLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout-tail-ts.jsonl")
+	oldTS := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	cutoff := oldTS.Add(24 * time.Hour)
+	newTS := cutoff.Add(time.Hour)
+
+	// Build a file where the first step-back (size - small) lands inside a prefix line,
+	// its first '\n' leaves >= 256 bytes of the next line in the 256 KiB probe chunk,
+	// and that next line's "timestamp" appears AFTER the chunk boundary (at ~2000 bytes).
+	var b strings.Builder
+	// Old prefix (~600 KiB)
+	for range 6 {
+		b.WriteString(`{"timestamp":"` + oldTS.Format(time.RFC3339) + `","pad":"` + strings.Repeat("a", 100<<10) + `"}` + "\n")
+	}
+	// Construct a line whose '\n' precedes a 4 KiB line with "timestamp" at the end.
+	// Position the '\n' about 512 bytes before the end of the 256 KiB chunk read at size - 256 KiB.
+	const small = 256 << 10
+	// After this target line, add a small tail of new records so size - small falls inside the preceding line.
+	padBeforeNL := strings.Repeat("p", small-512)
+	b.WriteString(`{"pad":"` + padBeforeNL + `"}` + "\n")
+	wantOff := int64(b.Len())
+	b.WriteString(`{"payload":"` + strings.Repeat("x", 4096) + `","timestamp":"` + oldTS.Add(time.Hour).Format(time.RFC3339) + `"}` + "\n")
+	// Add remaining bytes so (size - small) lands right inside the padBeforeNL line, ~512 bytes from its '\n'.
+	// Specifically: size - small = wantOff - (small - 512) => size = wantOff + 512.
+	// Wait: after wantOff we already wrote ~4150 bytes (> 512), so size - small = wantOff + 4150 - small,
+	// meaning the 256 KiB read starting at (size - small) spans [size-small, size), and ends right at EOF.
+	// To make the 256 KiB read end ~512 bytes INTO the 4 KiB target line (cutting off its trailing timestamp!),
+	// we need size > (size - small) + 256 KiB, i.e., step = small = 512 KiB while buf = 256 KiB!
+	// Let's write ~260 KiB of new records after the 4 KiB line and use small = 512 KiB.
+	for range 4 {
+		b.WriteString(`{"timestamp":"` + newTS.Format(time.RFC3339) + `","pad":"` + strings.Repeat("n", 64<<10) + `"}` + "\n")
+	}
+	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Choose small so pos = size - small is (wantOff - (256<<10 - 512)), so the 256 KiB read
+	// ends exactly 512 bytes into the 4 KiB line at wantOff (cutting off its trailing timestamp!).
+	probeSmall := st.Size() - (wantOff - (256<<10 - 512))
+	off, _ := usagezst.StartOffsetFrom(path, st.Size(), cutoff, probeSmall)
+	if off != wantOff {
+		t.Fatalf("StartOffsetFrom = %d, want %d (missed timestamp past truncated 256 KiB probe window)", off, wantOff)
+	}
+}
+
+func TestNilFileAndCallbackGuards(t *testing.T) {
+	if _, _, err := usagezst.OpenFile(nil); err == nil {
+		t.Fatal("OpenFile(nil) returned nil error, want error")
+	}
+	if n, ok := usagezst.StreamLive("x.zst", 10, nil, nil, nil); n != 0 || ok {
+		t.Fatalf("StreamLive(nil) = (%d, %v), want (0, false)", n, ok)
+	}
+	if got := usagezst.HeadCwd("x.zst", nil, 64); got != "" {
+		t.Fatalf("HeadCwd(nil) = %q, want empty", got)
+	}
+	if ts, cwd := usagezst.ReadHead(context.Background(), "x.zst", nil, make([]byte, 64), nil, nil); !ts.IsZero() || cwd != "" {
+		t.Fatalf("ReadHead(nil) = (%v, %q), want zero", ts, cwd)
+	}
+}
