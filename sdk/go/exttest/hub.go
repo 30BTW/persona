@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -230,6 +232,10 @@ func (h *hub) answerOf(f func(json.RawMessage) (any, error), method string, para
 		h.mu.Lock()
 		delete(h.secrets, c)
 		h.mu.Unlock()
+	case "style.current": // empty revision-0 set before any save; a test overrides with Host.Answer
+		return defaultStyleCurrent(params)
+	case "style.resolve": // no-card resolution for the empty revision-0 set; a test overrides with Host.Answer
+		return defaultStyleResolve(params)
 	}
 	switch {
 	case method == "review.run":
@@ -244,6 +250,109 @@ func (h *hub) answerOf(f func(json.RawMessage) (any, error), method string, para
 		return nil, &ext.Error{Message: "exttest: no knowledge base here (answer " + method + " with Host.Answer)"}
 	}
 	return struct{}{}, nil
+}
+
+func decodeStrictStyleParams(method string, params json.RawMessage, out any) error {
+	raw := bytes.TrimSpace(params)
+	if len(raw) == 0 {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(out); err != nil {
+		return &ext.Error{Code: "invalid_params", Message: method + ": " + err.Error()}
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return &ext.Error{Code: "invalid_params", Message: method + ": params hold more than one value"}
+	}
+	return nil
+}
+
+func defaultStyleCurrent(params json.RawMessage) (any, error) {
+	var q wire.StyleCurrentQuery
+	if err := decodeStrictStyleParams("style.current", params, &q); err != nil {
+		return nil, err
+	}
+	if q.Revision < 0 {
+		return nil, &ext.Error{Code: wire.StyleErrorCodeToneInvalid, Message: "revision must not be negative"}
+	}
+	if q.Revision > 0 {
+		return nil, &ext.Error{
+			Code:    wire.StyleErrorCodeNotFound,
+			Message: fmt.Sprintf("exttest: no tone card revision %d (answer style.current with Host.Answer)", q.Revision),
+		}
+	}
+	return wire.StyleSet{
+		Revision: 0,
+		Cards:    []wire.StyleCard{},
+		Bindings: []wire.StyleBinding{},
+	}, nil
+}
+
+func defaultStyleResolve(params json.RawMessage) (any, error) {
+	var p wire.StylePlace
+	if err := decodeStrictStyleParams("style.resolve", params, &p); err != nil {
+		return nil, err
+	}
+	switch {
+	case !p.Surface.Valid():
+		return nil, &ext.Error{Code: wire.StyleErrorCodeToneInvalid, Message: "unknown surface " + strconv.Quote(string(p.Surface))}
+	case p.Audience != "" && !p.Audience.Valid():
+		return nil, &ext.Error{Code: wire.StyleErrorCodeToneInvalid, Message: "unknown audience " + strconv.Quote(string(p.Audience))}
+	case p.Setting != "" && !p.Setting.Valid():
+		return nil, &ext.Error{Code: wire.StyleErrorCodeToneInvalid, Message: "unknown setting " + strconv.Quote(string(p.Setting))}
+	case p.Lang != "" && !p.Lang.Valid():
+		return nil, &ext.Error{Code: wire.StyleErrorCodeToneInvalid, Message: "unknown lang " + strconv.Quote(string(p.Lang))}
+	case p.Signals != nil && p.Signals.Chat != "" && !p.Signals.Chat.Valid():
+		return nil, &ext.Error{Code: wire.StyleErrorCodeToneInvalid, Message: "unknown chat " + strconv.Quote(string(p.Signals.Chat))}
+	case p.Signals != nil && p.Signals.Reach != "" && !p.Signals.Reach.Valid():
+		return nil, &ext.Error{Code: wire.StyleErrorCodeToneInvalid, Message: "unknown reach " + strconv.Quote(string(p.Signals.Reach))}
+	case p.Signals != nil && ((p.Signals.Members != nil && *p.Signals.Members < 0) || (p.Signals.OwnerDays != nil && *p.Signals.OwnerDays < 0)):
+		return nil, &ext.Error{Code: wire.StyleErrorCodeToneInvalid, Message: "members and owner_days must be zero or more"}
+	}
+	speaker := wire.StyleSpeakerPersonaToOwner
+	switch p.Surface {
+	case wire.StyleSurfaceInboxDraft, wire.StyleSurfaceToneAdapt, wire.StyleSurfaceChannelReply:
+		speaker = wire.StyleSpeakerAsOwner
+	}
+	var setting wire.StyleSetting
+	switch p.Audience {
+	case wire.StyleAudienceOwner, wire.StyleAudienceAgent:
+	case wire.StyleAudienceContact, wire.StyleAudienceGroup:
+		if p.Setting != "" {
+			setting = p.Setting
+		} else {
+			setting = deriveStyleSetting(p.Signals)
+		}
+	default:
+		setting = p.Setting
+	}
+	return wire.StyleResolution{
+		Revision: 0,
+		Surface:  string(p.Surface),
+		Speaker:  string(speaker),
+		Audience: p.Audience,
+		Setting:  setting,
+		Level:    wire.StyleLevelNone,
+	}, nil
+}
+
+func deriveStyleSetting(sig *wire.StyleSignals) wire.StyleSetting {
+	if sig == nil ||
+		sig.Chat == wire.StyleChatShapeAnnouncement ||
+		sig.Chat == wire.StyleChatShapeBroadcast ||
+		sig.Reach != wire.StyleReachInternal ||
+		sig.Chat == "" {
+		return wire.StyleSettingPublicProfessional
+	}
+	if (sig.Chat == wire.StyleChatShapeGroup || sig.Chat == wire.StyleChatShapeTopic) &&
+		(sig.Members == nil || *sig.Members < 0 || *sig.Members > 10) {
+		return wire.StyleSettingLargeGroup
+	}
+	if sig.OwnerDays != nil && *sig.OwnerDays >= 3 && *sig.OwnerDays <= 30 {
+		return wire.StyleSettingFamiliar
+	}
+	return wire.StyleSettingLargeGroup
 }
 
 // refuses is the real hub's default-deny refusal of a program's call, or nil: undeclared hub scopes (named-only or
