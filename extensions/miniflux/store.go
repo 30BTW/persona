@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona-extensions/pluginkit"
@@ -30,12 +31,55 @@ var (
 
 // validRequestID bounds the id that names a write receipt. The same id is the
 // in-memory map key and the persisted JSON object key, so it must be nonempty,
-// valid UTF-8 and short enough to survive the on-disk length validation.
+// valid UTF-8, free of control/bidi characters and short enough to survive the
+// on-disk length validation.
 func validRequestID(id string) error {
-	if len(id) == 0 || len(id) > maxRequestIDBytes || strings.TrimSpace(id) == "" || !utf8.ValidString(id) {
+	if len(id) == 0 || len(id) > maxRequestIDBytes || strings.TrimSpace(id) == "" || !validIDCharacters(id) {
 		return errors.New("actions.do needs a nonempty request_id of at most 128 characters")
 	}
 	return nil
+}
+
+// validIDCharacters rejects invalid UTF-8, C0/C1 control characters and the
+// Unicode bidirectional formatting controls that can spoof an identifier.
+func validIDCharacters(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) || isBidiControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func isBidiControl(r rune) bool {
+	switch r {
+	case 0x061C,
+		0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E,
+		0x2066, 0x2067, 0x2068, 0x2069:
+		return true
+	}
+	return false
+}
+
+// validDraftID validates the UI draft id that becomes part of a request id.
+// Empty is allowed for list views; any leading, trailing or internal
+// whitespace and control/bidi characters are rejected.
+func validDraftID(draft string) bool {
+	if draft == "" {
+		return true
+	}
+	if !validIDCharacters(draft) {
+		return false
+	}
+	for _, r := range draft {
+		if unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return true
 }
 
 type writeReceipt struct {
@@ -113,19 +157,25 @@ func openWriteStore(dir string) (*writeStore, error) {
 	s := newWriteStore(path)
 
 	lstat, err := os.Lstat(path)
-	if err == nil {
-		if lstat.Mode()&os.ModeSymlink != 0 || !lstat.Mode().IsRegular() {
-			return nil, errors.New("Miniflux write receipts path must be a regular file")
-		}
-		if lstat.Size() > maxReceiptStoreSize {
-			return nil, errors.New("Miniflux write receipts are invalid")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) {
+		// Nothing to read. Returning here (with lstat == nil) must stay ahead of
+		// os.Open: a symlink planted in the Lstat-to-Open gap would otherwise be
+		// followed and the SameFile identity check below would be skipped.
+		return s, nil
+	}
+	if err != nil {
 		return nil, err
+	}
+	if lstat.Mode()&os.ModeSymlink != 0 || !lstat.Mode().IsRegular() {
+		return nil, errors.New("Miniflux write receipts path must be a regular file")
+	}
+	if lstat.Size() > maxReceiptStoreSize {
+		return nil, errors.New("Miniflux write receipts are invalid")
 	}
 
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
+		// Removed in the Lstat-to-Open gap; no descriptor was opened to follow.
 		return s, nil
 	}
 	if err != nil {
@@ -136,10 +186,9 @@ func openWriteStore(dir string) (*writeStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Re-check through the open descriptor and compare the inode with Lstat to
-	// close the Lstat-to-Open replacement window.
-	if !info.Mode().IsRegular() || info.Size() > maxReceiptStoreSize ||
-		(lstat != nil && !os.SameFile(lstat, info)) {
+	// lstat is non-nil here (its NotExist case returned above). Re-check through
+	// the open descriptor and compare the inode to close the replacement window.
+	if !info.Mode().IsRegular() || info.Size() > maxReceiptStoreSize || !os.SameFile(lstat, info) {
 		return nil, errors.New("Miniflux write receipts are invalid")
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxReceiptStoreSize+1))
@@ -222,6 +271,12 @@ func (s *writeStore) commitCtx(ctx context.Context, id, key string, fn func() (s
 		s.mu.Unlock()
 		return "", errHistoryFull
 	}
+	// A canceled caller must not leave a pending receipt behind before the
+	// external write is even started.
+	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return "", err
+	}
 	pending := writeReceipt{Key: key, Status: "pending", StartedAt: time.Now().UTC()}
 	s.entries[id] = pending
 	if werr := s.write(); werr != nil {
@@ -233,9 +288,14 @@ func (s *writeStore) commitCtx(ctx context.Context, id, key string, fn func() (s
 	s.inflight[id] = flight
 	s.mu.Unlock()
 
-	text, callErr := runWrite(fn)
-	s.finishFlight(id, flight, pending, text, callErr)
-	return flight.text, flight.err
+	// The external write runs in its own goroutine, detached from the leader's
+	// wait. Cancelling the leader's context only stops it waiting; the write and
+	// its receipt transition still finish and wake every coalesced waiter.
+	go func() {
+		text, callErr := runWrite(fn)
+		s.finishFlight(id, flight, pending, text, callErr)
+	}()
+	return waitForFlight(ctx, flight)
 }
 
 func waitForFlight(ctx context.Context, flight *inFlightWrite) (string, error) {

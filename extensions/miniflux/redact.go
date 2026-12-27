@@ -63,7 +63,7 @@ func isURLStopByte(c byte) bool {
 		return true
 	}
 	switch c {
-	case '"', '\'', '<', '>', '`':
+	case '/', '?', '#', '"', '\'', '<', '>', '`', '\\':
 		return true
 	}
 	return false
@@ -77,9 +77,12 @@ func isTrailingURLPunct(c byte) bool {
 	return false
 }
 
-// redactURLUserInfo removes the userinfo (user:password@) of every embedded
-// URL while keeping scheme, host and port. Offsets come from the original
-// bytes, never from a lowercased copy.
+// redactURLUserInfo removes the userinfo (user:password@) from the authority
+// segment of every embedded URL while keeping scheme, host, port and the path.
+// The scan stops at the authority terminators (/ ? # and delimiters) so an '@'
+// inside a path is untouched. The last '@' inside the authority is the userinfo
+// separator, which keeps a password containing '@' fully redacted. Offsets come
+// from the original bytes, never from a lowercased copy.
 func redactURLUserInfo(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -100,7 +103,7 @@ func redactURLUserInfo(s string) string {
 			trailStart--
 		}
 		auth, trail := token[:trailStart], token[trailStart:]
-		if at := strings.IndexByte(auth, '@'); at >= 0 {
+		if at := strings.LastIndexByte(auth, '@'); at >= 0 {
 			b.WriteString(s[i:start])
 			b.WriteString(s[start:sepEnd])
 			b.WriteString("[REDACTED]")

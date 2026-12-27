@@ -25,7 +25,7 @@ type pageState struct {
 
 func readState(r *ext.UIRequest) (pageState, error) {
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || st.Offset < 0 || st.Offset > maxStateOffset || st.EntryID < 0 || len(st.DraftID) > maxDraftIDBytes || len([]rune(st.Query)) > maxQueryChars {
+	if err := r.DecodeState(&st); err != nil || st.Offset < 0 || st.Offset > maxStateOffset || st.EntryID < 0 || len(st.DraftID) > maxDraftIDBytes || !validDraftID(st.DraftID) || len([]rune(st.Query)) > maxQueryChars {
 		return pageState{}, errors.New("invalid page state")
 	}
 	return st, nil
@@ -148,7 +148,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			return nil, errors.New("entry ID is required")
 		}
 		item, err := cli.entry(ctx, st.EntryID)
-		a.record(err)
+		a.recordFor(cli, err)
 		if err != nil {
 			return nil, err
 		}
@@ -169,7 +169,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		return nil, errors.New("invalid reading view")
 	}
 	entries, more, truncated, err := a.collectEntries(ctx, cli, st.View, st.Query, st.Offset)
-	a.record(err)
+	a.recordFor(cli, err)
 	if err != nil {
 		return nil, err
 	}

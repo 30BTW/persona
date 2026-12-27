@@ -93,11 +93,12 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 			// Write calls pass no output and legitimately return an empty 200/201.
 			return nil
 		}
-		if len(data) == 0 {
-			// Reads must fail closed rather than decode an empty body into a zero value.
+		trimmed := bytes.TrimSpace(data)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			// Reads must fail closed rather than decode a blank or null body into a zero value.
 			return errors.New("Miniflux returned an empty response")
 		}
-		if err := json.Unmarshal(data, out); err != nil {
+		if err := json.Unmarshal(trimmed, out); err != nil {
 			return errors.New("Miniflux returned invalid JSON")
 		}
 		return nil

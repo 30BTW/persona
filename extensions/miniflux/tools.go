@@ -80,7 +80,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 			return "", err
 		}
 		page, err := cli.entries(ctx, in.View, in.Query, in.Offset)
-		a.record(err)
+		a.recordFor(cli, err)
 		if err != nil {
 			return "", err
 		}
@@ -104,7 +104,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 			return "", err
 		}
 		item, err := cli.entry(ctx, in.EntryID)
-		a.record(err)
+		a.recordFor(cli, err)
 		if err != nil {
 			return "", err
 		}

@@ -114,9 +114,15 @@ func instanceURL(raw string) (string, error) {
 	return strings.TrimRight(u.String(), "/"), nil
 }
 
-func (a *app) record(err error) {
+// recordFor records the outcome of a call made with cli. A re-init may have
+// replaced a.client while a request was in flight; the stale snapshot must not
+// overwrite the current client's status.
+func (a *app) recordFor(cli *client, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.client != cli {
+		return
+	}
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
 	} else {
