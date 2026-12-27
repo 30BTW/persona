@@ -11,8 +11,8 @@ import { setToken } from "../../lib/api";
 import type { KBDetail, KBEntry } from "../../lib/kb";
 import { recording } from "./module";
 import { RecordingDetail } from "./RecordingDetail";
-import { RecordingSpeakersBar } from "./RecordingSpeakersDialog";
-import { decodeSpeakers, type DetailSpeakers } from "./speakers";
+import { RecordingSpeakersBar, useRecordingSpeakers, type SpeakersController } from "./RecordingSpeakersDialog";
+import { applyOptimisticSpeakerEdit, decodeSpeakers, type DetailSpeakers, type SpeakerEditOp } from "./speakers";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -502,5 +502,237 @@ describe("RecordingDetail speakers", () => {
 
     renderBar({ state: "failed", reason: "unknown_future_reason" });
     expect(host.innerHTML).toBe("");
+  });
+
+  it("preserves queued optimistic speaker edits when an earlier edit settles or fails", async () => {
+    const req1 = deferred<Response>();
+    const req2 = deferred<Response>();
+    const req3 = deferred<Response>();
+    const queue = [req1, req2, req3];
+    const sentBodies: Array<{ rev: number; ops: SpeakerEditOp[] }> = [];
+
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => {
+      sentBodies.push(JSON.parse(String(init?.body ?? "{}")) as { rev: number; ops: SpeakerEditOp[] });
+      return queue.shift()!.promise;
+    }));
+
+    const latest: { ctrl: SpeakersController | null } = { ctrl: null };
+    const detail = makeDetail();
+    const reload = vi.fn(async () => true);
+    function Harness() {
+      latest.ctrl = useRecordingSpeakers(detail, auth, () => true, "assistant", reload);
+      return null;
+    }
+    act(() => root.render(<Harness />));
+
+    const nameOf = (sid: string) => latest.ctrl?.speakers?.people.find((p) => p.id === sid)?.name ?? "";
+
+    // Queue Edit #1 (rename s1 -> Alice) and Edit #2 (rename s2 -> Grace) before Edit #1 responds.
+    let p1!: Promise<boolean>;
+    let p2!: Promise<boolean>;
+    act(() => {
+      p1 = latest.ctrl!.edit([{ op: "name", id: "s1", name: "Alice" }], "Rename s1");
+      p2 = latest.ctrl!.edit([{ op: "name", id: "s2", name: "Grace" }], "Rename s2");
+    });
+    await flush();
+    expect(nameOf("s1")).toBe("Alice");
+    expect(nameOf("s2")).toBe("Grace");
+    expect(sentBodies).toHaveLength(1);
+
+    // Edit #1 succeeds (server only knows Alice so far, rev 4): s2 must remain optimistically "Grace"!
+    const baseSpeakers = decodeSpeakers(detail.speakers)!;
+    const after1: DetailSpeakers = {
+      ...applyOptimisticSpeakerEdit(baseSpeakers, [{ op: "name", id: "s1", name: "Alice" }], "")!.speakers,
+      rev: 4,
+    };
+    await act(async () => {
+      req1.resolve(jsonResp({ speakers: after1, undo: [{ op: "name", id: "s1", name: "Ada" }] }));
+      await p1;
+    });
+    expect(nameOf("s1")).toBe("Alice");
+    expect(nameOf("s2")).toBe("Grace");
+    expect(latest.ctrl!.busy).toBe(true);
+
+    // Enqueue Edit #3 (rename s3 -> Dana) while Edit #2 is in flight; s2 must still remain "Grace".
+    let p3!: Promise<boolean>;
+    act(() => {
+      p3 = latest.ctrl!.edit([{ op: "name", id: "s3", name: "Dana" }], "Rename s3");
+    });
+    expect(nameOf("s2")).toBe("Grace");
+    expect(nameOf("s3")).toBe("Dana");
+
+    // Edit #2 fails: s2 reverts, while s1 stays "Alice" and queued Edit #3 stays "Dana"!
+    await act(async () => {
+      req2.resolve(jsonResp({ error: "temporary failure" }, 500));
+      await p2;
+    });
+    expect(nameOf("s1")).toBe("Alice");
+    expect(nameOf("s2")).toBe("");
+    expect(nameOf("s3")).toBe("Dana");
+
+    // Edit #3 succeeds against rev 4.
+    const after3: DetailSpeakers = {
+      ...applyOptimisticSpeakerEdit(after1, [{ op: "name", id: "s3", name: "Dana" }], "")!.speakers,
+      rev: 5,
+    };
+    await act(async () => {
+      req3.resolve(jsonResp({ speakers: after3, undo: [{ op: "name", id: "s3", name: "Bo" }] }));
+      await p3;
+    });
+    expect(sentBodies[2]?.rev).toBe(4);
+    expect(nameOf("s1")).toBe("Alice");
+    expect(nameOf("s2")).toBe("");
+    expect(nameOf("s3")).toBe("Dana");
+    expect(latest.ctrl!.busy).toBe(false);
+  });
+
+  it("fences rapid double-clicks on undo() so only one undo mutation is dispatched", async () => {
+    const reqEdit = deferred<Response>();
+    const reqUndo = deferred<Response>();
+    const queue = [reqEdit, reqUndo];
+    const sentOps: SpeakerEditOp[][] = [];
+
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { ops: SpeakerEditOp[] };
+      sentOps.push(body.ops);
+      return queue.shift()!.promise;
+    }));
+
+    const latest: { ctrl: SpeakersController | null } = { ctrl: null };
+    const detail = makeDetail();
+    function Harness() {
+      latest.ctrl = useRecordingSpeakers(detail, auth, () => true, "assistant", async () => true);
+      return null;
+    }
+    act(() => root.render(<Harness />));
+
+    let editPromise!: Promise<boolean>;
+    act(() => {
+      editPromise = latest.ctrl!.edit([{ op: "name", id: "s1", name: "Alice" }], "Rename s1");
+    });
+    const baseSpeakers = decodeSpeakers(detail.speakers)!;
+    const afterEdit: DetailSpeakers = {
+      ...applyOptimisticSpeakerEdit(baseSpeakers, [{ op: "name", id: "s1", name: "Alice" }], "")!.speakers,
+      rev: 4,
+    };
+    await act(async () => {
+      reqEdit.resolve(jsonResp({ speakers: afterEdit, undo: [{ op: "name", id: "s1", name: "Ada" }] }));
+      await editPromise;
+    });
+    expect(latest.ctrl!.lastUndo?.ops).toEqual([{ op: "name", id: "s1", name: "Ada" }]);
+
+    // Trigger undo() twice synchronously before React re-renders.
+    let undo1!: Promise<boolean>;
+    let undo2!: Promise<boolean>;
+    act(() => {
+      undo1 = latest.ctrl!.undo();
+      undo2 = latest.ctrl!.undo();
+    });
+    await flush();
+
+    // Resolve the first undo; a duplicate second undo would stay queued and fire a third request.
+    await act(async () => {
+      reqUndo.resolve(jsonResp({ speakers: { ...baseSpeakers, rev: 5 }, undo: [] }));
+      expect(await undo1).toBe(true);
+    });
+    await flush();
+    expect(sentOps).toHaveLength(2);
+    expect(await undo2).toBe(false);
+  });
+
+  it("seeded state-machine: queued speaker edits and failures preserve exact projected optimistic state", async () => {
+    const nextRand = (s: { v: number }) => {
+      s.v = (s.v * 1664525 + 1013904223) >>> 0;
+      return s.v / 0x100000000;
+    };
+    const projectModel = (base: DetailSpeakers, queued: SpeakerEditOp[][]): DetailSpeakers => {
+      let cur = base;
+      for (const ops of queued) {
+        const me = cur.people.find((p) => p.me && !p.merged_into)?.name ?? "";
+        const next = applyOptimisticSpeakerEdit(cur, ops, me);
+        if (next) cur = next.speakers;
+      }
+      return cur;
+    };
+
+    for (let seed = 0; seed < 20; seed++) {
+      const rng = { v: seed + 1 };
+      const detail = makeDetail();
+      let serverState = decodeSpeakers(detail.speakers)!;
+      const inFlight: Array<{ ops: SpeakerEditOp[]; d: Deferred<Response>; p?: Promise<boolean> }> = [];
+      const queuedOps: SpeakerEditOp[][] = [];
+
+      vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { ops: SpeakerEditOp[] };
+        const d = deferred<Response>();
+        inFlight.push({ ops: body.ops, d });
+        return d.promise;
+      }));
+
+      const latest: { ctrl: SpeakersController | null } = { ctrl: null };
+      function Harness() {
+        latest.ctrl = useRecordingSpeakers(detail, auth, () => true, "assistant", async () => true);
+        return null;
+      }
+      act(() => root.render(<Harness />));
+
+      const speakersIds = ["s1", "s2", "s3"];
+      const names = ["Ada", "Grace", "Lin", "Bo", "Kai", ""];
+      const settledPromises: Promise<boolean>[] = [];
+
+      for (let step = 0; step < 12; step++) {
+        if (inFlight.length > 0 && nextRand(rng) < 0.5) {
+          const item = inFlight.shift()!;
+          queuedOps.shift();
+          const ok = nextRand(rng) < 0.7;
+          await act(async () => {
+            if (ok) {
+              const me = serverState.people.find((p) => p.me && !p.merged_into)?.name ?? "";
+              const next = applyOptimisticSpeakerEdit(serverState, item.ops, me);
+              serverState = { ...(next ? next.speakers : serverState), rev: serverState.rev + 1 };
+              item.d.resolve(jsonResp({ speakers: serverState, undo: [] }));
+            } else {
+              item.d.resolve(jsonResp({ error: "err" }, 500));
+            }
+            await Promise.resolve();
+            await Promise.resolve();
+          });
+          await flush();
+        } else {
+          const sid = speakersIds[Math.floor(nextRand(rng) * speakersIds.length)]!;
+          const name = names[Math.floor(nextRand(rng) * names.length)]!;
+          const ops: SpeakerEditOp[] = [{ op: "name", id: sid, name }];
+          queuedOps.push(ops);
+          act(() => {
+            settledPromises.push(latest.ctrl!.edit(ops, `Rename ${sid}`));
+          });
+          await flush();
+        }
+
+        const expected = projectModel(serverState, queuedOps);
+        const actualNames = latest.ctrl!.speakers!.people.map((p) => [p.id, p.name ?? ""]);
+        const expectedNames = expected.people.map((p) => [p.id, p.name ?? ""]);
+        expect(actualNames, `seed=${seed} step=${step}`).toEqual(expectedNames);
+        expect(latest.ctrl!.busy, `seed=${seed} step=${step}`).toBe(queuedOps.length > 0);
+      }
+
+      while (inFlight.length > 0 || queuedOps.length > 0) {
+        if (inFlight.length === 0) {
+          await flush();
+          continue;
+        }
+        const item = inFlight.shift()!;
+        queuedOps.shift();
+        await act(async () => {
+          const me = serverState.people.find((p) => p.me && !p.merged_into)?.name ?? "";
+          const next = applyOptimisticSpeakerEdit(serverState, item.ops, me);
+          serverState = { ...(next ? next.speakers : serverState), rev: serverState.rev + 1 };
+          item.d.resolve(jsonResp({ speakers: serverState, undo: [] }));
+        });
+        await flush();
+      }
+      await Promise.all(settledPromises);
+      expect(latest.ctrl!.busy).toBe(false);
+    }
   });
 });

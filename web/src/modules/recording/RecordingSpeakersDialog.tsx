@@ -67,6 +67,20 @@ export interface SpeakersController {
   clear: () => Promise<boolean>;
 }
 
+function projectPendingSpeakers(
+  base: DetailSpeakers | null,
+  queue: ReadonlyArray<{ ops: SpeakerEditOp[] }>,
+): DetailSpeakers | null {
+  let current = base;
+  for (const entry of queue) {
+    if (!current) break;
+    const existingMe = current.people.find((p) => p.me && !p.merged_into)?.name ?? "";
+    const projected = applyOptimisticSpeakerEdit(current, entry.ops, existingMe);
+    if (projected) current = projected.speakers;
+  }
+  return current;
+}
+
 /** Local-first state and hub sync for a recording's `detail.speakers` block. */
 export function useRecordingSpeakers(
   detail: KBDetail | null | undefined,
@@ -121,8 +135,37 @@ export function useRecordingSpeakers(
   // Serialize writes per recording in order so each mutation uses the previous hub response's updated `rev`.
   const chainsRef = useRef<Map<string, Promise<void>>>(new Map());
   const pendingById = useRef<Map<string, number>>(new Map());
+  const pendingOpsRef = useRef<Map<string, Array<{ seq: number; ops: SpeakerEditOp[] }>>>(new Map());
+  const opSeqRef = useRef(0);
+  const lastUndoRef = useRef<{ id: string; item: SpeakerUndoState } | null>(null);
   const optimisticRef = useRef<{ id: string; speakers: DetailSpeakers | null }>({ id, speakers });
   optimisticRef.current = { id, speakers };
+
+  const updateLastUndo = useCallback((next: { id: string; item: SpeakerUndoState } | null) => {
+    lastUndoRef.current = next;
+    setLastUndo(next);
+  }, []);
+
+  const dropPendingOp = useCallback((targetId: string, seq: number) => {
+    const queue = pendingOpsRef.current.get(targetId);
+    if (!queue) return [];
+    const next = queue.filter((entry) => entry.seq !== seq);
+    if (next.length === 0) pendingOpsRef.current.delete(targetId);
+    else pendingOpsRef.current.set(targetId, next);
+    return next;
+  }, []);
+
+  const syncProjected = useCallback((targetId: string, ackBase: DetailSpeakers | null) => {
+    const remainingOps = pendingOpsRef.current.get(targetId) ?? [];
+    const projected = projectPendingSpeakers(ackBase, remainingOps);
+    if (projected) {
+      setOverride({ id: targetId, speakers: projected });
+      optimisticRef.current = { id: targetId, speakers: projected };
+    } else {
+      setOverride(null);
+      optimisticRef.current = { id: targetId, speakers: null };
+    }
+  }, []);
 
   useEffect(() => {
     setBusy((pendingById.current.get(id) ?? 0) > 0);
@@ -162,16 +205,14 @@ export function useRecordingSpeakers(
       const baseOptimistic = optimisticRef.current.id === targetId ? optimisticRef.current.speakers : null;
       if (!targetId || !baseOptimistic || !ops.length) return Promise.resolve(false);
 
-      // Apply local-first optimistic update immediately before any network work.
-      const existingMe = baseOptimistic.people.find((p) => p.me && !p.merged_into)?.name ?? "";
-      const optimistic = applyOptimisticSpeakerEdit(baseOptimistic, ops, existingMe);
-      if (optimistic) {
-        setOverride({ id: targetId, speakers: optimistic.speakers });
-        optimisticRef.current = { id: targetId, speakers: optimistic.speakers };
-      }
+      // Enqueue the optimistic op and re-project all queued ops onto the latest hub-acknowledged state.
+      const seq = ++opSeqRef.current;
+      const queue = [...(pendingOpsRef.current.get(targetId) ?? []), { seq, ops }];
+      pendingOpsRef.current.set(targetId, queue);
+      const ackBase = ackRef.current.id === targetId && ackRef.current.speakers ? ackRef.current.speakers : baseOptimistic;
+      syncProjected(targetId, ackBase);
       setErrorState(null);
-      if (isUndo) setLastUndo(null);
-      else if (ops.some((o) => o.op === "clear")) setLastUndo(null);
+      if (isUndo || ops.some((o) => o.op === "clear")) updateLastUndo(null);
 
       pendingById.current.set(targetId, (pendingById.current.get(targetId) ?? 0) + 1);
       setBusy(true);
@@ -200,20 +241,26 @@ export function useRecordingSpeakers(
           const decoded = decodeSpeakers(resp.speakers);
           if (decoded) {
             ackRef.current = { id: targetId, speakers: decoded };
-            setOverride({ id: targetId, speakers: decoded });
-            optimisticRef.current = { id: targetId, speakers: decoded };
+            dropPendingOp(targetId, seq);
+            syncProjected(targetId, decoded);
+          } else {
+            const currentAck = ackRef.current.id === targetId ? ackRef.current.speakers : null;
+            const applied = currentAck ? projectPendingSpeakers(currentAck, [{ ops }]) : null;
+            if (applied) ackRef.current = { id: targetId, speakers: applied };
+            dropPendingOp(targetId, seq);
+            if (applied) syncProjected(targetId, applied);
           }
           const serverUndo = Array.isArray(resp.undo) ? (resp.undo as SpeakerEditOp[]) : [];
           if (ops.some((o) => o.op === "clear")) {
-            setLastUndo(null);
+            updateLastUndo(null);
             toast(t("recording.speakers_deleted"), "ok");
           } else if (isUndo) {
-            setLastUndo(null);
+            updateLastUndo(null);
             toast(t("recording.speakers_undone"), "ok");
           } else if (serverUndo.length > 0) {
-            setLastUndo({ id: targetId, item: { label: summaryLabel, ops: serverUndo } });
+            updateLastUndo({ id: targetId, item: { label: summaryLabel, ops: serverUndo } });
           } else {
-            setLastUndo(null);
+            updateLastUndo(null);
           }
           // Refresh the full detail in the background so minutes Markdown & server-aligned segments stay current.
           void reloadRef.current().catch(() => {});
@@ -223,14 +270,10 @@ export function useRecordingSpeakers(
             resolveOuter(false);
             return;
           }
-          // Revert optimistic state back to the last hub-acknowledged state and explain why.
+          // Drop only the failed op and re-project any subsequent queued optimistic edits onto the acknowledged state.
+          dropPendingOp(targetId, seq);
           const reverted = ackRef.current.id === targetId ? ackRef.current.speakers : null;
-          if (reverted) {
-            setOverride({ id: targetId, speakers: reverted });
-            optimisticRef.current = { id: targetId, speakers: reverted };
-          } else {
-            setOverride(null);
-          }
+          syncProjected(targetId, reverted);
           let message: string;
           if (err instanceof ApiError && err.status === 409 && err.code === "speakers_stale") {
             message = t("recording.speakers_stale");
@@ -245,6 +288,7 @@ export function useRecordingSpeakers(
           toast(message, "error");
           resolveOuter(false);
         } finally {
+          dropPendingOp(targetId, seq);
           const remaining = Math.max(0, (pendingById.current.get(targetId) ?? 0) - 1);
           if (remaining === 0) pendingById.current.delete(targetId);
           else pendingById.current.set(targetId, remaining);
@@ -256,7 +300,7 @@ export function useRecordingSpeakers(
 
       return outer;
     },
-    [valid],
+    [valid, dropPendingOp, syncProjected, updateLastUndo],
   );
 
   const edit = useCallback(
@@ -265,9 +309,11 @@ export function useRecordingSpeakers(
   );
 
   const undo = useCallback(() => {
-    if (!lastUndo || lastUndo.id !== id || !lastUndo.item.ops.length) return Promise.resolve(false);
-    return sendEdit(lastUndo.item.ops, t("recording.speakers_undone"), true);
-  }, [id, lastUndo, sendEdit]);
+    const currentUndo = lastUndoRef.current;
+    if (!currentUndo || currentUndo.id !== id || !currentUndo.item.ops.length) return Promise.resolve(false);
+    updateLastUndo(null);
+    return sendEdit(currentUndo.item.ops, t("recording.speakers_undone"), true);
+  }, [id, sendEdit, updateLastUndo]);
 
   const clear = useCallback(
     () => sendEdit([{ op: "clear" }], t("recording.speakers_deleted"), false),
