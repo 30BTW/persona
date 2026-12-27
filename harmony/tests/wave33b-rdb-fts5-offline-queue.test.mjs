@@ -1193,3 +1193,277 @@ test('OfflineOutboxQueue cleans up inFlightIds on storage failure/forgetHub/clea
     /chat_attachment_text_too_large/
   );
 });
+
+test('OfflineOutboxQueue blocks writes after scope retirement across async awaits and preserves transferToDraft persist errors', async () => {
+  const scope = JSON.stringify(['hubRetire', 'mgr1']);
+  const target = JSON.stringify([scope, 'conversation', 'mac1', 'chat1']);
+  const chatKey = outboxCore.offlineOutboxChatKey(scope, target);
+  const idxKey = outboxCore.offlineOutboxIndexKey(scope);
+  const baseNow = Date.now();
+
+  // 1. forgetHub during transferToDraft persist (returning false) must NOT resurrect the deleted chat key
+  {
+    const map = new Map();
+    const writesAfterForget = [];
+    let forgotten = false;
+    let persistCalls = 0;
+    const storage = {
+      async get(k) { return map.get(k) || ''; },
+      async put(k, v) {
+        if (forgotten) writesAfterForget.push({ op: 'put', k });
+        map.set(k, v);
+      },
+      async remove(k) {
+        if (forgotten) writesAfterForget.push({ op: 'remove', k });
+        map.delete(k);
+      }
+    };
+    const q = new outboxCore.OfflineOutboxQueue(storage);
+    await q.stage(scope, target, 'op-draft-false', 'Draft text', false, baseNow);
+
+    await assert.rejects(
+      () => q.transferToDraft(scope, target, 'op-draft-false', async () => {
+        persistCalls++;
+        q.forgetHub('hubRetire');
+        map.clear();
+        forgotten = true;
+        return false;
+      }),
+      /scope_retired/
+    );
+    assert.equal(persistCalls, 1);
+    assert.deepEqual(writesAfterForget, [], 'rollback put must not run after forgetHub retires scope');
+    assert.equal(map.has(chatKey), false, 'forgotten hub chat key must stay deleted');
+  }
+
+  // 2. forgetHub during transferToDraft persist (returning true) must NOT write remaining items or index key
+  {
+    const map = new Map();
+    const writesAfterForget = [];
+    let forgotten = false;
+    let persistCalls = 0;
+    const storage = {
+      async get(k) { return map.get(k) || ''; },
+      async put(k, v) {
+        if (forgotten) writesAfterForget.push({ op: 'put', k });
+        map.set(k, v);
+      },
+      async remove(k) {
+        if (forgotten) writesAfterForget.push({ op: 'remove', k });
+        map.delete(k);
+      }
+    };
+    const q = new outboxCore.OfflineOutboxQueue(storage);
+    await q.stage(scope, target, 'op-keep', 'Keep me', false, baseNow);
+    await q.stage(scope, target, 'op-draft-true', 'Move me', false, baseNow + 1);
+
+    await assert.rejects(
+      () => q.transferToDraft(scope, target, 'op-draft-true', async () => {
+        persistCalls++;
+        q.forgetHub('hubRetire');
+        map.clear();
+        forgotten = true;
+        return true;
+      }),
+      /scope_retired/
+    );
+    assert.equal(persistCalls, 1);
+    assert.deepEqual(writesAfterForget, [], 'post-persist saveDoc must not write after forgetHub');
+    assert.equal(map.has(chatKey), false);
+    assert.equal(map.has(idxKey), false);
+  }
+
+  // 3. forgetHub during an in-flight storage.get in stage must NOT write the retired hub back to storage
+  {
+    const map = new Map();
+    const writesAfterForget = [];
+    let forgotten = false;
+    let triggerForgetOnNextGet = false;
+    let q;
+    const storage = {
+      async get(k) {
+        const val = map.get(k) || '';
+        if (triggerForgetOnNextGet && k === chatKey) {
+          triggerForgetOnNextGet = false;
+          q.forgetHub('hubRetire');
+          map.clear();
+          forgotten = true;
+        }
+        return val;
+      },
+      async put(k, v) {
+        if (forgotten) writesAfterForget.push({ op: 'put', k });
+        map.set(k, v);
+      },
+      async remove(k) {
+        if (forgotten) writesAfterForget.push({ op: 'remove', k });
+        map.delete(k);
+      }
+    };
+    q = new outboxCore.OfflineOutboxQueue(storage);
+    triggerForgetOnNextGet = true;
+    await assert.rejects(() => q.stage(scope, target, 'op-late-stage', 'Should not persist', false, baseNow + 10), /scope_retired/);
+    assert.deepEqual(writesAfterForget, [], 'saveDoc must not write chat or index keys after scope retirement');
+    assert.equal(map.size, 0);
+  }
+
+  // 4. transferToDraft must preserve the original persist error even if rollback storage.put also fails
+  {
+    const map = new Map();
+    let failRollbackPut = false;
+    let persistCalls = 0;
+    const storage = {
+      async get(k) { return map.get(k) || ''; },
+      async put(k, v) {
+        if (failRollbackPut && k === chatKey) {
+          failRollbackPut = false;
+          throw new Error('rollback_storage_broken');
+        }
+        map.set(k, v);
+      },
+      async remove(k) { map.delete(k); }
+    };
+    const q = new outboxCore.OfflineOutboxQueue(storage);
+    await q.stage(scope, target, 'op-err', 'Original draft', false, baseNow + 20);
+    await assert.rejects(
+      () => q.transferToDraft(scope, target, 'op-err', async () => {
+        persistCalls++;
+        failRollbackPut = true;
+        throw new Error('draft_store_full');
+      }),
+      /draft_store_full/
+    );
+    assert.equal(persistCalls, 1);
+  }
+
+  // 5. forgetHub before a scope has ever been touched must still block subsequent writes until allowScope
+  {
+    const map = new Map();
+    const storage = {
+      async get(k) { return map.get(k) || ''; },
+      async put(k, v) { map.set(k, v); },
+      async remove(k) { map.delete(k); }
+    };
+    const q = new outboxCore.OfflineOutboxQueue(storage);
+    const otherMgrScope = JSON.stringify(['hubRetire', 'mgr2']);
+    const otherMgrTarget = JSON.stringify([otherMgrScope, 'conversation', 'mac1', 'chat2']);
+    q.forgetHub('hubRetire');
+    await assert.rejects(() => q.stage(scope, target, 'op-unseen', 'Blocked', false, baseNow + 30), /scope_retired/);
+    assert.equal(map.size, 0, 'unseen scope of a forgotten hub must not write to storage');
+    q.allowScope(scope);
+    await q.stage(scope, target, 'op-reallowed', 'Allowed', false, baseNow + 31);
+    await assert.rejects(() => q.stage(otherMgrScope, otherMgrTarget, 'op-sibling', 'Still blocked', false, baseNow + 32), /scope_retired/);
+  }
+});
+
+test('OfflineOutboxQueue bounded seeded state-machine model preserves retirement fencing and dispatch safety', async () => {
+  const scope = JSON.stringify(['hubModel', 'mgr1']);
+  const target = JSON.stringify([scope, 'conversation', 'mac1', 'chat1']);
+  const chatKey = outboxCore.offlineOutboxChatKey(scope, target);
+
+  for (let seed = 1; seed <= 40; seed++) {
+    let state = seed >>> 0;
+    const nextRand = () => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state;
+    };
+
+    const map = new Map();
+    let retired = false;
+    let failNextRollback = false;
+    let retiredWrites = 0;
+    let q;
+    const storage = {
+      async get(k) { return map.get(k) || ''; },
+      async put(k, v) {
+        if (retired) retiredWrites++;
+        if (failNextRollback && k === chatKey) {
+          failNextRollback = false;
+          throw new Error('rollback_io_fail');
+        }
+        map.set(k, v);
+      },
+      async remove(k) {
+        if (retired) retiredWrites++;
+        map.delete(k);
+      }
+    };
+    q = new outboxCore.OfflineOutboxQueue(storage);
+
+    const knownIds = [];
+    let now = Date.now();
+    for (let step = 0; step < 20; step++) {
+      now += 10;
+      const op = nextRand() % 7;
+      if (op === 0) {
+        const id = `op-${seed}-${step}`;
+        const autoSend = (nextRand() & 1) === 1;
+        try {
+          await q.stage(scope, target, id, `msg-${step}`, autoSend, now);
+          knownIds.push(id);
+        } catch (err) {
+          assert.equal(retired, true, `unexpected stage error while active: ${err}`);
+          assert.match(String(err), /scope_retired/);
+        }
+      } else if (op === 1 && knownIds.length > 0) {
+        const id = knownIds[nextRand() % knownIds.length];
+        const mode = nextRand() % 4;
+        try {
+          await q.transferToDraft(scope, target, id, async () => {
+            if (mode === 0) return true;
+            if (mode === 1) {
+              q.forgetHub('hubModel');
+              map.clear();
+              retired = true;
+              return (nextRand() & 1) === 1;
+            }
+            if (mode === 2) {
+              failNextRollback = true;
+              throw new Error('draft_persist_boom');
+            }
+            return false;
+          });
+        } catch (err) {
+          if (mode === 2 && !retired) {
+            assert.match(String(err), /draft_persist_boom/, 'persist error must not be masked by rollback failure');
+          } else {
+            assert.match(String(err), /scope_retired|draft_persist_boom|rollback_io_fail/);
+          }
+        }
+      } else if (op === 2 && knownIds.length > 0) {
+        const id = knownIds[nextRand() % knownIds.length];
+        try {
+          await q.claimForDispatch(scope, target, id, (nextRand() & 1) === 0 ? 'automatic' : 'manual', now);
+        } catch (err) {
+          assert.equal(retired, true);
+          assert.match(String(err), /scope_retired/);
+        }
+      } else if (op === 3 && knownIds.length > 0) {
+        const id = knownIds[nextRand() % knownIds.length];
+        const outcomes = ['sent', 'failed_pre_dispatch', 'failed_unknown'];
+        try {
+          await q.settleDispatchResult(scope, target, id, outcomes[nextRand() % 3], 'err', now);
+        } catch (err) {
+          assert.equal(retired, true);
+          assert.match(String(err), /scope_retired/);
+        }
+      } else if (op === 4) {
+        q.forgetHub('hubModel');
+        map.clear();
+        retired = true;
+      } else if (op === 5) {
+        q.allowScope(scope);
+        retired = false;
+        failNextRollback = false;
+      } else if (op === 6 && !retired) {
+        const loaded = await q.loadChat(scope, target, now);
+        for (const item of loaded.items) {
+          if (item.dispatchedBefore || item.receiptState === 'unknown') {
+            assert.equal(outboxCore.canAutoSendOfflineItem(item), false);
+          }
+        }
+      }
+      assert.equal(retiredWrites, 0, `seed ${seed} step ${step}: storage mutated while scope was retired`);
+    }
+  }
+});
