@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -42,18 +40,7 @@ var actionTools = []tool{
 }
 
 func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
-	}
-	if dec.More() {
-		return errors.New("invalid arguments: trailing JSON value")
-	}
-	return nil
+	return decodeStrictObject(raw, maxArgsBytes, out, true)
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
@@ -69,9 +56,10 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 	if in.Page == 0 {
 		in.Page = 1
 	}
+	client, _ := a.snapshot()
 	switch name {
 	case "readwise_library_books":
-		page, err := a.client.books(ctx, in.Category, in.Page)
+		page, err := client.books(ctx, in.Category, in.Page)
 		a.record(err)
 		if err != nil {
 			return "", err
@@ -88,7 +76,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		return clipText(b.String(), 90000), nil
 	case "readwise_library_highlights":
-		page, err := a.client.highlights(ctx, in.BookID, in.Page)
+		page, err := client.highlights(ctx, in.BookID, in.Page)
 		a.record(err)
 		if err != nil {
 			return "", err
@@ -105,7 +93,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		return clipText(b.String(), 90000), nil
 	case "readwise_library_highlight":
-		item, err := a.client.highlight(ctx, in.HighlightID)
+		item, err := client.highlight(ctx, in.HighlightID)
 		a.record(err)
 		if err != nil {
 			return "", err

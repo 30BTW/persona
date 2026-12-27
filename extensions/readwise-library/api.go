@@ -32,7 +32,7 @@ func newClient(base, token string) *client {
 	}}
 }
 
-func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
+func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any, requireBody bool) error {
 	if c.token == "" {
 		return errors.New("Readwise API token is not configured")
 	}
@@ -61,23 +61,35 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 		return fmt.Errorf("%w: %v", errUnavailable, err)
 	}
 	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
+	defer func() { _, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20)) }()
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
 	if err != nil {
 		return errUnavailable
 	}
-	if len(data) > 4<<20 {
+	if len(data) > maxResponseBytes {
 		return errors.New("Readwise returned an oversized response")
 	}
 	switch res.StatusCode {
 	case http.StatusOK, http.StatusCreated:
-		if out == nil || len(data) == 0 {
+		if len(bytes.TrimSpace(data)) == 0 {
+			if requireBody {
+				return errors.New("Readwise returned an empty response for a read request")
+			}
 			return nil
 		}
-		if err := json.Unmarshal(data, out); err != nil {
-			return errors.New("Readwise returned invalid JSON")
+		if out != nil {
+			if err := checkStrictJSONObject(data, maxResponseBytes, true); err != nil {
+				return errors.New("Readwise returned invalid JSON")
+			}
+			if err := json.Unmarshal(data, out); err != nil {
+				return errors.New("Readwise returned invalid JSON")
+			}
 		}
 		return nil
 	case http.StatusNoContent:
+		if requireBody {
+			return errors.New("Readwise returned an empty response for a read request")
+		}
 		return nil
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return errToken
@@ -118,7 +130,7 @@ func (c *client) books(ctx context.Context, category string, pageNumber int) (pa
 		q.Set("category", category)
 	}
 	var out page[book]
-	err := c.do(ctx, http.MethodGet, "/books/", q, nil, &out)
+	err := c.do(ctx, http.MethodGet, "/books/", q, nil, &out, true)
 	return out, err
 }
 
@@ -127,7 +139,7 @@ func (c *client) book(ctx context.Context, id int64) (book, error) {
 		return book{}, err
 	}
 	var out book
-	err := c.do(ctx, http.MethodGet, "/books/"+strconv.FormatInt(id, 10)+"/", nil, nil, &out)
+	err := c.do(ctx, http.MethodGet, "/books/"+strconv.FormatInt(id, 10)+"/", nil, nil, &out, true)
 	return out, err
 }
 
@@ -140,7 +152,7 @@ func (c *client) highlights(ctx context.Context, bookID int64, pageNumber int) (
 	}
 	q := url.Values{"page_size": {"50"}, "page": {strconv.Itoa(pageNumber)}, "book_id": {strconv.FormatInt(bookID, 10)}}
 	var out page[highlight]
-	err := c.do(ctx, http.MethodGet, "/highlights/", q, nil, &out)
+	err := c.do(ctx, http.MethodGet, "/highlights/", q, nil, &out, true)
 	return out, err
 }
 
@@ -149,7 +161,7 @@ func (c *client) highlight(ctx context.Context, id int64) (highlight, error) {
 		return highlight{}, err
 	}
 	var out highlight
-	err := c.do(ctx, http.MethodGet, "/highlights/"+strconv.FormatInt(id, 10)+"/", nil, nil, &out)
+	err := c.do(ctx, http.MethodGet, "/highlights/"+strconv.FormatInt(id, 10)+"/", nil, nil, &out, true)
 	return out, err
 }
 
@@ -161,7 +173,7 @@ func (c *client) createHighlight(ctx context.Context, text, title, author, note,
 	if sourceURL != "" {
 		body["source_url"] = sourceURL
 	}
-	return c.do(ctx, http.MethodPost, "/highlights/", nil, map[string]any{"highlights": []map[string]any{body}}, nil)
+	return c.do(ctx, http.MethodPost, "/highlights/", nil, map[string]any{"highlights": []map[string]any{body}}, nil, false)
 }
 
 func (c *client) updateNote(ctx context.Context, id int64, note string) (highlight, error) {
@@ -169,7 +181,7 @@ func (c *client) updateNote(ctx context.Context, id int64, note string) (highlig
 		return highlight{}, err
 	}
 	var out highlight
-	err := c.do(ctx, http.MethodPatch, "/highlights/"+strconv.FormatInt(id, 10)+"/", nil, map[string]string{"note": note}, &out)
+	err := c.do(ctx, http.MethodPatch, "/highlights/"+strconv.FormatInt(id, 10)+"/", nil, map[string]string{"note": note}, &out, false)
 	return out, err
 }
 
@@ -178,8 +190,14 @@ func (c *client) addBookTag(ctx context.Context, bookID int64, name string) (tag
 		return tag{}, err
 	}
 	var out tag
-	err := c.do(ctx, http.MethodPost, "/books/"+strconv.FormatInt(bookID, 10)+"/tags/", nil, map[string]string{"name": name}, &out)
-	return out, err
+	err := c.do(ctx, http.MethodPost, "/books/"+strconv.FormatInt(bookID, 10)+"/tags/", nil, map[string]string{"name": name}, &out, false)
+	if err != nil {
+		return tag{}, err
+	}
+	if strings.TrimSpace(out.Name) == "" {
+		out.Name = name
+	}
+	return out, nil
 }
 
 func nextPage(next string, current int) int {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -31,9 +32,13 @@ type pageState struct {
 
 const maxViewRecords = 250
 
+// maxPage bounds paginated reads so a tampered or repeated "load more" state
+// cannot request an unbounded page number.
+const maxPage = 100
+
 func readState(r *ext.UIRequest) (pageState, error) {
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || st.BookID < 0 || st.HighlightID < 0 || st.Page < 0 || len([]rune(st.BookName)) > maxTitleChars || len(st.DraftID) > 128 || len([]rune(st.Text)) > maxHighlightChars || len([]rune(st.Title)) > maxTitleChars || len([]rune(st.Author)) > maxAuthorChars || len([]rune(st.Note)) > maxHighlightChars || len(st.SourceURL) > 2100 || len([]rune(st.TagName)) > maxTagNameChars {
+	if err := decodeStrictObject(json.RawMessage(r.State), maxStateBytes, &st, false); err != nil || st.BookID < 0 || st.HighlightID < 0 || st.Page < 0 || st.Page > maxPage || len([]rune(st.BookName)) > maxTitleChars || len(st.DraftID) > maxDraftIDBytes || !utf8.ValidString(st.DraftID) || len([]rune(st.Text)) > maxHighlightChars || len([]rune(st.Title)) > maxTitleChars || len([]rune(st.Author)) > maxAuthorChars || len([]rune(st.Note)) > maxHighlightChars || len(st.SourceURL) > 2100 || len([]rune(st.TagName)) > maxTagNameChars {
 		return pageState{}, errors.New("invalid page state")
 	}
 	switch st.Mode {
@@ -67,6 +72,9 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	case "books":
 		st = pageState{}
 	case "more":
+		if st.Page >= maxPage {
+			return nil, errors.New("page limit reached")
+		}
 		st.Page++
 	case "detail":
 		id, err := strconv.ParseInt(r.Values["id"], 10, 64)
@@ -155,14 +163,15 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
-	if a.client.token == "" {
+	client, _ := a.snapshot()
+	if client.token == "" {
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
 	}
 	switch st.Mode {
 	case "create", "review-create", "edit-note", "review-note", "add-tag", "review-tag":
 		return a.editorView(r, st), nil
 	case "detail":
-		item, err := a.client.highlight(ctx, st.HighlightID)
+		item, err := client.highlight(ctx, st.HighlightID)
 		a.record(err)
 		if err != nil {
 			return nil, err
@@ -176,59 +185,80 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		if st.Page < 1 {
 			st.Page = 1
 		}
-		page, err := a.client.highlights(ctx, st.BookID, st.Page)
+		page, err := client.highlights(ctx, st.BookID, st.Page)
 		a.record(err)
 		if err != nil {
 			return nil, err
 		}
 		section := wire.Section{}
 		seenHighlights := map[int64]bool{}
+		truncated := false
 		for _, item := range page.Results {
 			if item.ID <= 0 || item.Text == "" || seenHighlights[item.ID] {
 				continue
 			}
-			seenHighlights[item.ID] = true
-			section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "highlight-" + fmt.Sprint(item.ID), Title: clipText(item.Text, 1800), Subtitle: clipText(item.Note, 500), Action: &wire.Action{ID: "detail", Values: map[string]string{"id": fmt.Sprint(item.ID)}}})
 			if len(section.Items) >= maxViewRecords {
+				truncated = true
 				break
 			}
+			seenHighlights[item.ID] = true
+			section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "highlight-" + fmt.Sprint(item.ID), Title: clipText(item.Text, 1800), Subtitle: clipText(item.Note, 500), Action: &wire.Action{ID: "detail", Values: map[string]string{"id": fmt.Sprint(item.ID)}}})
 		}
-		section.Title = fmt.Sprintf(t.highlights, len(section.Items))
-		if len(section.Items) == 0 {
+		shown := len(section.Items)
+		section.Title = fmt.Sprintf(t.highlights, shown)
+		if shown == 0 {
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noHighlights})
 		}
-		if nextPage(page.Next, st.Page) > 0 {
+		hasNext := nextPage(page.Next, st.Page) > 0
+		pageCapped := st.Page >= maxPage && hasNext
+		if st.Page < maxPage && hasNext {
 			section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more"}}
 		}
-		v := &wire.View{Title: clipText(st.BookName, 1800), State: ext.EncodeState(st), Sections: []wire.Section{section, {Title: t.highlights, Items: []wire.Component{
+		sections := []wire.Section{section}
+		if truncated {
+			sections = append(sections, wire.Section{Items: []wire.Component{{Type: wire.ComponentText, Text: fmt.Sprintf(t.highlightsTruncated, shown)}}})
+		}
+		if pageCapped {
+			sections = append(sections, wire.Section{Items: []wire.Component{{Type: wire.ComponentText, Text: fmt.Sprintf(t.pageTruncated, maxPage)}}})
+		}
+		sections = append(sections, wire.Section{Title: t.highlights, Items: []wire.Component{
 			{Type: wire.ComponentButton, Title: t.addTag, Action: &wire.Action{ID: "add-tag", Push: &wire.Push{Title: t.addTag, State: ext.EncodeState(pageState{Mode: "add-tag", BookID: st.BookID, BookName: st.BookName, DraftID: randomID()})}}},
 			{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "books"}},
-		}}}}
+		}})
+		v := &wire.View{Title: clipText(st.BookName, 1800), State: ext.EncodeState(st), Sections: sections}
 		return v, nil
 	case "":
-		page, err := a.client.books(ctx, "articles", 1)
+		page, err := client.books(ctx, "articles", 1)
 		a.record(err)
 		if err != nil {
 			return nil, err
 		}
 		section := wire.Section{Title: t.books}
 		seenBooks := map[int64]bool{}
+		truncated := false
 		for _, item := range page.Results {
 			if item.ID <= 0 || item.Title == "" || seenBooks[item.ID] {
 				continue
 			}
-			seenBooks[item.ID] = true
-			section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "book-" + fmt.Sprint(item.ID), Title: clipText(item.Title, 1800), Subtitle: clipText(item.Author+" · "+fmt.Sprint(item.NumHighlights)+" highlights", 1800), Action: &wire.Action{ID: "book", Values: map[string]string{"id": fmt.Sprint(item.ID), "name": clipText(item.Title, maxTitleChars)}}})
 			if len(section.Items) >= maxViewRecords {
+				truncated = true
 				break
 			}
+			seenBooks[item.ID] = true
+			section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "book-" + fmt.Sprint(item.ID), Title: clipText(item.Title, 1800), Subtitle: clipText(item.Author+" · "+fmt.Sprint(item.NumHighlights)+" highlights", 1800), Action: &wire.Action{ID: "book", Values: map[string]string{"id": fmt.Sprint(item.ID), "name": clipText(item.Title, maxTitleChars)}}})
 		}
-		if len(section.Items) == 0 {
+		shown := len(section.Items)
+		if shown == 0 {
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noBooks})
 		}
-		v := &wire.View{Title: t.library, State: ext.EncodeState(st), Sections: []wire.Section{section, {Title: t.library, Items: []wire.Component{
+		sections := []wire.Section{section}
+		if truncated {
+			sections = append(sections, wire.Section{Items: []wire.Component{{Type: wire.ComponentText, Text: fmt.Sprintf(t.booksTruncated, shown)}}})
+		}
+		sections = append(sections, wire.Section{Title: t.library, Items: []wire.Component{
 			{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "create", Push: &wire.Push{Title: t.create, State: ext.EncodeState(pageState{Mode: "create", DraftID: randomID()})}}},
-		}}}}
+		}})
+		v := &wire.View{Title: t.library, State: ext.EncodeState(st), Sections: sections}
 		return v, nil
 	}
 	return nil, errors.New("invalid library view")

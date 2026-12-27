@@ -323,3 +323,33 @@ func TestFailedFinalWriteIsUnknown(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestClientReadsSynchronizedWithCredentialInit(t *testing.T) {
+	f := newFakeLibrary(t)
+	a := f.app()
+	ctx := t.Context()
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 2000 {
+				_, _ = a.callTool(ctx, "readwise_library_books", json.RawMessage(`{"category":"articles"}`))
+			}
+		}()
+	}
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			params := &ext.Init{InitializeParams: wire.InitializeParams{
+				Secrets:   map[string]string{},
+				Extension: &wire.ExtensionInfo{DataDir: t.TempDir()},
+			}}
+			for range 2000 {
+				_, _ = a.init(ctx, params, nil)
+			}
+		}()
+	}
+	wg.Wait()
+}

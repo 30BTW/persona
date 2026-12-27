@@ -111,6 +111,10 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 }
 
 func (a *app) doAction(ctx context.Context, requestID, name string, raw json.RawMessage) (map[string]any, error) {
+	if err := validRequestID(requestID); err != nil {
+		return nil, err
+	}
+	client, receipts := a.snapshot()
 	var fn func() (string, error)
 	var keyArgs any
 	switch name {
@@ -124,7 +128,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		}
 		keyArgs = in
 		fn = func() (string, error) {
-			if err := a.client.createHighlight(ctx, in.Text, in.Title, in.Author, in.Note, in.SourceURL); err != nil {
+			if err := client.createHighlight(ctx, in.Text, in.Title, in.Author, in.Note, in.SourceURL); err != nil {
 				return "", err
 			}
 			return "Created Readwise Library highlight: " + in.Title, nil
@@ -142,7 +146,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		}
 		keyArgs = in
 		fn = func() (string, error) {
-			if _, err := a.client.updateNote(ctx, in.HighlightID, in.Note); err != nil {
+			if _, err := client.updateNote(ctx, in.HighlightID, in.Note); err != nil {
 				return "", err
 			}
 			return fmt.Sprintf("Updated note on Readwise highlight #%d", in.HighlightID), nil
@@ -158,12 +162,12 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		if strings.TrimSpace(in.Name) == "" || validText(in.Name, maxTagNameChars, false) != nil {
 			return nil, errors.New("tag name must be nonempty, one line and at most 127 characters")
 		}
-		if _, err := a.client.book(ctx, in.BookID); err != nil {
+		if _, err := client.book(ctx, in.BookID); err != nil {
 			return nil, err
 		}
 		keyArgs = in
 		fn = func() (string, error) {
-			item, err := a.client.addBookTag(ctx, in.BookID, in.Name)
+			item, err := client.addBookTag(ctx, in.BookID, in.Name)
 			if err != nil {
 				return "", err
 			}
@@ -173,13 +177,11 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		return nil, fmt.Errorf("unknown action %q", name)
 	}
 	keyData, _ := json.Marshal(keyArgs)
-	text, err := a.receipts.commit(requestID, name+":"+string(keyData), fn)
+	text, err := receipts.commit(ctx, requestID, name+":"+string(keyData), fn)
 	if err != nil {
 		return nil, err
 	}
 	a.record(nil)
-	if a.hub != nil {
-		_ = a.hub.Invalidate(pageUI)
-	}
+	a.invalidatePage()
 	return map[string]any{"text": text}, nil
 }

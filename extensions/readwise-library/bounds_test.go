@@ -1,6 +1,10 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -110,4 +114,84 @@ func TestLongHanHighlightAndDetailViewBounds(t *testing.T) {
 			t.Fatalf("CheckView: %v", err)
 		}
 	})
+}
+
+func TestMoreButtonHiddenAtPageCap(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		pageNum, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		next := "https://readwise.io/api/v2/highlights/?page=" + strconv.Itoa(pageNum+1)
+		_ = json.NewEncoder(w).Encode(page[highlight]{
+			Results: []highlight{{ID: 42, Text: "Keep context", BookID: 7}},
+			Next:    next,
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	wantNotice := map[string]string{
+		"en":      "Only the first 100 pages are available.",
+		"zh-Hans": "仅可查看前 100 页。",
+		"ja":      "最初の 100 ページのみ表示できます。",
+	}
+	for _, locale := range []string{"en", "zh-Hans", "ja"} {
+		a := &app{client: newClient(srv.URL, testToken), receipts: newWriteStore("")}
+		v, err := a.page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: locale, UIVersion: 6}},
+			pageState{Mode: "highlights", BookID: 7, Page: maxPage})
+		if err != nil {
+			t.Fatalf("%s: %v", locale, err)
+		}
+		for i, section := range v.Sections {
+			if section.More != nil {
+				t.Fatalf("%s: More button rendered at page cap in section %d", locale, i)
+			}
+		}
+		if !strings.Contains(readwiseViewText(v), wantNotice[locale]) {
+			t.Fatalf("%s: page-limit notice %q missing in:\n%s", locale, wantNotice[locale], readwiseViewText(v))
+		}
+		if err := wire.CheckView(v); err != nil {
+			t.Fatalf("%s CheckView: %v", locale, err)
+		}
+	}
+
+	a := &app{client: newClient(srv.URL, testToken), receipts: newWriteStore("")}
+	v, err := a.page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}},
+		pageState{Mode: "highlights", BookID: 7, Page: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasMore := false
+	for _, section := range v.Sections {
+		if section.More != nil {
+			hasMore = true
+		}
+	}
+	if !hasMore {
+		t.Fatal("More button disappeared below the page cap")
+	}
+
+	if _, err := a.action(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{
+		Action: "more", State: `{"m":"highlights","b":7,"p":` + strconv.Itoa(maxPage) + `}`,
+	}}); err == nil {
+		t.Fatal("more action at the cap was accepted")
+	}
+}
+
+func TestEmptyListCountedBeforePlaceholder(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(page[highlight]{Results: []highlight{}})
+	}))
+	t.Cleanup(srv.Close)
+	a := &app{client: newClient(srv.URL, testToken), receipts: newWriteStore("")}
+	v, err := a.page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}},
+		pageState{Mode: "highlights", BookID: 7, Page: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Sections[0].Items) != 1 || v.Sections[0].Items[0].Type != wire.ComponentEmpty {
+		t.Fatalf("expected a single empty placeholder, got %+v", v.Sections[0].Items)
+	}
+	if !strings.Contains(v.Sections[0].Title, "0") {
+		t.Fatalf("title must report the real shown count 0, got %q", v.Sections[0].Title)
+	}
 }

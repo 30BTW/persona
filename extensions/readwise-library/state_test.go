@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -73,5 +75,46 @@ func TestOpeningABookWithA511CharacterTitle(t *testing.T) {
 		if result, err = a.action(t.Context(), r); err != nil || result.View == nil {
 			t.Fatalf("%s more: %+v, %v", name, result, err)
 		}
+	}
+}
+
+func TestDraftIDBoundFitsRequestID(t *testing.T) {
+	// A 128-byte draft would produce a 138-byte ui-create request id and brick
+	// openWriteStore on the next start; it must be rejected at state read.
+	if _, err := readState(&ext.UIRequest{UIParams: wire.UIParams{
+		State: `{"m":"create","d":"` + strings.Repeat("d", 128) + `"}`,
+	}}); err == nil {
+		t.Fatal("readState accepted a 128-byte DraftID")
+	}
+	if _, err := readState(&ext.UIRequest{UIParams: wire.UIParams{
+		State: `{"m":"create","d":"` + strings.Repeat("d", maxDraftIDBytes) + `"}`,
+	}}); err != nil {
+		t.Fatalf("maximum draft length %d rejected: %v", maxDraftIDBytes, err)
+	}
+
+	store, err := openWriteStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	longID := "ui-create:" + strings.Repeat("d", maxDraftIDBytes) // exactly 128 bytes
+	if _, err := store.commit(context.Background(), longID, "key", func() (string, error) {
+		return "ok", nil
+	}); err != nil {
+		t.Fatalf("boundary request id rejected: %v", err)
+	}
+	if _, err := openWriteStore(filepath.Dir(store.path)); err != nil {
+		t.Fatalf("store failed to reload after boundary id: %v", err)
+	}
+
+	if _, err := store.commit(context.Background(), strings.Repeat("r", maxRequestIDBytes+1), "key2", func() (string, error) {
+		return "x", nil
+	}); err == nil {
+		t.Fatal("commit accepted an oversized request id")
+	}
+
+	a := newFakeLibrary(t).app()
+	if _, err := a.doAction(context.Background(), strings.Repeat("r", maxRequestIDBytes+1),
+		"readwise_library_update_note", []byte(`{"highlight_id":42,"note":"n"}`)); err == nil {
+		t.Fatal("doAction accepted an oversized request id")
 	}
 }
