@@ -1538,7 +1538,7 @@ def select_packages_to_test(
     return selected, heavy_direct, notes
 
 
-_VET_GROUP_TOP_DIRS = frozenset({"internal", "cmd", "plugins", "scripts"})
+_VET_GROUP_TOP_DIRS = frozenset({"internal", "cmd", "scripts"})
 
 
 def select_windows_vet_patterns(
@@ -1554,7 +1554,7 @@ def select_windows_vet_patterns(
 ):
     """Compute (whole_module, group_prefixes, exact_pkgs) for `GOOS=windows GOARCH=amd64 go vet` (P2-3 / V3).
 
-    Matches scripts/ci/check_fast_map.py `_vet_group` (<top>/<name> for `{internal,cmd,plugins,scripts}/<name>`,
+    Matches scripts/ci/check_fast_map.py `_vet_group` (<top>/<name> for `{internal,cmd,scripts}/<name>`,
     `.` whole-module for other paths in the module) and also includes direct importers of API-changed packages
     and any explicitly detected Windows-specific changed packages.
     """

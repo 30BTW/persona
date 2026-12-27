@@ -19,9 +19,10 @@ Extensions come from three places; the App and the API show them as one list:
 | `hub.json` | `extensions[]` in the manager's `manager.json` (formerly hub.json, hence the source value), written by hand by the owner (the current voice extension), see "Extensions in manager.json" below | Read-only: change it in manager.json or the admin UI |
 | `installed` | A package installed on the hub machine with `personad extension install`, or an extension running elsewhere and attached over a socket | Everything: toggle, configure, secrets, upgrade, roll back, uninstall |
 
-The former `server/plugins/<id>` layout bundled separate executables under `server/cmd/personad-<id>`.
-Telegram and WeChat now ship through the marketplace. `server/plugins/guard_test.go` still checks
-SDK isolation and restricts imports of those plugins to their own programs and tests across build constraints.
+The former `server/plugins/<id>` layout (separate executables under `server/cmd/personad-<id>`) has been
+retired; Telegram and WeChat now ship through the marketplace. `server/internal/archguard/sdk_extension_guard_test.go`
+checks SDK isolation, `server/extensions/<id>` module replacement isolation, `server/cmd/<program>` tree isolation,
+and that the retired server/plugins directory does not return.
 
 Three forms: **declarative only** (just a manifest, no code runs), **process extension** (the hub starts a child process that speaks the process extension protocol on stdin / stdout, and may also serve HTTP on a unix socket),
 **remote** (runs elsewhere; the hub attaches to it over a unix socket).

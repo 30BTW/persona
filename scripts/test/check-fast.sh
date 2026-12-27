@@ -103,7 +103,7 @@
 # samples, route scopes and size budgets (#12842).
 # It also runs go vet, in a job of its own (job_go_vet, #12894): go vet -ldflags= ./... over the whole server module,
 # then GOOS=windows GOARCH=amd64 go vet -ldflags= on each changed package group, or on ./... for a change outside every
-# group (go.mod, a file directly in server/plugins/, sdk/go), as CI's server lane vets for Linux and Windows. A group
+# group (go.mod, sdk/go), as CI's server lane vets for Linux and Windows. A group
 # with no package that builds for Windows (scripts/fleetsoak, cmd/password-wasm) is left out of the Windows step, as
 # CI's ./... passes over it, and the PASS line names it. Being its own job, a vet that runs past its timeout on a cold
 # build cache is that job's TIMEOUT and cannot hide a FAIL of the guard job's contract tests. A changed .go file under server/ or sdk/go/ runs scripts/ci/gofmt.py on the changed .go
@@ -619,7 +619,7 @@ job_sdk_ts() {
 # group it execs exactly as given (internal/node/... too: its TestMain splits it). Without python3 (an --all run,
 # already failing for it) go test runs directly.
 GO_RUNNER=../scripts/test/go_test_partitioned.py  # from server/
-job_go() {  # $1 = a package dir (internal/foo, cmd/bar, plugins/baz) or ALL for ./...
+job_go() {  # $1 = a package dir (internal/foo, cmd/bar, scripts/tool) or ALL for ./...
   [ "$HAVE_GO" -eq 1 ] || skip "go not found"
   JOB_SLOT=go
   local -x GOFLAGS="$GO_TEST_GOFLAGS"
@@ -634,7 +634,7 @@ job_go() {  # $1 = a package dir (internal/foo, cmd/bar, plugins/baz) or ALL for
 # that pin what other packages render, so a change anywhere under server/ or sdk/go/ can fail them while go test on the
 # touched packages passes (#1936 broke the lazyre guard on main that way). A server change tests only its own group's
 # subtree (./internal/<x>/...), so these run for every one of them (#12842, #10615):
-#   - lazyre, archguard, tzguard and plugins, and the hub's and the assistant's architecture tests, which read source,
+#   - lazyre, archguard and tzguard, and the hub's and the assistant's architecture tests, which read source,
 #     go list output, the migrations or sdk/go; archguard also holds the start paths contract (every start of an Agent
 #     is supervised or opted out), which #28601 moved there from the assistant root package;
 #   - internal/i18n (its tests walk the whole module for hard-coded text and for keys its call sites use) and
@@ -652,7 +652,7 @@ job_go() {  # $1 = a package dir (internal/foo, cmd/bar, plugins/baz) or ALL for
 # once a listed test is renamed, so scripts/test/test_check_fast_guards.py fails when an entry names no func Test... of
 # those packages, or a listed package directory is gone. A guard that moves into a GO_GUARD_PKGS package leaves
 # GO_GUARD_TESTS, since its package runs whole. Every test runs with -count=1, as the other go steps do.
-GO_GUARD_PKGS=(./internal/lazyre ./internal/archguard ./internal/tzguard ./plugins ./internal/i18n ./internal/prompts
+GO_GUARD_PKGS=(./internal/lazyre ./internal/archguard ./internal/tzguard ./internal/i18n ./internal/prompts
   ./internal/hub/storeguard)
 GO_GUARD_TEST_PKGS=(./internal/hub ./internal/assistant ./internal/assistant/models ./internal/update ./cmd/persona-hub
   ./cmd/persona-manager ./cmd/persona-node ./internal/upgrade ./internal/hubcli)

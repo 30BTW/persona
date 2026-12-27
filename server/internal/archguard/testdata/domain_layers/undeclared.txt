@@ -211,7 +211,6 @@ internal/webpush
 internal/webpush/webpushtest
 internal/workspaceboard
 internal/workspacenaming
-plugins
 scripts/fleetsoak
 scripts/pushrec
 scripts/transcribelive

@@ -49,7 +49,6 @@ CROSS_CUTTING_TARGETS = (
             "./internal/lazyre",
             "./internal/tzguard",
             "./internal/hub/storeguard",
-            "./plugins",
             "./internal/prompts",
             "./internal/mcptoolgolden",
             "./internal/extension/conformance",

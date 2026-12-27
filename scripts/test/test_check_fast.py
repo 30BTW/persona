@@ -297,12 +297,10 @@ class CheckFastTableTests(unittest.TestCase):
         # A dedicated script's own rule, not the scripts/* one after it.
         self.assertEqual(["external-refs", "suite:scripts/test/test_doc_sections.py"],
                          checks("scripts/test/test_external_service_refs.py"))
-        # server/: a package group, a file directly in plugins/ (the guards run it), anything else a build.
+        # server/: a package group, anything else a build.
         self.assertEqual(["go-package:internal/hub", "go-guards", "go-vet:internal/hub", "go-fmt",
                           "suite:scripts/test/test_doc_wire.py", "suite:scripts/test/test_doc_sections.py"],
                          checks("server/internal/hub/hub.go"))
-        self.assertEqual(["go-guards", "go-vet:.", "go-fmt", "suite:scripts/test/test_doc_sections.py"],
-                         checks("server/plugins/plugins.go"))
         self.assertEqual(["server-build", "go-guards", "go-vet:."], checks("server/internal/README.md")[:3])
         # A markdown file in a wire-list package is a doc first: the four doc suites, not the wire list alone.
         self.assertIn("suite:scripts/test/test_doc_paths.py", checks("server/internal/proto/README.md"))
@@ -314,13 +312,13 @@ class CheckFastTableTests(unittest.TestCase):
 
     def test_go_vet_takes_the_changed_group_and_gofmt_the_go_files_ci_formats(self):
         # go vet checks the whole module, and the path's group for Windows: the whole module again for a path outside
-        # every group (go.mod, a file directly in plugins/, sdk/go, which the server imports). gofmt checks the .go
+        # every group (go.mod, sdk/go, which the server imports). gofmt checks the .go
         # files of the trees CI's Go formatting step covers, and nothing else (#12894).
         checks = self.table.checks
         for path, group in (("server/internal/foo/foo.go", "internal/foo"), ("server/cmd/personad/main.go", "cmd/personad"),
-                            ("server/plugins/wechat/x.go", "plugins/wechat"),
+                            ("server/scripts/pushrec/main.go", "scripts/pushrec"),
                             ("server/internal/foo/testdata/a.json", "internal/foo"), ("server/go.mod", "."),
-                            ("server/plugins/plugins.go", "."), ("sdk/go/wire/x.go", ".")):
+                            ("sdk/go/wire/x.go", ".")):
             with self.subTest(path=path):
                 self.assertEqual(["go-vet:" + group], [c for c in checks(path) if c.startswith("go-vet")])
         for path in ("server/internal/foo/foo.go", "server/internal/foo/testdata/x.go", "server/go.go", "sdk/go/x.go"):

@@ -46,7 +46,7 @@ FAKE_GOFMT = ('#!/bin/sh\nprintf "%s|%s\\n" "${PERSONA_HEAVY_SLOT_HELD:-}" "$*" 
               '[ "$1" = -l ] && shift\nfor f in "$@"; do grep -l "' + UNFORMATTED + '" "$f"; done\nexit 0\n')
 # The package lists of check-fast's two repo-wide guard calls: whole packages, and the named guard and contract tests
 # (-run) of packages whose other tests are slow or need Postgres (#12842).
-GUARD_PACKAGES = ("./internal/lazyre ./internal/archguard ./internal/tzguard ./plugins ./internal/i18n ./internal/prompts "
+GUARD_PACKAGES = ("./internal/lazyre ./internal/archguard ./internal/tzguard ./internal/i18n ./internal/prompts "
                   "./internal/hub/storeguard")
 GUARD_RUN_PACKAGES = ("./internal/hub ./internal/assistant ./internal/assistant/models ./internal/update "
                       "./cmd/persona-hub ./cmd/persona-manager ./cmd/persona-node ./internal/upgrade ./internal/hubcli")
@@ -334,15 +334,15 @@ class CheckFastServerInputsTests(unittest.TestCase):
         # go test -run passes when a name matches nothing: test_check_fast_guards.py's CheckFastGoGuardListTests holds
         # every entry to a func of these packages in this repository, and every package directory to its tests.
 
-    def test_a_plugin_change_runs_its_own_tests_and_the_guards_not_a_build(self):
-        self.write("server/plugins/wechat/x.go", "package wechat\n")
+    def test_a_scripts_package_change_runs_its_own_tests_and_the_guards_not_a_build(self):
+        self.write("server/scripts/pushrec/x.go", "package main\n")
         out, packages = self.check_fast()
-        self.assertIn("./plugins/wechat/...", packages)
+        self.assertIn("./scripts/pushrec/...", packages)
         self.assertEqual(2, len(self.guard_calls()), out)
         self.assertNotIn("server|build ./...", self.go_calls(), out)
 
     def test_an_sdk_go_change_runs_the_guards(self):
-        # The plugins guard reads sdk/go: a plugin uses only the SDK, and the SDK stands alone.
+        # archguard reads sdk/go: extensions use only the SDK, and the SDK stands alone.
         self.write("sdk/go/x.go", "package sdk\n")
         out, _ = self.check_fast()
         self.assertEqual(2, len(self.guard_calls()), out)
@@ -363,7 +363,7 @@ class CheckFastServerInputsTests(unittest.TestCase):
 
     def test_a_change_outside_every_group_vets_the_whole_module_for_windows(self):
         for path, text in (("server/go.mod", "module example.com/server\n\ngo 1.27\n"), ("sdk/go/x.go", "package sdk\n"),
-                           ("server/plugins/plugins.go", "package plugins\n")):
+                           ("server/root.go", "package server\n")):
             with self.subTest(path=path):
                 self.go_log.unlink(missing_ok=True)
                 self.write(path, text)
