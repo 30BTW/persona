@@ -577,6 +577,67 @@ describe("MessageActions + ReplyBar live `core/message.footer` integration", () 
     clearCheckpointSession("m/s");
   });
 
+  it("closes a stale pinned rewind-code popover and opens checkpointPreview when checkpoints finish loading", async () => {
+    const rewindRun = vi.fn(async () => {});
+    const checkpointPreview = vi.fn();
+    const richChat: ChatActions = {
+      ...chat,
+      rewind: { block: liveValue(""), code: true, run: rewindRun, checkpointPreview },
+    };
+    let resolveLoad: (points: { turn: number; ref: string; hash: string; created_at: string; changed: number }[]) => void = () => {};
+    const load = vi.fn(() => new Promise<{ turn: number; ref: string; hash: string; created_at: string; changed: number }[]>((resolve) => {
+      resolveLoad = resolve;
+    }));
+    watchCheckpointSession("m/s", [
+      { id: "u1", role: "user", kind: "text", text: "one" },
+      { id: "u2", role: "user", kind: "text", text: "two" },
+    ] as unknown as Parameters<typeof watchCheckpointSession>[1], load);
+    const current = makePublicSnapshot({
+      revision: "rev-rewind-code-race",
+      overrides: [{
+        scope: uIPlacementScope("web:regular"),
+        region_id: MESSAGE_FOOTER_REGION,
+        order: ["core/message.rewind-code", "core/message.copy"].map((id) => uIPlacementID(id)),
+        entries: [
+          { id: uIPlacementID("core/message.rewind-code"), visibility: "pinned" },
+          { id: uIPlacementID("core/message.copy"), visibility: "pinned" },
+        ],
+      }],
+    });
+    installPlacementsFetch(() => current);
+    await connectHub(true);
+    await act(async () => {
+      root.render(
+        <ChatActionsContext.Provider value={richChat}>
+          <MessageActions text="Rewindable message" isUser side messageId="u2" onDelete={() => {}}>
+            <p>Rewindable message</p>
+          </MessageActions>
+        </ChatActionsContext.Provider>,
+      );
+    });
+    await flush(3);
+    expect(load).toHaveBeenCalledTimes(1);
+
+    // Click pinned rewind-code before checkpoints arrive: legacy confirm popover opens.
+    const pinnedBtn = host.querySelector<HTMLButtonElement>('[data-ui-placement="core/message.rewind-code"]')!;
+    expect(pinnedBtn).not.toBeNull();
+    act(() => pinnedBtn.click());
+    await flush(2);
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+    expect(checkpointPreview).not.toHaveBeenCalled();
+
+    // Checkpoints arrive while the legacy popover is open: stale popover closes and hands off to checkpointPreview.
+    await act(async () => {
+      resolveLoad([{ turn: 1, ref: "refs/persona/checkpoints/s/1", hash: "a", created_at: "", changed: 2 }]);
+    });
+    await flush(3);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(checkpointPreview).toHaveBeenCalledTimes(1);
+    expect(checkpointPreview).toHaveBeenCalledWith("u2", "Rewindable message", { turn: 1, changed: 2 });
+    expect(rewindRun).not.toHaveBeenCalled();
+    clearCheckpointSession("m/s");
+  });
+
   it("shows More when selection is the only adopted action available on a user bubble", async () => {
     const snapshot = makePublicSnapshot({ overrides: [{
       scope: uIPlacementScope("web:regular"), region_id: MESSAGE_FOOTER_REGION,
