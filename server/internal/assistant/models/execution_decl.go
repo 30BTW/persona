@@ -526,6 +526,11 @@ func (s *Component) buildExecDecl(ctx context.Context, computers, recent bool, p
 				d.enforcedReadonlyRuntimes[dev.ID] = execAdd(d.enforcedReadonlyRuntimes[dev.ID], rt)
 			}
 		}
+		for _, l := range stored {
+			if l.Local && s.RegisteredOn(l, dev.ID) && s.ScopeReason(l, dev.ID) == "" && enforcedRts[l.AgentType()] {
+				d.readonlyUnsupported[dev.ID] = execAdd(d.readonlyUnsupported[dev.ID], l.Name)
+			}
+		}
 		for _, z := range seen {
 			if z.MachineID != dev.ID {
 				continue

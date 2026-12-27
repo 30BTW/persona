@@ -485,7 +485,7 @@ func (c *Component) MachineLaunchersFrom(ctx context.Context, machine string, re
 			}),
 			Assistant: m.Agent == "agy" && agyAssistant, SupervisionPolicy: m.Agent == "agy" && agyPolicy,
 			BuiltinCompanion: m.Agent == "agy" && agyBuiltin, InboxPolicy: m.Agent == "agy" && agyInboxPolicy,
-			GuestIsolation: m.Agent == "agy" && agyGuestIsolation, EnforceReadonly: m.Agent == "agy" && agyEnforceReadonly,
+			GuestIsolation: m.Agent == "agy" && agyGuestIsolation, EnforceReadonly: m.Agent == "agy" && !m.Local && agyEnforceReadonly && !shellLauncherShadows(res.Launchers, m.Name),
 			PromptOptional: m.Agent == "codex" && codexOptional,
 			RunHere:        (m.Agent == "codex" && codexHere) || (m.Agent == "agy" && agyHere), Pi: m.PiAPI() != ""})
 	}
