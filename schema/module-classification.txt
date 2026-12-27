@@ -493,6 +493,7 @@ go server/internal/assistant/reconcile/integration core
 go server/internal/assistant/reconcile/relayrows core
 go server/internal/assistant/reconcile/relayrows/integration core
 go server/internal/assistant/relayfold core
+go server/internal/assistant/relayfold/integration core
 go server/internal/assistant/relaypriority core
 go server/internal/assistant/relaypriority/integration core
 go server/internal/assistant/remoteimagehttp core
@@ -1373,6 +1374,7 @@ web web/src/pages/direction-outline core
 web web/src/pages/related-tasks core
 web web/src/pages/rewind core
 web web/src/pages/staged-new-agent core
+web web/src/pages/workspace-project-groups core
 web web/src/sharing core
 web web/src/showcase core
 web web/src/showcase/images core

@@ -564,24 +564,23 @@ func TestAutoPlacementNoCompatibleMachineRecordsClearStageReason(t *testing.T) {
 		t.Fatalf("plan start = %d %s", startRec.Code, startRec.Body.String())
 	}
 
-	// Wait for immediate fallback sweep to run and requeue with the recorded diagnosis.
-	deadline := time.Now().Add(3 * time.Second)
+	// Every plan write arrives on planUpdated; wait for the immediate fallback sweep to requeue with the recorded diagnosis.
+	deadline := time.After(3 * time.Second)
 	var lastReason string
-	for time.Now().Before(deadline) {
-		row, err := st.TaskPlan(ctx, planID)
-		if err == nil {
+	for !strings.Contains(lastReason, "pipeline stage 2 (@dev_local)") {
+		select {
+		case row := <-st.planUpdated:
 			var tasks []struct {
 				Queue *struct {
 					Reason string `json:"reason"`
 				} `json:"queue"`
 			}
-			if json.Unmarshal(row.Tasks, &tasks) == nil && len(tasks) == 1 && tasks[0].Queue != nil &&
-				strings.Contains(tasks[0].Queue.Reason, "pipeline stage 2 (@dev_local)") {
+			if row.ID == planID && json.Unmarshal(row.Tasks, &tasks) == nil && len(tasks) == 1 && tasks[0].Queue != nil {
 				lastReason = tasks[0].Queue.Reason
-				break
 			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for the no-match diagnosis; last queue reason = %q", lastReason)
 		}
-		time.Sleep(25 * time.Millisecond)
 	}
 	if !strings.Contains(lastReason, "pipeline stage 2 (@dev_local)") || !strings.Contains(lastReason, "http://127.0.0.1:18088") {
 		t.Fatalf("pending_placement no-match reason = %q, want pipeline stage 2 (@dev_local) and loopback URL", lastReason)

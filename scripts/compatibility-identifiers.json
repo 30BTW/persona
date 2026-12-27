@@ -2180,6 +2180,14 @@
       "path_tokens": [],
       "external_refs": []
     },
+    "extensions/recording/internal/recording/meetingprompts/room.go": {
+      "reason": "Meeting room message templates escape both canonical and legacy context tags in quoted speech.",
+      "tokens": [
+        "jarvis"
+      ],
+      "path_tokens": [],
+      "external_refs": []
+    },
     "extensions/recording/internal/recording/meetingroom/prompts.go": {
       "reason": "Meetingroom prompt sanitizer escapes both canonical and legacy context tags.",
       "tokens": [
@@ -2318,6 +2326,14 @@
       "reason": "Regression fixture verifying plugin socket environment variable fallback precedence.",
       "tokens": [
         "JARVIS_PLUGIN_SOCKET"
+      ],
+      "path_tokens": [],
+      "external_refs": []
+    },
+    "server/extensions/recording/meetingprompts/room.go": {
+      "reason": "Meeting room message templates escape both canonical and legacy context tags in quoted speech.",
+      "tokens": [
+        "jarvis"
       ],
       "path_tokens": [],
       "external_refs": []

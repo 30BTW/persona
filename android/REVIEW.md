@@ -1,15 +1,14 @@
 # Android review guide
 
-Colocated review guide for `android/**` (phone/tablet apps, the PICO SpacePro spatial client and the
-Rust core bindings). Apply it together with the root `REVIEW.md`, any ancestor guide, the
-`native/app-core/REVIEW.md` rules where Rust bindings are involved, and the canonical cross-client UX
-block below. Load every guide from the pull request's trusted base commit.
+Review guide for `android/**` (phone/tablet apps, the PICO SpacePro spatial client and the Rust core
+bindings). Apply it with the root `REVIEW.md`, any ancestor guide, `native/app-core/REVIEW.md` where Rust
+bindings are involved, and the cross-client UX block below. Load every guide from the PR's trusted base
+commit.
 
 <!-- BEGIN persona-ux-invariants -->
 ## Shared cross-client UX invariants
 
-Apply these invariants together with the root `REVIEW.md` and this surface's own guide. The block is
-the synced copy of `docs/review/ux-invariants.md`; edit the source and run
+This block is the synced copy of `docs/review/ux-invariants.md`; edit the source and run
 `python3 scripts/hooks/sync_review_ux.py --write`, never this copy.
 
 Report only defects introduced by this diff, anchored to a changed head line with a concrete
@@ -38,9 +37,8 @@ fixed or stopped for maintainers, never waived. The super rules in `docs/SUPER_R
 - **U6 [P1] Core UI governance.** Classify every new or changed optional Core entry with an owner in
   both base and head, verify unified placement and default-hidden behavior, and never weaken a slot,
   budget, exemption or guard. The authoritative objective rules and the only allowed exceptions live
-  in `docs/architecture/core-ui-governance.md` and the manifests under `spec/ui-governance/`; this
-  guide points there and does not restate them. Guard evasion through renamed callbacks, lazy mounts
-  or unregistered controls is P1.
+  in `docs/architecture/core-ui-governance.md` and the manifests under `spec/ui-governance/`.
+  Guard evasion through renamed callbacks, lazy mounts or unregistered controls is P1.
 - **U7 [P1] Chat timeline causal ordering and convergence.** One inline chat timeline merges the hub
   feed and the node transcript under a single causal order; the shared cross-client contract data is
   `spec/fixtures/chat-timeline/README.md`. `U7-CAUSAL-PRECEDENCE`: a card causally anchored to turn
@@ -137,19 +135,19 @@ fixed or stopped for maintainers, never waived. The super rules in `docs/SUPER_R
   `docs/design/AGENT_CHECKLIST.md`; no hard-coded colors or dimensions outside tokens. Inspect changed
   screens in light and dark, including the SpacePro headset surface where affected.
 - **Verification.** Prefer Robolectric Compose tests with `captureToImage` for in-memory UI assertions;
-  performance-sensitive core-frame costs use `RustCoreDeviceBenchmark`
-  (`android/core/rustcore-android/src/androidTest/kotlin/persona/core/rustcore/RustCoreDeviceBenchmark.kt`).
+  measure performance-sensitive core-frame costs with
+  `android/core/rustcore-android/src/androidTest/kotlin/persona/core/rustcore/RustCoreDeviceBenchmark.kt`.
   Do not commit PNG baselines.
 - **Navigation and entries.** New routes, modules and launcher entries register through the existing
   `*Entries`/`*Module` providers; registration surfaces stay governed even when the page body is a trusted
-  `page_root`. Declared components keep their `android:enabled`/runtime visibility semantics honest; a
-  disabled-by-declaration entry that is enabled at runtime is still an entry.
-- **SpacePro scope.** The broad `android/spacepro/` root is a narrowing-ready relaxation, not a permanent
-  exemption: the eleven registered window hosts, conversation/composer core surfaces, settings switcher and
-  protected shell names remain governed, and any future protected-name file is never covered by the root.
+  `page_root`. Keep `android:enabled` and runtime visibility honest: an entry declared disabled but enabled
+  at runtime is still an entry.
+- **SpacePro scope.** The broad `android/spacepro/` root is a relaxation to narrow, not a permanent
+  exemption: the eleven registered window hosts, conversation/composer core surfaces, settings switcher,
+  protected shell names and any future protected-name file stay governed.
 - **Approvals and projections.** Native approval cards and terminal cards obey U1-U3; counts, placements and
-  navigation state come from the server projections, not a client-derived copy.
-- **Localization.** Every new string ships in `res/values*/strings.xml` for `en`, `zh-Hans` and `ja`
-  together; Chinese data that must match real output is marked `i18n-ignore`.
+  navigation state come from server projections, not a client-derived copy.
+- **Localization.** New strings ship in `res/values*/strings.xml` for `en`, `zh-Hans` and `ja` together;
+  mark Chinese data that must match real output `i18n-ignore`.
 - **Protocol compatibility.** Keep `client_protocol`/`min_hub_protocol` accurate and gate new behavior on
-  advertised capabilities rather than version strings.
+  advertised capabilities, not version strings.

@@ -8,8 +8,7 @@ from the pull request's trusted base commit. Read `docs/web/web.md`, `DESIGN.md`
 <!-- BEGIN persona-ux-invariants -->
 ## Shared cross-client UX invariants
 
-Apply these invariants together with the root `REVIEW.md` and this surface's own guide. The block is
-the synced copy of `docs/review/ux-invariants.md`; edit the source and run
+This block is the synced copy of `docs/review/ux-invariants.md`; edit the source and run
 `python3 scripts/hooks/sync_review_ux.py --write`, never this copy.
 
 Report only defects introduced by this diff, anchored to a changed head line with a concrete
@@ -38,9 +37,8 @@ fixed or stopped for maintainers, never waived. The super rules in `docs/SUPER_R
 - **U6 [P1] Core UI governance.** Classify every new or changed optional Core entry with an owner in
   both base and head, verify unified placement and default-hidden behavior, and never weaken a slot,
   budget, exemption or guard. The authoritative objective rules and the only allowed exceptions live
-  in `docs/architecture/core-ui-governance.md` and the manifests under `spec/ui-governance/`; this
-  guide points there and does not restate them. Guard evasion through renamed callbacks, lazy mounts
-  or unregistered controls is P1.
+  in `docs/architecture/core-ui-governance.md` and the manifests under `spec/ui-governance/`.
+  Guard evasion through renamed callbacks, lazy mounts or unregistered controls is P1.
 - **U7 [P1] Chat timeline causal ordering and convergence.** One inline chat timeline merges the hub
   feed and the node transcript under a single causal order; the shared cross-client contract data is
   `spec/fixtures/chat-timeline/README.md`. `U7-CAUSAL-PRECEDENCE`: a card causally anchored to turn

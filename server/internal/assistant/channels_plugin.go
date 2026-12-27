@@ -624,7 +624,9 @@ func (p channelPorts) DrawsButtons(ctx context.Context, id string) bool {
 	v, _ := p.s.pluginChannel(ctx, id)
 	return v.Capabilities.Asks == channel.AsksButtons
 }
-func (p channelPorts) CardRules(ix proto.Interaction) (bool, string) { return ownerSettingsCardID(ix.ID), extmgr.UIConfirmTool }
+func (p channelPorts) CardRules(ix proto.Interaction) (bool, string) {
+	return ownerSettingsCardID(ix.ID), extmgr.UIConfirmTool
+}
 func (p channelPorts) SendCard(ctx context.Context, id, ref, text, replyTo string, ask *wire.ChannelAsk) (string, error) {
 	v, _ := p.s.pluginChannel(ctx, id)
 	return channelroute.SendCard(ctx, p.channelsApp, v, ref, text, replyTo, ask)

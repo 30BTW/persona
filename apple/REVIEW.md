@@ -1,17 +1,15 @@
 # Apple review guide
 
-Colocated review guide for `apple/**` (iOS, macOS, watchOS, visionOS, widgets, Live Activities, App
-Intents and Persona Link/PersonaShare extensions). Apply it together with the root `REVIEW.md`, any
-ancestor guide, the `native/app-core/REVIEW.md` rules where the Rust core is involved, and the canonical
-cross-client UX block below. Load every guide from the pull request's trusted base commit. Read
-`docs/apple/performance.md`, `docs/design/AGENT_CHECKLIST.md` and `docs/design/DESIGN_SYSTEM.md` before
-changing UI.
+Review guide for `apple/**` (iOS, macOS, watchOS, visionOS, widgets, Live Activities, App Intents and
+Persona Link/PersonaShare extensions). Apply it with the root `REVIEW.md`, any ancestor guide,
+`native/app-core/REVIEW.md` where the Rust core is involved, and the cross-client UX block below. Load
+every guide from the PR's trusted base commit. Read `docs/apple/performance.md`,
+`docs/design/AGENT_CHECKLIST.md` and `docs/design/DESIGN_SYSTEM.md` before changing UI.
 
 <!-- BEGIN persona-ux-invariants -->
 ## Shared cross-client UX invariants
 
-Apply these invariants together with the root `REVIEW.md` and this surface's own guide. The block is
-the synced copy of `docs/review/ux-invariants.md`; edit the source and run
+This block is the synced copy of `docs/review/ux-invariants.md`; edit the source and run
 `python3 scripts/hooks/sync_review_ux.py --write`, never this copy.
 
 Report only defects introduced by this diff, anchored to a changed head line with a concrete
@@ -40,9 +38,8 @@ fixed or stopped for maintainers, never waived. The super rules in `docs/SUPER_R
 - **U6 [P1] Core UI governance.** Classify every new or changed optional Core entry with an owner in
   both base and head, verify unified placement and default-hidden behavior, and never weaken a slot,
   budget, exemption or guard. The authoritative objective rules and the only allowed exceptions live
-  in `docs/architecture/core-ui-governance.md` and the manifests under `spec/ui-governance/`; this
-  guide points there and does not restate them. Guard evasion through renamed callbacks, lazy mounts
-  or unregistered controls is P1.
+  in `docs/architecture/core-ui-governance.md` and the manifests under `spec/ui-governance/`.
+  Guard evasion through renamed callbacks, lazy mounts or unregistered controls is P1.
 - **U7 [P1] Chat timeline causal ordering and convergence.** One inline chat timeline merges the hub
   feed and the node transcript under a single causal order; the shared cross-client contract data is
   `spec/fixtures/chat-timeline/README.md`. `U7-CAUSAL-PRECEDENCE`: a card causally anchored to turn
@@ -135,10 +132,10 @@ fixed or stopped for maintainers, never waived. The super rules in `docs/SUPER_R
 
 ## Apple-specific rules
 
-- **Design system.** Use the iOS design tokens and components from `docs/design/AGENT_CHECKLIST.md`; do
-  not introduce ad-hoc colors, spacing or typography. Check every changed screen in the simulator in both
-  light and dark through DEBUG launch arguments and `xcrun simctl io <udid> screenshot`, and actually
-  inspect the captures; compiling is not enough.
+- **Design system.** Use the iOS design tokens and components from `docs/design/AGENT_CHECKLIST.md`; no
+  ad-hoc colors, spacing or typography. Capture every changed screen in the simulator in light and dark
+  through DEBUG launch arguments and `xcrun simctl io <udid> screenshot`, and inspect the captures;
+  compiling is not enough.
 - **Main-thread budget.** Parsing, projection and synchronization stay off the caller thread; keep
   `PerfTestCase`/`XCTHitchMetric` coverage and the rules in `docs/apple/performance.md` green. Main-thread
   work must not grow with chat or list size (R4).
