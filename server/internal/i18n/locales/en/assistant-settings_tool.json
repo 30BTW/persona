@@ -919,5 +919,6 @@
   "title_spending_cap": "API spending cap",
   "change_spending_cap": "API spending cap: {before} → {after}",
   "title_workflow_budget": "Workflow budget policy",
-  "change_workflow_budget": "Workflow budget policy: {before} → {after}"
+  "change_workflow_budget": "Workflow budget policy: {before} → {after}",
+  "change_module_registered": "“{title}”: {before} → {after}"
 }

@@ -919,5 +919,6 @@
   "title_spending_cap": "API 利用額上限",
   "change_spending_cap": "API 利用額上限：{before} → {after}",
   "title_workflow_budget": "ワークフロー予算ポリシー",
-  "change_workflow_budget": "ワークフロー予算ポリシー：{before} → {after}"
+  "change_workflow_budget": "ワークフロー予算ポリシー：{before} → {after}",
+  "change_module_registered": "「{title}」: {before} → {after}"
 }

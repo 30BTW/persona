@@ -263,8 +263,8 @@ func (s *Service) moduleSettingGet(key string) func(context.Context) (string, er
 	return func(ctx context.Context) (string, error) { return moduleValues(s, ctx).Get(ctx, key) }
 }
 
-func bindModuleSetting(service *Service, key string) ownSetting {
-	return ownSetting{Setting: settings.ManagerEntry(key, []string{"get", "set"}), get: service.moduleSettingGet(key),
+func bindModuleSetting(service *Service, ctx context.Context, key string) ownSetting {
+	return ownSetting{Setting: settings.EntryFor(service.moduleKernel(ctx), key, []string{"get", "set"}), get: service.moduleSettingGet(key),
 		set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 			proposal, summary, err := moduleValues(service, ctx).Prepare(ctx, key, raw)
 			if err != nil {
@@ -774,7 +774,10 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 		s.trustSetting(),
 	}
 	for _, key := range settings.ModuleSettingKeys {
-		own = append(own, bindModuleSetting(s, key))
+		own = append(own, bindModuleSetting(s, ctx, key))
+	}
+	for _, key := range settings.RegisteredSettingKeys(s.moduleKernel(ctx)) {
+		own = append(own, bindModuleSetting(s, ctx, key))
 	}
 	own = append(own, ownSetting{Setting: settings.ManagerEntry(settings.RecordingDayAudioUploadKey, getSet), get: settings.RecordingDayAudioUploadGet(s.Store), set: settings.RecordingDayAudioUploadSet(s.Store, adaptSettingsChange, s.settingsChanged)}, ownSetting{Setting: settings.ManagerEntry(settings.MemoryDreamLeadersKey, getSet), get: settings.MemoryDreamLeadersGet(s.Store), set: settings.MemoryDreamLeadersSet(s.Store, adaptSettingsChange, s.settingsChanged)})
 	for _, key := range settings.MeetingCompanionSettingKeys() {
@@ -1034,20 +1037,13 @@ func (s *Service) guardBatchWrite(values map[string]any, write func() error) err
 	return nil
 }
 
-func missingManagedSettingErr(key string) error {
-	if key == settings.UIPlacementsUsageKey {
-		return uiplacementshttp.ErrUnavailable
-	}
-	return settings.MissingManagedSettingError(key, uiplacementshttp.ErrUnavailable, errNoDirection)
-}
-
 func (s *Service) prepareManagedSettingForBatch(ctx context.Context, action, key string, value json.RawMessage, l i18n.Lang) (settings.PreparedSetting, error) {
 	o, found, err := s.lookupManagedOwnSetting(ctx, key)
 	if err != nil {
 		return settings.PreparedSetting{}, err
 	}
 	if !found {
-		if err := missingManagedSettingErr(key); err != nil {
+		if err := settings.MissingManagedSettingError(s.moduleKernel(ctx), key, uiplacementshttp.ErrUnavailable, errNoDirection); err != nil {
 			return settings.PreparedSetting{}, err
 		}
 		return settings.PreparedSetting{}, errors.New("not a managed built-in setting; use a single persona_settings call")
@@ -1149,7 +1145,7 @@ func (s *Service) managedSettingTool(ctx context.Context, call ToolCall, a perso
 	if execution != nil {
 		return fail(fmt.Errorf("%s is no longer a managed built-in setting", a.Key))
 	}
-	if err := missingManagedSettingErr(a.Key); err != nil {
+	if err := settings.MissingManagedSettingError(s.moduleKernel(ctx), a.Key, uiplacementshttp.ErrUnavailable, errNoDirection); err != nil {
 		return proto.TextResult(err.Error(), true), true
 	}
 	return proto.ToolResult{}, false

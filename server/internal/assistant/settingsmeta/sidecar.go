@@ -12,9 +12,18 @@ import (
 )
 
 // Sidecar is disabled at its zero value. An adopter must explicitly enable it at the read boundary.
-type Sidecar struct{ enabled bool }
+type Sidecar struct {
+	enabled bool
+	extra   []assistantwire.SettingMetadata
+}
 
 func New(enabled bool) Sidecar { return Sidecar{enabled: enabled} }
+
+// NewWithRegistered enables the sidecar and appends metadata entries derived from module-registered settings. The
+// entries come from the same modapi.Setting.Meta the manager catalog uses, so a registered key is described once.
+func NewWithRegistered(enabled bool, registered []assistantwire.SettingMetadata) Sidecar {
+	return Sidecar{enabled: enabled, extra: slices.Clone(registered)}
+}
 
 // View returns a detached copy of the catalog, or no view when disabled.
 func (s Sidecar) View() (assistantwire.SettingsMetadataCatalog, bool) {
@@ -22,6 +31,11 @@ func (s Sidecar) View() (assistantwire.SettingsMetadataCatalog, bool) {
 		return assistantwire.SettingsMetadataCatalog{}, false
 	}
 	view := catalog()
+	if len(s.extra) > 0 {
+		view.Entries = append(slices.Clone(view.Entries), s.extra...)
+		slices.SortFunc(view.Entries, func(a, b assistantwire.SettingMetadata) int { return cmp.Compare(a.Key, b.Key) })
+		view.CatalogHash = schemaHash(view.Entries)
+	}
 	view.Entries = slices.Clone(view.Entries)
 	return view, true
 }
