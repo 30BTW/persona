@@ -366,7 +366,7 @@ class AgentShareModelTest {
         model.close()
     }
 
-    @Test fun assistantShareSupportsShowToolsAndOmitsAcknowledgementOnHttps() = runTest {
+    @Test fun assistantShareHidesShowToolsAndAlwaysSendsFalseOnHttps() = runTest {
         val api = ShareModelApi().apply {
             targetKind = ShareTargetKind.Assistant
             liveShares = emptyList()
@@ -377,13 +377,15 @@ class AgentShareModelTest {
         runCurrent()
         assertEquals(ShareTargetKind.Assistant, model.targetKind)
         assertFalse(model.requiresTransportAck)
+        // Issue #24629: the work-details switch is hidden for assistants and stays permanently off.
         model.toggleTools(true)
+        assertFalse(model.showTools)
         model.toggleFuture(true)
         model.save()
         runCurrent()
         val req = requireNotNull(api.createRequest)
         assertNull(req.title)
-        assertTrue(req.showTools)
+        assertFalse(req.showTools)
         assertTrue(req.includeFuture)
         assertNull(req.acknowledgement)
         model.close()

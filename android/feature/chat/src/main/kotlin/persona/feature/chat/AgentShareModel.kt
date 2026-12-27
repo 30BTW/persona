@@ -127,6 +127,10 @@ class AgentShareModel(
 
     val targetKind: ShareTargetKind get() = api.targetKind
 
+    /** Issue #24629: assistant conversations never expose work details; the toggle is hidden and requests stay `false`. */
+    private val assistantSharing: Boolean get() = targetKind == ShareTargetKind.Assistant
+    private val effectiveShowTools: Boolean get() = if (assistantSharing) false else showTools
+
     var phase by mutableStateOf(SharePhase.Checking); private set
     var stage by mutableStateOf(ShareStage.Home); private set
     var busy by mutableStateOf(false); private set
@@ -303,7 +307,8 @@ class AgentShareModel(
         } else {
             null
         }
-        val nextShowTools = if (showTools != current.showTools) showTools else null
+        // Assistant shares never change show_tools; keep it out of the widening/update payload.
+        val nextShowTools = if (assistantSharing) null else if (showTools != current.showTools) showTools else null
         val targetOpenAt = ShareOpenAt.fromWire(current.openAt)
         val nextOpenAt = if (openAt != targetOpenAt) openAt.wire else null
         val oldExpiry = parseInstantOrNull(current.expiresAt)
@@ -365,7 +370,8 @@ class AgentShareModel(
         } else {
             null
         }
-        val nextShowTools = if (showTools != current.showTools) showTools else null
+        // Assistant shares never change show_tools; keep it out of the widening/update payload.
+        val nextShowTools = if (assistantSharing) null else if (showTools != current.showTools) showTools else null
         val oldExpiry = parseInstantOrNull(current.expiresAt)
         val nextExpiresAt = if (expiry != ShareExpiryChoice.Keep && proposedExpiry != oldExpiry) proposedExpiry else null
         val hasNewSelection = replacing && currentCatalog?.snapshotId != null && currentCatalog.snapshotVersion != null
@@ -379,7 +385,7 @@ class AgentShareModel(
             snapshotVersion = if (hasNewSelection) currentCatalog.snapshotVersion else null,
             selection = if (hasNewSelection) selection else null,
             includeFuture = includeFuture,
-            showTools = showTools,
+            showTools = effectiveShowTools,
             shareId = current.shareId,
             expectedRevision = current.revision,
             expectedContentVersion = current.contentVersion,
@@ -794,6 +800,8 @@ class AgentShareModel(
 
     fun toggleTools(value: Boolean) {
         if (busy) return
+        // Assistant shares always exclude tool output; the switch is hidden, so ignore any programmatic toggle.
+        if (assistantSharing) return
         if (editing && value && !showTools && (!canWiden || removed.isNotEmpty())) return
         showTools = value
         invalidatePreview()
@@ -997,7 +1005,7 @@ class AgentShareModel(
                     snapshotVersion = currentCatalog.snapshotVersion,
                     selection = selection,
                     includeFuture = includeFuture,
-                    showTools = showTools,
+                    showTools = effectiveShowTools,
                     expiresInDays = days,
                 )
             } else {
@@ -1069,7 +1077,7 @@ class AgentShareModel(
                     snapshotVersion = requireNotNull(currentCatalog.snapshotVersion),
                     selection = selection,
                     includeFuture = includeFuture,
-                    showTools = showTools,
+                    showTools = effectiveShowTools,
                     openAt = openAt.wire,
                     expiresInDays = days,
                     acknowledgement = ack,
