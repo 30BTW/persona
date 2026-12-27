@@ -496,7 +496,7 @@ func TestResponseBoundsAndStatusPrecedence(t *testing.T) {
 	}{
 		{"oversized_401", http.StatusUnauthorized, errToken},
 		{"oversized_403", http.StatusForbidden, errToken},
-		{"oversized_404", http.StatusNotFound, errNotFound},
+		{"oversized_404", http.StatusNotFound, errEndpointNotFound},
 		{"oversized_429", http.StatusTooManyRequests, errRateLimited},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -510,6 +510,16 @@ func TestResponseBoundsAndStatusPrecedence(t *testing.T) {
 				t.Fatalf("status %d err = %v, want %v", tc.status, err, tc.want)
 			}
 		})
+	}
+
+	// Oversized 404 on a single-document read must still classify as errNotFound before reading the full body.
+	bigDoc404 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, strings.Repeat("x", maxResponseBytes+1024))
+	}))
+	t.Cleanup(bigDoc404.Close)
+	if _, err := newClient(bigDoc404.URL, testToken).document(t.Context(), 42); !errors.Is(err, errNotFound) {
+		t.Fatalf("oversized document 404 err = %v, want errNotFound", err)
 	}
 
 	// Oversized 200 response must still fail closed.
@@ -907,4 +917,310 @@ func TestPlainTextClipTextBiDiSanitizationAndUIActions(t *testing.T) {
 	}); err == nil || res != nil {
 		t.Fatalf("more action accepted page=100001: res=%+v err=%v", res, err)
 	}
+}
+
+func TestPaginationContinuesPastFilteredPagesAndRemainsBounded(t *testing.T) {
+	t.Run("duplicate_only_middle_page", func(t *testing.T) {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Query().Get("page") {
+			case "1":
+				fmt.Fprint(w, `{"count":2,"next":"https://paperless.example.com/api/documents/?page=2","results":[{"id":1,"title":"Invoice 1","created":"2026-01-01","page_count":1}]}`)
+			case "2":
+				fmt.Fprint(w, `{"count":2,"next":"https://paperless.example.com/api/documents/?page=3","results":[{"id":1,"title":"Invoice 1","created":"2026-01-01","page_count":1}]}`)
+			case "3":
+				fmt.Fprint(w, `{"count":2,"next":null,"results":[{"id":2,"title":"Receipt 2","created":"2026-01-02","page_count":1}]}`)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		a := &app{client: newClient(srv.URL, testToken)}
+		req := &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}
+
+		v2, err := a.page(t.Context(), req, pageState{Page: 2})
+		if err != nil || wire.CheckView(v2) != nil {
+			t.Fatalf("page 2 failed: err=%v check=%v", err, wire.CheckView(v2))
+		}
+		if keys := rowKeys(v2.Sections[0]); len(keys) != 1 || keys[0] != "document-1" {
+			t.Fatalf("page 2 rows = %v, want [document-1]", keys)
+		}
+		if v2.Sections[0].More == nil || v2.Sections[0].More.Action.Values["page"] != "3" {
+			t.Fatalf("page 2 after duplicate-only page must still offer Load more -> page 3, got %+v", v2.Sections[0].More)
+		}
+
+		res3, err := a.action(t.Context(), &ext.UIRequest{
+			UIParams: wire.UIParams{
+				Locale:    "en",
+				UIVersion: 6,
+				Action:    "more",
+				State:     v2.State,
+				Values:    v2.Sections[0].More.Action.Values,
+			},
+		})
+		if err != nil || res3 == nil || res3.View == nil || wire.CheckView(res3.View) != nil {
+			t.Fatalf("more -> page 3 failed: res=%+v err=%v", res3, err)
+		}
+		if keys := rowKeys(res3.View.Sections[0]); len(keys) != 2 || keys[0] != "document-1" || keys[1] != "document-2" {
+			t.Fatalf("page 3 rows = %v, want [document-1 document-2]", keys)
+		}
+		if res3.View.Sections[0].More != nil {
+			t.Fatalf("final page 3 unexpectedly offered Load more: %+v", res3.View.Sections[0].More)
+		}
+	})
+
+	t.Run("sanitized_empty_title_page_before_valid_page", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Query().Get("page") {
+			case "1":
+				_ = json.NewEncoder(w).Encode(page[document]{
+					Count: 4,
+					Next:  ptrString("https://paperless.example.com/api/documents/?page=2"),
+					Results: []document{
+						{ID: 10, Title: "\u202e\x00\x07", Created: "2026-01-01", PageCount: 1},
+						{ID: 11, Title: "   \t\n  ", Created: "2026-01-01", PageCount: 1},
+					},
+				})
+			case "2":
+				_ = json.NewEncoder(w).Encode(page[document]{
+					Count: 4,
+					Next:  ptrString("https://paperless.example.com/api/documents/?page=3"),
+					Results: []document{
+						{ID: 12, Title: "Tax Return", Created: "2026-01-02", PageCount: 2},
+					},
+				})
+			case "3":
+				_ = json.NewEncoder(w).Encode(page[document]{
+					Count: 4,
+					Next:  nil,
+					Results: []document{
+						{ID: 13, Title: "Utility Bill", Created: "2026-01-03", PageCount: 1},
+					},
+				})
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		a := &app{client: newClient(srv.URL, testToken)}
+		req := &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}
+
+		v1, err := a.page(t.Context(), req, pageState{Page: 1})
+		if err != nil || wire.CheckView(v1) != nil {
+			t.Fatalf("page 1 failed: err=%v check=%v", err, wire.CheckView(v1))
+		}
+		if keys := rowKeys(v1.Sections[0]); len(keys) != 1 || keys[0] != "document-12" {
+			t.Fatalf("page 1 after filtered-only page should advance to render [document-12], got %v", keys)
+		}
+		if v1.Sections[0].More == nil || v1.Sections[0].More.Action.Values["page"] != "3" {
+			t.Fatalf("page 1 after advancing to page 2 must offer Load more -> page 3, got %+v", v1.Sections[0].More)
+		}
+
+		res3, err := a.action(t.Context(), &ext.UIRequest{
+			UIParams: wire.UIParams{
+				Locale:    "en",
+				UIVersion: 6,
+				Action:    "more",
+				State:     v1.State,
+				Values:    v1.Sections[0].More.Action.Values,
+			},
+		})
+		if err != nil || res3 == nil || res3.View == nil || wire.CheckView(res3.View) != nil {
+			t.Fatalf("more -> page 3 failed: res=%+v err=%v", res3, err)
+		}
+		if keys := rowKeys(res3.View.Sections[0]); len(keys) != 2 || keys[0] != "document-12" || keys[1] != "document-13" {
+			t.Fatalf("page 3 rows = %v, want [document-12 document-13]", keys)
+		}
+		if res3.View.Sections[0].More != nil {
+			t.Fatalf("final page 3 unexpectedly offered Load more: %+v", res3.View.Sections[0].More)
+		}
+	})
+
+	t.Run("all_filtered_pages_capped_at_maxCollectPages", func(t *testing.T) {
+		for _, startPage := range []int{1, 100} {
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n := hits.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(page[document]{
+					Count: 500,
+					Next:  ptrString(fmt.Sprintf("https://paperless.example.com/api/documents/?page=%d", n+1)),
+					Results: []document{
+						{ID: int64(n), Title: "\u202e\x00", Created: "2026-01-01", PageCount: 1},
+					},
+				})
+			}))
+			a := &app{client: newClient(srv.URL, testToken)}
+			v, err := a.page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, pageState{Page: startPage})
+			srv.Close()
+			if err != nil || wire.CheckView(v) != nil {
+				t.Fatalf("startPage=%d filtered cap failed: err=%v check=%v", startPage, err, wire.CheckView(v))
+			}
+			if got := hits.Load(); got != maxCollectPages {
+				t.Fatalf("startPage=%d all-filtered pagination made %d requests, want %d", startPage, got, maxCollectPages)
+			}
+			if v.Sections[0].More != nil {
+				t.Fatalf("startPage=%d capped filtered pagination still offered Load more: %+v", startPage, v.Sections[0].More)
+			}
+		}
+	})
+
+	t.Run("truly_empty_results_stops_immediately", func(t *testing.T) {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Query().Get("page") {
+			case "1":
+				fmt.Fprint(w, `{"count":10,"next":"https://paperless.example.com/api/documents/?page=2","results":[{"id":1,"title":"Valid","created":"2026-01-01","page_count":1}]}`)
+			default:
+				fmt.Fprint(w, `{"count":10,"next":"https://paperless.example.com/api/documents/?page=3","results":[]}`)
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		a := &app{client: newClient(srv.URL, testToken)}
+		v, err := a.page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, pageState{Page: 10})
+		if err != nil || wire.CheckView(v) != nil {
+			t.Fatalf("empty page stop failed: err=%v check=%v", err, wire.CheckView(v))
+		}
+		if got := hits.Load(); got != 2 {
+			t.Fatalf("empty page stop made %d requests, want 2", got)
+		}
+		if keys := rowKeys(v.Sections[0]); len(keys) != 1 || keys[0] != "document-1" {
+			t.Fatalf("rows = %v, want [document-1]", keys)
+		}
+		if v.Sections[0].More != nil {
+			t.Fatalf("empty page stop still offered Load more: %+v", v.Sections[0].More)
+		}
+	})
+}
+
+func ptrString(s string) *string { return &s }
+
+func TestCollectionEndpoint404MarksHealthErrorWhileDocument404DoesNot(t *testing.T) {
+	var failCollections atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if failCollections.Load() && (r.URL.Path == "/api/documents/" || r.URL.Path == "/api/tags/" || r.URL.Path == "/api/correspondents/") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/documents/":
+			_ = json.NewEncoder(w).Encode(page[document]{Count: 1, Results: []document{sampleDocument()}})
+		case "/api/documents/9999/":
+			w.WriteHeader(http.StatusNotFound)
+		case "/api/documents/500/":
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	req := &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}
+
+	// Verify each collection endpoint returning 404 transitions an active healthy connector to error.
+	cases := []struct {
+		name string
+		call func(*app) error
+	}{
+		{"tool_search_404", func(a *app) error {
+			_, err := a.callTool(t.Context(), "paperless_search", json.RawMessage(`{"query":"receipt"}`))
+			return err
+		}},
+		{"tool_tags_404", func(a *app) error {
+			_, err := a.callTool(t.Context(), "paperless_tags", json.RawMessage(`{}`))
+			return err
+		}},
+		{"tool_correspondents_404", func(a *app) error {
+			_, err := a.callTool(t.Context(), "paperless_correspondents", json.RawMessage(`{}`))
+			return err
+		}},
+		{"ui_documents_404", func(a *app) error {
+			_, err := a.page(t.Context(), req, pageState{Page: 1})
+			return err
+		}},
+		{"ui_tags_404", func(a *app) error {
+			_, err := a.page(t.Context(), req, pageState{Mode: "tags"})
+			return err
+		}},
+		{"ui_correspondents_404", func(a *app) error {
+			_, err := a.page(t.Context(), req, pageState{Mode: "correspondents"})
+			return err
+		}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &app{client: newClient(srv.URL, testToken)}
+			failCollections.Store(false)
+			if _, err := a.callTool(t.Context(), "paperless_search", json.RawMessage(`{"query":"ok"}`)); err != nil {
+				t.Fatalf("baseline sync failed: %v", err)
+			}
+			if st := a.status(); st["state"] != "ok" || st["last_sync"] == nil {
+				t.Fatalf("expected healthy baseline, got %+v", st)
+			}
+
+			failCollections.Store(true)
+			err := tc.call(a)
+			if err == nil {
+				t.Fatal("expected 404 error from missing collection endpoint")
+			}
+			st := a.status()
+			if st["state"] != "error" {
+				t.Fatalf("collection 404 left connector status %+v, want state=error", st)
+			}
+			if !errors.Is(err, errEndpointNotFound) || errors.Is(err, errNotFound) {
+				t.Fatalf("collection 404 err = %v, want errEndpointNotFound", err)
+			}
+			errMsg, _ := st["error"].(string)
+			if errMsg == "" || strings.Contains(errMsg, "that document") {
+				t.Fatalf("unexpected status error for collection 404: %q", errMsg)
+			}
+		})
+	}
+
+	// Non-document recorder must never suppress errNotFound even if passed directly.
+	t.Run("non_document_recorder_does_not_suppress_not_found", func(t *testing.T) {
+		a := &app{client: newClient(srv.URL, testToken)}
+		_, gen := a.snapshot()
+		a.record(t.Context(), gen, errNotFound)
+		if st := a.status(); st["state"] != "error" {
+			t.Fatalf("record(errNotFound) left status %+v, want state=error", st)
+		}
+	})
+
+	// Single-document 404 via tool or detail view must stay healthy, while single-document 500 must mark error.
+	t.Run("single_document_404_ignored_and_500_recorded", func(t *testing.T) {
+		failCollections.Store(false)
+		a := &app{client: newClient(srv.URL, testToken)}
+		if _, err := a.callTool(t.Context(), "paperless_search", json.RawMessage(`{"query":"ok"}`)); err != nil {
+			t.Fatalf("baseline sync failed: %v", err)
+		}
+		if _, err := a.callTool(t.Context(), "paperless_document", json.RawMessage(`{"document_id":9999}`)); !errors.Is(err, errNotFound) {
+			t.Fatalf("tool document 404 err = %v, want errNotFound", err)
+		}
+		if st := a.status(); st["state"] != "ok" || st["error"] != nil {
+			t.Fatalf("tool document 404 polluted status: %+v", st)
+		}
+		if _, err := a.page(t.Context(), req, pageState{Mode: "detail", DocumentID: 9999}); !errors.Is(err, errNotFound) {
+			t.Fatalf("detail view 404 err = %v, want errNotFound", err)
+		}
+		if st := a.status(); st["state"] != "ok" || st["error"] != nil {
+			t.Fatalf("detail view 404 polluted status: %+v", st)
+		}
+		if _, err := a.page(t.Context(), req, pageState{Mode: "detail", DocumentID: 500}); err == nil {
+			t.Fatal("expected HTTP 500 on detail view")
+		}
+		if st := a.status(); st["state"] != "error" {
+			t.Fatalf("detail view 500 did not mark error: %+v", st)
+		}
+	})
 }

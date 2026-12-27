@@ -101,32 +101,33 @@ const (
 	maxCollectPages = 20
 )
 
-// collectDocuments reads page 1 through the current page so that Load more answers the whole list, longer. It stops at
-// maxViewRecords or maxCollectPages to keep the view and network work bounded, and reports whether another page can be
-// loaded (HasMore, NextPage) and the total Paperless-ngx count (Count) as of the last page read.
+// collectDocuments reads page 1 through the current page (continuing past pages whose items were all filtered out when
+// nothing has been collected yet) so that Load more answers the whole list, longer. It stops at an empty server result,
+// the end of pagination, maxViewRecords, or maxCollectPages to keep the view and network work bounded, and reports
+// whether another page can be loaded (HasMore, NextPage) and the total Paperless-ngx count (Count) as of the last page
+// read.
 func collectDocuments(ctx context.Context, c *client, query string, current int) (documentPage, error) {
 	var out documentPage
 	seen := map[int64]bool{}
 	fetched := 0
-	for pageNumber := 1; pageNumber <= current && len(out.Items) < maxViewRecords && fetched < maxCollectPages; {
+	for pageNumber := 1; (pageNumber <= current || len(out.Items) == 0) && len(out.Items) < maxViewRecords && fetched < maxCollectPages; {
 		fetched++
 		batch, err := c.documents(ctx, query, pageNumber)
 		if err != nil {
 			return documentPage{}, err
 		}
-		added := 0
 		for _, item := range batch.Items {
 			if item.ID <= 0 || sanitizeSingleLine(item.Title) == "" || seen[item.ID] {
 				continue
 			}
 			seen[item.ID] = true
 			out.Items = append(out.Items, item)
-			added++
 		}
 		out.Count, out.HasMore, out.NextPage = batch.Count, batch.HasMore, batch.NextPage
-		if !batch.HasMore || added == 0 {
-			if added == 0 {
+		if !batch.HasMore || len(batch.Items) == 0 {
+			if len(batch.Items) == 0 {
 				out.HasMore = false
+				out.NextPage = 0
 			}
 			break
 		}
@@ -137,6 +138,7 @@ func collectDocuments(ctx context.Context, c *client, query string, current int)
 	}
 	if len(out.Items) >= maxViewRecords || fetched >= maxCollectPages {
 		out.HasMore = false
+		out.NextPage = 0
 	}
 	return out, nil
 }
@@ -152,7 +154,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	}
 	if st.Mode == "detail" {
 		item, err := c.document(ctx, st.DocumentID)
-		a.record(ctx, gen, err)
+		a.recordDocument(ctx, gen, err)
 		if err != nil {
 			return nil, err
 		}

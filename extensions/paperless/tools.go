@@ -130,7 +130,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 			return "", fmt.Errorf("invalid arguments: %w", err)
 		}
 		item, err := c.document(ctx, in.DocumentID)
-		a.record(ctx, gen, err)
+		a.recordDocument(ctx, gen, err)
 		if err != nil {
 			return "", err
 		}

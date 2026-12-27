@@ -118,18 +118,21 @@ func instanceURL(raw string) (string, error) {
 	return strings.TrimRight(u.String(), "/"), nil
 }
 
-func shouldIgnoreHealthError(ctx context.Context, err error) bool {
+func shouldIgnoreHealthError(ctx context.Context, err error, allowNotFound bool) bool {
 	if err == nil {
 		return false
 	}
 	if errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil) {
 		return true
 	}
-	return errors.Is(err, errNotFound) || errors.Is(err, errInvalidInput) || errors.Is(err, errNotConfigured)
+	if allowNotFound && errors.Is(err, errNotFound) {
+		return true
+	}
+	return errors.Is(err, errInvalidInput) || errors.Is(err, errNotConfigured)
 }
 
-func (a *app) record(ctx context.Context, gen uint64, err error) {
-	if shouldIgnoreHealthError(ctx, err) {
+func (a *app) recordResult(ctx context.Context, gen uint64, err error, allowNotFound bool) {
+	if shouldIgnoreHealthError(ctx, err, allowNotFound) {
 		return
 	}
 	a.mu.Lock()
@@ -142,6 +145,14 @@ func (a *app) record(ctx context.Context, gen uint64, err error) {
 	} else {
 		a.lastErr = err
 	}
+}
+
+func (a *app) record(ctx context.Context, gen uint64, err error) {
+	a.recordResult(ctx, gen, err, false)
+}
+
+func (a *app) recordDocument(ctx context.Context, gen uint64, err error) {
+	a.recordResult(ctx, gen, err, true)
 }
 
 func (a *app) status() map[string]any {

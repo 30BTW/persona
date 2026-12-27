@@ -24,12 +24,13 @@ const (
 )
 
 var (
-	errToken         = errors.New("Paperless-ngx rejected the API token; replace it in extension settings")
-	errUnavailable   = errors.New("Paperless-ngx could not be reached; try again later")
-	errNotFound      = errors.New("Paperless-ngx could not find that document")
-	errRateLimited   = errors.New("Paperless-ngx rate limit reached; try again later")
-	errInvalidInput  = errors.New("invalid Paperless-ngx input")
-	errNotConfigured = errors.New("Paperless-ngx is not configured")
+	errToken            = errors.New("Paperless-ngx rejected the API token; replace it in extension settings")
+	errUnavailable      = errors.New("Paperless-ngx could not be reached; try again later")
+	errNotFound         = errors.New("Paperless-ngx could not find that document")
+	errEndpointNotFound = errors.New("Paperless-ngx API endpoint was not found; check the instance URL")
+	errRateLimited      = errors.New("Paperless-ngx rate limit reached; try again later")
+	errInvalidInput     = errors.New("invalid Paperless-ngx input")
+	errNotConfigured    = errors.New("Paperless-ngx is not configured")
 )
 
 type client struct {
@@ -148,7 +149,7 @@ func (c *client) get(ctx context.Context, path string, query url.Values, out any
 		return errToken
 	case http.StatusNotFound:
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
-		return errNotFound
+		return errEndpointNotFound
 	case http.StatusTooManyRequests:
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
 		return errRateLimited
@@ -218,6 +219,9 @@ func (c *client) document(ctx context.Context, id int64) (document, error) {
 	}
 	var out document
 	if err := c.get(ctx, "/api/documents/"+strconv.FormatInt(id, 10)+"/", nil, &out); err != nil {
+		if errors.Is(err, errEndpointNotFound) {
+			return document{}, errNotFound
+		}
 		return document{}, err
 	}
 	if out.ID != id {

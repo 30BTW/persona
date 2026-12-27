@@ -50,19 +50,22 @@ func TestLifecycleStateMachineProperty(t *testing.T) {
 	}
 
 	var (
-		covInitValid       int
-		covInitClear       int
-		covInitInvalid     int
-		covInitNoToken     int
-		covStartFlight     int
-		covCompleteOK      int
-		covCompleteToken   int
-		covCompleteRate    int
-		covCompleteUnavail int
-		covIgnoredCancel   int
-		covIgnoredNotFound int
-		covIgnoredInvalid  int
-		covStaleDropped    int
+		covInitValid           int
+		covInitClear           int
+		covInitInvalid         int
+		covInitNoToken         int
+		covStartFlight         int
+		covCompleteOK          int
+		covCompleteToken       int
+		covCompleteRate        int
+		covCompleteUnavail     int
+		covCompleteEndpoint404 int
+		covCompleteNonDoc404   int
+		covCompleteDocErr      int
+		covIgnoredCancel       int
+		covIgnoredDocNotFound  int
+		covIgnoredInvalid      int
+		covStaleDropped        int
 	)
 
 	const (
@@ -200,7 +203,8 @@ func TestLifecycleStateMachineProperty(t *testing.T) {
 				ctx := t.Context()
 				var outcome error
 				ignored := false
-				switch rng.IntN(7) {
+				isDocRead := false
+				switch rng.IntN(10) {
 				case 0:
 					outcome = nil
 				case 1:
@@ -221,15 +225,27 @@ func TestLifecycleStateMachineProperty(t *testing.T) {
 					ignored = true
 					covIgnoredCancel++
 				case 5:
+					isDocRead = true
 					outcome = errNotFound
 					ignored = true
-					covIgnoredNotFound++
+					covIgnoredDocNotFound++
 				case 6:
 					outcome = fmt.Errorf("%w: bad page", errInvalidInput)
 					ignored = true
 					covIgnoredInvalid++
+				case 7:
+					outcome = errEndpointNotFound
+				case 8:
+					outcome = errNotFound // non-document endpoint must NOT ignore errNotFound
+				case 9:
+					isDocRead = true
+					outcome = errUnavailable
 				}
-				a.record(ctx, fl.gen, outcome)
+				if isDocRead {
+					a.recordDocument(ctx, fl.gen, outcome)
+				} else {
+					a.record(ctx, fl.gen, outcome)
+				}
 				if !ignored {
 					if fl.gen != o.gen {
 						covStaleDropped++
@@ -245,6 +261,15 @@ func TestLifecycleStateMachineProperty(t *testing.T) {
 						case errors.Is(outcome, errRateLimited):
 							o.lastErr = outcome
 							covCompleteRate++
+						case errors.Is(outcome, errEndpointNotFound):
+							o.lastErr = outcome
+							covCompleteEndpoint404++
+						case !isDocRead && errors.Is(outcome, errNotFound):
+							o.lastErr = outcome
+							covCompleteNonDoc404++
+						case isDocRead:
+							o.lastErr = outcome
+							covCompleteDocErr++
 						default:
 							o.lastErr = outcome
 							covCompleteUnavail++
@@ -258,19 +283,22 @@ func TestLifecycleStateMachineProperty(t *testing.T) {
 
 	// Anti-vacuity assertions: verify every protocol transition class actually exercised.
 	for name, count := range map[string]int{
-		"initValid":       covInitValid,
-		"initClear":       covInitClear,
-		"initInvalid":     covInitInvalid,
-		"initNoToken":     covInitNoToken,
-		"startFlight":     covStartFlight,
-		"completeOK":      covCompleteOK,
-		"completeToken":   covCompleteToken,
-		"completeRate":    covCompleteRate,
-		"completeUnavail": covCompleteUnavail,
-		"ignoredCancel":   covIgnoredCancel,
-		"ignoredNotFound": covIgnoredNotFound,
-		"ignoredInvalid":  covIgnoredInvalid,
-		"staleDropped":    covStaleDropped,
+		"initValid":           covInitValid,
+		"initClear":           covInitClear,
+		"initInvalid":         covInitInvalid,
+		"initNoToken":         covInitNoToken,
+		"startFlight":         covStartFlight,
+		"completeOK":          covCompleteOK,
+		"completeToken":       covCompleteToken,
+		"completeRate":        covCompleteRate,
+		"completeUnavail":     covCompleteUnavail,
+		"completeEndpoint404": covCompleteEndpoint404,
+		"completeNonDoc404":   covCompleteNonDoc404,
+		"completeDocErr":      covCompleteDocErr,
+		"ignoredCancel":       covIgnoredCancel,
+		"ignoredDocNotFound":  covIgnoredDocNotFound,
+		"ignoredInvalid":      covIgnoredInvalid,
+		"staleDropped":        covStaleDropped,
 	} {
 		if count == 0 {
 			t.Fatalf("anti-vacuity failure: transition %q never executed", name)
@@ -281,32 +309,63 @@ func TestLifecycleStateMachineProperty(t *testing.T) {
 // TestPaginationAndViewBoundsProperty runs a bounded seeded property test across
 // randomized adversarial Paperless responses (duplicates, invalid/BiDi-only titles,
 // highlights, sparse pages, negative counts, and detail notes) verifying that every
-// rendered View satisfies wire.CheckView, bounded request counts, and BiDi stripping.
+// rendered View satisfies wire.CheckView, bounded request counts, filtered-page
+// continuation, and BiDi stripping.
 func TestPaginationAndViewBoundsProperty(t *testing.T) {
 	var (
-		covEmptyStop     int
-		covCapPages      int
-		covCapRecords    int
-		covDupSkipped    int
-		covBadTitleDrop  int
-		covBiDiSanitized int
-		covDetailChecked int
+		covEmptyStop             int
+		covCapPages              int
+		covCapRecords            int
+		covDupSkipped            int
+		covBadTitleDrop          int
+		covBiDiSanitized         int
+		covFilteredPageContinued int
+		covFilteredPageCapped    int
+		covDetailChecked         int
 	)
 
-	const numSeeds = 20
+	const numSeeds = 22
 	for seed := uint64(1); seed <= numSeeds; seed++ {
 		rng := rand.New(rand.NewPCG(seed*17+3, seed*53+11))
 
 		totalPages := rng.IntN(30) + 1
-		if seed == 1 {
+		switch seed {
+		case 1:
 			totalPages = 5
-		} else if seed == 2 {
+		case 2:
 			totalPages = 25
-		} else if seed == 3 {
+		case 3:
 			totalPages = 6
+		case 4:
+			totalPages = 3
+		case 5:
+			totalPages = 25
 		}
 		pages := make([][]document, totalPages)
 		for p := range totalPages {
+			if seed == 4 {
+				// Page 1: valid doc #1; Page 2: duplicate #1 + BiDi-only title; Page 3: valid doc #2.
+				switch p {
+				case 0:
+					pages[p] = []document{{ID: 1, Title: "First valid", Created: "2026-11-01", PageCount: 1}}
+				case 1:
+					pages[p] = []document{
+						{ID: 1, Title: "First valid", Created: "2026-11-01", PageCount: 1},
+						{ID: 99, Title: "\u202e\x00", Created: "2026-11-01", PageCount: 1},
+					}
+					covDupSkipped++
+					covBadTitleDrop++
+				case 2:
+					pages[p] = []document{{ID: 2, Title: "Second valid", Created: "2026-11-02", PageCount: 1}}
+				}
+				continue
+			}
+			if seed == 5 {
+				// Every page contains only BiDi-only titles; must still cap cleanly at maxCollectPages.
+				pages[p] = []document{{ID: int64(p + 1), Title: "\u202e\x00", Created: "2026-11-01", PageCount: 1}}
+				covBadTitleDrop++
+				continue
+			}
 			n := rng.IntN(18)
 			if seed == 1 {
 				n = 0 // guarantee empty-page stop coverage
@@ -318,12 +377,12 @@ func TestPaginationAndViewBoundsProperty(t *testing.T) {
 			batch := make([]document, 0, n)
 			for j := range n {
 				id := int64(p*30 + j + 1)
-				if seed > 3 && j > 0 && rng.IntN(5) == 0 {
+				if seed > 5 && j > 0 && rng.IntN(5) == 0 {
 					id = int64(p*30 + 1) // duplicate ID
 					covDupSkipped++
 				}
 				title := fmt.Sprintf("Doc %d-%d", p+1, j+1)
-				if seed > 3 {
+				if seed > 5 {
 					switch rng.IntN(6) {
 					case 0:
 						title = "\u202e\x00\x07"
@@ -347,6 +406,25 @@ func TestPaginationAndViewBoundsProperty(t *testing.T) {
 				batch = append(batch, d)
 			}
 			pages[p] = batch
+		}
+
+		// Compute exact expected renderable IDs under the pagination specification.
+		wantIDs := make([]int64, 0)
+		wantSeen := map[int64]bool{}
+		for p := 0; p < len(pages) && p < maxCollectPages && len(wantIDs) < maxViewRecords; p++ {
+			if len(pages[p]) == 0 {
+				break
+			}
+			for _, item := range pages[p] {
+				if item.ID <= 0 || sanitizeSingleLine(item.Title) == "" || wantSeen[item.ID] {
+					continue
+				}
+				wantSeen[item.ID] = true
+				wantIDs = append(wantIDs, item.ID)
+			}
+		}
+		if len(wantIDs) > maxViewRecords {
+			wantIDs = wantIDs[:maxViewRecords]
 		}
 
 		requests := 0
@@ -403,10 +481,27 @@ func TestPaginationAndViewBoundsProperty(t *testing.T) {
 			srv.Close()
 			t.Fatalf("seed=%d exceeded maxCollectPages: got %d > %d", seed, requests, maxCollectPages)
 		}
-		rows := len(rowKeys(v.Sections[0]))
+		gotKeys := rowKeys(v.Sections[0])
+		rows := len(gotKeys)
 		if rows > maxViewRecords {
 			srv.Close()
 			t.Fatalf("seed=%d rows=%d > maxViewRecords=%d", seed, rows, maxViewRecords)
+		}
+		if rows != len(wantIDs) {
+			srv.Close()
+			t.Fatalf("seed=%d rows=%d, want %d (keys=%v wantIDs=%v)", seed, rows, len(wantIDs), gotKeys, wantIDs)
+		}
+		for i, id := range wantIDs {
+			if wantKey := fmt.Sprintf("document-%d", id); gotKeys[i] != wantKey {
+				srv.Close()
+				t.Fatalf("seed=%d row[%d]=%q, want %q", seed, i, gotKeys[i], wantKey)
+			}
+		}
+		if seed == 4 && rows == 2 && requests == 3 {
+			covFilteredPageContinued++
+		}
+		if seed == 5 && rows == 0 && requests == maxCollectPages && v.Sections[0].More == nil {
+			covFilteredPageCapped++
 		}
 		if rows == 0 && requests == 1 {
 			covEmptyStop++
@@ -448,13 +543,15 @@ func TestPaginationAndViewBoundsProperty(t *testing.T) {
 	}
 
 	for name, count := range map[string]int{
-		"emptyStop":     covEmptyStop,
-		"capPages":      covCapPages,
-		"capRecords":    covCapRecords,
-		"dupSkipped":    covDupSkipped,
-		"badTitleDrop":  covBadTitleDrop,
-		"bidiSanitized": covBiDiSanitized,
-		"detailChecked": covDetailChecked,
+		"emptyStop":             covEmptyStop,
+		"capPages":              covCapPages,
+		"capRecords":            covCapRecords,
+		"dupSkipped":            covDupSkipped,
+		"badTitleDrop":          covBadTitleDrop,
+		"bidiSanitized":         covBiDiSanitized,
+		"filteredPageContinued": covFilteredPageContinued,
+		"filteredPageCapped":    covFilteredPageCapped,
+		"detailChecked":         covDetailChecked,
 	} {
 		if count == 0 {
 			t.Fatalf("anti-vacuity failure: view/pagination case %q never executed", name)
