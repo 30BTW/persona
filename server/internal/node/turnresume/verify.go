@@ -2,6 +2,7 @@ package turnresume
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -29,6 +30,12 @@ type Deps interface {
 // it requires the old process to be gone: a live runner may still consume the
 // model result or perform another tool step.
 func Current(ctx context.Context, d Deps, id string, req *Request) error {
+	if d == nil {
+		return errors.New("turn resume dependencies unavailable")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	changed := func(reason string) error { return d.Refusal(assistantwire.CodeAnswerAgainChanged, reason) }
 	if !req.Valid() {
 		return changed("incomplete automatic resume fence")
@@ -41,20 +48,23 @@ func Current(ctx context.Context, d Deps, id string, req *Request) error {
 		return changed("the previous assistant process is still alive")
 	}
 	if done, finished, present := d.RunnerSlot(id); present {
-		if finished {
+		if !finished {
+			return changed("the previous runner is still alive")
+		}
+		if done != nil {
+			timer := time.NewTimer(2 * time.Second)
+			defer timer.Stop()
 			select {
 			case <-done:
 			case <-ctx.Done():
 				return changed("the previous runner is still retiring")
-			case <-time.After(2 * time.Second):
+			case <-timer.C:
 				return changed("the previous runner is still retiring")
 			}
-		} else {
-			return changed("the previous runner is still alive")
 		}
 	}
 	f, err := d.Transcript(id)
-	if err != nil {
+	if err != nil || f == nil {
 		return changed("the original transcript is unavailable")
 	}
 	if err := d.Refresh(id, f); err != nil {
@@ -77,6 +87,9 @@ func Current(ctx context.Context, d Deps, id string, req *Request) error {
 // after the kill each count as a page prompt for PageTurns, so a single turns:1
 // page can hide the owner input entirely.
 func ScopeItems(f *transcript.File) ([]proto.Item, bool) {
+	if f == nil {
+		return nil, false
+	}
 	const maxPages = 6
 	var merged []proto.Item
 	seen := map[string]bool{}
