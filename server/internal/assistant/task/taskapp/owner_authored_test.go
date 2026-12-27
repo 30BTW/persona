@@ -36,6 +36,16 @@ func TestAutomatedDeliverySourceIsNotOwnerText(t *testing.T) {
 	}
 }
 
+// The node-recovery wake is the manager's own system delivery after a long outage, not the owner's decision reply.
+func TestNodeRecoveryWakeIsNotOwnerDecisionText(t *testing.T) {
+	for _, isWaiter := range []bool{false, true} {
+		text := FormatRecoveryWakeMessage("devbox", false, 32, "the task", isWaiter)
+		if OwnerAuthoredDecisionText(text) {
+			t.Fatalf("recovery wake treated as owner text: %.80q", text)
+		}
+	}
+}
+
 // Authentication exempts only the source inference for a system-shaped body. Content rules
 // that are never an answer to a decision still reject an authenticated send.
 func TestAttestedOwnerTextKeepsContentRules(t *testing.T) {

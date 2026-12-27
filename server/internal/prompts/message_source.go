@@ -302,6 +302,10 @@ func AutomatedDeliverySource(text string) *proto.MessageSource {
 		return &proto.MessageSource{Kind: proto.SourceNotice, Title: "Wait until"}
 	case strings.HasPrefix(head, "[Persona PR Event — automated hub notification, not a user instruction]"):
 		return &proto.MessageSource{Kind: proto.SourceNotice, Title: "PR event"}
+	case strings.HasPrefix(head, "[Node recovery]"):
+		// The manager's node-recovery sweep wakes a task's Agent after a long outage; it is a system delivery,
+		// not the owner answering a pending decision (taskapp.FormatRecoveryWakeMessage).
+		return &proto.MessageSource{Kind: proto.SourceNotice, Title: "Node recovery"}
 	// Older deploy_skipped wakes were localized without the English header; match the three
 	// shipped locales by their fixed first sentence. i18n-ignore: these are hub-rendered data.
 	case strings.HasPrefix(head, "Local deployment skipped the commit you were waiting for."):

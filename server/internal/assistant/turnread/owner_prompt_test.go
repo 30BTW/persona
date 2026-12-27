@@ -55,6 +55,7 @@ func TestOwnerPrompted(t *testing.T) {
 		{"a relay", []proto.Item{line(1, at, "", relay), reply}, false, true},
 		{"a side conversation", []proto.Item{line(1, at, "", side), reply}, false, true},
 		{"a notice with no source kind", []proto.Item{line(1, at, "", notice), reply}, false, true},
+		{"a node recovery wake", []proto.Item{line(1, at, "", "[Node recovery] Host node devbox reconnected after 32m offline. Verify local state and continue."), reply}, false, true},
 		{"the owner's after another session's", []proto.Item{line(1, at, other, "Report is up."), midTurn(line(2, at, "", "Go with the canary."))}, true, true},
 		{"another session's after the owner's", []proto.Item{line(1, at, "", "Go with the canary."), midTurn(line(2, at, other, "Report is up."))}, true, true},
 		{"both in one line", []proto.Item{line(1, at, other, "Report is up."), beside(line(1, at, "", "Go with the canary."))}, true, true},
