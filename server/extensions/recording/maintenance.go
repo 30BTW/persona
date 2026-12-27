@@ -343,7 +343,7 @@ func (a *runtimeApp) checkGuard(ctx context.Context, id string, policy meetingro
 	}
 	res := a.rooms.GuardCheck(id, in, policy, now)
 	for _, r := range res.Due {
-		a.deliverGuardReminder(ctx, id, r.Reason, r.Minutes, now)
+		a.deliverGuardReminder(ctx, id, noticeName(id, state), r.Reason, r.Minutes, now)
 	}
 	if res.AutoEnd {
 		at := now.UTC()
@@ -355,17 +355,14 @@ func (a *runtimeApp) checkGuard(ctx context.Context, id string, policy meetingro
 	return true
 }
 
-func (a *runtimeApp) deliverGuardReminder(ctx context.Context, id, reason string, minutes int, now time.Time) {
+func (a *runtimeApp) deliverGuardReminder(ctx context.Context, id, name, reason string, minutes int, now time.Time) {
 	a.phoneMu.Lock()
 	sock := a.phones[id]
 	a.phoneMu.Unlock()
 	if sock != nil {
 		_ = sock.writeJSON(map[string]any{"type": "reminder", "reason": reason, "minutes": minutes})
 	}
-	body := "Your meeting has been quiet."
-	if reason == meetingroom.ReminderLong {
-		body = "Your meeting has reached its recording limit."
-	}
+	title, body := a.noticeText(ctx).reminder(name, reason, minutes)
 	occurrence := meetingroom.ReminderKey(id, reason) + ":" + strconv.FormatInt(now.Unix(), 10)
 	_, _ = a.deliver(ctx, sessionport.DeliverRequest{
 		Kind:          sessionport.DeliverGuard,
@@ -374,7 +371,7 @@ func (a *runtimeApp) deliverGuardReminder(ctx context.Context, id, reason string
 		DomainRef:     sessionport.DomainRef{RecordingID: id},
 		RecordingID:   id,
 		Link:          "/meetings",
-		Title:         "Meeting reminder",
+		Title:         title,
 		Body:          body,
 	})
 }

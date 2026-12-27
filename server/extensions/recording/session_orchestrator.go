@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -272,13 +273,9 @@ func (n *sessionMeetingNotifier) Reminder(ctx context.Context, id string, r meet
 	if n == nil || n.app == nil {
 		return
 	}
-	reason := r.Reason
-	title := "Meeting reminder"
-	body := fmt.Sprintf("Your recording has been quiet for %d minutes.", r.Minutes)
-	if reason == meetingroom.ReminderLong {
-		body = fmt.Sprintf("Your recording has reached %d minutes.", r.Minutes)
-	}
-	occurrence := fmt.Sprintf("meeting-reminder:%s:%s", id, reason)
+	state, _ := n.app.recordingState(ctx, id)
+	title, body := n.app.noticeText(ctx).reminder(noticeName(id, state), r.Reason, r.Minutes)
+	occurrence := fmt.Sprintf("meeting-reminder:%s:%s", id, r.Reason)
 	_, _ = n.app.deliver(ctx, sessionport.DeliverRequest{
 		Kind:          sessionport.DeliverGuard,
 		OccurrenceKey: occurrence,
@@ -317,12 +314,12 @@ func (n summaryNotifier) OnMinutesWritten(ctx context.Context, ev summarywriter.
 	}
 	id := string(ev.ID)
 	n.dropAudioAfterMinutes(ctx, id)
-	title := "Minutes are ready"
-	body := fmt.Sprintf("The minutes of recording %s are ready.", id)
+	text := n.app.noticeText(ctx)
+	body := ""
 	if docs := n.app.summaries; docs != nil {
 		if doc, err := docs.ReadMinutes(ctx, id); err == nil && doc != nil {
-			title = "Minutes are ready"
-			body = fmt.Sprintf("%s — %d decisions, %d action items", doc.Title, len(doc.Decisions), len(doc.Actions))
+			body = text.say("minutes_ready_body", "{name}", doc.Title,
+				"{decisions}", strconv.Itoa(len(doc.Decisions)), "{actions}", strconv.Itoa(len(doc.Actions)))
 		}
 	}
 	occurrence := fmt.Sprintf("minutes_%s_%d", id, ev.Version)
@@ -334,7 +331,8 @@ func (n summaryNotifier) OnMinutesWritten(ctx context.Context, ev summarywriter.
 		},
 		DomainRef:   sessionport.DomainRef{RecordingID: id},
 		RecordingID: id,
-		Title:       title,
+		Link:        recordingLink(id),
+		Title:       text.say("minutes_ready_title"),
 		Body:        body,
 	})
 }
@@ -350,8 +348,8 @@ func (n summaryNotifier) OnMinutesFailed(ctx context.Context, ev summarywriter.M
 	}
 	id := string(ev.ID)
 	n.dropAudioAfterMinutes(ctx, id)
-	title := "Minutes could not be written"
-	body := fmt.Sprintf("Minutes for recording %s failed: %s", id, ev.Reason)
+	state, _ := n.app.recordingState(ctx, id)
+	text := n.app.noticeText(ctx)
 	occurrence := minutesFailedKey(ev)
 	_, _ = n.app.deliver(ctx, sessionport.DeliverRequest{
 		Kind:          sessionport.DeliverMinutesFailed,
@@ -361,8 +359,9 @@ func (n summaryNotifier) OnMinutesFailed(ctx context.Context, ev summarywriter.M
 		},
 		DomainRef:   sessionport.DomainRef{RecordingID: id},
 		RecordingID: id,
-		Title:       title,
-		Body:        body,
+		Link:        recordingLink(id),
+		Title:       text.say("minutes_failed_title"),
+		Body:        text.say("minutes_failed_body", "{name}", noticeName(id, state), "{reason}", text.failedReason(ev.Reason)),
 	})
 }
 
@@ -371,19 +370,7 @@ func (n summaryNotifier) OnDayRecapWritten(ctx context.Context, ev summarywriter
 		return nil, errHostCapability
 	}
 	id := string(ev.ID)
-	day := ""
-	if m, ok := n.app.docs.(interface {
-		ReadMeta(context.Context, string) (*docwriter.Meta, error)
-	}); ok && m != nil {
-		if meta, merr := m.ReadMeta(ctx, id); merr == nil && meta != nil {
-			day = meta.Day
-		}
-	}
-	title := "Day recap is ready"
-	body := "The day recap is ready."
-	if day != "" {
-		body = fmt.Sprintf("The recap of %s is ready.", day)
-	}
+	day := n.app.recordingDay(ctx, id)
 	destinations := make([]string, 0, len(ev.PendingChannels))
 	for _, ch := range ev.PendingChannels {
 		switch ch {
@@ -398,6 +385,12 @@ func (n summaryNotifier) OnDayRecapWritten(ctx context.Context, ev summarywriter
 	if len(destinations) == 0 {
 		return nil, nil
 	}
+	text := n.app.noticeText(ctx)
+	body := ""
+	if day != "" {
+		meetings, actions := n.app.dayRecapCounts(ctx, day)
+		body = text.say("recap_ready_body", "{day}", day, "{meetings}", strconv.Itoa(meetings), "{actions}", strconv.Itoa(actions))
+	}
 	occurrence := "day_recap_" + cmp.Or(day, id) // one notice a day, whichever part or version it goes with
 	res, err := n.app.deliver(ctx, sessionport.DeliverRequest{
 		Kind:          sessionport.DeliverDayRecap,
@@ -405,7 +398,8 @@ func (n summaryNotifier) OnDayRecapWritten(ctx context.Context, ev summarywriter
 		Destinations:  destinations,
 		DomainRef:     sessionport.DomainRef{RecordingID: id},
 		RecordingID:   id,
-		Title:         title,
+		Link:          recordingLink(id),
+		Title:         text.say("recap_ready_title"),
 		Body:          body,
 	})
 	if err != nil {
@@ -442,6 +436,44 @@ func (n summaryNotifier) OnDayRecapWritten(ctx context.Context, ev summarywriter
 		return took, failed
 	}
 	return took, nil
+}
+
+// recordingDay is the day recording id is of; "" for any other than an all-day one, or when it cannot be read.
+func (a *runtimeApp) recordingDay(ctx context.Context, id string) string {
+	docs, ok := a.docs.(interface {
+		ReadMeta(context.Context, string) (*docwriter.Meta, error)
+	})
+	if !ok || docs == nil {
+		return ""
+	}
+	meta, err := docs.ReadMeta(ctx, id)
+	if err != nil || meta == nil {
+		return ""
+	}
+	return meta.Day
+}
+
+// dayRecapCounts is what the recaps of day hold, whatever part of it they are of: the meetings the hub knows of, each
+// once, and the suggested to-dos. A recap that cannot be read is left out, as the notice does not wait for it.
+func (a *runtimeApp) dayRecapCounts(ctx context.Context, day string) (meetings, actions int) {
+	ids, _ := a.listRecordingIDs(ctx)
+	known := map[[2]string]bool{}
+	for _, id := range ids {
+		if a.recordingDay(ctx, id) != day {
+			continue
+		}
+		recap, err := a.summaries.ReadRecap(ctx, id)
+		if err != nil {
+			continue
+		}
+		for _, entry := range recap.Timeline {
+			if m := entry.Meeting; entry.Kind == "meeting" && m != nil && m.ID != "" {
+				known[[2]string{m.Kind, m.ID}] = true
+			}
+		}
+		actions += len(recap.Actions)
+	}
+	return len(known), actions
 }
 
 // runtimeApp accessors -----------------------------------------------------

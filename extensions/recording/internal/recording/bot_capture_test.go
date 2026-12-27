@@ -1,6 +1,7 @@
 package recordingext
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/audioport"
 	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/kbport"
+	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/sessionport"
 	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/transcribeport"
 	"github.com/nwverse/persona/sdk/go/kbdoc"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -39,6 +41,9 @@ type captureHost struct {
 	transcribesNothing bool // its chosen service is not there
 	textDays           int
 	reminders          []string
+	language           string                       // the owner's, "ja" when empty
+	delivered          []sessionport.DeliverRequest // every notice, as the host gets it
+	answers            func(slot string) string     // the model's, by slot; outside mu, as it may take its time
 }
 
 type hostRecord struct {
@@ -82,6 +87,14 @@ func (h *captureHost) start(t *testing.T) *runtimeApp {
 }
 
 func (h *captureHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h.answers != nil && strings.HasSuffix(r.URL.Path, "/session/assigned-model") {
+		var in struct {
+			Slot string `json:"slot"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		_ = json.NewEncoder(w).Encode(map[string]any{"text": h.answers(in.Slot), "model": "m", "stop_reason": "end_turn"})
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	answer := func(v any) { _ = json.NewEncoder(w).Encode(v) }
@@ -122,10 +135,17 @@ func (h *captureHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch strings.TrimPrefix(r.URL.Path, "/recording/kbdoc") {
 	case "/session/policy-snapshot":
 		answer(map[string]any{"guard": map[string]any{"quiet_seconds": 1200, "limit_seconds": 10800, "auto_end": false},
-			"owner": map[string]any{"text_days": h.textDays, "language": "ja"}})
+			"owner": map[string]any{"text_days": h.textDays, "language": cmp.Or(h.language, "ja")}})
 	case "/session/deliver":
 		h.reminders = append(h.reminders, in.Key)
-		answer(map[string]any{"accepted": true, "results": []map[string]string{{"destination": "phone", "state": "sent"}}})
+		var notice sessionport.DeliverRequest
+		_ = json.Unmarshal(body, &notice)
+		h.delivered = append(h.delivered, notice)
+		results := []map[string]string{}
+		for _, to := range notice.Destinations {
+			results = append(results, map[string]string{"destination": to, "state": "sent"})
+		}
+		answer(map[string]any{"accepted": true, "results": results})
 	case "/list":
 		h.lists++
 		page := kbdoc.ListPage{}

@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -34,6 +35,7 @@ type C5c2Base interface {
 	LastSeq(ctx context.Context, machine, session string) int
 	CanonicalMachine(machine string) string
 	MainSession(ctx context.Context) (machine, session string)
+	WebBase(ctx context.Context) string
 	SameMachine(a, b string) bool
 	InSpaceRecording(ctx context.Context, rawID string) bool
 	ConversationOrigins() (map[string]recordingwire.ConversationOrigin, bool)
@@ -602,6 +604,7 @@ func (b *c5c2Backend) Deliver(ctx context.Context, req DeliverRequest) (DeliverR
 		copiesReleased = res.ReleasedForCopy()
 	}
 	if copiesReleased {
+		body := c5c2DeliveryBody(req, a.WebBase(ctx))
 		for _, destination := range req.Destinations {
 			switch destination {
 			case DestinationFeishu:
@@ -617,14 +620,14 @@ func (b *c5c2Backend) Deliver(ctx context.Context, req DeliverRequest) (DeliverR
 						continue
 					}
 				}
-				if err := a.FeishuPushKeyed(ctx, "", "", req.Title, c5c2DeliveryBody(req), req.OccurrenceKey+"_"); err != nil {
+				if err := a.FeishuPushKeyed(ctx, "", "", req.Title, body, req.OccurrenceKey+"_"); err != nil {
 					out.Results = append(out.Results, DestinationResult{Destination: destination, State: "unknown", Detail: err.Error()})
 					out.Unknown = true
 				} else {
 					out.Results = append(out.Results, DestinationResult{Destination: destination, State: "sent"})
 				}
 			case DestinationChannels:
-				per, err := a.ChannelPushTo(ctx, "", "", req.Title, c5c2DeliveryBody(req), req.RelatedKey, func(string) bool { return false })
+				per, err := a.ChannelPushTo(ctx, "", "", req.Title, body, req.RelatedKey, func(string) bool { return false })
 				if err != nil {
 					out.Results = append(out.Results, DestinationResult{Destination: destination, State: "unknown", Detail: err.Error()})
 					out.Unknown = true
@@ -665,11 +668,17 @@ func (b *c5c2Backend) deliverPhone(ctx context.Context, a C5c2Assistant, req Del
 	}
 }
 
-func c5c2DeliveryBody(req DeliverRequest) string {
-	if req.Link == "" {
+// c5c2DeliveryBody is the text of a copy outside the apps, where a page of theirs opens only at the hub's web address:
+// without one it is not named.
+func c5c2DeliveryBody(req DeliverRequest, web string) string {
+	link := req.Link
+	if strings.HasPrefix(link, "/") {
+		link = deeplink.Web(web, link)
+	}
+	if link == "" {
 		return req.Body
 	}
-	return req.Body + "\n" + req.Link
+	return req.Body + "\n" + link
 }
 
 func c5c2CardSource(kind string) string {

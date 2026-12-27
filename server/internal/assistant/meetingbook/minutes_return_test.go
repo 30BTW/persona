@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
@@ -26,21 +28,34 @@ type returnHost struct {
 	phone    []string
 	feishu   []string
 	channels []string
+	web      string // the owner's web address, "" when there is none
+	links    []string
+	bodies   map[string]string // by destination
 }
 
 func (h *returnHost) MainSession(context.Context) (string, string) { return "m1", "main" }
 func (h *returnHost) Notify(_ context.Context, n assistantwire.Notification) (assistantwire.NotifyResult, error) {
-	h.phone = append(h.phone, n.ID)
+	h.phone, h.links = append(h.phone, n.ID), append(h.links, n.Link)
+	h.said(DestinationPhone, n.Body)
 	return h.notify, nil
 }
 func (h *returnHost) NoteCard(context.Context, string, assistantwire.Notification, assistantwire.NotifyResult) {
 }
-func (h *returnHost) FeishuPushKeyed(_ context.Context, _, _, _, _, key string) error {
+func (h *returnHost) WebBase(context.Context) string { return h.web }
+func (h *returnHost) said(to, body string) {
+	if h.bodies == nil {
+		h.bodies = map[string]string{}
+	}
+	h.bodies[to] = body
+}
+func (h *returnHost) FeishuPushKeyed(_ context.Context, _, _, _, body, key string) error {
 	h.feishu = append(h.feishu, key)
+	h.said(DestinationFeishu, body)
 	return nil
 }
-func (h *returnHost) ChannelPushTo(_ context.Context, _, _, title, _, _ string, _ func(string) bool) (map[string]error, error) {
+func (h *returnHost) ChannelPushTo(_ context.Context, _, _, title, body, _ string, _ func(string) bool) (map[string]error, error) {
 	h.channels = append(h.channels, title)
+	h.said(DestinationChannels, body)
 	return nil, nil
 }
 
@@ -239,5 +254,40 @@ func TestOwnerReadDocumentsAreFilteredBeforeTheyAreStored(t *testing.T) {
 				t.Fatalf("stored content = %q, reason = %q, want %q, %q", got.Content, got.UnreadableReason, tc.content, tc.reason)
 			}
 		})
+	}
+}
+
+// Outside the apps a page of theirs is opened at the owner's web address, and is not named when there is none. The phone
+// gets the page itself, and a notice without one, or with a whole address, is told as it is.
+func TestNoticesLinkToTheOwnersWebAddress(t *testing.T) {
+	page := deeplink.Recording(returnRecID)
+	for _, tc := range []struct{ name, web, link, copied string }{
+		{"a web address", "https://persona.example.com/", page, "Planning\nhttps://persona.example.com" + page},
+		{"a web address with a path", "https://example.com/persona", page, "Planning\nhttps://example.com/persona" + page},
+		{"no web address", "", page, "Planning"},
+		{"no link", "https://persona.example.com", "", "Planning"},
+		{"a whole address", "https://persona.example.com", "https://example.com/doc", "Planning\nhttps://example.com/doc"},
+		{"a whole address, no web address", "", "https://example.com/doc", "Planning\nhttps://example.com/doc"},
+	} {
+		for _, kind := range []string{DeliverMinutes, DeliverMinutesFailed, DeliverDayRecap} {
+			t.Run(tc.name+" "+kind, func(t *testing.T) {
+				b := newReturnBench(t, "phone", nil)
+				b.host.web = tc.web
+				if _, err := b.backend.Deliver(t.Context(), DeliverRequest{
+					Kind: kind, OccurrenceKey: "k", Title: "Ready", Body: "Planning", Link: tc.link,
+					Destinations: []string{DestinationPhone, DestinationFeishu, DestinationChannels},
+					DomainRef:    DomainRef{RecordingID: returnRecID}, RecordingID: returnRecID,
+				}); err != nil {
+					t.Fatal(err)
+				}
+				want := map[string]string{DestinationPhone: "Planning", DestinationFeishu: tc.copied, DestinationChannels: tc.copied}
+				if !maps.Equal(b.host.bodies, want) {
+					t.Errorf("told %q, want %q", b.host.bodies, want)
+				}
+				if !slices.Equal(b.host.links, []string{tc.link}) {
+					t.Errorf("the phone opens %q, want %q", b.host.links, tc.link)
+				}
+			})
+		}
 	}
 }
