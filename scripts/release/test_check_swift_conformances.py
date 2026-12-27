@@ -581,6 +581,65 @@ class ContainerAndFailClosedTests(unittest.TestCase):
             with self.subTest("overlapping-fat-slice"), self.assertRaises(csc.CheckError):
                 csc.extract_slices(overlap_fat)
 
+    def test_intermediate_bundle_xcarchive_symlinks_and_duplicate_ipa_entries_raise_check_error(self):
+        good_bytes, fixups = build_macho64(ALL_REQUIRED)
+        bad_bytes, _ = build_macho64(ALL_REQUIRED[1:])
+        info_bytes = plistlib.dumps({"CFBundleExecutable": "Persona"})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside_macos = root / "outside-macos"
+            outside_macos.mkdir()
+            (outside_macos / "Persona").write_bytes(good_bytes)
+            outside_info = root / "outside-info.plist"
+            outside_info.write_bytes(info_bytes)
+
+            # 1. Symlinked Contents/MacOS directory inside .app
+            app_linked_macos = root / "LinkedMacOS.app"
+            (app_linked_macos / "Contents").mkdir(parents=True)
+            (app_linked_macos / "Contents" / "Info.plist").write_bytes(info_bytes)
+            (app_linked_macos / "Contents" / "MacOS").symlink_to(outside_macos)
+            with self.subTest("symlink-contents-macos"), self.assertRaises(csc.CheckError):
+                csc.check(str(app_linked_macos), run=FakeDyldInfo({"": fixups}))
+
+            # 2. Symlinked Info.plist inside .app
+            app_linked_info = root / "LinkedInfo.app"
+            app_linked_info.mkdir()
+            (app_linked_info / "Info.plist").symlink_to(outside_info)
+            (app_linked_info / "Persona").write_bytes(good_bytes)
+            with self.subTest("symlink-info-plist"), self.assertRaises(csc.CheckError):
+                csc.check(str(app_linked_info), run=FakeDyldInfo({"": fixups}))
+
+            # 3. Symlinked Products/Applications and .app inside .xcarchive
+            outside_apps = root / "outside-apps"
+            outside_app = outside_apps / "Persona.app"
+            outside_app.mkdir(parents=True)
+            (outside_app / "Info.plist").write_bytes(info_bytes)
+            (outside_app / "Persona").write_bytes(good_bytes)
+
+            xc_linked_apps = root / "LinkedApps.xcarchive"
+            (xc_linked_apps / "Products").mkdir(parents=True)
+            (xc_linked_apps / "Products" / "Applications").symlink_to(outside_apps)
+            with self.subTest("symlink-xcarchive-apps-dir"), self.assertRaises(csc.CheckError):
+                csc.check(str(xc_linked_apps), run=FakeDyldInfo({"": fixups}))
+
+            xc_linked_bundle = root / "LinkedBundle.xcarchive"
+            (xc_linked_bundle / "Products" / "Applications").mkdir(parents=True)
+            (xc_linked_bundle / "Products" / "Applications" / "Persona.app").symlink_to(outside_app)
+            with self.subTest("symlink-xcarchive-app-bundle"), self.assertRaises(csc.CheckError):
+                csc.check(str(xc_linked_bundle), run=FakeDyldInfo({"": fixups}))
+
+            # 4. Duplicate IPA archive entries must fail closed instead of overwriting earlier member
+            import warnings
+            dup_ipa = root / "Duplicate.ipa"
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                with zipfile.ZipFile(dup_ipa, "w") as zf:
+                    zf.writestr("Payload/Persona.app/Info.plist", info_bytes)
+                    zf.writestr("Payload/Persona.app/Persona", bad_bytes)
+                    zf.writestr("Payload/Persona.app/Persona", good_bytes)
+            with self.subTest("duplicate-ipa-entry"), self.assertRaises(csc.CheckError):
+                csc.check(str(dup_ipa), run=FakeDyldInfo({"": fixups}))
+
     def test_cli_exits_nonzero_on_failure(self):
         broken, fixups = build_macho64(ALL_REQUIRED[1:])
         with tempfile.TemporaryDirectory() as tmp:
