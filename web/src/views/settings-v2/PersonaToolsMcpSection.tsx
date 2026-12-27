@@ -277,7 +277,7 @@ export function PersonaToolsMcpSection({
                 <Loading />
               </div>
             ) : usageError && toolEntries.length === 0 ? (
-              <RowFailed text={usageError} retry={t("settings-skills.retry")} onRetry={onRetryUsage} />
+              <RowFailed text={usageError} retry={t("settings-skills.retry")} busy={usageLoading} onRetry={onRetryUsage} />
             ) : (
               <div className="sv2-cap-scroll-box" data-cap-tools-scroll="">
                 {readOnly && (
@@ -595,7 +595,7 @@ export function PersonaToolsMcpSection({
                 <Loading />
               </div>
             ) : mcpError && !mcpState ? (
-              <RowFailed text={mcpError} retry={t("settings-skills.retry")} onRetry={onRetryMcp} />
+              <RowFailed text={mcpError} retry={t("settings-skills.retry")} busy={mcpLoading} onRetry={onRetryMcp} />
             ) : (
               <div className="sv2-cap-scroll-box" data-cap-mcp-scroll="">
                 <div className="sv2-cap-sticky-toolbar">

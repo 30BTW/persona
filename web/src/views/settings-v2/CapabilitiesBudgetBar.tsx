@@ -130,7 +130,7 @@ export function CapabilitiesBudgetBar({
           <Loading />
         </div>
       ) : error && !usage ? (
-        <RowFailed text={error} retry={t("settings-skills.retry")} onRetry={onRetry} />
+        <RowFailed text={error} retry={t("settings-skills.retry")} busy={loading} onRetry={onRetry} />
       ) : (
         <div className="sv2-cap-budget" data-cap-budget-bar="" data-cap-budget-aggregate={aggregate ? "true" : undefined}>
           {aggregate ? (
@@ -324,7 +324,7 @@ export function CapabilitiesBudgetBar({
 
           {error && (
             <div className="border-t border-line">
-              <RowFailed text={error} retry={t("settings-skills.retry")} onRetry={onRetry} />
+              <RowFailed text={error} retry={t("settings-skills.retry")} busy={loading} onRetry={onRetry} />
             </div>
           )}
         </div>

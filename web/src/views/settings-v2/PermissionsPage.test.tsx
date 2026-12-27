@@ -24,8 +24,26 @@ import { loadPages } from "../../lib/lazy-page";
 import { resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
 import { getState, reset as resetStore, subscribe } from "../../lib/store";
-import { PermissionsPage } from "./PermissionsPage";
+import { toast } from "../../ui/atoms";
+import * as PermissionsPageModule from "./PermissionsPage";
 import { SettingsV2Shell } from "./SettingsV2Shell";
+
+const { PermissionsPage } = PermissionsPageModule;
+
+vi.mock("../../ui/atoms", async (original) => ({
+  ...await original<typeof import("../../ui/atoms")>(),
+  toast: vi.fn(),
+}));
+
+const permissionsReadAllowed = (
+  PermissionsPageModule as unknown as {
+    permissionsReadAllowed?: (
+      readSeq: number,
+      mutationSeq: number,
+      state: { aborted: boolean; mounted: boolean },
+    ) => boolean;
+  }
+).permissionsReadAllowed;
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -109,12 +127,15 @@ const modelConfig = {
 function installApi({
   profile = defaultProfile,
   onPut,
+  onGet,
 }: {
   profile?: Partial<typeof defaultProfile>;
   onPut?: (patch: Record<string, unknown>) => Response | Promise<Response> | undefined;
+  onGet?: (callCount: number) => Response | Promise<Response> | undefined;
 } = {}) {
   const current = { ...defaultProfile, ...profile };
   const writes: Record<string, unknown>[] = [];
+  let assistantGets = 0;
   vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async (input, init) => {
     const path = String(input).split("?")[0];
     const method = (init?.method ?? "GET").toUpperCase();
@@ -123,7 +144,10 @@ function installApi({
       writes.push(patch);
       return await onPut?.(patch) ?? json({ ...current, ...patch });
     }
-    if (path.endsWith("/assistant")) return json(current);
+    if (path.endsWith("/assistant")) {
+      assistantGets += 1;
+      return await onGet?.(assistantGets) ?? json(current);
+    }
     if (path.endsWith("/model-config")) return json(modelConfig);
     if (path.endsWith("/assistant/outbound-messages")) return json({ identity: "bot", privacy: "rules_and_model" });
     if (path.endsWith("/assistant/standing-authorizations")) return json({ revision: 1, authorizations: [] });
@@ -214,6 +238,7 @@ beforeEach(async () => {
   setRosterDefault("assistant");
   await initI18n("en");
   installMockObservers();
+  vi.mocked(toast).mockClear();
 
   appShell = document.createElement("div");
   appShell.setAttribute("data-app-shell", "");
@@ -405,5 +430,110 @@ describe("Settings v2 PermissionsPage expert disclosure", () => {
 
     expect(writes).toEqual([{ owner_reply_approval_phrases: ["approve", "confirm"] }]);
     expectOwnerOpen(true);
+  });
+
+  it("strips the half-width HTTP status tail from the initial load error", async () => {
+    installApi({
+      onGet: () => json({ user_message: "The assistant could not be read" }, 500),
+    });
+    await renderPermissions();
+
+    const alert = host.querySelector<HTMLElement>('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert!.textContent).toContain("The assistant could not be read");
+    expect(alert!.textContent).not.toMatch(/HTTP\s*\d{3}/);
+  });
+
+  it("strips the full-width HTTP status tail from the initial load error in zh-Hans", async () => {
+    await initI18n("zh-Hans");
+    installApi({ onGet: () => json({}, 500) });
+    await renderPermissions();
+
+    const alert = host.querySelector<HTMLElement>('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert!.textContent).toContain("服务出现异常");
+    expect(alert!.textContent).not.toMatch(/HTTP\s*\d{3}/);
+  });
+
+  it("strips the HTTP status tail from a failed save toast", async () => {
+    installApi({
+      onPut: () => json({ user_message: "Save failed" }, 500),
+    });
+    await renderPermissions();
+
+    const select = host.querySelector<HTMLSelectElement>('[data-settings-row="readonly-mode"] select')!;
+    await act(async () => {
+      select.value = "prompt";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+
+    const errorCalls = vi.mocked(toast).mock.calls.filter((call) => call[1] === "error");
+    expect(errorCalls.length).toBeGreaterThan(0);
+    const message = String(errorCalls[0][0]);
+    expect(message).toContain("Save failed");
+    expect(message).not.toMatch(/HTTP\s*\d{3}/);
+  });
+
+  it("keeps the error row visible and the Retry button busy while a slow retry is in flight", async () => {
+    let resolveRetry!: (response: Response) => void;
+    const retryResponse = new Promise<Response>((resolve) => {
+      resolveRetry = resolve;
+    });
+    installApi({
+      onGet: (count) =>
+        count === 1
+          ? json({ user_message: "The assistant could not be read" }, 500)
+          : retryResponse,
+    });
+    await renderPermissions();
+
+    const retryButton = () =>
+      [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
+        button.textContent?.includes(t("settings-assistantsettings.retry")),
+      )!;
+
+    const alert = host.querySelector<HTMLElement>('[role="alert"]');
+    expect(alert?.textContent).toContain("The assistant could not be read");
+    expect(retryButton().disabled).toBe(false);
+
+    await act(async () => retryButton().click());
+    await flush(3);
+
+    // The error stays mounted during the slow retry; the button reports busy and cannot be clicked again.
+    expect(host.querySelector<HTMLElement>('[role="alert"]')?.textContent).toContain(
+      "The assistant could not be read",
+    );
+    const busyButton = retryButton();
+    expect(busyButton.disabled).toBe(true);
+    expect(busyButton.getAttribute("aria-busy")).toBe("true");
+
+    await act(async () => {
+      resolveRetry(json(defaultProfile));
+      await Promise.resolve();
+    });
+    await flush();
+
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(
+      host.querySelector<HTMLSelectElement>('[data-settings-row="readonly-mode"] select'),
+    ).not.toBeNull();
+  });
+});
+
+describe("Permissions profile read mutation fence", () => {
+  it("accepts a read whose mutation sequence is unchanged and the page is alive", () => {
+    expect(permissionsReadAllowed).toBeTypeOf("function");
+    expect(permissionsReadAllowed!(0, 0, { aborted: false, mounted: true })).toBe(true);
+  });
+
+  it("rejects a read that overlapped a newer permission or phrase mutation", () => {
+    expect(permissionsReadAllowed!(0, 1, { aborted: false, mounted: true })).toBe(false);
+    expect(permissionsReadAllowed!(2, 3, { aborted: false, mounted: true })).toBe(false);
+  });
+
+  it("rejects an aborted read or a page that unmounted before it settled", () => {
+    expect(permissionsReadAllowed!(1, 1, { aborted: true, mounted: true })).toBe(false);
+    expect(permissionsReadAllowed!(1, 1, { aborted: false, mounted: false })).toBe(false);
   });
 });

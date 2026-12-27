@@ -7,7 +7,7 @@
 // 5. Active CLI Capabilities (anchor="cli-skills"): per-CLI engine tabs with Skills / Built-in Tools / Local MCP sub-views & bounded scroll.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
-import { api, credentialOwner, errorText, isAbort, subscribeCredentialOwner } from "../../lib/api";
+import { api, credentialOwner, isAbort, subscribeCredentialOwner } from "../../lib/api";
 import { runsAssistant } from "../../lib/assistant-chat";
 import { canonicalLauncher } from "../../lib/assistant-models";
 import { machineLaunchers } from "../../lib/launcher-models";
@@ -55,6 +55,7 @@ import {
   type PinnedSkillSummaries,
 } from "./capabilities-api";
 import { PersonaToolsMcpSection } from "./PersonaToolsMcpSection";
+import { plainErrorText } from "./plain-error-text";
 
 interface SkillsAssistantInfo {
   manager?: string;
@@ -250,7 +251,7 @@ function SkillsPageInner({
           setUsage(null);
           setOverrides([]);
         } else {
-          setUsageError(errorText(e));
+          setUsageError(plainErrorText(e));
         }
         setUsageLoading(false);
       },
@@ -280,7 +281,7 @@ function SkillsPageInner({
           setMcpUnsupported(true);
           setMcpState(null);
         } else {
-          setMcpError(errorText(e));
+          setMcpError(plainErrorText(e));
         }
         setMcpLoading(false);
       },
@@ -367,7 +368,7 @@ function SkillsPageInner({
       setCliCapsTick((n) => n + 1);
       toast(t("settings-v2.cap_reset_done"));
     } catch (e) {
-      toast(errorText(e), "error");
+      toast(plainErrorText(e), "error");
     } finally {
       setResetting(false);
     }
@@ -387,7 +388,7 @@ function SkillsPageInner({
         if (isSensitiveLockedError(e)) {
           toast(t("settings-v2.cap_sensitive_locked_hint"), "error");
         } else {
-          toast(errorText(e), "error");
+          toast(plainErrorText(e), "error");
         }
       } finally {
         setBusyKey(null);
@@ -408,7 +409,7 @@ function SkillsPageInner({
         await putToolVisibility(manager, next);
         setUsageTick((n) => n + 1);
       } catch (e) {
-        toast(errorText(e), "error");
+        toast(plainErrorText(e), "error");
       } finally {
         setBusyKey(null);
       }
@@ -428,7 +429,7 @@ function SkillsPageInner({
         }
         setUsageTick((n) => n + 1);
       } catch (e) {
-        toast(errorText(e), "error");
+        toast(plainErrorText(e), "error");
         throw e;
       } finally {
         setBusyKey(null);
@@ -450,7 +451,7 @@ function SkillsPageInner({
         setUsageTick((n) => n + 1);
         setCliCapsTick((n) => n + 1);
       } catch (e) {
-        toast(errorText(e), "error");
+        toast(plainErrorText(e), "error");
       } finally {
         setBusyKey(null);
       }
@@ -638,17 +639,18 @@ function CliCapabilitiesCard({
     const ac = new AbortController();
     infoAbort.current = ac;
     setInfoLoading(true);
-    setInfoError("");
+    // Keep the previous info error row mounted during a retry; its Retry button shows busy state.
     scopedApi<SkillsAssistantInfo>("/assistant", { signal: ac.signal }).then(
       (r) => {
         if (ac.signal.aborted) return;
         setInfo(r);
+        setInfoError("");
         setInfoLoaded(true);
         setInfoLoading(false);
       },
       (e) => {
         if (ac.signal.aborted || isAbort(e)) return;
-        setInfoError(errorText(e));
+        setInfoError(plainErrorText(e));
         setInfoLoaded(true);
         setInfoLoading(false);
       },
@@ -757,7 +759,7 @@ function CliCapabilitiesCard({
       (e) => {
         if (ac.signal.aborted || isAbort(e)) return;
         setCatalog(null);
-        setSkillsError(errorText(e));
+        setSkillsError(plainErrorText(e));
         setSkillsLoading(false);
       },
     );
@@ -803,7 +805,7 @@ function CliCapabilitiesCard({
           setCliCaps(null);
           onPinnedSummariesChange(null);
         } else {
-          setCliCapsError(errorText(e));
+          setCliCapsError(plainErrorText(e));
           setCliCaps(null);
         }
         setCliCapsLoading(false);
@@ -942,18 +944,24 @@ function CliCapabilitiesCard({
         aria-labelledby={activeLauncher ? `skills-cli-tab-${activeLauncher}` : undefined}
         data-skills-cli-panel={activeLauncher || undefined}
       >
-        {!infoLoaded || infoLoading ? (
+        {!infoLoaded ? (
           <div className="px-4 py-4">
             <Loading />
           </div>
         ) : infoError && !machineId ? (
-          <RowFailed text={infoError} retry={t("settings-skills.retry")} onRetry={loadInfo} />
+          <RowFailed
+            text={infoError}
+            retry={t("settings-skills.retry")}
+            busy={infoLoading}
+            onRetry={loadInfo}
+          />
         ) : !machineId ? (
           <SettingsHint>{t("settings-v2.skills_cli_no_machine")}</SettingsHint>
         ) : machineOffline ? (
           <RowFailed
             text={t("settings-v2.skills_cli_offline", { machine: machineName })}
             retry={t("settings-skills.retry")}
+            busy={infoLoading}
             onRetry={loadInfo}
           />
         ) : launchersLoading || !activeLauncher ? (
@@ -1010,6 +1018,7 @@ function CliCapabilitiesCard({
                   <RowFailed
                     text={t("settings-v2.skills_cli_failed", { engine: activeLabel, error: skillsError })}
                     retry={t("settings-skills.retry")}
+                    busy={skillsLoading}
                     onRetry={() => setReloadTick((n) => n + 1)}
                   />
                 ) : groupedSkills.length === 0 ? (
@@ -1155,6 +1164,7 @@ function CliCapabilitiesCard({
                   <RowFailed
                     text={t("settings-v2.cli_caps_failed", { engine: activeLabel, error: cliCapsError })}
                     retry={t("settings-skills.retry")}
+                    busy={cliCapsLoading}
                     onRetry={() => setReloadTick((n) => n + 1)}
                   />
                 ) : filteredBuiltinTools.length === 0 ? (
@@ -1203,6 +1213,7 @@ function CliCapabilitiesCard({
                   <RowFailed
                     text={t("settings-v2.cli_caps_failed", { engine: activeLabel, error: cliCapsError })}
                     retry={t("settings-skills.retry")}
+                    busy={cliCapsLoading}
                     onRetry={() => setReloadTick((n) => n + 1)}
                   />
                 ) : (

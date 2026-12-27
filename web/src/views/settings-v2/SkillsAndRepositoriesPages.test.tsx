@@ -100,6 +100,7 @@ function installHubFetch(opts?: {
   onLaunchers?: (count: number, machineId: string) => Promise<Response> | Response | undefined;
   onSkills?: (launcher: string | null, machineId: string | null) => Promise<Response> | Response | undefined;
   onUsage?: (window: string | null, scene: string | null) => Promise<Response> | Response | undefined;
+  onMcpGet?: (callCount: number) => Promise<Response> | Response | undefined;
   onToolSurface?: (body?: Record<string, unknown>) => Response;
   onPinningPut?: (body: Record<string, unknown>) => Promise<Response> | Response | undefined;
   onVisibilityPut?: (body: Record<string, unknown>) => Promise<Response> | Response | undefined;
@@ -113,6 +114,7 @@ function installHubFetch(opts?: {
   const requests: { method: string; path: string; manager: string | null; body?: Record<string, unknown> }[] = [];
   let assistantCalls = 0;
   let launcherCalls = 0;
+  let mcpGets = 0;
 
   let mcpServers = [
     {
@@ -448,6 +450,9 @@ function installHubFetch(opts?: {
           }
           return json({ mcp_servers: mcpServers, extensions_available: true });
         }
+        mcpGets += 1;
+        const customMcp = await opts?.onMcpGet?.(mcpGets);
+        if (customMcp) return customMcp;
         return json({ mcp_servers: mcpServers, extensions_available: true });
       }
       if (url.pathname.endsWith("/assistant/cli-capabilities")) {
@@ -540,7 +545,7 @@ function installHubFetch(opts?: {
         }
         if (launcher === "codex") {
           if (opts?.failCodex) {
-            return json({ error: "codex runtime offline" }, 503);
+            return json({ user_message: "codex runtime offline" }, 503);
           }
           return json({
             catalog_version: 1,
@@ -1062,7 +1067,7 @@ describe("Settings v2 SkillsPage", () => {
     const retryFetch = deferred<Response>();
     installHubFetch({
       onAssistant: (count) => {
-        if (count === 1) return json({ error: "assistant unavailable" }, 503);
+        if (count === 1) return json({ user_message: "assistant unavailable" }, 503);
         return retryFetch.promise;
       },
     });
@@ -1086,7 +1091,11 @@ describe("Settings v2 SkillsPage", () => {
     await act(async () => retryBtn.click());
     await flush();
 
-    expect(group.querySelector('[role="status"]')).not.toBeNull();
+    // The error row stays mounted and its Retry button carries the busy state while the slow read is pending.
+    expect(group.querySelector('[role="alert"]')?.textContent).toContain("assistant unavailable");
+    const busyRetry = [...group.querySelectorAll("button")].find((b) => b.textContent?.includes("Try again"))!;
+    expect(busyRetry.disabled).toBe(true);
+    expect(busyRetry.getAttribute("aria-busy")).toBe("true");
     expect(group.textContent).not.toContain("No computer is assigned");
 
     retryFetch.resolve(
@@ -1443,7 +1452,7 @@ describe("Settings v2 SkillsPage", () => {
     try {
       const { requests } = installHubFetch({
         extPinOverride: "pinned",
-        onPinningPut: (body) => body.kind === "mcp_server" ? json({ error: "pin clear failed" }, 500) : undefined,
+        onPinningPut: (body) => body.kind === "mcp_server" ? json({ user_message: "pin clear failed" }, 500) : undefined,
       });
       history.replaceState(null, "", "/settings?tab=skills");
       await act(async () => {
@@ -1468,6 +1477,82 @@ describe("Settings v2 SkillsPage", () => {
     } finally {
       window.removeEventListener("unhandledrejection", onUnhandled);
     }
+  });
+
+  it("strips the half-width HTTP status tail from the capability usage error", async () => {
+    installHubFetch({
+      onUsage: () => json({ user_message: "Usage could not be loaded" }, 500),
+    });
+    history.replaceState(null, "", "/settings?tab=skills");
+    await act(async () => {
+      root.render(<Suspense fallback={null}><SettingsV2Shell onToggleSidebar={() => {}} /></Suspense>);
+    });
+    await flush();
+
+    const alert = [...host.querySelectorAll<HTMLElement>('[role="alert"]')].find((node) =>
+      node.textContent?.includes("Usage could not be loaded"),
+    );
+    expect(alert).not.toBeUndefined();
+    expect(alert!.textContent).not.toMatch(/HTTP\s*\d{3}/);
+  });
+
+  it("strips the HTTP status tail from the external MCP load error", async () => {
+    installHubFetch({
+      onMcpGet: () => json({ user_message: "MCP servers could not be loaded" }, 500),
+    });
+    history.replaceState(null, "", "/settings?tab=skills");
+    await act(async () => {
+      root.render(<Suspense fallback={null}><SettingsV2Shell onToggleSidebar={() => {}} /></Suspense>);
+    });
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="cap-tab-mcp"]')!.click());
+    await flush();
+
+    const alert = host.querySelector<HTMLElement>('[data-cap-panel="mcp"] [role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert!.textContent).toContain("MCP servers could not be loaded");
+    expect(alert!.textContent).not.toMatch(/HTTP\s*\d{3}/);
+  });
+
+  it("strips the full-width HTTP status tail from the assistant info error in zh-Hans", async () => {
+    await initI18n("zh-Hans");
+    installHubFetch({ onAssistant: () => json({}, 500) });
+    history.replaceState(null, "", "/settings?tab=skills");
+    await act(async () => {
+      root.render(<Suspense fallback={null}><SettingsV2Shell onToggleSidebar={() => {}} /></Suspense>);
+    });
+    await flush();
+    const group = host.querySelector('[data-settings-group="cli-skills"]')!;
+    await expandCliCapabilities();
+
+    const alert = [...group.querySelectorAll<HTMLElement>('[role="alert"]')].find((node) =>
+      node.textContent?.includes("服务出现异常"),
+    );
+    expect(alert).not.toBeUndefined();
+    expect(alert!.textContent).not.toMatch(/HTTP\s*\d{3}/);
+  });
+
+  it("strips the HTTP status tail from a failed capability pin toast", async () => {
+    installHubFetch({
+      extPinOverride: "pinned",
+      onPinningPut: (body) =>
+        body.kind === "mcp_server" ? json({ user_message: "Pin could not be saved" }, 500) : undefined,
+    });
+    history.replaceState(null, "", "/settings?tab=skills");
+    await act(async () => {
+      root.render(<Suspense fallback={null}><SettingsV2Shell onToggleSidebar={() => {}} /></Suspense>);
+    });
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="cap-tab-mcp"]')!.click());
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-cap-pin-opt="ext-search:folded"]')!.click());
+    await flush();
+
+    const errorCalls = vi.mocked(toast).mock.calls.filter((call) => call[1] === "error");
+    expect(errorCalls.length).toBeGreaterThan(0);
+    const message = String(errorCalls[0][0]);
+    expect(message).toContain("Pin could not be saved");
+    expect(message).not.toMatch(/HTTP\s*\d{3}/);
   });
 
   it("renders shared skill pinned summaries and CLI 3 sub-views (Skills / Built-in Tools / Local MCP) with search", async () => {

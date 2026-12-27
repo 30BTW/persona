@@ -3,9 +3,9 @@
 // & approval routing, device-local outward action confirmations (LocalApprovalSettings), exact approval
 // replies, outbound message policy (lazy OutboundMessages), and standing authorizations (lazy
 // StandingAuthorizations) — preserving every safety confirmation, warning, and lazy chunk boundary.
-import { Suspense, useCallback, useEffect, useId, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
-import { api, credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
+import { api, credentialOwner, isAbort, subscribeCredentialOwner } from "../../lib/api";
 import { lazyPage } from "../../lib/lazy-page";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { Button, cx, Loading, toast } from "../../ui/atoms";
@@ -17,6 +17,16 @@ import { SafetyApprovalsSettings } from "../settings/SafetyApprovalsSettings";
 import { Group, Pill, Row, settingsFieldClass, Switch } from "../settings/SettingsParts";
 import { SETTINGS_TOC_REVEAL_EVENT } from "../settings/SettingsToc";
 import { AgentApprovalRouting, type AgentRoutingProfile } from "./AgentApprovalRouting";
+import { plainErrorText } from "./plain-error-text";
+
+/** A profile read may apply only while mounted, not aborted, and no /assistant mutation landed after it started. */
+export function permissionsReadAllowed(
+  readSeq: number,
+  mutationSeq: number,
+  state: { aborted: boolean; mounted: boolean },
+): boolean {
+  return state.mounted && !state.aborted && readSeq === mutationSeq;
+}
 
 const OutboundMessages = lazyPage(() => import("../settings/OutboundMessages").then((m) => m.OutboundMessages));
 const StandingAuthorizations = lazyPage(() => import("../settings/StandingAuthorizations").then((m) => m.StandingAuthorizations));
@@ -58,7 +68,15 @@ export function PermissionsPage({ manager }: PermissionsPageProps) {
 function PermissionsPageInner({ manager }: { manager: string }) {
   const [info, setInfo] = useState<PermissionsProfile | null>(null);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
+  const mountedRef = useRef(true);
+  // Monotonic fence for /assistant reads: a GET captured before a newer mutation must not overwrite it.
+  // The component remounts on assistant/credential change (keyed in PermissionsPage), resetting the sequence.
+  const profileMutationSeqRef = useRef(0);
+  const bumpProfileMutation = useCallback(() => {
+    profileMutationSeqRef.current += 1;
+  }, []);
   const [readonlyBusy, setReadonlyBusy] = useState(false);
   const [mirrorBusy, setMirrorBusy] = useState(false);
   const [inlinePreviewBusy, setInlinePreviewBusy] = useState(false);
@@ -76,13 +94,35 @@ function PermissionsPageInner({ manager }: { manager: string }) {
   );
 
   useEffect(() => {
+    mountedRef.current = true;
     const controller = new AbortController();
-    setError("");
+    const readSeq = profileMutationSeqRef.current;
+    setLoading(true);
+    // Keep a previous error banner mounted while a retry is in flight; the Retry button shows busy state.
     scopedApi<PermissionsProfile>("/assistant", { signal: controller.signal }).then(
-      (r) => { if (!controller.signal.aborted) setInfo(r); },
-      (e) => { if (!controller.signal.aborted) setError(errorText(e)); },
+      (r) => {
+        if (!permissionsReadAllowed(readSeq, profileMutationSeqRef.current, {
+          aborted: controller.signal.aborted,
+          mounted: mountedRef.current,
+        })) return;
+        setInfo(r);
+        setError("");
+        setLoading(false);
+      },
+      (e) => {
+        if (isAbort(e)) return;
+        if (!permissionsReadAllowed(readSeq, profileMutationSeqRef.current, {
+          aborted: controller.signal.aborted,
+          mounted: mountedRef.current,
+        })) return;
+        setError(plainErrorText(e));
+        setLoading(false);
+      },
     );
-    return () => controller.abort();
+    return () => {
+      mountedRef.current = false;
+      controller.abort();
+    };
   }, [scopedApi, reload]);
 
   useEffect(() => {
@@ -95,6 +135,7 @@ function PermissionsPageInner({ manager }: { manager: string }) {
   const setReadonlyMode = async (mode: "sandbox" | "prompt") => {
     if (readonlyBusy) return;
     setReadonlyBusy(true);
+    bumpProfileMutation();
     try {
       const r = await scopedApi<PermissionsProfile>("/assistant", { method: "PUT", json: { readonly_mode: mode } });
       if (r.manager !== manager || r.readonly_mode !== mode) {
@@ -102,8 +143,9 @@ function PermissionsPageInner({ manager }: { manager: string }) {
       }
       setInfo((cur) => (cur ? { ...cur, readonly_mode: r.readonly_mode } : cur));
     } catch (e) {
-      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+      toast(t("settings-assistantsettings.save_failed", { error: plainErrorText(e) }), "error");
     } finally {
+      bumpProfileMutation();
       setReadonlyBusy(false);
     }
   };
@@ -111,14 +153,16 @@ function PermissionsPageInner({ manager }: { manager: string }) {
   const setApprovalMirror = async (on: boolean) => {
     if (mirrorBusy) return;
     setMirrorBusy(true);
+    bumpProfileMutation();
     setInfo((cur) => (cur ? { ...cur, approval_mirror_main: on } : cur));
     try {
       const r = await scopedApi<PermissionsProfile>("/assistant", { method: "PUT", json: { approval_mirror_main: on } });
       setInfo((cur) => (cur ? { ...cur, approval_mirror_main: r.approval_mirror_main ?? on } : cur));
     } catch (e) {
       setInfo((cur) => (cur ? { ...cur, approval_mirror_main: !on } : cur));
-      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+      toast(t("settings-assistantsettings.save_failed", { error: plainErrorText(e) }), "error");
     } finally {
+      bumpProfileMutation();
       setMirrorBusy(false);
     }
   };
@@ -126,14 +170,16 @@ function PermissionsPageInner({ manager }: { manager: string }) {
   const setApprovalInlinePreview = async (on: boolean) => {
     if (inlinePreviewBusy) return;
     setInlinePreviewBusy(true);
+    bumpProfileMutation();
     setInfo((cur) => (cur ? { ...cur, approval_inline_preview: on } : cur));
     try {
       const r = await scopedApi<PermissionsProfile>("/assistant", { method: "PUT", json: { approval_inline_preview: on } });
       setInfo((cur) => (cur ? { ...cur, approval_inline_preview: r.approval_inline_preview ?? on } : cur));
     } catch (e) {
       setInfo((cur) => (cur ? { ...cur, approval_inline_preview: !on } : cur));
-      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+      toast(t("settings-assistantsettings.save_failed", { error: plainErrorText(e) }), "error");
     } finally {
+      bumpProfileMutation();
       setInlinePreviewBusy(false);
     }
   };
@@ -141,14 +187,16 @@ function PermissionsPageInner({ manager }: { manager: string }) {
   const setRuleSuggestions = async (on: boolean) => {
     if (ruleSuggestionsBusy) return;
     setRuleSuggestionsBusy(true);
+    bumpProfileMutation();
     setInfo((cur) => (cur ? { ...cur, rule_suggestions_enabled: on } : cur));
     try {
       const r = await scopedApi<PermissionsProfile>("/assistant", { method: "PUT", json: { rule_suggestions_enabled: on } });
       setInfo((cur) => (cur ? { ...cur, rule_suggestions_enabled: r.rule_suggestions_enabled ?? on } : cur));
     } catch (e) {
       setInfo((cur) => (cur ? { ...cur, rule_suggestions_enabled: !on } : cur));
-      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+      toast(t("settings-assistantsettings.save_failed", { error: plainErrorText(e) }), "error");
     } finally {
+      bumpProfileMutation();
       setRuleSuggestionsBusy(false);
     }
   };
@@ -164,6 +212,7 @@ function PermissionsPageInner({ manager }: { manager: string }) {
     setInlinePreviewMaxCharsError("");
     if (parsed === info.approval_inline_preview_max_chars) return;
     setInlinePreviewBusy(true);
+    bumpProfileMutation();
     try {
       const r = await scopedApi<PermissionsProfile>("/assistant", {
         method: "PUT",
@@ -173,8 +222,9 @@ function PermissionsPageInner({ manager }: { manager: string }) {
       setInfo((cur) => (cur ? { ...cur, approval_inline_preview_max_chars: next } : cur));
       setInlinePreviewMaxCharsDraft(String(next));
     } catch (e) {
-      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+      toast(t("settings-assistantsettings.save_failed", { error: plainErrorText(e) }), "error");
     } finally {
+      bumpProfileMutation();
       setInlinePreviewBusy(false);
     }
   };
@@ -183,6 +233,7 @@ function PermissionsPageInner({ manager }: { manager: string }) {
     if (ownerApprovalBusy) return;
     const before = info;
     setOwnerApprovalBusy(true);
+    bumpProfileMutation();
     setInfo((cur) => (cur ? { ...cur, [field]: on } : cur));
     try {
       const r = await scopedApi<PermissionsProfile>("/assistant", { method: "PUT", json: { [field]: on } });
@@ -193,14 +244,16 @@ function PermissionsPageInner({ manager }: { manager: string }) {
     } catch (e) {
       setInfo((cur) => (cur && before ? { ...cur, [field]: before[field] } : cur));
       revealOwnerApprovalGroup();
-      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+      toast(t("settings-assistantsettings.save_failed", { error: plainErrorText(e) }), "error");
     } finally {
+      bumpProfileMutation();
       setOwnerApprovalBusy(false);
     }
   };
 
   const setOwnerApprovalPhrases = async (phrases: string[]) => {
     setOwnerApprovalBusy(true);
+    bumpProfileMutation();
     try {
       const r = await scopedApi<PermissionsProfile>("/assistant", {
         method: "PUT",
@@ -212,9 +265,10 @@ function PermissionsPageInner({ manager }: { manager: string }) {
       setInfo((cur) => (cur ? { ...cur, owner_reply_approval_phrases: r.owner_reply_approval_phrases } : cur));
     } catch (e) {
       revealOwnerApprovalGroup();
-      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+      toast(t("settings-assistantsettings.save_failed", { error: plainErrorText(e) }), "error");
       throw e;
     } finally {
+      bumpProfileMutation();
       setOwnerApprovalBusy(false);
     }
   };
@@ -230,7 +284,10 @@ function PermissionsPageInner({ manager }: { manager: string }) {
             info={info}
             manager={manager}
             scopedApi={scopedApi}
-            onSaved={(patch) => setInfo((cur) => cur && { ...cur, ...patch })}
+            onSaved={(patch) => {
+              bumpProfileMutation();
+              setInfo((cur) => cur && { ...cur, ...patch });
+            }}
           />
         )} />
       </div>
@@ -244,12 +301,18 @@ function PermissionsPageInner({ manager }: { manager: string }) {
           wrapHint
           wrapLabel
         />
-        {!info && !error ? (
+        {loading && !info && !error ? (
           <div className="px-4 py-3"><Loading /></div>
         ) : error ? (
           <div className="flex items-center gap-3 px-4 py-3">
             <p role="alert" className="min-w-0 flex-1 break-words text-label text-red">{error}</p>
-            <Button tone="secondary" size="sm" icon="retry" onClick={() => setReload((n) => n + 1)}>
+            <Button
+              tone="secondary"
+              size="sm"
+              icon="retry"
+              busy={loading}
+              onClick={() => setReload((n) => n + 1)}
+            >
               {t("settings-assistantsettings.retry")}
             </Button>
           </div>
