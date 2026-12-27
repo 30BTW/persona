@@ -236,6 +236,42 @@ func writeTestBin(t *testing.T, dir, name, script string) string {
 	return p
 }
 
+func TestStartupProfileSkipsCLIAndOrdinaryProfileStillProbes(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "probed")
+	t.Setenv("PROBE_MARKER", marker)
+	t.Setenv(githubdiag.CLIPathEnv, writeTestBin(t, dir, "gh", `#!/bin/sh
+: > "$PROBE_MARKER"
+echo 'https://github.com/cli/cli'
+`))
+	st := &platformtest.MemStore{}
+	svc := assistant.New(assistant.Options{
+		ID: "assistant", Hub: &statusTestHub{}, Store: func() assistant.Store { return st },
+		RepositoryConfig: filepath.Join(dir, "manager.json"), Modules: []modapi.Module{},
+		Logf: func(string, ...any) {},
+	})
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/assistant?startup=1", nil)
+	req.Header.Set(assistantwire.ManagerHeader, "assistant")
+	req.Header.Set(assistantwire.RoleHeader, "full")
+	rec := httptest.NewRecorder()
+	svc.ServeHTTP(rec, req)
+	var fields map[string]json.RawMessage
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &fields) != nil ||
+		fields["conversations"] == nil || fields["github_auth_status"] != nil {
+		t.Fatalf("unexpected startup projection, status %d", rec.Code)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("startup ran the CLI")
+	}
+	full, view := getAssistantProfile(t, svc, "full", "", "")
+	if full.Code != http.StatusOK || view.GitHubAuthStatus.State != assistantwire.GitHubAuthReady {
+		t.Fatalf("normal profile lost its diagnostic: %+v", view.GitHubAuthStatus)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("expected ordinary profile to run the CLI")
+	}
+}
+
 func TestAssistantEndpointExposesGitHubAuthStatusForUIAndExtensions(t *testing.T) {
 	t.Setenv("GH_TOKEN", "")
 	t.Setenv("GITHUB_TOKEN", "")

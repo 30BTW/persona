@@ -1458,12 +1458,12 @@ type assistantView struct {
 	CoveredByTask                   bool     `json:"covered_by_task"`
 	// RecordingDays, DeliveryGate and DoneNeedsDelivery are in effect, like MainTasksQuiet. RecordingDays is the old
 	// name of RecordingAudioDays, for clients from before #16412 (0: forever).
-	RecordingDays      int                            `json:"recording_days"`
-	RecordingAudioDays int                            `json:"recording_audio_days"`
-	RecordingTextDays  int                            `json:"recording_text_days"`
-	DeliveryGate       string                         `json:"delivery_gate"`
-	DoneNeedsDelivery  bool                           `json:"done_needs_delivery"`
-	GitHubAuthStatus   assistantwire.GitHubAuthStatus `json:"github_auth_status"`
+	RecordingDays      int                             `json:"recording_days"`
+	RecordingAudioDays int                             `json:"recording_audio_days"`
+	RecordingTextDays  int                             `json:"recording_text_days"`
+	DeliveryGate       string                          `json:"delivery_gate"`
+	DoneNeedsDelivery  bool                            `json:"done_needs_delivery"`
+	GitHubAuthStatus   *assistantwire.GitHubAuthStatus `json:"github_auth_status,omitempty"`
 	// MinutesDays is in effect: 0 means forever (the default); otherwise never fewer than RecordingTextDays.
 	MinutesDays int `json:"minutes_days"`
 	// KBTopics is in effect, like MainTasksQuiet.
@@ -1635,11 +1635,11 @@ func (s *Service) view(ctx context.Context, withArchived bool, space ...string) 
 
 func (s *Service) viewWithSettings(ctx context.Context, v Settings, withArchived bool, space ...string) assistantView {
 	v.PinnedConversations, _ = convpins.Project(ctx, s.store(), v.normalizedPins(), s.sameMachine)
-	out, _, _ := s.viewWithSettingsAndTopics(ctx, v, withArchived, true, space...)
+	out, _, _ := s.viewWithSettingsAndTopics(ctx, v, withArchived, true, true, space...)
 	return out
 }
 
-func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, withArchived, includeTopicSummaries bool, space ...string) (assistantView, bool, error) {
+func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, withArchived, includeTopicSummaries, includeAuthStatus bool, space ...string) (assistantView, bool, error) {
 	if setting, ok := s.moduleKernel(ctx).Setting(modapi.OwnerWordsTriageEnabledKey); ok {
 		v.OwnerWordsTriageEnabled = moduleValue(setting.Value(json.RawMessage(v.OwnerWordsTriageEnabled)))
 	}
@@ -1759,7 +1759,6 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		DeliveryGate:                    deliveryGateOf(v),
 		DoneNeedsDelivery:               deliveryGateOf(v) == deliveryGateLive, IdleCloseHours: int(idleclose.IdleAfter(v.IdleCloseHours) / time.Hour),
 		DoneCloseMinutes:               int(idleclose.DoneAfter(v.DoneCloseMinutes) / time.Minute),
-		GitHubAuthStatus:               s.githubAuthStatus(ctx),
 		ArchiveClosedDays:              int(s.archiveClosedAfter(ctx) / (24 * time.Hour)),
 		KeepOpenPRSessions:             archiveread.KeepOpenPRSessions(v.KeepOpenPRSessions),
 		ArchiveMergedPRHours:           int(archiveread.ArchiveMergedPRAfter(v.ArchiveMergedPRHours) / time.Hour),
@@ -1824,6 +1823,12 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 	}
 	if d, ok := s.device(ctx, v.MachineID); ok {
 		out.Cwd = s.spaceCwd(ctx, d, sp)
+	}
+	// The inline chat preload only needs the main route and session list. A CLI status
+	// probe can outlast the entire first paint. Ordinary reads still carry the diagnostic.
+	if includeAuthStatus {
+		status := s.githubAuthStatus(ctx)
+		out.GitHubAuthStatus = &status
 	}
 	out.Conversations = s.viewConversations(ctx, v, withArchived, sp)
 	if sp == "" {
@@ -2015,7 +2020,8 @@ func (s *Service) profileRoutes() {
 				}
 				cfg.PinnedConversations = pins
 			}
-			out, topicsAvailable, topicsErr := s.viewWithSettingsAndTopics(ctx, s.effective(ctx, cfg), archived == "1" || archived == "true", !isExt, space)
+			startup := fullRole(r) && r.Header.Get(assistantwire.ExtensionHeader) == "" && settings.StartupProfile(r)
+			out, topicsAvailable, topicsErr := s.viewWithSettingsAndTopics(ctx, s.effective(ctx, cfg), archived == "1" || archived == "true", !isExt, !startup, space)
 			if fullRole(r) && !isExt && r.Header.Get(assistantwire.ExtensionHeader) == "" && space == "" && out.MainBackgroundToNotifications {
 				out.BackgroundSeen = s.notifyLog().BackgroundSeen(ctx)
 			}

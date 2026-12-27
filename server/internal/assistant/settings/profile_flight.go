@@ -9,6 +9,10 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
+// StartupProfile marks the chat preload, which omits the optional CLI diagnostic.
+// Keep its response separate from all other reads, including filtered requests.
+func StartupProfile(r *http.Request) bool { return r.URL.Query().Get("startup") == "1" }
+
 // ProfileFlightKey identifies an in-flight GET /api/v1/assistant response build.
 type profileFlightKey struct {
 	space         string
@@ -19,6 +23,7 @@ type profileFlightKey struct {
 	pinsSupported bool
 	lang          string
 	plain         bool
+	startup       bool
 }
 
 type capturedProfileResponse struct {
@@ -83,6 +88,7 @@ func (f *ProfileFlight) Serve(
 		pinsSupported: pinsSupported,
 		lang:          lang,
 		plain:         plainProfileGET(r),
+		startup:       StartupProfile(r),
 	}
 
 	f.mu.Lock()

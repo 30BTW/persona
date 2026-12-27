@@ -92,7 +92,7 @@ function startupContext(): EarlyContext | undefined {
 function canTakePreload(preload: PersonaEarlyReads, context: EarlyContext): boolean {
   return preload.v === 1 && preload.token === context.token && preload.lang === context.lang
     && preload.manager === context.route && preload.base === BASE && preload.instance === clientInstance
-    && preload.assistant.url === `${BASE}/api/v1/assistant` && context.at - preload.assistant.at <= MAX_AGE_MS;
+    && preload.assistant.url === `${BASE}/api/v1/assistant?startup=1` && context.at - preload.assistant.at <= MAX_AGE_MS;
 }
 
 function decodeAssistant(wire: EarlyWire | null): AssistantAnswer {
@@ -106,7 +106,7 @@ function decodeAssistant(wire: EarlyWire | null): AssistantAnswer {
 
 function readAssistantEarly(context: EarlyContext): Promise<AssistantAnswer> {
   let etag: string | null | undefined;
-  return readEarly<AssistantInfo>("/assistant", context, context.route, (headers) => {
+  return readEarly<AssistantInfo>("/assistant?startup=1", context, context.route, (headers) => {
     etag = headers.get("ETag");
   }).then((body) => ({ body, etag }));
 }
