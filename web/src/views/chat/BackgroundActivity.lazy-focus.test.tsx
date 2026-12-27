@@ -94,6 +94,17 @@ function installFrames() {
   pumpFrames = pump;
 }
 
+// The detail chunk starts from the row mount / the first landing frame; under a busy worker the dynamic import can
+// reach its mocked factory a tick later than one setTimeout, so wait for it bounded rather than assuming it flushed.
+async function waitForChunkStarted() {
+  // The landing run starts the chunks on its first frame; pump it, then wait for the mocked factory under load.
+  await pumpFrames(1);
+  for (let i = 0; i < 100 && rowChunk.calls === 0; i += 1) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  }
+  expect(rowChunk.calls).toBe(1);
+}
+
 function configureStore() {
   reset();
   resetManagerChoice();
@@ -151,8 +162,7 @@ describe("BackgroundActivity cold work-detail chunk focus (#43969)", () => {
 
     // First request targets the other tool while its chunk is still cold.
     await renderFocus(twoToolSeed, "other-tool#0", 20);
-    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-    expect(rowChunk.calls).toBe(1);
+    await waitForChunkStarted();
     expect(document.querySelector('[data-items~="other-tool#0"]')).toBeNull();
 
     // A new request for old-tool#0 supersedes the first before the chunk settles.

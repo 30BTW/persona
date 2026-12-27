@@ -226,8 +226,9 @@ describe("startupMatcher", () => {
       // the photo blocks draw from a chunk of their own (views/chat/LazyPhotos.tsx), which waits for the rest of the
       // catalog like every lazy import, so their words load with it (#23435)
       "chat-attachedphotos": new Set(),
-      // The panel's header and its Back, Close and expand controls load with the panel.
-      sidepanel: new Set(["conversation_tasks", "conversation_tasks_empty"]),
+      // The panel's header and its Back, Close and expand controls load with the panel; the background tab label also
+      // names the first-screen top bar (#44103).
+      sidepanel: new Set(["background", "conversation_tasks", "conversation_tasks_empty"]),
     };
     for (const [namespace, messages] of Object.entries(catalogs)) {
       for (const name of Object.keys(messages)) {

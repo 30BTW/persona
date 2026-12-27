@@ -91,6 +91,16 @@ function installFrames() {
   pumpFrames = pump;
 }
 
+// Wait for the cold chunk to actually start before unmounting; the dynamic import can lag a tick under load.
+async function waitForChunkStarted() {
+  // The landing run starts the chunks on its first frame; pump it, then wait for the mocked factory under load.
+  await pumpFrames(1);
+  for (let i = 0; i < 100 && rowChunk.calls === 0; i += 1) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  }
+  expect(rowChunk.calls).toBe(1);
+}
+
 beforeEach(() => {
   rowChunk.calls = 0;
   rowChunk.gate = null;
@@ -139,8 +149,7 @@ describe("BackgroundActivity focus cancellation on unmount (#43969)", () => {
         <BackgroundActivity open onClose={() => {}} mid={MID} sid={SID} seedItems={oneToolSeed} focusTarget={{ itemId: "old-tool#0", nonce: 30 }} />,
       );
     });
-    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-    expect(rowChunk.calls).toBe(1);
+    await waitForChunkStarted();
 
     await act(async () => root.unmount());
     releaseChunk();
