@@ -22,7 +22,7 @@ func TestDiscoveryDropsFoldingAndKeepsAllowlist(t *testing.T) {
 		},
 	}
 	h.presence = readyPresence(map[string]string{testPane: testSess1}, map[string]host.Agent{testSess1: codexAgent(testPane, testSess1)})
-	token, err := h.reg.Issue(peerBinary, h.presence)
+	token, err := h.reg.Issue(peerBinary)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,13 +67,11 @@ func TestPresenceNormalizesIdentityAndWaitingRows(t *testing.T) {
 func TestPerHostReadinessKeepsUnobservedHostGrant(t *testing.T) {
 	const herdrPane, orcaPane = "w1:p2", "orca:t1:l1"
 	reg := New()
-	all := BuildPresence(map[string]string{herdrPane: testSess1, orcaPane: testSess2},
-		nil, map[string]host.Agent{testSess1: codexAgent(herdrPane, testSess1), testSess2: codexAgent(orcaPane, testSess2)}, nil, true)
-	tokA, err := reg.Issue(peerBinary, all)
+	tokA, err := reg.Issue(peerBinary)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokB, err := reg.Issue(peerBinary, all)
+	tokB, err := reg.Issue(peerBinary)
 	if err != nil {
 		t.Fatal(err)
 	}

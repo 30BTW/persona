@@ -19,7 +19,14 @@ func NewWait(id, pane, cwd string, began time.Time, manual bool, excluded string
 	return &Wait{id: id, pane: pane, cwd: cwd, began: began, manual: manual, excluded: excluded}
 }
 
-func (w *Wait) ID() string   { return w.id }
+// ID is the row's id, "" for no row (nil).
+func (w *Wait) ID() string {
+	if w == nil {
+		return ""
+	}
+	return w.id
+}
+
 func (w *Wait) Pane() string { return w.pane }
 func (w *Wait) Cwd() string  { return w.cwd }
 

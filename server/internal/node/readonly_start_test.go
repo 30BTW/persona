@@ -9,9 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -310,6 +312,7 @@ func TestReadonlySweepResolvesBeforeTheNodeLock(t *testing.T) {
 		"scan":          func(n *Node, row host.Agent) { n.setAgents([]host.Agent{row}) },
 		"hosts removed": func(n *Node, _ host.Agent) { n.detachHostViews([]string{host.Tern}) },
 		"botmux off":    func(n *Node, _ host.Agent) { n.useBotmux(false, false) },
+		"grant issued":  func(n *Node, _ host.Agent) { _, _ = n.issueReadonlyReports() },
 	} {
 		t.Run(name, func(t *testing.T) {
 			looks, held, home := 0, 0, ""
@@ -332,6 +335,52 @@ func TestReadonlySweepResolvesBeforeTheNodeLock(t *testing.T) {
 				t.Errorf("%d looks for the row's thread, %d of them under n.mu; granted still: %v", looks, held, n.readonlyReports.Has(token))
 			}
 		})
+	}
+}
+
+// A grant is issued after a sweep, and with n.mu free while the node's binary is opened: the pipe in its place holds that
+// up until the test has n.mu.
+func TestReadonlyGrantIsIssuedOutsideTheNodeLock(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux opens the binary a grant is issued for")
+	}
+	n, _ := testNode(t)
+	left := bindReadonlyReport(t, n, herdrPane, sidA)
+	n.agents = map[string]host.Agent{sidB: {Agent: "codex", PaneID: "w1:p9"}}
+	n.bin = filepath.Join(t.TempDir(), "personad")
+	mustNoErr(t, exec.Command("mkfifo", n.bin).Run())
+	issued := make(chan error, 1)
+	go func() { defer close(issued); _, err := n.issueReadonlyReports(); issued <- err }()
+	open := sync.OnceValue(func() *os.File { f, _ := os.OpenFile(n.bin, os.O_RDWR, 0); return f })
+	t.Cleanup(func() {
+		f := open()
+		for range issued {
+		}
+		_ = f.Close()
+	})
+	waitFor(t, "the sweep before the grant", func() bool { return !n.readonlyReports.Has(left) })
+	waitFor(t, "n.mu while the binary is not open", n.mu.TryLock)
+	open()
+	err := errors.New("issuing still waits for n.mu")
+	select {
+	case err = <-issued:
+	case <-time.After(10 * time.Second):
+	}
+	n.mu.Unlock()
+	mustNoErr(t, err)
+}
+
+// Only issuing makes a node's registry: a node that swept and never issued does not call another process's token stale.
+func TestReadonlySweepMakesNoRegistry(t *testing.T) {
+	n, _ := testNode(t)
+	req := sockRequest{Kind: "mcp.call", Name: "a2a_report", ReadonlyReportToken: strings.Repeat("ab", 32)}
+	for _, want := range []string{"invalid read-only report grant", readonlyreport.StaleRestartMessage()} {
+		n.setAgents(nil)
+		if got := n.readonlyReportRPC(t.Context(), req); !reflect.DeepEqual(got, readonlyreport.FailureResult(req.Kind, want)) {
+			t.Fatalf("answer %+v, want %q", got, want)
+		}
+		_, err := n.issueReadonlyReports()
+		mustNoErr(t, err)
 	}
 }
 

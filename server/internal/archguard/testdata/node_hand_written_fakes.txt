@@ -44,7 +44,7 @@ codex_terminal_modes_test.go 1
 codex_win_extended_path_test.go 1
 codexapp_new_test.go 3
 convert_test.go 1
-cursorhooks_test.go 3
+cursorhooks_test.go 2
 deadproxy_test.go 4
 doctor_pluginhooks_test.go 3
 doctor_test.go 5

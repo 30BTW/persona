@@ -51,36 +51,6 @@ func TestCursorHooksRespectTheOptOut(t *testing.T) {
 	}
 }
 
-// A persona-node beside personad runs the hooks only when it is the same build: the one an earlier deploy left on the
-// hub's computer does not know --cursor.
-func TestCursorHooksUsePersonaNodeOnlyOfTheSameBuild(t *testing.T) {
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "bin")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	personad, node := filepath.Join(bin, "personad"), filepath.Join(bin, "persona-node")
-	for _, p := range []string{personad, node} {
-		if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	builds := map[string]string{personad: "v2", node: "v1"}
-	t.Cleanup(setCursorHookBuildForTest(func(_ context.Context, p string) (string, error) { return builds[p], nil }))
-	t.Setenv("PERSONA_SPLIT_PROGRAMS", "")
-
-	if got := cursor.ECursorHookBin(personad, dir, dir); got != personad {
-		t.Fatalf("another build: hooks run %s", got)
-	}
-	builds[node] = "v2"
-	if got := cursor.ECursorHookBin(personad, dir, dir); got != node {
-		t.Fatalf("same build: hooks run %s", got)
-	}
-	if got := cursor.ECursorHookBin(node, dir, dir); got != node {
-		t.Fatalf("persona-node itself: hooks run %s", got)
-	}
-}
-
 // Node startup (Serve) must not write ~/.cursor/hooks.json or block on cursorHookBin's version probe simply because
 // Cursor is installed on the machine.
 func TestCursorHooksNotInstalledOnServeWhenDisabled(t *testing.T) {

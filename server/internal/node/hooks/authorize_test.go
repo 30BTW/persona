@@ -16,6 +16,28 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
+func TestInteractionIDStableAcrossAttempts(t *testing.T) {
+	in := hookwire.Input{SessionID: "s1", HookEventName: "PermissionRequest", ToolName: "Bash", ToolUseID: "toolu_1"}
+	if a, b := InteractionID(in, "x"), InteractionID(in, "y"); a != b {
+		t.Fatalf("a tool call keeps its id: %s %s", a, b)
+	}
+	pre := in
+	pre.HookEventName = "PreToolUse"
+	if InteractionID(pre, "x") == InteractionID(in, "x") {
+		t.Fatal("two hook events of one tool call are two interactions")
+	}
+	in.ToolUseID = ""
+	if a, b := InteractionID(in, "x"), InteractionID(in, "x"); a != b {
+		t.Fatalf("without a tool use id the attempt decides: %s %s", a, b)
+	}
+	if InteractionID(in, "x") == InteractionID(in, "y") {
+		t.Fatal("two hook processes are two interactions")
+	}
+	if InteractionID(in, "") == InteractionID(in, "") {
+		t.Fatal("an older hook (no attempt) gets a random id")
+	}
+}
+
 func TestHubAskUnavailable(t *testing.T) {
 	for _, tc := range []struct {
 		name string

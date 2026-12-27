@@ -108,7 +108,7 @@ func TestRapidSweepOfResolvedRows(t *testing.T) {
 		grants, bindings := map[string]bound{}, map[string]string{}
 		for _, pane := range []string{testPane, secondPane} {
 			g := bound{pane, ids.Draw(t, "session"), rapid.IntRange(0, 4).Draw(t, "grace") == 4}
-			token, err := reg.Issue(peerBinary, Presence{})
+			token, err := reg.Issue(peerBinary)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -190,7 +190,7 @@ func TestSweepOfAnUnresolvedRow(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			reg := New()
-			token, err := reg.Issue(peerBinary, Presence{})
+			token, err := reg.Issue(peerBinary)
 			if err != nil {
 				t.Fatal(err)
 			}

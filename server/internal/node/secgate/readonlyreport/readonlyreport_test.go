@@ -278,7 +278,7 @@ func TestReadonlyReportToolApprovals(t *testing.T) {
 func TestGrantLifecycleDiscoveryAndLiveness(t *testing.T) {
 	reg := New()
 	presence := readyPresence(map[string]string{testPane: testSess1}, map[string]host.Agent{testSess1: codexAgent(testPane, testSess1)})
-	token, err := reg.Issue(peerBinary, presence)
+	token, err := reg.Issue(peerBinary)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +297,7 @@ func TestGrantLifecycleDiscoveryAndLiveness(t *testing.T) {
 		t.Fatalf("bound grant = %+v status=%s", view, status)
 	}
 	// Same pane/session rebinding revokes the previous grant.
-	next, err := reg.Issue(peerBinary, presence)
+	next, err := reg.Issue(peerBinary)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +355,7 @@ func TestGrantLifecycleDiscoveryAndLiveness(t *testing.T) {
 func TestGrantWaitingPendingAndPrune(t *testing.T) {
 	reg := New()
 	presence := readyPresence(map[string]string{testPane: testSess1}, map[string]host.Agent{testSess1: codexAgent(testPane, testSess1)})
-	token, err := reg.Issue(peerBinary, presence)
+	token, err := reg.Issue(peerBinary)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +387,7 @@ func TestGrantWaitingPendingAndPrune(t *testing.T) {
 	}
 
 	// Unbound grants survive pruning.
-	unbound, err := reg.Issue(peerBinary, readyPresence(nil, nil))
+	unbound, err := reg.Issue(peerBinary)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,8 +399,7 @@ func TestGrantWaitingPendingAndPrune(t *testing.T) {
 
 func TestRegistryCarryAndRestart(t *testing.T) {
 	shared := NewShared()
-	presence := readyPresence(map[string]string{testPane: testSess1}, map[string]host.Agent{testSess1: codexAgent(testPane, testSess1)})
-	token, err := shared.Issue(peerBinary, presence)
+	token, err := shared.Issue(peerBinary)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +430,7 @@ func TestRegistryCarryAndRestart(t *testing.T) {
 		t.Fatalf("fabricated message = %q", got)
 	}
 	standalone := New()
-	tok, err := standalone.Issue(peerBinary, presence)
+	tok, err := standalone.Issue(peerBinary)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,8 +459,7 @@ func TestPeerTrustBinaryIdentityAndSubcommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := New()
-	presence := readyPresence(map[string]string{testPane: testSess1}, map[string]host.Agent{testSess1: codexAgent(testPane, testSess1)})
-	token, err := reg.Issue(link, presence)
+	token, err := reg.Issue(link)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -550,7 +548,7 @@ func (h *reportHost) CallTool(_ context.Context, name, session string, guest boo
 func TestHandleRPCToolGate(t *testing.T) {
 	reg := New()
 	presence := readyPresence(map[string]string{testPane: testSess1}, map[string]host.Agent{testSess1: codexAgent(testPane, testSess1)})
-	token, err := reg.Issue(peerBinary, presence)
+	token, err := reg.Issue(peerBinary)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,7 +624,7 @@ func TestHandleRPCToolGate(t *testing.T) {
 func TestGrantStartupWindowSurvivesCheckAndPrune(t *testing.T) {
 	reg := New()
 	presence := BuildPresence(map[string]string{testPane: testSess1}, nil, nil, map[string]bool{testPane: true}, true)
-	token, err := reg.Issue(peerBinary, presence)
+	token, err := reg.Issue(peerBinary)
 	if err != nil {
 		t.Fatal(err)
 	}

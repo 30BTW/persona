@@ -149,8 +149,9 @@ func isHexToken(s string) bool {
 	return true
 }
 
-// Issue adds an unbound grant and prunes bound grants proven dead in p.
-func (r *Registry) Issue(binary string, p Presence) (string, error) {
+// Issue adds an unbound grant for binary, which it identifies and may open and
+// hash. It judges no other grant: the caller sweeps (Prune) before it.
+func (r *Registry) Issue(binary string) (string, error) {
 	identity := identifyBinary(binary)
 	if r.storePath != "" && identity.info != nil {
 		identity.sha256 = r.cachedBinarySHA256(binary, identity.info)
@@ -171,9 +172,6 @@ func (r *Registry) Issue(binary string, p Presence) (string, error) {
 	}
 	if r.grants == nil {
 		r.grants = map[string]*grant{}
-	}
-	if r.pruneLocked(p) {
-		r.persistLocked()
 	}
 	identity.info = r.keepLocked(file, info)
 	if dev, ino, ok := fileIDOf(identity.info); ok {

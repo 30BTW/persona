@@ -2,6 +2,7 @@ package cursor
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -157,5 +158,27 @@ func TestCursorHooksCreateAndLeaveAlone(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(broken); string(b) != `{"hooks": {"stop": "not a list"}}` {
 		t.Fatalf("changed a file it could not read: %s", b)
+	}
+}
+
+// The persona-node beside personad runs the hooks only when it is the same build: the one an earlier deploy left on the
+// hub's computer does not know --cursor. The node finds that program (StableHookBinIn).
+func TestCursorHooksUsePersonaNodeOnlyOfTheSameBuild(t *testing.T) {
+	const personad, node = "/opt/persona/personad", "/opt/persona/persona-node"
+	find := StableHookBinIn
+	t.Cleanup(func() { StableHookBinIn = find })
+	StableHookBinIn = func(string, string, string) string { return node }
+	builds := map[string]string{personad: "v2", node: "v1"}
+	t.Cleanup(SetHookBuildForTest(func(_ context.Context, p string) (string, error) { return builds[p], nil }))
+
+	if got := cursorHookBin(personad, "", ""); got != personad {
+		t.Fatalf("another build: hooks run %s", got)
+	}
+	builds[node] = "v2"
+	if got := cursorHookBin(personad, "", ""); got != node {
+		t.Fatalf("same build: hooks run %s", got)
+	}
+	if got := cursorHookBin(node, "", ""); got != node {
+		t.Fatalf("persona-node itself: hooks run %s", got)
 	}
 }
