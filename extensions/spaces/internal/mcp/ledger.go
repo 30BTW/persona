@@ -168,7 +168,11 @@ func readCostArgs(raw json.RawMessage, schema map[string]any, dest any) error {
 // readToolArgs checks exact names, uniqueness, types and bounds for the
 // cost and subscription tools. Their domain code checks named enums.
 func readToolArgs(raw json.RawMessage, schema map[string]any, dest any) bool {
-	if len(raw) == 0 || len(raw) > 48<<10 || !utf8.Valid(raw) {
+	return readBoundedArgs(raw, schema, dest, 48<<10)
+}
+
+func readBoundedArgs(raw json.RawMessage, schema map[string]any, dest any, limit int) bool {
+	if len(raw) == 0 || len(raw) > limit || !utf8.Valid(raw) {
 		return false
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))

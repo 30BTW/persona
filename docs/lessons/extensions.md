@@ -12,6 +12,11 @@
   the description and schema from the packaged manifest with the actual
   standard input discovery reply. An empty request cannot exercise a menu.
 
+- A bookmark file can contain multiple labels for one URL (#45050).
+  Match escaped paths, ordered query strings and fragments conservatively.
+  Test nested folders, duplicate attributes and an interrupted reply after
+  the storage update. Keep the full URL out of the preview and receipt.
+
 - Spaces storage supplies a UTC write timestamp while calendar previews
   use the server's local day (#44935). Read the local clock again inside
   the write transaction, then store the edit timestamp in UTC. Test a

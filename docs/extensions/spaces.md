@@ -9,6 +9,62 @@ A board organizes records. A conversation space carries its own chat and instruc
 
 [Templates](../../extensions/spaces/internal/templates) · [Board and progress examples](../../extensions/spaces/internal/ui/ui_test.go)
 
+## Import browser bookmarks
+
+Use a browser's bookmark export to add selected articles to a space
+created from the reading template. Export an HTML file in the Netscape
+bookmark format. Keep the original until you have checked the imported
+clips. The importer never opens links, reads a browser profile or downloads
+icons. It ignores scripts, icons and bookmark descriptions.
+
+### Review before saving
+
+Choose the reading space and preview the file. Check the title, website,
+folder and row number for each bookmark you want. Titles and folders can
+contain private information. The preview omits the full address. When
+labels are similar, check the original file before deciding.
+
+- A new row can be added as an unread clip. Its title and folder path
+  become the title and source. An empty title uses the website name.
+- An existing link keeps its current title, notes and reading status.
+- A repeated row points to the first occurrence in this export. Select
+  the first eligible occurrence.
+- Unsupported addresses, credentials in the address, ambiguous links and
+  oversized labels are skipped. An incomplete folder or link stops the
+  preview. A failed selection saves nothing.
+
+Matching ignores host and scheme case, a default port and the difference
+between a bare host and its trailing slash. HTTP and HTTPS stay separate.
+Path case, escaped separators, query order and distinct fragments matter.
+Saving keeps the full address. Review query strings and access links
+before adding anything to a shared space.
+
+### Keep the export on your computer
+
+Run the local command with the Spaces data directory that owns your
+reading space. Obtain its exact ID from the space schema. Replace the
+placeholders with the values from your own preview.
+
+```sh
+spaces bookmarks preview --space SPACE_ID < bookmarks.html
+spaces bookmarks preview --space SPACE_ID --revision PREVIEW --offset 12 < bookmarks.html
+spaces bookmarks apply --space SPACE_ID --revision PREVIEW --select 1,3 < bookmarks.html
+```
+
+The commands also accept `--data DIR`. The input must be UTF-8 and at most
+1 MiB with up to 2,000 links and 24 folder levels. An individual HTML
+token, including embedded icon data, must fit in 256 KiB. Split larger
+exports into smaller folders before importing.
+
+The Assistant tools `bookmark_preview` and `bookmark_apply` accept the
+supplied export as `html` and the exact `space_id`. Sending the entire file
+to Assistant can reveal private bookmarks. Use the local command for
+sensitive exports. The preview returns up to twelve rows and the full
+counts. Continue with `revision` and `next_offset` as `offset`. Apply the
+same input with `revision` and 1–25 distinct new `rows`. After a save or
+any change to the export or target clips, review a fresh preview. You can
+edit or remove individual clips later in Spaces.
+
 ## Plan a project
 
 Start with the project template. Link tasks to one goal, enter the work

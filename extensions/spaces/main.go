@@ -39,6 +39,7 @@ const usage = `spaces: the spaces extension program.
 
 Usage:
   spaces mcp [--data DIR]   serve the assistant's MCP tools on stdin and stdout
+  spaces bookmarks help     preview or import selected bookmarks from standard input
   spaces calendar help      preview or apply bookings from a calendar on stdin
   spaces manifest           print the extension manifest
   spaces help               show this help
@@ -73,6 +74,8 @@ func dispatch(args []string, in io.Reader, out io.Writer) (bool, error) {
 		return true, err
 	case "mcp":
 		return true, runMCP(args[1:], in, out)
+	case "bookmarks":
+		return true, runBookmarks(args[1:], in, out)
 	case "calendar":
 		return true, runCalendar(args[1:], in, out)
 	}
