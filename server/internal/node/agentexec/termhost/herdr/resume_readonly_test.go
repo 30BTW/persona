@@ -20,6 +20,20 @@ func (d stubReadonlyCodexDeps) CodexLauncher(spec Launch, q func(string) string)
 	return prefix + q(spec.Launcher)
 }
 
+func TestOnlyItsOwnAgentGetsABackfilledMode(t *testing.T) {
+	for _, kind := range []string{"", "claude", "codex", "pi", "cursor", "traex", "omp"} {
+		if got := AgyBackfillMode(kind, proto.ModeBypass); got != "" {
+			t.Errorf("AgyBackfillMode(%q, bypassPermissions) = %q, want empty", kind, got)
+		}
+	}
+	if got := AgyBackfillMode(AgyAgent, proto.ModeBypass); got != proto.ModeBypass {
+		t.Errorf("AgyBackfillMode(agy, bypassPermissions) = %q", got)
+	}
+	if got := BackfillPlanThen("codex", proto.ModeBypass, false); got != "" {
+		t.Errorf("BackfillPlanThen(codex) = %q", got)
+	}
+}
+
 func TestCodexBackfillModeAndAgentResumeReadonlyFlags(t *testing.T) {
 	const sid = "50000000-0000-4000-8000-000000000001"
 

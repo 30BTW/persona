@@ -89,15 +89,6 @@ func TestAgyBackfillResumePreservesPermissionMode(t *testing.T) {
 	}
 }
 func TestAgyBackfillResumeDoesNotAffectOtherAgents(t *testing.T) {
-	for _, kind := range []string{"", "claude", "codex", piAgent, cursorAgent, traexAgent, ompAgent} {
-		if got := agyBackfillMode(kind, proto.ModeBypass); got != "" {
-			t.Errorf("agyBackfillMode(%q, bypassPermissions) = %q, want empty", kind, got)
-		}
-	}
-	if got := agyBackfillMode(agyAgent, proto.ModeBypass); got != proto.ModeBypass {
-		t.Errorf("agyBackfillMode(agy, bypassPermissions) = %q", got)
-	}
-
 	// A pi pane with AppMode in state must never receive agy's --dangerously-skip-permissions flag on backfill.
 	n, f, home := herdrNode(t)
 	const piID = "11111111-2222-4333-8444-555555555556"

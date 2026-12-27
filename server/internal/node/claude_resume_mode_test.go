@@ -64,9 +64,6 @@ func TestClaudeBackfillMode(t *testing.T) {
 			t.Errorf("backfillMode(%q, %+v) = %q, want %q", tc.kind, tc.st, got, tc.want)
 		}
 	}
-	if got := backfillPlanThen("codex", sessionState{PlanThen: proto.ModeBypass}); got != "" {
-		t.Errorf("backfillPlanThen(codex) = %q", got)
-	}
 }
 
 // After a node restart (n.launches empty), a running Persona Claude gets its resume command with the explicit mode it
@@ -172,6 +169,7 @@ func TestClaudeResumeFollowsItsMode(t *testing.T) {
 func TestClaudeResumeRecordLeavesTheTranscriptMode(t *testing.T) {
 	n, home := testNode(t)
 	n.state.put(startID, sessionState{Pane: "w1:p2", Launcher: "work_claude", Cwd: home, AppMode: proto.ModeBypass, AppModeExplicit: true})
+	n.bindPane("w1:p2", sidB) // also once another session has its pane
 	if mode, _ := n.currentModes(startID, quickMeta{mode: "acceptEdits", modeAt: time.Now()}); mode != "acceptEdits" {
 		t.Fatalf("mode %q, want the transcript's", mode)
 	}

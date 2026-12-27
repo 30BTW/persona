@@ -127,8 +127,8 @@ type sessionState struct {
 	OrcaTerminal *orcaTerminalOwner `json:"orca_terminal,omitempty"`
 	// OrcaBackendWorkspace is restored from the node's durable backend session index.
 	OrcaBackendWorkspace bool `json:"-"`
-	// RanAt: when a node last saw the Agent run (unix seconds, written at most every ranAtEvery). A session whose agent
-	// ran until shortly before this node started and is gone now was stopped by the restart (interrupted.go, #11441).
+	// RanAt: when a node last saw the Agent run (unix seconds), written at most every ranAtEvery and when it takes a pane
+	// over. One that ran until shortly before this node started and is gone was stopped by the restart (interrupted.go, #11441).
 	RanAt int64 `json:"ran_at,omitempty"`
 	// SideOf: this session is a side chat opened from that session (fork_side.go, #19005); the list names it as the
 	// row's parent_agent_id while both are listed, so it folds under it.
@@ -443,12 +443,7 @@ func (s *stateFile) mutateOrPend(id string, onMissing func(), onPresent func(*se
 		return
 	}
 	onPresent(&v)
-	v = s.storeLocked(id, v)
-	persist := s.persist
-	s.mu.Unlock()
-	if persist != nil {
-		persist(id, v)
-	}
+	s.storeAndUnlock(id, v)
 }
 
 func (s *stateFile) boundaryConstraints(id string) *proto.BoundaryConstraints {
@@ -580,12 +575,7 @@ func (s *stateFile) setUltracode(id string, rec ultracodeRecord) bool {
 		return false
 	}
 	v.Ultracode = &rec
-	v = s.storeLocked(id, v)
-	persist := s.persist
-	s.mu.Unlock()
-	if persist != nil {
-		persist(id, v)
-	}
+	s.storeAndUnlock(id, v)
 	return true
 }
 
@@ -647,12 +637,7 @@ func (s *stateFile) restoreLaunch(id string, prev sessionState, had bool, launch
 		v.Launcher, v.Model, v.ModelFingerprint = launcher, "", ""
 	}
 	v.PendingSwitch = nil
-	v = s.storeLocked(id, v)
-	persist := s.persist
-	s.mu.Unlock()
-	if persist != nil {
-		persist(id, v)
-	}
+	s.storeAndUnlock(id, v)
 }
 
 // adoptSwitch takes v, what a launcher switch carried out on another Node wrote of session id (switch_share.go), and
@@ -688,12 +673,7 @@ func (s *stateFile) adoptSwitch(id string, v sessionState) {
 		}
 		v = cur
 	}
-	v = s.storeLocked(id, v)
-	persist := s.persist
-	s.mu.Unlock()
-	if persist != nil {
-		persist(id, v)
-	}
+	s.storeAndUnlock(id, v)
 }
 
 // update changes session id's record with change under the lock and writes it through when change says it changed;
@@ -1090,6 +1070,18 @@ func (s *stateFile) storeLocked(id string, v sessionState) sessionState {
 	return v
 }
 
+// storeAndUnlock ends an operation that holds persistMu and mu: it stores v, lets go of mu and sends the hub what it
+// stored. It returns whether there was a way to send it.
+func (s *stateFile) storeAndUnlock(id string, v sessionState) bool {
+	v = s.storeLocked(id, v)
+	persist := s.persist
+	s.mu.Unlock()
+	if persist != nil {
+		persist(id, v)
+	}
+	return persist != nil
+}
+
 // dropLocked removes session id's record (mu held), keeping guestRooms right. It returns the record with what was
 // pending for it, to persist as a tombstone; the pending entry stays, for reads of the id now without a record.
 func (s *stateFile) dropLocked(id string) sessionState {
@@ -1130,13 +1122,17 @@ func (s *stateFile) byGuestRoom(roomID string) (string, sessionState, bool) {
 	return lowestRecord(nodekit.Select(s.Sessions, func(v sessionState) bool { return v.GuestRoomID == roomID && len(v.Guest) > 0 }))
 }
 
-// panes returns the remembered pane of every session (herdr pane ids are not reused while the server lives).
+// panes is the session each remembered pane was given to last, to bind it to again after a restart (herdr pane ids are not
+// reused while the server lives). A record keeps the pane its session left, so several can name one: the last to start or
+// to be seen running there has it.
 func (s *stateFile) panes() map[string]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := map[string]string{}
 	for id, v := range s.Sessions {
-		if v.Pane != "" {
+		cur, had := out[v.Pane], s.Sessions[out[v.Pane]]
+		later := nodekit.LastSeen(v.StartedAt, v.RanAt).Compare(nodekit.LastSeen(had.StartedAt, had.RanAt))
+		if v.Pane != "" && (cur == "" || cmp.Or(later, v.StartedAt.Compare(had.StartedAt), cmp.Compare(cur, id)) > 0) {
 			out[v.Pane] = id
 		}
 	}
@@ -1155,14 +1151,34 @@ func (s *stateFile) confirmPaneRun(id, pane string, boot time.Time) {
 }
 
 func (s *stateFile) setPane(id, pane string) {
-	s.update(id, func(v *sessionState) bool {
-		if v.Pane == pane {
-			return false
-		}
-		v.Pane, v.ReclaimedHerdr = pane, false
-		v.OrcaTerminal = nil
-		return true
+	s.update(id, func(v *sessionState) bool { return v.moveTo(pane) })
+}
+
+func (v *sessionState) moveTo(pane string) bool {
+	if v.Pane == pane {
+		return false
+	}
+	v.Pane, v.ReclaimedHerdr, v.OrcaTerminal = pane, false, nil
+	return true
+}
+
+// bindPane has bind give pane to session id under the bindings' lock and has id's record, if there is one, say the same.
+// No other binding comes between the two, so the records reach the hub in the order of the bindings. bind returns when
+// the session was seen to run there if the pane was another's before, else zero: that is RanAt too, which panes goes by.
+func (s *stateFile) bindPane(id, pane string, bindings sync.Locker, bind func() (seen time.Time)) {
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	bindings.Lock()
+	seen := bind().Unix()
+	v, persist, _ := s.updateRecordLocked(id, nil, func(v *sessionState) bool {
+		changed := v.moveTo(pane) || seen > v.RanAt
+		v.RanAt = max(v.RanAt, seen)
+		return changed
 	})
+	bindings.Unlock()
+	if persist != nil {
+		persist(id, v)
+	}
 }
 
 // forgetPane takes pane off every record that names it (Node.forgetPane).
@@ -1171,13 +1187,7 @@ func (s *stateFile) forgetPane(pane string) {
 	bound := nodekit.Select(s.Sessions, func(v sessionState) bool { return v.Pane == pane })
 	s.mu.Unlock()
 	for id := range bound {
-		s.update(id, func(v *sessionState) bool {
-			if v.Pane != pane {
-				return false // bound to another pane since
-			}
-			v.Pane, v.OrcaTerminal = "", nil
-			return true
-		})
+		s.update(id, func(v *sessionState) bool { return v.Pane == pane && v.moveTo("") }) // unless in another pane since
 	}
 }
 
@@ -1241,7 +1251,7 @@ func (v *sessionState) mergeExisting(old sessionState) {
 		v.StopCause, v.StopCauseAt = old.StopCause, old.StopCauseAt
 	}
 	if v.RanAt == 0 {
-		v.RanAt = old.RanAt // owned by recordRunning
+		v.RanAt = old.RanAt // owned by recordRunning and bindPane
 	}
 	if old.RuntimeAssistant && v.Pane == "" {
 		v.RuntimeAssistant = true // latch-only runtime assistant identity unless replaced by a terminal pane
@@ -1270,14 +1280,7 @@ func (s *stateFile) put(id string, v sessionState) bool {
 		return false
 	}
 	s.indexStartAlias(id, v.LaunchTranscript)
-	v = s.storeLocked(id, v)
-	persist := s.persist
-	s.mu.Unlock()
-	if persist != nil {
-		persist(id, v)
-		return true
-	}
-	return false
+	return s.storeAndUnlock(id, v)
 }
 
 // setProvisionalGuestRoom remembers runtime session id -> deterministic room id in memory only during an in-flight

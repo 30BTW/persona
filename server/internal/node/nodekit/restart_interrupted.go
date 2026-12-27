@@ -37,6 +37,15 @@ func ExplicitStopExemptsRestart(cause proto.StopCause) bool {
 	return false
 }
 
+// LastSeen is when an Agent that started at startedAt, and was last seen running at ranAt (Unix seconds, 0 for never),
+// is last known to have run.
+func LastSeen(startedAt time.Time, ranAt int64) time.Time {
+	if ran := time.Unix(ranAt, 0); ran.After(startedAt) && ranAt > 0 {
+		return ran
+	}
+	return startedAt
+}
+
 // RanUntilRestart reports whether an Agent last seen running at ranAt (Unix seconds) was still alive within
 // window of boundary.
 func RanUntilRestart(ranAt int64, boundary time.Time, window time.Duration) bool {

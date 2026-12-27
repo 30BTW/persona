@@ -174,17 +174,27 @@ func (n *Node) processSession(pane string) string {
 	return n.processSessions[pane]
 }
 
-// bindPane records which session runs in a pane (from start() and from hook events).
-func (n *Node) bindPane(pane, id string) {
+// bindPane records that session id was just seen to run in pane: its start or one of its hooks said so.
+func (n *Node) bindPane(pane, id string) { n.bindPaneSeen(pane, id, time.Now) }
+
+// bindPaneSeen is bindPane for a session seen to run there at the time seen tells, zero when its agent is not up yet. A
+// session that takes the pane over has it as its RanAt, but not a process of the node's own: an assistant's pane is only
+// the one the node was started in, and observedRunning leaves it out too.
+func (n *Node) bindPaneSeen(pane, id string, seen func() time.Time) {
 	if pane == "" || (!validID(id) && !cursor.EIsCursorSessionID(id)) {
 		return
 	}
-	n.mu.Lock()
-	previous := n.panes.Bind(n.paneGrantsLocked(), pane, id)
-	if mark := n.agentTerms[pane]; previous != "" && previous != id && mark == previous && host.ParsePane(pane).Kind == host.Orca {
-		delete(n.agentTerms, pane)
-	}
-	n.mu.Unlock()
+	var previous string
+	n.state.bindPane(id, pane, &n.mu, func() time.Time {
+		previous = n.panes.Bind(n.paneGrantsLocked(), pane, id)
+		if mark := n.agentTerms[pane]; previous != "" && previous != id && mark == previous && host.ParsePane(pane).Kind == host.Orca {
+			delete(n.agentTerms, pane)
+		}
+		if previous == id || n.processes.Has(id) {
+			return time.Time{}
+		}
+		return seen()
+	})
 	if ref := host.ParsePane(pane); previous != "" && previous != id && ref.Kind == host.Orca {
 		if h, ok := n.hosts.Get(host.Orca).(*orcaHost); ok {
 			h.mu.Lock()
@@ -201,7 +211,6 @@ func (n *Node) bindPane(pane, id string) {
 			return true
 		})
 	}
-	n.state.setPane(id, pane)
 }
 
 // forgetPane drops every binding of pane, a tab the engine just made: the node's, with a row that waited there, and the

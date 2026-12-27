@@ -85,7 +85,3 @@ func (n *Node) openClaudeSessions(pass *codexListPass) map[string]bool {
 	}
 	return open
 }
-
-func ranUntilRestart(ranAt int64, boot time.Time) bool {
-	return nodekit.RanUntilRestart(ranAt, boot, restartWindow)
-}

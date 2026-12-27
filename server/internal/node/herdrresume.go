@@ -198,18 +198,10 @@ func (n *Node) backfillResume(agents []host.Agent) {
 	herdr.Backfill(resumeBuildDeps{n: n}, agents, h, cursor.EIsCursorSessionID)
 }
 
-// agyBackfillMode is the historical node name for the pure mode decider.
-func agyBackfillMode(kind, mode string) string { return herdr.AgyBackfillMode(kind, mode) }
-
 // backfillMode wraps the core mode decider with the sessionState shape; the
 // node-owned read-only/explicit rule is injected from secgate.
 func backfillMode(kind string, st sessionState) string {
 	return herdr.BackfillMode(kind, st.AppMode, st.AppModeExplicit, st.DispatchReadonly, validModes(st.AppMode, "") == nil, secgate.BackfillClaudeMode)
-}
-
-// backfillPlanThen wraps the core plan-then decider with the sessionState shape.
-func backfillPlanThen(kind string, st sessionState) string {
-	return herdr.BackfillPlanThen(kind, st.PlanThen, st.DispatchReadonly)
 }
 
 // followClaudeResumeMode is the Node binding for the core launch-map arbitration/report.
