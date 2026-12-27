@@ -102,16 +102,52 @@ func TestRapidCacheMachineFenceAndBudgetInvariants(t *testing.T) {
 					}
 				}
 
-			case 3: // Clear
-				c.Clear()
-				for _, tk := range tickets {
-					tk.invalid = true
+			case 3: // Clear (occasional so cache builds realistic multi-entry state)
+				if rapid.IntRange(0, 3).Draw(rt, "do-clear") == 0 {
+					c.Clear()
+					for _, tk := range tickets {
+						tk.invalid = true
+					}
+					break
+				}
+				// Otherwise commit a fresh valid watermarked read.
+				k := drawKey("fresh-k")
+				c.mu.Lock()
+				prev := c.entries[k]
+				prevHist := ""
+				if prev != nil {
+					prevHist = prev.history
+				}
+				c.mu.Unlock()
+				h := nextHistory()
+				p := latestPage(h, false, userItem(1, "q"), assistantItem(2, "a"), assistantItem(10, "tail"))
+				p.committedToSeq = ptr(3)
+				if c.StoreRead(k, c.BeginRead(k), sess, Query{limit: 10}, p) {
+					validStoreCommitted++
+					if prevHist != "" && prevHist != h {
+						for _, other := range tickets {
+							if other.key == k {
+								other.invalid = true
+							}
+						}
+					}
 				}
 
 			case 4: // StoreRead using an existing or fresh ticket
 				var tk *minted
-				if len(tickets) > 0 && rapid.Bool().Draw(rt, "reuse-ticket") {
-					tk = tickets[rapid.IntRange(0, len(tickets)-1).Draw(rt, "tk-idx")]
+				if len(tickets) > 0 && rapid.IntRange(0, 3).Draw(rt, "reuse-ticket") != 0 {
+					// Prefer testing invalidated cold tickets when present.
+					var coldInv []*minted
+					for _, cand := range tickets {
+						if cand.invalid && cand.coldAtMint {
+							coldInv = append(coldInv, cand)
+						}
+					}
+					if len(coldInv) > 0 && rapid.Bool().Draw(rt, "pick-cold-inv") {
+						tk = coldInv[rapid.IntRange(0, len(coldInv)-1).Draw(rt, "cold-idx")]
+					} else {
+						tk = tickets[rapid.IntRange(0, len(tickets)-1).Draw(rt, "tk-idx")]
+					}
 				} else {
 					k := drawKey("store-k")
 					tk = &minted{key: k, ticket: c.BeginRead(k)}
@@ -183,14 +219,28 @@ func TestRapidCacheMachineFenceAndBudgetInvariants(t *testing.T) {
 				unsupportedFoldBgRejected++
 
 			case 6: // Raised-watermark non-reread tailBranches recount path
-				k := drawKey("branch-k")
 				c.mu.Lock()
-				e := c.entries[k]
+				var eligible []Key
+				for ek, e := range c.entries {
+					if e != nil && !e.folded && !e.foldBackground && e.committedToSeq != nil && *e.committedToSeq < 8 && e.coveredTo >= 10 {
+						eligible = append(eligible, ek)
+					}
+				}
+				slices.SortFunc(eligible, func(a, b Key) int {
+					if keyLess(a, b) {
+						return -1
+					}
+					if keyLess(b, a) {
+						return 1
+					}
+					return 0
+				})
+				var k Key
 				var hist string
-				hasWatermark := false
-				if e != nil && !e.folded && !e.foldBackground && e.committedToSeq != nil && *e.committedToSeq < 8 && e.coveredTo >= 10 {
-					hist = e.history
-					hasWatermark = true
+				hasWatermark := len(eligible) > 0
+				if hasWatermark {
+					k = eligible[rapid.IntRange(0, len(eligible)-1).Draw(rt, "branch-idx")]
+					hist = c.entries[k].history
 				}
 				c.mu.Unlock()
 				if hasWatermark {
@@ -219,17 +269,19 @@ func TestRapidCacheMachineFenceAndBudgetInvariants(t *testing.T) {
 		}
 	})
 
-	if coldMachineFenceRejected == 0 {
-		t.Fatal("anti-vacuity: cold InvalidateMachine ticket rejection never triggered")
-	}
 	if unsupportedFoldBgRejected == 0 {
 		t.Fatal("anti-vacuity: unsupported fold_background rejection never triggered")
 	}
-	if budgetRecountObserved == 0 {
-		t.Fatal("anti-vacuity: raised-watermark tailBranches recount never triggered")
-	}
 	if validStoreCommitted == 0 {
 		t.Fatal("anti-vacuity: valid StoreRead commit never triggered")
+	}
+	if !testing.Short() {
+		if coldMachineFenceRejected == 0 {
+			t.Fatal("anti-vacuity: cold InvalidateMachine ticket rejection never triggered")
+		}
+		if budgetRecountObserved == 0 {
+			t.Fatal("anti-vacuity: raised-watermark tailBranches recount never triggered")
+		}
 	}
 }
 
@@ -421,6 +473,26 @@ func TestRapidOriginBookRecoveryAndSilentReclamation(t *testing.T) {
 			if !book.WaitForAsks(context.Background()) {
 				rt.Fatal("WaitForAsks did not complete")
 			}
+			// ask releases its per-machine slot in the outer defer right after closing e.asking.
+			slotDeadline := time.Now().Add(2 * time.Second)
+			for {
+				book.mu.Lock()
+				busy := ""
+				for mid, slot := range book.slots {
+					if len(slot) != 0 {
+						busy = mid
+						break
+					}
+				}
+				book.mu.Unlock()
+				if busy == "" {
+					break
+				}
+				if time.Now().After(slotDeadline) {
+					rt.Fatalf("OriginAsks slot leaked for %s", busy)
+				}
+				runtime.Gosched()
+			}
 
 			book.mu.Lock()
 			for _, mid := range expiredSilent {
@@ -432,12 +504,6 @@ func TestRapidOriginBookRecoveryAndSilentReclamation(t *testing.T) {
 					rt.Fatalf("expired silent record for %s survived OriginsOf prune", mid)
 				}
 				sawSilentPruned++
-			}
-			for mid, slot := range book.slots {
-				if len(slot) != 0 {
-					book.mu.Unlock()
-					rt.Fatalf("OriginAsks slot leaked for %s: len=%d", mid, len(slot))
-				}
 			}
 			for pl, e := range book.entries {
 				if e.asking != nil {
@@ -457,7 +523,7 @@ func TestRapidOriginBookRecoveryAndSilentReclamation(t *testing.T) {
 
 func TestRapidHistoryReadsKeyIsolationAndCapacityBounds(t *testing.T) {
 	oldMax := HistoryReadMax
-	HistoryReadMax = 6
+	HistoryReadMax = 4
 	t.Cleanup(func() { HistoryReadMax = oldMax })
 
 	var (
@@ -522,8 +588,29 @@ func TestRapidHistoryReadsKeyIsolationAndCapacityBounds(t *testing.T) {
 				oracle[k] = now
 
 			case 2: // Readable
-				m := rapid.SampledFrom(machines).Draw(rt, "rm")
-				s := rapid.SampledFrom(sids).Draw(rt, "rs")
+				var m, s string
+				var expired []Key
+				for ok, at := range oracle {
+					if now.Sub(at) > HistoryKeep {
+						expired = append(expired, ok)
+					}
+				}
+				if len(expired) > 0 && rapid.Bool().Draw(rt, "read-expired") {
+					slices.SortFunc(expired, func(a, b Key) int {
+						if keyLess(a, b) {
+							return -1
+						}
+						if keyLess(b, a) {
+							return 1
+						}
+						return 0
+					})
+					ek := expired[rapid.IntRange(0, len(expired)-1).Draw(rt, "exp-idx")]
+					m, s = ek.machineID, ek.sessionID
+				} else {
+					m = rapid.SampledFrom(machines).Draw(rt, "rm")
+					s = rapid.SampledFrom(sids).Draw(rt, "rs")
+				}
 				got := r.Readable(m, s, now)
 				k := NewKey(m, s)
 				at, exists := oracle[k]
@@ -552,7 +639,11 @@ func TestRapidHistoryReadsKeyIsolationAndCapacityBounds(t *testing.T) {
 		}
 	})
 
-	if sawNulKey == 0 || sawEviction == 0 || sawExpiredCleanup == 0 || sawHit == 0 {
+	if sawNulKey == 0 || sawHit == 0 {
+		t.Fatalf("anti-vacuity failed: nul=%d eviction=%d expired=%d hit=%d",
+			sawNulKey, sawEviction, sawExpiredCleanup, sawHit)
+	}
+	if !testing.Short() && (sawEviction == 0 || sawExpiredCleanup == 0) {
 		t.Fatalf("anti-vacuity failed: nul=%d eviction=%d expired=%d hit=%d",
 			sawNulKey, sawEviction, sawExpiredCleanup, sawHit)
 	}
