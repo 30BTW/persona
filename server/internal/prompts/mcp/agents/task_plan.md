@@ -98,7 +98,7 @@ wait_seconds observes only one immediate task dispatch inline ≤50s: completed(
           },
           "runtime": {"type": "string"},
 {{if not .CollaborationRoles}}          "channel": {"type": "string"},
-{{end}}          "capability": {"type": "string", "enum": ["readonly", "plan", "workspace", "full"], "description": "Omit to inherit global tier; workspace=acceptEdits"},
+{{end}}          "capability": {"type": "string", "enum": ["readonly", "plan", "workspace", "full"], "description": "Omit to inherit; narrow: permission=acceptEdits"},
 {{if not .CollaborationRoles}}          "launcher": {
             "type": "string"
           },

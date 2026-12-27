@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -690,4 +691,223 @@ func TestBareWorkspaceCapabilityInheritsGlobalFullAccessAcrossDispatches(t *test
 			t.Fatalf("dispatch_start (ws caller) escalated to bypassPermissions: %+v", s1)
 		}
 	})
+
+	t.Run("agent_start targeting readonly targetTodo with capability=workspace never inherits bypassPermissions", func(t *testing.T) {
+		ctx := context.Background()
+		env := newRolePermEnv(t, dispatchcap.TierFullAccess, roles, nil)
+		// Start a read-only Stage 0 role pipeline (confirmation skipped so confirmedExecution returns nil,
+		// while todoStage records Readonly=true / ReadonlyOrigin=true).
+		env.planAndStart(t, "conv1", map[string]any{
+			"title": "Readonly target stage", "readonly": false, "role": "worker",
+			"machine": "box", "cwd": "/code/app", "workspace": "none",
+			"why": "box has the repo", "user_requested": true,
+			"prompt": "Investigate before editing.", "done_when": []string{"Fixed"},
+			"role_pipeline": map[string]any{
+				"enabled": true,
+				"stages": []map[string]any{
+					{"role": "@codeinsight", "prompt": "Investigate Stage 0 carefully.", "readonly": true},
+					{"role": "@dev", "prompt": "Implement the fix."},
+				},
+			},
+		})
+		env.hub.waitStarts(t, 1)
+		waitLinkedSession(t, env.svc, env.hub, "rp-sess-1")
+		todoID := firstTodoIDInList(t, env.svc)
+
+		// Direct agent_start explicitly targeting that read-only todo with bare capability="workspace"
+		// must stay fail-closed (acceptEdits, never bypassPermissions).
+		roTargetArgs, _ := json.Marshal(map[string]any{
+			"machine": "box", "cwd": "/code/app", "tier": "@dev",
+			"todo_id": todoID, "capability": "workspace",
+			"prompt": "Follow up on the read-only task.",
+		})
+		roTargetRes := env.svc.Tool(ctx, assistant.ToolCall{
+			Name: "agent_start", MachineID: "server", SessionID: "conv1", Arguments: roTargetArgs,
+		})
+		if roTargetRes.IsError {
+			t.Fatalf("agent_start on readonly todo returned unexpected error: %s", toolResultText(roTargetRes))
+		}
+		env.hub.waitStarts(t, 2)
+		s1 := env.hub.startAt(1)
+		if s1["permission_mode"] == proto.ModeBypass {
+			t.Fatalf("agent_start on readonly targetTodo escalated to bypassPermissions: %+v", s1)
+		}
+		if s1["permission_mode"] != string(proto.DriverPermissionModeAcceptEdits) {
+			t.Fatalf("agent_start on readonly targetTodo params = %+v, want permission_mode=acceptEdits", s1)
+		}
+	})
+
+	t.Run("agent_start targeting todo fails closed when readonly stage lookup errors", func(t *testing.T) {
+		ctx := context.Background()
+		hub := &roleBoundaryHub{boundaryCapable: true, startCh: make(chan struct{}, 16)}
+		hub.setSessions([]proto.Session{{
+			SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle,
+			Cwd: "/home/server/.persona/assistant", PermissionMode: dispatchcap.TierFullAccess,
+		}})
+		mem := &platformtest.MemStore{}
+		on, off := true, false
+		if err := mem.PutSetting(ctx, "assistant", assistant.Settings{
+			MachineID: "server", Main: "conv1", CollaborationRoles: &on, PromptDirect: &off,
+			PermissionTier: dispatchcap.TierFullAccess, DefaultPermissionMode: dispatchcap.TierFullAccess,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := mem.PutSetting(ctx, models.ModelProfilesKey, models.ModelProfiles{
+			Revision: 1, Profiles: []assistantwire.ModelProfile{{ID: "test", Name: "Test", Tiers: roles}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := mem.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "test"}); err != nil {
+			t.Fatal(err)
+		}
+		st := &failStagesStore{roleBoundaryStore: newRoleBoundaryStore(mem), failStages: true}
+		svc := assistant.New(assistant.Options{
+			Hub: hub, Devices: devices.New(devices.Options{}), Store: func() assistant.Store { return st },
+			Logf: func(string, ...any) {}, Modules: kernel.Builtin(), ID: "assistant",
+		})
+		todoID := createReviewTodo(t, svc, "Stage read failure target")
+
+		args, _ := json.Marshal(map[string]any{
+			"machine": "box", "cwd": "/code/app", "tier": "@dev",
+			"todo_id": todoID, "capability": "workspace",
+			"prompt": "Run workspace task while stage ledger fails to load.",
+		})
+		res := svc.Tool(ctx, assistant.ToolCall{
+			Name: "agent_start", MachineID: "server", SessionID: "conv1", Arguments: args,
+		})
+		if res.IsError {
+			t.Fatalf("agent_start with failing stage read returned unexpected error: %s", toolResultText(res))
+		}
+		hub.waitStarts(t, 1)
+		s0 := hub.startAt(0)
+		if s0["permission_mode"] == proto.ModeBypass {
+			t.Fatalf("agent_start with failing readonlyStage lookup escalated to bypassPermissions: %+v", s0)
+		}
+		if s0["permission_mode"] != string(proto.DriverPermissionModeAcceptEdits) {
+			t.Fatalf("agent_start with failing readonlyStage lookup params = %+v, want permission_mode=acceptEdits", s0)
+		}
+	})
+
+	t.Run("agent_start targeting todo with prior standalone readonly agent_start never inherits bypassPermissions", func(t *testing.T) {
+		ctx := context.Background()
+		env := newRolePermEnv(t, dispatchcap.TierFullAccess, roles, nil)
+		todoID := createReviewTodo(t, env.svc, "Standalone readonly target")
+
+		// First launch a standalone read-only agent_start linked to todoID (writes neither todoStage nor task plan).
+		roArgs, _ := json.Marshal(map[string]any{
+			"machine": "box", "cwd": "/code/app", "tier": "@codeinsight",
+			"todo_id": todoID, "capability": "readonly",
+			"prompt": "Read-only standalone investigation.",
+		})
+		roRes := env.svc.Tool(ctx, assistant.ToolCall{
+			Name: "agent_start", MachineID: "server", SessionID: "conv1", Arguments: roArgs,
+		})
+		if roRes.IsError {
+			t.Fatalf("standalone readonly agent_start failed: %s", toolResultText(roRes))
+		}
+		env.hub.waitStarts(t, 1)
+		waitLinkedSession(t, env.svc, env.hub, "rp-sess-1")
+
+		// A subsequent agent_start targeting the same todo with bare capability="workspace" must stay at acceptEdits.
+		wsArgs, _ := json.Marshal(map[string]any{
+			"machine": "box", "cwd": "/code/app", "tier": "@dev",
+			"todo_id": todoID, "capability": "workspace",
+			"prompt": "Follow-up workspace task on standalone readonly todo.",
+		})
+		wsRes := env.svc.Tool(ctx, assistant.ToolCall{
+			Name: "agent_start", MachineID: "server", SessionID: "conv1", Arguments: wsArgs,
+		})
+		if wsRes.IsError {
+			t.Fatalf("agent_start after standalone readonly failed: %s", toolResultText(wsRes))
+		}
+		env.hub.waitStarts(t, 2)
+		s1 := env.hub.startAt(1)
+		if s1["permission_mode"] == proto.ModeBypass {
+			t.Fatalf("agent_start after standalone readonly launch escalated to bypassPermissions: %+v", s1)
+		}
+		if s1["permission_mode"] != string(proto.DriverPermissionModeAcceptEdits) {
+			t.Fatalf("agent_start after standalone readonly launch params = %+v, want permission_mode=acceptEdits", s1)
+		}
+	})
+
+	t.Run("agent_start targeting todo with older readonly plan behind writable plan never inherits bypassPermissions", func(t *testing.T) {
+		ctx := context.Background()
+		env := newRolePermEnv(t, dispatchcap.TierFullAccess, roles, nil)
+		// Start a normal writable plan so the todo has a current writable PlanID assignment, then seed an older
+		// started read-only plan referencing the same todo and clear todoStage (simulating a legacy missing stage marker).
+		env.planAndStart(t, "conv1", map[string]any{
+			"title": "Later writable stage", "readonly": false, "role": "worker",
+			"machine": "box", "cwd": "/code/app", "workspace": "none",
+			"why": "box has the repo", "user_requested": true,
+			"prompt": "Writable stage.", "done_when": []string{"Updated"},
+		})
+		env.hub.waitStarts(t, 1)
+		waitLinkedSession(t, env.svc, env.hub, "rp-sess-1")
+		todoID := firstTodoIDInList(t, env.svc)
+
+		now := time.Now().UTC()
+		oldTasks, _ := json.Marshal([]map[string]any{{
+			"todo_id": todoID, "title": "Old readonly stage", "readonly": true, "capability": "readonly",
+			"machine": "box", "cwd": "/code/app",
+		}})
+		if err := env.st.CreateTaskPlan(ctx, db.TaskPlanRow{
+			ID: "plan_old_ro", Conversation: "conv1", State: "started", Tasks: oldTasks,
+			CreatedAt: now.Add(-2 * time.Hour), UpdatedAt: now.Add(-2 * time.Hour),
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		wsArgs, _ := json.Marshal(map[string]any{
+			"machine": "box", "cwd": "/code/app", "tier": "@dev",
+			"todo_id": todoID, "capability": "workspace",
+			"prompt": "Workspace task on todo with older readonly plan history.",
+		})
+		wsRes := env.svc.Tool(ctx, assistant.ToolCall{
+			Name: "agent_start", MachineID: "server", SessionID: "conv1", Arguments: wsArgs,
+		})
+		if wsRes.IsError {
+			t.Fatalf("agent_start with older readonly plan history failed: %s", toolResultText(wsRes))
+		}
+		env.hub.waitStarts(t, 2)
+		s1 := env.hub.startAt(1)
+		if s1["permission_mode"] == proto.ModeBypass {
+			t.Fatalf("agent_start with older readonly plan history escalated to bypassPermissions: %+v", s1)
+		}
+		if s1["permission_mode"] != string(proto.DriverPermissionModeAcceptEdits) {
+			t.Fatalf("agent_start with older readonly plan history params = %+v, want permission_mode=acceptEdits", s1)
+		}
+	})
+}
+
+func firstTodoIDInList(t *testing.T, svc *assistant.Service) string {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/todos", nil)
+	req.Header.Set(assistantwire.ManagerHeader, "assistant")
+	req.Header.Set(assistantwire.RoleHeader, "full")
+	w := httptest.NewRecorder()
+	svc.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/todos = %d: %s", w.Code, w.Body.String())
+	}
+	var list struct {
+		Todos []struct {
+			ID string `json:"id"`
+		} `json:"todos"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list.Todos) == 0 {
+		t.Fatalf("decode /api/v1/todos (%v): %s", err, w.Body.String())
+	}
+	return list.Todos[0].ID
+}
+
+type failStagesStore struct {
+	*roleBoundaryStore
+	failStages bool
+}
+
+func (s *failStagesStore) Setting(ctx context.Context, key string, dst any) (bool, error) {
+	if s.failStages && key == db.TodoStagesKey {
+		return false, errors.New("injected stage store read failure")
+	}
+	return s.roleBoundaryStore.Setting(ctx, key, dst)
 }

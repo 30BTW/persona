@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchmatch"
 	"github.com/nwverse/persona/server/internal/assistant/task/gates"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
@@ -100,27 +101,9 @@ func (s *Service) takeOver(ctx context.Context, conversation string, t *PlanTask
 		t.Capability = "readonly"
 		return nil
 	}
-	stage := s.todoStages(ctx)[id]
-	readonly := stage.Readonly || stage.ReadonlyOrigin
-	if !readonly && (todo.PlanID != "" || todo.Origin != "") {
-		if plan, at, err := s.currentPlanAssignment(ctx, todo); err == nil {
-			prior := plan.Tasks[at]
-			readonly = taskapp.IsReadonlyTask(prior.Readonly, cmp.Or(prior.StartPermission, prior.Permission), prior.Capability)
-		} else if !errors.Is(err, errTaskNotInPlan) {
-			return err
-		}
-		if !readonly {
-			// A later plan that never started must not hide the read-only assignment that actually ran.
-			if plans, histErr := s.planAssignmentCandidates(ctx, id); histErr == nil {
-				for _, plan := range plans {
-					for _, prior := range plan.Tasks {
-						if prior.TodoID == id && taskapp.IsReadonlyTask(prior.Readonly, cmp.Or(prior.StartPermission, prior.Permission), prior.Capability) {
-							readonly = true
-						}
-					}
-				}
-			}
-		}
+	readonly, roErr := todoHasReadonlyHistory(ctx, s, todo)
+	if roErr != nil {
+		return roErr
 	}
 	why := ""
 	if t.Continues != "" {
@@ -159,6 +142,29 @@ func (s *Service) takeOver(ctx context.Context, conversation string, t *PlanTask
 		s.observeReadonlyGuard(todo, conversation)
 	}
 	return err
+}
+
+func todoHasReadonlyHistory(ctx context.Context, s *Service, todo Todo) (bool, error) {
+	st, stErr := s.readonlyReportStage(ctx, todo.ID)
+	pred, hasPred := s.todoPredecessor(ctx, todo)
+	isRO := func(p PlanTask) bool {
+		return taskapp.IsReadonlyTask(p.Readonly, cmp.Or(p.StartPermission, p.Permission), p.Capability)
+	}
+	return dispatchcap.TodoHasReadonlyHistory(st.Readonly, st.ReadonlyOrigin, stErr, hasPred && pred.executionNeedsApproval(),
+		len(todo.Agents), func(i int) bool {
+			r, ok := s.resolvedLaunchFor(ctx, todo.Agents[i].MachineID, todo.Agents[i].SessionID)
+			return ok && r.Todo == todo.ID && r.Capability == "readonly"
+		}, todo.PlanID != "" || todo.Origin != "",
+		func() (bool, error) {
+			plan, at, err := s.currentPlanAssignment(ctx, todo)
+			return err == nil && plan != nil && at >= 0 && at < len(plan.Tasks) && isRO(plan.Tasks[at]), err
+		}, func(err error) bool { return errors.Is(err, errTaskNotInPlan) },
+		func() (bool, error) {
+			plans, err := s.planAssignmentCandidates(ctx, todo.ID)
+			return slices.ContainsFunc(plans, func(pl *TaskPlan) bool {
+				return slices.ContainsFunc(pl.Tasks, func(p PlanTask) bool { return p.TodoID == todo.ID && isRO(p) })
+			}), err
+		})
 }
 
 func (s *Service) observeReadonlyGuard(todo Todo, caller string) {

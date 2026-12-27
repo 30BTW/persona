@@ -78,7 +78,11 @@ wait_seconds observes ≤50s after dispatch; inline observation JSON has known i
 {{end}}    "capability": {
       "type": "string",
       "enum": ["readonly", "plan", "workspace", "full"],
-      "description": "Omit to inherit global tier; workspace caps edits/cmds (acceptEdits)"
+      "description": "Omit to inherit; narrow: permission_mode=acceptEdits"
+    },
+    "permission_mode": {
+      "type": "string",
+      "enum": ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]
     },
 {{if not .CollaborationRoles}}    "launcher": {
       "type": "string",
@@ -129,7 +133,7 @@ wait_seconds observes ≤50s after dispatch; inline observation JSON has known i
     "effort": {
       "type": "string"
     },
-    "model_aliases": {"type":"object","description":"New Claude Code terminal session only: sonnet_model, haiku_model, opus_model, fable_model, subagent_model → concrete IDs; omitted inherit.","additionalProperties":{"type":"string"}},
+    "model_aliases": {"type":"object","description":"Claude only: sonnet/haiku/opus/fable/subagent_model IDs","additionalProperties":{"type":"string"}},
     "model": {
       "type": "string",
       "description": "id or alias"

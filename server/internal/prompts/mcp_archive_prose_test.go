@@ -64,10 +64,10 @@ func TestDispatchCapabilitySchemaGuidance(t *testing.T) {
 		tool  string
 		wants []string
 	}{
-		{"task_plan", []string{"Omit to inherit global tier", "workspace"}},
-		{"agent_start", []string{"Omit to inherit global tier", "workspace", "acceptEdits"}},
-		{"leader_task_plan", []string{"omit on routine writable tasks to inherit", "workspace", "acceptEdits"}},
-		{"dispatch_start", []string{"omit on routine writable tasks to inherit", "workspace", "acceptEdits"}},
+		{"task_plan", []string{"Omit to inherit", "permission=acceptEdits"}},
+		{"agent_start", []string{"Omit to inherit", "permission_mode=acceptEdits"}},
+		{"leader_task_plan", []string{"omit on routine writable tasks to inherit", "bare workspace inherits Full access", `permission=\"acceptEdits\"`}},
+		{"dispatch_start", []string{"omit on routine writable tasks to inherit", "bare workspace inherits Full access", "acceptEdits"}},
 		{"a2a_send", []string{"omitting both capability and permission_mode defaults to readonly/plan", "full", "workspace", "acceptEdits"}},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {

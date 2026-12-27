@@ -218,3 +218,32 @@ func InheritFullAccessOverBareWorkspace(capability, permission string, readonly 
 	}
 	return ""
 }
+
+// TodoHasReadonlyHistory reports whether a to-do has any read-only stage, linked launch, or plan assignment.
+// Stage or plan-history lookup errors fail closed (readonly=true); non-missing current-plan errors return err.
+func TodoHasReadonlyHistory(stageReadonly, stageOrigin bool, stageErr error, predNeedsApproval bool,
+	agentCount int, agentReadonly func(int) bool, hasPlanScope bool,
+	currentPlan func() (bool, error), isNotInPlan func(error) bool,
+	historyPlans func() (bool, error),
+) (bool, error) {
+	if stageErr != nil || stageReadonly || stageOrigin || predNeedsApproval {
+		return true, nil
+	}
+	for i := range agentCount {
+		if agentReadonly(i) {
+			return true, nil
+		}
+	}
+	if !hasPlanScope {
+		return false, nil
+	}
+	if ro, err := currentPlan(); err == nil {
+		if ro {
+			return true, nil
+		}
+	} else if !isNotInPlan(err) {
+		return true, err
+	}
+	ro, histErr := historyPlans()
+	return ro || histErr != nil, nil
+}

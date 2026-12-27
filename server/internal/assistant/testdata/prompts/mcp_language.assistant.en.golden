@@ -1341,7 +1341,17 @@
             "workspace",
             "full"
           ],
-          "description": "Omit to inherit global tier; workspace caps edits/cmds (acceptEdits)"
+          "description": "Omit to inherit; narrow: permission_mode=acceptEdits"
+        },
+        "permission_mode": {
+          "type": "string",
+          "enum": [
+            "default",
+            "acceptEdits",
+            "plan",
+            "auto",
+            "bypassPermissions"
+          ]
         },
         "launcher": {
           "type": "string",
@@ -1401,7 +1411,7 @@
         },
         "model_aliases": {
           "type": "object",
-          "description": "New Claude Code terminal session only: sonnet_model, haiku_model, opus_model, fable_model, subagent_model → concrete IDs; omitted inherit.",
+          "description": "Claude only: sonnet/haiku/opus/fable/subagent_model IDs",
           "additionalProperties": {
             "type": "string"
           }
@@ -3972,7 +3982,7 @@
                   "workspace",
                   "full"
                 ],
-                "description": "Omit to inherit global tier; workspace=acceptEdits"
+                "description": "Omit to inherit; narrow: permission=acceptEdits"
               },
               "launcher": {
                 "type": "string"

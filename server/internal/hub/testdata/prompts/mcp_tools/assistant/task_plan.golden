@@ -312,7 +312,7 @@
                 "workspace",
                 "full"
               ],
-              "description": "Omit to inherit global tier; workspace=acceptEdits"
+              "description": "Omit to inherit; narrow: permission=acceptEdits"
             },
             "launcher": {
               "type": "string"

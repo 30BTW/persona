@@ -106,7 +106,7 @@
                   "workspace",
                   "full"
                 ],
-                "description": "optional capability ceiling (capped at your own level); omit on routine writable tasks to inherit the global permission tier; workspace narrows to acceptEdits"
+                "description": "optional capability ceiling (capped at your own level); omit on routine writable tasks to inherit global tier (bare workspace inherits Full access; pass permission=\"acceptEdits\" to narrow)"
               },
               "launcher": {
                 "type": "string",
@@ -141,9 +141,10 @@
                 "type": "string",
                 "enum": [
                   "bypassPermissions",
+                  "acceptEdits",
                   "plan"
                 ],
-                "description": "legacy mode; empty: default"
+                "description": "explicit mode; empty: default"
               },
               "multi_issue_report": {
                 "type": "boolean",
