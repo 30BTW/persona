@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 type taskList struct {
@@ -92,8 +93,21 @@ func timeInZone(tz string) (time.Time, error) {
 	return time.Now().In(loc), nil
 }
 
+func isUnsafeDisplayRune(r rune) bool {
+	switch {
+	case r == '\u061C',
+		r == '\u200E', r == '\u200F',
+		r >= '\u202A' && r <= '\u202E',
+		r >= '\u2066' && r <= '\u2069',
+		r == '\u2028', r == '\u2029':
+		return true
+	default:
+		return false
+	}
+}
+
 func validID(id string) error {
-	if id == "" || len(id) > 128 {
+	if id == "" || len(id) > 128 || id == "." || id == ".." {
 		return errors.New("invalid identifier")
 	}
 	for _, r := range id {
@@ -105,10 +119,16 @@ func validID(id string) error {
 }
 
 func validText(text string, limit int, multiline bool) error {
-	if len([]rune(text)) > limit {
+	if !utf8.ValidString(text) {
+		return errors.New("text must be valid UTF-8")
+	}
+	if utf8.RuneCountInString(text) > limit {
 		return errors.New("text exceeds maximum length")
 	}
 	for _, r := range text {
+		if isUnsafeDisplayRune(r) {
+			return errors.New("text contains unsafe formatting characters")
+		}
 		if multiline && (r == '\n' || r == '\r' || r == '\t') {
 			continue
 		}

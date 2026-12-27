@@ -7,14 +7,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
+
+	"github.com/nwverse/persona/sdk/go/ext"
 )
 
 const maxLoopbackCallbackURLLen = 2048
@@ -31,7 +31,7 @@ func validateLoopbackCallbackURL(raw string) error {
 		return errors.New("callback_url too long")
 	}
 	for _, r := range raw {
-		if r <= 0x20 || r == 0x7f || r == '\\' || unicode.IsSpace(r) {
+		if r <= 0x20 || r == 0x7f || r == '\\' || unicode.IsSpace(r) || unicode.IsControl(r) || isUnsafeDisplayRune(r) {
 			return errors.New("callback_url contains forbidden characters")
 		}
 	}
@@ -158,10 +158,10 @@ func (ts *tokenSource) startOAuthWithRedirect(redirectURI string, loopback bool)
 func (ts *tokenSource) exchangeLoopbackCode(ctx context.Context, code, gotState string) error {
 	code = strings.TrimSpace(code)
 	gotState = strings.TrimSpace(gotState)
-	if code == "" || len(code) > 4096 || strings.ContainsAny(code, " \t\r\n") {
+	if code == "" || len(code) > 4096 || !validOAuthTokenValue(code) {
 		return errors.New("回调缺少有效的授权码（code）")
 	}
-	if gotState == "" {
+	if gotState == "" || !validOAuthTokenValue(gotState) {
 		return errInvalidState
 	}
 
@@ -182,6 +182,7 @@ func (ts *tokenSource) exchangeLoopbackCode(ctx context.Context, code, gotState 
 	}
 	// Consume single-use pending session immediately to prevent replay.
 	ts.pending = nil
+	gen := ts.gen
 	clientID := ts.cfg.ClientID
 	clientSecret := ts.cfg.ClientSecret
 	tokenURL := ts.cfg.TokenURL
@@ -189,10 +190,13 @@ func (ts *tokenSource) exchangeLoopbackCode(ctx context.Context, code, gotState 
 	redirectURI := pending.RedirectURI
 	ts.mu.Unlock()
 
-	return ts.exchangeAuthorizationCode(ctx, code, clientID, clientSecret, tokenURL, verifier, redirectURI)
+	return ts.exchangeAuthorizationCode(ctx, gen, code, clientID, clientSecret, tokenURL, verifier, redirectURI)
 }
 
-func (ts *tokenSource) exchangeAuthorizationCode(ctx context.Context, code, clientID, clientSecret, tokenURL, verifier, redirectURI string) error {
+func (ts *tokenSource) exchangeAuthorizationCode(ctx context.Context, gen uint64, code, clientID, clientSecret, tokenURL, verifier, redirectURI string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},
@@ -207,15 +211,30 @@ func (ts *tokenSource) exchangeAuthorizationCode(ctx context.Context, code, clie
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	res, err := ts.http.Do(req)
+	httpClient := ext.CloneNoRedirectClient(ts.http)
+	res, err := httpClient.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return errUnavailable
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20+1))
-	if err != nil || len(body) > 1<<20 {
+	body, err := ext.ReadBounded(res.Body, maxOAuthResponseBody)
+	if errors.Is(err, ext.ErrResponseTooLarge) {
 		return errUnavailable
 	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errUnavailable
+	}
+	if res.StatusCode >= 300 && res.StatusCode < 400 {
+		return errRedirect
+	}
+	secrets := []string{clientSecret}
+	addProxySecretsForURL(&secrets, req.URL)
 	switch res.StatusCode {
 	case http.StatusOK:
 		var parsed struct {
@@ -223,30 +242,40 @@ func (ts *tokenSource) exchangeAuthorizationCode(ctx context.Context, code, clie
 			RefreshToken string `json:"refresh_token"`
 			ExpiresIn    int    `json:"expires_in"`
 		}
-		if err := json.Unmarshal(body, &parsed); err != nil || strings.TrimSpace(parsed.AccessToken) == "" {
+		if err := json.Unmarshal(body, &parsed); err != nil {
+			return errors.New("Google OAuth returned an invalid token response")
+		}
+		at := strings.TrimSpace(parsed.AccessToken)
+		if !validOAuthTokenValue(at) {
 			return errors.New("Google OAuth returned an invalid token response")
 		}
 		rt := strings.TrimSpace(parsed.RefreshToken)
 		if rt == "" {
 			return errors.New("Google OAuth did not return a refresh_token; revoke prior access in your Google account or retry authorization")
 		}
-		ttl := parsed.ExpiresIn
-		if ttl <= 0 {
-			ttl = 3600
+		if !validOAuthTokenValue(rt) {
+			return errors.New("Google OAuth returned an invalid token response")
 		}
+		ttl := clampOAuthExpiresIn(parsed.ExpiresIn)
 		ts.mu.Lock()
+		if ts.gen != gen || ts.cfg.ClientID != clientID || ts.cfg.ClientSecret != clientSecret {
+			ts.mu.Unlock()
+			return errors.New("OAuth session was superseded or disconnected; please retry authorization")
+		}
 		if err := ts.vault.save(rt); err != nil {
 			ts.mu.Unlock()
 			return errors.New("failed to save encrypted OAuth token")
 		}
+		if ts.refreshing != nil {
+			ts.refreshing.cancel()
+			ts.refreshing = nil
+		}
 		ts.cfg.RefreshToken = rt
-		ts.accessToken = strings.TrimSpace(parsed.AccessToken)
-		ts.expiresAt = ts.now().Add(time.Duration(ttl) * time.Second)
+		ts.accessToken = at
+		ts.expiresAt = ts.now().Add(ttl)
 		ts.mu.Unlock()
 		return nil
-	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
-		return parseGoogleOAuthError(res.StatusCode, body, clientSecret)
 	default:
-		return parseGoogleOAuthError(res.StatusCode, body, clientSecret)
+		return parseGoogleOAuthError(res.StatusCode, body, secrets...)
 	}
 }

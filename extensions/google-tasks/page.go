@@ -14,7 +14,10 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
-const maxPageTasks = 100
+const (
+	maxPageTasks = 100
+	maxPageLists = 50
+)
 
 type pageState struct {
 	View       string     `json:"v,omitempty"`
@@ -26,15 +29,122 @@ type pageState struct {
 	Draft      createArgs `json:"d,omitempty"`
 }
 
+func validPageView(v string) bool {
+	switch v {
+	case "", "all", "lists", "today", "overdue", "upcoming", "search":
+		return true
+	default:
+		return false
+	}
+}
+
+func validPageMode(m string) bool {
+	switch m {
+	case "", "list", "setup-personal", "reauth", "create", "review", "detail", "confirm-delete":
+		return true
+	default:
+		return false
+	}
+}
+
+func encodeBoundedState(st pageState) string {
+	if st.Mode != "review" {
+		st.Draft = createArgs{}
+	}
+	encoded := ext.EncodeState(st)
+	if len(encoded) <= wire.StateMost {
+		return encoded
+	}
+	st.Draft = createArgs{}
+	encoded = ext.EncodeState(st)
+	if len(encoded) <= wire.StateMost {
+		return encoded
+	}
+	st.Query = ""
+	encoded = ext.EncodeState(st)
+	if len(encoded) <= wire.StateMost {
+		return encoded
+	}
+	return ext.EncodeState(pageState{View: "all"})
+}
+
+func pageLang(locale string) string {
+	lower := strings.ToLower(strings.TrimSpace(locale))
+	switch {
+	case lower == "", strings.HasPrefix(lower, "zh"):
+		return "zh-Hans"
+	case strings.HasPrefix(lower, "ja"):
+		return "ja"
+	default:
+		return "en"
+	}
+}
+
+func safePageTaskTitle(raw, locale string, limit int) string {
+	s := sanitizeSingleLine(raw)
+	if s == "" {
+		s = untitledLabel(pageLang(locale))
+	}
+	return clipText(s, limit)
+}
+
+func safePageListTitle(raw, locale string, limit int) string {
+	s := sanitizeSingleLine(raw)
+	if s == "" {
+		switch pageLang(locale) {
+		case "zh-Hans":
+			s = "（未命名清单）"
+		case "ja":
+			s = "（無題リスト）"
+		default:
+			s = "(untitled list)"
+		}
+	}
+	return clipText(s, limit)
+}
+
 func (a *app) state(r *ext.UIRequest) (pageState, error) {
-	var st pageState
-	if err := r.DecodeState(&st); err != nil || len([]rune(st.Query)) > 200 || len(st.TaskID) > 128 || len(st.ListID) > 128 || len(st.ActionSeed) > 128 {
+	if r == nil {
+		return pageState{}, errors.New("missing UI request")
+	}
+	if len(r.State) > wire.StateMost {
 		return pageState{}, errors.New("invalid page state")
+	}
+	var st pageState
+	if strings.TrimSpace(r.State) != "" {
+		if err := decodeStrictJSONObject(json.RawMessage(r.State), wire.StateMost, &st); err != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+	}
+	if !validPageView(st.View) || !validPageMode(st.Mode) {
+		return pageState{}, errors.New("invalid page state")
+	}
+	if err := validText(st.Query, 200, false); err != nil {
+		return pageState{}, errors.New("invalid page state")
+	}
+	if st.TaskID != "" {
+		if err := validID(st.TaskID); err != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+	}
+	if st.ListID != "" {
+		if err := validID(st.ListID); err != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+	}
+	if st.ActionSeed != "" && !validActionSeed(st.ActionSeed) {
+		return pageState{}, errors.New("invalid page state")
+	}
+	if st.Mode != "review" {
+		st.Draft = createArgs{}
 	}
 	return st, nil
 }
 
 func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
+	if r == nil {
+		return nil, errors.New("missing UI request")
+	}
 	st, err := a.state(r)
 	if err != nil {
 		st = pageState{}
@@ -43,40 +153,54 @@ func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) 
 }
 
 func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
+	if r == nil {
+		return nil, errors.New("missing UI request")
+	}
 	st, err := a.state(r)
 	if err != nil {
 		return nil, err
 	}
+	cli := a.snapshotClient()
 	t := textsFor(r.Locale)
 	switch r.Action {
 	case "refresh":
 		a.mu.Lock()
-		a.lists, a.listsAt = nil, time.Time{}
-		a.lastErr = nil
+		if a.client == cli {
+			a.lists, a.listsAt = nil, time.Time{}
+			a.lastErr = nil
+		}
 		a.mu.Unlock()
-		st.Mode = "list"
+		st.Mode, st.Draft = "list", createArgs{}
 	case "oauth-setup-personal":
-		st.Mode = "setup-personal"
+		st.Mode, st.Draft = "setup-personal", createArgs{}
 	case "oauth-reauth":
-		if _, err := a.client.auth.startOAuth(); err != nil {
+		if cli == nil || cli.auth == nil {
+			return nil, errNotConfigured
+		}
+		if _, err := cli.auth.startOAuth(); err != nil {
 			return nil, err
 		}
-		st.Mode = "reauth"
+		st.Mode, st.Draft = "reauth", createArgs{}
 		a.notifyAuthAndPage()
 	case "oauth-save-json":
+		if cli == nil || cli.auth == nil {
+			return nil, errNotConfigured
+		}
 		creds, err := parseGoogleClientJSON(r.Values["client_json"])
 		if err != nil {
 			return nil, err
 		}
-		if err := a.client.auth.savePersonalClientJSON(creds); err != nil {
+		if err := cli.auth.savePersonalClientJSON(creds); err != nil {
 			return nil, err
 		}
 		a.mu.Lock()
-		a.lists, a.listsAt = nil, time.Time{}
-		a.lastErr = nil
+		if a.client == cli {
+			a.lists, a.listsAt = nil, time.Time{}
+			a.lastErr = nil
+		}
 		a.mu.Unlock()
-		if !a.client.configured() {
-			if _, err := a.client.auth.startOAuth(); err != nil {
+		if !cli.configured() {
+			if _, err := cli.auth.startOAuth(); err != nil {
 				return nil, err
 			}
 		}
@@ -87,27 +211,37 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 		return &wire.ActionResult{Toast: t.personalSavedToast, View: v}, nil
 	case "oauth-start":
-		if _, err := a.client.auth.startOAuth(); err != nil {
+		if cli == nil || cli.auth == nil {
+			return nil, errNotConfigured
+		}
+		if _, err := cli.auth.startOAuth(); err != nil {
 			return nil, err
 		}
-		if a.client.configured() {
+		if cli.configured() {
 			st.Mode = "reauth"
 		} else {
 			st.Mode = ""
 		}
+		st.Draft = createArgs{}
 		a.notifyAuthAndPage()
 	case "oauth-finish":
-		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		if cli == nil || cli.auth == nil {
+			return nil, errNotConfigured
+		}
+		callCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		if err := a.client.auth.exchangeCode(ctx, r.Values["callback_input"]); err != nil {
+		if err := cli.auth.exchangeCode(callCtx, r.Values["callback_input"]); err != nil {
 			return nil, err
 		}
 		a.mu.Lock()
-		a.lists, a.listsAt = nil, time.Time{}
-		a.lastErr = nil
+		if a.client == cli {
+			a.lists, a.listsAt = nil, time.Time{}
+			a.lastErr = nil
+		}
 		a.mu.Unlock()
-		probeErr := a.client.probeTasksAPI(ctx)
-		a.record(probeErr)
+		a.clearReminderBackoff()
+		probeErr := cli.probeTasksAPI(callCtx)
+		a.recordFor(cli, probeErr)
 		a.notifyAuthAndPage()
 		v, err := a.page(ctx, r, pageState{View: "all"})
 		if err != nil {
@@ -119,12 +253,17 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 		return &wire.ActionResult{Toast: toast, View: v}, nil
 	case "oauth-disconnect":
-		if err := a.client.auth.disconnect(); err != nil {
+		if cli == nil || cli.auth == nil {
+			return nil, errNotConfigured
+		}
+		if err := cli.auth.disconnect(); err != nil {
 			return nil, err
 		}
 		a.mu.Lock()
-		a.lists, a.listsAt = nil, time.Time{}
-		a.lastErr = nil
+		if a.client == cli {
+			a.lists, a.listsAt = nil, time.Time{}
+			a.lastErr = nil
+		}
 		a.mu.Unlock()
 		a.notifyAuthAndPage()
 		v, err := a.page(ctx, r, pageState{})
@@ -133,17 +272,22 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 		return &wire.ActionResult{Toast: t.disconnectedToast, View: v}, nil
 	case "view":
-		st.View, st.Mode, st.TaskID = r.Values["view"], "list", ""
+		viewName := r.Values["view"]
+		if !validPageView(viewName) || viewName == "" {
+			return nil, errors.New("invalid view")
+		}
+		st.View, st.Mode, st.TaskID, st.Draft = viewName, "list", "", createArgs{}
 	case "select-list":
 		if err := validID(r.Values["id"]); err != nil {
 			return nil, err
 		}
-		st.ListID, st.View, st.Mode = r.Values["id"], "lists", "list"
+		st.ListID, st.View, st.Mode, st.Draft = r.Values["id"], "lists", "list", createArgs{}
 	case "search":
-		if len([]rune(r.Values["q"])) > 200 {
-			return nil, errors.New("search query is too long")
+		q := r.Values["q"]
+		if err := validText(q, 200, false); err != nil {
+			return nil, errors.New("search query is invalid or too long")
 		}
-		st.View, st.Query, st.Mode = "search", r.Values["q"], "list"
+		st.View, st.Query, st.Mode, st.Draft = "search", q, "list", createArgs{}
 	case "detail":
 		if err := validID(r.Values["id"]); err != nil {
 			return nil, err
@@ -154,11 +298,11 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			}
 			st.ListID = r.Values["list_id"]
 		}
-		st.TaskID, st.Mode, st.ActionSeed = r.Values["id"], "detail", randomID()
+		st.TaskID, st.Mode, st.ActionSeed, st.Draft = r.Values["id"], "detail", randomID(), createArgs{}
 	case "back":
-		st.Mode, st.TaskID = "list", ""
+		st.Mode, st.TaskID, st.Draft = "list", "", createArgs{}
 	case "create":
-		st.Mode, st.ActionSeed = "create", randomID()
+		st.Mode, st.ActionSeed, st.Draft = "create", randomID(), createArgs{}
 	case "submit-create":
 		draft := createArgs{
 			Title:      r.Values["title"],
@@ -170,27 +314,31 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			return nil, err
 		}
 		st.Draft, st.Mode = draft, "review"
-		if st.ActionSeed == "" {
+		if !validActionSeed(st.ActionSeed) {
 			st.ActionSeed = randomID()
 		}
 		if len(ext.EncodeState(st)) > wire.StateMost {
 			return nil, errors.New("task draft exceeds page state limit")
 		}
 	case "confirm-create":
-		if st.ActionSeed == "" {
+		if !validActionSeed(st.ActionSeed) {
 			return nil, errors.New("the create form expired; reopen it")
+		}
+		if _, _, err := st.Draft.validate(a.defaultListID()); err != nil {
+			return nil, err
 		}
 		raw, _ := json.Marshal(st.Draft)
 		res, err := a.doAction(ctx, "ui-create:"+st.ActionSeed, "gtasks_create", raw)
 		if err != nil {
 			return nil, err
 		}
-		return &wire.ActionResult{Toast: res["text"].(string), Pop: true}, nil
+		toast, _ := res["text"].(string)
+		return &wire.ActionResult{Toast: toast, Pop: true}, nil
 	case "complete", "reopen":
 		if err := validID(st.TaskID); err != nil {
 			return nil, err
 		}
-		if st.ActionSeed == "" {
+		if !validActionSeed(st.ActionSeed) {
 			return nil, errors.New("the task view expired; reopen it")
 		}
 		done := r.Action == "complete"
@@ -199,14 +347,18 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if err != nil {
 			return nil, err
 		}
-		return &wire.ActionResult{Toast: res["text"].(string), Pop: true}, nil
+		toast, _ := res["text"].(string)
+		return &wire.ActionResult{Toast: toast, Pop: true}, nil
 	case "ask-delete":
-		st.Mode = "confirm-delete"
+		if err := validID(st.TaskID); err != nil {
+			return nil, err
+		}
+		st.Mode, st.Draft = "confirm-delete", createArgs{}
 	case "confirm-delete":
 		if err := validID(st.TaskID); err != nil {
 			return nil, err
 		}
-		if st.ActionSeed == "" {
+		if !validActionSeed(st.ActionSeed) {
 			return nil, errors.New("the task view expired; reopen it")
 		}
 		raw, _ := json.Marshal(deleteArgs{TaskID: st.TaskID, TaskListID: st.ListID})
@@ -214,7 +366,8 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if err != nil {
 			return nil, err
 		}
-		return &wire.ActionResult{Toast: res["text"].(string), Pop: true}, nil
+		toast, _ := res["text"].(string)
+		return &wire.ActionResult{Toast: toast, Pop: true}, nil
 	default:
 		return nil, errors.New("unknown action")
 	}
@@ -225,8 +378,8 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	return &wire.ActionResult{View: v}, nil
 }
 
-func (a *app) credModeBadgeText(t uiTexts) string {
-	if a.client.auth.credentialMode() == credModePersonalJSON {
+func credModeBadgeText(cli *client, t uiTexts) string {
+	if cli != nil && cli.auth != nil && cli.auth.credentialMode() == credModePersonalJSON {
 		return t.credModePersonal
 	}
 	return ""
@@ -259,18 +412,25 @@ func (a *app) personalSetupView(t uiTexts, st pageState, canGoBack bool) *wire.V
 	sections = append(sections, wire.Section{
 		Items: []wire.Component{{Type: wire.ComponentText, Text: t.dueDateOnlyNote}},
 	})
-	return &wire.View{Title: t.title, State: ext.EncodeState(st), Sections: sections}
+	return &wire.View{Title: t.title, State: encodeBoundedState(st), Sections: sections}
 }
 
-func (a *app) oauthConnectView(t uiTexts, st pageState, canGoBack bool) *wire.View {
-	authURL := a.client.auth.pendingAuthURL()
+func (a *app) oauthConnectView(cli *client, t uiTexts, st pageState, canGoBack bool) *wire.View {
+	authURL := ""
+	enableURL := googleTasksAPILibraryURL
+	redirectURI := defaultRedirectURI
+	if cli != nil && cli.auth != nil {
+		authURL = cli.auth.pendingAuthURL()
+		enableURL = cli.auth.tasksEnableURL(nil)
+		redirectURI = cli.auth.redirectURI()
+	}
 	headerItems := []wire.Component{
 		{Type: wire.ComponentText, Text: t.connectDesc},
 		{Type: wire.ComponentText, Text: t.enableAPIStepDesc},
-		{Type: wire.ComponentLink, Title: t.enableTasksAPILink, URL: a.client.auth.tasksEnableURL(nil)},
-		{Type: wire.ComponentRow, Title: "Redirect URI", Subtitle: a.client.auth.redirectURI()},
+		{Type: wire.ComponentLink, Title: t.enableTasksAPILink, URL: enableURL},
+		{Type: wire.ComponentRow, Title: "Redirect URI", Subtitle: clipText(sanitizeSingleLine(redirectURI), 300)},
 	}
-	if badge := a.credModeBadgeText(t); badge != "" {
+	if badge := credModeBadgeText(cli, t); badge != "" {
 		headerItems = append(headerItems, wire.Component{Type: wire.ComponentRow, Title: t.credModeLabel, Subtitle: badge})
 	}
 	sections := []wire.Section{
@@ -279,7 +439,7 @@ func (a *app) oauthConnectView(t uiTexts, st pageState, canGoBack bool) *wire.Vi
 			Items: headerItems,
 		},
 	}
-	if authURL == "" {
+	if authURL == "" || !strings.HasPrefix(authURL, "https://") {
 		items := []wire.Component{
 			{Type: wire.ComponentButton, Title: t.genAuthLink, Action: &wire.Action{ID: "oauth-start"}},
 			{Type: wire.ComponentButton, Title: t.personalSwitchBtn, Action: &wire.Action{ID: "oauth-setup-personal"}},
@@ -305,10 +465,10 @@ func (a *app) oauthConnectView(t uiTexts, st pageState, canGoBack bool) *wire.Vi
 	sections = append(sections, wire.Section{
 		Items: []wire.Component{{Type: wire.ComponentText, Text: t.dueDateOnlyNote}},
 	})
-	return &wire.View{Title: t.title, State: ext.EncodeState(st), Sections: sections}
+	return &wire.View{Title: t.title, State: encodeBoundedState(st), Sections: sections}
 }
 
-func (a *app) errorDiagnosticView(t uiTexts, st pageState, err error) *wire.View {
+func (a *app) errorDiagnosticView(cli *client, t uiTexts, st pageState, err error) *wire.View {
 	title := t.errTitleUpstream
 	advice := t.errAdviceUpstream
 	enableURL := ""
@@ -318,7 +478,11 @@ func (a *app) errorDiagnosticView(t uiTexts, st pageState, err error) *wire.View
 	case errors.Is(err, errServiceDisabled):
 		title = t.errTitleServiceDisabled
 		advice = t.errAdviceServiceDisabled
-		enableURL = a.client.auth.tasksEnableURL(err)
+		if cli != nil && cli.auth != nil {
+			enableURL = cli.auth.tasksEnableURL(err)
+		} else {
+			enableURL = googleTasksAPILibraryURL
+		}
 		retryTitle = t.enabledRetryBtn
 	case errors.Is(err, errInsufficientScope):
 		title = t.errTitleInsufficientScope
@@ -328,9 +492,13 @@ func (a *app) errorDiagnosticView(t uiTexts, st pageState, err error) *wire.View
 		advice = t.errAdviceAuthExpired
 	}
 
+	errDetail := ""
+	if err != nil {
+		errDetail = sanitizeErrorText(err.Error())
+	}
 	diagItems := []wire.Component{
 		{Type: wire.ComponentText, Text: advice},
-		{Type: wire.ComponentRow, Title: t.errDetailLabel, Subtitle: clipText(err.Error(), 300)},
+		{Type: wire.ComponentRow, Title: t.errDetailLabel, Subtitle: clipText(errDetail, 300)},
 	}
 	if enableURL != "" {
 		diagItems = append(diagItems, wire.Component{
@@ -350,7 +518,7 @@ func (a *app) errorDiagnosticView(t uiTexts, st pageState, err error) *wire.View
 	footerItems := []wire.Component{
 		{Type: wire.ComponentText, Text: t.dueDateOnlyNote},
 	}
-	if badge := a.credModeBadgeText(t); badge != "" {
+	if badge := credModeBadgeText(cli, t); badge != "" {
 		footerItems = append(footerItems, wire.Component{
 			Type:     wire.ComponentRow,
 			Title:    t.credModeLabel,
@@ -360,7 +528,7 @@ func (a *app) errorDiagnosticView(t uiTexts, st pageState, err error) *wire.View
 
 	return &wire.View{
 		Title: t.title,
-		State: ext.EncodeState(st),
+		State: encodeBoundedState(st),
 		Sections: []wire.Section{
 			{Title: title, Items: diagItems},
 			{Items: actionItems},
@@ -370,29 +538,40 @@ func (a *app) errorDiagnosticView(t uiTexts, st pageState, err error) *wire.View
 }
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
+	cli := a.snapshotClient()
 	t := textsFor(r.Locale)
+	hasCreds := cli != nil && cli.auth != nil && cli.auth.hasClientCredentials()
 	if st.Mode == "setup-personal" {
-		return a.personalSetupView(t, st, a.client.auth.hasClientCredentials()), nil
+		return a.personalSetupView(t, st, hasCreds), nil
 	}
-	if !a.client.auth.hasClientCredentials() {
+	if !hasCreds {
 		return a.personalSetupView(t, st, false), nil
 	}
-	if !a.client.configured() {
-		return a.oauthConnectView(t, st, false), nil
+	if !cli.configured() {
+		return a.oauthConnectView(cli, t, st, false), nil
 	}
 	if st.Mode == "reauth" {
-		return a.oauthConnectView(t, st, true), nil
+		return a.oauthConnectView(cli, t, st, true), nil
 	}
 
-	lists, err := a.cachedLists(ctx)
+	rawLists, err := a.cachedListsFor(ctx, cli)
 	if err != nil {
-		return a.errorDiagnosticView(t, st, err), nil
+		return a.errorDiagnosticView(cli, t, st, err), nil
 	}
-	listNames := map[string]string{}
-	for _, l := range lists {
-		listNames[l.ID] = l.Title
+	lists := make([]taskList, 0, min(len(rawLists), maxPageLists))
+	listNames := make(map[string]string, min(len(rawLists), maxPageLists))
+	for _, l := range rawLists {
+		if validID(l.ID) != nil {
+			continue
+		}
+		if len(lists) >= maxPageLists {
+			break
+		}
+		safeTitle := safePageListTitle(l.Title, r.Locale, 120)
+		lists = append(lists, taskList{ID: l.ID, Title: safeTitle, Updated: l.Updated})
+		listNames[l.ID] = safeTitle
 	}
-	if st.ListID == "" {
+	if st.ListID == "" || validID(st.ListID) != nil {
 		if len(lists) > 0 {
 			st.ListID = lists[0].ID
 		} else {
@@ -404,14 +583,18 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	case "create":
 		return a.createView(t, st, lists), nil
 	case "review":
-		return a.reviewCreateView(t, st, listNames), nil
+		return a.reviewCreateView(t, st, r.Locale, listNames), nil
 	case "detail", "confirm-delete":
-		item, err := a.client.getTask(ctx, st.ListID, st.TaskID)
-		a.record(err)
-		if err != nil {
-			return a.errorDiagnosticView(t, st, err), nil
+		if validID(st.TaskID) != nil {
+			st.Mode, st.TaskID = "list", ""
+		} else {
+			item, err := cli.getTask(ctx, st.ListID, st.TaskID)
+			a.recordFor(cli, err)
+			if err != nil {
+				return a.errorDiagnosticView(cli, t, st, err), nil
+			}
+			return a.detailView(t, st, r.Locale, item, listNames), nil
 		}
-		return a.detailView(t, st, item, listNames), nil
 	}
 
 	switch st.View {
@@ -427,10 +610,10 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 
 	var allItems []task
 	for _, l := range lists {
-		part, err := a.client.listTasks(ctx, l.ID, false, 2)
-		a.record(err)
+		part, err := cli.listTasks(ctx, l.ID, false, 2)
+		a.recordFor(cli, err)
 		if err != nil {
-			return a.errorDiagnosticView(t, st, err), nil
+			return a.errorDiagnosticView(cli, t, st, err), nil
 		}
 		allItems = append(allItems, part...)
 	}
@@ -486,7 +669,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	sections := []wire.Section{
 		{Items: navItems},
 		{Items: []wire.Component{
-			{Type: wire.ComponentField, Kind: "text", Name: "q", Label: t.search, Value: st.Query},
+			{Type: wire.ComponentField, Kind: "text", Name: "q", Label: t.search, Value: clipText(sanitizeSingleLine(st.Query), 200)},
 			{Type: wire.ComponentButton, Title: t.search, Action: &wire.Action{ID: "search", Submit: true}},
 		}},
 	}
@@ -500,7 +683,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			}
 			listBtns = append(listBtns, wire.Component{
 				Type:   wire.ComponentButton,
-				Title:  title,
+				Title:  clipText(title, 128),
 				Action: &wire.Action{ID: "select-list", Values: map[string]string{"id": l.ID}},
 			})
 		}
@@ -511,20 +694,23 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	for _, item := range filtered {
 		subParts := []string{}
 		if name, ok := listNames[item.TaskListID]; ok && name != "" {
-			subParts = append(subParts, name)
+			subParts = append(subParts, clipText(name, 120))
 		}
 		if d := dueDate(item.Due); d != "" {
 			subParts = append(subParts, d)
 		}
-		taskItems = append(taskItems, wire.Component{
+		row := wire.Component{
 			Type:     wire.ComponentRow,
-			Title:    clipText(item.Title, 160),
-			Subtitle: strings.Join(subParts, " · "),
-			Action: &wire.Action{
+			Title:    safePageTaskTitle(item.Title, r.Locale, 160),
+			Subtitle: clipText(strings.Join(subParts, " · "), 240),
+		}
+		if validID(item.ID) == nil && validID(item.TaskListID) == nil {
+			row.Action = &wire.Action{
 				ID:     "detail",
 				Values: map[string]string{"id": item.ID, "list_id": item.TaskListID},
-			},
-		})
+			}
+		}
+		taskItems = append(taskItems, row)
 	}
 	if len(taskItems) == 0 {
 		taskItems = append(taskItems, wire.Component{Type: wire.ComponentEmpty, Title: t.emptyList})
@@ -534,7 +720,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	footerItems := []wire.Component{
 		{Type: wire.ComponentText, Text: t.dueDateOnlyNote},
 	}
-	if badge := a.credModeBadgeText(t); badge != "" {
+	if badge := credModeBadgeText(cli, t); badge != "" {
 		footerItems = append(footerItems, wire.Component{
 			Type:     wire.ComponentRow,
 			Title:    t.credModeLabel,
@@ -549,7 +735,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 
 	return &wire.View{
 		Title:    t.title,
-		State:    ext.EncodeState(st),
+		State:    encodeBoundedState(st),
 		Sections: sections,
 	}, nil
 }
@@ -557,7 +743,10 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 func (a *app) createView(t uiTexts, st pageState, lists []taskList) *wire.View {
 	var choices []wire.Choice
 	for _, l := range lists {
-		choices = append(choices, wire.Choice{Value: l.ID, Title: l.Title})
+		if validID(l.ID) != nil {
+			continue
+		}
+		choices = append(choices, wire.Choice{Value: l.ID, Title: clipText(l.Title, 120)})
 	}
 	items := []wire.Component{
 		{Type: wire.ComponentField, Kind: "text", Name: "title", Label: t.taskTitle},
@@ -566,7 +755,14 @@ func (a *app) createView(t uiTexts, st pageState, lists []taskList) *wire.View {
 	}
 	if len(choices) > 0 {
 		defVal := st.ListID
-		if defVal == "" {
+		matched := false
+		for _, c := range choices {
+			if c.Value == defVal {
+				matched = true
+				break
+			}
+		}
+		if !matched {
 			defVal = choices[0].Value
 		}
 		items = append(items, wire.Component{Type: wire.ComponentField, Kind: "choice", Name: "tasklist_id", Label: t.tasklist, Value: defVal, Choices: choices})
@@ -576,32 +772,35 @@ func (a *app) createView(t uiTexts, st pageState, lists []taskList) *wire.View {
 		wire.Component{Type: wire.ComponentButton, Title: t.review, Action: &wire.Action{ID: "submit-create", Submit: true}},
 		wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}},
 	)
-	return &wire.View{Title: t.create, State: ext.EncodeState(st), Sections: []wire.Section{{Items: items}}}
+	return &wire.View{Title: t.create, State: encodeBoundedState(st), Sections: []wire.Section{{Items: items}}}
 }
 
-func (a *app) reviewCreateView(t uiTexts, st pageState, listNames map[string]string) *wire.View {
+func (a *app) reviewCreateView(t uiTexts, st pageState, locale string, listNames map[string]string) *wire.View {
 	listLabel := st.Draft.TaskListID
+	if listLabel == "" {
+		listLabel = a.defaultListID()
+	}
 	if name, ok := listNames[listLabel]; ok && name != "" {
 		listLabel = name
 	}
 	items := []wire.Component{
-		{Type: wire.ComponentRow, Title: t.taskTitle, Subtitle: st.Draft.Title},
-		{Type: wire.ComponentRow, Title: t.tasklist, Subtitle: listLabel},
+		{Type: wire.ComponentRow, Title: t.taskTitle, Subtitle: safePageTaskTitle(st.Draft.Title, locale, 300)},
+		{Type: wire.ComponentRow, Title: t.tasklist, Subtitle: clipText(sanitizeSingleLine(listLabel), 160)},
 	}
-	if st.Draft.Due != "" {
-		items = append(items, wire.Component{Type: wire.ComponentRow, Title: t.due, Subtitle: st.Draft.Due})
+	if due := sanitizeSingleLine(st.Draft.Due); due != "" {
+		items = append(items, wire.Component{Type: wire.ComponentRow, Title: t.due, Subtitle: clipText(due, 40)})
 	}
-	if st.Draft.Notes != "" {
-		items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(st.Draft.Notes, 1000)})
+	if notes := sanitizeMultiline(st.Draft.Notes); notes != "" {
+		items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(notes, 1000)})
 	}
 	items = append(items,
 		wire.Component{Type: wire.ComponentButton, Title: t.confirm, Action: &wire.Action{ID: "confirm-create"}},
 		wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "create"}},
 	)
-	return &wire.View{Title: t.review, State: ext.EncodeState(st), Sections: []wire.Section{{Items: items}}}
+	return &wire.View{Title: t.review, State: encodeBoundedState(st), Sections: []wire.Section{{Items: items}}}
 }
 
-func (a *app) detailView(t uiTexts, st pageState, item task, listNames map[string]string) *wire.View {
+func (a *app) detailView(t uiTexts, st pageState, locale string, item task, listNames map[string]string) *wire.View {
 	statusText := t.statusOpen
 	if item.Status == "completed" {
 		statusText = t.statusDone
@@ -610,14 +809,15 @@ func (a *app) detailView(t uiTexts, st pageState, item task, listNames map[strin
 	if name, ok := listNames[item.TaskListID]; ok && name != "" {
 		listLabel = name
 	}
+	safeTitle := safePageTaskTitle(item.Title, locale, 200)
 	items := []wire.Component{
-		{Type: wire.ComponentRow, Title: item.Title, Subtitle: statusText + " · " + listLabel},
+		{Type: wire.ComponentRow, Title: safeTitle, Subtitle: clipText(statusText+" · "+sanitizeSingleLine(listLabel), 240)},
 	}
 	if d := dueDate(item.Due); d != "" {
 		items = append(items, wire.Component{Type: wire.ComponentRow, Title: t.due, Subtitle: d})
 	}
-	if strings.TrimSpace(item.Notes) != "" {
-		items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(item.Notes, 2000)})
+	if notes := sanitizeMultiline(item.Notes); notes != "" {
+		items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(notes, 1800)})
 	}
 	if item.Status == "completed" {
 		items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.reopen, Action: &wire.Action{ID: "reopen"}})
@@ -630,7 +830,7 @@ func (a *app) detailView(t uiTexts, st pageState, item task, listNames map[strin
 		items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.del, Action: &wire.Action{ID: "ask-delete"}})
 	}
 	items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}})
-	return &wire.View{Title: clipText(item.Title, 40), State: ext.EncodeState(st), Sections: []wire.Section{{Items: items}}}
+	return &wire.View{Title: clipText(safeTitle, 40), State: encodeBoundedState(st), Sections: []wire.Section{{Items: items}}}
 }
 
 func randomID() string {

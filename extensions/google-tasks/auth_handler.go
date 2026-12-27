@@ -40,9 +40,16 @@ func (a *app) notifyAuthAndPage() {
 // Status implements ext.Auth (auth.status): local state only, fast (<10s).
 func (a *app) Status(_ context.Context) (wire.AuthStatus, error) {
 	a.mu.RLock()
-	ts := a.client.auth
+	cli := a.client
 	lastErr := a.lastErr
 	a.mu.RUnlock()
+	if cli == nil || cli.auth == nil {
+		return wire.AuthStatus{
+			State:   "signed_out",
+			Message: "未配置客户端凭据：点击登录按指引通过 Google Personal 模式粘贴 client_secret_*.json",
+		}, nil
+	}
+	ts := cli.auth
 
 	mode := ts.credentialMode()
 	account := ts.accountLabel()
@@ -201,9 +208,11 @@ func (a *app) stepWithCallback(ctx context.Context, step string, values map[stri
 		}
 	}
 
-	a.mu.RLock()
-	ts := a.client.auth
-	a.mu.RUnlock()
+	cli := a.snapshotClient()
+	if cli == nil || cli.auth == nil {
+		return clientJSONPrompt(errNotConfigured.Error()), nil
+	}
+	ts := cli.auth
 
 	switch step {
 	case "":
@@ -235,8 +244,10 @@ func (a *app) stepWithCallback(ctx context.Context, step string, values map[stri
 			return clientJSONPrompt(err.Error()), nil
 		}
 		a.mu.Lock()
-		a.lists, a.listsAt = nil, time.Time{}
-		a.lastErr = nil
+		if a.client == cli {
+			a.lists, a.listsAt = nil, time.Time{}
+			a.lastErr = nil
+		}
 		a.mu.Unlock()
 		if callbackURL != "" {
 			flow, err := ts.startOAuthWithRedirect(callbackURL, true)
@@ -274,7 +285,7 @@ func (a *app) stepWithCallback(ctx context.Context, step string, values map[stri
 					Error: err.Error(),
 				}, nil
 			}
-			return a.finishAuthorizedAndProbe(callCtx, ts), nil
+			return a.finishAuthorizedAndProbe(callCtx, cli, ts), nil
 		}
 
 		if strings.HasPrefix(input, "{") {
@@ -322,17 +333,20 @@ func (a *app) stepWithCallback(ctx context.Context, step string, values map[stri
 			}
 			return authorizePrompt(authURL, ts.tasksEnableURL(nil), "", err.Error()), nil
 		}
-		return a.finishAuthorizedAndProbe(callCtx, ts), nil
+		return a.finishAuthorizedAndProbe(callCtx, cli, ts), nil
 
 	case authStepEnableAPI:
 		callCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		probeErr := a.client.probeTasksAPI(callCtx)
-		a.record(probeErr)
+		probeErr := cli.probeTasksAPI(callCtx)
+		a.recordFor(cli, probeErr)
 		if probeErr == nil {
 			a.mu.Lock()
-			a.lists, a.listsAt = nil, time.Time{}
+			if a.client == cli {
+				a.lists, a.listsAt = nil, time.Time{}
+			}
 			a.mu.Unlock()
+			a.clearReminderBackoff()
 			a.notifyAuthAndPage()
 			return wire.AuthPrompt{
 				Done:    true,
@@ -351,14 +365,17 @@ func (a *app) stepWithCallback(ctx context.Context, step string, values map[stri
 	}
 }
 
-func (a *app) finishAuthorizedAndProbe(callCtx context.Context, ts *tokenSource) wire.AuthPrompt {
+func (a *app) finishAuthorizedAndProbe(callCtx context.Context, cli *client, ts *tokenSource) wire.AuthPrompt {
 	a.mu.Lock()
-	a.lists, a.listsAt = nil, time.Time{}
-	a.lastErr = nil
+	if a.client == cli {
+		a.lists, a.listsAt = nil, time.Time{}
+		a.lastErr = nil
+	}
 	a.mu.Unlock()
+	a.clearReminderBackoff()
 
-	probeErr := a.client.probeTasksAPI(callCtx)
-	a.record(probeErr)
+	probeErr := cli.probeTasksAPI(callCtx)
+	a.recordFor(cli, probeErr)
 	a.notifyAuthAndPage()
 	if errors.Is(probeErr, errServiceDisabled) {
 		return enableAPIPrompt(ts.tasksEnableURL(probeErr), "")
@@ -371,16 +388,20 @@ func (a *app) finishAuthorizedAndProbe(callCtx context.Context, ts *tokenSource)
 
 // Logout implements ext.Auth (auth.logout).
 func (a *app) Logout(ctx context.Context) (wire.AuthStatus, error) {
-	a.mu.RLock()
-	ts := a.client.auth
-	a.mu.RUnlock()
+	cli := a.snapshotClient()
+	if cli == nil || cli.auth == nil {
+		return a.Status(ctx)
+	}
+	ts := cli.auth
 
 	if err := ts.disconnect(); err != nil {
 		return wire.AuthStatus{}, err
 	}
 	a.mu.Lock()
-	a.lists, a.listsAt = nil, time.Time{}
-	a.lastErr = nil
+	if a.client == cli {
+		a.lists, a.listsAt = nil, time.Time{}
+		a.lastErr = nil
+	}
 	a.mu.Unlock()
 	a.notifyAuthAndPage()
 	return a.Status(ctx)

@@ -29,21 +29,21 @@ type datedTask struct {
 	overdueDays int
 }
 
-// sanitizeSingleLine strips control characters and collapses whitespace so text satisfies
-// Hub routine_facts validation (routineTextOK) and stays readable on one line.
+// sanitizeSingleLine strips control and unsafe directional characters and collapses whitespace
+// so text satisfies Hub routine_facts validation (routineTextOK) and stays readable on one line.
 func sanitizeSingleLine(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	lastSpace := true
 	for _, r := range s {
-		if r == '\r' || r == '\n' || r == '\t' || unicode.IsSpace(r) {
+		if r == '\r' || r == '\n' || r == '\t' || r == '\u2028' || r == '\u2029' || unicode.IsSpace(r) {
 			if !lastSpace {
 				b.WriteByte(' ')
 				lastSpace = true
 			}
 			continue
 		}
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || isUnsafeDisplayRune(r) {
 			continue
 		}
 		b.WriteRune(r)
@@ -52,7 +52,7 @@ func sanitizeSingleLine(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// sanitizeMultiline strips disallowed control characters (including \r) while keeping \n.
+// sanitizeMultiline strips disallowed control and BiDi characters (including \r) while keeping \n.
 func sanitizeMultiline(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -60,15 +60,15 @@ func sanitizeMultiline(s string) string {
 		if r == '\r' {
 			continue
 		}
-		if r == '\n' {
-			b.WriteRune(r)
+		if r == '\n' || r == '\u2028' || r == '\u2029' {
+			b.WriteByte('\n')
 			continue
 		}
 		if r == '\t' {
 			b.WriteByte(' ')
 			continue
 		}
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || isUnsafeDisplayRune(r) {
 			continue
 		}
 		b.WriteRune(r)
@@ -107,23 +107,30 @@ func calendarDaysBetween(fromYYYYMMDD, toYYYYMMDD string) (int, bool) {
 // fetchOpenTasksAcrossLists performs a bounded read-only fetch of open tasks across up to
 // maxTaskListsToScan lists using bounded concurrency so Hub routine deadlines are respected.
 func (a *app) fetchOpenTasksAcrossLists(ctx context.Context, useCache bool) ([]taskList, []task, bool, error) {
+	return a.fetchOpenTasksAcrossListsFor(ctx, a.snapshotClient(), useCache)
+}
+
+func (a *app) fetchOpenTasksAcrossListsFor(ctx context.Context, cli *client, useCache bool) ([]taskList, []task, bool, error) {
+	if cli == nil {
+		return nil, nil, false, errNotConfigured
+	}
 	var (
-		lists []taskList
-		err   error
+		lists     []taskList
+		truncated bool
+		err       error
 	)
 	if useCache {
-		lists, err = a.cachedLists(ctx)
+		lists, err = a.cachedListsFor(ctx, cli)
 	} else {
-		lists, err = a.client.listTaskLists(ctx)
-		a.record(err)
+		lists, truncated, err = cli.listTaskListsWithMore(ctx)
+		a.recordFor(cli, err)
 	}
 	if err != nil {
 		return nil, nil, false, err
 	}
 	if len(lists) == 0 {
-		return nil, nil, false, nil
+		return nil, nil, truncated, nil
 	}
-	truncated := false
 	if len(lists) > maxTaskListsToScan {
 		lists = lists[:maxTaskListsToScan]
 		truncated = true
@@ -135,20 +142,28 @@ func (a *app) fetchOpenTasksAcrossLists(ctx context.Context, useCache bool) ([]t
 		err       error
 	}
 	results := make([]listRes, len(lists))
+	childCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
 	for i, l := range lists {
+		if validID(l.ID) != nil {
+			continue
+		}
 		wg.Add(1)
 		go func(idx int, listID string) {
 			defer wg.Done()
 			select {
 			case sem <- struct{}{}:
 				defer func() { <-sem }()
-			case <-ctx.Done():
-				results[idx].err = ctx.Err()
+			case <-childCtx.Done():
+				results[idx].err = childCtx.Err()
 				return
 			}
-			items, more, lerr := a.client.listTasksWithMore(ctx, listID, false, 2)
+			items, more, lerr := cli.listTasksWithMore(childCtx, listID, false, 2)
+			if lerr != nil {
+				cancel()
+			}
 			results[idx] = listRes{items: items, truncated: more, err: lerr}
 		}(i, l.ID)
 	}
@@ -157,7 +172,7 @@ func (a *app) fetchOpenTasksAcrossLists(ctx context.Context, useCache bool) ([]t
 	var all []task
 	for _, r := range results {
 		if r.err != nil {
-			a.record(r.err)
+			a.recordFor(cli, r.err)
 			return nil, nil, false, r.err
 		}
 		if r.truncated {
@@ -165,7 +180,7 @@ func (a *app) fetchOpenTasksAcrossLists(ctx context.Context, useCache bool) ([]t
 		}
 		all = append(all, r.items...)
 	}
-	a.record(nil)
+	a.recordFor(cli, nil)
 	return lists, all, truncated, nil
 }
 
@@ -198,7 +213,7 @@ func (a *app) collectRoutineFacts(ctx context.Context, req wire.RoutineFactsPara
 		defer cancel()
 	}
 
-	lists, items, _, err := a.fetchOpenTasksAcrossLists(callCtx, true)
+	lists, items, _, err := a.fetchOpenTasksAcrossListsFor(callCtx, cli, true)
 	if err != nil {
 		// Gracefully return empty on auth expiry, Tasks API disabled, or transient API issues
 		// so a routine briefing is never broken.

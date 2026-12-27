@@ -11,7 +11,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -21,8 +20,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/nwverse/persona-extensions/pluginkit"
+	"github.com/nwverse/persona/sdk/go/ext"
 )
 
 var reValidGCPProjectID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{2,62}$`)
@@ -49,6 +50,9 @@ const (
 	googlePersonalSetupURL = "https://console.cloud.google.com/auth/overview/personal?apis=tasks.googleapis.com&clientType=desktop&isAgent=true"
 	tasksScope             = "https://www.googleapis.com/auth/tasks"
 	oauthFlowTTL           = 15 * time.Minute
+	maxOAuthResponseBody   = 1 << 20
+	maxOAuthVaultBytes     = 64 << 10
+	maxOAuthExpiresSeconds = 365 * 24 * 3600
 	tokenVaultAAD          = "persona-google-tasks-oauth-v1"
 	clientVaultAAD         = "persona-google-tasks-client-v1"
 
@@ -101,9 +105,37 @@ type rawGoogleClientBlock struct {
 	TokenURI     string   `json:"token_uri"`
 }
 
+func hasUnsafeURLRune(raw string) bool {
+	return strings.IndexFunc(raw, func(r rune) bool {
+		return r == '\\' || r == '#' || unicode.IsSpace(r) || unicode.IsControl(r) || isUnsafeDisplayRune(r)
+	}) >= 0
+}
+
+func validOAuthTokenValue(tok string) bool {
+	if tok == "" || len(tok) > 8192 {
+		return false
+	}
+	return strings.IndexFunc(tok, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || isUnsafeDisplayRune(r)
+	}) < 0
+}
+
+func clampOAuthExpiresIn(seconds int) time.Duration {
+	if seconds <= 0 {
+		return 3600 * time.Second
+	}
+	if seconds > maxOAuthExpiresSeconds {
+		return maxOAuthExpiresSeconds * time.Second
+	}
+	return time.Duration(seconds) * time.Second
+}
+
 func validateGoogleAuthURI(raw string) error {
+	if hasUnsafeURLRune(raw) {
+		return errors.New("JSON 中的 auth_uri 无效（必须为 Google 官方 https://accounts.google.com OAuth 授权端点）")
+	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" {
 		return errors.New("JSON 中的 auth_uri 无效（必须为 Google 官方 https://accounts.google.com OAuth 授权端点）")
 	}
 	if !strings.EqualFold(u.Host, "accounts.google.com") {
@@ -116,8 +148,11 @@ func validateGoogleAuthURI(raw string) error {
 }
 
 func validateGoogleTokenURI(raw string) error {
+	if hasUnsafeURLRune(raw) {
+		return errors.New("JSON 中的 token_uri 无效（必须为 Google 官方 https://oauth2.googleapis.com/token 端点）")
+	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" {
 		return errors.New("JSON 中的 token_uri 无效（必须为 Google 官方 https://oauth2.googleapis.com/token 端点）")
 	}
 	if !strings.EqualFold(u.Host, "oauth2.googleapis.com") || u.Path != "/token" {
@@ -127,8 +162,11 @@ func validateGoogleTokenURI(raw string) error {
 }
 
 func validateGoogleClientRedirectURI(raw string) error {
+	if hasUnsafeURLRune(raw) {
+		return errors.New("JSON 中的 redirect_uris 仅允许 Google 桌面端本机回环地址（http://localhost、http://127.0.0.1 或 http://[::1]）")
+	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "http" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.Fragment != "" || u.Host == "" {
+	if err != nil || u.Scheme != "http" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" || u.Host == "" || strings.HasSuffix(u.Host, ":") {
 		return errors.New("JSON 中的 redirect_uris 仅允许 Google 桌面端本机回环地址（http://localhost、http://127.0.0.1 或 http://[::1]）")
 	}
 	host := strings.ToLower(u.Hostname())
@@ -137,7 +175,7 @@ func validateGoogleClientRedirectURI(raw string) error {
 	}
 	if port := u.Port(); port != "" {
 		p, perr := strconv.Atoi(port)
-		if perr != nil || p < 1 || p > 65535 {
+		if perr != nil || p < 1 || p > 65535 || strconv.Itoa(p) != port {
 			return errors.New("JSON 中的 redirect_uris 端口号无效")
 		}
 	}
@@ -154,6 +192,9 @@ func parseGoogleClientJSON(raw string) (oauthClientCreds, error) {
 	}
 	if len(trimmed) > 64<<10 {
 		return oauthClientCreds{}, errors.New("粘贴内容过长（超过 64 KiB），请确认仅粘贴 client_secret_*.json 文件原文")
+	}
+	if err := checkStrictJSONObject([]byte(trimmed), maxOAuthVaultBytes, true); err != nil {
+		return oauthClientCreds{}, errors.New("JSON 格式无效：请完整复制 client_secret_*.json 文件内容（以 { 开头、} 结尾）")
 	}
 	var doc struct {
 		Installed *rawGoogleClientBlock `json:"installed"`
@@ -176,13 +217,13 @@ func parseGoogleClientJSON(raw string) (oauthClientCreds, error) {
 	}
 	clientID := strings.TrimSpace(blk.ClientID)
 	clientSecret := strings.TrimSpace(blk.ClientSecret)
-	if clientID == "" {
+	if clientID == "" || !validOAuthTokenValue(clientID) {
 		return oauthClientCreds{}, errors.New("JSON 缺少有效的 client_id 字段，请检查文件是否完整")
 	}
 	if len(clientID) > 256 {
 		return oauthClientCreds{}, errors.New("client_id 长度超出限制，请检查 client_secret_*.json")
 	}
-	if clientSecret == "" {
+	if clientSecret == "" || !validOAuthTokenValue(clientSecret) {
 		return oauthClientCreds{}, errors.New("JSON 缺少有效的 client_secret 字段，请重新从 Google Personal 配置页下载 Desktop 客户端 JSON")
 	}
 	if len(clientSecret) > 512 {
@@ -263,7 +304,10 @@ type encryptedEnvelope struct {
 }
 
 func atomicWriteFile0600(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := ensurePrivateDir(filepath.Dir(path)); err != nil {
+		return err
+	}
+	if err := checkRegularWriteTarget(path); err != nil {
 		return err
 	}
 	return pluginkit.WriteFileAtomic(path, data, 0o600)
@@ -349,8 +393,15 @@ func newClientVault(dataDir string) *clientVault {
 }
 
 func (v *clientVault) ensureMasterKey() ([]byte, error) {
-	if raw, err := os.ReadFile(v.keyPath); err == nil && len(raw) == 32 {
+	raw, err := readRegularFileBounded(v.keyPath, 32)
+	if err == nil && len(raw) == 32 {
 		return raw, nil
+	}
+	if errors.Is(err, errNonRegularFile) {
+		return nil, err
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errFileTooLarge) {
+		return nil, err
 	}
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
@@ -363,7 +414,7 @@ func (v *clientVault) ensureMasterKey() ([]byte, error) {
 }
 
 func (v *clientVault) readMasterKey() ([]byte, error) {
-	raw, err := os.ReadFile(v.keyPath)
+	raw, err := readRegularFileBounded(v.keyPath, 32)
 	if err != nil {
 		return nil, err
 	}
@@ -408,7 +459,7 @@ func (v *clientVault) load() (oauthClientCreds, bool, error) {
 	if v == nil || v.path == "" {
 		return oauthClientCreds{}, false, nil
 	}
-	data, err := os.ReadFile(v.path)
+	data, err := readRegularFileBounded(v.path, maxOAuthVaultBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return oauthClientCreds{}, false, nil
 	}
@@ -431,7 +482,7 @@ func (v *clientVault) load() (oauthClientCreds, bool, error) {
 	}
 	creds.ClientID = strings.TrimSpace(creds.ClientID)
 	creds.ClientSecret = strings.TrimSpace(creds.ClientSecret)
-	if creds.ClientID == "" || creds.ClientSecret == "" {
+	if !validOAuthTokenValue(creds.ClientID) || !validOAuthTokenValue(creds.ClientSecret) {
 		return oauthClientCreds{}, false, errors.New("stored OAuth client credentials are incomplete")
 	}
 	return creds, true, nil
@@ -440,6 +491,9 @@ func (v *clientVault) load() (oauthClientCreds, bool, error) {
 func (v *clientVault) clear() error {
 	if v == nil || v.path == "" {
 		return nil
+	}
+	if err := checkRegularWriteTarget(v.path); err != nil {
+		return err
 	}
 	err := os.Remove(v.path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -497,7 +551,7 @@ func (v *tokenVault) load() (string, error) {
 	if v == nil || v.path == "" || v.clientSecret == "" {
 		return "", nil
 	}
-	data, err := os.ReadFile(v.path)
+	data, err := readRegularFileBounded(v.path, maxOAuthVaultBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
@@ -514,12 +568,19 @@ func (v *tokenVault) load() (string, error) {
 	if err := json.Unmarshal(plaintext, &stored); err != nil {
 		return "", errors.New("stored OAuth token payload is invalid")
 	}
-	return strings.TrimSpace(stored.RefreshToken), nil
+	rt := strings.TrimSpace(stored.RefreshToken)
+	if rt != "" && !validOAuthTokenValue(rt) {
+		return "", errors.New("stored OAuth token payload is invalid")
+	}
+	return rt, nil
 }
 
 func (v *tokenVault) clear() error {
 	if v == nil || v.path == "" {
 		return nil
+	}
+	if err := checkRegularWriteTarget(v.path); err != nil {
+		return err
 	}
 	err := os.Remove(v.path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -528,18 +589,31 @@ func (v *tokenVault) clear() error {
 	return err
 }
 
+type tokenRefresh struct {
+	gen      uint64
+	done     chan struct{}
+	cancel   context.CancelFunc
+	waiters  int
+	token    string
+	err      error
+	panicked bool
+}
+
 type tokenSource struct {
-	mu           sync.Mutex
-	cfg          oauthConfig
-	tokenURLTest string // preserved when tests inject a custom non-default httptest TokenURL
-	vault        *tokenVault
-	clientVault  *clientVault
-	credMode     string
-	http         *http.Client
-	now          func() time.Time
-	accessToken  string
-	expiresAt    time.Time
-	pending      *pendingOAuth
+	mu            sync.Mutex
+	cfg           oauthConfig
+	tokenURLTest  string // preserved when tests inject a custom non-default httptest TokenURL
+	vault         *tokenVault
+	clientVault   *clientVault
+	credMode      string
+	http          *http.Client
+	now           func() time.Time
+	accessToken   string
+	expiresAt     time.Time
+	pending       *pendingOAuth
+	gen           uint64
+	refreshing    *tokenRefresh
+	onRefreshWait func() // optional test hook fired right before waiting on an in-flight refresh
 }
 
 func newTokenSource(cfg oauthConfig, httpClient *http.Client) *tokenSource {
@@ -560,10 +634,9 @@ func newTokenSource(cfg oauthConfig, httpClient *http.Client) *tokenSource {
 		cfg.AuthURL = defaultAuthURL
 	}
 	if httpClient == nil {
-		httpClient = &http.Client{
-			Timeout:       15 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		}
+		httpClient = ext.NewSafeHTTPClient(15 * time.Second)
+	} else {
+		httpClient = ext.CloneNoRedirectClient(httpClient)
 	}
 
 	cVault := newClientVault(cfg.DataDir)
@@ -608,21 +681,15 @@ func newTokenSource(cfg oauthConfig, httpClient *http.Client) *tokenSource {
 
 func (ts *tokenSource) secretValues(extra ...string) []string {
 	ts.mu.Lock()
-	defer ts.mu.Unlock()
 	out := make([]string, 0, 3+len(extra))
-	if ts.cfg.ClientSecret != "" {
-		out = append(out, ts.cfg.ClientSecret)
-	}
-	if ts.cfg.RefreshToken != "" {
-		out = append(out, ts.cfg.RefreshToken)
-	}
-	if ts.accessToken != "" {
-		out = append(out, ts.accessToken)
-	}
+	appendSecretValue(&out, ts.cfg.ClientSecret, ts.cfg.RefreshToken, ts.accessToken)
+	tokenURL := ts.cfg.TokenURL
+	ts.mu.Unlock()
 	for _, s := range extra {
-		if s != "" {
-			out = append(out, s)
-		}
+		appendSecretValue(&out, s)
+	}
+	if u, err := url.Parse(tokenURL); err == nil {
+		addProxySecretsForURL(&out, u)
 	}
 	return out
 }
@@ -679,6 +746,11 @@ func (ts *tokenSource) savePersonalClientJSON(creds oauthClientCreds) error {
 	ts.credMode = credModePersonalJSON
 	ts.vault = newTokenVault(ts.cfg.DataDir, ts.cfg.ClientID, ts.cfg.ClientSecret)
 	if !sameClient {
+		ts.gen++
+		if ts.refreshing != nil {
+			ts.refreshing.cancel()
+			ts.refreshing = nil
+		}
 		ts.pending = nil
 		ts.accessToken = ""
 		ts.expiresAt = time.Time{}
@@ -781,12 +853,15 @@ func parseCallbackInput(raw string) (code, state string, err error) {
 		}
 		code = strings.TrimSpace(q.Get("code"))
 		state = strings.TrimSpace(q.Get("state"))
-		if code == "" {
+		if q.Has("state") && state == "" {
+			return "", "", errInvalidState
+		}
+		if code == "" || !validOAuthTokenValue(code) {
 			return "", "", errors.New("回调 URL 中未找到 code 参数，请确认已完成 Google 授权")
 		}
 		return code, state, nil
 	}
-	if strings.ContainsAny(raw, " \t\r\n") {
+	if !validOAuthTokenValue(raw) {
 		return "", "", errors.New("授权码格式无效，请粘贴完整回调 URL 或单个授权码")
 	}
 	return raw, "", nil
@@ -823,6 +898,7 @@ func (ts *tokenSource) exchangeCode(ctx context.Context, callbackInput string) e
 	}
 	// Consume single-use pending session immediately to prevent replay.
 	ts.pending = nil
+	gen := ts.gen
 	clientID := ts.cfg.ClientID
 	clientSecret := ts.cfg.ClientSecret
 	tokenURL := ts.cfg.TokenURL
@@ -830,7 +906,7 @@ func (ts *tokenSource) exchangeCode(ctx context.Context, callbackInput string) e
 	redirectURI := pending.RedirectURI
 	ts.mu.Unlock()
 
-	return ts.exchangeAuthorizationCode(ctx, code, clientID, clientSecret, tokenURL, verifier, redirectURI)
+	return ts.exchangeAuthorizationCode(ctx, gen, code, clientID, clientSecret, tokenURL, verifier, redirectURI)
 }
 
 // disconnect clears the encrypted token file, in-memory cache, and any pending OAuth flow.
@@ -839,6 +915,11 @@ func (ts *tokenSource) disconnect() error {
 	defer ts.mu.Unlock()
 	if err := ts.vault.clear(); err != nil {
 		return err
+	}
+	ts.gen++
+	if ts.refreshing != nil {
+		ts.refreshing.cancel()
+		ts.refreshing = nil
 	}
 	ts.pending = nil
 	ts.accessToken = ""
@@ -857,57 +938,173 @@ func (ts *tokenSource) invalidate(failedToken string) {
 }
 
 func (ts *tokenSource) token(ctx context.Context) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ts.mu.Lock()
-	defer ts.mu.Unlock()
 	if ts.cfg.ClientID == "" || ts.cfg.ClientSecret == "" {
+		ts.mu.Unlock()
 		return "", errNotConfigured
 	}
 	if ts.cfg.RefreshToken == "" {
+		ts.mu.Unlock()
 		return "", errNotConnected
 	}
 	if ts.accessToken != "" && ts.now().Add(60*time.Second).Before(ts.expiresAt) {
-		return ts.accessToken, nil
+		tok := ts.accessToken
+		ts.mu.Unlock()
+		return tok, nil
 	}
+	if err := ctx.Err(); err != nil {
+		ts.mu.Unlock()
+		return "", err
+	}
+	var flight *tokenRefresh
+	var hook func()
+	if ts.refreshing != nil && ts.refreshing.gen == ts.gen {
+		flight = ts.refreshing
+		flight.waiters++
+		hook = ts.onRefreshWait
+	} else {
+		refreshCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		flight = &tokenRefresh{
+			gen:     ts.gen,
+			done:    make(chan struct{}),
+			cancel:  cancel,
+			waiters: 1,
+		}
+		ts.refreshing = flight
+		clientID := ts.cfg.ClientID
+		clientSecret := ts.cfg.ClientSecret
+		refreshToken := ts.cfg.RefreshToken
+		tokenURL := ts.cfg.TokenURL
+		httpClient := ext.CloneNoRedirectClient(ts.http)
+		go ts.runTokenRefresh(flight, refreshCtx, clientID, clientSecret, refreshToken, tokenURL, httpClient)
+	}
+	ts.mu.Unlock()
+
+	if hook != nil {
+		hook()
+	}
+
+	select {
+	case <-flight.done:
+		if flight.panicked {
+			return "", errUnavailable
+		}
+		return flight.token, flight.err
+	case <-ctx.Done():
+		ts.mu.Lock()
+		flight.waiters--
+		if flight.waiters == 0 {
+			if ts.refreshing == flight {
+				ts.refreshing = nil
+			}
+			flight.cancel()
+		}
+		ts.mu.Unlock()
+		return "", ctx.Err()
+	}
+}
+
+func (ts *tokenSource) runTokenRefresh(
+	flight *tokenRefresh,
+	refreshCtx context.Context,
+	clientID, clientSecret, refreshToken, tokenURL string,
+	httpClient *http.Client,
+) {
+	defer flight.cancel()
+	finished := false
+	defer func() {
+		if r := recover(); r != nil || !finished {
+			ts.mu.Lock()
+			if ts.refreshing == flight {
+				ts.refreshing = nil
+			}
+			flight.panicked = true
+			if !finished {
+				finished = true
+				close(flight.done)
+			}
+			ts.mu.Unlock()
+		}
+	}()
+
+	accessTok, ttl, err := ts.fetchRefreshedToken(refreshCtx, clientID, clientSecret, refreshToken, tokenURL, httpClient)
+
+	ts.mu.Lock()
+	if ts.refreshing == flight {
+		ts.refreshing = nil
+	}
+	if err != nil {
+		flight.err = err
+	} else if ts.gen != flight.gen || ts.cfg.RefreshToken == "" {
+		flight.err = errNotConnected
+	} else {
+		ts.accessToken = accessTok
+		ts.expiresAt = ts.now().Add(ttl)
+		flight.token = accessTok
+	}
+	finished = true
+	close(flight.done)
+	ts.mu.Unlock()
+}
+
+func (ts *tokenSource) fetchRefreshedToken(
+	ctx context.Context,
+	clientID, clientSecret, refreshToken, tokenURL string,
+	httpClient *http.Client,
+) (string, time.Duration, error) {
 	form := url.Values{
-		"client_id":     {ts.cfg.ClientID},
-		"client_secret": {ts.cfg.ClientSecret},
-		"refresh_token": {ts.cfg.RefreshToken},
+		"client_id":     {clientID},
+		"client_secret": {clientSecret},
+		"refresh_token": {refreshToken},
 		"grant_type":    {"refresh_token"},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ts.cfg.TokenURL, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", errUnavailable
+		return "", 0, errUnavailable
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	res, err := ts.http.Do(req)
+	res, err := httpClient.Do(req)
 	if err != nil {
-		return "", errUnavailable
+		if ctx.Err() != nil {
+			return "", 0, ctx.Err()
+		}
+		return "", 0, errUnavailable
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20+1))
-	if err != nil || len(body) > 1<<20 {
-		return "", errUnavailable
+	body, err := ext.ReadBounded(res.Body, maxOAuthResponseBody)
+	if errors.Is(err, ext.ErrResponseTooLarge) {
+		return "", 0, errUnavailable
 	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", 0, ctx.Err()
+		}
+		return "", 0, errUnavailable
+	}
+	if res.StatusCode >= 300 && res.StatusCode < 400 {
+		return "", 0, errRedirect
+	}
+	secrets := []string{clientSecret, refreshToken}
+	addProxySecretsForURL(&secrets, req.URL)
 	switch res.StatusCode {
 	case http.StatusOK:
 		var parsed struct {
 			AccessToken string `json:"access_token"`
 			ExpiresIn   int    `json:"expires_in"`
 		}
-		if err := json.Unmarshal(body, &parsed); err != nil || strings.TrimSpace(parsed.AccessToken) == "" {
-			return "", errors.New("Google OAuth returned an invalid token response")
+		if err := json.Unmarshal(body, &parsed); err != nil {
+			return "", 0, errors.New("Google OAuth returned an invalid token response")
 		}
-		ttl := parsed.ExpiresIn
-		if ttl <= 0 {
-			ttl = 3600
+		tok := strings.TrimSpace(parsed.AccessToken)
+		if !validOAuthTokenValue(tok) {
+			return "", 0, errors.New("Google OAuth returned an invalid token response")
 		}
-		ts.accessToken = strings.TrimSpace(parsed.AccessToken)
-		ts.expiresAt = ts.now().Add(time.Duration(ttl) * time.Second)
-		return ts.accessToken, nil
-	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
-		return "", parseGoogleOAuthError(res.StatusCode, body, ts.cfg.ClientSecret, ts.cfg.RefreshToken, ts.accessToken)
+		return tok, clampOAuthExpiresIn(parsed.ExpiresIn), nil
 	default:
-		return "", parseGoogleOAuthError(res.StatusCode, body, ts.cfg.ClientSecret, ts.cfg.RefreshToken, ts.accessToken)
+		return "", 0, parseGoogleOAuthError(res.StatusCode, body, secrets...)
 	}
 }

@@ -30,6 +30,7 @@ const (
 
 	reminderStateFileName     = "reminder-state.json"
 	reminderStateVersion      = 1
+	maxReminderFile           = 2 << 20
 	maxReminderEntries        = 2000
 	imminentWindowDays        = 2
 	overdueDownshiftDays      = 7
@@ -191,22 +192,25 @@ func openReminderStore(dataDir string) (*reminderStore, error) {
 	if strings.TrimSpace(dataDir) == "" {
 		return newReminderStore(""), nil
 	}
-	if err := os.MkdirAll(dataDir, 0700); err != nil {
+	if err := ensurePrivateDir(dataDir); err != nil {
 		return nil, err
 	}
 	s := newReminderStore(filepath.Join(dataDir, reminderStateFileName))
-	data, err := os.ReadFile(s.path)
+	data, err := readRegularFileBounded(s.path, maxReminderFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
+	}
+	if errors.Is(err, errNonRegularFile) {
+		return nil, errors.New("Google Tasks reminder state path must be a regular file")
 	}
 	if err != nil {
 		return s, nil
 	}
-	if len(data) > 2<<20 {
-		return s, nil
-	}
 	var loaded reminderState
 	if err := json.Unmarshal(data, &loaded); err != nil || loaded.Version != reminderStateVersion {
+		return s, nil
+	}
+	if len(loaded.KnownTasks) > maxReminderEntries || len(loaded.Tasks) > maxReminderEntries {
 		return s, nil
 	}
 	if loaded.KnownTasks == nil {
@@ -223,12 +227,46 @@ func (s *reminderStore) saveLocked() error {
 	if s == nil || s.path == "" {
 		return nil
 	}
+	if err := checkRegularWriteTarget(s.path); err != nil {
+		return errors.New("Google Tasks reminder state path must be a regular file")
+	}
 	s.state.Version = reminderStateVersion
 	data, err := json.Marshal(s.state)
 	if err != nil {
 		return err
 	}
+	if len(data) > maxReminderFile {
+		return errors.New("Google Tasks reminder state exceeds maximum size")
+	}
 	return atomicWriteFile0600(s.path, data)
+}
+
+func (s *reminderStore) clearBackoff() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.BackoffUntil.IsZero() && s.state.NoMainConvBackoff.IsZero() {
+		return
+	}
+	prevBackoff := s.state.BackoffUntil
+	prevNoMain := s.state.NoMainConvBackoff
+	s.state.BackoffUntil = time.Time{}
+	s.state.NoMainConvBackoff = time.Time{}
+	if err := s.saveLocked(); err != nil {
+		s.state.BackoffUntil = prevBackoff
+		s.state.NoMainConvBackoff = prevNoMain
+	}
+}
+
+func (a *app) clearReminderBackoff() {
+	a.mu.RLock()
+	rem := a.reminders
+	a.mu.RUnlock()
+	if rem != nil {
+		rem.clearBackoff()
+	}
 }
 
 func reminderTaskKey(listID, taskID string) string {
@@ -249,16 +287,23 @@ func (s *reminderStore) noteKnownTask(listID, taskID, due string, now time.Time)
 	if s.state.KnownTasks == nil {
 		s.state.KnownTasks = map[string]knownTaskSnapshot{}
 	}
-	if len(s.state.KnownTasks) >= maxReminderEntries {
+	k := reminderTaskKey(listID, taskID)
+	prev, existed := s.state.KnownTasks[k]
+	if !existed && len(s.state.KnownTasks) >= maxReminderEntries {
 		return
 	}
-	k := reminderTaskKey(listID, taskID)
 	s.state.KnownTasks[k] = knownTaskSnapshot{
 		Due:    dueDate(due),
 		SeenAt: now.UTC(),
 	}
 	if s.state.Initialized {
-		_ = s.saveLocked()
+		if err := s.saveLocked(); err != nil {
+			if existed {
+				s.state.KnownTasks[k] = prev
+			} else {
+				delete(s.state.KnownTasks, k)
+			}
+		}
 	}
 }
 
@@ -379,8 +424,11 @@ func (a *app) pollRemindersOnce(ctx context.Context) pollOutcome {
 
 	fetchCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	lists, items, truncated, err := a.fetchOpenTasksAcrossLists(fetchCtx, false)
+	lists, items, truncated, err := a.fetchOpenTasksAcrossListsFor(fetchCtx, cli, false)
 	if err != nil {
+		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+			return pollFetchError
+		}
 		backoff := cfg.Interval
 		switch {
 		case errors.Is(err, errRateLimited):
@@ -389,9 +437,14 @@ func (a *app) pollRemindersOnce(ctx context.Context) pollOutcome {
 			backoff = max(cfg.Interval, 30*time.Minute)
 		}
 		store.mu.Lock()
+		prevBackoff := store.state.BackoffUntil
+		prevLastPoll := store.state.LastPollAt
 		store.state.BackoffUntil = nowUTC.Add(backoff)
 		store.state.LastPollAt = nowUTC
-		_ = store.saveLocked()
+		if serr := store.saveLocked(); serr != nil {
+			store.state.BackoffUntil = prevBackoff
+			store.state.LastPollAt = prevLastPoll
+		}
 		store.mu.Unlock()
 		return pollFetchError
 	}
@@ -808,7 +861,9 @@ func computeEventBackoff(err error, now time.Time, pollInterval time.Duration) (
 }
 
 func (a *app) startReminderLoop(parentCtx context.Context) {
-	a.stopReminderLoop()
+	a.loopMu.Lock()
+	defer a.loopMu.Unlock()
+	a.stopReminderLoopLocked()
 
 	a.mu.RLock()
 	cfg := a.reminderCfg
@@ -843,7 +898,9 @@ func (a *app) startReminderLoop(parentCtx context.Context) {
 // startReminderLoopWithChannel allows deterministic tests to drive the background goroutine
 // without any time.Sleep.
 func (a *app) startReminderLoopWithChannel(parentCtx context.Context, ticks <-chan time.Time, afterTick func(pollOutcome)) {
-	a.stopReminderLoop()
+	a.loopMu.Lock()
+	defer a.loopMu.Unlock()
+	a.stopReminderLoopLocked()
 
 	loopCtx, cancel := context.WithCancel(parentCtx)
 	done := make(chan struct{})
@@ -873,6 +930,12 @@ func (a *app) startReminderLoopWithChannel(parentCtx context.Context, ticks <-ch
 }
 
 func (a *app) stopReminderLoop() {
+	a.loopMu.Lock()
+	defer a.loopMu.Unlock()
+	a.stopReminderLoopLocked()
+}
+
+func (a *app) stopReminderLoopLocked() {
 	a.mu.Lock()
 	cancel := a.pollCancel
 	done := a.pollDone

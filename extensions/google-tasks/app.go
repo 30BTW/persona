@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,7 @@ type hubNotifier interface {
 type app struct {
 	mu              sync.RWMutex
 	pollMu          sync.Mutex
+	loopMu          sync.Mutex
 	client          *client
 	hub             hubNotifier
 	eventHub        assistantEventSender
@@ -57,6 +59,9 @@ func newApp() *app {
 }
 
 func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if in == nil {
+		return nil, &ext.Error{Code: "invalid", Message: "missing initialize parameters"}
+	}
 	a.stopReminderLoop()
 
 	dataDir := in.Info().DataDir
@@ -78,6 +83,8 @@ func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]
 	defList := strings.TrimSpace(cfg.DefaultTaskList)
 	if defList == "" {
 		defList = "@default"
+	} else if err := validID(defList); err != nil {
+		return nil, &ext.Error{Code: "invalid", Message: "invalid default_tasklist configuration"}
 	}
 	remCfg := parseReminderConfig(cfg.ProactiveReminders, cfg.PollIntervalMinutes, cfg.QuietHours)
 
@@ -88,11 +95,13 @@ func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]
 	}, nil)
 
 	a.mu.Lock()
+	prevClient := a.client
 	a.client = newClient(defaultTasksBase, ts)
-	a.hub = hub
 	if hub != nil {
+		a.hub = hub
 		a.eventHub = hub
 	} else {
+		a.hub = nil
 		a.eventHub = nil
 	}
 	a.receipts = store
@@ -101,8 +110,19 @@ func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]
 	a.defaultTaskList = defList
 	a.timezone = in.Hub.Timezone
 	a.lists, a.listsAt = nil, time.Time{}
+	a.lastOK = time.Time{}
 	a.lastErr = nil
 	a.mu.Unlock()
+
+	if prevClient != nil && prevClient.auth != nil {
+		prevClient.auth.mu.Lock()
+		prevClient.auth.gen++
+		if prevClient.auth.refreshing != nil {
+			prevClient.auth.refreshing.cancel()
+			prevClient.auth.refreshing = nil
+		}
+		prevClient.auth.mu.Unlock()
+	}
 
 	if remCfg.Enabled && hub != nil {
 		a.startReminderLoop(ctx)
@@ -110,9 +130,26 @@ func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]
 	return nil, nil
 }
 
+func (a *app) snapshotClient() *client {
+	a.mu.RLock()
+	cli := a.client
+	a.mu.RUnlock()
+	return cli
+}
+
 func (a *app) record(err error) {
+	a.recordFor(nil, err)
+}
+
+func (a *app) recordFor(cli *client, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if cli != nil && a.client != cli {
+		return
+	}
 	if err == nil {
 		a.lastOK, a.lastErr = a.nowTimeLocked(), nil
 	} else {
@@ -131,7 +168,7 @@ func (a *app) status() map[string]any {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	state := "ok"
-	if !a.client.auth.hasClientCredentials() {
+	if a.client == nil || a.client.auth == nil || !a.client.auth.hasClientCredentials() {
 		state = "not_configured"
 	} else if !a.client.configured() {
 		state = "not_signed_in"
@@ -168,19 +205,30 @@ func (a *app) defaultListID() string {
 }
 
 func (a *app) cachedLists(ctx context.Context) ([]taskList, error) {
-	a.mu.RLock()
-	lists, at := a.lists, a.listsAt
-	a.mu.RUnlock()
-	if !at.IsZero() && time.Since(at) < 2*time.Minute && len(lists) > 0 {
-		return lists, nil
+	return a.cachedListsFor(ctx, a.snapshotClient())
+}
+
+func (a *app) cachedListsFor(ctx context.Context, cli *client) ([]taskList, error) {
+	if cli == nil {
+		return nil, errNotConfigured
 	}
-	fresh, err := a.client.listTaskLists(ctx)
-	a.record(err)
+	a.mu.RLock()
+	if a.client == cli && !a.listsAt.IsZero() && a.nowTimeLocked().Sub(a.listsAt) < 2*time.Minute && len(a.lists) > 0 {
+		cached := slices.Clone(a.lists)
+		a.mu.RUnlock()
+		return cached, nil
+	}
+	a.mu.RUnlock()
+
+	fresh, err := cli.listTaskLists(ctx)
+	a.recordFor(cli, err)
 	if err != nil {
 		return nil, err
 	}
 	a.mu.Lock()
-	a.lists, a.listsAt = fresh, time.Now()
+	if a.client == cli {
+		a.lists, a.listsAt = slices.Clone(fresh), a.nowTimeLocked()
+	}
 	a.mu.Unlock()
 	return fresh, nil
 }
@@ -202,7 +250,7 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		RequestID    string          `json:"request_id"`
 	}
 	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
+		if err := decodeEnvelopeJSONObject(raw, maxConnectorParamBytes, &in); err != nil {
 			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 		}
 	}
@@ -234,8 +282,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "actions.describe":
 		return a.describe(in.Name, in.Args)
 	case "actions.do":
-		if len(in.RequestID) == 0 || len(in.RequestID) > 128 || strings.TrimSpace(in.RequestID) == "" {
-			return nil, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
+		if !validReceiptID(in.RequestID) {
+			return nil, errInvalidReceiptID
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
