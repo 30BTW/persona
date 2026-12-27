@@ -153,7 +153,7 @@ func TestInboxModelReadOnlyInvestigationAndSuggestion(t *testing.T) {
 	for _, name := range []string{
 		"agents_list", "task_list", "task_get",
 		"phone_photos_recent", "phone_photo_get", "phone_photos_albums",
-		"phone_photos_contact_sheet", "phone_photos_review_status",
+		"phone_photos_contact_sheet", "phone_photos_review_status", "phone_medications",
 	} {
 		if _, refused := h.Service.inboxModelRefusal(t.Context(), "server", "s1", OriginInbox, name); refused {
 			t.Fatalf("read-only %s investigation was refused", name)

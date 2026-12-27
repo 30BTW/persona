@@ -11,8 +11,8 @@ PhoneToolCatalogTest compares against.
 
 Tools of iOS-only sources (reminders and the iPhone system integrations: shortcuts, home),
 write-only health tools (phone_health_write_sample), the locked-iPhone health snapshot (phone_health_watch), the
-iPhone-only route tool (phone_maps_route), the alarm tools that read alarms back (phone_alarms_list,
-phone_alarm_pause, phone_alarm_resume), the Apple Music library tools (phone_music_create_playlist,
+medications shared from Apple Health (phone_medications), the iPhone-only route tool (phone_maps_route), the alarm
+tools that read alarms back (phone_alarms_list, phone_alarm_pause, phone_alarm_resume), the Apple Music library tools (phone_music_create_playlist,
 phone_music_snapshot), and the iOS-only PhotoKit library triage, mutation, and cleanup review tools
 (phone_photos_albums, phone_photos_contact_sheet, phone_photos_favorite, phone_photos_album_create,
 phone_photos_album_add, phone_photos_album_remove, phone_photos_delete, phone_photos_review_create,
@@ -34,6 +34,8 @@ IOS_ONLY_TOOLS = {
     "phone_health_write_sample",
     # The on-device snapshot of watched types (#13740): the hub never wakes an Android phone, so it has nothing to keep.
     "phone_health_watch",
+    # Medications and doses the user shares one by one from Apple Health (#70), an iOS 26 API; Android has no such tool.
+    "phone_medications",
     # Android's maps tools search with the phone's geocoder and hand directions to the maps app (#4050); it works out no
     # route itself.
     "phone_maps_route",

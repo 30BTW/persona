@@ -1004,6 +1004,9 @@ func TestAutonomyGatesFailClosedHardening(t *testing.T) {
 			t.Fatalf("IsPhoneWriteTool(%q) = true, want false for read-only photos tool", ro)
 		}
 	}
+	if IsPhoneWriteTool("phone_medications") {
+		t.Fatal(`IsPhoneWriteTool("phone_medications") = true, want false for the read-only medications tool`)
+	}
 	for _, rw := range []string{"phone_photos_favorite", "phone_photos_album_create", "phone_photos_album_add", "phone_photos_album_remove", "phone_photos_delete", "phone_photos_review_create"} {
 		if !IsPhoneWriteTool(rw) {
 			t.Fatalf("IsPhoneWriteTool(%q) = false, want true", rw)

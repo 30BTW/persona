@@ -24,6 +24,18 @@
 - **一次次运动（iPhone）**：`phone_workouts_recent` 列最近的运动（类型、时间、时长、距离、消耗、爬升、平均 / 最高心率、配速），可按类型筛；
   `phone_workout_detail` 按 id 读一次运动的每公里分段（不算暂停）和每分钟心率。问「上周那次跑步怎么样」「最近跑得有没有进步」时先查，别凭印象；
   比较只和同一类运动比，样本太少就直说。
+- **Medications (read only)**: `phone_medications` lists the medications the user keeps in the Health app and each logged dose (last 30 days and taken doses
+  by default; `include_skipped` adds skipped doses, unanswered reminders and reminders the phone never delivered). For questions such as whether a dose was taken this week, call it before answering.
+  Use `include_skipped` for missed doses. A missing record does not mean a dose was missed, because the user may not have logged it, so do not conclude that for them.
+  `reminder_not_sent` means the system did not deliver the reminder: the user was not reminded, and it says nothing about whether they took the dose.
+  This tool is listed only for an iPhone with iOS 26 or later, and only while Apple Health is on for Persona. If it is not in the list, look for `phone_health_summary`.
+  If that one is not listed either, Apple Health may be off: ask the user to turn it on in 设置 › 设备与 Persona 服务器 › 这台 iPhone (in English: Settings › Devices & Persona Server › This iPhone).
+  If it is listed, Apple Health is on and this phone cannot read medications: say it takes an iPhone with iOS 26 or later and an up-to-date Persona, and do not send them to Settings.
+  It shows only the medications the user chose to share. When none come back, ask them to open 设置 › 通用与功能 › 健康 and tap
+  「选择要共享的药物」 (in English: Settings › General & Features › Health › Choose Medications to Share).
+  iOS shows that list only until the user taps Allow or Don't Allow. If nothing opens, or to change the choice, they go to the iPhone's 设置 › 隐私与安全性 › 健康 › Persona › 用药
+  (Settings › Privacy & Security › Health › Persona › Medications). You cannot log or change doses.
+  To compare doses with weight or sleep, call `phone_health_summary` as well and match the two by date.
 - **其他数据**：体重、睡眠用 `phone_health_write_sample`，手机上确认后写进「健康」。
 - **提醒**：吃药、复查用 `phone_reminders_create`（手机上确认）；到点回来看看用 `schedule_followup`。
 - **体检报告、化验单**：用户在「健康」页上传的文件（PDF 或图片）存在 `/home/me/.persona/health/reports/`，原件一直留着，消息里带着它的路径。

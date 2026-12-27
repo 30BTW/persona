@@ -106699,6 +106699,98 @@
         }
       }
     },
+    "Choose Medications to Share": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Medications to Share"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有する薬を選択"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择要共享的药物"
+          }
+        }
+      }
+    },
+    "Couldn't open the medication list in Health": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't open the medication list in Health"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ヘルスケアの薬のリストを開けませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没能打开健康里的药物列表"
+          }
+        }
+      }
+    },
+    "If you didn't see the list, follow the path under the button to change what you share.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If you didn't see the list, follow the path under the button to change what you share."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一覧が表示されなかった場合は、ボタンの下に書かれた場所を開いて、共有する薬を変更してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如果没看到列表，请按按钮下方写的路径去改共享哪些药物。"
+          }
+        }
+      }
+    },
+    "Read only. iOS lists the medications you keep in Health and you pick them one by one. Persona can then read those medications and the doses you log for them to answer you or handle things for you, such as sorting your Inbox. iOS shows the list only until you tap Allow or Don't Allow. To change it later, open iOS Settings › Privacy & Security › Health › Persona › Medications.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read only. iOS lists the medications you keep in Health and you pick them one by one. Persona can then read those medications and the doses you log for them to answer you or handle things for you, such as sorting your Inbox. iOS shows the list only until you tap Allow or Don't Allow. To change it later, open iOS Settings › Privacy & Security › Health › Persona › Medications."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読み取り専用です。ヘルスケアに登録した薬を iOS が一覧で表示し、1つずつ選べます。選んだ薬とその服用記録は、質問に答えるときや、受信トレイの整理などの作業をするときに Persona が読み取れます。一度答えると、許可してもしなくても、iOS はこの一覧を表示しなくなります。変更するには、iOS の「設定 › プライバシーとセキュリティ › ヘルスケア › Persona › 服薬」を開いてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只读。iOS 会列出你在健康里添加的药物，由你逐个选择。Persona 可以读取这些药物和你记的服药记录，用来回答你或替你处理事情，比如整理收件箱。你点过允许或不允许之后，iOS 不再弹出这个列表，要改请打开 iOS 设置 › 隐私与安全性 › 健康 › Persona › 用药。"
+          }
+        }
+      }
+    },
     "Goals, allergies, medications and more noted in health chats appear here.": {
       "localizations": {
         "en": {

@@ -60,7 +60,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Persona asks for Face ID before it types a Mac's remembered password on that Mac's lock screen, when you tap One-Tap Unlock on the Mac's page. Persona also uses Face ID when an extension action asks you to verify your identity.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Persona can read health summaries when you ask, for example how many steps you walked this week or how long you slept last night. With rolling recording on, Persona also checks heart rate, HRV, steps, workouts and the moods you log, on your iPhone only, to keep the minutes around them. The Health home and widgets show Activity rings, steps and sleep.</string>
+	<string>Persona can read health summaries, and the medications you choose to share with the doses you logged, to answer you or handle things for you, for example how many steps you walked this week or whether you took a dose. With rolling recording on, Persona also checks heart rate, HRV, steps, workouts and the moods you log, on your iPhone only, to keep the minutes around them. The Health home and widgets show Activity rings, steps and sleep.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Persona saves individual health samples after you confirm them on your iPhone. When you turn on sync, Persona also automatically writes your water and protein records to Apple Health on this iPhone.</string>
 	<key>NSHomeKitUsageDescription</key>

@@ -9,6 +9,7 @@ struct WorkoutReportSettingsView: View {
         SettingsForm {
             HealthIntakeSyncSettings()
             HealthOfflineCacheSettings()
+            MedicationSharingSettings()
             ModuleViews(place: .healthSettings)
             Section {
                 SettingsSwitchRow(title: String(localized: "Automatic workout reports"),
@@ -39,6 +40,47 @@ struct WorkoutReportSettingsView: View {
         }
         .themedPage()
         .detailTitle(String(localized: "Health"))
+    }
+}
+
+/// Which of the medications kept in Health Persona may read (#70). They are shared one by one in a system list that needs the
+/// app on screen, so a button opens it (a tool cannot). It follows the Apple Health switch, whose tools include
+/// `phone_medications`; an iPad has neither the tool nor the button.
+private struct MedicationSharingSettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var choosing = false
+
+    var body: some View {
+        if MedicationAccess.isSupported, !model.isDemo, PhoneDataSource.health.isActive {
+            Section {
+                Button {
+                    Task { await choose() }
+                } label: {
+                    SettingsRow(title: String(localized: "Choose Medications to Share"), symbol: Theme.Icon.medications, tint: Theme.accent)
+                }
+                .modifier(SettingsButtonLook())
+                .disabled(choosing)
+                .accessibilityIdentifier("settings.health.medications")
+                .bareListRow()
+            } footer: {
+                Text("Read only. iOS lists the medications you keep in Health and you pick them one by one. Persona can then read those medications and the doses you log for them to answer you or handle things for you, such as sorting your Inbox. iOS shows the list only until you tap Allow or Don't Allow. To change it later, open iOS Settings › Privacy & Security › Health › Persona › Medications.")
+            }
+        }
+    }
+
+    /// The system's list of medications to share (`MedicationAccess.chooseShared`): closing it is no error. Once the user has
+    /// answered it, iOS shows nothing, so the page says where to change it.
+    private func choose() async {
+        choosing = true
+        defer { choosing = false }
+        do {
+            guard try await MedicationAccess.chooseShared() == .notShown else { return }
+            model.toast = Toast(String(localized: "If you didn't see the list, follow the path under the button to change what you share."), duration: .seconds(6))
+        } catch where MedicationAccess.wasCancelled(error) {
+            return
+        } catch {
+            model.toast = Toast(String(localized: "Couldn't open the medication list in Health"), style: .error)
+        }
     }
 }
 #endif

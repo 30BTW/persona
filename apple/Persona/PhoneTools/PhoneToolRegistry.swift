@@ -88,8 +88,8 @@ enum PhoneToolRegistry {
     /// A Mac has HealthKit's API but no health data: no health tools there.
     private static var healthTools: [PhoneTool] {
         #if os(iOS)
-        // The generic type, sample, source, access and watch tools (#13740) are iPhone only.
-        HealthTool.tools + WorkoutTool.tools + HealthRecords.tools
+        // The generic type, sample, source, access and watch tools (#13740) and the medications (#70) are iPhone only.
+        HealthTool.tools + WorkoutTool.tools + HealthRecords.tools + MedicationTool.tools
         #elseif os(visionOS)
         HealthTool.tools + WorkoutTool.tools
         #else

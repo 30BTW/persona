@@ -4003,3 +4003,21 @@ When the assistant that keeps the public layout goes away, `features_changed` (o
 lists none of its `ui_placements_*` features. `UIPlacementReader` must not take that as a different view: it keeps the last
 layout on screen, read-only, and compares the view again when the owner is back. Test it with every placement feature, not
 only `ui_placements_v1`: with that one alone nothing about the view changes, and the reset does not show.
+
+## Medications are read per object (#70)
+
+`HKUserAnnotatedMedicationType` and `HKMedicationDoseEventType` never go into `requestAuthorization(toShare:read:)`, however
+convenient `HealthTool.readTypes` looks. HealthKit raises an Objective-C exception ("Authorization to read the following types is
+disallowed") that Swift cannot catch, and the app exits. `PhoneToolsTests.medicationTypesNeverGoInTheBatchAuthorization` pins this.
+
+- The async form of `requestPerObjectReadAuthorization` throws when the user closes the list without choosing, because the completion
+  reports `success: false` with no error. Use the handler form and throw only when an error comes back.
+- Its header and Apple's page say the user is always prompted again. In the iOS 27.2 simulator they are not once they have
+  answered the list, Allow or Don't Allow alike: the handler gets `success: true`, no error, 3 to 5 ms after the call, and no list
+  appears. An iPhone with iOS 27.2.1 also showed no list, and success came within a second. A button that only calls it looks dead from
+  then on. Tell the two apart by the time taken, and name the way in iOS Settings. An empty simulator hides this, because with no
+  medications in Health the (empty) list does come up every time: add one in the simulator's Health app first.
+- An app cannot create `HKUserAnnotatedMedication` or `HKMedicationDoseEvent` objects. The tool reads them through a small store protocol
+  and its tests use a fake, so check the real queries on a device.
+- `HKHealthConceptIdentifier` has no text form. A dose finds its medication by the identifier object, and the tool's `id` is a hash
+  of its secure-coded archive.

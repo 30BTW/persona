@@ -56,7 +56,7 @@ Each call goes to one of them (`callPhoneWithWait` in `server/internal/hub/hub.g
   connected, the hub neither lists nor calls them. Installing or claiming the Health extension is not required
   (`docs/architecture/core-and-modules.md`, "Health").
 - **Health and workout tools prefer iOS and skip iPadOS**: HealthKit tools (`phone_health_*`, `phone_workouts_*`,
-  `phone_workout_*`) skip `iPadOS` devices (identified from `client_hello.os.name`, saved `hub.client_apps`, or push
+  `phone_workout_*`, `phone_medications`) skip `iPadOS` devices (identified from `client_hello.os.name`, saved `hub.client_apps`, or push
   device kind) and prefer `iOS` (iPhone) devices for both live routing and silent-push wake (`phone_health_route.go`).
   When a paired iPhone is offline or fails to wake while an iPad stays connected, the hub reports the iPhone's
   offline/wake failure instead of falling back to the connected iPad's `tools/phone_tool_not_offered.md`. When only an
@@ -137,6 +137,7 @@ See `docs/android/android.md` ("App shell and direct page entry," the Integratio
 | `phone_health_sources {type?, days?}` | Health (read) | No | The apps (bundle id / package) and, for one type, the devices that saved health data |
 | `phone_health_request_access {types}` | Health (asks) | No (system sheet) | Asks read access for the types not asked yet; needs Persona on screen, else `status: needs_foreground` |
 | `phone_health_watch {types, stop?}` | Health (read) | No | iPhone only. Keeps an on-device snapshot of these types current (observer queries, background delivery), so locked-phone calls still answer |
+| `phone_medications {days?, include_skipped?}` | Health (read), plus the medications the user shares | No | iPhone with iOS 26 or later only. The medications shared with Persona (id, name, form, has_schedule, archived) and the doses logged in the last `days` days (default 30, max 365, today counts as one), newest first. Only taken doses unless `include_skipped`; at most the 200 newest. See "Medications" below |
 | `phone_photos_recent {limit?, offset?, days?, screenshots_only?, album_id?, media_type?, favorites_only?, from?, to?, include_size?}` | Photos (read) | No | Recent photo/video metadata (newest first) with date window (`from`/`to`), media type, screenshot/favorite, and album filters, optional `include_size` (`file_bytes`), and offset pagination: local id, time, type, dimensions, screenshot/favorite flags, duration, latitude/longitude |
 | `phone_photo_get {id, max_size?}` | Photos (read) | No | Returns the JPEG image itself (default longest edge 1280, quality 0.7) + metadata; for videos, extracts a JPEG poster frame |
 | `phone_photos_albums {}` | Photos (read) | No | Lists user Photo Library albums and key smart albums (Favorites, Screenshots, Videos, Recently Added) with id, title, kind, and asset count |
@@ -222,6 +223,35 @@ reports share.
 
 For the iPhone acceptance steps using 薄荷健康, see `docs/assistant/health.md` ("How to verify").
 
+### Medications
+
+`phone_medications` (#70, `MedicationTool.swift`) reads the medications kept in the Health app's Medications and the doses logged
+there. It needs an iPhone with iOS 26. On an older system, an iPad or Vision Pro the tool is not offered and Settings shows no button:
+medications have to be picked on the iPhone's Settings › Health page, which Vision Pro does not have, and the hub never sends Health calls to an iPad.
+
+- **Fields**: a dose has medication_id, name, time, status (`taken`, and with `include_skipped` also `skipped`, `no_response`
+  and `reminder_not_sent`), kind (`scheduled` / `as_needed`), scheduled_time, dose, scheduled_dose and unit. `doses_total` says how many doses there were
+  and `truncated` marks a list cut at 200. Snoozed and cleared entries are never reported.
+- **Statuses**: `no_response` is a reminder nobody answered. `reminder_not_sent` is a reminder the system did not deliver, because of the
+  user's notification restrictions or a delivery problem: the user was not reminded, and it does not say whether the dose was taken.
+- **Permission**: medications are shared one by one. Settings › General & Features › Health (`WorkoutReportSettingsView.swift`)
+  shows **Choose Medications to Share** while Apple Health is on in Settings › Devices & Persona Server › This iPhone. It calls `requestPerObjectReadAuthorization(for: .userAnnotatedMedicationType(), predicate: nil)`,
+  and iOS shows its list of the user's medications. The doses of a shared medication come with it. The list
+  needs the app on screen, so a tool call cannot open it: with nothing shared the tool returns empty lists and a `note` that says where to share.
+- **Changing the choice**: Apple documents the list as shown on every request, but on iOS 27.2 it comes up only until the user has tapped
+  Allow or Don't Allow. After that the request succeeds within milliseconds and shows nothing, even when every medication was turned
+  off again. For a medication added later, the last step of adding it in Health asks whether to share it with Persona. Everything else is
+  changed in iOS Settings › Privacy & Security › Health › Persona › Medications, which the button's footer says. A success that comes back in
+  under a second is taken as "no list was shown" (`MedicationAccess.answer`), and the page then points to that path. Someone who closes the
+  list that fast sees the same message, so it says "If you didn't see the list".
+- **Who reads them**: any chat or Agent that has the phone tools, and Inbox investigations (`inboxReadOnlyPhoneTools`), so no text may promise that
+  they are read only when the user asks.
+- **Never in a batch request**: `HKUserAnnotatedMedicationType` and `HKMedicationDoseEventType` must stay out of `HealthTool.readTypes`,
+  `HealthCatalog` and every `requestAuthorization(toShare:read:)`. HealthKit raises an Objective-C exception there, which Swift cannot
+  catch, and the app exits (`PhoneToolsTests.medicationTypesNeverGoInTheBatchAuthorization`).
+- **Read only**: an app cannot create these objects, and iOS never says which medications were refused.
+- **Locked phone**: there is no on-device snapshot of doses, so the tool answers a `device_locked` error.
+
 ### Every health type, sample by sample (#13740)
 
 `phone_health_summary` stays for daily totals of twelve metrics. Five more tools reach every type the phone's health store has:
@@ -306,9 +336,9 @@ The circle on the map follows the reminder's radius. Delete from the list (swipe
 Tools by platform:
 
 - **iOS**: everything above except `phone_notifications_list`. The Home tools only in a build with the HomeKit capability ("iPhone system integrations" below).
-- **Mac** (`PersonaMac`): no health tools (Mac has no health data, `PhoneToolRegistry.healthTools`) and none of the iPhone system integrations
-  (alarms, messages, calls, shortcuts, media, home, Maps' nearby search and navigation); otherwise the same as iOS. Vision Pro: the same as the Mac plus health.
-- **Android**: adds `phone_notifications_list`; supports the calendar / contact write tools, `phone_call_start`, `phone_location_search`, `phone_maps_search_nearby`, `phone_maps_navigate`, `phone_messages_compose`, `phone_alarm_create`, `phone_timer_start`, `phone_alarm_cancel`, `phone_media_play`, `phone_media_control` and `phone_media_open`, but no reminder tools, `phone_health_write_sample`, `phone_health_watch`, `phone_maps_route`, `phone_alarms_list`, `phone_alarm_pause`, `phone_alarm_resume`, `phone_music_create_playlist`, `phone_music_snapshot`, shortcuts or home tools. Calls accept only `kind: phone`, use a foreground `ACTION_DIAL` handoff and return `handed_to_android`; FaceTime kinds fail as unsupported. The maps tools use the Location switch and permission, ask nothing first (as on iOS), and only `phone_maps_navigate` needs Persona on screen (`phone_maps_search_nearby` too when it searches around the current fix). Messages has its own switch (off by default) and opens the messages app with `ACTION_SENDTO` while Persona is on screen; the user sends there. Alarms and timers have their own switch (off by default), ask on Persona's card and then hand the alarm or timer to the clock app with `AlarmClock` intents while Persona is on screen; Android cannot read the clock's alarms back, so there is nothing to list, pause or resume. Music has its own switch (off by default): play and control go to the app holding the active media session and need notification access (the listener remote screen control declares), the Spotify / YouTube links need Persona on screen, and none asks first.
+- **Mac** (`PersonaMac`): no health tools, medications included (Mac has no health data, `PhoneToolRegistry.healthTools`) and none of the iPhone system integrations
+  (alarms, messages, calls, shortcuts, media, home, Maps' nearby search and navigation); otherwise the same as iOS. Vision Pro: the same as the Mac plus health, without `phone_medications`.
+- **Android**: adds `phone_notifications_list`; supports the calendar / contact write tools, `phone_call_start`, `phone_location_search`, `phone_maps_search_nearby`, `phone_maps_navigate`, `phone_messages_compose`, `phone_alarm_create`, `phone_timer_start`, `phone_alarm_cancel`, `phone_media_play`, `phone_media_control` and `phone_media_open`, but no reminder tools, `phone_health_write_sample`, `phone_health_watch`, `phone_medications`, `phone_maps_route`, `phone_alarms_list`, `phone_alarm_pause`, `phone_alarm_resume`, `phone_music_create_playlist`, `phone_music_snapshot`, shortcuts or home tools. Calls accept only `kind: phone`, use a foreground `ACTION_DIAL` handoff and return `handed_to_android`; FaceTime kinds fail as unsupported. The maps tools use the Location switch and permission, ask nothing first (as on iOS), and only `phone_maps_navigate` needs Persona on screen (`phone_maps_search_nearby` too when it searches around the current fix). Messages has its own switch (off by default) and opens the messages app with `ACTION_SENDTO` while Persona is on screen; the user sends there. Alarms and timers have their own switch (off by default), ask on Persona's card and then hand the alarm or timer to the clock app with `AlarmClock` intents while Persona is on screen; Android cannot read the clock's alarms back, so there is nothing to list, pause or resume. Music has its own switch (off by default): play and control go to the app holding the active media session and need notification access (the listener remote screen control declares), the Spotify / YouTube links need Persona on screen, and none asks first.
   `phone_location_current` is available only while the app is in the foreground. `scripts/assets/export_ios_phone_tools.py` leaves the unsupported tools out of the Android fixture
   (`IOS_ONLY`, `IOS_ONLY_TOOLS`).
 
@@ -519,7 +549,7 @@ actual use of a tool (#7659).
 | Calendar | `NSCalendarsFullAccessUsageDescription` | iOS 17+ `requestFullAccessToEvents()` |
 | Reminders | `NSRemindersFullAccessUsageDescription` | iOS 17+ `requestFullAccessToReminders()` |
 | Location | `NSLocationWhenInUseUsageDescription`, `NSLocationAlwaysAndWhenInUseUsageDescription` | `requestWhenInUseAuthorization()`; Always with `requestAlwaysAuthorization()`, only after the owner taps Allow (below) |
-| Health | `NSHealthShareUsageDescription`, `NSHealthUpdateUsageDescription` (+ entitlement) | `requestAuthorization(toShare: five write types, read: …)` |
+| Health | `NSHealthShareUsageDescription`, `NSHealthUpdateUsageDescription` (+ entitlement) | `requestAuthorization(toShare: five write types, read: …)`; medications one by one with `requestPerObjectReadAuthorization` (see "Medications") |
 | Photos | `NSPhotoLibraryUsageDescription` | `.readWrite`, possibly limited (only user-selected photos are readable) |
 | Notifications | None (runtime authorization) | `requestAuthorization([.alert, .sound, .badge])` |
 | Alarms | `NSAlarmKitUsageDescription` | `AlarmManager.shared.requestAuthorization()` |
@@ -593,7 +623,7 @@ push-woken read usually fails. With Always it works (#13200, `apple/Persona/Phon
 - **Location outside the foreground needs Always**: with While Using, a push-woken `phone_location_current` usually gets no fix. Always is asked only after the owner agrees ("Location when Persona isn't open").
 - **Clipboard reads trigger a system prompt**: when reading content copied in another app, iOS asks "Allow Paste?" and the user must allow it.
 - **`phone_health_summary` aggregates by day**: steps/energy are totals, heart rate is daily average/minimum/maximum, and sleep is daily time asleep
-  (the `asleep` types, excluding "In Bed"). Individual samples come from `phone_health_samples` (#13740).
+  (the `asleep` types, excluding "In Bed"). Individual samples come from `phone_health_samples` (#13740), each logged dose from `phone_medications`.
 - **Photos access may be limited**: if the user grants only selected photos, `phone_photos_recent` returns only those.
 - **Notifications can be sent only when the app has execution time**: delayed notifications are scheduled by the system and arrive on time, but the call itself must succeed, meaning the app is connected to the hub or can be woken.
 - Returned content (including mail/photo metadata) enters Claude's context and is therefore given to the model for processing.

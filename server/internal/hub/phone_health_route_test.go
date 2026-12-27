@@ -58,7 +58,7 @@ func seedDeviceOS(h *Hub, credential, osName string) {
 	h.clientOS[credential] = osName
 }
 func TestHealthToolRoutesToIOSAndSkipsMoreRecentIPadOS(t *testing.T) {
-	for _, tool := range []string{"phone_health_summary", "phone_workouts_recent", "phone_workout_detail"} {
+	for _, tool := range []string{"phone_health_summary", "phone_workouts_recent", "phone_workout_detail", "phone_medications"} {
 		t.Run(tool, func(t *testing.T) {
 			h, _, _ := primaryPhoneHub(t, tool, "phone_device_info")
 			iphone := connectPhoneWithOS(t, h, "iphone", "Test iPhone", "ios", "iOS", tool, "phone_device_info")
@@ -135,7 +135,7 @@ func TestHealthToolReportsIOSOfflineWhenPushUnavailableBesideOnlineIPad(t *testi
 	noCallTo(t, ipad)
 }
 func TestHealthToolOnlyIPadConnectedReturnsNoIOSDeviceHint(t *testing.T) {
-	for _, tool := range []string{"phone_health_summary", "phone_workouts_recent", "phone_workout_detail", "phone_health_request_access"} {
+	for _, tool := range []string{"phone_health_summary", "phone_workouts_recent", "phone_workout_detail", "phone_health_request_access", "phone_medications"} {
 		t.Run(tool, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h, _, sink := primaryPhoneHub(t, "phone_device_info")
@@ -234,12 +234,12 @@ func TestPhoneToolListFiltersIPadHealthTools(t *testing.T) {
 	h.mu.Lock()
 	delete(h.phoneTools, "iphone")
 	h.mu.Unlock()
-	connectPhoneWithOS(t, h, "ipad", "Test iPad", "ios", "iPadOS", "phone_device_info", "phone_health_summary", "phone_workouts_recent", "phone_workout_detail")
+	connectPhoneWithOS(t, h, "ipad", "Test iPad", "ios", "iPadOS", "phone_device_info", "phone_health_summary", "phone_workouts_recent", "phone_workout_detail", "phone_medications")
 	listed := map[string]bool{}
 	for _, tool := range h.phoneToolList() {
 		listed[tool.Name] = true
 	}
-	if !listed["phone_device_info"] || listed["phone_health_summary"] || listed["phone_workouts_recent"] || listed["phone_workout_detail"] {
+	if !listed["phone_device_info"] || listed["phone_health_summary"] || listed["phone_workouts_recent"] || listed["phone_workout_detail"] || listed["phone_medications"] {
 		t.Fatalf("phoneToolList = %v", listed)
 	}
 }
