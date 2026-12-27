@@ -1,6 +1,6 @@
 // Proportionally scaled 1:1 preview stage container with unified pan-zoom and CanvasDragContext (#28869 Phase 12-2).
 // Wraps InterfaceLayoutPreview in CanvasDragContext.Provider without modifying InterfaceLayoutPreview.tsx.
-import { useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../../i18n";
 import type { UIPlacementFormFactor } from "../../../lib/ui-placements-projection";
@@ -89,7 +89,8 @@ export interface WorkbenchStageProps {
   onSelectItem: (regionId: string, itemId: string, anchor: HTMLElement | null) => void;
 }
 
-export function WorkbenchStage({
+/** Drawn again only when a prop changes: opening a menu or saving does not touch the preview. */
+export const WorkbenchStage = memo(function WorkbenchStage({
   stageViewportRef,
   previewDark,
   baseW,
@@ -570,4 +571,4 @@ export function WorkbenchStage({
         )}
     </div>
   );
-}
+});

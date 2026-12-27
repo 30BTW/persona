@@ -1,5 +1,5 @@
 // Shared linear 40px Region Body editor used by both the Full-Site Feed and the Fullscreen Inspector.
-import { useState } from "react";
+import { memo, useState } from "react";
 import { t } from "../../../i18n";
 import { Icon } from "../../../ui/icons";
 import { COMPOSER_ACTIONS_REGION } from "../../chat/composer-actions-placements";
@@ -1095,3 +1095,53 @@ export function RegionEditorBody({
     </>
   );
 }
+
+/** Whether two values hold the same plain data. Anything else that is not the very same object counts as different. */
+function sameData(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
+  if ((a instanceof Map && b instanceof Map) || (a instanceof Set && b instanceof Set)) return sameData([...a], [...b]);
+  const proto = Object.getPrototypeOf(a);
+  if (proto !== Object.getPrototypeOf(b) || (proto !== Object.prototype && proto !== Array.prototype)) return false;
+  const left = a as Record<string, unknown>, right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => key in right && sameData(left[key], right[key]));
+}
+
+/** Whether a feed card would be drawn the same. It lists all RegionEditorBody reads while drawing in the feed (never
+ *  `compact`): a new value read there has to be compared here too. Handlers are left out, the feed passes ones that never go stale. */
+function drawnTheSame(prev: RegionEditorBodyProps, next: RegionEditorBodyProps): boolean {
+  const { region, items } = next.resolved;
+  if (
+    prev.compact !== next.compact ||
+    prev.onlyHidden !== next.onlyHidden ||
+    prev.externalRetainedItemIds !== next.externalRetainedItemIds ||
+    prev.onFilterInteraction !== next.onFilterInteraction ||
+    !sameData(prev.resolved, next.resolved)
+  ) return false;
+  const { navigation: wasAt, layout: was, status: before, sidebar: pagesBefore } = prev.controller;
+  const { navigation: isAt, layout: is, status: now, sidebar: pages } = next.controller;
+  if (region.containerKind === "grouped_nav" && (
+    wasAt.focusedItemId !== isAt.focusedItemId ||
+    (Object.keys(pages) as (keyof typeof pages)[]).some((key) => pagesBefore[key] !== pages[key])
+  )) return false;
+  if (
+    was.assistantName !== is.assistantName ||
+    was.shownManagerId !== is.shownManagerId ||
+    // Besides `resolved`, the scope only resets which rows the Hidden filter keeps.
+    (next.onlyHidden && was.effectiveScope !== is.effectiveScope) ||
+    was.timelineTakenOver !== is.timelineTakenOver ||
+    before.canWritePlacements !== now.canWritePlacements ||
+    before.isSaving(region.id) !== now.isSaving(region.id)
+  ) return false;
+  return items.every((entry) => {
+    const { item } = entry;
+    const target = targetRegionIdForEntry(region.id, item);
+    return (wasAt.focusedItemId === item.id) === (isAt.focusedItemId === item.id) &&
+      before.isSaving(target, item.id) === now.isSaving(target, item.id) &&
+      before.canResetEntry(region, entry) === now.canResetEntry(region, entry);
+  });
+}
+
+/** RegionEditorBody in the feed, which shows some fifty of them: one is drawn again only when something in it changed. */
+export const FeedRegionBody = memo(RegionEditorBody, drawnTheSame);

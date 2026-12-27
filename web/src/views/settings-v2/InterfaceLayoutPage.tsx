@@ -102,17 +102,18 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
     onInteractStart: handleCanvasInteractStart,
   });
 
+  const { setScene } = navigation;
   const handleStageSelectItem = useCallback(
     (regionId: string, itemId: string, anchor: HTMLElement | null) => {
       if (regionId === "core/message.process-blocks" && itemId === "core/message.background-activity") {
         setFloatBar(null);
         setRegionPopover(null);
-        navigation.setScene("timeline");
+        setScene("timeline");
         return;
       }
       handleSelectItem(regionId, itemId, anchor);
     },
-    [handleSelectItem, navigation, setFloatBar, setRegionPopover],
+    [handleSelectItem, setFloatBar, setRegionPopover, setScene],
   );
 
   const topbarEl = (
