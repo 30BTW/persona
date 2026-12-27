@@ -5,6 +5,7 @@ Spaces in Persona: manage any kind of thing with types, properties and relations
 - [Extension guide and configuration](../../docs/extensions/spaces.md)
 - [Plan subscription renewals, compare savings and check recorded payments](../../docs/extensions/spaces.md#plan-subscription-spending)
 - [Plan goal deadlines and work around dependencies](../../docs/extensions/spaces.md#plan-a-project)
+- [Share a daily budget across several goals](../../docs/extensions/spaces.md#share-time-across-goals)
 - [Find time for a trip activity and save a selected opening](../../docs/extensions/spaces.md#find-time-for-an-activity)
 - [Import selected browser bookmarks](../../docs/extensions/spaces.md#import-browser-bookmarks)
 - [Installation](../../docs/installation.md)

@@ -123,6 +123,80 @@ same calendar for more rows. `project_fill_dates` accepts up to twelve
 `due` date from the primary plan. A change to the local day, plan or calendar
 requires another preview. No dates are saved if any selection fails.
 
+### Share time across goals
+
+Ask Assistant “Can I finish both the draft and the handover by Friday if
+I have three hours a day in total? What if I have four?” Select two to
+eight open goals on one project board. Spaces builds a single calendar
+for one person. The time on each day is shared across all selected goals.
+No meeting, deadline or record changes.
+
+For example, on a Friday morning two tasks of two hours each can appear
+to fit when planned separately. With 180 minutes in total on Friday,
+one hour still needs a place on the next working day. With 240 available
+minutes both fit. The comparison assumes you can use the full stated
+budget, even today. Set a later start if today's hours are no longer
+available. Update the effort of ongoing tasks to reflect work remaining.
+
+Use `project_workload` with the IDs of the goals you chose. For example
+
+```json
+{
+  "goal_ids": ["e1", "e2"],
+  "daily_minutes": 180,
+  "compare_minutes": 240,
+  "section": "deadlines"
+}
+```
+
+The same `start`, `weekdays` and `days_off` rules as `project_plan` apply.
+The limit across all selected goals is 300 open tasks and 3,000 links.
+The forecast counts each task once. A task with no deadline can inherit
+one from its own goal or from work that depends on it in another goal.
+The earliest applicable deadline wins for planning. Original dates stay
+unchanged.
+
+#### Interpret the deadline totals
+
+- Each deadline row adds up the work due **through** that date. Do not
+  add the rows together. Compare those minutes with the available workdays
+  times the daily budget. The first positive gap is `first_shortfall`.
+  A gap can appear long before the last deadline.
+- `demand.minimum_daily_minutes` is the highest daily requirement across
+  the dated work and all its prerequisites. The requirement for one date
+  rounds up the cumulative minutes divided by the number of available
+  workdays. Undated work with no dated dependents still appears on the
+  calendar. It does not raise this minimum. A value above 720 exceeds
+  the daily limit. Review the scope or deadlines in that case.
+- A missing effort, dependency cycle, canceled prerequisite or open task
+  outside the selected goals can hold back work. `excluded_tasks` counts
+  tasks left out of deadline totals for these reasons. The totals then
+  describe only the work that could be planned. `known_work_minutes`
+  still includes recorded effort on held tasks.
+- There is no overall minimum when tasks are excluded, no work is dated,
+  a deadline has no working day or a deadline lies beyond 366 calendar
+  dates. A deadline before the first working day has zero capacity.
+  A date beyond the window has unknown capacity. Its shortfall is omitted.
+- A goal with unresolved work has no finish estimate. Independent goals
+  can still have one. A goal without open tasks has no work to schedule.
+  A task's own deadline can be missed even if its goal finishes on time.
+
+#### Inspect the plan
+
+Use `section` to request `deadlines` (default), `days`, `tasks`, `ready`,
+`review`, `late`, `chain` or `dependencies`. Daily blocks give both the goal
+and task IDs. The dependency section covers open links between selected
+tasks. Each task preview shows up to twelve prerequisite IDs per list.
+When `prerequisites_clipped` appears, page through `dependencies` for
+the full list. Unselected open tasks are counted without their titles.
+
+Each page holds up to eight entries with a summary of the same goals.
+Use the returned `next_offset` as `offset` with the same `revision`, goals,
+calendar and section. Request a fresh forecast after changing the inputs
+or after a local date change. The alternative gives separate estimates,
+while daily blocks and task details always reflect the primary budget.
+A workload revision cannot be used to fill dates in a single-goal plan.
+
 ## Plan subscription spending
 
 Start from the subscription template. Ask “What could renew in the next

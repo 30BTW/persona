@@ -13,21 +13,25 @@ const projectPageSize = 8
 
 var errProjectPage = errors.New("Choose a project section and follow its next offset with the current revision.")
 
-func projectInput(save bool) map[string]any {
+func projectCalendar(daily string) map[string]any {
 	minutes := func(description string) map[string]any {
 		return map[string]any{"type": "integer", "minimum": 1, "maximum": project.MaxMinutes, "description": description}
 	}
-	fields := map[string]any{
-		"goal_id":         str("Exact open goal record ID from a project space."),
+	return map[string]any{
 		"start":           str("Local YYYY-MM-DD, today or later. Defaults to today."),
-		"daily_minutes":   minutes("Time for this goal per working day. Default 240. Count the full stated effort of ongoing tasks."),
+		"daily_minutes":   minutes(daily),
 		"compare_minutes": minutes("Optional different daily budget. Alternative totals only, never used to write dates."),
 		"weekdays": map[string]any{"type": "array", "minItems": 1, "maxItems": 7, "uniqueItems": true,
 			"items": map[string]any{"type": "integer", "minimum": 1, "maximum": 7}, "description": "Working days, Monday 1 to Sunday 7. Default Monday through Friday."},
 		"days_off": map[string]any{"type": "array", "minItems": 1, "maxItems": project.MaxDaysOff, "uniqueItems": true,
 			"items": str("Local YYYY-MM-DD."), "description": "Excluded dates in the 366-day window beginning on start."},
-		"revision": str("Copy the revision from project_plan with the same goal and calendar. Required to save or continue."),
 	}
+}
+
+func projectInput(save bool) map[string]any {
+	fields := projectCalendar("Time for this goal per working day. Default 240. Count the full stated effort of ongoing tasks.")
+	fields["goal_id"] = str("Exact open goal record ID from a project space.")
+	fields["revision"] = str("Copy the revision from project_plan with the same goal and calendar. Required to save or continue.")
 	if save {
 		entry := object(map[string]any{"task_id": str("One task with can_fill_due true."), "due": str("Exact finish date from the selected budget.")}, "task_id", "due")
 		fields["dates"] = map[string]any{"type": "array", "minItems": 1, "maxItems": project.MaxChoices, "items": entry,

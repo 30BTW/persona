@@ -1,4 +1,4 @@
-// Package project plans the open tasks of one Spaces goal. Scheduling is
+// Package project plans the open tasks of selected Spaces goals. Scheduling is
 // an estimate for a single person. Reading a plan never reserves time.
 package project
 
@@ -150,33 +150,14 @@ func Plan(b *kernel.Base, goalID string, now time.Time, options Options) (Schedu
 		if len(list) >= MaxTasks {
 			return Schedule{}, ErrLimit
 		}
-		n := &node{Task: Task{Phase: world.Phase(e), ID: e.ID, Title: e.Title, Due: value(e, "due"), Minutes: hours(e.Values["effort"])}}
-		n.deadline = n.Due
+		n := taskNode(e, world.Phase(e))
 		list = append(list, n)
 		indexed[e.ID] = n
 		result.Summary.WorkMinutes += n.Minutes
 	}
-	slices.SortFunc(list, func(a, b *node) int { return cmp.Compare(a.ID, b.ID) })
-	result.Summary.Active = len(list)
-	if err := connect(sp, world, indexed); err != nil {
+	order, blocked, err := orderTasks(sp, world, list, indexed, &result.Summary)
+	if err != nil {
 		return Schedule{}, err
-	}
-	valid, blocked := available(list, &result.Summary)
-	order := sequence(valid)
-	if len(order) != len(valid) {
-		return Schedule{}, ErrGoal
-	}
-	if len(order) > 0 {
-		start := order[0]
-		for _, n := range order {
-			if n.path > start.path {
-				start = n
-			}
-		}
-		result.Summary.ChainMinutes = start.path
-		for n := start; n != nil; n = n.criticalNext {
-			n.OnChain = true
-		}
 	}
 	if opts.CompareMinutes > 0 {
 		alt := result
@@ -189,6 +170,40 @@ func Plan(b *kernel.Base, goalID string, now time.Time, options Options) (Schedu
 		return Schedule{}, err
 	}
 	return result, nil
+}
+
+func taskNode(e *kernel.Entity, phase kernel.Phase) *node {
+	n := &node{Task: Task{Phase: phase, ID: e.ID, Title: e.Title, Due: value(e, "due"), Minutes: hours(e.Values["effort"])}}
+	n.deadline = n.Due
+	return n
+}
+
+// The single-goal and shared forecasts resolve the same graph rules.
+// A caller may supply an earlier goal deadline before sequencing.
+func orderTasks(sp *kernel.Space, world *kernel.World, list []*node, indexed map[string]*node, summary *Summary) ([]*node, []*node, error) {
+	slices.SortFunc(list, func(a, b *node) int { return cmp.Compare(a.ID, b.ID) })
+	summary.Active = len(list)
+	if err := connect(sp, world, indexed); err != nil {
+		return nil, nil, err
+	}
+	valid, blocked := available(list, summary)
+	order := sequence(valid)
+	if len(order) != len(valid) {
+		return nil, nil, ErrGoal
+	}
+	if len(order) > 0 {
+		start := order[0]
+		for _, n := range order {
+			if n.path > start.path {
+				start = n
+			}
+		}
+		summary.ChainMinutes = start.path
+		for n := start; n != nil; n = n.criticalNext {
+			n.OnChain = true
+		}
+	}
+	return order, blocked, nil
 }
 
 func earlier(a, b string) bool { return a != "" && (b == "" || a < b) }
