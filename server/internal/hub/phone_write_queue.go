@@ -81,11 +81,11 @@ func (h *Hub) enqueuePhoneWrite(ctx context.Context, name string, args json.RawM
 	}
 	// Do not store invented tools or a tool whose registration has been revoked.
 	hints := h.phoneDeviceHints()
-	health := isPhoneHealthTool(name)
+	skipIPad := phoneToolSkipsIPad(name)
 	h.mu.Lock()
 	known := false
 	for _, registration := range h.phoneTools {
-		if health && h.isRegIPadLocked(registration, hints) {
+		if skipIPad && h.isRegIPadLocked(registration, hints) {
 			continue
 		}
 		for _, tool := range registration.Tools {

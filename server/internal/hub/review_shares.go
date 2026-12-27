@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/hub/reviewshares"
+	"github.com/nwverse/persona/server/internal/hub/taskcaps"
 )
 
 type reviewShareStore interface {
@@ -44,6 +45,18 @@ func (h *Hub) reviewOwnerDeps() reviewshares.OwnerDeps {
 			return p.ID, true
 		},
 	}
+}
+
+func (h *Hub) externalReviewDisabledFor(id string) bool {
+	if id == "" {
+		id = h.defaultOwner(context.Background())
+	}
+	for _, m := range h.busRoster() {
+		if m.ID == id {
+			return !taskcaps.ExternalReviewModuleAllowed(true, m.Features, h.managerModuleFeatures(m))
+		}
+	}
+	return true
 }
 
 type reviewRuntimeState struct {

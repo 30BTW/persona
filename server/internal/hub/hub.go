@@ -26,6 +26,7 @@ import (
 	"github.com/nwverse/persona/server/internal/hub/hubttft"
 	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/hub/sessioncache"
+	"github.com/nwverse/persona/server/internal/hub/taskcaps"
 	"github.com/nwverse/persona/server/internal/hub/taskcaps/phonefallback"
 	"github.com/nwverse/persona/server/internal/hub/updateprogram"
 	"github.com/nwverse/persona/server/internal/hubedge"
@@ -679,23 +680,7 @@ func (h *Hub) writePhoneTools(registration db.PhoneToolRegistration) {
 	}
 	registration.UpdatedAt = time.Now()
 	h.phoneTools[registration.DeviceID] = registration
-	dropReplacedPhoneToolsLocked(h.phoneTools, registration)
-}
-
-// dropReplacedPhoneToolsLocked forgets the registrations a device's newer one replaces: the same credential under
-// another device id. A reinstall keeps the credential (the keychain) but starts a new push id (UserDefaults), so the
-// old id's tools stayed listed for the model and drew its wakes, though no app offered them any more: a phone_* call
-// then answered that the iPhone was not connected while it was (ReplacePhoneTools deletes the same rows). The caller
-// holds h.mu.
-func dropReplacedPhoneToolsLocked(registrations map[string]db.PhoneToolRegistration, newer db.PhoneToolRegistration) {
-	if newer.CredentialID == "" {
-		return
-	}
-	for id, r := range registrations {
-		if id != newer.DeviceID && r.CredentialID == newer.CredentialID {
-			delete(registrations, id)
-		}
-	}
+	taskcaps.DropReplacedRegistrations(h.phoneTools, registration)
 }
 
 // phoneToolList is the phones' tools, one of each name (the longest description wins): what the manager lists
@@ -839,10 +824,8 @@ func (h *Hub) callPhoneWithWaitAutonomousV2(ctx context.Context, name string, ar
 			return phonefallback.Response(h.enqueuePhoneWrite(ctx, name, args), nil)
 		case phoneOnScreenTools[name]:
 			if c == nil {
-				if isPhoneHealthTool(name) {
-					if ipadName, onlyIPad := h.onlyIPadConnectedForHealth(); onlyIPad {
-						return phonefallback.NoIOSDeviceResponse(prompts.RenderPhoneHealthNoIOSDevice(prompts.PhoneHealthNoIOSDevice{Device: ipadName, Tool: name}))
-					}
+				if answer, none := h.healthNoIPhone(name); none {
+					return answer
 				}
 				return phonefallback.Response(proto.TextResult(phoneNotOnScreen, true), nil)
 			}
@@ -866,10 +849,8 @@ func (h *Hub) callPhoneWithWaitAutonomousV2(ctx context.Context, name string, ar
 			if device, connected := h.connectedPhoneWithout(name); connected {
 				return phonefallback.NotOfferedResponse(prompts.RenderPhoneToolNotOffered(prompts.PhoneToolNotOffered{Device: device, Tool: name}))
 			}
-			if isPhoneHealthTool(name) {
-				if ipadName, onlyIPad := h.onlyIPadConnectedForHealth(); onlyIPad {
-					return phonefallback.NoIOSDeviceResponse(prompts.RenderPhoneHealthNoIOSDevice(prompts.PhoneHealthNoIOSDevice{Device: ipadName, Tool: name}))
-				}
+			if answer, none := h.healthNoIPhone(name); none {
+				return answer
 			}
 		}
 		creds, auth := h.activeIOSFallbackCreds(ctx, hints)
@@ -947,14 +928,14 @@ const (
 )
 
 // connectedPhoneWithout is the connected phone a call would pick were it not for the tool (real devices before
-// simulators, skipping iPadOS and preferring iOS for Health/workout tools, then the one active last): its name ("" when
+// simulators, skipping iPadOS and preferring iOS for the tools that do, then the one active last): its name ("" when
 // it gave none), and whether it is connected without tool.
 func (h *Hub) connectedPhoneWithout(tool string) (string, bool) {
 	hints := h.phoneDeviceHints()
-	health := isPhoneHealthTool(tool)
+	skipIPad := phoneToolSkipsIPad(tool)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	c := h.phoneClientMatchingLocked("", "", hints, health, health)
+	c := h.phoneClientMatchingLocked("", "", hints, skipIPad, skipIPad)
 	if c == nil || c.phoneToolNames[tool] {
 		return "", false
 	}
@@ -990,7 +971,7 @@ func (h *Hub) requestPhoneWake(name string) bool {
 		return false
 	}
 	hints := h.phoneDeviceHints()
-	health := isPhoneHealthTool(name)
+	skipIPad := phoneToolSkipsIPad(name)
 	h.mu.Lock()
 	primary, offers := h.primaryPhoneLocked(name, hints)
 	connected := h.connectedPhoneIDsLocked()
@@ -999,8 +980,8 @@ func (h *Hub) requestPhoneWake(name string) bool {
 		if r.Platform != "" && r.Platform != "ios" {
 			continue
 		}
-		if health && h.isRegIPadLocked(r, hints) {
-			continue // never wake an iPadOS device for Health/workout tools
+		if skipIPad && h.isRegIPadLocked(r, hints) {
+			continue // never wake an iPad for a tool that skips them
 		}
 		if connected[r.DeviceID] || (r.CredentialID != "" && connected[r.CredentialID]) {
 			continue // already connected without the tool: a wake changes nothing, and the call would wait 20 s for it
@@ -1016,7 +997,7 @@ func (h *Hub) requestPhoneWake(name string) bool {
 		}
 	}
 	sort.Slice(candidates, func(i, j int) bool {
-		if health {
+		if skipIPad {
 			iosI, iosJ := h.isRegIOSPhoneLocked(candidates[i], hints), h.isRegIOSPhoneLocked(candidates[j], hints)
 			if iosI != iosJ {
 				return iosI

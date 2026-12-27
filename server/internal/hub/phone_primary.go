@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
+	"github.com/nwverse/persona/server/internal/hub/taskcaps"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -18,6 +19,71 @@ import (
 // whichever connected device was active last. It is a choice about the hub's own phone transport (where a tool call
 // is sent, which device a silent push wakes), so it lives in the hub's settings, one value for all clients. With none
 // chosen (Automatic) every call goes where it went before.
+
+// phoneDeviceHints snapshots per-device OS and push kind hints outside h.mu so routing and wake helpers never acquire
+// h.apps.mu or h.push.mu while holding h.mu (h.push callbacks may take h.mu).
+type phoneDeviceHints struct {
+	appsOS  map[string]string
+	pushPad map[string]bool
+}
+
+func (h *Hub) phoneDeviceHints() (hints phoneDeviceHints) {
+	h.apps.mu.Lock()
+	if !h.apps.loaded {
+		ctx, cancel := context.WithTimeout(context.Background(), helloStoreTimeout)
+		h.loadClientAppsLocked(ctx)
+		cancel()
+	}
+	hints.appsOS = taskcaps.AppsOS(h.apps.byCred)
+	h.apps.mu.Unlock()
+	if h.push != nil {
+		h.push.mu.Lock()
+		hints.pushPad = taskcaps.PushIPads(h.push.devices)
+		h.push.mu.Unlock()
+	}
+	return hints
+}
+
+// clientOSLocked is c's best known OS name. The caller holds h.mu, here and in the three below.
+func (h *Hub) clientOSLocked(c *client, hints phoneDeviceHints) string {
+	return taskcaps.DeviceOS(c.osName(), c.device, h.clientOS, hints.appsOS)
+}
+
+// isClientIPadLocked reports whether a connected client is an iPadOS device.
+func (h *Hub) isClientIPadLocked(c *client, hints phoneDeviceHints) bool {
+	return taskcaps.IsIPad(h.clientOSLocked(c, hints), hints.pushPad, c.phoneID, c.pushDevice, c.device)
+}
+
+// isRegIPadLocked reports whether a stored phone tool registration belongs to an iPadOS device.
+func (h *Hub) isRegIPadLocked(r db.PhoneToolRegistration, hints phoneDeviceHints) bool {
+	return taskcaps.IsIPad(taskcaps.DeviceOS("", r.CredentialID, h.clientOS, hints.appsOS), hints.pushPad, r.DeviceID, r.CredentialID)
+}
+
+// isRegIOSPhoneLocked reports whether a stored phone tool registration belongs to an iOS (iPhone) device.
+func (h *Hub) isRegIOSPhoneLocked(r db.PhoneToolRegistration, hints phoneDeviceHints) bool {
+	return !h.isRegIPadLocked(r, hints) && taskcaps.IsIOSPhoneOSName(taskcaps.DeviceOS("", r.CredentialID, h.clientOS, hints.appsOS))
+}
+
+// onlyIPadConnected is the connected iPad's name when an iPad is connected and the hub knows of no other phone (iPhone
+// or Android), connected or not.
+func (h *Hub) onlyIPadConnected() (string, bool) {
+	hints := h.phoneDeviceHints()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ipad := h.phoneClientMatchingLocked("", "", hints, false, false)
+	if ipad == nil || h.phoneClientMatchingLocked("", "", hints, true, false) != nil {
+		return "", false
+	}
+	for _, r := range h.phoneTools {
+		if !h.isRegIPadLocked(r, hints) {
+			return "", false
+		}
+	}
+	if taskcaps.KnowsPhone(h.clientOS, h.isDeviceRevoked) || taskcaps.KnowsPhone(hints.appsOS, h.isDeviceRevoked) {
+		return "", false
+	}
+	return ipad.name, true
+}
 
 // phonePrimaryKey is the hub's setting that holds the chosen primary device.
 const phonePrimaryKey = "phone.primary"
@@ -54,16 +120,16 @@ func (h *Hub) loadPhonePrimary(ctx context.Context) {
 // is what its app offers now: a registration is written after the connection learns the tools, and a failed write
 // leaves it behind. Away, it is its latest registration (an older app's, kept under the credential itself, may be left
 // beside it). A primary device that does not offer the tool (that data source is off there, or the tool is another
-// platform's, or it is an iPadOS device asked for a Health/workout tool) leaves the call to the automatic order. The
+// platform's, or it is an iPad and the tool skips those) leaves the call to the automatic order. The
 // caller holds h.mu.
 func (h *Hub) primaryPhoneLocked(tool string, hints phoneDeviceHints) (credential string, offers bool) {
 	id := h.primaryPhone.CredentialID
 	if id == "" {
 		return "", false
 	}
-	health := isPhoneHealthTool(tool)
+	skipIPad := phoneToolSkipsIPad(tool)
 	if c := h.phoneClientMatchingLocked("", id, hints, false, false); c != nil {
-		if health && h.isClientIPadLocked(c, hints) {
+		if skipIPad && h.isClientIPadLocked(c, hints) {
 			return id, false
 		}
 		return id, tool == "" || c.phoneToolNames[tool]
@@ -77,7 +143,7 @@ func (h *Hub) primaryPhoneLocked(tool string, hints phoneDeviceHints) (credentia
 	if latest == nil {
 		return "", false
 	}
-	if health && h.isRegIPadLocked(*latest, hints) {
+	if skipIPad && h.isRegIPadLocked(*latest, hints) {
 		return id, false
 	}
 	for _, t := range latest.Tools {
@@ -101,7 +167,7 @@ func (h *Hub) primaryPhoneForWithHints(tool string, hints phoneDeviceHints) (cre
 }
 
 // phoneClientMatchingLocked is the connected phone that takes tool ("" any): only credential's connections when it is
-// not empty; real devices before simulators, optionally skipping iPadOS and preferring iOS (for Health/workout tools),
+// not empty; real devices before simulators, optionally skipping iPadOS and preferring iOS,
 // then the one that sent a message last. The caller holds h.mu.
 func (h *Hub) phoneClientMatchingLocked(tool, credential string, hints phoneDeviceHints, skipIPad, preferIOS bool) *client {
 	var best *client
@@ -118,7 +184,7 @@ func (h *Hub) phoneClientMatchingLocked(tool, credential string, hints phoneDevi
 		if skipIPad && h.isClientIPadLocked(c, hints) {
 			continue
 		}
-		ios := preferIOS && h.isClientIOSPhoneLocked(c, hints)
+		ios := preferIOS && !h.isClientIPadLocked(c, hints) && taskcaps.IsIOSPhoneOSName(h.clientOSLocked(c, hints))
 		if best == nil ||
 			(best.sim && !c.sim) ||
 			(best.sim == c.sim && preferIOS && ios != bestIOS && ios) ||
@@ -132,11 +198,11 @@ func (h *Hub) phoneClientMatchingLocked(tool, credential string, hints phoneDevi
 }
 
 // phoneClientLocked is the connected phone that takes tool ("" any): only credential's connections when it is not
-// empty; Health/workout tools skip iPadOS and prefer iOS; real devices before simulators, then the one active last.
+// empty; tools that skip iPads prefer iOS; real devices before simulators, then the one active last.
 // The caller holds h.mu.
 func (h *Hub) phoneClientLocked(tool, credential string, hints phoneDeviceHints) *client {
-	health := isPhoneHealthTool(tool)
-	return h.phoneClientMatchingLocked(tool, credential, hints, health, health)
+	skipIPad := phoneToolSkipsIPad(tool)
+	return h.phoneClientMatchingLocked(tool, credential, hints, skipIPad, skipIPad)
 }
 
 // phoneClientOf is phoneClientLocked under h.mu: credential's connection, or with credential "" the automatic order.

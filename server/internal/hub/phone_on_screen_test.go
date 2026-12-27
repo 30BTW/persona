@@ -57,36 +57,15 @@ func TestPhoneOnScreenToolsAnswerWithoutWaking(t *testing.T) {
 // it tells by itself whether Persona is on screen, and its refusal reaches the agent as it is.
 func TestPhoneOnScreenToolsReachAConnectedPhone(t *testing.T) {
 	h := newTestHub(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	phone := &client{hub: h, device: "credential-ios", role: roleFull, out: make(chan []byte, 8)}
-	addTestClient(h, phone)
-	h.onClientMessage(ctx, phone, []byte(`{"type":"register_phone","tools":[{"name":"phone_clipboard_set"}]}`))
-
-	done := make(chan proto.ToolResult, 1)
-	go func() { done <- h.callPhone(ctx, "phone_clipboard_set", json.RawMessage(`{"text":"hello"}`)) }()
-	var call struct {
-		Name   string `json:"name"`
-		CallID string `json:"call_id"`
-	}
-	select {
-	case data := <-phone.out:
-		if err := json.Unmarshal(data, &call); err != nil || call.Name != "phone_clipboard_set" {
-			t.Fatalf("sent %s (%v)", data, err)
-		}
-	case <-ctx.Done():
-		t.Fatal("the connected phone did not get the call")
+	phone := connectPhone(t, h, "ios", "", "ios", "phone_clipboard_set")
+	done := callPhoneAsync(h, "phone_clipboard_set", `{"text":"hello"}`)
+	call := nextQueuedPhoneCall(t, phone)
+	if call.Name != "phone_clipboard_set" {
+		t.Fatalf("sent %+v", call)
 	}
 	const refusal = "Persona is not open on the iPhone, so it cannot use the clipboard."
-	reply, _ := json.Marshal(map[string]any{"type": "tool_result", "call_id": call.CallID, "is_error": true,
-		"content": []proto.Content{{Type: "text", Text: refusal}}})
-	h.onClientMessage(ctx, phone, reply)
-	select {
-	case r := <-done:
-		if !r.IsError || textOf(r) != refusal {
-			t.Fatalf("result = %+v", r)
-		}
-	case <-ctx.Done():
-		t.Fatal("the phone's answer did not reach the agent")
+	answerQueuedPhoneCall(h, phone, call, refusal, true)
+	if r := <-done; !r.IsError || textOf(r) != refusal {
+		t.Fatalf("result = %+v", r)
 	}
 }

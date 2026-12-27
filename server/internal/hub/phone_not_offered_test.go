@@ -108,20 +108,3 @@ func TestANewPushIDReplacesTheSameCredentialsRegistration(t *testing.T) {
 		t.Fatalf("listed = %v", listed)
 	}
 }
-
-func TestDropReplacedPhoneToolsKeepsCredentiallessRegistrations(t *testing.T) {
-	registrations := map[string]db.PhoneToolRegistration{
-		"legacy": {DeviceID: "legacy"},
-		"old":    {DeviceID: "old", CredentialID: "dev_a"},
-		"other":  {DeviceID: "other", CredentialID: "dev_b"},
-		"new":    {DeviceID: "new", CredentialID: "dev_a"},
-	}
-	dropReplacedPhoneToolsLocked(registrations, registrations["new"])
-	if _, ok := registrations["old"]; ok || len(registrations) != 3 {
-		t.Fatalf("registrations = %v", registrations)
-	}
-	dropReplacedPhoneToolsLocked(registrations, db.PhoneToolRegistration{DeviceID: "x"}) // no credential: nothing goes
-	if len(registrations) != 3 {
-		t.Fatalf("a registration without a credential dropped others: %v", registrations)
-	}
-}

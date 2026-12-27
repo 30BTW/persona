@@ -60,32 +60,11 @@ func TestPhoneDeviceInfoResultsPassThroughWithOrWithoutBuildAndRuntime(t *testin
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newTestHub(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			phone := registerDeviceInfo(t, h, ctx)
-			done := make(chan proto.ToolResult, 1)
-			go func() { done <- h.callPhoneWithWait(ctx, "phone_device_info", json.RawMessage(`{}`), nil) }()
-			var call struct {
-				CallID string `json:"call_id"`
-			}
-			select {
-			case data := <-phone.out:
-				if err := json.Unmarshal(data, &call); err != nil {
-					t.Fatal(err)
-				}
-			case <-ctx.Done():
-				t.Fatal("the call was not sent to the phone")
-			}
-			reply, _ := json.Marshal(map[string]any{"type": "tool_result", "call_id": call.CallID,
-				"content": []proto.Content{{Type: "text", Text: body}}})
-			h.onClientMessage(ctx, phone, reply)
-			select {
-			case result := <-done:
-				if result.IsError || textOf(result) != body {
-					t.Fatalf("result = %+v, want the phone's JSON unchanged", result)
-				}
-			case <-ctx.Done():
-				t.Fatal("the result did not come back")
+			phone := registerDeviceInfo(t, h, t.Context())
+			done := callPhoneAsync(h, "phone_device_info", `{}`)
+			answerPhoneCall(t, h, phone, "phone_device_info", body)
+			if result := <-done; result.IsError || textOf(result) != body {
+				t.Fatalf("result = %+v, want the phone's JSON unchanged", result)
 			}
 		})
 	}
