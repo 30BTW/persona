@@ -179,6 +179,73 @@ func TestBypassConfirmKeys(t *testing.T) {
 	}
 }
 
+// Claude Code 2.1.358's Bypass Permissions confirmation in a 53-column pane wraps the warning's first sentence onto
+// two adjacent rows while the choices and the cursor stay on their own rows. The warning is rejoined only to locate
+// it, and the last wrapped row is where the choices are read from; the choices and cursor are still matched as
+// whole rows, so a half-drawn box, a missing cursor, the warning split across non-adjacent rows, or prose that only
+// mentions the sentence presses nothing.
+func TestBypassConfirmKeysNarrow(t *testing.T) {
+	confirm := screenFixture(t, "claude-2.1.358-bypass-confirm-53.txt")
+	if got := BypassConfirmKeys(confirm); !slices.Equal(got, []string{"down", "enter"}) {
+		t.Errorf("cursor on No: %v", got)
+	}
+	onYes := strings.Replace(strings.Replace(confirm, "❯ No, exit", "  No, exit", 1), "    Yes, I accept", "  ❯ Yes, I accept", 1)
+	if got := BypassConfirmKeys(onYes); !slices.Equal(got, []string{"enter"}) {
+		t.Errorf("cursor on Yes: %v", got)
+	}
+
+	rows := func(lines ...string) string { return strings.Join(lines, "\n") }
+	// The Yes choice has not been drawn yet below the wrapped warning.
+	if got := BypassConfirmKeys(rows(
+		"  WARNING: Claude Code running in Bypass Permissions",
+		"  mode",
+		"",
+		"  ❯ No, exit",
+	)); got != nil {
+		t.Errorf("yes choice missing: %v", got)
+	}
+	// Both choices are drawn but neither row carries the cursor.
+	if got := BypassConfirmKeys(rows(
+		"  WARNING: Claude Code running in Bypass Permissions",
+		"  mode",
+		"",
+		"    No, exit",
+		"    Yes, I accept",
+	)); got != nil {
+		t.Errorf("cursor missing: %v", got)
+	}
+	// The warning's words continue only after a blank row: not one wrapped sentence.
+	if got := BypassConfirmKeys(rows(
+		"  WARNING: Claude Code running in Bypass Permissions",
+		"",
+		"  mode",
+		"  ❯ No, exit",
+		"    Yes, I accept",
+	)); got != nil {
+		t.Errorf("warning split across non-adjacent rows: %v", got)
+	}
+	// The sentence is only prose above the choices; a wrapped paragraph is not the warning block.
+	if got := BypassConfirmKeys(rows(
+		"⏺ Earlier run said Claude Code running in Bypass",
+		"  Permissions mode. Be careful.",
+		"  ❯ No, exit",
+		"    Yes, I accept",
+	)); got != nil {
+		t.Errorf("prose mentions the sentence: %v", got)
+	}
+	// A help line containing "Yes, I accept" while the real Yes row has not drawn is not the choice: substring
+	// matching would walk the cursor onto the prose row and press Enter.
+	if got := BypassConfirmKeys(rows(
+		"  WARNING: Claude Code running in Bypass Permissions",
+		"  mode",
+		"",
+		"  ❯ No, exit",
+		"  Choose Yes, I accept to continue, or No, exit to leave.",
+	)); got != nil {
+		t.Errorf("yes choice only mentioned in prose: %v", got)
+	}
+}
+
 func TestStartupErrorRecognisesFatalLines(t *testing.T) {
 	for _, message := range []string{
 		"There's an issue with the selected model (missing-model).",

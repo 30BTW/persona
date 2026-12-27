@@ -181,10 +181,13 @@ const BypassConfirmQuestion = "Claude Code running in Bypass Permissions mode"
 func BypassConfirmKeys(screen string) []string {
 	lines := strings.Split(strings.ReplaceAll(screen, "\r", ""), "\n")
 	warn, cur, yes, no := -1, -1, -1, -1
-	for i, l := range lines {
-		t := strings.TrimSpace(strings.ReplaceAll(l, "\u00a0", " "))
-		if strings.Contains(t, BypassConfirmQuestion) {
-			warn, cur, yes, no = i, -1, -1, -1 // the last one drawn is the one on screen
+	for i := 0; i < len(lines); i++ {
+		t := strings.TrimSpace(strings.ReplaceAll(lines[i], "\u00a0", " "))
+		if end, ok := bypassWarningEnd(lines, i); ok {
+			// The last drawn confirmation wins; the warning is located by joining
+			// its wrapped rows only, and choices are read from its final row on.
+			warn, cur, yes, no = end, -1, -1, -1
+			i = end
 			continue
 		}
 		if warn < 0 {
@@ -214,6 +217,35 @@ func BypassConfirmKeys(screen string) []string {
 		keys = append(keys, "up")
 	}
 	return append(keys, "enter")
+}
+
+// bypassWarningEnd returns the last row of the Bypass Permissions warning
+// block starting at row i: Claude Code hard-wraps the warning at the pane
+// width, so a narrow pane draws its sentence across adjacent rows. The rows
+// are joined with a space only to locate the sentence; a blank row breaks the
+// block, and the block opens with "WARNING:", so conversation prose that
+// merely quotes the sentence is not mistaken for it. The returned row is where
+// the choices below are read from.
+func bypassWarningEnd(lines []string, i int) (int, bool) {
+	first := strings.TrimSpace(strings.ReplaceAll(lines[i], "\u00a0", " "))
+	if !strings.HasPrefix(first, "WARNING:") {
+		return i, false
+	}
+	var joined strings.Builder
+	for j := i; j < len(lines); j++ {
+		t := strings.TrimSpace(strings.ReplaceAll(lines[j], "\u00a0", " "))
+		if t == "" {
+			break
+		}
+		if j > i {
+			joined.WriteByte(' ')
+		}
+		joined.WriteString(t)
+		if strings.Contains(joined.String(), BypassConfirmQuestion) {
+			return j, true
+		}
+	}
+	return i, false
 }
 
 // firstRunScreen names the first-run screen the node cannot complete on its own,
