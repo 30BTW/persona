@@ -149,7 +149,7 @@ func (a *app) teamsRead(ctx context.Context) ([]team, error) {
 	if !at.IsZero() && time.Since(at) < 2*time.Minute {
 		return items, nil
 	}
-	items, err := a.client.teams(ctx)
+	items, err := a.api().teams(ctx)
 	a.record(err)
 	if err != nil {
 		return nil, err
@@ -588,7 +588,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		}
 		key = keyOf(map[string]any{"input": input})
 		fn = func() (string, error) {
-			item, err := a.client.create(ctx, input)
+			item, err := a.api().create(ctx, input)
 			if err != nil {
 				return "", err
 			}
@@ -600,7 +600,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 	case updateArgs:
 		input := in.input()
 		if in.StateID != nil {
-			item, err := a.client.issue(ctx, in.ID)
+			item, err := a.api().issue(ctx, in.ID)
 			if err != nil {
 				return nil, err
 			}
@@ -614,7 +614,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		}
 		key = keyOf(map[string]any{"id": in.ID, "input": input})
 		fn = func() (string, error) {
-			if err := a.client.update(ctx, in.ID, input); err != nil {
+			if err := a.api().update(ctx, in.ID, input); err != nil {
 				return "", err
 			}
 			return "Updated Linear issue " + in.ID, nil
@@ -622,7 +622,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 	case *commentArgs:
 		key = keyOf(map[string]any{"id": in.ID, "body": in.Body})
 		fn = func() (string, error) {
-			if err := a.client.comment(ctx, in.ID, in.Body); err != nil {
+			if err := a.api().comment(ctx, in.ID, in.Body); err != nil {
 				return "", err
 			}
 			return "Commented on Linear issue " + in.ID, nil
@@ -648,7 +648,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		key = keyOf(map[string]any{"input": input, "initiative": in.InitiativeID})
 		initiative := in.InitiativeID
 		fn = func() (string, error) {
-			p, err := a.client.projectCreate(ctx, input)
+			p, err := a.api().projectCreate(ctx, input)
 			if err != nil {
 				return "", err
 			}
@@ -658,7 +658,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 			}
 			text := "Created Linear project " + in.Name + " (id " + id + ")"
 			if initiative != "" {
-				if err := a.client.linkInitiative(ctx, initiative, id); err != nil {
+				if err := a.api().linkInitiative(ctx, initiative, id); err != nil {
 					return text + "; linking the initiative failed: " + err.Error(), nil
 				}
 				text += " in initiative " + initiative
@@ -702,13 +702,13 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		id, initiative := in.ID, in.InitiativeID
 		fn = func() (string, error) {
 			if len(input) > 0 {
-				if _, err := a.client.projectUpdate(ctx, id, input); err != nil {
+				if _, err := a.api().projectUpdate(ctx, id, input); err != nil {
 					return "", err
 				}
 			}
 			text := "Updated Linear project " + id
 			if initiative != "" {
-				if err := a.client.linkInitiative(ctx, initiative, id); err != nil {
+				if err := a.api().linkInitiative(ctx, initiative, id); err != nil {
 					if len(input) == 0 {
 						return "", err
 					}
@@ -728,7 +728,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		}
 		key = keyOf(map[string]any{"input": input})
 		fn = func() (string, error) {
-			m, err := a.client.milestoneCreate(ctx, input)
+			m, err := a.api().milestoneCreate(ctx, input)
 			if err != nil {
 				return "", err
 			}
@@ -736,14 +736,12 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 			return "Created milestone " + in.Name + " (id " + id + ")", nil
 		}
 	}
-	text, err := a.receipts.commit(requestID, key, fn)
+	text, err := a.writeReceipts().commit(requestID, key, fn)
 	if err != nil {
 		return nil, err
 	}
 	a.record(nil)
 	a.invalidate()
-	if a.hub != nil {
-		_ = a.hub.Invalidate(pageUI)
-	}
+	a.notifyPage()
 	return map[string]any{"text": text}, nil
 }

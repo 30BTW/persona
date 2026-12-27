@@ -41,8 +41,15 @@ func (a *app) syncView(ctx context.Context, r *ext.UIRequest, st pageState) (*wi
 	slices.SortFunc(links, func(x, y syncLink) int {
 		return cmp.Or(y.CreatedAt.Compare(x.CreatedAt), cmp.Compare(x.IssueID, y.IssueID))
 	})
+	actionBudget := wire.RowsWithActionsMost
 	if cur.Mode != syncOff {
-		if sec := attentionSection(t, cur, links); len(sec.Items) > 0 {
+		attnBudget := max(0, actionBudget-min(len(cur.Bindings), bindMost))
+		if sec := attentionSection(t, cur, links, &attnBudget); len(sec.Items) > 0 {
+			for _, item := range sec.Items {
+				if len(item.Actions) > 0 && actionBudget > 0 {
+					actionBudget--
+				}
+			}
 			v.Sections = append(v.Sections, sec)
 		}
 	}
@@ -50,14 +57,14 @@ func (a *app) syncView(ctx context.Context, r *ext.UIRequest, st pageState) (*wi
 	if cur.Mode == syncOff {
 		return v, nil
 	}
-	v.Sections = append(v.Sections, a.bindSections(ctx, t, s, cur)...)
+	v.Sections = append(v.Sections, a.bindSections(ctx, t, s, cur, &actionBudget)...)
 	linked := wire.Section{Key: "sync-links", Title: t.s("sync.links")}
 	for _, l := range links {
 		if len(linked.Items) == syncRowsMost {
 			break
 		}
 		if !l.Ended && l.Identifier != "" && l.TodoID != "" {
-			linked.Items = append(linked.Items, linkRow(t, st, l))
+			linked.Items = append(linked.Items, linkRow(t, st, l, &actionBudget))
 		}
 	}
 	if len(linked.Items) > 0 {
@@ -100,7 +107,7 @@ func syncSettings(t *texts, cur syncState, teams []team) wire.Section {
 	return sec
 }
 
-func attentionSection(t *texts, cur syncState, links []syncLink) wire.Section {
+func attentionSection(t *texts, cur syncState, links []syncLink, actionBudget *int) wire.Section {
 	sec := wire.Section{Key: "sync-attention", Title: t.s("sync.attention")}
 	if cur.LastErr != "" {
 		sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentRow, Key: "sync-error", Title: t.s("sync.e." + cur.LastErr), Icon: "warning", IconColor: "orange"})
@@ -108,11 +115,25 @@ func attentionSection(t *texts, cur syncState, links []syncLink) wire.Section {
 	answer := func(l syncLink, choice, title string) wire.RowAction {
 		return wire.RowAction{Title: t.s(title), Action: wire.Action{ID: "sync-choose", Values: map[string]string{"id": l.IssueID, "choice": choice}}}
 	}
+	addItem := func(item wire.Component) bool {
+		if len(sec.Items) >= syncRowsMost {
+			return false
+		}
+		if len(item.Actions) > 0 && actionBudget != nil {
+			if *actionBudget <= 0 {
+				item.Actions = nil
+			} else {
+				*actionBudget--
+			}
+		}
+		sec.Items = append(sec.Items, item)
+		return true
+	}
 	row := func(l syncLink, key, text string, actions ...wire.RowAction) {
 		if cur.Choices[l.IssueID] != "" {
 			text, actions = t.s("sync.working"), nil
 		}
-		sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentRow, Key: boundedKey("sync-"+key+"-", l.IssueID), Title: linkTitle(t, l),
+		addItem(wire.Component{Type: wire.ComponentRow, Key: boundedKey("sync-"+key+"-", l.IssueID), Title: linkTitle(t, l),
 			Subtitle: clipText(text, 2000), Icon: "warning", IconColor: "orange", Actions: actions})
 	}
 	for _, l := range links {
@@ -140,9 +161,12 @@ func attentionSection(t *texts, cur syncState, links []syncLink) wire.Section {
 			row(l, "unknown", t.s("sync.n.unknown"))
 		}
 		for _, f := range []string{fieldTitle, fieldStatus, fieldPlace} {
-			if row, ok := placeRow(t, cur, l, answer); f == fieldPlace {
+			if len(sec.Items) >= syncRowsMost {
+				break
+			}
+			if pr, ok := placeRow(t, cur, l, answer); f == fieldPlace {
 				if ok {
-					sec.Items = append(sec.Items, row)
+					addItem(pr)
 				}
 				continue
 			}
@@ -166,11 +190,10 @@ func attentionSection(t *texts, cur syncState, links []syncLink) wire.Section {
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(cur.Alike)) {
-		if len(sec.Items) >= syncRowsMost {
+		if !addItem(wire.Component{Type: wire.ComponentRow, Key: boundedKey("sync-alike-", id), Title: clipText(cmpOr(cur.Alike[id], t.s("untitled")), 2000),
+			Subtitle: t.s("sync.n.alike"), Icon: "warning", IconColor: "orange", Action: &wire.Action{ID: "open-todo", Open: todoLink(id)}}) {
 			break
 		}
-		sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentRow, Key: boundedKey("sync-alike-", id), Title: clipText(cur.Alike[id], 2000),
-			Subtitle: t.s("sync.n.alike"), Icon: "warning", IconColor: "orange", Action: &wire.Action{ID: "open-todo", Open: todoLink(id)}})
 	}
 	held := make([]string, 0, len(cur.Held))
 	for id := range cur.Held {
@@ -178,11 +201,10 @@ func attentionSection(t *texts, cur syncState, links []syncLink) wire.Section {
 	}
 	slices.Sort(held)
 	for _, id := range held {
-		if len(sec.Items) >= syncRowsMost {
+		if !addItem(wire.Component{Type: wire.ComponentRow, Key: boundedKey("sync-heldtodo-", id), Title: clipText(cmpOr(cur.Held[id], t.s("untitled")), 2000),
+			Subtitle: t.s("sync.n.held"), Icon: "warning", IconColor: "orange", Action: &wire.Action{ID: "open-todo", Open: todoLink(id)}}) {
 			break
 		}
-		sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentRow, Key: boundedKey("sync-heldtodo-", id), Title: clipText(cmpOr(cur.Held[id], t.s("untitled")), 2000),
-			Subtitle: t.s("sync.n.held"), Icon: "warning", IconColor: "orange", Action: &wire.Action{ID: "open-todo", Open: todoLink(id)}})
 	}
 	return sec
 }
@@ -198,7 +220,7 @@ func linkTitle(t *texts, l syncLink) string {
 	return clipText(cmpOr(strings.TrimSpace(l.Identifier+" "+cmpOr(l.Persona.Title, l.Linear.Title)), t.s("untitled")), 2000)
 }
 
-func linkRow(t *texts, st pageState, l syncLink) wire.Component {
+func linkRow(t *texts, st pageState, l syncLink, actionBudget *int) wire.Component {
 	ps := pushState(st, modeIssue)
 	ps.IssueID = l.IssueID
 	icon, color := "list", "gray"
@@ -209,12 +231,18 @@ func linkRow(t *texts, st pageState, l syncLink) wire.Component {
 	if l.Task {
 		parts = append(parts, t.s("sync.task"))
 	}
-	return wire.Component{Type: wire.ComponentRow, Key: boundedKey("sync-link-", l.IssueID), Title: linkTitle(t, l), Subtitle: strings.Join(parts, " · "), Icon: icon, IconColor: color,
-		Action: &wire.Action{ID: "detail", Values: map[string]string{"id": l.IssueID}, Push: &wire.Push{State: encodeState(ps), Title: clipText(l.Identifier, 200)}},
-		Actions: []wire.RowAction{
+	row := wire.Component{Type: wire.ComponentRow, Key: boundedKey("sync-link-", l.IssueID), Title: linkTitle(t, l), Subtitle: strings.Join(parts, " · "), Icon: icon, IconColor: color,
+		Action: &wire.Action{ID: "detail", Values: map[string]string{"id": l.IssueID}, Push: &wire.Push{State: encodeState(ps), Title: clipText(l.Identifier, 200)}}}
+	if actionBudget == nil || *actionBudget > 0 {
+		row.Actions = []wire.RowAction{
 			{Title: t.s("sync.openTodo"), Action: wire.Action{ID: "open-todo", Open: todoLink(l.TodoID)}},
 			{Title: t.s("sync.unlink"), Role: "destructive", Action: wire.Action{ID: "sync-choose", Confirm: t.s("sync.unlinkConfirm"), Values: map[string]string{"id": l.IssueID, "choice": choiceUnlink}}},
-		}}
+		}
+		if actionBudget != nil {
+			*actionBudget--
+		}
+	}
+	return row
 }
 
 // pickSection offers open to-dos that are not linked. The titles stay in Persona until one is

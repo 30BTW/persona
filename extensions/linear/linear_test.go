@@ -512,3 +512,122 @@ func TestNoToken(t *testing.T) {
 		t.Fatal("missing API key was accepted")
 	}
 }
+
+func TestAPIKeyRedactedFromErrorsAndStatus(t *testing.T) {
+	secret := "lin_api_secret_9876543210abcdef"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"errors":[{"message":"rejected token %s in request","extensions":{"userPresentableMessage":"bad key %s"}}]}`, secret, secret)
+	}))
+	defer srv.Close()
+
+	a := newApp()
+	a.client = newClient(srv.URL, secret)
+	_, err := a.callTool(t.Context(), "linear_teams", json.RawMessage(`{}`))
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("API key leaked in error: %s", err.Error())
+	}
+	if statusErr, _ := a.status()["error"].(string); strings.Contains(statusErr, secret) {
+		t.Fatalf("API key leaked in status: %s", statusErr)
+	}
+}
+
+func TestNullDataHTTP408PaginationAndMutateRefusal(t *testing.T) {
+	t.Run("null GraphQL data fails without errNotFound", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":null}`))
+		}))
+		defer srv.Close()
+		c := newClient(srv.URL, testKey)
+		if _, err := c.syncIssue(t.Context(), "issue-1"); err == nil || errors.Is(err, errNotFound) {
+			t.Fatalf("syncIssue on {data:null} returned %v; must fail without errNotFound", err)
+		}
+		if _, _, err := c.syncIssues(t.Context(), nil); err == nil {
+			t.Fatal("syncIssues on {data:null} succeeded silently")
+		}
+	})
+	t.Run("HTTP 408 is unknown outcome", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusRequestTimeout)
+		}))
+		defer srv.Close()
+		if err := newClient(srv.URL, testKey).call(t.Context(), `mutation M { x }`, nil, nil); err == nil || notApplied(err) {
+			t.Fatalf("HTTP 408 returned %v (notApplied=%v)", err, notApplied(err))
+		}
+	})
+	t.Run("truncated cursor fails closed", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"organization":{"id":"org-1"},"issues":{"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":""}}}}`))
+		}))
+		defer srv.Close()
+		if _, _, err := newClient(srv.URL, testKey).syncIssues(t.Context(), nil); err == nil {
+			t.Fatal("syncIssues silently accepted hasNextPage:true with empty endCursor")
+		}
+	})
+	t.Run("stalled issue cursor fails fast", func(t *testing.T) {
+		calls := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"organization":{"id":"org-1"},"issues":{"nodes":[{"id":"i1"}],"pageInfo":{"hasNextPage":true,"endCursor":"stuck"}}}}`))
+		}))
+		defer srv.Close()
+		if _, _, err := newClient(srv.URL, testKey).syncIssues(t.Context(), nil); err == nil {
+			t.Fatal("expected error on stalled cursor")
+		}
+		if calls > 2 {
+			t.Fatalf("stalled cursor spun for %d pages instead of failing fast", calls)
+		}
+	})
+	t.Run("stalled workflow state cursor fails fast", func(t *testing.T) {
+		calls := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls++
+			w.Header().Set("Content-Type", "application/json")
+			if calls == 1 {
+				_, _ = w.Write([]byte(`{"data":{"teams":{"nodes":[{"id":"t1","key":"ENG","name":"Eng","states":{"nodes":[{"id":"s1","name":"Todo","type":"unstarted"}],"pageInfo":{"hasNextPage":true,"endCursor":"c1"}}}]}}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":{"team":{"states":{"nodes":[{"id":"s2","name":"Done","type":"completed"}],"pageInfo":{"hasNextPage":true,"endCursor":"c1"}}}}}`))
+		}))
+		defer srv.Close()
+		if _, err := newClient(srv.URL, testKey).teams(t.Context()); err == nil {
+			t.Fatal("expected error on stalled workflow state cursor")
+		}
+		if calls > 2 {
+			t.Fatalf("restStates spun %d calls on stalled cursor", calls)
+		}
+	})
+	t.Run("missing organization fails closed", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"organization":{"id":""},"issues":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}`))
+		}))
+		defer srv.Close()
+		if _, _, err := newClient(srv.URL, testKey).syncIssues(t.Context(), nil); err == nil {
+			t.Fatal("syncIssues accepted empty organization.id")
+		}
+	})
+	t.Run("projectCreate success:false is notApplied", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"projectCreate":{"success":false}}}`))
+		}))
+		defer srv.Close()
+		err := newClient(srv.URL, testKey).createProject(t.Context(), "p1", "Name", "t1")
+		if err == nil || !notApplied(err) {
+			t.Fatalf("projectCreate success:false returned %v (notApplied=%v)", err, notApplied(err))
+		}
+	})
+	t.Run("trailing closing brace rejected by decode", func(t *testing.T) {
+		var dst struct{ ID string }
+		if err := decode(json.RawMessage(`{"id":"abc"}}`), &dst); err == nil {
+			t.Fatal("decode accepted trailing closing brace")
+		}
+	})
+}

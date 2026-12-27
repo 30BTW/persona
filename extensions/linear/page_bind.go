@@ -62,7 +62,7 @@ func placeRow(t *texts, cur syncState, l syncLink, answer func(syncLink, string,
 		Icon: "warning", IconColor: "orange", Actions: actions}, true
 }
 
-func (a *app) bindSections(ctx context.Context, t *texts, s *todoSync, cur syncState) []wire.Section {
+func (a *app) bindSections(ctx context.Context, t *texts, s *todoSync, cur syncState, actionBudget *int) []wire.Section {
 	list := wire.Section{Key: "bind-list", Title: t.s("bind.title"), Footer: t.s("bind.footer")}
 	all := make([]syncBinding, 0, len(cur.Bindings))
 	for _, b := range cur.Bindings {
@@ -70,7 +70,15 @@ func (a *app) bindSections(ctx context.Context, t *texts, s *todoSync, cur syncS
 	}
 	slices.SortFunc(all, func(x, y syncBinding) int { return y.CreatedAt.Compare(x.CreatedAt) })
 	for _, b := range all {
-		list.Items = append(list.Items, bindRow(t, b))
+		row := bindRow(t, b)
+		if len(row.Actions) > 0 && actionBudget != nil {
+			if *actionBudget <= 0 {
+				row.Actions = nil
+			} else {
+				*actionBudget--
+			}
+		}
+		list.Items = append(list.Items, row)
 	}
 	add, err := a.bindForm(ctx, t, s, cur)
 	if err != nil {
@@ -125,7 +133,7 @@ func bindRow(t *texts, b syncBinding) wire.Component {
 // distinct names a choice, adding a piece of the ID where two have the same name.
 func distinct(names map[string]int, name, id string) string {
 	if names[name] > 1 {
-		return choiceTitle(clipText(name, 180) + " · " + id[max(0, len(id)-4):])
+		return choiceTitle(clipText(name, 180) + " · " + tailRunes(id, 4))
 	}
 	return choiceTitle(name)
 }

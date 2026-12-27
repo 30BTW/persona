@@ -16,7 +16,7 @@ import (
 
 const (
 	timelineMonths = 5
-	timelineRows   = 60
+	timelineRows   = 40 // 40 * 5 = 200 TableCellStyle maxItems
 )
 
 var projectStatusRank = map[string]int{"started": 0, "planned": 1, "paused": 2, "backlog": 3, "completed": 4, "canceled": 5}
@@ -25,7 +25,7 @@ func (a *app) roadmapView(ctx context.Context, r *ext.UIRequest, st pageState) (
 	t := textsFor(r.Locale)
 	key, _ := json.Marshal(st.PF)
 	page, err := cachedRead(a, "projects:"+string(key), func() (connection[project], error) {
-		return a.client.projects(ctx, st.PF, "")
+		return a.api().projects(ctx, st.PF, "")
 	})
 	if err != nil {
 		return nil, err
@@ -34,19 +34,15 @@ func (a *app) roadmapView(ctx context.Context, r *ext.UIRequest, st pageState) (
 	if err != nil {
 		return nil, err
 	}
-	items := page.Nodes
+	items := slices.Clone(page.Nodes)
 	slices.SortStableFunc(items, func(x, y project) int {
 		return cmp.Or(cmp.Compare(projectStatusRank[statusType(x)], projectStatusRank[statusType(y)]), compareDates(x.TargetDate, y.TargetDate))
 	})
 	inits := []wire.Choice{{Value: "", Title: t.s("allInitiatives")}}
-	found := st.PF.Initiative == ""
 	for _, in := range ws.Initiatives {
 		inits = append(inits, wire.Choice{Value: in.ID, Title: choiceTitle(cmpOr(in.Name, in.ID))})
-		found = found || in.ID == st.PF.Initiative
 	}
-	if !found {
-		inits = append(inits, wire.Choice{Value: st.PF.Initiative, Title: clipText(st.PF.Initiative, 40)})
-	}
+	inits = boundFilterChoices(inits, st.PF.Initiative, clipText(st.PF.Initiative, 40))
 	v := &wire.View{
 		Title: t.s("page"), State: encodeState(st), RefreshAfter: 300,
 		Tabs:   tabsFor(t, st, strconv.Itoa(len(items))),
@@ -79,6 +75,7 @@ func (a *app) roadmapView(ctx context.Context, r *ext.UIRequest, st pageState) (
 	}
 	byStatus := map[string]*wire.Section{}
 	var order []string
+	actionBudget := wire.RowsWithActionsMost
 	for _, p := range items {
 		typ := statusType(p)
 		sec := byStatus[typ]
@@ -94,7 +91,7 @@ func (a *app) roadmapView(ctx context.Context, r *ext.UIRequest, st pageState) (
 			byStatus[typ] = sec
 			order = append(order, typ)
 		}
-		sec.Items = append(sec.Items, projectRow(t, st, p, ws))
+		sec.Items = append(sec.Items, projectRow(t, st, p, ws, &actionBudget))
 	}
 	for _, typ := range order {
 		sec := byStatus[typ]
@@ -164,7 +161,7 @@ func roadmapStats(t *texts, items []project) wire.Component {
 
 // projectRow shows a project with its whole name: status, dates, lead, teams and initiative
 // underneath, progress at the end; its menu changes the status in place.
-func projectRow(t *texts, st pageState, p project, ws workspace) wire.Component {
+func projectRow(t *texts, st pageState, p project, ws workspace, actionBudget *int) wire.Component {
 	var parts []string
 	if p.Status != nil {
 		parts = append(parts, p.Status.Name)
@@ -190,6 +187,9 @@ func projectRow(t *texts, st pageState, p project, ws workspace) wire.Component 
 	ps := pushState(st, modeProject)
 	ps.ProjectID = p.ID
 	row.Action = &wire.Action{ID: "project", Values: map[string]string{"id": p.ID}, Push: &wire.Push{State: encodeState(ps), Title: clipText(cmpOr(p.Name, t.s("projects")), 200)}}
+	if actionBudget != nil && *actionBudget <= 0 {
+		return row
+	}
 	for _, typ := range []string{"started", "completed", "paused"} {
 		if statusType(p) == typ || len(row.Actions) == 3 {
 			continue
@@ -198,8 +198,11 @@ func projectRow(t *texts, st pageState, p project, ws workspace) wire.Component 
 		if err != nil {
 			continue
 		}
-		row.Actions = append(row.Actions, wire.RowAction{Title: clipText(t.f("setStatus", t.s("ps."+typ)), 200), Icon: map[string]string{"started": "play", "completed": "check", "paused": "pause"}[typ],
+		row.Actions = appendUniqueRowAction(row.Actions, wire.RowAction{Title: t.f("setStatus", t.s("ps."+typ)), Icon: map[string]string{"started": "play", "completed": "check", "paused": "pause"}[typ],
 			Action: wire.Action{ID: "project-status", Values: map[string]string{"id": p.ID, "status": id}}})
+	}
+	if actionBudget != nil && len(row.Actions) > 0 {
+		*actionBudget--
 	}
 	return row
 }

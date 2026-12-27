@@ -66,7 +66,7 @@ func (a *app) callMoreTool(ctx context.Context, name string, raw json.RawMessage
 		if in.Order == "created" {
 			order = "createdAt"
 		}
-		page, err := a.client.issues(ctx, f, in.Cursor, order)
+		page, err := a.api().issues(ctx, f, in.Cursor, order)
 		a.record(err)
 		if err != nil {
 			return "", err
@@ -99,7 +99,7 @@ func (a *app) callMoreTool(ctx context.Context, name string, raw json.RawMessage
 		if len(in.Cursor) > 256 {
 			return "", errors.New("invalid cursor")
 		}
-		page, err := a.client.projects(ctx, f, in.Cursor)
+		page, err := a.api().projects(ctx, f, in.Cursor)
 		a.record(err)
 		if err != nil {
 			return "", err
@@ -123,7 +123,7 @@ func (a *app) callMoreTool(ctx context.Context, name string, raw json.RawMessage
 		if err := validID(in.ID); err != nil {
 			return "", err
 		}
-		p, err := a.client.project(ctx, in.ID)
+		p, err := a.api().project(ctx, in.ID)
 		a.record(err)
 		if err != nil {
 			return "", err
@@ -172,7 +172,7 @@ func (a *app) callMoreTool(ctx context.Context, name string, raw json.RawMessage
 		if err := validOptionalID(in.TeamID); err != nil {
 			return "", err
 		}
-		items, err := a.client.cycles(ctx, in.TeamID, in.IncludePast)
+		items, err := a.api().cycles(ctx, in.TeamID, in.IncludePast)
 		a.record(err)
 		if err != nil {
 			return "", err
@@ -197,7 +197,7 @@ func (a *app) callMoreTool(ctx context.Context, name string, raw json.RawMessage
 		if len(in.Cursor) > 256 {
 			return "", errors.New("invalid cursor")
 		}
-		page, err := a.client.initiatives(ctx, in.Cursor)
+		page, err := a.api().initiatives(ctx, in.Cursor)
 		a.record(err)
 		if err != nil {
 			return "", err
@@ -233,7 +233,7 @@ func (a *app) callMoreTool(ctx context.Context, name string, raw json.RawMessage
 		if f == nil {
 			return "The owner has not handed a Linear issue to the assistant yet. Ask which issue they mean, or use linear_issues.", nil
 		}
-		item, err := a.client.issue(ctx, f.ID)
+		item, err := a.api().issue(ctx, f.ID)
 		a.record(err)
 		if err != nil {
 			return "", err
@@ -244,8 +244,9 @@ func (a *app) callMoreTool(ctx context.Context, name string, raw json.RawMessage
 }
 
 func dateOnly(ts string) string {
-	if len(ts) >= 10 {
-		return ts[:10]
+	r := []rune(ts)
+	if len(r) >= 10 {
+		return string(r[:10])
 	}
 	return ts
 }

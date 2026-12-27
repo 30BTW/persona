@@ -48,6 +48,7 @@ const syncIssuesQuery = `query SyncIssues($filter: IssueFilter, $after: String) 
 func (c *client) syncIssues(ctx context.Context, filter map[string]any) ([]syncIssue, string, error) {
 	var all []syncIssue
 	var org, cursor string
+	seen := map[string]bool{}
 	for page := 0; page < syncMaxPages; page++ {
 		var out struct {
 			Organization struct{ ID string }   `json:"organization"`
@@ -56,12 +57,23 @@ func (c *client) syncIssues(ctx context.Context, filter map[string]any) ([]syncI
 		if err := c.call(ctx, syncIssuesQuery, map[string]any{"filter": filter, "after": nullable(cursor)}, &out); err != nil {
 			return nil, "", err
 		}
+		if out.Organization.ID == "" {
+			return nil, "", errors.New("Linear did not name its workspace")
+		}
+		if org != "" && org != out.Organization.ID {
+			return nil, "", errSyncWorkspace
+		}
 		org = out.Organization.ID
 		all = append(all, out.Issues.Nodes...)
-		if !out.Issues.PageInfo.HasNextPage || out.Issues.PageInfo.EndCursor == "" {
+		if !out.Issues.PageInfo.HasNextPage {
 			return all, org, nil
 		}
-		cursor = out.Issues.PageInfo.EndCursor
+		next := out.Issues.PageInfo.EndCursor
+		if next == "" || seen[next] {
+			return nil, "", errors.New("Linear returned an invalid issue pagination cursor")
+		}
+		seen[next] = true
+		cursor = next
 	}
 	return nil, "", errors.New("Linear returned too many issue pages for the to-do sync")
 }
@@ -75,6 +87,9 @@ func (c *client) syncByID(ctx context.Context, ids []string) (map[string]syncIss
 		items, o, err := c.syncIssues(ctx, map[string]any{"id": map[string]any{"in": ids[:n]}})
 		if err != nil {
 			return nil, "", err
+		}
+		if org != "" && o != org {
+			return nil, "", errSyncWorkspace
 		}
 		org = o
 		for _, it := range items {
@@ -211,10 +226,24 @@ func (c *client) renamedByMe(ctx context.Context, id, title string) (bool, error
 	if err := c.call(ctx, syncRenamesQuery, map[string]any{"id": id}, &out); err != nil || out.Issue == nil {
 		return false, err
 	}
-	last, mine := "", false
+	var lastTime time.Time
+	lastRaw, mine := "", false
 	for _, h := range out.Issue.History.Nodes {
-		if h.ToTitle != "" && h.CreatedAt > last {
-			last, mine = h.CreatedAt, h.Actor != nil && h.Actor.IsMe && syncTitle(h.ToTitle) == title
+		if h.ToTitle == "" {
+			continue
+		}
+		newer := false
+		if ts, err := time.Parse(time.RFC3339Nano, h.CreatedAt); err == nil {
+			newer = lastRaw == "" || ts.After(lastTime)
+			if newer {
+				lastTime, lastRaw = ts, h.CreatedAt
+			}
+		} else if h.CreatedAt > lastRaw {
+			newer = true
+			lastRaw = h.CreatedAt
+		}
+		if newer {
+			mine = h.Actor != nil && h.Actor.IsMe && syncTitle(h.ToTitle) == title
 		}
 	}
 	return mine, nil
@@ -255,6 +284,12 @@ func (c *client) syncProjects(ctx context.Context, ids []string) (map[string]syn
 		}
 		if err := c.call(ctx, syncProjectsQuery, map[string]any{"filter": map[string]any{"id": map[string]any{"in": ids[:n]}}, "after": nil}, &out); err != nil {
 			return nil, "", err
+		}
+		if out.Organization.ID == "" {
+			return nil, "", errors.New("Linear did not name its workspace")
+		}
+		if org != "" && org != out.Organization.ID {
+			return nil, "", errSyncWorkspace
 		}
 		if out.Projects.PageInfo.HasNextPage {
 			return nil, "", errors.New("Linear returned more projects than were asked for")

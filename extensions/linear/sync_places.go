@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -128,12 +129,15 @@ func (c *syncRun) bind(ctx context.Context) error {
 	}
 	ids := slices.Sorted(maps.Keys(c.st.Bindings))
 	projects, org, err := c.s.client().syncProjects(ctx, ids)
-	if err := cmp.Or(err, c.sameWorkspace(org)); errors.Is(err, errRateLimited) || errors.Is(err, errToken) || errors.Is(err, errSyncWorkspace) {
+	if err := cmp.Or(err, c.sameWorkspace(org)); errors.Is(err, errRateLimited) || errors.Is(err, errToken) || errors.Is(err, errSyncWorkspace) || isCanceled(err) {
 		return err
 	} else if err != nil {
 		return c.freeze(err)
 	}
 	directions, err := c.s.hub.Directions(ctx)
+	if isCanceled(err) {
+		return err
+	}
 	if err != nil {
 		return c.freeze(err)
 	}
@@ -164,10 +168,11 @@ func (c *syncRun) bind(ctx context.Context) error {
 			notice = noticeTeam
 		}
 		usable := notice == "" && b.On
+		renamed := ""
 		if notice == "" {
 			b.ProjectNow, b.DirectionNow = oneLine(p.Name), oneLine(d.Name)
 			if usable {
-				if notice, err = c.names(ctx, &b); err != nil {
+				if notice, renamed, err = c.names(ctx, &b); err != nil {
 					if err := c.stepOver(err); err != nil && !errors.Is(err, errSyncFailing) {
 						return err
 					}
@@ -177,6 +182,9 @@ func (c *syncRun) bind(ctx context.Context) error {
 		b.Notice = notice
 		if err := c.saveBinding(b); err != nil {
 			return err
+		}
+		if renamed != "" {
+			c.s.record(ctx, syncLink{IssueID: b.ProjectID}, "project name", renamed)
 		}
 		switch {
 		case usable:
@@ -216,37 +224,39 @@ func (b syncBinding) same(o syncBinding) bool { return string(mustJSON(b)) == st
 
 // names carries a direction's new name to its project. The other way there is no route for an
 // extension, so a project's new name is only shown.
-func (c *syncRun) names(ctx context.Context, b *syncBinding) (notice string, err error) {
+func (c *syncRun) names(ctx context.Context, b *syncBinding) (notice, renamed string, err error) {
 	mine, theirs := b.DirectionNow != b.Direction, b.ProjectNow != b.Project
 	switch {
 	case b.DirectionNow == b.ProjectNow || !mine && !theirs && !b.UseName:
 		b.Direction, b.Project, b.UseName = b.DirectionNow, b.ProjectNow, false
-		return "", nil
+		return "", "", nil
 	case theirs && !b.UseName:
-		return "", nil // shown on the tab until the owner says which
+		return "", "", nil // shown on the tab until the owner says which
 	case b.DirectionNow == "" || !mayLeave(b.DirectionNow):
-		return noticeHeld, nil
+		return noticeHeld, "", nil
 	}
 	if err := c.current(ctx); err != nil {
-		return "", err
+		return "", "", err
 	}
 	name := clipText(b.DirectionNow, projectNameMost)
+	if !mayLeave(name) {
+		return noticeHeld, "", nil
+	}
 	if err := c.s.client().renameProject(ctx, b.ProjectID, name); err != nil {
 		if notApplied(err) && !errors.Is(err, errRateLimited) && !errors.Is(err, errToken) {
 			b.UseName = false
-			return noticeRefused, nil
+			return noticeRefused, "", nil
 		}
-		return "", err // setting a name twice changes nothing: compared again in the next run
+		return "", "", err // setting a name twice changes nothing: compared again in the next run
 	}
 	b.Direction, b.Project, b.ProjectNow, b.UseName = b.DirectionNow, name, name, false
-	c.s.record(ctx, syncLink{IssueID: b.ProjectID}, "project name", name)
-	return "", nil
+	return "", name, nil
 }
 
 // current refuses a write of a run whose settings have changed.
 func (c *syncRun) current(ctx context.Context) error {
-	if ctx.Err() != nil {
-		return errUnavailable
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %w", errUnavailable, err)
 	}
 	if c.s.store.generation() != c.gen {
 		return errSyncStopped
@@ -266,11 +276,14 @@ func (c *syncRun) make(ctx context.Context, b syncBinding, projects map[string]s
 			return b, nil
 		}
 		name := clipText(b.Direction, projectNameMost)
-		if name == "" || !mayLeave(name) {
+		if name == "" || !mayLeave(b.Direction) || !mayLeave(name) {
 			b.Notice = noticeHeld
 			return b, c.saveBinding(b)
 		}
-		if err := cmp.Or(c.current(ctx), c.asking(&b, nil)); err != nil {
+		if err := c.current(ctx); err != nil {
+			return b, err
+		}
+		if err := c.asking(&b, nil); err != nil {
 			return b, err
 		}
 		err := c.s.client().createProject(ctx, b.ProjectID, name, c.st.TeamID)
@@ -316,7 +329,10 @@ func (c *syncRun) make(ctx context.Context, b syncBinding, projects map[string]s
 	if b.Notice == noticeRefused {
 		return b, nil
 	}
-	if err := cmp.Or(c.current(ctx), c.asking(&b, slices.Sorted(maps.Keys(directions)))); err != nil {
+	if err := c.current(ctx); err != nil {
+		return b, err
+	}
+	if err := c.asking(&b, slices.Sorted(maps.Keys(directions))); err != nil {
 		return b, err
 	}
 	d, err := c.s.hub.CreateDirection(ctx, name, b.Under)

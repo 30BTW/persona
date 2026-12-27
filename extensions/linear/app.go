@@ -57,27 +57,44 @@ func newApp() *app {
 	return a
 }
 
+func (a *app) api() *client {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.client
+}
+
+func (a *app) writeReceipts() *writeStore {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.receipts
+}
+
+func (a *app) notifyPage() {
+	a.mu.RLock()
+	hub := a.hub
+	a.mu.RUnlock()
+	if hub != nil {
+		_ = hub.Invalidate(pageUI)
+	}
+}
+
 func (a *app) newSync(store *syncStore, hub todoHub) *todoSync {
 	return &todoSync{store: store, hub: hub, now: time.Now,
-		client: func() *client { a.mu.RLock(); defer a.mu.RUnlock(); return a.client },
+		client: a.api,
 		teams:  a.teamsRead,
 		changed: func() {
 			a.invalidate()
-			a.mu.RLock()
-			defer a.mu.RUnlock()
-			if a.hub != nil {
-				_ = a.hub.Invalidate(pageUI)
-			}
+			a.notifyPage()
 		}}
 }
 
-func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
 	store, err := openWriteStore(in.Info().DataDir)
 	if err != nil {
 		return nil, err
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	prev := a.sync
 	a.client, a.hub, a.receipts = newClient(apiURL, in.Secrets["api_key"]), hub, store
 	a.teams, a.teamsAt = nil, time.Time{}
 	a.ws, a.wsAt, a.cache = workspace{}, time.Time{}, nil
@@ -87,7 +104,16 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 		todos = h
 	}
 	a.sync = a.newSync(openSyncStore(in.Info().DataDir), todos)
+	a.sync.parentCtx = ctx
 	a.sync.sent = ledger(hub)
+	nextSync := a.sync
+	a.mu.Unlock()
+	if prev != nil {
+		prev.stopKick()
+	}
+	if ctx != nil {
+		context.AfterFunc(ctx, nextSync.stopKick)
+	}
 	return nil, nil
 }
 
@@ -151,7 +177,7 @@ func (a *app) workspaceRead(ctx context.Context) (workspace, error) {
 	if !at.IsZero() && time.Since(at) < 2*time.Minute {
 		return ws, nil
 	}
-	ws, err := a.client.meta(ctx)
+	ws, err := a.api().meta(ctx)
 	a.record(err)
 	if err != nil {
 		return workspace{}, err
@@ -171,7 +197,7 @@ func (a *app) status() map[string]any {
 	}
 	out := map[string]any{"state": state, "account": "Linear 分配给我的工作项"}
 	if a.lastErr != nil {
-		out["error"] = clipText(a.lastErr.Error(), 200)
+		out["error"] = clipText(sanitizeSecret(a.lastErr.Error(), a.client.key), 200)
 		switch {
 		case errors.Is(a.lastErr, errToken):
 			out["state"] = "not_signed_in"

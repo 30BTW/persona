@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 )
 
@@ -153,15 +154,17 @@ var actionTools = []tool{
 }
 
 func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		trimmed = []byte(`{}`)
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
 		return fmt.Errorf("invalid arguments: %w", err)
 	}
-	if dec.More() {
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
 		return errors.New("invalid arguments: trailing JSON value")
 	}
 	return nil
@@ -184,10 +187,10 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if err := decode(raw, &in); err != nil {
 			return "", err
 		}
-		if in.Limit < 0 || in.Limit > 50 || len([]rune(in.Query)) > 200 || len(in.Cursor) > 256 {
+		if in.Limit < 0 || in.Limit > 50 || len([]rune(in.Team)) > 200 || len([]rune(in.Query)) > 200 || len(in.Cursor) > 256 {
 			return "", errors.New("invalid filter or limit")
 		}
-		page, err := a.client.assigned(ctx, in.Cursor)
+		page, err := a.api().assigned(ctx, in.Cursor)
 		a.record(err)
 		if err != nil {
 			return "", err
@@ -223,14 +226,14 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if err := validID(in.ID); err != nil {
 			return "", err
 		}
-		item, err := a.client.issue(ctx, in.ID)
+		item, err := a.api().issue(ctx, in.ID)
 		a.record(err)
 		if err != nil {
 			return "", err
 		}
 		return formatIssue(item, true), nil
 	case "linear_teams":
-		teams, err := a.client.teams(ctx)
+		teams, err := a.api().teams(ctx)
 		a.record(err)
 		if err != nil {
 			return "", err

@@ -102,10 +102,17 @@ func directionOf(l ext.Leader) syncDirection {
 	return syncDirection{ID: l.ID, Name: cmpOr(l.Name, l.Title), Project: l.Project, Ended: l.Ended, External: l.External}
 }
 
+func hubLater(ctx context.Context) error {
+	if ce := ctx.Err(); ce != nil {
+		return fmt.Errorf("%w: %w", errTodoLater, ce)
+	}
+	return errTodoLater
+}
+
 func (h *hubTodos) Directions(ctx context.Context) (map[string]syncDirection, error) {
 	list, err := h.sdk.ListLeaders(ctx)
 	if err != nil {
-		return nil, errTodoLater
+		return nil, hubLater(ctx)
 	}
 	out := map[string]syncDirection{}
 	for _, l := range list {
@@ -118,7 +125,13 @@ func (h *hubTodos) Directions(ctx context.Context) (map[string]syncDirection, er
 // once: a lost answer must be looked up.
 func (h *hubTodos) CreateDirection(ctx context.Context, name, project string) (syncDirection, error) {
 	l, err := h.sdk.CreateDirection(ctx, ext.CreateDirectionRequest{Name: name, Project: project})
-	return directionOf(l), hubWriteError(err)
+	if err != nil {
+		return syncDirection{}, hubWriteErrorCtx(ctx, err)
+	}
+	if l.ID == "" {
+		return syncDirection{}, errTodoLater
+	}
+	return directionOf(l), nil
 }
 
 // File puts a checklist item under a direction, or under none, unless it changed since it was
@@ -143,7 +156,7 @@ func (h *hubTodos) edit(ctx context.Context, row todoRow, change map[string]any)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := h.http.Do(req)
 	if err != nil {
-		return errTodoLater
+		return hubLater(ctx)
 	}
 	defer res.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
@@ -153,7 +166,7 @@ func (h *hubTodos) edit(ctx context.Context, row todoRow, change map[string]any)
 	case res.StatusCode == http.StatusConflict:
 		return errTodoChanged
 	}
-	return hubWriteError(&ext.HubHTTPError{StatusCode: res.StatusCode})
+	return hubWriteErrorCtx(ctx, &ext.HubHTTPError{StatusCode: res.StatusCode})
 }
 
 // closedRows is how many closed to-dos a list brings; a linked one past them is read by itself.
@@ -162,19 +175,19 @@ const closedRows = "200"
 func (h *hubTodos) read(ctx context.Context, path string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.base+path, nil)
 	if err != nil {
-		return err
+		return hubLater(ctx)
 	}
 	req.Header.Set("Authorization", "Bearer "+h.token)
 	req.Header.Set("Accept", "application/json")
 	res, err := h.http.Do(req)
 	if err != nil {
-		return errTodoLater // the transport's words could name the hub's address
+		return hubLater(ctx) // the transport's words could name the hub's address
 	}
 	defer res.Body.Close()
 	const most = 32 << 20
 	body, err := io.ReadAll(io.LimitReader(res.Body, most+1))
 	if err != nil || len(body) > most {
-		return errTodoLater
+		return hubLater(ctx)
 	}
 	if res.StatusCode != http.StatusOK {
 		var e struct{ Code, Error string }
@@ -184,7 +197,8 @@ func (h *hubTodos) read(ctx context.Context, path string, out any) error {
 		}
 		return fmt.Errorf("%w (HTTP %d)", errTodoLater, res.StatusCode)
 	}
-	if json.Unmarshal(body, out) != nil {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || json.Unmarshal(trimmed, out) != nil {
 		return errTodoLater
 	}
 	return nil
@@ -219,7 +233,13 @@ func (h *hubTodos) Get(ctx context.Context, id string) (todoRow, error) {
 // so repeating it after a lost answer returns the first one.
 func (h *hubTodos) CreateFromIssue(ctx context.Context, issueID, title, notes string) (string, error) {
 	res, err := h.sdk.CreateSourceTodo(ctx, ext.SourceTodoRequest{Source: "linear", SourceKey: issueID, Title: title, Notes: notes})
-	return res.TodoID, hubWriteError(err)
+	if err != nil {
+		return "", hubWriteErrorCtx(ctx, err)
+	}
+	if res.TodoID == "" {
+		return "", errTodoLater
+	}
+	return res.TodoID, nil
 }
 
 // UpdatePersonal goes through the personal checklist's own route, which refuses a plain task. That
@@ -228,7 +248,7 @@ func (h *hubTodos) CreateFromIssue(ctx context.Context, issueID, title, notes st
 func (h *hubTodos) UpdatePersonal(ctx context.Context, row todoRow, title *string, done *bool) error {
 	_, err := h.sdk.UpdatePersonalTodoItem(ctx, row.ID, ext.UpdatePersonalTodoItemRequest{Title: title, Done: done})
 	if !ext.IsExtensionRouteAbsent(err) {
-		return hubWriteError(err)
+		return hubWriteErrorCtx(ctx, err)
 	}
 	change := map[string]any{}
 	if title != nil {
@@ -246,7 +266,7 @@ func (h *hubTodos) OpenWork(ctx context.Context, id string) (bool, error) {
 		return false, nil // the module that hands over from the checklist is off
 	}
 	if err != nil {
-		return false, errTodoLater
+		return false, hubLater(ctx)
 	}
 	for _, item := range list.Items {
 		if item.ID != id {
@@ -277,7 +297,20 @@ func (h *hubTodos) OpenWork(ctx context.Context, id string) (bool, error) {
 // NoteLink records the issue on the to-do as an outcome, once per ref however often it runs.
 func (h *hubTodos) NoteLink(ctx context.Context, todoID, issueID, text string) error {
 	_, err := h.sdk.RecordTodoOutcome(ctx, todoID, ext.TodoOutcomeRequest{Question: "Linear", Choice: text, Ref: "linear-sync:" + issueID})
-	return hubWriteError(err)
+	return hubWriteErrorCtx(ctx, err)
+}
+
+func hubWriteErrorCtx(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	mapped := hubWriteError(err)
+	if errors.Is(mapped, errTodoLater) {
+		if ce := ctx.Err(); ce != nil {
+			return fmt.Errorf("%w: %w", errTodoLater, ce)
+		}
+	}
+	return mapped
 }
 
 // hubWriteError keeps apart what the hub refused (nothing changed) from what may have happened,
@@ -291,8 +324,8 @@ func hubWriteError(err error) error {
 		switch {
 		case he.StatusCode == http.StatusGone: // a source key whose to-do the owner deleted
 			return errTodoGone
-		case he.StatusCode == http.StatusUnauthorized || he.StatusCode == http.StatusForbidden || he.StatusCode == http.StatusTooManyRequests:
-			return errTodoLater // about the caller, not about this change
+		case he.StatusCode == http.StatusUnauthorized || he.StatusCode == http.StatusForbidden || he.StatusCode == http.StatusRequestTimeout || he.StatusCode == http.StatusTooManyRequests:
+			return errTodoLater // about the caller or a timeout, not a definite refusal
 		case he.StatusCode >= 400 && he.StatusCode < 500:
 			return fmt.Errorf("%w (HTTP %d)", errTodoRefused, he.StatusCode)
 		}

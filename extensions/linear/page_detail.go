@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -13,7 +12,7 @@ import (
 )
 
 func (a *app) issueView(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
-	item, err := a.client.issue(ctx, st.IssueID)
+	item, err := a.api().issue(ctx, st.IssueID)
 	a.record(err)
 	if err != nil {
 		return nil, err
@@ -45,8 +44,8 @@ func detailView(r *ext.UIRequest, st pageState, item issue, teams []team, ws wor
 
 	header := wire.Component{Type: wire.ComponentHeader, Title: clipText(cmpOr(strings.TrimSpace(item.Title), viewTitle), 2000),
 		Subtitle: clipText(strings.TrimSpace(item.Identifier+" · "+item.Team.Name), 2000)}
-	if item.State.Name != "" {
-		header.Badges = append(header.Badges, wire.Badge{Text: clipText(item.State.Name, 40), Tone: stateTone(item.State.Type)})
+	if strings.TrimSpace(item.State.Name) != "" {
+		header.Badges = append(header.Badges, wire.Badge{Text: clipText(strings.TrimSpace(item.State.Name), 40), Tone: stateTone(item.State.Type)})
 	}
 	if b := priorityBadge(t, item.Priority); b != nil {
 		header.Badges = append(header.Badges, *b)
@@ -171,6 +170,9 @@ func detailView(r *ext.UIRequest, st pageState, item issue, teams []team, ws wor
 		var comments []wire.Comment
 		var extra []wire.Component
 		for _, c := range item.Comments.Nodes {
+			if len(comments) >= 200 {
+				break
+			}
 			author := cmpOr(strings.TrimSpace(c.User.label()), t.s("unknown"))
 			cm := wire.Comment{ID: clipText(c.ID, 256), Author: clipText(author, 200), At: parseTime(c.CreatedAt)}
 			if md, ok := checkedMarkdown(c.Body); ok {
@@ -247,11 +249,11 @@ func propertiesSection(t *texts, item issue, teams []team, ws workspace) wire.Se
 		labels = ensureChoice(labels, l.ID, l.Name)
 	}
 	if len(labels) > 0 {
-		val, _ := json.Marshal(nonNil(have))
-		sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentField, Kind: wire.FieldKindMultichoice, Name: "label_ids", Label: t.s("labels"), Value: clipText(string(val), 2000), Choices: labels})
+		bounded, val := boundMultichoice(labels, have)
+		sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentField, Kind: wire.FieldKindMultichoice, Name: "label_ids", Label: t.s("labels"), Value: val, Choices: bounded})
 	}
 	sec.Items = append(sec.Items,
-		wire.Component{Type: wire.ComponentField, Kind: wire.FieldKindDate, Name: "due_date", Label: t.s("due"), Value: item.DueDate},
+		wire.Component{Type: wire.ComponentField, Kind: wire.FieldKindDate, Name: "due_date", Label: t.s("due"), Value: safeDateField(item.DueDate)},
 		wire.Component{Type: wire.ComponentField, Kind: wire.FieldKindText, Name: "title", Label: t.s("name"), Value: clipText(item.Title, 2000)},
 		wire.Component{Type: wire.ComponentButton, Title: t.s("save"), Action: &wire.Action{ID: "save-issue", Submit: true, Values: map[string]string{"id": item.ID},
 			Confirm: clipText(t.f("confirmSave", cmpOr(item.Identifier, item.Title)), 1800)}},
@@ -280,7 +282,7 @@ func ensureChoice(choices []wire.Choice, value, title string) []wire.Choice {
 }
 
 func (a *app) projectView(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
-	p, err := a.client.project(ctx, st.ProjectID)
+	p, err := a.api().project(ctx, st.ProjectID)
 	a.record(err)
 	if err != nil {
 		return nil, err
@@ -325,8 +327,8 @@ func projectDetailView(r *ext.UIRequest, st pageState, p project, ws workspace, 
 	name := clipText(cmpOr(strings.TrimSpace(p.Name), t.s("untitled")), 2000)
 	v := &wire.View{Title: name, State: encodeState(st)}
 	header := wire.Component{Type: wire.ComponentHeader, Title: name, Subtitle: clipText(p.Description, 2000)}
-	if p.Status != nil && p.Status.Name != "" {
-		header.Badges = append(header.Badges, wire.Badge{Text: clipText(p.Status.Name, 40), Tone: projectStatusTone(p.Status.Type)})
+	if p.Status != nil && strings.TrimSpace(p.Status.Name) != "" {
+		header.Badges = append(header.Badges, wire.Badge{Text: clipText(strings.TrimSpace(p.Status.Name), 40), Tone: projectStatusTone(p.Status.Type)})
 	}
 	if b := healthBadge(t, p.Health); b != nil {
 		header.Badges = append(header.Badges, *b)
@@ -428,10 +430,11 @@ func projectDetailView(r *ext.UIRequest, st pageState, p project, ws workspace, 
 	}
 	if len(p.Issues.Nodes) > 0 {
 		budget := maxViewItems - used - 10
+		actions := wire.RowsWithActionsMost
 		moves := stateMoves(teams)
 		ist := st
 		ist.Group = "state"
-		for _, sec := range listSections(t, ist, "state", p.Issues.Nodes, moves, &budget) {
+		for _, sec := range listSections(t, ist, "state", p.Issues.Nodes, moves, &budget, &actions) {
 			sec.Title = t.s("issues") + " · " + sec.Title
 			v.Sections = append(v.Sections, sec)
 		}
@@ -477,8 +480,8 @@ func projectEditSection(t *texts, p project, ws workspace) wire.Section {
 	}
 	sec.Items = append(sec.Items,
 		wire.Component{Type: wire.ComponentField, Kind: wire.FieldKindChoice, Name: "lead_id", Label: t.s("lead"), Value: lead, Choices: leads},
-		wire.Component{Type: wire.ComponentField, Kind: wire.FieldKindDate, Name: "start_date", Label: t.s("start"), Value: p.StartDate},
-		wire.Component{Type: wire.ComponentField, Kind: wire.FieldKindDate, Name: "target_date", Label: t.s("target"), Value: p.TargetDate},
+		wire.Component{Type: wire.ComponentField, Kind: wire.FieldKindDate, Name: "start_date", Label: t.s("start"), Value: safeDateField(p.StartDate)},
+		wire.Component{Type: wire.ComponentField, Kind: wire.FieldKindDate, Name: "target_date", Label: t.s("target"), Value: safeDateField(p.TargetDate)},
 		wire.Component{Type: wire.ComponentField, Kind: wire.FieldKindChoice, Name: "initiative_id", Label: t.s("initiative"), Value: initVal, Choices: inits},
 		wire.Component{Type: wire.ComponentButton, Title: t.s("save"), Action: &wire.Action{ID: "save-project", Submit: true, Values: map[string]string{"id": p.ID},
 			Confirm: clipText(t.f("confirmSave", p.Name), 1800)}},

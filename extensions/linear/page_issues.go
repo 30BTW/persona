@@ -70,15 +70,11 @@ func tabsFor(t *texts, st pageState, badge string) *wire.Tabs {
 
 func teamFilter(t *texts, teams []team, value string) *wire.Filter {
 	choices := []wire.Choice{{Value: "", Title: t.s("allTeams")}}
-	found := value == ""
 	for _, tm := range teams {
 		key := cmpOr(tm.Key, tm.ID)
 		choices = append(choices, wire.Choice{Value: key, Title: clipText(cmpOr(tm.Name, key), 200)})
-		found = found || key == value
 	}
-	if !found {
-		choices = append(choices, wire.Choice{Value: value, Title: clipText(value, 200)})
-	}
+	choices = boundFilterChoices(choices, value, value)
 	if len(choices) < 2 {
 		return nil
 	}
@@ -101,7 +97,7 @@ func (a *app) loadIssues(ctx context.Context, f issueFilter, st pageState) ([]is
 	for page := 0; page <= st.Pages; page++ {
 		c := cursor
 		conn, err := cachedRead(a, "issues:"+string(key)+":"+order+":"+c, func() (connection[issue], error) {
-			return a.client.issues(ctx, f, c, order)
+			return a.api().issues(ctx, f, c, order)
 		})
 		if err != nil {
 			return nil, false, err
@@ -162,11 +158,12 @@ func (a *app) issuesView(ctx context.Context, r *ext.UIRequest, st pageState) (*
 	}
 	moves := stateMoves(teams)
 	budget := maxViewItems - 20
+	actions := wire.RowsWithActionsMost
 	if st.Tab == tabBoard {
 		v.Layout = wire.LayoutColumns
-		v.Sections = append(v.Sections, boardSections(t, st, teams, items, moves, &budget)...)
+		v.Sections = append(v.Sections, boardSections(t, st, teams, items, moves, &budget, &actions)...)
 	} else {
-		v.Sections = append(v.Sections, listSections(t, st, group, items, moves, &budget)...)
+		v.Sections = append(v.Sections, listSections(t, st, group, items, moves, &budget, &actions)...)
 	}
 	if hasMore && st.Pages < maxPages {
 		last := &v.Sections[len(v.Sections)-1]
@@ -402,7 +399,7 @@ func detailPush(t *texts, st pageState, item issue) *wire.Action {
 	return &wire.Action{ID: "detail", Values: map[string]string{"id": item.ID}, Push: &wire.Push{State: encodeState(ps), Title: clipText(cmpOr(item.Identifier, t.s("issues")), 200)}}
 }
 
-func issueRow(t *texts, st pageState, item issue, moves map[string][]move, compact bool) wire.Component {
+func issueRow(t *texts, st pageState, item issue, moves map[string][]move, compact bool, actionBudget *int) wire.Component {
 	title := clipText(strings.TrimSpace(item.Identifier+" "+item.Title), 2000)
 	if title == "" {
 		title = clipText(cmpOr(strings.TrimSpace(item.ID), t.s("untitled")), 2000)
@@ -440,12 +437,18 @@ func issueRow(t *texts, st pageState, item issue, moves map[string][]move, compa
 		row.Action = nil
 		return row
 	}
+	if actionBudget != nil && *actionBudget <= 0 {
+		return row
+	}
 	for i, m := range nextMoves(moves[item.Team.ID], item.State) {
-		row.Actions = append(row.Actions, wire.RowAction{Title: clipText(t.f("moveTo", m.Name), 200), Icon: map[bool]string{true: "check", false: "play"}[m.Type == "completed"], Swipe: i == 0,
+		row.Actions = appendUniqueRowAction(row.Actions, wire.RowAction{Title: t.f("moveTo", m.Name), Icon: map[bool]string{true: "check", false: "play"}[m.Type == "completed"], Swipe: i == 0,
 			Action: wire.Action{ID: "move", Values: map[string]string{"id": item.ID, "state": m.ID}}})
 	}
-	row.Actions = append(row.Actions, wire.RowAction{Title: t.s("ask"), Icon: "robot", Action: wire.Action{ID: "ask", Values: map[string]string{"id": item.ID}}})
-	row.Actions = append(row.Actions, wire.RowAction{Title: t.s("copy"), Icon: "share", Action: wire.Action{ID: "copy", Copy: &wire.CopyAction{Text: issueContext(item, t), Toast: t.s("copied")}}})
+	row.Actions = appendUniqueRowAction(row.Actions, wire.RowAction{Title: t.s("ask"), Icon: "robot", Action: wire.Action{ID: "ask", Values: map[string]string{"id": item.ID}}})
+	row.Actions = appendUniqueRowAction(row.Actions, wire.RowAction{Title: t.s("copy"), Icon: "share", Action: wire.Action{ID: "copy", Copy: &wire.CopyAction{Text: issueContext(item, t), Toast: t.s("copied")}}})
+	if actionBudget != nil && len(row.Actions) > 0 {
+		*actionBudget--
+	}
 	return row
 }
 
@@ -513,7 +516,7 @@ func groupIssues(t *texts, group string, items []issue) []*issueGroup {
 	return out
 }
 
-func listSections(t *texts, st pageState, group string, items []issue, moves map[string][]move, budget *int) []wire.Section {
+func listSections(t *texts, st pageState, group string, items []issue, moves map[string][]move, budget, actionBudget *int) []wire.Section {
 	var out []wire.Section
 	for _, g := range groupIssues(t, group, items) {
 		if *budget <= 0 {
@@ -527,7 +530,7 @@ func listSections(t *texts, st pageState, group string, items []issue, moves map
 			if *budget <= 0 {
 				break
 			}
-			sec.Items = append(sec.Items, issueRow(t, st, it, moves, group == "state"))
+			sec.Items = append(sec.Items, issueRow(t, st, it, moves, group == "state", actionBudget))
 			*budget--
 		}
 		out = append(out, sec)
@@ -537,7 +540,7 @@ func listSections(t *texts, st pageState, group string, items []issue, moves map
 
 // boardSections are the board's columns: one card per workflow state, in workflow order. With
 // one team filtered the team's own states show even when empty, as Linear's board does.
-func boardSections(t *texts, st pageState, teams []team, items []issue, moves map[string][]move, budget *int) []wire.Section {
+func boardSections(t *texts, st pageState, teams []team, items []issue, moves map[string][]move, budget, actionBudget *int) []wire.Section {
 	var out []wire.Section
 	var columns []*issueGroup
 	if tm := findTeam(teams, st.F.Team); tm != nil {
@@ -560,16 +563,20 @@ func boardSections(t *texts, st pageState, teams []team, items []issue, moves ma
 		columns = groupIssues(t, "state", items)
 	}
 	for _, c := range columns {
+		if *budget <= 0 {
+			break
+		}
 		sec := wire.Section{Key: boundedKey("col-", c.key), Title: clipText(fmt.Sprintf("%s · %d", c.title, len(c.items)), 2000)}
 		for _, it := range c.items {
 			if *budget <= 0 {
 				break
 			}
-			sec.Items = append(sec.Items, issueRow(t, st, it, moves, true))
+			sec.Items = append(sec.Items, issueRow(t, st, it, moves, true, actionBudget))
 			*budget--
 		}
 		if len(sec.Items) == 0 {
 			sec.Items = []wire.Component{{Type: wire.ComponentText, Text: "—", Style: wire.TextStyleSecondary}}
+			*budget--
 		}
 		out = append(out, sec)
 	}

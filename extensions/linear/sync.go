@@ -47,19 +47,23 @@ var (
 )
 
 type todoSync struct {
-	store   *syncStore
-	client  func() *client
-	teams   func(context.Context) ([]team, error)
-	hub     todoHub
-	changed func()
+	store     *syncStore
+	client    func() *client
+	teams     func(context.Context) ([]team, error)
+	hub       todoHub
+	changed   func()
+	parentCtx context.Context
 	// sent tells the hub's ledger of a write made in the owner's name outside its gate.
 	sent func(ctx context.Context, l syncLink, what, text string)
 	now  func() time.Time
 
-	running sync.Mutex
-	kickMu  sync.Mutex
-	kicked  bool
-	lastRun time.Time
+	running   sync.Mutex
+	kickMu    sync.Mutex
+	kicked    bool
+	kickTimer *time.Timer
+	kickAt    time.Time
+	kickSeq   uint64
+	lastRun   time.Time
 }
 
 // configure saves the owner's settings. Turning the sync off makes no request at all.
@@ -106,22 +110,63 @@ func (s *todoSync) configure(ctx context.Context, mode, teamID string, notes, ch
 	})
 }
 
-// kick runs the sync soon, once for any number of calls.
+// kick runs the sync soon, once for any number of calls; a shorter delay preempts a slower pending timer.
 func (s *todoSync) kick(delay time.Duration) {
+	if delay < 0 {
+		delay = 0
+	}
 	s.kickMu.Lock()
 	defer s.kickMu.Unlock()
-	if s.kicked {
+	if s.kicked && s.kickTimer == nil {
 		return
 	}
+	parent := s.parentCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	if parent.Err() != nil {
+		return
+	}
+	want := s.now().Add(delay)
+	if s.kicked && !want.Before(s.kickAt) {
+		return
+	}
+	if s.kickTimer != nil {
+		s.kickTimer.Stop()
+	}
 	s.kicked = true
-	time.AfterFunc(delay, func() {
+	s.kickAt = want
+	s.kickSeq++
+	seq := s.kickSeq
+	s.kickTimer = time.AfterFunc(delay, func() {
 		s.kickMu.Lock()
+		if s.kickSeq != seq {
+			s.kickMu.Unlock()
+			return
+		}
 		s.kicked = false
+		s.kickTimer = nil
+		s.kickAt = time.Time{}
 		s.kickMu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), syncRunMost)
+		if parent.Err() != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(parent, syncRunMost)
 		defer cancel()
 		_ = s.run(ctx)
 	})
+}
+
+func (s *todoSync) stopKick() {
+	s.kickMu.Lock()
+	defer s.kickMu.Unlock()
+	if s.kickTimer != nil {
+		s.kickTimer.Stop()
+		s.kickTimer = nil
+	}
+	s.kicked = false
+	s.kickAt = time.Time{}
+	s.kickSeq++
 }
 
 // heard is a to-do event: only a new to-do or a linked one is worth a run.
@@ -320,11 +365,18 @@ func (c *syncRun) pass(ctx context.Context) error {
 	})
 }
 
+func isCanceled(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
 // stepOver notes a failure that concerns one item and lets the run go on to the next.
 func (c *syncRun) stepOver(err error) error {
 	if err == nil {
 		c.failed = 0
 		return nil
+	}
+	if isCanceled(err) {
+		return err
 	}
 	for _, all := range []error{errSyncStopped, errSyncRecord, errSyncWorkspace, errSyncFull, errRateLimited, errToken} {
 		if errors.Is(err, all) {
@@ -454,7 +506,7 @@ func (c *syncRun) answered(id string) error {
 // the record and stops the run: the next one reads before anything is written again.
 func (c *syncRun) send(ctx context.Context, l *syncLink, p syncPending, write func() error) (done bool, err error) {
 	if err := ctx.Err(); err != nil {
-		return false, errUnavailable
+		return false, fmt.Errorf("%w: %w", errUnavailable, err)
 	}
 	if c.s.store.generation() != c.gen {
 		return false, errSyncStopped
@@ -492,7 +544,10 @@ func (c *syncRun) link(ctx context.Context, l syncLink) error {
 	choice := c.st.Choices[l.IssueID]
 	switch {
 	case choice == choiceUnlink:
-		return cmp.Or(c.end(l, noticeUnlinked), c.answered(l.IssueID))
+		if err := c.end(l, noticeUnlinked); err != nil {
+			return err
+		}
+		return c.answered(l.IssueID)
 	case choice == choiceAdd && l.Ended:
 		l = relinked(l)
 	case l.Ended:
@@ -509,12 +564,18 @@ func (c *syncRun) link(ctx context.Context, l syncLink) error {
 		if ok { // the answer was lost, the to-do is there: nothing to ask again
 			l.TodoID, l.Pending, l.Tries = row.ID, nil, nil
 			l.Persona = syncSide{Title: l.Linear.Title, Status: statusOpen}
-			if err := cmp.Or(c.save(l), c.answered(l.IssueID)); err != nil {
+			if err := c.save(l); err != nil {
+				return err
+			}
+			if err := c.answered(l.IssueID); err != nil {
 				return err
 			}
 			return c.note(ctx, l) // what differs is carried over from the next run on
 		}
-		return cmp.Or(c.makeTodo(ctx, l), c.answered(l.IssueID)) // the hub makes one to-do per issue, however often it is asked
+		if err := c.makeTodo(ctx, l); err != nil {
+			return err
+		}
+		return c.answered(l.IssueID) // the hub makes one to-do per issue, however often it is asked
 	}
 
 	it, ok := c.issues[l.IssueID]
@@ -528,7 +589,10 @@ func (c *syncRun) link(ctx context.Context, l syncLink) error {
 		case errors.Is(err, errNotFound) && (creating || l.Identifier == ""):
 			return c.makeIssue(ctx, l) // looked up and not there: made under the same ID
 		case errors.Is(err, errNotFound):
-			return cmp.Or(c.end(l, noticeLinearDeleted), c.answered(l.IssueID))
+			if err := c.end(l, noticeLinearDeleted); err != nil {
+				return err
+			}
+			return c.answered(l.IssueID)
 		case err != nil:
 			return err
 		}
@@ -558,7 +622,12 @@ func (c *syncRun) link(ctx context.Context, l syncLink) error {
 		row, err = c.s.hub.Get(ctx, l.TodoID)
 		switch {
 		case errors.Is(err, errTodoGone):
-			return cmp.Or(c.end(l, noticePersonaDeleted), c.answered(l.IssueID))
+			if err := c.end(l, noticePersonaDeleted); err != nil {
+				return err
+			}
+			return c.answered(l.IssueID)
+		case isCanceled(err):
+			return err
 		case err != nil:
 			c.soft = err
 			return nil
@@ -581,6 +650,9 @@ func (c *syncRun) link(ctx context.Context, l syncLink) error {
 			base.set(p.Field, p.Value)
 			source.set(p.Field, p.Source)
 			l.Pending = nil
+			if p.Field == fieldPlace {
+				c.seen(&l, row, it)
+			}
 			if err := c.save(l); err != nil {
 				return err
 			}
@@ -597,7 +669,7 @@ func (c *syncRun) link(ctx context.Context, l syncLink) error {
 		fields = append(fields, fieldPlace)
 	}
 	for _, field := range fields {
-		if err := c.field(ctx, &l, field, persona.get(field), linear.get(field), choice); err != nil {
+		if err := c.field(ctx, &l, field, persona.get(field), linear.get(field), choice, row, it); err != nil {
 			return err
 		}
 		if l.Ended || l.Notice == noticeRefused {
@@ -608,14 +680,17 @@ func (c *syncRun) link(ctx context.Context, l syncLink) error {
 		c.seen(&l, row, it)
 	}
 	l.Persona.Version, l.Linear.Version = persona.Version, linear.Version
-	if err := cmp.Or(c.save(l), c.answered(l.IssueID)); err != nil {
+	if err := c.save(l); err != nil {
+		return err
+	}
+	if err := c.answered(l.IssueID); err != nil {
 		return err
 	}
 	return c.note(ctx, l)
 }
 
 // field compares one field with what each side held last and carries a change across.
-func (c *syncRun) field(ctx context.Context, l *syncLink, field, persona, linear, choice string) error {
+func (c *syncRun) field(ctx context.Context, l *syncLink, field, persona, linear, choice string, row todoRow, it syncIssue) error {
 	settled := func() {
 		l.Persona.set(field, persona)
 		l.Linear.set(field, linear)
@@ -659,14 +734,14 @@ func (c *syncRun) field(ctx context.Context, l *syncLink, field, persona, linear
 	case outside: // one side has no counterpart to move the other to: only shown
 	case keep == "" && (cleared || refused): // waits for the owner
 	case keep == choicePersona || keep != choiceLinear && mine && !theirs:
-		if err := c.toLinear(ctx, l, field, persona, linear, settled); !errors.Is(err, errMoveRefused) {
+		if err := c.toLinear(ctx, l, field, persona, linear, row, settled); !errors.Is(err, errMoveRefused) {
 			return err
 		}
 		l.Refused = &now
 	case keep == choiceLinear && !l.Task || !conflict && !l.Task && !(field == fieldStatus && linear == statusCancelled):
 		// Linear's change alone, or the owner's choice of it. A canceled issue is only shown:
 		// a checklist has no such state.
-		done, err := c.toPersona(ctx, l, field, linear, persona, keep == choiceLinear, settled)
+		done, err := c.toPersona(ctx, l, field, linear, persona, keep == choiceLinear, it, settled)
 		if errors.Is(err, errMoveRefused) {
 			l.Refused = &now
 		} else if done || err != nil || l.Ended || l.Notice == noticeRefused {
@@ -685,7 +760,7 @@ func (c *syncRun) field(ctx context.Context, l *syncLink, field, persona, linear
 	return nil
 }
 
-func (c *syncRun) toLinear(ctx context.Context, l *syncLink, field, value, linear string, settled func()) error {
+func (c *syncRun) toLinear(ctx context.Context, l *syncLink, field, value, linear string, row todoRow, settled func()) error {
 	input := map[string]any{}
 	if field == fieldTitle {
 		if value == "" || !mayLeave(value) {
@@ -727,6 +802,9 @@ func (c *syncRun) toLinear(ctx context.Context, l *syncLink, field, value, linea
 	}
 	settled()
 	l.Linear.set(field, c.linearSide(got).get(field)) // as Linear keeps it
+	if field == fieldPlace {
+		c.seen(l, row, got)
+	}
 	if err := c.save(*l); err != nil {
 		return err
 	}
@@ -736,7 +814,7 @@ func (c *syncRun) toLinear(ctx context.Context, l *syncLink, field, value, linea
 
 // toPersona writes to the owner's checklist only. done is false when the to-do turned out to
 // have work handed over, or someone else renamed the issue: then the change is shown, not made.
-func (c *syncRun) toPersona(ctx context.Context, l *syncLink, field, value, persona string, chosen bool, settled func()) (bool, error) {
+func (c *syncRun) toPersona(ctx context.Context, l *syncLink, field, value, persona string, chosen bool, it syncIssue, settled func()) (bool, error) {
 	source := value
 	var title *string
 	var finished *bool
@@ -786,6 +864,11 @@ func (c *syncRun) toPersona(ctx context.Context, l *syncLink, field, value, pers
 	}
 	settled()
 	l.Persona.set(field, value)
+	if field == fieldPlace {
+		moved := row
+		moved.DirectionID = c.places.direction[value]
+		c.seen(l, moved, it)
+	}
 	return true, c.save(*l)
 }
 
@@ -1148,8 +1231,13 @@ func (c *syncRun) chosenIssues(ctx context.Context) error {
 				continue
 			}
 			if err == nil && syncTitle(it.Title) != "" {
-				if err := c.stepOver(c.fromIssue(ctx, it)); err != nil {
-					return err
+				if err := c.fromIssue(ctx, it); err != nil {
+					if err := c.stepOver(err); err != nil {
+						return err
+					}
+					if _, linked := c.st.Links[id]; !linked {
+						continue
+					}
 				}
 			}
 		}
@@ -1265,7 +1353,10 @@ func (c *syncRun) fromTodo(ctx context.Context, row todoRow) (sent bool, err err
 	if err := c.room(); err != nil {
 		return false, err
 	}
-	return true, c.makeIssue(ctx, syncLink{IssueID: newUUID(), TodoID: row.ID, From: fromPersona, CreatedAt: c.now.UTC()})
+	id := newUUID()
+	err = c.makeIssue(ctx, syncLink{IssueID: id, TodoID: row.ID, From: fromPersona, CreatedAt: c.now.UTC()})
+	_, saved := c.st.Links[id]
+	return saved, err
 }
 
 func (c *syncRun) fromIssue(ctx context.Context, it syncIssue) error {

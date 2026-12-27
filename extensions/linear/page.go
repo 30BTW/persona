@@ -125,7 +125,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			st.F.Query = q
 			if id := strings.ToUpper(q); identifierPattern.MatchString(id) {
 				// An exact identifier opens the issue, as Linear's own search does.
-				if item, err := a.client.issue(ctx, id); err == nil && item.ID != "" {
+				if item, err := a.api().issue(ctx, id); err == nil && item.ID != "" {
 					st.F.Query, st.Mode, st.IssueID = "", modeIssue, item.ID
 				}
 			}
@@ -247,7 +247,8 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if err != nil {
 			return nil, err
 		}
-		return &wire.ActionResult{Toast: out["text"].(string), Pop: true}, nil
+		text, _ := out["text"].(string)
+		return &wire.ActionResult{Toast: text, Pop: true}, nil
 	case "confirm-project-create":
 		if st.DraftID == "" {
 			return nil, errors.New("the create form expired")
@@ -262,7 +263,8 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if err != nil {
 			return nil, err
 		}
-		return &wire.ActionResult{Toast: out["text"].(string), Pop: true}, nil
+		text, _ := out["text"].(string)
+		return &wire.ActionResult{Toast: text, Pop: true}, nil
 	case "set-priority", "set-state", "assign-me", "save-issue", "move", "comment":
 		text, err := a.issueAction(ctx, r, &st)
 		if err != nil {
@@ -285,7 +287,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if err := validID(v["id"]); err != nil {
 			return nil, err
 		}
-		item, err := a.client.issue(ctx, v["id"])
+		item, err := a.api().issue(ctx, v["id"])
 		a.record(err)
 		if err != nil {
 			return nil, err
@@ -354,6 +356,9 @@ func (a *app) issueAction(ctx context.Context, r *ext.UIRequest, st *pageState) 
 		if err != nil {
 			return "", err
 		}
+		if ws.Viewer.ID == "" {
+			return "", errors.New("Linear did not identify the current user")
+		}
 		args["assignee_id"] = ws.Viewer.ID
 	case "comment":
 		body := v["body"]
@@ -364,7 +369,7 @@ func (a *app) issueAction(ctx context.Context, r *ext.UIRequest, st *pageState) 
 		_ = out
 		return t.s("commented"), nil
 	case "save-issue":
-		item, err := a.client.issue(ctx, id)
+		item, err := a.api().issue(ctx, id)
 		a.record(err)
 		if err != nil {
 			return "", err
@@ -474,7 +479,7 @@ func (a *app) projectAction(ctx context.Context, r *ext.UIRequest, st *pageState
 		}
 		return t.s("saved"), nil
 	}
-	p, err := a.client.project(ctx, id)
+	p, err := a.api().project(ctx, id)
 	a.record(err)
 	if err != nil {
 		return "", err
@@ -526,7 +531,7 @@ func mustJSON(v any) []byte {
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
-	if a.client.key == "" {
+	if a.api().key == "" {
 		return &wire.View{Title: t.s("page"), Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.s("missingToken")}}}}}, nil
 	}
 	switch st.Mode {
@@ -599,4 +604,137 @@ func randomID() string {
 		panic(err)
 	}
 	return hex.EncodeToString(b[:])
+}
+
+const (
+	maxRowActionTitle = 20
+	maxFilterChoices  = 100
+)
+
+func appendUniqueRowAction(acts []wire.RowAction, act wire.RowAction) []wire.RowAction {
+	act.Title = clipText(strings.TrimSpace(act.Title), maxRowActionTitle)
+	if act.Title == "" || len(acts) >= wire.RowActionsMost {
+		return acts
+	}
+	for _, existing := range acts {
+		if existing.Title == act.Title {
+			return acts
+		}
+	}
+	return append(acts, act)
+}
+
+func safeDateField(d string) string {
+	if d == "" || validDate(d) != nil {
+		return ""
+	}
+	return d
+}
+
+func tailRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[len(r)-n:])
+}
+
+// boundFilterChoices keeps at most maxFilterChoices items while preserving the first ("All")
+// choice and the active filter value.
+func boundFilterChoices(choices []wire.Choice, value, fallbackTitle string) []wire.Choice {
+	seen := map[string]bool{}
+	var out []wire.Choice
+	found := value == ""
+	for _, c := range choices {
+		if seen[c.Value] {
+			continue
+		}
+		seen[c.Value] = true
+		if c.Value == value {
+			found = true
+		}
+		out = append(out, c)
+	}
+	if !found {
+		out = append(out, wire.Choice{Value: value, Title: clipText(cmpOr(fallbackTitle, value), 200)})
+	}
+	if len(out) <= maxFilterChoices {
+		return out
+	}
+	capped := make([]wire.Choice, 0, maxFilterChoices)
+	hasSelected := value == ""
+	for _, c := range out {
+		if len(capped) == maxFilterChoices {
+			break
+		}
+		if c.Value == value {
+			hasSelected = true
+		}
+		capped = append(capped, c)
+	}
+	if !hasSelected {
+		for _, c := range out {
+			if c.Value == value {
+				capped[len(capped)-1] = c
+				break
+			}
+		}
+	}
+	return capped
+}
+
+// boundMultichoice enforces wire.MultiChoicesMost (50) and guarantees a valid JSON array value
+// within 2000 runes whose elements all belong to the returned choices.
+func boundMultichoice(choices []wire.Choice, selected []string) ([]wire.Choice, string) {
+	byVal := map[string]wire.Choice{}
+	var unique []wire.Choice
+	for _, c := range choices {
+		if _, ok := byVal[c.Value]; ok {
+			continue
+		}
+		byVal[c.Value] = c
+		unique = append(unique, c)
+	}
+	selSet := map[string]bool{}
+	var orderedSel []string
+	for _, id := range selected {
+		if id == "" || selSet[id] {
+			continue
+		}
+		if _, ok := byVal[id]; ok {
+			selSet[id] = true
+			orderedSel = append(orderedSel, id)
+		}
+	}
+	out := make([]wire.Choice, 0, min(len(unique), wire.MultiChoicesMost))
+	added := map[string]bool{}
+	for _, id := range orderedSel {
+		if len(out) == wire.MultiChoicesMost {
+			break
+		}
+		out = append(out, byVal[id])
+		added[id] = true
+	}
+	for _, c := range unique {
+		if len(out) == wire.MultiChoicesMost {
+			break
+		}
+		if !added[c.Value] {
+			out = append(out, c)
+			added[c.Value] = true
+		}
+	}
+	kept := make([]string, 0, len(orderedSel))
+	for _, id := range orderedSel {
+		if added[id] {
+			kept = append(kept, id)
+		}
+	}
+	for {
+		val, _ := json.Marshal(kept)
+		if len([]rune(string(val))) <= 2000 || len(kept) == 0 {
+			return out, string(val)
+		}
+		kept = kept[:len(kept)-1]
+	}
 }

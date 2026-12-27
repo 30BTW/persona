@@ -922,3 +922,78 @@ func TestPairsFromBeforeBindingsStay(t *testing.T) {
 	w.mustRun()
 	w.at("todo_1", "dir-b|proj-b") // a move made from here on is followed
 }
+
+func TestCanceledMakeDoesNotPersistSent(t *testing.T) {
+	t.Run("direction", func(t *testing.T) {
+		w := newSyncWorld(t)
+		w.on(syncAuto, false, false)
+		w.project("proj-a", "Garden")
+		w.direction("dir-x", "Other")
+		w.do("bind-add", map[string]string{"bind_project": "proj-a", "bind_direction": bindNew, "bind_under": "kb-home"})
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		st, _, gen := w.a.sync.store.begin()
+		r := &syncRun{s: w.a.sync, st: st, gen: gen, now: w.now}
+		_, err := r.make(ctx, st.Bindings["proj-a"], map[string]syncProject{}, map[string]syncDirection{"dir-x": {ID: "dir-x", Name: "Other", Project: "kb-home"}})
+		if err == nil {
+			t.Fatal("expected error on canceled context")
+		}
+		if b := w.state().Bindings["proj-a"]; !b.Sent.IsZero() {
+			t.Fatalf("canceled make persisted Sent=%v without calling CreateDirection", b.Sent)
+		}
+		w.mustRun()
+		if b := w.state().Bindings["proj-a"]; b.DirectionID == "" || b.Make != "" || b.Notice != "" {
+			t.Fatalf("binding stalled after canceled run: %+v", b)
+		}
+	})
+	t.Run("project", func(t *testing.T) {
+		w := newSyncWorld(t)
+		w.on(syncAuto, false, false)
+		w.direction("dir-a", "Garden")
+		w.do("bind-add", map[string]string{"bind_project": bindNew, "bind_direction": "dir-a"})
+		var pid string
+		for id := range w.state().Bindings {
+			pid = id
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		st, _, gen := w.a.sync.store.begin()
+		r := &syncRun{s: w.a.sync, st: st, gen: gen, now: w.now}
+		_, err := r.make(ctx, st.Bindings[pid], map[string]syncProject{}, map[string]syncDirection{"dir-a": {ID: "dir-a", Name: "Garden"}})
+		if err == nil {
+			t.Fatal("expected error on canceled context")
+		}
+		if b := w.state().Bindings[pid]; !b.Sent.IsZero() {
+			t.Fatalf("canceled make persisted Sent=%v without calling createProject", b.Sent)
+		}
+	})
+}
+
+func TestPendingPlaceSettlementPersistsBaseline(t *testing.T) {
+	w := newPlaces(t)
+	w.todo("todo_1", "Original", map[string]any{"direction_id": "dir-a"})
+	w.mustRun()
+	w.at("todo_1", "dir-a|proj-a")
+
+	w.set("todo_1", "direction_id", "dir-b")
+	w.lose = "SyncUpdate"
+	if err := w.run(); err == nil {
+		t.Fatal("expected lost SyncUpdate error")
+	}
+	w.at("todo_1", "dir-b|proj-b")
+
+	w.set("todo_1", "title", "Renamed")
+	w.drop = "SyncUpdate"
+	if err := w.run(); err == nil {
+		t.Fatal("expected dropped title update error")
+	}
+	if l := w.linkOf("todo_1"); l.Dir != "dir-b" || l.Project != "proj-b" {
+		t.Fatalf("settled place was not persisted before subsequent field error: dir=%q project=%q", l.Dir, l.Project)
+	}
+
+	w.set("todo_1", "direction_id", "dir-a")
+	w.mustRun()
+	w.at("todo_1", "dir-a|proj-a")
+}

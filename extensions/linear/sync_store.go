@@ -242,15 +242,18 @@ func (s *syncStore) settings(change func(*syncState)) error {
 }
 
 // settingsIf is settings, unless refuse finds a reason in the state it would be made on. A
-// refused change leaves the runs begun before it alone.
+// refused or failed change leaves the runs begun before it alone.
 func (s *syncStore) settingsIf(refuse func(syncState) error, change func(*syncState)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := refuse(s.st); err != nil {
 		return err
 	}
+	if err := s.apply(change); err != nil {
+		return err
+	}
 	s.gen++
-	return s.apply(change)
+	return nil
 }
 
 func (s *syncStore) apply(change func(*syncState)) error {
@@ -262,6 +265,9 @@ func (s *syncStore) apply(change func(*syncState)) error {
 	if err := saveJSON(s.path, s.st); err != nil {
 		var old syncState
 		_ = json.Unmarshal(before, &old)
+		if old.Links == nil {
+			old.Links = map[string]syncLink{}
+		}
 		s.st = old
 		return errSyncRecord
 	}

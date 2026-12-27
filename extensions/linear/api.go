@@ -46,9 +46,19 @@ func newClient(url, key string) *client {
 	}}
 }
 
+func sanitizeSecret(text, secret string) string {
+	if secret == "" || text == "" {
+		return text
+	}
+	return strings.ReplaceAll(text, secret, "[redacted]")
+}
+
 func (c *client) call(ctx context.Context, query string, variables map[string]any, out any) error {
 	if c.key == "" {
 		return errors.New("Linear personal API key is not configured")
+	}
+	if strings.ContainsAny(c.key, "\x00\r\n") {
+		return errToken
 	}
 	data, err := json.Marshal(graphRequest{Query: query, Variables: variables})
 	if err != nil {
@@ -63,11 +73,17 @@ func (c *client) call(ctx context.Context, query string, variables map[string]an
 	req.Header.Set("Accept", "application/json")
 	res, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", errUnavailable, err)
+		if ce := ctx.Err(); ce != nil {
+			return fmt.Errorf("%w: %w", errUnavailable, ce)
+		}
+		return fmt.Errorf("%w: %s", errUnavailable, sanitizeSecret(err.Error(), c.key))
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
 	if err != nil {
+		if ce := ctx.Err(); ce != nil {
+			return fmt.Errorf("%w: %w", errUnavailable, ce)
+		}
 		return errUnavailable
 	}
 	if len(body) > 4<<20 {
@@ -78,6 +94,8 @@ func (c *client) call(ctx context.Context, query string, variables map[string]an
 		return errToken
 	case http.StatusNotFound:
 		return errNotFound
+	case http.StatusRequestTimeout:
+		return errUnavailable
 	case http.StatusTooManyRequests:
 		return errRateLimited
 	}
@@ -85,7 +103,7 @@ func (c *client) call(ctx context.Context, query string, variables map[string]an
 		// Linear reports a rate limit and invalid input as HTTP 400 with the usual error envelope.
 		var envelope graphResponse
 		if json.Unmarshal(body, &envelope) == nil && len(envelope.Errors) > 0 {
-			return graphError(envelope)
+			return graphError(envelope, c.key)
 		}
 		return fmt.Errorf("%w: HTTP %d", errRejected, res.StatusCode)
 	}
@@ -97,12 +115,16 @@ func (c *client) call(ctx context.Context, query string, variables map[string]an
 		return errors.New("Linear returned invalid JSON")
 	}
 	if len(envelope.Errors) > 0 {
-		return graphError(envelope)
+		return graphError(envelope, c.key)
 	}
 	if out == nil {
 		return nil
 	}
-	if err := json.Unmarshal(envelope.Data, out); err != nil {
+	trimmed := bytes.TrimSpace(envelope.Data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return errors.New("Linear returned an unexpected response shape")
+	}
+	if err := json.Unmarshal(trimmed, out); err != nil {
 		return errors.New("Linear returned an unexpected response shape")
 	}
 	return nil
@@ -181,10 +203,12 @@ func (c *client) teams(ctx context.Context) ([]team, error) {
 // listings see every state.
 func (c *client) restStates(ctx context.Context, t *team) error {
 	page := t.States.PageInfo
+	seen := map[string]bool{}
 	for n := 0; page.HasNextPage; n++ {
-		if n == maxStatePages || page.EndCursor == "" {
+		if n == maxStatePages || page.EndCursor == "" || seen[page.EndCursor] {
 			return errors.New("Linear returned too many workflow state pages")
 		}
+		seen[page.EndCursor] = true
 		var out struct {
 			Team *struct {
 				States connection[state] `json:"states"`

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -791,4 +793,201 @@ func TestWritesLeaveConfirmationToTheHub(t *testing.T) {
 	if strings.Contains(handoffPromptText, "等我确认") {
 		t.Fatal("the hand-off prompt asks to wait")
 	}
+}
+
+func TestSyncSettingsFailurePreservesGeneration(t *testing.T) {
+	dir := t.TempDir()
+	store := openSyncStore(dir)
+	if err := store.settings(func(st *syncState) { st.Mode = syncAuto }); err != nil {
+		t.Fatal(err)
+	}
+	_, _, gen := store.begin()
+
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	if err := store.settings(func(st *syncState) { st.Mode = syncOff }); !errors.Is(err, errSyncRecord) {
+		t.Fatalf("expected errSyncRecord on read-only dir, got %v", err)
+	}
+	if got := store.generation(); got != gen {
+		t.Fatalf("failed settings write bumped generation from %d to %d", gen, got)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.updateAt(gen, func(st *syncState) { st.LastErr = "" }); err != nil {
+		t.Fatalf("in-flight run at gen %d was aborted after rolled-back settings failure: %v", gen, err)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestSyncCanceledContextPreservesPicksAndChoices(t *testing.T) {
+	t.Run("chosenIssues preserves choiceAdd", func(t *testing.T) {
+		w := newSyncWorld(t)
+		w.on(syncManual, false, false)
+		w.issue("issue-1", "Keep my choice", "st-todo")
+		w.press(func(st *syncState) { st.Choices = map[string]string{"issue-1": choiceAdd} })
+
+		ctx, cancel := context.WithCancel(t.Context())
+		st, _, gen := w.a.sync.store.begin()
+		r := &syncRun{s: w.a.sync, st: st, gen: gen, now: w.now}
+		origTransport := w.a.client.http.Transport
+		w.a.client.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			resp, err := http.DefaultTransport.RoundTrip(req)
+			cancel()
+			return resp, err
+		})
+		defer func() { w.a.client.http.Transport = origTransport }()
+
+		_ = r.chosenIssues(ctx)
+		if _, linked := w.state().Links["issue-1"]; !linked && w.state().Choices["issue-1"] != choiceAdd {
+			t.Fatalf("canceled run dropped choiceAdd without creating link: state=%+v", w.state())
+		}
+	})
+
+	t.Run("chosenTodos preserves manual pick", func(t *testing.T) {
+		w := newSyncWorld(t)
+		w.on(syncManual, false, false)
+		w.todo("todo_1", "Keep my pick", nil)
+		w.press(func(st *syncState) { st.Picks = []string{"todo_1"} })
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		st, _, gen := w.a.sync.store.begin()
+		row, err := w.a.sync.hub.Get(t.Context(), "todo_1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := &syncRun{s: w.a.sync, st: st, gen: gen, now: w.now, rows: map[string]todoRow{"todo_1": row}}
+		_ = r.chosenTodos(ctx, map[string]syncLink{})
+		if len(w.state().Links) == 0 && !slices.Contains(w.state().Picks, "todo_1") {
+			t.Fatalf("canceled run deleted todo_1 from Picks without saving a link: state=%+v", w.state())
+		}
+	})
+
+	t.Run("relink choiceAdd preserved on canceled makeTodo", func(t *testing.T) {
+		w := newSyncWorld(t)
+		w.on(syncManual, false, false)
+		w.press(func(st *syncState) {
+			st.Links["issue-1"] = syncLink{IssueID: "issue-1", Identifier: "ENG-1", From: fromLinear, Ended: true, Notice: noticeUnlinked, Linear: syncSide{Title: "Old"}}
+			st.Choices = map[string]string{"issue-1": choiceAdd}
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		st, _, gen := w.a.sync.store.begin()
+		r := &syncRun{s: w.a.sync, st: st, gen: gen, now: w.now, rows: map[string]todoRow{}}
+		_ = r.link(ctx, st.Links["issue-1"])
+		if l := w.state().Links["issue-1"]; l.Ended && w.state().Choices["issue-1"] != choiceAdd {
+			t.Fatalf("canceled relink deleted choiceAdd while link remained ended: %+v", w.state())
+		}
+	})
+}
+
+type notifyHub struct {
+	todoHub
+	onList func()
+}
+
+func (h notifyHub) List(context.Context) ([]todoRow, bool, error) {
+	h.onList()
+	return nil, false, errTodoLater
+}
+
+func TestSyncUrgentKickPreemptsSlowKickAndStopsOnCancel(t *testing.T) {
+	t.Run("preempts slower kick", func(t *testing.T) {
+		ran := make(chan struct{}, 1)
+		s := &todoSync{store: newSyncStore(""), now: time.Now}
+		t.Cleanup(s.stopKick)
+		_ = s.store.settings(func(st *syncState) { st.Mode = syncAuto })
+		s.hub = notifyHub{onList: func() {
+			select {
+			case ran <- struct{}{}:
+			default:
+			}
+		}}
+		s.kick(time.Hour)
+		s.kick(time.Millisecond)
+		select {
+		case <-ran:
+		case <-time.After(2 * time.Second):
+			t.Fatal("urgent kick was swallowed by slower pending kick")
+		}
+	})
+
+	t.Run("respects parent context cancellation", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		s := &todoSync{store: newSyncStore(""), now: time.Now, parentCtx: ctx, hub: notifyHub{onList: func() {}}}
+		_ = s.store.settings(func(st *syncState) { st.Mode = syncAuto })
+		s.kick(time.Hour)
+		cancel()
+		s.stopKick()
+		s.kick(time.Millisecond)
+		s.kickMu.Lock()
+		kicked := s.kicked
+		s.kickMu.Unlock()
+		if kicked {
+			t.Fatal("kick scheduled timer after parent context was canceled")
+		}
+	})
+}
+
+func TestSyncSubSecondRenameHistoryWorkspaceAndHubEdgeCases(t *testing.T) {
+	t.Run("renamedByMe compares RFC3339Nano timestamps properly", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"issue":{"history":{"nodes":[
+				{"createdAt":"2026-12-01T10:00:00Z","toTitle":"Earlier","actor":{"isMe":false}},
+				{"createdAt":"2026-12-01T10:00:00.500Z","toTitle":"Mine","actor":{"isMe":true}}
+			]}}}}`))
+		}))
+		defer srv.Close()
+		mine, err := newClient(srv.URL, testKey).renamedByMe(t.Context(), "issue-1", "Mine")
+		if err != nil || !mine {
+			t.Fatalf("renamedByMe sub-second comparison failed: mine=%v err=%v", mine, err)
+		}
+	})
+
+	t.Run("syncByID detects workspace mismatch across batches", func(t *testing.T) {
+		batch := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			batch++
+			org := "org-1"
+			if batch == 2 {
+				org = "org-2"
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"data":{"organization":{"id":%q},"issues":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}`, org)
+		}))
+		defer srv.Close()
+		ids := make([]string, syncPageSize+1)
+		for i := range ids {
+			ids[i] = fmt.Sprintf("i-%d", i)
+		}
+		if _, _, err := newClient(srv.URL, testKey).syncByID(t.Context(), ids); !errors.Is(err, errSyncWorkspace) {
+			t.Fatalf("expected errSyncWorkspace across batches, got %v", err)
+		}
+	})
+
+	t.Run("hubTodos treats HTTP 408 as errTodoLater and rejects null body", func(t *testing.T) {
+		if err := hubWriteError(&ext.HubHTTPError{StatusCode: http.StatusRequestTimeout}); !errors.Is(err, errTodoLater) {
+			t.Fatalf("HTTP 408 mapped to %v, want errTodoLater", err)
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`null`))
+		}))
+		defer srv.Close()
+		h, err := newHubTodos(srv.URL, "synthetic-token")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := h.List(t.Context()); !errors.Is(err, errTodoLater) {
+			t.Fatalf("List on null JSON body returned %v, want errTodoLater", err)
+		}
+	})
 }
