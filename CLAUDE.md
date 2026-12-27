@@ -86,7 +86,7 @@ Enforce each rule in the strongest available type or check. Baselines can only f
 Server cores hold value objects, never primitives, and have no exported fields, getters or setters. Use only parse,
 new or restore, with a staged builder beyond four inputs. Export data only via `Accept(visitor)` and adapter `Wire()`.
 Pass in clocks and IDs. Return failures as `outcome.Of` (`server/internal/CLAUDE.md`, `docs/server/architecture.md`, "Domain model").
-Declare `//persona:layer` in every new server package. Start with `python3 scripts/gen/new_domain_slice.py go <dir> --doc "…"` and run `go test ./<pkg>/...`.
+Declare `//persona:layer` in each new server package. Use `python3 scripts/gen/new_domain_slice.py go <dir> --doc "…"`. Run focused tests in `server/`.
 
 ### Server and data
 

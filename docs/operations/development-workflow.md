@@ -54,26 +54,28 @@ People and Agents follow the same steps, each with their own GitHub account. Tem
 <!-- moved-from: CLAUDE.md "Build and verify" -->
 ## Build and verify
 
-- While developing, run only the tests your change is about: `go test -run '^TestName$' ./internal/<package>`.
+- Run commands from the repository root unless a step specifies another directory.
+- While developing, run only the affected tests. For example, run
+  `(cd server && go test -run '^TestProgramOfMatchesTheCommandDirectory$' ./internal/update)`.
 - Before pushing, run `scripts/check-fast.sh` once, in the background if it may queue. It is the one local entry for the
   tests a change affects. It includes uncommitted changes, shares the build cache between worktrees, splits the largest
   packages, waits for a build slot and ends with one result line. Each failure has a `rerun:` command: fix it and run that
-  command, not the whole entry. `--compare-main` says whether `main` fails the same test. For tests you ran by hand, use
-  `python3 scripts/ci/check_fast_compare.py tests ./internal/<package> TestName`, not a checkout of `main` of your own:
-  worktrees on one machine share the answers.
+  command alone. `--compare-main` checks whether `main` fails the same test. For manual runs, use the comparison helper
+  instead of checking out `main` yourself. Worktrees on one machine share results. For the example above, run
+  `python3 scripts/ci/check_fast_compare.py tests ./internal/update TestProgramOfMatchesTheCommandDirectory`.
 - Use `-race` only when the change touches goroutines, locks, channels or shared state, and only on the tests that reach
   them. Run a whole package by hand only when the change affects all of it, such as a shared test helper. Prefix either
-  with `python3 scripts/heavy_slot.py run --kind go --`.
+  `go test` command with `python3 scripts/heavy_slot.py run --kind go --`. In `server/`, use `../scripts/heavy_slot.py`.
 - `scripts/ci/affected.sh` is the PR's gate, not a local entry: it needs Docker, reads only committed changes and never queues.
 - Do not re-run passing checks or benchmark unless asked. Hard-to-reproduce bugs and risky migrations are exempt and may
   be checked as much as needed.
-- Run commands from the repository root unless a step specifies another directory.
 - Portable CI: `scripts/ci/server.sh`, `scripts/ci/web.sh`, `scripts/ci/android.sh`, `scripts/ci/apple.sh`, `scripts/ci/scripts.sh`;
   runtime/SDK checks: `scripts/ci/runtimes.sh`. Same scripts locally and on hosted runners, no private config or signing secrets.
   Dependencies, optional path filters, coverage and cost: `docs/operations/testing.md` ("Hosted CI"). Manual dispatch defaults to all
   platform checks; PRs run the incremental checks described above.
 - Server: `scripts/test/test-server.sh` (real Postgres on the hub machine); portable CI creates its own disposable Postgres 18 container.
-  Format changed Go files before pushing (`gofmt -w` / `python3 scripts/ci/gofmt.py server sdk/go`, also run by `scripts/test/check-fast.sh`).
+  Format changed Go files with `gofmt -w` and their paths before pushing. `python3 scripts/ci/gofmt.py server sdk/go`
+  only checks formatting (`gofmt -l`). `scripts/check-fast.sh` checks the changed Go files.
   Deploy with `scripts/deploy/deploy.sh [--platforms host|auto|list] [--fast-web|--skip-web] [--go-jobs N] [machine id…]` (see [platform selection](config.md)).
 - iOS: `scripts/app/sim.sh [--with-watch] [-openSession <machine>/<session>]` builds, installs on your simulator and pairs it; without
   `--with-watch` it leaves out the watch app and share extension, and it builds only the Rust core's simulator slice
@@ -82,9 +84,9 @@ People and Agents follow the same steps, each with their own GitHub account. Tem
   `eval "$(python3 scripts/persona_config.py env)"` or an old Xcode reports errors that look like someone else's breakage.
 - Android: `scripts/app/android.sh [install|apk|test|lint|shots]` (`docs/android/android.md`).
 - Shared Rust core: `scripts/ci/core.sh` (needs rustup); a change to a wire type regenerates the clients' codecs (`native/app-core/README.md`).
-- HarmonyOS: from `harmony/`, run `../scripts/ci/harmony-host.sh` (Node.js 24+, includes the domain suite), then `devecocli build --build-mode release` with the API 26 SDK and locked native SSH core. Native device checks and fixture setup: `docs/harmony/harmony.md` ("Verification").
-- Web: `cd web && npm test && npm run build`, the build again after merging the latest `origin/main` (it prints the first screen's room under
-  `FIRST_SCREEN_BUDGET`; changes in flight share it); deploy with `scripts/deploy/deploy.sh web` (`docs/web/web.md`).
+- HarmonyOS: from `harmony/`, run `../scripts/ci/harmony-host.sh` (Node.js 24+, includes the domain suite), then `devecocli build --build-mode release` with the API 26 SDK and locked native SSH core. Return to the repository root. For native device checks and fixture setup, see `docs/harmony/harmony.md` ("Verification").
+- Web: run `(cd web && npm test && npm run build)`. After merging the latest `origin/main`, run `(cd web && npm run build)` again.
+  The build reports how much of the shared `FIRST_SCREEN_BUDGET` remains. Deploy with `scripts/deploy/deploy.sh web` (`docs/web/web.md`).
 - Run `python3 scripts/privacy_check.py` for every change. For docs, this block runs it together with the path, Go path,
   section and wire checks. The section check verifies quoted headings. The wire check verifies the tables for WebSocket types,
   feature flags, extension points and manifest fields.
