@@ -80,3 +80,42 @@ test('24-char whitespace lookback honors the 24th position and handles CRLF, sta
     assert.equal(res.foldable, true, `bubbleWidthVp=${badWidth} should still wrap and fold`);
   }
 });
+
+test('keeps full final shown line at newline/space boundaries and stops mid-word lookback at line breaks', () => {
+  // Multi-line prompt ending line 10 cleanly at \n must not drop the last word of line 10.
+  const steps = Array.from({ length: 18 }, (_, i) => `Step ${i + 1}: verify layout`).join('\n');
+  const foldedSteps = evaluateBubbleFold(steps, 280, 1);
+  assert.equal(foldedSteps.foldable, true);
+  assert.equal(
+    foldedSteps.foldedText,
+    Array.from({ length: 10 }, (_, i) => `Step ${i + 1}: verify layout`).join('\n') + '…',
+  );
+
+  // Short single-word lines ending at \n or \r\n must preserve line 10 instead of dropping back to line 9.
+  const shortLf = Array.from({ length: 18 }, (_, i) => `L${i + 1}`).join('\n');
+  assert.equal(
+    evaluateBubbleFold(shortLf, 260, 1).foldedText,
+    Array.from({ length: 10 }, (_, i) => `L${i + 1}`).join('\n') + '…',
+  );
+  const shortCrlf = Array.from({ length: 18 }, (_, i) => `L${i + 1}`).join('\r\n');
+  assert.equal(
+    evaluateBubbleFold(shortCrlf, 260, 1).foldedText,
+    Array.from({ length: 10 }, (_, i) => `L${i + 1}`).join('\r\n') + '…',
+  );
+
+  // When wrapping lands directly on a space (260vp/1x => 13.647 ems/line => 26 Latin chars fit, char 27 wraps),
+  // keep the full word before that space instead of walking back to an earlier space.
+  const nineLines = Array.from({ length: 9 }, (_, i) => `L${i + 1}`).join('\n') + '\n';
+  const spaceWrapLineTen = 'alpha beta gamma delta ok nextword\n'; // index 26 is the space after "ok"
+  const tailLines = Array.from({ length: 10 }, (_, i) => `T${i + 1}`).join('\n');
+  const spaceWrapRes = evaluateBubbleFold(nineLines + spaceWrapLineTen + tailLines, 260, 1);
+  assert.equal(spaceWrapRes.foldable, true);
+  assert.equal(spaceWrapRes.foldedText, nineLines + 'alpha beta gamma delta ok…');
+
+  // When a spaceless CJK line wraps within 24 code units of line 9's newline, lookback must stop at \n
+  // and keep the visible CJK prefix of line 10 instead of deleting line 10 entirely.
+  const cjkLineTen = '测'.repeat(20) + '\n';
+  const cjkWrapRes = evaluateBubbleFold(nineLines + cjkLineTen + tailLines, 260, 1);
+  assert.equal(cjkWrapRes.foldable, true);
+  assert.equal(cjkWrapRes.foldedText, nineLines + '测'.repeat(13) + '…');
+});

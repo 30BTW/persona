@@ -86,21 +86,31 @@ export function evaluateBubbleFold(text: string, bubbleWidthVp: number, fontScal
     return { foldable: false, estimatedLines: lines, foldedText: raw };
   }
 
-  // Trim back to a clean whitespace boundary when possible (up to 24 code units back).
-  // ASCII whitespace is BMP, so cutting before it never splits a UTF-16 surrogate pair.
-  let safeCut = cutIndex;
-  let foundWhitespace = false;
-  for (let back = 0; back < 24 && safeCut > 0; back++) {
-    const ch = raw.charCodeAt(safeCut - 1);
-    if (ch === 32 || ch === 10 || ch === 13 || ch === 9) {
+  let prefix = '';
+  const atCut = cutIndex < raw.length ? raw.charCodeAt(cutIndex) : -1;
+  if (atCut === 32 || atCut === 9 || atCut === 10 || atCut === 13) {
+    // cutIndex is already at a whitespace or line-break boundary; keep the full final shown line.
+    prefix = raw.slice(0, cutIndex).trimEnd();
+  } else {
+    // Trim back to an inline whitespace boundary on the same line (up to 24 code units back).
+    // ASCII whitespace is BMP, so cutting before it never splits a UTF-16 surrogate pair.
+    let safeCut = cutIndex;
+    let foundWhitespace = false;
+    for (let back = 0; back < 24 && safeCut > 0; back++) {
+      const ch = raw.charCodeAt(safeCut - 1);
+      if (ch === 10 || ch === 13) {
+        break;
+      }
+      if (ch === 32 || ch === 9) {
+        safeCut--;
+        foundWhitespace = true;
+        break;
+      }
       safeCut--;
-      foundWhitespace = true;
-      break;
     }
-    safeCut--;
+    const trimmed = foundWhitespace ? raw.slice(0, safeCut).trimEnd() : '';
+    prefix = trimmed.length > 0 ? trimmed : raw.slice(0, cutIndex).trimEnd();
   }
-  const trimmed = foundWhitespace ? raw.slice(0, safeCut).trimEnd() : '';
-  const prefix = trimmed.length > 0 ? trimmed : raw.slice(0, cutIndex).trimEnd();
   return {
     foldable: true,
     estimatedLines: lines,
