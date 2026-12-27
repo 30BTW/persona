@@ -19,11 +19,14 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/exttest"
+	"github.com/nwverse/persona/server/extensions/lark/syncread"
+	"github.com/nwverse/persona/server/extensions/lark/syncstore"
 )
 
-// The candidate asks for the platform's addresses and a place for its access tokens, starts nothing by itself, and
-// claims no ID that the Lark module, larkx or feishu-sidebar holds.
-func TestManifestAsksOnlyForTheTokens(t *testing.T) {
+// The candidate asks for the platform's addresses, a place for its access tokens and its sync, and the knowledge base's
+// links without a body. It starts nothing by itself. The one ID of the Lark module it claims is the sync's, and it
+// claims none of larkx or feishu-sidebar.
+func TestManifestAsksOnlyForTheSync(t *testing.T) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(Manifest, &m); err != nil {
 		t.Fatal(err)
@@ -38,7 +41,8 @@ func TestManifestAsksOnlyForTheTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := map[string]any{"network": []any{"open.feishu.cn", "open.larksuite.com", "config:domain"},
-		"secrets": map[string]any{"keys": []any{userTokensKey}}}; !reflect.DeepEqual(permissions, want) {
+		"secrets": map[string]any{"keys": []any{userTokensKey}}, "hub": []any{"kb.read"},
+		"storage": map[string]any{"records": each(syncstore.Collections)}}; !reflect.DeepEqual(permissions, want) {
 		t.Errorf("permissions %v, want %v", permissions, want)
 	}
 	var contributes map[string][]struct {
@@ -48,11 +52,19 @@ func TestManifestAsksOnlyForTheTokens(t *testing.T) {
 	if err := json.Unmarshal(m["contributes"], &contributes); err != nil {
 		t.Fatal(err)
 	}
-	pages, tokens := contributes["ui"], contributes["lark_token_providers"]
-	if len(contributes) != 2 || len(pages) != 1 || pages[0].ID != statusPage || pages[0].Placement != "extension_page" ||
+	pages, tokens, connectors := contributes["ui"], contributes["lark_token_providers"], contributes["connectors"]
+	if len(contributes) != 3 || len(connectors) != 1 || connectors[0].ID != syncread.ConnectorID || len(pages) != 1 || pages[0].ID != statusPage || pages[0].Placement != "extension_page" ||
 		len(tokens) != 1 || tokens[0].ID != tokensContribution {
-		t.Fatalf("contributes %s, want the status page and the token provider", m["contributes"])
+		t.Fatalf("contributes %s, want the status page, the token provider and the sync", m["contributes"])
 	}
+}
+
+func each(names []string) []any {
+	out := make([]any, len(names))
+	for i, n := range names {
+		out[i] = n
+	}
+	return out
 }
 
 func TestProgramFollowsTheProtocol(t *testing.T) {

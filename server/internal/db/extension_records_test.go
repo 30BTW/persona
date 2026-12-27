@@ -860,6 +860,42 @@ func TestExtensionRecordsStagingGCAndBatchAdmission(t *testing.T) {
 	}
 }
 
+// A commit of thousands of records leaves the planner knowing them. Without that, reads of keys and pages go on as if the
+// table were as small as when it was last looked at, and a first copy takes minutes instead of seconds.
+func TestExtensionRecordsLargeCommitUpdatesStatistics(t *testing.T) {
+	d := open(t)
+	fixture := newRecordFixtureSpace(t, d, "fixture-records-statistics")
+	ctx := t.Context()
+	for _, sql := range []string{`ALTER TABLE extension_records SET (autovacuum_enabled=false)`, `ANALYZE extension_records`} {
+		if _, err := d.pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = d.pool.Exec(context.Background(), `ALTER TABLE extension_records RESET (autovacuum_enabled)`)
+	})
+	known := func() (rows int) {
+		t.Helper()
+		if err := d.pool.QueryRow(ctx, `SELECT reltuples::int FROM pg_class WHERE oid='extension_records'::regclass`).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	before := known()
+	for _, c := range []struct {
+		collection string
+		count      int
+		want       int
+	}{{"few", 129, before}, {"many", recordStatisticsOperations, 129 + recordStatisticsOperations}} {
+		if _, err := sendRecordParts(ctx, d, fixture.scope, multiPartRecordPlan(t, c.collection, c.count)); err != nil {
+			t.Fatal(err)
+		}
+		if got := known(); got != c.want {
+			t.Fatalf("after %d operations the planner knows %d records, want %d", c.count, got, c.want)
+		}
+	}
+}
+
 func multiPartRecordPlan(t *testing.T, collection string, count int) *storage.PlannedRecordBatch {
 	t.Helper()
 	ops := make([]extension.RecordOperation, count)

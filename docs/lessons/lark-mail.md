@@ -399,7 +399,7 @@ clock (`fakeClock` in `server/extensions/lark/larkcli/wake_test.go`), never with
 `POST /open-apis/search/v2/message` gives at most 100 distinct messages of a time window and then answers
 `has_more: false` as if that were all, or repeats hits and refuses page 5 with `1278001 invalid param`. A cursor moved to
 the window's end after the last page skips messages without an error. Treat an answer that reaches the limit as cut off,
-split the window, and save progress per window (`server/internal/modules/lark/larksync/search_messages.go`). A test fake
+split the window, and save progress per window (`server/extensions/lark/syncread/search_messages.go`). A test fake
 that pages through everything it holds hides this: give it the platform's limit.
 
 ## Mail refresh during account deletion (#31852)

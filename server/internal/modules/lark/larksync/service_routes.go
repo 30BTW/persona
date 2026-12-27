@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/extensions/lark/syncrun"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
@@ -77,7 +78,7 @@ type bindingView struct {
 	Running       bool      `json:"running"`
 	// UnreadableChats are the chats the sync passes over because the platform never hands out their messages (a group
 	// in restricted mode); they do not change Health.
-	UnreadableChats []unreadableChat `json:"unreadable_chats,omitempty"`
+	UnreadableChats []syncrun.UnreadableChat `json:"unreadable_chats,omitempty"`
 }
 
 // bindingMissingScopes returns the canonical preferred scopes required by tier that b is known to lack:
@@ -308,7 +309,7 @@ func (s *Service) Routes(api *http.ServeMux) {
 					st.prefs.ScheduleHour = &v
 					for i := range st.bindings {
 						if b := &st.bindings[i]; b.authorized() && b.Failures == 0 && b.NextRunAt.After(now) {
-							b.NextRunAt = nextSlot(now, v, b.Key)
+							b.NextRunAt = syncrun.NextSlot(now, v, b.Key)
 						}
 					}
 				}
@@ -484,7 +485,7 @@ func (s *Service) Routes(api *http.ServeMux) {
 			}
 			if in.Enabled != nil {
 				if *in.Enabled && !b.Enabled && b.NextRunAt.Before(now) {
-					b.NextRunAt = nextSlot(now, st.scheduleHour(), key)
+					b.NextRunAt = syncrun.NextSlot(now, st.scheduleHour(), key)
 				}
 				b.Enabled = *in.Enabled
 			}

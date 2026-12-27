@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/exttest"
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/extensions/lark/syncread"
 )
 
 // platform is a made-up open platform: a refresh token works once and gives the next pair of its account.
@@ -153,7 +154,7 @@ func TestTokensOnlyTheHostRefreshes(t *testing.T) {
 	const accountA, accountB = "feishu:t1:ou_a", "feishu:t1:ou_b"
 	holds := func(s *tokenSource, account, want string) {
 		t.Helper()
-		got, err := s.userToken(t.Context(), account)
+		got, err := s.UserToken(t.Context(), account)
 		if got != want || (want == "") != errors.Is(err, errNoUserToken) {
 			t.Fatalf("%s: %q, %v; want %q", account, got, err, want)
 		}
@@ -200,13 +201,13 @@ func TestTokensAccountReadLater(t *testing.T) {
 	if err := h.Call("lark_tokens.user", refreshCall(p, "first"), &got); err != nil || got.RefreshToken == "" {
 		t.Fatalf("%+v, %v", got, err)
 	}
-	if tok, err := src.userToken(t.Context(), "feishu:t1:ou_a"); err == nil {
+	if tok, err := src.UserToken(t.Context(), "feishu:t1:ou_a"); err == nil {
 		t.Fatalf("an account from nowhere: %q", tok)
 	}
 	p.mu.Lock()
 	p.whoFails = false
 	p.mu.Unlock()
-	if tok, err := src.userToken(t.Context(), "feishu:t1:ou_a"); err != nil || tok != got.AccessToken {
+	if tok, err := src.UserToken(t.Context(), "feishu:t1:ou_a"); err != nil || tok != got.AccessToken {
 		t.Fatalf("%q, %v", tok, err)
 	}
 }
@@ -262,5 +263,30 @@ func TestTokensFailures(t *testing.T) {
 	var e *ext.Error
 	if err := bare.Call("lark_tokens.user", refreshCall(p, "x"), nil); !errors.As(err, &e) || e.Code != "unavailable" {
 		t.Errorf("without a secret: %v", err)
+	}
+}
+
+// A token the platform refuses is not handed out again, unless the host has brought another meanwhile.
+func TestTokensRefusedByThePlatform(t *testing.T) {
+	s := newTokenSource()
+	s.loaded = true
+	const account = "feishu:t1:ou_a"
+	give := func(token string) {
+		s.accounts[account] = accessToken{Token: token, Expires: time.Now().Add(time.Hour)}
+	}
+	give("one")
+	var e *syncread.Error
+	if err := s.Refused(account, "one"); !errors.As(err, &e) || e.Kind != syncread.ErrKindTransient {
+		t.Fatalf("refused: %v, want something that passes", err)
+	}
+	if tok, err := s.UserToken(t.Context(), account); !errors.Is(err, errNoUserToken) {
+		t.Fatalf("still handed out: %q, %v", tok, err)
+	}
+	give("two")
+	if err := s.Refused(account, "one"); err != nil {
+		t.Fatalf("the host has brought another: %v", err)
+	}
+	if tok, err := s.UserToken(t.Context(), account); tok != "two" || err != nil {
+		t.Fatalf("%q, %v", tok, err)
 	}
 }

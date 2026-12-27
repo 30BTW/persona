@@ -5,7 +5,6 @@ package all
 import (
 	"context"
 	"net/http"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/botport"
@@ -58,9 +57,6 @@ func init() {
 		Sync: larksyncwire.Provider{
 			NewUserAuth: func(accounts, open string, h *http.Client) larksyncwire.UserAuth {
 				return larkauth.NewUserAuth(accounts, open, h)
-			},
-			NewSyncer: func(h *http.Client, now func() time.Time) larksyncwire.Syncer {
-				return larksync.NewSyncer(h, now)
 			},
 		},
 		NewSyncService: func(h botport.SyncHost) botport.SyncService {

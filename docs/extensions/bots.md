@@ -431,7 +431,7 @@ are tried again after a week. The next round picks up from there, and `backfill_
 finishes everything. A timeout, rate limit or passing failure in this step only degrades naming. The binding's health
 stays `ok`, the run is not counted as failed, and the reason goes into `names_warning`, with `names_rounds` counting the
 rounds. Only what the owner has to fix shows in health: a missing contact scope (`scope_missing`) or a refused grant
-(`needs_reauth`). Coverage: `server/internal/modules/lark/larksync/names_progress_test.go`,
+(`needs_reauth`). Coverage: `server/extensions/lark/syncread/names_progress_test.go`,
 `server/internal/modules/lark/larksync/service_names_test.go`.
 
 Regression coverage: `server/internal/larksyncwire/scopes_test.go` checks the audited permission alternatives;

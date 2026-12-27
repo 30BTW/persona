@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/extensions/lark/syncread"
+	"github.com/nwverse/persona/server/extensions/lark/syncrun"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
@@ -43,16 +45,16 @@ func namesWorld(t *testing.T) (w *serviceWorld, key string) {
 	}, []larksyncwire.OutboxRow{{Kind: larksyncwire.OutboxChat, CanonicalKey: "chat:oc_big", Payload: raw}}); err != nil {
 		t.Fatal(err)
 	}
-	w.script("bsync", acc, func(context.Context, larksyncwire.Binding, func(context.Context) (string, error), map[string]string, larksyncwire.Index) (larksyncwire.Result, error) {
-		return larksyncwire.Result{}, nil
+	w.script("bsync", acc, func(context.Context, syncread.Binding, func(context.Context) (string, error), map[string]string, syncread.Index) (syncread.Result, error) {
+		return syncread.Result{}, nil
 	})
 	return w, key
 }
 
-func (w *serviceWorld) onResolve(fn func(larksyncwire.Binding, larksyncwire.NameResolveRequest) (larksyncwire.NameResolveResult, error)) {
+func (w *serviceWorld) onResolve(fn func(syncread.Binding, syncread.NameResolveRequest) (syncread.NameResolveResult, error)) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.resolveNamesWithFallback = func(_ context.Context, b larksyncwire.Binding, _ func(context.Context) (string, error), req larksyncwire.NameResolveRequest) (larksyncwire.NameResolveResult, error) {
+	w.resolveNamesWithFallback = func(_ context.Context, b syncread.Binding, _ func(context.Context) (string, error), req syncread.NameResolveRequest) (syncread.NameResolveResult, error) {
 		return fn(b, req)
 	}
 }
@@ -66,8 +68,8 @@ func TestLarkSyncSenderNamesTimeoutDegradesHealthOnly(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w, key := namesWorld(t)
-			w.onResolve(func(larksyncwire.Binding, larksyncwire.NameResolveRequest) (larksyncwire.NameResolveResult, error) {
-				return larksyncwire.NameResolveResult{UserNames: map[string]string{"ou_a": "Alpha"}, Progress: `{"scans":{}}`}, resolveErr
+			w.onResolve(func(syncread.Binding, syncread.NameResolveRequest) (syncread.NameResolveResult, error) {
+				return syncread.NameResolveResult{UserNames: map[string]string{"ou_a": "Alpha"}, Progress: `{"scans":{}}`}, resolveErr
 			})
 			if err := w.svc.runMode(context.Background(), key, larksyncwire.ModeIM); err != nil {
 				t.Fatalf("the run failed on a names error: %v", err)
@@ -79,7 +81,7 @@ func TestLarkSyncSenderNamesTimeoutDegradesHealthOnly(t *testing.T) {
 			if b.NamesWarning == "" || b.NamesRounds != 1 || b.BackfillVersion != 2 {
 				t.Fatalf("warning = %q, rounds = %d, backfill = %d; want a warning, 1, still v2", b.NamesWarning, b.NamesRounds, b.BackfillVersion)
 			}
-			if !b.NextIMRunAt.Equal(w.now().Add(imEvery)) {
+			if !b.NextIMRunAt.Equal(w.now().Add(syncrun.IMEvery)) {
 				t.Errorf("next IM run = %v, want the regular cadence", b.NextIMRunAt.Sub(w.now()))
 			}
 			cur, _ := w.store.LarkSyncCursors(context.Background(), key)
@@ -92,8 +94,8 @@ func TestLarkSyncSenderNamesTimeoutDegradesHealthOnly(t *testing.T) {
 
 func TestLarkSyncSenderNamesScopeStillShows(t *testing.T) {
 	w, key := namesWorld(t)
-	w.onResolve(func(larksyncwire.Binding, larksyncwire.NameResolveRequest) (larksyncwire.NameResolveResult, error) {
-		return larksyncwire.NameResolveResult{}, &larksyncwire.Error{Kind: larksyncwire.ErrKindScope, Op: "user name", Msg: "no permission"}
+	w.onResolve(func(syncread.Binding, syncread.NameResolveRequest) (syncread.NameResolveResult, error) {
+		return syncread.NameResolveResult{}, &larksyncwire.Error{Kind: larksyncwire.ErrKindScope, Op: "user name", Msg: "no permission"}
 	})
 	if err := w.svc.runMode(context.Background(), key, larksyncwire.ModeIM); err != nil {
 		t.Fatal(err)
@@ -106,20 +108,20 @@ func TestLarkSyncSenderNamesScopeStillShows(t *testing.T) {
 func TestLarkSyncSenderNamesResumeAcrossRuns(t *testing.T) {
 	w, key := namesWorld(t)
 	ctx := context.Background()
-	var reqs []larksyncwire.NameResolveRequest
+	var reqs []syncread.NameResolveRequest
 	var budgets []time.Duration
-	w.onResolve(func(b larksyncwire.Binding, req larksyncwire.NameResolveRequest) (larksyncwire.NameResolveResult, error) {
+	w.onResolve(func(b syncread.Binding, req syncread.NameResolveRequest) (syncread.NameResolveResult, error) {
 		reqs = append(reqs, req)
 		budgets = append(budgets, b.Budget)
 		if len(reqs) == 1 {
-			return larksyncwire.NameResolveResult{
+			return syncread.NameResolveResult{
 				UserNames: map[string]string{"ou_a": "Alpha"},
 				Partial:   true,
 				Progress:  `{"scans":{"oc_big":{"next":"p150","pages":150,"at":1}}}`,
 				NameBook:  `{"ou_a":{"n":"Alpha","t":1}}`,
 			}, nil
 		}
-		return larksyncwire.NameResolveResult{UserNames: map[string]string{"ou_b": "Beta"}}, nil
+		return syncread.NameResolveResult{UserNames: map[string]string{"ou_b": "Beta"}}, nil
 	})
 
 	if err := w.svc.runMode(ctx, key, larksyncwire.ModeIM); err != nil {
@@ -147,12 +149,12 @@ func TestLarkSyncSenderNamesResumeAcrossRuns(t *testing.T) {
 		t.Fatalf("round 2 asked for %v, want only the sender still unnamed", reqs[1].ChatSenders)
 	}
 	for i, d := range budgets {
-		if d != namesBudget {
-			t.Errorf("round %d budget = %v, want its own %v", i+1, d, namesBudget)
+		if d != 90*time.Second {
+			t.Errorf("round %d budget = %v, want its own %v", i+1, d, 90*time.Second)
 		}
 	}
 	b = w.binding(t, key)
-	if b.BackfillVersion != backfillVersion || b.NamesRounds != 0 || b.Health != larksyncwire.HealthOK {
+	if b.BackfillVersion != syncrun.NamesVersion || b.NamesRounds != 0 || b.Health != larksyncwire.HealthOK {
 		t.Fatalf("after round 2: backfill %d, rounds %d, health %q", b.BackfillVersion, b.NamesRounds, b.Health)
 	}
 

@@ -8,4 +8,6 @@ require (
 	golang.org/x/sync v0.22.0
 )
 
+require pgregory.net/rapid v1.3.0
+
 replace github.com/nwverse/persona/sdk/go => ../../../sdk/go

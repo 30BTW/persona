@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/extensions/lark/syncread"
+	"github.com/nwverse/persona/server/extensions/lark/syncrun"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 )
@@ -33,25 +35,25 @@ func TestLarkSyncBindingsFailOnTheirOwn(t *testing.T) {
 		}
 		return larksyncwire.Token{AccessToken: "acc-" + rt + "+", RefreshToken: rt + "+", ExpiresAt: w.now().Add(2 * time.Hour)}, nil
 	}
-	w.script(larksyncwire.PrimaryBot, accB, func(ctx context.Context, b larksyncwire.Binding, token func(context.Context) (string, error), _ map[string]string, _ larksyncwire.Index) (larksyncwire.Result, error) {
+	w.script(larksyncwire.PrimaryBot, accB, func(ctx context.Context, b syncread.Binding, token func(context.Context) (string, error), _ map[string]string, _ syncread.Index) (syncread.Result, error) {
 		if tok, err := token(ctx); err != nil || (tok != "acc-B" && w.firstRun(b.Key)) {
 			t.Errorf("B's token: %q %v", tok, err)
 		}
-		return larksyncwire.Result{
-			Docs:    []larksyncwire.Doc{{Key: larksyncwire.KeyDoc + "doxB", Kind: "docs", ObjToken: "doxB", Title: "B's doc", Revision: 3}},
+		return syncread.Result{
+			Docs:    []syncread.Doc{{Key: larksyncwire.KeyDoc + "doxB", Kind: "docs", ObjToken: "doxB", Title: "B's doc", Revision: 3}},
 			Cursors: map[string]string{"drive": "100", "im:oc_b": "999"},
-			Errors:  []larksyncwire.ResourceError{{Resource: "im:oc_b", Kind: larksyncwire.ErrKindRateLimited, Detail: "429"}},
+			Errors:  []syncread.ResourceError{{Resource: "im:oc_b", Kind: larksyncwire.ErrKindRateLimited, Detail: "429"}},
 		}, nil
 	})
-	w.script("bsync", accC, func(ctx context.Context, _ larksyncwire.Binding, token func(context.Context) (string, error), _ map[string]string, idx larksyncwire.Index) (larksyncwire.Result, error) {
-		_ = idx.Put(ctx, []larksyncwire.IndexRecord{{Key: larksyncwire.KeyDoc + "neverC", Kind: "doc", Revision: 1}})
-		return larksyncwire.Result{}, &larksyncwire.Error{Kind: larksyncwire.ErrKindScope, Op: "drive", Code: 99991672, Msg: "scope not approved"}
+	w.script("bsync", accC, func(ctx context.Context, _ syncread.Binding, token func(context.Context) (string, error), _ map[string]string, idx syncread.Index) (syncread.Result, error) {
+		_ = idx.Put(ctx, []syncread.IndexRecord{{Key: larksyncwire.KeyDoc + "neverC", Kind: "doc", Revision: 1}})
+		return syncread.Result{}, &larksyncwire.Error{Kind: larksyncwire.ErrKindScope, Op: "drive", Code: 99991672, Msg: "scope not approved"}
 	})
-	w.script("bsync", accD, func(ctx context.Context, b larksyncwire.Binding, token func(context.Context) (string, error), cursors map[string]string, idx larksyncwire.Index) (larksyncwire.Result, error) {
+	w.script("bsync", accD, func(ctx context.Context, b syncread.Binding, token func(context.Context) (string, error), cursors map[string]string, idx syncread.Index) (syncread.Result, error) {
 		if tok, err := token(ctx); err != nil || (tok != "acc-D" && w.firstRun(b.Key)) {
 			t.Errorf("D's token: %q %v", tok, err)
 		}
-		if b.Tier != larksyncwire.TierFull || b.App.AppID != "cli_sync" || b.App.AppSecret != "cli_sync-secret" {
+		if b.Tier != larksyncwire.TierFull || b.App.AppID != "cli_sync" {
 			t.Errorf("D reads as %+v", b)
 		}
 		got, err := idx.Lookup(ctx, []string{larksyncwire.KeyDoc + "doxD"})
@@ -59,16 +61,16 @@ func TestLarkSyncBindingsFailOnTheirOwn(t *testing.T) {
 			t.Errorf("lookup: %v %v", got, err)
 		}
 		at := w.now().Add(-time.Hour)
-		src := []larksyncwire.SourceRef{{Channel: larksyncwire.ConnectorID, Binding: b.Key, Account: b.AccountID, Entry: larksyncwire.EntryDrive, SeenAt: w.now()}}
-		_ = idx.Put(ctx, []larksyncwire.IndexRecord{{Key: larksyncwire.KeyDoc + "doxD", Kind: "doc", Revision: 7, BodyHash: "h7", Sources: src}})
-		return larksyncwire.Result{
-			Messages: []larksyncwire.Message{
+		src := []syncread.SourceRef{{Channel: larksyncwire.ConnectorID, Binding: b.Key, Account: b.AccountID, Entry: larksyncwire.EntryDrive, SeenAt: w.now()}}
+		_ = idx.Put(ctx, []syncread.IndexRecord{{Key: larksyncwire.KeyDoc + "doxD", Kind: "doc", Revision: 7, BodyHash: "h7", Sources: src}})
+		return syncread.Result{
+			Messages: []syncread.Message{
 				{ID: "om_2", ChatID: "oc_d", ChatName: "Pat", ChatType: "p2p", SenderID: "ou_x", SenderName: "Pat", Text: "second", At: at.Add(time.Minute),
-					Files: []larksyncwire.Attachment{{Ref: b.Key + "|om_2|img_1|image", Kind: "image"}}},
+					Files: []syncread.Attachment{{Ref: b.Key + "|om_2|img_1|image", Kind: "image"}}},
 				{ID: "om_1", ChatID: "oc_d", ChatName: "Pat", ChatType: "p2p", SenderID: "ou_b", Mine: true, Text: "first", At: at},
 				{ID: "om_3", ChatID: "oc_g", ChatName: "Team", ChatType: "group", SenderID: "ou_y", Text: "hello", At: at},
 			},
-			Docs:    []larksyncwire.Doc{{Key: larksyncwire.KeyDoc + "doxD", Kind: "docs", ObjToken: "doxD", ObjType: "docx", Title: "D's doc", Revision: 7, BodyHash: "h7", Body: "# D", Sources: src}},
+			Docs:    []syncread.Doc{{Key: larksyncwire.KeyDoc + "doxD", Kind: "docs", ObjToken: "doxD", ObjType: "docx", Title: "D's doc", Revision: 7, BodyHash: "h7", Body: "# D", Sources: src}},
 			Cursors: map[string]string{"im:oc_d": "1700000000000", "drive": "200"},
 		}, nil
 	})
@@ -85,13 +87,13 @@ func TestLarkSyncBindingsFailOnTheirOwn(t *testing.T) {
 	if b := w.binding(t, keyA); b.Health != larksyncwire.HealthNeedsReauth || b.LastError == "" || len(w.store.cursorsOf(keyA)) != 0 {
 		t.Fatalf("A: %+v cursors %v", b, w.store.cursorsOf(keyA))
 	}
-	if b := w.binding(t, keyB); b.Health != larksyncwire.HealthRateLimited || b.Failures != 0 || !b.NextRunAt.Equal(now.Add(partialNext)) || b.LastDocs != 1 {
+	if b := w.binding(t, keyB); b.Health != larksyncwire.HealthRateLimited || b.Failures != 0 || !b.NextRunAt.Equal(now.Add(syncrun.PartialNext)) || b.LastDocs != 1 {
 		t.Fatalf("B: %+v", b)
 	}
 	if c := w.store.cursorsOf(keyB); len(c) != 1 || c["drive"] != "100" {
 		t.Fatalf("B's cursors: %v", c)
 	}
-	if b := w.binding(t, keyC); b.Health != larksyncwire.HealthScopeMissing || b.Failures != 1 || !b.NextRunAt.Equal(now.Add(failSoon)) {
+	if b := w.binding(t, keyC); b.Health != larksyncwire.HealthScopeMissing || b.Failures != 1 || !b.NextRunAt.Equal(now.Add(15*time.Minute)) {
 		t.Fatalf("C: %+v", b)
 	}
 	if len(w.store.cursorsOf(keyC)) != 0 || w.store.index[larksyncwire.KeyDoc+"neverC"].Key != "" {
@@ -101,7 +103,7 @@ func TestLarkSyncBindingsFailOnTheirOwn(t *testing.T) {
 	if b.Health != larksyncwire.HealthOK || b.LastMessages != 3 || b.LastDocs != 1 || b.Failures != 0 || !b.LastRunAt.Equal(now) {
 		t.Fatalf("D: %+v", b)
 	}
-	if want := nextSlot(now, defaultHour, keyD); !b.NextRunAt.Equal(want) || b.NextRunAt.Hour() != defaultHour || !b.NextRunAt.After(now) {
+	if want := syncrun.NextSlot(now, defaultHour, keyD); !b.NextRunAt.Equal(want) || b.NextRunAt.Hour() != defaultHour || !b.NextRunAt.After(now) {
 		t.Fatalf("D's next run %v, want %v", b.NextRunAt, want)
 	}
 	if c := w.store.cursorsOf(keyD); len(c) != 2 || c["drive"] != "200" || c["im:oc_d"] != "1700000000000" {
@@ -169,8 +171,8 @@ func TestLarkSyncCircuitBacksOff(t *testing.T) {
 	w.addSyncBot(t, "bsync", "cli_sync", larksyncwire.TierDocs)
 	bad, badAcc := w.adopt(t, "bsync", "ou_bad", "acc-bad", "ref-bad", 24*time.Hour)
 	good, _ := w.adopt(t, larksyncwire.PrimaryBot, "ou_good", "acc-good", "ref-good", 24*time.Hour)
-	fail := func(context.Context, larksyncwire.Binding, func(context.Context) (string, error), map[string]string, larksyncwire.Index) (larksyncwire.Result, error) {
-		return larksyncwire.Result{}, &larksyncwire.Error{Kind: larksyncwire.ErrKindTransient, Op: "im", Msg: "502"}
+	fail := func(context.Context, syncread.Binding, func(context.Context) (string, error), map[string]string, syncread.Index) (syncread.Result, error) {
+		return syncread.Result{}, &larksyncwire.Error{Kind: larksyncwire.ErrKindTransient, Op: "im", Msg: "502"}
 	}
 	w.script("bsync", badAcc, fail)
 	waits := []time.Duration{15 * time.Minute, 15 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour, 24 * time.Hour}

@@ -14,6 +14,7 @@ import (
 
 	"rsc.io/qr"
 
+	"github.com/nwverse/persona/server/extensions/lark/syncrun"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -521,7 +522,8 @@ func (s *Service) adoptAs(ctx context.Context, botID, pending, tier string, app 
 		b.AccessTokenEnc, b.RefreshTokenEnc = access, refresh
 		b.TokenExpiresAt, b.RefreshExpiresAt = tok.ExpiresAt, tok.RefreshExpiresAt
 		b.AuthorizedAt, b.GrantedScopes = now, slices.Clone(tok.Scopes)
-		b.Health, b.LastError, b.AuthFailedAt, b.Failures, b.RemindedDays, b.SkippedScopes = larksyncwire.HealthOK, "", time.Time{}, 0, nil, nil
+		b.AuthFailedAt, b.RemindedDays = time.Time{}, nil
+		syncrun.Reauthorized(&b.State, now)
 		// A new grant ends the prior authentication incident. Its first successful read is still due.
 		b.FullSync = b.FullSync.AfterReconnect()
 		b.IncrementalSync = b.IncrementalSync.AfterReconnect()
@@ -531,8 +533,6 @@ func (s *Service) adoptAs(ctx context.Context, botID, pending, tier string, app 
 		if !b.IncrementalSync.ActiveFailure() {
 			b.IncrementalFailed = nil
 		}
-		b.NextRunAt = now
-		b.NextIMRunAt = now
 		st.clearDegradedIfVerified(botID)
 		return nil
 	}, func() {

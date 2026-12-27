@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/extensions/lark/larkauth"
+	"github.com/nwverse/persona/server/extensions/lark/syncread"
 )
 
 // The app's tokens (docs/extensions/lark-token-providers.md). The extension holds the app secret and trades it at the
@@ -165,8 +166,8 @@ func (s *tokenSource) user(ctx context.Context, p wire.LarkUserTokenParams) (wir
 		RefreshTokenExpiresIn: int(cred.RefreshExpiresIn), Scope: cred.Scope}, nil
 }
 
-// userToken is the access token of an account, by accountKey. It never asks for a new one: only the host refreshes.
-func (s *tokenSource) userToken(ctx context.Context, account string) (string, error) {
+// UserToken is the access token of an account, by accountKey. It never asks for a new one: only the host refreshes.
+func (s *tokenSource) UserToken(ctx context.Context, account string) (string, error) {
 	err := s.settle(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -174,6 +175,19 @@ func (s *tokenSource) userToken(ctx context.Context, account string) (string, er
 		return t.Token, nil
 	}
 	return "", errors.Join(errNoUserToken, err)
+}
+
+// Refused drops an access token the platform took no more before its end. nil: the host has brought another since.
+func (s *tokenSource) Refused(account, token string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.accounts[account]
+	if t.Token == token {
+		delete(s.accounts, account)
+	} else if t.Expires.After(s.now()) {
+		return nil
+	}
+	return &syncread.Error{Kind: syncread.ErrKindTransient, Op: "token", Msg: errNoUserToken.Error()}
 }
 
 // settle files the tokens handed out since the last time under their accounts, which the host's call does not name, and

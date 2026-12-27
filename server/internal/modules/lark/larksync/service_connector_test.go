@@ -9,25 +9,24 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/extensions/lark/syncread"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 )
 
 func docRun(w *serviceWorld, rev int64, fail error) syncRunFn {
-	return func(ctx context.Context, b larksyncwire.Binding, token func(context.Context) (string, error), _ map[string]string, idx larksyncwire.Index) (larksyncwire.Result, error) {
+	return func(ctx context.Context, b syncread.Binding, token func(context.Context) (string, error), _ map[string]string, idx syncread.Index) (syncread.Result, error) {
 		if _, err := token(ctx); err != nil {
-			return larksyncwire.Result{}, err
+			return syncread.Result{}, err
 		}
 		key := larksyncwire.KeyDoc + "dox000000000001xxxxxxxxxxxx"
-		if st, ok := idx.(interface {
-			Stage([]larksyncwire.IndexRecord)
-		}); ok {
-			st.Stage([]larksyncwire.IndexRecord{{Key: key, Kind: "doc", Revision: rev}})
+		if err := idx.Put(ctx, []syncread.IndexRecord{{Key: key, Kind: "doc", Revision: rev}}); err != nil {
+			return syncread.Result{}, err
 		}
 		at := w.now().Add(-time.Minute)
-		return larksyncwire.Result{
-			Messages: []larksyncwire.Message{{ID: "om_" + string(rune('a'+rev)), ChatID: "oc_1", ChatName: "Team", ChatType: "group", Text: "hi", At: at}},
-			Docs:     []larksyncwire.Doc{{Key: key, Kind: "docs", ObjToken: "dox000000000001xxxxxxxxxxxx", Title: "Plan", Revision: rev, Body: "rev", At: at}},
+		return syncread.Result{
+			Messages: []syncread.Message{{ID: "om_" + string(rune('a'+rev)), ChatID: "oc_1", ChatName: "Team", ChatType: "group", Text: "hi", At: at}},
+			Docs:     []syncread.Doc{{Key: key, Kind: "docs", ObjToken: "dox000000000001xxxxxxxxxxxx", Title: "Plan", Revision: rev, Body: "rev", At: at}},
 			Cursors:  map[string]string{"drive": "c"},
 		}, fail
 	}

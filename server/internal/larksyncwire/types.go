@@ -541,28 +541,6 @@ const (
 	ModeIM   = "im"
 )
 
-// Binding is one (account, bot) pair a run reads for.
-type Binding struct {
-	Key       string // stable: "<bot_id>~<account_id>"
-	BotID     string
-	AccountID string
-	// Label is the account's name the owner gave it ("Work"), for logs and the sources.
-	Label string
-	Tier  string
-	// Mode selects which readers run: ModeFull ("") runs every reader; ModeIM reads only IM messages since cursors
-	// and follows linked cloud documents and minutes found in those messages.
-	Mode string
-	App  App
-	// Backfill is how far back the first run reads (no cursor yet).
-	Backfill time.Duration
-	// Budget bounds one run; what is left is read next time, from where the cursors stopped.
-	Budget time.Duration
-	// AuthorizedAt and GrantedScopes describe the binding's current user authorization, so readers can detect
-	// re-authorization or newly granted scopes and immediately retry previously blocked linked documents.
-	AuthorizedAt  time.Time
-	GrantedScopes []string
-}
-
 // Attachment is a file or image of a message; the knowledge base fetches it lazily through the connector
 // (connector.ArchiveMedia) with Ref.
 type Attachment struct {
@@ -588,51 +566,6 @@ type Message struct {
 	Sources    []SourceRef  `json:"sources,omitempty"`
 }
 
-// Doc is one document's current revision: a docx, sheet, bitable, file or minutes, keyed by Key.
-type Doc struct {
-	Key      string `json:"key"`  // KeyDoc+obj_token or KeyMinute+token
-	Kind     string `json:"kind"` // kbwire item kind: docs | meetings
-	ObjToken string `json:"obj_token"`
-	ObjType  string `json:"obj_type"` // docx | sheet | bitable | file | doc | mindnote | minutes
-	// Aliases are other tokens the same content is known by (a wiki node token), for aligning with what is already
-	// in the knowledge base.
-	Aliases  []string    `json:"aliases,omitempty"`
-	Revision int64       `json:"revision"`
-	Title    string      `json:"title"`
-	URL      string      `json:"url,omitempty"`
-	Note     string      `json:"note,omitempty"` // why a body was not read (e.g. forbidden, export disabled, non-text file)
-	Body     string      `json:"body,omitempty"` // Markdown, bounded
-	BodyHash string      `json:"body_hash,omitempty"`
-	At       time.Time   `json:"at"` // last edited
-	Sources  []SourceRef `json:"sources,omitempty"`
-	// Signals are why the document concerns the owner (kbwire.Signal*), normalized with kbwire.CanonicalSignals.
-	// Omitted for meetings (minutes).
-	Signals []string `json:"signals,omitempty"`
-}
-
-// ResourceError is one resource a run could not read: its cursor did not move.
-type ResourceError struct {
-	Resource string `json:"resource"` // a cursor key
-	Kind     string `json:"kind"`     // ErrKind*
-	Detail   string `json:"detail,omitempty"`
-	// Name is the resource's display name where it has one (a chat's name), so the owner can tell which it is.
-	Name string `json:"name,omitempty"`
-}
-
-// Result is what one run read. Messages and Docs are only what is new or newer (the Index decided); Cursors are the
-// cursors to save, moved only for what was read and handed over in full.
-type Result struct {
-	Messages []Message         `json:"messages,omitempty"`
-	Docs     []Doc             `json:"docs,omitempty"`
-	Cursors  map[string]string `json:"cursors,omitempty"`
-	Errors   []ResourceError   `json:"errors,omitempty"`
-	// Partial: the budget ran out; the rest is read next time.
-	Partial bool `json:"partial,omitempty"`
-	// Completed are the chat and message search steps read to their end, by the Resource their errors carry. A partial
-	// run has them too: they say which earlier failures are over.
-	Completed []string `json:"completed,omitempty"`
-}
-
 // IndexRecord is the dedup index's line for one canonical key.
 type IndexRecord struct {
 	Key      string
@@ -641,12 +574,6 @@ type IndexRecord struct {
 	BodyHash string
 	Sources  []SourceRef
 	Updated  time.Time
-}
-
-// Index is the dedup index the manager keeps (Postgres): one record per canonical key, across every binding.
-type Index interface {
-	Lookup(ctx context.Context, keys []string) (map[string]IndexRecord, error)
-	Put(ctx context.Context, recs []IndexRecord) error
 }
 
 // Decision is what to do with content read again (Decide).
@@ -690,23 +617,6 @@ func MergeSources(have, add []SourceRef) []SourceRef {
 		}
 	}
 	return out
-}
-
-// Syncer reads one binding. One Syncer per binding: its rate limits are its own.
-type Syncer interface {
-	// Run reads what changed since cursors. token returns a fresh access token (the manager refreshes under the
-	// binding's lock); a run whose token is refused stops with an *Error of ErrKindAuth. Run never returns content
-	// whose resource failed part way, and leaves that resource's cursor where it was.
-	Run(ctx context.Context, b Binding, token func(ctx context.Context) (string, error), cursors map[string]string, idx Index) (Result, error)
-	// Media fetches an attachment by its Ref.
-	Media(ctx context.Context, b Binding, token func(ctx context.Context) (string, error), ref string, limit int64) ([]byte, string, error)
-}
-
-// NameResolver is optionally implemented by a Syncer to resolve user display names by open_id using a binding's user
-// access token (used by the one-time sender-name backfill for pre-#15486 messages). Non-user ids and per-user lookup
-// errors are omitted; a missing contact scope or auth/context error is returned alongside any names resolved so far.
-type NameResolver interface {
-	ResolveUserNames(ctx context.Context, b Binding, token func(ctx context.Context) (string, error), openIDs []string) (map[string]string, error)
 }
 
 // OpenID is a Feishu/Lark user open_id in the sync contract.
@@ -756,90 +666,11 @@ type MessagesEvent struct {
 	Messages []MessageEventItem `json:"messages"`
 }
 
-// NameResolveRequest describes the unnamed senders and chats a binding's sender-name backfill wants to resolve.
-type NameResolveRequest struct {
-	// OpenIDs are unique human sender open_ids to look up.
-	OpenIDs []OpenID
-	// ChatSenders maps chat_id -> unique unnamed sender_ids seen in that chat (group, topic, or p2p), used to
-	// fetch GET /open-apis/im/v1/chats/:chat_id/members per chat when contact/v3 misses external users.
-	ChatSenders map[string][]string
-	// P2PChatIDs are unnamed p2p chat_ids whose display name should be resolved via chat info and chat members.
-	P2PChatIDs []ChatID
-	// SampleMessages maps sender_id -> a sample message_id from that sender for message-carried fallback when
-	// both contact/v3 and chat members miss.
-	SampleMessages map[string]string
-	// SampleTimes maps sender_id -> the time of its sample message, around which the chat is read for an @mention of
-	// a sender no member list names (one who left the group).
-	SampleTimes map[string]time.Time
-	// SampleChats maps sender_id -> the chat of its sample message.
-	SampleChats map[string]string
-	// NameBook is the binding's stored SenderNamesCursor value: names learned before, for senders nothing else names.
-	NameBook string
-	// Progress is the binding's stored SenderNamesProgressCursor value ("" for a first round).
-	Progress string
-}
-
-// NameResolveResult holds display names resolved for senders and unnamed p2p chats.
-type NameResolveResult struct {
-	// UserNames maps sender_id -> display name.
-	UserNames map[string]string
-	// P2PChatNames maps p2p chat_id -> peer display name.
-	P2PChatNames map[string]string
-	// Partial is true when the round's budget ran out before every lookup was tried: not a failure, the next round
-	// resumes from Progress.
-	Partial bool
-	// Progress is the new SenderNamesProgressCursor value to store, returned with or without an error ("" when
-	// nothing is left to remember).
-	Progress string
-	// NameBook is the name book with the names this round learned ("" when unchanged).
-	NameBook string
-}
-
-// ChatNameResolver is optionally implemented by a Syncer (alongside NameResolver) to resolve sender display names
-// and unnamed p2p chat names with chat-scoped fallbacks (GET im/v1/chats/:chat_id/members, GET im/v1/chats/:chat_id,
-// and message-carried sender/mention info) when contact/v3 cannot see external users.
-type ChatNameResolver interface {
-	ResolveNamesWithFallback(ctx context.Context, b Binding, token func(ctx context.Context) (string, error), req NameResolveRequest) (NameResolveResult, error)
-}
-
-// LinkObjType is the canonical cloud object type of a Feishu / Lark document or wiki link.
-type LinkObjType string
-
-// Supported cloud object types for linked documents.
-const (
-	LinkObjDocx     LinkObjType = "docx"
-	LinkObjDoc      LinkObjType = "doc"
-	LinkObjSheet    LinkObjType = "sheet"
-	LinkObjBitable  LinkObjType = "bitable"
-	LinkObjFile     LinkObjType = "file"
-	LinkObjMindnote LinkObjType = "mindnote"
-	LinkObjSlides   LinkObjType = "slides"
-	LinkObjWiki     LinkObjType = "wiki"
-)
-
-// PendingLinkCandidate is a cloud document or wiki link extracted from a synced message during one-time remediation.
-type PendingLinkCandidate struct {
-	Token     string
-	ObjType   LinkObjType
-	URL       string
-	MessageAt time.Time
-}
-
-// PendingLinkBackfiller is optionally implemented by a Syncer to extract cloud document and wiki links from
-// already-synced messages and merge missing ones into a binding's PendingLinksCursor payload without duplicating
-// queued tokens or overwriting higher-priority live entries.
-type PendingLinkBackfiller interface {
-	ExtractDocLinks(text string) []PendingLinkCandidate
-	MergePendingLinks(existingCursor string, add []PendingLinkCandidate) (updatedCursor string, added int)
-}
-
 // Provider is what the Lark module provides for the sync (botport.Provider.Sync).
 type Provider struct {
 	// NewUserAuth is the OAuth client; accounts, when not "", replaces the accounts site and open is the open
 	// platform's URL override (tests); httpClient replaces the HTTP client when not nil.
 	NewUserAuth func(accounts, open string, httpClient *http.Client) UserAuth
-	// NewSyncer is a binding's reader; now is the clock (nil: time.Now).
-	NewSyncer func(httpClient *http.Client, now func() time.Time) Syncer
 }
 
 // RegisterOptions extends an app registration (botport.Registrar.BeginWith): the user scopes the app asks for, and
@@ -921,4 +752,25 @@ type Store interface {
 	LarkSyncOutboxAfter(ctx context.Context, kind OutboxKind, after int64, limit int) ([]OutboxRow, error)
 	LarkSyncDocsSince(ctx context.Context, since time.Time) ([]OutboxRow, error)
 	PruneLarkSyncOutbox(ctx context.Context, held Tenure, before time.Time) (int64, error)
+}
+
+// SwitchStore is a Store whose sync can change hands.
+type SwitchStore interface {
+	Store
+	// ReadLarkSync gives to all the tables hold, as of one moment.
+	ReadLarkSync(ctx context.Context, to Saved) error
+	// HandOverLarkSync makes the extension the owner, in a new generation. check is given the tables once nothing writes
+	// them any more; its error refuses. ErrNotOwner unless the built-in has the sync under held.
+	HandOverLarkSync(ctx context.Context, held Tenure, check Saved) (Tenure, error)
+	// TakeBackLarkSync replaces the tables with what fill gives and makes the built-in the owner, in one transaction.
+	// check is given the new tables before it ends. held is the extension's tenure.
+	TakeBackLarkSync(ctx context.Context, held Tenure, fill func(Saved) error, check Saved) (Tenure, error)
+}
+
+// Saved takes everything the sync keeps, one value at a time and the last sequence at the end.
+type Saved interface {
+	Cursor(binding, resource, value string, at time.Time) error
+	Index(rec IndexRecord) error
+	Row(r OutboxRow) error
+	Seq(last int64) error
 }

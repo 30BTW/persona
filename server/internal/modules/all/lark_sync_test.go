@@ -16,12 +16,6 @@ func TestLarkUserAuthFollowsTheBuildTags(t *testing.T) {
 	}
 }
 
-func TestLarkSyncerFollowsTheBuildTags(t *testing.T) {
-	if got, want := botport.NewSyncer(nil, nil) != nil, slices.Contains(wantModules, "lark"); got != want {
-		t.Fatalf("lark syncer provided: %v, want %v for this build's tags", got, want)
-	}
-}
-
 func TestLarkSyncServiceFollowsTheBuildTags(t *testing.T) {
 	if got, want := botport.NewSyncService(nil) != nil, slices.Contains(wantModules, "lark"); got != want {
 		t.Fatalf("lark sync service provided: %v, want %v for this build's tags", got, want)

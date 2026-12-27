@@ -115,7 +115,8 @@ Claude / Codex, host connections and the terminal keep using the Persona archite
 
 This is the plan for moving the built-in Lark module out into an extension of its own (#38391). The takeover is not
 built. Today `server/extensions/lark` holds a candidate that says it is not enabled. It can trade the app's tokens for the
-host ([token providers](lark-token-providers.md#the-lark-extension-as-a-provider)), but no host asks it.
+host ([token providers](lark-token-providers.md#the-lark-extension-as-a-provider)) and read documents, chats and minutes
+([the sync in the extension](#the-sync-in-the-extension)), but no host asks it or gives it an account.
 File owners and steps are in the [migration inventory](lark-migration-inventory.md).
 
 ### What is decided
@@ -216,7 +217,8 @@ over the other's messages.
 
 The host stores one owner per capability, `builtin` or `extension`, with a generation that grows by one at every change
 (table `capability_owners`). A capability without a row belongs to the built-in. Only the sync, `lark.sync`, has an owner
-today. Nothing changes it yet.
+today. `HandOver` and `TakeBack` of the sync service change it (`service_switch.go`). Nothing calls them, and they refuse
+unless the host has a verified successor, which it does not have while the candidate is not registered.
 
 Every write to the sync's tables names the owner and generation its run began under. The database compares them in the
 same transaction and holds the row, so a change of owner waits for a commit under way, and a later one is refused. A run
@@ -228,7 +230,8 @@ The steps below are for one capability. The others go on as they were.
 1. Check the package, permissions, IDs and data version. Nothing has changed yet.
 2. Stop taking this capability's new work: sync runs, Inbox reads, or bot messages and sends. Refuse the bot's switch
    while a meeting is live.
-3. Let running work finish. Record each send as sent, failed or unknown.
+3. Let running work finish. Record each send as sent, failed or unknown. The sync's switch does not wait: it is refused
+   while a run is under way.
 4. Stop the old writer. For the bot, confirm its connection is closed.
 5. Copy the saved state, compare the copy with its source, and save the new owner and the next generation. Refuse a copy
    that would not fit before anything is written.
@@ -251,15 +254,58 @@ owner, who can check the chat and decide.
 Rolling back works only while the built-in is still in the release and can read the data. Until the built-in is deleted,
 the extension must not write a format that the built-in cannot read.
 
+### The sync in the extension
+
+Code: `server/extensions/lark/syncjob`, `syncstore` and, shared with the built-in, `syncread` and `syncrun`.
+
+- **Accounts come from the host.** It writes one record per account into the extension's collection `accounts`: whose
+  content to read, the tier, the hour of the daily run and when the owner authorized. The records hold no token and no
+  secret. The extension only reads them, and looks every 5 minutes. Without one it does nothing. How the runs went is in
+  `runs`, which only the extension writes, in the form the binding's settings use.
+- **The same run and the same rules.** Reading, repairs, health, retries and the time of the next run are the built-in's
+  code, so an account goes on where the other side stopped.
+- **Tokens.** A run starts only with an access token the host's last refresh left. One the platform refuses is dropped. The
+  account then waits for the host's next refresh, which also finds out whether the owner has to authorize again.
+- **Chats** are fetched by the knowledge base through the connector `larksync`. Its position is the outbox sequence.
+- **Documents** are pushed with `connector.items.put`, at most 100 or about 16 MiB at a time. The position moves after the
+  acknowledgment. A batch whose answer was lost goes again, and the knowledge base skips what it has.
+- **Limits.** A cursor or document over the 96 KiB of one record is stored in parts. A run over one commit (32,768
+  operations or 64 MiB) is written ahead to a journal nobody reads, and counts from the commit that completes it.
+- **U+0000** is removed before writing, as the hub's tables do, because the copy back could not store it.
+- **Permissions.** Besides its own storage it needs `kb.read`, to find documents that other sources know only by link. That
+  listing leaves out sensitive entries, which the built-in would also fetch.
+
 ### Rolling back the sync
 
 The built-in must not go on from its frozen tables. The knowledge base keeps its own position in the outbox, by sequence
 number, and that position moved on with the extension. New rows numbered below it are taken as read, so their messages
 never arrive. In a test 1542 messages were lost this way.
 
-The extension's write access is withdrawn first. Then the cursors, the index, the outbox, its sequence and the owner are
-restored in one transaction. The sequence goes on after the knowledge base's position. If the transaction does not
-complete, the sync stays with the extension and is stopped, and the owner can try again.
+The extension's process is stopped and its write access withdrawn first. The host binds the storage to a run of its own,
+so a process that is still about cannot store anything. How the accounts' runs went is saved to the bindings. Then the
+cursors, the index, the outbox, its sequence and the owner are restored in one transaction, which compares the new tables
+with their source before it ends. The sequence goes on after the extension's last one, which is never behind the
+knowledge base's position. If the transaction does not complete, the sync stays with the extension and is stopped, and the
+owner can try again or let the extension go on. No account has to be authorized again.
+
+### Switching the sync
+
+- **Refused before anything is written:** without a verified successor; while the host still has the App Secret; while an
+  account in use reads through a sync app of its own, whose secret the extension does not have; while a run is under way;
+  or when the copy would not leave 128 MiB of the extension's 1 GiB free.
+- **The copy is whole:** all cursors, the index and the outbox with their sequences and times. Documents older than a week
+  are not offered to the knowledge base again, as the built-in does not either.
+- **It is compared twice:** the extension's records with what was read, and the tables once more in the transaction that
+  saves the owner, when nothing can write them any more. A run that another process stored in between refuses the switch.
+- **After the owner is saved** the extension gets its accounts, and only then reads. Until that succeeded neither side
+  runs. Asking for the switch again goes on from there, and asking for the way back works too.
+- **While the extension has the sync** the host refreshes the tokens, passes on what the owner changes on the accounts,
+  takes over how the runs went for the page and the notices, and sends `lark.messages` for what the extension stored. "Sync
+  now" does nothing then, and an account added through a sync app of its own is not read until the way back. After a restart
+  of the host the messages stored just before it may go untold, as with a run of the built-in. The host reaches the extension's storage beside the running process, not through its program.
+
+What the host has to add when the candidate is registered: its `Successor`, which starts and stops the verified program,
+binds its storage and moves the connector `larksync` between the two.
 
 ### Order of work
 

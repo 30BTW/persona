@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/extensions/lark/syncread"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 )
 
@@ -17,8 +18,8 @@ func TestBuiltinSyncRestsWhileAnExtensionHasIt(t *testing.T) {
 	key, acc := w.adopt(t, larksyncwire.PrimaryBot, "ou_a", "acc", "ref", 24*365*time.Hour)
 	reads := 0
 	read := docRun(w, 1, nil)
-	w.script(larksyncwire.PrimaryBot, acc, func(ctx context.Context, b larksyncwire.Binding, token func(context.Context) (string, error),
-		cursors map[string]string, idx larksyncwire.Index) (larksyncwire.Result, error) {
+	w.script(larksyncwire.PrimaryBot, acc, func(ctx context.Context, b syncread.Binding, token func(context.Context) (string, error),
+		cursors map[string]string, idx syncread.Index) (syncread.Result, error) {
 		reads++
 		return read(ctx, b, token, cursors, idx)
 	})
@@ -63,8 +64,8 @@ func TestRunFromAnEarlierTenureIsRefused(t *testing.T) {
 			key, acc := w.adopt(t, larksyncwire.PrimaryBot, "ou_a", "acc", "ref", 2*time.Hour)
 			before := w.binding(t, key)
 			read := docRun(w, 1, nil)
-			w.script(larksyncwire.PrimaryBot, acc, func(ctx context.Context, b larksyncwire.Binding, token func(context.Context) (string, error),
-				cursors map[string]string, idx larksyncwire.Index) (larksyncwire.Result, error) {
+			w.script(larksyncwire.PrimaryBot, acc, func(ctx context.Context, b syncread.Binding, token func(context.Context) (string, error),
+				cursors map[string]string, idx syncread.Index) (syncread.Result, error) {
 				for _, to := range owners {
 					w.store.changeOwner(to)
 				}
