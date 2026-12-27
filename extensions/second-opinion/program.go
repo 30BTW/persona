@@ -223,7 +223,7 @@ func redactTicketError(err error, ticket string) error {
 
 func Program() ext.Program {
 	svc := new(service)
-	return ext.Program{ID: "second-opinion", Version: "1.0.0", Manifest: manifest, HTTP: routes(),
+	return ext.Program{ID: "second-opinion", Version: version, Manifest: manifest, HTTP: routes(),
 		Init: func(_ context.Context, init *ext.Init, hub *ext.Hub) (map[string]any, error) {
 			var locale string
 			if init != nil {

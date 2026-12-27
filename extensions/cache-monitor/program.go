@@ -22,7 +22,7 @@ type monitor struct {
 
 func Program() ext.Program {
 	service := &monitor{}
-	return ext.Program{ID: "cache-monitor", Version: "1.0.0", Manifest: manifest,
+	return ext.Program{ID: "cache-monitor", Version: version, Manifest: manifest,
 		Init: func(_ context.Context, init *ext.Init, _ *ext.Hub) (map[string]any, error) {
 			var config struct {
 				Machine wire.UsageMachineID `json:"usage_machine"`

@@ -188,8 +188,8 @@ func TestManifestAsksOnlyForWhatSortingFilingSendingAndBriefingNeed(t *testing.T
 	if err := json.Unmarshal(manifest, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.Version != version {
-		t.Fatalf("manifest version %s, program %s", m.Version, version)
+	if got := Program().Version; got != m.Version {
+		t.Fatalf("manifest version %s, program %s", m.Version, got)
 	}
 	raw, err := json.Marshal(m.Permissions)
 	if err != nil {

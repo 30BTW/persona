@@ -217,6 +217,9 @@ class ExtensionsCiWiringTests(unittest.TestCase):
         self.assertIn('git fetch --no-tags --filter=blob:none origin "$BASE_SHA"', guards)
         self.assertIn("manifest.py check-bump \"$BASE_SHA\"", guards)
 
+    def test_every_changed_extension_must_report_its_packaged_version(self):
+        self.assertIn('python3 -I scripts/extensions/check-program-version.py "$EXT_ID"', job(self.text, "test-extension"))
+
     def test_publisher_catalog_and_policy_tests_run_in_guards(self):
         guards = job(self.text, "guards")
         for test in (

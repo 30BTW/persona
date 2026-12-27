@@ -15,8 +15,6 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
-const version = "0.3.0"
-
 // Program is the standalone capture entry point. Init publishes the real
 // record-backed Service before page or shortcut callbacks can use it. Without
 // the capability, exact grants and trusted bindings the UI stays honestly

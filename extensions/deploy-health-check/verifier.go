@@ -24,7 +24,6 @@ import (
 
 const (
 	extensionID      = "deploy-health-check"
-	extensionVersion = "0.1.0"
 	contributionID   = "http-health"
 	maxResponseBytes = 64 << 10
 )
@@ -202,7 +201,7 @@ func Program(v *Verifier) ext.Program {
 	}
 	return ext.Program{
 		ID:       extensionID,
-		Version:  extensionVersion,
+		Version:  version,
 		Manifest: manifest,
 		Init: func(_ context.Context, init *ext.Init, _ *ext.Hub) (map[string]any, error) {
 			if init != nil {

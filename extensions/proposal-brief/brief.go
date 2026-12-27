@@ -26,8 +26,7 @@ import (
 )
 
 const (
-	extensionID      = "proposal-brief"
-	extensionVersion = "0.1.0"
+	extensionID = "proposal-brief"
 
 	surfaceDocument = "document"
 	kindDocWrite    = "doc_write"

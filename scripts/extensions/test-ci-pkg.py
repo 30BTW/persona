@@ -44,6 +44,7 @@ PYTHON_STEPS = (
     "test-hub-tools.py",
     "test-config-form.py",
     "test-icons.py",
+    "check-program-version.py",
     "test-package.py",
     "test-index.py",
     "catalog_l10n.py",

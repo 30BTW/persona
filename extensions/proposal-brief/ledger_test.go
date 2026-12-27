@@ -268,7 +268,7 @@ func TestNormalizeDocKeyPercentEncodedDelimitersMatchCoreHash(t *testing.T) {
 	// Encoded delimiter %3F must never collide with literal percent %253F.
 	if HashDocKey32("https://docs.example.org/proposals/spec%3Fdraft") ==
 		HashDocKey32("https://docs.example.org/proposals/spec%253Fdraft") {
-		t.Fatal("percent-encoded ? collided with literal %3F")
+		t.Fatal("percent-encoded ? collided with a literal percent sign")
 	}
 }
 

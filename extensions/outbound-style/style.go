@@ -25,8 +25,7 @@ import (
 )
 
 const (
-	extensionID      = "outbound-style"
-	extensionVersion = "0.1.0"
+	extensionID = "outbound-style"
 
 	surfaceMessage = "message"
 	kindSent       = "sent"

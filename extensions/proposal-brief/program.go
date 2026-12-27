@@ -21,7 +21,7 @@ func Program() ext.Program {
 	h := newBriefHandler()
 	return ext.Program{
 		ID:       extensionID,
-		Version:  extensionVersion,
+		Version:  version,
 		Manifest: manifest,
 		Drain:    h.engine.drain.Handler(),
 		Init: func(_ context.Context, init *ext.Init, hub *ext.Hub) (map[string]any, error) {

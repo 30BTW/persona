@@ -205,7 +205,7 @@ func render(out http.ResponseWriter, req *http.Request) {
 }
 
 func Program() ext.Program {
-	return ext.Program{ID: "web-publishing", Version: "1.0.0", Manifest: manifest, HTTP: http.HandlerFunc(render),
+	return ext.Program{ID: "web-publishing", Version: version, Manifest: manifest, HTTP: http.HandlerFunc(render),
 		Namespaces: map[string]ext.Handler{ext.MCPToolsNamespace: ext.Methods{"call": ext.Method(call)}.For(publish, shares, comments)}}
 }
 

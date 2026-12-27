@@ -19,9 +19,8 @@ import (
 )
 
 const (
-	extensionID      = "deploy-release-file"
-	extensionVersion = "0.1.0"
-	contributionID   = "release-file"
+	extensionID    = "deploy-release-file"
+	contributionID = "release-file"
 )
 
 type config struct {
@@ -193,7 +192,7 @@ func Program(v *Verifier) ext.Program {
 	}
 	return ext.Program{
 		ID:       extensionID,
-		Version:  extensionVersion,
+		Version:  version,
 		Manifest: manifest,
 		Init: func(_ context.Context, init *ext.Init, _ *ext.Hub) (map[string]any, error) {
 			if init != nil {
