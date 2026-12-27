@@ -119,7 +119,7 @@ func openWriteStore(dir string) (*writeStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxReceiptStoreBytes || checkStrictJSONObject(data, maxReceiptStoreBytes, false, true) != nil {
+	if len(data) > maxReceiptStoreBytes || checkStrictJSONObject(data, maxReceiptStoreBytes, false, false) != nil {
 		return nil, errors.New("Gitea write receipts are invalid")
 	}
 	var rawEntries map[string]json.RawMessage

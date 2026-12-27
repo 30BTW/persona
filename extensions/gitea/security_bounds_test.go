@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"unicode"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -761,6 +762,228 @@ func TestStrictDecodingAndApprovalSummarySafety(t *testing.T) {
 			t.Fatal("validComment accepted invalid UTF-8")
 		}
 	})
+}
+
+func TestStrictJSONUnicodeSimpleFoldDuplicateAndShadowingKeys(t *testing.T) {
+	f := newFakeGitea(t)
+	a := f.app()
+
+	// 1. Connector envelope must reject Unicode simple-fold duplicate keys
+	// (e.g. request_id + reque\u017ft_id, args + arg\u017f, raw and \u-escaped)
+	// as well as single non-canonical folded top-level keys that Go encoding/json
+	// silently folds onto lowercase struct fields.
+	envCases := []struct {
+		name   string
+		method string
+		raw    string
+	}{
+		{"dup_long_s_request_id", "actions.do", `{"contribution":"gitea","name":"gitea_approve","request_id":"r1","reque` + "\u017f" + `t_id":"r2","args":{"owner":"reading","repo":"notes","number":42}}`},
+		{"dup_long_s_escaped_request_id", "actions.do", `{"contribution":"gitea","name":"gitea_approve","request_id":"r1","reque\u017ft_id":"r2","args":{"owner":"reading","repo":"notes","number":42}}`},
+		{"dup_upper_and_long_s_request_id", "actions.do", `{"contribution":"gitea","name":"gitea_approve","REQUEST_ID":"r1","reque` + "\u017f" + `t_id":"r2","args":{"owner":"reading","repo":"notes","number":42}}`},
+		{"dup_long_s_args", "tools.call", `{"contribution":"gitea","name":"gitea_prs","args":{"owner":"reading","repo":"notes"},"arg` + "\u017f" + `":{"owner":"reading","repo":"notes"}}`},
+		{"single_long_s_request_id", "actions.do", `{"contribution":"gitea","name":"gitea_approve","reque` + "\u017f" + `t_id":"r-single","args":{"owner":"reading","repo":"notes","number":42}}`},
+		{"single_upper_request_id", "actions.do", `{"contribution":"gitea","name":"gitea_approve","REQUEST_ID":"r-upper","args":{"owner":"reading","repo":"notes","number":42}}`},
+		{"single_long_s_args", "tools.call", `{"contribution":"gitea","name":"gitea_prs","arg` + "\u017f" + `":{"owner":"reading","repo":"notes"}}`},
+	}
+	for _, tc := range envCases {
+		t.Run("connector/"+tc.name, func(t *testing.T) {
+			if _, err := a.connector(t.Context(), tc.method, json.RawMessage(tc.raw)); err == nil {
+				t.Errorf("connector(%s) accepted Unicode-folded/non-canonical payload %s", tc.method, tc.raw)
+			}
+		})
+	}
+	if f.approves != 0 {
+		t.Fatalf("rejected connector envelopes triggered %d upstream approvals", f.approves)
+	}
+
+	// Sanity control: verify Go encoding/json really folds U+017F (ſ) onto 's'
+	// and U+212A (K) onto 'k' so the regression assertions above are non-vacuous.
+	var foldProbe struct {
+		RequestID string `json:"request_id"`
+		Key       string `json:"key"`
+	}
+	if err := json.Unmarshal([]byte(`{"request_id":"r1","reque`+"\u017f"+`t_id":"r2","key":"k1","`+"\u212a"+`ey":"k2"}`), &foldProbe); err != nil {
+		t.Fatalf("json.Unmarshal fold probe failed: %v", err)
+	}
+	if foldProbe.RequestID != "r2" || foldProbe.Key != "k2" {
+		t.Fatalf("encoding/json did not fold U+017F/U+212A as expected: %+v", foldProbe)
+	}
+
+	// 2. Persistent write store must reject Unicode simple-fold duplicate and
+	// non-canonical nested struct fields (status + \u017ftatus, key + \u212aey,
+	// single \u017ftatus / \u212aey / KEY) while preserving distinct case-sensitive
+	// top-level request_ids.
+	storeCases := map[string]string{
+		"dup_long_s_status":         `{"r1":{"key":"k","status":"pending","` + "\u017f" + `tatus":"done"}}`,
+		"dup_long_s_escaped_status": `{"r1":{"key":"k","status":"pending","\u017ftatus":"done"}}`,
+		"dup_kelvin_key":            `{"r1":{"key":"k1","` + "\u212a" + `ey":"k2","status":"done"}}`,
+		"dup_kelvin_escaped_key":    `{"r1":{"key":"k1","\u212aey":"k2","status":"done"}}`,
+		"dup_upper_and_kelvin_key":  `{"r1":{"KEY":"k1","` + "\u212a" + `ey":"k2","status":"done"}}`,
+		"single_long_s_status":      `{"r1":{"key":"k","` + "\u017f" + `tatus":"done"}}`,
+		"single_kelvin_key":         `{"r1":{"` + "\u212a" + `ey":"k","status":"done"}}`,
+		"single_upper_status":       `{"r1":{"key":"k","STATUS":"done"}}`,
+	}
+	for name, payload := range storeCases {
+		t.Run("store/"+name, func(t *testing.T) {
+			d := t.TempDir()
+			if err := os.WriteFile(filepath.Join(d, "write-receipts.json"), []byte(payload), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := openWriteStore(d); err == nil {
+				t.Errorf("openWriteStore accepted Unicode-folded/non-canonical nested receipt %s", name)
+			}
+		})
+	}
+
+	// Case-sensitive top-level request_ids (including ASCII s vs U+017F long s)
+	// must continue loading as distinct persisted map entries.
+	t.Run("store/distinct_top_level_map_keys", func(t *testing.T) {
+		d := t.TempDir()
+		payload := `{"req-s":{"key":"k1","status":"done"},"req-` + "\u017f" + `":{"key":"k2","status":"done"}}`
+		if err := os.WriteFile(filepath.Join(d, "write-receipts.json"), []byte(payload), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := openWriteStore(d)
+		if err != nil || len(s.entries) != 2 {
+			t.Fatalf("openWriteStore rejected distinct top-level request_ids: %v", err)
+		}
+	})
+
+	// 3. Tool/action arguments and page state must reject single non-canonical
+	// top-level keys (e.g. OWNER, O) that Go encoding/json folds onto lowercase
+	// struct tags, as well as Unicode simple-fold duplicate keys.
+	if _, err := describeAction("gitea_approve", []byte(`{"OWNER":"reading","repo":"notes","number":42}`)); err == nil {
+		t.Errorf("describeAction accepted non-canonical uppercase key OWNER")
+	}
+	if _, err := a.callTool(t.Context(), "gitea_pr", []byte(`{"OWNER":"reading","repo":"notes","number":42}`)); err == nil {
+		t.Errorf("callTool accepted non-canonical uppercase key OWNER")
+	}
+	if _, err := a.render(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{
+		Locale: "en", UIVersion: 6, State: `{"O":"reading","r":"notes","m":"list"}`,
+	}}); err == nil {
+		t.Errorf("render accepted non-canonical uppercase page state key O")
+	}
+
+	// 4. Direct checkStrictJSONObject must reject Unicode simple-fold collisions
+	// under both requireLowerTopLevel=false and requireLowerTopLevel=true, and
+	// reject single non-canonical folded keys when requireLowerTopLevel=true.
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{"long_s_request_id", `{"request_id":"r1","reque` + "\u017f" + `t_id":"r2"}`},
+		{"long_s_escaped", `{"request_id":"r1","reque\u017ft_id":"r2"}`},
+		{"long_s_and_upper", `{"REQUEST_ID":"r1","reque` + "\u017f" + `t_id":"r2"}`},
+		{"kelvin_key", `{"key":"k1","` + "\u212a" + `ey":"k2"}`},
+		{"kelvin_escaped", `{"key":"k1","\u212aey":"k2"}`},
+		{"kelvin_and_upper", `{"KEY":"k1","` + "\u212a" + `ey":"k2"}`},
+		{"micro_vs_greek_mu", `{"` + "\u00b5" + `":"1","` + "\u03bc" + `":"2"}`},
+		{"final_vs_small_sigma", `{"` + "\u03c3" + `":"1","` + "\u03c2" + `":"2"}`},
+		{"nested_long_s", `{"outer":{"status":"pending","` + "\u017f" + `tatus":"done"}}`},
+		{"nested_kelvin", `{"outer":{"key":"k1","` + "\u212a" + `ey":"k2"}}`},
+	} {
+		t.Run("direct/"+tc.name, func(t *testing.T) {
+			if err := checkStrictJSONObject([]byte(tc.raw), maxArgsBytes, true, false); err == nil {
+				t.Errorf("checkStrictJSONObject(true, false) accepted Unicode-folded duplicate %s", tc.raw)
+			}
+			if err := checkStrictJSONObject([]byte(tc.raw), maxArgsBytes, true, true); err == nil {
+				t.Errorf("checkStrictJSONObject(true, true) accepted Unicode-folded duplicate %s", tc.raw)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{"single_long_s", `{"reque` + "\u017f" + `t_id":"r2"}`},
+		{"single_kelvin", `{"` + "\u212a" + `ey":"k2"}`},
+		{"single_upper", `{"REQUEST_ID":"r2"}`},
+	} {
+		t.Run("requireLower/"+tc.name, func(t *testing.T) {
+			if err := checkStrictJSONObject([]byte(tc.raw), maxArgsBytes, true, true); err == nil {
+				t.Errorf("checkStrictJSONObject(true, true) accepted non-canonical top-level key %s", tc.raw)
+			}
+			if err := checkStrictJSONObject([]byte(tc.raw), maxArgsBytes, false, true); err == nil {
+				t.Errorf("checkStrictJSONObject(false, true) accepted non-canonical top-level key %s", tc.raw)
+			}
+		})
+	}
+
+	// Distinct non-colliding Unicode keys and case-sensitive top-level map keys remain valid.
+	if err := checkStrictJSONObject([]byte(`{"alpha":"1","beta":"2","`+"\u03b1"+`":"3","`+"\u03b2"+`":"4"}`), maxArgsBytes, true, true); err != nil {
+		t.Errorf("checkStrictJSONObject rejected distinct canonical Unicode keys: %v", err)
+	}
+	if err := checkStrictJSONObject([]byte(`{"req-s":{"key":"k1","status":"done"},"req-`+"\u017f"+`":{"key":"k2","status":"done"}}`), maxReceiptStoreBytes, false, false); err != nil {
+		t.Errorf("checkStrictJSONObject(false, false) rejected distinct top-level map keys: %v", err)
+	}
+
+	// 5. Exhaustive verification over the entire Unicode simple-fold space:
+	// every pair equivalent under unicode.SimpleFold / strings.EqualFold maps
+	// to the same foldJSONKey, distinct orbits never collide, every non-ToLower
+	// EqualFold pair is rejected as a duplicate, and every non-ASCII rune that
+	// encoding/json folds onto an ASCII letter (e.g. U+017F ſ, U+212A K) is
+	// rejected both as a duplicate and as a single key under requireLowerTopLevel.
+	var (
+		orbitsChecked     int
+		nonToLowerPairs   int
+		asciiFoldedTested int
+	)
+	canonicalByOrbit := map[rune]rune{}
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if unicode.SimpleFold(r) == r {
+			if got := foldRune(r); got != r {
+				t.Fatalf("foldRune(U+%04X) = U+%04X, want identity on singleton orbit", r, got)
+			}
+			continue
+		}
+		orbitsChecked++
+		rep := foldRune(r)
+		if prev, ok := canonicalByOrbit[rep]; ok && !strings.EqualFold(string(prev), string(r)) {
+			t.Fatalf("foldRune collision across non-EqualFold runes U+%04X and U+%04X -> U+%04X", prev, r, rep)
+		}
+		canonicalByOrbit[rep] = r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if !strings.EqualFold(string(r), string(f)) {
+				t.Fatalf("SimpleFold runes U+%04X and U+%04X not EqualFold", r, f)
+			}
+			if foldJSONKey(string(r)) != foldJSONKey(string(f)) {
+				t.Fatalf("foldJSONKey mismatch for EqualFold pair U+%04X vs U+%04X", r, f)
+			}
+			if strings.ToLower(string(r)) != strings.ToLower(string(f)) {
+				nonToLowerPairs++
+				rawPair := []byte(`{` + string(mustJSONString(t, string(r))) + `:"1",` + string(mustJSONString(t, string(f))) + `:"2"}`)
+				if err := checkStrictJSONObject(rawPair, maxArgsBytes, true, false); err == nil {
+					t.Fatalf("checkStrictJSONObject accepted non-ToLower EqualFold pair U+%04X / U+%04X", r, f)
+				}
+			}
+			if f >= 'a' && f <= 'z' && r > unicode.MaxASCII {
+				asciiFoldedTested++
+				keyA := "x" + string(f)
+				keyB := "x" + string(r)
+				pair := []byte(`{` + string(mustJSONString(t, keyA)) + `:"1",` + string(mustJSONString(t, keyB)) + `:"2"}`)
+				if err := checkStrictJSONObject(pair, maxArgsBytes, true, false); err == nil {
+					t.Fatalf("accepted ASCII+Unicode folded duplicate %q / %q", keyA, keyB)
+				}
+				single := []byte(`{` + string(mustJSONString(t, keyB)) + `:"1"}`)
+				if err := checkStrictJSONObject(single, maxArgsBytes, true, true); err == nil {
+					t.Fatalf("requireLowerTopLevel accepted non-ASCII ASCII-folding key %q (U+%04X)", keyB, r)
+				}
+			}
+		}
+	}
+	if orbitsChecked == 0 || nonToLowerPairs == 0 || asciiFoldedTested < 2 {
+		t.Fatalf("anti-vacuity failure: orbits=%d nonToLowerPairs=%d asciiFolded=%d",
+			orbitsChecked, nonToLowerPairs, asciiFoldedTested)
+	}
+}
+
+func mustJSONString(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 func TestDeclarativeUIContractsAndBounds(t *testing.T) {

@@ -25,13 +25,32 @@ type jsonFrame struct {
 	seen      map[string]struct{}
 }
 
+// foldRune returns the smallest rune in r's Unicode simple case-folding orbit
+// so keys equivalent under encoding/json (unicode.SimpleFold / strings.EqualFold)
+// map to the exact same canonical key.
+func foldRune(r rune) rune {
+	m := r
+	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+		m = min(m, f)
+	}
+	return m
+}
+
+func foldJSONKey(key string) string {
+	return strings.Map(foldRune, key)
+}
+
 // checkStrictJSONObject verifies that raw holds a single JSON object within
 // maxBytes and maxJSONNestDepth, with no trailing tokens and no duplicate
-// object keys at any nesting level. topCaseInsensitive and nestedCaseInsensitive
-// control lowercase key folding for top-level and nested objects respectively,
-// preventing Go encoding/json case-insensitive struct field shadowing while
-// still allowing case-sensitive map keys (such as request IDs) at the top level.
-func checkStrictJSONObject(raw []byte, maxBytes int, topCaseInsensitive, nestedCaseInsensitive bool) error {
+// object keys at any nesting level. When caseInsensitive is true (and always
+// for nested objects), keys are canonicalized with Unicode simple case folding
+// (unicode.SimpleFold) to match Go encoding/json and prevent shadowing, while
+// setting caseInsensitive=false still allows case-sensitive top-level map keys
+// (such as persisted request IDs). When requireLowerTopLevel is true, top-level
+// keys must already match the lowercase canonical form of their folded orbit so
+// encoding/json cannot silently match uppercase or Unicode-folded variants onto
+// lowercase struct fields.
+func checkStrictJSONObject(raw []byte, maxBytes int, caseInsensitive, requireLowerTopLevel bool) error {
 	if len(raw) == 0 || (maxBytes > 0 && len(raw) > maxBytes) || !utf8.Valid(raw) {
 		return errStrictJSON
 	}
@@ -95,18 +114,24 @@ func checkStrictJSONObject(raw []byte, maxBytes int, topCaseInsensitive, nestedC
 			if !ok {
 				return errStrictJSON
 			}
-			fold := nestedCaseInsensitive
-			if len(frames) == 1 {
-				fold = topCaseInsensitive
+			norm := key
+			if caseInsensitive || len(frames) > 1 {
+				norm = foldJSONKey(key)
 			}
-			if fold {
-				key = strings.ToLower(key)
+			if requireLowerTopLevel && len(frames) == 1 {
+				folded := norm
+				if !caseInsensitive {
+					folded = foldJSONKey(key)
+				}
+				if key != strings.ToLower(folded) {
+					return errStrictJSON
+				}
 			}
 			seen := frames[len(frames)-1].seen
-			if _, dup := seen[key]; dup {
+			if _, dup := seen[norm]; dup {
 				return errStrictJSON
 			}
-			seen[key] = struct{}{}
+			seen[norm] = struct{}{}
 			frames[len(frames)-1].expectKey = false
 			continue
 		}
