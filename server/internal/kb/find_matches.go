@@ -31,12 +31,11 @@ func (e *Engine) Matches(kind, id, query string, limit int) []Match {
 	if kind == KindRecording {
 		recording, _ = e.Store.recordingSnapshot(id)
 	}
-	match := matcher(query)
-	if match == nil {
+	ws := words(query)
+	if len(ws) == 0 {
 		return nil
 	}
 	var out []Match
-	ws := words(query)
 	look := func(p string, msgs bool) {
 		var raw []byte
 		var err error
@@ -54,32 +53,34 @@ func (e *Engine) Matches(kind, id, query string, limit int) []Match {
 		if err != nil {
 			return
 		}
-		raw = searchableReplayText(p, raw)
-		if !hasAll(fold(string(raw)), ws) {
+		text := newFindText(fileStat{}, string(searchableReplayText(p, raw)))
+		if !text.matchesWords(text.raw, ws, false) {
 			return
 		}
 		rel, _ := filepath.Rel(e.Store.Dir, p)
 		rel = filepath.ToSlash(rel)
 		if !msgs {
-			for i, l := range strings.Split(string(raw), "\n") {
+			n := 0
+			for l := range strings.SplitSeq(text.raw, "\n") {
+				n++
 				if len(out) >= limit {
 					return
 				}
-				if t := strings.TrimSpace(l); t != "" && !strings.HasPrefix(t, "# ") && match(t) {
-					out = append(out, Match{Path: rel, N: i + 1, Line: clip(t, 600)})
+				if t := strings.TrimSpace(l); t != "" && !strings.HasPrefix(t, "# ") && text.matchesWords(t, ws, false) {
+					out = append(out, Match{Path: rel, N: n, Line: clip(t, 600)})
 				}
 			}
 			return
 		}
 		day := strings.TrimSuffix(filepath.Base(p), ".md")
-		ms := messages(string(raw))
+		ms := messages(text.raw)
 		// Newest first within the day too, as the days are.
 		for i := len(ms) - 1; i >= 0; i-- {
 			if len(out) >= limit {
 				return
 			}
 			m := ms[i]
-			if !match(m.text) {
+			if !text.matchesWords(m.text, ws, false) {
 				continue
 			}
 			mt := Match{Path: rel, N: m.n, Line: clip(m.text, 1200), Day: day}
@@ -126,7 +127,7 @@ func (e *Engine) Matches(kind, id, query string, limit int) []Match {
 						}
 					}
 				}
-				if t, _, ok := e.find.text(p, gen); !ok || !hasAll(t.lower, ws) {
+				if t, _, ok := e.find.text(p, gen); !ok || !t.matchesWords(t.raw, ws, false) {
 					continue
 				}
 				look(p, true)

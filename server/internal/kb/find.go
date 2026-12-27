@@ -309,21 +309,16 @@ func (e *Engine) FindContextOutcome(ctx context.Context, query string, limit int
 	recording := e.Store.recordingSearchSourceContext(ctx)
 	recording.shared = &e.find
 	ws := words(query)
-	// A file whose text folds to itself (nearly every one) has lines that do too, so they are matched as written
-	// instead of folded one by one: lowercasing works rune by rune, and NFC neither composes nor reorders across a
-	// line break or a space (no canonical decomposition holds one), so trimming a line does not change how it folds.
-	// The two spaces NFC does change (U+2000, U+2001) cannot be in such a file: they would have changed its fold.
-	matchFolded := func(t string) bool { return hasAll(t, ws) }
+	// Lowercase and NFC do not compose across line breaks. Each line
+	// can reuse the file's ASCII change mask and still show its original text.
 	// read is what one file gives: its first lines that match and how many do.
 	read := func(c *findText, rel string) (found []Found, count int) {
-		if !hasAll(c.lower, ws) {
+		if !c.matchesWords(c.raw, ws, false) {
 			return nil, 0
 		}
-		m := match
-		if c.same {
-			m = matchFolded
-		}
-		return fileFound(c.raw, rel, m)
+		return fileFound(c.raw, rel, func(line string) bool {
+			return c.matchesWords(line, ws, false)
+		})
 	}
 	// Every file is looked at, in parallel: one stat each, which is all most of them cost. The search index
 	// (search_index.go) rules out the files that cannot hold every word, as long as they are as it read them; the
@@ -370,7 +365,7 @@ func (e *Engine) FindContextOutcome(ctx context.Context, query string, limit int
 		path := f.fullPath(e.Store.Dir)
 		if recordingViewFile(f.rel) {
 			readStart := time.Now()
-			c, st, ok := e.searchTextObserved(path, gen, recording, runStats)
+			c, st, ok := e.searchTextAtRel(path, f.rel, gen, recording, runStats)
 			runStats.readDone(readStart, ok)
 			stats[i], state[i] = st, findDone
 			if ok {
@@ -605,7 +600,7 @@ func (e *Engine) filesContext(ctx context.Context) *dirWalk {
 // child's relative path and kind, and the lists are gathered into scratch slices, copied only when something changed.
 func (e *Engine) walkLocked() *dirWalk {
 	c := &e.find
-	c.walkGen++
+	c.beginWalkLocked()
 	changed := false
 	files, days := c.scratch[0][:0], c.scratch[1][:0]
 	var walk func(dir, rel string)
@@ -627,6 +622,8 @@ func (e *Engine) walkLocked() *dirWalk {
 		}
 	}
 	walk(e.Store.Dir, "")
+	clear(files[len(files):cap(files)])
+	clear(days[len(days):cap(days)])
 	c.scratch = [2][]*dirEnt{files, days}
 	if c.pruneDirsLocked(c.walkGen) {
 		changed = true

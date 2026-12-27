@@ -42,6 +42,7 @@ type entryIndex struct {
 // entryIndexBudget is the single byte ceiling shared by the project and people indexes. The configured value is a
 // total for both, not a separate allowance for each.
 type entryIndexBudget struct {
+	charge   cacheCharge
 	maxBytes atomic.Int64 // 0: defaultEntryIndexCacheBytes
 }
 
@@ -160,6 +161,20 @@ func (s *Store) prepareEntryRowsForUpdateLocked(idx *entryIndex, rowBudget int64
 	return ownBudget
 }
 
+// Reconcile both indexes as one owner under metaMu. A ranking already
+// assembled for the current caller remains complete even after eviction.
+func (s *Store) accountEntryIndexesLocked() {
+	bytes := func() int64 {
+		return s.projectList.bytes + s.peopleList.bytes + s.projectList.catalogBytes + s.peopleList.catalogBytes
+	}
+	want := bytes()
+	if grant := s.entryBudget.charge.resize(want); grant < want {
+		s.trimEntryCatalogsLocked(grant)
+		s.balanceEntryRowsLocked(grant - s.projectList.catalogBytes - s.peopleList.catalogBytes)
+		s.entryBudget.charge.resize(bytes())
+	}
+}
+
 // SetEntryIndexCacheBytes sets the shared byte-level LRU cap for the Store's people and project listing caches,
 // immediately evicting excess catalogs and rows. Non-positive values restore the default.
 func (s *Store) SetEntryIndexCacheBytes(maxBytes int64) {
@@ -176,6 +191,7 @@ func (s *Store) SetEntryIndexCacheBytes(maxBytes int64) {
 	s.trimEntryCatalogsLocked(maxBytes)
 	rowBudget := maxBytes - s.projectList.catalogBytes - s.peopleList.catalogBytes
 	s.balanceEntryRowsLocked(rowBudget)
+	s.accountEntryIndexesLocked()
 }
 
 func entryBytes(en *Entry) int64 {
@@ -414,7 +430,7 @@ func (e *Engine) indexedEntries(ctx context.Context, kind string) ([]*Entry, err
 		return idx.ranked, nil
 	}
 	if idx.rows == nil {
-		idx.rows = make(map[string]*indexedEntry, len(ids))
+		idx.rows = make(map[string]*indexedEntry)
 		idx.order = list.New()
 	}
 	present := make(map[string]struct{}, len(ids))
@@ -483,6 +499,7 @@ func (e *Engine) indexedEntries(ctx context.Context, kind string) ([]*Entry, err
 		idx.complete = false
 		idx.ranked = nil
 	}
+	s.accountEntryIndexesLocked()
 	return ranked, nil
 }
 

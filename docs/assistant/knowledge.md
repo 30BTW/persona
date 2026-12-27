@@ -2027,9 +2027,16 @@ Reworked after feedback on 2026-10-31: "I find results but can't locate them aft
 - Results are entries, not lines: find every line containing all keywords (profiles, timelines, records and all chats, ~420k lines / 25 MB; first check the whole file for all keywords, with 8 concurrent readers, ~150 ms on real data),
   group by entry, name matches first, then importance, relevance, hit count and updated time. Previously the first 60 lines in directory traversal order were often filled by a few group profiles.
 - Matching ignores case and Unicode normalization (`fold`: lowercase, then NFC), so a precomposed "café" finds the decomposed `cafe` + U+0301 that macOS text and file names often carry, and the other way round; `Find`, `Matches` and `Search` all compare folded text, while hits show the line as written. Already composed text passes norm's quick check uncopied: warm search is unchanged, cold ~+15% (one quick-check pass per file read).
-- Search as you type (#2632): the Engine remembers data read by the previous search, then only `stat`s and rereads changes: directory listings (directory mtime),
-  original and lowercase file content (mtime + size, up to 64 MB total; excess is read every time), and entries of each kind (mtime + size of all JSON files).
-  Files and directories changed within 2 seconds are not cached, avoiding invisible same-timestamp rewrites with unchanged size. On synthetic ~33 MB archives (37k files), median warm search ~360 ms → 85 ms, cold ~350 ms → 270 ms (`go test -bench BenchmarkFind ./internal/kb`, median of 5); cache ~35 MB, results identical to uncached (`find_test.go`). 35 MB is a lower bound: the synthetic data has almost no uppercase, so original and lowercase are the same string stored once; files with uppercase (English names, Build, etc.) need both, roughly 2× text size. With uppercase on every line, the same archive reaches the 64 MB cap (36k of 37k files cached, others reread); warm search remains ~85 ms.
+- Search as you type (#2632) reuses directory listings by directory mtime, file text by mtime and size, and known entries by
+  the metadata file stamps. Files and directories changed within two seconds bypass retention. The byte LRU holds the
+  original text for snippets and folds on demand. Text and known entries expire after 20 minutes without use.
+  Active directory listings stay warm with the assembled walk and scratch arrays until 30 minutes of inactivity.
+- For operators, the six existing byte limits for metadata, item metadata, entry indexes, known entries, text and directories
+  remain individual ceilings. They share a process budget of 384 MiB by default. Set `KB_TOTAL_CACHE_BYTES` to a positive
+  byte count before startup to override it. Each cache evicts locally or skips admission when space runs out. The budget
+  covers estimated retained bytes across stores and engines. In-flight results and allocator overhead can add to live heap.
+  Extension reads have a separate five-second, 8 MiB cache. Receipt estimates include map growth and the keys and hashes
+  in both the baseline and the overlay.
 - Find keeps of each file only what a result can show: its first 3 distinct matching lines and a count up to 99 (`hitsPerResult`, `foundCap`); a file whose text folds to itself has its lines matched as written instead of folded one by one. Legacy line search (`Search`) takes the data dir's files from the same cached walk instead of walking the whole directory on every call, so all of `history/` is skipped (its `messages/` too) and a data dir that is a symlink is searched. Results are otherwise identical to the previous code (`find_hits_test.go`, `search_walk_test.go`; `BenchmarkFind/every`, `BenchmarkSearch`).
 - The assistant's `kb_search` ranks strict same-line matches by field weight times exponential decay with a 30-day half-life.
   Titles and names weigh 4, summaries and minutes 2, and body text and messages 1. Chat days, recording start times

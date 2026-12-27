@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -210,33 +211,42 @@ type recordingRevision struct {
 // Both journals must be absent under recFilesMu. An unreadable journal is
 // uncertainty, as is any missing input of a reconstructed transcript.
 func (s *Store) cleanRecording(id string) bool {
-	if s.readOnly || id == "" || id != SafeID(id) {
-		return false
-	}
-	for _, name := range []string{recordingJournal, kbdocCommitJournalFile} {
-		if _, err := os.Lstat(s.path(KindRecording, id, name)); !os.IsNotExist(err) {
-			return false
-		}
-	}
-	return true
+	_, ok := s.cleanRecordingDir(id)
+	return ok
 }
 
-func (s *Store) recordingRevisionLocked(id string) (recordingRevision, bool) {
+// Validate the ID once per revision. All journal and file probes use
+// this same directory, which also serves as the projection cache key.
+func (s *Store) cleanRecordingDir(id string) (string, bool) {
+	if s.readOnly || id == "" || id != SafeID(id) {
+		return "", false
+	}
+	dir := filepath.Join(s.Dir, KindRecording, id)
+	for _, name := range []string{recordingJournal, kbdocCommitJournalFile} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			return "", false
+		}
+	}
+	return dir, true
+}
+
+func (s *Store) recordingRevisionLocked(id string) (recordingRevision, string, bool) {
 	v := recordingRevision{journalVersion: s.journalVersion, zone: s.Zone().String()}
-	if !s.cleanRecording(id) {
-		return v, false
+	dir, ok := s.cleanRecordingDir(id)
+	if !ok {
+		return v, "", false
 	}
 	for i, name := range recordingFiles {
-		fi, err := os.Lstat(s.path(KindRecording, id, name))
+		fi, err := os.Lstat(filepath.Join(dir, name))
 		if os.IsNotExist(err) {
 			continue
 		}
 		if err != nil || !fi.Mode().IsRegular() || time.Since(fi.ModTime()) < findSettle {
-			return v, false
+			return v, "", false
 		}
 		v.stats[i] = fileTime{mod: fi.ModTime().UnixNano(), size: fi.Size(), ok: true}
 	}
-	return v, true
+	return v, dir, true
 }
 
 type recordingProjection struct {
@@ -250,11 +260,11 @@ type recordingProjection struct {
 // The ordinary disk text lookup never sees a recording under a file key.
 func (c *recordingSearchCache) readLocked(id string) *recordingProjection {
 	s := c.store
-	key := s.path(KindRecording, id)
+	var key string
 	var v recordingRevision
 	cacheable := false
 	if fc := c.shared; fc != nil {
-		v, cacheable = s.recordingRevisionLocked(id)
+		v, key, cacheable = s.recordingRevisionLocked(id)
 		if cacheable {
 			fc.mu.Lock()
 			if t := fc.texts[key]; t != nil && t.recording != nil && t.recording.revision == v {
@@ -284,13 +294,12 @@ func (c *recordingSearchCache) readLocked(id string) *recordingProjection {
 		}
 		path := s.path(KindRecording, id, name)
 		text := string(searchableReplayText(path, raw))
-		t := &findText{stat: fileStat{path: path, size: int64(len(raw)), content: sha256.Sum256(raw)}, raw: text, lower: fold(text)}
-		t.same = t.lower == text
+		t := newFindText(fileStat{path: path, size: int64(len(raw)), content: sha256.Sum256(raw)}, text)
 		p.texts[name] = t
 		p.bytes += t.cost()
 	}
 	if cacheable && len(p.texts) > 0 {
-		if after, ok := s.recordingRevisionLocked(id); ok && after == v {
+		if after, _, ok := s.recordingRevisionLocked(id); ok && after == v {
 			c.shared.admit(&findText{stat: fileStat{path: key}, recording: p})
 		}
 	}

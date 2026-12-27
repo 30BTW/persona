@@ -24,7 +24,7 @@ func (e *Engine) rankedFilesContext(ctx context.Context, kind string, messages b
 		return o
 	}
 	defer c.walkMu.Unlock()
-	c.walkGen++
+	c.beginWalkLocked()
 	workers := min(8, runtime.GOMAXPROCS(0))
 	dirs := []*dirEnt{{}}
 	for depth := 0; len(dirs) > 0; depth++ {

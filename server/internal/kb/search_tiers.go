@@ -406,8 +406,7 @@ func (s *tieredScan) scanText(rel string, t *findText, ok bool) {
 func (s *tieredScan) scanTextForRank(rel string, t *findText, ok, rank bool) {
 	if ok && s.scrubText != nil {
 		if scrubbed := s.scrubText(rel, t.raw); scrubbed != t.raw {
-			lower := fold(scrubbed)
-			t = &findText{stat: t.stat, raw: scrubbed, lower: lower, same: lower == scrubbed}
+			t = newFindText(t.stat, scrubbed)
 		}
 	}
 	if s.alias != nil && s.mode == fallbackNone {
@@ -417,11 +416,7 @@ func (s *tieredScan) scanTextForRank(rel string, t *findText, ok, rank bool) {
 	if !ok {
 		return
 	}
-	if s.mode == fallbackRelaxedOR {
-		if !hasAny(t.lower, s.ws) {
-			return
-		}
-	} else if !hasAll(t.lower, s.ws) {
+	if !t.matchesWords(t.raw, s.ws, s.mode == fallbackRelaxedOR) {
 		return
 	}
 	var decoded hitJSON
@@ -477,11 +472,7 @@ func (s *tieredScan) scanTextForRank(rel string, t *findText, ok, rank bool) {
 	uniform := !strings.HasSuffix(rel, ".json")
 	matched := 0
 	for l := range strings.SplitSeq(t.raw, "\n") {
-		fl := l
-		if !t.same {
-			fl = fold(l)
-		}
-		if !hasAll(fl, s.ws) || lineSkipped(l, s.skips) {
+		if !t.matchesWords(l, s.ws, false) || lineSkipped(l, s.skips) {
 			continue
 		}
 		s.coverage.matchDecoded(rel, metadata, metaDecoded)
@@ -509,7 +500,7 @@ func (s *tieredScan) scanFile(p, rel string) {
 		return
 	}
 	readStart := time.Now()
-	t, _, ok := s.engine.searchTextObserved(p, s.gen, s.recording, s.stats)
+	t, _, ok := s.engine.searchTextAtRel(p, rel, s.gen, s.recording, s.stats)
 	s.stats.readDone(readStart, ok)
 	s.scanText(rel, t, ok)
 }
@@ -517,7 +508,14 @@ func (s *tieredScan) scanFile(p, rel string) {
 // scanTextAlias is the strict same-line path with synonym OR groups. It is separate from scanText so the default
 // path keeps its original loop and field scoring exactly.
 func (s *tieredScan) scanTextAlias(rel string, t *findText, ok bool) {
-	if !ok || !s.alias.hasAll(t.lower) {
+	if !ok {
+		return
+	}
+	lower := t.raw
+	if !t.same {
+		lower = fold(t.raw)
+	}
+	if !s.alias.hasAll(lower) {
 		return
 	}
 	var decoded hitJSON

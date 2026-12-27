@@ -308,6 +308,7 @@ func (c *Component) closeLocked() {
 	c.kbCounts.stop()
 	k := &c.kb
 	k.cur.Store(nil)
+	c.extReads.clear()
 	if k.store != nil {
 		if err := k.store.CloseArchive(); err != nil {
 			c.host.Logf("kb: %v", err)
