@@ -152,7 +152,11 @@ class DeploymentRollingCompatibilityTests(unittest.TestCase):
                     if action == "install":
                         if system == "Linux":
                             self.assertEqual(installed.read_text(), original)
-                            self.assertIn('ExecStart=', (installed.with_name(installed.name + '.d') / '90-persona-compat.conf').read_text())
+                            compat_dropin = (installed.with_name(installed.name + '.d') / '90-persona-compat.conf').read_text()
+                            self.assertIn('ExecStart=', compat_dropin)
+                            self.assertIn('MemoryLow=512M', compat_dropin)
+                            self.assertNotIn('[Unit]', compat_dropin)
+                            self.assertNotIn('[Install]', compat_dropin)
                             self.assertIn("private-fixture-value", envfile.read_text())
                         else:
                             job = plistlib.loads(installed.read_bytes())

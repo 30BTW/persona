@@ -97,6 +97,8 @@ type options struct {
 	// SessionRoutes reports sessions reachable through more than one Persona-side route on this computer
 	// (session_routes.go, #12604); nil or returning ok=false leaves the session-routes check out.
 	SessionRoutes func(context.Context, i18n.Lang) (Check, bool)
+	// MemoryProtection reports Linux systemd cgroup/OOM memory protection status (read-only); nil omits it.
+	MemoryProtection func(context.Context, i18n.Lang) (Check, bool)
 	// CodexHooks checks async observation hooks in discovered homes and connected app-servers; nil omits it.
 	CodexHooks func(context.Context, i18n.Lang) (Check, bool)
 	// CodexHooksFix repairs Persona's async-only observation hooks in discovered Codex homes; nil skips fixing.
@@ -271,6 +273,11 @@ func doctorChecks(ctx context.Context, opts Options) Report {
 	}
 	if opts.SessionRoutes != nil {
 		if c, ok := opts.SessionRoutes(ctx, opts.Lang); ok {
+			add(c)
+		}
+	}
+	if opts.MemoryProtection != nil {
+		if c, ok := opts.MemoryProtection(ctx, opts.Lang); ok {
 			add(c)
 		}
 	}

@@ -54,6 +54,9 @@ func DefaultDoctorOptions() (doctor.Options, error) {
 	if runtime.GOOS != "windows" {
 		opts.Preflight = preflightFromNode(opts.NodeSock, home, opts.ClaudeConfigDir)
 	}
+	if runtime.GOOS == "linux" {
+		opts.MemoryProtection = doctor.CheckMemoryProtection
+	}
 	ensureDoctorPorts(&opts)
 	return opts, nil
 }

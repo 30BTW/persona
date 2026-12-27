@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/memguard"
 	"github.com/nwverse/persona/server/internal/netaddr"
 )
 
@@ -149,6 +150,58 @@ func ReportDoctorSystem(ctx context.Context, l i18n.Lang, okFn, problemFn, infoF
 			}
 		}
 	}
+	ReportDoctorMemoryProtection(ctx, l, okFn, problemFn, infoFn)
+}
+
+// ReportDoctorMemoryProtection emits the read-only Linux systemd memory protection item for `personad hub doctor`.
+func ReportDoctorMemoryProtection(ctx context.Context, l i18n.Lang, okFn, problemFn, infoFn func(string, string)) {
+	reportDoctorMemoryProtectionStatus(memguard.InspectProtection(ctx), l, okFn, problemFn, infoFn)
+}
+
+func reportDoctorMemoryProtectionStatus(st memguard.ProtectionStatus, l i18n.Lang, okFn, _, infoFn func(string, string)) {
+	if st.State() == memguard.ProtectStateNotLinux {
+		return
+	}
+	item := i18n.T(l, "hub-doctor.item_memory_protection")
+	switch st.State() {
+	case memguard.ProtectStateProtectedV2:
+		okFn(item, i18n.T(l, "hub-doctor.memory_protection_ok_v2", i18n.Args{
+			"slice": st.AgentSlice(),
+			"high":  orUnsetValue(st.Limits().MemoryHigh()),
+			"max":   orUnsetValue(st.Limits().MemoryMax()),
+		}))
+	case memguard.ProtectStateProtectedV1:
+		okFn(item, i18n.T(l, "hub-doctor.memory_protection_ok_v1", i18n.Args{
+			"slice": st.AgentSlice(),
+			"score": st.AgentOOMScoreAdj(),
+		}))
+	case memguard.ProtectStateUnavailable:
+		infoFn(item, i18n.T(l, "hub-doctor.memory_protection_unavailable"))
+	case memguard.ProtectStateNoUserSystem:
+		infoFn(item, i18n.T(l, "hub-doctor.memory_protection_no_systemd", i18n.Args{"mode": st.CgroupMode()}))
+	default:
+		missing := strings.Join(st.MissingAncestors(), i18n.T(l, "hub-doctor.list_separator"))
+		if missing == "" {
+			missing = "systemd drop-ins"
+		}
+		if st.CgroupMode() == memguard.CgroupModeV1 {
+			infoFn(item, i18n.T(l, "hub-doctor.memory_protection_unprotected_v1", i18n.Args{
+				"missing": missing,
+				"score":   st.AgentOOMScoreAdj(),
+			}))
+		} else {
+			infoFn(item, i18n.T(l, "hub-doctor.memory_protection_unprotected_v2", i18n.Args{
+				"missing": missing,
+			}))
+		}
+	}
+}
+
+func orUnsetValue(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
 }
 
 func runDoctorCommand(ctx context.Context, name string, args ...string) ([]byte, error) {

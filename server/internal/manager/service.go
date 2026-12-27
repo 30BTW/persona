@@ -18,6 +18,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/managerconf"
+	"github.com/nwverse/persona/server/internal/memguard"
 	"github.com/nwverse/persona/server/internal/pgdocker"
 	"github.com/nwverse/persona/server/internal/update"
 )
@@ -127,6 +128,11 @@ func systemdEnvQuote(s string) string {
 // serviceUnit is a manager's systemd user unit. Exit status 2 is a usage or configuration mistake (no manager.json,
 // a bad one): restarting cannot fix it.
 func serviceUnit(id, bin, dir string) string {
+	return serviceUnitForSystemd(id, bin, dir, 0)
+}
+
+func serviceUnitForSystemd(id, bin, dir string, systemdVersion int) string {
+	protect := strings.Join(memguard.ControlPlaneUnitLines(memguard.ManagerMemoryLow, systemdVersion), "\n") + "\n"
 	return `# Written by personad manager install; personad manager uninstall removes it (docs/assistant/managers.md).
 [Unit]
 Description=Persona manager ` + id + `
@@ -139,7 +145,7 @@ Environment=PATH=%h/.local/bin:%h/bin:/usr/local/bin:/usr/bin:/bin
 Restart=always
 RestartSec=5
 RestartPreventExitStatus=2
-
+` + protect + `
 [Install]
 WantedBy=default.target
 `
@@ -252,7 +258,11 @@ func cmdInstall(ctx context.Context, e *env, args []string) error {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}
-		if err := writeServiceFile(path, e.compatUnitText(c.ID, serviceUnit(c.ID, bin, dir))); err != nil {
+		sdVer := 0
+		if out, err := e.run(ctx, "systemctl", "--version"); err == nil {
+			sdVer = memguard.ParseSystemdVersion(out)
+		}
+		if err := writeServiceFile(path, e.compatUnitText(c.ID, serviceUnitForSystemd(c.ID, bin, dir, sdVer))); err != nil {
 			return err
 		}
 		for _, step := range [][]string{{"daemon-reload"}, {"enable", e.compatUnit(c.ID)}, {"restart", e.compatUnit(c.ID)}} {

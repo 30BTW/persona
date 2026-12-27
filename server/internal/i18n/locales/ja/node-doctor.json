@@ -201,5 +201,14 @@
   "execution_channels_item": "{launcher}：{reason}",
   "clock_skew_ok": "マネージャーとの時刻差は正常範囲内です（{offset}）",
   "clock_skew_warn": "マネージャーとの時刻差が {offset} です（5 秒のしきい値を超えています）",
-  "clock_skew_hint": "タイムスタンプやログの順序を正確に保つため、このコンピューターのシステム時刻を NTP で同期してください（マネージャー側の時刻同期も確認してください）"
+  "clock_skew_hint": "タイムスタンプやログの順序を正確に保つため、このコンピューターのシステム時刻を NTP で同期してください（マネージャー側の時刻同期も確認してください）",
+  "memory_protection_ok_v2": "保護済み（cgroup v2、slice={slice}、MemoryHigh={high}、MemoryMax={max}、親スライスの MemoryLow と OOMScoreAdjust が有効）",
+  "memory_protection_ok_v1": "OOM 優先度で保護済み（cgroup v1 縮退モード、slice={slice}、制御面 OOMScoreAdjust=-900、エージェント oom_score_adj={score}。v1 ではユーザー空間の MemoryLow/MemoryMax は無効）",
+  "memory_protection_unprotected_v2": "未保護（cgroup v2、不足：{missing}）",
+  "memory_protection_unprotected_v1": "未保護（cgroup v1 縮退モード、不足：{missing}、エージェント oom_score_adj={score} のみ有効）",
+  "memory_protection_hint": "personad node protect を実行して systemd メモリ保護の drop-in を導入してください（--dry-run で事前確認、--undo で解除可能）",
+  "memory_protection_unavailable": "カーネルの memory cgroup コントローラーを利用できません",
+  "memory_protection_unavailable_hint": "カーネルの memory cgroup を有効にしてください。Persona は cgroup 制限なしで継続稼働します",
+  "memory_protection_no_systemd": "利用可能な systemd --user マネージャーが見つかりません（cgroup {mode}）",
+  "memory_protection_no_systemd_hint": "systemd ユーザーセッションを有効にすると専用スライスとメモリ保護を利用できます"
 }

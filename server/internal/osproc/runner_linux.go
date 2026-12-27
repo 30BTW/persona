@@ -11,9 +11,16 @@ import (
 	"time"
 )
 
+// AssistantRunnerSlice is the dedicated user systemd slice for detached assistant
+// runner scopes, separating main assistant conversations from coding Agent workloads
+// in app-persona-agents.slice.
+const AssistantRunnerSlice = "app-persona-assistant.slice"
+
 // RunnerCommand prepares a runner outside the node's service lifetime. A user
-// scope escapes the node's cgroup; without a user manager, a new session is the
-// best available fallback. The caller owns starting and waiting for the command.
+// scope escapes the node's cgroup and runs in AssistantRunnerSlice so heavy Agent
+// builds in app-persona-agents.slice cannot OOM-kill assistant conversations;
+// without a user manager, a new session is the best available fallback. The caller
+// owns starting and waiting for the command.
 //
 // Every launch gets a scope of its own (runnerLaunchUnit), collected when it ends
 // however it ends: the previous runner of the same conversation may still be
@@ -22,7 +29,7 @@ import (
 // runner would exit before its bootstrap handshake.
 func RunnerCommand(binary string, args []string, id string) *exec.Cmd {
 	if run, err := exec.LookPath("systemd-run"); err == nil && runnerUserManagerAvailable() {
-		argv := []string{"--user", "--scope", "--collect", "--unit=" + runnerLaunchUnit(id), "--", binary}
+		argv := []string{"--user", "--scope", "--collect", "--slice=" + AssistantRunnerSlice, "--unit=" + runnerLaunchUnit(id), "--", binary}
 		cmd := exec.Command(run, append(argv, args...)...)
 		cmd.SysProcAttr = DetachedAttr()
 		return cmd

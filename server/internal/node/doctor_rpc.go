@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 
@@ -44,6 +45,9 @@ func (n *Node) doctorOptions() DoctorOptions {
 	opts.InsideNode = true
 	if runtime.GOOS != "windows" {
 		opts.Preflight = n.preflightIn
+	}
+	if runtime.GOOS == "linux" {
+		opts.MemoryProtection = doctor.CheckMemoryProtection
 	}
 	return opts
 }

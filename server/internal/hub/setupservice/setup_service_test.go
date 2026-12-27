@@ -13,14 +13,35 @@ func TestHubUnitsMatchHubSystemd(t *testing.T) {
 		t.Fatalf("socket:\n%s", got)
 	}
 	svc := HubServiceUnit("/home/someone/.persona", false, true, false)
-	for _, line := range []string{"Description=Persona hub (personad)", `ExecStart="/home/someone/.persona/bin/personad" hub`, "Wants=personad.socket", `Environment="PERSONA_HOME=/home/someone/.persona"`, "Restart=always"} {
+	for _, line := range []string{
+		"Description=Persona hub (personad)",
+		`ExecStart="/home/someone/.persona/bin/personad" hub`,
+		"Wants=personad.socket",
+		"OOMPolicy=continue",
+		"MemoryLow=1536M",
+		"CPUWeight=1000",
+		"IOWeight=1000",
+		"OOMScoreAdjust=100",
+		`Environment="PERSONA_HOME=/home/someone/.persona"`,
+		"Restart=always",
+	} {
 		if !strings.Contains(svc, line+"\n") {
 			t.Fatalf("no %q in:\n%s", line, svc)
 		}
 	}
+	// Older systemd (<243) does not support OOMPolicy=; other directives stay intact.
+	oldSvc := HubServiceUnitForSystemd("/home/someone/.persona", false, true, false, 241)
+	if strings.Contains(oldSvc, "OOMPolicy=") {
+		t.Fatalf("systemd < 243 must omit OOMPolicy=:\n%s", oldSvc)
+	}
+	for _, line := range []string{"MemoryLow=1536M", "CPUWeight=1000", "IOWeight=1000", "OOMScoreAdjust=100"} {
+		if !strings.Contains(oldSvc, line+"\n") {
+			t.Fatalf("old systemd missing %q:\n%s", line, oldSvc)
+		}
+	}
 	// hub-systemd.sh's for a unit that runs persona-hub.
 	svc = HubServiceUnit("/home/someone/.persona", true, true, false)
-	for _, line := range []string{"Description=Persona hub (persona-hub)", `ExecStart="/home/someone/.persona/bin/persona-hub" run`, "Wants=personad.socket"} {
+	for _, line := range []string{"Description=Persona hub (persona-hub)", `ExecStart="/home/someone/.persona/bin/persona-hub" run`, "Wants=personad.socket", "OOMPolicy=continue", "MemoryLow=1536M"} {
 		if !strings.Contains(svc, line+"\n") {
 			t.Fatalf("no %q in:\n%s", line, svc)
 		}

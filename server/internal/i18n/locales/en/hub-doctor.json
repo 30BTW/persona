@@ -125,5 +125,12 @@
   "front_wait_computer": "Still runs the previous program after waiting {waited}. It now waits for {computer} to confirm that it is idle ({reason})",
   "front_wait": "Still runs the previous program after waiting {waited}. It now waits for the computers to confirm that they are idle ({reason})",
   "front_wait_check": "Still runs the previous program after waiting {waited}: the installed one does not pass its upgrade check. See personad upgrade check",
-  "front_reason_old": "the Persona on it is too old to confirm this"
+  "front_reason_old": "the Persona on it is too old to confirm this",
+  "item_memory_protection": "Linux memory protection",
+  "memory_protection_ok_v2": "Protected (cgroup v2, slice {slice}, MemoryHigh={high}, MemoryMax={max})",
+  "memory_protection_ok_v1": "Protected via OOM priority (cgroup v1 degraded, slice {slice}, agent oom_score_adj={score}; user-space MemoryLow/MemoryMax unavailable on v1)",
+  "memory_protection_unprotected_v2": "Unprotected (cgroup v2; missing {missing}); run personad hub protect (or personad node protect) to enable",
+  "memory_protection_unprotected_v1": "Unprotected (cgroup v1 degraded; missing {missing}; agent oom_score_adj fallback={score}); run personad hub protect (or personad node protect) to enable",
+  "memory_protection_unavailable": "Kernel memory cgroup controller is unavailable",
+  "memory_protection_no_systemd": "No reachable systemd --user manager (cgroup {mode})"
 }

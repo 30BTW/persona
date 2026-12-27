@@ -40,10 +40,10 @@ func TestRunnerCommandLinux(t *testing.T) {
 			cmd := RunnerCommand("/runner", args, "a/b")
 			want := append([]string{"/runner"}, args...)
 			if tc.scope {
-				want = append([]string{filepath.Join(dir, "systemd-run"), "--user", "--scope", "--collect", "", "--", "/runner"}, args...)
+				want = append([]string{filepath.Join(dir, "systemd-run"), "--user", "--scope", "--collect", "--slice=" + AssistantRunnerSlice, "", "--", "/runner"}, args...)
 				// The unit is this launch's own: the conversation's name and a random suffix (TestRunnerLaunchUnit).
-				if len(cmd.Args) == len(want) && strings.HasPrefix(cmd.Args[4], "--unit="+runnerUnit("a/b")+"-") {
-					want[4] = cmd.Args[4]
+				if len(cmd.Args) == len(want) && strings.HasPrefix(cmd.Args[5], "--unit="+runnerUnit("a/b")+"-") {
+					want[5] = cmd.Args[5]
 				}
 			}
 			if !reflect.DeepEqual(cmd.Args, want) {

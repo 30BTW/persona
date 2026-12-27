@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/managerconf"
+	"github.com/nwverse/persona/server/internal/memguard"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/update"
 )
@@ -36,10 +37,15 @@ import (
 // update.SplitEnv 0 when splitOff. Exit status 2 is a configuration mistake (not bound, another one running):
 // restarting cannot fix it.
 func builtinUnit(bin, home string, splitOff bool) string {
+	return builtinUnitForSystemd(bin, home, splitOff, 0)
+}
+
+func builtinUnitForSystemd(bin, home string, splitOff bool, systemdVersion int) string {
 	keep := ""
 	if splitOff {
 		keep = "Environment=" + update.SplitEnv + "=0\n"
 	}
+	protect := strings.Join(memguard.ControlPlaneUnitLines(memguard.ManagerMemoryLow, systemdVersion), "\n") + "\n"
 	return `# Written by personad manager install --builtin (personad hub setup runs it); personad manager uninstall
 # --builtin removes it (docs/assistant/managers.md "The built-in manager as its own service").
 [Unit]
@@ -55,7 +61,7 @@ Environment=PATH=%h/.local/bin:%h/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:
 RestartSec=5
 RestartPreventExitStatus=2
 TimeoutStopSec=20
-
+` + protect + `
 [Install]
 WantedBy=default.target
 `
@@ -431,7 +437,11 @@ func (e *env) builtinService(ctx context.Context, home, bin string, bounce bool)
 	case "linux":
 		path := e.unitPath(id)
 		unit := e.compatUnit(id)
-		want := e.compatUnitText(id, builtinUnit(bin, home, e.splitOff()))
+		sdVer := 0
+		if out, err := e.run(ctx, "systemctl", "--version"); err == nil {
+			sdVer = memguard.ParseSystemdVersion(out)
+		}
+		want := e.compatUnitText(id, builtinUnitForSystemd(bin, home, e.splitOff(), sdVer))
 		before, _ := os.ReadFile(path)
 		changed := string(before) != want
 		if changed {

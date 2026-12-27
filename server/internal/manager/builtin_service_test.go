@@ -31,10 +31,15 @@ func TestBuiltinServiceNames(t *testing.T) {
 	}
 	unit := builtinUnit("/home/someone/.persona/bin/personad", "/home/someone/.persona", false)
 	for _, line := range []string{`ExecStart="/home/someone/.persona/bin/personad" assistant`, `Environment="PERSONA_ASSISTANT_DEPLOY=service"`,
-		`Environment="PERSONA_HOME=/home/someone/.persona"`, "Restart=always", "RestartPreventExitStatus=2", "WantedBy=default.target"} {
+		`Environment="PERSONA_HOME=/home/someone/.persona"`, "Restart=always", "RestartPreventExitStatus=2",
+		"OOMPolicy=continue", "MemoryLow=1536M", "CPUWeight=1000", "IOWeight=1000", "OOMScoreAdjust=100",
+		"WantedBy=default.target"} {
 		if !strings.Contains(unit, line+"\n") {
 			t.Errorf("unit has no %q:\n%s", line, unit)
 		}
+	}
+	if oldUnit := builtinUnitForSystemd("/home/someone/.persona/bin/personad", "/home/someone/.persona", false, 241); strings.Contains(oldUnit, "OOMPolicy=") || !strings.Contains(oldUnit, "MemoryLow=1536M\n") {
+		t.Errorf("old systemd unit wrong:\n%s", oldUnit)
 	}
 	plist := builtinPlist("/Users/someone/.persona/bin/personad", "/Users/someone/.persona", "/Users/someone", false)
 	for _, part := range []string{"<string>" + managerconf.BuiltinLabel + "</string>",

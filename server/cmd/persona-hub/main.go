@@ -51,7 +51,9 @@ const usage = `usage:
   persona-hub pair [--legacy | --android] | --machine <id> [--add [--name <name>]] | --peer
                            pairing codes for phones, a computer's persona-link, another hub
   persona-hub peer add|list|remove|center …    linked hubs (docs/server/mesh.md)
-  persona-hub doctor        check the hub's configuration, network and certificates (read only)
+  persona-hub doctor        check the hub's configuration, network, certificates and Linux memory protection (read only)
+  persona-hub protect [--yes] [--undo] [--dry-run]
+                           Linux: install or remove (--undo) systemd cgroup/OOM memory protection drop-ins
   persona-hub tls status [--json] | rotate --prepare [--cert <path> --key <path>] | --commit | --abort [--json]
                            inspect or smoothly rotate the hub's pinned TLS SPKI key pair (fp_next dual-key flow)
   persona-hub node revoke <machine-id> [--reason <text>] [--json] | unrevoke <machine-id> [--json] | revoked [--json]

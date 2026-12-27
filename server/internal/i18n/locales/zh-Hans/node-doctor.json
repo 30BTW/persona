@@ -201,5 +201,14 @@
   "execution_channels_item": "{launcher}：{reason}",
   "clock_skew_ok": "与管理端时钟偏差在正常范围内（{offset}）",
   "clock_skew_warn": "与管理端时钟偏差为 {offset}（超过 5 秒阈值）",
-  "clock_skew_hint": "请通过 NTP 同步这台电脑的系统时间（或检查管理端主机时间同步），以保证时间戳与日志顺序准确"
+  "clock_skew_hint": "请通过 NTP 同步这台电脑的系统时间（或检查管理端主机时间同步），以保证时间戳与日志顺序准确",
+  "memory_protection_ok_v2": "已保护（cgroup v2 完整保护，slice={slice}，MemoryHigh={high}，MemoryMax={max}，祖先链 MemoryLow 与 OOMScoreAdjust 已生效）",
+  "memory_protection_ok_v1": "已开启 OOM 优先级保护（cgroup v1 降级模式，slice={slice}，控制面 OOMScoreAdjust=-900，Agent oom_score_adj={score}；v1 用户态不支持 MemoryLow/MemoryMax）",
+  "memory_protection_unprotected_v2": "未保护（cgroup v2，缺少：{missing}）",
+  "memory_protection_unprotected_v1": "未保护（cgroup v1 降级模式，缺少：{missing}；当前仅启用 Agent oom_score_adj={score} 兜底）",
+  "memory_protection_hint": "运行 personad node protect 安装 systemd 内存保护 drop-in（可先用 --dry-run 预览，--undo 回退）",
+  "memory_protection_unavailable": "内核 memory cgroup 控制器不可用",
+  "memory_protection_unavailable_hint": "请确认内核已开启 memory cgroup；Persona 仍可正常运行，但无 cgroup 内存限额保护",
+  "memory_protection_no_systemd": "未检测到可用的 systemd --user 管理器（cgroup {mode}）",
+  "memory_protection_no_systemd_hint": "启用 systemd 用户会话后可使用独立 Agent slice 与内存保护"
 }

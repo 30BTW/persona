@@ -125,5 +125,12 @@
   "front_wait_computer": "已等 {waited}，还在运行更新前的程序；现在等「{computer}」确认空闲（{reason}）",
   "front_wait": "已等 {waited}，还在运行更新前的程序；现在等各台电脑确认空闲（{reason}）",
   "front_wait_check": "已等 {waited}，还在运行更新前的程序：已安装的程序没有通过升级检查。请运行 personad upgrade check 查看",
-  "front_reason_old": "它的 Persona 版本太旧，没法确认"
+  "front_reason_old": "它的 Persona 版本太旧，没法确认",
+  "item_memory_protection": "Linux 内存保护",
+  "memory_protection_ok_v2": "已保护（cgroup v2 完整保护，slice={slice}，MemoryHigh={high}，MemoryMax={max}）",
+  "memory_protection_ok_v1": "已开启 OOM 优先级保护（cgroup v1 降级模式，slice={slice}，Agent oom_score_adj={score}；v1 用户态不支持 MemoryLow/MemoryMax）",
+  "memory_protection_unprotected_v2": "未保护（cgroup v2，缺少：{missing}）；可运行 personad hub protect（或 personad node protect）开启",
+  "memory_protection_unprotected_v1": "未保护（cgroup v1 降级模式，缺少：{missing}，当前仅 Agent oom_score_adj={score} 兜底）；可运行 personad hub protect（或 personad node protect）开启",
+  "memory_protection_unavailable": "内核 memory cgroup 控制器不可用",
+  "memory_protection_no_systemd": "未检测到可用的 systemd --user 管理器（cgroup {mode}）"
 }

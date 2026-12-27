@@ -201,5 +201,14 @@
   "execution_channels_item": "{launcher}: {reason}",
   "clock_skew_ok": "Clock offset from manager is within normal range ({offset})",
   "clock_skew_warn": "Clock offset from manager is {offset} (exceeds 5s threshold)",
-  "clock_skew_hint": "Synchronize this computer's system clock via NTP (or check time sync on the manager host) so timestamps and log order stay accurate"
+  "clock_skew_hint": "Synchronize this computer's system clock via NTP (or check time sync on the manager host) so timestamps and log order stay accurate",
+  "memory_protection_ok_v2": "Protected (cgroup v2, slice {slice}, MemoryHigh={high}, MemoryMax={max}, ancestor MemoryLow and OOMScoreAdjust active)",
+  "memory_protection_ok_v1": "Protected via OOM priority (cgroup v1 degraded, slice {slice}, control-plane OOMScoreAdjust=-900, agent oom_score_adj={score}; user-space MemoryLow/MemoryMax unavailable on v1)",
+  "memory_protection_unprotected_v2": "Unprotected (cgroup v2; missing {missing})",
+  "memory_protection_unprotected_v1": "Unprotected (cgroup v1 degraded; missing {missing}; agent oom_score_adj fallback={score})",
+  "memory_protection_hint": "Run personad node protect (or personad node protect --dry-run to preview) to install systemd memory protection drop-ins",
+  "memory_protection_unavailable": "Kernel memory cgroup controller is unavailable",
+  "memory_protection_unavailable_hint": "Enable kernel memory cgroups or rely on OS-level limits; Persona continues running without cgroup limits",
+  "memory_protection_no_systemd": "No reachable systemd --user manager (cgroup {mode})",
+  "memory_protection_no_systemd_hint": "Start a systemd user session to use per-session slices and systemd memory protection"
 }

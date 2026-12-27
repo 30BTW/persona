@@ -204,7 +204,7 @@ if [ -n "$runs" ] && [ "$runs" = "$(python3 -c 'import os, sys; print(os.path.re
   use_split_hub
 fi
 PERSONA_HUB_SOCKET="${PERSONA_HUB_SOCKET:-1}" _PERSONA_HUB_RUNS="$BIN" python3 - <<'PY'
-import json, os, re
+import json, os, re, subprocess
 from pathlib import Path
 root = os.environ['PERSONA_HOME']
 unit_name = os.environ['_PERSONA_HUB_UNIT']
@@ -215,6 +215,20 @@ command = ' run' if split else ' hub'
 description = 'Persona hub (persona-hub)' if split else 'Persona hub (personad)'
 legacy_home = os.environ['_PERSONA_LEGACY_HOME_KEY']
 legacy_edge = os.environ['_PERSONA_LEGACY_EDGE_KEY']
+def systemd_major():
+    try:
+        out = subprocess.check_output(['systemctl', '--version'], text=True, stderr=subprocess.DEVNULL, timeout=2)
+        parts = out.splitlines()[0].split() if out.splitlines() else []
+        if len(parts) >= 2 and parts[0] == 'systemd':
+            return int(parts[1])
+    except Exception:
+        pass
+    return 0
+sd_major = systemd_major()
+protect = (
+    (['OOMPolicy=continue'] if (sd_major == 0 or sd_major >= 243) else [])
+    + ['MemoryLow=1536M', 'CPUWeight=1000', 'IOWeight=1000', 'OOMScoreAdjust=100']
+)
 def quote(value):
     return '"' + value.replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%') + '"'
 def stream(addr):
@@ -249,6 +263,7 @@ unit += [
     '', '[Service]',
     'ExecStart=' + quote(binary).replace('$', '$$') + command,
     'Restart=always', 'RestartSec=3', 'TimeoutStopSec=20',
+    *protect,
     'Environment=' + quote('PERSONA_HOME=' + root),
     'Environment=' + quote(legacy_home + '=' + root),
     'Environment=PATH=%h/.local/bin:%h/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin',
@@ -263,6 +278,7 @@ if service.exists() and service.read_text() != '\n'.join(unit):
     dropin.write_text('\n'.join([
         '[Service]', 'ExecStart=',
         'ExecStart=' + quote(binary).replace('$', '$$') + command,
+        *protect,
         *['Environment=' + quote(key + '=' + root) for key in ('PERSONA_HOME', legacy_home)],
         *(['Environment=' + quote(key + '=' + edge) for key in ('PERSONA_HUB_EDGE', legacy_edge)] if edge else []), '',
     ]))

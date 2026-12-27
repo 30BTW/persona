@@ -51,9 +51,13 @@ const NodeUsage = `  personad node --stdio     run the node protocol on stdin/st
   personad node doctor [--json] [--fix]
                            read-only check of this machine's node: node.sock / runtime.sock answer, the generated hook,
                            MCP and plugin files match this binary, the programs they run exist, claude's version, the
-                           Mac LaunchAgent's ProcessType, and whether what claude reads at start can be read;
-                           --fix rewrites Persona's own generated files, and on a Mac writes ProcessType=Interactive
-                           into the LaunchAgent and reloads it (docs/integrations/claude-integration.md "Self-check")
+                           Mac LaunchAgent's ProcessType, Linux systemd memory protection, and whether what claude reads
+                           at start can be read; --fix rewrites Persona's own generated files, and on a Mac writes
+                           ProcessType=Interactive into the LaunchAgent and reloads it (docs/integrations/claude-integration.md "Self-check")
+  personad node protect [--yes] [--undo] [--dry-run]
+                           Linux: install or remove (--undo) systemd cgroup/OOM memory protection drop-ins
+                           (90-persona-protect.conf) for user slices and Persona control-plane services; --dry-run
+                           prints the planned drop-ins and sudo script without modifying files
   personad node reset-uid   give this computer a new machine uid (~/.persona/machine-uid): for a virtual machine cloned
                            with another's home directory, which hubs would take for that one (docs/server/mesh.md)
 ` + agyProfileUsage
@@ -209,6 +213,7 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 	}
 	node.SetResident(b.Program, b.Version)
 	logger := residentLogger()
+	initLinuxMemoryProtection(ctx, "node", logger.Printf)
 	stopIdleSleepHold := node.StartIdleSleepHold(ctx, logger)
 	defer stopIdleSleepHold()
 	// Before anything is served: runners an earlier node process handed over are kept for the first connection to take

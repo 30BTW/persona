@@ -33,12 +33,35 @@ if [ "$(uname -s)" = Linux ]; then
     install)
       [ -x "$BIN" ] || { echo "no $BIN: deploy this machine first (scripts/deploy/deploy.sh)" >&2; exit 1; }
       mkdir -p "$(dirname "$UNIT_FILE")" "$ROOT"
-      TARGET_FILE="$UNIT_FILE"
+      # OOMPolicy= exists for services from systemd 243; omit on older releases.
+      OOM_POLICY_LINE="OOMPolicy=continue"
+      _sd_ver=$(systemctl --version 2>/dev/null | awk 'NR==1 && $1=="systemd" { print $2 }' || true)
+      if [ -n "$_sd_ver" ] && [ "$_sd_ver" -gt 0 ] 2>/dev/null && [ "$_sd_ver" -lt 243 ]; then
+        OOM_POLICY_LINE=""
+      fi
       if [ -f "$UNIT_FILE" ]; then
+        # Preserve an existing unit file (operator EnvironmentFile, credentials, former name) via a pure [Service] drop-in.
         TARGET_FILE="$UNIT_FILE.d/90-persona-compat.conf"
         mkdir -p "$(dirname "$TARGET_FILE")"
-      fi
-      cat > "$TARGET_FILE" <<UN
+        cat > "$TARGET_FILE" <<UN
+[Service]
+ExecStart=
+ExecStart=$(systemd_quote "${BIN//\$/\$\$}") node --attach
+Environment=$(systemd_quote "PERSONA_HOME=$ROOT")
+Environment=$(systemd_quote "$_PERSONA_LEGACY_HOME_KEY=$ROOT")
+# The same PATH as the hub's unit (hub-systemd.sh): the node finds herdr, claude and the rest where a hub-started one did.
+Environment=PATH=%h/.local/bin:%h/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin
+Restart=always
+RestartSec=10
+${OOM_POLICY_LINE:+$OOM_POLICY_LINE
+}MemoryLow=512M
+CPUWeight=1000
+IOWeight=1000
+OOMScoreAdjust=100
+StandardError=append:${ROOT//%/%%}/node-attach.log
+UN
+      else
+        cat > "$UNIT_FILE" <<UN
 [Unit]
 Description=Persona resident node (docs/server/server.md)
 After=network-online.target
@@ -52,11 +75,17 @@ Environment=$(systemd_quote "$_PERSONA_LEGACY_HOME_KEY=$ROOT")
 Environment=PATH=%h/.local/bin:%h/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin
 Restart=always
 RestartSec=10
+${OOM_POLICY_LINE:+$OOM_POLICY_LINE
+}MemoryLow=512M
+CPUWeight=1000
+IOWeight=1000
+OOMScoreAdjust=100
 StandardError=append:${ROOT//%/%%}/node-attach.log
 
 [Install]
 WantedBy=default.target
 UN
+      fi
       systemctl --user daemon-reload
       systemctl --user enable --now "$UNIT"
       # Without linger the user's services stop when the last session ends (and do not start at boot).

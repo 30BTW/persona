@@ -51,7 +51,11 @@ const Usage = `  personad hub [run]        run the hub (config ~/.persona/hub.js
   personad hub peer remove <hub_id>
                            unpair a hub (its credential is revoked on both sides)
   personad hub peer center [<hub_id>] [--confirm]   make that hub (this one by default) the group's center
-  personad hub doctor       check the hub's configuration, network and certificates (read only)
+  personad hub doctor       check the hub's configuration, network, certificates and Linux memory protection (read only)
+  personad hub protect [--yes] [--undo] [--dry-run]
+                           Linux: install or remove (--undo) systemd cgroup/OOM memory protection drop-ins
+                           (90-persona-protect.conf) for user slices and Persona control-plane services; --dry-run
+                           prints the planned drop-ins and sudo script without modifying files
   personad hub tls status [--json] | rotate --prepare [--cert <path> --key <path>] | --commit | --abort [--json]
                            inspect or smoothly rotate the hub's pinned TLS SPKI key pair (fp_next dual-key flow)
   personad hub node revoke <machine-id> [--reason <text>] [--json] | unrevoke <machine-id> [--json] | revoked [--json]
@@ -115,6 +119,7 @@ func Hub(ctx context.Context, build update.Build, args []string) error {
 		if len(rest) > 0 { // a flag such as --listen would otherwise be dropped and a hub started on hub.json's port
 			return clitext.UsageError("usage: " + clitext.CommandName() + " " + Word + "[run]")
 		}
+		logHubMemoryProtection(ctx)
 		return hub.Serve(ctx, build)
 	case "edge": // standalone external-slots edge container (deploy/docker/compose.yaml)
 		edgeUsage := "usage: " + clitext.CommandName() + " " + Word + "edge --external-slots"
@@ -201,6 +206,8 @@ func Hub(ctx context.Context, build update.Build, args []string) error {
 			return noArguments("doctor")
 		}
 		return doctor(ctx, os.Stdout)
+	case "protect":
+		return runHubProtect(ctx, rest)
 	case "tls":
 		return TLS(ctx, rest, os.Stdout)
 	case "node":

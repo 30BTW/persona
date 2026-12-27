@@ -233,6 +233,8 @@ func runNode(ctx context.Context, args []string, b Build) error {
 				os.Exit(1)
 			}
 			return err
+		case "protect":
+			return runNodeProtect(ctx, args[1:])
 		case "agy-hooks": // Persona's entries in the Antigravity CLI's hooks file (node/agyhooks.go)
 			return node.AgyHooksCommand(args[1:], os.Stdout)
 		case "jpeg-digest":
@@ -275,6 +277,7 @@ func runNode(ctx context.Context, args []string, b Build) error {
 	stopSIGPIPE := handleStdioSIGPIPE()
 	defer stopSIGPIPE()
 	nodeerrors.Report(b.Version) // its error lines become error reports for the manager (internal/errreport/nodeerrors)
+	initLinuxMemoryProtection(ctx, "node", log.Printf)
 	n, err := node.New(b.Version, node.WithCodexUsageCLI(node.SystemCodexUsageCLI), bindMachineProbes, bindTelemetryRelay, bindStopLoss)
 	if err != nil {
 		return err

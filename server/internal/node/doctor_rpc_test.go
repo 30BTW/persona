@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -220,5 +221,8 @@ func TestDoctorRPCReportsAgyHooksReadOnly(t *testing.T) {
 	}
 	if _, err := os.Stat(agyPluginFile(opts.AgyHooksFile, "hooks.json")); !os.IsNotExist(err) {
 		t.Fatalf("node.doctor.fix wrote agy plugin hooks: %v", err)
+	}
+	if runtime.GOOS == "linux" && opts.MemoryProtection == nil {
+		t.Fatal("doctorOptions().MemoryProtection must be wired on Linux for Web doctor RPC")
 	}
 }

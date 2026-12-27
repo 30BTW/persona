@@ -125,5 +125,12 @@
   "front_wait_computer": "{waited}待っていますが、更新前のプログラムのままです。今は「{computer}」のアイドル確認を待っています（{reason}）",
   "front_wait": "{waited}待っていますが、更新前のプログラムのままです。今は各コンピューターのアイドル確認を待っています（{reason}）",
   "front_wait_check": "{waited}待っていますが、更新前のプログラムのままです。インストール済みのプログラムがアップグレード確認に合格していません。personad upgrade check で確認してください",
-  "front_reason_old": "そのコンピューターの Persona が古く、確認できません"
+  "front_reason_old": "そのコンピューターの Persona が古く、確認できません",
+  "item_memory_protection": "Linux メモリ保護",
+  "memory_protection_ok_v2": "保護済み（cgroup v2、slice={slice}、MemoryHigh={high}、MemoryMax={max}）",
+  "memory_protection_ok_v1": "OOM 優先度で保護済み（cgroup v1 縮退モード、slice={slice}、エージェント oom_score_adj={score}。v1 ではユーザー空間の MemoryLow/MemoryMax は無効）",
+  "memory_protection_unprotected_v2": "未保護（cgroup v2、不足：{missing}）。personad hub protect（または personad node protect）で有効化できます",
+  "memory_protection_unprotected_v1": "未保護（cgroup v1 縮退モード、不足：{missing}、エージェント oom_score_adj={score} のみ有効）。personad hub protect（または personad node protect）で有効化できます",
+  "memory_protection_unavailable": "カーネルの memory cgroup コントローラーを利用できません",
+  "memory_protection_no_systemd": "利用可能な systemd --user マネージャーが見つかりません（cgroup {mode}）"
 }

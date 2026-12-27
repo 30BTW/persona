@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/hub/updateprogram"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/memguard"
 	"github.com/nwverse/persona/server/internal/pgdocker"
 	"github.com/nwverse/persona/server/internal/update"
 )
@@ -366,6 +367,12 @@ func hubExecStart(root string, split bool) string {
 // HubServiceUnit is personad.service, as hub-systemd.sh writes it; split: it runs persona-hub; splitOff: it keeps
 // update.SplitEnv 0 (hub-systemd.sh keeps it, as it keeps a unit's own lines).
 func HubServiceUnit(root string, split, socket, splitOff bool) string {
+	return HubServiceUnitForSystemd(root, split, socket, splitOff, 0)
+}
+
+// HubServiceUnitForSystemd is HubServiceUnit with an explicit systemd major version (0 includes OOMPolicy=continue;
+// versions below 243 omit OOMPolicy= for compatibility with older systemd releases).
+func HubServiceUnitForSystemd(root string, split, socket, splitOff bool, systemdVersion int) string {
 	description := "Description=Persona hub (personad)"
 	if split {
 		description = "Description=Persona hub (persona-hub)"
@@ -376,7 +383,9 @@ func HubServiceUnit(root string, split, socket, splitOff bool) string {
 	}
 	lines = append(lines, "", "[Service]",
 		hubExecStart(root, split),
-		"Restart=always", "RestartSec=3", "TimeoutStopSec=20",
+		"Restart=always", "RestartSec=3", "TimeoutStopSec=20")
+	lines = append(lines, memguard.ControlPlaneUnitLines(memguard.HubMemoryLow, systemdVersion)...)
+	lines = append(lines,
 		"Environment="+systemdQuoteValue("PERSONA_HOME="+root),
 		"Environment=PATH=%h/.local/bin:%h/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin")
 	if splitOff {
@@ -558,7 +567,11 @@ func (s *setupService) systemdService(ctx context.Context, bin string) error {
 	if running != "" {
 		programBefore = running
 	}
-	service := CompatibleUnitText(HubServiceUnit(s.Root, split != "", useSocket, s.splitOff()), units)
+	sdVer := 0
+	if out, err := s.Run(ctx, nil, "systemctl", "--version"); err == nil {
+		sdVer = memguard.ParseSystemdVersion(string(out))
+	}
+	service := CompatibleUnitText(HubServiceUnitForSystemd(s.Root, split != "", useSocket, s.splitOff(), sdVer), units)
 	if units.legacy && len(serviceBefore) > 0 {
 		service = string(serviceBefore)
 	}
