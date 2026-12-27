@@ -86,3 +86,35 @@ func TestImportConfinesDestination(t *testing.T) {
 		t.Fatal("import onto an external symlink should be refused")
 	}
 }
+
+// TestImportRejectsSymlinkedUpload makes sure an upload path that is itself a
+// symlink is rejected before any destination is created, so no link (and no
+// copy read through the link) appears in the books folder.
+func TestImportRejectsSymlinkedUpload(t *testing.T) {
+	books := t.TempDir()
+	up := t.TempDir()
+	realSrc := writeFile(t, up, "real.txt", []byte("imported bytes"))
+	linkSrc := filepath.Join(up, "link.txt")
+	if err := os.Symlink(realSrc, linkSrc); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	lib := &Library{Dir: books}
+	if _, err := lib.Import("book.txt", linkSrc); err == nil {
+		t.Fatal("symlinked upload source must be rejected")
+	}
+	if _, err := os.Stat(filepath.Join(books, "book.txt")); !os.IsNotExist(err) {
+		t.Fatalf("destination file was written despite rejection (stat err=%v)", err)
+	}
+	entries, err := os.ReadDir(books)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("books folder got entries after rejected import: %v", entries)
+	}
+
+	// A directory source is rejected as well.
+	if _, err := lib.Import("dir.txt", up); err == nil {
+		t.Fatal("a non-regular upload source must be rejected")
+	}
+}

@@ -137,7 +137,7 @@ func epubMeta(r io.ReaderAt, size int64, lim epubLimits) (title, author string, 
 
 func first(s []string) string {
 	for _, v := range s {
-		if v = strings.TrimSpace(v); v != "" {
+		if v = cleanTitle(v); v != "" {
 			return v
 		}
 	}
@@ -320,7 +320,7 @@ func parseEPUB(r io.ReaderAt, size int64, lim epubLimits) (*Book, error) {
 		if k+1 < len(uniq) {
 			end = uniq[k+1].para
 		}
-		title := strings.TrimSpace(s.title)
+		title := clip(cleanTitle(s.title), maxTitleRunes)
 		if title == "" {
 			title = fmt.Sprintf("第 %d 节", k+1)
 		}

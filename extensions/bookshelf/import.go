@@ -42,6 +42,7 @@ func (a *App) withImport(secs []wire.Section) []wire.Section {
 var (
 	errNotBook      = errors.New("only .epub and .txt can be imported")
 	errTooManyNames = errors.New("too many books with the same name")
+	errUnsafeSource = errors.New("import source must be a regular file")
 )
 
 // tooLargeError is a file over the largest book there is room for, of mb megabytes.
@@ -57,9 +58,15 @@ func (l *Library) Import(name, src string) (string, error) {
 	if formatOf(name) == "" || name == "" {
 		return "", errNotBook
 	}
-	info, err := os.Stat(src)
+	// Validate the source with Lstat before any destination is created: a
+	// symlink or other non-regular entry must be rejected rather than linked
+	// into the library or followed to a file outside the upload.
+	info, err := os.Lstat(src)
 	if err != nil {
 		return "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return "", errUnsafeSource
 	}
 	if info.Size() > maxBookBytes {
 		return "", &tooLargeError{mb: maxBookBytes >> 20}
@@ -81,7 +88,8 @@ func (l *Library) Import(name, src string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		// a hard link never replaces a file that is there; across file systems the copy is made the same way
+		// a hard link never replaces a file that is there; across file systems the copy is made the same way. The
+		// source was validated as a regular file above, so the link cannot be a symlink entry.
 		err = os.Link(src, dst)
 		if err == nil {
 			_ = os.Remove(src)
@@ -103,31 +111,55 @@ func (l *Library) Import(name, src string) (string, error) {
 	return "", errTooManyNames
 }
 
-// copyNew copies src to dst, which must not exist yet; a failed copy leaves nothing at dst.
+// copyNew copies src to dst, which must not exist yet. It validates src with
+// Lstat, opens it, and requires the opened descriptor to be the same regular
+// inode, so a symlink swapped in after validation cannot redirect the read
+// outside the upload. A failed copy leaves nothing at dst.
 func copyNew(src, dst string) error {
+	sinfo, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if sinfo.Mode()&os.ModeSymlink != 0 || !sinfo.Mode().IsRegular() {
+		return errUnsafeSource
+	}
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
+	finfo, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if !finfo.Mode().IsRegular() || !os.SameFile(sinfo, finfo) {
+		return errUnsafeSource
+	}
+	data, err := io.ReadAll(io.LimitReader(in, maxBookBytes+1))
+	if err != nil {
+		return err
+	}
+	if int64(len(data)) > maxBookBytes {
+		return &tooLargeError{mb: maxBookBytes >> 20}
+	}
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(out, io.LimitReader(in, maxBookBytes+1))
-	if err == nil && n > maxBookBytes {
-		err = &tooLargeError{mb: maxBookBytes >> 20}
+	n, werr := out.Write(data)
+	if werr == nil && n != len(data) {
+		werr = io.ErrShortWrite
 	}
-	if err == nil {
-		err = out.Sync()
+	if werr == nil {
+		werr = out.Sync()
 	}
-	if cerr := out.Close(); err == nil {
-		err = cerr
+	if cerr := out.Close(); werr == nil {
+		werr = cerr
 	}
-	if err != nil {
+	if werr != nil {
 		_ = os.Remove(dst)
 	}
-	return err
+	return werr
 }
 
 // importBooks answers Import books: each file into the folder, then the shelf with a word on what came in and what did not.

@@ -11,10 +11,15 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/nwverse/persona-extensions/pluginkit"
 	"github.com/nwverse/persona/sdk/go/ext"
 )
+
+// configMu serializes re-initialization writes with the per-request field
+// copies in App.in, so a settings change cannot race with a rendered page.
+var configMu sync.RWMutex
 
 //go:embed persona-extension.json
 var authorManifest []byte
@@ -40,10 +45,33 @@ type Config struct {
 
 const defaultPageChars = 600
 
+// applyConfig installs a successfully built configuration atomically with
+// respect to in() snapshots.
+func (app *App) applyConfig(lib *Library, store *Store, pageChars, panelLines int) {
+	configMu.Lock()
+	defer configMu.Unlock()
+	app.Lib = lib
+	app.Store = store
+	app.PageChars = pageChars
+	app.PanelLines = panelLines
+}
+
+// resetConfig clears the installed state, so a failed re-initialization leaves
+// the UI on the safe not-configured page instead of a half-built or stale app.
+func (app *App) resetConfig() {
+	configMu.Lock()
+	defer configMu.Unlock()
+	app.Lib = nil
+	app.Store = nil
+	app.PageChars = 0
+	app.PanelLines = 0
+}
+
 // configure builds the app from initialize: the settings, and the data directory for the progress file.
 func configure(app *App, init *ext.Init) error {
 	var c Config
 	if err := init.Config(&c); err != nil {
+		app.resetConfig()
 		return err
 	}
 	if c.PageChars < 200 || c.PageChars > 1500 {
@@ -57,11 +85,12 @@ func configure(app *App, init *ext.Init) error {
 		data, _ = os.UserConfigDir()
 		data = filepath.Join(data, "persona-bookshelf")
 	}
-	app.Lib = &Library{Dir: ExpandDir(c.BooksDir)}
-	app.Store = &Store{Path: filepath.Join(data, "progress.json")}
-	app.PageChars = c.PageChars
-	app.PanelLines = c.PanelLines
-	log.Printf("bookshelf %s: books in %s, progress in %s", version, app.Lib.Dir, app.Store.Path)
+	lib := &Library{Dir: ExpandDir(c.BooksDir)}
+	store := &Store{Path: filepath.Join(data, "progress.json")}
+	app.applyConfig(lib, store, c.PageChars, c.PanelLines)
+	// Log the local values, never app fields, so a concurrent re-initialization
+	// cannot race with this read after the config lock is released.
+	log.Printf("bookshelf %s: books in %s, progress in %s", version, lib.Dir, store.Path)
 	return nil
 }
 

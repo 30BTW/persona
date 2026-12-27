@@ -186,3 +186,65 @@ func titles(b *Book) []string {
 	}
 	return out
 }
+
+// TestMetadataIsBoundedAndClean verifies titles/authors/chapter text cannot
+// carry oversized or BiDi/control content into the views or the store.
+func TestMetadataIsBoundedAndClean(t *testing.T) {
+	longTitle := strings.Repeat("A", 3000)
+	weird := longTitle + "\u202e\u061c"
+	opf := `<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+<dc:title>` + weird + `</dc:title>
+<dc:creator>Author` + "\u202e" + `</dc:creator>
+</metadata>
+<manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest>
+<spine><itemref idref="c1"/></spine></package>`
+	container := `<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="opf.opf"/></rootfiles></container>`
+	body := `<html><body><p>Hello ` + "\u202e" + ` world ` + "\u061c" + `</p></body></html>`
+	files := map[string]string{
+		"META-INF/container.xml": container,
+		"opf.opf":                opf,
+		"c1.xhtml":               body,
+	}
+	data := zipOf(t, files)
+
+	title, author, err := EpubMeta(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := utf8.RuneCountInString(title); n > maxTitleRunes {
+		t.Fatalf("epub title has %d runes, want <= %d", n, maxTitleRunes)
+	}
+	if strings.ContainsAny(title+author, "\u202e\u061c\x00") {
+		t.Fatalf("metadata still contains control/BiDi chars: %q %q", title, author)
+	}
+
+	book, err := ParseEPUB(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := utf8.RuneCountInString(book.Title); n > maxTitleRunes {
+		t.Fatalf("book title has %d runes", n)
+	}
+	if len(book.Chapters) == 0 || strings.ContainsAny(book.Chapters[0].Paragraphs[0], "\u202e\u061c\x00") {
+		t.Fatalf("chapter text not cleaned: %+v", book.Chapters)
+	}
+}
+
+// TestCleanTextStripsControlAndBiDi covers characters the XML parser rejects
+// in EPUB but plain text can carry, plus invalid UTF-8.
+func TestCleanTextStripsControlAndBiDi(t *testing.T) {
+	in := "line\x00 end\u202e\u061c\xff"
+	got := cleanParagraph(in)
+	if strings.ContainsAny(got, "\x00\u202e\u061c") {
+		t.Fatalf("control/BiDi survived: %q", got)
+	}
+	if !utf8.ValidString(got) {
+		t.Fatalf("output is not valid UTF-8: %q", got)
+	}
+	title := cleanTitle(strings.Repeat("书", 400) + "\u202e")
+	if n := utf8.RuneCountInString(title); n > maxTitleRunes {
+		t.Fatalf("title has %d runes", n)
+	}
+}

@@ -221,8 +221,10 @@ func PageOf(pages []Page, offset int) int {
 }
 
 // cleanParagraph collapses whitespace runs into one space, and drops a run that held a line break between two CJK
-// characters (a hard-wrapped line in Chinese has no space there). Leading and trailing whitespace goes.
+// characters (a hard-wrapped line in Chinese has no space there). Leading and trailing whitespace goes. Invalid UTF-8
+// is replaced and control/BiDi formatting characters are removed so book text cannot reorder the reader UI.
 func cleanParagraph(s string) string {
+	s = strings.ToValidUTF8(s, "\ufffd")
 	var b strings.Builder
 	var prev rune
 	inSpace, newline := false, false
@@ -230,6 +232,9 @@ func cleanParagraph(s string) string {
 		if unicode.IsSpace(r) || r == '\u3000' {
 			inSpace = true
 			newline = newline || r == '\n' || r == '\r'
+			continue
+		}
+		if isUnsafeTextRune(r) {
 			continue
 		}
 		if inSpace && b.Len() > 0 && !(newline && isWide(prev) && isWide(r)) {

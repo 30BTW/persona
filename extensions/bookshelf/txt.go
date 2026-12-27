@@ -52,13 +52,13 @@ func ParseTXT(name string, raw []byte) (*Book, error) {
 	text = strings.ReplaceAll(text, "\r", "\n")
 	lines := strings.Split(text, "\n")
 
-	b := &Book{Title: strings.TrimSuffix(filepath.Base(name), filepath.Ext(name)), Format: "txt"}
+	b := &Book{Title: cleanTitle(strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))), Format: "txt"}
 	for i, l := range lines {
 		if i > 40 {
 			break
 		}
 		if m := authorLine.FindStringSubmatch(strings.TrimSpace(l)); m != nil && !strings.Contains(strings.ToLower(m[2]), "http") {
-			b.Author = strings.TrimSpace(m[2])
+			b.Author = cleanTitle(m[2])
 			break
 		}
 	}
@@ -79,11 +79,11 @@ func ParseTXT(name string, raw []byte) (*Book, error) {
 			if k+1 < len(heads) {
 				end = heads[k+1]
 			}
-			title := paras[h]
+			title := clip(paras[h], maxTitleRunes)
 			body := paras[h+1 : end]
 			// "CHAPTER I." followed by its name on the next line
 			if enHeading.MatchString(title) && len(body) > 0 && utf8.RuneCountInString(body[0]) <= 60 && !strings.ContainsAny(body[0], ".!?") {
-				title += " " + body[0]
+				title = clip(title+" "+body[0], maxTitleRunes)
 				body = body[1:]
 			}
 			b.Chapters = append(b.Chapters, Chapter{Title: title, Paragraphs: body})

@@ -82,6 +82,17 @@ func checkView(t *testing.T, v *wire.View, compact bool) {
 	}
 }
 
+// TestProblemBoundsLongErrorDetail ensures an error quoting a very long
+// archive path or message is clipped so the View still passes the wire limit.
+func TestProblemBoundsLongErrorDetail(t *testing.T) {
+	a := &App{t: textsFor("en")}
+	v := a.problem("Cannot open", strings.Repeat("X", 3000))
+	checkView(t, v, false)
+	if n := len([]rune(v.Sections[0].Items[0].Text)); n > problemTextMost {
+		t.Fatalf("error detail has %d runes, want <= %d", n, problemTextMost)
+	}
+}
+
 func rows(v *wire.View) []wire.Component {
 	var out []wire.Component
 	for _, s := range v.Sections {
