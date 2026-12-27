@@ -2,14 +2,14 @@
 import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
 import { setToken } from "../../lib/api";
 import { TIMELINE_ENTRY_CLASSES } from "../../lib/assistant-timeline-wire";
 import { receiveFeedItems, type FeedItem } from "../../lib/feed";
 import { resetManagerChoice } from "../../lib/manager-choice";
 import { resetRoster, setRoster } from "../../lib/managers";
-import { applyCompleteSessions, getState, reset } from "../../lib/store";
+import { applyCompleteSessions, getState, reset, type ItemsEvent } from "../../lib/store";
 import type { Item, Session } from "../../lib/types";
 import { forgetExpanded } from "./expanded";
 
@@ -30,6 +30,15 @@ const placements = vi.hoisted(() => ({ value: undefined as unknown }));
 vi.mock("../../lib/ui-placements-client", async (original) => ({
   ...(await original<typeof import("../../lib/ui-placements-client")>()), usePublicUIPlacements: () => placements.value,
 }));
+const live = vi.hoisted(() => new Set<(event: ItemsEvent) => void>());
+vi.mock("../../lib/store", async (original) => {
+  const store = await original<typeof import("../../lib/store")>();
+  return { ...store, listenSession: (...args: Parameters<typeof store.listenSession>) => {
+    const { items } = args[2], off = store.listenSession(...args);
+    if (items) live.add(items);
+    return () => { if (items) live.delete(items); off(); };
+  } };
+});
 const { ChatView } = await import("../shell/chat/ChatView");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -46,7 +55,39 @@ const owner = (seq: number, minute: number, text: string): Item[] => [
   { id: `o${seq}#0`, seq, ts: `2026-12-21T08:${minute}:00Z`, role: "user", kind: "text", text, client_msg_id: `o${seq}` },
   { id: `o${seq + 1}#0`, seq: seq + 1, ts: `2026-12-21T08:${minute}:30Z`, role: "assistant", kind: "text", text: `Answer to ${text}` },
 ];
-const items = [...failedRound, ...owner(10, 10, "First"), ...owner(20, 40, "Second")];
+const answered = [...owner(10, 10, "First"), ...owner(20, 40, "Second")];
+/** The failed round as it would be recorded later in the chat. */
+const failedLater = failedRound.map((it): Item => ({
+  ...it, id: `late-${it.id}`, seq: it.seq + 30, ts: it.ts!.replace("T08:0", "T08:5"),
+  ...(it.tool_use_id ? { tool_use_id: `late-${it.tool_use_id}` } : {}),
+}));
+
+/** One transcript read as the hub answers it (durablehistory FinalizePage): only a page asked for with `timeline_meta`
+ *  has verdicts, only one asked for with folding has marks, a catch-up (`after_seq`) has neither, and neither covers the
+ *  last round of an older page (`before_seq`), which may go on after it. */
+function readItems(transcript: readonly Item[], query: URLSearchParams) {
+  const common = { history: "h1", to_seq: transcript.at(-1)!.seq };
+  if (query.has("after_seq")) return { ...common, items: transcript.filter((it) => it.seq > Number(query.get("after_seq"))) };
+  const before = Number(query.get("before_seq") ?? Infinity);
+  const upTo = transcript.filter((it) => it.seq < before);
+  const opens = (it: Item) => it.role === "user" && it.kind === "text";
+  const from = upTo.filter(opens).at(-Number(query.get("turns")))?.seq ?? 0;
+  const page = upTo.filter((it) => it.seq >= from);
+  const tail = page.findLast(opens)?.seq;
+  const failures = page.filter((it) => it.role === "assistant" && it.is_error).map((it) => {
+    const open = page.findLast((o) => opens(o) && o.seq < it.seq)!;
+    return { open, last: it };
+  }).filter(({ open }) => before === Infinity || open.seq !== tail);
+  const marked = query.has("fold_background") || query.has("fold_classes") ? failures.map(({ last }) => last.id) : [];
+  return {
+    ...common, has_more: page[0]?.seq !== transcript[0].seq,
+    items: page.map((it) => marked.includes(it.id) ? { ...it, supervision_user: true } : it),
+    ...(query.get("timeline_meta") === "1" ? { timeline_entries: failures.map(({ open, last }) => ({
+      id: `transcript:round:${open.id}`, class_id: "patrol_followup", eligibility: "locked_outside", lock_reason: "failure_or_alert",
+      anchor: { source_kind: "transcript", seq: open.seq, through_seq: last.seq, at: open.ts, source_rank: 10 },
+    })) } : {}),
+  };
+}
 const today = (extra: Record<string, unknown> = {}) => ({ date: "2026-12-21", done: [{ id: "t1", title: "Weekly backup" }], ...extra });
 const card = (id: string, minute: number, kind: FeedItem["kind"], body: Record<string, unknown>): FeedItem =>
   ({ id, conversation: MAIN, at: `2026-12-21T08:${minute}:00Z`, kind, body });
@@ -60,7 +101,7 @@ const everyClassInside = {
   effective_timeline: [{ scope: "global", grouping: "adjacent", entries: TIMELINE_ENTRY_CLASSES.map((class_id) => ({ class_id, position: "inside" })) }],
 };
 
-let host: HTMLDivElement, root: Root, answer: { feed: FeedItem[]; feedMeta: unknown[]; locked: boolean };
+let host: HTMLDivElement, root: Root, answer: { feed: FeedItem[]; feedMeta: unknown[]; items: Item[] }, reads: URLSearchParams[];
 
 beforeEach(() => {
   setToken("tok");
@@ -68,7 +109,8 @@ beforeEach(() => {
   forgetExpanded();
   reset();
   placements.value = undefined;
-  answer = { feed: [], feedMeta: [], locked: true };
+  answer = { feed: [], feedMeta: [], items: [...failedRound, ...answered] };
+  reads = [];
   setRoster(roster);
   Object.assign(getState(), { loaded: true, pushGrading: true, features: ["assistant_timeline_v1"], assistant });
   applyCompleteSessions([row]);
@@ -81,13 +123,10 @@ beforeEach(() => {
       items: url.searchParams.has("tail") || url.searchParams.has("since") ? answer.feed : [], watermark: "2026-12-21T09:00:00Z", next_cursor: "",
       ...(url.searchParams.get("timeline_meta") === "1" ? { timeline_entries: answer.feedMeta } : {}),
     });
-    if (url.pathname.endsWith(`/${MAIN}/items`)) return Response.json({
-      items, has_more: false, history: "h1", to_seq: 21,
-      ...(answer.locked && url.searchParams.get("timeline_meta") === "1" ? { timeline_entries: [{
-        id: "transcript:round:u1#0", class_id: "patrol_followup", eligibility: "locked_outside", lock_reason: "failure_or_alert",
-        anchor: { source_kind: "transcript", seq: 1, through_seq: 4, at: failedRound[0].ts, source_rank: 10 },
-      }] } : {}),
-    });
+    if (url.pathname.endsWith(`/${MAIN}/items`) && !url.searchParams.has("user_inputs")) {
+      reads.push(url.searchParams);
+      return Response.json(readItems(answer.items, url.searchParams));
+    }
     return Response.json({});
   }));
   host = document.body.appendChild(document.createElement("div"));
@@ -113,19 +152,60 @@ async function open() {
 }
 const groups = () => [...host.querySelectorAll("[data-background-fold-group]")];
 
-it.each([["default settings", undefined], ["every category in the background group", everyClassInside]])(
-  "shows a failed round's text without a click with %s", async (_name, layout) => {
-    placements.value = layout;
-    await open();
-    expect(host.textContent).toContain("Answer to First");
+const SETTINGS = [["default settings", undefined], ["every category in the background group", everyClassInside]] as const;
+
+describe.each(SETTINGS)("a failed round with %s", (_name, layout) => {
+  beforeEach(() => { placements.value = layout; });
+  const shown = () => {
     expect(host.textContent).toContain(FAILURE);
     expect(groups()).toHaveLength(0);
+  };
+
+  it("shows its text on the newest page", async () => {
+    answer.items = [...answered, ...failedLater];
+    await open();
+    shown();
   });
 
-it("keeps today's folding for a hub that sends no verdict", async () => {
-  answer.locked = false;
+  it("shows its text at the end of an older page, before what came after it", async () => {
+    await open();
+    expect(reads.some((query) => query.get("before_seq") === "10")).toBe(true);
+    shown();
+    const order = [FAILURE, "Answer to First", "Answer to Second"].map((text) => host.textContent!.indexOf(text));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it("shows its text when it comes in a catch-up while the page is open, and after reopening", async () => {
+    answer.items = answered;
+    await open();
+    expect(host.textContent).not.toContain(FAILURE);
+    answer.items = [...answered, ...failedLater];
+    // A push that starts past what the page has: it reads what is between.
+    await act(async () => { for (const push of live) push({ machine_id: MID, session_id: MAIN, history: "h1", items: [], from_seq: 34, to_seq: 34 }); });
+    await act(async () => { await vi.waitFor(() => expect(reads.at(-1)!.get("after_seq")).toBe("21"), { timeout: 5_000 }); });
+    await settle();
+    shown();
+    const before = host.textContent!.indexOf("Answer to Second");
+    expect(before).toBeLessThan(host.textContent!.indexOf(FAILURE));
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await open();
+    shown();
+    expect(host.textContent!.indexOf("Answer to Second")).toBeLessThan(host.textContent!.indexOf(FAILURE));
+  });
+});
+
+it("shows a failed round's text from a hub that sends no verdict and no mark", async () => {
+  answer.items = [...answered, ...failedLater];
+  const fetchItems = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (!url.includes(`/${MAIN}/items`)) return fetchItems(input, init);
+    return fetchItems(url.replace(/&(?:timeline_meta|fold_background|fold_classes)=[^&]*/g, ""), init);
+  });
   await open();
-  expect(groups()).toHaveLength(1);
+  expect(host.textContent).toContain(FAILURE);
+  expect(groups()).toHaveLength(0);
 });
 
 it("folds Today and a completion notice set to the background group, in place, and keeps locked ones out", async () => {

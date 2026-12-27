@@ -11,7 +11,8 @@ interface SharedCase { name: string; folds: boolean; lock?: TimelineEntryMeta["l
 const { cases } = JSON.parse(
   readFileSync(new URL("../../../spec/fixtures/background-fold/cases.json", import.meta.url), "utf8"),
 ) as { cases: SharedCase[] };
-const failed = cases.filter((c) => c.lock);
+const locked = cases.filter((c) => c.lock);
+const failed = cases.filter((c) => c.lock === "failure_or_alert");
 
 const DEFAULT = { main: true, background: true, pushGrading: true };
 const MODES = {
@@ -37,8 +38,15 @@ describe("shared background fold cases", () => {
   });
 
   describe.each(Object.entries(MODES))("%s", (_mode, opts) => {
-    it.each(failed)("keeps $name on the timeline by the page's lock", ({ items, lock }) => {
+    it.each(locked)("keeps $name on the timeline by the page's lock", ({ items, lock }) => {
       const { lines } = projectChatLines(items, { ...opts, roundLocks: locksOf(items, lock) });
+      expect(lines.length).toBeGreaterThan(0);
+      expect(hidden(lines)).toEqual([]);
+    });
+
+    // The newest page at startup, a catch-up and the end of an older page bring neither.
+    it.each(failed)("keeps $name on the timeline without a verdict or a mark", ({ items }) => {
+      const { lines } = projectChatLines(items, opts);
       expect(lines.length).toBeGreaterThan(0);
       expect(hidden(lines)).toEqual([]);
     });
@@ -70,7 +78,9 @@ describe("round locks", () => {
     expect(locksOf(items, "pending").size).toBe(0);
   });
 
-  it("keep today's folding for a hub without them", () => {
-    expect(hidden(projectChatLines(items, DEFAULT).lines)).toHaveLength(1);
+  it("add the rounds the hub keeps out for another reason than a failure", () => {
+    const cutOff = cases.find((c) => c.name === "cut_off_mid_command")!;
+    expect(hidden(projectChatLines(cutOff.items, DEFAULT).lines)).toHaveLength(1);
+    expect(hidden(projectChatLines(cutOff.items, { ...DEFAULT, roundLocks: locksOf(cutOff.items, cutOff.lock) }).lines)).toEqual([]);
   });
 });

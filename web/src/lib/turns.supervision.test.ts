@@ -162,11 +162,9 @@ describe("supervision rounds", () => {
     expect(live.kind === "supervision" && live.lines.at(-1)?.id).toBe("live");
   });
 
-  it("keeps interruption and the last reply inside the complete quiet trace", () => {
+  it("shows an interrupted round, its last words before the interruption (#45094)", () => {
     const stop: Item = { id: "n3#0", seq: 3, role: "system", kind: "notice", text: "已中断" }; // i18n-ignore: transcript interrupt marker
-    const [line] = chatLines([user(1), narration(2), stop]);
-    expect(line.kind).toBe("supervision");
-    expect(line.kind === "supervision" && line.lines.map((l) => l.kind)).toEqual(["segment", "notice"]);
+    expect(chatLines([user(1), narration(2), stop]).map((l) => l.kind)).toEqual(["segment", "notice"]);
   });
 
   it.each(["notify_user", "ask_user", "mcp__persona__notify_user", "mcp__persona__ask_user"])("promotes successful %s but never an error", (name) => {

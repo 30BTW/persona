@@ -71,6 +71,14 @@ function terminalNotice(it: Item, strictDetach = false): boolean {
   return !!text && (INTERRUPT_MARKERS.has(text) || !text.endsWith(RETRY_SUFFIX) && parseAPIError(text) !== null);
 }
 
+/** An item that ends its round in failure, by the hub's rule (fold_background.go lastRoundFailure): a refusal, an
+ *  interruption, an API error that is not being retried, or a failed or cut-off reply. A failed tool call is none. */
+export function isRoundFailure(it: Item): boolean {
+  if (it.model_refusal) return true;
+  if (it.role === "assistant" && it.kind === "text" && !it.narration) return it.is_error === true || isCutOffReply(it.text);
+  return terminalNotice(it) || it.kind === "notice" && !it.task && !it.wake && !it.text?.trimEnd().endsWith(RETRY_SUFFIX) && isCutOffReply(it.text);
+}
+
 function pairedResult(use: Item, results?: ReadonlyMap<string, Item>): Item | undefined {
   return results?.get(use.id) ?? (use.tool_use_id ? results?.get(use.tool_use_id) : undefined);
 }

@@ -3,6 +3,7 @@ package transcript
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -57,9 +58,11 @@ func TestFoldBackgroundSharedCases(t *testing.T) {
 			if tc.Lock == "" {
 				return
 			}
-			entries := TimelineEntries(tc.Items, NewBackgroundFoldOptions(nil, TailRoundLive(tc.Items)))
-			if len(entries) != 1 || entries[0].LockReason != tc.Lock {
-				t.Errorf("timeline entries = %+v, want one locked by %q", entries, tc.Lock)
+			// The owner's next message settles the round: until then its lock may be that it still runs.
+			settled := append(slices.Clone(tc.Items), proto.Item{ID: "u99#0", Seq: 99, TS: tc.Items[0].TS, Role: "user", Kind: proto.KindText, Text: "Next question"})
+			entries := TimelineEntries(settled, NewBackgroundFoldOptions(nil, TailRoundLive(settled)))
+			if len(entries) == 0 || entries[0].Anchor.Seq != int64(tc.Items[0].Seq) || entries[0].LockReason != tc.Lock {
+				t.Errorf("timeline entries = %+v, want the round locked by %q", entries, tc.Lock)
 			}
 		})
 	}

@@ -107,6 +107,51 @@
       ]
     },
     {
+      "name": "patrol_refused",
+      "why": "The model's safeguards refused the request.",
+      "folds": false,
+      "lock": "failure_or_alert",
+      "marked": "n2#0",
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "patrol", "title": "Nightly sync"}, "injected": {"kind": "followup", "state": "daily", "title": "Nightly sync", "line": "Nightly sync"}},
+        {"id": "n2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "system", "kind": "notice", "text": "The request was refused.", "model_refusal": {"subtype": "model_refusal_no_fallback"}}
+      ]
+    },
+    {
+      "name": "patrol_context_too_long",
+      "why": "The conversation no longer fits the model.",
+      "folds": false,
+      "lock": "failure_or_alert",
+      "marked": "a2#0",
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "patrol", "title": "Nightly sync"}, "injected": {"kind": "followup", "state": "daily", "title": "Nightly sync", "line": "Nightly sync"}},
+        {"id": "a2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "assistant", "kind": "text", "text": "Prompt is too long"}
+      ]
+    },
+    {
+      "name": "silent_finish_then_interrupted",
+      "why": "An interruption after a silent finish still counts.",
+      "folds": false,
+      "lock": "failure_or_alert",
+      "marked": "n4#0",
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "line": "Supervision"}},
+        {"id": "c2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "assistant", "kind": "tool_use", "tool_use_id": "call-2", "tool_name": "mcp__persona__supervision_finish", "tool_input": {"visibility": "silent", "summary": "All clear."}},
+        {"id": "r3#0", "seq": 3, "ts": "2026-12-21T08:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-2", "text": "{\"visibility\":\"silent\"}"},
+        {"id": "n4#0", "seq": 4, "ts": "2026-12-21T08:04:00Z", "role": "system", "kind": "notice", "text": "已中断"}
+      ]
+    },
+    {
+      "name": "cut_off_mid_command",
+      "why": "A restart ended the run while a command was running, so the call has no result. It is no recorded failure: only the hub's verdict keeps it out.",
+      "folds": false,
+      "lock": "unknown",
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "patrol", "title": "Nightly sync"}, "injected": {"kind": "followup", "state": "daily", "title": "Nightly sync", "line": "Nightly sync"}},
+        {"id": "c2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "assistant", "kind": "tool_use", "tool_use_id": "call-2", "tool_name": "Bash", "tool_input": {"command": "date"}}
+      ]
+    },
+    {
       "name": "open_question",
       "why": "A question is waiting for the owner.",
       "folds": false,
@@ -123,6 +168,17 @@
         {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "line": "Supervision"}},
         {"id": "c2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "assistant", "kind": "tool_use", "tool_use_id": "call-2", "tool_name": "mcp__persona__task_review", "tool_input": {"verdict": "needs_user"}},
         {"id": "r3#0", "seq": 3, "ts": "2026-12-21T08:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-2", "text": "{}"}
+      ]
+    },
+    {
+      "name": "silent_finish_then_runtime_noise",
+      "why": "The runtime's own error after supervision finished silently is not the round's outcome.",
+      "folds": true,
+      "items": [
+        {"id": "u1#0", "seq": 1, "ts": "2026-12-21T08:01:00Z", "role": "user", "kind": "text", "text": "Fictional routine input.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "line": "Supervision"}},
+        {"id": "c2#0", "seq": 2, "ts": "2026-12-21T08:02:00Z", "role": "assistant", "kind": "tool_use", "tool_use_id": "call-2", "tool_name": "mcp__persona__supervision_finish", "tool_input": {"visibility": "silent", "summary": "All clear."}},
+        {"id": "r3#0", "seq": 3, "ts": "2026-12-21T08:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-2", "text": "{\"visibility\":\"silent\"}"},
+        {"id": "a4#0", "seq": 4, "ts": "2026-12-21T08:04:00Z", "role": "assistant", "kind": "text", "text": "API Error: response encountered a generation error", "is_error": true}
       ]
     },
     {

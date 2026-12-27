@@ -8506,7 +8506,8 @@ pending set. Pending status and plan and task projections reflect current state 
 Add `timeline_meta=1` to a history page or feed read from a manager with `assistant_timeline_v1` to get
 `timeline_entries`: one class, `eligibility` and `lock_reason` per round or feed item
 (`schema/wire/assistant-timeline.schema.json`). A client never puts a `locked_outside` entry in a background group.
-Live pushes carry none. `spec/fixtures/background-fold/cases.json` has rounds with the lock and mark they get.
+Live pushes and `after_seq` reads carry none, and a `before_seq` page has none for its last round, so a client reads a
+failure from the raw items. `spec/fixtures/background-fold/cases.json` has rounds with the lock and mark they get.
 
 Add `plans=ref` to any feed read to omit `body.plan` from a plan item when the same response's `plans` contains
 its `ref` for the same conversation. This applies to both `items` and `pending_items`. Clients read the plan by

@@ -1908,10 +1908,11 @@ same one-line disclosure as a quiet supervision round (`chatLines`' `background`
 `SupervisionLine` in `views/chat/Lines.tsx`). An ordinary side conversation keeps showing every round.
 A round with a formal reply stays open unless it explicitly finished silently (#38608, `hasVisibleFormalReply`), and a
 refresh that returns a held raw round as a background placeholder, or the other way round, updates in place instead of
-replacing the page (`lib/transcript-reconcile.ts`). A round the hub reports as `locked_outside` in a page's
-`timeline_entries` stays on the timeline whether or not the unified timeline is adopted (`mergeRoundLocks`,
-`lib/background-fold.ts`, #45094). `pending` locks are left to the chat's own live cards, and activity moved to
-Notifications keeps its own rule. With the unified timeline adopted, a feed card set to the background group folds only
+replacing the page (`lib/transcript-reconcile.ts`). A round that failed or was interrupted stays on the timeline under
+every fold setting, judged from its raw items by the hub's rule (`isRoundFailure`, `lib/main-chat-fold.ts`, #45094): not
+every read has the hub's verdict. Where a page has one, a round it reports as `locked_outside` for another reason, such as
+a run cut off in the middle of a call, stays out too (`mergeRoundLocks`, `lib/background-fold.ts`). `pending` locks are
+left to the chat's own live cards, and activity moved to Notifications keeps its own rule. With the unified timeline adopted, a feed card set to the background group folds only
 when the feed's `timeline_entries` call it movable; a card pushed live stays out until the next feed read says so. The header
 shows a neutral name for the originating conversation or event. Supervision and collaboration roles use an accent
 mention pill. The row previews the finish summary, a review with its task title, the event's one-line text, or a plain-text

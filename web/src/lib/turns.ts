@@ -25,6 +25,7 @@ import {
   isClippedObj,
   isIncompleteTool,
   isOwnerInjected,
+  isRoundFailure,
   legacyFoldMayHideOwnerAlert,
   ownerVisibleBackgroundRound,
   receiptOf,
@@ -1300,6 +1301,16 @@ function isSilentFinishTailNoise(text: string | undefined): boolean {
     lower === "no response returned.";
 }
 
+/** What the runtime itself writes after a silent finish: no part of the round's outcome. */
+const isSilentFinishTailItem = (it: Item): boolean => !isInterruptNotice(it) &&
+  (it.role === "assistant" && it.kind === "text" && !it.narration || it.kind === "notice" && !it.task && !it.wake) && isSilentFinishTailNoise(it.text);
+
+/** Whether the round has a failure the owner must see (isRoundFailure). It reads the raw items, which every page, push and
+ *  cache has; the hub's own verdict is missing from several of them (#45094). */
+function roundFailed(ordered: readonly Item[], silentSeq: number): boolean {
+  return ordered.some((it) => isRoundFailure(it) && (Boolean(it.model_refusal) || silentSeq < 0 || it.seq <= silentSeq || !isSilentFinishTailItem(it)));
+}
+
 function lastSilentFinishSeq(ordered: readonly Item[], results: ReadonlyMap<string, Item>): number {
   const useByResultId = new Map<string, Item>();
   for (const it of ordered) {
@@ -1340,14 +1351,7 @@ function lastSilentFinishSeq(ordered: readonly Item[], results: ReadonlyMap<stri
 
 function stripSilentFinishTailNoise(lines: ChatLine[], ordered: Item[], silentSeq: number): { lines: ChatLine[]; ordered: Item[] } {
   if (silentSeq < 0) return { lines, ordered };
-  const cleanOrdered = ordered.filter((it) => {
-    if (it.seq <= silentSeq) return true;
-    if (isInterruptNotice(it)) return true;
-    if ((it.role === "assistant" && it.kind === "text" && !it.narration || it.kind === "notice" && !it.task && !it.wake) && isSilentFinishTailNoise(it.text)) {
-      return false;
-    }
-    return true;
-  });
+  const cleanOrdered = ordered.filter((it) => it.seq <= silentSeq || !isSilentFinishTailItem(it));
   const cleanLines: ChatLine[] = [];
   for (const line of lines) {
     if (line.kind === "notice" && line.item.seq > silentSeq && !isInterruptNotice(line.item) && !line.item.task && !line.item.wake && isSilentFinishTailNoise(line.item.text)) {
@@ -1644,7 +1648,8 @@ export interface ChatLinesOptions {
   confirmingEmpty?: boolean;
   /** Active pending approval/decision/plan IDs so live cards stay fail-visible while settled approval rounds collapse. */
   activePending?: ActivePendingSignals;
-  /** Rounds the hub locked outside every background group (`timeline_entries`); absent from an older hub. */
+  /** Rounds the hub locked outside every background group (`timeline_entries`). An older hub and several reads have none,
+   *  so a failure never depends on them (roundFailed). */
   roundLocks?: RoundLocks;
   /** The model the conversation was last asked to run (Session.requested_model): which model its latest replies were
    *  picked to run on, for their footers (markReplyModels, #26534). */
@@ -1865,13 +1870,16 @@ export function projectChatLines(items: Item[], input: ChatLinesOptions) {
     }
     const hasUnresolvedTool = detachMain && (opts.needsYou === true || opts.live === true || opts.statusUnknown === true) &&
       round.ordered.some((i) => i.kind === "tool_use" && (!i.tool_use_id || !pairedByUseId.has(i.id)));
-    // The hub's verdict on the round wins over the rules below, whichever fold setting is on (#45094). Activity moved to
-    // Notifications keeps its own rule: it also takes away replies the hub locks as the owner's.
-    const locked = !detachMain && roundLocked(round.ordered, opts.roundLocks);
+    // A failure keeps the round on the timeline whichever fold setting is on (#45094). Like the hub, only supervision has
+    // runtime noise to leave out. The hub's verdict, where a read has one, adds the rounds locked for another reason, such
+    // as a run cut off in the middle of a call. Activity moved to Notifications keeps its own rule (terminalError): it also
+    // takes away replies the hub locks as the owner's.
+    const failed = !detachMain && roundFailed(round.ordered, round.source ? -1 : lastSilentFinishSeq(round.ordered, roundResults));
+    const locked = failed || !detachMain && roundLocked(round.ordered, opts.roundLocks);
     const waitingOnOwner = hasUnresolvedTool ||
       opts.needsYou === true && (round.waiting === true || round.ordered.at(-1) === tailItem || round.ordered.at(-1) === source);
     let disposition = supervisionDisposition(round.ordered, roundResults, round.live || waitingOnOwner, effectiveFullFold, opts.activePending, detachMain);
-    if (disposition === "silent" && !round.live && !waitingOnOwner) {
+    if (disposition === "silent" && !failed && !round.live && !waitingOnOwner) {
       const silentSeq = lastSilentFinishSeq(round.ordered, roundResults);
       if (silentSeq >= 0) {
         const cleaned = stripSilentFinishTailNoise(round.lines, round.ordered, silentSeq);
@@ -1889,13 +1897,10 @@ export function projectChatLines(items: Item[], input: ChatLinesOptions) {
       !detachMain && !round.live && hasVisibleFormalReply(round.ordered, roundResults, roundAmbiguous);
     const needsAttention = (attentionReply !== undefined && round.ordered.some((i) => i.id === attentionReply)) ||
       (detachMain && opts.latestReplyNeedsAttention === true && (round.latest === true || Boolean(tailItem && round.ordered.some((i) => i.id === tailItem.id))));
-    // Direction rounds keep their terminal errors visible under the unified default fold; detachMain adds its own
-    // fail-visible error protection.
-    const terminalError = leaderFold && round.lines.some((line) => lineError(line)?.rest) ||
-      detachMain && (
-        round.lines.some((line) => line.kind === "apiError" || lineError(line) !== null) ||
-        round.ordered.some((i) => (i.role === "assistant" && !i.narration || i.kind === "notice") && i.is_error === true)
-      );
+    const terminalError = detachMain && (
+      round.lines.some((line) => line.kind === "apiError" || lineError(line) !== null) ||
+      round.ordered.some((i) => (i.role === "assistant" && !i.narration || i.kind === "notice") && i.is_error === true)
+    );
     if (detachMain && (round.ownerVisible || round.absorbed) && unansweredOwnerSegs) {
       if (roundCut || terminalError) pendingOwnerExchange = false;
       else if (!roundAnswered) {

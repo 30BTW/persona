@@ -27,9 +27,11 @@ the closing reply and explicit receipts, not from what started the round, and co
 stands for. An app already installed cannot learn a new rule: give it a field it already obeys, on the display copy only.
 Such a field cannot be taken back, so set it only on a round that has ended, and never send it behind the app's cursor.
 
-The same gap hid failures (#45094). A page says why a round is locked, but a push, a cached page and the startup read do
-not, so the web judged the raw round again with an older, looser rule and folded it. When only some read paths carry a
-verdict, send it on the others too instead of teaching the client the rule a second time.
+The same gap hid failures twice (#45094). A page says why a round is locked, and the web first folded failed rounds by an
+older, looser rule of its own. Relying on the hub's verdict instead still hid them: the startup read, an `after_seq`
+catch-up and the last round of a `before_seq` page carry neither verdict nor mark. The raw items say on every path that a
+round failed, so the web now reads that from them, and shared cases hold both sides to one rule. The whole-page test had
+passed because its mock hub always sent a verdict. A mock must leave out what the real answer leaves out.
 
 ## Inline HTML is not one Markdown node (#9420)
 
