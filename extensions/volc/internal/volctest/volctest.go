@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"cmp"
 	"compress/gzip"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -367,6 +368,10 @@ func (s *Service) serveASR(w http.ResponseWriter, r *http.Request) {
 		stop := make(chan struct{})
 		defer close(stop)
 		go func() {
+			// The timeout writer is stopped by the deferred close(stop), but it
+			// outlives request cancellation; detach from the handler context so
+			// a best-effort frame write is not aborted as the handler returns.
+			bgCtx := context.WithoutCancel(ctx)
 			t := time.NewTicker(sc.PacketWait / 10)
 			defer t.Stop()
 			for {
@@ -378,7 +383,7 @@ func (s *Service) serveASR(w http.ResponseWriter, r *http.Request) {
 						s.mu.Lock()
 						sess.TimedOut = true
 						s.mu.Unlock()
-						_ = c.Write(ctx, websocket.MessageBinary, errorFrame(45000081, "waiting next packet timeout"))
+						_ = c.Write(bgCtx, websocket.MessageBinary, errorFrame(45000081, "waiting next packet timeout"))
 						c.CloseNow()
 						return
 					}
