@@ -159,17 +159,23 @@ export function PreviewSidebar({
   const sharedEnabledPages = useSidebarEnabled();
   const sidebarVisibilitySupported = useStore((s) => s.conn === "online" && hasSidebarVisibility(s.features));
   const sidebarVisibilityV2Supported = useStore((s) => s.conn === "online" && hasSidebarVisibilityV2(s.features));
+  const negotiatedVisibilityV2 = useStore((s) => hasSidebarVisibilityV2(s.features));
   const effectiveEnabledPages = useMemo(
-    () => (sidebarVisibilityV2Supported ? sharedEnabledPages : readSidebarEnabled([...localEnabledPages])),
-    [sidebarVisibilityV2Supported, sharedEnabledPages, localEnabledPages],
+    () => (negotiatedVisibilityV2 ? sharedEnabledPages : readSidebarEnabled([...localEnabledPages])),
+    [negotiatedVisibilityV2, sharedEnabledPages, localEnabledPages],
   );
   const orthogonalPins = useStore((s) => conversationPinsOrthogonal(s.assistant));
+
+  const projectedSharedOmitted = useMemo(() => {
+    const pageKeys = allSidebarPages.map((page) => page.k);
+    return projectLegacyHealthOmitted(pageKeys, sidebarPrefs, sharedOmittedPages) ?? sharedOmittedPages;
+  }, [allSidebarPages, sidebarPrefs, sharedOmittedPages]);
 
   const previewHiddenNavPages = useMemo<PreviewHiddenNavEntry[]>(() => {
     const pageKeys = allSidebarPages.map((page) => page.k);
     const rawLocal = localHiddenPages.size ? readSidebarOmitted([...localHiddenPages]) : localHiddenPages;
     const canonicalLocal = projectLegacyHealthOmitted(pageKeys, sidebarPrefs, rawLocal) ?? rawLocal;
-    const projectedShared = projectLegacyHealthOmitted(pageKeys, sidebarPrefs, sharedOmittedPages) ?? sharedOmittedPages;
+    const projectedShared = projectedSharedOmitted;
     const byKey = new Map(allSidebarPages.map((page) => [page.k, page]));
     const orderedKeys: string[] = [];
     const seen = new Set<string>();
@@ -188,15 +194,15 @@ export function PreviewSidebar({
       }
     }
     return orderedKeys.map((key) => {
-      const inShared = projectedShared.has(key) || (isBuiltInSidebarPage(key) && !effectiveEnabledPages.has(key) && sidebarVisibilityV2Supported);
-      const inLocal = canonicalLocal.has(key) || (isBuiltInSidebarPage(key) && !effectiveEnabledPages.has(key) && !sidebarVisibilityV2Supported);
+      const inShared = projectedShared.has(key) || (isBuiltInSidebarPage(key) && !effectiveEnabledPages.has(key) && negotiatedVisibilityV2);
+      const inLocal = canonicalLocal.has(key) || (isBuiltInSidebarPage(key) && !effectiveEnabledPages.has(key) && !negotiatedVisibilityV2);
       const source: SidebarMaskSource = inShared && inLocal ? "both" : inShared ? "shared" : "local";
       return {
         page: byKey.get(key) ?? { k: key, to: { name: "persona" }, icon: "layers", label: key },
         source,
       };
     });
-  }, [allSidebarPages, sidebarPrefs, localHiddenPages, sharedOmittedPages, effectiveEnabledPages, sidebarVisibilityV2Supported]);
+  }, [allSidebarPages, sidebarPrefs, localHiddenPages, projectedSharedOmitted, effectiveEnabledPages, negotiatedVisibilityV2]);
 
   const setRestorePending = (key: string, pending: boolean) => {
     setPendingRestoreKeys((prev) => {
@@ -244,8 +250,12 @@ export function PreviewSidebar({
           toast(t("settings-ui-layout.nav_omit_error_unsupported"), "info");
           return;
         }
-        if (sharedOmittedPages.has(key) && sidebarVisibilitySupported) {
-          await patchSidebarVisibility("restore_page", key);
+        if (projectedSharedOmitted.has(key) && sidebarVisibilitySupported) {
+          const omitRes = await patchSidebarVisibility("restore_page", key);
+          if (omitRes === "unsupported") {
+            toast(t("settings-ui-layout.nav_omit_error_unsupported"), "info");
+            return;
+          }
         }
         toast(t("settings-ui-layout.nav_restored_done", { name: entry.page.label }), "ok");
       } catch (err) {
@@ -266,6 +276,7 @@ export function PreviewSidebar({
       }
       if (entry.source === "both") {
         clearLocalPageKey(key);
+        if (builtInDefaultHidden) setLocalEnabledNavPage(key, true);
       }
       toast(t("settings-ui-layout.nav_restored_done", { name: entry.page.label }), "ok");
     } catch (err) {

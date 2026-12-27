@@ -2,6 +2,8 @@
 // edits only Settings and its layout editor make (ordering and moving pages, turning a page on, the user's groups,
 // putting back a reset). It loads with them; the sidebar itself reads lib/sidebar-pages.ts.
 
+import { t } from "../i18n";
+import { toast } from "../ui/atoms";
 import { isBuiltInSidebarPage, sidebarPageEnabled } from "./sidebar-eligibility";
 import { hasSidebarVisibilityV2, setLocalEnabledNavPage } from "./sidebar-display";
 import { keepAbsent, listed, listedPages, placePage, save } from "./sidebar-pages";
@@ -25,7 +27,14 @@ export function showTurnedOnPage(k: string) {
   if (isBuiltInSidebarPage(k)) {
     const state = getState();
     if (state.conn === "online" && hasSidebarVisibilityV2(state.features)) {
-      void patchSidebarEnabled("enable_page", k).catch(() => {});
+      void patchSidebarEnabled("enable_page", k).then(
+        (res) => {
+          if (res !== "saved") toast(t("sidebar-display.save_failed"), "error");
+        },
+        () => {
+          toast(t("sidebar-display.save_failed"), "error");
+        },
+      );
     } else {
       setLocalEnabledNavPage(k, true);
     }

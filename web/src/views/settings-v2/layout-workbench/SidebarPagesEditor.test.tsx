@@ -12,12 +12,14 @@ import { resetManagerChoice } from "../../../lib/manager-choice";
 import { resetRoster } from "../../../lib/managers";
 import {
   getHiddenNavPages,
+  getLocalEnabledNavPages,
   getSidebarRowDisplay,
   isDefaultRowDisplay,
   resetHiddenNavPages,
   resetLocalEnabledNavPages,
   resetSidebarRowDisplay,
   restoreLocalEnabledNavPages,
+  setLocalEnabledNavPage,
   setNavPageHidden,
   setSidebarRowDisplayOption,
 } from "../../../lib/sidebar-display";
@@ -32,7 +34,9 @@ import {
 } from "../../../lib/sidebar-pages";
 import { connect, reset as resetStore } from "../../../lib/store";
 import { uIPlacementScope } from "../../../lib/ui-placements-wire";
+import { Toasts } from "../../../ui/atoms";
 import { SidebarNavVisibilityGroup } from "../../settings/SidebarNavVisibility";
+import { showTurnedOnPage } from "../../../lib/sidebar-page-more";
 import { createWorkbenchProjection, withNavigationPreferences } from "./projection";
 import { PreviewSidebar } from "./preview/PreviewSidebar";
 import { SidebarPagesEditor } from "./SidebarPagesEditor";
@@ -46,6 +50,7 @@ class FakeSocket {
   readyState = FakeSocket.OPEN;
   onopen?: () => void;
   onmessage?: (event: { data: string }) => void;
+  onclose?: (event: { code: number; reason: string }) => void;
   sent: string[] = [];
   constructor() {
     FakeSocket.last = this;
@@ -55,6 +60,7 @@ class FakeSocket {
   }
   close() {
     this.readyState = 3;
+    this.onclose?.({ code: 1006, reason: "offline" });
   }
   push(message: Record<string, unknown>) {
     this.onmessage?.({ data: JSON.stringify(message) });
@@ -674,5 +680,154 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
       expect(host.textContent).toContain(expectedNote);
       expect(host.textContent).toContain(expectedHidden);
     }
+  });
+
+  it("keeps negotiated v2 shared enabled pages visible while reconnecting/offline (#44501)", async () => {
+    await connectHub({
+      features: ["navigation_sidebar_visibility_v1", "navigation_sidebar_visibility_v2"],
+      initialEnabled: ["kb", "settings"],
+    });
+
+    await act(async () => {
+      root.render(
+        <>
+          <SidebarNavVisibilityGroup />
+          <PreviewHarness showHidden />
+        </>,
+      );
+    });
+    await flush();
+
+    expect(host.querySelector<HTMLButtonElement>('[data-nav-visibility="kb"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(host.querySelector<HTMLButtonElement>('[data-nav-visibility="settings"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(host.querySelector('[data-preview-hidden-nav="kb"]')).toBeNull();
+
+    // Simulate transient socket drop (conn leaves "online" while features stay negotiated for this Hub).
+    await act(async () => {
+      FakeSocket.last.close();
+    });
+    await flush();
+
+    expect(host.querySelector<HTMLButtonElement>('[data-nav-visibility="kb"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(host.querySelector<HTMLButtonElement>('[data-nav-visibility="settings"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(host.querySelector('[data-preview-hidden-nav="kb"]')).toBeNull();
+  });
+
+  it("restores local built-in opt-ins when undoing Reset on an online v1-only hub (#44501)", async () => {
+    vi.spyOn(extensionSlots, "useExtensionSlot").mockImplementation((placement) =>
+      placement === "nav_page"
+        ? [{ extension: "demo", id: "board", title: "Demo Board", placement: "nav_page" } as never]
+        : [],
+    );
+    setLocalEnabledNavPage("kb", true);
+    setLocalEnabledNavPage("settings", true);
+    const hub = await connectHub({
+      features: ["navigation_sidebar_visibility_v1"],
+      initialOmitted: ["p:demo/board"],
+    });
+
+    await act(async () => {
+      root.render(
+        <>
+          <SidebarNavVisibilityGroup />
+          <Toasts />
+        </>,
+      );
+    });
+    await flush();
+
+    expect(host.querySelector<HTMLButtonElement>('[data-nav-visibility="kb"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(host.querySelector<HTMLButtonElement>('[data-nav-visibility="p:demo/board"]')?.getAttribute("aria-checked")).toBe("false");
+
+    const resetBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Reset to defaults")!;
+    expect(resetBtn).toBeDefined();
+    await act(async () => {
+      resetBtn.click();
+    });
+    await flush();
+
+    expect(getLocalEnabledNavPages().size).toBe(0);
+    expect(hub.getOmitted()).toEqual([]);
+
+    const undoBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent?.trim() === "Undo").at(-1)!;
+    expect(undoBtn).toBeDefined();
+    await act(async () => {
+      undoBtn.click();
+    });
+    await flush();
+
+    expect(getLocalEnabledNavPages().has("kb")).toBe(true);
+    expect(getLocalEnabledNavPages().has("settings")).toBe(true);
+    expect(hub.getOmitted()).toEqual(["p:demo/board"]);
+  });
+
+  it("enables v1 built-in pages in local storage when restoring a shared omission from PreviewSidebar (#44501)", async () => {
+    const hub = await connectHub({
+      features: ["navigation_sidebar_visibility_v1"],
+      initialOmitted: ["routines"],
+    });
+
+    await act(async () => {
+      root.render(<PreviewHarness showHidden />);
+    });
+    await flush();
+
+    const restoreBtn = host.querySelector<HTMLButtonElement>('[data-preview-restore-nav="routines"]')!;
+    expect(restoreBtn).not.toBeNull();
+    await act(async () => {
+      restoreBtn.click();
+    });
+    await flush();
+
+    expect(hub.patchCalls).toContainEqual({ op: "restore_page", page: "routines" });
+    expect(getLocalEnabledNavPages().has("routines")).toBe(true);
+    expect(host.querySelector('[data-preview-hidden-nav="routines"]')).toBeNull();
+  });
+
+  it("clears legacy health omission when restoring p:health/home from PreviewSidebar on a v2 hub (#44501)", async () => {
+    vi.spyOn(extensionSlots, "useLoadedExtensionSlot").mockReturnValue([
+      { extension: "health", id: "home", title: "Health", placement: "nav_page", icon: "heart" } as never,
+    ]);
+    const hub = await connectHub({
+      features: ["navigation_sidebar_visibility_v1", "navigation_sidebar_visibility_v2"],
+      initialOmitted: ["health"],
+    });
+
+    await act(async () => {
+      root.render(<PreviewHarness showHidden />);
+    });
+    await flush();
+
+    const restoreBtn = host.querySelector<HTMLButtonElement>('[data-preview-restore-nav="p:health/home"]')!;
+    expect(restoreBtn).not.toBeNull();
+    await act(async () => {
+      restoreBtn.click();
+    });
+    await flush();
+
+    expect(hub.patchCalls).toEqual([
+      { op: "restore_page", page: "p:health/home" },
+      { op: "restore_page", page: "health" },
+    ]);
+    expect(host.querySelector('[data-preview-hidden-nav="p:health/home"]')).toBeNull();
+  });
+
+  it("surfaces an error toast when showTurnedOnPage enable_page PATCH fails on a v2 hub (#44501)", async () => {
+    await connectHub({
+      features: ["navigation_sidebar_visibility_v1", "navigation_sidebar_visibility_v2"],
+      onPatch: () => Response.json({ error: "db write failed" }, { status: 500 }),
+    });
+
+    await act(async () => {
+      root.render(<Toasts />);
+    });
+    await flush();
+
+    await act(async () => {
+      showTurnedOnPage("workspace-board");
+    });
+    await flush();
+
+    expect(document.body.textContent).toContain("Couldn’t save this display setting. Try again.");
   });
 });

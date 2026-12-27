@@ -94,14 +94,25 @@ func TestSidebarDefaultHiddenFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fixture struct {
+		Version    int    `json:"version"`
 		Capability string `json:"capability"`
 		Cases      []struct {
-			Name   string          `json:"name"`
-			Record navprefs.Record `json:"record"`
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Source      string `json:"source"`
+			Input       struct {
+				Catalog []struct {
+					K string `json:"k"`
+				} `json:"catalog"`
+				Record navprefs.Record `json:"record"`
+			} `json:"input"`
 		} `json:"cases"`
 	}
 	if err := json.Unmarshal(data, &fixture); err != nil {
 		t.Fatal(err)
+	}
+	if fixture.Version != 1 {
+		t.Fatalf("version = %d, want 1", fixture.Version)
 	}
 	if fixture.Capability != "navigation_sidebar_visibility_v2" {
 		t.Fatalf("capability = %q", fixture.Capability)
@@ -110,8 +121,11 @@ func TestSidebarDefaultHiddenFixture(t *testing.T) {
 		t.Fatalf("expected at least 4 cases, got %d", len(fixture.Cases))
 	}
 	for _, tc := range fixture.Cases {
-		if tc.Record.HasLegacyFields() || tc.Record.SidebarOmitted != nil || tc.Record.SidebarEnabled != nil {
-			if err := tc.Record.Check(); err != nil {
+		if tc.Name == "" || tc.Description == "" || tc.Source == "" || len(tc.Input.Catalog) == 0 {
+			t.Errorf("%s: missing required fixture metadata or catalog", tc.Name)
+		}
+		if tc.Input.Record.HasLegacyFields() || tc.Input.Record.SidebarOmitted != nil || tc.Input.Record.SidebarEnabled != nil {
+			if err := tc.Input.Record.Check(); err != nil {
 				t.Errorf("%s: Check() = %v", tc.Name, err)
 			}
 		}

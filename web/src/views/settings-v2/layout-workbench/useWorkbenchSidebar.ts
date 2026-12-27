@@ -18,6 +18,7 @@ import {
   setSidebarRowDisplayOption,
   useHiddenNavPages,
   useLocalEnabledNavPages,
+  useNegotiatedSidebarVisibilityV2,
   useSidebarRowDisplay,
   useSyncedSidebarVisibility,
   useSyncedSidebarVisibilityV2,
@@ -134,9 +135,10 @@ export function useWorkbenchSidebar(sidebarPrefs: SidebarPrefs, applyLocalEdit: 
   const sharedEnabledPages = useSidebarEnabled();
   const sidebarVisibilitySupported = useSyncedSidebarVisibility();
   const sidebarVisibilityV2Supported = useSyncedSidebarVisibilityV2();
+  const negotiatedVisibilityV2 = useNegotiatedSidebarVisibilityV2();
   const effectiveEnabledPages = useMemo(
-    () => (sidebarVisibilityV2Supported ? sharedEnabledPages : readSidebarEnabled([...localEnabledPages])),
-    [sidebarVisibilityV2Supported, sharedEnabledPages, localEnabledPages],
+    () => (negotiatedVisibilityV2 ? sharedEnabledPages : readSidebarEnabled([...localEnabledPages])),
+    [negotiatedVisibilityV2, sharedEnabledPages, localEnabledPages],
   );
 
   const purePageKeys = useMemo(() => purePages.map((p) => p.k), [purePages]);

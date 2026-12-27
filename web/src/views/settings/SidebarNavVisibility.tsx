@@ -12,6 +12,7 @@ import {
   resetHiddenNavPages,
   resetLocalEnabledNavPages,
   restoreHiddenNavPages,
+  restoreLocalEnabledNavPages,
   setLocalEnabledNavPage,
   toggleNavPageHidden,
 } from "../../lib/sidebar-display";
@@ -138,6 +139,7 @@ export function SidebarNavVisibilityGroup() {
     const beforeEnabled = [...enabledBuiltIns];
     const before = syncedVisibility ? [...rawHidden] : resetHiddenNavPages();
     const save = async (keys: string[], restore: boolean) => {
+      if (restore && !syncedVisibilityV2) restoreLocalEnabledNavPages(beforeEnabled);
       if (syncedVisibilityV2 && beforeEnabled.length > 0) {
         setPending(true);
         try {

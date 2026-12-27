@@ -238,6 +238,8 @@ export const hasSidebarVisibility = (features: readonly string[]) => features.in
 export const hasSidebarVisibilityV2 = (features: readonly string[]) => features.includes("navigation_sidebar_visibility_v2");
 export const useSyncedSidebarVisibility = () => useStore((state) => state.conn === "online" && hasSidebarVisibility(state.features));
 export const useSyncedSidebarVisibilityV2 = () => useStore((state) => state.conn === "online" && hasSidebarVisibilityV2(state.features));
+/** True once the current Hub hello has negotiated v2 visibility, including while reconnecting/offline so cached shared opt-ins stay rendered. */
+export const useNegotiatedSidebarVisibilityV2 = () => useStore((state) => hasSidebarVisibilityV2(state.features));
 
 export function useHiddenNavPages(): ReadonlySet<string> {
   const local = useSyncExternalStore(subscribeNav, getHiddenNavPages, () => EMPTY_HIDDEN);
@@ -325,7 +327,7 @@ export function resetLocalEnabledNavPages(): string[] {
 
 export function useLocalEnabledNavPages(): ReadonlySet<string> {
   const local = useSyncExternalStore(subscribeEnabledNav, getLocalEnabledNavPages, () => EMPTY_HIDDEN);
-  return useSyncedSidebarVisibilityV2() ? EMPTY_HIDDEN : local;
+  return useNegotiatedSidebarVisibilityV2() ? EMPTY_HIDDEN : local;
 }
 
 // Sync across browser tabs (including storage.clear(), where e.key === null).

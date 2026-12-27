@@ -56,11 +56,16 @@ const fixture: {
 } = JSON.parse(readFileSync(new URL("../../../spec/fixtures/ui-placements/behavior.json", import.meta.url), "utf8"));
 
 const defaultHiddenFixture: {
+  version: number;
   capability: string;
   cases: {
     name: string;
-    catalog: { k: string; group?: { id: string; title: string } }[];
-    record: { pages?: SidebarPrefs; sidebar_omitted?: string[]; sidebar_enabled?: string[] };
+    description: string;
+    source: string;
+    input: {
+      catalog: { k: string; group?: { id: string; title: string } }[];
+      record: { pages?: SidebarPrefs; sidebar_omitted?: string[]; sidebar_enabled?: string[] };
+    };
     expected: { shown: string[]; more: string[]; visible_keys: string[] };
   }[];
 } = JSON.parse(readFileSync(new URL("../../../spec/fixtures/navigation/sidebar-default-hidden.json", import.meta.url), "utf8"));
@@ -296,7 +301,11 @@ it("keeps omitted pages out of both lists and supports opt-in settings visibilit
   expect(planWithoutSettings.more.map((page) => page.k)).not.toContain("settings");
 });
 
-it.each(defaultHiddenFixture.cases)("replays shared default-hidden sidebar fixture: $name", ({ catalog, record, expected }) => {
+it.each(defaultHiddenFixture.cases)("replays shared default-hidden sidebar fixture: $name", ({ description, source, input, expected }) => {
+  expect(defaultHiddenFixture.version).toBe(1);
+  expect(description.length).toBeGreaterThan(0);
+  expect(source.length).toBeGreaterThan(0);
+  const { catalog, record } = input;
   const prefs = readPrefs(record.pages);
   const omitted = readSidebarOmitted(record.sidebar_omitted);
   const enabled = readSidebarEnabled(record.sidebar_enabled);
