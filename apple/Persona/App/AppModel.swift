@@ -6902,15 +6902,31 @@ final class AppModel {
         }
     }
 
+    /// Session waiting for owner confirmation to stop running background tasks and send queued messages now (409
+    /// `reason == "background_tasks"`, aligned with Web `queue-send-now.ts`).
+    var pendingBackgroundSendNow: SessionKey?
+
     /// Gives the agent its queued messages now instead of at its next tool boundary (#6088).
     /// Skips dispatching when every own queued entry is delivery-unconfirmed (#32222) so Send Now never triggers
     /// `"Result unconfirmed"`; mixed queues dispatch to the runtime which skips unconfirmed entries.
-    func sendQueuedNow(_ key: SessionKey) async {
+    func sendQueuedNow(_ key: SessionKey, stopBackground: Bool = false) async {
         guard allowSend(key), let api = api(key.group), session(key)?.hasSendableQueued == true else { return }
         do {
-            try await api.sendQueuedNow(key)
+            try await api.sendQueuedNow(key, stopBackground: stopBackground)
+            if pendingBackgroundSendNow == key { pendingBackgroundSendNow = nil }
             Haptics.success()
             toast = Toast(String(localized: "Sent to the agent now [Queue Strip]"), style: .success)
+        } catch let err as APIError where err.status == 409 {
+            let reason = err.fields["reason"] ?? err.fields["code"] ?? ""
+            if reason == "background_tasks", !stopBackground {
+                pendingBackgroundSendNow = key
+                return
+            }
+            if reason == "nothing_queued" {
+                await refresh()
+                return
+            }
+            show(err)
         } catch {
             show(error)
         }

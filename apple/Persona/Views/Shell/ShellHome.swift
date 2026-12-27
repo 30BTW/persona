@@ -54,6 +54,24 @@ struct ShellHome: View {
     }
 
     var body: some View {
+        homeScroll()
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                homeFooter()
+            }
+            .keepsHeightUnderUndockedKeyboard() // the composer stays at the bottom under a floating keyboard (#2565)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                room.pageAtRest(size)
+                if abs(listRoom.mentionPage - size.height) >= 1 { listRoom.mentionPage = size.height }
+            }
+            .onChange(of: topRoom, initial: true) { _, top in listRoom.mentionReserved = top }
+            .navigationTitle(model.assistantShownName)
+            .task(id: launcher) { if pending == nil { await model.warmAssistant(launcher: launcher) } }
+            .modifier(ReadinessRefresh())
+            .readinessSheets($route)
+            .stackSegment()
+    }
+
+    @inline(never) private func homeScroll() -> AnyView {
         ScrollView {
             if let pending {
                 FirstMessagePending(pending: pending, name: model.assistantShownName, shell: true, resendable: !starting, resend: resend, delete: delete)
@@ -82,64 +100,57 @@ struct ShellHome: View {
         .contentMargins(.bottom, pending == nil ? Self.fade : ChatView.newestGap, for: .scrollContent)
         .onPreferenceChange(WelcomeFold.self) { room.fold = $0 }
         .background(Theme.pageBackground.ignoresSafeArea())
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(alignment: .leading, spacing: Theme.Space.m) {
-                // On the welcome, and under a failed first message (#1368): why it failed, what to do about it.
-                if pending == nil || pending?.failed != nil {
-                    if let error = shownError {
-                        StartErrorNote(text: error)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room.error = $0 }
-                    }
-                    VStack(spacing: Theme.Space.m) {
-                        TabBarNotice() // where the navigation went, the first time the places are along the foot (#24480)
-                        PushHealthNotice(group: model.hub?.group ?? "")
-                        ReadinessHomeCard(route: $route)
-                    }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room.card = $0 }
-                    .onDisappear { room.card = 0 }
+        .stackSegment()
+    }
+
+    @inline(never) private func homeFooter() -> AnyView {
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            // On the welcome, and under a failed first message (#1368): why it failed, what to do about it.
+            if pending == nil || pending?.failed != nil {
+                if let error = shownError {
+                    StartErrorNote(text: error)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room.error = $0 }
                 }
-                if pending == nil, !mentionOpen, !cleared {
-                    ShellNeedsYou(maxHeight: room.needs(withError: shownError != nil, top: topRoom), openInbox: openInbox).shellScaled()
+                VStack(spacing: Theme.Space.m) {
+                    TabBarNotice() // where the navigation went, the first time the places are along the foot (#24480)
+                    PushHealthNotice(group: model.hub?.group ?? "")
+                    ReadinessHomeCard(route: $route)
                 }
-                // A call's start holds the page (the call was hung up, or minimised): say why it waits (#31254).
-                if StarterOpeningLine.shows(starting: starting, pending: pending != nil, call: call, voice: model.voice) {
-                    StarterOpeningLine()
-                }
-                if let m = model.assistantManagerOffline { ManagerOfflineNote(manager: m) }
-                StarterComposer(disabled: pending != nil || starting || model.assistantManagerOffline != nil, shell: StarterComposer.ShellModes(launcher: $launcher, launcherModel: $launcherModel, mode: $mode, effort: $effort),
-                                gate: model.readinessGate(route: $route), offersClear: cleared && pending == nil, call: call, send: send)
-                    .environment(\.mentionRoom, listRoom)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room.composerAtRest($0, typeSize: typeSize) }
-                    .onPreferenceChange(MentionMenuOpen.self) { open in withAnimation(Theme.Motion.standard) { mentionOpen = open } }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room.card = $0 }
+                .onDisappear { room.card = 0 }
             }
-            .padding(.horizontal, Theme.Space.m)
-            .padding(.bottom, Theme.Space.s)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
-                if abs(listRoom.mentionFooter - h) >= 1 { listRoom.mentionFooter = h }
+            if pending == nil, !mentionOpen, !cleared {
+                ShellNeedsYou(maxHeight: room.needs(withError: shownError != nil, top: topRoom), openInbox: openInbox).shellScaled()
             }
-            .frame(maxWidth: ChatView.readableWidth)
-            .frame(maxWidth: .infinity)
-            // The welcome reaches down here: back what needs the user and the field with the page, or the cards read
-            // through them; above them the welcome fades out (a hard edge cut the cards in two).
-            .background(alignment: .top) {
-                LinearGradient(colors: [Theme.pageBackground.opacity(0), Theme.pageBackground], startPoint: .top, endPoint: .bottom)
-                    .frame(height: Self.fade)
-                    .offset(y: -Self.fade)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+            // A call's start holds the page (the call was hung up, or minimised): say why it waits (#31254).
+            if StarterOpeningLine.shows(starting: starting, pending: pending != nil, call: call, voice: model.voice) {
+                StarterOpeningLine()
             }
-            .background(Theme.pageBackground.ignoresSafeArea(edges: .bottom))
+            if let m = model.assistantManagerOffline { ManagerOfflineNote(manager: m) }
+            StarterComposer(disabled: pending != nil || starting || model.assistantManagerOffline != nil, shell: StarterComposer.ShellModes(launcher: $launcher, launcherModel: $launcherModel, mode: $mode, effort: $effort),
+                            gate: model.readinessGate(route: $route), offersClear: cleared && pending == nil, call: call, send: send)
+                .environment(\.mentionRoom, listRoom)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room.composerAtRest($0, typeSize: typeSize) }
+                .onPreferenceChange(MentionMenuOpen.self) { open in withAnimation(Theme.Motion.standard) { mentionOpen = open } }
         }
-        .keepsHeightUnderUndockedKeyboard() // the composer stays at the bottom under a floating keyboard (#2565)
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-            room.pageAtRest(size)
-            if abs(listRoom.mentionPage - size.height) >= 1 { listRoom.mentionPage = size.height }
+        .padding(.horizontal, Theme.Space.m)
+        .padding(.bottom, Theme.Space.s)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+            if abs(listRoom.mentionFooter - h) >= 1 { listRoom.mentionFooter = h }
         }
-        .onChange(of: topRoom, initial: true) { _, top in listRoom.mentionReserved = top }
-        .navigationTitle(model.assistantShownName)
-        .task(id: launcher) { if pending == nil { await model.warmAssistant(launcher: launcher) } }
-        .modifier(ReadinessRefresh())
-        .readinessSheets($route)
+        .frame(maxWidth: ChatView.readableWidth)
+        .frame(maxWidth: .infinity)
+        // The welcome reaches down here: back what needs the user and the field with the page, or the cards read
+        // through them; above them the welcome fades out (a hard edge cut the cards in two).
+        .background(alignment: .top) {
+            LinearGradient(colors: [Theme.pageBackground.opacity(0), Theme.pageBackground], startPoint: .top, endPoint: .bottom)
+                .frame(height: Self.fade)
+                .offset(y: -Self.fade)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .background(Theme.pageBackground.ignoresSafeArea(edges: .bottom))
+        .stackSegment()
     }
 }
 

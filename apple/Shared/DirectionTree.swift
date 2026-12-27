@@ -169,12 +169,19 @@ nonisolated struct DirectionTree: Codable, Hashable, Sendable {
         var id: String
         var title: String
         var state: TaskState
+        /// Optional wait kind sent by newer hubs when `"state": "waiting"` (e.g. `"external"` → Waiting externally).
+        var waitKind: String?
+        /// True when the raw hub state is `"waiting"` (mapped to `.working` in `TaskState` for legacy compatibility).
+        var isWaiting: Bool
         var agents: [AgentNode]
 
-        init(id: String, title: String = "", state: TaskState = .working, agents: [AgentNode] = []) {
+        init(id: String, title: String = "", state: TaskState = .working, waitKind: String? = nil,
+             isWaiting: Bool = false, agents: [AgentNode] = []) {
             self.id = id
             self.title = title
             self.state = state
+            self.waitKind = waitKind
+            self.isWaiting = isWaiting
             self.agents = agents
         }
 
@@ -182,11 +189,27 @@ nonisolated struct DirectionTree: Codable, Hashable, Sendable {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
             title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
-            state = try c.decodeIfPresent(TaskState.self, forKey: .state) ?? .working
+            let rawState = try? c.decodeIfPresent(String.self, forKey: .state)
+            isWaiting = rawState == "waiting"
+            state = rawState.flatMap(TaskState.init(rawValue:)) ?? .working
+            waitKind = (try? c.decodeIfPresent(String.self, forKey: .waitKind))
+                .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
             agents = try c.decodeIfPresent([AgentNode].self, forKey: .agents) ?? []
         }
 
-        private enum CodingKeys: String, CodingKey { case id, title, state, agents }
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(title, forKey: .title)
+            try c.encode(isWaiting ? "waiting" : state.rawValue, forKey: .state)
+            try c.encodeIfPresent(waitKind, forKey: .waitKind)
+            try c.encode(agents, forKey: .agents)
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case id, title, state, agents
+            case waitKind = "wait_kind"
+        }
 
         /// Its title, or Untitled To-do for one without.
         var displayTitle: String { title.isEmpty ? String(localized: "Untitled To-do") : title }

@@ -100,6 +100,7 @@ struct IntegrationDetailDestinationView: View {
 /// (`docs/apple/integrations.md`, `docs/design/DESIGN_SYSTEM.md`, #28870).
 struct IntegrationDetailView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.inDuoSplitDetail) private var inSplitDetail
     let store: IntegrationsStore
     let target: IntegrationDetailTarget
     let fallbackTitle: String
@@ -163,15 +164,17 @@ struct IntegrationDetailView: View {
         }
         .accessibilityIdentifier("integration-detail-list")
         .themedPage()
-        .detailTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
+        .duoDetailTitle(title, suppressed: inSplitDetail)
         .task(id: target) {
             await loadTarget()
         }
         .refreshable {
             await loadTarget()
         }
-        .sheet(isPresented: editorPresented) {
+        .sheet(isPresented: Binding(
+            get: { !inSplitDetail && editorPresented.wrappedValue },
+            set: { if !inSplitDetail { editorPresented.wrappedValue = $0 } }
+        )) {
             if let editor = store.viewState.editor {
                 IntegrationEditorSheet(store: store, editor: editor) {
                     await loadTarget()

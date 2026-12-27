@@ -12,12 +12,14 @@ import SwiftUI
 struct IntegrationsView: View {
     @Environment(AppModel.self) private var model
     @Environment(IntegrationsHost.self) private var sharedHost: IntegrationsHost?
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var fallbackHost = IntegrationsHost()
     @State private var selectedSource: IntegrationSourceFilter = .all
     @State private var selectedCategory: IntegrationCategoryID?
     @State private var selectedFilter: IntegrationCatalogFilter = .all
     @State private var searchQuery = ""
     @State private var isVisible = false
+    @State private var splitRoute: IntegrationDetailRoute?
 
     private var host: IntegrationsHost { sharedHost ?? fallbackHost }
 
@@ -31,29 +33,62 @@ struct IntegrationsView: View {
         #endif
         Group {
             if let store = host.store {
-                IntegrationsCatalogContent(
-                    store: store,
-                    selectedSource: $selectedSource,
-                    selectedCategory: $selectedCategory,
-                    selectedFilter: $selectedFilter,
-                    searchQuery: $searchQuery,
-                    onSelectCapability: { item in
-                        model.settingsPath.append(
-                            IntegrationDetailRoute(
-                                target: .capability(item.ref),
-                                fallbackTitle: IntegrationsPresentation.displayTitle(for: item)
-                            )
+                if horizontalSizeClass == .regular {
+                    DuoMasterDetail(selection: $splitRoute, minSplitWidth: 640, ownsSplitChrome: false) {
+                        IntegrationsCatalogContent(
+                            store: store,
+                            selectedSource: $selectedSource,
+                            selectedCategory: $selectedCategory,
+                            selectedFilter: $selectedFilter,
+                            searchQuery: $searchQuery,
+                            onSelectCapability: { item in
+                                splitRoute = IntegrationDetailRoute(
+                                    target: .capability(item.ref),
+                                    fallbackTitle: IntegrationsPresentation.displayTitle(for: item)
+                                )
+                            },
+                            onSelectProjectedItem: { item in
+                                splitRoute = IntegrationDetailRoute(
+                                    target: .projection(item.ref),
+                                    fallbackTitle: item.name
+                                )
+                            }
                         )
-                    },
-                    onSelectProjectedItem: { item in
-                        model.settingsPath.append(
-                            IntegrationDetailRoute(
-                                target: .projection(item.ref),
-                                fallbackTitle: item.name
-                            )
+                    } detail: { route in
+                        IntegrationDetailView(store: store, target: route.target, fallbackTitle: route.fallbackTitle)
+                            .id(route)
+                    } placeholder: {
+                        SplitPlaceholder(
+                            symbol: Theme.Icon.integrations,
+                            title: String(localized: "Integrations [Settings Entry]"),
+                            message: String(localized: "Choose an integration on the left to inspect or configure it.")
                         )
                     }
-                )
+                } else {
+                    IntegrationsCatalogContent(
+                        store: store,
+                        selectedSource: $selectedSource,
+                        selectedCategory: $selectedCategory,
+                        selectedFilter: $selectedFilter,
+                        searchQuery: $searchQuery,
+                        onSelectCapability: { item in
+                            model.settingsPath.append(
+                                IntegrationDetailRoute(
+                                    target: .capability(item.ref),
+                                    fallbackTitle: IntegrationsPresentation.displayTitle(for: item)
+                                )
+                            )
+                        },
+                        onSelectProjectedItem: { item in
+                            model.settingsPath.append(
+                                IntegrationDetailRoute(
+                                    target: .projection(item.ref),
+                                    fallbackTitle: item.name
+                                )
+                            )
+                        }
+                    )
+                }
             } else if model.hub == nil {
                 EmptyStateView(
                     symbol: Theme.Icon.integrations,
@@ -81,6 +116,7 @@ struct IntegrationsView: View {
             selectedCategory = nil
             selectedSource = .all
             searchQuery = ""
+            splitRoute = nil
         }
         .sheet(isPresented: editorSheetPresented) {
             if let store = host.store, let editor = store.viewState.editor {

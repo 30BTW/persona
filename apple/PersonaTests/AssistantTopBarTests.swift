@@ -660,4 +660,233 @@ struct AssistantTopBarTests {
         pager.letGo(velocity: 0)
         #expect(landed == [1, 0])
     }
+
+    @Test func inSessionSubagentsDoNotHideSingleAgentShortcut() {
+        #expect(SidebarConversationTaskPresentation.isInSessionSubagent("parent@sub-1"))
+        #expect(!SidebarConversationTaskPresentation.isInSessionSubagent("plain-session"))
+        #expect(!SidebarConversationTaskPresentation.isInSessionSubagent("@leading"))
+        #expect(!SidebarConversationTaskPresentation.isInSessionSubagent("trailing@"))
+
+        let sub = DirectionTree.AgentNode(machineID: "mac", sessionID: "parent@sub-1", state: "working")
+        let parentWithSub = DirectionTree.AgentNode(machineID: "mac", sessionID: "parent", state: "idle", children: [sub])
+        let task = DirectionTree.TaskNode(id: "t-sub", title: "With Subagent", state: .review, agents: [parentWithSub])
+
+        let single = SidebarConversationTaskPresentation.singleAgent(task)
+        #expect(single?.sessionID == "parent")
+        #expect(single?.children.isEmpty == true)
+        #expect(!SidebarConversationTaskPresentation.hasMultipleEffectiveAgents(task))
+        #expect(SidebarConversationTaskPresentation.effectiveAgentLines(task).map(\.node.sessionID) == ["parent"])
+        #expect(SidebarConversationTaskPresentation.primaryAgent(task)?.sessionID == "parent")
+    }
+
+    @Test func primaryAgentPicksMostActiveOrLatestAcrossMultiAgentTodo() throws {
+        func makeSession(_ id: String, state: String, updated: TimeInterval) throws -> Session {
+            var s = try JSON.decoder.decode(Session.self, from: JSONSerialization.data(withJSONObject: [
+                "machine_id": "mac", "session_id": id, "status": state == "working" ? "working" : "idle", "state": state
+            ]))
+            s.updatedAt = Date(timeIntervalSince1970: updated)
+            return s
+        }
+        let oldAgent = DirectionTree.AgentNode(machineID: "mac", sessionID: "agy-old", state: "idle", children: [
+            DirectionTree.AgentNode(machineID: "mac", sessionID: "agy-old@research", state: "working")
+        ])
+        let newAgent = DirectionTree.AgentNode(machineID: "mac", sessionID: "agy-new", state: "idle")
+        let task = DirectionTree.TaskNode(id: "t-handoff", title: "Handoff Task", state: .review, agents: [oldAgent, newAgent])
+
+        // Multi-agent task still exposes hasMultipleEffectiveAgents == true AND a direct primaryAgent (no unfolding needed).
+        #expect(SidebarConversationTaskPresentation.singleAgent(task) == nil)
+        #expect(SidebarConversationTaskPresentation.hasMultipleEffectiveAgents(task))
+        #expect(SidebarConversationTaskPresentation.effectiveAgentLines(task).map(\.node.sessionID) == ["agy-old", "agy-new"])
+
+        // Tie on idle state: newer updatedAt wins.
+        let sessionsByUpdated: [String: Session] = [
+            "agy-old": try makeSession("agy-old", state: "idle", updated: 100),
+            "agy-new": try makeSession("agy-new", state: "idle", updated: 200)
+        ]
+        #expect(SidebarConversationTaskPresentation.primaryAgent(task) { sessionsByUpdated[$0.sessionID] }?.sessionID == "agy-new")
+
+        // State priority: working beats idle even if older.
+        let sessionsWorking: [String: Session] = [
+            "agy-old": try makeSession("agy-old", state: "working", updated: 100),
+            "agy-new": try makeSession("agy-new", state: "idle", updated: 200)
+        ]
+        #expect(SidebarConversationTaskPresentation.primaryAgent(task) { sessionsWorking[$0.sessionID] }?.sessionID == "agy-old")
+
+        // State priority: needsYou beats working.
+        let sessionsNeedsYou: [String: Session] = [
+            "agy-old": try makeSession("agy-old", state: "working", updated: 300),
+            "agy-new": try makeSession("agy-new", state: "needs_you", updated: 100)
+        ]
+        #expect(SidebarConversationTaskPresentation.primaryAgent(task) { sessionsNeedsYou[$0.sessionID] }?.sessionID == "agy-new")
+
+        // Without live sessions, later wire entry breaks equal-state tie.
+        #expect(SidebarConversationTaskPresentation.primaryAgent(task)?.sessionID == "agy-new")
+    }
+
+    @Test func unifiedCapsuleTopBarGatesAndSubtitleFormatting() throws {
+        // Both expanded regular screens and compact outer single-screen displays use the unified capsule top bar.
+        #expect(AssistantTopBar.usesMoshiBar(sidebarIsColumn: true))
+        #expect(AssistantTopBar.usesMoshiBar(sidebarIsColumn: false))
+
+        // Pure percentage helper never prepends "left" / "还剩", while ContextUsage.label keeps its existing full wording.
+        let usage = try #require(ContextUsage(tokens: 22_000, window: 200_000))
+        #expect(usage.percentLabel == "89%")
+        #expect(!usage.percentLabel.contains("还剩"))
+        #expect(!usage.percentLabel.contains("left"))
+
+        // Persona capsule subtitle omits model name (already shown in composer) and keeps pure percentage.
+        let workingLine = AssistantTopBar.regularSubtitle(
+            state: .working,
+            machineName: "Mac mini",
+            contextPercent: usage.percentLabel
+        )
+        #expect(workingLine.contains("Mac mini"))
+        #expect(workingLine.contains("89%"))
+        #expect(!workingLine.contains("还剩"))
+        #expect(!workingLine.contains("left"))
+        #expect(workingLine.components(separatedBy: " · ").count == 3)
+
+        let idleLine = AssistantTopBar.regularSubtitle(
+            state: .idle,
+            machineName: "Mac mini",
+            contextPercent: usage.percentLabel
+        )
+        #expect(idleLine == "Mac mini · 89%")
+
+        let emptyLine = AssistantTopBar.regularSubtitle(state: .idle, machineName: "  ", contextPercent: "")
+        #expect(emptyLine.isEmpty)
+
+        // Agent capsule subtitle keeps working state, location/branch, pure percentage, and optional model fallback.
+        let agentWorking = ConversationTopBarSubtitle.agent(
+            stateWords: "工作中 3 分钟",
+            quietState: false,
+            locationParts: ["Mac mini", "persona", "feat/duo-web-ui-parity"],
+            contextPercent: "89%",
+            modelName: nil
+        )
+        #expect(agentWorking == "工作中 3 分钟 · Mac mini · persona · feat/duo-web-ui-parity · 89%")
+
+        let agentIdle = ConversationTopBarSubtitle.agent(
+            stateWords: "已读",
+            quietState: true,
+            locationParts: ["Mac mini", "persona"],
+            contextPercent: "74%",
+            modelName: nil
+        )
+        #expect(agentIdle == "Mac mini · persona · 74%")
+
+        let agentViewOnly = ConversationTopBarSubtitle.agent(
+            stateWords: "未运行",
+            quietState: true,
+            locationParts: ["Mac mini", "persona"],
+            contextPercent: "62%",
+            modelName: "Opus"
+        )
+        #expect(agentViewOnly == "Mac mini · persona · Opus · 62%")
+
+        let agentQuietFallback = ConversationTopBarSubtitle.agent(
+            stateWords: "已读",
+            quietState: true,
+            locationParts: [],
+            contextPercent: nil,
+            modelName: nil
+        )
+        #expect(agentQuietFallback == "已读")
+    }
+
+    @Test func streamlinedStatusBarHidesWhenEmptyAndDropsDuplicatedControls() throws {
+        // Idle chat with no backing to-do hides completely.
+        #expect(!ChatAgentStatusBar.shouldShow(
+            hasBackingTodo: false, isWorking: false, hasSteerToggle: false
+        ))
+        // Working chat without steer support still hides completely (no duplicate "Working…" status text).
+        #expect(!ChatAgentStatusBar.shouldShow(
+            hasBackingTodo: false, isWorking: true, hasSteerToggle: false
+        ))
+        // Idle chat with steer capability stays hidden until actively working.
+        #expect(!ChatAgentStatusBar.shouldShow(
+            hasBackingTodo: false, isWorking: false, hasSteerToggle: true
+        ))
+        // Working chat with steer capability shows the Steer/Queue toggle.
+        #expect(ChatAgentStatusBar.shouldShow(
+            hasBackingTodo: false, isWorking: true, hasSteerToggle: true
+        ))
+        // Backing to-do link shows on its own.
+        #expect(ChatAgentStatusBar.shouldShow(
+            hasBackingTodo: true, isWorking: false, hasSteerToggle: false
+        ))
+
+        // Guard against regressing removed/duplicated controls back into ChatAgentStatusBar.
+        let appleRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let splitSource = try String(contentsOf: appleRoot.appending(path: "Persona/Views/Chat/ChatWorkspaceSplit.swift"), encoding: .utf8)
+        #expect(!splitSource.contains("status-bar-search"))
+        #expect(!splitSource.contains("status-bar-context"))
+        #expect(!splitSource.contains("status-bar-pane-"))
+        #expect(!splitSource.contains("status-bar-permission-mode"))
+        #expect(splitSource.contains("status-bar-steer-toggle"))
+        #expect(splitSource.contains("chat-backing-todo-chip"))
+
+        // Guard unified capsule usage, compact height, and opaque full-height header fog across Persona and Agent headers.
+        let topBarSource = try String(contentsOf: appleRoot.appending(path: "Persona/Views/Assistant/AssistantTopBar.swift"), encoding: .utf8)
+        #expect(topBarSource.contains("ConversationCapsuleTopBar("))
+        #expect(!topBarSource.contains("assistant-top-share"))
+        #expect(topBarSource.contains("BarFog(solid: nil, fade: Theme.Space.l, opaqueSolid: true)"))
+        #expect(AssistantTopBar.height == 58)
+
+        let capsuleSource = try String(contentsOf: appleRoot.appending(path: "Persona/Views/Chat/ConversationCapsuleTopBar.swift"), encoding: .utf8)
+        #expect(capsuleSource.contains("Theme.Size.avatarXL"))
+
+        let chatSource = try String(contentsOf: appleRoot.appending(path: "Persona/Views/Chat/ChatView.swift"), encoding: .utf8)
+        #expect(chatSource.contains("ConversationCapsuleTopBar("))
+        #expect(chatSource.contains("sideHeaderCapsule()"))
+        #expect(chatSource.contains("devCapsuleSubtitle("))
+        #expect(chatSource.contains("opaqueSolid: !composerTyping"))
+        #expect(chatSource.contains("DuoColumnTopFog(surfaceColor: Theme.pageBackground, solid: nil, fade: Theme.Space.xl, opaqueSolid: true)"))
+        #expect(!chatSource.contains(".safeAreaPadding(.top, pinsSideTop"))
+    }
+
+    @Test func duoTopFogCoversFullHeaderHeightAndEffectiveHeaderRoomPreventsOverlap() {
+        // Dynamic solid height (`explicitSolid == nil`) covers full safe area + entire header (capsule + SiblingTabs).
+        let multiRow = DuoColumnTopFog.metrics(safeTop: 18, viewHeight: 112, explicitSolid: nil, fade: Theme.Space.xl)
+        #expect(multiRow.solidHeight == 130)
+        #expect(multiRow.totalHeight == 130 + Theme.Space.xl)
+        #expect(multiRow.solidStop == 130 / (130 + Theme.Space.xl))
+
+        // Explicit solid height (e.g., compact typing fog) overrides view height cleanly.
+        let typing = DuoColumnTopFog.metrics(safeTop: 0, viewHeight: 40, explicitSolid: Theme.Space.xs, fade: Theme.Space.l)
+        #expect(typing.solidHeight == Theme.Space.xs)
+        #expect(typing.totalHeight == Theme.Space.xs + Theme.Space.l)
+
+        // Agent sideHeader clearance reserves full measured height (capsule + SiblingTabs + GoalBar) and has a safe
+        // pre-measurement floor so frame 0 never starts messages at y = 0 behind the capsule.
+        let preMeasureSide = ChatView.effectiveHeaderRoom(
+            style: .dev, backgroundActivity: false, sideBars: true, composerTyping: false,
+            sideHeaderHeight: 0, sideTopInset: Theme.Space.l, chromeHeight: 0, assistantRoom: 70, topExtra: 0
+        )
+        #expect(preMeasureSide == Theme.Space.l + AssistantTopBar.height)
+
+        let measuredWithSiblings = ChatView.effectiveHeaderRoom(
+            style: .dev, backgroundActivity: false, sideBars: true, composerTyping: false,
+            sideHeaderHeight: 128, sideTopInset: Theme.Space.l, chromeHeight: 0, assistantRoom: 70, topExtra: 0
+        )
+        #expect(measuredWithSiblings == 128)
+
+        let devChromeMeasured = ChatView.effectiveHeaderRoom(
+            style: .dev, backgroundActivity: false, sideBars: false, composerTyping: false,
+            sideHeaderHeight: 0, sideTopInset: 0, chromeHeight: 116, assistantRoom: 70, topExtra: 0
+        )
+        #expect(devChromeMeasured == 116)
+
+        let devChromePreMeasure = ChatView.effectiveHeaderRoom(
+            style: .dev, backgroundActivity: false, sideBars: false, composerTyping: false,
+            sideHeaderHeight: 0, sideTopInset: 0, chromeHeight: 0, assistantRoom: 70, topExtra: 0
+        )
+        #expect(devChromePreMeasure == AssistantTopBar.height)
+
+        let assistantRoom = ChatView.effectiveHeaderRoom(
+            style: .assistant, backgroundActivity: false, sideBars: false, composerTyping: false,
+            sideHeaderHeight: 0, sideTopInset: 0, chromeHeight: 0, assistantRoom: AssistantTopBar.height, topExtra: 32
+        )
+        #expect(assistantRoom == AssistantTopBar.height + 32)
+    }
 }

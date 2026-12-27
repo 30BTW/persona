@@ -88,6 +88,9 @@ struct PendingCards: View {
 
     var cards: [Card]
     var room: FooterRoom
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
 
     /// How many of `cards` 「N 个待处理」 counts: a card its task's supervisor holds is listed but not counted, it is not
     /// the user's yet (#38758).
@@ -238,7 +241,12 @@ struct PendingCards: View {
     private var rest: CGFloat { footerRest > 0 ? footerRest : room.footer - shown - room.taskShown }
 
     private var cap: CGFloat {
-        let half = room.height * Self.share
+        #if os(iOS)
+        let share: CGFloat = (horizontalSizeClass == .regular && growsAlone) ? 0.68 : Self.share
+        #else
+        let share: CGFloat = Self.share
+        #endif
+        let half = room.height * share
         let whole = room.cardsRoom(rest: rest, keyboard: keyboardRoom)
         // Half the room each beside a task's question; with the keyboard down a question that takes less (folded,
         // #12306) leaves the rest to these.

@@ -1365,7 +1365,7 @@ struct NewChatView: View {
         HStack {
             ThemedIcon(Theme.Icon.ai).foregroundStyle(Theme.accent)
             VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                Text(title).font(Theme.Font.heading).lineLimit(1)
+                Text(title).font(Theme.Font.heading).foregroundStyle(Color.primary).lineLimit(1)
                 if let detail {
                     Text(detail).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
                 }

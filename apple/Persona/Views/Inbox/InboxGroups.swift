@@ -4,7 +4,7 @@ import Foundation
 /// time (the section bar's grouping menu, kept on this device), Done always by when it was done. The same rules as the web's
 /// lib/inbox-groups.ts. Pure: tests give `now` and the calendar.
 nonisolated enum InboxGroups {
-    enum Grouping: String { case source, time }
+    enum Grouping: String { case source, time, channel }
 
     struct Group: Identifiable, Equatable {
         /// Stable for the folds kept on this device: "lark", "mail:<account>", "c:<connector>", "today", "d:2026-11-06"…
@@ -110,6 +110,70 @@ nonisolated enum InboxGroups {
             }
             return Group(key: k, title: title, items: list)
         }
+    }
+
+    /// An item's channel/conversation key for `byChannel` grouping (matching Web Inbox channel/thread grouping):
+    /// groups messages from the same chat, repository/thread, or mail sender together.
+    static func channelKey(_ it: InboxItem) -> String {
+        let place = it.where?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if it.isLark {
+            let chat = it.lark?.feedID.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let chat, !chat.isEmpty { return "ch:lark:\(chat)" }
+            let name = (place?.isEmpty == false ? place : nil) ?? it.title
+            return "ch:lark:\(name)"
+        }
+        if it.connector != nil {
+            let ref = (place?.isEmpty == false ? place : nil)
+                ?? it.connector?.reference?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = (ref?.isEmpty == false ? ref : nil) ?? it.title
+            return "ch:c:\(it.account):\(label)"
+        }
+        if it.source == "mail" {
+            let who = it.sender?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = (who?.isEmpty == false ? who : nil) ?? (it.accountName.isEmpty ? it.account : it.accountName)
+            return "ch:mail:\(key)"
+        }
+        return "ch:\(it.source):\((place?.isEmpty == false ? place : nil) ?? it.title)"
+    }
+
+    /// Human-readable title for a channel/conversation group.
+    static func channelTitle(_ it: InboxItem) -> String {
+        let place = it.where?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let place, !place.isEmpty { return place }
+        if it.source == "mail", let sender = it.sender?.trimmingCharacters(in: .whitespacesAndNewlines), !sender.isEmpty {
+            return sender
+        }
+        if let ref = it.connector?.reference?.trimmingCharacters(in: .whitespacesAndNewlines), !ref.isEmpty {
+            return ref
+        }
+        return it.title.isEmpty ? it.source : it.title
+    }
+
+    /// Groups items by conversation/channel, ordered by each group's newest item first while preserving item order inside.
+    static func byChannel(_ items: [InboxItem]) -> [Group] {
+        var order: [String] = []
+        var groups: [String: [InboxItem]] = [:]
+        var titles: [String: String] = [:]
+        var newest: [String: Date] = [:]
+        for it in items {
+            let k = channelKey(it)
+            if groups[k] == nil {
+                order.append(k)
+                titles[k] = channelTitle(it)
+            }
+            groups[k, default: []].append(it)
+            if let d = it.updatedAt, d > (newest[k] ?? .distantPast) {
+                newest[k] = d
+            }
+        }
+        return order.enumerated()
+            .sorted { a, b in
+                let da = newest[a.element] ?? .distantPast
+                let db = newest[b.element] ?? .distantPast
+                if da != db { return da > db }
+                return a.offset < b.offset
+            }
+            .map { _, k in Group(key: k, title: titles[k] ?? k, items: groups[k] ?? []) }
     }
 
     /// Done's groups: by when they were done, "Just Now" first.

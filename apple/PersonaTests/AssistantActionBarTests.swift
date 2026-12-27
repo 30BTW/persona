@@ -1,5 +1,8 @@
 import SwiftUI
 import Testing
+#if canImport(UIKit)
+import UIKit
+#endif
 @testable import Persona
 import PersonaWire
 
@@ -72,31 +75,44 @@ struct AssistantActionBarTests {
 
     private func ids(_ rows: [AssistantEntries.Row]) -> [String] { rows.map(\.id) }
 
-    /// Needs You and In Progress are always visible on the bar; To Verify appears while `user_check` rows exist (or its
-    /// tray is open); Finished appears on the bar only while its tray is open, reachable from any open tray's header.
+    /// Empty 0-count summary entries (`needsYou`, `running`, `verify`) stay hidden on the collapsed bar to maximize
+    /// chat density, appearing whenever they hold active items or while their tray is open; Finished appears on the
+    /// bar only while its tray is open, reachable from any open tray's header.
     @Test func finishedIsNotPersistentOnCollapsedBar() {
         #expect(ActionTray.allCases == [.needsYou, .running, .verify, .finished, .summary])
         let empty = ActionTrayContent(split([]))
-        #expect(empty.entries(open: nil) == [.needsYou, .running])
-        #expect(empty.entries(open: .running) == [.needsYou, .running])
-        #expect(empty.entries(open: .verify) == [.needsYou, .running, .verify])
-        #expect(empty.entries(open: .finished) == [.needsYou, .running, .finished])
+        #expect(empty.entries(open: nil) == [])
+        #expect(empty.entries(open: .running) == [.running])
+        #expect(empty.entries(open: .verify) == [.verify])
+        #expect(empty.entries(open: .finished) == [.finished])
         #expect(!empty.offersFinishedLink(for: .needsYou))
         #expect(!empty.offersFinishedLink(for: .running))
         #expect(!empty.offersFinishedLink(for: .verify))
         let finished = ActionTrayContent(split([todo("done", done: true)]))
-        #expect(finished.entries(open: nil) == [.needsYou, .running])
-        #expect(finished.entries(open: .needsYou) == [.needsYou, .running])
-        #expect(finished.entries(open: .running) == [.needsYou, .running])
-        #expect(finished.entries(open: .finished) == [.needsYou, .running, .finished])
+        #expect(finished.entries(open: nil) == [])
+        #expect(finished.entries(open: .needsYou) == [.needsYou])
+        #expect(finished.entries(open: .running) == [.running])
+        #expect(finished.entries(open: .finished) == [.finished])
         #expect(finished.offersFinishedLink(for: .needsYou))
         #expect(finished.offersFinishedLink(for: .running))
         #expect(finished.offersFinishedLink(for: .verify))
         #expect(!finished.offersFinishedLink(for: .finished))
         let verifying = ActionTrayContent(split([todo("check", supervision: "user_check")]))
-        #expect(verifying.entries(open: nil) == [.needsYou, .running, .verify])
+        #expect(verifying.entries(open: nil) == [.verify])
         #expect(verifying.count(.verify) == 1)
         #expect(verifying.count(.needsYou) == 0)
+        #expect(verifying.count(.running) == 0)
+        let active = ActionTrayContent(split([
+            todo("run", agent: "w"),
+            todo("review", agent: "r", supervision: "pending_review"),
+            todo("check", supervision: "user_check"),
+        ], [session("w", "working", todo: "run"), session("r", "idle", todo: "review")]))
+        #expect(active.entries(open: nil) == [.needsYou, .running, .verify])
+
+        // Keyboard-up summary chip hiding preserves scrollable message area while typing.
+        #expect(AssistantActionBar.showsSummaryChips(composerTyping: false, hasOpenTray: false))
+        #expect(!AssistantActionBar.showsSummaryChips(composerTyping: true, hasOpenTray: false))
+        #expect(AssistantActionBar.showsSummaryChips(composerTyping: true, hasOpenTray: true))
     }
 
     /// A task waiting for a decision or review is only in Needs You; once answered it is back in In Progress.
@@ -1143,4 +1159,78 @@ struct AssistantActionBarTests {
         // 5. Space conversations keep the default manager even while a secondary manager is picked.
         #expect(model.assistantShown(for: spaceConv.key)?.manager == "assistant")
     }
+
+    #if os(iOS)
+    @Test func openNeedsYouTrayWithExpandedDecisionAndRetryActionsLaysOutWithoutStackOverflow() throws {
+        // Regression test for physical iPhone Duo Debug crash in
+        // `AssistantActionBar.tray -> row -> entry -> opening -> actions` (`decodeMangledType` stack overflow).
+        let decisionTodo = try JSON.decoder.decode(TodoItem.self, from: Data("""
+        {
+          "id": "todo-decision-stack",
+          "title": "Choose deployment strategy",
+          "origin": "main-conv",
+          "asks": [{
+            "id": "ask-1",
+            "title": "Choose deployment strategy",
+            "verdict": "Needs owner decision",
+            "options": [
+              {"id": "opt-a", "label": "Keep open"},
+              {"id": "opt-b", "label": "Merge after green"}
+            ]
+          }]
+        }
+        """.utf8))
+        let failedTodo = try JSON.decoder.decode(TodoItem.self, from: Data("""
+        {
+          "id": "todo-failed-stack",
+          "title": "Retryable background task",
+          "origin": "main-conv",
+          "start_error": "Network timed out"
+        }
+        """.utf8))
+        var content = ActionTrayContent(
+            AssistantEntries.Result(
+                needsYou: [
+                    .task(id: decisionTodo.id, status: .needsYou, agents: 0),
+                    .task(id: failedTodo.id, status: .failed, agents: 0),
+                ]
+            ),
+            asks: []
+        )
+        content.summary = nil
+
+        var open: ActionTray? = .needsYou
+        var listHeight: CGFloat = 240
+        var removing: TodoItem? = nil
+        var acceptAllConfirmation: AcceptAllVerifications.Request? = nil
+        var expanded: Set<String> = ["task:\(decisionTodo.id)", "task:\(failedTodo.id)"]
+        var drawn: Set<String> = ["task:\(decisionTodo.id)", "task:\(failedTodo.id)"]
+        var planChoices: [String: PlanChoices] = [:]
+
+        let view = ActionTrayPanelView(
+            tray: .needsYou,
+            content: content,
+            conversation: "main-conv",
+            key: nil,
+            dock: nil,
+            pipelineActiveCount: 0,
+            pipelineNeedsCount: 0,
+            open: Binding(get: { open }, set: { open = $0 }),
+            listHeight: Binding(get: { listHeight }, set: { listHeight = $0 }),
+            removing: Binding(get: { removing }, set: { removing = $0 }),
+            acceptAllConfirmation: Binding(get: { acceptAllConfirmation }, set: { acceptAllConfirmation = $0 }),
+            acceptingAll: nil,
+            expanded: Binding(get: { expanded }, set: { expanded = $0 }),
+            drawn: Binding(get: { drawn }, set: { drawn = $0 }),
+            planChoices: Binding(get: { planChoices }, set: { planChoices = $0 })
+        )
+        .environment(AppModel.shared)
+
+        let host = UIHostingController(rootView: view)
+        host.view.frame = CGRect(x: 0, y: 0, width: 640, height: 420)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        #expect(host.view.bounds.width == 640)
+    }
+    #endif
 }

@@ -202,7 +202,7 @@ struct MaxWidthLayout: Layout {
 /// leading gutter aligned to the single-line center or multi-line last line, keeping bubble width and height invariant.
 struct UserBubbleGutterLayout: Layout {
     /// The room a bubble leaves on its left at least; a message's pictures leave it too (`MessagePictureBlock`).
-    static let gutter: CGFloat = 48
+    static let gutter: CGFloat = 36
     var gutterMinWidth: CGFloat = UserBubbleGutterLayout.gutter
     var lastLineAnchor: CGFloat = Theme.Space.l + Theme.Space.s
 

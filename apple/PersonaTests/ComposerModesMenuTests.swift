@@ -191,17 +191,91 @@ struct ComposerModesMenuTests {
         #expect(opus != ComposerModesMenu(title: .init(model: "Opus 5.5", effort: "Max"), disclosure: false, items: items))
         #expect(opus != ComposerModesMenu(title: .init(model: "Opus 5.5", effort: "High"), disclosure: true, items: items))
     }
+
+    // Dark/light appearance must propagate into MenuIslandController, its view, its child UIHostingController, and
+    // host.view immediately (including before window attachment) so UIKit-backed Menu labels never stall in black ink.
+    @Test func menuIslandSyncsDarkAndLightInterfaceStyle() async {
+        let preWindowHost = UIHostingController(rootView: AnyView(Color.clear))
+        let preWindowIsland = MenuIslandController(host: preWindowHost, interfaceStyle: .dark)
+        preWindowIsland.loadViewIfNeeded()
+        #expect(preWindowIsland.overrideUserInterfaceStyle == .dark)
+        #expect(preWindowIsland.view.overrideUserInterfaceStyle == .dark)
+        #expect(preWindowHost.overrideUserInterfaceStyle == .dark)
+        #expect(preWindowHost.view.overrideUserInterfaceStyle == .dark)
+        #expect(preWindowHost.traitCollection.userInterfaceStyle == .dark)
+        preWindowIsland.syncInterfaceStyle(.light)
+        #expect(preWindowIsland.overrideUserInterfaceStyle == .light)
+        #expect(preWindowIsland.view.overrideUserInterfaceStyle == .light)
+        #expect(preWindowHost.overrideUserInterfaceStyle == .light)
+        #expect(preWindowHost.view.overrideUserInterfaceStyle == .light)
+        #expect(preWindowHost.traitCollection.userInterfaceStyle == .light)
+
+        let page = IslandPage()
+        page.enabled = true
+        page.scheme = .dark
+        let seen = SeenEnvironment()
+        let host = UIHostingController(rootView: PageAroundIsland(page: page, seen: seen))
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map(UIWindow.init(windowScene:)) ?? UIWindow()
+        window.overrideUserInterfaceStyle = .dark
+        window.frame = CGRect(x: 0, y: 0, width: 200, height: 120)
+        window.rootViewController = host
+        window.isHidden = false
+        await settle(host)
+        #expect(seen.colorScheme == .dark)
+
+        page.scheme = .light
+        window.overrideUserInterfaceStyle = .light
+        await settle(host)
+        #expect(seen.colorScheme == .light)
+
+        page.scheme = .dark
+        window.overrideUserInterfaceStyle = .dark
+        await settle(host)
+        #expect(seen.colorScheme == .dark)
+        window.isHidden = true
+    }
+
+    // ComposerModelLabel resolves concrete non-dynamic RGBA colors from its SwiftUI ColorScheme so even if iOS 27
+    // Liquid Glass or a UIButton inside MenuIsland evaluates with a light UITraitCollection in dark mode, the model
+    // name and effort remain bright, high-contrast, and immune to reverting to black.
+    @Test func composerModelLabelResolvesConcreteHighContrastInkInDarkAndLight() {
+        func brightness(_ color: Color, under traits: UITraitCollection) -> CGFloat {
+            let ui = UIColor(color).resolvedColor(with: traits)
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            ui.getRed(&r, green: &g, blue: &b, alpha: &a)
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        let lightTraits = UITraitCollection(userInterfaceStyle: .light)
+        let darkTraits = UITraitCollection(userInterfaceStyle: .dark)
+
+        let darkPrimary = ComposerModelLabel.resolvedPrimaryInk(for: .dark, usesBeautifulUI: false)
+        let darkSecondary = ComposerModelLabel.resolvedSecondaryInk(for: .dark, usesBeautifulUI: false)
+        // Must stay bright even when queried against a mismatched `.light` UITraitCollection!
+        #expect(brightness(darkPrimary, under: darkTraits) > 0.85)
+        #expect(brightness(darkPrimary, under: lightTraits) > 0.85)
+        #expect(brightness(darkSecondary, under: darkTraits) > 0.60)
+        #expect(brightness(darkSecondary, under: lightTraits) > 0.60)
+
+        let lightPrimary = ComposerModelLabel.resolvedPrimaryInk(for: .light, usesBeautifulUI: false)
+        let lightSecondary = ComposerModelLabel.resolvedSecondaryInk(for: .light, usesBeautifulUI: false)
+        #expect(brightness(lightPrimary, under: lightTraits) < 0.20)
+        #expect(brightness(lightPrimary, under: darkTraits) < 0.20)
+        #expect(brightness(lightSecondary, under: lightTraits) < 0.48)
+    }
 }
 
 /// What a view in an island's root sees of the environment (`theIslandCarriesWhatThePageSetsAroundIt`).
 private final class SeenEnvironment {
     var isEnabled: Bool?
     var legibilityWeight: LegibilityWeight?
+    var colorScheme: ColorScheme?
 }
 
 /// A page with a menu island in it, disabled while `enabled` is false (`anIslandThatAppearedDisabledIsEnabledWithThePage`).
 @Observable private final class IslandPage {
     var enabled = false
+    var scheme: ColorScheme? = nil
 }
 
 private struct PageAroundIsland: View {
@@ -209,7 +283,12 @@ private struct PageAroundIsland: View {
     let seen: SeenEnvironment
 
     var body: some View {
-        MenuIsland(content: SeeIslandEnvironment(seen: seen)).disabled(!page.enabled)
+        let base = MenuIsland(content: SeeIslandEnvironment(seen: seen)).disabled(!page.enabled)
+        if let scheme = page.scheme {
+            base.environment(\.colorScheme, scheme)
+        } else {
+            base
+        }
     }
 }
 
@@ -217,11 +296,15 @@ private struct PageAroundIsland: View {
 private struct SeeIslandEnvironment: View, Equatable {
     let seen: SeenEnvironment
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var colorScheme
 
     nonisolated static func == (_: Self, _: Self) -> Bool { true }
 
     var body: some View {
-        let _ = { seen.isEnabled = isEnabled }()
+        let _ = {
+            seen.isEnabled = isEnabled
+            seen.colorScheme = colorScheme
+        }()
         Color.clear.frame(width: 40, height: 20)
     }
 }

@@ -500,6 +500,9 @@ struct InteractionPanel: View {
     /// reading controls (full plan, full command, diffs, Details, question paging, text selection) stay usable.
     var locked = false
     @Environment(\.cardLocalOnly) private var localOnly
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     @State private var collapsed = false
     @State private var formHeight: CGFloat = 0
     /// What the page has (PendingCards measures it): the form's cap. Not `containerRelativeFrame`: inside the cards'
@@ -585,8 +588,16 @@ struct InteractionPanel: View {
     private var areaCap: CGFloat { cap(for: area) }
 
     /// A little over half of what the page has; a lone question growing past half the page (`takesArea`) has only the
-    /// area's cap, or this would stop it short again.
-    private var formCap: CGFloat { min(room > 0 && !takesArea ? room * 0.55 : .infinity, fitsCap, areaCap) }
+    /// area's cap, or this would stop it short again. At regular width on iOS, give question cards slightly more room
+    /// (bounded by `fitsCap` and `areaCap`) so multi-option previews don't clip the bottom option's rounded border.
+    private var formCap: CGFloat {
+        #if os(iOS)
+        let ratio: CGFloat = (horizontalSizeClass == .regular && interaction.kind == .question) ? 0.72 : 0.55
+        #else
+        let ratio: CGFloat = 0.55
+        #endif
+        return min(room > 0 && !takesArea ? room * ratio : .infinity, fitsCap, areaCap)
+    }
 
     /// The forms that keep their answers out of their own one scroll area, which the panel caps (`cardFormCap`): questions
     /// (#4839), permissions, plans, the default style's terminal dialogs (#6605) and a held message's card in either style
@@ -990,6 +1001,9 @@ struct QuestionForm: View {
     @Environment(\.cardFormCap) private var formCap
     @Environment(\.cardLocalOnly) private var localOnly
     @Environment(\.cardLocked) private var cardLocked
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     var interaction: Interaction
     @State private var contentHeight: CGFloat = 0
     @State private var footerHeight: CGFloat = 0
@@ -1043,12 +1057,32 @@ struct QuestionForm: View {
 
     /// The options (or the review) scroll; Previous / Next / Submit are outside that scroll and stay in the panel.
     private var plainLayout: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.m) {
+        #if os(iOS)
+        let regularWide = horizontalSizeClass == .regular
+        #else
+        let regularWide = false
+        #endif
+        let overflowsVertically = regularWide && contentCap.map { contentHeight > $0 + 1 } == true
+        return VStack(alignment: .leading, spacing: Theme.Space.m) {
             ScrollView {
-                plain.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                plain
+                    .padding(.bottom, regularWide ? Theme.Space.xs : Theme.Space.s)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
+            .scrollIndicators(.visible)
             .scrollBounceBehavior(.basedOnSize)
             .frame(height: contentCap)
+            .mask {
+                if overflowsVertically {
+                    LinearGradient(stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: 0.96),
+                        .init(color: .clear, location: 1)
+                    ], startPoint: .top, endPoint: .bottom)
+                } else {
+                    Rectangle()
+                }
+            }
             if let failure, !isSending {
                 AnswerFailureRow(message: failure) { retry() }
                     .disabled(cardLocked)
@@ -1177,6 +1211,9 @@ struct QuestionForm: View {
                     if let d = opt.description, !d.isEmpty {
                         Text(d).font(Theme.Font.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
+                    if let preview = QuestionOption.previewText(opt.preview) {
+                        QuestionOptionPreviewBox(text: preview)
+                    }
                 }
                 Spacer(minLength: 0)
                 // The picked row says it is on its way (one question, one choice: the tap was the answer).
@@ -1200,6 +1237,44 @@ struct QuestionForm: View {
         let picks = Delegated.recommendedLabels(questions, interaction.delegate?.recommend)
         guard let i = questions.firstIndex(where: { $0.question == q.question }), picks.indices.contains(i) else { return [] }
         return picks[i]
+    }
+
+    /// Bounded monospace preview well for `QuestionOption.preview` (aligned with Web `Interactions.tsx` option preview).
+    private struct QuestionOptionPreviewBox: View {
+        let text: String
+        @State private var expanded = false
+
+        private static let collapsedLineLimit = 3
+        private var lines: [String] { text.components(separatedBy: .newlines) }
+        private var truncates: Bool { lines.count > Self.collapsedLineLimit || text.count > 360 }
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(expanded ? text : lines.prefix(Self.collapsedLineLimit).joined(separator: "\n"))
+                        .font(Theme.Font.code)
+                        .foregroundStyle(Color.primary)
+                        .fixedSize(horizontal: true, vertical: true)
+                        .padding(.vertical, Theme.Space.xxs)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                if truncates {
+                    Button(expanded ? String(localized: "Show less") : String(localized: "Show full preview"), action: toggleExpanded)
+                        .font(Theme.Font.labelStrong)
+                        .foregroundStyle(Theme.accent)
+                        .buttonStyle(.plain)
+                }
+            }
+            .padding(Theme.Space.s)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.pageBackground.opacity(0.7), in: .rect(cornerRadius: Theme.Radius.control, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).strokeBorder(Theme.cardStroke, lineWidth: Theme.Size.hairline))
+            .accessibilityIdentifier("question-option-preview")
+        }
+
+        private func toggleExpanded() {
+            withAnimation(Theme.Motion.standard) { expanded.toggle() }
+        }
     }
 
     /// "Other": a quiet row; tapping it turns it into a field with its own send arrow.

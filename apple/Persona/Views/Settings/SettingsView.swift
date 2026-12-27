@@ -13,10 +13,15 @@ struct SettingsView: View {
     @Environment(\.shell) private var shell
     /// Shown as a sheet without the shell (the iPad's, `PadRoutes`): the same × to close it.
     @Environment(\.settingsSheet) private var inSheet
+    @Environment(\.horizontalSizeClass) private var widthClass
     @Environment(AppModel.self) private var model
     @State private var confirmUnpair = false
     @State private var showPair = false
+    #if os(iOS)
+    @State private var settingsFitsBeside = true
+    #endif
     @State private var search = ""
+    @State private var activePage: AnyHashable?
     #if os(iOS) && canImport(PersonaIntegrations)
     @State private var integrationsHost = IntegrationsHost()
     #endif
@@ -37,9 +42,10 @@ struct SettingsView: View {
         #if DEBUG || PERF_SIGNPOST
         let _ = PerfTrace.body("SettingsView")
         #endif
-        // By value, every page: in the split (the iPad's sheet) they open beside the list, not inside its column, through
-        // `settingsPath` (`SettingsListLink`, #12035).
-        SplitNavigation(path: Bindable(model).settingsPath, destinations: SettingsDestinations()) {
+        // By value, every page: in the split (the iPad's sheet & unfolded iPhone Duo) they open beside the list, not
+        // inside its column, through `settingsPath` (`SettingsListLink`, #12035).
+        SplitNavigation(path: Bindable(model).settingsPath, listKey: "settings.list", destinations: SettingsDestinations(),
+                        keepSidebarOpenWhenEmpty: true) {
             Group {
                 #if os(iOS)
                 SettingsV2Home(search: $search, showPair: $showPair)
@@ -47,14 +53,18 @@ struct SettingsView: View {
                 legacySettingsList
                 #endif
             }
+            .environment(\.settingsActivePage, activePage)
+            .environment(\.settingsSelectPage) { activePage = $0 }
             .onChange(of: model.assistantManagerID) {
                 model.settingsPath = NavigationPath()
+                activePage = nil
                 #if !os(iOS)
                 plugins = nil
                 #endif
             }
             .onChange(of: model.hub?.id) {
                 model.settingsPath = NavigationPath()
+                activePage = nil
                 #if !os(iOS)
                 plugins = nil
                 #endif
@@ -84,17 +94,66 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showPair) { PairView() }
         } empty: {
+            #if os(iOS)
+            if settingsFitsBeside {
+                SplitPlaceholder(symbol: Theme.Icon.settings, title: String(localized: "Settings"), message: String(localized: "Choose an item on the left."))
+                    .navigationBarTitleDisplayMode(.large)
+            } else {
+                Color.clear
+                    .themedPage()
+                    .toolbar {
+                        if shell != nil || inSheet {
+                            SheetClose(id: "settings-detail-close") {
+                                model.shellSettings = false
+                            }
+                        }
+                    }
+            }
+            #else
             SplitPlaceholder(symbol: Theme.Icon.settings, title: String(localized: "Settings"), message: String(localized: "Choose an item on the left."))
-                #if os(iOS)
-                // Under the pages the list opens (#12035): they keep their large titles, as on the phone, unless a page
-                // asks for an inline one.
-                .navigationBarTitleDisplayMode(.large)
-                #endif
+            #endif
         }
+        #if os(iOS)
+        // Auto-select the first category ONLY when side-by-side split fits (`fitsBeside`), never on portrait overlay
+        // where collapsing the sidebar immediately hides the category list (P0-5).
+        .onGeometryChange(for: Bool.self) { SplitColumns.fitsBeside(width: $0.size.width) } action: { fitsBeside in
+            settingsFitsBeside = fitsBeside
+            if fitsBeside {
+                autoSelectDefaultPageIfNeeded(widthClass: widthClass)
+            }
+        }
+        #endif
         #if os(iOS) && canImport(PersonaIntegrations)
         .environment(integrationsHost)
         #endif
     }
+
+    #if os(iOS)
+    /// On regular-width split layouts (unfolded iPhone Duo landscape & iPad), automatically open the first category
+    /// when `settingsPath` is empty so the detail column immediately shows live Settings content instead of a blank
+    /// placeholder (matching Web Settings).
+    private func autoSelectDefaultPageIfNeeded(widthClass: UserInterfaceSizeClass?) {
+        guard widthClass == .regular, model.settingsPath.isEmpty else { return }
+        #if DEBUG
+        let d = UserDefaults.standard
+        let hasDebugTarget = d.string(forKey: "openAssistantPage") != nil
+            || d.bool(forKey: "openStorage")
+            || d.bool(forKey: "openNotificationSettings")
+            || d.bool(forKey: "openMachines")
+            || d.bool(forKey: "openDevices")
+            || d.bool(forKey: "openHubUpdate")
+            || d.bool(forKey: "openManagers")
+            || d.bool(forKey: "openSentAsYou")
+            || d.bool(forKey: "openSkills")
+            || d.bool(forKey: "openExtensions")
+            || d.bool(forKey: "openChannels")
+        if hasDebugTarget { return }
+        #endif
+        let initial: SettingsPage = .models
+        activePage = AnyHashable(initial)
+        model.settingsPath = NavigationPath([initial])
+    }
+    #endif
 
     /// Under vertical side bars (iPhone Duo outer display / open landscape, including `PadRoutes` compact cover), use
     /// automatic placement instead of forcing `.navigationBarDrawer(displayMode: .always)`: forcing an always-pinned
@@ -516,27 +575,49 @@ enum SettingsPage: Hashable {
 /// (MachineDetailRoute), and a machine's page its agents (SessionKey).
 private struct SettingsDestinations: ViewModifier {
     @Environment(AppModel.self) private var model
+    #if os(iOS)
+    @Environment(\.shell) private var shell
+    @Environment(\.settingsSheet) private var inSheet
+    @Environment(\.splitDetail) private var split
+    #endif
+
+    private func detailPage<V: View>(_ view: V) -> some View {
+        #if os(iOS)
+        view.splitDetailPage()
+            .toolbar {
+                // On regular-width Settings sheets (especially expanded portrait overlay where the sidebar collapses),
+                // always provide a leading close button so the user is never trapped on a detail page (P0-5).
+                if (shell != nil || inSheet), split != nil {
+                    SheetClose(id: "settings-detail-close") {
+                        model.shellSettings = false
+                    }
+                }
+            }
+        #else
+        view.splitDetailPage()
+        #endif
+    }
 
     func body(content: Content) -> some View {
         content
-            .navigationDestination(for: SettingsPage.self) { destination($0).splitDetailPage() }
+            .navigationDestination(for: SettingsPage.self) { detailPage(destination($0)) }
             #if os(iOS) && canImport(PersonaIntegrations)
             .navigationDestination(for: IntegrationDetailRoute.self) { route in
-                IntegrationDetailDestinationView(route: route).splitDetailPage()
+                detailPage(IntegrationDetailDestinationView(route: route))
             }
             #endif
-            .navigationDestination(for: AssistantProfileRoute.self) { $0.destination.splitDetailPage() }
-            .navigationDestination(for: MachineListRoute.self) { r in MachinesView(settingsScope: true, initialSection: r.section).splitDetailPage() }
-            .navigationDestination(for: ModelLaunchersRoute.self) { r in ModelLaunchersView(route: r).splitDetailPage() }
-            .navigationDestination(for: DiscoveredToolsRoute.self) { _ in DiscoveredToolsView().splitDetailPage() }
-            .navigationDestination(for: ModelPurposeRoute.self) { r in ModelPurposeEditorView(purposeID: r.id).splitDetailPage() }
-            .navigationDestination(for: ModelLauncherRoute.self) { r in ModelLauncherDetailView(name: r.name).splitDetailPage() }
-            .navigationDestination(for: MachineDetailRoute.self) { r in MachineDetailView(ref: r.ref).splitDetailPage() }
-            .navigationDestination(for: MachineUsageMapRoute.self) { r in UsageMapView(route: r).splitDetailPage() }
-            .navigationDestination(for: TerminalsRoute.self) { r in TerminalsView(only: r.machine).splitDetailPage() }
-            .navigationDestination(for: HomeTerminalRoute.self) { r in HomeTerminalView(initialMachine: r.machine, initialTerminal: r.terminal).splitDetailPage() }
-            .navigationDestination(for: MessagesChatsRoute.self) { r in MessagesChatListView(manager: r.manager).splitDetailPage() }
-            .navigationDestination(for: MessagesThreadRoute.self) { r in MessagesThreadView(id: r.id, name: r.name, manager: r.manager).splitDetailPage() }
+            .navigationDestination(for: AssistantProfileRoute.self) { detailPage($0.destination) }
+            .navigationDestination(for: MachineListRoute.self) { r in detailPage(MachinesView(settingsScope: true, initialSection: r.section)) }
+            .navigationDestination(for: ModelLaunchersRoute.self) { r in detailPage(ModelLaunchersView(route: r)) }
+            .navigationDestination(for: DiscoveredToolsRoute.self) { _ in detailPage(DiscoveredToolsView()) }
+            .navigationDestination(for: ModelPurposeRoute.self) { r in detailPage(ModelPurposeEditorView(purposeID: r.id)) }
+            .navigationDestination(for: ModelLauncherRoute.self) { r in detailPage(ModelLauncherDetailView(name: r.name)) }
+            .navigationDestination(for: MachineDetailRoute.self) { r in detailPage(MachineDetailView(ref: r.ref)) }
+            .navigationDestination(for: MachineUsageMapRoute.self) { r in detailPage(UsageMapView(route: r)) }
+            .navigationDestination(for: TerminalsRoute.self) { r in detailPage(TerminalsView(only: r.machine)) }
+            .navigationDestination(for: HomeTerminalRoute.self) { r in detailPage(HomeTerminalView(initialMachine: r.machine, initialTerminal: r.terminal)) }
+            .navigationDestination(for: MessagesChatsRoute.self) { r in detailPage(MessagesChatListView(manager: r.manager)) }
+            .navigationDestination(for: MessagesThreadRoute.self) { r in detailPage(MessagesThreadView(id: r.id, name: r.name, manager: r.manager)) }
             .navigationDestination(for: SessionKey.self) { key in ChatView(key: key).id(key).splitDetailPage(ownsBack: true) }
             .extensionPushDestination()
     }
@@ -1907,9 +1988,18 @@ extension View {
 /// do: a value link there showed its page by the split's own selection, outside the path, and no row on that page
 /// opened anything; a `List(selection:)` instead cleared the paths links and launch switches set. The Bots page's rows
 /// that open an Agent's chat use it too (`PersonalAgentListView`): the Agent console has that page in a split's column.
+#if os(iOS)
+extension EnvironmentValues {
+    @Entry var settingsActivePage: AnyHashable? = nil
+    @Entry var settingsSelectPage: ((AnyHashable) -> Void)? = nil
+}
+#endif
+
 struct SettingsListLink<Value: Hashable, Label: View>: View {
     #if os(iOS)
     @Environment(\.splitOpen) private var splitOpen
+    @Environment(\.settingsActivePage) private var activePage
+    @Environment(\.settingsSelectPage) private var selectPage
     #endif
     let value: Value
     let label: Label
@@ -1922,9 +2012,23 @@ struct SettingsListLink<Value: Hashable, Label: View>: View {
     var body: some View {
         #if os(iOS)
         if let splitOpen {
+            let selected = activePage == AnyHashable(value)
             // The label as a link draws it, and the whole width of the row to tap.
-            Button { splitOpen.open(value) } label: {
-                label.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+            Button {
+                selectPage?(AnyHashable(value))
+                splitOpen.open(value)
+            } label: {
+                label
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background {
+                        if selected {
+                            RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                                .fill(Theme.accentTint)
+                                .padding(.horizontal, -Theme.Space.s)
+                                .padding(.vertical, -Theme.Space.xs)
+                        }
+                    }
+                    .contentShape(.rect)
             }
             .buttonStyle(.plain)
         } else {

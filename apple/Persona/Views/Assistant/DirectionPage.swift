@@ -236,6 +236,10 @@ enum DirectionPageLogic {
 /// Here waits for the read, and says so while it is out or when it fails, never as empty or as "no tasks".
 struct DirectionPage: View {
     @Environment(AppModel.self) private var model
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.unifiedSidebar) private var unified
+    #endif
     /// Agents' chats go on this page's path, over it (`conversationAgentPush`).
     @Environment(\.pushInboxChat) private var pushChat
     let id: String
@@ -245,6 +249,7 @@ struct DirectionPage: View {
     @State private var openAgents: Set<String> = []
     #if os(iOS)
     @State private var okrStore = DirectionOKRStore()
+    @State private var selectedTodoID: String?
     #endif
 
     init(id: String) {
@@ -274,58 +279,22 @@ struct DirectionPage: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier(page.status == .failed ? "direction-page-unread" : "direction-page-reading")
             } else {
-                List {
-                    if page.read?.endedAt != nil {
-                        Section {
-                            Label(String(localized: "This has ended. You can look, but nothing here can be moved. [Direction Page]"),
-                                  systemImage: Theme.Icon.info)
-                                .font(Theme.Font.secondary).foregroundStyle(.secondary)
-                                .themedRow()
-                                .accessibilityIdentifier("direction-page-ended")
-                        }
-                    }
-                    #if os(iOS)
-                    DirectionOKRPageSection(store: okrStore)
-                    #endif
-                    if !tasks.isEmpty {
-                        Section {
-                            ForEach(tasks) { task in
-                                DirectionTaskRow(task: task, inset: 0, unfolded: openTasks.contains(task.id),
-                                                 toggle: { openTasks.formSymmetricDifference([task.id]) },
-                                                 open: { shownTodo = TodoDetailRoute(id: task.id) })
-                                    .themedRow()
-                                if openTasks.contains(task.id) {
-                                    ForEach(task.agentLines(opened: openAgents)) { line in
-                                        DirectionAgentRow(line: line, inset: 0, unfolded: openAgents.contains(line.id),
-                                                          toggle: { openAgents.formSymmetricDifference([line.id]) }) { key in
-                                            openTodoAgentChat(key, in: model, push: conversationAgentPush(pushChat))
-                                        }
-                                        .themedRow()
-                                    }
-                                }
-                            }
-                        } header: {
-                            HStack {
-                                Text("In Progress [Direction Page]")
-                                Spacer(minLength: Theme.Space.s)
-                                // The sidebar row's own words for the same tree (`DirectionCountsText`).
-                                if let direction { DirectionCountsLine(direction: direction) }
-                            }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityIdentifier("direction-page-in-progress")
-                        }
-                    }
-                    DirectionAddedSection(page: page, direction: id, hasTasks: !tasks.isEmpty, inTree: direction != nil,
-                                          pushChat: pushChat)
-                }
-                .themedPage()
-                .accessibilityIdentifier("direction-page")
                 #if os(iOS)
-                .modifier(DirectionOKRPageHost(directionID: id, store: okrStore))
+                if horizontalSizeClass == .regular {
+                    regularSplitContent(direction: direction, tasks: tasks)
+                } else {
+                    compactListContent(direction: direction, tasks: tasks)
+                }
+                #else
+                compactListContent(direction: direction, tasks: tasks)
                 #endif
             }
         }
+        #if os(iOS)
+        .pageTitle(horizontalSizeClass == .regular ? "" : DirectionPageTitle.of(id, read: page.read, in: model))
+        #else
         .pageTitle(DirectionPageTitle.of(id, read: page.read, in: model))
+        #endif
         // Pushed pages here keep the bar's inline title: a large one draws a second title over the first section.
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $shownTodo) { r in
@@ -338,6 +307,183 @@ struct DirectionPage: View {
         // Unpinned while open (the tree push drops it) or pinned again: one read says which.
         .onChange(of: direction == nil) { page.refresh(model.api) }
     }
+
+    /// Compact / outer cover screen: preserves `origin/main` single-column List + `.sheet` verbatim.
+    private func compactListContent(direction: DirectionTree.Direction?, tasks: [DirectionTree.TaskNode]) -> some View {
+        List {
+            if page.read?.endedAt != nil {
+                Section {
+                    Label(String(localized: "This has ended. You can look, but nothing here can be moved. [Direction Page]"),
+                          systemImage: Theme.Icon.info)
+                        .font(Theme.Font.secondary).foregroundStyle(.secondary)
+                        .themedRow()
+                        .accessibilityIdentifier("direction-page-ended")
+                }
+            }
+            #if os(iOS)
+            DirectionOKRPageSection(store: okrStore)
+            #endif
+            if !tasks.isEmpty {
+                Section {
+                    ForEach(tasks) { task in
+                        DirectionTaskRow(task: task, inset: 0, unfolded: openTasks.contains(task.id),
+                                         toggle: { openTasks.formSymmetricDifference([task.id]) },
+                                         open: { shownTodo = TodoDetailRoute(id: task.id) })
+                            .themedRow()
+                        if openTasks.contains(task.id) {
+                            ForEach(task.agentLines(opened: openAgents)) { line in
+                                DirectionAgentRow(line: line, inset: 0, unfolded: openAgents.contains(line.id),
+                                                  toggle: { openAgents.formSymmetricDifference([line.id]) }) { key in
+                                    openTodoAgentChat(key, in: model, push: conversationAgentPush(pushChat))
+                                }
+                                .themedRow()
+                            }
+                        }
+                    }
+                } header: {
+                    HStack {
+                        Text("In Progress [Direction Page]")
+                        Spacer(minLength: Theme.Space.s)
+                        // The sidebar row's own words for the same tree (`DirectionCountsText`).
+                        if let direction { DirectionCountsLine(direction: direction) }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("direction-page-in-progress")
+                }
+            }
+            DirectionAddedSection(page: page, direction: id, hasTasks: !tasks.isEmpty, inTree: direction != nil,
+                                  pushChat: pushChat)
+        }
+        .themedPage()
+        .accessibilityIdentifier("direction-page")
+        #if os(iOS)
+        .modifier(DirectionOKRPageHost(directionID: id, store: okrStore))
+        #endif
+    }
+
+    #if os(iOS)
+    /// Regular-width expanded Duo / iPad: two-column master-detail aligned with Web `{ name: "todos", direction }`.
+    /// Left: In Progress to-dos (with `[☑] title [💬] state`) & Added Here filed sessions.
+    /// Right: Inline TodoDetailView (no `.sheet`), opening linked Agents directly in the full-width main canvas.
+    private func regularSplitContent(direction: DirectionTree.Direction?, tasks: [DirectionTree.TaskNode]) -> some View {
+        DuoMasterDetail(
+            selection: $selectedTodoID,
+            firstSelection: tasks.first?.id,
+            onDismissDetail: {
+                let ids = tasks.map(\.id)
+                if let current = selectedTodoID, let idx = ids.firstIndex(of: current) {
+                    let remaining = ids.filter { $0 != current }
+                    selectedTodoID = remaining.isEmpty ? nil : remaining[min(idx, remaining.count - 1)]
+                } else {
+                    selectedTodoID = nil
+                }
+            }
+        ) {
+            VStack(spacing: 0) {
+                DuoSplitMasterHeader(surfaceColor: Theme.groupedPage) {
+                    Text(DirectionPageTitle.of(id, read: page.read, in: model))
+                        .font(Theme.Font.title)
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                } trailing: {
+                    if let direction {
+                        if let summary = DirectionTreeRegularPresentation.aggregateSummary(for: [direction]) {
+                            Text(summary)
+                                .font(Theme.Font.caption)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                        }
+                        DirectionCountsLine(direction: direction)
+                    }
+                }
+                List {
+                if page.read?.endedAt != nil {
+                    Section {
+                        Label(String(localized: "This has ended. You can look, but nothing here can be moved. [Direction Page]"),
+                              systemImage: Theme.Icon.info)
+                            .font(Theme.Font.secondary).foregroundStyle(.secondary)
+                            .themedRow()
+                            .accessibilityIdentifier("direction-page-ended")
+                    }
+                }
+                DirectionOKRPageSection(store: okrStore)
+                if !tasks.isEmpty {
+                    Section {
+                        ForEach(tasks) { task in
+                            let primary = SidebarConversationTaskPresentation.primaryAgent(task) {
+                                model.session(model.inHub($0.key(group: "")))
+                            }
+                            let primaryKey = primary.map { model.inHub($0.key(group: "")) }
+                            let canUnfold = SidebarConversationTaskPresentation.hasMultipleEffectiveAgents(task)
+                            let isExpanded = openTasks.contains(task.id)
+                            DirectionTaskRow(
+                                task: task,
+                                inset: 0,
+                                unfolded: isExpanded,
+                                regularTreeStyle: true,
+                                canUnfold: canUnfold,
+                                selected: selectedTodoID == task.id,
+                                toggle: { openTasks.formSymmetricDifference([task.id]) },
+                                open: { selectedTodoID = task.id },
+                                openSingleAgent: primaryKey.map { key in
+                                    {
+                                        unified?.activeDirectionID = id
+                                        unified?.chatBackingTodo = .init(key: key, todoID: task.id, title: task.displayTitle, directionID: id)
+                                        openTodoAgentChat(key, in: model, push: conversationAgentPush(pushChat))
+                                    }
+                                }
+                            )
+                            .themedRow()
+                            if canUnfold, isExpanded {
+                                ForEach(SidebarConversationTaskPresentation.effectiveAgentLines(task, opened: openAgents)) { line in
+                                    DirectionAgentRow(line: line, inset: 0, unfolded: openAgents.contains(line.id),
+                                                      toggle: { openAgents.formSymmetricDifference([line.id]) }) { key in
+                                        unified?.activeDirectionID = id
+                                        unified?.chatBackingTodo = .init(key: key, todoID: task.id, title: task.displayTitle, directionID: id)
+                                        openTodoAgentChat(key, in: model, push: conversationAgentPush(pushChat))
+                                    }
+                                    .themedRow()
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("In Progress [Direction Page]")
+                            .accessibilityIdentifier("direction-page-in-progress")
+                    }
+                }
+                DirectionAddedSection(page: page, direction: id, hasTasks: !tasks.isEmpty, inTree: direction != nil,
+                                      pushChat: pushChat)
+            }
+            .themedPage()
+            .accessibilityIdentifier("direction-page")
+            .modifier(DirectionOKRPageHost(directionID: id, store: okrStore))
+            }
+            .background { Theme.groupedPage.ignoresSafeArea() }
+        } detail: { todoID in
+            TodoDetailView(
+                todoID: todoID,
+                openDetail: { route in selectedTodoID = route.id },
+                onOpenAgent: { key in
+                    let title = tasks.first(where: { $0.id == todoID })?.displayTitle
+                        ?? TodoStore.shared.todo(id: todoID)?.title ?? ""
+                    unified?.activeDirectionID = id
+                    unified?.chatBackingTodo = .init(key: key, todoID: todoID, title: title, directionID: id)
+                    openTodoAgentChat(key, in: model, push: conversationAgentPush(pushChat))
+                }
+            )
+            .id(todoID)
+        } placeholder: {
+            EmptyStateView(
+                symbol: Theme.Icon.todo,
+                title: String(localized: "Select a to-do"),
+                message: String(localized: "Pick any to-do on the left to inspect its progress, decisions, and linked agents.")
+            )
+            .themedPage()
+        }
+    }
+    #endif
 }
 
 /// The page's title: the direction's name as its sidebar row says it; from the read once it is no longer in the tree.

@@ -122,7 +122,7 @@ struct TodoStageBar: View {
     /// and the last step's to its right stay invisible (they keep the dots evenly spaced in their columns).
     private func connector(reached: Bool, shown: Bool) -> some View {
         Rectangle()
-            .fill(reached ? Theme.positive.opacity(0.5) : Theme.Fill.pressed)
+            .fill(reached ? Theme.positive.opacity(0.6) : Color.secondary.opacity(0.35))
             .frame(height: Theme.Size.hairline)
             .frame(maxWidth: .infinity)
             .opacity(shown ? 1 : 0)
@@ -150,7 +150,7 @@ struct TodoStageBar: View {
                 }
         } else {
             Circle()
-                .strokeBorder(Theme.Fill.pressed, lineWidth: Theme.Size.line)
+                .strokeBorder(Color.secondary.opacity(0.45), lineWidth: Theme.Size.line)
                 .scaledFrame(width: Theme.Size.markM, height: Theme.Size.markM)
         }
     }

@@ -25,11 +25,13 @@ struct TasksKernelPlacePage: View {
     /// Whose page this is, worked out in the pass that draws it: the list and the calendar drawn are this one's in the very
     /// frame it changes.
     let snapshot: HostScopeSnapshot?
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State var session = TasksKernelSession()
     @State private var showCreateCore = false
     @State private var showCreatePersonal = false
     @State private var pushedCoreTask: CoreTaskDetailRoute? = nil
     @State private var pushedPersonalTodo: PersonalTodoDetailRoute? = nil
+    @State private var coreViewMode: CoreTasksViewMode = .list
     @State private var visitToken = 0
     @State private var visited = false
     /// Which split side navigation or a deep link asked for (`TodosSplit`).
@@ -95,10 +97,13 @@ struct TasksKernelPlacePage: View {
                 visited = true
             },
             disappear: {
-                // Keep stores alive while a detail view is pushed on top of this stack;
-                // release the stores when truly leaving the page (P9, P11). The next visit opens with the bounded copy
-                // `PersonalTodosKept` holds.
-                guard pushedCoreTask == nil && pushedPersonalTodo == nil else { return }
+                // Keep stores alive while a detail view is pushed on top of a compact single-stack;
+                // on regular split (where master and detail live side-by-side) or when no detail is pushed,
+                // truly leaving the page resets and releases retained data (P9, P11, P0-9 #4). The next visit
+                // opens with the bounded copy `PersonalTodosKept` holds.
+                let pushedOnCompactStack = horizontalSizeClass != .regular
+                    && (pushedCoreTask != nil || pushedPersonalTodo != nil)
+                guard !pushedOnCompactStack else { return }
                 Task { await session.teardown() }
             }
         )
@@ -118,32 +123,127 @@ struct TasksKernelPlacePage: View {
     }
 
     private var kernelWorkspace: some View {
-        VStack(spacing: Theme.Space.flush) {
+        Group {
             if effectiveSurface == .personal, let personalStore = personal {
-                PersonalTodosView(
-                    store: personalStore,
-                    session: session,
-                    writable: writable,
-                    openDetail: { itemID in
-                        pushedPersonalTodo = PersonalTodoDetailRoute(itemID: itemID)
-                    },
-                    showCoreTask: { address in
-                        openDelegatedCoreTask(address)
-                    },
-                    showCreate: $showCreatePersonal
-                )
+                if horizontalSizeClass == .regular {
+                    let items = personalStore.list.value ?? []
+                    let firstPersonal = items.first.map { PersonalTodoDetailRoute(itemID: $0.id) }
+                    DuoMasterDetail(
+                        selection: $pushedPersonalTodo,
+                        firstSelection: firstPersonal,
+                        onDismissDetail: {
+                            guard let current = pushedPersonalTodo else { return }
+                            if let idx = items.firstIndex(where: { $0.id == current.itemID }) {
+                                let remaining = items.filter { $0.id != current.itemID }
+                                let next = idx < remaining.count ? remaining[idx] : remaining.last
+                                pushedPersonalTodo = next.map { PersonalTodoDetailRoute(itemID: $0.id) }
+                            } else {
+                                pushedPersonalTodo = nil
+                            }
+                        }
+                    ) {
+                        PersonalTodosView(
+                            store: personalStore,
+                            session: session,
+                            writable: writable,
+                            openDetail: { itemID in
+                                pushedPersonalTodo = PersonalTodoDetailRoute(itemID: itemID)
+                            },
+                            showCoreTask: { address in
+                                openDelegatedCoreTask(address)
+                            },
+                            showCreate: $showCreatePersonal
+                        )
+                    } detail: { route in
+                        PersonalTodoDetailView(itemID: route.itemID, store: personalStore, session: session, mayWrite: { [scope = snapshot?.scopeKey] in
+                            scope.map { session.canWritePersonal(in: $0) } ?? false
+                        })
+                        .id(ObjectIdentifier(personalStore))
+                    } placeholder: {
+                        SplitPlaceholder(symbol: Theme.Icon.todo,
+                                         title: String(localized: "Select a To-do"),
+                                         message: String(localized: "Choose a personal to-do on the left to view or edit it."))
+                    }
+                } else {
+                    PersonalTodosView(
+                        store: personalStore,
+                        session: session,
+                        writable: writable,
+                        openDetail: { itemID in
+                            pushedPersonalTodo = PersonalTodoDetailRoute(itemID: itemID)
+                        },
+                        showCoreTask: { address in
+                            openDelegatedCoreTask(address)
+                        },
+                        showCreate: $showCreatePersonal
+                    )
+                    .navigationDestination(item: $pushedPersonalTodo) { route in
+                        PersonalTodoDetailView(itemID: route.itemID, store: personalStore, session: session, mayWrite: { [scope = snapshot?.scopeKey] in
+                            scope.map { session.canWritePersonal(in: $0) } ?? false
+                        })
+                        .id(ObjectIdentifier(personalStore)) // another store has to read it again: the server's other address, another account
+                    }
+                }
             } else if effectiveSurface == .personal, requested.allowsPersonalSetup, session.coreAccess.canRead {
                 // Explicit calendar link while Personal To-dos is off: offer module setup (#24893).
                 PersonalTodosStartingView(moduleSwitch: session.personalModuleSwitch(), onUp: { visitToken &+= 1 })
             } else if let coreStore = session.coreStore {
-                CoreTasksListView(
-                    store: coreStore,
-                    session: session,
-                    openDetail: { address in
-                        pushedCoreTask = CoreTaskDetailRoute(address: address)
-                    },
-                    showCreate: $showCreateCore
+                let workspaceAvailable = TasksKernelRouting.showsWorkspaceBoard(
+                    workspaceAccess: session.workspaceAccess,
+                    hasWorkspaceStore: session.workspaceStore != nil
                 )
+                let effectiveCoreMode = TasksKernelRouting.effectiveCoreViewMode(coreViewMode, workspaceAvailable: workspaceAvailable)
+                if horizontalSizeClass != .regular || effectiveCoreMode == .board {
+                    // Compact / outer screen keeps exact origin/main single-stack navigation; Direction Board
+                    // occupies full width outside two-column master-detail (P0-1, P1-1).
+                    CoreTasksListView(
+                        store: coreStore,
+                        session: session,
+                        selectedAddress: pushedCoreTask?.address,
+                        viewMode: $coreViewMode,
+                        openDetail: { address in
+                            pushedCoreTask = CoreTaskDetailRoute(address: address)
+                        },
+                        showCreate: $showCreateCore
+                    )
+                    .navigationDestination(item: $pushedCoreTask) { route in
+                        CoreTaskDetailView(address: route.address, session: session)
+                    }
+                } else {
+                    let rows = coreStore.list.value?.rows ?? []
+                    let firstCore = rows.first.map { CoreTaskDetailRoute(address: TaskAddress($0)) }
+                    DuoMasterDetail(
+                        selection: $pushedCoreTask,
+                        firstSelection: firstCore,
+                        onDismissDetail: {
+                            guard let current = pushedCoreTask else { return }
+                            let remaining = rows.filter { $0.taskAddress != current.address }
+                            if let idx = rows.firstIndex(where: { $0.taskAddress == current.address }) {
+                                let next = idx < remaining.count ? remaining[idx] : remaining.last
+                                pushedCoreTask = next.map { CoreTaskDetailRoute(address: $0.taskAddress) }
+                            } else {
+                                pushedCoreTask = nil
+                            }
+                        }
+                    ) {
+                        CoreTasksListView(
+                            store: coreStore,
+                            session: session,
+                            selectedAddress: pushedCoreTask?.address,
+                            viewMode: $coreViewMode,
+                            openDetail: { address in
+                                pushedCoreTask = CoreTaskDetailRoute(address: address)
+                            },
+                            showCreate: $showCreateCore
+                        )
+                    } detail: { route in
+                        CoreTaskDetailView(address: route.address, session: session)
+                    } placeholder: {
+                        SplitPlaceholder(symbol: Theme.Icon.goal,
+                                         title: String(localized: "Select a Task"),
+                                         message: String(localized: "Choose a task on the left to inspect its progress, blockers, and linked agents."))
+                    }
+                }
             } else {
                 upgradeRequiredContent
             }
@@ -175,17 +275,6 @@ struct TasksKernelPlacePage: View {
                     .accessibilityLabel(String(localized: "New Task [Tasks Kernel]"))
                     .accessibilityIdentifier("tasksKernel.core.toolbar.add")
                 }
-            }
-        }
-        .navigationDestination(item: $pushedCoreTask) { route in
-            CoreTaskDetailView(address: route.address, session: session)
-        }
-        .navigationDestination(item: $pushedPersonalTodo) { route in
-            if let personalStore = personal {
-                PersonalTodoDetailView(itemID: route.itemID, store: personalStore, session: session, mayWrite: { [scope = snapshot?.scopeKey] in
-                    scope.map { session.canWritePersonal(in: $0) } ?? false
-                })
-                .id(ObjectIdentifier(personalStore)) // another store has to read it again: the server's other address, another account
             }
         }
         // Push any requested to-do detail once discovery settles and its owning surface is ready.

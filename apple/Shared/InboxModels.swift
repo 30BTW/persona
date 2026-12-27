@@ -997,6 +997,52 @@ extension APIClient {
         try await perform(TaskInboxRoutes.rebind(taskID: taskID, inboxID: inboxID, toTaskID: toTaskID), manager: manager)
     }
 
+    /// Links one or more Inbox items directly to an existing Core Task (`POST /api/v1/tasks/{id}/inbox-items`, matching Web).
+    func linkInboxItemsToTask(taskID: String, inboxIDs: [String], markDone: Bool = false, manager: String? = nil) async throws {
+        guard TaskInboxRoutes.isValidSegment(taskID), !inboxIDs.isEmpty else {
+            throw APIError(status: 400, message: String(localized: "This task link action is not valid [Inbox Task Links]"))
+        }
+        struct Selection: Encodable { let id: String }
+        struct Body: Encodable {
+            let items: [Selection]
+            let markDone: Bool
+            enum CodingKeys: String, CodingKey {
+                case items
+                case markDone = "mark_done"
+            }
+        }
+        let trimmed = manager?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scoped = self.manager(trimmed?.isEmpty == false ? trimmed : nil)
+        let encodedTask = Self.kbID(taskID.trimmingCharacters(in: .whitespacesAndNewlines))
+        _ = try await scoped.request("POST", "/api/v1/tasks/\(encodedTask)/inbox-items",
+                                     body: Body(items: inboxIDs.map(Selection.init(id:)), markDone: markDone))
+    }
+
+    /// Creates a new Core Task linked to one or more Inbox items (`POST /api/v1/tasks/from-inbox`, matching Web).
+    func createTaskFromInbox(inboxIDs: [String], title: String, notes: String?, markDone: Bool = false, manager: String? = nil) async throws {
+        guard !inboxIDs.isEmpty else {
+            throw APIError(status: 400, message: String(localized: "This task link action is not valid [Inbox Task Links]"))
+        }
+        struct Selection: Encodable { let id: String }
+        struct Body: Encodable {
+            let items: [Selection]
+            let title: String
+            let notes: String?
+            let markDone: Bool
+            enum CodingKeys: String, CodingKey {
+                case items, title, notes
+                case markDone = "mark_done"
+            }
+        }
+        let trimmed = manager?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scoped = self.manager(trimmed?.isEmpty == false ? trimmed : nil)
+        _ = try await scoped.request("POST", "/api/v1/tasks/from-inbox",
+                                     body: Body(items: inboxIDs.map(Selection.init(id:)),
+                                                title: title,
+                                                notes: notes?.isEmpty == false ? notes : nil,
+                                                markDone: markDone))
+    }
+
     /// Deletes a live external source binding (`DELETE /api/v1/assistant/external-source-bindings/{id}`).
     func deleteExternalBinding(_ id: String, manager: String? = nil) async throws {
         guard TaskInboxRoutes.isValidSegment(id) else {

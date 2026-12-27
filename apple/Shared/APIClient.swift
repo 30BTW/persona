@@ -2624,8 +2624,13 @@ nonisolated struct APIClient: Sendable {
     /// background, a reply it writes starts again with the messages). 409 `nothing_queued`, `send_now_unsupported`,
     /// `send_now_unrecognized` (#2467), `send_now_in_doubt`; an older node `node_outdated`. The hub's words for them are
     /// in the reader's language.
-    func sendQueuedNow(_ k: SessionKey) async throws {
-        try await post(sp(k) + "/queue/send-now", timeout: 30)
+    func sendQueuedNow(_ k: SessionKey, stopBackground: Bool = false) async throws {
+        if stopBackground {
+            struct Body: Encodable, Sendable { let stop_background = true }
+            try await post(sp(k) + "/queue/send-now", body: Body(), timeout: 30)
+        } else {
+            try await post(sp(k) + "/queue/send-now", timeout: 30)
+        }
     }
 
     /// Response from `POST /api/v1/assistant/conversations/{id}/relays/deliver` (`assistantwire.RelaysDeliverReply`).
@@ -3366,6 +3371,17 @@ nonisolated struct APIClient: Sendable {
         var lastPhaseAt: Date?    // read-only timestamp of lastPhase while a run is unresolved
         var lastError: String?
         var nextRun: Date?
+        /// Raw RFC3339 timestamp string for `next_run` preserving fractional seconds verbatim for `POST .../skip-next`
+        /// compare-and-write (`server/internal/assistant/schedule/schedule_skip_next.go:129-131`, P0-6 #1).
+        var nextRunRaw: String? = nil
+        /// Whether the next scheduled run can be skipped (`can_skip_next`, matching Web `lib/routines.ts`).
+        var canSkipNext: Bool? = nil
+        /// ISO timestamp of the currently skipped next run (`skip_next_at`), if scheduled to skip.
+        var skipNextAt: String? = nil
+        /// Cancellation token for an active skip-next (`skip_next_token`).
+        var skipNextToken: String? = nil
+        /// Optional user tags on a scheduled task (`tags`), backward-compatible with older hubs.
+        var tags: [String]? = nil
         /// Read-only (#8045): the kinds of task this task's own runs start without the plan card. Only the owner adds to it,
         /// on one of its runs' cards; the editor shows it and removes kinds (`revokeStartGrant`), and never sends it.
         var startGrant: StartGrant?
@@ -3377,6 +3393,7 @@ nonisolated struct APIClient: Sendable {
             case lastStatus = "last_status", lastPhase = "last_phase", lastPhaseAt = "last_phase_at", lastError = "last_error"
             case runMachineID = "run_machine_id", runSessionID = "run_session_id"
             case cron, cronText = "cron_text", nextRuns = "next_runs"
+            case canSkipNext = "can_skip_next", skipNextAt = "skip_next_at", skipNextToken = "skip_next_token", tags
         }
         /// Push When Done is Only Its Alerts: a run's answer is not pushed, only what it sends with notify_user.
         var pushesOnlyAsked: Bool { push == Self.pushAsked }
@@ -3439,6 +3456,11 @@ nonisolated struct APIClient: Sendable {
             lastRun = date(.lastRun); lastSessionID = text(.lastSessionID); lastStatus = text(.lastStatus)
             lastPhase = text(.lastPhase); lastPhaseAt = date(.lastPhaseAt); lastError = text(.lastError)
             nextRun = date(.nextRun)
+            nextRunRaw = text(.nextRun)
+            canSkipNext = try? c.decodeIfPresent(Bool.self, forKey: .canSkipNext)
+            skipNextAt = text(.skipNextAt)
+            skipNextToken = text(.skipNextToken)
+            tags = try? c.decodeIfPresent([String].self, forKey: .tags)
             runMachineID = text(.runMachineID); runSessionID = text(.runSessionID)
             startGrant = (try? c.decodeIfPresent(StartGrant.self, forKey: .startGrant)) ?? nil
         }
@@ -3464,6 +3486,9 @@ nonisolated struct APIClient: Sendable {
                 }
             }
             try c.encodeIfPresent(inbox, forKey: .inbox)
+            if let tags {
+                try c.encode(tags, forKey: .tags)
+            }
             if includesModelSettings {
                 try c.encode(launcher ?? "", forKey: .launcher)
                 try c.encode(effort ?? "", forKey: .effort)
@@ -3520,6 +3545,20 @@ nonisolated struct APIClient: Sendable {
         return try JSON.decoder.decode(TaskBody.self, from: data).task
     }
     func deleteTask(_ id: String) async throws { try await delete("/api/v1/assistant/tasks/\(id)") }
+
+    /// Skips the next scheduled run of a routine (`POST /api/v1/assistant/tasks/{id}/skip-next`, matching Web `Routines.tsx`).
+    func skipNextTask(_ id: String, at: String) async throws -> ScheduledTask {
+        struct Body: Encodable { var at: String }
+        let data = try await request("POST", "/api/v1/assistant/tasks/\(Self.kbID(id))/skip-next", body: Body(at: at))
+        return try JSON.decoder.decode(TaskBody.self, from: data).task
+    }
+
+    /// Cancels a pending skip-next on a routine (`DELETE /api/v1/assistant/tasks/{id}/skip-next?at=...&token=...`).
+    func cancelSkipNextTask(_ id: String, at: String, token: String) async throws -> ScheduledTask {
+        let data = try await request("DELETE", "/api/v1/assistant/tasks/\(Self.kbID(id))/skip-next",
+                                     query: ["at": at, "token": token])
+        return try JSON.decoder.decode(TaskBody.self, from: data).task
+    }
 
     /// Hot-swaps the active role of a running role-orchestration pipeline (`POST /api/v1/tasks/{id}/pipeline/hot-swap`,
     /// falling back to the legacy `/todos/{id}/pipeline/hot-swap` twin only via `TaskRouteFallback.twinWrite`).

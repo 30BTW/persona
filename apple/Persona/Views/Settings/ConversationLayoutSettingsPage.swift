@@ -5,6 +5,7 @@ import SwiftUI
 
 struct ConversationLayoutSettingsPage: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var widthClass
     @State private var showRecommendationSheet = false
     @State private var showTimelineSheet = false
     @State private var undoNotice: String?
@@ -59,6 +60,18 @@ struct ConversationLayoutSettingsPage: View {
                     LabeledContent("Hub", value: model.groupName(hub.group))
                 }
                 LayoutScopeNote()
+                if UIDevice.current.userInterfaceIdiom == .phone && widthClass == .regular {
+                    Label {
+                        Text("Unfolded wide display active: multi-column views and expanded composer adapt automatically while compact layout controls apply when folded.")
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        ThemedIcon(Theme.Icon.info)
+                            .foregroundStyle(Theme.accent)
+                    }
+                    .accessibilityIdentifier("layout-duo-scope-note")
+                }
             }
             Section("Conversation [Interface Layout]") {
                 group(.header)

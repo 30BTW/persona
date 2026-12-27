@@ -1473,6 +1473,14 @@ struct ModeChip: View {
     /// to VoiceOver (`SessionModeBar.effortSpoken`).
     var mark: Ultracode.Mark? = nil
     var effortChange: SessionModes.EffortChange? = nil
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var foregroundInk: Color {
+        if known {
+            return tint == .secondary ? ComposerModelLabel.resolvedPrimaryInk(for: colorScheme) : tint
+        }
+        return ComposerModelLabel.resolvedSecondaryInk(for: colorScheme)
+    }
 
     var body: some View {
         HStack(spacing: Theme.Space.xs) {
@@ -1482,16 +1490,18 @@ struct ModeChip: View {
                 UltracodeMark(font: Theme.Font.labelStrong, spoken: nil).transition(.opacity)
             }
             if let effortChange {
-                ThemedIcon(effortChange.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+                ThemedIcon(effortChange.symbol)
+                    .foregroundStyle(ComposerModelLabel.resolvedSecondaryInk(for: colorScheme))
+                    .accessibilityHidden(true)
             }
             ThemedIcon(Theme.Icon.choices).font(Theme.Font.labelHeavy).imageScale(.small).opacity(0.6)
         }
         .animation(UltracodeMark.motion, value: mark)
         .font(Theme.Font.labelMedium)
-        .foregroundStyle(known ? (tint == .secondary ? Color.primary : tint) : Color.secondary)
+        .foregroundStyle(foregroundInk)
         .padding(.horizontal, Theme.Space.m)
         .padding(.vertical, Theme.Space.sm)
-        .background((known && tint != .secondary ? tint : Color.primary).opacity(known && tint != .secondary ? 0.12 : 0.06), in: .capsule)
+        .background((known && tint != .secondary ? tint : foregroundInk).opacity(known && tint != .secondary ? 0.12 : 0.08), in: .capsule)
         .contentShape(.capsule)
     }
 }

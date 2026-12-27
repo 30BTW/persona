@@ -193,12 +193,24 @@ struct UsageAccountBlock: View {
     var now: Date
     /// How many accounts in this provider card carry a `use` reading; a lone standby account stays quiet.
     var accountsWithUse: Int = 0
+    #if os(iOS)
+    private var prefs: UsageDisplayPreferences { .shared }
+    @State private var renaming = false
+    @State private var aliasDraft = ""
+    #endif
 
     var body: some View {
         #if DEBUG || PERF_SIGNPOST
         let _ = PerfTrace.body("UsageAccountBlock")
         #endif
         let a = account
+        #if os(iOS)
+        let title = prefs.displayName(for: a)
+        let hasAlias = !(prefs.aliases[a.id]?.isEmpty ?? true)
+        #else
+        let title = a.name
+        let hasAlias = false
+        #endif
         let from = UsageWindows.sourceNames(a)
         let plan = UsageWindows.planNote(a)
         let problem = UsageWindows.problemText(a)
@@ -206,7 +218,10 @@ struct UsageAccountBlock: View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
-                    Text(a.name).font(Theme.Font.secondaryStrong).foregroundStyle(Color.primary).lineLimit(1)
+                    Text(title).font(Theme.Font.secondaryStrong).foregroundStyle(Color.primary).lineLimit(1)
+                    if hasAlias {
+                        Text(a.name).font(Theme.Font.label).foregroundStyle(.tertiary).lineLimit(1)
+                    }
                     Spacer(minLength: Theme.Space.s)
                     Text(UsageWindows.ageLabel(a, now: now)).font(Theme.Font.label.monospacedDigit())
                         .foregroundStyle(Color.secondary).lineLimit(1)
@@ -223,10 +238,34 @@ struct UsageAccountBlock: View {
                     Text(problem).font(Theme.Font.label).foregroundStyle(Theme.cautionText).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            ForEach(UsageWindows.cardWindows(a), id: \.key) { w in UsageWindowRow(name: a.name, window: w, stale: a.stale, now: now) }
+            ForEach(UsageWindows.cardWindows(a), id: \.key) { w in UsageWindowRow(name: title, window: w, stale: a.stale, now: now) }
         }
         .opacity(a.stale ? 0.6 : 1)
         .accessibilityElement(children: .contain)
+        #if os(iOS)
+        .contextMenu {
+            Button {
+                aliasDraft = prefs.aliases[a.id] ?? a.name
+                renaming = true
+            } label: {
+                Label("Rename Alias…", systemImage: Theme.Icon.edit)
+            }
+            if hasAlias {
+                Button(role: .destructive) {
+                    prefs.setAlias("", for: a.id)
+                } label: {
+                    Label("Reset Alias", systemImage: Theme.Icon.undo)
+                }
+            }
+        }
+        .alert("Account Alias", isPresented: $renaming) {
+            TextField(a.name, text: $aliasDraft)
+            Button("Save") { prefs.setAlias(aliasDraft, for: a.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Shown on this device for \(a.name). Leave blank to restore the original name.")
+        }
+        #endif
     }
 
     /// The note for VoiceOver: the plan, then where the numbers came from, as one sentence.
@@ -277,7 +316,15 @@ struct UsageWindowRow: View {
     var body: some View {
         let w = window
         let pace = UsageWindows.pace(w, stale: stale, now: now)
-        let used = UsageWindows.percentText(w.usedPercent)
+        #if os(iOS)
+        let showRemaining = UsageDisplayPreferences.shared.showRemaining
+        #else
+        let showRemaining = false
+        #endif
+        let shownPercent = showRemaining ? UsageWindows.remainingPercent(w.usedPercent) : w.usedPercent
+        let valueText = showRemaining
+            ? String(localized: "\(UsageWindows.percentText(shownPercent)) left")
+            : UsageWindows.percentText(w.usedPercent)
         let reset = UsageWindows.resetLabel(w.resetsAt, now: now)
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
             if let m = w.model {
@@ -286,7 +333,7 @@ struct UsageWindowRow: View {
             HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
                 Text(w.label).font(Theme.Font.label).foregroundStyle(Color.secondary).lineLimit(1)
                     .scaledFrame(width: Theme.Size.wellXS, alignment: .leading)
-                Text(used).font(Theme.Font.labelStrong.monospacedDigit())
+                Text(valueText).font(Theme.Font.labelStrong.monospacedDigit())
                     .foregroundStyle(UsageWindows.isWarn(w.usedPercent) ? Theme.cautionText : Color.primary).lineLimit(1)
                 if let pace, pace.state != .on {
                     Text(UsageWindows.paceLabel(pace.state)).font(Theme.Font.label)
@@ -298,7 +345,7 @@ struct UsageWindowRow: View {
             UsageMeter(used: w.usedPercent, expected: pace?.expected, tall: true, protect: w.protectPercent)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([name, w.label, w.model, String(localized: "\(used) used"), w.protectPercent.map { String(localized: "Protect \(Int($0.rounded()))%") }, pace.flatMap { $0.state == .on ? nil : UsageWindows.paceLabel($0.state) }, reset]
+        .accessibilityLabel([name, w.label, w.model, showRemaining ? valueText : String(localized: "\(valueText) used"), w.protectPercent.map { String(localized: "Protect \(Int($0.rounded()))%") }, pace.flatMap { $0.state == .on ? nil : UsageWindows.paceLabel($0.state) }, reset]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: String(localized: ", ", comment: "Separator between the parts of a VoiceOver label")))
     }
 }
@@ -401,13 +448,26 @@ struct UsageWindowsCard: View {
                 UsageAccountsList(accounts: store.accounts, hidden: filter.hidden)
             }
             .accessibilityIdentifier("machines.usage")
+            #if os(iOS)
+            .onAppear { UsageDisplayPreferences.shared.ensureLoaded() }
+            #endif
         }
     }
 
     private func filterMenu(_ live: [UsageAccount]) -> some View {
         Menu {
-            ForEach(UsageWindows.providers(live), id: \.self) { p in
-                Toggle(UsageWindows.providerTitle(p), isOn: Binding(get: { !filter.hidden.contains(p) }, set: { filter.setShown($0, provider: p) }))
+            #if os(iOS)
+            Section("Display") {
+                Toggle("Show Remaining %", isOn: Binding(
+                    get: { UsageDisplayPreferences.shared.showRemaining },
+                    set: { UsageDisplayPreferences.shared.showRemaining = $0 }
+                ))
+            }
+            #endif
+            Section("Providers") {
+                ForEach(UsageWindows.providers(live), id: \.self) { p in
+                    Toggle(UsageWindows.providerTitle(p), isOn: Binding(get: { !filter.hidden.contains(p) }, set: { filter.setShown($0, provider: p) }))
+                }
             }
         } label: {
             ThemedIcon(filter.hidden.isEmpty ? Theme.Icon.filter : Theme.Icon.filterActive)

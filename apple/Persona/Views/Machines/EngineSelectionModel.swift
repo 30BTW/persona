@@ -19,6 +19,10 @@ import Observation
     }
 
     var selected: MachineEngine
+    /// Multi-host editing state when the hub supports host sets (`machine.engineHosts != nil`, matching Web).
+    var multiMode: Bool
+    var selectedHosts: Set<String>
+    var defaultHost: String
     private(set) var saving = false
     private(set) var error: String?
     private var edited = false
@@ -29,6 +33,11 @@ import Observation
 
     init(machine: Machine, pairing: Bool, deps: Deps) {
         selected = Self.initialChoice(machine, pairing: pairing)
+        multiMode = !pairing && machine.isEngineSet
+        selectedHosts = Set(machine.engineHosts ?? MachineEngine.hosts(of: Self.initialChoice(machine, pairing: pairing)))
+        defaultHost = machine.engineSetDefault.isEmpty
+            ? MachineEngine.defaultHost(of: Self.initialChoice(machine, pairing: pairing))
+            : machine.engineSetDefault
         self.machine = machine
         self.pairing = pairing
         self.deps = deps
@@ -140,6 +149,97 @@ import Observation
         }
     }
 
+    /// Whether this machine supports editing a multi-host engine set directly on iOS (hub reports `engine_hosts`).
+    static func supportsMultiHost(_ machine: Machine, pairing: Bool) -> Bool {
+        !pairing && machine.engineHosts != nil
+    }
+
+    /// Individual concrete host engines selectable in multi-host mode (excludes compound `herdr-both` and `none`).
+    static func multiHostOptions(_ machine: Machine) -> [DetectedEngine] {
+        let base = machine.engines.isEmpty
+            ? MachineEngine.allCases.map { DetectedEngine(id: $0.rawValue, name: $0.name, available: false) }
+            : machine.engines
+        return base.filter { $0.id != MachineEngine.herdrBoth.rawValue && $0.id != MachineEngine.noEngine.rawValue }
+    }
+
+    func setMultiMode(_ on: Bool) {
+        multiMode = on
+        edited = true
+        error = nil
+        if on && selectedHosts.isEmpty && selected != .noEngine {
+            let hosts = MachineEngine.hosts(of: selected)
+            selectedHosts = Set(hosts)
+            defaultHost = MachineEngine.defaultHost(of: selected)
+        }
+    }
+
+    func toggleHost(_ id: String) {
+        edited = true
+        error = nil
+        if selectedHosts.contains(id) {
+            selectedHosts.remove(id)
+            if defaultHost == id {
+                defaultHost = selectedHosts.sorted().first ?? ""
+            }
+        } else {
+            selectedHosts.insert(id)
+            if defaultHost.isEmpty || !selectedHosts.contains(defaultHost) {
+                defaultHost = id
+            }
+        }
+    }
+
+    func setDefaultHost(_ id: String) {
+        guard selectedHosts.contains(id) else { return }
+        defaultHost = id
+        edited = true
+        error = nil
+    }
+
+    func canSaveMultiHost(on machine: Machine) -> Bool {
+        let currentHosts = Set(machine.engineHosts ?? [])
+        let currentDefault = currentHosts.isEmpty ? "" : machine.engineSetDefault
+        let effectiveDefault = selectedHosts.isEmpty ? "" : (selectedHosts.contains(defaultHost) ? defaultHost : (selectedHosts.sorted().first ?? ""))
+        return selectedHosts != currentHosts || effectiveDefault != currentDefault
+    }
+
+    /// Ordered host list matching the machine's detected order (with any extra hosts sorted after).
+    func orderedSelectedHosts(on machine: Machine) -> [String] {
+        let order = Self.multiHostOptions(machine).map(\.id)
+        let known = order.filter { selectedHosts.contains($0) }
+        let extra = selectedHosts.filter { !order.contains($0) }.sorted()
+        return known + extra
+    }
+
+    func saveMultiHost(machineID: String) async -> Bool {
+        guard !saving, canSaveMultiHost(on: machine) else { return false }
+        saving = true
+        error = nil
+        defer { saving = false }
+        let hosts = orderedSelectedHosts(on: machine)
+        let chosenDefault = hosts.contains(defaultHost) ? defaultHost : (hosts.first ?? "")
+        do {
+            guard let api = deps.api() else { throw APIError(status: 0, message: String(localized: "Not connected to the hub yet")) }
+            let saved: Machine = if hosts.isEmpty {
+                try await api.setEngine(machine: machineID, engine: .noEngine)
+            } else {
+                try await api.setEngineHosts(machine: machineID, hosts: hosts, default: chosenDefault)
+            }
+            deps.updated(saved)
+            machine = saved
+            selected = Self.initialChoice(saved, pairing: false)
+            selectedHosts = Set(saved.engineHosts ?? hosts)
+            defaultHost = saved.engineSetDefault
+            multiMode = saved.isEngineSet
+            edited = false
+            return true
+        } catch {
+            self.error = error.shown.map { String(localized: "Couldn't save: \($0) [Image Viewer fcc6eb]") }
+                ?? String(localized: "Couldn't save: can't reach the hub, nothing was saved")
+            return false
+        }
+    }
+
     func choose(_ engine: MachineEngine) {
         selected = engine
         edited = true
@@ -151,6 +251,9 @@ import Observation
         self.machine = machine
         guard !edited && !saving else { return }
         selected = Self.initialChoice(machine, pairing: pairing)
+        multiMode = !pairing && machine.isEngineSet
+        selectedHosts = Set(machine.engineHosts ?? MachineEngine.hosts(of: selected))
+        defaultHost = machine.engineSetDefault.isEmpty ? MachineEngine.defaultHost(of: selected) : machine.engineSetDefault
     }
 
     func save(machineID: String) async -> Bool {

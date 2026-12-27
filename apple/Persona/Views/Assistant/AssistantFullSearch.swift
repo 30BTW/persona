@@ -10,7 +10,16 @@ import PersonaWire
 struct AssistantFullSearch: View {
     /// What it looks through.
     enum Scope: Hashable {
-        case chats, agents
+        case chats, agents, places
+    }
+
+    struct QuickPlace: Identifiable {
+        let id: String
+        let title: String
+        let subtitle: String
+        let symbol: String
+        let tint: Color
+        let page: ShellPage
     }
 
     var open: (SessionKey) -> Void
@@ -18,6 +27,10 @@ struct AssistantFullSearch: View {
     /// Not `openAgent`: a stored property's name stays in the Release binary, and that is a DEBUG launch switch
     /// (scripts/test/test_apple_release_switch_names.py, #8306).
     var onOpenAgent: ((SessionKey) -> Void)? = nil
+    /// Opens a sidebar place/page or domain space directly from Quick Switcher (`⌘K`).
+    var onOpenPlace: ((ShellPage) -> Void)? = nil
+    /// Opens Settings after dismissing the full-screen search cover to avoid `.fullScreenCover` transition races (P0-8 #1).
+    var onOpenSettings: (() -> Void)? = nil
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -35,9 +48,13 @@ struct AssistantFullSearch: View {
     }
 
     /// `query`: words to start with (the To-dos list's "Search Chats for …"); none from anywhere else.
-    init(scope: Scope = .chats, query: String = "", open: @escaping (SessionKey) -> Void, onOpenAgent: ((SessionKey) -> Void)? = nil) {
+    init(scope: Scope = .chats, query: String = "", open: @escaping (SessionKey) -> Void,
+         onOpenAgent: ((SessionKey) -> Void)? = nil, onOpenPlace: ((ShellPage) -> Void)? = nil,
+         onOpenSettings: (() -> Void)? = nil) {
         self.open = open
         self.onOpenAgent = onOpenAgent
+        self.onOpenPlace = onOpenPlace
+        self.onOpenSettings = onOpenSettings
         _scope = State(initialValue: onOpenAgent == nil ? .chats : scope)
         _query = State(initialValue: query)
     }
@@ -83,8 +100,54 @@ struct AssistantFullSearch: View {
     /// How many Agents it lists at most: the latest, a screen or two.
     nonisolated private static let agentsShown = 50
 
+    /// Pages, domain spaces, and settings matching the query for Web `⌘K`-style quick jumping.
+    private var placeHits: [QuickPlace] {
+        var items: [QuickPlace] = [
+            QuickPlace(id: "main", title: String(localized: "Main Chat"), subtitle: String(localized: "Assistant"),
+                       symbol: Theme.Icon.home, tint: Theme.accent, page: .conversation),
+            QuickPlace(id: "overview", title: String(localized: "Overview [Sidebar]", defaultValue: "Overview", comment: "Quick switcher entry for Overview"),
+                       subtitle: String(localized: "Daily briefing"), symbol: Theme.Icon.overview, tint: Theme.Hue.blue, page: .overview),
+            QuickPlace(id: "inbox", title: String(localized: "Inbox"), subtitle: String(localized: "Messages and triage"),
+                       symbol: Theme.Icon.inbox, tint: Theme.Hue.blue, page: .inbox),
+            QuickPlace(id: "todos", title: String(localized: "Tasks [Tasks Kernel]"), subtitle: String(localized: "Tasks and blockers"),
+                       symbol: Theme.Icon.goal, tint: Theme.Hue.purple, page: .todos),
+            QuickPlace(id: "routines", title: String(localized: "Scheduled Tasks"), subtitle: String(localized: "Recurring jobs"),
+                       symbol: Theme.Icon.schedule, tint: Theme.Hue.orange, page: .routines),
+            QuickPlace(id: "knowledge", title: String(localized: "Knowledge"), subtitle: String(localized: "Projects, people, notes"),
+                       symbol: Theme.Icon.knowledge, tint: Theme.Hue.teal, page: .knowledge),
+        ]
+        if model.showsHealthDestination {
+            items.append(QuickPlace(id: "health", title: String(localized: "Health"), subtitle: String(localized: "Health and reports"),
+                                    symbol: Theme.Icon.health, tint: Theme.Hue.pink, page: .health))
+        }
+        items.append(contentsOf: [
+            QuickPlace(id: "resources", title: String(localized: "Resources"), subtitle: String(localized: "Computers and quota"),
+                       symbol: Theme.Icon.machines, tint: Theme.Hue.indigo, page: .machines),
+            QuickPlace(id: "new-chat", title: String(localized: "New Chat [Quick Actions ea4b29]"), subtitle: String(localized: "Start a fresh conversation"),
+                       symbol: Theme.Icon.compose, tint: Theme.accent, page: .newConversation),
+        ])
+        for space in SpaceStore.shared.sidebar {
+            items.append(QuickPlace(id: "space-\(space.id)", title: space.name, subtitle: String(localized: "Space"),
+                                    symbol: Theme.Icon.folder, tint: Theme.Hue.teal, page: .space(space.id)))
+        }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return items }
+        let opts: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
+        return items.filter { $0.title.range(of: q, options: opts) != nil || $0.subtitle.range(of: q, options: opts) != nil }
+    }
+
+    private var showsSettingsQuickRow: Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return true }
+        let title = String(localized: "Settings")
+        let subtitle = String(localized: "Preferences, models, devices")
+        let opts: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
+        return title.range(of: q, options: opts) != nil || subtitle.range(of: q, options: opts) != nil
+    }
+
     var body: some View {
         let agents = scope == .agents ? agentHits : []
+        let places = scope == .places ? placeHits : []
         List {
             switch scope {
             case .chats:
@@ -103,14 +166,29 @@ struct AssistantFullSearch: View {
                 }
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
+            case .places:
+                Section {
+                    ForEach(places) { placeRow($0) }
+                    settingsQuickRow
+                } header: {
+                    heading(String(localized: "Pages & Spaces"))
+                }
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .contentMargins(.bottom, Theme.Size.box64, for: .scrollContent)
         .scrollDismissesKeyboard(.interactively)
         .accessibilityIdentifier("full-search") // the list's own: on the whole page it named the bar's field and × too
         .overlay {
-            if !query.isEmpty, scope == .chats ? hits.isEmpty : agents.isEmpty {
+            let empty = switch scope {
+            case .chats: hits.isEmpty
+            case .agents: agents.isEmpty
+            case .places: places.isEmpty && !showsSettingsQuickRow
+            }
+            if !query.isEmpty, empty {
                 VStack(spacing: Theme.Space.sm) {
                     ThemedIcon(Theme.Icon.search).font(Theme.Font.title).foregroundStyle(.tertiary)
                     Text("No Results for “\(query)”").font(Theme.Font.secondary).foregroundStyle(.secondary)
@@ -121,7 +199,13 @@ struct AssistantFullSearch: View {
         .safeAreaInset(edge: .top, spacing: 0) { if onOpenAgent != nil { scopes } }
         .readsVerticalBarEdge($barEdge)
         // At the foot, over the keyboard (the inset rides on it), as ChatGPT's.
-        .safeAreaInset(edge: .bottom, spacing: 0) { bar }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                bar
+            }
+            .background(Theme.pageBackground)
+        }
         .background(Theme.pageBackground.ignoresSafeArea())
         .onAppear { focused = true }
         .onChange(of: chatQuery, initial: true) { _, q in
@@ -136,7 +220,12 @@ struct AssistantFullSearch: View {
         HStack(spacing: Theme.Space.m) {
             HStack(spacing: Theme.Space.s) {
                 ThemedIcon(Theme.Icon.search).foregroundStyle(.secondary)
-                TextField(scope == .chats ? String(localized: "Search Chats [Assistant Sidebar 55c9e4]") : String(localized: "Search Agents [Full Search]"), text: $query)
+                let placeholder = switch scope {
+                case .chats: String(localized: "Search Chats [Assistant Sidebar 55c9e4]")
+                case .agents: String(localized: "Search Agents [Full Search]")
+                case .places: String(localized: "Jump to Page or Space…")
+                }
+                TextField(placeholder, text: $query)
                     .font(Theme.Font.body)
                     .focused($focused)
                     .submitLabel(.search)
@@ -166,19 +255,90 @@ struct AssistantFullSearch: View {
             .accessibilityIdentifier("full-search-close")
         }
         .padding(.horizontal, Theme.Space.l)
-        .padding(.vertical, Theme.Space.s)
+        .padding(.top, Theme.Space.s)
+        .padding(.bottom, Theme.Space.m)
+        .background {
+            LinearGradient(
+                colors: [Theme.pageBackground.opacity(0), Theme.pageBackground.opacity(0.95), Theme.pageBackground],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea(edges: .bottom)
+        }
     }
 
-    /// Chats | Agents, the scope's segments.
+    /// Chats | Agents | Pages, the scope's segments.
     private var scopes: some View {
-        SegmentedChoice(String(localized: "Search In [Full Search]"), [(value: Scope.chats, label: String(localized: "Chats")),
-                                                                         (value: Scope.agents, label: String(localized: "Agents"))],
-                        selection: $scope)
+        var options: [(value: Scope, label: String)] = [
+            (value: Scope.chats, label: String(localized: "Chats")),
+            (value: Scope.agents, label: String(localized: "Agents")),
+        ]
+        if onOpenPlace != nil {
+            options.append((value: Scope.places, label: String(localized: "Pages")))
+        }
+        return SegmentedChoice(String(localized: "Search In [Full Search]"), options, selection: $scope)
             .accessibilityIdentifier("full-search-scope")
             .padding(.horizontal, Theme.Space.l)
             .padding(.vertical, Theme.Space.s)
             // Under side bars nothing is above it: off the display's edge, as the sidebar's columns there (#4853).
             .padding(.top, barEdge == nil ? Theme.Space.flush : Theme.Space.s)
+    }
+
+    private func placeRow(_ item: QuickPlace) -> some View {
+        Button {
+            Haptics.tap()
+            onOpenPlace?(item.page)
+        } label: {
+            HStack(spacing: Theme.Space.m) {
+                ThemedIcon(item.symbol)
+                    .font(Theme.Font.body)
+                    .foregroundStyle(item.tint)
+                    .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
+                    .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Theme.Fill.well))
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    Text(item.title).font(Theme.Font.body).foregroundStyle(Color.primary).lineLimit(1)
+                    Text(item.subtitle).font(Theme.Font.secondary).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("full-search-place-\(item.id)")
+    }
+
+    @ViewBuilder private var settingsQuickRow: some View {
+        let title = String(localized: "Settings")
+        if showsSettingsQuickRow {
+            Button(action: openSettings) {
+                HStack(spacing: Theme.Space.m) {
+                    ThemedIcon(Theme.Icon.settings)
+                        .font(Theme.Font.body)
+                        .foregroundStyle(.secondary)
+                        .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
+                        .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Theme.Fill.well))
+                    VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                        Text(title).font(Theme.Font.body).foregroundStyle(Color.primary).lineLimit(1)
+                        Text(String(localized: "Preferences, models, devices")).font(Theme.Font.secondary).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("full-search-place-settings")
+        }
+    }
+
+    private func openSettings() {
+        Haptics.tap()
+        if let onOpenSettings {
+            onOpenSettings()
+        } else {
+            dismiss()
+            model.selectedTab = .settings
+        }
     }
 
     private func heading(_ text: String) -> some View {

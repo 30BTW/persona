@@ -11,15 +11,38 @@ import TaskWorkspace
 struct CoreTasksListView: View {
     let store: CoreTasksStore
     let session: TasksKernelSession
+    var selectedAddress: TaskAddress? = nil
+    @Binding var viewMode: CoreTasksViewMode
     let openDetail: (TaskAddress) -> Void
     @Binding var showCreate: Bool
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.inDuoSplitMaster) private var inSplitMaster
+    @Environment(\.duoSplitChromeActive) private var splitChromeActive
     /// The list's search (#24893): kept on this page only, never saved, gone when the page goes.
     @State private var query = ""
     @State private var searchPresented = false
-    /// List vs Direction Board when the active manager announces `module.task-workspace` (#27130).
-    /// Always defaults to `.list` so initial open never changes and never triggers an eager `/board` read.
-    @State private var viewMode: CoreTasksViewMode = .list
+    @State private var splitSearchOpen = false
+    /// Inline quick-add title (aligned with Web `TasksBasicPage.tsx` `tasks-core-quick-add`), regular width only.
+    @State private var quickTitle = ""
+    @State private var quickBusy = false
+    @State private var deletingRow: TaskSummary?
+
+    init(
+        store: CoreTasksStore,
+        session: TasksKernelSession,
+        selectedAddress: TaskAddress? = nil,
+        viewMode: Binding<CoreTasksViewMode> = .constant(.list),
+        openDetail: @escaping (TaskAddress) -> Void,
+        showCreate: Binding<Bool>
+    ) {
+        self.store = store
+        self.session = session
+        self.selectedAddress = selectedAddress
+        self._viewMode = viewMode
+        self.openDetail = openDetail
+        self._showCreate = showCreate
+    }
 
     private var layout: SecondaryLayout<TaskBoardPlacement> { SecondaryLayout(model.hub) }
     private var activeQuery: String {
@@ -71,11 +94,55 @@ struct CoreTasksListView: View {
                     showCreate: $showCreate
                 )
             } else {
+                if splitChromeActive {
+                    DuoSplitMasterHeader(surfaceColor: Theme.groupedPage) {
+                        Text(String(localized: "Tasks [Tasks Kernel]"))
+                            .font(Theme.Font.title)
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                    } trailing: {
+                        if layout.choice(.find) != .hidden {
+                            DuoGlassCircleButton(
+                                symbol: Theme.Icon.search,
+                                label: String(localized: "Search Tasks [Tasks Kernel]"),
+                                id: "tasksKernel.core.split.search",
+                                tint: (splitSearchOpen || !query.isEmpty) ? Theme.accent : .primary
+                            ) {
+                                withAnimation(Theme.Motion.state) {
+                                    splitSearchOpen.toggle()
+                                    if !splitSearchOpen { query = "" }
+                                }
+                            }
+                        }
+                        if session.canWriteCore {
+                            DuoGlassCircleButton(
+                                symbol: Theme.Icon.add,
+                                label: String(localized: "New Task [Tasks Kernel]"),
+                                id: "tasksKernel.core.toolbar.add"
+                            ) {
+                                showCreate = true
+                            }
+                        }
+                    }
+                    if splitSearchOpen || !query.isEmpty {
+                        DuoColumnSearchField(
+                            prompt: String(localized: "Search Tasks [Tasks Kernel]"),
+                            text: $query
+                        ) {
+                            withAnimation(Theme.Motion.state) { splitSearchOpen = false }
+                        }
+                    }
+                }
                 CoreTasksFilterStrip(store: store)
-                    .padding(.horizontal, Theme.Space.page)
-                    .padding(.vertical, Theme.Space.s)
+                    .padding(.horizontal, inSplitMaster ? Theme.Space.s : Theme.Space.page)
+                    .padding(.vertical, splitChromeActive ? Theme.Space.xs : Theme.Space.s)
 
                 searchableContent
+            }
+        }
+        .background {
+            if splitChromeActive {
+                Theme.groupedPage.ignoresSafeArea()
             }
         }
         .pageToolbar {
@@ -122,20 +189,24 @@ struct CoreTasksListView: View {
     @ViewBuilder
     private var searchableContent: some View {
         let prompt = String(localized: "Search Tasks [Tasks Kernel]")
-        switch layout.choice(.find) {
-        case .hidden: content
-        case .more:
-            // The field sits behind the toolbar command until requested.
+        if splitChromeActive {
             content
-                .safeAreaInset(edge: .top, spacing: Theme.Space.flush) {
-                    if searchPresented {
-                        TextField(prompt, text: $query)
-                            .textFieldStyle(.roundedBorder)
-                            .padding(.horizontal, Theme.Space.page)
+        } else {
+            switch layout.choice(.find) {
+            case .hidden: content
+            case .more:
+                // The field sits behind the toolbar command until requested.
+                content
+                    .safeAreaInset(edge: .top, spacing: Theme.Space.flush) {
+                        if searchPresented {
+                            TextField(prompt, text: $query)
+                                .textFieldStyle(.roundedBorder)
+                                .padding(.horizontal, Theme.Space.page)
+                        }
                     }
-                }
-        default:
-            content.pageSearchable(text: $query, placement: TodoListView.searchPlacement, prompt: prompt)
+            default:
+                content.pageSearchable(text: $query, placement: TodoListView.searchPlacement, prompt: prompt)
+            }
         }
     }
 
@@ -255,6 +326,33 @@ struct CoreTasksListView: View {
                 }
             }
 
+            if horizontalSizeClass == .regular && session.canWriteCore && store.filter != .closed && words.isEmpty {
+                Section {
+                    HStack(spacing: Theme.Space.s) {
+                        ThemedIcon(Theme.Icon.add)
+                            .font(Theme.Font.secondaryStrong)
+                            .foregroundStyle(Theme.accent)
+                        TextField(String(localized: "Quick add task…"), text: $quickTitle)
+                            .font(Theme.Font.body)
+                            .submitLabel(.done)
+                            .disabled(quickBusy)
+                            .onSubmit { Task { await submitQuickAdd() } }
+                            .accessibilityIdentifier("tasksKernel.core.quickAdd")
+                        if quickBusy {
+                            ProgressView()
+                        } else if !quickTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Button(String(localized: "Add")) {
+                                Task { await submitQuickAdd() }
+                            }
+                            .font(Theme.Font.captionStrong)
+                            .foregroundStyle(Theme.accent)
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .themedRow()
+                }
+            }
+
             if rows.isEmpty, !words.isEmpty {
                 Section {
                     searchEmptyState(words: words, loaded: localSearch ? list.rows.count : nil, canLoadMore: list.canLoadMore)
@@ -281,9 +379,54 @@ struct CoreTasksListView: View {
             } else {
                 Section {
                     ForEach(rows, id: \.taskAddress) { row in
+                        let isSelected = inSplitMaster && selectedAddress == row.taskAddress
+                        let isDone = TasksKernelFormat.isTerminal(row.phase)
+                        let writable = session.canWriteCoreTask(at: row.taskAddress)
+                        let isRegular = horizontalSizeClass == .regular
                         taskRow(row, placement: layout.choice(.openDetail) ?? .pinned)
-                        .themedRow()
-                        .accessibilityIdentifier("tasksKernel.core.row.\(row.id.rawValue)")
+                            .themedRow()
+                            .listRowBackground(isSelected ? Theme.accent.opacity(0.12) : nil)
+                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                if isRegular && writable {
+                                    Button {
+                                        Task { await quickToggleDone(row, done: !isDone) }
+                                    } label: {
+                                        Label(isDone ? String(localized: "Reopen") : String(localized: "Complete"),
+                                              systemImage: isDone ? Theme.Icon.reload : Theme.Icon.done)
+                                    }
+                                    .tint(isDone ? Theme.Hue.blue : Theme.positive)
+                                }
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                if isRegular && writable {
+                                    Button(role: .destructive) {
+                                        deletingRow = row
+                                    } label: {
+                                        Label(String(localized: "Delete"), systemImage: Theme.Icon.delete)
+                                    }
+                                }
+                            }
+                            .contextMenu {
+                                if isRegular {
+                                    Button { openDetail(row.taskAddress) } label: {
+                                        Label(String(localized: "Open Task [Tasks Kernel]"), systemImage: Theme.Icon.open)
+                                    }
+                                    if writable {
+                                        Button {
+                                            Task { await quickToggleDone(row, done: !isDone) }
+                                        } label: {
+                                            Label(isDone ? String(localized: "Reopen") : String(localized: "Complete"),
+                                                  systemImage: isDone ? Theme.Icon.reload : Theme.Icon.done)
+                                        }
+                                        Button(role: .destructive) {
+                                            deletingRow = row
+                                        } label: {
+                                            Label(String(localized: "Delete"), systemImage: Theme.Icon.delete)
+                                        }
+                                    }
+                                }
+                            }
+                            .accessibilityIdentifier("tasksKernel.core.row.\(row.id.rawValue)")
                     }
                 } footer: {
                     if localSearch {
@@ -306,13 +449,35 @@ struct CoreTasksListView: View {
         .themedPage()
         .contentMargins(.top, Theme.Space.xs, for: .scrollContent)
         .refreshable { await store.send(.refresh) }
+        .accessibleConfirmationDialog(
+            String(localized: "Delete Task [Tasks Kernel]"),
+            isPresented: Binding(get: { deletingRow != nil }, set: { if !$0 { deletingRow = nil } }),
+            titleVisibility: .visible,
+            hasCancel: true
+        ) {
+            if let target = deletingRow {
+                Button(String(localized: "Delete [Tasks Kernel]"), role: .destructive) {
+                    deletingRow = nil
+                    Task { await quickDelete(target) }
+                }
+            }
+            Button(String(localized: "Cancel [Tasks Kernel]"), role: .cancel) {
+                deletingRow = nil
+            }
+        } message: {
+            Text("Delete this task? Linked agent conversations won't be removed. [Tasks Kernel]")
+        }
         .accessibilityIdentifier("tasksKernel.core.list")
     }
 
     @ViewBuilder
     private func taskRow(_ row: TaskSummary, placement: UIPlacementVisibility) -> some View {
-        let label = CoreTaskRow(row: row, managerLabel: showManagerBadge ? session.displayName(for: row.manager) : nil,
-                                showsDisclosure: placement == .pinned)
+        let label = CoreTaskRow(
+            row: row,
+            managerLabel: showManagerBadge ? session.displayName(for: row.manager) : nil,
+            showsDisclosure: !inSplitMaster && placement == .pinned,
+            compactLayout: inSplitMaster
+        )
         let open = { Haptics.tap(); openDetail(row.taskAddress) }
         if placement == .more {
             HStack {
@@ -359,6 +524,50 @@ struct CoreTasksListView: View {
 
     private func loadMore() {
         Task { await store.send(.loadNextPage) }
+    }
+
+    private func submitQuickAdd() async {
+        let title = quickTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, !quickBusy else { return }
+        quickBusy = true
+        defer { quickBusy = false }
+        do {
+            let created = try await session.createCoreTask(title: title, notes: nil, operationID: UUID().uuidString)
+            quickTitle = ""
+            Haptics.success()
+            session.showToast(Toast(String(localized: "Task created"), style: .success))
+            if inSplitMaster { openDetail(TaskAddress(manager: created.manager, id: created.id)) }
+        } catch {
+            Haptics.error()
+            session.showToast(Toast(TasksKernelFormat.errorMessage(error), style: .error))
+        }
+    }
+
+    private func quickToggleDone(_ row: TaskSummary, done: Bool) async {
+        do {
+            let revision = try await session.captureManagerRevision(for: row.manager)
+            _ = try await session.editCoreTask(CoreTaskEdit(done: done), at: row.taskAddress, expectedRevision: revision)
+            Haptics.tap()
+            session.showToast(Toast(
+                done ? String(localized: "Task completed [Tasks Kernel]") : String(localized: "Task reopened [Tasks Kernel]"),
+                style: .success
+            ))
+        } catch {
+            Haptics.error()
+            session.showToast(Toast(TasksKernelFormat.errorMessage(error), style: .error))
+        }
+    }
+
+    private func quickDelete(_ row: TaskSummary) async {
+        do {
+            let revision = try await session.captureManagerRevision(for: row.manager)
+            try await session.deleteCoreTask(row.taskAddress, expectedRevision: revision)
+            Haptics.tap()
+            session.showToast(Toast(String(localized: "Task deleted"), style: .info))
+        } catch {
+            Haptics.error()
+            session.showToast(Toast(TasksKernelFormat.errorMessage(error), style: .error))
+        }
     }
 
     /// Nothing found: what was searched, then Clear Search; on an older hub, only the rows loaded so far (`loaded`),
@@ -475,12 +684,16 @@ private struct CoreTaskRow: View, Equatable {
     let row: TaskSummary
     let managerLabel: String?
     let showsDisclosure: Bool
+    var compactLayout: Bool = false
 
     var body: some View {
         let tone = TasksKernelFormat.phaseTone(row.phase)
         let waitText = TasksKernelFormat.waitSummary(row.wait)
         let scopeLabel = TasksKernelFormat.scopeLabel(row)
-        let updatedText = TasksKernelFormat.shortTimestamp(TasksKernelFormat.activityTimestamp(row))
+        let rawTimestamp = TasksKernelFormat.activityTimestamp(row)
+        let updatedText: String = compactLayout
+            ? (JSON.parseDate(rawTimestamp).map { WhenText.text(of: $0) } ?? TasksKernelFormat.shortTimestamp(rawTimestamp))
+            : TasksKernelFormat.shortTimestamp(rawTimestamp)
 
         HStack(alignment: .top, spacing: Theme.Space.m) {
             ThemedIcon(TasksKernelFormat.phaseSymbol(row.phase))
@@ -502,29 +715,58 @@ private struct CoreTaskRow: View, Equatable {
                         .lineLimit(2)
                 }
 
-                HStack(spacing: Theme.Space.sm) {
-                    Chip(
-                        text: TasksKernelFormat.statusTitle(row),
-                        look: .tone(tone),
-                        compact: true
-                    )
-                    if let scopeLabel {
+                if compactLayout {
+                    HStack(spacing: Theme.Space.sm) {
+                        Chip(
+                            text: TasksKernelFormat.statusTitle(row),
+                            look: .tone(tone),
+                            compact: true
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                        if let managerLabel, !managerLabel.isEmpty {
+                            Chip(text: managerLabel, symbol: Theme.Icon.person, look: .neutral, compact: true)
+                        }
+                        Spacer(minLength: Theme.Space.xs)
+                        if !updatedText.isEmpty {
+                            Text(updatedText)
+                                .font(Theme.Font.label)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+                    if let scopeLabel, !scopeLabel.isEmpty {
                         Text(scopeLabel)
                             .font(Theme.Font.label)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
-                            .layoutPriority(-1)
                     }
-                    if let managerLabel, !managerLabel.isEmpty {
-                        Chip(text: managerLabel, symbol: Theme.Icon.person, look: .neutral, compact: true)
-                    }
-                    Spacer(minLength: Theme.Space.xs)
-                    if !updatedText.isEmpty {
-                        Text(updatedText)
-                            .font(Theme.Font.label)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                } else {
+                    HStack(spacing: Theme.Space.sm) {
+                        Chip(
+                            text: TasksKernelFormat.statusTitle(row),
+                            look: .tone(tone),
+                            compact: true
+                        )
+                        if let scopeLabel {
+                            Text(scopeLabel)
+                                .font(Theme.Font.label)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .layoutPriority(-1)
+                        }
+                        if let managerLabel, !managerLabel.isEmpty {
+                            Chip(text: managerLabel, symbol: Theme.Icon.person, look: .neutral, compact: true)
+                        }
+                        Spacer(minLength: Theme.Space.xs)
+                        if !updatedText.isEmpty {
+                            Text(updatedText)
+                                .font(Theme.Font.label)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
                 }
             }

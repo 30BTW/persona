@@ -624,4 +624,65 @@ extension APIClient {
         let r: R = try await get("/api/v1/kb-search", query: ["q": q])
         return r.hits
     }
+
+    /// Project lessons learned from accepted tasks (`GET /api/v1/kb/projects/{id}/lessons`).
+    func kbProjectLessons(_ projectID: String) async throws -> KBProjectLessonsList {
+        try await get("/api/v1/kb/projects/\(Self.kbID(projectID))/lessons")
+    }
+
+    /// Updates a single project lesson's text (`PUT /api/v1/kb/projects/{id}/lessons/{lessonID}`).
+    func kbUpdateProjectLesson(projectID: String, lessonID: String, text: String) async throws -> KBProjectLessonsList {
+        struct Body: Encodable { var text: String }
+        let data = try await request("PUT", "/api/v1/kb/projects/\(Self.kbID(projectID))/lessons/\(Self.kbID(lessonID))", body: Body(text: text))
+        return try JSON.decoder.decode(KBProjectLessonsList.self, from: data)
+    }
+
+    /// Deletes a single project lesson (`DELETE /api/v1/kb/projects/{id}/lessons/{lessonID}`).
+    func kbDeleteProjectLesson(projectID: String, lessonID: String) async throws -> KBProjectLessonsList {
+        let data = try await request("DELETE", "/api/v1/kb/projects/\(Self.kbID(projectID))/lessons/\(Self.kbID(lessonID))")
+        return try JSON.decoder.decode(KBProjectLessonsList.self, from: data)
+    }
+}
+
+/// Source task reference attached to a project lesson (`sources` array in `GET /api/v1/kb/projects/{id}/lessons`).
+nonisolated struct KBProjectLessonSource: Codable, Hashable, Sendable {
+    var todoID: String
+    var title: String?
+
+    enum CodingKeys: String, CodingKey {
+        case todoID = "todo_id"
+        case title
+    }
+}
+
+/// One durable lesson Persona learned for a project (`GET /api/v1/kb/projects/{id}/lessons`).
+nonisolated struct KBProjectLesson: Codable, Identifiable, Hashable, Sendable {
+    var id: String
+    var kind: String
+    var text: String
+    var seen: Int
+    var firstSeenAt: String?
+    var lastSeenAt: String?
+    var stale: Bool
+    var edited: Bool
+    var sources: [KBProjectLessonSource]?
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, text, seen, stale, edited, sources
+        case firstSeenAt = "first_seen_at"
+        case lastSeenAt = "last_seen_at"
+    }
+}
+
+/// Response from `GET/PUT/DELETE /api/v1/kb/projects/{id}/lessons`.
+nonisolated struct KBProjectLessonsList: Codable, Hashable, Sendable {
+    var enabled: Bool
+    var lessons: [KBProjectLesson]
+}
+
+extension KBEntry {
+    /// Canonical Persona deep link to a Knowledge Base entry (`persona://kb/<kind>/<encoded-id>`).
+    nonisolated static func deepLinkURL(kind: String, id: String) -> String {
+        "persona://kb/\(kind)/\(APIClient.kbID(id))"
+    }
 }

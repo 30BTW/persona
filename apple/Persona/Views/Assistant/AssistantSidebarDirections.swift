@@ -44,6 +44,14 @@ struct AssistantSidebarDirection<Head: View>: View {
     var canMove = false
     /// The Main row in the wide sidebar is fixed above its list. Its children can scroll separately when they overflow.
     var fixedHeader: Bool
+    /// Regular-width expanded Duo / iPad sidebar tree style (aligned with Web `SidebarTree.tsx`):
+    /// leading fold chevron, `[☑] title + [💬] chat shortcut + state word` on single-agent pinned tasks, and
+    /// main-canvas navigation (no modal `.sheet`). Strictly false on compact / outer cover screens.
+    var regularTreeStyle = false
+    var activeTodoID: String? = nil
+    var activeAgentKey: SessionKey? = nil
+    var onOpenTodo: ((String, String?) -> Void)? = nil
+    var onOpenTaskAgent: ((SessionKey, String, String, String?) -> Void)? = nil
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StoredValue private var open: Bool
@@ -54,6 +62,9 @@ struct AssistantSidebarDirection<Head: View>: View {
     init(direction: DirectionTree.Direction?, id: String, name: String, isShell: Bool, openAgent: @escaping (SessionKey) -> Void,
          selected: Bool = false, selectedFill: Color = .clear, lead: SessionKey? = nil, canMove: Bool = false,
          home: Home = .pinned, openChat: ((SessionKey) -> Void)? = nil, fixedHeader: Bool = false,
+         regularTreeStyle: Bool = false, activeTodoID: String? = nil, activeAgentKey: SessionKey? = nil,
+         openTodo: ((String, String?) -> Void)? = nil,
+         openTaskAgent: ((SessionKey, String, String, String?) -> Void)? = nil,
          @ViewBuilder head: @escaping (_ drawsShade: Bool) -> Head) {
         self.direction = direction
         self.name = name
@@ -66,6 +77,11 @@ struct AssistantSidebarDirection<Head: View>: View {
         self.canMove = canMove
         self.home = home
         self.fixedHeader = fixedHeader
+        self.regularTreeStyle = regularTreeStyle
+        self.activeTodoID = activeTodoID
+        self.activeAgentKey = activeAgentKey
+        self.onOpenTodo = openTodo
+        self.onOpenTaskAgent = openTaskAgent
         self.head = head
         _open = StoredValue(wrappedValue: false, Self.foldKey(id))
     }
@@ -106,6 +122,23 @@ struct AssistantSidebarDirection<Head: View>: View {
         return (true, rows)
     }
 
+    /// Whether this direction currently holds the active main-canvas to-do or Agent chat (keeps it unfolded at regular width).
+    private func holdsActiveItem(_ direction: DirectionTree.Direction) -> Bool {
+        guard regularTreeStyle else { return false }
+        if let activeTodoID, direction.tasks.contains(where: { $0.id == activeTodoID }) { return true }
+        if let activeAgentKey {
+            for task in direction.tasks {
+                if task.agentLines().contains(where: { model.inHub($0.node.key(group: "")) == activeAgentKey }) {
+                    return true
+                }
+            }
+            if direction.sessions.contains(where: { model.inHub($0.key(group: "")) == activeAgentKey }) {
+                return true
+            }
+        }
+        return false
+    }
+
     var body: some View {
         let pinnedState = home == .pinned ? direction.map(pinnedFilingState) : nil
         let discloses: Bool = {
@@ -114,21 +147,47 @@ struct AssistantSidebarDirection<Head: View>: View {
             }
             return direction != nil
         }()
+        let isExpanded = open
         // The one card presenter for every to-do row below: on the head, which stays while the tree replaces the
         // to-dos (one accepted or closed leaves it) or the direction folds, so an open card is not torn down under
-        // the owner.
-        headRow(discloses: discloses)
+        // the owner. At regular width (`onOpenTodo != nil`), to-dos open directly in the main canvas instead of a sheet.
+        headRow(discloses: discloses, expanded: isExpanded)
             .moveDisabled(!canMove)
             .sheet(item: $shownTodo) { r in
                 NavigationStack {
                     TodoDetailView(todoID: r.id).sheetDone { shownTodo = nil }
                 }
             }
-        if let direction, open, discloses {
+            .onAppear {
+                if let direction, holdsActiveItem(direction), !open { open = true }
+            }
+            .onChange(of: activeTodoID) { _, _ in
+                if let direction, holdsActiveItem(direction), !open { open = true }
+            }
+            .onChange(of: activeAgentKey) { _, key in
+                guard regularTreeStyle, let direction else { return }
+                if holdsActiveItem(direction), !open { open = true }
+                guard let key else { return }
+                for task in direction.tasks where SidebarConversationTaskPresentation.hasMultipleEffectiveAgents(task) {
+                    let primary = SidebarConversationTaskPresentation.primaryAgent(task) {
+                        model.session(model.inHub($0.key(group: "")))
+                    }
+                    let primaryKey = primary.map { model.inHub($0.key(group: "")) }
+                    if primaryKey != key,
+                       SidebarConversationTaskPresentation.effectiveAgentLines(task).contains(where: {
+                           model.inHub($0.node.key(group: "")) == key
+                       }) {
+                        openTasks.insert(task.id)
+                    }
+                }
+            }
+        if let direction, isExpanded, discloses {
             if let pinnedState {
                 DirectionFiledRows(direction: direction, name: name, inset: taskInset, lead: lead,
-                                   shows: pinnedState.shows, rows: pinnedState.rows, openAgent: onOpenAgent) {
-                    taskRows(direction.tasks)
+                                   shows: pinnedState.shows, rows: pinnedState.rows,
+                                   activeAgentKey: regularTreeStyle ? activeAgentKey : nil,
+                                   openAgent: onOpenAgent) {
+                    taskRows(direction.tasks, directionID: direction.id)
                 }
                 .moveDisabled(true)
             } else if fixedHeader {
@@ -147,32 +206,98 @@ struct AssistantSidebarDirection<Head: View>: View {
 
     private func conversationChildren(_ direction: DirectionTree.Direction) -> some View {
         Group {
-            taskRows(direction.tasks)
+            taskRows(direction.tasks, directionID: direction.id)
             ForEach(SidebarConversationTaskPresentation.looseAgents(direction)) { agent in
                 let node = DirectionTree.AgentNode(machineID: agent.machineID, sessionID: agent.sessionID,
                                                   title: agent.title, state: agent.state)
                 DirectionAgentRow(line: .init(node: node, depth: 0), inset: taskInset, unfolded: false,
+                                  selected: regularTreeStyle && activeAgentKey == model.inHub(node.key(group: "")),
                                   toggle: {}, open: agent.assistant == true ? onOpenChat ?? onOpenAgent : onOpenAgent)
             }
         }
     }
 
-    @ViewBuilder private func taskRows(_ tasks: [DirectionTree.TaskNode]) -> some View {
+    /// Opens a direction to-do in the main canvas at regular width (`onOpenTodo`), or as a modal `.sheet` on compact.
+    private func openTask(_ task: DirectionTree.TaskNode, directionID: String?) {
+        if let onOpenTodo {
+            onOpenTodo(task.id, directionID)
+        } else {
+            shownTodo = TodoDetailRoute(id: task.id)
+        }
+    }
+
+    @ViewBuilder private func taskRows(_ tasks: [DirectionTree.TaskNode], directionID: String?) -> some View {
         ForEach(tasks) { task in
-            let shortcut = home == .pinned ? nil : SidebarConversationTaskPresentation.singleAgent(task)
-            if home == .conversation, let shortcut {
-                DirectionAgentRow(line: .init(node: shortcut, depth: 0), inset: taskInset, unfolded: false,
-                                  toggle: {}, open: onOpenAgent, backingTask: task,
-                                  onOpenTask: { shownTodo = TodoDetailRoute(id: task.id) })
-            } else {
-                DirectionTaskRow(task: task, inset: taskInset, unfolded: openTasks.contains(task.id),
-                                 toggle: { openTasks.formSymmetricDifference([task.id]) },
-                                 open: { shownTodo = TodoDetailRoute(id: task.id) },
-                                 openSingleAgent: shortcut.map { agent in { onOpenAgent(model.inHub(agent.key(group: ""))) } })
-                if shortcut == nil, openTasks.contains(task.id) {
-                    ForEach(task.agentLines(opened: openAgents)) { line in
+            if regularTreeStyle {
+                let primary = SidebarConversationTaskPresentation.primaryAgent(task) {
+                    model.session(model.inHub($0.key(group: "")))
+                }
+                let primaryKey = primary.map { model.inHub($0.key(group: "")) }
+                let canUnfold = SidebarConversationTaskPresentation.hasMultipleEffectiveAgents(task)
+                let isTaskExpanded = openTasks.contains(task.id)
+                DirectionTaskRow(
+                    task: task,
+                    inset: taskInset,
+                    unfolded: isTaskExpanded,
+                    regularTreeStyle: true,
+                    canUnfold: canUnfold,
+                    selected: activeTodoID == task.id,
+                    singleAgentSelected: primaryKey != nil && activeAgentKey == primaryKey,
+                    toggle: { openTasks.formSymmetricDifference([task.id]) },
+                    open: { openTask(task, directionID: directionID) },
+                    openSingleAgent: primaryKey.map { key in
+                        {
+                            if let onOpenTaskAgent {
+                                onOpenTaskAgent(key, task.id, task.displayTitle, directionID)
+                            } else {
+                                onOpenAgent(key)
+                            }
+                        }
+                    }
+                )
+                if canUnfold, isTaskExpanded {
+                    ForEach(SidebarConversationTaskPresentation.effectiveAgentLines(task, opened: openAgents)) { line in
+                        let lineKey = model.inHub(line.node.key(group: ""))
                         DirectionAgentRow(line: line, inset: taskInset, unfolded: openAgents.contains(line.id),
-                                          toggle: { openAgents.formSymmetricDifference([line.id]) }, open: onOpenAgent)
+                                          selected: activeAgentKey == lineKey,
+                                          toggle: { openAgents.formSymmetricDifference([line.id]) },
+                                          open: { key in
+                                              if let onOpenTaskAgent {
+                                                  onOpenTaskAgent(key, task.id, task.displayTitle, directionID)
+                                              } else {
+                                                  onOpenAgent(key)
+                                              }
+                                          })
+                    }
+                }
+            } else {
+                let shortcut = home == .pinned ? nil : SidebarConversationTaskPresentation.singleAgent(task)
+                let shortcutKey = shortcut.map { model.inHub($0.key(group: "")) }
+                if home == .conversation, let shortcut {
+                    DirectionAgentRow(line: .init(node: shortcut, depth: 0), inset: taskInset, unfolded: false,
+                                      selected: false,
+                                      toggle: {}, open: onOpenAgent, backingTask: task,
+                                      onOpenTask: { openTask(task, directionID: directionID) })
+                } else {
+                    let isTaskExpanded = openTasks.contains(task.id)
+                    DirectionTaskRow(
+                        task: task,
+                        inset: taskInset,
+                        unfolded: isTaskExpanded,
+                        regularTreeStyle: false,
+                        selected: false,
+                        singleAgentSelected: false,
+                        toggle: { openTasks.formSymmetricDifference([task.id]) },
+                        open: { openTask(task, directionID: directionID) },
+                        openSingleAgent: shortcutKey.map { key in { onOpenAgent(key) } }
+                    )
+                    if shortcut == nil, isTaskExpanded {
+                        ForEach(task.agentLines(opened: openAgents)) { line in
+                            DirectionAgentRow(line: line, inset: taskInset, unfolded: openAgents.contains(line.id),
+                                              selected: false,
+                                              toggle: { openAgents.formSymmetricDifference([line.id]) },
+                                              open: onOpenAgent)
+                        }
                     }
                 }
             }
@@ -182,27 +307,57 @@ struct AssistantSidebarDirection<Head: View>: View {
     /// The head, and when this row discloses its chevron beside it, not inside it: the head keeps its own tap (the
     /// conversation), menu, swipe and counts. The selected and hover shade then spans both, as wide as every other
     /// row's. Without expandable content, `head(true)` draws its own shade across the full row.
-    @ViewBuilder private func headRow(discloses: Bool) -> some View {
+    @ViewBuilder private func headRow(discloses: Bool, expanded: Bool) -> some View {
         if let direction, discloses {
-            head(false)
-                .safeAreaInset(edge: .trailing, spacing: 0) { toggle(direction) }
+            if regularTreeStyle && home == .pinned {
+                HStack(spacing: Theme.Space.xxs) {
+                    leadingToggle(direction, expanded: expanded)
+                    head(false)
+                }
                 .background {
                     if selected {
                         RoundedRectangle(cornerRadius: Theme.Sidebar.radius, style: .continuous).fill(selectedFill)
                     }
                 }
+            } else {
+                head(false)
+                    .safeAreaInset(edge: .trailing, spacing: 0) { toggle(direction, expanded: expanded) }
+                    .background {
+                        if selected {
+                            RoundedRectangle(cornerRadius: Theme.Sidebar.radius, style: .continuous).fill(selectedFill)
+                        }
+                    }
+            }
         } else {
             head(true)
         }
     }
 
+    /// Leading fold chevron for regular-width pinned direction rows (aligned with Web `SidebarDirectionRow`).
+    private func leadingToggle(_ direction: DirectionTree.Direction, expanded: Bool) -> some View {
+        Button {
+            withAnimation(reduceMotion ? nil : Theme.Motion.state) { open.toggle() }
+        } label: {
+            DisclosureChevron(open: expanded)
+                .font(Theme.Font.labelStrong).foregroundStyle(.secondary)
+                .scaledFrame(width: Theme.Size.wellXS, height: Theme.Sidebar.row)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, Theme.Space.s)
+        .accessibilityLabel([name, direction.counts.label ?? ""].filter { !$0.isEmpty }
+            .joined(separator: String(localized: ", ", comment: "Separator between the parts of a VoiceOver label")))
+        .accessibilityValue(expanded ? String(localized: "Expanded") : String(localized: "Collapsed [Assistant Sidebar e64447]"))
+        .accessibilityIdentifier("sidebar-direction-toggle")
+    }
+
     /// The row's right end: the chevron that folds the direction (the counts stay in the head, as #4331 drew them).
-    private func toggle(_ direction: DirectionTree.Direction) -> some View {
+    private func toggle(_ direction: DirectionTree.Direction, expanded: Bool) -> some View {
         Button {
             withAnimation(reduceMotion ? nil : Theme.Motion.state) { open.toggle() }
         } label: {
             // The head opens the direction's conversation: its fold is the in-place ⌄ / ⌃ (3.10.1).
-            DisclosureChevron(open: open, style: .besideNavigation)
+            DisclosureChevron(open: expanded, style: .besideNavigation)
                 .font(Theme.Font.labelStrong).foregroundStyle(.tertiary)
                 .sidebarTrailingSlot()
                 .padding(.vertical, Theme.Sidebar.rowPadding)
@@ -213,12 +368,15 @@ struct AssistantSidebarDirection<Head: View>: View {
         .layoutPriority(1)
         .accessibilityLabel([name, direction.counts.label ?? ""].filter { !$0.isEmpty }
             .joined(separator: String(localized: ", ", comment: "Separator between the parts of a VoiceOver label")))
-        .accessibilityValue(open ? String(localized: "Expanded") : String(localized: "Collapsed [Assistant Sidebar e64447]"))
+        .accessibilityValue(expanded ? String(localized: "Expanded") : String(localized: "Collapsed [Assistant Sidebar e64447]"))
         .accessibilityIdentifier(home == .pinned ? "sidebar-direction-toggle" : "sidebar-conversation-tree-toggle")
     }
 
     /// Set in from the direction's row as Auto Chats' sources are.
-    private var taskInset: CGFloat { isShell ? Theme.Space.xl : Theme.Space.m + Theme.Sidebar.mark + Theme.Space.m }
+    private var taskInset: CGFloat {
+        if regularTreeStyle && home == .pinned { return Theme.Space.xxl }
+        return isShell ? Theme.Space.xl : Theme.Space.m + Theme.Sidebar.mark + Theme.Space.m
+    }
 }
 
 /// A to-do of a direction under its sidebar row (#4352), and on the page's In Progress (#11516): its title and its
@@ -228,11 +386,112 @@ struct DirectionTaskRow: View {
     /// How far its words are set in.
     var inset: CGFloat
     var unfolded: Bool
+    var regularTreeStyle: Bool = false
+    /// Overrides whether the leading disclosure chevron is shown in `regularTreeStyle` (so multi-agent to-dos can
+    /// expose both a one-tap `[💬]` button for the primary active agent and a leading `>` to inspect other agents).
+    var canUnfold: Bool? = nil
+    var selected: Bool = false
+    var singleAgentSelected: Bool = false
     var toggle: () -> Void
     var open: () -> Void
     var openSingleAgent: (() -> Void)? = nil
 
     var body: some View {
+        if regularTreeStyle {
+            regularBody
+        } else {
+            compactBody
+        }
+    }
+
+    /// Regular-width Web-aligned layout (`SidebarTree.tsx` `TreeTodoRows`):
+    /// `[▸?] [☑] Title   [💬]   State` with crisp aligned trailing status column and highlight states.
+    private var regularBody: some View {
+        let title = task.displayTitle
+        let stateInfo = DirectionTreeRegularPresentation.stateDisplay(for: task)
+        let unfolds = canUnfold ?? (openSingleAgent == nil && !task.agents.isEmpty)
+        return HStack(spacing: Theme.Space.xs) {
+            if unfolds {
+                Button {
+                    withAnimation(Theme.Motion.state) { toggle() }
+                } label: {
+                    DisclosureChevron(open: unfolded)
+                        .font(Theme.Font.captionStrong)
+                        .foregroundStyle(.secondary)
+                        .scaledFrame(width: Theme.Space.l, height: Theme.Sidebar.row)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Agents of \(title)"))
+                .accessibilityValue(unfolded ? String(localized: "Expanded") : String(localized: "Collapsed [Assistant Sidebar e64447]"))
+                .accessibilityIdentifier("sidebar-direction-task-toggle")
+            }
+            Button(action: open) {
+                HStack(spacing: Theme.Space.s) {
+                    ThemedIcon(Theme.Icon.todo)
+                        .font(Theme.Font.caption)
+                        .foregroundStyle((selected || singleAgentSelected) ? Theme.accent : .secondary)
+                    Text(title)
+                        .font((selected || singleAgentSelected) ? Theme.Font.secondaryMedium : Theme.Font.secondary)
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, Theme.Sidebar.rowPadding)
+                .scaledFrame(minHeight: Theme.Sidebar.row)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel([title, stateInfo.text]
+                .joined(separator: String(localized: ", ", comment: "Separator between the parts of a VoiceOver label")))
+            .accessibilityHint(String(localized: "View to-do details"))
+            .accessibilityAddTraits((selected || singleAgentSelected) ? .isSelected : [])
+            .accessibilityIdentifier("sidebar-direction-task")
+
+            if let openSingleAgent {
+                Button(action: openSingleAgent) {
+                    ThemedIcon(Theme.Icon.conversation)
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(singleAgentSelected ? Theme.accent : .secondary)
+                        .scaledFrame(width: Theme.Size.wellXS, height: Theme.Size.wellXS)
+                        .background {
+                            if singleAgentSelected {
+                                RoundedRectangle(cornerRadius: Theme.Radius.badge, style: .continuous)
+                                    .fill(Theme.accentTint)
+                            }
+                        }
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "sidebar.taskTree.openAgent", defaultValue: "Open Agent for \(title)"))
+                .accessibilityAddTraits(singleAgentSelected ? .isSelected : [])
+                .accessibilityIdentifier("sidebar-conversation-task-agent")
+            } else if task.agents.count > 1 {
+                Text("\(task.agents.count)")
+                    .font(Theme.Font.label)
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, Theme.Space.xs)
+            }
+
+            Text(stateInfo.text)
+                .font(Theme.Font.caption)
+                .foregroundStyle(stateInfo.tone)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .scaledFrame(minWidth: Theme.Size.box56, alignment: .trailing)
+        }
+        .padding(.leading, unfolds ? max(Theme.Space.s, inset - Theme.Space.l) : inset)
+        .padding(.trailing, Theme.Space.m)
+        .background {
+            if selected || singleAgentSelected {
+                SidebarSelectedShade()
+            }
+        }
+    }
+
+    private var compactBody: some View {
         let title = task.displayTitle
         return HStack(spacing: Theme.Space.xs) {
             Button(action: open) {
@@ -273,6 +532,7 @@ struct DirectionAgentRow: View {
     let line: DirectionTree.AgentLine
     var inset: CGFloat
     var unfolded: Bool
+    var selected: Bool = false
     var toggle: () -> Void
     var open: (SessionKey) -> Void
     var backingTask: DirectionTree.TaskNode? = nil
@@ -298,7 +558,7 @@ struct DirectionAgentRow: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel([title, state.label]
                 .joined(separator: String(localized: ", ", comment: "Separator between the parts of a VoiceOver label")))
-            .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { open(key) }
             .accessibilityIdentifier("sidebar-direction-agent")
             if let onOpenTask {
@@ -312,6 +572,11 @@ struct DirectionAgentRow: View {
             }
         }
         .padding(.trailing, Theme.Space.m)
+        .background {
+            if selected {
+                SidebarSelectedShade()
+            }
+        }
     }
 }
 
@@ -403,10 +668,105 @@ nonisolated enum SidebarConversationTaskPresentation {
         !node.tasks.isEmpty || !node.sessions.isEmpty
     }
 
+    /// Whether `sessionID` is an in-session subagent (`<parent>@<agent>`, aligned with Web `splitSubagentLink`).
+    /// In-session subagents render as cards inside their parent chat rather than standalone rows in the direction tree.
+    static func isInSessionSubagent(_ sessionID: String) -> Bool {
+        guard let at = sessionID.firstIndex(of: "@") else { return false }
+        return at > sessionID.startIndex && sessionID.index(after: at) < sessionID.endIndex
+    }
+
+    /// Prunes in-session `<parent>@<agent>` subagents (and their subtrees) from `nodes`, matching Web `directionAgentNodes`.
+    static func effectiveAgentNodes(_ nodes: [DirectionTree.AgentNode]) -> [DirectionTree.AgentNode] {
+        var out: [DirectionTree.AgentNode] = []
+        for node in nodes {
+            if isInSessionSubagent(node.sessionID) { continue }
+            var copy = node
+            copy.children = effectiveAgentNodes(node.children)
+            out.append(copy)
+        }
+        return out
+    }
+
+    /// Flattened effective independent Agent lines (excluding `<parent>@<agent>` in-session subagents).
+    static func effectiveAgentLines(_ task: DirectionTree.TaskNode, opened: Set<String>? = nil) -> [DirectionTree.AgentLine] {
+        let pruned = effectiveAgentNodes(task.agents)
+        var out: [DirectionTree.AgentLine] = []
+        var seen: Set<String> = []
+        func walk(_ nodes: [DirectionTree.AgentNode], depth: Int) {
+            for n in nodes where !seen.contains(n.id) {
+                seen.insert(n.id)
+                out.append(DirectionTree.AgentLine(node: n, depth: depth))
+                if opened?.contains(n.id) ?? true { walk(n.children, depth: depth + 1) }
+            }
+        }
+        walk(pruned, depth: 0)
+        return out
+    }
+
+    /// Whether a to-do has 2+ distinct effective independent Agents (after pruning in-session `<parent>@<agent>` subagents).
+    static func hasMultipleEffectiveAgents(_ task: DirectionTree.TaskNode) -> Bool {
+        let valid = effectiveAgentLines(task, opened: nil)
+            .filter { !$0.node.machineID.isEmpty && !$0.node.sessionID.isEmpty }
+        return valid.count > 1
+    }
+
     static func singleAgent(_ task: DirectionTree.TaskNode) -> DirectionTree.AgentNode? {
-        guard task.agents.count == 1, let agent = task.agents.first, agent.children.isEmpty,
+        let filtered = effectiveAgentNodes(task.agents)
+        guard filtered.count == 1, let agent = filtered.first, agent.children.isEmpty,
               !agent.machineID.isEmpty, !agent.sessionID.isEmpty else { return nil }
         return agent
+    }
+
+    /// Picks the best one-tap Agent for a to-do in regular-width expanded trees:
+    /// prefers `needsYou > working > unread > idle > offline/unknown`, breaking ties by newest `updatedAt` and then
+    /// latest appearance in the hub tree (so handoff/rework tasks open the current replacement Agent without unfolding).
+    static func primaryAgent(
+        _ task: DirectionTree.TaskNode,
+        sessionFor: ((DirectionTree.AgentNode) -> Session?)? = nil
+    ) -> DirectionTree.AgentNode? {
+        let candidates = effectiveAgentLines(task, opened: nil)
+            .map(\.node)
+            .filter { !$0.machineID.isEmpty && !$0.sessionID.isEmpty }
+        guard !candidates.isEmpty else { return nil }
+        if candidates.count == 1 { return candidates[0] }
+        func priority(_ state: AgentState) -> Int {
+            switch state {
+            case .needsYou: 0
+            case .working: 1
+            case .unread: 2
+            case .idle: 3
+            case .offline, .unknown: 4
+            }
+        }
+        var bestIdx = 0
+        var bestSession = sessionFor?(candidates[0])
+        var bestRank = priority(bestSession?.state ?? candidates[0].agentState)
+        var bestUpdated = bestSession?.updatedAt
+        for idx in 1..<candidates.count {
+            let node = candidates[idx]
+            let session = sessionFor?(node)
+            let rank = priority(session?.state ?? node.agentState)
+            let updated = session?.updatedAt
+            let wins: Bool
+            if rank != bestRank {
+                wins = rank < bestRank
+            } else if let u = updated, let b = bestUpdated, u != b {
+                wins = u > b
+            } else if updated != nil && bestUpdated == nil {
+                wins = true
+            } else if updated == nil && bestUpdated != nil {
+                wins = false
+            } else {
+                wins = true // prefer later agent in wire order (newer handoff/run)
+            }
+            if wins {
+                bestIdx = idx
+                bestSession = session
+                bestRank = rank
+                bestUpdated = updated
+            }
+        }
+        return candidates[bestIdx]
     }
 
     static func looseAgents(_ node: DirectionTree.Direction) -> [DirectionTree.FiledSession] {
@@ -493,11 +853,13 @@ struct DirectionFiledRows<Tasks: View>: View {
     var lead: SessionKey?
     var shows: Bool
     var rows: [DirectionFilings.Row]
+    var activeAgentKey: SessionKey? = nil
     var onOpenAgent: (SessionKey) -> Void
     let tasks: Tasks
 
     init(direction: DirectionTree.Direction, name: String, inset: CGFloat, lead: SessionKey?,
-         shows: Bool, rows: [DirectionFilings.Row], openAgent: @escaping (SessionKey) -> Void,
+         shows: Bool, rows: [DirectionFilings.Row], activeAgentKey: SessionKey? = nil,
+         openAgent: @escaping (SessionKey) -> Void,
          @ViewBuilder tasks: () -> Tasks) {
         self.direction = direction
         self.name = name
@@ -505,6 +867,7 @@ struct DirectionFiledRows<Tasks: View>: View {
         self.lead = lead
         self.shows = shows
         self.rows = rows
+        self.activeAgentKey = activeAgentKey
         self.onOpenAgent = openAgent
         self.tasks = tasks()
     }
@@ -513,7 +876,7 @@ struct DirectionFiledRows<Tasks: View>: View {
         tasks
         if shows {
             ForEach(rows) { row in
-                DirectionFiledRow(row: row, inset: inset, open: onOpenAgent)
+                DirectionFiledRow(row: row, inset: inset, selected: activeAgentKey == row.key, open: onOpenAgent)
             }
             allRow
         }
@@ -556,6 +919,7 @@ struct DirectionFiledRow: View {
     @Environment(AppModel.self) private var model
     let row: DirectionFilings.Row
     var inset: CGFloat
+    var selected: Bool = false
     var open: (SessionKey) -> Void
 
     var body: some View {
@@ -576,10 +940,15 @@ struct DirectionFiledRow: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel([title, word]
                 .joined(separator: String(localized: ", ", comment: "Separator between the parts of a VoiceOver label")))
-            .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
             .accessibilityIdentifier("sidebar-direction-filed")
             Color.clear.scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.dot).accessibilityHidden(true)
         }
         .padding(.trailing, Theme.Space.m)
+        .background {
+            if selected {
+                SidebarSelectedShade()
+            }
+        }
     }
 }

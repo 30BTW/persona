@@ -34,17 +34,23 @@ private struct IslandHost<Content: View & Equatable>: UIViewControllerRepresenta
     let measured: (CGFloat) -> Void
 
     func makeUIViewController(context: Context) -> UIHostingController<AnyView> {
+        let uiStyle: UIUserInterfaceStyle = context.environment.colorScheme == .dark ? .dark : .light
         let host = UIHostingController(rootView: root(context))
         // The page keeps the keyboard and the screen edges off it already.
         host.safeAreaRegions = []
         host.sizingOptions = []
         host.view.backgroundColor = .clear
+        host.overrideUserInterfaceStyle = uiStyle
+        host.view.overrideUserInterfaceStyle = uiStyle
         return host
     }
 
     func updateUIViewController(_ host: UIHostingController<AnyView>, context: Context) {
         // The environment (color scheme, type size, style) can change without the content changing; the content
         // itself is compared (`EquatableView`) and left alone when it is the same.
+        let uiStyle: UIUserInterfaceStyle = context.environment.colorScheme == .dark ? .dark : .light
+        if host.overrideUserInterfaceStyle != uiStyle { host.overrideUserInterfaceStyle = uiStyle }
+        if host.view.overrideUserInterfaceStyle != uiStyle { host.view.overrideUserInterfaceStyle = uiStyle }
         host.rootView = root(context)
     }
 
@@ -101,22 +107,31 @@ private struct MenuIslandHost<Content: View & Equatable>: UIViewControllerRepres
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIViewController(context: Context) -> MenuIslandController {
+        let look = IslandLook(context.environment)
+        let uiStyle = Self.interfaceStyle(for: look.colorScheme)
         let host = UIHostingController(rootView: root(context))
         host.safeAreaRegions = []
         host.sizingOptions = .intrinsicContentSize
         host.view.backgroundColor = .clear
+        host.overrideUserInterfaceStyle = uiStyle
+        host.view.overrideUserInterfaceStyle = uiStyle
         context.coordinator.content = content
-        context.coordinator.look = IslandLook(context.environment)
-        return MenuIslandController(host: host)
+        context.coordinator.look = look
+        return MenuIslandController(host: host, interfaceStyle: uiStyle)
     }
 
     func updateUIViewController(_ island: MenuIslandController, context: Context) {
-        // A root handed in again, even an equal one, updates the menu and replaces it if it is open.
+        // A root handed in again, even an equal one, updates the menu and replaces it if it is open (#29052).
         let look = IslandLook(context.environment)
         guard content != context.coordinator.content || look != context.coordinator.look else { return }
         context.coordinator.content = content
         context.coordinator.look = look
+        island.syncInterfaceStyle(Self.interfaceStyle(for: look.colorScheme))
         island.host.rootView = root(context)
+    }
+
+    private static func interfaceStyle(for scheme: ColorScheme) -> UIUserInterfaceStyle {
+        scheme == .dark ? .dark : .light
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiViewController island: MenuIslandController, context: Context) -> CGSize? {
@@ -141,10 +156,17 @@ private struct MenuIslandHost<Content: View & Equatable>: UIViewControllerRepres
 /// (`IslandEnvironment`), set both ways.
 final class MenuIslandController: UIViewController {
     let host: UIHostingController<AnyView>
+    private var preferredInterfaceStyle: UIUserInterfaceStyle
 
-    init(host: UIHostingController<AnyView>) {
+    init(host: UIHostingController<AnyView>, interfaceStyle: UIUserInterfaceStyle = .unspecified) {
         self.host = host
+        self.preferredInterfaceStyle = interfaceStyle
         super.init(nibName: nil, bundle: nil)
+        if interfaceStyle != .unspecified {
+            overrideUserInterfaceStyle = interfaceStyle
+            host.overrideUserInterfaceStyle = interfaceStyle
+            host.viewIfLoaded?.overrideUserInterfaceStyle = interfaceStyle
+        }
     }
 
     @available(*, unavailable)
@@ -153,6 +175,9 @@ final class MenuIslandController: UIViewController {
     override func loadView() {
         let view = UIView()
         view.backgroundColor = .clear
+        if preferredInterfaceStyle != .unspecified {
+            view.overrideUserInterfaceStyle = preferredInterfaceStyle
+        }
         self.view = view
     }
 
@@ -161,6 +186,9 @@ final class MenuIslandController: UIViewController {
         addChild(host)
         host.view.frame = view.bounds
         host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        if preferredInterfaceStyle != .unspecified {
+            host.view.overrideUserInterfaceStyle = preferredInterfaceStyle
+        }
         view.addSubview(host.view)
         host.didMove(toParent: self)
         keepTraits()
@@ -173,6 +201,36 @@ final class MenuIslandController: UIViewController {
         keepTraits()
     }
 
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        if isViewLoaded { keepTraits() }
+    }
+
+    /// Synchronizes `overrideUserInterfaceStyle` on the container, its view, the child hosting controller, its view,
+    /// and child trait overrides with the page's resolved `ColorScheme` so UIKit-backed `Menu` labels never stall in
+    /// light mode when the island is created or refreshed in dark mode before window attachment or over Liquid Glass.
+    func syncInterfaceStyle(_ style: UIUserInterfaceStyle) {
+        let needsSync = preferredInterfaceStyle != style
+            || overrideUserInterfaceStyle != style
+            || viewIfLoaded?.overrideUserInterfaceStyle != style
+            || host.overrideUserInterfaceStyle != style
+            || host.viewIfLoaded?.overrideUserInterfaceStyle != style
+        guard needsSync else { return }
+        preferredInterfaceStyle = style
+        applyInterfaceStyle(style)
+        if isViewLoaded { keepTraits() }
+    }
+
+    private func applyInterfaceStyle(_ style: UIUserInterfaceStyle) {
+        guard style != .unspecified else { return }
+        if overrideUserInterfaceStyle != style { overrideUserInterfaceStyle = style }
+        if let view = viewIfLoaded, view.overrideUserInterfaceStyle != style { view.overrideUserInterfaceStyle = style }
+        if host.overrideUserInterfaceStyle != style { host.overrideUserInterfaceStyle = style }
+        if let hostView = host.viewIfLoaded, hostView.overrideUserInterfaceStyle != style {
+            hostView.overrideUserInterfaceStyle = style
+        }
+    }
+
     /// The traits that change how the island draws: when one of these changes, the island takes the traits again, which
     /// replaces a menu that is open. Not the active appearance: nothing the island draws depends on it, and it can change
     /// while the user is in the menu (#29052).
@@ -182,10 +240,23 @@ final class MenuIslandController: UIViewController {
         UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self, UITraitDisplayScale.self,
     ]
 
-    /// Hands the current traits down as a whole. `traitOverrides` can only set the traits it names, and what changes
-    /// on every update is one SwiftUI keeps to itself, so the whole collection is the only way to hold it.
+    /// Hands the current traits down as a whole, preserving the page's resolved `userInterfaceStyle` so an island
+    /// loaded before window attachment never freezes `host.traitCollection` in `.light` while the app is dark.
     private func keepTraits() {
-        setOverrideTraitCollection(traitCollection, forChild: host)
+        let resolvedStyle: UIUserInterfaceStyle = if preferredInterfaceStyle != .unspecified {
+            preferredInterfaceStyle
+        } else if let windowStyle = viewIfLoaded?.window?.traitCollection.userInterfaceStyle, windowStyle != .unspecified {
+            windowStyle
+        } else {
+            traitCollection.userInterfaceStyle
+        }
+        applyInterfaceStyle(resolvedStyle)
+        let traits: UITraitCollection = if resolvedStyle != .unspecified, traitCollection.userInterfaceStyle != resolvedStyle {
+            traitCollection.modifyingTraits { $0.userInterfaceStyle = resolvedStyle }
+        } else {
+            traitCollection
+        }
+        setOverrideTraitCollection(traits, forChild: host)
     }
 }
 

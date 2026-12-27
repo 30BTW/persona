@@ -32,6 +32,71 @@ struct EngineSelectionView: View {
                     }
                 }
                 #endif
+                if EngineSelectionModel.supportsMultiHost(machine, pairing: pairing) {
+                    Section {
+                        Toggle(isOn: Binding(get: { selection.multiMode }, set: { selection.setMultiMode($0) })) {
+                            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                                Text("Use Multiple Engines").font(Theme.Font.body)
+                                Text("Run several terminal engines together and choose which one starts new sessions.")
+                                    .font(Theme.Font.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .disabled(selection.saving)
+                        .accessibilityIdentifier("engine.multiMode")
+                    }
+                }
+                if selection.multiMode && EngineSelectionModel.supportsMultiHost(machine, pairing: pairing) {
+                    Section {
+                        ForEach(EngineSelectionModel.multiHostOptions(machine)) { found in
+                            let engine = MachineEngine(rawValue: found.id)
+                            let checked = selection.selectedHosts.contains(found.id)
+                            let isDefault = checked && (selection.defaultHost == found.id || (selection.selectedHosts.count == 1))
+                            HStack(spacing: Theme.Space.m) {
+                                Button {
+                                    Haptics.tap()
+                                    selection.toggleHost(found.id)
+                                } label: {
+                                    HStack(spacing: Theme.Space.m) {
+                                        ThemedIcon(checked ? Theme.Icon.successFilled : Theme.Icon.unchecked)
+                                            .font(Theme.Font.heading)
+                                            .foregroundStyle(checked ? Theme.accent : Color.secondary)
+                                        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                                            Text(found.name).font(Theme.Font.heading).foregroundStyle(.primary).lineLimit(1)
+                                            Text(EngineSelectionModel.detection(engine, on: machine))
+                                                .font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(.rect)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(selection.saving)
+                                if checked {
+                                    if isDefault {
+                                        Chip(text: String(localized: "Default"), look: .tint(Theme.accent), compact: true)
+                                    } else {
+                                        Button(String(localized: "Make Default")) {
+                                            Haptics.tap()
+                                            selection.setDefaultHost(found.id)
+                                        }
+                                        .font(Theme.Font.captionStrong)
+                                        .buttonStyle(.borderless)
+                                        .disabled(selection.saving)
+                                    }
+                                }
+                            }
+                            .padding(.vertical, Theme.Space.xs)
+                            .accessibilityIdentifier("engine.multi.\(found.id)")
+                        }
+                    } header: {
+                        Text("Active Engines")
+                    } footer: {
+                        Text(selection.selectedHosts.isEmpty
+                             ? String(localized: "No terminal engine selected — only desktop app sessions will be shown.")
+                             : String(localized: "Sessions from all checked engines are shown. New sessions open in the default engine."))
+                    }
+                } else {
                 // A set of several engines set up on the web (#17052): which, the default, and where the set is edited.
                 if let notice = EngineSelectionModel.setNotice(machine) {
                     Section {
@@ -79,6 +144,7 @@ struct EngineSelectionView: View {
                 } footer: {
                     Text(EngineSelectionModel.footer(machine, selected: selection.selected))
                 }
+                }
                 if let error = selection.error {
                     Section {
                         Text(error).font(Theme.Font.secondary).foregroundStyle(Theme.danger)
@@ -96,7 +162,9 @@ struct EngineSelectionView: View {
                     }
                     // Off until the choice changes (#17052): opening the page and saving never rewrites what was set
                     // elsewhere. Pairing confirms the engine shown.
-                    .disabled(selection.saving || !EngineSelectionModel.canSave(selection.selected, on: machine, pairing: pairing))
+                    .disabled(selection.saving || (selection.multiMode
+                        ? !selection.canSaveMultiHost(on: machine)
+                        : !EngineSelectionModel.canSave(selection.selected, on: machine, pairing: pairing)))
                     .accessibilityIdentifier("engine.save")
                 }
                 #endif
@@ -148,7 +216,12 @@ struct EngineSelectionView: View {
     }
 
     private func save(_ selection: EngineSelectionModel) {
-        Task { if await selection.save(machineID: machineID) { finish() } }
+        Task {
+            let ok = selection.multiMode
+                ? await selection.saveMultiHost(machineID: machineID)
+                : await selection.save(machineID: machineID)
+            if ok { finish() }
+        }
     }
 
     private func finish() {

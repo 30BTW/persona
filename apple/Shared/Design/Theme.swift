@@ -57,6 +57,23 @@ nonisolated enum Theme {
         /// How dark the system lays a page under the column over it (measured: the page at 0.8 of its light); the drag's
         /// page picture is taken without it and darkens as the column comes out.
         static let overDim: CGFloat = 0.2
+        /// Dark scrim laid over the sidebar while dragged below the collapse threshold (`SplitColumnControl`).
+        static let collapseScrim: CGFloat = 0.56
+        /// Centered `xmark` glyph size shown over the dimmed sidebar when release will collapse it.
+        static let collapseMarkSize: CGFloat = 26
+        /// Vertical drag handle pill drawn on the divider edge between sidebar and detail column.
+        static let handleWidth: CGFloat = 4
+        static let handleHeight: CGFloat = 36
+        static let handleHitWidth: CGFloat = 28
+        static let handleHitHeight: CGFloat = 64
+        static let handleCornerRadius: CGFloat = 2
+        /// Resizable sidebar width bounds and collapse threshold on unfolded iPhone Duo (phone idiom) and iPad.
+        static let phoneWidthMin: CGFloat = 220
+        static let phoneWidthMax: CGFloat = 340
+        static let phoneCollapseThreshold: CGFloat = 180
+        static let padWidthMin: CGFloat = 280
+        static let padWidthMax: CGFloat = 460
+        static let padCollapseThreshold: CGFloat = 210
     }
 
     /// By Repository's tree on iOS (#2531): a card per repository, its worktrees and their agents a level in each, every
@@ -691,10 +708,13 @@ nonisolated enum Theme {
         static let headerTitle: CGFloat = 480
         /// The list column of a split on iPad: wide enough for the agents' cards and the inbox rows.
         static let sidebarMin: CGFloat = 340
-        /// The open iPhone Duo's list column, its one width (#4206), upright over the page and on its side beside it: as
-        /// wide as ChatGPT's sidebar on the open Duo (320 of its 669 pt upright, leaving the page most of its 951 pt on its
-        /// side). The system's own was about 199 pt upright and 239 on its side, too narrow for the sidebar's rows.
-        static let sidebarPhone: CGFloat = 320
+        /// The open iPhone Duo's default list column width: compact enough to maximize reading width in landscape
+        /// (leaving ~687 pt for the chat beside it) while keeping Chinese titles and footer controls unclipped;
+        /// user-resizable via the divider drag handle (`Theme.Split.phoneWidthMin...phoneWidthMax`).
+        static let sidebarPhone: CGFloat = 264
+        /// Minimum detail-pane width on unfolded iPhone Duo to keep side-by-side split (so 669 pt portrait stays in
+        /// overlay/collapsed-rail posture while 951 pt landscape stays side-by-side with the 264 pt sidebar).
+        static let splitPageMinPhone: CGFloat = 440
         /// The narrowest a split's page gets beside its list column (iOS, `SplitPageMin`), no narrower than a large phone's
         /// screen: where the column would leave the page less, it lies over the page instead (the open iPhone Duo and an
         /// iPad mini, upright). At 349 pt beside the Duo's 320 pt column the split could not settle whether the page fit,

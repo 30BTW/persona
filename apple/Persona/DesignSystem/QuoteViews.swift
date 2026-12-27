@@ -567,7 +567,7 @@ struct UserBubbleBody: View {
         let ink = Theme.UserBubbleInk.of(.current, boxed: layout.on)
         Group {
             if quotes.isEmpty, comments.isEmpty, lead == nil {
-                words(ink).padding(.horizontal, Theme.Space.l).padding(.vertical, Theme.Space.m)
+                words(ink).padding(.horizontal, Theme.Space.m).padding(.vertical, Theme.Space.s)
                     .background(ink.fill, in: .rect(cornerRadius: Theme.Radius.bubble, style: .continuous))
             } else {
                 quoted(ink)
@@ -603,8 +603,8 @@ struct UserBubbleBody: View {
             if !text.isEmpty {
                 words(ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, Theme.Space.l)
-                    .padding(.vertical, Theme.Space.m)
+                    .padding(.horizontal, Theme.Space.m)
+                    .padding(.vertical, Theme.Space.s)
             }
         }
         .background(ink.fill, in: .rect(cornerRadius: Theme.Radius.bubble, style: .continuous))

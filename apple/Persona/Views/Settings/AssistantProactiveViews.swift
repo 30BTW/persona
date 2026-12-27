@@ -247,13 +247,54 @@ enum AssistantScheduleText {
 /// and the history of runs. Each opens the same editor: when, the prompt, and what it runs with.
 struct AssistantRoutinesView: View {
     @Environment(AppModel.self) private var model
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     @State private var page = AssistantRoutinesModel()
     @State private var editing: APIClient.ScheduledTask?
     @State private var creating: APIClient.ScheduledTask?
+    @State private var selectedTag: String?
+
+    private var isRegularWidth: Bool {
+        #if os(iOS)
+        horizontalSizeClass == .regular
+        #else
+        false
+        #endif
+    }
+
+    private func matchesTag(_ t: APIClient.ScheduledTask) -> Bool {
+        guard isRegularWidth, let selectedTag else { return true }
+        return t.tags?.contains(selectedTag) == true
+    }
 
     var body: some View {
-        let repeating = page.repeating, oneOff = page.oneOff, lastRuns = page.lastRuns, upcoming = page.upcoming
+        let repeating = page.repeating.filter(matchesTag)
+        let oneOff = page.oneOff.filter(matchesTag)
+        let lastRuns = page.lastRuns, upcoming = page.upcoming
+        let tags = isRegularWidth ? page.allTags : []
         List {
+            if isRegularWidth, !tags.isEmpty {
+                Section {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: Theme.Space.xs) {
+                            BUIFilterChip(String(localized: "All"), isActive: selectedTag == nil) {
+                                Haptics.tap()
+                                selectedTag = nil
+                            }
+                            ForEach(tags, id: \.self) { tag in
+                                BUIFilterChip("#" + tag, isActive: selectedTag == tag) {
+                                    Haptics.tap()
+                                    selectedTag = selectedTag == tag ? nil : tag
+                                }
+                            }
+                        }
+                        .padding(.vertical, Theme.Space.xxs)
+                    }
+                    .listRowInsets(EdgeInsets(top: Theme.Space.xs, leading: Theme.Space.page, bottom: Theme.Space.xs, trailing: Theme.Space.page))
+                    .listRowBackground(Color.clear)
+                }
+            }
             if !upcoming.isEmpty {
                 Section {
                     ForEach(upcoming) { u in AssistantUpcomingRow(item: u) }
@@ -333,6 +374,7 @@ struct AssistantRoutinesView: View {
         .onChange(of: model.assistantSwitches) {
             editing = nil
             creating = nil
+            selectedTag = nil
             Task { await page.restart() }
         }
     }
@@ -345,6 +387,17 @@ struct AssistantRoutinesView: View {
                 Haptics.tap()
                 Task { _ = await page.save(changed) }
             }
+            if isRegularWidth, t.skipNextAt != nil || !(t.tags ?? []).isEmpty {
+                HStack(spacing: Theme.Space.xs) {
+                    if t.skipNextAt != nil {
+                        Chip(text: String(localized: "Skipping next run"), symbol: Theme.Icon.skipForward, look: .tint(Theme.caution), compact: true)
+                    }
+                    ForEach(t.tags ?? [], id: \.self) { tag in
+                        Chip(text: "#" + tag, look: .neutral, compact: true)
+                    }
+                }
+                .padding(.leading, StyleSpec.current.components == .beautiful ? Theme.Space.l : Theme.Size.wellM + Theme.Space.m)
+            }
             chats(t)
         }
         .modifier(AssistantTaskRowLook())
@@ -353,6 +406,17 @@ struct AssistantRoutinesView: View {
         }
         .contextMenu {
             Button { Task { await page.run(t) } } label: { Label("Run Now", systemImage: Theme.Icon.run) }
+            if isRegularWidth {
+                if t.skipNextAt != nil && t.skipNextToken != nil {
+                    Button { Task { await page.cancelSkipNext(t) } } label: {
+                        Label("Restore Next Run", systemImage: Theme.Icon.undo)
+                    }
+                } else if t.canSkipNext == true {
+                    Button { Task { await page.skipNext(t) } } label: {
+                        Label("Skip Next Run", systemImage: Theme.Icon.skipForward)
+                    }
+                }
+            }
             Button { editing = t } label: { Label("Edit [Message Menu 051836]", systemImage: Theme.Icon.compose) }
             Button(role: .destructive) { Task { await page.delete(t) } } label: { Label("Delete", systemImage: Theme.Icon.delete) }
         }
@@ -635,7 +699,11 @@ struct AssistantTaskEditor: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     @State private var editor: EditorState
+    @State private var newTagDraft = ""
     @State private var running = false
     @State private var resetting = false
     @State private var confirmDelete = false
@@ -722,6 +790,11 @@ struct AssistantTaskEditor: View {
                 Text("Write it as you would in a chat: what to look at and how to report. It can use schedule_followup to set up one-time follow-ups, like 10 minutes before a meeting.")
             }
             runsWithSection
+            #if os(iOS)
+            if horizontalSizeClass == .regular {
+                tagsSection
+            }
+            #endif
             if let grant = saved?.startGrant, !grant.kinds.isEmpty { startGrantSection(grant) }
             if showsPush { pushSection }
             if showsInbox { inboxSection }
@@ -804,6 +877,61 @@ struct AssistantTaskEditor: View {
         }
         #endif
     }
+
+    #if os(iOS)
+    private var tagsSection: some View {
+        let tags = draft.tags ?? []
+        return Section(String(localized: "Tags")) {
+            if !tags.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Theme.Space.xs) {
+                        ForEach(tags, id: \.self) { tag in
+                            Button {
+                                var next = tags
+                                next.removeAll { $0 == tag }
+                                editor.draft.tags = next
+                            } label: {
+                                HStack(spacing: Theme.Space.xxs) {
+                                    Text("#" + tag).font(Theme.Font.labelMedium)
+                                    ThemedIcon(Theme.Icon.close).font(Theme.Font.label)
+                                }
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, Theme.Space.s)
+                                .padding(.vertical, Theme.Space.xs)
+                                .background(Theme.Fill.chip, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(String(localized: "Remove #\(tag)"))
+                        }
+                    }
+                    .padding(.vertical, Theme.Space.xxs)
+                }
+            }
+            HStack(spacing: Theme.Space.s) {
+                TextField(String(localized: "Add tag…"), text: $newTagDraft)
+                    .submitLabel(.done)
+                    .onSubmit { appendTag() }
+                if !newTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button(String(localized: "Add")) { appendTag() }
+                        .buttonStyle(.borderless)
+                }
+            }
+        }
+    }
+
+    private func appendTag() {
+        let cleaned = newTagDraft
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard !cleaned.isEmpty else { return }
+        var current = editor.draft.tags ?? []
+        if !current.contains(cleaned) {
+            current.append(cleaned)
+            editor.draft.tags = current
+        }
+        newTagDraft = ""
+    }
+    #endif
 
     /// Run Now plus the latest run's honest phase and direct execution/source chat link (no automatic resend on uncertain outcomes).
     @ViewBuilder private var runSection: some View {
@@ -1182,7 +1310,8 @@ struct AssistantTaskEditor: View {
     static func same(_ a: APIClient.ScheduledTask, _ b: APIClient.ScheduledTask) -> Bool {
         guard a.title == b.title, a.prompt == b.prompt, a.repeats == b.repeats, a.enabled == b.enabled, a.sessionID == b.sessionID,
               a.launcher == b.launcher, a.permissionMode == b.permissionMode, a.effort == b.effort,
-              (a.push ?? "") == (b.push ?? ""), (a.inbox ?? "") == (b.inbox ?? "") else { return false }
+              (a.push ?? "") == (b.push ?? ""), (a.inbox ?? "") == (b.inbox ?? ""),
+              (a.tags ?? []) == (b.tags ?? []) else { return false }
         return switch a.repeats {
         case .once: a.at == b.at
         case .daily: a.time == b.time && Set(a.weekdays) == Set(b.weekdays)

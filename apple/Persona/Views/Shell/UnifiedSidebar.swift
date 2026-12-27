@@ -54,6 +54,21 @@ import PersonaWire
     /// The Agent whose chat is the page's root, its row in the Agents list shaded, also with pages opened from it; nil
     /// for the conversation, a place, or another page the Agents list opened (a space, a machine).
     var shownAgent: SessionKey? { roots.current.value?.base as? SessionKey }
+    /// The to-do shown as the root beside the sidebar (opened from a sidebar direction row at regular width).
+    var shownTodoID: String? { (roots.current.value?.base as? TodoDetailRoute)?.id }
+    /// The direction page shown as the root beside the sidebar (`All ›` opened from a sidebar direction row).
+    var shownDirectionID: String? { (roots.current.value?.base as? DirectionPageRoute)?.id }
+
+    /// Context linking a main-canvas Agent chat back to the direction to-do it was opened from (regular width only).
+    struct BackingTodoContext: Equatable {
+        var key: SessionKey
+        var todoID: String
+        var title: String
+        var directionID: String?
+    }
+    var chatBackingTodo: BackingTodoContext?
+    /// Direction id whose to-do or agent is currently open in the main canvas, keeping that direction visible/expanded.
+    var activeDirectionID: String?
 
     /// `root` picked (its row, a route) while the page shows `path` over the root in front: the root replaced at once,
     /// or the root in front back at its root (`SidebarPageRoots.select`). Only the pop of a re-pick animates.
@@ -61,6 +76,17 @@ import PersonaWire
     func select(_ root: SidebarPageRoot, path: Binding<NavigationPath>, contentChanged: Bool = false,
                 fresh: Bool = false) -> SidebarPageRoots.Step {
         if directionAgent != nil { directionAgent = nil }
+        if let backing = chatBackingTodo, root != .page(AnyHashable(backing.key)) {
+            chatBackingTodo = nil
+        }
+        let keepsDirection: Bool = switch root.value?.base {
+        case is TodoDetailRoute, is DirectionPageRoute: true
+        case let key as SessionKey: chatBackingTodo?.key == key
+        default: false
+        }
+        if !keepsDirection, activeDirectionID != nil {
+            activeDirectionID = nil
+        }
         if root != askedFromOutside { askedFromOutside = nil }
         return apply(path: path) { roots.select(root, path: path.wrappedValue, contentChanged: contentChanged, fresh: fresh) }
     }
@@ -75,6 +101,8 @@ import PersonaWire
     func forget(path: Binding<NavigationPath>, keepingAsked: Bool = false) {
         if keepingAsked, let asked = askedFromOutside, roots.current == asked { return }
         if directionAgent != nil { directionAgent = nil }
+        if chatBackingTodo != nil { chatBackingTodo = nil }
+        if activeDirectionID != nil { activeDirectionID = nil }
         askedFromOutside = nil
         // Nothing to forget: written again all the same, the roots drew everything that reads them again, on every
         // choice of the Agents tab, in the frame the tab bar's lens starts in (#10270).
@@ -191,11 +219,13 @@ nonisolated extension ShellPage {
 struct UnifiedSidebarColumn<Agents: View>: View {
     @Environment(AppModel.self) private var model
     @Environment(\.padRouter) private var router
+    @Environment(\.duoRegularWindow) private var duoRegularWindow
     /// A phone's width: the column is the drawer's (`UnifiedSidebar.drawer`), which a pick closes. The split says so
     /// (`SplitDetail.drawer`): an iPad's sidebar column can read compact by its own width.
     @Environment(\.splitDetail) private var split
     @Environment(\.splitShowList) private var showList
     private var inDrawer: Bool { split?.drawer == true }
+    private var isRegularColumn: Bool { duoRegularWindow && !inDrawer }
     let state: UnifiedSidebar
     /// The Agents list, given the Persona rows to hold above its own (none for the Agents tab's part).
     @ViewBuilder var list: (AssistantSidebar?) -> Agents
@@ -211,7 +241,9 @@ struct UnifiedSidebarColumn<Agents: View>: View {
             persona(.header).frame(minWidth: .zero, maxWidth: .infinity)
             switch state.part {
             case .whole:
-                persona(.main).frame(minWidth: .zero, maxWidth: .infinity)
+                if !isRegularColumn {
+                    persona(.main).frame(minWidth: .zero, maxWidth: .infinity)
+                }
                 // A row scrolled up under the main conversation fades out above its line instead of being cut by it
                 // (#18438). At rest nothing is under the fog: the Pages heading's own room above its name. The foot's
                 // fog is the Agents list's own, under the notice it floats there.
@@ -219,7 +251,9 @@ struct UnifiedSidebarColumn<Agents: View>: View {
                     .overlay(alignment: .top) { ListEdgeFog(edge: .top, color: UnifiedSidebar.columnColor) }
                 SidebarNeedsJump(state: state)
             case .persona:
-                persona(.main).frame(minWidth: .zero, maxWidth: .infinity)
+                if !isRegularColumn {
+                    persona(.main).frame(minWidth: .zero, maxWidth: .infinity)
+                }
                 personaList
             case .agents:
                 list(nil)
@@ -237,6 +271,15 @@ struct UnifiedSidebarColumn<Agents: View>: View {
         // A container: on its own the identifier went onto every element in it, the rows' own lost.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("unified-sidebar")
+        #if DEBUG
+        .task {
+            if UserDefaults.standard.bool(forKey: "openFullSearch") {
+                try? await Task.sleep(for: .milliseconds(700))
+                state.ui.searchScope = .places
+                state.ui.fullSearch = true
+            }
+        }
+        #endif
     }
 
     /// The Persona tab's rows (the Separate layout, #4206): the pages and Persona's chats in a list of their own, as they
@@ -278,6 +321,11 @@ struct UnifiedSidebarColumn<Agents: View>: View {
                          openMessages: MessagesPreference.shared.shows ? { show(.messages) } : nil,
                          openStarred: { show(.starred) },
                          openPublishedPages: { show(.publishedPages) },
+                         openDirectionTodo: isRegularColumn ? { openDirectionTodo($0, directionID: $1) } : nil,
+                         openDirectionTaskAgent: isRegularColumn ? { openDirectionTaskAgent($0, todoID: $1, todoTitle: $2, directionID: $3) } : nil,
+                         shownTodoID: isRegularColumn ? state.shownTodoID : nil,
+                         shownDirectionID: isRegularColumn ? state.shownDirectionID : nil,
+                         shownAgentKey: isRegularColumn ? (state.shownAgent ?? state.directionAgent) : nil,
                          part: part, shared: state.ui, shownPlace: state.shownPlace,
                          foldColumn: inDrawer ? nil : showList?.hide)
     }
@@ -289,6 +337,18 @@ struct UnifiedSidebarColumn<Agents: View>: View {
 
     private func openDirectionAgent(_ key: SessionKey) {
         router?.sidebarDirectionAgent = key
+        if !inDrawer { showList?.hideOverlay?() }
+    }
+
+    private func openDirectionTodo(_ todoID: String, directionID: String?) {
+        if state.part == .agents, model.selectedTab != .assistant { model.selectedTab = .assistant }
+        router?.openDirectionTodo(todoID, directionID: directionID)
+        if !inDrawer { showList?.hideOverlay?() }
+    }
+
+    private func openDirectionTaskAgent(_ key: SessionKey, todoID: String, todoTitle: String, directionID: String?) {
+        if state.part == .agents, model.selectedTab != .assistant { model.selectedTab = .assistant }
+        router?.openDirectionTaskAgent(key, todoID: todoID, todoTitle: todoTitle, directionID: directionID)
         if !inDrawer { showList?.hideOverlay?() }
     }
 
@@ -332,7 +392,14 @@ struct SidebarNeedsJump: View {
             .buttonStyle(.plain)
             .dynamicTypeSize(...Theme.Shell.topBarLargestTypeSize)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, Theme.Space.xs)
+            .padding(.top, Theme.Space.s)
+            .padding(.bottom, Theme.Space.xs)
+            .background(UnifiedSidebar.columnColor)
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(Theme.cardStroke)
+                    .frame(height: Theme.Size.hairline)
+            }
             .accessibilityLabel(StateName.count(.needsYou, waiting))
             .accessibilityHint(String(localized: "Shows the Agents that need you [Sidebar Layout]"))
             .accessibilityIdentifier("sidebar-needs-jump")
@@ -340,25 +407,99 @@ struct SidebarNeedsJump: View {
     }
 }
 
-/// The subscription usage at the foot (the web sidebar's, #2432), only while an account has left the calm headroom band:
-/// the two fullest of those (`UsageWindows.top`), each its name, how full and a bar. Below it nothing takes the room. A
-/// tap opens Machines, whose Subscription Usage card has every window.
+/// The subscription usage at the foot:
+/// - On regular width (unfolded Duo / iPad, aligned with Web `UsageBars` + `UsagePopover`): shows up to two attention
+///   accounts when nearing limits, or a calm quota & computers summary line when live data exists, opening
+///   `UsagePopoverSheet` in-place without navigating away from the chat.
+/// - On compact width (folded Duo outer screen / ordinary iPhone): restores `origin/main` behavior verbatim — visible
+///   only when attention accounts exist and tapping navigates straight to `onOpenMachines` (no sheet).
 struct SidebarUsageStrip: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.duoRegularWindow) private var duoRegularWindow
+    @Environment(\.splitDetail) private var split
     /// Not `openMachines`: a stored property's name stays in the Release binary, and that is a DEBUG launch switch (#8306).
     var onOpenMachines: () -> Void
     private let store = UsageWindowsStore.shared
+    private let prefs = UsageDisplayPreferences.shared
+    @State private var showPopover = false
+
+    private var isRegularColumn: Bool { duoRegularWindow && split?.drawer != true }
 
     var body: some View {
-        let accounts = UsageWindows.top(UsageWindows.live(store.accounts).filter(UsageWindows.needsAttention))
+        let live = UsageWindows.live(store.accounts)
+        let attention = UsageWindows.top(live.filter(UsageWindows.needsAttention))
+        let online = model.machines.filter(\.online).count
+        let total = model.machines.count
         VStack(spacing: 0) {
             // Always in the column, so the numbers are asked for before there are any (a task on nothing never runs).
             Color.clear.frame(height: Theme.Size.nonvisualProbe)
-                .tabActiveTask(id: model.groupIDs.joined(separator: ",")) { await store.keepFresh(model) }
-            if !accounts.isEmpty {
+                .tabActiveTask(id: model.groupIDs.joined(separator: ",")) {
+                    if isRegularColumn { prefs.ensureLoaded() }
+                    await store.keepFresh(model)
+                }
+            if isRegularColumn {
+                if !attention.isEmpty {
+                    Button { showPopover = true } label: {
+                        HStack(spacing: Theme.Space.l) {
+                            ForEach(attention) { a in
+                                let used = UsageWindows.fullest(a)
+                                let name = prefs.displayName(for: a)
+                                let pct = prefs.percentLabel(used: used)
+                                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                                    HStack(spacing: Theme.Space.xs) {
+                                        Text(name).lineLimit(1)
+                                        Spacer(minLength: Theme.Space.xs)
+                                        Text(pct).monospacedDigit().lineLimit(1)
+                                    }
+                                    .font(Theme.Font.label)
+                                    .foregroundStyle(.secondary)
+                                    UsageMeter(used: used, tone: UsageWindows.tone(a))
+                                }
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel([name, pct]
+                                    .joined(separator: String(localized: ", ", comment: "Separator between parts of an accessibility label")))
+                            }
+                        }
+                        .padding(.horizontal, Theme.Space.m)
+                        .padding(.top, Theme.Space.xs)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .dynamicTypeSize(...Theme.Shell.topBarLargestTypeSize)
+                    .accessibilityIdentifier("sidebar-usage")
+                } else if !live.isEmpty || total > 0 {
+                    let tightest = UsageWindows.top(live).first
+                    Button { showPopover = true } label: {
+                        HStack(spacing: Theme.Space.s) {
+                            Circle()
+                                .fill(online > 0 ? Theme.positive : Theme.Hue.gray)
+                                .frame(width: Theme.Size.dot, height: Theme.Size.dot)
+                            if let tightest {
+                                let used = UsageWindows.fullest(tightest)
+                                Text(prefs.displayName(for: tightest)).lineLimit(1)
+                                Text(prefs.percentLabel(used: used)).monospacedDigit().lineLimit(1)
+                            } else {
+                                Text(String(localized: "Computers")).lineLimit(1)
+                            }
+                            Spacer(minLength: Theme.Space.xs)
+                            if total > 0 {
+                                Text("\(online)/\(total)").monospacedDigit().foregroundStyle(.tertiary)
+                            }
+                        }
+                        .font(Theme.Font.label)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, Theme.Space.m)
+                        .padding(.top, Theme.Space.xs)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .dynamicTypeSize(...Theme.Shell.topBarLargestTypeSize)
+                    .accessibilityIdentifier("sidebar-usage")
+                }
+            } else if !attention.isEmpty {
                 Button(action: onOpenMachines) {
                     HStack(spacing: Theme.Space.l) {
-                        ForEach(accounts) { a in
+                        ForEach(attention) { a in
                             let used = UsageWindows.fullest(a)
                             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                                 HStack(spacing: Theme.Space.xs) {
@@ -384,6 +525,20 @@ struct SidebarUsageStrip: View {
                 .accessibilityIdentifier("sidebar-usage")
             }
         }
+        .popover(isPresented: Binding(get: { showPopover && isRegularColumn }, set: { showPopover = $0 })) {
+            UsagePopoverSheet(onOpenResources: onOpenMachines)
+                .frame(minWidth: Theme.Size.box380, idealWidth: Theme.Size.box380,
+                       minHeight: Theme.Size.box380, idealHeight: Theme.Size.readable)
+                .presentationSizing(.form)
+        }
+        #if DEBUG
+        .task {
+            if isRegularColumn, UserDefaults.standard.bool(forKey: "openUsagePopover") {
+                try? await Task.sleep(for: .milliseconds(700))
+                showPopover = true
+            }
+        }
+        #endif
     }
 }
 #endif

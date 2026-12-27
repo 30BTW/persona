@@ -30,6 +30,54 @@ struct DirectionTaskStateWord: View {
     }
 }
 
+/// Regular-width sidebar direction tree display helpers (aligned with Web `SidebarTree.tsx` & `DirectionStateText`).
+enum DirectionTreeRegularPresentation {
+    /// Text and tone for a direction task row in the regular-width sidebar tree:
+    /// `待验收` (caution/amber), `进行中` (working orange/amber), `等外部进展` (muted secondary), etc.
+    static func stateDisplay(for task: DirectionTree.TaskNode) -> (text: String, tone: Color) {
+        if task.waitKind == "external" {
+            return (String(localized: "Waiting externally [Direction Tree]", defaultValue: "Waiting externally"), StatusPalette.idle.text)
+        }
+        if task.isWaiting {
+            return (StateName.taskWaiting.text, StatusPalette.idle.text)
+        }
+        if task.state == .working {
+            return (String(localized: "In Progress [Direction Tree]", defaultValue: "In Progress"), StatusPalette.working.text)
+        }
+        return (task.state.text, task.state.tone)
+    }
+
+    /// Summary label shown on a pinned direction row or the `Persona Chats` header at regular width
+    /// (e.g. `"待验收 4"` / `"4 to verify"`, `"2 need you"`).
+    static func countsSummary(_ counts: DirectionTree.Counts) -> String? {
+        var parts: [String] = []
+        if let needs = DirectionCountsText.label(needsYou: counts.needsYou) {
+            parts.append(needs)
+        }
+        let verifyCount = counts.userCheck > 0 ? counts.userCheck : counts.review
+        if verifyCount > 0 {
+            parts.append(String(localized: "To verify \(verifyCount) [Direction Tree]"))
+        } else if counts.stuck > 0 {
+            parts.append(String(localized: "sidebar.taskTree.stuck", defaultValue: "\(counts.stuck) stuck"))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// Aggregates counts across all visible directions for the regular-width `Persona Chats` section header.
+    static func aggregateSummary(for directions: [DirectionTree.Direction]) -> String? {
+        var total = DirectionTree.Counts()
+        for d in directions {
+            total.working += d.counts.working
+            total.needsYou += d.counts.needsYou
+            total.stuck += d.counts.stuck
+            total.review += d.counts.review
+            total.userCheck += d.counts.userCheck
+            total.planned += d.counts.planned
+        }
+        return countsSummary(total)
+    }
+}
+
 nonisolated extension DirectionTree.Counts {
     /// "N need you" (`DirectionCountsText`, the sidebar's lead rows' words); nil while nothing waits on you.
     var label: String? { DirectionCountsText.label(needsYou: needsYou) }

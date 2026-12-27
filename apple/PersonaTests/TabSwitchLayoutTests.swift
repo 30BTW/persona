@@ -192,4 +192,15 @@ struct TabSwitchLayoutTests {
         #expect(!source.contains("PhoneTabBarHidden"))
         #expect(!source.contains("toolbarVisibility(.hidden, for: .tabBar)"))
     }
+
+    /// Outer folded / compact display stays 100% on `origin/main` default (Tab Bar unless picked); unfolded regular
+    /// display resolves to Merged (`.sidebar`) with the 5-place `DuoLeadingIconRail` when collapsed.
+    @Test func duoExpandedLeadingRailAndOuterDefaults() {
+        #expect(NavigationLayout.effective(picked: "", regular: false) == .tabs)
+        #expect(NavigationLayout.effective(picked: NavigationLayout.separate.rawValue, regular: false) == .separate)
+        #expect(NavigationLayout.effective(picked: "", regular: true) == .sidebar)
+        #expect(NavigationLayout.effective(picked: NavigationLayout.tabs.rawValue, regular: true) == .sidebar)
+        #expect(NavigationLayout.effective(picked: NavigationLayout.separate.rawValue, regular: true) == .separate)
+        #expect(SidebarRailPlace.leadingShown == [.main, .inbox, .todos, .knowledge, .agents])
+    }
 }

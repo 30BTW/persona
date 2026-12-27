@@ -62,7 +62,7 @@ final class SummaryCardTests: XCTestCase {
         XCTAssertFalse(content.entries(open: nil).contains(.summary))
         XCTAssertEqual(content.entries(open: .summary).last, .summary, "its tray open: there, to close it")
         content.summary = card("a", "2026-12-04T10:00:00Z", pin: .top, entryCount: 3)
-        XCTAssertEqual(content.entries(open: nil), [.needsYou, .running, .summary])
+        XCTAssertEqual(content.entries(open: nil), [.summary])
         XCTAssertEqual(content.entries(open: .finished).last, .summary)
         XCTAssertEqual(content.count(.summary), 3)
         XCTAssertTrue(content.rows(.summary).isEmpty)

@@ -51,6 +51,8 @@ struct AssistantTopBar: View {
     @Environment(\.shell) private var shell
     /// The system's bars down the side (iPhone Duo): the shell's bar is the side rail there.
     @Environment(\.shellRailEdge) private var railEdge
+    /// True while `DuoLeadingIconRail` is shown on the leading edge (Duo expanded portrait / collapsed regular width).
+    @Environment(\.leadingIconRailShown) private var leadingRail
     /// The room beside the status bar the bar stands in (the open iPhone Duo upright, #7682); none elsewhere.
     @Environment(\.statusBarRow) private var statusRow
     /// The conversation on screen; nil on the new-conversation page.
@@ -91,7 +93,8 @@ struct AssistantTopBar: View {
     @State private var deleting = ConversationDeleteController()
 
     /// The bar's height below the status bar: what the conversation leaves free at its top so nothing hides under it.
-    static let height: CGFloat = 70
+    /// Sized tightly around the 48 pt floating two-line capsule to maximize visible transcript height.
+    static let height: CGFloat = 58
     /// How far below the bar the fog fades out.
     static let fade: CGFloat = 44
     /// How far below the safe area's top the fog stays solid: just past the round buttons and the switch, so a line of
@@ -163,7 +166,13 @@ struct AssistantTopBar: View {
         #if DEBUG || PERF_SIGNPOST
         let _ = PerfTrace.body("AssistantTopBar")
         #endif
-        bar
+        let stage0 = applyBarPrimarySheets(bar.stackSegment())
+        let stage1 = applyBarSecondarySheets(stage0)
+        return applyBarTasks(stage1)
+    }
+
+    @inline(never) private func applyBarPrimarySheets(_ base: AnyView) -> AnyView {
+        base
             #if os(iOS)
             .onChange(of: showInfo || showDefaultPermissions || showBackgroundActivity || showLink || typingFor != nil || showModelSheet || showShare,
                       initial: true) { _, open in replySpeechContext?.titleSheetOpen = open }
@@ -201,6 +210,11 @@ struct AssistantTopBar: View {
                     )
                 }
             }
+            .stackSegment()
+    }
+
+    @inline(never) private func applyBarSecondarySheets(_ base: AnyView) -> AnyView {
+        base
             .sheet(isPresented: $showModelSheet, onDismiss: {
                 assistantModelPanel?.cancelSwitch()
                 assistantModelPanel = nil
@@ -240,6 +254,11 @@ struct AssistantTopBar: View {
                     .stackSegment()
                 }
             }
+            .stackSegment()
+    }
+
+    @inline(never) private func applyBarTasks(_ base: AnyView) -> AnyView {
+        base
             #if DEBUG
             .task { // `-showInfo YES`: Session Info open, for screenshots (the Agents chat reads the same flag)
                 if UserDefaults.standard.bool(forKey: "showInfo") { try? await Task.sleep(for: .seconds(2)); showInfo = true }
@@ -250,19 +269,28 @@ struct AssistantTopBar: View {
                 if key != nil, !Task.isCancelled { showShare = true }
             }
             #endif
-        .task(id: "\(model.hubRef(machineID).path)|\(model.assistantLauncherRequestRevision)") {
-            if let answer = try? await model.assistantLaunchers(model.hubRef(machineID)), !Task.isCancelled {
-                launchers = answer.launchers.filter(\.runsAssistant)
+            .task(id: "\(model.hubRef(machineID).path)|\(model.assistantLauncherRequestRevision)") {
+                if let answer = try? await model.assistantLaunchers(model.hubRef(machineID)), !Task.isCancelled {
+                    launchers = answer.launchers.filter(\.runsAssistant)
+                }
+                await loadModelOptions()
             }
-            await loadModelOptions()
-        }
+            .stackSegment()
     }
 
     @ViewBuilder private var bar: some View {
         #if os(iOS)
-        // The Tab Bar layout (#24480) has no switch: the places are along the foot, so the conversation's bar is the
-        // drawer row, as the Sidebar layout's on a phone.
-        if shell?.tabBar == true { drawerRow } else if shell != nil { shellBar } else if drawerTitle { drawerRow } else { classicBar }
+        // Each branch is isolated in an `@inline(never)` `AnyView` segment so unoptimized Debug builds never
+        // reserve stack slots for all branches simultaneously (`MainPagesStackTests`).
+        if shell?.tabBar == true {
+            moshiBar(compact: true, drawerEntry: true, shellScaled: true)
+        } else if shell != nil {
+            shellBar.stackSegment()
+        } else if drawerTitle {
+            moshiBar(compact: true, drawerEntry: true, shellScaled: true)
+        } else {
+            classicBar.stackSegment()
+        }
         #else
         if shell != nil { shellBar } else { classicBar }
         #endif
@@ -273,45 +301,25 @@ struct AssistantTopBar: View {
         connection == .online && state == .working
     }
 
-    /// The Sidebar layout's bar on a phone (#6332), the shell's without the switch: the persona's face opens the drawer
-    /// (the inbox's mark on it, how many Agents need the user at its corner), the conversation's name in the middle with
-    /// the face's menu (Share conversation first, Knowledge, details, copy…), New Chat. No Share button of its own
-    /// (#29040): the title takes its room, as wide as the name up to the space between the face and New Chat.
-    private var drawerRow: some View {
-        let link = model.connection.shown
-        return HStack(alignment: .top) {
-            sidebarFace
-                .overlay(alignment: .topTrailing) { SidebarWaitingBadge() }
-            Spacer(minLength: Theme.Space.s)
-            Menu { menuItems(link) } label: {
-                Self.pill(fillsRoom: true) {
-                    if link != .online {
-                        ConnectionLabel(phase: link, compact: true)
-                    } else {
-                        Text(name).font(Theme.Font.bodyStrong).lineLimit(1)
-                        ThemedIcon(Theme.Icon.expand).font(Theme.Font.label).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .accessibilityLabel(link != .online ? String(localized: "\(name), \(ConnectionLabel.text(link, hubRestarting: model.hubUpdate?.restarting == true))") : name)
-            .accessibilityHint("Knowledge, details, copy directory and chat info")
-            .accessibilityIdentifier("persona-avatar")
-            .connectionDetails($showLink)
-            .overlay(alignment: .bottom) { AssistantWorkingSubtitle(key: key, connection: link) }
-            // Offered the row less the face, New Chat and the spacers' least, before they share what is left.
-            .layoutPriority(1)
-            Spacer(minLength: Theme.Space.s)
-            knowledgeShortcut
-            newChatShortcut
-        }
-        .shellTopBarScaled()
-        .padding(.horizontal, Theme.Space.l)
-        .padding(.top, Theme.Space.xxs)
-        .frame(height: Self.height, alignment: .top)
-        .barScreenshotBanner(name: ownName)
-        .background(alignment: .top) { BarFog(solid: Self.fogSolid, fade: Self.fade) }
+    /// Unified full-width floating two-line Liquid Glass capsule top bar across both expanded regular screens
+    /// (iPhone Duo unfolded & iPad) and compact outer single-screen displays.
+    nonisolated static func usesMoshiBar(sidebarIsColumn: Bool) -> Bool {
+        _ = sidebarIsColumn
+        return true
+    }
+
+    /// Builds the compact second-line metadata string inside the Persona top bar capsule
+    /// (e.g. `Working… · Mac mini · 89%`), using a pure context percentage and omitting the composer's model name.
+    nonisolated static func regularSubtitle(
+        state: AgentState?,
+        machineName: String?,
+        contextPercent: String?
+    ) -> String {
+        ConversationTopBarSubtitle.assistant(
+            state: state,
+            machineName: machineName,
+            contextPercent: contextPercent
+        )
     }
     #endif
 
@@ -345,7 +353,9 @@ struct AssistantTopBar: View {
             knowledgeShortcut
             newChatShortcut
         } switcher: {
-            ShellSwitch(tab: $model.selectedTab, axis: .vertical) { menuItems(link) }
+            ShellSwitch(tab: $model.selectedTab, axis: .vertical) {
+                AssistantTopBarMenuView(bar: self, link: link)
+            }
         }
         .shellTopBarScaled()
         .connectionDetails($showLink)
@@ -359,7 +369,9 @@ struct AssistantTopBar: View {
         return HStack(alignment: .top) {
             sidebarFace
             Spacer(minLength: Theme.Space.s)
-            ShellSwitch(tab: $model.selectedTab) { menuItems(link) }
+            ShellSwitch(tab: $model.selectedTab) {
+                AssistantTopBarMenuView(bar: self, link: link)
+            }
                 #if os(iOS)
                 .overlay(alignment: .bottom) { AssistantWorkingSubtitle(key: key, connection: link) }
                 #endif
@@ -379,12 +391,160 @@ struct AssistantTopBar: View {
         .modifier(ShellBarAtRest(page: 0)) // ShellMovingBar stands in while the strip slides
     }
 
-    private var classicBar: some View {
+    @ViewBuilder private var classicBar: some View {
+        #if os(iOS)
+        if Self.usesMoshiBar(sidebarIsColumn: sidebarIsColumn) {
+            moshiBar(compact: !sidebarIsColumn, drawerEntry: false, shellScaled: false)
+        } else {
+            compactClassicBar
+        }
+        #else
+        compactClassicBar
+        #endif
+    }
+
+    #if os(iOS)
+    /// Unified full-width floating two-line Liquid Glass capsule top bar for Persona conversations on both expanded
+    /// regular screens (Duo unfolded / iPad) and compact outer single-screen displays:
+    /// - Uses shared `ConversationCapsuleTopBar` so Persona and Agent conversations have identical capsule chrome;
+    /// - Preserves sidebar/drawer entry + `SidebarWaitingBadge` and full title menu (Share, Knowledge, Details, Copy…);
+    /// - Keeps trailing actions restrained on narrow screens (no standalone Share circle; Info moves to menu on compact);
+    /// - Second line shows status, machine name, and pure context percentage (`89%`) without duplicating composer model.
+    @inline(never) private func moshiBar(compact: Bool, drawerEntry: Bool, shellScaled: Bool) -> AnyView {
+        let content = ConversationCapsuleTopBar(compact: compact) {
+            moshiLeading(drawerEntry: drawerEntry)
+        } center: {
+            moshiCenter()
+        } trailing: {
+            moshiTrailing(compact: compact)
+        }
+        .animation(Theme.Motion.standard, value: hint)
+        .task(id: hint) { await clearHint() }
+        .padding(.horizontal, Theme.Space.m)
+        .padding(.top, Self.topInset)
+        .frame(maxWidth: .infinity, minHeight: Self.height, alignment: .top)
+        .barScreenshotBanner(name: ownName)
+        .background(alignment: .top) {
+            BarFog(solid: nil, fade: Theme.Space.l, opaqueSolid: true)
+        }
+        if shellScaled {
+            return content.shellTopBarScaled().stackSegment()
+        }
+        return content.stackSegment()
+    }
+
+    @inline(never) private func moshiLeading(drawerEntry: Bool) -> AnyView {
+        let sidebarButtonShown = !(sidebarCounts && sidebarIsColumn && sidebarShown) && !leadingRail
+        if drawerEntry {
+            return MoshiTopBarDrawerFace(key: key, machineID: machineID, openSidebar: openSidebar) {
+                if let key { sessionActions(key) }
+            }
+            .stackSegment()
+        }
+        if sidebarButtonShown {
+            return ConversationTopBarCircleButton(
+                symbol: sidebarIsColumn ? Theme.Icon.sidebar : Theme.Icon.sidebarMenu,
+                label: String(localized: "Chat History [Shell Components 60636b]"),
+                id: "assistant-sidebar-button",
+                size: Theme.Size.wellL,
+                font: Theme.Font.bodyStrong
+            ) {
+                Haptics.tap()
+                openSidebar()
+            }
+            .overlay(alignment: .topTrailing) { if sidebarCounts && !sidebarShown { SidebarWaitingBadge() } }
+            .stackSegment()
+        }
+        return MoshiTopBarLeadingMark(key: key, machineID: machineID, showFace: !faceInColumn, openProfile: openProfile)
+            .stackSegment()
+    }
+
+    @inline(never) private func moshiCenter() -> AnyView {
+        let link = model.connection.shown
+        let machineName = model.machine(model.hubRef(machineID))?.name
+        return Menu { AssistantTopBarMenuView(bar: self, link: link) } label: {
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                HStack(spacing: Theme.Space.xs) {
+                    if let hint {
+                        ThemedIcon(Theme.Icon.successFilled)
+                            .font(Theme.Font.captionStrong)
+                            .foregroundStyle(Theme.positive)
+                        Text(hint)
+                            .font(Theme.Font.bodyStrong)
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                    } else {
+                        Text(name)
+                            .font(Theme.Font.bodyStrong)
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        ThemedIcon(Theme.Icon.expand)
+                            .font(Theme.Font.captionStrong)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                MoshiTopBarSubtitle(
+                    key: key,
+                    connection: link,
+                    machineName: machineName
+                )
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .accessibilityLabel(link != .online ? String(localized: "\(name), \(ConnectionLabel.text(link, hubRestarting: model.hubUpdate?.restarting == true))") : name)
+        .accessibilityHint("Knowledge, details, copy directory and chat info")
+        .accessibilityIdentifier("persona-avatar")
+        .connectionDetails($showLink)
+        .stackSegment()
+    }
+
+    @inline(never) private func moshiTrailing(compact: Bool) -> AnyView {
+        HStack(spacing: compact ? Theme.Space.xs : Theme.Space.s) {
+            if showsKnowledgeShortcut {
+                ConversationTopBarCircleButton(
+                    symbol: Theme.Icon.knowledge,
+                    label: String(localized: "Knowledge"),
+                    id: "assistant-top-knowledge",
+                    action: openKnowledge
+                )
+            }
+            if !compact && key != nil {
+                ConversationTopBarCircleButton(
+                    symbol: Theme.Icon.info,
+                    label: String(localized: "Session Info"),
+                    id: "assistant-top-info"
+                ) {
+                    Haptics.tap()
+                    showInfo = true
+                }
+            }
+            if !newChatInSidebar && showsNewChatShortcut {
+                ConversationTopBarCircleButton(
+                    symbol: Theme.Icon.compose,
+                    label: String(localized: "New Chat [Quick Actions ea4b29]"),
+                    id: "assistant-new",
+                    disabled: key == nil
+                ) {
+                    Haptics.tap()
+                    newConversation()
+                }
+            }
+        }
+        .stackSegment()
+    }
+    #endif
+
+    private var compactClassicBar: some View {
         // Beside the one sidebar's column (#4206) the column's own button folds it, at its top: this one only brings it
         // back, and is not there while the column is out. Left out, not faded: a glass button made see-through (or slid
         // away) while the split moved its columns left the page taking no touches at all on iPhone Duo open
         // (2026-11-10).
-        let sidebarButtonShown = !(sidebarCounts && sidebarIsColumn && sidebarShown)
+        let sidebarButtonShown = !(sidebarCounts && sidebarIsColumn && sidebarShown) && !leadingRail
         return HStack(alignment: .top) {
             if !sidebarButtonShown && newChatInSidebar {
                 // Its room kept, empty, as New Chat's on the other side: the face stays in the middle.
@@ -848,7 +1008,7 @@ struct AssistantTopBar: View {
         #endif
     }
 
-    @ViewBuilder private func menuItems(_ link: ConnectionStatus.Phase, inlineSessionActions: Bool = false) -> some View {
+    @ViewBuilder fileprivate func menuItems(_ link: ConnectionStatus.Phase, inlineSessionActions: Bool = false) -> some View {
         #if os(iOS)
         if inlineSessionActions, let key { Section { sessionActions(key) } }
         #endif
@@ -988,6 +1148,17 @@ struct AssistantTopBar: View {
     }
 }
 
+/// Concrete non-generic wrapper for `AssistantTopBar.menuItems(_:)` so `ShellSwitch<ChatMenu, WorkMenu>`
+/// and `Menu` do not embed a 60-level nested `TupleView` generic type on the Debug stack (`MainPagesStackTests`).
+private struct AssistantTopBarMenuView: View {
+    let bar: AssistantTopBar
+    let link: ConnectionStatus.Phase
+
+    var body: some View {
+        bar.menuItems(link)
+    }
+}
+
 /// What Copy Info puts on the clipboard: enough for another agent (or the user at a terminal) to find this conversation.
 /// The face's menu copies it, and on iPhone Duo open the main conversation's row (#2623).
 nonisolated enum AssistantCopyText {
@@ -1034,6 +1205,119 @@ nonisolated enum AssistantCopyText {
 }
 
 #if os(iOS)
+/// Isolated leading status/persona emblem inside the expanded Moshi-style top bar capsule (scoped observation, P5).
+private struct MoshiTopBarLeadingMark: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.tabIsActive) private var inFront
+    let key: SessionKey?
+    let machineID: String
+    let showFace: Bool
+    let openProfile: () -> Void
+
+    var body: some View {
+        let state = model.personaState(key, machineID: machineID, inFront: inFront)
+        if showFace {
+            Button(action: openProfile) {
+                PersonaDot(size: Theme.Size.wellL, state: state)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Assistant Profile"))
+        } else {
+            ZStack {
+                Circle()
+                    .fill(dotColor(for: state).opacity(0.16))
+                    .scaledFrame(width: Theme.Size.well, height: Theme.Size.well)
+                if state == .working || state == .thinking {
+                    WorkingArc(size: Theme.Size.well)
+                    Circle()
+                        .fill(StatusPalette.working.dot)
+                        .frame(width: Theme.Size.dot, height: Theme.Size.dot)
+                } else {
+                    Circle()
+                        .fill(dotColor(for: state))
+                        .frame(width: Theme.Size.dot, height: Theme.Size.dot)
+                }
+            }
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func dotColor(for state: PersonaState) -> Color {
+        switch state {
+        case .working, .thinking: StatusPalette.working.dot
+        case .needsYou: StatusPalette.needsYou.dot
+        case .offline: Theme.Hue.gray
+        case .idle: Theme.positive
+        }
+    }
+}
+
+/// Compact persona face drawer trigger inside the compact capsule top bar (scoped observation, P5).
+private struct MoshiTopBarDrawerFace<MenuContent: View>: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.tabIsActive) private var inFront
+    let key: SessionKey?
+    let machineID: String
+    let openSidebar: () -> Void
+    @ViewBuilder let menuContent: () -> MenuContent
+
+    var body: some View {
+        let state = model.personaState(key, machineID: machineID, inFront: inFront)
+        Button {
+            Haptics.tap()
+            openSidebar()
+        } label: {
+            PersonaDot(size: Theme.Size.wellL, state: state)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .contextMenu { menuContent() }
+        .overlay(alignment: .topTrailing) { SidebarWaitingBadge() }
+        .accessibilityLabel(String(localized: "Chat History [Shell Components 60636b]"))
+        .accessibilityHint(key == nil ? "" : String(localized: "Touch and hold for conversation actions."))
+        .accessibilityIdentifier("assistant-sidebar-button")
+    }
+}
+
+/// Isolated second-line metadata row inside the unified Persona top bar capsule (scoped observation, P5).
+private struct MoshiTopBarSubtitle: View {
+    @Environment(AppModel.self) private var model
+    let key: SessionKey?
+    let connection: ConnectionStatus.Phase
+    let machineName: String?
+
+    var body: some View {
+        let session = key.flatMap { model.session($0) }
+        let state = session?.state
+        let context = ContextUsage(session)
+        let isWorking = AssistantTopBar.showsWorkingSubtitle(state: state, connection: connection)
+        Group {
+            if connection != .online {
+                ConnectionLabel(phase: connection, compact: true)
+            } else {
+                let text = AssistantTopBar.regularSubtitle(
+                    state: state,
+                    machineName: machineName,
+                    contextPercent: context?.percentLabel
+                )
+                if !text.isEmpty {
+                    Text(text)
+                        .font(Theme.Font.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(
+                            isWorking ? StatusPalette.working.text
+                            : (context?.warns == true ? Theme.cautionText : Color.secondary)
+                        )
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .accessibilityIdentifier(isWorking ? "assistant-working-subtitle" : "assistant-top-subtitle")
+                }
+            }
+        }
+    }
+}
+
 /// The subtitle observes just this conversation. Its overlay keeps the title and bar in place as it fades.
 private struct AssistantWorkingSubtitle: View {
     @Environment(AppModel.self) private var model
@@ -1133,17 +1417,21 @@ private extension View {
 }
 
 struct BarFog: View {
-    var solid: CGFloat
+    /// Solid height below the top safe area; `nil` covers the full height of the header it backs.
+    var solid: CGFloat?
     var fade: CGFloat
+    var opaqueSolid: Bool = false
 
     var body: some View {
         GeometryReader { g in
             let inset = g.safeAreaInsets
-            let solidHeight = inset.top + solid
-            TopFog(solidHeight: solidHeight, fadeHeight: fade)
+            let solidHeight = inset.top + max(solid ?? g.size.height, 0)
+            TopFog(solidHeight: solidHeight, fadeHeight: fade, opaqueSolid: opaqueSolid)
                 .frame(width: g.size.width + inset.leading + inset.trailing, height: solidHeight + fade)
                 .offset(x: -inset.leading, y: -inset.top)
         }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -1154,15 +1442,18 @@ struct BarFog: View {
 struct TopFog: View {
     var solidHeight: CGFloat
     var fadeHeight: CGFloat
+    var opaqueSolid: Bool = false
 
     var body: some View {
         let total = max(solidHeight + fadeHeight, 1)
         let solid = solidHeight / total
         let fade = fadeHeight / total
         ZStack {
-            Rectangle().fill(.regularMaterial)
-                .mask(Self.easedMask(from: solid, over: fade / 2))
-            Theme.pageBackground.opacity(0.82)
+            if !opaqueSolid {
+                Rectangle().fill(.regularMaterial)
+                    .mask(Self.easedMask(from: solid, over: fade / 2))
+            }
+            Theme.pageBackground.opacity(opaqueSolid ? 1 : 0.82)
                 .mask(Self.easedMask(from: solid, over: fade))
         }
         .allowsHitTesting(false)

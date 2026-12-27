@@ -21,25 +21,25 @@ import UIKit.UIGestureRecognizerSubclass
 /// The spacing of a reply's Markdown in the chat (`MarkdownUI.Theme.persona`), also used to lay out the same words for
 /// selecting (`ReplyText`). em values are times the text size.
 nonisolated enum ReplyMetrics {
-    /// Between a paragraph's lines, em (the body's line height, `Theme.Level.body`).
-    static let lineSpacing: CGFloat = 0.26
+    /// Between a paragraph's lines, em (compact reading density).
+    static let lineSpacing: CGFloat = 0.18
     /// Under a paragraph.
-    static let paragraphBottom: CGFloat = 10
+    static let paragraphBottom: CGFloat = 7
     /// The first heading level: its size (em) and the space above and below it. The top gap is at least 2.5× the bottom
     /// so the heading sits clearly under the block above it (Issue #41211).
-    static let heading1 = (size: CGFloat(1.3), top: CGFloat(20), bottom: CGFloat(8))
+    static let heading1 = (size: CGFloat(1.3), top: CGFloat(13), bottom: CGFloat(5))
     /// The second level, at the text's size.
-    static let heading2 = (top: CGFloat(15), bottom: CGFloat(6))
+    static let heading2 = (top: CGFloat(10), bottom: CGFloat(4))
     /// The third level.
-    static let heading3 = (top: CGFloat(12), bottom: CGFloat(4))
+    static let heading3 = (top: CGFloat(8), bottom: CGFloat(3))
     /// The fourth to sixth (#3863): a step smaller (the secondary level's size, em), semibold in the quieter ink
-    /// (`Theme.Reply.secondaryInk`), with the third's space above and below, so they read as headings under it.
-    static let heading4 = (size: Theme.Level.secondary.size / Theme.Level.body.size, top: Theme.Space.m, bottom: Theme.Space.xs)
+    /// (`Theme.Reply.secondaryInk`), with compact spacing above and below.
+    static let heading4 = (size: Theme.Level.secondary.size / Theme.Level.body.size, top: Theme.Space.s, bottom: Theme.Space.xxs)
     /// Above a list item, em.
-    static let itemTop: CGFloat = 0.2
+    static let itemTop: CGFloat = 0.12
     /// Around a code block.
-    static let codeTop: CGFloat = 4
-    static let codeBottom: CGFloat = 12
+    static let codeTop: CGFloat = 3
+    static let codeBottom: CGFloat = 8
     /// Between a code block's lines, em of its own size.
     static let codeLineSpacing: CGFloat = 0.2
     /// A code block's title bar over its code (`ReplyCodeBlock`): Copy's touch height, drawn past the bar's edges.

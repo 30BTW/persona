@@ -176,9 +176,35 @@ struct SidebarAgentsRootPage: View {
         case let r as MachineUsageMapRoute: UsageMapView(route: r)
         case is PersonalAgentsRoute: PersonalAgentListView()
         case let s as PersonalAgentSession: PersonalAgentSessionView(session: s).id(s.id)
-        case let r as TodoDetailRoute: TodoDetailView(todoID: r.id)
+        case let r as TodoDetailRoute: DuoDirectionTodoRootView(todoID: r.id, path: $path)
+        case let r as DirectionPageRoute:
+            DirectionPage(id: r.id)
+                .environment(\.pushInboxChat) { key in
+                    path.append(key)
+                }
         default: EmptyView()
         }
+    }
+}
+
+/// Hosts a Direction to-do directly in the main canvas beside the persistent regular-width sidebar (no modal `.sheet`),
+/// pushing linked Agent chats straight into the same full-width canvas with native Back and backing-to-do context.
+private struct DuoDirectionTodoRootView: View {
+    @Environment(\.unifiedSidebar) private var unified
+    let todoID: String
+    @Binding var path: NavigationPath
+
+    var body: some View {
+        TodoDetailView(
+            todoID: todoID,
+            openDetail: { path.append($0) },
+            onOpenAgent: { key in
+                let title = TodoStore.shared.todo(id: todoID)?.title ?? ""
+                unified?.chatBackingTodo = .init(key: key, todoID: todoID, title: title, directionID: unified?.activeDirectionID)
+                path.append(key)
+            }
+        )
+        .id(todoID)
     }
 }
 

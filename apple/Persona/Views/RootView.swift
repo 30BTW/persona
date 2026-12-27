@@ -411,6 +411,23 @@ struct RootView: View {
     private(set) var request: (page: ShellPage, serial: Int)?
     /// Taken once by the Assistant stack beside the shared sidebar.
     var sidebarDirectionAgent: SessionKey?
+    /// One-shot request from regular-width sidebar direction tree to open a to-do directly in the main canvas (no sheet).
+    struct DirectionTodoRequest: Equatable {
+        var todoID: String
+        var directionID: String?
+        var serial: Int
+    }
+    /// One-shot request from regular-width sidebar direction tree `[💬]` shortcut to open a to-do's single Agent chat
+    /// directly in the main canvas while preserving its backing to-do return link.
+    struct DirectionTaskAgentRequest: Equatable {
+        var key: SessionKey
+        var todoID: String
+        var todoTitle: String
+        var directionID: String?
+        var serial: Int
+    }
+    private(set) var directionTodoRequest: DirectionTodoRequest?
+    private(set) var directionTaskAgentRequest: DirectionTaskAgentRequest?
     /// The tab in front, for Settings to go back to.
     @ObservationIgnored private var front = AppTab.assistant
     /// The Sidebar layout (#6332): no tabs, one page beside the sidebar. A route to Persona goes back to the conversation
@@ -426,6 +443,18 @@ struct RootView: View {
 
     func show(_ page: ShellPage) {
         request = (page, (request?.serial ?? 0) + 1)
+    }
+
+    func openDirectionTodo(_ todoID: String, directionID: String? = nil) {
+        directionTodoRequest = DirectionTodoRequest(todoID: todoID, directionID: directionID,
+                                                    serial: (directionTodoRequest?.serial ?? 0) + 1)
+    }
+
+    func openDirectionTaskAgent(_ key: SessionKey, todoID: String, todoTitle: String, directionID: String? = nil) {
+        directionTaskAgentRequest = DirectionTaskAgentRequest(
+            key: key, todoID: todoID, todoTitle: todoTitle, directionID: directionID,
+            serial: (directionTaskAgentRequest?.serial ?? 0) + 1
+        )
     }
 
     func attach(to model: AppModel) {
@@ -451,7 +480,9 @@ struct RootView: View {
             front = .assistant
             setTab(.assistant, in: model)
         case .settings:
-            model.shellSettings = true
+            // Defer one MainActor turn so cold-launch `.sheet`/`.fullScreenCover` never drops during initial
+            // `NavigationSplitView` mount on iPad / unfolded Duo.
+            Task { @MainActor in model.shellSettings = true }
             setTab(front, in: model)
         case .assistant where unified:
             front = t
@@ -527,8 +558,9 @@ private struct PadRoutes: ViewModifier {
                                  presentation.update(isPresented: false, isPhone: phone, isRegularWidth: width == .regular)
                                  model.consumePendingLinkSheet()
                              }) {
+                // Keep natural regular size class on unfolded iPhone Duo so Settings uses SplitNavigation master-detail
+                // in landscape and overlay sidebar + detail in portrait (matching Web & iPad).
                 settings
-                    .environment(\.horizontalSizeClass, .compact)
                     .accessibilityAction(.escape) { model.shellSettings = false } // VoiceOver's scrub, as on a sheet
             }
             .onChange(of: model.shellSettings, initial: true) { _, presented in

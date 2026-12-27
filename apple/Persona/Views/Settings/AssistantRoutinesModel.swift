@@ -154,6 +154,41 @@ struct AssistantDeps {
         }
     }
 
+    /// All distinct tags present across loaded tasks, sorted alphabetically.
+    var allTags: [String] {
+        Array(Set(tasks.flatMap { $0.tags ?? [] }.filter { !$0.isEmpty })).sorted()
+    }
+
+    /// Skips the next scheduled occurrence of `t` (matching Web `lib/routines.ts` `skipNextTarget`).
+    /// Forwards the server's raw `next_run` string verbatim (preserving fractional seconds for compare-and-write).
+    func skipNext(_ t: Item) async {
+        guard let api, !t.id.isEmpty, t.skipNextAt == nil, t.canSkipNext == true else { return }
+        guard let at = t.nextRunRaw, !at.isEmpty else { return }
+        do {
+            let updated = try await api.skipNextTask(t.id, at: at)
+            if let i = tasks.firstIndex(where: { $0.id == updated.id }) { tasks[i] = updated }
+            deps.toast(Toast(String(localized: "Next run will be skipped"), style: .success))
+        } catch {
+            deps.report(error)
+            await load()
+        }
+    }
+
+    /// Restores a previously skipped next run when the hub supplied `skip_next_at` and `skip_next_token`.
+    func cancelSkipNext(_ t: Item) async {
+        guard let api, !t.id.isEmpty,
+              let at = t.skipNextAt, !at.isEmpty,
+              let token = t.skipNextToken, !token.isEmpty else { return }
+        do {
+            let updated = try await api.cancelSkipNextTask(t.id, at: at, token: token)
+            if let i = tasks.firstIndex(where: { $0.id == updated.id }) { tasks[i] = updated }
+            deps.toast(Toast(String(localized: "Restored next run"), style: .success))
+        } catch {
+            deps.report(error)
+            await load()
+        }
+    }
+
     /// Run Now: opens the conversation it went to. A one-off is done after it (the hub drops it from the list).
     func run(_ t: Item) async {
         guard let api else { return }

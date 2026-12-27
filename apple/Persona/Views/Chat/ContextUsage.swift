@@ -29,6 +29,8 @@ nonisolated struct ContextUsage: Equatable, Sendable {
 
     /// 「还剩 61%」.
     var label: String { String(localized: "\(left)% left") }
+    /// Pure remaining percentage for floating conversation top bar subtitles (e.g. `89%`, no prefix/suffix).
+    var percentLabel: String { "\(left)%" }
     /// 「172K / 200K」 (for VoiceOver).
     var detail: String { "\(TokenFormat.count(tokens)) / \(TokenFormat.count(window))" }
 }
@@ -36,14 +38,22 @@ nonisolated struct ContextUsage: Equatable, Sendable {
 /// Session Info's context row, under the tokens: the share left in words and a thin bar; the warning colour from 80% used.
 struct ContextUsageRow: View {
     let usage: ContextUsage
+    var onInspect: (() -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
+        let content = VStack(alignment: .leading, spacing: Theme.Space.s) {
             LabeledContent {
-                Text(usage.label)
-                    .font(Theme.Font.secondaryMedium)
-                    .monospacedDigit()
-                    .foregroundStyle(usage.warns ? Theme.caution : Color.secondary)
+                HStack(spacing: Theme.Space.xs) {
+                    Text(usage.label)
+                        .font(Theme.Font.secondaryMedium)
+                        .monospacedDigit()
+                        .foregroundStyle(usage.warns ? Theme.caution : Color.secondary)
+                    if onInspect != nil {
+                        ThemedIcon(Theme.Icon.disclosure)
+                            .font(Theme.Font.label)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
             } label: {
                 Label("Context Remaining", systemImage: Theme.Icon.context).lineLimit(1)
             }
@@ -53,5 +63,12 @@ struct ContextUsageRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Context \(usage.label), \(usage.used)% used, window \(usage.detail)")
+        if let onInspect {
+            Button(action: onInspect) { content }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("context-usage-inspect")
+        } else {
+            content
+        }
     }
 }
