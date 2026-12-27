@@ -6,8 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
+	"unicode/utf8"
 )
+
+const maxToolOutputRunes = 90000
 
 type tool struct {
 	Name        string         `json:"name"`
@@ -34,32 +38,47 @@ var actionTools = []tool{
 }
 
 func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		trimmed = []byte(`{}`)
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
+	if err := checkStrictJSONObject(trimmed, maxArgsBytes, true, true); err != nil {
+		return fmt.Errorf("invalid arguments: %w", err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
 		return fmt.Errorf("invalid arguments: %w", err)
 	}
-	if dec.More() {
+	if _, err := dec.Token(); err != io.EOF {
 		return errors.New("invalid arguments: trailing JSON value")
 	}
 	return nil
 }
 
+func clipToolOutput(text string) string {
+	const notice = "\n[Output truncated]\n"
+	if utf8.RuneCountInString(text) <= maxToolOutputRunes {
+		return text
+	}
+	return clipText(text, maxToolOutputRunes-utf8.RuneCountInString(notice)) + notice
+}
+
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	var in struct {
-		IssueID int64 `json:"issue_id"`
-		Offset  int   `json:"offset"`
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	if err := decode(raw, &in); err != nil {
-		return "", err
-	}
+	c, _, _, gen := a.snapshot()
 	switch name {
 	case "redmine_issues":
-		page, err := a.client.issues(ctx, in.Offset)
-		a.record(err)
+		var in struct {
+			Offset int `json:"offset"`
+		}
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		page, err := c.issues(ctx, in.Offset)
+		a.record(gen, err)
 		if err != nil {
 			return "", err
 		}
@@ -70,45 +89,68 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if len(page.Issues) == 0 {
 			b.WriteString("No open issues assigned to you.\n")
 		}
-		if page.Offset+len(page.Issues) < page.TotalCount {
+		if len(page.Issues) > 0 && page.Offset+len(page.Issues) < page.TotalCount {
 			fmt.Fprintf(&b, "Next offset: %d\n", page.Offset+len(page.Issues))
 		}
-		return clipText(b.String(), 90000), nil
+		return clipToolOutput(b.String()), nil
 	case "redmine_issue":
-		item, err := a.client.issue(ctx, in.IssueID)
-		a.record(err)
+		var in struct {
+			IssueID int64 `json:"issue_id"`
+		}
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		item, err := c.issue(ctx, in.IssueID)
+		a.record(gen, err)
 		if err != nil {
 			return "", err
 		}
-		return clipText(formatIssue(item, true), 90000), nil
+		return clipToolOutput(formatIssue(item, true)), nil
 	case "redmine_projects":
-		page, err := a.client.projects(ctx, in.Offset)
-		a.record(err)
+		var in struct {
+			Offset int `json:"offset"`
+		}
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		page, err := c.projects(ctx, in.Offset)
+		a.record(gen, err)
 		if err != nil {
 			return "", err
 		}
 		var b strings.Builder
 		for _, item := range page.Projects {
-			fmt.Fprintf(&b, "- Project #%d: %s\n", item.ID, clipText(item.Name, 500))
+			fmt.Fprintf(&b, "- Project #%d: %s\n", item.ID, clipText(sanitizeInline(item.Name), 500))
 		}
-		if page.Offset+len(page.Projects) < page.TotalCount {
+		if len(page.Projects) == 0 {
+			b.WriteString("No visible projects.\n")
+		}
+		if len(page.Projects) > 0 && page.Offset+len(page.Projects) < page.TotalCount {
 			fmt.Fprintf(&b, "Next offset: %d\n", page.Offset+len(page.Projects))
 		}
-		return clipText(b.String(), 90000), nil
+		return clipToolOutput(b.String()), nil
 	}
 	return "", fmt.Errorf("no tool %s", name)
 }
 
 func formatIssue(item issue, detail bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "- Issue #%d: %s\n  Project: %s | tracker: %s | status: %s | priority: %s | due: %s\n", item.ID, clipText(item.Subject, 500), item.Project.Name, item.Tracker.Name, item.Status.Name, item.Priority.Name, item.DueDate)
+	fmt.Fprintf(&b, "- Issue #%d: %s\n  Project: %s | tracker: %s | status: %s | priority: %s | due: %s\n",
+		item.ID,
+		clipText(sanitizeInline(item.Subject), 500),
+		clipText(sanitizeInline(item.Project.Name), 200),
+		clipText(sanitizeInline(item.Tracker.Name), 100),
+		clipText(sanitizeInline(item.Status.Name), 100),
+		clipText(sanitizeInline(item.Priority.Name), 100),
+		clipText(sanitizeInline(item.DueDate), 64),
+	)
 	if detail {
-		if item.Description != "" {
-			b.WriteString("\nDescription:\n" + clipText(item.Description, 30000) + "\n")
+		if desc := sanitizeBody(item.Description); strings.TrimSpace(desc) != "" {
+			b.WriteString("\nDescription:\n" + clipText(desc, 30000) + "\n")
 		}
 		for _, journal := range item.Journals {
-			if journal.Notes != "" {
-				fmt.Fprintf(&b, "\nJournal by %s:\n%s\n", journal.User.Name, clipText(journal.Notes, 10000))
+			if notes := sanitizeBody(journal.Notes); strings.TrimSpace(notes) != "" {
+				fmt.Fprintf(&b, "\nJournal by %s:\n%s\n", clipText(sanitizeInline(journal.User.Name), 200), clipText(notes, 10000))
 			}
 		}
 	}

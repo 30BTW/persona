@@ -1,21 +1,27 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
-const maxProjectNameChars = 500
+const (
+	maxProjectNameChars = 500
+	maxViewRecords      = 250
+	maxCollectPages     = 20
+	maxViewOffset       = (maxCollectPages - 1) * 50
+)
 
 type pageState struct {
 	Mode        string `json:"m,omitempty"`
@@ -38,8 +44,35 @@ func validMode(mode string) bool {
 }
 
 func readState(r *ext.UIRequest) (pageState, error) {
+	if r == nil {
+		return pageState{}, errors.New("missing UI request")
+	}
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || !validMode(st.Mode) || st.IssueID < 0 || st.Offset < 0 || st.ProjectID < 0 || utf8.RuneCountInString(st.ProjectName) > maxProjectNameChars || len(st.DraftID) > 128 || utf8.RuneCountInString(st.Subject) > maxSubjectChars || utf8.RuneCountInString(st.Description) > maxDescriptionChars {
+	if r.State != "" {
+		if len(r.State) > wire.StateMost {
+			return pageState{}, errors.New("invalid page state")
+		}
+		raw := []byte(r.State)
+		if checkStrictJSONObject(raw, wire.StateMost, true, true) != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&st); err != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+		if _, err := dec.Token(); err != io.EOF {
+			return pageState{}, errors.New("invalid page state")
+		}
+	}
+	if !validMode(st.Mode) ||
+		st.IssueID < 0 ||
+		st.Offset < 0 || st.Offset > maxViewOffset ||
+		st.ProjectID < 0 ||
+		validText(st.ProjectName, maxProjectNameChars, false) != nil ||
+		(st.DraftID != "" && validDraftID(st.DraftID) != nil) ||
+		validText(st.Subject, maxSubjectChars, false) != nil ||
+		validText(st.Description, maxDescriptionChars, true) != nil {
 		return pageState{}, errors.New("invalid page state")
 	}
 	return st, nil
@@ -54,29 +87,44 @@ func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) 
 }
 
 func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	st, err := readState(r)
 	if err != nil {
 		return nil, err
 	}
 	switch r.Action {
 	case "more":
+		if st.Mode != "" {
+			return nil, errors.New("cannot paginate outside the issue list")
+		}
+		if st.Offset+50 > maxViewOffset {
+			return nil, errors.New("pagination offset exceeds view limit")
+		}
 		st.Offset += 50
 	case "detail":
 		id, err := parseID(r.Values["id"])
 		if err != nil {
 			return nil, err
 		}
-		st.Mode, st.IssueID = "detail", id
+		st = pageState{Mode: "detail", IssueID: id, Offset: st.Offset}
 	case "projects":
 		st = pageState{Mode: "projects"}
 	case "create":
+		if st.ProjectID <= 0 {
+			return nil, errors.New("project ID must be positive")
+		}
 		if st.Mode != "review-create" {
 			st = pageState{Mode: "create", ProjectID: st.ProjectID, ProjectName: st.ProjectName, DraftID: randomID()}
 		} else {
 			st.Mode = "create"
+			if validDraftID(st.DraftID) != nil {
+				st.DraftID = randomID()
+			}
 		}
 	case "back":
-		st.Mode, st.IssueID, st.DraftID, st.Subject, st.Description = "", 0, "", "", ""
+		st = pageState{Offset: st.Offset}
 	case "review-create":
 		in := createArgs{ProjectID: st.ProjectID, Subject: r.Values["subject"], Description: r.Values["description"]}
 		if err := in.validate(); err != nil {
@@ -87,81 +135,159 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			return nil, errors.New("issue draft exceeds page state limit")
 		}
 	case "confirm-create":
-		if strings.TrimSpace(st.DraftID) == "" {
-			return nil, errors.New("missing draft ID")
+		if err := validDraftID(st.DraftID); err != nil {
+			return nil, err
 		}
 		raw, _ := json.Marshal(createArgs{ProjectID: st.ProjectID, Subject: st.Subject, Description: st.Description})
 		out, err := a.doAction(ctx, "ui-create:"+st.DraftID, "redmine_create_issue", raw)
 		if err != nil {
 			return nil, err
 		}
-		return &wire.ActionResult{Toast: out["text"].(string), Pop: true}, nil
+		return &wire.ActionResult{Toast: out.Text, Pop: true}, nil
 	default:
 		return nil, fmt.Errorf("unknown page action %q", r.Action)
 	}
 	v, err := a.page(ctx, r, st)
-	return &wire.ActionResult{View: v}, err
+	if err != nil {
+		return nil, err
+	}
+	return &wire.ActionResult{View: v}, nil
 }
 
-const maxViewRecords = 250
-
 // collectIssues reads the batches from the start through the one at offset so that Load more answers the whole list,
-// longer. It stops at maxViewRecords to keep the view within the SDK's component limit, and reports whether another
-// batch can be loaded.
-func (a *app) collectIssues(ctx context.Context, offset int) ([]issue, bool, error) {
+// longer. It deduplicates and filters invalid rows while collecting, stops immediately on an empty server batch or
+// after maxCollectPages fetches, caps at maxViewRecords, and reports whether another batch can be loaded or whether
+// more server items were omitted by the view cap.
+func (a *app) collectIssues(ctx context.Context, offset int) ([]issue, bool, bool, int, error) {
+	c, _, _, _ := a.snapshot()
+	return collectIssuesWithClient(ctx, c, offset)
+}
+
+func collectIssuesWithClient(ctx context.Context, c *client, offset int) ([]issue, bool, bool, int, error) {
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > maxViewOffset {
+		offset = maxViewOffset
+	}
 	var out []issue
+	seen := map[int64]bool{}
 	more := false
-	for pos := 0; pos <= offset && len(out) < maxViewRecords; pos += 50 {
-		page, err := a.client.issues(ctx, pos)
+	totalCount := 0
+	fetched := 0
+	hitCap := false
+	for pos := 0; pos <= offset && len(out) < maxViewRecords && fetched < maxCollectPages; pos += 50 {
+		fetched++
+		page, err := c.issues(ctx, pos)
 		if err != nil {
-			return nil, false, err
+			return nil, false, false, 0, err
 		}
-		out = append(out, page.Issues...)
+		if page.TotalCount > totalCount {
+			totalCount = page.TotalCount
+		}
+		if len(page.Issues) == 0 {
+			more = false
+			break
+		}
+		for _, item := range page.Issues {
+			if item.ID <= 0 || sanitizeInline(item.Subject) == "" || seen[item.ID] {
+				continue
+			}
+			if len(out) >= maxViewRecords {
+				hitCap = true
+				break
+			}
+			seen[item.ID] = true
+			out = append(out, item)
+		}
 		more = page.Offset+len(page.Issues) < page.TotalCount
 		if !more {
 			break
 		}
 	}
-	if len(out) > maxViewRecords {
-		out = out[:maxViewRecords]
+	canLoadMore := more && len(out) < maxViewRecords && fetched < maxCollectPages && offset+50 <= maxViewOffset
+	capped := !canLoadMore && (more || hitCap || totalCount > len(out)) && (len(out) >= maxViewRecords || fetched >= maxCollectPages || hitCap)
+	return out, canLoadMore, capped, totalCount, nil
+}
+
+func truncationNotice(shown, total int, withTotal, withoutTotal string) string {
+	if total > shown {
+		return fmt.Sprintf(withTotal, shown, total)
 	}
-	return out, more && len(out) < maxViewRecords, nil
+	return fmt.Sprintf(withoutTotal, shown)
 }
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
+	if r == nil {
+		return nil, errors.New("missing UI request")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	t := textsFor(r.Locale)
-	if a.client.base == "" || a.client.token == "" {
+	c, _, _, gen := a.snapshot()
+	if c == nil || !c.configured() {
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
 	}
 	if st.Mode == "create" || st.Mode == "review-create" {
 		return a.createView(r, st), nil
 	}
 	if st.Mode == "projects" {
-		page, err := a.client.projects(ctx, 0)
-		a.record(err)
+		page, err := c.projects(ctx, 0)
+		a.record(gen, err)
 		if err != nil {
 			return nil, err
 		}
 		section := wire.Section{Title: t.projects}
 		seen := map[int64]bool{}
+		hitCap := false
 		for _, item := range page.Projects {
-			if item.ID <= 0 || item.Name == "" || seen[item.ID] {
+			cleanName := sanitizeInline(item.Name)
+			if item.ID <= 0 || cleanName == "" || seen[item.ID] {
 				continue
 			}
-			seen[item.ID] = true
-			section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "project-" + fmt.Sprint(item.ID), Title: clipText(item.Name, 1800), Subtitle: fmt.Sprint(item.ID), Action: &wire.Action{ID: "create", Push: &wire.Push{Title: t.create, State: ext.EncodeState(pageState{Mode: "create", ProjectID: item.ID, ProjectName: clipText(item.Name, maxProjectNameChars), DraftID: randomID()})}}})
 			if len(section.Items) >= maxViewRecords {
+				hitCap = true
 				break
 			}
+			seen[item.ID] = true
+			section.Items = append(section.Items, wire.Component{
+				Type:     wire.ComponentRow,
+				Key:      "project-" + strconv.FormatInt(item.ID, 10),
+				Title:    clipText(cleanName, 1800),
+				Subtitle: strconv.FormatInt(item.ID, 10),
+				Action: &wire.Action{
+					ID: "create",
+					Push: &wire.Push{
+						Title: t.create,
+						State: ext.EncodeState(pageState{
+							Mode:        "create",
+							ProjectID:   item.ID,
+							ProjectName: clipText(cleanName, maxProjectNameChars),
+							DraftID:     randomID(),
+						}),
+					},
+				},
+			})
 		}
 		if len(section.Items) == 0 {
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noProjects})
 		}
-		return &wire.View{Title: t.projects, State: ext.EncodeState(st), Sections: []wire.Section{section, {Items: []wire.Component{{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}}}}}}, nil
+		footerItems := []wire.Component{}
+		moreProjects := hitCap || (len(page.Projects) > 0 && page.Offset+len(page.Projects) < page.TotalCount)
+		if moreProjects {
+			footerItems = append(footerItems, wire.Component{
+				Type:  wire.ComponentText,
+				Text:  clipText(truncationNotice(len(seen), page.TotalCount, t.projectsCapped, t.projectsCappedMore), 1800),
+				Style: wire.TextStyleSecondary,
+			})
+		}
+		footerItems = append(footerItems, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}})
+		return &wire.View{Title: t.projects, State: ext.EncodeState(st), Sections: []wire.Section{section, {Items: footerItems}}}, nil
 	}
 	if st.Mode == "detail" {
-		item, err := a.client.issue(ctx, st.IssueID)
-		a.record(err)
+		item, err := c.issue(ctx, st.IssueID)
+		a.record(gen, err)
 		if err != nil {
 			return nil, err
 		}
@@ -170,22 +296,25 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if st.Mode != "" {
 		return nil, errors.New("invalid issue view")
 	}
-	issues, more, err := a.collectIssues(ctx, st.Offset)
-	a.record(err)
+	issues, more, capped, totalCount, err := collectIssuesWithClient(ctx, c, st.Offset)
+	a.record(gen, err)
 	if err != nil {
 		return nil, err
 	}
 	section := wire.Section{Title: t.issues}
-	seenIssues := map[int64]bool{}
 	for _, item := range issues {
-		if item.ID <= 0 || item.Subject == "" || seenIssues[item.ID] {
-			continue
-		}
-		seenIssues[item.ID] = true
-		section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "issue-" + fmt.Sprint(item.ID), Title: clipText(item.Subject, 1800), Subtitle: clipText(item.Project.Name+" · "+item.Status.Name+" · "+item.Priority.Name, 1800), Action: &wire.Action{ID: "detail", Values: map[string]string{"id": fmt.Sprint(item.ID)}}})
-		if len(section.Items) >= maxViewRecords {
-			break
-		}
+		cleanSubject := sanitizeInline(item.Subject)
+		subtitle := clipText(
+			sanitizeInline(item.Project.Name)+" · "+sanitizeInline(item.Status.Name)+" · "+sanitizeInline(item.Priority.Name),
+			1800,
+		)
+		section.Items = append(section.Items, wire.Component{
+			Type:     wire.ComponentRow,
+			Key:      "issue-" + strconv.FormatInt(item.ID, 10),
+			Title:    clipText(cleanSubject, 1800),
+			Subtitle: subtitle,
+			Action:   &wire.Action{ID: "detail", Values: map[string]string{"id": strconv.FormatInt(item.ID, 10)}},
+		})
 	}
 	if len(section.Items) == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noIssues})
@@ -193,27 +322,49 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if more {
 		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more"}}
 	}
-	v := &wire.View{Title: t.issues, State: ext.EncodeState(st), Sections: []wire.Section{section, {Title: t.issues, Items: []wire.Component{
-		{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "projects", Push: &wire.Push{Title: t.projects, State: ext.EncodeState(pageState{Mode: "projects"})}}},
-	}}}}
+	actionItems := []wire.Component{}
+	if capped {
+		actionItems = append(actionItems, wire.Component{
+			Type:  wire.ComponentText,
+			Text:  clipText(truncationNotice(len(issues), totalCount, t.issuesCapped, t.issuesCappedMore), 1800),
+			Style: wire.TextStyleSecondary,
+		})
+	}
+	actionItems = append(actionItems, wire.Component{
+		Type:   wire.ComponentButton,
+		Title:  t.create,
+		Action: &wire.Action{ID: "projects", Push: &wire.Push{Title: t.projects, State: ext.EncodeState(pageState{Mode: "projects"})}},
+	})
+	v := &wire.View{Title: t.issues, State: ext.EncodeState(st), Sections: []wire.Section{section, {Title: t.issues, Items: actionItems}}}
 	return v, nil
 }
 
 func (a *app) createView(r *ext.UIRequest, st pageState) *wire.View {
-	t := textsFor(r.Locale)
+	locale := ""
+	if r != nil {
+		locale = r.Locale
+	}
+	t := textsFor(locale)
 	if st.Mode == "review-create" {
 		in := createArgs{ProjectID: st.ProjectID, Subject: st.Subject, Description: st.Description}
 		if err := in.validate(); err != nil {
 			return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: err.Error()}}}}}
 		}
-		items := []wire.Component{{Type: wire.ComponentText, Text: clipText(st.Subject, 1800)}}
-		if st.Description != "" {
-			items = append(items, textComponents(st.Description)...)
+		cleanSubject := sanitizeInline(st.Subject)
+		items := []wire.Component{{Type: wire.ComponentText, Text: clipText(cleanSubject, 1800)}}
+		if desc := sanitizeBody(st.Description); desc != "" {
+			items = append(items, capComponents(textComponents(desc), maxViewItems-3)...)
 		}
-		items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "confirm-create", Confirm: clipText(t.create+"\n"+st.Subject, wire.StringMost)}}, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "create"}})
+		items = append(items,
+			wire.Component{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "confirm-create", Confirm: clipText(t.create+"\n"+cleanSubject, wire.StringMost)}},
+			wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "create"}},
+		)
 		return &wire.View{Title: t.review, State: ext.EncodeState(st), Sections: []wire.Section{{Title: t.create, Items: items}}}
 	}
-	return &wire.View{Title: t.create, State: ext.EncodeState(st), Sections: []wire.Section{{Title: clipText(st.ProjectName, 1800), Items: []wire.Component{
+	if st.ProjectID <= 0 {
+		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: "project ID must be positive"}}}}}
+	}
+	return &wire.View{Title: t.create, State: ext.EncodeState(st), Sections: []wire.Section{{Title: clipText(sanitizeInline(st.ProjectName), 1800), Items: []wire.Component{
 		{Type: wire.ComponentField, Kind: "text", Name: "subject", Label: t.subject, Value: clipText(st.Subject, wire.StringMost)},
 		{Type: wire.ComponentField, Kind: "text", Name: "description", Label: t.description, Value: clipText(st.Description, wire.StringMost)},
 		{Type: wire.ComponentButton, Title: t.review, Action: &wire.Action{ID: "review-create", Submit: true}},
@@ -222,27 +373,42 @@ func (a *app) createView(r *ext.UIRequest, st pageState) *wire.View {
 }
 
 func detailView(r *ext.UIRequest, st pageState, item issue) *wire.View {
-	t := textsFor(r.Locale)
+	locale := ""
+	if r != nil {
+		locale = r.Locale
+	}
+	t := textsFor(locale)
 	items := []wire.Component{
-		{Type: wire.ComponentText, Text: clipText(t.project+": "+item.Project.Name+" · "+item.Status.Name+" · "+item.Priority.Name, 1800)},
+		{Type: wire.ComponentText, Text: clipText(t.project+": "+sanitizeInline(item.Project.Name)+" · "+sanitizeInline(item.Status.Name)+" · "+sanitizeInline(item.Priority.Name), 1800)},
 		{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}},
 	}
-	title := clipText(item.Subject, 1800)
+	title := clipText(sanitizeInline(item.Subject), 1800)
 	if title == "" {
 		title = fmt.Sprintf("#%d", item.ID)
 	}
 	v := &wire.View{Title: title, State: ext.EncodeState(st), Sections: []wire.Section{{Title: t.issues, Items: items}}}
-	if item.Description != "" {
-		v.Sections = append(v.Sections, wire.Section{Title: t.description, Items: capComponents(textComponents(clipText(item.Description, 60000)), maxDescriptionItems)})
+	if desc := sanitizeBody(item.Description); strings.TrimSpace(desc) != "" {
+		v.Sections = append(v.Sections, wire.Section{Title: t.description, Items: capComponents(textComponents(clipText(desc, 60000)), maxDescriptionItems)})
 	}
 	budget := maxViewItems - viewItemCount(v)
 	section := wire.Section{Title: t.journals}
-	for _, item := range item.Journals {
-		if item.Notes == "" {
+	for _, entry := range item.Journals {
+		notes := sanitizeBody(entry.Notes)
+		if strings.TrimSpace(notes) == "" {
 			continue
 		}
-		section.Items = append(section.Items, wire.Component{Type: wire.ComponentText, Text: clipText(item.User.Name+" · "+item.CreatedOn, 1800), Style: wire.TextStyleSecondary})
-		section.Items = append(section.Items, textComponents(clipText(item.Notes, 12000))...)
+		if len(section.Items) > budget {
+			break
+		}
+		section.Items = append(section.Items, wire.Component{
+			Type:  wire.ComponentText,
+			Text:  clipText(sanitizeInline(entry.User.Name)+" · "+sanitizeInline(entry.CreatedOn), 1800),
+			Style: wire.TextStyleSecondary,
+		})
+		if len(section.Items) > budget {
+			break
+		}
+		section.Items = append(section.Items, textComponents(clipText(notes, 12000))...)
 	}
 	section.Items = capComponents(section.Items, budget)
 	if len(section.Items) == 0 {
@@ -261,6 +427,9 @@ const (
 
 // capComponents keeps the first n components and shows the cut on the last one.
 func capComponents(items []wire.Component, n int) []wire.Component {
+	if n <= 0 {
+		return nil
+	}
 	if len(items) <= n {
 		return items
 	}
@@ -306,6 +475,14 @@ func randomID() string {
 }
 
 func parseID(value string) (int64, error) {
+	if len(value) == 0 || len(value) > 19 {
+		return 0, errors.New("invalid issue ID")
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < '0' || value[i] > '9' {
+			return 0, errors.New("invalid issue ID")
+		}
+	}
 	id, err := strconv.ParseInt(value, 10, 64)
 	if err != nil || id <= 0 {
 		return 0, errors.New("invalid issue ID")
