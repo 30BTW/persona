@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/wireids"
+	"pgregory.net/rapid"
 )
 
 func TestExtractToolError(t *testing.T) {
@@ -55,6 +56,102 @@ func TestExtractToolError(t *testing.T) {
 			},
 			wantScope: "host:ssh",
 			wantSig:   "permission_denied_publickey",
+			wantOK:    true,
+		},
+		{
+			name: "env assignment with slash value does not hijack scope",
+			in: hookwire.Input{
+				HookEventName: "PostToolUseFailure",
+				ToolName:      "Bash",
+				ToolInput:     hookwire.Payload(`{"command":"PATH=/usr/local/bin:$PATH TMPDIR=/tmp go test ./..."}`),
+				FailureDetail: "exit status 1",
+			},
+			wantScope: "cli:go",
+			wantSig:   "exit_status_1",
+			wantOK:    true,
+		},
+		{
+			name: "quoted env value with spaces is skipped cleanly",
+			in: hookwire.Input{
+				HookEventName: "PostToolUseFailure",
+				ToolName:      "Bash",
+				ToolInput:     hookwire.Payload(`{"command":"GOFLAGS=\"-p=2 -count=1\" go build ./..."}`),
+				FailureDetail: "build failed",
+			},
+			wantScope: "cli:go",
+			wantSig:   "build_failed",
+			wantOK:    true,
+		},
+		{
+			name: "env wrapper with unset flags and path env resolves inner cli",
+			in: hookwire.Input{
+				HookEventName: "PostToolUseFailure",
+				ToolName:      "Bash",
+				ToolInput:     hookwire.Payload(`{"command":"env -u http_proxy -u https_proxy PATH=/opt/bin gh pr list"}`),
+				FailureDetail: "HTTP 502",
+			},
+			wantScope: "cli:gh",
+			wantSig:   "http_502",
+			wantOK:    true,
+		},
+		{
+			name: "nice and sudo wrapper flags resolve inner commands",
+			in: hookwire.Input{
+				HookEventName: "PostToolUseFailure",
+				ToolName:      "Bash",
+				ToolInput:     hookwire.Payload(`{"command":"nice -n 19 sudo -u root -E docker ps"}`),
+				FailureDetail: "permission denied",
+			},
+			wantScope: "runtime:docker",
+			wantSig:   "permission_denied",
+			wantOK:    true,
+		},
+		{
+			name: "command and exec wrapper flags resolve inner shell or cli",
+			in: hookwire.Input{
+				HookEventName: "PostToolUseFailure",
+				ToolName:      "Bash",
+				ToolInput:     hookwire.Payload(`{"command":"command -p -- git status"}`),
+				FailureDetail: "not a git repo",
+			},
+			wantScope: "cli:git",
+			wantSig:   "not_a_git_repo",
+			wantOK:    true,
+		},
+		{
+			name: "exec -a wrapper resolves inner shell",
+			in: hookwire.Input{
+				HookEventName: "PostToolUseFailure",
+				ToolName:      "Bash",
+				ToolInput:     hookwire.Payload(`{"command":"exec -a mysh bash -c 'exit 1'"}`),
+				FailureDetail: "exit status 1",
+			},
+			wantScope: "shell:bash",
+			wantSig:   "exit_status_1",
+			wantOK:    true,
+		},
+		{
+			name: "persona binary behind wrapper falls back to shell scope",
+			in: hookwire.Input{
+				HookEventName: "PostToolUseFailure",
+				ToolName:      "Bash",
+				ToolInput:     hookwire.Payload(`{"command":"env -u http_proxy personad status"}`),
+				FailureDetail: "connection refused",
+			},
+			wantScope: "shell:bash",
+			wantSig:   "connection_refused",
+			wantOK:    true,
+		},
+		{
+			name: "wrapper flags without inner command fall back to shell scope",
+			in: hookwire.Input{
+				HookEventName: "PostToolUseFailure",
+				ToolName:      "Bash",
+				ToolInput:     hookwire.Payload(`{"command":"env -u http_proxy -i"}`),
+				FailureDetail: "failed",
+			},
+			wantScope: "shell:bash",
+			wantSig:   "failed",
 			wantOK:    true,
 		},
 		{
@@ -206,6 +303,45 @@ func TestQueueToolErrorCapsDedupAndFailOpen(t *testing.T) {
 		}
 		if decoded.FailureDetail != "exit status 2" {
 			t.Fatalf("FailureDetail = %q, want exit status 2", decoded.FailureDetail)
+		}
+	})
+}
+
+func TestDeriveToolScopeWrappedRapid(t *testing.T) {
+	prefixes := []string{
+		"PATH=/usr/local/bin:/opt/bin",
+		"TMPDIR=/tmp/work",
+		`GOFLAGS="-p=2 -count=1"`,
+		"env -u http_proxy -u https_proxy",
+		"env -i --unset=ALL_PROXY",
+		"nice -n 19",
+		"nice -10",
+		"sudo -u root -E",
+		"sudo --user=admin --",
+		"command -p --",
+		"time -p",
+		"nohup",
+		"exec -a custom",
+	}
+	targets := []struct {
+		cmd  string
+		want string
+	}{
+		{"git status", "cli:git"},
+		{"/usr/local/bin/gh pr view 1", "cli:gh"},
+		{"go test ./...", "cli:go"},
+		{"docker ps", "runtime:docker"},
+		{"ssh box uptime", "host:ssh"},
+		{"bash -c 'exit 1'", "shell:bash"},
+	}
+
+	rapid.Check(t, func(rt *rapid.T) {
+		chain := rapid.SliceOfN(rapid.SampledFrom(prefixes), 1, 4).Draw(rt, "prefixes")
+		target := rapid.SampledFrom(targets).Draw(rt, "target")
+		cmd := strings.Join(append(chain, target.cmd), " ")
+		got := deriveToolScope(cmd, "shell:bash")
+		if got != target.want {
+			rt.Fatalf("deriveToolScope(%q) = %q, want %q", cmd, got, target.want)
 		}
 	})
 }

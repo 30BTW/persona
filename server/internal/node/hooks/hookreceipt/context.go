@@ -96,6 +96,11 @@ func (q *Queue) finish(key scope) {
 	docs := h.docs
 	h.docs = nil
 	q.mu.Unlock()
+	type stagedCleanup struct {
+		timer   *time.Timer
+		cleanup func()
+	}
+	var cleanups []stagedCleanup
 	for i := range docs {
 		d := &docs[i]
 		dir, err := os.MkdirTemp("", "report-*")
@@ -109,16 +114,30 @@ func (q *Queue) finish(key scope) {
 			continue
 		}
 		d.File = file
-		time.AfterFunc(24*time.Hour, cleanup)
+		cleanups = append(cleanups, stagedCleanup{
+			timer:   time.AfterFunc(24*time.Hour, cleanup),
+			cleanup: cleanup,
+		})
+	}
+
+	if q.onFinishStage != nil {
+		q.onFinishStage()
 	}
 
 	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.history[key] == h {
+	attached := q.history[key] == h
+	if attached {
 		for _, doc := range docs {
 			h.ready = rememberDocument(h.ready, doc)
 		}
 		h.touched = time.Now()
+	}
+	q.mu.Unlock()
+	if !attached {
+		for _, c := range cleanups {
+			c.timer.Stop()
+			c.cleanup()
+		}
 	}
 }
 
@@ -160,11 +179,13 @@ func (q *Queue) deliver(parent scope, in hookwire.Input, out any) any {
 	msg := handoff{Reports: h.ready, Read: "Read(source, offset=from, limit=to-from+1)"}
 	next, fits := extend(out, in.HookEventName, msg)
 	if !fits {
-		for i, d := range msg.Reports {
+		stripped := slices.Clone(h.ready)
+		for i, d := range stripped {
 			if d.File != "" {
-				msg.Reports[i].Index = nil
+				stripped[i].Index = nil
 			}
 		}
+		msg.Reports = stripped
 		next, fits = extend(out, in.HookEventName, msg)
 	}
 	if fits {

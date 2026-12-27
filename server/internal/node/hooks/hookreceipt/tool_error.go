@@ -189,17 +189,19 @@ func extractCommandText(raw hookwire.Payload) string {
 }
 
 func deriveToolScope(command, fallback string) string {
-	for _, tok := range strings.Fields(command) {
-		tok = strings.Trim(tok, `"'`)
+	words := splitShellWords(command)
+	for i := 0; i < len(words); i++ {
+		tok := words[i]
 		if tok == "" {
 			continue
 		}
-		if strings.Contains(tok, "=") && !strings.HasPrefix(tok, "-") && !strings.Contains(tok, "/") {
+		if isEnvAssignment(tok) {
 			continue
 		}
 		base := strings.ToLower(filepath.Base(tok))
 		switch base {
 		case "sudo", "env", "time", "command", "nohup", "nice", "exec":
+			i = skipWrapperOptions(base, words, i+1) - 1
 			continue
 		}
 		if strings.Contains(base, "persona") {
@@ -221,6 +223,151 @@ func deriveToolScope(command, fallback string) string {
 		}
 	}
 	return fallback
+}
+
+func splitShellWords(command string) []string {
+	var words []string
+	var cur strings.Builder
+	inWord := false
+	var quote byte
+	for i := 0; i < len(command); i++ {
+		c := command[i]
+		if quote != 0 {
+			if quote == '"' && c == '\\' && i+1 < len(command) {
+				next := command[i+1]
+				if next == '"' || next == '\\' || next == '$' || next == '`' {
+					cur.WriteByte(next)
+					i++
+					continue
+				}
+			}
+			if c == quote {
+				quote = 0
+				continue
+			}
+			cur.WriteByte(c)
+			continue
+		}
+		switch c {
+		case ' ', '\t', '\n', '\r':
+			if inWord {
+				words = append(words, cur.String())
+				cur.Reset()
+				inWord = false
+			}
+		case '\'', '"':
+			quote = c
+			inWord = true
+		case '\\':
+			inWord = true
+			if i+1 < len(command) {
+				i++
+				cur.WriteByte(command[i])
+			}
+		default:
+			cur.WriteByte(c)
+			inWord = true
+		}
+	}
+	if inWord {
+		words = append(words, cur.String())
+	}
+	return words
+}
+
+func isEnvAssignment(tok string) bool {
+	eq := strings.IndexByte(tok, '=')
+	if eq <= 0 {
+		return false
+	}
+	for i := 0; i < eq; i++ {
+		c := tok[i]
+		if i == 0 {
+			if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_') {
+				return false
+			}
+		} else if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func skipWrapperOptions(wrapper string, words []string, i int) int {
+	for i < len(words) {
+		w := words[i]
+		if w == "--" {
+			return i + 1
+		}
+		if w == "-" {
+			if wrapper == "env" {
+				i++
+				continue
+			}
+			return i
+		}
+		if !strings.HasPrefix(w, "-") {
+			return i
+		}
+		if strings.HasPrefix(w, "--") {
+			flag, _, inline := strings.Cut(w, "=")
+			i++
+			if !inline && wrapperLongTakesValue(wrapper, flag) && i < len(words) {
+				i++
+			}
+			continue
+		}
+		i++
+		if wrapperShortClusterTakesNext(wrapper, w[1:]) && i < len(words) {
+			i++
+		}
+	}
+	return i
+}
+
+func wrapperLongTakesValue(wrapper, flag string) bool {
+	switch wrapper {
+	case "env":
+		switch flag {
+		case "--unset", "--chdir", "--argv0", "--block-signal", "--default-signal", "--ignore-signal":
+			return true
+		}
+	case "sudo":
+		switch flag {
+		case "--user", "--group", "--host", "--prompt", "--role", "--type",
+			"--close-from", "--command-timeout", "--other-user", "--chdir", "--chroot":
+			return true
+		}
+	case "nice":
+		return flag == "--adjustment"
+	case "time":
+		return flag == "--format" || flag == "--output"
+	}
+	return false
+}
+
+func wrapperShortClusterTakesNext(wrapper, cluster string) bool {
+	var valued string
+	switch wrapper {
+	case "env":
+		valued = "uCPa"
+	case "sudo":
+		valued = "ughprtCTUDR"
+	case "nice":
+		valued = "n"
+	case "time":
+		valued = "fo"
+	case "exec":
+		valued = "a"
+	default:
+		return false
+	}
+	for j := 0; j < len(cluster); j++ {
+		if strings.IndexByte(valued, cluster[j]) >= 0 {
+			return j == len(cluster)-1
+		}
+	}
+	return false
 }
 
 func sanitizeScopeToken(raw string) string {

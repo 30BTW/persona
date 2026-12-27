@@ -295,3 +295,79 @@ func TestHandoffDefersOversizedWatermark(t *testing.T) {
 		t.Fatal("lost deferred notice")
 	}
 }
+
+func TestDeferredDeliveryPreservesInlineIndex(t *testing.T) {
+	var q Queue
+	child := scope{"chat", "child"}
+	index := json.RawMessage(`{"sections":[{"title":"Findings","from":1,"to":5}]}`)
+	h := q.entryFor(child)
+	h.ready = []document{{Source: "report.md", Index: index, File: "/tmp/report-1/MANIFEST.json"}}
+
+	// Fill out near the 6 KiB delivery limit so both the inline handoff and the
+	// file-pointer fallback fail and defer delivery to a later tool result.
+	fullOut := result{Output: contextText{Event: "PostToolUse", Text: strings.Repeat("a", (6<<10)-10)}}
+	in := hookwire.Input{
+		SessionID:     "chat",
+		HookEventName: "PostToolUse",
+		ToolName:      "Agent",
+		ToolResponse:  hookwire.Payload(`{"agentId":"child"}`),
+	}
+	got := q.Observe(in, nil, fullOut).(result).Output
+	if got.Text != fullOut.Output.Text {
+		t.Fatalf("unexpected delivery into full output: len=%d", len(got.Text))
+	}
+
+	// Next tool result with room must receive the intact inline index.
+	nextIn := hookwire.Input{SessionID: "chat", HookEventName: "PostToolUse", ToolName: "Grep"}
+	delivered := q.Observe(nextIn, nil, nil).(result).Output
+	var payload struct {
+		Reports []document `json:"reports"`
+	}
+	if err := json.Unmarshal([]byte(delivered.Text), &payload); err != nil {
+		t.Fatalf("unmarshal delivered handoff: %v (%s)", err, delivered.Text)
+	}
+	if len(payload.Reports) != 1 || string(payload.Reports[0].Index) != string(index) {
+		t.Fatalf("inline index lost on deferred delivery: got %+v", payload.Reports)
+	}
+}
+
+func TestFinishConcurrentResetCleansUpTempDir(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("TMPDIR", tmpDir)
+	var q Queue
+	staged := make(chan struct{})
+	proceed := make(chan struct{})
+	q.onFinishStage = func() {
+		close(staged)
+		<-proceed
+	}
+
+	writeIn := hookwire.Input{
+		SessionID:     "chat",
+		AgentID:       "child",
+		HookEventName: "PostToolUse",
+		ToolName:      "Write",
+		ToolInput:     hookwire.Payload(`{"file_path":"report.md","content":"## Findings\nok"}`),
+	}
+	q.Observe(writeIn, nil, nil)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		stopIn := hookwire.Input{SessionID: "chat", AgentID: "child", HookEventName: "SubagentStop"}
+		q.Observe(stopIn, nil, nil)
+	}()
+
+	<-staged
+	q.Boundary("SessionStart", "chat", "", "clear", false)
+	close(proceed)
+	<-done
+
+	entries, err := os.ReadDir(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("orphaned temp dirs left after concurrent SessionStart reset: %v", entries)
+	}
+}
