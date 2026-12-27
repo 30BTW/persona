@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
+	"github.com/nwverse/persona/server/extensions/recording/materialalgo"
 )
 
 // RecordingState is the decoded meta and meeting view the HTTP handlers read
@@ -41,6 +42,33 @@ type RecordingState = recordingState
 func (s *RecordingState) OpenCapture() bool {
 	return len(s.Capture) > 0 && string(s.Capture) != "null" &&
 		!s.Complete && s.Meta.EndedAt.IsZero() && !s.Stopped && !s.Trimmed
+}
+
+// captureInfo is what the final pass and the minutes read of meeting.json's capture.
+type captureInfo struct {
+	Kind         string   `json:"kind"`
+	Participants []string `json:"participants"`
+}
+
+func (s *RecordingState) capture() (c captureInfo) {
+	_ = json.Unmarshal(s.Capture, &c) // none, or a damaged one: it says nothing
+	return c
+}
+
+// FromBot reports whether a meeting bot recorded the meeting.
+func (s *RecordingState) FromBot() bool {
+	return s.Meta.Device == materialalgo.DeviceLark || s.capture().Kind != ""
+}
+
+// Joined is the people the meeting platform says joined, nil when it does not say.
+func (s *RecordingState) Joined() []string { return s.capture().Participants }
+
+// Spoken is what Persona said in the meeting, by its timeline.
+func (s *RecordingState) Spoken() []SpokenSpan {
+	if s.Transcription == nil || s.Transcription.Timeline == nil {
+		return nil
+	}
+	return s.Transcription.Timeline.Speaking
 }
 
 // ReadRecordingState reads meta.json and meeting.json once.

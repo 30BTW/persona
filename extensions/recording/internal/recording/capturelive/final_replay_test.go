@@ -25,10 +25,10 @@ func (r *recordingFinalRunner) RunAt(_ context.Context, _ string, fromSamples in
 // and merges against the persisted hub_segments reference rather than an
 // in-memory live projection.
 func TestFinalReplayFromPersistentPCMAndHubSegments(t *testing.T) {
-	loader := func(context.Context, string) ([]livealgo.TranscriptSegment, error) {
+	loader := func(context.Context, string) ([]livealgo.TranscriptSegment, livealgo.TranscriptTiming, error) {
 		return []livealgo.TranscriptSegment{
 			{Start: 2.2, End: 2.8, Text: "hub ref", Source: "hub"},
-		}, nil
+		}, livealgo.TranscriptExact, nil
 	}
 	s, audio, _ := newTestService(t, WithHubSegments(loader))
 	audio.data["rec-final"] = map[int64][]byte{
@@ -217,5 +217,26 @@ func TestFinalPassLimitGrowsWithTheAudio(t *testing.T) {
 	}
 	if end != 90*60 {
 		t.Fatalf("windows end at %v, want the whole recording", end)
+	}
+}
+
+// Live sentences the pass keeps come from the stored transcript. When it cannot be read the pass has no result: one
+// without them would be stored in their place. Sentences only this process has say nothing of their times.
+func TestFinalPassLiveTextUnreadOrOnlyInMemory(t *testing.T) {
+	unread := errors.New("the store is away")
+	for name, loadErr := range map[string]error{"unread": unread, "only in memory": nil} {
+		s, _, _ := newTestService(t, WithHubSegments(func(context.Context, string) ([]livealgo.TranscriptSegment, livealgo.TranscriptTiming, error) {
+			return nil, "", loadErr
+		}))
+		s.recMu.Lock()
+		s.getLocked("rec-final", true, time.Now().UTC()).live = []liveSegment{{Start: 0.2, End: 0.8, Text: "in-memory live"}}
+		s.recMu.Unlock()
+		res, err := s.RunFinalPass(t.Context(), "rec-final", &recordingFinalRunner{})
+		if !errors.Is(err, loadErr) || (res == nil) != (loadErr != nil) {
+			t.Fatalf("%s: %+v, %v", name, res, err)
+		}
+		if res != nil && (len(res.Segments) != 1 || res.Timing != livealgo.TranscriptSpread) {
+			t.Fatalf("%s: %+v, want the sentence with estimated times", name, res)
+		}
 	}
 }

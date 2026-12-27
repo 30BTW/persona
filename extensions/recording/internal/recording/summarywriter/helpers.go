@@ -92,23 +92,18 @@ func (s *Service) nameOf(m *Meta) string {
 
 func (s *Service) promptOwner(m *Meta, lang string, photos *materialalgo.PhotoBook, arts *materialalgo.ArtifactBook) swprompt.Owner {
 	return swprompt.Owner{
-		Owner:        s.ownerNameOrDefault(),
-		Language:     languagePromptName(s.languageOf(m)),
-		Artifacts:    arts != nil && len(arts.Artifacts) > 0,
-		Online:       m.Device == "lark",
-		PersonaSpoke: false,
+		Owner:     s.ownerNameOrDefault(),
+		Language:  languagePromptName(s.languageOf(m)),
+		Artifacts: arts != nil && len(arts.Artifacts) > 0,
+		Online:    m.Device == "lark",
 	}
 }
 
-func minutesPeople(m *Meta) ([]string, bool) {
-	var people []string
-	if m.Calendar != nil {
-		people = append(people, m.Calendar.Attendees...)
-	}
-	if m.Meeting != nil && m.Meeting.Name != "" {
-		// The matched meeting reference is a name hint, not an attendee list.
-	}
-	return people, false
+// minutesPeople is who attended: the people the meeting platform says joined, else the calendar's attendees; joined
+// says which.
+func minutesPeople(st *docwriter.RecordingState) (people []string, joined bool) {
+	return minutesalgo.MinutesPeople(minutesalgo.PeopleInput{CaptureParticipants: st.Joined(),
+		HasCalendar: st.Meta.Calendar != nil, CalendarAttendees: calendarAttendees(st.Meta)})
 }
 
 func referenceSources(arts *materialalgo.ArtifactBook) []minutesalgo.ReferenceSource {

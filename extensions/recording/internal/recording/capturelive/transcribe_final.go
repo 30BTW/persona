@@ -124,16 +124,21 @@ func (s *Service) RunFinalPass(ctx context.Context, id string, runner any) (*Fin
 		}
 	}
 	s.recMu.RUnlock()
+	liveTiming := livealgo.TranscriptSpread // what is in memory does not say
 	// The persisted hub transcript is the reference of record for a final
 	// replay across a restart; use it when available.
 	if s.hubRefs != nil {
-		if ref, err := s.hubRefs(ctx, id); err == nil && len(ref) > 0 {
-			live = ref
+		ref, timing, err := s.hubRefs(ctx, id)
+		if err != nil {
+			return nil, err // the transcript would be stored without the live sentences the pass keeps
+		}
+		if len(ref) > 0 {
+			live, liveTiming = ref, timing
 		}
 	}
 
 	merged := livealgo.MergeFinal(windows, live)
-	timing := livealgo.FinalTiming(windows, live, livealgo.TranscriptExact)
+	timing := livealgo.FinalTiming(windows, live, liveTiming)
 	if merged == nil {
 		merged = []livealgo.TranscriptSegment{}
 	}

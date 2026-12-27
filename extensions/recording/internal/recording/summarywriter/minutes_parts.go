@@ -2,6 +2,7 @@ package summarywriter
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"time"
 
@@ -42,8 +43,9 @@ func (c *minutesCalls) write(ctx context.Context, chunks [][]minutesalgo.Line) (
 	return c.merge(ctx, collected)
 }
 
-// part asks for the minutes of lines, part n of total. When the answer is cut off at its length limit, each half of the
-// lines is asked for instead, at most minutesMaxSplitDepth times over.
+// part asks for the minutes of lines, part n of total, and for their rest when the answer stops early (withRest). When
+// the answer is cut off at its length limit, each half of the lines is asked for instead. Either happens at most
+// minutesMaxSplitDepth times over.
 func (c *minutesCalls) part(ctx context.Context, lines []minutesalgo.Line, n, total, depth int) ([]collectedPart, error) {
 	system := swprompt.MinutesSystem(c.owner)
 	user := swprompt.MinutesUser(swprompt.MinutesInput{
@@ -60,7 +62,7 @@ func (c *minutesCalls) part(ctx context.Context, lines []minutesalgo.Line, n, to
 		})
 	}
 	if err == nil {
-		return []collectedPart{{lines: lines, answer: answer}}, nil
+		return c.withRest(ctx, collectedPart{lines, answer}, key, n, total, depth)
 	}
 	if !errors.Is(err, ErrModelTruncated) || len(lines) < 2 || depth >= minutesMaxSplitDepth {
 		return nil, err
@@ -80,6 +82,31 @@ func (c *minutesCalls) part(ctx context.Context, lines []minutesalgo.Line, n, to
 		return nil, err
 	}
 	return append(out, rest...), nil
+}
+
+// withRest is answered, the part asked with key, and, when its answer stops well before its lines end (PartTail), the
+// answers for the rest of them: a model that stopped early must not take the end of the meeting with it. The rest is
+// asked for as the same part, or as part 2 of 2 of a meeting read in one call. One whose answer cannot be used leaves
+// the first answer as it is; one that cannot be had now leaves the minutes to a later round, as any part does.
+func (c *minutesCalls) withRest(ctx context.Context, answered collectedPart, key [sha256.Size]byte, n, total, depth int) ([]collectedPart, error) {
+	if total == 1 {
+		n, total, depth = 2, 2, depth+1
+	}
+	tail := minutesalgo.PartTail(answered.lines, answered.answer)
+	noRest := partKey("no rest", string(key[:]), "")
+	if tail == nil || depth >= minutesMaxSplitDepth || c.s.parts.get(c.did, noRest) != nil {
+		return []collectedPart{answered}, nil
+	}
+	rest, err := c.part(ctx, tail, n, total, depth+1)
+	switch {
+	case err == nil:
+		answered.lines = answered.lines[:len(answered.lines)-len(tail)]
+		return append([]collectedPart{answered}, rest...), nil
+	case unusableAnswer(err) && ctx.Err() == nil:
+		c.s.parts.put(c.did, noRest, []byte{}) // it was paid for: a later try does not ask for it again
+		return []collectedPart{answered}, nil
+	}
+	return nil, err
 }
 
 // merge asks for one answer out of the parts' notes. When that is cut off, it is asked for once more with half the

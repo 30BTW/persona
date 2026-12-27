@@ -277,7 +277,11 @@ func (s *Service) runMinutes(ctx context.Context, did kbdoc.DomainID, quiet bool
 	if err != nil {
 		return nil, err
 	}
-	lines, materialsTruncated := buildMinutesLines(segs, timing, photos, arts)
+	st, err := s.docs.ReadRecordingState(ctx, string(did))
+	if err != nil {
+		return nil, err
+	}
+	lines, materialsTruncated := buildMinutesLines(segs, timing, st.Spoken(), photos, arts)
 	if len(lines) == 0 {
 		return nil, ErrRecordingIncomplete
 	}
@@ -286,6 +290,7 @@ func (s *Service) runMinutes(ctx context.Context, did kbdoc.DomainID, quiet bool
 	lang := langCode(s.languageOf(m))
 	owner := s.promptOwner(m, lang, photos, arts)
 	owner.Speakers = slices.ContainsFunc(lines, func(l minutesalgo.Line) bool { return l.Speaker != "" })
+	owner.PersonaSpoke = slices.ContainsFunc(lines, func(l minutesalgo.Line) bool { return l.Persona })
 	chunks, partial := minutesalgo.ChunkLines(lines, minutesOneCall, minutesChunk, minutesMaxChunks)
 	if len(chunks) == 0 {
 		return nil, ErrRecordingIncomplete
@@ -299,8 +304,11 @@ func (s *Service) runMinutes(ctx context.Context, did kbdoc.DomainID, quiet bool
 		Language: m.Language, Start: start.In(zone), End: end.In(zone),
 		Minutes: int(m.Duration / 60),
 	}
-	if m.Calendar != nil {
-		meetingInput.Attendees = m.Calendar.Attendees
+	people, joined := minutesPeople(st)
+	if joined {
+		meetingInput.Participants = people
+	} else {
+		meetingInput.Attendees = people
 	}
 
 	calls := minutesCalls{s: s, did: did, m: m, owner: owner, meeting: meetingInput, start: start, zone: zone}
@@ -314,7 +322,6 @@ func (s *Service) runMinutes(ctx context.Context, did kbdoc.DomainID, quiet bool
 		return s.recordMinutesFailure(ctx, did, m, err)
 	}
 
-	people, joined := minutesPeople(m)
 	built, _, err := minutesalgo.BuildMinutes(minutesalgo.BuildInput{
 		Answer: answer, Read: read, Zone: zone, Language: lang,
 		RecordingTitle: m.Title, CalendarTitle: calendarTitle(m),

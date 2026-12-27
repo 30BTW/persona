@@ -210,12 +210,9 @@ func newRuntimeApp(hub *ext.Hub, token string) (*runtimeApp, error) {
 		capturelive.WithLiveEventSink(publishFeedEvent(hub)),
 		capturelive.WithLiveHints(app.liveHints),
 		capturelive.WithOpenCaptures(app.openCaptures),
-		capturelive.WithHubSegments(func(ctx context.Context, id string) ([]livealgo.TranscriptSegment, error) {
+		capturelive.WithHubSegments(func(ctx context.Context, id string) ([]livealgo.TranscriptSegment, livealgo.TranscriptTiming, error) {
 			h, err := docs.ReadHubTranscript(ctx, id)
-			if err != nil {
-				return nil, err
-			}
-			return algoSegments(h.Segments), nil
+			return algoSegments(h.Segments), livealgo.TranscriptTiming(h.Timing), err
 		}),
 	)
 	if err != nil {

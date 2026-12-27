@@ -3,6 +3,7 @@ package docwriter
 import (
 	"context"
 	"encoding/json"
+	"slices"
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
 )
@@ -14,7 +15,8 @@ func WithMinutesRemake(remake func(*Meta)) Option {
 
 // FinishTranscription ends recording id's final pass in one save: end sets the state, transcript.md (which search
 // reads) and the character count follow the transcript of record, and with a final transcript the minutes are to be
-// made again. A pass that has ended is left alone, so they are made again once.
+// made again. A pass that has ended is left alone, so they are made again once; one that leaves no sentence of the hub's
+// (a bot's meeting with only captions) changes none of the text they were made from, so they stay.
 func (s *Service) FinishTranscription(ctx context.Context, id string, end func(*TranscriptionInfo)) error {
 	did, err := domainID(id)
 	if err != nil {
@@ -50,7 +52,8 @@ func (s *Service) FinishTranscription(ctx context.Context, id string, end func(*
 		}
 		m.Chars = recordChars(segs)
 		neverWritten := m.MinutesState == minutesFailed && m.MinutesVersion == 0
-		if t.State == HubPassFinal && s.remakeMinutes != nil && m.Complete && m.Chars > 0 && GetsMinutes(m) && !neverWritten {
+		heard := slices.ContainsFunc(segs, func(sg Segment) bool { return sg.Source == "hub" })
+		if t.State == HubPassFinal && heard && s.remakeMinutes != nil && m.Complete && m.Chars > 0 && GetsMinutes(m) && !neverWritten {
 			s.remakeMinutes(m)
 		}
 		metaRaw, err := encodeMeta(m)

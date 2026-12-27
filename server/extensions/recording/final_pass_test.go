@@ -42,6 +42,8 @@ type replayEnd struct {
 	fatal  string
 	window float64 // seconds of the job's audio it finished as a window before the fatal error (0: none, nothing billed)
 	hang   bool    // answers ready, then nothing until the client leaves
+	kept   bool    // its window keeps the live text: the job has nothing better
+	silent bool    // it heard no words
 }
 
 func (h *replayHost) paid() []float64 {
@@ -132,8 +134,10 @@ func (h *replayHost) serve(w http.ResponseWriter, r *http.Request) {
 			if to > at {
 				start, stop, text := at, at+0.5, "paid text"
 				send(wire.TranscriptionFrame{Type: wire.TFUsage, Seconds: to - at})
-				send(wire.TranscriptionFrame{Type: wire.TFSentence, Start: &start, End: &stop, Text: &text})
-				send(wire.TranscriptionFrame{Type: wire.TFWindow, From: &start, To: &to})
+				if !end.kept && !end.silent {
+					send(wire.TranscriptionFrame{Type: wire.TFSentence, Start: &start, End: &stop, Text: &text})
+				}
+				send(wire.TranscriptionFrame{Type: wire.TFWindow, From: &start, To: &to, Kept: end.kept})
 			}
 			if end.fatal != "" {
 				send(wire.TranscriptionFrame{Type: wire.TFError, Code: end.fatal, Fatal: true})
@@ -152,6 +156,7 @@ type finalDocs struct {
 	tr   docwriter.TranscriptionInfo
 	hub  docwriter.HubTranscript
 
+	capture json.RawMessage                       // meeting.json's capture block
 	record  []docwriter.Segment                   // the transcript of record
 	cleared bool                                  // the owner deleted the speakers
 	imports []docwriter.SpeakerTurnsImportRequest // the speaker timelines stored
@@ -173,7 +178,7 @@ func (d *finalDocs) ReadRecordingState(context.Context, string) (*docwriter.Reco
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	meta, tr := d.meta, d.tr
-	return &docwriter.RecordingState{Meta: &meta, Transcription: &tr, HubTranscribed: true, Stopped: meta.Stopped(),
+	return &docwriter.RecordingState{Meta: &meta, Transcription: &tr, Capture: d.capture, HubTranscribed: true, Stopped: meta.Stopped(),
 		SpeakerSupported: true, SpeakersCleared: d.cleared}, nil
 }
 
@@ -273,9 +278,9 @@ func newFinalRig(t *testing.T, seconds float64, ago time.Duration, held ...[2]fl
 	}}
 	rig.start = func() {
 		capture, err := capturelive.New(capturelive.WithToken("t"), capturelive.WithAudioClient(audioClient),
-			capturelive.WithHubSegments(func(ctx context.Context, id string) ([]livealgo.TranscriptSegment, error) {
+			capturelive.WithHubSegments(func(ctx context.Context, id string) ([]livealgo.TranscriptSegment, livealgo.TranscriptTiming, error) {
 				h, err := rig.docs.ReadHubTranscript(ctx, id)
-				return algoSegments(h.Segments), err
+				return algoSegments(h.Segments), livealgo.TranscriptTiming(h.Timing), err
 			}))
 		if err != nil {
 			t.Fatal(err)

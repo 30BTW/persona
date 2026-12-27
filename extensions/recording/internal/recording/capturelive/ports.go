@@ -148,8 +148,8 @@ func WithLiveEventSink(sink LiveEventSink) Option {
 }
 
 // HubSegmentsLoader returns the persisted hub transcript references a final
-// replay merges with the live PCM windows.
-type HubSegmentsLoader func(ctx context.Context, id string) ([]livealgo.TranscriptSegment, error)
+// replay merges with the live PCM windows, and how exact their times are.
+type HubSegmentsLoader func(ctx context.Context, id string) ([]livealgo.TranscriptSegment, livealgo.TranscriptTiming, error)
 
 // WithHubSegments supplies the persistent hub_segments.json reader for
 // offset-aware final replay from durable PCM.

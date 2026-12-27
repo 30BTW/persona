@@ -3,6 +3,8 @@ package recordingext
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -338,7 +340,8 @@ func (c finalRetryConfig) after(t *docwriter.TranscriptionInfo, unreachable bool
 }
 
 // finalize stores the final transcript, res or without one the hub's own as it
-// is, and the state: final, or failed when there is no sentence.
+// is, and the state: final, or failed when there is no sentence, of the hub or
+// in the captions that are all there is (captionsOnly).
 func (f *finalCoordinator) finalize(ctx context.Context, id string, t *docwriter.TranscriptionInfo, res *capturelive.FinalResult) {
 	var segs []docwriter.HubSegment
 	timing := "spread"
@@ -360,6 +363,13 @@ func (f *finalCoordinator) finalize(ctx context.Context, id string, t *docwriter
 			timing = doc.Timing
 		}
 		segs = append(segs, doc.Segments...)
+	}
+	captions := false
+	if len(segs) == 0 {
+		var err error
+		if captions, err = f.captionsOnly(ctx, id); err != nil {
+			return // as above
+		}
 	}
 	// Mark Persona's echo against the persisted speaking spans.
 	var tl echo.Timeline
@@ -385,7 +395,9 @@ func (f *finalCoordinator) finalize(ctx context.Context, id string, t *docwriter
 	now := time.Now().UTC()
 	if err := f.app.finishTranscription(ctx, id, func(tr *docwriter.TranscriptionInfo) {
 		tr.State = "final"
-		if len(segs) == 0 {
+		if captions {
+			tr.Gaps = nil // they cover the meeting
+		} else if len(segs) == 0 {
 			tr.State = "failed"
 		}
 		tr.FinalAt = now
@@ -407,6 +419,22 @@ func (f *finalCoordinator) finalize(ctx context.Context, id string, t *docwriter
 	f.mu.Lock()
 	delete(f.stats, id)
 	f.mu.Unlock()
+}
+
+// captionsOnly says whether recording id is a meeting bot's without any audio
+// on the hub whose uploaded text, the meeting platform's captions, has words:
+// they are its final transcript. A phone's text stands in for a hub that failed.
+func (f *finalCoordinator) captionsOnly(ctx context.Context, id string) (bool, error) {
+	state, err := f.app.recordingState(ctx, id)
+	if err != nil || !state.FromBot() {
+		return false, err
+	}
+	held, err := f.app.audio.State(ctx, id)
+	if err != nil || len(held.Spans()) > 0 {
+		return false, err
+	}
+	record, err := f.app.transcriptOfRecord(ctx, id)
+	return slices.ContainsFunc(record, func(sg docwriter.Segment) bool { return !sg.Echo && strings.TrimSpace(sg.Text) != "" }), err
 }
 
 func (f *finalCoordinator) finish() {
