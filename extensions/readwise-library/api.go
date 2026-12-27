@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,11 +24,12 @@ var (
 
 type client struct {
 	base, token string
+	cardScope   string
 	http        *http.Client
 }
 
 func newClient(base, token string) *client {
-	return &client{base: strings.TrimRight(base, "/"), token: strings.TrimSpace(token), http: &http.Client{
+	return &client{base: strings.TrimRight(base, "/"), token: strings.TrimSpace(token), cardScope: rand.Text(), http: &http.Client{
 		Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 }
@@ -143,16 +145,20 @@ func (c *client) book(ctx context.Context, id int64) (book, error) {
 	return out, err
 }
 
-func (c *client) highlights(ctx context.Context, bookID int64, pageNumber int) (page[highlight], error) {
+func (c *client) readHighlightPage(ctx context.Context, bookID int64, pageNumber int, out any) error {
 	if err := validID(bookID); err != nil {
-		return page[highlight]{}, err
+		return err
 	}
 	if err := validPage(pageNumber); err != nil {
-		return page[highlight]{}, err
+		return err
 	}
-	q := url.Values{"page_size": {"50"}, "page": {strconv.Itoa(pageNumber)}, "book_id": {strconv.FormatInt(bookID, 10)}}
+	q := url.Values{"page_size": {strconv.Itoa(cardPageSize)}, "page": {strconv.Itoa(pageNumber)}, "book_id": {strconv.FormatInt(bookID, 10)}}
+	return c.do(ctx, http.MethodGet, "/highlights/", q, nil, out, true)
+}
+
+func (c *client) highlights(ctx context.Context, bookID int64, pageNumber int) (page[highlight], error) {
 	var out page[highlight]
-	err := c.do(ctx, http.MethodGet, "/highlights/", q, nil, &out, true)
+	err := c.readHighlightPage(ctx, bookID, pageNumber, &out)
 	return out, err
 }
 

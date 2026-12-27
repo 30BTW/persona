@@ -25,6 +25,8 @@ var readTools = []tool{
 		InputSchema: map[string]any{"type": "object", "required": []string{"book_id"}, "properties": map[string]any{"book_id": idSchema, "page": pageSchema}}},
 	{Name: "readwise_library_highlight", Description: "Read one highlight by exact highlight ID, including text, note, book ID and Readwise link.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"highlight_id"}, "properties": map[string]any{"highlight_id": idSchema}}},
+	cardDefinition(false),
+	cardDefinition(true),
 }
 
 var actionTools = []tool{
@@ -44,6 +46,9 @@ func decode(raw json.RawMessage, out any) error {
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
+	if name == cardPreviewTool || name == cardTableTool {
+		return a.cardCall(ctx, raw, name == cardTableTool)
+	}
 	var in struct {
 		BookID      int64  `json:"book_id"`
 		HighlightID int64  `json:"highlight_id"`

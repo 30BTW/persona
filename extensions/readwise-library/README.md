@@ -23,6 +23,44 @@ Before a write, the extension stores its normalized operation and request ID in 
 
 A timeout or lost response leaves the outcome **unknown**. Inspect Readwise before retrying; a failed response is not proof that the highlight, note or tag was or was not changed.
 
+## Prepare flashcards from a book
+
+Ask Assistant to check which of your annotated highlights can become study
+cards. By default the note becomes the question and the highlighted text
+becomes the answer. Choose `front` of `highlight` to reverse both sides.
+No model rewrites the wording.
+
+1. Use `readwise_library_card_preview` with an exact `book_id`, a `page`
+   (default 1), `front` (default `note`) and an optional short `topic`.
+   Review positions, source IDs, lengths and reasons without showing either
+   side of the cards. The preview is scoped to one page of up to 50 entries.
+2. Repeated questions with matching answers refer to the first valid row.
+   Conflicting answers block the entire group. Blank, overly long, unsafe
+   or formula-like cells stay out of the export. No skipped text is modified.
+3. Only when the owner asks for the original text, call
+   `readwise_library_card_table` with the same options, the page's `revision`
+   and 1–12 distinct ready `rows`. Row numbers start at 1 on each page.
+   The tool reads the source again. A change to the page, account, direction
+   or topic requires a new preview.
+
+**Keep the table private.** The decoded `table` field is tab-separated
+plain text with `front` and `back` headers and an optional `topic` column.
+It contains only the selected rows in page order. Quotes, embedded tabs
+and newlines survive the round trip. Outer whitespace is trimmed and line
+endings are normalized. The limits are 600 characters on the front, 2,000
+on the back and 64 KiB for the decoded table. Choose fewer rows if the
+export is too large.
+
+Use the result with a flashcard importer. With the optional Study extension,
+request a separate `study_preview_table` call with `format` set to `tsv`,
+a short source title and the original table. Use the new preview's positions
+when selecting drafts. An export alone never schedules or grades a card.
+
+Each call uses one [book-filtered highlight page](https://readwise.io/api_deets).
+No document notes, book tags or source links are added to the table. The
+configured connection supplies the Readwise origin and the shared client
+adds the API version exactly once.
+
 ## Verify
 
 ```sh

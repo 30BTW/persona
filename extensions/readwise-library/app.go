@@ -39,7 +39,8 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	}
 	a.mu.Lock()
 	oldClient := a.client
-	a.client = newClient("https://readwise.io/api/v2", in.Secrets["access_token"])
+	// The transport appends the versioned API prefix for every operation.
+	a.client = newClient("https://readwise.io", in.Secrets["access_token"])
 	var notifier hubNotifier
 	if hub != nil {
 		notifier = hub

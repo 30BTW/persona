@@ -97,6 +97,11 @@
   through the SDK and try one extra byte. Copy selected CSV cells before
   caching them because they can share storage with unselected columns.
 
+- A Readwise client built directly around a test server can miss an
+  extra API prefix supplied by initialization (#45223). Intercept the
+  first initialized request. Check that a changed book page cannot export
+  a selected row, even when the number of highlights stays the same.
+
 - A quoted Study answer can span lines (#45116). Keep record numbers separate
   from source lines. If a later answer disagrees with the first one, block every
   copy of that question. Recheck the selection under the save lock and validate
