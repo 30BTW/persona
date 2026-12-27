@@ -43,6 +43,7 @@ interface DetachedViewEntry {
   readonly view: WebContentsView;
   readonly contents: WebContents;
   readonly pendingNavigations: Set<PendingNavigation>;
+  loadSeq: number;
 }
 
 interface DocumentAuthorization {
@@ -269,6 +270,7 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
       view,
       contents,
       pendingNavigations: new Set(),
+      loadSeq: 0,
     };
     this.hardenDetachedWebContents(entry);
     this.views.set(options.id, entry);
@@ -287,19 +289,28 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
 
     const dataURL = encodeDetachedHtmlDataURL(options.html);
     const pendingNav: PendingNavigation = { url: dataURL };
+    const loadSeq = ++entry.loadSeq;
     this.authorizeDocumentOnce(dataURL);
     entry.pendingNavigations.add(pendingNav);
     try {
       await contents.loadURL(dataURL);
     } catch (error) {
+      const errCode = (error as { code?: unknown } | undefined)?.code;
       // A blocked escape navigation (e.g. inline script calling location.href before did-finish-load)
       // rejects loadURL with ERR_ABORTED even though our authorized dataURL already committed.
       const blockedEscapeAfterCommit =
         !contents.isDestroyed() &&
         contents.getURL() === dataURL &&
-        (error as { code?: unknown } | undefined)?.code === "ERR_ABORTED";
-      if (!blockedEscapeAfterCommit) {
-        if (this.views.get(options.id) === entry) {
+        errCode === "ERR_ABORTED";
+      // A concurrent updateDetached({ html }) on the same live entry aborts this initial loadURL with
+      // ERR_ABORTED; never destroy the live view out from under the superseding update.
+      const supersededByUpdate =
+        !contents.isDestroyed() &&
+        this.views.get(options.id) === entry &&
+        entry.loadSeq !== loadSeq &&
+        errCode === "ERR_ABORTED";
+      if (!blockedEscapeAfterCommit && !supersededByUpdate) {
+        if (this.views.get(options.id) === entry && entry.loadSeq === loadSeq) {
           this.destroyEntry(options.id, false);
         }
         if (this.disposed || this.window.isDestroyed() || !this.verified) {
@@ -343,16 +354,23 @@ export class HtmlSandboxController implements DesktopHtmlSandboxIPC {
     if (options.html !== undefined) {
       const dataURL = encodeDetachedHtmlDataURL(options.html);
       const pendingNav: PendingNavigation = { url: dataURL };
+      const loadSeq = ++entry.loadSeq;
       this.authorizeDocumentOnce(dataURL);
       entry.pendingNavigations.add(pendingNav);
       try {
         await entry.contents.loadURL(dataURL);
       } catch (error) {
+        const errCode = (error as { code?: unknown } | undefined)?.code;
         const blockedEscapeAfterCommit =
           !entry.contents.isDestroyed() &&
           entry.contents.getURL() === dataURL &&
-          (error as { code?: unknown } | undefined)?.code === "ERR_ABORTED";
-        if (!blockedEscapeAfterCommit) {
+          errCode === "ERR_ABORTED";
+        const supersededByUpdate =
+          !entry.contents.isDestroyed() &&
+          this.views.get(options.id) === entry &&
+          entry.loadSeq !== loadSeq &&
+          errCode === "ERR_ABORTED";
+        if (!blockedEscapeAfterCommit && !supersededByUpdate) {
           if (this.disposed || this.window.isDestroyed() || !this.verified) {
             return { ok: false, error: "sandbox_unverified" };
           }
