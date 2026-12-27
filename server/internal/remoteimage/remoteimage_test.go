@@ -346,6 +346,25 @@ func TestTypesAreReadFromTheBytes(t *testing.T) {
 	}
 }
 
+func TestISOImageValidation(t *testing.T) {
+	hevm := append([]byte{0, 0, 0, 0x18}, []byte("ftyphevm\x00\x00\x00\x00mif1hevm")...)
+	if got := isoImage(hevm); got != "image/heic" {
+		t.Fatalf("isoImage(hevm) = %q, want image/heic", got)
+	}
+	mif1Avif := append([]byte{0, 0, 0, 0x18}, []byte("ftypmif1\x00\x00\x00\x00miafavif")...)
+	if got := isoImage(mif1Avif); got != "image/avif" {
+		t.Fatalf("isoImage(mif1+avif) = %q, want image/avif", got)
+	}
+	misaligned := append([]byte{0, 0, 0, 0x15}, []byte("ftypavif\x00\x00\x00\x00avif\x00")...)
+	if got := isoImage(misaligned); got != "" {
+		t.Fatalf("isoImage(misaligned boxSize=21) = %q, want empty", got)
+	}
+	badMajor := append([]byte{0, 0, 0, 0x18}, []byte("ftyp\x00\x01\x02\x03\x00\x00\x00\x00mif1avif")...)
+	if got := isoImage(badMajor); got != "" {
+		t.Fatalf("isoImage(non-ASCII major brand) = %q, want empty", got)
+	}
+}
+
 func TestScalesDownUprightAndNeverUp(t *testing.T) {
 	var gifBuf bytes.Buffer
 	pal := image.NewPaletted(image.Rect(0, 0, 30, 10), []color.Color{color.Black, color.White})
