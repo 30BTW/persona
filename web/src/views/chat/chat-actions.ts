@@ -43,6 +43,8 @@ export interface ChatActions {
    *  changes never re-render every message's actions. */
   rewind?: {
     block: LiveValue<string>; code?: boolean; editInPlace?: boolean; assistant?: boolean; run: RewindRun; checkpointFork?: (turn: number) => void;
+    /** Opens the checkpoint code-rewind preview dialog before confirming a destructive restore. */
+    checkpointPreview?: (messageId: string, text: string, checkpoint: { turn: number; changed: number }) => void;
     /** Set only where capabilities.rewind_any_point is: the conversation goes back to any point, whoever wrote it, and stops a
      *  running turn itself (lib/rewind-points.ts). Opens the confirmation for an item, or the list of turns. `block` is then about
      *  editing alone. */

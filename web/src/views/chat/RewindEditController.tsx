@@ -12,7 +12,7 @@ import type { FeedItem } from "../../lib/feed";
 import { uuid } from "../../lib/format";
 import { lazyPage } from "../../lib/lazy-page";
 import type { RewindRestore } from "../../lib/rewind";
-import { clearCheckpointSession, loadCheckpoints, registerCheckpointSession, setCheckpointItems, watchCheckpointSession } from "../../lib/rewind-checkpoints";
+import { chooseCheckpointTurn, clearCheckpointSession, clearCheckpointTurn, loadCheckpoints, registerCheckpointSession, setCheckpointItems, watchCheckpointSession } from "../../lib/rewind-checkpoints";
 import {
   fetchBranch,
   lastEditableInPlaceMessage,
@@ -37,6 +37,7 @@ import type { ChatActions, LiveValue } from "./chat-actions";
 import type { Outgoing } from "../shell/chat/Composer";
 
 const RewindPicker = lazyPage(() => import("../../pages/rewind/RewindPicker").then((m) => m.default));
+const CheckpointRewindDialog = lazyPage(() => import("../../pages/rewind/CheckpointRewindDialog").then((m) => m.default));
 
 export type RewindEditIntent =
   | { kind: "edit"; msg: UserMessage; editText?: string }
@@ -44,6 +45,8 @@ export type RewindEditIntent =
   | { kind: "open_branch"; ref: BranchRef; resolve?: (ok: boolean) => void }
   /** The confirmation of a point, or without one the list of turns (pages/rewind). */
   | { kind: "pick_rewind"; itemId?: string }
+  /** Opens the lazy checkpoint file-diff preview dialog before running atomic code+conversation rewind. */
+  | { kind: "preview_checkpoint_rewind"; messageId: string; text: string; turn: number; changed: number }
   | { kind: "rewind_to"; messageId: string; text: string; restore: RewindRestore; resolve: () => void; reject: (err: unknown) => void };
 
 export type DeliverWithMeta = (
@@ -156,6 +159,7 @@ export default function RewindEditController({
   const editSubmitBusy = useRef(false);
   const [optimisticCut, setOptimisticCut] = useState<OptimisticCut | null>(null);
   const [picker, setPicker] = useState<{ itemId?: string } | null>(null);
+  const [checkpointConfirm, setCheckpointConfirm] = useState<{ messageId: string; text: string; turn: number; changed: number } | null>(null);
   const [pendingSync, setPendingSync] = useState<PendingBranchSync | null>(null);
 
   const [selectedBranch, setSelectedBranch] = useState<BranchSelection | null>(null);
@@ -194,6 +198,7 @@ export default function RewindEditController({
     setActiveEditState(null);
     setOptimisticCut(null);
     setPicker(null);
+    setCheckpointConfirm(null);
     setPendingSync(null);
     editSubmitBusy.current = false;
   }, [draftKey]);
@@ -511,6 +516,9 @@ export default function RewindEditController({
       case "pick_rewind":
         setPicker({ itemId: intent.itemId });
         break;
+      case "preview_checkpoint_rewind":
+        setCheckpointConfirm({ messageId: intent.messageId, text: intent.text, turn: intent.turn, changed: intent.changed });
+        break;
       case "rewind_to":
         // where any point can be chosen, the confirmation does the rewind
         if (assistant && session?.capabilities?.rewind_any_point) {
@@ -649,21 +657,51 @@ export default function RewindEditController({
     onState(snapshot);
   }, [onState, snapshot]);
 
-  return picker && session && canRewind && !selectedBranch ? (
-    <Suspense fallback={null}>
-      <RewindPicker
-        key={picker.itemId ?? "list"}
-        mid={mid}
-        sid={sid}
-        session={session}
-        speaker={chat.speaker}
-        start={picker.itemId}
-        liveItems={liveItems}
-        history={liveHistory}
-        onRewind={rewindPicked}
-        onFork={chat.fork}
-        onClose={() => setPicker(null)}
-      />
-    </Suspense>
-  ) : null;
+  const confirmCheckpointRewind = useCallback(async () => {
+    if (!checkpointConfirm) return;
+    chooseCheckpointTurn(draftKey, checkpointConfirm.turn);
+    try {
+      await rewindTo(checkpointConfirm.messageId, checkpointConfirm.text, "code_and_conversation", itemsRef.current, historyRef.current);
+    } catch (e) {
+      clearCheckpointTurn(draftKey);
+      throw e;
+    }
+  }, [checkpointConfirm, draftKey, rewindTo]);
+
+  return (
+    <>
+      {picker && session && canRewind && !selectedBranch && (
+        <Suspense fallback={null}>
+          <RewindPicker
+            key={picker.itemId ?? "list"}
+            mid={mid}
+            sid={sid}
+            session={session}
+            speaker={chat.speaker}
+            start={picker.itemId}
+            liveItems={liveItems}
+            history={liveHistory}
+            onRewind={rewindPicked}
+            onFork={chat.fork}
+            onClose={() => setPicker(null)}
+          />
+        </Suspense>
+      )}
+      {checkpointConfirm && canRewind && !selectedBranch && (
+        <Suspense fallback={null}>
+          <CheckpointRewindDialog
+            key={`${checkpointConfirm.messageId}:${checkpointConfirm.turn}`}
+            open
+            mid={mid}
+            sid={sid}
+            turn={checkpointConfirm.turn}
+            changed={checkpointConfirm.changed}
+            promptPreview={checkpointConfirm.text}
+            onConfirm={confirmCheckpointRewind}
+            onClose={() => setCheckpointConfirm(null)}
+          />
+        </Suspense>
+      )}
+    </>
+  );
 }

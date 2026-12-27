@@ -692,20 +692,15 @@ func gitWithEnvInput(ctx context.Context, dir string, env []string, in io.Reader
 	return out.String(), nil
 }
 
-// ---- listing and restoring a session's turn checkpoints (Labs: workspace_checkpoint_rewind) ----
-// The list and restore live in internal/node/checkpointrewind; these wrappers pass the node's primitives in.
+// ---- listing, previewing, restoring and forking a session's turn checkpoints (Labs: workspace_checkpoint_rewind) ----
+// The logic lives in internal/node/checkpointrewind; these wrappers pass the node's primitives in.
 
-func (n *Node) checkpointRewindDeps() checkpointrewind.Port { return rewindPort{n} }
-
-// rewindPort is one list or restore's access to the node.
 type rewindPort struct{ n *Node }
 
 func (p rewindPort) Git(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	return gitWithEnv(ctx, dir, env, args...)
 }
-
 func (p rewindPort) GitDir(cwd string) (string, error) { return p.n.gitDir(cwd) }
-
 func (p rewindPort) SessionCwd(session string) string {
 	if p.n.state != nil {
 		if st, ok := p.n.state.get(session); ok {
@@ -714,37 +709,34 @@ func (p rewindPort) SessionCwd(session string) string {
 	}
 	return ""
 }
-
 func (p rewindPort) Lock(commonDir string) func() { return p.n.checkpointRepoLock(commonDir) }
-
 func (p rewindPort) Backup(ctx context.Context, cwd, session, ref string) (string, string, error) {
 	backup, err := p.n.captureCheckpointRefLocked(ctx, cwd, session, 0, ref, true)
 	return backup.Ref, backup.Hash, err
 }
-
 func (p rewindPort) WorktreeBase(root string) string {
 	h, _ := p.n.hostOfKind("")
 	return filepath.Join(p.n.localWorkspace().CheckoutsDir(h, filepath.Base(filepath.Clean(root))), "forks")
 }
 
-// listCheckpoints reads the turn refs of a session, oldest first.
-func (n *Node) listCheckpoints(ctx context.Context, session, cwd string) ([]map[string]any, error) {
-	return checkpointrewind.List(ctx, n.checkpointRewindDeps(), session, cwd)
-}
-
-// restoreCheckpoint puts the working tree back to the snapshot commit of one turn.
-func (n *Node) restoreCheckpoint(ctx context.Context, session string, turn int64, cwd string) (map[string]any, error) {
-	return checkpointrewind.RestoreTurn(ctx, n.checkpointRewindDeps(), session, turn, cwd)
-}
-
 func init() {
 	nodeRPC("checkpoint.list", (*Node).checkpointListRPC)
+	nodeRPC("checkpoint.preview", (*Node).checkpointPreviewRPC)
 	nodeRPC("checkpoint.restore", (*Node).checkpointRestoreRPC)
 	nodeRPC("checkpoint.fork", (*Node).checkpointForkRPC)
 	nodeRPC("checkpoint.discard", (*Node).checkpointDiscardRPC)
 }
 
-// checkpointListRPC is checkpoint.list: the session's turn checkpoints, for the rewind menu.
+func (n *Node) checkpointSessionGuard(ctx context.Context, session, action string) error {
+	if err := n.awaitStateLoaded(ctx); err != nil {
+		return err
+	}
+	if n.isVisitorSession(session) {
+		return refusal("visitor_unsupported", "Visitor sessions cannot "+action+" checkpoints.", nil)
+	}
+	return nil
+}
+
 func (n *Node) checkpointListRPC(ctx context.Context, p struct {
 	SessionID string `json:"session_id"`
 	Cwd       string `json:"cwd"`
@@ -752,14 +744,23 @@ func (n *Node) checkpointListRPC(ctx context.Context, p struct {
 	if p.SessionID == "" {
 		return nil, errors.New("checkpoint.list needs session_id")
 	}
-	points, err := n.listCheckpoints(ctx, p.SessionID, p.Cwd)
+	points, err := checkpointrewind.List(ctx, rewindPort{n}, p.SessionID, p.Cwd)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{"checkpoints": points}, nil
 }
 
-// checkpointRestoreRPC is checkpoint.restore: one turn's working tree back, after its conversation was rewound.
+func (n *Node) checkpointPreviewRPC(ctx context.Context, p assistantwire.CheckpointPreviewRequest) (assistantwire.CheckpointPreviewResponse, error) {
+	if strings.TrimSpace(string(p.SessionID)) == "" || p.Turn <= 0 {
+		return assistantwire.CheckpointPreviewResponse{}, errors.New("checkpoint.preview needs session_id and a positive turn")
+	}
+	if err := n.checkpointSessionGuard(ctx, string(p.SessionID), "preview"); err != nil {
+		return assistantwire.CheckpointPreviewResponse{}, err
+	}
+	return checkpointrewind.PreviewTurn(ctx, rewindPort{n}, string(p.SessionID), p.Turn, p.Cwd)
+}
+
 func (n *Node) checkpointRestoreRPC(ctx context.Context, p struct {
 	SessionID string `json:"session_id"`
 	Cwd       string `json:"cwd"`
@@ -768,49 +769,31 @@ func (n *Node) checkpointRestoreRPC(ctx context.Context, p struct {
 	if p.SessionID == "" || p.Turn <= 0 {
 		return nil, errors.New("checkpoint.restore needs session_id and a positive turn")
 	}
-	if err := n.awaitStateLoaded(ctx); err != nil {
+	if err := n.checkpointSessionGuard(ctx, p.SessionID, "restore"); err != nil {
 		return nil, err
 	}
-	if n.isVisitorSession(p.SessionID) {
-		return nil, refusal("visitor_unsupported", "Visitor sessions cannot restore checkpoints.", nil)
-	}
-	return n.restoreCheckpoint(ctx, p.SessionID, p.Turn, p.Cwd)
+	return checkpointrewind.RestoreTurn(ctx, rewindPort{n}, p.SessionID, p.Turn, p.Cwd)
 }
 
-// forkCheckpoint creates a managed worktree materialized from one turn's checkpoint on a new branch.
-func (n *Node) forkCheckpoint(ctx context.Context, session string, turn int64, cwd, branch string) (assistantwire.CheckpointForkNodeResult, error) {
-	return checkpointrewind.ForkToWorktree(ctx, n.checkpointRewindDeps(), session, turn, cwd, branch)
-}
-
-// discardCheckpointWorktree removes a verified managed fork worktree and its branch (idempotent).
-func (n *Node) discardCheckpointWorktree(ctx context.Context, path, branch, root string) (assistantwire.CheckpointDiscardNodeResult, error) {
-	p := proto.ExpandHome(strings.TrimSpace(path), n.home)
-	if filepath.IsAbs(p) {
-		if err := n.localWorkspace().GuardBackendDeletion(p); err != nil {
-			return assistantwire.CheckpointDiscardNodeResult{}, err
-		}
-	}
-	return checkpointrewind.DiscardWorktree(ctx, n.checkpointRewindDeps(), p, branch, root)
-}
-
-// checkpointForkRPC is checkpoint.fork: fork one turn's checkpoint into a new managed worktree and branch.
 func (n *Node) checkpointForkRPC(ctx context.Context, p assistantwire.CheckpointForkNodeRequest) (assistantwire.CheckpointForkNodeResult, error) {
 	if p.SessionID == "" || p.Turn <= 0 {
 		return assistantwire.CheckpointForkNodeResult{}, errors.New("checkpoint.fork needs session_id and a positive turn")
 	}
-	if err := n.awaitStateLoaded(ctx); err != nil {
+	if err := n.checkpointSessionGuard(ctx, string(p.SessionID), "fork"); err != nil {
 		return assistantwire.CheckpointForkNodeResult{}, err
 	}
-	if n.isVisitorSession(string(p.SessionID)) {
-		return assistantwire.CheckpointForkNodeResult{}, refusal("visitor_unsupported", "Visitor sessions cannot fork checkpoints.", nil)
-	}
-	return n.forkCheckpoint(ctx, string(p.SessionID), p.Turn, p.Cwd, p.Branch)
+	return checkpointrewind.ForkToWorktree(ctx, rewindPort{n}, string(p.SessionID), p.Turn, p.Cwd, p.Branch)
 }
 
-// checkpointDiscardRPC is checkpoint.discard: remove a managed fork worktree and its temporary branch.
 func (n *Node) checkpointDiscardRPC(ctx context.Context, p assistantwire.CheckpointDiscardNodeRequest) (assistantwire.CheckpointDiscardNodeResult, error) {
 	if strings.TrimSpace(p.Path) == "" {
 		return assistantwire.CheckpointDiscardNodeResult{}, errors.New("checkpoint.discard needs path")
 	}
-	return n.discardCheckpointWorktree(ctx, p.Path, p.Branch, p.Root)
+	path := proto.ExpandHome(strings.TrimSpace(p.Path), n.home)
+	if filepath.IsAbs(path) {
+		if err := n.localWorkspace().GuardBackendDeletion(path); err != nil {
+			return assistantwire.CheckpointDiscardNodeResult{}, err
+		}
+	}
+	return checkpointrewind.DiscardWorktree(ctx, rewindPort{n}, path, p.Branch, p.Root)
 }

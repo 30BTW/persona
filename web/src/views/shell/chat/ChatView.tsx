@@ -1607,6 +1607,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     open: openRewindAt,
     compact: narrowPage,
     run: (messageId, text, restore) => new Promise<void>((resolve, reject) => dispatchReIntent({ kind: "rewind_to", messageId, text, restore, resolve, reject })),
+    checkpointPreview: (messageId, text, checkpoint) => dispatchReIntent({ kind: "preview_checkpoint_rewind", messageId, text, turn: checkpoint.turn, changed: checkpoint.changed }),
     checkpointFork: (turn: number) => {
       const current = getState().assistant;
       if (current?.workspace_checkpoint_rewind !== true) return;

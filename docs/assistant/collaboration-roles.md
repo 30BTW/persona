@@ -343,8 +343,29 @@ the node confirmed the send. Side sessions keep working as before.
 A finished turn's working tree is already captured in a hidden commit under
 `refs/persona/checkpoints/<session>/<turn>` (`server/internal/node/checkpoint.go`). With this switch on, the message
 Rewind menu loads the session's checkpoints (`GET /api/v1/sessions/{mid}/{sid}/checkpoints`) and offers **Code and
-conversation (checkpoint)** beside **Conversation only**. Choosing it sends `checkpoint_turn` with
-`restore: "code_and_conversation"`.
+conversation (checkpoint)** beside **Conversation only**. Choosing it opens a lazy confirmation dialog
+(`web/src/pages/rewind/CheckpointRewindDialog.tsx`) that requests a bounded read-only file diff preview
+(`GET /api/v1/sessions/{mid}/{sid}/checkpoints/preview?turn=<turn>`, backed by the node's `checkpoint.preview` RPC)
+showing the counts and up to 50 sorted path samples per category for files to restore and new files to remove, plus a
+`truncated` flag and an explicit notice that a pre-restore safety snapshot is written automatically before disk changes.
+`PreviewTurn` (`server/internal/node/checkpointrewind`) shares the private-index diff calculation with `applyTree`, runs
+with a 10-second timeout, and never modifies HEAD, branches, the real index, or any file on disk. Older nodes that do
+not implement `checkpoint.preview` answer 501 `checkpoint_preview_unsupported`, and the dialog falls back cleanly to the
+existing `turn N · M files changed` summary. Confirming sends `checkpoint_turn` with `restore: "code_and_conversation"`.
+
+### Graduation prerequisites (`workspace_checkpoint_rewind`)
+
+`workspace_checkpoint_rewind` entered `beta` on `2026-12-17` (`spec/features.yaml`) and carries Tier-2 explicit owner
+confirmation boundaries (`server/internal/assistant/settings/integration/labs_integration_test.go`). Per
+`docs/architecture/feature-channels.md`, promoting it to `stable` requires:
+
+1. At least 30 days in `beta` (earliest `2027-01-16`) with a stable release tag shipped in between.
+2. Declaring an explicit `kind` (`replaces` or `additive`) and `stable_since: {date, release}` in `spec/features.yaml`,
+   then regenerating `server/internal/assistant/featurechannel/registry_gen.go` (`scripts/gen/feature_registry_go.py`).
+3. Deciding whether to keep worktree forking (`POST /checkpoints/fork` and the `workspace_fork` tool, which creates
+   isolated worktrees and candidate sessions) behind its own gate or graduate it together with atomic checkpoint rewind;
+   splitting them only requires gating `checkpointfork` fork/tool paths on a separate feature switch while graduating
+   checkpoint list/preview/restore.
 
 Opening a chat does not read them (#36533). The web asks once a message menu that can rewind opens, or when the optional
 **Fork from checkpoint** shortcut shows on the message bar, and the open menu updates when they arrive. It reads once per

@@ -66,6 +66,19 @@ export interface CheckpointTurn {
   changed: number;
 }
 
+/** Read-only file diff preview for restoring one turn's checkpoint. */
+export interface CheckpointPreview {
+  turn: number;
+  ref: string;
+  hash: string;
+  restore_count: number;
+  remove_count: number;
+  restore_files: string[];
+  remove_files: string[];
+  limit: number;
+  truncated: boolean;
+}
+
 /** One message of yours, as Claude Code lists it in /rewind: the lines of one transcript entry are one message. */
 interface Prompt {
   id: string; // the first item of the entry: UserMessage.id

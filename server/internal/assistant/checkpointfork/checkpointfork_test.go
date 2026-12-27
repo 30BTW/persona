@@ -126,6 +126,20 @@ func (n *fakeNode) handle(ctx context.Context, target, method string, params any
 		list := append([]assistantwire.CheckpointTurn{}, n.checkpoints[string(p.SessionID)]...)
 		n.mu.Unlock()
 		return map[string]any{"checkpoints": list}, nil
+	case assistantwire.DeviceCheckpointPreview:
+		var p assistantwire.CheckpointPreviewRequest
+		_ = json.Unmarshal(raw, &p)
+		return assistantwire.CheckpointPreviewResponse{
+			Turn:         p.Turn,
+			Ref:          fmt.Sprintf("refs/persona/checkpoints/%s/%d", p.SessionID, p.Turn),
+			Hash:         fmt.Sprintf("hash%d", p.Turn),
+			RestoreCount: 2,
+			RemoveCount:  1,
+			RestoreFiles: []string{"a.go", "b.go"},
+			RemoveFiles:  []string{"tmp.log"},
+			Limit:        50,
+			Truncated:    false,
+		}, nil
 	case assistantwire.DeviceCheckpointFork:
 		var p assistantwire.CheckpointForkNodeRequest
 		_ = json.Unmarshal(raw, &p)
@@ -237,8 +251,8 @@ func do(t *testing.T, h *testHost, pattern, method, path string, pathValues map[
 func TestRoutesRequireFullDeviceAndSwitch(t *testing.T) {
 	h, n := fixture(t)
 	register(t, h)
-	if got := h.Patterns(); len(got) != 4 {
-		t.Fatalf("registered patterns = %v, want 4", got)
+	if got := h.Patterns(); len(got) != 5 {
+		t.Fatalf("registered patterns = %v, want 5", got)
 	}
 	// Full device, then the switch is off: conflict before any node call.
 	h.rewind = false
@@ -261,6 +275,7 @@ func TestRoutesRequireFullDeviceAndSwitch(t *testing.T) {
 	h.rewind = true
 	for _, tc := range []struct{ pattern, method, path string }{
 		{assistantwire.RouteSessionCheckpoints, http.MethodGet, "/api/v1/sessions/mac/s1/checkpoints"},
+		{assistantwire.RouteSessionCheckpointPreview, http.MethodGet, "/api/v1/sessions/mac/s1/checkpoints/preview?turn=1"},
 		{assistantwire.RouteSessionCheckpointFork, http.MethodPost, "/api/v1/sessions/mac/s1/checkpoints/fork"},
 		{assistantwire.RouteSessionCheckpointForkResolve, http.MethodPost, "/api/v1/sessions/mac/cand-1/checkpoints/fork/resolve"},
 		{assistantwire.RouteSessionCheckpointForkRead, http.MethodGet, "/api/v1/sessions/mac/cand-1/checkpoints/fork"},
@@ -272,6 +287,46 @@ func TestRoutesRequireFullDeviceAndSwitch(t *testing.T) {
 	}
 	if len(n.methods()) != 0 {
 		t.Fatalf("read-only requests made node calls: %v", n.methods())
+	}
+}
+
+func TestPreviewHandlerValidatesAndDegradesGracefully(t *testing.T) {
+	h, n := fixture(t, 1)
+	register(t, h)
+	h.rewind = true
+	preview := func(query string) *httptest.ResponseRecorder {
+		return do(t, h, assistantwire.RouteSessionCheckpointPreview, http.MethodGet, "/api/v1/sessions/mac/s1/checkpoints/preview"+query, map[string]string{"mid": "mac", "sid": "s1"}, "", nil)
+	}
+	if w := preview(""); w.Code != http.StatusBadRequest {
+		t.Fatalf("missing turn = %d %s, want 400", w.Code, w.Body)
+	}
+	if w := preview("?turn=0"); w.Code != http.StatusBadRequest {
+		t.Fatalf("zero turn = %d %s, want 400", w.Code, w.Body)
+	}
+	w := preview("?turn=1")
+	if w.Code != http.StatusOK {
+		t.Fatalf("preview = %d %s, want 200", w.Code, w.Body)
+	}
+	var got assistantwire.CheckpointPreviewResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Turn != 1 || got.RestoreCount != 2 || got.RemoveCount != 1 || len(got.RestoreFiles) != 2 || len(got.RemoveFiles) != 1 {
+		t.Fatalf("preview body = %+v", got)
+	}
+	// Older nodes that do not implement checkpoint.preview answer 501 checkpoint_preview_unsupported.
+	n.fail[assistantwire.DeviceCheckpointPreview] = &rpc.Error{Message: "unknown method checkpoint.preview"}
+	if w := preview("?turn=1"); w.Code != http.StatusNotImplemented || !strings.Contains(w.Body.String(), `"code":"checkpoint_preview_unsupported"`) {
+		t.Fatalf("old node = %d %s, want 501 checkpoint_preview_unsupported", w.Code, w.Body)
+	}
+	// Non-git or removed folder maps to 409 checkpoint_not_found.
+	n.fail[assistantwire.DeviceCheckpointPreview] = &rpc.Error{Code: proto.CodeNotGit, Message: "not a Git repository"}
+	if w := preview("?turn=1"); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"checkpoint_not_found"`) {
+		t.Fatalf("not git = %d %s, want 409 checkpoint_not_found", w.Code, w.Body)
+	}
+	n.fail[assistantwire.DeviceCheckpointPreview] = &rpc.Error{Code: proto.CodeCheckpointsUnreadable, Message: "could not read the checkpoints"}
+	if w := preview("?turn=1"); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"checkpoints_unreadable"`) {
+		t.Fatalf("unreadable = %d %s, want 409 checkpoints_unreadable", w.Code, w.Body)
 	}
 }
 

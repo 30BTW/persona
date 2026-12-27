@@ -1,11 +1,14 @@
 package checkpointfork
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
@@ -15,14 +18,16 @@ import (
 )
 
 const (
-	forkBodyLimit    = maxPrompt + (8 << 10)
-	resolveBodyLimit = 64 << 10
+	forkBodyLimit      = maxPrompt + (8 << 10)
+	resolveBodyLimit   = 64 << 10
+	previewCallTimeout = 15 * time.Second
 )
 
-// Routes registers the checkpoint list, fork, resolve and fork-state routes on handle for host.
+// Routes registers the checkpoint list, preview, fork, resolve and fork-state routes on handle for host.
 func Routes(handle func(string, http.HandlerFunc), host Host, opts ...Option) {
 	c := Shared(host, opts...)
 	handle(assistantwire.RouteSessionCheckpoints, c.checkpointsHandler)
+	handle(assistantwire.RouteSessionCheckpointPreview, c.previewHandler)
 	handle(assistantwire.RouteSessionCheckpointFork, c.forkHandler)
 	handle(assistantwire.RouteSessionCheckpointForkResolve, c.resolveHandler)
 	handle(assistantwire.RouteSessionCheckpointForkRead, c.readForkHandler)
@@ -54,6 +59,60 @@ func (c *Component) checkpointsHandler(w http.ResponseWriter, r *http.Request) {
 		out.Checkpoints = []assistantwire.CheckpointTurn{}
 	}
 	apierr.WriteJSON(w, out)
+}
+
+func (c *Component) previewHandler(w http.ResponseWriter, r *http.Request) {
+	if !requestrole.Full(r) {
+		apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot preview checkpoints"))
+		return
+	}
+	mid, sid := strings.TrimSpace(r.PathValue("mid")), strings.TrimSpace(r.PathValue("sid"))
+	if mid == "" || sid == "" {
+		apierr.Write(w, http.StatusBadRequest, errors.New("machine_id and session_id are required"))
+		return
+	}
+	turnRaw := strings.TrimSpace(r.URL.Query().Get("turn"))
+	turn, err := strconv.ParseInt(turnRaw, 10, 64)
+	if err != nil || turn <= 0 {
+		apierr.Write(w, http.StatusBadRequest, errors.New("a positive turn query parameter is required"))
+		return
+	}
+	mid = c.canonicalMachine(mid)
+	ctx, cancel := context.WithTimeout(r.Context(), previewCallTimeout)
+	defer cancel()
+	var out assistantwire.CheckpointPreviewResponse
+	if err := c.host.Call(ctx, mid, assistantwire.DeviceCheckpointPreview,
+		assistantwire.CheckpointPreviewRequest{SessionID: assistantwire.CheckpointForkSessionID(sid), Turn: turn}, &out); err != nil {
+		if isUnknownMethod(err) {
+			apierr.WriteCode(w, http.StatusNotImplemented, "checkpoint_preview_unsupported", errors.New("this computer does not support checkpoint previews yet"))
+			return
+		}
+		if re, ok := errors.AsType[*rpc.Error](err); ok && (re.Code == proto.CodeNotGit || re.Code == proto.CodeNoFolder) {
+			apierr.WriteCode(w, http.StatusConflict, "checkpoint_not_found", errors.New("no checkpoint was captured for that turn"))
+			return
+		}
+		apierr.Call(w, err)
+		return
+	}
+	if out.RestoreFiles == nil {
+		out.RestoreFiles = []string{}
+	}
+	if out.RemoveFiles == nil {
+		out.RemoveFiles = []string{}
+	}
+	apierr.WriteJSON(w, out)
+}
+
+func isUnknownMethod(err error) bool {
+	if err == nil {
+		return false
+	}
+	if re, ok := errors.AsType[*rpc.Error](err); ok {
+		if re.Code == "unknown_method" || (re.Code == "unsupported" && strings.Contains(re.Message, "unknown method")) {
+			return true
+		}
+	}
+	return strings.Contains(err.Error(), "unknown method")
 }
 
 func (c *Component) forkHandler(w http.ResponseWriter, r *http.Request) {

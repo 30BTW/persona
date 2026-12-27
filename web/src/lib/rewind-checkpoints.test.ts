@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import {
-  checkpointForPrompt, checkpointInSession, checkpointsUnreadable, checkpointsVersion, clearCheckpointSession, requestCheckpoints, setCheckpointItems,
+  checkpointForPrompt, checkpointInSession, checkpointsUnreadable, checkpointsVersion, clearCheckpointSession, loadCheckpointPreview, requestCheckpoints, setCheckpointItems,
   subscribeCheckpoints, watchCheckpointSession,
 } from "./rewind-checkpoints";
 import type { Item } from "./types";
@@ -127,5 +127,31 @@ describe("checkpoints read on request (#36533)", () => {
   it("reads nothing for a chat that was never registered (the Labs switch off)", () => {
     expect(() => requestCheckpoints("m/never")).not.toThrow();
     expect(checkpointInSession("m/never", "b#0")).toBeNull();
+  });
+});
+
+describe("loadCheckpointPreview", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("returns normalized restore and remove lists from the preview endpoint", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      expect(String(url)).toContain("/sessions/m1/s1/checkpoints/preview?turn=2");
+      return new Response(JSON.stringify({
+        turn: 2, ref: "refs/persona/checkpoints/s1/2", hash: "abc",
+        restore_count: 1, remove_count: 1, restore_files: ["a.ts"], remove_files: ["b.ts"], limit: 50, truncated: false,
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }));
+    const got = await loadCheckpointPreview("m1", "s1", 2);
+    expect(got).toMatchObject({ turn: 2, restore_count: 1, remove_count: 1, restore_files: ["a.ts"], remove_files: ["b.ts"] });
+  });
+
+  it("returns null on 404 or 501 checkpoint_preview_unsupported so older hubs/nodes degrade gracefully", async () => {
+    for (const [status, body] of [
+      [404, { error: "not found" }],
+      [501, { code: "checkpoint_preview_unsupported", error: "unsupported" }],
+    ] as const) {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })));
+      await expect(loadCheckpointPreview("m1", "s1", 1)).resolves.toBeNull();
+    }
   });
 });

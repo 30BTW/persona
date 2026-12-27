@@ -2,12 +2,40 @@
 // something asks for them: a message menu that can rewind, or the optional fork shortcut (#36533). Opening a chat reads
 // nothing, so a default install makes no request and adds no bytes to the first screen.
 import { api, ApiError, sessionPath } from "./api";
-import { promptsOf, type CheckpointTurn } from "./rewind";
+import { promptsOf, type CheckpointPreview, type CheckpointTurn } from "./rewind";
 import type { Item } from "./types";
 
 export async function loadCheckpoints(mid: string, sid: string, signal?: AbortSignal): Promise<CheckpointTurn[]> {
   const res = await api<{ checkpoints: CheckpointTurn[] }>(`${sessionPath(mid, sid)}/checkpoints`, { signal });
   return res.checkpoints ?? [];
+}
+
+/**
+ * Fetches a bounded, read-only preview of which workspace files will be restored or removed when rewinding to `turn`.
+ * Returns `null` when talking to an older hub or node that does not implement checkpoint preview yet.
+ */
+export async function loadCheckpointPreview(
+  mid: string,
+  sid: string,
+  turn: number,
+  signal?: AbortSignal,
+): Promise<CheckpointPreview | null> {
+  try {
+    const res = await api<CheckpointPreview>(`${sessionPath(mid, sid)}/checkpoints/preview?turn=${encodeURIComponent(String(turn))}`, { signal });
+    return {
+      ...res,
+      restore_files: res.restore_files ?? [],
+      remove_files: res.remove_files ?? [],
+    };
+  } catch (e: unknown) {
+    if (
+      e instanceof ApiError
+      && (e.status === 404 || e.status === 405 || e.status === 501 || e.code === "checkpoint_preview_unsupported")
+    ) {
+      return null;
+    }
+    throw e;
+  }
 }
 
 /**

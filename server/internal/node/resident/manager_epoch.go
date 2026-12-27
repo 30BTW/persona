@@ -166,6 +166,8 @@ var readOnlyManagerEpochMethods = map[string]bool{
 	"preview.servers":               true,
 	"assistant.segment.check":       true,
 	"assistant.segment.receipt":     true,
+	"checkpoint.list":               true,
+	"checkpoint.preview":            true,
 }
 
 // IsReadOnlyManagerEpochMethod reports whether method is explicitly allowlisted as read-only

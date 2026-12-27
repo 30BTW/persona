@@ -132,6 +132,15 @@ function apiFor(state: DemoState) {
     if (path === `/sessions/${MACHINE.id}/${AGENT_ID}`) return { body: { session: agentSession } };
     if (path === `/sessions/${MACHINE.id}/${AGENT_ID}/items`) return { body: agentItems };
     if (path === `/sessions/${MACHINE.id}/${AGENT_ID}/checkpoints`) return { body: { checkpoints } };
+    if (path === `/sessions/${MACHINE.id}/${AGENT_ID}/checkpoints/preview`) {
+      return {
+        body: {
+          turn: 1, ref: "refs/persona/checkpoints/agent-side/1", hash: HEAD,
+          restore_count: 2, remove_count: 1, restore_files: ["retry.go", "retry_test.go"], remove_files: ["debug.log"],
+          limit: 50, truncated: false,
+        },
+      };
+    }
     if (path === `/sessions/${MACHINE.id}/${AGENT_ID}/rewind` && method === "POST") {
       state.rewinds++;
       return {
@@ -265,8 +274,10 @@ for (const v of VARIANTS) {
       await bubble.click({ button: "right" });
       await page.getByRole("menuitem", { name: "Rewind to here", exact: true }).click();
       await page.getByRole("menuitem", { name: /Code and conversation \(checkpoint\)/ }).click();
-      const confirm = page.getByRole("menuitem", { name: /Rewind the conversation and restore the files/ });
-      await confirm.click();
+      await expect(page.locator("[data-checkpoint-rewind-dialog]")).toBeVisible();
+      await expect(page.locator("[data-checkpoint-restore-list]")).toContainText("retry.go");
+      await expect(page.locator("[data-checkpoint-remove-list]")).toContainText("debug.log");
+      await page.getByTestId("checkpoint-rewind-confirm").click();
       await expect(page.getByText(/Conversation rewound; 3 files restored/)).toBeVisible();
       await expect(page.getByText(/Safety snapshot saved/)).toBeVisible();
       const composer = panel.locator("textarea").first();

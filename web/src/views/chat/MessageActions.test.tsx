@@ -122,6 +122,22 @@ describe("rewindActions", () => {
     expect(got).toEqual([["u2#0", "继续", "code_and_conversation"]]);
     expect(takeCheckpointTurn("m/s")).toBe(1);
   });
+  it("opens the checkpoint preview dialog when checkpointPreview is provided", () => {
+    const previewed: unknown[] = [];
+    const [rewind] = rewindActions("u2#0", "继续", {
+      block: "",
+      checkpoint: { turn: 1, changed: 2 },
+      checkpointKey: "m/s",
+      checkpointPreview: (...args) => previewed.push(args),
+      run,
+    });
+    const [, choice] = rewind.children as { key: string; confirm?: string; inline?: boolean; onSelect: () => void }[];
+    expect(choice.key).toBe("rewind-code");
+    expect(choice.confirm).toBeUndefined();
+    expect(choice.inline).toBeUndefined();
+    choice.onSelect();
+    expect(previewed).toEqual([["u2#0", "继续", { turn: 1, changed: 2 }]]);
+  });
   it("keeps the legacy code choice when the node has no checkpoint for the message", () => {
     const [rewind] = rewindActions("u1#0", "继续", { block: "", checkpoint: null, run });
     const [, choice] = rewind.children as { key: string; label: string }[];

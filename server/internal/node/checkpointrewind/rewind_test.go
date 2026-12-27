@@ -3,9 +3,11 @@ package checkpointrewind
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -410,6 +412,122 @@ func TestRestoreTurnHandlesRenamesUnchangedUntrackedAndStagedState(t *testing.T)
 		files := res["files"].([]string)
 		if res["restored"].(int) != 1 || res["removed"].(int) != 1 || strings.Join(files, ",") != "+p/x,-p/extra" {
 			t.Fatalf("restore summary = restored:%v removed:%v files:%v, want 1/1 [+p/x -p/extra]", res["restored"], res["removed"], files)
+		}
+	})
+}
+
+func TestPreviewTurnIsReadOnlyAndBounded(t *testing.T) {
+	t.Run("lists restored and removed files without touching HEAD, index, or working tree", func(t *testing.T) {
+		dir, port := newRepo(t)
+		port.write("a.txt", "base\n")
+		port.write(".gitignore", "ignored.txt\n")
+		mustGit(t, port, "add", "-A")
+		mustGit(t, port, "commit", "-q", "-m", "base")
+		port.write("a.txt", "turn one\n")
+		port.write("kept.txt", "at turn one\n")
+		port.write("ignored.txt", "ignored\n")
+		first := port.snapshot(1)
+
+		// Mutate workspace after turn 1.
+		port.write("a.txt", "edited after\n")
+		if err := os.Remove(filepath.Join(dir, "kept.txt")); err != nil {
+			t.Fatal(err)
+		}
+		port.write("extra.txt", "created later\n")
+		gitDir := filepath.Join(dir, ".git")
+		indexBefore, err := os.ReadFile(filepath.Join(gitDir, "index"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		headBefore := strings.TrimSpace(mustGit(t, port, "rev-parse", "HEAD"))
+		refsBefore := mustGit(t, port, "for-each-ref", "refs/persona/checkpoints/")
+
+		preview, err := PreviewTurn(context.Background(), port, "session-1", 1, dir)
+		if err != nil {
+			t.Fatalf("PreviewTurn: %v", err)
+		}
+		if preview.Turn != 1 || preview.Hash != first || preview.Ref != RefName("session-1", 1) {
+			t.Fatalf("preview identity = %+v", preview)
+		}
+		if preview.RestoreCount != 2 || preview.RemoveCount != 1 || preview.Truncated || preview.Limit != PreviewFileLimit {
+			t.Fatalf("preview counts = %+v", preview)
+		}
+		if !slices.Equal(preview.RestoreFiles, []string{"a.txt", "kept.txt"}) || !slices.Equal(preview.RemoveFiles, []string{"extra.txt"}) {
+			t.Fatalf("preview files = restore:%v remove:%v", preview.RestoreFiles, preview.RemoveFiles)
+		}
+
+		// Strictly read-only: working tree, real index, HEAD, and checkpoint refs are unchanged.
+		if got := read(t, dir, "a.txt"); got != "edited after\n" {
+			t.Fatalf("a.txt mutated during preview: %q", got)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "kept.txt")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("kept.txt recreated during preview: %v", err)
+		}
+		if got := read(t, dir, "extra.txt"); got != "created later\n" {
+			t.Fatalf("extra.txt mutated during preview: %q", got)
+		}
+		indexAfter, err := os.ReadFile(filepath.Join(gitDir, "index"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(indexAfter) != string(indexBefore) {
+			t.Fatal("real index changed during PreviewTurn")
+		}
+		if got := strings.TrimSpace(mustGit(t, port, "rev-parse", "HEAD")); got != headBefore {
+			t.Fatalf("HEAD changed during PreviewTurn: %s vs %s", got, headBefore)
+		}
+		if refsAfter := mustGit(t, port, "for-each-ref", "refs/persona/checkpoints/"); refsAfter != refsBefore {
+			t.Fatalf("checkpoint refs changed during PreviewTurn:\n%s\nvs\n%s", refsAfter, refsBefore)
+		}
+	})
+
+	t.Run("truncates samples at PreviewFileLimit while preserving exact totals", func(t *testing.T) {
+		dir, port := newRepo(t)
+		port.write("base.txt", "base\n")
+		mustGit(t, port, "add", "-A")
+		mustGit(t, port, "commit", "-q", "-m", "base")
+		for i := range PreviewFileLimit + 7 {
+			port.write(fmt.Sprintf("r-%03d.txt", i), "v1\n")
+		}
+		port.snapshot(1)
+		for i := range PreviewFileLimit + 7 {
+			port.write(fmt.Sprintf("r-%03d.txt", i), "v2\n")
+		}
+		for i := range PreviewFileLimit + 4 {
+			port.write(fmt.Sprintf("d-%03d.txt", i), "added\n")
+		}
+
+		preview, err := PreviewTurn(context.Background(), port, "session-1", 1, dir)
+		if err != nil {
+			t.Fatalf("PreviewTurn: %v", err)
+		}
+		if preview.RestoreCount != PreviewFileLimit+7 || preview.RemoveCount != PreviewFileLimit+4 {
+			t.Fatalf("totals = restore:%d remove:%d", preview.RestoreCount, preview.RemoveCount)
+		}
+		if len(preview.RestoreFiles) != PreviewFileLimit || len(preview.RemoveFiles) != PreviewFileLimit || !preview.Truncated {
+			t.Fatalf("samples = restore:%d remove:%d truncated:%v", len(preview.RestoreFiles), len(preview.RemoveFiles), preview.Truncated)
+		}
+		if preview.RestoreFiles[0] != "r-000.txt" || preview.RemoveFiles[0] != "d-000.txt" {
+			t.Fatalf("samples not sorted: restore[0]=%q remove[0]=%q", preview.RestoreFiles[0], preview.RemoveFiles[0])
+		}
+	})
+
+	t.Run("returns typed errors for missing turn, non-git, and gone folder", func(t *testing.T) {
+		ctx := context.Background()
+		_, err := PreviewTurn(ctx, repoPort{t: t}, "session-1", 1, t.TempDir())
+		if re, ok := errors.AsType[*rpc.Error](err); !ok || re.Code != proto.CodeNotGit {
+			t.Fatalf("outside Git = %v, want %q", err, proto.CodeNotGit)
+		}
+		_, err = PreviewTurn(ctx, repoPort{t: t}, "session-1", 1, filepath.Join(t.TempDir(), "gone"))
+		if re, ok := errors.AsType[*rpc.Error](err); !ok || re.Code != proto.CodeNoFolder {
+			t.Fatalf("gone folder = %v, want %q", err, proto.CodeNoFolder)
+		}
+		dir, port := newRepo(t)
+		port.write("a.txt", "v1\n")
+		port.snapshot(1)
+		_, err = PreviewTurn(ctx, port, "session-1", 99, dir)
+		if re, ok := errors.AsType[*rpc.Error](err); !ok || re.Code != "checkpoint_not_found" {
+			t.Fatalf("missing turn = %v, want checkpoint_not_found", err)
 		}
 	})
 }

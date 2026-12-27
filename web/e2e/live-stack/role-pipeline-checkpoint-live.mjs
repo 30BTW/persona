@@ -221,7 +221,8 @@ try {
     await dirty();
     const rewind = page.waitForResponse((r) => r.url().includes('/sessions/demo/demo-session/rewind') && r.request().method() === 'POST');
     await page.getByRole('menuitem', { name: /Code and conversation \(checkpoint\)/ }).click();
-    await page.getByRole('menuitem', { name: /Rewind the conversation and restore the files/ }).click();
+    await page.locator('[data-checkpoint-rewind-dialog]').waitFor({ state: 'visible' });
+    await page.getByTestId('checkpoint-rewind-confirm').click();
     const rewindBody = await (await rewind).json();
     evidence.rewinds.push({ mode: v.mode, response: rewindBody });
     assert.equal(rewindBody.conversation_rewound, true);

@@ -785,6 +785,7 @@ func TestVisitorRefusesDisallowedOperationsAndLogsUnisolatedRuntimes(t *testing.
 		{"session.switch", "session.switch", map[string]any{"session_id": visID, "launcher": "codex", "from": "claude"}},
 		{"session.modes launcher", "session.modes", map[string]any{"session_id": visID, "launcher": "codex"}},
 		{"session.modes bypass", "session.modes", map[string]any{"session_id": visID, "permission_mode": "bypassPermissions"}},
+		{"checkpoint.preview", "checkpoint.preview", map[string]any{"session_id": visID, "turn": 1, "cwd": h.cwd}},
 		{"checkpoint.restore", "checkpoint.restore", map[string]any{"session_id": visID, "turn": 1, "cwd": h.cwd}},
 		{"checkpoint.fork", "checkpoint.fork", map[string]any{"session_id": visID, "turn": 1, "cwd": h.cwd, "branch": "b"}},
 	}
