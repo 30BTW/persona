@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -113,14 +114,9 @@ func (s *Service) hasPendingCardOn(machines map[string]bool) bool {
 	if len(machines) == 0 {
 		return false
 	}
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	for _, p := range s.fleet.interactions {
-		if !p.claimed && machines[p.ix.MachineID] {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(s.fleet.activeCardViews(), func(v fleetstate.ActiveCardView) bool {
+		return !v.Claimed() && machines[v.MachineID()]
+	})
 }
 
 func (s *Service) notifyFoldDependents(republish []string, cardMachines map[string]bool) {

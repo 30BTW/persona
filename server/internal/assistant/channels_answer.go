@@ -36,10 +36,8 @@ func (s *Service) heldBy(ctx context.Context, machine, session string) *proto.In
 }
 
 func (s *Service) releasedCard(ix proto.Interaction) bool {
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	p := s.fleet.interactions[ix.ID]
-	return ix.Kind == proto.IxPermission && p != nil && p.prepared != nil && (p.prepared.Waiting || p.prepared.Terminal)
+	v, _ := s.fleet.cardView(ix.ID)
+	return ix.Kind == proto.IxPermission && (v.PreparedWaiting() || v.PreparedTerminal())
 }
 
 // pendingIDs maps each waiting card's ID to its occurrence timestamp (nil when the hub could not be asked).

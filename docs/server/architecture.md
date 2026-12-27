@@ -1951,6 +1951,15 @@ stop ([Control-plane evolution](../architecture/control-plane-evolution.md), "Do
   compiles unchanged through a one-line forwarder. The root's restart tests run the durable cards through a whole
   `Service` and stay in the root, unchanged; the component's own tests run on a `platformtest.FakeBase` with an
   in-memory `prepared_approvals` store.
+- **The active cards** are still the root's (`fleetBook.interactions`, #42495): this is a transitional state, and only
+  their reads are narrowed. Code outside the card files reads copies, `cardView`, `sessionCardViews` and
+  `activeCardViews` (`fleet_ix.go`, projected to `fleetstate.ActiveCardView`), or asks the fleet book a question; no
+  reader gets a live card or the map. What decides a claim, an answer right, a wait's identity or a handover, every
+  write, and the list publishing keep their own section under `fleet.mu`. Each function that touches the map is listed
+  by name in `server/internal/archguard/testdata/card_access.txt`, which only shrinks (`TestCardAccessOnlyShrinks`).
+  The schedule names a wait itself (`schedule.WaitKey`) from facts the fleet book reads at one moment
+  (`schedule.CardWaits`), and asks the questions' own book for a conversation's own question
+  (`schedule.OwnQuestions`): the two keep different cards and match machines differently, so they are not one count.
 - **The Inbox's chat visibility boundary on tool calls** is `assistant/inboxvisibility` (#7891): which source a chat
   tool reads, the veto before an Inbox conversation's call that would read an excluded chat or one the boundary cannot
   verify, and the filter after a global search or chat list, which keeps only the rows the boundary can show.

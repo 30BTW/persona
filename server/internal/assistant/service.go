@@ -769,12 +769,7 @@ func New(o Options) *Service {
 	}
 	s.ownerQuestions = cardburst.NewOwnerQuestionGate(time.Now, func(ix proto.Interaction) bool {
 		return s.inputCardSource(ix, false) == cardOwnerTurnQuestion
-	}, func(id string) bool {
-		s.fleet.mu.Lock()
-		defer s.fleet.mu.Unlock()
-		_, pending := s.fleet.interactions[id]
-		return pending
-	})
+	}, s.fleet.hasCard)
 	s.knowledge = newKnowledge(s, o.KB) // the knowledge base (knowledge_wire.go); it opens when first needed
 	s.relays.now = o.RelayNow
 	if o.SpeakerTurnsImport {

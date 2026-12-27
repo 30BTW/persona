@@ -166,15 +166,12 @@ func (s *Service) pendingInteractionSessionsFor(machine string) []string {
 	if machine == "" {
 		return []string{}
 	}
-	s.fleet.mu.Lock()
 	seen := map[string]struct{}{}
-	for _, p := range s.fleet.interactions {
-		if p == nil || p.claimed || p.ix.MachineID != machine || p.ix.SessionID == "" {
-			continue
+	for _, v := range s.fleet.activeCardViews() {
+		if !v.Claimed() && v.MachineID() == machine && v.SessionID() != "" {
+			seen[v.SessionID()] = struct{}{}
 		}
-		seen[p.ix.SessionID] = struct{}{}
 	}
-	s.fleet.mu.Unlock()
 	out := make([]string, 0, len(seen))
 	for sid := range seen {
 		out = append(out, sid)

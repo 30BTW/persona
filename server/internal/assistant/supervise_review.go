@@ -171,10 +171,8 @@ type taskReviewCall struct {
 // checkTaskReviewParkAdmission: the stricter supervisor-park gates on read evidence (never nil); a linked card the owner
 // has (verifyParkInteraction) is the wait itself. Agent wait_until and old evidence skip it; running turns are refused.
 func (s *Service) checkTaskReviewParkAdmission(ctx context.Context, t Todo, p Parked, connections taskapp.ParkConnections) error {
-	s.fleet.mu.Lock()
-	c := s.fleet.interactions[p.Evidence.InteractionID]
-	ownerHasCard := p.Evidence.NextActor == "owner" && c != nil && c.told && !c.claimed
-	s.fleet.mu.Unlock()
+	c, held := s.fleet.cardView(p.Evidence.InteractionID)
+	ownerHasCard := p.Evidence.NextActor == "owner" && held && c.Told() && !c.Claimed()
 	if err := parkwatch.Admission(p.Evidence.NextActor, p.ownerDate || parkEvidenceHasExternalObject(p.Evidence), ownerHasCard); err != nil {
 		return err
 	}
@@ -2275,18 +2273,10 @@ func settleCancelledTask(ctx context.Context, s *Service, t Todo, self, note str
 	}
 	s.todos.mu.RUnlock()
 	var pending []supervisepure.PendingCardView
-	s.fleet.mu.Lock()
-	for id, p := range s.fleet.interactions {
-		if p == nil {
-			continue
-		}
-		rt, rw := "", ""
-		if p.route != nil {
-			rt, rw = p.route.todo, p.route.work
-		}
-		pending = append(pending, supervisepure.NewPendingCardView(id, s.canonical(p.ix.MachineID), p.ix.SessionID, p.ix.Kind, rt, rw, p.claimed, p.ix.Private, p.route != nil, p.told))
+	for _, v := range s.fleet.activeCardViews() {
+		ix := v.Ix()
+		pending = append(pending, supervisepure.NewPendingCardView(ix.ID, s.canonical(ix.MachineID), ix.SessionID, ix.Kind, v.RouteTodo(), v.RouteWork(), v.Claimed(), ix.Private, v.Routed(), v.Told()))
 	}
-	s.fleet.mu.Unlock()
 	ictx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	supervisepure.SettleCancelledTask(ictx, t.ID, note, candidates, protected, shared, pending,

@@ -20,8 +20,6 @@ func (h *interruptedHost) Session(context.Context, string, string) (proto.Sessio
 }
 func (h *interruptedHost) DecoratedSession(string, string) (proto.Session, bool) { return h.row, true }
 func (h *interruptedHost) NodeSession(string, string) (proto.Session, bool)      { return h.raw, !h.missing }
-func (h *interruptedHost) OwnQuestionOut(string, string) bool                    { return h.own }
-func (h *interruptedHost) ManagerCardsOf(string, string) (int, bool)             { return 1, true }
 func (h *interruptedHost) AgentState(s proto.Session, t time.Time) string {
 	return fleetstate.AgentState(s, t)
 }
@@ -61,7 +59,8 @@ func TestInterruptedScheduleIgnoresOnlyManagerCard(t *testing.T) {
 			if tt.change != nil {
 				tt.change(h)
 			}
-			c := Component{host: h}
+			waits := fakeWaits{managerCards: 1, managerOnly: true, own: h.own}
+			c := Component{host: h, cards: waits, questions: waits}
 			if busy := c.SessionBusy(t.Context(), "m", "s"); busy != tt.wantBusy {
 				t.Fatalf("busy=%v, want %v", busy, tt.wantBusy)
 			}

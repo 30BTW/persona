@@ -814,13 +814,11 @@ func (s *Service) autopullPendingCards(recovery ...autopull.Recovery) autopull.P
 	for _, ix := range s.pendingQuestions() {
 		snap.AddInteraction(ix)
 	}
-	s.fleet.mu.Lock()
-	for _, p := range s.fleet.interactions {
-		if p != nil && (!p.claimed || p.prepared != nil) {
-			snap.AddInteraction(p.ix)
+	for _, v := range s.fleet.activeCardViews() {
+		if !v.Claimed() || v.HasPrepared() {
+			snap.AddInteraction(v.Ix())
 		}
 	}
-	s.fleet.mu.Unlock()
 	for _, ix := range s.workCards() {
 		snap.AddInteraction(ix)
 	}

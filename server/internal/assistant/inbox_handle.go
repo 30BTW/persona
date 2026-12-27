@@ -1002,7 +1002,7 @@ func (s *Service) inboxCoordinationContext(ctx context.Context, itemID, language
 	if !tk.Valid() {
 		return ""
 	}
-	cards := s.snapshotPendingMessageSendCards()
+	cards := s.fleet.pendingSendCards()
 	bindings := approvaldurable.BindingsFromPairs(s.externalSources().LookupBindingLabels(ctx, extPath))
 	return history.FormatCoordinationContext(coordinationInputFromView(s.approvalDurable().BuildCoordinationView(ctx, tk, "", "", cards, bindings, now)), language, loc)
 }

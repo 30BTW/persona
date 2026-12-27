@@ -51,6 +51,12 @@ type ActiveCardView struct {
 	preparedTerminal bool
 	preparedDurable  bool
 	preparedGen      uint64
+	graceEnded       bool
+	expired          bool
+	routed           bool
+	routeWaking      bool
+	routeTodo        string
+	routeWork        string
 }
 
 // NewActiveCardView builds an immutable read-only projection from one active card.
@@ -90,6 +96,29 @@ func (v ActiveCardView) PreparedWaiting() bool      { return v.preparedWaiting }
 func (v ActiveCardView) PreparedTerminal() bool     { return v.preparedTerminal }
 func (v ActiveCardView) PreparedDurable() bool      { return v.preparedDurable }
 func (v ActiveCardView) PreparedGen() uint64        { return v.preparedGen }
+
+// WithEnding adds how far the card's end has come: its grace period ran out, or its deadline did.
+func (v ActiveCardView) WithEnding(graceEnded, expired bool) ActiveCardView {
+	v.graceEnded, v.expired = graceEnded, expired
+	return v
+}
+
+// WithRoute adds that supervisors hold the card on its way up to the user: the to-do and the work it goes up for, and
+// whether a wake carrying it is in flight.
+func (v ActiveCardView) WithRoute(todo, work string, waking bool) ActiveCardView {
+	v.routed, v.routeTodo, v.routeWork, v.routeWaking = true, todo, work, waking
+	return v
+}
+
+func (v ActiveCardView) ID() string        { return v.ix.ID }
+func (v ActiveCardView) MachineID() string { return v.ix.MachineID }
+func (v ActiveCardView) SessionID() string { return v.ix.SessionID }
+func (v ActiveCardView) GraceEnded() bool  { return v.graceEnded }
+func (v ActiveCardView) Expired() bool     { return v.expired }
+func (v ActiveCardView) Routed() bool      { return v.routed }
+func (v ActiveCardView) RouteTodo() string { return v.routeTodo }
+func (v ActiveCardView) RouteWork() string { return v.routeWork }
+func (v ActiveCardView) RouteWaking() bool { return v.routeWaking }
 func (v ActiveCardView) StillPending() bool {
 	return !v.claimed && (!v.hasPrepared || !v.preparedTerminal)
 }

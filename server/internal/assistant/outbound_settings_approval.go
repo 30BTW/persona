@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/appointments"
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/tonecards"
 	"github.com/nwverse/persona/server/internal/assistant/tonecardstore"
@@ -92,14 +93,12 @@ func (s *Service) outboundMessageRoutes() {
 		if privacy, err := s.outboundPrivacyMode(r.Context()); err == nil {
 			result["privacy"] = privacy
 		}
-		s.fleet.mu.Lock()
 		var latest proto.Interaction
-		for _, p := range s.fleet.interactions {
-			if !p.claimed && outboundSettingsCard(p.ix) && strings.HasPrefix(p.ix.ID, outboundSettingsCardPrefix) && time.Now().Before(p.ix.ExpiresAt) && p.ix.CreatedAt.After(latest.CreatedAt) {
-				latest = p.ix
+		for _, ix := range fleetstate.UnclaimedRawCards(s.fleet.activeCardViews()) {
+			if outboundSettingsCard(ix) && strings.HasPrefix(ix.ID, outboundSettingsCardPrefix) && time.Now().Before(ix.ExpiresAt) && ix.CreatedAt.After(latest.CreatedAt) {
+				latest = ix
 			}
 		}
-		s.fleet.mu.Unlock()
 		if latest.ID != "" {
 			result["approval_id"] = latest.ID
 		}
@@ -211,18 +210,15 @@ func (s *Service) ownerSettingsCard(ctx context.Context, prefix, summary string,
 	if _, ok := s.store().(outboundSettingsStore); !ok || st == nil {
 		return ix, errors.New("outward-message approvals need persistent settings")
 	}
-	s.fleet.mu.Lock()
 	active := 0
-	for _, p := range s.fleet.interactions {
-		if outboundSettingsCard(p.ix) && strings.HasPrefix(p.ix.ID, prefix) && now.Before(p.ix.ExpiresAt) { // each kind its own budget
+	for _, v := range s.fleet.activeCardViews() {
+		if open := v.Ix(); outboundSettingsCard(open) && strings.HasPrefix(open.ID, prefix) && now.Before(open.ExpiresAt) { // each kind its own budget
 			active++
-			if !p.claimed && bytes.Equal(p.ix.ToolInput, raw) {
-				s.fleet.mu.Unlock()
-				return p.ix, nil
+			if !v.Claimed() && bytes.Equal(open.ToolInput, raw) {
+				return open, nil
 			}
 		}
 	}
-	s.fleet.mu.Unlock()
 	if active >= 64 || prefix != outboundSettingsCardPrefix && active >= 8 {
 		return ix, errOwnerCardsBusy
 	}

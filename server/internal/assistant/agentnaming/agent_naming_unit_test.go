@@ -72,3 +72,19 @@ func TestAStartedSessionCarriesWhatTheManagerReads(t *testing.T) {
 		t.Fatalf("started sessions carry %d runes, the manager reads %d", assistantwire.StartedNameFromRunes, FirstRunes)
 	}
 }
+
+func TestDefaultTabName(t *testing.T) {
+	for _, n := range []string{"", "persona", "persona-3", "1", "12", "agent-4"} {
+		if !DefaultTabName(n) {
+			t.Errorf("%q should count as nobody's choice", n)
+		}
+	}
+	for _, n := range []string{"leader", "leader-kiro", "ai-person-kiro", "persona-app", "agent"} {
+		if DefaultTabName(n) {
+			t.Errorf("%q was chosen by someone", n)
+		}
+	}
+	if got := UniqueName("fix-login", map[string]bool{"fix-login": true, "fix-login-2": true}); got != "fix-login-3" {
+		t.Errorf("UniqueName = %q", got)
+	}
+}

@@ -627,7 +627,7 @@ type Schedule struct {
 	// Inflight: runs started by the scheduler that have not recorded their result yet.
 	Inflight      sync.WaitGroup `json:"-"`
 	InflightCount atomic.Int64   `json:"-"`
-	// WaitTold: by task, the wait on the user its skip was pushed for (tellWaitingSkip, waitKey): a patrol every 30
+	// WaitTold: by task, the wait on the user its skip was pushed for (tellWaitingSkip, WaitKey): a patrol every 30
 	// minutes behind one card is pushed once. Another wait (the old turn answered, then stopped at a new card) is
 	// news again; a skip that finds the conversation no longer waiting, a run going in, or the task deleted clears it.
 	// In memory only: a hub restart pushes a wait once more.
@@ -3059,10 +3059,10 @@ func (s *Component) ownSession(ctx context.Context, machine, id string) (proto.S
 // owner's input that has not gone in still read needs_you or working.
 func (c *Component) stateWithoutManagerCards(machine, id string) (state string, only bool) {
 	d, ok := c.host.DecoratedSession(machine, id)
-	if !ok || d.PendingInteractions <= 0 || c.host.OwnQuestionOut(machine, id) {
+	if !ok || d.PendingInteractions <= 0 || c.questions.OwnQuestionOut(machine, id) {
 		return "", false
 	}
-	if n, only := c.host.ManagerCardsOf(machine, id); !only || n != d.PendingInteractions {
+	if n, only := c.cards.ManagerCardsOf(machine, id); !only || n != d.PendingInteractions {
 		return "", false
 	}
 	if d.Status == proto.StatusInterrupted {
@@ -3080,8 +3080,32 @@ func (c *Component) stateWithoutManagerCards(machine, id string) (state string, 
 	return logicalrow.DeliveryState(&d), true
 }
 
+// WaitKey names the wait session is in: the cards it waits on (their ids), else when it entered the state it is in.
+// A card answered and a new one raised is another wait. fleetLocal: this manager runs the fleet itself.
+func WaitKey(cards CardWaits, fleetLocal bool, machine, session string, c proto.Session) string {
+	local := fleetLocal && machine != assistantwire.DeviceAll // as localFleetDeviceCall handles session.get
+	if local && c.MachineID != "" {
+		machine = c.MachineID // the returned row uses the canonical machine id
+	}
+	ids, state, entered, published := cards.WaitFacts(machine, session)
+	if len(ids) > 0 {
+		slices.Sort(ids)
+		return session + "|" + strings.Join(ids, ",")
+	}
+	// A local read can see a new wait before it is published. Its provisional time (or a mark for a different
+	// state) would name a second wait once publication gives this one its time. A hub read already has a wire time.
+	if local && (!published || state != c.State) {
+		return ""
+	}
+	at := c.StateSince
+	if published && !entered.IsZero() {
+		at = entered
+	}
+	return session + "|" + c.State + "@" + at.UTC().Format(time.RFC3339Nano)
+}
+
 // TellWaitingSkip pushes that t's run was skipped because its last run waits on the user (an approval, a question):
-// only they can let it go on, and the morning brief not coming said nothing of why (#4499). Once per wait (waitKey). A last run
+// only they can let it go on, and the morning brief not coming said nothing of why (#4499). Once per wait (WaitKey). A last run
 // that is only still working is not told (it ends by itself) and clears the mark, as does one no longer waiting. A
 // muted conversation is not pushed. A quiet task (pushesOnlyAsked) is pushed all the same, as its failed runs are
 // (run_failed): this says it did not run, not what it found.
@@ -3106,7 +3130,7 @@ func (s *Component) TellWaitingSkipRun(ctx context.Context, t Task, m assistantw
 	var sess proto.Session
 	if c, ok := s.host.Session(ctx, m.ID, t.RunSessionID); ok && (c.State == proto.StateNeedsYou || c.PendingInteractions > 0) {
 		sess = c
-		key = s.host.WaitKey(m.ID, t.RunSessionID, c)
+		key = WaitKey(s.cards, s.fleetLocal(), m.ID, t.RunSessionID, c)
 	}
 	s.sched.Mu.Lock()
 	if key == "" {

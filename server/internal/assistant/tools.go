@@ -2122,6 +2122,19 @@ type questions struct {
 	cards    decisionbrief.Book
 }
 
+// OwnQuestionOut: a card the conversation raised through the manager's own tools (ask_user, a confirmation) is out.
+// The snapshot puts it among the fleet's cards a moment later; one listed there already reads busy all the same.
+func (b *questions) OwnQuestionOut(machine, id string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, q := range b.m {
+		if q != nil && q.ix.SessionID == id && (q.ix.MachineID == "" || q.ix.MachineID == machine) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) reserveDecision(ctx context.Context, id, todo string, i *decisionbrief.Intent) (func(), error) {
 	s.loadAskLater(ctx)
 	t, _ := s.todoNow(todo)
@@ -2374,13 +2387,11 @@ func (s *Service) pendingQuestions() []proto.Interaction {
 	s.questions.mu.Unlock()
 	// Prepared assistant approvals use the interaction queue so clarification
 	// can release the original tool without resolving the card.
-	s.fleet.mu.Lock()
-	for _, p := range s.fleet.interactions {
-		if p.prepared != nil {
-			out = append(out, p.ix)
+	for _, v := range s.fleet.activeCardViews() {
+		if v.HasPrepared() {
+			out = append(out, v.Ix())
 		}
 	}
-	s.fleet.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	return out
 }
@@ -2407,13 +2418,9 @@ func (s *Service) Action(ctx context.Context, a Action) (ActionResult, error) {
 	if mine, err := s.workAnswer(ctx, a.InteractionID, r); mine {
 		return ActionResult{OK: err == nil}, err
 	}
-	s.fleet.mu.Lock()
-	prepared := s.fleet.interactions[a.InteractionID]
-	isPrepared := prepared != nil && prepared.prepared != nil
-	s.fleet.mu.Unlock()
-	if isPrepared {
+	if card, ok := s.fleet.cardView(a.InteractionID); ok && card.HasPrepared() {
 		if !r.Cancel {
-			s.ownerHeard(prepared.ix.SessionID)
+			s.ownerHeard(card.SessionID())
 		}
 		err := s.resolveAnswer(ctx, a.InteractionID, r, true, nil, nil)
 		return ActionResult{OK: err == nil}, err

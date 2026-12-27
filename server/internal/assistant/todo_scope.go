@@ -333,11 +333,7 @@ func (h toldHost) ShownSpaces(ctx context.Context) (map[string]bool, bool) {
 }
 
 func (h toldHost) Cards(machine string) []string {
-	f := &h.s.fleet
-	f.mu.Lock()
-	cards := fleetinventory.CardsOn(machine, f.interactions, func(p *pending) proto.Interaction { return p.ix })
-	f.mu.Unlock()
-	return fleetinventory.CardTodos(cards, h.s.sessionRuns)
+	return fleetinventory.CardTodos(h.s.fleet.cardsOn(machine), h.s.sessionRuns)
 }
 
 func (h toldHost) Retell(machine string) {

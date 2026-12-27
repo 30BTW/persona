@@ -121,30 +121,28 @@ func (s *Service) clearOwnerActionCardWait(ix proto.Interaction) {
 // hasPendingOwnerOnlyCard reports whether there is already an active (unclaimed) owner-only timed
 // card pending for todo or sessionID, in which case the user already has a card to act on.
 func (s *Service) hasPendingOwnerOnlyCard(todo *Todo, sessionID string) bool {
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	for _, p := range s.fleet.interactions {
-		if p.claimed {
+	for _, v := range s.fleet.activeCardViews() {
+		if v.Claimed() {
 			continue
 		}
-		if todo != nil && p.route != nil && p.route.todo == todo.ID && (p.told || p.route.wakeInFlight) {
+		if todo != nil && v.Routed() && v.RouteTodo() == todo.ID && (v.Told() || v.RouteWaking()) {
 			return true
 		}
-		if !ownerOnlyTimedCard(p.ix) {
+		if !ownerOnlyTimedCard(v.Ix()) {
 			continue
 		}
-		if sessionID != "" && p.ix.SessionID == sessionID {
+		if sessionID != "" && v.SessionID() == sessionID {
 			return true
 		}
 		if todo != nil {
-			if p.ix.SessionID == todo.Origin {
+			if v.SessionID() == todo.Origin {
 				return true
 			}
-			if todo.Supervision != nil && todo.Supervision.Supervisor != "" && p.ix.SessionID == todo.Supervision.Supervisor {
+			if todo.Supervision != nil && todo.Supervision.Supervisor != "" && v.SessionID() == todo.Supervision.Supervisor {
 				return true
 			}
 			for _, a := range todo.Agents {
-				if a.active() && a.MachineID == p.ix.MachineID && a.SessionID == p.ix.SessionID {
+				if a.active() && a.MachineID == v.MachineID() && a.SessionID == v.SessionID() {
 					return true
 				}
 			}

@@ -87,7 +87,7 @@ func newBusyScheduleHarness(t *testing.T, taskID string, sessions ...proto.Sessi
 	mh := &busyModelsHost{store: base.MemStore(), taskID: taskID}
 	mc := models.New(mh)
 	h := &busyScheduleHost{t: t, base: base, models: mc}
-	c := NewWithFeatures(h, nil, nil, h.PushRoutine)
+	c := NewWithFeatures(h, nil, nil, h.PushRoutine, fakeWaits{}.wired())
 	c.sched.Loaded = true
 	// Fast backoff ladder for the in-process retry tests; production uses scheduledrun.BusyRetryDelay.
 	c.busyRetryDelay = func(int) time.Duration { return 15 * time.Millisecond }
@@ -156,10 +156,9 @@ func (h *busyScheduleHost) Muted(string, string) bool       { return false }
 func (h *busyScheduleHost) ExitRedact(context.Context, string, string, string) bool {
 	return false
 }
-func (h *busyScheduleHost) WaitKey(string, string, proto.Session) string { return "wait-key" }
-func (h *busyScheduleHost) RunRetry() time.Duration                      { return 0 }
-func (h *busyScheduleHost) LoadWork(context.Context) bool                { return true }
-func (h *busyScheduleHost) ErrNotReady() error                           { return nil }
+func (h *busyScheduleHost) RunRetry() time.Duration       { return 0 }
+func (h *busyScheduleHost) LoadWork(context.Context) bool { return true }
+func (h *busyScheduleHost) ErrNotReady() error            { return nil }
 func (h *busyScheduleHost) ScheduleFailureTarget(context.Context, Task) (string, bool) {
 	return "", false
 }
@@ -214,7 +213,6 @@ func (h *busyScheduleHost) StateWithBackground(_ string, c proto.Session) (strin
 func (h *busyScheduleHost) AgentState(c proto.Session, _ time.Time) string {
 	return c.State
 }
-func (h *busyScheduleHost) ManagerCardsOf(string, string) (int, bool) { return 0, false }
 
 func (h *busyScheduleHost) Call(_ context.Context, _ string, method string, params any, _ any) error {
 	rec := busyCallRecord{method: method}
@@ -517,7 +515,7 @@ func TestOneOffSourceFollowupTOCTOUBusyDefersDurablyAcrossRestart(t *testing.T) 
 		}
 		mh := &busyModelsHost{store: mem, taskID: task.ID}
 		h2 := &busyScheduleHost{t: t, base: baseStore, models: models.New(mh)}
-		c2 := NewWithFeatures(h2, nil, nil, h2.PushRoutine)
+		c2 := NewWithFeatures(h2, nil, nil, h2.PushRoutine, fakeWaits{}.wired())
 		c2.busyRetryDelay = func(int) time.Duration { return 15 * time.Millisecond }
 		c2.busyBudget = func(string, int) time.Duration { return 30 * time.Minute }
 		if !c2.RestoreDelayedWaits(t.Context()) {

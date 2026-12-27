@@ -3,6 +3,7 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"slices"
@@ -372,8 +373,9 @@ func (s *Service) quietNoticeRefused(ctx context.Context, msg relayMsg) {
 
 // unroutedCard: p is a pending card no supervisor route holds that a refused notice may stand for. An internal question
 // the owner was never told of is not one: it waits in the app without ringing, and must not hide the card that is.
-func unroutedCard(p *pending) bool {
-	return p != nil && !p.claimed && p.route == nil && !p.ix.Delegating && (p.told || !cardpolicy.InternalQuestion(p.ix))
+func unroutedCard(v fleetstate.ActiveCardView) bool {
+	ix := v.Ix()
+	return !v.Claimed() && !v.Routed() && !ix.Delegating && (v.Told() || !cardpolicy.InternalQuestion(ix))
 }
 
 // pendingUnroutedIx returns a still-pending card that is neither claimed nor held by a supervisor route.
@@ -381,13 +383,11 @@ func (s *Service) pendingUnroutedIx(id string) (proto.Interaction, bool) {
 	if id == "" {
 		return proto.Interaction{}, false
 	}
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	p := s.fleet.interactions[id]
-	if !unroutedCard(p) {
+	v, ok := s.fleet.cardView(id)
+	if !ok || !unroutedCard(v) {
 		return proto.Interaction{}, false
 	}
-	return p.ix, true
+	return v.Ix(), true
 }
 
 // newestUnroutedTaskCard is the newest pending card of task t's agents not held by a supervisor route.
@@ -404,17 +404,12 @@ func (s *Service) newestUnroutedTaskCard(t Todo) (proto.Interaction, bool) {
 	}
 	var newest proto.Interaction
 	found := false
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	for _, p := range s.fleet.interactions {
-		if !unroutedCard(p) {
+	for _, v := range s.fleet.activeCardViews() {
+		if !want[v.MachineID()][v.SessionID()] || !unroutedCard(v) {
 			continue
 		}
-		if !want[p.ix.MachineID][p.ix.SessionID] {
-			continue
-		}
-		if !found || p.ix.CreatedAt.After(newest.CreatedAt) {
-			newest, found = p.ix, true
+		if ix := v.Ix(); !found || ix.CreatedAt.After(newest.CreatedAt) {
+			newest, found = ix, true
 		}
 	}
 	return newest, found

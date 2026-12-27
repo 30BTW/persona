@@ -211,24 +211,6 @@ func (b *inboxBook) applySendFactSettlementLocked(it *InboxItem, dec supervisepu
 
 const coordWakeFrom = "coord-send-wake-"
 
-func (s *Service) snapshotPendingMessageSendCards() []approvaldurable.PendingCardMeta {
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	if len(s.fleet.interactions) == 0 {
-		return nil
-	}
-	cards := make([]approvaldurable.PendingCardMeta, 0, len(s.fleet.interactions))
-	for _, p := range s.fleet.interactions {
-		if p == nil || p.ix.ToolName != "message_send" || p.prepared == nil || p.prepared.Terminal || p.claimed {
-			continue
-		}
-		if meta, ok := approvaldurable.PendingMessageSendMeta(p.ix, cmp.Or(p.prepared.Durable, p.prepared.Op.Durable), p.prepared.Waiting || p.prepared.Clarified); ok {
-			cards = append(cards, meta)
-		}
-	}
-	return cards
-}
-
 func (s *Service) logicalConversationKey(machine, session string) string {
 	if session == "" {
 		return ""
@@ -302,7 +284,7 @@ func (s *Service) handleSettledSendFact(ev approvaldurable.SendFactEvent) {
 	if len(writes) > 0 {
 		s.saveWrites(ctx, writes, "send fact settlement")
 	}
-	cards := s.snapshotPendingMessageSendCards()
+	cards := s.fleet.pendingSendCards()
 	if len(cards) == 0 {
 		return
 	}

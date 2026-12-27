@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -241,14 +243,9 @@ func (s *Service) taskCloseInteractionPending(machine, session string) bool {
 	if c, ok := s.logicalHistory().NodeSessionNoDB(machine, session); ok && (c.PendingInteractions > 0 || c.State == proto.StateNeedsYou) {
 		return true
 	}
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	for _, p := range s.fleet.interactions {
-		if p.ix.SessionID == session && s.physicalSameMachine(p.ix.MachineID, machine) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(s.fleet.sessionCardViews(session), func(v fleetstate.ActiveCardView) bool {
+		return s.physicalSameMachine(v.MachineID(), machine)
+	})
 }
 
 func (s *Service) sessionActivityReason(ctx context.Context, machine, session string, now time.Time) string {

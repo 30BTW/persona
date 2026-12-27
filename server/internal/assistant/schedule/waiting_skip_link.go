@@ -47,7 +47,7 @@ func waitingSkipLink(machine, session string, sess proto.Session, continuesSourc
 	return link
 }
 
-// blockingInteractionIDs extracts pending interaction IDs encoded by waitKey ("<session>|<id1>,<id2>").
+// blockingInteractionIDs extracts pending interaction IDs encoded by WaitKey ("<session>|<id1>,<id2>").
 // State-only waits ("<session>|<state>@<rfc3339>") carry "@" and return nil.
 func blockingInteractionIDs(waitKey, session string) []string {
 	prefix := session + "|"

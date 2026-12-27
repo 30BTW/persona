@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
@@ -28,7 +26,8 @@ func (s *Service) schedule() *schedule.Component {
 	if c := s.backgroundComponents.schedule.Load(); c != nil {
 		return c
 	}
-	c := schedule.NewWithFeatures(scheduleHost{s, s, s, s, s}, scheduleBriefing{s}, s.pageRoutine(), s.pushRoutine, schedule.WithOwnedSlotResolver(schedule.OwnedSlotResolver(&s.moduleRuntime)))
+	c := schedule.NewWithFeatures(scheduleHost{s, s, s, s, s}, scheduleBriefing{s}, s.pageRoutine(), s.pushRoutine, schedule.WithOwnedSlotResolver(schedule.OwnedSlotResolver(&s.moduleRuntime)),
+		schedule.WithWaits(&s.fleet, &s.questions, s.fleetOn))
 	c.SetParkWake(s.listParkWakeOns, s.applyParkWakeOn)
 	c.SetScriptNodeCapable(func(m string) bool { return routinecheck.ScheduledScriptCapable(m, s.devs) })
 	s.backgroundComponents.schedule.CompareAndSwap(nil, c)
@@ -160,10 +159,6 @@ func (h scheduleHost) MachineFallbackScheduleMachine(ctx context.Context, defMac
 	return h.s.machineFallbackScheduleMachine(ctx, defMachine, now)
 }
 
-func (h scheduleHost) ManagerCardsOf(machine string, id string) (int, bool) {
-	return h.s.managerCardsOf(machine, id)
-}
-
 func (h scheduleHost) ManagerOriginDecision(ctx context.Context, machine string, session string, startOrigin string, newConversation bool) (string, bool) {
 	return h.s.managerOriginDecision(ctx, machine, session, startOrigin, newConversation)
 }
@@ -193,10 +188,6 @@ func (h scheduleHost) NoteAsked(session string) { h.s.noteAsked(session) }
 func (h scheduleHost) NoteReportTurn(session string) { h.s.noteReportTurn(session) }
 
 func (h scheduleHost) ObserveStoreWriteErr(err error) { h.s.observeStoreWriteErr(err) }
-
-func (h scheduleHost) OwnQuestionOut(machine string, id string) bool {
-	return h.s.ownQuestionOut(machine, id)
-}
 
 func (h scheduleHost) OwnerHold(now time.Time) func(schedule.Task, time.Time) time.Duration {
 	present := h.s.ownersPresent(now)
@@ -359,10 +350,6 @@ func (h scheduleHost) ValidateTaskSelections(ctx context.Context, machine string
 	return h.s.validateTaskSelections(ctx, machine, sid, params, promptSelections)
 }
 
-func (h scheduleHost) WaitKey(machine string, session string, c proto.Session) string {
-	return h.s.waitKey(machine, session, c)
-}
-
 func (h scheduleHost) WorkEntry(k [2]string) (db.SessionWork, bool) { return h.s.workEntry(k) }
 
 // The root's rules and shared constants the schedule asks for (schedule.map's c.host ident lines).
@@ -383,68 +370,6 @@ func (scheduleHost) WithTaskViewMemo(ctx context.Context) context.Context {
 }
 func (scheduleHost) SettingCardWait() time.Duration { return settingCardWait }
 func (scheduleHost) ErrNotReady() error             { return errNotReady }
-
-// managerCardsOf is how many cards the fleet holds for machine's session id; only is false when one of them is not a
-// managerOwnedQuestion.
-func (s *Service) managerCardsOf(machine, id string) (n int, only bool) {
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	for _, p := range s.fleet.interactions {
-		if p.ix.MachineID != machine || p.ix.SessionID != id {
-			continue
-		}
-		if !managerOwnedQuestion(p.ix) {
-			return 0, false
-		}
-		n++
-	}
-	return n, true
-}
-
-// ownQuestionOut: a card the conversation raised through the manager's own tools (ask_user, a confirmation) is out.
-// The snapshot puts it among the fleet's cards a moment later; one listed there already reads busy all the same.
-func (s *Service) ownQuestionOut(machine, id string) bool {
-	s.questions.mu.Lock()
-	defer s.questions.mu.Unlock()
-	for _, q := range s.questions.m {
-		if q != nil && q.ix.SessionID == id && (q.ix.MachineID == "" || q.ix.MachineID == machine) {
-			return true
-		}
-	}
-	return false
-}
-
-// waitKey names the wait session is in: the cards it waits on (their ids), else when it entered the state it is in.
-// A card answered and a new one raised is another wait.
-func (s *Service) waitKey(machine, session string, c proto.Session) string {
-	local := s.fleetOn() && machine != DeviceAll // as localFleetDeviceCall handles session.get
-	if local && c.MachineID != "" {
-		machine = c.MachineID // the returned row uses the canonical machine id
-	}
-	s.fleet.mu.Lock()
-	var ids []string
-	for id, p := range s.fleet.interactions {
-		if p.ix.SessionID == session {
-			ids = append(ids, id)
-		}
-	}
-	mk, marked := s.fleet.stateMarks.Get(machine, session)
-	s.fleet.mu.Unlock()
-	if len(ids) > 0 {
-		slices.Sort(ids)
-		return session + "|" + strings.Join(ids, ",")
-	}
-	// A local read can see a new wait before it is published. Its provisional time (or a mark for a different
-	// state) would name a second wait once publication gives this one its time. A hub read already has a wire time.
-	if local && (!marked || mk.State() != c.State) {
-		return ""
-	}
-	at := c.StateSince
-	if marked && !mk.At().IsZero() {
-		at = mk.At()
-	}
-	return session + "|" + c.State + "@" + at.UTC().Format(time.RFC3339Nano)
-}
 
 // quietTaskTurn: session is a quiet task's own conversation whose turn may go unpushed now
 // (assistantwire.QuietTaskFinish): the channels' mirror leaves it out, as the hub's finished push does.

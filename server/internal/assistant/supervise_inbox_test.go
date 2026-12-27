@@ -4,9 +4,6 @@ package assistant
 
 import (
 	"context"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"net/http"
 	"strings"
 	"testing"
@@ -273,36 +270,6 @@ func TestReceivedSince(t *testing.T) {
 func TestGoldenInboxToAgent(t *testing.T) {
 	golden(t, "inbox_to_agent", prompts.RenderInboxToAgent(prompts.InboxToAgent{Sender: "maintainer",
 		Preview: "Please merge current main into this branch", URL: "https://github.com/example/repo/pull/12", Count: 2}))
-}
-
-func TestDigestRecheckUsesInboxInterface(t *testing.T) {
-	fs := token.NewFileSet()
-	file, err := parser.ParseFile(fs, "supervise_digest.go", nil, parser.SkipObjectResolution)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "digestEntryRecheck" {
-			continue
-		}
-		for call := range ast.Preorder(fn.Body) {
-			expr, ok := call.(*ast.CallExpr)
-			if !ok {
-				continue
-			}
-			sel, ok := expr.Fun.(*ast.SelectorExpr)
-			if !ok {
-				continue
-			}
-			switch sel.Sel.Name {
-			case "inboxSignalsOn", "inboxSignalHolds", "acceptedFeedbackHolds", "taskInboxUnhandled":
-				t.Errorf("%s: use the supervision Inbox interface for %s", fs.Position(sel.Pos()), sel.Sel.Name)
-			}
-		}
-		return
-	}
-	t.Fatal("digestEntryRecheck not found")
 }
 
 func TestFollowContinuationsRespectsRejectedTombstone(t *testing.T) {

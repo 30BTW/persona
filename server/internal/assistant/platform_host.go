@@ -631,20 +631,10 @@ func (s *Service) logicalHistory() *logicalhistory.Component {
 			return s.probeUnlistedSession(ctx, machine, session, matchPrefix) == sessionPresenceMissing
 		},
 		FleetInteraction: func(id string) (live proto.Interaction, local bool, graceEnded bool, exists bool) {
-			s.fleet.mu.Lock()
-			p := s.fleet.interactions[id]
-			s.fleet.mu.Unlock()
-			if p == nil {
-				return proto.Interaction{}, false, false, false
-			}
-			return p.ix, p.local != nil, p.graceEnded, true
+			v, ok := s.fleet.cardView(id)
+			return v.Ix(), v.Local(), v.GraceEnded(), ok
 		},
-		FleetInteractionLive: func(id string) bool {
-			s.fleet.mu.Lock()
-			_, ok := s.fleet.interactions[id]
-			s.fleet.mu.Unlock()
-			return ok
-		},
+		FleetInteractionLive:    s.fleet.hasCard,
 		PersistentOwnerProposal: persistentOwnerProposal,
 		ReservedCardError: func(ix proto.Interaction) error {
 			if reservedCard(ix) {

@@ -172,19 +172,13 @@ func (s *Service) quietSession(mid, sid string) bool {
 }
 
 func (s *Service) pendingInteractionsForSession(machine, session string) []proto.Interaction {
-	s.fleet.mu.Lock()
-	raw := make([]proto.Interaction, 0, len(s.fleet.interactions))
-	for _, p := range s.fleet.interactions {
-		if p == nil || p.claimed || p.graceEnded || p.expired || p.route != nil {
+	var raw []proto.Interaction
+	for _, v := range s.fleet.sessionCardViews(session) {
+		if v.Claimed() || v.GraceEnded() || v.Expired() || v.Routed() || v.MachineID() != machine {
 			continue
 		}
-		ix := p.displayInteraction()
-		if ix.MachineID != machine || ix.SessionID != session {
-			continue
-		}
-		raw = append(raw, ix)
+		raw = append(raw, v.Display())
 	}
-	s.fleet.mu.Unlock()
 
 	reviewCards, _ := s.sessionReviewInteractions(context.Background())
 	reviewCurrent := make(map[string]bool, len(reviewCards))

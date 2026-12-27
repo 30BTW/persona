@@ -767,14 +767,12 @@ func (s *Service) suggestOnCard(ix proto.Interaction) proto.Interaction {
 // since) off the pending cards that carry it, and shows them again: a card keeps its copy from when it was rung, unlike
 // a plan or a to-do's decision, which are worded each time they are read.
 func (s *Service) ruleCardsChanged(ctx context.Context) {
-	s.fleet.mu.Lock()
 	var cards []proto.Interaction
-	for _, p := range s.fleet.interactions {
-		if p.ix.Suggestion != nil {
-			cards = append(cards, p.ix)
+	for _, v := range s.fleet.activeCardViews() {
+		if ix := v.Ix(); ix.Suggestion != nil {
+			cards = append(cards, ix)
 		}
 	}
-	s.fleet.mu.Unlock()
 	l := s.lang(ctx)
 	for _, ix := range cards {
 		sg := s.cardSuggestion(ctx, ix, l)

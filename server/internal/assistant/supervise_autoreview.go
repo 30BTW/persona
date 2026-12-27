@@ -4,11 +4,13 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
@@ -1095,14 +1097,9 @@ func (s *Service) hasPendingSessionInteraction(machine, sid string) bool {
 	if sid == "" {
 		return false
 	}
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	for _, p := range s.fleet.interactions {
-		if !p.claimed && p.ix.SessionID == sid && s.sameMachine(p.ix.MachineID, machine) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(s.fleet.sessionCardViews(sid), func(v fleetstate.ActiveCardView) bool {
+		return !v.Claimed() && s.sameMachine(v.MachineID(), machine)
+	})
 }
 
 func (s *Service) pruneCodeReviewBudgets(ctx context.Context) {

@@ -3,16 +3,20 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -280,27 +284,71 @@ func TestWaitKeyUsesPublishedStateMarks(t *testing.T) {
 	s := newFleetTestNoStore(t).s
 	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	row := proto.Session{MachineID: "mac", SessionID: "run", State: proto.StateNeedsYou, StateSince: at.Add(time.Second)}
-	if got := s.waitKey("mac", "run", row); got != "" {
+	if got := schedule.WaitKey(&s.fleet, s.fleetOn(), "mac", "run", row); got != "" {
 		t.Fatalf("unpublished wait got key %q", got)
 	}
 	s.fleet.interactions = map[string]*pending{"card": {ix: proto.Interaction{MachineID: "mac", SessionID: "run"}}}
-	if got := s.waitKey("mac", "run", row); got != "run|card" {
+	if got := schedule.WaitKey(&s.fleet, s.fleetOn(), "mac", "run", row); got != "run|card" {
 		t.Fatalf("wait on an unpublished card got key %q, want run|card", got)
 	}
 	delete(s.fleet.interactions, "card")
 	s.fillStateMarks("mac", []proto.Session{{SessionID: "run", State: proto.StateWorking}}, at, fleetstate.FillPublishComplete())
-	if got := s.waitKey("mac", "run", row); got != "" {
+	if got := schedule.WaitKey(&s.fleet, s.fleetOn(), "mac", "run", row); got != "" {
 		t.Fatalf("wait read ahead of the published state got key %q", got)
 	}
 	s.fillStateMarks("mac", []proto.Session{row}, at.Add(time.Minute), fleetstate.FillPublishComplete())
 	want := "run|" + row.State + "@" + at.Add(time.Minute).Format(time.RFC3339Nano)
-	if got := s.waitKey("old-mac", "run", row); got != want {
+	if got := schedule.WaitKey(&s.fleet, s.fleetOn(), "old-mac", "run", row); got != want {
 		t.Fatalf("published wait got key %q, want %q", got, want)
 	}
 	legacy := &Service{}
 	want = "run|" + row.State + "@" + row.StateSince.Format(time.RFC3339Nano)
-	if got := legacy.waitKey("mac", "run", row); got != want {
+	if got := schedule.WaitKey(&legacy.fleet, legacy.fleetOn(), "mac", "run", row); got != want {
 		t.Fatalf("hub wait got key %q, want %q", got, want)
+	}
+}
+
+// One card as the readers outside the card files see it, asked for by the machine's former name.
+func TestCardReadersOutsideTheCardFiles(t *testing.T) {
+	ft := newFleetTestNoStore(t)
+	s := ft.s
+	s.devs = &logicalAbsorbedDevices{&aliasDevs{fleetDevs: ft.d, alias: map[string]string{"old-mac": "mac"}}}
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		p    pending
+		want string // held for the review, open at the close, shown, among the questions, with no route, the manager's own
+	}{
+		"open":              {pending{}, "true true 1 0 true 0 false"},
+		"claimed":           {pending{claimed: true}, "false true 0 0 false 0 false"},
+		"prepared, waiting": {pending{prepared: &approvaldurable.Prepared{Waiting: true}}, "true true 1 1 true 0 false"},
+		"native question":   {pending{codex: true, ix: proto.Interaction{Kind: proto.IxQuestion, ToolName: "request_user_input"}}, "true true 1 0 true 0 false"},
+		"with a supervisor": {pending{route: &askRoute{todo: "t1"}}, "true true 0 0 false 0 false"},
+		"the manager's":     {pending{ix: proto.Interaction{Kind: proto.IxQuestion, ToolName: "persona_triage"}}, "true true 1 0 true 1 true"},
+	} {
+		p := &tc.p
+		p.ix.ID, p.ix.MachineID, p.ix.SessionID, p.ix.CreatedAt, p.ix.Kind = "ix", "mac", "run", at, cmp.Or(p.ix.Kind, proto.IxPermission)
+		s.fleet.withLock(func() { s.fleet.interactions = map[string]*pending{"ix": p} })
+		_, unrouted := s.pendingUnroutedIx("ix")
+		n, only := s.fleet.ManagerCardsOf("mac", "run")
+		if got := fmt.Sprint(s.hasPendingSessionInteraction("old-mac", "run"), s.taskCloseInteractionPending("old-mac", "run"), len(s.pendingInteractionsForSession("mac", "run")), len(s.pendingQuestions()), unrouted, n, only); got != tc.want {
+			t.Errorf("%s: %s, want %s", name, got, tc.want)
+		}
+		before, _ := s.fleet.cardView("ix")
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			s.fleet.withLock(func() { s.fleet.putCardLocked(&pending{ix: proto.Interaction{ID: "ix", CreatedAt: at.Add(1)}}) })
+		})
+		wg.Go(func() { _, _ = s.fleet.sessionCardViews("run"), s.hasPendingCardOn(map[string]bool{"mac": true}) })
+		wg.Wait()
+		if again, _ := s.fleet.cardView("ix"); s.fleet.isCurrentCard(p) || before.Ix().CreatedAt.Equal(again.Ix().CreatedAt) || again.Claimed() || again.HasPrepared() || again.Routed() {
+			t.Errorf("%s: the card raised again under its id reads as the one before", name)
+		}
+	}
+	triage := &pending{ix: proto.Interaction{ID: "ix", MachineID: "mac", SessionID: "run", Kind: proto.IxQuestion, ToolName: "persona_triage"}}
+	s.fleet.withLock(func() { s.fleet.interactions = map[string]*pending{"ix": triage} })
+	s.questions.m = map[string]*question{"q": {ix: proto.Interaction{SessionID: "run"}}, "other": {ix: proto.Interaction{SessionID: "far", MachineID: "pc"}}}
+	if n, only := s.fleet.ManagerCardsOf("old-mac", "run"); n != 0 || !only || !s.questions.OwnQuestionOut("mac", "run") || s.questions.OwnQuestionOut("mac", "far") {
+		t.Error("the fleet's cards name their machine exactly; a question of the conversation's own may name none")
 	}
 }
 

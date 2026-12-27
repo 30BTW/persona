@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -479,13 +480,7 @@ func (s *Service) channelResolveAt(ctx context.Context, ch, id string, r proto.R
 		sourceFacts = q.sourceFacts
 	}
 	s.questions.mu.Unlock()
-	s.fleet.mu.Lock()
-	if p := s.fleet.interactions[id]; p != nil {
-		if sf := approvaldurable.SourceFacts(p.prepared); sf != "" {
-			sourceFacts = sf
-		}
-	}
-	s.fleet.mu.Unlock()
+	sourceFacts = cmp.Or(s.fleet.preparedSourceFacts(id), sourceFacts)
 	if err := outboundvoice.ValidateVoiceGateResolution(ix, r, sourceFacts); err != nil {
 		return nil, err
 	}

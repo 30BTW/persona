@@ -14,15 +14,12 @@ import (
 type waitingSkipTestHost struct {
 	*busyScheduleHost
 	webBase    string
-	waitKey    string
+	waits      fakeWaits
 	redact     bool
 	interactFn func(id string) (proto.Interaction, bool)
 }
 
 func (h *waitingSkipTestHost) WebBase(context.Context) string { return h.webBase }
-func (h *waitingSkipTestHost) WaitKey(string, string, proto.Session) string {
-	return h.waitKey
-}
 func (h *waitingSkipTestHost) ExitRedact(context.Context, string, string, string) bool {
 	return h.redact
 }
@@ -45,15 +42,15 @@ func (h *waitingSkipTestHost) AppCall(_ context.Context, app, method string, par
 	return nil
 }
 
-func newWaitingSkipHarness(t *testing.T, task Task, sess proto.Session, webBase, waitKey string) (*Component, *waitingSkipTestHost) {
+func newWaitingSkipHarness(t *testing.T, task Task, sess proto.Session, webBase string, waits fakeWaits) (*Component, *waitingSkipTestHost) {
 	t.Helper()
 	_, baseHost, _ := newBusyScheduleHarness(t, task.ID, sess)
 	wh := &waitingSkipTestHost{
 		busyScheduleHost: baseHost,
 		webBase:          webBase,
-		waitKey:          waitKey,
+		waits:            waits,
 	}
-	c := NewWithFeatures(wh, nil, nil, wh.PushRoutine)
+	c := NewWithFeatures(wh, nil, nil, wh.PushRoutine, wh.waits.wired())
 	c.sched.Loaded = true
 	c.sched.Tasks = []Task{task}
 	return c, wh
@@ -68,7 +65,7 @@ func TestTellWaitingSkipIncludesDirectLinkAndBlockingCardContext(t *testing.T) {
 		MachineID: "mac", SessionID: "own-conv-1", Assistant: true,
 		Status: proto.StatusDone, State: proto.StateNeedsYou, PendingInteractions: 1,
 	}
-	c, h := newWaitingSkipHarness(t, task, sess, "https://hub.example", "own-conv-1|ix_perm_1")
+	c, h := newWaitingSkipHarness(t, task, sess, "https://hub.example", fakeWaits{cards: []string{"ix_perm_1"}})
 	h.interactFn = func(id string) (proto.Interaction, bool) {
 		if id != "ix_perm_1" {
 			return proto.Interaction{}, false
@@ -116,7 +113,7 @@ func TestTellWaitingSkipNonOutboundPermissionNamesNoCommandOrSecret(t *testing.T
 		MachineID: "mac", SessionID: "own-conv-2", Assistant: true,
 		Status: proto.StatusDone, State: proto.StateNeedsYou, PendingInteractions: 1,
 	}
-	c, h := newWaitingSkipHarness(t, task, sess, "https://hub.example", "own-conv-2|ix_bash_1")
+	c, h := newWaitingSkipHarness(t, task, sess, "https://hub.example", fakeWaits{cards: []string{"ix_bash_1"}})
 	h.interactFn = func(string) (proto.Interaction, bool) {
 		return proto.Interaction{
 			ID:        "ix_bash_1",
@@ -156,7 +153,7 @@ func TestTellWaitingSkipExitRedactedOmitsBlockingCardContext(t *testing.T) {
 		MachineID: "mac", SessionID: "own-conv-3", Assistant: true,
 		Status: proto.StatusDone, State: proto.StateNeedsYou, PendingInteractions: 1,
 	}
-	c, h := newWaitingSkipHarness(t, task, sess, "https://hub.example", "own-conv-3|ix_priv_1")
+	c, h := newWaitingSkipHarness(t, task, sess, "https://hub.example", fakeWaits{cards: []string{"ix_priv_1"}})
 	h.redact = true
 	h.interactFn = func(string) (proto.Interaction, bool) {
 		return proto.Interaction{
@@ -194,7 +191,7 @@ func TestTellWaitingSkipNonAssistantSessionUsesSessionDeepLink(t *testing.T) {
 		MachineID: "mac", SessionID: "agent-1", Assistant: false,
 		Status: proto.StatusDone, State: proto.StateNeedsYou, PendingInteractions: 1,
 	}
-	c, h := newWaitingSkipHarness(t, task, sess, "https://hub.example", "agent-1|needs_you@2027-01-02T10:00:00Z")
+	c, h := newWaitingSkipHarness(t, task, sess, "https://hub.example", fakeWaits{})
 
 	c.TellWaitingSkipRun(t.Context(), task, assistantwire.Device{ID: "mac", Name: "mac"}, "run-skip-4")
 
@@ -219,7 +216,7 @@ func TestTellWaitingSkipQuestionCardAndLocaleParity(t *testing.T) {
 		MachineID: "mac", SessionID: "own-conv-q", Assistant: true,
 		Status: proto.StatusDone, State: proto.StateNeedsYou, PendingInteractions: 1,
 	}
-	c, h := newWaitingSkipHarness(t, task, sess, "https://hub.example", "own-conv-q|ix_q_1")
+	c, h := newWaitingSkipHarness(t, task, sess, "https://hub.example", fakeWaits{cards: []string{"ix_q_1"}})
 	h.interactFn = func(string) (proto.Interaction, bool) {
 		return proto.Interaction{
 			ID:        "ix_q_1",

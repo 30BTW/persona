@@ -429,3 +429,28 @@ func TestActiveCardNilMapLazyInitConcurrentReadsRaceFree(t *testing.T) {
 		t.Fatal("lazily initialized card missing")
 	}
 }
+
+// A view is one moment's copy: what it says of the end and the route stays, and what it hands out is the reader's own.
+func TestActiveCardViewEndingAndRoute(t *testing.T) {
+	seen := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	ix := proto.Interaction{ID: "ix", MachineID: "mac", SessionID: "run", ToolInput: json.RawMessage(`{"a":1}`), SeenAt: &seen}
+	plain := fleetstate.NewActiveCardView(ix, ix, seen, false, false, false, false, false, false, false, false, 0)
+	if plain.GraceEnded() || plain.Expired() || plain.Routed() || plain.RouteWaking() || plain.RouteTodo()+plain.RouteWork() != "" {
+		t.Fatalf("a card with no route and no end: %+v", plain)
+	}
+	routed := plain.WithEnding(true, false).WithRoute("todo", "work", true)
+	if !routed.GraceEnded() || routed.Expired() || !routed.Routed() || !routed.RouteWaking() || routed.RouteTodo() != "todo" || routed.RouteWork() != "work" {
+		t.Fatalf("routed view: %+v", routed)
+	}
+	if plain.Routed() || plain.GraceEnded() {
+		t.Fatal("adding facts changed the view they were added to")
+	}
+	if routed.ID() != "ix" || routed.MachineID() != "mac" || routed.SessionID() != "run" {
+		t.Fatalf("identity: %s %s %s", routed.ID(), routed.MachineID(), routed.SessionID())
+	}
+	ix.ToolInput[2], *ix.SeenAt = 'b', seen.Add(time.Hour)
+	routed.Ix().ToolInput[2] = 'c'
+	if got := string(routed.Ix().ToolInput); got != `{"a":1}` || !routed.Ix().SeenAt.Equal(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("the view shares the live card's memory: %s %v", got, routed.Ix().SeenAt)
+	}
+}
