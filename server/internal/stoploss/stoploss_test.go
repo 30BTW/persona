@@ -626,3 +626,87 @@ func TestControllerFallbackSnapshotReplacedBySameRevisionAuthoritativeRead(t *te
 		}
 	})
 }
+
+func TestTryHydrateBackwardClock(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	st := &flakyStopLossStore{
+		failSnap: true,
+		snap:     proto.StopLossSnapshot{Revision: 3},
+	}
+	ctrl := NewController(st, WithClock(func() time.Time { return now }))
+
+	// First attempt fails at t0 and records last retry time.
+	if ctrl.TryHydrate(t.Context(), 5*time.Second) {
+		t.Fatal("TryHydrate must fail while store is down")
+	}
+
+	// Wall clock jumps backward: throttle must reset and allow retry immediately.
+	now = now.Add(-10 * time.Second)
+	if ctrl.TryHydrate(t.Context(), 5*time.Second) {
+		t.Fatal("TryHydrate must still fail while store is down")
+	}
+	if st.snapCalls != 2 {
+		t.Fatalf("backward clock must not stall TryHydrate: calls=%d, want 2", st.snapCalls)
+	}
+
+	// Subsequent retry within minInterval of the reset timestamp stays throttled.
+	now = now.Add(2 * time.Second)
+	st.mu.Lock()
+	st.failSnap = false
+	st.mu.Unlock()
+	if ctrl.TryHydrate(t.Context(), 5*time.Second) {
+		t.Fatal("retry within minInterval after backward-clock reset should remain throttled")
+	}
+
+	// Another backward jump (or advancing past minInterval) lets TryHydrate succeed.
+	now = now.Add(-3 * time.Second)
+	if !ctrl.TryHydrate(t.Context(), 5*time.Second) || !ctrl.IsHydrated() {
+		t.Fatalf("TryHydrate after recovery + backward clock failed: hydrated=%v calls=%d", ctrl.IsHydrated(), st.snapCalls)
+	}
+}
+
+func TestZeroValueControllerAndFence(t *testing.T) {
+	var ctrl Controller
+	d, snap, err := ctrl.Activate(t.Context(), proto.StopLossDirective{
+		ID:     "sl-zero",
+		Scope:  proto.StopLossScopeMachine,
+		Target: "box-z",
+		Action: proto.StopLossActionDrain,
+	}, 0)
+	if err != nil || d.ID != "sl-zero" || snap.Revision != 1 {
+		t.Fatalf("zero Controller.Activate = (%+v, %+v, %v)", d, snap, err)
+	}
+	if err := ctrl.CheckNewStart(NewTarget().WithMachine("box-z")); !IsBlocked(err) {
+		t.Fatalf("zero Controller.CheckNewStart = %v, want blocked", err)
+	}
+
+	var legacy Fence
+	ch := legacy.Ready()
+	if ch == nil || legacy.IsReady() {
+		t.Fatalf("zero Fence before release: ch=%v ready=%v", ch, legacy.IsReady())
+	}
+	legacy.MarkLegacyReady()
+	if !legacy.IsReady() || !legacy.IsLegacy() {
+		t.Fatalf("zero Fence after MarkLegacyReady: ready=%v legacy=%v", legacy.IsReady(), legacy.IsLegacy())
+	}
+	select {
+	case <-ch:
+	default:
+		t.Fatal("zero Fence Ready channel did not close on MarkLegacyReady")
+	}
+
+	var synced Fence
+	ch2 := synced.Ready()
+	if ch2 == nil || synced.IsReady() {
+		t.Fatalf("zero synced Fence before ApplySnapshot: ch=%v ready=%v", ch2, synced.IsReady())
+	}
+	applied, rev := synced.ApplySnapshot(proto.StopLossSnapshot{Revision: 1})
+	if !applied || rev != 1 || !synced.IsReady() {
+		t.Fatalf("zero Fence ApplySnapshot: applied=%v rev=%d ready=%v", applied, rev, synced.IsReady())
+	}
+	select {
+	case <-ch2:
+	default:
+		t.Fatal("zero Fence Ready channel did not close on ApplySnapshot")
+	}
+}
