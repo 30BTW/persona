@@ -68,6 +68,12 @@
   a missing interior hour and a repeated local hour with two offsets.
   Recheck elapsed time on a cache hit.
 
+- The driest opening at one stop can prevent every feasible arrival at
+  the next (#45300). Retain the best prefix for each possible arrival,
+  check transfers on the absolute timeline and preserve both local
+  calendar dates. Compare short trips with full enumeration. A failed
+  city must not vanish when a later weather read succeeds.
+
 - An album cursor can repeat an asset while the album size stays constant
   (#44989). Count unique IDs, reject conflicting repeats, and separate
   visible dates from missing timestamps and excluded assets. Test a clock
