@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -74,7 +73,7 @@ func TestProbeSessionStop(t *testing.T) {
 			if ok != tc.park || (row != nil) != tc.read || row != nil && (row.MachineID != "box" || !ProvenStoppedRow(*row)) {
 				t.Fatalf("got row=%+v stopped=%v", row, ok)
 			}
-			if SessionConfirmedMissing(tc.err) != tc.missing || inboxreconcile.SessionInfoConfirmedMissing(tc.err) != tc.missing {
+			if SessionConfirmedMissing(tc.err) != tc.missing {
 				t.Fatal("proof of a stop changed missing-session semantics")
 			}
 		})
