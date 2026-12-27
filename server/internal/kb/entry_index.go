@@ -18,7 +18,7 @@ import (
 const (
 	defaultEntryIndexCacheBytes = int64(32 << 20)
 	entryIndexEnvBytes          = "KB_ENTRY_INDEX_CACHE_BYTES"
-	entryIndexRowFixedBytes     = int64(256)
+	entryIndexRowFixedBytes     = int64(272) // includes ranked and selected pointers
 	entryFileFixedBytes         = int64(48)
 )
 
@@ -33,6 +33,7 @@ type entryIndex struct {
 	maxBytes     atomic.Int64 // fallback when budget is nil (standalone tests)
 	budget       *entryIndexBudget
 	ranked       []*Entry
+	selection    *atomic.Pointer[entrySelection]
 	complete     bool // true only when every live ID is retained in rows and ranked
 	catalog      []entryFile
 	catalogBytes int64
@@ -107,6 +108,7 @@ func (idx *entryIndex) evictEntryRowsToLocked(rowBudget int64) {
 		rowBudget = 0
 	}
 	if idx.evictRowsLocked(rowBudget) {
+		idx.selection = nil
 		idx.complete = false
 		idx.ranked = nil
 	}
@@ -351,6 +353,13 @@ func (s *Store) projectInputs(row *indexedEntry, p *Project) {
 }
 
 func (e *Engine) indexedEntries(ctx context.Context, kind string) ([]*Entry, error) {
+	rows, _, err := e.entryRanking(ctx, kind)
+	return rows, err
+}
+
+// A selection belongs to exactly one immutable stable ordering. Readers
+// finishing after eviction can only populate their detached snapshot.
+func (e *Engine) entryRanking(ctx context.Context, kind string) ([]*Entry, *atomic.Pointer[entrySelection], error) {
 	s := e.Store
 	s.metaMu.Lock()
 	defer s.metaMu.Unlock()
@@ -358,9 +367,12 @@ func (e *Engine) indexedEntries(ctx context.Context, kind string) ([]*Entry, err
 	if kind == KindProject {
 		idx = &s.projectList
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	ids, err := s.entityIDs(kind)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	zone := s.Zone()
 	var catalog []entryFile
@@ -384,7 +396,7 @@ func (e *Engine) indexedEntries(ctx context.Context, kind string) ([]*Entry, err
 	usesCatalog := false
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		old := idx.rows[id]
 		if old != nil && zone == idx.zone && !(old.usesCatalog && catalogChanged) && filesCurrent(old.files) {
@@ -419,15 +431,10 @@ func (e *Engine) indexedEntries(ctx context.Context, kind string) ([]*Entry, err
 		catalog, _ = s.catalogVersion(ctx, nil)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(changes) == 0 && len(ids) == len(idx.rows) && idx.complete && zone == idx.zone {
-		for _, id := range ids {
-			if row := idx.rows[id]; row != nil && row.elem != nil && idx.order != nil {
-				idx.order.MoveToFront(row.elem)
-			}
-		}
-		return idx.ranked, nil
+		return idx.ranked, idx.selection, nil
 	}
 	if idx.rows == nil {
 		idx.rows = make(map[string]*indexedEntry)
@@ -492,15 +499,17 @@ func (e *Engine) indexedEntries(ctx context.Context, kind string) ([]*Entry, err
 	}
 	idx.evictRowsLocked(ownBudget)
 	idx.zone = zone
+	idx.selection = nil
 	if len(idx.rows) == len(ids) {
 		idx.complete = true
 		idx.ranked = ranked
+		idx.selection = new(atomic.Pointer[entrySelection])
 	} else {
 		idx.complete = false
 		idx.ranked = nil
 	}
 	s.accountEntryIndexesLocked()
-	return ranked, nil
+	return ranked, idx.selection, nil
 }
 
 // CloneEntry returns an isolated deep copy of en without reflection overhead.
@@ -565,14 +574,44 @@ func (e *Engine) copyIndexedEntries(ctx context.Context, kind string, has func([
 	return out, nil
 }
 
+type entryVisibility struct {
+	sensitive bool
+	category  string
+}
+
+// Only the last filter is retained. The index has one fixed sort order;
+// body state and untitled options only affect non-indexed kinds.
+type entrySelection struct {
+	tag             string
+	since, observed time.Time
+	hidden          map[entryVisibility]bool
+	rows            []*Entry
+	tags            []string
+}
+
+func (v *entrySelection) matches(tag string, since, observed time.Time, hide func(bool, string) bool) bool {
+	if v == nil || v.tag != tag || !v.since.Equal(since) || v.since.IsZero() != since.IsZero() ||
+		!v.observed.Equal(observed) || v.observed.IsZero() != observed.IsZero() {
+		return false
+	}
+	// Never retain a grant or call its predicate under metaMu.
+	for key, hidden := range v.hidden {
+		if (hide != nil && hide(key.sensitive, key.category)) != hidden {
+			return false
+		}
+	}
+	return true
+}
+
 // ListPage counts tags over the visible kind before applying query filters.
 // Only page rows leave the index. Evidence is scrubbed by the request's reader.
 func (e *Engine) ListPage(ctx context.Context, kind, tag string, untitled bool, states []string, since, observed time.Time, offset, limit int, hide func(bool, string) bool) ([]Entry, []string, int, error) {
 	var indexed []*Entry
+	var cache *atomic.Pointer[entrySelection]
 	var rows []Entry
 	var err error
 	if kind == KindPerson || kind == KindProject {
-		indexed, err = e.indexedEntries(ctx, kind)
+		indexed, cache, err = e.entryRanking(ctx, kind)
 	} else {
 		rows, err = e.ListByBodyStateContext(ctx, kind, "", untitled, states)
 	}
@@ -581,6 +620,20 @@ func (e *Engine) ListPage(ctx context.Context, kind, tag string, untitled bool, 
 	}
 	counts := map[string]int{}
 	page := make([]Entry, 0, min(max(limit, 0), len(rows)+len(indexed)))
+	var selection *entrySelection
+	if cache != nil && len(indexed) > 0 && len(tag) <= 256 {
+		if v := cache.Load(); v.matches(tag, since, observed, hide) {
+			start, end, _ := Page(len(v.rows), max(0, offset), max(0, limit))
+			for _, row := range v.rows[start:end] {
+				if err := ctx.Err(); err != nil {
+					return nil, nil, 0, err
+				}
+				page = append(page, copyEntry(row))
+			}
+			return page, slices.Clone(v.tags), len(v.rows), nil
+		}
+		selection = &entrySelection{tag: strings.Clone(tag), since: since, observed: observed, hidden: make(map[entryVisibility]bool), rows: make([]*Entry, 0, len(indexed))}
+	}
 	total := 0
 	for i := range len(indexed) + len(rows) {
 		if err := ctx.Err(); err != nil {
@@ -592,7 +645,16 @@ func (e *Engine) ListPage(ctx context.Context, kind, tag string, untitled bool, 
 		} else {
 			en = &rows[i]
 		}
-		if hide != nil && hide(en.Sensitive, en.Category) {
+		hidden := hide != nil && hide(en.Sensitive, en.Category)
+		if selection != nil {
+			key := entryVisibility{en.Sensitive, en.Category}
+			if old, ok := selection.hidden[key]; ok && old != hidden || !ok && len(selection.hidden) >= 32 {
+				selection = nil
+			} else {
+				selection.hidden[key] = hidden
+			}
+		}
+		if hidden {
 			continue
 		}
 		for _, t := range en.Tags {
@@ -601,10 +663,24 @@ func (e *Engine) ListPage(ctx context.Context, kind, tag string, untitled bool, 
 		if tag != "" && !slices.Contains(en.Tags, tag) || !since.IsZero() && !e.EntryInRange(*en, false, since, time.Time{}) || !observed.IsZero() && EntryObservedAt(*en).Before(observed) {
 			continue
 		}
+		if selection != nil {
+			selection.rows = append(selection.rows, en)
+		}
 		if total >= offset && len(page) < limit {
 			page = append(page, copyEntry(en))
 		}
 		total++
 	}
-	return page, rankedTags(counts, 30), total, nil
+	tags := rankedTags(counts, 30)
+	if selection != nil {
+		// Clip limits appends but retains the backing array. Copy sparse
+		// matches so a narrow filter does not pin a full directory of slots.
+		if len(selection.rows)*2 < cap(selection.rows) {
+			selection.rows = slices.Clone(selection.rows)
+		}
+		selection.rows = slices.Clip(selection.rows)
+		selection.tags = slices.Clone(tags)
+		cache.Store(selection)
+	}
+	return page, tags, total, nil
 }
