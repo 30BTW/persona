@@ -288,20 +288,6 @@ export interface BriefFailed {
   skipped?: boolean;
 }
 
-/** How one thing that did not go through ended, in the brief and on the "Today" card: did not start, run failed, skipped. */
-export function failedKey(x: BriefFailed): string {
-  if (x.kind === "routine") return x.skipped ? "assistant-brief.failed_skipped_how" : "assistant-brief.failed_run_how";
-  return "assistant-brief.failed_task_how";
-}
-
-/** "did not start — rpc: connection closed": how it ended, and why when the hub said. When it ended is the row's own
- *  time column (the Today card's and a brief's failed rows, S16). */
-export function failedLine(x: BriefFailed): string {
-  const how = t(failedKey(x));
-  const why = x.why?.trim();
-  return why ? `${how} — ${why}` : how;
-}
-
 export interface BriefContribution {
   extension_id: string;
   contribution_id: string;
@@ -339,14 +325,6 @@ export interface BriefSetup {
   id: string;
   count: number;
   text: string;
-}
-
-/** The settings page a recommended mechanism is turned on at, for those that have one in this app: Session triage, the
- *  standing authorizations and the remembered kinds of task are on the assistant's own page; a lower tier for the
- *  background supervisor (#5805) is its purpose's page of Model settings. */
-export function briefSetupPage(id: string): string | undefined {
-  if (id === "supervisor_tier") return "/settings?tab=models&purpose=assistant.supervise";
-  return ["triage_decide", "triage_auto_continue", "triage_wake", "standing_authorizations", "task_trust"].includes(id) ? "/settings?tab=persona" : undefined;
 }
 
 /** A string field of an item's body. */

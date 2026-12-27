@@ -1,4 +1,5 @@
-import { failedLine, type TodayBody } from "../../lib/feed";
+import { failedLine } from "../../lib/brief-rows";
+import type { TodayBody } from "../../lib/feed";
 import { openTask } from "../../lib/handoff";
 import { navigate } from "../../lib/router";
 import { useStore } from "../../lib/store";

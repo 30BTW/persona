@@ -18,15 +18,16 @@ describe("Brief.tsx stays off the first screen", () => {
     expect(read("./TaskDecision.tsx")).toMatch(/^import\s+[^;]*\bAcceptRow\b[^;]*from\s+["']\.\/Brief["']/m);
 
     const briefStartup = startup.filter((key) => key === "assistant-brief" || key.startsWith("assistant-brief."));
-    // only a failed run's words are read on the first screen; an accept's outcome toast (#15680) and a row's Open
-    // entry load with the trays' rows (TaskRows.tsx), off it, like the rest of the briefing words
-    expect(briefStartup).toEqual(["assistant-brief.failed_"]);
+    // Both cards that show failed rows load on demand. Neither their labels nor their setup routes belong in feed.
+    expect(tasks).toContain('lazyPage(() => import("./TodayCard").then((m) => m.TodayCardView))');
+    expect(read("../../lib/feed.ts")).not.toMatch(/assistant-brief\.failed_|function briefSetupPage\b/);
+    expect(briefStartup).toEqual([]);
 
     const inStartup = startupMatcher(startup);
-    expect(inStartup("assistant-brief.failed_task_how")).toBe(true);
-    expect(inStartup("assistant-brief.failed_run_how")).toBe(true);
-    expect(inStartup("assistant-brief.failed_skipped_how")).toBe(true);
     for (const deferred of [
+      "assistant-brief.failed_task_how",
+      "assistant-brief.failed_run_how",
+      "assistant-brief.failed_skipped_how",
       "assistant-brief.title",
       "assistant-brief.sec_accept",
       "assistant-brief.past_head",

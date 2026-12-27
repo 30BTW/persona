@@ -1,5 +1,20 @@
+import { t } from "../i18n";
 import type { BriefBody, BriefContribution, BriefFailed, BriefRow, BriefSetup, FeedItem } from "./feed";
 import type { Todo, TodoAsk } from "./todos";
+
+/** How one thing that did not go through ended, in the brief and on the "Today" card: did not start, run failed, skipped. */
+function failedKey(x: BriefFailed): string {
+  if (x.kind === "routine") return x.skipped ? "assistant-brief.failed_skipped_how" : "assistant-brief.failed_run_how";
+  return "assistant-brief.failed_task_how";
+}
+
+/** "did not start — rpc: connection closed": how it ended, and why when the hub said. When it ended is the row's own
+ *  time column (the Today card's and a brief's failed rows, S16). */
+export function failedLine(x: BriefFailed): string {
+  const how = t(failedKey(x));
+  const why = x.why?.trim();
+  return why ? `${how} — ${why}` : how;
+}
 
 /** What a `BriefRow` field says when it is text: the value if it is a string, nothing otherwise. The rows come off the
  *  wire and out of to-dos whose own `ask.from` is an object (`TodoAsk["from"]`), so a field typed `string` is not

@@ -6,7 +6,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it } from "vitest";
 import { loadPages } from "../../lib/lazy-page";
-import { failedLine, type BriefFailed, type FeedItem, type TodayBody } from "../../lib/feed";
+import { failedLine } from "../../lib/brief-rows";
+import type { BriefFailed, FeedItem, TodayBody } from "../../lib/feed";
 import { when } from "../../lib/format";
 import { FeedLineView } from "./Tasks";
 beforeAll(() => loadPages(), 60_000);
