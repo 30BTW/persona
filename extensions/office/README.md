@@ -24,7 +24,7 @@ The official `persona-office` skill creates Word, PowerPoint and Excel files fro
 
 ## Commands
 
-The program is `<skill dir>/bin/office` (`bin/office.exe` on Windows; write the path with forward slashes there, `C:/…`, since Git Bash eats backslashes), with the same commands and flags as `personad office`:
+The program is `<skill dir>/bin/office` (`bin/office.exe` on Windows; write the path with forward slashes there, `C:/…`, since Git Bash eats backslashes). Use this bundled command for the features below. An older `personad office` may have fewer options.
 
 | Command | What it does |
 | --- | --- |
@@ -32,6 +32,8 @@ The program is `<skill dir>/bin/office` (`bin/office.exe` on Windows; write the 
 | `office pptx <file.md> [-o out.pptx] [--title T]` | 16:9 presentation |
 | `office xlsx <file.json\|file.csv> [-o out.xlsx]` | Excel workbook; formulas are computed into the file so previews show them |
 | `office check <file.docx\|.xlsx\|.pptx>` | Reads the structure back: title, sheets, slide titles, tables, formula counts |
+| `office notes-template talk.md` | Print an empty JSON speaker script with one row per slide |
+| `office pptx talk.md --speaker-notes talk.notes.json` | Include the selected speaker notes in a newly generated deck |
 | `office notes deck.pptx` | Locate speaker notes without displaying the text |
 | `office compare old.xlsx new.xlsx` | Compare saved worksheet data, formulas and visibility |
 
@@ -104,6 +106,38 @@ Adding `--excerpts` can reveal a stored address, property name or other
 private text. Do this only when you need to check the wording. Excerpts
 for a deletion stop at the end of that deletion even if its enclosing
 hidden run contains more text.
+
+## Write a presentation with speaker notes
+
+From Office 1.8, keep the text for the audience in Markdown and put speaking
+cues in a separate JSON file. The ordinary `pptx` command still creates a deck
+without notes.
+
+1. Finalize the Markdown and local pictures. Run `office notes-template talk.md`.
+   Save the printed JSON in a new private file such as `talk.notes.json`. The
+   command itself writes no file. The template follows the real slide boundaries
+   and contains empty rows, with no titles or body text.
+2. Edit only the `text` values in `slides`. For example, a row could become
+   `{"slide":2,"text":"Pause for questions.\nShow the sample."}`.
+   Use one-based positions. Leave other rows blank or omit them. Each newline
+   starts a paragraph. Links and Markdown remain plain text.
+3. Run `office pptx talk.md --speaker-notes talk.notes.json -o speaker.pptx`.
+   The program checks the source revision, writes native notes pages and reads
+   each full note back before replacing the output. The result reports
+   `speaker_note_pages` without quoting your script. Inspect positions with
+   `office notes speaker.pptx`.
+
+**Notes travel with the deck.** Anyone receiving the file can inspect them.
+To make a separate audience copy, run `office pptx talk.md -o audience.pptx`.
+On systems with Unix permissions, new decks with notes are owner-only.
+Replacing a writable regular output preserves its previous permissions.
+
+A change to the Markdown or an included image invalidates the template.
+Regenerate it and check assignments before copying cues across. Changing the
+output name leaves the template usable. The JSON file must contain a nonempty
+note and fit in 2 MiB. Each page permits 8,000 Unicode code points and 200
+paragraphs, with 128,000 code points and 4,096 paragraphs across the script.
+Duplicate positions, invalid XML characters and unknown fields stop the write.
 
 ## Find PowerPoint speaker notes
 

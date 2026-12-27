@@ -113,6 +113,11 @@
   a write. Test the same approval against a reopened store. A pending purchase
   can reduce the shopping gap without increasing the stock available to cook.
 
+- A Markdown heading can be part of the current slide when a deck has
+  explicit separators (#45159). Use the renderer's split for the speaker
+  template. Bind local images too and verify the full script after writing
+  the package, including text beyond the ordinary inspection preview.
+
 - A speaker notes part can carry just a slide number (#45101). Follow typed links
   in presentation order, check the return link when present and count placeholder
   text separately. Test a hidden page whose file number differs from its position,

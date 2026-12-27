@@ -35,14 +35,14 @@ type slide struct {
 
 // Pptx is the deck Markdown src makes, its pictures relative to dir.
 func Pptx(src []byte, dir, title string) ([]byte, error) {
-	blocks, err := parse(src, dir)
+	slides, err := presentationSlides(src, dir)
 	if err != nil {
 		return nil, err
 	}
-	slides := split(blocks)
-	if len(slides) == 0 {
-		return nil, errEmpty
-	}
+	return packPresentation(slides, title, nil)
+}
+
+func packPresentation(slides []slide, title string, notes map[int]string) ([]byte, error) {
 	types := map[string]string{
 		"ppt/presentation.xml":              "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
 		"ppt/slideMasters/slideMaster1.xml": "application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml",
@@ -79,17 +79,27 @@ func Pptx(src []byte, dir, title string) ([]byte, error) {
 			parts = append(parts, part{"ppt/media/" + file, string(s.img.data)})
 			pic = w.rels.add("image", "../media/"+file, false)
 		}
-		parts = append(parts, part{"ppt/slides/" + name, w.slide(s, pic)}, part{"ppt/slides/_rels/" + name + ".rels", w.rels.xml()})
+		content := w.slide(s, pic)
+		if text, ok := notes[i+1]; ok {
+			addSpeakerPage(types, &w.rels, &parts, i+1, text)
+		}
+		parts = append(parts, part{"ppt/slides/" + name, content}, part{"ppt/slides/_rels/" + name + ".rels", w.rels.xml()})
+	}
+	master := ""
+	appCounts := fmt.Sprintf("<Slides>%d</Slides>", len(slides))
+	if len(notes) > 0 {
+		master = addSpeakerMaster(types, &pres, &parts)
+		appCounts += fmt.Sprintf("<Notes>%d</Notes>", len(notes))
 	}
 	presentation := xmlHead + `<p:presentation ` + pptNS + ` saveSubsetFonts="1">` +
 		`<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>` +
-		`<p:sldIdLst>` + ids.String() + `</p:sldIdLst>` +
+		master + `<p:sldIdLst>` + ids.String() + `</p:sldIdLst>` +
 		fmt.Sprintf(`<p:sldSz cx="%d" cy="%d"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`, slideW, slideH)
 	return pack(append([]part{
 		{"[Content_Types].xml", contentTypes(types)},
 		{"_rels/.rels", rootRels(officeDocRel, "ppt/presentation.xml")},
 		{"docProps/core.xml", coreProps(title)},
-		{"docProps/app.xml", appProps(fmt.Sprintf("<Slides>%d</Slides>", len(slides)))},
+		{"docProps/app.xml", appProps(appCounts)},
 		{"ppt/presentation.xml", presentation},
 		{"ppt/_rels/presentation.xml.rels", pres.xml()},
 		{"ppt/presProps.xml", xmlHead + `<p:presentationPr ` + pptNS + `/>`},

@@ -24,7 +24,7 @@
 
 ## 命令
 
-程序是 `<skill 目录>/bin/office`（Windows 上是 `bin/office.exe`；那里的路径用 / 分隔，比如 `C:/…`，Git Bash 会吃掉反斜杠），命令和参数与 `personad office` 相同：
+程序是 `<skill 目录>/bin/office`（Windows 上是 `bin/office.exe`；那里的路径用 / 分隔，比如 `C:/…`，Git Bash 会吃掉反斜杠）。以下功能请使用扩展自带的程序，旧版 `personad office` 可能缺少部分选项。
 
 | 命令 | 做什么 |
 | --- | --- |
@@ -32,6 +32,8 @@
 | `office pptx <file.md> [-o out.pptx] [--title T]` | 16:9 演示文稿 |
 | `office xlsx <file.json\|file.csv> [-o out.xlsx]` | Excel 工作簿；公式的值算好写进文件，预览能直接看到 |
 | `office check <file.docx\|.xlsx\|.pptx>` | 读回结构：标题、工作表、每页标题、表格、公式数 |
+| `office notes-template talk.md` | 按实际页码输出空白的 JSON 讲稿模板 |
+| `office pptx talk.md --speaker-notes talk.notes.json` | 生成新演示文稿并加入选定页面的备注 |
 | `office notes deck.pptx` | 定位演讲者备注，默认不显示原文 |
 | `office compare old.xlsx new.xlsx` | 对比工作表中保存的数据、公式和可见性 |
 
@@ -81,6 +83,32 @@
 报告默认只显示页码、日期、引用、外部内容等大类。普通页码也可能被列出。
 分类仅供核对，不代表安全判断。使用 `--excerpts` 可能显示地址、属性名或其他私密内容，
 只在需要核对原文时使用。如果同一段隐藏文字还有其他内容，删除摘录也会在对应删除标记处结束。
+
+## 制作带演讲者备注的演示文稿
+
+从 Office 1.8 开始，给观众看的内容放在 Markdown 里，演讲提示单独放进 JSON 文件。
+直接使用普通的 `pptx` 命令仍会生成不带备注的演示文稿。
+
+1. 确定 Markdown 和本地配图后，运行 `office notes-template talk.md`。
+   将打印出的 JSON 保存为新的私密文件，例如 `talk.notes.json`。命令本身不写文件。
+   模板按实际幻灯片分页列出空白行，不含标题或正文。
+2. 只修改 `slides` 中各行的 `text`，例如
+   `{"slide":2,"text":"停下来听听大家的问题。\n展示样品。"}`。
+   页码从 1 开始。其他页面可留空或省略。每个换行开始一个段落，链接和 Markdown
+   都按纯文本保留。
+3. 运行 `office pptx talk.md --speaker-notes talk.notes.json -o speaker.pptx`。
+   程序先检查源稿版本，生成原生备注页，再逐页回读全部讲稿，确认一致后才替换输出。
+   结果用 `speaker_note_pages` 显示有备注的页数，不回显讲稿。可用
+   `office notes speaker.pptx` 核对备注所在页码。
+
+**备注会随文件一起分享。** 拿到文件的人都能查看。需要另做一份观众版时，
+运行 `office pptx talk.md -o audience.pptx`。在支持 Unix 权限的系统上，
+新建的带讲稿文件只有所有者可读写。替换已有的可写普通文件时沿用原权限。
+
+Markdown 或已使用的图片发生变化，旧模板就会失效。请重新生成模板，核对每页内容
+再复制讲稿。只换输出文件名不影响模板。JSON 文件需要至少一条非空备注，最大 2 MiB。
+每页最多 8,000 个 Unicode 码点、200 个段落，整份讲稿最多 128,000 个码点、4,096 个段落。
+页码重复、包含 XML 不支持的字符或出现未知字段时，程序会停止写入。
 
 ## 查找 PowerPoint 演讲者备注
 

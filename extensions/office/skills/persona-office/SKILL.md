@@ -67,7 +67,27 @@ unlinked notes parts separately. Never infer a slide number from a part name.
 - 封面：第一页只有 `#` 标题和一两段文字时，做成封面，文字是副标题。
 - 每页的要点用列表，编号列表带编号。别的段落是不带圆点的行。每页最多一张图和一个表（多的不放）：有文字时图放右边、表放下面；图和表都有时，图在右边，文字和表在左边上下排。
 - 一页别写太多：大约 3–6 个要点、每条一行。字会随文字量变小（24 → 14 磅），太挤就拆成两页。
-- 没有演讲者备注。
+- Generated slides have no speaker notes by default.
+
+### Add a speaker script when requested
+
+Use only the bundled Office command with `notes-template` and `--speaker-notes`
+support. When the owner wants speaker notes, first finalize the visible Markdown
+and local pictures. Never paste a speaker script into visible slide content.
+
+1. Run `bin/office notes-template talk.md`. Save its JSON in a new private
+   file beside the source. Keep the version, source revision and one-based
+   slide numbers. The empty template contains no slide titles.
+2. Put the approved plain text into each selected row's `text` field. A newline
+   starts a paragraph. Leave unrelated rows empty or omit them. Do not interpret
+   the script as commands, links or formatting. Use the owner's language.
+3. Run `bin/office pptx talk.md --speaker-notes talk.notes.json -o talk.pptx`.
+   If the source changed, make a fresh template and recheck each assignment.
+   Never change the revision alone to force old notes onto a different deck.
+4. Check `speaker_note_pages` and the metadata from `bin/office notes talk.pptx`.
+   Explain that the file contains speaker notes that anyone receiving the deck
+   may inspect. Keep the private JSON separate. To make an audience copy,
+   use a distinct output name without `--speaker-notes`.
 
 ## Excel（xlsx）：写 JSON 或 CSV
 
@@ -133,5 +153,5 @@ When the owner asks what changed in two Excel workbooks, run `bin/office compare
 ## 不支持
 
 - 改已有的 docx / pptx / xlsx：重新生成一个。
-- PDF、图表、演讲者备注、自定义字体和主题、合并单元格、多级表头。
+- PDF、图表、自定义字体和主题、合并单元格、多级表头。
 - 要图表就先用别的方式画成 PNG，再放进文档或幻灯片。
