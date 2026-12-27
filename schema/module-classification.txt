@@ -321,6 +321,7 @@ go server/internal/assistant/healthtell core
 go server/internal/assistant/histguard core
 go server/internal/assistant/histguard/integration core
 go server/internal/assistant/hometerm core
+go server/internal/assistant/inbox/record core
 go server/internal/assistant/inboxage core
 go server/internal/assistant/inboxfollow core
 go server/internal/assistant/inboxfollow/inboxfollowadapt core
@@ -351,6 +352,7 @@ go server/internal/assistant/kblark core
 go server/internal/assistant/kbsent core
 go server/internal/assistant/kbgraph core
 go server/internal/assistant/kbtools core
+go server/internal/assistant/kbtools/kbtoolstest core
 go server/internal/assistant/keptwatch core
 go server/internal/assistant/keptwatch/integration core
 go server/internal/assistant/kernel core
@@ -780,6 +782,7 @@ go server/internal/extension/uistream core
 go server/internal/extmgr core
 go server/internal/extmgr/aggregatecursor core
 go server/internal/extmgr/autohandoff core
+go server/internal/extmgr/botguard core
 go server/internal/extmgr/channelcall core
 go server/internal/extmgr/eventbus core
 go server/internal/extmgr/guestdm core
@@ -790,6 +793,7 @@ go server/internal/extmgr/jobrelay core
 go server/internal/extmgr/jobrunner core
 go server/internal/extmgr/larkxdm core
 go server/internal/extmgr/mailhost core
+go server/internal/extmgr/memoryhost core
 go server/internal/extmgr/memoryrpc core
 go server/internal/extmgr/nodecallback core
 go server/internal/extmgr/owneraction core
