@@ -70,6 +70,39 @@ def scan_skills(root):
                   for path in root.rglob("*.md") if CJK.search(path.read_text(encoding="utf-8")))
 
 
+def covers(path):
+    """Whether the ratchet reads this repository path: a prompt template or a built-in skill's Markdown."""
+    return path.startswith((PROMPTS + "/", SKILLS + "/")) and path.endswith(".md")
+
+
+def count_text(text):
+    """1 for a file with CJK text, else 0: the baseline lists files, not lines."""
+    return int(CJK.search(text) is not None)
+
+
+def parse_baseline(text, label):
+    """The baseline as {repository path: 1}, for scripts/ci/changed_ratchets.py."""
+    try:
+        baseline = decode_baseline(json.loads(text))
+    except ValueError as error:
+        raise ValueError("{0}: {1}: {2}".format(NAME, label, error))
+    return {PROMPTS + "/" + name: 1 for files in baseline.values() for name in files}
+
+
+def violations(actual, baseline):
+    """The CJK-bearing files the baseline does not list, a line each."""
+    lines = []
+    for path, count in sorted(actual.items()):
+        if count <= baseline.get(path, 0):
+            continue
+        if path.startswith(SKILLS + "/"):
+            lines.extend(skill_violations([path]))
+        else:
+            lines.append("{0}: new CJK-bearing prompt; model-facing prompts are English only "
+                         "(docs/assistant/prompts.md)".format(path))
+    return lines
+
+
 def decode_baseline(data):
     if not isinstance(data, dict):
         raise ValueError("baseline must be a directory map")
