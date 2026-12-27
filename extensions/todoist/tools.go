@@ -35,6 +35,7 @@ var readTools = []tool{
 		InputSchema: map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{"id": map[string]any{"type": "string", "minLength": 1, "maxLength": 128}}}},
 	{Name: "todoist_projects", Description: "List Todoist projects and sections with opaque IDs. Use this to resolve a project name before creating or moving a task.",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}}},
+	outlineDefinition(),
 }
 
 var actionTools = []tool{
@@ -107,6 +108,8 @@ func (a *app) callTool(ctx context.Context, r *ext.UIRequest, name string, raw j
 	}
 	c := a.api()
 	switch name {
+	case "todoist_outline":
+		return a.projectOutline(ctx, c, tz, raw)
 	case "todoist_tasks":
 		var in struct {
 			View      string `json:"view"`

@@ -290,8 +290,9 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 }
 
-// page decodes one current REST API response: results plus next_cursor. No second request per page.
-func (c *client) page(ctx context.Context, path, cursor string, query url.Values, out any) (string, error) {
+// requestPage keeps the page size, opaque cursor and endpoint handling
+// identical for simple lists and complete project reads.
+func (c *client) requestPage(ctx context.Context, path, cursor string, query url.Values, out any) error {
 	q := url.Values{}
 	for k, values := range query {
 		q[k] = values
@@ -300,11 +301,16 @@ func (c *client) page(ctx context.Context, path, cursor string, query url.Values
 		q.Set("cursor", cursor)
 	}
 	q.Set("limit", "50")
+	return c.do(ctx, http.MethodGet, path, q, nil, out)
+}
+
+// page decodes one current REST API response: results plus next_cursor. No second request per page.
+func (c *client) page(ctx context.Context, path, cursor string, query url.Values, out any) (string, error) {
 	var envelope struct {
 		Results    json.RawMessage `json:"results"`
 		NextCursor string          `json:"next_cursor"`
 	}
-	if err := c.do(ctx, http.MethodGet, path, q, nil, &envelope); err != nil {
+	if err := c.requestPage(ctx, path, cursor, query, &envelope); err != nil {
 		return "", err
 	}
 	if len(envelope.Results) == 0 {

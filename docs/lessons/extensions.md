@@ -162,6 +162,11 @@
   date of the previous month using day zero in the reporting time zone. Test both sides
   of local midnight and count a date with records from two computers only once.
 
+- A Todoist parent and its last active child can appear on separate
+  pages (#45165). Link the complete project before selecting a branch
+  or counting leaf estimates. Test a moved task with a stable item count
+  and keep minute and day durations separate.
+
 - An omitted model selects the global budget (#42229). Check tool arguments against the advertised
   field names before decoding into a struct. A typo or a null value can otherwise look like omission.
   Test the saved limits after a rejected call and a corrected retry in the same session.
