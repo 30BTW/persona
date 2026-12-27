@@ -402,6 +402,99 @@ class PathCanon:
         return canonical
 
 
+IMPORT_DECLARATION = re.compile(r"^\s*import\b[^;]*?\bfrom\s*[\"'][^\"']+[\"'];?|^\s*import\s*[\"'][^\"']+[\"'];?", re.M | re.S)
+
+
+def code_lines(text):
+    """The lines of a module's code without its comments, imports and blank lines, as a multiset."""
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace")
+    return Counter(line.strip() for line in IMPORT_DECLARATION.sub("", source_without_comments(text)).splitlines() if line.strip())
+
+
+NAMED_FROM = re.compile(r"\b(?:import|export)\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from\s*[\"']([^\"']+)[\"']", re.S)
+ANY_FROM = re.compile(r"\b(?:import|export)\b[^;]*?\bfrom\s*[\"']([^\"']+)[\"']", re.S)
+TEST_SOURCE = re.compile(r"\.(?:test|spec|stories)\.[jt]sx?$|/__tests__/|/__mocks__/")
+
+
+def production_source(path):
+    return path.startswith("web/src/") and path.endswith(EXTENSIONS) and not TEST_SOURCE.search(path)
+
+
+def text_of(data):
+    return data.decode("utf-8", "replace") if isinstance(data, bytes) else data
+
+
+def names_from(owner, text, module):
+    """The names ``owner`` imports or re-exports by name from ``module``, with ``{ ... } from``."""
+    names = set()
+    for listed, specifier in NAMED_FROM.findall(source_without_comments(text_of(text))):
+        if module in candidates(owner, specifier):
+            for item in listed.split(","):
+                name = item.strip().removeprefix("type ").split(" as ")[0].strip()
+                if name:
+                    names.add(name)
+    return names
+
+
+def split_is_used(old, new, base, head, callers):
+    """The live code that reached the moved lines through ``old`` reaches them through ``new`` after the change.
+
+    Either ``old`` itself imports or re-exports ``new``, or a production file that was already there imported some
+    names from ``old`` and now imports the same names from ``new``. A new file, a test, or a caller that switches to
+    other names does not count, so a copy nobody runs earns nothing.
+    """
+    if any(new in candidates(old, specifier) for specifier in ANY_FROM.findall(source_without_comments(text_of(head[old])))):
+        return True
+    for path in callers:
+        if path in (old, new) or not production_source(path) or base.get(path) is None or head.get(path) is None:
+            continue
+        if names_from(path, base[path], old) & names_from(path, head[path], new):
+            return True
+    return False
+
+
+def verbatim_split_credit(lost, gained, read, merged, touched=()):
+    """Filters that a pure split move carried, line for line, from a kept file into a file this change adds.
+
+    ``lost`` and ``gained`` are the ``(path, value)`` counters of filters missing from and new in the merged tree. A
+    gained filter makes up for a lost one with the same value only when its file is new in this change, the lost
+    file is still there, every code line of the new file (comments, imports and blank lines aside) is a line the
+    change removed from the old one, and the code that used the old file now uses the new one (``split_is_used``,
+    checked over the ``touched`` files). Anything else, a filter that is dropped, edited, written anew or moved into a
+    file nothing runs included, still counts as lost. The credit is keyed by the old path, so it cancels the loss and
+    nothing else.
+    """
+    credit = Counter()
+    new_files = sorted({path for path, _ in gained})
+    old_files = sorted({path for path, _ in lost})
+    if not new_files or not old_files:
+        return credit
+    base_new, head_new = read(new_files), merged(new_files)
+    base_old, head_old = read(old_files), merged(old_files)
+    callers = sorted(set(touched) - set(new_files) - set(old_files))
+    base_callers, head_callers = read(callers), merged(callers)
+    removed = {path: code_lines(base_old[path]) - code_lines(head_old[path])
+               for path in old_files if base_old.get(path) is not None and head_old.get(path) is not None}
+    for new in new_files:
+        if base_new.get(new) is not None or head_new.get(new) is None:
+            continue  # not a file this change adds
+        moved = code_lines(head_new[new])
+        for old, lines in removed.items():
+            if not moved or moved - lines:
+                continue  # the new file has code the old one did not lose
+            if not split_is_used(old, new, {**base_callers, **base_old}, {**head_callers, **head_old, **head_new},
+                                 callers):
+                continue  # nothing that used the old file uses the new one
+            for (path, value), count in lost.items():
+                if path == old and (new, value) in gained:
+                    take = min(count - credit[(old, value)], gained[(new, value)])
+                    if take > 0:
+                        credit[(old, value)] += take
+                        gained[(new, value)] -= take
+    return credit
+
+
 def header_ids(text):
     header = "core/conversation.header"
     return {entry for region, entry in parity.web_registry(source_without_comments(text), {header}) if region == header}
@@ -1414,6 +1507,9 @@ def check(change, config, discover=(), owners=None, catalog=None, *, exact=True,
                 filters = canon.filters(filters)
                 kept = canon.filters(kept)
             failures.extend(violations(old, new, moved, canon))
+            if filters - kept:
+                kept = kept + verbatim_split_credit(filters - kept, kept - filters, read, merged,
+                                                     change.touched)
             failures.extend(f"{path}: lost action visibility filter {value[:80]}" for path, value in filters - kept)
         return failures
 
