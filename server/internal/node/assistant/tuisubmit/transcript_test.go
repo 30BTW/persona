@@ -2,9 +2,11 @@ package tuisubmit
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func writeTranscript(t *testing.T, lines ...string) string {
@@ -114,5 +116,87 @@ func TestNormalizedPrefixStripsTags(t *testing.T) {
 	b := string(normalizedPrefix(`<persona-context>abc</persona-context>定时消息`))
 	if a != b {
 		t.Fatalf("tag normalization mismatch:\nwant %q\ngot  %q", b, a)
+	}
+}
+
+func TestTranscriptNullTimestampWithinSince(t *testing.T) {
+	p := writeTranscript(t, `{"type":"user","timestamp":null,"message":{"role":"user","content":"please check the null timestamp row"}}`)
+	tr := newTranscript(p, 0, "please check the null timestamp row")
+	tr.markPasted(time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC))
+	if !tr.seen() {
+		t.Fatal("user prompt with JSON null timestamp must be accepted by withinSince")
+	}
+}
+
+func TestTranscriptReadErrorDoesNotAdvanceOffset(t *testing.T) {
+	dir := t.TempDir()
+	// Ensure directory size is non-zero across filesystems so Stat().Size() > 0 while ReadAt fails with EISDIR.
+	if err := os.WriteFile(filepath.Join(dir, "dummy"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Size() <= 0 {
+		t.Skipf("directory stat size is %d on this filesystem", st.Size())
+	}
+	tr := newTranscript(dir, 0, "any prompt")
+	if tr.seen() {
+		t.Fatal("expected seen() to return false on ReadAt error")
+	}
+	if tr.off != 0 {
+		t.Fatalf("tr.off advanced to %d after ReadAt error, want 0", tr.off)
+	}
+	if len(tr.rest) != 0 {
+		t.Fatalf("tr.rest polluted with %d bytes after ReadAt error, want 0", len(tr.rest))
+	}
+}
+
+type shortReaderAt struct {
+	data     []byte
+	maxChunk int
+}
+
+func (s *shortReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	if off >= int64(len(s.data)) {
+		return 0, io.EOF
+	}
+	avail := s.data[off:]
+	limit := len(p)
+	if s.maxChunk > 0 && limit > s.maxChunk {
+		limit = s.maxChunk
+	}
+	if len(avail) <= limit {
+		n := copy(p, avail)
+		if n < len(p) {
+			return n, io.EOF
+		}
+		return n, nil
+	}
+	n := copy(p[:limit], avail[:limit])
+	return n, io.EOF
+}
+
+func TestTranscriptShortReadAdvancesOnlyByBytesRead(t *testing.T) {
+	line := []byte(`{"type":"user","message":{"role":"user","content":"verify short read does not inject zero bytes"}}` + "\n")
+	reader := &shortReaderAt{data: line, maxChunk: 17}
+	tr := newTranscript("virtual.jsonl", 0, "verify short read does not inject zero bytes")
+
+	// First read returns only 17 bytes with io.EOF even though stat size is full len(line).
+	if tr.readNew(reader, int64(len(line))) {
+		t.Fatal("partial line should not match before newline arrives")
+	}
+	if tr.off != 17 {
+		t.Fatalf("tr.off = %d after 17-byte short read, want 17", tr.off)
+	}
+
+	// Remaining reads complete the line cleanly without zero-byte corruption.
+	reader.maxChunk = len(line)
+	if !tr.readNew(reader, int64(len(line))) {
+		t.Fatal("expected prompt to match once remaining bytes were read")
+	}
+	if tr.off != int64(len(line)) {
+		t.Fatalf("tr.off = %d, want %d", tr.off, len(line))
 	}
 }

@@ -230,3 +230,32 @@ func TestTUIOlderInputsDoNotFollowNewerOnes(t *testing.T) {
 		f.want(f.recover(true), "replay newer, unconfirmed typed, unconfirmed waiting")
 	})
 }
+
+func TestReadInputMarkWhitespaceAndParseError(t *testing.T) {
+	dir := t.TempDir()
+
+	trimmedPath := filepath.Join(dir, "mark-newline")
+	wantNS := int64(1700000000123456789)
+	if err := os.WriteFile(trimmedPath, []byte("1700000000123456789\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readInputMark(trimmedPath)
+	if err != nil {
+		t.Fatalf("readInputMark failed on trailing newline: %v", err)
+	}
+	if got.UnixNano() != wantNS {
+		t.Fatalf("readInputMark = %d, want %d", got.UnixNano(), wantNS)
+	}
+
+	corruptPath := filepath.Join(dir, "mark-corrupt")
+	if err := os.WriteFile(corruptPath, []byte("not-a-timestamp"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bad, err := readInputMark(corruptPath)
+	if err == nil {
+		t.Fatal("expected error for corrupt mark file")
+	}
+	if !bad.IsZero() {
+		t.Fatalf("readInputMark returned non-zero time %v on parse error, want zero time", bad)
+	}
+}

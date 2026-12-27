@@ -3,7 +3,9 @@ package tuisubmit
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"html"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -107,17 +109,28 @@ func (t *transcript) seen() bool {
 	if err != nil {
 		return false
 	}
-	if st.Size() < t.off {
+	return t.readNew(f, st.Size())
+}
+
+func (t *transcript) readNew(r io.ReaderAt, size int64) bool {
+	if size < t.off {
 		// The transcript was rewritten; what follows is not our paste.
 		t.isKnown = false
 		return false
 	}
-	if st.Size() == t.off {
+	if size == t.off {
 		return false
 	}
-	buf := make([]byte, st.Size()-t.off)
-	_, _ = f.ReadAt(buf, t.off)
-	t.off += int64(len(buf))
+	buf := make([]byte, size-t.off)
+	n, err := r.ReadAt(buf, t.off)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false
+	}
+	if n <= 0 {
+		return false
+	}
+	buf = buf[:n]
+	t.off += int64(n)
 	lines := bytes.Split(append(t.rest, buf...), []byte("\n"))
 	t.rest = append([]byte(nil), lines[len(lines)-1]...)
 	for _, line := range lines[:len(lines)-1] {
@@ -181,7 +194,7 @@ func (t *transcript) withinSince(raw json.RawMessage) bool {
 		return true
 	}
 	var at time.Time
-	if err := json.Unmarshal(raw, &at); err != nil {
+	if err := json.Unmarshal(raw, &at); err != nil || at.IsZero() {
 		return true
 	}
 	return !at.Before(t.since.Add(-scanTimeSkew))

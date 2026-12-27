@@ -159,8 +159,11 @@ func readInputMark(name string) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	ns, err := strconv.ParseInt(string(raw), 10, 64)
-	return time.Unix(0, ns), err
+	ns, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Unix(0, ns), nil
 }
 
 // raiseInputMark never moves a mark back, and leaves a later one alone.

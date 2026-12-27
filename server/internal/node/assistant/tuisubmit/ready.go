@@ -13,6 +13,27 @@ type refusalFn func(ctx context.Context) (code string, err error)
 // lost: after it has held for grace, Enter sends it first (the legacy
 // recovery behaviour, kept so a stuck pre-existing draft is not pasted over).
 func waitTypeable(ctx context.Context, p Pane, target string, check refusalFn, timeout, grace, poll time.Duration) error {
+	return waitTypeableWithClock(ctx, p, target, check, timeout, grace, poll, time.Now, func(ctx context.Context, d time.Duration) error {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+			return nil
+		}
+	})
+}
+
+func waitTypeableWithClock(
+	ctx context.Context,
+	p Pane,
+	target string,
+	check refusalFn,
+	timeout, grace, poll time.Duration,
+	now func() time.Time,
+	wait func(context.Context, time.Duration) error,
+) error {
 	if timeout <= 0 {
 		timeout = 10 * time.Minute
 	}
@@ -22,7 +43,7 @@ func waitTypeable(ctx context.Context, p Pane, target string, check refusalFn, t
 	if poll <= 0 {
 		poll = 300 * time.Millisecond
 	}
-	deadline := time.Now().Add(timeout)
+	deadline := now().Add(timeout)
 	draftSince := time.Time{}
 	for {
 		code, err := check(ctx)
@@ -33,22 +54,21 @@ func waitTypeable(ctx context.Context, p Pane, target string, check refusalFn, t
 			return nil
 		}
 		if code == "input_draft" {
+			cur := now()
 			if draftSince.IsZero() {
-				draftSince = time.Now()
-			} else if time.Since(draftSince) > grace {
+				draftSince = cur
+			} else if cur.Sub(draftSince) > grace {
 				_ = p.Keys(ctx, target, "enter")
 				draftSince = time.Time{}
 			}
+		} else {
+			draftSince = time.Time{}
 		}
-		if time.Now().After(deadline) {
+		if now().After(deadline) {
 			return fmt.Errorf("the input box did not take a message within %s (%s)", timeout, code)
 		}
-		t := time.NewTimer(poll)
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return ctx.Err()
-		case <-t.C:
+		if err := wait(ctx, poll); err != nil {
+			return err
 		}
 	}
 }
