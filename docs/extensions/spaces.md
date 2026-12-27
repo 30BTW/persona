@@ -214,6 +214,67 @@ or ask Assistant. Your dates and time fields stay available. Upgrading never run
 - **Packing** counts each linked item once. Only checked items count as packed. Check or
   uncheck one on the page, or open it to change the item itself.
 
+### Find time for an activity
+
+On a trip with its itinerary enabled, ask “When could I fit in 90 minutes at
+the museum on Friday or Saturday? I prefer to start at 11 in the morning.”
+Specify a destination time zone if you will be away from the trip's usual zone.
+
+Spaces checks the saved itinerary. It does not check opening hours, tickets,
+traffic or real travel times. The default search runs from 09:00 to 18:00
+on each selected date. Both the start and the finish must fit inside that
+day's window. You can compare up to 14 consecutive dates within the trip's
+saved departure and return dates.
+
+- Each timed plan reserves the saved connection allowance before and after
+  the plan. A train arriving at 10:30 and another plan starting at 13:30
+  leave 11:15–12:45 for an activity with a 45-minute connection allowance.
+  Overlapping reservations count once. A reservation just beyond midnight
+  can still need transfer time inside the search window.
+- Plans marked as parallel, such as a hotel stay, leave the time available.
+  A date-only plan blocks every date it covers, including its last date.
+  An undated or invalid nonparallel plan needs review before Spaces can
+  establish availability. Check the suggested records in the itinerary.
+- Each day lists its total free minutes, longest continuous opening and
+  number of matches. A skipped or repeated local time can make a requested
+  window ambiguous. Check the affected date and use an explicit offset
+  for a repeated clock time, such as `01:15-04:00`.
+- Each matching opening supplies one start and finish. Without a preference,
+  the search proposes the earliest fitting start. With a preference, it
+  proposes the closest fitting start in each opening, then ranks the results
+  by the distance from the preferred local start and breaks ties by time.
+  A clock change can make the printed times look shorter or longer than the
+  elapsed duration.
+
+**Save an activity.** Give it a title and optionally a place. Confirm the
+date, local times, zone and location. Spaces rechecks that choice and adds
+one plan. Existing bookings, prices and packing records stay intact. The
+new plan has no recorded price. No ticket is purchased or calendar updated.
+If the save reply is lost, check the trip before trying again.
+
+For direct tool calls, `trip_openings` accepts a search such as
+
+```json
+{
+  "trip_id": "e2",
+  "from": "2026-04-03",
+  "through": "2026-04-04",
+  "zone": "Europe/Paris",
+  "earliest": "09:00",
+  "latest": "18:00",
+  "preferred": "11:00",
+  "minutes": 90,
+  "title": "Museum"
+}
+```
+
+Use the ID of an existing trip. Omit `through` for a single date and omit
+`title` for a search without save proposals. Continue with `next_offset` as
+`offset` and the same `revision`. To save, call `trip_add_activity` with the
+original search and the chosen option's `preview`. Omit paging arguments.
+Changing the title, place or search requires a fresh preview. The preview
+also changes after an itinerary edit, so a replay cannot duplicate a plan.
+
 ### Share trip costs
 
 On a trip with the itinerary enabled, ask Assistant to split the recorded prices.

@@ -155,6 +155,11 @@
   before the first day in the reporting time zone and a different model on the first day.
   Check both rankings and keep the requested dates separate from what actually synced.
 
+- A trip plan just outside a search date can still consume transfer time (#45124).
+  Apply the connection allowance on the timeline before clipping to local hours.
+  Merge nested bookings before measuring gaps and preserve both offsets when a
+  one-hour activity starts and ends at the same clock reading.
+
 - A saved trip can make an old preview's proposed date equal to the current departure
   (#42281). Show the stale-preview message before treating it as a new request for
   the same day. Test a redraw and a second save from the same old page state, and
