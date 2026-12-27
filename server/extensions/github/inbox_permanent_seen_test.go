@@ -189,7 +189,7 @@ func TestPermanentFailureReprocessesWhenStampChanges(t *testing.T) {
 	}
 }
 
-// TestTransientDetailFailuresAreRetriedWithoutSeen verifies 401/408/429/5xx
+// TestTransientDetailFailuresAreRetriedWithoutSeen verifies 401/407/408/429/5xx
 // failures keep retrying and never record the stamp as seen.
 func TestTransientDetailFailuresAreRetriedWithoutSeen(t *testing.T) {
 	notification := wire.Notification{
@@ -201,7 +201,7 @@ func TestTransientDetailFailuresAreRetriedWithoutSeen(t *testing.T) {
 	notification.Subject.URL = "https://api.github.com/repos/example-org/example-repo/issues/7"
 	notification.Repository.FullName = "example-org/example-repo"
 
-	for _, code := range []int{http.StatusUnauthorized, http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError} {
+	for _, code := range []int{http.StatusUnauthorized, http.StatusProxyAuthRequired, http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError} {
 		t.Run(http.StatusText(code), func(t *testing.T) {
 			var inbox Inbox
 			calls := 0

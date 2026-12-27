@@ -20,6 +20,7 @@ func TestPermanentDetailErrorClassification(t *testing.T) {
 		{"gone issue 410", fmt.Errorf("GitHub GET: 410 Gone"), true},
 		{"forbidden repo 403", fmt.Errorf("GitHub GET: 403 Forbidden"), true},
 		{"unauthorized 401 stays retryable", fmt.Errorf("GitHub GET: 401 Unauthorized"), false},
+		{"proxy auth 407 stays retryable", fmt.Errorf("GitHub GET: 407 Proxy Authentication Required"), false},
 		{"request timeout 408 stays retryable", fmt.Errorf("GitHub GET: 408 Request Timeout"), false},
 		{"rate limit 429 stays retryable", fmt.Errorf("GitHub GET: 429 Too Many Requests"), false},
 		{"rate limited 403 stays retryable", fmt.Errorf("GitHub GET: 403 rate limit"), false},

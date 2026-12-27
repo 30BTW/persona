@@ -249,6 +249,7 @@ func isPermanentDetailError(err error) bool {
 	}
 	return code >= 400 && code < 500 &&
 		code != http.StatusUnauthorized &&
+		code != http.StatusProxyAuthRequired &&
 		code != http.StatusRequestTimeout &&
 		code != http.StatusTooManyRequests
 }
