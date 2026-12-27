@@ -1,0 +1,14 @@
+{
+  "en": {
+    "approval": "Save the selected rows (%d) from %q as Study drafts. Rows %s will stay out of the review schedule.",
+    "saved": "Study added the selected drafts (%d). Choose which to keep before they join your schedule."
+  },
+  "zh-Hans": {
+    "approval": "向学习的待确认列表添加 %d 张卡片，来源为 %q，选择的行号为 %s。现有复习日期保持不变。",
+    "saved": "已添加 %d 张待确认卡片。请在学习页面确认后再加入复习计划。"
+  },
+  "ja": {
+    "approval": "学習の確認待ちリストに %d 枚追加します。対象は %q の %s 行目です。復習日は変わりません。",
+    "saved": "%d 枚のカードを確認待ちリストに追加しました。学習ページで確認すると復習予定に入ります。"
+  }
+}

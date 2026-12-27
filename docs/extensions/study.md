@@ -11,6 +11,57 @@ how many new ones you started today.
 
 [How Study orders the review queue](../../extensions/study/sched.go)
 
+## Import a table of flashcards
+
+Ask Assistant to check a CSV or tab-separated table before adding questions to Study.
+Use the first row for `front`, `back` and an optional `topic` column in any order.
+The title names the source and supplies the topic when the topic cell is blank.
+For example, the following table has two eligible records and a repeated question.
+
+```csv
+front,back,topic
+What is the smallest prime?,2,Numbers
+"Name the first two positive even numbers.","2, 4",Numbers
+What is the smallest prime?,2,Numbers
+```
+
+First, `study_preview_table` checks the text without saving anything to the deck.
+The first data record is `row` 1. Its `line` counts physical lines starting at 1,
+including the header and blank lines. A quoted field may contain a newline, an
+escaped double quote or the delimiter. Use the record numbers to make a selection.
+
+| Status | Meaning |
+| --- | --- |
+| `ready` | A new question that can be selected. |
+| `duplicate` | Another valid row has the same question, answer and topic. See `duplicate_of`. |
+| `conflict` | Valid rows disagree on the answer or topic. Correct the entire group before importing. |
+| `saved` or `pending` | A matching card or draft already exists, possibly from another source. |
+| `saved_conflict` | A saved card or draft has this question with a different answer or topic. |
+| `missing_front`, `missing_back` or `wrong_columns` | The record is incomplete or has the wrong width. |
+| `front_too_long`, `back_too_long`, `topic_too_long` or `unsupported_control` | Correct the field in the source table. Study does not truncate it. |
+
+Study compares questions and topics after folding case and whitespace. Answers
+retain case and internal spacing. Outer whitespace is trimmed and CRLF is read
+as a newline. Study preserves question wording, normalizes topic spacing and
+never asks a model to rewrite a cell. Each table holds 1–100 records and at most
+64 KiB of UTF-8 text. Limits are 600 characters per front, 2,000 per back and 80
+per topic or source title. Use smaller batches for large tables. Bad headers or
+broken quoting stop the preview without returning a partial list.
+
+**Save selected records.** Choose the ready record numbers, for example 1 and 2
+above. The Assistant passes the preview identifier and `rows` to
+`study_save_table_drafts`. The approval shows the source, count and selection.
+The saved drafts keep the table order. They have no review date until you keep
+them in Study. A changed question or too little space cancels the whole selection.
+An unrelated change leaves the remaining selection usable.
+
+The extension keeps at most eight pending previews in memory. Each contains only
+eligible rows and is valid for 15 minutes. Expired previews are cleared on the next
+preview or selection. Restarting Study forgets pending imports. A successful save
+consumes the preview. To select more rows, check the table again. A retry with the
+same request and arguments uses the existing action receipt while it is available.
+The extension never opens a file path or connects to another service for an import.
+
 ## Plan around a busy week
 
 Ask Assistant “I have 15 minutes after dinner and need Friday off. What changes

@@ -87,6 +87,11 @@
   Compare each day of the ordinary schedule against the existing forecast
   and test a review due exactly at the start of the exam date.
 
+- A quoted Study answer can span lines (#45116). Keep record numbers separate
+  from source lines. If a later answer disagrees with the first one, block every
+  copy of that question. Recheck the selection under the save lock and validate
+  duplicate argument keys before looking up an earlier action receipt.
+
 - A new flashcard answered exactly at midnight consumes the next day's
   allowance (#42613). Stop forecast sessions before that grade. Compare
   generated traces against the real review queue, including short learning

@@ -1,11 +1,6 @@
 package main
 
-import (
-	"bytes"
-	"encoding/json"
-	"io"
-	"unicode/utf8"
-)
+import "encoding/json"
 
 type examRequest struct {
 	ExamDate string
@@ -18,33 +13,7 @@ type examRequest struct {
 // duplicates before re-encoding the shared subset. Only the exam date
 // controls the number of days, so a second horizon is never accepted.
 func examFields(raw json.RawMessage) (map[string]json.RawMessage, error) {
-	if len(raw) == 0 || len(raw) > 6<<10 || !utf8.Valid(raw) {
-		return nil, errExamInput
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	if start, err := d.Token(); err != nil || start != json.Delim('{') {
-		return nil, errExamInput
-	}
-	values := map[string]json.RawMessage{}
-	for d.More() {
-		name, err := d.Token()
-		key, ok := name.(string)
-		if err != nil || !ok || key == "" || values[key] != nil {
-			return nil, errExamInput
-		}
-		var v json.RawMessage
-		if d.Decode(&v) != nil || bytes.Equal(v, []byte("null")) {
-			return nil, errExamInput
-		}
-		values[key] = v
-	}
-	if end, err := d.Token(); err != nil || end != json.Delim('}') {
-		return nil, errExamInput
-	}
-	if _, err := d.Token(); err != io.EOF {
-		return nil, errExamInput
-	}
-	return values, nil
+	return studyFields(raw, 6<<10, errExamInput)
 }
 
 func parseExam(raw json.RawMessage) (examRequest, error) {
