@@ -272,7 +272,7 @@ func (s *Service) runMinutes(ctx context.Context, did kbdoc.DomainID, quiet bool
 		return s.saveMinutes(ctx, did, made)
 	}
 	// After the checksum: a speaker named, merged or found since is no other text. Without them the minutes still come.
-	names, _ := s.docs.LabelSpeakers(ctx, string(did), segs, timing)
+	_ = s.docs.LabelSpeakers(ctx, string(did), segs, timing)
 	photos, arts, err := s.loadBooks(ctx, did)
 	if err != nil {
 		return nil, err
@@ -320,29 +320,17 @@ func (s *Service) runMinutes(ctx context.Context, did kbdoc.DomainID, quiet bool
 		RecordingTitle: m.Title, CalendarTitle: calendarTitle(m),
 		UntitledTitle: m.Name, ModelTitle: livealgoTitleLine(answer.Title),
 		When:  minutesalgo.MinutesWhen(start, end, zone),
-		Start: start, End: end, Day: start.In(zone).Format(time.DateOnly),
+		Start: start.In(zone), End: end.In(zone), Day: start.In(zone).Format(time.DateOnly),
 		CalendarLocation: calendarLocation(m), People: people, Joined: joined,
 		CalendarAttendees: calendarAttendees(m),
-		Numbered:          owner.Speakers, StoreSpan: owner.Speakers,
+		Numbered:          owner.Speakers, StoreSpan: true, // setSpeakers drops it where no timeline can come
 	})
 	if err != nil {
 		return s.recordMinutesFailure(ctx, did, m, err)
 	}
-	attributeDebates(built.Debates, lines, names)
 	built.Partial = partial
 	built.MaterialsTruncated = materialsTruncated
 	built.References = minutesalgo.BuildReferences(referenceSources(arts), citedSet(built))
-	clock := func(sec float64) string {
-		return "[" + start.Add(time.Duration(sec*float64(time.Second))).In(zone).Format("15:04:05") + "] "
-	}
-	renderOpts := minutesRenderOptions(lang, clock, minutesalgo.EscapeStars, func(p minutesalgo.StoredPosition) string {
-		return positionWho(p, names, minuteLabelTable[langCode(lang)])
-	})
-	if built.Overview != nil {
-		built.Markdown = minutesalgo.RenderOverview(built, renderOpts)
-	} else {
-		built.Markdown = minutesalgo.RenderMinutes(built, renderOpts)
-	}
 
 	// Carry forward the previous version and confirmed todos.
 	var oldDoc *minutesDoc
@@ -369,7 +357,6 @@ func (s *Service) runMinutes(ctx context.Context, did kbdoc.DomainID, quiet bool
 			doc.Actions[i].TodoID = tid
 		}
 	}
-	doc.Markdown = built.Markdown
 
 	return s.saveMinutes(ctx, did, &madeMinutes{doc: doc, from: m, text: text, title: built.ModelTitle, quiet: quiet && quietMinutes(m)})
 }
@@ -396,6 +383,11 @@ func (s *Service) saveMinutes(ctx context.Context, did kbdoc.DomainID, made *mad
 		// version that already exists.
 		nextVersion := max(doc.Version, cur.MinutesVersion+1)
 		doc.Version = nextVersion
+		sp, unchanged, err := s.docs.SpeakersForMinutes(ctx, did)
+		if err != nil {
+			return kbdoc.Commit{}, err
+		}
+		setSpeakers(doc, sp)
 		// minutes_rev says what they were made from. The Android app reads the document's own number as 32 bits, and a
 		// phone's clock number would keep it from opening the recording.
 		stored := *doc
@@ -430,10 +422,9 @@ func (s *Service) saveMinutes(ctx context.Context, did kbdoc.DomainID, made *mad
 		return kbdoc.Commit{
 			DomainID:     did,
 			BaseRevision: curRev,
-			Docs: []kbdoc.DocPart{
-				{Kind: kbdoc.DocMinutes, Content: docRaw},
-				{Kind: kbdoc.DocMeta, Content: rawMeta},
-			},
+			Docs: append(unchanged,
+				kbdoc.DocPart{Kind: kbdoc.DocMinutes, Content: docRaw},
+				kbdoc.DocPart{Kind: kbdoc.DocMeta, Content: rawMeta}),
 		}, nil
 	})
 	if err != nil {

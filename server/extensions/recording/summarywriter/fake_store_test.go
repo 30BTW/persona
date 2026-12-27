@@ -81,7 +81,23 @@ func (s *fakeStore) AuxWrite(_ context.Context, id, file string, data []byte, ex
 	return auxSHA(data), len(data), nil
 }
 
+// meetingToken is the number a save of meeting.json is based on: the sum of its parts' revisions, as the host's.
+func meetingToken(raw []byte) (token int64) {
+	var m struct {
+		Revs map[string]int64 `json:"revs"`
+	}
+	_ = json.Unmarshal(raw, &m)
+	for _, rev := range m.Revs {
+		token += rev
+	}
+	return token
+}
+
 func (s *fakeStore) Commit(ctx context.Context, c kbdoc.Commit) (kbdoc.CommitReceipt, error) {
+	return s.CommitWithAux(ctx, c, nil)
+}
+
+func (s *fakeStore) CommitWithAux(_ context.Context, c kbdoc.Commit, aux []kbport.AuxChange) (kbdoc.CommitReceipt, error) {
 	if err := kbdoc.ValidateCommit(c); err != nil {
 		return kbdoc.CommitReceipt{}, err
 	}
@@ -103,6 +119,22 @@ func (s *fakeStore) Commit(ctx context.Context, c kbdoc.Commit) (kbdoc.CommitRec
 		s.listOrder = append(s.listOrder, c.DomainID)
 	} else if c.BaseRevision > 0 && d.rev != c.BaseRevision {
 		return kbdoc.CommitReceipt{}, &kbdoc.Error{Code: kbdoc.CodeConflict, Field: "base_revision", Message: "stale"}
+	}
+	for _, p := range c.Docs {
+		if p.Kind == kbdoc.DocMeeting && p.Revision != meetingToken(d.parts[p.Kind]) {
+			return kbdoc.CommitReceipt{}, &kbdoc.Error{Code: kbdoc.CodeConflict, Field: "revision", Message: "stale"}
+		}
+	}
+	for _, change := range aux {
+		if s.aux == nil {
+			s.aux = map[string][]byte{}
+		}
+		file := string(c.DomainID) + "/" + change.Kind + ".json"
+		if change.Mode == kbport.AuxModeRemove {
+			delete(s.aux, file)
+		} else {
+			s.aux[file] = append([]byte(nil), change.Bytes...)
+		}
 	}
 	coreChanged := false
 	for _, p := range c.Docs {
@@ -161,7 +193,11 @@ func (s *fakeStore) ReadSnapshot(ctx context.Context, id kbdoc.DomainID, parts .
 		if len(want) > 0 && !want[k] {
 			continue
 		}
-		snap.Parts = append(snap.Parts, kbdoc.DocPart{Kind: k, Content: append([]byte(nil), v...)})
+		part := kbdoc.DocPart{Kind: k, Content: append([]byte(nil), v...)}
+		if k == kbdoc.DocMeeting {
+			part.Revision = meetingToken(v)
+		}
+		snap.Parts = append(snap.Parts, part)
 	}
 	return snap, nil
 }

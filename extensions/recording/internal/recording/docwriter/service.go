@@ -21,6 +21,7 @@ type Service struct {
 	repairDay   DayRepair
 	// remakeMinutes has a record's minutes made again (WithMinutesRemake).
 	remakeMinutes func(*Meta)
+	updateMinutes MinutesUpdate // WithMinutesUpdate
 	// What the host says when it is asked (upload_rules.go), and the owner's language (naming.go).
 	textDays     func(context.Context) int
 	hubReady     func(context.Context) bool

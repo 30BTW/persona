@@ -77,6 +77,9 @@ func TestMinutesSayWhoSaidWhat(t *testing.T) {
 	}{
 		"named and not": {lang: "zh-CN", answer: disputeAnswer("S1", "S2"), change: ada, lines: "[2] 14:00:10 〔S1〕 Ada", none: "〔S1?〕",
 			want: []storedPosition{{"s1", false}, {"s2", false}}, markdown: []string{"（Ada）", "（发言人 2）"}},
+		"a timeline from before the quality was kept": {lang: "zh-CN", answer: disputeAnswer("S1", "S2"), lines: "〔S2〕",
+			change: func(sp map[string]any) { delete(sp, "quality") },
+			want:   []storedPosition{{"s1", false}, {"s2", false}}, markdown: []string{"（发言人 1）", "（发言人 2）"}},
 		"in English": {lang: "en", answer: disputeAnswer("S1", "S2"), change: ada, lines: "〔S2〕",
 			want: []storedPosition{{"s1", false}, {"s2", false}}, markdown: []string{" (Ada)", " (Speaker 2)"}},
 		"the model read another holder": {lang: "zh-CN", answer: disputeAnswer("S1", "S1"), lines: "〔S2〕",
@@ -125,8 +128,8 @@ func TestMinutesSayWhoSaidWhat(t *testing.T) {
 	}
 }
 
-// Minutes written before the hub read speakers for them stay as they are, also when the owner names, merges or gets
-// speakers later: no model is asked, nothing is written.
+// Finished minutes are not made again for speakers: whatever a round finds stored, no model is asked and nothing is
+// written.
 func TestFinishedMinutesAreNotMadeAgainForSpeakers(t *testing.T) {
 	st, model := newFakeStore(), newFakeModel()
 	model.setResponse(sw.PurposeMeetingMinutes, validMinutesAnswer)
@@ -153,8 +156,8 @@ func TestFinishedMinutesAreNotMadeAgainForSpeakers(t *testing.T) {
 	}
 }
 
-// Minutes that only wait to be saved are saved as they are after a speaker was merged: the words are the same, so the
-// model is not paid for again.
+// Minutes that only wait to be saved are saved after a speaker was merged, with the speakers as they are by then: the
+// words are the same, so the model is not paid for again.
 func TestKeptMinutesOutliveAChangeOfSpeakers(t *testing.T) {
 	st, model := newFakeStore(), newFakeModel()
 	model.setResponse(sw.PurposeMeetingMinutes, disputeAnswer("S1", "S2"))
@@ -181,5 +184,8 @@ func TestKeptMinutesOutliveAChangeOfSpeakers(t *testing.T) {
 	now = now.Add(time.Hour)
 	if n, err := svc.WriteMinutes(t.Context(), 1); n != 1 || err != nil || len(model.Calls()) != 1 {
 		t.Fatalf("%d minutes saved with %d model calls: %v", n, len(model.Calls()), err)
+	}
+	if got, _ := writtenPositions(t, st); got[1] != (storedPosition{"s1", true}) {
+		t.Errorf("the second position is %+v, want s1, who holds the first one too", got[1])
 	}
 }

@@ -1050,6 +1050,11 @@ keeps "the first N" drops the end first wherever it sits. Prompt wording can als
 on one particular transcript (the same chunk refused every time with one wording of the figures rule, never with
 another or with the old prompt): run a changed prompt live over long, real-shaped inputs before calling it done.
 
+## A save of `minutes.json` alone is invisible to the next one (#42409)
+
+- `BaseRevision` of a knowledge-base commit is the record's number, which only a save of `meta.json` or `segments.json` moves. Two writers that each read the minutes and saved `minutes.json` alone both succeeded, and the later one dropped what the other had added (a confirmed to-do, a speaker's new name).
+- Whoever saves minutes saves `meta.json` with them. A save made from the speakers also carries the unchanged `meeting.json` at the revision it read: nothing is written, and the commit is refused when that file changed.
+
 ## "Busy" must mean a request is out, and one probe must not strand the rest (#6698)
 
 A report said Inbox triage stayed "the model is at its concurrency limit" forever after a short upstream outage,
