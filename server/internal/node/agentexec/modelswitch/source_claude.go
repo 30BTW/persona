@@ -57,11 +57,11 @@ func BuildClaudeSourceSettings(
 	}
 	ours := map[string]string{}
 	for key, value := range env {
-		var text string
-		if json.Unmarshal(value, &text) == nil {
+		if text, ok := decodeNonNullJSONString(value); ok {
 			ours[key] = text
 		}
 	}
+	adminCount = min(max(adminCount, 0), len(layers))
 	ordered := make([]map[string]string, 0, len(layers)+1)
 	ordered = append(ordered, layers[:adminCount]...)
 	ordered = append(ordered, ours)

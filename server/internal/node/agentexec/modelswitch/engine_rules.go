@@ -71,8 +71,14 @@ func EngineName(agent string) string {
 
 // AsSwitchError keeps a coded switch_* error, otherwise classifies err as unsupported.
 func AsSwitchError(err error, unsupported func(why string) error) error {
+	if err == nil {
+		return nil
+	}
 	var re *rpc.Error
 	if errors.As(err, &re) && strings.HasPrefix(re.Code, "switch_") {
+		return err
+	}
+	if unsupported == nil {
 		return err
 	}
 	return unsupported(err.Error())
@@ -103,7 +109,7 @@ type engineHistoryKey struct{}
 
 // WithEngineHistory attaches legs to ctx.
 func WithEngineHistory(ctx context.Context, legs []proto.EngineLeg) context.Context {
-	return context.WithValue(ctx, engineHistoryKey{}, legs)
+	return context.WithValue(ctx, engineHistoryKey{}, slices.Clone(legs))
 }
 
 // EngineHistoryOf returns the attached legs.
@@ -121,6 +127,9 @@ func UnconfirmedStart(err error, deliveredUnknown string) error {
 // ParkedRow reports whether a session row is a parked engine session the list
 // may leave out during a switch.
 func ParkedRow(s *proto.Session) bool {
+	if s == nil {
+		return false
+	}
 	if s.Starting {
 		ps := s.PendingSwitchValue()
 		return ps != nil && ps.Agent != ""
@@ -193,7 +202,9 @@ func JoinStretches(list []proto.Session, chains map[string][]proto.EngineLeg) ma
 		}
 		until := map[string]time.Time{}
 		for _, l := range s.EngineHistory() {
-			until[l.SessionID] = l.Until
+			if prev, ok := until[l.SessionID]; !ok || l.Until.After(prev) {
+				until[l.SessionID] = l.Until
+			}
 		}
 		for id, left := range until {
 			if j, listed := index[id]; listed && j != i && ParkedRow(&list[j]) && !list[j].UpdatedAt.After(left.Add(stretchGrace)) {

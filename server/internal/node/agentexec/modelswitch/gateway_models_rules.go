@@ -225,11 +225,11 @@ func GatewayEnvOn(v string) bool {
 // FirstPartyHost reports whether base is Anthropic's own API host, whose /v1
 // /models list Claude Code does not ask for (it is not a gateway).
 func FirstPartyHost(base string) bool {
-	u, err := url.Parse(base)
+	u, err := url.Parse(strings.TrimSpace(base))
 	if err != nil {
 		return false
 	}
-	h := strings.ToLower(u.Hostname())
+	h := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 	return h == "anthropic.com" || strings.HasSuffix(h, ".anthropic.com")
 }
 

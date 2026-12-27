@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 
@@ -26,6 +27,9 @@ const restoreReplyScan = 16 << 20
 // bytes, advancing *scanned over whole lines it has already looked at. It never
 // claims a reply for a file that cannot be read or grew past the scan bound.
 func ReplyAfter(path string, markSize int64, scanned *int64) bool {
+	if markSize < 0 {
+		return true
+	}
 	st, err := os.Stat(path)
 	if err != nil || st.Size() < markSize {
 		return true
@@ -33,7 +37,20 @@ func ReplyAfter(path string, markSize int64, scanned *int64) bool {
 	if st.Size()-markSize > restoreReplyScan {
 		return true
 	}
-	if st.Size() == *scanned {
+	off := markSize
+	if scanned != nil {
+		off = *scanned
+		if off > st.Size() {
+			return true
+		}
+		if off < markSize {
+			off = markSize
+		}
+	}
+	if st.Size() == off {
+		if scanned != nil {
+			*scanned = off
+		}
 		return false
 	}
 	f, err := os.Open(path)
@@ -41,15 +58,22 @@ func ReplyAfter(path string, markSize int64, scanned *int64) bool {
 		return true
 	}
 	defer f.Close()
-	r := bufio.NewReaderSize(io.NewSectionReader(f, *scanned, st.Size()-*scanned), 64<<10)
-	off := *scanned
+	r := bufio.NewReaderSize(io.NewSectionReader(f, off, st.Size()-off), 64<<10)
 	for {
 		line, err := r.ReadBytes('\n')
-		if err != nil { // the last line still being written: looked at again next read
-			return false
+		if err != nil {
+			if errors.Is(err, io.EOF) { // the last line still being written: looked at again next read
+				if scanned != nil {
+					*scanned = off
+				}
+				return false
+			}
+			return true
 		}
 		off += int64(len(line))
-		*scanned = off
+		if scanned != nil {
+			*scanned = off
+		}
 		if IsModelReply(line) {
 			return true
 		}

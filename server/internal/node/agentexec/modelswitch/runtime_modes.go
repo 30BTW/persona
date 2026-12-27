@@ -52,12 +52,13 @@ func RuntimeModeDecision(in RuntimeModeInput, launcher, from string) (handled bo
 	if own == "" && in.OwnKnown {
 		own = in.OwnLauncher
 	}
+	own = strings.TrimSpace(own)
 	launcher, from = strings.TrimSpace(launcher), strings.TrimSpace(from)
-	if current := firstNonEmpty(own, from); current != "" && launcher != current {
-		return true, proto.CodeLauncherIncompatible, "runtime_launcher_switch_unsupported"
-	}
 	if own != "" && from != "" && from != own {
 		return true, proto.CodeSwitchStale, fmt.Sprintf("the session runs on launcher %s now, not %s", own, from)
+	}
+	if current := firstNonEmpty(own, from); current != "" && launcher != "" && launcher != current {
+		return true, proto.CodeLauncherIncompatible, "runtime_launcher_switch_unsupported"
 	}
 	return true, "", ""
 }

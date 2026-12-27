@@ -23,13 +23,15 @@ func LegacyManagedConfigDiffers(env map[string]string, l proto.ManagedLauncher, 
 	}
 	for _, key := range []string{"NO_PROXY", "no_proxy"} {
 		if value, set := want[key]; set && env[key] != value {
-			if !mergesNoProxy(l) || mergeNoProxy(env[key], value) != env[key] {
+			if !mergesNoProxy(l) || mergeNoProxy(env[key], value) != mergeNoProxy(env[key], "") {
 				return true
 			}
 		}
 	}
 	for _, kv := range launcherEnvVars(l.Env) {
-		if got, ok := env[kv[0]]; !ok || got != want[kv[0]] {
+		wantVal, wantSet := want[kv[0]]
+		got, ok := env[kv[0]]
+		if wantSet != ok || (wantSet && got != wantVal) {
 			return true
 		}
 	}

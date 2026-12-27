@@ -20,10 +20,31 @@ func ModelCommand(model string) (string, error) {
 	return "/model " + model, nil
 }
 
+// lastModelCommandIndex finds the last occurrence of cmd in space-normalized
+// screen text where cmd ends on a token boundary, so "/model opus" never
+// matches a prefix of "/model opus[1m]" or "/model opus-4-6".
+func lastModelCommandIndex(flat, cmd string) int {
+	if cmd == "" {
+		return -1
+	}
+	search := flat
+	for {
+		i := strings.LastIndex(search, cmd)
+		if i < 0 {
+			return -1
+		}
+		end := i + len(cmd)
+		if end == len(flat) || flat[end] == ' ' {
+			return i
+		}
+		search = search[:i]
+	}
+}
+
 // ModelOutcome reads what Claude Code printed after /model <model>.
 func ModelOutcome(screen, model string) error {
 	flat := strings.Join(strings.Fields(screen), " ")
-	if i := strings.LastIndex(flat, "/model "+model); i >= 0 {
+	if i := lastModelCommandIndex(flat, "/model "+model); i >= 0 {
 		flat = flat[i:]
 	}
 	if strings.Contains(flat, "Set model to") {
@@ -72,6 +93,9 @@ func ModelRecorded(path string, offset int64, model string) (recorded, read bool
 
 // ModelRecordIn reports whether added records the switch to model as carried out.
 func ModelRecordIn(added []byte, model string) bool {
+	if strings.TrimSpace(model) == "" {
+		return false
+	}
 	i := bytes.LastIndex(added, []byte("<command-args>"+model+"</command-args>"))
 	if i < 0 {
 		return false

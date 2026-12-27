@@ -40,7 +40,13 @@ const (
 // size, whether the transcript tail was read, and whether the switch record was
 // found. The caller performs the file read and owns the mutable mode book.
 func AdvanceAwaitedDecision(a *AwaitedSwitch, now time.Time, size int64, read, recorded bool) (decision int, checked int64, pick *ModePick) {
+	if a == nil {
+		return AwaitedDrop, 0, nil
+	}
 	checked = a.Checked
+	if a.At.IsZero() || a.Offset < 0 || size < 0 || size < a.Offset || size < a.Checked {
+		return AwaitedDrop, size, nil
+	}
 	expired := now.Sub(a.At) > AwaitedModelTTL
 	if !expired {
 		if size == a.Checked {
@@ -65,7 +71,7 @@ func AdvanceAwaitedDecision(a *AwaitedSwitch, now time.Time, size int64, read, r
 // pick, the transcript model at switch time, its age, and the latest transcript
 // model-evidence time. It is pure; the caller supplies current time.
 func ShownModelDecision(pick *ModePick, fromTranscript string, now, transcriptModelAt time.Time) string {
-	if pick == nil {
+	if pick == nil || pick.At.IsZero() {
 		return fromTranscript
 	}
 	if fromTranscript != pick.From || now.Sub(pick.At) > PendingModelTTL {

@@ -20,7 +20,7 @@ func classifyModelScreen(screen, model, cmd, before string, queued, recorded boo
 		return pollPicker
 	}
 	flat := strings.Join(strings.Fields(screen), " ")
-	if queued && (screen == before || !strings.Contains(flat, cmd)) {
+	if queued && (screen == before || lastModelCommandIndex(flat, cmd) < 0) {
 		return pollContinue
 	}
 	if ModelOutcome(screen, model) == nil {

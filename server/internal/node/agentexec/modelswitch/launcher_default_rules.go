@@ -143,9 +143,9 @@ func ConfiguredClaudeModelDefault(settings ClaudeDefaultSettings, inherited map[
 	env := make(map[string]string, len(inherited)+len(settings.Env))
 	maps.Copy(env, inherited)
 	maps.Copy(env, settings.Env)
-	override := ModelArg(args)
+	override := strings.TrimSpace(ModelArg(args))
 	if override == "" {
-		override = env["ANTHROPIC_MODEL"]
+		override = strings.TrimSpace(env["ANTHROPIC_MODEL"])
 	}
 	if override != "" && override != model {
 		return models, -1 // the effective command or environment declares another default
@@ -188,7 +188,7 @@ func claudeCatalogEffortArg(args []string) string {
 		switch a := args[i]; {
 		case a == "--":
 			return effort
-		case a == "--effort" && i+1 < len(args):
+		case a == "--effort" && i+1 < len(args) && args[i+1] != "--":
 			i++
 			effort = args[i]
 		case strings.HasPrefix(a, "--effort="):

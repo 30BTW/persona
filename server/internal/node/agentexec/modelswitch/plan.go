@@ -259,6 +259,11 @@ func isExcludedAgyPrefix(pfx string) bool {
 	return pfx == "agy-remote" || pfx == "antigravity-desktop" || pfx == "desktop-agy"
 }
 
+func validAgyPrefix(pfx string) bool {
+	return pfx != "" && !isExcludedAgyPrefix(pfx) &&
+		!strings.ContainsAny(pfx, "@/\\ \t") && !strings.Contains(pfx, "..")
+}
+
 // AgySessionConversation extracts the native conversation UUID from a local
 // Antigravity session ID ("agy-<uuid>" or "<managed-profile>-<uuid>"),
 // rejecting remote and desktop runtime/session IDs.
@@ -268,8 +273,7 @@ func AgySessionConversation(id string) (string, bool) {
 	}
 	if len(id) > 37 && (id[len(id)-37] == '-' || id[len(id)-37] == '_') {
 		pfx, tail := id[:len(id)-37], id[len(id)-36:]
-		if pfx != "" && !isExcludedAgyPrefix(pfx) &&
-			!strings.ContainsAny(pfx, "@/\\ \t") && !strings.Contains(pfx, "..") && plannerUUIDRe.MatchString(tail) {
+		if validAgyPrefix(pfx) && plannerUUIDRe.MatchString(tail) {
 			return tail, true
 		}
 	}
@@ -291,14 +295,16 @@ func AgyManagedConversation(id, ownerRuntime, stateLauncher string, isManaged fu
 	if conv, ok := strings.CutPrefix(id, agyAgent+"-"); ok && plannerUUIDRe.MatchString(conv) {
 		return conv, true
 	}
-	if ownerRuntime != "" && !isExcludedAgyPrefix(ownerRuntime) {
-		if conv, ok := strings.CutPrefix(id, ownerRuntime+"-"); ok && plannerUUIDRe.MatchString(conv) {
-			return conv, true
+	if validAgyPrefix(ownerRuntime) {
+		for _, sep := range []string{"-", "_"} {
+			if conv, ok := strings.CutPrefix(id, ownerRuntime+sep); ok && plannerUUIDRe.MatchString(conv) {
+				return conv, true
+			}
 		}
 	}
 	if len(id) > 37 && (id[len(id)-37] == '-' || id[len(id)-37] == '_') {
 		pfx, tail := id[:len(id)-37], id[len(id)-36:]
-		if pfx != "" && !isExcludedAgyPrefix(pfx) && plannerUUIDRe.MatchString(tail) {
+		if validAgyPrefix(pfx) && plannerUUIDRe.MatchString(tail) {
 			if (isManaged != nil && isManaged(pfx)) ||
 				(stateLauncher != "" && (stateLauncher == agyAgent || (isManaged != nil && isManaged(stateLauncher)))) {
 				return tail, true
@@ -322,6 +328,9 @@ func AgyHandoffTranscriptSession(sessionID, conv string) string {
 
 // PickHandoffItems selects up to limit items within (after, until], oldest first.
 func PickHandoffItems(items []proto.Item, after, until time.Time, limit int) []proto.Item {
+	if limit <= 0 {
+		return nil
+	}
 	var picked []proto.Item
 	var newer time.Time
 	for i := len(items) - 1; i >= 0; i-- {

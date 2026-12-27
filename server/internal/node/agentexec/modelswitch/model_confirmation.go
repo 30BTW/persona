@@ -27,10 +27,17 @@ type queuedModel struct {
 type QueuedModel = queuedModel
 
 func (q *queuedModel) Failed(reason string) *queuedModel {
+	if q == nil {
+		return nil
+	}
 	if q.Error != "" {
 		return q
 	}
 	failed := *q
+	if q.ConfirmationOffset != nil {
+		off := *q.ConfirmationOffset
+		failed.ConfirmationOffset = &off
+	}
 	failed.Error = reason
 	return &failed
 }
@@ -140,7 +147,7 @@ func RunModelCommand(ctx context.Context, p ModelCommandPort, id, pane, model, c
 	if !recorded && !confirmed {
 		// A previous /model acknowledgement in scrollback is not evidence
 		// for a queued command that never appeared on the screen.
-		if queued != nil && (last == before || !strings.Contains(strings.Join(strings.Fields(last), " "), cmd)) {
+		if queued != nil && (last == before || lastModelCommandIndex(strings.Join(strings.Fields(last), " "), cmd) < 0) {
 			last = ""
 		}
 		if err := ModelOutcome(last, model); err != nil {
