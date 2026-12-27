@@ -65,7 +65,7 @@ import type { MenuAt } from "../../ui/menu-model";
 import { StateTally, StatusMark } from "../../ui/StatusMark";
 import { AgentRowMenu, MarkSeenDialog as MarkSeenDialogContent, NodeMenu, SpaceMenu } from "../AgentMenus";
 import { DeleteSessionDialog, RenameDialog, RenameSpaceDialog, SnoozeSessionDialog } from "../chat/SessionDialogs";
-import { collectSnoozedSessions } from "../../lib/session-snooze";
+import { collectSnoozedSessions, isSessionSnoozed } from "../../lib/session-snooze";
 import { SnoozedAgentsSection } from "./SnoozedAgentsSection";
 import { lazyDialog } from "../LazyOverlay";
 import type { LinkTargetSpace } from "../LinkTodoDialog";
@@ -1014,7 +1014,15 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   useEffect(() => {
     noteShownUnseen(needsSeen, live);
   }, [needsSeen, live]);
-  const matching = useMemo(() => matchingKeys(live, filter, mutes, effectiveHideAgentIntroduced), [live, filter, mutes, effectiveHideAgentIntroduced]);
+  const snoozeClock = useNow(30_000, live.some((s) => Boolean(s.snoozed_until)) || offline.some((s) => Boolean(s.snoozed_until)));
+  const snoozedLiveKeys = useMemo(() => {
+    const nowMs = Date.now();
+    const keys = new Set<string>();
+    for (const s of live) if (isSessionSnoozed(s, nowMs)) keys.add(agentKey(s));
+    return keys;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- snoozeClock refreshes expiry boundaries
+  }, [live, snoozeClock]);
+  const matching = useMemo(() => matchingKeys(live, filter, mutes, effectiveHideAgentIntroduced), [live, filter, mutes, effectiveHideAgentIntroduced, snoozeClock]);
   const seeded = useRef<number>(null);
   const lastHiddenMode = useRef(effectiveHideAgentIntroduced);
   useLayoutEffect(() => {
@@ -1026,8 +1034,8 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       return;
     }
     lastHiddenMode.current = effectiveHideAgentIntroduced;
-    if (filter !== "all") setKept((cur) => extendKept(cur, matching));
-  }, [loaded, filter, matching, visit.generation, effectiveHideAgentIntroduced]);
+    if (filter !== "all") setKept((cur) => extendKept(cur, matching, snoozedLiveKeys));
+  }, [loaded, filter, matching, snoozedLiveKeys, visit.generation, effectiveHideAgentIntroduced]);
   const filtered = filter !== "all" || dimActive;
   const sidebarTerminals = useSidebarTerminals();
   const wantsShells = sidebarTerminals && !activeOnly && !chatList && filter === "all" && (shownGrouping === "machine" || shownGrouping === "space");
@@ -1045,10 +1053,9 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
     }
     return Object.keys(out).length ? out : undefined;
   }, [wantsShells, machines, panes, dimFilters.machines, dimFilters.query]);
-  const { needs, unread, working, bg_waiting, feishu, terminal, agent_introduced_unread: legacyAgentIntroducedUnread = 0 } = useMemo(() => filterCounts(live, mutes, effectiveHideAgentIntroduced), [live, mutes, effectiveHideAgentIntroduced]);
+  const { needs, unread, working, bg_waiting, feishu, terminal, agent_introduced_unread: legacyAgentIntroducedUnread = 0 } = useMemo(() => filterCounts(live, mutes, effectiveHideAgentIntroduced), [live, mutes, effectiveHideAgentIntroduced, snoozeClock]);
   const filterTotals = useMemo(() => ({ needs, unread, working, bg_waiting, feishu, terminal, agent_introduced_unread: legacyAgentIntroducedUnread }), [needs, unread, working, bg_waiting, feishu, terminal, legacyAgentIntroducedUnread]);
-  const shown = useMemo(() => applyFilter(live, filter, mutes, kept, effectiveHideAgentIntroduced), [live, filter, mutes, kept, effectiveHideAgentIntroduced]);
-  const snoozeClock = useNow(30_000, live.some((s) => Boolean(s.snoozed_until)) || offline.some((s) => Boolean(s.snoozed_until)));
+  const shown = useMemo(() => applyFilter(live, filter, mutes, kept, effectiveHideAgentIntroduced), [live, filter, mutes, kept, effectiveHideAgentIntroduced, snoozeClock]);
   const { snoozed: snoozedAgents, snoozedKeys: snoozedKeySet } = useMemo(
     () => collectSnoozedSessions(shown, offline, filter, agentKey, Date.now()),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- snoozeClock refreshes expiry boundaries

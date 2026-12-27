@@ -51,18 +51,28 @@ export function filterState(f: AgentFilter): AgentState | undefined {
   return AGENT_FILTERS.find((x) => x.key === f)?.state;
 }
 
-/** A muted agent that is working or finished unread is not counted or listed under "Unread" / "Working" (it sits under "Muted");
- * one that needs you still is, the same as the list's order. */
-export function matchesFilter(s: Session, f: AgentFilter, mutes: AgentMutes, hideAgentIntroducedUnread = false): boolean {
+function matchesFilterWithMute(
+  s: Session,
+  f: AgentFilter,
+  mutedOf: (row: Session) => boolean,
+  hideAgentIntroducedUnread: boolean,
+  nowMs: number,
+): boolean {
   if (f === "terminal") return sessionSource(s) === "terminal" && activityOf(s) !== "offline";
   if (f === "feishu") return sessionSource(s) === "feishu";
   const state = filterState(f);
   if (!state) return true;
-  if (isSessionSnoozed(s)) return false;
+  if (isSessionSnoozed(s, nowMs)) return false;
   if (state === "working" && backgroundWaiting(s) !== (f === "bg_waiting")) return false;
   if (f === "needs" && s.view) return s.view.counted === true;
   if (f === "unread" && hideAgentIntroducedUnread && quietUnread(s)) return false;
-  return activityOf(s) === state && (state === "needs_you" || !isMuted(s, mutes));
+  return activityOf(s) === state && (state === "needs_you" || !mutedOf(s));
+}
+
+/** A muted agent that is working or finished unread is not counted or listed under "Unread" / "Working" (it sits under "Muted");
+ * one that needs you still is, the same as the list's order. */
+export function matchesFilter(s: Session, f: AgentFilter, mutes: AgentMutes, hideAgentIntroducedUnread = false, nowMs = Date.now()): boolean {
+  return matchesFilterWithMute(s, f, (row) => isMuted(row, mutes), hideAgentIntroducedUnread, nowMs);
 }
 
 export type FilterCounts = Record<Exclude<AgentFilter, "all">, number> & { agent_introduced_unread?: number };
@@ -76,13 +86,13 @@ function muteLookup(m: AgentMutes) {
   };
 }
 
-export function filterCounts(sessions: readonly Session[], mutes: AgentMutes, hideAgentIntroducedUnread = false): FilterCounts {
+export function filterCounts(sessions: readonly Session[], mutes: AgentMutes, hideAgentIntroducedUnread = false, nowMs = Date.now()): FilterCounts {
   const out: FilterCounts = { needs: 0, unread: 0, working: 0, bg_waiting: 0, feishu: 0, terminal: 0, agent_introduced_unread: 0 };
   const mutedOf = muteLookup(mutes);
   for (const s of sessions) {
     const act = activityOf(s), src = sessionSource(s);
     if (src === "feishu") out.feishu++; else if (src === "terminal" && act !== "offline") out.terminal++;
-    if (isSessionSnoozed(s)) continue;
+    if (isSessionSnoozed(s, nowMs)) continue;
     if (s.view ? s.view.counted === true : act === "needs_you") out.needs++;
     if (act === "unread" && !mutedOf(s)) {
       const ai = quietUnread(s);
@@ -102,29 +112,42 @@ export function shownFilters(selection: AgentFilter, counts: FilterCounts): Agen
   return AGENT_FILTERS.map((f) => f.key).filter((k) => k === "all" || (k === selection && k !== "feishu") || (k !== "terminal" && (counts[k] > 0 || (k === "unread" && (counts.agent_introduced_unread ?? 0) > 0))));
 }
 
-/** The tab filter tracks current membership. Other filters can also retain rows shown earlier in the visit. */
-export function applyFilter(sessions: Session[], f: AgentFilter, mutes: AgentMutes, kept: ReadonlySet<string>, hideAgentIntroducedUnread = false): Session[] {
+/** The tab filter tracks current membership. Other filters can also retain rows shown earlier in the visit,
+ *  except actively snoozed sessions under state filters (which leave active filtered views immediately). */
+export function applyFilter(sessions: Session[], f: AgentFilter, mutes: AgentMutes, kept: ReadonlySet<string>, hideAgentIntroducedUnread = false, nowMs = Date.now()): Session[] {
   if (f === "all") return sessions;
-  return sessions.filter((s) => matchesFilter(s, f, mutes, hideAgentIntroducedUnread) || (f !== "terminal" && kept.has(agentKey(s))));
+  const mutedOf = muteLookup(mutes);
+  const stateFilter = Boolean(filterState(f));
+  return sessions.filter((s) => {
+    if (stateFilter && isSessionSnoozed(s, nowMs)) return false;
+    return matchesFilterWithMute(s, f, mutedOf, hideAgentIntroducedUnread, nowMs) || (f !== "terminal" && kept.has(agentKey(s)));
+  });
 }
 
 /** What a filter matches now, by key (what `kept` starts from when it is chosen). */
-export function matchingKeys(sessions: Session[], f: AgentFilter, mutes: AgentMutes, hideAgentIntroducedUnread = false): Set<string> {
+export function matchingKeys(sessions: Session[], f: AgentFilter, mutes: AgentMutes, hideAgentIntroducedUnread = false, nowMs = Date.now()): Set<string> {
   const keys = new Set<string>();
   if (f === "all") return keys;
-  const mutedOf = muteLookup(mutes), st = filterState(f);
+  const mutedOf = muteLookup(mutes);
   for (const s of sessions) {
-    const ok = f === "terminal" ? sessionSource(s) === "terminal" && activityOf(s) !== "offline" : f === "feishu" ? sessionSource(s) === "feishu" : f === "bg_waiting" ? backgroundWaiting(s) && !mutedOf(s) : f === "working" ? activityOf(s) === "working" && !backgroundWaiting(s) && !mutedOf(s) : f === "needs" && s.view ? s.view.counted === true : !(f === "unread" && hideAgentIntroducedUnread && quietUnread(s)) && activityOf(s) === st && (st === "needs_you" || !mutedOf(s));
-    if (ok) keys.add(agentKey(s));
+    if (matchesFilterWithMute(s, f, mutedOf, hideAgentIntroducedUnread, nowMs)) keys.add(agentKey(s));
   }
   return keys;
 }
 
-/** Takes in newly matching keys while the filter stays chosen (#12585, iOS onChange(of: matching)); same set when unchanged. */
-export function extendKept(kept: ReadonlySet<string>, matching: ReadonlySet<string>): ReadonlySet<string> {
+/** Takes in newly matching keys while the filter stays chosen (#12585, iOS onChange(of: matching)), optionally dropping
+ *  keys that were explicitly suppressed (such as newly snoozed sessions); same set when unchanged. */
+export function extendKept(kept: ReadonlySet<string>, matching: ReadonlySet<string>, exclude?: ReadonlySet<string>): ReadonlySet<string> {
   let next: Set<string> | undefined;
+  if (exclude?.size) {
+    for (const key of exclude) {
+      if (kept.has(key)) (next ??= new Set(kept)).delete(key);
+    }
+  }
   for (const key of matching) {
-    if (!kept.has(key)) (next ??= new Set(kept)).add(key);
+    if (exclude?.has(key)) continue;
+    const target = next ?? kept;
+    if (!target.has(key)) (next ??= new Set(kept)).add(key);
   }
   return next ?? kept;
 }

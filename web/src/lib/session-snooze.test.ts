@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { filterCounts, matchesFilter } from "./agent-filter";
+import { applyFilter, extendKept, filterCounts, matchesFilter, matchingKeys } from "./agent-filter";
 import { formatSnoozeWakeTime, isSessionSnoozed, snoozePresetUntil, toDateTimeLocalValue } from "./session-snooze";
 import type { Session } from "./types";
 
@@ -62,5 +62,66 @@ describe("session-snooze helpers", () => {
     expect(matchesFilter(snoozedUnread, "unread", mutes)).toBe(false);
     expect(matchesFilter(activeUnread, "unread", mutes)).toBe(true);
     expect(matchesFilter(snoozedUnread, "all", mutes)).toBe(true);
+  });
+
+  it("never seeds snoozed sessions into kept on filter selection or reload restore across state filters", () => {
+    const now = Date.parse("2026-12-27T10:00:00Z");
+    const future = "2026-12-27T12:00:00Z";
+    const mutes = { spaces: [], sessions: [] };
+    const rows = [
+      makeSession({ session_id: "u-active", state: "unread" }),
+      makeSession({ session_id: "u-snoozed", state: "unread", snoozed_until: future }),
+      makeSession({ session_id: "n-active", state: "needs_you", view: { phase: "needs_you", counted: true, rank: 1 } }),
+      makeSession({ session_id: "n-snoozed", state: "needs_you", view: { phase: "needs_you", counted: true, rank: 1 }, snoozed_until: future }),
+      makeSession({ session_id: "w-active", state: "working", status: "working" }),
+      makeSession({ session_id: "w-snoozed", state: "working", status: "working", snoozed_until: future }),
+      makeSession({ session_id: "bg-active", state: "working", status: "working", background_waiting: true }),
+      makeSession({ session_id: "bg-snoozed", state: "working", status: "working", background_waiting: true, snoozed_until: future }),
+    ];
+
+    for (const [filter, want] of [
+      ["unread", ["u-active"]],
+      ["needs", ["n-active"]],
+      ["working", ["w-active"]],
+      ["bg_waiting", ["bg-active"]],
+    ] as const) {
+      const seeded = matchingKeys(rows, filter, mutes, false, now);
+      expect([...seeded]).toEqual(want.map((id) => `mac/${id}`));
+      expect(applyFilter(rows, filter, mutes, seeded, false, now).map((s) => s.session_id)).toEqual(want);
+    }
+  });
+
+  it("removes a kept session from active state filters as soon as it becomes snoozed and prunes it on extendKept", () => {
+    const now = Date.parse("2026-12-27T10:00:00Z");
+    const future = "2026-12-27T12:00:00Z";
+    const mutes = { spaces: [], sessions: [] };
+
+    // User opens the Unread filter: both u1 and u2 are seeded into kept.
+    const before = [
+      makeSession({ session_id: "u1", state: "unread" }),
+      makeSession({ session_id: "u2", state: "unread" }),
+    ];
+    const kept = matchingKeys(before, "unread", mutes, false, now);
+    expect([...kept]).toEqual(["mac/u1", "mac/u2"]);
+
+    // u1 becomes snoozed while u2 becomes idle (already opened/seen) and u3 arrives unread.
+    const after = [
+      makeSession({ session_id: "u1", state: "unread", snoozed_until: future }),
+      makeSession({ session_id: "u2", state: "idle" }),
+      makeSession({ session_id: "u3", state: "unread" }),
+    ];
+
+    // Even before kept is updated, applyFilter suppresses u1 immediately while retaining seen u2.
+    expect(applyFilter(after, "unread", mutes, kept, false, now).map((s) => s.session_id)).toEqual(["u2", "u3"]);
+
+    // extendKept prunes newly snoozed keys and admits newly matching u3 without re-adding u1.
+    const matchingAfter = matchingKeys(after, "unread", mutes, false, now);
+    const nextKept = extendKept(kept, matchingAfter, new Set(["mac/u1"]));
+    expect([...nextKept].sort()).toEqual(["mac/u2", "mac/u3"]);
+    expect(applyFilter(after, "unread", mutes, nextKept, false, now).map((s) => s.session_id)).toEqual(["u2", "u3"]);
+
+    // Once snooze expires, u1 matches again naturally.
+    const afterExpiry = Date.parse("2026-12-27T12:00:01Z");
+    expect([...matchingKeys(after, "unread", mutes, false, afterExpiry)].sort()).toEqual(["mac/u1", "mac/u3"]);
   });
 });
