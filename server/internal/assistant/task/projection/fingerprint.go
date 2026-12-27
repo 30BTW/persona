@@ -140,7 +140,8 @@ func historyClass(views todoview.RevisionViews) todoview.Class {
 
 // SnapshotClasses uses the same history boundary as the push tracker.
 func SnapshotClasses(facts []todoview.Facts, views []assistantwire.TodoSummary, historical func(int) bool) todoview.RevisionViews {
-	var active, cold todoview.RevisionViews
+	active := todoview.RevisionViews{} // never nil: the tracker hashes an empty list as [], not null
+	var cold todoview.RevisionViews
 	for i, f := range facts {
 		if historical(i) {
 			cold.Add(f.ID, todoview.ClassOf(views[i]))
