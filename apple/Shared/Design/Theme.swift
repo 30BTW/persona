@@ -474,10 +474,16 @@ nonisolated enum Theme {
             }
         }
 
+        /// SF's own line height is about 1.19 × the size; line spacing adds the rest.
+        var extraLeading: CGFloat { max(0, lineHeight - 1.19) * size }
+
         /// Size-tuned letter spacing in `em` (Issue #41211, the same scale as Android and Harmony): display and title
         /// tighten progressively, body prose stays nearly neutral, small captions and labels open slightly, and
         /// monospaced code resets to zero so it never inherits prose tracking. `trackingPoints(textScale:)` turns the
         /// ratio into points at the reader's Dynamic Type size.
+        ///
+        /// Kept after `extraLeading` so the token generator's line-height slice (`lineHeight` … `extraLeading`) never
+        /// reads these cases as line heights (Issue #43472 follow-up).
         var tracking: CGFloat {
             switch self {
             case .display: -0.025
@@ -495,9 +501,6 @@ nonisolated enum Theme {
         /// multiplied by the level's size and the scale, so the spacing keeps its proportions at every Dynamic Type
         /// size, including the accessibility sizes.
         func trackingPoints(textScale scale: CGFloat = 1) -> CGFloat { tracking * size * scale }
-
-        /// SF's own line height is about 1.19 × the size; line spacing adds the rest.
-        var extraLeading: CGFloat { max(0, lineHeight - 1.19) * size }
     }
 
     /// How faint something is drawn that can't be acted on for now: rows that can't be picked while selecting (the

@@ -10,6 +10,18 @@ enum MarkdownProse {
     /// cap is a no-op there.
     static let measure: CGFloat = 680
 
+    // Precompiled once: `capsMeasure` runs on every paragraph/heading redraw (P4, docs/apple/performance.md), so none
+    // of these may be rebuilt per call. A nil expression fails closed (the block is not capped).
+    private static let fenceRegex = try? NSRegularExpression(pattern: "(?m)^[ \\t]{0,3}(`{3,}|~{3,})")
+    private static let tableRegex = try? NSRegularExpression(
+        pattern: "(?m)^[ \\t]*\\|?[ \\t]*:?-{2,}:?[ \\t]*(\\|[ \\t]*:?-{2,}:?[ \\t]*)*\\|?[ \\t]*$"
+    )
+    private static let rawHTMLImageRegex = try? NSRegularExpression(pattern: "<img\\b")
+    private static let inlineCodeRegex = try? NSRegularExpression(pattern: "`[^`\\n]*`")
+    private static let contentImageRegex = try? NSRegularExpression(
+        pattern: #"!\[[^\]]*\](?:[ \t]*\((?<inline>[^)]*)\)|[ \t]*\[(?<reference>[^\]]*)\])?"#
+    )
+
     /// Whether a block drawn through the paragraph/heading theme should wrap at `measure`.
     ///
     /// Plain prose, headings and lists/quotes cap. Fenced code and GFM tables are separate full-width block styles,
@@ -18,36 +30,36 @@ enum MarkdownProse {
     /// images produced by `MathMarkdown` and render at body size, so they count as prose (the Android #43111 boundary).
     static func capsMeasure(_ markdown: String) -> Bool {
         // Structural blocks are read from the raw text first: stripping inline code would eat a fence's backticks.
-        if hasFence(markdown) || hasTableDelimiter(markdown) || hasRawHTMLImage(markdown) { return false }
-        return !containsContentImage(stripInlineCode(markdown))
+        if hasFence(markdown) || hasTableDelimiter(markdown) { return false }
+        // Inline code spans are prose examples (`<img src=x>`, `![a](b.png)`), so strip them before the image checks.
+        let prose = stripInlineCode(markdown)
+        if hasRawHTMLImage(prose) || containsContentImage(prose) { return false }
+        return true
     }
 
     /// Remove inline code spans so an example like `` `![diagram](x.png)` `` does not look like an image block.
     private static func stripInlineCode(_ markdown: String) -> String {
-        guard let re = try? NSRegularExpression(pattern: "`[^`\\n]*`") else { return markdown }
-        let range = NSRange(markdown.startIndex..., in: markdown)
-        return re.stringByReplacingMatches(in: markdown, range: range, withTemplate: "")
+        guard let re = inlineCodeRegex else { return markdown }
+        return re.stringByReplacingMatches(in: markdown, range: NSRange(markdown.startIndex..., in: markdown), withTemplate: "")
     }
 
     private static func hasFence(_ markdown: String) -> Bool {
-        matches(markdown, pattern: "(?m)^[ \\t]{0,3}(`{3,}|~{3,})")
+        hasMatch(markdown, fenceRegex)
     }
 
     /// A GFM delimiter row (`| --- | --- |`). A bare `---` thematic break is not a table.
     private static func hasTableDelimiter(_ markdown: String) -> Bool {
         guard markdown.contains("|") else { return false }
-        return matches(markdown, pattern: "(?m)^[ \\t]*\\|?[ \\t]*:?-{2,}:?[ \\t]*(\\|[ \\t]*:?-{2,}:?[ \\t]*)*\\|?[ \\t]*$")
+        return hasMatch(markdown, tableRegex)
     }
 
     private static func hasRawHTMLImage(_ markdown: String) -> Bool {
-        matches(markdown, pattern: "<img\\b")
+        hasMatch(markdown, rawHTMLImageRegex)
     }
 
     /// Every Markdown image in the text; a single non-formula image makes the block full-width.
     private static func containsContentImage(_ markdown: String) -> Bool {
-        guard let re = try? NSRegularExpression(
-            pattern: #"!\[[^\]]*\](?:[ \t]*\((?<inline>[^)]*)\)|[ \t]*\[(?<reference>[^\]]*)\])?"#
-        ) else { return true }
+        guard let re = contentImageRegex else { return true }
         let ns = markdown as NSString
         let range = NSRange(location: 0, length: ns.length)
         for match in re.matches(in: markdown, range: range) {
@@ -84,9 +96,10 @@ enum MarkdownProse {
         return !tex.isEmpty
     }
 
-    private static func matches(_ markdown: String, pattern: String) -> Bool {
-        guard let re = try? NSRegularExpression(pattern: pattern) else { return true }
-        return re.firstMatch(in: markdown, range: NSRange(markdown.startIndex..., in: markdown)) != nil
+    /// Whether `regex` matches anywhere in `markdown`; a regex that failed to build fails closed (not capped).
+    private static func hasMatch(_ markdown: String, _ regex: NSRegularExpression?) -> Bool {
+        guard let regex else { return true }
+        return regex.firstMatch(in: markdown, range: NSRange(markdown.startIndex..., in: markdown)) != nil
     }
 }
 
@@ -94,9 +107,17 @@ enum MarkdownProse {
 /// through `MarkdownProse.capsMeasure(_:)`.
 struct MarkdownMeasureModifier: ViewModifier {
     let markdown: String
+    /// The measure decision is derived once for this block value in `init`; `body` only branches, so a redraw never
+    /// rescans the Markdown or rebuilds an expression (P4).
+    private let shouldCap: Bool
+
+    init(markdown: String) {
+        self.markdown = markdown
+        self.shouldCap = MarkdownProse.capsMeasure(markdown)
+    }
 
     func body(content: Content) -> some View {
-        if MarkdownProse.capsMeasure(markdown) {
+        if shouldCap {
             MaxWidthLayout(max: MarkdownProse.measure) { content }
         } else {
             content

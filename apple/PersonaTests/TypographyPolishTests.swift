@@ -115,6 +115,26 @@ struct TypographyPolishTests {
         #expect(!MarkdownProse.capsMeasure("Text \(tex) then ![img](img.png) inline."))
     }
 
+    @Test func rawHTMLImageInsideInlineCodeIsProse() {
+        // An `<img>` example written inside an inline code span is code text, not a real image block, so the paragraph
+        // keeps the 680 pt measure (Issue #43472 follow-up).
+        #expect(MarkdownProse.capsMeasure("Use the literal `<img src=\"x\">` in a sentence."))
+        #expect(MarkdownProse.capsMeasure("Example `<img src=x>` and more prose."))
+        // A real HTML image outside a code span still opts out of the cap and stays full width.
+        #expect(!MarkdownProse.capsMeasure("<img src=\"diagram.png\"/>"))
+    }
+
+    @Test func measureModifierCachesDecisionWhenBuilt() {
+        // The modifier derives `shouldCap` once in `init`; `body` only branches (no scan or regex compile per redraw).
+        func cached(_ markdown: String) -> Bool {
+            let modifier = MarkdownMeasureModifier(markdown: markdown)
+            return Mirror(reflecting: modifier).children.first { $0.label == "shouldCap" }?.value as? Bool ?? false
+        }
+        #expect(cached("A plain paragraph of prose."))
+        #expect(!cached("<img src=\"diagram.png\"/>"))
+        #expect(!cached("```swift\nlet x = 1\n```"))
+    }
+
     // MARK: - Markdown tracking style scales with the resolved font size
 
     @Test func markdownTrackingStyleCarriesPointsAndResetsCode() {

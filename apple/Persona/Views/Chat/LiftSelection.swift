@@ -1236,6 +1236,18 @@ enum ReplyText {
 
         var size: CGFloat { body.pointSize }
 
+        /// The Dynamic Type scale the lifted words are drawn at (`LiftUITextView` overrides its trait with
+        /// `WindowTextSize.readingCategory`), so the selection overlay tracks the chat's own `Theme.Level` spacing.
+        var textScale: CGFloat {
+            Theme.textScale(DynamicTypeSize(traits.preferredContentSizeCategory) ?? .large)
+        }
+
+        /// Letter spacing in points for a level at this trait size. Monospace code passes `.code`, whose tracking is
+        /// zero, matching the Markdown `.code` style that resets `MarkdownTracking`.
+        func tracking(_ level: Theme.Level) -> CGFloat {
+            level.trackingPoints(textScale: textScale)
+        }
+
         /// The size of a reply's words in the chat at these traits: MarkdownUI scales the theme's size as `@ScaledMetric`
         /// relative to body does (`UIFontMetrics`), and draws it at a whole point. That is not the body text style's
         /// size past the default: 22 pt where body is 23 at xxxLarge, 48 where it is 53 at AX5. A text view in the body
@@ -1274,7 +1286,14 @@ enum ReplyText {
     static func plain(_ text: String, look: Look) -> NSAttributedString {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = look.size * ReplyMetrics.lineSpacing
-        let out = NSMutableAttributedString(string: text, attributes: [.font: look.body, .foregroundColor: look.color, .paragraphStyle: style])
+        // Mirror the bubble's `.lineHeight(.body)` tracking (`Theme.Level.body`): without `.kern` the selection
+        // highlight, handles and caret drift from the visible glyphs on long lines (Issue #43472 follow-up).
+        let out = NSMutableAttributedString(string: text, attributes: [
+            .font: look.body,
+            .foregroundColor: look.color,
+            .paragraphStyle: style,
+            .kern: look.tracking(.body),
+        ])
         copyNoIcons(out)
         return out
     }
@@ -1539,7 +1558,10 @@ enum ReplyText {
                     let font: UIFont = level == 1 ? look.weight(look.body.withSize(ReplyMetrics.points(ReplyMetrics.heading1.size, of: look.size)), .bold)
                         : level <= 3 ? look.weight(look.body, .semibold)
                         : look.weight(look.body.withSize(ReplyMetrics.points(ReplyMetrics.heading4.size, of: look.size)), .semibold)
-                    add(inline(title, font: font, color: level > 3 ? look.secondaryInk : nil), in: blocks.count - 1)
+                    // The visible Markdown theme tracks H1 as title, H2/H3 as heading and H4–H6 as secondary.
+                    let headingLevel: Theme.Level = level == 1 ? .title : (level <= 3 ? .heading : .secondary)
+                    add(inline(title, font: font, color: level > 3 ? look.secondaryInk : nil, tracking: headingLevel),
+                        in: blocks.count - 1)
                     open = nil
                     levels = []
                     continue
@@ -1633,7 +1655,7 @@ enum ReplyText {
         }
 
         private func code(_ text: String, _ block: ReplyBlock) {
-            let attrs: [NSAttributedString.Key: Any] = [.font: look.code, .foregroundColor: look.color, .replyBlock: block]
+            let attrs: [NSAttributedString.Key: Any] = [.font: look.code, .foregroundColor: look.color, .replyBlock: block, .kern: 0]
             add(NSAttributedString(string: text, attributes: attrs), in: blocks.count - 1) { s in
                 s.lineSpacing = self.look.code.pointSize * ReplyMetrics.codeLineSpacing
                 s.lineBreakMode = .byClipping // the chat's code scrolls sideways, its lines whole
@@ -1779,11 +1801,11 @@ enum ReplyText {
         /// Bold, italics, inline code, strikethrough and links of one line; formulas as written. A block's mark at its end
         /// (Original and Translation) is the space the chat draws there, which copies as nothing: the block's translation
         /// comes on the next line.
-        func inline(_ line: String, font: UIFont, color: UIColor? = nil) -> NSMutableAttributedString {
+        func inline(_ line: String, font: UIFont, color: UIColor? = nil, tracking level: Theme.Level = .body) -> NSMutableAttributedString {
             let color = color ?? look.color
             let ns = line as NSString
             if let m = Self.slotMark.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
-                let out = inline(ns.substring(to: m.range.location), font: font, color: color)
+                let out = inline(ns.substring(to: m.range.location), font: font, color: color, tracking: level)
                 out.append(NSAttributedString(string: " ", attributes: [.font: font, .foregroundColor: color, .replySource: ""]))
                 return out
             }
@@ -1794,25 +1816,32 @@ enum ReplyText {
                 let span = ns.substring(with: m.range)
                 at = m.range.location + m.range.length
                 if span.hasPrefix("`") { pending += span; continue }
-                out.append(markdown(pending, font: font, color: color))
+                out.append(markdown(pending, font: font, color: color, tracking: level))
                 pending = ""
-                out.append(NSAttributedString(string: span, attributes: [.font: font, .foregroundColor: color]))
+                out.append(NSAttributedString(string: span, attributes: [
+                    .font: font, .foregroundColor: color, .kern: look.tracking(level),
+                ]))
             }
             pending += ns.substring(from: at)
-            out.append(markdown(pending, font: font, color: color))
+            out.append(markdown(pending, font: font, color: color, tracking: level))
             return out
         }
 
-        private func markdown(_ text: String, font: UIFont, color: UIColor) -> NSAttributedString {
+        private func markdown(_ text: String, font: UIFont, color: UIColor, tracking level: Theme.Level) -> NSAttributedString {
             guard !text.isEmpty else { return NSAttributedString() }
             guard let parsed = try? AttributedString(markdown: SingleTildeEscape.apply(text), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else {
-                return NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
+                return NSAttributedString(string: text, attributes: [
+                    .font: font, .foregroundColor: color, .kern: look.tracking(level),
+                ])
             }
             let out = NSMutableAttributedString()
             for run in parsed.runs {
                 let intent = run.inlinePresentationIntent ?? []
                 var f = font
                 var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: color]
+                // Monospace inline code resets tracking to zero, as the Markdown `.code` style does; prose runs keep
+                // the heading/body level's points so selection geometry matches the visible `.tracking` glyphs.
+                attrs[.kern] = intent.contains(.code) ? 0 : look.tracking(level)
                 if intent.contains(.code) {
                     f = look.inlineCode.withSize(ReplyMetrics.points(ReplyMetrics.inlineCode, of: font.pointSize))
                     if color == look.color { attrs[.foregroundColor] = look.codeInk } // words in an ink of their own keep it

@@ -17,6 +17,17 @@ struct ReplyTextTests {
         s.attribute(.paragraphStyle, at: (s.string as NSString).range(of: word).location, effectiveRange: nil) as? NSParagraphStyle
     }
 
+    /// The `.kern` value at the first character of `word` (selection geometry mirrors the visible `.tracking`).
+    private func kern(_ s: NSAttributedString, at word: String) -> CGFloat {
+        let range = (s.string as NSString).range(of: word)
+        guard range.location != NSNotFound else { return .nan }
+        return (s.attribute(.kern, at: range.location, effectiveRange: nil) as? NSNumber)?.doubleValue ?? 0
+    }
+
+    private func points(_ level: Theme.Level, _ look: ReplyText.Look) -> CGFloat {
+        level.trackingPoints(textScale: look.textScale)
+    }
+
     @Test func inlineMarksGoTheirLookStays() {
         let s = reply("今天有 **3 件事**，跑 `swift test`，看 [PR](https://example.com/pr/42)。")
         #expect(s.string == "今天有 3 件事，跑 swift test，看 PR。")
@@ -387,5 +398,42 @@ struct ReplyTextTests {
         // An agent's words between its steps are smaller.
         let quiet = ReplyText.Look(.reply(quiet: true), traits: UITraitCollection(preferredContentSizeCategory: .large))
         #expect(quiet.size < look.size)
+    }
+
+    /// Your own bubble's plain text carries the body tracking in `.kern`, matching `.lineHeight(.body)` on screen, so
+    /// the selection overlay's highlight and caret do not drift on long lines (Issue #43472 follow-up).
+    @Test func plainMessageMirrorsBodyKern() {
+        let mine = ReplyText.Look(.plain(.primary), traits: UITraitCollection(preferredContentSizeCategory: .large))
+        let s = ReplyText.plain("今天的进度", look: mine)
+        #expect(kern(s, at: "今") == points(.body, mine))
+        #expect(abs(kern(s, at: "今") - (-0.17)) < 0.0001) // body -0.01 em × 17 pt at the default size
+    }
+
+    /// Every Markdown prose run gets its heading/body level's `.kern`, while inline and fenced code reset to zero,
+    /// exactly like the visible Markdown tracking styles.
+    @Test func markdownRunsMirrorLevelKernAndCodeResets() {
+        let body = points(.body, look)
+        #expect(kern(reply("正文 prose"), at: "正") == body)
+
+        #expect(kern(reply("# 标题一"), at: "标") == points(.title, look))
+        #expect(kern(reply("## 标题二"), at: "标") == points(.heading, look))
+        #expect(kern(reply("### 标题三"), at: "标") == points(.heading, look))
+        #expect(kern(reply("#### 标题四"), at: "标") == points(.secondary, look))
+
+        let inline = reply("前文 `code` 后文")
+        #expect(kern(inline, at: "前") == body)
+        #expect(kern(inline, at: "code") == 0)
+
+        let block = reply("```swift\nlet x = 1\n```")
+        #expect(kern(block, at: "x") == 0)
+    }
+
+    /// The kern scales with the reading trait's Dynamic Type size, the same factor the visible tracking uses.
+    @Test func kernScalesWithContentSize() {
+        let ax = ReplyText.Look(.reply(quiet: false), traits: UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge))
+        let s = ReplyText.attributed("正文", look: ax, width: 360)
+        let expected = Theme.Level.body.trackingPoints(textScale: Theme.textScale(.accessibility5))
+        #expect(kern(s, at: "正") == expected)
+        #expect(expected < -0.17) // the negative tracking grows in magnitude with the font
     }
 }
