@@ -76,10 +76,11 @@ type regexGuardFile struct {
 // regexGuardPkgIndex holds package-wide constant values and sync.Once typed
 // declarations resolved from every non-test file in one package directory.
 type regexGuardPkgIndex struct {
-	constRaw   map[string]ast.Expr
-	consts     map[string]string
-	onceVars   map[string]bool
-	onceFields map[string]bool
+	constRaw      map[string]ast.Expr
+	consts        map[string]string
+	onceVars      map[string]bool
+	onceFields    map[string]bool
+	lazyReWrapper bool
 }
 
 type regexGuardScopeEntry struct {
@@ -108,6 +109,9 @@ type regexGuardAnalyzer struct {
 	findings    []regexGuardFinding
 	scopes      []map[string]regexGuardScopeEntry
 	onceObjects map[*ast.Object]bool
+	// onceClosureDepth counts nested sync.Once.Do closures currently being
+	// traversed, so the canonical lazyre wrapper sink can be recognized.
+	onceClosureDepth int
 }
 
 // regexGuardMustCompileFuncs are the panicking package-level compilers.
@@ -344,6 +348,9 @@ func regexGuardBuildPkgIndex(files []*regexGuardFile) *regexGuardPkgIndex {
 		}
 	}
 
+	// The canonical lazy regexp wrapper (server/internal/lazyre and its
+	// verbatim extension copies) compiles its constructor's src once.
+	idx.lazyReWrapper = regexGuardDetectLazyReWrapper(files)
 	for {
 		progress := false
 		for name, expr := range idx.constRaw {
@@ -360,6 +367,116 @@ func regexGuardBuildPkgIndex(files []*regexGuardFile) *regexGuardPkgIndex {
 		}
 	}
 	return idx
+}
+
+// regexGuardDetectLazyReWrapper reports whether the package implements the
+// platform's canonical lazy regexp wrapper: a package-level New(src string)
+// constructor returns a pointer to a struct carrying the pattern in a src
+// field and a sync.Once, and a Regexp method compiles that src inside once.Do.
+// server/internal/lazyre defines it and extension copies are ported verbatim
+// (extensions/<id>/internal/lazyre); package-level lazyre.New("literal") is
+// the sanctioned replacement for regexp.MustCompile at package scope.
+func regexGuardDetectLazyReWrapper(files []*regexGuardFile) bool {
+	hasConstructor := false
+	hasOnceCompile := false
+	for _, pf := range files {
+		for _, decl := range pf.file.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			if fd.Recv == nil && fd.Name != nil && fd.Name.Name == "New" &&
+				regexGuardLazyReNewSignature(fd) {
+				hasConstructor = true
+			}
+			if regexGuardLazyReMethodCompilesSrc(fd, pf.imp) {
+				hasOnceCompile = true
+			}
+		}
+	}
+	return hasConstructor && hasOnceCompile
+}
+
+// regexGuardLazyReNewSignature checks the wrapper constructor shape
+// func New(src string) *T.
+func regexGuardLazyReNewSignature(fd *ast.FuncDecl) bool {
+	if fd.Type == nil || fd.Type.Params == nil || len(fd.Type.Params.List) != 1 {
+		return false
+	}
+	param := fd.Type.Params.List[0]
+	if len(param.Names) != 1 || !regexGuardIsStringType(param.Type) {
+		return false
+	}
+	if fd.Type.Results == nil || len(fd.Type.Results.List) != 1 {
+		return false
+	}
+	_, ok := fd.Type.Results.List[0].Type.(*ast.StarExpr)
+	return ok
+}
+
+func regexGuardIsStringType(expr ast.Expr) bool {
+	id, ok := expr.(*ast.Ident)
+	return ok && id.Name == "string"
+}
+
+// regexGuardLazyReMethodCompilesSrc reports a receiver method whose
+// sync.Once.Do closure compiles that receiver's src field with the real
+// regexp package.
+func regexGuardLazyReMethodCompilesSrc(fd *ast.FuncDecl, imp regexGuardImports) bool {
+	if fd.Recv == nil || len(fd.Recv.List) == 0 || len(fd.Recv.List[0].Names) == 0 {
+		return false
+	}
+	recv := fd.Recv.List[0].Names[0].Name
+	// matchRegexpCall only reads the import bindings and identifier objects.
+	probe := &regexGuardAnalyzer{imp: imp}
+	found := false
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || found {
+			return !found
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel == nil || sel.Sel.Name != "Do" {
+			return true
+		}
+		onceSel, ok := sel.X.(*ast.SelectorExpr)
+		if !ok || onceSel.Sel == nil || onceSel.Sel.Name != "once" {
+			return true
+		}
+		base, ok := onceSel.X.(*ast.Ident)
+		if !ok || base.Name != recv {
+			return true
+		}
+		for _, arg := range call.Args {
+			lit, ok := arg.(*ast.FuncLit)
+			if !ok {
+				continue
+			}
+			ast.Inspect(lit.Body, func(n2 ast.Node) bool {
+				cc, ok := n2.(*ast.CallExpr)
+				if !ok || found {
+					return !found
+				}
+				name, matched := probe.matchRegexpCall(cc)
+				if !matched || (name != "MustCompile" && name != "MustCompilePOSIX") {
+					return true
+				}
+				if len(cc.Args) == 0 {
+					return true
+				}
+				src, ok := cc.Args[0].(*ast.SelectorExpr)
+				if !ok || src.Sel == nil || src.Sel.Name != "src" {
+					return true
+				}
+				if b, ok := src.X.(*ast.Ident); ok && b.Name == recv {
+					found = true
+				}
+				return !found
+			})
+		}
+		return !found
+	})
+	return found
 }
 
 // regexGuardTypeIsSyncOnce reports whether a type expression is sync.Once or
@@ -989,11 +1106,13 @@ func (a *regexGuardAnalyzer) walkExpr(expr ast.Expr, depth int) {
 }
 
 func (a *regexGuardAnalyzer) walkCall(call *ast.CallExpr, depth int) {
+	onceCall := a.isSyncOnceDoCall(call)
 	if name, ok := a.matchRegexpCall(call); ok {
 		if len(call.Args) > 0 {
 			arg := call.Args[0]
 			if a.mode == regexGuardModeDynamic &&
-				regexGuardMustCompileFuncs[name] && !a.staticTemplate(arg) {
+				regexGuardMustCompileFuncs[name] && !a.staticTemplate(arg) &&
+				!a.isLazyReWrapperCompile(arg) {
 				a.addFinding(call, regexGuardKindDynamicMustCompile,
 					fmt.Sprintf("regexp.%s pattern is not a compile-time constant string or QuoteMeta template: %s",
 						name, a.exprText(arg)))
@@ -1024,21 +1143,36 @@ func (a *regexGuardAnalyzer) walkCall(call *ast.CallExpr, depth int) {
 		a.walkExpr(call.Fun, depth)
 	}
 
-	onceCall := a.isSyncOnceDoCall(call)
 	for _, arg := range call.Args {
 		if onceCall {
 			if lit, ok := arg.(*ast.FuncLit); ok {
-				// sync.Once.Do runs the closure exactly once. The dynamic
-				// pass still checks the body for panicking MustCompile; the
-				// loop pass skips it because the compile is not repeated.
-				if a.mode == regexGuardModeDynamic {
-					a.walkFuncLit(lit, depth)
-				}
+				// sync.Once.Do runs the closure exactly once, so the enclosing
+				// loop depth does not apply. Enter at depth 0: a for loop inside
+				// the closure still compiles on every iteration and is flagged.
+				a.onceClosureDepth++
+				a.walkFuncLit(lit, 0)
+				a.onceClosureDepth--
 				continue
 			}
 		}
 		a.walkExpr(arg, depth)
 	}
+}
+
+// isLazyReWrapperCompile recognizes the canonical lazyre wrapper's one-time
+// compile of its constructor-provided src field inside sync.Once.Do. The
+// wrapper is the platform-sanctioned lazy compiler; package-level New calls
+// pass static literals. See regexGuardDetectLazyReWrapper.
+func (a *regexGuardAnalyzer) isLazyReWrapperCompile(arg ast.Expr) bool {
+	if a.onceClosureDepth == 0 || a.idx == nil || !a.idx.lazyReWrapper {
+		return false
+	}
+	sel, ok := arg.(*ast.SelectorExpr)
+	if !ok || sel.Sel == nil || sel.Sel.Name != "src" {
+		return false
+	}
+	_, ok = sel.X.(*ast.Ident)
+	return ok
 }
 
 // isSyncOnceDoCall reports whether call is a sync.Once.Do invocation on a

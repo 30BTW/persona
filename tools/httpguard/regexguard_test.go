@@ -794,3 +794,116 @@ func TestRegexGuardLoadBaselineAtBaseInvalidJSON(t *testing.T) {
 		t.Fatal("malformed baseline must not be reported as loaded")
 	}
 }
+
+// TestRegexGuardOnceDoClosureInnerLoop is entered at the non-loop depth zero:
+// a for loop compiled inside sync.Once.Do still runs its regexp compile on
+// every iteration, so it must be reported even though the Once closure itself
+// runs once.
+func TestRegexGuardOnceDoClosureInnerLoop(t *testing.T) {
+	files := map[string]string{
+		"pkg/a.go": `package pkg
+
+import (
+	"regexp"
+	"sync"
+)
+
+type W struct {
+	once sync.Once
+}
+
+func (w *W) run() {
+	for i := 0; i < 2; i++ {
+		w.once.Do(func() {
+			for j := 0; j < 2; j++ {
+				_ = regexp.MustCompile("pattern")
+			}
+		})
+	}
+}
+`,
+	}
+	findings := regexGuardScanTree(t, files)
+	if got := regexGuardCountKind(findings, regexGuardKindLoopCompile); got != 1 {
+		t.Fatalf("expected the compile inside the Once closure loop reported once, got %d: %v", got, findings)
+	}
+}
+
+// TestRegexGuardCanonicalLazyReWrapperAllowed recognizes the platform's
+// lazyre primitive (server/internal/lazyre and its verbatim extension copies):
+// the one-time compile of the constructor src inside once.Do is the sanctioned
+// wrapper, and package-level lazyre.New("literal") call sites are the supported
+// pattern. Neither yields a finding.
+func TestRegexGuardCanonicalLazyReWrapperAllowed(t *testing.T) {
+	files := map[string]string{
+		"widget/internal/lazyre/lazyre.go": `package lazyre
+
+import (
+	"regexp"
+	"sync"
+)
+
+type Regexp struct {
+	src   string
+	once  sync.Once
+	rx    *regexp.Regexp
+	gate  *gate
+}
+
+func New(src string) *Regexp {
+	r := &Regexp{src: src}
+	return r
+}
+
+func (r *Regexp) Regexp() *regexp.Regexp {
+	r.once.Do(func() {
+		r.rx = regexp.MustCompile(r.src)
+	})
+	return r.rx
+}
+`,
+		"widget/internal/widget/widget.go": `package widget
+
+import "github.com/nwverse/persona-extensions/extensions/widget/internal/lazyre"
+
+var refRE = lazyre.New(` + "`^$`" + `)
+
+func Use(s string) bool { return refRE.MatchString(s) }
+`,
+	}
+	if findings := regexGuardScanTree(t, files); len(findings) != 0 {
+		t.Fatalf("canonical lazyre wrapper and package-level literal New must be allowed, got %v", findings)
+	}
+}
+
+// TestRegexGuardNonCanonicalOnceClosureStillDynamic keeps the exemption
+// narrow: a sync.Once closure that compiles a dynamic field in a package that
+// does not define the canonical New constructor is still a dynamic compile.
+func TestRegexGuardNonCanonicalOnceClosureStillDynamic(t *testing.T) {
+	files := map[string]string{
+		"pkg/a.go": `package pkg
+
+import (
+	"regexp"
+	"sync"
+)
+
+type Cache struct {
+	pattern string
+	once    sync.Once
+	rx      *regexp.Regexp
+}
+
+func (c *Cache) get() *regexp.Regexp {
+	c.once.Do(func() {
+		c.rx = regexp.MustCompile(c.pattern)
+	})
+	return c.rx
+}
+`,
+	}
+	findings := regexGuardScanTree(t, files)
+	if got := regexGuardCountKind(findings, regexGuardKindDynamicMustCompile); got != 1 {
+		t.Fatalf("expected the non-canonical dynamic Once compile reported, got %d: %v", got, findings)
+	}
+}
