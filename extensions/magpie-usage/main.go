@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona-extensions/pluginkit"
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -664,6 +665,51 @@ func normalizeMonthMinutes(minutes int) int {
 
 var spanUnitRE = regexp.MustCompile(`^(\d+)\s*(m|mins?|minutes?|h|hrs?|hours?|d|days?|w|wks?|weeks?|mo|months?)$`)
 
+// localizedPeriodWords maps recurring-period names in Chinese and Japanese payloads to the
+// same spans as their English equivalents. Keys are matched as whole segments so a qualifier
+// such as "每月额度" is only treated as a period when the whole segment is a period word.
+var localizedPeriodWords = map[string]int{
+	// Chinese
+	"每小时": 60,
+	"每小時": 60,
+	"每日":  24 * 60,
+	"每天":  24 * 60,
+	"每周":  7 * 24 * 60,
+	"每星期": 7 * 24 * 60,
+	"每月":  30 * 24 * 60,
+	"月度":  30 * 24 * 60,
+	// Japanese
+	"毎時": 60,
+	"毎日": 24 * 60,
+	"毎週": 7 * 24 * 60,
+	"毎月": 30 * 24 * 60,
+}
+
+// cjkUnitPattern lists the Chinese and Japanese duration units, longest first so alternation
+// prefers "个月" over "月" and "週間" over "週".
+const cjkUnitPattern = `分钟|小時|小时|時間|个月|星期|週間|ヶ月|か月|分|時|天|日|周|週|月`
+
+// spanUnitCJKRE matches an Arabic numeral followed by a Chinese or Japanese duration unit,
+// e.g. "5小时", "7天", "1个月", "5時間", "7週間".
+var spanUnitCJKRE = regexp.MustCompile(`^(\d+)\s*(` + cjkUnitPattern + `)$`)
+
+func parseLocalizedSpanUnit(unit string) (int, bool) {
+	switch unit {
+	case "分钟", "分":
+		return 1, true
+	case "小時", "小时", "時間", "時":
+		return 60, true
+	case "星期", "周", "週", "週間":
+		return 7 * 24 * 60, true
+	case "天", "日":
+		return 24 * 60, true
+	case "个月", "月", "ヶ月", "か月":
+		return 30 * 24 * 60, true
+	default:
+		return 0, false
+	}
+}
+
 func parseSpanMinutes(s string) (int, bool) {
 	n := strings.ToLower(strings.TrimSpace(s))
 	if n == "" {
@@ -682,6 +728,25 @@ func parseSpanMinutes(s string) (int, bool) {
 		return 5 * 60, true
 	case "seven_day", "seven day", "seven days", "seven-day", "7-day":
 		return 7 * 24 * 60, true
+	}
+	// Common Chinese and Japanese period words. The words name the recurring period itself,
+	// so they map to the same spans as their English equivalents.
+	if minutes, ok := localizedPeriodWords[n]; ok {
+		return minutes, true
+	}
+	if m := spanUnitCJKRE.FindStringSubmatch(n); m != nil {
+		count, err := strconv.Atoi(m[1])
+		if err != nil || count <= 0 {
+			return 0, false
+		}
+		unit, ok := parseLocalizedSpanUnit(m[2])
+		if !ok {
+			return 0, false
+		}
+		if count > maxWindowMinutes/unit {
+			return 0, false
+		}
+		return normalizeMonthMinutes(count * unit), true
 	}
 	m := spanUnitRE.FindStringSubmatch(n)
 	if m == nil {
@@ -713,11 +778,9 @@ func parseSpanMinutes(s string) (int, bool) {
 }
 
 // splitEmbeddedSpan extracts a period and model/pool qualifier from single-segment names without "·",
-// such as "Weekly Sonnet", "MCP Monthly", "Opus (7d)", or "5h Opus".
+// such as "Weekly Sonnet", "MCP Monthly", "Opus (7d)", "5h Opus", or "Pro（毎週）".
 func splitEmbeddedSpan(s string) (int, string, bool) {
-	if open := strings.LastIndex(s, "("); open > 0 && strings.HasSuffix(s, ")") {
-		outer := cleanLine(s[:open])
-		inner := cleanLine(s[open+1 : len(s)-1])
+	if outer, inner, ok := parenthesizedSpanParts(s); ok {
 		if m, ok := parseSpanMinutes(inner); ok && validQualifier(outer) {
 			return m, outer, true
 		}
@@ -729,7 +792,6 @@ func splitEmbeddedSpan(s string) (int, string, bool) {
 	if len(words) < 2 {
 		return 0, "", false
 	}
-	// Try 2-word and 1-word spans at the beginning or end.
 	for _, spanLen := range []int{2, 1} {
 		if len(words) <= spanLen {
 			continue
@@ -748,6 +810,43 @@ func splitEmbeddedSpan(s string) (int, string, bool) {
 		}
 	}
 	return 0, "", false
+}
+
+// parenthesizedSpanParts splits a name whose trailing parenthesis encloses either the span
+// ("Pro (7d)" / "Pro（毎月）") or the qualifier ("每月 (Pro)"). Both ASCII and full-width
+// parentheses are accepted because localized payloads commonly use the latter.
+func parenthesizedSpanParts(s string) (outer, inner string, ok bool) {
+	closeIdx, closeRune := -1, rune(0)
+	if i := strings.LastIndex(s, ")"); i > closeIdx {
+		closeIdx, closeRune = i, ')'
+	}
+	if i := strings.LastIndex(s, "）"); i > closeIdx {
+		closeIdx, closeRune = i, '）'
+	}
+	if closeIdx <= 0 {
+		return "", "", false
+	}
+	// Index values are byte offsets; advance by the rune size so a full-width parenthesis
+	// does not leave trailing bytes in the remainder.
+	if strings.TrimSpace(s[closeIdx+utf8.RuneLen(closeRune):]) != "" {
+		return "", "", false
+	}
+	openIdx, openRune := -1, rune(0)
+	if i := strings.LastIndex(s[:closeIdx], "("); i > openIdx {
+		openIdx, openRune = i, '('
+	}
+	if i := strings.LastIndex(s[:closeIdx], "（"); i > openIdx {
+		openIdx, openRune = i, '（'
+	}
+	if openIdx <= 0 {
+		return "", "", false
+	}
+	outer = cleanLine(s[:openIdx])
+	inner = cleanLine(s[openIdx+utf8.RuneLen(openRune) : closeIdx])
+	if outer == "" || inner == "" {
+		return "", "", false
+	}
+	return outer, inner, true
 }
 
 func validQualifier(q string) bool {
