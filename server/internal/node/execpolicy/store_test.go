@@ -17,7 +17,10 @@ func TestSnapshotIsDetachedAndInvalidationFencesLateFetch(t *testing.T) {
 		WriteBoundary:        proto.AssistantWriteBoundary{Mode: proto.AssistantWriteEnforce, WritableRoots: []string{"/work"}, OSSandbox: true},
 		Gates:                []proto.CommandGate{{Command: "example", Auth: &proto.GateAuth{Header: "X-Test"}, Env: map[string]string{"base": "one"}, Rules: []proto.LarkRule{{Action: "allow", Body: map[string]any{"nested": []any{"one"}}}}}},
 		CLI:                  &proto.LarkCLI{Bin: "one"}, MCPServers: []proto.AssistantMCPServer{{Args: []string{"one"}}},
-		Policy: proto.CommandGatePolicy{Rules: []proto.CommandGateRule{{Prefix: []string{"one"}}}},
+		Policy: proto.CommandGatePolicy{
+			Rules:               []proto.CommandGateRule{{Prefix: []string{"one"}, Action: proto.CommandGateActionDeny}},
+			ReadOnlyCLIPrefixes: [][]string{{"demo-cli", "list"}},
+		},
 	}
 	old, changed, ok := store.Publish(store.Snapshot(), cfg, time.Now())
 	if !ok || !changed || !old.Verified() {
@@ -31,15 +34,17 @@ func TestSnapshotIsDetachedAndInvalidationFencesLateFetch(t *testing.T) {
 		v.CLI.Bin = "changed"
 		v.MCPServers[0].Args[0] = "changed"
 		v.Policy.Rules[0].Prefix[0] = "changed"
+		v.Policy.ReadOnlyCLIPrefixes[0][1] = "changed"
 	}
 	got := store.Snapshot().Config()
-	if got.Gates[0].Auth.Header != "X-Test" || got.Gates[0].Env["base"] != "one" || got.Gates[0].Rules[0].Body["nested"].([]any)[0] != "one" || got.WriteBoundary.WritableRoots[0] != "/work" || got.CLI.Bin != "one" || got.MCPServers[0].Args[0] != "one" || got.Policy.Rules[0].Prefix[0] != "one" {
+	if got.Gates[0].Auth.Header != "X-Test" || got.Gates[0].Env["base"] != "one" || got.Gates[0].Rules[0].Body["nested"].([]any)[0] != "one" || got.WriteBoundary.WritableRoots[0] != "/work" || got.CLI.Bin != "one" || got.MCPServers[0].Args[0] != "one" || got.Policy.Rules[0].Prefix[0] != "one" || got.Policy.ReadOnlyCLIPrefixes[0][1] != "list" {
 		t.Fatal("shared mutable policy data")
 	}
 	store.Keep("session", got.WriteBoundary)
 	store.Invalidate()
 	current, _, ok := store.Publish(old, cfg, time.Now())
-	if ok || current.Verified() || !current.Invalid() || current.Config().Gates[0].Rules[0].Action != "deny" || current.Config().OutboundDocBriefMode != "" {
+	if ok || current.Verified() || !current.Invalid() || current.Config().Gates[0].Rules[0].Action != "deny" || current.Config().OutboundDocBriefMode != "" ||
+		len(current.Config().Policy.ReadOnlyCLIPrefixes) != 0 {
 		t.Fatal("late fetch restored invalidated allow or stale OutboundDocBriefMode")
 	}
 	if old.Config().Gates[0].Rules[0].Action != "allow" || old.Config().OutboundDocBriefMode != proto.OutboundComposeModeEnforce {

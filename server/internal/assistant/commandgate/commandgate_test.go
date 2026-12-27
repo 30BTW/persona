@@ -285,6 +285,34 @@ func TestComponentSyncCustomRulesAndExecutablesFailClosed(t *testing.T) {
 	}
 }
 
+func TestComponentSyncReadOnlyCLIPrefixes(t *testing.T) {
+	host := &fakeGateHost{file: filepath.Join(t.TempDir(), "manager.json")}
+	write := func(raw string) {
+		t.Helper()
+		if err := os.WriteFile(host.file, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"assistant":{"command_gate":{"readonly_cli_prefixes":[["demo-cli","list"]]}}}`)
+	component := New(host)
+	for _, tc := range []struct {
+		raw         string
+		want        [][]string
+		sync        bool
+		invalidated int
+	}{
+		{`{"assistant":{"command_gate":{"readonly_cli_prefixes":[["opsctl","show"],["env"]]}}}`, [][]string{{"demo-cli", "list"}}, false, 0},
+		{`{"assistant":{"command_gate":{"readonly_cli_prefixes":[["demo-cli","show"]]}}}`, [][]string{{"demo-cli", "show"}}, true, 1},
+		{`{"assistant":{"command_gate":{"readonly_cli_prefixes":[]}}}`, nil, true, 2},
+	} {
+		write(tc.raw)
+		ok := component.Sync(t.Context(), true)
+		if ok != tc.sync || host.invalidated != tc.invalidated || !component.Policy().Equal(proto.CommandGatePolicy{ReadOnlyCLIPrefixes: tc.want}) {
+			t.Fatalf("syncing %s: synced=%v invalidations=%d policy=%+v", tc.raw, ok, host.invalidated, component.Policy())
+		}
+	}
+}
+
 func TestComponentSyncRetriesInvalidateLarkAfterTransientFailure(t *testing.T) {
 	writeAt := func(t *testing.T, file, raw string, mt time.Time) {
 		t.Helper()

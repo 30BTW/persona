@@ -3,9 +3,11 @@ package readonlycmd
 import (
 	"encoding/json"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
@@ -622,6 +624,43 @@ func physicalPath(name string) (string, bool) {
 func within(target, root string) bool {
 	rel, err := filepath.Rel(root, target)
 	return err == nil && filepath.IsLocal(rel)
+}
+
+// HasProtectedPathArgument detects protected paths in literal argv, including
+// path values embedded in options and URLs.
+func HasProtectedPathArgument(arg string) bool {
+	if decoded, err := url.PathUnescape(arg); err == nil {
+		arg = decoded
+	}
+	for _, value := range strings.FieldsFunc(arg, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune("=,:@\"'{}[];|&?#", r)
+	}) {
+		if protectedArgumentPath(value) {
+			return true
+		}
+		// Short options can carry an attached path, for example -f./file.
+		if len(value) > 2 && value[0] == '-' && value[1] != '-' && protectedArgumentPath(value[2:]) {
+			return true
+		}
+	}
+	return false
+}
+
+func protectedArgumentPath(value string) bool {
+	value = normalizeReadonlySlash(value)
+	if protected(value) {
+		return true
+	}
+	slash := "/" + strings.ToLower(value) + "/"
+	if strings.Contains(slash, "/proc/") && strings.Contains(slash, "/environ/") {
+		return true
+	}
+	for _, seg := range strings.Split(value, "/") {
+		if readonlyCredentialSegment(seg) || strings.EqualFold(seg, ".lark-cli") || strings.EqualFold(seg, ".envrc") {
+			return true
+		}
+	}
+	return false
 }
 
 func protected(name string) bool {

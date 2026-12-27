@@ -79,6 +79,8 @@ type CommandGatePolicy struct {
 	// Rules are ordered operator-defined rules for local Bash commands in owner, local, non-space, non-remote,
 	// non-guest, non-Inbox Assistant conversations. Omitted on the wire when empty.
 	Rules []CommandGateRule `json:"rules,omitempty"`
+	// ReadOnlyCLIPrefixes lists operator-verified CLI queries for read-only dispatch.
+	ReadOnlyCLIPrefixes [][]string `json:"readonly_cli_prefixes,omitempty"`
 }
 
 // AssistantLark is what the assistant's machine needs to gate its skills' Feishu commands: the write gate's extra

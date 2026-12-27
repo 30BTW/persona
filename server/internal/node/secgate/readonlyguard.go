@@ -401,15 +401,15 @@ func PlanThenFlags(mode, then string, allowed []string) string {
 
 // GateUsageAllowed trusts a known local query or the usage wrapper in the
 // original launch directory. Never use a hook-supplied working directory.
-func GateUsageAllowed(valid, local bool, launch, fallback string, hasWrapper func(string) bool) bool {
+func GateUsageAllowed(valid, local bool, launch string, fallback func() string, hasWrapper func(string) bool) bool {
 	if !valid {
 		return false
 	}
 	if local {
 		return true
 	}
-	if launch == "" {
-		launch = fallback
+	if launch == "" && fallback != nil {
+		launch = fallback()
 	}
 	return launch != "" && hasWrapper(launch)
 }

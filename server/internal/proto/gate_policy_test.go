@@ -2,15 +2,16 @@ package proto
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
 
 func TestCommandGatePolicyWireOmitZeroAndRoundTrip(t *testing.T) {
-	// Zero value and empty Rules slice must both marshal AssistantLark identically to "{}".
+	// Absent and empty lists must both marshal AssistantLark identically to "{}".
 	for _, p := range []CommandGatePolicy{
 		{},
-		{Rules: []CommandGateRule{}},
+		{Rules: []CommandGateRule{}, ReadOnlyCLIPrefixes: [][]string{}},
 	} {
 		if !p.IsZero() {
 			t.Fatalf("expected IsZero() == true for %+v", p)
@@ -26,7 +27,7 @@ func TestCommandGatePolicyWireOmitZeroAndRoundTrip(t *testing.T) {
 
 	// Legacy flags alone marshal without a "rules" field.
 	legacyOnly := AssistantLark{
-		Policy: CommandGatePolicy{RelaxNonGatedBypassScripts: true},
+		Policy: CommandGatePolicy{RelaxNonGatedBypassScripts: true, ReadOnlyCLIPrefixes: [][]string{}},
 	}
 	raw, err := json.Marshal(legacyOnly)
 	if err != nil {
@@ -72,6 +73,69 @@ func TestCommandGatePolicyWireOmitZeroAndRoundTrip(t *testing.T) {
 	}
 	if !decoded.Policy.Equal(withRules.Policy) {
 		t.Fatalf("round-trip mismatch:\n got: %+v\nwant: %+v", decoded.Policy, withRules.Policy)
+	}
+}
+
+func TestCommandGateReadOnlyCLIPrefixWireAndValue(t *testing.T) {
+	policy := CommandGatePolicy{ReadOnlyCLIPrefixes: [][]string{{"demo-cli", "list"}, {"opsctl", "catalog", "show"}}}
+	raw, err := json.Marshal(AssistantLark{Policy: policy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"policy":{"readonly_cli_prefixes":[["demo-cli","list"],["opsctl","catalog","show"]]}}`
+	if policy.IsZero() || string(raw) != want {
+		t.Fatalf("prefix-only policy marshaled as %s, want %s", raw, want)
+	}
+	var decoded AssistantLark
+	if err := json.Unmarshal(raw, &decoded); err != nil || !decoded.Policy.Equal(policy) {
+		t.Fatalf("round trip: %+v, %v", decoded.Policy, err)
+	}
+	cloned := policy.Clone()
+	if !cloned.Equal(policy) {
+		t.Fatal("clone differs from source")
+	}
+	cloned.ReadOnlyCLIPrefixes[0][1] = "describe"
+	cloned.ReadOnlyCLIPrefixes[1] = []string{"demo-cli"}
+	if cloned.Equal(policy) || policy.ReadOnlyCLIPrefixes[0][1] != "list" || policy.ReadOnlyCLIPrefixes[1][0] != "opsctl" {
+		t.Fatal("prefix clone shares backing arrays or equality ignored differences")
+	}
+	if !(CommandGatePolicy{}).Equal(CommandGatePolicy{ReadOnlyCLIPrefixes: [][]string{}}) {
+		t.Fatal("nil and empty prefixes should compare equal")
+	}
+}
+
+func TestCommandGateReadOnlyCLIPrefixValidation(t *testing.T) {
+	longest := []string{"demo-cli", "catalog", "list", "region", "public", "group", "all", "--format=json"}
+	for _, prefixes := range [][][]string{
+		{{"demo-cli"}},
+		{{"opsctl", "show", "path/to/item"}},
+		slices.Repeat([][]string{longest}, MaxCommandGateReadOnlyCLIPrefixes),
+	} {
+		if err := (CommandGatePolicy{ReadOnlyCLIPrefixes: prefixes}).Validate(); err != nil {
+			t.Fatalf("valid prefixes rejected: %v", err)
+		}
+	}
+	for _, prefix := range [][]string{
+		nil, {}, {""}, {"./demo-cli"}, {"dir/demo-cli"}, {"demo cli"}, {"-demo"}, {"demo*"},
+		{"demo-cli", ""}, {"demo-cli", "two words"}, {"demo-cli", "two\u00a0words"}, {"demo-cli", "arg\x00"},
+		{"demo-cli", "$(value)"}, {"demo-cli", "a*"}, {"demo-cli", "a|b"}, {"demo-cli", "a;b"}, {"demo-cli", "a\\b"},
+		append(slices.Clone(longest), "extra"),
+	} {
+		if err := (CommandGatePolicy{ReadOnlyCLIPrefixes: [][]string{prefix}}).Validate(); err == nil {
+			t.Errorf("accepted invalid prefix %q", prefix)
+		}
+	}
+	for _, cmd := range []string{
+		"lark-cli", "sh", "Bash", "zsh", "env", "sudo", "xargs", "python", "python3", "python3.12",
+		"node", "perl", "ruby", "curl", "wget", "rm", "mv", "cp", "git", "gh", "sendmail", "cmd.exe", "trap", "rbash",
+	} {
+		if err := (CommandGatePolicy{ReadOnlyCLIPrefixes: [][]string{{cmd}}}).Validate(); err == nil {
+			t.Errorf("accepted prohibited executable %q", cmd)
+		}
+	}
+	extra := slices.Repeat([][]string{{"demo-cli", "list"}}, MaxCommandGateReadOnlyCLIPrefixes+1)
+	if err := (CommandGatePolicy{ReadOnlyCLIPrefixes: extra}).Validate(); err == nil {
+		t.Fatal("accepted more than the maximum number of prefixes")
 	}
 }
 

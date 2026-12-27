@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/execpolicy"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/node/larkgate"
@@ -414,29 +415,28 @@ func paneKindOK(n *Node, pane string) bool {
 }
 
 func (n *Node) dispatchReadonlyClassifier(ctx context.Context, sid string, fallbackCwd func() string) func(string, []string, string) (bool, bool) {
-	var cfg proto.AssistantLark
-	loaded, known := false, false
+	load := sync.OnceValues(func() (proto.AssistantLark, execpolicy.Snapshot) {
+		snap := n.policySnapshot(ctx)
+		return snap.Config(), snap
+	})
 	return func(cmd string, args []string, cwd string) (bool, bool) {
-		if !loaded {
-			cfg, known = n.assistantLarkKnown(ctx)
-			loaded = true
-		}
-		valid, literal := known && !n.assistantLarkInvalid(), func(int) bool { return true }
+		cfg, snap := load()
+		valid := snap.Verified() && snap.Generation() == n.policy.Snapshot().Generation()
+		literal := func(int) bool { return true }
 		if i := larkgate.GateOf(cfg.Gates, cmd); i >= 0 {
 			if larkgate.GateUsageRequested(args) {
 				_, launch := n.assistantOriginCwd(sid)
-				fb := ""
-				if fallbackCwd != nil {
-					fb = fallbackCwd()
-				}
-				return true, secgate.GateUsageAllowed(valid, larkgateport.LocalQuery(cfg.Gates[i].Command, args, nil, literal), launch, fb, func(dir string) bool { return n.hasGateUsageWrapper(dir, cfg.Gates[i]) })
+				return true, secgate.GateUsageAllowed(valid, larkgateport.LocalQuery(cfg.Gates[i].Command, args, nil, literal), launch, fallbackCwd, func(dir string) bool { return n.hasGateUsageWrapper(dir, cfg.Gates[i]) })
 			}
 			return true, valid && larkgate.ProveGateReadOnlyArgs(cfg, i, args, cwd, literal)
 		}
-		if cmd != "lark-cli" {
+		if cmd == "lark-cli" {
+			return true, valid && larkgate.ProveLarkCLIReadOnlyArgs(cfg, args, n.larkCLIRiskIn(ctx, cfg, true), n.isRemoteRuntimeSession(sid), false) == ""
+		}
+		if !valid {
 			return false, false
 		}
-		return true, valid && larkgate.ProveLarkCLIReadOnlyArgs(cfg, args, n.larkCLIRiskIn(ctx, cfg, true), n.isRemoteRuntimeSession(sid), false) == ""
+		return secgate.MatchDispatchReadonlyPrefix(cfg.Policy.ReadOnlyCLIPrefixes, cmd, args)
 	}
 }
 

@@ -73,9 +73,13 @@ const (
 	MaxCommandGateRuleReasonBytes = 512
 	// MaxCommandGateTrustedCLIs bounds the number of entries in CommandGatePolicy.TrustedCLIs.
 	MaxCommandGateTrustedCLIs = 32
+	// MaxCommandGateReadOnlyCLIPrefixes bounds the dispatch read-only allowlist.
+	MaxCommandGateReadOnlyCLIPrefixes = 64
+	// MaxCommandGateReadOnlyCLIPrefixWords bounds the command and fixed arguments of each entry.
+	MaxCommandGateReadOnlyCLIPrefixWords = 8
 )
 
-// IsZero reports whether p carries no enabled flags, no mode override, no trusted CLIs, and no custom rules.
+// IsZero reports whether p carries no operator overrides.
 // encoding/json's omitzero tag consults IsZero so both nil and empty slices omit "policy" on the wire.
 func (p CommandGatePolicy) IsZero() bool {
 	return p.Mode == "" &&
@@ -84,7 +88,8 @@ func (p CommandGatePolicy) IsZero() bool {
 		!p.AllowInboxLocalReadOnlyBash &&
 		!p.UnattendedFullAccess &&
 		len(p.TrustedCLIs) == 0 &&
-		len(p.Rules) == 0
+		len(p.Rules) == 0 &&
+		len(p.ReadOnlyCLIPrefixes) == 0
 }
 
 // Equal reports whether p and other represent the same effective CommandGatePolicy.
@@ -96,6 +101,7 @@ func (p CommandGatePolicy) Equal(other CommandGatePolicy) bool {
 		p.AllowInboxLocalReadOnlyBash != other.AllowInboxLocalReadOnlyBash ||
 		p.UnattendedFullAccess != other.UnattendedFullAccess ||
 		!slices.Equal(p.TrustedCLIs, other.TrustedCLIs) ||
+		!slices.EqualFunc(p.ReadOnlyCLIPrefixes, other.ReadOnlyCLIPrefixes, slices.Equal[[]string]) ||
 		len(p.Rules) != len(other.Rules) {
 		return false
 	}
@@ -110,6 +116,13 @@ func (p CommandGatePolicy) Equal(other CommandGatePolicy) bool {
 // Clone returns a deep copy of p with independent slice backing arrays.
 func (p CommandGatePolicy) Clone() CommandGatePolicy {
 	out := p
+	out.ReadOnlyCLIPrefixes = nil
+	if len(p.ReadOnlyCLIPrefixes) != 0 {
+		out.ReadOnlyCLIPrefixes = make([][]string, len(p.ReadOnlyCLIPrefixes))
+		for i, prefix := range p.ReadOnlyCLIPrefixes {
+			out.ReadOnlyCLIPrefixes[i] = slices.Clone(prefix)
+		}
+	}
 	if len(p.TrustedCLIs) > 0 {
 		out.TrustedCLIs = slices.Clone(p.TrustedCLIs)
 	} else {
@@ -189,6 +202,14 @@ func (p CommandGatePolicy) Validate() error {
 			return fmt.Errorf("trusted_clis[%d]: %w", i, err)
 		}
 	}
+	if len(p.ReadOnlyCLIPrefixes) > MaxCommandGateReadOnlyCLIPrefixes {
+		return fmt.Errorf("readonly_cli_prefixes count %d exceeds maximum %d", len(p.ReadOnlyCLIPrefixes), MaxCommandGateReadOnlyCLIPrefixes)
+	}
+	for i, prefix := range p.ReadOnlyCLIPrefixes {
+		if err := validateReadOnlyCLIPrefix(prefix); err != nil {
+			return fmt.Errorf("readonly_cli_prefixes[%d]: %w", i, err)
+		}
+	}
 	if len(p.Rules) > MaxCommandGateRules {
 		return fmt.Errorf("rules count %d exceeds maximum %d", len(p.Rules), MaxCommandGateRules)
 	}
@@ -201,6 +222,49 @@ func (p CommandGatePolicy) Validate() error {
 		}
 	}
 	return nil
+}
+
+// Use the same bare command syntax as shellread.BareName. The shell parser depends on proto.
+var readOnlyCLIName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
+
+func validateReadOnlyCLIPrefix(prefix []string) error {
+	if len(prefix) < 1 || len(prefix) > MaxCommandGateReadOnlyCLIPrefixWords {
+		return fmt.Errorf("must contain 1 to %d words", MaxCommandGateReadOnlyCLIPrefixWords)
+	}
+	if !readOnlyCLIName.MatchString(prefix[0]) {
+		return fmt.Errorf("first word must be a bare command name")
+	}
+	if readOnlyCLICommandDenied(prefix[0]) {
+		return fmt.Errorf("first word must name a supported read-only CLI")
+	}
+	for i, arg := range prefix[1:] {
+		if arg == "" || hasSpaceRune(arg) || hasControlRune(arg) || strings.ContainsAny(arg, "*?[]{}()$`|;&<>\"'\\!#~") {
+			return fmt.Errorf("word %d must be a nonempty literal without whitespace or shell metacharacters", i+2)
+		}
+	}
+	return nil
+}
+
+func readOnlyCLICommandDenied(cmd string) bool {
+	name := strings.TrimSuffix(strings.ToLower(cmd), ".exe")
+	// Cover versioned names such as python3.12 as well as the unversioned tools.
+	switch strings.TrimRight(name, "0123456789.") {
+	case "lark-cli", "personad", "persona-node",
+		"sh", "bash", "zsh", "dash", "ash", "fish", "ksh", "csh", "tcsh", "pwsh", "powershell", "cmd",
+		"rbash", "rzsh", "env", "sudo", "su", "doas", "exec", "eval", "command", "builtin", "source", "xargs",
+		"trap", "alias", "bind", "enable", "export", "read", "set", "umask", "ulimit", "script",
+		"nohup", "timeout", "nice", "time", "watch", "setsid", "chroot", "nsenter", "busybox", "toybox",
+		"python", "pypy", "node", "nodejs", "perl", "ruby", "php", "lua", "luajit", "osascript", "wscript", "cscript",
+		"awk", "gawk", "mawk", "sed", "ed", "ex", "vim", "vi", "emacs", "find", "jq", "yq",
+		"curl", "wget", "ssh", "scp", "sftp", "rsync", "telnet", "nc", "ncat", "netcat", "socat",
+		"mail", "mailx", "sendmail", "mutt", "neomutt", "msmtp", "s-nail", "ssmtp", "gh", "ghx", "glab",
+		"rm", "mv", "cp", "dd", "tee", "touch", "mkdir", "rmdir", "chmod", "chown", "ln", "unlink",
+		"install", "truncate", "patch", "split", "shred", "tar", "unzip", "mount", "umount",
+		"git", "make", "go", "cargo", "npm", "npx", "pnpm", "yarn", "pip", "bun", "deno",
+		"docker", "podman", "kubectl", "systemctl", "service", "launchctl", "open", "xdg-open", "sqlite":
+		return true
+	}
+	return false
 }
 
 // Validate checks one CommandGateRule against fail-closed invariants.

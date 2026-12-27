@@ -30,7 +30,7 @@ func TestGateUsageRequiresCurrentConfig(t *testing.T) {
 		{false, false, "launch", "work", "launch", false},
 		{true, false, "", "", "", false},
 	} {
-		got := GateUsageAllowed(tc.valid, tc.local, tc.origin, tc.fallback, func(dir string) bool {
+		got := GateUsageAllowed(tc.valid, tc.local, tc.origin, func() string { return tc.fallback }, func(dir string) bool {
 			if !tc.valid || tc.local {
 				t.Error("unexpected filesystem lookup")
 			}

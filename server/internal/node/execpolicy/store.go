@@ -77,13 +77,18 @@ func (s *PolicyStore) Publish(previous Snapshot, cfg proto.AssistantLark, now ti
 	if previous.generation != old.generation || previous.sequence != old.sequence {
 		return old, false, false
 	}
+	// A newer manager may send a policy this node cannot validate. Keep
+	// existing gate rules, but never use its unverified allowlist.
+	if len(cfg.Policy.ReadOnlyCLIPrefixes) > 0 && cfg.Policy.Validate() != nil {
+		cfg.Policy.ReadOnlyCLIPrefixes = nil
+	}
 	profileChanged = !old.cfg.WriteBoundary.Equal(cfg.WriteBoundary) || old.invalid && !cfg.WriteBoundary.IsZero() || old.seed.active
 	next = Snapshot{cfg: cloneConfig(cfg), at: now, fetched: !now.IsZero(), sequence: writeRecordSequence.Add(1), writeGeneration: old.writeGeneration, generation: old.generation}
 	if profileChanged || next.writeGeneration == 0 {
 		next.writeGeneration = max(old.writeGeneration+1, now.UnixMilli())
 	}
 	// An unchanged TTL refresh must not revoke a grant still in transit.
-	if !old.Verified() || !reflect.DeepEqual(old.cfg, cfg) {
+	if !old.Verified() || !reflect.DeepEqual(old.cfg, next.cfg) {
 		next.generation = uint64(next.sequence)
 	}
 	s.current = next
@@ -175,13 +180,7 @@ func cloneConfig(c proto.AssistantLark) proto.AssistantLark {
 		m.Allow = slices.Clone(m.Allow)
 		m.Deny = slices.Clone(m.Deny)
 	}
-	c.Policy.Rules = slices.Clone(c.Policy.Rules)
-	for i := range c.Policy.Rules {
-		r := &c.Policy.Rules[i]
-		r.Executables = slices.Clone(r.Executables)
-		r.Prefix = slices.Clone(r.Prefix)
-		r.Modes = slices.Clone(r.Modes)
-	}
+	c.Policy = c.Policy.Clone()
 	return c
 }
 
