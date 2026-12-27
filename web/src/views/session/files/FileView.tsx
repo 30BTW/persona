@@ -981,7 +981,7 @@ function CodeView({ doc, file, text, line, lineTo, note, where, source, keep }: 
             {n}
           </span>
         ))}
-        {/* toggles wrapping within the current code preview */}
+        {/* Code previews share this wrapping preference in browser storage. */}
         <button
           type="button"
           aria-label={t("ui-markdown.toggle_wrap")}
@@ -1345,7 +1345,6 @@ export function ImageView({ file, src: original, fallback }: { file: FileContent
         style={{ backgroundImage: "conic-gradient(var(--field) 25%, var(--inset) 0 50%, var(--field) 0 75%, var(--inset) 0)", backgroundSize: "20px 20px" }}
         {...pinch.handlers}
       >
-        {/* opens the currently previewed image at full size */}
         <button
           type="button"
           // zoomed, a click ends a drag; at fit it opens the full-screen viewer as before

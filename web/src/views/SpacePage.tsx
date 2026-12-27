@@ -239,11 +239,11 @@ export function SpacePage({ mid, space: routeName, workspaceId, onToggleSidebar 
               right={
                 <span className="flex items-center gap-1">
                   {unread.length > 0 && (
-                    /* marks unread agents in this space as seen */
+                    /* The confirmation dialog receives the current unread sessions. */
                     <Button tone="quiet" icon="check" onClick={() => setConfirmSeen(unread)}>{markAllSeenLabel()}</Button>
                   )}
                   {online && known?.available !== false && known?.online !== false && cwd && (
-                    /* starts a new agent inside this machine space */
+                    /* Opens the New Agent form with this space's computer and folder filled in. */
                     <Button tone="secondary" icon="plus" onClick={() => openNewAgent(known ? boardAgentPreset(known) : { machineId: mid, cwd })}>{t("space-page.new_agent")}</Button>
                   )}
                 </span>

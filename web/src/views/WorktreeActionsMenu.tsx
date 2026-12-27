@@ -584,19 +584,15 @@ function WorktreeActionsBody({
       },
     ] : []),
     ...(target.host === "herdr" && linkedWorktree === false ? [
-      // informational status note row
       { key: "linked-only", label: t("worktree-actions.linked_only"), note: true, onSelect: () => {} },
     ] : []),
     ...(target.host === "herdr" && linkedWorktree === null ? [
-      // informational status note row
       { key: "git-unavailable", label: t("worktree-actions.unavailable"), note: true, onSelect: () => {} },
     ] : []),
     ...(!context.writable ? [
-      // informational status note row
       { key: "availability", label: access === "loading" ? t("worktree-actions.checking_access") : context.reason, note: true, onSelect: () => {} },
     ] : []),
     ...(context.workspace?.is_main || context.hasChildren ? [
-      // informational status note row
       { key: "protected", label: t(context.hasChildren ? "worktree-actions.has_children" : "worktree-actions.protected"), note: true, onSelect: () => {} },
     ] : []),
   ];
