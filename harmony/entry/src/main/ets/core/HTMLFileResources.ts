@@ -100,13 +100,8 @@ export function parentDirectoryOf(path: string): string {
 }
 
 export function mimeTypeForResourcePath(path: string): string {
-  let clean = path.trim();
-  const queryAt = clean.indexOf('?');
-  const hashAt = clean.indexOf('#');
-  const cut = queryAt >= 0 && hashAt >= 0 ? Math.min(queryAt, hashAt) : Math.max(queryAt, hashAt);
-  if (cut >= 0) clean = clean.slice(0, cut);
-  const slash = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
-  const base = slash >= 0 ? clean.slice(slash + 1) : clean;
+  const slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  const base = slash >= 0 ? path.slice(slash + 1) : path;
   const dot = base.lastIndexOf('.');
   if (dot <= 0 || dot === base.length - 1) return 'application/octet-stream';
   const ext = base.slice(dot + 1).toLowerCase();

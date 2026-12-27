@@ -443,11 +443,12 @@ test('NotebookFile sanitizes HTML snippets against meta-refresh, active tags, an
   assert.equal(stripNotebookHtmlToText('Visible<!-- unclosed comment'), 'Visible');
 });
 
-test('HTMLFileResources handles unquoted self-closing attributes, unnormalized base dir, and query/dot MIME paths', async () => {
+test('HTMLFileResources handles unquoted self-closing attributes, unnormalized base dir, and decoded MIME paths', async () => {
   assert.equal(resolveRelativeResourcePath('/workspace/sub/..', 'img/logo.png'), '/workspace/img/logo.png');
   assert.equal(resolveRelativeResourcePath('/workspace/./sub', '../app.css'), '/workspace/app.css');
 
-  assert.equal(mimeTypeForResourcePath('/assets/logo.png?v=2#icon'), 'image/png');
+  assert.equal(mimeTypeForResourcePath('/assets/logo#1.png'), 'image/png');
+  assert.equal(mimeTypeForResourcePath('/assets/logo?1.png'), 'image/png');
   assert.equal(mimeTypeForResourcePath('/assets/v1.0/README'), 'application/octet-stream');
   assert.equal(mimeTypeForResourcePath('/assets/.css'), 'application/octet-stream');
 
@@ -455,12 +456,14 @@ test('HTMLFileResources handles unquoted self-closing attributes, unnormalized b
   const cssBytes = new TextEncoder().encode('body { color: red; }');
   const files = new Map([
     ['/workspace/img/logo.png', pngBytes],
+    ['/workspace/img/logo#1.png', pngBytes],
     ['/workspace/app.css', cssBytes]
   ]);
-  const html = '<link rel=stylesheet href=app.css/><img src=img/logo.png/>';
+  const html = '<link rel=stylesheet href=app.css/><img src=img/logo.png/><img src="img/logo%231.png?v=2"/>';
   const res = await inlineHTMLFileResources(html, '/workspace/sub/..', async (path) => files.get(path));
-  assert.equal(res.loaded, 2);
+  assert.equal(res.loaded, 3);
   assert.equal(res.missing, 0);
   assert.ok(res.html.includes('<style>\nbody { color: red; }\n</style>'), res.html);
   assert.ok(res.html.includes('<img src="data:image/png;base64,iVBORw=="/>'), res.html);
+  assert.equal(res.html.match(/data:image\/png;base64,iVBORw==/g)?.length, 2, res.html);
 });
