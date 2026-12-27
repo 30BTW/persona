@@ -511,3 +511,28 @@ func TestLogSecretGuardIdentLoggerCollision(t *testing.T) {
 		t.Fatalf("want named for colliding ident, got %q", kind)
 	}
 }
+
+// TestLogSecretGuardReviewRoundSixFixes locks the narrowed cache accounting
+// exemption and index-expression handling.
+func TestLogSecretGuardReviewRoundSixFixes(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want int
+	}{
+		{"tokenCache under sensitive key reported", "package x\nimport \"log/slog\"\nfunc f(tokenCache string) { slog.Info(\"m\", \"token\", tokenCache) }", 1},
+		{"cachedToken under sensitive key reported", "package x\nimport \"log/slog\"\nfunc f(cachedToken string) { slog.Info(\"m\", \"token\", cachedToken) }", 1},
+		{"cachedTokens still allowed", "package x\nimport \"log/slog\"\nfunc f(cachedTokens int) { slog.Info(\"m\", \"token\", cachedTokens) }", 0},
+		{"map lookup by credential key not reported", "package x\nimport \"log\"\nfunc f(m map[string]string, token string) { log.Print(m[token]) }", 0},
+		{"map lookup assigned then logged not tainted", "package x\nimport \"log\"\nfunc f(m map[string]string, token string) { v := m[token]; log.Print(v) }", 0},
+		{"nested header index still reported", "package x\nimport (\n \"log\"\n \"net/http\"\n)\nfunc f(r *http.Request) { log.Print(r.Header[\"Authorization\"][0]) }", 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := logSecretGuardScanSrc(t, tc.src)
+			if len(got) != tc.want {
+				t.Fatalf("want %d, got %d lines=%v", tc.want, len(got), logSecretGuardFindingLines(got))
+			}
+		})
+	}
+}

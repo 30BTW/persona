@@ -1594,8 +1594,11 @@ func (a *logSecretGuardAnalyzer) exprPropagatesTaint(e ast.Expr, tainted, shadow
 		}
 		return false
 	case *ast.IndexExpr:
-		if a.exprPropagatesTaint(x.X, tainted, shadow) ||
-			a.exprPropagatesTaint(x.Index, tainted, shadow) {
+		// Recurse into the container (x.X) for nested indexes, but not into the
+		// index expression itself: m[token] uses a credential as a lookup key
+		// and does not necessarily leak it. The sensitive literal header index
+		// below remains a high-certainty source.
+		if a.exprPropagatesTaint(x.X, tainted, shadow) {
 			return true
 		}
 		if root := logSecretGuardRootIdent(x.X); root != nil && tainted[root.Name] {
@@ -1689,8 +1692,9 @@ func (a *logSecretGuardAnalyzer) exprCarriesSecret(e ast.Expr, tainted, shadow m
 		}
 		return false
 	case *ast.IndexExpr:
-		if a.exprCarriesSecret(x.X, tainted, shadow) ||
-			a.exprCarriesSecret(x.Index, tainted, shadow) {
+		// Descend through nested containers, but not the index expression;
+		// a credential used as a map key is not itself the returned value.
+		if a.exprCarriesSecret(x.X, tainted, shadow) {
 			return true
 		}
 		if root := logSecretGuardRootIdent(x.X); root != nil && tainted[root.Name] {
@@ -2098,19 +2102,33 @@ func logSecretGuardIsEstablishedNonCredential(name string) bool {
 	if logSecretGuardIsBooleanPrefix(words) {
 		return true
 	}
-	// LLM token accounting names (tokenLimit, cachedTokens, ...) are counts,
-	// not credential values.
-	hasTokenWord := false
-	hasCountWord := false
+	// LLM token accounting names are counts, not credential values. A strong
+	// accounting qualifier (limit/count/usage/...) allows even the singular
+	// token form; cache/cached is only an accounting qualifier for the plural
+	// "tokens" form, so tokenCache/cachedToken still look like credentials.
+	hasToken := false
+	hasPluralTokens := false
+	strongCount := false
+	cacheQualifier := false
 	for _, w := range words {
-		if w == "token" || w == "tokens" {
-			hasTokenWord = true
+		switch w {
+		case "token":
+			hasToken = true
+		case "tokens":
+			hasToken = true
+			hasPluralTokens = true
 		}
-		if logSecretGuardIsCountWord(w) {
-			hasCountWord = true
+		if logSecretGuardIsCountWord(w) && w != "cache" && w != "cached" {
+			strongCount = true
+		}
+		if w == "cache" || w == "cached" {
+			cacheQualifier = true
 		}
 	}
-	return hasTokenWord && hasCountWord
+	if hasToken && strongCount {
+		return true
+	}
+	return hasPluralTokens && cacheQualifier
 }
 
 func logSecretGuardIsCredentialName(name string) bool {
