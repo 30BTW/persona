@@ -72,7 +72,9 @@ export function installFileMenu(
   nativeWindow: BaseWindow = window,
 ): void {
   const contents = window.webContents;
+  let menuGeneration = 0;
   contents.on("context-menu", (event, params) => {
+    const generation = ++menuGeneration;
     if (!entries.enabled("fileMenu")) return;
     const hub = currentHub();
     const frame = params.frame;
@@ -80,7 +82,7 @@ export function installFileMenu(
     const target = fileMenuTarget(hub, params);
     if (!target) return;
     event.preventDefault();
-    const current = () => entries.enabled("fileMenu") && !window.isDestroyed() && !contents.isDestroyed() && currentHub() === hub &&
+    const current = () => generation === menuGeneration && entries.enabled("fileMenu") && !window.isDestroyed() && !nativeWindow.isDestroyed() && !contents.isDestroyed() && currentHub() === hub &&
       contents.mainFrame === frame && contents.getURL() === params.pageURL;
     const failed = () => {
       if (current()) void dialog.showMessageBox(nativeWindow, { type: "error", message: strings.file_open_failed!, detail: basename(target.path) });
