@@ -9,7 +9,7 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { extractBackground } from "./background.js";
 import { normalizeStepType } from "./errors.js";
-import { isPlannerErrorStep, mapToolCall, parseTranscriptBuffer } from "./map.js";
+import { isCompletedGenericResult, isPlannerErrorStep, mapToolCall, parseTranscriptBuffer } from "./map.js";
 
 interface EndStep {
   step_index?: number;
@@ -35,14 +35,15 @@ export interface TurnEnd {
 const STOP_REASONS = new Set(["end_turn", "max_tokens", "max_turn_requests", "refusal"]);
 const FINISH = "mcp__persona__supervision_finish", QUIET = "mcp__persona__schedule_run_quiet";
 
-/** What a turn's steps did: the tool calls of the whole turn, a message sent into it included; the length of the reply to
- *  its last message, the words after the last tool call since; and whether it closed with nothing to say by design. A
- *  call that only closes a round leaves the words before it standing as the reply. */
-export function workOf(steps: readonly EndStep[]) {
-  let reply = 0, tools = 0, open = true, quiet = false, last = "";
+function scanWork(steps: readonly EndStep[]) {
+  let reply = 0, tools = 0, tr = 0, open = true, quiet = false, last = "", user = false;
   for (let i = steps.length - 1; i >= 0; i--) {
     const step = steps[i]!, type = normalizeStepType(step.type), calls = Array.isArray(step.tool_calls) ? step.tool_calls : [], planner = type === "PLANNER_RESPONSE";
     last ||= type === "USER_INPUT" ? "none" : type === "GENERIC" || calls.length ? "tool_use" : planner ? "thinking" : "other";
+    if (!user) {
+      if (type === "USER_INPUT") user = true;
+      else if (type === "GENERIC" && isCompletedGenericResult(step)) tr++;
+    }
     tools += calls.length;
     if (!open) continue;
     const names = calls.map(call => { const { name, args } = (call ?? {}) as { name?: string; args?: unknown }; return mapToolCall(name, args).toolName; });
@@ -50,7 +51,51 @@ export function workOf(steps: readonly EndStep[]) {
     open = type !== "USER_INPUT" && names.every(name => name === FINISH || name === QUIET);
     if (open && !reply && planner && typeof step.content === "string") reply = [...step.content.trim()].length;
   }
-  return { reply, tools, quiet, last: last || "none" };
+  return { reply, tools, quiet, last: last || "none", tr };
+}
+
+export function turnCancelStats(turn?: {
+  readonly liveSteps?: readonly EndStep[];
+  readonly streamingText?: string;
+  readonly liveToolsById?: ReadonlyMap<string, { resultStep?: EndStep | null }>;
+} | null, extraSteps?: readonly EndStep[]) {
+  const lw = scanWork(Array.isArray(turn?.liveSteps) ? turn.liveSteps : []), ew = extraSteps?.length ? scanWork(extraSteps) : void 0;
+  let mr = 0;
+  if (turn?.liveToolsById) for (const e of turn.liveToolsById.values()) if (e?.resultStep && normalizeStepType(e.resultStep.type) === "GENERIC" && isCompletedGenericResult(e.resultStep)) mr++;
+  const toolResults = Math.max(lw.tr, ew?.tr ?? 0, mr);
+  return {
+    tools: Math.max(lw.tools, ew?.tools ?? 0, turn?.liveToolsById?.size ?? 0, toolResults),
+    toolResults,
+    replyChars: Math.max(typeof turn?.streamingText === "string" ? [...turn.streamingText.trim()].length : 0, lw.reply, ew?.reply ?? 0),
+    quiet: lw.quiet || Boolean(ew?.quiet),
+  };
+}
+
+export function cancelledAfterToolsWithoutReply(turn: {
+  readonly liveSteps: readonly EndStep[];
+  readonly streamingText: string;
+  readonly liveToolsById?: ReadonlyMap<string, { resultStep?: EndStep | null }>;
+  readonly yielded?: boolean;
+  readonly compaction?: unknown;
+  readonly silentFinishReady?: boolean;
+  readonly cutFor?: unknown;
+  readonly gateStopped?: boolean;
+  readonly gateRuleDenials?: readonly unknown[];
+  readonly retried?: boolean;
+  readonly cancelMeta?: { readonly source?: string };
+}, extraSteps?: readonly EndStep[]) {
+  const src = turn.cancelMeta?.source;
+  if (turn.yielded || turn.compaction || turn.silentFinishReady || turn.cutFor || turn.gateStopped || turn.gateRuleDenials?.length || turn.retried || src === "session_close" || src === "startup_rollback" || turn.streamingText.trim()) return;
+  const s = turnCancelStats(turn, extraSteps);
+  return s.replyChars <= 0 && !s.quiet && s.toolResults > 0 ? s : void 0;
+}
+
+/** What a turn's steps did: the tool calls of the whole turn, a message sent into it included; the length of the reply to
+ *  its last message, the words after the last tool call since; and whether it closed with nothing to say by design. A
+ *  call that only closes a round leaves the words before it standing as the reply. */
+export function workOf(steps: readonly EndStep[]) {
+  const { tr: _, ...w } = scanWork(steps);
+  return w;
 }
 
 /** What a turn did that ended with no reply after some work; undefined for any other turn. One that did nothing is not
