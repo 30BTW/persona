@@ -107,6 +107,7 @@ import {
   readSidebarEnabled,
   readSidebarOmitted,
   readSidebarPages,
+  removeHiddenSidebarPage,
   sharedSidebarPageKey
 } from '../core/SidebarNavigation';
 import { SessionArchive } from './SessionArchive';
@@ -285,6 +286,8 @@ export class ClientSessionStore {
   private navEditSequence: number = 0;
   private navPagesPendingUpload: boolean = false;
   private navStartPendingUpload: boolean = false;
+  private navSidebarEnabledPendingUpload: boolean = false;
+  private navSidebarOmittedPendingUpload: boolean = false;
   private navAuthoritativeConfig: string = '';
   private todayTokensRefreshing: boolean = false;
   private todayTokensEpoch: number = 0;
@@ -385,15 +388,21 @@ export class ClientSessionStore {
     this.todayTokensEpoch++;
   }
 
+  private clearPendingNavigationUpload(): void {
+    this.navPendingUpload = false;
+    this.navPagesPendingUpload = false;
+    this.navStartPendingUpload = false;
+    this.navSidebarEnabledPendingUpload = false;
+    this.navSidebarOmittedPendingUpload = false;
+  }
+
   resetNavigation(status: NavigationSyncStatus, invalidateEdits: boolean): void {
     this.model.sidebarConfig = '';
     this.model.navigationSyncStatus = status;
     this.model.navigationError = '';
     this.model.startPageKey = '';
     this.navAuthoritativeConfig = '';
-    this.navPendingUpload = false;
-    this.navPagesPendingUpload = false;
-    this.navStartPendingUpload = false;
+    this.clearPendingNavigationUpload();
     if (invalidateEdits) this.navEditSequence++;
   }
 
@@ -599,8 +608,9 @@ export class ClientSessionStore {
   }
   applyNavigationConfig(data: Record<string, Object>, fromServer: boolean = true): void {
     const pending = fromServer && (this.navPendingUpload || this.model.navigationSaving);
+    const preserveVisibility = pending && (this.navSidebarEnabledPendingUpload || this.navSidebarOmittedPendingUpload);
     const existing = Wire.parse(this.model.sidebarConfig);
-    const merged = mergeNavigationRecord(existing, data, pending);
+    const merged = mergeNavigationRecord(existing, data, pending, preserveVisibility);
     const next = JSON.stringify(merged);
     if (this.model.sidebarConfig !== next) this.model.sidebarConfig = next;
     const nextStart = typeof merged['start'] === 'string' ? (merged['start'] as string) : '';
@@ -645,22 +655,39 @@ export class ClientSessionStore {
     const repo = this.repository;
     if (!repo || !this.model.canEditSidebarVisibility() || !page || !isValidNavigationPageKey(page)) return false;
     const previous = this.model.sidebarOmitted();
-    if (previous.includes(page) === omitted) return false;
+    const previousPages = this.model.sidebarPagesConfig();
+    const clearedHiddenPages = !omitted ? removeHiddenSidebarPage(previousPages, page) : undefined;
+    const needsOmitPatch = previous.includes(page) !== omitted;
+    if (!needsOmitPatch && !clearedHiddenPages) return false;
     const generation = this.model.connectionGeneration(), scope = this.model.scope();
     const current = (): boolean => this.model.owns(generation, scope) && this.repository === repo;
     this.model.sidebarVisibilitySaving = true;
     this.model.sidebarVisibilityError = '';
     this.navEditSequence++;
     try {
-      const edit: Record<string, Object> = {};
-      edit['op'] = omitted ? 'omit_page' : 'restore_page';
-      edit['page'] = page;
-      const response = await repo.call('/api/v1/navigation', 'PATCH', edit);
-      if (!current()) return false;
-      if (!Array.isArray(response['sidebar_omitted'])) throw new Error('sidebar_omitted');
       const change: Record<string, Object> = {};
-      change['sidebar_omitted'] = response['sidebar_omitted'];
-      const unchanged = (model: ClientModel): boolean => JSON.stringify(model.sidebarOmitted()) === JSON.stringify(previous);
+      if (needsOmitPatch) {
+        const edit: Record<string, Object> = {};
+        edit['op'] = omitted ? 'omit_page' : 'restore_page';
+        edit['page'] = page;
+        const response = await repo.call('/api/v1/navigation', 'PATCH', edit);
+        if (!current()) return false;
+        if (!Array.isArray(response['sidebar_omitted'])) throw new Error('sidebar_omitted');
+        change['sidebar_omitted'] = response['sidebar_omitted'];
+      }
+      if (clearedHiddenPages) {
+        const pagesPayload = buildNavigationPutPayload(
+          { pages: clearedHiddenPages },
+          Wire.parse(this.model.sidebarConfig),
+          this.model.supportsSidebarVisibility()
+        );
+        const pagesResponse = await repo.call('/api/v1/navigation', 'PUT', pagesPayload);
+        if (!current()) return false;
+        change['pages'] = Wire.has(pagesResponse, 'pages') ? pagesResponse['pages'] : pagesPayload['pages'];
+      }
+      const unchanged = (model: ClientModel): boolean =>
+        (!needsOmitPatch || JSON.stringify(model.sidebarOmitted()) === JSON.stringify(previous)) &&
+        (!clearedHiddenPages || JSON.stringify(model.sidebarPagesConfig()) === JSON.stringify(previousPages));
       if (unchanged(this.model)) this.model.applyNavigationConfig(change);
       const parent = this.host.directoryParent();
       if (parent && parent.scope() === scope && parent.profile.hubId === this.model.profile.hubId && unchanged(parent)) {
@@ -685,22 +712,27 @@ export class ClientSessionStore {
     if (!repo || !this.model.canEditSidebarVisibilityV2() || !page || !isValidNavigationPageKey(page)) return false;
     const previousEnabled = this.model.sidebarEnabled();
     const previousOmitted = this.model.sidebarOmitted();
+    const previousPages = this.model.sidebarPagesConfig();
+    const clearedHiddenPages = enabled ? removeHiddenSidebarPage(previousPages, page) : undefined;
+    const needsEnable = previousEnabled.includes(page) !== enabled;
     const needsUnomit = enabled && previousOmitted.includes(page);
-    if (previousEnabled.includes(page) === enabled && !needsUnomit) return false;
+    if (!needsEnable && !needsUnomit && !clearedHiddenPages) return false;
     const generation = this.model.connectionGeneration(), scope = this.model.scope();
     const current = (): boolean => this.model.owns(generation, scope) && this.repository === repo;
     this.model.sidebarVisibilitySaving = true;
     this.model.sidebarVisibilityError = '';
     this.navEditSequence++;
     try {
-      const edit: Record<string, Object> = {};
-      edit['op'] = enabled ? 'enable_page' : 'disable_page';
-      edit['page'] = page;
-      const response = await repo.call('/api/v1/navigation', 'PATCH', edit);
-      if (!current()) return false;
-      if (!Array.isArray(response['sidebar_enabled'])) throw new Error('sidebar_enabled');
       const change: Record<string, Object> = {};
-      change['sidebar_enabled'] = response['sidebar_enabled'];
+      if (needsEnable) {
+        const edit: Record<string, Object> = {};
+        edit['op'] = enabled ? 'enable_page' : 'disable_page';
+        edit['page'] = page;
+        const response = await repo.call('/api/v1/navigation', 'PATCH', edit);
+        if (!current()) return false;
+        if (!Array.isArray(response['sidebar_enabled'])) throw new Error('sidebar_enabled');
+        change['sidebar_enabled'] = response['sidebar_enabled'];
+      }
       if (needsUnomit) {
         const restoreEdit: Record<string, Object> = {};
         restoreEdit['op'] = 'restore_page';
@@ -710,9 +742,20 @@ export class ClientSessionStore {
         if (!Array.isArray(restoreResponse['sidebar_omitted'])) throw new Error('sidebar_omitted');
         change['sidebar_omitted'] = restoreResponse['sidebar_omitted'];
       }
+      if (clearedHiddenPages) {
+        const pagesPayload = buildNavigationPutPayload(
+          { pages: clearedHiddenPages },
+          Wire.parse(this.model.sidebarConfig),
+          this.model.supportsSidebarVisibility()
+        );
+        const pagesResponse = await repo.call('/api/v1/navigation', 'PUT', pagesPayload);
+        if (!current()) return false;
+        change['pages'] = Wire.has(pagesResponse, 'pages') ? pagesResponse['pages'] : pagesPayload['pages'];
+      }
       const unchanged = (model: ClientModel): boolean =>
-        JSON.stringify(model.sidebarEnabled()) === JSON.stringify(previousEnabled) &&
-        (!needsUnomit || JSON.stringify(model.sidebarOmitted()) === JSON.stringify(previousOmitted));
+        (!needsEnable || JSON.stringify(model.sidebarEnabled()) === JSON.stringify(previousEnabled)) &&
+        (!needsUnomit || JSON.stringify(model.sidebarOmitted()) === JSON.stringify(previousOmitted)) &&
+        (!clearedHiddenPages || JSON.stringify(model.sidebarPagesConfig()) === JSON.stringify(previousPages));
       if (unchanged(this.model)) this.model.applyNavigationConfig(change);
       const parent = this.host.directoryParent();
       if (parent && parent.scope() === scope && parent.profile.hubId === this.model.profile.hubId && unchanged(parent)) {
@@ -780,7 +823,7 @@ export class ClientSessionStore {
     const config = Wire.parse(this.model.sidebarConfig);
     return arrangeHarmonyNavigationPages(available, readSidebarPages(config['pages']),
       parseHiddenHubPages(this.model.sidebarConfig), readSidebarOmitted(config['sidebar_omitted']),
-      readSidebarEnabled(config['sidebar_enabled'])).shownSpaces;
+      readSidebarEnabled(config['sidebar_enabled']), this.model.supportsSidebarVisibilityV2()).shownSpaces;
   }
   isDirectoryChildOf(parent: ClientModel): boolean {
     return this.host.directoryParent() === parent;
@@ -808,9 +851,7 @@ export class ClientSessionStore {
 
     if (this.model.demo) {
       this.model.navigationSyncStatus = 'localOnly';
-      this.navPendingUpload = false;
-      this.navPagesPendingUpload = false;
-      this.navStartPendingUpload = false;
+      this.clearPendingNavigationUpload();
       this.publishNavigationToParent();
       return true;
     }
@@ -818,6 +859,8 @@ export class ClientSessionStore {
       this.navPendingUpload = true;
       if (nextPages !== undefined) this.navPagesPendingUpload = true;
       if (options.start !== undefined) this.navStartPendingUpload = true;
+      if (options.sidebar_enabled !== undefined) this.navSidebarEnabledPendingUpload = true;
+      if (options.sidebar_omitted !== undefined) this.navSidebarOmittedPendingUpload = true;
       this.model.navigationSyncStatus = 'error';
       this.publishNavigationToParent();
       return false;
@@ -827,9 +870,7 @@ export class ClientSessionStore {
     try {
       const response = await repo.call('/api/v1/navigation', 'PUT', payload);
       if (!this.model.owns(generation, scope) || this.repository !== repo || seq !== this.navEditSequence) return false;
-      this.navPendingUpload = false;
-      this.navPagesPendingUpload = false;
-      this.navStartPendingUpload = false;
+      this.clearPendingNavigationUpload();
       this.model.navigationSaving = false;
       this.model.applyNavigationConfig(response, true);
       this.publishNavigationToParent();
@@ -837,18 +878,14 @@ export class ClientSessionStore {
     } catch (error) {
       if (!this.model.owns(generation, scope) || this.repository !== repo || seq !== this.navEditSequence) return false;
       if (error instanceof HttpFailure && (error.status === 404 || error.status === 405)) {
-        this.navPendingUpload = false;
-        this.navPagesPendingUpload = false;
-        this.navStartPendingUpload = false;
+        this.clearPendingNavigationUpload();
         this.model.navigationSyncStatus = 'localOnly';
         this.model.navigationError = '';
         this.publishNavigationToParent();
         return true;
       }
       if (error instanceof HttpFailure && error.status === 403) {
-        this.navPendingUpload = false;
-        this.navPagesPendingUpload = false;
-        this.navStartPendingUpload = false;
+        this.clearPendingNavigationUpload();
         this.model.navigationSyncStatus = 'readOnly';
         this.model.navigationError = 'navigation_read_only';
         if (this.navAuthoritativeConfig) {
@@ -865,6 +902,8 @@ export class ClientSessionStore {
       this.navPendingUpload = true;
       if (nextPages !== undefined) this.navPagesPendingUpload = true;
       if (options.start !== undefined) this.navStartPendingUpload = true;
+      if (options.sidebar_enabled !== undefined) this.navSidebarEnabledPendingUpload = true;
+      if (options.sidebar_omitted !== undefined) this.navSidebarOmittedPendingUpload = true;
       this.model.navigationSyncStatus = 'error';
       this.model.navigationError = error instanceof Error && error.message ? error.message : 'failed';
       return false;
@@ -1594,32 +1633,31 @@ export class ClientSessionStore {
     if (this.model.demo || !current()) return;
     if (this.navPendingUpload) {
       const pages = this.model.sidebarPagesConfig();
-      const sendPages = this.navPagesPendingUpload || !this.navStartPendingUpload;
+      const hasVisibilityPending = this.navSidebarEnabledPendingUpload || this.navSidebarOmittedPendingUpload;
+      const sendPages = this.navPagesPendingUpload || (!this.navStartPendingUpload && !hasVisibilityPending);
+      const sendEnabled = this.navSidebarEnabledPendingUpload && this.model.supportsSidebarVisibilityV2();
+      const sendOmitted = this.navSidebarOmittedPendingUpload && this.model.supportsSidebarVisibility();
       try {
         const patch: Record<string, Object> = buildNavigationPutPayload({
           pages: sendPages ? pages : undefined,
-          start: this.navStartPendingUpload ? this.model.startPageKey : (this.model.startPageKey || undefined)
+          start: this.navStartPendingUpload ? this.model.startPageKey : (this.model.startPageKey || undefined),
+          sidebar_enabled: sendEnabled ? this.model.sidebarEnabled() : undefined,
+          sidebar_omitted: sendOmitted ? this.model.sidebarOmitted() : undefined
         }, Wire.parse(this.model.sidebarConfig), this.model.supportsSidebarVisibility());
         const pushed = await repo.call('/api/v1/navigation', 'PUT', patch, '', current);
         if (!current()) return;
-        this.navPendingUpload = false;
-        this.navPagesPendingUpload = false;
-        this.navStartPendingUpload = false;
+        this.clearPendingNavigationUpload();
         this.model.applyNavigationConfig(pushed, true);
         return;
       } catch (error) {
         if (!current()) return;
         if (error instanceof HttpFailure && (error.status === 404 || error.status === 405)) {
-          this.navPendingUpload = false;
-          this.navPagesPendingUpload = false;
-          this.navStartPendingUpload = false;
+          this.clearPendingNavigationUpload();
           this.model.navigationSyncStatus = 'localOnly';
           return;
         }
         if (error instanceof HttpFailure && error.status === 403) {
-          this.navPendingUpload = false;
-          this.navPagesPendingUpload = false;
-          this.navStartPendingUpload = false;
+          this.clearPendingNavigationUpload();
           this.model.navigationSyncStatus = 'readOnly';
         }
       }

@@ -15,6 +15,8 @@ import {
   moveSidebarPage,
   readSidebarEnabled,
   readSidebarOmitted,
+  removeHiddenSidebarPage,
+  sidebarCatalogKeys,
   sidebarLayoutRows,
   readSidebarPages
 } from '../entry/src/main/ets/core/SidebarNavigation.ts';
@@ -48,6 +50,17 @@ test('the sidebar editor lists opted-in entries, exposes hidden entries includin
   const freshRows = sidebarLayoutRows({ order: [], shown: [], hidden: [] }, [], []);
   assert.deepEqual(freshRows.pages, []);
   assert.deepEqual(freshRows.omitted, [...DEFAULT_HARMONY_SIDEBAR_KEYS]);
+
+  // Legacy hub (v2OptIn = false): built-in pages stay shown unless omitted or hidden, and review-center catalog includes review-center.
+  const legacyRows = sidebarLayoutRows({ order: [], shown: [], hidden: ['health'] }, ['inbox'], [], false);
+  assert.ok(legacyRows.pages.includes('home'));
+  assert.ok(!legacyRows.pages.includes('inbox'));
+  assert.ok(!legacyRows.pages.includes('health'));
+  assert.deepEqual(legacyRows.omitted, ['inbox']);
+  assert.ok(sidebarCatalogKeys(true).includes('review-center'));
+  assert.ok(!sidebarCatalogKeys(false).includes('review-center'));
+  assert.deepEqual(removeHiddenSidebarPage({ order: [], shown: [], hidden: ['knowledge', 'health'] }, 'kb')?.hidden, ['health']);
+  assert.equal(removeHiddenSidebarPage({ order: [], shown: [], hidden: ['health'] }, 'inbox'), undefined);
 });
 
 test('Web hides Knowledge and Schedules in the Harmony drawer using shared page IDs when opted in', () => {
@@ -139,13 +152,15 @@ test('Navigation writes retain sidebar_omitted, sidebar_enabled, and unknown fie
 test('Replays shared spec/fixtures/navigation/sidebar-default-hidden.json contract', () => {
   assert.equal(defaultHiddenFixture.capability, SIDEBAR_VISIBILITY_V2_FEATURE);
   for (const tc of defaultHiddenFixture.cases) {
-    const arranged = arrangeSidebarCatalog(tc.catalog, tc.record);
+    const catalog = tc.input?.catalog ?? tc.catalog;
+    const record = tc.input?.record ?? tc.record;
+    const arranged = arrangeSidebarCatalog(catalog, record);
     assert.deepEqual(arranged.shown, tc.expected.shown, `${tc.name}: shown`);
     assert.deepEqual(arranged.more, tc.expected.more, `${tc.name}: more`);
     assert.deepEqual(arranged.visibleKeys, tc.expected.visible_keys, `${tc.name}: visible_keys`);
-    for (const entry of tc.catalog) {
+    for (const entry of catalog) {
       assert.equal(
-        isSidebarPageVisible(entry.k, tc.record.sidebar_enabled || [], tc.record.sidebar_omitted || []),
+        isSidebarPageVisible(entry.k, record.sidebar_enabled || [], record.sidebar_omitted || []),
         tc.expected.visible_keys.includes(entry.k),
         `${tc.name}: isSidebarPageVisible(${entry.k})`
       );

@@ -1,7 +1,7 @@
 import {
   canonicalSidebarPageKey,
-  isBuiltInSidebarPage,
   moveSidebarPage,
+  sidebarCatalogKeys,
   sidebarLayoutRows
 } from '../core/SidebarNavigation';
 import type { SidebarLayoutRows } from '../core/SidebarNavigation';
@@ -26,6 +26,7 @@ export function sidebarPageTitle(key: string): string {
   if (page === 'machines') return tr('resources');
   if (page === 'notifications') return tr('notif_center_title');
   if (page === 'recordings') return tr('knowledge_kind_meetings');
+  if (page === 'review-center') return tr('review_center_title');
   return tr(page);
 }
 
@@ -36,8 +37,20 @@ export struct SidebarLayoutSettings {
   @Param collapsible: boolean = false;
   @Local private expanded: boolean = false;
 
+  private catalogKeys(): string[] {
+    const includeReviewCenter = typeof this.model.isExternalReviewModuleAllowed === 'function' &&
+      this.model.isExternalReviewModuleAllowed();
+    return sidebarCatalogKeys(includeReviewCenter);
+  }
+
   @Computed get rows(): SidebarLayoutRows {
-    return sidebarLayoutRows(this.model.sidebarPagesConfig(), this.model.sidebarOmitted(), this.model.sidebarEnabled());
+    return sidebarLayoutRows(
+      this.model.sidebarPagesConfig(),
+      this.model.sidebarOmitted(),
+      this.model.sidebarEnabled(),
+      this.model.supportsSidebarVisibilityV2(),
+      this.catalogKeys()
+    );
   }
 
   private canMove(): boolean {
@@ -45,18 +58,18 @@ export struct SidebarLayoutSettings {
       this.model.viewerRole === 'full' && this.model.navigationSyncStatus !== 'readOnly';
   }
 
-  private canToggleVisibility(key: string): boolean {
-    if (!this.active) return false;
-    return isBuiltInSidebarPage(key) ? this.model.canEditSidebarVisibilityV2() : this.model.canEditSidebarVisibility();
+  private canToggleVisibility(_key: string): boolean {
+    return this.active && this.model.canEditSidebarVisibility();
   }
 
   private hasVisibilityChanges(): boolean {
-    return this.model.sidebarEnabled().length > 0 || this.model.sidebarOmitted().length > 0;
+    return (this.model.supportsSidebarVisibilityV2() && this.model.sidebarEnabled().length > 0) ||
+      this.model.sidebarOmitted().length > 0;
   }
 
   private move(key: string, delta: -1 | 1): void {
     if (!this.canMove()) return;
-    const pages = moveSidebarPage(this.model.sidebarPagesConfig(), this.rows, key, delta);
+    const pages = moveSidebarPage(this.model.sidebarPagesConfig(), this.rows, key, delta, this.catalogKeys());
     if (!pages) return;
     Haptics.selection();
     void this.model.saveNavigationPatch({ pages });

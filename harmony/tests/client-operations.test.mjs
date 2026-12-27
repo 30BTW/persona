@@ -2795,6 +2795,87 @@ test('the sidebar move button saves unavailable page slots within the navigation
       ['/api/v1/navigation', 'PUT', { sidebar_enabled: [], sidebar_omitted: [] }]
     ]);
   });
+
+  await t.test('legacy hubs without v2 keep built-in pages visible and editable via v1; review-center is selectable when allowed; restoring legacy pages.hidden clears hidden placement', async () => {
+    // 1. Legacy v1-only hub: built-in pages stay shown unless omitted, and toggling works via v1 PATCH.
+    const legacyModel = createClient();
+    legacyModel.profile = new HubProfile('legacy-hub'); legacyModel.connected = true;
+    legacyModel.features = ['navigation_sidebar_visibility_v1'];
+    const legacyWrites = [];
+    let legacyOmitted = ['inbox'];
+    legacyModel.repository = new HubRepository({ hubId: legacyModel.profile.id, managerId: 'assistant' }, legacyModel.local, () => {}, 'assistant', {
+      async request(path, method, body) {
+        const parsed = JSON.parse(body);
+        legacyWrites.push([path, method, parsed]);
+        if (method === 'PATCH') {
+          if (parsed.op === 'omit_page') legacyOmitted = [...new Set([...legacyOmitted, parsed.page])];
+          if (parsed.op === 'restore_page') legacyOmitted = legacyOmitted.filter(k => k !== parsed.page);
+          return JSON.stringify({ sidebar_omitted: legacyOmitted });
+        }
+        return body;
+      }
+    });
+    legacyModel.applyNavigationConfig({ pages: { order: [], shown: [], hidden: [] }, sidebar_omitted: ['inbox'] });
+    const legacyEditor = Object.assign(new SidebarLayoutSettings(), { model: legacyModel });
+    assert.ok(legacyEditor.rows.pages.includes('home'));
+    assert.ok(!legacyEditor.rows.pages.includes('inbox'));
+    assert.deepEqual(legacyEditor.rows.omitted, ['inbox']);
+    assert.equal(legacyEditor.canToggleVisibility('inbox'), true);
+    legacyEditor.toggleVisibility('inbox', true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(legacyModel.sidebarOmitted(), []);
+    assert.ok(legacyEditor.rows.pages.includes('inbox'));
+    assert.deepEqual(legacyWrites, [['/api/v1/navigation', 'PATCH', { op: 'restore_page', page: 'inbox' }]]);
+
+    // 2. v2 hub with external-review allowed + legacy pages.hidden entry:
+    //    - review-center appears in the opt-in catalog and can be enabled.
+    //    - restoring a page present in pages.hidden clears pages.hidden so it becomes shown.
+    const v2Model = createClient();
+    v2Model.profile = new HubProfile('v2-hub'); v2Model.connected = true;
+    v2Model.features = ['modules', 'module.external-review', 'navigation_sidebar_visibility_v1', 'navigation_sidebar_visibility_v2'];
+    const v2Writes = [];
+    let v2Enabled = ['health'];
+    let v2Pages = { order: ['health', 'home'], shown: [], hidden: ['health'] };
+    v2Model.repository = new HubRepository({ hubId: v2Model.profile.id, managerId: 'assistant' }, v2Model.local, () => {}, 'assistant', {
+      async request(path, method, body) {
+        const parsed = JSON.parse(body);
+        v2Writes.push([path, method, parsed]);
+        if (method === 'PATCH' && parsed.op === 'enable_page') {
+          v2Enabled = [...new Set([...v2Enabled, parsed.page])];
+          return JSON.stringify({ sidebar_enabled: v2Enabled });
+        }
+        if (method === 'PUT' && parsed.pages) {
+          v2Pages = parsed.pages;
+          return JSON.stringify({ pages: v2Pages });
+        }
+        return body;
+      }
+    });
+    v2Model.applyNavigationConfig({ pages: v2Pages, sidebar_enabled: v2Enabled, sidebar_omitted: [] });
+    const v2Editor = Object.assign(new SidebarLayoutSettings(), { model: v2Model });
+    assert.equal(sidebarPageTitle('review-center'), 'review_center_title');
+    assert.ok(v2Editor.rows.omitted.includes('review-center'));
+    assert.ok(v2Editor.rows.omitted.includes('health'));
+    assert.ok(!v2Editor.rows.pages.includes('health'));
+
+    // Restore already-enabled but legacy-hidden 'health' -> clears pages.hidden and moves 'health' to shown pages.
+    v2Editor.toggleVisibility('health', true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(v2Model.sidebarPagesConfig().hidden, []);
+    assert.ok(v2Editor.rows.pages.includes('health'));
+    assert.ok(v2Model.arrangedSidebarSpaces(['health']).includes('health'));
+
+    // Enable 'review-center' from the editor catalog.
+    v2Editor.toggleVisibility('review-center', true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(v2Model.sidebarEnabled().includes('review-center'));
+    assert.ok(v2Editor.rows.pages.includes('review-center'));
+    assert.ok(v2Model.arrangedSidebarSpaces(['review_center']).includes('review_center'));
+    assert.deepEqual(v2Writes, [
+      ['/api/v1/navigation', 'PUT', { pages: { order: ['health', 'home'], shown: [], hidden: [] } }],
+      ['/api/v1/navigation', 'PATCH', { op: 'enable_page', page: 'review-center' }]
+    ]);
+  });
 });
 
 test('a roster refresh cannot undo the group reread after a refused edit', async t => {
