@@ -164,14 +164,19 @@ func FormatAttachedImagesBlock(paths []string, originals map[int]string) string 
 
 // applyAttachedImageOriginals populates Image.OriginalPath on user-authored KindImage items
 // (skipping tool-result images) using the indexed original[<n>]:<path> lines collected from the
-// same transcript message.
-func applyAttachedImageOriginals(items []proto.Item, originals map[int]string) {
-	if len(originals) == 0 {
+// same transcript message. imageIndexByItem maps an item's index in items to its original 0-based
+// user image block position in the request (counting image blocks dropped by imageOf, and never
+// counting tool_result images) so dropping an earlier oversized image never shifts later originals.
+func applyAttachedImageOriginals(items []proto.Item, originals map[int]string, imageIndexByItem map[int]int) {
+	if len(originals) == 0 || len(imageIndexByItem) == 0 {
 		return
 	}
-	imgIdx := 0
 	for i := range items {
 		if items[i].Role != "user" || items[i].Kind != proto.KindImage || items[i].ToolUseID != "" || items[i].Image == nil {
+			continue
+		}
+		imgIdx, ok := imageIndexByItem[i]
+		if !ok {
 			continue
 		}
 		if items[i].Image.OriginalPath == "" {
@@ -179,6 +184,5 @@ func applyAttachedImageOriginals(items []proto.Item, originals map[int]string) {
 				items[i].Image.OriginalPath = p
 			}
 		}
-		imgIdx++
 	}
 }

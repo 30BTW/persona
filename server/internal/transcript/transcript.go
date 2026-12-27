@@ -950,11 +950,13 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 		// A message with pictures, sent while the agent worked: its prompt is blocks. Newer Claude Code puts the
 		// pictures first: the text's items count from its first block, after them, so no two items share an id.
 		var before, images []proto.Item
+		var beforeOrigIdx, imagesOrigIdx []int
 		at := 0
 		if json.Unmarshal(a.Prompt, &text) != nil {
 			var blocks []block
 			if json.Unmarshal(a.Prompt, &blocks) == nil {
 				var parts []string
+				userImgIdx := 0
 				for i, b := range blocks {
 					switch b.Type {
 					case "text":
@@ -963,13 +965,17 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 						}
 						parts = append(parts, b.Text)
 					case "image":
+						origIdx := userImgIdx
+						userImgIdx++
 						if img := imageOf(b); img != nil {
 							it := mk(i, "user", proto.KindImage)
 							it.Image, it.Queued = img, true
 							if len(parts) == 0 {
 								before = append(before, it)
+								beforeOrigIdx = append(beforeOrigIdx, origIdx)
 							} else {
 								images = append(images, it)
+								imagesOrigIdx = append(imagesOrigIdx, origIdx)
 							}
 						}
 					}
@@ -1002,7 +1008,15 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 				prov.observeEmptyOrca(meta, text)
 			}
 			prov.applyToImages(all)
-			applyAttachedImageOriginals(all, ParseAttachedImageOriginals(text))
+			imageIndexByItem := make(map[int]int, len(beforeOrigIdx)+len(imagesOrigIdx))
+			for idx, origIdx := range beforeOrigIdx {
+				imageIndexByItem[idx] = origIdx
+			}
+			afterOffset := len(before) + len(items)
+			for idx, origIdx := range imagesOrigIdx {
+				imageIndexByItem[afterOffset+idx] = origIdx
+			}
+			applyAttachedImageOriginals(all, ParseAttachedImageOriginals(text), imageIndexByItem)
 		}
 		return all
 	case "system":
@@ -1147,6 +1161,8 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 		hasImage := !e.IsMeta && slices.ContainsFunc(blocks, func(b block) bool { return b.Type == "image" })
 		var prov userLineProvenance
 		var originals map[int]string
+		var imageIndexByItem map[int]int
+		userImgIdx := 0
 		// The line's record of a call (toolUseResult, toolDenialKind) is its result's when it holds only one.
 		record, denial := &noToolResult, ""
 		if oneToolResult(blocks) {
@@ -1189,10 +1205,16 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 				if e.IsMeta {
 					continue
 				}
+				origIdx := userImgIdx
+				userImgIdx++
 				if img := imageOf(b); img != nil {
 					meta.ContextStats.ConversationBytes += imageTokenBytesEstimate
 					it := mk(i, "user", proto.KindImage)
 					it.Image = img
+					if imageIndexByItem == nil {
+						imageIndexByItem = map[int]int{}
+					}
+					imageIndexByItem[len(out)] = origIdx
 					out = append(out, it)
 				}
 			case "tool_result":
@@ -1220,7 +1242,7 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 		}
 		if hasImage {
 			prov.applyToImages(out)
-			applyAttachedImageOriginals(out, originals)
+			applyAttachedImageOriginals(out, originals, imageIndexByItem)
 		}
 		return out
 	case "assistant":

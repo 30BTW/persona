@@ -150,6 +150,175 @@ func TestClaudeTranscriptPopulatesOriginalPathAndPreservesInPlaceholder(t *testi
 	}
 }
 
+func TestClaudeTranscriptOriginalPathKeepsRequestIndexWhenImagesDropped(t *testing.T) {
+	const tinyPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	oversized := strings.Repeat("A", maxImageLen+4)
+	orig0 := "/example/.persona/uploads/2026-12-27/oversized-0.png"
+	orig1 := "/example/.persona/uploads/2026-12-27/kept-1.png"
+	orig2 := "/example/.persona/uploads/2026-12-27/kept-2.png"
+
+	// Regular user message: tool_result image appears alongside user image blocks;
+	// user image 0 exceeds maxImageLen and is dropped by imageOf, while user image 1
+	// is retained and must receive original[1] (not original[0]), and user image 2
+	// has no original entry and stays empty. The tool_result image must neither advance
+	// the user image index nor receive any OriginalPath.
+	userLine, err := json.Marshal(map[string]any{
+		"type":      "user",
+		"uuid":      "u-drop",
+		"timestamp": "2026-12-27T11:00:00Z",
+		"message": map[string]any{
+			"role": "user",
+			"content": []map[string]any{
+				{
+					"type":        "tool_result",
+					"tool_use_id": "toolu_mix",
+					"content": []map[string]any{
+						{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": tinyPNG}},
+					},
+				},
+				{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/jpeg", "data": oversized}},
+				{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/jpeg", "data": tinyPNG}},
+				{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": tinyPNG}},
+				{
+					"type": "text",
+					"text": "check second\n\n<attached_images>\noriginal[0]:" + orig0 + "\noriginal[1]:" + orig1 + "\n</attached_images>",
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Queued command with images both before and after the text block:
+	// user image 0 (before text) exceeds maxImageLen and is dropped,
+	// user image 1 (before text) maps to original[1],
+	// user image 2 (after text) maps to original[2].
+	queuedLine, err := json.Marshal(map[string]any{
+		"type":      "attachment",
+		"uuid":      "q-drop",
+		"timestamp": "2026-12-27T11:01:00Z",
+		"attachment": map[string]any{
+			"type": "queued_command",
+			"prompt": []map[string]any{
+				{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/jpeg", "data": oversized}},
+				{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/jpeg", "data": tinyPNG}},
+				{"type": "text", "text": "queued drop check\n\n<attached_images>\noriginal[0]:" + orig0 + "\noriginal[1]:" + orig1 + "\noriginal[2]:" + orig2 + "\n</attached_images>"},
+				{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": tinyPNG}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Regular user message where the only user image is dropped by imageOf alongside
+	// a tool_result image: no user image is retained and the tool_result image must not
+	// be bound to original[0].
+	onlyDroppedUserLine, err := json.Marshal(map[string]any{
+		"type":      "user",
+		"uuid":      "u-only-drop",
+		"timestamp": "2026-12-27T11:02:00Z",
+		"message": map[string]any{
+			"role": "user",
+			"content": []map[string]any{
+				{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/jpeg", "data": oversized}},
+				{
+					"type":        "tool_result",
+					"tool_use_id": "toolu_only_drop",
+					"content": []map[string]any{
+						{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": tinyPNG}},
+					},
+				},
+				{"type": "text", "text": "only oversized\n\n<attached_images>\noriginal[0]:" + orig0 + "\n</attached_images>"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Queued command where the only image is dropped by imageOf: emits text only, no image items.
+	onlyDroppedQueuedLine, err := json.Marshal(map[string]any{
+		"type":      "attachment",
+		"uuid":      "q-only-drop",
+		"timestamp": "2026-12-27T11:03:00Z",
+		"attachment": map[string]any{
+			"type": "queued_command",
+			"prompt": []map[string]any{
+				{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/jpeg", "data": oversized}},
+				{"type": "text", "text": "queued only oversized\n\n<attached_images>\noriginal[0]:" + orig0 + "\n</attached_images>"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var meta Meta
+	userItems := ParseLine(1, userLine, &meta)
+	var userImgs, userToolImgs []proto.Item
+	for _, it := range userItems {
+		if it.Kind != proto.KindImage {
+			continue
+		}
+		if it.ToolUseID != "" {
+			userToolImgs = append(userToolImgs, it)
+		} else {
+			userImgs = append(userImgs, it)
+		}
+	}
+	if len(userImgs) != 2 {
+		t.Fatalf("user retained images = %d, want 2", len(userImgs))
+	}
+	if userImgs[0].Image.OriginalPath != orig1 {
+		t.Fatalf("userImgs[0].OriginalPath = %q, want %q", userImgs[0].Image.OriginalPath, orig1)
+	}
+	if userImgs[1].Image.OriginalPath != "" {
+		t.Fatalf("userImgs[1].OriginalPath = %q, want empty", userImgs[1].Image.OriginalPath)
+	}
+	if len(userToolImgs) != 1 || userToolImgs[0].Image.OriginalPath != "" {
+		t.Fatalf("userToolImgs = %#v, want 1 image with empty OriginalPath", userToolImgs)
+	}
+
+	queuedItems := ParseLine(2, queuedLine, &meta)
+	var queuedImgs []proto.Item
+	for _, it := range queuedItems {
+		if it.Kind == proto.KindImage {
+			queuedImgs = append(queuedImgs, it)
+		}
+	}
+	if len(queuedImgs) != 2 {
+		t.Fatalf("queued retained images = %d, want 2", len(queuedImgs))
+	}
+	if queuedImgs[0].Image.OriginalPath != orig1 {
+		t.Fatalf("queuedImgs[0].OriginalPath = %q, want %q", queuedImgs[0].Image.OriginalPath, orig1)
+	}
+	if queuedImgs[1].Image.OriginalPath != orig2 {
+		t.Fatalf("queuedImgs[1].OriginalPath = %q, want %q", queuedImgs[1].Image.OriginalPath, orig2)
+	}
+
+	onlyDroppedUserItems := ParseLine(3, onlyDroppedUserLine, &meta)
+	for _, it := range onlyDroppedUserItems {
+		if it.Kind != proto.KindImage {
+			continue
+		}
+		if it.ToolUseID == "" {
+			t.Fatalf("unexpected retained user image when all user images exceed maxImageLen: %#v", it)
+		}
+		if it.Image.OriginalPath != "" {
+			t.Fatalf("tool_result image got OriginalPath %q, want empty", it.Image.OriginalPath)
+		}
+	}
+
+	onlyDroppedQueuedItems := ParseLine(4, onlyDroppedQueuedLine, &meta)
+	for _, it := range onlyDroppedQueuedItems {
+		if it.Kind == proto.KindImage {
+			t.Fatalf("unexpected retained queued image when all queued images exceed maxImageLen: %#v", it)
+		}
+	}
+}
+
 func TestCodexRolloutMergesOriginalMetadataIntoSingleAttachedImagesBlock(t *testing.T) {
 	line := `{"timestamp":"2026-12-27T10:00:00Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"m1","content":[{"type":"text","text":"compare these\n\n<attached_images>\noriginal[0]:/example/.persona/uploads/2026-12-27/original.png\n</attached_images>"},{"type":"local_image","path":"/example/.persona/uploads/2026-12-27/model.jpg"}]}}}`
 	path := filepath.Join(t.TempDir(), "rollout.jsonl")
