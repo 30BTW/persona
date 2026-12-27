@@ -112,7 +112,8 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
-	if a.client.base == "" || a.client.token == "" {
+	c, _, _, gen := a.snapshot()
+	if c == nil || c.base == "" || c.token == "" {
 		return &wire.View{
 			Title:    t.title,
 			Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}},
@@ -129,12 +130,12 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		if st.Mode == "review-comment" {
 			return reviewCommentView(r, st)
 		}
-		item, err := a.client.pullRequest(ctx, st.Owner, st.Repo, st.PRID)
-		a.record(err)
+		item, err := c.pullRequest(ctx, st.Owner, st.Repo, st.PRID)
+		a.record(gen, err)
 		if err != nil {
 			return nil, err
 		}
-		comments, err := a.client.comments(ctx, st.Owner, st.Repo, st.PRID)
+		comments, err := c.comments(ctx, st.Owner, st.Repo, st.PRID)
 		if err != nil {
 			return nil, err
 		}
@@ -152,12 +153,12 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			Sections: []wire.Section{{Title: t.open, Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.chooseRepo}}}},
 		}, nil
 	}
-	items, err := a.client.pullRequests(ctx, st.Owner, st.Repo, "open")
-	a.record(err)
+	items, err := c.pullRequests(ctx, st.Owner, st.Repo, "open")
+	a.record(gen, err)
 	if err != nil {
 		return nil, err
 	}
-	radar, radarErr := a.client.radar(ctx, st.Owner, st.Repo)
+	radar, radarErr := c.radar(ctx, st.Owner, st.Repo)
 	return listView(r, st, items, radar, radarErr == nil), nil
 }
 

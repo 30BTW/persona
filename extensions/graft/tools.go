@@ -106,6 +106,10 @@ func decode(raw json.RawMessage, out any) error {
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
+	c, _, _, gen := a.snapshot()
+	if c == nil {
+		return "", errors.New("Graft is not initialized")
+	}
 	var in struct {
 		Owner  string `json:"owner"`
 		Repo   string `json:"repo"`
@@ -117,8 +121,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 	}
 	switch name {
 	case "graft_prs":
-		items, err := a.client.pullRequests(ctx, in.Owner, in.Repo, in.State)
-		a.record(err)
+		items, err := c.pullRequests(ctx, in.Owner, in.Repo, in.State)
+		a.record(gen, err)
 		if err != nil {
 			return "", err
 		}
@@ -131,26 +135,26 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		return clipText(b.String(), 90000), nil
 	case "graft_pr":
-		item, err := a.client.pullRequest(ctx, in.Owner, in.Repo, in.Number)
-		a.record(err)
+		item, err := c.pullRequest(ctx, in.Owner, in.Repo, in.Number)
+		a.record(gen, err)
 		if err != nil {
 			return "", err
 		}
-		comments, err := a.client.comments(ctx, in.Owner, in.Repo, in.Number)
+		comments, err := c.comments(ctx, in.Owner, in.Repo, in.Number)
 		if err != nil {
 			return "", err
 		}
 		return clipText(formatPR(item, comments, true), 90000), nil
 	case "graft_radar":
-		rep, err := a.client.radar(ctx, in.Owner, in.Repo)
-		a.record(err)
+		rep, err := c.radar(ctx, in.Owner, in.Repo)
+		a.record(gen, err)
 		if err != nil {
 			return "", err
 		}
 		return clipText(formatRadar(rep), 90000), nil
 	case "graft_shadow_report":
-		rep, err := a.client.shadowReport(ctx, in.Owner, in.Repo)
-		a.record(err)
+		rep, err := c.shadowReport(ctx, in.Owner, in.Repo)
+		a.record(gen, err)
 		if err != nil {
 			return "", err
 		}

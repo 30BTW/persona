@@ -61,6 +61,13 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 }
 
 func (a *app) doAction(ctx context.Context, requestID, name string, raw json.RawMessage) (map[string]any, error) {
+	c, hub, receipts, gen := a.snapshot()
+	if c == nil || receipts == nil {
+		return nil, errors.New("Graft is not initialized")
+	}
+	if c.base == "" || c.token == "" {
+		return nil, errors.New("Graft access token is not configured")
+	}
 	if name != "graft_comment" {
 		return nil, fmt.Errorf("unknown action %q", name)
 	}
@@ -72,7 +79,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		return nil, err
 	}
 	fn := func() (string, error) {
-		if _, err := a.client.comment(ctx, in.Owner, in.Repo, in.Number, in.Body); err != nil {
+		if _, err := c.comment(ctx, in.Owner, in.Repo, in.Number, in.Body); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("Commented on PR #%d", in.Number), nil
@@ -80,13 +87,13 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 	keyData, _ := json.Marshal(in)
 	sum := sha256.Sum256(keyData)
 	receiptKey := name + ":sha256:" + hex.EncodeToString(sum[:])
-	text, err := a.receipts.commit(requestID, receiptKey, fn)
+	text, err := receipts.commit(requestID, receiptKey, fn)
 	if err != nil {
 		return nil, err
 	}
-	a.record(nil)
-	if a.hub != nil {
-		_ = a.hub.Invalidate(pageUI)
+	a.record(gen, nil)
+	if hub != nil {
+		_ = hub.Invalidate(pageUI)
 	}
 	return map[string]any{"text": text}, nil
 }

@@ -23,6 +23,7 @@ type app struct {
 	client   *client
 	hub      hubNotifier
 	receipts *writeStore
+	gen      uint64
 	lastOK   time.Time
 	lastErr  error
 }
@@ -33,27 +34,73 @@ func newApp() *app {
 	return &app{client: newClient("", ""), receipts: newWriteStore("")}
 }
 
+func closeIdleClient(c *client) {
+	if c != nil && c.http != nil {
+		c.http.CloseIdleConnections()
+	}
+}
+
+// clearCredentials fences in-flight status updates and drops the active client
+// after credential removal or a rejected init. The caller closes the old client.
+func (a *app) clearCredentials() *client {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	oldClient := a.client
+	a.gen++
+	a.client = newClient("", "")
+	a.hub = nil
+	a.lastOK = time.Time{}
+	a.lastErr = nil
+	return oldClient
+}
+
+func (a *app) snapshot() (*client, hubNotifier, *writeStore, uint64) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.client, a.hub, a.receipts, a.gen
+}
+
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if a == nil || in == nil {
+		return nil, errors.New("Graft initialization parameters are missing")
+	}
 	var cfg struct {
 		InstanceURL string `json:"instance_url"`
 	}
 	if err := in.Config(&cfg); err != nil {
+		closeIdleClient(a.clearCredentials())
 		return nil, err
 	}
-	if strings.TrimSpace(cfg.InstanceURL) == "" && strings.TrimSpace(in.Secrets["access_token"]) == "" {
+	instance := strings.TrimSpace(cfg.InstanceURL)
+	token := strings.TrimSpace(in.Secrets["access_token"])
+	if instance == "" && token == "" {
+		closeIdleClient(a.clearCredentials())
 		return nil, nil
 	}
 	base, err := instanceURL(cfg.InstanceURL)
 	if err != nil {
+		closeIdleClient(a.clearCredentials())
 		return nil, err
 	}
 	store, err := openWriteStore(in.Info().DataDir)
 	if err != nil {
+		closeIdleClient(a.clearCredentials())
 		return nil, err
 	}
+	var notifier hubNotifier
+	if hub != nil {
+		notifier = hub
+	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.client, a.hub, a.receipts = newClient(base, in.Secrets["access_token"]), hub, store
+	oldClient := a.client
+	a.gen++
+	a.client = newClient(base, token)
+	a.hub = notifier
+	a.receipts = store
+	a.lastOK = time.Time{}
+	a.lastErr = nil
+	a.mu.Unlock()
+	closeIdleClient(oldClient)
 	return nil, nil
 }
 
@@ -69,9 +116,12 @@ func instanceURL(raw string) (string, error) {
 	return strings.TrimRight(u.String(), "/"), nil
 }
 
-func (a *app) record(err error) {
+func (a *app) record(gen uint64, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if gen != a.gen {
+		return
+	}
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
 	} else {
@@ -83,7 +133,7 @@ func (a *app) status() map[string]any {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	state := "ok"
-	if a.client.token == "" || a.client.base == "" {
+	if a.client == nil || a.client.token == "" || a.client.base == "" {
 		state = "not_configured"
 	}
 	out := map[string]any{"state": state, "account": "Graft 冲突雷达与合并证明"}
