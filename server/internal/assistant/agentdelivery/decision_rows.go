@@ -92,7 +92,9 @@ func (h DecisionHistory) Render(language, title string, view func(db.TodoDecisio
 	// A large row can leave space for smaller decisions. Never split a row or drop the warning.
 	kept := make([]int, 0, n)
 	result := render(nil)
-	noticeSlack := len(decisionNotice("", language, len(order), len(users), h.readFailed))
+	// The empty selection includes every omission notice. Allow for that prefix
+	// in the cheap precheck; the full render below enforces the actual limit.
+	noticeSlack := len(result)
 	for _, i := range order {
 		if len(kept) == maxDecisionRows {
 			break
