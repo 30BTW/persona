@@ -19,6 +19,7 @@ type sheetErrors struct {
 	depth                    int
 	namespace                string
 	inData, inRow, errorCell bool
+	rowValid                 bool
 	row, col, cellRow        int
 	valueStart               int
 	count                    int
@@ -51,10 +52,26 @@ func (e *sheetErrors) start(t xml.StartElement, valueLen int) {
 		e.inRow = e.inData && t.Name == (xml.Name{Space: e.namespace, Local: "row"})
 		if e.inRow {
 			e.col = 0
-			if r := sheetAttr(t, "r"); r != "" {
-				e.row = atoi(r)
+			if rawR := sheetAttr(t, "r"); rawR != "" {
+				r := parseRowNumber(rawR)
+				switch {
+				case r > 0 && r <= maxRows:
+					e.row = r
+					e.rowValid = true
+				case r > maxRows:
+					e.row = maxRows + 1
+					e.rowValid = false
+				default:
+					if e.row <= maxRows {
+						e.row++
+					}
+					e.rowValid = false
+				}
 			} else {
-				e.row++
+				if e.row <= maxRows {
+					e.row++
+				}
+				e.rowValid = e.row > 0 && e.row <= maxRows
 			}
 		}
 	case 4:
@@ -70,6 +87,8 @@ func (e *sheetErrors) start(t xml.StartElement, valueLen int) {
 				return
 			}
 			e.col, e.cellRow = col, row
+		} else if !e.rowValid {
+			return
 		}
 		e.errorCell = e.col <= maxCols && e.cellRow > 0 && e.cellRow <= maxRows && sheetAttr(t, "t") == "e"
 	case 5:
