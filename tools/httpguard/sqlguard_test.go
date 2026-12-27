@@ -1615,3 +1615,85 @@ func f(db *sql.DB, col string, c int) {
 		})
 	}
 }
+
+// TestSQLGuardReviewRoundSix locks in the sixth review-round fixes around
+// whether a for-loop Post statement can execute.
+func TestSQLGuardReviewRoundSix(t *testing.T) {
+	safe := map[string]string{
+		"pure break skips dynamic post": `package p
+import "database/sql"
+func f(db *sql.DB, col string) {
+	q := "SELECT 1"
+	for i := 0; i < 2; q = col {
+		break
+	}
+	db.Query(q)
+}`,
+		"break plus return arms skip dynamic post": `package p
+import "database/sql"
+func f(db *sql.DB, col string, c bool) {
+	q := "SELECT 1"
+	for i := 0; i < 2; q = col {
+		if c {
+			break
+		} else {
+			return
+		}
+	}
+	db.Query(q)
+}`,
+		"pure return skips dynamic post": `package p
+import "database/sql"
+func f(db *sql.DB, col string) {
+	q := "SELECT 1"
+	for i := 0; i < 2; q = col {
+		return
+	}
+	db.Query(q)
+}`,
+		"inner continue does not leak to outer post": `package p
+import "database/sql"
+func f(db *sql.DB, col string, c bool) {
+	q := "SELECT 1"
+	for i := 0; i < 2; q = col {
+		for j := 0; j < 1; j++ {
+			if c {
+				continue
+			}
+		}
+		break
+	}
+	db.Query(q)
+}`,
+	}
+	for name, src := range safe {
+		t.Run("safe/"+name, func(t *testing.T) {
+			if findings := sqlGuardScanSrc(t, src); len(findings) != 0 {
+				t.Fatalf("expected no findings, got %+v", findings)
+			}
+		})
+	}
+
+	dynamic := map[string]string{
+		"labeled continue reaches outer dynamic post": `package p
+import "database/sql"
+func f(db *sql.DB, col string, c bool) {
+	q := "SELECT 1"
+loop:
+	for i := 0; i < 2; q = col {
+		if c {
+			continue loop
+		}
+		break
+	}
+	db.Query(q)
+}`,
+	}
+	for name, src := range dynamic {
+		t.Run("dynamic/"+name, func(t *testing.T) {
+			if findings := sqlGuardScanSrc(t, src); len(findings) == 0 {
+				t.Fatalf("expected a finding, got none")
+			}
+		})
+	}
+}
