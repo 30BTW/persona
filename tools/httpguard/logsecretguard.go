@@ -1012,10 +1012,17 @@ func (a *logSecretGuardAnalyzer) loggerReceiverKind(e ast.Expr, shadow map[strin
 			return "named"
 		}
 	case *ast.SelectorExpr:
-		if a.stdLogFields[x.Sel.Name] {
+		stdField := a.stdLogFields[x.Sel.Name]
+		slogField := a.slogFields[x.Sel.Name]
+		// The same field name can be declared with different logger types in
+		// different structs; check both method sets via the "named" path.
+		if stdField && slogField {
+			return "named"
+		}
+		if stdField {
 			return "stdlog"
 		}
-		if a.slogFields[x.Sel.Name] {
+		if slogField {
 			return "slog"
 		}
 		if logSecretGuardLoggerName(x.Sel.Name) {
@@ -1467,7 +1474,18 @@ func (a *logSecretGuardAnalyzer) slogValueProvablySafe(e ast.Expr, tainted, shad
 	case *ast.BasicLit:
 		return true
 	case *ast.Ident:
-		return x.Name == "true" || x.Name == "false"
+		if x.Name == "true" || x.Name == "false" {
+			return true
+		}
+		if tainted[x.Name] {
+			return false
+		}
+		return logSecretGuardIsEstablishedNonCredential(x.Name)
+	case *ast.SelectorExpr:
+		if root := logSecretGuardRootIdent(x.X); root != nil && tainted[root.Name] {
+			return false
+		}
+		return logSecretGuardIsEstablishedNonCredential(x.Sel.Name)
 	case *ast.BinaryExpr:
 		switch x.Op {
 		case token.EQL, token.NEQ, token.LSS, token.GTR, token.LEQ, token.GEQ,
@@ -1573,6 +1591,13 @@ func (a *logSecretGuardAnalyzer) exprPropagatesTaint(e ast.Expr, tainted, shadow
 	case *ast.IndexExpr:
 		if root := logSecretGuardRootIdent(x.X); root != nil && tainted[root.Name] {
 			return true
+		}
+		// Direct sensitive map/header index (r.Header["Authorization"]) is a
+		// high-certainty source even when the map root is not tracked.
+		if lit, ok := x.Index.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			if logSecretGuardIsSensitiveHeaderName(logSecretGuardUnquote(lit.Value)) {
+				return true
+			}
 		}
 		return false
 	case *ast.BinaryExpr:
@@ -2046,6 +2071,17 @@ func logSecretGuardIsBooleanPrefix(words []string) bool {
 		return true
 	}
 	return false
+}
+
+// logSecretGuardIsEstablishedNonCredential reports names that are known
+// metadata/count/boolean identifiers (tokenCount, hasToken, isSecret, ...),
+// used to relax the sensitive-slog-key context for non-credential values.
+func logSecretGuardIsEstablishedNonCredential(name string) bool {
+	norm := logSecretGuardNormalizeName(name)
+	if logSecretGuardIsNonCredentialName(norm) {
+		return true
+	}
+	return logSecretGuardIsBooleanPrefix(logSecretGuardCredentialWords(name))
 }
 
 func logSecretGuardIsCredentialName(name string) bool {

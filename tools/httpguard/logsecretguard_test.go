@@ -449,3 +449,28 @@ func f() {
 		t.Fatalf("closure-local logger leaked into outer maps: std=%v slog=%v", stdOut, slogOut)
 	}
 }
+
+// TestLogSecretGuardReviewRoundFourFixes locks index taint, logger field-name
+// collision routing, and non-credential identifiers under sensitive keys.
+func TestLogSecretGuardReviewRoundFourFixes(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want int
+	}{
+		{"header index taints variable", "package x\nimport (\n \"log\"\n \"net/http\"\n)\nfunc f(r *http.Request) { v := r.Header[\"Authorization\"]; log.Print(v) }", 1},
+		{"non sensitive header index not tainted", "package x\nimport (\n \"log\"\n \"net/http\"\n)\nfunc f(r *http.Request) { v := r.Header[\"X-Request-Id\"]; log.Print(v) }", 0},
+		{"colliding logger field routes slog", "package x\nimport (\n \"log/slog\"\n)\ntype A struct{ logger *log.Logger }\ntype B struct{ logger *slog.Logger }\nfunc f(b B, token string) { b.logger.Info(\"m\", \"token\", token) }", 1},
+		{"colliding logger field routes stdlog", "package x\nimport \"log\"\ntype A struct{ logger *log.Logger }\ntype B struct{ logger *slog.Logger }\nfunc f(a A, token string) { a.logger.Printf(\"%s\", token) }", 1},
+		{"count and boolean names under sensitive key allowed", "package x\nimport \"log/slog\"\ntype cfg struct{ tokenCount int }\nfunc f(tokenCount int, hasToken bool, isSecret bool, c cfg) {\n\tslog.Info(\"m\", \"token\", tokenCount)\n\tslog.Info(\"m\", \"token\", hasToken)\n\tslog.Info(\"m\", \"token\", isSecret)\n\tslog.Info(\"m\", \"token\", c.tokenCount)\n}", 0},
+		{"generic ident still flagged under sensitive key", "package x\nimport \"log/slog\"\nfunc f(v string) { slog.Info(\"m\", \"token\", v) }", 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := logSecretGuardScanSrc(t, tc.src)
+			if len(got) != tc.want {
+				t.Fatalf("want %d, got %d lines=%v", tc.want, len(got), logSecretGuardFindingLines(got))
+			}
+		})
+	}
+}
