@@ -28,7 +28,7 @@ func ReadTodoDetails(ctx context.Context, q interface {
 		return nil, nil
 	}
 	rows, err := q.Query(ctx, `SELECT t.id,t.notes,jsonb_strip_nulls(to_jsonb(s))
- FROM todos t LEFT JOIN todo_supervision s ON s.todo_id=t.id WHERE t.id=ANY($1)`, ids)
+ FROM `+todosTable+` t LEFT JOIN todo_supervision s ON s.todo_id=t.id WHERE t.id=ANY($1)`, ids)
 	if err != nil {
 		return nil, err
 	}

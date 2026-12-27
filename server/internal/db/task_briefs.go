@@ -49,7 +49,7 @@ type TaskBriefHeader struct {
 func (d *DB) TaskBriefWindow(ctx context.Context, since time.Time) ([]TaskBriefRow, map[string]TaskBriefHeader, []TaskBriefTodoRow, error) {
 	rows, err := d.pool.Query(ctx, `WITH windowed AS (
 		SELECT b.*, ($1::timestamptz IS NULL OR b.updated_at >= $1 OR b.id IN (
-			SELECT l.brief_id FROM task_brief_todos l JOIN todos t ON t.id = l.todo_id
+			SELECT l.brief_id FROM task_brief_todos l JOIN `+todosTable+` t ON t.id = l.todo_id
 			WHERE t.done_at IS NULL OR t.done_at >= $1
 		)) AS hot FROM task_briefs b
  WHERE $2::text[] IS NULL OR b.id IN (SELECT brief_id FROM task_brief_todos WHERE todo_id=ANY($2))
@@ -179,7 +179,7 @@ func (d *DB) PutTaskBriefState(ctx context.Context, id string, state json.RawMes
 // brief stays on it (false). ErrTodoNotFound when the to-do is gone.
 func (d *DB) LinkTaskBriefTodo(ctx context.Context, l TaskBriefTodoRow) (bool, error) {
 	tag, err := d.pool.Exec(ctx, `INSERT INTO task_brief_todos (todo_id, brief_id, continues, reason, linked_at)
-		SELECT $1, $2, $3, $4, $5 WHERE EXISTS (SELECT 1 FROM todos WHERE id = $1)
+		SELECT $1, $2, $3, $4, $5 WHERE EXISTS (SELECT 1 FROM `+todosTable+` WHERE id = $1)
 		ON CONFLICT (todo_id) DO NOTHING`, l.TodoID, l.BriefID, l.Continues, l.Reason, l.LinkedAt)
 	if err != nil {
 		return false, err

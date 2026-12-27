@@ -277,7 +277,7 @@ func (d *DB) TaskPlansWithOpenWriteScopes(ctx context.Context) ([]TaskPlanRow, e
 			SELECT 1 FROM jsonb_array_elements(
 				CASE WHEN jsonb_typeof(p.tasks) = 'array' THEN p.tasks ELSE '[]'::jsonb END
 			) task
-			JOIN todos t ON t.id = task->>'todo_id'
+			JOIN `+todosTable+` t ON t.id = task->>'todo_id'
 			WHERE t.done_at IS NULL AND jsonb_typeof(task->'write_scope') = 'object'
 		)`)
 	if err != nil {
@@ -517,7 +517,7 @@ func (d *DB) compareTaskQueue(ctx context.Context, id string, index int, todoID 
 	return claimed && err == nil, err
 }
 
-const unstartedQueueTodo = `SELECT 1 FROM todos WHERE id = $1 AND plan_id = $2 AND origin <> ''
+const unstartedQueueTodo = `SELECT 1 FROM ` + todosTable + ` WHERE id = $1 AND plan_id = $2 AND origin <> ''
 	AND done_at IS NULL AND done_by <> 'cancelled' AND start_error = ''
 	AND (someday_until IS NULL OR someday_until <= now())
 	AND (reopened_at IS NULL OR reopened_at <= $3)`

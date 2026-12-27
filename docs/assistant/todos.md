@@ -2397,10 +2397,12 @@ to-dos: storing `task` on the last would move new ones from the personal list to
 
 ### One layer for the to-do table
 
-SQL that reads or writes the to-do table lives in `server/internal/db`, and new queries name the table with `todosTable`
-(`server/internal/db/todo_table.go`), so the storage split changes one layer. Other packages call functions of `db`. A
-read of many rows returns `pgx.Rows` when its caller does its own decoding. archguard's `TestTodosTableStaysInDB` fails on
-a query anywhere else in the server module except tests and the soak test's seed (`server/scripts/fleetsoak`).
+SQL that reads or writes the to-do table lives in `server/internal/db` and names the table with `todosTable`
+(`server/internal/db/todo_table.go`), so the storage split changes one layer and one name. Other packages call functions
+of `db`. A read of many rows returns `pgx.Rows` when its caller does its own decoding. archguard's
+`TestTodosTableStaysInDB` fails on a query anywhere else in the server module, and on the name spelled out inside `db`.
+Tests, the soak test's seed (`server/scripts/fleetsoak`) and migrations may spell it. So may the few strings that
+recognize a database from before the split, each listed in the test with its reason.
 
 ## Task Workspace module
 

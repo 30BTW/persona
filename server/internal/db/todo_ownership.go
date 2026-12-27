@@ -29,7 +29,7 @@ import (
 //   - dismissed plans, which start nothing any more
 const todoOwnershipSQL = `WITH evidence(todo_id, rank, reason) AS (
 	SELECT t.id, field.rank, field.reason
-	FROM todos t CROSS JOIN LATERAL (VALUES
+	FROM ` + todosTable + ` t CROSS JOIN LATERAL (VALUES
 		(1, 'question', starts_with(t.id, 'todo_ask_') OR starts_with(t.id, 'ask:')),
 		(2, 'outside_decision', starts_with(t.id, 'todo_od_')),
 		(3, 'concern', t.kind = 'concern'),
@@ -61,16 +61,16 @@ const todoOwnershipSQL = `WITH evidence(todo_id, rank, reason) AS (
 	UNION SELECT task_id, 24, 'confirmed_link' FROM task_links WHERE state = 'confirmed'
 		AND NOT (kind = 'personal_todo' AND external_ref = task_id)
 
-	UNION SELECT part_of, 30, 'parent_of_task' FROM todos WHERE part_of <> id
-	UNION SELECT target.id, 31, 'prerequisite_of_task' FROM todos t CROSS JOIN LATERAL unnest(t.after_ids) AS target(id)
+	UNION SELECT part_of, 30, 'parent_of_task' FROM ` + todosTable + ` WHERE part_of <> id
+	UNION SELECT target.id, 31, 'prerequisite_of_task' FROM ` + todosTable + ` t CROSS JOIN LATERAL unnest(t.after_ids) AS target(id)
 		WHERE target.id <> t.id
 	UNION SELECT target_ref, 31, 'prerequisite_of_task' FROM todo_blockers
 		WHERE kind = 'todo_done' AND state <> 'cancelled' AND target_ref <> todo_id
-	UNION SELECT merged_into, 32, 'merge_target' FROM todos WHERE merged_into <> id
-	UNION SELECT covered_by, 33, 'cover_target' FROM todos WHERE covered_by <> id
+	UNION SELECT merged_into, 32, 'merge_target' FROM ` + todosTable + ` WHERE merged_into <> id
+	UNION SELECT covered_by, 33, 'cover_target' FROM ` + todosTable + ` WHERE covered_by <> id
 
 	UNION SELECT i.todo_id, 34, 'project_integration' FROM project_todo_instances i
-		JOIN todos t ON t.id = i.todo_id AND t.created_at = i.todo_created_at WHERE NOT i.closed
+		JOIN ` + todosTable + ` t ON t.id = i.todo_id AND t.created_at = i.todo_created_at WHERE NOT i.closed
 	UNION SELECT todo_target, 35, 'external_source' FROM assistant_external_bindings WHERE todo_target IS NOT NULL
 
 	UNION SELECT todo_id, 40, 'decision' FROM todo_decisions
@@ -120,7 +120,7 @@ const todoOwnershipSQL = `WITH evidence(todo_id, rank, reason) AS (
 			WHEN t.kind NOT IN ('', 'concern', 'task') THEN 'unknown_kind'
 			WHEN e.rank IS NOT NULL AND EXISTS (SELECT FROM todo_appointments a WHERE a.todo_id = t.id) THEN 'appointment_on_task'
 		END AS conflict
-	FROM todos t LEFT JOIN (
+	FROM ` + todosTable + ` t LEFT JOIN (
 		SELECT todo_id, min(rank) AS rank, array_agg(reason ORDER BY rank) AS reasons FROM evidence GROUP BY todo_id
 	) e ON e.todo_id = t.id
 )
