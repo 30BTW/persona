@@ -183,6 +183,32 @@ export function workflowCurrent(w: Workflow): { phase: string; agent: string } |
   return phase || agent ? { phase, agent } : null;
 }
 
+/** A phase block's agents by how they stand, for its own bar in Settings › Labs "Workflow progress by phase": the same
+ *  parts and rules as the run's tally (`workflowTally`), over the block's counts from `phase_stats`. */
+export function phaseTally(b: PhaseBlock, running: boolean): WorkflowTally {
+  const started = Math.max(0, b.started);
+  const done = Math.min(started, Math.max(0, b.done));
+  const run = running ? Math.min(started - done, Math.max(0, b.running)) : 0;
+  const failed = Math.min(started - done - run, Math.max(0, b.failed));
+  const stopped = running ? 0 : started - done - run - failed;
+  return { started, done, running: run, failed, stopped };
+}
+
+/** The run's failed agents the hub lists, newest first: what the workflow-progress lab puts above the phases. */
+export function failedAgents(w: Workflow): WorkflowAgent[] {
+  return (w.agents ?? []).filter((a) => agentRunState(a) === "failed").reverse();
+}
+
+/** What an agent's second line says in the workflow-progress lab: a running agent's latest tool, a failed agent's last
+ *  words (else its latest tool); nothing for the others. */
+export function agentNow(a: WorkflowAgent): string {
+  const state = agentRunState(a);
+  const tool = a.latest_tool ? a.latest_tool.summary?.trim() || a.latest_tool.name : "";
+  if (state === "running") return tool;
+  if (state === "failed") return a.last_text?.trim() || tool;
+  return "";
+}
+
 /** The bar's parts in order (done, running, failed, stopped): where each starts and how much of the bar it is (0…1). */
 export function tallyParts(c: WorkflowTally): { key: "done" | "running" | "failed" | "stopped"; from: number; size: number }[] {
   const total = c.started || 1;

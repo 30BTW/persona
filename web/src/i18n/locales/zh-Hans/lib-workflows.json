@@ -31,5 +31,9 @@
   "unlisted_agents_other": "更早的 {count} 个未列出",
   "fewer_agents": "收起",
   "agent_failed": "失败",
-  "phase_done_failed": "已完成（部分失败）"
+  "phase_done_failed": "已完成（部分失败）",
+  "all_agents": "全部 Agent",
+  "failed_group_other": "{count} 个 Agent 失败",
+  "phase_not_started": "未开始",
+  "phase_bar": "{phase}：{started} 个 Agent 中 {done} 个完成"
 }

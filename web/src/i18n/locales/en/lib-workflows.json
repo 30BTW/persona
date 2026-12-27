@@ -39,5 +39,10 @@
   "unlisted_agents_other": "{count} earlier ones not listed",
   "fewer_agents": "Show fewer",
   "agent_failed": "Failed",
-  "phase_done_failed": "Finished with failures"
+  "phase_done_failed": "Finished with failures",
+  "all_agents": "All agents",
+  "failed_group_one": "{count} agent failed",
+  "failed_group_other": "{count} agents failed",
+  "phase_not_started": "Not started",
+  "phase_bar": "{phase}: {done}/{started} agents done"
 }

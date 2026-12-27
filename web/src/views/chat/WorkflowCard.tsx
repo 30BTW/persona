@@ -16,10 +16,13 @@
 //   as a conversation of its own.
 // Things move only when a value changes, never on the first draw, and not at all with reduced motion: counts roll,
 // the lit phase moves on and the one before it gets its ✓, a new agent fades in, a finished run's chip changes color.
-import { memo, Suspense, type ReactNode } from "react";
+import { memo, Suspense, useEffect, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { openBackgroundPanel } from "../../lib/background-panel";
+import { isChunkError } from "../../lib/chunk-recovery";
+import { reportBoundary } from "../../lib/error-hook";
 import { lazyPage } from "../../lib/lazy-page";
+import { useWorkflowPhaseBarsLab } from "../../lib/labs";
 import { useStore } from "../../lib/store";
 import { formatTokens } from "../../lib/token-count";
 import type { Workflow } from "../../lib/types";
@@ -43,8 +46,10 @@ import { useExpanded } from "./expanded";
 import { RunningFor, TaskCard, taskStatusWord } from "./TaskCard";
 
 // What opens below the card, and the Background tasks panel's detail, are WorkflowRun.tsx: the chat's first screen
-// draws only the card, so they come with the tap that opens a run (or with the panel's own chunk).
+// draws only the card, so they come with the tap that opens a run (or with the panel's own chunk). So do the card's
+// bars in Settings › Labs "Workflow progress by phase": only a card drawn with the lab on loads them.
 const WorkflowRunInline = lazyPage(() => import("./WorkflowRun").then((m) => m.WorkflowRunInline));
+const PhaseBars = lazyPage<{ run: Workflow }>(() => import("./WorkflowRun").then((m) => m.WorkflowPhaseBars));
 
 
 /** A color, a highlight or a fill going to its new value: the design system's curve, MOVE_MS. */
@@ -129,7 +134,7 @@ function meta(run: Workflow): ReactNode[] {
 }
 
 /** Under the second line: "{phase} · done/started agents", then a square per agent, the first STRIP_CELLS of them. */
-function Overview({ run }: { run: Workflow }) {
+function ProgressLine({ run }: { run: Workflow }) {
   const progress = workflowProgress(run);
   if (!progress) return null;
   const { cells, more } = workflowStrip(run);
@@ -159,5 +164,30 @@ function Overview({ run }: { run: Workflow }) {
         </span>
       )}
     </>
+  );
+}
+
+/** Under the second line: when the lab is on and the run has progress, the phase bars with their own Suspense; with it
+ *  off, or while they load, the line and the strip (ProgressLine); nothing at all with no progress yet. A chunk that
+ *  will not load is reported, and Overview keeps the line and strip in place for the page's life. */
+function Overview({ run }: { run: Workflow }) {
+  const on = useWorkflowPhaseBarsLab();
+  const progress = workflowProgress(run);
+  const [ready, setReady] = useState(PhaseBars.ready);
+  useEffect(() => {
+    if (!on || ready) return;
+    let live = true;
+    PhaseBars.preload().then(
+      () => live && setReady(true),
+      (error: unknown) => reportBoundary(error, "workflow_phase_bars", isChunkError(error)),
+    );
+    return () => { live = false; };
+  }, [on, ready]);
+  if (!progress) return null;
+  if (!on || !ready) return <ProgressLine run={run} />;
+  return (
+    <Suspense fallback={<ProgressLine run={run} />}>
+      <PhaseBars run={run} />
+    </Suspense>
   );
 }

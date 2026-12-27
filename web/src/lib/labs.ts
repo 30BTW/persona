@@ -175,3 +175,30 @@ export function subscribeDirectionOutlineLab(listener: () => void): () => void {
 export function useDirectionOutlineLab(): boolean {
   return useSyncExternalStore(subscribeDirectionOutlineLab, directionOutlineLab, () => false);
 }
+
+// Settings › Labs: workflow runs drawn with one progress bar per phase and one for the whole run (#30401).
+// Local to this browser (localStorage), off by default: off, a run's chat card and its Background tasks detail are
+// drawn exactly as before. It reads only what the hub already sends for a run and writes nothing to the hub. This
+// file is on the first screen (FIRST_SCREEN_BUDGET), so it keeps only the read: Settings writes the switch
+// (lib/labs-workflow-phase-bars.ts) and sends a storage event, which reaches open runs here as another tab's change does.
+export const WORKFLOW_PHASE_BARS_KEY = "persona.labs.workflow_phase_bars";
+const workflowPhaseBarsListeners = new Set<() => void>();
+
+/** Whether the workflow-progress lab is on in this browser; an unreadable store reads as off. */
+export function workflowPhaseBarsLab(): boolean {
+  try {
+    return localStorage.getItem(WORKFLOW_PHASE_BARS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Called when the switch may have changed: in Settings › Labs here, or in another tab of this browser. */
+export function subscribeWorkflowPhaseBarsLab(listener: () => void): () => void {
+  return subscribePreference(WORKFLOW_PHASE_BARS_KEY, workflowPhaseBarsListeners, () => listener());
+}
+
+/** The lab's value for drawing, subscribing so a toggle redraws open runs. */
+export function useWorkflowPhaseBarsLab(): boolean {
+  return useSyncExternalStore(subscribeWorkflowPhaseBarsLab, workflowPhaseBarsLab, () => false);
+}

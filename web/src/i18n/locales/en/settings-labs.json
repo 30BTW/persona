@@ -324,5 +324,17 @@
   "online_meetings_activation": "Applies at once on the Meetings page. The card shows only while your Persona server can join online meetings.",
   "online_meetings_rollback": "Turn this off to hide the card again. Your bookings stay, and the assistant still joins the meetings you booked.",
   "online_meetings_loading": "Waiting for the Persona server layout to load.",
-  "online_meetings_unsupported": "Requires a Persona server that supports the Online meetings card."
+  "online_meetings_unsupported": "Requires a Persona server that supports the Online meetings card.",
+  "area_workflows": "Workflow runs",
+  "workflow_bars_title": "Workflow progress by phase",
+  "workflow_bars_hint": "A workflow run's card shows one progress bar for each phase and one for the whole run, with the same counts as the run's details. The details list failed agents first, give each phase its own bar and show what each running agent is doing, also on a phone.",
+  "workflow_bars_activation": "Immediately in this browser, on every workflow run shown.",
+  "workflow_bars_rollback": "Turn it off to show the run's line and squares as before. Nothing is lost.",
+  "workflow_preview_phase_1": "Scan",
+  "workflow_preview_phase_2": "Verify",
+  "workflow_preview_phase_3": "Report",
+  "workflow_preview_off": "Off: one line with a count and a square per agent.",
+  "workflow_preview_on": "On: a bar for each phase and one for the whole run.",
+  "workflow_preview_before": "Before",
+  "workflow_preview_after": "After"
 }

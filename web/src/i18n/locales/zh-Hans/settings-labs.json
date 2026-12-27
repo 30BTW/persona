@@ -324,5 +324,17 @@
   "online_meetings_activation": "开启后立即在会议页生效。只有 Persona 服务器能加入线上会议时，才会显示这张卡片。",
   "online_meetings_rollback": "关闭即可再次隐藏卡片。已有预约会保留，助理仍会按预约入会。",
   "online_meetings_loading": "正在等待 Persona 服务器加载界面布局。",
-  "online_meetings_unsupported": "需要支持线上会议卡片的 Persona 服务器。"
+  "online_meetings_unsupported": "需要支持线上会议卡片的 Persona 服务器。",
+  "area_workflows": "工作流运行",
+  "workflow_bars_title": "按阶段显示工作流进度",
+  "workflow_bars_hint": "工作流运行的卡片为每个阶段显示一条进度条，最后一条是整次运行的，计数与运行详情一致。详情里失败的 Agent 排在最前，每个阶段有自己的进度条，正在运行的 Agent 会显示它在做什么，手机上也显示。",
+  "workflow_bars_activation": "立即生效，仅限此浏览器，作用于显示的每次工作流运行。",
+  "workflow_bars_rollback": "关闭后恢复原来的一行计数和方块。不会丢失任何内容。",
+  "workflow_preview_phase_1": "扫描",
+  "workflow_preview_phase_2": "核对",
+  "workflow_preview_phase_3": "汇报",
+  "workflow_preview_off": "关闭：一行计数，每个 Agent 一个方块。",
+  "workflow_preview_on": "开启：每个阶段一条进度条，最后一条是整次运行的。",
+  "workflow_preview_before": "之前",
+  "workflow_preview_after": "之后"
 }

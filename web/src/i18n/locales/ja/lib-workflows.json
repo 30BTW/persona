@@ -31,5 +31,9 @@
   "unlisted_agents_other": "それ以前の {count} 個は一覧にありません",
   "fewer_agents": "折りたたむ",
   "agent_failed": "失敗",
-  "phase_done_failed": "完了（失敗あり）"
+  "phase_done_failed": "完了（失敗あり）",
+  "all_agents": "全エージェント",
+  "failed_group_other": "{count} 件のエージェントが失敗",
+  "phase_not_started": "未開始",
+  "phase_bar": "{phase}：{started} 件中 {done} 件のエージェントが完了"
 }

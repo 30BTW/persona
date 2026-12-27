@@ -3033,6 +3033,25 @@ runs in a lane outside the nodes, a label sits on one line beside its own edge, 
 labels). Graduation or removal of the rest is tracked in #30400. The plan (#36568): check #30400's exit conditions on
 2026-12-26 and, if they hold, make the rest the default on 2027-01-16, the first date the 30-day beta rule allows.
 
+**Workflow progress by phase** (#30401, `web/src/lib/labs-workflow-phase-bars.ts`) is a browser-local experiment outside the
+seen-tracking catalog, stored under `persona.labs.workflow_phase_bars` (`web/src/lib/labs.ts`), off by default. It only changes how
+this window draws workflow runs, using fields the hub already sends, so it never reaches the hub, the assistant, another window or
+another user, and grants nothing. On, a Workflow call's chat card (`views/chat/WorkflowCard.tsx`) shows one thin bar per phase
+(`phase_stats`) with that phase's done/started, the phase the run is in in the ai color, then one bar for the whole run with the
+run's done/started, in place of the progress line and the strip of squares; and the run's Background tasks detail (`WorkflowRun.tsx`)
+lists the run's failed agents first (newest first, with their phase and their last words or latest tool), draws a bar under each
+phase head (a `progressbar` with its own label, in the aria-label: "Verify: 4/6 agents done"), the whole-run bar after the phases,
+and shows what each running agent is doing (its latest tool), on a phone too. Both views use the panel's existing definitions,
+`workflowCounts` (done/started, "+" while running) and `phaseCount`, so the two places read the same number. Off, both views are
+drawn as before (`ProgressLine` in `WorkflowCard.tsx`). Settings › Labs shows a live Before / After miniature beside the switch. The
+card's bars are in `WorkflowRun.tsx` (`WorkflowPhaseBars`) together with the detail's: a chunk loaded with the tap that opens a run
+(the card itself is on the first screen), or when a card is drawn with the lab on (`lazyPage` with a rejection handler in
+`WorkflowCard.tsx`: a failed load shows the line and the strip in their place, is reported once, and is not retried, see
+`WorkflowCard.bars-rejected.test.tsx`). Three functions drawn from `lib/workflows.ts`: `phaseTally` (a phase block's agents by how
+they stand, for the block's own bar), `failedAgents` (the run's failed agents the hub lists, newest first, what the lab puts above
+the phases), `agentNow` (what an agent's second line says: a running agent's latest tool, a failed agent's last words). Graduation or
+removal is tracked in #30401.
+
 **Menu for selected words** (#31799, `web/src/lib/labs-selection-menu.ts`) is off by default.
 When enabled, a right click on words selected in a
 chat opens Persona's menu with the floating bar's actions instead of the browser's own, from the next right click (see
