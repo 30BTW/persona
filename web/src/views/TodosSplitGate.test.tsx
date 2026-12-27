@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, Suspense } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { connectModuleHub, registerModule, resetModulesForTest } from "../core/module-host";
 import { t } from "../i18n";
 import { lazyPage } from "../lib/lazy-page";
@@ -9,7 +9,11 @@ import { MANAGER_HEADER, chooseManager, resetManagerChoice } from "../lib/manage
 import { currentRoster, onRoster, resetRoster, setRoster } from "../lib/managers";
 import { navigate, routePath, useRoute } from "../lib/router";
 import { getState, subscribe } from "../lib/store";
-import { PersonalTodosGate, TodosSplitGate } from "./TodosSplitGate";
+import { PersonalTodosGate, preloadTodosSplitGate, TodosSplitGate } from "./TodosSplitGate";
+
+beforeAll(async () => {
+  await Promise.all([preloadTodosSplitGate(), import("./TodosLinkPages")]);
+}, 60_000);
 
 vi.mock("./PersonalTodosStarting", () => ({
   PersonalTodosStarting: ({ targetManager }: { targetManager: string }) => <p>Set up calendar for {targetManager}</p>,

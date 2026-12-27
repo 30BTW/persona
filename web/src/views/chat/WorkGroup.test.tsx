@@ -14,12 +14,12 @@ import { SubagentCard } from "./SubagentCard";
 import { LiveThinking } from "./ThinkingCard";
 import { ThinkingRow } from "./ThinkingRow";
 import { turnCapsule } from "./TurnStatusCapsule";
-import { clusterWorkChildren, summarizeWorkSteps, WorkGroup, WorkNodes, type WorkProps } from "./WorkGroup";
+import { clusterWorkChildren, preloadWorkDetails, summarizeWorkSteps, WorkGroup, WorkNodes, type WorkProps } from "./WorkGroup";
 import { ClusterRow } from "./ClusterRow";
 import { t } from "../../i18n";
 
 beforeAll(async () => {
-  await turnCapsule.load();
+  await Promise.all([turnCapsule.load(), preloadWorkDetails()]);
 });
 
 const T0 = Date.parse("2026-11-04T10:00:00Z");

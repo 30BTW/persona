@@ -57,7 +57,7 @@ export const workspaceTabsPlacementBinding = {
   entries: WORKSPACE_TABS_DEFAULTS,
 } as const;
 
-const KNOWN_IDS = new Set<string>(WORKSPACE_TABS_ENTRY_IDS);
+const KNOWN_IDS = /* @__PURE__ */ new Set<string>(WORKSPACE_TABS_ENTRY_IDS);
 
 export interface ProjectedWorkspaceTabs {
   order: readonly WorkspaceTabsEntryID[];
@@ -85,7 +85,7 @@ function buildProjected(
   return { order, visibility, pinned, more, hidden, limit };
 }
 
-const BUNDLED_FALLBACK = buildProjected(WORKSPACE_TABS_ENTRY_IDS, WORKSPACE_TABS_DEFAULTS);
+const BUNDLED_FALLBACK = /* @__PURE__ */ buildProjected(WORKSPACE_TABS_ENTRY_IDS, WORKSPACE_TABS_DEFAULTS);
 
 export function releasedWorkspaceTabsSpec(): ReleasedRegionSpec<WorkspaceTabsEntryID> {
   return releasedSpecFromDefaults(

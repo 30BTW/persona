@@ -8,7 +8,7 @@ import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlanSnapshot } from "../../lib/plan-snapshot-wire";
 import type { Item, PlanInfo } from "../../lib/types";
 import { segments, type Segment, type UserMessage } from "../../lib/turns";
@@ -43,8 +43,11 @@ vi.mock("../../lib/ui-placements-client", async (importOriginal) => {
   };
 });
 import { SegmentView } from "./SegmentView";
+import { preloadWorkDetails } from "./WorkGroup";
 import { initI18n, t } from "../../i18n";
 import startupNamespaces from "../../i18n/startup-namespaces.json";
+
+beforeAll(() => preloadWorkDetails());
 
 /** The plans the hub sends with Claude Code's task calls (spec/fixtures/plan-snapshot, #29553), by case and call. */
 const fixture = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../../../spec/fixtures/plan-snapshot/cases.json"), "utf8")) as {
