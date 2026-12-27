@@ -4,7 +4,8 @@
 import { useEffect, useState } from "react";
 import { isUntouchedStart } from "../../lib/agent-archives";
 import { snoozeAgent, unsnoozeAgent } from "../../lib/agent-actions";
-import { isSessionSnoozed, snoozePresetUntil, toDateTimeLocalValue } from "../../lib/session-snooze";
+import { isSessionSnoozed } from "../../lib/session-snooze";
+import { snoozePresetUntil, toDateTimeLocalValue } from "../../lib/session-snooze-presets";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { PHONE, useMedia } from "../../lib/viewport";
 import { AGENT_ROW_SNOOZE, projectAgentRowMenu } from "../agents/agent-row-menu-placements";

@@ -4,7 +4,8 @@
 import { Children, cloneElement, isValidElement, memo, useContext, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { fileDownloadURL } from "../lib/api";
 import { BASE } from "../lib/base";
-import { isImagePath, resolveRef, windowsFilePath } from "../lib/files";
+import { isImagePath } from "../lib/files";
+import { resolveRef, windowsFilePath } from "../lib/machine-refs";
 import { htmlFileViewPath, isHtmlFilePath, machinePath } from "../lib/machine-route";
 import { openPanel, useReadOnlyFile, type Panel } from "../lib/panel";
 import { decodeURIComponentSafe } from "../lib/uri";
