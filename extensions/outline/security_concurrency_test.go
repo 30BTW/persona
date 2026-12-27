@@ -341,19 +341,105 @@ func TestAppLockSafetyNilGuardsStatusRecordingAndCancellation(t *testing.T) {
 }
 
 func TestTokenValidationSecretRedactionAndEndpointSecurity(t *testing.T) {
-	t.Run("rejects tokens with control characters or whitespace", func(t *testing.T) {
-		for _, bad := range []string{"tok\r\nX-Injected: 1", "tok\nnext", "tok\x00null", "tok space"} {
+	t.Run("trims surrounding whitespace on valid tokens and sends trimmed bearer header", func(t *testing.T) {
+		f := newFakeOutline(t)
+		for _, raw := range []string{
+			"  " + testToken + "\n",
+			"\t" + testToken + "\r\n",
+			" \r\n\t " + testToken + " \t\n ",
+		} {
+			got, err := parseToken(raw)
+			if err != nil || got != testToken {
+				t.Fatalf("parseToken(%q) = (%q, %v), want (%q, nil)", raw, got, err, testToken)
+			}
+			a := newApp()
+			in := &ext.Init{InitializeParams: wire.InitializeParams{
+				Config:  json.RawMessage(fmt.Sprintf(`{"instance_url":%q}`, f.srv.URL)),
+				Secrets: map[string]string{"api_token": raw},
+			}}
+			if _, err := a.init(t.Context(), in, nil); err != nil {
+				t.Fatalf("init(%q) failed: %v", raw, err)
+			}
+			if st := a.status()["state"]; st != "ok" {
+				t.Fatalf("status after init(%q) = %v, want ok", raw, st)
+			}
+			if _, err := a.callTool(t.Context(), "outline_collections", []byte(`{}`)); err != nil {
+				t.Fatalf("callTool with trimmed token %q failed: %v", raw, err)
+			}
+			c := newClient(f.srv.URL, raw)
+			if _, err := c.collections(t.Context(), 0); err != nil {
+				t.Fatalf("newClient(%q).collections failed: %v", raw, err)
+			}
+		}
+	})
+
+	t.Run("treats whitespace-only tokens as unconfigured", func(t *testing.T) {
+		for _, raw := range []string{"", "   ", "\t\r\n  "} {
+			got, err := parseToken(raw)
+			if err != nil || got != "" {
+				t.Fatalf("parseToken(%q) = (%q, %v), want (\"\", nil)", raw, got, err)
+			}
+			for _, cfg := range []string{`{"instance_url":"https://app.getoutline.com"}`, `{"instance_url":""}`} {
+				a := newApp()
+				in := &ext.Init{InitializeParams: wire.InitializeParams{
+					Config:  json.RawMessage(cfg),
+					Secrets: map[string]string{"api_token": raw},
+				}}
+				if _, err := a.init(t.Context(), in, nil); err != nil {
+					t.Fatalf("init(%s, %q) failed: %v", cfg, raw, err)
+				}
+				if st := a.status()["state"]; st != "not_configured" {
+					t.Fatalf("status after whitespace-only token (%s, %q) = %v, want not_configured", cfg, raw, st)
+				}
+				if _, err := a.callTool(t.Context(), "outline_collections", []byte(`{}`)); err == nil || errors.Is(err, errInvalidToken) {
+					t.Fatalf("callTool with whitespace-only token (%s, %q) err = %v, want unconfigured error", cfg, raw, err)
+				}
+			}
+		}
+	})
+
+	t.Run("rejects tokens with internal whitespace, control characters, or BiDi controls", func(t *testing.T) {
+		for _, bad := range []string{
+			"tok\r\nX-Injected: 1",
+			"  tok\r\nX-Injected: 1\n",
+			"tok\nnext",
+			"tok\x00null",
+			"tok space",
+			"  tok space\n",
+			"tok\tspace",
+			"tok\u00a0space",
+			"\x00valid-key",
+			"valid-key\x00",
+			"  \x00valid-key\n",
+			"\x7fvalid-key",
+			"valid-key\x7f",
+			"  \x00  ",
+			"  \x7f  ",
+			"tok\u202enext",
+			"\u202evalid-key",
+			"valid-key\u202e",
+			"  \u200evalid-key\n",
+			"\u2066valid-key\u2069",
+			"  \u202e  ",
+		} {
+			if _, err := parseToken(bad); !errors.Is(err, errInvalidToken) {
+				t.Fatalf("parseToken(%q) err = %v, want errInvalidToken", bad, err)
+			}
 			a := newApp()
 			in := &ext.Init{InitializeParams: wire.InitializeParams{
 				Config:  json.RawMessage(`{"instance_url":"https://app.getoutline.com"}`),
 				Secrets: map[string]string{"api_token": bad},
 			}}
-			if _, err := a.init(t.Context(), in, nil); err == nil {
-				t.Fatalf("init accepted malformed token %q", bad)
+			if _, err := a.init(t.Context(), in, nil); !errors.Is(err, errInvalidToken) {
+				t.Fatalf("init(%q) err = %v, want errInvalidToken", bad, err)
 			}
 			c := newClient("https://app.getoutline.com", bad)
-			if _, err := c.collections(t.Context(), 0); err == nil {
-				t.Fatalf("client accepted malformed token %q", bad)
+			if _, err := c.collections(t.Context(), 0); !errors.Is(err, errInvalidToken) {
+				t.Fatalf("client(%q).collections err = %v, want errInvalidToken", bad, err)
+			}
+			appWithBadClient := &app{client: c, receipts: newWriteStore("")}
+			if st := appWithBadClient.status()["state"]; st != "not_signed_in" {
+				t.Fatalf("status for invalid token %q = %v, want not_signed_in", bad, st)
 			}
 		}
 	})

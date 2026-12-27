@@ -250,14 +250,13 @@ func validRequestID(id string) bool {
 }
 
 func parseToken(raw string) (string, error) {
-	if strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsControl(r) || isBidiControl(r) }) {
-		return "", errInvalidToken
-	}
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", nil
 	}
-	if strings.ContainsFunc(trimmed, unicode.IsSpace) {
+	if strings.ContainsFunc(trimmed, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.IsSpace(r) || isBidiControl(r)
+	}) {
 		return "", errInvalidToken
 	}
 	return trimmed, nil
