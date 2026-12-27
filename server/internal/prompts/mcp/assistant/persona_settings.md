@@ -1,4 +1,4 @@
-{{if eq .Lang "ja"}}Persona の設定を読み取り、変更します。`list` を `category` や `query` で絞り、`get` で値を読みます。依頼された変更を所有者の確認後（`autonomous` ではカードなしで監査記録）に行い、秘密情報は電話で入力します。端末の設定は `list` と `scope: "device"` で探し、選んだ `target` を `get`、`set`、`reset` に渡します。`unconfirmed` の場合は再試行前に値を読みます。まとめて変更する方法やモデル、継続的な許可の詳細は `persona-settings` スキルを参照してください。{{else if or (eq .Lang "") (eq .Lang "zh-Hans")}}读取或更改 Persona 设置。`list` 按 `category`/`query` 查找，`get` 读取。只改用户要求的设置，变更须经所有者确认（`autonomous` 下免卡审计），密钥在手机填写。设备设置用 `list` 加 `scope: "device"` 查找，选定的 `target` 传给 `get`/`set`/`reset`。遇 `unconfirmed` 先读当前值再重试。批量修改、模型和长期授权参见 `persona-settings` 技能。{{else}}Read or change Persona settings. Use `list` with `category` or `query`, then `get` a key. Change only what the owner asks for, with the owner's approval (cardless and audited under `autonomous`). Enter secrets on the phone. For device settings, use `list` with `scope: "device"` and pass a listed `target` to `get`, `set`, or `reset`. Read the current value before retrying an `unconfirmed` change. See the `persona-settings` skill for batches, models, and standing authorizations.{{end}}{{template "shared/mcp_language" .}}
+{{if eq .Lang "ja"}}Persona の設定を読み取り、変更します。`list` を `category` や `query` で絞り、`get` で値を読みます。依頼された変更を所有者の確認後（`autonomous` ではカードなしで監査記録）に行い、秘密情報は電話で入力します。端末の設定は `list` と `scope: "device"` で探し、選んだ `target` を `get`、`set`、`reset` に渡します。`unconfirmed` の場合は再試行前に値を読みます。まとめて変更する方法やモデル、継続的な許可の詳細は `persona-settings` スキルを参照してください。`get` 結果が上限を超える場合は `offset`/`next_offset` 付きの有効な JSON バイトページを返します。`offset=next_offset` で続きを読み、`data` を連結して解析してください。`max_bytes` でページサイズを指定できます。{{else if or (eq .Lang "") (eq .Lang "zh-Hans")}}读取或更改 Persona 设置。`list` 按 `category`/`query` 查找，`get` 读取。只改用户要求的设置，变更须经所有者确认（`autonomous` 下免卡审计），密钥在手机填写。设备设置用 `list` 加 `scope: "device"` 查找，选定的 `target` 传给 `get`/`set`/`reset`。遇 `unconfirmed` 先读当前值再重试。批量修改、模型和长期授权参见 `persona-settings` 技能。`get` 结果超限时返回带 `offset`/`next_offset` 的合法 JSON 字节分页：用 `offset=next_offset` 续读，拼接 `data` 后解析；`max_bytes` 可调小页大小。{{else}}Read or change Persona settings. Use `list` with `category` or `query`, then `get` a key. Change only what the owner asks for, with the owner's approval (cardless and audited under `autonomous`). Enter secrets on the phone. For device settings, use `list` with `scope: "device"` and pass a listed `target` to `get`, `set`, or `reset`. Read the current value before retrying an `unconfirmed` change. See the `persona-settings` skill for batches, models, and standing authorizations. Oversized `get` results return valid JSON byte pages with `offset`/`next_offset`: repeat with `offset=next_offset`, concatenate `data`, then parse. `max_bytes` requests smaller pages.{{end}}{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -57,6 +57,16 @@
         "additionalProperties": false
       },
       "description": "atomic batch (one card)"
+    },
+    "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "{{if eq .Lang "ja"}}get 読み取り専用：大きな JSON 値のバイトオフセット。最初は 0、応答の next_offset を続けて使う{{else if or (eq .Lang "") (eq .Lang "zh-Hans")}}仅 get：大 JSON 值的字节偏移；从 0 开始，后续使用响应中的 next_offset{{else}}get only: byte offset of an oversized JSON value; start at 0 and continue with the response next_offset{{end}}"
+    },
+    "max_bytes": {
+      "type": "integer",
+      "minimum": 512,
+      "description": "{{if eq .Lang "ja"}}get 読み取り専用：ページサイズの上限。サーバーの出力上限も適用される{{else if or (eq .Lang "") (eq .Lang "zh-Hans")}}仅 get：分页大小上限；仍受服务端输出上限约束{{else}}get only: requested page size; the server output cap still applies{{end}}"
     },
     "reason": {
       "type": "string"
