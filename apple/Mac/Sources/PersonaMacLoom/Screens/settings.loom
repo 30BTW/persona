@@ -390,7 +390,7 @@ ZStack {
                         }.padding(h: 14, v: 8)
                     }
                 }
-                for region in slice(secondaryLayout, 0, 3) key region.id {
+                for region in slice(secondaryLayout, 0, 4) key region.id {
                     Card {
                         HStack(spacing: 10) {
                             Text(l10n(region.title)).grow()
@@ -399,7 +399,7 @@ ZStack {
                             }.id("layout-region-\(region.id)")
                         }.padding(h: 14, v: 10)
                         if openLayoutRegion == region.id {
-                            for action in slice(region.actions, 0, 2) key action.id {
+                            for action in slice(region.actions, 0, 12) key action.id {
                                 let actionUnavailable = action.available == false
                                 HStack(spacing: 10) {
                                     Text(l10n("Layout.Secondary.\(action.id)")).grow()

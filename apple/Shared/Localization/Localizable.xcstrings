@@ -159838,24 +159838,24 @@
       },
       "extractionState": "manual"
     },
-    "Not updated. This list is from %@. [Tasks Kernel]" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not updated. This list is from %@."
+    "Not updated. This list is from %@. [Tasks Kernel]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not updated. This list is from %@."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更新できませんでした。この一覧は%@時点のものです。"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新できませんでした。この一覧は%@時点のものです。"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没更新成。这份列表是 %@ 的。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没更新成。这份列表是 %@ 的。"
           }
         }
       }
@@ -344430,6 +344430,138 @@
           "stringUnit": {
             "state": "translated",
             "value": "解除阻塞"
+          }
+        }
+      }
+    },
+    "Show %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示 %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ を表示"
+          }
+        }
+      }
+    },
+    "Shows this page in the sidebar and More across your devices.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows this page in the sidebar and More across your devices."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在所有设备的侧边栏和“更多”中显示此页面。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのデバイスのサイドバーと「その他」にこのページを表示します。"
+          }
+        }
+      }
+    },
+    "Built-in pages stay hidden by default until enabled. Hiding a shortcut keeps the page and its notifications available.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Built-in pages stay hidden by default until enabled. Hiding a shortcut keeps the page and its notifications available."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内置页面默认隐藏，需按需开启。隐藏快捷方式不会停用页面或其通知。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内蔵ページは有効にするまで既定で非表示になります。ショートカットを非表示にしてもページと通知は利用できます。"
+          }
+        }
+      }
+    },
+    "Hiding and showing shortcuts takes effect immediately on all devices.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiding and showing shortcuts takes effect immediately on all devices."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏和显示快捷方式会立即在所有设备上生效。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ショートカットの表示・非表示はすべてのデバイスにすぐ反映されます。"
+          }
+        }
+      }
+    },
+    "Puts every page back in its default order and visibility. Built-in pages return to hidden by default.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puts every page back in its default order and visibility. Built-in pages return to hidden by default."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将所有页面恢复为默认顺序和显示状态，内置页面将重新默认隐藏。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのページを既定の並び順と表示状態に戻します。内蔵ページは既定の非表示に戻ります。"
+          }
+        }
+      }
+    },
+    "Always reachable from the sidebar footer, More bar, and assistant menu": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always reachable from the sidebar footer, More bar, and assistant menu"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "始终可从侧边栏底部、更多顶栏与助手菜单进入"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイドバー下部、「その他」バー、アシスタントメニューからいつでも開けます"
           }
         }
       }

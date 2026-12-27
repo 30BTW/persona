@@ -6,6 +6,7 @@ public struct NavigationViewState: Equatable, Sendable {
     public let confirmedArrangement: NavigationArrangement
     public let arrangement: NavigationArrangement
     public let sidebarOmitted: Set<NavigationPageID>
+    public let sidebarEnabled: Set<NavigationPageID>
     public let access: Access
     public let hasDraft: Bool
     public let isRefreshing: Bool
@@ -19,6 +20,7 @@ public actor NavigationStore {
     private let client: NavigationClient
     private var confirmed = NavigationArrangement()
     private var sidebarOmitted: Set<NavigationPageID> = []
+    private var sidebarEnabled: Set<NavigationPageID> = []
     private var access: NavigationViewState.Access = .unloaded
     private var edits: [NavigationEdit] = []
     private var readSequence = 0
@@ -38,6 +40,7 @@ public actor NavigationStore {
             confirmedArrangement: confirmed,
             arrangement: edits.reduce(confirmed) { $0.applying($1) },
             sidebarOmitted: sidebarOmitted,
+            sidebarEnabled: sidebarEnabled,
             access: access == .editable && writesUnsupported ? .readOnly : access,
             hasDraft: !edits.isEmpty,
             isRefreshing: isRefreshing,
@@ -94,13 +97,13 @@ public actor NavigationStore {
             // Older hubs can acknowledge just the pages field. Keep independent preferences on a partial reply.
             let saved = try await client.write(sent)
             switch saved {
-            case .arrangement(.some, _):
-                adopt(saved, fallback: sidebarOmitted)
+            case .arrangement(.some, _, _):
+                adopt(saved, fallbackOmitted: sidebarOmitted, fallbackEnabled: sidebarEnabled)
                 edits.removeFirst(count)
             case .visibilityOnly:
-                adopt(saved, fallback: sidebarOmitted)
+                adopt(saved, fallbackOmitted: sidebarOmitted, fallbackEnabled: sidebarEnabled)
                 writesUnsupported = true
-            case .arrangement(nil, _), .unavailable:
+            case .arrangement(nil, _, _), .unavailable:
                 writesUnsupported = true
             }
         } catch {
@@ -110,12 +113,45 @@ public actor NavigationStore {
     }
 
     /// Serialize with arrangement writes and fence older reads. A PATCH never consumes a pending reorder.
-    public func updateSidebar(_ edit: NavigationClient.SidebarUpdate) async -> NavigationFailure? {
+    /// When enabling a built-in page that is also in `sidebar_omitted`, clears the omission in the same write sequence.
+    public func updateSidebar(
+        _ edit: NavigationClient.SidebarUpdate,
+        restoreIfOmitted: Bool = true
+    ) async -> NavigationFailure? {
         guard !isSaving, access == .editable || access == .visibilityOnly else { return .invalidResponse }
         beginWrite()
         let failure: NavigationFailure?
         do {
-            sidebarOmitted = try await client.writeSidebar(edit)
+            switch try await client.writeSidebar(edit) {
+            case .omitted(let omitted):
+                sidebarOmitted = omitted
+            case .enabled(let enabled):
+                sidebarEnabled = enabled
+                if edit.op == .enable, restoreIfOmitted, sidebarOmitted.contains(edit.page),
+                   let restore = NavigationClient.SidebarUpdate(.restore, page: edit.page) {
+                    if case .omitted(let omitted) = try await client.writeSidebar(restore) {
+                        sidebarOmitted = omitted
+                    }
+                }
+            }
+            failure = nil
+        } catch {
+            failure = error
+        }
+        await finishWrite()
+        return failure
+    }
+
+    /// Writes `sidebar_enabled` and/or `sidebar_omitted` via `PUT /api/v1/navigation` (for example Reset to Defaults)
+    /// without touching `pages` or pending arrangement drafts.
+    public func updateSidebarVisibility(_ update: NavigationClient.SidebarVisibilityUpdate) async -> NavigationFailure? {
+        guard !isSaving, access == .editable || access == .visibilityOnly else { return .invalidResponse }
+        beginWrite()
+        let failure: NavigationFailure?
+        do {
+            let receipt = try await client.writeSidebarVisibility(update)
+            if let enabled = receipt.sidebarEnabled { sidebarEnabled = enabled }
+            if let omitted = receipt.sidebarOmitted { sidebarOmitted = omitted }
             failure = nil
         } catch {
             failure = error
@@ -139,18 +175,25 @@ public actor NavigationStore {
         }
     }
 
-    private func adopt(_ result: NavigationSnapshot, fallback: Set<NavigationPageID> = []) {
+    private func adopt(
+        _ result: NavigationSnapshot,
+        fallbackOmitted: Set<NavigationPageID> = [],
+        fallbackEnabled: Set<NavigationPageID> = []
+    ) {
         switch result {
-        case .arrangement(let value, let omitted):
-            sidebarOmitted = omitted.map(Set.init) ?? fallback
+        case .arrangement(let value, let omitted, let enabled):
+            sidebarOmitted = omitted.map(Set.init) ?? fallbackOmitted
+            sidebarEnabled = enabled.map(Set.init) ?? fallbackEnabled
             access = .editable
             confirmed = value ?? NavigationArrangement()
-        case .visibilityOnly(let hidden, let omitted):
-            sidebarOmitted = omitted.map(Set.init) ?? fallback
+        case .visibilityOnly(let hidden, let omitted, let enabled):
+            sidebarOmitted = omitted.map(Set.init) ?? fallbackOmitted
+            sidebarEnabled = enabled.map(Set.init) ?? fallbackEnabled
             access = .visibilityOnly
             confirmed = NavigationArrangement(hidden: hidden)
         case .unavailable:
             sidebarOmitted = []
+            sidebarEnabled = []
             access = .unavailable
             confirmed = NavigationArrangement()
         }

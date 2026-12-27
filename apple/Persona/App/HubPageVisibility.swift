@@ -94,12 +94,14 @@ extension AppModel {
         }
         controller.loadOwnTabs()
         controller.bind(hub: hub, hasFullAccess: !(hub?.isDemo ?? true))
+        controller.noteHubFeatures(hubFeatures)
         if refresh {
             _ = controller.refresh()
             // The pins (#24479) a turn later: on a new link this runs before the hello's features are taken in, and it
             // is those that say whether the hub keeps pins at all.
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                controller.noteHubFeatures(self.hubFeatures)
                 controller.refreshTabs(hubKeepsTabs: self.hubKeepsTabs)
             }
         }

@@ -1686,16 +1686,22 @@ extension AssistantSidebar {
             extensionPages: extensionPlaces
         )
         let nav = SidebarNavigationController.shared
+        let enabled = nav.effectiveSidebarEnabled(features: model.hubFeatures)
         let visible = SidebarNavigationCatalog.visiblePages(
             available,
             using: nav.confirmedArrangement,
             sidebarOmitted: nav.snapshot.sidebarOmitted,
+            sidebarEnabled: enabled,
             hiddenFallback: model.hiddenNavigationPages,
             isLoaded: nav.isLoaded
         )
         ForEach(visible) { page in
             shellSyncedPageRow(page.id, openInbox: openInbox, onMachines: onMachines, extensionByID: extensionByID)
                 // the arrangement's editor from the page itself, as a long press offers a list's options (#24252)
+                .contextMenu { editPagesButton }
+        }
+        if let openSettings, showsEntry("settings") {
+            action(String(localized: "Settings"), Theme.Icon.settings, id: "sidebar-settings-page", run: openSettings)
                 .contextMenu { editPagesButton }
         }
     }
@@ -1770,7 +1776,12 @@ extension AssistantSidebar {
     /// Fixed rows and the compact drawer live outside the editable page catalog.
     private func showsEntry(_ key: String) -> Bool {
         #if os(iOS) && canImport(PersonaNavigationSchedules)
-        SidebarNavigationCatalog.showsEntry(key, omitting: SidebarNavigationController.shared.snapshot.sidebarOmitted)
+        let nav = SidebarNavigationController.shared
+        return SidebarNavigationCatalog.showsEntry(
+            key,
+            omitting: nav.snapshot.sidebarOmitted,
+            enabling: nav.effectiveSidebarEnabled(features: model.hubFeatures)
+        )
         #else
         true
         #endif

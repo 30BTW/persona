@@ -1,21 +1,33 @@
-test "a click selects the page and tells the host" {
+test "all built-in pages including settings are hidden by default while persona and agents stay visible" {
+    expect(element("nav-persona").exists && element("nav-agent-list").exists)
+    expect(!element("nav-home").exists && !element("nav-todos").exists && !element("nav-inbox").exists)
+    expect(!element("nav-machines").exists && !element("nav-kb").exists && !element("nav-starred").exists)
+    expect(!element("nav-routines").exists && !element("nav-settings").exists)
+}
+
+test "a click selects an enabled page and tells the host" {
+    set(sidebarEnabled: ["todos"])
     tap("nav-todos")
     expect(state("current") == "todos")
     expectEvent("navigate", args: ["todos"])
 }
 
-test "omitting an active entry keeps its page and the Settings route" {
+test "enabling and omitting built-in entries including settings follows v2 rules" {
+    set(sidebarEnabled: ["inbox", "settings"])
+    expect(element("nav-inbox").exists && element("nav-settings").exists)
     tap("nav-inbox")
     set(sidebarOmitted: ["inbox", "settings", "agents"])
     expect(!element("nav-agent-list").exists)
-    expect(!element("nav-inbox").exists && element("nav-settings").exists)
+    expect(!element("nav-inbox").exists && !element("nav-settings").exists)
     expect(state("current") == "inbox")
     set(sidebarOmitted: [])
-    expect(element("nav-inbox").exists)
+    expect(element("nav-inbox").exists && element("nav-settings").exists)
+    set(sidebarEnabled: [])
+    expect(!element("nav-inbox").exists && !element("nav-settings").exists)
 }
 
-test "the Needs you badge follows the count" {
-    set(needsYou: 3)
+test "the Needs you badge follows the count when enabled" {
+    set(sidebarEnabled: ["home"], needsYou: 3)
     expect(element("nav-home").exists)
 }
 

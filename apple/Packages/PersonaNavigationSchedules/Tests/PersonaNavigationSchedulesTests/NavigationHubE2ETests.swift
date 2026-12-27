@@ -34,6 +34,9 @@ import Testing
             } else if let sidebar = request.sidebar {
                 urlRequest.httpBody = try JSONEncoder().encode(sidebar)
                 urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            } else if let sidebarVisibility = request.sidebarVisibility {
+                urlRequest.httpBody = try JSONEncoder().encode(sidebarVisibility)
+                urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
             }
             let (data, http) = try await Self.sendHTTP(urlRequest)
             return NavigationClient.Response(status: http.statusCode, body: data)

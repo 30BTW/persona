@@ -12,11 +12,14 @@ state conversations = ["main": nil, "directions": [], "pinned": [], "recent": []
 state directionMarkVisible = false
 state openWork = []
 state sidebarOmitted = []
+state sidebarEnabled = []
 state sidebarVisible = false
 state reduceMotion = false from motion.reduced()
 
-func showsEntry(route) = route == "settings" || (indexOf(sidebarOmitted, route) < 0 &&
-    (route != "agent-list" || indexOf(sidebarOmitted, "agents") < 0))
+func isPrimary(route) = route == "persona" || route == "agent-list"
+func isNotOmitted(route) = indexOf(sidebarOmitted, route) < 0 &&
+    (route != "agent-list" || indexOf(sidebarOmitted, "agents") < 0)
+func showsEntry(route) = isNotOmitted(route) && (isPrimary(route) || indexOf(sidebarEnabled, route) >= 0)
 func named(title, fallback) = title == "" ? l10n(fallback) : title
 func displaySymbol(row, fallback) = row.isDirection == true && (row.external == true || directionMarkVisible)
     ? "arrow.triangle.turn.up.right.diamond" : fallback

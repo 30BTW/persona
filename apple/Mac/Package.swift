@@ -53,6 +53,7 @@ let package = Package(
                 "PersonaMacLoom",
                 .product(name: "PersonaWire", package: "PersonaWire"),
                 .product(name: "PersonaModuleAPI", package: "PersonaModuleAPI"),
+                .product(name: "PersonaNavigationSchedules", package: "PersonaNavigationSchedules"),
                 .product(name: "LoomCore", package: "Loom"),
                 .product(name: "LoomCompiler", package: "Loom"),
                 .product(name: "LoomUI", package: "Loom"),

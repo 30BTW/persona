@@ -92,6 +92,12 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "directionMarkVisible"), .bool(false))
         runtime.set("directionMarkVisible", .bool(true))
         XCTAssertEqual(runtime.value(of: "directionMarkVisible"), .bool(true))
+        // v2 default-hidden contract: sidebarEnabled defaults empty, hiding all built-in pages including settings,
+        // while Settings remains reachable via ⌘, (`Shortcuts.all`).
+        XCTAssertEqual(runtime.value(of: "sidebarEnabled"), .list([]))
+        XCTAssertTrue(Shortcuts.all.contains(where: { $0.key == "," && $0.modifiers == [.command] && $0.target == .route("settings") }))
+        runtime.set("sidebarEnabled", .list([.string("inbox"), .string("settings")]))
+        XCTAssertEqual(runtime.value(of: "sidebarEnabled"), .list([.string("inbox"), .string("settings")]))
     }
 
     @MainActor

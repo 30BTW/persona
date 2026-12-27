@@ -92,9 +92,20 @@ public final class HubClient {
     public var onIncompatibility: ((HubIncompatibility) -> Void)?
     /// Capabilities from the authenticated `hello`; absent features mean an older Hub's legacy routes.
     public private(set) var taskRouteFeatures = HubTaskRouteFeatures()
+    /// Raw capabilities announced by the latest authenticated `hello` or `features_changed` frame.
+    public private(set) var helloFeatures: Set<String> = []
     /// Managers named by the last hello/roster are not needed here; each call may name its own `X-Persona-Manager`.
     public func noteHello(features: [String]) {
+        helloFeatures = Set(features)
         taskRouteFeatures = HubTaskRouteFeatures(features: features)
+    }
+
+    public var supportsSidebarVisibilityV1: Bool {
+        helloFeatures.contains(NavigationSidebarVisibility.v1Feature)
+    }
+
+    public var supportsSidebarVisibilityV2: Bool {
+        helloFeatures.contains(NavigationSidebarVisibility.v2Feature)
     }
 
     public init(
@@ -258,10 +269,61 @@ public final class HubClient {
 
     public func get(_ path: String, manager: String? = nil) async throws -> Data { try await call(.get, path, manager: manager) }
 
+    public struct SidebarVisibilityState: Equatable, Sendable {
+        public let omitted: [String]
+        public let enabled: [String]
+
+        public init(omitted: [String] = [], enabled: [String] = []) {
+            self.omitted = omitted
+            self.enabled = enabled
+        }
+    }
+
     public func sidebarOmissions() async throws -> [String] {
+        try await sidebarVisibility().omitted
+    }
+
+    public func sidebarVisibility() async throws -> SidebarVisibilityState {
         let data = try await get("/api/v1/navigation")
         let preferences = try JSON.decoder.decode(NavigationPreferences.self, from: data)
-        return preferences.sidebarOmitted?.map(\.rawValue) ?? []
+        return SidebarVisibilityState(
+            omitted: preferences.sidebarOmitted?.map(\.rawValue) ?? [],
+            enabled: preferences.sidebarEnabled?.map(\.rawValue) ?? []
+        )
+    }
+
+    /// Applies one atomic `PATCH /api/v1/navigation` sidebar visibility edit (`enable_page`, `disable_page`,
+    /// `omit_page`, `restore_page`) without touching `pages`.
+    public func patchSidebarPage(
+        _ op: NavigationClient.SidebarUpdate.Operation,
+        page: String
+    ) async throws -> SidebarVisibilityState {
+        guard let edit = NavigationClient.SidebarUpdate(op, page: NavigationPageID(rawValue: page)) else {
+            throw HubError.badResponse
+        }
+        let body = try JSON.encoder.encode(edit)
+        let data = try await call(.patch, "/api/v1/navigation", body: body)
+        let preferences = try JSON.decoder.decode(NavigationPreferences.self, from: data)
+        return SidebarVisibilityState(
+            omitted: preferences.sidebarOmitted?.map(\.rawValue) ?? [],
+            enabled: preferences.sidebarEnabled?.map(\.rawValue) ?? []
+        )
+    }
+
+    /// Resets sidebar visibility via `PUT /api/v1/navigation {"sidebar_enabled": [], "sidebar_omitted": []}`
+    /// (or only `sidebar_omitted` on v1-only hubs) without touching `pages`.
+    public func resetSidebarVisibility(includeEnabled: Bool) async throws -> SidebarVisibilityState {
+        let update = NavigationClient.SidebarVisibilityUpdate(
+            sidebarEnabled: includeEnabled ? [] : nil,
+            sidebarOmitted: []
+        )
+        let body = try JSON.encoder.encode(update)
+        let data = try await call(.put, "/api/v1/navigation", body: body)
+        let preferences = try JSON.decoder.decode(NavigationPreferences.self, from: data)
+        return SidebarVisibilityState(
+            omitted: preferences.sidebarOmitted?.map(\.rawValue) ?? [],
+            enabled: preferences.sidebarEnabled?.map(\.rawValue) ?? []
+        )
     }
 
     public func placements(_ patch: UIPlacementPatch? = nil, hello: UIPlacementHello? = nil,

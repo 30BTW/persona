@@ -9,8 +9,16 @@ public enum NavigationFailure: Error, Equatable, Sendable {
 
 public enum NavigationSnapshot: Equatable, Sendable {
     /// Nil means the writable route exists and no arrangement has been stored.
-    case arrangement(NavigationArrangement?, sidebarOmitted: [NavigationPageID]? = nil)
-    case visibilityOnly([NavigationPageID], sidebarOmitted: [NavigationPageID]? = nil)
+    case arrangement(
+        NavigationArrangement?,
+        sidebarOmitted: [NavigationPageID]? = nil,
+        sidebarEnabled: [NavigationPageID]? = nil
+    )
+    case visibilityOnly(
+        [NavigationPageID],
+        sidebarOmitted: [NavigationPageID]? = nil,
+        sidebarEnabled: [NavigationPageID]? = nil
+    )
     case unavailable
 }
 
@@ -18,6 +26,34 @@ public enum NavigationSnapshot: Equatable, Sendable {
 public struct NavigationClient: Sendable {
     public struct PagesUpdate: Encodable, Sendable, Equatable {
         public let pages: NavigationArrangement
+    }
+
+    /// A PUT write updating only sidebar visibility fields (`sidebar_enabled` and/or `sidebar_omitted`),
+    /// leaving `pages`, `start`, `overview`, and `tabs` untouched on the hub.
+    public struct SidebarVisibilityUpdate: Encodable, Sendable, Equatable {
+        public let sidebarEnabled: [NavigationPageID]?
+        public let sidebarOmitted: [NavigationPageID]?
+
+        private enum CodingKeys: String, CodingKey {
+            case sidebarEnabled = "sidebar_enabled"
+            case sidebarOmitted = "sidebar_omitted"
+        }
+
+        public init(
+            sidebarEnabled: [NavigationPageID]? = nil,
+            sidebarOmitted: [NavigationPageID]? = nil
+        ) {
+            self.sidebarEnabled = sidebarEnabled.map { NavigationSidebarVisibility.normalizeKeys($0.map(\.rawValue)) }
+            self.sidebarOmitted = sidebarOmitted.map { NavigationSidebarVisibility.normalizeKeys($0.map(\.rawValue)) }
+        }
+
+        public static let resetDefaults = SidebarVisibilityUpdate(sidebarEnabled: [], sidebarOmitted: [])
+
+        public func encode(to encoder: any Encoder) throws {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encodeIfPresent(sidebarEnabled, forKey: .sidebarEnabled)
+            try fields.encodeIfPresent(sidebarOmitted, forKey: .sidebarOmitted)
+        }
     }
 
     public struct Request: Sendable, Equatable {
@@ -36,31 +72,57 @@ public struct NavigationClient: Sendable {
 
         public let sidebar: SidebarUpdate?
 
-        init(method: Method, path: String, body: PagesUpdate?, tabs: TabsUpdate? = nil, sidebar: SidebarUpdate? = nil) {
+        /// On a PUT of sidebar visibility fields alone (`writeSidebarVisibility`), what the transport encodes instead of `body`.
+        public let sidebarVisibility: SidebarVisibilityUpdate?
+
+        init(
+            method: Method,
+            path: String,
+            body: PagesUpdate?,
+            tabs: TabsUpdate? = nil,
+            sidebar: SidebarUpdate? = nil,
+            sidebarVisibility: SidebarVisibilityUpdate? = nil
+        ) {
             self.method = method
             self.path = path
             self.body = body
             self.tabs = tabs
             self.sidebar = sidebar
+            self.sidebarVisibility = sidebarVisibility
         }
     }
 
-    /// An immediate change to one entry. Settings is always the way back to this editor.
+    /// An immediate change to one sidebar entry (`omit_page`/`restore_page` on `sidebar_omitted`,
+    /// or `enable_page`/`disable_page` on `sidebar_enabled`). `settings` is accepted as an ordinary page key;
+    /// clients keep Settings reachable outside the sidebar.
     public struct SidebarUpdate: Encodable, Sendable, Equatable {
         public enum Operation: String, Encodable, Sendable {
             case omit = "omit_page"
             case restore = "restore_page"
+            case enable = "enable_page"
+            case disable = "disable_page"
         }
 
         public let op: Operation
         public let page: NavigationPageID
 
         public init?(_ op: Operation, page: NavigationPageID) {
-            let key = page.rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !key.isEmpty, key != "settings", key == page.rawValue else { return nil }
+            guard let canonical = NavigationSidebarVisibility.canonicalPageID(page.rawValue) else { return nil }
             self.op = op
-            self.page = page
+            self.page = canonical
         }
+    }
+
+    /// The authoritative receipt from `PATCH /api/v1/navigation`.
+    public enum SidebarPatchReceipt: Equatable, Sendable {
+        case omitted(Set<NavigationPageID>)
+        case enabled(Set<NavigationPageID>)
+    }
+
+    /// The authoritative receipt from `PUT /api/v1/navigation` of sidebar visibility fields.
+    public struct SidebarVisibilityReceipt: Equatable, Sendable {
+        public let sidebarEnabled: Set<NavigationPageID>?
+        public let sidebarOmitted: Set<NavigationPageID>?
     }
 
     /// A write of the pinned pages alone: `{"tabs":[…]}`. The hub changes only the fields a PUT carries, so the pages
@@ -93,13 +155,40 @@ public struct NavigationClient: Sendable {
         try await send(.put, body: PagesUpdate(pages: arrangement))
     }
 
-    /// The PATCH receipt is only the complete omission list, never a replacement for the pages document.
-    func writeSidebar(_ edit: SidebarUpdate) async throws(NavigationFailure) -> Set<NavigationPageID> {
+    /// The PATCH receipt updates only the field targeted by the operation (`sidebar_omitted` or `sidebar_enabled`),
+    /// never replacing the `pages` arrangement.
+    public func writeSidebar(_ edit: SidebarUpdate) async throws(NavigationFailure) -> SidebarPatchReceipt {
         let request = Request(method: .patch, path: "/api/v1/navigation", body: nil, sidebar: edit)
         let response = try await call(request)
-        guard let omitted = try? JSONDecoder().decode(NavigationPreferences.self, from: response.body).sidebarOmitted,
-              omitted.contains(edit.page) == (edit.op == .omit) else { throw .invalidResponse }
-        return Set(omitted)
+        guard let decoded = try? JSONDecoder().decode(NavigationPreferences.self, from: response.body) else {
+            throw .invalidResponse
+        }
+        switch edit.op {
+        case .omit, .restore:
+            guard let omitted = decoded.sidebarOmitted,
+                  omitted.contains(edit.page) == (edit.op == .omit) else { throw .invalidResponse }
+            return .omitted(Set(omitted))
+        case .enable, .disable:
+            guard let enabled = decoded.sidebarEnabled,
+                  enabled.contains(edit.page) == (edit.op == .enable) else { throw .invalidResponse }
+            return .enabled(Set(enabled))
+        }
+    }
+
+    /// Writes `sidebar_enabled` and/or `sidebar_omitted` via `PUT /api/v1/navigation` without sending `pages`.
+    public func writeSidebarVisibility(_ update: SidebarVisibilityUpdate) async throws(NavigationFailure) -> SidebarVisibilityReceipt {
+        guard update.sidebarEnabled != nil || update.sidebarOmitted != nil else { throw .invalidResponse }
+        let request = Request(method: .put, path: "/api/v1/navigation", body: nil, sidebarVisibility: update)
+        let response = try await call(request)
+        guard !response.body.isEmpty,
+              let decoded = try? JSONDecoder().decode(NavigationPreferences.self, from: response.body)
+        else { throw .invalidResponse }
+        if update.sidebarEnabled != nil && decoded.sidebarEnabled == nil { throw .invalidResponse }
+        if update.sidebarOmitted != nil && decoded.sidebarOmitted == nil { throw .invalidResponse }
+        return SidebarVisibilityReceipt(
+            sidebarEnabled: decoded.sidebarEnabled.map(Set.init),
+            sidebarOmitted: decoded.sidebarOmitted.map(Set.init)
+        )
     }
 
     private func send(_ method: Request.Method, body: PagesUpdate? = nil) async throws(NavigationFailure) -> NavigationSnapshot {
@@ -111,16 +200,16 @@ public struct NavigationClient: Sendable {
             let saved = try JSONDecoder().decode(NavigationPreferences.self, from: response.body)
             if method == .put, saved.pages == nil { return .unavailable }
             if let pages = saved.pages, saved.isVisibilityOnly {
-                return .visibilityOnly(pages.hidden, sidebarOmitted: saved.sidebarOmitted)
+                return .visibilityOnly(pages.hidden, sidebarOmitted: saved.sidebarOmitted, sidebarEnabled: saved.sidebarEnabled)
             }
-            return .arrangement(saved.pages, sidebarOmitted: saved.sidebarOmitted)
+            return .arrangement(saved.pages, sidebarOmitted: saved.sidebarOmitted, sidebarEnabled: saved.sidebarEnabled)
         } catch {
             throw .invalidResponse
         }
     }
 }
 
-/// A change to either sidebar preference invalidates the snapshot. A delayed event can safely trigger a fresh GET.
+/// A change to any sidebar preference invalidates the snapshot. A delayed event can safely trigger a fresh GET.
 public struct NavigationEvent: Decodable, Sendable {
     public let invalidatesPages: Bool
     /// The frame carries `tabs` (#24479): the pinned pages changed on some device, so read them again.
@@ -129,12 +218,14 @@ public struct NavigationEvent: Decodable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case type, pages, tabs
         case sidebarOmitted = "sidebar_omitted"
+        case sidebarEnabled = "sidebar_enabled"
     }
 
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         let navigation = try fields.decodeIfPresent(String.self, forKey: .type) == "navigation"
         invalidatesPages = try navigation && (fields.contains(.sidebarOmitted)
+            || fields.contains(.sidebarEnabled)
             || (fields.contains(.pages) && !fields.decodeNil(forKey: .pages)))
         invalidatesTabs = try navigation && fields.contains(.tabs) && !fields.decodeNil(forKey: .tabs)
     }

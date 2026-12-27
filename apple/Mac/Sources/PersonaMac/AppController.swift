@@ -6,6 +6,7 @@ import LoomUI
 import PersonaMacKit
 import PersonaMacLoom
 import PersonaModuleAPI
+import PersonaNavigationSchedules
 import PersonaWire
 
 /// Owns the paired hub, the event socket and every surface (main window, menu bar, island, notifications).
@@ -37,6 +38,11 @@ final class AppController {
     private var sidebarTreeRead: Task<Void, Never>?
     private var sidebarTreeRefreshPending = false
     private var sidebarPagesRead: Task<Void, Never>?
+    private var sidebarOmitted: [String] = []
+    private var sidebarEnabled: [String] = []
+    private var sidebarVisibilityNegotiatedV2 = false
+    private var sidebarPagesSaving = false
+    private var sidebarPagesFeedback = ""
     private var sidebarAssistantRead: Task<Void, Never>?
     private(set) var sidebarAssistant: ConversationSidebar.AssistantRoster?
     private(set) var sessionTerminalPlacement: UIPlacementVisibility = .pinned
@@ -272,12 +278,15 @@ final class AppController {
     private func received(_ event: HubEvent) {
         switch event.type {
         case "hello":
+            if client?.supportsSidebarVisibilityV2 == true { sidebarVisibilityNegotiatedV2 = true }
             refreshSessions()
             refreshSidebarPages()
             refreshSidebarTree()
             refreshSidebarAssistant()
             followLayout(event)
         case UIPlacementHello.featuresChangedType:
+            if client?.supportsSidebarVisibilityV2 == true { sidebarVisibilityNegotiatedV2 = true }
+            window.secondaryLayoutChanged()
             followLayout(event)
         case "navigation":
             refreshSidebarPages()
@@ -411,12 +420,51 @@ final class AppController {
         }
     }
 
+    private static let macSidebarPagesRegionID = "core/navigation.sidebar-pages"
+    private static let macBuiltInSidebarPages: [String] = ["home", "todos", "inbox", "machines", "kb", "starred", "routines", "settings"]
+
+    private var localSidebarEnabledKey: String {
+        let host = account?.url.absoluteString ?? "default"
+        return "sidebarEnabled.local.\(host)"
+    }
+
+    private func loadLocalSidebarEnabled() -> [String] {
+        let saved = UserDefaults.standard.stringArray(forKey: localSidebarEnabledKey) ?? []
+        return NavigationSidebarVisibility.normalizeKeys(saved).map(\.rawValue)
+    }
+
+    private func saveLocalSidebarEnabled(_ keys: [String]) {
+        let normalized = NavigationSidebarVisibility.normalizeKeys(keys).map(\.rawValue)
+        if normalized.isEmpty {
+            UserDefaults.standard.removeObject(forKey: localSidebarEnabledKey)
+        } else {
+            UserDefaults.standard.set(normalized, forKey: localSidebarEnabledKey)
+        }
+    }
+
+    private var usesSyncedSidebarEnabled: Bool {
+        sidebarVisibilityNegotiatedV2 || client?.supportsSidebarVisibilityV2 == true
+    }
+
+    private var effectiveSidebarEnabled: [String] {
+        usesSyncedSidebarEnabled ? sidebarEnabled : loadLocalSidebarEnabled()
+    }
+
+    private func publishSidebarVisibility() {
+        window.sidebarVisibilityChanged(omitted: sidebarOmitted, enabled: effectiveSidebarEnabled)
+        window.secondaryLayoutChanged()
+    }
+
     private func refreshSidebarPages() {
         sidebarPagesRead?.cancel()
         guard let client else { return }
         sidebarPagesRead = Task { [weak self] in
-            guard let omitted = try? await client.sidebarOmissions(), !Task.isCancelled else { return }
-            self?.window.sidebarOmissionsChanged(omitted)
+            guard let visibility = try? await client.sidebarVisibility(), !Task.isCancelled,
+                  let self, self.client === client else { return }
+            self.sidebarOmitted = visibility.omitted
+            self.sidebarEnabled = visibility.enabled
+            self.sidebarPagesFeedback = ""
+            self.publishSidebarVisibility()
         }
     }
 
@@ -451,7 +499,12 @@ final class AppController {
     private func resetConversationSidebar() {
         sidebarPagesRead?.cancel()
         sidebarPagesRead = nil
-        window.sidebarOmissionsChanged([])
+        sidebarOmitted = []
+        sidebarEnabled = []
+        sidebarVisibilityNegotiatedV2 = false
+        sidebarPagesSaving = false
+        sidebarPagesFeedback = ""
+        window.sidebarVisibilityChanged(omitted: [], enabled: [])
         sidebarTreeRead?.cancel()
         sidebarTreeRead = nil
         sidebarTreeRefreshPending = false
@@ -591,7 +644,8 @@ final class AppController {
             (.sidebarConversations, "Layout.ConversationRows"), (.inboxList, "Nav.Inbox"), (.agentDirectory, "Nav.Agents"),
         ]
         let orthogonalAvailable = supportsOrthogonalConversationPins
-        return .list(groups.map { region, title in
+        var rows: [Value] = [sidebarPagesEditorValue()]
+        rows.append(contentsOf: groups.map { region, title in
             var group = placementEditorValue(uiPlacements.editor(in: region.id), fallback: .pinned)
             group["id"] = .string(region.rawValue)
             group["title"] = .string(title)
@@ -614,9 +668,44 @@ final class AppController {
             })
             return .record(group)
         })
+        return .list(rows)
+    }
+
+    private func sidebarPagesEditorValue() -> Value {
+        let enabledSet = Set(effectiveSidebarEnabled)
+        let omittedSet = Set(sidebarOmitted)
+        let status = sidebarPagesSaving ? "saving" : (client == nil ? "unavailable" : "ready")
+        let hasOverride = !enabledSet.isEmpty || !omittedSet.isEmpty
+        return .record([
+            "id": .string(Self.macSidebarPagesRegionID),
+            "title": .string("Layout.SidebarPages"),
+            "status": .string(status),
+            "feedback": .string(sidebarPagesFeedback),
+            "hasOverride": .bool(hasOverride),
+            "canRetry": .bool(!sidebarPagesFeedback.isEmpty),
+            "available": .bool(client != nil),
+            "actions": .list(Self.macBuiltInSidebarPages.map { page in
+                let shown = enabledSet.contains(page) && !omittedSet.contains(page)
+                return .record([
+                    "id": .string("sidebar-page.\(page)"),
+                    "status": .string(status),
+                    "visibility": .string(shown ? "pinned" : "hidden"),
+                    "hasOverride": .bool(shown),
+                    "allowsMore": .bool(false),
+                    "available": .bool(client != nil),
+                    "unavailableReason": .string(""),
+                    "canRetry": .bool(false),
+                    "feedback": .string(""),
+                ])
+            }),
+        ])
     }
 
     func editSecondaryPlacement(region key: String, id: String, choice: String) async {
+        if key == Self.macSidebarPagesRegionID {
+            await editSidebarPageVisibility(id: id, choice: choice)
+            return
+        }
         guard let region = SecondaryPlacementRegion(rawValue: key) else { return }
         let actions = region.actions(on: .mac)
         guard !actions.isEmpty else { return }
@@ -627,6 +716,84 @@ final class AppController {
         default:
             guard let action = actions.first(where: { $0.rawValue == id }) else { return }
             await uiPlacements.edit(.setVisibility(UIPlacementVisibility(rawValue: choice)), entry: action.id, in: region.id)
+        }
+    }
+
+    private func editSidebarPageVisibility(id: String, choice: String) async {
+        guard let client else { return }
+        switch choice {
+        case "retry":
+            sidebarPagesFeedback = ""
+            refreshSidebarPages()
+            window.secondaryLayoutChanged()
+        case "restore":
+            guard !sidebarPagesSaving else { return }
+            sidebarPagesSaving = true
+            sidebarPagesFeedback = ""
+            window.secondaryLayoutChanged()
+            defer {
+                sidebarPagesSaving = false
+                publishSidebarVisibility()
+            }
+            if client.supportsSidebarVisibilityV2 {
+                do {
+                    let result = try await client.resetSidebarVisibility(includeEnabled: true)
+                    sidebarEnabled = result.enabled
+                    sidebarOmitted = result.omitted
+                } catch {
+                    sidebarPagesFeedback = "saveFailed"
+                }
+            } else {
+                saveLocalSidebarEnabled([])
+                if !sidebarOmitted.isEmpty && client.supportsSidebarVisibilityV1 {
+                    do {
+                        let result = try await client.resetSidebarVisibility(includeEnabled: false)
+                        sidebarOmitted = result.omitted
+                    } catch {
+                        sidebarPagesFeedback = "saveFailed"
+                    }
+                }
+            }
+        default:
+            guard id.hasPrefix("sidebar-page."), !sidebarPagesSaving else { return }
+            let page = String(id.dropFirst("sidebar-page.".count))
+            guard Self.macBuiltInSidebarPages.contains(page) else { return }
+            let enable = choice == "pinned"
+            sidebarPagesSaving = true
+            sidebarPagesFeedback = ""
+            window.secondaryLayoutChanged()
+            defer {
+                sidebarPagesSaving = false
+                publishSidebarVisibility()
+            }
+            if client.supportsSidebarVisibilityV2 {
+                do {
+                    let receipt = try await client.patchSidebarPage(enable ? .enable : .disable, page: page)
+                    sidebarEnabled = receipt.enabled
+                    if enable && sidebarOmitted.contains(page) && client.supportsSidebarVisibilityV1 {
+                        let restored = try await client.patchSidebarPage(.restore, page: page)
+                        sidebarOmitted = restored.omitted
+                    }
+                } catch {
+                    sidebarPagesFeedback = "saveFailed"
+                }
+            } else {
+                var local = loadLocalSidebarEnabled()
+                if enable {
+                    if !local.contains(page) { local.append(page) }
+                } else {
+                    local.removeAll { $0 == page }
+                }
+                saveLocalSidebarEnabled(local)
+                if enable && sidebarOmitted.contains(page) && client.supportsSidebarVisibilityV1 {
+                    do {
+                        let restored = try await client.patchSidebarPage(.restore, page: page)
+                        sidebarOmitted = restored.omitted
+                    } catch {
+                        sidebarPagesFeedback = "saveFailed"
+                    }
+                }
+            }
         }
     }
 

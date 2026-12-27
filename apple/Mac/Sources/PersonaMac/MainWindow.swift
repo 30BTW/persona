@@ -327,6 +327,11 @@ final class MainWindow: NSObject, NSWindowDelegate {
         sidebar?.set("sidebarOmitted", .list(keys.map(Value.string)))
     }
 
+    func sidebarVisibilityChanged(omitted: [String], enabled: [String]) {
+        sidebar?.set("sidebarOmitted", .list(omitted.map(Value.string)))
+        sidebar?.set("sidebarEnabled", .list(enabled.map(Value.string)))
+    }
+
     func conversationsChanged(_ projection: Value) {
         guard projection != conversationSidebar else { return }
         conversationSidebar = projection

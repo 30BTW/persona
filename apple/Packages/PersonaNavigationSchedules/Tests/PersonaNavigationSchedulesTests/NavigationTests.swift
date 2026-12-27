@@ -301,21 +301,25 @@ private actor ControlledNavigationHub {
       "pages":{"order":["todos"],"shown":["inbox"],"hidden":["todos"],"future_page":{"v":2},
                "groups":[{"id":"work","icon":"new"}],"assign":{"inbox":"work"}},
       "sidebar_omitted":[" inbox ","inbox","","settings"," settings ","future-page","p:Team/Notes"],
+      "sidebar_enabled":[" knowledge ","kb","schedules","token_usage","settings","extension:Team/Board"],
       "tabs":["inbox"],"future":{"flags":[true,null,1.5]}
     }
     """#.utf8)
     var preferences = try JSONDecoder().decode(NavigationPreferences.self, from: data)
-    #expect(preferences.sidebarOmitted?.map(\.rawValue) == ["inbox", "future-page", "p:Team/Notes"])
+    #expect(preferences.sidebarOmitted?.map(\.rawValue) == ["inbox", "settings", "future-page", "p:Team/Notes"])
+    #expect(preferences.sidebarEnabled?.map(\.rawValue) == ["kb", "routines", "machines", "settings", "p:Team/Board"])
     #expect(preferences.pages?.visibility(of: inbox) == .shown)
     preferences.pages = preferences.pages?.applying(.setVisibility(todos, .automatic))
     let encoded = try JSONEncoder().encode(preferences)
     let object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
     let pages = try #require(object["pages"] as? [String: Any])
-    #expect(object["sidebar_omitted"] as? [String] == ["inbox", "future-page", "p:Team/Notes"])
+    #expect(object["sidebar_omitted"] as? [String] == ["inbox", "settings", "future-page", "p:Team/Notes"])
+    #expect(object["sidebar_enabled"] as? [String] == ["kb", "routines", "machines", "settings", "p:Team/Board"])
     #expect(object["tabs"] as? [String] == ["inbox"])
     #expect((object["future"] as? NSDictionary) == ["flags": [true, NSNull(), 1.5] as [Any]])
     #expect(pages["hidden"] as? [String] == [])
     #expect(pages["sidebar_omitted"] == nil)
+    #expect(pages["sidebar_enabled"] == nil)
     #expect(pages["future_page"] as? [String: Int] == ["v": 2])
     #expect((pages["groups"] as? [[String: String]])?.first?["icon"] == "new")
     #expect(try JSONDecoder().decode(NavigationPreferences.self, from: encoded).pages == preferences.pages)
@@ -323,18 +327,20 @@ private actor ControlledNavigationHub {
 
 @Test func sidebarOmissionsNormalizeAliasesWithoutRewritingLegacyVisibility() throws {
     let data = Data(#"""
-    {"sidebar_omitted":["knowledge","kb","schedules","token_usage","machines"],"pages":{"hidden":["schedules"]}}
+    {"sidebar_omitted":["knowledge","kb","schedules","token_usage","machines","extension:demo/card"],"sidebar_enabled":["knowledge","schedules","settings"],"pages":{"hidden":["schedules"]}}
     """#.utf8)
     let saved = try JSONDecoder().decode(NavigationPreferences.self, from: data)
-    #expect(saved.sidebarOmitted?.map(\.rawValue) == ["kb", "routines", "machines"])
+    #expect(saved.sidebarOmitted?.map(\.rawValue) == ["kb", "routines", "machines", "p:demo/card"])
+    #expect(saved.sidebarEnabled?.map(\.rawValue) == ["kb", "routines", "settings"])
     #expect(saved.pages?.visibility(of: routines) == .automatic)
 }
 
-@Test func sidebarOmissionsSurvivePagesOnlySaveAndRefreshOnIndependentEvents() async throws {
+@Test func sidebarOmissionsAndEnabledSurvivePagesOnlySaveAndRefreshOnIndependentEvents() async throws {
     let hub = ControlledNavigationHub()
     let store = NavigationStore(client: NavigationClient { await hub.respond(to: $0) })
-    await refresh(store, from: hub, with: reply(#"{"sidebar_omitted":["settings","inbox"],"future":true}"#))
-    #expect(await store.state.sidebarOmitted == [inbox])
+    await refresh(store, from: hub, with: reply(#"{"sidebar_omitted":["settings","inbox"],"sidebar_enabled":["kb","todos"],"future":true}"#))
+    #expect(await store.state.sidebarOmitted == [NavigationPageID(rawValue: "settings"), inbox])
+    #expect(await store.state.sidebarEnabled == [NavigationPageID(rawValue: "kb"), todos])
     #expect(await store.state.arrangement.isDefault)
     await store.apply(.setVisibility(inbox, .shown))
     let save = Task { await store.save() }
@@ -344,23 +350,32 @@ private actor ControlledNavigationHub {
     #expect(Set(fields.keys) == ["pages"], "Do not overwrite newer choices made on another device")
     write.finish(.init(status: 200, body: body))
     await save.value
-    #expect(await store.state.sidebarOmitted == [inbox])
+    #expect(await store.state.sidebarOmitted == [NavigationPageID(rawValue: "settings"), inbox])
+    #expect(await store.state.sidebarEnabled == [NavigationPageID(rawValue: "kb"), todos])
     #expect(await store.state.confirmedArrangement.shown == [inbox])
 
     let cleared = try event(#"{"type":"navigation","sidebar_omitted":[]}"#)
     try #require(cleared.invalidatesPages && !cleared.invalidatesTabs)
-    let refresh = Task { await store.receive(cleared) }
-    await hub.next().finish(reply(#"{"pages":{"hidden":["todos"]},"sidebar_omitted":[]}"#))
-    await refresh.value
+    let refreshOmitted = Task { await store.receive(cleared) }
+    await hub.next().finish(reply(#"{"pages":{"hidden":["todos"]},"sidebar_omitted":[],"sidebar_enabled":["kb"]}"#))
+    await refreshOmitted.value
     #expect(await store.state.sidebarOmitted.isEmpty)
+    #expect(await store.state.sidebarEnabled == [NavigationPageID(rawValue: "kb")])
     #expect(await store.state.access == .visibilityOnly)
     #expect(await store.state.confirmedArrangement.hidden == [todos])
+
+    let enabledEvent = try event(#"{"type":"navigation","sidebar_enabled":["settings"]}"#)
+    try #require(enabledEvent.invalidatesPages && !enabledEvent.invalidatesTabs)
+    let refreshEnabled = Task { await store.receive(enabledEvent) }
+    await hub.next().finish(reply(#"{"pages":{"order":[],"shown":[],"hidden":[]},"sidebar_enabled":["settings"]}"#))
+    await refreshEnabled.value
+    #expect(await store.state.sidebarEnabled == [NavigationPageID(rawValue: "settings")])
 }
 
-@Test func sidebarPatchesChangeOnlyOmissionsAndKeepDraftAndAccess() async throws {
+@Test func sidebarPatchesChangeOnlyTargetedFieldAndAllowSettingsAndRestoreOmitted() async throws {
     let hub = ControlledNavigationHub()
     let store = NavigationStore(client: NavigationClient { await hub.respond(to: $0) })
-    await refresh(store, from: hub, with: reply(#"{"pages":{"order":["inbox","todos"],"hidden":["todos"]}}"#))
+    await refresh(store, from: hub, with: reply(#"{"pages":{"order":["inbox","todos"],"hidden":["todos"]},"sidebar_omitted":["inbox"]}"#))
     await store.apply(.reorder([todos, inbox]))
     let before = await store.state
     for op in [NavigationClient.SidebarUpdate.Operation.omit, .restore] {
@@ -369,21 +384,145 @@ private actor ControlledNavigationHub {
         let write = await hub.next()
         #expect(write.request.method.rawValue == "PATCH")
         #expect(write.request.path == "/api/v1/navigation")
-        #expect(write.request.body == nil && write.request.tabs == nil)
+        #expect(write.request.body == nil && write.request.tabs == nil && write.request.sidebarVisibility == nil)
         let data = try JSONEncoder().encode(#require(write.request.sidebar))
         let fields = try JSONDecoder().decode([String: String].self, from: data)
         #expect(fields == ["op": op == .omit ? "omit_page" : "restore_page", "page": extensionPage.rawValue])
         #expect(await store.state.isSaving)
         await store.save()
-        write.finish(reply(op == .omit ? #"{"sidebar_omitted":["inbox","p:future-extension/board"]}"# : #"{"sidebar_omitted":[]}"#))
+        write.finish(reply(op == .omit ? #"{"sidebar_omitted":["inbox","p:future-extension/board"]}"# : #"{"sidebar_omitted":["inbox"]}"#))
         #expect(await patch.value == nil)
         let after = await store.state
-        #expect(after.sidebarOmitted == (op == .omit ? [inbox, extensionPage] : []))
+        #expect(after.sidebarOmitted == (op == .omit ? [inbox, extensionPage] : [inbox]))
         #expect(after.confirmedArrangement == before.confirmedArrangement)
         #expect(after.hasDraft && after.arrangement == before.arrangement && !after.isSaving)
     }
-    #expect(NavigationClient.SidebarUpdate(.omit, page: .init(rawValue: "settings")) == nil)
-    #expect(NavigationClient.SidebarUpdate(.restore, page: .init(rawValue: " settings ")) == nil)
+
+    // Settings is now an ordinary page key on both omit/restore and enable/disable.
+    let enableSettings = try #require(NavigationClient.SidebarUpdate(.enable, page: .init(rawValue: " settings ")))
+    #expect(enableSettings.page == NavigationPageID(rawValue: "settings"))
+    let enableSettingsTask = Task { await store.updateSidebar(enableSettings) }
+    let enableWrite = await hub.next()
+    #expect(enableWrite.request.method == .patch)
+    #expect(try JSONDecoder().decode([String: String].self, from: JSONEncoder().encode(#require(enableWrite.request.sidebar)))
+            == ["op": "enable_page", "page": "settings"])
+    enableWrite.finish(reply(#"{"sidebar_enabled":["settings"]}"#))
+    #expect(await enableSettingsTask.value == nil)
+    #expect(await store.state.sidebarEnabled == [NavigationPageID(rawValue: "settings")])
+
+    // Enabling a built-in page that is also in sidebar_omitted sends enable_page followed by restore_page.
+    let enableInbox = try #require(NavigationClient.SidebarUpdate(.enable, page: inbox))
+    let enableInboxTask = Task { await store.updateSidebar(enableInbox) }
+    let enableInboxWrite = await hub.next()
+    #expect(try JSONDecoder().decode([String: String].self, from: JSONEncoder().encode(#require(enableInboxWrite.request.sidebar)))
+            == ["op": "enable_page", "page": "inbox"])
+    enableInboxWrite.finish(reply(#"{"sidebar_enabled":["settings","inbox"]}"#))
+    let restoreInboxWrite = await hub.next()
+    #expect(try JSONDecoder().decode([String: String].self, from: JSONEncoder().encode(#require(restoreInboxWrite.request.sidebar)))
+            == ["op": "restore_page", "page": "inbox"])
+    restoreInboxWrite.finish(reply(#"{"sidebar_omitted":[]}"#))
+    #expect(await enableInboxTask.value == nil)
+    #expect(await store.state.sidebarEnabled == [NavigationPageID(rawValue: "settings"), inbox])
+    #expect(await store.state.sidebarOmitted.isEmpty)
+
+    // Disabling a built-in page sends disable_page and leaves pages draft intact.
+    let disableInbox = try #require(NavigationClient.SidebarUpdate(.disable, page: inbox))
+    let disableTask = Task { await store.updateSidebar(disableInbox) }
+    let disableWrite = await hub.next()
+    #expect(try JSONDecoder().decode([String: String].self, from: JSONEncoder().encode(#require(disableWrite.request.sidebar)))
+            == ["op": "disable_page", "page": "inbox"])
+    disableWrite.finish(reply(#"{"sidebar_enabled":["settings"]}"#))
+    #expect(await disableTask.value == nil)
+    let afterDisable = await store.state
+    #expect(afterDisable.sidebarEnabled == [NavigationPageID(rawValue: "settings")])
+    #expect(afterDisable.hasDraft && afterDisable.arrangement == before.arrangement)
+
+    // Reset to defaults PUTs {"sidebar_enabled": [], "sidebar_omitted": []} without touching pages.
+    let resetTask = Task { await store.updateSidebarVisibility(.resetDefaults) }
+    let resetWrite = await hub.next()
+    #expect(resetWrite.request.method == .put)
+    #expect(resetWrite.request.body == nil && resetWrite.request.tabs == nil && resetWrite.request.sidebar == nil)
+    let resetData = try JSONEncoder().encode(#require(resetWrite.request.sidebarVisibility))
+    let resetFields = try #require(JSONSerialization.jsonObject(with: resetData) as? [String: Any])
+    #expect(Set(resetFields.keys) == ["sidebar_enabled", "sidebar_omitted"])
+    #expect(resetFields["sidebar_enabled"] as? [String] == [])
+    #expect(resetFields["sidebar_omitted"] as? [String] == [])
+    resetWrite.finish(reply(#"{"sidebar_enabled":[],"sidebar_omitted":[]}"#))
+    #expect(await resetTask.value == nil)
+    let afterReset = await store.state
+    #expect(afterReset.sidebarEnabled.isEmpty)
+    #expect(afterReset.sidebarOmitted.isEmpty)
+    #expect(afterReset.hasDraft && afterReset.arrangement == before.arrangement)
+}
+
+@Test func replaysSharedSidebarDefaultHiddenFixture() throws {
+    struct Fixture: Decodable {
+        struct CatalogEntry: Decodable { let k: String }
+        struct Expected: Decodable {
+            let shown: [String]
+            let more: [String]
+            let visible_keys: [String]
+        }
+        struct Case: Decodable {
+            let name: String
+            let catalog: [CatalogEntry]
+            let record: NavigationPreferences
+            let expected: Expected
+        }
+        let capability: String
+        let cases: [Case]
+    }
+    let repoRoot = URL(filePath: #filePath)
+        .deletingLastPathComponent() // PersonaNavigationSchedulesTests
+        .deletingLastPathComponent() // Tests
+        .deletingLastPathComponent() // PersonaNavigationSchedules
+        .deletingLastPathComponent() // Packages
+        .deletingLastPathComponent() // apple
+        .deletingLastPathComponent() // repo root
+    let url = repoRoot.appending(path: "spec/fixtures/navigation/sidebar-default-hidden.json")
+    let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
+    #expect(fixture.capability == NavigationSidebarVisibility.v2Feature)
+    #expect(fixture.cases.count >= 4)
+    for tc in fixture.cases {
+        let catalog = tc.catalog.map { NavigationPageID(rawValue: $0.k) }
+        let projected = NavigationSidebarVisibility.projectCatalog(catalog, record: tc.record)
+        #expect(projected.shown.map(\.rawValue) == tc.expected.shown, "\(tc.name) shown")
+        #expect(projected.more.map(\.rawValue) == tc.expected.more, "\(tc.name) more")
+        #expect(projected.visibleKeys.map(\.rawValue) == tc.expected.visible_keys, "\(tc.name) visible_keys")
+    }
+}
+
+@Test func replaysSharedUIPlacementsBehaviorSidebarFixture() throws {
+    struct BehaviorFixture: Decodable {
+        struct Sidebar: Decodable {
+            let initial: NavigationPreferences
+            let settings_omittable: Bool
+            let legacy: NavigationPreferences
+            let expected: NavigationPreferences
+            let shown: [String]
+            let more: [String]
+        }
+        let sidebar: Sidebar
+    }
+    let repoRoot = URL(filePath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+    let url = repoRoot.appending(path: "spec/fixtures/ui-placements/behavior.json")
+    let fixture = try JSONDecoder().decode(BehaviorFixture.self, from: Data(contentsOf: url))
+    let sample = fixture.sidebar
+    #expect(sample.settings_omittable == true)
+    #expect(NavigationClient.SidebarUpdate(.omit, page: NavigationPageID(rawValue: "settings")) != nil)
+    #expect(NavigationClient.SidebarUpdate(.enable, page: NavigationPageID(rawValue: "settings")) != nil)
+    #expect(sample.expected.sidebarEnabled?.map(\.rawValue) == ["home", "kb", "settings"])
+    #expect(sample.expected.sidebarOmitted?.map(\.rawValue) == ["inbox"])
+    let catalog = ["home", "inbox", "kb", "settings"].map(NavigationPageID.init(rawValue:))
+    let projected = NavigationSidebarVisibility.projectCatalog(catalog, record: sample.expected)
+    #expect(projected.shown.map(\.rawValue) == sample.shown)
+    #expect(projected.more.map(\.rawValue) == sample.more)
 }
 
 @Test func sidebarFailureKeepsTheLastReceiptAndAConcurrentEventRefreshesAfterRetry() async throws {

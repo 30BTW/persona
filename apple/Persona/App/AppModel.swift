@@ -5548,6 +5548,9 @@ final class AppModel {
         // The hub may turn modules off, or on again (#13849, docs/apple/ios.md "Modules"); kept per hub.
         ModuleState.shared.heard(features, from: group, isHub: isHub)
         agentSwitch.updateHubFeatures(group, features: features)
+        #if os(iOS) && canImport(PersonaNavigationSchedules)
+        if isHub { SidebarNavigationController.shared.noteHubFeatures(features) }
+        #endif
     }
 
     func handle(_ ev: ServerEvent, group: String) {

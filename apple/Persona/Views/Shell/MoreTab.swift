@@ -51,7 +51,13 @@ struct MorePage: View {
         let pages = ShellTabBar.messagesPlacement(on: model) == .more
             ? catalog.main + [Self.messagesCard] : catalog.main
         #if os(iOS) && canImport(PersonaNavigationSchedules)
-        let cards = Self.visibleCards(main: pages, away: catalog.away, omitting: SidebarNavigationController.shared.snapshot.sidebarOmitted)
+        let nav = SidebarNavigationController.shared
+        let cards = Self.visibleCards(
+            main: pages,
+            away: catalog.away,
+            omitting: nav.snapshot.sidebarOmitted,
+            enabling: nav.effectiveSidebarEnabled(features: model.hubFeatures)
+        )
         #else
         let cards = (main: pages, away: catalog.away)
         #endif
@@ -250,10 +256,18 @@ struct MorePage: View {
     }
 
     #if os(iOS) && canImport(PersonaNavigationSchedules)
-    /// Apply omissions to both grids after resolving pins from the complete catalog.
-    static func visibleCards(main: [Card], away: [Card], omitting omitted: Set<NavigationPageID>) -> (main: [Card], away: [Card]) {
-        guard !omitted.isEmpty else { return (main, away) }
-        func included(_ card: Card) -> Bool { SidebarNavigationCatalog.showsEntry(card.id, omitting: omitted) }
+    /// Apply v2 opt-in visibility (`sidebar_enabled`) and omissions (`sidebar_omitted`) to both grids after resolving
+    /// pins from the complete catalog. Built-in cards stay hidden unless explicitly enabled (and not omitted);
+    /// extension cards (`p:`) stay visible unless omitted.
+    static func visibleCards(
+        main: [Card],
+        away: [Card],
+        omitting omitted: Set<NavigationPageID>,
+        enabling enabled: Set<NavigationPageID> = []
+    ) -> (main: [Card], away: [Card]) {
+        func included(_ card: Card) -> Bool {
+            SidebarNavigationCatalog.showsEntry(card.id, omitting: omitted, enabling: enabled)
+        }
         return (main.filter(included), away.filter(included))
     }
 
