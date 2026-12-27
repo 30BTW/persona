@@ -1108,10 +1108,15 @@ const (
 	watchSuperseded            // a newer upgrade or operator action owns the slot
 )
 
-// watchUpgrade rolls an upgraded plugin back when it does not come up (only one that runs by itself or for a
-// connector that is on: a plugin started by calls is not started for this, unless it declares upgrade.health_check),
-// or when its upgrade.health check fails, and says how it ended. The snapshot of its data taken before an automatic
-// upgrade goes back with the old version (extension_upgrade_backup.go).
+// upgradeWatchHolds starts a health-less call-started program once for the watch.
+func upgradeWatchHolds(onCall, checks bool) bool { return onCall && !checks }
+
+// upgradeWatchReady admits Running, or Stopped for a call-started program whose health check starts it.
+func upgradeWatchReady(state string, onCall, checks bool) bool {
+	return state == host.StateRunning || state == host.StateStopped && onCall && checks
+}
+
+// watchUpgrade confirms or rolls back an upgrade; it holds a health-less on-call program once and probes health checks.
 func (ps *extensions) watchUpgrade(ctx context.Context, p *extension.Extension, hp *hubExtension, backup *pendingBackup, auto bool) (int, string) {
 	if p == nil || hp == nil {
 		return watchSuperseded, ""
@@ -1120,11 +1125,8 @@ func (ps *extensions) watchUpgrade(ctx context.Context, p *extension.Extension, 
 		return watchSuperseded, ""
 	}
 	if hp.proc == nil {
-		// No process is not itself a failure: a declarations-only extension is
-		// already live, and a switched-off or setup-pending extension is
-		// intentionally not running. Only a real instance-creation failure
-		// (hp.status carries the error) must roll back instead of being
-		// reported as a successful upgrade.
+		// No process is not a failure: declarations-only is live, off and setup-pending stay stopped. Only a real
+		// instance-creation failure (hp.status) rolls the unattended path back; manual handoff keeps the row.
 		switch hp.status {
 		case host.StateRunning:
 			if p.Manifest != nil && p.Manifest.Runtime == nil {
@@ -1153,6 +1155,10 @@ func (ps *extensions) watchUpgrade(ctx context.Context, p *extension.Extension, 
 	wctx, cancel := context.WithTimeout(ctx, host.ReadyWithin+5*time.Second)
 	defer cancel()
 	onCall := hp.proc.Spec().OnCall
+	if upgradeWatchHolds(onCall, checks) {
+		// Released on return; with no other holder the process stops again.
+		defer hp.proc.Hold()()
+	}
 	for wctx.Err() == nil {
 		if ps.runtimeAt(id) != hp || !sameExtensionRevision(ps.reg.SnapshotExact(id), p) {
 			return watchSuperseded, ""
@@ -1160,14 +1166,7 @@ func (ps *extensions) watchUpgrade(ctx context.Context, p *extension.Extension, 
 		ch := hp.proc.Changes()
 		state, why := hp.proc.Status()
 		switch {
-		case state == host.StateRunning, state == host.StateStopped && onCall:
-			// A call-started (on-call) process rests in StateStopped until a call
-			// holds it; the committed upgrade is already installed and no process
-			// error occurred, so that quiet stop is the legitimate confirmed state.
-			// Without upgrade.health_check there is nothing to probe, so confirm
-			// immediately. A declared health check still has to pass below. A
-			// startup-type process (onCall=false) in StateStopped does not match
-			// here and keeps waiting for the honest timeout verdict.
+		case upgradeWatchReady(state, onCall, checks):
 			if !checks {
 				return watchConfirmed, ""
 			}

@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
+	"pgregory.net/rapid"
 )
 
 // writeUIData writes name in example-ui's data directory.
@@ -198,15 +200,30 @@ func TestExtensionAutoUpgradeRequiredBackupFails(t *testing.T) {
 	}
 }
 
-// Non-OnCall extensions declaring upgrade.health_check (such as connector extensions without on_startup or on_http+RPC
-// extensions) start in StateStopped until held or invoked. watchUpgrade must wait for StateRunning instead of calling
-// upgrade.health on a stopped non-OnCall process (which returns ErrNotRunning and causes a false rollback), while still
-// lazily starting OnCall extensions and rolling back genuinely unhealthy ones.
+// Non-OnCall health_check extensions start Stopped until held; the watch must wait for Running
+// rather than call upgrade.health on a stopped process, while OnCall ones are lazily started and
+// genuinely unhealthy ones roll back.
 func TestWatchUpgradeNonOnCallHealthCheckWaitsForRunning(t *testing.T) {
 	watch := func(ctx context.Context, h *Manager) (bool, string) {
 		ps := h.extensions
 		verdict, why := ps.watchUpgrade(ctx, ps.reg.SnapshotExact("example-ui"), ps.runtimeAt("example-ui"), nil, true)
 		return verdict == watchRolledBack || verdict == watchRestoreFailed, why
+	}
+	// waitWatch runs watch until hold() starts the process, failing if it returns early.
+	waitWatch := func(h *Manager, hold func() func()) (<-chan struct{}, *bool, *string) {
+		done := make(chan struct{})
+		var rolledBack bool
+		var why string
+		go func() { defer close(done); rolledBack, why = watch(t.Context(), h) }()
+		timer := time.NewTimer(50 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-done:
+			t.Fatal("watchUpgrade returned before the hold started the process")
+		case <-timer.C:
+		}
+		t.Cleanup(hold())
+		return done, &rolledBack, &why
 	}
 	setupStoppedHealthCheckProc := func(t *testing.T, onCall bool, unhealthy string) (*Manager, *host.Proc) {
 		t.Helper()
@@ -220,8 +237,7 @@ func TestWatchUpgradeNonOnCallHealthCheckWaitsForRunning(t *testing.T) {
 			return n["kind"] == "upgraded" && n["to"] == "1.1.0"
 		})
 
-		// Replace the running startup proc with a stopped non-Startup proc matching specOf for a connector/on_http
-		// extension (OnCall=false) or a lazy on_call extension (OnCall=true).
+		// Replace the running proc with a stopped non-Startup one (connector/on_http, OnCall=false, or lazy on_call).
 		h.extensions.mu.Lock()
 		old := h.extensions.byID["example-ui"]
 		delete(h.extensions.byID, "example-ui")
@@ -229,7 +245,6 @@ func TestWatchUpgradeNonOnCallHealthCheckWaitsForRunning(t *testing.T) {
 		if old != nil && old.proc != nil {
 			old.proc.Stop()
 		}
-
 		self, err := os.Executable()
 		if err != nil {
 			t.Fatal(err)
@@ -238,16 +253,8 @@ func TestWatchUpgradeNonOnCallHealthCheckWaitsForRunning(t *testing.T) {
 		if unhealthy != "" {
 			env = append(env, "EXAMPLE_UI_UNHEALTHY="+unhealthy)
 		}
-		p := host.Start(t.Context(), host.Spec{
-			ID:      "example-ui",
-			Name:    "example-ui",
-			Command: self,
-			Dir:     h.extensions.reg.DataDir("example-ui"),
-			Env:     env,
-			RPC:     true,
-			Startup: false,
-			OnCall:  onCall,
-		})
+		p := host.Start(t.Context(), host.Spec{ID: "example-ui", Name: "example-ui", Command: self,
+			Dir: h.extensions.reg.DataDir("example-ui"), Env: env, RPC: true, Startup: false, OnCall: onCall})
 		t.Cleanup(p.Stop)
 		if st, _ := p.Status(); st != host.StateStopped {
 			t.Fatalf("initial proc state = %q, want %q", st, host.StateStopped)
@@ -274,66 +281,19 @@ func TestWatchUpgradeNonOnCallHealthCheckWaitsForRunning(t *testing.T) {
 
 	t.Run("held non-OnCall connector-style start passes upgrade.health after reaching StateRunning", func(t *testing.T) {
 		h, p := setupStoppedHealthCheckProc(t, false, "")
-		done := make(chan struct{})
-		var (
-			rolledBack bool
-			why        string
-		)
-		go func() {
-			defer close(done)
-			rolledBack, why = watch(t.Context(), h)
-		}()
-
-		timer := time.NewTimer(50 * time.Millisecond)
-		defer timer.Stop()
-		select {
-		case <-done:
-			t.Fatalf("watchUpgrade returned before Hold() started the process: rolledBack=%v why=%q", rolledBack, why)
-		case <-timer.C:
-		}
-		release := p.Hold()
-		defer release()
-
+		done, rolledBack, why := waitWatch(h, p.Hold)
 		<-done
-		if rolledBack {
-			t.Fatalf("healthy non-OnCall extension was falsely rolled back: %q", why)
-		}
-		if v := installedVersion(h); v != "1.1.0" {
-			t.Fatalf("installed version = %s, want 1.1.0", v)
+		if *rolledBack || installedVersion(h) != "1.1.0" {
+			t.Fatalf("rolledBack=%v why=%q version=%s, want confirmed 1.1.0", *rolledBack, *why, installedVersion(h))
 		}
 	})
 
 	t.Run("held non-OnCall unhealthy extension rolls back with real health error after reaching StateRunning", func(t *testing.T) {
 		h, p := setupStoppedHealthCheckProc(t, false, "index missing")
-		done := make(chan struct{})
-		var (
-			rolledBack bool
-			why        string
-		)
-		go func() {
-			defer close(done)
-			rolledBack, why = watch(t.Context(), h)
-		}()
-
-		timer := time.NewTimer(50 * time.Millisecond)
-		defer timer.Stop()
-		select {
-		case <-done:
-			t.Fatalf("watchUpgrade returned before Hold() started the process: rolledBack=%v why=%q", rolledBack, why)
-		case <-timer.C:
-		}
-		release := p.Hold()
-		defer release()
-
+		done, rolledBack, why := waitWatch(h, p.Hold)
 		<-done
-		if !rolledBack {
-			t.Fatal("unhealthy non-OnCall extension was not rolled back")
-		}
-		if !strings.Contains(why, "index missing") {
-			t.Fatalf("rollback reason = %q, want substring %q", why, "index missing")
-		}
-		if v := installedVersion(h); v != "1.0.0" {
-			t.Fatalf("installed version = %s, want 1.0.0 after rollback", v)
+		if !*rolledBack || !strings.Contains(*why, "index missing") || installedVersion(h) != "1.0.0" {
+			t.Fatalf("rolledBack=%v why=%q version=%s, want rollback with health error", *rolledBack, *why, installedVersion(h))
 		}
 	})
 
@@ -354,15 +314,9 @@ func TestWatchUpgradeNonOnCallHealthCheckWaitsForRunning(t *testing.T) {
 	t.Run("superseded watchUpgrade preserves newer backup and inflight tracking", func(t *testing.T) {
 		h, p := setupStoppedHealthCheckProc(t, false, "")
 		key := h.extensions.reg.StorageKeyOf("example-ui")
-
-		// Start watching 1.1.0 while stopped.
 		done := make(chan struct{})
 		var rolledBack bool
-		go func() {
-			defer close(done)
-			rolledBack, _ = watch(t.Context(), h)
-		}()
-
+		go func() { defer close(done); rolledBack, _ = watch(t.Context(), h) }()
 		timer := time.NewTimer(40 * time.Millisecond)
 		defer timer.Stop()
 		select {
@@ -370,8 +324,6 @@ func TestWatchUpgradeNonOnCallHealthCheckWaitsForRunning(t *testing.T) {
 			t.Fatal("watchUpgrade exited prematurely before superseding")
 		case <-timer.C:
 		}
-
-		// Simulate a newer 1.2.0 upgrade taking over the pending backup, inflight marker, and process slot.
 		h.extensions.upgradeBackups.hold(key, pendingBackup{from: "1.1.0", to: "1.2.0", backup: "backup-1.1.0.tar.gz"})
 		u := h.extensionUpgrades()
 		u.mu.Lock()
@@ -380,27 +332,24 @@ func TestWatchUpgradeNonOnCallHealthCheckWaitsForRunning(t *testing.T) {
 		}
 		u.inflight[key] = "1.2.0"
 		u.mu.Unlock()
-
 		h.extensions.mu.Lock()
 		h.extensions.byID["example-ui"] = &hubExtension{id: "example-ui"}
 		h.extensions.mu.Unlock()
-		// Trigger a state change on the old proc so the superseded watchUpgrade wakes immediately.
-		release := p.Hold()
+		release := p.Hold() // wake the old proc's watch immediately
 		defer release()
 		<-done
-
 		if rolledBack {
 			t.Fatal("superseded watchUpgrade rolled back")
 		}
 		if got, ok := h.extensions.upgradeBackups.take(key, "1.2.0", false); !ok || got.backup != "backup-1.1.0.tar.gz" {
-			t.Fatalf("superseded watchUpgrade dropped newer version's pending backup: %+v, ok=%v", got, ok)
+			t.Fatalf("dropped newer backup: %+v ok=%v", got, ok)
 		}
 		u.watched(t.Context(), "example-ui", "1.0.0", "1.1.0", watchConfirmed, "")
 		u.mu.Lock()
 		inflight := u.inflight[key]
 		u.mu.Unlock()
 		if inflight != "1.2.0" {
-			t.Fatalf("superseded watched() clobbered newer inflight version: got %q, want %q", inflight, "1.2.0")
+			t.Fatalf("watched() clobbered inflight: %q", inflight)
 		}
 	})
 
@@ -418,8 +367,7 @@ func TestWatchUpgradeNonOnCallHealthCheckWaitsForRunning(t *testing.T) {
 	})
 }
 
-// installStoppedProc replaces example-ui's runtime with a real process that
-// starts in StateStopped under the given OnCall flag.
+// installStoppedProc replaces example-ui's runtime with a real process starting Stopped under the OnCall flag.
 func installStoppedProc(t *testing.T, h *Manager, onCall bool) *host.Proc {
 	t.Helper()
 	ps := h.extensions
@@ -434,16 +382,10 @@ func installStoppedProc(t *testing.T, h *Manager, onCall bool) *host.Proc {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := host.Start(t.Context(), host.Spec{
-		ID:      "example-ui",
-		Name:    "example-ui",
-		Command: self,
-		Dir:     ps.reg.DataDir("example-ui"),
-		Env:     []string{"PERSONA_TEST_PLUGIN=ui", "EXAMPLE_UI_VERSION=" + ps.reg.Get("example-ui").Record.Version},
-		RPC:     true,
-		Startup: false,
-		OnCall:  onCall,
-	})
+	p := host.Start(t.Context(), host.Spec{ID: "example-ui", Name: "example-ui", Command: self,
+		Dir: ps.reg.DataDir("example-ui"),
+		Env: []string{"PERSONA_TEST_PLUGIN=ui", "EXAMPLE_UI_VERSION=" + ps.reg.Get("example-ui").Record.Version},
+		RPC: true, Startup: false, OnCall: onCall})
 	t.Cleanup(p.Stop)
 	if st, _ := p.Status(); st != host.StateStopped {
 		t.Fatalf("initial proc state = %q, want %q", st, host.StateStopped)
@@ -454,50 +396,108 @@ func installStoppedProc(t *testing.T, h *Manager, onCall bool) *host.Proc {
 	return p
 }
 
-// A call-started (on-call) extension without upgrade.health_check rests in
-// StateStopped until a call holds it. That quiet stop is its legitimate idle
-// state after the committed upgrade: watchUpgrade must confirm it instead of
-// waiting out the window and reporting watchUncertain (which writes a false
-// failed marker and can block the slot).
-func TestWatchUpgradeOnCallWithoutHealthCheckConfirmsStopped(t *testing.T) {
+// A call-started extension without health_check is held once and confirmed when healthy; release stops it again.
+func TestWatchUpgradeOnCallWithoutHealthCheckStartsOnceAndStops(t *testing.T) {
 	h, _, _, _, _, _ := upgradeHub(t)
 	ps := h.extensions
-	p := ps.reg.SnapshotExact("example-ui")
-	if p.Manifest.UpgradeHealthCheck() {
-		t.Fatal("the fixture manifest unexpectedly declares upgrade.health_check")
-	}
-	installStoppedProc(t, h, true)
-
-	// A short parent deadline keeps the pre-fix timeout path fast: the fixed
-	// path returns watchConfirmed on its first poll.
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer cancel()
-	verdict, why := ps.watchUpgrade(ctx, p, ps.runtimeAt("example-ui"), nil, false)
+	proc := installStoppedProc(t, h, true)
+	verdict, why := ps.watchUpgrade(t.Context(), ps.reg.SnapshotExact("example-ui"), ps.runtimeAt("example-ui"), nil, false)
 	if verdict != watchConfirmed {
-		t.Fatalf("on-call stopped without health_check: verdict=%v why=%q, want watchConfirmed", verdict, why)
+		t.Fatalf("verdict=%v why=%q, want watchConfirmed", verdict, why)
 	}
+	waitLong(t, "the released process stops again", func() bool { st, _ := proc.Status(); return st == host.StateStopped })
 }
 
-// A startup-type extension that is abnormally stopped must not be confirmed by
-// the on-call idle rule: watchUpgrade keeps waiting for StateRunning.
+// A startup-type extension abnormally stopped must not be confirmed by the on-call rule.
 func TestWatchUpgradeStartupStoppedWithoutHealthCheckKeepsWaiting(t *testing.T) {
 	h, _, _, _, _, _ := upgradeHub(t)
 	ps := h.extensions
-	p := ps.reg.SnapshotExact("example-ui")
 	installStoppedProc(t, h, false)
-
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan int, 1)
 	go func() {
-		v, _ := ps.watchUpgrade(ctx, p, ps.runtimeAt("example-ui"), nil, false)
+		v, _ := ps.watchUpgrade(ctx, ps.reg.SnapshotExact("example-ui"), ps.runtimeAt("example-ui"), nil, false)
 		done <- v
 	}()
 	select {
 	case v := <-done:
-		t.Fatalf("startup-type stopped extension was confirmed early: verdict=%v", v)
+		t.Fatalf("startup-type stopped extension confirmed early: verdict=%v", v)
 	case <-time.After(150 * time.Millisecond):
 	}
 	cancel()
 	<-done
+}
+
+// A held on-call program that exits at startup rolls back like a startup failure.
+func TestWatchUpgradeOnCallStartFailureRollsBack(t *testing.T) {
+	h, _, _, mk, dir, mid := upgradeHub(t)
+	autoUpgradeTo(t, h, mk, dir, mid, "1.1.0")
+	ps := h.extensions
+	ps.mu.Lock()
+	old := ps.byID["example-ui"]
+	delete(ps.byID, "example-ui")
+	ps.mu.Unlock()
+	if old != nil && old.proc != nil {
+		old.proc.Stop()
+	}
+	p := host.Start(t.Context(), host.Spec{ID: "example-ui", Name: "example-ui", Command: "/bin/sh", Args: []string{"-c", "exit 3"}, OnCall: true})
+	t.Cleanup(p.Stop)
+	hp := &hubExtension{id: "example-ui", proc: p}
+	ps.mu.Lock()
+	ps.byID["example-ui"] = hp
+	ps.mu.Unlock()
+	verdict, why := ps.watchUpgrade(t.Context(), ps.reg.SnapshotExact("example-ui"), hp, nil, true)
+	if verdict != watchRolledBack || !strings.Contains(why, "exit status 3") || installedVersion(h) != "1.0.0" {
+		t.Fatalf("verdict=%d why=%q version=%s, want rollback to 1.0.0", verdict, why, installedVersion(h))
+	}
+}
+
+// Switched-off, setup-pending and declarations-only extensions have no process to start.
+func TestWatchUpgradeWithoutProcessDoesNotStart(t *testing.T) {
+	h, _, _, _, _, _ := upgradeHub(t)
+	ps := h.extensions
+	p := ps.reg.SnapshotExact("example-ui")
+	for _, st := range []string{extensionDisabled, extensionNeedsSetup} {
+		if v, _ := ps.watchUpgrade(t.Context(), p, &hubExtension{id: "example-ui", status: st}, nil, false); v != watchConfirmed {
+			t.Fatalf("status=%q verdict=%d, want watchConfirmed", st, v)
+		}
+	}
+	only := &extension.Extension{Record: extension.Record{ID: "example-ui"}, Manifest: &extension.Manifest{}}
+	if v, _ := ps.watchUpgrade(t.Context(), only, &hubExtension{id: "example-ui", status: host.StateRunning}, nil, false); v != watchConfirmed {
+		t.Fatalf("declarations-only verdict=%d, want watchConfirmed", v)
+	}
+}
+
+// A runtime replacement while the watch holds the program supersedes it and releases the hold.
+func TestWatchUpgradeSupersededReleasesHold(t *testing.T) {
+	h, _, _, _, _, _ := upgradeHub(t)
+	ps := h.extensions
+	p := ps.reg.SnapshotExact("example-ui")
+	proc := installStoppedProc(t, h, true)
+	done := make(chan int, 1)
+	go func() { v, _ := ps.watchUpgrade(t.Context(), p, ps.runtimeAt("example-ui"), nil, false); done <- v }()
+	waitLong(t, "the hold starts the program", func() bool { st, _ := proc.Status(); return st != host.StateStopped })
+	ps.mu.Lock()
+	ps.byID["example-ui"] = &hubExtension{id: "example-ui"}
+	ps.mu.Unlock()
+	if v := <-done; v != watchSuperseded {
+		t.Fatalf("verdict=%d, want watchSuperseded", v)
+	}
+	waitLong(t, "the released hold stops the program again", func() bool { st, _ := proc.Status(); return st == host.StateStopped })
+}
+
+// The hold/ready predicates cover every state × call-started × health_check combination.
+func TestRapidUpgradeWatchDecision(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		state := rapid.SampledFrom([]string{host.StateStopped, host.StateStarting, host.StateRunning, host.StateError, "other"}).Draw(rt, "state")
+		onCall, checks := rapid.Bool().Draw(rt, "on_call"), rapid.Bool().Draw(rt, "health_check")
+		if got := upgradeWatchHolds(onCall, checks); got != (onCall && !checks) {
+			rt.Fatalf("holds=%v onCall=%v checks=%v", got, onCall, checks)
+		}
+		want := state == host.StateRunning || state == host.StateStopped && onCall && checks
+		if got := upgradeWatchReady(state, onCall, checks); got != want {
+			rt.Fatalf("ready=%v state=%q onCall=%v checks=%v want=%v", got, state, onCall, checks, want)
+		}
+	})
 }

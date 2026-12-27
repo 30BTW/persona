@@ -3557,7 +3557,10 @@ own `cache` entry restores that entry. Extensions must handle a missing, empty, 
   records "Upgrade failed" with the reason, tried again when the marketplace has a new index.
 - **Health check**: when the new version's manifest has `upgrade.health_check`, the hub calls its `upgrade.health {}` once it is running
   (30 seconds at most; one started by calls is started for it). An error, or `{ok: false, error}`, counts as not coming up. Without it the
-  hub's usual checks apply: the program ends in error (exits, fails `initialize`, misses its HTTP `/health`) within the 30 seconds.
+  hub's usual checks apply: the program ends in error (exits, fails `initialize`, misses its HTTP `/health`) within the 30 seconds. A
+  call-started (`on_call`) program with no health check is started once for the upgrade confirmation and released afterwards, so a new
+  build that exits immediately is rolled back; this start does not keep it resident. A version that starts and stays running but fails
+  its functions (for example answering every HTTP call with an error) is not rolled back without a declared `upgrade.health_check`.
 - **Rollback**: the new program is stopped, the snapshot replaces the data directory with the cache handling above, then the package
   goes back to the old version, which starts on the restored data. A snapshot taken before the data directory existed causes rollback
   to remove the directory the new version made. The note is `rolled_back` with the reason, and the version is skipped as for any
