@@ -722,9 +722,10 @@ func (p *plugin) sourceNames() string {
 	return strings.Join(names, "、")
 }
 
-// cleanQuery is a search as kept: trimmed, at most 30 characters.
+// cleanQuery is a search as kept: trimmed, without control or BiDi marks, and at
+// most 30 characters.
 func cleanQuery(q string) string {
-	return clip(strings.TrimSpace(q), 30)
+	return clip(cleanSingleLine(q), 30)
 }
 
 func (p *plugin) instPage(ctx context.Context, d draw, st pageState, r Ref) pluginkit.View {

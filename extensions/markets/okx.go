@@ -224,7 +224,7 @@ func (o *okx) fetch(ctx context.Context, path string) (json.RawMessage, error) {
 	case "50011": // too many requests
 		return nil, fmt.Errorf("OKX 说%w", ErrRateLimited)
 	}
-	return nil, fmt.Errorf("OKX 回了错误 %s：%s", env.Code, clip(env.Msg, 200))
+	return nil, fmt.Errorf("OKX 回了错误 %s：%s", cleanSingleLine(env.Code), clip(cleanSingleLine(env.Msg), 200))
 }
 
 // okxTicker is OKX's ticker: an instrument's last price and 24-hour figures (OKX gives every number as a string; kept as given for

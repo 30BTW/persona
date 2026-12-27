@@ -380,6 +380,8 @@ func (s *txMarket) parseQuote(sym string, f []string) (Quote, bool) {
 	case kind == "ZS" && s.m == mUS:
 		q.Turnover = 0
 	}
+	q.Name = cleanSingleLine(q.Name)
+	q.Currency = cleanSingleLine(q.Currency)
 	if q.Currency == "" {
 		q.Currency = map[market]string{mCN: "CNY", mHK: "HKD", mUS: "USD"}[s.m]
 	}
@@ -614,7 +616,7 @@ func (s *txMarket) Candles(ctx context.Context, sym, bar string, n int, fresh ti
 		return nil, fmt.Errorf("腾讯行情的 K 线读不懂：%w", err)
 	}
 	if env.Code != 0 {
-		return nil, fmt.Errorf("腾讯行情回了错误 %d：%s", env.Code, clip(env.Msg, 200))
+		return nil, fmt.Errorf("腾讯行情回了错误 %d：%s", env.Code, clip(cleanSingleLine(env.Msg), 200))
 	}
 	d, ok := env.Data[code]
 	if !ok {
@@ -711,7 +713,7 @@ func (s *txMarket) minutes(ctx context.Context, code string, fresh time.Duration
 		return nil, fmt.Errorf("腾讯行情的分时读不懂：%w", err)
 	}
 	if env.Code != 0 {
-		return nil, fmt.Errorf("腾讯行情回了错误 %d：%s", env.Code, clip(env.Msg, 200))
+		return nil, fmt.Errorf("腾讯行情回了错误 %d：%s", env.Code, clip(cleanSingleLine(env.Msg), 200))
 	}
 	d, ok := env.Data[code]
 	if !ok {
