@@ -441,6 +441,13 @@ func execBaseName(cmd string) string {
 	return strings.TrimSuffix(b, ".exe")
 }
 
+// gitConfigEnvSetsAlias reports whether a --config-env value names a git alias.
+// Its single value has the form <name>=<envvar>.
+func gitConfigEnvSetsAlias(value string) bool {
+	name, _, found := strings.Cut(value, "=")
+	return found && strings.HasPrefix(strings.ToLower(name), "alias.")
+}
+
 // checkShellGitPushMerge returns (subject, true) if cmd executes or might execute
 // git push / git merge / PR merge (failing closed on unparseable or dynamic syntax).
 func checkShellGitPushMerge(cmd string) (string, bool) {
@@ -478,8 +485,23 @@ func checkGitCallPushMerge(args []resolvedArg) (string, bool) {
 		v := args[i].val
 		switch {
 		case v == "-C" || v == "--git-dir" || v == "--work-tree" || v == "--namespace" ||
-			v == "--super-prefix" || v == "--config-env" || v == "--exec-path" || v == "--attr-source":
+			v == "--super-prefix" || v == "--exec-path" || v == "--attr-source":
 			i++
+			continue
+		case v == "--config-env":
+			// --config-env takes one value of the form <name>=<envvar>.
+			if i+1 >= len(args) || !args[i+1].static {
+				return "git --config-env <dynamic>", true
+			}
+			if gitConfigEnvSetsAlias(args[i+1].val) {
+				return "git -c alias", true
+			}
+			i++
+			continue
+		case strings.HasPrefix(v, "--config-env="):
+			if gitConfigEnvSetsAlias(strings.TrimPrefix(v, "--config-env=")) {
+				return "git -c alias", true
+			}
 			continue
 		case v == "-c":
 			if i+1 >= len(args) || !args[i+1].static {
@@ -717,8 +739,23 @@ func checkGitCallOutward(args []resolvedArg) (string, bool) {
 		v := args[i].val
 		switch {
 		case v == "-C" || v == "--git-dir" || v == "--work-tree" || v == "--namespace" ||
-			v == "--super-prefix" || v == "--config-env" || v == "--exec-path" || v == "--attr-source":
+			v == "--super-prefix" || v == "--exec-path" || v == "--attr-source":
 			i++
+			continue
+		case v == "--config-env":
+			// --config-env takes one value of the form <name>=<envvar>.
+			if i+1 >= len(args) || !args[i+1].static {
+				return "git --config-env <dynamic>", true
+			}
+			if gitConfigEnvSetsAlias(args[i+1].val) {
+				return "git -c alias", true
+			}
+			i++
+			continue
+		case strings.HasPrefix(v, "--config-env="):
+			if gitConfigEnvSetsAlias(strings.TrimPrefix(v, "--config-env=")) {
+				return "git -c alias", true
+			}
 			continue
 		case v == "-c":
 			if i+1 >= len(args) || !args[i+1].static {
@@ -945,6 +982,11 @@ func verifyStmtWritableRoots(stmt *syntax.Stmt, curCwd *string, wb writeboundary
 		}
 		return verifyStmtWritableRoots(x.Y, curCwd, wb)
 	case *syntax.CallExpr:
+		// A prefix assignment's value can contain a command substitution that
+		// writes before the traced command runs; inspect it before trusting args.
+		if assignmentHasSubstitution(x.Assigns) {
+			return "dynamic assignment", false
+		}
 		if len(x.Args) == 0 {
 			return "", true
 		}
@@ -974,6 +1016,29 @@ func isWriteRedir(op syntax.RedirOperator) bool {
 
 func staticLiteralWord(w *syntax.Word) (string, bool) {
 	return evalWord(w, nil)
+}
+
+// assignmentHasSubstitution reports whether a prefix assignment runs a nested
+// command or process substitution, whose side effects this proof cannot trace.
+func assignmentHasSubstitution(assigns []*syntax.Assign) bool {
+	for _, assign := range assigns {
+		if assign == nil {
+			continue
+		}
+		found := false
+		syntax.Walk(assign, func(n syntax.Node) bool {
+			switch n.(type) {
+			case *syntax.CmdSubst, *syntax.ProcSubst:
+				found = true
+				return false
+			}
+			return true
+		})
+		if found {
+			return true
+		}
+	}
+	return false
 }
 
 func verifySimpleCommandWritableRoots(args []string, curCwd *string, wb writeboundary.Boundary) (string, bool) {
