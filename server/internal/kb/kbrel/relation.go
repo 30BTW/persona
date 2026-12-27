@@ -157,17 +157,14 @@ type ledger struct {
 
 // Encode writes the versioned relation ledger.
 func Encode(edges []kbwire.Relation) ([]byte, error) {
-	for i := range edges {
-		r, err := Normalize(edges[i])
-		if err != nil {
-			return nil, err
-		}
-		edges[i] = r
+	normalized, _, err := normalizeLedger(edges, false)
+	if err != nil {
+		return nil, err
 	}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(ledger{Version: LedgerVersion, Relations: Sort(edges)}); err != nil {
+	if err := enc.Encode(ledger{Version: LedgerVersion, Relations: normalized}); err != nil {
 		return nil, err
 	}
 	return b.Bytes(), nil
@@ -198,10 +195,14 @@ func decode(raw []byte, recover bool) ([]kbwire.Relation, int, error) {
 	if l.Version != LedgerVersion {
 		return nil, 0, fmt.Errorf("unsupported relation ledger version %d", l.Version)
 	}
-	out := make([]kbwire.Relation, 0, len(l.Relations))
+	return normalizeLedger(l.Relations, recover)
+}
+
+func normalizeLedger(edges []kbwire.Relation, recover bool) ([]kbwire.Relation, int, error) {
+	out := make([]kbwire.Relation, 0, len(edges))
 	seen := map[decodeIdentity]bool{}
 	skipped := 0
-	for _, r := range l.Relations {
+	for _, r := range edges {
 		n, err := Normalize(r)
 		if err == nil {
 			id := decodeIdentity{RelationKey: n.Key(), Space: n.Space}

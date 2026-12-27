@@ -1,9 +1,13 @@
 package kbrel
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"pgregory.net/rapid"
 
 	"github.com/nwverse/persona/server/internal/kbwire"
 )
@@ -114,6 +118,73 @@ func TestLedgerRoundTripRejectsDuplicatesAndVersions(t *testing.T) {
 	if _, err := Decode([]byte(dup)); err == nil {
 		t.Fatal("duplicate relation accepted")
 	}
+}
+
+func TestEncodeValidatesWithoutMutatingInput(t *testing.T) {
+	edge := testRelation(" projects/b ", kbwire.RelationOverlapsWith, "projects/a")
+	edge.At = edge.At.In(time.FixedZone("offset", 3600))
+	edge.Space = "space-a"
+	reversed := MustNormalize(edge)
+	other := reversed
+	other.Space = "space-b"
+	for _, tc := range []struct {
+		name    string
+		second  kbwire.Relation
+		wantErr string
+	}{
+		{"different spaces", other, ""},
+		{"exact duplicate", edge, "duplicate relation"},
+		{"symmetric duplicate", reversed, "duplicate relation"},
+		{"invalid", kbwire.Relation{}, "invalid relation source"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			edges := []kbwire.Relation{edge, tc.second}
+			before := slices.Clone(edges)
+			_, err := Encode(edges)
+			if !slices.Equal(edges, before) {
+				t.Error("Encode mutated caller's slice")
+			}
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("Encode error = %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestEncodeRoundTripRapid(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		edges := make([]kbwire.Relation, rapid.IntRange(1, 16).Draw(t, "count"))
+		want := make([]kbwire.Relation, len(edges))
+		for i := range edges {
+			r := testRelation(" projects/z ", kbwire.RelationOverlapsWith, "projects/"+strconv.Itoa(i))
+			r.Weight = rapid.IntRange(0, 10).Draw(t, "weight")
+			r.Space = rapid.SampledFrom([]string{"", "space-a", "space-b"}).Draw(t, "space")
+			edges[i], want[i] = r, MustNormalize(r)
+		}
+		before := slices.Clone(edges)
+		raw, err := Encode(edges)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(edges, before) {
+			t.Fatal("Encode mutated caller's slice")
+		}
+		got, err := Decode(raw)
+		if err != nil || !slices.Equal(got, Sort(want)) {
+			t.Fatalf("Decode = %+v, %v, want %+v", got, err, Sort(want))
+		}
+		dup := rapid.SampledFrom(want).Draw(t, "duplicate")
+		dup.Origin = kbwire.RelationOriginHuman
+		edges = append(edges, dup)
+		before = slices.Clone(edges)
+		if _, err := Encode(edges); err == nil || !slices.Equal(edges, before) {
+			t.Fatalf("Encode must reject duplicates without mutation, got %v", err)
+		}
+	})
 }
 
 func TestLedgerDistinguishesSpacesForSameTriple(t *testing.T) {
