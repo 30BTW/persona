@@ -1,0 +1,189 @@
+{
+  "name": "Feishu オンコール",
+  "description": "Feishu のアラートを Persona に送り、調査結果を確認してカードで返信します。",
+  "tags": [
+    "Feishu",
+    "オンコール",
+    "アラート"
+  ],
+  "ui": {
+    "feishu-oncall": "Feishu オンコール",
+    "feishu-oncall-card": "Feishu オンコール"
+  },
+  "configuration": {
+    "evidence_mode": {
+      "title": "調査モード",
+      "description": "既定ではメイン Agent が読み取り専用タスクの証拠を集めます。専用モードでは範囲を限定した診断ツールのみを使います。通常モードでは指示と Persona の承認に従います。"
+    },
+    "bot_name": {
+      "title": "ボット名"
+    },
+    "lark_profile": {
+      "title": "ボットプロファイル"
+    },
+    "app_id": {
+      "title": "アプリ ID",
+      "description": "飛書ボットのアプリ ID。空欄の場合は選択した lark-cli プロファイルから読み取ります。"
+    },
+    "owner_union_id": {
+      "title": "所有者の Union ID",
+      "description": "アプリ間で所有者を識別するテナント共通の union ID。設定時に ID がない場合は連絡先を照会し、30 分間保存します。"
+    },
+    "knowledge_repo_dir": {
+      "title": "ナレッジの場所",
+      "description": "調査担当者が参照する読み取り専用ディレクトリ。~/ に対応します。"
+    },
+    "business_skills": {
+      "title": "調査スキル",
+      "description": "調査端末にあるスキル名をカンマで区切ります。指定しない場合は空欄にします。"
+    },
+    "bot_owner_open_id": {
+      "title": "ボット側の所有者 Open ID",
+      "description": "ボットアプリ内での所有者の open ID。union ID の照会より先に確認します。ユーザーアプリとは異なります。"
+    },
+    "group_messages_only": {
+      "title": "グループのみ",
+      "description": "個人チャットと種類が不明なメッセージを無視します。ボットの有効化前に許可リストを設定してください。"
+    },
+    "allowed_chat_ids": {
+      "title": "許可グループ",
+      "description": "許可するグループ ID をカンマで区切ります。空欄ではブロック対象以外の全グループが対象です。ブロックが優先されます。"
+    },
+    "blocked_chat_ids": {
+      "title": "除外グループ",
+      "description": "ブロックするチャット ID をカンマで区切ります。ポリシーファイルの設定と併用します。"
+    },
+    "join_debounce_ms": {
+      "title": "参加後の待機時間（ミリ秒）"
+    },
+    "alert_groups_json": {
+      "title": "通知グループと送信元（JSON）",
+      "description": "チャット ID ごとに信頼する通知ボットの ID を指定します。対象のカードだけを収集します。履歴の読み取り権限が必要です。"
+    },
+    "alert_critical_auto": {
+      "title": "重大アラートを調査",
+      "description": "最初の重大アラートをメインの会話に通知します。オフの場合は記録のみ行います。"
+    },
+    "alert_priority_auto": {
+      "title": "P0、P1 を調査",
+      "description": "最初の高優先度アラートで所有者に通知し、調査を依頼します。オフの場合は記録のみ行います。"
+    },
+    "warning_count": {
+      "title": "警告回数",
+      "description": "期間内に同じグループの同一事象でこの回数に達すると調査します。0 で無効になります。"
+    },
+    "warning_window_minutes": {
+      "title": "警告の集計期間（分）",
+      "description": "この期間内の重複しない警告メッセージを数えます。"
+    },
+    "warning_duration_minutes": {
+      "title": "警告の継続時間（分）",
+      "description": "未復旧のままこの分数が経過すると調査します。0 で時間条件を無効にします。両条件が無効なら記録のみ行います。"
+    },
+    "alert_auto_reply": {
+      "title": "自動調査時に返信",
+      "description": "自動調査で進捗と結果のカードを許可します。直接のメンションは別に扱います。"
+    },
+    "incident_groups_json": {
+      "title": "障害グループ（JSON）",
+      "description": "一時グループごとに事象を 1 件追跡します。独立した事象には空文字列、昇格時には source_chat_id/instance_id を指定します。"
+    },
+    "peer_bots_json": {
+      "title": "信頼するボット（JSON）",
+      "description": "信頼するボットの open ID またはアプリ ID に表示名を割り当てます。空欄では他のボットを許可しません。"
+    },
+    "default_sender_name": {
+      "title": "既定の送信者",
+      "description": "ツールや画面で sender_name が指定されない場合の表示名です。"
+    },
+    "max_concurrent": {
+      "title": "同時調査数"
+    },
+    "inbox_all_open": {
+      "title": "未完了の調査を受信箱に表示",
+      "description": "未完了の全案件を受信箱に表示します。オフでは P0、コード変更、修正が必要な案件だけを表示します。"
+    },
+    "triage_rules": {
+      "title": "受信箱のルール",
+      "description": "Persona の受信箱で案件の優先順位を決めるルールです。"
+    },
+    "mention_watcher_enabled": {
+      "title": "ローカル履歴を監視",
+      "description": "許可済みのローカル履歴からメンションを読み、ブロック対象を除いてメイン Agent に通知します。履歴がなければオフにします。"
+    },
+    "archive_db_path": {
+      "title": "履歴のパス",
+      "description": "読み取り専用で開く SQLite メッセージ履歴のパス。~/ に対応します。"
+    },
+    "mention_policy_path": {
+      "title": "メンションのポリシー",
+      "description": "チャット、キーワード、無視する送信者を定めた JSON ファイル。再読み込みと ~/ に対応します。"
+    },
+    "owner_numeric_id": {
+      "title": "所有者の数値 ID",
+      "description": "履歴内のメンションを照合し、所有者が送信したメッセージを除外します。"
+    },
+    "owner_open_id": {
+      "title": "所有者の Open ID",
+      "description": "ユーザーアプリでメンションと返信済みかを確認します。ボットのイベントには union ID またはボット側の open ID を使います。"
+    },
+    "max_group_members": {
+      "title": "グループの人数上限",
+      "description": "この人数を超えるグループへの招待とメンションの転送を拒否します。"
+    },
+    "diagnostic_commands": {
+      "title": "読み取り専用の調査コマンド（JSON）",
+      "description": "logs、trace、alarm_rule に信頼する読み取り専用プログラムの絶対パスを指定します。空欄で無効になります。"
+    },
+    "alert_url_pattern": {
+      "title": "通知 URL の正規表現",
+      "description": "HTTPS URL 全体を照合し、1 個のキャプチャグループでアラート事象 ID を取得します。"
+    },
+    "alert_title_pattern": {
+      "title": "通知タイトルの正規表現",
+      "description": "タイトルから 1 個のキャプチャグループでアラート事象 ID を取得します。"
+    },
+    "playbook": {
+      "title": "追加の調査手順",
+      "description": "読み取り専用の追加調査手順。機密情報は入力しないでください。"
+    }
+  },
+  "mcp_tools": {
+    "feishuoncall_diagnose": {
+      "description": "現在の案件と実行に対し読み取り専用で照会します。今回の依頼にある対象ソースの ID だけを使います。メインでの収集には依頼元の会話、専用モードには承認済みのセッション連携で得た grant が必要です。"
+    },
+    "feishuoncall_health": {
+      "description": "イベント接続、対応中の案件、ローカルソケット、設定状態を確認します。setup_status と setup_guide_path の手順を参照してください。"
+    },
+    "feishuoncall_cases": {
+      "description": "許可された案件をチャット、状態、番号、キーワードで検索します。抜粋には include_report、アラートには alerts=true を指定します。"
+    },
+    "feishuoncall_report": {
+      "description": "許可された案件の調査報告と配信状態を読みます。特定の実行には run_id を指定します。"
+    },
+    "feishuoncall_dispatch": {
+      "description": "確認済みの飛書の宛先で案件を作成または再利用し、進捗カードを送るために所有者の承認を求めます。"
+    },
+    "feishuoncall_invite_and_dispatch": {
+      "description": "グループの識別情報、ポリシー、参加状況、人数を確認し、必要な招待と進捗カードを伴う調査依頼について所有者の承認を求めます。"
+    },
+    "feishuoncall_bind_session": {
+      "description": "今回の案件と実行に実際の Persona タスクとセッションを関連付けます。AGY では agy_conversation_id を含めます。返された診断用 grant はこの担当者だけに渡します。"
+    },
+    "feishuoncall_complete": {
+      "description": "確認済みの reply_markdown または機密情報を除いたエラーについて所有者の承認を求めます。AGY の出力には今回の run_id、reviewed_hash、メタデータを含む確認済みの全文が必要です。変更された場合は再確認します。"
+    },
+    "feishuoncall_set_status": {
+      "description": "案件の状態を更新し、ローカルの索引に反映します。"
+    },
+    "feishuoncall_reply": {
+      "description": "確認済みの宛先への短いテキストまたはカードの返信について承認を求めます。確認済みのグループメンバーだけにメンションできます。mention_warnings を確認してください。案件は作成しません。"
+    },
+    "feishuoncall_policy_get": {
+      "description": "チャットのルール、無視する送信者、テキストフィルター、転送設定とその適用状況を確認します。"
+    },
+    "feishuoncall_policy_update": {
+      "description": "チャットのルール、フィルター、転送設定を更新します。メッセージを送信せず、すぐに反映します。"
+    }
+  }
+}

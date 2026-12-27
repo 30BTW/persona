@@ -1,6 +1,14 @@
 {
   "schema_version": 1,
   "sources": {
+    "feishu-oncall-original": {
+      "repository": "https://github.com/nwverse/persona",
+      "revision": "main",
+      "license": "MIT",
+      "license_url": "https://raw.githubusercontent.com/nwverse/persona/main/LICENSE",
+      "license_file": "assets/LICENSE",
+      "attribution": "Original bell and pulse artwork for Feishu On-Call."
+    },
     "rsi-collect-original": {
       "repository": "https://github.com/nwverse/persona",
       "revision": "main",
@@ -203,6 +211,17 @@
     }
   },
   "icons": {
+    "feishu-oncall": {
+      "path": "assets/icon.svg",
+      "source_id": "feishu-oncall-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/feishu-oncall/assets/icon.svg",
+      "sha256": "fcccc915419a39e0a7546b4b49943fbe36fa789232f0d4f3c056d6a6471cb466",
+      "format": "svg",
+      "width": 256,
+      "height": 256,
+      "trademark_owner": "None",
+      "usage": "Original notification bell for Feishu On-Call."
+    },
     "rsi-collect": {
       "path": "assets/icon.svg",
       "source_id": "rsi-collect-original",

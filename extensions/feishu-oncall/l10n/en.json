@@ -1,0 +1,189 @@
+{
+  "name": "Feishu On-Call",
+  "description": "Route Feishu incidents to Persona, review evidence and deliver follow-up cards.",
+  "tags": [
+    "Feishu",
+    "On-call",
+    "Alerts"
+  ],
+  "ui": {
+    "feishu-oncall": "Feishu On-Call",
+    "feishu-oncall-card": "Feishu On-Call"
+  },
+  "configuration": {
+    "evidence_mode": {
+      "title": "Evidence mode",
+      "description": "By default the main Agent collects evidence for a read-only task. Dedicated mode uses only the scoped diagnostic tool. Ordinary mode relies on instructions and Persona approvals."
+    },
+    "bot_name": {
+      "title": "Bot name"
+    },
+    "lark_profile": {
+      "title": "Bot profile"
+    },
+    "app_id": {
+      "title": "App ID",
+      "description": "Feishu bot app ID. Leave blank to read it from the selected lark-cli profile."
+    },
+    "owner_union_id": {
+      "title": "Owner union ID",
+      "description": "Tenant-wide union ID for recognizing the owner across apps. When configured, missing IDs may require a contact lookup cached for 30 minutes."
+    },
+    "knowledge_repo_dir": {
+      "title": "Knowledge directory",
+      "description": "Read-only reference for the investigator. Supports ~/ paths."
+    },
+    "business_skills": {
+      "title": "Investigation skills",
+      "description": "Comma-separated names of investigation skills installed on the worker. Leave blank for no preference."
+    },
+    "bot_owner_open_id": {
+      "title": "Owner bot open ID",
+      "description": "Owner open ID in the bot app, checked before a union ID lookup. This differs from the user app ID."
+    },
+    "group_messages_only": {
+      "title": "Groups only",
+      "description": "Ignore private chats and messages with unknown chat types. Set an allowlist before enabling the bot."
+    },
+    "allowed_chat_ids": {
+      "title": "Allowed chats",
+      "description": "Comma-separated group IDs. A blank list leaves all unblocked groups in scope. Block rules take precedence."
+    },
+    "blocked_chat_ids": {
+      "title": "Blocked chats",
+      "description": "Comma-separated chat IDs, combined with blocked IDs from the policy file."
+    },
+    "join_debounce_ms": {
+      "title": "Join delay (ms)"
+    },
+    "alert_groups_json": {
+      "title": "Alert chats and trusted senders (JSON)",
+      "description": "Map each chat ID to trusted alert bot IDs. Only these cards are collected. The bot needs permission to read chat history."
+    },
+    "alert_critical_auto": {
+      "title": "Investigate critical alerts",
+      "description": "Notify the main conversation on the first critical alert. When off, only record it."
+    },
+    "alert_priority_auto": {
+      "title": "Investigate P0 and P1",
+      "description": "Notify the owner and request investigation on the first high-priority alert. When off, only record it."
+    },
+    "warning_count": {
+      "title": "Warning threshold",
+      "description": "Investigate after this many warnings for one instance in a group within the window. Zero disables this condition."
+    },
+    "warning_window_minutes": {
+      "title": "Warning window (minutes)",
+      "description": "Count distinct warning messages within this window."
+    },
+    "warning_duration_minutes": {
+      "title": "Warning duration (minutes)",
+      "description": "Investigate after this many minutes without recovery. Zero disables the duration condition. Disable both conditions for recording only."
+    },
+    "alert_auto_reply": {
+      "title": "Reply to automatic investigations",
+      "description": "Allow progress and result cards for automatic investigations. Direct mentions remain separate."
+    },
+    "incident_groups_json": {
+      "title": "Incident chats (JSON)",
+      "description": "Track one incident per temporary group. Map its ID to an empty string for a standalone incident or to source_chat_id/instance_id for escalation."
+    },
+    "peer_bots_json": {
+      "title": "Trusted peer bots (JSON)",
+      "description": "Map trusted peer open IDs or app IDs to display names. Blank denies all peer bots."
+    },
+    "default_sender_name": {
+      "title": "Default sender name",
+      "description": "Name to use when the tool or interface omits sender_name."
+    },
+    "max_concurrent": {
+      "title": "Concurrent investigations"
+    },
+    "inbox_all_open": {
+      "title": "Include all open cases in Inbox",
+      "description": "Include all open cases. When off, include only P0 cases and those requiring code changes or corrections."
+    },
+    "triage_rules": {
+      "title": "Inbox rules",
+      "description": "Set priority rules for cases in the Persona Inbox."
+    },
+    "mention_watcher_enabled": {
+      "title": "Watch a local message archive",
+      "description": "Read an authorized local archive for mentions. Apply the blocklist and notify the main Agent. Leave off without an archive."
+    },
+    "archive_db_path": {
+      "title": "Archive database path",
+      "description": "Path to the SQLite message archive, opened read-only. Supports ~/ paths."
+    },
+    "mention_policy_path": {
+      "title": "Mention policy file",
+      "description": "Path to the JSON policy for chats, keywords and ignored senders. Supports reload and ~/ paths."
+    },
+    "owner_numeric_id": {
+      "title": "Owner numeric ID",
+      "description": "Match archived mentions and exclude messages sent by the owner."
+    },
+    "owner_open_id": {
+      "title": "Owner open ID",
+      "description": "Check mentions and prior replies using the user app. Use the union ID or bot open ID for bot events."
+    },
+    "max_group_members": {
+      "title": "Maximum group size",
+      "description": "Reject invitations and mention routing for groups larger than this limit."
+    },
+    "diagnostic_commands": {
+      "title": "Read-only adapters (JSON)",
+      "description": "Map logs, trace or alarm_rule to absolute paths of trusted read-only executables. Leave blank to disable."
+    },
+    "alert_url_pattern": {
+      "title": "Alert URL pattern",
+      "description": "Match a complete HTTPS URL and capture the alert instance ID in one group."
+    },
+    "alert_title_pattern": {
+      "title": "Alert title pattern",
+      "description": "Capture the alert instance ID from a title with one capture group."
+    },
+    "playbook": {
+      "title": "Additional read-only guidance",
+      "description": "Additional read-only investigation steps. Keep confidential data out."
+    }
+  },
+  "mcp_tools": {
+    "feishuoncall_diagnose": {
+      "description": "Query a configured read-only adapter for this case and run. Use only source-specific IDs in the current trigger. Main collection requires the dispatching conversation. Dedicated read-only mode requires the grant from the approved session binding."
+    },
+    "feishuoncall_health": {
+      "description": "Check event connections, active cases, local socket status and setup. Read setup_status and follow the setup guide at setup_guide_path."
+    },
+    "feishuoncall_cases": {
+      "description": "Search allowed cases by chat, status, sequence or keyword. Set include_report for excerpts or alerts=true for alert instances."
+    },
+    "feishuoncall_report": {
+      "description": "Read the incident report and delivery status for an allowed case. Supply run_id for a single run."
+    },
+    "feishuoncall_dispatch": {
+      "description": "Request owner approval to open or reuse a case and post a progress card in the verified Feishu destination."
+    },
+    "feishuoncall_invite_and_dispatch": {
+      "description": "Request owner approval to invite the bot if absent and dispatch a case with a progress card. Verify group identity, policy, membership and size first."
+    },
+    "feishuoncall_bind_session": {
+      "description": "Bind this case and run to the actual Persona task and session. For AGY include agy_conversation_id. Pass any returned diagnostic grant only to this bound worker."
+    },
+    "feishuoncall_complete": {
+      "description": "Submit the final reviewed reply_markdown or a sanitized error for owner approval. Bound AGY output requires this run_id, reviewed_hash and the exact reviewed text including metadata. Recheck changed output."
+    },
+    "feishuoncall_set_status": {
+      "description": "Update the status of a case and refresh its local index."
+    },
+    "feishuoncall_reply": {
+      "description": "Request approval for a short text or card reply to a verified destination. Only confirmed group members can be mentioned. Check mention_warnings. No case is created."
+    },
+    "feishuoncall_policy_get": {
+      "description": "Read local chat rules, ignored senders, text filters, routing preferences and their effective settings."
+    },
+    "feishuoncall_policy_update": {
+      "description": "Update local chat rules, filters and routing preferences. Changes take effect immediately without sending messages."
+    }
+  }
+}

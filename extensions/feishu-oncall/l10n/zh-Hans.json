@@ -1,0 +1,189 @@
+{
+  "name": "飞书值班助手",
+  "description": "将飞书群消息和告警交给 Persona 分诊，复核证据后用卡片跟进。",
+  "tags": [
+    "飞书",
+    "值班",
+    "告警"
+  ],
+  "ui": {
+    "feishu-oncall": "飞书值班助手",
+    "feishu-oncall-card": "飞书值班助手"
+  },
+  "configuration": {
+    "evidence_mode": {
+      "title": "【核心】取证方式",
+      "description": "默认由主 Agent 通过授权的只读查询取证，再交给只读任务分析。专用工具模式仅授权诊断工具。普通权限模式遵守 Persona 审批，仅靠操作指引限制为只读。"
+    },
+    "bot_name": {
+      "title": "【核心】机器人显示名称"
+    },
+    "lark_profile": {
+      "title": "【核心】lark-cli Profile"
+    },
+    "app_id": {
+      "title": "【核心】飞书应用 App ID",
+      "description": "当前飞书诊断机器人应用的 App ID（cli_example_app_id），留空时尝试从 lark-cli profile 配置自动读取"
+    },
+    "owner_union_id": {
+      "title": "【推荐】主人飞书 Union ID（跨应用稳定）",
+      "description": "主人的飞书 union_id（on_example_owner），同一租户下跨个人态与机器人应用完全一致；用于机器人事件精准识别 is_owner（扁平化事件未携带时按需调用 contact/v3/users 解析并 30 分钟缓存，留空时不触发额外查询）"
+    },
+    "knowledge_repo_dir": {
+      "title": "【推荐】On-call 知识仓本地路径",
+      "description": "支持 ~/ 展开，供排障子 Agent 只读查阅"
+    },
+    "business_skills": {
+      "title": "【推荐】业务 Skill",
+      "description": "填写排障机器上已安装的团队 Skill 名称，用英文逗号分隔。助手按问题选择，留空时不指定。"
+    },
+    "bot_owner_open_id": {
+      "title": "【可选回退】主人机器人应用侧 Open ID（零 RPC）",
+      "description": "主人在当前诊断助手机器人应用下的专属 open_id（ou_example_owner），与个人态 owner_open_id 相互隔离；配置了 owner_union_id 后无需填写，配置后在机器人事件中最高优先级零 RPC 命中 is_owner"
+    },
+    "group_messages_only": {
+      "title": "【可选】只响应群消息",
+      "description": "忽略私聊和类型未知的消息。启用机器人前请设置允许响应的群。"
+    },
+    "allowed_chat_ids": {
+      "title": "【可选】仅接收指定群的机器人消息",
+      "description": "填写群 ID，多个用逗号分隔。设置后忽略其他群和私聊。留空不限制，黑名单优先。"
+    },
+    "blocked_chat_ids": {
+      "title": "【可选】硬拦截群 ID 列表（逗号分隔）",
+      "description": "逗号分隔的飞书群 chat_id（支持 oc_example_group 或数字群 ID），与黑名单策略文件合并生效"
+    },
+    "join_debounce_ms": {
+      "title": "【可选】入群自动首诊等待毫秒数"
+    },
+    "alert_groups_json": {
+      "title": "【可选】告警群和可信告警机器人（JSON）",
+      "description": "群 ID 映射到告警发送方 ID 列表，例如 {\"oc_example_alert\":[\"cli_example_monitor\"]}。仅采集这些机器人的群告警卡片，按下方策略自动排查，也可引用卡片 @ 助手。需允许机器人读取群历史。"
+    },
+    "alert_critical_auto": {
+      "title": "【可选】Critical 自动排查",
+      "description": "首次收到严重告警时立即通知主对话派查。关闭后只记录。"
+    },
+    "alert_priority_auto": {
+      "title": "【可选】P0/P1 自动排查",
+      "description": "首次触发时发高优先级事件到主对话，提醒主人并派查。关闭后只记录。"
+    },
+    "warning_count": {
+      "title": "【可选】Warning 升级次数",
+      "description": "同群同一实例在统计窗口内达到该次数就派查。0 关闭次数条件。"
+    },
+    "warning_window_minutes": {
+      "title": "【可选】Warning 统计窗口（分钟）",
+      "description": "只统计窗口内不同消息的 Warning。"
+    },
+    "warning_duration_minutes": {
+      "title": "【可选】Warning 持续时间（分钟）",
+      "description": "同一实例持续未恢复多久后派查。0 关闭持续时间条件；两个条件均关闭时只记录。"
+    },
+    "alert_auto_reply": {
+      "title": "【可选】自动排查时在群内回复",
+      "description": "打开后自动派查也发进度和结论卡片。人工引用 @ 仍正常回复。"
+    },
+    "incident_groups_json": {
+      "title": "【可选】临时故障群和来源告警（JSON）",
+      "description": "每个临时群主消息流只跟进一个问题。独立故障群填空字符串，告警升级填来源群 ID/告警实例 ID，例如 {\"oc_example_temp\":\"\",\"oc_incident\":\"oc_example_alert/evt-1\"}。其他群按常驻 OnCall 处理。"
+    },
+    "peer_bots_json": {
+      "title": "【可选】友军机器人白名单（JSON）",
+      "description": "可选 JSON 对象，将允许协作的友军 Bot open_id 或 app_id 映射到显示名称，例如 {\"ou_demo_peer_bot\":\"友军Bot\"}；为空时默认不放行外部 Bot"
+    },
+    "default_sender_name": {
+      "title": "【可选】默认派发人名称",
+      "description": "当工具或 UI 未显式传入 sender_name 时使用的默认名称"
+    },
+    "max_concurrent": {
+      "title": "【可选】最大并发车道数"
+    },
+    "inbox_all_open": {
+      "title": "【可选】全部活跃 Case 同步进 Inbox",
+      "description": "关闭时仅将「需改代码/变更」「P0」「待纠偏」Case 推入 Persona Inbox 待拍板；开启后全部未闭环 Case 均入 Inbox"
+    },
+    "triage_rules": {
+      "title": "【可选】Inbox 分拣规则",
+      "description": "控制诊断助手进入 Persona Inbox 的优先级分拣口径"
+    },
+    "mention_watcher_enabled": {
+      "title": "【可选·仅消息归档】启用 L0 群聊 @我 实时感知",
+      "description": "开启后以只读方式轮询 ~/.feishu-oncall/messages.db，执行黑名单硬拦截并经 assistant.event 统一直投 Persona 主 Agent；未安装 消息归档 时可关闭并忽略其余 5 项配置"
+    },
+    "archive_db_path": {
+      "title": "【可选·仅消息归档】消息归档 消息数据库路径",
+      "description": "消息归档 实时落盘 SQLite 数据库（支持 ~/ 展开，仅以只读 mode=ro 查询）"
+    },
+    "mention_policy_path": {
+      "title": "【可选·仅消息归档】群聊 @我 黑名单策略文件路径",
+      "description": "支持热加载的 L0 黑名单策略 JSON（支持 ~/ 展开，覆盖周会/例会/全员/保密群与忽略词）"
+    },
+    "owner_numeric_id": {
+      "title": "【可选·仅消息归档】主人飞书数字 ID",
+      "description": "用于匹配 消息归档 messages.db 中的 _archive_mention_ids 与过滤主人自发消息"
+    },
+    "owner_open_id": {
+      "title": "【可选·仅消息归档】主人飞书 Open ID（个人态应用）",
+      "description": "用于 lark-cli --as user 校验 L0 @我 提及与判断主人是否已回复（飞书 open_id 按应用隔离；跨应用识别机器人消息发信人请优先配 owner_union_id 或 bot_owner_open_id）"
+    },
+    "max_group_members": {
+      "title": "【可选·仅消息归档】自动拉群人数上限",
+      "description": "超过该人数的内部大群将被 L0 与入群派单工具硬拦截，防止打扰大群"
+    },
+    "diagnostic_commands": {
+      "title": "【可选】只读诊断程序",
+      "description": "JSON 对象，将 logs、trace 或 alarm_rule 映射到受信只读程序的绝对路径。留空禁用。"
+    },
+    "alert_url_pattern": {
+      "title": "【可选】告警链接正则",
+      "description": "匹配完整 HTTPS 链接，用一个捕获组提取告警实例编号。"
+    },
+    "alert_title_pattern": {
+      "title": "【可选】告警标题正则",
+      "description": "用一个捕获组从标题提取告警实例编号。"
+    },
+    "playbook": {
+      "title": "【可选】补充排查指引",
+      "description": "只读排查步骤，请勿填写机密信息。"
+    }
+  },
+  "mcp_tools": {
+    "feishuoncall_diagnose": {
+      "description": "通过只读程序查询本轮任务的日志、追踪或告警规则。仅允许本轮触发中与查询来源相符的标识。主 Agent 取证限原派单会话，专用只读模式需绑定后返回的 grant。"
+    },
+    "feishuoncall_health": {
+      "description": "检查事件连接、活跃工单、本地套接字和配置状态。按 setup_status 和 setup_guide_path 查看设置向导。"
+    },
+    "feishuoncall_cases": {
+      "description": "在允许范围内按群、状态、序号或关键词搜索工单。include_report 可附带报告节选，alerts=true 查询告警实例。"
+    },
+    "feishuoncall_report": {
+      "description": "读取允许范围内的工单报告与投递状态。传入 run_id 可限定到某一轮。"
+    },
+    "feishuoncall_dispatch": {
+      "description": "请主人批准在已核验的飞书目标群创建或复用工单，并发送进度卡片。"
+    },
+    "feishuoncall_invite_and_dispatch": {
+      "description": "核验群身份、策略、成员和人数后，请主人批准邀请未入群的机器人并派单、发送进度卡。"
+    },
+    "feishuoncall_bind_session": {
+      "description": "为本轮工单绑定实际的 Persona 任务和会话。AGY 另传 agy_conversation_id。返回的诊断 grant 仅交给本轮绑定的任务。"
+    },
+    "feishuoncall_complete": {
+      "description": "提交已复核的 reply_markdown 或脱敏错误供主人审批。绑定 AGY 输出时须提交本轮 run_id、reviewed_hash 和含元数据的完整确定稿。输出变化须重新复核。"
+    },
+    "feishuoncall_set_status": {
+      "description": "更新工单状态和本地索引。"
+    },
+    "feishuoncall_reply": {
+      "description": "请主人批准向已核验的目标发送简短文本或卡片。仅可提及已确认的群成员，请检查 mention_warnings。不会新建工单。"
+    },
+    "feishuoncall_policy_get": {
+      "description": "读取本地群策略、忽略的发送人、文本过滤、路由偏好及生效设置。"
+    },
+    "feishuoncall_policy_update": {
+      "description": "更新本地群策略、过滤和路由偏好，立即生效，不发送群消息。"
+    }
+  }
+}

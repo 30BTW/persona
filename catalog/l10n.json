@@ -1,4 +1,24 @@
 {
+  "feishu-oncall": {
+    "en": {
+      "name": "Feishu On-Call",
+      "description": "Route Feishu incidents to Persona, review evidence and deliver follow-up cards.",
+      "tags": [
+        "Feishu",
+        "On-call",
+        "Alerts"
+      ]
+    },
+    "ja": {
+      "name": "Feishu オンコール",
+      "description": "Feishu のアラートを Persona に送り、調査結果を確認してカードで返信します。",
+      "tags": [
+        "Feishu",
+        "オンコール",
+        "アラート"
+      ]
+    }
+  },
   "rsi-collect": {
     "en": {
       "name": "RSI Collect",

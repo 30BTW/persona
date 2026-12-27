@@ -1,0 +1,985 @@
+{
+  "manifest_version": 1,
+  "id": "feishu-oncall",
+  "name": "Feishu On-Call",
+  "version": "0.1.0",
+  "description": "Route Feishu incidents to Persona, review evidence and deliver follow-up cards.",
+  "permissions": {
+    "hub": [
+      "assistant.events"
+    ],
+    "network": [
+      "open.feishu.cn",
+      "accounts.feishu.cn",
+      "msg-frontier.feishu.cn"
+    ]
+  },
+  "engines": {
+    "extension_protocol": 1,
+    "plugin_protocol": 1
+  },
+  "runtime": {
+    "env": {
+      "FEISHU_ONCALL_SOCKET_PATH": "~/feishu-oncall.sock"
+    },
+    "command": {
+      "linux-amd64": "bin/feishu-oncall-linux-amd64",
+      "linux-arm64": "bin/feishu-oncall-linux-arm64",
+      "darwin-amd64": "bin/feishu-oncall-darwin-amd64",
+      "darwin-arm64": "bin/feishu-oncall-darwin-arm64"
+    }
+  },
+  "activation_events": [
+    "on_startup",
+    "on_call"
+  ],
+  "contributes": {
+    "ui": [
+      {
+        "id": "feishu-oncall",
+        "title": "飞书值班助手",
+        "placement": "nav_page",
+        "icon": "shield",
+        "icon_color": "teal"
+      },
+      {
+        "id": "feishu-oncall-card",
+        "title": "飞书值班助手",
+        "placement": "overview_card",
+        "opens": "feishu-oncall"
+      }
+    ],
+    "agent_sources": [
+      {
+        "id": "feishu-oncall",
+        "name": "Feishu On-Call",
+        "providers": [
+          "feishu_oncall"
+        ]
+      }
+    ],
+    "connectors": [
+      {
+        "id": "feishuoncall",
+        "name": "Feishu On-Call",
+        "capabilities": [
+          "status",
+          "inbox",
+          "fallback",
+          "threads",
+          "events"
+        ],
+        "kinds": [
+          "mention"
+        ],
+        "kind_descriptions": {
+          "mention": "需研发改代码/变更或 P0/待纠偏的 On-call 技术排障 Case"
+        },
+        "poll_seconds": 30
+      }
+    ],
+    "prompts": [
+      {
+        "id": "feishu-oncall-router",
+        "kind": "instructions",
+        "file": "assets/prompts/oncall-router.md"
+      }
+    ],
+    "mcp_servers": [
+      {
+        "id": "feishu-oncall",
+        "command": "feishu-oncall-mcp",
+        "requires": [
+          "feishu-oncall-mcp"
+        ],
+        "allow": [
+          "feishuoncall_health",
+          "feishuoncall_policy_get"
+        ]
+      }
+    ],
+    "mcp_tools": [
+      {
+        "id": "feishuoncall_diagnose",
+        "description": "Query a configured read-only adapter for this case and run. Use only source-specific IDs in the current trigger. Main collection requires the dispatching conversation. Dedicated read-only mode requires the grant from the approved session binding.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "case_id": {
+              "type": "string"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "logs",
+                "trace",
+                "alarm_rule"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "description": "Current trigger only: log_ or req_ ID for logs, trace_ ID for trace, or a labeled log_id=, trace_id= or rule_id= value for its matching source. No historical IDs."
+            },
+            "grant": {
+              "type": "string",
+              "description": "Short-lived session grant returned by the approved binding. Only for delegated diagnostics."
+            }
+          },
+          "required": [
+            "case_id",
+            "run_id",
+            "source",
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "access": "read",
+        "sensitivity": "normal",
+        "external_data": true,
+        "agents": true
+      },
+      {
+        "id": "feishuoncall_health",
+        "description": "Check event connections, active cases, local socket status and setup. Read setup_status and follow the setup guide at setup_guide_path.",
+        "input_schema": {
+          "type": "object",
+          "properties": {}
+        },
+        "access": "read",
+        "sensitivity": "normal"
+      },
+      {
+        "id": "feishuoncall_cases",
+        "description": "Search allowed cases by chat, status, sequence or keyword. Set include_report for excerpts or alerts=true for alert instances.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "alerts": {
+              "type": "boolean",
+              "description": "List alert instances using chat_id and limit only."
+            },
+            "chat_id": {
+              "type": "string",
+              "description": "Feishu group ID."
+            },
+            "status": {
+              "type": "string",
+              "description": "Case status filter or target state."
+            },
+            "needs_code_change": {
+              "type": "boolean",
+              "description": "Return only cases requiring a code or configuration change."
+            },
+            "seq": {
+              "type": "integer",
+              "description": "Exact case number."
+            },
+            "query": {
+              "type": "string",
+              "description": "Search title, chat, root cause, service or identifier."
+            },
+            "limit": {
+              "type": "integer",
+              "description": "Maximum results. Defaults to 20, capped at 100."
+            },
+            "include_report": {
+              "type": "boolean",
+              "description": "Include a Markdown report excerpt."
+            }
+          }
+        },
+        "access": "read",
+        "sensitivity": "normal",
+        "external_data": true
+      },
+      {
+        "id": "feishuoncall_report",
+        "description": "Read the incident report and delivery status for an allowed case. Supply run_id for a single run.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "case_ref": {
+              "type": "string",
+              "description": "Case ID or number, such as #29. A related case must belong to the same group."
+            },
+            "run_id": {
+              "type": "string",
+              "description": "Optional run ID for a single report and delivery status."
+            }
+          },
+          "required": [
+            "case_ref"
+          ]
+        },
+        "access": "read",
+        "sensitivity": "normal",
+        "external_data": true
+      },
+      {
+        "id": "feishuoncall_dispatch",
+        "description": "Request owner approval to open or reuse a case and post a progress card in the verified Feishu destination.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "chat_id": {
+              "type": "string",
+              "description": "Feishu group ID."
+            },
+            "chat_name": {
+              "type": "string",
+              "description": "Group name for policy checks."
+            },
+            "case_ref": {
+              "type": "string",
+              "description": "Case ID or number, such as #29. A related case must belong to the same group."
+            },
+            "force_new_case": {
+              "type": "boolean",
+              "description": "Start a separate case instead of reusing an existing one."
+            },
+            "thread_id": {
+              "type": "string",
+              "description": "Topic ID of the verified destination."
+            },
+            "message_id": {
+              "type": "string",
+              "description": "Original trigger message ID."
+            },
+            "parent_id": {
+              "type": "string",
+              "description": "Parent message ID from this conversation."
+            },
+            "root_id": {
+              "type": "string",
+              "description": "Root message ID from this conversation."
+            },
+            "sender_name": {
+              "type": "string",
+              "description": "Name of the requester."
+            },
+            "trigger_sender_id": {
+              "type": "string",
+              "description": "Original sender open ID."
+            },
+            "trigger_type": {
+              "type": "string",
+              "description": "Trigger type such as mention or thread_followup."
+            },
+            "text": {
+              "type": "string",
+              "description": "Current incident description."
+            },
+            "title": {
+              "type": "string",
+              "description": "Title shown on the card."
+            },
+            "severity": {
+              "type": "string",
+              "description": "P0, P1 or P2."
+            },
+            "recent_chat_lines": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Recent context from the same conversation."
+            },
+            "attachment_paths": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Screenshots already downloaded in the extension attachment directory."
+            },
+            "skip_persona_event": {
+              "type": "boolean",
+              "description": "Defaults to true to avoid duplicate events after dispatch."
+            }
+          },
+          "required": [
+            "chat_id",
+            "text"
+          ]
+        },
+        "access": "write",
+        "sensitivity": "outward",
+        "audience": "human_external",
+        "visible_text_fields": [
+          "text",
+          "title",
+          "sender_name",
+          "severity"
+        ]
+      },
+      {
+        "id": "feishuoncall_invite_and_dispatch",
+        "description": "Request owner approval to invite the bot if absent and dispatch a case with a progress card. Verify group identity, policy, membership and size first.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "chat_id": {
+              "type": "string",
+              "description": "Feishu group ID."
+            },
+            "chat_name": {
+              "type": "string",
+              "description": "Group name for policy checks."
+            },
+            "case_ref": {
+              "type": "string",
+              "description": "Case ID or number, such as #29. A related case must belong to the same group."
+            },
+            "force_new_case": {
+              "type": "boolean",
+              "description": "Start a separate case instead of reusing an existing one."
+            },
+            "thread_id": {
+              "type": "string",
+              "description": "Topic ID of the verified destination."
+            },
+            "message_id": {
+              "type": "string",
+              "description": "Original trigger message ID."
+            },
+            "parent_id": {
+              "type": "string",
+              "description": "Parent message ID from this conversation."
+            },
+            "root_id": {
+              "type": "string",
+              "description": "Root message ID from this conversation."
+            },
+            "sender_name": {
+              "type": "string",
+              "description": "Name of the requester."
+            },
+            "trigger_sender_id": {
+              "type": "string",
+              "description": "Original sender open ID."
+            },
+            "trigger_type": {
+              "type": "string",
+              "description": "Trigger type such as mention or thread_followup."
+            },
+            "text": {
+              "type": "string",
+              "description": "Current incident description."
+            },
+            "title": {
+              "type": "string",
+              "description": "Title shown on the card."
+            },
+            "severity": {
+              "type": "string",
+              "description": "P0, P1 or P2."
+            },
+            "recent_chat_lines": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Recent context from the same conversation."
+            },
+            "attachment_paths": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Screenshots already downloaded in the extension attachment directory."
+            },
+            "skip_persona_event": {
+              "type": "boolean",
+              "description": "Defaults to true to avoid duplicate events after dispatch."
+            }
+          },
+          "required": [
+            "chat_id",
+            "text"
+          ]
+        },
+        "access": "write",
+        "sensitivity": "outward",
+        "audience": "human_external",
+        "visible_text_fields": [
+          "text",
+          "title",
+          "sender_name",
+          "severity"
+        ]
+      },
+      {
+        "id": "feishuoncall_bind_session",
+        "description": "Bind this case and run to the actual Persona task and session. For AGY include agy_conversation_id. Pass any returned diagnostic grant only to this bound worker.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "case_ref": {
+              "type": "string",
+              "description": "Case ID or number, such as #29. A related case must belong to the same group."
+            },
+            "persona_todo_id": {
+              "type": "string",
+              "description": "Actual Persona task ID."
+            },
+            "persona_session_id": {
+              "type": "string",
+              "description": "Actual Persona session ID."
+            },
+            "agy_conversation_id": {
+              "type": "string",
+              "description": "Underlying AGY conversation ID, for AGY only."
+            },
+            "run_id": {
+              "type": "string",
+              "description": "Use the current run ID. Never reuse one from a prior investigation."
+            }
+          },
+          "required": [
+            "case_ref",
+            "run_id"
+          ]
+        },
+        "access": "write",
+        "sensitivity": "normal",
+        "audience": "owner_internal"
+      },
+      {
+        "id": "feishuoncall_complete",
+        "description": "Submit the final reviewed reply_markdown or a sanitized error for owner approval. Bound AGY output requires this run_id, reviewed_hash and the exact reviewed text including metadata. Recheck changed output.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "case_ref": {
+              "type": "string",
+              "description": "Case ID or number, such as #29. A related case must belong to the same group."
+            },
+            "reply_markdown": {
+              "type": "string",
+              "description": "Full reviewed Markdown, including the final metadata envelope if present."
+            },
+            "use_bound_output": {
+              "type": "boolean",
+              "description": "Require an exact match to the reviewed, bound report. Supply both reviewed_hash and reply_markdown including its metadata."
+            },
+            "reviewed_hash": {
+              "type": "string",
+              "description": "Required for bound reports. Use the digest of the reviewed snapshot."
+            },
+            "run_id": {
+              "type": "string",
+              "description": "Use the current run ID. Never reuse one from a prior investigation."
+            },
+            "duration_ms": {
+              "type": "integer",
+              "description": "Investigation duration in milliseconds."
+            },
+            "error": {
+              "type": "string",
+              "description": "Sanitized failure reason. Required when evidence collection is blocked."
+            },
+            "status": {
+              "type": "string",
+              "description": "Case status filter or target state."
+            },
+            "sender_name": {
+              "type": "string",
+              "description": "Name of the requester."
+            }
+          },
+          "required": [
+            "case_ref",
+            "run_id"
+          ]
+        },
+        "access": "write",
+        "sensitivity": "outward",
+        "audience": "human_external",
+        "visible_text_fields": [
+          "reply_markdown",
+          "error",
+          "sender_name"
+        ]
+      },
+      {
+        "id": "feishuoncall_set_status",
+        "description": "Update the status of a case and refresh its local index.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "case_ref": {
+              "type": "string",
+              "description": "Case ID or number, such as #29. A related case must belong to the same group."
+            },
+            "status": {
+              "type": "string",
+              "description": "Case status filter or target state."
+            },
+            "correction_notes": {
+              "type": "string",
+              "description": "Correction or closure notes."
+            }
+          },
+          "required": [
+            "case_ref",
+            "status"
+          ]
+        },
+        "access": "write",
+        "sensitivity": "normal",
+        "audience": "owner_internal"
+      },
+      {
+        "id": "feishuoncall_reply",
+        "description": "Request approval for a short text or card reply to a verified destination. Only confirmed group members can be mentioned. Check mention_warnings. No case is created.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "chat_id": {
+              "type": "string",
+              "description": "Feishu group ID."
+            },
+            "text": {
+              "type": "string",
+              "description": "Reviewed reply, up to 4500 characters. Use explicit mention fields only."
+            },
+            "reply_to_message_id": {
+              "type": "string",
+              "description": "Target message ID in the verified conversation."
+            },
+            "reply_in_thread": {
+              "type": "boolean",
+              "description": "Reply in the topic. Defaults to false."
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "markdown_card",
+                "text"
+              ],
+              "description": "Use markdown_card (default) or text."
+            },
+            "title": {
+              "type": "string",
+              "description": "Title shown on the card."
+            },
+            "case_ref": {
+              "type": "string",
+              "description": "Case ID or number, such as #29. A related case must belong to the same group."
+            },
+            "mention_names": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Exact display names of group members. Skip ambiguous or missing names and check mention_warnings."
+            },
+            "mention_open_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Member open IDs in this bot app. Only verified group members can be mentioned. Never notify everyone."
+            },
+            "thread_id": {
+              "type": "string",
+              "description": "Exact thread ID for a topic reply. Omit for an unthreaded message."
+            }
+          },
+          "required": [
+            "chat_id",
+            "text"
+          ]
+        },
+        "access": "write",
+        "sensitivity": "outward",
+        "audience": "human_external",
+        "visible_text_fields": [
+          "text",
+          "title",
+          "mention_names[]",
+          "mention_open_ids[]"
+        ]
+      },
+      {
+        "id": "feishuoncall_policy_get",
+        "description": "Read local chat rules, ignored senders, text filters, routing preferences and their effective settings.",
+        "input_schema": {
+          "type": "object",
+          "properties": {}
+        },
+        "access": "read",
+        "sensitivity": "normal"
+      },
+      {
+        "id": "feishuoncall_policy_update",
+        "description": "Update local chat rules, filters and routing preferences. Changes take effect immediately without sending messages.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "add_blocked_chats": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "Group chat_id (oc_example_group or numeric group ID)"
+                  },
+                  "note": {
+                    "type": "string",
+                    "description": "Optional note"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              },
+              "description": "Block these chats. Block rules override allowed chats."
+            },
+            "remove_blocked_chat_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Unblock these chat IDs."
+            },
+            "add_allowed_chats": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "Group chat_id (oc_example_group or numeric group ID)"
+                  },
+                  "note": {
+                    "type": "string",
+                    "description": "Optional note"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              },
+              "description": "Add these chats to the allowlist."
+            },
+            "remove_allowed_chat_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Remove these chat IDs from the allowlist."
+            },
+            "add_blocked_keywords": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Block additional chat name keywords."
+            },
+            "remove_blocked_keywords": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Unblock these chat name keywords."
+            },
+            "set_blocked_keywords": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Replace all blocked chat name keywords."
+            },
+            "add_ignore_sender_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Ignore these sender IDs."
+            },
+            "remove_ignore_sender_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Stop ignoring these sender IDs."
+            },
+            "add_ignore_sender_names": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Ignore these sender names."
+            },
+            "remove_ignore_sender_names": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Stop ignoring these sender names."
+            },
+            "add_ignore_text_markers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Ignore messages with these markers."
+            },
+            "remove_ignore_text_markers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Stop ignoring messages with these markers."
+            },
+            "routing_preferences": {
+              "type": "string",
+              "description": "Routing guidance, up to 1000 characters. Send an empty string to clear it or omit to preserve it."
+            }
+          }
+        },
+        "access": "write",
+        "sensitivity": "normal",
+        "audience": "owner_internal"
+      }
+    ]
+  },
+  "configuration": {
+    "type": "object",
+    "properties": {
+      "evidence_mode": {
+        "type": "string",
+        "title": "[Core] Evidence mode",
+        "description": "By default the main Agent collects evidence for a read-only task. Dedicated mode uses only the scoped diagnostic tool. Ordinary mode relies on instructions and Persona approvals.",
+        "enum": [
+          "主 Agent 取证",
+          "子 Agent 专用只读工具",
+          "子 Agent 普通权限"
+        ],
+        "default": "主 Agent 取证"
+      },
+      "bot_name": {
+        "type": "string",
+        "title": "[Core] Bot name",
+        "default": "诊断助手"
+      },
+      "lark_profile": {
+        "type": "string",
+        "title": "[Core] Bot profile",
+        "default": "feishu-oncall"
+      },
+      "app_id": {
+        "type": "string",
+        "title": "[Core] App ID",
+        "description": "Feishu bot app ID. Leave blank to read it from the selected lark-cli profile.",
+        "default": ""
+      },
+      "owner_union_id": {
+        "type": "string",
+        "title": "[Recommended] Owner union ID",
+        "description": "Tenant-wide union ID for recognizing the owner across apps. When configured, missing IDs may require a contact lookup cached for 30 minutes.",
+        "default": ""
+      },
+      "knowledge_repo_dir": {
+        "type": "string",
+        "title": "[Recommended] Knowledge directory",
+        "description": "Read-only reference for the investigator. Supports ~/ paths.",
+        "default": ""
+      },
+      "business_skills": {
+        "type": "string",
+        "title": "[Recommended] Investigation skills",
+        "description": "Comma-separated names of investigation skills installed on the worker. Leave blank for no preference.",
+        "default": ""
+      },
+      "bot_owner_open_id": {
+        "type": "string",
+        "title": "[Fallback] Owner bot open ID",
+        "description": "Owner open ID in the bot app, checked before a union ID lookup. This differs from the user app ID.",
+        "default": ""
+      },
+      "group_messages_only": {
+        "type": "boolean",
+        "title": "[Optional] Groups only",
+        "description": "Ignore private chats and messages with unknown chat types. Set an allowlist before enabling the bot.",
+        "default": true
+      },
+      "allowed_chat_ids": {
+        "type": "string",
+        "title": "[Optional] Allowed chats",
+        "description": "Comma-separated group IDs. A blank list leaves all unblocked groups in scope. Block rules take precedence.",
+        "default": ""
+      },
+      "blocked_chat_ids": {
+        "type": "string",
+        "title": "[Optional] Blocked chats",
+        "description": "Comma-separated chat IDs, combined with blocked IDs from the policy file.",
+        "default": ""
+      },
+      "join_debounce_ms": {
+        "type": "integer",
+        "title": "[Optional] Join delay (ms)",
+        "minimum": 1,
+        "default": 3000
+      },
+      "alert_groups_json": {
+        "type": "string",
+        "title": "[Optional] Alert chats and trusted senders (JSON)",
+        "description": "Map each chat ID to trusted alert bot IDs. Only these cards are collected. The bot needs permission to read chat history.",
+        "default": ""
+      },
+      "alert_critical_auto": {
+        "type": "boolean",
+        "title": "[Optional] Investigate critical alerts",
+        "description": "Notify the main conversation on the first critical alert. When off, only record it.",
+        "default": true
+      },
+      "alert_priority_auto": {
+        "type": "boolean",
+        "title": "[Optional] Investigate P0 and P1",
+        "description": "Notify the owner and request investigation on the first high-priority alert. When off, only record it.",
+        "default": true
+      },
+      "warning_count": {
+        "type": "integer",
+        "title": "[Optional] Warning threshold",
+        "description": "Investigate after this many warnings for one instance in a group within the window. Zero disables this condition.",
+        "default": 3,
+        "minimum": 0,
+        "maximum": 10080
+      },
+      "warning_window_minutes": {
+        "type": "integer",
+        "title": "[Optional] Warning window (minutes)",
+        "description": "Count distinct warning messages within this window.",
+        "default": 10,
+        "minimum": 1,
+        "maximum": 10080
+      },
+      "warning_duration_minutes": {
+        "type": "integer",
+        "title": "[Optional] Warning duration (minutes)",
+        "description": "Investigate after this many minutes without recovery. Zero disables the duration condition. Disable both conditions for recording only.",
+        "default": 15,
+        "minimum": 0,
+        "maximum": 10080
+      },
+      "alert_auto_reply": {
+        "type": "boolean",
+        "title": "[Optional] Reply to automatic investigations",
+        "description": "Allow progress and result cards for automatic investigations. Direct mentions remain separate.",
+        "default": false
+      },
+      "incident_groups_json": {
+        "type": "string",
+        "title": "[Optional] Incident chats (JSON)",
+        "description": "Track one incident per temporary group. Map its ID to an empty string for a standalone incident or to source_chat_id/instance_id for escalation.",
+        "default": ""
+      },
+      "peer_bots_json": {
+        "type": "string",
+        "title": "[Optional] Trusted peer bots (JSON)",
+        "description": "Map trusted peer open IDs or app IDs to display names. Blank denies all peer bots.",
+        "default": ""
+      },
+      "default_sender_name": {
+        "type": "string",
+        "title": "[Optional] Default sender name",
+        "description": "Name to use when the tool or interface omits sender_name.",
+        "default": "主 Agent 派发"
+      },
+      "max_concurrent": {
+        "type": "integer",
+        "title": "[Optional] Concurrent investigations",
+        "default": 8,
+        "minimum": 1,
+        "maximum": 32
+      },
+      "inbox_all_open": {
+        "type": "boolean",
+        "title": "[Optional] Include all open cases in Inbox",
+        "description": "Include all open cases. When off, include only P0 cases and those requiring code changes or corrections.",
+        "default": false
+      },
+      "triage_rules": {
+        "type": "string",
+        "title": "[Optional] Inbox rules",
+        "description": "Set priority rules for cases in the Persona Inbox.",
+        "default": "凡标有「需改码」「P0」「待纠偏」的 On-call 技术排障 Case 均归为 Needs you 待拍板；纯配置说明或非服务端问题的只读结单归为 FYI。"
+      },
+      "mention_watcher_enabled": {
+        "type": "boolean",
+        "title": "[Archive] Watch a local message archive",
+        "description": "Read an authorized local archive for mentions. Apply the blocklist and notify the main Agent. Leave off without an archive.",
+        "default": false
+      },
+      "archive_db_path": {
+        "type": "string",
+        "title": "[Archive] Archive database path",
+        "description": "Path to the SQLite message archive, opened read-only. Supports ~/ paths.",
+        "default": "~/.feishu-oncall/messages.db"
+      },
+      "mention_policy_path": {
+        "type": "string",
+        "title": "[Archive] Mention policy file",
+        "description": "Path to the JSON policy for chats, keywords and ignored senders. Supports reload and ~/ paths.",
+        "default": "~/.feishu-oncall/mention-router-policy.json"
+      },
+      "owner_numeric_id": {
+        "type": "string",
+        "title": "[Archive] Owner numeric ID",
+        "description": "Match archived mentions and exclude messages sent by the owner.",
+        "default": ""
+      },
+      "owner_open_id": {
+        "type": "string",
+        "title": "[Archive] Owner open ID",
+        "description": "Check mentions and prior replies using the user app. Use the union ID or bot open ID for bot events.",
+        "default": ""
+      },
+      "max_group_members": {
+        "type": "integer",
+        "title": "[Archive] Maximum group size",
+        "description": "Reject invitations and mention routing for groups larger than this limit.",
+        "default": 300,
+        "minimum": 1,
+        "maximum": 5000
+      },
+      "diagnostic_commands": {
+        "type": "string",
+        "title": "[Optional] Read-only adapters (JSON)",
+        "description": "Map logs, trace or alarm_rule to absolute paths of trusted read-only executables. Leave blank to disable.",
+        "default": ""
+      },
+      "alert_url_pattern": {
+        "type": "string",
+        "title": "[Optional] Alert URL pattern",
+        "description": "Match a complete HTTPS URL and capture the alert instance ID in one group.",
+        "default": ""
+      },
+      "alert_title_pattern": {
+        "type": "string",
+        "title": "[Optional] Alert title pattern",
+        "description": "Capture the alert instance ID from a title with one capture group.",
+        "default": ""
+      },
+      "playbook": {
+        "type": "string",
+        "title": "[Optional] Additional read-only guidance",
+        "description": "Additional read-only investigation steps. Keep confidential data out.",
+        "default": ""
+      }
+    }
+  },
+  "publisher": "nwverse",
+  "icon": "assets/icon.svg",
+  "tags": [
+    "Feishu",
+    "On-call",
+    "Alerts"
+  ]
+}
