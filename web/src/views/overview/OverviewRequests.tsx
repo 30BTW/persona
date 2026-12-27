@@ -130,6 +130,7 @@ export default function OverviewRequests({ overview, showFollowAll, outline = fa
   children: React.ReactNode;
 }) {
   const { cards, dialogs, todos, current, count, loading, error, retry } = overview;
+  const chats = cards.length + dialogs.length;
   // Bump on mutable card-row hints as well as immutable state. This selector changes whenever an
   // exact/off-page lookup resolves privacy metadata that the pending-work projection did not carry.
   useStore((s) => s.cardRowVersion);
@@ -149,6 +150,14 @@ export default function OverviewRequests({ overview, showFollowAll, outline = fa
         link={showFollowAll && (outline || current.length > 0) ? { to: { name: "todos" }, label: t("overview-morning.follow_all"), placementId: OVERVIEW_FOLLOW_ALL } : undefined}
       />
       <div className="flex flex-col gap-1.5">
+        {count > 0 && (
+          <p className="mb-1 text-label text-ink-2">
+            {[
+              chats > 0 && t("overview-morning.chat_requests", { count: chats }),
+              current.length > 0 && t("overview-morning.task_decisions", { count: current.length }),
+            ].filter(Boolean).join(" · ")}
+          </p>
+        )}
         {cards.map((ix) => {
           const resolved = resolvedSession(ix, overview.actionSessions, assistant);
           const session = resolved.row;

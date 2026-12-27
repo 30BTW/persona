@@ -87,9 +87,13 @@ export function overviewActions(
   });
   // The agent_asks evidence belongs to the live card itself, never a second decision row.
   const decisions = homeNeedsYouDecisions(todos);
-  const { current, recheck } = partitionDecisionTodos(decisions, now);
+  const { current: fresh, recheck } = partitionDecisionTodos(decisions, now);
+  // Quiet decisions stay reachable but do not contribute to the Overview alert.
+  // A live interaction still has its own urgency, even when its session is quiet.
+  const current = fresh.filter((todo) => !todo.quiet);
+  const quiet = fresh.filter((todo) => todo.quiet);
   const actionSessions = [...sessions, ...resolvedSessions];
-  return { cards, standaloneCards, dialogs, current, recheck, actionSessions, count: cards.length + dialogs.length + current.length };
+  return { cards, standaloneCards, dialogs, current, quiet, recheck, actionSessions, count: cards.length + dialogs.length + current.length };
 }
 
 export function missingWaits(page: Session[], terminals?: ReadonlySet<string>) {

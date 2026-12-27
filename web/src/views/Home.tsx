@@ -90,7 +90,7 @@ function useRoutines(manager: string, headerManager: string | undefined): Task[]
 
 export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const overview = useOverviewActions(projection)!;
-  const { now: nowMs, sessions, todos, cards, dialogs, current, recheck, count: needs, loading, error } = overview;
+  const { now: nowMs, sessions, todos, cards, dialogs, current, quiet, recheck, count: needs, loading, error } = overview;
   const now = new Date(nowMs);
   const machines = useScopedMachines();
   const taskScope = useScope("installed");
@@ -120,14 +120,14 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
 
   // Leave the morning's follow-up places for other work, even when a decision is also due today.
   const tasks = useMemo(() => {
-    const handled = new Set([...current, ...recheck].map((todo) => todo.id));
+    const handled = new Set([...current, ...quiet, ...recheck].map((todo) => todo.id));
     const waiting = new Set([...dialogs.map(agentKey), ...cards.flatMap((ix) => [homeKey(ix), agentKey(ix)])]);
     const pending = new Set(cards.map((ix) => ix.id));
     const lookup = withTaskRows(makeSessionLookup(taskSessions), taskRows);
     return homeTasks(todos, lookup, Number.MAX_SAFE_INTEGER).rows.filter(({ todo }) =>
       !handled.has(todo.id) && !todo.view?.asks?.some((a) => a.interaction && pending.has(a.interaction)) &&
       !todo.agents?.some((a) => !a.released_at && waiting.has(agentKey(a))));
-  }, [todos, taskSessions, taskRows, cards, dialogs, current, recheck]);
+  }, [todos, taskSessions, taskRows, cards, dialogs, current, quiet, recheck]);
   const dismissBaseKey = scopedKey(feedCacheScope(), "overview.dismissed_recap_failures") ?? DISMISSED_RECAP_FAILURES_KEY;
   const dismissStorageKey = chosen ? `${dismissBaseKey}:${chosen}` : dismissBaseKey;
   const [dismissedState, setDismissedState] = useState<{ key: string; map: Record<string, number> }>(() => ({
@@ -198,6 +198,13 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-6xl flex-col px-5 pt-2 pb-16 sm:px-10">
           <Headline link={link} greeting={greeting(now)} date={now} done={done} meetings={meetings} follow={follow.rows.length} failed={failed} needs={needs} loading={loading || error} />
+          {recheck.length > 0 && (
+            <div className="mb-5">
+              <Suspense fallback={<Loading />}>
+                <DecisionRevalidationGroup todos={recheck} interactions={interactions} />
+              </Suspense>
+            </div>
+          )}
           {directionOutlineOn && (
             <div data-overview-outline className="pb-10">
               <Suspense fallback={null}><OverviewOutline /></Suspense>
@@ -215,9 +222,9 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
                   </Suspense>
                 </div>
               )}
-              {recheck.length > 0 && (
+              {quiet.length > 0 && (
                 <Suspense fallback={<Loading />}>
-                  <DecisionRevalidationGroup todos={recheck} interactions={interactions} />
+                  <OverviewNeedsYouDecisions quiet todos={quiet} interactions={interactions} />
                 </Suspense>
               )}
               <div {...target("yesterday")}><Yesterday rows={recap} fromBrief={Boolean(brief)} now={now} onDismiss={handleDismiss} /></div>
