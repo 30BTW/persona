@@ -27,8 +27,9 @@ type pluginConn struct {
 	conn net.Conn
 	peer *rpc.Peer
 
-	mu  sync.Mutex
-	got map[string][]string // the parameters of the requests the node sent it, by method
+	mu    sync.Mutex
+	got   map[string][]string      // the parameters of the requests the node sent it, by method
+	holds map[string]chan struct{} // the methods whose next request is answered only once the channel is closed
 }
 
 // connect dials the node's runtime socket and says hello.
@@ -42,7 +43,12 @@ func (n *testNode) connect(p plugin) *pluginConn {
 	c.peer.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
 		c.mu.Lock()
 		c.got[method] = append(c.got[method], string(params))
+		hold := c.holds[method]
+		delete(c.holds, method)
 		c.mu.Unlock()
+		if hold != nil {
+			<-hold
+		}
 		if p.answer == nil {
 			return map[string]any{"ok": true}, nil
 		}
