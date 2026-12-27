@@ -220,7 +220,9 @@ type botHub struct {
 	base          context.Context
 	told          map[string]time.Time // sender -> when the bot last refused them (10-minute window)
 	pairTold      map[string]time.Time // sender -> when the pairing path last answered (short redelivery window)
-	names         map[string]string    // open id -> name
+	names         map[string]string    // open id -> resolved contact display name (bounded by botNamesCap)
+	nameOrder     []string             // insertion order for evicting names past botNamesCap
+	nameMisses    map[string]time.Time // open id -> expiry for definitive Contact API failures (bounded by botNameMissesCap)
 	seen          []string             // the messages taken lately (Feishu delivers some again), memory only
 	seenEvents    []string             // schema-2.0 event ids taken lately (meetings), memory only
 	// meetingOffLogged records whether an ignored meeting invite has already been logged while features.meetings is off.

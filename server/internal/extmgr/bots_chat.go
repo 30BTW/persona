@@ -539,6 +539,56 @@ func (h *Manager) botWelcome(openID, chatID string) {
 // this the message goes on anyway.
 func botTurnWait() time.Duration { return inboundWait + 25*time.Second }
 
+const (
+	// botLateRecallThreshold is the minimum message age before botMessage verifies with Feishu whether a redelivered
+	// message was already recalled or deleted while the hub was disconnected or restarting.
+	botLateRecallThreshold = 60 * time.Second
+	// botNamesCap bounds the positive Contact API display-name cache in memory.
+	botNamesCap = 500
+	// botNameMissesCap bounds the negative cache for definitive Contact API errors.
+	botNameMissesCap = 500
+	// botNameMissTTL is how long a definitive Contact API error suppresses repeat lookups before re-probing.
+	botNameMissTTL = 10 * time.Minute
+)
+
+// botLateRecallTimeout bounds the single message-existence check for late redeliveries; replaced in tests.
+var botLateRecallTimeout = 5 * time.Second
+
+// isLateMessageRecalled verifies a delayed (>60s) inbound message against Feishu so a message recalled during a
+// disconnect or restart never wakes the assistant. Real-time messages (<=60s or zero timestamp) cost zero API calls.
+// Any non-recall failure (timeout, network error, 5xx, missing read permission) fails open so live messages are never lost.
+func (h *Manager) isLateMessageRecalled(baseCtx context.Context, api botport.Client, ev botcard.MessageEvent, now time.Time) bool {
+	msgID := ev.Message.MessageID
+	if api == nil || msgID == "" {
+		return false
+	}
+	at := ev.At()
+	if at.IsZero() || now.Sub(at) <= botLateRecallThreshold {
+		return false
+	}
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	checkCtx, cancel := context.WithTimeout(baseCtx, botLateRecallTimeout)
+	defer cancel()
+	items, err := api.Message(checkCtx, msgID)
+	if err != nil {
+		if botcard.MessageGone(err) {
+			h.logf("bots: dropping late recalled message %s (age=%s, code=%d)", msgID, now.Sub(at).Round(time.Second), botcard.ErrorCode(err))
+			return true
+		}
+		h.logf("bots: late recall check for %s failed open (age=%s): %v", msgID, now.Sub(at).Round(time.Second), err)
+		return false
+	}
+	for _, it := range items {
+		if (it.MessageID == msgID || (it.MessageID == "" && len(items) == 1)) && it.Deleted {
+			h.logf("bots: dropping late deleted message %s (age=%s)", msgID, now.Sub(at).Round(time.Second))
+			return true
+		}
+	}
+	return false
+}
+
 // botMessage handles one message to the bot, which came at since: the owner's go to the assistant, after the one
 // before it (prev; nil for none) is handed over. done is closed once this one is, whatever became of it.
 func (h *Manager) botMessage(ev botcard.MessageEvent, raw json.RawMessage, since time.Time, prev, done chan struct{}, queued *botQueuedMessage) {
@@ -573,7 +623,7 @@ func (h *Manager) botMessage(ev botcard.MessageEvent, raw json.RawMessage, since
 	}
 	b := &h.bots
 	b.mu.Lock()
-	api, set := b.api, b.set.copy()
+	api, set, baseCtx, now := b.api, b.set.copy(), b.base, b.clock()
 	stop := queued != nil && (queued.recalled || set.Owner == nil || queued.ref != botMessageReference(api, set.Owner.OpenID, ev.Message.ChatID, ev.Message.MessageID))
 	b.mu.Unlock()
 	if stop {
@@ -582,6 +632,23 @@ func (h *Manager) botMessage(ev botcard.MessageEvent, raw json.RawMessage, since
 	msg := ev.Message
 	sender := ev.Sender.SenderID.OpenID
 	if api == nil || ev.Sender.SenderType != "user" || sender == "" {
+		return
+	}
+	if msg.ChatType != "p2p" {
+		if set.Owner == nil || msg.ChatID == "" || set.groupChatBlocked(msg.ChatID) {
+			return
+		}
+		if sender != set.Owner.OpenID && set.guestAccess(sender, msg.ChatID) != "" {
+			h.botGroupMessage(api, set, ev, raw, since, pass)
+			return
+		}
+	}
+	if h.isLateMessageRecalled(baseCtx, api, ev, now) {
+		if queued != nil {
+			b.mu.Lock()
+			queued.recalled = true
+			b.mu.Unlock()
+		}
 		return
 	}
 	if msg.ChatType != "p2p" {
@@ -886,28 +953,110 @@ func (h *Manager) botFeatures() BotFeatures {
 	return h.bots.set.Features
 }
 
-// botName is a user's name (the contact API; the app may not have that permission, then the hub's owner name).
+// isDefinitiveContactError reports Contact API errors that will not succeed on an immediate retry for the same
+// open_id: cross-app open_id (99992361), user outside app contact visibility scope (41050), no such user (41012),
+// or invalid parameter (40001). Rate limits, timeouts, network failures and 5xx errors return false.
+func isDefinitiveContactError(err error) bool {
+	switch botcard.ErrorCode(err) {
+	case 99992361, 41050, 41012, 40001:
+		return true
+	}
+	return false
+}
+
+func (h *Manager) botNameFallback(ctx context.Context, ownerOpenID, openID string) string {
+	if ownerOpenID != "" && ownerOpenID == openID {
+		return h.ownerName()
+	}
+	return i18n.T(h.botLang(ctx), "hub-bots_chat.meeting_someone")
+}
+
+func (b *botHub) rememberBotNameLocked(openID, name string) {
+	delete(b.nameMisses, openID)
+	if b.names == nil {
+		b.names = map[string]string{}
+	}
+	if _, exists := b.names[openID]; !exists {
+		b.nameOrder = append(b.nameOrder, openID)
+		for len(b.nameOrder) > botNamesCap {
+			evict := b.nameOrder[0]
+			b.nameOrder[0] = ""
+			b.nameOrder = b.nameOrder[1:]
+			delete(b.names, evict)
+		}
+	}
+	b.names[openID] = name
+}
+
+func (b *botHub) recordBotNameMissLocked(openID string, now time.Time) {
+	if b.nameMisses == nil {
+		b.nameMisses = map[string]time.Time{}
+	}
+	if _, exists := b.nameMisses[openID]; !exists && len(b.nameMisses) >= botNameMissesCap {
+		for k, exp := range b.nameMisses {
+			if !now.Before(exp) {
+				delete(b.nameMisses, k)
+			}
+		}
+		if len(b.nameMisses) >= botNameMissesCap {
+			var oldestKey string
+			var oldestExp time.Time
+			first := true
+			for k, exp := range b.nameMisses {
+				if first || exp.Before(oldestExp) {
+					oldestKey, oldestExp, first = k, exp, false
+				}
+			}
+			if !first {
+				delete(b.nameMisses, oldestKey)
+			}
+		}
+	}
+	b.nameMisses[openID] = now.Add(botNameMissTTL)
+}
+
+// botName resolves a user's display name via the Contact API, caching resolved names in a bounded map. Transient
+// failures are never cached so lookups recover automatically; only definitive Contact errors enter a bounded
+// short-TTL negative cache. Unresolved names fall back to the owner's configured name or the localized placeholder.
 func (h *Manager) botName(ctx context.Context, api botport.Client, openID string) string {
 	b := &h.bots
 	b.mu.Lock()
+	var ownerOpenID string
+	if b.set.Owner != nil {
+		ownerOpenID = b.set.Owner.OpenID
+	}
+	if openID == "" || api == nil {
+		b.mu.Unlock()
+		return h.botNameFallback(ctx, ownerOpenID, openID)
+	}
 	if n, ok := b.names[openID]; ok {
 		b.mu.Unlock()
 		return n
 	}
-	owner := b.set.Owner
-	b.mu.Unlock()
-	name, err := api.UserName(ctx, openID)
-	if err != nil || name == "" {
-		name = "某人"
-		if owner != nil && owner.OpenID == openID {
-			name = h.ownerName()
+	now := b.clock()
+	if exp, ok := b.nameMisses[openID]; ok {
+		if now.Before(exp) {
+			b.mu.Unlock()
+			return h.botNameFallback(ctx, ownerOpenID, openID)
 		}
+		delete(b.nameMisses, openID)
+	}
+	b.mu.Unlock()
+
+	name, err := api.UserName(ctx, openID)
+	name = strings.TrimSpace(name)
+	if err != nil || name == "" {
+		if err != nil && isDefinitiveContactError(err) {
+			b.mu.Lock()
+			if _, ok := b.names[openID]; !ok {
+				b.recordBotNameMissLocked(openID, b.clock())
+			}
+			b.mu.Unlock()
+		}
+		return h.botNameFallback(ctx, ownerOpenID, openID)
 	}
 	b.mu.Lock()
-	if b.names == nil {
-		b.names = map[string]string{}
-	}
-	b.names[openID] = name
+	b.rememberBotNameLocked(openID, name)
 	b.mu.Unlock()
 	return name
 }
