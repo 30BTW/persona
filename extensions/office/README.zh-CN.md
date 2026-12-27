@@ -32,6 +32,7 @@
 | `office pptx <file.md> [-o out.pptx] [--title T]` | 16:9 演示文稿 |
 | `office xlsx <file.json\|file.csv> [-o out.xlsx]` | Excel 工作簿；公式的值算好写进文件，预览能直接看到 |
 | `office check <file.docx\|.xlsx\|.pptx>` | 读回结构：标题、工作表、每页标题、表格、公式数 |
+| `office notes deck.pptx` | 定位演讲者备注，默认不显示原文 |
 | `office compare old.xlsx new.xlsx` | 对比工作表中保存的数据、公式和可见性 |
 
 不写 `-o` 时输出放在输入文件旁边。写完打印 JSON：`file`（绝对路径）、`bytes` 和 `check`。它从不覆盖输入，`-o` 只能是同类文件，写失败时原来的文件保持不变。退出码：0 成功，1 失败（stderr 一行原因），2 用法错误。Markdown、JSON、CSV 能写什么见 `SKILL.md`。
@@ -80,6 +81,36 @@
 报告默认只显示页码、日期、引用、外部内容等大类。普通页码也可能被列出。
 分类仅供核对，不代表安全判断。使用 `--excerpts` 可能显示地址、属性名或其他私密内容，
 只在需要核对原文时使用。如果同一段隐藏文字还有其他内容，删除摘录也会在对应删除标记处结束。
+
+## 查找 PowerPoint 演讲者备注
+
+从 Office 1.7 开始，可以问“哪些幻灯片还留有演讲者备注？”扩展自带的
+`office notes deck.pptx` 在本地读取演示文稿，不修改文件，也不打开外部链接。
+默认返回的 JSON 不含标题、备注原文、链接目标或文件路径。
+
+报告按演示文稿的幻灯片顺序列出每页，包括隐藏页。
+[备注页](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-notes-slides)
+独立存储，内部文件编号可能和实际页码不同。
+
+- `slides_with_notes_part` 包括空白备注页和只有模板内容的备注页。
+  `slides_with_text` 统计备注形状中有非空段落的幻灯片，包括组合内的文本框。
+  每页列出从 1 开始的页码、是否隐藏、段落数和去除空白后的 Unicode 码点数。
+- `hidden_slides_with_text` 统计默认放映时会跳过的有文字备注的页面。
+  `unlinked_notes_parts` 和 `unlinked_parts_with_text` 分别统计在常规备注目录中
+  或通过备注内容类型声明找到的未关联备注页数、其中有文字的页数。
+  未关联的备注没有可靠的页码，预览始终排除这类文字。
+- `template_paragraphs` 统计页眉、页脚、日期、页码和幻灯片图像占位符中的文字段落。
+  `other_text_nodes` 统计常规备注文字之外的其他非空 DrawingML 文本节点，包括表格。
+  `pictures` 统计图片元素。这三项总数包括未关联的备注页。工具不解码图片，也不识别图片中的文字。
+
+用 `office notes deck.pptx --slide 3` 可以单独查看第 3 页的统计，总数仍覆盖整份文件。
+如需查看该页原文，运行 `office notes deck.pptx --slide 3 --text --revision ID`，
+将 ID 替换为清单中的 `revision`。可选的版本校验会在文件变化时拒绝读取。
+`--text` 必须指定单页。预览合并因格式变化而分开的文字，整理空白，按段落换行，
+最多显示 1,024 个码点。`clipped` 表示还有省略的文字。统计始终覆盖整页。
+
+此命令沿用 Office 文件和 XML 的读取上限。遇到指向不明、回指矛盾或损坏的文件内容时，
+会终止检查。这份文字清单无法排除图片、批注、备注母版或嵌入文件中留有私密信息的可能。
 
 ## 检查 PowerPoint 隐藏幻灯片
 

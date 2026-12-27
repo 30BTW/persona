@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"encoding/xml"
 	"errors"
-	"io"
 	"strconv"
 	"strings"
 )
@@ -17,22 +16,6 @@ const (
 	maxComparisonCells   = 100000
 )
 
-// All XML goes through the same per-member, archive-wide and depth
-// budgets as check. Only exact paths from the part's root supply data.
-type partPath []xml.Name
-
-func (p partPath) matches(names ...string) bool {
-	if len(p) != len(names)+1 {
-		return false
-	}
-	for i, name := range names {
-		if p[i+1].Space != p[0].Space || p[i+1].Local != name {
-			return false
-		}
-	}
-	return true
-}
-
 type comparisonReader struct {
 	limits comparisonLimits
 	files  map[string]*zip.File
@@ -42,67 +25,16 @@ type comparisonReader struct {
 }
 
 func (r *comparisonReader) walk(name, root string, visit func(partPath, xml.Token) error) error {
-	decoder, closePart, err := r.guard.open(r.files, name)
-	if err != nil {
-		return err
+	validRoot := func(n xml.Name) bool {
+		if n.Local != root {
+			return false
+		}
+		if root == "Relationships" {
+			return packageRelationshipNS(n.Space)
+		}
+		return n.Space == sheetNamespace || n.Space == strictSheetNamespace
 	}
-	defer closePart()
-	depth := 0
-	var path partPath
-	started := false
-	for {
-		token, err := r.guard.nextToken(decoder, &depth)
-		if errors.Is(err, io.EOF) {
-			if !started || len(path) != 0 {
-				return errCompare
-			}
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		switch t := token.(type) {
-		case xml.StartElement:
-			if len(path) == 0 {
-				if started || t.Name.Local != root {
-					return errCompare
-				}
-				if root == "Relationships" {
-					if t.Name.Space != "http://schemas.openxmlformats.org/package/2006/relationships" && t.Name.Space != "http://purl.oclc.org/ooxml/package/relationships" {
-						return errCompare
-					}
-				} else if t.Name.Space != sheetNamespace && t.Name.Space != strictSheetNamespace {
-					return errCompare
-				}
-				started = true
-			}
-			if len(t.Attr) > 128 {
-				return errCheckLimitExceeded
-			}
-			names := make(map[xml.Name]bool, len(t.Attr))
-			for _, a := range t.Attr {
-				if names[a.Name] {
-					return errCompare
-				}
-				names[a.Name] = true
-			}
-			path = append(path, t.Name)
-		case xml.CharData:
-			if len(path) == 0 && strings.TrimSpace(string(t)) != "" {
-				return errCompare
-			}
-		case xml.Directive:
-			return errCompare
-		}
-		if len(path) > 0 {
-			if err := visit(path, token); err != nil {
-				return err
-			}
-		}
-		if _, ok := token.(xml.EndElement); ok {
-			path = path[:len(path)-1]
-		}
-	}
+	return r.guard.walkPart(r.files, name, validRoot, errCompare, visit)
 }
 
 type cellReader struct {

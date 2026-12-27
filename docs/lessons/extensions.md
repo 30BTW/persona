@@ -102,6 +102,11 @@
   a write. Test the same approval against a reopened store. A pending purchase
   can reduce the shopping gap without increasing the stock available to cook.
 
+- A speaker notes part can carry just a slide number (#45101). Follow typed links
+  in presentation order, check the return link when present and count placeholder
+  text separately. Test a hidden page whose file number differs from its position,
+  plus a detached notes part. Never attach detached text to a nearby slide.
+
 - In PowerPoint the slide root controls whether the default show skips a page (#44806).
   A nested element or a namespaced attribute can also say `show="0"`. Check both cases
   and preserve file order so the reported positions still point to the right pages.

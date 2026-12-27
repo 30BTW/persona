@@ -27,6 +27,7 @@ const usage = `usage:
   personad office pptx <file.md> [-o out.pptx] [--title T]   a 16:9 deck from Markdown: --- or a # / ## heading starts a slide
   personad office xlsx <file.json|file.csv> [-o out.xlsx]   a workbook from JSON ({"sheets":[…]}) or CSV
   personad office check <file.docx|.xlsx|.pptx>              what is in it, to look over what was made
+  personad office notes <file.pptx> [--slide N [--text]]    locate saved speaker notes without editing
   personad office review <file.docx>                        find saved edits, comments and hidden runs
   personad office compare <old.xlsx> <new.xlsx>             compare saved cells and sheets without editing
 Writing prints {"file": <absolute path>, …what check says}. Exit 0 ok, 1 failed, 2 usage.`
@@ -79,7 +80,7 @@ func readRegularFile(path string, maxBytes int64) ([]byte, error) {
 }
 
 // Usage is the command's lines in personad's usage text.
-const Usage = `  personad office docx|pptx|xlsx|check|compare|review …
+const Usage = `  personad office docx|pptx|xlsx|check|compare|review|notes …
                            write a Word document or a deck from Markdown, a workbook from JSON / CSV, or say what is in
                            one (the office skill): personad office --help`
 
@@ -91,6 +92,9 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	kind := args[0]
+	if kind == "notes" {
+		return notesCommand(args[1:], stdout, stderr)
+	}
 	if kind == "review" {
 		return reviewCommand(args[1:], stdout, stderr)
 	}

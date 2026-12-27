@@ -32,6 +32,7 @@ The program is `<skill dir>/bin/office` (`bin/office.exe` on Windows; write the 
 | `office pptx <file.md> [-o out.pptx] [--title T]` | 16:9 presentation |
 | `office xlsx <file.json\|file.csv> [-o out.xlsx]` | Excel workbook; formulas are computed into the file so previews show them |
 | `office check <file.docx\|.xlsx\|.pptx>` | Reads the structure back: title, sheets, slide titles, tables, formula counts |
+| `office notes deck.pptx` | Locate speaker notes without displaying the text |
 | `office compare old.xlsx new.xlsx` | Compare saved worksheet data, formulas and visibility |
 
 Without `-o` the output goes next to the input. After writing it prints JSON with `file` (the absolute path), `bytes` and `check`. It never writes over its input, `-o` can only name a file of the same kind, and a failed write leaves the earlier file as it was. Exit codes: 0 success, 1 failure (one line on stderr), 2 bad usage. What the Markdown, JSON and CSV may contain is in `SKILL.md`.
@@ -103,6 +104,41 @@ Adding `--excerpts` can reveal a stored address, property name or other
 private text. Do this only when you need to check the wording. Excerpts
 for a deletion stop at the end of that deletion even if its enclosing
 hidden run contains more text.
+
+## Find PowerPoint speaker notes
+
+From Office 1.7, ask “Which slides still have speaker notes?” Use the extension's
+`office notes deck.pptx` command. It reads the presentation locally without editing
+it or opening external links. The default JSON contains no titles, notes text,
+relationship targets or file paths.
+
+The report follows the presentation's slide order, including hidden pages. A
+[notes slide](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-notes-slides)
+is a separate part. Its file number can differ from the slide position.
+
+- `slides_with_notes_part` includes linked pages that are blank or contain only a template.
+  `slides_with_text` counts slides with nonempty paragraphs in notes shapes, including
+  grouped text boxes. Each slide lists its one-based position, hidden status, paragraph
+  count and number of non-whitespace Unicode code points.
+- `hidden_slides_with_text` counts the subset skipped by the default show.
+  `unlinked_notes_parts` and `unlinked_parts_with_text` report detached parts found in
+  the conventional notes directory or declared by a notes content type override.
+  Detached text has no reliable position and is never included in an excerpt.
+- `template_paragraphs` counts text in header, footer, date, slide number and slide
+  image placeholders. `other_text_nodes` counts other nonempty DrawingML text nodes
+  outside recognized notes runs, including tables. `pictures` counts picture elements.
+  These three totals include detached parts. Images are never decoded or transcribed.
+
+Use `office notes deck.pptx --slide 3` for just the third row. Totals still cover the deck.
+To read one page, run `office notes deck.pptx --slide 3 --text --revision ID` with the
+`revision` from the inventory. The optional revision check rejects a changed file.
+`--text` requires a single slide. The excerpt joins formatting runs, normalizes spaces,
+separates paragraphs with newlines and stops at 1,024 code points. `clipped` signals
+omitted text. Counts always cover the full page.
+
+The reader shares the Office archive and XML limits. Ambiguous links, contradictory
+backlinks or damaged parts stop the report. This is a text inventory. It cannot rule
+out private content in images, comments, notes masters or embedded files.
 
 ## Hidden PowerPoint slides
 
