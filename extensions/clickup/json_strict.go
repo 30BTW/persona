@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -41,7 +42,7 @@ func foldJSONKey(key string) string {
 // and no duplicate keys. Nested objects always use folded duplicate detection;
 // caseInsensitive controls the top level so receipt IDs can remain case-sensitive.
 func checkStrictJSONObject(raw []byte, maxBytes int, caseInsensitive bool) error {
-	if len(raw) == 0 || (maxBytes > 0 && len(raw) > maxBytes) {
+	if !utf8.Valid(raw) || len(raw) == 0 || (maxBytes > 0 && len(raw) > maxBytes) {
 		return errStrictJSON
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))

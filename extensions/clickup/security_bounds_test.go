@@ -154,6 +154,56 @@ func TestInvalidUTF8IsRejectedAtTextIDAndTokenBoundaries(t *testing.T) {
 	}
 }
 
+func TestRawJSONRejectsInvalidUTF8AtEveryEntryPoint(t *testing.T) {
+	replacement := string([]byte{0xef, 0xbf, 0xbd})
+	invalidName := []byte("{\"list_id\":\"list-1\",\"name\":\"a\xffb\"}")
+	validName := []byte(`{"list_id":"list-1","name":"a` + replacement + `b"}`)
+	invalidTeam := []byte("{\"team_id\":\"team-\xff1\"}")
+	validTeam := []byte(`{"team_id":"team-` + replacement + `"}`)
+
+	cases := []struct {
+		name           string
+		invalid, valid []byte
+		call           func([]byte) error
+	}{
+		{name: "decode", invalid: invalidName, valid: validName, call: func(raw []byte) error {
+			var out createArgs
+			return decode(raw, &out)
+		}},
+		{name: "describeAction", invalid: invalidName, valid: validName, call: func(raw []byte) error {
+			_, err := describeAction("clickup_create_task", raw)
+			return err
+		}},
+		{name: "doAction", invalid: invalidName, valid: validName, call: func(raw []byte) error {
+			a := newFakeClickUp(t).app()
+			_, err := a.doAction(t.Context(), "raw-json-utf8", "clickup_create_task", raw)
+			return err
+		}},
+		{name: "callTool", invalid: invalidTeam, valid: validTeam, call: func(raw []byte) error {
+			a := newFakeClickUp(t).app()
+			_, err := a.callTool(t.Context(), "clickup_teams", raw)
+			return err
+		}},
+		{name: "connector", invalid: invalidTeam, valid: validTeam, call: func(raw []byte) error {
+			a := newFakeClickUp(t).app()
+			envelope := append([]byte(`{"name":"clickup_teams","args":`), raw...)
+			envelope = append(envelope, '}')
+			_, err := a.connector(t.Context(), "tools.call", envelope)
+			return err
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.call(tc.invalid); err == nil {
+				t.Fatal("raw JSON containing an invalid UTF-8 byte was accepted")
+			}
+			if err := tc.call(tc.valid); err != nil {
+				t.Fatalf("raw JSON containing a properly encoded U+FFFD was rejected: %v", err)
+			}
+		})
+	}
+}
+
 type regressionRoundTripFunc func(*http.Request) (*http.Response, error)
 
 func (fn regressionRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {

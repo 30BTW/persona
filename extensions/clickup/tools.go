@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 )
 
 type tool struct {
@@ -41,6 +42,9 @@ var actionTools = []tool{
 }
 
 func decode(raw json.RawMessage, out any) error {
+	if !utf8.Valid(raw) {
+		return errors.New("invalid arguments: invalid UTF-8")
+	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
 		trimmed = []byte(`{}`)
