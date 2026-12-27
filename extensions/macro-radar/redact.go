@@ -61,20 +61,16 @@ func findURLScheme(s string, from int) (start, sepEnd int) {
 	return -1, 0
 }
 
-func isURLStopByte(c byte) bool {
+// isHardURLStopByte reports bytes that unambiguously terminate a URL
+// authority. Parentheses and brackets are deliberately excluded: a password
+// may contain ')' and an IPv6 host contains ']', so the scanner resolves them
+// from the surrounding '@' instead of truncating credentials early.
+func isHardURLStopByte(c byte) bool {
 	if c <= 0x20 || c == 0x7f {
 		return true
 	}
 	switch c {
-	case '/', '?', '#', '"', '\'', '<', '>', '`', '\\', ')', ']':
-		return true
-	}
-	return false
-}
-
-func isTrailingURLPunct(c byte) bool {
-	switch c {
-	case ')', ']', ',', ';', ':':
+	case '/', '?', '#', '"', '\'', '<', '>', '`', '\\':
 		return true
 	}
 	return false
@@ -82,8 +78,11 @@ func isTrailingURLPunct(c byte) bool {
 
 // redactURLUserInfo removes the userinfo (user:password@) from the authority
 // segment of every embedded URL while keeping scheme, host, port and path.
-// The scan stops at authority terminators so an '@' inside a path is untouched.
-// The last '@' inside the authority is the separator, which keeps a password
+// The scan stops at hard authority terminators so an '@' inside a path is
+// untouched. Parentheses are handled explicitly: a ')' before the '@' belongs
+// to a password containing ')', while a ')' after the host closes a
+// parenthesized URL and trailing text such as "):foo@bar" is preserved. The
+// last '@' inside the authority is the separator, which keeps a password
 // containing '@' fully redacted. Offsets come from the original bytes.
 func redactURLUserInfo(s string) string {
 	var b strings.Builder
@@ -96,15 +95,27 @@ func redactURLUserInfo(s string) string {
 			break
 		}
 		end := sepEnd
-		for end < len(s) && !isURLStopByte(s[end]) {
+		for end < len(s) && !isHardURLStopByte(s[end]) {
 			end++
 		}
-		token := s[sepEnd:end]
-		trailStart := len(token)
-		for trailStart > 0 && isTrailingURLPunct(token[trailStart-1]) {
-			trailStart--
+		frag := s[sepEnd:end]
+
+		authEnd := len(frag)
+		if paren := strings.IndexByte(frag, ')'); paren >= 0 {
+			if strings.LastIndexByte(frag[:paren], '@') >= 0 {
+				// The ')' follows the host and closes a parenthesized URL;
+				// redact only up to it and keep the outer trailing text.
+				authEnd = paren
+			} else if at := strings.LastIndexByte(frag, '@'); at >= 0 {
+				// The first ')' is inside the userinfo (a password with
+				// ')'). A later ')' after the host may close the URL.
+				if close := strings.IndexByte(frag[at:], ')'); close >= 0 {
+					authEnd = at + close
+				}
+			}
 		}
-		auth, trail := token[:trailStart], token[trailStart:]
+
+		auth := frag[:authEnd]
 		if at := strings.LastIndexByte(auth, '@'); at >= 0 {
 			b.WriteString(s[i:start])
 			b.WriteString(s[start:sepEnd])
@@ -115,7 +126,7 @@ func redactURLUserInfo(s string) string {
 			b.WriteString(s[start:sepEnd])
 			b.WriteString(auth)
 		}
-		b.WriteString(trail)
+		b.WriteString(frag[authEnd:])
 		i = end
 	}
 	return b.String()

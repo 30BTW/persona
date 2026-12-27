@@ -592,7 +592,7 @@ func TestRedactURLInsideParenthesesStopsAtClose(t *testing.T) {
 		t.Fatalf("text after the closing parenthesis must be preserved: %q", out)
 	}
 
-	// Bracketed IPv6 authority terminates at ']'.
+	// Bracketed IPv6 authority is scanned through ']' and redacted at '@'.
 	in6 := "url=https://user:secret@[::1]:8443/x"
 	out6 := redactSecrets(in6, "")
 	if strings.Contains(out6, "secret") {
@@ -600,6 +600,42 @@ func TestRedactURLInsideParenthesesStopsAtClose(t *testing.T) {
 	}
 	if !strings.Contains(out6, "[::1]:8443/x") {
 		t.Fatalf("IPv6 host/path must survive: %q", out6)
+	}
+}
+
+// TestRedactURLUserInfoPasswordWithParen covers a password containing ')',
+// which must not truncate the authority before the real '@' separator.
+func TestRedactURLUserInfoPasswordWithParen(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{
+			"https://user:sec)ret@host.example/x",
+			"https://[REDACTED]@host.example/x",
+		},
+		{
+			"https://user:sec)ret@host.example",
+			"https://[REDACTED]@host.example",
+		},
+		{
+			"proxy(https://user:secret@host.example):foo@bar",
+			"proxy(https://[REDACTED]@host.example):foo@bar",
+		},
+		{
+			"url=https://user:secret@[::1]:8443/x",
+			"url=https://[REDACTED]@[::1]:8443/x",
+		},
+	}
+	for _, tc := range cases {
+		if got := redactURLUserInfo(tc.in); got != tc.want {
+			t.Errorf("redactURLUserInfo(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		for _, leaked := range []string{"sec)ret", "secret"} {
+			if strings.Contains(redactSecrets(tc.in, ""), leaked) {
+				t.Errorf("credential %q leaked from %q", leaked, tc.in)
+			}
+		}
 	}
 }
 
