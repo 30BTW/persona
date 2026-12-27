@@ -25,6 +25,8 @@ vi.mock("../../lib/store", () => ({
   // since #29317 the list's imports load ui-placements-client, which subscribes to these when it loads; no test sends one
   onUIPlacementMessage: () => () => {},
   onAppSocket: () => () => {},
+  // lib/outbox.ts empties every outbox when the credential changes (#32670)
+  getState: () => ({ outbox: {} }),
 }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;

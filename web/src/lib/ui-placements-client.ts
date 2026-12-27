@@ -434,6 +434,7 @@ onUIPlacementMessage((message) => {
       if (hello) publicStore.refresh(live);
     } else publicStore.activate(owner, readable, readable ? "not_ready" : owner ? "owner_unavailable" : "unsupported", 0, view, readView);
     hubConnected = true;
+    subscribe(retireOnShownDrop); // nothing to retire before the first hello; the store keeps one copy of a listener
     hubScope = owner?.hub_scope;
     hubReadable = readable;
     setCapabilities(readable && features.includes(PLAN_V1_FEATURE), readable && features.includes(TIMELINE_V2_FEATURE));
@@ -469,12 +470,12 @@ const resetHub = () => {
 
 // A short drop leaves the page looking online (lib/reconnect.ts), the layout included. A write made meanwhile is still
 // sent, and only the server's answer makes it saved. Once the page shows the drop, the layout is read-only.
-subscribe(() => {
+function retireOnShownDrop() {
   if (!hubConnected || getState().conn === "online") return;
   resetHub();
   publicStore.retire();
   privateStore.retire();
-});
+}
 
 if (typeof window !== "undefined") subscribeCredentialOwner(() => {
   assistantGeneration++;
