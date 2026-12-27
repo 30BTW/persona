@@ -13,7 +13,7 @@ import {
   resetEdgeAuthForTests,
 } from "./edge-auth";
 import { dropImportLink, holdImportLink } from "./import-link";
-import { dismissSignInRequired, registerSignInPreserver, signInPreservationState } from "./sign-in-preservation";
+import { dismissSignInRequired, preserveForSignInReload, registerSignInPreserver, resetSignInPreservationForTests, signInPreservationState } from "./sign-in-preservation";
 
 const res = (status: number, type = "basic", ct = "application/json", redirected = false, extra: Record<string, string> = {}) => ({ status, type, redirected, headers: new Headers({ "Content-Type": ct, ...extra }) }) as unknown as Response;
 const store = () => {
@@ -414,6 +414,51 @@ describe("cross-tab and single-flight reload locking", () => {
     } finally {
       freshEdgeAuth.resetEdgeAuthForTests(null);
       vi.resetModules();
+    }
+  });
+
+  it("dispatches persona:edge-auth-recovered and clears sign-in preservation on a BroadcastChannel recovered message", () => {
+    const channels: FakeBroadcastChannel[] = [];
+    class FakeBroadcastChannel {
+      onmessage: ((ev: MessageEvent) => void) | null = null;
+      constructor(readonly name: string) {
+        channels.push(this);
+      }
+      postMessage(data: unknown) {
+        for (const ch of channels) {
+          if (ch !== this && ch.name === this.name) {
+            ch.onmessage?.({ data } as MessageEvent);
+          }
+        }
+      }
+      close() {
+        const idx = channels.indexOf(this);
+        if (idx >= 0) channels.splice(idx, 1);
+      }
+    }
+    vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel);
+
+    const onRecovered = vi.fn();
+    window.addEventListener("persona:edge-auth-recovered", onRecovered);
+    const peerChannel = new FakeBroadcastChannel(EDGE_AUTH_CHANNEL_NAME);
+    let unregister: (() => void) | undefined;
+    try {
+      // Ensure this tab's channel is subscribed before registering unsent work.
+      expect(reloadForSignIn(200_000, store(), vi.fn(), false, { lockStorage: store() })).toBe(true);
+      unregister = registerSignInPreserver({ hasWork: () => true });
+      expect(preserveForSignInReload()).toBe(false);
+      expect(signInPreservationState().required).toBe(true);
+
+      onRecovered.mockClear();
+      peerChannel.postMessage({ type: "recovered", owner: "peer-tab" });
+
+      expect(signInPreservationState().required).toBe(false);
+      expect(onRecovered).toHaveBeenCalledTimes(1);
+    } finally {
+      peerChannel.close();
+      unregister?.();
+      resetSignInPreservationForTests();
+      window.removeEventListener("persona:edge-auth-recovered", onRecovered);
     }
   });
 });

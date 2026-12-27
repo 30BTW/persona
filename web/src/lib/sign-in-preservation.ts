@@ -16,9 +16,18 @@ export interface SignInPreservationState {
   generation: number;
 }
 
+export type SignInPreservationOutcome = "preserved" | "failed" | "recovered";
+
+interface FlushResult {
+  work: boolean;
+  pending: Promise<unknown>[];
+  writeFailed: boolean;
+}
+
 const preservers = new Set<SignInPreserver>();
 const listeners = new Set<() => void>();
 let generation = 0;
+let recoveryEpoch = 0;
 let snapshot: SignInPreservationState = { required: false, saving: false, persistenceFailed: false, generation: 0 };
 
 function publish(next: Partial<SignInPreservationState>) {
@@ -46,6 +55,7 @@ export function signInPreservationState(): SignInPreservationState {
 export function dismissSignInRequired(): void {
   if (!snapshot.required && !snapshot.persistenceFailed) return;
   generation++;
+  recoveryEpoch++;
   publish({ required: false, saving: false, persistenceFailed: false, generation });
 }
 
@@ -54,7 +64,7 @@ export function noteSignInRecovered(): void {
   dismissSignInRequired();
 }
 
-function flushAll(): { work: boolean; pending: Promise<unknown>[]; writeFailed: boolean } {
+function flushAll(): FlushResult {
   const all = [...preservers];
   let flushFailed = false;
   // Flush every owner first: one owner's synchronous write (for example the composer saving its debounced text) can
@@ -68,7 +78,7 @@ function flushAll(): { work: boolean; pending: Promise<unknown>[]; writeFailed: 
     }
   }
   let work = flushFailed;
-  let writeFailed = false;
+  let writeFailed = flushFailed;
   const pending: Promise<unknown>[] = [];
   for (const preserver of all) {
     try {
@@ -96,6 +106,33 @@ function pendingWriteFailed(results: PromiseSettledResult<unknown>[], writeFaile
   });
 }
 
+async function settlePreservation(startRecovery: number, initial: FlushResult): Promise<SignInPreservationOutcome> {
+  let seenGen = generation;
+  let current = initial;
+  let failed = current.writeFailed;
+
+  for (let pass = 0; pass < 8; pass++) {
+    const results = current.pending.length ? await Promise.allSettled(current.pending) : [];
+    if (startRecovery !== recoveryEpoch || !snapshot.required) return "recovered";
+    if (pendingWriteFailed(results, current.writeFailed)) {
+      failed = true;
+      break;
+    }
+    if (generation === seenGen) break;
+    // A concurrent edge interception bumped generation while writes were settling: re-flush and wait for any new work.
+    seenGen = generation;
+    current = flushAll();
+    if (current.writeFailed) {
+      failed = true;
+      break;
+    }
+  }
+
+  if (startRecovery !== recoveryEpoch || !snapshot.required) return "recovered";
+  publish({ required: true, saving: false, persistenceFailed: failed });
+  return failed ? "failed" : "preserved";
+}
+
 /** Flushes every owner and returns true only when an immediate document reload cannot lose local work. */
 export function preserveForSignInReload(): boolean {
   const { work, pending, writeFailed } = flushAll();
@@ -111,21 +148,32 @@ export function preserveForSignInReload(): boolean {
   return false;
 }
 
+/** Runs one preservation pass for an explicit user-initiated sign-in reload without duplicating flushAll().
+ *  Returns "preserved" synchronously when no unsent work exists, or a Promise resolving to the settled outcome. */
+export function prepareSignInReload(): "preserved" | Promise<SignInPreservationOutcome> {
+  const initial = flushAll();
+  if (!snapshot.required) {
+    if (!initial.work) return "preserved";
+    const epoch = ++generation;
+    publish({ required: true, saving: initial.pending.length > 0, persistenceFailed: initial.writeFailed, generation: epoch });
+    if (!snapshot.required) return Promise.resolve("recovered");
+  }
+  return settlePreservation(recoveryEpoch, initial);
+}
+
 /** For the notice's explicit action: finish durable writes. False means a write failed and reload must stay blocked. */
 export async function finishSignInPreservation(): Promise<boolean> {
-  const epoch = generation;
-  const { pending, writeFailed } = flushAll();
-  const results = pending.length ? await Promise.allSettled(pending) : [];
-  if (epoch !== generation || !snapshot.required) return true; // recovered or dismissed while writes were in flight
-  const failed = pendingWriteFailed(results, writeFailed);
-  publish({ required: true, saving: false, persistenceFailed: failed });
-  return !failed;
+  const startRecovery = recoveryEpoch;
+  const initial = flushAll();
+  const outcome = await settlePreservation(startRecovery, initial);
+  return outcome !== "failed";
 }
 
 /** Test isolation: remove registrations started by a module's previous test environment. */
 export function resetSignInPreservationForTests(): void {
   preservers.clear();
   generation++;
+  recoveryEpoch++;
   snapshot = { required: false, saving: false, persistenceFailed: false, generation: 0 };
   listeners.clear();
 }

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   dismissSignInRequired,
   finishSignInPreservation,
+  prepareSignInReload,
   preserveForSignInReload,
   registerSignInPreserver,
   resetSignInPreservationForTests,
@@ -80,5 +81,78 @@ describe("sign-in reload preservation", () => {
     dismissSignInRequired();
     expect(signInPreservationState()).toMatchObject({ required: false, saving: false, persistenceFailed: false });
     unsubscribe();
+  });
+
+  it("still blocks reload when a concurrent preserveForSignInReload runs while a failing write is settling", async () => {
+    let finishWrite!: (ok: boolean) => void;
+    const write = new Promise<boolean>((resolve) => { finishWrite = resolve; });
+    registerSignInPreserver({ hasWork: () => true, pending: () => write });
+
+    expect(preserveForSignInReload()).toBe(false);
+    const finishing = finishSignInPreservation();
+
+    // Concurrent background 302 bumps generation without recovery.
+    expect(preserveForSignInReload()).toBe(false);
+    expect(signInPreservationState().required).toBe(true);
+
+    finishWrite(false);
+    expect(await finishing).toBe(false);
+    expect(signInPreservationState()).toMatchObject({ required: true, saving: false, persistenceFailed: true });
+  });
+
+  it("waits for newly added pending work created during a concurrent preserveForSignInReload", async () => {
+    let finishFirst!: (ok: boolean) => void;
+    let finishSecond!: (ok: boolean) => void;
+    const first = new Promise<boolean>((resolve) => { finishFirst = resolve; });
+    const second = new Promise<boolean>((resolve) => { finishSecond = resolve; });
+    let phase = 1;
+    registerSignInPreserver({ hasWork: () => true, pending: () => (phase === 1 ? first : second) });
+
+    expect(preserveForSignInReload()).toBe(false);
+    const finishing = finishSignInPreservation();
+
+    phase = 2;
+    expect(preserveForSignInReload()).toBe(false);
+    finishFirst(true);
+    finishSecond(false);
+
+    expect(await finishing).toBe(false);
+    expect(signInPreservationState()).toMatchObject({ required: true, saving: false, persistenceFailed: true });
+  });
+
+  it("treats a synchronous preserver.flush() failure as writeFailed and blocks reload", async () => {
+    let shouldThrow = true;
+    registerSignInPreserver({
+      flush: () => { if (shouldThrow) throw new Error("quota exceeded"); },
+      hasWork: () => false,
+    });
+
+    expect(preserveForSignInReload()).toBe(false);
+    expect(signInPreservationState()).toMatchObject({ required: true, persistenceFailed: true });
+    expect(await finishSignInPreservation()).toBe(false);
+    expect(signInPreservationState()).toMatchObject({ required: true, persistenceFailed: true });
+
+    shouldThrow = false;
+    expect(await finishSignInPreservation()).toBe(true);
+    expect(signInPreservationState()).toMatchObject({ required: true, persistenceFailed: false });
+  });
+
+  it("prepareSignInReload runs flushAll once for both empty fast-path and deferred writes", async () => {
+    const flush = vi.fn();
+    let hasWork = false;
+    let finishWrite!: (ok: boolean) => void;
+    const write = new Promise<boolean>((resolve) => { finishWrite = resolve; });
+    registerSignInPreserver({ flush, hasWork: () => hasWork, pending: () => (hasWork ? write : undefined) });
+
+    expect(prepareSignInReload()).toBe("preserved");
+    expect(flush).toHaveBeenCalledTimes(1);
+
+    hasWork = true;
+    const pendingOutcome = prepareSignInReload();
+    expect(pendingOutcome).not.toBe("preserved");
+    expect(flush).toHaveBeenCalledTimes(2);
+    finishWrite(true);
+    expect(await pendingOutcome).toBe("preserved");
+    expect(flush).toHaveBeenCalledTimes(2);
   });
 });

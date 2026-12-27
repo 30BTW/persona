@@ -4,10 +4,78 @@
 import { t } from "../i18n";
 import { dropToastsSaying, toast } from "../ui/atoms";
 import { reloadForSignIn } from "./edge-auth";
-import { finishSignInPreservation, signInPreservationState, subscribeSignInPreservation } from "./sign-in-preservation";
+import { restoreImportLink } from "./import-link";
+import {
+  prepareSignInReload,
+  signInPreservationState,
+  subscribeSignInPreservation,
+} from "./sign-in-preservation";
+
+export interface PreserveAndReloadOptions {
+  /** Return true if the caller (such as a stopped watcher) is no longer active. */
+  isStale?: () => boolean;
+  /** Called when durable persistence fails; defaults to showing the save-failed error toast. */
+  onSaveFailed?: () => void;
+  /** Fall back to window.location.reload() if reloadForSignIn returns false. */
+  fallbackReload?: boolean;
+}
 
 let watchGeneration = 0;
 let retireActive: (() => void) | undefined;
+let activeSignInReload: Promise<void> | null = null;
+
+function executeForcedSignInReload(fallbackReload: boolean): void {
+  if (!reloadForSignIn(Date.now(), undefined, undefined, true) && fallbackReload) {
+    restoreImportLink();
+    window.location.reload();
+  }
+}
+
+/** Shared single-flight explicit sign-in reload for both the sticky toast and chat load-error notices.
+ *  Runs one preservation pass without duplicating flushAll(), coordinates concurrent clicks across
+ *  entry points, and shields the async chain against unhandled rejections. */
+export function preserveAndReloadForSignIn(options: PreserveAndReloadOptions = {}): Promise<void> | undefined {
+  if (activeSignInReload) return activeSignInReload;
+  const { isStale, onSaveFailed, fallbackReload = false } = options;
+  if (isStale?.()) return undefined;
+
+  const prepared = prepareSignInReload();
+  if (prepared === "preserved") {
+    if (!isStale?.()) executeForcedSignInReload(fallbackReload);
+    return undefined;
+  }
+
+  let settled = false;
+  const run = prepared
+    .then(
+      (outcome) => {
+        if (activeSignInReload === run) activeSignInReload = null;
+        if (isStale?.() || outcome === "recovered") return;
+        if (outcome === "failed") {
+          if (onSaveFailed) onSaveFailed();
+          else toast(t("app.edge_auth_save_failed"), "error");
+          return;
+        }
+        executeForcedSignInReload(fallbackReload);
+      },
+      () => {
+        if (activeSignInReload === run) activeSignInReload = null;
+        if (isStale?.()) return;
+        if (onSaveFailed) onSaveFailed();
+        else toast(t("app.edge_auth_save_failed"), "error");
+      },
+    )
+    .catch(() => {
+      // Never leak an unhandled rejection if the reload or failure callback throws synchronously.
+    })
+    .finally(() => {
+      settled = true;
+      if (activeSignInReload === run) activeSignInReload = null;
+    });
+
+  if (!settled) activeSignInReload = run;
+  return run;
+}
 
 export function watchEdgeAuthPreservation(): () => void {
   const epoch = ++watchGeneration;
@@ -32,20 +100,15 @@ export function watchEdgeAuthPreservation(): () => void {
     });
   };
   const recover = () => {
-    void (async () => {
-      if (signInPreservationState().required) {
-        const preserved = await finishSignInPreservation();
-        if (epoch !== watchGeneration || !signInPreservationState().required) return;
-        if (!preserved) {
-          retire();
-          toast(t("app.edge_auth_save_failed"), "error");
-          seenGeneration = -1; // the same failed episode may offer the action again
-          show();
-          return;
-        }
-      }
-      reloadForSignIn(Date.now(), undefined, undefined, true);
-    })();
+    void preserveAndReloadForSignIn({
+      isStale: () => epoch !== watchGeneration,
+      onSaveFailed: () => {
+        retire();
+        toast(t("app.edge_auth_save_failed"), "error");
+        seenGeneration = -1; // the same failed episode may offer the action again
+        show();
+      },
+    });
   };
 
   const onExpired = (ev: Event) => {
@@ -91,9 +154,10 @@ export function watchEdgeAuthPreservation(): () => void {
   };
 }
 
-/** Test isolation: remove the current notice and invalidate delayed close callbacks. */
+/** Test isolation: remove the current notice, clear in-flight single-flight state, and invalidate delayed close callbacks. */
 export function resetEdgeAuthNoticeForTests(): void {
   watchGeneration++;
+  activeSignInReload = null;
   retireActive?.();
   retireActive = undefined;
 }

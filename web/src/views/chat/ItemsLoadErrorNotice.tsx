@@ -1,17 +1,9 @@
 import type { ReactNode } from "react";
 import { t } from "../../i18n";
-import { reloadForSignIn } from "../../lib/edge-auth";
-import { restoreImportLink } from "../../lib/import-link";
+import { preserveAndReloadForSignIn } from "../../lib/edge-auth-notice";
 import { Button } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import type { ItemsErrorKind } from "./useTranscript";
-
-function forceReloadForSignIn(): void {
-  if (!reloadForSignIn(Date.now(), undefined, undefined, true)) {
-    restoreImportLink();
-    window.location.reload();
-  }
-}
 
 /** Pinned above the chat scroller when the newest `/items` page fails, times out, or exceeds 5s so feed cards cannot hide it.
  *  `updating`: shown in its place when the page was refused because the computer is being updated (#35788). */
@@ -63,7 +55,7 @@ export function ItemsLoadErrorNotice({
   const onRetry = () => {
     if (edgeAuthExpired) {
       if (onSignIn) onSignIn();
-      else forceReloadForSignIn();
+      else preserveAndReloadForSignIn({ fallbackReload: true });
       return;
     }
     retryCallback();
@@ -144,7 +136,7 @@ export function ItemsLoadErrorHint({
   const onRetry = () => {
     if (edgeAuthExpired) {
       if (onSignIn) onSignIn();
-      else forceReloadForSignIn();
+      else preserveAndReloadForSignIn({ fallbackReload: true });
       return;
     }
     retryCallback();

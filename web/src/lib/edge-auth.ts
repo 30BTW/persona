@@ -110,6 +110,8 @@ function handleChannelMessage(raw: unknown): void {
   if (msg.type === "recovered") {
     peerReloadLease = null;
     inTabReloadLease = null;
+    noteSignInRecovered();
+    notifyEdgeAuthRecovered();
   }
 }
 
@@ -242,9 +244,7 @@ export function clearEdgeAuthReloadLock(options?: Pick<ReloadForSignInOptions, "
   if (hadLocal || hadStored) {
     postChannelMessage(options?.channel, { type: "recovered", owner: options?.ownerId ?? currentTabOwnerId() });
   }
-  if (typeof window !== "undefined" && typeof CustomEvent === "function") {
-    window.dispatchEvent(new CustomEvent("persona:edge-auth-recovered"));
-  }
+  notifyEdgeAuthRecovered();
 }
 
 /** Test isolation: clear in-memory probe/reload lock state and close any lazily opened BroadcastChannel. */
@@ -302,8 +302,14 @@ export function intercepted(r: Pick<Response, "type" | "redirected" | "status" |
 }
 
 function notifyEdgeAuthExpired(): void {
-  if (typeof window !== "undefined" && typeof CustomEvent === "function") {
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
     window.dispatchEvent(new CustomEvent("persona:edge-auth-expired", { cancelable: true }));
+  }
+}
+
+function notifyEdgeAuthRecovered(): void {
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+    window.dispatchEvent(new CustomEvent("persona:edge-auth-recovered"));
   }
 }
 

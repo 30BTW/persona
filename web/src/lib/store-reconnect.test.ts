@@ -7,6 +7,8 @@ import { offlineNow } from "./feedback";
 import { liveEntry, resetLive } from "./live";
 import { messageFeedback } from "./message-send";
 import { clientInstance } from "./device-id";
+import { CROSS_TAB_RELOAD_LOCK_KEY, RELOAD_LOCK_LEASE_MS, resetEdgeAuthForTests } from "./edge-auth";
+import { preserveForSignInReload, registerSignInPreserver, resetSignInPreservationForTests, signInPreservationState } from "./sign-in-preservation";
 
 let firstMessages: Promise<void> | undefined;
 let mainPending = false;
@@ -1458,6 +1460,39 @@ describe("resumed hello requires the same non-empty stream (I8_ResumedNeedsCurso
       expect(query.get("event_seq")).toBe("7");
     } finally {
       off();
+    }
+  });
+
+  it("clears the edge-auth reload lock and notifies recovery on WebSocket hello", () => {
+    const storageMap = new Map<string, string>([
+      ["persona.token", "tok"],
+      [CROSS_TAB_RELOAD_LOCK_KEY, JSON.stringify({ owner: "peer-tab", nonce: "n-1", at: Date.now(), expiresAt: Date.now() + RELOAD_LOCK_LEASE_MS })],
+    ]);
+    const dispatchEvent = vi.fn();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => storageMap.get(k) ?? null,
+      setItem: (k: string, v: string) => void storageMap.set(k, v),
+      removeItem: (k: string) => void storageMap.delete(k),
+    });
+    vi.stubGlobal("window", {
+      setTimeout: (f: () => void, ms: number) => setTimeout(f, ms),
+      clearTimeout: (t: number) => clearTimeout(t),
+      dispatchEvent,
+    });
+    const unregister = registerSignInPreserver({ hasWork: () => true });
+    try {
+      expect(preserveForSignInReload()).toBe(false);
+      expect(signInPreservationState().required).toBe(true);
+
+      online();
+
+      expect(signInPreservationState().required).toBe(false);
+      expect(storageMap.has(CROSS_TAB_RELOAD_LOCK_KEY)).toBe(false);
+      expect(dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "persona:edge-auth-recovered" }));
+    } finally {
+      unregister();
+      resetSignInPreservationForTests();
+      resetEdgeAuthForTests(null);
     }
   });
 });

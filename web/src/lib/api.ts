@@ -666,9 +666,6 @@ export function isEdgeAuthError(e: unknown): e is ApiError {
 function throwIntercepted(method: string, path: string, res: Response, owner: string | undefined, token: string | undefined, isAuthContextCurrent?: () => boolean): never {
   requestCrumb(method, path, res.status);
   const reloading = authMatches(owner, token, true, isAuthContextCurrent) ? reloadForSignIn() : false;
-  if (!reloading && typeof window !== "undefined" && typeof CustomEvent === "function") {
-    window.dispatchEvent(new CustomEvent("persona:edge-auth-expired", { cancelable: true }));
-  }
   throw new ApiError(
     res.status || 401,
     t("lib-api.edge_auth_expired"),
