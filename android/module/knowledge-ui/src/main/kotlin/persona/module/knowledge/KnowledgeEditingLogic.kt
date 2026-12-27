@@ -281,6 +281,39 @@ internal data class ProjectLessonsState(
 
 internal fun lessonCodePointCount(text: String): Int = text.codePointCount(0, text.length)
 
+// ── Project memory ───────────────────────────────────────────────────────────
+
+internal const val MEMORY_REASON_MAX = 500
+internal const val MEMORY_SHOWN = 5
+
+internal enum class ProjectMemoryPhase { Loading, Ready, Error, Unavailable }
+
+internal data class ProjectMemoryState(
+    val phase: ProjectMemoryPhase = ProjectMemoryPhase.Loading,
+    val records: List<ProjectMemoryRecord> = emptyList(),
+    val loadError: UiText? = null,
+    val refreshError: UiText? = null,
+    val retiring: ProjectMemoryRecord? = null,
+    val retireReason: String = "",
+    val retireBusy: Boolean = false,
+    val retireError: UiText? = null,
+    val notice: UiText? = null,
+) {
+    val reasonOverLimit: Boolean get() = memoryReasonCodePointCount(retireReason) > MEMORY_REASON_MAX
+    val canConfirmRetire: Boolean get() = retiring != null && !retireBusy && !reasonOverLimit
+    val sectionVisible: Boolean
+        get() = when (phase) {
+            ProjectMemoryPhase.Loading, ProjectMemoryPhase.Unavailable -> retiring != null
+            ProjectMemoryPhase.Error -> true
+            ProjectMemoryPhase.Ready -> records.isNotEmpty() || retiring != null || notice != null || refreshError != null
+        }
+}
+
+internal fun memoryReasonCodePointCount(text: String): Int = text.codePointCount(0, text.length)
+
+internal fun isProjectMemoryUnavailableStatus(status: Int?): Boolean =
+    status == 404 || status == 405 || status == 501
+
 // ── Project tree ─────────────────────────────────────────────────────────────
 
 internal const val SUGGESTED_TREE_DEPTH = 3

@@ -269,6 +269,9 @@ internal class KnowledgeDetailViewModel(
     private var allowJob: Job? = null
     private var lessonsLoadJob: Job? = null
     private var lessonsMutateJob: Job? = null
+    private var memoryLoadJob: Job? = null
+    private var memoryRetireJob: Job? = null
+    private var memoryLoadSeq: Long = 0L
     private var treeJob: Job? = null
     private var treeTargetsJob: Job? = null
     private var attempt: Pair<String, String>? = null
@@ -296,6 +299,8 @@ internal class KnowledgeDetailViewModel(
     val allowFailure = _allowFailure.asStateFlow()
     private val _projectLessons = MutableStateFlow(ProjectLessonsState())
     val projectLessons = _projectLessons.asStateFlow()
+    private val _projectMemory = MutableStateFlow(ProjectMemoryState())
+    val projectMemory = _projectMemory.asStateFlow()
     private val _projectTreeWork = MutableStateFlow(ProjectTreeWorkState())
     val projectTreeWork = _projectTreeWork.asStateFlow()
     private var attendanceReadJob: Job? = null
@@ -383,6 +388,11 @@ internal class KnowledgeDetailViewModel(
                 allowJob?.cancel()
                 lessonsLoadJob?.cancel()
                 lessonsMutateJob?.cancel()
+                memoryLoadSeq++
+                memoryLoadJob?.cancel()
+                memoryLoadJob = null
+                memoryRetireJob?.cancel()
+                memoryRetireJob = null
                 treeJob?.cancel()
                 treeTargetsJob?.cancel()
                 attempt = null
@@ -398,6 +408,7 @@ internal class KnowledgeDetailViewModel(
                 _allowBusyKey.value = null
                 _allowFailure.value = null
                 _projectLessons.value = ProjectLessonsState()
+                _projectMemory.value = ProjectMemoryState()
                 _projectTreeWork.value = ProjectTreeWorkState()
                 attendanceReadJob?.cancel()
                 attendanceSwitchJob?.cancel()
@@ -418,6 +429,7 @@ internal class KnowledgeDetailViewModel(
                 }
                 if (kind == KnowledgeKind.Projects && repository != null) {
                     refreshProjectLessons()
+                    refreshProjectMemory()
                 }
             }
         }
@@ -445,7 +457,10 @@ internal class KnowledgeDetailViewModel(
     fun refresh() {
         revision.update { it + 1 }
         if (kind == KnowledgeKind.Recordings) refreshMeetingAttendance()
-        if (kind == KnowledgeKind.Projects) refreshProjectLessons()
+        if (kind == KnowledgeKind.Projects) {
+            refreshProjectLessons()
+            refreshProjectMemory()
+        }
     }
 
     /** Called when the screen or app returns to the foreground so remote attendance changes arrive promptly. */
@@ -1143,6 +1158,213 @@ internal class KnowledgeDetailViewModel(
 
     fun dismissLessonNotice() {
         _projectLessons.update { it.copy(notice = null) }
+    }
+
+    // ── Project memory ───────────────────────────────────────────────────────
+
+    fun refreshProjectMemory() {
+        if (kind != KnowledgeKind.Projects) return
+        if (_projectMemory.value.retireBusy) return
+        val repository = connection.current.value ?: return
+        memoryLoadJob?.cancel()
+        val seq = ++memoryLoadSeq
+        memoryLoadJob = viewModelScope.launch {
+            try {
+                checkCurrent(repository)
+                val loaded = withContext(pins) { repository.projectMemory(id) }
+                checkCurrent(repository)
+                if (seq != memoryLoadSeq || _projectMemory.value.retireBusy) return@launch
+                _projectMemory.update { current ->
+                    if (seq != memoryLoadSeq || current.retireBusy) return@update current
+                    val retiringTarget = current.retiring
+                    val retiringAlive = retiringTarget?.let { target ->
+                        loaded.records.firstOrNull { it.id == target.id }
+                    }
+                    val retiredRemotely = retiringTarget != null && retiringAlive == null
+                    current.copy(
+                        phase = ProjectMemoryPhase.Ready,
+                        records = loaded.records,
+                        loadError = null,
+                        refreshError = null,
+                        retiring = retiringAlive,
+                        retireReason = if (retiringAlive != null) current.retireReason else "",
+                        retireBusy = false,
+                        retireError = if (retiringAlive != null) current.retireError else null,
+                        notice = if (retiredRemotely) {
+                            UiText.Res(R.string.knowledge_ui_memory_already_retired)
+                        } else current.notice,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: UnsupportedOperationException) {
+                if (connection.current.value === repository && seq == memoryLoadSeq && !_projectMemory.value.retireBusy) {
+                    _projectMemory.value = ProjectMemoryState(phase = ProjectMemoryPhase.Unavailable)
+                }
+            } catch (error: Exception) {
+                if (connection.current.value !== repository || seq != memoryLoadSeq || _projectMemory.value.retireBusy) {
+                    return@launch
+                }
+                val status = hubCodedFailure(error)?.status
+                if (isProjectMemoryUnavailableStatus(status)) {
+                    _projectMemory.value = ProjectMemoryState(phase = ProjectMemoryPhase.Unavailable)
+                    return@launch
+                }
+                val errText = UiText.Res(loadMessage(error))
+                _projectMemory.update { current ->
+                    if (seq != memoryLoadSeq || current.retireBusy) return@update current
+                    if (current.phase == ProjectMemoryPhase.Ready) {
+                        current.copy(refreshError = errText)
+                    } else {
+                        current.copy(
+                            phase = ProjectMemoryPhase.Error,
+                            records = emptyList(),
+                            loadError = errText,
+                            refreshError = null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun openRetireMemory(record: ProjectMemoryRecord) {
+        if (_projectMemory.value.retireBusy) return
+        _projectMemory.update {
+            it.copy(
+                retiring = record,
+                retireReason = "",
+                retireBusy = false,
+                retireError = null,
+                notice = null,
+            )
+        }
+    }
+
+    fun updateRetireMemoryReason(value: String) {
+        _projectMemory.update {
+            if (it.retiring != null && !it.retireBusy) it.copy(retireReason = value) else it
+        }
+    }
+
+    fun closeRetireMemory() {
+        if (_projectMemory.value.retireBusy) return
+        _projectMemory.update {
+            it.copy(retiring = null, retireReason = "", retireBusy = false, retireError = null)
+        }
+    }
+
+    fun confirmRetireMemory() {
+        val state = _projectMemory.value
+        val target = state.retiring ?: return
+        if (!state.canConfirmRetire) return
+        val repository = connection.current.value ?: return
+        val reason = state.retireReason
+        val snapshot = state.records
+
+        // Fence out any in-flight GET before starting DELETE so a slow response cannot resurrect the retired item.
+        memoryLoadSeq++
+        memoryLoadJob?.cancel()
+        memoryLoadJob = null
+
+        _projectMemory.update {
+            it.copy(
+                records = it.records.filterNot { record -> record.id == target.id },
+                retireBusy = true,
+                retireError = null,
+                notice = null,
+            )
+        }
+        memoryRetireJob?.cancel()
+        memoryRetireJob = viewModelScope.launch {
+            try {
+                checkCurrent(repository)
+                val outcome = withContext(pins) { repository.retireProjectMemory(id, target.id, reason) }
+                checkCurrent(repository)
+                memoryLoadSeq++
+                memoryLoadJob?.cancel()
+                memoryLoadJob = null
+                when (outcome) {
+                    is ProjectMemoryRetireResult.Retired -> {
+                        val notice = if (outcome.alreadyRetired) {
+                            UiText.Res(R.string.knowledge_ui_memory_already_retired)
+                        } else null
+                        _projectMemory.update {
+                            it.copy(
+                                phase = ProjectMemoryPhase.Ready,
+                                records = outcome.records,
+                                loadError = null,
+                                refreshError = null,
+                                retiring = null,
+                                retireReason = "",
+                                retireBusy = false,
+                                retireError = null,
+                                notice = notice,
+                            )
+                        }
+                    }
+                    is ProjectMemoryRetireResult.NotFound -> {
+                        _projectMemory.update {
+                            it.copy(
+                                phase = ProjectMemoryPhase.Ready,
+                                records = snapshot.filterNot { record -> record.id == target.id },
+                                loadError = null,
+                                refreshError = null,
+                                retiring = null,
+                                retireReason = "",
+                                retireBusy = false,
+                                retireError = null,
+                                notice = UiText.Res(R.string.knowledge_ui_memory_already_retired),
+                            )
+                        }
+                        refreshProjectMemory()
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                if (connection.current.value === repository) {
+                    memoryLoadSeq++
+                    memoryLoadJob?.cancel()
+                    memoryLoadJob = null
+                    _projectMemory.update { it.copy(records = snapshot, retireBusy = false) }
+                }
+                throw cancelled
+            } catch (error: Exception) {
+                if (connection.current.value === repository) {
+                    memoryLoadSeq++
+                    memoryLoadJob?.cancel()
+                    memoryLoadJob = null
+                    _projectMemory.update {
+                        it.copy(
+                            records = snapshot,
+                            retireBusy = false,
+                            retireError = UiText.Res(
+                                R.string.knowledge_ui_memory_retire_failed,
+                                listOf(projectMemoryRetireFailureText(error)),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissMemoryNotice() {
+        _projectMemory.update { it.copy(notice = null) }
+    }
+
+    private fun projectMemoryRetireFailureText(error: Exception): UiText {
+        val coded = hubCodedFailure(error)
+        return when {
+            coded?.code == "kb_read_only" -> UiText.Res(persona.core.designsystem.R.string.designsystem_knowledge_read_only)
+            coded?.code == "kb_disabled" -> UiText.Res(R.string.knowledge_ui_disabled_text)
+            coded?.code == "kb_unavailable" -> UiText.Res(R.string.knowledge_ui_opening)
+            coded?.status == 403 -> UiText.Res(R.string.knowledge_ui_forbidden)
+            coded?.status == 401 -> UiText.Res(persona.core.designsystem.R.string.designsystem_feedback_pairing_expired)
+            coded?.status == 504 || coded?.code == "timeout" -> UiText.Res(R.string.knowledge_ui_timeout)
+            error is IOException -> operationFeedback(error).text
+            coded?.status != null -> UiText.Res(loadMessage(error))
+            else -> operationFeedback(error).text
+        }
     }
 
     // ── Project tree editing ─────────────────────────────────────────────────

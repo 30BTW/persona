@@ -385,6 +385,56 @@ class KnowledgeRouteTest {
         )
     }
 
+    @Test fun onlyWithRouteForwardsProjectMemoryAndFailsWithNoNetworkWhenOffline() = runTest {
+        val calls = mutableListOf<String>()
+        val memoryList = ProjectMemoryList(
+            records = listOf(ProjectMemoryRecord(id = "pit-1", type = ProjectMemoryKind.Pitfall, text = "Avoid stale cache")),
+        )
+        val inner = object : KnowledgeRepository {
+            override val scope = HubScope("hub1", "gen1")
+            override suspend fun list(kind: KnowledgeKind, tag: String?) = KnowledgeList()
+            override suspend fun detail(kind: KnowledgeKind, id: String): KnowledgeDetail = error("unused")
+            override suspend fun search(query: String): List<KnowledgeHit> = emptyList()
+            override suspend fun projectMemory(projectId: String): ProjectMemoryList {
+                calls += "projectMemory:$projectId"
+                return memoryList
+            }
+            override suspend fun retireProjectMemory(
+                projectId: String,
+                recordId: String,
+                reason: String,
+            ): ProjectMemoryRetireResult {
+                calls += "retireProjectMemory:$projectId:$recordId:$reason"
+                return ProjectMemoryRetireResult.Retired(
+                    status = ProjectMemoryRetireStatus.Created,
+                    records = emptyList(),
+                )
+            }
+        }
+        var route = false
+        val kept = OnlyWithRoute(inner) { route }
+
+        assertEquals(HubError.NoNetwork, (runCatching { kept.projectMemory("w") }.exceptionOrNull() as HubFailure).kind)
+        assertEquals(
+            HubError.NoNetwork,
+            (runCatching { kept.retireProjectMemory("w", "pit-1", "outdated") }.exceptionOrNull() as HubFailure).kind,
+        )
+        assertEquals(emptyList<String>(), calls)
+
+        route = true
+        assertEquals(memoryList, kept.projectMemory("w"))
+        val retired = kept.retireProjectMemory("w", "pit-1", "outdated")
+        assertTrue(retired is ProjectMemoryRetireResult.Retired)
+        assertTrue((retired as ProjectMemoryRetireResult.Retired).records.isEmpty())
+        assertEquals(
+            listOf(
+                "projectMemory:w",
+                "retireProjectMemory:w:pit-1:outdated",
+            ),
+            calls,
+        )
+    }
+
     @Test fun onlyWithRouteForwardsProviderNeutralMeetingsApiAndFailsWithNoNetworkWhenOffline() = runTest {
         val calls = mutableListOf<String>()
         val inner = object : KnowledgeRepository {

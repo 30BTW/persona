@@ -80,6 +80,29 @@
     <string name="knowledge_ui_lessons_delete_failed">删除失败：%1$s</string>
     <string name="knowledge_ui_lessons_changed_elsewhere">该条经验已在其他设备上更新，当前已显示最新版本。</string>
 
+    <!-- Project memory -->
+    <string name="knowledge_ui_memory_title">项目记忆</string>
+    <plurals name="knowledge_ui_memory_show_all">
+        <item quantity="other">显示全部 %1$d 条</item>
+    </plurals>
+    <string name="knowledge_ui_memory_kind_outcome">结果</string>
+    <string name="knowledge_ui_memory_kind_decision">决策</string>
+    <string name="knowledge_ui_memory_kind_pitfall">避坑</string>
+    <string name="knowledge_ui_memory_kind_other">记忆</string>
+    <string name="knowledge_ui_memory_source">来源：%1$s</string>
+    <string name="knowledge_ui_memory_retire">退役</string>
+    <string name="knowledge_ui_memory_retire_title">退役这条记忆？</string>
+    <string name="knowledge_ui_memory_retire_body">退役后，本项目新启动的 Agent 和后续任务将不再读取它。记录仍保留在档案中，并附上退役说明。</string>
+    <string name="knowledge_ui_memory_reason_label">原因（可选）</string>
+    <string name="knowledge_ui_memory_reason_placeholder">它为什么已经过时？会随退役说明一起保存。</string>
+    <string name="knowledge_ui_memory_reason_hint">一句话，最多 %1$d 字。</string>
+    <string name="knowledge_ui_memory_reason_too_long">原因请控制在 %1$d 字以内。</string>
+    <string name="knowledge_ui_memory_retire_failed">退役失败：%1$s</string>
+    <string name="knowledge_ui_memory_load_failed">项目记忆加载失败：%1$s</string>
+    <string name="knowledge_ui_memory_already_retired">这条记忆已经退役。</string>
+    <string name="knowledge_ui_memory_empty">暂无有效项目记忆。本项目工作中沉淀出的结果、决策和避坑会显示在这里。</string>
+    <string name="knowledge_ui_memory_footer">Persona 会保留本项目工作中沉淀的结果、决策和避坑，并提供给新启动的 Agent 和后续任务。已经过时的内容可以退役：退役后不再使用，但仍保留在档案中。</string>
+
     <!-- Project tree -->
     <string name="knowledge_ui_tree_title">项目树</string>
     <string name="knowledge_ui_tree_parent">父项目</string>

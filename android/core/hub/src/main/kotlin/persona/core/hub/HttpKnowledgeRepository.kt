@@ -44,9 +44,34 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 private const val MAX_RECORDING_AUDIO_CHUNK_BYTES = 10 * 1024 * 1024
+private const val HEX_DIGITS = "0123456789ABCDEF"
 
 /** Slightly above the hub's 45-second timeout (`larkMeetingJoinRequestTimeout`) for Feishu-backed meeting routes. */
 internal const val LARK_MEETING_TIMEOUT_SECONDS = 50L
+
+/**
+ * Strict RFC 3986 path-segment percent encoding: keeps unreserved ASCII bytes (`A-Z`, `a-z`, `0-9`, `-`, `.`, `_`, `~`)
+ * and encodes every other UTF-8 byte (including `:`, `/`, `?`, `#`, `%`, spaces) so legacy memory record IDs survive intact.
+ */
+internal fun encodeUrlPathSegment(value: String): String {
+    val bytes = value.toByteArray(Charsets.UTF_8)
+    val out = StringBuilder(bytes.size)
+    for (raw in bytes) {
+        val b = raw.toInt() and 0xFF
+        val unreserved = (b in 'A'.code..'Z'.code) ||
+            (b in 'a'.code..'z'.code) ||
+            (b in '0'.code..'9'.code) ||
+            b == '-'.code || b == '.'.code || b == '_'.code || b == '~'.code
+        if (unreserved) {
+            out.append(b.toChar())
+        } else {
+            out.append('%')
+            out.append(HEX_DIGITS[b ushr 4])
+            out.append(HEX_DIGITS[b and 0x0F])
+        }
+    }
+    return out.toString()
+}
 
 /** Matches Go `kb.SafeID` / Web `relationshipCanonicalId`: safe storage identity for source IDs. */
 internal fun canonicalKnowledgeId(kind: KnowledgeKind, id: String): String {
@@ -90,6 +115,9 @@ class HttpKnowledgeRepository(
 
     private fun url(vararg parts: String): HttpUrl = base.newBuilder()
         .addPathSegment("api").addPathSegment("v1").apply { parts.forEach(::addPathSegment) }.build()
+
+    private fun encodedUrl(vararg encodedParts: String): HttpUrl = base.newBuilder()
+        .addPathSegment("api").addPathSegment("v1").apply { encodedParts.forEach(::addEncodedPathSegment) }.build()
 
     private fun checkScope() {
         if (!isCurrent()) throw CancellationException("Pairing changed")
@@ -190,6 +218,60 @@ class HttpKnowledgeRepository(
             .delete()
             .build()
         return mutateProjectLesson(request)
+    }
+
+    override suspend fun projectMemory(projectId: String): ProjectMemoryList {
+        require(projectId.isNotBlank() && projectId != "." && projectId != "..")
+        val target = encodedUrl(
+            "kb",
+            KnowledgeKind.Projects.wire,
+            encodeUrlPathSegment(projectId),
+            "memory",
+        )
+        return get(target)
+    }
+
+    override suspend fun retireProjectMemory(
+        projectId: String,
+        recordId: String,
+        reason: String,
+    ): ProjectMemoryRetireResult {
+        require(projectId.isNotBlank() && projectId != "." && projectId != "..")
+        require(recordId.isNotBlank() && recordId != "." && recordId != "..")
+        checkScope()
+        val body = buildJsonObject { put("reason", JsonPrimitive(reason)) }.toString()
+        val request = Request.Builder()
+            .url(
+                encodedUrl(
+                    "kb",
+                    KnowledgeKind.Projects.wire,
+                    encodeUrlPathSegment(projectId),
+                    "memory",
+                    encodeUrlPathSegment(recordId),
+                ).withRequestManager(),
+            )
+            .header("Authorization", "Bearer $token")
+            .delete(body.toRequestBody("application/json".toMediaType()))
+            .build()
+        val answer = http.newCall(request).awaitResponse().use { response ->
+            checkScope()
+            if (response.code == 404) {
+                val failure = HubFailure.from(response)
+                return ProjectMemoryRetireResult.NotFound(failure.message)
+            }
+            if (!response.isSuccessful) throw HubFailure.from(response)
+            response.body?.string() ?: throw HubFailure(HubError.Protocol)
+        }
+        val decoded = withContext(dispatcher) {
+            try { JsonCodec.decodeFromString(ProjectMemoryRetireResponse.serializer(), answer) }
+            catch (error: SerializationException) { throw HubFailure(HubError.Protocol, cause = error) }
+        }
+        checkScope()
+        return ProjectMemoryRetireResult.Retired(
+            status = decoded.status,
+            record = decoded.record,
+            records = decoded.records,
+        )
     }
 
     private suspend fun mutateProjectLesson(request: Request): ProjectLessonMutationResult {

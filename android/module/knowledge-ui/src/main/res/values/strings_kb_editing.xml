@@ -82,6 +82,30 @@
     <string name="knowledge_ui_lessons_delete_failed">Couldn’t delete: %1$s</string>
     <string name="knowledge_ui_lessons_changed_elsewhere">This lesson changed on another device. Here is the latest.</string>
 
+    <!-- Project memory -->
+    <string name="knowledge_ui_memory_title">Project memory</string>
+    <plurals name="knowledge_ui_memory_show_all">
+        <item quantity="one">Show %1$d record</item>
+        <item quantity="other">Show all %1$d</item>
+    </plurals>
+    <string name="knowledge_ui_memory_kind_outcome">Outcome</string>
+    <string name="knowledge_ui_memory_kind_decision">Decision</string>
+    <string name="knowledge_ui_memory_kind_pitfall">Pitfall</string>
+    <string name="knowledge_ui_memory_kind_other">Memory</string>
+    <string name="knowledge_ui_memory_source">Source: %1$s</string>
+    <string name="knowledge_ui_memory_retire">Retire</string>
+    <string name="knowledge_ui_memory_retire_title">Retire this memory?</string>
+    <string name="knowledge_ui_memory_retire_body">New Agents and later tasks for this project will no longer receive it. The record stays on file with a retirement note.</string>
+    <string name="knowledge_ui_memory_reason_label">Reason (optional)</string>
+    <string name="knowledge_ui_memory_reason_placeholder">Why is this outdated? Saved with the retirement note.</string>
+    <string name="knowledge_ui_memory_reason_hint">One line, up to %1$d characters.</string>
+    <string name="knowledge_ui_memory_reason_too_long">Keep the reason within %1$d characters.</string>
+    <string name="knowledge_ui_memory_retire_failed">Couldn’t retire: %1$s</string>
+    <string name="knowledge_ui_memory_load_failed">Couldn’t load project memory: %1$s</string>
+    <string name="knowledge_ui_memory_already_retired">This memory record was already retired.</string>
+    <string name="knowledge_ui_memory_empty">No active project memory yet. Outcomes, decisions and pitfalls from this project’s work will appear here.</string>
+    <string name="knowledge_ui_memory_footer">Persona keeps the outcomes, decisions and pitfalls from this project’s work and gives them to new Agents and later tasks. Retire one that is no longer true; it stops being used but stays on file.</string>
+
     <!-- Project tree -->
     <string name="knowledge_ui_tree_title">Project tree</string>
     <string name="knowledge_ui_tree_parent">Parent project</string>

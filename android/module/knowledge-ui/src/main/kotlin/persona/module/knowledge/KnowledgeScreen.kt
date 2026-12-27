@@ -409,6 +409,7 @@ internal fun KnowledgeDetailScreen(
     val allowBusyKey by model.allowBusyKey.collectAsStateWithLifecycle()
     val allowFailure by model.allowFailure.collectAsStateWithLifecycle()
     val projectLessons by model.projectLessons.collectAsStateWithLifecycle()
+    val projectMemory by model.projectMemory.collectAsStateWithLifecycle()
     val projectTreeWork by model.projectTreeWork.collectAsStateWithLifecycle()
     val sessionFlow = remember(model) { model.sessions?.sessions ?: flowOf(emptyList<Session>()) }
     val machineFlow = remember(model) { model.sessions?.machines ?: flowOf(emptyList<Machine>()) }
@@ -422,6 +423,7 @@ internal fun KnowledgeDetailScreen(
     var allLog by rememberSaveable(page.scope?.path) { mutableStateOf(false) }
     var allMatches by rememberSaveable(page.scope?.path) { mutableStateOf(false) }
     var allLessons by rememberSaveable(page.scope?.path) { mutableStateOf(false) }
+    var allMemory by rememberSaveable(page.scope?.path) { mutableStateOf(false) }
     var inboxDoneShown by rememberSaveable(page.scope?.path) { mutableStateOf(false) }
     var recent by rememberSaveable(page.scope?.path) { mutableStateOf(false) }
     var openLinks by rememberSaveable(page.scope?.path) { mutableStateOf(listOf<String>()) }
@@ -629,6 +631,14 @@ internal fun KnowledgeDetailScreen(
                             onOpenDelete = model::openDeleteLesson,
                             onDismissNotice = model::dismissLessonNotice,
                         )
+                        projectMemorySection(
+                            state = projectMemory,
+                            showAll = allMemory,
+                            onToggleAll = { allMemory = !allMemory },
+                            onRetry = model::refreshProjectMemory,
+                            onOpenRetire = model::openRetireMemory,
+                            onDismissNotice = model::dismissMemoryNotice,
+                        )
                     }
                     if (KnowledgeKind.fromWire(detail.kind) != null) {
                         confirmedFactsSection(
@@ -730,6 +740,39 @@ internal fun KnowledgeDetailScreen(
             onSend = model::handOff,
             onDismiss = model::dismissMeetingHandoff)
     }
+    ProjectDetailDialogs(
+        model = model,
+        detail = detail,
+        entry = entry,
+        relationshipRemoval = relationshipRemoval,
+        projectLessons = projectLessons,
+        projectMemory = projectMemory,
+        projectTreeWork = projectTreeWork,
+        showMoveProject = showMoveProject,
+        onDismissMoveProject = { showMoveProject = false },
+        showRenameProject = showRenameProject,
+        onDismissRenameProject = { showRenameProject = false },
+        editingMilestone = editingMilestone,
+        onDismissMilestone = { editingMilestone = false to null },
+    )
+}
+
+@Composable
+private fun ProjectDetailDialogs(
+    model: KnowledgeDetailViewModel,
+    detail: KnowledgeDetail?,
+    entry: KnowledgeEntry?,
+    relationshipRemoval: RelationshipRemovalState?,
+    projectLessons: ProjectLessonsState,
+    projectMemory: ProjectMemoryState,
+    projectTreeWork: ProjectTreeWorkState,
+    showMoveProject: Boolean,
+    onDismissMoveProject: () -> Unit,
+    showRenameProject: Boolean,
+    onDismissRenameProject: () -> Unit,
+    editingMilestone: Pair<Boolean, KnowledgeMilestone?>,
+    onDismissMilestone: () -> Unit,
+) {
     relationshipRemoval?.takeIf { it.dialogOpen }?.let { relState ->
         RelationshipRemovalDialog(
             state = relState,
@@ -754,16 +797,24 @@ internal fun KnowledgeDetailScreen(
             onDismiss = model::closeDeleteLesson,
         )
     }
+    if (projectMemory.retiring != null) {
+        RetireProjectMemoryDialog(
+            state = projectMemory,
+            onReasonChange = model::updateRetireMemoryReason,
+            onConfirm = model::confirmRetireMemory,
+            onDismiss = model::closeRetireMemory,
+        )
+    }
     if (showMoveProject && detail != null) {
         MoveProjectSheet(
             projectId = detail.id,
             work = projectTreeWork,
             onPickTarget = { targetId, targetName ->
-                showMoveProject = false
+                onDismissMoveProject()
                 model.moveProject(targetId, targetName)
             },
             onRetryLoad = model::loadProjectMoveTargets,
-            onDismiss = { showMoveProject = false },
+            onDismiss = onDismissMoveProject,
         )
     }
     if (showRenameProject && entry != null) {
@@ -772,9 +823,9 @@ internal fun KnowledgeDetailScreen(
             busy = projectTreeWork.busy,
             error = projectTreeWork.error,
             onSave = { nextName ->
-                model.renameProject(nextName) { showRenameProject = false }
+                model.renameProject(nextName, onDismissRenameProject)
             },
-            onDismiss = { showRenameProject = false },
+            onDismiss = onDismissRenameProject,
         )
     }
     if (editingMilestone.first && detail != null) {
@@ -785,17 +836,18 @@ internal fun KnowledgeDetailScreen(
             error = projectTreeWork.error,
             onSave = { edit ->
                 val doneRes = if (edit.id == null) R.string.knowledge_ui_tree_milestone_added else R.string.knowledge_ui_tree_milestone_saved
-                model.saveMilestone(edit, doneRes) { editingMilestone = false to null }
+                model.saveMilestone(edit, doneRes, onDismissMilestone)
             },
             onRemove = currentMs?.id?.takeIf { it.isNotBlank() }?.let {
                 { msId ->
                     model.saveMilestone(
                         KnowledgeMilestoneEdit(id = msId, remove = true),
                         R.string.knowledge_ui_tree_milestone_removed,
-                    ) { editingMilestone = false to null }
+                        onDismissMilestone,
+                    )
                 }
             },
-            onDismiss = { editingMilestone = false to null },
+            onDismiss = onDismissMilestone,
         )
     }
 }

@@ -464,6 +464,9 @@ internal class OnlyWithRoute(private val delegate: KnowledgeRepository, private 
         routed { delegate }.editProjectLesson(projectId, lessonId, text)
     override suspend fun deleteProjectLesson(projectId: String, lessonId: String) =
         routed { delegate }.deleteProjectLesson(projectId, lessonId)
+    override suspend fun projectMemory(projectId: String) = routed { delegate }.projectMemory(projectId)
+    override suspend fun retireProjectMemory(projectId: String, recordId: String, reason: String) =
+        routed { delegate }.retireProjectMemory(projectId, recordId, reason)
     override suspend fun makeMinutes(id: String) = routed { delegate }.makeMinutes(id)
     override suspend fun addMinutesTodos(id: String, version: Int, actions: List<String>) =
         routed { delegate }.addMinutesTodos(id, version, actions)
