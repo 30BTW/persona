@@ -42,6 +42,9 @@ type Tracker struct {
 
 // Reset drops all tracked snapshot and stream-lifecycle entries.
 func (t *Tracker) Reset() {
+	if t == nil {
+		return
+	}
 	t.snapshotSeen = false
 	t.snapshot = nil
 	t.stream = nil
@@ -51,6 +54,9 @@ func (t *Tracker) Reset() {
 // with any stream-tracked tasks, and returns the combined descriptions and
 // live task details.
 func (t *Tracker) ApplySnapshot(raw json.RawMessage, prev []proto.BackgroundTask, now time.Time) ([]string, []proto.BackgroundTask, error) {
+	if t == nil {
+		return nil, nil, errors.New("subagent tracker unavailable")
+	}
 	var event *[]*struct {
 		TaskID      proto.BackgroundTaskID `json:"task_id"`
 		ID          proto.BackgroundTaskID `json:"id"`
@@ -103,6 +109,9 @@ func (t *Tracker) ApplySnapshot(raw json.RawMessage, prev []proto.BackgroundTask
 // (task_started, task_updated, task_notification). It reports whether the event
 // updated the tracked set and whether the resulting inventory changed.
 func (t *Tracker) ApplyStreamEvent(subtype string, line []byte, prev []proto.BackgroundTask, now time.Time) (tasks []string, details []proto.BackgroundTask, handled bool, changed bool) {
+	if t == nil {
+		return nil, nil, false, false
+	}
 	switch subtype {
 	case "task_started":
 		var ev struct {
@@ -517,6 +526,9 @@ func HasRunningSubagentOnDisk(dir string, now time.Time, ended func(id, toolUseI
 	if dir == "" {
 		return false
 	}
+	if now.IsZero() {
+		now = time.Now()
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return false
@@ -539,7 +551,7 @@ func HasRunningSubagentOnDisk(dir string, now time.Time, ended func(id, toolUseI
 			continue
 		}
 		latest := metaInfo.ModTime()
-		if jpInfo, err := os.Stat(filepath.Join(dir, "agent-"+id+".jsonl")); err == nil && jpInfo.ModTime().After(latest) {
+		if jpInfo, err := os.Lstat(filepath.Join(dir, "agent-"+id+".jsonl")); err == nil && jpInfo.Mode().IsRegular() && jpInfo.ModTime().After(latest) {
 			latest = jpInfo.ModTime()
 		}
 		if now.Sub(latest) >= SubagentStaleAfter {
