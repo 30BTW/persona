@@ -693,6 +693,98 @@ func TestAfterSeqReplacesFoldedEntryInsteadOfMixingRawRows(t *testing.T) {
 	}
 }
 
+// A folded page after a seq (a reader of the whole transcript) and the raw one a chat continues from share a cursor,
+// never an entry.
+func TestFoldedAfterSeqStaysOutOfTheCache(t *testing.T) {
+	var c Cache
+	k := keyOf("m", "s")
+	s := Session{listed: true, rev: 1}
+	rawQuery := QueryFrom(url.Values{"after_seq": {"1"}})
+	foldedQuery := QueryFrom(url.Values{"after_seq": {"1"}, "fold_work": {"1"}})
+	if !rawQuery.cacheable() || foldedQuery.cacheable() || !(Query{turns: 1, foldWork: true}).cacheable() {
+		t.Fatal("only the folded after_seq read must be noncacheable")
+	}
+	folded := Page{
+		items: []proto.Item{{ID: "fold:t1#0", Seq: 2, Role: "assistant", Kind: proto.KindFold,
+			Fold: &proto.Fold{Items: 2, Tools: 1, ThroughSeq: 3, ThroughID: "t2#0"}}, assistantItem(4, "done")},
+		span: Span{history: "h", fromSeq: ptr(1), toSeq: ptr(4)},
+	}
+	if c.StoreRead(k, c.BeginRead(k), s, foldedQuery, folded) {
+		t.Fatal("a folded after_seq page was stored")
+	}
+	if _, got := c.Answer(k, s, rawQuery, false); got != AnswerAbsent {
+		t.Fatalf("raw after_seq from an empty cache = %v, want absent", got)
+	}
+
+	c.Store(k, s, Query{turns: 1}, latestPage("h", false,
+		userItem(1, "q"),
+		proto.Item{ID: "t1#0", Seq: 2, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "t1", ToolName: "Read"},
+		proto.Item{ID: "t2#0", Seq: 3, Role: "user", Kind: proto.KindToolResult, ToolUseID: "t1", Text: "contents"},
+		assistantItem(4, "done"),
+	))
+	want, ok := c.Lookup(k, s, rawQuery)
+	if !ok || len(want.Items()) != 3 {
+		t.Fatalf("raw after_seq = %+v, ok=%v", want.Items(), ok)
+	}
+	if p, got := c.Answer(k, s, foldedQuery, false); got != AnswerNotCacheable || len(p.Items()) != 0 {
+		t.Fatalf("folded after_seq answered %v with %d raw items", got, len(p.Items()))
+	}
+	if p, got := c.Answer(k, s, foldedQuery, true); got.Served() || len(p.Items()) != 0 {
+		t.Fatalf("offline, folded after_seq answered %v with %d raw items", got, len(p.Items()))
+	}
+	read, err := c.Read(context.Background(), k, s, foldedQuery, func(context.Context) (Page, error) { return folded, nil })
+	if err != nil || !reflect.DeepEqual(read.Items(), folded.items) {
+		t.Fatalf("folded after_seq read = %+v, %v", read.Items(), err)
+	}
+	if got, ok := c.Lookup(k, s, rawQuery); !ok || !reflect.DeepEqual(got.Items(), want.Items()) {
+		t.Fatalf("raw after_seq after a folded read = %+v, ok=%v", got.Items(), ok)
+	}
+}
+
+func TestApplyItemsRPCParamsGatesFoldAfter(t *testing.T) {
+	tests := []struct {
+		name  string
+		query url.Values
+		want  map[string]any
+	}{
+		{
+			name:  "after_seq with fold_work=1 sets fold_after",
+			query: url.Values{"after_seq": {"0"}, "fold_work": {"1"}, "lazy_images": {"1"}},
+			want:  map[string]any{"session_id": "s1", "after_seq": 0, "lazy_images": true, "fold_work": true, "fold_after": true},
+		},
+		{
+			name:  "nonzero after_seq with fold_work=1 sets fold_after",
+			query: url.Values{"after_seq": {"42"}, "fold_work": {"1"}},
+			want:  map[string]any{"session_id": "s1", "after_seq": 42, "fold_work": true, "fold_after": true},
+		},
+		{
+			name:  "after_seq without fold_work omits fold_after",
+			query: url.Values{"after_seq": {"0"}},
+			want:  map[string]any{"session_id": "s1", "after_seq": 0},
+		},
+		{
+			name:  "after_seq with fold_work=0 omits fold_after",
+			query: url.Values{"after_seq": {"0"}, "fold_work": {"0"}},
+			want:  map[string]any{"session_id": "s1", "after_seq": 0},
+		},
+		{
+			name:  "turns with fold_work=1 omits fold_after",
+			query: url.Values{"turns": {"2"}, "fold_work": {"1"}, "fold_background": {"1"}, "timeline_meta": {"1"}},
+			want:  map[string]any{"session_id": "s1", "fold_work": true, "fold_background": true, "timeline_meta": true},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			params := map[string]any{"session_id": "s1"}
+			ApplyItemsRPCParams(params, tc.query)
+			if !reflect.DeepEqual(params, tc.want) {
+				t.Fatalf("ApplyItemsRPCParams(%v) = %#v, want %#v", tc.query, params, tc.want)
+			}
+		})
+	}
+	ApplyItemsRPCParams(nil, url.Values{"after_seq": {"0"}, "fold_work": {"1"}})
+}
+
 func TestLazyImagesEntryIsNotServedToNonLazyRequests(t *testing.T) {
 	var c Cache
 	k := keyOf("m", "s")
