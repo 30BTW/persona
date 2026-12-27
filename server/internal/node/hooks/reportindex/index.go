@@ -35,9 +35,35 @@ type manifest struct {
 var numeric = lazyre.New(`[-+]?[0-9]+([.,][0-9]+)*%?`)
 var gap = lazyre.New(`(?i)\b(unverified|not verified|todo|tbd)\b|未验证|待验证|未検証`) // i18n-ignore
 
+func openFence(line string) string {
+	if strings.HasPrefix(line, "```") {
+		n := len(line) - len(strings.TrimLeft(line, "`"))
+		if !strings.ContainsRune(line[n:], '`') {
+			return line[:n]
+		}
+	} else if strings.HasPrefix(line, "~~~") {
+		n := len(line) - len(strings.TrimLeft(line, "~"))
+		return line[:n]
+	}
+	return ""
+}
+
+func parseHeading(line string) (int, string, bool) {
+	i := strings.IndexAny(line, " \t")
+	if i <= 0 {
+		return 0, "", false
+	}
+	prefix := line[:i]
+	if prefix != "#" && prefix != "##" && prefix != "###" {
+		return 0, "", false
+	}
+	return len(prefix), strings.TrimSpace(line[i+1:]), true
+}
+
 // Build uses inclusive, one-based line ranges. Keep flags for the whole
 // document even when individual sections no longer fit.
 func Build(body string) json.RawMessage {
+	body = strings.TrimPrefix(body, "\xef\xbb\xbf")
 	m := manifest{Sections: []section{}, Empty: true}
 	fence := ""
 	lineNo := 0
@@ -45,10 +71,10 @@ func Build(body string) json.RawMessage {
 	for raw := range strings.SplitSeq(body, "\n") {
 		lineNo++
 		line := strings.TrimSpace(raw)
-		if current != nil && (fence != "" || strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~")) {
-			current.End = lineNo
-		}
 		if fence != "" {
+			if current != nil {
+				current.End = lineNo
+			}
 			if strings.HasPrefix(line, fence) && strings.Trim(line, fence[:1]) == "" {
 				fence = ""
 			} else if line != "" {
@@ -59,21 +85,22 @@ func Build(body string) json.RawMessage {
 			}
 			continue
 		}
-		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
-			fence = line[:len(line)-len(strings.TrimLeft(line, line[:1]))]
+		if f := openFence(line); f != "" {
+			if current != nil {
+				current.End = lineNo
+			}
+			fence = f
 			continue
 		}
-		prefix, title, ok := strings.Cut(line, " ")
-		if ok && (prefix == "##" || prefix == "###" || prefix == "#") {
+		if depth, title, ok := parseHeading(line); ok {
 			current = nil
-			if prefix != "#" {
+			if depth != 1 {
 				if len(m.Sections) < 24 {
-					title = strings.TrimSpace(title)
 					if len(title) > 80 {
 						title = strings.ToValidUTF8(title[:80], "") + "…"
 						m.Truncated = true
 					}
-					m.Sections = append(m.Sections, section{Depth: len(prefix), Title: title, Start: lineNo, End: lineNo, Empty: true})
+					m.Sections = append(m.Sections, section{Depth: depth, Title: title, Start: lineNo, End: lineNo, Empty: true})
 					current = &m.Sections[len(m.Sections)-1]
 				} else {
 					m.Truncated = true
@@ -95,9 +122,12 @@ func Build(body string) json.RawMessage {
 			}
 		}
 		if len(m.Numbers) < 6 {
-			for _, v := range numeric.FindAllString(line, 6-len(m.Numbers)) {
+			for _, v := range numeric.FindAllString(line, -1) {
 				if len(v) <= 24 {
 					m.Numbers = append(m.Numbers, number{v, lineNo})
+					if len(m.Numbers) == 6 {
+						break
+					}
 				}
 			}
 		}
@@ -108,10 +138,15 @@ func Build(body string) json.RawMessage {
 			return b
 		}
 		m.Truncated = true
-		if len(m.Sections) > 1 {
+		switch {
+		case len(m.Sections) > 1:
 			m.Sections = m.Sections[:len(m.Sections)-1]
-		} else {
+		case len(m.Numbers) > 0:
 			m.Numbers = m.Numbers[:len(m.Numbers)-1]
+		case len(m.Sections) > 0:
+			m.Sections = nil
+		default:
+			return b
 		}
 	}
 }
