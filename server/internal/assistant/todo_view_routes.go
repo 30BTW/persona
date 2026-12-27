@@ -588,10 +588,10 @@ func (s *Service) OverviewDigestInput(ctx context.Context) (assistantwire.Overvi
 		t := &rows[i]
 		section, _ := classifyBoardSection(*t)
 		item := assistantwire.OverviewDigestItem{
-			ID:             assistantwire.OverviewDigestID(t.ID),
-			Kind:           overviewdigest.KindForID(t.ID, t.Ask != nil),
-			Title:          t.Title,
-			Open:           t.DoneAt == nil,
+			ID:    assistantwire.OverviewDigestID(t.ID),
+			Kind:  overviewdigest.KindForID(t.ID, t.Ask != nil),
+			Title: t.Title,
+			Open:  t.DoneAt == nil, Quiet: t.Quiet,
 			BoardBucket:    string(section),
 			CategoryID:     t.TodoCategoryAssignment.CategoryID,
 			DirectionID:    wireids.ConversationID(t.EffectiveDirectionID),

@@ -84,6 +84,31 @@ afterEach(() => {
 });
 
 describe("OverviewDigest", () => {
+  it("shows the latest source verdict and check time instead of a conflicting status or wait badge", async () => {
+    const checkedAt = "2026-12-05T11:00:00Z";
+    const outcomes = ["source_valid", "source_unknown", "source_superseded", "source_check_due"];
+    fetchMock.mockResolvedValue({
+      top_n: outcomes.map((source, i) => ({
+        id: source, kind: "ask", score: 10, board_bucket: "needs_you", recheck: i > 0,
+        observed_at: "2026-11-30T10:00:00Z", waiting_seconds: 435600,
+        reasons: [{ code: "p0_card" }, { code: "owner_decision_waiting_age", params: { source, review_at: checkedAt } }],
+      })),
+    } satisfies DigestData);
+    act(() => root.render(<OverviewDigest />));
+    await flush();
+    const rows = [...host.querySelectorAll("[data-digest-item]")];
+    expect(rows).toHaveLength(4);
+    const labels = ["仍需你决定", "未能核实是否仍需处理", "已有后续结果", "上次核实已过期"];
+    rows.forEach((row, i) => {
+      expect(row.textContent).toContain(labels[i]);
+      expect(row.textContent).toContain("核实于");
+      expect(row.querySelector("time")?.dateTime).toBe(checkedAt);
+      expect(row.textContent).not.toMatch(/观测时间|等你决策|当前：待你处理|可能已过时/);
+      expect(Boolean(row.closest("ol"))).toBe(i === 0);
+      expect(row.textContent?.includes("P0 卡片")).toBe(i === 0);
+    });
+  });
+
   it("shows each row's current status and owner direction chat apart from its reasons, and marks a possibly stale one", async () => {
     fetchMock.mockResolvedValue({
       ...fixture,

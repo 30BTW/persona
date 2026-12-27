@@ -241,6 +241,7 @@ type OverviewDigestItem struct {
 	Kind  OverviewDigestKind
 	Title string
 	Open  bool
+	Quiet bool
 
 	// BoardBucket is classifyBoardSection's section key for the hydrated row.
 	BoardBucket string

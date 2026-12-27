@@ -317,15 +317,28 @@ function AxisSwitch({ axis, onChange }: { axis: DigestAxis; onChange: (a: Digest
   );
 }
 
+function decisionReview(item: DigestPriorityItem) {
+  const params = item.reasons?.find((r) => r.code === "owner_decision_waiting_age")?.params;
+  const at = params?.review_at;
+  if (typeof at !== "string" || !Number.isFinite(Date.parse(at))) return;
+  switch (params?.source) {
+    case "source_valid": return { at, label: t("assistant-decisionrow.still_needed") };
+    case "source_unknown": return { at, label: t("assistant-decisionrow.could_not_verify") };
+    case "source_superseded": return { at, label: t("assistant-decisionrow.newer_outcome") };
+    case "source_check_due": return { at, label: t("assistant-decisionrow.check_due") };
+  }
+}
+
 function TopNRow({ item, rank }: { item: DigestPriorityItem; rank?: number }) {
   const route = digestRoute(item);
   const recheck = Boolean(item.recheck);
+  const review = decisionReview(item);
   // Where the item stands now (its board section: who acts next) and which direction chat owns it, shown apart
   // from the reasons it ranks (overdue, waiting age, ...).
-  const status = item.board_bucket && !recheck ? bucketKey(item.board_bucket) : null;
+  const status = item.board_bucket && !recheck && !review ? bucketKey(item.board_bucket) : null;
   const owner = item.direction_label?.trim();
-  const waiting = item.waiting_seconds ? durationPart(item.waiting_seconds) : null;
-  const observedAt = item.observed_at && Number.isFinite(Date.parse(item.observed_at)) ? item.observed_at : undefined;
+  const waiting = !review && item.waiting_seconds ? durationPart(item.waiting_seconds) : null;
+  const timestamp = review?.at ?? item.observed_at;
   const body = (
     <>
       {rank !== undefined && <span className="mt-0.5 w-5 shrink-0 text-right text-meta tabular-nums text-ink-3" aria-hidden>
@@ -343,9 +356,11 @@ function TopNRow({ item, rank }: { item: DigestPriorityItem; rank?: number }) {
             </span>
           ) : null}
         </div>
-        {(status || owner || recheck) && (
+        {(status || owner || recheck || review) && (
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-submeta text-ink-3">
-            {recheck ? (
+            {review ? (
+              <span className="font-medium text-ink-2">{review.label}</span>
+            ) : recheck ? (
               <span data-digest-recheck className="shrink-0 rounded-full border border-line px-1.5 font-medium text-ink-2">
                 {t("overview-digest.recheck_badge")}
               </span>
@@ -363,12 +378,14 @@ function TopNRow({ item, rank }: { item: DigestPriorityItem; rank?: number }) {
           </div>
         )}
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          {!recheck && (item.reasons ?? []).map((r) => (
+          {!recheck && (item.reasons ?? []).map((r) => review && r.code === "owner_decision_waiting_age" ? null : (
             <ReasonChip key={r.code} reason={r} />
           ))}
-          {observedAt ? (
-            <time dateTime={observedAt} className="text-submeta text-ink-3">
-              {t("overview-digest.observed_at", { time: formatDate(observedAt, { dateStyle: "short", timeStyle: "short" }) })}
+          {timestamp && Number.isFinite(Date.parse(timestamp)) ? (
+            <time dateTime={timestamp} className="text-submeta text-ink-3">
+              {t(review ? "assistant-decisionrow.checked_at" : "overview-digest.observed_at", {
+                time: formatDate(timestamp, { dateStyle: "short", timeStyle: "short" }),
+              })}
             </time>
           ) : null}
           {waiting ? (

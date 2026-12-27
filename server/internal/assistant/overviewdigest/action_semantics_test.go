@@ -71,3 +71,38 @@ func TestAskPrefixAndLegacyWaitingRemainDecisions(t *testing.T) {
 		t.Fatalf("legacy decision fallback changed: %+v", legacy)
 	}
 }
+
+func TestQuietDecisionLeavesPrioritySlotsButStaysInTotals(t *testing.T) {
+	quiet := assistantwire.OverviewDigestItem{ID: "quiet", Open: true, Quiet: true, AskWaiting: true, PushLevel: "p0", CreatedAt: fixedNow.Add(-time.Hour)}
+	live := assistantwire.OverviewDigestItem{ID: "live", Open: true, AskWaiting: true, CreatedAt: fixedNow}
+	d := overviewdigest.Build(assistantwire.OverviewDigestInput{Now: fixedNow, TopNLimit: 1, Items: []assistantwire.OverviewDigestItem{quiet, live}})
+	if len(d.TopN) != 1 || d.TopN[0].ID != live.ID || d.Totals.WaitingOnOwner != 2 || len(d.Clusters) != 1 ||
+		d.Clusters[0].Open != 2 || !slices.Equal(d.Clusters[0].TopItemIDs, []assistantwire.OverviewDigestID{live.ID}) {
+		t.Fatalf("quiet owner decision displaced another item or changed counts: %+v", d)
+	}
+}
+
+func TestDecisionSourceVerdictInDigest(t *testing.T) {
+	asked := fixedNow.Add(-4 * 24 * time.Hour)
+	for _, tc := range []struct {
+		outcome assistantwire.DecisionCheckOutcome
+		age     time.Duration
+		reason  string
+		recheck bool
+	}{
+		{assistantwire.DecisionCheckValid, time.Hour, "source_valid", false},
+		{assistantwire.DecisionCheckUnknown, time.Hour, "source_unknown", true},
+		{assistantwire.DecisionCheckSuperseded, time.Hour, "source_superseded", true},
+		{assistantwire.DecisionCheckValid, 24 * time.Hour, "source_check_due", true},
+	} {
+		checked := fixedNow.Add(-tc.age)
+		item := assistantwire.OverviewDigestItem{ID: "review", Open: true, Kind: assistantwire.OverviewDigestKindAsk, WaitingKind: assistantwire.OverviewDigestWaitDecision, WaitingSince: asked,
+			LifecycleState: assistantwire.OverviewLifecycleNeedsRecheck, SourceCheck: assistantwire.DecisionCheck{At: checked, Outcome: tc.outcome}}
+		d := overviewdigest.Build(assistantwire.OverviewDigestInput{Now: fixedNow, Items: []assistantwire.OverviewDigestItem{item}})
+		row := findItem(t, d, "review")
+		if row.Recheck != tc.recheck || !row.ObservedAt.Equal(asked) || !slices.Equal(codes(row), []string{overviewdigest.CodeOwnerDecisionWaitingAge}) ||
+			row.Reasons[0].Params.Source != tc.reason || row.Reasons[0].Params.ReviewAt != checked.UTC().Format(time.RFC3339Nano) {
+			t.Errorf("%s: %+v", tc.reason, row)
+		}
+	}
+}
