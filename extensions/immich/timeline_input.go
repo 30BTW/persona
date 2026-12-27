@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	_ "time/tzdata" // Named locations must work on hosts without a zoneinfo database.
 )
 
 func parseTimeline(raw json.RawMessage) (timelineQuery, error) {
@@ -33,16 +34,23 @@ func parseTimeline(raw json.RawMessage) (timelineQuery, error) {
 	if (fields["from"] != nil || fields["through"] != nil) && (q.From == "" || q.Through == "") {
 		return timelineQuery{}, errTimelineArgs
 	}
-	if q.Zone == "" || len(q.Zone) > 96 || q.Zone == "Local" || strings.Contains(q.Zone, "..") || strings.HasPrefix(q.Zone, "/") {
-		return timelineQuery{}, errTimelineArgs
-	}
-	for _, ch := range q.Zone {
-		if ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || strings.ContainsRune("_/-+", ch) {
-			continue
-		}
+	if !timelineZone(q.Zone) {
 		return timelineQuery{}, errTimelineArgs
 	}
 	return q, nil
+}
+
+func timelineZone(zone string) bool {
+	if zone == "" || len(zone) > 96 || zone == "Local" || strings.Contains(zone, "..") || strings.HasPrefix(zone, "/") {
+		return false
+	}
+	for _, ch := range zone {
+		if ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || strings.ContainsRune("_/-+", ch) {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func timelineDates(q timelineQuery) (*time.Location, []string, error) {

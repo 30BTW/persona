@@ -67,6 +67,59 @@ the same options with `next_offset` as `offset` and the returned
 `revision` to continue. This reads the album again. Totals and shortlisted
 items cover the whole selection, so do not add them across pages.
 
+## Compare two albums by day
+
+Ask Assistant “Which days from the trip album have no pictures in the
+shortlist?” Choose the source and selection albums on the same Immich
+connection. The default report gives counts, without asset IDs, album
+names, filenames, descriptions, EXIF or people. No photo or video is
+downloaded, edited or shared.
+
+Membership uses the exact Immich asset ID. Two files with the same
+name and capture time can be different assets. A day counts as represented
+when at least one source asset for that date is in both albums. A selection
+containing only different assets from the same day still leaves the source
+day unrepresented.
+
+For example, a source has 130 photos and a selection has 110. If 60 IDs
+are in both albums, the source has 70 that are absent from the selection.
+The other 50 come only from the selection. These totals assume all items
+are eligible and dated. An album comparison cannot establish whether a
+file was deleted, duplicated, backed up or shared elsewhere.
+
+### Know when the result is incomplete
+
+Each side has the same metadata limit as the timeline. The extension
+checks each album before and after reading its records, then checks the
+source again after reading the selection. If the connection or album
+changes, request a new comparison. If the two records for a shared ID
+disagree, the comparison stops.
+
+A page limit, repeated ID, missing update timestamp or count mismatch
+makes a side incomplete. The response sets `verified` to false and
+withholds comparison totals, daily rows and individual IDs. Check each
+side's `issue` before retrying. Narrowing the dates filters the results
+after both scans and does not bypass the album size limit.
+
+A verified comparison covers matching records in the observed albums.
+Only dated, non-trashed timeline images and videos count toward the
+comparison. `undated`, `excluded` and `outside_dates` count distinct IDs
+across the two albums. When `dates_complete` is false, take any apparent
+gap as a reason to review missing dates or excluded items.
+
+### Request individual differences
+
+Use `immich_album_coverage` with `source_album` and `selection_album` from
+`immich_albums`. Apply one `time_zone` to both albums, default UTC.
+The extension includes an IANA time-zone fallback for minimal hosts. Pass
+both `from` and `through` as local YYYY-MM-DD dates for a range up to 366 days.
+
+The default `section` is `days`. Only if the owner requests individual
+items, use `source_only`, `selection_only` or `shared`. These sections return
+up to 14 IDs, local dates, media types and favorite flags at once. Follow
+`next_offset` as `offset` with the returned `revision` and the same options.
+Each page rereads the albums. The same full totals accompany every page.
+
 ## Confirmed favorites
 
 `PUT /assets/{id}` sends only `isFavorite`. No deletion, description/location edits, sharing, album membership changes or user administration are exposed.

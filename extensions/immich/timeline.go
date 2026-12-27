@@ -69,23 +69,25 @@ type timelineData struct {
 	pages      int
 }
 
-func (a *app) timelineData(ctx context.Context, c *client, id string) (timelineData, error) {
-	current := func() bool { live, _, _ := a.snapshot(); return live == c }
-	metadata := func() (albumVersion, error) {
-		var v albumVersion
-		err := c.do(ctx, http.MethodGet, "/albums/"+id, nil, &v)
-		if err != nil {
-			return albumVersion{}, err
-		}
-		if !current() {
-			return albumVersion{}, errTimelineMoved
-		}
-		if !strings.EqualFold(v.ID, id) || v.Size == nil || *v.Size < 0 || len(v.Updated) > 64 {
-			return albumVersion{}, errTimelineData
-		}
-		return v, nil
+func (a *app) timelineVersion(ctx context.Context, c *client, id string) (albumVersion, error) {
+	if live, _, _ := a.snapshot(); live != c {
+		return albumVersion{}, errTimelineMoved
 	}
-	v, err := metadata()
+	var v albumVersion
+	if err := c.do(ctx, http.MethodGet, "/albums/"+id, nil, &v); err != nil {
+		return albumVersion{}, err
+	}
+	if live, _, _ := a.snapshot(); live != c {
+		return albumVersion{}, errTimelineMoved
+	}
+	if !strings.EqualFold(v.ID, id) || v.Size == nil || *v.Size < 0 || len(v.Updated) > 64 {
+		return albumVersion{}, errTimelineData
+	}
+	return v, nil
+}
+
+func (a *app) timelineData(ctx context.Context, c *client, id string) (timelineData, error) {
+	v, err := a.timelineVersion(ctx, c, id)
 	if err != nil {
 		return timelineData{}, err
 	}
@@ -104,7 +106,7 @@ func (a *app) timelineData(ctx context.Context, c *client, id string) (timelineD
 		if err := c.do(ctx, http.MethodPost, "/search/metadata", body, &batch); err != nil {
 			return timelineData{}, err
 		}
-		if !current() {
+		if live, _, _ := a.snapshot(); live != c {
 			return timelineData{}, errTimelineMoved
 		}
 		rows := batch.Assets.Items
@@ -118,7 +120,7 @@ func (a *app) timelineData(ctx context.Context, c *client, id string) (timelineD
 			}
 			m.ID = strings.ToLower(m.ID)
 			if old, ok := seen[m.ID]; ok {
-				if old.Kind != m.Kind || old.Visibility != m.Visibility || old.Captured != m.Captured || *old.Trashed != *m.Trashed || *old.Favorite != *m.Favorite {
+				if !samePhoto(old, m) {
 					return timelineData{}, errTimelineMoved
 				}
 				data.duplicates++
@@ -140,7 +142,7 @@ func (a *app) timelineData(ctx context.Context, c *client, id string) (timelineD
 		}
 		next = *cursor
 	}
-	latest, err := metadata()
+	latest, err := a.timelineVersion(ctx, c, id)
 	if err != nil {
 		return timelineData{}, err
 	}
@@ -229,9 +231,8 @@ type capture struct {
 
 func buildTimeline(ctx context.Context, data timelineData, q timelineQuery, loc *time.Location, dates []string) (timelineReport, error) {
 	result := timelineReport{TimeZone: q.Zone, Gap: q.Gap, Days: []timelineDay{}}
-	_, stampErr := time.Parse(time.RFC3339Nano, data.version.Updated)
-	result.Summary = timelineSummary{Reported: *data.version.Size, Unique: len(data.items), Pages: data.pages, Duplicates: data.duplicates, Limited: data.limited}
-	result.Summary.Complete = !data.limited && stampErr == nil && len(data.items) == *data.version.Size && data.duplicates == 0
+	scan := data.coverage()
+	result.Summary = timelineSummary{Reported: scan.Reported, Unique: scan.Unique, Pages: scan.Pages, Duplicates: scan.Duplicates, Limited: data.limited, Complete: scan.Complete}
 	byDate := map[string][]capture{}
 	for _, day := range dates {
 		byDate[day] = nil

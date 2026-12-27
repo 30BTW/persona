@@ -22,6 +22,12 @@
   its own endpoint and deduplicate original commits across pull requests
   before counting authors. A committer alone cannot establish authorship.
 
+- Recheck a source album after the comparison album finishes loading
+  (#45035). Their individual scans can both be stable while the first
+  changes during the second. Withhold differences on partial scans and
+  test two assets with identical filenames and times but different IDs.
+  Ship the named time-zone fallback for hosts without system zoneinfo.
+
 - An album cursor can repeat an asset while the album size stays constant
   (#44989). Count unique IDs, reject conflicting repeats, and separate
   visible dates from missing timestamps and excluded assets. Test a clock
