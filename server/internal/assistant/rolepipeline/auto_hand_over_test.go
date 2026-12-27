@@ -578,7 +578,7 @@ func TestHandOverAmongEverythingElse(t *testing.T) {
 			}
 			h.told = nil
 		}
-		rt.Repeat(map[string]func(*rapid.T){
+		actions := map[string]func(*rapid.T){
 			"refused": func(rt *rapid.T) {
 				if !free() {
 					rt.Skip()
@@ -646,11 +646,44 @@ func TestHandOverAmongEverythingElse(t *testing.T) {
 				h.off = rapid.IntRange(0, 9).Draw(rt, "off") == 0
 			},
 			"time": sweep,
-			"":     func(*rapid.T) { now = now.Add(time.Minute) },
+		}
+		// -short halves both checks and steps, so weight the walk toward a clean refusal and its sweep while keeping
+		// every other action reachable. The weights only change how often each real transition is drawn.
+		weights := []struct {
+			name   string
+			weight int
+		}{
+			{"refused", 6},
+			{"time", 4},
+			{"facts change", 3},
+			{"started, not taken", 2},
+			{"its Agent reports", 2},
+			{"owner retries", 2},
+			{"supervisor settles", 2},
+		}
+		weighted := make([]string, 0)
+		for _, w := range weights {
+			for range w.weight {
+				weighted = append(weighted, w.name)
+			}
+		}
+		rt.Repeat(map[string]func(*rapid.T){
+			"weighted action": func(rt *rapid.T) {
+				actions[rapid.SampledFrom(weighted).Draw(rt, "action")](rt)
+			},
+			"": func(*rapid.T) { now = now.Add(time.Minute) },
 		})
+		// The walk often ends while the stage is still free and nothing was refused. On most iterations take one more
+		// legal refusal on the real post-walk state so the terminal sweep reaches a hand-off or owner end; a quarter of
+		// iterations keep the untouched end state and still explore the no-wait path. The choice is local to this
+		// iteration and changes no earlier action.
+		if free() && rapid.IntRange(0, 3).Draw(rt, "end refuse") != 0 {
+			h.refuse(rt, rapid.SampledFrom([]string{assistantwire.RolePipelineNoReadonlyAgent, assistantwire.RolePipelineStartRefused}).Draw(rt, "why"), now)
+			refused = true
+		}
 		// Nothing stands in the way any more. Whoever supervises the task has a stage nobody could start, or the owner does.
 		p := h.doc(rt)
-		h.facts, h.down, h.mute, h.off = TaskFacts{Lang: "en", SupervisorSession: rapid.SampledFrom([]string{"conv_a", "conv_last", ""}).Draw(rt, "last")}, false, false, false
+		h.facts, h.down, h.mute, h.off = TaskFacts{Lang: "en", SupervisorSession: rapid.SampledFrom([]string{"conv_a", "conv_last", "conv_a", "", ""}).Draw(rt, "last")}, false, false, false
 		waits := refused && !isTerminalState(p)
 		due := waits && !loose[at(p)] && !had[at(p)] && !owned[at(p)] && h.facts.SupervisorSession != ""
 		for range 4 {
