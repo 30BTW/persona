@@ -276,18 +276,9 @@ final class AppController {
             refreshSidebarPages()
             refreshSidebarTree()
             refreshSidebarAssistant()
-            if let client, let hello = try? JSON.decoder.decode(UIPlacementHello.self, from: event.json) {
-                uiPlacements.hello(hello, write: { try await client.placements($0, hello: hello) },
-                                   readPlan: { try await client.placementPlan(scope: $0, source: $1, hello: hello) }) {
-                    try await client.placements(hello: hello)
-                }
-                if let previous = placementHello, previous.owner?.hubScope != hello.owner?.hubScope {
-                    resetSavedPrompts()
-                }
-                placementHello = hello
-                followPromptAssistant(reconnect: true)
-                refreshPromptManagers()
-            }
+            followLayout(event)
+        case UIPlacementHello.featuresChangedType:
+            followLayout(event)
         case "navigation":
             refreshSidebarPages()
         case "directions":
@@ -317,6 +308,18 @@ final class AppController {
         let payload = (try? ValueJSON.value(data: event.json)) ?? .null
         window.deliver(type: event.type, event: payload)
         island.deliver(type: event.type, event: payload)
+    }
+
+    private func followLayout(_ event: HubEvent) {
+        guard let client, let hello = uiPlacements.follow(event, client: client) else { return }
+        let previous = placementHello?.owner
+        if placementHello != nil, previous?.hubScope != hello.owner?.hubScope {
+            resetSavedPrompts()
+        }
+        placementHello = hello
+        let reconnected = event.type == "hello"
+        followPromptAssistant(reconnect: reconnected)
+        if reconnected || previous != hello.owner { refreshPromptManagers() }
     }
 
     private struct SavedPromptEvent: Decodable {

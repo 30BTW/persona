@@ -130,7 +130,7 @@ final class HubLink: Identifiable {
         return uiPlacements
     }
 
-    private func receiveUIPlacementsHello(_ hello: HubHello) {
+    private func receiveUIPlacementsHello(_ hello: HubHello, reconnected: Bool) {
         // Separate credentials even when a replacement pairing reuses this HubLink's group.
         if placementsCredential != config.token {
             placementsCredential = config.token
@@ -140,7 +140,7 @@ final class HubLink: Identifiable {
         let client = placementAPI
         let host = Self.placementScope.wireHost
         let placements = UIPlacementHello(features: hello.features, owner: hello.readOnly ? nil : hello.uiPlacementsOwner)
-        uiPlacements.hello(placements, write: { try await client.requestUIPlacements($0, hello: placements) },
+        uiPlacements.hello(placements, reconnected: reconnected, write: { try await client.requestUIPlacements($0, hello: placements) },
                            readPlan: { try await client.requestUIPlacementPlan(scope: $0, source: $1, hello: placements) }) {
             try await client.requestUIPlacements(hello: placements, resolvedHost: host)
         }
@@ -317,12 +317,31 @@ final class HubLink: Identifiable {
         awaitingHello = false
         self.hello = hello
         if surfaceCapabilitiesConfig != config { surfaceCapabilitiesConfig = config }
+        readFeatures(reconnected: true)
+    }
+
+    /// `features_changed`: what this connection's hello said of the features and the layout owner, replaced. False before
+    /// that hello.
+    func featuresChanged(_ features: [String], uiPlacementsOwner: UIPlacementOwnerRef?) -> Bool {
+        guard !awaitingHello else { return false }
+        hello.features = features
+        hello.uiPlacementsOwner = uiPlacementsOwner
+        readFeatures(reconnected: false)
+        return true
+    }
+
+    /// The one step for the features of a hello and of the `features_changed` that replaces them.
+    private func readFeatures(reconnected: Bool) {
         let f = Set(hello.features)
         let changed = f != features
         if changed { features = f }
-        receiveUIPlacementsHello(hello)
+        receiveUIPlacementsHello(hello, reconnected: reconnected)
         #if os(iOS)
-        reactionSessions.reconnect(self)
+        if reconnected {
+            reactionSessions.reconnect(self)
+        } else if changed, hello.readOnly {
+            reactionSessions.refreshPlacement(self)
+        }
         #endif
         // The sources are read again when the hub's features change (a source coming or going changes `messaging`), or
         // while none is known; not on every reconnect.

@@ -5541,6 +5541,13 @@ final class AppModel {
         !ix.isDisplayMirror && Delegated.announces(ix, replacing: previous)
     }
 
+    /// The copies of a hub's features kept outside its link, from a hello or the `features_changed` that replaces it.
+    private func readFeatures(_ features: Set<String>, group: String, isHub: Bool) {
+        // The hub may turn modules off, or on again (#13849, docs/apple/ios.md "Modules"); kept per hub.
+        ModuleState.shared.heard(features, from: group, isHub: isHub)
+        agentSwitch.updateHubFeatures(group, features: features)
+    }
+
     func handle(_ ev: ServerEvent, group: String) {
         #if DEBUG || PERF_SIGNPOST
         PerfTrace.push(Self.perfName(ev))
@@ -5564,9 +5571,7 @@ final class AppModel {
             #endif
             countsHello(hello, group: group)
             if let link = link(group), !link.isDemo { Task { await link.agentsDisplay.refresh() } }
-            // The hub may turn modules off, or on again (#13849, docs/apple/ios.md "Modules"); kept per hub.
-            ModuleState.shared.heard(Set(hello.features), from: group, isHub: isHub)
-            agentSwitch.updateHubFeatures(group, features: Set(hello.features))
+            readFeatures(Set(hello.features), group: group, isHub: isHub)
             if isHub { RecordingModule.tellSurfaces() } // the watch, the widgets and the control follow the recording module too (#15214)
             #if os(iOS)
             if let link = link(group) {
@@ -5668,6 +5673,14 @@ final class AppModel {
             }
             // Marks the last socket may have swallowed, or an HTTP request that failed, go again over this one.
             for key in seenOutbox.unanswered(group: group, at: Date()) { deliverSeen(key) }
+        case .featuresChanged(let features, let owner):
+            // The socket stayed up: only what follows from the features changes, nothing a screen reads on a hello.
+            guard link(group)?.featuresChanged(features, uiPlacementsOwner: owner) == true else { return }
+            #if os(iOS)
+            if isHub { refreshSavedPromptPlacements() }
+            #endif
+            readFeatures(Set(features), group: group, isHub: isHub)
+            refoldSides()
         case .counts(let message):
             if let link = link(group), let key = countsKey(for: link), navigationCounts.receive(message, from: key) {
                 countBadges()
@@ -6141,6 +6154,7 @@ final class AppModel {
         case .assistantPages: "assistant_pages"
         case .navigation: "navigation"
         case .uiPlacementsChanged: UIPlacementHello.invalidationType
+        case .featuresChanged: UIPlacementHello.featuresChangedType
         case .assistantFeed: "assistant_feed"
         case .assistantView: "assistant_view"
         case .assistantViewAction: "assistant_view_action"

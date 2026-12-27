@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// The optional placement capability and full-access public owner advertised by the Hub.
-public struct UIPlacementHello: Decodable, Sendable {
+public struct UIPlacementHello: Decodable, Equatable, Sendable {
     public static let feature = "ui_placements_v1"
     public static let entryPresentationFeature = "ui_placements_entry_presentation_v1"
     public static let resolvedFeature = "ui_placements_resolved_v1"
@@ -11,6 +11,9 @@ public struct UIPlacementHello: Decodable, Sendable {
     public static let timelineV2Feature = "ui_placements_timeline_v2"
     public static let assistantTimelineFeature = "assistant_timeline_v1"
     public static let invalidationType = "ui_placements_changed"
+    /// The event, and the client feature that asks for it, that replaces a hello's features and placements owner on the
+    /// same connection (docs/protocol/protocol.md).
+    public static let featuresChangedType = "features_changed"
     public static let path = "/api/v1/navigation/placements"
     public static let planPath = "/api/v1/navigation/placements/plan"
 
@@ -437,6 +440,8 @@ public final class UIPlacementReader {
     private var status: Status = .loading {
         didSet {
             switch status {
+            case .unavailable where !canRead:
+                break // Its owner is away: the layout stays on screen, read-only.
             case .legacyHub, .unavailable, .readOnly:
                 if hasCurrentProjection { hasCurrentProjection = false }
             case .ready:
@@ -460,6 +465,7 @@ public final class UIPlacementReader {
     }
     private var entries: [UIPlacementRegionID: [UIPlacementID: UIPlacementProjection.EditEntry]] = [:]
     @ObservationIgnored private var owner: UIPlacementOwnerRef?
+    @ObservationIgnored private var lastHello: UIPlacementHello?
     private var document: Document?
     @ObservationIgnored private var read: Read?
     @ObservationIgnored private var write: Write?
@@ -521,9 +527,11 @@ public final class UIPlacementReader {
         )
     }
 
+    /// `reconnected` is false for a `features_changed`, which says the features again on the same connection: the same
+    /// placements then neither end an edit nor cause another read.
     @discardableResult
     public func hello(_ hello: UIPlacementHello, privateManager: UIPlacementManagerID? = nil,
-                      write: Write? = nil, readPlan: PlanRead? = nil,
+                      reconnected: Bool = true, write: Write? = nil, readPlan: PlanRead? = nil,
                       read: @escaping Read) -> Task<Void, Never>? {
         let target = hello.owner.map { publicOwner in
             privateManager.map {
@@ -533,6 +541,7 @@ public final class UIPlacementReader {
         // A full-access hello identifies the Hub even if its public owner is offline. The private route
         // negotiates support with the addressed assistant independently.
         let supported = privateManager == nil ? hello.canRead : target != nil
+        if !reconnected, hello == lastHello, owner == target, status != .unavailable { return nil }
         refresh?.cancel()
         planRefresh?.cancel()
         // An answer or pending save for a different view cannot be reused after a downgrade.
@@ -541,15 +550,19 @@ public final class UIPlacementReader {
         let planCapable = privateManager == nil && hello.advertisesPlan && readPlan != nil
         let timeline = privateManager == nil && hello.advertisesTimeline
         let timelineV2 = privateManager == nil && hello.advertisesTimelineV2
-        if owner != target || presentation != entryPresentation || resolved != resolvedNegotiated
-            || planCapable != planSupported || timeline != timelineNegotiated || timelineV2 != timelineV2Supported {
-            reset()
+        // An owner that left names no capabilities: keep what it last said until it is back.
+        if supported || owner != target || target == nil {
+            if owner != target || presentation != entryPresentation || resolved != resolvedNegotiated
+                || planCapable != planSupported || timeline != timelineNegotiated || timelineV2 != timelineV2Supported {
+                reset()
+            }
+            entryPresentation = presentation
+            resolvedNegotiated = resolved
+            if planSupported != planCapable { planSupported = planCapable }
+            timelineNegotiated = timeline
+            if timelineV2Supported != timelineV2 { timelineV2Supported = timelineV2 }
         }
-        entryPresentation = presentation
-        resolvedNegotiated = resolved
-        if planSupported != planCapable { planSupported = planCapable }
-        timelineNegotiated = timeline
-        if timelineV2Supported != timelineV2 { timelineV2Supported = timelineV2 }
+        lastHello = hello
         owner = target
         self.read = owner == nil ? nil : read
         self.write = owner == nil ? nil : write
@@ -595,6 +608,7 @@ public final class UIPlacementReader {
         readSequence = 0
         appliedReadSequence = 0
         owner = nil
+        lastHello = nil
         read = nil
         write = nil
         readPlan = nil
