@@ -232,8 +232,8 @@ var (
 )
 
 // trailing is the punctuation a reply may end with, ignored when reading it: sentence stops, commas, a wave; not a
-// word of the answer itself.
-const trailing = "。.．,，、!！?？~～"
+// question mark ("allow?", "批准？" ask about the card rather than approve or refuse it).
+const trailing = "。.．,，、!！~～"
 
 func is(text string, words []string) bool {
 	t := strings.ToLower(strings.TrimRight(strings.TrimSpace(text), trailing))
