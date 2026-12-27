@@ -16,14 +16,32 @@ var PrintOnlyFlags = map[string]int{
 // WithStartModes appends the permission mode and effort a start runs with,
 // unless already present or at the default/auto value.
 func WithStartModes(args []string, mode, effort string) []string {
-	out := slicesClone(args)
-	if mode != "" && mode != "default" && !containsArg(out, "--permission-mode") {
-		out = append(out, "--permission-mode", mode)
+	var add []string
+	if mode != "" && mode != "default" && !containsFlagBeforeSep(args, "--permission-mode") {
+		add = append(add, "--permission-mode", mode)
 	}
-	if effort != "" && effort != "auto" && !containsArg(out, "--effort") {
-		out = append(out, "--effort", effort)
+	if effort != "" && effort != "auto" && !containsFlagBeforeSep(args, "--effort") {
+		add = append(add, "--effort", effort)
 	}
-	return out
+	if len(add) == 0 {
+		return slicesClone(args)
+	}
+	sep := -1
+	for i, a := range args {
+		if a == "--" {
+			sep = i
+			break
+		}
+	}
+	if sep < 0 {
+		out := make([]string, 0, len(args)+len(add))
+		out = append(out, args...)
+		return append(out, add...)
+	}
+	out := make([]string, 0, len(args)+len(add))
+	out = append(out, args[:sep]...)
+	out = append(out, add...)
+	return append(out, args[sep:]...)
 }
 
 // TUIArgs strips print-only flags (and their values) from a print-mode start's
@@ -31,8 +49,14 @@ func WithStartModes(args []string, mode, effort string) []string {
 func TUIArgs(args []string) []string {
 	out := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
-		if n, ok := PrintOnlyFlags[args[i]]; ok {
-			i += n
+		if args[i] == "--" {
+			return append(out, args[i:]...)
+		}
+		name, _, hasInline := strings.Cut(args[i], "=")
+		if n, ok := PrintOnlyFlags[name]; ok {
+			if !hasInline {
+				i += n
+			}
 			continue
 		}
 		out = append(out, args[i])
@@ -66,9 +90,13 @@ func TUIScript(argv []string, pwd string, hasPWD bool) string {
 
 func slicesClone(in []string) []string { return append([]string(nil), in...) }
 
-func containsArg(args []string, want string) bool {
+func containsFlagBeforeSep(args []string, want string) bool {
+	prefix := want + "="
 	for _, a := range args {
-		if a == want {
+		if a == "--" {
+			return false
+		}
+		if a == want || strings.HasPrefix(a, prefix) {
 			return true
 		}
 	}

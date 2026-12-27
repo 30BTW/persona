@@ -99,11 +99,15 @@ func (s *Segments) reserve(id string, delta int) (func(), bool) {
 		s.active = map[string]int{}
 	}
 	s.active[id] += delta
+	released := false
 	return func() {
 		s.mu.Lock()
-		s.active[id] -= delta
-		if s.active[id] == 0 {
-			delete(s.active, id)
+		if !released {
+			released = true
+			s.active[id] -= delta
+			if s.active[id] == 0 {
+				delete(s.active, id)
+			}
 		}
 		s.mu.Unlock()
 	}, true

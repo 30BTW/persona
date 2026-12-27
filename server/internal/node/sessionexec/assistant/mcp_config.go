@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/localpath"
 )
@@ -26,13 +27,31 @@ func CLIMCPFlagsForOS(goos string, flags []string) ([]string, func(), error) {
 	return PrivateMCPFlags(flags)
 }
 
+func findMCPConfigFlag(flags []string) (idx int, raw string, inline bool) {
+	for i, a := range flags {
+		if a == "--" {
+			return -1, "", false
+		}
+		if a == "--mcp-config" {
+			if i+1 >= len(flags) {
+				return -1, "", false
+			}
+			return i, flags[i+1], false
+		}
+		if v, ok := strings.CutPrefix(a, "--mcp-config="); ok {
+			return i, v, true
+		}
+	}
+	return -1, "", false
+}
+
 // PrivateMCPFlags writes the --mcp-config JSON to a private 0600 temp file and
 // rewrites the flag value to a slash path, preserving the JSON bytes. It also
 // keeps credential-bearing registrations out of argv on Unix.
 func PrivateMCPFlags(flags []string) ([]string, func(), error) {
 	cleanup := func() {}
-	i := slices.Index(flags, "--mcp-config")
-	if i < 0 || i+1 >= len(flags) {
+	i, raw, inline := findMCPConfigFlag(flags)
+	if i < 0 {
 		return nil, cleanup, errors.New("missing assistant MCP config")
 	}
 	dir, err := localpath.PrivateCacheDir("assistant-mcp")
@@ -49,7 +68,7 @@ func PrivateMCPFlags(flags []string) ([]string, func(), error) {
 		return nil, cleanup, err
 	}
 	cleanup = func() { _ = os.Remove(f.Name()) }
-	_, err = f.WriteString(flags[i+1]) // Preserve the JSON bytes, including paths and extension environment values.
+	_, err = f.WriteString(raw) // Preserve the JSON bytes, including paths and extension environment values.
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -58,6 +77,10 @@ func PrivateMCPFlags(flags []string) ([]string, func(), error) {
 		return nil, cleanup, err
 	}
 	args := slices.Clone(flags)
-	args[i+1] = filepath.ToSlash(f.Name())
+	if inline {
+		args[i] = "--mcp-config=" + filepath.ToSlash(f.Name())
+	} else {
+		args[i+1] = filepath.ToSlash(f.Name())
+	}
 	return args, cleanup, nil
 }
