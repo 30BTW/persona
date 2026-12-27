@@ -101,6 +101,16 @@ func (a *App) tx() *texts {
 	return a.t
 }
 
+// displayTitle fills an empty, locale-neutral title with the reader's
+// localized placeholder at the view boundary. The library never caches a
+// localized title, so the same book renders correctly in every locale.
+func (a *App) displayTitle(title string) string {
+	if title == "" {
+		return a.tx().untitled
+	}
+	return title
+}
+
 // panel is the app drawing the side panel's pages: narrower lines and shorter words, the same books and progress.
 func (a *App) panel() *App {
 	p := *a
@@ -422,14 +432,14 @@ func (a *App) shelf() *wire.View {
 		if p.ChapterTitle != "" {
 			sub = join(" · ", e.Author, p.ChapterTitle)
 		}
-		reading = append(reading, wire.Component{Type: "row", Key: "b-" + id, Title: e.Title, Subtitle: sub,
+		reading = append(reading, wire.Component{Type: "row", Key: "b-" + id, Title: a.displayTitle(e.Title), Subtitle: sub,
 			Value: percent(p.Percent), Action: &wire.Action{ID: "open:" + id}})
 	}
 	for _, e := range list {
 		if seen[e.ID] {
 			continue
 		}
-		rest = append(rest, wire.Component{Type: "row", Key: "b-" + e.ID, Title: e.Title,
+		rest = append(rest, wire.Component{Type: "row", Key: "b-" + e.ID, Title: a.displayTitle(e.Title),
 			Subtitle: join(" · ", e.Author, strings.ToUpper(e.Format)), Value: t.unread, Action: &wire.Action{ID: "open:" + e.ID}})
 	}
 	v := &wire.View{Title: t.shelf, State: State{}.encode()}
@@ -484,9 +494,9 @@ func (a *App) read(st State, uiVersion int) *wire.View {
 		return a.problem(t.bookGone, t.bookGoneDetail)
 	case err != nil:
 		log.Printf("open %s: %v", e.Rel, err)
-		return a.problem(fmt.Sprintf(t.cannotOpenBook, t.title(e.Title)), err.Error())
+		return a.problem(fmt.Sprintf(t.cannotOpenBook, t.title(a.displayTitle(e.Title))), err.Error())
 	case len(b.Chapters) == 0:
-		return a.problem(fmt.Sprintf(t.noText, t.title(e.Title)), "")
+		return a.problem(fmt.Sprintf(t.noText, t.title(a.displayTitle(e.Title))), "")
 	}
 	st, pages, pi := a.clamp(b, st)
 	st.View = "read"
@@ -502,7 +512,7 @@ func (a *App) read(st State, uiVersion int) *wire.View {
 		log.Printf("save progress: %v", err)
 	}
 
-	return &wire.View{Title: b.Title, State: st.encode(), Sections: []wire.Section{
+	return &wire.View{Title: a.displayTitle(b.Title), State: st.encode(), Sections: []wire.Section{
 		{Items: a.readNav(uiVersion)},
 		a.pageSection(b, st, pages, pi, pct, uiVersion),
 	}}
@@ -617,7 +627,7 @@ func (a *App) toc(st State) *wire.View {
 		{Type: "button", Title: t.chNext, Action: &wire.Action{ID: "chnext"}},
 		{Type: "button", Title: shelfTitle, Action: &wire.Action{ID: "shelf"}},
 	}
-	return &wire.View{Title: b.Title, State: st.encode(), Sections: []wire.Section{{Items: nav}, a.lengthSection(), sec}}
+	return &wire.View{Title: a.displayTitle(b.Title), State: st.encode(), Sections: []wire.Section{{Items: nav}, a.lengthSection(), sec}}
 }
 
 // lengthSection is how long a page is, with Less text / More text (and Default once changed): the hub does not say how tall the
@@ -671,9 +681,9 @@ func (a *App) Card(_ context.Context, r *ext.UIRequest) (*wire.View, error) {
 			continue
 		}
 		p, _ := a.Store.Get(id)
-		row := wire.Component{Type: "row", Title: t.title(clip(e.Title, 30)), Subtitle: clip(p.ChapterTitle, 40), Value: percent(p.Percent)}
+		row := wire.Component{Type: "row", Title: t.title(clip(a.displayTitle(e.Title), 30)), Subtitle: clip(p.ChapterTitle, 40), Value: percent(p.Percent)}
 		if r.UIVersion >= 3 {
-			row.Action = &wire.Action{ID: "continue", Push: &wire.Push{UI: pageShelf, State: a.resume(id).encode(), Title: e.Title}}
+			row.Action = &wire.Action{ID: "continue", Push: &wire.Push{UI: pageShelf, State: a.resume(id).encode(), Title: a.displayTitle(e.Title)}}
 		}
 		return &wire.View{Sections: []wire.Section{{Footer: fmt.Sprintf(t.cardBooks, len(list)), Items: []wire.Component{
 			row,

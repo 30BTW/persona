@@ -10,25 +10,25 @@ import (
 // chapter names, text) is shown as it is.
 
 type texts struct {
-	shelf, refresh, backToShelf                      string
-	noBooks, emptyShelf, unreadable                  string
-	dirNote, noDir                                   string // the folder
-	unread, recent, listedOf, continueBook           string
-	noDirTitle, cannotOpen, bookGone, bookGoneDetail string
-	cannotOpenBook, noText                           string // with the book's title
-	prev, next, toc, theEnd                          string
-	pageFoot, panelFoot                              string
-	reading, chapterPages, tocRange                  string
-	earlier, later, continueReading                  string
-	chPrev, chNext                                   string
-	less, more, byDefault, length                    string
-	wholePage, sidePanel, lengthFoot                 string
-	lastPage, firstPage, longest, shortest           string
-	lastChapter, firstChapter, notSaved, linesNow    string
-	cardNoDir, cardBooks, cardNotStarted, cardRead   string
-	importBooks, importWhere, imported, notImported  string
-	notBook, tooLarge, tooManyNames                  string
-	listSep, clauseSep                               string
+	shelf, refresh, backToShelf                             string
+	noBooks, emptyShelf, unreadable                         string
+	dirNote, noDir                                          string // the folder
+	unread, recent, listedOf, continueBook                  string
+	noDirTitle, cannotOpen, bookGone, bookGoneDetail        string
+	cannotOpenBook, noText                                  string // with the book's title
+	prev, next, toc, theEnd                                 string
+	pageFoot, panelFoot                                     string
+	reading, chapterPages, tocRange                         string
+	earlier, later, continueReading                         string
+	chPrev, chNext                                          string
+	less, more, byDefault, length                           string
+	wholePage, sidePanel, lengthFoot                        string
+	lastPage, firstPage, longest, shortest                  string
+	lastChapter, firstChapter, notSaved, linesNow           string
+	cardNoDir, cardBooks, cardNotStarted, cardRead          string
+	importBooks, importWhere, imported, notImported         string
+	notBook, tooLarge, tooManyNames, unsafeSource, untitled string
+	listSep, clauseSep                                      string
 	// title is a book's title as the text around it quotes it.
 	title func(string) string
 	// failed is a file that did not come in, with why.
@@ -58,7 +58,9 @@ var zhHans = &texts{
 	importBooks: "导入书", importWhere: "在 Persona 网页版的书架页或右侧栏点「导入书」，选择 .epub 或 .txt 文件",
 	imported: "导入了 %d 本：%s", notImported: "没导入：%s",
 	notBook: "只能导入 .epub 和 .txt", tooLarge: "超过 %d MB", tooManyNames: "同名的书太多了",
-	listSep: "、", clauseSep: "；",
+	unsafeSource: "只能导入普通文件，符号链接和文件夹不能作为来源。",
+	untitled:     "未命名",
+	listSep:      "、", clauseSep: "；",
 	title:  func(s string) string { return "《" + s + "》" },
 	failed: func(name, why string) string { return name + "（" + why + "）" },
 }
@@ -86,16 +88,31 @@ var english = &texts{
 	importBooks: "Import books", importWhere: "Open the Bookshelf page or the side panel in Persona on the web, tap Import books and choose .epub or .txt files",
 	imported: "Imported %d: %s", notImported: "Not imported: %s",
 	notBook: "only .epub and .txt can be imported", tooLarge: "larger than %d MB", tooManyNames: "too many books with the same name",
-	listSep: ", ", clauseSep: "; ",
+	unsafeSource: "Only regular files can be imported; symbolic links and folders are not accepted as sources.",
+	untitled:     "Untitled",
+	listSep:      ", ", clauseSep: "; ",
 	title:  func(s string) string { return s },
 	failed: func(name, why string) string { return name + " (" + why + ")" },
 }
 
-// textsFor is the words for a locale: Chinese for zh-* and for none, English for any other.
+// japanese is the Japanese words. Most copy still follows the English fallback
+// (the extension ships en and zh-Hans); the import source error is localized
+// so the new rejection is understandable in every shipped locale.
+var japanese = func() *texts {
+	j := *english
+	j.unsafeSource = "通常のファイルのみインポートできます。シンボリックリンクやフォルダは取り込めません。"
+	j.untitled = "無題"
+	return &j
+}()
+
+// textsFor is the words for a locale: Chinese for zh-* and for none, Japanese for ja-*, English for any other.
 func textsFor(locale string) *texts {
 	l := strings.ToLower(strings.TrimSpace(locale))
 	if l == "" || l == "zh" || strings.HasPrefix(l, "zh-") || strings.HasPrefix(l, "zh_") {
 		return zhHans
+	}
+	if l == "ja" || strings.HasPrefix(l, "ja-") || strings.HasPrefix(l, "ja_") {
+		return japanese
 	}
 	return english
 }
@@ -111,6 +128,8 @@ func (t *texts) importError(err error) string {
 		return t.notBook
 	case errTooManyNames:
 		return t.tooManyNames
+	case errUnsafeSource:
+		return t.unsafeSource
 	}
 	return err.Error()
 }

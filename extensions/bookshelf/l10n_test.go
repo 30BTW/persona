@@ -85,7 +85,7 @@ func TestPackagedManifestDropsSourceFields(t *testing.T) {
 
 // Both languages have every word: a missing one would show as an empty button or title.
 func TestTextsComplete(t *testing.T) {
-	for name, tx := range map[string]*texts{"zh-Hans": zhHans, "en": english} {
+	for name, tx := range map[string]*texts{"zh-Hans": zhHans, "en": english, "ja": japanese} {
 		v := reflect.ValueOf(*tx)
 		for i := 0; i < v.NumField(); i++ {
 			f := v.Field(i)
@@ -102,10 +102,29 @@ func TestTextsComplete(t *testing.T) {
 		}
 	}
 	for locale, want := range map[string]*texts{"": zhHans, "zh-Hans": zhHans, "zh_CN": zhHans, "zh-Hant-TW": zhHans,
-		"en": english, "en-US": english, "ja": english} {
+		"en": english, "en-US": english, "ja": japanese, "ja-JP": japanese} {
 		if textsFor(locale) != want {
 			t.Errorf("textsFor(%q) is the wrong language", locale)
 		}
+	}
+}
+
+// TestImportUnsafeSourceLocalized pins the unsafe-source rejection in every
+// shipped language (en, zh-Hans and ja).
+func TestImportUnsafeSourceLocalized(t *testing.T) {
+	want := map[string]string{
+		"en":      english.unsafeSource,
+		"zh-Hans": zhHans.unsafeSource,
+		"ja":      japanese.unsafeSource,
+	}
+	for locale, wantText := range want {
+		got := textsFor(locale).importError(errUnsafeSource)
+		if got == "" || got != wantText {
+			t.Errorf("importError(%q) = %q, want %q", locale, got, wantText)
+		}
+	}
+	if english.unsafeSource == zhHans.unsafeSource || english.unsafeSource == japanese.unsafeSource {
+		t.Fatal("unsafe-source copy must be translated per locale")
 	}
 }
 

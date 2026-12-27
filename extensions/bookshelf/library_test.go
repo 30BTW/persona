@@ -1,10 +1,14 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/sdk/go/ext"
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 // TestLibraryExcludesSymlinkedBooks pins the read-side confinement: a symlink
@@ -131,4 +135,69 @@ func TestOpenCleansFallbackTitle(t *testing.T) {
 	if b.Title == "" {
 		t.Fatal("fallback title is empty")
 	}
+}
+
+// TestNonPrintableStemTitleLocalizedAtRender ensures a file whose stem is only
+// BiDi/control/whitespace keeps the library locale-neutral (empty title) and
+// is filled with the localized placeholder at the view boundary for every
+// shipped language; the rendered shelf passes wire.CheckView.
+func TestNonPrintableStemTitleLocalizedAtRender(t *testing.T) {
+	books := t.TempDir()
+	data := t.TempDir()
+	name := "\u202e.txt"
+	if err := os.WriteFile(filepath.Join(books, name), []byte("body"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lib := &Library{Dir: books}
+	list, err := lib.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("listed %d books, want 1", len(list))
+	}
+	if list[0].Title != "" {
+		t.Fatalf("library must keep the title locale-neutral, got %q", list[0].Title)
+	}
+	b, err := lib.Open(list[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Title != "" {
+		t.Fatalf("opened title must stay empty internally, got %q", b.Title)
+	}
+
+	a := newApp(t, books, data)
+	for locale, want := range map[string]string{
+		"":        "\u672a\u547d\u540d",
+		"zh-Hans": "\u672a\u547d\u540d",
+		"en":      "Untitled",
+		"ja":      "\u7121\u984c",
+	} {
+		v := shelfView(t, a, locale)
+		var got string
+		for _, sec := range v.Sections {
+			for _, c := range sec.Items {
+				if c.Type == "row" && c.Title != "" {
+					got = c.Title
+				}
+			}
+		}
+		if got != want {
+			t.Fatalf("locale %q: row title = %q, want %q", locale, got, want)
+		}
+	}
+}
+
+// shelfView renders the shelf in locale and holds it to the hub's view check.
+func shelfView(t *testing.T, a *App, locale string) *wire.View {
+	t.Helper()
+	v, err := a.Render(context.Background(), &ext.UIRequest{UIParams: wire.UIParams{
+		Contribution: pageShelf, Placement: "nav_page", Size: "full", UIVersion: 15, Locale: locale,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkView(t, v, false)
+	return v
 }
