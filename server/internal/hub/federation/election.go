@@ -285,6 +285,9 @@ func (h *peer) leftGroup() {
 	if !alone {
 		return
 	}
+	// The sender may have been unpaired or rotated its credential while other
+	// peers remained; drop its queued election before it seeds the self-promotion.
+	h.prunePendingGroupLocked()
 	cur, remote := h.groupState(), h.pendingGroup
 	term := max(remote.Term, h.pendingLocal.Term)
 	h.pendingGroup = meshGroup{}

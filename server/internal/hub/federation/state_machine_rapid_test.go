@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"math"
 	"net/http"
 	"slices"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +18,34 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 )
+
+// rapidChecksMu serializes writes to rapid's process-wide -rapid.checks flag;
+// pgregory.net/rapid v1.3.0 has no per-call checks option, so tests calling
+// runRapidCheck must not call t.Parallel().
+var rapidChecksMu sync.Mutex
+
+// rapidChecks is the fixed bounded number of property rounds. Under -short
+// rapid divides it by five, which still leaves enough rounds for every action
+// and branch to be covered deterministically without skipping.
+const rapidChecks = 500
+
+// runRapidCheck runs prop with a fixed round count, preserving the coverage
+// assertions below under both normal and -short test runs.
+func runRapidCheck(t *testing.T, prop func(*rapid.T)) {
+	t.Helper()
+	rapidChecksMu.Lock()
+	defer rapidChecksMu.Unlock()
+	previous := flag.Lookup("rapid.checks").Value.String()
+	if err := flag.Set("rapid.checks", strconv.Itoa(rapidChecks)); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := flag.Set("rapid.checks", previous); err != nil {
+			t.Errorf("restore rapid.checks: %v", err)
+		}
+	}()
+	rapid.Check(t, prop)
+}
 
 type electionMachineCoverage struct {
 	savePeerOK           int
@@ -320,7 +351,7 @@ func (m *electionStateMachine) Check(t *rapid.T) {
 
 func TestRapidElectionAndPairingStateMachine(t *testing.T) {
 	cov := &electionMachineCoverage{}
-	rapid.Check(t, func(rt *rapid.T) {
+	runRapidCheck(t, func(rt *rapid.T) {
 		st := newRecordingElectionStore()
 		st.group = Group{Center: "hub-a", Term: 1}
 		host := newBoundaryDRHost("hub-a", "inst-a", st, newStateOwnerRecordStore())
@@ -357,7 +388,7 @@ func TestRapidElectionAndPairingStateMachine(t *testing.T) {
 
 func TestRapidDRFenceNoOverflowAndDecisionInvariants(t *testing.T) {
 	var hitIgnore, hitAdopt, hitDemote, hitSelfFence, hitNearMax int
-	rapid.Check(t, func(rt *rapid.T) {
+	runRapidCheck(t, func(rt *rapid.T) {
 		const self = "hub-m"
 		const selfInst = "inst-self"
 		curCenter := rapid.SampledFrom([]string{"hub-a", self, "hub-z"}).Draw(rt, "cur_center")
@@ -423,7 +454,7 @@ func TestRapidDRFenceNoOverflowAndDecisionInvariants(t *testing.T) {
 
 func TestRapidMeshRecordCapacityAndClockClamping(t *testing.T) {
 	var hitCapDrop, hitPairedAdmit, hitExpiredEvict, hitFutureClamp int
-	rapid.Check(t, func(rt *rapid.T) {
+	runRapidCheck(t, func(rt *rapid.T) {
 		st := newRecordingElectionStore()
 		rs := newStateOwnerRecordStore()
 		host := newBoundaryDRHost("hub-self", "inst-self", st, rs)
@@ -498,9 +529,125 @@ func TestRapidMeshRecordCapacityAndClockClamping(t *testing.T) {
 	}
 }
 
+// TestRapidLeftGroupPrunesStalePendingBeforeSelfPromotion interleaves a failed
+// remote election with sender unpair/credential rotation and the removal of the
+// last peer, asserting the self-promotion term stays bounded by the committed
+// term instead of a stale (possibly MaxInt64) sender proposal.
+func TestRapidLeftGroupPrunesStalePendingBeforeSelfPromotion(t *testing.T) {
+	var queued, unpairSenderFirst, rotateSender, nearMax, selfPromoted int
+	runRapidCheck(t, func(rt *rapid.T) {
+		const self = "hub-a"
+		st := newRecordingElectionStore()
+		baseTerm := int64(rapid.IntRange(1, 200).Draw(rt, "base_term"))
+		st.group = Group{Center: "hub-b", Term: baseTerm}
+		host := newBoundaryDRHost(self, "inst-a", st, newStateOwnerRecordStore())
+		p := NewPeer(host, &TunnelState{}, nil)
+		p.StartState(t.Context())
+		p.SetRunningGroup(true, Group{Center: "hub-b", Term: baseTerm})
+
+		linkFor := func(id, cred string) (*Link, context.CancelCauseFunc) {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			l := &Link{
+				H:          p,
+				HubID:      id,
+				Credential: cred,
+				Ctx:        ctx,
+				Cancel:     cancel,
+				Out:        make(chan peerOut, 16),
+			}
+			p.SetPeerAndLink(db.Peer{HubID: id, Name: id, CredentialID: cred, Token: "tok-" + cred}, l)
+			return l, cancel
+		}
+		linkB, cancelB := linkFor("hub-b", "cred-b")
+		_, cancelC := linkFor("hub-c", "cred-c")
+		defer cancelB(nil)
+		defer cancelC(nil)
+		p.SetCommittedPeers(map[string]string{"hub-b": "cred-b", "hub-c": "cred-c"})
+
+		pendingTerm := rapid.OneOf(
+			rapid.Int64Range(baseTerm+1, baseTerm+500),
+			rapid.Int64Range(math.MaxInt64-64, math.MaxInt64),
+		).Draw(rt, "pending_term")
+		if pendingTerm >= math.MaxInt64-64 {
+			nearMax++
+		}
+
+		st.mu.Lock()
+		st.saveGroupErr = errors.New("temporary group outage")
+		st.mu.Unlock()
+		if changed := p.AdoptPeerGroup(linkB, Group{Center: "hub-x", Term: pendingTerm}, "b gossip"); changed {
+			rt.Fatal("queued remote proposal must not install during outage")
+		}
+		if p.pendingPeer != "hub-b" || p.pendingGroup.Term != pendingTerm {
+			rt.Fatalf("pending proposal not bound to hub-b: %+v peer=%q", p.pendingGroup, p.pendingPeer)
+		}
+		queued++
+
+		rotate := rapid.Bool().Draw(rt, "rotate_credential")
+		if rotate {
+			rotateSender++
+			p.SetPeer(db.Peer{HubID: "hub-b", Name: "B", CredentialID: "cred-b2", Token: "tok-b2"})
+			p.mu.Lock()
+			p.committedPeers["hub-b"] = "cred-b2"
+			p.mu.Unlock()
+			removed, err := p.UnpairPeer(t.Context(), "hub-c", false)
+			if err != nil || !removed {
+				rt.Fatalf("UnpairPeer(hub-c) = (%t, %v), want (true, nil)", removed, err)
+			}
+		} else {
+			unpairSenderFirst++
+			removed, err := p.UnpairPeer(t.Context(), "hub-b", false)
+			if err != nil || !removed {
+				rt.Fatalf("UnpairPeer(hub-b) = (%t, %v), want (true, nil)", removed, err)
+			}
+		}
+
+		// Another peer remains, so the hub stays remote and no promotion runs yet.
+		if got := p.Group(); got != (Group{Center: "hub-b", Term: baseTerm}) {
+			rt.Fatalf("group changed before last peer removal: %+v, want {hub-b %d}", got, baseTerm)
+		}
+
+		lastPeer := "hub-c"
+		if rotate {
+			lastPeer = "hub-b"
+		}
+		removed, err := p.UnpairPeer(t.Context(), lastPeer, false)
+		if err != nil || !removed {
+			rt.Fatalf("UnpairPeer(%s) = (%t, %v), want (true, nil)", lastPeer, removed, err)
+		}
+
+		got := p.Group()
+		if got.Center != self {
+			rt.Fatalf("self promotion failed after last peer removal: %+v", got)
+		}
+		if want := baseTerm + 1; got.Term != want {
+			rt.Fatalf("self-promotion term = %d, want %d (stale pending term %d must be pruned)",
+				got.Term, want, pendingTerm)
+		}
+		if p.pendingGroup.Center != "" {
+			rt.Fatalf("stale pending copied into promotion: %+v", p.pendingGroup)
+		}
+		selfPromoted++
+
+		// Recover persistence and flush the local promotion without replaying the stale term.
+		st.mu.Lock()
+		st.saveGroupErr = nil
+		st.mu.Unlock()
+		p.RetryGroup()
+		if durable := st.group; durable != (Group{Center: self, Term: baseTerm + 1}) {
+			rt.Fatalf("durable group = %+v, want {hub-a %d}", durable, baseTerm+1)
+		}
+	})
+
+	if queued == 0 || unpairSenderFirst == 0 || rotateSender == 0 || nearMax == 0 || selfPromoted == 0 {
+		t.Fatalf("left-group stale pending coverage incomplete: queued=%d unpairFirst=%d rotated=%d nearMax=%d promoted=%d",
+			queued, unpairSenderFirst, rotateSender, nearMax, selfPromoted)
+	}
+}
+
 func TestRapidVoiceMergeAndStatusBoundaries(t *testing.T) {
 	var hitReplaced, hitAppended, hitMismatch, hitDupSkipped, hitAuthBlocked, hit503Blocked, hit503Fallback int
-	rapid.Check(t, func(rt *rapid.T) {
+	runRapidCheck(t, func(rt *rapid.T) {
 		nPrimary := rapid.IntRange(0, 6).Draw(rt, "n_primary")
 		primary := make([]json.RawMessage, 0, nPrimary)
 		nonVoiceCount := 0
