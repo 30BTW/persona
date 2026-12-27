@@ -10,6 +10,7 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -228,15 +229,16 @@ func allDirectTools() []tool {
 }
 
 func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		trimmed = json.RawMessage(`{}`)
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
 		return fmt.Errorf("%w: invalid arguments: %v", errInvalidArgument, err)
 	}
-	if dec.More() {
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return fmt.Errorf("%w: invalid arguments: trailing JSON value", errInvalidArgument)
 	}
 	return nil
@@ -1019,13 +1021,28 @@ func formatScreenshotCapture(dev deviceEntry, obs screenObserveResponse, dataDir
 		writeVisibleTextSample(&b, obs.VisibleTexts)
 		return b.String(), nil
 	}
-	rawBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(obs.Screenshot.DataBase64))
+	b64 := strings.TrimSpace(obs.Screenshot.DataBase64)
+	maxB64 := base64.StdEncoding.EncodedLen(hubVisionMaxImageBytes) + 4
+	if len(b64) > maxB64 {
+		return "", fmt.Errorf("screenshot exceeds %d byte cap", hubVisionMaxImageBytes)
+	}
+	rawBytes, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {
 		return "", fmt.Errorf("failed to decode screenshot base64: %w", err)
+	}
+	if len(rawBytes) > hubVisionMaxImageBytes {
+		return "", fmt.Errorf("decoded screenshot %d bytes exceeds %d byte cap", len(rawBytes), hubVisionMaxImageBytes)
 	}
 	saveDir, err := screenshotSaveDir(dataDir)
 	if err != nil {
 		return "", err
+	}
+	if fi, lerr := os.Lstat(saveDir); lerr == nil {
+		if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+			return "", errors.New("screenshot save directory is invalid")
+		}
+	} else if !errors.Is(lerr, os.ErrNotExist) {
+		return "", lerr
 	}
 	if err := os.MkdirAll(saveDir, 0700); err != nil {
 		return "", err
@@ -1036,7 +1053,7 @@ func formatScreenshotCapture(dev deviceEntry, obs screenObserveResponse, dataDir
 	}
 	fileName := fmt.Sprintf("phone-%s-%s%s", time.Now().UTC().Format("20060102-150405"), randomHex(3), extName)
 	outPath := filepath.Join(saveDir, fileName)
-	if err := os.WriteFile(outPath, rawBytes, 0600); err != nil {
+	if err := writePrivateFileAtomic(saveDir, outPath, rawBytes); err != nil {
 		return "", err
 	}
 	pruneOldScreenshots(saveDir, 20)
@@ -1067,7 +1084,35 @@ func writeVisibleTextSample(b *strings.Builder, texts []string) {
 	fmt.Fprintf(b, "Visible texts (sample): %s\n", strings.Join(preview, " | "))
 }
 
+func writePrivateFileAtomic(dir, dst string, data []byte) error {
+	f, err := os.CreateTemp(dir, ".shot-*")
+	if err != nil {
+		return err
+	}
+	tmpName := f.Name()
+	defer os.Remove(tmpName)
+	if err := f.Chmod(0600); err != nil {
+		f.Close()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, dst)
+}
+
 func analyzeScreenshotLuma(data []byte) (nonBlackPct float64, avgLuma float64, ok bool) {
+	if len(data) == 0 || len(data) > hubVisionMaxImageBytes {
+		return 0, 0, false
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > visualMaxDecodedEdge || cfg.Height > visualMaxDecodedEdge {
+		return 0, 0, false
+	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return 0, 0, false
