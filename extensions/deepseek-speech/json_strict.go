@@ -196,7 +196,9 @@ func checkKnownSpelling(raw []byte, known map[string]struct{}) error {
 	}
 }
 
-// decodeSpeakRequest enforces this endpoint's exact two-key schema.
+// decodeSpeakRequest enforces this endpoint's exact three-key schema. The
+// optional lang matches wire.SpeechSpeakParams; the provider ignores it, but
+// its JSON type is still validated.
 func decodeSpeakRequest(raw []byte) (speakRequest, error) {
 	var req speakRequest
 	if err := checkStrictObject(raw, maxSpeakBodyBytes); err != nil {
@@ -206,7 +208,7 @@ func decodeSpeakRequest(raw []byte) (speakRequest, error) {
 	if err := json.Unmarshal(raw, &keys); err != nil {
 		return req, errStrictJSON
 	}
-	allowed := map[string]struct{}{"text": {}, "voice": {}}
+	allowed := map[string]struct{}{"text": {}, "voice": {}, "lang": {}}
 	for key := range keys {
 		if _, ok := allowed[key]; !ok {
 			return req, errStrictJSON

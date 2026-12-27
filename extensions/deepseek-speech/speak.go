@@ -31,6 +31,7 @@ var errAudioLimit = errors.New("audio response exceeded the byte limit")
 type speakRequest struct {
 	Text  string `json:"text"`
 	Voice string `json:"voice,omitempty"`
+	Lang  string `json:"lang,omitempty"`
 }
 
 func (pl *Plugin) speechCaller(w http.ResponseWriter, r *http.Request) bool {
@@ -69,12 +70,12 @@ func (pl *Plugin) serveSpeak(w http.ResponseWriter, r *http.Request) {
 			speakError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "the request body exceeds 64 KB")
 			return
 		}
-		speakError(w, http.StatusBadRequest, "bad_request", "the body is JSON: {text, voice?}")
+		speakError(w, http.StatusBadRequest, "bad_request", "the body is JSON: {text, voice?, lang?}")
 		return
 	}
 	req, err := decodeSpeakRequest(body)
 	if err != nil {
-		speakError(w, http.StatusBadRequest, "bad_request", "the body is JSON: {text, voice?}")
+		speakError(w, http.StatusBadRequest, "bad_request", "the body is JSON: {text, voice?, lang?}")
 		return
 	}
 

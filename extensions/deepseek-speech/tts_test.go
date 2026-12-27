@@ -265,3 +265,52 @@ func TestSpeakStopsAtAudioByteLimit(t *testing.T) {
 		t.Fatalf("audio beyond the byte limit was forwarded: %d bytes", rec.Body.Len())
 	}
 }
+
+func TestSpeakAcceptsLangField(t *testing.T) {
+	origURL := deepSeekTTSURL
+	t.Cleanup(func() { deepSeekTTSURL = origURL })
+
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "audio/pcm")
+		_, _ = w.Write([]byte{1, 2, 3, 4})
+	}))
+	defer srv.Close()
+	deepSeekTTSURL = srv.URL + "/v1/tools/tts"
+
+	pl := newPlugin(settingsForm{}, "sk-test-key", "en", nil)
+	h := pl.Handler()
+
+	for _, body := range []string{
+		`{"text":"hello","lang":"zh-Hans"}`,
+		`{"text":"hello","voice":"tide","lang":"en"}`,
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/speech/deepseek/speak",
+			bytes.NewBufferString(body)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("body %s: status=%d body=%s, want 200", body, rec.Code, rec.Body.String())
+		}
+		if rec.Header().Get("Content-Type") != "audio/pcm" || rec.Body.Len() != 4 {
+			t.Fatalf("body %s: unexpected audio response %d bytes", body, rec.Body.Len())
+		}
+	}
+
+	before := hits
+	for _, body := range []string{
+		`{"text":"hello","Lang":"zh"}`,
+		`{"text":"hello","lang":123}`,
+		`{"text":"hello","extra":1}`,
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/speech/deepseek/speak",
+			bytes.NewBufferString(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("body %s: status=%d body=%s, want 400", body, rec.Code, rec.Body.String())
+		}
+	}
+	if hits != before {
+		t.Fatalf("upstream called %d time(s) for rejected bodies", hits-before)
+	}
+}
