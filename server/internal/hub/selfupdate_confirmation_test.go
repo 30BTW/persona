@@ -137,7 +137,7 @@ func TestClientCompatibilityConfirmationScope(t *testing.T) {
 		}
 		token = view.ConfirmClientCompat
 	}
-	updater.clientConfirmation.expires = time.Now().Add(-time.Second)
+	updater.clientConfirmation.Token(time.Now().Add(15*time.Minute), func() string { return "asked when the first was over" })
 	stale()
 	server.apps.byCred["second"] = server.apps.byCred["tablet"]
 	check()

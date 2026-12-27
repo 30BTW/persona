@@ -14,7 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 	"github.com/nwverse/persona/server/internal/update"
-	installupgrade "github.com/nwverse/persona/server/internal/upgrade"
 )
 
 // begin starts an update the user asked for; now skips waiting for idle ("Update now" in the second confirmation).
@@ -50,7 +49,7 @@ func (u *updater) beginTarget(ctx context.Context, now bool, target, token strin
 		u.mu.Unlock()
 		return i18n.Err("hub-selfupdate.err_development_recovery")
 	}
-	var approval *clientConfirmation
+	var approval *updateprogram.Approval
 	if token != "" || u.candidateBlockedLocked(u.release) {
 		if token == "" || token != u.confirmationTokenLocked() {
 			u.mu.Unlock()
@@ -103,7 +102,7 @@ func (u *updater) beginTarget(ctx context.Context, now bool, target, token strin
 			u.mu.Unlock()
 			return errUpgradePreflight
 		}
-		approval.token = ""
+		approval.Spend()
 	}
 	u.running = true
 	u.nowBy = upgradeRequester{}
@@ -118,7 +117,7 @@ func (u *updater) beginTarget(ctx context.Context, now bool, target, token strin
 	u.setLocked(state, "", "")
 	u.now = now
 	u.mu.Unlock()
-	go u.installCandidate(ctx, false, r, approval)
+	go updateprogram.Install(ctx, u.installDeps(), r, false, approval)
 	return nil
 }
 
@@ -135,7 +134,7 @@ func (u *updater) installLatestDevelopment(ctx, resolveCtx context.Context) {
 		u.release, u.blocked, u.lastCheck = r, nil, time.Now()
 		if u.candidateNewer(r) {
 			u.mu.Unlock()
-			u.installCandidate(ctx, false, r, nil)
+			updateprogram.Install(ctx, u.installDeps(), r, false, nil)
 			return
 		}
 		u.setLocked("idle", "", "")
@@ -166,245 +165,91 @@ func (u *updater) install(ctx context.Context, auto bool) {
 		u.reserveDevelopmentLocked(ctx)
 	}
 	u.mu.Unlock()
-	u.installCandidate(ctx, auto, r, nil)
+	updateprogram.Install(ctx, u.installDeps(), r, auto, nil)
 }
 
-func (u *updater) installCandidate(parent context.Context, auto bool, candidate *update.Published, approval *clientConfirmation) {
-	ctx := parent
+// installDeps is what one update needs from the updater and the running hub.
+func (u *updater) installDeps() updateprogram.InstallDeps {
+	return updateprogram.InstallDeps{
+		Prepare: u.prepareDeps(), Switch: u.switchDeps, Version: u.h.version, Lang: u.h.userLang,
+		SigningConfig: u.nodeSigningConfigPath(), IdleEvery: u.idleEvery, MaxWait: u.manualIdle,
+		Cancellable: func(parent context.Context) context.Context {
+			u.mu.Lock()
+			defer u.mu.Unlock()
+			if u.attempt != nil {
+				return u.attempt.ctx
+			}
+			return parent
+		},
+		Built: func(r *update.Published) { u.mu.Lock(); u.release = r; u.mu.Unlock() },
+		Judge: u.judgePreflight,
+		ShowBusy: func(shown []busyItem) (now, autoOn bool) {
+			u.mu.Lock()
+			defer u.mu.Unlock()
+			u.busy = shown
+			return u.now, u.autoLocked()
+		},
+		AutoOn: func() bool { u.mu.Lock(); defer u.mu.Unlock(); return u.autoLocked() },
+		Status: u.setState, Failed: u.installFailed,
+		Admit: u.admitUpdate, Check: u.candidatePreflight, Busy: u.h.updateBusy, RefusalBusy: u.h.idleRefusalBusy, Backup: u.backupDevelopment,
+		CheckIdle: func() error {
+			if u.forceRequested() {
+				return nil
+			}
+			return u.h.verifyIdleRoster(false)
+		},
+	}
+}
+
+// judgePreflight records what the check before a switch found. When approval does not allow that, the update ends in
+// the same hold of the lock and its release is offered again.
+func (u *updater) judgePreflight(ctx context.Context, r *update.Published, found preflightResult, approval *updateprogram.Approval, auto bool) (proto.HubUpgradeRisk, bool) {
 	u.mu.Lock()
-	if u.attempt != nil {
-		ctx = u.attempt.ctx
+	selection := r
+	if updateprogram.SameCandidate(u.release, r) {
+		selection = u.release
+	}
+	risk := u.setPreflightLocked(selection, found)
+	if approval.Allows(risk, u.clientConfirmation, auto) {
+		u.mu.Unlock()
+		return risk, false
+	}
+	if r.Development == nil {
+		u.removeDownloads(u.stagedDir(r.Manifest.Build))
+	}
+	u.release = selection
+	u.finishDevelopmentLocked()
+	u.running, u.now, u.busy, u.nowBy = false, false, nil, upgradeRequester{}
+	u.setLocked("available", "", "")
+	u.mu.Unlock()
+	u.broadcastStatus()
+	if auto {
+		u.noteHeld(ctx)
+	}
+	return risk, true
+}
+
+func (u *updater) installFailed(ctx context.Context, r *update.Published, record updateRecord, err error, retained bool) {
+	u.mu.Lock()
+	// Finish this attempt's history before a phone sees the failure or starts another install.
+	// A failed snapshot still needs its real error and recovery instructions.
+	if u.attempt != nil && u.attempt.cancelling && !retained && (u.state != "backing_up" || errors.Is(err, context.Canceled)) {
+		u.recordCancelledLocked(ctx, record)
+	} else {
+		u.recordLocked(ctx, record)
+		u.setLocked("failed", "", record.Reason)
+	}
+	u.finishDevelopmentLocked()
+	u.running, u.now = false, false
+	u.busy = nil
+	if r.Development != nil && (r.Development.BackupID != "" || u.release != nil && u.release.Source != "") {
+		u.release = nil
+		if u.clientConfirmation != nil {
+			u.setPreflightLocked(nil, preflightResult{})
+		}
 	}
 	u.mu.Unlock()
-	selected := updateprogram.NewSelection(candidate) // checks and views can retain the original immutable candidate
-	r := selected.Release()
-	started := time.Now()
-	// What this update downloads goes under staged. Once it fails nothing reads that again (another try downloads
-	// afresh), so it goes before another install can start.
-	staged := u.stagedDir(r.Manifest.Build)
-	var backup *update.DevelopmentBackup
-	var cutover installupgrade.CutoverPlan
-	var pendingRecovery, unrestored bool // what an earlier or this update leaves to recovery
-
-	fail := func(err error) {
-		u.removeDevelopmentBuild(r)
-		recoveryRetained := pendingRecovery || unrestored || u.adoptionUnresolved()
-		if !recoveryRetained {
-			u.removeDownloads(staged)
-		}
-		why := i18n.Localize(err, u.h.userLang())
-		if recoveryRetained && !pendingRecovery {
-			why += "; " + su(u.h.userLang(), "err_development_recovery")
-		}
-		u.mu.Lock()
-		// Finish this attempt's history before a phone sees the failure or starts another install.
-		record := updateRecord{FromVersion: u.h.version, ToVersion: r.Manifest.Version, ToBuild: r.Manifest.Build,
-			Started: started, Ended: time.Now(), Result: "failed", Reason: why, Auto: auto, Source: update.Pending{Development: r.Development}.HistorySource(), Commit: r.Manifest.Commit, Backup: backup}
-		// A failed snapshot still needs its real error and recovery instructions.
-		if u.attempt != nil && u.attempt.cancelling && !recoveryRetained && (u.state != "backing_up" || errors.Is(err, context.Canceled)) {
-			u.recordCancelledLocked(parent, record)
-		} else {
-			u.recordLocked(parent, record)
-			u.setLocked("failed", "", why)
-		}
-		u.finishDevelopmentLocked()
-		u.running, u.now = false, false
-		u.busy = nil
-		if r.Development != nil && (r.Development.BackupID != "" || u.release != nil && u.release.Source != "") {
-			u.release = nil
-			if u.clientConfirmation != nil {
-				u.setPreflightLocked(nil, preflightResult{})
-			}
-		}
-		u.mu.Unlock()
-		u.broadcastStatus()
-		u.h.logf("update to %s: %v", r.Manifest.Version, err)
-	}
-	if pendingRecovery = update.HasPendingRecovery(u.dir); pendingRecovery {
-		fail(errUpgradeRecovery)
-		return
-	}
-	artifacts, err := updateprogram.Prepare(ctx, selected, updateprogram.PolicyFor(selected), auto, u.prepareDeps())
-	if err != nil {
-		fail(err)
-		return
-	}
-	m := r.Manifest
-	bin, programs, nodes, preflightProgram := artifacts.Files()
-	if r.Development != nil {
-		u.mu.Lock()
-		u.release = r
-		u.mu.Unlock()
-	}
-	preflight := func() bool {
-		result := u.candidatePreflight(ctx, r, preflightProgram)
-		if err := ctx.Err(); err != nil {
-			fail(err)
-			return false
-		}
-		u.mu.Lock()
-		selection := r
-		if updateprogram.SameCandidate(u.release, r) {
-			selection = u.release
-		}
-		risk := u.setPreflightLocked(selection, result)
-		if risk == proto.HubUpgradeRiskClientCompatWarning && (auto || approval == nil || approval != u.clientConfirmation) {
-			if r.Development == nil {
-				u.removeDownloads(staged)
-			}
-			u.release = selection
-			u.finishDevelopmentLocked()
-			u.running, u.now, u.busy, u.nowBy = false, false, nil, upgradeRequester{}
-			u.setLocked("available", "", "")
-			u.mu.Unlock()
-			u.broadcastStatus()
-			if auto {
-				u.noteHeld(parent)
-			}
-			return false
-		}
-		u.mu.Unlock()
-		if risk == proto.HubUpgradeRiskHardBlock {
-			err := errUpgradePreflight
-			if result.Bridge() != nil {
-				err = installupgrade.BridgeMessage(*result.Bridge())
-			} else if result.Problem() != "" {
-				err = i18n.Err("hub-selfupdate." + result.Problem())
-			}
-			fail(err)
-			return false
-		}
-		// Only this live check can authorize the next switch. Repeat it after
-		// waiting for idle, a busy retry or a development backup.
-		cutover = result.Plan()
-		return true
-	}
-	// Wait until nothing the restart would interrupt is going on (or the user said "Update now"). If the edge's
-	// last-moment idle recheck reports busy before releasing this slot, restore the binaries and return to this wait
-	// under the same limits (auto off, manualIdle ceiling).
-	waitStarted := time.Now()
-	firstWait, signed, retryBusy := true, false, false
-	var idleRefusal error
-	for {
-		for {
-			if err := ctx.Err(); err != nil {
-				fail(err)
-				return
-			}
-			busy := u.h.updateBusy()
-			shown := busy
-			if idleRefusal != nil {
-				shown = updateprogram.MergeBusyItems(shown, u.h.idleRefusalBusy(idleRefusal, busy))
-			}
-			u.mu.Lock()
-			u.busy = shown
-			now, autoOn := u.now, u.autoLocked()
-			u.mu.Unlock()
-			// Only restart interruptions decide whether the wait can end. A planned-switch refusal remains on
-			// display while the next native check runs, without preventing that check.
-			if now || (len(busy) == 0 && !retryBusy) {
-				break
-			}
-			retryBusy = false
-			if firstWait {
-				firstWait = false
-				if r.Development != nil && !preflight() {
-					return
-				}
-			}
-			if auto && !autoOn {
-				fail(errUpdateAgain)
-				return
-			}
-			// One ceiling for automatic and manual updates: past it, give up this round with the busy notice instead of
-			// waiting forever. The next check tries again.
-			if time.Since(waitStarted) > u.manualIdle {
-				fail(updateprogram.WaitEnded(shown, errUpdateBusy))
-				return
-			}
-			u.set("waiting_idle", "", "")
-			select {
-			case <-ctx.Done():
-				fail(ctx.Err())
-				return
-			case <-time.After(u.idleEvery):
-			}
-		}
-		firstWait = false
-		target, err := u.target()
-		if err != nil {
-			fail(err)
-			return
-		}
-		if err := u.unreplacedCandidate(r); err != nil { // a service pointed at a program meanwhile
-			fail(err)
-			return
-		}
-		if err := u.admitUpdate(); err != nil {
-			fail(err)
-			return
-		}
-		if r.Development == nil && !signed {
-			if err := updateprogram.SignReleaseDarwin(ctx, u.nodeSigningConfigPath(), target, bin, programs, nodes, m); err != nil {
-				fail(err)
-				return
-			}
-			signed = true
-		}
-		if !preflight() {
-			return
-		}
-		if r.Development != nil && cutover.Empty() && backup == nil {
-			u.mu.Lock()
-			enabled := u.autoLocked()
-			u.mu.Unlock()
-			if auto && !enabled {
-				fail(errUpdateAgain)
-				return
-			}
-			if backup, err = u.backupDevelopment(parent, r, target); err != nil {
-				fail(err)
-				return
-			}
-			if !preflight() {
-				return
-			}
-		}
-		if r.Development != nil || len(m.HubPreflight) != 0 || m.MinAppBuild > proto.MinAppBuild || m.MinClientProtocol > 0 {
-			if err := u.admitUpdate(); err != nil {
-				fail(err)
-				return
-			}
-		}
-		// Don't replace files or close writer admission on display-only
-		// evidence. This first pass never reserves the nodes.
-		if !u.forceRequested() {
-			if err := u.h.verifyIdleRoster(false); err != nil {
-				idleRefusal = err
-				retryBusy = true
-				continue
-			}
-		}
-		if idleRefusal != nil {
-			// The fleet is quiet again: drop the projected refusal before the switch proceeds.
-			idleRefusal = nil
-			u.mu.Lock()
-			u.busy = nil
-			u.mu.Unlock()
-		}
-		txn := updateprogram.NewSwitch(u.switchDeps(started, auto), updateprogram.PlanSwitch(artifacts, target, cutover, backup))
-		waitAgain, err := txn.Run(parent)
-		if waitAgain {
-			// Cancelling ended with the switch: from here on only the wait's own limits stop this update.
-			ctx, idleRefusal, retryBusy = parent, err, true
-			continue
-		}
-		if err != nil {
-			pendingRecovery, unrestored = txn.Retained()
-			fail(err)
-		}
-		return
-	}
+	u.broadcastStatus()
 }
 
 // switchDeps is what a switch needs from the updater and the running hub.
@@ -732,7 +577,7 @@ func (u *updater) beginDevelopmentRestore(ctx context.Context, id string) error 
 	u.opGen++
 	u.reserveDevelopmentLocked(ctx)
 	u.setLocked("applying_backup", "", "")
-	go u.installCandidate(ctx, false, r, nil)
+	go updateprogram.Install(ctx, u.installDeps(), r, false, nil)
 	return nil
 }
 

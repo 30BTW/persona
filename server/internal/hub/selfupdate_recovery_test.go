@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/hub/updateprogram"
 	"github.com/nwverse/persona/server/internal/hub/updateprogram/upgradetest"
 	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -317,8 +318,7 @@ func TestDevelopmentFailedRestoreRetainsRecovery(t *testing.T) {
 	u.exec = func(string) error { t.Fatal("executed after failed restore"); return nil }
 	u.rollback(p, "fixture: missing preimage")
 	// A refused retry of the same build also must not delete retained staging.
-	u.installCandidate(context.Background(), false, &update.Published{
-		Manifest: &update.Manifest{Build: p.ToBuild}, Development: p.Development}, nil)
+	updateprogram.Install(context.Background(), u.installDeps(), &update.Published{Manifest: &update.Manifest{Build: p.ToBuild}, Development: p.Development}, false, nil)
 	// A normal startup must not discard material retained by a failed restore.
 	u.pruneDownloads(0)
 	for _, path := range []string{update.PendingPath(u.dir), update.DevelopmentAdoptionPath(u.dir), artifact} {
@@ -363,7 +363,7 @@ func installWhilePausing(t *testing.T, u *updater, r *update.Published, act func
 	t.Helper()
 	quiesce, done := &u.h.quiesce, make(chan struct{})
 	requireThat(t, quiesce.begin(), "writes were paused before the switch")
-	go func() { defer close(done); u.installCandidate(context.Background(), false, r, nil) }()
+	go func() { defer close(done); updateprogram.Install(context.Background(), u.installDeps(), r, false, nil) }()
 	waitForUpdate(t, u, "the writers to pause", func() bool { quiesce.mu.Lock(); defer quiesce.mu.Unlock(); return quiesce.paused })
 	act()
 	quiesce.end()
@@ -395,7 +395,7 @@ func TestInstallGoesBackWhenTheRestartFails(t *testing.T) {
 	}
 	r, err := h.upd.check(t.Context())
 	requireNoError(t, err)
-	h.upd.installCandidate(t.Context(), false, r, nil)
+	updateprogram.Install(t.Context(), h.upd.installDeps(), r, false, nil)
 	requireRunningVersionKept(t, h.upd, target, "fixture: cannot run it")
 }
 
@@ -424,7 +424,7 @@ func TestInstallGivesUpOnAWriteThatNeverEnds(t *testing.T) {
 		requireThat(t, h.quiesce.begin(), "writes were paused before the switch")
 		h.upd.running, h.upd.now = true, true
 		started := time.Now()
-		h.upd.installCandidate(t.Context(), false, r, nil)
+		updateprogram.Install(t.Context(), h.upd.installDeps(), r, false, nil)
 		requireThat(t, time.Since(started) == developmentQuiesceWait, "gave up after %v, want %v", time.Since(started), developmentQuiesceWait)
 		h.quiesce.end()
 	})
@@ -436,7 +436,7 @@ func TestInstallRemovesABuildItCannotUse(t *testing.T) {
 	h, _, _, _ := updatingHub(t, newPublisher(t, "unused", 202611021700), "release")
 	r := savedVersion(t, h, update.MachineToolsBackupPolicyVersion)
 	h.upd.target = func() (string, error) { return "", errors.New("fixture: no program") }
-	h.upd.installCandidate(t.Context(), false, r, nil)
+	updateprogram.Install(t.Context(), h.upd.installDeps(), r, false, nil)
 	left, err := os.ReadDir(filepath.Join(h.upd.dir, "development"))
 	requireThat(t, err == nil && len(left) == 0 && strings.Contains(h.upd.view().Error, "fixture: no program"), "left %v, %v after %q", left, err, h.upd.view().Error)
 }
@@ -448,7 +448,7 @@ func TestInstallGoesBackWhenTheWebOverrideCannotMove(t *testing.T) {
 	requireNoError(t, os.MkdirAll(filepath.Dir(web), 0o700))
 	requireNoError(t, os.WriteFile(web, []byte("old web"), 0o600))
 	requireNoError(t, os.MkdirAll(filepath.Join(h.upd.dir, "development", fmt.Sprintf("web-previous-%d", r.Manifest.Build)), 0o700))
-	h.upd.installCandidate(t.Context(), false, r, nil)
+	updateprogram.Install(t.Context(), h.upd.installDeps(), r, false, nil)
 	requireRunningVersionKept(t, h.upd, target, "previous Web recovery directory already exists")
 	page, err := os.ReadFile(web)
 	requireThat(t, err == nil && string(page) == "old web" && len(execs()) == 0, "Web override %q, %v; restarts %v", page, err, execs())
@@ -470,7 +470,7 @@ func TestInstallGoesBackWhenTheToolLayoutCannot(t *testing.T) {
 	current, err := os.ReadFile(record)
 	requireThat(t, err == nil && strings.Contains(string(current), "machine-tools"), "the fixture is not in the current layout: %s, %v", current, err)
 
-	h.upd.installCandidate(t.Context(), false, r, nil)
+	updateprogram.Install(t.Context(), h.upd.installDeps(), r, false, nil)
 	requireRunningVersionKept(t, h.upd, target, "is not a real directory")
 	after, err := os.ReadFile(record)
 	requireThat(t, err == nil && string(after) == string(current) && len(execs()) == 0, "tool layout %s, %v; restarts %v", after, err, execs())
@@ -530,7 +530,7 @@ func TestInstallKeepsARecoveryRecordItCouldNotSync(t *testing.T) {
 	requireNoError(t, os.MkdirAll(u.dir, 0o700))
 	requireNoError(t, os.Chmod(u.dir, 0o300)) // entries can be made, but the directory cannot be opened to sync it
 	t.Cleanup(func() { os.Chmod(u.dir, 0o700) })
-	u.installCandidate(t.Context(), false, r, nil)
+	updateprogram.Install(t.Context(), u.installDeps(), r, false, nil)
 	requireNoError(t, os.Chmod(u.dir, 0o700))
 	requireThat(t, u.view().State == "failed" && strings.Contains(u.view().Error, os.ErrPermission.Error()), "update %+v", u.view())
 	var record update.Pending
@@ -559,7 +559,7 @@ func TestInstallKeepsWritesPausedAfterAFailedRestore(t *testing.T) {
 	}
 	r, err := u.check(t.Context())
 	requireNoError(t, err)
-	u.installCandidate(t.Context(), false, r, nil)
+	updateprogram.Install(t.Context(), u.installDeps(), r, false, nil)
 	requireThat(t, u.view().State == "failed" && strings.Contains(u.view().Error, "fixture: cannot run it"), "update %+v", u.view())
 	requireThat(t, !h.quiesce.begin(), "a hub that could not restore its programs takes writes")
 	var record update.Pending
@@ -596,7 +596,7 @@ func TestDevelopmentCannotBeCancelledAfterGoingBackToWaiting(t *testing.T) {
 	u.running, u.release = true, r
 	u.reserveDevelopmentLocked(context.Background())
 	u.mu.Unlock()
-	go func() { defer close(done); u.installCandidate(context.Background(), false, r, nil) }()
+	go func() { defer close(done); updateprogram.Install(context.Background(), u.installDeps(), r, false, nil) }()
 	waitForUpdate(t, u, "the wait after a busy switch", func() bool { return switches.Load() == 1 && u.view().State == "waiting_idle" })
 	requireThat(t, !u.view().CanCancel && u.requestCancel() != nil, "the retried switch can be cancelled")
 	program, _ := os.ReadFile(target)

@@ -83,9 +83,9 @@ func (u *updater) noteHeld(ctx context.Context) {
 	}
 	if u.candidateRiskLocked(r) == proto.HubUpgradeRiskClientCompatWarning {
 		challenge := u.clientConfirmation
-		notify := challenge != nil && (u.lastClientNotice == nil || !maps.Equal(u.lastClientNotice, challenge.impact))
+		notify := challenge != nil && (u.lastClientNotice == nil || !maps.Equal(u.lastClientNotice, challenge.Impact()))
 		if notify {
-			u.lastClientNotice = challenge.impact
+			u.lastClientNotice = challenge.Impact()
 		}
 		u.mu.Unlock()
 		if notify {
@@ -419,20 +419,10 @@ func (u *updater) checkImage(ctx context.Context) error {
 var errUpgradePreflight = updateprogram.ErrUpgradePreflight
 
 type (
-	preflightResult    = updateprogram.PreflightResult
-	clientImpact       = updateprogram.ClientImpact
-	clientConfirmation = clientConfirmationState
-	upgradeRequester   = updateprogram.Requester
+	preflightResult  = updateprogram.PreflightResult
+	upgradeRequester = updateprogram.Requester
 )
 
-// clientConfirmationState is the root-owned confirmation token book. It mirrors the package's impact set alias.
-type clientConfirmationState struct {
-	impact  map[clientImpact]struct{}
-	token   string
-	expires time.Time
-}
-
-// newPreflightResult builds a check-only result for the root white-box/E2E tests that drive setPreflightLocked.
 func upgradeRequestedBy(ctx context.Context) upgradeRequester {
 	c := requestClientOf(ctx)
 	version, build, _ := strings.Cut(c.Version, "+")
@@ -462,11 +452,7 @@ func (u *updater) confirmationTokenLocked() string {
 	if confirmation == nil || u.updateActiveLocked() || u.candidateRiskLocked(u.release) != proto.HubUpgradeRiskClientCompatWarning {
 		return ""
 	}
-	if confirmation.token == "" || !time.Now().Before(confirmation.expires) {
-		confirmation.token = randomHex(16)
-		confirmation.expires = time.Now().Add(15 * time.Minute)
-	}
-	return confirmation.token
+	return confirmation.Token(time.Now(), func() string { return randomHex(16) })
 }
 
 func (u *updater) setPreflightLocked(r *update.Published, result preflightResult) proto.HubUpgradeRisk {
@@ -490,9 +476,8 @@ func (u *updater) setPreflightLocked(r *update.Published, result preflightResult
 	}
 	u.upgradeFor, u.upgradeProblem, u.upgradeBridge = r, result.Problem(), result.Bridge()
 	u.setUpgradeStatusLocked(id, result.Checks(), nil)
-	if u.upgradeStatus.Risk == proto.HubUpgradeRiskClientCompatWarning &&
-		(!same || u.clientConfirmation == nil || !maps.Equal(u.clientConfirmation.impact, result.Impact())) {
-		u.clientConfirmation = &clientConfirmationState{impact: result.Impact()}
+	if u.upgradeStatus.Risk == proto.HubUpgradeRiskClientCompatWarning && !u.clientConfirmation.Covers(r, result.Impact()) {
+		u.clientConfirmation = updateprogram.NewApproval(r, result.Impact())
 	}
 	u.upgradeStatus.AffectedClients = slices.Clone(result.Clients())
 	for _, app := range result.Clients() {

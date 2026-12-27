@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/hub/updateprogram"
 	"github.com/nwverse/persona/server/internal/update"
 )
 
@@ -100,10 +101,8 @@ func TestReleaseJournalsAllProgramsBeforeReplacingThem(t *testing.T) {
 	}
 	u := h.upd
 	r, err := u.check(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.installCandidate(t.Context(), false, r, nil)
+	requireNoError(t, err)
+	updateprogram.Install(t.Context(), u.installDeps(), r, false, nil)
 	if u.view().State != "failed" || len(execs()) != 0 {
 		t.Fatal("partial replacement was restarted")
 	}
@@ -134,7 +133,7 @@ func TestReleaseRetryPreservesPendingProgramRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			u.installCandidate(t.Context(), false, r, nil)
+			updateprogram.Install(t.Context(), u.installDeps(), r, false, nil)
 			path := update.PendingPath(u.dir)
 			if suffix != "" {
 				if err := os.Rename(path, path+suffix); err != nil {
@@ -146,7 +145,7 @@ func TestReleaseRetryPreservesPendingProgramRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			u.installCandidate(t.Context(), false, r, nil)
+			updateprogram.Install(t.Context(), u.installDeps(), r, false, nil)
 			if len(execs()) != 1 {
 				t.Fatal("retried an unresolved installation")
 			}

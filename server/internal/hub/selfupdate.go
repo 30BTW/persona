@@ -55,10 +55,9 @@ const (
 )
 
 var (
-	errNoUpdate    = i18n.Err("hub-selfupdate.err_no_update")
-	errNotRelease  = updateprogram.ErrNotRelease
-	errUpdateBusy  = i18n.Err("hub-selfupdate.err_busy")
-	errUpdateAgain = i18n.Err("hub-selfupdate.err_auto_off")
+	errNoUpdate   = i18n.Err("hub-selfupdate.err_no_update")
+	errNotRelease = updateprogram.ErrNotRelease
+	errUpdateBusy = updateprogram.ErrUpdateBusy
 )
 
 type updateRecord = updateprogram.HistoryRecord
@@ -164,8 +163,8 @@ type updater struct {
 	upgradeFor          *update.Published       // the selection the checks belong to
 	upgradeBridge       *string                 // nil for ordinary checks, empty for a bridge without a verified version
 	upgradeProblem      string                  // localized key for a declared check that could not run
-	clientConfirmation  *clientConfirmation
-	lastClientNotice    map[clientImpact]struct{}
+	clientConfirmation  *updateprogram.Approval
+	lastClientNotice    updateprogram.ImpactSet
 	controlledBoot      *update.Pending // set by boot before loading config or opening the database
 	cutoverShutdown     atomic.Pointer[update.Pending]
 	requestCutoverStop  context.CancelFunc
