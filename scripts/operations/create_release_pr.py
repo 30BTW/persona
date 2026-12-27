@@ -128,6 +128,37 @@ def gh(arguments, token, repository):
     return subprocess.run(["gh", *arguments], env=environment, capture_output=True, text=True)
 
 
+def _find_existing_release_pr(repository, title, branch, token):
+    # REST keeps release-PR recovery independent of GraphQL's separate rate budget. Both the read and the create
+    # stay within the protected token's existing repository/pull-request permissions.
+    existing = gh(["api", f"repos/{repository}/pulls?state=open&base=main&per_page=100", "--paginate"], token, repository)
+    if existing.returncode:
+        raise ReleasePRError("could not check the existing release PR: " + existing.stderr.strip())
+    # A slash in a server-side head filter can return unrelated PRs, and forks can spoof the branch name.
+    # Only an open, administrator-owned PR from the target repository itself owns this version.
+    pulls = _owned_release_pulls(_load_pull_pages(existing.stdout), repository, branch)
+    if len(pulls) > 1:
+        raise ReleasePRError("more than one open release PR owns " + branch)
+    if not pulls:
+        return None
+    if pulls[0].get("draft") is not False:
+        raise ReleasePRError("the existing release PR is a draft or has unknown draft state")
+    existing_title = pulls[0].get("title")
+    if existing_title != title:
+        raise ReleasePRError("the existing release PR has a different version: " + str(existing_title))
+    return _validate_pr_url(pulls[0].get("html_url"), repository, number=pulls[0]["number"])
+
+
+def _is_already_exists_error(result):
+    combined = f"{result.stderr or ''}\n{result.stdout or ''}"
+    return bool(re.search(r"a pull request already exists", combined, re.I))
+
+
+def _env_int(name, default):
+    raw = os.environ.get(name, "").strip()
+    return int(raw) if raw else default
+
+
 def create(repository, title, branch, body, token, attempts=6, wait=30, sleeper=None):
     if not token:
         raise ReleasePRError("persona-release is missing RELEASE_PR_TOKEN; no release PR or branch was created")
@@ -141,24 +172,9 @@ def create(repository, title, branch, body, token, attempts=6, wait=30, sleeper=
     if not isinstance(title, str) or not title.strip():
         raise ReleasePRError("release PR title is required")
     _validate_branch(branch)
-    # REST keeps release-PR recovery independent of GraphQL's separate rate budget. Both the read and the create
-    # stay within the protected token's existing repository/pull-request permissions.
-    existing = gh(["api", f"repos/{repository}/pulls?state=open&base=main&per_page=100", "--paginate"], token, repository)
-    if existing.returncode:
-        raise ReleasePRError("could not check the existing release PR: " + existing.stderr.strip())
-    # A slash in a server-side head filter can return unrelated PRs, and forks can spoof the branch name.
-    # Only an open, administrator-owned PR from the target repository itself owns this version.
-    pulls = _owned_release_pulls(_load_pull_pages(existing.stdout), repository, branch)
-    if len(pulls) > 1:
-        raise ReleasePRError("more than one open release PR owns " + branch)
-    if pulls:
-        if pulls[0].get("draft") is not False:
-            raise ReleasePRError("the existing release PR is a draft or has unknown draft state")
-        existing_title = pulls[0].get("title")
-        if existing_title != title:
-            raise ReleasePRError("the existing release PR has a different version: " + str(existing_title))
-        html_url = _validate_pr_url(pulls[0].get("html_url"), repository, number=pulls[0]["number"])
-        print(html_url)
+    existing_url = _find_existing_release_pr(repository, title, branch, token)
+    if existing_url is not None:
+        print(existing_url)
         return
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix="persona-release-pr-", delete=False) as stream:
         json.dump({"title": title, "head": branch, "base": "main", "body": body}, stream)
@@ -182,6 +198,12 @@ def create(repository, title, branch, body, token, attempts=6, wait=30, sleeper=
                 html_url = _validate_pr_url(created_data.get("html_url"), repository, number=created_number)
                 print(html_url)
                 return
+            if _is_already_exists_error(created):
+                existing_url = _find_existing_release_pr(repository, title, branch, token)
+                if existing_url is not None:
+                    print(existing_url)
+                    return
+                raise ReleasePRError("release PR creation failed after the bounded retry budget: " + created.stderr.strip())
             transient = re.search(r"was submitted too quickly|secondary rate limit|temporarily blocked|HTTP 50[234]", created.stderr, re.I)
             if not transient or attempt + 1 == attempts:
                 raise ReleasePRError("release PR creation failed after the bounded retry budget: " + created.stderr.strip())
@@ -199,8 +221,8 @@ def main():
     parser.add_argument("--title", required=True)
     parser.add_argument("--branch", required=True)
     parser.add_argument("--body-file", type=Path, required=True)
-    parser.add_argument("--attempts", type=int, default=int(os.environ.get("RELEASE_PR_CREATE_ATTEMPTS", "6")))
-    parser.add_argument("--wait", type=int, default=int(os.environ.get("RELEASE_PR_CREATE_WAIT", "30")))
+    parser.add_argument("--attempts", type=int, default=_env_int("RELEASE_PR_CREATE_ATTEMPTS", 6))
+    parser.add_argument("--wait", type=int, default=_env_int("RELEASE_PR_CREATE_WAIT", 30))
     args = parser.parse_args()
     if args.wait < 0:
         parser.error("retry wait cannot be negative")

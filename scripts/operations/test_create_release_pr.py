@@ -1,8 +1,10 @@
 """Bounded, idempotent release-PR creation."""
 import io
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -262,6 +264,95 @@ class CreateReleasePRTests(unittest.TestCase):
         with patch.object(subject, "gh", side_effect=[listing, denied]):
             with self.assertRaises(subject.ReleasePRError):
                 subject.create("nwverse/persona", "release: v1.0.0-beta.1", "release/1.0.0-beta.1", "body", "token", attempts=5, wait=2, sleeper=lambda _: self.fail("permanent failure was retried"))
+
+    def test_recovers_existing_release_pr_when_retry_hits_422_already_exists_in_stdout(self):
+        initial_listing = subprocess.CompletedProcess([], 0, "[]", "")
+        transient_502 = subprocess.CompletedProcess([], 1, "", "gh: Bad Gateway (HTTP 502)")
+        conflict_422 = subprocess.CompletedProcess(
+            [],
+            1,
+            json.dumps({
+                "message": "Validation Failed",
+                "errors": [{"resource": "PullRequest", "code": "custom", "message": "A pull request already exists for nwverse:release/1.0.0-beta.1"}],
+            }),
+            "gh: Validation Failed (HTTP 422)",
+        )
+        recovered_listing = subprocess.CompletedProcess([], 0, json.dumps([
+            make_pr(number=55, title="release: v1.0.0-beta.1", branch="release/1.0.0-beta.1"),
+        ]), "")
+        waits = []
+        out = io.StringIO()
+        with patch.object(subject, "gh", side_effect=[initial_listing, transient_502, conflict_422, recovered_listing]) as call, redirect_stdout(out):
+            subject.create("nwverse/persona", "release: v1.0.0-beta.1", "release/1.0.0-beta.1", "body", "token", attempts=3, wait=2, sleeper=waits.append)
+            self.assertEqual(call.call_count, 4)
+        self.assertEqual(waits, [2])
+        self.assertEqual(out.getvalue().strip().splitlines()[-1], "https://github.com/nwverse/persona/pull/55")
+
+    def test_recovers_existing_release_pr_on_concurrent_422_without_sleeping(self):
+        initial_listing = subprocess.CompletedProcess([], 0, "[]", "")
+        conflict_422 = subprocess.CompletedProcess([], 1, "", "gh: A pull request already exists for nwverse:release/1.0.0-beta.1 (HTTP 422)")
+        recovered_listing = subprocess.CompletedProcess([], 0, json.dumps([
+            make_pr(number=56, title="release: v1.0.0-beta.1", branch="release/1.0.0-beta.1"),
+        ]), "")
+        out = io.StringIO()
+        with patch.object(subject, "gh", side_effect=[initial_listing, conflict_422, recovered_listing]) as call, redirect_stdout(out):
+            subject.create(
+                "nwverse/persona",
+                "release: v1.0.0-beta.1",
+                "release/1.0.0-beta.1",
+                "body",
+                "token",
+                attempts=3,
+                wait=2,
+                sleeper=lambda _: self.fail("concurrent 422 recovery must not sleep"),
+            )
+            self.assertEqual(call.call_count, 3)
+        self.assertEqual(out.getvalue().strip(), "https://github.com/nwverse/persona/pull/56")
+
+    def test_422_already_exists_stays_fail_closed_for_unowned_or_mismatched_pr(self):
+        initial_listing = subprocess.CompletedProcess([], 0, "[]", "")
+        conflict_422 = subprocess.CompletedProcess([], 1, "", "gh: A pull request already exists for nwverse:release/1.0.0-beta.1 (HTTP 422)")
+        unowned_listing = subprocess.CompletedProcess([], 0, json.dumps([
+            make_pr(number=57, title="release: v1.0.0-beta.1", branch="release/1.0.0-beta.1", login="someone-else"),
+        ]), "")
+        with patch.object(subject, "gh", side_effect=[initial_listing, conflict_422, unowned_listing]):
+            with self.assertRaisesRegex(subject.ReleasePRError, "bounded retry budget"):
+                subject.create("nwverse/persona", "release: v1.0.0-beta.1", "release/1.0.0-beta.1", "body", "token")
+
+        wrong_title_listing = subprocess.CompletedProcess([], 0, json.dumps([
+            make_pr(number=58, title="release: v1.0.0-beta.2", branch="release/1.0.0-beta.1"),
+        ]), "")
+        with patch.object(subject, "gh", side_effect=[initial_listing, conflict_422, wrong_title_listing]):
+            with self.assertRaisesRegex(subject.ReleasePRError, "different version"):
+                subject.create("nwverse/persona", "release: v1.0.0-beta.1", "release/1.0.0-beta.1", "body", "token")
+
+    def test_main_treats_empty_retry_env_vars_as_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            body_file = Path(tmp) / "body.md"
+            body_file.write_text("release notes\n", encoding="utf-8")
+            env = {
+                "RELEASE_PR_CREATE_ATTEMPTS": "",
+                "RELEASE_PR_CREATE_WAIT": "   ",
+                "RELEASE_PR_TOKEN": "tok",
+            }
+            argv = [
+                "create_release_pr.py",
+                "--repository", "nwverse/persona",
+                "--title", "release: v1.0.0-beta.1",
+                "--branch", "release/1.0.0-beta.1",
+                "--body-file", str(body_file),
+            ]
+            with patch.dict(os.environ, env, clear=False), patch.object(sys, "argv", argv), patch.object(subject, "create") as create_mock:
+                subject.main()
+            create_mock.assert_called_once_with(
+                "nwverse/persona",
+                "release: v1.0.0-beta.1",
+                "release/1.0.0-beta.1",
+                "release notes\n",
+                "tok",
+                6,
+                30,
+            )
 
 
 if __name__ == "__main__":
