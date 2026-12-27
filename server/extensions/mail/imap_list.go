@@ -129,8 +129,19 @@ func (s *IMAP) searchUIDs(ctx context.Context, c *imapclient.Client, a *MailAcco
 		if err == nil {
 			return uidSearch{uids: uids}, nil
 		}
-		if ctx.Err() != nil {
-			return uidSearch{}, ctx.Err()
+		// A search that failed because the operation is over must not start a
+		// second TEXT search and report its results. The socket deadline and the
+		// context timer share an instant, so the context may still report no
+		// error when the raw connection already timed out. A tagged NO/BAD from
+		// the server is a protocol refusal, not an abort, and still falls back.
+		if cerr := ctx.Err(); cerr != nil {
+			return uidSearch{}, cerr
+		}
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return uidSearch{}, err
+		}
+		if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+			return uidSearch{}, context.DeadlineExceeded
 		}
 		s.host.Logf("mail: X-GM-RAW search failed, falling back to TEXT search")
 	}

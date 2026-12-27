@@ -699,3 +699,202 @@ func (h *multiAccountOrderHost) closeAll() {
 	}
 	h.wg.Wait()
 }
+
+// scriptedContext reports a chosen deadline and error while otherwise behaving
+// like context.Background. It models the window in which the connection's read
+// deadline has fired but the context timer has not yet been observed.
+type scriptedContext struct {
+	context.Context
+	deadline    time.Time
+	hasDeadline bool
+	err         error
+}
+
+func (c scriptedContext) Deadline() (time.Time, bool) { return c.deadline, c.hasDeadline }
+func (c scriptedContext) Err() error                  { return c.err }
+
+// controlledConn fails every read with readErr and records the deadline the
+// raw connection installed.
+type controlledConn struct {
+	readErr error
+}
+
+func (c *controlledConn) Read([]byte) (int, error)         { return 0, c.readErr }
+func (c *controlledConn) Write(p []byte) (int, error)      { return len(p), nil }
+func (c *controlledConn) Close() error                     { return nil }
+func (c *controlledConn) LocalAddr() net.Addr              { return nil }
+func (c *controlledConn) RemoteAddr() net.Addr             { return nil }
+func (c *controlledConn) SetDeadline(time.Time) error      { return nil }
+func (c *controlledConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *controlledConn) SetWriteDeadline(time.Time) error { return nil }
+
+func TestRawReadLineDeadlineTimeoutNormalized(t *testing.T) {
+	socketTimeout := &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}
+	readLine := func(ctx context.Context) error {
+		c := &controlledConn{readErr: socketTimeout}
+		rc := &rawConn{conn: c, r: bufio.NewReader(c)}
+		_, err := rc.readLine(ctx)
+		return err
+	}
+
+	t.Run("deadline reached before context reports error", func(t *testing.T) {
+		ctx := scriptedContext{Context: context.Background(), deadline: time.Now().Add(-time.Second), hasDeadline: true}
+		err := readLine(ctx)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("readLine err = %v, want context.DeadlineExceeded", err)
+		}
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("readLine kept the socket timeout %v instead of the context error", err)
+		}
+	})
+
+	t.Run("context already ended keeps its error", func(t *testing.T) {
+		ctx := scriptedContext{Context: context.Background(), deadline: time.Now().Add(-time.Second), hasDeadline: true, err: context.Canceled}
+		err := readLine(ctx)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("readLine err = %v, want context.Canceled", err)
+		}
+	})
+
+	t.Run("timeout without context deadline stays a socket timeout", func(t *testing.T) {
+		ctx := scriptedContext{Context: context.Background()}
+		err := readLine(ctx)
+		if !errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("readLine err = %v, want the raw socket timeout", err)
+		}
+	})
+
+	t.Run("timeout before the context deadline stays a socket timeout", func(t *testing.T) {
+		ctx := scriptedContext{Context: context.Background(), deadline: time.Now().Add(time.Hour), hasDeadline: true}
+		err := readLine(ctx)
+		if !errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("readLine err = %v, want the raw socket timeout", err)
+		}
+	})
+}
+
+// newSearchTestClient serves the ordinary IMAP side of a search and counts
+// TEXT search commands. It replies to every command with OK and two UIDs for
+// TEXT searches so a fallback would succeed.
+func newSearchTestClient(t *testing.T, textSearches *atomic.Int32) *imapclient.Client {
+	t.Helper()
+	client, peer := net.Pipe()
+	go func() {
+		defer peer.Close()
+		fmt.Fprint(peer, "* PREAUTH [CAPABILITY IMAP4rev1] ready\r\n")
+		sc := bufio.NewScanner(peer)
+		for sc.Scan() {
+			line := sc.Text()
+			if strings.Contains(line, "UID SEARCH") && strings.Contains(line, "TEXT") {
+				textSearches.Add(1)
+				fmt.Fprint(peer, "* SEARCH 1 2\r\n")
+			}
+			tag, _, _ := strings.Cut(line, " ")
+			fmt.Fprintf(peer, "%s OK done\r\n", tag)
+		}
+	}()
+	c := imapclient.New(client, nil)
+	if err := c.WaitGreeting(); err != nil {
+		t.Fatalf("wait greeting: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+func gmailSearchAccount() *MailAccount {
+	return &MailAccount{
+		ID:           "gmail-search-deadline",
+		Email:        "me@gmail.com",
+		Username:     "me@gmail.com",
+		Password:     "pw",
+		Provider:     ProviderGmail,
+		Auth:         AuthPassword,
+		IMAPHost:     "example.test",
+		IMAPPort:     143,
+		IMAPSecurity: "none",
+	}
+}
+
+func TestSearchUIDsDoesNotFallbackToTextAfterDeadline(t *testing.T) {
+	a := gmailSearchAccount()
+	host := newReaderHost(t, a)
+	host.dialTCP = func(context.Context, *MailAccount, string) (net.Conn, error) {
+		// The raw search socket dies with a deadline-class read error while the
+		// search context itself has not observed its deadline yet.
+		return &controlledConn{readErr: context.DeadlineExceeded}, nil
+	}
+	var textSearches atomic.Int32
+	c := newSearchTestClient(t, &textSearches)
+	s := NewIMAP(host, IMAPLimits{})
+	ctx := scriptedContext{Context: context.Background(), deadline: time.Now().Add(time.Hour), hasDeadline: true}
+
+	_, err := s.searchUIDs(ctx, c, a, "INBOX", 0, "from:alice@example.com", 10, time.Now())
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("searchUIDs err = %v, want context.DeadlineExceeded", err)
+	}
+	if got := textSearches.Load(); got != 0 {
+		t.Fatalf("TEXT search issued %d time(s) after the deadline, want 0", got)
+	}
+}
+
+// startGmailRawServer answers LOGIN/SELECT with OK and the X-GM-RAW search with
+// the given tagged status ("NO ..." or "BAD ...").
+func startGmailRawServer(t *testing.T, searchStatus string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		peer, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer peer.Close()
+		fmt.Fprint(peer, "* OK Gimap ready\r\n")
+		br := bufio.NewReader(peer)
+		for {
+			line, err := br.ReadString('\n')
+			if err != nil {
+				return
+			}
+			tag, cmd, _ := strings.Cut(strings.TrimRight(line, "\r\n"), " ")
+			if strings.HasPrefix(cmd, "UID SEARCH") {
+				fmt.Fprintf(peer, "%s %s\r\n", tag, searchStatus)
+				continue
+			}
+			fmt.Fprintf(peer, "%s OK done\r\n", tag)
+		}
+	}()
+	return ln.Addr().String()
+}
+
+func TestSearchUIDsFallsBackToTextOnServerRefusal(t *testing.T) {
+	for _, status := range []string{"NO [SEARCH] X-GM-RAW not supported", "BAD invalid search"} {
+		t.Run(status, func(t *testing.T) {
+			a := gmailSearchAccount()
+			host := newReaderHost(t, a)
+			rawAddr := startGmailRawServer(t, status)
+			host.dialTCP = func(ctx context.Context, _ *MailAccount, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "tcp", rawAddr)
+			}
+			var textSearches atomic.Int32
+			c := newSearchTestClient(t, &textSearches)
+			s := NewIMAP(host, IMAPLimits{})
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+
+			got, err := s.searchUIDs(ctx, c, a, "INBOX", 0, "from:alice@example.com", 10, time.Now())
+			if err != nil {
+				t.Fatalf("searchUIDs err = %v, want TEXT fallback to succeed", err)
+			}
+			if got := textSearches.Load(); got != 1 {
+				t.Fatalf("TEXT search issued %d time(s), want 1", got)
+			}
+			if len(got.uids) != 2 {
+				t.Fatalf("uids = %v, want the 2 TEXT search UIDs", got.uids)
+			}
+		})
+	}
+}

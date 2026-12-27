@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -163,9 +165,35 @@ func (rc *rawConn) readLine(ctx context.Context) (string, error) {
 			return strings.TrimRight(string(buf), "\r\n"), nil
 		}
 		if !errors.Is(err, bufio.ErrBufferFull) {
-			return "", err
+			return "", normalizeReadError(ctx, err)
 		}
 	}
+}
+
+// normalizeReadError reports a deadline-caused read failure as the context
+// error. The connection read deadline is set from ctx.Deadline(), but the
+// socket timer and the context timer share an instant and are not ordered: the
+// socket can fire first and return a timeout while ctx.Err() is still nil. When
+// the context already ended its error is preserved. A timeout without a context
+// deadline, or before the context deadline, is an ordinary socket timeout and is
+// returned unchanged.
+func normalizeReadError(ctx context.Context, err error) error {
+	if cerr := ctx.Err(); cerr != nil {
+		return cerr
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok || !isConnectionTimeout(err) || time.Now().Before(deadline) {
+		return err
+	}
+	return context.DeadlineExceeded
+}
+
+func isConnectionTimeout(err error) bool {
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	return errors.Is(err, os.ErrDeadlineExceeded)
 }
 
 // command sends one command and returns its untagged response lines, or an
