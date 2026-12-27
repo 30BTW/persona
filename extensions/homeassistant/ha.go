@@ -126,8 +126,11 @@ type ha struct {
 	autoCfg   map[string]string    // automation config id → its config as last read (canonical JSON)
 	scripts   map[string]scriptCfg // a shortcut's script key → its config as last read (shortcuts.go)
 
-	wsMu sync.Mutex
-	wsc  *wsConn // the commands' WebSocket (ws.go)
+	wsMu         sync.Mutex
+	wsc          *wsConn // the commands' WebSocket (ws.go)
+	wsClosed     bool
+	wsDial       *wsDialFlight
+	wsDialCancel context.CancelFunc
 }
 
 // cachedHome is the last states and areas read, however old (false: none yet): for actions.describe, which may not
@@ -186,18 +189,38 @@ func (h *ha) send(ctx context.Context, method, path string, body any) ([]byte, e
 
 const maxHAResponse = 32 << 20
 
+// authRefused reports whether a refused token is currently paused (consuming any one-shot retry flag).
+func (h *ha) authRefused() (error, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	refused := h.lastErr != nil &&
+		(errors.Is(h.lastErr, errUnauthorized) || errors.Is(h.lastErr, errWSAuth)) &&
+		time.Since(h.lastErrAt) < authPause && !h.retry
+	last := h.lastErr
+	h.retry = false
+	return last, refused
+}
+
 // sendTyped is send with the answer's content type.
 func (h *ha) sendTyped(ctx context.Context, method, path string, body any) ([]byte, string, error) {
+	return h.sendTypedLimit(ctx, method, path, body, maxHAResponse)
+}
+
+func (h *ha) sendTypedLimit(ctx context.Context, method, path string, body any, maxBytes int) ([]byte, string, error) {
 	if !h.configured() {
 		return nil, "", errNotConfigured
 	}
-	h.mu.Lock()
-	refused := h.lastErr != nil && errors.Is(h.lastErr, errUnauthorized) && time.Since(h.lastErrAt) < authPause && !h.retry
-	last := h.lastErr
-	h.retry = false
-	h.mu.Unlock()
-	if refused {
+	if last, refused := h.authRefused(); refused {
 		return nil, "", last
+	}
+	if strings.ContainsAny(h.token, "\r\n") {
+		err := &locErr{
+			zh:    fmt.Sprintf("%s。填的令牌看起来不完整（%s）：长期访问令牌是一长串（一百多个字符）、eyJ 开头、中间有两个点；重新复制一次，整段粘贴", errUnauthorized, tokenShape(h.token)),
+			en:    fmt.Sprintf("%s. The token looks incomplete (%s): a long-lived access token is a long string (100+ characters) starting with eyJ with two dots; copy and paste the whole token again", enTexts.errUnauth, tokenShapeEN(h.token)),
+			cause: errUnauthorized,
+		}
+		h.note(err)
+		return nil, "", err
 	}
 	var rd io.Reader
 	if body != nil {
@@ -209,9 +232,10 @@ func (h *ha) sendTyped(ctx context.Context, method, path string, body any) ([]by
 	}
 	req, err := http.NewRequestWithContext(ctx, method, h.base+path, rd)
 	if err != nil {
+		msg := redactText(err.Error(), h.token)
 		return nil, "", &locErr{
-			zh:    fmt.Sprintf("Home Assistant 的地址不对：%v", err),
-			en:    fmt.Sprintf("Invalid Home Assistant address: %v", err),
+			zh:    fmt.Sprintf("Home Assistant 的地址不对：%s", msg),
+			en:    fmt.Sprintf("Invalid Home Assistant address: %s", msg),
 			cause: err,
 		}
 	}
@@ -223,9 +247,10 @@ func (h *ha) sendTyped(ctx context.Context, method, path string, body any) ([]by
 			err = ctx.Err()
 		} else {
 			uerr := unwrapURL(err)
+			umsg := redactText(uerr.Error(), h.token)
 			err = &locErr{
-				zh:    fmt.Sprintf("连不上 Home Assistant（%s）：%v", h.host(), uerr),
-				en:    fmt.Sprintf("Could not reach Home Assistant (%s): %v", h.host(), uerr),
+				zh:    fmt.Sprintf("连不上 Home Assistant（%s）：%s", h.host(), umsg),
+				en:    fmt.Sprintf("Could not reach Home Assistant (%s): %s", h.host(), umsg),
 				cause: uerr,
 			}
 		}
@@ -233,19 +258,23 @@ func (h *ha) sendTyped(ctx context.Context, method, path string, body any) ([]by
 		return nil, "", err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHAResponse+1))
+	if maxBytes <= 0 || maxBytes > maxHAResponse {
+		maxBytes = maxHAResponse
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxBytes)+1))
 	switch {
 	case err != nil:
+		rmsg := redactText(err.Error(), h.token)
 		err = &locErr{
-			zh:    fmt.Sprintf("读 Home Assistant 的回答出错：%v", err),
-			en:    fmt.Sprintf("Failed to read Home Assistant response: %v", err),
+			zh:    fmt.Sprintf("读 Home Assistant 的回答出错：%s", rmsg),
+			en:    fmt.Sprintf("Failed to read Home Assistant response: %s", rmsg),
 			cause: err,
 		}
-	case len(raw) > maxHAResponse:
+	case len(raw) > maxBytes:
 		raw = nil
 		err = &locErr{
-			zh: fmt.Sprintf("Home Assistant 的回答太大（超过 %d MB）", maxHAResponse>>20),
-			en: fmt.Sprintf("Home Assistant response too large (over %d MB)", maxHAResponse>>20),
+			zh: fmt.Sprintf("Home Assistant 的回答太大（超过 %d MB）", maxBytes>>20),
+			en: fmt.Sprintf("Home Assistant response too large (over %d MB)", maxBytes>>20),
 		}
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		where, _, _ := strings.Cut(path, "?")
@@ -272,7 +301,7 @@ func (h *ha) sendTyped(ctx context.Context, method, path string, body any) ([]by
 		if json.Unmarshal(raw, &m) == nil && m.Message != "" {
 			msg = m.Message
 		}
-		short := clip(oneLine(msg), 200)
+		short := clip(oneLine(redactText(msg, h.token)), 200)
 		err = &locErr{
 			zh: fmt.Sprintf("Home Assistant 回了 HTTP %d：%s", resp.StatusCode, short),
 			en: fmt.Sprintf("Home Assistant returned HTTP %d: %s", resp.StatusCode, short),

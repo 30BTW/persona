@@ -233,15 +233,34 @@ func (a *app) remoteTile(hm *home, rm remote, loc *time.Location, t *uiTexts) wi
 		on = a.remoteOn(hm, rm)
 		tile.Control = &wire.RowControl{Kind: "switch", Name: name, On: on, Action: act}
 	}
-	tile.Actions = append(tile.Actions, wire.RowAction{Title: t.remotePowerOn, Icon: "power", Action: *rowDo(rm.on, "press")})
+	usedTitles := map[string]bool{}
+	addAction := func(act wire.RowAction) bool {
+		if act.Title == "" || usedTitles[act.Title] || len(tile.Actions) >= tileActionsMost {
+			return false
+		}
+		usedTitles[act.Title] = true
+		tile.Actions = append(tile.Actions, act)
+		return true
+	}
+	addAction(wire.RowAction{Title: t.remotePowerOn, Icon: "power", Action: *rowDo(rm.on, "press")})
 	if rm.off != "" {
-		tile.Actions = append(tile.Actions, wire.RowAction{Title: t.remotePowerOff, Icon: "power", Action: *rowDo(rm.off, "press")})
+		addAction(wire.RowAction{Title: t.remotePowerOff, Icon: "power", Action: *rowDo(rm.off, "press")})
 	}
 	if on { // the switch is wrong when the device went off another way: correct it without sending (irmarks.go)
-		tile.Actions = append(tile.Actions, wire.RowAction{Title: t.remoteMarkOff, Action: *irMarkAction(rm.on)})
+		addAction(wire.RowAction{Title: t.remoteMarkOff, Action: *irMarkAction(rm.on)})
 	}
-	for _, s := range rm.more[:min(remoteMore, len(rm.more), tileActionsMost-len(tile.Actions))] {
-		tile.Actions = append(tile.Actions, wire.RowAction{Title: clip(buttonWord(hm, s), 20), Action: *rowDo(s.EntityID, "press")})
+	addedMore := 0
+	for _, s := range rm.more {
+		if addedMore >= remoteMore || len(tile.Actions) >= tileActionsMost {
+			break
+		}
+		title := clip(buttonWord(hm, s), 20)
+		if usedTitles[title] {
+			title = clip(shortName(hm, s), 20)
+		}
+		if addAction(wire.RowAction{Title: title, Action: *rowDo(s.EntityID, "press")}) {
+			addedMore++
+		}
 	}
 	return tile
 }

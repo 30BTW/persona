@@ -386,6 +386,30 @@ func draftFrom(values map[string]string) shortcutDraft {
 	return shortcutDraft{name: values["name"], off: list("off"), on: list("on"), press: list("press")}
 }
 
+// limitChoices caps a multichoice field's choices to wire.MultiChoicesMost while keeping any
+// already-selected values in the list so editing an existing shortcut preserves its selections.
+func limitChoices(choices []wire.Choice, selected []string, limit int) []wire.Choice {
+	if len(choices) <= limit {
+		return choices
+	}
+	want := make(map[string]bool, len(selected))
+	for _, s := range selected {
+		want[s] = true
+	}
+	out := make([]wire.Choice, 0, limit)
+	for _, c := range choices {
+		if want[c.Value] && len(out) < limit {
+			out = append(out, c)
+		}
+	}
+	for _, c := range choices {
+		if !want[c.Value] && len(out) < limit {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // shortcutPage is the form: a name, what to turn off, on and which remote buttons to press, 保存 (and 删除 for one
 // that exists). draft is what to show (the shortcut's own unless a save was refused).
 func (a *app) shortcutPage(ctx context.Context, hm *home, reg *Registry, st pageState, draft *shortcutDraft, v *wire.View, t *uiTexts) {
@@ -393,7 +417,7 @@ func (a *app) shortcutPage(ctx context.Context, hm *home, reg *Registry, st page
 	v.RefreshAfter = 0
 	cfg, err := h.scriptConfig(ctx, st.SC, false)
 	if err != nil {
-		v.Sections = []wire.Section{{Items: []wire.Component{{Type: "text", Text: t.errText(err), Style: "secondary"}}}}
+		v.Sections = []wire.Section{{Items: []wire.Component{{Type: "text", Text: clip(t.errText(err), 1900), Style: "secondary"}}}}
 		return
 	}
 	sc, ok := shortcutOf(st.SC, cfg)
@@ -412,12 +436,17 @@ func (a *app) shortcutPage(ctx context.Context, hm *home, reg *Registry, st page
 		d = *draft
 	}
 	devices, buttons := a.shortcutChoices(hm, reg, t)
+	devices = limitChoices(devices, slices.Concat(d.off, d.on), wire.MultiChoicesMost)
+	buttons = limitChoices(buttons, d.press, wire.MultiChoicesMost)
 	// only what is offered (a refused draft may hold more; the hub refuses a field's value outside its choices)
 	asJSON := func(ids []string, choices []wire.Choice) string {
 		kept := []string{}
 		for _, e := range ids {
 			if slices.ContainsFunc(choices, func(c wire.Choice) bool { return c.Value == e }) && !slices.Contains(kept, e) {
-				kept = append(kept, e)
+				candidate := append(kept, e)
+				if b, err := json.Marshal(candidate); err == nil && len(b) <= wire.StringMost {
+					kept = candidate
+				}
 			}
 		}
 		b, _ := json.Marshal(kept)
@@ -670,10 +699,26 @@ func (a *app) shortcutAction(ctx context.Context, r *ext.UIRequest, st pageState
 // redrawSoon asks the apps to draw the page again once a form's answer has taken it back (popRedraw).
 func (a *app) redrawSoon() {
 	a.mu.Lock()
-	rpc := a.rpc
-	a.mu.Unlock()
-	if rpc == nil {
+	rpc, bgCtx := a.rpc, a.bgCtx
+	if rpc == nil || (bgCtx != nil && bgCtx.Err() != nil) {
+		a.mu.Unlock()
 		return
 	}
-	time.AfterFunc(popRedraw, func() { _ = rpc.Invalidate(pageUI) })
+	if a.redrawTimer != nil {
+		a.redrawTimer.Stop()
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(popRedraw, func() {
+		a.mu.Lock()
+		if a.redrawTimer == timer {
+			a.redrawTimer = nil
+		}
+		curRPC, curCtx := a.rpc, a.bgCtx
+		a.mu.Unlock()
+		if curRPC != nil && (curCtx == nil || curCtx.Err() == nil) {
+			_ = curRPC.Invalidate(pageUI)
+		}
+	})
+	a.redrawTimer = timer
+	a.mu.Unlock()
 }

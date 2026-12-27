@@ -130,23 +130,39 @@ func hash(s string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// configID finds an automation's config id from its entity id or the id itself.
+// configID finds an automation's config id from its entity id or the id itself, refusing hidden-area automations.
 func (a *app) configID(ctx context.Context, ref string, fetch bool) (string, string, error) {
 	ref = strings.TrimSpace(ref)
+	var hm *home
+	if fetch {
+		var err error
+		hm, err = a.home(ctx, statesFor)
+		if err != nil {
+			return "", "", err
+		}
+	} else {
+		hm = a.cachedHome()
+	}
 	if !strings.HasPrefix(ref, "automation.") {
 		if !automationIDRE.MatchString(ref) {
 			return "", "", bad("要写自动化的实体 id（automation.xxx）或它的配置 id")
+		}
+		if hm != nil {
+			for _, s := range hm.States {
+				if s.Domain() == "automation" && s.attr("id") == ref && !hm.visible(s.EntityID) {
+					return "", "", bad(errNoEntity.Error())
+				}
+			}
 		}
 		return ref, "", nil
 	}
 	var s State
 	var ok bool
-	if fetch {
-		hm, err := a.home(ctx, statesFor)
-		if err != nil {
-			return "", "", err
-		}
+	if hm != nil {
 		s, ok = hm.ByID[ref]
+		if ok && !hm.visible(ref) {
+			return "", "", bad(errNoEntity.Error())
+		}
 	} else {
 		h, _, _ := a.client()
 		s, ok = h.cachedState(ref)
@@ -200,8 +216,11 @@ func (a *app) readRun(raw json.RawMessage) (write, error) {
 		Variables     map[string]any `json:"variables"`
 		SkipCondition *bool          `json:"skip_condition"`
 	}
-	if len(raw) == 0 || json.Unmarshal(raw, &args) != nil || !entityRE.MatchString(args.EntityID) {
+	if decodeStrictObject(raw, &args, maxToolArgBytes, false) != nil || !entityRE.MatchString(args.EntityID) {
 		return nil, bad("参数要有 entity_id（automation.xxx、script.xxx 或 scene.xxx）和 op")
+	}
+	if hm := a.cachedHome(); hm != nil && !hm.visible(args.EntityID) {
+		return nil, bad(errNoEntity.Error())
 	}
 	w := &runWrite{Entity: args.EntityID, Op: strings.TrimSpace(args.Op)}
 	w.Domain, _, _ = strings.Cut(w.Entity, ".")
@@ -267,7 +286,20 @@ func canonicalLine(v any) string {
 }
 
 func (w *runWrite) run(ctx context.Context, a *app) (string, error) {
-	h, _, _ := a.client()
+	h, cfg, _ := a.client()
+	if len(cfg.HiddenAreas) > 0 {
+		hm := a.cachedHome()
+		if hm == nil {
+			cur, err := a.home(ctx, statesFor)
+			if err != nil {
+				return "", err
+			}
+			hm = cur
+		}
+		if !hm.visible(w.Entity) {
+			return "", errNoEntity
+		}
+	}
 	data := map[string]any{"entity_id": []string{w.Entity}}
 	for k, v := range w.Data {
 		data[k] = v
@@ -306,7 +338,7 @@ func (a *app) readEdit(raw json.RawMessage) (write, error) {
 		ID     string          `json:"id"`
 		Config json.RawMessage `json:"config"`
 	}
-	if len(raw) == 0 || json.Unmarshal(raw, &args) != nil {
+	if decodeStrictObject(raw, &args, maxToolArgBytes, false) != nil {
 		return nil, bad("参数要有 op（create、update、delete）")
 	}
 	if err := a.canWrite("automation", false); err != nil {

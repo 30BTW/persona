@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona-extensions/pluginkit"
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
@@ -21,15 +21,18 @@ import (
 const irMarksFile = "ir-marks.json"
 
 type irMarks struct {
-	mu   sync.Mutex
-	file string
-	at   map[string]time.Time
+	saveMu sync.Mutex
+	mu     sync.Mutex
+	file   string
+	at     map[string]time.Time
 }
 
 func (m *irMarks) load(dir string, logf func(string, ...any)) {
 	if dir == "" {
 		return
 	}
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
 	file := filepath.Join(dir, irMarksFile)
 	at, _ := readState[map[string]time.Time](file, logf)
 	m.mu.Lock()
@@ -43,24 +46,38 @@ func (m *irMarks) get(eid string) time.Time {
 	return m.at[eid]
 }
 
-// mark keeps eid's mark at now, and saves the marks when there is a file.
+// mark keeps eid's mark at now, and saves the marks atomically when there is a file.
+// In-memory state is updated only after durable persistence succeeds.
 func (m *irMarks) mark(eid string, now time.Time) error {
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
+
+	m.mu.Lock()
+	file := m.file
+	next := maps.Clone(m.at)
+	if next == nil {
+		next = map[string]time.Time{}
+	}
+	next[eid] = now
+	m.mu.Unlock()
+
+	if file != "" {
+		b, err := json.MarshalIndent(next, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := pluginkit.WriteFileAtomic(file, b, 0o600); err != nil {
+			return err
+		}
+	}
+
 	m.mu.Lock()
 	if m.at == nil {
 		m.at = map[string]time.Time{}
 	}
 	m.at[eid] = now
-	file, at := m.file, maps.Clone(m.at)
 	m.mu.Unlock()
-	if file == "" {
-		return nil
-	}
-	b, _ := json.MarshalIndent(at, "", "  ")
-	tmp := file + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, file)
+	return nil
 }
 
 // irMarkAction marks the remote whose 开机 is eid off (markRemoteOff): irmark:<entity>, or irmark with it in the values.

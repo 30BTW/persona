@@ -92,7 +92,7 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		Args         json.RawMessage `json:"args"`
 		RequestID    string          `json:"request_id"`
 	}
-	if err := json.Unmarshal(raw, &p); err != nil {
+	if err := decodeStrictEnvelope(raw, &p, maxRPCParamBytes); err != nil {
 		return nil, &ext.Error{Code: "invalid_params", Message: err.Error()}
 	}
 	if p.Contribution != "" && p.Contribution != id {
@@ -125,14 +125,7 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		pin(p.Name, p.Args, w.pin())
 		return map[string]any{"action": map[string]string{"name": p.Name, "visible": w.visible()}, "summary": w.summary(a)}, nil
 	case "actions.do":
-		w, err := a.readWrite(p.Name, p.Args)
-		if err != nil {
-			return nil, err
-		}
-		if err := pinned(p.Name, p.Args, w.pin()); err != nil {
-			return nil, err
-		}
-		return a.do(ctx, p.RequestID, w)
+		return a.doRequest(ctx, p.RequestID, p.Name, p.Args)
 	}
 	return nil, ext.UnknownMethod("connector." + method)
 }
@@ -159,9 +152,9 @@ func (a *app) status() map[string]any {
 		st["last_sync"] = h.lastOK
 	}
 	if h.lastErr != nil && h.lastErrAt.After(h.lastOK) {
-		st["error"] = clip(oneLine(h.lastErr.Error()), 200)
+		st["error"] = clip(oneLine(redactText(h.lastErr.Error(), h.token)), 200)
 		st["state"] = "error"
-		if errors.Is(h.lastErr, errUnauthorized) {
+		if errors.Is(h.lastErr, errUnauthorized) || errors.Is(h.lastErr, errWSAuth) {
 			st["state"] = "not_signed_in"
 		}
 	}
@@ -204,14 +197,14 @@ func (a *app) readCall(name string, raw json.RawMessage) (call, error) {
 		Service  string          `json:"service"`
 		Data     map[string]any  `json:"data"`
 	}
-	if len(raw) == 0 || json.Unmarshal(raw, &args) != nil {
+	if decodeStrictObject(raw, &args, maxToolArgBytes, false) != nil {
 		return c, bad("参数要有 entity_id（或 area 和 domain）和 service")
 	}
 	args.Area = strings.TrimSpace(args.Area)
 	switch {
 	case len(args.EntityID) > 0 && args.Area != "":
 		return c, bad("entity_id 和 area 只写一个")
-	case args.Area != "" && c.Secure:
+	case (args.Area != "" || strings.TrimSpace(args.Domain) != "") && c.Secure:
 		return c, bad("门锁和警戒要一个个写 entity_id，不能按区域批量操作")
 	case args.Area != "":
 		if err := a.readArea(&c, args.Area, strings.ToLower(strings.TrimSpace(args.Domain))); err != nil {
@@ -227,9 +220,13 @@ func (a *app) readCall(name string, raw json.RawMessage) (call, error) {
 		if len(c.Entities) == 0 || len(c.Entities) > callMost {
 			return c, bad(fmt.Sprintf("entity_id 要有 1 到 %d 个", callMost))
 		}
+		hm := a.cachedHome()
 		for _, e := range c.Entities {
 			if !entityRE.MatchString(e) {
 				return c, bad(fmt.Sprintf("「%s」不是实体 id（像 light.living_room 这样）", clip(e, 60)))
+			}
+			if hm != nil && !hm.visible(e) {
+				return c, bad(errNoEntity.Error())
 			}
 			d, _, _ := strings.Cut(e, ".")
 			if c.Domain == "" {
@@ -391,64 +388,139 @@ const actionDoneMost = 256
 
 type actionRun struct {
 	done chan struct{}
+	fp   string
 	text string
 	err  error
 }
 
-func (a *app) do(ctx context.Context, requestID string, w write) (any, error) {
+type actionDone struct {
+	fp   string
+	text string
+}
+
+var errRequestIDConflict = &ext.Error{Code: "conflict", Message: "同一个 request_id 不能用于不同的操作"}
+
+func (a *app) doRequest(ctx context.Context, requestID, name string, args json.RawMessage) (any, error) {
 	if requestID == "" || len(requestID) > 256 {
 		return nil, bad("没有 request_id")
 	}
-	a.doneMu.Lock()
-	if prev, ok := a.running[requestID]; ok {
-		a.doneMu.Unlock()
-		select {
-		case <-prev.done:
-			if prev.err != nil {
-				return nil, prev.err
-			}
-			return map[string]any{"text": prev.text}, nil
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	if text, ok := a.done[requestID]; ok {
-		for i, cached := range a.doneOrder {
-			if cached == requestID {
-				copy(a.doneOrder[i:], a.doneOrder[i+1:])
-				a.doneOrder[len(a.doneOrder)-1] = requestID
-				break
-			}
-		}
-		a.doneMu.Unlock()
-		return map[string]any{"text": text}, nil
-	}
-	if a.running == nil {
-		a.running = map[string]*actionRun{}
-	}
-	cur := &actionRun{done: make(chan struct{})}
-	a.running[requestID] = cur
-	a.doneMu.Unlock()
+	fp := pinKey(name, args)
+	return a.doWithPrep(ctx, requestID, fp, func() (write, error) {
+		return a.readWrite(name, args)
+	}, func(w write) error {
+		return pinned(name, args, w.pin())
+	})
+}
 
-	text, err := w.run(ctx, a)
+func (a *app) do(ctx context.Context, requestID string, w write) (any, error) {
+	return a.doWithPrep(ctx, requestID, "", func() (write, error) { return w, nil }, nil)
+}
 
-	a.doneMu.Lock()
-	cur.text, cur.err = text, err
-	delete(a.running, requestID)
-	if err == nil {
-		if a.done == nil {
-			a.done = map[string]string{}
+func (a *app) doWithPrep(ctx context.Context, requestID, fp string, prepare func() (write, error), checkPin func(write) error) (any, error) {
+	if requestID == "" || len(requestID) > 256 {
+		return nil, bad("没有 request_id")
+	}
+	checkCached := func() (prev *actionRun, cached string, hit bool, conflict bool) {
+		if run, ok := a.running[requestID]; ok {
+			if run.fp != "" && fp != "" && run.fp != fp {
+				return nil, "", false, true
+			}
+			return run, "", true, false
 		}
-		a.done[requestID] = text
-		a.doneOrder = append(a.doneOrder, requestID)
-		if len(a.doneOrder) > actionDoneMost {
-			delete(a.done, a.doneOrder[0])
-			a.doneOrder[0] = ""
-			a.doneOrder = a.doneOrder[1:]
+		if rec, ok := a.done[requestID]; ok {
+			if rec.fp != "" && fp != "" && rec.fp != fp {
+				return nil, "", false, true
+			}
+			for i, item := range a.doneOrder {
+				if item == requestID {
+					copy(a.doneOrder[i:], a.doneOrder[i+1:])
+					a.doneOrder[len(a.doneOrder)-1] = requestID
+					break
+				}
+			}
+			return nil, rec.text, true, false
+		}
+		return nil, "", false, false
+	}
+
+	var text string
+	var err error
+	a.doneMu.Lock()
+	prev, cached, hit, conflict := checkCached()
+	a.doneMu.Unlock()
+	if conflict {
+		return nil, errRequestIDConflict
+	}
+	if hit {
+		if prev == nil {
+			text = cached
+		} else {
+			select {
+			case <-prev.done:
+				text, err = prev.text, prev.err
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+	} else {
+		var w write
+		w, err = prepare()
+		if err != nil {
+			return nil, err
+		}
+		a.doneMu.Lock()
+		prev, cached, hit, conflict = checkCached()
+		if conflict {
+			a.doneMu.Unlock()
+			return nil, errRequestIDConflict
+		}
+		if hit {
+			a.doneMu.Unlock()
+			if prev == nil {
+				text = cached
+			} else {
+				select {
+				case <-prev.done:
+					text, err = prev.text, prev.err
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+		} else {
+			if checkPin != nil {
+				if err := checkPin(w); err != nil {
+					a.doneMu.Unlock()
+					return nil, err
+				}
+			}
+			if a.running == nil {
+				a.running = map[string]*actionRun{}
+			}
+			cur := &actionRun{done: make(chan struct{}), fp: fp}
+			a.running[requestID] = cur
+			a.doneMu.Unlock()
+
+			text, err = w.run(ctx, a)
+
+			a.doneMu.Lock()
+			cur.text, cur.err = text, err
+			delete(a.running, requestID)
+			if err == nil {
+				if a.done == nil {
+					a.done = map[string]actionDone{}
+				}
+				a.done[requestID] = actionDone{fp: fp, text: text}
+				a.doneOrder = append(a.doneOrder, requestID)
+				if len(a.doneOrder) > actionDoneMost {
+					delete(a.done, a.doneOrder[0])
+					a.doneOrder[0] = ""
+					a.doneOrder = a.doneOrder[1:]
+				}
+			}
+			close(cur.done)
+			a.doneMu.Unlock()
 		}
 	}
-	close(cur.done)
-	a.doneMu.Unlock()
 	if err != nil {
 		return nil, err
 	}
@@ -466,7 +538,22 @@ func (a *app) run(ctx context.Context, c call) (string, error) {
 
 // runNow calls the service and formats the post-call entity states using t.
 func (a *app) runNow(ctx context.Context, t *uiTexts, c call) (string, error) {
-	h, _, _ := a.client()
+	h, cfg, _ := a.client()
+	if len(cfg.HiddenAreas) > 0 {
+		hm := a.cachedHome()
+		if hm == nil {
+			cur, err := a.homeL(ctx, statesFor, t)
+			if err != nil {
+				return "", err
+			}
+			hm = cur
+		}
+		for _, e := range c.Entities {
+			if !hm.visible(e) {
+				return "", errNoEntity
+			}
+		}
+	}
 	data := map[string]any{}
 	for k, v := range c.Data {
 		data[k] = v
@@ -504,32 +591,47 @@ func (a *app) runNow(ctx context.Context, t *uiTexts, c call) (string, error) {
 // ---- the read tools ----
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	var args struct {
-		Area        string `json:"area"`
-		Query       string `json:"query"`
-		Domain      string `json:"domain"`
-		EntityID    string `json:"entity_id"`
-		Unavailable bool   `json:"include_unavailable"`
-		Limit       int    `json:"limit"`
-		Hours       int    `json:"hours"`
-	}
-	if len(raw) > 0 && string(raw) != "null" {
-		if err := json.Unmarshal(raw, &args); err != nil {
-			return "", fmt.Errorf("参数不对：%w", err)
-		}
-	}
 	switch name {
 	case id + "_overview":
+		var args struct {
+			Area string `json:"area"`
+		}
+		if err := decodeStrictObject(raw, &args, maxToolArgBytes, true); err != nil {
+			return "", fmt.Errorf("参数不对：%w", err)
+		}
 		return a.toolOverview(ctx, args.Area)
 	case id + "_search":
+		var args struct {
+			Query       string `json:"query"`
+			Area        string `json:"area"`
+			Domain      string `json:"domain"`
+			Unavailable bool   `json:"include_unavailable"`
+			Limit       int    `json:"limit"`
+		}
+		if err := decodeStrictObject(raw, &args, maxToolArgBytes, true); err != nil {
+			return "", fmt.Errorf("参数不对：%w", err)
+		}
 		limit := args.Limit
 		if limit <= 0 || limit > 100 {
 			limit = 30
 		}
 		return a.toolSearch(ctx, args.Query, args.Area, args.Domain, args.Unavailable, limit)
 	case id + "_entity":
+		var args struct {
+			EntityID string `json:"entity_id"`
+		}
+		if err := decodeStrictObject(raw, &args, maxToolArgBytes, true); err != nil {
+			return "", fmt.Errorf("参数不对：%w", err)
+		}
 		return a.toolEntity(ctx, args.EntityID)
 	case id + "_history":
+		var args struct {
+			EntityID string `json:"entity_id"`
+			Hours    int    `json:"hours"`
+		}
+		if err := decodeStrictObject(raw, &args, maxToolArgBytes, true); err != nil {
+			return "", fmt.Errorf("参数不对：%w", err)
+		}
 		hours := args.Hours
 		if hours <= 0 || hours > 168 {
 			hours = 24
@@ -907,7 +1009,7 @@ func (a *app) toolEntity(ctx context.Context, eid string) (string, error) {
 	fmt.Fprintf(&b, "最后变化：%s\n", s.LastChanged.Local().Format("2006-01-02 15:04:05"))
 	var keys []string
 	for k := range s.Attributes {
-		if !slices.Contains(noisyAttrs, k) {
+		if !slices.Contains(noisyAttrs, k) && !isSensitiveAttr(k) {
 			keys = append(keys, k)
 		}
 	}

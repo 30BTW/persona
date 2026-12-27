@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
 )
+
+var statIDRE = regexp.MustCompile(`^[a-z][a-z0-9_]*[.:][a-z0-9_]+$`)
 
 // Long-term statistics (homeassistant_statistics): the recorder's hourly statistics, which it keeps long after the
 // states are purged, summed up by hour, day, week or month (WebSocket recorder/statistics_during_period). And energy
@@ -126,6 +129,15 @@ func (a *app) toolStatistics(ctx context.Context, args statArgs) (string, error)
 	if len(args.IDs) == 0 || len(args.IDs) > 5 {
 		return "", fmt.Errorf("entity_id 要有 1 到 5 个（传感器的实体 id，或统计 id）")
 	}
+	cleanIDs := make([]string, 0, len(args.IDs))
+	for _, rawID := range args.IDs {
+		trimmed := strings.TrimSpace(rawID)
+		if !statIDRE.MatchString(trimmed) {
+			return "", fmt.Errorf("「%s」不是实体 id 或统计 id", clip(rawID, 60))
+		}
+		cleanIDs = append(cleanIDs, trimmed)
+	}
+	args.IDs = cleanIDs
 	loc := a.loc()
 	from, to, err := args.span(loc)
 	if err != nil {

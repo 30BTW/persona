@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona-extensions/pluginkit"
@@ -74,14 +75,42 @@ type app struct {
 	// answers occupy the bounded done LRU.
 	doneMu    sync.Mutex
 	running   map[string]*actionRun
-	done      map[string]string
+	done      map[string]actionDone
 	doneOrder []string
+
+	// Lock-free copies of active tokens for redacting log lines from any goroutine without lock ordering risk.
+	haSecret  atomic.Pointer[string]
+	hubSecret atomic.Pointer[string]
+
+	// Lifecycle tracking for background loops started by init and delayed redraw timers.
+	bgCtx       context.Context
+	bgCancel    context.CancelFunc
+	bgWG        sync.WaitGroup
+	redrawTimer *time.Timer
 }
 
 func newApp(logf func(string, ...any)) *app {
-	a := &app{logf: logf, ha: newHA("", "", false), done: map[string]string{}}
+	a := &app{ha: newHA("", "", false), done: map[string]actionDone{}}
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	a.logf = func(format string, args ...any) {
+		msg := a.redact(fmt.Sprintf(format, args...))
+		logf("%s", msg)
+	}
 	a.watch = newWatcher(a)
 	return a
+}
+
+func (a *app) redact(text string) string {
+	var secrets []string
+	if p := a.haSecret.Load(); p != nil && *p != "" {
+		secrets = append(secrets, *p)
+	}
+	if p := a.hubSecret.Load(); p != nil && *p != "" {
+		secrets = append(secrets, *p)
+	}
+	return redactText(text, secrets...)
 }
 
 // loc is the user's time zone (the hub's), else this machine's.
@@ -117,25 +146,54 @@ func (a *app) init(ctx context.Context, in *ext.Init, rpc *ext.Hub) (map[string]
 	if err := in.Config(&cfg); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
+	a.stopBackground()
 	a.configure(cfg, in.Secrets["token"])
+	dataDir := in.Info().DataDir
+	hubTok := in.Hub.Token
+	a.hubSecret.Store(&hubTok)
+	bgCtx, bgCancel := context.WithCancel(ctx)
 	a.mu.Lock()
 	if loc, err := time.LoadLocation(in.Hub.Timezone); err == nil && in.Hub.Timezone != "" {
 		a.tz = loc
 	}
-	a.dataDir = in.Info().DataDir
+	a.dataDir = dataDir
 	a.hub = newHubAPI(in.Hub.URL, in.Hub.Token, in.Hub.Scopes)
 	if rpc != nil {
 		a.rpc = rpc
 	}
+	a.bgCtx, a.bgCancel = bgCtx, bgCancel
 	a.mu.Unlock()
-	a.watch.load(a.dataDir)
-	a.marks.load(a.dataDir, a.logf)
+	a.watch.load(dataDir)
+	a.marks.load(dataDir, a.logf)
 	if a.hasScene() {
 		a.watch.poke()
 	}
-	go a.warm(ctx)
-	go a.watch.run(ctx)
+	a.bgWG.Add(2)
+	go func() {
+		defer a.bgWG.Done()
+		a.warm(bgCtx)
+	}()
+	go func() {
+		defer a.bgWG.Done()
+		a.watch.run(bgCtx)
+	}()
 	return nil, nil
+}
+
+func (a *app) stopBackground() {
+	a.mu.Lock()
+	cancel := a.bgCancel
+	a.bgCancel = nil
+	a.bgCtx = nil
+	if a.redrawTimer != nil {
+		a.redrawTimer.Stop()
+		a.redrawTimer = nil
+	}
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		a.bgWG.Wait()
+	}
 }
 
 // warm reads what actions.describe draws from (it may not reach out): the states, areas, services and the entity
@@ -168,17 +226,24 @@ func (a *app) configure(cfg Config, token string) {
 			}
 		}
 	}
+	cleanedTok := cleanToken(token)
+	a.haSecret.Store(&cleanedTok)
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	prevHA := a.ha
+	prevBase := ""
+	if prevHA != nil {
+		prevBase = prevHA.base
+	}
 	a.cfg, a.writable, a.cfgErr = cfg, writable, err
 	if err != nil {
 		base = ""
 	}
-	if a.ha != nil {
-		a.ha.closeWS()
+	a.ha = newHA(base, cleanedTok, cfg.InsecureTLS)
+	a.mu.Unlock()
+	if prevHA != nil {
+		prevHA.closeWS()
 	}
-	a.ha = newHA(base, cleanToken(token), cfg.InsecureTLS)
-	a.watch.setSettings(cfg.Watches)
+	a.watch.onConfigure(prevBase != "" && prevBase != base, cfg.Watches)
 }
 
 // cleanToken is the token as pasted, without spaces, quotes or a "Bearer " in front.
@@ -244,7 +309,7 @@ func baseURL(raw string) (string, error) {
 		return "", nil
 	}
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return "", &locErr{
 			zh: "Home Assistant 的地址要写成 http://主机:8123 这样",
 			en: enTexts.errBadURL,

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"path"
 	"path/filepath"
 	"reflect"
@@ -18,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona-extensions/pluginkit"
 	"github.com/nwverse/persona/sdk/go/ext"
 )
 
@@ -57,9 +57,10 @@ const (
 )
 
 var (
-	batchFor           = 3 * time.Second // firings close together go out as one
-	holdUnit           = time.Second     // a rule's for_seconds (shorter in tests)
-	sceneInvalidateFor = time.Second     // coalesces state_changed page redraws when home.usdz is present
+	batchFor           = 3 * time.Second  // firings close together go out as one
+	holdUnit           = time.Second      // a rule's for_seconds (shorter in tests)
+	sceneInvalidateFor = time.Second      // coalesces state_changed page redraws when home.usdz is present
+	subscribeTimeout   = 15 * time.Second // bounds subscribe_events handshake on stalled connections
 )
 
 func (r Rule) cooldown() time.Duration {
@@ -312,6 +313,9 @@ type fired struct {
 type watcher struct {
 	a *app
 
+	saveMu sync.Mutex // serializes watches.json writes so concurrent updates never reorder on disk
+	wg     sync.WaitGroup
+
 	mu         sync.Mutex
 	settings   []Rule // from the settings
 	mine       []Rule // the assistant's
@@ -322,6 +326,7 @@ type watcher struct {
 	sent       map[string]time.Time   // rule|entity → when it last went out
 	queue      []firing
 	flushing   bool
+	flushTimer *time.Timer
 	log        []fired
 	delivered  []time.Time
 	connected  bool
@@ -331,6 +336,10 @@ type watcher struct {
 	hmAt       time.Time
 	scenePend  bool
 	sceneTimer *time.Timer
+	runGen     uint64
+	runCtx     context.Context
+	runCancel  context.CancelFunc
+	stopped    bool
 }
 
 const homeFor = 30 * time.Second
@@ -356,6 +365,12 @@ func newWatcher(a *app) *watcher {
 
 // setSettings takes the settings' rules.
 func (w *watcher) setSettings(lines []string) {
+	w.onConfigure(false, lines)
+}
+
+// onConfigure applies settings rules and, when the Home Assistant server changed, drops stale
+// holds, states, cooldowns, and queued firings belonging to the previous server.
+func (w *watcher) onConfigure(serverChanged bool, lines []string) {
 	var rules []Rule
 	var errs []string
 	for i, l := range lines {
@@ -371,9 +386,37 @@ func (w *watcher) setSettings(lines []string) {
 	}
 	w.mu.Lock()
 	w.settings, w.errs = rules, errs
-	w.drop()
+	w.hm, w.hmAt = nil, time.Time{}
+	if serverChanged {
+		w.runGen++
+		w.stopTimersLocked()
+		clear(w.last)
+		clear(w.sent)
+		w.queue, w.flushing = nil, false
+		w.connected, w.connErr = false, ""
+	} else {
+		w.drop()
+	}
 	w.mu.Unlock()
 	w.poke()
+}
+
+// stopTimersLocked stops every active hold, batch flush, and scene invalidation timer (w.mu held).
+func (w *watcher) stopTimersLocked() {
+	for key, t := range w.timers {
+		t.Stop()
+		delete(w.timers, key)
+	}
+	if w.flushTimer != nil {
+		w.flushTimer.Stop()
+		w.flushTimer = nil
+	}
+	w.flushing = false
+	if w.sceneTimer != nil {
+		w.sceneTimer.Stop()
+		w.sceneTimer = nil
+	}
+	w.scenePend = false
 }
 
 // load reads the assistant's rules from dir.
@@ -381,6 +424,8 @@ func (w *watcher) load(dir string) {
 	if dir == "" {
 		return
 	}
+	w.saveMu.Lock()
+	defer w.saveMu.Unlock()
 	file := filepath.Join(dir, "watches.json")
 	rules, _ := readState[[]Rule](file, w.a.logf)
 	for i := range rules {
@@ -393,9 +438,15 @@ func (w *watcher) load(dir string) {
 }
 
 func (w *watcher) save() error {
+	w.saveMu.Lock()
+	defer w.saveMu.Unlock()
 	w.mu.Lock()
 	file, rules := w.file, slices.Clone(w.mine)
 	w.mu.Unlock()
+	return w.writeRulesFile(file, rules)
+}
+
+func (w *watcher) writeRulesFile(file string, rules []Rule) error {
 	if file == "" {
 		return errors.New("扩展没有数据目录，存不下规则")
 	}
@@ -403,24 +454,7 @@ func (w *watcher) save() error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(file), filepath.Base(file)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(b); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, file)
+	return pluginkit.WriteFileAtomic(file, b, 0o600)
 }
 
 func (w *watcher) rules() []Rule {
@@ -435,7 +469,7 @@ func (w *watcher) has(rid string) bool {
 	return slices.ContainsFunc(w.settings, is) || slices.ContainsFunc(w.mine, is)
 }
 
-// drop stops the holds and drops the queued firings of rules no longer kept (w.mu held).
+// drop stops the holds, clears stale cooldowns, and drops the queued firings of rules no longer kept (w.mu held).
 func (w *watcher) drop() {
 	for key, t := range w.timers {
 		if rid, _, _ := strings.Cut(key, "|"); !w.has(rid) {
@@ -443,7 +477,17 @@ func (w *watcher) drop() {
 			delete(w.timers, key)
 		}
 	}
+	for key := range w.sent {
+		if rid, _, _ := strings.Cut(key, "|"); !w.has(rid) {
+			delete(w.sent, key)
+		}
+	}
 	w.queue = slices.DeleteFunc(w.queue, func(f firing) bool { return !w.has(f.Rule.ID) })
+	if len(w.queue) == 0 && w.flushTimer != nil {
+		w.flushTimer.Stop()
+		w.flushTimer = nil
+		w.flushing = false
+	}
 }
 
 func (w *watcher) poke() {
@@ -455,61 +499,112 @@ func (w *watcher) poke() {
 
 // run keeps the subscription while there are rules or a 3D home scene, until ctx ends.
 func (w *watcher) run(ctx context.Context) {
+	rctx, rcancel := context.WithCancel(ctx)
+	w.mu.Lock()
+	w.runGen++
+	w.runCtx = rctx
+	w.runCancel = rcancel
+	w.stopped = false
+	w.mu.Unlock()
 	defer func() {
+		rcancel()
 		w.mu.Lock()
-		if w.sceneTimer != nil {
-			w.sceneTimer.Stop()
-			w.sceneTimer, w.scenePend = nil, false
-		}
+		w.runGen++
+		w.stopped = true
+		w.runCtx = nil
+		w.runCancel = nil
+		w.connected = false
+		w.stopTimersLocked()
+		w.queue = nil
 		w.mu.Unlock()
+		w.wg.Wait()
 	}()
 	backoff := 5 * time.Second
-	for ctx.Err() == nil {
+	for rctx.Err() == nil {
 		h, _, _ := w.a.client()
 		if !h.configured() || (len(w.rules()) == 0 && !w.a.hasScene()) {
 			select {
-			case <-ctx.Done():
+			case <-rctx.Done():
 				return
 			case <-w.wake:
+				backoff = 5 * time.Second
 			}
 			continue
 		}
 		start := time.Now()
-		err := w.session(ctx, h)
+		err := w.session(rctx, h)
 		w.mu.Lock()
 		w.connected = false
-		if err != nil {
-			w.connErr = err.Error()
+		if err != nil && rctx.Err() == nil {
+			w.connErr = w.a.redact(err.Error())
 		}
 		w.mu.Unlock()
-		if ctx.Err() != nil {
+		if rctx.Err() != nil {
 			return
 		}
 		if time.Since(start) > time.Minute {
 			backoff = 5 * time.Second
 		}
+		timer := time.NewTimer(backoff)
 		select {
-		case <-ctx.Done():
+		case <-rctx.Done():
+			timer.Stop()
 			return
-		case <-time.After(backoff):
+		case <-timer.C:
+			backoff = min(backoff*2, 5*time.Minute)
 		case <-w.wake:
+			timer.Stop()
+			backoff = 5 * time.Second
 		}
-		backoff = min(backoff*2, 5*time.Minute)
 	}
 }
 
 // session is one connection: subscribed to state_changed until it drops, the rules change or the client is
 // replaced.
 func (w *watcher) session(ctx context.Context, h *ha) error {
-	c, err := h.dialWS(ctx)
+	startWakeGuard := func(parent context.Context) (context.Context, func() bool) {
+		gctx, gcancel := context.WithCancel(parent)
+		done := make(chan struct{})
+		var aborted bool
+		go func() {
+			defer close(done)
+			for {
+				select {
+				case <-gctx.Done():
+					return
+				case <-w.wake:
+					cur, _, _ := w.a.client()
+					if cur != h || (len(w.rules()) == 0 && !w.a.hasScene()) {
+						aborted = true
+						gcancel()
+						return
+					}
+				}
+			}
+		}()
+		return gctx, func() bool {
+			gcancel()
+			<-done
+			return aborted
+		}
+	}
+	dialCtx, stopDialGuard := startWakeGuard(ctx)
+	c, err := h.dialWS(dialCtx)
+	dialAborted := stopDialGuard()
 	if err != nil {
+		if dialAborted && ctx.Err() == nil {
+			return nil
+		}
 		return err
 	}
-	defer c.close()
+	defer c.closeAndWait()
 	if _, err := w.a.home(ctx, statesFor); err != nil { // the areas, for rules about one
 		w.a.logf("watch: %v", err)
 	}
-	err = c.send(ctx, "subscribe_events", map[string]any{"event_type": "state_changed"}, nil, func(ev json.RawMessage) {
+	subTimeoutCtx, subTimeoutCancel := context.WithTimeout(ctx, subscribeTimeout)
+	defer subTimeoutCancel()
+	subCtx, stopSubGuard := startWakeGuard(subTimeoutCtx)
+	err = c.subscribe(subCtx, "state_changed", func(ev json.RawMessage) {
 		var e struct {
 			Data struct {
 				EntityID string `json:"entity_id"`
@@ -518,10 +613,14 @@ func (w *watcher) session(ctx context.Context, h *ha) error {
 			} `json:"data"`
 		}
 		if json.Unmarshal(ev, &e) == nil && e.Data.New != nil {
-			w.change(e.Data.EntityID, e.Data.Old, *e.Data.New)
+			w.changeFor(h, e.Data.EntityID, e.Data.Old, *e.Data.New)
 		}
 	})
+	wakeAborted := stopSubGuard()
 	if err != nil {
+		if wakeAborted && ctx.Err() == nil {
+			return nil
+		}
 		return err
 	}
 	w.mu.Lock()
@@ -624,21 +723,28 @@ func stillHolds(rule Rule, current *State) bool {
 // its "for" when it still holds then; when home.usdz is present, state or attribute changes also trigger a coalesced
 // ui.invalidate so pins and lit rooms follow within 1–2 seconds.
 func (w *watcher) change(entity string, old *State, s State) {
+	w.changeFor(nil, entity, old, s)
+}
+
+func (w *watcher) changeFor(src *ha, entity string, old *State, s State) {
+	cur, _, _ := w.a.client()
+	if src != nil && cur != src {
+		return
+	}
 	hm := w.home()
 	rules := w.rules()
 	hasScene := w.a.hasScene()
 	changed := old == nil || old.State != s.State || !reflect.DeepEqual(old.Attributes, s.Attributes)
-	if hasScene && changed {
-		if h, _, _ := w.a.client(); h != nil {
-			h.invalidateStates(s)
-		}
-	}
 	w.mu.Lock()
-	defer w.mu.Unlock()
+	if w.stopped {
+		w.mu.Unlock()
+		return
+	}
+	gen := w.runGen
 	w.last[entity] = s
 	if hasScene && changed && !w.scenePend {
 		w.scenePend = true
-		w.sceneTimer = time.AfterFunc(sceneInvalidateFor, w.flushScene)
+		w.sceneTimer = time.AfterFunc(sceneInvalidateFor, func() { w.flushSceneGen(gen) })
 	}
 	for _, r := range rules {
 		if !w.targets(r, s, hm) {
@@ -662,18 +768,25 @@ func (w *watcher) change(entity string, old *State, s State) {
 			w.fire(r, s)
 		default:
 			var timer *time.Timer
-			timer = time.AfterFunc(r.holdFor(), func() {
+			ruleCopy := r
+			timer = time.AfterFunc(ruleCopy.holdFor(), func() {
 				w.mu.Lock()
 				defer w.mu.Unlock()
-				if w.timers[key] != timer {
+				if w.stopped || w.runGen != gen || w.timers[key] != timer {
 					return
 				}
 				delete(w.timers, key)
-				if current, found := w.last[entity]; found && stillHolds(r, &current) {
-					w.fire(r, current)
+				if current, found := w.last[entity]; found && stillHolds(ruleCopy, &current) {
+					w.fire(ruleCopy, current)
 				}
 			})
 			w.timers[key] = timer
+		}
+	}
+	w.mu.Unlock()
+	if hasScene && changed && cur != nil {
+		if nowClient, _, _ := w.a.client(); nowClient == cur {
+			cur.invalidateStates(s)
 		}
 	}
 }
@@ -681,7 +794,7 @@ func (w *watcher) change(entity string, old *State, s State) {
 // fire queues a firing (w.mu held), unless the rule is no longer kept (removed while a hold's callback or a change was
 // under way) or told about the entity within its cooldown.
 func (w *watcher) fire(r Rule, s State) {
-	if !w.has(r.ID) {
+	if w.stopped || !w.has(r.ID) {
 		return
 	}
 	key := r.ID + "|" + s.EntityID
@@ -692,14 +805,32 @@ func (w *watcher) fire(r Rule, s State) {
 	w.queue = append(w.queue, firing{Rule: r, Entity: s.EntityID, Name: s.Name(), State: orDash(stateText(s)), At: time.Now()})
 	if !w.flushing {
 		w.flushing = true
-		time.AfterFunc(batchFor, w.flush)
+		gen := w.runGen
+		w.flushTimer = time.AfterFunc(batchFor, func() { w.flushGen(gen) })
 	}
 }
 
 func (w *watcher) flushScene() {
 	w.mu.Lock()
-	w.scenePend, w.sceneTimer = false, nil
+	gen := w.runGen
 	w.mu.Unlock()
+	w.flushSceneGen(gen)
+}
+
+func (w *watcher) flushSceneGen(gen uint64) {
+	w.mu.Lock()
+	if w.stopped || w.runGen != gen {
+		w.mu.Unlock()
+		return
+	}
+	w.scenePend, w.sceneTimer = false, nil
+	ctx := w.runCtx
+	w.wg.Add(1)
+	w.mu.Unlock()
+	defer w.wg.Done()
+	if ctx != nil && ctx.Err() != nil {
+		return
+	}
 	if h, _, _ := w.a.client(); h != nil {
 		h.mu.Lock()
 		h.statesAt = time.Time{}
@@ -708,7 +839,7 @@ func (w *watcher) flushScene() {
 	w.a.mu.Lock()
 	rpc := w.a.rpc
 	w.a.mu.Unlock()
-	if rpc != nil {
+	if rpc != nil && (ctx == nil || ctx.Err() == nil) {
 		_ = rpc.Invalidate(pageUI)
 	}
 }
@@ -716,9 +847,26 @@ func (w *watcher) flushScene() {
 // flush delivers what fired, one delivery per rule (a restart of Home Assistant takes many devices offline at once).
 func (w *watcher) flush() {
 	w.mu.Lock()
-	queue := w.queue
-	w.queue, w.flushing = nil, false
+	gen := w.runGen
 	w.mu.Unlock()
+	w.flushGen(gen)
+}
+
+func (w *watcher) flushGen(gen uint64) {
+	w.mu.Lock()
+	if w.stopped || w.runGen != gen {
+		w.mu.Unlock()
+		return
+	}
+	queue := w.queue
+	w.queue, w.flushing, w.flushTimer = nil, false, nil
+	ctx := w.runCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	w.wg.Add(1)
+	w.mu.Unlock()
+	defer w.wg.Done()
 	byRule := map[string][]firing{}
 	var order []string
 	for _, f := range queue {
@@ -728,11 +876,17 @@ func (w *watcher) flush() {
 		byRule[f.Rule.ID] = append(byRule[f.Rule.ID], f)
 	}
 	for _, rid := range order {
-		w.deliver(byRule[rid])
+		if ctx.Err() != nil {
+			return
+		}
+		w.deliver(ctx, byRule[rid])
 	}
 }
 
-func (w *watcher) deliver(fs []firing) {
+func (w *watcher) deliver(parentCtx context.Context, fs []firing) {
+	if len(fs) == 0 || parentCtx.Err() != nil {
+		return
+	}
 	r := fs[0].Rule
 	var ents, lines []string
 	for _, f := range fs {
@@ -759,7 +913,7 @@ func (w *watcher) deliver(fs []firing) {
 		return
 	}
 	hub := w.a.hubAPI()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(parentCtx, 30*time.Second)
 	defer cancel()
 	title := "家里：" + orDash(r.Name)
 	if r.Name == "" {
@@ -872,7 +1026,7 @@ func (a *app) readWatch(raw json.RawMessage) (write, error) {
 		ID string `json:"id"`
 		Rule
 	}
-	if len(raw) == 0 || json.Unmarshal(raw, &args) != nil {
+	if decodeStrictObject(raw, &args, maxToolArgBytes, false) != nil {
 		return nil, bad("参数要有 op（add 或 remove）")
 	}
 	w := &watchWrite{Op: strings.TrimSpace(args.Op)}
@@ -924,20 +1078,38 @@ func (w *watchWrite) summary(*app) string {
 
 func (w *watchWrite) run(_ context.Context, a *app) (string, error) {
 	wt := a.watch
+	wt.saveMu.Lock()
+	defer wt.saveMu.Unlock()
+
 	wt.mu.Lock()
+	file := wt.file
+	nextMine := slices.Clone(wt.mine)
 	switch w.Op {
 	case "add":
-		if !slices.ContainsFunc(wt.mine, func(x Rule) bool { return x.ID == w.Rule.ID }) {
-			wt.mine = append(wt.mine, w.Rule)
+		if wt.has(w.Rule.ID) {
+			wt.mu.Unlock()
+			return "", bad("已经有这条规则了（" + w.Rule.ID + "）")
 		}
+		if len(wt.settings)+len(nextMine) >= watchMost {
+			wt.mu.Unlock()
+			return "", bad(fmt.Sprintf("最多 %d 条规则", watchMost))
+		}
+		nextMine = append(nextMine, w.Rule)
 	case "remove":
-		wt.mine = slices.DeleteFunc(wt.mine, func(x Rule) bool { return x.ID == w.Rule.ID })
+		nextMine = slices.DeleteFunc(nextMine, func(x Rule) bool { return x.ID == w.Rule.ID })
+	}
+	wt.mu.Unlock()
+
+	if err := wt.writeRulesFile(file, nextMine); err != nil {
+		return "", fmt.Errorf("规则存不下：%w", err)
+	}
+
+	wt.mu.Lock()
+	wt.mine = nextMine
+	if w.Op == "remove" {
 		wt.drop()
 	}
 	wt.mu.Unlock()
-	if err := wt.save(); err != nil {
-		return "", fmt.Errorf("规则存不下：%w", err)
-	}
 	wt.poke()
 	if w.Op == "remove" {
 		return "已删掉规则 " + w.Rule.ID, nil

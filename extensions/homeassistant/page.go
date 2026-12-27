@@ -363,6 +363,9 @@ func (a *app) tapL(ctx context.Context, t *uiTexts, eid, kind, arg string, value
 	if eid == "" {
 		return "", errors.New(t.errOpenFirst)
 	}
+	if !entityRE.MatchString(eid) {
+		return "", errUnknownOp
+	}
 	d, _, _ := strings.Cut(eid, ".")
 	if err := a.canWrite(d, slices.Contains(secureDomains, d)); err != nil {
 		return "", err
@@ -384,7 +387,7 @@ func (a *app) tapL(ctx context.Context, t *uiTexts, eid, kind, arg string, value
 			return "", errUnknownOp
 		}
 		service = svc
-		if raw != "" && json.Unmarshal([]byte(raw), &data) != nil {
+		if raw != "" && decodeStrictObject([]byte(raw), &data, maxToolArgBytes, false) != nil {
 			return "", errUnknownOp
 		}
 	case "opt":
@@ -408,7 +411,7 @@ func (a *app) tapL(ctx context.Context, t *uiTexts, eid, kind, arg string, value
 		}
 		service, data["hvac_mode"] = "set_hvac_mode", mode
 	}
-	for _, k := range []string{"entity_id", "device_id", "area_id"} {
+	for _, k := range []string{"entity_id", "device_id", "area_id", "floor_id", "label_id"} {
 		delete(data, k)
 	}
 	now, err := a.runNow(ctx, t, call{Domain: d, Service: service, Entities: []string{eid}, Data: data})
@@ -486,17 +489,20 @@ func (a *app) pageWith(ctx context.Context, r *ext.UIRequest, st pageState, fres
 	return v
 }
 
-// fitViewItems trims excess trailing tiles/items from the largest sections only when a very large home
-// would otherwise exceed wire.ItemsMost (300). Normal views under the limit are untouched.
+// fitViewItems trims excess trailing tiles/items/pins and extra tile actions only when a very large home
+// would otherwise exceed wire.ItemsMost (300) or wire.RowsWithActionsMost (100). Normal views are untouched.
 func fitViewItems(v *wire.View) {
 	if v == nil {
 		return
+	}
+	itemCount := func(it wire.Component) int {
+		return max(1, len(it.Tiles)+len(it.Nodes)+len(it.Pins)+len(it.Markers))
 	}
 	count := func() int {
 		n := 0
 		for _, s := range v.Sections {
 			for _, it := range s.Items {
-				n += max(1, len(it.Tiles))
+				n += itemCount(it)
 			}
 		}
 		return n
@@ -526,21 +532,61 @@ func fitViewItems(v *wire.View) {
 				bestSec, bestItems = i, n
 			}
 		}
-		if bestSec < 0 {
-			// If many 1-item sections (such as room grids) still exceed the limit, drop trailing room sections before footer.
-			if len(v.Sections) > 2 {
-				idx := len(v.Sections) - 2
-				for _, it := range v.Sections[idx].Items {
-					total -= max(1, len(it.Tiles))
-				}
-				v.Sections = slices.Delete(v.Sections, idx, idx+1)
-				continue
+		if bestSec >= 0 {
+			last := v.Sections[bestSec].Items[bestItems-1]
+			v.Sections[bestSec].Items = v.Sections[bestSec].Items[:bestItems-1]
+			total -= itemCount(last)
+			continue
+		}
+		// Next drop trailing 1-item sections (such as room grids) before footer, skipping the top scene section.
+		if len(v.Sections) > 2 {
+			idx := len(v.Sections) - 2
+			for _, it := range v.Sections[idx].Items {
+				total -= itemCount(it)
 			}
+			v.Sections = slices.Delete(v.Sections, idx, idx+1)
+			continue
+		}
+		// Finally, if a scene still holds too many pins to fit, trim trailing pins.
+		trimmedPin := false
+		for i := range v.Sections {
+			for j := range v.Sections[i].Items {
+				if n := len(v.Sections[i].Items[j].Pins); n > 1 {
+					drop := min(total-wire.ItemsMost, n-1)
+					v.Sections[i].Items[j].Pins = v.Sections[i].Items[j].Pins[:n-drop]
+					total -= drop
+					trimmedPin = true
+					break
+				}
+			}
+			if trimmedPin {
+				break
+			}
+		}
+		if !trimmedPin {
 			break
 		}
-		last := v.Sections[bestSec].Items[bestItems-1]
-		v.Sections[bestSec].Items = v.Sections[bestSec].Items[:bestItems-1]
-		total -= max(1, len(last.Tiles))
+	}
+	// Cap total rows/tiles carrying extra Actions to wire.RowsWithActionsMost.
+	withActs := 0
+	for i := range v.Sections {
+		for j := range v.Sections[i].Items {
+			it := &v.Sections[i].Items[j]
+			if len(it.Actions) > 0 {
+				withActs++
+				if withActs > wire.RowsWithActionsMost {
+					it.Actions = nil
+				}
+			}
+			for k := range it.Tiles {
+				if len(it.Tiles[k].Actions) > 0 {
+					withActs++
+					if withActs > wire.RowsWithActionsMost {
+						it.Tiles[k].Actions = nil
+					}
+				}
+			}
+		}
 	}
 }
 
@@ -773,7 +819,7 @@ func deviceSection(hm *home, reg *Registry, s State, open bool, t *uiTexts) (wir
 		return wire.Section{}, false
 	}
 	sort.SliceStable(sibs, func(i, j int) bool { return domainRank(sibs[i].Domain()) < domainRank(sibs[j].Domain()) })
-	title := t.deviceSectionTitle(reg.Devices[re.DeviceID].title(), len(sibs))
+	title := t.deviceSectionTitle(clip(reg.Devices[re.DeviceID].title(), 80), len(sibs))
 	if !open {
 		var names []string
 		for _, x := range sibs[:min(3, len(sibs))] {

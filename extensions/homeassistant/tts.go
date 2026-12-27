@@ -186,7 +186,7 @@ func (a *app) readSay(raw json.RawMessage) (write, error) {
 		Method   string `json:"method"`
 		Engine   string `json:"tts_entity"`
 	}
-	if len(raw) == 0 || json.Unmarshal(raw, &args) != nil || !entityRE.MatchString(args.EntityID) {
+	if decodeStrictObject(raw, &args, maxToolArgBytes, false) != nil || !entityRE.MatchString(args.EntityID) {
 		return nil, bad("参数要有 entity_id（音箱）和 text（要念的话）")
 	}
 	text := strings.Join(strings.Fields(args.Text), " ")

@@ -37,14 +37,34 @@ type wsMsg struct {
 // wsConn is one authenticated connection: commands by id, their answers to whoever waits, events to the
 // subscription's handler.
 type wsConn struct {
-	c *websocket.Conn
+	c     *websocket.Conn
+	token string
 
-	mu      sync.Mutex
-	next    int
-	pending map[int]chan wsMsg
-	subs    map[int]func(json.RawMessage)
-	err     error // why it closed
-	done    chan struct{}
+	mu         sync.Mutex
+	next       int
+	pending    map[int]chan wsMsg
+	subs       map[int]func(json.RawMessage)
+	err        error // why it closed
+	closedFlag bool
+	done       chan struct{}
+}
+
+type wsAuthMsg struct {
+	Type        string `json:"type"`
+	AccessToken string `json:"access_token"`
+}
+
+type wsSubscribeMsg struct {
+	ID        int    `json:"id"`
+	Type      string `json:"type"`
+	EventType string `json:"event_type"`
+}
+
+type wsDialFlight struct {
+	done           chan struct{}
+	w              *wsConn
+	err            error
+	leaderCanceled bool
 }
 
 // wsURL is the API's address: ws(s)://host[:port][/path]/api/websocket.
@@ -64,6 +84,13 @@ func (h *ha) dialWS(ctx context.Context) (*wsConn, error) {
 	if !h.configured() {
 		return nil, errNotConfigured
 	}
+	if last, refused := h.authRefused(); refused {
+		return nil, last
+	}
+	if strings.ContainsAny(h.token, "\r\n") {
+		h.note(errWSAuth)
+		return nil, errWSAuth
+	}
 	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	// Never follow a redirect on the handshake: the WebSocket upgrade itself carries no token,
@@ -77,7 +104,10 @@ func (h *ha) dialWS(ctx context.Context) (*wsConn, error) {
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}
-		return nil, fmt.Errorf("连不上 Home Assistant 的 WebSocket（%s）：%w", h.host(), unwrapURL(err))
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("连不上 Home Assistant 的 WebSocket（%s）：%s", h.host(), redactText(unwrapURL(err).Error(), h.token))
 	}
 	c.SetReadLimit(64 << 20) // the entity registry of a big home is a few MB
 	read := func() (wsMsg, error) {
@@ -90,23 +120,27 @@ func (h *ha) dialWS(ctx context.Context) (*wsConn, error) {
 	}
 	m, err := read()
 	if err == nil && m.Type == "auth_required" {
-		b, _ := json.Marshal(map[string]string{"type": "auth", "access_token": h.token})
+		b, _ := json.Marshal(wsAuthMsg{Type: "auth", AccessToken: h.token})
 		if err = c.Write(dctx, websocket.MessageText, b); err == nil {
 			m, err = read()
 		}
 	}
 	switch {
 	case err != nil:
-		c.CloseNow()
-		return nil, fmt.Errorf("Home Assistant 的 WebSocket 没有应答：%w", err)
+		_ = c.CloseNow()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("Home Assistant 的 WebSocket 没有应答：%s", redactText(err.Error(), h.token))
 	case m.Type == "auth_invalid":
-		c.CloseNow()
+		_ = c.CloseNow()
+		h.note(errWSAuth)
 		return nil, errWSAuth
 	case m.Type != "auth_ok":
-		c.CloseNow()
-		return nil, fmt.Errorf("Home Assistant 的 WebSocket 回了 %q", m.Type)
+		_ = c.CloseNow()
+		return nil, fmt.Errorf("Home Assistant 的 WebSocket 回了 %q", clip(redactText(m.Type, h.token), 80))
 	}
-	w := &wsConn{c: c, pending: map[int]chan wsMsg{}, subs: map[int]func(json.RawMessage){}, done: make(chan struct{})}
+	w := &wsConn{c: c, token: h.token, pending: map[int]chan wsMsg{}, subs: map[int]func(json.RawMessage){}, done: make(chan struct{})}
 	go w.readLoop()
 	return w, nil
 }
@@ -144,8 +178,12 @@ func (w *wsConn) readLoop() {
 		close(ch)
 		delete(w.pending, id)
 	}
+	clear(w.subs)
+	if !w.closedFlag {
+		w.closedFlag = true
+		close(w.done)
+	}
 	w.mu.Unlock()
-	close(w.done)
 }
 
 func (w *wsConn) closed() bool {
@@ -157,13 +195,34 @@ func (w *wsConn) closed() bool {
 	}
 }
 
-func (w *wsConn) close() { w.c.Close(websocket.StatusNormalClosure, "") }
+// close terminates the underlying connection immediately without blocking on a peer close handshake
+// while readLoop holds coder/websocket's read mutex.
+func (w *wsConn) close() { _ = w.c.CloseNow() }
+
+// closeAndWait tears down the connection and waits until readLoop and any active event callback exit.
+func (w *wsConn) closeAndWait() {
+	if w == nil {
+		return
+	}
+	w.close()
+	<-w.done
+}
+
+// subscribe sends a typed subscribe_events command without allocating an untyped parameter map.
+func (w *wsConn) subscribe(ctx context.Context, eventType string, on func(json.RawMessage)) error {
+	id, ch, err := w.reserve(on)
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(wsSubscribeMsg{ID: id, Type: "subscribe_events", EventType: eventType})
+	return w.writeAndWait(ctx, id, "subscribe_events", ch, b, err, nil)
+}
 
 // send sends one command (typ with params) and waits for its result; on subscribes fn gets its events.
 func (w *wsConn) send(ctx context.Context, typ string, params map[string]any, out any, on func(json.RawMessage)) error {
 	ch := make(chan wsMsg, 1)
 	w.mu.Lock()
-	if w.closed() {
+	if w.closedFlag {
 		w.mu.Unlock()
 		return errors.New("Home Assistant 的 WebSocket 断了")
 	}
@@ -180,12 +239,36 @@ func (w *wsConn) send(ctx context.Context, typ string, params map[string]any, ou
 	}
 	msg["id"], msg["type"] = id, typ
 	b, err := json.Marshal(msg)
+	return w.writeAndWait(ctx, id, typ, ch, b, err, out)
+}
+
+func (w *wsConn) reserve(on func(json.RawMessage)) (int, chan wsMsg, error) {
+	ch := make(chan wsMsg, 1)
+	w.mu.Lock()
+	if w.closedFlag {
+		w.mu.Unlock()
+		return 0, nil, errors.New("Home Assistant 的 WebSocket 断了")
+	}
+	w.next++
+	id := w.next
+	w.pending[id] = ch
+	if on != nil {
+		w.subs[id] = on
+	}
+	w.mu.Unlock()
+	return id, ch, nil
+}
+
+func (w *wsConn) writeAndWait(ctx context.Context, id int, typ string, ch chan wsMsg, b []byte, err error, out any) error {
 	if err == nil {
 		err = w.c.Write(ctx, websocket.MessageText, b)
 	}
 	if err != nil {
 		w.forget(id)
-		return fmt.Errorf("发给 Home Assistant 的 WebSocket 出错：%w", err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("发给 Home Assistant 的 WebSocket 出错：%s", redactText(err.Error(), w.token))
 	}
 	select {
 	case m, ok := <-ch:
@@ -195,18 +278,23 @@ func (w *wsConn) send(ctx context.Context, typ string, params map[string]any, ou
 		case !m.Success:
 			w.forget(id)
 			if m.Error != nil {
+				msg := redactText(m.Error.Message, w.token)
+				code := redactText(m.Error.Code, w.token)
 				if m.Error.Code == "unauthorized" {
-					return fmt.Errorf("%s：这个令牌的用户不是管理员（%s）", typ, m.Error.Message)
+					return fmt.Errorf("%s：这个令牌的用户不是管理员（%s）", typ, clip(msg, 200))
 				}
-				return fmt.Errorf("Home Assistant 不做 %s：%s（%s）", typ, clip(m.Error.Message, 200), m.Error.Code)
+				return fmt.Errorf("Home Assistant 不做 %s：%s（%s）", typ, clip(msg, 200), code)
 			}
 			return fmt.Errorf("Home Assistant 不做 %s", typ)
 		case out != nil:
 			if err := json.Unmarshal(m.Result, out); err != nil {
-				return fmt.Errorf("Home Assistant 的 %s 读不懂：%w", typ, err)
+				return fmt.Errorf("Home Assistant 的 %s 读不懂：%s", typ, redactText(err.Error(), w.token))
 			}
 		}
 		return nil
+	case <-w.done:
+		w.forget(id)
+		return errors.New("Home Assistant 的 WebSocket 断了")
 	case <-ctx.Done():
 		w.forget(id)
 		return ctx.Err()
@@ -222,33 +310,99 @@ func (w *wsConn) forget(id int) {
 
 // WS runs one command on the shared connection (dialing it when there is none or it dropped).
 func (h *ha) WS(ctx context.Context, typ string, params map[string]any, out any) error {
-	h.wsMu.Lock()
-	w := h.wsc
-	if w == nil || w.closed() {
-		var err error
-		if w, err = h.dialWS(ctx); err != nil {
-			h.wsMu.Unlock()
-			h.note(err)
-			return err
-		}
-		h.wsc = w
+	w, err := h.getWS(ctx)
+	if err != nil {
+		return err
 	}
-	h.wsMu.Unlock()
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	err := w.send(cctx, typ, params, out, nil)
+	err = w.send(cctx, typ, params, out, nil)
 	if err == nil {
 		h.note(nil)
 	}
 	return err
 }
 
-// closeWS ends the shared connection (a new configuration replaces the client).
+// getWS returns the shared WebSocket connection, dialing it without holding wsMu across network I/O
+// so closeWS and reconfiguration never stall behind a hung handshake.
+func (h *ha) getWS(ctx context.Context) (*wsConn, error) {
+	for {
+		h.wsMu.Lock()
+		if h.wsClosed {
+			h.wsMu.Unlock()
+			return nil, errors.New("Home Assistant 的 WebSocket 断了")
+		}
+		if w := h.wsc; w != nil && !w.closed() {
+			h.wsMu.Unlock()
+			return w, nil
+		}
+		if flight := h.wsDial; flight != nil {
+			h.wsMu.Unlock()
+			select {
+			case <-flight.done:
+				if flight.w != nil && !flight.w.closed() {
+					return flight.w, nil
+				}
+				if flight.err != nil && !flight.leaderCanceled {
+					return nil, flight.err
+				}
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		dialCtx, dialCancel := context.WithCancel(ctx)
+		flight := &wsDialFlight{done: make(chan struct{})}
+		h.wsDial = flight
+		h.wsDialCancel = dialCancel
+		h.wsMu.Unlock()
+
+		w, err := h.dialWS(dialCtx)
+		dialCancel()
+
+		h.wsMu.Lock()
+		closed := h.wsClosed
+		flight.leaderCanceled = !closed && ctx.Err() != nil
+		if err == nil && !closed {
+			h.wsc = w
+			flight.w = w
+		} else if closed {
+			flight.err = errors.New("Home Assistant 的 WebSocket 断了")
+		} else {
+			flight.err = err
+		}
+		h.wsDial = nil
+		h.wsDialCancel = nil
+		close(flight.done)
+		h.wsMu.Unlock()
+
+		if err == nil && closed {
+			w.closeAndWait()
+			return nil, flight.err
+		}
+		if err != nil {
+			if closed {
+				return nil, flight.err
+			}
+			h.note(err)
+			return nil, err
+		}
+		return w, nil
+	}
+}
+
+// closeWS ends the shared connection and aborts any in-flight dial without holding wsMu across teardown.
 func (h *ha) closeWS() {
 	h.wsMu.Lock()
-	defer h.wsMu.Unlock()
-	if h.wsc != nil {
-		h.wsc.close()
-		h.wsc = nil
+	h.wsClosed = true
+	cancel := h.wsDialCancel
+	w := h.wsc
+	h.wsc = nil
+	h.wsMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if w != nil {
+		w.closeAndWait()
 	}
 }

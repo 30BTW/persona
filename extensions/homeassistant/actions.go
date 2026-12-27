@@ -75,7 +75,8 @@ type pinRec struct {
 }
 
 func pinKey(name string, args json.RawMessage) string {
-	sum := sha256.Sum256(append([]byte(name+"\x00"), args...))
+	canon := canonicalJSONBytes(args)
+	sum := sha256.Sum256(append([]byte(name+"\x00"), canon...))
 	return hex.EncodeToString(sum[:])
 }
 

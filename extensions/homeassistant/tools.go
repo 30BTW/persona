@@ -136,39 +136,6 @@ func init() {
 
 // callNewTool runs the tools of this file (false: not one of them).
 func (a *app) callNewTool(ctx context.Context, name string, raw json.RawMessage) (any, bool, error) {
-	var args struct {
-		Kind       string          `json:"kind"`
-		Query      string          `json:"query"`
-		Automation string          `json:"automation"`
-		Area       string          `json:"area"`
-		EntityID   json.RawMessage `json:"entity_id"`
-		Hours      int             `json:"hours"`
-		Start      string          `json:"start"`
-		End        string          `json:"end"`
-		Period     string          `json:"period"`
-		Days       int             `json:"days"`
-	}
-	known := false
-	for _, t := range newTools {
-		known = known || t.Name == name
-	}
-	if !known {
-		return nil, false, nil
-	}
-	if len(raw) > 0 && string(raw) != "null" {
-		if err := json.Unmarshal(raw, &args); err != nil {
-			return nil, true, fmt.Errorf("参数不对：%w", err)
-		}
-	}
-	var ids []string
-	var one string
-	if json.Unmarshal(args.EntityID, &one) == nil {
-		if one = strings.TrimSpace(one); one != "" {
-			ids = []string{one}
-		}
-	} else if json.Unmarshal(args.EntityID, &ids) != nil && len(args.EntityID) > 0 {
-		return nil, true, fmt.Errorf("entity_id 要是一个实体 id 或几个")
-	}
 	text := func(s string, err error) (any, bool, error) {
 		if err != nil {
 			return nil, true, err
@@ -177,24 +144,89 @@ func (a *app) callNewTool(ctx context.Context, name string, raw json.RawMessage)
 	}
 	switch name {
 	case id + "_automations":
+		var args struct {
+			Kind  string `json:"kind"`
+			Query string `json:"query"`
+		}
+		if err := decodeStrictObject(raw, &args, maxToolArgBytes, true); err != nil {
+			return nil, true, fmt.Errorf("参数不对：%w", err)
+		}
 		return text(a.toolAutomations(ctx, args.Kind, args.Query))
 	case id + "_automation_config":
+		var args struct {
+			Automation string `json:"automation"`
+		}
+		if err := decodeStrictObject(raw, &args, maxToolArgBytes, true); err != nil {
+			return nil, true, fmt.Errorf("参数不对：%w", err)
+		}
 		return text(a.toolAutomationConfig(ctx, args.Automation))
 	case id + "_logbook":
-		return text(a.toolLogbook(ctx, args.Area, one, args.Start, args.End, args.Hours))
+		var args struct {
+			Area     string `json:"area"`
+			EntityID string `json:"entity_id"`
+			Hours    int    `json:"hours"`
+			Start    string `json:"start"`
+			End      string `json:"end"`
+		}
+		if err := decodeStrictObject(raw, &args, maxToolArgBytes, true); err != nil {
+			return nil, true, fmt.Errorf("参数不对：%w", err)
+		}
+		return text(a.toolLogbook(ctx, args.Area, strings.TrimSpace(args.EntityID), args.Start, args.End, args.Hours))
 	case id + "_statistics":
+		var args struct {
+			EntityID json.RawMessage `json:"entity_id"`
+			Period   string          `json:"period"`
+			Days     int             `json:"days"`
+			Start    string          `json:"start"`
+			End      string          `json:"end"`
+		}
+		if err := decodeStrictObject(raw, &args, maxToolArgBytes, true); err != nil {
+			return nil, true, fmt.Errorf("参数不对：%w", err)
+		}
+		var ids []string
+		var one string
+		if json.Unmarshal(args.EntityID, &one) == nil {
+			if one = strings.TrimSpace(one); one != "" {
+				ids = []string{one}
+			}
+		} else if json.Unmarshal(args.EntityID, &ids) != nil && len(args.EntityID) > 0 {
+			return nil, true, fmt.Errorf("entity_id 要是一个实体 id 或几个")
+		}
 		return text(a.toolStatistics(ctx, statArgs{IDs: ids, Period: args.Period, Days: args.Days, Start: args.Start, End: args.End}))
 	case id + "_energy":
+		var args struct {
+			Period string `json:"period"`
+			Days   int    `json:"days"`
+			Start  string `json:"start"`
+			End    string `json:"end"`
+		}
+		if err := decodeStrictObject(raw, &args, maxToolArgBytes, true); err != nil {
+			return nil, true, fmt.Errorf("参数不对：%w", err)
+		}
 		return text(a.toolEnergy(ctx, statArgs{Period: args.Period, Days: args.Days, Start: args.Start, End: args.End}))
 	case id + "_speakers":
+		var args struct{}
+		if err := decodeStrictObject(raw, &args, maxToolArgBytes, true); err != nil {
+			return nil, true, fmt.Errorf("参数不对：%w", err)
+		}
 		return text(a.toolSpeakers(ctx))
 	case cameraTool:
-		res, err := a.toolCamera(ctx, one)
+		var args struct {
+			EntityID string `json:"entity_id"`
+		}
+		if err := decodeStrictObject(raw, &args, maxToolArgBytes, true); err != nil {
+			return nil, true, fmt.Errorf("参数不对：%w", err)
+		}
+		res, err := a.toolCamera(ctx, strings.TrimSpace(args.EntityID))
 		if err != nil {
 			return nil, true, err
 		}
 		return res, true, nil
 	case id + "_watches":
+		var args struct{}
+		if err := decodeStrictObject(raw, &args, maxToolArgBytes, true); err != nil {
+			return nil, true, fmt.Errorf("参数不对：%w", err)
+		}
 		return text(a.toolWatches(), nil)
 	}
 	return nil, false, nil

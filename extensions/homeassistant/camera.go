@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona-extensions/pluginkit"
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
 )
@@ -41,19 +42,29 @@ type Image struct {
 	MimeType string `json:"mime_type"`
 }
 
-// Snapshot reads camera's current image and its type.
+// detectImageType sniffs an image's media type from its raw bytes without trusting HTTP headers.
+// It also recognizes WebP containers whose RIFF/WEBP header lacks the VP8 chunk checked by http.DetectContentType.
+func detectImageType(raw []byte) string {
+	typ := http.DetectContentType(raw)
+	if typ == "application/octet-stream" && len(raw) >= 12 && string(raw[:4]) == "RIFF" && string(raw[8:12]) == "WEBP" {
+		return "image/webp"
+	}
+	return typ
+}
+
+// Snapshot reads camera's current image and sniffs its media type from the bytes (never trusting Content-Type alone).
 func (h *ha) Snapshot(ctx context.Context, camera string) ([]byte, string, error) {
-	raw, typ, err := h.sendTyped(ctx, http.MethodGet, "/api/camera_proxy/"+url.PathEscape(camera), nil)
+	raw, _, err := h.sendTypedLimit(ctx, http.MethodGet, "/api/camera_proxy/"+url.PathEscape(camera), nil, snapshotMax)
 	if err != nil {
 		return nil, "", err
+	}
+	if len(raw) == 0 {
+		return nil, "", fmt.Errorf("Home Assistant 回的不是图片（空内容）")
 	}
 	if len(raw) > snapshotMax {
 		return nil, "", fmt.Errorf("摄像头的图太大了（%d MB）", len(raw)>>20)
 	}
-	typ, _, _ = strings.Cut(typ, ";")
-	if !strings.HasPrefix(typ, "image/") {
-		typ = http.DetectContentType(raw)
-	}
+	typ := detectImageType(raw)
 	if !strings.HasPrefix(typ, "image/") {
 		return nil, "", fmt.Errorf("Home Assistant 回的不是图片（%s）", typ)
 	}
@@ -66,9 +77,25 @@ func shrink(raw []byte, typ string) ([]byte, string, image.Point) {
 	return shrinkTo(raw, typ, snapshotSide, 0)
 }
 
+// imageDimsWithinBounds inspects image headers via DecodeConfig before full pixel decoding so a
+// small compressed decompression bomb cannot allocate gigabytes of pixel memory.
+func imageDimsWithinBounds(raw []byte) (int, int, bool, bool) {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return 0, 0, false, false
+	}
+	ok := cfg.Width > 0 && cfg.Height > 0 &&
+		cfg.Width <= wire.ImageSideMost && cfg.Height <= wire.ImageSideMost &&
+		int64(cfg.Width)*int64(cfg.Height) <= wire.ImagePixelsMost
+	return cfg.Width, cfg.Height, true, ok
+}
+
 // shrinkTo scales an image to fit within maxSide pixels on its longest side and, when maxBytes > 0, within maxBytes
 // bytes of a wire.ImageTypes format (re-encoding as JPEG and stepping down quality/dimensions if needed).
 func shrinkTo(raw []byte, typ string, maxSide, maxBytes int) ([]byte, string, image.Point) {
+	if _, _, parsed, ok := imageDimsWithinBounds(raw); parsed && !ok {
+		return raw, typ, image.Point{}
+	}
 	img, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
 		return raw, typ, image.Point{}
@@ -201,7 +228,7 @@ func (a *app) toolCamera(ctx context.Context, camera string) (map[string]any, er
 	}
 	s, ok := hm.ByID[camera]
 	switch {
-	case !strings.HasPrefix(camera, "camera."):
+	case !strings.HasPrefix(camera, "camera.") || !entityRE.MatchString(camera):
 		return nil, fmt.Errorf("「%s」不是摄像头：要 camera.xxx", clip(camera, 60))
 	case !ok || (hm.Hidden[camera] && hm.AreaOf[camera] == nil):
 		if len(cams) == 0 {
@@ -216,7 +243,15 @@ func (a *app) toolCamera(ctx context.Context, camera string) (map[string]any, er
 	if err != nil {
 		return nil, err
 	}
-	small, typ, size := shrink(raw, typ)
+	small, typ, size := shrinkTo(raw, typ, snapshotSide, wire.ImageBytesMost)
+	checked, err := wire.CheckImage(ext.Image(typ, small, 0))
+	if err != nil {
+		return nil, fmt.Errorf("摄像头的图片格式或尺寸超限：%v", err)
+	}
+	small, typ = checked.Data, checked.Mime
+	if size.X == 0 && checked.Width > 0 {
+		size = image.Point{X: checked.Width, Y: checked.Height}
+	}
 	at := time.Now().In(a.loc())
 	text := fmt.Sprintf("「%s」（%s）%s 的画面", s.Name(), camera, at.Format("2006-01-02 15:04:05"))
 	if size.X > 0 {
@@ -232,8 +267,11 @@ func (a *app) toolCamera(ctx context.Context, camera string) (map[string]any, er
 	return map[string]any{"text": text, "images": []Image{{Data: base64.StdEncoding.EncodeToString(small), MimeType: typ}}}, nil
 }
 
-// keepSnapshot writes the image into the data directory and keeps the newest snapshotMost.
+// keepSnapshot writes the image atomically into the data directory and keeps the newest snapshotMost.
 func (a *app) keepSnapshot(camera string, at time.Time, raw []byte, typ string) (string, error) {
+	if !entityRE.MatchString(camera) {
+		return "", fmt.Errorf("invalid camera entity id")
+	}
 	a.mu.Lock()
 	dir := a.dataDir
 	a.mu.Unlock()
@@ -245,11 +283,16 @@ func (a *app) keepSnapshot(camera string, at time.Time, raw []byte, typ string) 
 		return "", err
 	}
 	suffix := ".jpg"
-	if typ == "image/png" {
+	switch typ {
+	case "image/png":
 		suffix = ".png"
+	case "image/gif":
+		suffix = ".gif"
+	case "image/webp":
+		suffix = ".webp"
 	}
 	path := filepath.Join(dir, strings.ReplaceAll(camera, ".", "_")+"-"+at.Format("20060102-150405")+suffix)
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
+	if err := pluginkit.WriteFileAtomic(path, raw, 0o600); err != nil {
 		return "", err
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "*"))

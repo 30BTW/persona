@@ -74,12 +74,12 @@ func (h *hubAPI) post(ctx context.Context, scope, path string, body, out any) er
 	}
 	resp, err := c.Do(req)
 	if err != nil {
-		return fmt.Errorf("连不上 hub：%w", unwrapURL(err))
+		return fmt.Errorf("连不上 hub：%s", redactText(unwrapURL(err).Error(), h.token))
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("hub 回了 HTTP %d：%s", resp.StatusCode, clip(oneLine(string(raw)), 200))
+		return fmt.Errorf("hub 回了 HTTP %d：%s", resp.StatusCode, clip(oneLine(redactText(string(raw), h.token)), 200))
 	}
 	if out != nil {
 		return json.Unmarshal(raw, out)
