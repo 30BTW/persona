@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,33 +23,46 @@ var readTools = []tool{
 		InputSchema: map[string]any{"type": "object", "required": []string{"channel_id"}, "properties": map[string]any{"channel_id": map[string]any{"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"}, "before": map[string]any{"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"}, "page": map[string]any{"type": "integer", "minimum": 0}}}},
 }
 
+type unreadArgs struct{}
+
+type channelsArgs struct {
+	TeamID string `json:"team_id"`
+}
+
+type postsArgs struct {
+	ChannelID string `json:"channel_id"`
+	Before    string `json:"before"`
+	Page      int    `json:"page"`
+}
+
 func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
+	if err := decodeStrictJSONObject(raw, out, strictJSONOptions{
+		maxBytes:         maxToolArgBytes,
+		allowEmpty:       true,
+		allowNullAsEmpty: true,
+		allowUnknown:     false,
+	}); err != nil {
 		return fmt.Errorf("invalid arguments: %w", err)
-	}
-	if dec.More() {
-		return errors.New("invalid arguments: trailing JSON value")
 	}
 	return nil
 }
 
-func (a *app) unreadChannels(ctx context.Context) ([]unreadChannel, error) {
-	c := a.currentClient()
+func (a *app) unreadChannels(ctx context.Context, c *client) ([]unreadChannel, error) {
+	if c == nil {
+		return nil, errNotConfigured
+	}
 	teams, err := c.teams(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var out []unreadChannel
+	seenTeams := map[string]bool{}
 	seen := map[string]bool{}
 	for _, team := range teams {
-		if !validID(team.ID) {
+		if !validID(team.ID) || seenTeams[team.ID] {
 			continue
 		}
+		seenTeams[team.ID] = true
 		channels, err := c.channels(ctx, team.ID)
 		if err != nil {
 			return nil, err
@@ -65,6 +77,8 @@ func (a *app) unreadChannels(ctx context.Context) ([]unreadChannel, error) {
 				return nil, err
 			}
 			if unread.MessageCount > 0 || unread.MentionCount > 0 {
+				unread.MessageCount = max(unread.MessageCount, 0)
+				unread.MentionCount = max(unread.MentionCount, 0)
 				out = append(out, unreadChannel{Channel: channel, Unread: unread})
 			}
 		}
@@ -73,71 +87,150 @@ func (a *app) unreadChannels(ctx context.Context) ([]unreadChannel, error) {
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	var in struct {
-		TeamID    string `json:"team_id"`
-		ChannelID string `json:"channel_id"`
-		Before    string `json:"before"`
-		Page      int    `json:"page"`
+	if a == nil {
+		return "", errNotConfigured
 	}
-	if err := decode(raw, &in); err != nil {
-		return "", err
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	c := a.currentClient()
 	switch name {
 	case "mattermost_unread":
-		items, err := a.unreadChannels(ctx)
-		a.record(err)
+		var in unreadArgs
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		if c == nil || (!c.configured() && !c.tokenInvalid) {
+			return "", errNotConfigured
+		}
+		if c.tokenInvalid {
+			a.record(c, errInvalidToken)
+			return "", errInvalidToken
+		}
+		items, err := a.unreadChannels(ctx, c)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
 		var b strings.Builder
 		names := a.namer(c, "Direct message")
 		for _, item := range items {
-			fmt.Fprintf(&b, "- Channel %s (team %s): %s | %s | unread: %d | mentions: %d\n", item.Channel.ID, item.Channel.TeamID, clipText(names.title(ctx, item.Channel), 500), kindWords(item.Channel.Type), item.Unread.MessageCount, item.Unread.MentionCount)
+			teamID := ""
+			if validID(item.Channel.TeamID) {
+				teamID = item.Channel.TeamID
+			}
+			fmt.Fprintf(&b, "- Channel %s (team %s): %s | %s | unread: %d | mentions: %d\n",
+				item.Channel.ID,
+				teamID,
+				clipText(sanitizeSingleLine(names.title(ctx, item.Channel)), 500),
+				clipText(kindWords(item.Channel.Type), 200),
+				item.Unread.MessageCount,
+				item.Unread.MentionCount,
+			)
 		}
 		if len(items) == 0 {
 			b.WriteString("No unread channels.\n")
 		}
 		return clipText(b.String(), 90000), nil
 	case "mattermost_channels":
+		var in channelsArgs
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		if !validID(in.TeamID) {
+			return "", errors.New("invalid Mattermost team ID")
+		}
+		if c == nil || (!c.configured() && !c.tokenInvalid) {
+			return "", errNotConfigured
+		}
+		if c.tokenInvalid {
+			a.record(c, errInvalidToken)
+			return "", errInvalidToken
+		}
 		items, err := c.channels(ctx, in.TeamID)
-		a.record(err)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
 		var b strings.Builder
+		seen := map[string]bool{}
 		names := a.namer(c, "Direct message")
 		for _, item := range items {
-			if item.DeleteAt == 0 {
-				fmt.Fprintf(&b, "- Channel %s: %s | type: %s\n", item.ID, clipText(names.title(ctx, item), 500), kindWords(item.Type))
+			if !validID(item.ID) || item.DeleteAt != 0 || seen[item.ID] {
+				continue
 			}
+			seen[item.ID] = true
+			fmt.Fprintf(&b, "- Channel %s: %s | type: %s\n",
+				item.ID,
+				clipText(sanitizeSingleLine(names.title(ctx, item)), 500),
+				clipText(kindWords(item.Type), 200),
+			)
 		}
 		return clipText(b.String(), 90000), nil
 	case "mattermost_posts":
+		var in postsArgs
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		if err := validatePostsParams(in.ChannelID, in.Before, in.Page); err != nil {
+			return "", err
+		}
+		if c == nil || (!c.configured() && !c.tokenInvalid) {
+			return "", errNotConfigured
+		}
+		if c.tokenInvalid {
+			a.record(c, errInvalidToken)
+			return "", errInvalidToken
+		}
 		page, err := c.posts(ctx, in.ChannelID, in.Before, in.Page)
-		a.record(err)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
 		users := map[string]user{}
+		seenPosts := map[string]bool{}
 		zone := a.zone(ctx)
 		var b strings.Builder
 		for _, id := range page.Order {
+			if seenPosts[id] {
+				continue
+			}
 			post, ok := page.Posts[id]
 			if !ok || post.DeleteAt != 0 {
 				continue
 			}
+			seenPosts[id] = true
 			author, err := a.postAuthor(ctx, c, users, post.UserID)
 			if err != nil {
+				a.record(c, err)
 				return "", err
 			}
-			b.WriteString(fmt.Sprintf("- Post %s at %s by %s:\n%s\n", post.ID, stamp(post.CreateAt, zone), clipText(author, 200), clipText(post.Message, 12000)))
-			if post.RootID != "" {
-				b.WriteString("  Thread root: " + post.RootID + "\n")
+			postID := sanitizeSingleLine(post.ID)
+			if postID == "" {
+				postID = sanitizeSingleLine(id)
+			}
+			b.WriteString(fmt.Sprintf("- Post %s at %s by %s:\n%s\n",
+				clipText(postID, 128),
+				stamp(post.CreateAt, zone),
+				clipText(sanitizeSingleLine(author), 200),
+				clipText(sanitizeMultiline(post.Message), 12000),
+			))
+			if rootID := sanitizeSingleLine(post.RootID); rootID != "" {
+				b.WriteString("  Thread root: " + clipText(rootID, 128) + "\n")
 			}
 		}
-		if cursor := olderCursor(page); cursor != "" {
-			b.WriteString("Older messages before: " + cursor + "\n")
+		if cursor := olderCursor(page); cursor != "" && cursor != in.Before {
+			footer := "Older messages before: " + cursor + "\n"
+			body := b.String()
+			footerRunes := len([]rune(footer))
+			if len([]rune(body))+footerRunes <= 90000 {
+				return body + footer, nil
+			}
+			clipped := clipText(body, max(0, 90000-footerRunes-1))
+			if clipped != "" && !strings.HasSuffix(clipped, "\n") {
+				clipped += "\n"
+			}
+			return clipped + footer, nil
 		}
 		return clipText(b.String(), 90000), nil
 	}
@@ -164,23 +257,28 @@ func (a *app) postAuthor(ctx context.Context, c *client, cache map[string]user, 
 }
 
 func displayName(item user) string {
-	if item.Nickname != "" {
-		return item.Nickname + " (" + item.Username + ")"
+	nick := sanitizeSingleLine(item.Nickname)
+	uname := sanitizeSingleLine(item.Username)
+	if nick != "" && uname != "" {
+		return nick + " (" + uname + ")"
 	}
-	if item.Username != "" {
-		return item.Username
+	if nick != "" {
+		return nick
+	}
+	if uname != "" {
+		return uname
 	}
 	return unknownUser
 }
 
 func channelName(item channel) string {
-	if s := strings.TrimSpace(item.DisplayName); s != "" {
+	if s := sanitizeSingleLine(item.DisplayName); s != "" {
 		return s
 	}
-	if s := strings.TrimSpace(item.Name); s != "" {
+	if s := sanitizeSingleLine(item.Name); s != "" {
 		return s
 	}
-	if s := strings.TrimSpace(item.ID); s != "" {
+	if s := sanitizeSingleLine(item.ID); s != "" {
 		return s
 	}
 	return "Mattermost channel"

@@ -21,8 +21,25 @@ type pageState struct {
 }
 
 func readState(r *ext.UIRequest) (pageState, error) {
+	if r == nil {
+		return pageState{}, errors.New("missing UI request")
+	}
+	if r.State == "" {
+		return pageState{}, nil
+	}
+	if len(r.State) > wire.StateMost {
+		return pageState{}, errors.New("invalid page state")
+	}
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || st.Page < 0 || len(st.Pages) >= maxViewPages {
+	if err := decodeStrictJSONObject([]byte(r.State), &st, strictJSONOptions{
+		maxBytes:         wire.StateMost,
+		allowEmpty:       false,
+		allowNullAsEmpty: false,
+		allowUnknown:     false,
+	}); err != nil {
+		return pageState{}, errors.New("invalid page state")
+	}
+	if st.Page < 0 || st.Page > maxPageNumber || len(st.Pages) >= maxViewPages {
 		return pageState{}, errors.New("invalid page state")
 	}
 	if st.Mode != "" && st.Mode != "channels" && st.Mode != "posts" {
@@ -31,8 +48,19 @@ func readState(r *ext.UIRequest) (pageState, error) {
 	if (st.TeamID != "" && !validID(st.TeamID)) || (st.ChannelID != "" && !validID(st.ChannelID)) || (st.Before != "" && !validID(st.Before)) {
 		return pageState{}, errors.New("invalid page state")
 	}
-	if (st.Mode == "channels" && st.TeamID == "") || (st.Mode == "posts" && st.ChannelID == "") {
-		return pageState{}, errors.New("invalid page state")
+	switch st.Mode {
+	case "":
+		if st.TeamID != "" || st.ChannelID != "" || st.Before != "" || len(st.Pages) != 0 || st.Page != 0 {
+			return pageState{}, errors.New("invalid page state")
+		}
+	case "channels":
+		if st.TeamID == "" || st.ChannelID != "" || st.Before != "" || len(st.Pages) != 0 || st.Page != 0 {
+			return pageState{}, errors.New("invalid page state")
+		}
+	case "posts":
+		if st.ChannelID == "" {
+			return pageState{}, errors.New("invalid page state")
+		}
 	}
 	seen := make(map[string]bool, len(st.Pages))
 	for _, id := range st.Pages {
@@ -41,6 +69,9 @@ func readState(r *ext.UIRequest) (pageState, error) {
 		}
 		seen[id] = true
 	}
+	if st.Before != "" && seen[st.Before] {
+		return pageState{}, errors.New("invalid page state")
+	}
 	if len(ext.EncodeState(st)) > wire.StateMost {
 		return pageState{}, errors.New("invalid page state")
 	}
@@ -48,6 +79,9 @@ func readState(r *ext.UIRequest) (pageState, error) {
 }
 
 func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
+	if a == nil {
+		return nil, errNotConfigured
+	}
 	st, err := readState(r)
 	if err != nil {
 		return nil, err
@@ -56,6 +90,9 @@ func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) 
 }
 
 func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
+	if a == nil {
+		return nil, errNotConfigured
+	}
 	st, err := readState(r)
 	if err != nil {
 		return nil, err
@@ -82,7 +119,10 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		return nil, fmt.Errorf("unknown page action %q", r.Action)
 	}
 	v, err := a.page(ctx, r, st)
-	return &wire.ActionResult{View: v}, err
+	if err != nil {
+		return nil, err
+	}
+	return &wire.ActionResult{View: v}, nil
 }
 
 // The messages view shows the batches the view has gone through, the first and then those at the ids in Pages, so that
@@ -93,15 +133,41 @@ const (
 	maxViewPages = 10
 )
 
+func rowTitle(raw, fallback string) string {
+	if s := clipText(sanitizeSingleLine(raw), 1800); s != "" {
+		return s
+	}
+	if s := clipText(sanitizeSingleLine(fallback), 1800); s != "" {
+		return s
+	}
+	return "Mattermost channel"
+}
+
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
+	if a == nil {
+		return nil, errNotConfigured
+	}
+	if r == nil {
+		return nil, errors.New("missing UI request")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	t := textsFor(r.Locale)
 	c := a.currentClient()
-	if c.base == "" || c.token == "" {
+	if c == nil || (!c.configured() && !c.tokenInvalid) {
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
 	}
+	if c.tokenInvalid {
+		a.record(c, errInvalidToken)
+		return nil, errInvalidToken
+	}
 	if st.Mode == "channels" {
+		if !validID(st.TeamID) {
+			return nil, errors.New("invalid Mattermost team ID")
+		}
 		items, err := c.channels(ctx, st.TeamID)
-		a.record(err)
+		a.record(c, err)
 		if err != nil {
 			return nil, err
 		}
@@ -116,14 +182,24 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 				break
 			}
 			seen[item.ID] = true
-			section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "channel-" + item.ID, Title: clipText(names.title(ctx, item), 1800), Subtitle: clipText(t.kind(item.Type), 1800), Action: &wire.Action{ID: "channel", Values: map[string]string{"channel_id": item.ID}}})
+			section.Items = append(section.Items, wire.Component{
+				Type:     wire.ComponentRow,
+				Key:      "channel-" + item.ID,
+				Title:    rowTitle(names.title(ctx, item), item.ID),
+				Subtitle: clipText(sanitizeSingleLine(t.kind(item.Type)), 1800),
+				Action:   &wire.Action{ID: "channel", Values: map[string]string{"channel_id": item.ID}},
+			})
 		}
 		if len(section.Items) == 0 {
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noChannels})
 		}
+		st = pageState{Mode: "channels", TeamID: st.TeamID}
 		return &wire.View{Title: t.channels, State: ext.EncodeState(st), Sections: []wire.Section{section, {Items: []wire.Component{{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}}}}}}, nil
 	}
 	if st.Mode == "posts" {
+		if !validID(st.ChannelID) || (st.TeamID != "" && !validID(st.TeamID)) || st.Page < 0 || st.Page > maxPageNumber {
+			return nil, errors.New("invalid page state")
+		}
 		users := map[string]user{}
 		seenPosts := map[string]bool{}
 		seenCursors := make(map[string]bool, len(st.Pages))
@@ -133,8 +209,12 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		section := wire.Section{Title: t.messages}
 		prev, full := "", false
 		for _, before := range append([]string{""}, st.Pages...) {
-			page, err := c.posts(ctx, st.ChannelID, before, st.Page)
-			a.record(err)
+			pageNum := st.Page
+			if before != "" {
+				pageNum = 0
+			}
+			page, err := c.posts(ctx, st.ChannelID, before, pageNum)
+			a.record(c, err)
 			if err != nil {
 				return nil, err
 			}
@@ -146,12 +226,21 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 				if !ok || post.DeleteAt != 0 {
 					continue
 				}
+				if len(section.Items) >= maxViewItems {
+					full = true
+					break
+				}
 				seenPosts[id] = true
 				author, err := a.postAuthor(ctx, c, users, post.UserID)
 				if err != nil {
+					a.record(c, err)
 					return nil, err
 				}
-				text := textComponents(clipText(author+": "+post.Message, 10000))
+				authorLabel := clipText(sanitizeSingleLine(author), 200)
+				if authorLabel == "" {
+					authorLabel = unknownUser
+				}
+				text := textComponents(clipText(authorLabel+": "+sanitizeMultiline(post.Message), 10000))
 				if len(section.Items)+len(text) > maxViewItems {
 					full = true
 					break
@@ -176,8 +265,8 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if st.Mode != "" {
 		return nil, errors.New("invalid inbox view")
 	}
-	items, err := a.unreadChannels(ctx)
-	a.record(err)
+	items, err := a.unreadChannels(ctx, c)
+	a.record(c, err)
 	if err != nil {
 		return nil, err
 	}
@@ -192,15 +281,22 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			break
 		}
 		seen[item.Channel.ID] = true
-		section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "channel-" + item.Channel.ID, Title: clipText(names.title(ctx, item.Channel), 1800), Subtitle: clipText(fmt.Sprintf(t.unread, item.Unread.MessageCount, item.Unread.MentionCount), 1800), Action: &wire.Action{ID: "channel", Values: map[string]string{"channel_id": item.Channel.ID}}})
+		section.Items = append(section.Items, wire.Component{
+			Type:     wire.ComponentRow,
+			Key:      "channel-" + item.Channel.ID,
+			Title:    rowTitle(names.title(ctx, item.Channel), item.Channel.ID),
+			Subtitle: clipText(sanitizeSingleLine(fmt.Sprintf(t.unread, item.Unread.MessageCount, item.Unread.MentionCount)), 1800),
+			Action:   &wire.Action{ID: "channel", Values: map[string]string{"channel_id": item.Channel.ID}},
+		})
 	}
 	if len(section.Items) == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noUnread})
 	}
-	return &wire.View{Title: t.inbox, State: ext.EncodeState(st), Sections: []wire.Section{section}}, nil
+	return &wire.View{Title: t.inbox, State: ext.EncodeState(pageState{}), Sections: []wire.Section{section}}, nil
 }
 
 func textComponents(text string) []wire.Component {
+	text = sanitizeMultiline(text)
 	var out []wire.Component
 	for _, line := range strings.Split(text, "\n") {
 		r := []rune(line)

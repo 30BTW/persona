@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"time"
 	_ "time/tzdata" // the hub names the user's zone; its machine may have no zoneinfo database
@@ -45,6 +46,9 @@ func (a *app) namer(c *client, direct string) *namer {
 
 // lookup is ctx bounded by what is left of the view's name budget; ok is false once the budget is spent.
 func (n *namer) lookup(ctx context.Context) (bounded context.Context, cancel context.CancelFunc, ok bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if n.until.IsZero() {
 		n.until = time.Now().Add(nameBudget)
 	}
@@ -56,7 +60,10 @@ func (n *namer) lookup(ctx context.Context) (bounded context.Context, cancel con
 }
 
 func (n *namer) title(ctx context.Context, item channel) string {
-	if item.Type != kindDirect || strings.TrimSpace(item.DisplayName) != "" {
+	if n == nil || n.app == nil || n.client == nil {
+		return channelName(item)
+	}
+	if item.Type != kindDirect || sanitizeSingleLine(item.DisplayName) != "" {
 		return channelName(item)
 	}
 	first, second, ok := strings.Cut(item.Name, "__")
@@ -70,7 +77,7 @@ func (n *namer) title(ctx context.Context, item channel) string {
 	defer cancel()
 	if !n.asked {
 		n.asked = true
-		if me, err := n.client.currentUser(ctx); err == nil {
+		if me, err := n.client.currentUser(ctx); err == nil && validID(me.ID) {
 			n.me = me.ID
 		}
 	}
@@ -100,12 +107,25 @@ func kindWords(kind string) string {
 	case kindGroup:
 		return "group message (G)"
 	}
-	return kind
+	return sanitizeSingleLine(kind)
 }
 
 // zoneSource is the hub call that names the user's current time zone (hub.context).
 type zoneSource interface {
 	RuntimeInfo(context.Context) (wire.HubInfo, error)
+}
+
+func isNilZoneSource(z zoneSource) bool {
+	if z == nil {
+		return true
+	}
+	v := reflect.ValueOf(z)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Func, reflect.Map, reflect.Slice, reflect.Chan:
+		return v.IsNil()
+	default:
+		return false
+	}
 }
 
 // zoneBudget is how long a tool call waits for the hub to name the zone. The posts are already fetched by then, and a
@@ -115,10 +135,16 @@ var zoneBudget = 2 * time.Second
 // zone is the user's time zone for one tool call: the hub's current one, so a change made after this program started
 // is picked up, or the one given at start when the hub cannot be asked or does not answer within zoneBudget.
 func (a *app) zone(ctx context.Context) string {
+	if a == nil {
+		return ""
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	a.mu.RLock()
 	hub, zone := a.hub, a.timezone
 	a.mu.RUnlock()
-	if hub != nil {
+	if !isNilZoneSource(hub) {
 		ctx, cancel := context.WithTimeout(ctx, zoneBudget)
 		defer cancel()
 		if info, err := hub.RuntimeInfo(ctx); err == nil {
