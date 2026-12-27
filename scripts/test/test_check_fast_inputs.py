@@ -1217,6 +1217,30 @@ class CheckFastServerInputsTests(unittest.TestCase):
         self.assertRegex(out, r"\nPASS     server go test \./internal/foo/\.\.\. \(\d+s, plus [1-9]\d*s waiting for a go "
                               r"slot\)\n")
 
+    @unittest.skipUnless(os.path.exists("/proc/meminfo"), "admission by load reads /proc")
+    def test_a_wait_for_the_machines_load_shows_its_reason(self):
+        # The waiting line then ends in the reason; check-fast must still take it for the helper's, or the line after
+        # it, which carries the wait, would not be shown or counted.
+        shutil.copy(ROOT / "scripts/heavy_slot.py", self.repo / "scripts/heavy_slot.py")
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "helper")
+        self.git("tag", "-f", "base")
+        slots = Path(tempfile.mkdtemp(prefix="check-fast-slots-"))
+        self.addCleanup(shutil.rmtree, slots)
+        env = {key: value for key, value in self.env.items() if not key.startswith("PERSONA_HEAVY_SLOT")}
+        env.update(PERSONA_HEAVY_SLOT_DIR=str(slots), PERSONA_HEAVY_SLOTS_LOAD="1", PERSONA_HEAVY_SLOT_TIMEOUT="1",
+                   PERSONA_HEAVY_SLOTS_LOAD_MEMORY="1000000")  # more memory than any machine has
+        self.write("server/internal/foo/x.go", "package foo\n")
+        run = subprocess.run([host_bash.bash(), "scripts/test/check-fast.sh", "--base", "base"], cwd=self.repo, env=env,
+                             capture_output=True, text=True, timeout=300)
+        self.assertEqual(124, run.returncode, run.stdout + run.stderr)
+        # The go steps run side by side, so any of them can be first in line and name the memory.
+        self.assertRegex(run.stderr, r"check-fast: .*: waiting for a go slot \(0 busy, up to 1s\): [\d.]+ GiB of "
+                                     r"memory available, under the 1000000\.0 GiB floor\n")
+        step = r"check-fast: go test \./internal/foo/\.\.\.: "
+        self.assertRegex(run.stderr, step + r"waiting for a go slot \(0 busy, up to 1s\): .+\n")
+        self.assertRegex(run.stderr, step + r"timed out after \d+s waiting for a go slot \(0 busy; .+\); did not run ")
+
     def stop_group(self, proc):
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)

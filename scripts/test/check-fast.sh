@@ -437,15 +437,16 @@ record_step() {
 }
 
 # slot_lines <step> passes a slot step's output through. The helper's lines about a wait come before the command's
-# first output: "waiting for a go slot (…)", then "got a go slot after 1m5s" or "timed out after 45m waiting for a go
-# slot (…)" (that one alone when no wait was allowed). It also copies those live to fd 4 as "check-fast: <step>:
+# first output: "waiting for a go slot (…)", with ": <reason>" after it when the machine's load decides, then "got a go
+# slot after 1m5s" or "timed out after 45m waiting for a go slot (…)" (that one alone when no wait was allowed). It also
+# copies those live to fd 4 as "check-fast: <step>:
 # <line>", so a run waiting for a slot is not silent until the step ends, and appends each wait to the job's wait file
 # as "<kind> <seconds>" for the summary. A "got" line without a "waiting" line before it, or anything after the first
 # other line, is the command's and only passes through: a free slot runs the command without a word.
 # bash's read takes a pipe a byte at a time, so the waiting line is seen the moment it arrives; awk is no substitute,
 # since mawk (Debian and Ubuntu's awk) fills a 4 KiB buffer or reaches EOF before it handles a line read from a pipe,
 # which here is the whole wait. After the helper's lines cat copies the rest, with fd 4 closed.
-SLOT_WAITING='^heavy_slot: waiting for an? [a-z]+ slot \([0-9]+ busy, up to [0-9ms]+\)$'
+SLOT_WAITING='^heavy_slot: waiting for an? [a-z]+ slot \([0-9]+ busy, up to [0-9ms]+\)(: .+)?$'
 SLOT_GOT='^heavy_slot: got an? ([a-z]+) slot after ([0-9ms]+)$'
 SLOT_TIMED_OUT='^heavy_slot: timed out after ([0-9ms]+) waiting for an? ([a-z]+) slot '
 slot_lines() (

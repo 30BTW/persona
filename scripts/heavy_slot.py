@@ -6,15 +6,29 @@
 
 run takes one of the kind's slots (an exclusive fcntl.flock on <dir>/<kind>.<n>.lock), runs the command as its child
 and gives the slot back when the child exits. When every slot is busy it waits, printing one line when it starts to
-wait, one when it gets a slot and one when it gives up. status lists every kind's slots and who holds them.
+wait, one when it gets a slot and one when it gives up. status lists every kind's slots, who holds them and who
+waits.
+
+Calls of one kind get their slots in the order they came. Each takes the next number, a <dir>/<kind>.ticket.<n> file it
+keeps locked until it has a slot or gives up, and tries for a slot only when no lower number is locked. The kernel drops
+the lock of a waiter that dies, even by SIGKILL, and the next in line deletes its file. A version of this script from
+before the tickets takes any slot it finds free; it locks the same slot files, so the counts hold for both.
 
   PERSONA_HEAVY_SLOTS=0           off: run execs the command, so it runs exactly as without the helper
   PERSONA_HEAVY_SLOTS_<KIND>=<n>  that kind's slot count (0: no limit for that kind); the default comes from the
                                   core count (CORES_PER_SLOT: 14 cores give xcode 2, gradle 2, go 3, web 3)
   PERSONA_HEAVY_SLOTS_TOTAL=<n>   the slots of all kinds together (default 0: no limit across kinds)
+  PERSONA_HEAVY_SLOTS_LOAD=1      go and web by the machine's load instead of a count (below; default 0, off)
+  PERSONA_HEAVY_SLOTS_LOAD_CPU=<percent>  its CPU ceiling (default 75)
+  PERSONA_HEAVY_SLOTS_LOAD_MEMORY=<GiB>   its floor of available memory (default a quarter of the machine's memory)
   PERSONA_HEAVY_SLOT_TIMEOUT=<s>  the longest wait in seconds (default 2700, 45 minutes)
   PERSONA_HEAVY_SLOT_DIR=<dir>    the lock files' directory (default ~/Library/Caches/persona/slots on macOS, else
                                   $XDG_CACHE_HOME/persona/slots or ~/.cache/persona/slots)
+
+By load, go and web share one queue, and their counts and the total do not apply to them. The first in line starts when
+enough memory is available, the last heavy build started ADMISSION_GAP_SECONDS ago or more, and the CPU is under its
+ceiling. With no heavy build running only the memory counts, so other programs keeping the CPU busy cannot hold up every
+test. Nothing that runs is paused or ended. A system without /proc/meminfo's MemAvailable (macOS) keeps the counts.
 
 <dir>/config.json, when it exists, holds this machine's own defaults, for callers whose PERSONA_* variables were
 stripped; a variable that is set wins. Every field is optional, a whole number, 0 for no limit:
@@ -23,10 +37,10 @@ stripped; a variable that is set wins. Every field is optional, a whole number, 
 
 go_partitions_max reaches a command in a go slot as PERSONA_GO_TEST_PARTITIONS_MAX (scripts/test/go_partitions.py).
 
-A call inside a held slot never waits (PERSONA_HEAVY_SLOT_HELD names the held kinds and their holders' pids): of the
-same kind it runs at once, the outer slot covers it; of another kind it takes a free slot of that kind if there is one
-and runs anyway if not. It never counts against the total: the outer call does. A call that needs both a slot of its
-kind and one of the total takes both or neither, so no process holds one slot while it waits for another and slots
+A call inside a held slot never waits or queues (PERSONA_HEAVY_SLOT_HELD names the held kinds and their holders' pids):
+of the same kind it runs at once, the outer slot covers it; of another kind it takes a free slot of that kind if there
+is one and runs anyway if not. It never counts against the total: the outer call does. A call that needs both a slot of
+its kind and one of the total takes both or neither, so no process holds one slot while it waits for another and slots
 cannot deadlock.
 
 The child is in the helper's process group and gets the helper's signal dispositions. TERM, HUP, INT, QUIT, USR1 and
@@ -63,6 +77,13 @@ ARTICLE = {"xcode": "an", "gradle": "a", "go": "a", "web": "a"}
 DEFAULT_TIMEOUT = 45 * 60
 POLL_SECONDS = 0.25
 HELD = "PERSONA_HEAVY_SLOT_HELD"
+PROC = "/proc"
+LOAD = "load"  # the queue of the kinds admitted by load
+LOAD_KINDS = ("go", "web")
+DEFAULT_CPU_CEILING = 75
+CPU_SAMPLE_SECONDS = 2
+# A go test compiles first and takes its memory after that: long enough for most of both to show in the next reading.
+ADMISSION_GAP_SECONDS = 20
 PARTITIONS_MAX = "PERSONA_GO_TEST_PARTITIONS_MAX"
 TOTAL = "total"
 CONFIG_FIELDS = (TOTAL, *CORES_PER_SLOT, "go_partitions_max")
@@ -144,6 +165,56 @@ def slot_count(kind, env, config):
     return int(raw)
 
 
+def read_proc(name):
+    with open(os.path.join(PROC, name), encoding="ascii") as source:
+        return source.read()
+
+
+def memory_gib():
+    """(total, available) memory of the machine in GiB; None where /proc does not say."""
+    try:
+        fields = dict(line.split(":", 1) for line in read_proc("meminfo").splitlines())
+        return tuple(int(fields[name].split()[0]) / 2**20 for name in ("MemTotal", "MemAvailable"))
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def cpu_times():
+    """(idle, total) time of all cores since boot; waiting for I/O is idle, guest time is already part of user."""
+    times = [int(value) for value in read_proc("stat").split("\n", 1)[0].split()[1:9]]
+    return times[3] + times[4], sum(times)
+
+
+def cpu_percent():
+    """How busy the machine's cores are over the next CPU_SAMPLE_SECONDS; the load average lags by a minute."""
+    idle, total = cpu_times()
+    time.sleep(CPU_SAMPLE_SECONDS)
+    idle_after, total_after = cpu_times()
+    return 100 * (1 - (idle_after - idle) / max(1, total_after - total))
+
+
+def load_limits(env):
+    """(CPU ceiling in percent, floor of available memory in GiB), or None when go and web have fixed counts."""
+    raw = env.get("PERSONA_HEAVY_SLOTS_LOAD", "").strip()
+    if raw not in ("", "0", "1"):
+        raise SettingError(f"PERSONA_HEAVY_SLOTS_LOAD must be 0 (off) or 1 (on), not {raw!r}")
+    memory = memory_gib() if raw == "1" else None
+    if memory is None:
+        return None
+    limits = []
+    for name, default, highest in (("CPU", DEFAULT_CPU_CEILING, 100), ("MEMORY", memory[0] / 4, float("inf"))):
+        raw = env.get(f"PERSONA_HEAVY_SLOTS_LOAD_{name}", "").strip()
+        try:
+            value = float(raw) if raw else default
+        except ValueError:
+            value = -1.0
+        if not 0 <= value <= highest:
+            raise SettingError(f"PERSONA_HEAVY_SLOTS_LOAD_{name} must be a number"
+                               f"{' up to 100' if highest == 100 else ''}, not {raw!r}")
+        limits.append(value)
+    return tuple(limits)
+
+
 def wait_timeout(env):
     raw = env.get("PERSONA_HEAVY_SLOT_TIMEOUT", "").strip()
     if not raw:
@@ -171,6 +242,10 @@ def slot_dir(env):
 
 def slot_path(directory, kind, index):
     return os.path.join(directory, f"{kind}.{index}.lock")
+
+
+def ticket_path(directory, kind, number):
+    return os.path.join(directory, f"{kind}.ticket.{number}")
 
 
 def alive(pid):
@@ -208,40 +283,149 @@ def try_lock(fd):
     return True
 
 
-def acquire(directory, kind, limits, timeout):
+def locked_by(path):
+    """The record of the process that has this slot or ticket locked ({} when unreadable); None when nobody has."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except FileNotFoundError:
+        return None
+    try:
+        # Shared, so that two processes looking at once do not take each other for the owner.
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return None  # closing the descriptor releases the probe's lock
+    except BlockingIOError:
+        try:
+            return json.loads(os.pread(fd, 4096, 0).decode() or "{}")
+        except (OSError, ValueError):
+            return {}
+    finally:
+        os.close(fd)
+
+
+def numbered(directory, prefix, suffix=""):
+    """The numbers n of the files <prefix><n><suffix> in the directory, in order."""
+    try:
+        names = os.listdir(directory)
+    except FileNotFoundError:
+        return []
+    middles = (name[len(prefix):len(name) - len(suffix)] for name in names
+               if name.startswith(prefix) and name.endswith(suffix))
+    return sorted(int(middle) for middle in middles if middle.isdigit())
+
+
+def tickets(directory, kind):
+    """The numbers of the kind's ticket files in order, those of waiters that are gone included."""
+    return numbered(directory, f"{kind}.ticket.")
+
+
+def running(directory):
+    """The records of the heavy builds of every kind that hold a slot."""
+    records = (locked_by(slot_path(directory, kind, index))
+               for kind in CORES_PER_SLOT for index in numbered(directory, f"{kind}.", ".lock"))
+    return [record for record in records if record is not None]
+
+
+def no_room(directory, load):
+    """Why the machine's load does not allow one more go or web command now; None when it does."""
+    cpu_ceiling, memory_floor = load
+    _, available = memory_gib()
+    if available < memory_floor:
+        return f"{available:.1f} GiB of memory available, under the {memory_floor:.1f} GiB floor"
+    starts = [record.get("since") or 0 for record in running(directory)]
+    if not starts:
+        return None
+    if 0 <= time.time() - max(starts) < ADMISSION_GAP_SECONDS:
+        return f"a heavy build started less than {ADMISSION_GAP_SECONDS}s ago"
+    cpu = cpu_percent()
+    if cpu > cpu_ceiling:
+        return f"CPU {cpu:.0f}% busy, over the {cpu_ceiling:g}% ceiling"
+    return None
+
+
+def join_queue(directory, kind, command):
+    """(number, descriptor) of a new ticket behind every other of the kind; closing the descriptor leaves the queue."""
+    with open(os.path.join(directory, f"{kind}.queue.lock"), "a") as gate:
+        # Held only while taking a number: whoever sees a ticket below its own knows it was locked from the start.
+        fcntl.flock(gate, fcntl.LOCK_EX)
+        number = max(tickets(directory, kind), default=0) + 1
+        fd = os.open(ticket_path(directory, kind, number), os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    record_holder(fd, kind, command)
+    return number, fd
+
+
+def first_in_line(directory, kind, number):
+    for earlier in tickets(directory, kind):
+        if earlier >= number:
+            break
+        path = ticket_path(directory, kind, earlier)
+        if locked_by(path) is not None:
+            return False
+        try:
+            os.unlink(path)  # its owner got a slot, gave up or died
+        except FileNotFoundError:
+            pass
+    return True
+
+
+def take_slots(slots):
+    """(one locked descriptor of every limit, None), or (None, the name of the limit that is full) with none locked."""
+    taken = []
+    for name, fds in slots.items():
+        fd = next((fd for fd in fds if try_lock(fd)), None)
+        if fd is None:
+            for other in taken:  # all or nothing: waiting with one slot held could deadlock
+                fcntl.flock(other, fcntl.LOCK_UN)
+            return None, name
+        taken.append(fd)
+    return taken, None
+
+
+def acquire(directory, kind, limits, timeout, command, nested, load):
     """(descriptors, seconds waited, None) with one slot of every limit ({name: slot count}) held, or (None, seconds
-    waited, the name of the limit that was full) when they did not all come free in time."""
+    waited, what was in the way) when they did not all come free in time. A nested call tries once, past the queue. With
+    load (load_limits) the machine's load decides, and the slots only show what runs."""
     slots = {name: [] for name in limits}
     held = []
+    ticket = None
+    queue = LOAD if load else kind
     start = time.monotonic()
     announced = False
     try:
         for name, count in limits.items():
-            for index in range(count):
+            # By load, from the highest: a call that counts slots (without the setting, or of an older version of this
+            # script) only looks at the lowest ones, and would find them all taken.
+            for index in reversed(range(count)) if load else range(count):
                 slots[name].append(os.open(slot_path(directory, name, index), os.O_RDWR | os.O_CREAT, 0o600))
+        if not nested:
+            number, ticket = join_queue(directory, queue, command)
         while True:
-            taken, full = [], None
-            for name, fds in slots.items():
-                fd = next((fd for fd in fds if try_lock(fd)), None)
-                if fd is None:
-                    full = name
-                    break
-                taken.append(fd)
-            if full is None:
+            taken, full, reason = None, next(iter(limits)), None
+            first = nested or first_in_line(directory, queue, number)
+            if load and not nested:
+                reason = no_room(directory, load) if first else "earlier calls are in line"
+            if first and not reason:
+                taken, full = take_slots(slots)
+            if taken:
+                for fd in taken:  # before the ticket goes: the next in line reads when this one started
+                    record_holder(fd, kind, command)
                 held = taken
                 return held, (time.monotonic() - start if announced else 0.0), None
-            for fd in taken:  # all or nothing: waiting with one slot held could deadlock
-                fcntl.flock(fd, fcntl.LOCK_UN)
-            left = start + timeout - time.monotonic()
+            busy = f"{len(running(directory)) if load else limits[full]} busy"
+            left = start + (0 if nested else timeout) - time.monotonic()
             if left <= 0:
-                return None, time.monotonic() - start, full
+                across = " across all kinds" if full == TOTAL else ""
+                return None, time.monotonic() - start, busy + across + (f"; {reason}" if reason else "")
             if not announced:
                 # check-fast.sh matches this line (SLOT_WAITING), whichever limit is full.
-                note(f"waiting for {ARTICLE[kind]} {kind} slot ({limits[full]} busy, up to {duration(timeout)})")
+                note(f"waiting for {ARTICLE[kind]} {kind} slot ({busy}, up to {duration(timeout)})"
+                     + (f": {reason}" if reason else ""))
                 announced = True
             # Jitter keeps waiters that started together from polling in step.
             time.sleep(min(left, POLL_SECONDS * random.uniform(0.8, 1.2)))
     finally:
+        if ticket is not None:
+            os.close(ticket)
         for fds in slots.values():
             for fd in fds:
                 if fd not in held:
@@ -249,7 +433,8 @@ def acquire(directory, kind, limits, timeout):
 
 
 def record_holder(fd, kind, command):
-    """The holder's pid, start and command in the lock file, for status; a free slot's stale record is never read."""
+    """The pid, start and command of a slot's holder or a waiter in its locked file, for status; the stale record of a
+    file nobody has locked is never read."""
     try:
         record = {"pid": os.getpid(), "kind": kind, "since": time.time(), "cwd": os.getcwd(),
                   "command": shlex.join(command)[:300]}
@@ -393,6 +578,9 @@ def run(kind, command, env=None):
     # The kind first: a call its own kind holds up then never touches the total, which every kind waits on.
     counts = {kind: slot_count(kind, env, config), TOTAL: 0 if held else slot_count(TOTAL, env, config)}
     limits = {name: count for name, count in counts.items() if count}
+    load = load_limits(env) if kind in LOAD_KINDS else None
+    if load:
+        limits = {kind: cores()}  # one lock file for each command that runs; more than the cores never helps
     timeout = wait_timeout(env)
     if not limits:
         return exec_command(command)
@@ -403,7 +591,7 @@ def run(kind, command, env=None):
         return exec_command(command)  # the caller's slot of this kind covers it
     try:
         os.makedirs(directory, mode=0o700, exist_ok=True)
-        fds, waited, full = acquire(directory, kind, limits, 0 if held else timeout)
+        fds, waited, busy = acquire(directory, kind, limits, timeout, command, bool(held), load)
     except OSError as error:
         note(f"cannot use the slot directory {directory} ({error.strerror}): running without a slot")
         return exec_command(command)
@@ -413,14 +601,11 @@ def run(kind, command, env=None):
             note(f"no free {kind} slot: running anyway inside the {outer} slot it was called from "
                  "(a nested call never waits)")
             return exec_command(command)
-        busy = f"{limits[full]} busy" + (" across all kinds" if full == TOTAL else "")
         note(f"timed out after {duration(waited)} waiting for {ARTICLE[kind]} {kind} slot ({busy}); "
              f"did not run {command[0]} (PERSONA_HEAVY_SLOT_TIMEOUT sets the wait)")
         return EXIT_TIMEOUT
     if waited:
         note(f"got {ARTICLE[kind]} {kind} slot after {duration(waited)}")
-    for fd in fds:
-        record_holder(fd, kind, command)
     if kind == "go" and config.get("go_partitions_max") and not env.get(PARTITIONS_MAX, "").strip():
         env[PARTITIONS_MAX] = str(config["go_partitions_max"])
     return supervise(command, with_held(env, kind), fds)
@@ -437,37 +622,47 @@ def status(env=None):
     directory = slot_dir(env)
     config = host_config(directory)
     print(f"slots in {directory} ({cores()} cores)")
-    for kind in (TOTAL, *CORES_PER_SLOT):
-        count = slot_count(kind, env, config)
-        if count == 0:
-            if kind != TOTAL:
-                print(f"{kind}: no limit (its slot count is 0)")
-            continue
-        holders = []
-        for index in range(count):
-            path = slot_path(directory, kind, index)
-            try:
-                fd = os.open(path, os.O_RDONLY)
-            except FileNotFoundError:
-                continue
-            except OSError:
-                continue
-            try:
-                if try_lock(fd):
-                    continue  # free; closing the descriptor below releases the probe's lock
-                try:
-                    record = json.loads(os.pread(fd, 4096, 0).decode() or "{}")
-                except (OSError, ValueError):
-                    record = {}
-                since = record.get("since")
-                age = duration(time.time() - since) if isinstance(since, (int, float)) else "?"
-                holders.append(f"  slot {index}: pid {record.get('pid', '?')}, {age}, {record.get('command', '?')}")
-            finally:
-                os.close(fd)
-        print(f"{kind}: {len(holders)} of {count} busy")
-        for line in holders:
+    load = load_limits(env)
+    if load:
+        print(f"load: CPU {cpu_percent():.0f}% busy (ceiling {load[0]:g}%), "
+              f"{memory_gib()[1]:.1f} GiB of memory available (floor {load[1]:.1f} GiB)")
+    elif env.get("PERSONA_HEAVY_SLOTS_LOAD", "").strip() == "1":
+        print("load: cannot be read on this system, so go and web have fixed counts")
+    for kind in (LOAD, TOTAL, *CORES_PER_SLOT):
+        count = 0 if kind == LOAD else slot_count(kind, env, config)
+        # Every slot file there is: calls with other settings may hold slots above this environment's count.
+        holders = locked_lines((f"slot {index}", slot_path(directory, kind, index))
+                               for index in numbered(directory, f"{kind}.", ".lock"))
+        # A kind without a limit of its own still queues for the total.
+        waiters = locked_lines(("waiting", ticket_path(directory, kind, number)) for number in tickets(directory, kind))
+        queue = f", {len(waiters)} waiting" if waiters else ""
+        if kind == LOAD:
+            if waiters:
+                print(f"go and web by load: {len(waiters)} waiting")
+        elif load and kind in LOAD_KINDS:
+            print(f"{kind}: {len(holders)} running{queue}")
+        elif count:
+            print(f"{kind}: {len(holders)} of {count} busy{queue}")
+        elif kind != TOTAL:
+            print(f"{kind}: no limit (its slot count is 0){queue}")
+        for line in holders + waiters:
             print(line)
     return 0
+
+
+def locked_lines(files):
+    """A status line for each (label, path) some process has locked: its pid, for how long, and its command."""
+    lines = []
+    for label, path in files:
+        try:
+            record = locked_by(path)
+        except OSError:
+            continue
+        if record is not None:
+            since = record.get("since")
+            age = duration(time.time() - since) if isinstance(since, (int, float)) else "?"
+            lines.append(f"  {label}: pid {record.get('pid', '?')}, {age}, {record.get('command', '?')}")
+    return lines
 
 
 class Parser(argparse.ArgumentParser):
@@ -490,7 +685,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="action", required=True)
     runner = commands.add_parser("run", help="run -- <command> [<argument>...] in a slot of its kind")
     runner.add_argument("--kind", required=True, choices=sorted(CORES_PER_SLOT))
-    commands.add_parser("status", help="list the slots and their holders")
+    commands.add_parser("status", help="list the slots, their holders and who waits")
     args = parser.parse_args(argv)
     try:
         if args.action == "status":
