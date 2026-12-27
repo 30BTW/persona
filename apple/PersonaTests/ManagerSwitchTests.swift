@@ -427,6 +427,11 @@ struct ManagerSwitchTests {
         model.openAssistantConversation(SessionKey(machineID: "box", sessionID: "w1"))
         #expect(model.assistantManagerID == nil && model.assistantCurrent?.sessionID == "w1", "that conversation, on the current assistant")
         #expect(model.assistantConversations.map(\.sessionID) == ["a1"], "whose lists stay its own")
+        #expect(model.assistantShown(for: SessionKey(machineID: "box", sessionID: "w1"))?.manager == "m-1",
+                "another assistant's opened conversation keeps its own manager for trays")
+        #expect(model.assistantShown(for: SessionKey(machineID: "box", sessionID: "a1"))?.manager == "assistant")
+        #expect(model.assistantShown(for: SessionKey(machineID: "box", sessionID: "h1"))?.manager == "assistant",
+                "spaces stay with the default manager")
         model.relistAssistant()
         #expect(model.assistantCurrent?.sessionID == "w1", "a push that relists leaves it on screen")
 

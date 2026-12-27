@@ -290,9 +290,11 @@ nonisolated struct TaskPlan: Codable, Hashable, Identifiable, Sendable {
     var space: String?
     /// Why an open plan waits and which tasks have a useful trust rule to remember (#17853); nil from an older hub.
     var start: PlanStartView?
+    /// The manager whose plan this is on a multi-manager hub; stamped from the feed owner or event envelope when absent.
+    var manager: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, conversation, tasks, state, suggestion, space, start
+        case id, conversation, tasks, state, suggestion, space, start, manager
         case createdAt = "created_at", updatedAt = "updated_at"
     }
 
@@ -1973,12 +1975,14 @@ nonisolated struct DockAgent: Hashable, Identifiable, Sendable {
     var todoID: String?
     var activity: AssistantTrayActivity
     var backgroundWaiting: Bool
+    /// The manager whose session this is on a multi-manager hub; nil for unstamped/default items.
+    var manager: String? = nil
 
     var id: SessionKey { key }
     var isWaiting: Bool { state == .needsYou }
 
     init(key: SessionKey, title: String, state: AgentState, since: Date? = nil, todoID: String? = nil,
-         activity: AssistantTrayActivity = .init(), backgroundWaiting: Bool = false) {
+         activity: AssistantTrayActivity = .init(), backgroundWaiting: Bool = false, manager: String? = nil) {
         self.key = key
         self.title = title
         self.state = state
@@ -1986,6 +1990,7 @@ nonisolated struct DockAgent: Hashable, Identifiable, Sendable {
         self.todoID = todoID
         self.activity = activity
         self.backgroundWaiting = backgroundWaiting
+        self.manager = manager
     }
 
     /// The agents going on in a session list (Persona's own conversations are not agents): waiting for the user
@@ -2002,7 +2007,8 @@ nonisolated struct DockAgent: Hashable, Identifiable, Sendable {
         }
         return going
             .map { DockAgent(key: $0.key, title: $0.displayTitle, state: $0.state, since: $0.stateSince, todoID: $0.todo?.id,
-                             activity: AssistantTrayActivity(sessions: [$0]), backgroundWaiting: $0.waitsToBeWoken) }
+                             activity: AssistantTrayActivity(sessions: [$0]), backgroundWaiting: $0.waitsToBeWoken,
+                             manager: $0.manager) }
             .sorted { a, b in
                 if a.state.priority != b.state.priority { return a.state.priority < b.state.priority }
                 if a.since != b.since { return (a.since ?? .distantPast) > (b.since ?? .distantPast) }

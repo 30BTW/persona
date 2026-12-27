@@ -651,7 +651,7 @@ struct ChatView: View {
                    if let id = tasks.openAfterBoard { tasks.openAfterBoard = nil; tasks.detailTask = id }
                    if let key = tasks.openAgentAfterBoard { tasks.openAgentAfterBoard = nil; tasks.detailAgent = key }
                }) {
-            TaskBoardSheet(conversation: key.sessionID)
+            TaskBoardSheet(conversation: key.sessionID, key: key, itemManager: itemManager)
         }
         // A task's own detail: assigning detailTask must not be a dead link. iPhone dispatch links push a live Agent
         // directly; this is the starting/no-Agent fallback and the normal task detail.
@@ -4179,7 +4179,7 @@ struct ChatView: View {
         // What waits for the owner, one card at a time behind To Decide (#12831): the conversation's own cards and its tasks'.
         let own = dockCards
         if !mentionOpen {
-            QuestionDock(own: own, conversation: conversation, room: footerRoom, state: dock, inCall: model.voice?.isLive(on: key) ?? false)
+            QuestionDock(own: own, conversation: conversation, key: key, itemManager: itemManager, room: footerRoom, state: dock, inCall: model.voice?.isLive(on: key) ?? false)
                 .environment(\.cardSources, cardSources)
                 .task(id: CardSourceInputs(cards: own.map(\.id), count: store.items.count, last: store.items.last?.id)) {
                     if !own.isEmpty { findCardSources() }
@@ -4191,7 +4191,7 @@ struct ChatView: View {
         if !usesShellComposer {
             DraftReader(key: key) { typed in
                 if let range = TaskMentionList.mention(in: typed) {
-                    TaskMentionList(conversation: conversation, query: String(typed[range].dropFirst())) { todo in
+                    TaskMentionList(conversation: conversation, key: key, itemManager: itemManager, query: String(typed[range].dropFirst())) { todo in
                         withAnimation(Theme.Motion.state) {
                             var draft = model.drafts[key] ?? ""
                             draft.removeSubrange(range)
@@ -4209,7 +4209,7 @@ struct ChatView: View {
             if !NativeTemplateStore.shared.plainMainChat {
                 // It steps aside with the cards while the @ list is open: above the keyboard they do not fit together.
                 if !mentionOpen {
-                    AssistantActionBar(conversation: conversation, key: key, computer: computerActivity, dock: dock, dockOwn: own)
+                    AssistantActionBar(conversation: conversation, key: key, itemManager: itemManager, computer: computerActivity, dock: dock, dockOwn: own)
                         .transition(.opacity)
                 }
                 // When using `ShellComposerBar`, task routing lives in `ComposerTopSlot` fused to the composer's top edge.
@@ -4571,7 +4571,7 @@ struct ChatView: View {
 
     @inline(never) private func composerField(openAssistantModel: (() -> Void)?) -> Composer {
         Composer(key: key, status: status, placeholder: style == .assistant ? String(localized: "Ask \(model.assistantShownName)…") : String(localized: "Message \(session?.agentLabel ?? "Claude") [Chat View c6f021]"),
-                 covered: link != nil, assistantChrome: style == .assistant && viewing == nil,
+                 covered: link != nil, assistantChrome: style == .assistant && viewing == nil, itemManager: itemManager,
                  onCleared: { switchTo($0) }, onOpenSession: { switchTo($0) }, onFocus: { composerTyping = $0 }, pickMode: { requestMode($0) },
                  openAssistantModel: openAssistantModel, pickAgyAccount: { account in
                      exhaustedAccount = account
@@ -8136,6 +8136,7 @@ struct Composer: View, Equatable {
             && (a.onOpenSession == nil) == (b.onOpenSession == nil)
             && a.covered == b.covered
             && a.assistantChrome == b.assistantChrome
+            && a.itemManager == b.itemManager
             && (a.pickMode == nil) == (b.pickMode == nil)
             && (a.openAssistantModel == nil) == (b.openAssistantModel == nil)
     }
@@ -8169,6 +8170,8 @@ struct Composer: View, Equatable {
     /// top edge and arbitrates secondary advisory banners through `ComposerBannerCoordinator` while keeping all critical
     /// prompts visible.
     var assistantChrome = false
+    /// The manager this conversation was opened for before its session is listed (`ChatView.itemManager`).
+    var itemManager: String? = nil
     /// Glow While Replying (Settings › Appearance, off by default): the assistant's composer glows while its reply is
     /// being written (`working`), not while it waits on the user (`blocked`) and not in an Agent's chat.
     @StoredValue(ComposerGlowPrefs.enabledKey) private var glowEnabled = false
@@ -8692,6 +8695,7 @@ struct Composer: View, Equatable {
                              rolesOnly: !usesShellComposer, directions: directions, filter: filter,
                              // Persona's conversation: its tasks lead the list (they had a panel of their own above it).
                              tasks: filter == nil && assistantChrome && usesShellComposer ? key.sessionID : nil,
+                             itemManager: itemManager,
                              skills: filter == nil && usesShellComposer ? skillSource : nil)
     }
 

@@ -523,6 +523,8 @@ struct MentionSource {
     /// Persona's conversation whose tasks lead the list (`MentionRows.taskRows`); a pick sends the next message straight
     /// to that task (`TasksStore.routes`). Nil: no task rows (an Agent's chat, a new conversation).
     var tasks: String? = nil
+    /// The manager this conversation was opened for before its session is listed (`ChatView.itemManager`).
+    var itemManager: String? = nil
     /// Where the chat's skills come from (#6171), read once each time the list opens; nil: none listed (the frozen Mac
     /// and visionOS composers, Health's new conversation).
     var skills: SkillSource? = nil
@@ -839,18 +841,30 @@ nonisolated struct ComposerListKeys: Equatable {
 final class MentionTaskFeed {
     private(set) var candidates: [TaskMentionCandidate] = []
     @ObservationIgnored private var conversation: String?
+    @ObservationIgnored private var key: SessionKey?
+    @ObservationIgnored private var itemManager: String?
+    @ObservationIgnored private var store: TasksStore = .shared
+    @ObservationIgnored private var model: AppModel = .shared
     @ObservationIgnored private var generation = 0
 
     /// Reads `conversation`'s tasks (nil: none) and follows them until `stop()` or another conversation.
-    func follow(_ conversation: String?) {
-        guard conversation != self.conversation || generation == 0 else { return }
+    func follow(_ conversation: String?, key: SessionKey? = nil, itemManager: String? = nil,
+                store: TasksStore = .shared, model: AppModel = .shared) {
+        guard conversation != self.conversation || key != self.key || itemManager != self.itemManager
+            || store !== self.store || model !== self.model || generation == 0 else { return }
         self.conversation = conversation
+        self.key = key
+        self.itemManager = itemManager
+        self.store = store
+        self.model = model
         generation &+= 1
         read()
     }
 
     func stop() {
         conversation = nil
+        key = nil
+        itemManager = nil
         generation &+= 1
     }
 
@@ -860,8 +874,12 @@ final class MentionTaskFeed {
             if !candidates.isEmpty { candidates = [] }
             return
         }
+        let key = self.key
+        let itemManager = self.itemManager
+        let store = self.store
+        let model = self.model
         let next = withObservationTracking {
-            TasksStore.shared.mentionCandidates(of: conversation)
+            store.mentionCandidates(of: conversation, shown: model.assistantShown(for: key, itemManager: itemManager))
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self, self.generation == current else { return }
@@ -991,9 +1009,19 @@ struct ComposerMentionMenu: View {
     @State private var ranked: (query: String, page: TaskMentionPage)?
     @State private var projection = MentionProjection()
 
+    private struct TaskFeedTarget: Equatable {
+        var conversation: String?
+        var key: SessionKey?
+        var itemManager: String?
+    }
+
     private var cwd: String? { source.cwd.flatMap { $0.isEmpty ? nil : $0 } }
     private var roles: [String: ModelRole] { source.roles ? model.modelRoles.catalog?.roles ?? [:] : [:] }
-    private var taskConversation: String? { source.filter == nil ? source.tasks : nil }
+    private var taskFeedTarget: TaskFeedTarget {
+        TaskFeedTarget(conversation: source.filter == nil ? source.tasks : nil,
+                       key: source.except,
+                       itemManager: source.itemManager)
+    }
 
     /// The menu and the changes it follows to open and rebuild; `body` adds the rest. One chain this long does not
     /// type-check in reasonable time (#40044), so it is two, with every modifier in the same order.
@@ -1004,11 +1032,13 @@ struct ComposerMentionMenu: View {
                     dismiss: keys.map { k in { withAnimation(Theme.Motion.standard) { k.dismiss(token) } } },
                     pick: pick)
             .onChange(of: tasks.candidates) { _, _ in rebuild() }
-            .onChange(of: taskConversation) { _, conversation in tasks.follow(conversation) }
+            .onChange(of: taskFeedTarget) { _, target in
+                tasks.follow(target.conversation, key: target.key, itemManager: target.itemManager)
+            }
             .onChange(of: keys?.pendingPick) { _, _ in pickPending() }
             .onAppear {
                 if used == nil, source.filter != .sessions { used = source.files() }
-                tasks.follow(taskConversation)
+                tasks.follow(taskFeedTarget.conversation, key: taskFeedTarget.key, itemManager: taskFeedTarget.itemManager)
                 rebuild()
                 // This list's rows, even when they equal the default projection (an empty list): a list before it may
                 // have left its own count behind.

@@ -370,14 +370,33 @@ private struct AgentMarkLine: View {
 /// All: the conversation's tasks by where they are — waiting for the user, going on, done, stopped.
 struct TaskBoardSheet: View {
     var conversation: String
+    /// The conversation's session key, so multi-manager hubs scope tasks and agents to the viewed conversation's
+    /// manager rather than the global switcher pick.
+    var key: SessionKey? = nil
+    /// The manager this conversation was opened for before its session is listed (`ChatView.itemManager`).
+    var itemManager: String? = nil
     @State private var removing: TodoItem?
     @Environment(\.dismiss) private var dismiss
     private var store: TasksStore { .shared }
 
+    @MainActor static func boardContent(
+        conversation: String,
+        key: SessionKey? = nil,
+        itemManager: String? = nil,
+        store: TasksStore = .shared,
+        model: AppModel = .shared
+    ) -> (rows: [(todo: TodoItem, state: TaskState)], agents: [DockAgent]) {
+        let shown = model.assistantShown(for: key, itemManager: itemManager)
+        let rows = store.tasks(of: conversation, shown: shown).map { (todo: $0, state: store.state($0)) }
+        let agents = store.agents(of: conversation, shown: shown, model: model)
+        return (rows, agents)
+    }
+
     var body: some View {
         NavigationStack {
-            let rows = store.tasks(of: conversation).map { (todo: $0, state: store.state($0)) }
-            let agents = store.agents(of: conversation)
+            let board = Self.boardContent(conversation: conversation, key: key, itemManager: itemManager, store: store)
+            let rows = board.rows
+            let agents = board.agents
             List {
                 if rows.isEmpty && agents.isEmpty {
                     EmptyStateView(symbol: Theme.Icon.todo, title: String(localized: "No tasks yet"), message: String(localized: "Tell Persona what needs doing in a chat, and it'll turn it into a task."))

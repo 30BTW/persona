@@ -342,23 +342,56 @@ nonisolated enum AssistantEntries {
                                  restored: [String: Date] = [:], going: [DockAgent]? = nil,
                                  views: [String: TodoSummary] = [:], superseded: Set<String>? = nil,
                                  messageWaits: (FeedItem) -> Bool = AssistantEntries.messageWaits,
-                                 decisionHidden: (TodoItem) -> Bool = { _ in false }, directUserOnly: Bool = false) -> Result {
-        entries(conversation: conversation, main: main, group: group, todos: todos, sessions: sessions, interactions: interactions,
-                plans: plans, feed: feed, now: now, restored: restored, going: going ?? DockAgent.going(sessions), views: views,
-                superseded: superseded, messageWaits: messageWaits, decisionHidden: decisionHidden, directUserOnly: directUserOnly)
+                                 decisionHidden: (TodoItem) -> Bool = { _ in false }, directUserOnly: Bool = false,
+                                 shown: AssistantLists.Shown? = nil) -> Result {
+        let resolvedGoing = going ?? DockAgent.going(shown.map { s in sessions.filter { $0.group != group || s.owns($0.manager) } } ?? sessions)
+        return entries(conversation: conversation, main: main, group: group, todos: todos, sessions: sessions, interactions: interactions,
+                       plans: plans, feed: feed, now: now, restored: restored, going: resolvedGoing, views: views,
+                       superseded: superseded, messageWaits: messageWaits, decisionHidden: decisionHidden, directUserOnly: directUserOnly,
+                       shown: shown)
     }
 
     /// The bar's rows from values alone, off the main actor too (`AssistantActionBar.work`, #40471).
     static func entries(conversation: String, main: String?, group: String, todos: [TodoItem], sessions: [Session],
                         interactions: [Interaction], plans: [String: TaskPlan], feed: [FeedItem], now: Date,
                         restored: [String: Date], going: [DockAgent], views: [String: TodoSummary], superseded: Set<String>?,
-                        messageWaits: (FeedItem) -> Bool, decisionHidden: (TodoItem) -> Bool, directUserOnly: Bool) -> Result {
-        let lookup = TodosLogic.makeSessionLookup(sessions)
-        let isMain = !(main ?? "").isEmpty && main == conversation
-        let directAttention = directUserOnly && isMain
+                        messageWaits: (FeedItem) -> Bool, decisionHidden: (TodoItem) -> Bool, directUserOnly: Bool,
+                        shown: AssistantLists.Shown? = nil) -> Result {
         // A function, not a closure value: Swift 6.2.4 (Xcode 26.3) rejects capturing a closure value in the `listed`
         // closure below ("sending 'pair' risks causing data races").
         func pair(_ m: String, _ s: String) -> String { m + "/" + s }
+        let rawTodos = todos, rawSessions = sessions, rawInteractions = interactions, rawPlans = plans, rawGoing = going
+        let todos: [TodoItem]
+        let sessions: [Session]
+        let interactions: [Interaction]
+        let plans: [String: TaskPlan]
+        let going: [DockAgent]
+        if let shown {
+            var rawSessionManager: [String: String] = [:]
+            if rawInteractions.contains(where: { $0.group == group && ($0.manager ?? "").isEmpty }) {
+                for s in rawSessions where s.group == group {
+                    if let m = s.manager, !m.isEmpty { rawSessionManager[pair(s.machineID, s.sessionID)] = m }
+                }
+            }
+            todos = rawTodos.filter { shown.owns($0.manager) }
+            sessions = rawSessions.filter { $0.group != group || shown.owns($0.manager) }
+            interactions = rawInteractions.filter { ix in
+                guard ix.group == group else { return true }
+                let owner = ix.manager.flatMap { $0.isEmpty ? nil : $0 } ?? rawSessionManager[pair(ix.machineID, ix.sessionID)]
+                return shown.owns(owner)
+            }
+            plans = rawPlans.filter { shown.owns($0.value.manager) }
+            going = rawGoing.filter { $0.key.group != group || shown.owns($0.manager) }
+        } else {
+            todos = rawTodos
+            sessions = rawSessions
+            interactions = rawInteractions
+            plans = rawPlans
+            going = rawGoing
+        }
+        let lookup = TodosLogic.makeSessionLookup(sessions)
+        let isMain = !(main ?? "").isEmpty && main == conversation
+        let directAttention = directUserOnly && isMain
         var asksOf: [String: [Interaction]] = [:]
         for ix in interactions.sorted(by: { ($0.createdAt ?? .distantPast, $0.id) < ($1.createdAt ?? .distantPast, $1.id) }) {
             if directAttention && !Supervision.directUserRequest(ix) { continue }
@@ -732,6 +765,8 @@ struct AssistantActionBar: View {
     var conversation: String
     /// The conversation's own session: its cards (Persona asking, an approval) wait in Needs You.
     var key: SessionKey? = nil
+    /// The manager this conversation was opened for before its session is listed (`ChatView.itemManager`).
+    var itemManager: String? = nil
     /// The conversation's model operating a Mac (#1343): its pill after the entries.
     var computer: ComputerActivity? = nil
     /// The pager over the composer (#12831): its To Decide entry comes first, and one of it and a tray shows at a time.
@@ -775,24 +810,34 @@ struct AssistantActionBar: View {
         let _ = open != nil ? minute : 0
         // Closed, the bar draws what `ActionBarModel` worked out off the main thread (#40471); a tray that is open works it
         // out at each draw, so what the person opens and acts on is the latest.
-        let bar = ActionBarModel.model(conversation, key: key)
-        let content = open == nil ? bar.current() : Self.content(conversation, key: key, includeVerificationBatch: open == .verify)
-        let row = entryRow
         let model = AppModel.shared
-        let inMain = conversation == model.assistantMain?.sessionID && model.api != nil
+        let shown = model.assistantShown(for: key, itemManager: itemManager)
+        let barScope = ActionBarModel.Scope(conversation: conversation, group: key?.group ?? model.hub?.group ?? "",
+                                            machine: key?.machineID, manager: shown?.manager)
+        let barResetKey = "\(conversation)\u{0}\(shown?.manager ?? "")"
+        let bar = ActionBarModel.model(for: barScope, key: key, itemManager: itemManager)
+        let content = open == nil ? bar.current() : Self.content(conversation, key: key, itemManager: itemManager, includeVerificationBatch: open == .verify)
+        let row = entryRow
+        let samePageManager = shown == nil || shown?.manager == model.assistantShown?.manager
+        let inMain = samePageManager && conversation == model.assistantMain?.sessionID && model.api != nil
         let rolesOn = model.collaborationRolesEnabled
         let pipelineManager = model.collaborationRolesManager
-        let pipelineTodos = rolesOn ? Array(store.todos.values) : []
+        let pipelineTodos = rolesOn
+            ? (shown.map { s in store.todos.values.filter { s.owns($0.manager) } } ?? Array(store.todos.values))
+            : []
+        let pipelinePlans = rolesOn
+            ? (shown.map { s in store.plans.filter { s.owns($0.value.manager) } } ?? store.plans)
+            : [:]
         let pipelineHandedOut = rolesOn
             ? RolePipelineDockLogic.conversationHandedOutIDs(
                 conversation: conversation,
                 cards: store.taskCards[conversation] ?? [],
                 feed: store.feeds[conversation] ?? [],
-                plans: store.plans
+                plans: pipelinePlans
             )
             : Set<String>()
         let scopedPipelineTodos = rolesOn
-            ? pipelineTodos.filter { RolePipelineDockLogic.belongsToConversation($0, conversation: conversation, isMain: inMain, manager: pipelineManager, handedOut: pipelineHandedOut) }
+            ? pipelineTodos.filter { RolePipelineDockLogic.belongsToConversation($0, conversation: conversation, isMain: inMain, manager: pipelineManager, handedOut: pipelineHandedOut, shown: shown) }
             : []
         let pipelineDeferred = rolesOn ? Set(pipelineTodos.filter { store.decisionHidden($0) }.map(\.id)) : []
         let pipelineCanWait = rolesOn ? RolePipelineDockLogic.canWaitIDs(views: store.views) : []
@@ -806,11 +851,12 @@ struct AssistantActionBar: View {
                 deferredDecisions: pipelineDeferred,
                 canWaitIDs: pipelineCanWait,
                 handedOut: pipelineHandedOut,
+                shown: shown,
                 statusOf: { todo in Self.pipelineTaskStatus(todo, store: store) }
             )
             : []
         let pipelineActiveCount = rolesOn
-            ? RolePipelineDockLogic.activeCount(todos: pipelineTodos, conversation: conversation, isMain: inMain, manager: pipelineManager, handedOut: pipelineHandedOut)
+            ? RolePipelineDockLogic.activeCount(todos: pipelineTodos, conversation: conversation, isMain: inMain, manager: pipelineManager, handedOut: pipelineHandedOut, shown: shown)
             : 0
         let pipelineNeedsCount = pipelineItems.filter { RolePipelineDockLogic.needsOwner($0) }.count
         let pipelineTrackKey = rolesOn
@@ -822,7 +868,7 @@ struct AssistantActionBar: View {
                 }
                 .joined(separator: "|")
             : ""
-        let dockIDs = dock != nil ? QuestionDock.cards(own: dockOwn, conversation: conversation).map(\.id) : []
+        let dockIDs = dock != nil ? QuestionDock.cards(own: dockOwn, conversation: conversation, shown: shown).map(\.id) : []
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             if let open {
                 tray(open, content, pipelineActiveCount: pipelineActiveCount, pipelineNeedsCount: pipelineNeedsCount)
@@ -911,11 +957,11 @@ struct AssistantActionBar: View {
         // The capsules and tray carry their own backgrounds when the chat scrolls behind them.
         .onAppear { bar.appeared() }
         .onDisappear { bar.disappeared() }
-        .onChange(of: conversation) { old, new in
-            ActionBarModel.model(old, key: key).disappeared()
-            ActionBarModel.model(new, key: key).appeared()
+        .onChange(of: barScope) { old, new in
+            ActionBarModel.existing(for: old)?.disappeared()
+            ActionBarModel.model(for: new, key: key, itemManager: itemManager).appeared()
         }
-        .onChange(of: conversation) {
+        .onChange(of: barResetKey) {
             open = nil; wrapUpOpen = false; pipelineOpen = false; pipelineSelectedID = nil
             pipelineLingerDeadlines = [:]; pipelineSeenActive = []; pipelinePrevStages = [:]; pipelineHandoffFlash = nil
             expanded = []; drawn = []; planChoices = [:]
@@ -973,7 +1019,7 @@ struct AssistantActionBar: View {
         .task {
             guard let prefix = UserDefaults.standard.string(forKey: "openNeedsRow") else { return }
             for _ in 0..<60 {
-                if let first = Self.content(conversation, key: key).needsYou.map(\.id).first(where: { $0.hasPrefix(prefix) }) {
+                if let first = Self.content(conversation, key: key, itemManager: itemManager).needsYou.map(\.id).first(where: { $0.hasPrefix(prefix) }) {
                     open = .needsYou
                     drawn.insert(first)
                     expanded.insert(first)
@@ -996,13 +1042,13 @@ struct AssistantActionBar: View {
         } message: { _ in
             Text("Questions, decisions, and approvals still need individual attention.")
         }
-        .tabActiveTask(id: conversation) {
+        .tabActiveTask(id: barScope) {
             // In front again (the tab, the app): what turned with the clock meanwhile is worked out now, not a minute on.
-            ActionBarModel.model(conversation, key: key).tick()
+            ActionBarModel.model(for: barScope, key: key, itemManager: itemManager).tick()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 minute &+= 1
-                ActionBarModel.model(conversation, key: key).tick()
+                ActionBarModel.model(for: barScope, key: key, itemManager: itemManager).tick()
             }
         }
         .accessibilityElement(children: .contain)
@@ -1014,32 +1060,50 @@ struct AssistantActionBar: View {
     /// What the bar lists and counts for `conversation`, worked out here at once: a tray that is open, the first draw, tests
     /// (`ActionBarModel` keeps it off the main thread otherwise). The inputs are read here (`inputs`), the work is
     /// `work`, the same both ways.
-    static func content(_ conversation: String, key: SessionKey? = nil, includeVerificationBatch: Bool = false) -> ActionTrayContent {
-        var content = work(inputs(conversation, key: key))
+    static func content(_ conversation: String, key: SessionKey? = nil, itemManager: String? = nil, includeVerificationBatch: Bool = false) -> ActionTrayContent {
+        let barInputs = inputs(conversation, key: key, itemManager: itemManager)
+        var content = work(barInputs)
         let model = AppModel.shared
         if includeVerificationBatch, model.api != nil {
-            content.verificationBatch = AcceptAllVerifications.request(conversation: conversation, main: model.assistantMain?.sessionID,
-                group: model.hub?.group ?? "", rows: content.verify, todos: TasksStore.shared.todos,
-                interactions: model.aggregatePendingInteractions)
+            content.verificationBatch = AcceptAllVerifications.request(conversation: conversation, main: barInputs.main,
+                group: barInputs.group, rows: content.verify, todos: barInputs.todos,
+                interactions: barInputs.interactions, shown: barInputs.shown)
         }
         return content
     }
 
     /// Everything `work` reads, read from the stores (#40471): values only, so the work can run anywhere. The stores'
     /// lookups the split used to call back into are answered here, as sets.
-    static func inputs(_ conversation: String, key: SessionKey?, now: Date = .now) -> ActionBarInputs {
+    static func inputs(_ conversation: String, key: SessionKey?, itemManager: String? = nil, now: Date = .now) -> ActionBarInputs {
         let store = TasksStore.shared
         let model = AppModel.shared
-        let main = model.assistantMain?.sessionID
+        let shown = model.assistantShown(for: key, itemManager: itemManager)
+        let group = key?.group ?? model.hub?.group ?? ""
+        let samePageManager = shown == nil || shown?.manager == model.assistantShown?.manager
+        let main = samePageManager ? model.assistantMain?.sessionID : nil
         let isMain = !(main ?? "").isEmpty && conversation == main
-        let todos = store.todos
-        let views = TodoStore.shared.views
+        let todos: [String: TodoItem] = shown.map { s in store.todos.filter { s.owns($0.value.manager) } } ?? store.todos
+        let allViews = TodoStore.shared.views
+        let views: [String: TodoSummary] = shown != nil ? allViews.filter { todos[$0.key] != nil } : allViews
         // Only the tasks' own agents, which is all a task's status reads, and the agents going on as the dock had them: the
         // bar must not follow every agent's push (AllSessionsReadersTests, #3446).
         var sessions: [String: [Session]] = [:]
         for todo in todos.values where todo.effectiveDoneAt(view: views[todo.id]) == nil || todo.failedToStart(view: views[todo.id]) {
-            sessions[todo.id] = store.sessions(todo)
+            let linked = store.sessions(todo)
+            sessions[todo.id] = shown.map { s in linked.filter { $0.group != group || s.owns($0.manager) } } ?? linked
         }
+        let interactions: [Interaction]
+        if let shown {
+            interactions = model.aggregatePendingInteractions.filter { ix in
+                guard ix.group == group else { return true }
+                let owner = ix.manager.flatMap { $0.isEmpty ? nil : $0 } ?? model.session(ix.sessionKey)?.manager
+                return shown.owns(owner)
+            }
+        } else {
+            interactions = model.aggregatePendingInteractions
+        }
+        let plans: [String: TaskPlan] = shown.map { s in store.plans.filter { s.owns($0.value.manager) } } ?? store.plans
+        let going: [DockAgent] = shown.map { s in model.goingAgents.filter { $0.key.group != group || s.owns($0.manager) } } ?? model.goingAgents
         let feed = store.feed(conversation)
         // the hub's fields, the inbox's word on the item, and Later
         let waiting = Set(feed.filter { item in
@@ -1047,10 +1111,15 @@ struct AssistantActionBar: View {
             return store.messageState(item, itemID: id) == .open
         }.map(\.id))
         let asks = (key.map { model.interactions(for: $0) } ?? [])
-            .filter { $0.answerableHere && (!isMain || Supervision.directUserRequest($0)) } // a held card is not the user's yet (#38758)
+            .filter { ix in
+                guard ix.answerableHere && (!isMain || Supervision.directUserRequest(ix)) else { return false } // a held card is not the user's yet (#38758)
+                guard let shown, ix.group == group else { return true }
+                let owner = ix.manager.flatMap { $0.isEmpty ? nil : $0 } ?? model.session(ix.sessionKey)?.manager
+                return shown.owns(owner)
+            }
             .sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
         // The main conversation, while it folds background rounds, groups Needs You by supervising conversation.
-        let grouped = conversation == main && model.mainBackgroundFolded
+        let grouped = isMain && model.mainBackgroundFolded
         var titles: [String: String] = [:]
         if grouped {
             for c in model.assistantConfig?.conversations ?? [] where titles[c.sessionID] == nil && c.title != "Claude Code" {
@@ -1059,12 +1128,13 @@ struct AssistantActionBar: View {
             for (id, name) in model.directionNames { titles[id] = name }
         }
         return ActionBarInputs(
-            conversation: conversation, main: main, group: model.hub?.group ?? "", isMain: isMain, todos: todos,
-            sessions: sessions, interactions: model.aggregatePendingInteractions, plans: store.plans, feed: feed, now: now,
-            restored: TodoRestores.load(), going: model.goingAgents, views: views, superseded: store.supersededFailedStarts(now: now),
+            conversation: conversation, main: main, group: group, isMain: isMain, todos: todos,
+            sessions: sessions, interactions: interactions, plans: plans, feed: feed, now: now,
+            restored: TodoRestores.load(), going: going, views: views,
+            superseded: shown == nil ? store.supersededFailedStarts(now: now) : nil,
             waitingMessages: waiting, hiddenDecisions: Set(todos.values.filter { store.decisionHidden($0) }.map(\.id)),
             asks: asks.map { .init(id: $0.id, title: $0.askLine(includeToolName: false) ?? $0.title) },
-            groupsNeedsYou: grouped, titles: titles, summary: summary(conversation, key: key))
+            groupsNeedsYou: grouped, titles: titles, summary: summary(conversation, key: key), shown: shown)
     }
 
     /// The bar's lists and counts from `inputs`: no store, no main actor.
@@ -1076,7 +1146,7 @@ struct AssistantActionBar: View {
             interactions: inputs.interactions, plans: inputs.plans, feed: inputs.feed, now: inputs.now, restored: inputs.restored,
             going: inputs.going, views: inputs.views, superseded: inputs.superseded,
             messageWaits: { inputs.waitingMessages.contains($0.id) }, decisionHidden: { inputs.hiddenDecisions.contains($0.id) },
-            directUserOnly: inputs.isMain)
+            directUserOnly: inputs.isMain, shown: inputs.shown)
         var content = ActionTrayContent(entries, asks: inputs.asks)
         content.groupNeedsYou(inputs.groupsNeedsYou, conversation: inputs.conversation, origin: { inputs.todos[$0]?.origin },
                               title: { inputs.titles[$0] })
@@ -1659,7 +1729,10 @@ struct AssistantActionBar: View {
                     // the step in the owner's language; a row with subtasks, its Agent's checklist or the Agent's own
                     // words opens in place onto them, else it opens the task.
                     let lead = store.leadSession(todo)
-                    let steps = RowSteps(todo: todo, lead: lead, children: Array(store.todos.values), state: { store.state($0) },
+                    let children = AppModel.shared.assistantShown != nil
+                        ? store.todos.values.filter { AppModel.shared.sameManager($0.manager, todo.manager) }
+                        : Array(store.todos.values)
+                    let steps = RowSteps(todo: todo, lead: lead, children: children, state: { store.state($0) },
                                          usageLimit: status == .usageLimit)
                     let said = placementWaits[id] ?? subtitle(todo, status: status, lead: lead, activity: activity, starting: isStarting)
                     // what it is doing: the hub's step in the owner's words; the Agent's own words only on a row that

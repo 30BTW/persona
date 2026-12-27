@@ -30,6 +30,8 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
     /// Supervising conversations' headers, while Needs You is grouped.
     var titles: [String: String]
     var summary: ExtensionAssistantView?
+    /// The manager the bar shows on a multi-manager hub; nil with one manager.
+    var shown: AssistantLists.Shown? = nil
 
     /// The same data, the clock apart: worked out again only on the minute's tick.
     func sameData(as other: ActionBarInputs) -> Bool {
@@ -52,12 +54,14 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
 /// - One model per conversation, hub group and key's computer (`model(_:key:)`): a result is for the conversation it was
 ///   asked for, read with the key it is shown with.
 @MainActor @Observable final class ActionBarModel {
-    /// A conversation as the bar is shown for it: with its key's computer too, since the main conversation's key moves
-    /// with its main route and the model reads the conversation's own asks by that key.
+    /// A conversation as the bar is shown for it: with its key's computer and shown manager too, since the main
+    /// conversation's key moves with its main route, the model reads the conversation's own asks by that key, and
+    /// switching managers on a multi-manager hub must never reuse another manager's cached bar content.
     nonisolated struct Scope: Hashable, Sendable {
         var conversation: String
         var group: String
         var machine: String?
+        var manager: String? = nil
     }
 
     /// Bumped when a result differs from the last: the closed bar redraws for it, and for nothing else here.
@@ -204,16 +208,24 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
     /// Conversations kept; the oldest goes past it.
     static let kept = 16
 
-    static func model(_ conversation: String, key: SessionKey?) -> ActionBarModel {
-        let scope = Scope(conversation: conversation, group: key?.group ?? AppModel.shared.hub?.group ?? "", machine: key?.machineID)
+    static func model(_ conversation: String, key: SessionKey?, manager: String? = nil, itemManager: String? = nil) -> ActionBarModel {
+        let resolvedManager = manager ?? AppModel.shared.assistantShown(for: key, itemManager: itemManager)?.manager
+        let scope = Scope(conversation: conversation, group: key?.group ?? AppModel.shared.hub?.group ?? "",
+                          machine: key?.machineID, manager: resolvedManager)
+        return model(for: scope, key: key, itemManager: itemManager)
+    }
+
+    static func model(for scope: Scope, key: SessionKey?, itemManager: String? = nil) -> ActionBarModel {
         if let model = models[scope] {
             if order.last != scope { order.removeAll { $0 == scope }; order.append(scope) }
             return model
         }
-        let model = ActionBarModel { AssistantActionBar.inputs(conversation, key: key) }
+        let model = ActionBarModel { AssistantActionBar.inputs(scope.conversation, key: key, itemManager: itemManager) }
         models[scope] = model
         order.append(scope)
         if order.count > kept { models[order.removeFirst()] = nil }
         return model
     }
+
+    static func existing(for scope: Scope) -> ActionBarModel? { models[scope] }
 }

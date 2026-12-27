@@ -93,4 +93,18 @@ struct DockAgentTests {
         #expect(DockAgent.going([remote, try runtime("review", state: "working", parent: "lead")]).map(\.key.sessionID)
             .sorted() == ["lead", "review"])
     }
+
+    @Test func goingPreservesSessionManagerStamp() throws {
+        let going = DockAgent.going([
+            try session("default-unstamped", state: "working"),
+            try session("primary", state: "working", extra: ["manager": "assistant"]),
+            try session("secondary", state: "needs_you", extra: ["manager": "m-second"]),
+        ])
+        let unstamped = try #require(going.first { $0.key.sessionID == "default-unstamped" })
+        let primary = try #require(going.first { $0.key.sessionID == "primary" })
+        let secondary = try #require(going.first { $0.key.sessionID == "secondary" })
+        #expect(unstamped.manager == nil)
+        #expect(primary.manager == "assistant")
+        #expect(secondary.manager == "m-second")
+    }
 }

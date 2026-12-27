@@ -259,5 +259,35 @@ struct ActionBarModelTests {
         let first = ActionBarModel.model("conversation-one", key: onMac)
         #expect(ActionBarModel.model("conversation-one", key: onMac) === first)
         #expect(ActionBarModel.model("conversation-one", key: onBox) !== first)
+
+        // Switching managers on a multi-manager hub must never hit another manager's cached model.
+        let primary = ActionBarModel.model("conversation-one", key: onMac, manager: "assistant")
+        let secondary = ActionBarModel.model("conversation-one", key: onMac, manager: "m-second")
+        #expect(ActionBarModel.model("conversation-one", key: onMac, manager: "assistant") === primary)
+        #expect(ActionBarModel.model("conversation-one", key: onMac, manager: "m-second") === secondary)
+        #expect(primary !== secondary)
+        #expect(primary !== first)
+        #expect(ActionBarModel.existing(for: .init(conversation: "conversation-one", group: "", machine: "mac-a", manager: "m-second")) === secondary)
+        #expect(ActionBarModel.existing(for: .init(conversation: "never-created", group: "", machine: nil, manager: "m-second")) == nil)
+    }
+
+    @Test func changingShownManagerInvalidatesSameDataAndRecomputes() throws {
+        let rosterJSON = #"""
+        {"default":"assistant","managers":[
+          {"id":"assistant","name":"Primary","online":true,"default":true,"builtin":true},
+          {"id":"m-second","name":"Secondary","online":true}]}
+        """#
+        let roster = ManagerRoster(try JSON.decoder.decode(APIClient.ManagerList.self, from: Data(rosterJSON.utf8)))
+        let source = Source()
+        source.todos = [todo("t1", at: 5)]
+
+        var primary = inputs("main", source)
+        primary.shown = AssistantLists.Shown(roster: roster, manager: "assistant")
+        var secondary = primary
+        secondary.shown = AssistantLists.Shown(roster: roster, manager: "m-second")
+
+        #expect(!primary.sameData(as: secondary), "switching shown manager must trigger recomputation")
+        #expect(AssistantActionBar.work(primary).running.map(\.id) == ["task:t1"])
+        #expect(AssistantActionBar.work(secondary).running.isEmpty, "unstamped default task stays out of secondary manager")
     }
 }

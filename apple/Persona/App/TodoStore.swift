@@ -445,6 +445,9 @@ final class TodoStore {
         return out
     }
 
+    /// The current assistant's scope for this store; nil with one manager.
+    var scope: AssistantScope? { managers.scope() }
+
     /// The to-dos the pages list: the current assistant's, on a hub with several. `todos` stays whole: an agent's to-do
     /// and a quiet task are found whichever assistant's they are, and another assistant's opens from a link as itself.
     var scopedTodos: [TodoItem] {

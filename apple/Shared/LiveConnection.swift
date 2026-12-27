@@ -124,12 +124,12 @@ nonisolated enum ServerEvent: Sendable {
     /// turned. No payload: the places (`GET /api/v1/extensions/-/ui`) are read again. A page's content comes as
     /// `extension_ui` with extension `-pages`.
     case assistantPages
-    case assistantFeed(FeedItem)
+    case assistantFeed(FeedItem, manager: String?)
     case assistantView(ExtensionAssistantView)
     case assistantViewAction(conversation: String, action: ExtensionViewAction)
     case assistantViewBlock(conversation: String, key: String)
     case assistantSurfaceStream(ExtensionSurfaceStreamEnvelope, rawFrame: Data?)
-    case taskPlan(TaskPlan)
+    case taskPlan(TaskPlan, manager: String?)
     case terminal(SessionKey, TerminalEvent)
     /// Folders a Files / Git pane watches (`fs_watch`) changed on the computer, or the Git status of `cwd` did (#2439,
     /// docs/protocol/protocol.md「File auto-refresh」).
@@ -454,7 +454,7 @@ nonisolated enum ServerEvent: Sendable {
         case "health_intake": return .healthIntake
         case "navigation": return .navigation(data)
         case "assistant_pages": return .assistantPages
-        case "assistant_feed": return e.item.map { .assistantFeed($0) }
+        case "assistant_feed": return e.item.map { .assistantFeed($0, manager: e.manager?.string) }
         case "assistant_view":
             guard let view = (try? JSON.decoder.decode(AssistantViewFrame.self, from: data))?.view, !view.id.isEmpty, view.version > 0,
                   !view.conversation.isEmpty, view.conversation == e.conversation else { return nil }
@@ -478,7 +478,7 @@ nonisolated enum ServerEvent: Sendable {
                 rawFrame = try? JSON.encoder.encode(frameVal)
             }
             return .assistantSurfaceStream(envelope, rawFrame: rawFrame)
-        case "task_plan": return e.plan.map { .taskPlan($0) }
+        case "task_plan": return e.plan.map { .taskPlan($0, manager: e.manager?.string) }
         case "fleet": return e.fleet.map { .fleet($0) }
         case "desktops": return .desktops(e.desktops ?? [])
         case "terminal":

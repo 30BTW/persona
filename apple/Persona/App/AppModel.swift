@@ -5960,8 +5960,11 @@ final class AppModel {
             if isHub { Task { await HealthIntakeSync.shared.refresh(model: self) } }
             #endif
             ExtensionUIRegistry.shared.invalidate(extension: HealthIntakeUI.id, ui: nil, group: group)
-        case .assistantFeed(let item):
-            if isHub { TasksStore.shared.received(item, group: group) }
+        case .assistantFeed(let item, let manager):
+            if isHub {
+                let owner = managerRoster?.isMulti == true ? (manager ?? ManagerRoster.assistant) : manager
+                TasksStore.shared.received(item, group: group, manager: owner)
+            }
         case .assistantView(let view):
             AssistantViewsStore.shared.receive(view, conversation: view.conversation, group: group)
         case .assistantViewBlock(let conversation, let key):
@@ -5970,8 +5973,13 @@ final class AppModel {
             AssistantViewsStore.shared.receive(action, conversation: conversation, group: group)
         case .assistantSurfaceStream(let envelope, let rawFrame):
             AssistantViewsStore.shared.receiveSurface(envelope, rawFrame: rawFrame, group: group)
-        case .taskPlan(let plan):
-            if isHub { TasksStore.shared.received(plan) }
+        case .taskPlan(var plan, let manager):
+            if isHub {
+                if plan.manager == nil {
+                    plan.manager = managerRoster?.isMulti == true ? (manager ?? ManagerRoster.assistant) : manager
+                }
+                TasksStore.shared.received(plan)
+            }
         case .fleet(let state):
             link(group)?.fleet = state
             LiveActivityController.shared.apply(mergedFleet())
@@ -9449,9 +9457,14 @@ nonisolated struct AssistantLists: Equatable {
 
     /// The manager the Persona page shows on a hub with several, and the roster that says whose a conversation is
     /// (sessions carry their computer's `manager`): the lists are that manager's, and the health space the default's.
-    struct Shown: Equatable {
+    struct Shown: Equatable, Sendable {
         var roster: ManagerRoster
         var manager: String
+
+        /// Whether an item stamped `owner` belongs to the shown manager (unstamped items belong to the default manager).
+        func owns(_ owner: String?) -> Bool {
+            roster.owner(owner) == manager
+        }
     }
 
     /// `shown`: nil with one manager, every conversation listed.

@@ -262,9 +262,13 @@ nonisolated enum RolePipelineDockLogic {
         conversation: String,
         isMain: Bool,
         manager: String?,
-        handedOut: Set<String> = []
+        handedOut: Set<String> = [],
+        shown: AssistantLists.Shown? = nil
     ) -> Bool {
         guard todo.rolePipeline != nil else { return false }
+        if let shown, !shown.owns(todo.manager) {
+            return false
+        }
         if let manager, !manager.isEmpty, let owner = todo.manager, !owner.isEmpty, owner != manager {
             return false
         }
@@ -304,12 +308,13 @@ nonisolated enum RolePipelineDockLogic {
         deferredDecisions: Set<String> = [],
         canWaitIDs: Set<String> = [],
         handedOut: Set<String> = [],
+        shown: AssistantLists.Shown? = nil,
         statusOf: (TodoItem) -> AssistantEntries.Status? = { _ in nil }
     ) -> [RolePipelineDockItem] {
         todos.compactMap { todo -> RolePipelineDockItem? in
             guard let summary = todo.rolePipeline else { return nil }
             guard belongsToConversation(todo, conversation: conversation, isMain: isMain, manager: manager,
-                                       handedOut: handedOut) else {
+                                       handedOut: handedOut, shown: shown) else {
                 return nil
             }
             let state = effectiveState(summary)
@@ -342,12 +347,13 @@ nonisolated enum RolePipelineDockLogic {
         conversation: String,
         isMain: Bool,
         manager: String?,
-        handedOut: Set<String> = []
+        handedOut: Set<String> = [],
+        shown: AssistantLists.Shown? = nil
     ) -> Int {
         todos.reduce(into: 0) { count, todo in
             guard todo.rolePipeline != nil, visibleInDock(todo) else { return }
             if belongsToConversation(todo, conversation: conversation, isMain: isMain, manager: manager,
-                                     handedOut: handedOut) {
+                                     handedOut: handedOut, shown: shown) {
                 count += 1
             }
         }
@@ -362,10 +368,11 @@ nonisolated enum RolePipelineDockLogic {
         deferredDecisions: Set<String> = [],
         canWaitIDs: Set<String> = [],
         handedOut: Set<String> = [],
+        shown: AssistantLists.Shown? = nil,
         statusOf: (TodoItem) -> AssistantEntries.Status? = { _ in nil }
     ) -> Int {
         visiblePipelines(todos: todos, conversation: conversation, isMain: isMain, manager: manager,
-                         deferredDecisions: deferredDecisions, canWaitIDs: canWaitIDs, handedOut: handedOut, statusOf: statusOf)
+                         deferredDecisions: deferredDecisions, canWaitIDs: canWaitIDs, handedOut: handedOut, shown: shown, statusOf: statusOf)
             .filter { needsOwner($0) }.count
     }
 

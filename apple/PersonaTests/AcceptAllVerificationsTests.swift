@@ -70,6 +70,39 @@ struct AcceptAllVerificationsTests {
         #expect(reply.remaining == 2)
     }
 
+    @Test func scopesBatchAndInteractionsToShownManager() throws {
+        let rosterJSON = #"""
+        {"default":"assistant","managers":[
+          {"id":"assistant","name":"Primary","online":true,"default":true,"builtin":true},
+          {"id":"m-second","name":"Secondary","online":true}]}
+        """#
+        let roster = ManagerRoster(try JSON.decoder.decode(APIClient.ManagerList.self, from: Data(rosterJSON.utf8)))
+        let primaryStamped = try todo("def-1", fields: ["manager": "assistant"])
+        let primaryUnstamped = try todo("def-2")
+        let secondA = try todo("sec-1", fields: ["manager": "m-second"])
+        let secondB = try todo("sec-2", fields: [
+            "manager": "m-second",
+            "agents": [["machine_id": "node", "session_id": "agent-sec"]],
+        ])
+        let otherManagerAsk = try JSON.decoder.decode(Interaction.self, from:
+            Data(#"{"id":"ix-def","manager":"assistant","kind":"question","machine_id":"node","session_id":"agent-sec"}"#.utf8))
+        let all = [primaryStamped, primaryUnstamped, secondA, secondB]
+        let rows = all.map { ActionTrayContent.Row.entry(.task(id: $0.id, status: .needsYou, agents: 0)) }
+        let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+
+        let secondBatch = try #require(AcceptAllVerifications.request(
+            conversation: "main", main: "main", group: "", rows: rows, todos: byID,
+            interactions: [otherManagerAsk], shown: .init(roster: roster, manager: "m-second")
+        ))
+        #expect(secondBatch.items.map(\.todoID) == ["sec-1", "sec-2"])
+
+        let primaryBatch = try #require(AcceptAllVerifications.request(
+            conversation: "main", main: "main", group: "", rows: rows, todos: byID,
+            interactions: [], shown: .init(roster: roster, manager: "assistant")
+        ))
+        #expect(primaryBatch.items.map(\.todoID) == ["def-1", "def-2"])
+    }
+
     private func todo(_ id: String, state: String = "user_check", fields: [String: Any] = [:]) throws -> TodoItem {
         var wire = fields
         wire["id"] = id

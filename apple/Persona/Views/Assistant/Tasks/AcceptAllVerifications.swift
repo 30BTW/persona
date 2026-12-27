@@ -11,12 +11,17 @@ nonisolated enum AcceptAllVerifications {
     static let maximum = 50
 
     static func request(conversation: String, main: String?, group: String, rows: [ActionTrayContent.Row],
-                        todos: [String: TodoItem], interactions: [Interaction]) -> Request? {
+                        todos: [String: TodoItem], interactions: [Interaction],
+                        shown: AssistantLists.Shown? = nil) -> Request? {
         guard !conversation.isEmpty, conversation == main, rows.count >= minimum else { return nil }
-        let asking = Set(interactions.map(\.sessionKey))
+        let scopedInteractions = shown.map { s in
+            interactions.filter { $0.group != group || s.owns($0.manager) }
+        } ?? interactions
+        let asking = Set(scopedInteractions.map(\.sessionKey))
         var items: [AcceptVerificationItem] = []
         for row in rows {
             guard case .entry(.task(let id, _, _)) = row, let todo = todos[id],
+                  shown?.owns(todo.manager) ?? true,
                   todo.doneAt == nil, !todo.isCancelled, todo.reviewState == .userCheck, !todo.decisionDismissed,
                   todo.delivery?.waitsForOwner != true else { continue }
             if let ask = todo.ask {

@@ -833,4 +833,314 @@ struct AssistantActionBarTests {
         )
         #expect(mainCards.map(\.id) == ["ix-eff"])
     }
+
+    // MARK: Multi-manager scoping
+
+    private func multiManagerRoster() throws -> ManagerRoster {
+        let json = #"""
+        {"default":"assistant","managers":[
+          {"id":"assistant","name":"Primary","online":true,"default":true,"builtin":true},
+          {"id":"m-second","name":"Secondary","online":true},
+          {"id":"m-third","name":"Third","online":true}]}
+        """#
+        return ManagerRoster(try JSON.decoder.decode(APIClient.ManagerList.self, from: Data(json.utf8)))
+    }
+
+    private func stampedTodo(_ id: String, manager: String?, origin: String, agent: String? = nil, done: Bool = false,
+                             supervision: String? = nil, at: Double = 30) -> TodoItem {
+        var wire: [String: Any] = [
+            "id": id,
+            "title": "task \(id)",
+            "origin": origin,
+            "created_at": iso(at),
+            "updated_at": iso(at),
+        ]
+        if let manager { wire["manager"] = manager }
+        if let agent { wire["agents"] = [["machine_id": "mac", "session_id": agent, "linked_at": iso(at)]] }
+        if done { wire["done_at"] = iso(1) }
+        if let supervision { wire["supervision"] = ["supervisor": origin, "state": supervision] }
+        return decode(wire)
+    }
+
+    private func stampedSession(_ id: String, manager: String?, state: String, todo: String? = nil,
+                                group: String? = nil) -> Session {
+        var wire: [String: Any] = [
+            "machine_id": "mac",
+            "session_id": id,
+            "title": id,
+            "cwd": "/home/user/project",
+            "state": state,
+            "status": state == "needs_you" ? "blocked" : state,
+            "updated_at": iso(5),
+            "state_since": iso(5),
+        ]
+        if let manager { wire["manager"] = manager }
+        if let todo { wire["todo"] = ["id": todo, "title": "task \(todo)"] }
+        if let group { wire["app_hub_group"] = group }
+        return decode(wire)
+    }
+
+    private func stampedAsk(_ id: String, session: String, manager: String?, at: Double = 3) -> Interaction {
+        var wire: [String: Any] = [
+            "id": id,
+            "machine_id": "mac",
+            "session_id": session,
+            "kind": "question",
+            "created_at": iso(at),
+            "questions": [["question": "Which one?", "options": [["label": "A"], ["label": "B"]]]],
+        ]
+        if let manager { wire["manager"] = manager }
+        return decode(wire)
+    }
+
+    /// Multi-manager scoping: switching to a secondary manager excludes the default manager's stamped and unstamped
+    /// items as well as other managers' todos, standalone agents, interactions, and open plans; switching back to the
+    /// default manager keeps both explicitly stamped and unstamped default items while excluding secondary items; a
+    /// single-manager call (`shown == nil`) retains all items unchanged.
+    @Test func multiManagerScopingIsolatesTraysAndGoingAgents() throws {
+        let roster = try multiManagerRoster()
+        let defaultRunning = stampedTodo("todo-def-run", manager: "assistant", origin: "assistant-main", agent: "s-def-task")
+        let unstampedDecision = stampedTodo("todo-unstamped-needs", manager: nil, origin: "assistant-main", supervision: "needs_user")
+        let defaultVerify = stampedTodo("todo-def-verify", manager: "assistant", origin: "assistant-main", supervision: "user_check")
+        let defaultFinished = stampedTodo("todo-def-done", manager: "assistant", origin: "assistant-main", done: true)
+        let unstampedFinished = stampedTodo("todo-unstamped-done", manager: nil, origin: "assistant-main", done: true)
+        let secondRunning = stampedTodo("todo-sec-run", manager: "m-second", origin: "m-second-main", agent: "s-sec-task")
+        let secondDecision = stampedTodo("todo-sec-needs", manager: "m-second", origin: "m-second-main", supervision: "needs_user")
+        let secondVerify = stampedTodo("todo-sec-verify", manager: "m-second", origin: "m-second-main", supervision: "user_check")
+        let secondFinished = stampedTodo("todo-sec-done", manager: "m-second", origin: "m-second-main", done: true)
+        let thirdRunning = stampedTodo("todo-third-run", manager: "m-third", origin: "m-third-main", agent: "s-third-task")
+
+        let todos = [
+            defaultRunning, unstampedDecision, defaultVerify, defaultFinished, unstampedFinished,
+            secondRunning, secondDecision, secondVerify, secondFinished, thirdRunning,
+        ]
+        let sessions = [
+            stampedSession("s-def-task", manager: "assistant", state: "working", todo: "todo-def-task"),
+            stampedSession("s-def-solo", manager: "assistant", state: "working"),
+            stampedSession("s-unstamped-solo", manager: nil, state: "needs_you"),
+            stampedSession("s-sec-task", manager: "m-second", state: "working", todo: "todo-sec-run"),
+            stampedSession("s-sec-solo", manager: "m-second", state: "working"),
+            stampedSession("s-sec-solo-ask", manager: "m-second", state: "needs_you"),
+            stampedSession("s-third-task", manager: "m-third", state: "working", todo: "todo-third-run"),
+            stampedSession("s-third-solo", manager: "m-third", state: "working"),
+        ]
+        let interactions = [
+            stampedAsk("ix-def", session: "s-def-solo", manager: "assistant"),
+            stampedAsk("ix-unstamped", session: "s-unstamped-solo", manager: nil),
+            stampedAsk("ix-sec", session: "s-sec-solo-ask", manager: "m-second"),
+            stampedAsk("ix-third", session: "s-third-solo", manager: "m-third"),
+        ]
+        var planDefault = TaskPlan(id: "p-def", conversation: "assistant-main", tasks: [], state: .open)
+        planDefault.manager = "assistant"
+        let planUnstamped = TaskPlan(id: "p-unstamped", conversation: "assistant-main", tasks: [], state: .open)
+        var planSecond = TaskPlan(id: "p-sec", conversation: "m-second-main", tasks: [], state: .open)
+        planSecond.manager = "m-second"
+        var planThird = TaskPlan(id: "p-third", conversation: "m-third-main", tasks: [], state: .open)
+        planThird.manager = "m-third"
+        let plans = Dictionary(uniqueKeysWithValues: [planDefault, planUnstamped, planSecond, planThird].map { ($0.id, $0) })
+
+        // Secondary manager: excludes default (stamped and unstamped) and third manager items across every bucket.
+        let secondShown = AssistantLists.Shown(roster: roster, manager: "m-second")
+        let second = AssistantEntries.split(
+            conversation: "m-second-main", main: "m-second-main", todos: todos, sessions: sessions,
+            interactions: interactions, plans: plans, feed: [], now: now, shown: secondShown
+        )
+        #expect(Set(ids(second.needsYou)) == ["agent:mac/s-sec-solo-ask", "plan:p-sec", "task:todo-sec-needs"])
+        #expect(ids(second.verify) == ["task:todo-sec-verify"])
+        #expect(Set(ids(second.running)) == ["task:todo-sec-run", "agent:mac/s-sec-solo"])
+        #expect(second.finished.map(\.id) == ["task:todo-sec-done"])
+
+        // Direct `entries` call with unfiltered `goingAgents` also filters `going` by `shown`.
+        let unfilteredGoing = DockAgent.going(sessions)
+        let secondDirect = AssistantEntries.entries(
+            conversation: "m-second-main", main: "m-second-main", group: "", todos: todos, sessions: sessions,
+            interactions: interactions, plans: plans, feed: [], now: now, restored: [:], going: unfilteredGoing,
+            views: [:], superseded: nil, messageWaits: AssistantEntries.messageWaits, decisionHidden: { _ in false },
+            directUserOnly: false, shown: secondShown
+        )
+        #expect(secondDirect == second)
+
+        // Default manager: keeps explicitly stamped "assistant" and unstamped legacy items; excludes secondary/third.
+        let primaryShown = AssistantLists.Shown(roster: roster, manager: "assistant")
+        let primary = AssistantEntries.split(
+            conversation: "assistant-main", main: "assistant-main", todos: todos, sessions: sessions,
+            interactions: interactions, plans: plans, feed: [], now: now, shown: primaryShown
+        )
+        #expect(Set(ids(primary.needsYou)) == ["agent:mac/s-unstamped-solo", "plan:p-def", "plan:p-unstamped", "task:todo-unstamped-needs"])
+        #expect(ids(primary.verify) == ["task:todo-def-verify"])
+        #expect(Set(ids(primary.running)) == ["task:todo-def-run", "agent:mac/s-def-solo"])
+        #expect(Set(primary.finished.map(\.id)) == ["task:todo-def-done", "task:todo-unstamped-done"])
+
+        // Single manager (`shown == nil`): preserves legacy unfiltered behavior across all passed items.
+        let single = AssistantEntries.split(
+            conversation: "m-second-main", main: "m-second-main", todos: todos, sessions: sessions,
+            interactions: interactions, plans: plans, feed: [], now: now
+        )
+        #expect(ids(single.needsYou).contains("task:todo-unstamped-needs"))
+        #expect(ids(single.needsYou).contains("plan:p-def"))
+        #expect(ids(single.running).contains("task:todo-def-run"))
+        #expect(ids(single.running).contains("task:todo-third-run"))
+    }
+
+    @Test func tasksStoreAndQuestionDockRespectShownManager() throws {
+        let roster = try multiManagerRoster()
+        let defTodo = stampedTodo("t-def", manager: "assistant", origin: "shared-conv", at: 30)
+        let unstampedTodo = stampedTodo("t-unstamped", manager: nil, origin: "shared-conv", at: 20)
+        let secTodo = stampedTodo("t-sec", manager: "m-second", origin: "shared-conv", at: 10)
+        let todoStore = TodoStore(cachedTodos: [defTodo, unstampedTodo, secTodo], cacheWriter: nil, hubListChanged: {})
+        let store = TasksStore(todoStore: todoStore, toast: { _ in })
+
+        let secondShown = AssistantLists.Shown(roster: roster, manager: "m-second")
+        let primaryShown = AssistantLists.Shown(roster: roster, manager: "assistant")
+
+        #expect(store.tasks(of: "shared-conv", shown: secondShown).map(\.id) == ["t-sec"])
+        #expect(store.tasks(of: "shared-conv", shown: primaryShown).map(\.id) == ["t-unstamped", "t-def"])
+        #expect(store.tasks(of: "shared-conv").map(\.id) == ["t-sec", "t-unstamped", "t-def"])
+
+        let byTodo: [String: [Interaction]] = [
+            "t-def": [stampedAsk("ix-def", session: "w-def", manager: "assistant")],
+            "t-unstamped": [stampedAsk("ix-unstamped", session: "w-un", manager: nil)],
+            "t-sec": [stampedAsk("ix-sec", session: "w-sec", manager: "m-second")],
+        ]
+        #expect(QuestionDock.cards(own: [], conversation: "shared-conv", store: store, shown: secondShown,
+                                   interactionsOf: { byTodo[$0.id] ?? [] }).map(\.id) == ["ix-sec"])
+        #expect(Set(QuestionDock.cards(own: [], conversation: "shared-conv", store: store, shown: primaryShown,
+                                       interactionsOf: { byTodo[$0.id] ?? [] }).map(\.id)) == ["ix-def", "ix-unstamped"])
+    }
+
+    @Test func serverEventAndTasksStoreStampPlanManager() throws {
+        let taskPlanData = Data(#"""
+        {"type":"task_plan","manager":"m-second","plan":{"id":"p-ws","conversation":"m-second-main","state":"open","tasks":[]}}
+        """#.utf8)
+        let event = try #require(ServerEvent.decode(taskPlanData))
+        guard case .taskPlan(let plan, let manager) = event else {
+            Issue.record("expected taskPlan event")
+            return
+        }
+        #expect(plan.id == "p-ws" && manager == "m-second")
+
+        let feedData = Data(#"""
+        {"type":"assistant_feed","manager":"m-second","item":{"id":"f-1","conversation":"m-second-main","at":"2026-11-10T08:00:00Z","kind":"plan","ref":"p-feed","body":{"plan":{"id":"p-feed","conversation":"m-second-main","state":"open","tasks":[]}}}}
+        """#.utf8)
+        let feedEvent = try #require(ServerEvent.decode(feedData))
+        guard case .assistantFeed(let item, let feedManager) = feedEvent else {
+            Issue.record("expected assistantFeed event")
+            return
+        }
+        #expect(feedManager == "m-second")
+        let store = TasksStore(todoStore: TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {}), toast: { _ in })
+        store.received(item, group: "", manager: feedManager)
+        #expect(store.plans["p-feed"]?.manager == "m-second")
+    }
+
+    @Test func tasksStoreLoadStampsPlanManagerFromFeedClient() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/assistant/conversations/m-second-main/feed", json: #"""
+        {"items":[],"plans":{"p-loaded":{"id":"p-loaded","conversation":"m-second-main","state":"open","tasks":[]}}}
+        """#)
+        let store = TasksStore(todoStore: TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {}), toast: { _ in })
+        await store.load("m-second-main", refreshTodos: false, api: hub.client.manager("m-second"))?.value
+        #expect(store.plans["p-loaded"]?.manager == "m-second")
+    }
+
+    @Test func viewedConversationManagerOverridesGlobalPickAcrossDockBoardAndMentions() async throws {
+        let saved = UserDefaults.standard.object(forKey: "assistant.current")
+        defer { UserDefaults.standard.set(saved, forKey: "assistant.current") }
+        let roster = try multiManagerRoster()
+        let hub = FakeHub()
+        let tz = TimeZone.current.identifier
+        hub.on("GET", "/api/v1/assistant", json: #"""
+        {"machine_id":"mac","launcher":"claude","cwd":"/w","main":"shared-conv","conversations":[],"timezone":"\#(tz)"}
+        """#)
+        let transport = try #require(hub.client.transport)
+        let model = AppModel(stateFolder: FileManager.default.temporaryDirectory.appending(path: "viewed-manager-" + UUID().uuidString))
+        model.linkHooksForTests = (transport: transport, socket: { SyncSocket() })
+        model.connectOnly(.demo)
+        defer { for link in model.links { link.live.disconnect() } }
+        model.managerRosters[""] = roster
+
+        // Configure primary manager ("assistant") as the global pick with a colliding main conversation ID.
+        await model.refreshAssistant()
+        #expect(model.assistantMain?.sessionID == "shared-conv")
+        let primaryConv = decode([
+            "machine_id": "mac", "session_id": "shared-conv", "status": "idle", "assistant": true, "manager": "assistant",
+        ]) as Session
+        let secondaryConv = decode([
+            "machine_id": "mac-2", "session_id": "shared-conv", "status": "idle", "assistant": true, "manager": "m-second",
+        ]) as Session
+        let spaceConv = decode([
+            "machine_id": "mac", "session_id": "health-conv", "status": "idle", "assistant": true, "space": "health", "manager": "m-second",
+        ]) as Session
+        let primarySolo = stampedSession("s-def-solo", manager: "assistant", state: "working")
+        let secondarySolo = decode([
+            "machine_id": "mac-2", "session_id": "s-sec-solo", "title": "s-sec-solo", "cwd": "/home/user/project",
+            "state": "working", "status": "working", "manager": "m-second", "updated_at": iso(5), "state_since": iso(5),
+        ]) as Session
+        model.applySessions([
+            primaryConv.machineRef: [primaryConv, spaceConv, primarySolo],
+            secondaryConv.machineRef: [secondaryConv, secondarySolo],
+        ])
+
+        let defTodo = stampedTodo("t-def", manager: "assistant", origin: "shared-conv", at: 30)
+        let unstampedTodo = stampedTodo("t-unstamped", manager: nil, origin: "shared-conv", at: 20)
+        let secTodo = stampedTodo("t-sec", manager: "m-second", origin: "shared-conv", at: 10)
+        // Bind TodoStore to `model` so unscoped `tasks(of:)` falls back to the global pick (`todoStore.scope`).
+        let todoStore = TodoStore(cachedTodos: [defTodo, unstampedTodo, secTodo], cacheWriter: nil, hubListChanged: {}, managers: .of(model))
+        let store = TasksStore(todoStore: todoStore, toast: { _ in })
+        #expect(store.tasks(of: "shared-conv").map(\.id) == ["t-unstamped", "t-def"],
+                "unscoped lookup reflects global pick (primary) before viewed manager is threaded")
+
+        let byTodo: [String: [Interaction]] = [
+            "t-def": [stampedAsk("ix-def", session: "w-def", manager: "assistant")],
+            "t-unstamped": [stampedAsk("ix-unstamped", session: "w-un", manager: nil)],
+            "t-sec": [stampedAsk("ix-sec", session: "w-sec", manager: "m-second")],
+        ]
+
+        // 1. Opening secondary manager's listed conversation without changing the global pick keeps secondary's manager.
+        let secKey = secondaryConv.key
+        #expect(model.assistantShown(for: secKey)?.manager == "m-second")
+        #expect(QuestionDock.cards(own: [], conversation: "shared-conv", key: secKey, store: store, model: model,
+                                   interactionsOf: { byTodo[$0.id] ?? [] }).map(\.id) == ["ix-sec"])
+        let secBoard = TaskBoardSheet.boardContent(conversation: "shared-conv", key: secKey, store: store, model: model)
+        #expect(secBoard.rows.map(\.todo.id) == ["t-sec"])
+        #expect(secBoard.agents.isEmpty, "another manager's conversation must not pick up the current manager's main solo agents")
+
+        let secFeed = MentionTaskFeed()
+        secFeed.follow("shared-conv", key: secKey, store: store, model: model)
+        #expect(secFeed.candidates.map(\.id) == ["t-sec"])
+        secFeed.stop()
+
+        // 2. Opening an unlisted conversation via explicit `itemManager` (e.g. inbox/extension route) keeps that manager.
+        let unlistedSecKey = SessionKey(group: "", machineID: "mac-unlisted", sessionID: "shared-conv")
+        #expect(model.assistantShown(for: unlistedSecKey, itemManager: "m-second")?.manager == "m-second")
+        #expect(QuestionDock.cards(own: [], conversation: "shared-conv", key: unlistedSecKey, itemManager: "m-second",
+                                   store: store, model: model, interactionsOf: { byTodo[$0.id] ?? [] }).map(\.id) == ["ix-sec"])
+        #expect(TaskBoardSheet.boardContent(conversation: "shared-conv", key: unlistedSecKey, itemManager: "m-second",
+                                            store: store, model: model).rows.map(\.todo.id) == ["t-sec"])
+        let unlistedFeed = MentionTaskFeed()
+        unlistedFeed.follow("shared-conv", key: unlistedSecKey, itemManager: "m-second", store: store, model: model)
+        #expect(unlistedFeed.candidates.map(\.id) == ["t-sec"])
+        unlistedFeed.stop()
+
+        // 3. Viewing the current manager's own main conversation shows its tasks and solo agents only.
+        let primaryBoard = TaskBoardSheet.boardContent(conversation: "shared-conv", key: primaryConv.key, store: store, model: model)
+        #expect(primaryBoard.rows.map(\.todo.id) == ["t-unstamped", "t-def"])
+        #expect(primaryBoard.agents.map(\.key.sessionID) == ["s-def-solo"])
+
+        // 4. Switching the global pick to secondary while viewing primary's conversation still keeps primary's manager.
+        model.selectAssistantManager("m-second")
+        #expect(store.tasks(of: "shared-conv").map(\.id) == ["t-sec"])
+        #expect(model.assistantShown(for: primaryConv.key)?.manager == "assistant")
+        #expect(Set(QuestionDock.cards(own: [], conversation: "shared-conv", key: primaryConv.key, store: store, model: model,
+                                       interactionsOf: { byTodo[$0.id] ?? [] }).map(\.id)) == ["ix-def", "ix-unstamped"])
+        #expect(TaskBoardSheet.boardContent(conversation: "shared-conv", key: primaryConv.key, store: store, model: model)
+            .rows.map(\.todo.id) == ["t-unstamped", "t-def"])
+        let primaryFeed = MentionTaskFeed()
+        primaryFeed.follow("shared-conv", key: primaryConv.key, store: store, model: model)
+        #expect(primaryFeed.candidates.map(\.id) == ["t-unstamped", "t-def"])
+        primaryFeed.stop()
+
+        // 5. Space conversations keep the default manager even while a secondary manager is picked.
+        #expect(model.assistantShown(for: spaceConv.key)?.manager == "assistant")
+    }
 }

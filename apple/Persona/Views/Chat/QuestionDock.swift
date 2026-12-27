@@ -463,6 +463,11 @@ struct QuestionDock: View {
     /// the chat's page does not follow the tasks' every change.
     var own: [DockCard]
     var conversation: String
+    /// The conversation's session key, so multi-manager hubs scope task cards to the viewed conversation's manager
+    /// rather than the global switcher pick.
+    var key: SessionKey? = nil
+    /// The manager this conversation was opened for before its session is listed (`ChatView.itemManager`).
+    var itemManager: String? = nil
     var room: FooterRoom
     var state: QuestionDockState
     /// A voice call is on: the entries are out of the way, so the pager stays open.
@@ -476,7 +481,7 @@ struct QuestionDock: View {
     @Environment(\.pushInboxChat) private var pushChat
 
     var body: some View {
-        let cards = Self.cards(own: own, conversation: conversation)
+        let cards = Self.cards(own: own, conversation: conversation, key: key, itemManager: itemManager)
         let ids = cards.map(\.id)
         if let at = QuestionDockLogic.shown(ids, current: state.current, index: state.index), inCall || state.showing(ids) {
             let card = cards[at]
@@ -640,14 +645,26 @@ struct QuestionDock: View {
 }
 
 extension QuestionDock {
+    /// The pager's cards for a viewed conversation, resolving its manager from `key` and `itemManager` so an opened
+    /// conversation of another assistant keeps its own task cards without changing the global pick.
+    @MainActor static func cards(own: [DockCard], conversation: String,
+                                 key: SessionKey?, itemManager: String? = nil,
+                                 store: TasksStore = .shared, model: AppModel = .shared,
+                                 interactionsOf: ((TodoItem) -> [Interaction])? = nil) -> [DockCard] {
+        cards(own: own, conversation: conversation, store: store,
+              shown: model.assistantShown(for: key, itemManager: itemManager),
+              interactionsOf: interactionsOf)
+    }
+
     /// The pager's cards: the conversation's own (`own`, as the chat lists them) and then its tasks' questions and
     /// approvals, each under its task's name.
     @MainActor static func cards(own: [DockCard], conversation: String,
                                  store: TasksStore = .shared,
+                                 shown: AssistantLists.Shown? = nil,
                                  interactionsOf: ((TodoItem) -> [Interaction])? = nil) -> [DockCard] {
         let interactionsOf = interactionsOf ?? { store.interactions($0) }
         let model = AppModel.shared
-        let taskEntries = store.tasks(of: conversation).map { ($0.title, interactionsOf($0)) }
+        let taskEntries = store.tasks(of: conversation, shown: shown).map { ($0.title, interactionsOf($0)) }
         return mergeCards(own: own, taskEntries: taskEntries, sessionFor: { model.session($0) })
     }
 

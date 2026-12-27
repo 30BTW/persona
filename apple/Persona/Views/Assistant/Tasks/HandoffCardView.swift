@@ -266,7 +266,7 @@ struct WrapUpEntry: View {
     private var inbox: InboxStore { .shared }
 
     var body: some View {
-        let items = HandoffWrapUp.items(inbox.items, sessionID: conversation)
+        let items = HandoffWrapUp.items(inbox.scopedItems, sessionID: conversation)
         if !items.isEmpty || open {
             Button {
                 Haptics.tap()
@@ -298,7 +298,7 @@ struct WrapUpTray: View {
     private var inbox: InboxStore { .shared }
 
     var body: some View {
-        let items = HandoffWrapUp.items(inbox.items, sessionID: conversation)
+        let items = HandoffWrapUp.items(inbox.scopedItems, sessionID: conversation)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Theme.Space.s) {
                 Text("Wrap Up [Action Bar]")

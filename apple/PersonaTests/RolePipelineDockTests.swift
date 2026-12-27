@@ -132,6 +132,33 @@ struct RolePipelineDockTests {
         #expect(lingerVisible.contains { $0.id == "t8" })
     }
 
+    @Test func shownManagerExcludesUnstampedDefaultPipelinesFromSecondaryManager() throws {
+        let rosterJSON = #"""
+        {"default":"assistant","managers":[
+          {"id":"assistant","name":"Primary","online":true,"default":true,"builtin":true},
+          {"id":"m-second","name":"Secondary","online":true}]}
+        """#
+        let roster = ManagerRoster(try JSON.decoder.decode(APIClient.ManagerList.self, from: Data(rosterJSON.utf8)))
+        let primaryStamped = TodoItem(id: "t-def", title: "Default", origin: "main", manager: "assistant", rolePipeline: Self.makeSummary())
+        let primaryUnstamped = TodoItem(id: "t-unstamped", title: "Legacy default", origin: "main", manager: nil, rolePipeline: Self.makeSummary())
+        let secondary = TodoItem(id: "t-sec", title: "Secondary", origin: "main", manager: "m-second", rolePipeline: Self.makeSummary())
+        let all = [primaryStamped, primaryUnstamped, secondary]
+
+        let secondShown = AssistantLists.Shown(roster: roster, manager: "m-second")
+        #expect(!RolePipelineDockLogic.belongsToConversation(primaryUnstamped, conversation: "main", isMain: true,
+                                                              manager: "m-second", shown: secondShown))
+        #expect(RolePipelineDockLogic.visiblePipelines(todos: all, conversation: "main", isMain: true,
+                                                       manager: "m-second", shown: secondShown).map(\.id) == ["t-sec"])
+        #expect(RolePipelineDockLogic.activeCount(todos: all, conversation: "main", isMain: true,
+                                                  manager: "m-second", shown: secondShown) == 1)
+
+        let primaryShown = AssistantLists.Shown(roster: roster, manager: "assistant")
+        #expect(Set(RolePipelineDockLogic.visiblePipelines(todos: all, conversation: "main", isMain: true,
+                                                           manager: "assistant", shown: primaryShown).map(\.id)) == ["t-def", "t-unstamped"])
+        #expect(RolePipelineDockLogic.activeCount(todos: all, conversation: "main", isMain: true,
+                                                  manager: "assistant", shown: primaryShown) == 2)
+    }
+
     @Test func urgencySortingAndStoppedOverrideMatchContract() {
         let ready = TodoItem(id: "ready", title: "Queued", manager: "m", rolePipeline: Self.makeSummary(state: .ready, current: 0, updatedAt: "2026-12-21T10:04:00Z"))
         let running = TodoItem(id: "run", title: "Running", manager: "m", rolePipeline: Self.makeSummary(state: .running, current: 1, updatedAt: "2026-12-21T10:03:00Z"))
