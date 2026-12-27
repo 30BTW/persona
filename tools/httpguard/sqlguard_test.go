@@ -1665,6 +1665,33 @@ func f(db *sql.DB, col string, c bool) {
 	}
 	db.Query(q)
 }`,
+		"dead write after inner break is skipped": `package p
+import "database/sql"
+func f(db *sql.DB, col string) {
+	q := "SELECT 1"
+	for i := 0; i < 2; q = col {
+		for j := 0; j < 2; j++ {
+			break
+			q = col
+		}
+		break
+	}
+	db.Query(q)
+}`,
+		"dead labeled continue after inner break does not leak": `package p
+import "database/sql"
+func f(db *sql.DB, col string) {
+	q := "SELECT 1"
+loop:
+	for i := 0; i < 2; q = col {
+		for j := 0; j < 2; j++ {
+			break
+			continue loop
+		}
+		break
+	}
+	db.Query(q)
+}`,
 	}
 	for name, src := range safe {
 		t.Run("safe/"+name, func(t *testing.T) {
@@ -1685,6 +1712,53 @@ loop:
 			continue loop
 		}
 		break
+	}
+	db.Query(q)
+}`,
+	}
+	for name, src := range dynamic {
+		t.Run("dynamic/"+name, func(t *testing.T) {
+			if findings := sqlGuardScanSrc(t, src); len(findings) == 0 {
+				t.Fatalf("expected a finding, got none")
+			}
+		})
+	}
+}
+
+// TestSQLGuardReviewRoundSeven covers goto reachability and nested loop Post
+// gating flagged after the previous follow-up merged.
+func TestSQLGuardReviewRoundSeven(t *testing.T) {
+	safe := map[string]string{
+		"inner for post skipped when inner body breaks": `package p
+import "database/sql"
+func f(db *sql.DB, col string) {
+	q := "SELECT 1"
+	for i := 0; i < 2; i++ {
+		for j := 0; j < 2; q = col {
+			break
+		}
+	}
+	db.Query(q)
+}`,
+	}
+	for name, src := range safe {
+		t.Run("safe/"+name, func(t *testing.T) {
+			if findings := sqlGuardScanSrc(t, src); len(findings) != 0 {
+				t.Fatalf("expected no findings, got %+v", findings)
+			}
+		})
+	}
+
+	dynamic := map[string]string{
+		"goto to labeled continue reaches dynamic post": `package p
+import "database/sql"
+func f(db *sql.DB, col string) {
+	q := "SELECT 1"
+	for i := 0; i < 2; q = col {
+		goto next
+		return
+	next:
+		continue
 	}
 	db.Query(q)
 }`,
