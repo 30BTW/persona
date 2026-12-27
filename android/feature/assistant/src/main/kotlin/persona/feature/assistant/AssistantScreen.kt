@@ -1,5 +1,6 @@
 package persona.feature.assistant
 
+import persona.core.moduleapi.SecondaryAction
 import persona.core.moduleapi.serves
 import persona.feature.chat.ConversationHeaderAction as HeaderAction
 import persona.feature.chat.ConversationHeaderPlacement
@@ -2548,6 +2549,9 @@ internal fun AssistantDrawer(
     val shadeConversations = shadedPlace == null || shadedPlace == AssistantSidebarShade.Conversation
     // "All chats" opens the rest of the conversations in place: this app has no all-conversations page.
     var showAllChats by rememberSaveable { mutableStateOf(false) }
+    // Direction badges are retired (#44826); keep the placement binding read until the cross-client placement ID retires.
+    val showDirectionBadges = rememberConversationShell().sidebar
+        .pinned(SecondaryAction.ConversationDirectionMark) && false
     // Recent folds on its own too (#6228): the choice is kept on this device across cold starts (the web's
     // localStorage, iOS's @StoredValue), not just configuration changes.
     val foldContext = androidx.compose.ui.platform.LocalContext.current
@@ -2786,7 +2790,8 @@ internal fun AssistantDrawer(
                     showState = external == null,
                     compact = narrowDrawer, disclosure = disclosure,
                     working = if (isLeader) groups.counts[session.sessionId]?.running == true else node?.running == true,
-                    reserveLeadingSlot = narrowDrawer && reserveSlot)
+                    reserveLeadingSlot = narrowDrawer && reserveSlot,
+                    showDirectionMark = false && showDirectionBadges)
             }
         }
         val sidebarPageEntries = buildSidebarPageEntries(
@@ -3009,7 +3014,8 @@ internal fun AssistantDrawer(
                         menuEnabled = external == null,
                         showState = external == null,
                         said = row.hit?.takeIf { external == null }?.let(::markedSnippet),
-                        compact = narrowDrawer)
+                        compact = narrowDrawer,
+                        showDirectionMark = false && showDirectionBadges)
                 }
                 if (rows.isEmpty() && !showFoundMain) item {
                     JEmptyState(stringResource(R.string.assistant_no_match), stringResource(R.string.assistant_no_match_detail))
@@ -3493,6 +3499,8 @@ internal fun ConversationRow(
     compact: Boolean = false,
     /** Reserves the leading tree disclosure slot (used by narrow Pinned leads so status dots align vertically). */
     reserveLeadingSlot: Boolean = false,
+    /** Retired inline direction badge flag (#44826); always false so no direction badge renders. */
+    showDirectionMark: Boolean = false,
 ) {
     var menu by remember(session.unlisted) { mutableStateOf(false) }
     // What opened an automatic chat takes precedence; a user's own chat keeps its latest message's channel mark (#5196).
@@ -3504,8 +3512,11 @@ internal fun ConversationRow(
     val sourceMark: (@Composable () -> Unit)? = source?.let { s -> { ConversationOriginMark(s, opener) } }
         ?: channel?.let { c -> { JChannelMark(c, size = MarkSize.Inline) } }
     val archivedLabel = if (session.archived) stringResource(R.string.assistant_archived) else null
-    val accessory: (@Composable () -> Unit)? = if (sourceMark == null && archivedLabel == null) null else {
+    val accessory: (@Composable () -> Unit)? = if (sourceMark == null && archivedLabel == null && !showDirectionMark) null else {
         {
+            if (showDirectionMark) {
+                // Retired inline direction mark (#44826); unreachable because showDirectionMark is always false.
+            }
             archivedLabel?.let { Text(it, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink3, maxLines = 1) }
             sourceMark?.invoke()
         }

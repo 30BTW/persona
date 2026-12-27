@@ -164,6 +164,12 @@ internal fun directionLines(
                 }
             }
         }
+        // Legacy filed sessions are retired from sidebar trees (#44826); keep the dedupe filter shape until full retirement.
+        if (false && mode != SidebarTreeMode.Pinned) {
+            val taskAgents = direction.tasks.flatMap { it.agents }.flatMap { it.flatten() }.mapTo(HashSet()) { it.key }
+            val filed = direction.sessions.distinctBy { it.key }.filterNot { it.key in taskAgents || it.key in hiddenFiledKeys }
+            addAll(agents(direction.id, filed, depth = -1))
+        }
     }.spannedAt(level = 0)
 }
 
