@@ -328,6 +328,9 @@ func (c *Component) mainChatOffers(ctx context.Context, p ModelPurpose) bool {
 }
 
 func (c *Component) purposeMachineOffers(ctx context.Context, p ModelPurpose) bool {
+	if p.ID == "agent.new" {
+		return c.agentNewProvider(ctx, p.Effective.Provider, p.MachineID) != nil
+	}
 	if !headlessPurpose(p) || p.ID == kb.PurposeMeetingRoom || p.MachineID == "" {
 		return false
 	}
@@ -356,6 +359,42 @@ func (c *Component) purposeMachineOffersFor(ctx context.Context, p ModelPurpose,
 	}
 	allowed, err := c.purposeProviders(ctx, p.MachineID, purposeID, picker)
 	return err == nil && allowed[name]
+}
+
+// agentNewProvider: provider names a runtime's launcher (Kiro, DSH…), which the provider list leaves out
+// (listedRCLauncher), that a computer's New Agent picker offers, on machine or, with none, on any computer (#44338).
+// New Agents are one setting for the whole hub, and the picker lists what a start there can run. Each computer's
+// launchers are the ones it last reported (ZshrcLaunchersLastSeen) and no node is asked, so saving the setting or
+// reading its status never waits on an offline or slow computer; one never seen offers nothing. The answer is the
+// provider as those computers' pickers describe it (agent, source, permission modes, the computers offering it), so
+// the rest of the validation (model probe, effort, permission mode) has one to read; nil when none offers it.
+func (c *Component) agentNewProvider(ctx context.Context, provider, machine string) *ModelProvider {
+	name, ok := strings.CutPrefix(provider, "launcher.")
+	if !ok || name == "" || proto.IsExternalLauncher(name) {
+		return nil
+	}
+	ctx = WithUnhidden(ctx, name)
+	snapshot, _ := c.ZshrcLaunchersLastSeen(ctx)
+	var out *ModelProvider
+	for _, m := range snapshot {
+		if machine != "" && m.MachineID != machine {
+			continue
+		}
+		picker := c.pickerLaunchersSeen(ctx, m.MachineID, m.Launchers, false)
+		i := slices.IndexFunc(picker, func(l assistantwire.ConfiguredLauncher) bool {
+			return l.Name == name && l.Source != proto.ExternalLauncherSource && RuntimeSource(l.Source)
+		})
+		if i < 0 {
+			continue
+		}
+		l := picker[i]
+		if out == nil {
+			out = &ModelProvider{ID: provider, Name: cmp.Or(l.DisplayName, l.Name), Kind: "launcher", Source: l.Source,
+				Agent: cmp.Or(l.AgentType, l.Agent), PermissionModes: l.PermissionModes}
+		}
+		out.Machines = append(out.Machines, m.MachineID)
+	}
+	return out
 }
 
 // FinishMainChatModel validates the binding after model resolution, including a default or a legacy fallback that

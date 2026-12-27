@@ -730,6 +730,8 @@ func (s *Component) ValidateModel(ctx context.Context, p ModelPurpose, b assista
 	if p.ID == kb.PurposeMeetingRoom && !s.roomClaudeCode(ctx, p.MachineID, b.Provider, providers) {
 		return errMeetingRoomClaudeOnly // before anything else: Codex, a runtime, a Responses or Chat connection
 	}
+	// New Agents' default on a runtime's launcher the provider list leaves out (agentNewProvider).
+	runtimeAgentDefault := false
 	if headlessPurpose(p) && p.MachineID != "" {
 		// Model settings and the picker share the current machine's merged launchers, not the global discovery cache.
 		name, isLauncher := strings.CutPrefix(b.Provider, "launcher.")
@@ -797,10 +799,18 @@ func (s *Component) ValidateModel(ctx context.Context, p ModelPurpose, b assista
 			}
 		}
 	} else {
+		// The provider list leaves out a runtime's launchers (listedRCLauncher): New Agents may default to one a
+		// computer's New Agent picker offers (#44338), as the main chat may (#11772). The picker's description of it
+		// stands in for the provider below (model probe, effort, permission mode).
+		if provider == nil && p.ID == "agent.new" {
+			if provider = s.agentNewProvider(ctx, b.Provider, p.MachineID); provider != nil {
+				runtimeAgentDefault = true
+			}
+		}
 		if provider == nil {
 			return i18n.Err("assistant-models.err_provider_missing")
 		}
-		if !slices.Contains(p.ProviderIDs, b.Provider) {
+		if !runtimeAgentDefault && !slices.Contains(p.ProviderIDs, b.Provider) {
 			return purposeUnsupportedError(p.ID)
 		}
 	}
@@ -963,7 +973,9 @@ func (s *Component) ValidateModel(ctx context.Context, p ModelPurpose, b assista
 						return errLarkAgentLauncher
 					}
 				case "agent.new":
-					if result.Agent != "claude" && result.Agent != "codex" && result.Agent != "agy" && result.Agent != "omp" && result.Agent != "traex" {
+					// A runtime's launcher answers with its own agent (kiro, dsh…), the one its picker entry names.
+					runtimeAgent := runtimeAgentDefault && result.Agent != "" && result.Agent == provider.Agent
+					if !runtimeAgent && result.Agent != "claude" && result.Agent != "codex" && result.Agent != "agy" && result.Agent != "omp" && result.Agent != "traex" {
 						return i18n.Err("assistant-models.err_agent_launcher")
 					}
 				case kb.PurposeMeetingRoom:
