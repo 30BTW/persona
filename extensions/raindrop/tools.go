@@ -56,13 +56,16 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 	if strings.TrimSpace(name) == "" {
 		return "", errors.New("missing tool name")
 	}
+	c, _, _ := a.snapshot()
 	switch name {
 	case "raindrop_search":
 		var in struct {
-			Query, Collection string
-			Tags              []string
-			Page, Pages       int
-			Limit             int
+			Query      string   `json:"query"`
+			Collection string   `json:"collection"`
+			Tags       []string `json:"tags"`
+			Page       int      `json:"page"`
+			Pages      int      `json:"pages"`
+			Limit      int      `json:"limit"`
 		}
 		if err := decodeArgs(raw, &in); err != nil {
 			return "", err
@@ -82,8 +85,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 			}
 			query += " #\"" + strings.ReplaceAll(tag, "\"", " ") + "\""
 		}
-		result, err := a.read(ctx, func() (page, error) {
-			return a.api.search(ctx, id, query, "", in.Page, in.Pages)
+		result, err := a.read(c, func() (page, error) {
+			return c.search(ctx, id, query, "", in.Page, in.Pages)
 		})
 		if err != nil {
 			return "", err
@@ -115,13 +118,13 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if err != nil || id <= 0 {
 			return "", errors.New("id must be a positive bookmark ID returned by raindrop_search")
 		}
-		item, err := a.read(ctx, func() (raindrop, error) { return a.api.bookmark(ctx, id) })
+		item, err := a.read(c, func() (raindrop, error) { return c.bookmark(ctx, id) })
 		if err != nil {
 			return "", err
 		}
 		return formatDetail(item), nil
 	case "raindrop_collections":
-		items, err := a.read(ctx, func() ([]collection, error) { return a.listCollections(ctx) })
+		items, err := a.listCollections(ctx)
 		if err != nil {
 			return "", err
 		}
@@ -217,16 +220,15 @@ func matchingTags(got, wanted []string) bool {
 }
 
 func decodeArgs(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		trimmed = []byte(`{}`)
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
+	if len(trimmed) > maxArgsBytes {
+		return errors.New("invalid tool arguments: payload too large")
+	}
+	if err := decodeStrictJSONObject(trimmed, out, strictJSONOptions{exactStructKeys: true}); err != nil {
 		return fmt.Errorf("invalid tool arguments: %w", err)
-	}
-	if dec.More() {
-		return errors.New("invalid tool arguments: trailing JSON value")
 	}
 	return nil
 }

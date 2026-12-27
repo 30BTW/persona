@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -14,6 +13,9 @@ import (
 
 // saveOnce persists the request before contacting Raindrop. A timeout is an unknown result, not permission to retry.
 func (a *app) saveOnce(ctx context.Context, requestID string, raw json.RawMessage) (raindrop, error) {
+	if !validRequestID(requestID) {
+		return raindrop{}, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
+	}
 	var args saveArgs
 	if err := decodeArgs(raw, &args); err != nil {
 		return raindrop{}, err
@@ -28,16 +30,20 @@ func (a *app) saveOnce(ctx context.Context, requestID string, raw json.RawMessag
 	if err != nil {
 		return raindrop{}, err
 	}
-	item, err := a.receipts.commit(requestID, string(key), func() (raindrop, error) { return a.api.save(ctx, args) })
+	c, hub, store := a.snapshot()
+	if store == nil {
+		return raindrop{}, errors.New("save receipt store is unavailable")
+	}
+	item, err := store.commit(ctx, requestID, string(key), func(callCtx context.Context) (raindrop, error) {
+		return c.save(callCtx, args)
+	})
 	if err != nil {
 		return raindrop{}, err
 	}
-	a.mu.Lock()
-	a.lastOK, a.lastErr = time.Now(), nil
-	if a.hub != nil {
-		_ = a.hub.Invalidate(pageUI)
+	a.record(c, nil)
+	if hub != nil {
+		_ = hub.Invalidate(pageUI)
 	}
-	a.mu.Unlock()
 	return item, nil
 }
 

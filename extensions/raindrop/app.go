@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -36,7 +37,18 @@ func newApp() *app {
 	return &app{api: newAPIClient(defaultAPIBase, ""), receipts: newSaveStore("")}
 }
 
+// snapshot publishes the current collaborators under the read lock so a request
+// never reads a field while init replaces it.
+func (a *app) snapshot() (*apiClient, hubNotifier, *saveStore) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.api, a.hub, a.receipts
+}
+
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if a == nil || in == nil {
+		return nil, errors.New("Raindrop initialization parameters are missing")
+	}
 	var cfg struct {
 		DefaultCollection string `json:"default_collection"`
 	}
@@ -47,27 +59,54 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	if cfg.DefaultCollection != "" && (err != nil || id < -1) {
 		return nil, errors.New("default_collection must be -1, 0 or a positive collection ID")
 	}
+	token := strings.TrimSpace(in.Secrets["access_token"])
+	if err := validateToken(token); err != nil {
+		return nil, err
+	}
 	store, err := openSaveStore(in.Info().DataDir)
 	if err != nil {
 		return nil, err
 	}
+	// Keep the interface nil when the hub pointer is nil; assigning a typed-nil
+	// *ext.Hub directly would make a.hub != nil and panic on Invalidate.
+	var notifier hubNotifier
+	if hub != nil {
+		notifier = hub
+	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.api = newAPIClient(defaultAPIBase, strings.TrimSpace(in.Secrets["access_token"]))
-	a.defaultID, a.hub, a.receipts = id, hub, store
+	old := a.api
+	a.api = newAPIClient(defaultAPIBase, token)
+	a.defaultID, a.hub, a.receipts = id, notifier, store
 	a.cols, a.colsAt = nil, time.Time{}
+	a.lastOK, a.lastErr = time.Time{}, nil
+	a.mu.Unlock()
+	if old != nil {
+		old.close()
+	}
 	return nil, nil
 }
 
-func (a *app) read[T any](ctx context.Context, fn func() (T, error)) (T, error) {
-	result, err := fn()
+// record stores the result only when it belongs to the current API client, so a
+// call still in flight across credential rotation cannot overwrite new state.
+func (a *app) record(c *apiClient, err error) {
+	if a == nil || c == nil || errors.Is(err, context.Canceled) {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.api != c {
+		return
+	}
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
-	} else if !errors.Is(err, context.Canceled) {
+	} else {
 		a.lastErr = err
 	}
+}
+
+func (a *app) read[T any](c *apiClient, fn func() (T, error)) (T, error) {
+	result, err := fn()
+	a.record(c, err)
 	return result, err
 }
 
@@ -102,8 +141,15 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		Args         json.RawMessage `json:"args"`
 		RequestID    string          `json:"request_id"`
 	}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
+	trimmedParams := bytes.TrimSpace(raw)
+	if len(trimmedParams) > maxConnectorBytes {
+		return nil, &ext.Error{Code: "invalid", Message: "connector parameters exceed limit"}
+	}
+	// The hub sends a single JSON null for parameter-less calls; the old decoder
+	// accepted it. Only that exact null is skipped: "null {}", non-objects and
+	// duplicate/case-folded keys still fail strict decoding.
+	if len(trimmedParams) > 0 && !bytes.Equal(trimmedParams, []byte("null")) {
+		if err := decodeStrictJSONObject(raw, &in, strictJSONOptions{allowUnknown: true, exactStructKeys: true}); err != nil {
 			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 		}
 	}
@@ -134,7 +180,7 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		if in.Name != saveTool.Name {
 			return nil, fmt.Errorf("unknown action %q", in.Name)
 		}
-		if len(in.RequestID) == 0 || len(in.RequestID) > 128 || strings.TrimSpace(in.RequestID) == "" {
+		if !validRequestID(in.RequestID) {
 			return nil, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)

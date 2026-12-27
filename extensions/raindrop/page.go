@@ -25,11 +25,16 @@ type pageState struct {
 const (
 	maxQueryChars    = 500
 	maxViewBookmarks = 250
+	// maxFilterChoices bounds the list page collection filter (two built-in
+	// choices plus collections).
+	maxFilterChoices = 20
+	// maxCollectionChoices is the protocol's option bound for the save form.
+	maxCollectionChoices = wire.MultiChoicesMost
 )
 
 func (a *app) readState(r *ext.UIRequest) (pageState, error) {
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || st.Collection < -1 || st.Bookmark < 0 || st.Pages < 0 || st.Pages > 5 || len([]rune(st.Query)) > maxQueryChars {
+	if err := r.DecodeState(&st); err != nil || st.Collection < -1 || st.Bookmark < 0 || st.Pages < 0 || st.Pages > searchPagesMost-1 || len([]rune(st.Query)) > maxQueryChars || !validDraftIDOrEmpty(st.DraftID) {
 		return pageState{}, errors.New("invalid page state")
 	}
 	if st.Mode != "" && st.Mode != "list" && st.Mode != "detail" && st.Mode != "form" && st.Mode != "review" {
@@ -98,6 +103,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 }
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
+	c, _, _ := a.snapshot()
 	switch st.Mode {
 	case "form":
 		return a.saveView(ctx, r, st)
@@ -107,7 +113,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		if st.Bookmark <= 0 {
 			return nil, errors.New("invalid bookmark ID")
 		}
-		item, err := a.read(ctx, func() (raindrop, error) { return a.api.bookmark(ctx, st.Bookmark) })
+		item, err := a.read(c, func() (raindrop, error) { return c.bookmark(ctx, st.Bookmark) })
 		if err != nil {
 			return nil, err
 		}
@@ -120,33 +126,38 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		return errorView(textsFor(r.Locale).missingToken), nil
 	}
 	t := textsFor(r.Locale)
-	result, err := a.read(ctx, func() (page, error) { return a.api.search(ctx, st.Collection, st.Query, "-created", 0, st.Pages+1) })
+	result, err := a.read(c, func() (page, error) { return c.search(ctx, st.Collection, st.Query, "-created", 0, st.Pages+1) })
 	if err != nil {
 		return nil, err
 	}
 	v := &wire.View{Title: t.recent, State: ext.EncodeState(st), Search: &wire.Search{Placeholder: t.placeholders.search, Value: clipText(st.Query, maxQueryChars), Action: wire.Action{ID: "search"}}}
+	var collectionsTruncated bool
 	if cols, err := a.listCollections(ctx); err == nil {
 		choices := []wire.Choice{{Value: "0", Title: t.all}, {Value: "-1", Title: t.unsorted}}
 		seenCol := map[int64]bool{0: true, -1: true}
 		selected := st.Collection <= 0
+		validCols := 0
 		for _, c := range cols {
 			if c.ID <= 0 || seenCol[c.ID] {
 				continue
 			}
 			seenCol[c.ID] = true
+			validCols++
 			title := strings.TrimSpace(c.Title)
 			if title == "" {
 				title = "#" + strconv.FormatInt(c.ID, 10)
 			}
 			choice := wire.Choice{Value: strconv.FormatInt(c.ID, 10), Title: clipText(title, 60)}
 			switch {
-			case len(choices) < 20:
+			case len(choices) < maxFilterChoices:
 				choices = append(choices, choice)
 			case c.ID == st.Collection:
+				// Keep the current selection visible by replacing the last option.
 				choices[len(choices)-1] = choice
 			}
 			selected = selected || c.ID == st.Collection
 		}
+		collectionsTruncated = validCols > maxFilterChoices-2
 		if selected {
 			v.Filter = &wire.Filter{Name: "collection", Title: t.collection, Value: strconv.FormatInt(st.Collection, 10), Choices: choices, Action: wire.Action{ID: "collection"}}
 		}
@@ -168,11 +179,31 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		}
 	}
 	// The page reads st.Pages+1 pages, so Load more is offered only while search can read one more.
-	if len(result.Items) == 50*(st.Pages+1) && len(result.Items) < result.Count && st.Pages+1 < searchPagesMost && rendered < maxViewBookmarks {
+	moreOffered := len(result.Items) == 50*(st.Pages+1) && len(result.Items) < result.Count && st.Pages+1 < searchPagesMost && rendered < maxViewBookmarks
+	if moreOffered {
 		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more"}}
 	}
 	if rendered == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.none})
+	}
+	footerParts := []string{}
+	if collectionsTruncated && v.Filter != nil {
+		// Options live in the filter; disclose the cut in the section footer so
+		// it never consumes the bookmark item budget.
+		footerParts = append(footerParts, fmt.Sprintf(t.collectionsTruncated, maxFilterChoices-2))
+	}
+	switch {
+	case rendered == 0 && !moreOffered && result.Count > 0:
+		// Every fetched row was filtered out (invalid or duplicate) while the
+		// API still reports matches. State the cut without inventing a count.
+		footerParts = append(footerParts, t.listFiltered)
+	case !moreOffered && rendered > 0 && result.Count > rendered:
+		// At the hard page cap the remaining bookmarks are not reachable;
+		// disclose the real number of rendered rows (before the empty-state item).
+		footerParts = append(footerParts, fmt.Sprintf(t.listTruncated, rendered))
+	}
+	if len(footerParts) > 0 {
+		section.Footer = clipText(strings.Join(footerParts, "\n"), 1800)
 	}
 	v.Sections = []wire.Section{section}
 	return v, nil
@@ -253,20 +284,23 @@ func (a *app) saveView(ctx context.Context, r *ext.UIRequest, st pageState) (*wi
 	choices := []wire.Choice{{Value: "-1", Title: t.unsorted}}
 	seenCol := map[int64]bool{-1: true}
 	selectedFound := selected == -1
+	validCols := 0
 	for _, c := range cols {
 		if c.ID <= 0 || seenCol[c.ID] {
 			continue
 		}
 		seenCol[c.ID] = true
+		validCols++
 		title := strings.TrimSpace(c.Title)
 		if title == "" {
 			title = "#" + strconv.FormatInt(c.ID, 10)
 		}
 		choice := wire.Choice{Value: strconv.FormatInt(c.ID, 10), Title: clipText(title, 80)}
 		switch {
-		case len(choices) < 100:
+		case len(choices) < maxCollectionChoices:
 			choices = append(choices, choice)
 		case c.ID == selected:
+			// Keep the current selection visible by replacing the last option.
 			choices[len(choices)-1] = choice
 		}
 		if c.ID == selected {
@@ -277,6 +311,9 @@ func (a *app) saveView(ctx context.Context, r *ext.UIRequest, st pageState) (*wi
 		selected = -1
 	}
 	items = append(items, wire.Component{Type: wire.ComponentField, Kind: "choice", Name: "collection", Label: t.collection, Value: strconv.FormatInt(selected, 10), Choices: choices})
+	if validCols > maxCollectionChoices-1 {
+		items = append(items, textComponent(fmt.Sprintf(t.collectionsTruncated, maxCollectionChoices-1), ""))
+	}
 	items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.review, Action: &wire.Action{ID: "review-save", Submit: true}})
 	return &wire.View{Title: t.save, State: ext.EncodeState(st), Sections: []wire.Section{{Items: items}}}, nil
 }
