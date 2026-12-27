@@ -1,21 +1,28 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"net"
+	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 )
 
 const connectorID = "jira"
 const pageUI = "jira"
+const maxInstanceURLLen = 1024
 
 type app struct {
 	mu       sync.RWMutex
@@ -30,17 +37,39 @@ type hubNotifier interface{ Invalidate(string) error }
 
 func newApp() *app { return &app{client: newClient("", ""), receipts: newWriteStore("")} }
 
+func (a *app) snapshot() (*client, *writeStore, hubNotifier) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	cli := a.client
+	if cli == nil {
+		cli = newClient("", "")
+	}
+	store := a.receipts
+	if store == nil {
+		store = newWriteStore("")
+	}
+	return cli, store, a.hub
+}
+
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if in == nil {
+		return nil, errors.New("Jira init parameters are required")
+	}
 	var cfg struct {
 		InstanceURL string `json:"instance_url"`
 	}
 	if err := in.Config(&cfg); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(cfg.InstanceURL) == "" && strings.TrimSpace(in.Secrets["access_token"]) == "" {
+	rawURL := strings.TrimSpace(cfg.InstanceURL)
+	rawToken := strings.TrimSpace(in.Secrets["access_token"])
+	if rawURL == "" && rawToken == "" {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.client, a.hub, a.receipts, a.lastOK, a.lastErr = newClient("", ""), hub, newWriteStore(""), time.Time{}, nil
 		return nil, nil
 	}
-	base, err := instanceURL(cfg.InstanceURL)
+	base, err := instanceURL(rawURL)
 	if err != nil {
 		return nil, err
 	}
@@ -50,18 +79,68 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.client, a.hub, a.receipts = newClient(base, in.Secrets["access_token"]), hub, store
+	a.client, a.hub, a.receipts, a.lastOK, a.lastErr = newClient(base, rawToken), hub, store, time.Time{}, nil
 	return nil, nil
 }
 
 func instanceURL(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > maxInstanceURLLen || !utf8.ValidString(trimmed) {
 		return "", errors.New("Jira instance URL must be a clean absolute address")
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1")) {
+	for _, r := range trimmed {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || isBiDiControl(r) {
+			return "", errors.New("Jira instance URL must be a clean absolute address")
+		}
+	}
+	if strings.ContainsAny(trimmed, "#\\") {
+		return "", errors.New("Jira instance URL must be a clean absolute address")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Opaque != "" || u.Host == "" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.HasSuffix(u.Host, ":") {
+		return "", errors.New("Jira instance URL must be a clean absolute address")
+	}
+	if port := u.Port(); port != "" {
+		n, perr := strconv.Atoi(port)
+		if perr != nil || n < 1 || n > 65535 {
+			return "", errors.New("Jira instance URL must be a clean absolute address")
+		}
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	switch scheme {
+	case "https":
+		if addr, err := netip.ParseAddr(host); err == nil {
+			addr = addr.Unmap()
+			if addr.IsUnspecified() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() {
+				return "", errors.New("Jira instance URL must not target link-local or unspecified addresses")
+			}
+		}
+	case "http":
+		if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+			return "", errors.New("Jira requires HTTPS except on the local machine")
+		}
+	default:
 		return "", errors.New("Jira requires HTTPS except on the local machine")
 	}
+	for _, seg := range strings.Split(u.Path, "/") {
+		if seg == "." || seg == ".." {
+			return "", errors.New("Jira instance URL path must not contain traversal segments")
+		}
+	}
+	lowerEscaped := strings.ToLower(u.EscapedPath())
+	if strings.Contains(lowerEscaped, "%2e") || strings.Contains(lowerEscaped, "%2f") || strings.Contains(lowerEscaped, "%5c") {
+		return "", errors.New("Jira instance URL path must not contain encoded traversal sequences")
+	}
+	u.Scheme = scheme
+	if port := u.Port(); port != "" {
+		u.Host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		u.Host = "[" + host + "]"
+	} else {
+		u.Host = host
+	}
+	u.RawPath = ""
 	u.Path = strings.TrimRight(u.Path, "/")
 	if u.Path == "" {
 		u.Path = "/rest/api/3"
@@ -72,6 +151,9 @@ func instanceURL(raw string) (string, error) {
 }
 
 func (a *app) record(err error) {
+	if err != nil && errors.Is(err, context.Canceled) {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err == nil {
@@ -84,13 +166,22 @@ func (a *app) record(err error) {
 func (a *app) status() map[string]any {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	cli := a.client
 	state := "ok"
-	if a.client.token == "" {
+	if cli == nil || cli.base == "" || cli.token == "" {
 		state = "not_configured"
 	}
 	out := map[string]any{"state": state, "account": "Jira 分配给我的工作项"}
+	if cli != nil && cli.token != "" && !validToken(cli.token) {
+		out["state"] = "not_signed_in"
+		out["error"] = errToken.Error()
+		if !a.lastOK.IsZero() {
+			out["last_sync"] = a.lastOK
+		}
+		return out
+	}
 	if a.lastErr != nil {
-		out["error"] = clipText(a.lastErr.Error(), 200)
+		out["error"] = clipText(oneLine(cli.redact(a.lastErr.Error())), 200)
 		switch {
 		case errors.Is(a.lastErr, errToken):
 			out["state"] = "not_signed_in"
@@ -113,8 +204,11 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		Args         json.RawMessage `json:"args"`
 		RequestID    string          `json:"request_id"`
 	}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
+	if len(raw) > maxToolArgsBytes {
+		return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
+	}
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 {
+		if err := decodeConnectorEnvelope(trimmed, &in); err != nil {
 			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 		}
 	}
@@ -139,8 +233,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "actions.describe":
 		return describeAction(in.Name, in.Args)
 	case "actions.do":
-		if len(in.RequestID) == 0 || len(in.RequestID) > 128 || strings.TrimSpace(in.RequestID) == "" {
-			return nil, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
+		if err := validRequestID(in.RequestID); err != nil {
+			return nil, err
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()

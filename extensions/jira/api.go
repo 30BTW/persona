@@ -3,14 +3,24 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+
+const (
+	httpTimeout      = 20 * time.Second
+	maxResponseBytes = 4 << 20
 )
 
 var (
@@ -18,22 +28,200 @@ var (
 	errUnavailable = errors.New("Jira could not be reached; try again later")
 	errNotFound    = errors.New("Jira could not find that issue")
 	errRateLimited = errors.New("Jira rate limit reached; try again later")
+	errRedirect    = errors.New("Jira answered with a redirect, which is refused to protect the personal access token")
 )
 
 type client struct {
-	base, token string
-	http        *http.Client
+	base    string
+	baseURL *url.URL
+	token   string
+	http    *http.Client
+	secrets []string
+}
+
+type projectItem struct {
+	ID   string `json:"id"`
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
+type idRef struct {
+	ID string `json:"id"`
+}
+
+type accountRef struct {
+	AccountID string `json:"accountId"`
+}
+
+type createPayloadFields struct {
+	Project     idRef       `json:"project"`
+	IssueType   idRef       `json:"issuetype"`
+	Summary     string      `json:"summary"`
+	Description *adfDoc     `json:"description,omitempty"`
+	Assignee    *accountRef `json:"assignee,omitempty"`
+}
+
+type createRequest struct {
+	Fields createPayloadFields `json:"fields"`
+}
+
+type commentRequest struct {
+	Body adfDoc `json:"body"`
 }
 
 func newClient(base, token string) *client {
-	return &client{base: strings.TrimRight(base, "/"), token: strings.TrimSpace(token), http: &http.Client{
-		Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	cleanBase := strings.TrimRight(strings.TrimSpace(base), "/")
+	cleanToken := strings.TrimSpace(token)
+	var parsedBase *url.URL
+	if cleanBase != "" {
+		if u, err := url.Parse(cleanBase); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil {
+			parsedBase = u
+		}
+	}
+	c := &client{
+		base:    cleanBase,
+		baseURL: parsedBase,
+		token:   cleanToken,
+		http:    ext.NewSafeHTTPClient(httpTimeout),
+	}
+	if cleanToken != "" {
+		appendSecrets(&c.secrets, "Bearer "+cleanToken, cleanToken, basicToken(cleanToken))
+	}
+	if parsedBase != nil {
+		if envProxy, err := http.ProxyFromEnvironment(&http.Request{URL: parsedBase}); err == nil && envProxy != nil {
+			addProxySecrets(&c.secrets, envProxy)
+		}
+	}
+	slices.SortFunc(c.secrets, func(a, b string) int { return len(b) - len(a) })
+	return c
+}
+
+func validToken(token string) bool {
+	if token == "" || !utf8.ValidString(token) {
+		return false
+	}
+	for _, r := range token {
+		// HTTP Bearer tokens must be printable non-space ASCII (no CR/LF,
+		// whitespace, control characters, or BiDi overrides).
+		if r < 0x21 || r > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func basicToken(token string) string {
+	return base64.StdEncoding.EncodeToString([]byte(token + ":"))
+}
+
+func appendSecrets(dst *[]string, values ...string) {
+	for _, v := range values {
+		if v == "" || slices.Contains(*dst, v) {
+			continue
+		}
+		*dst = append(*dst, v)
+	}
+}
+
+func addProxySecrets(dst *[]string, p *url.URL) {
+	if p == nil || p.User == nil {
+		return
+	}
+	user := p.User.Username()
+	pw, hasPW := p.User.Password()
+	appendSecrets(dst, p.User.String())
+	if hasPW && pw != "" {
+		appendSecrets(dst,
+			pw,
+			url.PathEscape(pw),
+			url.QueryEscape(pw),
+			user+":"+pw,
+			base64.StdEncoding.EncodeToString([]byte(user+":"+pw)),
+		)
+		if user != "" {
+			appendSecrets(dst, user+":", url.PathEscape(user)+":")
+		}
+		return
+	}
+	if user != "" {
+		appendSecrets(dst,
+			user,
+			url.PathEscape(user),
+			url.QueryEscape(user),
+			base64.StdEncoding.EncodeToString([]byte(user+":")),
+		)
+	}
+}
+
+func (c *client) redact(text string) string {
+	if text == "" {
+		return ""
+	}
+	if c != nil {
+		for _, s := range c.secrets {
+			if s != "" {
+				text = strings.ReplaceAll(text, s, "[redacted]")
+			}
+		}
+		if c.baseURL != nil {
+			if envProxy, err := http.ProxyFromEnvironment(&http.Request{URL: c.baseURL}); err == nil && envProxy != nil && envProxy.User != nil {
+				var dyn []string
+				addProxySecrets(&dyn, envProxy)
+				slices.SortFunc(dyn, func(a, b string) int { return len(b) - len(a) })
+				for _, s := range dyn {
+					if s != "" {
+						text = strings.ReplaceAll(text, s, "[redacted]")
+					}
+				}
+			}
+		}
+	}
+	return scrubURLUserinfo(text)
+}
+
+func scrubURLUserinfo(text string) string {
+	var b strings.Builder
+	rest := text
+	for {
+		idx := strings.Index(rest, "://")
+		if idx < 0 {
+			b.WriteString(rest)
+			return b.String()
+		}
+		b.WriteString(rest[:idx+3])
+		rest = rest[idx+3:]
+		end := strings.IndexAny(rest, "/?# \t\r\n\"'")
+		authority := rest
+		if end >= 0 {
+			authority = rest[:end]
+		}
+		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+			b.WriteString("[redacted]@")
+			rest = rest[at+1:]
+		}
+	}
+}
+
+func oneLine(text string) string {
+	return strings.Join(strings.Fields(text), " ")
 }
 
 func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
+	if c == nil || c.base == "" || c.baseURL == nil {
+		return errors.New("Jira instance URL is not configured")
+	}
 	if c.token == "" {
 		return errors.New("Jira personal access token is not configured")
+	}
+	if !validToken(c.token) {
+		return errToken
+	}
+	target, err := url.Parse(c.base + path)
+	if err != nil || !ext.SameOrigin(target, c.baseURL) || target.User != nil {
+		return errors.New("refusing to send Jira credentials outside the configured instance")
+	}
+	if query != nil {
+		target.RawQuery = query.Encode()
 	}
 	var body io.Reader
 	if in != nil {
@@ -43,33 +231,59 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 		}
 		body = bytes.NewReader(data)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, target.String(), body)
 	if err != nil {
-		return err
+		return errors.New("invalid Jira request")
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if query != nil {
-		req.URL.RawQuery = query.Encode()
+	httpClient := c.http
+	if httpClient == nil {
+		httpClient = ext.NewSafeHTTPClient(httpTimeout)
 	}
-	res, err := c.http.Do(req)
+	res, err := httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", errUnavailable, err)
+		if ctx != nil {
+			if cerr := ctx.Err(); cerr != nil {
+				return fmt.Errorf("%w: %w", errUnavailable, cerr)
+			}
+		}
+		if errors.Is(err, context.Canceled) {
+			return fmt.Errorf("%w: %w", errUnavailable, context.Canceled)
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %w", errUnavailable, context.DeadlineExceeded)
+		}
+		return fmt.Errorf("%w: %s", errUnavailable, clipText(oneLine(c.redact(err.Error())), 300))
 	}
 	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
-	if err != nil {
-		return errUnavailable
+	if res.StatusCode >= 300 && res.StatusCode < 400 {
+		return errRedirect
 	}
-	if len(data) > 4<<20 {
+	data, err := ext.ReadBounded(res.Body, maxResponseBytes)
+	if errors.Is(err, ext.ErrResponseTooLarge) {
 		return errors.New("Jira returned an oversized response")
+	}
+	if err != nil {
+		if ctx != nil {
+			if cerr := ctx.Err(); cerr != nil {
+				return fmt.Errorf("%w: %w", errUnavailable, cerr)
+			}
+		}
+		if errors.Is(err, context.Canceled) {
+			return fmt.Errorf("%w: %w", errUnavailable, context.Canceled)
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %w", errUnavailable, context.DeadlineExceeded)
+		}
+		return errUnavailable
 	}
 	switch res.StatusCode {
 	case http.StatusOK, http.StatusCreated:
-		if out == nil || len(data) == 0 {
+		if out == nil || len(bytes.TrimSpace(data)) == 0 {
 			return nil
 		}
 		if err := json.Unmarshal(data, out); err != nil {
@@ -94,8 +308,8 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 // search reads a page of the user's unresolved assigned issues: the first when token is "", else the page a previous
 // answer's nextPageToken names. /search/jql ignores startAt, so the token is the only way past the first page.
 func (c *client) search(ctx context.Context, token string) (searchPage, error) {
-	if len(token) > maxPageToken {
-		return searchPage{}, errors.New("invalid page token")
+	if err := validPageToken(token); err != nil {
+		return searchPage{}, err
 	}
 	q := url.Values{
 		"jql":        {"assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC"},
@@ -115,42 +329,54 @@ func (c *client) search(ctx context.Context, token string) (searchPage, error) {
 
 // browseURL is the page of an issue on the site: the instance URL without the REST path, then /browse/<key>.
 func (c *client) browseURL(key string) string {
-	if key == "" {
+	if c == nil || c.base == "" || validKey(key) != nil {
 		return ""
 	}
 	return strings.TrimSuffix(c.base, "/rest/api/3") + "/browse/" + url.PathEscape(key)
 }
 
 func (c *client) issue(ctx context.Context, key string) (issue, error) {
+	if err := validKey(key); err != nil {
+		return issue{}, err
+	}
 	var out issue
 	err := c.do(ctx, http.MethodGet, "/issue/"+url.PathEscape(key), url.Values{"fields": {"summary,description,status,assignee,project,priority,issuetype,updated,comment"}}, nil, &out)
 	out.URL = c.browseURL(out.Key)
 	return out, err
 }
 
-func (c *client) projects(ctx context.Context) ([]map[string]any, error) {
-	var out []map[string]any
+func (c *client) projects(ctx context.Context) ([]projectItem, error) {
+	var out []projectItem
 	err := c.do(ctx, http.MethodGet, "/project", nil, nil, &out)
 	return out, err
 }
 
 func (c *client) issueTypes(ctx context.Context, projectID string) ([]issueType, error) {
+	if err := validID(projectID, 64); err != nil {
+		return nil, errors.New("invalid project ID")
+	}
 	var out []issueType
 	err := c.do(ctx, http.MethodGet, "/issuetype", url.Values{"projectId": {projectID}}, nil, &out)
 	return out, err
 }
 
-func (c *client) create(ctx context.Context, in map[string]any) (issue, error) {
+func (c *client) create(ctx context.Context, in createRequest) (issue, error) {
 	var out issue
 	err := c.do(ctx, http.MethodPost, "/issue", nil, in, &out)
 	return out, err
 }
 
 func (c *client) comment(ctx context.Context, key, body string) error {
-	return c.do(ctx, http.MethodPost, "/issue/"+url.PathEscape(key)+"/comment", nil, map[string]any{"body": adfDocument(body)}, nil)
+	if err := validKey(key); err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, "/issue/"+url.PathEscape(key)+"/comment", nil, commentRequest{Body: adfDocument(body)}, nil)
 }
 
 func clipText(text string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
 	r := []rune(text)
 	if len(r) > limit {
 		return string(r[:max(0, limit-1)]) + "…"
