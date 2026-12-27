@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { currentLanguage, initI18n, t } from "../../i18n";
 import { applyLeadersEvent, resetDirectionNames } from "../../lib/direction-names";
 import { applyCompleteSessions, reset } from "../../lib/store";
@@ -11,6 +11,7 @@ import type { Item, Machine } from "../../lib/types";
 import { ChatContext } from "./chat-context";
 import { ChatLineView } from "./Lines";
 import SupervisionInput from "./SupervisionInput";
+import { preloadWorkDetails } from "./WorkGroup";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -64,6 +65,8 @@ let root: Root;
 let scope: string;
 let n = 0;
 
+// an opened summary's rows load on demand (#43969)
+beforeAll(() => preloadWorkDetails());
 beforeEach(async () => {
   await initI18n("zh-Hans");
   host = document.createElement("div");

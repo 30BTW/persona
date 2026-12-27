@@ -2828,7 +2828,7 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     const agentsPop = document.body.querySelector<HTMLElement>('[data-testid="uil-region-popover"]')!;
     expect(agentsPop).not.toBeNull();
     expect(agentsPop.dataset.popoverRegion).toBe("core/navigation.sidebar-agents");
-    expect(agentsPop.querySelectorAll("[data-rpop-row]")).toHaveLength(9);
+    expect(agentsPop.querySelectorAll("[data-rpop-row]")).toHaveLength(10); // with the Snoozed section (#44352)
 
     await act(async () => {
       agentsPop.querySelector<HTMLButtonElement>('[data-rpop-vis="core/navigation.sidebar-history:hidden"]')!.click();

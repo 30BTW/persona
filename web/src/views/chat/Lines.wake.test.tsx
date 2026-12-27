@@ -3,13 +3,14 @@
 // #9140: that summary is the woken turn's own; the answer of the turn before the wake stays on screen.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { chatLines, mergeItems } from "../../lib/turns";
 import { emptyTaskIndex } from "../../lib/tasks";
 import type { Item } from "../../lib/types";
 import { ChatContext } from "./chat-context";
 import { forgetExpanded } from "./expanded";
 import { ChatLineView } from "./Lines";
+import { preloadWorkDetails } from "./WorkGroup";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -21,6 +22,8 @@ const wake = { ...item(4, "notice", "Background task done"), wake: true };
 const first = [user, tool(2), item(3, "text", "Earlier progress.")];
 let host: HTMLDivElement;
 let root: Root;
+// an opened summary's rows load on demand (#43969)
+beforeAll(() => preloadWorkDetails());
 beforeEach(() => { forgetExpanded(); host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 // each exchange's own summary line (the groups inside an opened one are not it)

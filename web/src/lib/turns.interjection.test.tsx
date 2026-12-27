@@ -21,6 +21,7 @@ import { ChatContext, type ChatContextValue } from "../views/chat/chat-context";
 import { forgetExpanded } from "../views/chat/expanded";
 import { ChatLineView } from "../views/chat/Lines";
 import { turnCapsule } from "../views/chat/TurnStatusCapsule";
+import { preloadWorkDetails } from "../views/chat/WorkGroup";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -336,7 +337,7 @@ describe("rendered multi-interjection timeline visibility and Rule 2 collapse (#
   let root: Root;
 
   beforeAll(async () => {
-    await turnCapsule.load();
+    await Promise.all([turnCapsule.load(), preloadWorkDetails()]);
   });
 
   beforeEach(() => {

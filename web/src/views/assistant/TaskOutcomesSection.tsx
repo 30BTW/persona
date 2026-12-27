@@ -41,6 +41,7 @@ import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { useMedia } from "../../lib/viewport";
 import { SHEET_QUERY } from "../../ui/overlay";
 import { cx, Loading, Pill } from "../../ui/atoms";
+import { DisclosureSection } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import { Segmented } from "./parts";
 import { EvidencePill } from "./TaskEvidencePill";
@@ -743,13 +744,13 @@ export function TaskOutcomesSection({ range }: { range: number }) {
             </div>
           </> : <p className="py-6 text-center text-meta text-ink-3">{t(all.length ? "dispatch.review.filtered" : "dispatch.review.empty")}</p>}
           {!projected.filterOpenVisible && open.length > 0 && (
-            <details className="rounded-card bg-surface px-3 py-2" data-open-section>
-              <summary className="cursor-pointer text-meta text-ink-2">{t("dispatch.review.pending", { n: open.length })}</summary>
+            <DisclosureSection className="rounded-card bg-surface px-3 py-2" data-open-section
+              headerClassName="touch-hit flex items-center gap-1.5 text-meta text-ink-2" header={t("dispatch.review.pending", { n: open.length })}>
               {open.map(task => <OutcomeRow key={task.todoId} task={task} phone={phone} onOpen={openTask} showUsage={showUsage} />)}
-            </details>
+            </DisclosureSection>
           )}
-          <details className="rounded-card bg-surface px-3 py-2 text-label text-ink-2">
-            <summary className="cursor-pointer py-1">{t("dispatch.review.help")}</summary>
+          <DisclosureSection className="rounded-card bg-surface px-3 py-2 text-label text-ink-2"
+            headerClassName="touch-hit flex items-center gap-1.5 py-1" header={t("dispatch.review.help")}>
             {showUsage && <ReconcileStrip data={data} />}
             <div className="my-2 flex flex-wrap gap-2">
               <RateMetric label={t("dispatch.metric.first_pass")} rate={rates?.firstPassRate} />
@@ -758,7 +759,7 @@ export function TaskOutcomesSection({ range }: { range: number }) {
               {route && route.denominator > 0 && route.value !== null && <RateMetric label={t("dispatch.metric.route_fulfillment")} rate={route} />}
             </div>
             {(data.reconciliation || gaps) && <UnattributedBreakdown reconciliation={data.reconciliation} gaps={gaps} />}
-          </details>
+          </DisclosureSection>
         </div>
       )}
       <TaskDetailDialog taskId={openId} title={openTitle ?? undefined} days={days} cutoffAt={data?.cutoffAt} onClose={closeDetail} />

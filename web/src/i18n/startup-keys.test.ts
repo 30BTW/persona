@@ -221,7 +221,6 @@ describe("startupMatcher", () => {
       "lib-engines": new Set(),
       "lib-workflows": new Set([
         "untitled", "running_in_background", "line_name", "line_more", "agent", "agents_progress", "agent_failed",
-        "expand_run", "collapse_run",
       ]),
       // the photo blocks draw from a chunk of their own (views/chat/LazyPhotos.tsx), which waits for the rest of the
       // catalog like every lazy import, so their words load with it (#23435)
