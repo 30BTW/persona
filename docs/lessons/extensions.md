@@ -62,6 +62,11 @@
   change where a later photo has an earlier local time and an edit on a
   different report page. An incomplete scan cannot establish a missing day.
 
+- The base on a GitHub pull can differ from the live target ref (#45182).
+  Resolve the exact branch before comparing and check it again afterward.
+  A single-parent integration commit can be the last commit of a rebase.
+  Keep that scope distinct even if the reported totals happen to agree.
+
 - The GitHub comparison endpoint returns a diff from the common ancestor
   (#42487). Check that ancestor against the submitted review before using the
   files. Test a force push with a convincing patch, a renamed path reused by

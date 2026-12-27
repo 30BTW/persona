@@ -37,30 +37,39 @@ type workQuery struct {
 	start, end          time.Time
 }
 
-func parseWorkQuery(raw json.RawMessage, validRepo func(string) bool) (workQuery, error) {
-	if len(raw) == 0 || len(raw) > 2048 || !utf8.Valid(raw) {
-		return workQuery{}, errWorkInput
+// decodeReadFields consumes known keys exactly once. The remaining map
+// distinguishes absent optional arguments from explicit zero values.
+func decodeReadFields(raw json.RawMessage, limit int, fields map[string]any) bool {
+	if len(raw) == 0 || len(raw) > limit || !utf8.Valid(raw) {
+		return false
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
-		return workQuery{}, errWorkInput
+		return false
 	}
-	var q workQuery
-	fields := map[string]any{"repo": &q.repo, "from": &q.from, "through": &q.through, "audit_commits": &q.audit}
 	for dec.More() {
 		token, err := dec.Token()
 		key, ok := token.(string)
 		var v json.RawMessage
 		if err != nil || !ok || fields[key] == nil || dec.Decode(&v) != nil || bytes.Equal(v, []byte("null")) ||
 			json.Unmarshal(v, fields[key]) != nil {
-			return workQuery{}, errWorkInput
+			return false
 		}
 		delete(fields, key)
 	}
 	if token, err := dec.Token(); err != nil || token != json.Delim('}') {
-		return workQuery{}, errWorkInput
+		return false
 	}
 	if _, err := dec.Token(); err != io.EOF {
+		return false
+	}
+	return true
+}
+
+func parseWorkQuery(raw json.RawMessage, validRepo func(string) bool) (workQuery, error) {
+	var q workQuery
+	fields := map[string]any{"repo": &q.repo, "from": &q.from, "through": &q.through, "audit_commits": &q.audit}
+	if !decodeReadFields(raw, 2048, fields) {
 		return workQuery{}, errWorkInput
 	}
 	first, err := time.Parse(time.DateOnly, q.from)
