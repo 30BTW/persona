@@ -115,20 +115,31 @@ func (o *Host) ComposerWorkspace(ctx context.Context, id string) (Worktree, []Wo
 }
 
 func uniqueLocalWorkspace(ctx context.Context, trees []Worktree, id string) (Worktree, error) {
+	selected, err := findLocalWorkspace(ctx, trees, id)
+	if err != nil {
+		return Worktree{}, err
+	}
+	if selected == nil {
+		return Worktree{}, composerError(ctx, "workspace_missing")
+	}
+	return *selected, nil
+}
+
+func findLocalWorkspace(ctx context.Context, trees []Worktree, id string) (*Worktree, error) {
+	if id == "" {
+		return nil, nil
+	}
 	var selected *orcart.Worktree
 	for i := range trees {
 		w := &trees[i]
 		if w.WorktreeID == id && localWorkspace(*w) {
 			if selected != nil {
-				return Worktree{}, composerError(ctx, "workspace_ambiguous")
+				return nil, composerError(ctx, "workspace_ambiguous")
 			}
 			selected = w
 		}
 	}
-	if selected == nil || id == "" {
-		return Worktree{}, composerError(ctx, "workspace_missing")
-	}
-	return *selected, nil
+	return selected, nil
 }
 
 // A repository/path id can name a replacement checkout between the last read and a write.

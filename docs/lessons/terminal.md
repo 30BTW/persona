@@ -140,6 +140,11 @@ Use the group and project IDs for placement and the individual folder ID for a s
 can have an explicit parent in a different group. A partial list proves nothing about a missing target, and
 the same checkout path may be reused between lookup and removal. Carry the instance selector through dispatch.
 
+The prefix `folder:` alone is ambiguous (#43832). A repository called `folder` has checkout IDs beginning with
+`folder::`. Look for the project separator before choosing the standalone folder API. When Git makes the checkout
+and Orca registers it later, retain the parent selector from before creation. A fresh lookup by path could attach
+the child to a replacement workspace.
+
 ## Orca's schema is not its behavior: fences, folders and tab names (#17043)
 
 On Orca 1.4.277's local socket, `terminal.split` and `terminal.closeTab` accept `expectedIncarnationId` but do not

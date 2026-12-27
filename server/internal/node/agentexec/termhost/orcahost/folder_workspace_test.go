@@ -18,7 +18,10 @@ func TestOrcaRenameStandaloneFolder(t *testing.T) {
 	f.SetStatus(orcarttest.Params{"capabilities": []string{"folder-workspace.unique-id-mutation.v1"}})
 	project := orcarttest.Worktree("folder::/work", "/work", "")
 	project["workspaceKind"], project["hostId"] = "folder", "local"
-	f.SetWorktrees(folderRow(), project)
+	folder := folderRow()
+	// Folder identity is checked by folderWorkspace.update. A Git instance is not required.
+	folder["identity"] = orcarttest.Params{"key": "folder:notes", "executionHostId": "local"}
+	f.SetWorktrees(folder, project)
 	f.Handle("folderWorkspace.update", func(orcarttest.Params) any {
 		return orcarttest.Params{"folderWorkspace": orcarttest.Params{"id": "notes", "name": "Research"}}
 	})
@@ -35,6 +38,26 @@ func TestOrcaRenameStandaloneFolder(t *testing.T) {
 	}
 	if calls := f.Trace("worktree.set"); len(calls) != 1 || calls[0] != `worktree.set {"displayName":"Plan","worktree":"id:folder::/work"}` {
 		t.Fatalf("folder project worktree: %v", calls)
+	}
+}
+
+func TestOrcaFolderProjectIsNotAStandaloneFolder(t *testing.T) {
+	f := orcarttest.New(t)
+	project := orcarttest.Worktree("folder::/work", "/work", "")
+	project["workspaceKind"], project["hostId"] = "folder", "local"
+	f.SetWorktrees(project, folderRow())
+	f.Handle("projectGroup.list", func(orcarttest.Params) any {
+		return orcarttest.Params{"groups": []orcarttest.Params{{"id": "a", "name": "Work"}, {"id": "b", "name": "Personal"}}}
+	})
+	f.Handle("repo.list", func(orcarttest.Params) any {
+		return orcarttest.Params{"repos": []orcarttest.Params{{"id": "folder", "projectGroupId": "a"}}}
+	})
+	f.Handle("folderWorkspace.list", func(orcarttest.Params) any {
+		return orcarttest.Params{"folderWorkspaces": []orcarttest.Params{{"id": "notes", "projectGroupId": "b"}}}
+	})
+	spaces, err := testHost(f).Spaces(t.Context())
+	if err != nil || len(spaces) != 2 || spaces[0].ProjectGroupID != "a" || spaces[1].ProjectGroupID != "b" {
+		t.Fatalf("project and folder placement: %+v %v", spaces, err)
 	}
 }
 

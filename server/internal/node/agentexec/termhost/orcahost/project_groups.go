@@ -44,8 +44,9 @@ type projectMember struct {
 func (h *Host) placeProjects(ctx context.Context, spaces []host.Space) {
 	projects, folders := map[string][]int{}, map[string][]int{}
 	for i, s := range spaces {
-		if id, ok := strings.CutPrefix(s.ID, "folder:"); ok && folderKind(s.WorkspaceKind) {
+		if standaloneFolder(s.ID) && folderKind(s.WorkspaceKind) {
 			// Folder workspaces share a synthetic repoId. Their own ids are unambiguous.
+			id := strings.TrimPrefix(s.ID, "folder:")
 			folders[id] = append(folders[id], i)
 		} else if s.ProjectID != "" {
 			projects[s.ProjectID] = append(projects[s.ProjectID], i)

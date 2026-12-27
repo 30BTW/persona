@@ -874,12 +874,11 @@ func (c *Client) RepoRemove(ctx context.Context, id string) error {
 	return c.Call(ctx, CallTimeout, "repo.rm", map[string]any{"repo": "id:" + id}, nil)
 }
 
-// NestWorktree is worktree.set of worktree id's sidebar parent (parentWorktree, another project's worktree allowed)
-// and its comment, the note Orca shows with it; "" leaves either as it is.
-func (c *Client) NestWorktree(ctx context.Context, id, parent, comment string) error {
-	p := map[string]any{"worktree": "id:" + id}
-	if parent != "" {
-		p["parentWorktree"] = "id:" + parent
+// NestWorktree sets a sidebar parent and a comment using the exact selectors chosen before dispatch.
+func (c *Client) NestWorktree(ctx context.Context, selector, parentSelector, comment string) error {
+	p := map[string]any{"worktree": selector}
+	if parentSelector != "" {
+		p["parentWorktree"] = parentSelector
 	}
 	if comment != "" {
 		p["comment"] = comment

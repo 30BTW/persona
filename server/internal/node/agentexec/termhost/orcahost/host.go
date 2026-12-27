@@ -272,9 +272,14 @@ func orcaTopology(l *orcart.TerminalList) string {
 	return strings.Join(parts, "\n")
 }
 
+// A folder project's repository ID may itself be "folder". Its checkout still has a "::" separator.
+func standaloneFolder(id string) bool {
+	return strings.HasPrefix(id, "folder:") && !strings.Contains(id, "::")
+}
+
 func localFolderID(w Worktree) string {
-	id, ok := strings.CutPrefix(w.WorktreeID, "folder:")
-	if !ok || w.HostID != "local" || !FolderWorkspace(w) || w.Removing || strings.TrimSpace(id) != id {
+	id := strings.TrimPrefix(w.WorktreeID, "folder:")
+	if !standaloneFolder(w.WorktreeID) || w.HostID != "local" || !FolderWorkspace(w) || w.Removing || strings.TrimSpace(id) != id {
 		return ""
 	}
 	return id
@@ -291,7 +296,7 @@ func displayWorktrees(ctx context.Context, c *orcart.Client, after string) ([]Wo
 	folders := map[string]string{}
 	for i := range trees {
 		w := &trees[i]
-		if !strings.HasPrefix(w.WorktreeID, "folder:") {
+		if !standaloneFolder(w.WorktreeID) {
 			continue
 		}
 		if _, duplicate := folders[w.WorktreeID]; duplicate {

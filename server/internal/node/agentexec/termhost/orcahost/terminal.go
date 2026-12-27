@@ -344,12 +344,12 @@ func (h *Host) RenameSpace(ctx context.Context, space, name string) error {
 	if err != nil {
 		return err
 	}
+	if standaloneFolder(space) {
+		return h.renameFolder(ctx, tree, name)
+	}
 	selector, err := mutationSelector(ctx, tree)
 	if err != nil {
 		return err
-	}
-	if strings.HasPrefix(space, "folder:") && !strings.Contains(space, "::") {
-		return h.renameFolder(ctx, tree, name)
 	}
 	return RuntimeError(h.c.RenameWorktree(ctx, selector, name))
 }

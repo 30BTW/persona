@@ -63,11 +63,14 @@ func (h *Host) createWorktree(ctx context.Context, space, branch, path, parent s
 	if err != nil {
 		return nil, err
 	}
-	parentTree, err := uniqueLocalWorkspace(ctx, trees, parent)
+	parentTree, err := findLocalWorkspace(ctx, trees, parent)
 	if err != nil {
+		return nil, err
+	}
+	if parentTree == nil {
 		return nil, h.local.WorktreeError(ctx, "parent_missing")
 	}
-	parentSelector, err := mutationSelector(ctx, parentTree)
+	parentSelector, err := mutationSelector(ctx, *parentTree)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +109,7 @@ func (h *Host) createWorktree(ctx context.Context, space, branch, path, parent s
 	if !automatic && h.folderProject(ctx, repoID) {
 		// Orca's worktree.create would make a directory-level workspace in the checkout, with no worktree and no
 		// branch (#13363): Persona makes the worktree with Git instead, and Orca only takes it in.
-		return h.folderProjectWorktree(ctx, &src, branch, req.Base, path, parent)
+		return h.folderProjectWorktree(ctx, &src, branch, req.Base, path, parentSelector)
 	}
 	wt, err := h.c.CreateWorktree(ctx, req)
 	if err != nil {
@@ -118,7 +121,7 @@ func (h *Host) createWorktree(ctx context.Context, space, branch, path, parent s
 		// tell. A named branch is made with Git all the same; Orca's generated name and branch prefix are its own, so an
 		// automatic create says what Orca did instead. The Agent never starts in the source checkout.
 		if !automatic {
-			return h.folderProjectWorktree(ctx, &src, branch, req.Base, path, parent)
+			return h.folderProjectWorktree(ctx, &src, branch, req.Base, path, parentSelector)
 		}
 		return nil, h.local.WorktreeError(ctx, "orca_directory_workspace", i18n.Args{"path": wt.Path})
 	}
@@ -159,7 +162,7 @@ func (h *Host) folderProject(ctx context.Context, repoID string) bool {
 // Git worktree in a folder project, and turning the user's project into a Git one is the user's call. Removing it
 // (worktreeRemove) leaves the checkout to git and then has Orca forget that project (ProjectRootAt). A checkout Orca
 // does not take in is kept and the error says where it is, as worktreeByGit's does.
-func (h *Host) folderProjectWorktree(ctx context.Context, src *orcart.Worktree, branch, base, path, parent string) (*host.Created, error) {
+func (h *Host) folderProjectWorktree(ctx context.Context, src *orcart.Worktree, branch, base, path, parentSelector string) (*host.Created, error) {
 	args := []string{"worktree", "add", "-b", branch, "--", path}
 	if base != "" {
 		args = append(args, base)
@@ -190,9 +193,14 @@ func (h *Host) folderProjectWorktree(ctx context.Context, src *orcart.Worktree, 
 	if got := strings.TrimPrefix(w.Branch, "refs/heads/"); got != branch {
 		return nil, h.local.WorktreeError(ctx, "orca_branch_changed", i18n.Args{"branch": branch, "got": got, "path": w.Path})
 	}
-	// Best effort: an Orca that refuses either still holds the worktree, at the top of its sidebar.
+	// Keep the original parent selector even if another checkout now occupies its path.
+	// A refused attachment leaves the registered worktree at the top of the sidebar.
+	selector, err := mutationSelector(ctx, *w)
+	if err != nil {
+		return nil, unlisted(err.Error())
+	}
 	note := i18n.T(i18n.From(ctx), "worktree-composer.orca_folder_project_note", i18n.Args{"project": filepath.Base(src.Path)})
-	_ = h.c.NestWorktree(ctx, w.WorktreeID, parent, note)
+	_ = h.c.NestWorktree(ctx, selector, parentSelector, note)
 	return &host.Created{SpaceID: w.WorktreeID, Path: w.Path, Branch: branch}, nil
 }
 
