@@ -143,11 +143,7 @@ func backendWorkspaceError(w http.ResponseWriter, err error) {
 }
 func (s *Service) taskWorkspaceRoutes() {
 	taskRoutesOf(s).HandleWave0S2("POST /api/v1/todos/{id}/backend-workspace/start", s.startOwnerBackendPlan)
-	s.managedWorkspace().RegisterRoutes(taskRoutesOf(s).HandleWave0S2, namingBody, func(w http.ResponseWriter, r *http.Request) (managedworkspace.NamingRequest, bool) {
-		var in namingRequest
-		ok := namingBody(w, r, &in)
-		return in.intent(), ok
-	}, backendWorkspaceError, s.repoMirrors())
+	s.managedWorkspace().RegisterRoutes(taskRoutesOf(s).HandleWave0S2, namingBody, readNamingIntent, backendWorkspaceError, s.repoMirrors())
 }
 
 func (s *Service) toolTodoWorkspace(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
@@ -238,13 +234,9 @@ func namingBody(w http.ResponseWriter, r *http.Request, out any) bool {
 		return false
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10))
-	if err != nil {
-		namingError(w, repository.Problem("invalid"))
-		return false
-	}
 	// Rule patches allow null resets. The enclosing request still rejects unknown fields.
 	var obj map[string]json.RawMessage
-	if json.Unmarshal(raw, &obj) != nil || obj == nil {
+	if err != nil || json.Unmarshal(raw, &obj) != nil || obj == nil {
 		namingError(w, repository.Problem("invalid"))
 		return false
 	}
@@ -257,10 +249,17 @@ func namingBody(w http.ResponseWriter, r *http.Request, out any) bool {
 	return true
 }
 
+func readNamingIntent(w http.ResponseWriter, r *http.Request) (managedworkspace.NamingRequest, bool) {
+	var in namingRequest
+	ok := namingBody(w, r, &in)
+	return in.intent(), ok
+}
+
 func (s *Service) workspaceNamingRoutes() {
-	s.managedWorkspace().RegisterNamingRoutes(taskRoutesOf(s).HandleWorkspaceWave0, namingBody, func(w http.ResponseWriter, r *http.Request) (managedworkspace.NamingRequest, bool) {
-		var in namingRequest
-		ok := namingBody(w, r, &in)
-		return in.intent(), ok
-	}, namingError)
+	taskRoutesOf(s).HandleWorkspaceWave0("GET /api/v1/todos/{id}/workspace-rules", s.managedWorkspace().WorkspaceRulesHandler(namingError))
+	taskRoutesOf(s).HandleWorkspaceWave0("PUT /api/v1/todos/{id}/workspace-rules", s.managedWorkspace().SetWorkspaceRulesHandler(namingBody, namingError))
+	taskRoutesOf(s).HandleWorkspaceWave0("POST /api/v1/todos/{id}/workspace-naming/preview", s.managedWorkspace().NamingPreviewHandler(readNamingIntent, namingError, false))
+	taskRoutesOf(s).HandleWorkspaceWave0("POST /api/v1/assistant/workspace-naming/preview", s.managedWorkspace().NamingPreviewHandler(readNamingIntent, namingError, true))
+	taskRoutesOf(s).HandleWorkspaceWave0("GET /api/v1/todos/{id}/workspace-naming/plans/{operation_id}", s.managedWorkspace().NamingPlanHandler(namingError))
+	taskRoutesOf(s).HandleWorkspaceWave0("POST /api/v1/todos/{id}/workspace-naming/plans", s.managedWorkspace().SaveNamingPlanHandler(readNamingIntent, namingError))
 }
