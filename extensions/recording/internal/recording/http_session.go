@@ -519,7 +519,9 @@ func (a *recordingAPI) awaitHeard(ctx context.Context, id string, ask docwriter.
 }
 
 func (a *recordingAPI) answerOneAsk(ctx context.Context, id string, ask docwriter.LiveAsk, state *docwriter.RecordingState) docwriter.LiveAsk {
-	if state.RoomMeeting && state.Room != nil && state.Room.State == "ready" && state.Room.SessionID != "" && a.app.sessions != nil {
+	// Anyone in an online meeting can ask through its captions. The room may have read earlier meetings, so such a
+	// question never goes there.
+	if !ask.Captions && state.RoomMeeting && state.Room != nil && state.Room.State == "ready" && state.Room.SessionID != "" && a.app.sessions != nil {
 		text := ask.Question
 		var heard []docwriter.LiveSegment
 		if ask.QuestionSource == "heard" {
@@ -583,7 +585,7 @@ func (a *recordingAPI) answerOneAsk(ctx context.Context, id string, ask docwrite
 		return a.waitRoomTurn(ctx, id, ask, state, msgID)
 	}
 	out := a.answerAskFromMaterial(ctx, id, ask, state)
-	if state.RoomMeeting && out.Via == "" {
+	if state.RoomMeeting && (out.Via == "" || ask.Captions) {
 		out.Via = "material"
 	}
 	return out
@@ -653,7 +655,7 @@ func (a *recordingAPI) finishRoomAskResult(ctx context.Context, id string, ask d
 		return failedAsk(ask, meetingroom.AskErrorModelError)
 	}
 	answer := livealgo.PlainAnswer(livealgo.StripMarkdown(res.Text))
-	if answer == "" || ask.Captions && strings.Trim(strings.TrimSpace(answer), " .。") == roomNoAnswer {
+	if answer == "" {
 		return failedAsk(ask, meetingroom.AskErrorNoAnswer)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
@@ -668,8 +670,6 @@ func (a *recordingAPI) finishRoomAskResult(ctx context.Context, id string, ask d
 	}
 	return ask
 }
-
-const roomNoAnswer = "NO_ANSWER"
 
 func (a *recordingAPI) answerAskFromMaterial(ctx context.Context, id string, ask docwriter.LiveAsk, state *docwriter.RecordingState) docwriter.LiveAsk {
 	failed := func(why string) docwriter.LiveAsk {
@@ -699,9 +699,14 @@ func (a *recordingAPI) answerAskFromMaterial(ctx context.Context, id string, ask
 		}
 		question = strings.Join(texts, " ")
 	}
+	var earlier []meetingprompts.Earlier
+	earlierKnown := false
+	if !ask.Captions {
+		earlier, earlierKnown = a.app.earlierMeetings(ctx, id, question)
+	}
 	in := meetingprompts.InputData{
 		Title: oneLineText(meetingName(state.Meta, a.app.zone)), Language: oneLineText(state.Meta.Language),
-		EarlierAvailable: false, Question: oneLineText(question),
+		EarlierAvailable: earlierKnown, Earlier: earlier, Question: oneLineText(question),
 	}
 	if c := state.Meta.Calendar; c != nil {
 		in.Calendar = &meetingprompts.Calendar{Title: oneLineText(c.Title), Location: oneLineText(c.Location)}
@@ -719,6 +724,9 @@ func (a *recordingAPI) answerAskFromMaterial(ctx context.Context, id string, ask
 		in.Photos = askMaterialPhotos(photos)
 	}
 	for _, q := range live.Asks {
+		if ask.Captions && !q.Captions {
+			continue // what the owner was told may come from an earlier meeting
+		}
 		if q.State == "answered" && !strings.EqualFold(q.ID, ask.ID) {
 			in.Asks = append(in.Asks, meetingprompts.QA{Question: oneLineText(q.Question), Answer: oneLineText(q.Answer)})
 		}
@@ -734,7 +742,7 @@ func (a *recordingAPI) answerAskFromMaterial(ctx context.Context, id string, ask
 	system := meetingprompts.RenderSystem(meetingprompts.SystemData{
 		Owner: cmp.Or(a.app.owner.get().Name, "Owner"), Assistant: "Persona",
 		Today:    time.Now().In(a.app.zoneOr()).Format("2006-01-02 (Monday)"),
-		Language: ask.Lang, EarlierAvailable: false, Captions: ask.Captions,
+		Language: ask.Lang, EarlierAvailable: earlierKnown, Captions: ask.Captions,
 	})
 	user := meetingprompts.RenderInput(in)
 	if a.app.sessions == nil {
@@ -777,7 +785,7 @@ func (a *recordingAPI) answerAskFromMaterial(ctx context.Context, id string, ask
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	ask.State, ask.Answer, ask.Error = "answered", answer, ""
-	ask.Sources = []docwriter.AskSource{}
+	ask.Sources = earlierSources(earlier, out.Sources)
 	ask.AnsweredAt = &now
 	return ask
 }

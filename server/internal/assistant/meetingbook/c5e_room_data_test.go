@@ -68,6 +68,13 @@ func TestC5eEarlierRoomToolShowsTodoStateAndSources(t *testing.T) {
 	if err != nil || out.Failed {
 		t.Fatalf("EarlierRoomTool = %+v, %v", out, err)
 	}
+	// The recording extension reads these names for the answers it gives itself (ask_earlier_test.go there).
+	const text = `{"earlier_meetings":[{"ID":"old-1","Title":"Old planning","When":"2026-12-20","Attendees":["Ada"],"Points":null,` +
+		`"Decisions":null,"Open":null,"Actions":[{"Who":"Ada","What":"Ship","By":"","DueDate":"","Todo":"done"}],` +
+		`"Projects":[{"Slug":"proj-1","Name":"Project","Status":"active"}]}]}`
+	if out.Text != text {
+		t.Fatalf("text = %s\nwant   %s", out.Text, text)
+	}
 	var envelope struct {
 		Earlier []map[string]any `json:"earlier_meetings"`
 	}
