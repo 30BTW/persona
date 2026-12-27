@@ -574,9 +574,11 @@ func (c *Component) SaveLauncher(ctx context.Context, in LauncherInput, old *Sto
 	}
 	now := time.Now().UTC()
 	l := StoredLauncher{Created: now, Updated: now}
+	var prevReported map[string]string
 	if old != nil {
 		l = *old
 		l.Updated = now
+		prevReported = launcherReportedModels(*old)
 	}
 	l.Name, l.BaseURL, l.Model, l.SmallModel = in.Name, strings.TrimRight(strings.TrimSpace(in.BaseURL), "/"),
 		strings.TrimSpace(in.Model), strings.TrimSpace(in.SmallModel)
@@ -706,14 +708,20 @@ func (c *Component) SaveLauncher(ctx context.Context, in LauncherInput, old *Sto
 	if err := c.storeManagedWithKeys(ctx, list, keys, newKeys, migrated.settings); err != nil {
 		return l, err
 	}
+	reportedChanged := !maps.Equal(prevReported, launcherReportedModels(l))
 	if canSyncGatewayModels(l) || old != nil && canSyncGatewayModels(*old) {
 		c.invalidateGatewayModelRows(l.Name)
 	}
-	if migrated.profileChanged {
+	if migrated.profileChanged || reportedChanged {
 		c.models.Mu.Unlock()
 		locked = false
+	}
+	if migrated.profileChanged {
 		c.host.ProfileChanged(ctx)
 		c.ProfileEvent(ctx, migrated.active)
+	}
+	if reportedChanged {
+		c.notifyReportedModelsChanged(ctx, l.Name)
 	}
 	return l, nil
 }

@@ -7,11 +7,13 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // maxReportedModelLen bounds ProviderModel.ReportedModel in runes.
@@ -58,47 +60,164 @@ func sanitizeReportedModel(raw string) string {
 	return s
 }
 
-// extractMessagesReportedModel extracts the upstream echoed model ID from a successful Anthropic Messages probe body.
-// Gateways normally return a JSON message object, though some proxies return SSE even when stream is omitted.
-// Missing or unparseable payloads return "" and never fail a passing probe.
-func extractMessagesReportedModel(raw []byte) string {
+// messagesProbeResult reads a 2xx Anthropic Messages probe response, handling both SSE streams and non-streaming JSON
+// objects (as well as empty or plain-text test doubles). An explicit Anthropic {"type":"error",...} payload or SSE
+// error event fails the probe and returns its raw error JSON so callers can surface a redacted failure message.
+func messagesProbeResult(body io.Reader) (ok bool, reported string, errRaw []byte) {
+	raw, err := io.ReadAll(io.LimitReader(body, 256<<10))
+	if err != nil {
+		return false, "", nil
+	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return ""
+		return true, "", nil
 	}
 	if trimmed[0] == '{' {
 		var doc struct {
-			Model   string `json:"model"`
-			Message struct {
-				Model string `json:"model"`
-			} `json:"message"`
+			Type    string          `json:"type"`
+			Model   string          `json:"model"`
+			Message json.RawMessage `json:"message"`
+			Error   json.RawMessage `json:"error"`
 		}
 		if json.Unmarshal(trimmed, &doc) == nil {
-			if m := sanitizeReportedModel(cmp.Or(doc.Model, doc.Message.Model)); m != "" {
-				return m
+			typ := strings.ToLower(strings.TrimSpace(doc.Type))
+			if typ == "error" || (typ == "" && isNonNullJSONError(doc.Error)) {
+				return false, "", trimmed
 			}
+			var msg struct {
+				Model string `json:"model"`
+			}
+			_ = json.Unmarshal(doc.Message, &msg)
+			return true, sanitizeReportedModel(cmp.Or(doc.Model, msg.Model)), nil
 		}
-		return ""
+		return true, "", nil
 	}
-	var reported string
+	failed := false
 	_ = ai.SSEEvents(bytes.NewReader(trimmed), func(data string) bool {
 		var ev struct {
-			Type    string `json:"type"`
-			Model   string `json:"model"`
-			Message struct {
-				Model string `json:"model"`
-			} `json:"message"`
+			Type    string          `json:"type"`
+			Model   string          `json:"model"`
+			Message json.RawMessage `json:"message"`
+			Error   json.RawMessage `json:"error"`
 		}
 		if json.Unmarshal([]byte(data), &ev) != nil {
 			return false
 		}
-		if m := sanitizeReportedModel(cmp.Or(ev.Message.Model, ev.Model)); m != "" {
-			reported = m
+		typ := strings.ToLower(strings.TrimSpace(ev.Type))
+		if typ == "error" || (typ == "" && isNonNullJSONError(ev.Error)) {
+			failed = true
+			errRaw = []byte(data)
 			return true
+		}
+		var msg struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(ev.Message, &msg)
+		if m := sanitizeReportedModel(cmp.Or(msg.Model, ev.Model)); m != "" {
+			reported = m
 		}
 		return false
 	})
-	return reported
+	if failed {
+		return false, "", errRaw
+	}
+	return true, reported, nil
+}
+
+// isNonNullJSONError reports whether raw carries a non-null, non-empty JSON error field.
+func isNonNullJSONError(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	return s != "" && s != "null" && s != `""` && s != "false"
+}
+
+// messagesStreamFailure formats an explicit {"type":"error",...} payload received inside a 2xx Messages response,
+// redacting secrets and preserving classified failure codes (such as model_not_found).
+func (t probeTarget) messagesStreamFailure(ctx context.Context, raw []byte) (msg, code string) {
+	l := i18n.From(ctx)
+	if len(raw) > 0 && ai.FailureKindFor(http.StatusBadRequest, raw) == ai.FailureModelUnavailable {
+		head := pt(l, "status_model_not_found")
+		if said := gatewayMessage(raw); said != "" {
+			head = pt(l, "said", i18n.Args{"head": head, "said": said})
+		}
+		return textfmt.Clip(textfmt.OneLine(t.redact(head)), 300), "model_not_found"
+	}
+	if said := gatewayMessage(raw); said != "" {
+		return textfmt.Clip(textfmt.OneLine(t.redact(said)), 300), ""
+	}
+	return pt(l, "response_unfinished"), ""
+}
+
+// messagesRejectsStream reports whether an HTTP 400 body from a Messages probe specifically rejects the "stream"
+// parameter itself (so the probe can safely retry once without stream: true). Model-not-found, recognized machine
+// error codes, and unrelated 400 errors always return false.
+func messagesRejectsStream(raw []byte) bool {
+	if len(raw) == 0 || ai.HasRecognizedErrorCode(raw) || ai.FailureKindFor(http.StatusBadRequest, raw) != ai.FailureOther {
+		return false
+	}
+	var doc struct {
+		Param   string `json:"param"`
+		Message string `json:"message"`
+		Error   struct {
+			Param   string `json:"param"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	var param, text string
+	if json.Unmarshal(raw, &doc) == nil {
+		param = strings.ToLower(strings.TrimSpace(cmp.Or(doc.Error.Param, doc.Param)))
+		text = strings.ToLower(strings.TrimSpace(cmp.Or(doc.Error.Message, doc.Message)))
+	}
+	if text == "" {
+		text = strings.ToLower(strings.TrimSpace(gatewayMessage(raw)))
+	}
+	if param != "" && param != "stream" {
+		return false
+	}
+	if param != "stream" && !mentionsStreamField(text) {
+		return false
+	}
+	for _, marker := range []string{
+		"not supported",
+		"unsupported",
+		"unknown field",
+		"unknown parameter",
+		"unexpected field",
+		"extra inputs are not permitted",
+		"unrecognized",
+		"does not support",
+		"not allowed",
+		"invalid parameter",
+		"cannot be true",
+		"must be false",
+		"disabled",
+	} {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func mentionsStreamField(lower string) bool {
+	for _, needle := range []string{
+		"\"stream\"",
+		"'stream'",
+		"`stream`",
+		"stream parameter",
+		"parameter stream",
+		"field stream",
+		"stream field",
+		"streaming",
+		"stream=true",
+		"stream: true",
+		"stream is ",
+		"stream not ",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 // responsesProbeResult reads a Responses API SSE stream for both completion and any echoed response model ID.
@@ -270,6 +389,14 @@ func PrepareAssistantModel(sess *proto.Session, pick *proto.ModelPick) {
 	sess.ModelPick = pick
 	FillRequestedModel(sess)
 	ReconcileFoldedEffort(sess)
+}
+
+// notifyReportedModelsChanged informs the assistant to republish fleet sessions when a launcher's
+// reported_model mapping changed. Must be called without holding c.models.Mu.
+func (c *Component) notifyReportedModelsChanged(ctx context.Context, launcher string) {
+	if c.policy != nil {
+		go c.policy.ReportedModelsChanged(context.WithoutCancel(ctx), launcher)
+	}
 }
 
 // DecorateReportedModels attaches each session launcher's configured pick -> reported_model map to list (#43195).

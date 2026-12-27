@@ -46,11 +46,12 @@ func (p stubDirectionPort) DirectionPinPick(ctx context.Context, machine, sid st
 }
 
 type stubConversationPolicyPort struct {
-	purposeAllowed func(ctx context.Context, purpose string) bool
-	isVisitor      func(ctx context.Context, machine, sid string) bool
-	pickChanged    func(ctx context.Context, sid string)
-	switchAllConv  func(ctx context.Context, machine, sid string) (string, assistantwire.ModelConversationRole, string)
-	followAcross   func(ctx context.Context) bool
+	purposeAllowed  func(ctx context.Context, purpose string) bool
+	isVisitor       func(ctx context.Context, machine, sid string) bool
+	pickChanged     func(ctx context.Context, sid string)
+	switchAllConv   func(ctx context.Context, machine, sid string) (string, assistantwire.ModelConversationRole, string)
+	followAcross    func(ctx context.Context) bool
+	reportedChanged func(ctx context.Context, launcher string)
 }
 
 func (p stubConversationPolicyPort) ModelPurposeAllowed(ctx context.Context, purpose string) bool {
@@ -79,6 +80,12 @@ func (p stubConversationPolicyPort) SwitchAllConversation(ctx context.Context, m
 
 func (p stubConversationPolicyPort) FollowAcrossAgents(ctx context.Context) bool {
 	return p.followAcross != nil && p.followAcross(ctx)
+}
+
+func (p stubConversationPolicyPort) ReportedModelsChanged(ctx context.Context, launcher string) {
+	if p.reportedChanged != nil {
+		p.reportedChanged(ctx, launcher)
+	}
 }
 
 type stubWorkflowBudgetPort struct {

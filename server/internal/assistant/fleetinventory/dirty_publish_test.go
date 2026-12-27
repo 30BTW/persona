@@ -123,6 +123,71 @@ func TestDirtyBookDetectsQuietUnreadAndInPlaceUndeliveredEdits(t *testing.T) {
 	}
 }
 
+func TestDirtyBookDetectsReportedModelsProjectionChanges(t *testing.T) {
+	var book DirtyBook
+	now := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+	ambient := NewPublishAmbient().
+		WithRevisions(1, 1, 1, 1).
+		WithPolicy("en", 5*time.Minute, false, false).
+		WithDigests(0, 0).WithCounts(0, 0, 0).WithMainRoute("main-0", "mac")
+
+	makeRows := func(alphaReported, otherReported map[string]string) []proto.Session {
+		r1 := proto.Session{SessionID: "settled-alpha", Status: proto.StatusDone, State: proto.StateIdle, Rev: 10}
+		r1.SetReportedModels(alphaReported)
+		r2 := proto.Session{SessionID: "settled-other", Status: proto.StatusDone, State: proto.StateIdle, Rev: 10}
+		r2.SetReportedModels(otherReported)
+		return []proto.Session{r1, r2}
+	}
+
+	initial := makeRows(nil, map[string]string{"gateway/beta": "model-beta-v1"})
+	book.RecordPublished("mac", initial, ambient, time.Time{}, now, false)
+
+	// No ReportedModels change on empty patch batch -> neither settled row is dirty.
+	book.Note("mac", devices.NewPatchSessionDelta(2, nil, nil, false))
+	dirty := book.DirtyForPublish("mac", initial, book.Consume("mac"), ambient, "main-0", "mac", now.Add(time.Second))
+	if dirty == nil {
+		t.Fatalf("expected incremental dirty set, got nil")
+	}
+	if _, ok := dirty["settled-alpha"]; ok {
+		t.Fatalf("unchanged settled-alpha should not be dirty: %+v", dirty)
+	}
+	if _, ok := dirty["settled-other"]; ok {
+		t.Fatalf("unchanged settled-other should not be dirty: %+v", dirty)
+	}
+
+	// Adding ReportedModels on settled-alpha marks only settled-alpha dirty.
+	added := makeRows(map[string]string{"gateway/team-model-alpha-cc": "model-alpha-v1", "default": "model-alpha-v1"}, map[string]string{"gateway/beta": "model-beta-v1"})
+	book.Note("mac", devices.NewPatchSessionDelta(3, nil, nil, false))
+	dirty = book.DirtyForPublish("mac", added, book.Consume("mac"), ambient, "main-0", "mac", now.Add(2*time.Second))
+	if _, ok := dirty["settled-alpha"]; !ok {
+		t.Fatalf("settled-alpha missing from dirty set after adding ReportedModels: %+v", dirty)
+	}
+	if _, ok := dirty["settled-other"]; ok {
+		t.Fatalf("unchanged settled-other should not be dirty: %+v", dirty)
+	}
+	book.RecordPublished("mac", added, ambient, time.Time{}, now.Add(2*time.Second), true)
+
+	// Editing an existing ReportedModels value marks settled-alpha dirty.
+	edited := makeRows(map[string]string{"gateway/team-model-alpha-cc": "model-alpha-v2", "default": "model-alpha-v2"}, map[string]string{"gateway/beta": "model-beta-v1"})
+	book.Note("mac", devices.NewPatchSessionDelta(4, nil, nil, false))
+	dirty = book.DirtyForPublish("mac", edited, book.Consume("mac"), ambient, "main-0", "mac", now.Add(3*time.Second))
+	if _, ok := dirty["settled-alpha"]; !ok {
+		t.Fatalf("settled-alpha missing from dirty set after editing ReportedModels: %+v", dirty)
+	}
+	book.RecordPublished("mac", edited, ambient, time.Time{}, now.Add(3*time.Second), true)
+
+	// Clearing ReportedModels marks settled-alpha dirty.
+	cleared := makeRows(nil, map[string]string{"gateway/beta": "model-beta-v1"})
+	book.Note("mac", devices.NewPatchSessionDelta(5, nil, nil, false))
+	dirty = book.DirtyForPublish("mac", cleared, book.Consume("mac"), ambient, "main-0", "mac", now.Add(4*time.Second))
+	if _, ok := dirty["settled-alpha"]; !ok {
+		t.Fatalf("settled-alpha missing from dirty set after clearing ReportedModels: %+v", dirty)
+	}
+	if _, ok := dirty["settled-other"]; ok {
+		t.Fatalf("unchanged settled-other should not be dirty after alpha cleared: %+v", dirty)
+	}
+}
+
 func TestDirtyBookRandomizedEndToEndParity(t *testing.T) {
 	var book DirtyBook
 	rng := rand.New(rand.NewPCG(42, 99))

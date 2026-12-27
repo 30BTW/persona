@@ -367,6 +367,7 @@ func (c *Component) LauncherRoutes() {
 				return
 			}
 			// Check dependencies, delete and publish the confirmed snapshot under the configuration lock.
+			hadReported := len(launcherReportedModels(list[i])) > 0
 			uses, err := c.ProviderModelUses(WithManagedSnapshot(ctx, list), LauncherProvider(name))
 			if err == nil && len(uses) == 0 {
 				err = c.storeWithoutLauncher(ctx, list, i)
@@ -383,6 +384,9 @@ func (c *Component) LauncherRoutes() {
 			c.forgetLauncherSecrets(name) // what was kept of its keys (launcher_secrets.go)
 			c.invalidateGatewayModelRows(name)
 			c.pruneRemovedLauncherPicks(ctx, func(_, launcher string) bool { return launcher == name })
+			if hadReported {
+				c.notifyReportedModelsChanged(ctx, name)
+			}
 			apierr.WriteJSON(w, map[string]any{"ok": true, "deleted": true})
 			return
 		}

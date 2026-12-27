@@ -425,12 +425,16 @@ func (s *Service) models() *models.Component {
 		OrcaChatStarts: func(ctx context.Context, machine string) bool {
 			return s.orcaChats != nil && s.orcaChats.OrcaChatStarts(ctx, machine)
 		},
-		PhysicalDeviceLayer:    func() models.DeviceLayer { return s.logicalHistory().PhysicalDevices() },
-		PlacementCandidate:     s.placementCandidate,
-		PlacementHit:           s.placementHit,
-		PlacementReason:        s.placementReason,
-		ProfileChanged:         s.ProfileChanged,
-		ModelPickChanged:       func(ctx context.Context, sid string) { s.resumeSetupRelays(ctx, "", sid) },
+		PhysicalDeviceLayer: func() models.DeviceLayer { return s.logicalHistory().PhysicalDevices() },
+		PlacementCandidate:  s.placementCandidate,
+		PlacementHit:        s.placementHit, PlacementReason: s.placementReason,
+		ProfileChanged:   s.ProfileChanged,
+		ModelPickChanged: func(ctx context.Context, sid string) { s.resumeSetupRelays(ctx, "", sid) },
+		ReportedModelsChanged: func(context.Context, string) {
+			for _, m := range s.fleetMachines() {
+				s.publishSessions(m.ID)
+			}
+		},
 		SameMachine:            s.sameMachine,
 		SavedEffectiveLauncher: s.savedEffectiveLauncher,
 		SavedLauncher:          s.savedLauncher,
@@ -468,13 +472,9 @@ func (s *Service) models() *models.Component {
 		WithRequestDeviceMemo:    withRequestDeviceMemo,
 		WithoutRequestDeviceMemo: withoutRequestDeviceMemo,
 		WithRequestDevices:       withRequestDevices,
-		InRequestDeviceMemo: func(ctx context.Context) bool {
-			return requestDevicesMemo(ctx) != nil
-		},
+		InRequestDeviceMemo:      func(ctx context.Context) bool { return requestDevicesMemo(ctx) != nil },
 		WorkflowBudgetController: func() *workflowbudget.Controller { return budgetCtrl(s) },
-		OnWorkflowBudgetResumed: func(ctx context.Context, wf assistantwire.WorkflowID) {
-			wakeBudgetPausedTasks(s, ctx, wf)
-		},
+		OnWorkflowBudgetResumed:  func(ctx context.Context, wf assistantwire.WorkflowID) { wakeBudgetPausedTasks(s, ctx, wf) },
 	}))
 	return s.modelsComponent.Load()
 }

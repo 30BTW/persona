@@ -251,27 +251,49 @@ func HashHeldRows(held map[string]proto.Session) uint64 {
 	return h.Sum64()
 }
 
+// hashReportedModels returns a stable content digest over a session's configured pick -> reported_model map
+// so editing or clearing a provider's reported_model marks settled rows dirty without needing a raw node delta.
+func hashReportedModels(m map[string]string) uint64 {
+	if len(m) == 0 {
+		return 0
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	h := fnv.New64a()
+	for _, k := range keys {
+		_, _ = h.Write([]byte(k))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(m[k]))
+		_, _ = h.Write([]byte{0})
+	}
+	return h.Sum64()
+}
+
 // rowProjectionSig captures every server-projected field that can change on an otherwise
 // settled row outside a raw device delta: all Fold.Apply outputs, unified state/quiet/unread/
-// archive/attention flags, computed AgentView (phase/counted/rank/reason), and full
-// Undelivered message content (state/text/error/retry).
+// archive/attention flags, computed AgentView (phase/counted/rank/reason), full
+// Undelivered message content (state/text/error/retry), and configured ReportedModels.
 type rowProjectionSig struct {
-	underMachine    string
-	under           string
-	as              string
-	side            string
-	hasChildren     bool
-	children        proto.SessionChildren
-	state           string
-	quiet           bool
-	unseenResult    bool
-	archived        bool
-	attentionReason string
-	viewPhase       string
-	viewCounted     bool
-	viewRank        int
-	viewReasonKind  string
-	undeliveredHash uint64
+	underMachine       string
+	under              string
+	as                 string
+	side               string
+	hasChildren        bool
+	children           proto.SessionChildren
+	state              string
+	quiet              bool
+	unseenResult       bool
+	archived           bool
+	attentionReason    string
+	viewPhase          string
+	viewCounted        bool
+	viewRank           int
+	viewReasonKind     string
+	undeliveredHash    uint64
+	reportedModelsHash uint64
 }
 
 func rowProjectionSigOf(r *proto.Session) rowProjectionSig {
@@ -301,6 +323,9 @@ func rowProjectionSigOf(r *proto.Session) rowProjectionSig {
 			if r.Hierarchy.View.Reason != nil {
 				sig.viewReasonKind = string(r.Hierarchy.View.Reason.Kind)
 			}
+		}
+		if len(r.Hierarchy.ReportedModels) > 0 {
+			sig.reportedModelsHash = hashReportedModels(r.Hierarchy.ReportedModels)
 		}
 	}
 	return sig

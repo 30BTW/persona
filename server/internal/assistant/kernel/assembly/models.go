@@ -55,6 +55,7 @@ type modelsPorts struct {
 	PlacementReason            func(ctx context.Context, key string)
 	ProfileChanged             func(ctx context.Context)
 	ModelPickChanged           func(ctx context.Context, sid string)
+	ReportedModelsChanged      func(ctx context.Context, launcher string)
 	SameMachine                func(a string, b string) bool
 	SavedEffectiveLauncher     func(ctx context.Context) (string, bool)
 	SavedLauncher              func(ctx context.Context) (string, bool)
@@ -118,6 +119,7 @@ func requireModelsPorts(base platform.Base, routes platform.Routes, sessions pla
 		portCheck{"ModelPurposeAllowed", p.ModelPurposeAllowed != nil},
 		portCheck{"IsVisitorConversation", p.IsVisitorConversation != nil},
 		portCheck{"ModelPickChanged", p.ModelPickChanged != nil},
+		portCheck{"ReportedModelsChanged", p.ReportedModelsChanged != nil},
 		portCheck{"SwitchAllConversation", p.SwitchAllConversation != nil},
 		portCheck{"FollowAcrossAgents", p.FollowAcrossAgents != nil},
 		portCheck{"IsDirectionLead", p.IsDirectionLead != nil},
@@ -267,6 +269,10 @@ func (h modelsHost) ProfileChanged(ctx context.Context) { h.modelsPorts.ProfileC
 
 func (h modelsHost) ModelPickChanged(ctx context.Context, sid string) {
 	h.modelsPorts.ModelPickChanged(ctx, sid)
+}
+
+func (h modelsHost) ReportedModelsChanged(ctx context.Context, launcher string) {
+	h.modelsPorts.ReportedModelsChanged(ctx, launcher)
 }
 
 func (h modelsHost) SameMachine(a string, b string) bool { return h.modelsPorts.SameMachine(a, b) }

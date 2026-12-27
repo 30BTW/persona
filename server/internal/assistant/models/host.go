@@ -187,6 +187,8 @@ type ConversationPolicyPort interface {
 	ModelPickChanged(ctx context.Context, sid string)
 	SwitchAllConversation(ctx context.Context, machine, sid string) (title string, role assistantwire.ModelConversationRole, purpose string)
 	FollowAcrossAgents(ctx context.Context) bool
+	// ReportedModelsChanged republishes fleet sessions after a launcher's configured reported_model mapping changes.
+	ReportedModelsChanged(ctx context.Context, launcher string)
 }
 
 // WorkflowBudgetPort supplies the assistant's workflow-budget controller and resume wake callback wired alongside

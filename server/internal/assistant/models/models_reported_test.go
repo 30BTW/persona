@@ -8,7 +8,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -366,4 +368,302 @@ func TestDecorateReportedModelsForAssistantAndAgentSessions(t *testing.T) {
 	if picked.ModelPick == nil || picked.RequestedModel == nil || *picked.RequestedModel != "gateway/team-model-alpha-cc" {
 		t.Errorf("PrepareAssistantModel failed: pick=%+v req=%v", picked.ModelPick, picked.RequestedModel)
 	}
+}
+
+func TestProviderTestMessagesStreamsAndCapturesCanonicalUpstreamModel(t *testing.T) {
+	_, mux := launcherTestService(t)
+	var gotAccept string
+	var gotBody map[string]any
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAccept = r.Header.Get("Accept")
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Errorf("decode request body: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if gotBody["stream"] == true {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(
+				"event: message_start\n" +
+					"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"model-canonical-20261118\"}}\n\n" +
+					"event: message_stop\n" +
+					"data: {\"type\":\"message_stop\"}\n\n",
+			))
+			return
+		}
+		// Non-streaming JSON echoes the requested alias instead of the canonical upstream model.
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","model":"gateway/team-model-alpha-cc","content":[]}`))
+	}))
+	defer gw.Close()
+
+	payload, _ := json.Marshal(map[string]any{
+		"base_url": gw.URL,
+		"api_key":  fakeKey,
+		"api":      "messages",
+		"model":    "gateway/team-model-alpha-cc",
+	})
+	out := probeResult(t, mux, "/api/v1/launchers/test", string(payload))
+	if out["ok"] != true {
+		t.Fatalf("ok = %v, want true (out=%v)", out["ok"], out)
+	}
+	if gotBody["stream"] != true || gotAccept != "text/event-stream" {
+		t.Fatalf("messages probe did not stream: stream=%v accept=%q", gotBody["stream"], gotAccept)
+	}
+	if out["model"] != "gateway/team-model-alpha-cc" {
+		t.Fatalf("model = %v, want gateway/team-model-alpha-cc", out["model"])
+	}
+	if out["reported_model"] != "model-canonical-20261118" {
+		t.Fatalf("reported_model = %v, want model-canonical-20261118", out["reported_model"])
+	}
+}
+
+func TestProviderTestMessagesSurfacesSSEAnd2xxErrors(t *testing.T) {
+	s, _ := launcherTestService(t)
+	ctx := i18n.With(context.Background(), i18n.En)
+
+	cases := []struct {
+		name       string
+		contentTyp string
+		body       string
+		wantCode   string
+		wantSub    string
+	}{
+		{
+			name:       "sse error event after message_start fails probe",
+			contentTyp: "text/event-stream",
+			body: "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"model\":\"model-canonical-20261118\"}}\n\n" +
+				"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"upstream overloaded for " + fakeKey + "\"}}\n\n",
+			wantSub: "upstream overloaded for ***",
+		},
+		{
+			name:       "sse model unavailable error classifies code",
+			contentTyp: "text/event-stream",
+			body:       "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"not_found_error\",\"code\":\"model_not_found\",\"message\":\"synthetic missing model\"}}\n\n",
+			wantCode:   "model_not_found",
+			wantSub:    "synthetic missing model",
+		},
+		{
+			name:       "2xx json type error fails probe",
+			contentTyp: "application/json",
+			body:       `{"type":"error","error":{"type":"invalid_request_error","message":"gateway rejected stream"}}`,
+			wantSub:    "gateway rejected stream",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", tc.contentTyp)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer gw.Close()
+			out := s.ProviderTest(ctx, ProbeInput{
+				BaseURL: gw.URL,
+				APIKey:  fakeKey,
+				API:     "messages",
+				Model:   "gateway/team-model-alpha-cc",
+			})
+			if out["ok"] != false {
+				t.Fatalf("ok = %v, want false (out=%v)", out["ok"], out)
+			}
+			if _, hasReported := out["reported_model"]; hasReported {
+				t.Fatalf("failed probe leaked reported_model: %v", out)
+			}
+			msg, _ := out["error"].(string)
+			if !strings.Contains(msg, tc.wantSub) {
+				t.Fatalf("error = %q, want substring %q", msg, tc.wantSub)
+			}
+			if strings.Contains(msg, fakeKey) {
+				t.Fatalf("error leaked secret: %q", msg)
+			}
+			gotCode, _ := out["code"].(string)
+			if gotCode != tc.wantCode {
+				t.Fatalf("code = %q, want %q (out=%v)", gotCode, tc.wantCode, out)
+			}
+		})
+	}
+}
+
+func TestProviderTestMessagesStreamFallbackCompatibility(t *testing.T) {
+	s, _ := launcherTestService(t)
+	ctx := i18n.With(context.Background(), i18n.En)
+
+	t.Run("retries once without stream when gateway rejects stream parameter", func(t *testing.T) {
+		var attempts []map[string]any
+		var accepts []string
+		gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			accepts = append(accepts, r.Header.Get("Accept"))
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode body: %v", err)
+			}
+			attempts = append(attempts, body)
+			if body["stream"] == true {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","param":"stream","message":"Unsupported parameter: 'stream'"}}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"type":"message","model":"model-fallback-20261118","content":[]}`))
+		}))
+		defer gw.Close()
+
+		out := s.ProviderTest(ctx, ProbeInput{BaseURL: gw.URL, APIKey: fakeKey, API: "messages", Model: "gateway/team-model-alpha-cc"})
+		if out["ok"] != true || out["reported_model"] != "model-fallback-20261118" {
+			t.Fatalf("fallback probe = %v, want ok=true reported_model=model-fallback-20261118", out)
+		}
+		if len(attempts) != 2 || attempts[0]["stream"] != true {
+			t.Fatalf("attempts = %v, want 2 with stream=true on attempt 1", attempts)
+		}
+		if _, hasStream := attempts[1]["stream"]; hasStream {
+			t.Fatalf("retry kept stream field: %v", attempts[1])
+		}
+		if len(accepts) != 2 || accepts[0] != "text/event-stream" || accepts[1] == "text/event-stream" {
+			t.Fatalf("accept headers = %q, want [text/event-stream, non-SSE]", accepts)
+		}
+	})
+
+	t.Run("does not retry unrelated 400 errors", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			body string
+		}{
+			{"model not found", `{"error":{"code":"model_not_found","message":"The model stream-alias does not exist"}}`},
+			{"unrelated param", `{"error":{"param":"max_tokens","message":"Unsupported parameter: 'max_tokens'"}}`},
+			{"generic 400", `{"error":{"message":"invalid request payload"}}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				calls := 0
+				gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls++
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(tc.body))
+				}))
+				defer gw.Close()
+				out := s.ProviderTest(ctx, ProbeInput{BaseURL: gw.URL, APIKey: fakeKey, API: "messages", Model: "stream-alias"})
+				if out["ok"] != false || calls != 1 {
+					t.Fatalf("calls=%d out=%v, want 1 call and ok=false", calls, out)
+				}
+			})
+		}
+	})
+
+	t.Run("accepts empty 200 body from minimal test doubles", func(t *testing.T) {
+		gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer gw.Close()
+		out := s.ProviderTest(ctx, ProbeInput{BaseURL: gw.URL, APIKey: fakeKey, API: "messages", Model: "gateway/team-model-alpha-cc"})
+		if out["ok"] != true {
+			t.Fatalf("empty 200 probe = %v, want ok=true", out)
+		}
+		if _, hasReported := out["reported_model"]; hasReported {
+			t.Fatalf("empty 200 should not set reported_model: %v", out)
+		}
+	})
+}
+
+func TestLauncherSaveAndDeleteNotifyReportedModelsChanged(t *testing.T) {
+	s, mux := launcherTestService(t)
+	notified := make(chan string, 8)
+	s.policy = stubConversationPolicyPort{
+		reportedChanged: func(_ context.Context, launcher string) {
+			notified <- launcher
+		},
+	}
+
+	waitNotify := func(want string) {
+		t.Helper()
+		select {
+		case got := <-notified:
+			if got != want {
+				t.Fatalf("ReportedModelsChanged launcher = %q, want %q", got, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for ReportedModelsChanged(%q)", want)
+		}
+	}
+	assertNoNotify := func(step string) {
+		t.Helper()
+		select {
+		case got := <-notified:
+			t.Fatalf("%s unexpectedly triggered ReportedModelsChanged(%q)", step, got)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+
+	// Seed another launcher so team-gw is not the sole default fallback blocking DELETE.
+	if code, raw := launcherCall(t, mux, "POST", "/api/v1/launchers", `{
+		"name": "other-gw",
+		"base_url": "https://other.example.com",
+		"api_key": "`+fakeKey+`",
+		"model": "other-model",
+		"models": [{"id": "other-model", "no_effort": false}]
+	}`); code != http.StatusOK {
+		t.Fatalf("create other-gw failed: %d %s", code, raw)
+	}
+	assertNoNotify("create other-gw without reported_model")
+
+	// Creating a launcher without reported_model does not trigger a session republish.
+	if code, raw := launcherCall(t, mux, "POST", "/api/v1/launchers", `{
+		"name": "team-gw",
+		"base_url": "https://gateway.example.com",
+		"api_key": "`+fakeKey+`",
+		"model": "gateway/team-model-alpha-cc",
+		"models": [{"id": "gateway/team-model-alpha-cc", "no_effort": false}]
+	}`); code != http.StatusOK {
+		t.Fatalf("create failed: %d %s", code, raw)
+	}
+	assertNoNotify("create without reported_model")
+
+	// Updating an unrelated field (display_name) does not trigger republish.
+	if code, raw := launcherCall(t, mux, "PUT", "/api/v1/launchers/team-gw", `{
+		"base_url": "https://gateway.example.com",
+		"display_name": "Team Gateway",
+		"model": "gateway/team-model-alpha-cc",
+		"models": [{"id": "gateway/team-model-alpha-cc", "no_effort": false}]
+	}`); code != http.StatusOK {
+		t.Fatalf("display_name update failed: %d %s", code, raw)
+	}
+	assertNoNotify("unrelated display_name edit")
+
+	// Adding reported_model triggers ReportedModelsChanged.
+	if code, raw := launcherCall(t, mux, "PUT", "/api/v1/launchers/team-gw", `{
+		"base_url": "https://gateway.example.com",
+		"model": "gateway/team-model-alpha-cc",
+		"models": [{"id": "gateway/team-model-alpha-cc", "reported_model": "model-alpha-20261118", "no_effort": false}]
+	}`); code != http.StatusOK {
+		t.Fatalf("set reported_model failed: %d %s", code, raw)
+	}
+	waitNotify("team-gw")
+
+	// Saving again with identical reported_model does not trigger a redundant republish.
+	if code, raw := launcherCall(t, mux, "PUT", "/api/v1/launchers/team-gw", `{
+		"base_url": "https://gateway.example.com",
+		"display_name": "Team Gateway v2",
+		"model": "gateway/team-model-alpha-cc",
+		"models": [{"id": "gateway/team-model-alpha-cc", "reported_model": "model-alpha-20261118", "no_effort": false}]
+	}`); code != http.StatusOK {
+		t.Fatalf("unchanged reported_model save failed: %d %s", code, raw)
+	}
+	assertNoNotify("unchanged reported_model edit")
+
+	// Deleting a launcher with reported_model triggers ReportedModelsChanged.
+	if code, raw := launcherCall(t, mux, "DELETE", "/api/v1/launchers/team-gw", ""); code != http.StatusOK {
+		t.Fatalf("delete failed: %d %s", code, raw)
+	}
+	waitNotify("team-gw")
+
+	// Creating a launcher directly with reported_model triggers ReportedModelsChanged.
+	if code, raw := launcherCall(t, mux, "POST", "/api/v1/launchers", `{
+		"name": "team-gw-2",
+		"base_url": "https://gateway.example.com",
+		"api_key": "`+fakeKey+`",
+		"model": "gateway/team-model-alpha-cc",
+		"models": [{"id": "gateway/team-model-alpha-cc", "reported_model": "model-alpha-20261118", "no_effort": false}]
+	}`); code != http.StatusOK {
+		t.Fatalf("create with reported_model failed: %d %s", code, raw)
+	}
+	waitNotify("team-gw-2")
 }

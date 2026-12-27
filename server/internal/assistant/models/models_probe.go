@@ -91,6 +91,8 @@ type probeTarget struct {
 	auth string
 	// purpose identifies this background probe for X-Persona-Purpose ("models.probe" or "models.discover").
 	purpose string
+	// acceptEventStream requests text/event-stream on POST requests (connection tests that stream SSE).
+	acceptEventStream bool
 }
 
 func sameProbeGateway(stored proto.ManagedLauncher, override, reqAPI string, reqAgent *string) bool {
@@ -360,7 +362,7 @@ func (t probeTarget) do(ctx context.Context, method, endpoint string, body []byt
 	}
 	if body != nil {
 		req.Header.Set("content-type", "application/json")
-		if t.Api == "responses" || t.Api == "chat" {
+		if t.Api == "responses" || t.Api == "chat" || t.acceptEventStream {
 			req.Header.Set("accept", "text/event-stream")
 		}
 	}
@@ -552,8 +554,9 @@ func (c *Component) ProviderTest(ctx context.Context, in ProbeInput) map[string]
 	ctx, cancel := context.WithTimeout(ctx, ProbeTimeout)
 	defer cancel()
 	path := "messages"
-	payload := map[string]any{"model": t.model, "max_tokens": 1,
+	payload := map[string]any{"model": t.model, "max_tokens": 1, "stream": true,
 		"messages": []any{map[string]any{"role": "user", "content": "ping"}}}
+	t.acceptEventStream = MessagesAPI(t.Api)
 	if t.Api == "responses" {
 		path = "responses"
 		// The same shape as the real calls (ai.respond: the system prompt as a developer message), so a key that
@@ -577,7 +580,7 @@ func (c *Component) ProviderTest(ctx context.Context, in ProbeInput) map[string]
 	started := time.Now()
 	auto := t.auth == ProbeAuthAuto
 	var res *http.Response
-	renamedTokens, droppedEffort := false, false
+	renamedTokens, droppedEffort, droppedStream := false, false, false
 	// A compatibility attempt changes the rejected request; X-Should-Retry: false only suppresses resending it unchanged.
 	for {
 		body, _ := json.Marshal(payload)
@@ -612,6 +615,13 @@ func (c *Component) ProviderTest(ctx context.Context, in ProbeInput) map[string]
 					c.host.Logf("assistant: messages connection test: gateway rejected thinking/output_config; retrying once without it")
 					continue
 				}
+			}
+			if readErr == nil && !droppedStream && payload["stream"] != nil && messagesRejectsStream(raw) {
+				droppedStream = true
+				delete(payload, "stream")
+				t.acceptEventStream = false
+				c.host.Logf("assistant: messages connection test: gateway rejected stream; retrying once without it")
+				continue
 			}
 			res.Body = io.NopCloser(bytes.NewReader(raw))
 			break
@@ -658,9 +668,19 @@ func (c *Component) ProviderTest(ctx context.Context, in ProbeInput) map[string]
 			}
 		}
 	} else {
-		raw, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
-		reportedModel = extractMessagesReportedModel(raw)
-		out["ok"] = true
+		ok, reported, errRaw := messagesProbeResult(res.Body)
+		if ok {
+			reportedModel = reported
+			out["ok"] = true
+		} else if ctx.Err() != nil {
+			out["error"], _ = t.failure(ctx, nil, ctx.Err())
+		} else {
+			msg, code := t.messagesStreamFailure(ctx, errRaw)
+			out["error"] = msg
+			if code != "" {
+				out["code"] = code
+			}
+		}
 	}
 	if res != nil {
 		res.Body.Close()

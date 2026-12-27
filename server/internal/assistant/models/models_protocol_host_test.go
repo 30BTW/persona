@@ -29,6 +29,11 @@ func TestProviderProtocolProbe(t *testing.T) {
 				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 					t.Error(err)
 				}
+				if strings.HasSuffix(r.URL.Path, "/messages") {
+					if r.Header.Get("Accept") != "text/event-stream" {
+						t.Errorf("messages accept: %s", r.Header.Get("Accept"))
+					}
+				}
 				if strings.HasSuffix(r.URL.Path, "/chat/completions") {
 					if r.Header.Get("Accept") != "text/event-stream" {
 						t.Errorf("accept: %s", r.Header.Get("Accept"))
@@ -60,7 +65,7 @@ func TestProviderProtocolProbe(t *testing.T) {
 				!strings.Contains(jsonText(payload["input"]), `"role":"developer"`)) { // as the real calls send their system prompt
 				t.Fatalf("body: %v", payload)
 			}
-			if api == "messages" && (payload["max_tokens"] != float64(1) || !strings.Contains(jsonText(payload["messages"]), "ping")) {
+			if api == "messages" && (payload["stream"] != true || payload["max_tokens"] != float64(1) || !strings.Contains(jsonText(payload["messages"]), "ping")) {
 				t.Fatalf("body: %v", payload)
 			}
 			if api == "chat" {
