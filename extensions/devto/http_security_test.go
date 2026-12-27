@@ -78,7 +78,8 @@ func TestCanceledReadPreservesChainAndSkipsRecord(t *testing.T) {
 	}
 
 	a := &app{client: c}
-	a.record(err)
+	_, gen := a.snapshot()
+	a.record(gen, err)
 	if _, present := a.status()["error"]; present {
 		t.Fatalf("canceled read polluted status: %v", a.status())
 	}

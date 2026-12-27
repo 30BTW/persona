@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -46,8 +47,8 @@ func TestToolArgsRejectControlAndBiDi(t *testing.T) {
 	f := newFakeDEV(t)
 	a := f.app()
 	for name, raw := range map[string]json.RawMessage{
-		"bidi override in query": json.RawMessage(`{"query":"safe‮hacked"}`),
-		"arabic mark in query":   json.RawMessage(`{"query":"safe؜hacked"}`),
+		"bidi override in query": json.RawMessage(`{"query":"safe\u202ehacked"}`),
+		"arabic mark in query":   json.RawMessage(`{"query":"safe\u061chacked"}`),
 		"control in query":       json.RawMessage("{\"query\":\"safe\\u0000hacked\"}"),
 		"newline in tag":         json.RawMessage("{\"tag\":\"go\\nhack\"}"),
 	} {
@@ -63,7 +64,7 @@ func TestToolArgsRejectControlAndBiDi(t *testing.T) {
 
 	// The search action and persisted state enforce the same rule.
 	if _, err := a.action(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{
-		Locale: "en", UIVersion: 6, Action: "search", Values: map[string]string{"q": "evil‮"},
+		Locale: "en", UIVersion: 6, Action: "search", Values: map[string]string{"q": "evil\u202e"},
 	}}); err == nil {
 		t.Fatal("search action accepted BiDi text")
 	}
@@ -98,5 +99,45 @@ func TestConnectorEnvelopeExactKnownKeysAndAdditiveFields(t *testing.T) {
 		if _, err := connectorEnvelope(t, a, "status", raw); err != nil {
 			t.Fatalf("envelope %q rejected: %v", raw, err)
 		}
+	}
+}
+
+func TestArticleArgumentsDecodeUnderscoreKeysAndFilter(t *testing.T) {
+	f := newFakeDEV(t)
+	a := f.app()
+
+	// Every documented argument must decode through the exact schema; the
+	// underscore key previously failed DisallowUnknownFields without a tag.
+	text, err := a.callTool(t.Context(), "devto_articles", json.RawMessage(
+		`{"tag":"programming","query":"calmer","min_reactions":10,"page":1,"limit":20}`))
+	if err != nil {
+		t.Fatalf("full article arguments rejected: %v", err)
+	}
+	if !strings.Contains(text, "calmer reading") {
+		t.Fatalf("expected the matching high-reaction article: %s", text)
+	}
+	if strings.Contains(text, "Other topic") {
+		t.Fatalf("min_reactions=10 did not filter the zero-reaction article: %s", text)
+	}
+
+	// The minimum-reactions filter alone is what the caller controls.
+	text, err = a.callTool(t.Context(), "devto_articles", json.RawMessage(`{"min_reactions":10}`))
+	if err != nil {
+		t.Fatalf("min_reactions argument rejected: %v", err)
+	}
+	if strings.Contains(text, "Other topic") || !strings.Contains(text, "calmer reading") {
+		t.Fatalf("min_reactions filter not applied: %s", text)
+	}
+}
+
+func TestReadArgumentsDecodeID(t *testing.T) {
+	f := newFakeDEV(t)
+	a := f.app()
+	text, err := a.callTool(t.Context(), "devto_read", json.RawMessage(`{"id":101}`))
+	if err != nil {
+		t.Fatalf("id argument rejected: %v", err)
+	}
+	if !strings.Contains(text, "Useful context") {
+		t.Fatalf("article body missing: %s", text)
 	}
 }

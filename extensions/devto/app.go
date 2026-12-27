@@ -18,6 +18,7 @@ const pageUI = "articles"
 
 type app struct {
 	mu      sync.RWMutex
+	gen     uint64
 	client  *client
 	cfg     config
 	lastOK  time.Time
@@ -26,13 +27,14 @@ type app struct {
 
 func newApp() *app { return &app{client: newClient(apiBase)} }
 
-// snapshot returns the immutable endpoint client under the read lock. The
-// public endpoint never rotates credentials, so the client is replaced only by
-// tests; callers still read it through the lock to keep the access uniform.
-func (a *app) snapshot() *client {
+// snapshot returns the endpoint client and its generation under a single read
+// lock. A request captures both, and record only writes state for the same
+// generation, so a late response from a pre-init request cannot overwrite the
+// lifecycle reset that init performed.
+func (a *app) snapshot() (*client, uint64) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.client
+	return a.client, a.gen
 }
 
 func (a *app) init(_ context.Context, in *ext.Init, _ *ext.Hub) (map[string]any, error) {
@@ -51,12 +53,20 @@ func (a *app) init(_ context.Context, in *ext.Init, _ *ext.Hub) (map[string]any,
 	if cfg.MinReactions < 0 {
 		cfg.MinReactions = 0
 	}
+	var old *client
 	a.mu.Lock()
+	old = a.client
+	a.gen++
 	a.cfg = cfg
 	// A new configuration starts a fresh lifecycle: drop stale status from the
 	// previous one rather than carrying a transient failure forward.
 	a.lastOK, a.lastErr = time.Time{}, nil
 	a.mu.Unlock()
+	// Drain the previous generation's idle pooled connections; in-flight
+	// requests finish on their own and their late writes are ignored by gen.
+	if old != nil && old.http != nil {
+		old.http.CloseIdleConnections()
+	}
 	return nil, nil
 }
 
@@ -66,9 +76,15 @@ func (a *app) config() config {
 	return a.cfg
 }
 
-func (a *app) record(err error) {
+// record applies a result only when it belongs to the current generation. A
+// request started before init carries the older gen and is dropped even if it
+// returns after init reset the status.
+func (a *app) record(gen uint64, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.gen != gen {
+		return
+	}
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
 	} else if !errors.Is(err, context.Canceled) && !errors.Is(err, errNotFound) && !strings.Contains(err.Error(), "invalid") {

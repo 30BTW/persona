@@ -166,3 +166,48 @@ func TestMoreActionRejectedAtPageCap(t *testing.T) {
 		t.Fatal("more at the hard page cap must be rejected, not clamped")
 	}
 }
+
+// TestExactItemCapOnFullBatchHidesMore covers a feed that ignores per_page and
+// makes the accumulated count reach 250 exactly at the end of a full batch while
+// the page index is still below the hard page ceiling.
+func TestExactItemCapOnFullBatchHidesMore(t *testing.T) {
+	var page3 atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		if page >= 3 {
+			page3.Add(1)
+		}
+		n := 220
+		start := 0
+		if page == 2 {
+			n, start = 30, 220
+		}
+		items := make([]article, n)
+		for i := range items {
+			items[i] = article{ID: int64(start + i + 1), Title: "A", URL: "https://dev.to/x"}
+		}
+		_ = json.NewEncoder(w).Encode(items)
+	}))
+	defer srv.Close()
+	a := &app{client: newClient(srv.URL)}
+	v, err := a.page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, pageState{Page: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Sections[0].Items) != itemCap {
+		t.Fatalf("items=%d want %d", len(v.Sections[0].Items), itemCap)
+	}
+	if v.Sections[0].More != nil {
+		t.Fatal("More must be hidden when the item cap is reached exactly on a full batch")
+	}
+	if v.Sections[0].Footer == "" {
+		t.Fatal("expected a truncation footer at the item cap")
+	}
+	if page3.Load() != 0 {
+		t.Fatalf("fetched page 3 after reaching the cap: %d calls", page3.Load())
+	}
+	if err := wire.CheckView(v); err != nil {
+		t.Fatalf("CheckView: %v", err)
+	}
+}

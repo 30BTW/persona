@@ -30,12 +30,15 @@ var readTools = []tool{
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	c := a.snapshot()
+	c, gen := a.snapshot()
 	switch name {
 	case "devto_articles":
 		var in struct {
-			Tag, Query                string
-			MinReactions, Page, Limit int
+			Tag          string `json:"tag"`
+			Query        string `json:"query"`
+			MinReactions int    `json:"min_reactions"`
+			Page         int    `json:"page"`
+			Limit        int    `json:"limit"`
 		}
 		if err := decodeStrictObject(raw, maxArgsBytes, &in, true, "tag", "query", "min_reactions", "page", "limit"); err != nil {
 			return "", fmt.Errorf("invalid arguments: %w", err)
@@ -48,7 +51,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 			return "", errors.New("invalid filters, page or limit")
 		}
 		items, err := c.articles(ctx, in.Tag, in.Page)
-		a.record(err)
+		a.record(gen, err)
 		if err != nil {
 			return "", err
 		}
@@ -66,7 +69,9 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		return b.String(), nil
 	case "devto_read":
-		var in struct{ ID int64 }
+		var in struct {
+			ID int64 `json:"id"`
+		}
 		if err := decodeStrictObject(raw, maxArgsBytes, &in, true, "id"); err != nil {
 			return "", fmt.Errorf("invalid arguments: %w", err)
 		}
@@ -74,7 +79,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 			return "", errors.New("invalid article ID")
 		}
 		item, err := c.article(ctx, in.ID)
-		a.record(err)
+		a.record(gen, err)
 		if err != nil {
 			return "", err
 		}

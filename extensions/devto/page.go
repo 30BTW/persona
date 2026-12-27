@@ -89,10 +89,10 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
-	c := a.snapshot()
+	c, gen := a.snapshot()
 	if st.Mode == "detail" {
 		item, err := c.article(ctx, st.ArticleID)
-		a.record(err)
+		a.record(gen, err)
 		if err != nil {
 			return nil, err
 		}
@@ -104,10 +104,10 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	}
 	items, full, truncated, err := a.collectArticles(ctx, c, st.Page)
 	if err != nil {
-		a.record(err)
+		a.record(gen, err)
 		return nil, err
 	}
-	a.record(nil)
+	a.record(gen, nil)
 	items = filterArticles(items, a.config(), st.Query, 0)
 	v := &wire.View{Title: t.articles, State: ext.EncodeState(st), Search: &wire.Search{Placeholder: t.search, Value: st.Query, Action: wire.Action{ID: "search"}}}
 	section := wire.Section{Title: fmt.Sprintf(t.results, len(items))}
@@ -172,6 +172,12 @@ func (a *app) collectArticles(ctx context.Context, c *client, pageIndex int) (it
 			items = append(items, item)
 			newCount++
 		}
+		// Reaching the item cap exactly at the end of a full batch must hide
+		// More immediately; otherwise the next click would re-render the same
+		// capped set instead of fetching a new page.
+		if len(items) >= maxListItems {
+			return items, false, true, nil
+		}
 		if newCount == 0 {
 			return items, false, false, nil
 		}
@@ -179,6 +185,9 @@ func (a *app) collectArticles(ctx context.Context, c *client, pageIndex int) (it
 			return items, false, false, nil
 		}
 		full = true
+	}
+	if len(items) >= maxListItems {
+		return items, false, true, nil
 	}
 	// The last requested batch was full but the state already sits at the hard
 	// page ceiling: more may exist, so disclose the limit instead of leaving a
