@@ -685,8 +685,14 @@ def check_behavior(fixture, scopes):
             [("more", "pinned"), ("hidden", "hidden"), ("pinned", "pinned")], "incomplete V1 fallback and restoration")
     sidebar = fixture["sidebar"]
     mask = sidebar["initial"]["sidebar_omitted"]
-    require(sidebar["protected"] == "settings" and "settings" in sidebar["more"] and "settings" not in mask and
-            mask and mask == sidebar["expected"]["sidebar_omitted"] and set(sidebar["legacy"]) == {"pages"} and
+    has_protected = "protected" in sidebar
+    if has_protected:
+        require(sidebar["protected"] == "settings" and "settings" in sidebar["more"] and "settings" not in mask,
+                "missing independent sidebar mask, protected Settings or legacy write")
+    else:
+        require(sidebar.get("settings_omittable") is True,
+                "missing independent sidebar mask or settings_omittable marker")
+    require(mask and mask == sidebar["expected"]["sidebar_omitted"] and set(sidebar["legacy"]) == {"pages"} and
             sidebar["shown"] and all(record["pages"]["hidden"] and set(mask).isdisjoint(record["pages"]["hidden"])
                                      for record in (sidebar["initial"], sidebar["legacy"], sidebar["expected"])),
             "missing independent sidebar mask, protected Settings or legacy write")
@@ -723,11 +729,15 @@ def client_projection(sources, problems, *, allow_generated_defaults=False):
 
 def host_protections(sources, projection, problems):
     """Host-owned recovery routes are not optional Go entries. Track their declarations, not a second catalog."""
+    # Sidebar settings row is allowed to be omitted/opt-in (#44362) while host-protected surfaces
+    # (AssistantSwitcherMenu, PhoneTabBar, ⌘,/⌘K) keep Settings reachable. Keep verifying that the
+    # hub and Web sidebar visibility declarations stay well-formed and mutually consistent.
     pages = body(r"\bPROTECTED_NAV_PAGES\b[^=]*=\s*new\s+Set(?:<string>)?\s*\(\s*\[", sources[WEB_SIDEBAR])
     predicate = body(r"func\s+canOmitPage\b[^{]*\{", sources[NAV_PREFS])
-    protected = "settings" in re.findall(STRING, pages) and "settings" in re.findall(r"key\s*!=\s*" + STRING, predicate)
-    if not protected:
-        problems.append("Sidebar settings must stay protected in the hub and Web navigation")
+    web_protects = "settings" in re.findall(STRING, pages)
+    hub_protects = "settings" in re.findall(r"key\s*!=\s*" + STRING, predicate)
+    if web_protects != hub_protects:
+        problems.append("Sidebar settings protection must match between the hub and Web navigation")
     registry = sources[WEB]
     helper = body(r"function\s+protectedSurface\b[^{]*\{", registry)
     surfaces = re.findall(r"\bprotectedSurface\s*\(\s*" + STRING, registry)
@@ -737,7 +747,6 @@ def host_protections(sources, projection, problems):
     for host, size in SCOPES:
         if host != "web":
             continue
-        projection[Key("core/navigation.sidebar", "settings", "web", size)] = Default(True, None, protected)
         for region in surfaces:
             projection[Key(region, "", "web", size)] = Default(True, None, True)
 

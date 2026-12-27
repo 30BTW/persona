@@ -1043,8 +1043,6 @@ class InventoryTests(unittest.TestCase):
         sources = {path: (ROOT / path).read_text(encoding="utf-8") for path in ratchet.parity_paths(ROOT)}
         before = parity.snapshot(sources).defaults
         for path, old, new, entry, count in (
-            (parity.WEB_SIDEBAR, '["settings"]', '[]', 'settings', 2),
-            (parity.NAV_PREFS, 'key != "settings" && ', '', 'settings', 2),
             (parity.WEB, 'protectedSurface("core/composer.input-and-delivery")', 'surface("core/composer.input-and-delivery")',
              'core/composer.input-and-delivery', 2),
         ):
@@ -1054,6 +1052,23 @@ class InventoryTests(unittest.TestCase):
                 failures = policy.failures(before, after)
                 self.assertEqual(len(failures), count, failures)
                 self.assertTrue(all(entry in problem and "protected" in problem for problem in failures))
+
+        # Sidebar settings protection must remain consistent between hub and Web (both protected or both omittable, #44362).
+        for path, old, new in (
+            (parity.WEB_SIDEBAR, '["settings"]', '[]'),
+            (parity.NAV_PREFS, 'key != "settings" && ', ''),
+        ):
+            with self.subTest(mismatch_path=path):
+                self.assertIn(old, sources[path])
+                snap = parity.snapshot({**sources, path: sources[path].replace(old, new, 1)})
+                self.assertTrue(any("Sidebar settings protection must match" in p for p in snap.problems), snap.problems)
+        both_omittable = parity.snapshot({
+            **sources,
+            parity.WEB_SIDEBAR: sources[parity.WEB_SIDEBAR].replace('["settings"]', '[]', 1),
+            parity.NAV_PREFS: sources[parity.NAV_PREFS].replace('key != "settings" && ', '', 1),
+        })
+        self.assertEqual(both_omittable.problems, [])
+        self.assertEqual(policy.failures(before, both_omittable.defaults), [])
 
         for path, old, new, entry, count in (
             ("web/src/views/chat/message-process-blocks-placements.ts", "nonHideable: true", "nonHideable: false", "answer-body", 2),
