@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -57,9 +58,21 @@ import persona.spacepro.state.SpatialAssistantModelsNoticeKind
 import persona.spacepro.state.SpatialModelRoleDraft
 import persona.spacepro.state.SpatialUiState
 import persona.spacepro.state.WorkspaceMode
+import persona.spacepro.state.deleteModelPickUrl
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SpaceProWave43AssistantModelsTest {
+
+    @Test
+    fun deleteModelPickUrl_scopesTheResetToTheRequestedMachine() {
+        val root = "https://hub.example/prefix".toHttpUrl()
+        val machine = "box +&/#%"
+        val url = deleteModelPickUrl(root, SessionKey(machine, "chat/1"))
+        assertEquals("/prefix/api/v1/assistant/conversations/chat%2F1/model", url.encodedPath)
+        assertEquals(setOf("machine_id"), url.queryParameterNames)
+        assertEquals(machine, url.queryParameter("machine_id"))
+        assertNull(deleteModelPickUrl(root, SessionKey("", "chat")).query)
+    }
 
     @Test
     fun roleDraftValidation_enforcesServerInvariantsAndSanitizesReadonlyCandidates() {

@@ -340,11 +340,10 @@ func (s *Service) logicalPickConversation(ctx context.Context, machine, session 
 }
 
 func (s *Service) logicalUpdatePick(ctx context.Context, session string, change func(models.ModelPick, bool) (*models.ModelPick, bool)) (bool, error) {
-	st, ok := s.store().(logicalPickStore)
-	if !ok {
-		return false, nil
+	if st, ok := s.store().(logicalPickStore); ok || models.UnscopedReset(ctx) {
+		return (logicalSwitches{s: s}).updateSegmentPick(ctx, st, session, change)
 	}
-	return (logicalSwitches{s: s}).updateSegmentPick(ctx, st, session, change)
+	return false, nil
 }
 
 // logicalSwitches is the single-conversation switch owner behind convswitch.ConversationSwitch.
@@ -426,8 +425,7 @@ func (l logicalSwitches) Apply(ctx context.Context, q convswitch.ConditionalSwit
 	return l.Begin(ctx, m, id, q.Handoff())
 }
 
-// updatePick commits a single conversation's pick change directly through the switch owner (for switched
-// segments) or the epoch-1 original pick store, avoiding bidirectional callbacks through models.UpdateModelPick.
+// updatePick commits a switch directly without calling back through models.UpdateModelPick.
 func (l logicalSwitches) updatePick(ctx context.Context, id string, change func(models.ModelPick, bool) (*models.ModelPick, bool)) error {
 	if st, ok := l.st.(logicalPickStore); ok {
 		if handled, err := l.updateSegmentPick(ctx, st, id, change); handled {
@@ -437,20 +435,22 @@ func (l logicalSwitches) updatePick(ctx context.Context, id string, change func(
 	return l.s.models().CommitOriginalModelPick(ctx, id, change)
 }
 
-// updateSegmentPick is the single writer to SetConversationPick for switched conversations (active segment
-// ordinal > 1). Unswitched conversations return handled=false so the epoch-1 pick book owns them.
+// updateSegmentPick writes switched segments and passes routed resets to the original pick book.
 func (l logicalSwitches) updateSegmentPick(ctx context.Context, st logicalPickStore, session string, change func(models.ModelPick, bool) (*models.ModelPick, bool)) (bool, error) {
-	c, err := convswitch.PickRoot(ctx, st, l.s.logicalHistory().PhysicalDevices(), models.PickMachine(ctx), session, func() (string, bool, error) {
+	c, machine, err := convswitch.PickRoot(ctx, st, l.s.logicalHistory().PhysicalDevices(), models.PickMachine(ctx), session, func() (string, bool, error) {
 		return l.s.lookupConversationMachine(ctx, l.s.settings(ctx), session, 0)
 	})
 	if err != nil {
 		return true, err
 	}
-	if c == nil {
-		return false, nil
+	var a logwire.Segment
+	if c != nil {
+		a, _ = c.Active()
 	}
-	a, ok := c.Active()
-	if !ok || a.Ordinal == 1 {
+	if a.Ordinal <= 1 {
+		if machine != "" && models.UnscopedReset(ctx) {
+			return true, l.s.models().CommitOriginalModelPick(models.WithPickMachine(ctx, machine), session, change)
+		}
 		return false, nil
 	}
 	route := c.Route(a.ID)

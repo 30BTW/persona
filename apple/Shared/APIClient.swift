@@ -407,6 +407,10 @@ nonisolated struct APIClient: Sendable {
         comps.percentEncodedPath = base + Self.encodedPath(path)
         let items = query.filter { !$0.value.isEmpty }.map { URLQueryItem(name: $0.key, value: $0.value) }.sorted { $0.name < $1.name } + repeated
         if !items.isEmpty { comps.queryItems = items }
+        // URLQueryItem leaves literal plus signs intact, but the hub decodes them as spaces.
+        if query["machine_id"]?.contains("+") == true {
+            comps.percentEncodedQuery = comps.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
         return direct ? comps.url! : HubTransport.resolve(comps.url!, hub: config.url)
     }
 
@@ -1553,7 +1557,8 @@ nonisolated struct APIClient: Sendable {
     }
     /// The conversation follows Model configuration › Main chat again (DELETE …/conversations/{id}/model, #5033).
     func deleteConversationModel(machine: String, conversation: String) async throws {
-        try await delete("/api/v1/assistant/conversations/\(conversation.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? conversation)/model")
+        _ = try await request("DELETE", conversationSwitchPath(conversation, suffix: "model"),
+                              query: ["machine_id": machine])
     }
     private func conversationSwitchPath(_ conversation: String, suffix: String) -> String {
         let id = conversation.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? conversation

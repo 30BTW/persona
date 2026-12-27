@@ -22,6 +22,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -60,6 +61,14 @@ import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
+
+internal fun deleteModelPickUrl(root: HttpUrl, session: SessionKey): HttpUrl =
+    root.newBuilder()
+        .addPathSegments("api/v1/assistant/conversations")
+        .addPathSegment(session.sessionId)
+        .addPathSegment("model")
+        .apply { if (session.machineId.isNotBlank()) addQueryParameter("machine_id", session.machineId) }
+        .build()
 
 /**
  * Coordinates Wave 43 native Assistant Model Picker, explicit cross-engine conversation switch,
@@ -8566,16 +8575,8 @@ internal class SpatialAssistantModelsCoordinator(
         }
         val root = baseUrl.trimEnd('/').toHttpUrlOrNull()
             ?: throw HubFailure(HubError.Unreachable, "invalid hub url", retryable = false)
-        val url = root.newBuilder()
-            .addPathSegment("api")
-            .addPathSegment("v1")
-            .addPathSegment("assistant")
-            .addPathSegment("conversations")
-            .addPathSegment(session.sessionId)
-            .addPathSegment("model")
-            .build()
         val reqBuilder = Request.Builder()
-            .url(url)
+            .url(deleteModelPickUrl(root, session))
             .header("Authorization", "Bearer $token")
             .header("Accept", "application/json")
             .delete()

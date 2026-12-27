@@ -73,6 +73,92 @@ func TestChatSwitchReplayAfterMachineMerge(t *testing.T) {
 	}
 }
 
+func TestOriginalModelResetMachineScope(t *testing.T) {
+	for _, tc := range []struct {
+		name, owner, query string
+		root, keep         bool
+		status             int
+	}{
+		{"routed elsewhere", "laptop", "", true, true, http.StatusConflict},
+		{"routed without a root", "laptop", "", false, true, http.StatusConflict},
+		{"routed to owner", "server", "", true, false, http.StatusOK},
+		{"same computer alias", "former", "", true, false, http.StatusOK},
+		{"explicit owner", "laptop", "?machine_id=laptop", true, false, http.StatusOK},
+		{"explicit other", "laptop", "?machine_id=server", true, true, http.StatusOK},
+		{"nothing saved", "", "", true, false, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			st := newHandoffTestStore()
+			st.putConv(aliasRoot("laptop"))
+			if tc.root {
+				st.putConv(aliasRoot("server"))
+			}
+			pick := models.ModelPick{MachineID: tc.owner, Launcher: "claude", Model: "chosen"}
+			if tc.owner != "" {
+				must(t, st.PutSetting(ctx, models.ModelPicksKey, map[string]models.ModelPick{"chat": pick}))
+			}
+			if tc.status == http.StatusConflict {
+				st.onPutSetting = func(key string) {
+					if key == models.ModelPicksKey {
+						t.Error("conflicting reset wrote the pick book")
+					}
+				}
+			}
+			svc := switchServiceOn(st, "server", "claude")
+			w := aliasRequest(svc, http.MethodDelete, "conversations/chat/model"+tc.query, "")
+			if w.Code != tc.status {
+				t.Errorf("reset returned %d, want %d: %s", w.Code, tc.status, w.Body)
+			}
+			var book map[string]models.ModelPick
+			_, err := st.Setting(ctx, models.ModelPicksKey, &book)
+			must(t, err)
+			if got, ok := book["chat"]; ok != tc.keep || ok && !reflect.DeepEqual(got, pick) {
+				t.Errorf("after reset: book=%+v, want original pick retained=%v", book, tc.keep)
+			}
+		})
+	}
+	// A merged computer can have a pick and pin predating any logical conversation.
+	for _, tc := range []struct {
+		name, owner, query string
+		keep               bool
+	}{
+		{"routed alias without roots", "former", "", false},
+		{"explicit alias without roots", "former", "?machine_id=server", false},
+		{"legacy empty machine", "", "", false},
+		{"explicit other pinned", "laptop", "?machine_id=server", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			st, _, _ := pooltest.OpenObserved(t, pooltest.Migrated(t, db.ManagerSet, true))
+			pick := models.ModelPick{MachineID: tc.owner, Launcher: "claude", Model: "chosen"}
+			must(t, st.PutSetting(ctx, models.ModelPicksKey, map[string]models.ModelPick{"chat": pick}))
+			must(t, st.PutSetting(ctx, models.ModelPickPinsKey, map[string]map[string]string{"chat": {"machine_id": tc.owner}}))
+			w := aliasRequest(switchAliasService(st), http.MethodDelete, "conversations/chat/model"+tc.query, "")
+			if w.Code != http.StatusOK {
+				t.Errorf("reset returned %d, want 200: %s", w.Code, w.Body)
+			}
+			var book map[string]models.ModelPick
+			_, err := st.Setting(ctx, models.ModelPicksKey, &book)
+			must(t, err)
+			if got, ok := book["chat"]; ok != tc.keep || ok && !reflect.DeepEqual(got, pick) {
+				t.Errorf("pick present=%v, want retained=%v: %+v", ok, tc.keep, got)
+			}
+			var pins map[string]map[string]string
+			_, err = st.Setting(ctx, models.ModelPickPinsKey, &pins)
+			must(t, err)
+			if got, ok := pins["chat"]; ok != tc.keep || ok && got["machine_id"] != tc.owner {
+				t.Errorf("pin present=%v, want retained=%v: %+v", ok, tc.keep, got)
+			}
+			v, err := st.ConversationPickVersion(ctx, "server", "chat")
+			must(t, err)
+			if v.Revision != 1 {
+				t.Errorf("reset revision on server = %d, want 1", v.Revision)
+			}
+		})
+	}
+}
+
 // The store orders same-session roots by machine id. Vary both insertion and
 // read order, and exercise writes to both the original and the active segment.
 func TestModelPickMachineScopePostgres(t *testing.T) {

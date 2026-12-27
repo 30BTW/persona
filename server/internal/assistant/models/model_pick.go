@@ -305,8 +305,17 @@ func (c *Component) CommitOriginalModelPick(ctx context.Context, sid string, cha
 	b.mu.Unlock()
 	old, had := cur[sid]
 	machine := PickMachine(ctx)
-	if had && machine != "" && !c.sameMachine(sid, machine, old.MachineID) {
+	if had && !c.pickMachineMatches(ctx, sid, machine, old.MachineID) {
+		if UnscopedReset(ctx) {
+			b.Write.Unlock()
+			return db.ErrConversationEpoch
+		}
 		old, had = ModelPick{}, false
+	}
+	// Carry the reset target through to the version write and pin cleanup,
+	// even when the pick predates machine IDs or only a pin remains.
+	if _, reset := ctx.Value(resetMachineKey{}).(string); reset && machine != "" {
+		old.MachineID = machine
 	}
 	p, changed := change(old, had)
 	if !changed {
@@ -1774,8 +1783,35 @@ func (c *Component) DropConversationPin(ctx context.Context, id string, dropped 
 	c.pickDroppedUnpin(ctx, id, dropped, had)
 }
 
+// Keep the original request separate from the machine resolved by routing.
+type resetMachineKey struct{}
+
+// A reset can also clear a legacy entry or one saved before a machine
+// merge. Without a logical root, sameMachine only compares the raw IDs.
+func (c *Component) pickMachineMatches(ctx context.Context, sid, machine, stored string) bool {
+	if machine == "" || c.sameMachine(sid, machine, stored) {
+		return true
+	}
+	if _, reset := ctx.Value(resetMachineKey{}).(string); !reset {
+		return false
+	}
+	if stored == "" {
+		return true
+	}
+	id := c.host.Canonical(machine)
+	return id != "" && id == c.host.Canonical(stored)
+}
+
+// UnscopedReset distinguishes a reset that relied on routing from edits that
+// explicitly name a machine, including automatic switches and follow-defaults.
+func UnscopedReset(ctx context.Context) bool {
+	machine, reset := ctx.Value(resetMachineKey{}).(string)
+	return reset && machine == ""
+}
+
 // ResetConversationPick uses logicalUpdatePick for active segments and releases any pin on the old pick.
 func (c *Component) ResetConversationPick(ctx context.Context, id string) error {
+	ctx = context.WithValue(ctx, resetMachineKey{}, PickMachine(ctx))
 	var dropped ModelPick
 	var had bool
 	if err := c.UpdateModelPick(ctx, id, func(p ModelPick, has bool) (*ModelPick, bool) {

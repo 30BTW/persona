@@ -897,6 +897,19 @@ struct AssistantModelChoiceTests {
         ])
     }
 
+    @Test func resettingConversationModelScopesOnlyKnownMachines() async throws {
+        let hub = FakeHub()
+        let path = "/api/v1/assistant/conversations/chat/model"
+        hub.on("DELETE", path, json: #"{"ok":true}"#)
+        let machine = "box +&%#"
+        try await hub.client.deleteConversationModel(machine: machine, conversation: "chat")
+        try await hub.client.deleteConversationModel(machine: "", conversation: "chat")
+        let queries = hub.sent("DELETE", path).map(\.query)
+        #expect(queries == [["machine_id": machine], [:]])
+        let query = try #require(queries.first)
+        #expect(hub.client.url(path, query: query).query(percentEncoded: true) == "machine_id=box%20%2B%26%25%23")
+    }
+
     @Test func conversationModelBodyEncodesMachineIdSnakeCase() throws {
         let body = APIClient.ConversationModelBody(launcher: "claude", model: "opus", effort: "high", machineID: "box")
         let data = try JSON.encoder.encode(body)

@@ -260,10 +260,18 @@ func (c *Component) pickDroppedUnpin(ctx context.Context, sid string, dropped Mo
 		}
 		return
 	}
-	if !c.conversationPinMarked(ctx, "", sid) {
-		return
+	machine := PickMachine(ctx)
+	if UnscopedReset(ctx) {
+		machine = dropped.MachineID
 	}
-	if err := c.SetConversationPin(ctx, sid, ModelPick{}, false); err != nil {
+	if err := c.updatePickPins(ctx, func(next map[string]pickPin) bool {
+		pin, ok := next[sid]
+		if !ok || !c.pickMachineMatches(ctx, sid, machine, pin.MachineID) {
+			return false
+		}
+		delete(next, sid)
+		return true
+	}); err != nil {
 		c.host.Logf("unpin %s with its pick: %v", textfmt.Short(sid), err)
 	}
 }

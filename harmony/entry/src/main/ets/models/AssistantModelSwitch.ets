@@ -1174,13 +1174,15 @@ export class AssistantModelSwitchController {
   async clearPick(client: ClientModel, row: ResourceRow): Promise<boolean> {
     const cid = this.conversationId(row);
     if (!cid || this.saving || !this.sameConversation(client, row) || !this.current(this.sequence)) return false;
+    const machineId = row.machine.trim();
+    const query = machineId ? '?machine_id=' + segment(machineId) : '';
     const seq = this.sequence, selection = this.liveSession;
     this.saving = true;
     this.error = '';
     this.notice = '';
     try {
       await client.repo().call(
-        '/api/v1/assistant/conversations/' + segment(cid) + '/model',
+        '/api/v1/assistant/conversations/' + segment(cid) + '/model' + query,
         'DELETE',
         Wire.payload([], []),
         util.generateRandomUUID(),

@@ -385,7 +385,7 @@ test('AssistantModelSwitchLogic and controller handle /model, /switch, segments,
       if (path === '/api/v1/assistant/conversations/conv-1/model' && method === 'PUT') {
         return { ok: true, model_pick: body };
       }
-      if (path === '/api/v1/assistant/conversations/conv-1/model' && method === 'DELETE') {
+      if (path === '/api/v1/assistant/conversations/conv-1/model?machine_id=m1' && method === 'DELETE') {
         return { ok: true };
       }
       if (path === '/api/v1/assistant/conversations/conv-1/switch' && method === 'POST') {
@@ -424,6 +424,8 @@ test('AssistantModelSwitchLogic and controller handle /model, /switch, segments,
   assert.equal(pickedOk, true);
   assert.equal(ctrl.effectiveSetup.source, 'pick');
   assert.equal(await ctrl.clearPick(mockClient, convRow), true);
+  assert.deepEqual(calls.filter(c => c.method === 'DELETE').map(c => c.path),
+    ['/api/v1/assistant/conversations/conv-1/model?machine_id=m1']);
   assert.equal(ctrl.effectiveSetup.picked, false);
 
   // Switch triggers in_doubt first, preserves operation_id on retry, then polls preparing -> active

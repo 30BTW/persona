@@ -425,6 +425,17 @@ test('a late catalog response uses the latest requested model and effort, includ
   assert.equal(requests.length,count);
 });
 
+test('clear pick escapes the conversation machine and omits a blank identifier', async () => {
+  for (const [machine, query] of [['box +&/#%', '?machine_id=box%20%2B%26%2F%23%25'], [' ', ''], ['', '']]) {
+    const {controller: c, client, repo, requests} = setup();
+    const chat = row('chat', machine);
+    await c.load(client, chat);
+    repo.write = {promise: Promise.resolve({ok: true})};
+    assert.equal(await c.clearPick(client, chat), true);
+    assert.deepEqual(requests.at(-1), {verb: 'DELETE', path: '/api/v1/assistant/conversations/chat/model' + query});
+  }
+});
+
 for (const operation of ['pick','clear']) {
   test('a newer same-chat selection cannot be replaced by a late '+operation+' receipt', async () => {
     const {controller:c,client,repo}=setup();
