@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
+	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/modruntime"
 	"github.com/nwverse/persona/server/internal/assistant/reviews"
@@ -106,7 +107,7 @@ func reservedCoreToolNames() map[string]bool {
 	for _, name := range slices.Concat(agentKnowledgeToolNames, toolfold.TaskKernelToolNames, knowledgeuihost.Tools(moduleswitch.Set{})) {
 		out[name] = true
 	}
-	for _, name := range slices.Concat(append(slices.Clone(toolNames), ownerActionPrepareTool, "todo_split", "todo_merge", "todo_external_run", "todo_evidence_add", "health_intake", "health_strength", "urgent_call", knowledge.FolderSearchTool, knowledge.FolderReadTool, spaceStateTool, externalSourcesReadTool, externalSourcesWriteTool, "kb_graph", "memory_remember", "kb_relations", "direction_get",
+	for _, name := range slices.Concat(append(assembly.ToolNames(toolNames), ownerActionPrepareTool, "todo_split", "todo_merge", "todo_external_run", "todo_evidence_add", "health_intake", "health_strength", "urgent_call", knowledge.FolderSearchTool, knowledge.FolderReadTool, spaceStateTool, externalSourcesReadTool, externalSourcesWriteTool, "kb_graph", "memory_remember", "kb_relations", "direction_get",
 		"resource_acquire", "resource_get", "resource_renew", "resource_release", "resource_cancel", assistantwire.ResourceLaneTool, assistantwire.ResourceLaneControlTool, expandEventTool, channelroute.ReplyTool, "outbound_doc_prepare"), healthhost.DeviceToolNames()) {
 		out[name] = true
 	}

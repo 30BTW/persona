@@ -56,7 +56,7 @@ func (s *Service) setModelProfileBindings(ctx context.Context, raw json.RawMessa
 	return s.modelProfileOwnChange(ctx, proposal, s.lang(ctx)), nil
 }
 
-func (s *Service) captureModelProfile(ctx context.Context, call ToolCall, raw json.RawMessage) (string, error) {
+func (s *Service) captureModelProfile(ctx context.Context, machine, self string, raw json.RawMessage) (string, error) {
 	var in struct {
 		ID string `json:"id"`
 	}
@@ -72,7 +72,7 @@ func (s *Service) captureModelProfile(ctx context.Context, call ToolCall, raw js
 			}
 			return s.modelProfileOwnChange(ctx, proposal, s.lang(ctx)), nil
 		}}
-	return s.ownSettingAction(ctx, call, setting, "set", raw)
+	return s.ownSettingAction(ctx, ToolCall{MachineID: machine, SessionID: self}, setting, "set", raw)
 }
 
 func (s *Service) modelProfileOwnChange(ctx context.Context, p *models.ModelProfileEdit, lang i18n.Lang) *ownChange {

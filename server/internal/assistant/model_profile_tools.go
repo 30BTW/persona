@@ -3,139 +3,35 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"slices"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
-	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Profile tools expose the same operations as settings, without copying credentials into model context.
-func (s *Service) toolModelProfile(ctx context.Context, machine, self, name string, args json.RawMessage) (string, error) {
-	if name == "model_profile_capture" {
-		return s.captureModelProfile(ctx, ToolCall{MachineID: machine, SessionID: self}, args)
+// consumeModelProfileApproval is the owner's one-time approval of tool with exactly these arguments, as the models'
+// tools take it (models/profile_tools.go).
+func (s *Service) consumeModelProfileApproval(ctx context.Context, machine, self, tool string, args json.RawMessage) (*models.ToolApproval, error) {
+	execution, err := s.consumeOwnerBuiltin(ctx, machine, self, tool, args)
+	if err != nil || execution == nil {
+		return nil, err
 	}
-	if name == "model_profile_deactivate" || name == "model_profile_clear" {
-		return s.toolModelProfileRemoval(ctx, ToolCall{MachineID: machine, SessionID: self}, name, args)
-	}
-	var a struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(args, &a); err != nil {
-		return "", err
-	}
-	by := models.ProfileActor{Kind: "assistant"}
-	var execution *ownerActionExecution
-	var err error
-	if name == "model_profile_switch" || name == "model_profile_rollback" {
-		execution, err = s.consumeOwnerBuiltin(ctx, machine, self, name, args)
-		if err != nil {
-			return "", err
-		}
-	}
-	switch name {
-	case "model_profile_switch":
-		if a.ID == "" {
-			if execution != nil {
-				return s.finishOwnerBuiltin(ctx, *execution, "", fmt.Errorf("id is required; use model_profiles_list"))
+	return &models.ToolApproval{Revision: execution.Item.Revision, Display: execution.Item.Display, Digest: execution.Item.DisplayDigest,
+		Finish: func(ctx context.Context, text string, written bool, err error) (string, error) {
+			if written && err != nil {
+				err = ownerActionCompletedError{err: err}
 			}
-			return "", fmt.Errorf("id is required; use model_profiles_list")
-		}
-		if execution != nil {
-			_, err = s.models().ApplyApprovedModelProfileSwitch(ctx, a.ID, by, execution.Item.Revision, execution.Item.Display, execution.Item.DisplayDigest)
-		} else {
-			_, err = s.models().ApplyModelProfile(ctx, a.ID, by)
-		}
-	case "model_profile_rollback":
-		if execution != nil {
-			_, err = s.models().ApplyApprovedModelProfileRollback(ctx, by, execution.Item.Revision, execution.Item.Display, execution.Item.DisplayDigest)
-		} else {
-			_, err = s.models().RollbackModelProfile(ctx, by)
-		}
-	}
-	if err != nil {
-		if execution != nil {
-			return s.finishOwnerBuiltin(ctx, *execution, "", err)
-		}
-		return "", err
-	}
-	v, err := s.models().ModelProfilesView(ctx)
-	if err != nil {
-		if execution != nil {
-			return s.finishOwnerBuiltin(ctx, *execution, "", ownerActionCompletedError{err: err})
-		}
-		return "", err
-	}
-	var result any = v
-	switch name {
-	case "model_profiles_list":
-		if profiles := s.modelProfileToolViews(ctx, machine, v.Profiles); profiles != nil {
-			result = struct {
-				models.ModelProfilesView
-				Profiles []modelProfileToolView `json:"profiles"`
-			}{v, profiles}
-		}
-	case "model_profile_get":
-		i := slices.IndexFunc(v.Profiles, func(p models.ModelProfileView) bool { return p.ID == a.ID })
-		if i < 0 {
-			return "", models.ErrModelProfileNotFound
-		}
-		result = v.Profiles[i]
-		if profiles := s.modelProfileToolViews(ctx, machine, v.Profiles[i:i+1]); profiles != nil {
-			result = profiles[0]
-		}
-	}
-	raw, err := json.Marshal(result)
-	if execution != nil {
-		if err != nil {
-			err = ownerActionCompletedError{err: err}
-		}
-		return s.finishOwnerBuiltin(ctx, *execution, string(raw), err)
-	}
-	return string(raw), err
-}
-
-// Only the planning tools add warnings to the shared profile view.
-type modelProfileToolView struct {
-	models.ModelProfileView
-	QuotaWarnings models.ProfileQuotaWarnings `json:"quota_warnings,omitempty"`
-}
-
-func (s *Service) modelProfileToolViews(ctx context.Context, machine string, profiles []models.ModelProfileView) []modelProfileToolView {
-	if !slices.ContainsFunc(profiles, func(p models.ModelProfileView) bool { return len(p.Tiers) > 0 }) {
-		return nil
-	}
-	ctx = devices.WithCachedUsage(ctx)
-	m := s.models()
-	// An empty usage snapshot still leaves the in-memory gateway inventory and capacity available.
-	accounts := m.UsageAccounts(ctx)
-	ctx = withRequestDeviceMemo(ctx)
-	if machine == "" {
-		machine = s.settings(ctx).MachineID // also used by ModelProfileCandidates
-	}
-	now := time.Now().UTC()
-	// Keep the original JSON field order when there are no warnings.
-	warnings := m.ProfileWarnings(ctx, machine, accounts, now, profiles)
-	if warnings == nil {
-		return nil
-	}
-	views := make([]modelProfileToolView, len(profiles))
-	for i, p := range profiles {
-		views[i] = modelProfileToolView{ModelProfileView: p, QuotaWarnings: warnings[i]}
-	}
-	return views
+			return s.finishOwnerBuiltin(ctx, *execution, text, err)
+		}}, nil
 }
 
 // An exact batch grant and a standalone phone card both approve the same proposal.
-func (s *Service) toolModelProfileRemoval(ctx context.Context, call ToolCall, tool string, args json.RawMessage) (string, error) {
+func (s *Service) toolModelProfileRemoval(ctx context.Context, machine, self, tool string, args json.RawMessage) (string, error) {
 	if err := models.DecodeManagedProfileJSON(args, &struct{}{}); err != nil {
 		return "", err
 	}
-	execution, err := s.consumeOwnerBuiltin(ctx, call.MachineID, call.SessionID, tool, args)
+	execution, err := s.consumeOwnerBuiltin(ctx, machine, self, tool, args)
 	if err != nil {
 		return "", err
 	}
@@ -185,7 +81,7 @@ func (s *Service) toolModelProfileRemoval(ctx context.Context, call ToolCall, to
 			return ch, nil
 		},
 	}
-	return s.ownSettingActionExact(ctx, call, setting, "set", args, execution)
+	return s.ownSettingActionExact(ctx, ToolCall{MachineID: machine, SessionID: self}, setting, "set", args, execution)
 }
 
 func (s *Service) applyApprovedModelProfileRemoval(ctx context.Context, tool string, approved models.ModelProfileApproval) (string, error) {

@@ -427,11 +427,11 @@ func TestRepositoryTaskWorkflowPersistenceValidationAndTools(t *testing.T) {
 	}
 
 	// Surfaced in repository_get and repositories_list.
-	out, err := s.toolRepositories(context.Background(), "repository_get", json.RawMessage(`{"id":"`+id+`"}`))
+	out, err := s.runTool(context.Background(), "", "", "repository_get", json.RawMessage(`{"id":"`+id+`"}`))
 	if err != nil || !strings.Contains(out, `"task_workflow":"shared_branch"`) {
 		t.Fatalf("repository_get: %s %v", out, err)
 	}
-	out, err = s.toolRepositories(context.Background(), "repositories_list", json.RawMessage(`{}`))
+	out, err = s.runTool(context.Background(), "", "", "repositories_list", json.RawMessage(`{}`))
 	if err != nil || !strings.Contains(out, `"task_workflow":"shared_branch"`) {
 		t.Fatalf("repositories_list: %s %v", out, err)
 	}

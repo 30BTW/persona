@@ -52,7 +52,7 @@ func (s *Service) prepareLauncherImportCommit(ctx context.Context, in models.Lau
 	}, nil
 }
 
-func (s *Service) toolLauncherImport(ctx context.Context, call ToolCall, raw json.RawMessage) (text string, err error) {
+func (s *Service) toolLauncherImport(ctx context.Context, machine, self string, raw json.RawMessage) (text string, err error) {
 	// This is a confidentiality boundary, including for broken RPC/store error implementations. Do not let an outer
 	// recovery format a panic value that may contain discovered credentials; the model gets one fixed diagnostic.
 	defer func() {
@@ -74,7 +74,7 @@ func (s *Service) toolLauncherImport(ctx context.Context, call ToolCall, raw jso
 			return s.prepareLauncherImportCommit(ctx, in)
 		},
 	}
-	text, err = s.ownSettingAction(ctx, call, setting, "set", raw)
+	text, err = s.ownSettingAction(ctx, ToolCall{MachineID: machine, SessionID: self}, setting, "set", raw)
 	if err != nil {
 		return "", models.RedactLauncherImportError(err)
 	}

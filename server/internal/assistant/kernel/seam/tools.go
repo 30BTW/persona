@@ -10,7 +10,7 @@ import (
 
 // Tool is one assistant MCP tool a module answers: its name and how it answers a call's arguments with the text every
 // tool returns. Its description and schema stay in internal/prompts (mcp/<scene>/<name>.md) and its name in the
-// assistant's tool list; the module only answers it, behind the checks package assistant runs on every call. The
+// assistant's tool list (toolNames, or its package's own names, assembly.ToolNames); the module only answers it, behind the checks package assistant runs on every call. The
 // zero Tool is no tool; only NewTool makes one.
 type Tool struct {
 	name string

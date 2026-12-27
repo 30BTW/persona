@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/toolfold"
 )
@@ -19,7 +20,7 @@ func TestToolSchemasHaveNoTopLevelCombinators(t *testing.T) {
 		t.Fatal("no tools to check")
 	}
 	seen := map[string]bool{}
-	for _, name := range slices.Concat(toolNames, agentToolNames, agentKnowledgeToolNames, toolfold.TaskKernelToolNames) {
+	for _, name := range slices.Concat(assembly.ToolNames(toolNames), agentToolNames, agentKnowledgeToolNames, toolfold.TaskKernelToolNames) {
 		if seen[name] {
 			continue
 		}

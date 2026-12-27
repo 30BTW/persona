@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
 	"github.com/nwverse/persona/server/internal/assistant/repomirrors"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/repository/catalogtools"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/repositorywire"
 )
@@ -92,7 +93,7 @@ type repositoryInput struct {
 	AgentCheckURL string   `json:"agent_check_url,omitempty"`
 }
 
-const repositorySaveReference = "reference"
+const repositorySaveReference = catalogtools.SaveReference
 
 type repositorySaveRequest struct {
 	repositoryInput
@@ -102,6 +103,11 @@ type repositorySaveRequest struct {
 type repositoryProblem string
 
 func (e repositoryProblem) Error() string { return string(e) }
+
+// Is lets the repositories' tools tell a saved repository from the catalogue's other problems.
+func (e repositoryProblem) Is(target error) bool {
+	return e == "duplicate" && target == catalogtools.ErrDuplicate
+}
 
 func repositoryText(value string, max int) bool { return repository.ValidMetadataText(value, max) }
 

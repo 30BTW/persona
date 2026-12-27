@@ -94,7 +94,7 @@ func TestRepositoryAddReferenceShowsAndSavesEvidence(t *testing.T) {
 		t.Fatalf("reference save: %+v, decoded %+v, checks %d", out, saved, *checks)
 	}
 	for tool, args := range map[string]string{"repositories_list": "{}", "repository_get": `{"id":"` + saved.ID + `"}`} {
-		text, err := s.toolRepositories(ctx, tool, json.RawMessage(args))
+		text, err := s.runTool(ctx, "", "", tool, json.RawMessage(args))
 		if err != nil || !strings.Contains(text, evidence) || !strings.Contains(text, `"verification_status":"unverified"`) ||
 			strings.Contains(text, "verified_at") {
 			t.Fatalf("%s: %s, %v", tool, text, err)

@@ -1,0 +1,223 @@
+schedule_followup: true prompt is required
+schedule_routine: true 提示词不能为空
+schedule_state_set: true <tool> requires the current run key and text
+schedule_run_quiet: true summary: one line saying what this run checked and found, 1-300 characters
+delete_routine: true no task ""
+list_followups: false Scheduled tasks (the user sees and edits them in Persona › 定时任务; permission mode is theirs to set; a launcher / model / effort is the task's own when it has one, Main chat's otherwise): - morning 「早报」: 工作日 09:00, next 12-28 09:00 Mon, its own conversation starts on the next run - evening 「晚间回顾」: 工作日 21:30, off, its own conversation starts on the next run - task_patrol 「rounds」: every 30 分钟, in its own conversation patrol-d
+cancel_followup: true no task ""
+machines_list: true machine resource manager unavailable
+machine_redeploy: true machine is required
+model_profiles_list: false {"revision":0,"active":"","profiles":[],"events":[]}
+model_profile_get: true 找不到模型方案。
+model_profile_switch: true id is required; use model_profiles_list
+model_profile_rollback: true 没有可回滚的模型方案切换。
+model_profile_capture: true profile id is required; use model_profiles_list
+model_profile_deactivate: true context deadline exceeded
+model_profile_clear: true context deadline exceeded
+model_probe: true <tool>: provider is required
+launcher_import: true <tool>: action must be preview or commit
+repositories_list: false {"catalog_revision":0,"repositories":[]}
+repository_get: true give a saved repository id
+repository_add: true repository_remote: Use a repository's HTTP(S) or git SSH link without credentials. Repository pages are accepted. For a self-hosted GitHub or GitLab, choose the provider.; nothing was applied (the operation was not applied)
+view_show: true live views require a durable database
+view_update: true live views require a durable database
+view_get: true live views require a durable database
+page: true <tool>: dashboards need the assistant's database, which this process does not have.
+
+open, tool: reaches the tool
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear repositories_list repository_get repository_add view_show view_update view_get page
+
+open, tool: true This high-sensitivity tool is excluded from this conversation by the high-sensitivity tool exposure policy (it is hidden from the tool list and search for ordinary, Space and coding-Agent conversations). It cannot be called here. The owner can explicitly allow this tool for the role or session in MCP tool visibility; in the main conversation high-sensitivity tools stay folded and remain discoverable.
+  machine_redeploy model_probe launcher_import
+
+open, mcp: reaches the tool
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear repositories_list repository_get repository_add view_show view_update view_get page
+
+open, mcp: true This high-sensitivity tool is excluded from this conversation by the high-sensitivity tool exposure policy (it is hidden from the tool list and search for ordinary, Space and coding-Agent conversations). It cannot be called here. The owner can explicitly allow this tool for the role or session in MCP tool visibility; in the main conversation high-sensitivity tools stay folded and remain discoverable.
+  machine_redeploy model_probe launcher_import
+
+deleted, run: reaches the tool
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+deleted, tool: true Conversation deleted
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+deleted, mcp: true Conversation deleted
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+hidden, run: reaches the tool
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+hidden, tool: true This tool is unavailable in this conversation.
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+hidden, mcp: true This tool is unavailable in this conversation.
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+inbox, run: reaches the tool
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+inbox, tool: true Inbox conversations cannot call <tool> directly because it may send, interrupt, delegate, or change external state. Use inbox_suggest; the owner-confirmed action will run separately.
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine cancel_followup model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear repository_add view_show view_update page
+
+inbox, tool: true Inbox read policy is temporarily unavailable; no source or other tool read was performed.
+  list_followups machines_list model_profiles_list model_profile_get repositories_list repository_get view_get
+
+inbox, tool: true This high-sensitivity tool is excluded from this conversation by the high-sensitivity tool exposure policy (it is hidden from the tool list and search for ordinary, Space and coding-Agent conversations). It cannot be called here. The owner can explicitly allow this tool for the role or session in MCP tool visibility; in the main conversation high-sensitivity tools stay folded and remain discoverable.
+  machine_redeploy model_probe launcher_import
+
+inbox, mcp: true Inbox conversations cannot call <tool> directly because it may send, interrupt, delegate, or change external state. Use inbox_suggest; the owner-confirmed action will run separately.
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine cancel_followup machine_redeploy model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repository_add view_show view_update page
+
+inbox, mcp: true Inbox read policy is temporarily unavailable; no source or other tool read was performed.
+  list_followups machines_list model_profiles_list model_profile_get repositories_list repository_get view_get
+
+meeting, run: reaches the tool
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+meeting, tool: true <tool> is not available in this turn: it answers lines from a meeting, which are other people's words. Only reading tools work here; doing anything else needs the user's own message.
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine cancel_followup model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear repositories_list repository_get repository_add view_show view_update view_get page
+
+meeting, tool: reaches the tool
+  list_followups machines_list
+
+meeting, tool: true This high-sensitivity tool is excluded from this conversation by the high-sensitivity tool exposure policy (it is hidden from the tool list and search for ordinary, Space and coding-Agent conversations). It cannot be called here. The owner can explicitly allow this tool for the role or session in MCP tool visibility; in the main conversation high-sensitivity tools stay folded and remain discoverable.
+  machine_redeploy model_probe launcher_import
+
+meeting, mcp: true <tool> is not available in this turn: it answers lines from a meeting, which are other people's words. Only reading tools work here; doing anything else needs the user's own message.
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine cancel_followup machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+meeting, mcp: reaches the tool
+  list_followups machines_list
+
+policy, run: true The current organization policy requires this conversation to stay read-only: it cannot change its own scheduled task. Write the finding into the matching leader's requirement-pool file instead.
+  schedule_followup schedule_routine delete_routine cancel_followup
+
+policy, run: reaches the tool
+  schedule_state_set schedule_run_quiet list_followups machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+policy, tool: true The current organization policy requires this conversation to stay read-only: it cannot change its own scheduled task. Write the finding into the matching leader's requirement-pool file instead.
+  schedule_followup schedule_routine delete_routine cancel_followup
+
+policy, tool: reaches the tool
+  schedule_state_set schedule_run_quiet list_followups machines_list model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear repositories_list repository_get repository_add view_show view_update view_get page
+
+policy, tool: true This high-sensitivity tool is excluded from this conversation by the high-sensitivity tool exposure policy (it is hidden from the tool list and search for ordinary, Space and coding-Agent conversations). It cannot be called here. The owner can explicitly allow this tool for the role or session in MCP tool visibility; in the main conversation high-sensitivity tools stay folded and remain discoverable.
+  machine_redeploy model_probe launcher_import
+
+policy, mcp: true The current organization policy requires this conversation to stay read-only: it cannot change its own scheduled task. Write the finding into the matching leader's requirement-pool file instead.
+  schedule_followup schedule_routine delete_routine cancel_followup
+
+policy, mcp: reaches the tool
+  schedule_state_set schedule_run_quiet list_followups machines_list model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear repositories_list repository_get repository_add view_show view_update view_get page
+
+policy, mcp: true This high-sensitivity tool is excluded from this conversation by the high-sensitivity tool exposure policy (it is hidden from the tool list and search for ordinary, Space and coding-Agent conversations). It cannot be called here. The owner can explicitly allow this tool for the role or session in MCP tool visibility; in the main conversation high-sensitivity tools stay folded and remain discoverable.
+  machine_redeploy model_probe launcher_import
+
+outward, run: reaches the tool
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+outward, tool: reaches the tool
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear repositories_list repository_get repository_add view_show view_update view_get page
+
+outward, tool: true This high-sensitivity tool is excluded from this conversation by the high-sensitivity tool exposure policy (it is hidden from the tool list and search for ordinary, Space and coding-Agent conversations). It cannot be called here. The owner can explicitly allow this tool for the role or session in MCP tool visibility; in the main conversation high-sensitivity tools stay folded and remain discoverable.
+  machine_redeploy model_probe launcher_import
+
+outward, mcp: reaches the tool
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear repositories_list repository_get repository_add view_show view_update view_get page
+
+outward, mcp: true This high-sensitivity tool is excluded from this conversation by the high-sensitivity tool exposure policy (it is hidden from the tool list and search for ordinary, Space and coding-Agent conversations). It cannot be called here. The owner can explicitly allow this tool for the role or session in MCP tool visibility; in the main conversation high-sensitivity tools stay folded and remain discoverable.
+  machine_redeploy model_probe launcher_import
+
+unknown, run: true 没能核实这段对话的来源，这次没有执行工具。请稍后再试。
+  schedule_followup schedule_routine
+
+unknown, run: reaches the tool
+  schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get
+
+unknown, run: true <tool> routine identity is unavailable
+  page
+
+unknown, tool: true This conversation's source could not be verified, so the tool was not run. Try again in a moment.
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+unknown, mcp: true This conversation's source could not be verified, so the tool was not run. Try again in a moment.
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+unknown+policy, run: true 没能核实这段对话的来源，这次没有执行工具。请稍后再试。
+  schedule_followup schedule_routine
+
+unknown+policy, run: reaches the tool
+  schedule_state_set schedule_run_quiet list_followups machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get
+
+unknown+policy, run: true The current organization policy requires this conversation to stay read-only: it cannot change its own scheduled task. Write the finding into the matching leader's requirement-pool file instead.
+  delete_routine cancel_followup
+
+unknown+policy, run: true <tool> routine identity is unavailable
+  page
+
+unknown+policy, tool: true This conversation's source could not be verified, so the tool was not run. Try again in a moment.
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+unknown+policy, mcp: true This conversation's source could not be verified, so the tool was not run. Try again in a moment.
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+policy+meeting, run: true The current organization policy requires this conversation to stay read-only: it cannot change its own scheduled task. Write the finding into the matching leader's requirement-pool file instead.
+  schedule_followup schedule_routine delete_routine cancel_followup
+
+policy+meeting, run: reaches the tool
+  schedule_state_set schedule_run_quiet list_followups machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+policy+meeting, tool: true <tool> is not available in this turn: it answers lines from a meeting, which are other people's words. Only reading tools work here; doing anything else needs the user's own message.
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine cancel_followup model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear repositories_list repository_get repository_add view_show view_update view_get page
+
+policy+meeting, tool: reaches the tool
+  list_followups machines_list
+
+policy+meeting, tool: true This high-sensitivity tool is excluded from this conversation by the high-sensitivity tool exposure policy (it is hidden from the tool list and search for ordinary, Space and coding-Agent conversations). It cannot be called here. The owner can explicitly allow this tool for the role or session in MCP tool visibility; in the main conversation high-sensitivity tools stay folded and remain discoverable.
+  machine_redeploy model_probe launcher_import
+
+policy+meeting, mcp: true <tool> is not available in this turn: it answers lines from a meeting, which are other people's words. Only reading tools work here; doing anything else needs the user's own message.
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine cancel_followup machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+policy+meeting, mcp: reaches the tool
+  list_followups machines_list
+
+inbox+meeting, run: reaches the tool
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+inbox+meeting, tool: true Inbox conversations cannot call <tool> directly because it may send, interrupt, delegate, or change external state. Use inbox_suggest; the owner-confirmed action will run separately.
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine cancel_followup model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear repository_add view_show view_update page
+
+inbox+meeting, tool: true Inbox read policy is temporarily unavailable; no source or other tool read was performed.
+  list_followups machines_list model_profiles_list model_profile_get repositories_list repository_get view_get
+
+inbox+meeting, tool: true This high-sensitivity tool is excluded from this conversation by the high-sensitivity tool exposure policy (it is hidden from the tool list and search for ordinary, Space and coding-Agent conversations). It cannot be called here. The owner can explicitly allow this tool for the role or session in MCP tool visibility; in the main conversation high-sensitivity tools stay folded and remain discoverable.
+  machine_redeploy model_probe launcher_import
+
+inbox+meeting, mcp: true <tool> is not available in this turn: it answers lines from a meeting, which are other people's words. Only reading tools work here; doing anything else needs the user's own message.
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine cancel_followup machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+inbox+meeting, mcp: true Inbox read policy is temporarily unavailable; no source or other tool read was performed.
+  list_followups machines_list
+
+hidden+inbox, run: reaches the tool
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+hidden+inbox, tool: true This tool is unavailable in this conversation.
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+hidden+inbox, mcp: true Inbox conversations cannot call <tool> directly because it may send, interrupt, delegate, or change external state. Use inbox_suggest; the owner-confirmed action will run separately.
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine cancel_followup machine_redeploy model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repository_add view_show view_update page
+
+hidden+inbox, mcp: true Inbox read policy is temporarily unavailable; no source or other tool read was performed.
+  list_followups machines_list model_profiles_list model_profile_get repositories_list repository_get view_get
+
+deleted+hidden, run: reaches the tool
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+deleted+hidden, tool: true Conversation deleted
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page
+
+deleted+hidden, mcp: true Conversation deleted
+  schedule_followup schedule_routine schedule_state_set schedule_run_quiet delete_routine list_followups cancel_followup machines_list machine_redeploy model_profiles_list model_profile_get model_profile_switch model_profile_rollback model_profile_capture model_profile_deactivate model_profile_clear model_probe launcher_import repositories_list repository_get repository_add view_show view_update view_get page

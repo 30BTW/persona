@@ -299,7 +299,7 @@ func TestMachineResourcesUnlistedSessionsReturnNull(t *testing.T) {
 		}
 	}
 
-	text, err := s.toolMachinesList(context.Background())
+	text, err := s.runTool(context.Background(), "", "", "machines_list", json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestMachineResourcesScopedTokenExcludesSpaceSessions(t *testing.T) {
 	}
 
 	_, fullRow := fetch(roleFull)
-	text, err := s.toolMachinesList(context.Background())
+	text, err := s.runTool(context.Background(), "", "", "machines_list", json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -478,7 +478,7 @@ func TestMachineResourcesNetworkRates(t *testing.T) {
 		summaryByID[row["id"].(string)] = row
 	}
 
-	text, err := s.toolMachinesList(context.Background())
+	text, err := s.runTool(context.Background(), "", "", "machines_list", json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}

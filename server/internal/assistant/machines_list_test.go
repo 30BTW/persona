@@ -89,7 +89,7 @@ func TestMachinesListReconnectAndOSFallback(t *testing.T) {
 	node.connected = time.Now().Add(-2 * time.Second)
 	s := newTestService(t, f)
 	s.devs = d
-	text, err := s.toolMachinesList(context.Background())
+	text, err := s.runTool(context.Background(), "", "", "machines_list", json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestMachinesListAmbiguousAndMissing(t *testing.T) {
 	d := &resourceDevs{fleetDevs: newFleetDevs(), machines: map[string]*proto.Machine{"box": {}}, samples: map[string]*proto.MetricSample{"box": {T: time.Now().Unix(), MemTotal: 100, DiskTotal: 100}}}
 	s := newTestService(t, f)
 	s.devs = d
-	text, err := s.toolMachinesList(context.Background())
+	text, err := s.runTool(context.Background(), "", "", "machines_list", json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestMachinesListBatteryAndTemp(t *testing.T) {
 	}
 	s := newTestService(t, f)
 	s.devs = d
-	text, err := s.toolMachinesList(context.Background())
+	text, err := s.runTool(context.Background(), "", "", "machines_list", json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}

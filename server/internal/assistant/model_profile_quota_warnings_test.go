@@ -212,11 +212,11 @@ func TestModelProfileQuotaWarnings(t *testing.T) {
 		t.Errorf("list and 3 drill-downs read usage %d times, want 4", got)
 	}
 
-	got, err := s.toolModelProfile(ctx, "", "main", "model_profiles_list", json.RawMessage(`{}`))
+	got, err := s.runTool(ctx, "", "main", "model_profiles_list", json.RawMessage(`{}`))
 	if err != nil || got != list {
 		t.Errorf("fallback to the configured machine: %s, err=%v", got, err)
 	}
-	got, err = s.toolModelProfile(ctx, "other", "main", "model_profiles_list", json.RawMessage(`{}`))
+	got, err = s.runTool(ctx, "other", "main", "model_profiles_list", json.RawMessage(`{}`))
 	if err != nil || strings.Contains(got, `"quota_warnings"`) {
 		t.Errorf("healthy caller saw the default machine's warnings: %s, err=%v", got, err)
 	}
@@ -318,7 +318,7 @@ func TestModelProfileQuotaWarningsAntigravityFamilies(t *testing.T) {
 			got := profileQuotaToolText(t, s, "model_profile_get", map[string]string{"id": "daily"})
 			requireProfileQuotaWarnings(t, got, `{"coding":[`+tc.want+`]}`)
 			// An empty caller machine must still resolve the configured machine's scoped reading.
-			fallback, err := s.toolModelProfile(t.Context(), "", "main", "model_profile_get", json.RawMessage(`{"id":"daily"}`))
+			fallback, err := s.runTool(t.Context(), "", "main", "model_profile_get", json.RawMessage(`{"id":"daily"}`))
 			if err != nil || fallback != got {
 				t.Errorf("fallback to the configured machine: %s, err=%v", fallback, err)
 			}
