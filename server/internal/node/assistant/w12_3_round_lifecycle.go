@@ -420,12 +420,14 @@ func W123RoundStopAwaited(d W123RoundDeps, id string) bool {
 		return false
 	}
 	p.Lock()
-	defer p.Unlock()
-	if !p.AwaitedLocked() {
-		return false
+	awaited := p.AwaitedLocked()
+	if awaited {
+		p.SetAwaitStoppedLocked(true)
+		p.ForgetTaskInventoryLocked()
 	}
-	p.SetAwaitStoppedLocked(true)
-	p.ForgetTaskInventoryLocked()
-	p.Stop()
-	return true
+	p.Unlock()
+	if awaited {
+		p.Stop() // takes the process lock itself
+	}
+	return awaited
 }
