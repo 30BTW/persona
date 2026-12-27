@@ -267,13 +267,20 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
   draftRef.current = draft;
   routeMachineScopeRef.current = routeMachineScope;
   const prevRouteSigsRef = useRef<Record<string, string>>({});
-  const routeSig = (kind: ExecutionPoolKind, row: RouteRow, scope: string | undefined) =>
-    `${kind}\0${row.mode}\0${row.runtime}\0${row.channel}\0${scope ?? ""}`;
+  const routeSig = (d: PoolDraft, row: RouteRow, scope: string | undefined) => {
+    const membership =
+      d.kind === "node"
+        ? d.memberMode === "explicit"
+          ? `explicit:${[...d.machines].sort().join(",")}`
+          : d.memberMode
+        : "";
+    return `${d.kind}\0${membership}\0${row.mode}\0${row.runtime}\0${row.channel}\0${scope ?? ""}`;
+  };
   const currentRouteSig = (routeKey: string): string | null => {
     const cur = draftRef.current;
     if (!cur) return null;
     const match = cur.routes.find((r) => r.key === routeKey);
-    return match ? routeSig(cur.kind, match, routeMachineScopeRef.current[routeKey]) : null;
+    return match ? routeSig(cur, match, routeMachineScopeRef.current[routeKey]) : null;
   };
   useEffect(() => {
     mountedRef.current = true;
@@ -293,7 +300,7 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
     const nextSigs: Record<string, string> = {};
     if (draft) {
       for (const r of draft.routes) {
-        nextSigs[r.key] = routeSig(draft.kind, r, routeMachineScope[r.key]);
+        nextSigs[r.key] = routeSig(draft, r, routeMachineScope[r.key]);
       }
     }
     const prevSigs = prevRouteSigsRef.current;
@@ -473,7 +480,7 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
   const handleFetchRouteModels = async (routeKey: string, row: RouteRow) => {
     if (fetchingRouteRef.current[routeKey] || !draft) return;
     const epoch = draftEpochRef.current;
-    const expectedSig = routeSig(draft.kind, row, routeMachineScope[routeKey]);
+    const expectedSig = routeSig(draft, row, routeMachineScope[routeKey]);
     const seq = (routeFetchSeqRef.current[routeKey] ?? 0) + 1;
     routeFetchSeqRef.current[routeKey] = seq;
     fetchingRouteRef.current[routeKey] = true;
@@ -671,14 +678,17 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
 
   const handleRollback = async (rev?: number) => {
     if (busyRef.current) return;
+    const epoch = draftEpochRef.current;
     busyRef.current = true;
     setBusy(true);
     try {
       await rollbackExecutionPools(rev);
       if (!mountedRef.current) return;
-      rebaseOnLoad.current = false;
-      setDirty(false);
-      invalidateResolve();
+      if (draftEpochRef.current === epoch) {
+        rebaseOnLoad.current = false;
+        setDirty(false);
+        invalidateResolve();
+      }
       toast(t("execution-pools.pool_rolled_back"));
       reload();
     } catch (e) {

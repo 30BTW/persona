@@ -11,7 +11,23 @@ import { ExecutionPoolsCard } from "./ExecutionPoolsCard";
 import { executionPools } from "./module";
 
 const toast = vi.hoisted(() => vi.fn());
+const storeMachines = vi.hoisted(() => ({
+  value: [] as Array<{ id: string; name: string; online: boolean }>,
+}));
 vi.mock("../../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../../ui/atoms")>()), toast }));
+vi.mock("../../lib/store", async (orig) => {
+  const real = await orig<typeof import("../../lib/store")>();
+  return {
+    ...real,
+    useStore: <T,>(select: (s: ReturnType<typeof real.getState>) => T): T =>
+      select({
+        ...real.getState(),
+        machines: storeMachines.value.length
+          ? (storeMachines.value as ReturnType<typeof real.getState>["machines"])
+          : real.getState().machines,
+      }),
+  };
+});
 vi.mock("../../views/execution/hooks", () => ({
   useExecutionCatalog: () => ({
     catalog: {
@@ -642,5 +658,144 @@ describe("ExecutionPoolsCard", () => {
 
     const nameInput = host.querySelector('input[placeholder="Coding Pool"]') as HTMLInputElement;
     expect(nameInput.value).toBe("Core Tier Edited");
+  });
+
+  it("fences rollback completion so switching pools preserves unsaved edits and in-flight resolve state", async () => {
+    let releaseRollback: ((res: Response) => void) | undefined;
+    let releaseResolve: ((res: Response) => void) | undefined;
+    fetchOverride = (call) => {
+      if (call.method === "POST" && call.url.endsWith("/execution/pools/rollback")) {
+        return new Promise<Response>((resolve) => { releaseRollback = resolve; });
+      }
+      if (call.method === "POST" && call.url.endsWith("/execution/pools/resolve")) {
+        return new Promise<Response>((resolve) => { releaseResolve = resolve; });
+      }
+      return null;
+    };
+
+    await act(async () => { root.render(<ExecutionPoolsCard />); });
+    await flush();
+
+    // Open rollback history and start a rollback while viewing "Claude Local".
+    const undoBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes(t("execution.undo_last")),
+    ) as HTMLButtonElement;
+    await act(async () => { undoBtn.click(); });
+    await flush();
+
+    const rollbackBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.trim() === t("execution.rollback"),
+    ) as HTMLButtonElement;
+    await act(async () => { rollbackBtn.click(); });
+    expect(releaseRollback).toBeDefined();
+
+    // Switch to "Core Tier", edit its draft, and start a routing test while rollback is still in flight.
+    const coreBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Core Tier")) as HTMLButtonElement;
+    await act(async () => { coreBtn.click(); });
+    await flush();
+    await typeName("Core Tier Unsaved");
+
+    const testBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes(t("execution-pools.pool_test_resolve")),
+    ) as HTMLButtonElement;
+    await act(async () => { testBtn.click(); });
+    expect(releaseResolve).toBeDefined();
+
+    // Complete rollback: its reload must not wipe Core Tier's unsaved edits or discard its pending resolve.
+    await act(async () => { releaseRollback?.(json({ ok: true, revision: 4 })); });
+    await flush();
+
+    const nameInput = host.querySelector('input[placeholder="Coding Pool"]') as HTMLInputElement;
+    expect(nameInput.value).toBe("Core Tier Unsaved");
+
+    await act(async () => {
+      releaseResolve?.(json({
+        pool_id: "core",
+        kind: "node",
+        machine: "core-fresh-machine",
+        candidate: 0,
+        of: 1,
+        spec: { runtime: "claude", channel: "gw", model: "fresh-model" },
+        reason: "first",
+        verdict: { spec: { runtime: "claude", model: "fresh-model" }, level: "allowed", recommended: true },
+        active_tasks: 0,
+      }));
+    });
+    await flush();
+    expect(host.textContent).toContain("core-fresh-machine");
+  });
+
+  it("drops stale all-machine native discovery results when explicit pool machine membership changes", async () => {
+    storeMachines.value = [
+      { id: "m1", name: "M1", online: true },
+      { id: "m2", name: "M2", online: true },
+      { id: "m3", name: "M3", online: true },
+    ];
+    try {
+      view.pools[0] = {
+        ...view.pools[0],
+        member_mode: "explicit",
+        machines: ["m1", "m2", "m3"],
+        spec: { runtime: "codex", channel: "native:codex", model: "gpt-5" },
+      };
+
+      const pendingFetches: Array<{ url: string; resolve: (res: Response) => void }> = [];
+      fetchOverride = (call) => {
+        if (call.url.includes("/models") || call.url.includes("/execution/channels/")) {
+          return new Promise<Response>((resolve) => {
+            pendingFetches.push({ url: call.url, resolve });
+          });
+        }
+        return null;
+      };
+
+      await act(async () => { root.render(<ExecutionPoolsCard />); });
+      await flush();
+
+      // Select "All machines" pull scope so the cache key stays codex@__all__ after unchecking m3.
+      const scopeSelect = Array.from(host.querySelectorAll("select")).find((s) =>
+        Array.from(s.options).some((o) => o.value === "__all__"),
+      ) as HTMLSelectElement;
+      expect(scopeSelect).toBeTruthy();
+      await act(async () => {
+        scopeSelect.value = "__all__";
+        scopeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await flush();
+
+      const findFetchBtn = () =>
+        Array.from(host.querySelectorAll("button")).find((b) =>
+          b.textContent?.trim() === t("execution-pools.pool_fetch_models") ||
+          b.textContent?.trim() === t("execution-pools.pool_fetching_models"),
+        ) as HTMLButtonElement;
+
+      await act(async () => { findFetchBtn().click(); });
+      expect(pendingFetches.length).toBeGreaterThan(0);
+      expect(findFetchBtn().disabled).toBe(true);
+
+      // Uncheck M3 while all-machine discovery is still pending (M1 and M2 remain, so scope is still __all__).
+      const m3Checkbox = Array.from(host.querySelectorAll("label")).find((l) =>
+        l.textContent?.trim() === "M3",
+      )?.querySelector('input[type="checkbox"]') as HTMLInputElement;
+      expect(m3Checkbox).toBeTruthy();
+      await act(async () => { m3Checkbox.click(); });
+      await flush();
+      expect(findFetchBtn().disabled).toBe(false);
+
+      // Resolve the obsolete M1+M2+M3 discovery; its stale M3 model must be discarded.
+      await act(async () => {
+        for (const p of pendingFetches) {
+          p.resolve(json({
+            models: [{ id: "stale-m3-model", name: "Stale M3 Model" }],
+            machines: ["m1", "m2", "m3"],
+          }));
+        }
+      });
+      await flush();
+
+      expect(host.textContent).not.toContain("stale-m3-model");
+    } finally {
+      storeMachines.value = [];
+    }
   });
 });
