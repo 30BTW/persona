@@ -1,7 +1,8 @@
 # Lark Inbox text and card presentation
 
-The `open-source-*` captures show the real Inbox detail component with synthetic
-transport and messages after adding the independent source-opening action. The
+The synthetic `open-source-*` captures covered the real Inbox detail component with synthetic
+transport and messages after adding the independent source-opening action (the historical review
+PNGs were removed from the repository under the screenshots-in-PR rule; see #44845). The
 button remains beside AI draft reply. They are component fixture evidence;
 native-client positioning is a separate manual check after local deployment.
 

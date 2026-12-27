@@ -1194,16 +1194,10 @@ Output is allowlisted; arbitrary replies, catalogs and credentials are not print
 smoke is not a production Web-to-hub end-to-end test. Synthetic browser fixture:
 `PORT=25357 python3 scripts/mock/skill_mentions.py`.
 
-Inspected browser captures use only that fictional fixture, not the requester's reference image or account data:
-[light](../web/screenshots/skill-mentions/light-menu.png),
-[dark](../web/screenshots/skill-mentions/dark-menu.png),
-[narrow large-text light](../web/screenshots/skill-mentions/narrow-light-menu.png),
-[narrow large-text dark](../web/screenshots/skill-mentions/narrow-dark-menu.png),
-[selected](../web/screenshots/skill-mentions/narrow-selected.png),
-[loading](../web/screenshots/skill-mentions/narrow-loading.png),
-[unavailable](../web/screenshots/skill-mentions/narrow-error.png), and
-[partial](../web/screenshots/skill-mentions/narrow-light-partial.png).
-These demonstrate rendered interaction, not production connectivity or model execution.
+Inspected browser captures used only that fictional fixture, not the requester's reference image or account data
+(covering light, dark, narrow large-text light/dark, selected, loading, unavailable, and partial states; the historical
+review PNGs were removed from the repository under the screenshots-in-PR rule, #44845).
+These demonstrated rendered interaction, not production connectivity or model execution.
 
 Runtime contracts were checked against the official
 [Codex app-server skills documentation](https://developers.openai.com/codex/app-server/#skills) and

@@ -10,15 +10,16 @@ The plan lives in the conversation's **Needs you** tray; **Edit** opens the
 existing plan editor. The preference is in **Settings → Persona → Starting tasks →
 When dispatching tasks, prefer** (the Settings Assistant group).
 
-| Screen | Light / standard | Dark / standard | Light / large | Dark / large |
-| --- | --- | --- | --- | --- |
-| Plan card, 390 px | [Light](plan-light.png) | [Dark](plan-dark.png) | [Large](plan-light-large.png) | [Large](plan-dark-large.png) |
-| Settings, 390 px | [Light](settings-light.png) | [Dark](settings-dark.png) | [Large](settings-light-large.png) | [Large](settings-dark-large.png) |
+Historical review screenshots were removed from the repository under the
+screenshots-in-PR rule (#44845). The inspected browser captures covered:
+
+- **Plan card, 390 px**: light and dark themes at standard and Large text sizes.
+- **Settings, 390 px**: light and dark themes at standard and Large text sizes.
+- **Desktop editor**: new branch and engine path (light), and existing catalog
+  selection with resolved path (dark, Large text).
 
 The web's largest supported text setting is Large. At 390 px with touch emulation,
 the new controls are 44 px high and the page has no horizontal overflow.
-Desktop editor captures: [new branch and engine path](edit-branch-light.png),
-[existing catalog selection and resolved path](edit-existing-dark-large.png).
 
 ## Reproduce
 
