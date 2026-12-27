@@ -45,11 +45,13 @@ func QueryCodexSkills(stdin io.Writer, stdout io.Reader, cwd string, params map[
 	if err := encoder.Encode(map[string]any{"jsonrpc": "2.0", "method": "initialized"}); err != nil {
 		return err
 	}
-	root := filepath.Join(cwd, ".claude", "skills")
-	if st, err := os.Stat(root); err == nil && st.IsDir() {
-		// Match codexConn.start: Persona supplies the assistant's installed connector/built-in skills here.
-		if err := call(2, "skills/extraRoots/set", map[string]any{"extraRoots": []string{root}}, nil); err != nil {
-			return err
+	if cwd != "" {
+		root := filepath.Join(cwd, ".claude", "skills")
+		if st, err := os.Stat(root); err == nil && st.IsDir() {
+			// Match codexConn.start: Persona supplies the assistant's installed connector/built-in skills here.
+			if err := call(2, "skills/extraRoots/set", map[string]any{"extraRoots": []string{root}}, nil); err != nil {
+				return err
+			}
 		}
 	}
 	return call(3, "skills/list", params, out)
