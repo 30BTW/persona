@@ -15,14 +15,21 @@ vi.hoisted(() => {
   g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 });
 
+const toastMock = vi.hoisted(() => vi.fn());
+vi.mock("../../ui/atoms", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../ui/atoms")>();
+  return { ...actual, toast: toastMock };
+});
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const task: Task = { id: "task-1", title: "Daily summary", prompt: "Summarize the day", repeat: "daily", time: "09:00", enabled: true };
 const run: Run = { id: "run-1", kind: "task", ref_id: task.id, title: "Completed summary", due: "2026-11-05T09:00:00Z", at: "2026-11-05T09:00:00Z", status: "ok" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const failure = () => json({ error: "run history unavailable" }, 500);
-// errorText explains a 5xx and keeps the hub's own text after it (#3728)
-const failedText = /无法加载运行记录：.*run history unavailable/;
+// The page keeps the localized server sentence and drops the trailing HTTP status detail parenthetical.
+const failedText = /无法加载运行记录：.*服务出现异常/;
+const noHttpTail = (text: string) => expect(text).not.toMatch(/HTTP\s*\d{3}/);
 
 let runsReply: () => Response | Promise<Response>;
 let tasksReply: () => Response | Promise<Response>;
@@ -46,6 +53,7 @@ let root: Root;
 beforeEach(() => {
   resetManagerChoice();
   setToken("routine-test");
+  toastMock.mockClear();
   calls = [];
   callHeaders = [];
   notificationsReply = undefined;
@@ -200,6 +208,7 @@ describe("routine run history loading", () => {
 
     expect(host.textContent).toContain(task.title);
     expect(history().textContent).toMatch(failedText);
+    noHttpTail(history().textContent ?? "");
     expect(history().textContent).not.toContain("加载中");
     expect(history().textContent).not.toContain("暂无运行记录");
     expect(retry()).toBeDefined();
@@ -211,7 +220,8 @@ describe("routine run history loading", () => {
     await render();
 
     expect(host.textContent).toContain("无法加载定时任务");
-    expect(host.textContent).toContain("tasks unavailable");
+    expect(host.textContent).not.toContain("tasks unavailable");
+    expect(host.textContent).not.toMatch(/HTTP\s*\d{3}/);
     expect(history().textContent).toContain(run.title);
     expect(history().textContent).not.toContain("无法加载运行记录");
     expect(retry()).toBeUndefined();
@@ -277,6 +287,103 @@ describe("routine run history loading", () => {
     expect(history().textContent).not.toMatch(failedText);
     expect(retry()).toBeUndefined();
   });
+
+  it("strips the ASCII HTTP tail and request id from run history and keeps Retry busy with the row mounted", async () => {
+    let runsCalls = 0;
+    let resolveRuns!: (response: Response) => void;
+    const pendingRuns = new Promise<Response>((resolve) => { resolveRuns = resolve; });
+    runsReply = () => {
+      runsCalls += 1;
+      if (runsCalls === 1) {
+        return new Response(JSON.stringify({ user_message: "Could not read run history" }), {
+          status: 500,
+          headers: { "Content-Type": "application/json", "X-Request-Id": "req-runs-1" },
+        });
+      }
+      return pendingRuns;
+    };
+
+    await render();
+    const alert = () => history().querySelector('[role="alert"]');
+    const firstText = alert()?.textContent ?? "";
+    expect(firstText).toContain("Could not read run history");
+    noHttpTail(firstText);
+    expect(firstText).not.toContain("req-runs-1");
+
+    const retryBtn = retry()!;
+    expect(retryBtn.disabled).toBe(false);
+    await act(async () => retryBtn.click());
+    await flush();
+
+    // The error row stays mounted while the retry is pending: no Loading or empty-state flash.
+    expect(alert()).not.toBeNull();
+    const busyBtn = retry()!;
+    expect(busyBtn.disabled).toBe(true);
+    expect(busyBtn.getAttribute("aria-busy")).toBe("true");
+    expect(history().textContent).not.toContain("加载中");
+    expect(history().textContent).not.toContain("暂无运行记录");
+
+    // A second click cannot start another runs read while the first is in flight.
+    await act(async () => busyBtn.click());
+    expect(calls.filter((path) => path === "/api/v1/assistant/runs")).toHaveLength(2);
+
+    await act(async () => {
+      resolveRuns(json({ runs: [run] }));
+      await Promise.resolve();
+    });
+    await flush();
+
+    expect(alert()).toBeNull();
+    expect(history().textContent).toContain(run.title);
+  });
+
+  it("keeps the tasks error banner mounted and disables the header refresh while a slow reload runs", async () => {
+    let tasksCalls = 0;
+    let resolveTasks!: (response: Response) => void;
+    const pendingTasks = new Promise<Response>((resolve) => { resolveTasks = resolve; });
+    tasksReply = () => {
+      tasksCalls += 1;
+      if (tasksCalls === 1) {
+        return new Response(JSON.stringify({ user_message: "Could not read the schedule" }), {
+          status: 500,
+          headers: { "Content-Type": "application/json", "X-Request-Id": "req-tasks-1" },
+        });
+      }
+      return pendingTasks;
+    };
+    runsReply = () => json({ runs: [] });
+
+    await render();
+    const tasksTitle = () => [...host.querySelectorAll("p")].find((p) => p.textContent === "无法加载定时任务");
+    const bannerText = tasksTitle()?.parentElement?.textContent ?? "";
+    expect(bannerText).toContain("Could not read the schedule");
+    noHttpTail(bannerText);
+    expect(bannerText).not.toContain("req-tasks-1");
+
+    const refreshBtn = () => host.querySelector<HTMLButtonElement>('button[aria-label="刷新"]')!;
+    expect(refreshBtn().disabled).toBe(false);
+
+    await act(async () => refreshBtn().click());
+    await flush();
+
+    // The error banner stays mounted and the page never falls back to the first-screen Loading state.
+    expect(host.textContent).toContain("无法加载定时任务");
+    expect(host.textContent).not.toContain("加载中");
+    expect(refreshBtn().disabled).toBe(true);
+
+    await act(async () => refreshBtn().click());
+    expect(calls.filter((path) => path === "/api/v1/assistant/tasks")).toHaveLength(2);
+
+    await act(async () => {
+      resolveTasks(json({ tasks: [task] }));
+      await Promise.resolve();
+    });
+    await flush();
+
+    expect(host.textContent).toContain(task.title);
+    expect(host.textContent).not.toContain("无法加载定时任务");
+    expect(refreshBtn().disabled).toBe(false);
+  });
 });
 
 it.each([
@@ -325,7 +432,9 @@ it("pauses a routine without changing its saved selections or execution settings
   down = true;
   await render();
   expect(host.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("false");
-  expect(host.textContent).toContain("hub unreachable");
+  expect(host.textContent).toContain("服务未能完成此次请求");
+  expect(host.textContent).not.toContain("hub unreachable");
+  expect(host.textContent).not.toMatch(/HTTP\s*\d{3}/);
 });
 
 describe("a change the hub refuses while the list cannot be read again", () => {
@@ -975,5 +1084,50 @@ describe("skipping one scheduled occurrence", () => {
     } finally {
       getState().assistant = prevAssistant;
     }
+  });
+});
+
+describe("running a routine now reports failures in plain language", () => {
+  const openRunMenu = async () => {
+    const row = rowOf(task.title)!;
+    await act(async () => row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })));
+    const runItem = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((el) =>
+      el.textContent?.includes("立即运行"),
+    );
+    expect(runItem).toBeDefined();
+    await act(async () => runItem!.click());
+    await flush();
+  };
+
+  it("keeps the hub's own sentence on a 409 already-running refusal", async () => {
+    tasksReply = () => json({ tasks: [task] });
+    runsReply = () => json({ runs: [] });
+    taskRunReply = () => json({ error: "This routine is already running" }, 409);
+    await render();
+    await openRunMenu();
+
+    expect(toastMock).toHaveBeenCalledTimes(1);
+    const [message, tone] = toastMock.mock.calls[0] as [string, string];
+    expect(tone).toBe("error");
+    expect(message).toContain("This routine is already running");
+    expect(message).not.toMatch(/HTTP\s*\d{3}/);
+  });
+
+  it("strips the HTTP tail from a 5xx run-now failure", async () => {
+    tasksReply = () => json({ tasks: [task] });
+    runsReply = () => json({ runs: [] });
+    taskRunReply = () =>
+      new Response(JSON.stringify({ user_message: "Could not start the run" }), {
+        status: 500,
+        headers: { "Content-Type": "application/json", "X-Request-Id": "req-run-1" },
+      });
+    await render();
+    await openRunMenu();
+
+    expect(toastMock).toHaveBeenCalledTimes(1);
+    const [message] = toastMock.mock.calls[0] as [string];
+    expect(message).toContain("Could not start the run");
+    expect(message).not.toMatch(/HTTP\s*\d{3}/);
+    expect(message).not.toContain("req-run-1");
   });
 });

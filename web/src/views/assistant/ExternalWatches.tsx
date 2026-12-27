@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { recordPlacementUse, type UIPlacementUsageSurface } from "../../lib/ui-placement-activation";
-import { api, ApiError, enc, errorText } from "../../lib/api";
+import { api, ApiError, enc } from "../../lib/api";
 import { listViewCache } from "../../lib/list-view-cache";
 import { defaultKnown, messageManager, sameManager } from "../../lib/manager-choice";
 import { isResumed } from "../../lib/reconnect";
@@ -27,6 +27,7 @@ import { NARROW, useMedia } from "../../ui/media-query";
 import { Pill } from "../settings/SettingsParts";
 import { IconTile, SectionTitle } from "./parts";
 import { projectSchedulesAutomationToolbar, SCHEDULES_REMOVE_WATCH } from "./schedules-automation-placements";
+import { plainErrorText } from "../settings-v2/plain-error-text";
 
 interface WatchesSnapshot {
   watches: ExternalWatchView[];
@@ -82,6 +83,8 @@ export function ExternalWatchesSection({
   const [snapshot, setSnapshot] = useState<WatchesSnapshot | null>(() => (cacheAllowed ? watchViews.read(viewKey) : undefined) ?? null);
   const [unsupported, setUnsupported] = useState(false);
   const [error, setError] = useState("");
+  const [retrying, setRetrying] = useState(false);
+  const userLoads = useRef(0);
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
   const [deleting, setDeleting] = useState<{ watch: ExternalWatchView; surface: UIPlacementUsageSurface; busy: boolean; error: string } | null>(null);
   const [watchMenu, setWatchMenu] = useState<{ watch: ExternalWatchView; anchor: HTMLElement } | null>(null);
@@ -94,10 +97,18 @@ export function ExternalWatchesSection({
   );
   const seq = useRef(0);
 
-  const load = useCallback(() => {
+  const load = useCallback((options?: { user?: boolean }) => {
     if (!current()) return;
+    // Only an explicit Retry click owns the busy control; background reloads keep the button usable so a newer
+    // read can supersede an in-flight one under the existing sequence fence.
+    const user = options?.user === true;
+    if (user) {
+      if (userLoads.current > 0) return;
+      userLoads.current += 1;
+      setRetrying(true);
+    }
     const mine = ++seq.current;
-    void api<ExternalWatchListResponse>("/assistant/watches", readOptions).then(
+    const request = api<ExternalWatchListResponse>("/assistant/watches", readOptions).then(
       (reply) => {
         if (mine !== seq.current || !current()) return;
         const watches = Array.isArray(reply.watches) ? reply.watches : [];
@@ -114,9 +125,16 @@ export function ExternalWatchesSection({
           setError("");
           return;
         }
-        setError(errorText(err));
+        setError(plainErrorText(err));
       },
     );
+    if (user) {
+      void request.finally(() => {
+        userLoads.current -= 1;
+        if (current()) setRetrying(false);
+      });
+    }
+    return request;
   }, [cacheAllowed, current, readOptions, viewKey]);
 
   useEffect(() => {
@@ -186,7 +204,7 @@ export function ExternalWatchesSection({
       if (err instanceof ApiError && err.status === 409 && err.code === "watch_already_completed") {
         toast(t("assistant-watches.already_completed"), "error");
       } else {
-        toast(errorText(err), "error");
+        toast(plainErrorText(err), "error");
       }
       void load();
     } finally {
@@ -217,7 +235,7 @@ export function ExternalWatchesSection({
       toast(t("assistant-watches.deleted", { title: target.title }), "ok");
     } catch (err) {
       if (!current()) return;
-      setDeleting({ watch: target, surface, busy: false, error: errorText(err) });
+      setDeleting({ watch: target, surface, busy: false, error: plainErrorText(err) });
     }
   };
 
@@ -257,7 +275,13 @@ export function ExternalWatchesSection({
             {t("assistant-watches.load_failed", { error })}
           </p>
           {/* retries failed external watches load */}
-          <Button tone="secondary" icon="retry" onClick={() => void load()}>
+          <Button
+            tone="secondary"
+            icon="retry"
+            busy={retrying}
+            disabled={retrying}
+            onClick={() => void load({ user: true })}
+          >
             {t("assistant-watches.retry")}
           </Button>
         </div>

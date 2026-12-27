@@ -103,6 +103,7 @@ const fixtureWatches = (): ExternalWatchView[] => [
 
 let watches: ExternalWatchView[];
 let watchesStatus: number;
+let watchesGetReply: (() => Response | Promise<Response>) | undefined;
 let pauseReply: ((id: string) => Response) | undefined;
 let resumeReply: ((id: string) => Response) | undefined;
 let deleteReply: ((id: string) => Response) | undefined;
@@ -127,6 +128,7 @@ beforeEach(async () => {
   setToken("watches-test-token");
   watches = fixtureWatches();
   watchesStatus = 200;
+  watchesGetReply = undefined;
   pauseReply = undefined;
   resumeReply = undefined;
   deleteReply = undefined;
@@ -141,6 +143,7 @@ beforeEach(async () => {
     if (path === "/api/v1/assistant/tasks") return Promise.resolve(json({ tasks: [] }));
     if (path === "/api/v1/assistant/runs") return Promise.resolve(json({ runs: [] }));
     if (path === "/api/v1/assistant/watches" && method === "GET") {
+      if (watchesGetReply) return Promise.resolve(watchesGetReply());
       if (watchesStatus !== 200) return Promise.resolve(json({ error: "watches error" }, watchesStatus));
       const counts = {
         active: watches.filter((w) => w.status === "active").length,
@@ -329,7 +332,10 @@ describe("ExternalWatchesSection in Routines", () => {
     watchesStatus = 500;
     root = createRoot(host);
     await render();
-    expect(watchSection()!.querySelector('[role="alert"]')?.textContent).toContain("watches error");
+    const alertText = watchSection()!.querySelector('[role="alert"]')?.textContent ?? "";
+    expect(alertText).toContain("Couldn't load watches");
+    expect(alertText).not.toContain("watches error");
+    expect(alertText).not.toMatch(/HTTP\s*\d{3}/);
     watchesStatus = 200;
     const retryBtn = [...watchSection()!.querySelectorAll<HTMLButtonElement>("button")].find(
       (b) => b.textContent?.trim() === t("assistant-watches.retry"),
@@ -338,6 +344,68 @@ describe("ExternalWatchesSection in Routines", () => {
     await act(async () => retryBtn!.click());
     await flush();
     expect(watchSection()!.textContent).toContain("Alice emails");
+  });
+
+  it("strips the ASCII HTTP status and request id tail and keeps Retry busy while pending", async () => {
+    let watchCalls = 0;
+    let resolveRetry!: (response: Response) => void;
+    const retryPending = new Promise<Response>((resolve) => {
+      resolveRetry = resolve;
+    });
+    watchesGetReply = () => {
+      watchCalls += 1;
+      if (watchCalls === 1) {
+        return new Response(JSON.stringify({ user_message: "Could not read the watches" }), {
+          status: 500,
+          headers: { "Content-Type": "application/json", "X-Request-Id": "req-watch-1" },
+        });
+      }
+      return retryPending;
+    };
+
+    await render();
+    const alert = () => watchSection()?.querySelector('[role="alert"]');
+    const firstText = alert()?.textContent ?? "";
+    expect(firstText).toContain("Could not read the watches");
+    expect(firstText).not.toMatch(/HTTP\s*\d{3}/);
+    expect(firstText).not.toContain("req-watch-1");
+
+    const retryBtn = () =>
+      [...watchSection()!.querySelectorAll<HTMLButtonElement>("button")].find(
+        (b) => b.textContent?.trim() === t("assistant-watches.retry"),
+      )!;
+    expect(retryBtn().disabled).toBe(false);
+
+    await act(async () => retryBtn().click());
+    await flush();
+
+    // The error row stays mounted and the button reports busy/disabled during the slow retry.
+    expect(alert()).not.toBeNull();
+    const busyBtn = retryBtn();
+    expect(busyBtn.disabled).toBe(true);
+    expect(busyBtn.getAttribute("aria-busy")).toBe("true");
+
+    // A second click cannot start another read while the first is in flight.
+    await act(async () => busyBtn.click());
+    expect(requests.filter((r) => r.method === "GET" && r.path === "/api/v1/assistant/watches")).toHaveLength(2);
+
+    await act(async () => {
+      resolveRetry(json({ watches: fixtureWatches(), counts: { active: 3, paused: 0, completed: 0, total: 3 } }));
+      await Promise.resolve();
+    });
+    await flush();
+
+    expect(alert()).toBeNull();
+    expect(watchSection()!.textContent).toContain("Alice emails");
+  });
+
+  it("strips the full-width HTTP status tail in zh-Hans", async () => {
+    await initI18n("zh-Hans");
+    watchesStatus = 500;
+    await render();
+    const text = watchSection()!.querySelector('[role="alert"]')?.textContent ?? "";
+    expect(text).toContain("服务出现异常");
+    expect(text).not.toMatch(/HTTP\s*\d{3}/);
   });
 
   it("reloads live on assistant_watches events for the shown manager only", async () => {

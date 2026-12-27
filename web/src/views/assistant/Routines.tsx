@@ -4,7 +4,7 @@
 // of runs beside them. A row opens the editor; "New" starts from a template or blank.
 import { Chip } from "../inbox/InboxParts";
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { api, ApiError, credentialOwner, enc, errorText, getToken, subscribeCredentialOwner } from "../../lib/api";
+import { api, ApiError, credentialOwner, enc, getToken, subscribeCredentialOwner } from "../../lib/api";
 import { listViewCache, useListViewKey } from "../../lib/list-view-cache";
 import { conversationPage } from "../../lib/conversation-page";
 import { chosenManager, confirmedDefaultManager, messageManager, onManagerChoice, otherManager, shownManager, stampedHeaders, useChosenManager, useConfirmedDefault } from "../../lib/manager-choice";
@@ -36,6 +36,7 @@ import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
 import { Pill } from "../settings/SettingsParts";
 import { IconTile, SectionTitle, Switch } from "./parts";
 import { Empty } from "./empty";
+import { plainErrorText } from "../settings-v2/plain-error-text";
 import { ROUTINES_HEADER_CLASS, UpcomingRunRowAtom } from "./RoutinesAtoms";
 import { lazyOverlay } from "../LazyOverlay";
 import { ExternalWatchesSection } from "./ExternalWatches";
@@ -176,6 +177,8 @@ function RoutinesPage({
   const toggleExpanded = () => setShowQuietRuns((v) => !v);
   const [error, setError] = useState("");
   const [runsError, setRunsError] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  const userLoads = useRef(0);
   const [editing, setEditing] = useState<Task | null>(null);
   const [scenario, setScenario] = useState<ScenarioDefinition | null>(null);
   const [allRuns, setAllRuns] = useState(false);
@@ -264,12 +267,20 @@ function RoutinesPage({
       setNotificationsGen(gen);
     });
   }, [current, origin.target, readOptions]);
-  const load = useCallback(() => {
+  const load = useCallback((options?: { user?: boolean }) => {
     if (!current()) return;
+    // Only a user-initiated refresh/retry owns the busy control; automatic reloads leave it usable so a newer
+    // read can supersede an in-flight one under the existing seq/runSeq fences.
+    const user = options?.user === true;
+    if (user) {
+      if (userLoads.current > 0) return;
+      userLoads.current += 1;
+      setRefreshing(true);
+    }
     const gen = ++loadGen.current;
     const mine = ++seq.current;
     const runRead = ++runSeq.current;
-    void api<{ tasks: Task[] }>("/assistant/tasks", readOptions).then((reply) => {
+    const tasksRead = api<{ tasks: Task[] }>("/assistant/tasks", readOptions).then((reply) => {
       if (mine !== seq.current || !current()) return;
       const nextTasks = reply.tasks ?? [];
       pageTaskIdsRef.current = new Set(nextTasks.filter((row) => Boolean(row.page_id)).map((row) => row.id));
@@ -279,9 +290,9 @@ function RoutinesPage({
       setTasks(nextTasks);
       setError("");
     }, (e) => {
-      if (mine === seq.current && current()) setError(errorText(e));
+      if (mine === seq.current && current()) setError(plainErrorText(e));
     });
-    void api<RunHistory>("/assistant/runs", readOptions).then((reply) => {
+    const runsRead = api<RunHistory>("/assistant/runs", readOptions).then((reply) => {
       if (runRead !== runSeq.current || !current()) return;
       const nextRuns = historyRuns(reply);
       if (cacheAllowed) runViews.keep(viewKey, nextRuns);
@@ -307,7 +318,7 @@ function RoutinesPage({
       }
       setRunsGen(gen);
     }, (e) => {
-      if (runRead === runSeq.current && current()) setRunsError(errorText(e));
+      if (runRead === runSeq.current && current()) setRunsError(plainErrorText(e));
     });
     if (detachEnabled) {
       if (readOnlySession) {
@@ -319,6 +330,14 @@ function RoutinesPage({
         fetchNotifications(gen);
       }
     }
+    const read = Promise.all([tasksRead, runsRead]);
+    if (user) {
+      void read.finally(() => {
+        userLoads.current -= 1;
+        if (current()) setRefreshing(false);
+      });
+    }
+    return read;
   }, [cacheAllowed, current, detachEnabled, fetchNotifications, origin.manager, origin.owner, origin.target, readOnlySession, readOptions, viewKey]);
 
   useEffect(() => {
@@ -367,7 +386,7 @@ function RoutinesPage({
       // put the row back first: the reload below fails too when the hub is unreachable, and keeps the list it has.
       // Only while it still shows this change: a newer toggle or load already replaced it otherwise.
       setTasks((list) => list?.map((x) => (x === next ? task : x)) ?? list);
-      toast(errorText(e), "error");
+      toast(plainErrorText(e), "error");
       void load();
     }
   };
@@ -393,7 +412,7 @@ function RoutinesPage({
       openRunChat(r.session_id, r.machine_id);
     } catch (e) {
       if (!current()) return;
-      toast(e instanceof ApiError && e.status === 409 ? e.message || t("assistant-taskeditor.still_running") : errorText(e), "error");
+      toast(e instanceof ApiError && e.status === 409 ? e.message || t("assistant-taskeditor.still_running") : plainErrorText(e), "error");
       // the one-off did not run: bring it back, as toggle does, whether or not the reload can read the list
       if (task.repeat === "once") setTasks((list) => (list && !list.some((x) => x.id === task.id) ? [...list, task] : list));
       void load();
@@ -407,7 +426,7 @@ function RoutinesPage({
       toast(t("assistant-taskeditor.deleted", { title: taskTitle(task) }), "ok");
       deleted(task);
     } catch (e) {
-      if (current()) toast(errorText(e), "error");
+      if (current()) toast(plainErrorText(e), "error");
     }
   };
   const changeSkip = async (task: Task, selected: SkipNextTarget) => {
@@ -440,7 +459,7 @@ function RoutinesPage({
       if (!current()) return;
       setSkipError(failure instanceof ApiError && failure.status === 409
         ? t("assistant-routines.skip_conflict")
-        : t("assistant-routines.skip_failed", { error: errorText(failure) }));
+        : t("assistant-routines.skip_failed", { error: plainErrorText(failure) }));
       void load();
     } finally {
       changingSkip.current = false;
@@ -563,7 +582,12 @@ function RoutinesPage({
         {rpgIcons && <rpgIcons.RpgRoleIcon role="courier" size={24} decorative />}
         <h1 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-ink">{t("assistant-routines.title")}</h1>
         {/* host-owned page refresh control */}
-        <IconButton icon="retry" label={t("assistant-routines.refresh")} onClick={() => { void load(); setWatchRefresh((n) => n + 1); }} />
+        <IconButton
+          icon="retry"
+          label={t("assistant-routines.refresh")}
+          disabled={refreshing}
+          onClick={() => { void load({ user: true }); setWatchRefresh((n) => n + 1); }}
+        />
         {newRoutineVis === "pinned" && (
           <span data-ui-placement={SCHEDULES_NEW_ROUTINE} className="inline-flex" onClick={menu.open}>
             {/* projected new-routine action */}
@@ -772,7 +796,15 @@ function RoutinesPage({
                 <div className="flex items-center gap-3 rounded-card bg-surface px-4 py-3 shadow-card">
                   <p role="alert" className="min-w-0 flex-1 text-[12.5px] break-words text-red">{t("assistant-routines.runs_load_failed", { error: runsError })}</p>
                   {/* retries failed routine run history load */}
-                  <Button tone="secondary" icon="retry" onClick={() => void load()}>{t("settings-channels.retry")}</Button>
+                  <Button
+                    tone="secondary"
+                    icon="retry"
+                    busy={refreshing}
+                    disabled={refreshing}
+                    onClick={() => void load({ user: true })}
+                  >
+                    {t("settings-channels.retry")}
+                  </Button>
                 </div>
               )}
               {runs === null && !runsError && (
