@@ -17,6 +17,7 @@ vi.mock("./CodeEditor", async () => {
 import { setToken } from "../../../lib/api";
 import { t } from "../../../i18n";
 import type { FileContent } from "../../../lib/files";
+import { Toasts } from "../../../ui/atoms";
 import { copyName, editProblem, editText, FileEdit, fileText, MAX_EDIT_BYTES, sha256Hex } from "./FileEdit";
 
 // Editing a text file on the web (#5829): what can be edited, line endings kept, the save over the version opened only,
@@ -214,6 +215,78 @@ describe("FileEdit", () => {
       expect(outerKeyDown).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener("keydown", outerKeyDown);
+    }
+  });
+
+  it("fences rapid double-save before React re-renders so only one write request is sent", async () => {
+    let resolveWrite!: (r: Response) => void;
+    const requests: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push(JSON.parse(String(init?.body ?? "{}")));
+      return new Promise<Response>((resolve) => { resolveWrite = resolve; });
+    }));
+    await type("double save\n");
+    const saveBtn = button(t("files-editor.save"))!;
+    // Trigger two synchronous clicks before React commits saving=true.
+    act(() => {
+      saveBtn.click();
+      saveBtn.click();
+    });
+    await appears(() => requests.length >= 1);
+    await flush();
+    expect(requests).toHaveLength(1);
+    resolveWrite(Response.json({ path: "/w/a.txt", size: 12, revision: "r2" }));
+    await appears(() => done.length === 1);
+    expect(done).toEqual([true]);
+  });
+
+  it("reports a save_failed toast when saveCopy exhausts all 2..99 copy slots", async () => {
+    const toastHost = document.createElement("div");
+    document.body.append(toastHost);
+    const toastRoot = createRoot(toastHost);
+    await act(async () => { toastRoot.render(<Toasts />); });
+    try {
+      let writes = 0;
+      vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        writes++;
+        if (writes === 1) return Response.json({ error: "changed", code: "file_changed" }, { status: 409 });
+        return Response.json({ error: "already exists", code: "exists", name: body.path }, { status: 409 });
+      }));
+      await type("copy exhausted\n");
+      await click(t("files-editor.save"));
+      await appears(() => document.body.textContent?.includes(t("files-editor.changed_title", { name: "a.txt" })));
+      await click(t("files-editor.save_copy"));
+      await appears(() => writes === 99);
+      await flush();
+      expect(done).toEqual([]);
+      expect(document.body.querySelector('[aria-live="polite"]')?.textContent).toContain(t("files-editor.save_failed", { error: "" }).slice(0, 8));
+    } finally {
+      act(() => toastRoot.unmount());
+      toastHost.remove();
+    }
+  });
+
+  it("suppresses onDone and toasts if unmounted while save is in flight", async () => {
+    const toastHost = document.createElement("div");
+    document.body.append(toastHost);
+    const toastRoot = createRoot(toastHost);
+    await act(async () => { toastRoot.render(<Toasts />); });
+    try {
+      let resolveWrite!: (r: Response) => void;
+      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { resolveWrite = resolve; })));
+      await type("unmount mid save\n");
+      await act(async () => { button(t("files-editor.save"))!.click(); });
+      await appears(() => typeof resolveWrite === "function");
+      const toastTextBefore = document.body.querySelector('[aria-live="polite"]')?.textContent ?? "";
+      act(() => { root.unmount(); });
+      resolveWrite(Response.json({ path: "/w/a.txt", size: 17, revision: "r2" }));
+      await flush();
+      expect(done).toEqual([]);
+      expect(document.body.querySelector('[aria-live="polite"]')?.textContent ?? "").toBe(toastTextBefore);
+    } finally {
+      act(() => toastRoot.unmount());
+      toastHost.remove();
     }
   });
 });
