@@ -4,6 +4,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -121,6 +122,20 @@ func (p *Publication) Archived(machine string, row proto.Session) bool {
 		}
 	}
 	return row.Archived
+}
+
+// ArchivedSince reports that the ledger holds machine's session archived by a record written at or after asked:
+// what the session asked before it was archived went with it, and what it asks afterwards is new activity. A
+// ledger that was not read yet reports nothing.
+func (p *Publication) ArchivedSince(machine, session string, asked time.Time) bool {
+	if records := p.Load(); records != nil {
+		defer p.Read()()
+		row := proto.Session{SessionID: session}
+		if rec, ok := RowRecord(machine, &row, *records, nil); ok {
+			return rec.Archived && !rec.ChangedAt.Before(asked)
+		}
+	}
+	return false
 }
 
 // TailKeys are the keys of machine's records that are not among listed (MarkSessions's newline-joined keys), sorted:

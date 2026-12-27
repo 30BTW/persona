@@ -803,6 +803,22 @@ Codex has no terminal hook that can answer on its behalf ("Research" below), so 
   the call is rejected (error output), and the model immediately retries. The rejected call has no item. Creating cards from `function_call` used to leave an unanswerable card forever (observed 2026-11-02).
 - Cards disappear when answered on the computer (reply envelope, or any other user message: 0.153 has no question panel, so users type answers directly), the turn is interrupted (`turn_aborted`), or the Agent exits.
   Do not restore async questions older than 12 hours (node restart rereads rollout).
+- **When the session is over** (#44834): the node lists native questions only for Codex terminals that run, so after the Agent exits
+  its listing just leaves the question out, as a partial inventory does. The manager ends the card itself, withdrawn with no answer kept,
+  on positive evidence only: the archive ledger holds the session archived since the question was asked (by the owner, or by a finished
+  task's cleanup), or the node's latest listing leaves the question out and its session list shows the session as ended. Each of these
+  alone keeps the card: a listing that leaves the question out, an unreadable rollout, a session missing from the session list, an
+  offline node. A question an archived session asks after the archive is new activity and stays too.
+  An answer whose delivery attempt is at the node is left to that attempt: a confirmed answer settles the card by its receipt, any other
+  result ends the card once the attempt is back. A queued answer that was not sent is dropped. When the end cannot be saved the card
+  stays, and the manager tries again on the next listing, session list, archive change, delivery attempt or periodic pass (30 s); while
+  such a card can still be answered and its session is listed, the archive ledger's own rule restores the session, as for any card.
+  The ended occurrence stays ended: listing it again, reconnecting the node, restarting the manager, restoring the archive or resuming
+  the session does not bring the card back. The question can still be answered in Codex, and a later question is a new card.
+  After a manager restart the stored cards of archived sessions end the first time the manager looks at them, within 30 s and also
+  while their computer is offline; the card of a session that exited without being archived ends once its node sends a listing again. Code: `assistant/codexq/departed.go`, `assistant/fleet_ix_codex.go`
+  (`endDepartedCodexQuestions`), `assistant/archiveread/projection.go` (`ArchivedSince`). Tests: `assistant/codexq/departed_test.go`,
+  `assistant/codexq/codexqtest/session_over.go` (fixed cases and generated state sequences, run by `assistant/fleet_ix_codex_delivery_test.go`).
 - A normal turn completion leaves an async question available for a later reply. It withdraws any remaining blocking
   rollout question from that turn. Persona can skip a native async question with a timestamp from the source.
   The manager records the skip for the machine, session, call and timestamp, even if a later scan changes the

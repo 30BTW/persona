@@ -11,10 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-var (
-	codexAnswerTimeout = time.Minute
-	codexAskedAgain    = time.Minute
-)
+var codexAnswerTimeout, codexAskedAgain = time.Minute, time.Minute
 
 const codexAnnouncedFor = 24 * time.Hour
 
@@ -56,16 +53,14 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 		existing = append(existing, codexq.NewExistingCard(id, pd.displayInteraction(), pd.codex, pd.answerIntent, pd.answerDelivery, pd.nativeSourceUnknown, pd.nativeTerminalOnly))
 	}
 	diff := codexq.ReconcileExisting(machine, p.NativeEvidence, p.Facts, existing, listed, sameDurableApprovalOccurrence)
-	var changed []*pending
+	var changed, gone, screens []*pending
 	diff.EachSkipChange(func(id string, canSkip bool) {
 		m[id].nativeCanSkip = canSkip
 		changed = append(changed, m[id])
 	})
-	var completed []nativeQuestionOutcome
-	diff.EachCompleted(func(id string, out codexq.Outcome) {
-		completed = append(completed, nativeQuestionOutcome{p: m[id], Outcome: out})
-	})
-	var gone, screens []*pending
+	completed := map[*pending]codexq.Outcome{}
+	diff.EachCompleted(func(id string, out codexq.Outcome) { completed[m[id]] = out })
+	diff.EachListing(func(id string, unlisted bool) { m[id].nativeUnlisted = unlisted })
 	diff.EachChanged(func(id string, sourceUnknown, terminalOnly, setTerminal bool) {
 		pd := m[id]
 		if setTerminal {
@@ -74,7 +69,8 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 		pd.nativeSourceUnknown = sourceUnknown
 		changed = append(changed, pd)
 	})
-	diff.EachRecheck(func(id string) { codexq.Recheck(m[id].answerRecheck) })
+	var rechecks []chan<- struct{} // woken after the cards of a session that is over ended: their workers send nothing
+	diff.EachRecheck(func(id string) { rechecks = append(rechecks, m[id].answerRecheck) })
 	for _, id := range diff.Gone() {
 		gone = append(gone, m[id])
 		delete(m, id)
@@ -104,9 +100,11 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 	quiet, announced, ended := codexq.TrackAnnounced(time.Now(), codexAnnouncedFor, codexAskedAgain, s.fleet.codexAnnounced, s.fleet.codexEnded, s.fleet.codexAnswered, diff, added, recs, sameDurableApprovalOccurrence)
 	s.fleet.codexAnnounced, s.fleet.codexEnded = announced, ended
 	s.fleet.mu.Unlock()
-	for _, out := range completed {
-		s.settleNativeQuestion(out)
+	for p, out := range completed {
+		s.settleNativeQuestion(p, out)
 	}
+	s.endDepartedCodexQuestions(machine)
+	codexq.Recheck(rechecks...)
 	for _, pd := range changed {
 		s.showCodexAnswer(pd)
 	}
@@ -120,17 +118,21 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 		}
 		s.finished(old)
 	}
-	codexq.PublishAdded(added, quiet, codexPublisher{s})
+	codexq.PublishAdded(added, quiet, s.record, func(ix proto.Interaction) { s.tellApps(ix) }, s.show, func(ix proto.Interaction) { go s.larkModule().AskBack(ix) }, s.announce)
 }
 
-// codexPublisher puts the cards a codex.interactions list added on the apps and the channels (codexq.PublishHooks).
-type codexPublisher struct{ s *Service }
-
-func (c codexPublisher) Record(ix proto.Interaction)   { c.s.record(ix) }
-func (c codexPublisher) TellApps(ix proto.Interaction) { c.s.tellApps(ix) }
-func (c codexPublisher) Show(ix proto.Interaction)     { c.s.show(ix) }
-func (c codexPublisher) AskBack(ix proto.Interaction)  { go c.s.larkModule().AskBack(ix) }
-func (c codexPublisher) Announce(ix proto.Interaction) { c.s.announce(ix) }
+// endDepartedCodexQuestions ends machine's native Codex questions whose session is over (codexq.Departed), every machine's for "". One whose answer is at the node stays for that attempt's result, and is asked about again after it.
+func (s *Service) endDepartedCodexQuestions(machine string) {
+	over := codexq.Weigh(machine, s.fleet.activeCardViews(), s.agentArchives.snapshot.ArchivedSince, func(ix proto.Interaction) bool {
+		row, listed := s.logicalHistory().NodeSessionNoDB(ix.MachineID, ix.SessionID)
+		return listed && screencard.Ended(row)
+	})
+	for _, p := range s.fleet.takeMatchingCards(func(p *pending) bool {
+		return over.Ends(&p.ix, p.nativeUnlisted) && s.endNativeLocked(p, codexq.SessionOver())
+	}) {
+		s.finished(p)
+	}
+}
 
 func hasOwnedNativeCall(m map[string]*pending, ix proto.Interaction) bool {
 	for _, e := range m {

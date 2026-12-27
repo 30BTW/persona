@@ -480,6 +480,7 @@ func (s *Service) sessionsChanged(machine string) {
 		s.syncScreenInteractions(machine, list)
 	}
 	s.syncPlanInteractions(machine)
+	s.endDepartedCodexQuestions(machine)
 }
 
 // publishSessions tells the hub the machine's session list as the apps get it now.

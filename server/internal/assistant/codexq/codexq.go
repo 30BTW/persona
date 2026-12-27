@@ -121,12 +121,14 @@ func ResolveCollisions(
 }
 
 // Outcome is the resolved terminal state of a native Codex question: derived from node rollout facts
-// (EvaluateResult) or from an answer the node confirmed (Settled). The zero Outcome has no status.
+// (EvaluateResult), from an answer the node confirmed (Settled), or from its session being over (SessionOver). The
+// zero Outcome has no status.
 type Outcome struct {
 	status      string
 	by          string
 	res         *proto.Resolution
 	turnAborted bool
+	yields      bool // SessionOver: waits out a delivery attempt that is at the node
 }
 
 // Settled is the outcome of an answer the node confirmed: its end status, who answered, and the answer kept.
@@ -284,6 +286,9 @@ type DeliveryHooks interface {
 	MarkFailure(ctx context.Context, code string)
 	// Finish ends the card with the answer, who gave it, and the failure code ("" once delivered).
 	Finish(r proto.Resolution, by, failure string)
+	// Rested is called after each attempt, once the card's slot is free again: an end that waited for the attempt's
+	// result (SessionOver) can be asked for now.
+	Rested()
 }
 
 const (
@@ -310,11 +315,13 @@ func (p *retryPace) next(reason string, changed bool) time.Duration {
 	return p.last
 }
 
-// Recheck tells a waiting delivery to ask its node again now. One pending signal is enough.
-func Recheck(ch chan<- struct{}) {
-	select {
-	case ch <- struct{}{}:
-	default:
+// Recheck tells each waiting delivery to ask its node again now. One pending signal is enough.
+func Recheck(chs ...chan<- struct{}) {
+	for _, ch := range chs {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -344,6 +351,7 @@ func Deliver(ctx context.Context, ix proto.Interaction, r proto.Resolution, by s
 	var pace retryPace
 	for {
 		reason, changed, retry := attempt(ctx, ix, r, by, timeout, slot, params, h)
+		h.Rested()
 		if !retry {
 			return
 		}

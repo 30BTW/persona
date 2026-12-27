@@ -21,12 +21,11 @@ import (
 )
 
 type codexSkipStore struct{ *fleetOver } // a skip check's store (codexSkipBoot): it also keeps a queued answer
-
 func codexSkipBoot(t *testing.T) func(*codexqtest.Node) codexqtest.SkipFleet {
 	st := newFleetMem()
 	return func(node *codexqtest.Node) codexqtest.SkipFleet {
 		ft, _ := bubbleCardFleet(t)
-		fleet := codexqtest.NewSkipFleet(ft.s.fleetHandler(http.NotFoundHandler()), ft.event, ft.s.pendingIx, ft.s.pendingInteractions, st)
+		fleet := codexqtest.NewSkipFleet(ft.s.fleetHandler(http.NotFoundHandler()), ft.event, ft.s.pendingIx, ft.s.pendingInteractions, st, codexqtest.NewManager(ft.sessions, ft.s.noteAgentArchive, ft.s.NodeDetached, ft.s.pendingDisplayInteractions, ft.toldOf, ft.s.expireLoop))
 		ft.s.setStore(func() Store { return codexSkipStore{&fleetOver{fleetMem: st, finishOccurrence: fleet.Finish}} })
 		ft.d.mu.Lock()
 		ft.d.machines["mac"].call = node.Call
@@ -38,7 +37,8 @@ func codexSkipBoot(t *testing.T) func(*codexqtest.Node) codexqtest.SkipFleet {
 func TestSkipNativeCodexQuestionSurvivesRelisting(t *testing.T) {
 	codexqtest.CheckSkipLifecycle(t, codexSkipBoot)
 }
-func TestQueuedCodexQuestionSkip(t *testing.T) { codexqtest.CheckQueuedSkip(t, codexSkipBoot) }
+func TestQueuedCodexQuestionSkip(t *testing.T)      { codexqtest.CheckQueuedSkip(t, codexSkipBoot) }
+func TestCodexQuestionEndsWithSession(t *testing.T) { codexqtest.CheckSessionOver(t, codexSkipBoot) }
 func (n *cardNode) sent() []map[string]any {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -204,7 +204,7 @@ func TestAttributedAnswerDelivery(t *testing.T) {
 						if tc.name == "terminal" {
 							by = db.EndedByTerminal
 						}
-						ft.s.settleNativeQuestion(nativeQuestionOutcome{p, codexq.Settled("resolved", by, &r)})
+						ft.s.settleNativeQuestion(p, codexq.Settled("resolved", by, &r))
 						ft.s.finishCodexAnswer(p, r, db.EndedByAssistant, "")
 					default:
 						if tc.name == "failed" {

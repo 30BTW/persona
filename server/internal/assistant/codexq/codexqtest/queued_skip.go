@@ -91,15 +91,17 @@ type SkipFleet struct {
 	Outcome    func(context.Context, string) (string, *proto.Resolution, error)
 	FailWrites func(error)
 	Finish     FinishFunc
+	Manager    Manager // the rest of the manager, for a session-over check (CheckSessionOver)
 }
 
-// NewSkipFleet is a manager's SkipFleet from its HTTP handler, its node event entry, its pending cards and the
-// store it shares with the other managers of the check.
+// NewSkipFleet is a manager's SkipFleet from its HTTP handler, its node event entry, its pending cards, the store
+// it shares with the other managers of the check, and the rest of the manager (NewManager).
 func NewSkipFleet(h http.Handler, event func(machine, name string, params any) bool, pending func(string) (proto.Interaction, bool),
-	cards func() []proto.Interaction, store SkipStore) SkipFleet {
+	cards func() []proto.Interaction, store SkipStore, manager Manager) SkipFleet {
 	var mu sync.Mutex
 	var failure error
 	return SkipFleet{
+		Manager: manager,
 		Fleet: Fleet{HTTP: h, Pending: pending, Cards: cards,
 			List: func(payload proto.CodexInteractions) { event("mac", "codex.interactions", payload) }},
 		Outcome: store.InteractionOutcome,

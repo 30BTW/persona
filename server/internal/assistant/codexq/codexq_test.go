@@ -212,8 +212,14 @@ type deliveryFuncs struct {
 	LogWaitF     func(reason string)
 	MarkFailureF func(ctx context.Context, code string)
 	FinishF      func(r proto.Resolution, by, failure string)
+	RestedF      func() // nil: nothing waits for the attempts
 }
 
+func (d deliveryFuncs) Rested() {
+	if d.RestedF != nil {
+		d.RestedF()
+	}
+}
 func (d deliveryFuncs) IsCurrent() bool { return d.IsCurrentF() }
 func (d deliveryFuncs) Show()           { d.ShowF() }
 func (d deliveryFuncs) CallNode(ctx context.Context, params map[string]any) error {
