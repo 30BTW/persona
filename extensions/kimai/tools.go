@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,40 +32,34 @@ var actionTools = []tool{
 		InputSchema: map[string]any{"type": "object", "required": []string{"timesheet_id"}, "properties": map[string]any{"timesheet_id": map[string]any{"type": "integer", "minimum": 1}}}},
 }
 
-func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
-	}
-	if dec.More() {
-		return errors.New("invalid arguments: trailing JSON value")
-	}
-	return nil
+type timesheetArgs struct {
+	View string `json:"view,omitempty"`
+	Page int    `json:"page,omitempty"`
+}
+
+type activitiesArgs struct {
+	ProjectID int64 `json:"project_id"`
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	var in struct {
-		View      string `json:"view"`
-		Page      int    `json:"page"`
-		ProjectID int64  `json:"project_id"`
-	}
-	if err := decode(raw, &in); err != nil {
-		return "", err
-	}
-	if in.Page == 0 {
-		in.Page = 1
+	c, _, _ := a.snapshot()
+	if c == nil || c.token == "" {
+		return "", errors.New("Kimai API token is not configured")
 	}
 	switch name {
 	case "kimai_timesheets":
+		var in timesheetArgs
+		if err := decodeStrictObject(raw, maxArgsBytes, &in, true, "view", "page"); err != nil {
+			return "", fmt.Errorf("invalid arguments: %w", err)
+		}
+		if in.Page == 0 {
+			in.Page = 1
+		}
 		if in.View == "" {
 			in.View = "recent"
 		}
-		items, err := a.client.timesheets(ctx, in.View, in.Page)
-		a.record(err)
+		items, err := c.timesheets(ctx, in.View, in.Page)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
@@ -88,8 +81,12 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		return clipText(b.String(), 90000), nil
 	case "kimai_projects":
-		items, err := a.client.projects(ctx)
-		a.record(err)
+		var in struct{}
+		if err := decodeStrictObject(raw, maxArgsBytes, &in, true); err != nil {
+			return "", fmt.Errorf("invalid arguments: %w", err)
+		}
+		items, err := c.projects(ctx)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
@@ -101,8 +98,15 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		return clipText(b.String(), 90000), nil
 	case "kimai_activities":
-		items, err := a.client.activities(ctx, in.ProjectID)
-		a.record(err)
+		var in activitiesArgs
+		if err := decodeStrictObject(raw, maxArgsBytes, &in, true, "project_id"); err != nil {
+			return "", fmt.Errorf("invalid arguments: %w", err)
+		}
+		if in.ProjectID <= 0 {
+			return "", errors.New("project_id must be positive")
+		}
+		items, err := c.activities(ctx, in.ProjectID)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}

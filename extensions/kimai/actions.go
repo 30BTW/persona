@@ -18,6 +18,9 @@ type createArgs struct {
 	Description string `json:"description,omitempty"`
 }
 
+var createArgKeys = []string{"project_id", "activity_id", "begin", "end", "description"}
+var stopArgKeys = []string{"timesheet_id"}
+
 func (in createArgs) validate() error {
 	if in.ProjectID <= 0 || in.ActivityID <= 0 || len([]rune(in.Description)) > 5000 {
 		return errors.New("discovered project/activity IDs and a bounded description are required")
@@ -38,15 +41,38 @@ func (in createArgs) validate() error {
 	return nil
 }
 
+func decodeCreateArgs(raw json.RawMessage) (createArgs, error) {
+	var in createArgs
+	if err := decodeStrictObject(raw, maxArgsBytes, &in, true, createArgKeys...); err != nil {
+		return createArgs{}, fmt.Errorf("invalid arguments: %w", err)
+	}
+	if err := in.validate(); err != nil {
+		return createArgs{}, err
+	}
+	return in, nil
+}
+
+type stopArgs struct {
+	TimesheetID int64 `json:"timesheet_id"`
+}
+
+func decodeStopArgs(raw json.RawMessage) (stopArgs, error) {
+	var in stopArgs
+	if err := decodeStrictObject(raw, maxArgsBytes, &in, true, stopArgKeys...); err != nil {
+		return stopArgs{}, fmt.Errorf("invalid arguments: %w", err)
+	}
+	if in.TimesheetID <= 0 {
+		return stopArgs{}, errors.New("timesheet ID must be positive")
+	}
+	return in, nil
+}
+
 func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 	var summary string
 	switch name {
 	case "kimai_create_timesheet":
-		var in createArgs
-		if err := decode(raw, &in); err != nil {
-			return nil, err
-		}
-		if err := in.validate(); err != nil {
+		in, err := decodeCreateArgs(raw)
+		if err != nil {
 			return nil, err
 		}
 		summary = fmt.Sprintf("Create Kimai time entry\nProject: %d\nActivity: %d\nBegin: %s", in.ProjectID, in.ActivityID, in.Begin)
@@ -59,14 +85,9 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 			summary += "\nDescription: " + in.Description
 		}
 	case "kimai_stop_timesheet":
-		var in struct {
-			TimesheetID int64 `json:"timesheet_id"`
-		}
-		if err := decode(raw, &in); err != nil {
+		in, err := decodeStopArgs(raw)
+		if err != nil {
 			return nil, err
-		}
-		if in.TimesheetID <= 0 {
-			return nil, errors.New("timesheet ID must be positive")
 		}
 		summary = fmt.Sprintf("Stop Kimai timer #%d", in.TimesheetID)
 	default:
@@ -76,55 +97,83 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 }
 
 func (a *app) doAction(ctx context.Context, requestID, name string, raw json.RawMessage) (map[string]any, error) {
-	var text string
-	var err error
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := validRequestID(requestID); err != nil {
+		return nil, err
+	}
+	c, hub, receipts := a.snapshot()
+	if c == nil || c.token == "" {
+		return nil, errors.New("Kimai API token is not configured")
+	}
+	if receipts == nil {
+		// Never substitute a throwaway store: it would break per-request id
+		// idempotency and single-flight.
+		return nil, errStoreUnavailable
+	}
+
+	var key string
+	var fn func(context.Context) (string, error)
 	switch name {
 	case "kimai_create_timesheet":
-		var in createArgs
-		if err := decode(raw, &in); err != nil {
-			return nil, err
-		}
-		if err := in.validate(); err != nil {
-			return nil, err
-		}
-		var begin, end string
-		if begin, end, err = a.client.localTimes(ctx, in.Begin, in.End); err != nil {
+		in, err := decodeCreateArgs(raw)
+		if err != nil {
 			return nil, err
 		}
 		keyData, _ := json.Marshal(in)
-		text, err = a.receipts.commit(requestID, name+":"+string(keyData), func() (string, error) {
-			item, err := a.client.createTimesheet(ctx, in.ProjectID, in.ActivityID, begin, end, in.Description)
+		key = name + ":" + string(keyData)
+		fn = func(writeCtx context.Context) (string, error) {
+			begin, end, err := c.localTimes(writeCtx, in.Begin, in.End)
+			if err != nil {
+				// The read-only timezone lookup happens before any POST, so this
+				// is a pre-write failure: release the request id instead of
+				// leaving an unknown-outcome pending receipt.
+				return "", asPreWriteErr(err)
+			}
+			item, err := c.createTimesheet(writeCtx, in.ProjectID, in.ActivityID, begin, end, in.Description)
 			if err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("Created Kimai time entry #%d", item.ID), nil
-		})
-	case "kimai_stop_timesheet":
-		var in struct {
-			TimesheetID int64 `json:"timesheet_id"`
+			// Record and invalidate only after the remote write succeeded, and
+			// inside the leader closure so an early leader cancellation still
+			// triggers them exactly once; waiters and replays never run this.
+			a.record(c, nil)
+			if hub != nil {
+				_ = hub.Invalidate(pageUI)
+			}
+			if item.ID > 0 {
+				return fmt.Sprintf("Created Kimai time entry #%d", item.ID), nil
+			}
+			return "Created Kimai time entry", nil
 		}
-		if err := decode(raw, &in); err != nil {
+	case "kimai_stop_timesheet":
+		in, err := decodeStopArgs(raw)
+		if err != nil {
 			return nil, err
 		}
-		if in.TimesheetID <= 0 {
-			return nil, errors.New("timesheet ID must be positive")
-		}
 		keyData, _ := json.Marshal(in)
-		text, err = a.receipts.commit(requestID, name+":"+string(keyData), func() (string, error) {
-			if _, err := a.client.stopTimesheet(ctx, in.TimesheetID); err != nil {
+		key = name + ":" + string(keyData)
+		fn = func(writeCtx context.Context) (string, error) {
+			if _, err := c.stopTimesheet(writeCtx, in.TimesheetID); err != nil {
 				return "", err
 			}
+			a.record(c, nil)
+			if hub != nil {
+				_ = hub.Invalidate(pageUI)
+			}
 			return fmt.Sprintf("Stopped Kimai timer #%d", in.TimesheetID), nil
-		})
+		}
 	default:
 		return nil, fmt.Errorf("unknown action %q", name)
 	}
+
+	text, _, err := receipts.commitCtx(ctx, requestID, key, fn)
 	if err != nil {
 		return nil, err
-	}
-	a.record(nil)
-	if a.hub != nil {
-		_ = a.hub.Invalidate(pageUI)
 	}
 	return map[string]any{"text": text}, nil
 }

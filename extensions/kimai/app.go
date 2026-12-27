@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -29,44 +28,99 @@ type hubNotifier interface{ Invalidate(string) error }
 
 func newApp() *app { return &app{client: newClient("", ""), receipts: newWriteStore("")} }
 
+func toHubNotifier(hub *ext.Hub) hubNotifier {
+	if hub == nil {
+		return nil
+	}
+	return hub
+}
+
+// install atomically swaps the runtime state and closes the previous client's
+// idle connections so replaced or cleared credentials cannot linger.
+func (a *app) install(next *client, hub *ext.Hub, store *writeStore) {
+	a.mu.Lock()
+	old := a.client
+	a.client = next
+	a.hub = toHubNotifier(hub)
+	if store != nil {
+		a.receipts = store
+	}
+	a.lastOK, a.lastErr = time.Time{}, nil
+	a.mu.Unlock()
+	if old != nil && old.http != nil {
+		old.http.CloseIdleConnections()
+	}
+}
+
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if a == nil || in == nil {
+		return nil, errors.New("Kimai initialization parameters are missing")
+	}
 	var cfg struct {
 		InstanceURL string `json:"instance_url"`
 	}
 	if err := in.Config(&cfg); err != nil {
+		// A failed config read must still drop the previous client and its
+		// connections instead of leaving credentials reachable.
+		a.install(newClient("", ""), hub, newWriteStore(""))
 		return nil, err
 	}
-	if strings.TrimSpace(cfg.InstanceURL) == "" && strings.TrimSpace(in.Secrets["api_token"]) == "" {
+	rawURL := strings.TrimSpace(cfg.InstanceURL)
+	token := strings.TrimSpace(in.Secrets["api_token"])
+	if err := validToken(token); err != nil {
+		// A malformed secret must not leave the previous client reachable.
+		a.install(newClient("", ""), hub, newWriteStore(""))
+		return nil, err
+	}
+	if rawURL == "" && token == "" {
+		// Neither half is configured: the extension is disabled; drop any client.
+		a.install(newClient("", ""), hub, newWriteStore(""))
 		return nil, nil
 	}
-	base, err := instanceURL(cfg.InstanceURL)
+	if rawURL == "" {
+		// A token without an instance URL is an incomplete configuration, not a
+		// disabled extension. Clear stale credentials and report it.
+		a.install(newClient("", ""), hub, newWriteStore(""))
+		return nil, errors.New("Kimai instance URL is required when an API token is set")
+	}
+	if token == "" {
+		// An instance URL without a token is likewise incomplete; never install
+		// a tokenless client that reports a successful configuration.
+		a.install(newClient("", ""), hub, newWriteStore(""))
+		return nil, errors.New("Kimai API token is required for the configured instance URL")
+	}
+	base, err := instanceURL(rawURL)
 	if err != nil {
+		// A rejected half-configuration must not keep old credentials usable.
+		a.install(newClient("", ""), hub, newWriteStore(""))
 		return nil, err
 	}
 	store, err := openWriteStore(in.Info().DataDir)
 	if err != nil {
+		a.install(newClient("", ""), hub, newWriteStore(""))
 		return nil, err
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.client, a.hub, a.receipts = newClient(base, in.Secrets["api_token"]), hub, store
+	a.install(newClient(base, token), hub, store)
 	return nil, nil
 }
 
-func instanceURL(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("Kimai instance URL must be a clean absolute address")
-	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1")) {
-		return "", errors.New("Kimai requires HTTPS except on the local machine")
-	}
-	return strings.TrimRight(u.String(), "/"), nil
+func (a *app) snapshot() (*client, hubNotifier, *writeStore) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.client, a.hub, a.receipts
 }
 
-func (a *app) record(err error) {
+// record stores a result only when it belongs to the current client generation
+// and the caller was not canceled.
+func (a *app) record(c *client, err error) {
+	if a == nil || c == nil || errors.Is(err, context.Canceled) {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.client != c {
+		return
+	}
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
 	} else {
@@ -76,40 +130,49 @@ func (a *app) record(err error) {
 
 func (a *app) status() map[string]any {
 	a.mu.RLock()
-	defer a.mu.RUnlock()
+	var token string
+	var configured bool
+	lastOK, lastErr := a.lastOK, a.lastErr
+	if a.client != nil {
+		token = a.client.token
+		configured = a.client.token != ""
+	}
+	a.mu.RUnlock()
+
 	state := "ok"
-	if a.client.token == "" {
+	if !configured {
 		state = "not_configured"
 	}
 	out := map[string]any{"state": state, "account": "Kimai 我的时间记录"}
-	if a.lastErr != nil {
-		out["error"] = clipText(a.lastErr.Error(), 200)
+	if lastErr != nil {
+		out["error"] = clipText(redactSecrets(lastErr.Error(), token), 200)
 		switch {
-		case errors.Is(a.lastErr, errToken):
+		case errors.Is(lastErr, errToken):
 			out["state"] = "not_signed_in"
-		case errors.Is(a.lastErr, errRateLimited):
+		case errors.Is(lastErr, errRateLimited):
 			out["state"] = "rate_limited"
 		case state == "ok":
 			out["state"] = "error"
 		}
 	}
-	if !a.lastOK.IsZero() {
-		out["last_sync"] = a.lastOK
+	if !lastOK.IsZero() {
+		out["last_sync"] = lastOK
 	}
 	return out
 }
 
 func (a *app) connector(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var in struct {
 		Contribution string          `json:"contribution"`
 		Name         string          `json:"name"`
 		Args         json.RawMessage `json:"args"`
 		RequestID    string          `json:"request_id"`
 	}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
-		}
+	if err := decodeConnectorObject(raw, &in); err != nil {
+		return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 	}
 	if in.Contribution != "" && in.Contribution != connectorID {
 		return nil, ext.NoContribution(in.Contribution)
@@ -132,8 +195,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "actions.describe":
 		return describeAction(in.Name, in.Args)
 	case "actions.do":
-		if len(in.RequestID) == 0 || len(in.RequestID) > 128 || strings.TrimSpace(in.RequestID) == "" {
-			return nil, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
+		if err := validRequestID(in.RequestID); err != nil {
+			return nil, err
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()

@@ -46,9 +46,18 @@ func validView(view string) bool {
 	}
 }
 
+// maxStatePage bounds how many history pages a persisted state or a More
+// action may request. The record cap stops normal paging far earlier.
+const maxStatePage = 100
+
 func readState(r *ext.UIRequest) (pageState, error) {
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || !validMode(st.Mode) || !validView(st.View) || st.Page < 0 || st.TimesheetID < 0 || st.ProjectID < 0 || st.ActivityID < 0 || len(st.DraftID) > 128 || len(st.Begin) > 64 || len(st.End) > 64 || len([]rune(st.Description)) > 5000 {
+	if err := r.DecodeState(&st); err != nil ||
+		!validMode(st.Mode) || !validView(st.View) ||
+		st.Page < 0 || st.Page > maxStatePage ||
+		st.TimesheetID < 0 || st.ProjectID < 0 || st.ActivityID < 0 ||
+		!validDraftID(st.DraftID) ||
+		len(st.Begin) > 64 || len(st.End) > 64 || len([]rune(st.Description)) > 5000 {
 		return pageState{}, errors.New("invalid page state")
 	}
 	return st, nil
@@ -80,7 +89,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 	case "more":
 		st.Page, err = strconv.Atoi(r.Values["page"])
-		if err != nil || st.Page < 2 {
+		if err != nil || st.Page < 2 || st.Page > maxStatePage {
 			return nil, errors.New("invalid next page")
 		}
 	case "projects":
@@ -112,17 +121,17 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 	case "confirm-create":
 		in := createArgs{ProjectID: st.ProjectID, ActivityID: st.ActivityID, Begin: st.Begin, End: st.End, Description: st.Description}
-		if err := in.validate(); err != nil || st.Mode != "review-create" || st.DraftID == "" {
+		if err := in.validate(); err != nil || st.Mode != "review-create" || st.DraftID == "" || !validDraftID(st.DraftID) {
 			return nil, errors.New("a valid reviewed time entry is required")
 		}
 		raw, _ := json.Marshal(in)
-		out, err := a.doAction(ctx, "ui-create:"+st.DraftID, "kimai_create_timesheet", raw)
+		out, err := a.doAction(ctx, uiCreatePrefix+st.DraftID, "kimai_create_timesheet", raw)
 		if err != nil {
 			return nil, err
 		}
 		return &wire.ActionResult{Toast: out["text"].(string), Pop: true}, nil
 	case "stop":
-		if (st.Mode != "active" && st.View != "active") || st.DraftID == "" {
+		if (st.Mode != "active" && st.View != "active") || st.DraftID == "" || !validDraftID(st.DraftID) {
 			return nil, errors.New("a running timer stop draft is required")
 		}
 		id, err := strconv.ParseInt(r.Values["id"], 10, 64)
@@ -131,7 +140,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 		st.TimesheetID = id
 		raw, _ := json.Marshal(map[string]int64{"timesheet_id": st.TimesheetID})
-		out, err := a.doAction(ctx, "ui-stop:"+st.DraftID, "kimai_stop_timesheet", raw)
+		out, err := a.doAction(ctx, uiStopPrefix+st.DraftID, "kimai_stop_timesheet", raw)
 		if err != nil {
 			return nil, err
 		}
@@ -147,55 +156,64 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
-	if a.client.base == "" || a.client.token == "" {
+	c, _, _ := a.snapshot()
+	if c == nil || c.base == "" || c.token == "" {
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
 	}
 	if st.Mode == "create" || st.Mode == "review-create" {
 		return createView(r, st)
 	}
 	if st.Mode == "projects" {
-		items, err := a.client.projects(ctx)
-		a.record(err)
+		items, err := c.projects(ctx)
+		a.record(c, err)
 		if err != nil {
 			return nil, err
 		}
 		section := wire.Section{Title: t.projects}
 		seen := map[int64]bool{}
+		capped := false
 		for _, item := range items {
 			if !item.Visible || item.ID <= 0 || strings.TrimSpace(item.Name) == "" || seen[item.ID] {
 				continue
 			}
 			seen[item.ID] = true
 			if len(section.Items) >= maxCatalogItems {
+				capped = true
 				break
 			}
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: fmt.Sprintf("project-%d", item.ID), Title: clipText(item.Name, 1800), Action: &wire.Action{ID: "activities", Values: map[string]string{"project_id": fmt.Sprint(item.ID)}}})
 		}
 		if len(section.Items) == 0 {
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noProjects})
+		} else if capped {
+			section.Footer = clipText(fmt.Sprintf(t.listTruncated, len(section.Items)), 1800)
 		}
 		return &wire.View{Title: t.projects, State: ext.EncodeState(st), Sections: []wire.Section{section, {Items: []wire.Component{{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}}}}}}, nil
 	}
 	if st.Mode == "activities" {
-		items, err := a.client.activities(ctx, st.ProjectID)
-		a.record(err)
+		items, err := c.activities(ctx, st.ProjectID)
+		a.record(c, err)
 		if err != nil {
 			return nil, err
 		}
 		section := wire.Section{Title: t.activities}
 		seen := map[int64]bool{}
+		capped := false
 		for _, item := range items {
 			if !item.Visible || item.ID <= 0 || strings.TrimSpace(item.Name) == "" || seen[item.ID] {
 				continue
 			}
 			seen[item.ID] = true
 			if len(section.Items) >= maxCatalogItems {
+				capped = true
 				break
 			}
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: fmt.Sprintf("activity-%d", item.ID), Title: clipText(item.Name, 1800), Action: &wire.Action{ID: "create", Values: map[string]string{"activity_id": fmt.Sprint(item.ID)}}})
 		}
 		if len(section.Items) == 0 {
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noActivities})
+		} else if capped {
+			section.Footer = clipText(fmt.Sprintf(t.listTruncated, len(section.Items)), 1800)
 		}
 		return &wire.View{Title: t.activities, State: ext.EncodeState(st), Sections: []wire.Section{section, {Items: []wire.Component{{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "projects"}}}}}}, nil
 	}
@@ -212,34 +230,40 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if st.Page == 0 {
 		st.Page = 1
 	}
-	items, more, err := a.collectTimesheets(ctx, view, st.Page)
-	a.record(err)
+	items, more, truncated, err := a.collectTimesheets(ctx, c, view, st.Page)
+	a.record(c, err)
 	if err != nil {
 		return nil, err
 	}
 	if view == "active" {
 		st.Mode = "active"
-		return activeView(r, st, items), nil
+		return activeView(r, st, items, truncated), nil
 	}
 	v := &wire.View{Title: t.time, State: ext.EncodeState(st), Filter: &wire.Filter{Name: "view", Title: t.time, Value: view, Action: wire.Action{ID: "view"}, Choices: []wire.Choice{{Value: "recent", Title: t.recent}, {Value: "active", Title: t.active}, {Value: "timesheets", Title: t.history}}}}
 	section := wire.Section{Title: t.entries}
 	seen := map[int64]bool{}
-	rendered := 0
+	shown := 0
 	for _, item := range items {
 		if item.ID <= 0 || seen[item.ID] {
 			continue
 		}
 		seen[item.ID] = true
-		if rendered >= maxViewRecords {
+		if shown >= maxViewRecords {
+			truncated = true
 			break
 		}
-		rendered++
+		shown++
 		section.Items = append(section.Items, timesheetComponents(item, t)...)
 	}
-	if len(section.Items) == 0 {
+	if shown == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noEntries})
+	} else if truncated {
+		section.Footer = clipText(fmt.Sprintf(t.listTruncated, shown), 1800)
 	}
-	if more {
+	if truncated && shown == 0 {
+		section.Footer = clipText(t.listTruncatedEmpty, 1800)
+	}
+	if more && !truncated && st.Page < maxStatePage && shown > 0 {
 		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more", Values: map[string]string{"page": fmt.Sprint(st.Page + 1)}}}
 	}
 	v.Sections = []wire.Section{section, {Items: []wire.Component{{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "projects", Push: &wire.Push{Title: t.projects, State: ext.EncodeState(pageState{Mode: "projects"})}}}}}}
@@ -255,41 +279,56 @@ const (
 )
 
 // collectTimesheets reads the history from page 1 through the current page so that Load more answers the whole list,
-// longer. It stops at maxViewRecords to keep the view within the SDK's component limit, and reports whether another
-// page can be loaded. The recent and active lists are a single read.
-func (a *app) collectTimesheets(ctx context.Context, view string, current int) ([]timesheet, bool, error) {
+// longer. It stops at maxViewRecords, reports whether another page can be loaded and whether the result was truncated.
+// The recent and active lists are a single read. An empty page stops immediately.
+func (a *app) collectTimesheets(ctx context.Context, c *client, view string, current int) ([]timesheet, bool, bool, error) {
 	if view != "timesheets" {
-		items, err := a.client.timesheets(ctx, view, current)
+		items, err := c.timesheets(ctx, view, current)
 		limit := maxViewRecords
 		if view == "active" {
 			limit = maxActiveRecords
 		}
-		if len(items) > limit {
+		truncated := len(items) > limit
+		if truncated {
 			items = items[:limit]
 		}
-		return items, false, err
+		return items, false, truncated, err
 	}
 	var out []timesheet
+	seen := map[int64]bool{}
 	last := 0
 	for page := 1; page <= current && len(out) < maxViewRecords; page++ {
-		batch, err := a.client.timesheets(ctx, view, page)
+		batch, err := c.timesheets(ctx, view, page)
 		if err != nil {
-			return nil, false, err
+			return nil, false, false, err
 		}
 		last = len(batch)
+		newIDs := 0
+		for _, item := range batch {
+			if item.ID > 0 && !seen[item.ID] {
+				seen[item.ID] = true
+				newIDs++
+			}
+		}
 		out = append(out, batch...)
-		if last < 30 {
+		// An empty/short page or a full page that adds no new ids (a repeated
+		// page) stops paging instead of looping over a misbehaving endpoint.
+		if last < 30 || newIDs == 0 {
 			break
 		}
 	}
-	if len(out) > maxViewRecords {
+	dropped := len(out) > maxViewRecords
+	if dropped {
 		out = out[:maxViewRecords]
 	}
-	return out, last == 30 && len(out) < maxViewRecords, nil
+	truncated := dropped || (last == 30 && len(out) >= maxViewRecords)
+	more := last == 30 && len(out) < maxViewRecords
+	return out, more, truncated, nil
 }
 
-func activeView(r *ext.UIRequest, st pageState, items []timesheet) *wire.View {
+func activeView(r *ext.UIRequest, st pageState, items []timesheet, truncated bool) *wire.View {
 	t := textsFor(r.Locale)
+	st.Mode = "active"
 	st.DraftID = randomID()
 	v := &wire.View{Title: t.active, State: ext.EncodeState(st), Filter: &wire.Filter{Name: "view", Title: t.time, Value: "active", Action: wire.Action{ID: "view"}, Choices: []wire.Choice{{Value: "recent", Title: t.recent}, {Value: "active", Title: t.active}, {Value: "timesheets", Title: t.history}}}}
 	section := wire.Section{Title: t.active}
@@ -301,14 +340,22 @@ func activeView(r *ext.UIRequest, st pageState, items []timesheet) *wire.View {
 		}
 		seen[item.ID] = true
 		if rendered >= maxActiveRecords {
+			truncated = true
 			break
 		}
 		rendered++
 		section.Items = append(section.Items, timesheetComponents(item, t)...)
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentButton, Title: t.stop, Action: &wire.Action{ID: "stop", Confirm: clipText(t.stop+"\n"+item.Begin, wire.StringMost), Values: map[string]string{"id": fmt.Sprint(item.ID)}}})
 	}
-	if len(section.Items) == 0 {
+	if rendered == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noActive})
+	}
+	if truncated {
+		if rendered > 0 {
+			section.Footer = clipText(fmt.Sprintf(t.listTruncated, rendered), 1800)
+		} else {
+			section.Footer = clipText(t.listTruncatedEmpty, 1800)
+		}
 	}
 	v.Sections = []wire.Section{section}
 	return v

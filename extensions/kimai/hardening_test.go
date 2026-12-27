@@ -51,7 +51,7 @@ func TestCreateViewBackLongDescReviewValidationAndConfirmClip(t *testing.T) {
 	t.Run("activeView clips oversized Begin confirm text and deduplicates IDs", func(t *testing.T) {
 		it := sampleTimesheet()
 		it.Begin = strings.Repeat("2", 2100)
-		v := activeView(&ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, pageState{Mode: "active"}, []timesheet{it, it})
+		v := activeView(&ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, pageState{Mode: "active"}, []timesheet{it, it}, false)
 		if err := wire.CheckView(v); err != nil {
 			t.Fatalf("activeView with oversized Begin failed CheckView: %v", err)
 		}
@@ -157,7 +157,9 @@ func TestCanonicalActionScopedReceiptKey(t *testing.T) {
 	if err := json.Unmarshal(data, &saved); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(saved["canon-1"].Key, "kimai_create_timesheet:") {
-		t.Fatalf("receipt key %q is not action-scoped", saved["canon-1"].Key)
+	canonical, _ := json.Marshal(createArgs{ProjectID: 7, ActivityID: 3, Begin: "2026-11-10T10:00:00Z"})
+	wantKey := receiptKeyDigest("kimai_create_timesheet:" + string(canonical))
+	if got := saved["canon-1"].Key; got != wantKey {
+		t.Fatalf("receipt key %q does not match the action-scoped digest %q", got, wantKey)
 	}
 }
