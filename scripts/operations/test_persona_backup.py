@@ -582,6 +582,79 @@ class StatusTests(unittest.TestCase):
         status["prune"]["consecutive_failures"] = 2
         self.assertIn("prune failed 2 times in a row", pb.status_problems(status, 3, self.NOW))
 
+    def test_malformed_status_fields_do_not_crash_status_problems_or_record(self):
+        corrupt = {
+            "run": {"last_success": "not-a-timestamp", "consecutive_failures": "oops"},
+            "prune": {"last_result": "failed", "consecutive_failures": True},
+        }
+        problems = pb.status_problems(corrupt, 3, self.NOW)
+        self.assertTrue(any("invalid" in p or "never succeeded" in p for p in problems), problems)
+        self.assertFalse(any("prune failed" in p for p in problems), problems)
+
+        non_dict_run = {"run": "corrupt"}
+        self.assertEqual(pb.status_problems(non_dict_run, 3, self.NOW), ["the hourly backup has never succeeded"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            inst = Install(Path(tmp))
+            cfg = pb.load_config(inst.config)
+            cfg.state_dir.mkdir(parents=True, exist_ok=True)
+            (cfg.state_dir / "status.json").write_text(json.dumps(corrupt))
+            pb.record(cfg, "run", 0.0, "boom")
+            updated = pb.read_status(cfg)
+            self.assertEqual(updated["run"]["consecutive_failures"], 1)
+
+    def test_write_status_cleans_temp_file_on_replace_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inst = Install(Path(tmp))
+            cfg = pb.load_config(inst.config)
+            with mock.patch.object(pb.os, "replace", side_effect=OSError("replace denied")):
+                with self.assertRaises(OSError):
+                    pb.write_status(cfg, {"run": {"last_result": "ok"}})
+            leftovers = [p.name for p in cfg.state_dir.iterdir() if p.name.startswith(".status-")]
+            self.assertEqual(leftovers, [])
+
+    def test_check_dump_terminates_restic_dump_when_pg_restore_fails_to_spawn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inst = Install(Path(tmp))
+            cfg = pb.load_config(inst.config)
+            runner = pb.Runner(cfg)
+
+            class FakeProc:
+                def __init__(self):
+                    self.stdout = mock.MagicMock()
+                    self.terminated = False
+                    self.waited = False
+
+                def poll(self):
+                    return None if not self.waited else -15
+
+                def terminate(self):
+                    self.terminated = True
+
+                def kill(self):
+                    self.terminated = True
+
+                def wait(self, timeout=None):
+                    self.waited = True
+                    return -15
+
+            fake_dump = FakeProc()
+            calls = {"n": 0}
+
+            def fake_popen(*args, **kwargs):
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    return fake_dump
+                raise FileNotFoundError("pg_restore not found")
+
+            with mock.patch.object(pb.subprocess, "Popen", side_effect=fake_popen):
+                with self.assertRaises(pb.BackupError):
+                    pb.check_dump(cfg, runner, "hub")
+
+            self.assertTrue(fake_dump.terminated)
+            self.assertTrue(fake_dump.waited)
+            fake_dump.stdout.close.assert_called()
+
 
 class UnitTests(unittest.TestCase):
     """The systemd units run subcommands the script has, from the installed location the docs give."""
