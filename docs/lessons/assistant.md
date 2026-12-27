@@ -1,5 +1,11 @@
 # Lessons: assistant (headless Claude / Codex)
 
+- How one task runs belongs on that task, not in the conversation (#44328). The Codex terminal notice came back
+  twice because each fix exempted the reported permission mode and deduplicated per to-do, while every new review is a
+  new to-do. When a line repeats per task, move it to the task's card and stop writing the row. Check that its text is
+  true for each permission mode: a `plan` Codex start never asks for approval, while a read-only task
+  in "Instructions only" mode still can.
+
 - A cache keyed by a published snapshot's identity keeps every snapshot it still holds alive (#39834). The
   archive publishes a new `*map` on every write, so a cache of eight entries held eight record maps and eight
   projections of every machine's rows. Keep only the current snapshot and key entries by what callers share:

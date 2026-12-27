@@ -283,6 +283,10 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		}
 		defer func() { t.MachinePolicy = policy }()
 	}
+	// An earlier attempt's route: this one may not be Codex. Only a keyed start is replayed as it was.
+	if why := taskapp.DropCodexRouteNote(t.Why); t.startAttempt == nil && why != t.Why {
+		s.saveTaskWhy(ctx, t, why)
+	}
 	p := newPlacement(t.Machine, "enforce")
 	if prev := t.Placement; prev != nil && prev.isPending() && (prev.TaskID == "" && t.Reroute != nil || prev.ReasonKey == placementReasonExtension || prev.ReasonKey == placementReasonFallback) {
 		// Start on the landing shown on the plan card or chosen by automatic placement, retaining its audit evidence.
@@ -1027,7 +1031,11 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if t.spawnedSubagent || ctx.Value(taskSpawnLaunchKey{}) != nil {
 		noticeTodoID = ""
 	}
-	start := func() error { return s.startWithCodexRouteNotice(ctx, noticeTodoID, fit.Agent, params, callNode) }
+	start := func() error {
+		return s.startWithCodexRoute(noticeTodoID, fit.Agent, params, callNode, func() {
+			s.saveTaskWhy(ctx, t, placementrank.AppendWhyNote(t.Why, i18n.T(s.lang(ctx), taskapp.CodexRouteNoticeKey)))
+		})
+	}
 	sentAt := time.Now()
 	err = start()
 	// Extras the agent it landed on cannot have (ultracode #3596, a start goal: start_defaults.go) are each dropped
@@ -1305,60 +1313,45 @@ func (s *Service) updatePlanTask(ctx context.Context, planID string, i int, t Pl
 	}
 }
 
-// A typed pre-launch refusal is safe to retry once the task's conversations have
-// the fallback notice. Never replay an uncertain start.
-// Under bypassPermissions approvals never go to the terminal, so announce the
-// fallback up front without writing a chat notice. Worker-spawned subagents pass
-// an empty todoID so they never emit duplicate parent-task notices.
-func (s *Service) startWithCodexRouteNotice(ctx context.Context, todoID, agent string, params map[string]any, start func() error) error {
+// startWithCodexRoute runs start, calling asksInTerminal once when Codex falls back to a terminal its approvals and
+// questions wait in: a note for the task, never a conversation row. plan and bypassPermissions starts never ask
+// (enforce_readonly under another mode can); worker-spawned subagents (an empty todoID) are their parent's business.
+// A typed pre-launch refusal is safe to retry; never replay an uncertain start.
+func (s *Service) startWithCodexRoute(todoID, agent string, params map[string]any, start func() error, asksInTerminal func()) error {
 	effort, _ := params["effort"].(string)
 	if agent != "codex" || effort == "" || params["codex_effort_fallback"] == proto.CodexFallbackAnnounced {
 		return start()
 	}
-	if mode, _ := params["permission_mode"].(string); strings.TrimSpace(mode) == "bypassPermissions" {
+	mode, _ := params["permission_mode"].(string)
+	mode = strings.TrimSpace(mode)
+	if mode == proto.ModeBypass {
 		params["codex_effort_fallback"] = proto.CodexFallbackAnnounced
 		return start()
 	}
-	if todoID == "" {
+	// Without the parameter the node picks the same route and falls back in one call.
+	if todoID == "" || mode == proto.ModePlan {
 		return start()
 	}
 	params["codex_effort_fallback"] = proto.CodexFallbackNotify
 	err := start()
-	if !refusedWith(err, proto.CodeCodexEffortTerminal) {
+	if task, ok := s.todoNow(todoID); !refusedWith(err, proto.CodeCodexEffortTerminal) || !ok || task.DoneAt != nil {
 		return err
-	}
-	task, ok := s.todoNow(todoID)
-	if !ok || task.DoneAt != nil {
-		return err
-	}
-	notice := noticeBody{Text: i18n.T(s.lang(ctx), codexRouteNoticeKey)}
-	if _, err := s.appendFeedOnce(ctx, codexRouteNoticeFeedID(task.Origin, todoID), task.Origin, feedNotice, todoID, notice); err != nil {
-		return err
-	}
-	if v := task.Supervision; v != nil && v.Supervisor != "" && v.Supervisor != task.Origin {
-		if _, err := s.appendFeedOnce(ctx, codexRouteNoticeFeedID(v.Supervisor, todoID), v.Supervisor, feedNotice, todoID, notice); err != nil {
-			return err
-		}
 	}
 	params["codex_effort_fallback"] = proto.CodexFallbackAnnounced
+	asksInTerminal()
 	return start()
 }
 
-const codexRouteNoticeKey = taskapp.CodexRouteNoticeKey
-
-func codexRouteNoticeFeedID(conversation, todoID string) string {
-	return taskapp.CodexRouteNoticeFeedID(conversation, todoID)
+// saveTaskWhy sets t's reason line, on its stored card too: a settlement may never come, or see no change to save.
+func (s *Service) saveTaskWhy(ctx context.Context, t *PlanTask, why string) {
+	t.Why = why
+	if t.planID != "" {
+		patchSettlementTask(s, ctx, t.planID, t.planIndex, *t, "save the reason line", func(pt *PlanTask) { pt.Why = why })
+	}
 }
 
 func isCodexRouteProgress(p *TaskProgress) bool {
 	return p != nil && taskapp.IsCodexRouteProgress(p.Kind, p.Text)
-}
-
-func readTaskNotice(item FeedItem) FeedItem {
-	if taskapp.IsLegacyCodexReportFeed(item.Kind, item.Ref, item.Body) {
-		item.Kind = feedNotice
-	}
-	return item
 }
 
 // taskKeep is what a start of t keeps of its previous Agent: the dispatch its plan recorded (a retry, a queued or

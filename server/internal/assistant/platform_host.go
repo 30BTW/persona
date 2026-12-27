@@ -573,7 +573,7 @@ func (s *Service) logicalHistory() *logicalhistory.Component {
 		},
 		PresentFeed: func(ctx context.Context, items []FeedItem) {
 			for i, item := range items {
-				items[i] = s.presentFeedItem(ctx, readTaskNotice(item), nil)
+				items[i] = s.presentFeedItem(ctx, item, nil)
 			}
 			s.settleCards(ctx, items)
 			s.fileCards(ctx, items)

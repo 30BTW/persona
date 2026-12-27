@@ -467,12 +467,21 @@ func (s *Service) openFeed(ctx context.Context, conversation string, before time
 // shownFeed is items as the apps read them: task notices and plan snapshots worked out, message cards settled and
 // filed, archived cards left out.
 func (s *Service) shownFeed(ctx context.Context, conversation string, items []FeedItem) []FeedItem {
-	for i, item := range items {
-		items[i] = s.presentFeedItem(ctx, readTaskNotice(item), nil)
-	}
+	items = s.presentFeedItems(ctx, items)
 	s.settleCards(ctx, items)
 	s.fileCards(ctx, items)
 	return s.logicalHistory().FilterArchivedFeed(ctx, conversation, items)
+}
+
+// presentFeedItems is items presented, without the Codex terminal notices earlier hubs stored as rows of their own.
+func (s *Service) presentFeedItems(ctx context.Context, items []FeedItem) []FeedItem {
+	out := make([]FeedItem, 0, len(items))
+	for _, item := range items {
+		if !feedwindow.IsCodexRouteFeed(item.ID, item.Kind, item.Ref, item.Body) {
+			out = append(out, s.presentFeedItem(ctx, item, nil))
+		}
+	}
+	return out
 }
 
 // extensionFeed is what of a feed's items and of the plans they name an extension's token is shown
@@ -589,10 +598,7 @@ func (s *Service) feedSessionTodos(want map[[2]string]bool) map[[2]string][]stri
 // inbox's send and filing facts are projected onto the response only: a read of old, cleared data must not repair
 // stored rows. Full and raw reads keep shownFeed's durable reconciliation.
 func (s *Service) feedShown(ctx context.Context, conversation string, items []FeedItem) []FeedItem {
-	for i, item := range items {
-		items[i] = s.presentFeedItem(ctx, readTaskNotice(item), nil)
-	}
-	items = feed.PresentMessageCards(ctx, items, s.inboxCardDoneAt)
+	items = feed.PresentMessageCards(ctx, s.presentFeedItems(ctx, items), s.inboxCardDoneAt)
 	return s.logicalHistory().FilterArchivedFeed(ctx, conversation, items)
 }
 

@@ -273,9 +273,10 @@ helper matching the current binary reaches the stale-grant response while an old
 image is refused at the peer boundary). Prepared first-message failure also revokes. Explicit `--remote`
 app-servers keep no local channel, and an active `PERSONA_LAUNCH_EXEC_HOOK` disables local reporting and refuses
 token-bearing launches. A task start with explicit
-effort uses `codex_effort_fallback: notify`: if the shared daemon cannot prepare the effort, the node returns
-`codex_effort_terminal` instead of silently switching to the terminal; after the hub records the fallback notice it
-retries with `announced` and terminal fallback proceeds (`bypassPermissions` announces up front without a notice).
+effort that can ask for approval uses `codex_effort_fallback: notify`: if the shared daemon cannot prepare the effort,
+the node returns `codex_effort_terminal` instead of silently switching to the terminal; the hub retries with
+`announced`, the terminal fallback proceeds, and the task's card says so once. `plan` seats fall back in the same
+call without a note (`bypassPermissions` announces up front, also without one).
 Each
 seat receives the English single-source seat prompt naming its own `@role` and the exact commit SHA. Each seat is
 persisted and linked to the to-do as soon as its own start returns, so an early report is supervised while sibling

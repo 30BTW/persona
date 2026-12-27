@@ -1515,6 +1515,9 @@ func (c *Component) branchFeedItems(ctx context.Context, conversation string, id
 		items = c.host.CachedFeed(conversation, ids)
 		slices.SortFunc(items, func(a, b assistantwire.FeedItem) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.ID, b.ID)) })
 	}
+	items = slices.DeleteFunc(items, func(it assistantwire.FeedItem) bool {
+		return feedwindow.IsCodexRouteFeed(it.ID, it.Kind, it.Ref, it.Body)
+	})
 	c.host.PresentFeed(ctx, items)
 	if items == nil {
 		return []assistantwire.FeedItem{}

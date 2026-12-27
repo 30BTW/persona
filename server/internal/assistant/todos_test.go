@@ -19,6 +19,7 @@ import (
 	"os"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -940,7 +941,7 @@ func TestColdTodoProgressView(t *testing.T) {
 		return row.(journeyTodo).t.Supervision.Progress
 	}
 	read("working").Evidence[0] = "changed"
-	if todoNow(s, "history").Supervision.Progress.Evidence[0] != "reference" || read(i18n.T(i18n.Langs[0], codexRouteNoticeKey)) != nil {
+	if todoNow(s, "history").Supervision.Progress.Evidence[0] != "reference" || read(i18n.T(i18n.Langs[0], taskapp.CodexRouteNoticeKey)) != nil {
 		t.Fatal("progress evidence aliased or route notice exposed")
 	}
 }

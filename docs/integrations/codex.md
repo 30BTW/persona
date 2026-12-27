@@ -534,13 +534,17 @@ The remaining Persona overrides serve specific launch paths (#31306):
   launch/helper boundaries fail closed if a stale token is present. An app-server without `thread/start` (JSON-RPC
   `-32601` before any thread is created) falls back to the local terminal route with these flags; an error or
   unsupported verification after a thread was created stops the start. Windows keeps its restricted-socket path.
-- **Effort fallback notice (`Notify`)**: a task start with explicit effort first sends
+- **Effort fallback note (`Notify`)**: a task start with explicit effort that can ask for approval first sends
   `codex_effort_fallback: notify`. If the shared daemon cannot prepare the effort, the node refuses with
-  `codex_effort_terminal` instead of silently switching routes; the hub posts the task-card notice explaining that
-  approvals and questions will use the terminal, then retries with `codex_effort_fallback: announced`, after which the
-  terminal fallback (with `-c model_reasoning_effort=...`) proceeds. Under `bypassPermissions` the hub announces up
-  front without a chat notice. This restriction applies before the notice is recorded, including direct terminal
-  starts that request an explicit effort; once announced, fallback is allowed.
+  `codex_effort_terminal` instead of silently switching routes, including for direct terminal starts; the hub retries
+  with `codex_effort_fallback: announced`, after which the terminal fallback (with `-c model_reasoning_effort=...`)
+  proceeds, and says once in the task card's reason line (for `agent_start`, which has no plan card, in its answer)
+  that approvals and questions use the terminal. The next attempt clears the line first, so a task moved to another
+  launcher does not keep it. No start adds a row to a conversation, and feed reads leave out the rows earlier hubs
+  stored. `plan` starts send no `codex_effort_fallback`, so the node falls back in the same call; `bypassPermissions`
+  sends `announced` up front. Neither is noted: Codex never asks for approval there. A read-only task in "Instructions
+  only" mode runs as `default` with `enforce_readonly`, keeps the launcher's approval policy and is noted.
+  Worker-spawned subagents are not noted either.
 - **Pose generation:** `scripts/assets/make_persona.py` uses `notify=[]` and `model_reasoning_effort=low` on
   `codex exec`. Neither has a dedicated flag. Unlike tool-free model runs, drawing needs the launcher's signed-in
   image tool and writable workspace; a replacement home would need to reproduce that setup.
@@ -612,7 +616,7 @@ The entry point is the same as Claude's (machine, directory, launcher); subseque
   It checks the sandbox returned by `thread/start` before resuming the thread. If Codex cannot confirm the necessary write
   access in the requested sandbox, the terminal fallback keeps the original launcher flags (#19996).
   On Orca, a new start of the stock `codex` launcher with no explicit Persona permission mode first reads `settings.getAgentLaunch` and inserts `agentDefaultArgs.codex` as literal argv before the normal model, effort and permission resolution. Alias and configured launchers, and every explicit Persona permission mode, keep their own launch configuration without reading those Orca defaults. Unavailable preferences, a custom Orca command or environment, incomplete quoting, newlines and shell-dependent arguments refuse the start with `codex_launch_preferences` before a terminal opens; Persona never writes Orca's launch settings on this path.
-  If the daemon cannot apply the effort, or the launcher's profile, provider, or isolated hooks require a terminal process, the start keeps the launcher settings and passes `-c model_reasoning_effort=...` after them, except that a task start with `codex_effort_fallback: notify` refuses with `codex_effort_terminal` first so the task card can announce that approvals and questions will use the terminal; after the notice the hub retries with `announced` and the terminal fallback proceeds. Under `bypassPermissions` the hub sends `announced` up front without a notice.
+  If the daemon cannot apply the effort, or the launcher's profile, provider, or isolated hooks require a terminal process, the start keeps the launcher settings and passes `-c model_reasoning_effort=...` after them, except that a task start with `codex_effort_fallback: notify` refuses with `codex_effort_terminal` first so the hub knows to note on the task card that approvals and questions use the terminal; the hub then retries with `announced` and the terminal fallback proceeds. `plan` starts omit the field and `bypassPermissions` sends `announced` up front, both without a note.
 - **Shell wrappers**: Persona exports `PERSONA_CODEX_START=1` before interactive shell startup for the effort probe, `personad codex-start`, and herdr restore of a Persona-started pane. An rc file that normally puts a wrapper ahead of the native CLI can check this variable while choosing its PATH. Persona preserves launcher functions and treats unrecognized scripts as opaque because they can select a different home, provider or profile.
 - **What a wrapper script may do** (#40293): when `codex` is a script (pnpm's and asdf's shims, a wrapper that loads an env file), the node reads it before
   a start and never runs it to find out. An ordinary session starts when the node can read all of the script and the ones it calls (shell, up to 64 KiB each, up to four deep) and every command and

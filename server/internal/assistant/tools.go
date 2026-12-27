@@ -1750,7 +1750,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		sctx = context.WithValue(sctx, placementBindKey{}, decision)
 		start := func() error {
 			ctx = managerhost.WithAgentStartTime(ctx, time.Now().UTC())
-			return s.startWithCodexRouteNotice(sctx, task.ID, fit.Agent, params, func() error { return s.call(sctx, am.ID, DeviceSessionStart, params, &res) })
+			return s.startWithCodexRoute(task.ID, fit.Agent, params, func() error { return s.call(sctx, am.ID, DeviceSessionStart, params, &res) },
+				func() { note += " Note: Codex runs in a terminal; its approvals and questions wait there." })
 		}
 		err = start()
 		if reason, refused := s.ultracodeRefusal(ctx, err, params); refused {
