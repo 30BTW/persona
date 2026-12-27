@@ -17,6 +17,7 @@ import { Relationships } from "./Relationships";
 import { RecordingReadOnlyDetail } from "./RecordingReadOnlyDetail";
 import { TopicPoints } from "./TopicPoints";
 import { ProjectLessons, ProjectLessonsView, projectLessonsDeps } from "./ProjectLessons";
+import { ProjectMemory, ProjectMemoryView, projectMemoryDeps } from "./ProjectMemory";
 import { ago, sessionPreview, sessionTitle, shortPath, stateOf, tabLabel } from "../../lib/format";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import {
@@ -220,6 +221,20 @@ function OwnedEntryDetail({ kind, id, query, reloadKey, listCollapsed, onToggleL
   useEffect(() => (failed ? onHubEvent("hello", () => setRetry((x) => x + 1)) : undefined), [failed]);
   const d = resp?.detail;
   const workspace = useProjectDesks(pilot && d ? id : "", auth, current);
+  // Project memory (#33599): the effective outcome/decision/pitfall records the owner can retire. The section
+  // reads itself and stays hidden on a hub without the route (404/405/501).
+  const projectCanonicalId = useRef(id);
+  projectCanonicalId.current = d?.id ?? id;
+  const memoryDeps = useMemo(() => {
+    const deps = projectMemoryDeps(id, auth, { canonicalId: () => projectCanonicalId.current });
+    if (pilot) deps.renderView = (props) => (props.records.length > 0 || props.phase === "error") ? (
+      <DisclosureSection header={t("knowledge-kbdetail.memory")} lazy chevron="end"
+        headerClassName="flex w-full items-center justify-between py-2 text-sm font-medium text-ink-2 hover:text-ink">
+        <ProjectMemoryView {...props} />
+      </DisclosureSection>
+    ) : null;
+    return deps;
+  }, [id, auth, pilot]);
 
   // Refresh projects, entries linking the deleted recording, or a reopened deleted recording once committed on the hub.
   useEffect(() => subscribeRecordingDeleteCommitted((event) => {
@@ -477,6 +492,7 @@ function OwnedEntryDetail({ kind, id, query, reloadKey, listCollapsed, onToggleL
                 )}
 
                 {d.kind === "projects" && <ProjectLessons key={id} deps={lessonsDeps} current={current} />}
+                {d.kind === "projects" && <ProjectMemory key={`${id}-memory`} deps={memoryDeps} current={current} />}
                 </>)}
                 {panel("overview", <>
                 {pilot && tab === "overview" && <ProjectWorkspace workspace={workspace} current={current} expanded={false} />}

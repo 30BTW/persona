@@ -1,0 +1,20 @@
+{
+  "title": "プロジェクトの記憶",
+  "kind_outcome": "成果",
+  "kind_decision": "決定",
+  "kind_pitfall": "落とし穴",
+  "kind_other": "記憶",
+  "retire": "無効化",
+  "retire_title": "この記憶を無効にしますか？",
+  "retire_body": "今後このプロジェクトの新しい Agent や後続のタスクでは使われなくなります。記録は無効化の理由とともに残ります。",
+  "reason_label": "理由（任意）",
+  "reason_placeholder": "なぜ古くなりましたか？無効化の理由として保存されます。",
+  "reason_hint": "1行、最大 {max} 文字。",
+  "reason_too_long": "理由は {max} 文字以内にしてください。",
+  "retire_failed": "無効化できませんでした：{error}",
+  "load_failed": "プロジェクトの記憶を読み込めませんでした：{error}",
+  "retry": "再試行",
+  "empty": "有効なプロジェクトの記憶はまだありません。このプロジェクトの成果、決定、落とし穴がここに表示されます。",
+  "footer": "Persona はこのプロジェクトの成果・決定・落とし穴を保存し、新しい Agent や後続のタスクに渡します。古くなったものは無効化できます。無効化後は使われなくなりますが、記録は残ります。",
+  "show_all_other": "{count}件をすべて表示"
+}

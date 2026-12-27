@@ -27,6 +27,7 @@
   "no_workspace": "这个项目尚未登记方向资料。可在关联资料中查看已有文档。",
   "scope": "方向对话按需读取原文件。派活时只把选定的资料交给 Worker，不会自动共享整个目录。",
   "lessons": "任务经验",
+  "memory": "项目记忆",
   "no_activity": "还没有项目动态。",
   "ignored": "已忽略",
   "more_projects": "其他项目",

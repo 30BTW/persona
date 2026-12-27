@@ -1,0 +1,20 @@
+{
+  "title": "项目记忆",
+  "kind_outcome": "结果",
+  "kind_decision": "决策",
+  "kind_pitfall": "避坑",
+  "kind_other": "记忆",
+  "retire": "退役",
+  "retire_title": "退役这条记忆？",
+  "retire_body": "退役后，本项目新启动的 Agent 和后续任务将不再读取它。记录仍保留在档案中，并附上退役说明。",
+  "reason_label": "原因（可选）",
+  "reason_placeholder": "它为什么已经过时？会随退役说明一起保存。",
+  "reason_hint": "一句话，最多 {max} 字。",
+  "reason_too_long": "原因请控制在 {max} 字以内。",
+  "retire_failed": "退役失败：{error}",
+  "load_failed": "项目记忆加载失败：{error}",
+  "retry": "重试",
+  "empty": "暂无有效项目记忆。本项目工作中沉淀出的结果、决策和避坑会显示在这里。",
+  "footer": "Persona 会保留本项目工作中沉淀的结果、决策和避坑，并提供给新启动的 Agent 和后续任务。已经过时的内容可以退役：退役后不再使用，但仍保留在档案中。",
+  "show_all_other": "显示全部 {count} 条"
+}

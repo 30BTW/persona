@@ -1,0 +1,21 @@
+{
+  "title": "Project memory",
+  "kind_outcome": "Outcome",
+  "kind_decision": "Decision",
+  "kind_pitfall": "Pitfall",
+  "kind_other": "Memory",
+  "retire": "Retire",
+  "retire_title": "Retire this memory?",
+  "retire_body": "New Agents and later tasks for this project will no longer receive it. The record stays on file with a retirement note.",
+  "reason_label": "Reason (optional)",
+  "reason_placeholder": "Why is this outdated? Saved with the retirement note.",
+  "reason_hint": "One line, up to {max} characters.",
+  "reason_too_long": "Keep the reason within {max} characters.",
+  "retire_failed": "Couldn't retire: {error}",
+  "load_failed": "Couldn't load project memory: {error}",
+  "retry": "Retry",
+  "empty": "No active project memory yet. Outcomes, decisions and pitfalls from this project's work will appear here.",
+  "footer": "Persona keeps the outcomes, decisions and pitfalls from this project's work and gives them to new Agents and later tasks. Retire one that is no longer true; it stops being used but stays on file.",
+  "show_all_one": "Show {count} record",
+  "show_all_other": "Show all {count}"
+}
