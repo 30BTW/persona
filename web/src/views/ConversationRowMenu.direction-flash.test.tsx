@@ -246,17 +246,10 @@ describe("ConversationRowMenu stability and sidebar direction actions (#38815)",
       await flush();
 
       const archiveBtn = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-        (el) => el.textContent?.includes(t("conversation-menu.direction_archive")),
+        (el) => el.textContent?.includes(t("conversation-menu.archive")),
       );
       expect(archiveBtn).toBeDefined();
       act(() => archiveBtn!.click());
-      await flush();
-
-      const confirmBtn = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-        (el) => el.textContent?.includes(t("conversation-menu.direction_archive_confirm")),
-      );
-      expect(confirmBtn).toBeDefined();
-      act(() => confirmBtn!.click());
       await flush();
 
       // Simulate the hub pushing the updated assistant snapshot before the HTTP response returns:
@@ -285,32 +278,33 @@ describe("ConversationRowMenu stability and sidebar direction actions (#38815)",
   it.each([
     { layout: "Sidebar", derived: false },
     { layout: "SidebarDerived", derived: true },
-  ])("$layout (non-orthogonal): ending a direction never flashes a top-left menu", async ({ derived }) => {
+  ])("$layout (orthogonal): unpinning a pinned conversation never flashes a top-left menu (#44826)", async ({ derived }) => {
     writeSidebarDerivedNav(derived);
     const main = makeConversation("main", "Persona");
     const dir = makeConversation("dir-1", "Roadmap direction");
-    let ended = false;
-    let resolveEnd!: () => void;
-    const endGate = new Promise<void>((r) => {
-      resolveEnd = r;
+    let unpinned = false;
+    let resolveUnpin!: () => void;
+    const unpinGate = new Promise<void>((r) => {
+      resolveUnpin = r;
     });
 
     const assistantSnapshot = (): AssistantInfo => ({
       machine_id: "hub",
       main: "main",
-      conversation_pins_orthogonal: false,
-      leaders: ended ? [] : ["dir-1"],
-      pinned_conversations: [],
+      conversation_pins_supported: true,
+      conversation_pins_orthogonal: true,
+      leaders: unpinned ? [] : ["dir-1"],
+      pinned_conversations: unpinned ? [] : [{ conversation_id: "dir-1", machine_id: "hub" }],
       conversations: [main, dir],
     });
 
     vi.stubGlobal(
       "fetch",
-      vi.fn((url: string) => {
+      vi.fn((url: string, init?: RequestInit) => {
         const path = new URL(url, "http://x").pathname;
-        if (path === "/api/v1/assistant/directions/dir-1/end") {
-          ended = true;
-          return endGate.then(() => json({ ok: true }));
+        if (path === "/api/v1/assistant/conversations/dir-1/pin" && init?.method === "DELETE") {
+          unpinned = true;
+          return unpinGate.then(() => json({ conversation_id: "dir-1", pinned: false, changed: true, ended: true }));
         }
         if (path === "/api/v1/assistant") return json(assistantSnapshot());
         if (path === "/api/v1/sessions") return json({ sessions: [main, dir] });
@@ -320,7 +314,10 @@ describe("ConversationRowMenu stability and sidebar direction actions (#38815)",
       }),
     );
 
+    getState().features = ["conversation_pins_orthogonal"];
     await act(() => refresh());
+    getState().features = ["conversation_pins_orthogonal"];
+
     act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
     await flush();
 
@@ -347,126 +344,19 @@ describe("ConversationRowMenu stability and sidebar direction actions (#38815)",
       act(() => moreBtn!.click());
       await flush();
 
-      const endItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-        (el) => el.textContent?.includes(t("conversation-menu.end_leader")),
+      const unpinBtn = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        (el) => el.textContent?.includes(t("conversation-menu.unpin")),
       );
-      expect(endItem).toBeDefined();
-      act(() => endItem!.click());
+      expect(unpinBtn).toBeDefined();
+      act(() => unpinBtn!.click());
       await flush();
 
-      const confirmItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-        (el) => el.textContent?.includes(t("conversation-menu.end_leader_confirm")),
-      );
-      expect(confirmItem).toBeDefined();
-      act(() => confirmItem!.click());
+      resolveUnpin();
       await flush();
 
-      // Hub WS push removes dir-1 from leaders while inline request is still resolving: row moves from Directions to Recent.
-      act(() => {
-        patchAssistant({ leaders: [] });
-      });
-      await flush();
-
-      resolveEnd();
-      await flush();
-
-      expect(ended).toBe(true);
+      expect(unpinned).toBe(true);
       expect(document.querySelector('[role="menu"]')).toBeNull();
       expect(document.querySelector("[data-menu-leaving]")).toBeNull();
-      expect(topLeftFlashes).toEqual([]);
-    } finally {
-      observer.disconnect();
-    }
-  });
-
-  it.each([
-    { layout: "Sidebar", derived: false },
-    { layout: "SidebarDerived", derived: true },
-  ])("$layout (orthogonal): ending a direction via Direction assignment dialog never flashes a top-left menu", async ({ derived }) => {
-    writeSidebarDerivedNav(derived);
-    const main = makeConversation("main", "Persona");
-    const dir = makeConversation("dir-1", "Roadmap direction");
-    let ended = false;
-
-    const assistantSnapshot = (): AssistantInfo => ({
-      machine_id: "hub",
-      main: "main",
-      conversation_pins_orthogonal: true,
-      leaders: ended ? [] : ["dir-1"],
-      pinned_conversations: [{ conversation_id: "dir-1", machine_id: "hub" }],
-      conversations: [main, dir],
-    });
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((url: string) => {
-        const path = new URL(url, "http://x").pathname;
-        if (path === "/api/v1/assistant/directions/dir-1/end") {
-          ended = true;
-          return json({ ok: true });
-        }
-        if (path === "/api/v1/assistant") return json(assistantSnapshot());
-        if (path === "/api/v1/sessions") return json({ sessions: [main, dir] });
-        if (path === "/api/v1/machines") return json({ machines: [{ id: "hub", name: "Hub", online: true }] });
-        if (path === "/api/v1/assistant/directions/tree") return json({ directions: [] });
-        return json({});
-      }),
-    );
-
-    getState().features = ["conversation_pins_orthogonal"];
-    await act(() => refresh());
-    getState().features = ["conversation_pins_orthogonal"];
-
-    act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
-    await flush();
-
-    const rowLink = [...host.querySelectorAll("a")].find((a) => a.textContent?.includes("Roadmap direction"));
-    const rowBox = rowLink!.closest<HTMLElement>(".group\\/row")!;
-    const moreBtn = rowBox.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
-    expect(moreBtn).not.toBeNull();
-    rowBox.getBoundingClientRect = () =>
-      rowBox.isConnected
-        ? ({ left: 16, right: 244, top: 180, bottom: 212, width: 228, height: 32, x: 16, y: 180, toJSON: () => ({}) } as DOMRect)
-        : ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);
-
-    const topLeftFlashes: string[] = [];
-    const observer = new MutationObserver(() => {
-      for (const el of document.querySelectorAll<HTMLElement>("[data-menu], [data-menu-leaving]")) {
-        if (isTopLeftMenu(el)) {
-          topLeftFlashes.push(`${el.hasAttribute("data-menu-leaving") ? "leaving" : "menu"}@${el.style.left},${el.style.top}`);
-        }
-      }
-    });
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "data-menu", "data-menu-leaving"] });
-
-    try {
-      act(() => moreBtn!.click());
-      await flush();
-
-      const directionBtn = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-        (el) => el.textContent?.includes(t("conversation-menu.direction_settings")),
-      );
-      expect(directionBtn).toBeDefined();
-      act(() => directionBtn!.click());
-      await flush();
-
-      // Dialog is open and the row menu is closed.
-      expect(document.querySelector("[data-direction-assignment-dialog]")).not.toBeNull();
-      expect(document.querySelector('[role="menu"]')).toBeNull();
-
-      const endTrigger = document.querySelector<HTMLButtonElement>("[data-direction-end-trigger]");
-      expect(endTrigger).not.toBeNull();
-      act(() => endTrigger!.click());
-      await flush();
-
-      const endConfirm = document.querySelector<HTMLButtonElement>("[data-direction-end-confirm]");
-      expect(endConfirm).not.toBeNull();
-      act(() => endConfirm!.click());
-      await flush();
-
-      expect(ended).toBe(true);
-      expect(document.querySelector("[data-direction-assignment-dialog]")).toBeNull();
-      expect(document.querySelector('[role="menu"]')).toBeNull();
       expect(topLeftFlashes).toEqual([]);
     } finally {
       observer.disconnect();

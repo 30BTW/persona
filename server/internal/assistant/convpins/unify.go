@@ -90,10 +90,10 @@ func DeleteProtectionKey(isMainOrBg, isDirectionLead, isPinned bool) string {
 	switch {
 	case isMainOrBg:
 		return "assistant-conversation_delete.protected"
-	case isDirectionLead:
-		return "assistant-conversation_delete.lead_protected"
 	case isPinned:
 		return "assistant-conversation_delete.pinned_protected"
+	case isDirectionLead:
+		return "assistant-conversation_delete.lead_protected"
 	default:
 		return ""
 	}

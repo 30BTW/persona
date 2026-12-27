@@ -23,7 +23,7 @@ func TestRollingRouteAndAuthority(t *testing.T) {
 		t.Fatal("unauthorized edit")
 		return assistantwire.ConversationPinReceipt{}, nil
 	})
-	for _, pattern := range []string{assistantwire.RoutePinConversation, assistantwire.RouteUnpinConversation, assistantwire.RouteEndAndPinDirection} {
+	for _, pattern := range []string{assistantwire.RoutePinConversation, assistantwire.RoutePinConversationPut, assistantwire.RouteUnpinConversation, assistantwire.RouteEndAndPinDirection} {
 		method, path, _ := strings.Cut(pattern, " ")
 		for _, test := range []struct {
 			role, extension, manager, query string

@@ -179,7 +179,7 @@ describe("the leader conversations in the sidebar", () => {
       help.click();
       await vi.dynamicImportSettled();
     });
-    expect(document.getElementById(help.getAttribute("aria-describedby")!)?.textContent).toContain("不含主对话、方向、置顶");
+    expect(document.getElementById(help.getAttribute("aria-describedby")!)?.textContent).toContain("不含主对话、置顶");
     expect(recentHeading().getAttribute("aria-expanded")).toBe("true");
   });
 
@@ -641,29 +641,20 @@ describe("the leader conversations in the sidebar", () => {
     expect(link!.parentElement!.textContent).toContain(t("sidebar.persona_chats"));
   });
 
-  it("are made and ended from the menu through the hub: 结束方向… asks again, and legacy hubs hide 置顶 (#6214, #31269)", async () => {
+  it("retires legacy direction menu items and hides Pin on legacy hubs (#44826)", async () => {
     await renderSidebar();
     act(() => row("lead-a").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 })));
     await flush();
-    const endDir = () => [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')]
-      .find((el) => el.textContent?.includes("结束方向…"));
-    // The row menu is lazy; wait for its module before exercising the same two-step action.
-    await vi.waitFor(() => expect(endDir()).toBeDefined());
-    // Legacy hub (conversation_pins_supported omitted) hides Convert to pin…
-    expect([...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')]
-      .some((el) => el.textContent?.includes("置顶"))).toBe(false);
-    // the first tap only arms the row and says what happens; nothing has reached the hub
-    act(() => endDir()!.click());
-    await flush();
-    const asking = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')]
-      .find((el) => el.textContent?.includes("确认结束方向"));
-    expect(asking).toBeTruthy();
-    expect(asking!.textContent).toContain("尝试交回主对话");
-    expect(posts).toEqual([]);
-    // the second tap runs the end call
-    act(() => asking!.click());
-    await flush();
-    expect(posts).toEqual(["/api/v1/assistant/directions/lead-a/end"]);
+    const rename = () => [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')]
+      .find((el) => el.textContent?.includes("重命名…"));
+    // The row menu is lazy; wait for its module before inspecting menu items.
+    await vi.waitFor(() => expect(rename()).toBeDefined());
+    const labels = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')].map((el) => el.textContent ?? "");
+    expect(labels.some((txt) => txt.includes("结束方向"))).toBe(false);
+    expect(labels.some((txt) => txt.includes("转为普通置顶"))).toBe(false);
+    expect(labels.some((txt) => txt.includes("方向归属"))).toBe(false);
+    // Legacy hub (conversation_pins_supported omitted) hides Pin / Unpin.
+    expect(labels.some((txt) => txt.includes("置顶"))).toBe(false);
   });
 
   it("does not reread the assistant solely for a permanent external direction id", async () => {

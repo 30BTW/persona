@@ -217,8 +217,6 @@ describe("core/navigation.sidebar-conversation-menu projection", () => {
       "group-move",
       "group-out",
       "mark-read",
-      "leader",
-      "move-to-direction",
       "rename",
       "archive",
       "copy",
@@ -278,8 +276,6 @@ describe("core/navigation.sidebar-conversation-menu projection", () => {
     });
     expect(items.map((i) => i.key)).toEqual([
       "open-tab",
-      "leader",
-      "move-to-direction",
       "rename",
       "copy",
       "move-up",
@@ -289,7 +285,7 @@ describe("core/navigation.sidebar-conversation-menu projection", () => {
     // Hiding the group block must never leave an orphan divider on the first row; the host's Open in new tab keeps its
     // hairline under it
     expect(items[0]).toEqual({ key: "open-tab", divider: false });
-    expect(items[1]).toEqual({ key: "leader", divider: true });
+    expect(items[1]).toEqual({ key: "rename", divider: true });
   });
 
   it("supports pinned promotion, reordered more entries, and separate web:regular / web:compact scopes", () => {
@@ -326,10 +322,10 @@ describe("core/navigation.sidebar-conversation-menu projection", () => {
     placementState.narrow = false;
     const regular = captureItems({ s, main: false, canDelete: true });
     // the pinned entry above everything; the host's Open in new tab (a browser) keeps its place at the head of the rest
-    expect(regular.map((i) => i.key)).toEqual(["archive", "open-tab", "leader", "copy", "rename", "delete"]);
+    expect(regular.map((i) => i.key)).toEqual(["archive", "open-tab", "copy", "rename", "delete"]);
     expect(regular[0]).toEqual({ key: "archive", divider: false });
     expect(regular[1]).toEqual({ key: "open-tab", divider: true });
-    expect(regular[2]).toEqual({ key: "leader", divider: true });
+    expect(regular[2]).toEqual({ key: "copy", divider: false });
 
     // Rendered DOM menu respects the projected order
     act(() => {
@@ -352,7 +348,7 @@ describe("core/navigation.sidebar-conversation-menu projection", () => {
     // Compact (`web:compact`): rename hidden while regular's pinned/order overrides stay isolated
     placementState.narrow = true;
     const compact = captureItems({ s, main: false, canDelete: true });
-    expect(compact.map((i) => i.key)).toEqual(["open-tab", "leader", "archive", "copy", "delete"]);
+    expect(compact.map((i) => i.key)).toEqual(["open-tab", "archive", "copy", "delete"]);
   });
 
   it("closes cleanly without rendering an empty popup when all menu actions are hidden", () => {

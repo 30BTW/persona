@@ -45,7 +45,7 @@ func TestConversationPinsForwarding(t *testing.T) {
 	}, rev: map[string]bool{}}
 	requests, routes := mirrorManagerRequests(t, hub), hub.routes()
 	for _, pattern := range []string{"GET /api/v1/assistant", "PUT /api/v1/assistant", "PATCH /api/v1/assistant",
-		"POST /api/v1/assistant/conversations/chat/pin", "DELETE /api/v1/assistant/conversations/chat/pin", "POST /api/v1/assistant/directions/chat/end-and-pin"} {
+		"POST /api/v1/assistant/conversations/chat/pin", "PUT /api/v1/assistant/conversations/chat/pin", "DELETE /api/v1/assistant/conversations/chat/pin", "POST /api/v1/assistant/directions/chat/end-and-pin"} {
 		method, path, _ := strings.Cut(pattern, " ")
 		for _, token := range []string{"pin-device", "watch"} {
 			profile := path == "/api/v1/assistant"

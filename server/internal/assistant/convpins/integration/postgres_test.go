@@ -449,11 +449,12 @@ func TestPostgresDirectionsMigrateOnce(t *testing.T) {
 	wantStoredDirectionIDs(t, store, slices.DeleteFunc(afterUnpin, func(id string) bool { return id == "remote" })...)
 }
 
-func TestPostgresUnpinEndsDirectionAndHandsBackTasks(t *testing.T) {
+func TestPostgresUnpinEndsDirectionWithoutHandingBackTasks(t *testing.T) {
 	store, _, _ := postgres(t)
 	ctx, now := t.Context(), time.Now().UTC()
 	service, _ := manager(store)
-	new(g.Trace).Do(t, service, "POST", direction+"/make", "", 200)
+	// Pinning via PUT atomically pins and promotes into resident leaders.
+	edit(t, service, "PUT", pin, true)
 	if err := store.CreateTodo(ctx, db.TodoRow{ID: "task", Title: "Make a plan", ItemType: db.ItemTypeTask, Origin: g.Other, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
@@ -470,18 +471,18 @@ func TestPostgresUnpinEndsDirectionAndHandsBackTasks(t *testing.T) {
 	if err != nil || len(supervision) != 1 || supervision[0].Supervisor != g.Other {
 		t.Fatalf("POST changed supervision: %+v, %v", supervision, err)
 	}
-	// Unpinning the active direction atomically ends it and hands open tasks back to main: the end and the hand-back
-	// each publish a snapshot.
+	// Unpinning atomically drops pin and resident leader without handing open tasks back to main:
+	// the conversation keeps supervising its active tasks as a live side conversation.
 	trace := new(g.Trace)
 	var receipt w.EndAndPinReceipt
 	if body := trace.Do(t, service, "DELETE", pin, "", 200).Body.Bytes(); json.Unmarshal(body, &receipt) != nil || string(receipt.ConversationID) != g.Other || !receipt.Changed || !receipt.Ended || receipt.Pinned {
 		t.Fatalf("DELETE %s = %s", pin, body)
 	}
 	supervision, err = store.ListTodoSupervision(ctx)
-	if err != nil || len(supervision) != 1 || supervision[0].Supervisor != g.Main {
-		t.Fatalf("DELETE did not hand back supervision to main (%s): %+v, %v", g.Main, supervision, err)
+	if err != nil || len(supervision) != 1 || supervision[0].Supervisor != g.Other {
+		t.Fatalf("DELETE unexpectedly handed back supervision (want %s kept): %+v, %v", g.Other, supervision, err)
 	}
-	trace.WantEvents(t, 2, w.AssistantID)
+	trace.WantEvents(t, 1, w.AssistantID)
 	wantActiveDirection(t, service, g.Other, false)
 	wantStoredDirectionIDs(t, store)
 }

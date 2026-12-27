@@ -259,10 +259,8 @@ describe("ConversationRowMenu (controlled & default)", () => {
     ));
     expect(menuMounts).toBe(1);
     // Move up / Move down (in place of Arrange chats, 2026-12-02) come after the items, before any destructive one
-    expect(capturedView!.items.map((i) => i.key)).toEqual(["direction-detail", "copy", "move-up", "move-down"]);
+    expect(capturedView!.items.map((i) => i.key)).toEqual(["copy", "move-up", "move-down"]);
     expect(capturedView!.items.find((i) => i.key === "move-up")!.disabled).toBe(true); // the first can't go up
-    act(() => capturedView!.items.find((i) => i.key === "direction-detail")!.onSelect());
-    expect(customNavigate).toHaveBeenCalledWith({ name: "todos", direction: "conv-1", manager: "mgr-1" });
     act(() => capturedView!.items.find((i) => i.key === "move-down")!.onSelect());
     expect(saveOrder).toHaveBeenCalledTimes(1);
     expect(saveOrder).toHaveBeenLastCalledWith(["conv-2", "conv-1"]);
@@ -430,16 +428,16 @@ describe("ConversationRowMenu (controlled & default)", () => {
     const staleClose = captured!.onClose;
     const staleArrange = captured!.items.find((i) => i.key === "move-down")!;
 
-    // Start an in-flight lead operation; updating mutable progress (status/title/leader) must NOT cancel it.
+    // Start an in-flight archive operation; updating mutable progress (status/title/leader) must NOT cancel it.
     const leadGate = deferred<void>();
-    calls.lead.mockReturnValueOnce(leadGate.promise);
-    const leadItem = captured!.items.find((i) => i.key === "leader")!;
-    const leadPromise = leadItem.onSelect() as Promise<void>;
-    expect(calls.lead).toHaveBeenCalledTimes(1);
+    calls.archive.mockReturnValueOnce(leadGate.promise);
+    const archiveItem = captured!.items.find((i) => i.key === "archive")!;
+    const leadPromise = archiveItem.onSelect() as Promise<void>;
+    expect(calls.archive).toHaveBeenCalledTimes(1);
 
     // Duplicate click while in flight is blocked (single-flight, no extra call or toast).
-    leadItem.onSelect();
-    expect(calls.lead).toHaveBeenCalledTimes(1);
+    archiveItem.onSelect();
+    expect(calls.archive).toHaveBeenCalledTimes(1);
 
     // Mutable progress update on the same session preserves epoch & menuKey.
     act(() => root.render(
@@ -667,13 +665,7 @@ describe("ConversationRowMenu (controlled & default)", () => {
     act(() => root.render(<ConversationRowMenu s={s} main={false} leader anchor={anchor} onClose={vi.fn()} />));
     expect(spies.useCanDeleteConversation).toHaveBeenCalled();
     const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((el) => el.textContent?.trim());
-    expect(items).toContain(t("external-sources.direction_details"));
     expect(items).toContain(t("conversation-menu.delete"));
-
-    const dirBtn = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-      (el) => el.textContent?.trim() === t("external-sources.direction_details"),
-    )!;
-    act(() => dirBtn.click());
-    expect(spies.navigate).toHaveBeenCalledWith({ name: "todos", direction: "trip", manager: "mgr-1" });
+    expect(items).not.toContain(t("external-sources.direction_details"));
   });
 });

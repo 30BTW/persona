@@ -4,13 +4,14 @@ import "github.com/nwverse/persona/server/internal/wireids"
 
 const (
 	RoutePinConversation    = "POST /api/v1/assistant/conversations/{id}/pin"
+	RoutePinConversationPut = "PUT /api/v1/assistant/conversations/{id}/pin"
 	RouteUnpinConversation  = "DELETE /api/v1/assistant/conversations/{id}/pin"
 	RouteEndAndPinDirection = "POST /api/v1/assistant/directions/{id}/end-and-pin"
 	ConversationPinsHeader  = "X-Persona-Conversation-Pins"
 )
 
 func init() {
-	Routes = append(Routes, RoutePinConversation, RouteUnpinConversation, RouteEndAndPinDirection)
+	Routes = append(Routes, RoutePinConversation, RoutePinConversationPut, RouteUnpinConversation, RouteEndAndPinDirection)
 }
 
 // ConversationPinCapabilities are read-only profile fields. Both rely on the same

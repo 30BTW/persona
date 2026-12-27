@@ -90,7 +90,8 @@ func navigationRegionDecls() []regionDecl {
 				webEntry("core/navigation.conversation-row-timestamp", pinned),
 				webEntry("core/navigation.conversation-row-secondary-hints", pinned),
 				hostedEntry("core/navigation.conversation-row-direction-badge", hidden, "web", "android", "harmony", "ios", "macos").
-					recAtBoth("web", pinned),
+					releasedAt("web:compact", pinned).
+					releasedAt("web:regular", pinned),
 				webEntry("core/navigation.conversation-create-direction", hidden),
 			},
 		},

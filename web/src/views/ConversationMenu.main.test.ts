@@ -129,7 +129,7 @@ describe("Main chat sidebar menu parity (nwverse/persona#16294)", () => {
       canNewMain: true,
       onNewMain: vi.fn(),
     });
-    expect(nonMain.map((i) => i.key)).toEqual(["open-tab", "leader", "rename", "archive", "copy", "end"]);
+    expect(nonMain.map((i) => i.key)).toEqual(["open-tab", "rename", "archive", "copy", "end"]);
 
     const supervisor = conversationMenuItems(makeMain({ session_id: "sup-1" }), {
       main: true,

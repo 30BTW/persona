@@ -600,8 +600,14 @@ export function SidebarDerived({ route, onSearch: rawOnSearch, onNewAgent, onNav
   const footerAllChatsOpen = allChatsOpen && allChats?.source === "footer";
   const { waiting, recent } = derivedRecent(ungroupedChats, recentCount, revealKey, convPlacement.showWaitingSection,
     heldMainline.kindOf ?? ((c) => alwaysKind(c, mutes, treeRunningIds.has(c.session_id), treeNeedsYouIds.has(c.session_id))));
-  const hasRowDisclosure = (c: Session) => (orthogonal && isLeader(c.session_id) && Boolean(directionTree?.directions.some((d) => d.id === c.session_id && !d.secretary))) || hasConversationChildren(c);
-  const pinnedSlots = displayedPinnedChats.some(hasRowDisclosure) || externalDirections.some((d) => Boolean(directionTree?.directions.some((n) => n.id === d.id && !n.secretary)));
+  const hasDirectionNodeDisclosure = (id: string) => {
+    const node = directionTree?.directions.find((d) => d.id === id && !d.secretary);
+    if (!node) return false;
+    if (node.tasks?.length) return true;
+    return Boolean(node.sessions?.some((s) => !isHiddenFiledSession(s)));
+  };
+  const hasRowDisclosure = (c: Session) => (orthogonal && isLeader(c.session_id) && hasDirectionNodeDisclosure(c.session_id)) || hasConversationChildren(c);
+  const pinnedSlots = displayedPinnedChats.some(hasRowDisclosure) || externalDirections.some((d) => hasDirectionNodeDisclosure(d.id));
   const recentSlots = recent.some(hasRowDisclosure);
   const waitingSlots = waiting.some(hasRowDisclosure);
   const { isFolded: isTagGroupFolded, toggle: toggleTagGroup } = useTagGroupFolds(pinnedTagGroups, revealKey, locate.locateGen);
@@ -679,7 +685,7 @@ export function SidebarDerived({ route, onSearch: rawOnSearch, onNewAgent, onNav
     // With click-to-popover off, the trailing slot becomes the explicit opener and may show a bare total count.
     const rowHint = rowOpensPopover ? hint : entryHint;
     return <SessionRow key={c.session_id} s={c} k={`j:${c.session_id}`} reg={reg} hover={hover} active={activeKey === `j:${c.session_id}`} to={chatRoute(c)} go={go}
-      label={isDir && !opts?.label ? directionLabel(directionNames, c.session_id, title) : title} isDirection={orthogonal && isDir} arrangeId={!canArrangeRecent || legacyDir || isPin ? undefined : c.session_id} groupRowId={canArrangeRecent || !dropsInGroups || legacyDir || isPin ? undefined : c.session_id} hint={rowHint} hintFull keepTrailing={isDir || Boolean(rowHint)}
+      label={isDir && !opts?.label ? directionLabel(directionNames, c.session_id, title) : title} arrangeId={!canArrangeRecent || legacyDir || isPin ? undefined : c.session_id} groupRowId={canArrangeRecent || !dropsInGroups || legacyDir || isPin ? undefined : c.session_id} hint={rowHint} hintFull keepTrailing={isDir || Boolean(rowHint)}
       showState={showState} directionId={isDir || conversationTrees.has(c.session_id) ? c.session_id : undefined} workingMark={Boolean(count?.running || (derived && derived.working > 0))} subtask={subtaskStatuses.get(c.session_id)} leading={opts?.leading} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} noNativeDrag={opts?.noNativeDrag}
       background={background} taskChats={taskChats}
       onRowClick={rowOpensPopover ? onChatRowClick : undefined} hasPopover={rowOpensPopover} popoverOpen={rowOpensPopover && popoverOpen}

@@ -108,7 +108,7 @@ describe("the deferred conversation-row menu chunk", () => {
       rowMenuChunk.resolve();
     }
 
-    await vi.waitFor(() => expect(menuItem(t("conversation-menu.end_leader"))).toBeDefined());
+    await vi.waitFor(() => expect(menuItem(t("conversation-menu.rename"))).toBeDefined());
     for (const label of ["rename", "archive", "copy_id", "end"]) {
       expect(menuItem(t(`conversation-menu.${label}`)), label).toBeDefined();
     }
@@ -119,13 +119,13 @@ describe("the deferred conversation-row menu chunk", () => {
     expect(document.activeElement).toBe(button);
 
     await press(button!);
-    await vi.waitFor(() => expect(menuItem(t("conversation-menu.end_leader"))).toBeDefined());
-    act(() => menuItem(t("conversation-menu.end_leader"))!.click());
+    await vi.waitFor(() => expect(menuItem(t("conversation-menu.end"))).toBeDefined());
+    act(() => menuItem(t("conversation-menu.end"))!.click());
     await flush();
-    expect(menuItem(t("conversation-menu.end_leader_confirm"))).toBeDefined();
+    expect(menuItem(t("conversation-menu.end_confirm"))).toBeDefined();
     expect(posts).toEqual([]);
-    act(() => menuItem(t("conversation-menu.end_leader_confirm"))!.click());
+    act(() => menuItem(t("conversation-menu.end_confirm"))!.click());
     await flush();
-    expect(posts).toEqual(["/api/v1/assistant/directions/pinned/end"]);
+    expect(posts).toEqual(["/api/v1/sessions/hub/pinned/close"]);
   });
 });

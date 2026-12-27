@@ -91,7 +91,7 @@ func TestPublicRecommendationInitializesWebCatalog(t *testing.T) {
 			core/navigation.conversation-row-todo-tag=pinned core/navigation.conversation-row-machine=hidden
 			core/navigation.conversation-row-origin=pinned core/navigation.conversation-row-timestamp=pinned
 			core/navigation.conversation-row-secondary-hints=pinned
-			core/navigation.conversation-row-direction-badge=pinned
+			core/navigation.conversation-row-direction-badge=hidden
 			core/navigation.conversation-create-direction=hidden`},
 		{"core/navigation.sidebar-hover-card", `
 			core/navigation.hover-preview=pinned core/navigation.hover-chips=pinned core/navigation.hover-activity=pinned
@@ -117,21 +117,7 @@ func TestPublicRecommendationInitializesWebCatalog(t *testing.T) {
 		t.Run(tc.region.String(), func(t *testing.T) {
 			want := strings.Fields(tc.want)
 			if tc.region == "core/navigation.sidebar-conversations" {
-				// Global/form-factor scopes ("regular", "compact") keep the global hidden default for
-				// conversation-row-direction-badge so native scopes stay hidden, while Web scopes
-				// ("web:regular", "web:compact") promote it to pinned via scopedNavigationDefaults.
-				wantGlobal := slices.Clone(want)
-				for i, entry := range wantGlobal {
-					if entry == "core/navigation.conversation-row-direction-badge=pinned" {
-						wantGlobal[i] = "core/navigation.conversation-row-direction-badge=hidden"
-					}
-				}
-				for _, scope := range []assistantwire.UIPlacementScope{"regular", "compact"} {
-					if got := placementsOn(state.Effective, scope, tc.region, "web"); !slices.Equal(got, wantGlobal) {
-						t.Fatalf("%s Web placements = %v, want %v", scope, got, wantGlobal)
-					}
-				}
-				for _, scope := range []assistantwire.UIPlacementScope{"web:regular", "web:compact"} {
+				for _, scope := range []assistantwire.UIPlacementScope{"regular", "compact", "web:regular", "web:compact"} {
 					if got := placementsOn(state.Effective, scope, tc.region, "web"); !slices.Equal(got, want) {
 						t.Fatalf("%s Web placements = %v, want %v", scope, got, want)
 					}

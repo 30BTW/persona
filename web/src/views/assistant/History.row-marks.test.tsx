@@ -89,7 +89,7 @@ describe("All Persona chats rows", () => {
     expect(classes).toContain("[@media(hover:none)]:opacity-100");
   });
 
-  it("distinguishes direction badges from ordinary pinned badges and to-do marks", async () => {
+  it("shows pinned and to-do marks without inline direction badges (#44826)", async () => {
     hub.fetched = [conv("main"), conv("lead"), conv("pinned"), conv("with-todo", { todo: { id: "t1", title: "给物业的报修邮件" } }), conv("plain")];
     hub.state = {
       assistant: {
@@ -103,8 +103,7 @@ describe("All Persona chats rows", () => {
     };
     await mount();
 
-    expect(mark("lead", "row-direction")).not.toBeNull();
-    expect(mark("lead", "row-direction")?.getAttribute("title")).toBe(t("sidebar.direction_badge"));
+    expect(mark("lead", "row-direction")).toBeNull();
     expect(mark("lead", "row-pinned")).toBeNull();
     expect(mark("pinned", "row-pinned")).not.toBeNull();
     expect(mark("pinned", "row-pinned")?.getAttribute("title")).toBe(t("sidebar.pinned"));
@@ -147,7 +146,7 @@ describe("All Persona chats rows", () => {
     }
   });
 
-  it("shows both direction and pinned marks simultaneously on a pinned direction in orthogonal mode (#32533)", async () => {
+  it("shows only the unified pinned mark on pinned chats without direction badges (#44826)", async () => {
     hub.fetched = [conv("main"), conv("dir-pinned"), conv("dir-unpinned"), conv("plain-pinned")];
     hub.state = {
       assistant: {
@@ -166,9 +165,9 @@ describe("All Persona chats rows", () => {
     };
     await mount();
 
-    expect(mark("dir-pinned", "row-direction")).not.toBeNull();
+    expect(mark("dir-pinned", "row-direction")).toBeNull();
     expect(mark("dir-pinned", "row-pinned")).not.toBeNull();
-    expect(mark("dir-unpinned", "row-direction")).not.toBeNull();
+    expect(mark("dir-unpinned", "row-direction")).toBeNull();
     expect(mark("dir-unpinned", "row-pinned")).toBeNull();
     expect(mark("plain-pinned", "row-direction")).toBeNull();
     expect(mark("plain-pinned", "row-pinned")).not.toBeNull();

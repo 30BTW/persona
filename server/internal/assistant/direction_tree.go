@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
+	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/sidebar"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
@@ -1377,16 +1378,12 @@ func (tb *treeBuild) tree(names, conversations map[string]string) directionTree 
 }
 
 func (tb *treeBuild) taskKeepsConversation(t Todo, origin string) bool {
-	// Ending a direction hands its existing work back to main. A new task from the same chat can still live there.
-	for _, id := range [...]string{origin, t.Origin, tb.effectiveDirs[t.ID]} {
-		if id == "" || id == tb.main || slices.Contains(tb.leads, id) {
-			continue
+	return convpins.TaskKeepsConversation(origin, t.Origin, tb.effectiveDirs[t.ID], tb.main, tb.taskOwner(t), tb.leads, t.CreatedAt, func(id string) (bool, *time.Time) {
+		if d := tb.s.directionOf(id); d != nil {
+			return true, d.EndedAt
 		}
-		if d := tb.s.directionOf(id); d != nil && (d.EndedAt == nil || !t.CreatedAt.After(*d.EndedAt)) {
-			return false
-		}
-	}
-	return true
+		return false, nil
+	})
 }
 
 func (d *treeDirection) sortTasks() {

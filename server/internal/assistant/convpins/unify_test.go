@@ -101,8 +101,11 @@ func TestDeleteProtectionKeyAndHasPin(t *testing.T) {
 	if got := DeleteProtectionKey(true, true, true); got != "assistant-conversation_delete.protected" {
 		t.Fatalf("main/bg key = %q", got)
 	}
-	if got := DeleteProtectionKey(false, true, true); got != "assistant-conversation_delete.lead_protected" {
-		t.Fatalf("leader key = %q", got)
+	if got := DeleteProtectionKey(false, true, true); got != "assistant-conversation_delete.pinned_protected" {
+		t.Fatalf("pinned leader key = %q", got)
+	}
+	if got := DeleteProtectionKey(false, true, false); got != "assistant-conversation_delete.lead_protected" {
+		t.Fatalf("unpinned leader key = %q", got)
 	}
 	if got := DeleteProtectionKey(false, false, true); got != "assistant-conversation_delete.pinned_protected" {
 		t.Fatalf("pinned key = %q", got)

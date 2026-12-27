@@ -78,7 +78,7 @@ func routePatternOf(e ast.Expr) (string, bool) {
 
 func TestConversationPinsRequireFullCredentials(t *testing.T) {
 	patterns := hubRoutePatterns(t)
-	for _, pattern := range []string{assistantwire.RoutePinConversation, assistantwire.RouteUnpinConversation, assistantwire.RouteEndAndPinDirection} {
+	for _, pattern := range []string{assistantwire.RoutePinConversation, assistantwire.RoutePinConversationPut, assistantwire.RouteUnpinConversation, assistantwire.RouteEndAndPinDirection} {
 		if !slices.Contains(patterns, pattern) || extwire.RouteScopes[pattern] != "" {
 			t.Errorf("expected a full-user route only: %s", pattern)
 		}

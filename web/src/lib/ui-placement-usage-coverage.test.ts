@@ -427,7 +427,7 @@ describe("UI placement usage coverage derived from WEB_UI_PLACEMENT_REGISTRY", (
     const mappedRendered = items.filter((item) => item.key in AGENT_ROW_MENU_KEY_TO_ID);
     expect(mappedRendered.length).toBeGreaterThanOrEqual(5);
 
-    for (const key of ["pin", "rename", "mute", "move-to-direction", "cwd"] as const) {
+    for (const key of ["pin", "rename", "mute", "cwd"] as const) {
       const item = items.find((entry) => entry.key === key);
       expect(item, `expected rendered AgentRowMenu item ${key}`).toBeDefined();
       seen.length = 0;

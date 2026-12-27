@@ -186,7 +186,7 @@ describe("a sidebar row's ⋯", () => {
 
     await press(more(link("Release notes"))!);
     await vi.waitFor(() => expect(menus()).toHaveLength(1));
-    expect(menus()[0].textContent).toContain(t("conversation-menu.end_leader"));
+    expect(menus()[0].textContent).toContain(t("conversation-menu.rename"));
 
     act(() => void document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 })));
     await flush();

@@ -47,6 +47,7 @@ func ArchiveRoutes(handle func(string, http.HandlerFunc), valid func(string) boo
 func Register(handle func(string, http.HandlerFunc), manager string, valid func(string) bool, edit func(context.Context, Command) (assistantwire.ConversationPinReceipt, error)) {
 	for pattern, command := range map[string]Command{
 		assistantwire.RoutePinConversation:    {pin: true},
+		assistantwire.RoutePinConversationPut: {pin: true},
 		assistantwire.RouteUnpinConversation:  {},
 		assistantwire.RouteEndAndPinDirection: {pin: true, convert: true},
 	} {

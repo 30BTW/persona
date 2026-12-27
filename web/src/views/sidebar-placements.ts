@@ -387,7 +387,7 @@ export function projectSidebarConversations(
     showCreateDirection: visById.get(NAV_CONVERSATION_CREATE_DIRECTION) === "pinned",
     rowDisplay: {
       todoTag: on(NAV_CONVERSATION_ROW_TODO_TAG),
-      directionBadge: on(NAV_CONVERSATION_ROW_DIRECTION_BADGE),
+      directionBadge: pinnedOnly(NAV_CONVERSATION_ROW_DIRECTION_BADGE),
       machineBadge: pinnedOnly(NAV_CONVERSATION_ROW_MACHINE),
       originMark: on(NAV_CONVERSATION_ROW_ORIGIN),
       timestamp: on(NAV_CONVERSATION_ROW_TIMESTAMP),

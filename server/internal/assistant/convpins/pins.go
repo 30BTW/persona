@@ -9,7 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-const Limit = 50
+const Limit = 100
 
 func Normalize(pins []assistantwire.ConversationPin, main, background string, valid func(string) bool) []assistantwire.ConversationPin {
 	if len(pins) == 0 {

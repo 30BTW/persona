@@ -8,11 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
 import { buildTaskChatFallback } from "../../lib/conversation-origins";
 import { onDraftEvent } from "../../lib/drafts";
-import { DEFAULT_ROW_DISPLAY, resetSidebarRowDisplay, setSidebarRowDisplayOption } from "../../lib/sidebar-display";
+import { resetSidebarRowDisplay, setSidebarRowDisplayOption } from "../../lib/sidebar-display";
 import { getState } from "../../lib/store";
 import type { Session } from "../../lib/types";
-import { DEFAULT_SIDEBAR_CONVERSATIONS } from "../sidebar-placements";
-import { SidebarConversationsPlacementContext } from "../shell/navigation/SidebarRows";
 import { AllChatsPopover } from "../shell/navigation/AllChatsPopover";
 import { POPOVER_POINTER_LEAVE_MS } from "./usePopoverPointerLeave";
 
@@ -263,7 +261,7 @@ describe("All Persona chats beside the sidebar", () => {
       chat("plain-recent", "Quick Note", { updated_at: "2026-12-09T10:00:00Z" }),
     ]);
 
-    // No standalone Directions group in orthogonal mode; first group is Pinned containing both dir-pinned and pin-plain.
+    // No standalone Directions group, inline direction badges, or Directions filter chip after unification (#44826).
     const groups = [...panel()!.querySelectorAll<HTMLElement>('[role="listbox"] [role="group"]')];
     expect(groups.map((g) => g.getAttribute("aria-label"))).not.toContain(t("sidebar.directions"));
     expect(groups[0].getAttribute("aria-label")).toBe(t("sidebar.pinned_section"));
@@ -271,47 +269,8 @@ describe("All Persona chats beside the sidebar", () => {
       expect.stringContaining("Release Rollout"),
       expect.stringContaining("Reading List"),
     ]);
-    // Direction indicator is visible by default on Web (#40229) and can be hidden in display settings.
-    expect(panel()!.querySelectorAll('[data-direction-indicator][data-ui-placement="core/navigation.conversation-row-direction-badge"]')).toHaveLength(2);
-
-    act(() => setSidebarRowDisplayOption("directionBadge", false));
     expect(panel()!.querySelectorAll("[data-direction-indicator]")).toHaveLength(0);
-    act(() => resetSidebarRowDisplay());
-    expect(panel()!.querySelectorAll('[data-direction-indicator][data-ui-placement="core/navigation.conversation-row-direction-badge"]')).toHaveLength(2);
-
-    // Placement context projection also controls visibility directly when provided.
-    act(() => root.render(
-      <SidebarConversationsPlacementContext.Provider
-        value={{ ...DEFAULT_SIDEBAR_CONVERSATIONS, rowDisplay: { ...DEFAULT_ROW_DISPLAY, directionBadge: true } }}
-      >
-        <AllChatsPopover
-          open
-          onClose={vi.fn()}
-          anchor={row}
-          chats={[
-            chat("dir-pinned", "Release Rollout", { updated_at: "2026-12-07T10:00:00Z" }),
-            chat("dir-unpinned", "Quarterly Ops", { updated_at: "2026-12-08T10:00:00Z" }),
-            chat("pin-plain", "Reading List", { updated_at: "2026-12-06T10:00:00Z" }),
-            chat("plain-recent", "Quick Note", { updated_at: "2026-12-09T10:00:00Z" }),
-          ]}
-          activeKey=""
-          routeOf={() => ({ name: "history" })}
-        />
-      </SidebarConversationsPlacementContext.Provider>,
-    ));
-    expect(panel()!.querySelectorAll('[data-direction-indicator][data-ui-placement="core/navigation.conversation-row-direction-badge"]')).toHaveLength(2);
-
-    // Toggle Directions-only filter chip: keeps only pinned + unpinned directions.
-    const filterChip = panel()!.querySelector<HTMLElement>("[data-all-chats-directions-filter]")!.closest("button")!;
-    expect(filterChip).not.toBeNull();
-    act(() => { filterChip.click(); });
-    expect(options().map((row) => row.textContent)).toEqual([
-      expect.stringContaining("Release Rollout"),
-      expect.stringContaining("Quarterly Ops"),
-    ]);
-
-    // Toggle off restores all 4 chats.
-    act(() => { filterChip.click(); });
+    expect(panel()!.querySelector("[data-all-chats-directions-filter]")).toBeNull();
     expect(options()).toHaveLength(4);
   });
 
@@ -410,13 +369,11 @@ describe("All Persona chats beside the sidebar", () => {
     expect(options()[0]!.textContent).toContain("Morning briefing");
   });
 
-  it("leaves the main chat out of Directions only (#36695)", () => {
+  it("never renders a Directions-only filter chip even when leaders exist (#44826)", () => {
     getState().assistant = { main: "main", leaders: ["lead"], conversation_pins_supported: true, conversation_pins_orthogonal: true } as never;
     draw(true, vi.fn(), [chat("lead", "Garden"), chat("a", "Project notes")], { main: chat("main", "Persona") });
     expect(options()).toHaveLength(3);
-    act(() => panel()!.querySelector<HTMLElement>("[data-all-chats-directions-filter]")!.closest("button")!.click());
-    expect(options()).toHaveLength(1);
-    expect(options()[0]!.textContent).toContain("Garden");
+    expect(panel()!.querySelector("[data-all-chats-directions-filter]")).toBeNull();
   });
 
   it("goes at once where exits do not play", () => {

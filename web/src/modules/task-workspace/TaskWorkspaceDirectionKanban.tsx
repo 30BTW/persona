@@ -658,19 +658,15 @@ export function TaskWorkspaceDirectionKanban({
     [columns],
   );
 
-  const hasAnyActiveCards = useMemo(
-    () => columns.some((col) => col.cards.length > 0),
-    [columns],
-  );
-
+  // Filter out taskless pinned/direction conversations unless the user explicitly toggles showEmptyDirections (#44826).
   const visibleColumns = useMemo(
-    () => (showEmptyDirections || !hasAnyActiveCards ? columns : columns.filter((col) => col.cards.length > 0)),
-    [columns, showEmptyDirections, hasAnyActiveCards],
+    () => (showEmptyDirections ? columns : columns.filter((col) => col.cards.length > 0)),
+    [columns, showEmptyDirections],
   );
 
   useEffect(() => {
-    onEmptyCountChange?.(hasAnyActiveCards ? emptyCount : 0);
-  }, [emptyCount, hasAnyActiveCards, onEmptyCountChange]);
+    onEmptyCountChange?.(emptyCount);
+  }, [emptyCount, onEmptyCountChange]);
 
   // Dynamically measure horizontal scroll overflow for left/right edge fade indicators.
   const updateScrollFade = useCallback(() => {

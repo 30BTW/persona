@@ -21,7 +21,7 @@ export type SidebarRowDisplayKey = keyof SidebarRowDisplayPrefs;
 
 export type SidebarRowDisplayPrefs = {
   todoTag: boolean;
-  /** Direction indicator icon (`data-direction-indicator`), enabled by default on Web (#40229). */
+  /** Direction indicator icon (`data-direction-indicator`), hidden by default after pin/direction unification (#44826). */
   directionBadge: boolean;
   /** Execution-machine / host name capsule (`data-execution-machine`), hidden by default on Web (#40229). */
   machineBadge: boolean;
@@ -35,7 +35,7 @@ export type SidebarRowDisplayPrefs = {
 
 export const DEFAULT_ROW_DISPLAY: SidebarRowDisplayPrefs = Object.freeze({
   todoTag: true,
-  directionBadge: true,
+  directionBadge: false,
   machineBadge: false,
   originMark: true,
   timestamp: true,

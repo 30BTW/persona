@@ -106,8 +106,8 @@ describe("Persona sidebar context", () => {
       deps={{ canDelete: false, menuDeps: { compact }, renderView: (view) => { items = view.items; return null; } }} />));
     const keys = items.map((item) => item.key);
     expect(keys).toContain("conversation-project");
-    if (leader) expect(keys.slice(1, 3)).toEqual(["direction-detail", "conversation-project"]);
-    else expect(keys[1]).toBe("conversation-project");
+    expect(keys[1]).toBe("conversation-project");
+    expect(keys).not.toContain("direction-detail");
     expect(keys).not.toContain("newmain");
     expect(keys).not.toContain("clear");
     const actions = items.find((item) => item.key === "context")?.children;

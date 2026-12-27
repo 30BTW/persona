@@ -488,17 +488,18 @@ describe("Web Studio search, scope separation & copy diff dialog (#28869 Phase 1
     await flush();
     const preview = () => host.querySelector<HTMLElement>(`[data-ui-placement="${id}"]`);
     const status = () => host.querySelector<HTMLElement>(`[data-search-result="${id}"]`)?.dataset.searchStatus;
+    expect(status()).toBe("hidden");
+    expect(preview()).toBeNull();
+    act(() => setSidebarRowDisplayOption("directionBadge", true));
     expect(status()).toBe("visible");
     expect(preview()).not.toBeNull();
     expect(preview()?.dataset.uiGhost).toBeUndefined();
-    act(() => setSidebarRowDisplayOption("directionBadge", false));
-    expect(status()).toBe("hidden");
-    expect(preview()).toBeNull();
 
     vi.mocked(client.usePublicUIPlacements).mockReturnValue(makeStudioSnapshot());
     vi.mocked(client.usePublicUIPlacementsReadOnly).mockReturnValue(undefined);
     await act(async () => root.render(<InterfaceLayoutPage />));
     await flush();
+    // Writable Hub's released fallback supersedes the local read-only toggle.
     expect(status()).toBe("visible");
     expect(preview()).not.toBeNull();
   });

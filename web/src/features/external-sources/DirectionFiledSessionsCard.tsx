@@ -1,6 +1,6 @@
-// Lazy "Added here" card on DirectionDetail (#11516, #22441): reads GET /api/v1/assistant/directions/{id},
-// displays first 5 sessions + "Show all N", standing wording, source badge, deep links, and row actions with Undo.
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+// Lazy "Added here" card on DirectionDetail (#11516, #22441, #44826): reads GET /api/v1/assistant/directions/{id},
+// displays first 5 sessions + "Show all N", standing wording, source badge, and deep links (read-only after manual direction filing retirement).
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { ApiError, errorText } from "../../lib/api";
 import {
@@ -13,7 +13,6 @@ import {
   type DirectionDetailRead,
   type FiledSessionStanding,
 } from "../../lib/direction-sessions";
-import type { DirectionFiledSession } from "../../lib/direction-tree";
 import { ago } from "../../lib/format";
 import { stampedHeaders } from "../../lib/manager-choice";
 import { href, onLinkClick } from "../../lib/router";
@@ -21,19 +20,13 @@ import { useAgentSessions } from "../../lib/sessions";
 import { stateName } from "../../lib/state-labels";
 import { onHubEvent, useStore } from "../../lib/store";
 import type { Session } from "../../lib/types";
-import { Button, cx, IconButton, Loading, Menu, useNow, type MenuItem } from "../../ui/atoms";
+import { Button, cx, IconButton, Loading, useNow } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
-import { lazyDialog } from "../../views/LazyOverlay";
-import { runDirectionMove } from "../../views/MoveToDirectionDialog";
 import { RowFailed } from "../../views/settings/SettingsParts";
 
 /** Matches iOS `DirectionPageLogic.firstCount = 5` (DESIGN_SYSTEM §3.4 long list on a detail page). */
 export const DIRECTION_FILED_FIRST_COUNT = 5;
-
-const MoveToDirectionDialog = memo(
-  lazyDialog(() => import("../../views/MoveToDirectionDialog").then((m) => m.MoveToDirectionDialog)),
-);
 
 const NO_CONVERSATIONS: readonly Session[] = [];
 
@@ -87,8 +80,6 @@ export function DirectionFiledSessionsCard({
   const [gone, setGone] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [rowMenu, setRowMenu] = useState<{ session: DirectionFiledSession; anchor: HTMLElement } | null>(null);
-  const [moveTarget, setMoveTarget] = useState<Pick<Session, "machine_id" | "session_id" | "title"> | null>(null);
 
   const seqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -136,8 +127,6 @@ export function DirectionFiledSessionsCard({
     setDetail(null);
     setShowAll(false);
     setCollapsed(false);
-    setRowMenu(null);
-    setMoveTarget(null);
     load();
     return () => {
       abortRef.current?.abort();
@@ -164,34 +153,6 @@ export function DirectionFiledSessionsCard({
   const sessions = detail?.sessions ?? [];
   const ended = Boolean(detail?.ended_at);
   const visibleSessions = collapsed ? [] : showAll ? sessions : sessions.slice(0, DIRECTION_FILED_FIRST_COUNT);
-
-  const menuItems: MenuItem[] = useMemo(() => {
-    if (!rowMenu || ended) return [];
-    const s = rowMenu.session;
-    const live = liveByKey.get(`${s.machine_id}/${s.session_id}`) ?? conversations.find((c) => c.session_id === s.session_id);
-    const title = filedSessionTitle(s, live, t("direction-sessions.agent_fallback"));
-    return [
-      {
-        key: "move-other",
-        label: t("direction-sessions.move_to_other"),
-        icon: "folder",
-        onSelect: () => setMoveTarget({ machine_id: s.machine_id, session_id: s.session_id, title }),
-      },
-      {
-        key: "remove",
-        label: t("direction-sessions.remove_from_direction"),
-        icon: "x",
-        onSelect: () => {
-          void runDirectionMove({
-            machineId: s.machine_id,
-            sessionId: s.session_id,
-            target: "",
-            headers,
-          });
-        },
-      },
-    ];
-  }, [rowMenu, ended, liveByKey, conversations, headers]);
 
   if (gone) {
     return (
@@ -308,18 +269,6 @@ export function DirectionFiledSessionsCard({
                     )}
                   </span>
                 </a>
-                {!ended && (
-                  <IconButton
-                    icon="more"
-                    label={t("direction-sessions.row_actions", { title })}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const anchor = e.currentTarget;
-                      setRowMenu((cur) => (cur?.anchor === anchor ? null : { session: s, anchor }));
-                    }}
-                    className="mr-1 shrink-0"
-                  />
-                )}
               </li>
             );
           })}
@@ -340,23 +289,6 @@ export function DirectionFiledSessionsCard({
           </Button>
         </div>
       )}
-
-      {rowMenu && (
-        <Menu
-          anchor={rowMenu.anchor}
-          onClose={() => setRowMenu(null)}
-          align="right"
-          items={menuItems}
-        />
-      )}
-
-      <MoveToDirectionDialog
-        open={Boolean(moveTarget)}
-        session={moveTarget}
-        currentDirectionId={id}
-        headers={headers}
-        onClose={() => setMoveTarget(null)}
-      />
     </section>
   );
 }

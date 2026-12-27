@@ -79,14 +79,11 @@ export function AllChatsPopover({ open, onClose, anchor, main, chats, background
   const [query, setQuery] = useState("");
   const [composingSearch, setComposingSearch] = useState(false);
   const [filter, setFilter] = useState<OriginFilter>("all");
-  const [directionsOnly, setDirectionsOnly] = useState(false);
   const [at, setAt] = useState(0);
   const [place, setPlace] = useState<{ left: number; top: number; maxHeight: number; origin: string } | null>(null);
   const orthogonal = conversationPinsOrthogonal(assistant);
   const { secondaryHints } = useConversationRowDisplay();
   const leaderIds = useMemo(() => sidebarLeaders(assistant), [assistant]);
-  const leaderSet = useMemo(() => new Set(leaderIds), [leaderIds]);
-  const hasDirections = useMemo(() => chats.some((s) => leaderSet.has(s.session_id)), [chats, leaderSet]);
   useCloseOnBack(open, onClose);
   // closed, it stays on screen while it goes back toward its row (useExit), then leaves the page
   const { mounted, leaving } = useExit(open, OUT_MS, () => [panel.current?.animate(OUT, { duration: OUT_MS, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" })]);
@@ -102,7 +99,6 @@ export function AllChatsPopover({ open, onClose, anchor, main, chats, background
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
     const matches = (s: Session, title: string) => (!originFilters || matchesOrigin(s, filter, effectiveBackground, resolvedTaskChats))
-      && (!orthogonal || !directionsOnly || leaderSet.has(s.session_id))
       && (!q || `${title}\n${s.last_text ?? ""}`.toLowerCase().includes(q));
     const shown = chats.filter((s) => matches(s, conversationTitle(s)));
     const mainShown = main && matches(main, t("sidebar.main_chat")) ? [main] : [];
@@ -130,7 +126,7 @@ export function AllChatsPopover({ open, onClose, anchor, main, chats, background
     if (pinned.length) out.push({ title: t("sidebar.pinned_section"), items: pinned });
     out.push(...days);
     return out.filter((g) => g.items.length > 0);
-  }, [main, chats, query, originFilters, filter, effectiveBackground, resolvedTaskChats, assistant, orthogonal, directionsOnly, leaderIds, leaderSet]);
+  }, [main, chats, query, originFilters, filter, effectiveBackground, resolvedTaskChats, assistant, orthogonal, leaderIds]);
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
   // a row's link opens its chat and closes the panel (a ⌘ / Ctrl / Shift click is the browser's). The same function
   // between renders, so moving the selection redraws no row (SessionRow is memoized by its props).
@@ -160,7 +156,6 @@ export function AllChatsPopover({ open, onClose, anchor, main, chats, background
     setPlace({ left: Math.min(side.right + GAP, innerWidth - WIDTH - 8), top, maxHeight: innerHeight - top - 8, origin });
     setQuery("");
     setComposingSearch(false);
-    setDirectionsOnly(false);
     setAt(0);
   }, [open, anchor]);
   // the search field takes the keys once the panel is there: on its first open it is drawn only after `place` is set
@@ -256,20 +251,9 @@ export function AllChatsPopover({ open, onClose, anchor, main, chats, background
           )}
         </label>
       </div>
-      {(originFilters || (orthogonal && hasDirections)) && (
+      {originFilters && (
         <div role="group" aria-label={t("assistant-conversations.origin_filter")} className="flex flex-wrap gap-1.5 px-2 pb-1">
-          {originFilters && PRIMARY_ORIGIN_FILTERS.map((f) => <Chip key={f} on={f === filter} onClick={() => { setFilter(f); setAt(0); }}>{primaryOriginLabel(f)}</Chip>)}
-          {orthogonal && hasDirections && (
-            <Chip
-              on={directionsOnly}
-              onClick={() => { setDirectionsOnly((v) => !v); setAt(0); }}
-            >
-              <span data-all-chats-directions-filter="" className="inline-flex items-center gap-1">
-                <Icon name="target" size={11} stroke={2} />
-                {t("assistant-history.directions_only")}
-              </span>
-            </Chip>
-          )}
+          {PRIMARY_ORIGIN_FILTERS.map((f) => <Chip key={f} on={f === filter} onClick={() => { setFilter(f); setAt(0); }}>{primaryOriginLabel(f)}</Chip>)}
         </div>
       )}
       <div role="listbox" aria-label={t("sidebar.all_chats")} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-1.5">
@@ -306,7 +290,6 @@ export function AllChatsPopover({ open, onClose, anchor, main, chats, background
                     go={goRow}
                     label={own ? t("sidebar.main_chat") : conversationTitle(s)}
                     showState={false}
-                    isDirection={orthogonal && leaderSet.has(id)}
                     waiting={own ? (mainBackground && secondaryHints ? 0 : mainWaiting) : undefined}
                     hint={hint}
                     hintFull

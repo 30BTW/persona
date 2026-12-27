@@ -24,13 +24,13 @@ func TestNormalizeIsAnOrderedProjectionNotALimit(t *testing.T) {
 	}
 	before := slices.Clone(pins)
 	got := Normalize(pins, "main", "supervisor", func(id string) bool { return id != "bad" })
-	if len(got) != 52 || got[0] != pins[1] || got[1] != pins[3] || !slices.Equal(got[2:], pins[7:]) || !slices.Equal(before, pins) {
+	if len(got) != Limit+2 || got[0] != pins[1] || got[1] != pins[3] || !slices.Equal(got[2:], pins[7:]) || !slices.Equal(before, pins) {
 		t.Fatalf("projection lost order, changed input, or truncated old data: %v", got)
 	}
 }
 
 func TestPinCapacityAndConversion(t *testing.T) {
-	for _, count := range []int{49, 50, 51} {
+	for _, count := range []int{Limit - 1, Limit, Limit + 1} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			ctx := t.Context()
 			write, _, err := settings.ReadForEdit(ctx, new(grouptest.Store), &struct{}{})
@@ -38,10 +38,14 @@ func TestPinCapacityAndConversion(t *testing.T) {
 				t.Fatal(err)
 			}
 			var pins []assistantwire.ConversationPin
-			for index := range count {
-				pins = append(pins, assistantwire.ConversationPin{ConversationID: wireids.ConversationID(fmt.Sprintf("chat-%d", index)), MachineID: "mac"})
-			}
 			leaders := []string{"lead"}
+			for index := range count {
+				id := fmt.Sprintf("chat-%d", index)
+				pins = append(pins, assistantwire.ConversationPin{ConversationID: wireids.ConversationID(id), MachineID: "mac"})
+				if id == "chat-2" {
+					leaders = append(leaders, id)
+				}
+			}
 			apply := func(command Command) (assistantwire.ConversationPinReceipt, error) {
 				return command.Apply(ctx, write, &pins, &leaders, "main", "supervisor", func(left, right string) bool { return left == right }, func(string) (string, error) { return "mac", nil })
 			}
@@ -52,18 +56,18 @@ func TestPinCapacityAndConversion(t *testing.T) {
 			convert := Command{id: "lead", pin: true, convert: true}
 			receipt, err := apply(Command{id: "lead", pin: true})
 			if count >= Limit {
-				if !errors.Is(err, ErrFull) || receipt.Changed || !slices.Equal(leaders, []string{"lead"}) || !slices.Equal(pins, before) {
+				if !errors.Is(err, ErrFull) || receipt.Changed || !slices.Equal(leaders, []string{"lead", "chat-2"}) || !slices.Equal(pins, before) {
 					t.Fatal("failed pin changed identity", receipt, err)
 				}
-				if _, err := apply(convert); !errors.Is(err, ErrFull) || len(leaders) != 1 {
+				if _, err := apply(convert); !errors.Is(err, ErrFull) || len(leaders) != 2 {
 					t.Fatal(err)
 				}
 				return
 			}
-			if err != nil || !receipt.Changed || len(leaders) != 1 || pins[0].ConversationID != "lead" || !slices.Equal(pins[1:], before) {
+			if err != nil || !receipt.Changed || len(leaders) != 2 || pins[0].ConversationID != "lead" || !slices.Equal(pins[1:], before) {
 				t.Fatal(receipt, err)
 			}
-			if receipt, err := apply(convert); err != nil || !receipt.Changed || len(leaders) != 0 || pins[0].ConversationID != "lead" {
+			if receipt, err := apply(convert); err != nil || !receipt.Changed || slices.Contains(leaders, "lead") || pins[0].ConversationID != "lead" {
 				t.Fatal("conversion must end an already pinned direction", receipt, err)
 			}
 			if retry, err := apply(convert); err != nil || retry.Changed {

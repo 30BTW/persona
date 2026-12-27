@@ -9444,7 +9444,7 @@
                 "visibility": "pinned"
               },
               "recommended": {
-                "visibility": "pinned"
+                "visibility": "hidden"
               }
             },
             "web:regular": {
@@ -9452,7 +9452,7 @@
                 "visibility": "pinned"
               },
               "recommended": {
-                "visibility": "pinned"
+                "visibility": "hidden"
               }
             }
           }

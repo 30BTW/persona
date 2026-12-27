@@ -324,6 +324,15 @@ func (cmd Command) IsInternal() bool { return cmd.internal }
 
 func (cmd Command) Apply(ctx context.Context, write settings.ProfileEdit, pins *[]assistantwire.ConversationPin, leaders *[]string,
 	main, background string, sameMachine func(string, string) bool, resolve func(string) (string, error)) (assistantwire.ConversationPinReceipt, error) {
+	return cmd.ApplyTracked(ctx, write, pins, leaders, main, background, sameMachine, resolve, nil)
+}
+
+// ApplyTracked applies cmd and, when promoted is non-nil, records whether cmd newly added cmd.id to leaders.
+func (cmd Command) ApplyTracked(ctx context.Context, write settings.ProfileEdit, pins *[]assistantwire.ConversationPin, leaders *[]string,
+	main, background string, sameMachine func(string, string) bool, resolve func(string) (string, error), promoted *bool) (assistantwire.ConversationPinReceipt, error) {
+	if promoted != nil {
+		*promoted = false
+	}
 	receipt := assistantwire.ConversationPinReceipt{ConversationID: wireids.ConversationID(cmd.id), Pinned: cmd.pin}
 	if cmd.endDelete {
 		outside := false
@@ -380,10 +389,27 @@ func (cmd Command) Apply(ctx context.Context, write settings.ProfileEdit, pins *
 	}
 	active := facts.visible(*pins)
 	if contains(active, cmd.id) {
-		// Legacy conversion still ends a pinned direction. A retry after it ended is a no-op.
-		ended := cmd.convert && End(leaders, cmd.id)
-		receipt.Changed = ended
-		receipt.Ended = ended
+		if cmd.convert {
+			// Legacy conversion still ends a pinned direction. A retry after it ended is a no-op.
+			ended := End(leaders, cmd.id)
+			receipt.Changed = ended
+			receipt.Ended = ended
+			return receipt, nil
+		}
+		// Unifying pin with resident leader: ensure an already-pinned eligible conversation is also in leaders.
+		if !slices.Contains(*leaders, cmd.id) {
+			if _, err := resolve(cmd.id); err != nil {
+				return receipt, err
+			}
+			if len(*leaders) >= Limit {
+				return receipt, ErrFull
+			}
+			*leaders = append(slices.Clone(*leaders), cmd.id)
+			if promoted != nil {
+				*promoted = true
+			}
+			receipt.Changed = true
+		}
 		return receipt, nil
 	}
 	if cmd.convert && !slices.Contains(*leaders, cmd.id) {
@@ -398,10 +424,50 @@ func (cmd Command) Apply(ctx context.Context, write settings.ProfileEdit, pins *
 	}
 	if cmd.convert {
 		receipt.Ended = End(leaders, cmd.id)
+	} else if !slices.Contains(*leaders, cmd.id) {
+		if len(*leaders) >= Limit {
+			return receipt, ErrFull
+		}
+		*leaders = append(slices.Clone(*leaders), cmd.id)
+		if promoted != nil {
+			*promoted = true
+		}
 	}
 	*pins = slices.Insert(active, 0, pinRef(cmd.id, machine))
 	receipt.Changed = true
 	return receipt, nil
+}
+
+// HandsBackOnEnd reports whether this command's leader removal should hand active tasks back to the main conversation.
+// Regular unpinning keeps open tasks supervised by the conversation under live side supervision; legacy end-and-pin
+// and delete-with-end still hand tasks back.
+func (cmd Command) HandsBackOnEnd() bool { return cmd.convert || cmd.endDelete }
+
+// FinishPin completes a committed pin/unpin command: running promote when newly added to leaders,
+// end (with handBack set only for legacy conversion / delete-with-end) when a leader ended, or publish otherwise.
+func (cmd Command) FinishPin(
+	receipt assistantwire.ConversationPinReceipt,
+	promoted bool,
+	promote func(string),
+	end func(id string, handBack bool),
+	settingsChanged func(),
+	publish func(),
+) {
+	if promoted {
+		promote(cmd.id)
+	}
+	if !receipt.Changed {
+		return
+	}
+	if cmd.convert || receipt.Ended {
+		end(cmd.id, cmd.HandsBackOnEnd())
+	} else if !cmd.internal {
+		if promoted {
+			settingsChanged()
+		} else {
+			publish()
+		}
+	}
 }
 
 func (cmd Command) Finish(receipt assistantwire.ConversationPinReceipt, end func(string), publish func()) {

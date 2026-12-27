@@ -198,7 +198,7 @@ describe("the Persona conversation rows", () => {
     await flush();
     await vi.waitFor(() => expect(menu()).not.toBeNull());
     expect(menu()?.textContent).toContain(t("conversation-menu.copy_id"));
-    expect(menu()?.textContent).not.toContain(t("conversation-menu.make_leader"));
+    expect(menu()?.textContent).not.toContain(t("conversation-menu.rename"));
     expect(menu()?.textContent).toContain(t("conversation-menu.end"));
     await close();
 
@@ -219,8 +219,8 @@ describe("the Persona conversation rows", () => {
     act(() => row("pinned").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })));
     await flush();
     await vi.waitFor(() => expect(menu()).not.toBeNull());
-    expect(menu()?.textContent).toContain(t("conversation-menu.end_leader"));
     expect(menu()?.textContent).toContain(t("conversation-menu.rename"));
+    expect(menu()?.textContent).toContain(t("conversation-menu.archive"));
     expect(menu()?.textContent).not.toContain(t("conversation-menu.end"));
   });
 });

@@ -256,7 +256,7 @@ func TestPhase1TransferAndPinnedConversationProtection(t *testing.T) {
 	}
 
 	// Unpinning allows deleting the conversation normally.
-	edit(t, pinSvc, "DELETE", pin, true)
+	editWithEnded(t, pinSvc, "DELETE", pin, true, true)
 	new(g.Trace).Do(t, pinSvc, "DELETE", chat, `{"machine_id":"mac"}`, 200)
 }
 

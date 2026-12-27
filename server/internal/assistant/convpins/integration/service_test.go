@@ -160,7 +160,7 @@ func editWithEnded(t *testing.T, service http.Handler, method, path string, chan
 	result := trace.Do(t, service, method, path, "", 200)
 	var receipt w.EndAndPinReceipt
 	id := strings.Split(path, "/")[5]
-	if json.Unmarshal(result.Body.Bytes(), &receipt) != nil || string(receipt.ConversationID) != id || receipt.Changed != changed || receipt.Pinned != (method == "POST") || receipt.Ended != ended {
+	if json.Unmarshal(result.Body.Bytes(), &receipt) != nil || string(receipt.ConversationID) != id || receipt.Changed != changed || receipt.Pinned != (method == "POST" || method == "PUT") || receipt.Ended != ended {
 		t.Fatalf("%s %s = %s (want changed=%v ended=%v)", method, path, result.Body, changed, ended)
 	}
 	if changed {
@@ -196,14 +196,15 @@ func TestManagerProjectionAndSnapshotReplay(t *testing.T) {
 			new(g.Trace).Do(t, service, method, g.Root, payload, 200)
 			actual := profile(t, store)
 			wantPins(t, actual, second, g.Other)
-			if !slices.Equal(actual.Leaders, []string{"existing"}) {
+			if !slices.Equal(actual.Leaders, []string{"existing", g.Other, second}) {
 				t.Fatal(actual.Leaders)
 			}
 		}
 	}
-	edit(t, service, "DELETE", pin, true)
+	editWithEnded(t, service, "DELETE", pin, true, true)
 	edit(t, service, "DELETE", pin, false)
 	wantPins(t, profile(t, store), second)
+	wantStoredDirectionIDs(t, store, "existing", second)
 	legacy, _ := manager(&platformtest.MemStore{})
 	wantPins(t, view(t, legacy, "full", true, false))
 	new(g.Trace).Do(t, legacy, "POST", pin, "", 503)
@@ -331,7 +332,7 @@ func TestDirectionTransitions(t *testing.T) {
 			editWithEnded(t, service, "DELETE", pin, true, true)
 			wantPins(t, profile(t, store), second)
 			wantActiveDirection(t, service, g.Other, false)
-			wantStoredDirectionIDs(t, store)
+			wantStoredDirectionIDs(t, store, second)
 			// Promote again, then verify legacy end-and-pin conversion keeps the pin and ends the direction.
 			new(g.Trace).Do(t, service, "POST", direction+"/make", "", 200)
 			wantActiveDirection(t, service, g.Other, true)
@@ -340,7 +341,7 @@ func TestDirectionTransitions(t *testing.T) {
 			edit(t, service, "POST", convert, false)
 			after := profile(t, store)
 			wantPins(t, after, g.Other, second)
-			if len(after.Leaders) != 0 {
+			if !slices.Equal(after.Leaders, []string{second}) {
 				t.Fatal(after.Leaders)
 			}
 			new(g.Trace).Do(t, service, "POST", direction+"/make", "", 200)
@@ -620,4 +621,91 @@ func TestUnpinEndsActiveDirectionRecordsEndedAtAndRejectsOutside(t *testing.T) {
 	if dirs[g.Other].EndedAt == nil {
 		t.Fatalf("direction %s EndedAt was not persisted on unpin", g.Other)
 	}
+}
+
+func TestUnifiedPinPromotesAndUnpinKeepsSideSupervisionInTree(t *testing.T) {
+	ctx, now := t.Context(), time.Now().UTC()
+	st := newMemTodoStore()
+	seedProfileRaw(t, st, "main-0001", nil)
+	chatRow := idleAssistant("chat-0001")
+	chatRow.Title = "Release prep"
+	quietPin := idleAssistant("quiet-0001")
+	quietPin.Title = "Small talk"
+	svc, _ := newHandoffService(t, st, idleAssistant("main-0001"), chatRow, quietPin)
+
+	// PUT /pin atomically pins and promotes into leaders (idempotent on repeat).
+	for i, wantChanged := range []bool{true, false} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPut, g.Root+"/conversations/chat-0001/pin", nil)
+		req.Header.Set(w.RoleHeader, "full")
+		svc.ServeHTTP(rec, req)
+		var r w.ConversationPinReceipt
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &r) != nil || !r.Pinned || r.Changed != wantChanged {
+			t.Fatalf("PUT pin #%d = %d %s (want changed=%v)", i, rec.Code, rec.Body, wantChanged)
+		}
+	}
+	// Pin a taskless conversation too.
+	quietRec := httptest.NewRecorder()
+	quietReq := httptest.NewRequest(http.MethodPut, g.Root+"/conversations/quiet-0001/pin", nil)
+	quietReq.Header.Set(w.RoleHeader, "full")
+	svc.ServeHTTP(quietRec, quietReq)
+	if quietRec.Code != http.StatusOK {
+		t.Fatalf("PUT pin quiet = %d %s", quietRec.Code, quietRec.Body)
+	}
+	saved := profile(t, st)
+	wantPins(t, saved, "quiet-0001", "chat-0001")
+	wantStoredDirectionIDs(t, st, "chat-0001", "quiet-0001")
+
+	// Seed an open supervised task on chat-0001.
+	st.todos["todo_keep"] = db.TodoRow{ID: "todo_keep", Title: "Ship v1", Origin: "chat-0001", ConversationID: "chat-0001", DirectionID: "chat-0001", CreatedAt: now, UpdatedAt: now}
+	st.sups["todo_keep"] = db.TodoSupervisionRow{TodoID: "todo_keep", Supervisor: "chat-0001", SupervisorSource: "plan", UpdatedAt: now}
+	svc, _ = newHandoffService(t, st, idleAssistant("main-0001"), chatRow, quietPin)
+
+	// DELETE /pin atomically drops pin and leader WITHOUT handing the active task back to main.
+	unpinRec := httptest.NewRecorder()
+	unpinReq := httptest.NewRequest(http.MethodDelete, g.Root+"/conversations/chat-0001/pin", nil)
+	unpinReq.Header.Set(w.RoleHeader, "full")
+	svc.ServeHTTP(unpinRec, unpinReq)
+	var unpinReceipt w.ConversationPinReceipt
+	if unpinRec.Code != http.StatusOK || json.Unmarshal(unpinRec.Body.Bytes(), &unpinReceipt) != nil || unpinReceipt.Pinned || !unpinReceipt.Changed || !unpinReceipt.Ended {
+		t.Fatalf("DELETE pin = %d %s", unpinRec.Code, unpinRec.Body)
+	}
+	if sup := st.sups["todo_keep"].Supervisor; sup != "chat-0001" {
+		t.Fatalf("unpin handed back active task to %q, want chat-0001", sup)
+	}
+
+	// directions/tree?conversation_homes=1 keeps the unpinned conversation's active task under Conversations
+	// rather than dropping it to secretary, and does not place taskless pinned conversations into Conversations.
+	treeRec := httptest.NewRecorder()
+	svc.ServeHTTP(treeRec, httptest.NewRequest(http.MethodGet, g.Root+"/directions/tree?conversation_homes=1", nil))
+	if treeRec.Code != http.StatusOK {
+		t.Fatalf("GET tree = %d %s", treeRec.Code, treeRec.Body)
+	}
+	var tree struct {
+		Directions []struct {
+			ID        string `json:"id"`
+			Secretary bool   `json:"secretary"`
+			Tasks     []struct{ ID string }
+		} `json:"directions"`
+		Conversations []struct {
+			ID    string `json:"id"`
+			Tasks []struct{ ID string }
+		} `json:"conversations"`
+	}
+	if err := json.Unmarshal(treeRec.Body.Bytes(), &tree); err != nil {
+		t.Fatal(err)
+	}
+	foundInConv := false
+	for _, c := range tree.Conversations {
+		if c.ID == "chat-0001" && len(c.Tasks) == 1 && c.Tasks[0].ID == "todo_keep" {
+			foundInConv = true
+		}
+		if c.ID == "quiet-0001" {
+			t.Fatalf("taskless pinned chat appeared in Conversations: %+v", tree.Conversations)
+		}
+	}
+	if !foundInConv {
+		t.Fatalf("unpinned conversation task missing from Conversations: %+v (directions=%+v)", tree.Conversations, tree.Directions)
+	}
+	_ = ctx
 }
