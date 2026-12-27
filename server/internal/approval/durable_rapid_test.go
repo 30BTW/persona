@@ -203,24 +203,23 @@ func rapidRunApprovalRoundTrip(tb rapidApprovalTB, c rapidApprovalRoundTripCase,
 			hits["empty_args_defaulted"]++
 		}
 	}
-	canonical, err := proto.CanonicalJSON(wantArgs)
+	identityCanonical, err := proto.CanonicalJSON(wantArgs)
 	if err != nil {
 		tb.Fatalf("CanonicalJSON(%s): %v", wantArgs, err)
 	}
-	if got := d.CanonicalArgs(); !bytes.Equal(got, canonical) {
-		tb.Fatalf("CanonicalArgs = %s, want %s", got, canonical)
+	executionArgs := d.CanonicalArgs()
+	recanonical, err := proto.CanonicalJSON(executionArgs)
+	if err != nil || !bytes.Equal(recanonical, identityCanonical) {
+		tb.Fatalf("execution args do not preserve canonical identity: %s (err %v)", recanonical, err)
 	}
-	recanonical, err := proto.CanonicalJSON(d.CanonicalArgs())
-	if err != nil || !bytes.Equal(recanonical, canonical) {
-		tb.Fatalf("CanonicalArgs is not canonical: %s (err %v)", recanonical, err)
-	}
-	if ContainsCredential(d.CanonicalArgs()) {
-		tb.Fatalf("safe args flagged as credential: %s", d.CanonicalArgs())
+	if ContainsCredential(executionArgs) {
+		tb.Fatalf("safe args flagged as credential: %s", executionArgs)
 	}
 
 	if hits != nil {
 		hits["meta_"+c.metaCat]++
 	}
+	var identityMeta json.RawMessage
 	switch {
 	case c.metaMarshal:
 		if _, err := d.WithMeta(c.meta); !errors.Is(err, ErrInvalidDurable) {
@@ -247,9 +246,14 @@ func rapidRunApprovalRoundTrip(tb rapidApprovalTB, c rapidApprovalRoundTripCase,
 			}
 		} else {
 			canonMeta, err := proto.CanonicalJSON(d.Meta())
-			if err != nil || !bytes.Equal(canonMeta, d.Meta()) {
-				tb.Fatalf("meta is not canonical: %s (err %v)", d.Meta(), err)
+			if err != nil {
+				tb.Fatalf("canonicalize execution meta %s: %v", d.Meta(), err)
 			}
+			wantMeta, err := proto.CanonicalJSON(mustMarshalRapidMeta(tb, c.meta))
+			if err != nil || !bytes.Equal(canonMeta, wantMeta) {
+				tb.Fatalf("execution meta does not preserve canonical identity: %s (err %v)", canonMeta, err)
+			}
+			identityMeta = wantMeta
 			if ContainsCredential(d.Meta()) {
 				tb.Fatalf("safe meta flagged as credential: %s", d.Meta())
 			}
@@ -278,6 +282,7 @@ func rapidRunApprovalRoundTrip(tb rapidApprovalTB, c rapidApprovalRoundTripCase,
 	}
 
 	// Returned slices are clones: mutating them cannot change the descriptor.
+	canonical := d.CanonicalArgs()
 	argsClone := d.CanonicalArgs()
 	if len(argsClone) > 0 {
 		argsClone[0] = 'X'
@@ -299,6 +304,16 @@ func rapidRunApprovalRoundTrip(tb rapidApprovalTB, c rapidApprovalRoundTripCase,
 	}
 	if bytes.Contains(raw, []byte(`\u0000`)) {
 		tb.Fatalf("MarshalJSON emitted a NUL escape: %s", raw)
+	}
+	var stored durableWire
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		tb.Fatalf("decode stored wire: %v", err)
+	}
+	if !bytes.Equal(stored.CanonicalArgs, identityCanonical) {
+		tb.Fatalf("stored canonical args changed: %s, want %s", stored.CanonicalArgs, identityCanonical)
+	}
+	if !bytes.Equal(stored.Meta, identityMeta) {
+		tb.Fatalf("stored canonical meta changed: %s, want %s", stored.Meta, identityMeta)
 	}
 	hasNUL := strings.ContainsRune(c.replacement, '\x00')
 	if bytes.Contains(raw, []byte(`"replacement_parts"`)) != hasNUL {
@@ -696,6 +711,15 @@ func mustCanonical(t rapidApprovalTB, raw json.RawMessage) json.RawMessage {
 		t.Fatalf("CanonicalJSON: %v", err)
 	}
 	return canonical
+}
+
+func mustMarshalRapidMeta(tb rapidApprovalTB, meta any) json.RawMessage {
+	tb.Helper()
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		tb.Fatalf("marshal meta: %v", err)
+	}
+	return raw
 }
 
 func TestRapidApprovalAccessorsAndConstructionErrors(t *testing.T) {

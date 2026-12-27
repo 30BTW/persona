@@ -192,11 +192,24 @@ func (d Durable) Validate() error {
 	return nil
 }
 
-func (d Durable) Version() int                       { return d.version }
-func (d Durable) Family() string                     { return d.family }
-func (d Durable) ToolName() string                   { return d.toolName }
-func (d Durable) CanonicalArgs() json.RawMessage     { return bytes.Clone(d.canonicalArgs) }
-func (d Durable) Meta() json.RawMessage              { return bytes.Clone(d.meta) }
+func (d Durable) Version() int     { return d.version }
+func (d Durable) Family() string   { return d.family }
+func (d Durable) ToolName() string { return d.toolName }
+
+// CanonicalArgs returns the approved arguments for execution. Integer-valued
+// numbers use plain decimal notation so Go decoders accept them in int fields;
+// the returned JSON has the same values as the stored canonical form. Callers
+// that need the persistent identity canonicalize the result again.
+func (d Durable) CanonicalArgs() json.RawMessage {
+	return executionJSON(d.canonicalArgs)
+}
+
+// Meta returns family verification metadata for execution, with integer-valued
+// numbers in plain decimal notation like CanonicalArgs. The stored canonical
+// metadata remains unchanged for persistence and identity comparisons.
+func (d Durable) Meta() json.RawMessage {
+	return executionJSON(d.meta)
+}
 func (d Durable) MachineID() string                  { return d.machineID }
 func (d Durable) SessionID() string                  { return d.sessionID }
 func (d Durable) DecisionClass() proto.DecisionClass { return d.decisionClass }
