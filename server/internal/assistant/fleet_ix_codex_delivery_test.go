@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -21,13 +20,14 @@ import (
 	"github.com/nwverse/persona/server/internal/screen"
 )
 
-// codexSkipBoot makes a store and returns how to start a manager on it; a later start restores its pending cards.
+type codexSkipStore struct{ *fleetOver } // a skip check's store (codexSkipBoot): it also keeps a queued answer
+
 func codexSkipBoot(t *testing.T) func(*codexqtest.Node) codexqtest.SkipFleet {
 	st := newFleetMem()
 	return func(node *codexqtest.Node) codexqtest.SkipFleet {
 		ft, _ := bubbleCardFleet(t)
 		fleet := codexqtest.NewSkipFleet(ft.s.fleetHandler(http.NotFoundHandler()), ft.event, ft.s.pendingIx, ft.s.pendingInteractions, st)
-		ft.s.setStore(func() Store { return &fleetOver{fleetMem: st, finishOccurrence: fleet.Finish} })
+		ft.s.setStore(func() Store { return codexSkipStore{&fleetOver{fleetMem: st, finishOccurrence: fleet.Finish}} })
 		ft.d.mu.Lock()
 		ft.d.machines["mac"].call = node.Call
 		ft.d.mu.Unlock()
@@ -42,9 +42,9 @@ func TestQueuedCodexQuestionSkip(t *testing.T) { codexqtest.CheckQueuedSkip(t, c
 func (n *cardNode) sent() []map[string]any {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return slices.Clone(n.answers)
+	return append([]map[string]any(nil), n.answers...)
 }
-func (m *fleetMem) SaveCodexQuestionIntent(_ context.Context, ix proto.Interaction, intent *db.CodexQuestionIntent) error {
+func (m codexSkipStore) SaveCodexQuestionIntent(_ context.Context, ix proto.Interaction, intent *db.CodexQuestionIntent) error {
 	return codexqtest.SaveIntent(&m.fmu, m.recs, m.status, ix, intent)
 }
 
