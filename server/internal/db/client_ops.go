@@ -124,7 +124,8 @@ func (d *DB) FinishClientOp(ctx context.Context, id, state string, result json.R
 
 // FinishClientOpFenced records the operation's outcome only if the pending receipt's updated_at still matches
 // expectedUpdatedAt (preventing a stale executor from overwriting a receipt taken over via ClaimOrphanClientOp),
-// or if a new hub slot's RecoverClientOps marked it unknown with no result yet.
+// or if a new hub slot's RecoverClientOps marked it unknown with no result yet. The latter branch deliberately
+// leaves the recovery marker so the executor that switched slots away from can still finish.
 func (d *DB) FinishClientOpFenced(ctx context.Context, id, state string, result json.RawMessage, expectedUpdatedAt time.Time) (bool, error) {
 	if expectedUpdatedAt.IsZero() {
 		return true, d.FinishClientOp(ctx, id, state, result)
@@ -132,6 +133,25 @@ func (d *DB) FinishClientOpFenced(ctx context.Context, id, state string, result 
 	tag, err := d.pool.Exec(ctx, `UPDATE client_ops SET state = $2, result = $3, recovered_at = NULL, updated_at = now()
 		WHERE id = $1 AND ((state = 'pending' AND updated_at = $4) OR (state = 'unknown' AND recovered_at IS NOT NULL AND result IS NULL))`,
 		id, state, result, expectedUpdatedAt)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// ConvergeClientOpFenced is the read-side convergence write. Unlike FinishClientOpFenced it never shares the
+// recovered-unknown branch with a live executor: the predicate follows the snapshot state the reader saw. A pending
+// snapshot matches only the same pending row and token, so a slot switch that just recovered the receipt cannot be
+// sealed by an old read; an unknown-recovered snapshot matches only the exact recovered_at it observed, so a newer
+// recovery is not killed. Returns false when the row changed first (an orphan takeover, a newer recovery or a
+// terminal result).
+func (d *DB) ConvergeClientOpFenced(ctx context.Context, id, state string, result json.RawMessage, expectedState string, expectedUpdatedAt time.Time, expectedRecoveredAt *time.Time) (bool, error) {
+	tag, err := d.pool.Exec(ctx, `UPDATE client_ops SET state = $2, result = $3, recovered_at = NULL, updated_at = now()
+		WHERE id = $1 AND (
+			($4 = 'pending' AND state = 'pending' AND updated_at = $5)
+			OR ($4 = 'unknown' AND state = 'unknown' AND recovered_at = $6 AND result IS NULL)
+		)`,
+		id, state, result, expectedState, expectedUpdatedAt, expectedRecoveredAt)
 	if err != nil {
 		return false, err
 	}
