@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -34,37 +32,35 @@ var actionTools = []tool{
 		}}},
 }
 
+type listPRsArgs struct {
+	Owner string `json:"owner"`
+	Repo  string `json:"repo"`
+	Page  *int   `json:"page,omitempty"`
+}
+
+type getPRArgs struct {
+	Owner  string `json:"owner"`
+	Repo   string `json:"repo"`
+	Number int64  `json:"number"`
+}
+
 func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
-	}
-	if dec.More() {
-		return errors.New("invalid arguments: trailing JSON value")
-	}
-	return nil
+	return decodeStrictObject(raw, maxArgsBytes, out)
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	var in struct {
-		Owner  string `json:"owner"`
-		Repo   string `json:"repo"`
-		Number int64  `json:"number"`
-		Page   int    `json:"page"`
-	}
-	if err := decode(raw, &in); err != nil {
-		return "", err
-	}
-	if in.Page == 0 {
-		in.Page = 1
-	}
+	cli, _, _ := a.snapshot()
 	switch name {
 	case "gitea_prs":
-		items, err := a.client.pullRequests(ctx, in.Owner, in.Repo, in.Page)
+		var in listPRsArgs
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		page := 1
+		if in.Page != nil {
+			page = *in.Page
+		}
+		items, err := cli.pullRequests(ctx, in.Owner, in.Repo, page)
 		a.record(err)
 		if err != nil {
 			return "", err
@@ -77,16 +73,21 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 			b.WriteString("No open pull requests in this repository.\n")
 		}
 		if len(items) == 50 {
-			fmt.Fprintf(&b, "Next page: %d\n", in.Page+1)
+			fmt.Fprintf(&b, "Next page: %d\n", page+1)
 		}
 		return clipText(b.String(), 90000), nil
 	case "gitea_pr":
-		item, err := a.client.pullRequest(ctx, in.Owner, in.Repo, in.Number)
+		var in getPRArgs
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		item, err := cli.pullRequest(ctx, in.Owner, in.Repo, in.Number)
 		a.record(err)
 		if err != nil {
 			return "", err
 		}
-		comments, err := a.client.comments(ctx, in.Owner, in.Repo, in.Number)
+		comments, err := cli.comments(ctx, in.Owner, in.Repo, in.Number)
+		a.record(err)
 		if err != nil {
 			return "", err
 		}
@@ -97,13 +98,25 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 
 func formatPR(item pullRequest, comments []comment, detail bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "- PR #%d: %s\n  State: %s | author: %s (@%s) | from %s to %s\n", item.Number, clipText(item.Title, 500), item.State, item.User.FullName, item.User.Login, item.Head.Ref, item.Base.Ref)
+	fmt.Fprintf(&b, "- PR #%d: %s\n  State: %s | author: %s (@%s) | from %s to %s\n",
+		item.Number,
+		clipText(sanitizeSingleLine(item.Title), 500),
+		sanitizeSingleLine(item.State),
+		sanitizeSingleLine(item.User.FullName),
+		sanitizeSingleLine(item.User.Login),
+		sanitizeSingleLine(item.Head.Ref),
+		sanitizeSingleLine(item.Base.Ref),
+	)
 	if detail {
-		if item.Body != "" {
-			b.WriteString("\nDescription:\n" + clipText(item.Body, 30000) + "\n")
+		if body := sanitizeMultiline(item.Body); body != "" {
+			b.WriteString("\nDescription:\n" + clipText(body, 30000) + "\n")
 		}
-		for _, comment := range comments {
-			fmt.Fprintf(&b, "\nComment by %s (@%s):\n%s\n", comment.User.FullName, comment.User.Login, clipText(comment.Body, 10000))
+		for _, c := range comments {
+			fmt.Fprintf(&b, "\nComment by %s (@%s):\n%s\n",
+				sanitizeSingleLine(c.User.FullName),
+				sanitizeSingleLine(c.User.Login),
+				clipText(sanitizeMultiline(c.Body), 10000),
+			)
 		}
 		if link := safePRLink(item.HTMLURL); link != "" {
 			b.WriteString("\n" + link + "\n")
