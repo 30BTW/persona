@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/subscriptions/shaping"
 )
 
 // Drafting a recipe with a model (#2040, docs/extensions/subscriptions.md "Drafting with a model"), for a source whose
@@ -310,7 +311,7 @@ func (d *drafter) draft(ctx context.Context) (Generated, target, error) {
 		turns: []Turn{{Role: "user", Content: prompts.RenderSubscriptionPickInput(d.pickInput())}}}
 	var chosen pickAnswer
 	var tool connector.CatalogTool
-	var res result
+	var res shaping.Result
 	for {
 		if err := d.ask(ctx, &pick, &chosen); err != nil {
 			return Generated{}, target{}, err
@@ -328,7 +329,7 @@ func (d *drafter) draft(ctx context.Context) (Generated, target, error) {
 	}
 	args := compact(chosen.Args)
 	in := prompts.SubscriptionMapInput{App: d.conn.ID, Source: d.source.Name, Tool: tool.Name, Description: clip(oneLine(tool.Description), toolDescMax),
-		Args: args, Text: !res.isObj, Sample: sampleOf(res)}
+		Args: args, Text: !res.IsObj, Sample: sampleOf(res)}
 	mapping := conversation{system: prompts.RenderSubscriptionMap(prompts.SubscriptionMap{Language: d.lang}), schema: mapSchema, tokens: 2048,
 		label: "subscription map", turns: []Turn{{Role: "user", Content: prompts.RenderSubscriptionMapInput(in)}}}
 	for {
@@ -369,12 +370,12 @@ func problemOf(dr DryRun) *Problem {
 			return ch.Error
 		}
 	}
-	return &Problem{CodeDryRunFailed, "The dry run did not pass."}
+	return &Problem{Code: CodeDryRunFailed, Message: "The dry run did not pass."}
 }
 
 // sample checks the picked tool and arguments, then calls it once for what came after since: the tool and its
 // answer, or the problem with the pick.
-func (d *drafter) sample(ctx context.Context, a pickAnswer, since time.Time, loc *time.Location) (connector.CatalogTool, result, *Problem) {
+func (d *drafter) sample(ctx context.Context, a pickAnswer, since time.Time, loc *time.Location) (connector.CatalogTool, shaping.Result, *Problem) {
 	var tool connector.CatalogTool
 	for _, t := range d.tools {
 		if t.Name == a.Tool {
@@ -382,14 +383,14 @@ func (d *drafter) sample(ctx context.Context, a pickAnswer, since time.Time, loc
 		}
 	}
 	if tool.Name == "" {
-		return tool, result{}, &Problem{CodeNotReadOnly, "The tool is not one of the source's read-only tools."}
+		return tool, shaping.Result{}, &Problem{Code: CodeNotReadOnly, Message: "The tool is not one of the source's read-only tools."}
 	}
-	args, err := fillArgs(a.Args, vars(since, loc))
+	args, err := shaping.FillTemplate(a.Args, shaping.Vars(since, loc))
 	if err == nil {
-		err = checkArgs(tool.InputSchema, args)
+		err = shaping.CheckArgs(tool.InputSchema, args)
 	}
 	if err != nil {
-		return tool, result{}, &Problem{CodeBadArgs, "The arguments do not fit the tool: " + firstLine(err.Error())}
+		return tool, shaping.Result{}, &Problem{Code: CodeBadArgs, Message: "The arguments do not fit the tool: " + shaping.FirstLine(err.Error())}
 	}
 	raw, _ := json.Marshal(args)
 	cctx, cancel := context.WithTimeout(ctx, callLimit)
@@ -397,9 +398,9 @@ func (d *drafter) sample(ctx context.Context, a pickAnswer, since time.Time, loc
 	out, err := connector.CallCatalog(cctx, d.conn.Conn, connector.CatalogQuery{Source: d.source.ID, Tool: tool.Name, Args: raw})
 	if err != nil {
 		p, _, _ := callProblem(err)
-		return tool, result{}, p
+		return tool, shaping.Result{}, p
 	}
-	return tool, readResult(out), nil
+	return tool, shaping.ReadResult(out), nil
 }
 
 func (d *drafter) pickInput() prompts.SubscriptionPickInput {
@@ -488,17 +489,17 @@ type cutLimits struct{ items, chars, keys, depth int }
 
 // sampleOf is an answer as the model sees it: a text answer's start, or a JSON answer cut to sampleItems entries a
 // list and sampleString characters a string, cut further until it is at most sampleBytes.
-func sampleOf(r result) string {
-	if !r.isObj {
-		return clip(r.text, sampleString)
+func sampleOf(r shaping.Result) string {
+	if !r.IsObj {
+		return clip(r.Text, sampleString)
 	}
 	for _, l := range []cutLimits{{sampleItems, sampleString, 0, 0}, {2, sampleString, 0, 0}, {1, sampleString, 0, 0},
 		{1, 60, 30, 0}, {1, 40, 15, 6}, {1, 20, 8, 4}} {
-		if b := encodeSample(cutValue(r.json, l, 0)); len(b) <= sampleBytes {
+		if b := encodeSample(cutValue(r.JSON, l, 0)); len(b) <= sampleBytes {
 			return b
 		}
 	}
-	return clipBytes(encodeSample(cutValue(r.json, cutLimits{1, 20, 8, 4}, 0)), sampleBytes)
+	return clipBytes(encodeSample(cutValue(r.JSON, cutLimits{1, 20, 8, 4}, 0)), sampleBytes)
 }
 
 func cutValue(v any, l cutLimits, depth int) any {

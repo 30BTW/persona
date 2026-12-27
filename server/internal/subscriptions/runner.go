@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/subscriptions/shaping"
 )
 
 // The runner's limits (docs/extensions/subscriptions.md "Running").
@@ -325,7 +326,7 @@ func (s *Service) execute(ctx context.Context, sub Subscription, asked bool, sta
 		next.syncReconnectSince = time.Time{}
 		// Provider capability is a per-subscription authorization boundary. Do not turn one unsupported source into a
 		// global connector outage, and do not reach its catalog or body pull.
-		next.RunState, next.Error = StateNotConnected, &Problem{CodeNotConnected, "The source is paused by private-chat visibility."}
+		next.RunState, next.Error = StateNotConnected, &Problem{Code: CodeNotConnected, Message: "The source is paused by private-chat visibility."}
 		n := s.nextRun(next, start, false)
 		next.NextRunAt = &n
 		_, ok := s.commit(ctx, sub, next, nil, nil, start, false)
@@ -339,7 +340,7 @@ func (s *Service) execute(ctx context.Context, sub Subscription, asked bool, sta
 		// This is not a run or a failure for the retry circuit. From the
 		// alert's point of view the due read could not happen.
 		next.observeSyncFailure(sub, start)
-		next.RunState, next.Error = StateNotConnected, &Problem{CodeNotConnected, "The connector cannot be reached now."}
+		next.RunState, next.Error = StateNotConnected, &Problem{Code: CodeNotConnected, Message: "The connector cannot be reached now."}
 		n := s.nextRun(next, start, false)
 		next.NextRunAt = &n
 		_, ok := s.commit(ctx, sub, next, nil, nil, start, false)
@@ -367,15 +368,15 @@ func (s *Service) execute(ctx context.Context, sub Subscription, asked bool, sta
 	if fp := fingerprint(tool); fp != sub.ToolFingerprint {
 		// The tool changed: carry on only while the recipe's arguments still fit it.
 		cont := sub.Continuation
-		if checkContinuation(sub.Recipe, cont) != nil {
+		if shaping.CheckContinuation(sub.Recipe, cont) != nil {
 			cont = nil
 		}
-		args, err := fillPullArgs(sub.Recipe, start, s.o.Location(), cont)
+		args, err := shaping.FillArgs(sub.Recipe, start, s.o.Location(), cont)
 		if err == nil {
-			err = checkArgs(tool.InputSchema, args)
+			err = shaping.CheckArgs(tool.InputSchema, args)
 		}
 		if err != nil {
-			return s.needsRecipe(ctx, sub, next, &Problem{CodeToolChanged, "The tool changed and no longer takes the recipe's arguments."}, trigger, start)
+			return s.needsRecipe(ctx, sub, next, &Problem{Code: CodeToolChanged, Message: "The tool changed and no longer takes the recipe's arguments."}, trigger, start)
 		}
 		s.o.Logf("subscription %s: its tool's description changed; the recipe still fits", sub.ID)
 		next.ToolFingerprint = fp
@@ -396,49 +397,49 @@ func (s *Service) execute(ctx context.Context, sub Subscription, asked bool, sta
 	s.mu.Unlock()
 	pl := pull(ctx, withInboxThings(c.Conn), sub.Source, sub.Recipe, since, until, s.o.Location(), sub.Label, sub.Continuation, tool.InputSchema)
 	ms := s.now().Sub(start).Milliseconds()
-	if pl.problem != nil {
+	if pl.Problem != nil {
 		// A page that fails is asked for again once (one transient error must not re-read every committed page); when
 		// the run before failed too, its position is dropped, as an expired page token is refused every time (#6310).
 		restart := sub.Continuation != nil && sub.FailCount > 0
 		switch {
-		case pl.problem.Code == CodeRateLimited:
+		case pl.Problem.Code == CodeRateLimited:
 			until := s.now().Add(pl.retry)
 			s.mu.Lock()
 			if g.paused.Before(until) {
 				g.paused = until
 			}
 			s.mu.Unlock()
-			next.RunState, next.Error, next.PausedUntil, next.NextRunAt = StateRateLimited, pl.problem, &until, &until
+			next.RunState, next.Error, next.PausedUntil, next.NextRunAt = StateRateLimited, pl.Problem, &until, &until
 			next.observeSyncFailure(sub, start)
-			_, ok := s.commit(ctx, sub, next, nil, &Run{At: start, MS: ms, Trigger: trigger, Error: pl.problem}, start, true)
+			_, ok := s.commit(ctx, sub, next, nil, &Run{At: start, MS: ms, Trigger: trigger, Error: pl.Problem}, start, true)
 			return ok
 		case pl.connError:
-			next.RunState, next.Error = StateNotConnected, pl.problem
+			next.RunState, next.Error = StateNotConnected, pl.Problem
 			next.observeSyncFailure(sub, start)
 			n := s.nextRun(next, start, false)
 			next.NextRunAt = &n
 			_, ok := s.commit(ctx, sub, next, nil, nil, start, false)
 			return ok
-		case pl.problem.Code == CodeNoList && restart:
+		case pl.Problem.Code == CodeNoList && restart:
 			// Not counted as a shape miss: a refused page says nothing of the recipe; the fresh pull will.
-			return s.failed(ctx, sub, s.restarted(next), pl.problem, trigger, start, ms)
-		case pl.problem.Code == CodeNoList:
-			return s.shapeMiss(ctx, sub, next, pl.problem, trigger, start, ms)
-		case pl.problem.Code == CodeNotReadOnly || pl.problem.Code == CodePagination:
-			return s.needsRecipe(ctx, sub, next, pl.problem, trigger, start)
+			return s.failed(ctx, sub, s.restarted(next), pl.Problem, trigger, start, ms)
+		case pl.Problem.Code == CodeNoList:
+			return s.shapeMiss(ctx, sub, next, pl.Problem, trigger, start, ms)
+		case pl.Problem.Code == CodeNotReadOnly || pl.Problem.Code == CodePagination:
+			return s.needsRecipe(ctx, sub, next, pl.Problem, trigger, start)
 		default:
 			if restart {
 				next = s.restarted(next)
 			}
 			s.connFailed(sub.Connector)
-			return s.failed(ctx, sub, next, pl.problem, trigger, start, ms)
+			return s.failed(ctx, sub, next, pl.Problem, trigger, start, ms)
 		}
 	}
 	s.mu.Lock()
 	g.fails = 0
 	s.mu.Unlock()
-	if pl.noTitle {
-		return s.shapeMiss(ctx, sub, next, &Problem{CodeShapeChanged, "The items no longer have a title where the recipe reads it."}, trigger, start, ms)
+	if pl.NoTitle {
+		return s.shapeMiss(ctx, sub, next, &Problem{Code: CodeShapeChanged, Message: "The items no longer have a title where the recipe reads it."}, trigger, start, ms)
 	}
 	run := Run{At: start, MS: ms, Trigger: trigger}
 	var seen []Seen
@@ -447,41 +448,41 @@ func (s *Service) execute(ctx context.Context, sub Subscription, asked bool, sta
 	// A recipe changed with existing baseline records every page as seen and keeps none of it. Its mark clears only
 	// with the terminal page, so a restart cannot deliver an earlier page as new.
 	baseline := sub.Baseline
-	if pl.snapshot != nil {
+	if pl.Snapshot != nil {
 		run.Count = 1
-		if pl.snapHash != sub.SnapshotHash {
-			it := *pl.snapshot
+		if pl.SnapHash != sub.SnapshotHash {
+			it := *pl.Snapshot
 			it.SubscriptionID = sub.ID
 			// SnapshotHash is a snapshot's dedup, and the lease already serializes pulls: a seen key would make the
 			// commit's claim drop a snapshot that returns to an earlier value (#13122).
 			items = append(items, it)
-			next.SnapshotHash = pl.snapHash
+			next.SnapshotHash = pl.SnapHash
 		}
 	} else {
-		run.Count = len(pl.items)
-		known, err := s.o.Store.SeenKeys(ctx, sub.ID, uids(pl.items))
+		run.Count = len(pl.Items)
+		known, err := s.o.Store.SeenKeys(ctx, sub.ID, shaping.UIDs(pl.Items))
 		if err != nil {
 			s.o.Logf("subscription %s: seen keys: %v", sub.ID, err)
-			return s.failed(ctx, sub, next, &Problem{CodeCallFailed, "The subscription's seen items could not be read."}, trigger, start, ms)
+			return s.failed(ctx, sub, next, &Problem{Code: CodeCallFailed, Message: "The subscription's seen items could not be read."}, trigger, start, ms)
 		}
 		newest := sub.SinceAt
 		sawItems, sawTimed := false, false
 		if current := sub.Continuation; current != nil {
 			newest, sawItems, sawTimed = current.NewestAt, current.SawItems, current.SawTimed
 		}
-		for _, m := range newOnes(pl.items, known) {
-			it := m.item
+		for _, m := range shaping.NewOnes(pl.Items, known) {
+			it := m.Item
 			it.SubscriptionID = sub.ID
-			items, seen = append(items, it), append(seen, Seen{UID: it.UID, ContentHash: m.hash})
+			items, seen = append(items, it), append(seen, Seen{UID: it.UID, ContentHash: m.Hash})
 		}
-		for _, m := range pl.items {
-			if m.item.Seen && known[m.item.UID] && !slices.Contains(read, m.item.UID) {
-				read = append(read, m.item.UID) // read in the source since it was stored: the held item is seen too
+		for _, m := range pl.Items {
+			if m.Item.Seen && known[m.Item.UID] && !slices.Contains(read, m.Item.UID) {
+				read = append(read, m.Item.UID) // read in the source since it was stored: the held item is seen too
 			}
 		}
-		for _, m := range pl.items {
+		for _, m := range pl.Items {
 			sawItems = true
-			if t := m.item.Time; t != nil {
+			if t := m.Item.Time; t != nil {
 				sawTimed = true
 				if (newest == nil || t.After(*newest)) && !t.After(until) {
 					tt := *t
@@ -489,36 +490,36 @@ func (s *Service) execute(ctx context.Context, sub Subscription, asked bool, sta
 				}
 			}
 		}
-		if pl.continuation != nil {
-			pl.continuation.Manual = asked && !on(sub) || sub.Continuation != nil && sub.Continuation.Manual
-			pl.continuation.NewestAt, pl.continuation.SawItems, pl.continuation.SawTimed = newest, sawItems, sawTimed
-			next.Continuation = pl.continuation
+		if pl.Continuation != nil {
+			pl.Continuation.Manual = asked && !on(sub) || sub.Continuation != nil && sub.Continuation.Manual
+			pl.Continuation.NewestAt, pl.Continuation.SawItems, pl.Continuation.SawTimed = newest, sawItems, sawTimed
+			next.Continuation = pl.Continuation
 		} else {
 			if newest == nil || sawItems && !sawTimed {
 				newest = &until // items without times: the next run looks back from the original window's end
 			}
 			next.SinceAt, next.Continuation = newest, nil
 		}
-		next.WeakDedup = pl.weak || sub.Continuation != nil && sub.WeakDedup
+		next.WeakDedup = pl.Weak || sub.Continuation != nil && sub.WeakDedup
 		if sub.Recipe.Mode == wire.ConnectorSubscriptionModeThings {
-			next.Answer, next.AnswerAt = answerOf(pl.items), &start // the Inbox gets these rows as they are (#13637)
+			next.Answer, next.AnswerAt = shaping.AnswerOf(pl.Items), &start // the Inbox gets these rows as they are (#13637)
 		}
 	}
 	var baselineCommit *time.Time
 	if baseline != nil {
 		run.Baseline, items = len(items), nil
 		next.Answer, next.AnswerAt = nil, nil // its new rows are not kept: each thread's newest stored, as before
-		if pl.continuation == nil {
+		if pl.Continuation == nil {
 			next.Baseline, baselineCommit = nil, baseline
 		}
 	}
 	run.New = len(items)
-	next.Shape, next.ShapeMisses = pl.shape, 0
+	next.Shape, next.ShapeMisses = pl.Shape, 0
 	next.RunState, next.Error, next.FailCount, next.FailingSince = StateOK, nil, 0, nil
 	next.LastOKAt, next.LastNewCount = &start, len(items)
 	// Only the terminal page ends the Inbox's catch-up: it must include every page of the original window.
 	caughtUp := false
-	if pl.continuation == nil {
+	if pl.Continuation == nil {
 		next.syncReconnectSince = time.Time{}
 		next.syncFailure = connectorwire.SyncHealth{}
 		if from := inboxFrom(next); from != nil && (next.InboxCatchup == nil || next.InboxCatchup.Before(*from)) {
@@ -526,7 +527,7 @@ func (s *Service) execute(ctx context.Context, sub Subscription, asked bool, sta
 		}
 	}
 	next = markRows(next, caughtUp, start)
-	if pl.continuation != nil {
+	if pl.Continuation != nil {
 		next.NextRunAt = &start // continuation is due now; connector gaps, budgets and backoff still apply
 	} else {
 		n := s.nextRun(next, start, false)
@@ -540,7 +541,7 @@ func (s *Service) execute(ctx context.Context, sub Subscription, asked bool, sta
 	if len(next.Runs) > 0 {
 		run = next.Runs[len(next.Runs)-1]
 	}
-	if pl.continuation != nil {
+	if pl.Continuation != nil {
 		s.poke()
 	}
 	if len(items) > 0 {
@@ -630,7 +631,7 @@ func backoff(base time.Duration, failures int) time.Duration {
 func (s *Service) shapeMiss(ctx context.Context, sub, next Subscription, p *Problem, trigger string, start time.Time, ms int64) bool {
 	next.ShapeMisses = sub.ShapeMisses + 1
 	if next.ShapeMisses >= shapeMissesMax {
-		return s.needsRecipe(ctx, sub, next, &Problem{CodeShapeChanged, p.Message}, trigger, start)
+		return s.needsRecipe(ctx, sub, next, &Problem{Code: CodeShapeChanged, Message: p.Message}, trigger, start)
 	}
 	return s.failed(ctx, sub, next, p, trigger, start, ms)
 }

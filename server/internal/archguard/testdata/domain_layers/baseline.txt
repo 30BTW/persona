@@ -234,7 +234,8 @@ internal/sessionlist app-exported-record 14
 internal/shareproxy app-exported-record 1
 internal/shellcmd app-exported-record 4
 internal/streams app-named-primitive 1
-internal/subscriptions app-exported-record 42
+internal/subscriptions app-exported-record 37
+internal/subscriptions/shaping app-exported-record 5
 internal/subscriptionsui app-exported-record 14
 internal/taskworkspace app-exported-record 6
 internal/terminalmaintenance app-exported-record 7

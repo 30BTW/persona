@@ -1,7 +1,8 @@
-package subscriptions
+package shaping
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,17 +14,16 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/jsonsubset"
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 // Limits on what is kept of an item.
 const (
-	bodyMax    = 8000 // subscription_items
-	previewMax = 200  // a dry run's body
+	BodyMax    = 8000 // subscription_items
 	exampleMax = 120  // a dry run's path examples
-	titleMax   = 500
+	TitleMax   = 500
 	idMax      = 500 // an item's, a sender's or a chat's id
 	pathsMax   = 40
 	keysMax    = 30
@@ -111,7 +111,7 @@ func text(v any, ok bool) string {
 	return string(b)
 }
 
-func clip(s string, n int) string {
+func Clip(s string, n int) string {
 	if utf8.RuneCountInString(s) <= n {
 		return s
 	}
@@ -123,16 +123,16 @@ func clip(s string, n int) string {
 var varRE = lazyre.New(`\{\{\s*([A-Za-z_]+)\s*\}\}`)
 
 // vars are the values of the template variables for a run that pulls what came after since.
-func vars(since time.Time, loc *time.Location) map[string]string {
+func Vars(since time.Time, loc *time.Location) map[string]string {
 	return map[string]string{
 		"since":      since.UTC().Format(time.RFC3339),
 		"since_date": since.In(loc).Format(time.DateOnly),
 	}
 }
 
-// fillArgs is the recipe's arguments with the variables filled in: an object, default {}. A variable other than
+// FillTemplate is the recipe's arguments with the variables filled in: an object, default {}. A variable other than
 // those in vals is an error.
-func fillArgs(raw json.RawMessage, vals map[string]string) (map[string]any, error) {
+func FillTemplate(raw json.RawMessage, vals map[string]string) (map[string]any, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		raw = emptyObject
 	}
@@ -175,8 +175,8 @@ func fillArgs(raw json.RawMessage, vals map[string]string) (map[string]any, erro
 	return obj, nil
 }
 
-// checkArgs holds filled arguments to the tool's input schema (the JSON Schema subset of model.complete).
-func checkArgs(schema json.RawMessage, args map[string]any) error {
+// CheckArgs holds filled arguments to the tool's input schema (the JSON Schema subset of model.complete).
+func CheckArgs(schema json.RawMessage, args map[string]any) error {
 	root, err := jsonsubset.Compile(schema)
 	if err != nil {
 		return err
@@ -198,12 +198,15 @@ func checkArgs(schema json.RawMessage, args map[string]any) error {
 
 // result is a tool's answer read: JSON when it is JSON (also a JSON string that holds JSON), text otherwise.
 type result struct {
-	json  any
-	isObj bool
-	text  string
+	JSON  any
+	IsObj bool
+	Text  string
 }
 
-func readResult(s string) result {
+// Result exports it to the package that runs the recipes.
+type Result = result
+
+func ReadResult(s string) Result {
 	t := strings.TrimSpace(s)
 	if v, err := jsonsubset.Decode([]byte(t)); err == nil {
 		if inner, ok := v.(string); ok {
@@ -214,19 +217,19 @@ func readResult(s string) result {
 			}
 		}
 		if _, isStr := v.(string); !isStr {
-			return result{json: v, isObj: true, text: t}
+			return result{JSON: v, IsObj: true, Text: t}
 		}
 	}
-	return result{text: t}
+	return result{Text: t}
 }
 
 // shapeOf is a result's shape: its type, an object's keys and the length of the list at itemsPath.
 func shapeOf(r result, itemsPath string) *Shape {
-	if !r.isObj {
+	if !r.IsObj {
 		return &Shape{Type: "text"}
 	}
 	sh := &Shape{Type: "json"}
-	if m, ok := r.json.(map[string]any); ok {
+	if m, ok := r.JSON.(map[string]any); ok {
 		for k, v := range m {
 			sh.Keys = append(sh.Keys, k)
 			if _, isList := v.([]any); isList {
@@ -242,7 +245,7 @@ func shapeOf(r result, itemsPath string) *Shape {
 			sh.Arrays = sh.Arrays[:keysMax]
 		}
 	}
-	if list, ok := at(r.json, cmpOr(itemsPath, "$")); ok {
+	if list, ok := at(r.JSON, cmp.Or(itemsPath, "$")); ok {
 		if a, ok := list.([]any); ok {
 			n := len(a)
 			sh.Items = &n
@@ -274,29 +277,25 @@ func findItems(v any) string {
 	return found
 }
 
-func cmpOr(s, def string) string {
-	if s == "" {
-		return def
-	}
-	return s
-}
-
 // mapped is one item read through the recipe's fields.
 type mapped struct {
-	item     Item
-	idFound  bool
-	hash     string // of every mapped value: content changes
-	timeBad  bool
-	dueBad   bool
-	rawTime  string
-	rawDue   string
-	rawSeen  string
-	hasTitle bool
+	Item     Item
+	IDFound  bool
+	Hash     string // of every mapped value: content changes
+	TimeBad  bool
+	DueBad   bool
+	RawTime  string
+	RawDue   string
+	RawSeen  string
+	HasTitle bool
 }
 
-func mapItem(v any, f *connector.SubscriptionFields, kind string, loc *time.Location) mapped {
+// Mapped exports it to the package that runs the recipes.
+type Mapped = mapped
+
+func MapItem(v any, f *wire.ConnectorSubscriptionFields, kind string, loc *time.Location) Mapped {
 	if f == nil {
-		f = &connector.SubscriptionFields{}
+		f = &wire.ConnectorSubscriptionFields{}
 	}
 	get := func(p string) string {
 		if p == "" {
@@ -305,56 +304,56 @@ func mapItem(v any, f *connector.SubscriptionFields, kind string, loc *time.Loca
 		x, ok := at(v, p)
 		return text(x, ok)
 	}
-	m := mapped{}
+	m := Mapped{}
 	it := Item{Kind: kind}
 	id := get(f.ID)
-	it.Thread = clip(get(f.Thread), titleMax)
-	it.Title = clip(oneLine(get(f.Title)), titleMax)
-	it.Sender = clip(oneLine(get(f.Sender)), titleMax)
+	it.Thread = Clip(get(f.Thread), TitleMax)
+	it.Title = Clip(OneLine(get(f.Title)), TitleMax)
+	it.Sender = Clip(OneLine(get(f.Sender)), TitleMax)
 	// Ids as the source writes them: a built-in's mutes match them as they are (Lark's sender and chat ids).
-	it.SenderID = clip(strings.TrimSpace(get(f.SenderID)), idMax)
-	it.Chat = clip(strings.TrimSpace(get(f.Chat)), idMax)
-	it.ChatName = clip(oneLine(get(f.ChatName)), titleMax)
-	it.ReplyTo = clip(oneLine(get(f.ReplyTo)), titleMax)
-	m.rawSeen = get(f.Seen)
-	it.Seen = seenValue(m.rawSeen)
-	it.Body = clip(get(f.Body), bodyMax)
-	it.Link = clip(get(f.Link), 2000)
-	m.rawTime, m.rawDue = get(f.Time), get(f.DueDate)
-	if m.rawTime != "" {
-		if t, ok := parseTime(m.rawTime, loc); ok {
+	it.SenderID = Clip(strings.TrimSpace(get(f.SenderID)), idMax)
+	it.Chat = Clip(strings.TrimSpace(get(f.Chat)), idMax)
+	it.ChatName = Clip(OneLine(get(f.ChatName)), TitleMax)
+	it.ReplyTo = Clip(OneLine(get(f.ReplyTo)), TitleMax)
+	m.RawSeen = get(f.Seen)
+	it.Seen = SeenValue(m.RawSeen)
+	it.Body = Clip(get(f.Body), BodyMax)
+	it.Link = Clip(get(f.Link), 2000)
+	m.RawTime, m.RawDue = get(f.Time), get(f.DueDate)
+	if m.RawTime != "" {
+		if t, ok := parseTime(m.RawTime, loc); ok {
 			it.Time = &t
 		} else {
-			m.timeBad = true
+			m.TimeBad = true
 		}
 	}
-	if m.rawDue != "" {
-		if t, ok := parseTime(m.rawDue, loc); ok {
+	if m.RawDue != "" {
+		if t, ok := parseTime(m.RawDue, loc); ok {
 			it.DueDate = &t
 		} else {
-			m.dueBad = true
+			m.DueBad = true
 		}
 	}
-	m.hasTitle = it.Title != ""
-	m.hash = hashOf(id, it.Thread, it.Title, it.Sender, m.rawTime, it.Body, it.Link, m.rawDue)
+	m.HasTitle = it.Title != ""
+	m.Hash = HashOf(id, it.Thread, it.Title, it.Sender, m.RawTime, it.Body, it.Link, m.RawDue)
 	if id != "" {
-		it.UID, m.idFound = clip(id, idMax), true
+		it.UID, m.IDFound = Clip(id, idMax), true
 	} else {
-		it.UID = weakPrefix + hashOf(it.Title, m.rawTime, it.Sender)[:24]
+		it.UID = WeakPrefix + HashOf(it.Title, m.RawTime, it.Sender)[:24]
 	}
-	m.item = it
+	m.Item = it
 	return m
 }
 
-func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+func OneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// weakPrefix starts the uid of an item without an id: a hash of its title, time and sender, which the source knows
+// WeakPrefix starts the uid of an item without an id: a hash of its title, time and sender, which the source knows
 // nothing of (so it cannot be replied to by it).
-const weakPrefix = "h:"
+const WeakPrefix = "h:"
 
-// seenValue says whether a seen field's value (as text writes it) means seen: true, a non-zero number, or true, 1,
+// SeenValue says whether a seen field's value (as text writes it) means seen: true, a non-zero number, or true, 1,
 // yes, read or seen in any case.
-func seenValue(s string) bool {
+func SeenValue(s string) bool {
 	switch strings.ToLower(s) {
 	case "true", "yes", "read", "seen":
 		return true
@@ -363,7 +362,7 @@ func seenValue(s string) bool {
 	return err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f != 0
 }
 
-func hashOf(parts ...string) string {
+func HashOf(parts ...string) string {
 	h := sha256.New()
 	for _, p := range parts {
 		h.Write([]byte(p))
@@ -399,7 +398,7 @@ func parseTime(s string, loc *time.Location) (time.Time, bool) {
 }
 
 // leaves are the first item's leaf paths and values, for the field pickers.
-func leaves(v any) []PathValue {
+func Leaves(v any) []PathValue {
 	var out []PathValue
 	var walk func(v any, p string, depth int)
 	walk = func(v any, p string, depth int) {
@@ -428,22 +427,12 @@ func leaves(v any) []PathValue {
 			}
 		default:
 			if s := text(x, true); s != "" {
-				out = append(out, PathValue{Path: p, Example: clip(oneLine(s), exampleMax)})
+				out = append(out, PathValue{Path: p, Example: Clip(OneLine(s), exampleMax)})
 			}
 		}
 	}
 	walk(v, "$", 0)
 	return out
-}
-
-// fingerprint is a tool as a recipe depends on it: its name, its input schema and its read-only declarations.
-func fingerprint(t connector.CatalogTool) string {
-	schema := []byte(t.InputSchema)
-	if v, err := jsonsubset.Decode(schema); err == nil {
-		schema, _ = json.Marshal(v) // map keys sorted: the same schema written another way is the same tool
-	}
-	ann, _ := json.Marshal(t.Annotations)
-	return hashOf(t.Name, string(schema), strconv.FormatBool(t.ReadOnly), string(ann))[:32]
 }
 
 // pageLimit is the page size the recipe's arguments ask for, when one of the usual names says it (0: not said).

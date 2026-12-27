@@ -8,17 +8,18 @@ import (
 
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/subscriptions/shaping"
 )
 
 // What a recipe's seen field reads as seen (#6176): true, a non-zero number, or true / yes / read / seen in any case.
 func TestSeenValues(t *testing.T) {
 	for _, s := range []string{"true", "TRUE", "1", "2.5", "-1", "yes", "Read", "seen"} {
-		if !seenValue(s) {
+		if !shaping.SeenValue(s) {
 			t.Errorf("%q is not seen", s)
 		}
 	}
 	for _, s := range []string{"", "false", "0", "0.0", "no", "unread", "null", `{"read":true}`} {
-		if seenValue(s) {
+		if shaping.SeenValue(s) {
 			t.Errorf("%q is seen", s)
 		}
 	}
@@ -26,9 +27,9 @@ func TestSeenValues(t *testing.T) {
 	_ = json.Unmarshal([]byte(`{"id":"m1","title":"Hi","flags":{"read":true}}`), &v)
 	f := connector.SubscriptionFields{ID: "$.id", Title: "$.title", Seen: "$.flags.read"}
 	plain := connector.SubscriptionFields{ID: "$.id", Title: "$.title"}
-	m := mapItem(v, &f, "sub_message", time.UTC)
-	if !m.item.Seen || m.hash != mapItem(v, &plain, "sub_message", time.UTC).hash {
-		t.Fatalf("mapped seen %v, or it changed the content", m.item.Seen)
+	m := shaping.MapItem(v, &f, "sub_message", time.UTC)
+	if !m.Item.Seen || m.Hash != shaping.MapItem(v, &plain, "sub_message", time.UTC).Hash {
+		t.Fatalf("mapped seen %v, or it changed the content", m.Item.Seen)
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/subscriptions/shaping"
 )
 
 // Drafting a recipe with a model (generate.go, #2040), against a fake model that answers in turn.
@@ -244,7 +245,7 @@ func TestGenerateSampleStaysWithinLimits(t *testing.T) {
 	// Each step of cutting, down to the last resort.
 	for _, raw := range []string{string(big), `[` + strings.Repeat(`{"`+strings.Repeat("k", 300)+`":1},`, 200) + `{}]`,
 		strings.Repeat(`{"a":`, 60) + `1` + strings.Repeat(`}`, 60), `{"text":"` + long + `"}`} {
-		s := sampleOf(readResult(raw))
+		s := sampleOf(shaping.ReadResult(raw))
 		if len(s) > sampleBytes {
 			t.Fatalf("sample of %d bytes from %.40s", len(s), raw)
 		}
@@ -252,7 +253,7 @@ func TestGenerateSampleStaysWithinLimits(t *testing.T) {
 			checkCut(t, s)
 		}
 	}
-	if s := sampleOf(readResult("Balance: " + long)); utf8.RuneCountInString(s) != sampleString {
+	if s := sampleOf(shaping.ReadResult("Balance: " + long)); utf8.RuneCountInString(s) != sampleString {
 		t.Fatalf("a text answer's start is %d characters", utf8.RuneCountInString(s))
 	}
 }

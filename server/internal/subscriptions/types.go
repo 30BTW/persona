@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/subscriptions/shaping"
 )
 
 // Recipe is a pull recipe as the connector protocol defines it (#2037).
@@ -38,7 +39,7 @@ const (
 // Error codes: in API errors, Subscription.Error, a dry run's error and its checks.
 const (
 	CodeBadRequest       = "bad_request"
-	CodeBadRecipe        = "bad_recipe"
+	CodeBadRecipe        = shaping.CodeBadRecipe
 	CodeReadOnlyDevice   = "read_only_device"
 	CodeNotFound         = "not_found"
 	CodeConflict         = "conflict"
@@ -46,12 +47,12 @@ const (
 	CodeNotReadOnly      = "not_read_only"
 	CodeWriteVerb        = "write_verb"
 	CodeAnnotation       = "annotation"
-	CodeBadArgs          = "bad_args"
-	CodeNoList           = "no_list"
+	CodeBadArgs          = shaping.CodeBadArgs
+	CodeNoList           = shaping.CodeNoList
 	CodeNoTitle          = "no_title"
 	CodeBadTime          = "bad_time"
 	CodeNotDeduped       = "not_deduped"
-	CodeTextNeedsSnap    = "text_needs_snapshot"
+	CodeTextNeedsSnap    = shaping.CodeTextNeedsSnap
 	CodeIntervalTooShort = "interval_too_short"
 	CodeDryRunFailed     = "dry_run_failed"
 	CodeNotConnected     = "not_connected"
@@ -59,17 +60,11 @@ const (
 	CodeCallFailed       = "call_failed"
 	CodeShapeChanged     = "shape_changed"
 	CodeToolChanged      = "tool_changed"
-	CodePagination       = "invalid_pagination" // a cursor/page cannot make safe progress: the recipe must be edited
-	CodeBadThing         = "bad_thing"          // a things recipe's answer has an item that is not an Inbox row
-	CodeNoModel          = "no_model"           // drafting: no model is set up for it
-	CodeModelFailed      = "model_failed"       // drafting: the model's call failed
+	CodePagination       = shaping.CodePagination // a cursor/page cannot make safe progress: the recipe must be edited
+	CodeBadThing         = shaping.CodeBadThing   // a things recipe's answer has an item that is not an Inbox row
+	CodeNoModel          = "no_model"             // drafting: no model is set up for it
+	CodeModelFailed      = "model_failed"         // drafting: the model's call failed
 )
-
-// Problem is a code and one English sentence. Clients localize the code; the sentence never carries source content.
-type Problem struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
 
 // Subscription is one subscription as the API shows it (docs/extensions/subscriptions.md "API").
 type Subscription struct {
@@ -173,15 +168,6 @@ const (
 	TriggerNow      = "now"
 	TriggerRetry    = "retry"
 )
-
-// Shape is what a result looked like: never a value.
-type Shape struct {
-	Type string   `json:"type"` // json or text
-	Keys []string `json:"keys,omitempty"`
-	// Arrays are the top-level keys whose values are lists: where items may be.
-	Arrays []string `json:"arrays,omitempty"`
-	Items  *int     `json:"items,omitempty"`
-}
 
 // ModelInfo is what a model purpose runs on now: the display name of its connection and its model, for the consent
 // the pages ask before content goes to it. OK false: nothing can be called for it (drafting answers no_model).
@@ -330,12 +316,6 @@ type FieldProblem struct {
 	Code string `json:"code"`
 }
 
-// PathValue is a leaf of the first item, for the field pickers.
-type PathValue struct {
-	Path    string `json:"path"`
-	Example string `json:"example"`
-}
-
 // Filter narrows List.
 type Filter struct {
 	Connector string
@@ -409,37 +389,8 @@ func notFound(what string) *Error {
 	return errorf(http.StatusNotFound, CodeNotFound, what+" not found")
 }
 
-// Item is one pulled item held for the destinations (subscription_items).
-type Item struct {
-	SubscriptionID string     `json:"-"`
-	UID            string     `json:"uid"`
-	Thread         string     `json:"thread,omitempty"`
-	Title          string     `json:"title"`
-	Sender         string     `json:"sender,omitempty"`
-	Time           *time.Time `json:"time,omitempty"`
-	Body           string     `json:"body,omitempty"`
-	Link           string     `json:"link,omitempty"`
-	DueDate        *time.Time `json:"due_date,omitempty"`
-	Kind           string     `json:"kind"`
-	Snapshot       bool       `json:"snapshot,omitempty"`
-	// SenderID, Chat and ChatName say who and where for mutes and policies (deliverer.tags), not what the item says.
-	SenderID string `json:"sender_id,omitempty"`
-	Chat     string `json:"chat,omitempty"`
-	ChatName string `json:"chat_name,omitempty"`
-	// Seen: the item was seen in the source (#6176), when the pull that stored it or a later one read it so; never
-	// turned off again.
-	Seen bool `json:"seen,omitempty"`
-	// ReplyTo says where a reply goes, for people (#6198): with it the row can be replied to (deliverer.replies).
-	ReplyTo string `json:"reply_to,omitempty"`
-	// Thing is a things recipe's row as the connector made it (#6296), handed to the Inbox as it is.
-	Thing json.RawMessage `json:"thing,omitempty"`
-}
-
 // Seen is a dedup key kept for a subscription (subscription_seen).
 type Seen struct {
 	UID         string
 	ContentHash string
 }
-
-// rawJSON is a JSON object value used where a recipe's args default.
-var emptyObject = json.RawMessage(`{}`)

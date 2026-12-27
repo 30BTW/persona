@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -96,6 +97,26 @@ func TestManagerImportsPastTheSubscriptionsEntryAreFound(t *testing.T) {
 		}
 		if past, allowed := sourceSubsFindings(tc.name, f); len(past) != tc.past || len(allowed) != tc.allowed {
 			t.Errorf("%s with %s: past %q, allowed %q", tc.name, tc.imp, past, allowed)
+		}
+	}
+}
+
+// sourceSubsShaping turns recipes into arguments and answers into items (#44694). It works on values alone, so it may
+// reach nothing that calls a connector or keeps anything: only the libraries here and the contracts.
+const sourceSubsShaping = "internal/subscriptions/shaping"
+
+var sourceSubsShapingLibraries = []string{"internal/jsonsubset", "internal/lazyre"}
+
+func TestSubscriptionShapingWorksOnValuesAlone(t *testing.T) {
+	t.Parallel()
+	contracts := readList(t, "contracts.txt")
+	for _, dep := range serverImportGraph(t).nonStandardDeps(t, sourceSubsShaping) {
+		rel, inServer := strings.CutPrefix(dep, modulePath)
+		switch {
+		case dep == importPath(sourceSubsShaping), !inServer && !strings.HasPrefix(dep, repoPath):
+		case slices.Contains(contracts, dep), slices.Contains(contracts, rel), slices.Contains(sourceSubsShapingLibraries, rel):
+		default:
+			t.Errorf("%s depends on %s: it shapes values, so the call, the store and what they need stay in internal/subscriptions", sourceSubsShaping, dep)
 		}
 	}
 }

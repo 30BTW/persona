@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/subscriptions/shaping"
 )
 
 // Push sources (#3848, docs/extensions/subscriptions.md "Push sources"): a subscription its device fills itself, from
@@ -233,7 +234,7 @@ func pushedItem(p PushItem, now time.Time) (Item, bool) {
 	if title == "" {
 		return Item{}, false
 	}
-	title = clip(title, titleMax)
+	title = clip(title, shaping.TitleMax)
 	app := clip(oneLine(p.App), pushAppMost)
 	when := now
 	if p.Time != nil && !p.Time.IsZero() && !p.Time.After(now.Add(pushAhead)) {
@@ -244,7 +245,7 @@ func pushedItem(p PushItem, now time.Time) (Item, bool) {
 		key = hashOf(app, title, body, when.Truncate(time.Minute).Format(time.RFC3339))[:32]
 	}
 	it := Item{UID: "push:" + key, Thread: "app:" + hashOf(app, title)[:16], Title: title, Sender: app, Time: &when,
-		Body: clip(body, bodyMax), Kind: wire.ConnectorSubscriptionKindSubNotice}
+		Body: clip(body, shaping.BodyMax), Kind: wire.ConnectorSubscriptionKindSubNotice}
 	if u, err := url.Parse(strings.TrimSpace(p.Link)); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && len(p.Link) <= pushLinkMost {
 		it.Link = u.String()
 	}

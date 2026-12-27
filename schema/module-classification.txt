@@ -1168,6 +1168,7 @@ go server/internal/startdir/settle core
 go server/internal/stoploss core
 go server/internal/streams core
 go server/internal/subscriptions core
+go server/internal/subscriptions/shaping core
 go server/internal/subscriptionsui core
 go server/internal/supervise core
 go server/internal/supervise/liveness core

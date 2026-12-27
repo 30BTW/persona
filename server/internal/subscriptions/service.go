@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/subscriptions/shaping"
 )
 
 // Intervals, in seconds.
@@ -346,13 +347,13 @@ func (s *Service) catalog(ctx context.Context, c ConnectorInfo, fresh time.Durat
 func catalogProblem(err error) *Problem {
 	var re *rpc.Error
 	if errors.As(err, &re) && re.Code == wire.ConnectorErrorCodeNotReadOnly {
-		return &Problem{CodeNotReadOnly, "The connector's catalog marks a tool as one that changes something."}
+		return &Problem{Code: CodeNotReadOnly, Message: "The connector's catalog marks a tool as one that changes something."}
 	}
 	p, _, conn := callProblem(err)
 	if conn {
 		return p
 	}
-	return &Problem{CodeCallFailed, "The connector's catalog could not be read."}
+	return &Problem{Code: CodeCallFailed, Message: "The connector's catalog could not be read."}
 }
 
 // Catalog is what a connector offers, read from it now.
@@ -363,7 +364,7 @@ func (s *Service) Catalog(ctx context.Context, id string) (Catalog, error) {
 	}
 	if !c.ready() {
 		out := Catalog{Connector: c.ID, Extension: c.Extension, Status: c.Status, Direct: c.Direct, Sources: []CatalogSource{}}
-		out.Error = &Problem{CodeNotConnected, "The connector cannot be reached now."}
+		out.Error = &Problem{Code: CodeNotConnected, Message: "The connector cannot be reached now."}
 		return out, nil
 	}
 	sources, err := s.catalog(ctx, c, 0)
@@ -496,7 +497,7 @@ func newDryRun() DryRun {
 }
 
 func readPausedProblem() *Problem {
-	return &Problem{CodeNotConnected, "The source is paused by private-chat visibility."}
+	return &Problem{Code: CodeNotConnected, Message: "The source is paused by private-chat visibility."}
 }
 
 // check is a full validation of a recipe on a source: read-only, arguments, a real call and its fields, dedup and
@@ -513,7 +514,7 @@ func (s *Service) check(ctx context.Context, c ConnectorInfo, sourceID string, r
 		return fail(readPausedProblem())
 	}
 	if !c.ready() {
-		return fail(&Problem{CodeNotConnected, "The connector cannot be reached now."})
+		return fail(&Problem{Code: CodeNotConnected, Message: "The connector cannot be reached now."})
 	}
 	sources, err := s.catalog(ctx, c, time.Minute)
 	if err != nil {
@@ -529,19 +530,19 @@ func (s *Service) check(ctx context.Context, c ConnectorInfo, sourceID string, r
 		}
 	}
 	if t.source.ID == "" {
-		p := &Problem{CodeNotReadOnly, "The connector does not offer this source."}
+		p := &Problem{Code: CodeNotReadOnly, Message: "The connector does not offer this source."}
 		dr.Checks[0].Error = p
 		return fail(p)
 	}
 	if recipe == nil {
 		if len(t.source.Recipes) == 0 {
-			return fail(&Problem{CodeNeedsRecipe, "The source has no recipe of its own: give one."})
+			return fail(&Problem{Code: CodeNeedsRecipe, Message: "The source has no recipe of its own: give one."})
 		}
 		r := t.source.Recipes[0]
 		recipe = &r
 	}
 	t.recipe = *recipe
-	if p := checkRecipe(t.recipe); p != nil {
+	if p := shaping.CheckRecipe(t.recipe); p != nil {
 		if p.Code == CodeBadArgs {
 			dr.Checks[1].Error = p
 		}
@@ -559,12 +560,12 @@ func (s *Service) check(ctx context.Context, c ConnectorInfo, sourceID string, r
 	if sub != nil && sub.SinceAt != nil {
 		since = sub.SinceAt.Add(-overlap)
 	}
-	args, err := fillPullArgs(t.recipe, since, loc, nil)
+	args, err := shaping.FillArgs(t.recipe, since, loc, nil)
 	if err == nil {
-		err = checkArgs(tool.InputSchema, args)
+		err = shaping.CheckArgs(tool.InputSchema, args)
 	}
 	if err != nil {
-		p := &Problem{CodeBadArgs, "The arguments do not fit the tool: " + firstLine(err.Error())}
+		p := &Problem{Code: CodeBadArgs, Message: "The arguments do not fit the tool: " + shaping.FirstLine(err.Error())}
 		dr.Checks[1].Error = p
 		return fail(p)
 	}
@@ -573,7 +574,7 @@ func (s *Service) check(ctx context.Context, c ConnectorInfo, sourceID string, r
 		interval = defaultIntervalOf(t.recipe.Mode, intOr(t.source.MinIntervalSeconds))
 	}
 	if fl := floorOf(t.recipe.Mode, intOr(t.source.MinIntervalSeconds)); daily == "" && interval < fl {
-		dr.Checks[4].Error = &Problem{CodeIntervalTooShort, fmt.Sprintf("The interval is shorter than %d seconds.", fl)}
+		dr.Checks[4].Error = &Problem{Code: CodeIntervalTooShort, Message: fmt.Sprintf("The interval is shorter than %d seconds.", fl)}
 	} else {
 		dr.Checks[4].OK = true
 	}
@@ -582,67 +583,67 @@ func (s *Service) check(ctx context.Context, c ConnectorInfo, sourceID string, r
 		label = sub.Label
 	}
 	pl := pull(ctx, withInboxThings(c.Conn), sourceID, t.recipe, since, s.now(), loc, label, nil, t.tool.InputSchema)
-	dr.Shape, dr.ItemsPath = pl.shape, pl.itemsPath
+	dr.Shape, dr.ItemsPath = pl.Shape, pl.ItemsPath
 	if t.recipe.ItemsPath == "" && t.recipe.Mode != wire.ConnectorSubscriptionModeSnapshot {
-		t.recipe.ItemsPath = pl.itemsPath // saved as found: later runs read the same place
+		t.recipe.ItemsPath = pl.ItemsPath // saved as found: later runs read the same place
 	}
-	if pl.problem != nil {
-		switch pl.problem.Code {
+	if pl.Problem != nil {
+		switch pl.Problem.Code {
 		case CodeNoList, CodeTextNeedsSnap, CodePagination, CodeBadThing:
-			dr.Checks[2].Error = pl.problem
+			dr.Checks[2].Error = pl.Problem
 		case CodeBadArgs:
-			dr.Checks[1].OK, dr.Checks[1].Error = false, pl.problem
+			dr.Checks[1].OK, dr.Checks[1].Error = false, pl.Problem
 		case CodeNotReadOnly:
-			dr.Checks[0].OK, dr.Checks[0].Error = false, pl.problem
+			dr.Checks[0].OK, dr.Checks[0].Error = false, pl.Problem
 		}
-		return fail(pl.problem)
+		return fail(pl.Problem)
 	}
-	if pl.snapshot != nil {
+	if pl.Snapshot != nil {
 		dr.Count = 1
 		dr.Checks[2].OK, dr.Checks[3].OK = true, true
-		body := clip(pl.snapshot.Body, previewMax)
-		dr.Items = append(dr.Items, Preview{UID: pl.snapshot.UID, New: sub == nil || sub.SnapshotHash != pl.snapHash, Title: pl.snapshot.Title, Body: body,
-			Summary: clip(oneLine(pl.snapshot.Body), previewMost), Problems: []FieldProblem{}})
+		body := clip(pl.Snapshot.Body, previewMax)
+		dr.Items = append(dr.Items, Preview{UID: pl.Snapshot.UID, New: sub == nil || sub.SnapshotHash != pl.SnapHash, Title: pl.Snapshot.Title, Body: body,
+			Summary: clip(oneLine(pl.Snapshot.Body), previewMost), Problems: []FieldProblem{}})
 	} else {
-		dr.Count, dr.WeakDedup = len(pl.items), pl.weak
+		dr.Count, dr.WeakDedup = len(pl.Items), pl.Weak
 		switch {
-		case pl.noTitle:
-			dr.Checks[2].Error = &Problem{CodeNoTitle, fmt.Sprintf("No item has a title at %s.", fieldPath(t.recipe, "title"))}
-		case pl.timeBad:
-			dr.Checks[2].Error = &Problem{CodeBadTime, "A time or due date in the items cannot be read."}
+		case pl.NoTitle:
+			dr.Checks[2].Error = &Problem{Code: CodeNoTitle, Message: fmt.Sprintf("No item has a title at %s.", fieldPath(t.recipe, "title"))}
+		case pl.TimeBad:
+			dr.Checks[2].Error = &Problem{Code: CodeBadTime, Message: "A time or due date in the items cannot be read."}
 		default:
 			dr.Checks[2].OK = true
 		}
 		seen := map[string]bool{}
 		if sub != nil {
-			if seen, err = s.o.Store.SeenKeys(ctx, sub.ID, uids(pl.items)); err != nil {
-				return fail(&Problem{CodeDryRunFailed, "The subscription's seen items could not be read."})
+			if seen, err = s.o.Store.SeenKeys(ctx, sub.ID, shaping.UIDs(pl.Items)); err != nil {
+				return fail(&Problem{Code: CodeDryRunFailed, Message: "The subscription's seen items could not be read."})
 			}
 		}
-		fresh := newOnes(pl.items, seen)
+		fresh := shaping.NewOnes(pl.Items, seen)
 		// The same answer again, with this one's items seen, must bring nothing new: dedup works.
 		again := map[string]bool{}
-		for _, m := range pl.items {
-			again[m.item.UID] = true
+		for _, m := range pl.Items {
+			again[m.Item.UID] = true
 		}
-		if len(newOnes(pl.items, again)) == 0 {
+		if len(shaping.NewOnes(pl.Items, again)) == 0 {
 			dr.Checks[3].OK = true
 		} else {
-			dr.Checks[3].Error = &Problem{CodeNotDeduped, "Pulling the same items again would bring them in again."}
+			dr.Checks[3].Error = &Problem{Code: CodeNotDeduped, Message: "Pulling the same items again would bring them in again."}
 		}
-		for i, m := range pl.items {
+		for i, m := range pl.Items {
 			if i >= 3 {
 				break
 			}
-			dr.Items = append(dr.Items, preview(m, !seen[m.item.UID], t.recipe.Fields))
+			dr.Items = append(dr.Items, preview(m, !seen[m.Item.UID], t.recipe.Fields))
 		}
-		if pl.first != nil {
-			dr.Paths = leaves(pl.first)
+		if pl.First != nil {
+			dr.Paths = shaping.Leaves(pl.First)
 		}
-		dr.Warnings = append(dr.Warnings, emptyFieldWarnings(t.recipe.Fields, pl.items)...)
-		limit := pageLimit(pl.args)
-		dr.MaybeMore = pl.continuation != nil || !cursorPagination(t.recipe) && !pagePagination(t.recipe) &&
-			limit > 0 && len(pl.items) >= limit && len(fresh) == len(pl.items)
+		dr.Warnings = append(dr.Warnings, emptyFieldWarnings(t.recipe.Fields, pl.Items)...)
+		limit := pl.limit
+		dr.MaybeMore = pl.Continuation != nil || !shaping.Paged(t.recipe) &&
+			limit > 0 && len(pl.Items) >= limit && len(fresh) == len(pl.Items)
 	}
 	dr.OK = true
 	for _, ch := range dr.Checks {
@@ -667,15 +668,18 @@ func fieldPath(r Recipe, name string) string {
 	return "(no path)"
 }
 
-func preview(m mapped, fresh bool, f *connector.SubscriptionFields) Preview {
-	p := Preview{UID: m.item.UID, New: fresh, Title: m.item.Title, Sender: m.item.Sender, Thread: m.item.Thread, Link: m.item.Link,
-		Body: clip(m.item.Body, previewMax), Summary: clip(oneLine(m.item.Body), previewMost), Problems: itemProblems(m, f)}
-	if m.item.Time != nil {
-		v := m.item.Time.Format(time.RFC3339)
+// previewMax is how much of a dry run's body is shown.
+const previewMax = 200
+
+func preview(m shaping.Mapped, fresh bool, f *connector.SubscriptionFields) Preview {
+	p := Preview{UID: m.Item.UID, New: fresh, Title: m.Item.Title, Sender: m.Item.Sender, Thread: m.Item.Thread, Link: m.Item.Link,
+		Body: clip(m.Item.Body, previewMax), Summary: clip(oneLine(m.Item.Body), previewMost), Problems: itemProblems(m, f)}
+	if m.Item.Time != nil {
+		v := m.Item.Time.Format(time.RFC3339)
 		p.Time = &v
 	}
-	if m.item.DueDate != nil {
-		v := m.item.DueDate.Format(time.RFC3339)
+	if m.Item.DueDate != nil {
+		v := m.Item.DueDate.Format(time.RFC3339)
 		p.DueDate = &v
 	}
 	return p

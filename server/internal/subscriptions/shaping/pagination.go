@@ -1,4 +1,4 @@
-package subscriptions
+package shaping
 
 import (
 	"encoding/json"
@@ -30,13 +30,13 @@ type Continuation struct {
 }
 
 const (
-	maxContinuationPages  = 100
-	continuationHistory   = 8
-	continuationCursorMax = 2048
-	maxContinuationPage   = 1000000000
+	PagesMost           = 100
+	continuationHistory = 8
+	CursorMost          = 2048
+	maxContinuationPage = 1000000000
 )
 
-func cloneContinuation(c *Continuation) *Continuation {
+func CloneContinuation(c *Continuation) *Continuation {
 	if c == nil {
 		return nil
 	}
@@ -52,6 +52,9 @@ func cloneContinuation(c *Continuation) *Continuation {
 
 func cursorPagination(r Recipe) bool { return r.CursorArg != "" || r.NextCursorPath != "" }
 func pagePagination(r Recipe) bool   { return r.PageArg != "" || r.NextPagePath != "" }
+
+// Paged says whether the recipe reads more than one page.
+func Paged(r Recipe) bool { return cursorPagination(r) || pagePagination(r) }
 
 // checkPagination holds the optional pagination mappings to one unambiguous strategy. A page mapping without an
 // explicit next page uses the recipe's requested page size: a full page continues and a short page is terminal.
@@ -83,7 +86,7 @@ func checkPagination(r Recipe) *Problem {
 		return bad("page_arg must be a top-level argument name.")
 	}
 	if r.NextPagePath == "" {
-		args, err := fillArgs(r.Args, vars(time.Now(), time.UTC))
+		args, err := FillTemplate(r.Args, Vars(time.Now(), time.UTC))
 		if err == nil && pageLimit(args) == 0 {
 			return bad("Page pagination without next_page_path needs a numeric page-size argument.")
 		}
@@ -91,7 +94,7 @@ func checkPagination(r Recipe) *Problem {
 	return nil
 }
 
-func checkContinuation(r Recipe, c *Continuation) *Problem {
+func CheckContinuation(r Recipe, c *Continuation) *Problem {
 	if c == nil {
 		return nil
 	}
@@ -102,16 +105,16 @@ func checkContinuation(r Recipe, c *Continuation) *Problem {
 	if c.Pages <= 0 || len(c.Cursors) > continuationHistory || len(c.PageHistory) > continuationHistory {
 		return bad("The saved pagination position is invalid; edit the recipe to start again.")
 	}
-	if c.Pages >= maxContinuationPages {
-		return bad(fmt.Sprintf("The source exceeded the %d-page safety limit; edit the recipe to start again.", maxContinuationPages))
+	if c.Pages >= PagesMost {
+		return bad(fmt.Sprintf("The source exceeded the %d-page safety limit; edit the recipe to start again.", PagesMost))
 	}
 	switch {
 	case cursorPagination(r) && !pagePagination(r):
-		if c.Cursor == "" || len(c.Cursor) > continuationCursorMax || c.Page != 0 || len(c.PageHistory) != 0 {
+		if c.Cursor == "" || len(c.Cursor) > CursorMost || c.Page != 0 || len(c.PageHistory) != 0 {
 			return bad("The saved cursor is invalid; edit the recipe to start again.")
 		}
 		for _, token := range c.Cursors {
-			if len(token) > continuationCursorMax {
+			if len(token) > CursorMost {
 				return bad("The saved cursor history is invalid; edit the recipe to start again.")
 			}
 		}
@@ -125,10 +128,10 @@ func checkContinuation(r Recipe, c *Continuation) *Problem {
 	return nil
 }
 
-// fillPullArgs fills the time window and applies the requested cursor or page without converting either through a
+// FillArgs fills the time window and applies the requested cursor or page without converting either through a
 // string template. Page arguments therefore remain JSON integers under the tool's input schema.
-func fillPullArgs(r Recipe, since time.Time, loc *time.Location, c *Continuation) (map[string]any, error) {
-	args, err := fillArgs(r.Args, vars(since, loc))
+func FillArgs(r Recipe, since time.Time, loc *time.Location, c *Continuation) (map[string]any, error) {
+	args, err := FillTemplate(r.Args, Vars(since, loc))
 	if err != nil {
 		return nil, err
 	}
@@ -203,12 +206,12 @@ func nextContinuation(r Recipe, res result, args map[string]any, current *Contin
 	}
 	next := &Continuation{WindowSince: since, WindowEnd: until, Pages: 1}
 	if current != nil {
-		next = cloneContinuation(current)
+		next = CloneContinuation(current)
 		next.Pages++
 	}
 	bad := func(message string) (*Continuation, *Problem) { return nil, &Problem{CodePagination, message} }
 	if cursorPagination(r) {
-		v, ok := at(res.json, r.NextCursorPath)
+		v, ok := at(res.JSON, r.NextCursorPath)
 		if !ok || v == nil {
 			return nil, nil
 		}
@@ -219,12 +222,12 @@ func nextContinuation(r Recipe, res result, args map[string]any, current *Contin
 		if strings.TrimSpace(token) == "" {
 			return nil, nil
 		}
-		if len(token) > continuationCursorMax {
+		if len(token) > CursorMost {
 			return bad("The source returned an oversized cursor; edit the pagination recipe.")
 		}
 		if current == nil {
 			if initial, ok := args[r.CursorArg].(string); ok && strings.TrimSpace(initial) != "" {
-				if len(initial) > continuationCursorMax {
+				if len(initial) > CursorMost {
 					return bad("The initial cursor is oversized; edit the pagination recipe.")
 				}
 				next.Cursors = append(next.Cursors, initial)
@@ -251,7 +254,7 @@ func nextContinuation(r Recipe, res result, args map[string]any, current *Contin
 			nextPage = page + 1
 		}
 	} else {
-		v, found := at(res.json, r.NextPagePath)
+		v, found := at(res.JSON, r.NextPagePath)
 		if !found || v == nil {
 			return nil, nil
 		}

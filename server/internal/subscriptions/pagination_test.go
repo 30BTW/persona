@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/subscriptions/shaping"
 )
 
 func pagingEnv(t *testing.T) *env {
@@ -299,7 +300,7 @@ func TestInvalidAndRepeatedCursorsFailClosed(t *testing.T) {
 	}{
 		{"repeated", "second"},
 		{"wrong type", map[string]any{"token": "third"}},
-		{"oversized", strings.Repeat("x", continuationCursorMax+1)},
+		{"oversized", strings.Repeat("x", shaping.CursorMost+1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := pagingEnv(t)
@@ -347,7 +348,7 @@ func TestRepeatedPageAndPageCapFailClosed(t *testing.T) {
 	// A persisted position at the cap is refused before another source call; it cannot spin or advance the window.
 	current := e.get(sub.ID)
 	before := e.conn.callCount()
-	current.Continuation.Pages = maxContinuationPages
+	current.Continuation.Pages = shaping.PagesMost
 	current.RunState, current.NextRunAt = StateOK, ptr(e.clock.Now())
 	if ok, err := e.store.UpdateSubscription(e.ctx, current, current.Revision); err != nil || !ok {
 		t.Fatalf("seed capped continuation: %v %v", ok, err)

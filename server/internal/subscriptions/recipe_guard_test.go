@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/subscriptions/shaping"
 )
 
 func TestCheckRecipeRejectsInvalidAllFieldPaths(t *testing.T) {
@@ -25,7 +26,7 @@ func TestCheckRecipeRejectsInvalidAllFieldPaths(t *testing.T) {
 		for _, bad := range []string{"sender_id", "$.bad..path", "$[-1]", "$[9999999999999999999999999]"} {
 			r := itemsRecipe()
 			tc.set(r.Fields, bad)
-			p := checkRecipe(r)
+			p := shaping.CheckRecipe(r)
 			if p == nil || p.Code != CodeBadRecipe {
 				t.Errorf("%s=%q: checkRecipe = %+v, want %s", tc.name, bad, p, CodeBadRecipe)
 			}
@@ -35,7 +36,7 @@ func TestCheckRecipeRejectsInvalidAllFieldPaths(t *testing.T) {
 
 func TestSeenValueRejectsNonFiniteStrings(t *testing.T) {
 	for _, s := range []string{"NaN", "nan", "+NaN", "-NaN", "Inf", "+Inf", "-Inf", "Infinity", "-Infinity"} {
-		if seenValue(s) {
+		if shaping.SeenValue(s) {
 			t.Errorf("seenValue(%q) = true, want false", s)
 		}
 	}

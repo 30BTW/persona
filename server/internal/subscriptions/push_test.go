@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"pgregory.net/rapid"
+
+	"github.com/nwverse/persona/server/internal/subscriptions/shaping"
 )
 
 var phone = Actor{ID: "device:phone", Name: "Test iPhone"}
@@ -91,7 +93,7 @@ func TestPushedItemsAreCheckedAndCut(t *testing.T) {
 	if a := items[0]; a.Title != "First line of the body" || a.Sender != "Example Mail" || a.Link != "" || !a.Time.Equal(e.clock.Now()) {
 		t.Fatalf("a: %+v", a)
 	}
-	if b := items[1]; len([]rune(b.Title)) > titleMax || len([]rune(b.Body)) > bodyMax || b.Link != "https://example.com/item/1" || !b.Time.Equal(past) {
+	if b := items[1]; len([]rune(b.Title)) > shaping.TitleMax || len([]rune(b.Body)) > shaping.BodyMax || b.Link != "https://example.com/item/1" || !b.Time.Equal(past) {
 		t.Fatalf("b: title %d body %d link %q time %v", len(b.Title), len(b.Body), b.Link, b.Time)
 	}
 	if _, err := e.svc.Push(e.ctx, phone, PushRequest{Items: []PushItem{{App: "Example", Body: "  "}}}); codeOf(err) != CodeBadRequest {

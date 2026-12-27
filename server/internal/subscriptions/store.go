@@ -6,6 +6,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/subscriptions/shaping"
 )
 
 // Retention of a subscription's dedup keys.
@@ -346,7 +348,7 @@ func applyRun(cur *Subscription, c RunCommit, withState bool) {
 	cur.SnapshotHash, cur.Runs = out.SnapshotHash, out.Runs
 	if SameRecipe(cur.Recipe, out.Recipe) {
 		cur.Answer, cur.AnswerAt = slices.Clone(out.Answer), out.AnswerAt // a things recipe's latest answer (#13637)
-		cur.SinceAt, cur.Continuation = out.SinceAt, cloneContinuation(out.Continuation)
+		cur.SinceAt, cur.Continuation = out.SinceAt, shaping.CloneContinuation(out.Continuation)
 		if !on(*cur) && cur.Continuation != nil && !cur.Continuation.Manual {
 			cur.Continuation = nil // turned off while this page ran: the position went with it (#6310)
 		}
@@ -375,6 +377,6 @@ func sameTime(a, b *time.Time) bool {
 
 func clone(s Subscription) Subscription {
 	s.Runs = slices.Clone(s.Runs)
-	s.Continuation = cloneContinuation(s.Continuation)
+	s.Continuation = shaping.CloneContinuation(s.Continuation)
 	return s
 }

@@ -105,7 +105,7 @@ The catalog stage checks parse, shape and references. The runner must additional
 
 ## Subscriptions in the manager
 
-The core is `server/internal/subscriptions`; the manager's routes, pages, assistant tools and approvals of it are `server/internal/extmgr/sourcesubs`, and `server/internal/extmgr/subscriptions.go`, the one file of the manager that imports the core, wires the two to its connectors, database, audit and broadcasts (#44694). A subscription is one source of one connector, pulled by one recipe.
+The core is `server/internal/subscriptions`; the manager's routes, pages, assistant tools and approvals of it are `server/internal/extmgr/sourcesubs`, and `server/internal/extmgr/subscriptions.go`, the one file of the manager that imports the core, wires the two to its connectors, database, audit and broadcasts (#44694). Inside the core, `server/internal/subscriptions/shaping` turns a recipe into a call's arguments and the tool's answer into items, ids and the next page. It works on values alone: the calls, the read-only rule and what is kept stay in the core. A subscription is one source of one connector, pulled by one recipe.
 
 ### Read-only tools
 

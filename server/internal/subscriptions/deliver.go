@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/subscriptions/shaping"
 )
 
 // Delivery to the Inbox and the knowledge base (#2039, docs/extensions/subscriptions.md "Destinations"). Every
@@ -184,7 +185,7 @@ func (s *Service) ReplyTarget(ctx context.Context, id, row, last string) (conn c
 	if !s.readAllowed(ctx, *sub) {
 		return nil, "", errReplyUnavailable
 	}
-	if last == "" || strings.HasPrefix(last, weakPrefix) {
+	if last == "" || strings.HasPrefix(last, shaping.WeakPrefix) {
 		return nil, "", fmt.Errorf("%w: the row has no item of the source's to answer", connector.ErrCannotReply)
 	}
 	thread = row
@@ -565,7 +566,7 @@ func (d deliverer) threadThing(key string, items []Held) connector.InboxThing {
 	if strings.HasPrefix(last.Link, "https://") {
 		t.URL = last.Link
 	}
-	if last.ReplyTo != "" && d.replies && !strings.HasPrefix(last.UID, weakPrefix) {
+	if last.ReplyTo != "" && d.replies && !strings.HasPrefix(last.UID, shaping.WeakPrefix) {
 		t.ReplyTo, t.CanReply = last.ReplyTo, true // the reply goes to its connector with this item (Service.ReplyTarget)
 	}
 	if d.chats != nil {

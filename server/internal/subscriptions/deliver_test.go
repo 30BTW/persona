@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/subscriptions/shaping"
 )
 
 // Delivery to the Inbox and the knowledge base (#2039): the things and batches a subscription hands them, made up
@@ -588,20 +589,20 @@ func TestRecipeMapsSenderAndChatIDsOutsideTheContent(t *testing.T) {
 	plain := connector.SubscriptionFields{ID: "$.id", Title: "$.text", Sender: "$.from.name"}
 	full := plain
 	full.SenderID, full.Chat, full.ChatName = "$.from.id", "$.chat.id", "$.chat.name"
-	a, b := mapItem(v, &plain, "sub_message", time.UTC), mapItem(v, &full, "sub_message", time.UTC)
-	if b.item.SenderID != "ou_Bo2" || b.item.Chat != "oc_Team" || b.item.ChatName != "Team room" || b.item.Sender != "Bo" {
-		t.Fatalf("mapped: %+v", b.item)
+	a, b := shaping.MapItem(v, &plain, "sub_message", time.UTC), shaping.MapItem(v, &full, "sub_message", time.UTC)
+	if b.Item.SenderID != "ou_Bo2" || b.Item.Chat != "oc_Team" || b.Item.ChatName != "Team room" || b.Item.Sender != "Bo" {
+		t.Fatalf("mapped: %+v", b.Item)
 	}
-	if a.hash != b.hash || a.item.UID != b.item.UID {
-		t.Fatalf("who and where changed the content: %s %s / %s %s", a.hash, a.item.UID, b.hash, b.item.UID)
+	if a.Hash != b.Hash || a.Item.UID != b.Item.UID {
+		t.Fatalf("who and where changed the content: %s %s / %s %s", a.Hash, a.Item.UID, b.Hash, b.Item.UID)
 	}
 	missing := full
 	missing.Chat = "$.room"
-	ws := emptyFieldWarnings(&missing, []mapped{mapItem(v, &missing, "sub_message", time.UTC)})
+	ws := emptyFieldWarnings(&missing, []shaping.Mapped{shaping.MapItem(v, &missing, "sub_message", time.UTC)})
 	if len(ws) != 1 || ws[0].Key != "fields.chat" {
 		t.Fatalf("warnings: %+v", ws)
 	}
-	if ps := itemProblems(mapItem(v, &missing, "sub_message", time.UTC), &missing); len(ps) != 1 || ps[0].Key != "fields.chat" {
+	if ps := itemProblems(shaping.MapItem(v, &missing, "sub_message", time.UTC), &missing); len(ps) != 1 || ps[0].Key != "fields.chat" {
 		t.Fatalf("problems: %+v", ps)
 	}
 }

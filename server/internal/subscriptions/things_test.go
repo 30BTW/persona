@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/subscriptions/shaping"
 )
 
 // thingsRecipe reads the env connector's tool as Inbox rows made by the connector (#6296).
@@ -57,7 +58,7 @@ func sameRows(t *testing.T, got, want []connector.InboxThing) {
 
 // A things recipe is checked as one: its rows are the connector's threads, it maps no fields and has no pages.
 func TestAThingsRecipeIsChecked(t *testing.T) {
-	if p := checkRecipe(thingsRecipe()); p != nil {
+	if p := shaping.CheckRecipe(thingsRecipe()); p != nil {
 		t.Fatalf("a good one: %+v", p)
 	}
 	bySource := thingsRecipe()
@@ -67,7 +68,7 @@ func TestAThingsRecipeIsChecked(t *testing.T) {
 	paged := thingsRecipe()
 	paged.PageArg = "page"
 	for name, r := range map[string]Recipe{"group_by source": bySource, "fields": fields, "pages": paged} {
-		if p := checkRecipe(r); p == nil || p.Code != CodeBadRecipe {
+		if p := shaping.CheckRecipe(r); p == nil || p.Code != CodeBadRecipe {
 			t.Errorf("%s: %+v", name, p)
 		}
 	}
