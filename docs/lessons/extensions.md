@@ -55,6 +55,12 @@
   same worksheet part can have different states. Test both hidden states next to a visible
   entry and a namespaced lookalike attribute. The first row can still contain private data.
 
+- The same saved number can survive replacing a formula with a constant
+  (#44910). Compare formula presence and text before cached values. Include
+  a change at the far corner of a sparse sheet and two integers beyond
+  exact binary floating-point precision. Verify that a replaced workbook
+  invalidates the next page even when the visible sample is unchanged.
+
 - An Excel error and a string can both display `#DIV/0!` (#43990). Check the saved type and value.
   Put an unrelated cell inside an XML extension between a real error and the next implicit address.
   Verify that both error locations survive and that a text lookalike adds no warning.

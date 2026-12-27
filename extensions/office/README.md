@@ -32,8 +32,47 @@ The program is `<skill dir>/bin/office` (`bin/office.exe` on Windows; write the 
 | `office pptx <file.md> [-o out.pptx] [--title T]` | 16:9 presentation |
 | `office xlsx <file.json\|file.csv> [-o out.xlsx]` | Excel workbook; formulas are computed into the file so previews show them |
 | `office check <file.docx\|.xlsx\|.pptx>` | Reads the structure back: title, sheets, slide titles, tables, formula counts |
+| `office compare old.xlsx new.xlsx` | Compare saved worksheet data, formulas and visibility |
 
 Without `-o` the output goes next to the input. After writing it prints JSON with `file` (the absolute path), `bytes` and `check`. It never writes over its input, `-o` can only name a file of the same kind, and a failed write leaves the earlier file as it was. Exit codes: 0 success, 1 failure (one line on stderr), 2 bad usage. What the Markdown, JSON and CSV may contain is in `SKILL.md`.
+
+## Compare two Excel files
+
+From Office 1.3, ask “What changed in the revised budget?” or run
+`office compare previous.xlsx revised.xlsx`. The command reads both files
+locally. It neither recalculates formulas nor opens any external link.
+
+Start with the totals. The default output includes worksheet names and
+addresses but omits cell values, formulas and file paths. Treat sheet
+names as private. Use `--sheet "Annual budget"` to focus on one exact name.
+Only add `--values` if you want the saved text or formula. A preview stops
+at 160 characters and marks a shortened result with `clipped`. The comparison
+uses the full content.
+
+- A renamed sheet appears as a removal and an addition. Check sheet order,
+  visibility and the workbook date system even when no cell changed.
+- Each changed address appears once. `added` and `removed` cover cells
+  present on only one side, including nonempty cells on added or removed
+  sheets. `formula` includes switching to or from a constant. `cache` means
+  the formula text stayed the same and its saved result changed. `value`
+  covers other changes to saved types or values.
+- Text and numbers stay distinct. Numeric spellings such as `1.00` and
+  `1e0` compare equal. The report ignores styled empty cells, formatting,
+  chart objects, comments and display formats. It compares coordinates.
+  Inserting a row can change many addresses.
+
+Use `--limit` from 1 to 100 (default 20). When `next_offset` appears,
+pass it as `--offset` together with `--revision` and the revision from
+that page. Keep file order, sheet selection and value visibility unchanged.
+Totals always cover the selected scope. Replacing either file requires
+starting again.
+
+Each workbook has the same archive and XML limits as `check`, plus
+100,000 cell elements, 100,000 shared strings and 32 MiB of referenced
+cell text and formulas. A shared string counts at every reference. Shared,
+array and data-table formulas, ambiguous addresses and unresolved worksheet
+parts stop the comparison. A successful exit means the comparison ran.
+Read `different` to see whether it found changes in the supported content.
 
 ## Hidden Excel sheets
 
