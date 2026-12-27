@@ -266,15 +266,17 @@ func ReadGitHubPRStatus(ctx context.Context, get Getter, repo string, number int
 	}
 	currentHeadReviewed := false
 	out.currentHeadReviewed = &currentHeadReviewed
+	prAuthor := strings.TrimSpace(pr.User.Login)
 	latest := map[string]githubReviewRow{}
 	for _, r := range reviews {
+		reviewer := strings.TrimSpace(r.User.Login)
 		switch r.State {
 		case "APPROVED", "CHANGES_REQUESTED", "COMMENTED":
-			if r.ID > 0 && r.User.Login != "" && !strings.EqualFold(r.User.Login, pr.User.Login) &&
-				r.User.Type != "Bot" && r.CommitID == pr.Head.SHA && !r.SubmittedAt.IsZero() {
+			if r.ID > 0 && reviewer != "" && !strings.EqualFold(reviewer, prAuthor) &&
+				!BotReviewAuthor(reviewer, r.User.Type) && r.CommitID == pr.Head.SHA && !r.SubmittedAt.IsZero() {
 				currentHeadReviewed = true
 			}
-			if r.ID > 0 && r.User.Login != "" && r.CommitID == pr.Head.SHA && !r.SubmittedAt.IsZero() &&
+			if r.ID > 0 && reviewer != "" && r.CommitID == pr.Head.SHA && !r.SubmittedAt.IsZero() &&
 				(r.SubmittedAt.After(out.submittedReview.submittedAt) ||
 					r.SubmittedAt.Equal(out.submittedReview.submittedAt) && r.ID > out.submittedReview.id) {
 				out.submittedReview = SubmittedReview{id: r.ID, state: r.State, submittedAt: r.SubmittedAt.UTC()}
@@ -282,7 +284,10 @@ func ReadGitHubPRStatus(ctx context.Context, get Getter, repo string, number int
 		}
 		switch r.State {
 		case "APPROVED", "CHANGES_REQUESTED", "DISMISSED":
-			latest[r.User.Login] = r
+			key := reviewActorKey(reviewer, r.ID)
+			if prev, exists := latest[key]; !exists || reviewSupersedes(r, prev) {
+				latest[key] = r
+			}
 		}
 	}
 	for _, r := range latest {
@@ -293,14 +298,16 @@ func ReadGitHubPRStatus(ctx context.Context, get Getter, repo string, number int
 	for _, r := range latest {
 		if r.State == "CHANGES_REQUESTED" {
 			out.review = "changes_requested"
-			if strings.TrimSpace(r.User.Login) != "" && r.CommitID == pr.Head.SHA && !r.SubmittedAt.IsZero() &&
+			reviewer := strings.TrimSpace(r.User.Login)
+			if reviewer != "" && r.CommitID == pr.Head.SHA && !r.SubmittedAt.IsZero() &&
 				(out.changesRequestedAt == nil || r.SubmittedAt.After(*out.changesRequestedAt) ||
-					r.SubmittedAt.Equal(*out.changesRequestedAt) && r.ID > out.actionableReview.id) {
+					r.SubmittedAt.Equal(*out.changesRequestedAt) && (r.ID > out.actionableReview.id ||
+						(r.ID == out.actionableReview.id && reviewer < out.actionableReview.author))) {
 				at := r.SubmittedAt.UTC()
 				out.changesRequestedAt = &at
 				out.actionableReview = ActionableReview{
 					id:          r.ID,
-					author:      strings.TrimSpace(r.User.Login),
+					author:      reviewer,
 					state:       r.State,
 					body:        strings.TrimSpace(r.Body),
 					url:         strings.TrimSpace(r.HTMLURL),
@@ -361,23 +368,84 @@ type githubCheckRun struct {
 	} `json:"output"`
 }
 
+func reviewActorKey(reviewer string, id int64) string {
+	if reviewer != "" {
+		return "login:" + strings.ToLower(reviewer)
+	}
+	if id > 0 {
+		return "anon:" + strconv.FormatInt(id, 10)
+	}
+	return "anon:"
+}
+
+func reviewSupersedes(next, prev githubReviewRow) bool {
+	if !next.SubmittedAt.IsZero() && !prev.SubmittedAt.IsZero() {
+		if !next.SubmittedAt.Equal(prev.SubmittedAt) {
+			return next.SubmittedAt.After(prev.SubmittedAt)
+		}
+		if next.ID > 0 && prev.ID > 0 && next.ID != prev.ID {
+			return next.ID > prev.ID
+		}
+		return true
+	}
+	if next.ID > 0 && prev.ID > 0 && next.ID != prev.ID {
+		return next.ID > prev.ID
+	}
+	return true
+}
+
 func isGitHubActionsCheckRun(r githubCheckRun) bool {
 	return strings.EqualFold(strings.TrimSpace(r.App.Slug), "github-actions")
 }
 
 func checkRunWorkflowRunID(r githubCheckRun) int64 {
 	for _, raw := range []string{r.DetailsURL, r.HTMLURL} {
-		_, after, ok := strings.Cut(raw, "/actions/runs/")
-		if !ok {
-			continue
+		if id := parseWorkflowRunIDFromURL(raw); id > 0 {
+			return id
 		}
-		if idStr, _, _ := strings.Cut(after, "/"); idStr != "" {
+	}
+	return 0
+}
+
+func parseWorkflowRunIDFromURL(raw string) int64 {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	path := raw
+	if u, err := url.Parse(raw); err == nil {
+		path = u.Path
+	} else if i := strings.IndexAny(path, "?#"); i >= 0 {
+		path = path[:i]
+	}
+	const marker = "/actions/runs/"
+	for len(path) > 0 {
+		idx := strings.LastIndex(path, marker)
+		if idx < 0 {
+			return 0
+		}
+		after := path[idx+len(marker):]
+		idStr, _, _ := strings.Cut(after, "/")
+		if isPositiveDecimal(idStr) {
 			if id, err := strconv.ParseInt(idStr, 10, 64); err == nil && id > 0 {
 				return id
 			}
 		}
+		path = path[:idx]
 	}
 	return 0
+}
+
+func isPositiveDecimal(s string) bool {
+	if s == "" || s[0] == '0' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 type githubWorkflowIdentities struct {
@@ -497,7 +565,7 @@ func hasSupersededCancelledCandidate(runs []githubCheckRun) bool {
 			continue
 		}
 		byName[name] = append(byName[name], run)
-		if run.Status == "completed" && strings.EqualFold(run.Conclusion, "cancelled") {
+		if run.Status == "completed" && strings.EqualFold(strings.TrimSpace(run.Conclusion), "cancelled") {
 			cancelled = append(cancelled, run)
 		}
 	}
@@ -564,7 +632,7 @@ func filterSupersededCancelledCheckRuns(runs []githubCheckRun, workflows githubW
 	}
 	kept := make([]githubCheckRun, 0, len(runs))
 	for _, run := range runs {
-		if run.Status == "completed" && strings.EqualFold(run.Conclusion, "cancelled") {
+		if run.Status == "completed" && strings.EqualFold(strings.TrimSpace(run.Conclusion), "cancelled") {
 			if key := checkRunWorkflowGroupKey(run, workflows); key != "" {
 				superseded := false
 				for _, other := range byGroup[key] {

@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/prfacts"
+	"pgregory.net/rapid"
 )
 
 func httpGetter(srv *httptest.Server) prfacts.Getter {
@@ -1149,4 +1151,213 @@ func TestReadGitHubChecksTruncatedCancelledDigest(t *testing.T) {
 	if fc := mixed.FailingCheck(); fc.Digest() != "truncated" || fc.Count() != 2 {
 		t.Fatalf("mixed truncated: digest=%q count=%d, want truncated / 2", fc.Digest(), fc.Count())
 	}
+}
+
+func TestReadGitHubPRStatusReviewerBotCaseDeletedAndOrder(t *testing.T) {
+	const head = "deadbeef"
+	serve := func(t *testing.T, reviewsJSON string) prfacts.GitHubPRStatus {
+		t.Helper()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/repos/org/repo/pulls/7":
+				_, _ = fmt.Fprintf(w, `{"number":7,"state":"open","head":{"sha":%q},"user":{"login":"Author"}}`, head)
+			case r.URL.Path == "/repos/org/repo/pulls/7/reviews":
+				_, _ = fmt.Fprint(w, reviewsJSON)
+			case r.URL.Path == "/repos/org/repo/commits/"+head+"/status":
+				_, _ = fmt.Fprint(w, `{"state":"success","total_count":0}`)
+			case r.URL.Path == "/repos/org/repo/commits/"+head+"/check-runs":
+				_, _ = fmt.Fprint(w, `{"total_count":0,"check_runs":[]}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		got, _, err := prfacts.ReadGitHubPRStatus(context.Background(), httpGetter(srv), "org/repo", 7, false)
+		if err != nil {
+			t.Fatalf("ReadGitHubPRStatus: %v", err)
+		}
+		return got
+	}
+
+	t.Run("bot suffix login and lowercase bot type do not satisfy currentHeadReviewed", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			reviews string
+		}{
+			{
+				name:    "bot suffix with empty user type",
+				reviews: `[{"id":11,"state":"COMMENTED","commit_id":"deadbeef","submitted_at":"2026-12-27T10:00:00Z","user":{"login":"copilot-reviewer[bot]","type":""}}]`,
+			},
+			{
+				name:    "lowercase bot user type",
+				reviews: `[{"id":12,"state":"APPROVED","commit_id":"deadbeef","submitted_at":"2026-12-27T10:00:00Z","user":{"login":"ci-helper","type":"bot"}}]`,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				got := serve(t, tc.reviews)
+				if got.CurrentHeadReviewed() == nil || *got.CurrentHeadReviewed() {
+					t.Fatalf("CurrentHeadReviewed() = %v, want false for bot review", got.CurrentHeadReviewed())
+				}
+			})
+		}
+	})
+
+	t.Run("case-differing login approval clears earlier changes_requested", func(t *testing.T) {
+		reviews := `[
+			{"id":10,"state":"CHANGES_REQUESTED","commit_id":"deadbeef","submitted_at":"2026-12-27T10:00:00Z","user":{"login":"Alice","type":"User"}},
+			{"id":20,"state":"APPROVED","commit_id":"deadbeef","submitted_at":"2026-12-27T10:05:00Z","user":{"login":"alice","type":"User"}}
+		]`
+		got := serve(t, reviews)
+		if got.Review() != "approved" {
+			t.Fatalf("Review() = %q, want approved", got.Review())
+		}
+		if got.ChangesRequestedAt() != nil {
+			t.Fatalf("ChangesRequestedAt() = %v, want nil", got.ChangesRequestedAt())
+		}
+	})
+
+	t.Run("out-of-order dated reviews keep newer decision", func(t *testing.T) {
+		reviews := `[
+			{"id":20,"state":"APPROVED","commit_id":"deadbeef","submitted_at":"2026-12-27T10:05:00Z","user":{"login":"alice","type":"User"}},
+			{"id":10,"state":"CHANGES_REQUESTED","commit_id":"deadbeef","submitted_at":"2026-12-27T10:00:00Z","user":{"login":"Alice","type":"User"}}
+		]`
+		got := serve(t, reviews)
+		if got.Review() != "approved" {
+			t.Fatalf("Review() = %q, want approved", got.Review())
+		}
+	})
+
+	t.Run("distinct deleted-account reviews do not overwrite each other", func(t *testing.T) {
+		reviews := `[
+			{"id":10,"state":"CHANGES_REQUESTED","commit_id":"deadbeef","submitted_at":"2026-12-27T10:00:00Z","user":{}},
+			{"id":20,"state":"DISMISSED","commit_id":"deadbeef","submitted_at":"2026-12-27T10:05:00Z","user":{}}
+		]`
+		got := serve(t, reviews)
+		if got.Review() != "changes_requested" {
+			t.Fatalf("Review() = %q, want changes_requested", got.Review())
+		}
+	})
+}
+
+func TestReadGitHubChecksWorkflowRunIDFromQueryFragmentAndPathCollisionURLs(t *testing.T) {
+	const noStatus = `{"state":"success","total_count":0}`
+	for _, tc := range []struct {
+		name       string
+		cancelURL  string
+		passURL    string
+		conclusion string
+	}{
+		{
+			name:       "query string on run url without check_suite id",
+			cancelURL:  "https://github.com/org/repo/actions/runs/1000?check_suite_focus=true",
+			passURL:    "https://github.com/org/repo/actions/runs/2000?check_suite_focus=true",
+			conclusion: "cancelled",
+		},
+		{
+			name:       "fragment on run url without check_suite id",
+			cancelURL:  "https://github.com/org/repo/actions/runs/1000#step:1:1",
+			passURL:    "https://github.com/org/repo/actions/runs/2000#step:2:1",
+			conclusion: "cancelled",
+		},
+		{
+			name:       "repo path collision containing actions/runs prefix",
+			cancelURL:  "https://github.com/actions/runs/actions/runs/1000/job/100",
+			passURL:    "https://github.com/actions/runs/actions/runs/2000/job/200",
+			conclusion: " cancelled ",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cancelled := fmt.Sprintf(
+				`{"id":100,"name":"Go Tests","status":"completed","conclusion":%q,"started_at":"2026-12-27T10:00:00Z","completed_at":"2026-12-27T10:00:01Z","app":{"id":15368,"slug":"github-actions"},"details_url":%q}`,
+				tc.conclusion, tc.cancelURL,
+			)
+			passed := fmt.Sprintf(
+				`{"id":200,"name":"Go Tests","status":"completed","conclusion":"success","started_at":"2026-12-27T10:01:00Z","completed_at":"2026-12-27T10:02:00Z","app":{"id":15368,"slug":"github-actions"},"details_url":%q}`,
+				tc.passURL,
+			)
+			var actionsReqs atomic.Int32
+			got := readCheckRunsFixtureWithWorkflows(t, noStatus, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprint(w, `{"total_count":2,"workflow_runs":[{"id":1000,"workflow_id":1001,"check_suite_id":10},{"id":2000,"workflow_id":1001,"check_suite_id":20}]}`)
+			}, &actionsReqs, checkRunsPageJSON(2, passed, cancelled))
+			if actionsReqs.Load() != 1 {
+				t.Fatalf("actions/runs requests = %d, want 1", actionsReqs.Load())
+			}
+			if got.Checks() != "success" {
+				t.Fatalf("Checks() = %q, want success (failing=%+v)", got.Checks(), got.FailingCheck())
+			}
+		})
+	}
+}
+
+func TestRapidReadGitHubPRStatusReviewPermutationInvariance(t *testing.T) {
+	type reviewRow struct {
+		ID          int64  `json:"id"`
+		State       string `json:"state"`
+		CommitID    string `json:"commit_id"`
+		SubmittedAt string `json:"submitted_at"`
+		User        struct {
+			Login string `json:"login"`
+			Type  string `json:"type"`
+		} `json:"user"`
+	}
+	const head = "abc1234"
+	baseTime := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+
+	rapid.Check(t, func(rt *rapid.T) {
+		n := rapid.IntRange(1, 8).Draw(rt, "n")
+		rows := make([]reviewRow, n)
+		for i := range rows {
+			loginBase := rapid.SampledFrom([]string{"alice", "ALICE", "bob", "Bob", "helper[bot]", ""}).Draw(rt, "login")
+			state := rapid.SampledFrom([]string{"APPROVED", "CHANGES_REQUESTED", "DISMISSED", "COMMENTED"}).Draw(rt, "state")
+			userType := rapid.SampledFrom([]string{"User", "Bot", "bot", ""}).Draw(rt, "type")
+			offsetSec := rapid.IntRange(0, 60).Draw(rt, "offsetSec")
+			r := reviewRow{
+				ID:          int64(i + 1),
+				State:       state,
+				CommitID:    head,
+				SubmittedAt: baseTime.Add(time.Duration(offsetSec) * time.Second).Format(time.RFC3339),
+			}
+			r.User.Login = loginBase
+			r.User.Type = userType
+			rows[i] = r
+		}
+		reversed := slices.Clone(rows)
+		slices.Reverse(reversed)
+
+		eval := func(list []reviewRow) prfacts.GitHubPRStatus {
+			raw, err := json.Marshal(list)
+			if err != nil {
+				rt.Fatal(err)
+			}
+			get := func(_ context.Context, path string, out any) error {
+				switch {
+				case path == "/repos/org/repo/pulls/1":
+					return json.Unmarshal([]byte(`{"number":1,"state":"open","head":{"sha":"abc1234"},"user":{"login":"author"}}`), out)
+				case strings.HasPrefix(path, "/repos/org/repo/pulls/1/reviews"):
+					return json.Unmarshal(raw, out)
+				case strings.HasSuffix(path, "/status"):
+					return json.Unmarshal([]byte(`{"state":"success","total_count":0}`), out)
+				default:
+					return json.Unmarshal([]byte(`{"total_count":0,"check_runs":[]}`), out)
+				}
+			}
+			got, _, err := prfacts.ReadGitHubPRStatus(context.Background(), get, "org/repo", 1, false)
+			if err != nil {
+				rt.Fatal(err)
+			}
+			return got
+		}
+
+		a := eval(rows)
+		b := eval(reversed)
+		if a.Review() != b.Review() {
+			rt.Fatalf("Review() depended on order: forward=%q reverse=%q", a.Review(), b.Review())
+		}
+		if *a.CurrentHeadReviewed() != *b.CurrentHeadReviewed() {
+			rt.Fatalf("CurrentHeadReviewed() depended on order: forward=%v reverse=%v", *a.CurrentHeadReviewed(), *b.CurrentHeadReviewed())
+		}
+		if a.ActionableReview() != b.ActionableReview() {
+			rt.Fatalf("ActionableReview() depended on order: forward=%+v reverse=%+v", a.ActionableReview(), b.ActionableReview())
+		}
+	})
 }
