@@ -37,6 +37,15 @@ func TestARestartKeepsAMeetingsLastWords(t *testing.T) {
 	})
 }
 
+// Recording is activated once per start, over the extension's socket: every start has to find it listening.
+func TestEveryStartOfTheExtensionActivatesRecording(t *testing.T) {
+	h := newRecordingHub(t)
+	for i := range 10 {
+		h.ok("POST", "/api/v1/extensions/recording/-/restart", `{}`)
+		h.eventually(fmt.Sprintf("recording after restart %d", i+1), h.recordingReady)
+	}
+}
+
 // Switched off, the extension stops at once, and with it what it may reach: it is not given time to finish.
 func TestSwitchingRecordingOffDoesNotWait(t *testing.T) {
 	h := newRecordingHub(t)

@@ -158,8 +158,9 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, prog Program) error
 }
 
 // Main runs prog as the hub starts it: the protocol on stdin / stdout (unless the manifest says rpc: none, when
-// the hub sends nothing there), HTTP on the hub's socket when prog has HTTP. It returns only to exit: when the hub
-// closes stdin or stops the program, after the HTTP requests in flight are answered (see ServeHTTP).
+// the hub sends nothing there), HTTP on the hub's socket when prog has HTTP. The socket listens before initialize is
+// answered; a program that cannot listen exits. Main returns only to exit: when the hub closes stdin or stops the
+// program, after the HTTP requests in flight are answered (see ServeHTTP).
 func Main(prog Program) {
 	sig, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -178,8 +179,14 @@ func Main(prog Program) {
 			fmt.Fprintln(os.Stderr, "no PERSONA_EXTENSION_SOCKET: runtime.http is not set in the manifest")
 			os.Exit(2)
 		}
+		// Listen before Serve can answer initialize: the hub counts the program as up then, and connects.
+		serveHTTP, err := bindFresh(ctx, sock, prog.HTTP)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		httpDone = make(chan error, 1)
-		go func() { httpDone <- ServeHTTP(ctx, sock, prog.HTTP) }()
+		go func() { httpDone <- serveHTTP() }()
 	}
 	in := &counting{r: os.Stdin}
 	rpcDone := make(chan error, 1)
