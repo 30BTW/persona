@@ -729,15 +729,18 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
     surface("core/shell.split-stage"),
     surface("core/shell.assistant-tray"),
     surface("core/shell.usage-popover"),
-    items(
-      "core/usage.popover",
-      "core/usage.refresh",
-      "core/usage.view-toggle",
-      "core/usage.scale-toggle",
-      "core/usage.pinned-bar",
-      "core/usage.reset-timeline",
-      "core/usage.unconnected",
-    ),
+    {
+      ...items(
+        "core/usage.popover",
+        "core/usage.refresh",
+        "core/usage.view-toggle",
+        "core/usage.scale-toggle",
+        "core/usage.pinned-bar",
+        "core/usage.reset-timeline",
+        "core/usage.unconnected",
+      ),
+      migratedHosts: ["web/src/views/UsagePopover.tsx"],
+    },
     {
       ...items(
         "core/usage.task-outcomes",
