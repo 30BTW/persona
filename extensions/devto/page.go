@@ -19,9 +19,30 @@ type pageState struct {
 	Mode      string `json:"m,omitempty"`
 }
 
+// maxPageIndex is the highest zero-based page index the UI may request
+// (six pages of up to feedPageSize articles). maxListItems keeps the rendered
+// section below the SDK's 300-component limit even if the feed misbehaves.
+const (
+	maxPageIndex = 5
+	maxListItems = 250
+	feedPageSize = 30
+)
+
 func readState(r *ext.UIRequest) (pageState, error) {
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || st.Page < 0 || st.Page > 5 || len([]rune(st.Query)) > 200 || st.ArticleID < 0 {
+	if err := r.DecodeState(&st); err != nil {
+		return pageState{}, errors.New("invalid page state")
+	}
+	if st.Page < 0 || st.Page > maxPageIndex || st.ArticleID < 0 ||
+		!validFreeText(st.Query, maxQueryChars) {
+		return pageState{}, errors.New("invalid page state")
+	}
+	switch st.Mode {
+	case "", "list", "detail":
+	default:
+		return pageState{}, errors.New("invalid page state")
+	}
+	if st.Mode == "detail" && st.ArticleID <= 0 {
 		return pageState{}, errors.New("invalid page state")
 	}
 	return st, nil
@@ -42,12 +63,15 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	}
 	switch r.Action {
 	case "search":
-		if len([]rune(r.Values["q"])) > 200 {
-			return nil, errors.New("search query is too long")
+		if !validFreeText(r.Values["q"], maxQueryChars) {
+			return nil, errors.New("search query is invalid or too long")
 		}
 		st.Query, st.Page, st.Mode = r.Values["q"], 0, "list"
 	case "more":
-		st.Page = min(st.Page+1, 5)
+		if st.Page >= maxPageIndex {
+			return nil, errors.New("page limit reached")
+		}
+		st.Page++
 	case "detail":
 		id, err := strconv.ParseInt(r.Values["id"], 10, 64)
 		if err != nil || id <= 0 {
@@ -65,37 +89,23 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
+	c := a.snapshot()
 	if st.Mode == "detail" {
-		item, err := a.client.article(ctx, st.ArticleID)
+		item, err := c.article(ctx, st.ArticleID)
 		a.record(err)
 		if err != nil {
 			return nil, err
 		}
-		comments, err := a.client.comments(ctx, st.ArticleID)
+		comments, err := c.comments(ctx, st.ArticleID)
 		if err != nil {
 			return nil, err
 		}
 		return detailView(r, st, item, comments), nil
 	}
-	var items []article
-	seen := map[int64]bool{}
-	full := false // whether the last batch read was full, so another page may exist (before any filter hides articles)
-	for n := 0; n <= st.Page; n++ {
-		batch, err := a.client.articles(ctx, "", n+1)
-		if err != nil {
-			a.record(err)
-			return nil, err
-		}
-		for _, item := range batch {
-			if seen[item.ID] {
-				continue
-			}
-			seen[item.ID] = true
-			items = append(items, item)
-		}
-		if full = len(batch) == 30; !full {
-			break
-		}
+	items, full, truncated, err := a.collectArticles(ctx, c, st.Page)
+	if err != nil {
+		a.record(err)
+		return nil, err
 	}
 	a.record(nil)
 	items = filterArticles(items, a.config(), st.Query, 0)
@@ -110,14 +120,73 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			Action:   &wire.Action{ID: "detail", Values: map[string]string{"id": strconv.FormatInt(item.ID, 10)}},
 		})
 	}
-	if len(items) == 0 {
+	// Record the real row count before adding the empty-state component, so the
+	// count and footer never treat the placeholder as a row.
+	shown := len(items)
+	if shown == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noArticles})
 	}
-	if full && st.Page < 5 {
+	if truncated {
+		if shown > 0 {
+			section.Footer = clipText(fmt.Sprintf(t.listTruncated, shown), 1800)
+		} else {
+			section.Footer = clipText(t.listTruncatedEmpty, 1800)
+		}
+	}
+	// More is only offered when another raw page plausibly exists and neither
+	// the item cap nor the hard page ceiling has been reached.
+	if full && !truncated && st.Page < maxPageIndex {
 		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more"}}
 	}
 	v.Sections = []wire.Section{section}
 	return v, nil
+}
+
+// collectArticles reads pages 1..pageIndex+1, deduplicating by article id. An
+// empty or fully duplicate page stops early so a misbehaving feed cannot drive
+// a pointless loop. It caps the accumulated count at maxListItems and reports
+// truncation when the cap or the hard page ceiling is reached while the feed
+// still looks full.
+func (a *app) collectArticles(ctx context.Context, c *client, pageIndex int) (items []article, full, truncated bool, err error) {
+	seen := map[int64]bool{}
+	for n := 0; n <= pageIndex; n++ {
+		if len(items) >= maxListItems {
+			return items, false, true, nil
+		}
+		batch, err := c.articles(ctx, "", n+1)
+		if err != nil {
+			return nil, false, false, err
+		}
+		if len(batch) == 0 {
+			return items, false, false, nil
+		}
+		newCount := 0
+		for _, item := range batch {
+			if seen[item.ID] {
+				continue
+			}
+			seen[item.ID] = true
+			if len(items) >= maxListItems {
+				return items, false, true, nil
+			}
+			items = append(items, item)
+			newCount++
+		}
+		if newCount == 0 {
+			return items, false, false, nil
+		}
+		if len(batch) < feedPageSize {
+			return items, false, false, nil
+		}
+		full = true
+	}
+	// The last requested batch was full but the state already sits at the hard
+	// page ceiling: more may exist, so disclose the limit instead of leaving a
+	// hidden dead end.
+	if full && pageIndex >= maxPageIndex {
+		truncated = true
+	}
+	return items, full, truncated, nil
 }
 
 func articleTitle(item article) string {

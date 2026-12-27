@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,38 +29,25 @@ var readTools = []tool{
 		InputSchema: map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{"id": map[string]any{"type": "integer", "minimum": 1}}}},
 }
 
-func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
-	}
-	if dec.More() {
-		return errors.New("invalid arguments: trailing JSON value")
-	}
-	return nil
-}
-
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
+	c := a.snapshot()
 	switch name {
 	case "devto_articles":
 		var in struct {
 			Tag, Query                string
 			MinReactions, Page, Limit int
 		}
-		if err := decode(raw, &in); err != nil {
-			return "", err
+		if err := decodeStrictObject(raw, maxArgsBytes, &in, true, "tag", "query", "min_reactions", "page", "limit"); err != nil {
+			return "", fmt.Errorf("invalid arguments: %w", err)
 		}
 		if in.Page == 0 {
 			in.Page = 1
 		}
-		if in.MinReactions < 0 || in.Limit < 0 || in.Limit > 30 || len([]rune(in.Query)) > 200 || len([]rune(in.Tag)) > 60 {
-			return "", errors.New("invalid filters or limit")
+		if in.Page < 1 || in.Page > 20 || in.MinReactions < 0 || in.Limit < 0 || in.Limit > 30 ||
+			!validFreeText(in.Query, maxQueryChars) || !validFreeText(in.Tag, maxTagChars) {
+			return "", errors.New("invalid filters, page or limit")
 		}
-		items, err := a.client.articles(ctx, in.Tag, in.Page)
+		items, err := c.articles(ctx, in.Tag, in.Page)
 		a.record(err)
 		if err != nil {
 			return "", err
@@ -81,15 +67,18 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		return b.String(), nil
 	case "devto_read":
 		var in struct{ ID int64 }
-		if err := decode(raw, &in); err != nil {
-			return "", err
+		if err := decodeStrictObject(raw, maxArgsBytes, &in, true, "id"); err != nil {
+			return "", fmt.Errorf("invalid arguments: %w", err)
 		}
-		item, err := a.client.article(ctx, in.ID)
+		if in.ID <= 0 {
+			return "", errors.New("invalid article ID")
+		}
+		item, err := c.article(ctx, in.ID)
 		a.record(err)
 		if err != nil {
 			return "", err
 		}
-		comments, err := a.client.comments(ctx, in.ID)
+		comments, err := c.comments(ctx, in.ID)
 		if err != nil {
 			return "", err
 		}
