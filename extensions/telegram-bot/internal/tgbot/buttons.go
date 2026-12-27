@@ -42,12 +42,23 @@ func readButtonData(data string) (token, action string, confirmed, ok bool) {
 
 // keyboardOf draws a question's buttons, one a row; nil when one does not fit Telegram.
 func keyboardOf(ask *wire.ChannelAsk) *Keyboard {
+	if ask == nil || ask.Token == "" || len(ask.Actions) == 0 {
+		return nil
+	}
 	k := &Keyboard{}
 	for _, a := range ask.Actions {
-		b := InlineButton{Text: a.Title, Data: buttonData(ask.Token, a.ID, false)}
-		if len(b.Data) > maxCallbackData {
+		if a.ID == "" || strings.Contains(a.ID, ":") || strings.TrimSpace(a.Title) == "" {
 			return nil
 		}
+		data := buttonData(ask.Token, a.ID, false)
+		if len(data) > maxCallbackData {
+			return nil
+		}
+		tok, act, _, ok := readButtonData(data)
+		if !ok || tok != ask.Token || act != a.ID {
+			return nil
+		}
+		b := InlineButton{Text: a.Title, Data: data}
 		if a.Destructive {
 			b.Style = "danger"
 		}
@@ -93,30 +104,44 @@ func toConfirm(lang string, k *Keyboard, data string) *Keyboard {
 // handleCallback reports the owner's press of a button to the hub and shows what became of it. The one who pressed and
 // the private chat both have to be the ones that were bound.
 func (b *Bot) handleCallback(ctx context.Context, c *Client, creds credentials, q CallbackQuery) {
+	b.mu.Lock()
+	gen := b.sessionGen
+	b.mu.Unlock()
+	b.handleCallbackInSession(ctx, c, gen, creds, q)
+}
+
+func (b *Bot) handleCallbackInSession(ctx context.Context, c *Client, gen uint64, creds credentials, q CallbackQuery) {
+	if ctx.Err() != nil {
+		return
+	}
 	lang := b.lang()
 	show := func(text string, alert bool) {
+		if ctx.Err() != nil || !b.isCurrentSession(gen, &creds) {
+			return
+		}
 		if r := []rune(text); len(r) > maxNotice {
 			text = string(r[:maxNotice-1]) + "…"
 		}
 		if err := c.AnswerCallback(ctx, q.ID, text, alert); err != nil {
 			log.Printf("telegram-bot: answer a press: %v", err)
-			if alert { // Telegram waits only so long for the answer: say it in the chat instead
+			if alert && ctx.Err() == nil && b.isCurrentSession(gen, &creds) { // Telegram waits only so long for the answer: say it in the chat instead
 				_, _ = c.SendMessage(ctx, creds.ChatID, text, 0)
 			}
 		}
 	}
-	if q.Message == nil || q.From.ID != creds.OwnerID || q.Message.Chat.ID != creds.ChatID || q.Message.Chat.Type != "private" {
-		_ = c.AnswerCallback(ctx, q.ID, t(lang, "chat.stranger"), true)
+	b.mu.Lock()
+	bound := b.sessionGen == gen && sameCreds(b.st.Creds, &creds)
+	if !bound {
+		b.mu.Unlock()
 		return
 	}
-	b.mu.Lock()
-	now := b.st.Creds
-	bound := now != nil && now.Token == creds.Token && now.OwnerID == creds.OwnerID && now.ChatID == creds.ChatID
-	if bound {
+	isOwner := q.Message != nil && q.From.ID == creds.OwnerID && q.Message.Chat.ID == creds.ChatID && q.Message.Chat.Type == "private"
+	if isOwner {
 		b.status.LastEvent = b.opt.Now()
 	}
 	b.mu.Unlock()
-	if !bound {
+	if !isOwner {
+		_ = c.AnswerCallback(ctx, q.ID, t(lang, "chat.stranger"), true)
 		return
 	}
 	token, action, confirmed, ok := readButtonData(q.Data)
@@ -127,6 +152,9 @@ func (b *Bot) handleCallback(ctx context.Context, c *Client, creds credentials, 
 	// Once: a press without an answer may have counted.
 	res, err := b.opt.Hub.Press(ctx, wire.ChannelPressParams{MessageID: wire.ChannelMessageID(strconv.FormatInt(q.Message.MessageID, 10)),
 		Token: token, Action: action, Owner: true, Confirmed: confirmed})
+	if ctx.Err() != nil || !b.isCurrentSession(gen, &creds) {
+		return
+	}
 	if err != nil {
 		log.Printf("telegram-bot: hand a press to the hub: %v", err)
 		show(t(lang, "chat.press_failed"), true)
@@ -154,6 +182,12 @@ func (b *Bot) handleCallback(ctx context.Context, c *Client, creds credentials, 
 
 // Edit replaces the text of a message sent before and takes its buttons off.
 func (b *Bot) Edit(ctx context.Context, p wire.ChannelEditParams) error {
+	if err := b.load(ctx); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
 	b.mu.Lock()
 	creds := b.st.Creds
 	b.mu.Unlock()
@@ -164,11 +198,14 @@ func (b *Bot) Edit(ctx context.Context, p wire.ChannelEditParams) error {
 	if err != nil || id <= 0 {
 		return errors.New("channel.edit without a message of this chat")
 	}
+	text := strings.TrimSpace(p.Text)
+	if text == "" {
+		return errors.New("channel.edit without text")
+	}
 	c, err := b.ensureClient(creds)
 	if err != nil {
 		return errCannotSend
 	}
-	text := strings.TrimSpace(p.Text)
 	if utf8.RuneCountInString(text) > MaxText {
 		text = text[:byteIndexAtRune(text, MaxText-1)] + "…"
 	}

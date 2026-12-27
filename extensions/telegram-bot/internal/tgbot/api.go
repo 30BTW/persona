@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,8 +69,12 @@ func NewClient(base, token, proxyRaw string) (*Client, error) {
 		base = DefaultBaseURL
 	}
 	u, err := url.Parse(strings.TrimRight(base, "/"))
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Hostname() == "" ||
+		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, fmt.Errorf("invalid bot api base url")
+	}
+	if !validBotTokenSegment(token) {
+		return nil, fmt.Errorf("invalid bot token")
 	}
 	tr := &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
@@ -80,31 +86,59 @@ func NewClient(base, token, proxyRaw string) (*Client, error) {
 	}
 	var redact []string
 	addSecret := func(s string) {
-		if s != "" {
+		if s != "" && !slices.Contains(redact, s) {
 			redact = append(redact, s)
 		}
 	}
-	addSecret(token)
-	if esc := url.PathEscape(token); esc != token {
-		addSecret(esc)
+	addEncodedSecret := func(s string) {
+		addSecret(s)
+		if esc := url.PathEscape(s); esc != s {
+			addSecret(esc)
+			addSecret(strings.ToLower(esc))
+		}
+		if esc := url.QueryEscape(s); esc != s {
+			addSecret(esc)
+			addSecret(strings.ToLower(esc))
+		}
 	}
+	addUserinfoSecrets := func(ui *url.Userinfo) {
+		if ui == nil {
+			return
+		}
+		rawUI := ui.String()
+		addSecret(rawUI)
+		if lowerUI := strings.ToLower(rawUI); lowerUI != rawUI {
+			addSecret(lowerUI)
+		}
+		if pw, ok := ui.Password(); ok {
+			if user := ui.Username(); user != "" {
+				addSecret(user + ":" + pw)
+			}
+			addEncodedSecret(pw)
+		}
+	}
+	addEncodedSecret(token)
 	proxyTrimmed := strings.TrimSpace(proxyRaw)
 	if proxyTrimmed != "" {
 		pu, perr := ParseProxyURL(proxyTrimmed)
 		if perr != nil {
 			return nil, perr
 		}
-		if pu.User != nil {
-			if pw, ok := pu.User.Password(); ok {
-				addSecret(pw)
-				if esc := url.QueryEscape(pw); esc != pw {
-					addSecret(esc)
+		addUserinfoSecrets(pu.User)
+		tr.Proxy = http.ProxyURL(pu)
+	} else {
+		for _, envName := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
+			if rawEnv := strings.TrimSpace(os.Getenv(envName)); rawEnv != "" {
+				if epu, perr := url.Parse(rawEnv); perr == nil && epu != nil {
+					addUserinfoSecrets(epu.User)
 				}
 			}
-			addSecret(pu.User.String())
 		}
-		tr.Proxy = http.ProxyURL(pu)
 	}
+	// Replace longer secrets first so full user:password strings are scrubbed before password substrings.
+	slices.SortFunc(redact, func(a, b string) int {
+		return len(b) - len(a)
+	})
 	return &Client{
 		base:   u.String(),
 		token:  token,
@@ -119,6 +153,18 @@ func NewClient(base, token, proxyRaw string) (*Client, error) {
 	}, nil
 }
 
+func validBotTokenSegment(token string) bool {
+	if token == "" {
+		return false
+	}
+	for _, r := range token {
+		if r <= 0x20 || r == 0x7f || r == '/' || r == '\\' || r == '?' || r == '#' || r == '@' || r == '%' {
+			return false
+		}
+	}
+	return true
+}
+
 // ParseProxyURL validates an optional HTTP or HTTPS proxy URL.
 func ParseProxyURL(raw string) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
@@ -126,7 +172,7 @@ func ParseProxyURL(raw string) (*url.URL, error) {
 		return nil, nil
 	}
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Hostname() == "" {
 		return nil, errors.New("proxy must be http:// or https:// host:port")
 	}
 	return u, nil
@@ -291,6 +337,9 @@ func (c *Client) doJSON(req *http.Request, out any) error {
 		return errors.New(message)
 	}
 	defer resp.Body.Close()
+	if resp.ContentLength > maxAPIResponseBytes {
+		return errors.New("telegram response too large")
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes+1))
 	if err != nil {
 		return errors.New(c.scrub(err.Error()))
@@ -306,7 +355,7 @@ func (c *Client) doJSON(req *http.Request, out any) error {
 		if resp.StatusCode >= 400 {
 			return &APIError{Code: resp.StatusCode, Message: http.StatusText(resp.StatusCode)}
 		}
-		return fmt.Errorf("invalid telegram response: %w", err)
+		return fmt.Errorf("invalid telegram response: %s", c.scrub(err.Error()))
 	}
 	if !env.OK {
 		code := env.ErrorCode
@@ -315,9 +364,12 @@ func (c *Client) doJSON(req *http.Request, out any) error {
 		}
 		return &APIError{Code: code, Message: c.scrub(env.Description)}
 	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return &APIError{Code: resp.StatusCode, Message: http.StatusText(resp.StatusCode)}
+	}
 	if out != nil && len(env.Result) > 0 {
 		if err := json.Unmarshal(env.Result, out); err != nil {
-			return fmt.Errorf("decode telegram result: %w", err)
+			return fmt.Errorf("decode telegram result: %s", c.scrub(err.Error()))
 		}
 	}
 	return nil
@@ -471,11 +523,14 @@ func (c *Client) GetFile(ctx context.Context, fileID string) (File, error) {
 
 // DownloadFile downloads a file from Telegram up to maxBytes.
 func (c *Client) DownloadFile(ctx context.Context, filePath string, maxBytes int64) ([]byte, error) {
-	rel := strings.TrimLeft(filePath, "/")
-	if !validTelegramFilePath(rel) {
+	if maxBytes <= 0 {
+		return nil, errors.New("invalid max download size")
+	}
+	escapedRel, ok := cleanTelegramFilePath(filePath)
+	if !ok {
 		return nil, errors.New("invalid telegram file path")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/file/bot"+c.token+"/"+rel, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/file/bot"+c.token+"/"+escapedRel, nil)
 	if err != nil {
 		return nil, errors.New(c.scrub(err.Error()))
 	}
@@ -487,6 +542,9 @@ func (c *Client) DownloadFile(ctx context.Context, filePath string, maxBytes int
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, &APIError{Code: resp.StatusCode, Message: http.StatusText(resp.StatusCode)}
 	}
+	if resp.ContentLength > maxBytes {
+		return nil, errors.New("file too large")
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		return nil, errors.New(c.scrub(err.Error()))
@@ -497,19 +555,38 @@ func (c *Client) DownloadFile(ctx context.Context, filePath string, maxBytes int
 	return data, nil
 }
 
-func validTelegramFilePath(rel string) bool {
-	if rel == "" {
-		return false
+func cleanTelegramFilePath(raw string) (string, bool) {
+	if raw == "" || strings.HasPrefix(raw, "/") || strings.HasSuffix(raw, "/") {
+		return "", false
 	}
-	for _, r := range rel {
-		if r < 0x20 || r == 0x7f || r == '\\' || r == '?' || r == '#' {
-			return false
+	segs := strings.Split(raw, "/")
+	escaped := make([]string, 0, len(segs))
+	for _, seg := range segs {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", false
 		}
-	}
-	for _, seg := range strings.Split(rel, "/") {
-		if seg == ".." {
-			return false
+		for _, r := range seg {
+			if r < 0x20 || r == 0x7f || r == '\\' || r == '?' || r == '#' {
+				return "", false
+			}
 		}
+		unesc := seg
+		if strings.ContainsRune(seg, '%') {
+			u, err := url.PathUnescape(seg)
+			if err != nil {
+				return "", false
+			}
+			unesc = u
+			if unesc == "" || unesc == "." || unesc == ".." {
+				return "", false
+			}
+			for _, r := range unesc {
+				if r < 0x20 || r == 0x7f || r == '/' || r == '\\' || r == '?' || r == '#' || r == '%' {
+					return "", false
+				}
+			}
+		}
+		escaped = append(escaped, url.PathEscape(unesc))
 	}
-	return true
+	return strings.Join(escaped, "/"), true
 }
