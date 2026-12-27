@@ -680,6 +680,20 @@ def package_platform(package):
     return platforms[0]
 
 
+def package_platforms(manifest):
+    """The platforms a new version is published for, one package each; empty: one package for every platform.
+
+    Only a hub program is per platform. A node program or a skill's program goes to other computers, and a web page
+    to the apps, so an extension with any of those keeps the one package that holds everything."""
+    contributes = manifest.get("contributes") or {}
+    command = (manifest.get("runtime") or {}).get("command")
+    if (not isinstance(command, dict) or len(command) < 2 or manifest.get("node") or contributes.get("web_shells") or
+            any(skill.get("programs") for skill in contributes.get("skills") or ()) or
+            any("web_bundle" in item for item in contributes.get("ui") or ())):
+        return []
+    return sorted(command)
+
+
 def envelope(payload, signatures):
     # Strict UTF-8 round trip preserves all signed bytes, including whitespace and trailing newline.
     text = payload.decode("utf-8")

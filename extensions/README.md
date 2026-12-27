@@ -31,7 +31,8 @@ python3 -I scripts/extensions/manifest.py check
 python3 -I scripts/extensions/hub_tools.py check
 python3 -I scripts/extensions/catalog_l10n.py check
 
-# Test a single Go extension and build its release tarball (dist/<id>-<version>.tar.gz)
+# Test a single Go extension and build its release tarball (dist/<id>-<version>.tar.gz), and one per platform
+# (dist/<id>-<version>__<platform>.tar.gz) when all its programs run on the hub
 go -C extensions/<id> test -race -count=1 ./...
 bash scripts/extensions/package.sh <id>
 
@@ -47,4 +48,5 @@ go -C tools test -race -count=1 ./...
 - **Incremental CI**: `.github/workflows/extensions-ci.yml` runs automatically on PRs touching `extensions/**`, `pluginkit/**`, `tools/**`, `catalog/**`, `scripts/extensions/**`, or `sdk/{go,ts}/**`, testing and packaging only the changed extensions.
 - **Catalog metadata**: source-owned marketplace translations and icon provenance live in `catalog/l10n.json` and `catalog/icon-sources.json`.
 - **Signed catalog & OCI distribution**: the auto-generated ~1 MB signed `persona-extensions.json` is never committed to `nwverse/persona` `main`. `.github/workflows/extensions-publish.yml` pushes OCI packages to `ghcr.io/nwverse/persona-extensions/<id>` and mirrors the signed `persona-extensions.json` to the read-only distribution repository `github:nwverse/persona-extensions` so existing Hubs continue working seamlessly.
+- **One package per platform**: a new version of an extension whose only programs are the hub's (`runtime.command` with two or more platforms) is published as one package per platform, each listed with its `platforms`, so a hub downloads just its own program. An extension with a `node` program, a skill's `programs`, a `web_bundle` or `web_shells` stays one package that holds everything. Published versions keep the packages they have. The rule is `package_platforms` in `scripts/extensions/catalog.py`.
 - **First release of an extension**: GHCR creates a new package as private. Until an administrator makes it public, the publish run leaves only that package out of the catalog, syncs the others, then fails with the package's settings link in the job summary. After making it public, run Extensions Publish again with the inputs the summary lists. A package the signed catalog already lists still stops the whole catalog when its public page cannot be read.

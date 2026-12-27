@@ -171,7 +171,9 @@ Stop the hub and the built-in manager before replacing anything they write:
 - **A new machine.** Install the same Persona version (programs are not in the backup), Postgres and restic; restore
   the files into the runtime home; restore the databases as above; point the hub's address at the new machine. Clients
   keep their pairing when the hub's identity files and TLS setup are the same. A replaced primary that comes back
-  fences itself once the new one has been promoted.
+  fences itself once the new one has been promoted. If its system or CPU is another one, an extension the marketplace
+  publishes per platform has no program for it: upgrade it to a newer version, or uninstall it with `--keep-data` and
+  install it again (its secrets are entered again).
 
 ## Drill
 

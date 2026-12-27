@@ -333,6 +333,8 @@ def check_archive(data, expected, strict=False, platform="any"):
         selected = commands.values() if platform == "any" else ([commands[platform]] if commands else [])
     for path in selected:
         required(path, True)
+    if isinstance(commands, dict) and not files.keys().isdisjoint(set(commands.values()) - set(selected)):
+        raise ValueError("archive holds another platform's program")
     # Node programs are shipped to other computers: hub checks all declared node commands.
     for m in (actual, expected):
         node = m.get("node")
@@ -567,10 +569,15 @@ def desired_entries(body, mode, head_sha=None):
     return resolve_plan(body, mode, head_sha)[0]
 
 
-def reuse_version(registry, entry):
+def package_descriptor(extension_id, ref, sha256, size, platform):
+    package = {"url": oci.package_url(extension_id, ref), "sha256": sha256, "size": size}
+    return package if platform == "any" else dict(package, platforms=[platform])
+
+
+def reuse_version(registry, entry, platform="any"):
     m = entry["manifest"]
     try:
-        ref, data = registry.read_manifest(oci.version_tag(m["version"]))
+        ref, data = registry.read_manifest(oci.version_tag(m["version"], platform))
     except oci.Missing:
         return None
     body = catalog.loads(data)
@@ -578,13 +585,13 @@ def reuse_version(registry, entry):
     if len(layers) != 1:
         raise ValueError("existing version must have exactly one archive layer")
     layer = layers[0]
-    expected = oci.manifest(m["id"], m["version"], layer["digest"], layer["size"])
+    expected = oci.manifest(m["id"], m["version"], layer["digest"], layer["size"], platform)
     if body != expected:
         raise ValueError("existing version tag metadata conflicts")
     registry.read_blob(expected["config"]["digest"], expected["config"]["size"])
     archive = registry.read_blob(layer["digest"], layer["size"])
-    check_entry_archive(archive, entry, strict=True)
-    return {"url": oci.package_url(m["id"], ref), "sha256": layer["digest"].removeprefix("sha256:"), "size": layer["size"]}
+    check_entry_archive(archive, entry, strict=True, platform=platform)
+    return package_descriptor(m["id"], ref, layer["digest"].removeprefix("sha256:"), layer["size"], platform)
 
 
 def safe_failure_detail(error):
@@ -675,8 +682,11 @@ def push(args):
                     pass
                 else:
                     stage = "verify"
-                    package = reuse_version(registry, entry)
-                    if package is None:
+                    platforms = catalog.package_platforms(m) or ["any"]
+                    packages = [reuse_version(registry, entry, platform) for platform in platforms]
+                    # An incomplete set is built again as a whole: push_once keeps the packages already there and
+                    # refuses other bytes, so one version never mixes programs built from different sources.
+                    if None in packages:
                         stage = "package"
                         env = {k: v for k, v in os.environ.items() if k not in (
                             "GHCR_TOKEN", "EXTENSION_GHCR_TOKEN", "GH_TOKEN", "GITHUB_TOKEN",
@@ -685,19 +695,22 @@ def push(args):
                         try:
                             subprocess.run([str(catalog.ROOT / "scripts/extensions/package.sh"), extension_id],
                                            check=True, timeout=900, env=env)
-                            archive = (catalog.ROOT / "dist" / oci.filename(m["id"], m["version"])).read_bytes()
-                            check_entry_archive(archive, entry, strict=True)
+                            archives = {platform: (catalog.ROOT / "dist" / oci.filename(
+                                m["id"], m["version"], platform)).read_bytes() for platform in platforms}
+                            for platform, archive in archives.items():
+                                check_entry_archive(archive, entry, strict=True, platform=platform)
                         except (subprocess.SubprocessError, OSError, ValueError) as error:
                             raise ValueError("package build or archive verification failed: "
                                              + safe_failure_detail(error)) from None
                         stage = "push"
                         try:
-                            ref = registry.push_once(m["id"], m["version"], archive)
+                            packages = [package_descriptor(
+                                m["id"], registry.push_once(m["id"], m["version"], archive, platform),
+                                oci.digest(archive)[7:], len(archive), platform)
+                                for platform, archive in archives.items()]
                         except (ValueError, OSError) as error:
                             raise ValueError("OCI push failed: " + safe_failure_detail(error)) from None
-                        package = {"url": oci.package_url(m["id"], ref),
-                                  "sha256": oci.digest(archive)[7:], "size": len(archive)}
-                    entry["packages"] = [package]
+                    entry["packages"] = packages
                 plan["entries"].append(entry)
                 # Save after every version; a failed run's partial plan is evidence, never a signable catalog.
                 save_plan()
@@ -799,8 +812,10 @@ def validate_plan(plan, original, body, head_sha):
         elif wanted["packages"]:
             if actual["packages"] != wanted["packages"]:
                 raise ValueError("tags-only update must retain immutable package descriptors")
-        elif len(actual["packages"]) != 1 or set(actual["packages"][0]) != {"url", "sha256", "size"}:
-            raise ValueError("new versions must have one any-platform archive")
+        elif ([catalog.package_platform(p) for p in actual["packages"]] !=
+              (catalog.package_platforms(wanted["manifest"]) or ["any"]) or
+              any(p.keys() - {"platforms"} != {"url", "sha256", "size"} for p in actual["packages"])):
+            raise ValueError("new versions must have exactly the packages their manifest calls for")
     return entries
 
 

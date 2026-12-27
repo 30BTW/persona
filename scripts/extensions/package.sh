@@ -1,5 +1,7 @@
 #!/bin/bash
 # Build an extension for every platform its manifest names and pack it: dist/<id>-<version>.tar.gz (+ its sha256).
+# One with programs for the hub only is also packed once per platform, dist/<id>-<version>__<platform>.tar.gz: the
+# same package without the other platforms' programs. The marketplace publishes those (catalog.py package_platforms).
 #   ./scripts/extensions/package.sh <id>   the extension is extensions/<id>/
 # Install on the hub's machine: personad extension install file:/path/to/<id>-<version>.tar.gz
 set -euo pipefail
@@ -7,7 +9,7 @@ cd "$(dirname "$0")/../.."
 id="${1:?usage: scripts/extensions/package.sh <extension id>}"
 id="${id%/}"; id="${id#extensions/}"
 src="extensions/$id"
-# Market packages always contain every declared runtime and skill platform. PERSONA_PACKAGE_DIST overrides the
+# Every declared runtime and skill platform is always built. PERSONA_PACKAGE_DIST overrides the
 # output directory for isolated verification builds; relative paths stay anchored at the checkout.
 dist="${PERSONA_PACKAGE_DIST:-dist}"
 case "$dist" in /*) ;; *) dist="$PWD/$dist" ;; esac
@@ -48,7 +50,9 @@ tmp_manifest.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n
 PY
   go_overlay="$build_tmp/go-overlay.json"
 fi
-dist=$(python3 -I - "$src" "$dist" "$version" <<'PY'
+platforms=$(scripts/extensions/manifest.py platforms "$id")
+# shellcheck disable=SC2086 # one argument per platform
+dist=$(python3 -I - "$src" "$dist" "$version" $platforms <<'PY'
 import pathlib, sys
 
 src, dist = map(pathlib.Path, sys.argv[1:3])
@@ -58,8 +62,8 @@ src, dist = src.resolve(strict=True), dist.resolve()
 out = dist / src.name
 if "\n" in str(dist) or dist == dist.parent or out == src or out in src.parents or src in out.parents:
     raise SystemExit("unsafe package output directory")
-archive = f"{src.name}-{sys.argv[3]}.tar.gz"
-for name in (src.name, archive, archive + ".tmp", archive + ".sha256", archive + ".sha256.tmp"):
+archives = [f"{src.name}-{sys.argv[3]}{suffix}.tar.gz" for suffix in ("", *("__" + p for p in sys.argv[4:]))]
+for name in (src.name, *(archive + end for archive in archives for end in ("", ".tmp", ".sha256", ".sha256.tmp"))):
     if (dist / name).is_symlink():
         raise SystemExit(f"refusing a symlink as package output: {name}")
 print(dist)
@@ -580,18 +584,19 @@ rmdir "$out/bin" 2>/dev/null || true # nothing built: no empty bin/ in the packa
 # No macOS/editor junk in the archive, and no variable metadata: the same input tree must produce the same bytes.
 # Python's tar/gzip writers give every entry mtime 0, uid/gid 0 and a stable sorted order, and gzip mtime 0, on
 # both GNU and BSD tar systems. File modes keep only the executable bit, normalized across umasks and checkouts.
-python3 -I - "$dist" "$id" "$version" <<'PY'
+# shellcheck disable=SC2086 # one argument per platform
+python3 -I - "$dist" "$id" "$version" $platforms <<'PY'
 import gzip
 import hashlib
+import json
 import os
 import pathlib
 import stat
 import sys
 import tarfile
 
-dist, extension_id, version = sys.argv[1:]
+dist, extension_id, version, *platforms = sys.argv[1:]
 root = pathlib.Path(dist) / extension_id
-archive = pathlib.Path(dist) / f"{extension_id}-{version}.tar.gz"
 
 
 def junk(name):
@@ -608,53 +613,66 @@ for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
             entries.append(pathlib.Path(dirpath) / name)
 
 entries.sort(key=lambda path: path.relative_to(root).as_posix())
-temporary = archive.with_name(archive.name + ".tmp")
-try:
-    with open(temporary, "wb") as raw:
-        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0, compresslevel=9) as compressed:
-            with tarfile.open(fileobj=compressed, mode="w", format=tarfile.GNU_FORMAT) as bundle:
-                for path in entries:
-                    relative = path.relative_to(root).as_posix()
-                    name = extension_id if relative == "." else f"{extension_id}/{relative}"
-                    info = tarfile.TarInfo(name)
-                    info.mtime = 0
-                    info.uid = info.gid = 0
-                    info.uname = info.gname = ""
-                    info.pax_headers = {}
-                    mode = path.lstat().st_mode
-                    if stat.S_ISLNK(mode):
-                        raise SystemExit(f"symlinks are not allowed in package: {path}")
-                    elif stat.S_ISDIR(mode):
-                        info.type = tarfile.DIRTYPE
-                        info.name += "/"
-                        info.mode = 0o755
-                        info.size = 0
-                        bundle.addfile(info)
-                    elif stat.S_ISREG(mode):
-                        info.type = tarfile.REGTYPE
-                        info.mode = 0o755 if mode & 0o111 else 0o644
-                        info.size = path.stat().st_size
-                        with open(path, "rb") as source:
-                            bundle.addfile(info, source)
-                    else:
-                        raise SystemExit(f"unsupported file type in package: {path}")
-    os.chmod(temporary, 0o644)
-    os.replace(temporary, archive)
-finally:
-    temporary.unlink(missing_ok=True)
 
-digest = hashlib.sha256()
-with open(archive, "rb") as stream:
-    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-        digest.update(chunk)
-sha256 = digest.hexdigest()
-sha_file = archive.with_name(archive.name + ".sha256")
-sha_tmp = archive.with_name(archive.name + ".sha256.tmp")
-try:
-    sha_tmp.write_text(f"{sha256}  {archive.name}\n", encoding="ascii")
-    os.chmod(sha_tmp, 0o644)
-    os.replace(sha_tmp, sha_file)
-finally:
-    sha_tmp.unlink(missing_ok=True)
-print(f"{sha256}  {archive.name}")
+
+def pack(suffix="", left_out=frozenset()):
+    archive = pathlib.Path(dist) / f"{extension_id}-{version}{suffix}.tar.gz"
+    temporary = archive.with_name(archive.name + ".tmp")
+    try:
+        with open(temporary, "wb") as raw:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0, compresslevel=9) as compressed:
+                with tarfile.open(fileobj=compressed, mode="w", format=tarfile.GNU_FORMAT) as bundle:
+                    for path in entries:
+                        relative = path.relative_to(root).as_posix()
+                        if relative in left_out:
+                            continue
+                        name = extension_id if relative == "." else f"{extension_id}/{relative}"
+                        info = tarfile.TarInfo(name)
+                        info.mtime = 0
+                        info.uid = info.gid = 0
+                        info.uname = info.gname = ""
+                        info.pax_headers = {}
+                        mode = path.lstat().st_mode
+                        if stat.S_ISLNK(mode):
+                            raise SystemExit(f"symlinks are not allowed in package: {path}")
+                        elif stat.S_ISDIR(mode):
+                            info.type = tarfile.DIRTYPE
+                            info.name += "/"
+                            info.mode = 0o755
+                            info.size = 0
+                            bundle.addfile(info)
+                        elif stat.S_ISREG(mode):
+                            info.type = tarfile.REGTYPE
+                            info.mode = 0o755 if mode & 0o111 else 0o644
+                            info.size = path.stat().st_size
+                            with open(path, "rb") as source:
+                                bundle.addfile(info, source)
+                        else:
+                            raise SystemExit(f"unsupported file type in package: {path}")
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, archive)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+    digest = hashlib.sha256()
+    with open(archive, "rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    sha256 = digest.hexdigest()
+    sha_file = archive.with_name(archive.name + ".sha256")
+    sha_tmp = archive.with_name(archive.name + ".sha256.tmp")
+    try:
+        sha_tmp.write_text(f"{sha256}  {archive.name}\n", encoding="ascii")
+        os.chmod(sha_tmp, 0o644)
+        os.replace(sha_tmp, sha_file)
+    finally:
+        sha_tmp.unlink(missing_ok=True)
+    print(f"{sha256}  {archive.name}")
+
+
+pack()
+if platforms:
+    command = json.loads((root / "persona-extension.json").read_text(encoding="utf-8"))["runtime"]["command"]
+    for platform in platforms:
+        pack("__" + platform, set(command.values()) - {command[platform]})
 PY

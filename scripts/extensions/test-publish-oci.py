@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Publisher identity, cleaned archive provenance, saved-plan resume and public gates (synthetic only)."""
 import argparse
+import contextlib
 import copy
 import importlib.util
 import io
@@ -1604,6 +1605,141 @@ class ToolchainHardeningRegressionTests(CatalogFixture, unittest.TestCase):
         bad_node = dict(MINIMAL_MANIFEST, node="not-a-dict")
         with self.assertRaisesRegex(ValueError, "node runtime must be a JSON object"):
             publisher.check_archive(archive(bad_node), bad_node)
+
+
+class PlatformPackageTests(CatalogFixture, unittest.TestCase):
+    """A server-only extension is published as one package per platform (nwverse/persona#44695)."""
+
+    COMMAND = {"linux-amd64": "bin/demo-linux-amd64", "linux-arm64": "bin/demo-linux-arm64",
+               "darwin-amd64": "bin/demo-darwin-amd64", "darwin-arm64": "bin/demo-darwin-arm64"}
+
+    def setUp(self):
+        super().setUp()
+        self.entry["packages"][0]["url"] = "oci:ghcr.io/" + oci.repository("demo") + "@sha256:" + "1" * 64
+        self.raw, _ = self.write_signed(self.body)
+        self.manifest = dict(self.entry["manifest"], version="2.0.0", runtime={"command": self.COMMAND})
+        self.server = fake_oci.FakeRegistry()
+        self.real_run = subprocess.run
+        self.builds = 0
+        self.program = b"program"
+        self.output = 0
+
+    def run_or_package(self, command, *args, **kwargs):
+        if not str(command[0]).endswith("package.sh"):
+            return self.real_run(command, *args, **kwargs)
+        self.builds += 1
+        dist = self.directory / "dist"
+        dist.mkdir(exist_ok=True)
+        programs = {p: (path, self.program + p.encode(), 0o755) for p, path in self.manifest["runtime"]["command"].items()}
+        (dist / oci.filename("demo", "2.0.0")).write_bytes(archive(self.manifest, programs.values()))
+        for platform, program in programs.items():
+            (dist / oci.filename("demo", "2.0.0", platform)).write_bytes(archive(self.manifest, [program]))
+        return mock.Mock(returncode=0)
+
+    def push(self):
+        self.output += 1
+        output = self.directory / f"push-{self.output}"
+        args = argparse.Namespace(
+            repository=publisher.SOURCE_REPOSITORY, repository_id=publisher.SOURCE_REPOSITORY_ID,
+            ref="refs/heads/main", head_sha=SHA, confirm_cutover=True, mode="versions", output=str(output),
+            catalog=str(self.catalog_path), distribution_repository=publisher.DISTRIBUTION_REPOSITORY)
+        real_registry = oci.Registry
+        with self.source(), mock.patch.object(catalog, "ROOT", self.directory), \
+                mock.patch.object(publisher, "cutover_gate"), \
+                mock.patch.object(publisher.subprocess, "run", side_effect=self.run_or_package), \
+                mock.patch.object(publisher.oci, "Registry", side_effect=lambda path, token, username:
+                                  real_registry(path, token, username, transport=self.server)), \
+                mock.patch.dict(os.environ, isolated_environ(GHCR_TOKEN="synthetic", GITHUB_ACTOR="synthetic"), clear=True):
+            publisher.push(args)
+        return catalog.loads((output / "plan.json").read_bytes())
+
+    @contextlib.contextmanager
+    def source(self):
+        with mock.patch.object(publisher.manifests, "ids", return_value=["demo"]), \
+                mock.patch.object(publisher.manifests, "packaged", return_value=self.manifest), \
+                mock.patch.object(publisher.manifests, "tags", return_value=self.entry["tags"]), \
+                mock.patch.object(publisher.index, "effective_changed_ids", return_value=None), \
+                mock.patch.object(publisher.catalog_l10n, "load_registry", return_value={}), \
+                mock.patch.object(publisher.catalog_l10n, "catalog_diff_ids", return_value=[]):
+            yield
+
+    def test_only_server_programs_are_split(self):
+        everywhere = sorted(self.COMMAND)
+        for change, expected in (
+            ({}, everywhere),
+            ({"contributes": {"skills": [{"id": "s", "dir": "skills/s"}], "ui": [{"id": "page"}]}}, everywhere),
+            ({"runtime": {"command": "bin/launcher"}}, []),
+            ({"runtime": {"mode": "deno", "source": {}}}, []),
+            ({"runtime": {"command": {"linux-amd64": "bin/demo"}}}, []),
+            ({"runtime": None}, []),
+            ({"node": {"command": {"darwin-arm64": "bin/node"}}}, []),
+            ({"contributes": {"skills": [{"id": "s", "programs": {"tool": {"linux-amd64": "bin/tool"}}}]}}, []),
+            ({"contributes": {"ui": [{"id": "page"}, {"id": "web", "web_bundle": {"path": "web/static/page"}}]}}, []),
+            ({"contributes": {"web_shells": [{"id": "shell", "dir": "web/shell"}]}}, []),
+        ):
+            with self.subTest(change=change):
+                self.assertEqual(catalog.package_platforms(dict(self.manifest, **change)), expected)
+
+    def test_publication_lists_one_package_per_platform(self):
+        plan = self.push()
+        self.assertEqual(plan["failed_extensions"], [])
+        self.assertEqual(self.builds, 1)
+        packages = plan["entries"][0]["packages"]
+        self.assertEqual([p["platforms"] for p in packages], [[p] for p in sorted(self.COMMAND)])
+        self.assertEqual(sorted(tag for tag in self.server.manifests if not tag.startswith("sha256:")),
+                         sorted(oci.version_tag("2.0.0", p) for p in self.COMMAND))
+        for package in packages:
+            platform = package["platforms"][0]
+            _, files, _ = publisher.scan_archive(self.server.blobs["sha256:" + package["sha256"]], "demo")
+            self.assertEqual([name for name in files if name.startswith("bin/")], [self.COMMAND[platform]])
+        with self.source():
+            body = catalog.loads(publisher.generate_payload(plan, self.catalog_path, SHA,
+                                                            lambda path: oci.Registry(path, transport=self.server)))
+        self.assertEqual(body["extensions"][0]["packages"], packages)
+
+    def test_a_complete_earlier_push_is_reused(self):
+        first = self.push()
+        self.program = b"later source"
+        second = self.push()
+        self.assertEqual(second["entries"], first["entries"])
+        self.assertEqual(self.builds, 1)
+
+    def test_a_partial_earlier_push_resumes_with_the_same_bytes_only(self):
+        first = self.push()
+        missing = oci.version_tag("2.0.0", "linux-arm64")
+        del self.server.manifests[missing]
+        resumed = self.push()
+        self.assertEqual(resumed["entries"], first["entries"])
+        self.assertIn(missing, self.server.manifests)
+
+        # One version never mixes programs built from different sources.
+        del self.server.manifests[missing]
+        self.program = b"later source"
+        mixed = self.push()
+        self.assertEqual(mixed["entries"], [])
+        self.assertIn("bump version", mixed["failed_extensions"][0]["error"])
+        self.assertNotIn(missing, self.server.manifests)
+
+    def test_a_plan_must_hold_exactly_the_platforms_of_the_manifest(self):
+        plan = self.push()
+        _, body = catalog.verified(self.catalog_path)
+        good = plan["entries"][0]["packages"]
+        whole = {key: value for key, value in good[0].items() if key != "platforms"}
+        with self.source():
+            publisher.validate_plan(plan, self.raw, body, SHA)
+            for packages in (good[1:], [whole], [*good, whole], [*good, good[0]], [dict(good[0], extra=1), *good[1:]]):
+                changed = copy.deepcopy(plan)
+                changed["entries"][0]["packages"] = packages
+                with self.subTest(packages=len(packages)), self.assertRaisesRegex(ValueError, "packages"):
+                    publisher.validate_plan(changed, self.raw, body, SHA)
+
+    def test_a_platform_package_holds_no_other_platforms_program(self):
+        own = (self.COMMAND["linux-amd64"], b"own", 0o755)
+        other = (self.COMMAND["darwin-arm64"], b"other", 0o755)
+        self.assertEqual(publisher.check_archive(archive(self.manifest, [own]), self.manifest, strict=True,
+                                                 platform="linux-amd64"), [])
+        with self.assertRaisesRegex(ValueError, "another platform"):
+            publisher.check_archive(archive(self.manifest, [own, other]), self.manifest, platform="linux-amd64")
 
 
 if __name__ == "__main__":

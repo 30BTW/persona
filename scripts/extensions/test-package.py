@@ -687,6 +687,53 @@ class PlatformClosurePackageTests(GoPackageFixture):
         for path in set(source['runtime']['command'].values()) | set(source['node']['command'].values()):
             self.assert_program(files, path)
 
+    def test_a_server_only_extension_also_gets_one_package_per_platform(self):
+        source = self.real_manifest('briefing')
+        self.write_extension('briefing', source)
+        dist = self.tmp / 'briefing-dist'
+        archive, _ = self.package('briefing', source, dist)
+        whole = self.archive_files(archive)
+        self.assert_closure(archive, whole)
+        self.assertEqual(len(self.go_builds()), 4)
+
+        command = source['runtime']['command']
+        for platform, own in command.items():
+            with self.subTest(platform=platform):
+                split = dist / f"briefing-{source['version']}__{platform}.tar.gz"
+                data = split.read_bytes()
+                files = self.archive_files(split)
+                others = set(command.values()) - {own}
+                # Everything but the other platforms' programs, the manifest included, is the same.
+                self.assertEqual({name: body for name, (_, body) in files.items()},
+                                 {name: body for name, (_, body) in whole.items() if name not in others})
+                self.assert_program(files, own)
+                self.assertEqual(publish_oci.check_archive(data, self.packaged_manifest(files), strict=True,
+                                                           platform=platform), [])
+                self.assertEqual(split.with_name(split.name + '.sha256').read_text(encoding='ascii'),
+                                 f'{hashlib.sha256(data).hexdigest()}  {split.name}\n')
+
+    def test_a_symlink_at_a_platform_package_path_is_rejected(self):
+        source = self.real_manifest('briefing')
+        self.write_extension('briefing', source)
+        dist = self.tmp / 'briefing-dist'
+        dist.mkdir()
+        outside = self.tmp / 'outside'
+        outside.write_text('keep')
+        (dist / f"briefing-{source['version']}__linux-amd64.tar.gz.tmp").symlink_to(outside)
+        _, result = self.package('briefing', source, dist, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(outside.read_text(), 'keep')
+        self.assertEqual(self.go_builds(), [])
+
+    def test_node_client_and_page_programs_keep_one_package(self):
+        for extension_id in ('imessage', 'office'):
+            source = self.real_manifest(extension_id)
+            self.write_extension(extension_id, source, copy_skills=extension_id == 'office')
+            dist = self.tmp / f'{extension_id}-one-dist'
+            self.package(extension_id, source, dist)
+            self.assertEqual([path.name for path in dist.glob('*.tar.gz')],
+                             [f"{extension_id}-{source['version']}.tar.gz"])
+
     def test_office_six_platform_skill_programs_form_a_complete_archive(self):
         source = self.real_manifest('office')
         self.write_extension('office', source, copy_skills=True)

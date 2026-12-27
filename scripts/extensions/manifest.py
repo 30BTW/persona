@@ -4,6 +4,7 @@
   scripts/manifest.py path <id>       the manifest's path
   scripts/manifest.py version <id>    its version
   scripts/manifest.py packaged <id>   the runtime manifest: without source-only "tags" and "replaces"
+  scripts/manifest.py platforms <id>  the platforms it is published for, one package each (none: one package for all)
   scripts/manifest.py ids             every extension in extensions/
   scripts/manifest.py check           every manifest is sound (what CI runs): id, version, tags, no retired files,
                                       its files and pack members are here, no reserved module feature names, no
@@ -865,6 +866,8 @@ if __name__ == "__main__":
     elif cmd == "packaged":
         override = sys.argv[3] if len(sys.argv) > 3 else os.environ.get("PERSONA_PACKAGE_VERSION")
         sys.stdout.write(dumps(packaged(sys.argv[2], override or None)))
+    elif cmd == "platforms":
+        print(" ".join(catalog.package_platforms(load(sys.argv[2]))))
     elif cmd == "validate-version":
         if not catalog.valid_version(sys.argv[2]):
             sys.exit("invalid version %r: expected MAJOR.MINOR.PATCH" % sys.argv[2])
