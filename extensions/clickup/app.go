@@ -1,11 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"log"
-	"strings"
 	"sync"
 	"time"
 
@@ -31,18 +31,36 @@ type hubNotifier interface{ Invalidate(string) error }
 func newApp() *app { return &app{client: newClient("", ""), receipts: newWriteStore("")} }
 
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
-	if strings.TrimSpace(in.Secrets["api_token"]) == "" {
-		return nil, nil
+	if a == nil || in == nil {
+		return nil, errors.New("missing ClickUp initialization parameters")
 	}
 	store, err := openWriteStore(in.Info().DataDir)
 	if err != nil {
 		return nil, err
 	}
+	next := newClient("https://api.clickup.com/api/v2", in.Secrets["api_token"])
+	var notifier hubNotifier
+	if hub != nil {
+		notifier = hub
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.client, a.hub, a.receipts = newClient("https://api.clickup.com/api/v2", in.Secrets["api_token"]), hub, store
+	a.client, a.hub, a.receipts = next, notifier, store
+	a.lastOK, a.lastErr = time.Time{}, next.err
 	a.timezone = in.Hub.Timezone
 	return nil, nil
+}
+
+func (a *app) snapshot() (*client, hubNotifier, *writeStore) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.client, a.hub, a.receipts
+}
+
+func (a *app) api() *client {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.client
 }
 
 // zoneSource is the hub call that names the user's current time zone (hub.context).
@@ -68,11 +86,18 @@ func (a *app) zone(ctx context.Context) string {
 }
 
 func (a *app) record(err error) {
+	a.recordFor(a.api(), err)
+}
+
+func (a *app) recordFor(c *client, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if c != nil && a.client != c {
+		return
+	}
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
-	} else {
+	} else if !errors.Is(err, context.Canceled) {
 		a.lastErr = err
 	}
 }
@@ -80,17 +105,26 @@ func (a *app) record(err error) {
 func (a *app) status() map[string]any {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	c := a.client
 	state := "ok"
-	if a.client.token == "" {
+	if c == nil || c.token == "" {
 		state = "not_configured"
 	}
 	out := map[string]any{"state": state, "account": "ClickUp 分配给我的任务"}
-	if a.lastErr != nil {
-		out["error"] = clipText(a.lastErr.Error(), 200)
+	lastErr := a.lastErr
+	if lastErr == nil && c != nil {
+		lastErr = c.err
+	}
+	if lastErr != nil {
+		message := lastErr.Error()
+		if c != nil {
+			message = c.redact(message)
+		}
+		out["error"] = clipText(message, 200)
 		switch {
-		case errors.Is(a.lastErr, errToken):
+		case errors.Is(lastErr, errToken), errors.Is(lastErr, errBadToken):
 			out["state"] = "not_signed_in"
-		case errors.Is(a.lastErr, errRateLimited):
+		case errors.Is(lastErr, errRateLimited):
 			out["state"] = "rate_limited"
 		case state == "ok":
 			out["state"] = "error"
@@ -109,8 +143,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		Args         json.RawMessage `json:"args"`
 		RequestID    string          `json:"request_id"`
 	}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := decodeStrictEnvelope(raw, &in); err != nil {
 			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 		}
 	}
@@ -135,8 +169,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "actions.describe":
 		return describeAction(in.Name, in.Args)
 	case "actions.do":
-		if len(in.RequestID) == 0 || len(in.RequestID) > 128 || strings.TrimSpace(in.RequestID) == "" {
-			return nil, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
+		if !validRequestID(in.RequestID) {
+			return nil, errInvalidReceiptID
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()

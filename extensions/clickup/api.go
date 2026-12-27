@@ -12,29 +12,109 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+
+	"github.com/nwverse/persona/sdk/go/ext"
 )
+
+const maxResponseBody = 4 << 20
 
 var (
 	errToken       = errors.New("ClickUp rejected the personal API key; replace it in extension settings")
+	errBadToken    = errors.New("ClickUp personal API key contains unsupported whitespace or control characters")
+	errNoToken     = errors.New("ClickUp personal API key is not configured")
 	errUnavailable = errors.New("ClickUp could not be reached; try again later")
 	errNotFound    = errors.New("ClickUp could not find that task, list or workspace")
 	errRateLimited = errors.New("ClickUp rate limit reached; try again later")
+	errRedirect    = errors.New("ClickUp redirected the request; redirects are not allowed")
 )
 
 type client struct {
 	base, token string
 	http        *http.Client
+	err         error
+}
+
+type createTaskPayload struct {
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+	Assignees   []int64 `json:"assignees"`
 }
 
 func newClient(base, token string) *client {
-	return &client{base: strings.TrimRight(base, "/"), token: strings.TrimSpace(token), http: &http.Client{
-		Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	c := &client{
+		base:  strings.TrimRight(base, "/"),
+		token: strings.TrimSpace(token),
+		http:  ext.NewSafeHTTPClient(20 * time.Second),
+	}
+	if c.token != "" && validAPIToken(c.token) != nil {
+		c.err = errBadToken
+	}
+	return c
+}
+
+func validAPIToken(token string) error {
+	if len(token) > 4096 || strings.IndexFunc(token, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || isUnsafeDisplayRune(r)
+	}) >= 0 {
+		return errBadToken
+	}
+	return nil
+}
+
+func (c *client) redact(text string) string {
+	text = redactURLUserinfo(text)
+	if c != nil && c.token != "" {
+		text = strings.ReplaceAll(text, c.token, "[redacted]")
+	}
+	return text
+}
+
+// redactURLUserinfo scans the original bytes, so mixed-case schemes and
+// multibyte runes cannot shift a replacement offset or expose userinfo.
+func redactURLUserinfo(text string) string {
+	if !strings.Contains(text, "://") || !strings.Contains(text, "@") {
+		return text
+	}
+	var out strings.Builder
+	out.Grow(len(text))
+	for i := 0; i < len(text); {
+		idx := strings.Index(text[i:], "://")
+		if idx < 0 {
+			out.WriteString(text[i:])
+			break
+		}
+		authStart := i + idx + 3
+		out.WriteString(text[i:authStart])
+		rest := text[authStart:]
+		end := strings.IndexAny(rest, "/?# \t\r\n\"'<>()")
+		if end < 0 {
+			end = len(rest)
+		}
+		authority := rest[:end]
+		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+			out.WriteString("[redacted]@")
+			out.WriteString(authority[at+1:])
+		} else {
+			out.WriteString(authority)
+		}
+		i = authStart + end
+	}
+	return out.String()
 }
 
 func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
-	if c.token == "" {
-		return errors.New("ClickUp personal API key is not configured")
+	if c == nil || c.token == "" {
+		return errNoToken
+	}
+	if c.err != nil {
+		return c.err
+	}
+	if c.http == nil {
+		return errUnavailable
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	var body io.Reader
 	if in != nil {
@@ -46,7 +126,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
-		return err
+		return errors.New("invalid ClickUp request")
 	}
 	req.Header.Set("Authorization", c.token)
 	req.Header.Set("Accept", "application/json")
@@ -58,15 +138,33 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", errUnavailable, err)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("%w: %w", errUnavailable, ctxErr)
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %w", errUnavailable, context.DeadlineExceeded)
+		}
+		return fmt.Errorf("%w: %s", errUnavailable, clipText(c.redact(err.Error()), 300))
 	}
 	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
-	if err != nil {
-		return errUnavailable
+	if res.StatusCode >= 300 && res.StatusCode < 400 {
+		return errRedirect
 	}
-	if len(data) > 4<<20 {
+	data, err := ext.ReadBounded(res.Body, maxResponseBody)
+	if errors.Is(err, ext.ErrResponseTooLarge) {
 		return errors.New("ClickUp returned an oversized response")
+	}
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("%w: %w", errUnavailable, ctxErr)
+		}
+		if errors.Is(err, context.Canceled) {
+			return fmt.Errorf("%w: %w", errUnavailable, context.Canceled)
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %w", errUnavailable, context.DeadlineExceeded)
+		}
+		return errUnavailable
 	}
 	switch res.StatusCode {
 	case http.StatusOK, http.StatusCreated:
@@ -93,8 +191,13 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 }
 
 func validID(value string) error {
-	if len(value) == 0 || len(value) > 100 || strings.TrimSpace(value) != value || strings.ContainsAny(value, "\x00\r\n/?#") {
+	if len(value) == 0 || len(value) > 100 || value == "." || value == ".." || strings.TrimSpace(value) != value || strings.ContainsAny(value, "\\/?#") {
 		return errors.New("task, list or workspace ID must be a single path segment")
+	}
+	for _, r := range value {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || isUnsafeDisplayRune(r) {
+			return errors.New("task, list or workspace ID must be a single path segment")
+		}
 	}
 	return nil
 }
@@ -175,7 +278,8 @@ func (c *client) createTask(ctx context.Context, listID string, userID int64, na
 		return task{}, err
 	}
 	var out task
-	err := c.do(ctx, http.MethodPost, "/list/"+url.PathEscape(listID)+"/task", nil, map[string]any{"name": name, "description": description, "assignees": []int64{userID}}, &out)
+	payload := createTaskPayload{Name: name, Description: description, Assignees: []int64{userID}}
+	err := c.do(ctx, http.MethodPost, "/list/"+url.PathEscape(listID)+"/task", nil, payload, &out)
 	return out, err
 }
 

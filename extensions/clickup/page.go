@@ -51,7 +51,7 @@ func boundedKey(prefix, id string) string {
 
 func readState(r *ext.UIRequest) (pageState, error) {
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || !validMode(st.Mode) || st.Page < 0 || len(st.TeamID) > 100 || len([]rune(st.TeamName)) > maxNameChars || len(st.SpaceID) > 100 || len([]rune(st.SpaceName)) > maxNameChars || len(st.ListID) > 100 || len([]rune(st.ListName)) > maxNameChars || len(st.TaskID) > 100 || len(st.DraftID) > 128 || len([]rune(st.Name)) > maxNameChars || len([]rune(st.Description)) > maxDescriptionChars || len([]rune(st.Status)) > maxStatusChars {
+	if err := r.DecodeState(&st); err != nil || !validMode(st.Mode) || st.Page < 0 || len(st.TeamID) > 100 || len([]rune(st.TeamName)) > maxNameChars || len(st.SpaceID) > 100 || len([]rune(st.SpaceName)) > maxNameChars || len(st.ListID) > 100 || len([]rune(st.ListName)) > maxNameChars || len(st.TaskID) > 100 || (st.DraftID != "" && !validDraftID(st.DraftID)) || len([]rune(st.Name)) > maxNameChars || len([]rune(st.Description)) > maxDescriptionChars || len([]rune(st.Status)) > maxStatusChars {
 		return pageState{}, errors.New("invalid page state")
 	}
 	return st, nil
@@ -133,7 +133,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			return nil, errors.New("status draft exceeds page state limit")
 		}
 	case "confirm-create":
-		if strings.TrimSpace(st.DraftID) == "" {
+		if !validDraftID(st.DraftID) {
 			return nil, errors.New("missing draft ID")
 		}
 		raw, _ := json.Marshal(createArgs{ListID: st.ListID, Name: st.Name, Description: st.Description})
@@ -143,7 +143,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 		return &wire.ActionResult{Toast: out["text"].(string), Pop: true}, nil
 	case "confirm-edit":
-		if strings.TrimSpace(st.DraftID) == "" {
+		if !validDraftID(st.DraftID) {
 			return nil, errors.New("missing draft ID")
 		}
 		raw, _ := json.Marshal(statusArgs{TaskID: st.TaskID, Status: st.Status})
@@ -165,15 +165,14 @@ const (
 )
 
 // collectTasks reads pages 0 through page so that Load more extends the list instead of replacing it. It reads
-// whole pages only, so it stops before a page that would push the list past the cap, and it reports whether
-// ClickUp has more tasks that the cap still leaves room to show.
-func (a *app) collectTasks(ctx context.Context, teamID string, userID int64, page int) ([]task, bool, error) {
+// whole pages only. The two booleans report another loadable page and a remote remainder hidden by the view cap.
+func (a *app) collectTasks(ctx context.Context, c *client, teamID string, userID int64, page int) ([]task, bool, bool, error) {
 	var out []task
 	more := false
 	for p := 0; p <= page && len(out)+taskBatch <= maxViewTasks; p++ {
-		batch, err := a.client.tasks(ctx, teamID, userID, p)
+		batch, err := c.tasks(ctx, teamID, userID, p)
 		if err != nil {
-			return nil, false, err
+			return nil, false, false, err
 		}
 		out = append(out, batch.Tasks...)
 		more = !batch.Last && len(batch.Tasks) == taskBatch
@@ -181,20 +180,22 @@ func (a *app) collectTasks(ctx context.Context, teamID string, userID int64, pag
 			break
 		}
 	}
-	return out, more && len(out)+taskBatch <= maxViewTasks, nil
+	canLoad := more && len(out)+taskBatch <= maxViewTasks
+	return out, canLoad, more && !canLoad, nil
 }
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
-	if a.client.token == "" {
+	c := a.api()
+	if c == nil || c.token == "" {
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
 	}
 	if st.Mode == "create" || st.Mode == "review-create" || st.Mode == "edit" || st.Mode == "review-edit" {
 		return a.editorView(r, st)
 	}
 	if st.Mode == "detail" {
-		item, err := a.client.task(ctx, st.TaskID)
-		a.record(err)
+		item, err := c.task(ctx, st.TaskID)
+		a.recordFor(c, err)
 		if err != nil {
 			return nil, err
 		}
@@ -202,19 +203,21 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		return detailView(r, st, item), nil
 	}
 	if st.Mode == "spaces" {
-		items, err := a.client.spaces(ctx, st.TeamID)
-		a.record(err)
+		items, err := c.spaces(ctx, st.TeamID)
+		a.recordFor(c, err)
 		if err != nil {
 			return nil, err
 		}
 		section := wire.Section{Title: t.spaces}
 		seen := map[string]bool{}
+		truncated := false
 		for _, item := range items {
 			if item.ID == "" || item.Name == "" || seen[item.ID] {
 				continue
 			}
 			seen[item.ID] = true
 			if len(section.Items) >= maxViewTasks {
+				truncated = true
 				break
 			}
 			row := wire.Component{Type: wire.ComponentRow, Key: boundedKey("space-", item.ID), Title: clipText(item.Name, 1800), Subtitle: clipText(item.ID, 500)}
@@ -226,22 +229,24 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		if len(section.Items) == 0 {
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.spaces})
 		}
-		return &wire.View{Title: t.spaces, State: ext.EncodeState(st), Sections: []wire.Section{section, {Items: []wire.Component{{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "teams"}}}}}}, nil
+		return &wire.View{Title: t.spaces, State: ext.EncodeState(st), Sections: discloseLimit([]wire.Section{section, {Items: []wire.Component{{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "teams"}}}}}, truncated, t)}, nil
 	}
 	if st.Mode == "lists" {
-		items, err := a.client.lists(ctx, st.SpaceID)
-		a.record(err)
+		items, err := c.lists(ctx, st.SpaceID)
+		a.recordFor(c, err)
 		if err != nil {
 			return nil, err
 		}
 		section := wire.Section{Title: t.lists}
 		seen := map[string]bool{}
+		truncated := false
 		for _, item := range items {
 			if item.ID == "" || item.Name == "" || item.Archived || seen[item.ID] {
 				continue
 			}
 			seen[item.ID] = true
 			if len(section.Items) >= maxViewTasks {
+				truncated = true
 				break
 			}
 			row := wire.Component{Type: wire.ComponentRow, Key: boundedKey("list-", item.ID), Title: clipText(item.Name, 1800), Subtitle: clipText(item.ID, 500)}
@@ -253,27 +258,29 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		if len(section.Items) == 0 {
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.lists})
 		}
-		return &wire.View{Title: t.lists, State: ext.EncodeState(st), Sections: []wire.Section{section, {Items: []wire.Component{{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "spaces"}}}}}}, nil
+		return &wire.View{Title: t.lists, State: ext.EncodeState(st), Sections: discloseLimit([]wire.Section{section, {Items: []wire.Component{{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "spaces"}}}}}, truncated, t)}, nil
 	}
 	if st.Mode == "tasks" {
-		me, err := a.client.user(ctx)
+		me, err := c.user(ctx)
 		if err != nil {
-			a.record(err)
+			a.recordFor(c, err)
 			return nil, err
 		}
-		tasks, more, err := a.collectTasks(ctx, st.TeamID, me.ID, st.Page)
-		a.record(err)
+		tasks, more, limited, err := a.collectTasks(ctx, c, st.TeamID, me.ID, st.Page)
+		a.recordFor(c, err)
 		if err != nil {
 			return nil, err
 		}
 		section := wire.Section{Title: t.tasks}
 		seen := map[string]bool{}
+		truncated := limited
 		for _, item := range tasks {
 			if item.ID == "" || item.Name == "" || seen[item.ID] {
 				continue
 			}
 			seen[item.ID] = true
 			if len(section.Items) >= maxViewTasks {
+				truncated = true
 				break
 			}
 			row := wire.Component{Type: wire.ComponentRow, Key: boundedKey("task-", item.ID), Title: clipText(item.Name, 1800), Subtitle: clipText(joinParts(item.Status.Status, item.List.Name, dayIn(item.DueDate, r.TZ)), 1800)}
@@ -288,28 +295,30 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		if more {
 			section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more"}}
 		}
-		v := &wire.View{Title: clipText(st.TeamName, 1800), State: ext.EncodeState(st), Sections: []wire.Section{section, {Title: t.tasks, Items: []wire.Component{
+		v := &wire.View{Title: clipText(st.TeamName, 1800), State: ext.EncodeState(st), Sections: discloseLimit([]wire.Section{section, {Title: t.tasks, Items: []wire.Component{
 			{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "spaces", Push: &wire.Push{Title: t.spaces, State: ext.EncodeState(pageState{Mode: "spaces", TeamID: st.TeamID, TeamName: st.TeamName})}}},
 			{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "teams"}},
-		}}}}
+		}}}, truncated, t)}
 		return v, nil
 	}
 	if st.Mode != "" {
 		return nil, errors.New("invalid task view")
 	}
-	teams, err := a.client.teams(ctx)
-	a.record(err)
+	teams, err := c.teams(ctx)
+	a.recordFor(c, err)
 	if err != nil {
 		return nil, err
 	}
 	section := wire.Section{Title: t.teams}
 	seen := map[string]bool{}
+	truncated := false
 	for _, item := range teams {
 		if item.ID == "" || item.Name == "" || seen[item.ID] {
 			continue
 		}
 		seen[item.ID] = true
 		if len(section.Items) >= maxViewTasks {
+			truncated = true
 			break
 		}
 		row := wire.Component{Type: wire.ComponentRow, Key: boundedKey("team-", item.ID), Title: clipText(item.Name, 1800), Subtitle: clipText(item.ID, 500)}
@@ -321,7 +330,16 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if len(section.Items) == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.teams})
 	}
-	return &wire.View{Title: t.tasks, State: ext.EncodeState(st), Sections: []wire.Section{section}}, nil
+	return &wire.View{Title: t.tasks, State: ext.EncodeState(st), Sections: discloseLimit([]wire.Section{section}, truncated, t)}, nil
+}
+
+func discloseLimit(sections []wire.Section, truncated bool, t *texts) []wire.Section {
+	if truncated {
+		sections = append(sections, wire.Section{Items: []wire.Component{{
+			Type: wire.ComponentText, Text: t.limited, Style: wire.TextStyleSecondary,
+		}}})
+	}
+	return sections
 }
 
 func (a *app) editorView(r *ext.UIRequest, st pageState) (*wire.View, error) {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 )
 
@@ -40,15 +41,19 @@ var actionTools = []tool{
 }
 
 func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		trimmed = []byte(`{}`)
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
+	if err := checkStrictJSONObject(trimmed, maxToolArgBytes, true); err != nil {
+		return errors.New("invalid arguments: expected a single JSON object without duplicate keys")
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
 		return fmt.Errorf("invalid arguments: %w", err)
 	}
-	if dec.More() {
+	if _, err := dec.Token(); err != io.EOF {
 		return errors.New("invalid arguments: trailing JSON value")
 	}
 	return nil
@@ -64,15 +69,16 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 	if err := decode(raw, &in); err != nil {
 		return "", err
 	}
+	c := a.api()
 	switch name {
 	case "clickup_teams":
-		me, err := a.client.user(ctx)
+		me, err := c.user(ctx)
 		if err != nil {
-			a.record(err)
+			a.recordFor(c, err)
 			return "", err
 		}
-		teams, err := a.client.teams(ctx)
-		a.record(err)
+		teams, err := c.teams(ctx)
+		a.recordFor(c, err)
 		if err != nil {
 			return "", err
 		}
@@ -83,8 +89,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		return clipText(b.String(), 90000), nil
 	case "clickup_spaces":
-		items, err := a.client.spaces(ctx, in.TeamID)
-		a.record(err)
+		items, err := c.spaces(ctx, in.TeamID)
+		a.recordFor(c, err)
 		if err != nil {
 			return "", err
 		}
@@ -94,8 +100,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		return clipText(b.String(), 90000), nil
 	case "clickup_lists":
-		items, err := a.client.lists(ctx, in.SpaceID)
-		a.record(err)
+		items, err := c.lists(ctx, in.SpaceID)
+		a.recordFor(c, err)
 		if err != nil {
 			return "", err
 		}
@@ -107,13 +113,13 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		return clipText(b.String(), 90000), nil
 	case "clickup_tasks":
-		me, err := a.client.user(ctx)
+		me, err := c.user(ctx)
 		if err != nil {
-			a.record(err)
+			a.recordFor(c, err)
 			return "", err
 		}
-		page, err := a.client.tasks(ctx, in.TeamID, me.ID, in.Page)
-		a.record(err)
+		page, err := c.tasks(ctx, in.TeamID, me.ID, in.Page)
+		a.recordFor(c, err)
 		if err != nil {
 			return "", err
 		}
@@ -130,8 +136,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		return clipText(b.String(), 90000), nil
 	case "clickup_task":
-		item, err := a.client.task(ctx, in.TaskID)
-		a.record(err)
+		item, err := c.task(ctx, in.TaskID)
+		a.recordFor(c, err)
 		if err != nil {
 			return "", err
 		}

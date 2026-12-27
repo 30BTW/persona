@@ -32,7 +32,7 @@ func validText(value string, limit int, multiline bool) error {
 		return errors.New("task text exceeds the extension limit")
 	}
 	for _, r := range value {
-		if r == 0 || unicode.IsControl(r) && (!multiline || r != '\n' && r != '\t') {
+		if isUnsafeDisplayRune(r) || unicode.IsControl(r) && (!multiline || r != '\n' && r != '\t') {
 			return errors.New("task text contains unsupported control characters")
 		}
 	}
@@ -90,6 +90,7 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 }
 
 func (a *app) doAction(ctx context.Context, requestID, name string, raw json.RawMessage) (map[string]any, error) {
+	c, hub, store := a.snapshot()
 	var fn func() (string, error)
 	var keyArgs any
 	switch name {
@@ -102,11 +103,11 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 			return nil, err
 		}
 		keyArgs = in
-		me, err := a.client.user(ctx)
+		me, err := c.user(ctx)
 		if err != nil {
 			return nil, err
 		}
-		list, err := a.client.list(ctx, in.ListID)
+		list, err := c.list(ctx, in.ListID)
 		if err != nil {
 			return nil, err
 		}
@@ -114,7 +115,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 			return nil, errors.New("cannot create a task in an archived ClickUp list")
 		}
 		fn = func() (string, error) {
-			item, err := a.client.createTask(ctx, in.ListID, me.ID, in.Name, in.Description)
+			item, err := c.createTask(ctx, in.ListID, me.ID, in.Name, in.Description)
 			if err != nil {
 				return "", err
 			}
@@ -130,7 +131,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		}
 		keyArgs = in
 		fn = func() (string, error) {
-			if _, err := a.client.updateStatus(ctx, in.TaskID, in.Status); err != nil {
+			if _, err := c.updateStatus(ctx, in.TaskID, in.Status); err != nil {
 				return "", err
 			}
 			return "Updated ClickUp task " + in.TaskID + " to status " + in.Status, nil
@@ -139,13 +140,13 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		return nil, fmt.Errorf("unknown action %q", name)
 	}
 	keyData, _ := json.Marshal(keyArgs)
-	text, err := a.receipts.commit(requestID, name+":"+string(keyData), fn)
+	text, err := store.commitContext(ctx, requestID, name+":"+string(keyData), fn)
 	if err != nil {
 		return nil, err
 	}
-	a.record(nil)
-	if a.hub != nil {
-		_ = a.hub.Invalidate(pageUI)
+	a.recordFor(c, nil)
+	if hub != nil {
+		_ = hub.Invalidate(pageUI)
 	}
 	return map[string]any{"text": text}, nil
 }
