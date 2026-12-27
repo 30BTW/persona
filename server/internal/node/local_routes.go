@@ -321,14 +321,19 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 				break
 			}
 			if session == "" && !assistant {
-				if req.CodexThreadID != "" {
-					session = n.taskCodexCaller(req.CodexThreadID)
-				} else {
-					session = n.paneCaller(req.Pane) // an agent's: the hub tells a task leader's tools from any other's by it
+				line := n.peerLineage(c)
+				var inT3 bool
+				if len(line) > 0 {
+					session, inT3 = n.t3codeCodexCaller(line, parentPID, req)
 				}
-				if session == "" {
-					if pid, err := peerPID(c); err == nil {
-						session = n.a2aAgentCallerCtx(ctx, pid, parentPID, req, "")
+				if !inT3 {
+					if req.CodexThreadID != "" {
+						session = n.taskCodexCaller(req.CodexThreadID)
+					} else {
+						session = n.paneCaller(req.Pane) // an agent's: the hub tells a task leader's tools from any other's by it
+					}
+					if session == "" && len(line) > 0 {
+						session = n.a2aAgentCallerCtx(ctx, line[0], parentPID, req, "")
 					}
 				}
 			}
@@ -459,10 +464,14 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 				if session == "" && !assistant && req.CodexThreadID != "" && slices.Contains(callerTools, req.Name) {
 					sid = n.taskCodexCaller(req.CodexThreadID)
 				}
-				if sid == "" && !assistant && slices.Contains(callerTools, req.Name) && c != nil {
-					if pid, err := peerPID(c); err == nil {
-						if rtSID, inRuntime := n.runtimeAgentCaller(lineage(pid, parentPID), req, session); inRuntime {
-							sid = rtSID
+				if !assistant && slices.Contains(callerTools, req.Name) {
+					if line := n.peerLineage(c); len(line) > 0 {
+						if t3, inT3 := n.t3codeCodexCaller(line, parentPID, req); inT3 {
+							sid = t3
+						} else if sid == "" {
+							if rtSID, inRuntime := n.runtimeAgentCaller(line, req, session); inRuntime {
+								sid = rtSID
+							}
 						}
 					}
 				}

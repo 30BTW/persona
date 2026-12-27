@@ -214,6 +214,21 @@ func GlobalFlagTakesValue(flag string) bool {
 	return false
 }
 
+// IsAppServerProcess reports whether argv/executable identifies a Codex app-server process
+// (including direct codex binaries, node/bun codex.js shims, and custom codex-* executables).
+func IsAppServerProcess(args []string, exe string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	if _, rest, _, ok := Command(args); ok {
+		return AppServerIndex(rest) >= 0
+	}
+	if exe != "" && IsCodexExecutablePath(exe) {
+		return AppServerIndex(args[1:]) >= 0
+	}
+	return false
+}
+
 // AppServerIndex returns the index of the "app-server" subcommand in rest, skipping
 // Codex global flags and stopping at "--" or any other subcommand.
 func AppServerIndex(rest []string) int {
