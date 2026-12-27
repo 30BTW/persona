@@ -422,6 +422,39 @@ func (s *Service) closeLiveRun(ctx context.Context, id string) error {
 	return errors.Join(errs...)
 }
 
+// Transcribing reports whether recording id has a live job.
+func (s *Service) Transcribing(id string) bool {
+	s.liveMu.Lock()
+	defer s.liveMu.Unlock()
+	return s.liveRuns[id] != nil
+}
+
+// DropLiveTranscription closes the live job of a recording that is gone, also
+// one that was just being opened or is saying its last sentences: there is
+// nothing left to write them to.
+func (s *Service) DropLiveTranscription(id string) {
+	drop := func() {
+		s.liveMu.Lock()
+		lt := s.liveRuns[id]
+		s.liveMu.Unlock()
+		if lt != nil {
+			_ = lt.Close()
+		}
+	}
+	drop()
+	unlock := s.lockRecording("transcribe:" + id)
+	defer unlock()
+	drop()
+	s.liveMu.Lock()
+	if lt := s.liveRuns[id]; lt != nil && lt.doneClosed() {
+		delete(s.liveRuns, id)
+	}
+	s.liveMu.Unlock()
+	s.markMu.Lock()
+	delete(s.liveMarks, id)
+	s.markMu.Unlock()
+}
+
 // end sends the end frame, once, and waits until the job said its last sentences
 // (it answers done and the read pump exits), at most wait.
 func (lt *LiveTranscriber) end(ctx context.Context, wait time.Duration) {

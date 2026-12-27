@@ -35,13 +35,28 @@ func (s *Service) WriteHubTranscriptFinal(ctx context.Context, id, timing string
 	})
 }
 
-// SaveHubReplay persists how far the final pass got. The transcript shown does
-// not change, so neither does its revision.
+// SaveHubReplay persists how far the final pass got; the failed tries stay
+// counted. The transcript shown does not change, so neither does its revision.
 func (s *Service) SaveHubReplay(ctx context.Context, id string, replay HubReplay) error {
+	return s.updateHubReplay(ctx, id, func(r *HubReplay) { r.Done, r.Windows = replay.Done, replay.Windows })
+}
+
+// SaveHubFailures persists that failed tries of the final pass failed, also
+// before the pass finished a window.
+func (s *Service) SaveHubFailures(ctx context.Context, id string, failed int) error {
+	return s.updateHubReplay(ctx, id, func(r *HubReplay) { r.Failed = max(r.Failed, failed) })
+}
+
+func (s *Service) updateHubReplay(ctx context.Context, id string, change func(*HubReplay)) error {
 	_, err := s.updateHubTranscript(ctx, id, func(cur HubTranscript) HubTranscript {
 		if cur.Pass == "" {
 			cur.Pass, cur.Segments = HubPassLive, []HubSegment{}
 		}
+		replay := HubReplay{Windows: []HubReplayWindow{}}
+		if cur.Replay != nil {
+			replay = *cur.Replay
+		}
+		change(&replay)
 		cur.Replay = &replay
 		return cur
 	})

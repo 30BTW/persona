@@ -384,7 +384,7 @@ func TestFinalPassWithoutSpeakersGoesWindowByWindow(t *testing.T) {
 		"speakers deleted": {host: &voiceHost{info: allSpeakers, ready: allSpeakers}, setup: func(d *finalDocs) { d.cleared = true }, want: windows},
 		"an all-day recording": {host: &voiceHost{info: allSpeakers, ready: allSpeakers},
 			setup: func(d *finalDocs) { d.meta.Kind = docwriter.KindDay }, want: windows},
-		"the last try":      {host: &voiceHost{info: allSpeakers, ready: allSpeakers}, setup: func(d *finalDocs) { d.tr.FinalTries = 2 }, want: windows},
+		"the last try":      {host: &voiceHost{info: allSpeakers, ready: allSpeakers}, setup: func(d *finalDocs) { d.tr.FinalTries, d.hub.Replay = 2, &docwriter.HubReplay{Failed: 2} }, want: windows},
 		"listed, not given": {host: &voiceHost{info: allSpeakers, ready: allSpeakers[:2]}, want: append([]float64{0}, windows...)},
 	} {
 		t.Run(name, func(t *testing.T) {

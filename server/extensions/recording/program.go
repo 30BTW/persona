@@ -72,6 +72,7 @@ func Program() ext.Program {
 						app.kickRoom(ev.ID)
 						checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hostEventWait)
 						app.checkPhoneStopped(checkCtx, ev.ID)
+						app.stopIfGone(checkCtx, ev.ID)
 						cancel()
 					}
 				}

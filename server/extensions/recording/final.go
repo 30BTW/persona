@@ -23,6 +23,9 @@ const (
 	finalReplayFramePCM = 64 << 10
 	finalReplyWait      = 5 * time.Minute // a replay job that answers nothing for this long is given up
 	finalShownStep      = 4 * time.Minute // of audio, about a minute of a replay: how often the apps are told the progress
+
+	finalStartWait = time.Minute     // after a start, the speech extension may take this long to answer
+	finalStartPoll = 5 * time.Second // and is asked this often meanwhile
 )
 
 type finalRetryConfig struct {
@@ -37,8 +40,9 @@ var defaultFinalRetries = finalRetryConfig{
 
 type finalStat struct {
 	running bool
+	cancel  context.CancelFunc // ends the pass running: its recording is gone
 	nextAt  time.Time
-	fails   int
+	owed    int // the failed tries, when that number could not be stored: no try starts before it is
 }
 
 // finalCoordinator schedules the final transcription pass of hub-transcribed
@@ -56,6 +60,8 @@ type finalCoordinator struct {
 	idle   chan struct{}
 	stats  map[string]*finalStat
 	retry  finalRetryConfig
+
+	startedAt time.Time // zero in a coordinator that was never started
 }
 
 func newFinalCoordinator(app *runtimeApp, ticks <-chan time.Time) *finalCoordinator {
@@ -79,6 +85,7 @@ func (f *finalCoordinator) start(ctx context.Context) {
 	if f == nil {
 		return
 	}
+	f.startedAt = time.Now()
 	f.kick()
 	go f.loop(ctx)
 }
@@ -112,11 +119,13 @@ func (f *finalCoordinator) run(ctx context.Context) {
 	if f.app == nil || f.app.store == nil || f.app.docs == nil {
 		return
 	}
+	f.stopGone(ctx)
 	ids, err := f.listIDs(ctx)
 	if err != nil {
 		return
 	}
 	now := time.Now()
+	speech := sync.OnceValue(func() bool { return f.speechAnswers(ctx, now) })
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return
@@ -148,19 +157,94 @@ func (f *finalCoordinator) run(ctx context.Context) {
 		}
 		busy := st.running || now.Before(st.nextAt)
 		f.mu.Unlock()
-		if busy || f.awaitsAudio(ctx, id, state, now) {
+		if busy || f.awaitsAudio(ctx, id, state, now) || !speech() {
 			continue
 		}
 		// A pass takes a quarter of its audio's length: each runs on its own, so a long one holds up no other.
 		f.mu.Lock()
-		st.running = true
+		passCtx, cancel := context.WithCancel(ctx)
+		st.running, st.cancel = true, cancel
 		f.active++ // run's own count keeps it above zero until here
 		f.mu.Unlock()
 		go func() {
 			defer f.finish()
 			defer f.markRunning(id, false)
-			f.runPass(ctx, id)
+			defer cancel()
+			f.runPass(passCtx, id)
 		}()
+	}
+}
+
+// speechAnswers is false while the speech extension, which starts beside this one, may still be starting. A try now
+// would only find it out of reach and wait a minute, so it is asked again in a moment, which costs nothing.
+func (f *finalCoordinator) speechAnswers(ctx context.Context, now time.Time) bool {
+	if f.app.transcribe == nil || now.Sub(f.startedAt) >= finalStartWait {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(ctx, finalInfoWait)
+	defer cancel()
+	if _, err := f.app.transcribe.Info(ctx); err == nil {
+		return true
+	}
+	time.AfterFunc(finalStartPoll, f.kick)
+	return false
+}
+
+// stopGone ends the passes whose recording was deleted or trimmed, for a change the host could not tell of.
+func (f *finalCoordinator) stopGone(ctx context.Context) {
+	f.mu.Lock()
+	var running []string
+	for id, st := range f.stats {
+		if st.running {
+			running = append(running, id)
+		}
+	}
+	f.mu.Unlock()
+	for _, id := range running {
+		f.app.stopIfGone(ctx, id)
+	}
+}
+
+// cancel ends recording id's running pass at once: its job is closed and gets no more audio. The try is no failed one.
+func (f *finalCoordinator) cancel(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if st := f.stats[id]; st != nil && st.running {
+		st.cancel()
+	}
+}
+
+func (f *finalCoordinator) isRunning(id string) bool {
+	if f == nil {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	st := f.stats[id]
+	return st != nil && st.running
+}
+
+// stopIfGone ends what still transcribes recording id, its final pass and its live job, once it was deleted or
+// trimmed: no more of its audio is sent.
+func (a *runtimeApp) stopIfGone(ctx context.Context, id string) {
+	live := a.capture != nil && a.capture.Transcribing(id)
+	if !live && !a.final.isRunning(id) {
+		return
+	}
+	state, err := a.recordingState(ctx, id)
+	var code string
+	switch {
+	case errors.Is(err, docwriter.ErrNotFound), docwriter.IsRecordingDeleted(err):
+		code = "recording_deleted"
+	case err == nil && state.Trimmed:
+		code = "transcript_expired"
+	default:
+		return
+	}
+	a.final.cancel(id)
+	if live {
+		a.capture.EndFeeds(id, code)
+		go a.capture.DropLiveTranscription(id)
 	}
 }
 
@@ -233,9 +317,9 @@ func (f *finalCoordinator) markRunning(id string, running bool) {
 	f.mu.Unlock()
 }
 
-// beginFinalTry marks the final pass as started (first try) or advances the
-// try counter on every retry, returning the refreshed transcription state (nil
-// when it could not be recorded). From the first try on the recording takes no
+// beginFinalTry marks the final pass as started (first try) and numbers the
+// try, returning the refreshed transcription state (nil when it could not be
+// recorded). From the first try on the recording takes no
 // more audio: the phone lock makes an upload either stored before that, and so
 // in the pass, or refused.
 func (f *finalCoordinator) beginFinalTry(ctx context.Context, id string) *docwriter.TranscriptionInfo {
@@ -252,8 +336,8 @@ func (f *finalCoordinator) beginFinalTry(ctx context.Context, id string) *docwri
 		if tr.State == "" || tr.State == "live" {
 			tr.State = "finishing"
 		}
-		// Every try counts, not only the first one: the retry schedule and
-		// the end of the pass depend on the attempt budget advancing.
+		// A number of its own for every try, whose speaker labels carry it. Whether it failed is counted when it did
+		// (failedTries): a restart in the middle of one is no failure.
 		tr.FinalTries++
 		return true, nil
 	})
@@ -265,25 +349,67 @@ func (f *finalCoordinator) beginFinalTry(ctx context.Context, id string) *docwri
 }
 
 func (f *finalCoordinator) runPass(ctx context.Context, id string) {
+	hub, failed, err := f.failedTries(ctx, id)
+	if err != nil {
+		return // a try might be one too many, and is paid for: looked at again on the next tick
+	}
 	t := f.beginFinalTry(ctx, id)
 	if t == nil || t.State == "final" || t.State == "failed" {
 		return
 	}
-	hub, err := f.app.readHubTranscript(ctx, id)
-	if err == nil && hub.Pass == docwriter.HubPassFinal {
+	if hub.Pass == docwriter.HubPassFinal {
 		f.finalize(ctx, id, t, nil) // stored before a crash, before the state: as it was
 		return
 	}
 	var result *capturelive.FinalResult
 	if f.app.capture != nil && f.app.transcribe != nil {
-		runner := f.newRunner(ctx, id, t)
+		runner := f.newRunner(ctx, id, t, failed)
 		result, err = f.app.capture.RunFinalPass(ctx, id, runner)
+		if errors.Is(err, errNoReplay) { // not a failure: the live text is final, after what was paid for before
+			f.finalize(ctx, id, t, result)
+			return
+		}
 		if err != nil {
-			f.retryOrFinalize(ctx, id, t, result, runner.unreachable(err), err)
+			f.retryOrFinalize(ctx, id, t, failed, result, runner.unreachable(err), err)
 			return
 		}
 	}
 	f.finalize(ctx, id, t, result)
+}
+
+// failedTries reads the hub's transcript of recording id with how many tries of its pass failed at the service, after
+// storing what an earlier look could not.
+func (f *finalCoordinator) failedTries(ctx context.Context, id string) (docwriter.HubTranscript, int, error) {
+	f.mu.Lock()
+	owed := 0
+	if st := f.stats[id]; st != nil {
+		owed = st.owed
+	}
+	f.mu.Unlock()
+	if owed > 0 {
+		if err := f.saveFailures(ctx, id, owed); err != nil {
+			return docwriter.HubTranscript{}, 0, err
+		}
+	}
+	hub, err := f.app.readHubTranscript(ctx, id)
+	if err != nil || hub.Replay == nil {
+		return hub, 0, err
+	}
+	return hub, hub.Replay.Failed, nil
+}
+
+// saveFailures stores that failed tries failed, or keeps that it is still to be stored.
+func (f *finalCoordinator) saveFailures(ctx context.Context, id string, failed int) error {
+	err := f.app.saveHubFailures(ctx, id, failed)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if st := f.stats[id]; st != nil {
+		st.owed = 0
+		if err != nil {
+			st.owed = failed
+		}
+	}
+	return err
 }
 
 func (f *finalCoordinator) refreshTranscription(ctx context.Context, id string) (*docwriter.TranscriptionInfo, error) {
@@ -294,13 +420,14 @@ func (f *finalCoordinator) refreshTranscription(ctx context.Context, id string) 
 	return st.Transcription, nil
 }
 
-// retryOrFinalize sets when a failed try is followed by the next one, and once
-// none is left ends the pass with result, what it has.
-func (f *finalCoordinator) retryOrFinalize(ctx context.Context, id string, t *docwriter.TranscriptionInfo,
+// retryOrFinalize sets when a failed try, after failed others, is followed by
+// the next one, and once none is left ends the pass with result, what it has.
+func (f *finalCoordinator) retryOrFinalize(ctx context.Context, id string, t *docwriter.TranscriptionInfo, failed int,
 	result *capturelive.FinalResult, unreachable bool, passErr error) {
-	if ctx.Err() != nil || errors.Is(passErr, capturelive.ErrQuiescing) {
-		return // cut off, not failed: resumed after the restart
+	if ctx.Err() != nil || errors.Is(passErr, capturelive.ErrQuiescing) || f.app.capture.Quiescing() {
+		return // cut off, not failed (a stopping hub stops the speech service too): resumed after the restart
 	}
+	waits, n := f.retry.normal, failed+1
 	if unreachable {
 		t.FinalUnreachable++
 		if err := f.app.updateTranscription(ctx, id, func(tr *docwriter.TranscriptionInfo) (bool, error) {
@@ -309,8 +436,11 @@ func (f *finalCoordinator) retryOrFinalize(ctx context.Context, id string, t *do
 		}); err != nil {
 			return
 		}
+		waits, n = f.retry.unreachable, t.FinalUnreachable
+	} else {
+		_ = f.saveFailures(ctx, id, n) // what is not stored now is before the next try
 	}
-	wait, again := f.retry.after(t, unreachable)
+	wait, again := retryAfter(waits, n)
 	if !again && result == nil {
 		wait, again = finalEveryDefault, true // the windows paid for could not be read: the pass must not end without them
 	}
@@ -321,18 +451,15 @@ func (f *finalCoordinator) retryOrFinalize(ctx context.Context, id string, t *do
 	f.mu.Lock()
 	if st := f.stats[id]; st != nil {
 		st.nextAt = time.Now().Add(wait)
+		time.AfterFunc(wait, f.kick) // the ticks alone could be a minute late
 	}
 	f.mu.Unlock()
 }
 
-// after is how long after a failed try the next one starts, false when none is
-// left. Tries that never reached the service cost nothing, so they are counted
-// apart, on a longer schedule.
-func (c finalRetryConfig) after(t *docwriter.TranscriptionInfo, unreachable bool) (time.Duration, bool) {
-	waits, n := c.normal, t.FinalTries-t.FinalUnreachable
-	if unreachable {
-		waits, n = c.unreachable, t.FinalUnreachable
-	}
+// retryAfter is how long after the n-th failed try the next one starts, false
+// when none is left. Tries that never reached the service cost nothing, so they
+// are counted apart, on a longer schedule.
+func retryAfter(waits []time.Duration, n int) (time.Duration, bool) {
 	if n < 1 || n > len(waits) {
 		return 0, false
 	}
@@ -501,6 +628,7 @@ type finalReplayRunner struct {
 	billed    bool // the service billed something in this try
 
 	try      int                 // the number of this try, from 1
+	noReplay bool                // no job is opened: the service says it has no replay, or failed as often as it may
 	speakers bool                // this try asks for speaker labels
 	language string              // a hint
 	glossary []string            // spellings
@@ -518,6 +646,7 @@ var (
 	errReplaySilent = errors.New("transcription replay: the job stopped answering")
 	errReplayShort  = errors.New("transcription replay: the job ended before its audio")
 	errNoSpeakers   = errors.New("transcription replay: the job tells no speakers apart")
+	errNoReplay     = errors.New("transcription replay: the service has none")
 )
 
 // replayError is a replay job's fatal error code.
@@ -525,12 +654,21 @@ type replayError struct{ code string }
 
 func (e replayError) Error() string { return "transcription replay: " + e.code }
 
-// newRunner is the runner of the try t counts for recording id.
-func (f *finalCoordinator) newRunner(ctx context.Context, id string, t *docwriter.TranscriptionInfo) *finalReplayRunner {
+// newRunner is the runner of the try t counts for recording id, after failed tries that failed.
+func (f *finalCoordinator) newRunner(ctx context.Context, id string, t *docwriter.TranscriptionInfo, failed int) *finalReplayRunner {
 	r := &finalReplayRunner{app: f.app, client: f.app.transcribe, replyWait: finalReplyWait, try: t.FinalTries, shown: t.FinalDone}
+	if failed > len(f.retry.normal) { // the last try is over, only its end could not be stored
+		r.noReplay = true
+		return r
+	}
 	r.language, r.glossary = f.app.liveHints(ctx, id)
 	r.record, _ = f.app.transcriptOfRecord(ctx, id) // without it the service checks nothing, as with a phone that wrote nothing
-	r.speakers = f.asksSpeakers(ctx, id, t)
+	infoCtx, cancel := context.WithTimeout(ctx, finalInfoWait)
+	defer cancel()
+	if info, err := f.app.transcribe.Info(infoCtx); err == nil { // else the dial says why: out of reach is tried again
+		r.noReplay = !slices.Contains(info.Features, wire.TranscriptionReplay)
+		r.speakers = !r.noReplay && f.asksSpeakers(ctx, id, failed, info)
+	}
 	return r
 }
 
@@ -543,6 +681,9 @@ func (r *finalReplayRunner) unreachable(err error) bool {
 
 // RunAt returns the windows of pcm; when the job fails, those it closed before.
 func (r *finalReplayRunner) RunAt(ctx context.Context, id string, fromSamples int64, pcm []byte) ([]livealgo.FinalWindow, error) {
+	if r.noReplay {
+		return nil, errNoReplay
+	}
 	job := &replayJob{r: r, id: id, at: fromSamples, to: fromSamples + int64(len(pcm)/2)}
 	err := job.run(ctx, pcm, 0, nil)
 	return job.windows, err
@@ -692,4 +833,14 @@ func (a *runtimeApp) saveHubReplay(ctx context.Context, id string, replay docwri
 		return docwriter.ErrNotFound
 	}
 	return st.SaveHubReplay(ctx, id, replay)
+}
+
+func (a *runtimeApp) saveHubFailures(ctx context.Context, id string, failed int) error {
+	st, ok := a.docs.(interface {
+		SaveHubFailures(context.Context, string, int) error
+	})
+	if !ok {
+		return docwriter.ErrNotFound
+	}
+	return st.SaveHubFailures(ctx, id, failed)
 }

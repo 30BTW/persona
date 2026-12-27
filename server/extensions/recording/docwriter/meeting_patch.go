@@ -474,10 +474,13 @@ type hubTranscriptDoc struct {
 
 // hubReplay is how far a final pass that has not ended got: the sample it is
 // done to and the windows it finished. It sits beside the live transcript,
-// which stays the text shown until the final one replaces both.
+// which stays the text shown until the final one replaces both. The number of
+// tries that failed is here and not in meeting.json, of which the host stores
+// only the fields it knows.
 type hubReplay struct {
 	Done    int64             `json:"done"`
 	Windows []hubReplayWindow `json:"windows"`
+	Failed  int               `json:"failed,omitempty"` // tries that failed at the service, not those a restart cut off
 }
 
 // HubReplay is the exported alias of an unfinished final pass's progress.

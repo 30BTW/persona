@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/kbdoc"
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/extensions/recording/audioport"
+	"github.com/nwverse/persona/server/extensions/recording/docwriter"
 	"github.com/nwverse/persona/server/extensions/recording/kbport"
 	"github.com/nwverse/persona/server/extensions/recording/meetingroom"
 	"github.com/nwverse/persona/server/extensions/recording/sessionport"
@@ -231,6 +233,9 @@ func (h *captureHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rec.rev++
 		for _, p := range c.Docs {
 			rec.parts[p.Kind] = p.Content
+			if p.Kind == kbdoc.DocMeeting {
+				rec.parts[p.Kind] = coreMeeting(p.Content)
+			}
 		}
 		answer(kbdoc.CommitReceipt{DomainID: c.DomainID, Revision: rec.rev})
 	case "/aux/read", "/aux/write":
@@ -276,6 +281,38 @@ func (h *captureHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		refuse(http.StatusNotFound, kbdoc.CodeNotFound)
 	}
+}
+
+// coreMeeting is meeting.json as the core stores it: it decodes the document into recordingwire.Meeting, and a field
+// that type does not have is gone (kb.replaceMeetingLocked). TestTheCoreKeepsTheTranscriptionTheExtensionWrites, on the
+// server's side, holds the fields the extension writes against the real one.
+func coreMeeting(raw []byte) []byte {
+	keep := func(raw []byte, fields ...string) (map[string]json.RawMessage, bool) {
+		var doc map[string]json.RawMessage
+		if json.Unmarshal(raw, &doc) != nil || doc == nil {
+			return nil, false
+		}
+		maps.DeleteFunc(doc, func(field string, _ json.RawMessage) bool { return !slices.Contains(fields, field) })
+		return doc, true
+	}
+	doc, ok := keep(raw, "room", "private", "followup", "transcription", "handoffs", "speakers", "capture", "revs")
+	if !ok {
+		return raw
+	}
+	if tr, ok := keep(doc["transcription"], "mode", "state", "problem", "fallback", "timeline", "end", "complete_at", "final_from",
+		"final_at", "final_tries", "final_unreachable", "final_done", "gaps", "audio_gone_at", "release_audio", "usage_seconds"); ok {
+		doc["transcription"], _ = json.Marshal(tr)
+	}
+	raw, _ = json.Marshal(doc)
+	return raw
+}
+
+// asCoreKeeps is tr read back from the core.
+func asCoreKeeps(tr docwriter.TranscriptionInfo) docwriter.TranscriptionInfo {
+	raw, _ := json.Marshal(map[string]any{"transcription": tr})
+	var doc struct{ Transcription docwriter.TranscriptionInfo }
+	_ = json.Unmarshal(coreMeeting(raw), &doc)
+	return doc.Transcription
 }
 
 // doc is one stored document of recording id, decoded.

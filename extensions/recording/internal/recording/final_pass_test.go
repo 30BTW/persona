@@ -156,6 +156,9 @@ type finalDocs struct {
 	tr   docwriter.TranscriptionInfo
 	hub  docwriter.HubTranscript
 
+	failed          int  // the most tries that were stored as failed
+	unread, unsaved bool // the hub's transcript cannot be read, or its failed tries not be stored
+
 	capture json.RawMessage                       // meeting.json's capture block
 	record  []docwriter.Segment                   // the transcript of record
 	cleared bool                                  // the owner deleted the speakers
@@ -194,6 +197,7 @@ func (d *finalDocs) UpdateTranscription(_ context.Context, _ string, fn func(*do
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	_, err := fn(&d.tr)
+	d.tr = asCoreKeeps(d.tr)
 	return err
 }
 
@@ -201,6 +205,7 @@ func (d *finalDocs) FinishTranscription(_ context.Context, _ string, end func(*d
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	end(&d.tr)
+	d.tr = asCoreKeeps(d.tr)
 	return nil
 }
 
@@ -225,6 +230,9 @@ func (d *finalDocs) SetTranscriptionGaps(_ context.Context, _ string, gaps [][2]
 func (d *finalDocs) ReadHubTranscript(context.Context, string) (docwriter.HubTranscript, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.unread {
+		return docwriter.HubTranscript{}, docwriter.ErrReadOnly
+	}
 	return d.hub, nil
 }
 
@@ -238,7 +246,25 @@ func (d *finalDocs) WriteHubTranscriptFinal(_ context.Context, _, timing string,
 func (d *finalDocs) SaveHubReplay(_ context.Context, _ string, replay docwriter.HubReplay) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.hub.Replay != nil {
+		replay.Failed = d.hub.Replay.Failed
+	}
 	d.hub.Replay = &replay
+	return nil
+}
+
+func (d *finalDocs) SaveHubFailures(_ context.Context, _ string, failed int) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.unsaved {
+		return docwriter.ErrReadOnly
+	}
+	replay := docwriter.HubReplay{Windows: []docwriter.HubReplayWindow{}}
+	if d.hub.Replay != nil {
+		replay = *d.hub.Replay
+	}
+	replay.Failed = max(replay.Failed, failed)
+	d.hub.Replay, d.failed = &replay, replay.Failed
 	return nil
 }
 

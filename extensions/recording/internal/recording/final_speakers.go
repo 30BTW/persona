@@ -32,22 +32,19 @@ const (
 	finalStreamAhead = 10 * livealgo.AudioRate
 )
 
-// asksSpeakers says whether the try t counts asks for speaker labels: the
+// asksSpeakers says whether the try after failed failed ones asks for speaker labels: the
 // service gives them with exact times, the recording is a meeting whose speakers
 // the owner did not delete, and it is not the last try, which asks for the text
 // alone. A service that does not say it can is not asked.
-func (f *finalCoordinator) asksSpeakers(ctx context.Context, id string, t *docwriter.TranscriptionInfo) bool {
-	if t.FinalTries-t.FinalUnreachable > len(f.retry.normal) {
+func (f *finalCoordinator) asksSpeakers(ctx context.Context, id string, failed int, info wire.TranscriptionInfo) bool {
+	if failed >= len(f.retry.normal) {
 		return false
 	}
 	state, err := f.app.recordingState(ctx, id)
 	if err != nil || !state.SpeakerSupported || state.SpeakersCleared || state.Meta.Kind == docwriter.KindDay {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(ctx, finalInfoWait)
-	defer cancel()
-	info, err := f.app.transcribe.Info(ctx)
-	return err == nil && slices.Contains(info.Features, wire.TranscriptionSpeakers) &&
+	return slices.Contains(info.Features, wire.TranscriptionSpeakers) &&
 		slices.Contains(info.Features, wire.TranscriptionExactTimes)
 }
 
