@@ -35,6 +35,17 @@ The program is `<skill dir>/bin/office` (`bin/office.exe` on Windows; write the 
 
 Without `-o` the output goes next to the input. After writing it prints JSON with `file` (the absolute path), `bytes` and `check`. It never writes over its input, `-o` can only name a file of the same kind, and a failed write leaves the earlier file as it was. Exit codes: 0 success, 1 failure (one line on stderr), 2 bad usage. What the Markdown, JSON and CSV may contain is in `SKILL.md`.
 
+## Hidden Excel sheets
+
+Before sharing a workbook, run `office check report.xlsx`. From Office 1.2.0, entries in `sheets`
+include `"visibility": "hidden"` or `"visibility": "veryHidden"` when a sheet is hidden.
+Both kinds still travel with the file. A very hidden sheet also stays out of Excel's Unhide dialog.
+
+The check leaves the workbook unchanged. Its JSON still includes sheet names, first rows and
+saved error summaries, so review the report itself before forwarding it. Visible sheets omit
+`visibility`, as do unrecognized states and older tools. This check cannot establish that a file
+is safe to share.
+
 ## Saved Excel errors
 
 In Office 1.1.0, `office xlsx` reports saved errors in `check.sheets`. Running `office check` on the workbook

@@ -52,6 +52,39 @@ func TestXlsxSavedErrorsOnWriteAndCheck(t *testing.T) {
 	}
 }
 
+func TestXlsxHiddenSheetsKeepSavedErrors(t *testing.T) {
+	// Visibility belongs to the workbook entry, even if several entries
+	// reference the same worksheet part.
+	part := `<worksheet ` + spreadMLNS + `><sheetData><row><c t="e"><v>#REF!</v></c></row></sheetData></worksheet>`
+	entries := repeatedTargetXlsx(6, "worksheets/data.xml", part)
+	entries["xl/workbook.xml"] = `<workbook ` + spreadMLNS + ` xmlns:x="urn:other"
+ xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>
+  <sheet name="Summary" r:id="rId1"/>
+  <sheet name="Data" r:id="rId2" state="hidden" x:state="visible"/>
+  <sheet name="Charts" r:id="rId3" state="visible"/>
+  <sheet name="Draft" r:id="rId4" x:state="visible" state="veryHidden"/>
+  <sheet name="Notes" r:id="rId5" x:state="hidden"/>
+  <sheet name="Other" r:id="rId6" state="unknown"/>
+ </sheets></workbook>`
+	sheets := check(t, makeZip(t, entries), ".xlsx")["sheets"].([]any)
+	want := []struct{ name, visibility string }{
+		{"Summary", ""}, {"Data", "hidden"}, {"Charts", ""},
+		{"Draft", "veryHidden"}, {"Notes", ""}, {"Other", ""},
+	}
+	if len(sheets) != len(want) {
+		t.Fatalf("got %d sheets, want %d", len(sheets), len(want))
+	}
+	for i, entry := range want {
+		sheet := sheets[i].(map[string]any)
+		if sheet["name"] != entry.name || sheet["error_count"] != 1.0 {
+			t.Errorf("sheet %d: want %q with one error, got %v", i+1, entry.name, sheet)
+		}
+		if got, ok := sheet["visibility"]; ok != (entry.visibility != "") || (ok && got != entry.visibility) {
+			t.Errorf("sheet %q: want visibility %q, got %v", entry.name, entry.visibility, sheet)
+		}
+	}
+}
+
 func TestXlsxSavedErrorsOnlyFromCellValues(t *testing.T) {
 	data := makeMinimalXlsx(t, `<row r="3" xmlns:x="urn:other">
   <c x:r="Z99" r="C3" t="e"><v>#REF!</v></c>

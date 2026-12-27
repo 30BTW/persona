@@ -35,6 +35,15 @@
 
 不写 `-o` 时输出放在输入文件旁边。写完打印 JSON：`file`（绝对路径）、`bytes` 和 `check`。它从不覆盖输入，`-o` 只能是同类文件，写失败时原来的文件保持不变。退出码：0 成功，1 失败（stderr 一行原因），2 用法错误。Markdown、JSON、CSV 能写什么见 `SKILL.md`。
 
+## 检查 Excel 隐藏工作表
+
+分享工作簿前可运行 `office check report.xlsx`。从 Office 1.2.0 开始，`sheets` 中的隐藏工作表会标有
+`"visibility": "hidden"` 或 `"visibility": "veryHidden"`。两种隐藏方式都会把数据保留在文件里。
+深度隐藏的工作表也不会出现在 Excel 的“取消隐藏”对话框中。
+
+检查不会改动工作簿。JSON 报告仍包含工作表名称、首行和已保存的错误摘要，转发报告前也请检查内容。
+可见工作表、无法识别的状态和旧版工具都会省略 `visibility`。仅靠这项检查无法判断文件能否安全分享。
+
 ## 检查 Excel 文件中已保存的错误
 
 从 Office 扩展 1.1.0 起，`office xlsx` 会在 `check.sheets` 中报告保存的错误。对工作簿运行 `office check`，也能在 `sheets` 里看到相同的信息。假设一张工作表只有 B2 出现除零错误，报告会多出以下字段。

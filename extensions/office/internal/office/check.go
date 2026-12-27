@@ -383,14 +383,18 @@ func checkXlsx(files map[string]*zip.File, g *checkGuard) (map[string]any, error
 			return nil, fmt.Errorf("sheet %q: %w", s.name, err)
 		}
 		info["name"] = s.name
+		if s.state == "hidden" || s.state == "veryHidden" {
+			info["visibility"] = s.state
+		}
 		out = append(out, info)
 	}
 	return map[string]any{"type": "xlsx", "sheets": out}, nil
 }
 
 type workbookSheetRef struct {
-	name string
-	id   string
+	name  string
+	id    string
+	state string
 }
 
 func readWorkbookSheets(files map[string]*zip.File, g *checkGuard) ([]workbookSheetRef, error) {
@@ -415,7 +419,11 @@ func readWorkbookSheets(files map[string]*zip.File, g *checkGuard) ([]workbookSh
 			case xmlDepth == 2 && t.Name.Local == "sheets":
 				inSheets = true
 			case inSheets && xmlDepth == 3 && t.Name.Local == "sheet":
-				sheets = append(sheets, workbookSheetRef{name: sheetAttr(t, "name"), id: relIDAttr(t)})
+				sheets = append(sheets, workbookSheetRef{
+					name:  sheetAttr(t, "name"),
+					id:    relIDAttr(t),
+					state: sheetAttr(t, "state"),
+				})
 				if len(sheets) > g.lim.sheets {
 					return nil, fmt.Errorf("xl/workbook.xml: %w: %d sheets exceeds the %d limit",
 						errCheckLimitExceeded, len(sheets), g.lim.sheets)
