@@ -722,14 +722,22 @@ test('Track 6: SidebarNavigation partial PUT, validation bounds, merge preservat
   assert.equal(merged.start, 'inbox');
   assert.equal(Object.hasOwn(merged, 'hidden'), false);
 
-  // arrangeHarmonyNavigationPages never hides settings and maps persona<->home, todo<->todos
+  // arrangeHarmonyNavigationPages requires explicit sidebar_enabled for built-in pages (including settings)
+  const arrangedDefault = sidebarNav.arrangeHarmonyNavigationPages(
+    ['inbox', 'todo', 'health', 'settings'],
+    { order: ['health', 'inbox'], shown: ['inbox'], hidden: ['health'] },
+    new Set()
+  );
+  assert.deepEqual(arrangedDefault.shownSpaces, []);
   const arranged = sidebarNav.arrangeHarmonyNavigationPages(
     ['inbox', 'todo', 'health', 'settings'],
     { order: ['health', 'inbox'], shown: [], hidden: ['health', 'settings'] },
-    new Set()
+    new Set(),
+    [],
+    ['inbox', 'todos', 'health', 'settings']
   );
-  assert.deepEqual(arranged.shownSpaces, ['todo', 'inbox', 'settings']);
-  assert.deepEqual(arranged.hiddenSpaces, ['health']);
+  assert.deepEqual(arranged.shownSpaces, ['todo', 'inbox']);
+  assert.deepEqual(arranged.hiddenSpaces, ['health', 'settings']);
 
   // ClientModel 403 rollback test
   const client403 = makeMockClient(async (_path, method) => {
@@ -786,14 +794,24 @@ test('Sidebar-only pushes leave the active page, route gates and modules availab
     model, wide: () => true, applications: { visible: true }, openSpace: key => opened.push(key)
   });
   model.isExternalReviewModuleAllowed = () => true;
-  model.event(JSON.stringify({ type: 'navigation', sidebar_omitted: ['inbox', 'todos', 'knowledge', 'settings'] }));
+  // Default-hidden built-in pages (including settings) stay out of sidebar/More lists while routes & modules stay available.
   for (const layout of ['drawer', 'wide', 'rail']) {
-    const entries = shell.arrangedSpaces(layout);
-    assert.ok(!entries.some(key => ['inbox', 'todo', 'knowledge'].includes(key)));
-    if (layout !== 'drawer') assert.ok(entries.includes('settings'));
+    assert.deepEqual(shell.arrangedSpaces(layout), []);
   }
   shell.spaces = shell.arrangedSpaces('drawer');
-  assert.deepEqual(shell.destinationKeys(), [...shell.spaces, 'review_center', 'settings']);
+  assert.deepEqual(shell.destinationKeys(), []);
+  model.event(JSON.stringify({
+    type: 'navigation',
+    sidebar_enabled: ['home', 'inbox', 'todos', 'knowledge', 'settings', 'review-center'],
+    sidebar_omitted: ['inbox', 'todos', 'knowledge', 'settings']
+  }));
+  for (const layout of ['drawer', 'wide', 'rail']) {
+    const entries = shell.arrangedSpaces(layout);
+    assert.ok(!entries.some(key => ['inbox', 'todo', 'knowledge', 'settings'].includes(key)));
+    assert.ok(entries.includes('overview'));
+  }
+  shell.spaces = shell.arrangedSpaces('drawer');
+  assert.deepEqual(shell.destinationKeys(), [...shell.spaces, 'review_center']);
   for (const section of [2, 5, 6]) {
     model.section = section;
     shell.hiddenPagesChanged();
@@ -806,39 +824,69 @@ test('Sidebar-only pushes leave the active page, route gates and modules availab
   assert.equal(model.larkModuleAllowed(), false);
   model.event(JSON.stringify({ type: 'navigation', sidebar_omitted: [] }));
   assert.ok(shell.arrangedSpaces('drawer').includes('knowledge'));
+  assert.ok(shell.arrangedSpaces('wide').includes('settings'));
+  assert.ok(shell.arrangedSpaces('rail').includes('settings'));
   model.applyNavigationConfig({ pages: { hidden: ['kb'] } });
   shell.hiddenPagesChanged();
   assert.deepEqual(opened, ['persona']);
 });
 
-test('sidebar recovery is a single authorized PATCH, never a page or start preference write', async () => {
+test('sidebar recovery and opt-in enable/disable are single authorized PATCHes, and reset writes empty visibility masks', async () => {
   const writes = [];
   const model = makeMockClient((path, method, body) => {
     writes.push({ path, method, body });
-    return { sidebar_omitted: body.op === 'restore_page' ? [] : ['kb'], pages: { hidden: ['kb'] }, start: 'home' };
+    if (method === 'PUT') return { sidebar_enabled: body.sidebar_enabled ?? [], sidebar_omitted: body.sidebar_omitted ?? [] };
+    if (body.op === 'enable_page') return { sidebar_enabled: [body.page], pages: { hidden: ['kb'] }, start: 'home' };
+    if (body.op === 'disable_page') return { sidebar_enabled: [], pages: { hidden: ['kb'] }, start: 'home' };
+    return { sidebar_omitted: body.op === 'restore_page' ? [] : [body.page], pages: { hidden: ['kb'] }, start: 'home' };
   });
   const pages = { order: ['kb', 'inbox'], shown: ['kb'], hidden: ['health'] };
-  model.applyNavigationConfig({ start: 'kb', pages, sidebar_omitted: ['knowledge', 'settings'] });
+  model.applyNavigationConfig({ start: 'kb', pages, sidebar_omitted: ['knowledge', 'settings'], sidebar_enabled: [] });
   assert.equal(await model.setSidebarOmitted('kb', false), false);
-  model.features.push('navigation_sidebar_visibility_v1');
-  for (const key of ['settings', '', 'bad page']) assert.equal(await model.setSidebarOmitted(key, true), false);
+  assert.equal(await model.setSidebarEnabled('kb', true), false);
+  model.features.push('navigation_sidebar_visibility_v1', 'navigation_sidebar_visibility_v2');
+  for (const key of ['', 'bad page']) {
+    assert.equal(await model.setSidebarOmitted(key, true), false);
+    assert.equal(await model.setSidebarEnabled(key, true), false);
+  }
   model.viewerRole = 'answer';
   assert.equal(await model.setSidebarOmitted('kb', false), false);
+  assert.equal(await model.setSidebarEnabled('kb', true), false);
   model.viewerRole = 'full';
   model.connected = false;
   assert.equal(await model.setSidebarOmitted('kb', false), false);
+  assert.equal(await model.setSidebarEnabled('kb', true), false);
   model.connected = true;
-  assert.equal(await model.setSidebarOmitted('knowledge', false), true);
+  // On v1 hubs, settings can be omitted/restored via omit_page/restore_page without any hardcoded lock.
+  model.features = ['navigation_sidebar_visibility_v1'];
+  assert.equal(await model.setSidebarOmitted('settings', false), true);
+  assert.equal(await model.setSidebarOmitted('settings', true), true);
+  assert.deepEqual(model.sidebarOmitted(), ['settings']);
+  // On v2 hubs, toggling built-in pages (including settings) routes through enable_page/disable_page and clears omission on enable.
+  model.features = ['navigation_sidebar_visibility_v1', 'navigation_sidebar_visibility_v2'];
+  assert.equal(await model.setSidebarOmitted('settings', false), true);
+  assert.deepEqual(model.sidebarEnabled(), ['settings']);
   assert.deepEqual(model.sidebarOmitted(), []);
-  assert.equal(await model.setSidebarOmitted('kb', true), true);
-  assert.deepEqual(model.sidebarOmitted(), ['kb']);
-  assert.deepEqual(writes, ['restore_page', 'omit_page'].map(op => ({
-    path: '/api/v1/navigation', method: 'PATCH', body: { op, page: 'kb' }
-  })));
+  assert.equal(await model.setSidebarOmitted('settings', true), true);
+  assert.deepEqual(model.sidebarEnabled(), []);
+  assert.equal(await model.setSidebarEnabled('knowledge', true), true);
+  assert.deepEqual(model.sidebarEnabled(), ['kb']);
+  assert.equal(await model.resetSidebarVisibility(), true);
+  assert.deepEqual(model.sidebarEnabled(), []);
+  assert.deepEqual(model.sidebarOmitted(), []);
+  assert.deepEqual(writes, [
+    { path: '/api/v1/navigation', method: 'PATCH', body: { op: 'restore_page', page: 'settings' } },
+    { path: '/api/v1/navigation', method: 'PATCH', body: { op: 'omit_page', page: 'settings' } },
+    { path: '/api/v1/navigation', method: 'PATCH', body: { op: 'enable_page', page: 'settings' } },
+    { path: '/api/v1/navigation', method: 'PATCH', body: { op: 'restore_page', page: 'settings' } },
+    { path: '/api/v1/navigation', method: 'PATCH', body: { op: 'disable_page', page: 'settings' } },
+    { path: '/api/v1/navigation', method: 'PATCH', body: { op: 'enable_page', page: 'kb' } },
+    { path: '/api/v1/navigation', method: 'PUT', body: { sidebar_enabled: [], sidebar_omitted: [] } }
+  ]);
   assert.deepEqual(JSON.parse(model.sidebarConfig).pages, pages);
   assert.equal(model.startPageKey, 'kb');
   await model.saveNavigationPatch({ start: 'inbox' });
-  assert.deepEqual(writes[2].body, { start: 'inbox' });
+  assert.deepEqual(writes[7].body, { start: 'inbox' });
 });
 
 test('sidebar PATCH keeps the latest push, rejects stale owners and exposes failed saves without replay', async () => {
@@ -866,24 +914,39 @@ test('sidebar PATCH keeps the latest push, rejects stale owners and exposes fail
   assert.deepEqual(model.sidebarOmitted(), ['todos']);
 });
 
-test('Navigation edits preserve the mask across assistant refresh, server replies and offline retries', async () => {
+test('Navigation edits preserve sidebar_omitted and sidebar_enabled across assistant refresh, server replies and offline retries', async () => {
   const writes = [];
   const model = makeMockClient((_path, _method, body) => {
     writes.push(body);
-    return { sidebar_omitted: ['schedules'] };
+    return { sidebar_omitted: ['schedules'], sidebar_enabled: ['token_usage', 'settings'] };
   });
-  model.applyNavigationConfig({ sidebar_omitted: ['knowledge', 'settings'], future: { compact: true } });
+  model.applyNavigationConfig({
+    sidebar_omitted: ['knowledge', 'settings'],
+    sidebar_enabled: ['home', 'knowledge'],
+    future: { compact: true }
+  });
   model.acceptSidebarConfig({ main: 'chat', leaders: ['chat'] });
   const pages = { order: ['kb'], shown: ['kb'], hidden: [] };
   assert.equal(await model.saveNavigationPatch({ pages }), true);
-  assert.deepEqual(writes[0], { pages, sidebar_omitted: ['kb'], future: { compact: true } });
+  assert.deepEqual(writes[0], {
+    pages,
+    sidebar_omitted: ['kb', 'settings'],
+    sidebar_enabled: ['home', 'kb'],
+    future: { compact: true }
+  });
   assert.deepEqual(JSON.parse(model.sidebarConfig).sidebar_omitted, ['routines']);
+  assert.deepEqual(JSON.parse(model.sidebarConfig).sidebar_enabled, ['machines', 'settings']);
   model.connected = false;
   await model.saveNavigationPatch({ start: 'kb' });
-  model.event(JSON.stringify({ type: 'navigation', start: 'inbox', sidebar_omitted: ['todos'] }));
+  model.event(JSON.stringify({ type: 'navigation', start: 'inbox', sidebar_omitted: ['todos'], sidebar_enabled: ['home', 'settings'] }));
   model.connected = true;
   await model.refreshNavigation(model.repository, model.connectionGeneration(), model.scope());
-  assert.deepEqual(writes[1], { start: 'kb', sidebar_omitted: ['todos'], future: { compact: true } });
+  assert.deepEqual(writes[1], {
+    start: 'kb',
+    sidebar_omitted: ['todos'],
+    sidebar_enabled: ['home', 'settings'],
+    future: { compact: true }
+  });
 });
 
 test('Track 7a: NativeFormSync hydrates todayTokens from ClientModel /usage/days, /metrics fallback, and today message replyUsage', async () => {

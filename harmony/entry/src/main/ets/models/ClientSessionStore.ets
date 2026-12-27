@@ -96,11 +96,15 @@ import { todayTokensFromMetrics, todayTokensFromUsageDays } from '../core/TokenU
 import { ARCHIVE_SEARCH_FEATURE, isShortArchivedSessionPrefix, runtimeSessionExactLookupPath } from '../core/AssistantSearch';
 import type { RuntimeSessionSearchItem } from '../core/AssistantSearch';
 import {
+  SIDEBAR_VISIBILITY_V1_FEATURE,
+  SIDEBAR_VISIBILITY_V2_FEATURE,
   arrangeHarmonyNavigationPages,
   buildNavigationPutPayload,
   emptySidebarPagesConfig,
+  isBuiltInSidebarPage,
   isValidNavigationPageKey,
   mergeNavigationRecord,
+  readSidebarEnabled,
   readSidebarOmitted,
   readSidebarPages,
   sharedSidebarPageKey
@@ -567,6 +571,7 @@ export class ClientSessionStore {
       if (Wire.has(assistant, navKey)) payload[navKey] = assistant[navKey];
     }
     if (Array.isArray(assistant['sidebar_omitted'])) payload['sidebar_omitted'] = readSidebarOmitted(assistant['sidebar_omitted']);
+    if (Array.isArray(assistant['sidebar_enabled'])) payload['sidebar_enabled'] = readSidebarEnabled(assistant['sidebar_enabled']);
     const config = JSON.stringify(payload);
     if (this.model.sidebarConfig !== config) this.model.sidebarConfig = config;
     if (Wire.has(payload, 'start') && typeof payload['start'] === 'string') {
@@ -615,17 +620,30 @@ export class ClientSessionStore {
   sidebarOmitted(): string[] {
     return readSidebarOmitted(Wire.parse(this.model.sidebarConfig)['sidebar_omitted']);
   }
+  sidebarEnabled(): string[] {
+    return readSidebarEnabled(Wire.parse(this.model.sidebarConfig)['sidebar_enabled']);
+  }
   supportsSidebarVisibility(): boolean {
-    return this.model.features.includes('navigation_sidebar_visibility_v1');
+    return this.model.features.includes(SIDEBAR_VISIBILITY_V1_FEATURE) || this.model.features.includes(SIDEBAR_VISIBILITY_V2_FEATURE);
+  }
+  supportsSidebarVisibilityV2(): boolean {
+    return this.model.features.includes(SIDEBAR_VISIBILITY_V2_FEATURE);
   }
   canEditSidebarVisibility(): boolean {
     return this.model.supportsSidebarVisibility() && this.model.connected && !this.model.demo && this.model.viewerRole === 'full' &&
       !this.model.navigationSaving && !this.model.sidebarVisibilitySaving && this.model.navigationSyncStatus !== 'readOnly';
   }
+  canEditSidebarVisibilityV2(): boolean {
+    return this.model.supportsSidebarVisibilityV2() && this.model.connected && !this.model.demo && this.model.viewerRole === 'full' &&
+      !this.model.navigationSaving && !this.model.sidebarVisibilitySaving && this.model.navigationSyncStatus !== 'readOnly';
+  }
   async setSidebarOmitted(key: string, omitted: boolean): Promise<boolean> {
     const page = sharedSidebarPageKey(key);
+    if (isBuiltInSidebarPage(page) && this.model.supportsSidebarVisibilityV2()) {
+      return await this.setSidebarEnabled(page, !omitted);
+    }
     const repo = this.repository;
-    if (!repo || !this.model.canEditSidebarVisibility() || !page || page === 'settings' || !isValidNavigationPageKey(page)) return false;
+    if (!repo || !this.model.canEditSidebarVisibility() || !page || !isValidNavigationPageKey(page)) return false;
     const previous = this.model.sidebarOmitted();
     if (previous.includes(page) === omitted) return false;
     const generation = this.model.connectionGeneration(), scope = this.model.scope();
@@ -661,10 +679,108 @@ export class ClientSessionStore {
       }
     }
   }
+  async setSidebarEnabled(key: string, enabled: boolean): Promise<boolean> {
+    const page = sharedSidebarPageKey(key);
+    const repo = this.repository;
+    if (!repo || !this.model.canEditSidebarVisibilityV2() || !page || !isValidNavigationPageKey(page)) return false;
+    const previousEnabled = this.model.sidebarEnabled();
+    const previousOmitted = this.model.sidebarOmitted();
+    const needsUnomit = enabled && previousOmitted.includes(page);
+    if (previousEnabled.includes(page) === enabled && !needsUnomit) return false;
+    const generation = this.model.connectionGeneration(), scope = this.model.scope();
+    const current = (): boolean => this.model.owns(generation, scope) && this.repository === repo;
+    this.model.sidebarVisibilitySaving = true;
+    this.model.sidebarVisibilityError = '';
+    this.navEditSequence++;
+    try {
+      const edit: Record<string, Object> = {};
+      edit['op'] = enabled ? 'enable_page' : 'disable_page';
+      edit['page'] = page;
+      const response = await repo.call('/api/v1/navigation', 'PATCH', edit);
+      if (!current()) return false;
+      if (!Array.isArray(response['sidebar_enabled'])) throw new Error('sidebar_enabled');
+      const change: Record<string, Object> = {};
+      change['sidebar_enabled'] = response['sidebar_enabled'];
+      if (needsUnomit) {
+        const restoreEdit: Record<string, Object> = {};
+        restoreEdit['op'] = 'restore_page';
+        restoreEdit['page'] = page;
+        const restoreResponse = await repo.call('/api/v1/navigation', 'PATCH', restoreEdit);
+        if (!current()) return false;
+        if (!Array.isArray(restoreResponse['sidebar_omitted'])) throw new Error('sidebar_omitted');
+        change['sidebar_omitted'] = restoreResponse['sidebar_omitted'];
+      }
+      const unchanged = (model: ClientModel): boolean =>
+        JSON.stringify(model.sidebarEnabled()) === JSON.stringify(previousEnabled) &&
+        (!needsUnomit || JSON.stringify(model.sidebarOmitted()) === JSON.stringify(previousOmitted));
+      if (unchanged(this.model)) this.model.applyNavigationConfig(change);
+      const parent = this.host.directoryParent();
+      if (parent && parent.scope() === scope && parent.profile.hubId === this.model.profile.hubId && unchanged(parent)) {
+        parent.applyNavigationConfig(change);
+      }
+      return true;
+    } catch (error) {
+      if (!current()) return false;
+      if (error instanceof HttpFailure && error.status === 403) this.model.navigationSyncStatus = 'readOnly';
+      this.model.sidebarVisibilityError = this.model.navigationSyncStatus === 'readOnly' ? 'navigation_read_only' : 'conversation_layout_unconfirmed';
+      return false;
+    } finally {
+      if (current()) {
+        this.navEditSequence++;
+        this.model.sidebarVisibilitySaving = false;
+      }
+    }
+  }
+  async resetSidebarVisibility(): Promise<boolean> {
+    const repo = this.repository;
+    if (!repo || !this.model.canEditSidebarVisibility()) return false;
+    const previousEnabled = this.model.sidebarEnabled();
+    const previousOmitted = this.model.sidebarOmitted();
+    const supportsV2 = this.model.supportsSidebarVisibilityV2();
+    const generation = this.model.connectionGeneration(), scope = this.model.scope();
+    const current = (): boolean => this.model.owns(generation, scope) && this.repository === repo;
+    this.model.sidebarVisibilitySaving = true;
+    this.model.sidebarVisibilityError = '';
+    this.navEditSequence++;
+    try {
+      const body: Record<string, Object> = {};
+      if (supportsV2) body['sidebar_enabled'] = [];
+      body['sidebar_omitted'] = [];
+      const response = await repo.call('/api/v1/navigation', 'PUT', body);
+      if (!current()) return false;
+      const change: Record<string, Object> = {};
+      if (supportsV2) {
+        if (!Array.isArray(response['sidebar_enabled'])) throw new Error('sidebar_enabled');
+        change['sidebar_enabled'] = response['sidebar_enabled'];
+      }
+      if (!Array.isArray(response['sidebar_omitted'])) throw new Error('sidebar_omitted');
+      change['sidebar_omitted'] = response['sidebar_omitted'];
+      const unchanged = (model: ClientModel): boolean =>
+        (!supportsV2 || JSON.stringify(model.sidebarEnabled()) === JSON.stringify(previousEnabled)) &&
+        JSON.stringify(model.sidebarOmitted()) === JSON.stringify(previousOmitted);
+      if (unchanged(this.model)) this.model.applyNavigationConfig(change);
+      const parent = this.host.directoryParent();
+      if (parent && parent.scope() === scope && parent.profile.hubId === this.model.profile.hubId && unchanged(parent)) {
+        parent.applyNavigationConfig(change);
+      }
+      return true;
+    } catch (error) {
+      if (!current()) return false;
+      if (error instanceof HttpFailure && error.status === 403) this.model.navigationSyncStatus = 'readOnly';
+      this.model.sidebarVisibilityError = this.model.navigationSyncStatus === 'readOnly' ? 'navigation_read_only' : 'conversation_layout_unconfirmed';
+      return false;
+    } finally {
+      if (current()) {
+        this.navEditSequence++;
+        this.model.sidebarVisibilitySaving = false;
+      }
+    }
+  }
   arrangedSidebarSpaces(available: string[]): string[] {
     const config = Wire.parse(this.model.sidebarConfig);
     return arrangeHarmonyNavigationPages(available, readSidebarPages(config['pages']),
-      parseHiddenHubPages(this.model.sidebarConfig), readSidebarOmitted(config['sidebar_omitted'])).shownSpaces;
+      parseHiddenHubPages(this.model.sidebarConfig), readSidebarOmitted(config['sidebar_omitted']),
+      readSidebarEnabled(config['sidebar_enabled'])).shownSpaces;
   }
   isDirectoryChildOf(parent: ClientModel): boolean {
     return this.host.directoryParent() === parent;
@@ -677,7 +793,9 @@ export class ClientSessionStore {
     try {
       payload = buildNavigationPutPayload({
         pages: nextPages,
-        start: options.start
+        start: options.start,
+        sidebar_omitted: options.sidebar_omitted,
+        sidebar_enabled: options.sidebar_enabled
       }, Wire.parse(this.model.sidebarConfig), this.model.supportsSidebarVisibility());
     } catch (error) {
       this.model.navigationError = error instanceof Error ? error.message : 'failed';

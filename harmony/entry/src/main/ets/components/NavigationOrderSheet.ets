@@ -69,7 +69,11 @@ export struct NavigationOrderSheet {
 
   private resetLayout(): void {
     Haptics.tap();
-    const patch: NavigationPatchOptions = { resetPages: true };
+    const patch: NavigationPatchOptions = {
+      resetPages: true,
+      sidebar_enabled: this.model.supportsSidebarVisibilityV2() ? [] : undefined,
+      sidebar_omitted: this.model.supportsSidebarVisibility() ? [] : undefined
+    };
     void this.model.saveNavigationPatch(patch);
   }
 

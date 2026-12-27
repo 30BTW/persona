@@ -2719,12 +2719,13 @@ test('the sidebar move button saves unavailable page slots within the navigation
     const pages = { order, shown: ['agents'], hidden: ['health'], more: false, assign: { [foreign]: 'u:1' },
       groups: [{ id: 'u:1', title: 'Work' }], future_page_field: { compact: false } };
     const model = createClient();
-    model.profile = new HubProfile('test-hub'); model.connected = true; model.features = ['navigation_sidebar_visibility_v1'];
+    model.profile = new HubProfile('test-hub'); model.connected = true;
+    model.features = ['navigation_sidebar_visibility_v1', 'navigation_sidebar_visibility_v2'];
     const writes = [];
     model.repository = new HubRepository({ hubId: model.profile.id, managerId: 'assistant' }, model.local, () => {}, 'assistant', {
       async request(path, method, body) { writes.push([path, method, JSON.parse(body)]); return body; }
     });
-    model.applyNavigationConfig({ pages, sidebar_omitted: ['agents'], start: 'kb' });
+    model.applyNavigationConfig({ pages, sidebar_omitted: ['agents'], sidebar_enabled: [...defaults], start: 'kb' });
     const editor = Object.assign(new SidebarLayoutSettings(), { model });
     const save = t.mock.method(model, 'saveNavigationPatch'); // call through and await the button handler's fire-and-forget save
     assert.deepEqual(editor.rows.pages.slice(0, 2), ['home', 'projects']);
@@ -2739,6 +2740,60 @@ test('the sidebar move button saves unavailable page slots within the navigation
     assert.deepEqual(writes, [['/api/v1/navigation', 'PUT', { pages: { ...pages, order: expected } }]]);
     assert.deepEqual(model.sidebarPagesConfig().order, expected);
     assert.deepEqual(model.sidebarOmitted(), ['agents']);
+    assert.deepEqual(model.sidebarEnabled(), [...defaults]);
+  });
+
+  await t.test('toggle and reset visibility for built-in pages (including settings) and extension pages', async () => {
+    const model = createClient();
+    model.profile = new HubProfile('test-hub'); model.connected = true;
+    model.features = ['navigation_sidebar_visibility_v1', 'navigation_sidebar_visibility_v2'];
+    const writes = [];
+    let currentEnabled = [];
+    let currentOmitted = ['p:notes/index'];
+    model.repository = new HubRepository({ hubId: model.profile.id, managerId: 'assistant' }, model.local, () => {}, 'assistant', {
+      async request(path, method, body) {
+        const parsed = JSON.parse(body);
+        writes.push([path, method, parsed]);
+        if (method === 'PATCH') {
+          if (parsed.op === 'enable_page') currentEnabled = [...new Set([...currentEnabled, parsed.page])];
+          else if (parsed.op === 'disable_page') currentEnabled = currentEnabled.filter(k => k !== parsed.page);
+          else if (parsed.op === 'omit_page') currentOmitted = [...new Set([...currentOmitted, parsed.page])];
+          else if (parsed.op === 'restore_page') currentOmitted = currentOmitted.filter(k => k !== parsed.page);
+          return JSON.stringify({ sidebar_enabled: currentEnabled, sidebar_omitted: currentOmitted });
+        }
+        currentEnabled = parsed.sidebar_enabled ?? currentEnabled;
+        currentOmitted = parsed.sidebar_omitted ?? currentOmitted;
+        return JSON.stringify({ sidebar_enabled: currentEnabled, sidebar_omitted: currentOmitted });
+      }
+    });
+    model.applyNavigationConfig({ pages: { order: [], shown: [], hidden: [] }, sidebar_omitted: ['p:notes/index'], sidebar_enabled: [] });
+    const editor = Object.assign(new SidebarLayoutSettings(), { model });
+    assert.deepEqual(editor.rows.pages, []);
+    assert.ok(editor.rows.omitted.includes('settings'));
+    assert.ok(editor.rows.omitted.includes('p:notes/index'));
+
+    // Toggle settings on via v2 enable_page PATCH
+    editor.toggleVisibility('settings', true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(model.sidebarEnabled(), ['settings']);
+    assert.deepEqual(editor.rows.pages, ['settings']);
+
+    // Toggle extension page back on via v1 restore_page PATCH
+    editor.toggleVisibility('p:notes/index', true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(model.sidebarOmitted(), []);
+
+    // Reset visibility writes PUT { sidebar_enabled: [], sidebar_omitted: [] }
+    editor.restore();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(model.sidebarEnabled(), []);
+    assert.deepEqual(model.sidebarOmitted(), []);
+    assert.deepEqual(editor.rows.pages, []);
+    assert.deepEqual(writes, [
+      ['/api/v1/navigation', 'PATCH', { op: 'enable_page', page: 'settings' }],
+      ['/api/v1/navigation', 'PATCH', { op: 'restore_page', page: 'p:notes/index' }],
+      ['/api/v1/navigation', 'PUT', { sidebar_enabled: [], sidebar_omitted: [] }]
+    ]);
   });
 });
 

@@ -18,7 +18,8 @@ test('both sidebar editors and the model sheet expose localized actions, selecti
   const arrows = component('LayoutMoveButtons');
   for (const entry of [settings, component('NavigationOrderSheet')]) assert.match(entry, /SidebarLayoutSettings\(\{/);
   assert.match(sidebar, /this\.pageList\(this\.rows\.omitted, true\)/);
-  assert.match(sidebar, /key === 'settings'[\s\S]+else if \(this\.model\.supportsSidebarVisibility\(\)/);
+  assert.match(sidebar, /this\.model\.supportsSidebarVisibility\(\) && this\.model\.viewerRole === 'full'/);
+  assert.match(sidebar, /\.id\('navigation\.visibility\.reset'\)/);
   assert.match(sidebar, /accessibilityText\(tr\(omitted \? 'navigation_restore_named' : 'navigation_hide_named'\)/);
   assert.match(arrows, /accessibilityText\(tr\(up \? 'navigation_move_up' : 'navigation_move_down'\)/);
   assert.match(settings, /accessibilitySelected\(\(this\.pendingStyle \?\? this\.modelStyle\?\.variant\) === variant\)/);

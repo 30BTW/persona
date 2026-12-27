@@ -1,4 +1,9 @@
-import { canonicalSidebarPageKey, moveSidebarPage, sidebarLayoutRows } from '../core/SidebarNavigation';
+import {
+  canonicalSidebarPageKey,
+  isBuiltInSidebarPage,
+  moveSidebarPage,
+  sidebarLayoutRows
+} from '../core/SidebarNavigation';
 import type { SidebarLayoutRows } from '../core/SidebarNavigation';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
@@ -32,12 +37,21 @@ export struct SidebarLayoutSettings {
   @Local private expanded: boolean = false;
 
   @Computed get rows(): SidebarLayoutRows {
-    return sidebarLayoutRows(this.model.sidebarPagesConfig(), this.model.sidebarOmitted());
+    return sidebarLayoutRows(this.model.sidebarPagesConfig(), this.model.sidebarOmitted(), this.model.sidebarEnabled());
   }
 
   private canMove(): boolean {
     return this.active && !this.model.sidebarVisibilitySaving && !this.model.navigationSaving &&
       this.model.viewerRole === 'full' && this.model.navigationSyncStatus !== 'readOnly';
+  }
+
+  private canToggleVisibility(key: string): boolean {
+    if (!this.active) return false;
+    return isBuiltInSidebarPage(key) ? this.model.canEditSidebarVisibilityV2() : this.model.canEditSidebarVisibility();
+  }
+
+  private hasVisibilityChanges(): boolean {
+    return this.model.sidebarEnabled().length > 0 || this.model.sidebarOmitted().length > 0;
   }
 
   private move(key: string, delta: -1 | 1): void {
@@ -46,6 +60,18 @@ export struct SidebarLayoutSettings {
     if (!pages) return;
     Haptics.selection();
     void this.model.saveNavigationPatch({ pages });
+  }
+
+  private toggleVisibility(key: string, show: boolean): void {
+    if (!this.canToggleVisibility(key)) return;
+    Haptics.selection();
+    void this.model.setSidebarOmitted(key, !show);
+  }
+
+  private restore(): void {
+    if (!this.active || !this.model.canEditSidebarVisibility()) return;
+    Haptics.tap();
+    void this.model.resetSidebarVisibility();
   }
 
   @Builder detail(key: string) {
@@ -68,14 +94,10 @@ export struct SidebarLayoutSettings {
                 canMoveUp: this.canMove() && index > 0, canMoveDown: this.canMove() && index + 1 < this.rows.pages.length,
                 onMove: (delta: -1 | 1) => this.move(key, delta) })
             }
-            if (key === 'settings') {
-              Text(tr('navigation_always_shown')).fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
-                .fontColor(Colors.secondary).flexShrink(1).id('navigation.page.locked.settings')
-            } else if (this.model.supportsSidebarVisibility() && this.model.viewerRole === 'full') {
+            if (this.model.supportsSidebarVisibility() && this.model.viewerRole === 'full') {
               Button(tr(omitted ? 'navigation_restore_entry' : 'navigation_hide_entry'))
                 .attributeModifier(ButtonStyles.quiet)
-                .enabled(this.active && this.model.canEditSidebarVisibility())
+                .enabled(this.canToggleVisibility(key))
                 .accessibilityText(tr(omitted ? 'navigation_restore_named' : 'navigation_hide_named').replace('{name}', sidebarPageTitle(key)))
                 .accessibilityDescription(tr('navigation_sidebar_scope'))
                 .onClick(() => { if (this.active) void this.model.setSidebarOmitted(key, !omitted); })
@@ -102,9 +124,24 @@ export struct SidebarLayoutSettings {
       } else {
         PersonaSectionLabel({ text: tr('navigation_pages_section') })
       }
-      if (!this.collapsible || this.expanded) this.pageList(this.rows.pages, false)
+      if (!this.collapsible || this.expanded) {
+        if (this.rows.pages.length > 0) this.pageList(this.rows.pages, false)
+        else this.detail('navigation_no_shown_entries')
+      }
       if (this.model.supportsSidebarVisibility() || this.rows.omitted.length > 0) {
-        PersonaSectionLabel({ text: tr('navigation_hidden_entries') })
+        Row() {
+          PersonaSectionLabel({ text: tr('navigation_hidden_entries') })
+          Blank().layoutWeight(1)
+          if (this.model.supportsSidebarVisibility() && this.model.viewerRole === 'full' && this.hasVisibilityChanges()) {
+            Button(tr('navigation_reset'))
+              .attributeModifier(ButtonStyles.quiet)
+              .enabled(this.active && this.model.canEditSidebarVisibility())
+              .accessibilityText(tr('navigation_reset'))
+              .accessibilityDescription(tr('navigation_sidebar_scope'))
+              .onClick(() => this.restore())
+              .id('navigation.visibility.reset')
+          }
+        }.width('100%').alignItems(VerticalAlign.Center)
         if (this.rows.omitted.length > 0) this.pageList(this.rows.omitted, true)
         else this.detail('navigation_no_hidden_entries')
         if (!this.model.supportsSidebarVisibility()) this.detail('conversation_layout_legacy')

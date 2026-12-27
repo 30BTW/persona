@@ -1761,7 +1761,7 @@ export class ClientConnectionController {
         }
       }
       else if (type === 'navigation') {
-        if (['sidebar_omitted', 'pages', 'start', 'overview', 'hidden', 'hidden_pages'].some((key: string): boolean => Wire.has(data, key))) {
+        if (['sidebar_enabled', 'sidebar_omitted', 'pages', 'start', 'overview', 'hidden', 'hidden_pages'].some((key: string): boolean => Wire.has(data, key))) {
           this.model.applyNavigationConfig(data, true);
         } else if (this.repository && !this.model.demo && !this.sessions.navPendingUpload && !this.model.navigationSaving) {
           this.model.refreshNavigation(this.repository, this.model.connectionGeneration(), this.model.scope()).catch((): void => {});

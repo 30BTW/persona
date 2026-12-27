@@ -94,12 +94,12 @@ export struct PhoneMoreOverlay {
     for (const key of this.spaces) {
       if (key && !out.includes(key)) out.push(key);
     }
-    if (this.model.isExternalReviewModuleAllowed() && !out.includes('review_center')) {
+    if (this.model.isExternalReviewModuleAllowed() && !out.includes('review_center') &&
+      this.model.arrangedSidebarSpaces(['review_center']).includes('review_center')) {
       const settingsIndex = out.indexOf('settings');
       if (settingsIndex >= 0) out.splice(settingsIndex, 0, 'review_center');
       else out.push('review_center');
     }
-    if (!out.includes('settings')) out.push('settings');
     return out;
   }
 

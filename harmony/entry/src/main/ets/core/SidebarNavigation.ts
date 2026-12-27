@@ -34,8 +34,12 @@ export interface HubNavigationRecord {
   readonly start?: string;
   readonly pages?: SidebarPagesConfig;
   readonly sidebar_omitted?: string[];
+  readonly sidebar_enabled?: string[];
   readonly overview?: Object[];
 }
+
+export const SIDEBAR_VISIBILITY_V1_FEATURE: string = 'navigation_sidebar_visibility_v1';
+export const SIDEBAR_VISIBILITY_V2_FEATURE: string = 'navigation_sidebar_visibility_v2';
 
 export const DEFAULT_HARMONY_SIDEBAR_KEYS: readonly string[] = [
   'home',
@@ -52,12 +56,22 @@ export const DEFAULT_HARMONY_SIDEBAR_KEYS: readonly string[] = [
   'settings'
 ];
 
-export const TOP_SIDEBAR_KEYS: ReadonlySet<string> = new Set<string>(['home', 'overview', 'inbox', 'todos']);
+/** Built-in pages that stay in the sidebar list by default once enabled. Empty since #44362: all built-in pages default to hidden until explicitly opted in via `sidebar_enabled`. */
+export const TOP_SIDEBAR_KEYS: ReadonlySet<string> = new Set<string>([]);
+
+export function isExtensionSidebarPage(key: string): boolean {
+  return key.startsWith('p:');
+}
+
+export function isBuiltInSidebarPage(key: string): boolean {
+  return !!key && !isExtensionSidebarPage(key);
+}
 
 /** Use the shared page IDs on the wire while accepting Harmony's older saved keys. */
 export function sharedSidebarPageKey(key: string): string {
   if (key === 'knowledge') return 'kb';
   if (key === 'schedules') return 'routines';
+  if (key === 'review_center') return 'review-center';
   return key;
 }
 
@@ -67,6 +81,7 @@ export function canonicalSidebarPageKey(spaceOrKey: string): string {
   if (k === 'persona') return 'persona';
   if (k === 'todo') return 'todos';
   if (k === 'machines' || k === 'resources' || k === 'devices' || k === 'token_usage') return 'machines';
+  if (k === 'review_center') return 'review-center';
   return sharedSidebarPageKey(k);
 }
 
@@ -78,6 +93,7 @@ export function harmonySpaceForPageKey(pageKey: string): string {
   if (k === 'machines' || k === 'resources' || k === 'devices' || k === 'token_usage') return 'resources';
   if (k === 'kb') return 'knowledge';
   if (k === 'routines') return 'schedules';
+  if (k === 'review-center') return 'review_center';
   return k;
 }
 
@@ -147,7 +163,27 @@ function cleanKeyList(raw: Object | undefined): string[] {
 }
 
 export function readSidebarOmitted(raw: Object | undefined): string[] {
-  return cleanKeyList(raw).filter((key: string) => key !== 'settings');
+  return cleanKeyList(raw);
+}
+
+export function readSidebarEnabled(raw: Object | undefined): string[] {
+  return cleanKeyList(raw);
+}
+
+export function isSidebarPageVisible(
+  key: string,
+  sidebarEnabled: readonly string[] = [],
+  sidebarOmitted: readonly string[] = []
+): boolean {
+  const canon = canonicalSidebarPageKey(key);
+  if (!canon) return false;
+  const omitted = new Set<string>(readSidebarOmitted(sidebarOmitted as Object).map(canonicalSidebarPageKey));
+  if (omitted.has(canon)) return false;
+  if (isBuiltInSidebarPage(canon)) {
+    const enabled = new Set<string>(readSidebarEnabled(sidebarEnabled as Object).map(canonicalSidebarPageKey));
+    return enabled.has(canon);
+  }
+  return true;
 }
 
 export interface SidebarLayoutRows {
@@ -155,12 +191,30 @@ export interface SidebarLayoutRows {
   omitted: string[];
 }
 
-export function sidebarLayoutRows(config: SidebarPagesConfig, mask: string[]): SidebarLayoutRows {
+export function sidebarLayoutRows(
+  config: SidebarPagesConfig,
+  mask: string[],
+  enabled: readonly string[] = []
+): SidebarLayoutRows {
   const omitted = readSidebarOmitted(mask);
-  const excluded = new Set(normalizeNavigationOrderList([...omitted, ...config.hidden]));
-  const pages = orderNavigationKeys(DEFAULT_HARMONY_SIDEBAR_KEYS, normalizeNavigationOrderList(config.order))
-    .filter((key: string) => key === 'settings' || !excluded.has(key));
-  return { pages, omitted };
+  const enabledKeys = readSidebarEnabled(enabled as Object);
+  const enabledSet = new Set(normalizeNavigationOrderList(enabledKeys));
+  const omittedSet = new Set(normalizeNavigationOrderList(omitted));
+  const hiddenSet = new Set(normalizeNavigationOrderList(config.hidden));
+  const orderedBuiltIns = orderNavigationKeys(DEFAULT_HARMONY_SIDEBAR_KEYS, normalizeNavigationOrderList(config.order));
+  const pages = orderedBuiltIns.filter((key: string) =>
+    enabledSet.has(key) && !omittedSet.has(key) && !hiddenSet.has(key)
+  );
+  const visibleSet = new Set(pages);
+  const hiddenRows: string[] = [];
+  for (const key of orderedBuiltIns) {
+    if (!visibleSet.has(key) && !hiddenRows.includes(key)) hiddenRows.push(key);
+  }
+  for (const key of omitted) {
+    const canon = canonicalSidebarPageKey(key);
+    if (canon && !visibleSet.has(canon) && !hiddenRows.includes(key)) hiddenRows.push(key);
+  }
+  return { pages, omitted: hiddenRows };
 }
 
 export function moveSidebarPage(config: SidebarPagesConfig, rows: SidebarLayoutRows, key: string,
@@ -321,15 +375,18 @@ export interface NavigationPatchOptions {
   readonly start?: string;
   readonly pages?: SidebarPagesConfig;
   readonly resetPages?: boolean;
+  readonly sidebar_omitted?: readonly string[];
+  readonly sidebar_enabled?: readonly string[];
 }
 
 function navigationPassthrough(record: Record<string, Object>): Record<string, Object> {
   const fields: Record<string, Object> = copyOtherFields(record, [
     'type', 'manager', 'machine_id', 'main', 'main_machine_id', 'leaders', 'conversations', 'background_supervisor', 'recent_task_chats',
     'pinned_conversations', 'conversation_pins_supported', 'conversation_pins_orthogonal',
-    'start', 'pages', 'overview', 'tabs', 'hidden', 'hidden_pages', 'sidebar_omitted'
+    'start', 'pages', 'overview', 'tabs', 'hidden', 'hidden_pages', 'sidebar_omitted', 'sidebar_enabled'
   ]) || {};
   if (Array.isArray(record['sidebar_omitted'])) fields['sidebar_omitted'] = readSidebarOmitted(record['sidebar_omitted']);
+  if (Array.isArray(record['sidebar_enabled'])) fields['sidebar_enabled'] = readSidebarEnabled(record['sidebar_enabled']);
   return fields;
 }
 
@@ -350,11 +407,28 @@ export function buildNavigationPutPayload(
     if (err) throw new Error(err);
     payload['pages'] = serializeSidebarPagesForWire(options.pages);
   }
+  if (options.sidebar_omitted !== undefined) {
+    if (options.sidebar_omitted.length > SIDEBAR_PAGES_MAX) throw new Error('navigation_too_many_pages');
+    for (const key of options.sidebar_omitted) {
+      if (!key || !isValidNavigationPageKey(key)) throw new Error('navigation_invalid_page_key');
+    }
+    payload['sidebar_omitted'] = readSidebarOmitted(options.sidebar_omitted as Object);
+  }
+  if (options.sidebar_enabled !== undefined) {
+    if (options.sidebar_enabled.length > SIDEBAR_PAGES_MAX) throw new Error('navigation_too_many_pages');
+    for (const key of options.sidebar_enabled) {
+      if (!key || !isValidNavigationPageKey(key)) throw new Error('navigation_invalid_page_key');
+    }
+    payload['sidebar_enabled'] = readSidebarEnabled(options.sidebar_enabled as Object);
+  }
   if (Object.keys(payload).length === 0) {
     throw new Error('navigation_empty_patch');
   }
   const fields = navigationPassthrough(current);
-  if (separateVisibility) delete fields['sidebar_omitted'];
+  if (separateVisibility) {
+    delete fields['sidebar_omitted'];
+    delete fields['sidebar_enabled'];
+  }
   return { ...fields, ...payload };
 }
 
@@ -498,15 +572,18 @@ export function isCanonicalPageHidden(
 }
 
 /**
- * Apply synced `SidebarPagesConfig` to Harmony's available space list, ensuring `'settings'`
- * stays reachable. Use shared page IDs for ordering and visibility, then resolve
- * them to the available native spaces.
+ * Apply synced `SidebarPagesConfig`, `sidebar_omitted`, and `sidebar_enabled` to Harmony's
+ * available space list under `navigation_sidebar_visibility_v2`:
+ * - Built-in pages (non-`p:`, including `settings`) are visible only when explicitly listed in
+ *   `sidebarEnabled` and not listed in `sidebarOmitted` (never inferred from legacy `pages.shown`).
+ * - Extension pages (`p:`) stay visible by default unless listed in `sidebarOmitted`.
  */
 export function arrangeHarmonyNavigationPages(
   availableSpaces: readonly string[],
   pages: SidebarPagesConfig | undefined,
   hiddenHubPages: ReadonlySet<string>,
-  sidebarOmitted: readonly string[] = []
+  sidebarOmitted: readonly string[] = [],
+  sidebarEnabled: readonly string[] = []
 ): ArrangedHarmonyPages {
   const defaultCanon: string[] = [];
   const seenDefault = new Set<string>();
@@ -518,9 +595,10 @@ export function arrangeHarmonyNavigationPages(
     }
   }
   const canonicalOrder = (pages?.order || []).map((k: string) => canonicalSidebarPageKey(k));
-  const omitted = new Set<string>(sidebarOmitted.map(canonicalSidebarPageKey));
+  const omitted = new Set<string>(readSidebarOmitted(sidebarOmitted as Object).map(canonicalSidebarPageKey));
+  const enabled = new Set<string>(readSidebarEnabled(sidebarEnabled as Object).map(canonicalSidebarPageKey));
   const orderedCanon = orderNavigationKeys(defaultCanon, canonicalOrder)
-    .filter((key: string) => key === 'settings' || !omitted.has(key));
+    .filter((key: string) => !omitted.has(key) && (!isBuiltInSidebarPage(key) || enabled.has(key)));
   const shownExplicit = new Set<string>((pages?.shown || []).map((k: string) => canonicalSidebarPageKey(k)));
   const hiddenExplicit = new Set<string>((pages?.hidden || []).map((k: string) => canonicalSidebarPageKey(k)));
   const hiddenHubCanon = new Set<string>();
@@ -537,10 +615,6 @@ export function arrangeHarmonyNavigationPages(
     const space = resolveAvailableHarmonySpace(canonKey, availableSpaces);
     if (!space || emittedSpaces.has(space)) continue;
     emittedSpaces.add(space);
-    if (space === 'settings') {
-      shownSpaces.push(space);
-      continue;
-    }
     const explicitlyHidden = hiddenExplicit.has(canonKey) || (!shownExplicit.has(canonKey) && hiddenHubCanon.has(canonKey));
     if (explicitlyHidden) {
       hiddenSpaces.push(space);
@@ -549,6 +623,77 @@ export function arrangeHarmonyNavigationPages(
     }
   }
   return { shownSpaces, hiddenSpaces, orderedCanonicalKeys: orderedCanon };
+}
+
+export interface SidebarCatalogPage {
+  readonly k: string;
+  readonly group?: { readonly id: string; readonly title: string };
+}
+
+export interface ArrangedSidebarCatalog {
+  readonly shown: string[];
+  readonly more: string[];
+  readonly visibleKeys: string[];
+}
+
+/**
+ * Shared cross-client sidebar visibility projection matching `spec/fixtures/navigation/sidebar-default-hidden.json`
+ * and `spec/fixtures/ui-placements/behavior.json` (`navigation_sidebar_visibility_v2`).
+ */
+export function arrangeSidebarCatalog(
+  catalog: readonly SidebarCatalogPage[],
+  record: {
+    readonly pages?: SidebarPagesConfig;
+    readonly sidebar_omitted?: readonly string[];
+    readonly sidebar_enabled?: readonly string[];
+  }
+): ArrangedSidebarCatalog {
+  const pages = record.pages ? readSidebarPages(record.pages as Object) : undefined;
+  const omitted = new Set<string>(readSidebarOmitted(record.sidebar_omitted as Object).map(canonicalSidebarPageKey));
+  const enabled = new Set<string>(readSidebarEnabled(record.sidebar_enabled as Object).map(canonicalSidebarPageKey));
+  const defaultKeys: string[] = [];
+  const byKey = new Map<string, SidebarCatalogPage>();
+  for (const entry of catalog) {
+    const key = canonicalSidebarPageKey(entry.k);
+    if (!key || byKey.has(key)) continue;
+    byKey.set(key, entry);
+    defaultKeys.push(key);
+  }
+  const orderedKeys = orderNavigationKeys(defaultKeys, normalizeNavigationOrderList(pages?.order || []));
+  const shownExplicit = new Set<string>(normalizeNavigationOrderList(pages?.shown || []));
+  const hiddenExplicit = new Set<string>(normalizeNavigationOrderList(pages?.hidden || []));
+  const removedGroups = new Set<string>(pages?.removed || []);
+  const activeGroupIds = new Set<string>(['']);
+  for (const g of pages?.groups || []) {
+    if (g.id === '' || g.id.startsWith('u:')) activeGroupIds.add(g.id);
+  }
+  for (const entry of catalog) {
+    if (entry.group && !removedGroups.has(entry.group.id)) activeGroupIds.add(entry.group.id);
+  }
+  const placed = (key: string): boolean => {
+    const moved = pages?.assign?.[key];
+    return moved !== undefined && activeGroupIds.has(moved);
+  };
+  let extensionListedCount = orderedKeys.filter((key: string) =>
+    isExtensionSidebarPage(key) && !hiddenExplicit.has(key) && (shownExplicit.has(key) || placed(key))
+  ).length;
+  const listed = new Set<string>();
+  for (const key of orderedKeys) {
+    if (hiddenExplicit.has(key)) continue;
+    const entry = byKey.get(key);
+    if (shownExplicit.has(key) || placed(key) || TOP_SIDEBAR_KEYS.has(key)) {
+      listed.add(key);
+    } else if (isExtensionSidebarPage(key) && entry?.group && activeGroupIds.has(entry.group.id) && extensionListedCount < 3) {
+      listed.add(key);
+      extensionListedCount++;
+    }
+  }
+  const visibleKeys = orderedKeys.filter((key: string) => !omitted.has(key) && (!isBuiltInSidebarPage(key) || enabled.has(key)));
+  return {
+    shown: visibleKeys.filter((key: string) => listed.has(key)),
+    more: visibleKeys.filter((key: string) => !listed.has(key)),
+    visibleKeys
+  };
 }
 
 export const DERIVED_SIDEBAR_TABS: readonly string[] = ['assistant', 'projects', 'sessions'];

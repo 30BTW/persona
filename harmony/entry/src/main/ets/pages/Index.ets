@@ -2131,7 +2131,7 @@ struct Index {
           }
         }, (kind: string) => kind)
         if (!this.wide()) this.drawerDivider()
-        if (this.wide()) this.spaceRow('settings')
+        if (this.wide() && this.model.arrangedSidebarSpaces(['settings']).includes('settings')) this.spaceRow('settings')
         this.sidebarChats(true)
         ListItem() {
           Row({ space: 16 }) {
@@ -2253,8 +2253,8 @@ struct Index {
         .accessibilityLevel('no')
       }.width('100%').layoutWeight(1)
       }
-      if (!this.wide()) {
-        Row({space:8}) {
+      Row({space:8}) {
+        if (!this.wide()) {
           Button({type:ButtonType.Capsule}) {
             Row({space:6}) {
               SymbolGlyph(Symbols.edit).fontSize('16vp').fontColor([Colors.onAction])
@@ -2267,15 +2267,15 @@ struct Index {
             }
           }.constraintSize({minHeight:this.drawerMetric(46)}).padding({left:24,right:24,top:8,bottom:8}).backgroundColor(Colors.action).accessibilityText(tr('phone_new_chat_title'))
             .onClick(() => { if (!this.drawerAcceptsTap()) return; this.spacesShown = false; if (this.model.section !== 0) this.changeSection(0); this.newConversation(); }).id('spaces.new')
-          Blank().layoutWeight(1)
-          PhoneIconButton({symbol:Symbols.gear,label:tr('settings'),identity:'spaces.settings',controlDiameter:this.drawerMetric(46),action:() => { if (this.drawerAcceptsTap()) this.openSpace('settings'); }})
-            .bindSheet($$this.routes.phoneSettingsShown, this.phoneSettings(), {height: this.phone.compactFormHeight(),showClose:false,dragBar:false,backgroundColor:Colors.sheetBackground,
-              onWillDismiss:(dismiss:DismissSheetAction) => {
-                if (dismiss.reason === DismissReason.PRESS_BACK && this.phoneSettingsPage) this.backPhoneSetting();
-                else dismiss.dismiss();
-              }})
-        }.width('100%').padding({left:20,right:20,top:12,bottom:6})
-      }
+        }
+        Blank().layoutWeight(1)
+        PhoneIconButton({symbol:Symbols.gear,label:tr('settings'),identity:'spaces.settings',controlDiameter:this.drawerMetric(this.wide() ? 40 : 46),action:() => { if (this.wide()) { this.spacesShown = false; this.openSpace('settings'); } else if (this.drawerAcceptsTap()) this.openSpace('settings'); }})
+          .bindSheet($$this.routes.phoneSettingsShown, this.phoneSettings(), {height: this.phone.compactFormHeight(),showClose:false,dragBar:false,backgroundColor:Colors.sheetBackground,
+            onWillDismiss:(dismiss:DismissSheetAction) => {
+              if (dismiss.reason === DismissReason.PRESS_BACK && this.phoneSettingsPage) this.backPhoneSetting();
+              else dismiss.dismiss();
+            }})
+      }.width('100%').padding(this.wide() ? {left:16,right:16,top:8,bottom:4} : {left:20,right:20,top:12,bottom:6})
     }.width('100%').height('100%').padding({bottom:this.spacesInset + 12}).backgroundColor(this.wide() ? Colors.surface : Colors.phoneDrawerSurface)
       .id('shell.spaces.content').onAreaChange(() => this.measureSpaces())
   }

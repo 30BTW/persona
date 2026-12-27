@@ -3,40 +3,59 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { isHubPageHidden, parseHiddenHubPages } from '../entry/src/main/ets/core/HubModules.ts';
 import {
+  DEFAULT_HARMONY_SIDEBAR_KEYS,
+  SIDEBAR_VISIBILITY_V2_FEATURE,
   arrangeHarmonyNavigationPages,
+  arrangeSidebarCatalog,
   buildNavigationPutPayload,
   harmonySpaceForPageKey,
   isCanonicalPageHidden,
+  isSidebarPageVisible,
   mergeNavigationRecord,
   moveSidebarPage,
+  readSidebarEnabled,
+  readSidebarOmitted,
   sidebarLayoutRows,
   readSidebarPages
 } from '../entry/src/main/ets/core/SidebarNavigation.ts';
 
 const fixture = JSON.parse(readFileSync(new URL('../../spec/fixtures/navigation/sidebar-page-aliases.json', import.meta.url), 'utf8'));
+const defaultHiddenFixture = JSON.parse(readFileSync(new URL('../../spec/fixtures/navigation/sidebar-default-hidden.json', import.meta.url), 'utf8'));
+const behaviorFixture = JSON.parse(readFileSync(new URL('../../spec/fixtures/ui-placements/behavior.json', import.meta.url), 'utf8'));
 const spaces = ['overview', 'knowledge', 'schedules', 'settings'];
+const allSpaceKeys = ['home', 'kb', 'routines', 'settings'];
 
-test('the sidebar editor recovers only omitted entries and moves around hidden and foreign slots', () => {
+test('the sidebar editor lists opted-in entries, exposes hidden entries including settings, and moves around hidden and foreign slots', () => {
   const pages = { order: ['home', 'p:notes/list', 'agents', 'projects'], shown: ['agents'], hidden: ['health'] };
-  const rows = sidebarLayoutRows(pages, ['agents', 'settings', 'knowledge', 'p:notes/edit', 'future-page']);
-  assert.deepEqual(rows.omitted, ['agents', 'kb', 'p:notes/edit', 'future-page']);
-  assert.deepEqual(rows.pages.slice(0, 2), ['home', 'projects']);
-  assert.ok(rows.pages.includes('settings'));
-  assert.ok(!rows.pages.includes('kb'));
-  assert.ok(!rows.pages.includes('health'));
+  const enabled = ['home', 'projects', 'agents', 'kb', 'health'];
+  const rows = sidebarLayoutRows(pages, ['agents', 'settings', 'knowledge', 'p:notes/edit', 'future-page'], enabled);
+  assert.deepEqual(rows.pages, ['home', 'projects']);
+  assert.ok(rows.omitted.includes('settings'));
+  assert.ok(rows.omitted.includes('agents'));
+  assert.ok(rows.omitted.includes('kb'));
+  assert.ok(rows.omitted.includes('health'));
+  assert.ok(rows.omitted.includes('p:notes/edit'));
+  assert.ok(rows.omitted.includes('future-page'));
   assert.equal(moveSidebarPage(pages, rows, 'home', -1), undefined);
   assert.equal(moveSidebarPage(pages, rows, 'agents', 1), undefined);
   const moved = moveSidebarPage(pages, rows, 'home', 1);
   assert.deepEqual(moved.order.slice(0, 4), ['projects', 'p:notes/list', 'agents', 'home']);
   assert.deepEqual(moved.hidden, ['health']);
   assert.deepEqual(moved.shown, ['agents']);
-  assert.deepEqual(moveSidebarPage(moved, sidebarLayoutRows(moved, rows.omitted), 'home', -1).order.slice(0, 4), pages.order);
+  assert.deepEqual(moveSidebarPage(moved, sidebarLayoutRows(moved, ['agents', 'settings', 'knowledge', 'p:notes/edit', 'future-page'], enabled), 'home', -1).order.slice(0, 4), pages.order);
+
+  // Fresh account (no sidebar_enabled): all built-in sidebar entries default to hidden (including settings).
+  const freshRows = sidebarLayoutRows({ order: [], shown: [], hidden: [] }, [], []);
+  assert.deepEqual(freshRows.pages, []);
+  assert.deepEqual(freshRows.omitted, [...DEFAULT_HARMONY_SIDEBAR_KEYS]);
 });
 
-test('Web hides Knowledge and Schedules in the Harmony drawer using shared page IDs', () => {
+test('Web hides Knowledge and Schedules in the Harmony drawer using shared page IDs when opted in', () => {
   const pages = { order: [], shown: [], hidden: ['kb', 'routines'] };
-  assert.deepEqual(arrangeHarmonyNavigationPages(spaces, pages, new Set()).shownSpaces, ['overview', 'settings']);
-  assert.deepEqual(arrangeHarmonyNavigationPages(spaces, pages, new Set()).hiddenSpaces, ['knowledge', 'schedules']);
+  assert.deepEqual(arrangeHarmonyNavigationPages(spaces, pages, new Set(), [], allSpaceKeys).shownSpaces, ['overview', 'settings']);
+  assert.deepEqual(arrangeHarmonyNavigationPages(spaces, pages, new Set(), [], allSpaceKeys).hiddenSpaces, ['knowledge', 'schedules']);
+  // Without sidebar_enabled, all built-in pages (including settings) stay hidden even on upgraded accounts.
+  assert.deepEqual(arrangeHarmonyNavigationPages(spaces, pages, new Set()).shownSpaces, []);
   assert.equal(isCanonicalPageHidden('knowledge', pages, new Set()), true);
   assert.equal(isCanonicalPageHidden('schedules', undefined, new Set(['routines'])), true);
 });
@@ -48,7 +67,7 @@ test('Web and legacy Harmony records project the same way and save shared IDs wi
 
     assert.equal(harmonySpaceForPageKey(merged.start), 'knowledge');
     assert.equal(harmonySpaceForPageKey('routines'), 'schedules');
-    assert.deepEqual(arrangeHarmonyNavigationPages(spaces, pages, new Set()), {
+    assert.deepEqual(arrangeHarmonyNavigationPages(spaces, pages, new Set(), [], allSpaceKeys), {
       shownSpaces: ['schedules', 'overview', 'settings'],
       hiddenSpaces: ['knowledge'],
       orderedCanonicalKeys: ['routines', 'kb', 'home', 'settings']
@@ -68,35 +87,94 @@ test('Saving mixed aliases deduplicates pages and keeps the assignment under the
   assert.deepEqual(buildNavigationPutPayload({ pages: readSidebarPages(merged.pages) }).pages, web);
 });
 
-test('Omission removes main, grouped and More entries without changing their saved placements', () => {
+test('Omission removes main, grouped, More and settings entries without changing their saved placements', () => {
   const pages = readSidebarPages(fixture.web);
   const available = ['p:notes/index', ...spaces];
-  const project = omitted => arrangeHarmonyNavigationPages(available, pages, new Set(), omitted);
+  const project = (omitted, enabled = allSpaceKeys) =>
+    arrangeHarmonyNavigationPages(available, pages, new Set(), omitted, enabled);
   const original = project([]);
   assert.deepEqual(project(['schedules', 'p:notes/index', 'kb', 'settings']), {
-    shownSpaces: ['overview', 'settings'], hiddenSpaces: [], orderedCanonicalKeys: ['home', 'settings']
+    shownSpaces: ['overview'], hiddenSpaces: [], orderedCanonicalKeys: ['home']
+  });
+  // With empty sidebar_enabled, only non-omitted extension pages remain visible.
+  assert.deepEqual(project([], []), {
+    shownSpaces: ['p:notes/index'], hiddenSpaces: [], orderedCanonicalKeys: ['p:notes/index']
   });
   assert.deepEqual(project([]), original);
   assert.deepEqual(buildNavigationPutPayload({ pages }).pages, fixture.web);
 });
 
-test('Navigation writes retain the independent mask and unknown fields, not unrelated preferences or assistant data', () => {
+test('Navigation writes retain sidebar_omitted, sidebar_enabled, and unknown fields, not unrelated preferences or assistant data', () => {
   const future = { version: 2, hints: ['a', 'b'] };
   const merged = mergeNavigationRecord({ main: 'chat', leaders: ['chat'] }, {
     start: 'knowledge', pages: fixture.web, overview: [], tabs: ['inbox'], future,
-    sidebar_omitted: ['knowledge', 'kb', 'schedules', 'settings', 'p:notes/index', 'future-page']
+    sidebar_omitted: ['knowledge', 'kb', 'schedules', 'settings', 'p:notes/index', 'future-page'],
+    sidebar_enabled: ['knowledge', 'token_usage', 'schedules', 'settings']
   });
-  const expected = ['kb', 'routines', 'p:notes/index', 'future-page'];
-  assert.deepEqual(merged.sidebar_omitted, expected);
+  const expectedOmitted = ['kb', 'routines', 'settings', 'p:notes/index', 'future-page'];
+  const expectedEnabled = ['kb', 'machines', 'routines', 'settings'];
+  assert.deepEqual(merged.sidebar_omitted, expectedOmitted);
+  assert.deepEqual(merged.sidebar_enabled, expectedEnabled);
   const partial = mergeNavigationRecord(merged, { type: 'navigation', start: 'inbox', conversations: [{ id: 'chat' }] });
   assert.equal(Object.hasOwn(partial, 'conversations'), false);
   assert.deepEqual(buildNavigationPutPayload({ pages: readSidebarPages(partial.pages) }, partial), {
-    pages: fixture.web, sidebar_omitted: expected, future
+    pages: fixture.web, sidebar_omitted: expectedOmitted, sidebar_enabled: expectedEnabled, future
   });
-  assert.deepEqual(mergeNavigationRecord(partial, { sidebar_omitted: null }).sidebar_omitted, expected);
-  const cleared = mergeNavigationRecord(partial, { sidebar_omitted: [] });
-  assert.deepEqual(buildNavigationPutPayload({ start: '' }, cleared), { start: '', sidebar_omitted: [], future });
+  // On v1/v2 hubs (`separateVisibility = true`), a `pages`-only PUT omits visibility masks so server preserves them.
+  assert.deepEqual(buildNavigationPutPayload({ pages: readSidebarPages(partial.pages) }, partial, true), {
+    pages: fixture.web, future
+  });
+  assert.deepEqual(mergeNavigationRecord(partial, { sidebar_omitted: null, sidebar_enabled: null }).sidebar_omitted, expectedOmitted);
+  assert.deepEqual(mergeNavigationRecord(partial, { sidebar_omitted: null, sidebar_enabled: null }).sidebar_enabled, expectedEnabled);
+  const cleared = mergeNavigationRecord(partial, { sidebar_omitted: [], sidebar_enabled: [] });
+  assert.deepEqual(buildNavigationPutPayload({ start: '' }, cleared), {
+    start: '', sidebar_omitted: [], sidebar_enabled: [], future
+  });
+  assert.deepEqual(buildNavigationPutPayload({ sidebar_enabled: [], sidebar_omitted: [] }, partial, true), {
+    sidebar_enabled: [], sidebar_omitted: [], future
+  });
   assert.deepEqual(buildNavigationPutPayload({ start: '' }, {}), { start: '' });
+});
+
+test('Replays shared spec/fixtures/navigation/sidebar-default-hidden.json contract', () => {
+  assert.equal(defaultHiddenFixture.capability, SIDEBAR_VISIBILITY_V2_FEATURE);
+  for (const tc of defaultHiddenFixture.cases) {
+    const arranged = arrangeSidebarCatalog(tc.catalog, tc.record);
+    assert.deepEqual(arranged.shown, tc.expected.shown, `${tc.name}: shown`);
+    assert.deepEqual(arranged.more, tc.expected.more, `${tc.name}: more`);
+    assert.deepEqual(arranged.visibleKeys, tc.expected.visible_keys, `${tc.name}: visible_keys`);
+    for (const entry of tc.catalog) {
+      assert.equal(
+        isSidebarPageVisible(entry.k, tc.record.sidebar_enabled || [], tc.record.sidebar_omitted || []),
+        tc.expected.visible_keys.includes(entry.k),
+        `${tc.name}: isSidebarPageVisible(${entry.k})`
+      );
+    }
+  }
+});
+
+test('Replays shared spec/fixtures/ui-placements/behavior.json sidebar contract including omittable settings', () => {
+  const { initial, legacy, expected, settings_omittable: settingsOmittable, shown, more } = behaviorFixture.sidebar;
+  assert.equal(settingsOmittable, true);
+  // Merging a legacy pages-only write never drops sidebar_omitted or sidebar_enabled.
+  const merged = mergeNavigationRecord(initial, legacy);
+  assert.deepEqual(merged.sidebar_omitted, expected.sidebar_omitted);
+  assert.deepEqual(merged.sidebar_enabled, expected.sidebar_enabled);
+  const catalog = expected.pages.order.map(k => ({ k }));
+  const arranged = arrangeSidebarCatalog(catalog, expected);
+  assert.deepEqual(arranged.shown, shown);
+  assert.deepEqual(arranged.more, more);
+
+  // Settings can be omitted and disabled without any hardcoded lock.
+  const omittedWithSettings = readSidebarOmitted([...expected.sidebar_omitted, 'settings']);
+  assert.equal(omittedWithSettings.includes('settings'), true);
+  assert.equal(readSidebarEnabled(expected.sidebar_enabled).includes('settings'), true);
+  const withoutSettings = arrangeSidebarCatalog(catalog, {
+    ...expected,
+    sidebar_omitted: omittedWithSettings
+  });
+  assert.equal(withoutSettings.more.includes('settings'), false);
+  assert.equal(withoutSettings.visibleKeys.includes('settings'), false);
 });
 
 test('Sidebar omission never enters legacy access checks, including startup and extension links', () => {

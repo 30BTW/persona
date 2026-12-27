@@ -52,6 +52,11 @@ test('Wave 100: observable façades retain their trace, public API and export fi
   assert.match(feed, /@ObservedV2\s+export class AssistantFeedModel/);
   assert.deepEqual(declarations(client, [
     'ClientModel.isHealthModuleAllowed(): boolean {',
+    'ClientModel.sidebarEnabled(): string[] {',
+    'ClientModel.supportsSidebarVisibilityV2(): boolean {',
+    'ClientModel.canEditSidebarVisibilityV2(): boolean {',
+    'ClientModel.setSidebarEnabled(key: string, enabled: boolean): Promise<boolean> {',
+    'ClientModel.resetSidebarVisibility(): Promise<boolean> {',
     'ClientModel.async applyOverallRecommendation(plan: UIPlacementPlan | undefined, selectedKeys: readonly string[]): Promise<UIPlacementOverallOutcome> {',
     'ClientModel.async undoPublicProtectedPlacement(): Promise<UIPlacementUndoOutcome> {',
     'ClientModel.routinesBackgroundSeenAt(managerId: string = \'\'): string {'

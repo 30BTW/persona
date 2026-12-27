@@ -862,23 +862,20 @@ export class ClientModel {
   conversationPinsSupported(): boolean { return this.sessionStore.conversationPinsSupported(); }
   conversationPinsOrthogonal(): boolean { return this.sessionStore.conversationPinsOrthogonal(); }
   pinnedConversationIds(): string[] { return this.sessionStore.pinnedConversationIds(); }
-  applyNavigationConfig(data: Record<string, Object>, fromServer: boolean = true): void {
-    this.sessionStore.applyNavigationConfig(data, fromServer);
-  }
+  applyNavigationConfig(data: Record<string, Object>, fromServer: boolean = true): void { this.sessionStore.applyNavigationConfig(data, fromServer); }
   sidebarPagesConfig(): SidebarPagesConfig { return this.sessionStore.sidebarPagesConfig(); }
   sidebarOmitted(): string[] { return this.sessionStore.sidebarOmitted(); }
+  sidebarEnabled(): string[] { return this.sessionStore.sidebarEnabled(); }
   supportsSidebarVisibility(): boolean { return this.sessionStore.supportsSidebarVisibility(); }
+  supportsSidebarVisibilityV2(): boolean { return this.sessionStore.supportsSidebarVisibilityV2(); }
   canEditSidebarVisibility(): boolean { return this.sessionStore.canEditSidebarVisibility(); }
-  setSidebarOmitted(key: string, omitted: boolean): Promise<boolean> {
-    return this.sessionStore.setSidebarOmitted(key, omitted);
-  }
-  arrangedSidebarSpaces(available: string[]): string[] {
-    return this.sessionStore.arrangedSidebarSpaces(available);
-  }
+  canEditSidebarVisibilityV2(): boolean { return this.sessionStore.canEditSidebarVisibilityV2(); }
+  setSidebarOmitted(key: string, omitted: boolean): Promise<boolean> { return this.sessionStore.setSidebarOmitted(key, omitted); }
+  setSidebarEnabled(key: string, enabled: boolean): Promise<boolean> { return this.sessionStore.setSidebarEnabled(key, enabled); }
+  resetSidebarVisibility(): Promise<boolean> { return this.sessionStore.resetSidebarVisibility(); }
+  arrangedSidebarSpaces(available: string[]): string[] { return this.sessionStore.arrangedSidebarSpaces(available); }
   isDirectoryChildOf(parent: ClientModel): boolean { return this.sessionStore.isDirectoryChildOf(parent); }
-  saveNavigationPatch(options: NavigationPatchOptions): Promise<boolean> {
-    return this.sessionStore.saveNavigationPatch(options);
-  }
+  saveNavigationPatch(options: NavigationPatchOptions): Promise<boolean> { return this.sessionStore.saveNavigationPatch(options); }
   private preferenceTask: Promise<void> = Promise.resolve();
   private async changePreferences(action: () => Promise<void>): Promise<void> { const task = this.preferenceTask.then(action, action); this.preferenceTask = task.catch((): void => {}); await task; }
   @Trace language: string = 'default';
