@@ -488,6 +488,8 @@ type ScheduleRun struct {
 	QuietAt           time.Time `json:"quiet_at,omitzero"`
 	// WatchExtendedUntil bounds late notification correlation. The outcome write clips it to settlement time.
 	WatchExtendedUntil time.Time `json:"watch_extended_until,omitzero"`
+	// StateClaim is the saved state a recurring run may still replace once no watcher owns it (schedule_state.go).
+	StateClaim runStateClaim `json:"state_claim,omitzero"`
 	// Of is when the scheduler started this run (the task's LastRun then; "Run now"'s tap): a run that finishes after a
 	// newer one started is history only, it does not overwrite the newer one's status (recordRun).
 	Of                time.Time `json:"run_started_at,omitzero"`
@@ -3215,6 +3217,10 @@ func (c *Component) startScheduledRunTracked(run ScheduleRun, t Task, m *assista
 	if m == nil {
 		run.Phase = assistantwire.ScheduleUnconfirmed
 	}
+	if t.StateRunKey != "" {
+		// The record keeps the revision the prompt was built from: it is what recognizes this run after a restart.
+		run.StateClaim = runStateClaim{Bound: true, Base: t.StateNote.Rev()}
+	}
 	id := c.RecordRun(run)
 	if m == nil || id == "" {
 		c.EndRound(run.MachineID, run.SessionID, t.ID, run) // no watcher to see its turn end: its plans ask
@@ -3328,12 +3334,10 @@ func (c *Component) noteWatchExtension(run ScheduleRun, deadline time.Time) {
 }
 
 func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.Device, opts ...ScheduledRunWatch) {
-	preserveDraft := false
-	defer func() {
-		if !preserveDraft {
-			c.takeTaskStateDraft(t.StateRunKey)
-		}
-	}()
+	// The draft never outlives its watcher. A watch that ends without a verdict on the run (it timed out, or the run
+	// waits for the owner) saves what the run already staged; every other exit drops it as before (#42882).
+	saveStagedState := false
+	defer func() { c.closeTaskStateDraft(t.StateRunKey, run, saveStagedState) }()
 	c.RegisterFailureNoticeRun(t, run) // a directly watched run (tests, an older path) is ordered too
 	var watch ScheduledRunWatch
 	if len(opts) > 0 {
@@ -3342,6 +3346,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 	baseCtx := db.Background(c.host.RunCtx())
 	watchStart := c.scheduleNow()
 	capAt := c.runWatchCapAt(run.At, watchStart)
+	c.holdTaskStateDraft(t.StateRunKey, capAt) // the draft is this watch's: time before the run started is not counted
 	quiet := cmp.Or(c.watchQuiet, RunWatchTimeout)
 	deadline := watch.deadline
 	if deadline.IsZero() {
@@ -3499,6 +3504,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 				c.EndRound(m.ID, run.SessionID, t.ID, run)
 				return // manager is shutting down: keep the watching record in delayed_waits for the next manager
 			}
+			saveStagedState = true
 			finishUnknown("watch_timeout")
 			return
 		}
@@ -3578,6 +3584,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 					// The slow-first-output and phased non-concrete needs-you tests cover this deliberate semantic adaptation.
 					needsYouSettled := settlement.exitReason == "needs_you" && schedulewatch.ConcreteUserWait(failedSession)
 					if needsYouSettled || settlement.exitReason == "hard_stop" || settlement.exitReason == "turn_error" {
+						saveStagedState = needsYouSettled
 						unconfirmed()
 						cancelVerify()
 						return
@@ -3638,13 +3645,8 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 			// A run with staged state is successful only after that state (and, for a page routine, its verified reading)
 			// has been saved. Until then the record stays in flight and the original round and draft retain ownership.
 			if t.StateRunKey != "" {
-				err := c.FinishTaskState(ctx, t, run)
-				if err == nil || errors.Is(err, errTaskStateDraftChanged) {
-					// FinishTaskState has durably saved its snapshot and deleted only that exact draft. Do not let the
-					// watcher's general cleanup delete a newer value staged during or after that commit.
-					preserveDraft = true
-				}
-				if err != nil {
+				// FinishTaskState saves and closes the draft in one step: a write after it takes the late path.
+				if err := c.FinishTaskState(ctx, t, run); err != nil {
 					settlement.exitReason = "state_save_unknown"
 					logSettlement(settlement)
 					finishUnknown("state_save_unknown")
