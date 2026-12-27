@@ -836,7 +836,7 @@ func (s *Service) doneCheckRoute() {
 			Stage   string `json:"stage,omitempty"`
 		}{taskDoneCheck: c, Applied: applied}
 		if cur, ok := s.todoNow(id); ok {
-			out.Stage = cur.Stage
+			out.Stage = cur.displayStage(currentDelivery(cur))
 		}
 		apierr.WriteJSON(w, out)
 	})

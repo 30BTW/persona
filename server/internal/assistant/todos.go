@@ -146,8 +146,8 @@ type Todo struct {
 	runtimeAt           time.Time
 	runtimeObservedWait bool
 	runtimeBlock        *taskRuntimeBlock
-	// Stage is how far its work got (plan, develop, review, merge, deploy, verify; "" not known) and PRURL the PR it
-	// named, read off its agents' replies (reports.go, #2768); the apps draw the stage bar from them.
+	// Stage is how far its work got (plan through verify). Readers see the recorded stage advanced by
+	// pull request and delivery observations. PRURL is the task's current pull request.
 	Stage    string        `json:"stage,omitempty"`
 	PRURL    string        `json:"pr_url,omitempty"`
 	PRStatus *TodoPRStatus `json:"pr_status,omitempty"`
@@ -1097,7 +1097,8 @@ func formatOwnedTodo(t Todo) Todo {
 func formatTodoWithSupervision(t Todo, supervision *Supervision) Todo {
 	out := t
 	out.Delivery = currentDelivery(t)
-	out.StageDone = stageDone(t) // before the wire's done_by hides a cancellation
+	out.Stage = t.displayStage(out.Delivery)
+	out.StageDone = stageDone(out) // before the wire's done_by hides a cancellation
 	if out.Source != nil && out.Source.ReportFullReply {
 		source := *out.Source
 		source.ReportText = "" // the delivery payload is not part of the to-do list

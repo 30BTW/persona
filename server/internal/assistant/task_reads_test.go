@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/nwverse/persona/server/internal/wireids"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func enableCoreTaskReads(t *testing.T, s *Service) {
@@ -425,47 +425,42 @@ func TestCoreTaskReadsUseTheStoredDetailAndLifecycle(t *testing.T) {
 	}
 }
 
-func TestCoreTaskDetailExposesOptionalStage(t *testing.T) {
+func TestCoreTaskReadsShareObservedStage(t *testing.T) {
 	e := newTodoEnv(t, nil)
 	todoViewClock(e)
-	enableCoreTaskReads(t, e.s)
 	task := createLegacyTask(t, e, "Example task")
 	path := "/api/v1/tasks/" + task.ID
-	readTask := func() map[string]json.RawMessage {
-		t.Helper()
-		return decodeTaskReply[struct {
-			Task map[string]json.RawMessage `json:"task"`
-		}](t, e.must(http.MethodGet, path, "")).Task
+	before := decodeTaskReply[struct{ Task map[string]json.RawMessage }](t, e.must(http.MethodGet, path, "")).Task
+	if before["stage"] != nil || before["stage_kind"] != nil || before["other_prs"] != nil {
+		t.Fatalf("empty stage fields must be omitted: stage=%s stage_kind=%s other_prs=%s", before["stage"], before["stage_kind"], before["other_prs"])
 	}
 
-	withoutStage := readTask()
-	if withoutStage["stage"] != nil || withoutStage["stage_kind"] != nil {
-		t.Fatalf("expected omitted stage fields, got stage=%s, stage_kind=%s", withoutStage["stage"], withoutStage["stage_kind"])
-	}
-
+	const current = "https://github.com/example/demo/pull/12"
+	const earlier = "https://github.com/example/demo/pull/11"
+	e.s.todos.mu.Lock()
+	e.s.todos.todos[task.ID].Origin = "example"
+	e.s.todos.mu.Unlock()
 	e.s.publishRuntimeStage(task.ID, todoStage{
-		Stage: "develop", Kind: "code", PR: "https://github.com/example/demo/pull/12",
-		PRStatus: &TodoPRStatus{URL: "https://github.com/example/demo/pull/12", State: "open", Review: "approved", Checks: "success"},
-		Delivery: &TodoDelivery{State: deliveryPR},
+		Stage: "develop", Kind: "code", PR: current, PRs: []string{earlier},
+		PRStatus:        &TodoPRStatus{URL: current, State: "open", Review: "approved", Checks: "success"},
+		EarlierPRStatus: map[string]TodoPRStatus{earlier: {URL: earlier, State: "merged"}},
+		Delivery:        &TodoDelivery{State: deliveryPR},
 	})
-	withStage := readTask()
-	if string(withStage["stage"]) != `"develop"` || string(withStage["stage_kind"]) != `"code"` {
-		t.Fatalf("expected stage=develop and stage_kind=code, got stage=%s, stage_kind=%s", withStage["stage"], withStage["stage_kind"])
+	detail := decodeTaskReply[taskDetails](t, e.must(http.MethodGet, path, "")).Task
+	legacy := decodeTaskReply[struct{ Todo Todo }](t, e.must(http.MethodGet, "/api/v1/todos/"+task.ID, "")).Todo
+	list := decodeTaskReply[todosList](t, e.must(http.MethodGet, "/api/v1/todos", "")).Todos
+	brief := (briefTodoPort{s: e.s}).OpenProgressTodos(t.Context())
+	if len(list) != 1 || len(brief) != 1 || detail.Stage != "merge" || legacy.Stage != detail.Stage ||
+		list[0].Stage != detail.Stage || brief[0].Stage != detail.Stage {
+		t.Fatalf("observed stage varies across detail, legacy detail, list and briefing: %q, %q, %+v, %+v", detail.Stage, legacy.Stage, list, brief)
 	}
-	// The detail response must carry the same PR/delivery observations the list row has: the web strip advances from them.
-	var detail taskDetails
-	if err := json.Unmarshal(e.must(http.MethodGet, path, "").Body.Bytes(), &detail); err != nil {
-		t.Fatal(err)
+	if detail.StageKind != "code" || detail.PRURL != current || detail.PRStatus == nil ||
+		detail.PRStatus.State != "open" || detail.PRStatus.Review != "approved" || detail.PRStatus.Checks != "success" ||
+		len(detail.OtherPRs) != 1 || detail.OtherPRs[0].URL != earlier || detail.Delivery == nil || detail.Delivery.State != deliveryPR {
+		t.Fatalf("detail dropped stage metadata: %+v", detail)
 	}
-	if detail.Task.PRURL != "https://github.com/example/demo/pull/12" || detail.Task.PRStatus == nil ||
-		detail.Task.PRStatus.State != "open" || detail.Task.PRStatus.Review != "approved" || detail.Task.PRStatus.Checks != "success" {
-		t.Fatalf("detail dropped the PR facts: %+v", detail.Task.PRStatus)
-	}
-	if detail.Task.Delivery == nil || detail.Task.Delivery.State != deliveryPR {
-		t.Fatalf("detail dropped the delivery state: %+v", detail.Task.Delivery)
-	}
-	if detail.Task.OtherPRs != nil {
-		t.Fatalf("other_prs should be omitted when empty, got %+v", detail.Task.OtherPRs)
+	if kept, _ := e.s.todoNow(task.ID); kept.Stage != "develop" {
+		t.Fatalf("reading overwrote the recorded stage: %q", kept.Stage)
 	}
 }
 

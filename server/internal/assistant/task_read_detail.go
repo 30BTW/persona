@@ -54,8 +54,7 @@ type taskDetailRow struct {
 	ResultReport   *taskResultReport                `json:"result_report,omitempty"`
 	Stage          string                           `json:"stage,omitempty"`
 	StageKind      string                           `json:"stage_kind,omitempty"`
-	// PRURL/PRStatus/OtherPRs/StageDone are the same observed facts the legacy todo list sends; the web stage strip
-	// advances from them (TodoStageBar), and a detail response without them cannot show live PR progress.
+	// Keep the pull request facts and ending flag available to existing clients.
 	PRURL        string                         `json:"pr_url,omitempty"`
 	PRStatus     *TodoPRStatus                  `json:"pr_status,omitempty"`
 	OtherPRs     []TodoPRStatus                 `json:"other_prs,omitempty"`

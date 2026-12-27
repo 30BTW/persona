@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -91,6 +92,32 @@ func deliveryStage(state string) string {
 		return "deploy"
 	}
 	return ""
+}
+
+// displayStage projects progress for readers without advancing the task's recorded stage.
+func (t Todo) displayStage(delivery *TodoDelivery) string {
+	if t.StageKind == "general" {
+		return t.Stage
+	}
+	var prs taskview.PRProgress
+	observe := func(p *TodoPRStatus) {
+		if p != nil && p.URL != "" {
+			prs.Observe(p.State, p.Review, p.Checks, p.Draft, p.Conflicts)
+		}
+	}
+	primary := t.PRStatus
+	if t.PRURL != "" {
+		primary = prFacts(t, t.PRURL)
+	}
+	observe(primary)
+	for i := range t.OtherPRs {
+		observe(&t.OtherPRs[i])
+	}
+	floor := ""
+	if delivery != nil {
+		floor = deliveryStage(delivery.State)
+	}
+	return prs.Stage(t.Stage, floor, t.PRURL != "" && primary == nil || len(t.PRs) > len(t.OtherPRs))
 }
 
 // setTaskDelivery keeps the delivery in the stage ledger and on the to-do.

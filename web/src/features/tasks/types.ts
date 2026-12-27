@@ -415,7 +415,7 @@ export interface TaskDetailRow extends Omit<TaskSummary, "done_at" | "cancelled_
   result_report?: TaskResultReport | null;
   stage?: string;
   stage_kind?: string;
-  /** Observed PR/MR facts for the stage strip; absent from older managers. */
+  /** Observed PR/MR facts, optional for older managers. */
   pr_url?: string;
   pr_status?: PRFacts | null;
   other_prs?: PRFacts[];

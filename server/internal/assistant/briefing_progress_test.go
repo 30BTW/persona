@@ -23,7 +23,7 @@ func TestBriefListsWhatIsInProgress(t *testing.T) {
 		for i := 0; i < 9; i++ {
 			e.working(fmt.Sprintf("todo_w%d", i), fmt.Sprintf("在做的事%d", i), "develop", time.Duration(9-i)*time.Hour, &sessions)
 		}
-		e.s.todos.todos["todo_w0"].Stage = "review"
+		e.s.todos.todos["todo_w0"].PRStatus = &TodoPRStatus{URL: "https://github.com/example/demo/pull/12", State: "open", Checks: "pending"}
 		e.s.todos.todos["todo_idle"] = &Todo{ID: "todo_idle", Title: "没有 Agent 在做", Origin: "conv1"}
 		e.f.setSessions("server", sessions...)
 	})

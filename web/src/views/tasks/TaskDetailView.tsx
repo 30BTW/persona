@@ -30,7 +30,7 @@ import { itemRoute } from "../../lib/inbox";
 import { href, navigate, onLinkClick } from "../../lib/router";
 import { useComposition } from "../../lib/ime";
 import { composing } from "../../lib/send-history";
-import { observedTodoStage } from "../../lib/todo-stage-observed";
+import { todoStageIndex } from "../../lib/todo-stage";
 import type { TodoDecisionOption } from "../../lib/todo-board-wire";
 import { hubHas, useStore } from "../../lib/store";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
@@ -2004,18 +2004,7 @@ export function TaskDetailView({
   const openSettings = (url: string) => navigate(url);
   const waitKey = taskWaitKey(task.wait);
   const waitReasonText = taskWaitWords(task.wait);
-  const stageView = observedTodoStage({
-    stage: task.stage,
-    stage_kind: task.stage_kind,
-    pr_url: task.pr_url,
-    pr_status: task.pr_status,
-    other_prs: task.other_prs,
-    delivery: task.delivery,
-    stage_done: task.stage_done,
-  });
-  // The strip keeps its old visibility rule: code work with a known stage. PR links stay in the repository links
-  // section, so the strip itself gains no duplicate anchor.
-  const showStageBar = task.stage_kind !== "general" && stageView.index >= 0;
+  const showStageBar = task.stage_kind !== "general" && todoStageIndex(task.stage) >= 0;
   const gates = detail.gates ?? [];
   const recordedGates = gates.filter((g) => g.state === "active");
   const activeGates: TaskBlocker[] = parkedOn?.todo_id && !recordedGates.some((g) => g.target === parkedOn.todo_id)
@@ -2085,9 +2074,9 @@ export function TaskDetailView({
   const stageBar = showStageBar && (
     <div className="task-detail-stage-wrap" data-testid="task-detail-stage-bar">
       <TodoStageBar
-        stage={stageView.stage ?? undefined}
+        stage={task.stage}
         stageKind={task.stage_kind}
-        done={terminal || stageView.done}
+        done={terminal || task.stage_done}
       />
     </div>
   );

@@ -263,6 +263,7 @@ type journeyTodo struct {
 func (j journeyTodo) ID() string    { return j.t.ID }
 func (j journeyTodo) Title() string { return j.t.Title }
 func (j journeyTodo) DTO() any {
+	j.t.Stage = j.t.displayStage(currentDelivery(j.t))
 	return struct {
 		Todo
 		CategoryKnown bool `json:"category_known"`

@@ -1540,7 +1540,10 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
   it.each([true, false])("shares the task tabs and hides only a matching latest wait (match %s)", async (match) => {
     const at = "2026-12-01T10:30:00Z";
     const reason = "Choose rollout scope";
-    const detail = makeRichDetail({ images: [], start_error: "", notes: "Read the plan.\n".repeat(15) });
+    const detail = makeRichDetail({
+      images: [], start_error: "", notes: "Read the plan.\n".repeat(15), stage: "review", stage_kind: "code",
+      pr_status: { url: "https://github.com/example/demo/pull/12", state: "merged" },
+    });
     const manager = "team-mgr";
     chooseManager(manager);
     applyCompleteSessions([{ machine_id: "mac-studio", session_id: "sess_abc", title: "Plan", cwd: "/", status: "working", state: "working", updated_at: at }], [], {
@@ -1571,6 +1574,10 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     expect(host.querySelectorAll('[role="tablist"] > [role="tab"]')).toHaveLength(2);
     expect(host.querySelectorAll('[role="tabpanel"]:not([hidden])')).toHaveLength(1);
     expect(byId("task-notes-section")!.compareDocumentPosition(tab("overview")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const stage = byId("task-detail-stage-bar")!;
+    expect(stage.querySelector('[aria-current="step"]')?.getAttribute("data-stage")).toBe("review");
+    expect(stage.closest('[role="tabpanel"]')).toBeNull();
+    expect(stage.compareDocumentPosition(tab("overview")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(byId("task-ask-card")!.closest('[role="tabpanel"]')).toBeNull();
     expect(byId("task-links-section")!.querySelector<HTMLAnchorElement>("a[data-task-link-anchor]")?.href).toBe(detail.links[0].url);
     expect(byId("task-brief-section")!.closest("[data-task-story-scene]")).not.toBeNull();
@@ -1585,6 +1592,8 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     expect(byId("task-notes-display")?.lastElementChild).toBe(byId("task-notes-toggle"));
     act(() => byId("task-notes-toggle")!.click());
     act(() => tab("progress").click());
+    expect(host.querySelectorAll('[data-testid="task-detail-stage-bar"]')).toHaveLength(1);
+    expect(byId("task-detail-stage-bar")).toBe(stage);
     expect(byId("task-notes-toggle")?.getAttribute("aria-expanded")).toBe("true");
     expect(byId("task-wait-info")?.textContent ?? "").toBe(match ? "" : reason);
     expect(byId("task-detail-wait-banner")).toBeNull();
@@ -1597,6 +1606,8 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     act(() => setTextarea(byId("task-notes-input") as HTMLTextAreaElement, "Draft in progress"));
     act(() => patchAssistant({ task_detail_tabs: false }));
     expect(host.querySelector('[role="tablist"]')).toBeNull();
+    expect(byId("task-detail-stage-bar")?.querySelector('[aria-current="step"]')?.getAttribute("data-stage")).toBe("review");
+    expect(byId("task-detail-stage-bar")!.compareDocumentPosition(byId("task-notes-section")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(byId("task-detail-wait-banner")?.textContent).toContain(reason);
     expect((byId("task-notes-input") as HTMLTextAreaElement).value).toBe("Draft in progress");
   });
@@ -1612,6 +1623,7 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     act(() => root.render(<TaskDetailView taskId={detail.task.id} manager={manager} />));
     await flush();
     expect(host.querySelector('[role="tablist"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="task-detail-stage-bar"]')).toBeNull();
     expect(host.querySelector('[data-testid="task-glance-status"]')?.textContent).toContain("Prepare the data");
     const link = host.querySelector<HTMLElement>(".task-hint a, .task-hint button");
     expect(link?.textContent).toContain("Prepare the data");

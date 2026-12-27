@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/linkroles"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
@@ -77,17 +78,7 @@ const (
 
 var reportOrder = map[string]int{reportNeeds: 0, reportFailed: 1, reportInterrupted: 2, reportDone: 3, reportClosed: 4}
 
-// Stages of a task, in order (Todo.Stage; the apps draw the same bar).
-var taskStages = []string{"plan", "develop", "review", "merge", "deploy", "verify"}
-
-func stageIndex(s string) int {
-	for i, x := range taskStages {
-		if x == s {
-			return i
-		}
-	}
-	return -1
-}
+func stageIndex(stage string) int { return taskview.StageIndex(stage) }
 
 var (
 	deployWords = lazyre.New(`(?i)\bdeployed\b|\bis live\b|\bwent live\b|已部署|已经部署|完成部署|部署好|部署了|部署完|部署到|部署上线|上线了|已上线|发布了|已发布|发版了`)
@@ -1205,9 +1196,8 @@ func (s *Service) reportItemView(l i18n.Lang, web string, stages map[string]todo
 		md.WriteString(" · " + botcard.EscapeMarkdown(it.machine))
 	}
 	if t.StageKind != "general" {
-		if t.Stage == "" {
-			t.Stage = stages[t.ID].Stage
-		}
+		t.Stage, t.Delivery = cmp.Or(t.Stage, stages[t.ID].Stage), currentDelivery(t)
+		t.Stage = t.displayStage(t.Delivery)
 		md.WriteString("\n" + stageBar(l, t.Stage, stageDone(t)))
 	}
 	if text := strings.TrimSpace(it.text); text != "" {
@@ -1231,34 +1221,7 @@ func (s *Service) reportItemView(l i18n.Lang, web string, stages map[string]todo
 	return md.String(), bs
 }
 
-// stageBar draws the stages with the one reached marked: ✅ before it, 🔵 on it, ⚪ after (none known: all ⚪). done: the
-// work ended there with nothing left to deploy (stageDone): the steps it went through, then Done, all ✅.
-func stageBar(l i18n.Lang, stage string, done bool) string {
-	at := stageIndex(stage)
-	if done && at >= 0 {
-		parts := make([]string, 0, at+2)
-		for _, st := range taskStages[:at+1] {
-			parts = append(parts, "✅"+i18n.T(l, "assistant-reports.stage_"+st))
-		}
-		return strings.Join(append(parts, "✅**"+i18n.T(l, "assistant-reports.stage_done")+"**"), " → ")
-	}
-	parts := make([]string, len(taskStages))
-	for i, st := range taskStages {
-		mark := "⚪"
-		switch {
-		case i < at:
-			mark = "✅"
-		case i == at:
-			mark = "🔵"
-		}
-		name := i18n.T(l, "assistant-reports.stage_"+st)
-		if i == at {
-			name = "**" + name + "**"
-		}
-		parts[i] = mark + name
-	}
-	return strings.Join(parts, " → ")
-}
+func stageBar(l i18n.Lang, stage string, done bool) string { return taskview.StageBar(l, stage, done) }
 
 // taskAsks notes a card of a task's agent (not a quiet one: InteractionRaised notes those) for the next report.
 func (s *Service) taskAsks(ix proto.Interaction) {
