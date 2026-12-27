@@ -233,6 +233,12 @@
   excerpts against unrelated later text. Keep field marker stacks separate
   across notes, comments and nested text boxes.
 
+- A Word paragraph may keep its text across a change in run boundaries
+  (#45335). Join its runs before matching and number empty paragraphs
+  before excluding them. A tab stop in paragraph properties is not a
+  text tab. Test repeated paragraphs with a small alignment budget and
+  expose unpaired ranges when there is no reliable anchor.
+
 - Turning off Word revision tracking leaves old edit markup in the file
   (#44956). Check the setting and the stored elements separately. Count
   comment bodies, references and range marks by ID. Include an unreferenced
