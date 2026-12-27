@@ -31,7 +31,12 @@ func PluginAskDueAllowed(looking bool, looked, now time.Time, every time.Duratio
 
 // PluginAskPaneEvictable reports whether an idle pane (not busy answering and
 // not looking for a question) whose last touch is older than PluginAskForget
-// may be evicted. The caller excludes the pane being touched this pass.
+// (or in the future after a backward wall-clock step) may be evicted. The
+// caller excludes the pane being touched this pass.
 func PluginAskPaneEvictable(busy, looking bool, touched, now time.Time) bool {
-	return !busy && !looking && now.Sub(touched) > PluginAskForget
+	if busy || looking {
+		return false
+	}
+	elapsed := now.Sub(touched)
+	return elapsed < 0 || elapsed > PluginAskForget
 }
