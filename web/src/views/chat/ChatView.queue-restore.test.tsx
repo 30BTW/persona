@@ -1000,7 +1000,7 @@ describe("ChatView Web queue recovery across reload and reconnect (#44284)", () 
       agent: "codex",
       assistant: false,
       source_kind: "codex_history",
-      capabilities: { read: true, send: false, takeover: true },
+      capabilities: { read: true, send: false, takeover: { running: false, can_resume: true } },
     };
     await setupChat({ assistant: false });
     await sendFromComposer(queuedText);
