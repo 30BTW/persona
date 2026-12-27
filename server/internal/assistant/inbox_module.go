@@ -129,7 +129,7 @@ func (s *Service) inboxAgentLinkTo(agent agentref.Ref) (InboxChainLink, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, it := range b.items {
-		if !it.open() {
+		if !it.Open() {
 			continue
 		}
 		for _, e := range it.Chain {

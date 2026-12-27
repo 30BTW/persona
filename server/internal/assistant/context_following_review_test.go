@@ -180,7 +180,7 @@ func TestFollowingSelectionIsByStateKey(t *testing.T) {
 	}
 	items := []InboxItem{}
 	for _, it := range []*InboxItem{folded, confirm, waiting} {
-		items = append(items, it.listed())
+		items = append(items, it.Listed())
 	}
 	wantIDs, dueIDs := []string{}, []string{}
 	for _, it := range items {

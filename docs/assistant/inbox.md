@@ -1587,7 +1587,7 @@ serves: everyone reading the Inbox on the Assistant side; it adds no setting and
 
 - **What an item offers is the manager's** (#19151): every listed item carries `can_reply` and `can_draft`, its suggestion
   `actions`, and the item's page `handoff` (presets and eligible destinations). The rules are `server/internal/assistant/inboxoffer` (a
-  domain core) with its adapter `inboxofferadapt`, called from `assistant/inbox.go` (item offers and reply routes) and `assistant/inbox_handoff.go` (handoff offers); the wire shapes are
+  domain core) with its adapter `inboxofferadapt`, called from `assistant/inbox/record` (item offers and reply routes) and `assistant/inbox_handoff.go` (handoff offers); the wire shapes are
   `schema/wire/inbox-offers.schema.json` and the shared cases `spec/fixtures/inbox-offers`. Fields are in
   `docs/protocol/protocol.md` ("Item offers"). A suggestion's actions end with `later` (#24104), which puts the card
   aside where a conversation shows it, on that device only, except on a reply whose target conversation changed.

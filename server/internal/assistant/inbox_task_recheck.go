@@ -46,8 +46,8 @@ func (s *Service) recheckInboxTask(ctx context.Context, id string) (inboxTaskLin
 		b.mu.Unlock()
 		return inboxTaskLinkResult{}, http.StatusNotFound, errNoInboxItem
 	}
-	out := inboxTaskLinkResult{Item: it.listed()}
-	if !it.open() {
+	out := inboxTaskLinkResult{Item: it.Listed()}
+	if !it.Open() {
 		b.mu.Unlock()
 		out.Status = "closed"
 		return out, http.StatusConflict, nil
@@ -66,7 +66,7 @@ func (s *Service) recheckInboxTask(ctx context.Context, id string) (inboxTaskLin
 			return out, http.StatusServiceUnavailable, errInboxNotPersisted
 		}
 		b.mu.Lock()
-		out.Status, out.Item = "cleared", it.listed()
+		out.Status, out.Item = "cleared", it.Listed()
 		b.mu.Unlock()
 		return out, http.StatusOK, nil
 	}
@@ -85,7 +85,7 @@ func (s *Service) recheckInboxTask(ctx context.Context, id string) (inboxTaskLin
 		out.Status, out.Method = "excluded", "visibility"
 		b.mu.Lock()
 		if b.items[id] == it {
-			out.Item = it.listed()
+			out.Item = it.Listed()
 		}
 		b.mu.Unlock()
 		return out, http.StatusOK, nil
@@ -120,13 +120,13 @@ func (s *Service) recheckInboxTask(ctx context.Context, id string) (inboxTaskLin
 		return out, http.StatusConflict, nil
 	}
 	b.mu.Lock()
-	if b.items[id] != it || it.Last != snapshot.Last || !it.open() || !inboxTaskLinkEligible(it) {
+	if b.items[id] != it || it.Last != snapshot.Last || !it.Open() || !inboxTaskLinkEligible(it) {
 		b.mu.Unlock()
 		out.Status = "changed"
 		return out, http.StatusConflict, nil
 	}
 	if it.Agent != nil && it.Agent.TodoID != "" {
-		out.Status, out.Item = "existing", it.listed()
+		out.Status, out.Item = "existing", it.Listed()
 		b.mu.Unlock()
 		return out, http.StatusOK, nil
 	}
@@ -143,20 +143,20 @@ func (s *Service) recheckInboxTask(ctx context.Context, id string) (inboxTaskLin
 	}
 	confirmed := srcKind != links.SourceKindJudge() || preserved
 	b.mu.Lock()
-	if b.items[id] != it || it.Last != snapshot.Last || !it.open() || !inboxTaskLinkEligible(it) {
+	if b.items[id] != it || it.Last != snapshot.Last || !it.Open() || !inboxTaskLinkEligible(it) {
 		b.mu.Unlock()
 		out.Status = "changed"
 		return out, http.StatusConflict, nil
 	}
 	if it.Agent != nil && it.Agent.TodoID != "" {
-		out.Status, out.Item = "existing", it.listed()
+		out.Status, out.Item = "existing", it.Listed()
 		b.mu.Unlock()
 		return out, http.StatusOK, nil
 	}
 	if !confirmed {
 		b.listMemo.forget(id)
 		notify := assistantwire.InboxChangedItem{ID: it.ID, Source: it.Source, Kind: it.Kind, Title: it.Title}
-		out.Status, out.Item = "suggested", it.listed()
+		out.Status, out.Item = "suggested", it.Listed()
 		b.mu.Unlock()
 		s.inboxChanged(ctx, []assistantwire.InboxChangedItem{notify})
 		return out, http.StatusOK, nil
@@ -174,7 +174,7 @@ func (s *Service) recheckInboxTask(ctx context.Context, id string) (inboxTaskLin
 	}
 	b.mu.Lock()
 	card := messageCardOf(it)
-	out.Status, out.Item = "linked", it.listed()
+	out.Status, out.Item = "linked", it.Listed()
 	b.mu.Unlock()
 	if card != nil {
 		s.messageCard(ctx, id, *card)

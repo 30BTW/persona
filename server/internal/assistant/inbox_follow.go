@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/inboxage"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxfollow/inboxfollowadapt"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -47,7 +47,7 @@ const (
 	NowFailed         = "failed"          // the AI could not finish (Handling.Error says why)
 	NowNeedsYou       = "needs_you"       // needs the user, nothing prepared
 	NowFYI            = "fyi"             // worth knowing
-	NowFolded         = "folded"          // folded
+
 	NowDoneReplied    = "done_replied"    // done: the user replied
 	NowDoneManager    = "done_manager"    // done: the AI looked, nothing to do
 	NowDoneUser       = "done_user"       // done: the user marked it done
@@ -61,46 +61,12 @@ const (
 // inboxFollowUpAskChecks is how many consecutive looks with nothing new send the matter back to the user.
 const inboxFollowUpAskChecks = 3
 
-// nowKey is the item's state key, from the item alone (no clock, no settings: the list memo holds,
-// inbox_list_memo.go). An unknown done_by has no mapped key: leave Now empty so the apps keep their own done words.
-func (it *InboxItem) nowKey() string {
-	var st inboxfollowadapt.NowState
-	if !it.open() {
-		latestDoneBy := ""
-		if it.DoneBy == "read" {
-			for i := len(it.Chain) - 1; i >= 0; i-- {
-				if it.Chain[i].Kind == ChainDone {
-					latestDoneBy = it.Chain[i].By
-					break
-				}
-			}
-		}
-		st.Done(it.DoneBy, latestDoneBy, inboxage.Reason)
-		return st.Record().NowKey
-	}
-	st.Open(it.Tier)
-	if g := currentSuggestion(it); g != nil {
-		st.Suggestion(g.Kind, g.Handback)
-	}
-	if h := it.Handling; h != nil {
-		agentState, sid := "", ""
-		if it.Agent != nil {
-			agentState, sid = it.Agent.State, it.Agent.SessionID
-		}
-		st.Handling(h.State, agentState, sid)
-	}
-	if f := it.Follow; f != nil {
-		st.Follow(f.Checks, f.Due)
-	}
-	return st.Record().NowKey
-}
-
 func (b *inboxBook) inboxWakeCandidates(cfg InboxAgentConfig, due []*InboxItem) []inboxreconcile.Wake[*InboxItem] {
 	if !cfg.Enabled {
 		return nil
 	}
 	return inboxreconcile.OrderWakes(b.items, due, func(it *InboxItem) *time.Time {
-		if it != nil && it.open() && it.Agent != nil && it.Agent.SessionID != "" && it.Agent.DeferredAt != nil && slices.ContainsFunc(it.Agent.Pending, func(n inboxNote) bool { return n.Deferred }) {
+		if it != nil && it.Open() && it.Agent != nil && it.Agent.SessionID != "" && it.Agent.DeferredAt != nil && slices.ContainsFunc(it.Agent.Pending, func(n inboxNote) bool { return n.Deferred }) {
 			return it.Agent.DeferredAt
 		}
 		return nil
@@ -126,7 +92,7 @@ func (b *inboxBook) inboxRunning() int {
 func (b *inboxBook) dueChecks(now time.Time) []*InboxItem {
 	return inboxreconcile.OrderedDue(b.items, func(it *InboxItem) bool {
 		return inboxFollowCheckDue(it, now) && (it.Agent != nil && it.Agent.Of == it.Last ||
-			it.hasExternalReviewHistory() && (it.Agent == nil || it.Agent.SessionID == ""))
+			it.HasExternalReviewHistory() && (it.Agent == nil || it.Agent.SessionID == ""))
 	}, func(it *InboxItem) (time.Time, string) { return *it.Follow.CheckAt, it.ID })
 }
 
@@ -178,7 +144,7 @@ func (s *Service) checkInboxFollowUps(ctx context.Context, cfg InboxAgentConfig,
 			f.Checks++
 			f.Due, f.CheckAt = false, nil
 			b.addInboxCheckChain(item, "check_started", now)
-			clearTurnRetry(item.Agent, false)
+			item.Agent.ClearTurnRetry(false)
 			b.tell(item, inboxNote{Name: prompts.NoteCheck, Who: f.Who, Next: f.Next, Checks: f.Checks}, true, now)
 			b.setHandling(item, HandlingLooking, "", now)
 			checked[item] = true
@@ -222,8 +188,8 @@ func (s *Service) checkInboxFollowUps(ctx context.Context, cfg InboxAgentConfig,
 // inboxFollowCheckDue is one open matter waiting for its scheduled look, with no suggestion already awaiting the user.
 // The caller holds the inbox lock.
 func inboxFollowCheckDue(it *InboxItem, now time.Time) bool {
-	return it != nil && it.open() && it.Handling != nil && it.Handling.State == HandlingWaiting && it.Follow != nil &&
-		it.Follow.CheckAt != nil && !it.Follow.CheckAt.After(now) && currentSuggestion(it) == nil
+	return it != nil && it.Open() && it.Handling != nil && it.Handling.State == HandlingWaiting && it.Follow != nil &&
+		it.Follow.CheckAt != nil && !it.Follow.CheckAt.After(now) && record.CurrentSuggestion(it) == nil
 }
 
 // addInboxCheckChain records a server-written due-check step, with the next step when there is one. Under b.mu.

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxoffer/inboxoffertest"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
@@ -159,7 +160,7 @@ func TestInteractiveInboxHandoffPersistsDeliveryBeforeRetryingRecord(t *testing.
 	h, _, it := handoffHub(t)
 	st := useInteractiveLatencyStore(h)
 	h.f.setSessions("server", proto.Session{MachineID: "server", SessionID: "side-chat", Assistant: true, Status: proto.StatusIdle})
-	version := inboxVersion(it)
+	version := record.VersionOf(it)
 	body := rawJSON(map[string]any{"text": "Summarize the entire body: alpha and omega", "client_id": handoffClient,
 		"version": version, "session": SessionRef{MachineID: "server", SessionID: "side-chat"}, "mark_done": true})
 	path := "/api/v1/inbox/" + it.ID + "/handoff/queue"
@@ -190,7 +191,7 @@ func TestInteractiveInboxHandoffPersistsDeliveryBeforeRetryingRecord(t *testing.
 	if state := run(); state != "recording" {
 		t.Fatalf("failed bookkeeping: %s", state)
 	}
-	if !it.open() || len(sendOnces(h.f)) != 1 {
+	if !it.Open() || len(sendOnces(h.f)) != 1 {
 		t.Fatal("failed record filed the item or sent it twice")
 	}
 	// New email arrived before the Inbox record could commit. Record the turn
@@ -209,8 +210,8 @@ func TestInteractiveInboxHandoffPersistsDeliveryBeforeRetryingRecord(t *testing.
 		t.Fatalf("lost or duplicated the input: %v", sends)
 	}
 	t.Logf("queued handoff: injected send=%v HTTP=%v completed with record retry=%v", sendDelay, admitted, time.Since(started))
-	if n, _ := recordedHandoffCounts(h, it); n != 1 || !it.open() || it.Read || !st.saved(it.ID) {
-		t.Fatalf("handoff count=%d, open=%t, read=%t", n, it.open(), it.Read)
+	if n, _ := recordedHandoffCounts(h, it); n != 1 || !it.Open() || it.Read || !st.saved(it.ID) {
+		t.Fatalf("handoff count=%d, open=%t, read=%t", n, it.Open(), it.Read)
 	}
 }
 
@@ -252,7 +253,7 @@ func TestInteractiveInboxRestingConversation(t *testing.T) {
 				Cwd: "/example/.persona/assistant", State: proto.StateOffline, Status: proto.StatusOffline}
 			h.f.setSessions("server", row)
 			body := rawJSON(map[string]any{"text": "Check the dates", "client_id": handoffClient,
-				"version": inboxVersion(it), "session": to})
+				"version": record.VersionOf(it), "session": to})
 			status, _ := inboxCall(t, h.Service, "POST", "/api/v1/inbox/"+it.ID+"/handoff/queue", string(body))
 			if status != http.StatusAccepted || len(sendOnces(h.f)) != 0 {
 				t.Fatalf("admission status %d, sends %d", status, len(sendOnces(h.f)))

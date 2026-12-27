@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -107,7 +108,7 @@ func TestInboxMailThreads(t *testing.T) {
 	// Read in another client: an FYI is done, something that needs me stays.
 	it.Tier = TierFYI
 	msgs[0].Seen, msgs[1].Seen = true, true
-	if ch := b.applyMail(a, msgs, now); len(ch) != 1 || it.open() || it.DoneBy != "read" {
+	if ch := b.applyMail(a, msgs, now); len(ch) != 1 || it.Open() || it.DoneBy != "read" {
 		t.Fatalf("read elsewhere: %+v", it)
 	}
 }
@@ -123,7 +124,7 @@ func TestInboxMailReadKeepsConclusionUntilGotIt(t *testing.T) {
 
 	msgs[0].Seen = true // opening the embedded body marks it seen; the next collection must not file the conclusion
 	changed := b.applyMail(a, msgs, now)
-	if len(changed) != 1 || !it.open() || !it.Read || it.DoneBy != "" || currentSuggestion(it) == nil {
+	if len(changed) != 1 || !it.Open() || !it.Read || it.DoneBy != "" || record.CurrentSuggestion(it) == nil {
 		t.Fatalf("the conclusion was filed before Got it: %+v", it)
 	}
 }
@@ -376,7 +377,7 @@ func changedTo(h *inboxHub, id string) bool {
 func stateOf(h *inboxHub, it *InboxItem) string {
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	return string(itemState(it))
+	return string(record.StateOf(it))
 }
 
 // handlingItem is a Needs you item whose processing conversation s1 is looking into it.
@@ -396,19 +397,21 @@ func handlingItem(h *inboxHub, id string) *InboxItem {
 // than reflecting their unexported values, which panics while the inbox lock is held.
 func TestInboxRollbackIgnoresReplyPolicyRuntimeFields(t *testing.T) {
 	b := &inboxBook{}
-	it := &InboxItem{ID: "event", Title: "stored", replyClassifySerial: 4, receivedInCollection: true}
+	it := &InboxItem{ID: "event", Title: "stored"}
+	it.BeginReplyClassification()
+	it.MarkReceived()
 	w := beginWrite(it)
 	it.Title = "changed"
-	it.replyClassifySerial = 5
-	it.receivedInCollection = false
+	serial := it.BeginReplyClassification()
+	it.TakeReceived()
 	defer func() {
 		if r := recover(); r != nil {
 			t.Fatalf("rollback panicked on runtime-only fields: %v", r)
 		}
 	}()
 	b.restore(w)
-	if it.Title != "stored" || it.replyClassifySerial != 5 || it.receivedInCollection {
-		t.Fatalf("rollback runtime fields: title=%q serial=%d received=%v", it.Title, it.replyClassifySerial, it.receivedInCollection)
+	if it.Title != "stored" || !it.IsNewestClassification(serial) || it.TakeReceived() {
+		t.Fatalf("rollback runtime fields: %+v", it)
 	}
 }
 
@@ -536,13 +539,13 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 		st.failAll = true
 		w := h.Service.triage(ctx, it)
 		h.Service.saveWrites(ctx, []*inboxWrite{w}, "its triage")
-		if w == nil || stateOf(h, it) != before || !it.open() || it.TriagedAt != "" || st.hasRow("a") || changedTo(h, "a") {
+		if w == nil || stateOf(h, it) != before || !it.Open() || it.TriagedAt != "" || st.hasRow("a") || changedTo(h, "a") {
 			t.Fatalf("the failed triage stuck: %+v", it)
 		}
 		st.failAll = false
 		h.Service.saveWrites(ctx, []*inboxWrite{h.Service.triage(ctx, it)}, "its triage")
-		if it.open() || !st.hasRow("a") {
-			t.Fatalf("the next pass did not converge: open=%v", it.open())
+		if it.Open() || !st.hasRow("a") {
+			t.Fatalf("the next pass did not converge: open=%v", it.Open())
 		}
 	})
 	t.Run("group keeps its events", func(t *testing.T) {
@@ -598,7 +601,7 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 		if code := <-second; code != 200 {
 			t.Fatalf("the concurrent dismiss: %d, want 200", code)
 		}
-		if it := h.Service.inbox.items[id]; it.open() || it.DoneBy != "dismissed" || st.doneAt(id) == nil {
+		if it := h.Service.inbox.items[id]; it.Open() || it.DoneBy != "dismissed" || st.doneAt(id) == nil {
 			t.Fatalf("the event's rollback rewound the dismissal: %+v", it)
 		}
 	})
@@ -611,7 +614,7 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 		if code, _ := inboxCall(t, mux, "POST", "/api/v1/inbox/mutes", `{"item_id":"a","tag":"sender"}`); code != http.StatusInternalServerError {
 			t.Fatalf("mute with the store down: %d, want 500", code)
 		}
-		if it := h.Service.inbox.items["a"]; !it.open() || stateOf(h, it) != before || st.hasRow("a") {
+		if it := h.Service.inbox.items["a"]; !it.Open() || stateOf(h, it) != before || st.hasRow("a") {
 			t.Fatalf("the failed mute filed the item in memory (chain %d) or wrote a row", len(it.Chain))
 		}
 		st.failAll = false
@@ -623,19 +626,19 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 		h, st := newBulkFailHub(t)
 		seedFailItems(h, "a")
 		it := h.Service.inbox.items["a"]
-		o := mutesOf(it)[0]
+		o := record.MutesOf(it)[0]
 		h.Service.inbox.mutes = []InboxMute{{ID: "m1", Source: it.Source, Tag: o.Tag, Value: o.Value, Name: "x"}}
 		before := stateOf(h, it)
 		st.failAll = true
 		if err := h.Service.InboxCollected(ctx, assistantwire.InboxRound{Round: roundPoll}); err != nil {
 			t.Fatal(err)
 		}
-		if !it.open() || stateOf(h, it) != before || st.hasRow("a") {
+		if !it.Open() || stateOf(h, it) != before || st.hasRow("a") {
 			t.Fatalf("the round's failed mute filing stuck: done %v chain %d", it.DoneAt, len(it.Chain))
 		}
 		st.failAll = false
-		if err := h.Service.InboxCollected(ctx, assistantwire.InboxRound{Round: roundPoll}); err != nil || it.open() || !st.hasRow("a") {
-			t.Fatalf("the next round did not file it: %v open=%v", err, it.open())
+		if err := h.Service.InboxCollected(ctx, assistantwire.InboxRound{Round: roundPoll}); err != nil || it.Open() || !st.hasRow("a") {
+			t.Fatalf("the next round did not file it: %v open=%v", err, it.Open())
 		}
 	})
 	t.Run("task link joins the escalation", func(t *testing.T) {
@@ -674,7 +677,7 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 		if code := <-second; code != 200 {
 			t.Fatalf("the concurrent dismiss: %d, want 200", code)
 		}
-		if it := h.Service.inbox.items["a"]; it.open() || it.DoneBy != "dismissed" || st.doneAt("a") == nil {
+		if it := h.Service.inbox.items["a"]; it.Open() || it.DoneBy != "dismissed" || st.doneAt("a") == nil {
 			t.Fatalf("the rollback rewound the dismissal: %+v", it)
 		}
 	})
@@ -694,7 +697,7 @@ func TestInboxWriteRestoreKeepsRecords(t *testing.T) {
 	held := h.Service.inbox.holds(w)
 	h.Service.inbox.restore(w)
 	h.Service.inbox.mu.Unlock()
-	if !held || it.Agent != agent || it.Handling != handling || it.Handling.State != HandlingLooking || len(it.Agent.Pending) != 0 || it.Agent.told != 0 {
+	if !held || it.Agent != agent || it.Handling != handling || it.Handling.State != HandlingLooking || len(it.Agent.Pending) != 0 || it.Agent.NotesTold() != 0 {
 		t.Fatalf("restore: held=%v agent %+v handling %+v", held, it.Agent, it.Handling)
 	}
 	// Something else moved it since: it is not the change's to undo.
@@ -762,12 +765,12 @@ func TestInboxTranslateRollsBackAFailedRow(t *testing.T) {
 	ctx := context.Background()
 	b := &h.Service.inbox
 	b.mu.Lock()
-	before := string(itemState(en))
+	before := string(record.StateOf(en))
 	b.mu.Unlock()
 	inboxWriteFails(h.st, true)
 	h.translateNow(ctx)
 	b.mu.Lock()
-	after, kept := string(itemState(en)), en.Translations["zh-Hans"]
+	after, kept := string(record.StateOf(en)), en.Translations["zh-Hans"]
 	b.mu.Unlock()
 	if kept != nil || before != after || h.st.saved(en.ID) || changedTo(h, en.ID) || translated() != 1 {
 		t.Fatalf("the failed translation did not restore the item: %+v (stored %v, %d asked)", kept, h.st.saved(en.ID), translated())
@@ -927,13 +930,13 @@ func TestInboxRoundRollsBackFailedRows(t *testing.T) {
 		c.things = []connector.InboxThing{over}
 		st.failAll = true
 		h.round(t, roundPoll)
-		if !it.open() || stateOf(h, it) != before {
+		if !it.Open() || stateOf(h, it) != before {
 			t.Fatalf("the failed filing stuck: done by %q", it.DoneBy)
 		}
 		st.failAll = false
 		h.round(t, roundPoll)
-		if it.open() || st.doneAt(it.ID) == nil {
-			t.Fatalf("the next round did not file it: open %v", it.open())
+		if it.Open() || st.doneAt(it.ID) == nil {
+			t.Fatalf("the next round did not file it: open %v", it.Open())
 		}
 	})
 	t.Run("an item its connector settles stays open", func(t *testing.T) {
@@ -948,13 +951,13 @@ func TestInboxRoundRollsBackFailedRows(t *testing.T) {
 		before := stateOf(h, it)
 		st.failAll = true
 		h.round(t, roundPoll)
-		if !it.open() || stateOf(h, it) != before {
+		if !it.Open() || stateOf(h, it) != before {
 			t.Fatalf("the failed settling stuck: done by %q, reason %q", it.DoneBy, it.Reason)
 		}
 		st.failAll = false
 		h.round(t, roundPoll)
-		if it.open() || it.Reason != "示例：按新规则合并" || st.doneAt(it.ID) == nil {
-			t.Fatalf("the next round did not settle it: open %v, reason %q", it.open(), it.Reason)
+		if it.Open() || it.Reason != "示例：按新规则合并" || st.doneAt(it.ID) == nil {
+			t.Fatalf("the next round did not settle it: open %v, reason %q", it.Open(), it.Reason)
 		}
 	})
 	t.Run("an item moved and muted in one round is undone once", func(t *testing.T) {
@@ -973,13 +976,13 @@ func TestInboxRoundRollsBackFailedRows(t *testing.T) {
 		c.things = []connector.InboxThing{tagged("b", now)}
 		st.failAll = true
 		h.round(t, roundPoll)
-		if !it.open() || stateOf(h, it) != before {
+		if !it.Open() || stateOf(h, it) != before {
 			t.Fatalf("the failed move and filing stuck: last %q, done by %q", it.Last, it.DoneBy)
 		}
 		st.failAll = false
 		h.round(t, roundPoll)
-		if it.open() || it.Last != "b" || st.doneAt(it.ID) == nil {
-			t.Fatalf("the next round: open %v, last %q", it.open(), it.Last)
+		if it.Open() || it.Last != "b" || st.doneAt(it.ID) == nil {
+			t.Fatalf("the next round: open %v, last %q", it.Open(), it.Last)
 		}
 	})
 
@@ -1055,8 +1058,8 @@ func TestInboxRoundRollsBackFailedRows(t *testing.T) {
 		}
 		h.in.mu.Unlock()
 		h.round(t, roundFull)
-		if it.open() || it.DoneBy != "dismissed" || st.doneAt(it.ID) == nil || stateOf(h, it) != dismissed {
-			t.Fatalf("the round's undo rewound the dismissal: open %v, done by %q", it.open(), it.DoneBy)
+		if it.Open() || it.DoneBy != "dismissed" || st.doneAt(it.ID) == nil || stateOf(h, it) != dismissed {
+			t.Fatalf("the round's undo rewound the dismissal: open %v, done by %q", it.Open(), it.DoneBy)
 		}
 	})
 }

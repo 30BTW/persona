@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -86,7 +87,7 @@ func (s *Service) entityReconContext(ctx context.Context) entityReconCtx {
 // lock between sources, so the round's stored context must stay unindexed.
 func (b *inboxBook) entityIndex() *inboxview.EntityIndex[*InboxItem] {
 	return inboxview.NewEntityIndex(b.items, func(it *InboxItem) ([]assistantwire.ExternalRef, *InboxFollow) {
-		if it == nil || !it.open() {
+		if it == nil || !it.Open() {
 			return nil, nil
 		}
 		return it.ExternalPath, it.Follow
@@ -143,10 +144,10 @@ func (b *inboxBook) reconcileExternalEntityStateLocked(excludeIDs map[string]boo
 	}
 	cands := make([]inboxview.EntityCandidate, 0, len(rows))
 	for _, it := range rows {
-		if it == nil || !it.open() {
+		if it == nil || !it.Open() {
 			continue
 		}
-		sug := currentSuggestion(it)
+		sug := record.CurrentSuggestion(it)
 		isExtFollow := it.Follow != nil && it.Follow.TargetKind == assistantwire.FollowTargetExternalEntity
 		hasUnsentReply := sug != nil && sug.Kind == SuggestReply ||
 			it.Suggestion != nil && it.Suggestion.Kind == SuggestReply && it.Suggestion.OnDemand ||
@@ -193,7 +194,7 @@ func (b *inboxBook) reconcileExternalEntityStateLocked(excludeIDs map[string]boo
 	}
 	for _, id := range plan.SupersedeIDs() {
 		target := b.items[id]
-		if target == nil || !target.open() {
+		if target == nil || !target.Open() {
 			continue
 		}
 		record(target, func() {
@@ -202,14 +203,14 @@ func (b *inboxBook) reconcileExternalEntityStateLocked(excludeIDs map[string]boo
 			}
 			reason := inboxview.EntitySupersededReason(lang, state)
 			target.Reason = reason
-			target.done(now, "superseded")
+			target.Done(now, "superseded")
 			b.closeHandling(target, "superseded", now)
 			b.chainAdd(target, InboxChainEntry{Kind: ChainDone, At: now.UTC(), By: "superseded", Text: inboxview.EntitySupersededChainText(lang), Detail: reason})
 		})
 	}
 	for _, id := range plan.WakeIDs() {
 		target := b.items[id]
-		if target == nil || !target.open() || target.Follow == nil {
+		if target == nil || !target.Open() || target.Follow == nil {
 			continue
 		}
 		record(target, func() {
@@ -274,7 +275,7 @@ func (b *inboxBook) reconcileAdmittedExternalEntityStateLocked(in []*inboxWrite,
 	}
 	for _, w := range slices.Clone(in) {
 		it := w.it
-		if it == nil || !it.open() || b.items[it.ID] != it || rc.itemExcludedLocked(b, it) || b.mutedBy(it) != nil {
+		if it == nil || !it.Open() || b.items[it.ID] != it || rc.itemExcludedLocked(b, it) || b.mutedBy(it) != nil {
 			continue
 		}
 		if ref, st, ok := extractItemTerminalState(it); ok {

@@ -2292,7 +2292,7 @@ func assertExistingInboxLink(t *testing.T, s *Service, id string, todo Todo) {
 			agentLinks++
 		}
 	}
-	if agentLinks != 1 || !item.open() {
+	if agentLinks != 1 || !item.Open() {
 		t.Fatalf("Inbox detail needs exactly one live Agent link and must remain open: %d, %+v", agentLinks, item)
 	}
 }

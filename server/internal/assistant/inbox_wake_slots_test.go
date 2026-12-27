@@ -95,7 +95,7 @@ func TestInboxWakeSlotsMissingChatRecoveryCarriesDeferredWake(t *testing.T) {
 	h.Service.inbox.mu.Lock()
 	a := it.Agent
 	deferred := wakeSlotsDeferredNotes(it)
-	if a.SessionID != "" || a.State != AgentQueued || !a.Wake || a.DeferredAt == nil || !a.lost("s1") ||
+	if a.SessionID != "" || a.State != AgentQueued || !a.Wake || a.DeferredAt == nil || !a.FoundGone("s1") ||
 		len(deferred) != 1 || deferred[0].Name != prompts.NoteAgentStopped {
 		h.Service.inbox.mu.Unlock()
 		t.Fatalf("gone-chat recovery lost the held wake: agent %+v, deferred notes %+v", a, deferred)

@@ -25,7 +25,7 @@ func TestInboxGroupStateFallbackReopensHandledEvent(t *testing.T) {
 		!slices.Equal(g.appends[0].Messages, []string{"m1060", "m1061"}) {
 		t.Fatalf("appends %+v", g.appends)
 	}
-	if !item.open() || item.DoneBy != "" || item.Count != 3 || item.Last != "1061" {
+	if !item.Open() || item.DoneBy != "" || item.Count != 3 || item.Last != "1061" {
 		t.Fatalf("reopened event %+v", item)
 	}
 	kinds := chainKinds(item)

@@ -127,7 +127,7 @@ func TestInboxGroupModelReopensDoneDMAtOrAboveCountCap(t *testing.T) {
 				!slices.Equal(g.appends[0].Messages, []string{"m1060", "m1061"}) {
 				t.Fatalf("appends %+v", g.appends)
 			}
-			if !done.open() || done.DoneBy != "" || done.Read || done.Title != "Release follow-up" ||
+			if !done.Open() || done.DoneBy != "" || done.Read || done.Title != "Release follow-up" ||
 				done.Summary != "New timing details" || done.Tier != TierAction || done.Reason != "Needs a reply" ||
 				done.Count != tc.count+2 || done.Last != "1061" {
 				t.Fatalf("reopened event %+v", done)
@@ -170,7 +170,7 @@ func TestInboxGroupDMFallbackNewReopensDoneAtCountCap(t *testing.T) {
 		!slices.Equal(g.appends[0].Messages, []string{"m1060", "m1061"}) {
 		t.Fatalf("appends %+v", g.appends)
 	}
-	if !done.open() || done.DoneBy != "" || done.Read || done.Title != title || done.Summary != "Original summary" ||
+	if !done.Open() || done.DoneBy != "" || done.Read || done.Title != title || done.Summary != "Original summary" ||
 		done.Tier != TierAction || done.TriagedBy != "model" || done.Count != groupDoneCountMax+2 || done.Last != "1061" {
 		t.Fatalf("reopened event %+v", done)
 	}
@@ -215,7 +215,7 @@ func TestInboxGroupDMFallbackReopensDoneAtAndAboveCountCap(t *testing.T) {
 				!slices.Equal(g.appends[0].Messages, []string{"m1060", "m1061"}) {
 				t.Fatalf("appends = %+v, want both messages appended to %s", g.appends, done.ID)
 			}
-			if !done.open() || done.DoneBy != "" || done.Read || done.Count != count+2 || done.Last != "1061" ||
+			if !done.Open() || done.DoneBy != "" || done.Read || done.Count != count+2 || done.Last != "1061" ||
 				done.Tier != TierAction {
 				t.Fatalf("reopened done event = %+v", done)
 			}

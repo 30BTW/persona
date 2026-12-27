@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 )
@@ -61,12 +62,12 @@ func TestApplyFindsThreads(t *testing.T) {
 			{Thread: "chat:g", Last: "m2", At: now.Add(time.Second), Extra: larkBlock(1, "g")},
 			{Thread: "chat:g", Last: "m9", At: now, Extra: &connector.ThingExtra{Source: "mail2lark", Lark: larkBlock(1, "g").Lark}},
 		}, now)
-		if a1 := b.items["a1"]; a1.Last != "m2" || !a1.open() {
+		if a1 := b.items["a1"]; a1.Last != "m2" || !a1.Open() {
 			t.Fatalf("a1 %+v, want it to gather chat:f's move", a1)
 		}
 		bySource := map[string]int{}
 		for _, it := range b.items {
-			if migratedThread(it) == "chat:g" {
+			if record.MigratedThread(it) == "chat:g" {
 				bySource[it.Source]++
 				if it.Source == "lark" && it.Last != "m2" {
 					t.Fatalf("chat:g at %q, want the later move gathered", it.Last)
@@ -119,8 +120,8 @@ func TestApplyFindsThreads(t *testing.T) {
 			{Thread: "chat:new", Last: "m3", At: now.Add(time.Second), Extra: larkBlock(1, "new")},
 			{Thread: "chat:old", Last: "m4", At: now.Add(2 * time.Second), Extra: larkBlock(1, "old")},
 		}, now)
-		if x := b.items["x"]; x.Last != "m3" || migratedThread(x) != "chat:new" {
-			t.Fatalf("x at %q in %s, want chat:new's later move", x.Last, migratedThread(x))
+		if x := b.items["x"]; x.Last != "m3" || record.MigratedThread(x) != "chat:new" {
+			t.Fatalf("x at %q in %s, want chat:new's later move", x.Last, record.MigratedThread(x))
 		}
 		if len(b.items) != 2 {
 			t.Fatalf("%d items, want x and a new one for chat:old", len(b.items))

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -49,7 +50,7 @@ func reportedWrites(h *inboxHub, id string) int {
 
 func reportedSnapshot(h *inboxHub, it *InboxItem) (string, int) {
 	h.Service.inbox.mu.Lock()
-	before := string(itemState(it))
+	before := string(record.StateOf(it))
 	h.Service.inbox.mu.Unlock()
 	return before, reportedWrites(h, it.ID)
 }
@@ -57,7 +58,7 @@ func reportedSnapshot(h *inboxHub, it *InboxItem) (string, int) {
 func reportedAssertUnchanged(t *testing.T, h *inboxHub, it *InboxItem, before string, writes int) {
 	t.Helper()
 	h.Service.inbox.mu.Lock()
-	after := string(itemState(it))
+	after := string(record.StateOf(it))
 	h.Service.inbox.mu.Unlock()
 	if after != before {
 		t.Fatalf("a refused reported step changed the item:\nbefore: %s\nafter:  %s", before, after)
@@ -82,7 +83,7 @@ func TestInboxReportedOnlyDefaultsToAssistant(t *testing.T) {
 		t.Fatalf("reported step: %+v", e)
 	}
 	h.Service.inbox.mu.Lock()
-	open, suggestion := it.open(), it.Suggestion
+	open, suggestion := it.Open(), it.Suggestion
 	h.Service.inbox.mu.Unlock()
 	if !open || suggestion != nil {
 		t.Fatalf("a reported-only call changed the item's work: open %v, suggestion %+v", open, suggestion)
@@ -259,7 +260,7 @@ func TestInboxReportedBeforeConclusionDone(t *testing.T) {
 		t.Fatalf("chain suffix: reported %+v, concluded %+v, done %+v", reported, concluded, done)
 	}
 	h.Service.inbox.mu.Lock()
-	open, suggestion := it.open(), it.Suggestion
+	open, suggestion := it.Open(), it.Suggestion
 	h.Service.inbox.mu.Unlock()
 	if open || suggestion != nil {
 		t.Fatalf("done conclusion: open %v, suggestion %+v", open, suggestion)
@@ -387,7 +388,7 @@ func TestInboxReportedFromHandoff(t *testing.T) {
 		t.Fatalf("reported step: %+v", e)
 	}
 	h.Service.inbox.mu.Lock()
-	open, suggestion := it.open(), it.Suggestion
+	open, suggestion := it.Open(), it.Suggestion
 	h.Service.inbox.mu.Unlock()
 	if !open || suggestion != nil {
 		t.Fatalf("handed reported-only call: open %v, suggestion %+v", open, suggestion)
@@ -403,7 +404,7 @@ func TestInboxReportedListedJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.Service.inbox.mu.Lock()
-	listed := it.listed()
+	listed := it.Listed()
 	h.Service.inbox.mu.Unlock()
 	if len(listed.Chain) == 0 {
 		t.Fatal("the listed item has no chain")
@@ -568,7 +569,7 @@ func TestInboxReportedPrefixLocalizedAtTheBoundary(t *testing.T) {
 		Chain: []InboxChainEntry{{ID: "c1", Kind: ChainReported, At: time.Now().UTC(),
 			Text:   i18n.T(i18n.En, "assistant-inbox_chain.reported", i18n.Args{"text": "Sent the corrected quote"}),
 			Detail: "Sent the corrected quote", Via: ViaAgent}}}
-	raw, err := json.Marshal(it.listed())
+	raw, err := json.Marshal(it.Listed())
 	if err != nil {
 		t.Fatal(err)
 	}

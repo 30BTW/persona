@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -122,7 +123,7 @@ func replyPolicyReview8WorkbenchAction(h *inboxHub, value map[string]any, form m
 func replyPolicyReview8OrdinaryItemLegacy(h *inboxHub, it *InboxItem) {
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = legacyReplyPolicyTestConfig() })
 	it.ReplyCategory, it.ReplyMode = "ordinary_coordination", "owner_draft"
-	it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
+	it.ReplyClassifiedOf, it.ReplyPolicyRev = record.ReplyPolicyContentVersion(it), "test-v1"
 }
 
 func TestInboxReplyPolicyWorkbenchDraftCardBindsGeneratedTextAndVersionLegacySchema(t *testing.T) {
@@ -153,7 +154,7 @@ func TestInboxReplyPolicyWorkbenchDraftCardBindsGeneratedTextAndVersionLegacySch
 			t.Fatalf("Workbench combined one draft's text with another draft's version: version=%d card=%s", version, card)
 		}
 	}
-	if g := currentSuggestion(it); g == nil || g.Version != 2 || g.Text == generated {
+	if g := record.CurrentSuggestion(it); g == nil || g.Version != 2 || g.Text == generated {
 		t.Fatalf("test setup did not retain the newer replacement: %+v", g)
 	}
 	if len(lark.got) != 0 {
@@ -191,7 +192,7 @@ func TestInboxReplyPolicyIdenticalReplacementRequiresFreshIndependentReviewLegac
 	if got := len(calls()); got != 5 {
 		t.Fatalf("identical replacement skipped newly required independent review: model calls=%d want=5", got)
 	}
-	if g := currentSuggestion(it); g == nil || !g.ReplyReviewed || g.Text != replacement {
+	if g := record.CurrentSuggestion(it); g == nil || !g.ReplyReviewed || g.Text != replacement {
 		t.Fatalf("reviewed identical replacement was not published: %+v", g)
 	}
 	if len(lark.got) != 0 {
@@ -223,7 +224,7 @@ func TestInboxReplyPolicyReportedProgressCannotEvictRewriteAuthorizationLegacySc
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"Changed replacement after rewrite instruction eviction"}`); !errors.Is(err, errReplyPolicyDenied) {
 		t.Fatalf("evicted rewrite instruction authorized an unclassified replacement: %v", err)
 	}
-	if g := currentSuggestion(it); g == nil || g.Text != ordinary {
+	if g := record.CurrentSuggestion(it); g == nil || g.Text != ordinary {
 		t.Fatalf("unclassified post-eviction replacement displaced the authorized draft: %+v", g)
 	}
 	if got := len(calls()); got > 2 {
@@ -320,7 +321,7 @@ func checkUnversionedWorkbenchRedraftFailsClosed(t *testing.T, v replyPolicySche
 	if got := len(calls()); got != 0 {
 		t.Fatalf("unversioned Workbench redraft bypassed the current suggestion version: model calls=%d", got)
 	}
-	if g := currentSuggestion(it); g == nil || g.Version != 2 || g.Text != current {
+	if g := record.CurrentSuggestion(it); g == nil || g.Version != 2 || g.Text != current {
 		t.Fatalf("unversioned Workbench redraft superseded the current suggestion: %+v", g)
 	}
 	if len(c.calls()) != 0 {
@@ -353,7 +354,7 @@ func replyPolicyReview8NonLarkLegacy(t *testing.T) (*inboxHub, *replyPolicyRevie
 	h.Service.inbox.items[it.ID] = it
 	h.Service.inbox.mu.Unlock()
 	it.ReplyCategory, it.ReplyMode = "approval_permission", "owner_only"
-	it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
+	it.ReplyClassifiedOf, it.ReplyPolicyRev = record.ReplyPolicyContentVersion(it), "test-v1"
 	return h, c, it
 }
 
@@ -374,8 +375,8 @@ func TestInboxReplyPolicyOmittedSourcesNonLarkCoverAllStagesLegacySchema(t *test
 		if _, err := suggestTool(t, h, `{"kind":"reply","text":"Restricted non-Lark draft with omitted sources"}`); !errors.Is(err, errReplyPolicyDenied) {
 			t.Errorf("omitted sources excluded non-Lark suggestion authorization: %v", err)
 		}
-		if currentSuggestion(it) != nil {
-			t.Fatalf("restricted non-Lark suggestion was published with omitted sources: %+v", currentSuggestion(it))
+		if record.CurrentSuggestion(it) != nil {
+			t.Fatalf("restricted non-Lark suggestion was published with omitted sources: %+v", record.CurrentSuggestion(it))
 		}
 	})
 	t.Run("send", func(t *testing.T) {
@@ -384,7 +385,7 @@ func TestInboxReplyPolicyOmittedSourcesNonLarkCoverAllStagesLegacySchema(t *test
 		authorized.Sources = []string{"synthetic"}
 		h.setConfig(func(out *assistantwire.InboxConfig) { out.ReplyPolicy = authorized })
 		it.ReplyCategory, it.ReplyMode = "ordinary_coordination", "owner_draft"
-		it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
+		it.ReplyClassifiedOf, it.ReplyPolicyRev = record.ReplyPolicyContentVersion(it), "test-v1"
 		g := finalReviewInstallMirror(h, it, "Authorized non-Lark mirror before the source list changes")
 		entered := make(chan struct{})
 		once := newInboxReply(func() { close(entered) })
@@ -545,7 +546,7 @@ var legacyReplyPolicySchema = replyPolicySchema{
 	off: func() *assistantwire.InboxReplyPolicyConfig { return nil },
 	restricted: func(it *InboxItem) {
 		it.ReplyCategory, it.ReplyMode = "approval_permission", "owner_only"
-		it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
+		it.ReplyClassifiedOf, it.ReplyPolicyRev = record.ReplyPolicyContentVersion(it), "test-v1"
 		it.ReplyReviewed = false
 	},
 	denied:   func(err error) bool { return errors.Is(err, errReplyPolicyDenied) },
@@ -559,7 +560,7 @@ var currentReplyPolicySchema = replyPolicySchema{
 	restricted: func(it *InboxItem) {
 		replyPolicyTestSetCategory(it, "approval_permission")
 		replyPolicyTestSetRoute(it, "owner_only")
-		replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
+		replyPolicyTestSetContentVersion(it, record.ReplyPolicyContentVersion(it))
 		replyPolicyTestSetPolicyRevision(it, "test-v1")
 		replyPolicyTestSetReviewed(it, false)
 	},
@@ -595,7 +596,7 @@ func TestInboxReplyPolicyWorkbenchDraftCardBindsGeneratedTextAndVersion(t *testi
 			t.Fatalf("Workbench combined one draft's text with another draft's version: version=%d card=%s", version, card)
 		}
 	}
-	if g := currentSuggestion(it); g == nil || g.Version != 2 || g.Text == generated {
+	if g := record.CurrentSuggestion(it); g == nil || g.Version != 2 || g.Text == generated {
 		t.Fatalf("test setup did not retain the newer replacement: %+v", g)
 	}
 	if len(lark.got) != 0 {
@@ -630,7 +631,7 @@ func TestInboxReplyPolicyIdenticalReplacementRequiresFreshIndependentReview(t *t
 	if !replyPolicyTestReviewed(it) {
 		t.Fatal("the reviewed replacement did not reclassify the item with independent review")
 	}
-	if g := currentSuggestion(it); g == nil || !replyPolicyTestReviewed(g) || g.Text != replacement {
+	if g := record.CurrentSuggestion(it); g == nil || !replyPolicyTestReviewed(g) || g.Text != replacement {
 		t.Fatalf("reviewed identical replacement was not published: %+v", g)
 	}
 	if len(lark.got) != 0 {
@@ -662,7 +663,7 @@ func TestInboxReplyPolicyReportedProgressCannotEvictRewriteAuthorization(t *test
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"Changed replacement after rewrite instruction eviction"}`); !replyPolicyDenied(err) {
 		t.Fatalf("evicted rewrite instruction authorized an unclassified replacement: %v", err)
 	}
-	if g := currentSuggestion(it); g == nil || g.Text != ordinary {
+	if g := record.CurrentSuggestion(it); g == nil || g.Text != ordinary {
 		t.Fatalf("unclassified post-eviction replacement displaced the authorized draft: %+v", g)
 	}
 	got := calls()
@@ -714,8 +715,8 @@ func TestInboxReplyPolicyOmittedSourcesNonLarkCoverAllStages(t *testing.T) {
 		if _, err := suggestTool(t, h, `{"kind":"reply","text":"Restricted non-Lark draft with omitted sources"}`); !replyPolicyDenied(err) {
 			t.Errorf("omitted sources excluded non-Lark suggestion authorization: %v", err)
 		}
-		if currentSuggestion(it) != nil {
-			t.Fatalf("restricted non-Lark suggestion was published with omitted sources: %+v", currentSuggestion(it))
+		if record.CurrentSuggestion(it) != nil {
+			t.Fatalf("restricted non-Lark suggestion was published with omitted sources: %+v", record.CurrentSuggestion(it))
 		}
 	})
 	t.Run("send", func(t *testing.T) {
@@ -728,7 +729,7 @@ func TestInboxReplyPolicyOmittedSourcesNonLarkCoverAllStages(t *testing.T) {
 			replyPolicyTestSetRoute(it, "owner_draft")
 		}
 		{
-			replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
+			replyPolicyTestSetContentVersion(it, record.ReplyPolicyContentVersion(it))
 			// The compiled revision covers Sources too; the default test-policy helper would otherwise reject this fixture
 			// before the reserved-send window it is meant to exercise.
 			replyPolicyTestEnsureSnapshot(it).PolicyRevision = compileReplyPolicy(authorized).revision

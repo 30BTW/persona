@@ -58,7 +58,7 @@ func TestInboxTaskDoneFilesLinkedItem(t *testing.T) {
 			s.linkInboxTaskURLs(ctx)
 			s.inbox.mu.Lock()
 			defer s.inbox.mu.Unlock()
-			if filed := !it.open(); filed != c.wantFiled {
+			if filed := !it.Open(); filed != c.wantFiled {
 				t.Fatalf("filed=%v, want %v (done_by %q)", filed, c.wantFiled, it.DoneBy)
 			}
 			if !c.wantFiled {
@@ -82,7 +82,7 @@ func TestInboxTaskDoneFilesLinkedItem(t *testing.T) {
 			s.inbox.mu.Unlock()
 			s.linkInboxTaskURLs(ctx)
 			s.inbox.mu.Lock()
-			if !it.open() {
+			if !it.Open() {
 				t.Fatalf("filed again after a reopen: %+v", it)
 			}
 		})

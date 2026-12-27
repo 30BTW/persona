@@ -153,7 +153,7 @@ func TestInboxPersistenceKeepsLatestState(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored := restarted.inbox.items["item"]
-	if restored == nil || !restored.open() || restored.DoneBy != "" {
+	if restored == nil || !restored.Open() || restored.DoneBy != "" {
 		t.Fatalf("undo was lost after restart: %+v", restored)
 	}
 }

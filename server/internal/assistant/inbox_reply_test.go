@@ -17,7 +17,7 @@ import (
 func stillOpen(h *inboxHub, it *InboxItem) (bool, string, string) {
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	return it.open(), it.Last, it.DoneBy
+	return it.Open(), it.Last, it.DoneBy
 }
 
 // A move that comes into a connector's item while the reply is out keeps the item open, so it is not filed unseen;

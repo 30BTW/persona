@@ -358,7 +358,7 @@ func (s *Service) lookupInboxReplyPreview(channel, target, replyTo string, visCf
 			if it.Connector != nil {
 				connThread = it.Connector.Thread
 			}
-			return it.ID, it.open(), outboundChannelFamily(it.Source), inboxVisibilityWithMembersExcludedLocked(b, it, visCfg), larkFeed, connThread, it.Last, larkReplyTo, it.Summary, it.Context, it.UpdatedAt
+			return it.ID, it.Open(), outboundChannelFamily(it.Source), inboxVisibilityWithMembersExcludedLocked(b, it, visCfg), larkFeed, connThread, it.Last, larkReplyTo, it.Summary, it.Context, it.UpdatedAt
 		}, messageTarget)
 }
 

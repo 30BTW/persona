@@ -40,8 +40,8 @@ func TestLarkCLIFYIItemIsAskedAgainWhenTheOwnerIsMentioned(t *testing.T) {
 	if len(open) != 1 || open[0] != it || it.Last != "om_2" || it.Context != request {
 		t.Fatalf("the request did not join the FYI item: %d open, last %q, context %q", len(open), it.Last, it.Context)
 	}
-	if !it.open() || it.TriagedAt == it.Last || it.handled() {
-		t.Fatalf("the FYI item's new content is not up for triage: open %v, triaged at %q, last %q", it.open(), it.TriagedAt, it.Last)
+	if !it.Open() || it.TriagedAt == it.Last || it.Handled() {
+		t.Fatalf("the FYI item's new content is not up for triage: open %v, triaged at %q, last %q", it.Open(), it.TriagedAt, it.Last)
 	}
 
 	model, calls := captureModel(t, `{"tier":"action","summary":"Approve the budget today","reason":"Asked to approve","urgent":true}`)

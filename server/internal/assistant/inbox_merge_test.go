@@ -87,7 +87,7 @@ func TestInboxMergeAndUndo(t *testing.T) {
 	if code, o := inboxCall(t, mux, "GET", "/api/v1/inbox/a", ""); code != 200 || o["id"] != "b" {
 		t.Fatalf("a link to a member: %d %v", code, o["id"])
 	}
-	if h.Service.inbox.items["a"].open() {
+	if h.Service.inbox.items["a"].Open() {
 		t.Fatal("a member counts as open")
 	}
 	if last := item["chain"].([]any); !strings.Contains(fmt.Sprint(last[len(last)-1]), "3") {
@@ -99,11 +99,11 @@ func TestInboxMergeAndUndo(t *testing.T) {
 	m := h.Service.inbox.items["c"]
 	m.UpdatedAt, m.Preview, m.Tier = time.Now(), "one more", TierAction
 	sv := h.Service.inbox.items["b"]
-	sv.done(time.Now().Add(-time.Minute), "user")
+	sv.Done(time.Now().Add(-time.Minute), "user")
 	changed := h.Service.inbox.followMerged([]*InboxItem{m}, time.Now())
 	h.Service.inbox.mu.Unlock()
-	if len(changed) != 2 || !sv.open() || sv.Preview != "one more" || sv.Count != 5 {
-		t.Fatalf("follow: %d %v %q %d", len(changed), sv.open(), sv.Preview, sv.Count)
+	if len(changed) != 2 || !sv.Open() || sv.Preview != "one more" || sv.Count != 5 {
+		t.Fatalf("follow: %d %v %q %d", len(changed), sv.Open(), sv.Preview, sv.Count)
 	}
 
 	code, out = inboxCall(t, mux, "POST", "/api/v1/inbox/merge/undo", `{"id":"b"}`)
@@ -123,7 +123,7 @@ func TestInboxMergeSkipsChanged(t *testing.T) {
 	h := muteHub(t)
 	mux := h.routes()
 	mergeItems(h)
-	h.Service.inbox.items["c"].done(time.Now(), "user")
+	h.Service.inbox.items["c"].Done(time.Now(), "user")
 	code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/merge", `{"items":[{"id":"a","version":"stale"},{"id":"b"},{"id":"c"}]}`)
 	if code != 409 || h.Service.inbox.items["b"].MergedFrom != nil {
 		t.Fatalf("%d %v", code, out)
@@ -153,14 +153,14 @@ func TestInboxTodoAndUndo(t *testing.T) {
 		}
 	}
 	a := h.Service.inbox.items["a"]
-	if a.open() || a.DoneBy != doneByTodo || a.Chain[len(a.Chain)-1].Link == nil || a.Chain[len(a.Chain)-1].Link.Type != LinkTodo {
+	if a.Open() || a.DoneBy != doneByTodo || a.Chain[len(a.Chain)-1].Link == nil || a.Chain[len(a.Chain)-1].Link.Type != LinkTodo {
 		t.Fatalf("row a: %+v", a)
 	}
 	if _, ok := h.Service.todoNow(made[0].(map[string]any)["todo"].(map[string]any)["id"].(string)); !ok {
 		t.Fatal("no to-do")
 	}
 	code, out = inboxCall(t, mux, "POST", "/api/v1/inbox/todo/undo", fmt.Sprintf(`{"items":%s}`, rawJSON(out["undo"].(map[string]any)["items"])))
-	if code != 200 || !h.Service.inbox.items["a"].open() || !h.Service.inbox.items["b"].open() {
+	if code != 200 || !h.Service.inbox.items["a"].Open() || !h.Service.inbox.items["b"].Open() {
 		t.Fatalf("undo %d %v", code, out)
 	}
 	if _, ok := h.Service.todoNow(made[0].(map[string]any)["todo"].(map[string]any)["id"].(string)); ok {
@@ -210,7 +210,7 @@ func TestInboxTodoUndoDeleteFailureKeepsRowFiled(t *testing.T) {
 	if len(res.Changed) != 0 || strings.Join(res.Failed, ",") != "a" {
 		t.Fatalf("a failed deletion must stay filed and report its ID: %+v", res)
 	}
-	if row := h.Service.inbox.items["a"]; row.open() || row.DoneBy != doneByTodo {
+	if row := h.Service.inbox.items["a"]; row.Open() || row.DoneBy != doneByTodo {
 		t.Fatalf("the failed row must remain filed as a to-do: %+v", row)
 	}
 	if _, ok := h.Service.todoNow(todoID); !ok {
@@ -218,7 +218,7 @@ func TestInboxTodoUndoDeleteFailureKeepsRowFiled(t *testing.T) {
 	}
 
 	res = h.Service.undoInboxTodos(context.Background(), []inboxTodoUndoItem{{ID: "a", Todo: todoID}}, time.Now())
-	if len(res.Changed) != 1 || len(res.Failed) != 0 || !h.Service.inbox.items["a"].open() {
+	if len(res.Changed) != 1 || len(res.Failed) != 0 || !h.Service.inbox.items["a"].Open() {
 		t.Fatalf("the retry must reopen the row once: %+v", res)
 	}
 	if _, ok := h.Service.todoNow(todoID); ok {

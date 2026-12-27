@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -92,8 +93,8 @@ func TestInboxVisibilityHistoricalMixedMergeBlocksSuggestionLifecycle(t *testing
 		if _, err := suggestTool(t, h, `{"kind":"reply","text":"Synthetic reply through a mixed merge"}`); err == nil {
 			t.Fatal("a survivor containing a quarantined member accepted a new suggestion")
 		}
-		if currentSuggestion(it) != nil || len(lark.got) != 0 {
-			t.Fatalf("denied creation changed suggestion or sender state: %+v, sends=%d", currentSuggestion(it), len(lark.got))
+		if record.CurrentSuggestion(it) != nil || len(lark.got) != 0 {
+			t.Fatalf("denied creation changed suggestion or sender state: %+v, sends=%d", record.CurrentSuggestion(it), len(lark.got))
 		}
 	})
 
@@ -404,10 +405,10 @@ func TestInboxVisibilityQuarantineRetainsAuditAcrossReload(t *testing.T) {
 	if !loadedSent.VisibilityExcluded || !loadedUnsent.VisibilityExcluded || loadedSent.Context != sent.Context || loadedUnsent.Context != unsent.Context {
 		t.Fatalf("reload lost quarantine or source bodies: sent=%+v unsent=%+v", loadedSent, loadedUnsent)
 	}
-	if currentSuggestion(loadedUnsent) == nil || currentSuggestion(loadedUnsent).Text != unsent.Suggestion.Text {
+	if record.CurrentSuggestion(loadedUnsent) == nil || record.CurrentSuggestion(loadedUnsent).Text != unsent.Suggestion.Text {
 		t.Fatalf("reload lost the unsent suggestion: %+v", loadedUnsent.Suggestion)
 	}
-	attempt := suggestionAttempt(loadedSent, 1)
+	attempt := record.SuggestionAttempt(loadedSent, 1)
 	if attempt == nil || attempt.Status != suggestionSent || attempt.Text != "Synthetic sent reply retained for audit" {
 		t.Fatalf("reload lost the sent-attempt audit: %+v", loadedSent.SuggestionAttempts)
 	}

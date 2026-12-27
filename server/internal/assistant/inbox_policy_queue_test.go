@@ -34,8 +34,8 @@ func checkPolicyReleased(t *testing.T, it *InboxItem, lang i18n.Lang) {
 	if want == "" || want == "assistant-inbox_agent.never" {
 		t.Fatal("the policy release reason is missing from the catalog")
 	}
-	if !it.open() || it.handled() || it.status() != it.Tier || it.Handling == nil || it.Handling.State != HandlingDone || it.Handling.Error != "" {
-		t.Fatalf("item was not returned to its tier: tier=%s status=%s handling=%+v", it.Tier, it.status(), it.Handling)
+	if !it.Open() || it.Handled() || it.Section() != it.Tier || it.Handling == nil || it.Handling.State != HandlingDone || it.Handling.Error != "" {
+		t.Fatalf("item was not returned to its tier: tier=%s status=%s handling=%+v", it.Tier, it.Section(), it.Handling)
 	}
 	if a := it.Agent; a == nil || a.State != AgentSkipped || a.SessionID != "" || a.Error != "" || len(a.Pending) != 0 || a.Wake || a.Back != "" || a.RetryAfter != nil {
 		t.Fatalf("released item kept queued work: %+v", a)

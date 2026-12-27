@@ -47,7 +47,7 @@ func (s *Service) planInboxSource(ctx context.Context, machine, conversation str
 // checkTaskInbox rechecks the exact recorded handoff at admission, not a newer item or conversation. Under b.mu.
 func (b *inboxBook) checkTaskInbox(conversation string, t PlanTask) error {
 	it := b.items[t.InboxItem]
-	if it == nil || !it.open() || !inboxTaskLinkEligible(it) {
+	if it == nil || !it.Open() || !inboxTaskLinkEligible(it) {
 		return fmt.Errorf("inbox_item %q is missing, filed or excluded from task links", t.InboxItem)
 	}
 	if t.InboxMatch != "" && it.Agent != nil && it.Agent.TodoID != "" && it.Agent.TodoID != t.ReuseTodo && it.Agent.TodoID != t.ReservedTodoID && it.Agent.TodoID != t.TodoID {

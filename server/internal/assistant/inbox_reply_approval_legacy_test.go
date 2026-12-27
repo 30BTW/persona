@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"strings"
 	"testing"
 	"time"
@@ -50,15 +51,15 @@ func TestInboxReplyApprovalLegacyWarningSurvivesRestart(t *testing.T) {
 				}
 			}
 			s.superviseWatch(ctx, now)
-			g := currentSuggestion(it)
+			g := record.CurrentSuggestion(it)
 			if it.Suggestion != nil || g == nil || g.Text != "The prepared answer." ||
 				!strings.Contains(g.Note, "Original explanation") || !strings.Contains(g.Note, "20") ||
 				!strings.Contains(it.Agent.Note, "20") {
 				t.Errorf("legacy draft lost its visible waiting-time warning: agent=%+v, current=%+v", it.Agent, g)
 			}
-			if !it.Urgent || it.nowKey() != NowConfirmReply ||
+			if !it.Urgent || it.NowKey() != NowConfirmReply ||
 				it.Chain[len(it.Chain)-1].Detail != it.Connector.URL {
-				t.Errorf("legacy reminder lost its existing Needs you home or source: %+v", it.listed())
+				t.Errorf("legacy reminder lost its existing Needs you home or source: %+v", it.Listed())
 			}
 			f.mu.Lock()
 			pushes := len(f.pushes)
@@ -75,7 +76,7 @@ func TestInboxReplyApprovalLegacyWarningSurvivesRestart(t *testing.T) {
 			recovered := restarted.inbox.items[it.ID]
 			if recovered == nil || recovered.Suggestion != nil || recovered.Agent == nil ||
 				recovered.Agent.Draft != "The prepared answer." || !strings.Contains(recovered.Agent.Note, "20") ||
-				!strings.Contains(currentSuggestion(recovered).Note, "20") {
+				!strings.Contains(record.CurrentSuggestion(recovered).Note, "20") {
 				t.Errorf("Postgres reload lost the legacy draft warning: %+v", recovered)
 			}
 			restarted.inbox.mu.Unlock()
@@ -214,7 +215,7 @@ func TestInboxReplyApprovalLegacyRepairFailureRetriesWithoutChainLoss(t *testing
 			it.ReplyApproval = &inboxReplyApproval{Version: 1, Notified: notified, Explanation: explanation}
 			it.Urgent, it.Reason = true, explanation
 			it.Chain = []InboxChainEntry{{Kind: ChainCheck, Text: "A preexisting legacy check"}}
-			it.arrived(now)
+			it.Arrived(now)
 			before, _ := json.Marshal(it)
 			st.mem.imu.Lock()
 			st.mem.down = errors.New("synthetic legacy repair failure")
@@ -280,7 +281,7 @@ func TestInboxReplyApprovalLegacyRepairFailedSavePreservesReplacement(t *testing
 				a := *it.Agent
 				it.Agent = &a
 			case "new suggestion":
-				it.Suggestion = currentSuggestion(it)
+				it.Suggestion = record.CurrentSuggestion(it)
 			}
 			want, _ := json.Marshal(it)
 			s.inbox.mu.Unlock()

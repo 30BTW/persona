@@ -30,7 +30,7 @@ func larkItem(h *inboxHub, feed string) *InboxItem {
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
 	for _, it := range h.Service.inbox.items {
-		if it.Lark != nil && it.Lark.FeedID == feed && it.open() {
+		if it.Lark != nil && it.Lark.FeedID == feed && it.Open() {
 			return it
 		}
 	}
@@ -52,7 +52,7 @@ func TestInboxChainFromArrivalToReply(t *testing.T) {
 		t.Fatal("no item")
 	}
 	h.Service.inbox.mu.Lock()
-	got := it.listed()
+	got := it.Listed()
 	h.Service.inbox.mu.Unlock()
 	if len(got.Chain) != 2 || got.Chain[0].Kind != ChainReceived || got.Chain[1].Kind != ChainTriaged {
 		t.Fatalf("chain: %+v", got.Chain)
@@ -138,7 +138,7 @@ func TestInboxChainSynthesizedForOldItems(t *testing.T) {
 	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 	old := &InboxItem{ID: "mail:a:t:7", Source: "mail", Kind: KindMail, Title: "合同", Sender: "法务", Count: 2, Last: "8",
 		StartedAt: at, UpdatedAt: at.Add(time.Hour), Tier: TierAction, Reason: "要你确认", Mail: &InboxMail{AccountID: "a", UIDs: []uint32{7, 8}}}
-	c := old.listed()
+	c := old.Listed()
 	if len(c.Chain) != 2 || c.Chain[0].Text != "收到 2 封邮件 · 法务" || c.Chain[0].Link.UID != 7 || c.Chain[1].Detail != "需要你 · 要你确认" ||
 		c.Status != StatusAction {
 		t.Fatalf("synthesized: %+v status %q", c.Chain, c.Status)

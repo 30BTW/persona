@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"net/http"
 	"strings"
 	"sync"
@@ -24,7 +25,7 @@ func bulkBody(done bool, targets ...inboxBulkTarget) string {
 func listedVersion(h *inboxHub, id string) string {
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	return h.Service.inbox.items[id].listed().Version
+	return h.Service.inbox.items[id].Listed().Version
 }
 
 func bulkIDs(list []any) []string {
@@ -50,7 +51,7 @@ func TestInboxBulkDone(t *testing.T) {
 		h.Service.inbox.items[id].Last = "1"
 	}
 	earlier := time.Now().Add(-time.Hour)
-	h.Service.inbox.items["d"].done(earlier, "read")
+	h.Service.inbox.items["d"].Done(earlier, "read")
 
 	_, out := inboxCall(t, mux, "GET", "/api/v1/inbox", "")
 	if !strings.Contains(fmt.Sprint(out["items"]), "version:"+listedVersion(h, "a")) {
@@ -91,7 +92,7 @@ func TestInboxBulkDone(t *testing.T) {
 
 	// "Undo": what was filed comes back.
 	_, out = inboxCall(t, mux, "POST", "/api/v1/inbox/done", bulkBody(false, inboxBulkTarget{"a", ""}))
-	if len(out["changed"].([]any)) != 1 || !h.Service.inbox.items["a"].open() || h.Service.inbox.items["a"].DoneBy != "" {
+	if len(out["changed"].([]any)) != 1 || !h.Service.inbox.items["a"].Open() || h.Service.inbox.items["a"].DoneBy != "" {
 		t.Fatalf("undo: %v", out)
 	}
 }
@@ -179,11 +180,11 @@ func TestInboxBulkFilterAsOf(t *testing.T) {
 	if got := fmt.Sprint(bulkIDs(out["skipped"].([]any))); got != "[b:changed n:changed]" {
 		t.Fatalf("skipped = %s", got)
 	}
-	if a := h.Service.inbox.items["a"]; a.open() || a.DoneBy != "dismissed" {
+	if a := h.Service.inbox.items["a"]; a.Open() || a.DoneBy != "dismissed" {
 		t.Fatalf("a: %v %s", a.DoneAt, a.DoneBy)
 	}
 	for _, id := range []string{"b", "c", "l", "n"} {
-		if !h.Service.inbox.items[id].open() {
+		if !h.Service.inbox.items[id].Open() {
 			t.Fatalf("%s was filed", id)
 		}
 	}
@@ -196,7 +197,7 @@ func TestInboxBulkFilterAsOf(t *testing.T) {
 	if code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/bulk", string(raw)); code != 200 || fmt.Sprint(out["ids"]) != "[a]" || out["undo"] != nil {
 		t.Fatalf("undo %s: %d %v", raw, code, out)
 	}
-	if a := h.Service.inbox.items["a"]; !a.open() || a.DoneBy != "" {
+	if a := h.Service.inbox.items["a"]; !a.Open() || a.DoneBy != "" {
 		t.Fatalf("a after the undo: %v %s", a.DoneAt, a.DoneBy)
 	}
 
@@ -241,7 +242,7 @@ func TestInboxBulkOldClientsDoneAndDismiss(t *testing.T) {
 	items := func(ids ...string) string {
 		var parts []string
 		for _, id := range ids {
-			parts = append(parts, fmt.Sprintf(`{"id":%q,"version":%q}`, id, inboxVersion(h.Service.inbox.items[id])))
+			parts = append(parts, fmt.Sprintf(`{"id":%q,"version":%q}`, id, record.VersionOf(h.Service.inbox.items[id])))
 		}
 		return "[" + strings.Join(parts, ",") + "]"
 	}
@@ -254,7 +255,7 @@ func TestInboxBulkOldClientsDoneAndDismiss(t *testing.T) {
 			t.Fatalf("%s: %d %v", c.action, code, out)
 		}
 		for _, id := range c.ids {
-			if it := h.Service.inbox.items[id]; it.open() || it.DoneBy != c.by {
+			if it := h.Service.inbox.items[id]; it.Open() || it.DoneBy != c.by {
 				t.Fatalf("%s: %s is %v %q, want done_by=%s", c.action, id, it.DoneAt, it.DoneBy, c.by)
 			}
 		}
@@ -263,7 +264,7 @@ func TestInboxBulkOldClientsDoneAndDismiss(t *testing.T) {
 			t.Fatalf("%s undo %s: %d %v", c.action, raw, code, out)
 		}
 		for _, id := range c.ids {
-			if !h.Service.inbox.items[id].open() {
+			if !h.Service.inbox.items[id].Open() {
 				t.Fatalf("%s: %s stayed filed after the undo", c.action, id)
 			}
 		}
@@ -386,7 +387,7 @@ func TestInboxBulkAllWritesFail(t *testing.T) {
 		t.Fatalf("failed items were still changed/undoable: %v", out)
 	}
 	for _, id := range []string{"a", "b", "c"} {
-		if !h.Service.inbox.items[id].open() || st.hasRow(id) {
+		if !h.Service.inbox.items[id].Open() || st.hasRow(id) {
 			t.Fatalf("item %s was filed or stored though its write failed", id)
 		}
 	}
@@ -403,7 +404,7 @@ func TestInboxBulkAllWritesFail(t *testing.T) {
 		t.Fatalf("the retry did not file everything: %v", out)
 	}
 	for _, id := range []string{"a", "b", "c"} {
-		if h.Service.inbox.items[id].open() {
+		if h.Service.inbox.items[id].Open() {
 			t.Fatalf("item %s stayed open after the retry", id)
 		}
 	}
@@ -427,9 +428,9 @@ func TestInboxBulkPartialWriteFailure(t *testing.T) {
 	if undo := out["undo"].(map[string]any); fmt.Sprint(jsonIDs(undo["ids"])) != "[a c]" {
 		t.Fatalf("undo = %v, want [a c]", undo)
 	}
-	if !h.Service.inbox.items["b"].open() || h.Service.inbox.items["a"].open() || h.Service.inbox.items["c"].open() {
+	if !h.Service.inbox.items["b"].Open() || h.Service.inbox.items["a"].Open() || h.Service.inbox.items["c"].Open() {
 		t.Fatalf("memory after partial failure: a open=%v b open=%v c open=%v",
-			h.Service.inbox.items["a"].open(), h.Service.inbox.items["b"].open(), h.Service.inbox.items["c"].open())
+			h.Service.inbox.items["a"].Open(), h.Service.inbox.items["b"].Open(), h.Service.inbox.items["c"].Open())
 	}
 	if st.hasRow("b") || st.doneAt("a") == nil || st.doneAt("c") == nil {
 		t.Fatalf("stored state: b present=%v, a done=%v, c done=%v", st.hasRow("b"), st.doneAt("a"), st.doneAt("c"))
@@ -460,8 +461,8 @@ func TestInboxBulkDismissMixedWriteFailure(t *testing.T) {
 		fmt.Sprint(bulkIDs(out["skipped"].([]any))) != "[v:changed x:missing]" {
 		t.Fatalf("mixed dismiss buckets: %v", out)
 	}
-	if f, g := h.Service.inbox.items["f"], h.Service.inbox.items["g"]; !f.open() || f.DoneBy != "" || g.open() || g.DoneBy != "dismissed" {
-		t.Fatalf("memory: f open=%v by=%q, g open=%v by=%q", f.open(), f.DoneBy, g.open(), g.DoneBy)
+	if f, g := h.Service.inbox.items["f"], h.Service.inbox.items["g"]; !f.Open() || f.DoneBy != "" || g.Open() || g.DoneBy != "dismissed" {
+		t.Fatalf("memory: f open=%v by=%q, g open=%v by=%q", f.Open(), f.DoneBy, g.Open(), g.DoneBy)
 	}
 	if st.doneAt("f") != nil || st.doneAt("g") == nil {
 		t.Fatalf("stored: f done=%v, g done=%v", st.doneAt("f"), st.doneAt("g"))
@@ -488,13 +489,13 @@ func TestInboxBulkReopenWriteFailure(t *testing.T) {
 	st.failAll = true
 	_, out := inboxCall(t, mux, "POST", "/api/v1/inbox/bulk", `{"action":"reopen","ids":["d"]}`)
 	if got := jsonIDs(out["failed"]); fmt.Sprint(got) != "[d]" || len(out["changed"].([]any)) != 0 ||
-		h.Service.inbox.items["d"].open() {
-		t.Fatalf("reopen failure: %v open=%v", out, h.Service.inbox.items["d"].open())
+		h.Service.inbox.items["d"].Open() {
+		t.Fatalf("reopen failure: %v open=%v", out, h.Service.inbox.items["d"].Open())
 	}
 	st.failAll = false
 	_, out = inboxCall(t, mux, "POST", "/api/v1/inbox/bulk", `{"action":"reopen","ids":["d"]}`)
-	if len(jsonIDs(out["failed"])) != 0 || len(out["changed"].([]any)) != 1 || !h.Service.inbox.items["d"].open() {
-		t.Fatalf("reopen retry: %v open=%v", out, h.Service.inbox.items["d"].open())
+	if len(jsonIDs(out["failed"])) != 0 || len(out["changed"].([]any)) != 1 || !h.Service.inbox.items["d"].Open() {
+		t.Fatalf("reopen retry: %v open=%v", out, h.Service.inbox.items["d"].Open())
 	}
 }
 
@@ -508,12 +509,12 @@ func TestSetInboxDoneWriteFailure(t *testing.T) {
 	if code, _ := inboxCall(t, mux, "POST", "/api/v1/inbox/s/done", `{"done":true}`); code != http.StatusInternalServerError {
 		t.Fatalf("done with the store down: %d, want 500", code)
 	}
-	if !h.Service.inbox.items["s"].open() || st.hasRow("s") {
+	if !h.Service.inbox.items["s"].Open() || st.hasRow("s") {
 		t.Fatal("a failed done filed the item in memory or wrote a row")
 	}
 	st.failAll = false
-	if code, _ := inboxCall(t, mux, "POST", "/api/v1/inbox/s/done", `{"done":true}`); code != 200 || h.Service.inbox.items["s"].open() {
-		t.Fatalf("retry: code=%d open=%v", code, h.Service.inbox.items["s"].open())
+	if code, _ := inboxCall(t, mux, "POST", "/api/v1/inbox/s/done", `{"done":true}`); code != 200 || h.Service.inbox.items["s"].Open() {
+		t.Fatalf("retry: code=%d open=%v", code, h.Service.inbox.items["s"].Open())
 	}
 	if st.doneAt("s") == nil {
 		t.Fatal("the retry did not store the done state")
@@ -522,12 +523,12 @@ func TestSetInboxDoneWriteFailure(t *testing.T) {
 	if code, _ := inboxCall(t, mux, "POST", "/api/v1/inbox/s/done", `{"done":false}`); code != http.StatusInternalServerError {
 		t.Fatalf("reopen with the store down: %d, want 500", code)
 	}
-	if h.Service.inbox.items["s"].open() {
+	if h.Service.inbox.items["s"].Open() {
 		t.Fatal("a failed reopen brought the item back in memory")
 	}
 	st.failAll = false
-	if code, _ := inboxCall(t, mux, "POST", "/api/v1/inbox/s/done", `{"done":false}`); code != 200 || !h.Service.inbox.items["s"].open() {
-		t.Fatalf("reopen retry: code=%d open=%v", code, h.Service.inbox.items["s"].open())
+	if code, _ := inboxCall(t, mux, "POST", "/api/v1/inbox/s/done", `{"done":false}`); code != 200 || !h.Service.inbox.items["s"].Open() {
+		t.Fatalf("reopen retry: code=%d open=%v", code, h.Service.inbox.items["s"].Open())
 	}
 	if st.doneAt("s") != nil {
 		t.Fatal("the reopen retry left the row done")
@@ -537,19 +538,19 @@ func TestSetInboxDoneWriteFailure(t *testing.T) {
 // Rows stored before arrivals were stamped count as arrived when they were last updated.
 func TestInboxArrivedOfLegacyRows(t *testing.T) {
 	it := &InboxItem{ID: "a", Last: "1"}
-	if !it.arrivedAfter(time.Now()) {
+	if !it.ArrivedAfter(time.Now()) {
 		t.Fatal("an unstamped item counts as arrived")
 	}
 	now := time.Now()
-	it.arrived(now)
-	if it.arrivedAfter(now) || !it.arrivedAfter(now.Add(-time.Second)) {
+	it.Arrived(now)
+	if it.ArrivedAfter(now) || !it.ArrivedAfter(now.Add(-time.Second)) {
 		t.Fatal("stamped arrival")
 	}
-	it.arrived(now.Add(time.Hour)) // the same Last: kept
+	it.Arrived(now.Add(time.Hour)) // the same Last: kept
 	if !it.ArrivedAt.Equal(now) {
 		t.Fatal("re-stamped without anything new")
 	}
-	if l := it.listed(); l.ArrivedOf != "" || !l.ArrivedAt.IsZero() {
+	if l := it.Listed(); l.ArrivedOf != "" || !l.ArrivedAt.IsZero() {
 		t.Fatal("bookkeeping listed")
 	}
 }

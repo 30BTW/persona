@@ -51,7 +51,7 @@ func TestTaskPlanInboxExplicitSourcePersistsAndKeepsItsExactHandoff(t *testing.T
 	again.inbox.mu.Lock()
 	defer again.inbox.mu.Unlock()
 	source := again.inbox.items[it.ID]
-	if source.Agent == nil || source.Agent.TodoID != id || !source.open() {
+	if source.Agent == nil || source.Agent.TodoID != id || !source.Open() {
 		t.Fatalf("reload lost the Inbox-to-task back-reference: %+v", source)
 	}
 }

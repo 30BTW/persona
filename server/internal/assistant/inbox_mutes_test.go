@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 )
@@ -54,7 +55,7 @@ func TestMutesOf(t *testing.T) {
 			{Key: "source", Value: "sub_x", Name: "Notices"}, {Key: connector.TagSender, Value: "office", Name: "Office"}}}},
 			"[{sender office Office}]"},
 	} {
-		if got := fmt.Sprint(mutesOf(c.it)); got != c.want && !(c.want == "[]" && got == "[]") {
+		if got := fmt.Sprint(record.MutesOf(c.it)); got != c.want && !(c.want == "[]" && got == "[]") {
 			t.Errorf("%s: %s, want %s", name, got, c.want)
 		}
 	}
@@ -83,7 +84,7 @@ func TestMuteFromAnItem(t *testing.T) {
 	}
 	for id, done := range map[string]bool{"a": true, "b": true, "c": false} {
 		it := h.Service.inbox.items[id]
-		if it.open() == done || done && it.Reason != "已静音：示例商城" {
+		if it.Open() == done || done && it.Reason != "已静音：示例商城" {
 			t.Errorf("%s: done %v, reason %q", id, it.DoneAt, it.Reason)
 		}
 	}
@@ -108,7 +109,7 @@ func TestMuteFromAnItem(t *testing.T) {
 	h2.inbox.mu.Lock()
 	h2.inbox.items["d"] = mailItem("d", "shop@example.com", "示例商城")
 	h2.inbox.applyMutes(time.Now(), nil) // as each collection does
-	stillOpen := h2.inbox.items["d"].open()
+	stillOpen := h2.inbox.items["d"].Open()
 	h2.inbox.mu.Unlock()
 	if stillOpen {
 		t.Fatal("a later mail of a muted sender stayed open")
@@ -118,7 +119,7 @@ func TestMuteFromAnItem(t *testing.T) {
 	if code, _ := inboxCall(t, mux, "DELETE", "/api/v1/inbox/mutes/"+id, ""); code != 200 || len(h.Service.listedMutes()) != 0 {
 		t.Fatalf("unmute: %d %v", code, h.Service.listedMutes())
 	}
-	if h.Service.inbox.items["a"].open() {
+	if h.Service.inbox.items["a"].Open() {
 		t.Fatal("unmuting reopened what it covered")
 	}
 }
@@ -175,8 +176,8 @@ func TestMutePersistFailureKeepsMemory(t *testing.T) {
 	}
 	h.Service.inbox.mu.Lock()
 	mutesInMemory := len(h.Service.inbox.mutes)
-	shopOpen := h.Service.inbox.items["a"].open()
-	lucyOpen := h.Service.inbox.items["b"].open()
+	shopOpen := h.Service.inbox.items["a"].Open()
+	lucyOpen := h.Service.inbox.items["b"].Open()
 	h.Service.inbox.mu.Unlock()
 	if mutesInMemory != 0 || !shopOpen || !lucyOpen {
 		t.Fatalf("the failed mute changed memory: mutes=%d, shop open=%v lucy open=%v", mutesInMemory, shopOpen, lucyOpen)
@@ -195,8 +196,8 @@ func TestMutePersistFailureKeepsMemory(t *testing.T) {
 	}
 	h.Service.inbox.mu.Lock()
 	mutesInMemory = len(h.Service.inbox.mutes)
-	shopOpen = h.Service.inbox.items["a"].open()
-	lucyOpen = h.Service.inbox.items["b"].open()
+	shopOpen = h.Service.inbox.items["a"].Open()
+	lucyOpen = h.Service.inbox.items["b"].Open()
 	h.Service.inbox.mu.Unlock()
 	if mutesInMemory != 1 || shopOpen || !lucyOpen {
 		t.Fatalf("after the retry: mutes=%d, shop open=%v lucy open=%v", mutesInMemory, shopOpen, lucyOpen)
@@ -293,7 +294,7 @@ func TestMuteChangesThatNeedNoWriteIgnoreStoreFailure(t *testing.T) {
 	if _, settled, err := h.Service.addMute(ctx, mute); err != nil || settled != 1 {
 		t.Fatalf("the existing mute with the store down: settled=%d err=%v", settled, err)
 	}
-	if h.Service.inbox.items["e"].open() {
+	if h.Service.inbox.items["e"].Open() {
 		t.Fatal("the existing mute did not file a newly covered item")
 	}
 	// Removing a mute that is not there writes nothing, so it reports success too.

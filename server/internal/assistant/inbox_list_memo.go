@@ -41,11 +41,6 @@ func leanListed(c *InboxItem) *InboxItem {
 	return &l
 }
 
-// keepWithoutFoldedNoise keeps handoffs so conversations can show their wrap-up chips.
-func (it *InboxItem) keepWithoutFoldedNoise() bool {
-	return inboxview.KeepWithoutFoldedNoise(len(it.Handoffs) > 0, it.status(), it.nowKey())
-}
-
 // forgetListed drops the kept bytes of the items changed, under b.mu.
 func (b *inboxBook) forgetListed(changed []*InboxItem) {
 	for _, it := range changed {
@@ -84,7 +79,7 @@ func (s *Service) inboxListBytes(shape inboxShape, withIDs bool, hints *inboxvie
 	var cut inboxview.DoneCut
 	var duplicates inboxview.LarkDuplicates
 	items := inboxview.SingleEdit(shape.read, b.items, func(it *InboxItem) (string, bool) {
-		return it.Source, it.DoneAt == nil && inboxShows(it, cutoff, cut, all) && (!shape.omitFolded || it.keepWithoutFoldedNoise())
+		return it.Source, it.DoneAt == nil && inboxShows(it, cutoff, cut, all) && (!shape.omitFolded || it.KeepWithoutFoldedNoise())
 	}, func(it *InboxItem) time.Time { return it.UpdatedAt })
 	if items == nil {
 		items = b.items
@@ -92,7 +87,7 @@ func (s *Service) inboxListBytes(shape inboxShape, withIDs bool, hints *inboxvie
 		duplicates = b.larkDuplicates(cutoff, cut, all)
 	}
 	visible := func(it *InboxItem) bool { return !duplicates.Hidden(it.ID) && inboxShows(it, cutoff, cut, all) }
-	items = inboxview.SelectInitial(shape.read, items, visible, func(it *InboxItem) (time.Time, bool) { return it.UpdatedAt, it.status() == StatusAction })
+	items = inboxview.SelectInitial(shape.read, items, visible, func(it *InboxItem) (time.Time, bool) { return it.UpdatedAt, it.Section() == StatusAction })
 	batch := m.BeginBatch(len(b.items), len(items), shape.lean)
 	var hitVerify func(*InboxItem, []byte, []byte)
 	if verify != nil && shape.read == nil {
@@ -103,8 +98,8 @@ func (s *Service) inboxListBytes(shape inboxShape, withIDs bool, hints *inboxvie
 		if !visible(it) {
 			continue
 		}
-		it.arrived(now)
-		if shape.omitFolded && !it.keepWithoutFoldedNoise() {
+		it.Arrived(now)
+		if shape.omitFolded && !it.KeepWithoutFoldedNoise() {
 			continue
 		}
 		if shape.owner {
@@ -112,11 +107,11 @@ func (s *Service) inboxListBytes(shape inboxShape, withIDs bool, hints *inboxvie
 		}
 		if _, linked := duplicates.Related(it.ID); linked {
 			// This copy depends on another row. Keep the ordinary memo item-local.
-			c := it.listed()
+			c := it.Listed()
 			linkLarkDuplicate(duplicates, &c)
 			batch.AddUncached(it.ID, it.UpdatedAt, &c)
 		} else {
-			m.Reserve(batch, it.ID, it, it.UpdatedAt, (*InboxItem).listed, hitVerify)
+			m.Reserve(batch, it.ID, it, it.UpdatedAt, (*InboxItem).Listed, hitVerify)
 		}
 	}
 	m.Sweep(b.items)
@@ -165,7 +160,7 @@ func (s *Service) writeInboxList(w http.ResponseWriter, r *http.Request, all, om
 	}
 	var keep func(*InboxItem) bool
 	if omitFolded {
-		keep = (*InboxItem).keepWithoutFoldedNoise
+		keep = (*InboxItem).KeepWithoutFoldedNoise
 	}
 	items, asOf := s.inboxListWhere(all, keep)
 	if s.projectInboxItems(w, r, items) {
@@ -191,7 +186,7 @@ func (s *Service) projectInboxBytes(w http.ResponseWriter, r *http.Request, ids 
 var inboxMemoStale inboxview.Verification
 
 func verifyListed(it *InboxItem, kept, keptLean []byte) {
-	inboxview.VerifyListed(&inboxMemoStale, it.ID, kept, keptLean, it.listed(), leanListed)
+	inboxview.VerifyListed(&inboxMemoStale, it.ID, kept, keptLean, it.Listed(), leanListed)
 }
 
 // larkDuplicates projects a single Inbox row for an unambiguous latest mention under b.mu.
@@ -206,7 +201,7 @@ func (b *inboxBook) larkDuplicates(cutoff time.Time, cut inboxview.DoneCut, all 
 		return inboxview.NewLarkDuplicateCandidate(
 			it.ID, it.Source, it.Kind, it.Title, it.Sender, it.Last, it.Preview, it.Context,
 			it.UpdatedAt, it.Connector.Tags, it.Connector.CanReply,
-			it.status() == StatusAction, it.DoneAt == nil, keepOwn,
+			it.Section() == StatusAction, it.DoneAt == nil, keepOwn,
 		), true
 	})
 }

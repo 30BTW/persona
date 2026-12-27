@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -97,7 +98,7 @@ func TestInboxChainReceivedDoesNotMergeAcrossTriaged(t *testing.T) {
 
 	old := chainMergeItem(at)
 	old.Count, old.Last, old.Tier = 2, "2", TierFYI
-	synthesized := synthesizedChain(i18n.En, old)
+	synthesized := record.SynthesizedChain(i18n.En, old)
 	if len(synthesized) != 2 || synthesized[0].Via != "chat" || synthesized[1].Via != ViaAssistant {
 		t.Fatalf("synthesized via: %+v", synthesized)
 	}
@@ -199,8 +200,8 @@ func TestInboxChainMergeSupervisorCounts(t *testing.T) {
 	it.Kind = KindDM
 	it.Agent = &InboxAgent{TodoID: "todo"}
 	b.noteReceived(it, inboxSeen{}, chainMergeMessages(1, 1))
-	if got, ok := inboxSignalOf(it, true); !ok || got.Inbox == nil || got.Inbox.Count != 1 || it.Agent.signaled != 1 {
-		t.Fatalf("first signal: %+v, ok %v, watermark %d", got.Inbox, ok, it.Agent.signaled)
+	if got, ok := inboxSignalOf(it, true); !ok || got.Inbox == nil || got.Inbox.Count != 1 || signaledCount(it) != 1 {
+		t.Fatalf("first signal: %+v, ok %v, watermark %d", got.Inbox, ok, signaledCount(it))
 	}
 
 	prev := seenOf(it)
@@ -209,17 +210,16 @@ func TestInboxChainMergeSupervisorCounts(t *testing.T) {
 	if len(it.Chain) != 1 {
 		t.Fatalf("batches did not merge: %+v", it.Chain)
 	}
-	if got, ok := inboxSignalOf(it, false); !ok || got.Inbox == nil || got.Inbox.Count != 2 || it.Agent.signaled != 3 {
-		t.Fatalf("merged signal: %+v, ok %v, watermark %d", got.Inbox, ok, it.Agent.signaled)
+	if got, ok := inboxSignalOf(it, false); !ok || got.Inbox == nil || got.Inbox.Count != 2 || signaledCount(it) != 3 {
+		t.Fatalf("merged signal: %+v, ok %v, watermark %d", got.Inbox, ok, signaledCount(it))
 	}
 
-	_, it.Agent.signaled = receivedSince(it, 0, false) // as loading a stored item leaves it (inboxBook.stored)
-	it.Agent.signaledOf = it.Last
+	it.Agent.SignalUpTo(it.Count, it.Last) // as loading a stored item leaves it (inboxBook.stored)
 	prev = seenOf(it)
 	it.Count, it.Last, it.UpdatedAt = 5, "5", at.Add(2*time.Minute)
 	b.noteReceived(it, prev, chainMergeMessages(4, 5))
-	if got, ok := inboxSignalOf(it, false); !ok || got.Inbox == nil || got.Inbox.Count != 2 || it.Agent.signaled != 5 {
-		t.Fatalf("first signal after loading: %+v, ok %v, watermark %d", got.Inbox, ok, it.Agent.signaled)
+	if got, ok := inboxSignalOf(it, false); !ok || got.Inbox == nil || got.Inbox.Count != 2 || signaledCount(it) != 5 {
+		t.Fatalf("first signal after loading: %+v, ok %v, watermark %d", got.Inbox, ok, signaledCount(it))
 	}
 }
 
@@ -303,6 +303,11 @@ func TestInboxChainMergesIntoSynthesizedReceived(t *testing.T) {
 	if e := old.Chain[0]; e.ID != "c1" || e.Count != 4 || len(e.Messages) != 2 {
 		t.Fatalf("merged backfill: %+v", e)
 	}
+}
+
+func signaledCount(it *InboxItem) int {
+	count, _ := it.Agent.Signaled()
+	return count
 }
 
 // The supervisor's watermark is the item count, which mail sets to its unread count: when mails were read elsewhere

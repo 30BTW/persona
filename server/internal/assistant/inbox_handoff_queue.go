@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -71,7 +72,7 @@ func (s *Service) validateQueuedHandoff(ctx context.Context, in queuedInboxHando
 		}
 	}
 	b.mu.Lock()
-	current := b.items[in.Item] == it && it.MergedInto == "" && (in.Version == "" || in.Version == inboxVersion(it))
+	current := b.items[in.Item] == it && it.MergedInto == "" && (in.Version == "" || in.Version == record.VersionOf(it))
 	processing, reviewActive, generation := in.Session != nil && it.Agent != nil && in.Session.SessionID == it.Agent.SessionID && s.sameMachine(in.Session.MachineID, it.Agent.MachineID), it.ExternalReview != nil, it.ExternalReviewGen
 	b.mu.Unlock()
 	if processing {

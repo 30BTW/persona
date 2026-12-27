@@ -378,7 +378,7 @@ func TestInboxGroupFallsBackOnABadAnswer(t *testing.T) {
 	}
 	old, fresh := h.Service.inbox.items["lark:F1:1051"], h.Service.inbox.items["lark:F1:1061"]
 	if old.Tier != TierAction || old.Reason != "示例" || old.TriagedBy != "model" || old.Summary != "等你定时间" ||
-		old.Title != "示例 A 方案评审" || old.Count != 2 || old.Last != "1060" || old.TriagedAt != "1051" || !old.tiered() {
+		old.Title != "示例 A 方案评审" || old.Count != 2 || old.Last != "1060" || old.TriagedAt != "1051" || !old.Tiered() {
 		t.Fatalf("existing event %+v", old)
 	}
 	if fresh == nil || fresh.Tier != TierNoise || fresh.Title != "示例结构分组" || fresh.TriagedBy != "rules" || fresh.TitleBy != TitleByRules || fresh.Reason != "按规则" {
@@ -452,7 +452,7 @@ func TestInboxGroupFallbackKeepsExistingTriage(t *testing.T) {
 			h.pollAndGroup()
 
 			if it.Title != tc.title || it.Summary != tc.summary || it.Tier != tc.tier || it.Reason != tc.reason ||
-				it.TriagedBy != tc.triagedBy || it.Urgent != tc.urgent || it.Count != 3 || it.Last != "1061" || it.TriagedAt != "1051" || !it.tiered() {
+				it.TriagedBy != tc.triagedBy || it.Urgent != tc.urgent || it.Count != 3 || it.Last != "1061" || it.TriagedAt != "1051" || !it.Tiered() {
 				t.Fatalf("existing event %+v", it)
 			}
 		})
@@ -477,7 +477,7 @@ func TestInboxGroupFallbackKeepsExistingTriageWithoutMeta(t *testing.T) {
 		t.Fatalf("%d fallback call(s)", g.fallbacks)
 	}
 	if it.Title != "示例 A 方案评审" || it.Summary != "示例总结：等你定时间" || it.Tier != TierAction || it.Reason != "示例理由：等你定时间" ||
-		it.TriagedBy != "model" || it.Count != 3 || it.Last != "3" || it.TriagedAt != "1" || !it.tiered() {
+		it.TriagedBy != "model" || it.Count != 3 || it.Last != "3" || it.TriagedAt != "1" || !it.Tiered() {
 		t.Fatalf("existing event %+v", it)
 	}
 	if k := chainKinds(it); slices.Contains(k, ChainTriaged) {
@@ -499,7 +499,7 @@ func TestInboxGroupFallbackKeepsPolicyTier(t *testing.T) {
 	h.pollAndGroup()
 
 	if it.Tier != TierAction || it.Reason == "示例理由：同步" || it.Title != "示例 A 方案评审" || it.Summary != "等你定时间" ||
-		it.TriagedBy != "model" || it.Count != 3 || it.TriagedAt != "1051" || !it.tiered() {
+		it.TriagedBy != "model" || it.Count != 3 || it.TriagedAt != "1051" || !it.Tiered() {
 		t.Fatalf("existing event %+v", it)
 	}
 	if k := chainKinds(it); k[len(k)-1] != ChainTriaged {
@@ -1176,7 +1176,7 @@ func TestInboxGroupReopensADoneEvent(t *testing.T) {
 	if h.Service.inbox.items["lark:F1:1060"] != nil || len(h.Service.inbox.items) != 2 {
 		t.Fatalf("a continuation was opened instead: %v", h.Service.inbox.items)
 	}
-	if !it.open() || it.DoneBy != "" || it.Title != "示例发布跟进" || it.Summary != "对方补充了时间" ||
+	if !it.Open() || it.DoneBy != "" || it.Title != "示例发布跟进" || it.Summary != "对方补充了时间" ||
 		it.Tier != TierAction || it.Reason != "继续追问" || it.TriagedBy != "model" || it.TitleBy != TitleByModel || !it.Urgent ||
 		it.Count != 3 || it.Last != "1061" || it.TriagedAt != "1061" || it.Read {
 		t.Fatalf("reopened event %+v", it)
@@ -1203,7 +1203,7 @@ func TestInboxGroupCloseoutKeepsADoneEvent(t *testing.T) {
 	doneAt := *it.DoneAt
 	h.pollAndGroup()
 
-	if it.open() || it.DoneAt == nil || !it.DoneAt.Equal(doneAt) || it.DoneBy != "user" ||
+	if it.Open() || it.DoneAt == nil || !it.DoneAt.Equal(doneAt) || it.DoneBy != "user" ||
 		it.Title != "示例上周的发布" || it.Summary != "示例原总结" || it.Tier != TierFYI || it.Reason != "示例原理由" ||
 		it.TriagedBy != "model" || it.Urgent || !it.Read || it.Count != 3 || it.Last != "1061" || it.TriagedAt != "1061" ||
 		it.Preview != "示例预览" || string(it.Meta) != `{"messages":["m900","m1060","m1061"]}` {
@@ -1229,7 +1229,7 @@ func TestInboxGroupMutedDoneEventStaysDone(t *testing.T) {
 	h.Service.inbox.mutes = []InboxMute{{ID: "m1", Source: "lark", Tag: connector.TagChat, Value: "F1", Name: "示例群"}}
 	h.pollAndGroup()
 
-	if it.open() || it.DoneBy != "user" || it.Title != "示例上周的发布" || it.Tier != TierFYI ||
+	if it.Open() || it.DoneBy != "user" || it.Title != "示例上周的发布" || it.Tier != TierFYI ||
 		it.Reason != "示例原理由" || !it.Read || it.Count != 3 || it.TriagedAt != "1061" {
 		t.Fatalf("muted event %+v", it)
 	}
@@ -1274,7 +1274,7 @@ func TestInboxGroupReopenKeepsEstablishedTitle(t *testing.T) {
 			it.Count, it.TitleBy, it.Summary = 1, tc.by, "已经写过的总结"
 			h.pollAndGroup()
 
-			if !it.open() || it.Title != "示例上周的发布" || it.Summary != tc.summary || it.TitleBy != tc.by ||
+			if !it.Open() || it.Title != "示例上周的发布" || it.Summary != tc.summary || it.TitleBy != tc.by ||
 				it.Tier != TierAction || it.Reason != "继续追问" || !slices.Contains(chainKinds(it), ChainReopened) {
 				t.Fatalf("reopened event %+v", it)
 			}
@@ -1332,7 +1332,7 @@ func TestInboxGroupAppendsToEventDoneMeanwhile(t *testing.T) {
 	if len(g.appends) != 1 || g.appends[0].Event != it.ID || g.appends[0].Continues != "" {
 		t.Fatalf("appends %+v", g.appends)
 	}
-	if h.Service.inbox.items["lark:F1:1060"] != nil || !it.open() || it.DoneBy != "" || it.Title != "示例归档后继续" ||
+	if h.Service.inbox.items["lark:F1:1060"] != nil || !it.Open() || it.DoneBy != "" || it.Title != "示例归档后继续" ||
 		!slices.Contains(chainKinds(it), ChainReopened) {
 		t.Fatalf("event done meanwhile %+v", it)
 	}
@@ -1417,7 +1417,7 @@ func TestInboxGroupReopensDoneEventWithoutMeta(t *testing.T) {
 	it.DoneAt, it.DoneBy, it.Count, it.Tier = &done, "user", 1, TierFYI
 	h.pollAndGroup()
 
-	if !it.open() || it.DoneBy != "" || it.Title != "示例 A 方案回到评审" || it.Summary != "丙说周四下午可以" ||
+	if !it.Open() || it.DoneBy != "" || it.Title != "示例 A 方案回到评审" || it.Summary != "丙说周四下午可以" ||
 		it.Tier != TierAction || it.Reason != "等你定" || it.TriagedBy != "model" || it.TitleBy != TitleByModel ||
 		it.Count != 3 || it.Meta != nil || !strings.Contains(it.Context, "m2") || !strings.Contains(it.Context, "m3") {
 		t.Fatalf("reopened event %+v", it)
@@ -1441,7 +1441,7 @@ func TestInboxGroupReopenFalseOnAnOpenEvent(t *testing.T) {
 	it := h.Service.inbox.items["lark:F1:1051"]
 	h.pollAndGroup()
 
-	if !it.open() || it.Title != "示例 A 方案周四下午" || it.Tier != TierFYI || it.Reason != "同步" || it.TriagedBy != "model" {
+	if !it.Open() || it.Title != "示例 A 方案周四下午" || it.Tier != TierFYI || it.Reason != "同步" || it.TriagedBy != "model" {
 		t.Fatalf("open event %+v", it)
 	}
 	if kinds := chainKinds(it); slices.Contains(kinds, ChainReopened) {
@@ -1464,7 +1464,7 @@ func TestInboxGroupFallbackReopensAnEventDoneMeanwhile(t *testing.T) {
 	if len(g.appends) != 1 || g.appends[0].Event != it.ID || g.appends[0].Continues != "" {
 		t.Fatalf("appends %+v", g.appends)
 	}
-	if !it.open() || it.Title != "示例 A 方案评审" || it.Summary != "等你定时间" || it.Tier != TierAction ||
+	if !it.Open() || it.Title != "示例 A 方案评审" || it.Summary != "等你定时间" || it.Tier != TierAction ||
 		it.TriagedBy != "model" || !slices.Contains(chainKinds(it), ChainReopened) {
 		t.Fatalf("fallback race %+v", it)
 	}
@@ -1538,7 +1538,7 @@ func TestInboxGroupReopenDropsTheClosedNote(t *testing.T) {
 	}
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	if !it.open() || it.Handling.State != HandlingLooking {
+	if !it.Open() || it.Handling.State != HandlingLooking {
 		t.Fatalf("reopened event %+v, handling %+v", it, it.Handling)
 	}
 }
@@ -1572,11 +1572,11 @@ func TestInboxGroupReopenLeavesTheTwinAlone(t *testing.T) {
 			}
 			h.pollAndGroup()
 
-			if !it.open() || it.DoneBy != "" || it.Tier != TierAction || !slices.Contains(chainKinds(it), ChainReopened) {
+			if !it.Open() || it.DoneBy != "" || it.Tier != TierAction || !slices.Contains(chainKinds(it), ChainReopened) {
 				t.Fatalf("reopened event %+v", it)
 			}
-			if it.Handling.State == HandlingLooking || it.status() != StatusAction {
-				t.Fatalf("the twin was woken on a reopened event: handling %+v, status %q", it.Handling, it.status())
+			if it.Handling.State == HandlingLooking || it.Section() != StatusAction {
+				t.Fatalf("the twin was woken on a reopened event: handling %+v, status %q", it.Handling, it.Section())
 			}
 			h.Service.inbox.mu.Lock()
 			for _, n := range it.Agent.Pending {
@@ -1592,9 +1592,9 @@ func TestInboxGroupReopenLeavesTheTwinAlone(t *testing.T) {
 			h.Service.handPass(context.Background()) // the twin's pass: nothing it did on the item is released
 			h.Service.inbox.mu.Lock()
 			defer h.Service.inbox.mu.Unlock()
-			if it.Handling.State == HandlingLooking || it.Handling.State == HandlingFailed || !it.open() ||
-				it.status() != StatusAction || it.Tier != TierAction {
-				t.Fatalf("after the twin's pass: event %+v, handling %+v, status %q", it, it.Handling, it.status())
+			if it.Handling.State == HandlingLooking || it.Handling.State == HandlingFailed || !it.Open() ||
+				it.Section() != StatusAction || it.Tier != TierAction {
+				t.Fatalf("after the twin's pass: event %+v, handling %+v, status %q", it, it.Handling, it.Section())
 			}
 			if got := notesOf(h.f, "s1"); len(got) != 0 {
 				t.Fatalf("the twin's pass told the conversation %v", got)
@@ -1620,7 +1620,7 @@ func TestInboxGroupReopenWakesTheTwin(t *testing.T) {
 	func() {
 		h.Service.inbox.mu.Lock()
 		defer h.Service.inbox.mu.Unlock()
-		if !it.open() || it.Handling.State != HandlingLooking || it.Agent.SessionID != "s1" {
+		if !it.Open() || it.Handling.State != HandlingLooking || it.Agent.SessionID != "s1" {
 			t.Fatalf("reopened event %+v, handling %+v", it, it.Handling)
 		}
 	}()
@@ -1646,7 +1646,7 @@ func TestInboxGroupDMFallbackNewJoinsLatestOpen(t *testing.T) {
 		t.Fatalf("the fallback opened another event: %v", h.Service.inbox.items)
 	}
 	if it.Title != "示例 A 方案评审" || it.Summary != "等你定时间" || it.Tier != TierAction || it.Reason != "按规则" ||
-		it.TriagedBy != "model" || it.Count != 3 || it.Last != "1061" || it.TriagedAt != "1051" || !it.tiered() ||
+		it.TriagedBy != "model" || it.Count != 3 || it.Last != "1061" || it.TriagedAt != "1051" || !it.Tiered() ||
 		string(it.Meta) != `{"messages":["m1051","m1060","m1061"]}` {
 		t.Fatalf("joined event %+v", it)
 	}
@@ -1680,7 +1680,7 @@ func TestInboxGroupDMFallbackNewReopensLatestDone(t *testing.T) {
 	if len(h.Service.inbox.items) != 2 || h.Service.inbox.items["lark:F1:1060"] != nil {
 		t.Fatalf("the fallback opened another event: %v", h.Service.inbox.items)
 	}
-	if !done.open() || done.DoneBy != "" || done.Read || done.Title != "示例上周的发布" || done.Summary != "示例原总结" ||
+	if !done.Open() || done.DoneBy != "" || done.Read || done.Title != "示例上周的发布" || done.Summary != "示例原总结" ||
 		done.Tier != TierAction || done.Reason != "按规则" || done.TriagedBy != "model" || done.Count != 3 ||
 		done.Last != "1061" || string(done.Meta) != `{"messages":["m900","m1060","m1061"]}` {
 		t.Fatalf("reopened event %+v", done)
@@ -1776,7 +1776,7 @@ func TestInboxGroupDMFallbackNewMutedDoneStaysDone(t *testing.T) {
 	if len(g.appends) != 1 || g.appends[0].Event != done.ID {
 		t.Fatalf("appends %+v", g.appends)
 	}
-	if done.open() || done.DoneBy != "user" || !done.Read || done.Title != "示例上周的发布" || done.Summary != "示例原总结" ||
+	if done.Open() || done.DoneBy != "user" || !done.Read || done.Title != "示例上周的发布" || done.Summary != "示例原总结" ||
 		done.Tier != TierAction || done.Reason != "按规则" || done.Count != 3 || done.Last != "1061" ||
 		string(done.Meta) != `{"messages":["m900","m1060","m1061"]}` {
 		t.Fatalf("muted event %+v", done)
@@ -1804,7 +1804,7 @@ func TestInboxGroupDMFallbackNewReopenLeavesTwinDisabled(t *testing.T) {
 	done.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingDone, MachineID: "server", SessionID: "s1"}
 	h.pollAndGroup()
 
-	if !done.open() || done.DoneBy != "" || !slices.Contains(chainKinds(done), ChainReopened) {
+	if !done.Open() || done.DoneBy != "" || !slices.Contains(chainKinds(done), ChainReopened) {
 		t.Fatalf("reopened event %+v", done)
 	}
 	if done.Handling.State == HandlingLooking {
@@ -1838,7 +1838,7 @@ func TestInboxGroupFallbackAssignsDoneEvent(t *testing.T) {
 		!slices.Equal(g.appends[0].Messages, []string{"m1060", "m1061"}) {
 		t.Fatalf("appends %+v", g.appends)
 	}
-	if !it.open() || it.DoneBy != "" || it.Read || it.Title != "示例上周的发布" || it.Summary != "示例原总结" ||
+	if !it.Open() || it.DoneBy != "" || it.Read || it.Title != "示例上周的发布" || it.Summary != "示例原总结" ||
 		it.Tier != TierAction || it.Reason != "按规则" || it.TriagedBy != "model" || it.Count != 3 || it.Last != "1061" {
 		t.Fatalf("reopened event %+v", it)
 	}

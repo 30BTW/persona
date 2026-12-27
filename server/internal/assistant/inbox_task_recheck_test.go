@@ -55,7 +55,7 @@ func TestInboxTaskRecheckDraft(t *testing.T) {
 		t.Fatalf("recheck: %d %+v; agent %+v", code, out, it.Agent)
 	}
 	after := *it.Agent
-	if string(rawJSON(before)) != string(rawJSON(after)) || !it.open() || it.Handling.State != HandlingDone || it.Suggestion.Version != 3 {
+	if string(rawJSON(before)) != string(rawJSON(after)) || !it.Open() || it.Handling.State != HandlingDone || it.Suggestion.Version != 3 {
 		t.Fatalf("processing changed: %+v / %+v / %+v", it.Agent, it.Handling, it.Suggestion)
 	}
 	c := onlyJudgeCall(t, calls())

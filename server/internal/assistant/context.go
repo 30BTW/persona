@@ -662,7 +662,7 @@ func followingViews(items []InboxItem) []inboxread.FollowView {
 			t := *it.Handling.Since
 			since = &t
 		}
-		views = append(views, inboxread.NewFollowView(it.ID, it.Title, it.Where, it.Now, it.open(),
+		views = append(views, inboxread.NewFollowView(it.ID, it.Title, it.Where, it.Now, it.Open(),
 			it.Now == NowFollowUpAsk, it.Now == NowCheckDue, it.Follow, since))
 	}
 	return views

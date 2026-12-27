@@ -201,7 +201,7 @@ func TestInboxSuggestFromAHandoff(t *testing.T) {
 	h.Service.inbox.mu.Lock()
 	g, a, hd, recap := it.Suggestion, *it.Agent, *it.Handling, it.Recap
 	e := it.Chain[len(it.Chain)-1]
-	l := it.listed()
+	l := it.Listed()
 	h.Service.inbox.mu.Unlock()
 	if g == nil || g.Version != 1 || g.Kind != SuggestReply || g.Conversation == nil || g.Conversation.SessionID != "m1" || recap != "张三要报价" ||
 		l.Suggestion.Conversation == nil || l.Status != StatusAction {
@@ -268,7 +268,7 @@ func TestInboxSuggestFromAHandoffKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.Service.inbox.mu.Lock()
-	st, kind, agent, handling := it.status(), it.Suggestion.Kind, it.Agent, it.Handling
+	st, kind, agent, handling := it.Section(), it.Suggestion.Kind, it.Agent, it.Handling
 	h.Service.inbox.mu.Unlock()
 	if st != StatusFYI || kind != SuggestConclusion || agent != nil || handling != nil {
 		t.Fatalf("fyi: %s %s %+v %+v", st, kind, agent, handling)
@@ -284,8 +284,8 @@ func TestInboxSuggestFromAHandoffKinds(t *testing.T) {
 	}
 	h2.Service.inbox.mu.Lock()
 	defer h2.Service.inbox.mu.Unlock()
-	if it2.open() || it2.DoneBy != doneByManager || it2.Agent != nil || it2.Handling != nil {
-		t.Fatalf("done: %v %q", it2.open(), it2.DoneBy)
+	if it2.Open() || it2.DoneBy != doneByManager || it2.Agent != nil || it2.Handling != nil {
+		t.Fatalf("done: %v %q", it2.Open(), it2.DoneBy)
 	}
 }
 
@@ -324,7 +324,7 @@ func TestInboxSuggestFromAHandoffRefused(t *testing.T) {
 	}
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	if it.open() || it.Suggestion != nil {
+	if it.Open() || it.Suggestion != nil {
 		t.Fatal("a filed item was reopened")
 	}
 }
@@ -714,7 +714,7 @@ func TestInboxHandedSuggestionNotes(t *testing.T) {
 	}
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	if it.Handling.State != state || it.Agent.SessionID != "s1" || !it.open() {
+	if it.Handling.State != state || it.Agent.SessionID != "s1" || !it.Open() {
 		t.Fatalf("the processing conversation's state moved: %+v", it.Handling)
 	}
 }
@@ -746,7 +746,7 @@ func TestInboxHandedAgentSuggestion(t *testing.T) {
 	}
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	if it.Agent != nil || it.Handling != nil || it.Suggestion != nil || !it.open() {
+	if it.Agent != nil || it.Handling != nil || it.Suggestion != nil || !it.Open() {
 		t.Fatalf("after the start: %+v %+v %+v", it.Agent, it.Handling, it.Suggestion)
 	}
 }
@@ -765,7 +765,7 @@ func TestInboxSweepLeavesAHandoffAlone(t *testing.T) {
 	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{Enabled: true}, time.Now().Add(24*time.Hour))
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	if it.Agent != nil || it.Handling != nil || it.Suggestion == nil || len(it.Chain) != chain || it.status() != StatusAction {
+	if it.Agent != nil || it.Handling != nil || it.Suggestion == nil || len(it.Chain) != chain || it.Section() != StatusAction {
 		t.Fatalf("the sweep moved it: %+v %+v %v", it.Agent, it.Handling, chainKinds(it))
 	}
 }

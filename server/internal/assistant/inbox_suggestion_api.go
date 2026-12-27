@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
@@ -118,16 +119,16 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 		b.mu.Lock()
 		it := b.items[id]
 		unlockListed := func(err error) (InboxItem, error) {
-			out := it.listed()
+			out := it.Listed()
 			b.mu.Unlock()
 			return out, err
 		}
 		policyConfirm, policyReply, edited := false, false, false
 		var itemData replyPolicyItemData
 		if it != nil {
-			g := currentSuggestion(it)
+			g := record.CurrentSuggestion(it)
 			if g != nil && g.Kind == SuggestReply && !g.Handback && g.Version == in.Version {
-				if a := suggestionAttempt(it, g.Version); a != nil && (a.Status == suggestionSending || a.Status == suggestionUnknown) {
+				if a := record.SuggestionAttempt(it, g.Version); a != nil && (a.Status == suggestionSending || a.Status == suggestionUnknown) {
 					return unlockListed(unknownSuggestionReply())
 				}
 				if g.ReplyPublicationFailed || g.ReplyPublicationPending {
@@ -167,7 +168,7 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 			}
 			checkVisLocked := func(live *InboxItem, vis *assistantwire.InboxVisibilityConfig) (InboxItem, bool) {
 				if live != nil && inboxVisibilityWithMembersExcludedLocked(b, live, vis) {
-					return live.listed(), true
+					return live.Listed(), true
 				}
 				return InboxItem{}, false
 			}
@@ -175,7 +176,7 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 				b.mu.Lock()
 				defer b.mu.Unlock()
 				live := b.items[id]
-				g := currentSuggestion(live)
+				g := record.CurrentSuggestion(live)
 				return live != nil && g != nil && g.Version == in.Version &&
 					(g.Kind == SuggestAgent || g.Kind == SuggestReply && g.Handback) && gate(live, g) != nil
 			}
@@ -266,13 +267,13 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 		return InboxItem{}, errNoInboxItem
 	}
 	unlockListed := func(err error) (InboxItem, error) {
-		out := it.listed()
+		out := it.Listed()
 		b.mu.Unlock()
 		return out, err
 	}
-	g := currentSuggestion(it)
+	g := record.CurrentSuggestion(it)
 	switch {
-	case !it.open():
+	case !it.Open():
 		b.mu.Unlock()
 		return InboxItem{}, errInboxItemDone
 	case g == nil && (in.Version != 0 || in.Action != suggestInstruct), g != nil && g.Version != in.Version:
@@ -292,7 +293,7 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 		b.mu.Unlock()
 		return InboxItem{}, errAnswerOnly
 	}
-	if g != nil && in.Action == suggestConfirm && !replySuggestionTargetChanged(it, g) && legacyReplyPolicyConfig(inboxCfg.ReplyPolicy) {
+	if g != nil && in.Action == suggestConfirm && !record.ReplySuggestionTargetChanged(it, g) && legacyReplyPolicyConfig(inboxCfg.ReplyPolicy) {
 		if err := replyPolicyActionGate(it, g, inboxCfg.ReplyPolicy); err != nil {
 			return unlockListed(err)
 		}
@@ -318,7 +319,7 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 		}
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		return it.listed(), nil
+		return it.Listed(), nil
 	}
 	// Older external to-do cards also carry a conversation. Dispatch by kind.
 	if g != nil && g.Conversation != nil && (g.Kind == SuggestReply || g.Kind == SuggestAgent || g.Kind == SuggestConclusion) {
@@ -336,7 +337,7 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 	}
 	w := beginWrite(it)
 	if in.Action == suggestInstruct {
-		it.invalidateExternalReview()
+		it.InvalidateExternalReview()
 	}
 	resetInboxFollowChecks(it)
 	if it.Agent == nil { // an old draft's item, or a first instruction: its conversation's bookkeeping starts here
@@ -350,7 +351,7 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 		rememberRejectedReplyDraft(it, g.Text)
 	}
 	it.Suggestion = nil
-	clearTurnRetry(it.Agent, true)
+	it.Agent.ClearTurnRetry(true)
 	if in.Action == suggestConfirm || in.Action == suggestReject {
 		it.ReplyInstruction = nil
 		if it.Agent.AutoAgentNotify != nil && it.Agent.AutoAgentNotify.AgentStopped {
@@ -387,7 +388,7 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 		b.setHandling(it, HandlingLooking, "", now)
 	case g.Kind == SuggestConclusion:
 		b.chainAdd(it, confirmedEntry(l, text, false, now))
-		clearClosedAgent(it.Agent)
+		record.ClearClosedAgent(it.Agent)
 		b.setHandling(it, HandlingDone, "", now)
 		b.file(it, now, "user")
 	case g.Kind == SuggestHandoff:
@@ -420,7 +421,7 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 			settleInboxSpawnedTodos(ctx, s, it.ID, inboxcontext.TriggerArchived)
 		}
 		b.mu.Lock()
-		out := it.listed()
+		out := it.Listed()
 		b.mu.Unlock()
 		return out, nil
 	}
@@ -442,7 +443,7 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 		out, err := s.confirmTodo(ctx, it, text, due, todoFields, sourceNote)
 		if err != nil {
 			b.mu.Lock()
-			if b.items[id] == it && it.open() && it.Suggestion == nil && it.SuggestSeq == g.Version {
+			if b.items[id] == it && it.Open() && it.Suggestion == nil && it.SuggestSeq == g.Version {
 				// The same card can retry a failed task write. A new
 				// suggestion or any explicit filing has priority.
 				it.Suggestion = g
@@ -500,7 +501,7 @@ func (s *Service) confirmReply(ctx context.Context, it *InboxItem, g *InboxSugge
 		b.waitForOtherSide(it, defaultInboxFollow(now), ViaUser, now, loc, false)
 		b.tell(it, inboxNote{Name: prompts.NoteSent, Text: text, Edited: edited}, false, now)
 	}
-	out := it.listed()
+	out := it.Listed()
 	b.mu.Unlock()
 	s.saveInbox(ctx, []*InboxItem{it})
 	if err == nil {
@@ -543,7 +544,7 @@ func executeInboxAgentConfirm(ctx context.Context, s *Service, it *InboxItem, g 
 		b.mu.Lock()
 		if auto {
 			allowed, pauseReason := inboxautoagent.AllowsAutoStartForTierAt(freshCfg.Agent, b.policyAutoAgent(it), it.ResponseTier, time.Now(), loc)
-			abortedNow, saveNow := inboxautoagent.CheckAutoConfirmGuard(b.items[it.ID] == it, it.open(), freshCfg.Agent.Enabled, allowed, pauseReason,
+			abortedNow, saveNow := inboxautoagent.CheckAutoConfirmGuard(b.items[it.ID] == it, it.Open(), freshCfg.Agent.Enabled, allowed, pauseReason,
 				func() {
 					if it.Agent != nil {
 						it.Agent.AutoAgentNotify = nil
@@ -562,7 +563,7 @@ func executeInboxAgentConfirm(ctx context.Context, s *Service, it *InboxItem, g 
 			if abortedNow {
 				var out InboxItem
 				if saveNow {
-					out = it.listed()
+					out = it.Listed()
 				}
 				b.mu.Unlock()
 				if saveNow {
@@ -639,7 +640,7 @@ func startConfirmedInboxAgent(ctx context.Context, s *Service, it *InboxItem, g 
 			it.Agent.AutoAgentNotify = nil
 		}
 		b.failHandling(it, reason, now)
-	} else if auto && (b.items[it.ID] != it || !it.open()) {
+	} else if auto && (b.items[it.ID] != it || !it.Open()) {
 		if !continued {
 			if latest := inboxLatestAgentLink(it); latest != nil {
 				machine, session = cmp.Or(latest.MachineID, machine), latest.SessionID
@@ -680,7 +681,7 @@ func startConfirmedInboxAgent(ctx context.Context, s *Service, it *InboxItem, g 
 	if !enabled && lateAutoBrake == nil {
 		b.releaseInboxAgent(it, HandlingFailed, i18n.T(b.userLang(), "assistant-inbox_agent.disabled"), now, false)
 	}
-	out := it.listed()
+	out := it.Listed()
 	b.mu.Unlock()
 	if lateAutoBrake != nil {
 		go executeInboxHardBrakes(context.WithoutCancel(ctx), s, []inboxautoagent.HardBrakeTarget{*lateAutoBrake})
@@ -743,7 +744,7 @@ func clearInboxDebouncesForCfg(ctx context.Context, s *Service, cfg InboxAgentCo
 			return nil, false
 		}
 		w := beginWrite(it)
-		it.timing.Released(it.Last)
+		it.Timing().Released(it.Last)
 		it.Agent.DebounceUntil = time.Time{}
 		b.settle(w)
 		return w, true
@@ -756,7 +757,7 @@ func syncInboxDebounceWake(s *Service, cfg InboxAgentConfig, now time.Time) {
 	b := &s.inbox
 	inboxautoagent.SyncOpenItemWake(b.loaded.Load(), cfg.Enabled && inboxautoagent.HasAnyChatDebounce(cfg),
 		&b.debounceWake, b.items, b.mu.Lock, b.mu.Unlock, func(it *InboxItem) (time.Time, bool) {
-			if it != nil && it.open() && it.Agent != nil {
+			if it != nil && it.Open() && it.Agent != nil {
 				return it.Agent.DebounceUntil, !it.Agent.DebounceUntil.IsZero()
 			}
 			return time.Time{}, false
@@ -767,7 +768,7 @@ func syncInboxAutoStartWake(s *Service, cfg InboxAgentConfig, now time.Time) {
 	b := &s.inbox
 	inboxautoagent.SyncOpenItemWake(b.loaded.Load(), cfg.Enabled,
 		&b.autoStartWake, b.items, b.mu.Lock, b.mu.Unlock, func(it *InboxItem) (time.Time, bool) {
-			if it != nil && it.open() && it.Suggestion != nil && it.Suggestion.Kind == SuggestAgent && !it.Suggestion.Handback && it.Suggestion.Conversation == nil && it.Suggestion.AutoStartAt != nil {
+			if it != nil && it.Open() && it.Suggestion != nil && it.Suggestion.Kind == SuggestAgent && !it.Suggestion.Handback && it.Suggestion.Conversation == nil && it.Suggestion.AutoStartAt != nil {
 				return *it.Suggestion.AutoStartAt, true
 			}
 			return time.Time{}, false
@@ -777,8 +778,8 @@ func syncInboxAutoStartWake(s *Service, cfg InboxAgentConfig, now time.Time) {
 func syncInboxDeliveryWake(s *Service, cfg InboxAgentConfig, now time.Time) {
 	b := &s.inbox
 	inboxautoagent.SyncOpenItemWake(b.loaded.Load(), cfg.Enabled && !s.stopping.Load(), &b.deliveryWake, b.items, b.mu.Lock, b.mu.Unlock, func(it *InboxItem) (time.Time, bool) {
-		if it != nil && it.open() && !it.VisibilityExcluded && it.Agent != nil && it.Agent.SessionID != "" && it.Agent.Wake && it.Agent.hasReadyPending() {
-			return it.Agent.deliveryAfter, !it.Agent.deliveryAfter.IsZero()
+		if it != nil && it.Open() && !it.VisibilityExcluded && it.Agent != nil && it.Agent.SessionID != "" && it.Agent.Wake && it.Agent.HasReadyPending() {
+			return it.Agent.DeliveryHeldUntil()
 		}
 		return time.Time{}, false
 	}, now, func() {
@@ -801,7 +802,7 @@ func checkInboxAutoAgents(ctx context.Context, s *Service, now time.Time, wakeDe
 	}
 	b.mu.Lock()
 	cands, debounceDeadlines, running := inboxautoagent.ScanAutoAgentSweep(b.items,
-		func(it *InboxItem) bool { return it != nil && it.open() },
+		func(it *InboxItem) bool { return it != nil && it.Open() },
 		func(it *InboxItem) bool {
 			return b.autoStarting[it.ID] || (it.Handling != nil && it.Handling.State == HandlingAgent && it.Agent != nil && it.Agent.AutoAgentNotify != nil)
 		},
@@ -841,7 +842,7 @@ func checkInboxAutoAgents(ctx context.Context, s *Service, now time.Time, wakeDe
 			inboxautoagent.RunAutoStartCandidate(cand.id, b.mu.Lock, b.mu.Unlock,
 				func() (*inboxWrite, *inboxWrite, bool, bool) {
 					live := b.items[cand.id]
-					if live == nil || !live.open() || b.autoStarting[cand.id] || (live.Handling != nil && live.Handling.State == HandlingAgent) {
+					if live == nil || !live.Open() || b.autoStarting[cand.id] || (live.Handling != nil && live.Handling.State == HandlingAgent) {
 						return nil, nil, false, false
 					}
 					g := live.Suggestion
@@ -896,7 +897,7 @@ func notifyAutoAgentReady(ctx context.Context, s *Service, id string, version, t
 	inboxautoagent.RunReadyNotification(b.mu.Lock, b.mu.Unlock,
 		func() (*InboxItem, assistantwire.Notification, bool) {
 			live := b.items[id]
-			if live == nil || !live.open() || live.Suggestion == nil || live.Suggestion.Version != version ||
+			if live == nil || !live.Open() || live.Suggestion == nil || live.Suggestion.Version != version ||
 				live.Agent == nil || live.Agent.AutoAgentNotify == nil || !live.Agent.AutoAgentNotify.AgentStopped ||
 				live.Agent.AutoAgentNotify.TriggerVersion != triggerSeq {
 				return nil, assistantwire.Notification{}, false

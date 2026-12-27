@@ -119,7 +119,7 @@ func TestInboxMutedThenFiledAgainByTheUser(t *testing.T) {
 		t.Fatalf("move back: %d %v", code, out)
 	}
 	h.Service.inbox.mu.Lock()
-	open := it.open()
+	open := it.Open()
 	h.Service.inbox.mu.Unlock()
 	if !open {
 		t.Fatal("the item did not come back open")
@@ -198,7 +198,7 @@ func TestInboxDoneChainBySurvivesStorage(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.Service.inbox.mu.Lock()
-		listed, _ := json.Marshal(it.listed())
+		listed, _ := json.Marshal(it.Listed())
 		h.Service.inbox.mu.Unlock()
 		switch it.ID {
 		case "old":

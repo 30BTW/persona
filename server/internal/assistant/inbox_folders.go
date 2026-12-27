@@ -28,8 +28,7 @@ const inboxFoldersKey = "inbox_folders"
 
 // Who filed an item (InboxItem.FolderBy).
 const (
-	FolderByModel = "model"
-	FolderByUser  = "user"
+	FolderByUser = "user"
 )
 
 // The classifier's budget: items per model call, items per pass, folders and examples it is shown.
@@ -137,7 +136,7 @@ func (b *inboxBook) folderAggregate(all bool, visibility *assistantwire.InboxVis
 			by[it.Folder] = f
 		}
 		f.Count++
-		if it.open() {
+		if it.Open() {
 			f.Open++
 		}
 	}
@@ -152,11 +151,6 @@ func (b *inboxBook) folderAggregate(all bool, visibility *assistantwire.InboxVis
 		return out[i].Path < out[j].Path
 	})
 	return out
-}
-
-// unfiled says the model may be asked where the item goes: no folder, not the user's, not asked about what it holds now.
-func (it *InboxItem) unfiled() bool {
-	return it.Folder == "" && it.FolderBy == "" && it.FolderOf != it.Last
 }
 
 // fileFoldersSoon starts a folder pass in the background when folders are on and one is not running already.
@@ -188,14 +182,14 @@ func (s *Service) fileFolders(ctx context.Context) {
 	cutoff := time.Now().Add(-inboxKeepDone)
 	var todo []*InboxItem
 	for _, it := range b.items {
-		if !it.VisibilityExcluded && it.unfiled() && (it.DoneAt == nil || !it.DoneAt.Before(cutoff)) {
+		if !it.VisibilityExcluded && it.Unfiled() && (it.DoneAt == nil || !it.DoneAt.Before(cutoff)) {
 			todo = append(todo, it)
 		}
 	}
 	b.mu.Unlock()
 	sort.Slice(todo, func(i, j int) bool {
-		if todo[i].open() != todo[j].open() {
-			return todo[i].open()
+		if todo[i].Open() != todo[j].Open() {
+			return todo[i].Open()
 		}
 		return todo[i].UpdatedAt.After(todo[j].UpdatedAt)
 	})
@@ -226,7 +220,7 @@ func (s *Service) fileBatch(ctx context.Context, batch []*InboxItem) error {
 	in := prompts.InboxFoldersInput{Folders: b.folderLinesWithVisibility(fullCfg.Visibility), Examples: b.folderExamples(fullCfg.Visibility)}
 	asked := make(map[string]string, len(batch))
 	for _, it := range batch {
-		if inboxVisibilityWithMembersExcludedLocked(b, it, fullCfg.Visibility) || !it.unfiled() || b.items[it.ID] != it {
+		if inboxVisibilityWithMembersExcludedLocked(b, it, fullCfg.Visibility) || !it.Unfiled() || b.items[it.ID] != it {
 			continue
 		}
 		asked[it.ID] = it.Last
@@ -254,7 +248,7 @@ func (s *Service) fileBatch(ctx context.Context, batch []*InboxItem) error {
 	var ws []*inboxWrite
 	for _, it := range batch {
 		last, ok := asked[it.ID]
-		if !ok || b.items[it.ID] != it || !it.unfiled() || it.Last != last {
+		if !ok || b.items[it.ID] != it || !it.Unfiled() || it.Last != last {
 			continue // gone, filed by the user, or new messages came in meanwhile (the next pass asks again)
 		}
 		w := beginWrite(it)

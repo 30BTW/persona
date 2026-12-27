@@ -366,7 +366,7 @@ func TestAnInboxRoundInAWaitedChatReadsItAndLeavesTheItem(t *testing.T) {
 			item = it
 		}
 	}
-	if item == nil || item.externallyRouted() || item.ExternalRouteOf != "" {
+	if item == nil || item.ExternallyRouted() || item.ExternalRouteOf != "" {
 		t.Fatalf("the chat's item stays the Inbox's: %+v", item)
 	}
 	// The same newest message again asks for nothing; another chat's neither.

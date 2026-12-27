@@ -62,20 +62,6 @@ func isTerminalTodoForwardStatus(status string) bool {
 	}
 }
 
-// InboxTodoForward is persisted on an InboxItem after deterministic PR/Issue auto-forwarding (#12492).
-type InboxTodoForward struct {
-	TodoID       string    `json:"todo_id"`
-	TodoTitle    string    `json:"todo_title,omitempty"`
-	CanonicalURL string    `json:"canonical_url,omitempty"`
-	MatchKind    string    `json:"match_kind,omitempty"` // pull_request | issue | link
-	Status       string    `json:"status"`               // forwarded | queued | resumed | fallback | failed
-	MachineID    string    `json:"machine_id,omitempty"`
-	SessionID    string    `json:"session_id,omitempty"`
-	Reason       string    `json:"reason,omitempty"`
-	ForwardedAt  time.Time `json:"forwarded_at"`
-	Last         string    `json:"last,omitempty"` // internal bookkeeping, omitted from listed()
-}
-
 // inboxTodoForwardRecord is one persisted idempotency entry keyed by (inbox_item_id, todo_id).
 type inboxTodoForwardRecord struct {
 	InboxItemID  string    `json:"inbox_item_id"`
@@ -876,14 +862,14 @@ func (s *Service) forwardInboxToTodos(ctx context.Context) {
 		}
 	}
 	for _, it := range b.items {
-		if it.VisibilityExcluded || (!it.open() && it.nowKey() != NowDoneMuted) || it.externallyRouted() || it.commandFYI() {
+		if it.VisibilityExcluded || (!it.Open() && it.NowKey() != NowDoneMuted) || it.ExternallyRouted() || it.CommandFYI() {
 			continue
 		}
 		if isSelfAuthoredInboxItem(it, owner, ownEmails) {
 			continue
 		}
 		m, ok := idx.match(it)
-		if !it.open() {
+		if !it.Open() {
 			// A mute still files the ordinary notification. Only its exact current wait may notify supervision.
 			var ambiguous bool
 			m, ok, ambiguous = idx.matchWait(it)
@@ -958,8 +944,8 @@ type todoForwardDelivery struct {
 func (s *Service) forwardOneInboxItemToTodo(ctx context.Context, it *InboxItem, snap InboxItem, m todoForwardMatch) {
 	b := &s.inbox
 	b.mu.Lock()
-	stillLegacy := b.items[snap.ID] == it && it.Last == snap.Last && !it.externallyRouted() && !it.commandFYI() &&
-		(snap.nowKey() != NowDoneMuted || m.wait && it.nowKey() == NowDoneMuted)
+	stillLegacy := b.items[snap.ID] == it && it.Last == snap.Last && !it.ExternallyRouted() && !it.CommandFYI() &&
+		(snap.NowKey() != NowDoneMuted || m.wait && it.NowKey() == NowDoneMuted)
 	b.mu.Unlock()
 	if !stillLegacy {
 		return
@@ -1087,8 +1073,7 @@ func (s *Service) forwardOneInboxItemToTodo(ctx context.Context, it *InboxItem, 
 			}
 			// Avoid duplicate supervision signal if assistant.inbox_signals is also enabled for this committed delivery.
 			if res.commitLedger && it.Agent.TodoID == curTodo.ID && snap.Last != "" {
-				it.Agent.signaledOf = snap.Last
-				it.Agent.signaled = it.Count
+				it.Agent.SignalUpTo(it.Count, snap.Last)
 			}
 			b.settle(w)
 			recordAudit = true
@@ -1255,7 +1240,7 @@ func (s *Service) deliverInboxForwardToTodo(ctx context.Context, it *InboxItem, 
 		return s.retryUncertainInboxForward(ctx, it, t, canonicalURL, envelope, *pending, clientMsgID)
 	}
 
-	if it.Source == inboxPostSource && it.Kind == inboxcontext.DeploymentSkipKind && it.nowKey() != NowDoneMuted {
+	if it.Source == inboxPostSource && it.Kind == inboxcontext.DeploymentSkipKind && it.NowKey() != NowDoneMuted {
 		delivery, handled := s.forwardDeploymentSkipToWait(ctx, it, t, canonicalURL)
 		if handled {
 			return delivery
@@ -1263,7 +1248,7 @@ func (s *Service) deliverInboxForwardToTodo(ctx context.Context, it *InboxItem, 
 	}
 
 	// An event is evidence for the supervisor to verify, not authorization to restart a parked worker.
-	if it.nowKey() == NowDoneMuted || t.Supervision != nil && t.Supervision.parking() != nil {
+	if it.NowKey() == NowDoneMuted || t.Supervision != nil && t.Supervision.parking() != nil {
 		// Peek without recording: commit the claim only after the supervisor accepts the relay, so a failed
 		// fallback's churn cannot suppress its own retry (#34981). A cross-channel echo still coalesces.
 		obs := s.inboxPRObservation(t, canonicalURL)

@@ -159,7 +159,7 @@ func (s *Service) storedMailTranslation(ctx context.Context, ref assistantwire.I
 	defer b.mu.Unlock()
 	for _, it := range b.items {
 		m := it.Mail
-		if t := it.Translations[target]; m != nil && m.folderKey() == assistantwire.MailFolderKey(ref.AccountID, ref.Mailbox) && len(m.UIDs) > 0 &&
+		if t := it.Translations[target]; m != nil && m.FolderKey() == assistantwire.MailFolderKey(ref.AccountID, ref.Mailbox) && len(m.UIDs) > 0 &&
 			m.UIDs[len(m.UIDs)-1] == ref.UID && t != nil && t.Of == it.Last && t.Text != "" && (fingerprint == "" || t.ModelFingerprint == fingerprint) {
 			return inboxtranslate.MailTranslation{Subject: t.Subject, Text: t.Text, Clipped: t.Clipped, ModelFingerprint: t.ModelFingerprint}, true
 		}
@@ -288,7 +288,7 @@ func (s *Service) sendFromCard(ctx context.Context, cardID, itemID string, send 
 	// the reply would go out unasked and the item's mark would become "Replied". Moved back to the inbox, it sends.
 	b.mu.Lock()
 	ib := b.items[itemID]
-	filed := ib != nil && !ib.open()
+	filed := ib != nil && !ib.Open()
 	b.mu.Unlock()
 	if filed {
 		return InboxItem{}, false, errInboxItemDone

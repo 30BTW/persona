@@ -213,7 +213,7 @@ func (s *Service) confirmHandoff(ctx context.Context, it *InboxItem, g *InboxSug
 		return InboxItem{}, errNoInboxItem
 	}
 	if handoffOp(it, op) != nil {
-		out := it.listed()
+		out := it.Listed()
 		b.mu.Unlock()
 		return out, nil
 	}
@@ -222,7 +222,7 @@ func (s *Service) confirmHandoff(ctx context.Context, it *InboxItem, g *InboxSug
 	if it.Agent != nil {
 		todoID, selfSid = it.Agent.TodoID, it.Agent.SessionID
 	}
-	linkEligible := !it.VisibilityExcluded && !it.externallyRouted() && inboxTaskLinkEligible(it)
+	linkEligible := !it.VisibilityExcluded && !it.ExternallyRouted() && inboxTaskLinkEligible(it)
 	src, itemTitle, rawURL, prov := inboxItemLinkMeta(it)
 	b.mu.Unlock()
 	failHandoff := func(recordConfirmed bool) InboxItem {
@@ -232,7 +232,7 @@ func (s *Service) confirmHandoff(ctx context.Context, it *InboxItem, g *InboxSug
 			b.chainAdd(it, confirmedEntry(b.userLang(), text, edited, now))
 		}
 		b.failHandling(it, i18n.T(b.userLang(), "assistant-inbox_chain.failed_handoff"), now)
-		out := it.listed()
+		out := it.Listed()
 		b.mu.Unlock()
 		s.saveInbox(ctx, []*InboxItem{it})
 		return out
@@ -246,13 +246,13 @@ func (s *Service) confirmHandoff(ctx context.Context, it *InboxItem, g *InboxSug
 	if err := s.sendHandoffTo(ctx, to, rendered, op); err != nil {
 		if handoffRecoverableNotTaken(err) {
 			b.mu.Lock()
-			if b.items[it.ID] == it && it.open() && it.Suggestion == nil && it.SuggestSeq == g.Version &&
+			if b.items[it.ID] == it && it.Open() && it.Suggestion == nil && it.SuggestSeq == g.Version &&
 				it.ReplyInstruction == nil && (it.Handling == nil || it.Handling.State != HandlingLooking) {
 				it.Suggestion = g
 				b.normalizeMainHandoffLocked(it)
 				b.listMemo.forget(it.ID)
 			}
-			out := it.listed()
+			out := it.Listed()
 			b.mu.Unlock()
 			return out, err
 		}
@@ -271,10 +271,10 @@ func (s *Service) confirmHandoff(ctx context.Context, it *InboxItem, g *InboxSug
 	b.mu.Lock()
 	b.chainAdd(it, confirmedEntry(b.userLang(), text, edited, now))
 	b.noteHandoffTarget(it, target, op, now, generation)
-	if linkedTodoID != "" && b.items[it.ID] == it && !it.VisibilityExcluded && !it.externallyRouted() && inboxTaskLinkEligible(it) {
+	if linkedTodoID != "" && b.items[it.ID] == it && !it.VisibilityExcluded && !it.ExternallyRouted() && inboxTaskLinkEligible(it) {
 		b.applyHandoffTaskFollowLocked(it, linkedTodoID, linkedTitle, now, false)
 	}
-	out := it.listed()
+	out := it.Listed()
 	b.mu.Unlock()
 	if failed := s.saveInbox(ctx, []*InboxItem{it}); failed[it.ID] {
 		s.logf("inbox: %s was handed to %s but could not be saved; the live state stays until the next save", it.ID, short(to.SessionID))

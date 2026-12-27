@@ -60,7 +60,7 @@ func ownerAssignmentState(h *inboxHub, source, thread string) ownerAssignmentIte
 	for _, it := range h.Service.inbox.items {
 		if it.Source == source && it.Connector != nil && it.Connector.Thread == thread {
 			return ownerAssignmentItemState{
-				found: true, open: it.open(), done: it.DoneAt != nil, doneBy: it.DoneBy, tier: it.Tier,
+				found: true, open: it.Open(), done: it.DoneAt != nil, doneBy: it.DoneBy, tier: it.Tier,
 				assigned: it.Connector.OwnerAssigned, id: it.ID,
 			}
 		}
@@ -156,8 +156,8 @@ func TestInboxOwnerAssignedBypassesOnlyLarkCLISenderMute(t *testing.T) {
 	}
 	h.Service.inbox.mu.Lock()
 	updated, original := h.Service.inbox.items[replayWriteFailureItemID(followup)], h.Service.inbox.items[assigned.id]
-	muted := updated != nil && !updated.open() && updated.DoneAt != nil && updated.DoneBy == "read" && !updated.Connector.OwnerAssigned
-	preserved := original != nil && original.open() && original.Connector.OwnerAssigned && original.Last == ownerAssignmentLast
+	muted := updated != nil && !updated.Open() && updated.DoneAt != nil && updated.DoneBy == "read" && !updated.Connector.OwnerAssigned
+	preserved := original != nil && original.Open() && original.Connector.OwnerAssigned && original.Last == ownerAssignmentLast
 	h.Service.inbox.mu.Unlock()
 	if !muted || !preserved {
 		t.Fatalf("a separate unassigned selection changed the original assignment or escaped its mute: muted=%v preserved=%v", muted, preserved)

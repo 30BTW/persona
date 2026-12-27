@@ -35,8 +35,8 @@ func TestInboxReplyApprovalOverdueNeedsYou(t *testing.T) {
 		t.Fatal("draft became overdue before its four-hour threshold")
 	}
 	h.Service.superviseWatch(ctx, now)
-	if !it.Urgent || it.status() != StatusAction || it.nowKey() != NowConfirmReply {
-		t.Fatalf("overdue draft was not actionable in its existing Needs you home: %+v", it.listed())
+	if !it.Urgent || it.Section() != StatusAction || it.NowKey() != NowConfirmReply {
+		t.Fatalf("overdue draft was not actionable in its existing Needs you home: %+v", it.Listed())
 	}
 	if it.Suggestion.Text != "Here is the prepared answer." || !strings.Contains(it.Suggestion.Note, "20") {
 		t.Fatalf("draft was changed or did not show how long the other person waited: %+v", it.Suggestion)

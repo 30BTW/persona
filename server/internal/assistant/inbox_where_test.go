@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 )
@@ -83,7 +84,7 @@ func TestMigratedInboxWhere(t *testing.T) {
 	if it == nil || it.Where != "Example Group" {
 		t.Fatalf("item %+v", it)
 	}
-	listed, _ := json.Marshal(it.listed())
+	listed, _ := json.Marshal(it.Listed())
 	if !strings.Contains(string(listed), `"where":"Example Group"`) {
 		t.Fatalf("where is not listed: %s", listed)
 	}
@@ -104,13 +105,13 @@ func TestMigratedInboxWhere(t *testing.T) {
 	if doc == nil || doc.Where != "" {
 		t.Fatalf("doc item %+v", doc)
 	}
-	listed, _ = json.Marshal(doc.listed())
+	listed, _ = json.Marshal(doc.Listed())
 	if strings.Contains(string(listed), `"where"`) {
 		t.Fatalf("an empty where is listed: %s", listed)
 	}
 
 	// Mail never has one (its row reads sender and subject).
-	mail, _ := json.Marshal(mailItem("m1", "shop@example.com", "示例商城").listed())
+	mail, _ := json.Marshal(mailItem("m1", "shop@example.com", "示例商城").Listed())
 	if strings.Contains(string(mail), `"where"`) {
 		t.Fatalf("mail lists a where: %s", mail)
 	}
@@ -120,11 +121,11 @@ func TestMigratedInboxWhere(t *testing.T) {
 // what it mutes by (tag and value) does not change.
 func TestMutesOfWhere(t *testing.T) {
 	it := &InboxItem{Source: "lark", Title: "Latest message", Where: "Example Group", Lark: &InboxLark{FeedID: "f1"}}
-	if got := fmt.Sprint(mutesOf(it)); got != "[{chat f1 Example Group}]" {
+	if got := fmt.Sprint(record.MutesOf(it)); got != "[{chat f1 Example Group}]" {
 		t.Fatalf("mutes: %s", got)
 	}
 	it.Where = ""
-	if got := fmt.Sprint(mutesOf(it)); got != "[{chat f1 Latest message}]" {
+	if got := fmt.Sprint(record.MutesOf(it)); got != "[{chat f1 Latest message}]" {
 		t.Fatalf("without a where the title names the chat: %s", got)
 	}
 }
@@ -208,7 +209,7 @@ func TestConnectorItemWhere(t *testing.T) {
 	if it.Where != "example-org/example-repo" {
 		t.Fatalf("a repository's id: where %q", it.Where)
 	}
-	listed, _ := json.Marshal(it.listed())
+	listed, _ := json.Marshal(it.Listed())
 	if !strings.Contains(string(listed), `"where":"example-org/example-repo"`) {
 		t.Fatalf("the list does not carry where: %s", listed)
 	}
@@ -238,7 +239,7 @@ func TestPutEventWhere(t *testing.T) {
 	if it == nil || it.Where != "Example Group" {
 		t.Fatalf("model event: %+v", it)
 	}
-	listed, _ := json.Marshal(it.listed())
+	listed, _ := json.Marshal(it.Listed())
 	if !strings.Contains(string(listed), `"where":"Example Group"`) {
 		t.Fatalf("grouped event is not listed with where: %s", listed)
 	}

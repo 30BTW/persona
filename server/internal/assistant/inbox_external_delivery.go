@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxrun"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -263,22 +263,22 @@ func (h externalDispatch) OfferTodo(ctx context.Context, work w.ExternalInboxWor
 	b := &s.inbox
 	b.mu.Lock()
 	it := b.items[string(work.InboxID)]
-	if it == nil || !it.open() || it.Last != work.Cursor || it.ExternalAsked == work.Key && it.ExternalReview == nil || externalTodoTitle(work) == "" {
+	if it == nil || !it.Open() || it.Last != work.Cursor || it.ExternalAsked == work.Key && it.ExternalReview == nil || externalTodoTitle(work) == "" {
 		b.mu.Unlock()
 		return nil
 	}
-	if it.ExternalReview != nil && !it.canClassifyReview(work) {
+	if it.ExternalReview != nil && !it.CanClassifyReview(work) {
 		b.mu.Unlock()
 		return nil
 	}
-	if currentSuggestion(it) != nil {
+	if record.CurrentSuggestion(it) != nil {
 		b.mu.Unlock()
 		return errors.New("external to-do confirmation is waiting for the current Inbox suggestion")
 	}
 	w := beginWrite(it)
 	it.SuggestSeq++
 	if it.ExternalReview != nil {
-		it.invalidateExternalReview()
+		it.InvalidateExternalReview()
 	}
 	it.ExternalAsked, it.Tier = work.Key, TierAction
 	b.explainExternalAction(it)
@@ -300,21 +300,21 @@ func (h externalDispatch) Classify(ctx context.Context, work w.ExternalInboxWork
 	b := &s.inbox
 	b.mu.Lock()
 	it := b.items[string(work.InboxID)]
-	if work.SharedCursor || it == nil || !it.open() || it.ExternalRouteOf != work.Cursor || it.Last != work.Cursor ||
-		it.ExternalReview == nil && (it.handled() || it.ExternalAsked == work.Key) || currentSuggestion(it) != nil {
+	if work.SharedCursor || it == nil || !it.Open() || it.ExternalRouteOf != work.Cursor || it.Last != work.Cursor ||
+		it.ExternalReview == nil && (it.Handled() || it.ExternalAsked == work.Key) || record.CurrentSuggestion(it) != nil {
 		b.mu.Unlock()
 		return nil
 	}
 	w := beginWrite(it)
 	if it.ExternalReview != nil {
-		if !it.canClassifyReview(work) {
+		if !it.CanClassifyReview(work) {
 			b.mu.Unlock()
 			return nil
 		}
-		it.invalidateExternalReview()
+		it.InvalidateExternalReview()
 		it.ExternalAsked = ""
 	}
-	if it.Urgent || it.ownerOK() {
+	if it.Urgent || it.OwnerOK() {
 		tier = TierAction
 	}
 	it.Tier, it.TriagedAt, it.TriagedBy, it.TriageRev = tier, it.Last, "model", inboxTriageRev
@@ -354,40 +354,22 @@ const externalReviewTimeout = 5 * time.Minute
 
 type InboxExternalReview = w.InboxExternalReview
 
-func (it *InboxItem) invalidateExternalReview() {
-	if it.ExternalReview == nil && it.ExternalReviewGen == 0 {
-		return
-	}
-	it.ExternalReviewGen++
-	if it.ExternalReview != nil {
-		it.ExternalReview = nil
-		if it.Handling != nil && it.Handling.State == HandlingLooking && it.Handling.SessionID == "" {
-			it.Handling = nil
-		}
-	}
-}
-
 func (b *inboxBook) sanitizeExternalCommandTitle(it *InboxItem, fallback string) {
 	if it.Source == inboxrun.SourceID {
 		it.Title = inboxrun.DisplayTitle(it.Title, it.Connector, it.AccountName, b.sourceName(it.Source), fallback)
 	}
 }
 
-func (it *InboxItem) ownerOK() bool {
-	r := it.OwnerResponse
-	return r != nil && r.Kind == connectorwire.OwnerResponseReaction && strings.EqualFold(strings.TrimSpace(r.Reaction), "OK")
-}
-
 // Reserve the review before the first list update. The worker checks live
 // recipients again after triage, before it grants any write access.
 func (b *inboxBook) prepareExternalReview(it *InboxItem, routes taskapp.ExternalRoutes, now time.Time) {
-	if it.handled() || currentSuggestion(it) != nil || it.TriagedAt == it.Last && it.Tier != TierAction && it.Group == nil {
+	if it.Handled() || record.CurrentSuggestion(it) != nil || it.TriagedAt == it.Last && it.Tier != TierAction && it.Group == nil {
 		return
 	}
 	if p := b.policyOf(it); p != nil && (p.Tier == TierNoise || p.Tier == TierFYI) {
 		return
 	}
-	key, at := routes.SupervisorReview(it.externalMoves, it.Last, it.ExternalAsked, now)
+	key, at := routes.SupervisorReview(it.CapturedMoves(), it.Last, it.ExternalAsked, now)
 	if key != "" {
 		if it.Urgent {
 			at = now
@@ -415,15 +397,15 @@ func (s *Service) registerExternalReview(ctx context.Context, work w.ExternalInb
 	b := &s.inbox
 	b.mu.Lock()
 	it := b.items[string(work.InboxID)]
-	if it == nil || !it.open() || it.Last != work.Cursor || it.ExternalRouteOf != work.Cursor || currentSuggestion(it) != nil ||
-		it.ExternalReview == nil && (it.handled() || it.ExternalAsked == work.Key) || b.filing[it.ID] != nil {
+	if it == nil || !it.Open() || it.Last != work.Cursor || it.ExternalRouteOf != work.Cursor || record.CurrentSuggestion(it) != nil ||
+		it.ExternalReview == nil && (it.Handled() || it.ExternalAsked == work.Key) || b.filing[it.ID] != nil {
 		b.mu.Unlock()
 		return "", nil
 	}
 	now := time.Now().UTC()
 	prior := it.ExternalReview
 	if r := prior; r != nil {
-		if !inboxreconcile.MatchesReview(r, work.Key, it.Last, it.ExternalReviewGen, now) || !it.reviewPending() {
+		if !inboxreconcile.MatchesReview(r, work.Key, it.Last, it.ExternalReviewGen, now) || !it.ReviewPending() {
 			b.mu.Unlock()
 			return "", nil
 		}
@@ -453,12 +435,12 @@ func (s *Service) expireExternalReviews(ctx context.Context, now time.Time) erro
 	b.mu.Lock()
 	var writes []*inboxWrite
 	for _, it := range b.items {
-		if !it.open() || it.ExternalReview == nil || now.Before(it.ExternalReview.DeadlineAt) || b.filing[it.ID] != nil {
+		if !it.Open() || it.ExternalReview == nil || now.Before(it.ExternalReview.DeadlineAt) || b.filing[it.ID] != nil {
 			continue
 		}
 		write := beginWrite(it)
-		pending := it.reviewPending() && it.ExternalReview.SourceCursor == it.Last
-		it.invalidateExternalReview()
+		pending := it.ReviewPending() && it.ExternalReview.SourceCursor == it.Last
+		it.InvalidateExternalReview()
 		if pending {
 			it.Tier, it.Reason = TierAction, i18n.T(b.userLang(), "assistant-inbox_agent.timeout")
 			b.sanitizeExternalCommandTitle(it, it.Reason)
@@ -477,24 +459,14 @@ func (s *Service) expireExternalReviews(ctx context.Context, now time.Time) erro
 	return err
 }
 
-func (it *InboxItem) canClassifyReview(work w.ExternalInboxWork) bool {
-	r := it.ExternalReview
-	return r.SessionID == "" && it.reviewPending() && inboxreconcile.MatchesReview(r, work.Key, it.Last, it.ExternalReviewGen, time.Now())
-}
-
-func (it *InboxItem) reviewPending() bool {
-	return it.MergedInto == "" && it.ReplyInstruction == nil && currentSuggestion(it) == nil &&
-		it.Handling != nil && it.Handling.State == HandlingLooking && it.Handling.SessionID == ""
-}
-
 // Recheck after any policy or task lookup that released the book lock.
-func (it *InboxItem) authorizeExternalReview(ctx context.Context, session string, in suggestIn, now time.Time) error {
-	if !it.open() || it.ExternalRouteOf != it.Last || !it.reviewPending() ||
+func authorizeExternalReview(ctx context.Context, it *InboxItem, session string, in suggestIn, now time.Time) error {
+	if !it.Open() || it.ExternalRouteOf != it.Last || !it.ReviewPending() ||
 		!inboxreconcile.MatchesReview(it.ExternalReview, it.ExternalAsked, it.Last, it.ExternalReviewGen, now) {
 		return errStaleInboxTurn
 	}
 	if err := inboxreconcile.CheckReviewDecision(it.ExternalReview, toolCallerMachine(ctx), session, in.ProcessingTurn, in.Kind == SuggestConclusion && !in.Handback,
-		in.Summary, in.Recap, in.Note, it.Urgent, it.ownerOK(), in.Outcome == "done" || it.Kind == "dm" || itemOffers(it).CanReply == w.InboxOfferedTrue); err != nil {
+		in.Summary, in.Recap, in.Note, it.Urgent, it.OwnerOK(), in.Outcome == "done" || it.Kind == "dm" || record.ItemOffers(it).CanReply == w.InboxOfferedTrue); err != nil {
 		return errSuggestion{err.Error()}
 	}
 	return nil
@@ -518,6 +490,6 @@ func (b *inboxBook) finishExternalReview(it *InboxItem, in suggestIn) {
 	}
 	// Filing a done conclusion already revoked the grant.
 	if it.ExternalReview != nil {
-		it.invalidateExternalReview()
+		it.InvalidateExternalReview()
 	}
 }

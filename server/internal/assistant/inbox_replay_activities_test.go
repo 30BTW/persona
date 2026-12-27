@@ -94,7 +94,7 @@ func TestInboxReplayRetainsEachSelectedMoveForReadOnlyReceipt(t *testing.T) {
 			h.Service.inbox.mu.Lock()
 			handled := h.Service.inbox.items[ids["om_first"]]
 			doneAt := time.Now()
-			handled.done(doneAt, "user")
+			handled.Done(doneAt, "user")
 			h.Service.inbox.mu.Unlock()
 			if failed := h.Service.saveInbox(ctx, []*InboxItem{handled}); len(failed) != 0 {
 				t.Fatalf("could not save synthetic handled item: %v", failed)

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -67,7 +68,7 @@ func TestInboxSayAnythingOnWaitingItem(t *testing.T) {
 	}
 	h.Service.inbox.mu.Lock()
 	e := it.Chain[len(it.Chain)-1]
-	state, session, open := it.Handling.State, it.Agent.SessionID, it.open()
+	state, session, open := it.Handling.State, it.Agent.SessionID, it.Open()
 	h.Service.inbox.mu.Unlock()
 	if e.Kind != ChainInstructed || e.Detail != "先问清楚什么时候要" || state != HandlingLooking || session != "s2" || !open {
 		t.Fatalf("chain %+v, handling %s, conversation %q, open %v", e, state, session, open)
@@ -169,7 +170,7 @@ func TestInboxSayAnythingStaleAndDone(t *testing.T) {
 		t.Fatalf("a refused request changed the event: %+v %v", it.Handling, chainKinds(it))
 	}
 	h.Service.inbox.mu.Lock()
-	it.done(time.Now(), "user")
+	it.Done(time.Now(), "user")
 	h.Service.inbox.mu.Unlock()
 	if code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"x"}`); code != 409 || out["code"] != "inbox_item_done" {
 		t.Fatalf("a done event: %d %v", code, out)
@@ -183,7 +184,7 @@ func TestInboxSayAnythingStaleOnAnOldDraft(t *testing.T) {
 	it := sayItem(t, h, "say:draft", "", false)
 	h.Service.inbox.mu.Lock()
 	it.Agent.State, it.Agent.Draft, it.Agent.DraftedAt = AgentDrafted, "旧的草稿", &at
-	g := currentSuggestion(it)
+	g := record.CurrentSuggestion(it)
 	h.Service.inbox.mu.Unlock()
 	if g == nil || g.Version != 1 {
 		t.Fatalf("the old draft is not listed as a suggestion: %+v", g)

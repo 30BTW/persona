@@ -76,7 +76,7 @@ func TestOwnerPromisePrivateReminderAndActions(t *testing.T) {
 	collect(makeRound(false, candidate))
 	s.inbox.mu.Lock()
 	item := s.inbox.items[id]
-	if len(s.inbox.items) != 1 || item == nil || item.status() != StatusAction || item.Connector.CanReply ||
+	if len(s.inbox.items) != 1 || item == nil || item.Section() != StatusAction || item.Connector.CanReply ||
 		item.Suggestion == nil || item.Suggestion.Kind != SuggestTodo || s.inbox.policyTwin(item) != TwinNever {
 		t.Fatalf("wanted one owner-controlled card: %+v", item)
 	}
@@ -94,7 +94,7 @@ func TestOwnerPromisePrivateReminderAndActions(t *testing.T) {
 	}
 	collect(makeRound(false, candidate))
 	s.inbox.mu.Lock()
-	if item.open() {
+	if item.Open() {
 		t.Fatal("a durable task did not retire the reminder")
 	}
 	s.inbox.mu.Unlock()
@@ -106,7 +106,7 @@ func TestOwnerPromisePrivateReminderAndActions(t *testing.T) {
 	collect(makeRound(false, candidate))
 	s.inbox.mu.Lock()
 	defer s.inbox.mu.Unlock()
-	if got := s.inbox.items[id]; got == nil || got.open() || len(s.inbox.items) != 1 {
+	if got := s.inbox.items[id]; got == nil || got.Open() || len(s.inbox.items) != 1 {
 		t.Fatalf("replay did not preserve the closed card: %+v", got)
 	}
 }
@@ -177,10 +177,10 @@ func TestOwnerPromiseOneClickOnPostgres(t *testing.T) {
 	}
 	s.inbox.mu.Lock()
 	defer s.inbox.mu.Unlock()
-	if it := s.inbox.items[id]; it == nil || it.open() || it.DoneBy != doneByTodo {
+	if it := s.inbox.items[id]; it == nil || it.Open() || it.DoneBy != doneByTodo {
 		t.Fatalf("replayed a handled reminder: %+v", it)
 	}
-	if it := s.inbox.items[ignoredID]; it == nil || it.open() || it.DoneBy != "dismissed" {
+	if it := s.inbox.items[ignoredID]; it == nil || it.Open() || it.DoneBy != "dismissed" {
 		t.Fatalf("replayed a dismissed reminder: %+v", it)
 	}
 }

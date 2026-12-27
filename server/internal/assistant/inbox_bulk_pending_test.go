@@ -49,7 +49,8 @@ func TestInboxBulkDoesNotAcknowledgePendingFiling(t *testing.T) {
 					h, st := newBulkFailHub(t)
 					it := filingItem(h, "item")
 					filingConversation(h, it, "filing-session")
-					it.Agent.Pending, it.Agent.told = nil, 0
+					it.Agent.Pending = nil
+					it.Agent.UndoNotesTold(0)
 					if first.reopen {
 						h.Service.inbox.file(it, time.Now().Add(-time.Minute), "user")
 						h.Service.inbox.closeHandling(it, "user", time.Now().Add(-time.Minute))
@@ -122,7 +123,7 @@ func TestInboxBulkDoesNotAcknowledgePendingFiling(t *testing.T) {
 					if !second.reopen {
 						wantNotes = 1
 					}
-					if it.open() != second.reopen || len(h.f.sentToAgents()) != wantNotes {
+					if it.Open() != second.reopen || len(h.f.sentToAgents()) != wantNotes {
 						t.Fatalf("retry final state/notes = %s / %q", stateOf(h, it), h.f.sentToAgents())
 					}
 					st.imu.Lock()
@@ -174,7 +175,7 @@ func TestInboxBulkPendingFilingDoesNotBlockOtherSuccesses(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("competing bulk did not finish")
 			}
-			if other.open() || other.DoneBy != "dismissed" || pending.open() != fail {
+			if other.Open() || other.DoneBy != "dismissed" || pending.Open() != fail {
 				t.Fatalf("mixed bulk changed the wrong rows: pending=%s other=%s", stateOf(h, pending), stateOf(h, other))
 			}
 			if fail {
@@ -279,8 +280,8 @@ func TestInboxBulkFilterIncludesPendingReopen(t *testing.T) {
 					if !fail && action == bulkDismiss {
 						wantBy = "dismissed"
 					}
-					if it.open() || it.DoneBy != wantBy || st.doneAt(it.ID) == nil || !arrived.open() || !late.open() || !source.open() || !tier.open() {
-						t.Fatalf("retry filed the wrong rows: item=%s, other open=%v/%v/%v/%v", stateOf(h, it), arrived.open(), late.open(), source.open(), tier.open())
+					if it.Open() || it.DoneBy != wantBy || st.doneAt(it.ID) == nil || !arrived.Open() || !late.Open() || !source.Open() || !tier.Open() {
+						t.Fatalf("retry filed the wrong rows: item=%s, other open=%v/%v/%v/%v", stateOf(h, it), arrived.Open(), late.Open(), source.Open(), tier.Open())
 					}
 					if st.doneAt(arrived.ID) != nil || st.doneAt(source.ID) != nil || st.doneAt(tier.ID) != nil || st.hasRow(late.ID) {
 						t.Fatal("a protected row was filed or written")

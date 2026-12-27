@@ -142,7 +142,7 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 		for _, src := range r.Sources {
 			for _, thing := range src.Things {
 				b.each(func(it *InboxItem) {
-					if it.open() && it.Source == src.ID && it.Connector != nil && it.Connector.Thread == thing.Thread && it.holdsLast(thing.Last) {
+					if it.Open() && it.Source == src.ID && it.Connector != nil && it.Connector.Thread == thing.Thread && it.HoldsLast(thing.Last) {
 						batch.only[it.ID] = true
 					}
 				})
@@ -217,7 +217,7 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 	var replayIDs []string
 	var replayMoves []inboxMove
 	for id := range batch.only {
-		if it := b.items[id]; it != nil && it.open() { // the mute pass may have filed a selected item
+		if it := b.items[id]; it != nil && it.Open() { // the mute pass may have filed a selected item
 			replayIDs = append(replayIDs, id)
 			replayMoves = append(replayMoves, inboxMove{id, it.Last})
 		}
@@ -278,7 +278,7 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 	s.admitInbox(ctx, batch, todo)
 	b.mu.Lock()
 	followDue := slices.ContainsFunc(changed, func(it *InboxItem) bool {
-		return it.open() && it.Follow != nil && it.Follow.TargetKind == assistantwire.FollowTargetExternalEntity &&
+		return it.Open() && it.Follow != nil && it.Follow.TargetKind == assistantwire.FollowTargetExternalEntity &&
 			(it.Follow.Due || it.Follow.CheckAt != nil && !it.Follow.CheckAt.After(now))
 	})
 	b.mu.Unlock()
@@ -312,23 +312,6 @@ func (s *Service) inboxItemHandled(itemKey string) bool {
 	return it == nil || it.DoneAt != nil || it.Read || it.OwnerResponse != nil || it.SettledOf != ""
 }
 
-func (it *InboxItem) noiseCanAgeOut(cutoff time.Time) bool {
-	if !inboxage.PastCutoff(it.UpdatedAt, cutoff) {
-		return false
-	}
-	noise := it.status() == StatusNoise
-	folded := noise && it.nowKey() == NowFolded
-	// Reopening clears the done fields but keeps the filing event in the chain.
-	agedOutBefore := folded && slices.ContainsFunc(it.Chain, func(e InboxChainEntry) bool {
-		return e.Kind == ChainDone && e.By == inboxage.Reason
-	})
-	return inboxage.NewCandidate(it.UpdatedAt, noise, folded,
-		it.Folder != "" && it.FolderBy != FolderByModel, len(it.Handoffs) > 0, it.Follow != nil, it.handled(),
-		it.TodoForward != nil, it.Parent != nil && it.Parent.Kind == ParentTodo,
-		it.Agent != nil && it.Agent.TodoID != "", it.Agent != nil && it.Agent.DeferredAt != nil, agedOutBefore,
-	).Eligible(cutoff)
-}
-
 func (s *Service) ageOutInboxNoise(ctx context.Context, now time.Time) {
 	b := &s.inbox
 	// Folded noise gets the short 24-hour owner review window (#25965), not the
@@ -338,7 +321,7 @@ func (s *Service) ageOutInboxNoise(ctx context.Context, now time.Time) {
 	var candidates []string
 	b.mu.Lock()
 	for id, it := range b.items {
-		if it.noiseCanAgeOut(cutoff) {
+		if it.NoiseCanAgeOut(cutoff) {
 			candidates = append(candidates, id)
 		}
 	}
@@ -360,7 +343,7 @@ func (s *Service) ageOutInboxNoise(ctx context.Context, now time.Time) {
 	b.mu.Lock()
 	for _, id := range candidates {
 		it := b.items[id]
-		if linked[id] || it == nil || !it.noiseCanAgeOut(cutoff) || b.filing[id] != nil {
+		if linked[id] || it == nil || !it.NoiseCanAgeOut(cutoff) || b.filing[id] != nil {
 			continue
 		}
 		w := b.beginFiling(it, now, inboxage.Reason)
@@ -393,7 +376,7 @@ func (s *Service) handleRecoveredInbox(ctx context.Context, moves []inboxMove) {
 		for _, move := range moves {
 			b.mu.Lock()
 			it := b.items[move.id]
-			needsTriage := it != nil && it.Last == move.last && it.open() && !it.handlesNewMessages() &&
+			needsTriage := it != nil && it.Last == move.last && it.Open() && !it.HandlesNewMessages() &&
 				it.TriagedAt != it.Last && it.Context != ""
 			b.mu.Unlock()
 			if needsTriage {
@@ -404,7 +387,7 @@ func (s *Service) handleRecoveredInbox(ctx context.Context, moves []inboxMove) {
 			b.mu.Lock()
 			it = b.items[move.id]
 			// Legacy queued records also need a saved model or rule tier before the start pass can take them.
-			if it != nil && it.Last == move.last && it.open() && (it.handlesNewMessages() || it.tiered()) {
+			if it != nil && it.Last == move.last && it.Open() && (it.HandlesNewMessages() || it.Tiered()) {
 				ready = append(ready, move)
 			}
 			b.mu.Unlock()
@@ -607,7 +590,7 @@ func (s *Service) inboxReplayItems(chatID string, messageIDs []string) (string, 
 		if _, ok := wanted[inboxview.LarkReplayMessage(base, it.Connector.Thread, it.Last)]; !ok {
 			continue
 		}
-		listed := it.listed()
+		listed := it.Listed()
 		listed.Context = it.Context
 		out.Items = append(out.Items, listed)
 	}
@@ -737,7 +720,7 @@ type translateJob struct {
 }
 
 func (j translateJob) sameMailVersion(it *InboxItem) bool {
-	return it != nil && it.open() && it.Source == j.source && it.Last == j.last && it.BodyOf == j.last && it.UpdatedAt.Equal(j.updatedAt) && it.Mail != nil && it.Mail.AccountID == j.account && it.Mail.Mailbox == j.mailbox && it.Mail.Generation == j.generation && len(it.Mail.UIDs) > 0 && it.Mail.UIDs[len(it.Mail.UIDs)-1] == j.uid
+	return it != nil && it.Open() && it.Source == j.source && it.Last == j.last && it.BodyOf == j.last && it.UpdatedAt.Equal(j.updatedAt) && it.Mail != nil && it.Mail.AccountID == j.account && it.Mail.Mailbox == j.mailbox && it.Mail.Generation == j.generation && len(it.Mail.UIDs) > 0 && it.Mail.UIDs[len(it.Mail.UIDs)-1] == j.uid
 }
 
 func (s *Service) translateJobAllowed(ctx context.Context, j translateJob) (bool, error) {
@@ -777,7 +760,7 @@ func (s *Service) translateInbox(ctx context.Context) {
 			}
 			m := it.Mail
 			for _, t := range cfg.Translate {
-				if inboxtranslate.MailPassCandidate(true, it.open(), len(m.UIDs), it.BodyOf == it.Last,
+				if inboxtranslate.MailPassCandidate(true, it.Open(), len(m.UIDs), it.BodyOf == it.Last,
 					it.Translations[t], it.Last, fingerprint, it.Title+"\n"+it.Preview, t) {
 					jobs = append(jobs, translateJob{id: it.ID, source: it.Source, target: t, account: m.AccountID, mailbox: m.Mailbox, last: it.Last, updatedAt: it.UpdatedAt, generation: m.Generation, uid: m.UIDs[len(m.UIDs)-1]})
 				}

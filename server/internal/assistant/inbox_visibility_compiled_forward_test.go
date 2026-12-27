@@ -325,8 +325,8 @@ func TestInboxVisibilityBlocksTodoForwardAndTaskLinks(t *testing.T) {
 		if dmUnquarantined.Agent != nil {
 			dmLinkedTodo = dmUnquarantined.Agent.TodoID
 		}
-		dmDoneOpen := dmPreLinkedDone.open()
-		groupDoneOpen := groupDone.open()
+		dmDoneOpen := dmPreLinkedDone.Open()
+		groupDoneOpen := groupDone.Open()
 		_, sigOK := inboxSignalOf(dmPreLinkedDone, false)
 		s.inbox.mu.Unlock()
 

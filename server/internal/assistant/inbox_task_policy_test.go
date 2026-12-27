@@ -86,7 +86,7 @@ func TestInboxTaskRecheckClearsBulkLinkOnly(t *testing.T) {
 	if code != 200 || out["status"] != "cleared" || out["method"] != "policy" || string(rawJSON(before)) != string(rawJSON(after)) {
 		t.Fatalf("correction: %d %+v; agent %+v", code, out, it.Agent)
 	}
-	if !it.open() || it.Handling.State != HandlingDone || it.Suggestion.Version != 3 || len(calls()) != 0 || len(h.f.notices()) != 0 {
+	if !it.Open() || it.Handling.State != HandlingDone || it.Suggestion.Version != 3 || len(calls()) != 0 || len(h.f.notices()) != 0 {
 		t.Fatal("correction changed handling, called the model or notified a conversation")
 	}
 	if got, ok := h.Service.todoNow(todo.ID); !ok || got.DoneAt != nil {

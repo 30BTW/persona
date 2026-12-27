@@ -44,7 +44,7 @@ func TestInboxMailFolderUIDs(t *testing.T) {
 		t.Fatalf("got %d items, want one per folder", len(h.Service.inbox.items))
 	}
 	for _, item := range h.Service.inbox.items {
-		if item.ID != legacyID && (item.Mail.Mailbox != "GitHub" || item.open() || item.DoneBy != "read") {
+		if item.ID != legacyID && (item.Mail.Mailbox != "GitHub" || item.Open() || item.DoneBy != "read") {
 			t.Fatalf("rule-delivered seen mail: %+v", item)
 		}
 	}
@@ -56,7 +56,7 @@ func TestInboxMailFolderUIDs(t *testing.T) {
 		t.Fatalf("same UID twice or repeat poll: got %d items", len(h.Service.inbox.items))
 	}
 	for _, item := range h.Service.inbox.items {
-		if item.Mail.UIDs[0] == 9000 && !item.open() {
+		if item.Mail.UIDs[0] == 9000 && !item.Open() {
 			t.Fatalf("filed the other folder's mail: %+v", item)
 		}
 	}
@@ -106,11 +106,11 @@ func TestInboxMailFoldersOffPageAndRenumber(t *testing.T) {
 	f.UIDValidity, f.Messages = 9, []assistantwire.InboxMailSummary{replay, msg}
 	collect(f)
 	collect(f)
-	if len(h.Service.inbox.items) != 3 || len(old.Mail.UIDs) != 0 || old.listed().Mail.UIDs == nil || mailTarget(*old) != nil || len(inbox.Mail.UIDs) != 1 || inbox.Read {
+	if len(h.Service.inbox.items) != 3 || len(old.Mail.UIDs) != 0 || old.Listed().Mail.UIDs == nil || mailTarget(*old) != nil || len(inbox.Mail.UIDs) != 1 || inbox.Read {
 		t.Fatalf("renumber disturbed history or another folder: old=%+v inbox=%+v total=%d", old.Mail, inbox.Mail, len(h.Service.inbox.items))
 	}
 	for _, it := range h.Service.inbox.items {
-		if it != old && it != inbox && (!it.open() || it.Read || it.Mail.Mailbox != f.Name || !slices.Equal(it.Mail.UIDs, []uint32{7})) {
+		if it != old && it != inbox && (!it.Open() || it.Read || it.Mail.Mailbox != f.Name || !slices.Equal(it.Mail.UIDs, []uint32{7})) {
 			t.Fatalf("bad new generation: %+v", it)
 		}
 	}
@@ -152,13 +152,13 @@ func TestInboxMailFolderBelowCompletedThread(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("got %d INBOX items", len(items))
 	}
-	items[0].done(now, "user")
+	items[0].Done(now, "user")
 	msg := seenMail(50, "CI failed", false, time.Minute, "me@example.test")
 	for _, name := range []string{"Rules/GitHub", "Rules/github"} {
 		a.Folders = append(a.Folders, assistantwire.InboxMailFolder{Name: name, Messages: []assistantwire.InboxMailSummary{msg}})
 	}
 	items = h.Service.inbox.applyMail(a, a.Messages, now)
-	if len(items) != 2 || items[0].ID == items[1].ID || atomOf(items[0]) == atomOf(items[1]) || !items[0].open() || !items[1].open() {
+	if len(items) != 2 || items[0].ID == items[1].ID || atomOf(items[0]) == atomOf(items[1]) || !items[0].Open() || !items[1].Open() {
 		t.Fatalf("expected independent items in case-sensitive folders, got %+v", items)
 	}
 	a.ID, a.Messages = "other", nil

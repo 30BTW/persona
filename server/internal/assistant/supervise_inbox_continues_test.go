@@ -60,8 +60,7 @@ func TestInboxLinkFollowsContinuationQuietly(t *testing.T) {
 	continuesTask(s, b.ID, a.ID)
 	it := heldItem(s, a.ID)
 	s.inbox.mu.Lock()
-	_, it.Agent.signaled = receivedSince(it, 0, false) // as loading a stored item leaves it (inboxBook.stored)
-	it.Agent.signaledOf = it.Last
+	it.Agent.SignalUpTo(it.Count, it.Last) // as loading a stored item leaves it (inboxBook.stored)
 	s.inbox.mu.Unlock()
 	s.superviseInbox(context.Background(), []*InboxItem{it}, nil)
 	if got := linkOf(s, it); got != b.ID || storedLink(t, st, it.ID) != b.ID {
@@ -84,7 +83,7 @@ func TestInboxSignalWaitsForAnOpenTask(t *testing.T) {
 		t.Fatalf("signal for the closed task: %+v", g)
 	}
 	s.inbox.mu.Lock()
-	cursor := it.Agent.signaledOf
+	_, cursor := it.Agent.Signaled()
 	s.inbox.mu.Unlock()
 	if cursor != "" || linkOf(s, it) != a.ID {
 		t.Fatalf("cursor %q, link %q: the message was counted as told", cursor, linkOf(s, it))

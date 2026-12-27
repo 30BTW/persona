@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -210,13 +211,13 @@ func TestInboxSuggestFiledItemTitle(t *testing.T) {
 	h.Service.inbox.mu.Lock()
 	h.Service.inbox.file(it, done, "user")
 	it.TitleBy, it.Title, it.Summary = TitleByModel, "张三", "张三问报价"
-	before := string(itemState(it))
+	before := string(record.StateOf(it))
 	h.Service.inbox.mu.Unlock()
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"好的","title":"不该写进去","summary":"也不该"}`); !errors.Is(err, errSuggestFiled) {
 		t.Fatalf("a filed item accepted a kind: %v", err)
 	}
 	h.Service.inbox.mu.Lock()
-	after := string(itemState(it))
+	after := string(record.StateOf(it))
 	h.Service.inbox.mu.Unlock()
 	if after != before {
 		t.Fatalf("a refused kind changed the filed item:\nbefore: %s\nafter:  %s", before, after)

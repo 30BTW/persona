@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -82,7 +83,7 @@ func TestInboxHandlingVisibilityKeepsInstructions(t *testing.T) {
 	}
 	toldConv(t, h, "Check the deadline first")
 	h.Service.inbox.mu.Lock()
-	listed := it.listed()
+	listed := it.Listed()
 	h.Service.inbox.mu.Unlock()
 	if listed.Agent.SessionID != "s1" || listed.Handling.State != HandlingLooking {
 		t.Fatalf("the instruction did not continue the same chat: %+v", listed)
@@ -221,7 +222,7 @@ func TestInboxVisibilityQuarantineAndFreshConfigBlocksSuggestions(t *testing.T) 
 		h, lark, it := handledPrivateLarkHub(t, "Synthetic reply before quarantine")
 		setPrivateVisibility(h)
 		h.Service.quarantineInboxVisibility(context.Background(), visibilityTestConfig())
-		if currentSuggestion(it) == nil {
+		if record.CurrentSuggestion(it) == nil {
 			t.Fatal("quarantine deleted the suggestion instead of retaining its audit")
 		}
 		assertConfirmBlockedNoSend(t, h, lark, it, "quarantined suggestion was confirmed")
@@ -232,9 +233,9 @@ func TestInboxVisibilityQuarantineAndFreshConfigBlocksSuggestions(t *testing.T) 
 	t.Run("fresh suggest and confirm", func(t *testing.T) {
 		h, lark, it := handledPrivateLarkHub(t, "Synthetic reply before visibility changes")
 		setPrivateStale(h)
-		g := currentSuggestion(it)
+		g := record.CurrentSuggestion(it)
 		assertConfirmBlockedNoSend(t, h, lark, it, "stale disabled cache confirmed a newly excluded reply")
-		if currentSuggestion(it) != g {
+		if record.CurrentSuggestion(it) != g {
 			t.Fatal("fresh visibility denial consumed the suggestion")
 		}
 		if _, err := suggestTool(t, h, `{"kind":"reply","text":"Synthetic replacement through stale cache"}`); err == nil || len(lark.got) != 0 {
@@ -257,7 +258,7 @@ func TestInboxVisibilityQuarantineAndFreshConfigBlocksSuggestions(t *testing.T) 
 		if _, err := h.Service.actOnSuggestion(context.Background(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true); err != nil {
 			t.Fatal(err)
 		}
-		a := suggestionAttempt(it, 1)
+		a := record.SuggestionAttempt(it, 1)
 		if len(lark.got) != 1 || a == nil || a.Status != suggestionSent {
 			t.Fatalf("test setup: sent=%d attempt=%+v", len(lark.got), a)
 		}
@@ -275,8 +276,8 @@ func TestInboxVisibilityQuarantineAndFreshConfigBlocksSuggestions(t *testing.T) 
 		it.Source, it.Lark.FeedID = "lark", "synthetic-private"
 		h.Service.inbox.mu.Unlock()
 		setPrivateStale(h)
-		if _, err := mainSuggest(h, "m1", `{"item":"lark:f1:100","kind":"agent","text":"Inspect the synthetic private request"}`); err == nil || currentSuggestion(it) != nil {
-			t.Fatalf("handed-off suggestion bypassed fresh visibility: err=%v sug=%+v", err, currentSuggestion(it))
+		if _, err := mainSuggest(h, "m1", `{"item":"lark:f1:100","kind":"agent","text":"Inspect the synthetic private request"}`); err == nil || record.CurrentSuggestion(it) != nil {
+			t.Fatalf("handed-off suggestion bypassed fresh visibility: err=%v sug=%+v", err, record.CurrentSuggestion(it))
 		}
 	})
 }
@@ -285,8 +286,8 @@ func TestInboxVisibilityFreshNonReplySuggestion(t *testing.T) {
 	t.Run("before association", func(t *testing.T) {
 		h, _, it := handledPrivateLarkHub(t, "")
 		setPrivateStale(h)
-		if _, err := suggestTool(t, h, `{"kind":"conclusion","text":"Synthetic private conclusion","outcome":"fyi"}`); err == nil || currentSuggestion(it) != nil {
-			t.Fatalf("stale disabled cache published conclusion: err=%v sug=%+v", err, currentSuggestion(it))
+		if _, err := suggestTool(t, h, `{"kind":"conclusion","text":"Synthetic private conclusion","outcome":"fyi"}`); err == nil || record.CurrentSuggestion(it) != nil {
+			t.Fatalf("stale disabled cache published conclusion: err=%v sug=%+v", err, record.CurrentSuggestion(it))
 		}
 	})
 	t.Run("after association wait", func(t *testing.T) {
@@ -302,8 +303,8 @@ func TestInboxVisibilityFreshNonReplySuggestion(t *testing.T) {
 				it.Agent.SessionID = "session-visibility-association"
 				h.Service.inbox.mu.Unlock()
 			}
-			if _, _, err := h.Service.suggest(context.Background(), "session-visibility-association", suggestIn{Kind: SuggestConclusion, Text: "Delayed private conclusion", Outcome: "fyi"}); err == nil || currentSuggestion(it) != nil {
-				t.Fatalf("conclusion used pre-wait visibility: err=%v sug=%+v", err, currentSuggestion(it))
+			if _, _, err := h.Service.suggest(context.Background(), "session-visibility-association", suggestIn{Kind: SuggestConclusion, Text: "Delayed private conclusion", Outcome: "fyi"}); err == nil || record.CurrentSuggestion(it) != nil {
+				t.Fatalf("conclusion used pre-wait visibility: err=%v sug=%+v", err, record.CurrentSuggestion(it))
 			}
 		})
 	})
@@ -596,7 +597,7 @@ func TestInboxVisibilityAgentStartFreshVisibility(t *testing.T) {
 			fresh.Agent.ReadProfile = tc.readProfile
 			setInboxConfigQueue(h, fresh)
 			before := len(conversationStarts(h.f))
-			_, _, err := h.Service.startInboxAgentAuthorized(context.Background(), cfg, it, tc.prompt, replyPolicyContentVersion(it), "review12-turn")
+			_, _, err := h.Service.startInboxAgentAuthorized(context.Background(), cfg, it, tc.prompt, record.ReplyPolicyContentVersion(it), "review12-turn")
 			if tc.allow {
 				if starts := conversationStarts(h.f); err != nil || len(starts) != before+1 || !strings.Contains(starts[len(starts)-1]["text"].(string), tc.prompt) {
 					t.Fatalf("positive control: err=%v starts=%+v", err, starts)
@@ -629,9 +630,9 @@ func TestInboxVisibilityMergeUndoRetainsContributorVisibility(t *testing.T) {
 func visibilityDraftAuthorization(it *InboxItem, text string, policy *assistantwire.InboxReplyPolicyConfig, applied bool) onDemandDraftAuthorization {
 	it.Agent = &InboxAgent{State: AgentDrafted, Draft: text}
 	if applied {
-		it.ReplyCategory, it.ReplyMode, it.ReplyClassifiedOf, it.ReplyPolicyRev = "ordinary_coordination", ReplyRouteOwnerDraft, replyPolicyContentVersion(it), policy.Revision
+		it.ReplyCategory, it.ReplyMode, it.ReplyClassifiedOf, it.ReplyPolicyRev = "ordinary_coordination", ReplyRouteOwnerDraft, record.ReplyPolicyContentVersion(it), policy.Revision
 	}
-	return onDemandDraftAuthorization{before: itemState(it), policy: policy, applied: applied}
+	return onDemandDraftAuthorization{before: record.StateOf(it), policy: policy, applied: applied}
 }
 
 func TestInboxVisibilityDraftPublicationLegacyFreshVisibility(t *testing.T) {
@@ -645,8 +646,8 @@ func TestInboxVisibilityDraftPublicationLegacyFreshVisibility(t *testing.T) {
 			}
 			authorization := visibilityDraftAuthorization(it, "SYNTHETIC-LEGACY-DRAFT", nil, false)
 			setInboxConfigQueue(h, assistantwire.InboxConfig{Visibility: visibilityTestConfig()})
-			if got, err := h.Service.finishOnDemandDraft(context.Background(), it.ID, "SYNTHETIC-LEGACY-DRAFT", authorization, nil); !errors.Is(err, errCannotReply) || currentSuggestion(it) != nil {
-				t.Fatalf("legacy draft publication visibility: err=%v text=%q sug=%+v", err, got, currentSuggestion(it))
+			if got, err := h.Service.finishOnDemandDraft(context.Background(), it.ID, "SYNTHETIC-LEGACY-DRAFT", authorization, nil); !errors.Is(err, errCannotReply) || record.CurrentSuggestion(it) != nil {
+				t.Fatalf("legacy draft publication visibility: err=%v text=%q sug=%+v", err, got, record.CurrentSuggestion(it))
 			}
 		})
 	}
@@ -665,10 +666,10 @@ func TestInboxVisibilityDraftPublicationPolicyFreshVisibility(t *testing.T) {
 			authorization := visibilityDraftAuthorization(it, "SYNTHETIC-POLICY-DRAFT", policy, true)
 			authorization.card.ID, authorization.card.Version = "tc_00000000000000f7", 1
 			setInboxConfigQueue(h, assistantwire.InboxConfig{ReplyPolicy: policy, Visibility: visibility})
-			if got, err := h.Service.finishOnDemandDraft(context.Background(), it.ID, "SYNTHETIC-POLICY-DRAFT", authorization, nil); excluded && (!errors.Is(err, errCannotReply) || currentSuggestion(it) != nil) {
-				t.Errorf("policy draft visibility: err=%v text=%q sug=%+v", err, got, currentSuggestion(it))
-			} else if !excluded && (err != nil || got != "SYNTHETIC-POLICY-DRAFT" || currentSuggestion(it) == nil || currentSuggestion(it).ToneCard != authorization.card) {
-				t.Fatalf("unchanged policy draft control: text %q, err %v, sug %+v", got, err, currentSuggestion(it))
+			if got, err := h.Service.finishOnDemandDraft(context.Background(), it.ID, "SYNTHETIC-POLICY-DRAFT", authorization, nil); excluded && (!errors.Is(err, errCannotReply) || record.CurrentSuggestion(it) != nil) {
+				t.Errorf("policy draft visibility: err=%v text=%q sug=%+v", err, got, record.CurrentSuggestion(it))
+			} else if !excluded && (err != nil || got != "SYNTHETIC-POLICY-DRAFT" || record.CurrentSuggestion(it) == nil || record.CurrentSuggestion(it).ToneCard != authorization.card) {
+				t.Fatalf("unchanged policy draft control: text %q, err %v, sug %+v", got, err, record.CurrentSuggestion(it))
 			}
 		})
 	}
@@ -694,10 +695,10 @@ func TestInboxVisibilityTodoAndConclusionConfirmationFreshConfig(t *testing.T) {
 					h.in.mu.Unlock()
 				}
 				_, err := h.Service.actOnSuggestion(context.Background(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true)
-				if change != "unchanged" && (!errors.Is(err, errCannotReply) || currentSuggestion(it) != g || it.DoneAt != nil) {
-					t.Errorf("%s/%s: err=%v sug=%v done=%v", kind, change, err, currentSuggestion(it) == g, it.DoneAt)
-				} else if change == "unchanged" && (err != nil || currentSuggestion(it) != nil) {
-					t.Fatalf("%s unchanged control: err=%v sug=%+v", kind, err, currentSuggestion(it))
+				if change != "unchanged" && (!errors.Is(err, errCannotReply) || record.CurrentSuggestion(it) != g || it.DoneAt != nil) {
+					t.Errorf("%s/%s: err=%v sug=%v done=%v", kind, change, err, record.CurrentSuggestion(it) == g, it.DoneAt)
+				} else if change == "unchanged" && (err != nil || record.CurrentSuggestion(it) != nil) {
+					t.Fatalf("%s unchanged control: err=%v sug=%+v", kind, err, record.CurrentSuggestion(it))
 				}
 			})
 		}

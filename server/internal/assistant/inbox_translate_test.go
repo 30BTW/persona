@@ -60,7 +60,7 @@ func TestNewMailIsTranslatedBeforeItIsOpened(t *testing.T) {
 	}
 	// The list carries subject and preview, not the body.
 	h.Service.inbox.mu.Lock()
-	listed := en.listed()
+	listed := en.Listed()
 	h.Service.inbox.mu.Unlock()
 	if l := listed.Translations["zh-Hans"]; l == nil || l.Subject == "" || l.Text != "" {
 		t.Fatalf("listed: %+v", l)

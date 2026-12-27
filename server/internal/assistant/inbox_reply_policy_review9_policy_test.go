@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -256,9 +257,9 @@ func replyPolicyReview9PolicyCheckMergedReplacementLegacy(t *testing.T, h *inbox
 		t.Fatalf("test did not classify the merged item as an ordinary owner draft: %+v", it)
 	}
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"`+replacement+`"}`); !errors.Is(err, errReplyPolicyDenied) {
-		t.Fatalf("merged history authorized an unreviewed restricted replacement: err=%v calls=%d suggestion=%+v", err, len(calls()), currentSuggestion(it))
+		t.Fatalf("merged history authorized an unreviewed restricted replacement: err=%v calls=%d suggestion=%+v", err, len(calls()), record.CurrentSuggestion(it))
 	}
-	if g := currentSuggestion(it); g != nil {
+	if g := record.CurrentSuggestion(it); g != nil {
 		t.Fatalf("restricted replacement after merge was published: %+v", g)
 	}
 	got := calls()
@@ -358,9 +359,9 @@ func TestInboxReplyPolicyDeliverNotesGatesWorkButAllowsClosedNoticeLegacySchema(
 		h.Service.inbox.mu.Lock()
 		it.Context = restrictedWork
 		it.ReplyCategory, it.ReplyMode = "approval_permission", ReplyRouteOwnerOnly
-		it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
+		it.ReplyClassifiedOf, it.ReplyPolicyRev = record.ReplyPolicyContentVersion(it), "test-v1"
 		it.Agent.Pending = nil
-		it.Agent.queueNote(inboxNote{Name: prompts.NoteNewMessages, Context: restrictedWork})
+		it.Agent.QueueNote(inboxNote{Name: prompts.NoteNewMessages, Context: restrictedWork})
 		it.Agent.Wake = true
 		oldTurn := it.Agent.ProcessingTurn
 		h.Service.inbox.mu.Unlock()
@@ -376,13 +377,13 @@ func TestInboxReplyPolicyDeliverNotesGatesWorkButAllowsClosedNoticeLegacySchema(
 		h, _, it := handledHub(t)
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = legacyReplyPolicyTestConfig() })
 		it.ReplyCategory, it.ReplyMode = "approval_permission", ReplyRouteOwnerOnly
-		it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
+		it.ReplyClassifiedOf, it.ReplyPolicyRev = record.ReplyPolicyContentVersion(it), "test-v1"
 		h.Service.inbox.mu.Lock()
 		queued := h.Service.inbox.closeHandling(it, "user", time.Now())
 		h.Service.inbox.file(it, time.Now(), "user")
 		h.Service.inbox.mu.Unlock()
-		if !queued || it.open() {
-			t.Fatalf("terminal-notice fixture did not close an active handling session: queued=%v open=%v", queued, it.open())
+		if !queued || it.Open() {
+			t.Fatalf("terminal-notice fixture did not close an active handling session: queued=%v open=%v", queued, it.Open())
 		}
 		hello := h.Service.hello(t.Context())
 		want := renderNoteIn(inboxNote{Name: prompts.NoteClosed, Text: "user"}, inboxPromptOwner(hello), answerLanguage(hello.Locale))
@@ -406,7 +407,7 @@ func TestInboxReplyPolicyQueueRechecksAfterBlockingStartPreparationLegacySchema(
 			it.Last = "restricted-content-after-preparation"
 			it.Context = "Synthetic approval request arriving during device preparation"
 			it.ReplyCategory, it.ReplyMode = "approval_permission", ReplyRouteOwnerOnly
-			it.ReplyClassifiedOf = replyPolicyContentVersion(it)
+			it.ReplyClassifiedOf = record.ReplyPolicyContentVersion(it)
 		}},
 		{name: "policy revision", mutate: func(h *inboxHub, _ *InboxItem) {
 			h.setConfig(func(c *assistantwire.InboxConfig) {
@@ -424,7 +425,7 @@ func TestInboxReplyPolicyQueueRechecksAfterBlockingStartPreparationLegacySchema(
 			it.Source = "lark"
 			it.Agent = &InboxAgent{State: AgentQueued}
 			it.ReplyCategory, it.ReplyMode = "ordinary_coordination", ReplyRouteOwnerDraft
-			it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
+			it.ReplyClassifiedOf, it.ReplyPolicyRev = record.ReplyPolicyContentVersion(it), "test-v1"
 			h.Service.inbox.items[it.ID] = it
 			var prepared atomic.Bool
 			var configReads atomic.Int32
@@ -462,7 +463,7 @@ func TestInboxReplyPolicyEditedAgentInstructionRequiresTextReviewLegacySchema(t 
 	it.Source = "lark"
 	it.Context = "Synthetic original conversation for an edited Agent instruction"
 	it.ReplyCategory, it.ReplyMode = "ordinary_coordination", ReplyRouteOwnerDraft
-	it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
+	it.ReplyClassifiedOf, it.ReplyPolicyRev = record.ReplyPolicyContentVersion(it), "test-v1"
 	g := &InboxSuggestion{Version: 1, Kind: SuggestAgent, Text: "Inspect the original request", At: time.Now(), MachineID: "server", Cwd: "/work"}
 	snapshotReplyPolicy(g, it, legacyReplyPolicyTestConfig())
 	it.Suggestion = g
@@ -475,9 +476,9 @@ func TestInboxReplyPolicyEditedAgentInstructionRequiresTextReviewLegacySchema(t 
 	starts := append([]map[string]any(nil), h.f.starts...)
 	h.f.mu.Unlock()
 	got := calls()
-	if !errors.Is(err, errReplyPolicyDenied) || len(starts) != 0 || len(got) != 1 || currentSuggestion(it) != g {
+	if !errors.Is(err, errReplyPolicyDenied) || len(starts) != 0 || len(got) != 1 || record.CurrentSuggestion(it) != g {
 		rawStarts, _ := json.Marshal(starts)
-		t.Fatalf("edited Agent instruction bypassed generated-text review: err=%v starts=%s model_calls=%d suggestion=%+v", err, rawStarts, len(got), currentSuggestion(it))
+		t.Fatalf("edited Agent instruction bypassed generated-text review: err=%v starts=%s model_calls=%d suggestion=%+v", err, rawStarts, len(got), record.CurrentSuggestion(it))
 	}
 	for _, marker := range []string{edited, it.Context} {
 		if !strings.Contains(got[0].User, marker) {
@@ -503,8 +504,8 @@ func TestInboxReplyPolicyInstructedHandbackRequiresTextReviewLegacySchema(t *tes
 	const restricted = "Restricted generated handback requiring its own review"
 	_, err := suggestTool(t, h, `{"kind":"reply","handback":true,"text":"`+restricted+`"}`)
 	got := calls()
-	if !errors.Is(err, errReplyPolicyDenied) || len(got) != 1 || currentSuggestion(it) != nil {
-		t.Fatalf("instructed handback bypassed generated-text review: err=%v model_calls=%d suggestion=%+v", err, len(got), currentSuggestion(it))
+	if !errors.Is(err, errReplyPolicyDenied) || len(got) != 1 || record.CurrentSuggestion(it) != nil {
+		t.Fatalf("instructed handback bypassed generated-text review: err=%v model_calls=%d suggestion=%+v", err, len(got), record.CurrentSuggestion(it))
 	}
 	for _, marker := range []string{restricted, instruction, original} {
 		if !strings.Contains(got[0].User, marker) {
@@ -537,7 +538,7 @@ func TestInboxReplyPolicyDraftPolicyExitWithoutItemChangeIsDeniedLegacySchema(t 
 			if got := len(calls()); got != 1 {
 				t.Fatalf("policy-exit draft made %d model calls, want one generation", got)
 			}
-			if g := currentSuggestion(it); g != nil || mirroredLegacyReply(it) != nil {
+			if g := record.CurrentSuggestion(it); g != nil || mirroredLegacyReply(it) != nil {
 				t.Fatalf("policy-exit draft published a suggestion or mirror: %+v", g)
 			}
 		})
@@ -675,7 +676,7 @@ func TestInboxReplyPolicyIncompleteMailFailsClosed(t *testing.T) {
 			}
 
 			h.Service.gateReplyPolicyQueue(t.Context(), compileReplyPolicy(cfg), time.Time{})
-			if replyPolicyTestCategory(it) != "unknown" || replyPolicyTestRoute(it) != ReplyRouteOwnerOnly || replyPolicyTestContentVersion(it) != replyPolicyContentVersion(it) || len(calls()) != 0 {
+			if replyPolicyTestCategory(it) != "unknown" || replyPolicyTestRoute(it) != ReplyRouteOwnerOnly || replyPolicyTestContentVersion(it) != record.ReplyPolicyContentVersion(it) || len(calls()) != 0 {
 				t.Fatalf("incomplete mail authorized classification from a partial input: body_of=%q last=%q category=%q mode=%q truncated=%v model_calls=%d",
 					it.BodyOf, it.Last, replyPolicyTestCategory(it), replyPolicyTestRoute(it), it.ReplyContextTruncated, len(calls()))
 			}
@@ -695,11 +696,11 @@ func TestInboxReplyPolicyDeliverNotesGatesWorkButAllowsClosedNotice(t *testing.T
 			replyPolicyTestSetRoute(it, ReplyRouteOwnerOnly)
 		}
 		{
-			replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
+			replyPolicyTestSetContentVersion(it, record.ReplyPolicyContentVersion(it))
 			replyPolicyTestSetPolicyRevision(it, "test-v1")
 		}
 		it.Agent.Pending = nil
-		it.Agent.queueNote(inboxNote{Name: prompts.NoteNewMessages, Context: restrictedWork})
+		it.Agent.QueueNote(inboxNote{Name: prompts.NoteNewMessages, Context: restrictedWork})
 		it.Agent.Wake = true
 		oldTurn := it.Agent.ProcessingTurn
 		h.Service.inbox.mu.Unlock()
@@ -719,15 +720,15 @@ func TestInboxReplyPolicyDeliverNotesGatesWorkButAllowsClosedNotice(t *testing.T
 			replyPolicyTestSetRoute(it, ReplyRouteOwnerOnly)
 		}
 		{
-			replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
+			replyPolicyTestSetContentVersion(it, record.ReplyPolicyContentVersion(it))
 			replyPolicyTestSetPolicyRevision(it, "test-v1")
 		}
 		h.Service.inbox.mu.Lock()
 		queued := h.Service.inbox.closeHandling(it, "user", time.Now())
 		h.Service.inbox.file(it, time.Now(), "user")
 		h.Service.inbox.mu.Unlock()
-		if !queued || it.open() {
-			t.Fatalf("terminal-notice fixture did not close an active handling session: queued=%v open=%v", queued, it.open())
+		if !queued || it.Open() {
+			t.Fatalf("terminal-notice fixture did not close an active handling session: queued=%v open=%v", queued, it.Open())
 		}
 		hello := h.Service.hello(t.Context())
 		want := renderNoteIn(inboxNote{Name: prompts.NoteClosed, Text: "user"}, inboxPromptOwner(hello), answerLanguage(hello.Locale))
@@ -755,7 +756,7 @@ func TestInboxReplyPolicyQueueRechecksAfterBlockingStartPreparation(t *testing.T
 				replyPolicyTestSetRoute(it, ReplyRouteOwnerOnly)
 			}
 			{
-				replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
+				replyPolicyTestSetContentVersion(it, record.ReplyPolicyContentVersion(it))
 			}
 		}},
 		{name: "policy revision", mutate: func(h *inboxHub, _ *InboxItem) {
@@ -778,7 +779,7 @@ func TestInboxReplyPolicyQueueRechecksAfterBlockingStartPreparation(t *testing.T
 				replyPolicyTestSetRoute(it, ReplyRouteOwnerDraft)
 			}
 			{
-				replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
+				replyPolicyTestSetContentVersion(it, record.ReplyPolicyContentVersion(it))
 				replyPolicyTestSetPolicyRevision(it, "test-v1")
 			}
 			h.Service.inbox.items[it.ID] = it
@@ -822,7 +823,7 @@ func TestInboxReplyPolicyEditedAgentInstructionRequiresTextReview(t *testing.T) 
 		replyPolicyTestSetRoute(it, ReplyRouteOwnerDraft)
 	}
 	{
-		replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
+		replyPolicyTestSetContentVersion(it, record.ReplyPolicyContentVersion(it))
 		replyPolicyTestSetPolicyRevision(it, "test-v1")
 	}
 	g := &InboxSuggestion{Version: 1, Kind: SuggestAgent, Text: "Inspect the original request", At: time.Now(), MachineID: "server", Cwd: "/work"}
@@ -837,9 +838,9 @@ func TestInboxReplyPolicyEditedAgentInstructionRequiresTextReview(t *testing.T) 
 	starts := append([]map[string]any(nil), h.f.starts...)
 	h.f.mu.Unlock()
 	got := calls()
-	if !replyPolicyDenied(err) || len(starts) != 0 || len(got) != 1 || currentSuggestion(it) != g {
+	if !replyPolicyDenied(err) || len(starts) != 0 || len(got) != 1 || record.CurrentSuggestion(it) != g {
 		rawStarts, _ := json.Marshal(starts)
-		t.Fatalf("edited Agent instruction bypassed generated-text review: err=%v starts=%s model_calls=%d suggestion=%+v", err, rawStarts, len(got), currentSuggestion(it))
+		t.Fatalf("edited Agent instruction bypassed generated-text review: err=%v starts=%s model_calls=%d suggestion=%+v", err, rawStarts, len(got), record.CurrentSuggestion(it))
 	}
 	for _, marker := range []string{edited, it.Context} {
 		if !strings.Contains(got[0].User, marker) {
@@ -865,8 +866,8 @@ func TestInboxReplyPolicyInstructedHandbackRequiresTextReview(t *testing.T) {
 	const restricted = "Restricted generated handback requiring its own review"
 	_, err := suggestTool(t, h, `{"kind":"reply","handback":true,"text":"`+restricted+`"}`)
 	got := calls()
-	if !replyPolicyDenied(err) || len(got) != 1 || currentSuggestion(it) != nil {
-		t.Fatalf("instructed handback bypassed generated-text review: err=%v model_calls=%d suggestion=%+v", err, len(got), currentSuggestion(it))
+	if !replyPolicyDenied(err) || len(got) != 1 || record.CurrentSuggestion(it) != nil {
+		t.Fatalf("instructed handback bypassed generated-text review: err=%v model_calls=%d suggestion=%+v", err, len(got), record.CurrentSuggestion(it))
 	}
 	for _, marker := range []string{restricted, instruction, original} {
 		if !strings.Contains(got[0].User, marker) {
@@ -899,7 +900,7 @@ func TestInboxReplyPolicyDraftPolicyExitWithoutItemChangeIsDenied(t *testing.T) 
 			if got := len(calls()); got != 2 {
 				t.Fatalf("policy-exit draft made %d model calls, want initial classification and one generation", got)
 			}
-			if g := currentSuggestion(it); g != nil || mirroredLegacyReply(it) != nil {
+			if g := record.CurrentSuggestion(it); g != nil || mirroredLegacyReply(it) != nil {
 				t.Fatalf("policy-exit draft published a suggestion or mirror: %+v", g)
 			}
 		})
@@ -931,7 +932,7 @@ func TestInboxReplyPolicyAmbiguousClassifierJSONFailsClosed(t *testing.T) {
 			before := len(conversationStarts(h.f))
 			h.Service.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
 			starts := len(conversationStarts(h.f)) - before
-			if replyPolicyTestCategory(it) != "unknown" || replyPolicyTestRoute(it) != ReplyRouteOwnerOnly || replyPolicyTestContentVersion(it) != replyPolicyContentVersion(it) || starts != 0 {
+			if replyPolicyTestCategory(it) != "unknown" || replyPolicyTestRoute(it) != ReplyRouteOwnerOnly || replyPolicyTestContentVersion(it) != record.ReplyPolicyContentVersion(it) || starts != 0 {
 				t.Fatalf("%s: classifier JSON authorized handling: category=%q mode=%q classified_of=%q revision=%q starts=%d", tc.name, replyPolicyTestCategory(it), replyPolicyTestRoute(it), replyPolicyTestContentVersion(it), replyPolicyTestPolicyRevision(it), starts)
 			}
 		})

@@ -34,7 +34,7 @@ const inboxTodoTitleMax = 200 // characters of a to-do's title taken from a row
 
 // fileTodo files an item as turned into todoID and records it on the chain. Under b.mu.
 func (b *inboxBook) fileTodo(it *InboxItem, at time.Time, todoID string) {
-	it.done(at, doneByTodo)
+	it.Done(at, doneByTodo)
 	e := InboxChainEntry{Kind: ChainDone, At: at.UTC(), Text: i18n.T(b.userLang(), "assistant-inbox_chain.done_todo"), By: doneByTodo}
 	if todoID != "" {
 		e.Link = &InboxChainLink{Type: LinkTodo, ID: todoID}
@@ -103,7 +103,7 @@ func (s *Service) addInboxTodos(ctx context.Context, targets []inboxTodoTarget, 
 		var title, notes string
 		var promise *connectorwire.OwnerPromise
 		var message string
-		if ok && it.open() {
+		if ok && it.Open() {
 			title, notes = todoFromItem(it, t.Title)
 			if it.Connector != nil {
 				promise, message = it.Connector.OwnerPromise, it.Last

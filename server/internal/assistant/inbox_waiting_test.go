@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -85,7 +86,7 @@ func TestInboxFollowWaitsOnTheOtherSide(t *testing.T) {
 	}
 	// Listed, it waits on the other side with the same words the apps draw.
 	h.Service.inbox.mu.Lock()
-	l := it.listed()
+	l := it.Listed()
 	h.Service.inbox.mu.Unlock()
 	if l.Follow == nil || l.Follow.Who != "张三" || l.Follow.CheckAt == nil {
 		t.Fatalf("listed follow: %+v", l.Follow)
@@ -177,14 +178,14 @@ func TestInboxFollowRefusesUnreadableTime(t *testing.T) {
 		t.Run(args, func(t *testing.T) {
 			h, _, it := handledHub(t)
 			h.Service.inbox.mu.Lock()
-			before, chain := string(itemState(it)), len(it.Chain)
+			before, chain := string(record.StateOf(it)), len(it.Chain)
 			h.Service.inbox.mu.Unlock()
 			saved := h.st.saved(it.ID)
 			if _, err := suggestTool(t, h, args); err == nil {
 				t.Fatal("an unreadable follow time was kept")
 			}
 			h.Service.inbox.mu.Lock()
-			after := string(itemState(it))
+			after := string(record.StateOf(it))
 			chain2 := len(it.Chain)
 			h.Service.inbox.mu.Unlock()
 			if after != before || chain2 != chain || h.st.saved(it.ID) != saved {
@@ -200,7 +201,7 @@ func TestInboxFollowRefusesUnreadableTime(t *testing.T) {
 func TestInboxFollowWithKindRefused(t *testing.T) {
 	h, _, it := handledHub(t)
 	h.Service.inbox.mu.Lock()
-	before, chain := string(itemState(it)), len(it.Chain)
+	before, chain := string(record.StateOf(it)), len(it.Chain)
 	h.Service.inbox.mu.Unlock()
 	saved := h.st.saved(it.ID)
 	_, err := suggestTool(t, h, `{"kind":"reply","text":"好的","follow":{"who":"张三","next":"等回话","check_in":"4h"}}`)
@@ -208,7 +209,7 @@ func TestInboxFollowWithKindRefused(t *testing.T) {
 		t.Fatalf("kind with follow: %v", err)
 	}
 	h.Service.inbox.mu.Lock()
-	after := string(itemState(it))
+	after := string(record.StateOf(it))
 	chain2 := len(it.Chain)
 	h.Service.inbox.mu.Unlock()
 	if after != before || chain2 != chain || h.st.saved(it.ID) != saved {
@@ -221,7 +222,7 @@ func TestInboxFollowOnAFiledItemRefused(t *testing.T) {
 	h, _, it := handledHub(t)
 	h.Service.inbox.mu.Lock()
 	h.Service.inbox.file(it, time.Now(), "user")
-	before, chain := string(itemState(it)), len(it.Chain)
+	before, chain := string(record.StateOf(it)), len(it.Chain)
 	h.Service.inbox.mu.Unlock()
 	saved := h.st.saved(it.ID)
 	_, err := suggestTool(t, h, `{"recap":"等回话","follow":{"who":"张三","next":"等回话","check_in":"4h"}}`)
@@ -229,7 +230,7 @@ func TestInboxFollowOnAFiledItemRefused(t *testing.T) {
 		t.Fatalf("a follow on a filed item: %v", err)
 	}
 	h.Service.inbox.mu.Lock()
-	after := string(itemState(it))
+	after := string(record.StateOf(it))
 	chain2 := len(it.Chain)
 	h.Service.inbox.mu.Unlock()
 	if it.Follow != nil || after != before || chain2 != chain || h.st.saved(it.ID) != saved {
@@ -400,7 +401,7 @@ func TestInboxReplyWithAConversationWaits(t *testing.T) {
 	}
 	// Listed, it is in progress waiting, not filed.
 	h.Service.inbox.mu.Lock()
-	l := it.listed()
+	l := it.Listed()
 	h.Service.inbox.mu.Unlock()
 	if l.Status != StatusWorking || l.DoneAt != nil {
 		t.Fatalf("listed: status %q done %v", l.Status, l.DoneAt)
@@ -521,7 +522,7 @@ func TestInboxMailWaitingRepeatRecordsOnce(t *testing.T) {
 	}
 	h.Service.inbox.mu.Lock()
 	kinds := chainKinds(it)
-	open := it.open()
+	open := it.Open()
 	follow := it.Follow
 	state := it.Handling.State
 	h.Service.inbox.mu.Unlock()
@@ -573,7 +574,7 @@ func TestInboxMailWaitingInDoubtRetryWritesTheWait(t *testing.T) {
 	}
 	h.Service.inbox.mu.Lock()
 	kinds := chainKinds(it)
-	open, follow, state := it.open(), it.Follow, it.Handling.State
+	open, follow, state := it.Open(), it.Follow, it.Handling.State
 	h.Service.inbox.mu.Unlock()
 	joined := strings.Join(kinds, ",")
 	if !open || state != HandlingWaiting || follow == nil {
@@ -641,7 +642,7 @@ func TestInboxHandedReplyStillFiles(t *testing.T) {
 		t.Fatalf("sent: %+v", lark.got)
 	}
 	h.Service.inbox.mu.Lock()
-	open, by := it.open(), it.DoneBy
+	open, by := it.Open(), it.DoneBy
 	h.Service.inbox.mu.Unlock()
 	if open || by != "replied" {
 		t.Fatalf("a handed-off reply: open %v, by %q", open, by)
@@ -833,14 +834,14 @@ func TestInboxRejectRecapOnlyReturnsToWaiting(t *testing.T) {
 	}
 }
 
-// A listed item waiting on the other side exposes the shared state key from the real nowKey.
+// A listed item waiting on the other side exposes the shared state key from the real NowKey.
 func TestInboxWaitingListedAsWaiting(t *testing.T) {
 	h, _, it := handledHub(t)
 	if _, err := suggestTool(t, h, `{"recap":"等张三给报价","follow":{"who":"张三","next":"等他给报价","check_in":"4h"}}`); err != nil {
 		t.Fatal(err)
 	}
 	h.Service.inbox.mu.Lock()
-	listed := it.listed()
+	listed := it.Listed()
 	h.Service.inbox.mu.Unlock()
 	if listed.Now != NowWaiting {
 		t.Fatalf("listed now = %q, want %q", listed.Now, NowWaiting)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"reflect"
 	"strings"
 	"sync"
@@ -34,7 +35,7 @@ func TestInboxSuggestKindAfterFiling(t *testing.T) {
 	chain, seq := len(it.Chain), it.SuggestSeq
 	agent, handling := it.Agent, it.Handling
 	agentState, handlingState := *it.Agent, *it.Handling
-	before := string(itemState(it))
+	before := string(record.StateOf(it))
 	h.Service.inbox.mu.Unlock()
 	saved := h.st.saved(it.ID)
 
@@ -48,7 +49,7 @@ func TestInboxSuggestKindAfterFiling(t *testing.T) {
 		t.Fatalf("the tool said the suggestion was kept: %q", out)
 	}
 	h.Service.inbox.mu.Lock()
-	after := string(itemState(it))
+	after := string(record.StateOf(it))
 	chain2, seq2 := len(it.Chain), it.SuggestSeq
 	h.Service.inbox.mu.Unlock()
 	if after != before || chain2 != chain || seq2 != seq || other.Related != nil {
@@ -71,7 +72,7 @@ func TestInboxSuggestKindAfterFiling(t *testing.T) {
 	if it.Recap != "after filing" || len(it.Chain) != chain || it.SuggestSeq != seq || it.Agent != agent || it.Handling != handling {
 		t.Fatalf("recap only: recap %q chain %d seq %d agent %+v handling %+v", it.Recap, len(it.Chain), it.SuggestSeq, it.Agent, it.Handling)
 	}
-	if it.open() {
+	if it.Open() {
 		t.Fatal("the recap-only call reopened the item")
 	}
 	if h.st.done[it.ID] == nil {

@@ -82,7 +82,7 @@ func TestInboxWakeSlotsListedCompatibilityPersistence(t *testing.T) {
 	service.inbox.items[item.ID] = item
 	service.inbox.mu.Unlock()
 
-	listed := item.listed()
+	listed := item.Listed()
 	if _, err := json.Marshal(listed); err != nil {
 		t.Fatal(err)
 	}

@@ -30,7 +30,7 @@ func TestInboxEscalates(t *testing.T) {
 	h.Service.inbox.items[it.ID] = it
 	if got := h.Service.inbox.escalate(now.Add(-time.Hour), now); len(got) != 1 || it.Agent == nil || it.Agent.State != AgentQueued ||
 		it.Agent.Task != "张三问 1013 合了没有" || it.Agent.Of != "12" || it.Handling == nil || it.Handling.State != HandlingLooking ||
-		it.status() != StatusWorking {
+		it.Section() != StatusWorking {
 		t.Fatalf("escalated %d: agent %+v handling %+v", len(got), it.Agent, it.Handling)
 	}
 	if got := h.Service.inbox.escalate(now.Add(-time.Hour), now); len(got) != 0 {
@@ -52,7 +52,7 @@ func TestInboxEscalates(t *testing.T) {
 	stale := actionItem("c", now)
 	stale.Last = "14"
 	done := actionItem("d", now)
-	done.done(now, "user")
+	done.Done(now, "user")
 	h.Service.inbox.items = map[string]*InboxItem{"a": fyi, "b": old, "c": stale, "d": done}
 	if got := h.Service.inbox.escalate(now.Add(-24*time.Hour), now); len(got) != 0 {
 		t.Fatalf("escalated %+v", got)
@@ -150,7 +150,7 @@ func TestInboxDraft(t *testing.T) {
 	}
 	// The list carries the draft but none of the bookkeeping.
 	it.JudgedAt = "12"
-	l := it.listed()
+	l := it.Listed()
 	if l.Agent == it.Agent || l.Agent.Draft != it.Agent.Draft || l.JudgedAt != "" || l.Context != "" {
 		t.Fatalf("listed = %+v", l)
 	}
@@ -178,7 +178,7 @@ func TestInboxAgentDoneWithoutADraft(t *testing.T) {
 	h.f.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusIdle})
 	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{}, time.Now())
 	if it.Agent.State != AgentFailed || it.Agent.Error != "做完了但没有给出建议" || it.Handling == nil || it.Handling.State != HandlingFailed ||
-		it.status() != StatusAction || it.Chain[len(it.Chain)-1].Kind != ChainFailed {
+		it.Section() != StatusAction || it.Chain[len(it.Chain)-1].Kind != ChainFailed {
 		t.Fatalf("agent = %+v", it.Agent)
 	}
 }
@@ -348,12 +348,12 @@ func TestInboxAgentStartLauncherIncompatibleFailsFastWithoutRetry(t *testing.T) 
 func TestInboxAgentStartFailureOnAFiledItem(t *testing.T) {
 	h := agentHub(t)
 	it := actionItem("x", time.Now())
-	it.done(time.Now(), "replied")
+	it.Done(time.Now(), "replied")
 	a := &InboxAgent{State: AgentRunning, Attempts: 1}
 	it.Agent = a
 	h.Service.inbox.items[it.ID] = it
 	h.Service.inbox.mu.Lock()
-	h.Service.requeueAgentStart(context.Background(), a, context.DeadlineExceeded, time.Now(), it.open())
+	h.Service.requeueAgentStart(context.Background(), a, context.DeadlineExceeded, time.Now(), it.Open())
 	h.Service.inbox.mu.Unlock()
 	if a.State != AgentFailed || a.RetryAfter != nil || a.Error != "没能启动，未开始处理" {
 		t.Fatalf("agent = %+v", a)

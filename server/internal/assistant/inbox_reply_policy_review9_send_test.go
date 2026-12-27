@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -32,7 +33,7 @@ func checkLostSuccessRetryUsesCompletedReceipt(t *testing.T, v replyPolicySchema
 		t.Fatal(err)
 	}
 	v.classify(t, h)
-	g := currentSuggestion(it)
+	g := record.CurrentSuggestion(it)
 	if g == nil {
 		t.Fatal("test setup did not publish a mirror")
 	}
@@ -46,8 +47,8 @@ func checkLostSuccessRetryUsesCompletedReceipt(t *testing.T, v replyPolicySchema
 		t.Fatalf("first mirror confirmation did not complete: %+v", a)
 	}
 	h.Service.inbox.mu.Lock()
-	open := it.open()
-	current := currentSuggestion(it)
+	open := it.Open()
+	current := record.CurrentSuggestion(it)
 	h.Service.inbox.mu.Unlock()
 	if !open || current != nil {
 		t.Fatalf("test setup did not leave an open item with a completed receipt: open=%t suggestion=%+v", open, current)
@@ -191,7 +192,7 @@ func checkFailedPublicationUnmarkedRowCannotSendAfterReload(t *testing.T, v repl
 			}
 			restarted.inbox.mu.Lock()
 			loaded := restarted.inbox.items[it.ID]
-			g := currentSuggestion(loaded)
+			g := record.CurrentSuggestion(loaded)
 			restarted.inbox.mu.Unlock()
 			if g == nil || g.Text != generated {
 				t.Errorf("test setup did not reload the intermediate mirror: %+v", g)
@@ -235,7 +236,7 @@ func checkFailedPublicationUnmarkedRowCannotSendAfterReload(t *testing.T, v repl
 		}
 		restarted.inbox.mu.Lock()
 		loaded := restarted.inbox.items[it.ID]
-		g := currentSuggestion(loaded)
+		g := record.CurrentSuggestion(loaded)
 		restarted.inbox.mu.Unlock()
 		if g == nil || g.Text != generated {
 			t.Fatalf("test setup did not retain the row from before the failed tombstone: %+v", g)

@@ -170,7 +170,7 @@ func TestInboxVisibilitySettlementVetoBeforeHistoryAndModel(t *testing.T) {
 	if calls != 0 {
 		t.Fatalf("excluded settlement reached the model %d times", calls)
 	}
-	if !it.open() || !it.VisibilityExcluded {
+	if !it.Open() || !it.VisibilityExcluded {
 		t.Fatalf("excluded settlement was not left open and quarantined: %+v", it)
 	}
 }

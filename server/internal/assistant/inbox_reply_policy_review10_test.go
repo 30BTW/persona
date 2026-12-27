@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -31,7 +32,7 @@ func TestInboxReplyPolicyCheckedMailCompletedReceiptHonorsExpectationsLegacySche
 			StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute), Tier: TierAction, TriagedAt: "1",
 			Mail:          &InboxMail{AccountID: "synthetic-account", Mailbox: "INBOX", UIDs: []uint32{9}, Thread: "Synthetic thread"},
 			ReplyCategory: "ordinary_coordination", ReplyMode: "owner_draft", ReplyPolicyRev: "test-v1"}
-		it.ReplyClassifiedOf = replyPolicyContentVersion(it)
+		it.ReplyClassifiedOf = record.ReplyPolicyContentVersion(it)
 		h.Service.inbox.items[it.ID] = it
 		const text = "Synthetic checked mail completed receipt"
 		finalReviewInstallMirror(h, it, text)
@@ -87,7 +88,7 @@ func TestInboxReplyPolicyEveryRejectedOnDemandDraftStaysRejectedLegacySchema(t *
 			h.Service.inbox.onDemandDraftSaveHook = func() { saveCalls++ }
 			code, out := inboxCall(t, h.routes(), http.MethodPost, "/api/v1/inbox/"+it.ID+"/draft", `{}`)
 			if code != http.StatusOK || out["text"] != generated {
-				t.Fatalf("on-demand draft %d failed: code=%d out=%+v save_calls=%d suggestion=%+v agent=%+v attempts=%+v", version+1, code, out, saveCalls, currentSuggestion(it), it.Agent, it.SuggestionAttempts)
+				t.Fatalf("on-demand draft %d failed: code=%d out=%+v save_calls=%d suggestion=%+v agent=%+v attempts=%+v", version+1, code, out, saveCalls, record.CurrentSuggestion(it), it.Agent, it.SuggestionAttempts)
 			}
 			h.Service.inbox.onDemandDraftSaveHook = nil
 			body := fmt.Sprintf(`{"version":%d,"action":"reject"}`, version+1)
@@ -98,7 +99,7 @@ func TestInboxReplyPolicyEveryRejectedOnDemandDraftStaysRejectedLegacySchema(t *
 		}
 		h.Service.inbox.mu.Lock()
 		it.ReplyCategory, it.ReplyMode = "approval_permission", "owner_only"
-		it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
+		it.ReplyClassifiedOf, it.ReplyPolicyRev = record.ReplyPolicyContentVersion(it), "test-v1"
 		it.ReplyReviewed = false
 		h.Service.inbox.mu.Unlock()
 		return h, lark, it
@@ -137,7 +138,7 @@ func TestInboxReplyPolicyPublicationCommitCannotReturnReplacedDraftLegacySchema(
 			deadline := time.Now().Add(3 * time.Second)
 			for {
 				h.Service.inbox.mu.Lock()
-				g := currentSuggestion(it)
+				g := record.CurrentSuggestion(it)
 				pending := g != nil && g.ReplyPublicationPending
 				h.Service.inbox.mu.Unlock()
 				if !pending {
@@ -156,7 +157,7 @@ func TestInboxReplyPolicyPublicationCommitCannotReturnReplacedDraftLegacySchema(
 			}()
 			for {
 				h.Service.inbox.mu.Lock()
-				replaced := currentSuggestion(it) == nil
+				replaced := record.CurrentSuggestion(it) == nil
 				h.Service.inbox.mu.Unlock()
 				if replaced {
 					h.Service.inbox.saving.Unlock()
@@ -282,7 +283,7 @@ func review10BlockingKBStartLegacy(t *testing.T, mutate func(*inboxHub, *InboxIt
 	it.Source = "lark"
 	it.Agent = &InboxAgent{State: AgentQueued, ProcessingTurn: "synthetic-old-processing-turn"}
 	it.ReplyCategory, it.ReplyMode = "ordinary_coordination", ReplyRouteOwnerDraft
-	it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
+	it.ReplyClassifiedOf, it.ReplyPolicyRev = record.ReplyPolicyContentVersion(it), "test-v1"
 	h.Service.inbox.items[it.ID] = it
 	blocking := &inboxGroupStateWakeBlockingHelloHub{Hub: h.f, entered: make(chan struct{}), release: make(chan struct{})}
 	h.Service.hub = &hubOver{Hub: h.f, hello: blocking.hello}
@@ -330,7 +331,7 @@ func TestInboxReplyPolicyQueueContentAuthorizationCapturedBeforeKBContextLegacyS
 		it.Last = "synthetic-new-content-during-kb"
 		it.Context = "Synthetic replacement content arriving while the old prompt waits for KB context"
 		// Keep the replacement authorized so only the prompt/version pairing can reject this start.
-		it.ReplyClassifiedOf = replyPolicyContentVersion(it)
+		it.ReplyClassifiedOf = record.ReplyPolicyContentVersion(it)
 	})
 }
 
@@ -348,9 +349,9 @@ func TestInboxReplyPolicyDeliverNotesRechecksPolicyAfterHelloLegacySchema(t *tes
 	const pendingWork = "Synthetic ordinary work waiting across policy activation"
 	h.Service.inbox.mu.Lock()
 	it.Context = pendingWork
-	it.ReplyClassifiedOf = replyPolicyContentVersion(it)
+	it.ReplyClassifiedOf = record.ReplyPolicyContentVersion(it)
 	it.Agent.Pending = nil
-	it.Agent.queueNote(inboxNote{Name: prompts.NoteNewMessages, Context: pendingWork})
+	it.Agent.QueueNote(inboxNote{Name: prompts.NoteNewMessages, Context: pendingWork})
 	it.Agent.Wake = true
 	oldTurn := it.Agent.ProcessingTurn
 	h.Service.inbox.mu.Unlock()
@@ -408,8 +409,8 @@ func TestInboxReplyPolicyInstructedAgentReplacementRequiresTextReviewLegacySchem
 	const restricted = "Restricted generated Agent replacement requiring text review"
 	_, err := suggestTool(t, h, `{"kind":"agent","text":"`+restricted+`"}`)
 	got := calls()
-	if !errors.Is(err, errReplyPolicyDenied) || len(got) != 1 || currentSuggestion(it) != nil {
-		t.Fatalf("instructed Agent replacement bypassed generated-text review: err=%v model_calls=%d suggestion=%+v", err, len(got), currentSuggestion(it))
+	if !errors.Is(err, errReplyPolicyDenied) || len(got) != 1 || record.CurrentSuggestion(it) != nil {
+		t.Fatalf("instructed Agent replacement bypassed generated-text review: err=%v model_calls=%d suggestion=%+v", err, len(got), record.CurrentSuggestion(it))
 	}
 	for _, marker := range []string{restricted, instruction, original} {
 		if !strings.Contains(got[0].User, marker) {
@@ -432,7 +433,7 @@ func TestInboxReplyPolicyCheckedMailCompletedReceiptHonorsExpectations(t *testin
 			StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute), Tier: TierAction, TriagedAt: "1",
 			Mail: &InboxMail{AccountID: "synthetic-account", Mailbox: "INBOX", UIDs: []uint32{9}, Thread: "Synthetic thread"}, ReplyPolicy: &InboxReplyPolicySnapshot{Category: "ordinary_coordination", Route: "owner_draft", PolicyRevision: compileReplyPolicy(cfg).revision}}
 		{
-			replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
+			replyPolicyTestSetContentVersion(it, record.ReplyPolicyContentVersion(it))
 		}
 		h.Service.inbox.items[it.ID] = it
 		const text = "Synthetic checked mail completed receipt"
@@ -490,7 +491,7 @@ func TestInboxReplyPolicyEveryRejectedOnDemandDraftStaysRejected(t *testing.T) {
 			h.Service.inbox.onDemandDraftSaveHook = func() { saveCalls++ }
 			code, out := inboxCall(t, h.routes(), http.MethodPost, "/api/v1/inbox/"+it.ID+"/draft", `{}`)
 			if code != http.StatusOK || out["text"] != generated {
-				t.Fatalf("on-demand draft %d failed: code=%d out=%+v save_calls=%d suggestion=%+v agent=%+v attempts=%+v", version+1, code, out, saveCalls, currentSuggestion(it), it.Agent, it.SuggestionAttempts)
+				t.Fatalf("on-demand draft %d failed: code=%d out=%+v save_calls=%d suggestion=%+v agent=%+v attempts=%+v", version+1, code, out, saveCalls, record.CurrentSuggestion(it), it.Agent, it.SuggestionAttempts)
 			}
 			h.Service.inbox.onDemandDraftSaveHook = nil
 			body := fmt.Sprintf(`{"version":%d,"action":"reject"}`, version+1)
@@ -549,7 +550,7 @@ func TestInboxReplyPolicyPublicationCommitCannotReturnReplacedDraft(t *testing.T
 			deadline := time.Now().Add(3 * time.Second)
 			for {
 				h.Service.inbox.mu.Lock()
-				g := currentSuggestion(it)
+				g := record.CurrentSuggestion(it)
 				pending := g != nil && g.ReplyPublicationPending
 				h.Service.inbox.mu.Unlock()
 				if !pending {
@@ -568,7 +569,7 @@ func TestInboxReplyPolicyPublicationCommitCannotReturnReplacedDraft(t *testing.T
 			}()
 			for {
 				h.Service.inbox.mu.Lock()
-				replaced := currentSuggestion(it) == nil
+				replaced := record.CurrentSuggestion(it) == nil
 				h.Service.inbox.mu.Unlock()
 				if replaced {
 					h.Service.inbox.saving.Unlock()
@@ -605,7 +606,7 @@ func TestInboxReplyPolicyPublicationCommitCannotReturnReplacedDraft(t *testing.T
 	agentDraft := ""
 	pending := false
 	if loaded != nil {
-		current = currentSuggestion(loaded)
+		current = record.CurrentSuggestion(loaded)
 		legacy = mirroredLegacyReply(loaded)
 		pending = loaded.Suggestion != nil && loaded.Suggestion.ReplyPublicationPending
 		if loaded.Agent != nil {
@@ -673,7 +674,7 @@ func review10BlockingKBStart(t *testing.T, mutate func(*inboxHub, *InboxItem)) {
 		replyPolicyTestSetRoute(it, ReplyRouteOwnerDraft)
 	}
 	{
-		replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
+		replyPolicyTestSetContentVersion(it, record.ReplyPolicyContentVersion(it))
 		replyPolicyTestSetPolicyRevision(it, "test-v1")
 	}
 	h.Service.inbox.items[it.ID] = it
@@ -725,7 +726,7 @@ func TestInboxReplyPolicyQueueContentAuthorizationCapturedBeforeKBContext(t *tes
 		{
 			replyPolicyTestSetContentVersion(
 				// Keep the replacement authorized so only the prompt/version pairing can reject this start.
-				it, replyPolicyContentVersion(it))
+				it, record.ReplyPolicyContentVersion(it))
 		}
 	})
 }
@@ -737,10 +738,10 @@ func TestInboxReplyPolicyDeliverNotesRechecksPolicyAfterHello(t *testing.T) {
 	h.Service.inbox.mu.Lock()
 	it.Context = pendingWork
 	{
-		replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
+		replyPolicyTestSetContentVersion(it, record.ReplyPolicyContentVersion(it))
 	}
 	it.Agent.Pending = nil
-	it.Agent.queueNote(inboxNote{Name: prompts.NoteNewMessages, Context: pendingWork})
+	it.Agent.QueueNote(inboxNote{Name: prompts.NoteNewMessages, Context: pendingWork})
 	it.Agent.Wake = true
 	oldTurn := it.Agent.ProcessingTurn
 	h.Service.inbox.mu.Unlock()
@@ -798,8 +799,8 @@ func TestInboxReplyPolicyInstructedAgentReplacementRequiresTextReview(t *testing
 	const restricted = "Restricted generated Agent replacement requiring text review"
 	_, err := suggestTool(t, h, `{"kind":"agent","text":"`+restricted+`"}`)
 	got := calls()
-	if !replyPolicyDenied(err) || len(got) != 1 || currentSuggestion(it) != nil {
-		t.Fatalf("instructed Agent replacement bypassed generated-text review: err=%v model_calls=%d suggestion=%+v", err, len(got), currentSuggestion(it))
+	if !replyPolicyDenied(err) || len(got) != 1 || record.CurrentSuggestion(it) != nil {
+		t.Fatalf("instructed Agent replacement bypassed generated-text review: err=%v model_calls=%d suggestion=%+v", err, len(got), record.CurrentSuggestion(it))
 	}
 	for _, marker := range []string{restricted, instruction, original} {
 		if !strings.Contains(got[0].User, marker) {

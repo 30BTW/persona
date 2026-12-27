@@ -20,8 +20,8 @@ import (
 
 // The kinds of parent.
 const (
-	ParentInbox   = "inbox"
-	ParentTodo    = "todo"
+	ParentInbox = "inbox"
+
 	ParentSession = "session" // id "<machine>/<session>", a coding Agent's conversation
 	ParentAgent   = "agent"   // id "<agent source>:<sessionKey>", a personal Agent's session
 )
@@ -35,12 +35,6 @@ const (
 
 // maxParentDepth is how many parents up an item may sit (its parent's parent… counted).
 const maxParentDepth = 8
-
-type InboxParent struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id"`
-	By   string `json:"by,omitempty"`
-}
 
 var (
 	errParentKind  = i18n.ErrEnglish("inbox-errors.parent_kind")
@@ -137,14 +131,14 @@ func (s *Service) inboxTree(kind, id string) (InboxTree, error) {
 		if !ok {
 			return InboxTree{}, errNoInboxItem
 		}
-		c := it.listed()
+		c := it.Listed()
 		t.Item = &c
 		for p, n := it.Parent, 0; p != nil && n < maxParentDepth+1; n++ {
 			up := InboxTreeUp{InboxParent: *p}
 			next := (*InboxParent)(nil)
 			if p.Kind == ParentInbox {
 				if x, ok := b.items[p.ID]; ok && x.ID != id {
-					c := x.listed()
+					c := x.Listed()
 					up.Item, next = &c, x.Parent
 				}
 			}
@@ -154,7 +148,7 @@ func (s *Service) inboxTree(kind, id string) (InboxTree, error) {
 	}
 	b.each(func(x *InboxItem) {
 		if x.Parent != nil && x.Parent.Kind == kind && x.Parent.ID == id && x.ID != id {
-			t.Children = append(t.Children, x.listed())
+			t.Children = append(t.Children, x.Listed())
 		}
 	})
 	inboxcontext.SortTreeChildren(t.Children, func(it InboxItem) time.Time { return it.StartedAt }, func(it InboxItem) string { return it.ID })

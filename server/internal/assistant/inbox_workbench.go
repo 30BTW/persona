@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -82,7 +83,7 @@ func (s *Service) draftWorkbenchReply(ctx context.Context, id, instruction strin
 	if publishedVersion > 0 && err == nil {
 		// Render only the exact text/version pair created by this generation. A replacement installed before this
 		// reload must never lend its newer version to the older generated text.
-		g := currentSuggestion(&live)
+		g := record.CurrentSuggestion(&live)
 		if !liveOK || g == nil || g.Kind != SuggestReply || g.Version != publishedVersion || g.Text != text {
 			err = errSuggestionStale
 		}

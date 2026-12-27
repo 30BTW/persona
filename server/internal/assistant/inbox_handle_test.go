@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -57,7 +58,7 @@ func TestInboxSuggestionRejectsSupersededProcessingTurn(t *testing.T) {
 		t.Fatal("second delivery reused the first processing turn")
 	}
 	h.Service.inbox.mu.Lock()
-	listed := it.listed()
+	listed := it.Listed()
 	h.Service.inbox.mu.Unlock()
 	if listed.Agent.ProcessingTurn != "" {
 		t.Fatal("listed Inbox item exposed the internal processing turn")
@@ -72,7 +73,7 @@ func TestInboxSuggestionRejectsSupersededProcessingTurn(t *testing.T) {
 		}
 	}
 	h.Service.inbox.mu.Lock()
-	before := string(itemState(it))
+	before := string(record.StateOf(it))
 	h.Service.inbox.mu.Unlock()
 	for _, args := range []string{
 		fmt.Sprintf(`{"processing_turn":%q,"kind":"reply","text":"Old reply","recap":"Old recap"}`, first),
@@ -88,7 +89,7 @@ func TestInboxSuggestionRejectsSupersededProcessingTurn(t *testing.T) {
 		t.Fatalf("expected legacy draft tool to refuse a stale turn, got %v", err)
 	}
 	h.Service.inbox.mu.Lock()
-	after := string(itemState(it))
+	after := string(record.StateOf(it))
 	h.Service.inbox.mu.Unlock()
 	if after != before {
 		t.Fatal("a refused call changed the current Inbox item")
@@ -104,7 +105,7 @@ func TestInboxSuggestionConfirmReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.Service.inbox.mu.Lock()
-	l := it.listed()
+	l := it.Listed()
 	h.Service.inbox.mu.Unlock()
 	if l.Suggestion == nil || l.Suggestion.Version != 1 || l.Suggestion.Kind != SuggestReply || l.Status != StatusAction ||
 		l.Handling.State != HandlingDone || l.Recap != "张三要报价，等你定" || l.Agent.State != AgentDrafted || l.Agent.Draft != "可以，周四给你" ||
@@ -149,7 +150,7 @@ func TestInboxSuggestionConfirmReply(t *testing.T) {
 	lark.things = []connector.InboxThing{done}
 	collectAndAdmit(h)
 	h.Service.inbox.mu.Lock()
-	open, state := it.open(), it.Handling.State
+	open, state := it.Open(), it.Handling.State
 	h.Service.inbox.mu.Unlock()
 	if !open || state != HandlingWaiting {
 		t.Fatalf("Persona's own reply filed it: open %v, %s", open, state)
@@ -181,8 +182,8 @@ func TestInboxSuggestionConfirmReply(t *testing.T) {
 	toldConv(t, h, "自己回复了")
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	if it.open() || it.DoneBy != "replied" || it.Chain[len(it.Chain)-1].Kind != ChainSelfReplied {
-		t.Fatalf("self reply: %v %q %v", it.open(), it.DoneBy, chainKinds(it))
+	if it.Open() || it.DoneBy != "replied" || it.Chain[len(it.Chain)-1].Kind != ChainSelfReplied {
+		t.Fatalf("self reply: %v %q %v", it.Open(), it.DoneBy, chainKinds(it))
 	}
 }
 
@@ -240,11 +241,11 @@ func TestInboxSuggestionSendFails(t *testing.T) {
 	}
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	if it.Suggestion == nil || it.Suggestion.Version != 1 || it.Suggestion.Text != "好的" || it.Handling.State != HandlingFailed || it.status() != StatusAction || !it.open() ||
+	if it.Suggestion == nil || it.Suggestion.Version != 1 || it.Suggestion.Text != "好的" || it.Handling.State != HandlingFailed || it.Section() != StatusAction || !it.Open() ||
 		it.Chain[len(it.Chain)-1].Kind != ChainFailed || it.Handling.Error != "发送没有成功" {
 		t.Fatalf("after the failure: %+v %+v %v", it.Suggestion, it.Handling, chainKinds(it))
 	}
-	if a := suggestionAttempt(it, 1); a == nil || a.Status != suggestionUnknown || a.Retryable {
+	if a := record.SuggestionAttempt(it, 1); a == nil || a.Status != suggestionUnknown || a.Retryable {
 		t.Fatalf("unclassified failure was treated as safely retryable: %+v", a)
 	}
 }
@@ -435,10 +436,10 @@ func TestInboxSuggestionConclusion(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.Service.inbox.mu.Lock()
-	st, tier, last := it.status(), it.Tier, it.Chain[len(it.Chain)-1]
+	st, tier, last := it.Section(), it.Tier, it.Chain[len(it.Chain)-1]
 	// One stored with a link before is listed without it: a conclusion expands inline.
 	it.Chain = append(it.Chain, InboxChainEntry{Kind: ChainConcluded, Link: &InboxChainLink{Type: LinkSession, SessionID: "s1"}})
-	listed := it.listed().Chain
+	listed := it.Listed().Chain
 	it.Chain = it.Chain[:len(it.Chain)-1]
 	h.Service.inbox.mu.Unlock()
 	if st != StatusFYI || tier != TierFYI || last.Kind != ChainConcluded || last.Link != nil || last.Detail != "周报里你的两项都按计划" ||
@@ -455,8 +456,8 @@ func TestInboxSuggestionConclusion(t *testing.T) {
 	}
 	h2.Service.inbox.mu.Lock()
 	defer h2.Service.inbox.mu.Unlock()
-	if it2.open() || it2.DoneBy != doneByManager || it2.Chain[len(it2.Chain)-1].Kind != ChainDone {
-		t.Fatalf("done: %v %q %v", it2.open(), it2.DoneBy, chainKinds(it2))
+	if it2.Open() || it2.DoneBy != doneByManager || it2.Chain[len(it2.Chain)-1].Kind != ChainDone {
+		t.Fatalf("done: %v %q %v", it2.Open(), it2.DoneBy, chainKinds(it2))
 	}
 }
 
@@ -502,13 +503,13 @@ func TestInboxSuggestionOnFiledItem(t *testing.T) {
 	h.Service.inbox.mu.Lock()
 	h.Service.inbox.file(it, done, "user")
 	it.Recap = "Before filing"
-	before := string(itemState(it))
+	before := string(record.StateOf(it))
 	h.Service.inbox.mu.Unlock()
 
 	assertUnchanged := func(t *testing.T) {
 		t.Helper()
 		h.Service.inbox.mu.Lock()
-		after := string(itemState(it))
+		after := string(record.StateOf(it))
 		h.Service.inbox.mu.Unlock()
 		if after != before {
 			t.Fatalf("the filed item changed:\nbefore: %s\nafter:  %s", before, after)
@@ -548,7 +549,7 @@ func TestInboxLegacyDraftIsASuggestion(t *testing.T) {
 		Agent: &InboxAgent{State: AgentDrafted, Draft: "旧草稿", Note: "依据", SessionID: "old", MachineID: "server", DraftedAt: &at}}
 	h.Service.inbox.mu.Lock()
 	h.Service.inbox.items[it.ID] = it
-	l := it.listed()
+	l := it.Listed()
 	h.Service.inbox.mu.Unlock()
 	if l.Suggestion == nil || l.Suggestion.Version != 1 || l.Suggestion.Text != "旧草稿" || l.Handling == nil || l.Handling.State != HandlingDone ||
 		l.Agent.Draft != "旧草稿" {
@@ -595,7 +596,7 @@ func TestInboxConversationResumes(t *testing.T) {
 	h.f.failSend = fmt.Errorf("no such session")
 	h.f.mu.Unlock()
 	h.Service.deliverNotes(context.Background(), it)
-	if it.Agent.SessionID != "" || !it.Agent.lost("s-found") || it.Agent.State != AgentQueued {
+	if it.Agent.SessionID != "" || !it.Agent.FoundGone("s-found") || it.Agent.State != AgentQueued {
 		t.Fatalf("gone: %+v", it.Agent)
 	}
 	h.f.mu.Lock()
@@ -630,7 +631,7 @@ func TestInboxConversationStartsAnAgent(t *testing.T) {
 	defer h.Service.inbox.mu.Unlock()
 	e := it.Chain[len(it.Chain)-1]
 	if e.Kind != ChainAgent || e.Link == nil || e.Link.SessionID != "s-sub" || e.Link.MachineID != "box" || e.Text != "开了子会话：查构建失败的原因" ||
-		it.Handling.State != HandlingAgent || it.status() != StatusWorking {
+		it.Handling.State != HandlingAgent || it.Section() != StatusWorking {
 		t.Fatalf("%+v %+v", e, it.Handling)
 	}
 }
@@ -654,7 +655,7 @@ func TestInboxUrgentStaysNeedsYou(t *testing.T) {
 	h, _, it := handledHub(t)
 	h.Service.inbox.mu.Lock()
 	it.Urgent = true
-	st := it.status()
+	st := it.Section()
 	h.Service.inbox.mu.Unlock()
 	if st != StatusAction {
 		t.Fatalf("urgent while looking: %s", st)
@@ -664,7 +665,7 @@ func TestInboxUrgentStaysNeedsYou(t *testing.T) {
 	}
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	if it.status() != StatusAction || it.Suggestion == nil {
+	if it.Section() != StatusAction || it.Suggestion == nil {
 		t.Fatal("no suggestion on the urgent event")
 	}
 }
@@ -704,7 +705,7 @@ func TestInboxRecapOnlyTurnGoesBack(t *testing.T) {
 	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{}, time.Now())
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	if it.Suggestion == nil || it.Handling.State != HandlingDone || it.status() != StatusAction {
+	if it.Suggestion == nil || it.Handling.State != HandlingDone || it.Section() != StatusAction {
 		t.Fatalf("the standing suggestion was dropped: %+v %+v", it.Suggestion, it.Handling)
 	}
 }
@@ -839,7 +840,7 @@ func TestInboxSuggestLinksAndAutoAgentRichContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.Service.inbox.mu.Lock()
-	listed := it.listed()
+	listed := it.Listed()
 	h.Service.inbox.mu.Unlock()
 	if listed.Suggestion == nil || len(listed.Suggestion.Links) != 2 || listed.Suggestion.Links[0].Title != "Rollout Sheet" {
 		t.Fatalf("fallback links = %+v", listed.Suggestion)
@@ -848,7 +849,7 @@ func TestInboxSuggestLinksAndAutoAgentRichContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.Service.inbox.mu.Lock()
-	listed = it.listed()
+	listed = it.Listed()
 	h.Service.inbox.mu.Unlock()
 	if len(listed.Suggestion.Links) != 1 || listed.Suggestion.Links[0].URL != "https://board.example.com/1" {
 		t.Fatalf("explicit alias links = %+v", listed.Suggestion.Links)

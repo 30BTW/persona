@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/triagepace"
@@ -57,10 +58,10 @@ func (b *inboxBook) settleItem(it *InboxItem, how, why, position, evidence strin
 		link := &InboxChainLink{Type: LinkSource, Position: position}
 		b.chainAdd(it, InboxChainEntry{Kind: ChainSelfReplied, At: now.UTC(), Via: it.Source, Detail: why, Link: link,
 			Text: i18n.T(l, "assistant-inbox_chain.self_replied", i18n.Args{"source": b.sourceName(it.Source)})})
-		it.done(now, "replied")
+		it.Done(now, "replied")
 	case SettledOver:
 		closed = b.clearSupersededReplyDraft(it, "read", true, now)
-		it.done(now, doneByManager)
+		it.Done(now, doneByManager)
 		b.chainAdd(it, InboxChainEntry{Kind: ChainDone, At: now.UTC(), By: doneByManager, Detail: why,
 			Text: i18n.T(l, "assistant-inbox_chain.done_over")})
 	default:
@@ -121,7 +122,7 @@ func settleConversation(it *InboxItem) (connectorID, thread string, ok bool) {
 	if it.Group != nil {
 		gc, gt = it.Group.Connector, it.Group.Thread
 	}
-	return inboxreconcile.ExtractSettleConversation(true, it.Group != nil, gc, gt, it.Source, migratedConnectorID, it.Connector != nil, it.Lark.IsGroup, it.Kind, it.Lark.FeedID, migratedThread(it))
+	return inboxreconcile.ExtractSettleConversation(true, it.Group != nil, gc, gt, it.Source, migratedConnectorID, it.Connector != nil, it.Lark.IsGroup, it.Kind, it.Lark.FeedID, record.MigratedThread(it))
 }
 
 // settleCandidate: an open "Needs you" Lark event (grouped, or an ungrouped migrated direct chat) without connector
@@ -129,7 +130,7 @@ func settleConversation(it *InboxItem) (connectorID, thread string, ok bool) {
 // actively handled by its conversation, not waiting on Persona's own send, with no suggestion other than a replaceable
 // reply draft, and whose newest message from someone else is known (the group tool's anchor). Under b.mu.
 func settleCandidate(it *InboxItem) bool {
-	if !it.open() || it.VisibilityExcluded || it.externallyRouted() || it.Tier != TierAction ||
+	if !it.Open() || it.VisibilityExcluded || it.ExternallyRouted() || it.Tier != TierAction ||
 		it.Lark == nil || it.Last == "" || it.OwnerResponse != nil ||
 		conversationHandles(it) || ownSend(it, "") || !settleSuggestionAllowed(it) ||
 		settleAnchor(it) == "" {
@@ -171,7 +172,7 @@ func (s *Service) settleInbox(ctx context.Context) {
 	b.settlePass = now
 	todo := inboxcontext.SelectSettleBatch(b.items, b.settleAsked, b.settleSeen, now, every, settlePerPass,
 		func(it *InboxItem) string { return it.ID },
-		func(it *InboxItem) bool { return it.open() },
+		func(it *InboxItem) bool { return it.Open() },
 		func(it *InboxItem) time.Time { return it.UpdatedAt },
 		func(it *InboxItem) bool { return b.settleCandidateLocked(it) || ownerResponseCandidate(it) },
 		func(it *InboxItem) bool {
@@ -246,7 +247,7 @@ func (b *inboxBook) settleSnapshotLocked(it *InboxItem) (settleSnapshot, bool) {
 		start: it.Lark.StartPosition, settledOf: it.SettledOf, group: it.Lark.IsGroup, sugVer: suggestionVersion(it),
 		title: it.Title, summary: it.Summary, context: it.Context}
 	for _, o := range b.items {
-		if o == it || !o.open() {
+		if o == it || !o.Open() {
 			continue
 		}
 		if oc, ot, ok := settleConversation(o); ok && oc == snap.connector && ot == snap.thread {

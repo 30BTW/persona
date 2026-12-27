@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-const inboxNowContractPath = "../../../spec/fixtures/inbox/now.json"
+const inboxNowContractPath = "../../../../../spec/fixtures/inbox/now.json"
 
 type NowContractCase[T any] struct {
 	Name  string `json:"name"`

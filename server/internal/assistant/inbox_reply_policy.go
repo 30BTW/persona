@@ -2,17 +2,13 @@ package assistant
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxsend"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -83,22 +79,6 @@ func replyPolicyApplies(input any, source string) bool {
 	return false
 }
 
-func replyPolicySourceUnion(groups ...[]string) []string {
-	return inboxsend.ReplyPolicySourceUnion(groups...)
-}
-
-func replyPolicySourceSet(it *InboxItem) []string {
-	if it == nil {
-		return nil
-	}
-	sources := []string{it.Source}
-	sources = append(sources, it.ReplyContentSources...)
-	for _, ref := range it.MergedFrom {
-		sources = append(sources, ref.Source)
-	}
-	return replyPolicySourceUnion(sources)
-}
-
 func replyPolicySourcesApply(input any, sources []string) bool {
 	cfg := replyPolicyConfigOf(input)
 	if cfg != nil && !legacyReplyPolicyConfig(cfg) {
@@ -125,7 +105,7 @@ func replyPolicyItemApplies(input any, it *InboxItem) bool {
 	if cfg != nil && !legacyReplyPolicyConfig(cfg) {
 		return compileReplyPolicy(cfg).appliesToItem(it)
 	}
-	return it != nil && replyPolicySourcesApply(cfg, replyPolicySourceSet(it))
+	return it != nil && replyPolicySourcesApply(cfg, record.ReplyPolicySourceSet(it))
 }
 
 func resetReplyPolicyClassification(it *InboxItem) {
@@ -150,55 +130,6 @@ func replyRoute(category string, input any) string {
 	return inboxsend.LegacyReplyRouteFor(category, cfg)
 }
 
-// replyPolicyContentVersion covers the exact text the classifier saw, not only the latest source version. Merges can
-// append a restricted member's context without changing Last, so Last alone is not an authorization version.
-// replyPolicyContextTruncated also recognizes rows clipped before ReplyContextTruncated existed. A still-merged row at
-// the clipping cap cannot prove that its retained prefix was complete; fail closed and persist the boundary on new writes.
-func replyPolicyContextTruncated(it *InboxItem) bool {
-	if it == nil {
-		return false
-	}
-	// A mail snippet is not its body. Even after BodyOf catches up, readMailBody retains at most 3000 characters; a
-	// prefix at that boundary cannot authorize text that was never presented to the classifier.
-	mailIncomplete := it.Mail != nil && (it.BodyOf != it.Last ||
-		it.MailBodyTruncated != nil && *it.MailBodyTruncated ||
-		it.MailBodyTruncated == nil && utf8.RuneCountInString(it.Context) >= 3000)
-	return it.ReplyContextTruncated || mailIncomplete || len(it.MergedFrom) > 0 && utf8.RuneCountInString(it.Context) >= mergeCtxMax
-}
-
-func replyPolicyContentVersion(it *InboxItem) string {
-	if it == nil {
-		return ""
-	}
-	version := strconv.Itoa(len(it.Last)) + "\x00" + it.Last + "\x00" + it.Context
-	sources := replyPolicySourceSet(it)
-	truncated := replyPolicyContextTruncated(it)
-	if len(sources) > 1 || truncated {
-		// A clipped append can leave Last and Context byte-for-byte unchanged. Use a separate domain and length-prefix
-		// both text fields: Context itself may contain the source/truncation marker bytes, so suffixing the legacy form
-		// would let an ordinary item collide with a different merged authorization state.
-		version = "reply-policy-merged\x00" + strconv.Itoa(len(it.Last)) + "\x00" + it.Last + "\x00" + strconv.Itoa(len(it.Context)) + "\x00" + it.Context
-		version += "\x00sources\x00" + strconv.Itoa(len(sources))
-		for _, source := range sources {
-			version += "\x00" + strconv.Itoa(len(source)) + "\x00" + source
-		}
-		version += "\x00truncated\x00" + strconv.FormatBool(truncated)
-	}
-	// The compiled policy also binds title, sender, preview and the physical reply target. Keep the legacy merged-source
-	// domain above and add these fields as a length-unambiguous JSON suffix, so both authorization models invalidate
-	// every content or target change covered by their respective assertions.
-	payload := struct {
-		ID, Source, Kind, Last, Title, Sender, Preview, Context, Target string
-	}{
-		ID: it.ID, Source: it.Source, Kind: it.Kind, Last: it.Last, Title: it.Title,
-		Sender: it.Sender, Preview: it.Preview, Context: it.Context, Target: suggestionReplyTarget(it),
-	}
-	raw, _ := json.Marshal(payload)
-	version += "\x00compiled-fields\x00" + string(raw)
-	sum := sha256.Sum256([]byte(version))
-	return hex.EncodeToString(sum[:])
-}
-
 // replyPolicyClassificationCurrent is the legacy schema's "classify again?" check. The compiled schema never asks it:
 // its gates authorize through replyPolicySpec.allowsOwnerDraft, so a compiled configuration is never current here.
 func replyPolicyClassificationCurrent(it *InboxItem, input any) bool {
@@ -212,7 +143,7 @@ func replyPolicyClassificationCurrent(it *InboxItem, input any) bool {
 	if !replyPolicyItemApplies(cfg, it) {
 		return true
 	}
-	if it.ReplyClassifiedOf == "" || it.ReplyClassifiedOf != replyPolicyContentVersion(it) || it.ReplyPolicyRev == "" || it.ReplyPolicyRev != cfg.Revision {
+	if it.ReplyClassifiedOf == "" || it.ReplyClassifiedOf != record.ReplyPolicyContentVersion(it) || it.ReplyPolicyRev == "" || it.ReplyPolicyRev != cfg.Revision {
 		return false
 	}
 	// A definitively non-draft result is already fail closed, including an unknown produced by a failed review. Only an
@@ -267,7 +198,7 @@ func replyPolicySuggestionGate(it *InboxItem, kind string, cfg *assistantwire.In
 		if kind != SuggestReply && kind != SuggestAgent || !policy.appliesToItem(it) {
 			return nil
 		}
-		return policy.allowsOwnerDraft(it.ReplyPolicy, replyPolicyContentVersion(it))
+		return policy.allowsOwnerDraft(it.ReplyPolicy, record.ReplyPolicyContentVersion(it))
 	}
 	if (kind != SuggestReply && kind != SuggestAgent) || !replyPolicyItemApplies(cfg, it) {
 		return nil
@@ -286,7 +217,7 @@ func replyPolicyActionGate(it *InboxItem, g *InboxSuggestion, cfg *assistantwire
 		if g == nil || g.Kind != SuggestReply && g.Kind != SuggestAgent || !policy.appliesToItem(it) {
 			return nil
 		}
-		return verifyReplyPolicySuggestionLocked(it, g, suggestionAttempt(it, g.Version), policy)
+		return verifyReplyPolicySuggestionLocked(it, g, record.SuggestionAttempt(it, g.Version), policy)
 	}
 	if g == nil || g.Kind != SuggestReply && g.Kind != SuggestAgent || !replyPolicyItemApplies(cfg, it) {
 		return nil
@@ -314,8 +245,8 @@ func mirroredLegacyReply(it *InboxItem) *InboxSuggestion {
 	if it == nil || it.Agent == nil || it.Agent.State != AgentDrafted {
 		return nil
 	}
-	g := currentSuggestion(it)
-	if g == nil || g.Kind != SuggestReply || g.Handback || it.Agent.Draft == "" || it.Agent.Draft != g.Text || suggestionAttempt(it, g.Version) != nil {
+	g := record.CurrentSuggestion(it)
+	if g == nil || g.Kind != SuggestReply || g.Handback || it.Agent.Draft == "" || it.Agent.Draft != g.Text || record.SuggestionAttempt(it, g.Version) != nil {
 		return nil
 	}
 	return g
@@ -348,18 +279,18 @@ func replyInstructionForSuggestion(it *InboxItem, proposedText string, input any
 	if instruction == nil {
 		return nil, false
 	}
-	g := currentSuggestion(it)
+	g := record.CurrentSuggestion(it)
 	needsClassification := instruction.ID == "" || g == nil || g.ReplyInstruction != instruction.ID || g.Text != proposedText
 	if !needsClassification {
 		switch policy := input.(type) {
 		case replyPolicySpec:
-			needsClassification = policy.allowsOwnerDraft(g.ReplyPolicy, replyPolicyContentVersion(it)) != nil
+			needsClassification = policy.allowsOwnerDraft(g.ReplyPolicy, record.ReplyPolicyContentVersion(it)) != nil
 		default:
 			cfg := replyPolicyConfigOf(input)
 			if legacyReplyPolicyConfig(cfg) {
 				needsClassification = replyPolicyActionGate(it, g, cfg) != nil
 			} else {
-				needsClassification = compileReplyPolicy(cfg).allowsOwnerDraft(g.ReplyPolicy, replyPolicyContentVersion(it)) != nil
+				needsClassification = compileReplyPolicy(cfg).allowsOwnerDraft(g.ReplyPolicy, record.ReplyPolicyContentVersion(it)) != nil
 			}
 		}
 	}
@@ -454,15 +385,15 @@ func (s *Service) classifyInboxReplyPolicies(ctx context.Context, input any) {
 	b.mu.Lock()
 	var todo []*InboxItem
 	for _, it := range b.items {
-		if it.VisibilityExcluded || !it.open() || !replyPolicyItemApplies(cfg, it) {
+		if it.VisibilityExcluded || !it.Open() || !replyPolicyItemApplies(cfg, it) {
 			continue
 		}
 		// Classification runs before escalation. TwinFirst can enqueue an already-tiered FYI item, and an existing
 		// handling session can receive work outside TierAction; both need a snapshot before the queue pass.
-		if it.Tier != TierAction && b.policyTwin(it) != TwinFirst && !it.handled() {
+		if it.Tier != TierAction && b.policyTwin(it) != TwinFirst && !it.Handled() {
 			continue
 		}
-		stale := it.ReplyClassifiedOf != replyPolicyContentVersion(it) || it.ReplyPolicyRev != cfg.Revision
+		stale := it.ReplyClassifiedOf != record.ReplyPolicyContentVersion(it) || it.ReplyPolicyRev != cfg.Revision
 		if replyRoute(it.ReplyCategory, cfg) == ReplyRouteOwnerDraft && cfg.RequireIndependentReview && !it.ReplyReviewed {
 			stale = true
 		}
@@ -500,15 +431,14 @@ func (s *Service) classifyInboxReplyPolicyItem(ctx context.Context, input any, i
 	}
 	b := &s.inbox
 	b.mu.Lock()
-	if it.VisibilityExcluded || !it.open() || !replyPolicyItemApplies(cfg, it) || replyPolicyClassificationCurrent(it, cfg) {
+	if it.VisibilityExcluded || !it.Open() || !replyPolicyItemApplies(cfg, it) || replyPolicyClassificationCurrent(it, cfg) {
 		b.mu.Unlock()
 		return nil
 	}
-	version, text, truncated := replyPolicyContentVersion(it), it.Context, replyPolicyContextTruncated(it)
+	version, text, truncated := record.ReplyPolicyContentVersion(it), it.Context, record.ReplyPolicyContextTruncated(it)
 	// A slower earlier model response must not overwrite a newer classification of the same content. The serial is
 	// process-local concurrency evidence; the durable category/content/revision snapshot remains the restart fence.
-	it.replyClassifySerial++
-	serial := it.replyClassifySerial
+	serial := it.BeginReplyClassification()
 	b.mu.Unlock()
 	allowed, visibilityErr := s.inboxVisibilityModelAllowed(ctx, it)
 	if visibilityErr == nil && !allowed {
@@ -526,7 +456,7 @@ func (s *Service) classifyInboxReplyPolicyItem(ctx context.Context, input any, i
 		category = "unknown"
 	}
 	b.mu.Lock()
-	if !it.open() || replyPolicyContentVersion(it) != version || it.replyClassifySerial != serial {
+	if !it.Open() || record.ReplyPolicyContentVersion(it) != version || !it.IsNewestClassification(serial) {
 		b.mu.Unlock()
 		return nil
 	}
@@ -554,7 +484,7 @@ func (s *Service) vetoEditedReply(ctx context.Context, id string, in suggestionR
 	it := b.items[id]
 	var g *InboxSuggestion
 	if it != nil {
-		g = currentSuggestion(it)
+		g = record.CurrentSuggestion(it)
 	}
 	if it == nil || g == nil || (g.Kind != SuggestReply && g.Kind != SuggestAgent) || g.Version != in.Version || !replyPolicyItemApplies(cfg, it) {
 		b.mu.Unlock()
@@ -649,19 +579,6 @@ func DefaultReplyPolicyCategories() map[string]string {
 	}
 }
 
-// InboxReplyPolicySnapshot records a server-side reply-policy decision for one content version and policy revision.
-// Persisted in InboxItem / InboxSuggestion JSON; stripped from listed client copies.
-type InboxReplyPolicySnapshot struct {
-	Category       string    `json:"category,omitempty"`
-	Route          string    `json:"route,omitempty"`
-	ContentVersion string    `json:"content_version,omitempty"`
-	PolicyRevision string    `json:"policy_revision,omitempty"`
-	Reviewed       bool      `json:"reviewed,omitempty"`
-	Reason         string    `json:"reason,omitempty"`
-	Error          string    `json:"error,omitempty"`
-	At             time.Time `json:"at,omitempty"`
-}
-
 func cloneReplyPolicySnapshot(s *InboxReplyPolicySnapshot) *InboxReplyPolicySnapshot {
 	if s == nil {
 		return nil
@@ -742,7 +659,7 @@ func (p replyPolicySpec) appliesToItem(it *InboxItem) bool {
 	if len(p.sources) == 0 {
 		return true
 	}
-	for _, source := range replyPolicySourceSet(it) {
+	for _, source := range record.ReplyPolicySourceSet(it) {
 		if p.sources[source] {
 			return true
 		}
@@ -799,9 +716,9 @@ func snapshotItemForReplyPolicyLocked(it *InboxItem) replyPolicyItemData {
 		source:         it.Source,
 		kind:           it.Kind,
 		context:        it.Context,
-		contentVersion: replyPolicyContentVersion(it),
-		truncated:      replyPolicyContextTruncated(it),
-		sources:        replyPolicySourceSet(it),
+		contentVersion: record.ReplyPolicyContentVersion(it),
+		truncated:      record.ReplyPolicyContextTruncated(it),
+		sources:        record.ReplyPolicySourceSet(it),
 	}
 }
 
@@ -995,7 +912,7 @@ func (s *Service) gateReplyPolicyQueue(ctx context.Context, policy replyPolicySp
 		}
 		b.mu.Lock()
 		it := b.items[entry.data.id]
-		if it != nil && !it.VisibilityExcluded && it.open() && replyPolicyContentVersion(it) == entry.data.contentVersion {
+		if it != nil && !it.VisibilityExcluded && it.Open() && record.ReplyPolicyContentVersion(it) == entry.data.contentVersion {
 			w := beginWrite(it)
 			it.ReplyPolicy = snap
 			b.settle(w)
@@ -1009,27 +926,27 @@ func (s *Service) gateReplyPolicyQueue(ctx context.Context, policy replyPolicySp
 // needsReplyPolicyQueueCheckLocked reports whether it is an escalation or queued-start candidate that needs a fresh
 // reply-policy classification. Caller holds b.mu.
 func (b *inboxBook) needsReplyPolicyQueueCheckLocked(it *InboxItem, policy replyPolicySpec, since time.Time) bool {
-	if it.VisibilityExcluded || !policy.appliesToItem(it) || !it.open() || it.Context == "" {
+	if it.VisibilityExcluded || !policy.appliesToItem(it) || !it.Open() || it.Context == "" {
 		return false
 	}
 	if it.ReplyPolicy != nil && it.ReplyPolicy.Error == "" && !replyPolicyCompiledPendingLocked(it, policy) {
 		return false // already has a non-error classification for this exact content and policy revision
 	}
-	if replyPolicyContextTruncated(it) {
+	if record.ReplyPolicyContextTruncated(it) {
 		// Even an already-handled row must retain a durable fail-closed result for its incomplete merged input.
 		return true
 	}
 	a := it.Agent
 	// Already queued without a session: must be classified before startInboxAgents decides whether to start or release.
-	if a != nil && a.State == AgentQueued && a.SessionID == "" && !a.savingRetry {
+	if a != nil && a.State == AgentQueued && a.SessionID == "" && !a.SavingRetry() {
 		return true
 	}
-	if a != nil && (a.Of == it.Last && !a.InterruptedByDisable || a.savingRetry) {
+	if a != nil && (a.Of == it.Last && !a.InterruptedByDisable || a.SavingRetry()) {
 		return false
 	}
 	twin := b.policyTwin(it)
-	if !it.handlesNewMessages() &&
-		(!it.tiered() || twin == TwinNever || !it.handled() && it.Tier != TierAction && twin != TwinFirst) {
+	if !it.HandlesNewMessages() &&
+		(!it.Tiered() || twin == TwinNever || !it.Handled() && it.Tier != TierAction && twin != TwinFirst) {
 		return false
 	}
 	if (a == nil || a.Of == "" && a.StartedAt == nil && a.SessionID == "") && !it.UpdatedAt.After(since) {
@@ -1044,7 +961,7 @@ func replyPolicyCompiledPendingLocked(it *InboxItem, policy replyPolicySpec) boo
 		return inboxreconcile.CompiledReplyPolicyPending(policy.appliesToItem(it), false, "", "", "", "", "", false, false)
 	}
 	return inboxreconcile.CompiledReplyPolicyPending(policy.appliesToItem(it), true,
-		s.ContentVersion, replyPolicyContentVersion(it), s.PolicyRevision, policy.revision, s.Error, policy.requireIndependentReview, s.Reviewed)
+		s.ContentVersion, record.ReplyPolicyContentVersion(it), s.PolicyRevision, policy.revision, s.Error, policy.requireIndependentReview, s.Reviewed)
 }
 
 // replyPolicyAllowsQueueLocked is Gate 1's enforcement check in escalateWithPolicy and startInboxAgents.
@@ -1053,7 +970,7 @@ func replyPolicyAllowsQueueLocked(it *InboxItem, policy replyPolicySpec) bool {
 	if !policy.appliesToItem(it) {
 		return true
 	}
-	return policy.allowsOwnerDraft(it.ReplyPolicy, replyPolicyContentVersion(it)) == nil
+	return policy.allowsOwnerDraft(it.ReplyPolicy, record.ReplyPolicyContentVersion(it)) == nil
 }
 
 // ---- Gate 2: Suggestion gate (when accepting an owner reply suggestion) ----
@@ -1107,7 +1024,7 @@ func verifyReplyPolicySuggestionLocked(it *InboxItem, g *InboxSuggestion, a *Inb
 	if !policy.appliesToItem(it) {
 		return nil
 	}
-	cv := replyPolicyContentVersion(it)
+	cv := record.ReplyPolicyContentVersion(it)
 	if err := policy.allowsOwnerDraft(g.ReplyPolicy, cv); err != nil {
 		return err
 	}
@@ -1156,7 +1073,7 @@ func verifyReplyPolicySendAttemptLocked(it *InboxItem, a *InboxSuggestionAttempt
 	if a == nil {
 		return errReplyPolicyMissingSnapshot
 	}
-	cv := replyPolicyContentVersion(it)
+	cv := record.ReplyPolicyContentVersion(it)
 	attemptSnap := &InboxReplyPolicySnapshot{
 		Category:       a.Category,
 		Route:          a.Route,

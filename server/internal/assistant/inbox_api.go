@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxrun"
@@ -305,7 +306,7 @@ func writeInboxFiltered(
 	}
 	r, collected := inboxview.StartList(r)
 	items, asOf := s.inboxListWhere(all, func(it *InboxItem) bool {
-		if (omitFolded && !it.keepWithoutFoldedNoise()) || (filtered && !filter.Matches(it.Source, it.SourceLabel)) {
+		if (omitFolded && !it.KeepWithoutFoldedNoise()) || (filtered && !filter.Matches(it.Source, it.SourceLabel)) {
 			return false
 		}
 		return !aiVisible || inboxVisibilityAllowedLocked(&s.inbox, it, visCfg, providerAllowed)
@@ -331,11 +332,7 @@ func inboxViewItem(it *InboxItem) inboxview.Item {
 	if it.Agent != nil {
 		agent = it.Agent.TodoID
 	}
-	return inboxview.NewItem(it.ExternalPath, forward, agent).WithEntityContext(it.entityContext())
-}
-
-func (it *InboxItem) entityContext() inboxview.EntityContext {
-	return inboxview.NewEntityContext(it.Title, it.Where, it.Sender, it.AccountName, it.Preview)
+	return inboxview.NewItem(it.ExternalPath, forward, agent).WithEntityContext(it.EntityContext())
 }
 
 func (s *Service) readInboxProjection(w http.ResponseWriter, r *http.Request, ids []string, hints inboxview.Hints) (map[string]assistantwire.InboxItemProjection, bool) {
@@ -376,23 +373,9 @@ func (s *Service) projectInboxItems(w http.ResponseWriter, r *http.Request, item
 	return true
 }
 
-type inboxMailTarget struct {
-	UID     uint32 `json:"uid"`
-	Version string `json:"version"`
-}
-
 var errMailReplyTargetChanged = i18n.ErrEnglish("inbox-errors.mail_target_changed")
 
-func mailTarget(it InboxItem) *inboxMailTarget { return mailTargetOf(it.Mail) }
-func mailTargetOf(mail *InboxMail) *inboxMailTarget {
-	if mail == nil {
-		return nil
-	}
-	if uid, version, ok := inboxreconcile.ComputeMailTargetVersion(mail, mail.UIDs); ok {
-		return &inboxMailTarget{UID: uid, Version: version}
-	}
-	return nil
-}
+func mailTarget(it InboxItem) *inboxMailTarget { return record.MailTargetOf(it.Mail) }
 
 // replyInboxChecked is the direct /reply route with the mail the app saw (expected_uid / expected_version), if it gave
 // one. Except for an old-App card send, a reply with a processing conversation waits for the other side.
@@ -431,7 +414,7 @@ func (s *Service) replyInboxCheckedDoModeRole(ctx context.Context, id, text, cli
 	it := b.items[id]
 	var target *inboxMailTarget
 	if it != nil {
-		target = mailTargetOf(it.Mail)
+		target = record.MailTargetOf(it.Mail)
 	}
 	b.mu.Unlock()
 	if it == nil {
@@ -473,8 +456,8 @@ func (s *Service) inboxListWhere(all bool, keep func(*InboxItem) bool) ([]InboxI
 		if duplicates.Hidden(it.ID) || !inboxShows(it, cutoff, cut, all) || keep != nil && !keep(it) {
 			continue
 		}
-		it.arrived(now)
-		item := it.listed()
+		it.Arrived(now)
+		item := it.Listed()
 		linkLarkDuplicate(duplicates, &item)
 		out = append(out, item)
 	}

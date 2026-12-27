@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxrun"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
@@ -36,7 +37,7 @@ func (s *Service) settleConnector(ctx context.Context, id string) []*InboxItem {
 	b.mu.Lock()
 	var threads []string
 	for _, it := range b.items {
-		if it.Source == id && it.Connector != nil && it.open() {
+		if it.Source == id && it.Connector != nil && it.Open() {
 			threads = append(threads, it.Connector.Thread)
 		}
 	}
@@ -60,10 +61,10 @@ func (s *Service) settleConnector(ctx context.Context, id string) []*InboxItem {
 	defer b.mu.Unlock()
 	defer b.settleRound()
 	for _, it := range b.items {
-		if it.Source != id || it.Connector == nil || !it.open() {
+		if it.Source != id || it.Connector == nil || !it.Open() {
 			continue
 		}
-		if why, ok := res.Over[it.Connector.Thread]; ok && !it.keepExternalDecision() {
+		if why, ok := res.Over[it.Connector.Thread]; ok && !it.KeepExternalDecision() {
 			b.roundWrite(it)
 			b.file(it, now, "read")
 			it.Reason = why
@@ -140,7 +141,7 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 		migratedDuplicate := false
 		if t.ReleaseEntity.Key() != "" {
 			b.each(func(it *InboxItem) {
-				if it.Source == id && it.Connector != nil && it.holdsLast(t.Last) && it.Connector.ReleaseEntity.Key() == t.ReleaseEntity.Key() && slices.Contains(t.ReleaseLegacyThreads, it.Connector.Thread) {
+				if it.Source == id && it.Connector != nil && it.HoldsLast(t.Last) && it.Connector.ReleaseEntity.Key() == t.ReleaseEntity.Key() && slices.Contains(t.ReleaseLegacyThreads, it.Connector.Thread) {
 					migratedDuplicate = true
 				}
 			})
@@ -166,7 +167,7 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 		// Media enriches an exact saved move even when Done or a selected recovery
 		// takes an early return below. Completion and unread/count state stay intact.
 		for _, item := range []*InboxItem{open, done, selected[move{t.Thread, t.Last}]} {
-			if item == nil || item.Connector == nil || !item.holdsLast(t.Last) || len(t.PreviewMedia) == 0 ||
+			if item == nil || item.Connector == nil || !item.HoldsLast(t.Last) || len(t.PreviewMedia) == 0 ||
 				slices.Equal(item.Connector.PreviewMedia, t.PreviewMedia) {
 				continue
 			}
@@ -177,7 +178,7 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 			}
 		}
 		if exact := selected[move{t.Thread, t.Last}]; exact != nil {
-			if !exact.holdsLast(t.Last) {
+			if !exact.HoldsLast(t.Last) {
 				continue // ordinary activity already advanced this recovered row in the same batch
 			}
 			if exact.Connector.OwnerAssigned != t.OwnerAssigned || !slices.Equal(exact.Connector.Tags, t.Tags) ||
@@ -200,13 +201,13 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 		} else if recovered := recoveredOpen[t.Thread]; recovered != nil && recovered.DoneAt == nil &&
 			recovered.Connector.Replay && t.At.After(recovered.UpdatedAt) &&
 			(open == nil || newerItem(recovered, open)) &&
-			(done == nil || (!done.holdsLast(t.Last) && t.At.After(done.UpdatedAt))) {
+			(done == nil || (!done.HoldsLast(t.Last) && t.At.After(done.UpdatedAt))) {
 			open = recovered
 		}
 		// The script ran outside the book lock. A concurrent collection or an
 		// owner reopening this move wins over every first-ingest verdict.
 		command := id == inboxrun.SourceID && t.Kind == "command"
-		if command && open != nil && open.holdsLast(t.Last) {
+		if command && open != nil && open.HoldsLast(t.Last) {
 			continue
 		}
 		filtered := command && t.Done == connector.DoneRead && open == nil
@@ -238,7 +239,7 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 		if open != nil {
 			// A thing older than the item's newest move is an earlier move read again (a connector restarted, or
 			// several notifications of one thread): not a new move, and it never winds the item back.
-			if !open.holdsLast(t.Last) && (t.At.IsZero() || !t.At.Before(open.UpdatedAt)) {
+			if !open.HoldsLast(t.Last) && (t.At.IsZero() || !t.At.Before(open.UpdatedAt)) {
 				prev := seenOf(open)
 				b.roundWrite(open)
 				open.Count += inboxview.MoveCount(t)
@@ -258,7 +259,7 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 				}
 				b.offerParent(open, thingParent(t))
 				changed = append(changed, open)
-			} else if t.Tier != "" && !open.keepExternalDecision() && (open.Tier != string(t.Tier) || open.Reason != t.Why) {
+			} else if t.Tier != "" && !open.KeepExternalDecision() && (open.Tier != string(t.Tier) || open.Reason != t.Why) {
 				// The rules decide this one now (an item tiered before, or under other options).
 				b.roundWrite(open)
 				setRuleTier(open, t)
@@ -277,7 +278,7 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 				}
 			}
 			// An open move can also lose its media; positive projections were copied above.
-			if open.Connector != nil && open.holdsLast(t.Last) && len(t.PreviewMedia) == 0 && len(open.Connector.PreviewMedia) > 0 {
+			if open.Connector != nil && open.HoldsLast(t.Last) && len(t.PreviewMedia) == 0 && len(open.Connector.PreviewMedia) > 0 {
 				b.roundWrite(open)
 				open.Connector.PreviewMedia = nil
 				if !containsItem(changed, open) {
@@ -293,7 +294,7 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 			if t.Read && !open.Read && (t.At.IsZero() || !t.At.Before(open.UpdatedAt)) {
 				b.roundWrite(open)
 				open.Read = true
-				if open.canFileOnRead() {
+				if open.CanFileOnRead() {
 					b.file(open, now, "read")
 				}
 				if !containsItem(changed, open) {
@@ -303,7 +304,7 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 			continue
 		}
 		// Nothing open: only a move not yet seen, unread, recent, starts an item.
-		if t.Read || now.Sub(t.At) > inboxWindow || done != nil && (done.holdsLast(t.Last) || !t.At.After(done.UpdatedAt)) {
+		if t.Read || now.Sub(t.At) > inboxWindow || done != nil && (done.HoldsLast(t.Last) || !t.At.After(done.UpdatedAt)) {
 			continue
 		}
 		itemID := connectorInboxItemID(id, t.Thread, t.Last)
@@ -346,20 +347,6 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 		changed = b.reconcileExternalEntityStateItemsLocked(changed, nil, now, true, rc)
 	}
 	return b.correlateReleases(changed, now)
-}
-
-// A repeated source rule or read receipt must not undo a supervisor decision.
-func (it *InboxItem) keepExternalDecision() bool {
-	return it.externallyRouted() && (it.Urgent || it.ownerOK() || it.ExternalReview != nil || it.ExternalAsked != "" && it.TriagedAt == it.Last)
-}
-
-func (it *InboxItem) canFileOnRead() bool {
-	return it.Tier != "" && it.Tier != TierAction && it.ExternalReview == nil && !(it.externallyRouted() && (it.ownerOK() || it.Urgent))
-}
-
-// holdsLast matches a connector's cursor against the current activity.
-func (it *InboxItem) holdsLast(last string) bool {
-	return inboxreconcile.HoldsLast(it.Last, it.LastAlias, last)
 }
 
 func (b *inboxBook) applyConnectorTerminalEntityLocked(rc entityReconCtx, id string, open, done *InboxItem, t connector.InboxThing, now time.Time, changed []*InboxItem) []*InboxItem {
@@ -449,7 +436,7 @@ func connectorInboxItemID(source, thread, last string) string {
 // A "replied" that is the reply Persona just sent for a confirmed suggestion is not the user's: the event stays open,
 // waiting for the other side (false: nothing changed).
 func (b *inboxBook) settleThing(open *InboxItem, t connector.InboxThing, now time.Time) bool {
-	if t.Done == connector.DoneRead && open.keepExternalDecision() || t.Done == connector.DoneReplied && ownSend(open, t.Last) {
+	if t.Done == connector.DoneRead && open.KeepExternalDecision() || t.Done == connector.DoneReplied && ownSend(open, t.Last) {
 		return false
 	}
 	b.roundWrite(open)
@@ -464,8 +451,8 @@ func (b *inboxBook) settleThing(open *InboxItem, t connector.InboxThing, now tim
 		}
 		b.noteOwnerChatActive(open, replyAt, now)
 		b.noteSelfReplied(open, now)
-		open.done(now, t.Done)
-		if replaceableReplyDraft(open, currentSuggestion(open)) {
+		open.Done(now, t.Done)
+		if replaceableReplyDraft(open, record.CurrentSuggestion(open)) {
 			b.clearSupersededReplyDraft(open, "self_replied", true, now)
 		} else {
 			if open.Suggestion != nil && open.Suggestion.OnDemand && open.Agent != nil && open.Handling != nil {
@@ -487,7 +474,7 @@ func (b *inboxBook) settleThing(open *InboxItem, t connector.InboxThing, now tim
 func fillConnectorItem(it *InboxItem, t connector.InboxThing) {
 	it.Kind, it.Title, it.Sender, it.Preview, it.Context = t.Kind, t.Title, t.Sender, t.Preview, t.Context
 	it.UpdatedAt, it.Last, it.LastAlias, it.Rules = t.At, t.Last, "", t.Rules
-	it.lastText, it.lastTextOf, it.lastMentioned = cleanExternalText(t.LastText, inboxLastTextMax), t.Last, t.Mentioned
+	it.KeepNewestText(cleanExternalText(t.LastText, inboxLastTextMax), t.Mentioned)
 	// A connector may use the existing document block while it is still a
 	// generic connector source (lark-cli does this for read-only comments). The
 	// generic connector block remains present for source/thread bookkeeping, but
@@ -522,7 +509,7 @@ func (s *Service) replyConnectorItem(ctx context.Context, r inboxReplyReq) (alre
 	c := r.item
 	b := &s.inbox
 	b.mu.Lock()
-	sent := !suggestionSendOnly(ctx) && r.once.Repeated(r.text, r.live.DoneBy == "replied", r.live.open())
+	sent := !suggestionSendOnly(ctx) && r.once.Repeated(r.text, r.live.DoneBy == "replied", r.live.Open())
 	b.mu.Unlock()
 	if sent {
 		return true, nil
@@ -612,7 +599,7 @@ func (b *inboxBook) correlateReleases(changed []*InboxItem, now time.Time) []*In
 		}
 		// Newly merged moves are already in the combined chain; followMerged must not count them a second time.
 		for _, it := range took {
-			it.receivedInCollection = false
+			it.TakeReceived()
 			if !containsItem(changed, it) {
 				changed = append(changed, it)
 			}
@@ -682,7 +669,7 @@ func (s *Service) setDocStatus(ctx context.Context, id string, ch DocChange) (In
 	if !ok || d.NoticeID == "" {
 		return InboxItem{}, errNoInboxItem
 	}
-	if it.Connector != nil || migratedThread(it) == "" {
+	if it.Connector != nil || record.MigratedThread(it) == "" {
 		return InboxItem{}, errCannotReply
 	}
 	if !docOffers(d, ch) {

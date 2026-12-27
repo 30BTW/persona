@@ -97,7 +97,7 @@ func TestTaskPlanInboxSourcesPersistWithExplicitItemChoices(t *testing.T) {
 	defer reloaded.inbox.mu.Unlock()
 	for id, want := range map[string]string{a.ID: started.Tasks[2].TodoID, b.ID: started.Tasks[1].TodoID} {
 		it := reloaded.inbox.items[id]
-		if !it.open() || it.Agent == nil || it.Agent.TodoID != want || it.Suggestion != nil || it.Handling != nil {
+		if !it.Open() || it.Agent == nil || it.Agent.TodoID != want || it.Suggestion != nil || it.Handling != nil {
 			t.Fatalf("item %s: %+v", id, it)
 		}
 	}
@@ -121,7 +121,7 @@ func TestTaskPlanInboxRejectsInvalidSources(t *testing.T) {
 			case "machine":
 				it.Handoffs[0].MachineID = "another"
 			case "filed":
-				it.done(time.Now(), "user")
+				it.Done(time.Now(), "user")
 			case "bot":
 				it.Kind = KindBot
 			case "owner bot":
@@ -150,7 +150,7 @@ func TestTaskPlanInboxRechecksHandoffAtStart(t *testing.T) {
 			s.inbox.mu.Lock()
 			switch change {
 			case "filed":
-				it.done(time.Now(), "user")
+				it.Done(time.Now(), "user")
 			case "handoff replaced":
 				it.Handoffs[0].Op = "another-operation"
 			case "excluded":
@@ -202,7 +202,7 @@ func TestTaskPlanInboxReusePreservesSourceAndCorrectsTheLegacyLink(t *testing.T)
 	s.inbox.mu.Lock()
 	defer s.inbox.mu.Unlock()
 	if it.Agent.TodoID != td.ID || it.Agent.Draft != "Do not change this draft" || it.Agent.State != AgentDrafted ||
-		!it.open() || len(it.Chain) != chain {
+		!it.Open() || len(it.Chain) != chain {
 		t.Fatalf("binding changed processing or duplicated history: %+v", it)
 	}
 }
@@ -335,7 +335,7 @@ func TestTaskPlanInboxFailedAdmissionLeavesNoDanglingLink(t *testing.T) {
 				t.Fatalf("failed admission: %+v %v, todos %d", p, err, todoCount(s))
 			}
 			s.inbox.mu.Lock()
-			if it.Agent != nil && it.Agent.TodoID != "" || !it.open() {
+			if it.Agent != nil && it.Agent.TodoID != "" || !it.Open() {
 				t.Errorf("failed admission left a link: %+v", it)
 			}
 			s.inbox.mu.Unlock()
@@ -425,7 +425,7 @@ func TestTaskPlanInboxOneFinishedTaskDoesNotFileOtherWork(t *testing.T) {
 	}
 	s.fileTaskDone(ctx, []*InboxItem{it})
 	s.inbox.mu.Lock()
-	open := it.open()
+	open := it.Open()
 	s.inbox.mu.Unlock()
 	if !open {
 		t.Fatal("one task filed an item with other unfinished work")
@@ -436,7 +436,7 @@ func TestTaskPlanInboxOneFinishedTaskDoesNotFileOtherWork(t *testing.T) {
 	s.fileTaskDone(ctx, []*InboxItem{it})
 	s.inbox.mu.Lock()
 	defer s.inbox.mu.Unlock()
-	if it.open() {
+	if it.Open() {
 		t.Fatal("all completed tasks did not settle the item")
 	}
 }

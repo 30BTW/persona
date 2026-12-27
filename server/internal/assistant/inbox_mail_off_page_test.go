@@ -35,7 +35,7 @@ func offPageHub(t *testing.T, tier string, sent time.Time) (*inboxHub, *InboxIte
 			it = x
 		}
 	}
-	if it == nil || !it.open() {
+	if it == nil || !it.Open() {
 		t.Fatalf("setup: no open item for the digest among %d", len(h.Service.inbox.items))
 	}
 	it.Tier, it.TriagedAt = tier, it.Last // what triage would have said
@@ -55,7 +55,7 @@ func (h *inboxHub) itemState(it *InboxItem) (open, read bool, doneBy string) {
 	waitTriage(h)
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	return it.open(), it.Read, it.DoneBy
+	return it.Open(), it.Read, it.DoneBy
 }
 
 // The digest is archived or deleted in the mail client: INBOX keeps the two read mails, far under a page. The next
@@ -220,7 +220,7 @@ func TestInboxMailOpenItemsDoNotGrowWithTheMailbox(t *testing.T) {
 		h.Service.settleMailOffPage(ctx, a, now)
 		h.Service.inbox.mu.Lock()
 		for _, it := range h.Service.inbox.items {
-			if it.open() && it.Tier == "" {
+			if it.Open() && it.Tier == "" {
 				it.Tier, it.TriagedAt = TierNoise, it.Last
 			}
 		}
@@ -246,7 +246,7 @@ func TestInboxMailOpenItemsDoNotGrowWithTheMailbox(t *testing.T) {
 	defer h.Service.inbox.mu.Unlock()
 	open := 0
 	for _, it := range h.Service.inbox.items {
-		if it.open() {
+		if it.Open() {
 			open++
 		}
 	}

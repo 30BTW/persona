@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -168,7 +169,7 @@ func TestInboxGroupStateHandledRepliedNotifiesOnce(t *testing.T) {
 
 	rest, changed := h.Service.applyGroupStates(context.Background(), inboxGroupStateTestSource(), []connector.InboxThing{report})
 	requireInboxGroupStateChange(t, rest, changed, it)
-	if !it.open() || it.DoneAt != nil || it.DoneBy != "" {
+	if !it.Open() || it.DoneAt != nil || it.DoneBy != "" {
 		t.Fatalf("a handled reply archived the item: %+v", it)
 	}
 	entries := inboxGroupStateSelfReplies(it)
@@ -262,7 +263,7 @@ func TestInboxGroupStateRepliedOnceAfterChainEviction(t *testing.T) {
 	pendingAfter, wakeAfter, deferredAfter := len(it.Agent.Pending), it.Agent.Wake, it.Agent.DeferredAt
 	handlingAfter := it.Handling.State
 	follow := *it.Follow
-	suggestion, draft, agentState := currentSuggestion(it), it.Agent.Draft, it.Agent.State
+	suggestion, draft, agentState := record.CurrentSuggestion(it), it.Agent.Draft, it.Agent.State
 	h.Service.inbox.mu.Unlock()
 	if replies != 0 {
 		t.Errorf("the repeated report recorded another self_replied step: %d", replies)
@@ -306,7 +307,7 @@ func TestInboxGroupStateOwnConfirmedReplyKeepsWaiting(t *testing.T) {
 			if got := string(rawJSON(it)); got != before {
 				t.Fatalf("Persona's own confirmed reply changed the item:\nbefore: %s\nafter:  %s", before, got)
 			}
-			if !it.open() || it.Handling.State != HandlingWaiting || it.Agent.Wake || len(it.Agent.Pending) != 0 ||
+			if !it.Open() || it.Handling.State != HandlingWaiting || it.Agent.Wake || len(it.Agent.Pending) != 0 ||
 				len(inboxGroupStateSelfReplies(it)) != 0 {
 				t.Fatalf("Persona's own confirmed reply did not keep waiting: item=%+v agent=%+v", it, it.Agent)
 			}
@@ -325,7 +326,7 @@ func TestInboxGroupStateHandledReadNotifiesOnce(t *testing.T) {
 
 	rest, changed := h.Service.applyGroupStates(context.Background(), inboxGroupStateTestSource(), []connector.InboxThing{report})
 	requireInboxGroupStateChange(t, rest, changed, it)
-	if !it.Read || !it.open() || it.DoneAt != nil || it.DoneBy != "" {
+	if !it.Read || !it.Open() || it.DoneAt != nil || it.DoneBy != "" {
 		t.Fatalf("read result = %+v, want read and open", it)
 	}
 	if len(it.Chain) != beforeChain {
@@ -409,7 +410,7 @@ func TestInboxGroupStateWithoutConversationReplied(t *testing.T) {
 
 			rest, changed := h.Service.applyGroupStates(context.Background(), inboxGroupStateTestSource(), []connector.InboxThing{report})
 			requireInboxGroupStateChange(t, rest, changed, it)
-			if it.open() || it.DoneAt == nil || it.DoneBy != connector.DoneReplied {
+			if it.Open() || it.DoneAt == nil || it.DoneBy != connector.DoneReplied {
 				t.Fatalf("reply filing = %+v, want done_by replied", it)
 			}
 			entries := inboxGroupStateSelfReplies(it)
@@ -456,10 +457,10 @@ func TestInboxGroupStateWithoutConversationReadByTier(t *testing.T) {
 				t.Fatal("read-only report did not set Read")
 			}
 			if tc.done {
-				if it.open() || it.DoneAt == nil || it.DoneBy != connector.DoneRead {
+				if it.Open() || it.DoneAt == nil || it.DoneBy != connector.DoneRead {
 					t.Fatalf("read filing = %+v, want done_by read", it)
 				}
-			} else if !it.open() || it.DoneAt != nil || it.DoneBy != "" || it.Tier != tc.openTier {
+			} else if !it.Open() || it.DoneAt != nil || it.DoneBy != "" || it.Tier != tc.openTier {
 				t.Fatalf("action read = %+v, want open and unchanged tier", it)
 			}
 			if !tc.done && len(it.Chain) != beforeChain {
@@ -529,11 +530,11 @@ func TestInboxGroupStateRejectsInvalidTargets(t *testing.T) {
 			before := inboxGroupStateContentOf(it)
 			beforeJSON := string(rawJSON(it))
 			beforeChain := len(it.Chain)
-			wasOpen, doneBy := it.open(), it.DoneBy
+			wasOpen, doneBy := it.Open(), it.DoneBy
 
 			rest, changed := h.Service.applyGroupStates(context.Background(), inboxGroupStateTestSource(), []connector.InboxThing{report})
 			requireInboxGroupStateIgnored(t, rest, changed)
-			if it.Read || it.open() != wasOpen || it.DoneBy != doneBy || len(it.Chain) != beforeChain {
+			if it.Read || it.Open() != wasOpen || it.DoneBy != doneBy || len(it.Chain) != beforeChain {
 				t.Fatalf("invalid target changed the item: %+v", it)
 			}
 			if it.Agent.Wake || len(it.Agent.Pending) != 0 || it.Handling.State != HandlingDone {
@@ -563,7 +564,7 @@ func TestInboxGroupStateAcceptsNestedConversation(t *testing.T) {
 
 	rest, changed := h.Service.applyGroupStates(context.Background(), inboxGroupStateTestSource(), []connector.InboxThing{report})
 	requireInboxGroupStateChange(t, rest, changed, it)
-	if !it.Read || !it.open() {
+	if !it.Read || !it.Open() {
 		t.Fatalf("nested conversation read = %+v, want read and open", it)
 	}
 	assertInboxGroupStateContent(t, before, it)
@@ -617,7 +618,7 @@ func TestInboxGroupStateTwinDisabledOnlyRecords(t *testing.T) {
 			} else if !it.Read || len(it.Chain) != beforeChain {
 				t.Fatalf("disabled twin read = %+v", it)
 			}
-			if !it.open() || it.Agent.Wake || len(it.Agent.Pending) != 0 || it.Handling.State != HandlingWaiting {
+			if !it.Open() || it.Agent.Wake || len(it.Agent.Pending) != 0 || it.Handling.State != HandlingWaiting {
 				t.Fatalf("disabled twin dispatched work or forced looking: agent=%+v handling=%+v", it.Agent, it.Handling)
 			}
 			h.Service.deliverPending(context.Background())
@@ -782,7 +783,7 @@ func TestInboxGroupStateSaveFailureIsUndoneAndRetried(t *testing.T) {
 		t.Fatalf("InboxCollected: %v", err)
 	}
 	h.Service.inbox.mu.Lock()
-	open, doneBy, chain := it.open(), it.DoneBy, len(it.Chain)
+	open, doneBy, chain := it.Open(), it.DoneBy, len(it.Chain)
 	h.Service.inbox.mu.Unlock()
 	if !open || doneBy != "" || chain != beforeChain {
 		t.Fatalf("a failed save was left in memory: open=%v done_by=%q chain=%d/%d", open, doneBy, chain, beforeChain)
@@ -794,7 +795,7 @@ func TestInboxGroupStateSaveFailureIsUndoneAndRetried(t *testing.T) {
 		t.Fatalf("InboxCollected: %v", err)
 	}
 	h.Service.inbox.mu.Lock()
-	open, doneBy = it.open(), it.DoneBy
+	open, doneBy = it.Open(), it.DoneBy
 	replies := len(inboxGroupStateSelfReplies(it))
 	h.Service.inbox.mu.Unlock()
 	if open || doneBy != connector.DoneReplied || replies != 1 {

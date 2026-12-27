@@ -74,7 +74,7 @@ func TestInboxTaskOwnerBotHandoffClearsStoredLinkOnly(t *testing.T) {
 		string(rawJSON(before)) != string(rawJSON(it.Agent)) {
 		t.Fatalf("correction: %d %+v; agent %+v", code, out, it.Agent)
 	}
-	if !it.open() || it.Handling.State != HandlingDone || it.Suggestion.Version != 3 ||
+	if !it.Open() || it.Handling.State != HandlingDone || it.Suggestion.Version != 3 ||
 		string(rawJSON(it.Handoffs)) != handoffs || string(rawJSON(it.Chain)) != chain ||
 		len(calls()) != 0 || len(h.f.notices()) != 0 {
 		t.Fatal("link correction changed handling or the handoff, called the model, or sent a message")
@@ -100,7 +100,7 @@ func TestInboxTaskOwnerBotHandoffStaleLinkDoesNotSignal(t *testing.T) {
 	if signal, ok := pendingInbox(s, todo.ID); ok {
 		t.Fatalf("the owner's request raised a third-party task signal: %+v", signal)
 	}
-	if it.Agent.signaled != 0 || it.Agent.signaledOf != "" || len(f.notices()) != 0 {
+	if count, last := it.Agent.Signaled(); count != 0 || last != "" || len(f.notices()) != 0 {
 		t.Fatal("the owner request was counted or announced as task activity")
 	}
 }

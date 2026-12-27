@@ -100,7 +100,7 @@ func TestInboxGroupPutEventDoesNotReopenMergedMember(t *testing.T) {
 	h, _ := groupHub(t, g, nil)
 	member := addMergedGroupMember(h)
 	survivor := h.Service.inbox.items["lark:F1:1051"]
-	survivor.done(time.Now().Add(-time.Minute), "user")
+	survivor.Done(time.Now().Add(-time.Minute), "user")
 	batch := groupBatch()
 	batch.Group.New = []string{"m1060"}
 	plan := &groupPlan{events: []plannedEvent{{existing: member.ID, messages: []string{"m1060"}}}}
@@ -113,7 +113,7 @@ func TestInboxGroupPutEventDoesNotReopenMergedMember(t *testing.T) {
 	if member.DoneAt != nil || slices.Contains(chainKinds(member), ChainReopened) {
 		t.Fatalf("merged member was reopened: %+v, chain %v", member, chainKinds(member))
 	}
-	if !survivor.open() || survivor.DoneBy != "" {
+	if !survivor.Open() || survivor.DoneBy != "" {
 		t.Fatalf("survivor did not take the member's activity: %+v", survivor)
 	}
 }

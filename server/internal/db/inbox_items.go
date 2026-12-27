@@ -15,7 +15,7 @@ import (
 const putInboxItemSQL = `INSERT INTO inbox_items (id, data, updated_at, done_at) VALUES ($1, $2, $3, $4)
 	ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = $3, done_at = $4`
 
-// PutInboxItem stores one inbox item (the manager's inbox, assistant/inbox.go, owns the JSON). data is stored as json,
+// PutInboxItem stores one inbox item (the manager's inbox, assistant/inbox/record, owns the JSON). data is stored as json,
 // the bytes as written (0471: every reader unmarshals them). NUL bytes and \u0000 / \U0000 escapes in JSON string
 // values are stripped before writing (preserving literal \\u0000 and normal fields) because Postgres computes the
 // source column from data and rejects U+0000 with SQLSTATE 22P05. Invalid JSON and NUL in object keys are still

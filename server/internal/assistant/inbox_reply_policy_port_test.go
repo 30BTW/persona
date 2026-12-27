@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -33,8 +34,8 @@ func checkReplyPolicyReleased(t *testing.T, it *InboxItem, lang i18n.Lang) {
 	if want == "" || want == "assistant-inbox_agent.reply_policy_blocked" {
 		t.Fatal("the reply-policy release reason is missing from the catalog")
 	}
-	if !it.open() || it.handled() || it.status() != it.Tier || it.Handling == nil || it.Handling.State != HandlingDone || it.Handling.Error != "" {
-		t.Fatalf("item was not returned to its tier: tier=%s status=%s handling=%+v", it.Tier, it.status(), it.Handling)
+	if !it.Open() || it.Handled() || it.Section() != it.Tier || it.Handling == nil || it.Handling.State != HandlingDone || it.Handling.Error != "" {
+		t.Fatalf("item was not returned to its tier: tier=%s status=%s handling=%+v", it.Tier, it.Section(), it.Handling)
 	}
 	if a := it.Agent; a == nil || a.State != AgentSkipped || a.SessionID != "" || a.Error != "" || len(a.Pending) != 0 || a.Wake || a.Back != "" || a.RetryAfter != nil {
 		t.Fatalf("released item kept queued work: %+v", a)
@@ -151,7 +152,7 @@ func replyPolicyTestSetPolicyRevision(v any, value string) {
 func replyPolicyTestClassify(it *InboxItem, category, route, revision string) {
 	replyPolicyTestSetCategory(it, category)
 	replyPolicyTestSetRoute(it, route)
-	replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
+	replyPolicyTestSetContentVersion(it, record.ReplyPolicyContentVersion(it))
 	replyPolicyTestSetPolicyRevision(it, revision)
 }
 func replyPolicyTestSetReviewed(v any, value bool) {

@@ -1467,7 +1467,7 @@ func thing(last string, at time.Time) connector.InboxThing {
 func openItems(h *inboxHub) []*InboxItem {
 	var out []*InboxItem
 	for _, it := range h.Service.inbox.items {
-		if it.open() {
+		if it.Open() {
 			out = append(out, it)
 		}
 	}

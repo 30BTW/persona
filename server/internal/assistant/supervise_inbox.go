@@ -92,10 +92,10 @@ func (s *Service) superviseInbox(ctx context.Context, items []*InboxItem, linked
 	todos, news := make([]string, len(items)), make([]superviseSignal, len(items))
 	for i, it := range items {
 		if a := it.Agent; a != nil {
-			was, wasOf := a.signaled, a.signaledOf
+			was, wasOf := a.Signaled()
 			todos[i] = a.TodoID
 			news[i], _ = inboxSignalOf(it, linked[it]) // a look: counted below, once its task's PR roles read
-			a.signaled, a.signaledOf = was, wasOf
+			a.SignalUpTo(was, wasOf)
 		}
 	}
 	b.mu.Unlock()
@@ -200,8 +200,10 @@ func (s *Service) inboxToAgent(ctx context.Context, g superviseSignal) {
 	t, ok := s.todoNow(g.Todo)
 	if foreign, unread := s.inboxForeignPRChecked(ctx, t, in.Item, s.inboxItemLinksNow(in.Item, in.URL, in.PRs...)); unread != nil {
 		b.mu.Lock() // its PR roles unread: neither sent nor told, and uncounted again, so the next pass takes it
-		if it := b.items[in.Item]; it != nil && it.Agent != nil && g.Key == it.ID+"@"+it.Agent.signaledOf {
-			it.Agent.signaled, it.Agent.signaledOf = max(it.Agent.signaled-in.Count, 0), ""
+		if it := b.items[in.Item]; it != nil && it.Agent != nil {
+			if count, last := it.Agent.Signaled(); g.Key == it.ID+"@"+last {
+				it.Agent.SignalUpTo(max(count-in.Count, 0), "")
+			}
 		}
 		b.mu.Unlock()
 		return
@@ -284,7 +286,7 @@ func (s *Service) acceptedFeedbackHolds(t Todo, in *prompts.SuperviseInbox) bool
 	b := &s.inbox
 	b.mu.Lock()
 	it := b.items[in.Item]
-	if it == nil || it.VisibilityExcluded || !it.open() || it.Agent == nil || it.Agent.TodoID != t.ID {
+	if it == nil || it.VisibilityExcluded || !it.Open() || it.Agent == nil || it.Agent.TodoID != t.ID {
 		b.mu.Unlock()
 		return false
 	}
@@ -418,14 +420,17 @@ func (s *Service) inboxSignalHolds(t Todo) bool {
 // signal it gave (receivedSince), and remembers that count. Under b.mu.
 func inboxSignalOf(it *InboxItem, linked bool) (superviseSignal, bool) {
 	a := it.Agent
-	if a == nil || a.TodoID == "" || it.VisibilityExcluded || !it.open() || it.externallyRouted() || it.Kind == KindBot || !inboxTaskLinkEligible(it) ||
-		a.SentOf != "" && a.SentOf == it.Last ||
-		a.signaledOf != "" && a.signaledOf == it.Last {
+	if a == nil {
 		return superviseSignal{}, false
 	}
-	n, seq := receivedSince(it, a.signaled, linked)
-	a.signaled = seq
-	a.signaledOf = it.Last
+	counted, last := a.Signaled()
+	if a.TodoID == "" || it.VisibilityExcluded || !it.Open() || it.ExternallyRouted() || it.Kind == KindBot || !inboxTaskLinkEligible(it) ||
+		a.SentOf != "" && a.SentOf == it.Last ||
+		last != "" && last == it.Last {
+		return superviseSignal{}, false
+	}
+	n, seq := receivedSince(it, counted, linked)
+	a.SignalUpTo(seq, it.Last)
 	prs, _ := inboxItemPRs(it)
 	return superviseSignal{Todo: a.TodoID, Kind: sigInbox, Key: it.ID + "@" + it.Last, Inbox: &prompts.SuperviseInbox{
 		Item: it.ID, Title: clip(oneLine(it.Title), 80), Sender: clip(oneLine(it.Sender), 40), Preview: clip(oneLine(it.Preview), 140),

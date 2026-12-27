@@ -1,4 +1,4 @@
-package assistant
+package record
 
 import (
 	"encoding/json"
@@ -17,45 +17,11 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The unified inbox (docs/assistant/inbox.md) is the manager's: Feishu messages, mail and the connectors' threads in one list,
-// one row per "thing" — the new messages in a chat, a mail thread — not per message and not per chat. The hub reads
-// the sources when a round is due and hands what it read over (InboxCollected); the inbox keeps the items in Postgres
-// (table inbox_items, only it reads and writes it) with their AI triage (inbox_triage.go) and whether the user has
-// dealt with them, answers the /api/v1/inbox… routes the hub relays, and tells the apps {"type":"inbox"} (through the
-// hub, assistantwire.EventInboxChanged) when the list changes.
-
 const (
-	inboxWindow   = 7 * 24 * time.Hour // older unread chats / mail are history, not inbox
-	inboxKeepDone = 3 * 24 * time.Hour // done items are the list's (for undo) this long, the newest inboxListDone of them
-	inboxForget   = 8 * 24 * time.Hour // and are held in memory (so old unread messages don't come back) this long
-	// inboxListDone: of those, a list carries the newest this many (inbox_list_done.go); Done pages the rest from the
-	// history.
-	inboxListDone = 200
-	// inboxKeepHistory: done items stay in the database this long, paged by GET /api/v1/inbox/done (inbox_history.go);
-	// inboxPurgeEvery is how often the rounds delete those past it.
-	inboxKeepHistory = 90 * 24 * time.Hour
-	inboxPurgeEvery  = time.Hour
-	inboxText        = 600 // characters of one message kept for triage
-)
-
-// Item kinds.
-const (
-	KindDM      = "dm"      // a person wrote to me
-	KindMention = "mention" // @me / @all in a group
-	KindGroup   = "group"   // new messages in a group I follow (not muted)
-	KindBot     = "bot"     // a bot or app chat
-	KindMail    = "mail"
-)
-
-// Triage tiers (inbox_triage.go).
-const (
+	KindMail   = "mail"
 	TierAction = "action" // "Needs you"
 	TierFYI    = "fyi"    // "FYI"
-	TierNoise  = "noise"  // "Noise"
 )
-
-// InboxTranslation is one translated field of an inbox item, in the wire's shape.
-type InboxTranslation = assistantwire.InboxTranslation
 
 type InboxItem struct {
 	ID           string                          `json:"id"`
@@ -80,24 +46,24 @@ type InboxItem struct {
 	Read         bool                            `json:"read,omitempty"` // read somewhere else (Feishu, another mail client)
 	DoneAt       *time.Time                      `json:"done_at,omitempty"`
 	DoneBy       string                          `json:"done_by,omitempty"` // user | dismissed | read | replied | superseded | aged_out
-	Lark         *InboxLark                      `json:"lark,omitempty"`
+	Lark         *assistantwire.InboxLark        `json:"lark,omitempty"`
 	// Conversation is where the item opens in a messaging source (docs/extensions/extension-messaging.md "9", #2138): listed
 	// only, from Lark; an app with the source opens it there, an older one uses Lark.
 	Conversation *wire.MessagingConversationRef `json:"conversation,omitempty"`
 	Mail         *InboxMail                     `json:"mail,omitempty"`
-	Doc          *InboxDoc                      `json:"doc,omitempty"` // a Feishu document's @me / comment (inbox_blocks.go)
+	Doc          *assistantwire.InboxDoc        `json:"doc,omitempty"` // a Feishu document's @me / comment (inbox_blocks.go)
 	// Translations by target language: new foreign mail, translated before it is opened (inbox_collect.go).
-	Translations map[string]*InboxTranslation `json:"translations,omitempty"`
-	Moment       *InboxMoment                 `json:"moment,omitempty"` // a Moments (company feed) post's comments / @me (inbox_blocks.go)
+	Translations map[string]*assistantwire.InboxTranslation `json:"translations,omitempty"`
+	Moment       *assistantwire.InboxMoment                 `json:"moment,omitempty"` // a Moments (company feed) post's comments / @me (inbox_blocks.go)
 	// Connector: a thread of a connector's (GitHub…), Source being its id (inbox_connectors.go).
-	Connector *InboxConnector `json:"connector,omitempty"`
+	Connector *assistantwire.InboxConnector `json:"connector,omitempty"`
 	// ExternalPath names the source object and its parents in lookup order.
 	ExternalPath []assistantwire.ExternalRef `json:"external_path,omitempty"`
 	// ExternalRouteOf is the Inbox version which belongs to scoped routing.
-	ExternalAsked     string               `json:"external_asked,omitempty"`
-	ExternalRouteOf   string               `json:"external_route_of,omitempty"`
-	ExternalReview    *InboxExternalReview `json:"external_review,omitempty"`
-	ExternalReviewGen uint64               `json:"external_review_gen,omitempty"`
+	ExternalAsked     string                             `json:"external_asked,omitempty"`
+	ExternalRouteOf   string                             `json:"external_route_of,omitempty"`
+	ExternalReview    *assistantwire.InboxExternalReview `json:"external_review,omitempty"`
+	ExternalReviewGen uint64                             `json:"external_review_gen,omitempty"`
 	externalMoves     []assistantwire.ExternalInboxEvent
 	externalChecking  bool
 	// lastText is the newest message's full text (InboxThing.LastText, cleaned) for that message's external Inbox event,
@@ -118,15 +84,15 @@ type InboxItem struct {
 	TriagedBy string `json:"triaged_by,omitempty"`
 	// Where names the chat or repository. TitleBy records who wrote the title and stays internal.
 	// Follow tracks the next step and check time. Now is the state key clients see (docs/assistant/inbox.md "Following up").
-	Where   string       `json:"where,omitempty"`
-	TitleBy string       `json:"title_by,omitempty"`
-	Follow  *InboxFollow `json:"follow,omitempty"`
-	Now     string       `json:"now,omitempty"`
+	Where   string                     `json:"where,omitempty"`
+	TitleBy string                     `json:"title_by,omitempty"`
+	Follow  *assistantwire.InboxFollow `json:"follow,omitempty"`
+	Now     string                     `json:"now,omitempty"`
 	// MergedFrom lists the rows merged into this one by hand (listed); MergedInto, on such a row, names this one and hides
 	// it (kept, not listed). PreMergeTier is the tier this row had before (inbox_merge.go, #6480).
-	MergedFrom   []InboxMergeRef `json:"merged_from,omitempty"`
-	MergedInto   string          `json:"merged_into,omitempty"`
-	PreMergeTier string          `json:"pre_merge_tier,omitempty"`
+	MergedFrom   []assistantwire.InboxMergeRef `json:"merged_from,omitempty"`
+	MergedInto   string                        `json:"merged_into,omitempty"`
+	PreMergeTier string                        `json:"pre_merge_tier,omitempty"`
 	// PreMergeTitle and PreMergeTitleBy are the title this row had before the model wrote one for the merged row
 	// (MergeTitle), so Undo puts it back (inbox_merge_title.go, #7229). Kept, not listed.
 	PreMergeTitle   string `json:"pre_merge_title,omitempty"`
@@ -143,22 +109,22 @@ type InboxItem struct {
 	// The event's part (inbox_events.go, inbox_handling.go): its section (listed only), urgent (someone waits, a
 	// deadline is near), the manager's recap, the processing conversation, the one current suggestion, the handling chain
 	// and the items related to it across atoms.
-	Status             string                    `json:"status,omitempty"`
-	Urgent             bool                      `json:"urgent,omitempty"`
-	Mentioned          bool                      `json:"mentioned,omitempty"`
-	Recap              string                    `json:"recap,omitempty"`
-	Handling           *InboxHandling            `json:"handling,omitempty"`
-	Suggestion         *InboxSuggestion          `json:"suggestion,omitempty"`
-	SuggestionAttempts []*InboxSuggestionAttempt `json:"suggestion_attempts,omitempty"`
-	Chain              []InboxChainEntry         `json:"chain,omitempty"`
+	Status             string                       `json:"status,omitempty"`
+	Urgent             bool                         `json:"urgent,omitempty"`
+	Mentioned          bool                         `json:"mentioned,omitempty"`
+	Recap              string                       `json:"recap,omitempty"`
+	Handling           *assistantwire.InboxHandling `json:"handling,omitempty"`
+	Suggestion         *InboxSuggestion             `json:"suggestion,omitempty"`
+	SuggestionAttempts []*InboxSuggestionAttempt    `json:"suggestion_attempts,omitempty"`
+	Chain              []InboxChainEntry            `json:"chain,omitempty"`
 	// ChainCount is set only in a list asked with chain=last (inbox_list_memo.go, #4742): a done item's chain is then
 	// its newest entry alone, and this is how many it has. GET /api/v1/inbox/{id} has them all.
 	ChainCount int            `json:"chain_count,omitempty"`
 	Related    []InboxRelated `json:"related,omitempty"`
 	// Handoffs are the latest conversations the event was handed to (inbox_handoff.go), oldest first.
-	Handoffs []InboxHandoff `json:"handoffs,omitempty"`
+	Handoffs []assistantwire.InboxHandoff `json:"handoffs,omitempty"`
 	// InboxItemOffers are can_reply and can_draft, what the item offers now (inbox_offers.go, #19151): listed only,
-	// written by listed() from the item alone, so its kept list bytes stay right.
+	// written by Listed from the item alone, so its kept list bytes stay right.
 	assistantwire.InboxItemOffers
 	// Filled only on response copies. The stored item owns the inputs, not today's links.
 	assistantwire.InboxItemProjection
@@ -183,7 +149,7 @@ type InboxItem struct {
 	VisibilityExcluded bool `json:"visibility_excluded,omitempty"`
 	// VisibilityContentRefs follows retained contributor text through merge and Undo, when MergedFrom no longer names it.
 	// It is persisted authorization state and is never listed.
-	VisibilityContentRefs []InboxMergeRef `json:"visibility_content_refs,omitempty"`
+	VisibilityContentRefs []assistantwire.InboxMergeRef `json:"visibility_content_refs,omitempty"`
 	// Reply policy classification is server-owned. Models supply a category candidate; only the configured route
 	// decides whether an owner draft may exist. The content and revision stamps make older drafts fail closed.
 	ReplyCategory     string `json:"reply_category,omitempty"`
@@ -216,7 +182,7 @@ type InboxItem struct {
 	// by hand, the same evidence never files it again.
 	SettledOf string `json:"settled_of,omitempty"`
 	// TaskEventMarks deduplicates terminal task event wakes/due-surfaces per task_id (bounded FIFO). Not listed.
-	TaskEventMarks []inboxTaskEventMark `json:"task_event_marks,omitempty"`
+	TaskEventMarks []InboxTaskEventMark `json:"task_event_marks,omitempty"`
 	// RepliedOf is Last when a connector's state report recorded the owner's reply in the source (inbox_group_state.go).
 	// The report repeats until new messages come, and the self_replied entry that says so can fall out of the newest
 	// chainMax kept: this is what keeps the same report from counting as another reply (#8424).
@@ -231,61 +197,50 @@ type InboxItem struct {
 	ArrivedAt time.Time `json:"arrived_at,omitzero"`
 	// Meta is an event's meta as its connector wrote it (which messages are in it…): kept and handed back as it is,
 	// never read here. Group is the event's conversation (inbox_group.go).
-	Meta  json.RawMessage `json:"meta,omitempty"`
-	Group *InboxGroup     `json:"group,omitempty"`
+	Meta  json.RawMessage           `json:"meta,omitempty"`
+	Group *assistantwire.InboxGroup `json:"group,omitempty"`
 	// ChainSeq numbers the chain's entries; SuggestSeq is the last suggestion's version (a new one is the next).
 	ChainSeq   int `json:"chain_seq,omitempty"`
 	SuggestSeq int `json:"suggest_seq,omitempty"`
 	// ReplyApproval is the overdue reminder's receipt, not another owner request.
-	ReplyApproval *inboxReplyApproval `json:"reply_approval,omitempty"`
+	ReplyApproval *InboxReplyApproval `json:"reply_approval,omitempty"`
 	// ReplyPolicy is the latest server-side reply-policy classification for this item (inbox_reply_policy.go).
 	// Persisted, never listed.
 	ReplyPolicy *InboxReplyPolicySnapshot `json:"reply_policy,omitempty"`
 	// MailBodyTruncated says whether readMailBody clipped the newest mail's text when it wrote Context: true clipped,
 	// false whole, nil not known (a row stored before the flag, or a mail whose text was not read). It distinguishes
 	// a clipped body from formatted headers for the reply policy. Persisted; the list leaves it out, and the item's
-	// own page carries what shownMailBodyTruncated makes of it, beside the context it describes.
+	// own page carries what ShownMailBodyTruncated makes of it, beside the context it describes.
 	MailBodyTruncated *bool `json:"mail_body_truncated,omitempty"`
 }
 
-type inboxTaskEventMark struct {
+type InboxTaskEventMark struct {
 	TaskID assistantwire.TaskID `json:"task_id"`
 	Key    string               `json:"key"`
 	WakeAt *time.Time           `json:"wake_at,omitempty"`
 }
 
-type InboxLark = assistantwire.InboxLark
-
-// Values of InboxLark.ThreadKind.
-const (
-	LarkThreadTopic  = "topic"
-	LarkThreadThread = "thread"
-)
-
-// MailAddress is a mail's sender or recipient.
-type MailAddress = assistantwire.MailAddress
-
 type InboxMail struct {
-	AccountID  string      `json:"account_id"`
-	Mailbox    string      `json:"mailbox"`
-	Generation uint32      `json:"generation,omitempty"` // follows known UIDVALIDITY changes in this mailbox
-	UIDs       []uint32    `json:"uids"`                 // oldest first
-	MessageID  string      `json:"message_id"`
-	From       MailAddress `json:"from"`
-	Direct     bool        `json:"direct,omitempty"` // to me, not cc / a list
-	Thread     string      `json:"thread"`           // normalized subject: replies join the same item
+	AccountID  string                    `json:"account_id"`
+	Mailbox    string                    `json:"mailbox"`
+	Generation uint32                    `json:"generation,omitempty"` // follows known UIDVALIDITY changes in this mailbox
+	UIDs       []uint32                  `json:"uids"`                 // oldest first
+	MessageID  string                    `json:"message_id"`
+	From       assistantwire.MailAddress `json:"from"`
+	Direct     bool                      `json:"direct,omitempty"` // to me, not cc / a list
+	Thread     string                    `json:"thread"`           // normalized subject: replies join the same item
 }
 
-// open: not filed, and not a member of a merged row (inbox_merge.go): a member is hidden and its survivor stands for it.
-func (it *InboxItem) open() bool { return it.DoneAt == nil && it.MergedInto == "" }
+// Open: not filed, and not a member of a merged row (inbox_merge.go): a member is hidden and its survivor stands for it.
+func (it *InboxItem) Open() bool { return it.DoneAt == nil && it.MergedInto == "" }
 
-// tiered: the item has a tier for what it holds now, the model's (TriagedAt) or, while the model fails on it, the
+// Tiered: the item has a tier for what it holds now, the model's (TriagedAt) or, while the model fails on it, the
 // rules' (RuleOf).
-func (it *InboxItem) tiered() bool { return it.TriagedAt == it.Last || it.RuleOf == it.Last }
+func (it *InboxItem) Tiered() bool { return it.TriagedAt == it.Last || it.RuleOf == it.Last }
 
-// conversationOf is where a chat item opens in its messaging source: the source is the connector's id ("lark", the
+// ConversationOf is where a chat item opens in its messaging source: the source is the connector's id ("lark", the
 // Lark extension's source of the same id), the account the one the apps would pass as ol_account.
-func conversationOf(it *InboxItem) *wire.MessagingConversationRef {
+func ConversationOf(it *InboxItem) *wire.MessagingConversationRef {
 	if it.Lark == nil || it.Lark.FeedID == "" || it.Source == "" {
 		return nil
 	}
@@ -297,11 +252,11 @@ func conversationOf(it *InboxItem) *wire.MessagingConversationRef {
 	return ref
 }
 
-// shownMailBodyTruncated is mail_body_truncated as GET /api/v1/inbox/{id} carries it beside the context: whether the
+// ShownMailBodyTruncated is mail_body_truncated as GET /api/v1/inbox/{id} carries it beside the context: whether the
 // stored text is a clipped copy of the newest mail (true), all of it (false), or not known (nil). The stored flag
 // answers only for the text readMailBody wrote: while a newer mail's body is still unread the context is the
 // mailbox's snippet, and a merged row's context also holds its members' text, so "whole" is not claimed for those.
-func (it *InboxItem) shownMailBodyTruncated() *bool {
+func (it *InboxItem) ShownMailBodyTruncated() *bool {
 	if it.Mail == nil || it.MailBodyTruncated == nil || it.BodyOf != it.Last {
 		return nil
 	}
@@ -312,33 +267,24 @@ func (it *InboxItem) shownMailBodyTruncated() *bool {
 	return &clipped
 }
 
-// shown is the item as its own page shows it: the listed item with its context and, for a mail, whether that text
-// was clipped. Nothing else listed() leaves out comes back.
-func (it *InboxItem) shown() InboxItem {
-	c := it.listed()
-	c.Context, c.MailBodyTruncated = it.Context, it.shownMailBodyTruncated()
+// Shown is the item as its own page shows it: the listed item with its context and, for a mail, whether that text
+// was clipped. Nothing else Listed leaves out comes back.
+func (it *InboxItem) Shown() InboxItem {
+	c := it.Listed()
+	c.Context, c.MailBodyTruncated = it.Context, it.ShownMailBodyTruncated()
 	return c
 }
 
-// sourceCopy is a read-only deep copy of it for a reply or sender check to read while collection mutates the live item.
+// SourceCopy is a read-only deep copy of it for a reply or sender check to read while collection mutates the live item.
 // Under b.mu.
-func (it *InboxItem) sourceCopy() InboxItem {
+func (it *InboxItem) SourceCopy() InboxItem {
 	return inboxread.Clone(*it)
 }
 
-// ownCopy is a copy of *p of its own; nil for nil.
-func ownCopy[T any](p *T) *T {
-	if p == nil {
-		return nil
-	}
-	c := *p
-	return &c
-}
-
-// listed is the item as the list shows it (no context), returned as an independent read-only clone via inboxread.Clone.
-func (it *InboxItem) listed() InboxItem {
+// Listed is the item as the list shows it (no context), returned as an independent read-only clone via inboxread.Clone.
+func (it *InboxItem) Listed() InboxItem {
 	c := *it
-	c.SuggestionAttempts = listedSuggestionAttempts(it.SuggestionAttempts)
+	c.SuggestionAttempts = ListedSuggestionAttempts(it.SuggestionAttempts)
 	c.Context, c.Last, c.TriagedAt, c.BodyOf, c.JudgedAt, c.Rules, c.ArrivedOf, c.FolderOf = "", "", "", "", "", "", "", ""
 	c.LastAlias = ""
 	c.TriageRev, c.SettledOf, c.TaskEventMarks, c.RuleOf, c.RepliedOf = 0, "", nil, "", ""
@@ -353,41 +299,41 @@ func (it *InboxItem) listed() InboxItem {
 	c.ReplyApproval, c.ReplyPolicy = nil, nil
 	c.ReplyContentSources, c.ReplyContextTruncated, c.MailBodyTruncated = nil, false, nil
 	c.ReplyInstruction, c.RejectedReplyDraft, c.RejectedReplyDrafts, c.HandedDrafts, c.HandedCards = nil, "", nil, nil, nil
-	c.Status = it.status()
+	c.Status = it.Section()
 	c.Mentioned = inboxcontext.ItemMentioned(it.Kind, it.Lark, it.Doc, it.Moment)
-	c.Now, c.TitleBy = it.nowKey(), ""
-	if it.DoneBy == "replied" && it.DoneAt != nil && it.hasChainEventAt(ChainSelfReplied, *it.DoneAt) {
+	c.Now, c.TitleBy = it.NowKey(), ""
+	if it.DoneBy == "replied" && it.DoneAt != nil && it.HasChainEventAt(ChainSelfReplied, *it.DoneAt) {
 		// Older clients treat "replied" as a sent receipt for every draft on the item.
-		c.done(*it.DoneAt, "source_replied")
+		c.Done(*it.DoneAt, "source_replied")
 	}
 	c.PreMergeTitle, c.PreMergeTitleBy, c.MergeTitle = "", "", ""
-	c.Chain, c.Preview = listedChain(it), it.sourcePreview()
+	c.Chain, c.Preview = ListedChain(it), it.SourcePreview()
 	c.Handoffs = inboxreconcile.ListedHandoffs(it.Handoffs)
-	if g := currentSuggestion(it); g != nil {
+	if g := CurrentSuggestion(it); g != nil {
 		g := *g
-		g.TargetStale = !g.Handback && it.Mail == nil && g.MailTarget == nil && replySuggestionTargetChanged(it, &g)
+		g.TargetStale = !g.Handback && it.Mail == nil && g.MailTarget == nil && ReplySuggestionTargetChanged(it, &g)
 		g.Cwd = ""
 		g.MailTarget = nil // the reply's internal conflict check, not a client's target to choose
 		g.Owner, g.SourceOf, g.ReplyInstruction, g.ToneCard, g.DraftSeq, g.DraftSeqKnown = nil, "", "", proto.ToneCardRef{}, 0, false
 		g.OnDemand, g.ReplyPublicationPending, g.ReplyPublicationFailed, g.ComposeAnnotated = false, false, false, false
 		g.ReplyPolicy, g.TelemetryLintReport = nil, nil
-		g.InboxSuggestionOffers = suggestionOffers(&g)
+		g.InboxSuggestionOffers = SuggestionOffers(&g)
 		c.Suggestion = &g
 		if c.Handling == nil && g.Conversation == nil && it.Agent != nil { // an old draft: its conversation is done with this round
-			c.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingDone, MachineID: it.Agent.MachineID, SessionID: it.Agent.SessionID}
+			c.Handling = &assistantwire.InboxHandling{Owner: HandlingOwner, State: HandlingDone, MachineID: it.Agent.MachineID, SessionID: it.Agent.SessionID}
 		}
 	}
-	c.Mutes = mutesOf(it)
-	c.InboxItemOffers = itemOffers(it)
-	c.Version = inboxVersion(it)
-	c.Conversation = conversationOf(it)
+	c.Mutes = MutesOf(it)
+	c.InboxItemOffers = ItemOffers(it)
+	c.Version = VersionOf(it)
+	c.Conversation = ConversationOf(it)
 	if it.Source == "lark" && it.Lark != nil {
 		c.AvatarURL = extwire.LarkAvatarURL(it.Avatar, it.Lark.AccountID)
 	}
 	if it.Agent != nil {
 		a := *it.Agent
 		a.TaskMatchOf, a.TaskMatchHigh = "", false
-		if g := currentSuggestion(it); g != nil && suggestionAttempt(it, g.Version) != nil {
+		if g := CurrentSuggestion(it); g != nil && SuggestionAttempt(it, g.Version) != nil {
 			// Old clients send the unversioned draft through /reply. Once a version has a confirmed attempt,
 			// only its versioned retry can preserve the frozen payload and original send identity.
 			a.Draft, a.Note, a.Changes = "", "", nil
@@ -409,10 +355,10 @@ func (it *InboxItem) listed() InboxItem {
 		c.TodoForward = &tf
 	}
 	if len(it.Translations) > 0 { // the list shows subject and preview; the body is fetched when the mail opens
-		c.Translations = map[string]*InboxTranslation{}
+		c.Translations = map[string]*assistantwire.InboxTranslation{}
 		for k, t := range it.Translations {
 			if t != nil && t.Of == it.Last {
-				c.Translations[k] = &InboxTranslation{Subject: t.Subject, Preview: t.Preview, Clipped: t.Clipped}
+				c.Translations[k] = &assistantwire.InboxTranslation{Subject: t.Subject, Preview: t.Preview, Clipped: t.Clipped}
 			}
 		}
 	}
@@ -426,34 +372,31 @@ func (it *InboxItem) listed() InboxItem {
 	return inboxread.Clone(c)
 }
 
-// Listed is the item as GET /api/v1/inbox lists it (the hub's wire fixtures are made from it).
-func (it InboxItem) Listed() InboxItem { return it.listed() }
-
-// arrived stamps when the item came to hold what it holds (ArrivedAt), the first time it is listed or saved so. Under
+// Arrived stamps when the item came to hold what it holds (ArrivedAt), the first time it is listed or saved so. Under
 // b.mu.
-func (it *InboxItem) arrived(now time.Time) {
+func (it *InboxItem) Arrived(now time.Time) {
 	if it.ArrivedOf != it.Last || it.ArrivedAt.IsZero() {
 		it.ArrivedOf, it.ArrivedAt = it.Last, now
 	}
 }
 
-// arrivedAfter: the item took what it holds after asOf (or has not been stamped yet: it is coming in now). Under b.mu.
-func (it *InboxItem) arrivedAfter(asOf time.Time) bool {
+// ArrivedAfter: the item took what it holds after asOf (or has not been stamped yet: it is coming in now). Under b.mu.
+func (it *InboxItem) ArrivedAfter(asOf time.Time) bool {
 	return it.ArrivedOf != it.Last || it.ArrivedAt.After(asOf)
 }
 
-func (it *InboxItem) done(at time.Time, by string) {
+func (it *InboxItem) Done(at time.Time, by string) {
 	if it.DoneAt == nil {
-		it.invalidateExternalReview()
+		it.InvalidateExternalReview()
 	}
 	t := at
 	it.DoneAt, it.DoneBy = &t, by
 }
 
-func (it *InboxItem) reopen() {
+func (it *InboxItem) Reopen() {
 	if it.DoneAt != nil {
-		it.invalidateExternalReview()
-		it.retireTurn(true)
+		it.InvalidateExternalReview()
+		it.RetireTurn(true)
 	}
 	it.DoneAt, it.DoneBy = nil, ""
 }
@@ -465,14 +408,14 @@ func (it *InboxItem) reopen() {
 // and the hub's module flags are still applied when the user acts (POST …/draft re-checks the policy; a client hides a
 // mail's reply while the hub's mail module is off, as for every mail surface).
 
-// itemOffers are what listed() writes as the item's can_reply and can_draft.
-func itemOffers(it *InboxItem) assistantwire.InboxItemOffers {
+// ItemOffers are what Listed writes as the item's can_reply and can_draft.
+func ItemOffers(it *InboxItem) assistantwire.InboxItemOffers {
 	var r inboxofferadapt.Reply
 	// The order the reply route tries (replyInboxDoFull): a connector's thread, the extension that took Lark over, mail.
 	switch {
 	case it.Connector != nil:
 		r.Connector(it.Connector.CanReply)
-	case migratedThread(it) != "":
+	case MigratedThread(it) != "":
 		r.Thread()
 	case it.Mail != nil:
 		r.Mail()
@@ -480,36 +423,36 @@ func itemOffers(it *InboxItem) assistantwire.InboxItemOffers {
 	if it.DoneAt != nil {
 		r.Done()
 	}
-	if g := currentSuggestion(it); g != nil {
+	if g := CurrentSuggestion(it); g != nil {
 		r.Suggestion(g.Kind, g.Handback)
 	}
 	if it.VisibilityExcluded {
 		r.Quarantined()
 	}
-	if route := listedReplyRoute(it); route != "" {
+	if route := ListedReplyRoute(it); route != "" {
 		r.Policy(route)
 	}
 	return r.Offers()
 }
 
-// listedReplyRoute is the reply policy's route for exactly what the item holds now: the compiled snapshot's, else the
+// ListedReplyRoute is the reply policy's route for exactly what the item holds now: the compiled snapshot's, else the
 // legacy classification's, and "" when neither was made for its current content (new messages since, or never
 // classified: the draft route classifies it then).
-func listedReplyRoute(it *InboxItem) string {
+func ListedReplyRoute(it *InboxItem) string {
 	if snap := it.ReplyPolicy; snap != nil && snap.Route != "" {
-		if snap.ContentVersion == replyPolicyContentVersion(it) {
+		if snap.ContentVersion == ReplyPolicyContentVersion(it) {
 			return snap.Route
 		}
 		return ""
 	}
-	if it.ReplyMode != "" && it.ReplyClassifiedOf == replyPolicyContentVersion(it) {
+	if it.ReplyMode != "" && it.ReplyClassifiedOf == ReplyPolicyContentVersion(it) {
 		return it.ReplyMode
 	}
 	return ""
 }
 
-// suggestionOffers are what listed() writes as the suggestion's actions.
-func suggestionOffers(g *InboxSuggestion) assistantwire.InboxSuggestionOffers {
+// SuggestionOffers are what Listed writes as the suggestion's actions.
+func SuggestionOffers(g *InboxSuggestion) assistantwire.InboxSuggestionOffers {
 	if g.TargetStale {
 		return assistantwire.InboxSuggestionOffers{Actions: []assistantwire.InboxSuggestionAction{assistantwire.InboxSuggestionActionReject}}
 	}

@@ -152,7 +152,7 @@ func (h externalDispatch) Gate(ctx context.Context, work w.ExternalInboxWork, cf
 	if !slices.Equal(it.ExternalPath, work.Path) || b.mutedBy(it) != nil {
 		return TierNoise, nil
 	}
-	if !it.open() {
+	if !it.Open() {
 		if work.EntityState.IsTerminal() {
 			return taskapp.TerminalWatchOnly, nil
 		}
@@ -167,7 +167,7 @@ func (h externalDispatch) Gate(ctx context.Context, work w.ExternalInboxWork, cf
 	if it.Last == work.Cursor && it.Urgent {
 		return taskapp.ImmediateAction, nil
 	}
-	if it.Last == work.Cursor && it.ownerOK() {
+	if it.Last == work.Cursor && it.OwnerOK() {
 		return TierAction, nil
 	}
 	// A configured noise/FYI policy holds even before the worker's model pass.

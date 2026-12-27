@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
@@ -230,7 +231,7 @@ func (s *Service) groupEventsWithVisibility(connectorID, thread, query string, v
 		}, newerItem)
 	out := make([]groupEvent, 0, len(selected))
 	for _, it := range selected {
-		out = append(out, groupEvent{ID: it.ID, Title: it.Title, Summary: it.Summary, Tier: it.Tier, Version: inboxVersion(it), Done: it.DoneAt != nil, Meta: it.Meta})
+		out = append(out, groupEvent{ID: it.ID, Title: it.Title, Summary: it.Summary, Tier: it.Tier, Version: record.VersionOf(it), Done: it.DoneAt != nil, Meta: it.Meta})
 	}
 	return out
 }
@@ -594,7 +595,7 @@ func (s *Service) appendEvent(ctx context.Context, source string, a connector.Gr
 func keepsWords(it *InboxItem) bool {
 	a := it.Agent
 	return it.TitleBy == TitleByUser || it.TitleBy == TitleByMerged || it.TitleBy == TitleByAssistant &&
-		(it.handlesNewMessages() || a != nil && a.SessionID != "" && a.Of == it.Last)
+		(it.HandlesNewMessages() || a != nil && a.SessionID != "" && a.Of == it.Last)
 }
 
 // putEvent keeps an event the connector wrote (or the hub composed), under the item's id: the model's title, summary
@@ -614,7 +615,7 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 	if it == nil {
 		it = e.unpublished[thing.ID]
 	}
-	if it != nil && it.holdsLast(thing.Last) {
+	if it != nil && it.HoldsLast(thing.Last) {
 		return nil
 	}
 	wasDone := it != nil && it.DoneAt != nil
@@ -662,17 +663,17 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 	// its own most recent message as the receipt's source identity.
 	b.noteReceived(it, prev, nil, e.messages[max(0, len(e.messages)-1):]...)
 	if reopened {
-		it.retireTurn(false)
+		it.RetireTurn(false)
 		it.DoneAt, it.DoneBy = nil, ""
 		b.chainAdd(it, InboxChainEntry{Kind: ChainReopened, Via: it.Source,
 			Text: i18n.T(b.userLang(), "assistant-inbox_chain.reopened")})
 	}
 	tierBefore := it.Tier
-	owned := it.handlesNewMessages()
+	owned := it.HandlesNewMessages()
 	fallbackFloorRaised := false
 	raiseFallbackFloor := func() {
 		if floor, raised := inboxreconcile.ComputeFallbackFloorTier(tier, TierNoise, eventRuleTier(thing),
-			owned, it.handled(), e.dmJoined, e.dmAssigned, e.ruleFloorDefault, e.ruleFloor,
+			owned, it.Handled(), e.dmJoined, e.dmAssigned, e.ruleFloorDefault, e.ruleFloor,
 			func() string { return b.fallbackEventTier(thing, it) }, higherTier); raised {
 			it.Tier, it.Reason, it.ResponseTier = floor, b.byRules(), ""
 			fallbackFloorRaised = true
@@ -728,7 +729,7 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 		it.TriageRev = inboxTriageRev
 	}
 	policyChanged := false
-	if !keepDone && !owned && (byModel || !it.handled()) {
+	if !keepDone && !owned && (byModel || !it.Handled()) {
 		policyChanged = b.applyPolicyTier(it)
 	}
 	it.TriagedAt, it.RuleOf = it.Last, ""
@@ -736,7 +737,7 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 	case fallbackFloorRaised && !policyChanged && higherTier(tierBefore, it.Tier) != tierBefore:
 		// Only an actual final rise from this batch's fallback rule floor bypasses noteTriaged's same-text dedup: a
 		// conversation may since have concluded at a lower tier, making this a new decision despite the earlier text.
-		b.chainAdd(it, triagedEntry(b.userLang(), it))
+		b.chainAdd(it, record.TriagedEntry(b.userLang(), it))
 	case !keepDone && (tierBefore != it.Tier || prev.last == ""):
 		b.noteTriaged(it)
 	}
@@ -749,22 +750,22 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 		// A close note belongs to the filing that just ended, not to the conversation's new turn.
 		it.Agent.Pending = slices.DeleteFunc(it.Agent.Pending, func(n inboxNote) bool { return n.Name == prompts.NoteClosed })
 		if inboxreconcile.ShouldReopenIntoLooking(e.twinDisabled, b.policyTwin(it) == TwinNever, it.Source, it.Kind,
-			it.Agent.SessionID, it.Context, it.externallyRouted(), it.VisibilityExcluded, it.Agent.Of, it.Last) {
+			it.Agent.SessionID, it.Context, it.ExternallyRouted(), it.VisibilityExcluded, it.Agent.Of, it.Last) {
 			it.Agent.StartedAt, it.Agent.Back = nil, ""
 			b.setHandling(it, HandlingLooking, "", now)
 		}
 	}
-	if m != nil && it.open() {
+	if m != nil && it.Open() {
 		b.fileMuted(it, now, m.Name)
 	}
-	if byModel && e.settled != "" && !keepDone && it.open() && it.Tier != TierAction && !owned && currentSuggestion(it) == nil {
+	if byModel && e.settled != "" && !keepDone && it.Open() && it.Tier != TierAction && !owned && record.CurrentSuggestion(it) == nil {
 		b.settleItem(it, e.settled, clip(oneLine(e.reason), 30), "", "", now)
 	}
-	it.GroupSummaryPending = !byModel && prev.last != "" && it.open() && !it.handlesNewMessages() && it.Context != ""
+	it.GroupSummaryPending = !byModel && prev.last != "" && it.Open() && !it.HandlesNewMessages() && it.Context != ""
 	if it.GroupSummaryPending {
 		it.TriagedAt, it.TriageRev, it.RuleOf = triagedAt, triageRev, it.Last
 	}
-	if e.unpublished != nil && it.externalChecking && !it.Urgent && b.items[it.ID] == nil {
+	if e.unpublished != nil && it.CheckingRoute() && !it.Urgent && b.items[it.ID] == nil {
 		e.unpublished[it.ID] = it
 	} else {
 		b.publishItem(it.ID, it)
@@ -811,7 +812,7 @@ func (b *inboxBook) foldNoise(connectorID, thread string, plan *groupPlan) {
 	openID := ""
 	var open *InboxItem
 	for _, it := range b.items {
-		if it.Group != nil && it.Group.Connector == connectorID && it.Group.Thread == thread && it.open() && it.Tier == TierNoise &&
+		if it.Group != nil && it.Group.Connector == connectorID && it.Group.Thread == thread && it.Open() && it.Tier == TierNoise &&
 			(open == nil || newerItem(it, open)) {
 			open, openID = it, it.ID
 		}
@@ -824,7 +825,7 @@ func (b *inboxBook) foldNoise(connectorID, thread string, plan *groupPlan) {
 		func(e *plannedEvent) (string, bool) {
 			if e.existing != "" {
 				if it := b.items[e.existing]; it != nil {
-					if e.dmJoined || !it.open() || e.settled != "" {
+					if e.dmJoined || !it.Open() || e.settled != "" {
 						return "", true
 					}
 					return it.Tier, false

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -47,7 +48,7 @@ func TestInboxReplyPolicyOldTurnCannotPublishAfterNewContentClassificationLegacy
 	if !errors.Is(suggestErr, errStaleInboxTurn) {
 		t.Fatalf("old processing turn error = %v, want stale after new content was classified", suggestErr)
 	}
-	if g := currentSuggestion(it); g != nil {
+	if g := record.CurrentSuggestion(it); g != nil {
 		t.Fatalf("old processing turn published against the new target/classification: %+v", g)
 	}
 }
@@ -57,7 +58,7 @@ func TestInboxReplyPolicyInstructedReplacementClassifiesGeneratedTextLegacySchem
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = legacyReplyPolicyTestConfig() })
 	it.Context = "Synthetic original conversation before an instructed replacement"
 	it.ReplyCategory, it.ReplyMode = "ordinary_coordination", "owner_draft"
-	it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
+	it.ReplyClassifiedOf, it.ReplyPolicyRev = record.ReplyPolicyContentVersion(it), "test-v1"
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"Original ordinary draft"}`); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +72,7 @@ func TestInboxReplyPolicyInstructedReplacementClassifiesGeneratedTextLegacySchem
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"`+generated+`"}`); !errors.Is(err, errReplyPolicyDenied) {
 		t.Fatalf("restricted instructed replacement error = %v, want generated-text policy denial", err)
 	}
-	if g := currentSuggestion(it); g != nil {
+	if g := record.CurrentSuggestion(it); g != nil {
 		t.Fatalf("restricted instructed replacement was published with the old item classification: %+v", g)
 	}
 	got := calls()
@@ -183,7 +184,7 @@ func TestInboxReplyPolicyOldTurnCannotPublishAfterNewContentClassification(t *te
 	h.Service.inbox.passHook = func() {
 		h.Service.inbox.passHook = nil
 		h.Service.gateReplyPolicyQueue(context.Background(), compileReplyPolicy(replyPolicyTestConfig()), time.Time{})
-		if replyPolicyTestContentVersion(it) != replyPolicyContentVersion(it) {
+		if replyPolicyTestContentVersion(it) != record.ReplyPolicyContentVersion(it) {
 			t.Errorf("test did not reach the post-classification / pre-delivery window: %+v", it)
 			return
 		}
@@ -194,7 +195,7 @@ func TestInboxReplyPolicyOldTurnCannotPublishAfterNewContentClassification(t *te
 	if !errors.Is(suggestErr, errStaleInboxTurn) {
 		t.Fatalf("old processing turn error = %v, want stale after new content was classified", suggestErr)
 	}
-	if g := currentSuggestion(it); g != nil {
+	if g := record.CurrentSuggestion(it); g != nil {
 		t.Fatalf("old processing turn published against the new target/classification: %+v", g)
 	}
 }
@@ -217,7 +218,7 @@ func TestInboxReplyPolicyInstructedReplacementClassifiesGeneratedText(t *testing
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"`+generated+`"}`); !replyPolicyDenied(err) {
 		t.Fatalf("restricted instructed replacement error = %v, want generated-text policy denial", err)
 	}
-	if g := currentSuggestion(it); g != nil {
+	if g := record.CurrentSuggestion(it); g != nil {
 		t.Fatalf("restricted instructed replacement was published with the old item classification: %+v", g)
 	}
 	got := calls()

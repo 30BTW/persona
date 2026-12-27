@@ -334,7 +334,7 @@ func TestExternalInboxDigestNewWorkAndChatter(t *testing.T) {
 			ask = it
 		}
 	}
-	if ask == nil || ask.nowKey() != NowConfirmTodo {
+	if ask == nil || ask.NowKey() != NowConfirmTodo {
 		f.Service.inbox.mu.Unlock()
 		t.Fatal("new work did not produce an Inbox confirmation")
 	}
@@ -436,7 +436,7 @@ func TestCommandFilterControlsFirstExternalCapture(t *testing.T) {
 	} {
 		thing := connector.InboxThing{Kind: "command", Thread: tc.name, Last: tc.name, At: now, Done: tc.done, Tier: tc.tier, Why: "Checked"}
 		got := b.applyConnector("command", "Updates", []connector.InboxThing{thing}, now)
-		if len(got) != 1 || got[0].open() != tc.wantOpen || (len(got[0].externalMoves) > 0) != tc.wantEvent || got[0].Reason != "Checked" {
+		if len(got) != 1 || got[0].Open() != tc.wantOpen || (len(got[0].CapturedMoves()) > 0) != tc.wantEvent || got[0].Reason != "Checked" {
 			t.Fatalf("%s: unexpected first capture: %+v", tc.name, got)
 		}
 	}
@@ -476,8 +476,8 @@ func TestExternalSupervisorFirstScreening(t *testing.T) {
 			read := func() InboxItem { s.inbox.mu.Lock(); defer s.inbox.mu.Unlock(); return *s.inbox.items[id] }
 			s.releaseInboxAgents(t.Context()) // Disabling the Inbox twin must not release a supervisor's review.
 			it := read()
-			if it.status() != want || it.ExternalReview == nil || it.ExternalReview.SessionID != "" || it.Tier == TierAction && it.Reason == "" {
-				t.Fatalf("policy=%q before dispatch: status=%s review=%+v reason=%q", newItemPolicy, it.status(), it.ExternalReview, it.Reason)
+			if it.Section() != want || it.ExternalReview == nil || it.ExternalReview.SessionID != "" || it.Tier == TierAction && it.Reason == "" {
+				t.Fatalf("policy=%q before dispatch: status=%s review=%+v reason=%q", newItemPolicy, it.Section(), it.ExternalReview, it.Reason)
 			}
 			if _, _, err := s.recordHandoff(t.Context(), id, handoffReq{Session: &SessionRef{MachineID: "server", SessionID: "sidecar"}}); err == nil {
 				t.Fatal("a delivery receipt granted a competing conversation control")
@@ -485,15 +485,15 @@ func TestExternalSupervisorFirstScreening(t *testing.T) {
 			f.sweep(t, now)
 			it = read()
 			r := it.ExternalReview
-			if it.status() != want || r == nil || r.SessionID != "dir_source" || it.Suggestion != nil || len(it.Handoffs) != 0 || len(f.routingTodos(t)) != baseTodos {
-				t.Fatalf("policy=%q urgent=%v status=%q review=%+v sug=%+v handling=%+v todos=%d", newItemPolicy, urgent, it.status(), r, it.Suggestion, it.Handling, len(f.routingTodos(t)))
+			if it.Section() != want || r == nil || r.SessionID != "dir_source" || it.Suggestion != nil || len(it.Handoffs) != 0 || len(f.routingTodos(t)) != baseTodos {
+				t.Fatalf("policy=%q urgent=%v status=%q review=%+v sug=%+v handling=%+v todos=%d", newItemPolicy, urgent, it.Section(), r, it.Suggestion, it.Handling, len(f.routingTodos(t)))
 			}
 			restarted := New(Options{Hub: f.hub, Store: s.store, Logf: testLogf(t)})
 			if err := restarted.sweepExternalInbox(t.Context(), r.DeadlineAt); err != nil {
 				t.Fatal(err)
 			}
 			got := restarted.inbox.items[id]
-			if got.status() != "action" || got.Reason == "" || got.Suggestion != nil || got.ExternalReview != nil || got.ExternalReviewGen <= r.Generation || got.Handling != nil {
+			if got.Section() != "action" || got.Reason == "" || got.Suggestion != nil || got.ExternalReview != nil || got.ExternalReviewGen <= r.Generation || got.Handling != nil {
 				t.Fatalf("policy=%q timeout did not restore owner attention: %+v", newItemPolicy, got)
 			}
 			work := w.ExternalInboxWork{ExternalInboxEvent: w.ExternalInboxEvent{InboxID: w.ExternalInboxItemID(id), Cursor: it.Last, Key: r.EventKey}}
@@ -523,7 +523,7 @@ func TestCommandFilterConcurrentCollectionWins(t *testing.T) {
 	for _, done := range []string{"", connector.DoneRead} {
 		thing.Done = done
 		b.applyConnector("command", "Updates", []connector.InboxThing{thing}, now)
-		if !it.open() || it.Tier != TierAction || it.Reason != "Already reviewed" {
+		if !it.Open() || it.Tier != TierAction || it.Reason != "Already reviewed" {
 			t.Fatalf("overwrote existing item: %+v", it)
 		}
 	}

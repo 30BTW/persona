@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -44,7 +45,7 @@ func inboxGroupStateWakeApplyReplied(t *testing.T, h *inboxHub, it *InboxItem, i
 		entries[0].Link.Type != LinkSource || entries[0].Link.Position != it.Last {
 		t.Fatalf("self_replied entries = %+v, want one source-linked entry at %s", entries, it.Last)
 	}
-	if !it.open() {
+	if !it.Open() {
 		t.Fatalf("a processing conversation's source reply filed the item: %+v", it)
 	}
 	f := followOf(h, it)
@@ -53,7 +54,7 @@ func inboxGroupStateWakeApplyReplied(t *testing.T, h *inboxHub, it *InboxItem, i
 	}
 	wantCheckIn(t, h, it, inboxFollowDefault, "source reply's default follow")
 	h.Service.inbox.mu.Lock()
-	suggestion := currentSuggestion(it)
+	suggestion := record.CurrentSuggestion(it)
 	draft, note, changes := it.Agent.Draft, it.Agent.Note, len(it.Agent.Changes)
 	pending := len(it.Agent.Pending)
 	h.Service.inbox.mu.Unlock()
@@ -126,7 +127,7 @@ func TestInboxGroupStateWakeRepliedRestoresWaiting(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.Service.inbox.mu.Lock()
-		open, doneAt, doneBy := it.open(), it.DoneAt, it.DoneBy
+		open, doneAt, doneBy := it.Open(), it.DoneAt, it.DoneBy
 		h.Service.inbox.mu.Unlock()
 		if open || doneAt == nil || doneBy != doneByManager {
 			t.Fatalf("conclusion done: open=%v done_at=%v done_by=%q, want manager filing", open, doneAt, doneBy)

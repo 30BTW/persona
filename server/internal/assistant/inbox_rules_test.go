@@ -65,7 +65,7 @@ func TestInboxTriageRulesPerSource(t *testing.T) {
 		if it.Connector.Thread == own.Thread && it.Rules != "示例来源的规则：机器人发的都算噪音" {
 			t.Fatalf("rules kept: %q", it.Rules)
 		}
-		raw, _ := json.Marshal(it.listed())
+		raw, _ := json.Marshal(it.Listed())
 		if strings.Contains(string(raw), `"rules"`) {
 			t.Fatalf("rules listed: %s", raw)
 		}

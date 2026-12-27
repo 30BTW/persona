@@ -1,0 +1,1171 @@
+{
+ "id": "lark:replied",
+ "source": "lark",
+ "source_label": "SourceLabel-4",
+ "kind": "dm",
+ "account": "Account-6",
+ "account_name": "AccountName-7",
+ "title": "Title-8",
+ "sender": "Sender-9",
+ "avatar": "Avatar-10",
+ "avatar_url": "AvatarURL-11",
+ "preview": "Preview-12",
+ "count": 13,
+ "started_at": "2026-01-02T03:18:05Z",
+ "updated_at": "2026-01-02T03:19:05Z",
+ "tier": "Tier-16",
+ "response_tier": "ResponseTier-17",
+ "summary": "Summary-18",
+ "body": "Body-19",
+ "reason": "Reason-20",
+ "read": true,
+ "done_at": "2026-01-02T03:27:05Z",
+ "done_by": "replied",
+ "lark": {
+  "account_id": 27,
+  "ol_account": 28,
+  "feed_id": "FeedID-29",
+  "is_group": true,
+  "is_topic": true,
+  "start_position": "StartPosition-32",
+  "read_position": "ReadPosition-33",
+  "mention_position": "MentionPosition-34",
+  "at_all": true,
+  "at_me": true,
+  "reply_to_me_position": "ReplyToMePosition-37",
+  "reply_to": "ReplyTo-38",
+  "thread_kind": "ThreadKind-39",
+  "sender_id": "SenderID-40"
+ },
+ "conversation": {
+  "source": "Source-43",
+  "id": "ID-44",
+  "account": "Account-45",
+  "start_position": "StartPosition-46",
+  "read_position": "ReadPosition-47",
+  "mention_position": "MentionPosition-48"
+ },
+ "doc": {
+  "url": "URL-65",
+  "link": "Link-66",
+  "type": "Type-67",
+  "notice": "Notice-68",
+  "notice_id": "NoticeID-69",
+  "account_id": 70,
+  "quote": "Quote-71",
+  "rows": [
+   {
+    "ref": "Ref-74",
+    "table": "Table-75",
+    "title": "Title-76",
+    "fields": [
+     {
+      "name": "Name-79",
+      "value": "Value-80"
+     },
+     {
+      "name": "Name-82",
+      "value": "Value-83"
+     }
+    ],
+    "status": [
+     {
+      "field": "Field-86",
+      "name": "Name-87",
+      "value": "Value-88",
+      "options": [
+       {
+        "name": "Name-91",
+        "color": "Color-92"
+       },
+       {
+        "name": "Name-94",
+        "color": "Color-95"
+       }
+      ]
+     },
+     {
+      "field": "Field-97",
+      "name": "Name-98",
+      "value": "Value-99",
+      "options": [
+       {
+        "name": "Name-102",
+        "color": "Color-103"
+       },
+       {
+        "name": "Name-105",
+        "color": "Color-106"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "ref": "Ref-108",
+    "table": "Table-109",
+    "title": "Title-110",
+    "fields": [
+     {
+      "name": "Name-113",
+      "value": "Value-114"
+     },
+     {
+      "name": "Name-116",
+      "value": "Value-117"
+     }
+    ],
+    "status": [
+     {
+      "field": "Field-120",
+      "name": "Name-121",
+      "value": "Value-122",
+      "options": [
+       {
+        "name": "Name-125",
+        "color": "Color-126"
+       },
+       {
+        "name": "Name-128",
+        "color": "Color-129"
+       }
+      ]
+     },
+     {
+      "field": "Field-131",
+      "name": "Name-132",
+      "value": "Value-133",
+      "options": [
+       {
+        "name": "Name-136",
+        "color": "Color-137"
+       },
+       {
+        "name": "Name-139",
+        "color": "Color-140"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "reply": {
+   "kind": "Kind-143",
+   "label": "Label-144",
+   "thread": "Thread-145",
+   "table": "Table-146",
+   "record": "Record-147",
+   "sheet": "Sheet-148",
+   "row": 149,
+   "column": 150
+  },
+  "error": "Error-151",
+  "read_at": "2026-01-02T05:37:05Z"
+ },
+ "translations": {
+  "Translations-key-155": {
+   "subject": "Subject-158",
+   "preview": "Preview-159",
+   "text": "Text-160",
+   "clipped": true,
+   "model_fingerprint": "ModelFingerprint-162",
+   "of": "Of-163"
+  }
+ },
+ "moment": {
+  "post_id": "PostID-166",
+  "notice": "Notice-167",
+  "notices": [
+   "Notices-169",
+   "Notices-170"
+  ],
+  "reply_to": "ReplyTo-171",
+  "my_post": true,
+  "post_text": "PostText-173",
+  "anonymous": true,
+  "read_at": "2026-01-02T06:00:05Z"
+ },
+ "external_path": [
+  {
+   "provider": "Provider-262",
+   "channel": "Channel-263",
+   "container": {
+    "kind": "Kind-265",
+    "id": "ID-266"
+   },
+   "item": {
+    "kind": "Kind-268",
+    "id": "ID-269"
+   }
+  },
+  {
+   "provider": "Provider-271",
+   "channel": "Channel-272",
+   "container": {
+    "kind": "Kind-274",
+    "id": "ID-275"
+   },
+   "item": {
+    "kind": "Kind-277",
+    "id": "ID-278"
+   }
+  }
+ ],
+ "external_asked": "ExternalAsked-279",
+ "external_route_of": "ExternalRouteOf-280",
+ "external_review": {
+  "machine_id": "MachineID-284",
+  "session_id": "SessionID-285",
+  "event_key": "EventKey-286",
+  "source_cursor": "SourceCursor-287",
+  "generation": 37,
+  "deadline_at": "2026-01-02T07:53:05Z"
+ },
+ "external_review_gen": 39,
+ "agent": {
+  "state": "State-293",
+  "task": "Task-294",
+  "reason": "Reason-295",
+  "machine_id": "MachineID-296",
+  "session_id": "SessionID-297",
+  "draft": "Draft-298",
+  "note": "Note-299",
+  "changes": [
+   {
+    "ref": "Ref-302",
+    "field": "Field-303",
+    "value": "Value-304"
+   },
+   {
+    "ref": "Ref-306",
+    "field": "Field-307",
+    "value": "Value-308"
+   }
+  ],
+  "error": "Error-309",
+  "of": "Of-310",
+  "interrupted_by_disable": true,
+  "todo_id": "TodoID-312",
+  "task_match_of": "TaskMatchOf-313",
+  "task_match_high": true,
+  "started_at": "2026-01-02T08:20:05Z",
+  "drafted_at": "2026-01-02T08:22:05Z",
+  "attempts": 319,
+  "retry_after": "2026-01-02T08:25:05Z",
+  "pending": [
+   {
+    "name": "Name-324",
+    "text": "Text-325",
+    "edited": true,
+    "auto_started": true,
+    "failed": true,
+    "context": "Context-329",
+    "machine": "Machine-330",
+    "session": "Session-331",
+    "continued": true,
+    "who": "Who-333",
+    "next": "Next-334",
+    "task_id": "TaskID-335",
+    "checks": 336,
+    "deferred": true,
+    "retry": true
+   },
+   {
+    "name": "Name-340",
+    "text": "Text-341",
+    "edited": true,
+    "auto_started": true,
+    "failed": true,
+    "context": "Context-345",
+    "machine": "Machine-346",
+    "session": "Session-347",
+    "continued": true,
+    "who": "Who-349",
+    "next": "Next-350",
+    "task_id": "TaskID-351",
+    "checks": 352,
+    "deferred": true,
+    "retry": true
+   }
+  ],
+  "wake": true,
+  "sent_of": "SentOf-356",
+  "lost": [
+   "Lost-358",
+   "Lost-359"
+  ],
+  "recovery_attempts": 360,
+  "turn_retries": 361,
+  "spawned_todo_ids": [
+   "SpawnedTodoIDs-363",
+   "SpawnedTodoIDs-364"
+  ],
+  "processing_turn": "ProcessingTurn-365",
+  "tone_card": {
+   "id": "ID-367",
+   "version": 368
+  },
+  "deferred_at": "2026-01-02T09:14:05Z",
+  "wake_slot": true,
+  "back": "Back-372",
+  "auto_agent_notify": {
+   "trigger_version": 375,
+   "machine_id": "MachineID-376",
+   "session_id": "SessionID-377",
+   "agent_stopped": true,
+   "agent_failed": true
+  },
+  "auto_start_of": "AutoStartOf-380",
+  "debounce_until": "2026-01-02T09:25:05Z"
+ },
+ "todo_forward": {
+  "todo_id": "TodoID-384",
+  "todo_title": "TodoTitle-385",
+  "canonical_url": "CanonicalURL-386",
+  "match_kind": "MatchKind-387",
+  "status": "Status-388",
+  "machine_id": "MachineID-389",
+  "session_id": "SessionID-390",
+  "reason": "Reason-391",
+  "forwarded_at": "2026-01-02T09:36:05Z",
+  "last": "Last-393"
+ },
+ "mutes": [
+  {
+   "tag": "Tag-396",
+   "value": "Value-397",
+   "name": "Name-398"
+  },
+  {
+   "tag": "Tag-400",
+   "value": "Value-401",
+   "name": "Name-402"
+  }
+ ],
+ "version": "Version-403",
+ "triaged_by": "TriagedBy-404",
+ "where": "Where-405",
+ "title_by": "TitleBy-406",
+ "follow": {
+  "who": "Who-409",
+  "next": "Next-410",
+  "check_at": "2026-01-02T09:56:05Z",
+  "checks": 413,
+  "due": true,
+  "target_kind": "TargetKind-415",
+  "task_id": "TaskID-416",
+  "external_ref": "ExternalRef-417"
+ },
+ "now": "Now-418",
+ "merged_from": [
+  {
+   "id": "ID-421",
+   "source": "Source-422",
+   "account_name": "AccountName-423",
+   "title": "Title-424"
+  },
+  {
+   "id": "ID-426",
+   "source": "Source-427",
+   "account_name": "AccountName-428",
+   "title": "Title-429"
+  }
+ ],
+ "pre_merge_tier": "PreMergeTier-431",
+ "pre_merge_title": "PreMergeTitle-432",
+ "pre_merge_title_by": "PreMergeTitleBy-433",
+ "merge_title": "MergeTitle-434",
+ "parent": {
+  "kind": "Kind-437",
+  "id": "ID-438",
+  "by": "By-439"
+ },
+ "folder": "Folder-440",
+ "folder_by": "FolderBy-441",
+ "status": "Status-442",
+ "urgent": true,
+ "mentioned": true,
+ "recap": "Recap-445",
+ "handling": {
+  "owner": "Owner-448",
+  "state": "State-449",
+  "machine_id": "MachineID-450",
+  "session_id": "SessionID-451",
+  "since": "2026-01-02T10:37:05Z",
+  "error": "Error-454"
+ },
+ "suggestion_attempts": [
+  {
+   "version": 607,
+   "status": "Status-608",
+   "retryable": true,
+   "code": "Code-610",
+   "text": "Text-611",
+   "mentions": [
+    {
+     "id": "ID-614",
+     "name": "Name-615"
+    },
+    {
+     "id": "ID-617",
+     "name": "Name-618"
+    }
+   ],
+   "mentions_set": true,
+   "at": "2026-01-02T13:24:05Z",
+   "conversation": {
+    "machine_id": "MachineID-623",
+    "session_id": "SessionID-624"
+   },
+   "retry_after": 625,
+   "client_id": "ClientID-626",
+   "proposal": {
+    "version": 629,
+    "kind": "Kind-630",
+    "text": "Text-631",
+    "note": "Note-632",
+    "handback": true,
+    "due": "Due-634",
+    "machine_id": "MachineID-635",
+    "session_id": "SessionID-636",
+    "target_title": "TargetTitle-637",
+    "tier": "Tier-638",
+    "model": "Model-639",
+    "readonly": true,
+    "mentions": [
+     {
+      "id": "ID-643",
+      "name": "Name-644"
+     },
+     {
+      "id": "ID-646",
+      "name": "Name-647"
+     }
+    ],
+    "changes": [
+     {
+      "ref": "Ref-650",
+      "field": "Field-651",
+      "value": "Value-652"
+     },
+     {
+      "ref": "Ref-654",
+      "field": "Field-655",
+      "value": "Value-656"
+     }
+    ],
+    "links": [
+     {
+      "title": "Title-659",
+      "url": "URL-660"
+     },
+     {
+      "title": "Title-662",
+      "url": "URL-663"
+     }
+    ],
+    "at": "2026-01-02T14:08:05Z",
+    "auto_start_at": "2026-01-02T14:10:05Z",
+    "auto_start_paused": "AutoStartPaused-667",
+    "target_stale": true,
+    "cwd": "Cwd-669",
+    "mail_target": {
+     "uid": 170,
+     "version": "Version-673"
+    },
+    "conversation": {
+     "machine_id": "MachineID-676",
+     "session_id": "SessionID-677"
+    },
+    "owner": {
+     "machine_id": "MachineID-680",
+     "session_id": "SessionID-681"
+    },
+    "source_of": "SourceOf-682",
+    "reply_category": "ReplyCategory-683",
+    "reply_mode": "ReplyMode-684",
+    "reply_classified_of": "ReplyClassifiedOf-685",
+    "reply_policy_rev": "ReplyPolicyRev-686",
+    "reply_reviewed": true,
+    "reply_instruction": "ReplyInstruction-688",
+    "reply_publication_failed": true,
+    "on_demand": true,
+    "published_by_extension": "PublishedByExtension-691",
+    "published_by_extension_name": "PublishedByExtensionName-692",
+    "reply_publication_pending": true,
+    "reply_policy": {
+     "category": "Category-696",
+     "route": "Route-697",
+     "content_version": "ContentVersion-698",
+     "policy_revision": "PolicyRevision-699",
+     "reviewed": true,
+     "reason": "Reason-701",
+     "error": "Error-702",
+     "at": "2026-01-02T14:47:05Z"
+    },
+    "lint_report": {
+     "lang": "Lang-706",
+     "hard_blocks": [
+      {
+       "code": "Code-709",
+       "msg": "Msg-710",
+       "source_clause": "SourceClause-711",
+       "out_clause": "OutClause-712"
+      },
+      {
+       "code": "Code-714",
+       "msg": "Msg-715",
+       "source_clause": "SourceClause-716",
+       "out_clause": "OutClause-717"
+      }
+     ],
+     "soft_hints": [
+      {
+       "code": "Code-720",
+       "msg": "Msg-721"
+      },
+      {
+       "code": "Code-723",
+       "msg": "Msg-724"
+      }
+     ],
+     "auto_fixes": [
+      "AutoFixes-726",
+      "AutoFixes-727"
+     ],
+     "observations": [
+      {
+       "code": "Code-730",
+       "count": 731
+      },
+      {
+       "code": "Code-733",
+       "count": 734
+      }
+     ]
+    },
+    "telemetry_lint_report": {
+     "lang": "Lang-737",
+     "hard_blocks": [
+      {
+       "code": "Code-740",
+       "msg": "Msg-741",
+       "source_clause": "SourceClause-742",
+       "out_clause": "OutClause-743"
+      },
+      {
+       "code": "Code-745",
+       "msg": "Msg-746",
+       "source_clause": "SourceClause-747",
+       "out_clause": "OutClause-748"
+      }
+     ],
+     "soft_hints": [
+      {
+       "code": "Code-751",
+       "msg": "Msg-752"
+      },
+      {
+       "code": "Code-754",
+       "msg": "Msg-755"
+      }
+     ],
+     "auto_fixes": [
+      "AutoFixes-757",
+      "AutoFixes-758"
+     ],
+     "observations": [
+      {
+       "code": "Code-761",
+       "count": 762
+      },
+      {
+       "code": "Code-764",
+       "count": 765
+      }
+     ]
+    },
+    "compose_annotated": true,
+    "tone_card": {
+     "id": "ID-768",
+     "version": 769
+    },
+    "draft_seq": 770,
+    "draft_seq_known": true,
+    "actions": [
+     "Actions-774",
+     "Actions-775"
+    ]
+   },
+   "target": "Target-776",
+   "category": "Category-777",
+   "route": "Route-778",
+   "content_version": "ContentVersion-779",
+   "policy_revision": "PolicyRevision-780",
+   "reviewed": true
+  },
+  {
+   "version": 784,
+   "status": "sending",
+   "retryable": true,
+   "code": "Code-787",
+   "text": "Text-788",
+   "mentions": [
+    {
+     "id": "ID-791",
+     "name": "Name-792"
+    },
+    {
+     "id": "ID-794",
+     "name": "Name-795"
+    }
+   ],
+   "mentions_set": true,
+   "at": "2026-01-02T16:21:05Z",
+   "conversation": {
+    "machine_id": "MachineID-800",
+    "session_id": "SessionID-801"
+   },
+   "retry_after": 802,
+   "client_id": "ClientID-803",
+   "proposal": {
+    "version": 806,
+    "kind": "Kind-807",
+    "text": "Text-808",
+    "note": "Note-809",
+    "handback": true,
+    "due": "Due-811",
+    "machine_id": "MachineID-812",
+    "session_id": "SessionID-813",
+    "target_title": "TargetTitle-814",
+    "tier": "Tier-815",
+    "model": "Model-816",
+    "readonly": true,
+    "mentions": [
+     {
+      "id": "ID-820",
+      "name": "Name-821"
+     },
+     {
+      "id": "ID-823",
+      "name": "Name-824"
+     }
+    ],
+    "changes": [
+     {
+      "ref": "Ref-827",
+      "field": "Field-828",
+      "value": "Value-829"
+     },
+     {
+      "ref": "Ref-831",
+      "field": "Field-832",
+      "value": "Value-833"
+     }
+    ],
+    "links": [
+     {
+      "title": "Title-836",
+      "url": "URL-837"
+     },
+     {
+      "title": "Title-839",
+      "url": "URL-840"
+     }
+    ],
+    "at": "2026-01-02T17:05:05Z",
+    "auto_start_at": "2026-01-02T17:07:05Z",
+    "auto_start_paused": "AutoStartPaused-844",
+    "target_stale": true,
+    "cwd": "Cwd-846",
+    "mail_target": {
+     "uid": 96,
+     "version": "Version-850"
+    },
+    "conversation": {
+     "machine_id": "MachineID-853",
+     "session_id": "SessionID-854"
+    },
+    "owner": {
+     "machine_id": "MachineID-857",
+     "session_id": "SessionID-858"
+    },
+    "source_of": "SourceOf-859",
+    "reply_category": "ReplyCategory-860",
+    "reply_mode": "ReplyMode-861",
+    "reply_classified_of": "ReplyClassifiedOf-862",
+    "reply_policy_rev": "ReplyPolicyRev-863",
+    "reply_reviewed": true,
+    "reply_instruction": "ReplyInstruction-865",
+    "reply_publication_failed": true,
+    "on_demand": true,
+    "published_by_extension": "PublishedByExtension-868",
+    "published_by_extension_name": "PublishedByExtensionName-869",
+    "reply_publication_pending": true,
+    "reply_policy": {
+     "category": "Category-873",
+     "route": "Route-874",
+     "content_version": "ContentVersion-875",
+     "policy_revision": "PolicyRevision-876",
+     "reviewed": true,
+     "reason": "Reason-878",
+     "error": "Error-879",
+     "at": "2026-01-02T17:44:05Z"
+    },
+    "lint_report": {
+     "lang": "Lang-883",
+     "hard_blocks": [
+      {
+       "code": "Code-886",
+       "msg": "Msg-887",
+       "source_clause": "SourceClause-888",
+       "out_clause": "OutClause-889"
+      },
+      {
+       "code": "Code-891",
+       "msg": "Msg-892",
+       "source_clause": "SourceClause-893",
+       "out_clause": "OutClause-894"
+      }
+     ],
+     "soft_hints": [
+      {
+       "code": "Code-897",
+       "msg": "Msg-898"
+      },
+      {
+       "code": "Code-900",
+       "msg": "Msg-901"
+      }
+     ],
+     "auto_fixes": [
+      "AutoFixes-903",
+      "AutoFixes-904"
+     ],
+     "observations": [
+      {
+       "code": "Code-907",
+       "count": 908
+      },
+      {
+       "code": "Code-910",
+       "count": 911
+      }
+     ]
+    },
+    "telemetry_lint_report": {
+     "lang": "Lang-914",
+     "hard_blocks": [
+      {
+       "code": "Code-917",
+       "msg": "Msg-918",
+       "source_clause": "SourceClause-919",
+       "out_clause": "OutClause-920"
+      },
+      {
+       "code": "Code-922",
+       "msg": "Msg-923",
+       "source_clause": "SourceClause-924",
+       "out_clause": "OutClause-925"
+      }
+     ],
+     "soft_hints": [
+      {
+       "code": "Code-928",
+       "msg": "Msg-929"
+      },
+      {
+       "code": "Code-931",
+       "msg": "Msg-932"
+      }
+     ],
+     "auto_fixes": [
+      "AutoFixes-934",
+      "AutoFixes-935"
+     ],
+     "observations": [
+      {
+       "code": "Code-938",
+       "count": 939
+      },
+      {
+       "code": "Code-941",
+       "count": 942
+      }
+     ]
+    },
+    "compose_annotated": true,
+    "tone_card": {
+     "id": "ID-945",
+     "version": 946
+    },
+    "draft_seq": 947,
+    "draft_seq_known": true,
+    "actions": [
+     "Actions-951",
+     "Actions-952"
+    ]
+   },
+   "target": "Target-953",
+   "category": "Category-954",
+   "route": "Route-955",
+   "content_version": "ContentVersion-956",
+   "policy_revision": "PolicyRevision-957",
+   "reviewed": true
+  }
+ ],
+ "chain": [
+  {
+   "id": "ID-961",
+   "at": "2026-01-02T19:06:05Z",
+   "turn_at": "2026-01-02T19:08:05Z",
+   "kind": "Kind-965",
+   "text": "Text-966",
+   "edited": true,
+   "detail": "Detail-968",
+   "count": 969,
+   "sender": "Sender-970",
+   "messages": [
+    {
+     "sender": "Sender-973",
+     "text": "Text-974",
+     "at": "2026-01-02T19:20:05Z"
+    },
+    {
+     "sender": "Sender-978",
+     "text": "Text-979",
+     "at": "2026-01-02T19:25:05Z"
+    }
+   ],
+   "link": {
+    "type": "Type-984",
+    "position": "Position-985",
+    "uid": 233,
+    "url": "URL-987",
+    "machine_id": "MachineID-988",
+    "session_id": "SessionID-989",
+    "id": "ID-990"
+   },
+   "via": "Via-991",
+   "by": "By-992"
+  },
+  {
+   "id": "ID-994",
+   "at": "2026-01-02T03:27:05Z",
+   "turn_at": "2026-01-02T19:41:05Z",
+   "kind": "self_replied",
+   "text": "Text-999",
+   "edited": true,
+   "detail": "Detail-1001",
+   "count": 1002,
+   "sender": "Sender-1003",
+   "messages": [
+    {
+     "sender": "Sender-1006",
+     "text": "Text-1007",
+     "at": "2026-01-02T19:53:05Z"
+    },
+    {
+     "sender": "Sender-1011",
+     "text": "Text-1012",
+     "at": "2026-01-02T19:58:05Z"
+    }
+   ],
+   "link": {
+    "type": "Type-1017",
+    "position": "Position-1018",
+    "uid": 15,
+    "url": "URL-1020",
+    "machine_id": "MachineID-1021",
+    "session_id": "SessionID-1022",
+    "id": "ID-1023"
+   },
+   "via": "Via-1024",
+   "by": "By-1025"
+  }
+ ],
+ "chain_count": 1026,
+ "related": [
+  {
+   "id": "ID-1029",
+   "title": "Title-1030",
+   "source": "Source-1031"
+  },
+  {
+   "id": "ID-1033",
+   "title": "Title-1034",
+   "source": "Source-1035"
+  }
+ ],
+ "handoffs": [
+  {
+   "machine_id": "MachineID-1038",
+   "session_id": "SessionID-1039",
+   "at": "2026-01-02T20:24:05Z",
+   "op": "Op-1041",
+   "review_generation": 38,
+   "pending_suggestion": true,
+   "source_of": "SourceOf-1044"
+  },
+  {
+   "machine_id": "MachineID-1046",
+   "session_id": "SessionID-1047",
+   "at": "2026-01-02T20:32:05Z",
+   "op": "Op-1049",
+   "review_generation": 46,
+   "pending_suggestion": true,
+   "source_of": "SourceOf-1052"
+  }
+ ],
+ "can_reply": true,
+ "can_draft": true,
+ "linked_tasks": [
+  {
+   "id": "ID-1059",
+   "title": "Title-1060",
+   "phase": "Phase-1061",
+   "via": "Via-1062",
+   "binding_id": "BindingID-1063",
+   "following": true,
+   "link_id": "LinkID-1065",
+   "link_state": "LinkState-1066",
+   "source_kind": "SourceKind-1067",
+   "confidence": "Confidence-1068",
+   "progress_state": "ProgressState-1069",
+   "progress_summary": "ProgressSummary-1070",
+   "progress_on": "ProgressOn-1071",
+   "progress_at": "2026-01-02T20:56:05Z",
+   "leader_name": "LeaderName-1073",
+   "leader_machine_id": "LeaderMachineID-1074",
+   "leader_session_id": "LeaderSessionID-1075",
+   "status_line": "StatusLine-1076"
+  },
+  {
+   "id": "ID-1078",
+   "title": "Title-1079",
+   "phase": "Phase-1080",
+   "via": "Via-1081",
+   "binding_id": "BindingID-1082",
+   "following": true,
+   "link_id": "LinkID-1084",
+   "link_state": "LinkState-1085",
+   "source_kind": "SourceKind-1086",
+   "confidence": "Confidence-1087",
+   "progress_state": "ProgressState-1088",
+   "progress_summary": "ProgressSummary-1089",
+   "progress_on": "ProgressOn-1090",
+   "progress_at": "2026-01-02T21:15:05Z",
+   "leader_name": "LeaderName-1092",
+   "leader_machine_id": "LeaderMachineID-1093",
+   "leader_session_id": "LeaderSessionID-1094",
+   "status_line": "StatusLine-1095"
+  }
+ ],
+ "linked_personal_todos": [
+  {
+   "id": "ID-1098",
+   "title": "Title-1099",
+   "done": true
+  },
+  {
+   "id": "ID-1102",
+   "title": "Title-1103",
+   "done": true
+  }
+ ],
+ "external_entities": [
+  {
+   "ref": {
+    "provider": "Provider-1108",
+    "channel": "Channel-1109",
+    "container": {
+     "kind": "Kind-1111",
+     "id": "ID-1112"
+    },
+    "item": {
+     "kind": "Kind-1114",
+     "id": "ID-1115"
+    }
+   },
+   "kind": "Kind-1116",
+   "label": "Label-1117",
+   "name": "Name-1118",
+   "detail": "Detail-1119",
+   "default_bind": true,
+   "delivery_route": "DeliveryRoute-1121"
+  },
+  {
+   "ref": {
+    "provider": "Provider-1124",
+    "channel": "Channel-1125",
+    "container": {
+     "kind": "Kind-1127",
+     "id": "ID-1128"
+    },
+    "item": {
+     "kind": "Kind-1130",
+     "id": "ID-1131"
+    }
+   },
+   "kind": "Kind-1132",
+   "label": "Label-1133",
+   "name": "Name-1134",
+   "detail": "Detail-1135",
+   "default_bind": true,
+   "delivery_route": "DeliveryRoute-1137"
+  }
+ ],
+ "mail_receipts": [
+  "MailReceipts-1139",
+  "MailReceipts-1140"
+ ],
+ "last": "Last-1141",
+ "context": "Context-1142",
+ "triaged_at": "TriagedAt-1143",
+ "body_of": "BodyOf-1144",
+ "judged_at": "JudgedAt-1145",
+ "folder_of": "FolderOf-1146",
+ "last_alias": "LastAlias-1147",
+ "rules": "Rules-1148",
+ "triage_rev": 1149,
+ "visibility_excluded": true,
+ "visibility_content_refs": [
+  {
+   "id": "ID-1153",
+   "source": "Source-1154",
+   "account_name": "AccountName-1155",
+   "title": "Title-1156"
+  },
+  {
+   "id": "ID-1158",
+   "source": "Source-1159",
+   "account_name": "AccountName-1160",
+   "title": "Title-1161"
+  }
+ ],
+ "reply_category": "ReplyCategory-1162",
+ "reply_mode": "ReplyMode-1163",
+ "reply_classified_of": "ReplyClassifiedOf-1164",
+ "reply_policy_rev": "ReplyPolicyRev-1165",
+ "reply_reviewed": true,
+ "reply_content_sources": [
+  "ReplyContentSources-1168",
+  "ReplyContentSources-1169"
+ ],
+ "reply_context_truncated": true,
+ "reply_instruction": {
+  "id": "ID-1173",
+  "at": "2026-01-02T22:38:05Z",
+  "turn_at": "2026-01-02T22:40:05Z",
+  "kind": "Kind-1177",
+  "text": "Text-1178",
+  "edited": true,
+  "detail": "Detail-1180",
+  "count": 1181,
+  "sender": "Sender-1182",
+  "messages": [
+   {
+    "sender": "Sender-1185",
+    "text": "Text-1186",
+    "at": "2026-01-02T22:52:05Z"
+   },
+   {
+    "sender": "Sender-1190",
+    "text": "Text-1191",
+    "at": "2026-01-02T22:57:05Z"
+   }
+  ],
+  "link": {
+   "type": "Type-1196",
+   "position": "Position-1197",
+   "uid": 194,
+   "url": "URL-1199",
+   "machine_id": "MachineID-1200",
+   "session_id": "SessionID-1201",
+   "id": "ID-1202"
+  },
+  "via": "Via-1203",
+  "by": "By-1204"
+ },
+ "rejected_reply_draft": "RejectedReplyDraft-1205",
+ "rejected_reply_drafts": [
+  "RejectedReplyDrafts-1207",
+  "RejectedReplyDrafts-1208"
+ ],
+ "handed_drafts": [
+  "HandedDrafts-1210",
+  "HandedDrafts-1211"
+ ],
+ "handed_cards": [
+  {
+   "sum": "Sum-1214",
+   "card": {
+    "id": "ID-1216",
+    "version": 1217
+   }
+  },
+  {
+   "sum": "Sum-1219",
+   "card": {
+    "id": "ID-1221",
+    "version": 1222
+   }
+  }
+ ],
+ "rule_of": "RuleOf-1223",
+ "group_summary_pending": true,
+ "settled_of": "SettledOf-1225",
+ "task_event_marks": [
+  {
+   "task_id": "TaskID-1228",
+   "key": "Key-1229",
+   "wake_at": "2026-01-02T23:35:05Z"
+  },
+  {
+   "task_id": "TaskID-1233",
+   "key": "Key-1234",
+   "wake_at": "2026-01-02T23:40:05Z"
+  }
+ ],
+ "replied_of": "RepliedOf-1237",
+ "owner_response": {
+  "kind": "Kind-1240",
+  "text": "Text-1241",
+  "reaction": "Reaction-1242",
+  "on": "On-1243",
+  "at": "2026-01-02T23:48:05Z",
+  "position": "Position-1245"
+ },
+ "arrived_of": "ArrivedOf-1246",
+ "arrived_at": "2026-01-02T23:51:05Z",
+ "meta": {
+  "raw": 1248
+ },
+ "group": {
+  "connector": "Connector-1251",
+  "thread": "Thread-1252"
+ },
+ "chain_seq": 1253,
+ "suggest_seq": 1254,
+ "reply_approval": {
+  "version": 1257,
+  "notified": true,
+  "previous_urgent": true,
+  "previous_reason": "PreviousReason-1260",
+  "explanation": "Explanation-1261",
+  "note_suffix": "NoteSuffix-1262",
+  "legacy_note": true,
+  "chain_id": "ChainID-1264"
+ },
+ "reply_policy": {
+  "category": "Category-1267",
+  "route": "Route-1268",
+  "content_version": "ContentVersion-1269",
+  "policy_revision": "PolicyRevision-1270",
+  "reviewed": true,
+  "reason": "Reason-1272",
+  "error": "Error-1273",
+  "at": "2026-01-03T00:18:05Z"
+ },
+ "mail_body_truncated": true
+}

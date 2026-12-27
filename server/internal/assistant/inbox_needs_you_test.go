@@ -95,7 +95,7 @@ func TestInboxNeedsYouToldToTheHub(t *testing.T) {
 	want := 0
 	for _, it := range items {
 		s.inbox.items[it.ID] = it
-		if listed := it.listed(); listed.Status == StatusAction {
+		if listed := it.Listed(); listed.Status == StatusAction {
 			want++ // what the apps count: open items the list puts under "Needs you"
 		}
 	}

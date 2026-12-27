@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -124,12 +125,12 @@ func TestInboxGroupSettledFilesTheEvent(t *testing.T) {
 			h.waitGrouping()
 			it := h.Service.inbox.items["lark:F1:1051"]
 			if tc.doneBy == "" {
-				if !it.open() {
+				if !it.Open() {
 					t.Fatalf("filed: %+v", it)
 				}
 				return
 			}
-			if it.open() || it.DoneBy != tc.doneBy || it.SettledOf != it.Last {
+			if it.Open() || it.DoneBy != tc.doneBy || it.SettledOf != it.Last {
 				t.Fatalf("item %+v", it)
 			}
 			last := it.Chain[len(it.Chain)-1]
@@ -240,7 +241,7 @@ func TestInboxSettleDirectReply(t *testing.T) {
 	h, it := settleHub(t, c, model, false)
 	h.settleAndWait()
 
-	if it.open() || it.DoneBy != "replied" || it.SettledOf != "1052" {
+	if it.Open() || it.DoneBy != "replied" || it.SettledOf != "1052" {
 		t.Fatalf("item %+v", it)
 	}
 	last := it.Chain[len(it.Chain)-1]
@@ -265,7 +266,7 @@ func TestInboxSettleDirectReply(t *testing.T) {
 	h.Service.inbox.settleAsked = map[string]time.Time{}
 	h.Service.inbox.mu.Unlock()
 	h.settleAndWait()
-	if !it.open() {
+	if !it.Open() {
 		t.Fatalf("filed again on the same reply: %+v", it)
 	}
 	// A newer message of the owner's does.
@@ -275,7 +276,7 @@ func TestInboxSettleDirectReply(t *testing.T) {
 	h.Service.inbox.settleAsked = map[string]time.Time{}
 	h.Service.inbox.mu.Unlock()
 	h.settleAndWait()
-	if it.open() || it.DoneBy != "replied" || it.SettledOf != "1053" {
+	if it.Open() || it.DoneBy != "replied" || it.SettledOf != "1053" {
 		t.Fatalf("after a newer reply: %+v", it)
 	}
 }
@@ -289,10 +290,10 @@ func TestInboxSettleCommittedReplyOffersATodo(t *testing.T) {
 	n, mu, model := settleModel(t, `{"state":"committed","reason":"答应明天","todo":"示例：明天把初稿发给丙"}`)
 	h, it := settleHub(t, c, model, false)
 	h.settleAndWait()
-	if !it.open() {
+	if !it.Open() {
 		t.Fatalf("filed a promise: %+v", it)
 	}
-	g := currentSuggestion(it)
+	g := record.CurrentSuggestion(it)
 	if g == nil || g.Kind != SuggestTodo || g.Text != "示例：明天把初稿发给丙" {
 		t.Fatalf("suggestion %+v", g)
 	}
@@ -369,12 +370,12 @@ func TestInboxSettleGroup(t *testing.T) {
 				t.Fatalf("%d model calls, want %d", calls, tc.calls)
 			}
 			if tc.doneBy == "" {
-				if !it.open() {
+				if !it.Open() {
 					t.Fatalf("filed: %+v", it)
 				}
 				return
 			}
-			if it.open() || it.DoneBy != tc.doneBy {
+			if it.Open() || it.DoneBy != tc.doneBy {
 				t.Fatalf("item %+v", it)
 			}
 		})
@@ -409,7 +410,7 @@ func TestInboxSettleSkips(t *testing.T) {
 		h.Service.inbox.mu.Unlock()
 		h.settleAndWait()
 		h.Service.inbox.mu.Lock()
-		if !it.open() {
+		if !it.Open() {
 			t.Fatalf("filed: %+v", it)
 		}
 		*it = saved
@@ -455,8 +456,8 @@ func TestInboxSettleAsksTheModelOncePerNews(t *testing.T) {
 	}
 	c.set(`{"messages":[{"id":"m1051","pos":"1051","sender":"丙","text":"示例：什么时候部署？"},{"id":"m1060","pos":"1060","sender":"丁","text":"示例：我也想知道","reply_to":"m1051"},
 		{"id":"m1061","pos":"1061","sender":"丙","text":"示例：好了，已经部署了"}]}`)
-	if got := look(); got != 2 || !it.open() {
-		t.Fatalf("%d model calls after news, open %v", got, it.open())
+	if got := look(); got != 2 || !it.Open() {
+		t.Fatalf("%d model calls after news, open %v", got, it.Open())
 	}
 	// A second pass within a minute of the last does nothing.
 	h.Service.inbox.mu.Lock()
@@ -574,7 +575,7 @@ func TestInboxGroupSettledOddValues(t *testing.T) {
 		t.Fatal("went to the fallback")
 	}
 	for id, it := range h.Service.inbox.items {
-		if id != "lark:F1:900" && !it.open() {
+		if id != "lark:F1:900" && !it.Open() {
 			t.Fatalf("%s filed: %+v", id, it)
 		}
 	}
@@ -597,8 +598,8 @@ func TestInboxSettleReviewCases(t *testing.T) {
 		mu.Lock()
 		calls := *n
 		mu.Unlock()
-		if !it.open() || calls != 1 {
-			t.Fatalf("open %v, %d model calls: want left open after the model saw only 1053", it.open(), calls)
+		if !it.Open() || calls != 1 {
+			t.Fatalf("open %v, %d model calls: want left open after the model saw only 1053", it.Open(), calls)
 		}
 	})
 	t.Run("direct chat, another open event in between", func(t *testing.T) {
@@ -615,8 +616,8 @@ func TestInboxSettleReviewCases(t *testing.T) {
 		mu.Lock()
 		calls := *n
 		mu.Unlock()
-		if !it.open() || calls != 1 {
-			t.Fatalf("open %v after %d model calls: the reply may answer the other event, so the model decides", it.open(), calls)
+		if !it.Open() || calls != 1 {
+			t.Fatalf("open %v after %d model calls: the reply may answer the other event, so the model decides", it.Open(), calls)
 		}
 	})
 	t.Run("recalled", func(t *testing.T) {
@@ -628,8 +629,8 @@ func TestInboxSettleReviewCases(t *testing.T) {
 		mu.Lock()
 		calls := *n
 		mu.Unlock()
-		if !it.open() || calls != 0 {
-			t.Fatalf("open %v, %d model calls", it.open(), calls)
+		if !it.Open() || calls != 0 {
+			t.Fatalf("open %v, %d model calls", it.Open(), calls)
 		}
 	})
 	t.Run("replied without the owner", func(t *testing.T) {
@@ -638,7 +639,7 @@ func TestInboxSettleReviewCases(t *testing.T) {
 		_, _, model := settleModel(t, `{"state":"replied","reason":"已答复"}`)
 		h, it := settleHub(t, c, model, true)
 		h.settleAndWait()
-		if it.open() || it.DoneBy != doneByManager {
+		if it.Open() || it.DoneBy != doneByManager {
 			t.Fatalf("item %+v, want done_by manager", it)
 		}
 	})
@@ -656,8 +657,8 @@ func TestInboxSettleReviewCases(t *testing.T) {
 		mu.Lock()
 		calls := *n
 		mu.Unlock()
-		if !it.open() || calls < 2 {
-			t.Fatalf("open %v, %d model calls: a failed call must be asked again", it.open(), calls)
+		if !it.Open() || calls < 2 {
+			t.Fatalf("open %v, %d model calls: a failed call must be asked again", it.Open(), calls)
 		}
 	})
 }
@@ -672,7 +673,7 @@ func TestInboxGroupSettledSurvivesNoiseFolding(t *testing.T) {
 	h, _ := groupHub(t, g, client)
 	h.collectInbox(context.Background(), roundPoll)
 	h.waitGrouping()
-	if it := h.Service.inbox.items["lark:F1:1051"]; it.open() || it.DoneBy != doneByManager {
+	if it := h.Service.inbox.items["lark:F1:1051"]; it.Open() || it.DoneBy != doneByManager {
 		t.Fatalf("settled event %+v", it)
 	}
 }
@@ -765,10 +766,10 @@ func TestInboxSettleReplyDraftSettledRepliedAndOver(t *testing.T) {
 			}
 
 			h.Service.inbox.mu.Lock()
-			open, doneBy, settledOf := it.open(), it.DoneBy, it.SettledOf
-			sug := currentSuggestion(it)
+			open, doneBy, settledOf := it.Open(), it.DoneBy, it.SettledOf
+			sug := record.CurrentSuggestion(it)
 			replyInstr := it.ReplyInstruction
-			listed := it.listed()
+			listed := it.Listed()
 			last := it.Chain[len(it.Chain)-1]
 			var draft string
 			if it.Agent != nil {
@@ -826,8 +827,8 @@ func TestInboxSettleReplyDraftSettledRepliedAndOver(t *testing.T) {
 			h.Service.inbox.mu.Unlock()
 			h.settleAndWait()
 			h.Service.inbox.mu.Lock()
-			reopened := it.open()
-			stillSug := currentSuggestion(it)
+			reopened := it.Open()
+			stillSug := record.CurrentSuggestion(it)
 			h.Service.inbox.mu.Unlock()
 			if !reopened || stillSug == nil || stillSug.Text != "示例：重开后新草稿" {
 				t.Fatalf("reopened item was re-filed on SettledOf: open=%v sug=%+v", reopened, stillSug)
@@ -860,8 +861,8 @@ func TestInboxSettleReplyDraftCommittedReplacesWithTodoIdempotently(t *testing.T
 			h.settleAndWait()
 
 			h.Service.inbox.mu.Lock()
-			open := it.open()
-			g := currentSuggestion(it)
+			open := it.Open()
+			g := record.CurrentSuggestion(it)
 			draft := it.Agent.Draft
 			replyInstr := it.ReplyInstruction
 			h.Service.inbox.mu.Unlock()
@@ -878,7 +879,7 @@ func TestInboxSettleReplyDraftCommittedReplacesWithTodoIdempotently(t *testing.T
 			h.Service.inbox.mu.Unlock()
 			h.settleAndWait()
 			h.Service.inbox.mu.Lock()
-			g2 := currentSuggestion(it)
+			g2 := record.CurrentSuggestion(it)
 			h.Service.inbox.mu.Unlock()
 			if g2 == nil || g2.Kind != SuggestTodo || g2.Version != 3 {
 				t.Fatalf("SuggestTodo changed on repeat pass: %+v", g2)
@@ -921,7 +922,7 @@ func TestInboxSettleReplyDraftOpenKeepsDraft(t *testing.T) {
 	}
 
 	h.Service.inbox.mu.Lock()
-	open, g := it.open(), currentSuggestion(it)
+	open, g := it.Open(), record.CurrentSuggestion(it)
 	h.Service.inbox.mu.Unlock()
 	if !open || g == nil || g.Kind != SuggestReply || g.Version != 2 || g.Text != "示例：待确认回复草稿" {
 		t.Fatalf("open=%v sug=%+v, want untouched SuggestReply v2", open, g)
@@ -1026,7 +1027,7 @@ func TestInboxSettleUngroupedDirectChatQuotaAccountAndVisibility(t *testing.T) {
 			t.Fatalf("excluded ungrouped DM called model %d times", calls)
 		}
 		h.Service.inbox.mu.Lock()
-		open, excluded, g := it.open(), it.VisibilityExcluded, currentSuggestion(it)
+		open, excluded, g := it.Open(), it.VisibilityExcluded, record.CurrentSuggestion(it)
 		h.Service.inbox.mu.Unlock()
 		if !open || !excluded || g == nil || g.Kind != SuggestReply {
 			t.Fatalf("excluded DM mutated: open=%v excluded=%v sug=%+v", open, excluded, g)
@@ -1066,7 +1067,7 @@ func TestInboxSettleUngroupedDirectChatQuotaAccountAndVisibility(t *testing.T) {
 		calls := *n
 		mu.Unlock()
 		h.Service.inbox.mu.Lock()
-		open, g := it.open(), currentSuggestion(it)
+		open, g := it.Open(), record.CurrentSuggestion(it)
 		h.Service.inbox.mu.Unlock()
 		if !open || g == nil || g.Kind != SuggestReply || calls != 1 {
 			t.Fatalf("open=%v sug=%+v calls=%d", open, g, calls)
@@ -1119,7 +1120,7 @@ func TestInboxSettleNonGrouperSourceSkippedAndReenabled(t *testing.T) {
 			t.Fatalf("non-Grouper source called messages_around %d times", got)
 		}
 		h.Service.inbox.mu.Lock()
-		evOpen, larkOpen := evItem.open(), h.Service.inbox.items["lark:NGA:1050"].open()
+		evOpen, larkOpen := evItem.Open(), h.Service.inbox.items["lark:NGA:1050"].Open()
 		h.Service.inbox.mu.Unlock()
 		if evOpen || !larkOpen {
 			t.Fatalf("quota stolen or non-Grouper settled: evOpen=%v larkOpen=%v", evOpen, larkOpen)
@@ -1218,7 +1219,7 @@ func TestInboxSettleAnchorFallsBackToContextIDs(t *testing.T) {
 		t.Fatalf("unexpected messages_around asks: %+v", asks)
 	}
 	h.Service.inbox.mu.Lock()
-	itOpen, itSug, noAnchorOpen := it.open(), currentSuggestion(it), noAnchor.open()
+	itOpen, itSug, noAnchorOpen := it.Open(), record.CurrentSuggestion(it), noAnchor.Open()
 	h.Service.inbox.mu.Unlock()
 	if itOpen || itSug != nil || !noAnchorOpen {
 		t.Fatalf("itOpen=%v itSug=%+v noAnchorOpen=%v", itOpen, itSug, noAnchorOpen)
@@ -1250,7 +1251,7 @@ func TestInboxSettleConcurrentDraftRaceAndTellSoon(t *testing.T) {
 
 		h.settleAndWait()
 		h.Service.inbox.mu.Lock()
-		open1, sug1 := it.open(), currentSuggestion(it)
+		open1, sug1 := it.Open(), record.CurrentSuggestion(it)
 		_, stillAsked := h.Service.inbox.settleAsked[it.ID]
 		h.Service.inbox.mu.Unlock()
 		if !open1 || sug1 == nil || sug1.Version != 3 || sug1.Text != "示例：并发新草稿" || stillAsked {
@@ -1260,7 +1261,7 @@ func TestInboxSettleConcurrentDraftRaceAndTellSoon(t *testing.T) {
 		// Because settleAgain cleared settleAsked, the very next pass re-evaluates and settles v3.
 		h.settleAndWait()
 		h.Service.inbox.mu.Lock()
-		open2, sug2 := it.open(), currentSuggestion(it)
+		open2, sug2 := it.Open(), record.CurrentSuggestion(it)
 		h.Service.inbox.mu.Unlock()
 		if open2 || sug2 != nil || len(m.asked()) != 2 {
 			t.Fatalf("next pass did not settle after race: open=%v sug=%+v asks=%d", open2, sug2, len(m.asked()))
@@ -1284,7 +1285,7 @@ func TestInboxSettleConcurrentDraftRaceAndTellSoon(t *testing.T) {
 		h.settleAndWait()
 		h.Service.deliverNotes(context.Background(), it)
 		h.Service.inbox.mu.Lock()
-		open1, sug1 := it.open(), currentSuggestion(it)
+		open1, sug1 := it.Open(), record.CurrentSuggestion(it)
 		h.Service.inbox.mu.Unlock()
 		if !open1 || sug1 == nil || sug1.Version != 2 || len(h.f.sentToAgents()) != 0 {
 			t.Fatalf("failed save leaked closure or tellSoon: open=%v sug=%+v sent=%q", open1, sug1, h.f.sentToAgents())
@@ -1295,7 +1296,7 @@ func TestInboxSettleConcurrentDraftRaceAndTellSoon(t *testing.T) {
 		h.Service.deliverNotes(context.Background(), it)
 		wantPrompt := "s1: " + inboxProcessingPrompt("", renderNote(inboxNote{Name: prompts.NoteClosed, Text: "self_replied"}, h.Service.owner(context.Background())))
 		h.Service.inbox.mu.Lock()
-		open2, sug2 := it.open(), currentSuggestion(it)
+		open2, sug2 := it.Open(), record.CurrentSuggestion(it)
 		h.Service.inbox.mu.Unlock()
 		sent := h.f.sentToAgents()
 		if open2 || sug2 != nil || len(sent) != 1 || sent[0] != wantPrompt {
@@ -1366,7 +1367,7 @@ func TestSettledAtOrAfterBoundaries(t *testing.T) {
 }
 
 // Negative safety invariants for settleInbox when a reply draft or other suggestion is present: ownSend, active
-// conversationHandles states, non-reply/handback/active-attempt suggestions, VisibilityExcluded, and externallyRouted.
+// conversationHandles states, non-reply/handback/active-attempt suggestions, VisibilityExcluded, and ExternallyRouted.
 func TestInboxSettleNegativeGuardsWithDrafts(t *testing.T) {
 	now := time.Now().UTC()
 	cases := []struct {
@@ -1411,7 +1412,7 @@ func TestInboxSettleNegativeGuardsWithDrafts(t *testing.T) {
 		}},
 		{"Agent savingRetry with reply draft", func(it *InboxItem) {
 			attachReplyDraft(it, "twin")
-			it.Agent.savingRetry = true
+			it.Agent.HoldForRetry()
 		}},
 		{"AgentQueued without Handling", func(it *InboxItem) {
 			it.Handling = nil
@@ -1446,7 +1447,8 @@ func TestInboxSettleNegativeGuardsWithDrafts(t *testing.T) {
 		}},
 		{"SuggestReply attempt sending", func(it *InboxItem) {
 			attachReplyDraft(it, "twin")
-			it.SuggestionAttempts = []*InboxSuggestionAttempt{{Version: 2, Status: suggestionSending, active: true, Text: "示例：发送中"}}
+			it.SuggestionAttempts = []*InboxSuggestionAttempt{{Version: 2, Status: suggestionSending, Text: "示例：发送中"}}
+			it.SuggestionAttempts[0].SenderStarted()
 		}},
 		{"SuggestReply attempt unknown", func(it *InboxItem) {
 			attachReplyDraft(it, "twin")
@@ -1462,7 +1464,7 @@ func TestInboxSettleNegativeGuardsWithDrafts(t *testing.T) {
 			h.Service.inbox.mu.Lock()
 			it.Group = nil
 			tc.setup(it)
-			beforeSug := copySuggestion(currentSuggestion(it))
+			beforeSug := copySuggestion(record.CurrentSuggestion(it))
 			h.Service.inbox.mu.Unlock()
 
 			h.settleAndWait()
@@ -1477,8 +1479,8 @@ func TestInboxSettleNegativeGuardsWithDrafts(t *testing.T) {
 				t.Fatalf("guard bypassed: model called %d times", calls)
 			}
 			h.Service.inbox.mu.Lock()
-			open := it.open()
-			afterSug := currentSuggestion(it)
+			open := it.Open()
+			afterSug := record.CurrentSuggestion(it)
 			h.Service.inbox.mu.Unlock()
 			if !open {
 				t.Fatalf("item was filed despite guard")

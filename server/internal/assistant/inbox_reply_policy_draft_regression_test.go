@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -82,7 +83,7 @@ func TestInboxReplyPolicyDraftPolicyExitAfterDeviceChangeIsStaleLegacySchema(t *
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = legacyReplyPolicyTestConfig() })
 			it.Context = "Synthetic coordination request before the policy becomes inapplicable"
 			it.ReplyCategory, it.ReplyMode = "ordinary_coordination", "owner_draft"
-			it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
+			it.ReplyClassifiedOf, it.ReplyPolicyRev = record.ReplyPolicyContentVersion(it), "test-v1"
 			calls := replyPolicyDraftSequenceModel(t, h, func(call int) {
 				if call != 0 {
 					return
@@ -131,7 +132,7 @@ func TestInboxReplyPolicyDraftRejectsStateChangeAfterPersistenceLegacySchema(t *
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = legacyReplyPolicyTestConfig() })
 			it.Context = "Synthetic coordination request before post-save mutation"
 			it.ReplyCategory, it.ReplyMode = "ordinary_coordination", "owner_draft"
-			it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
+			it.ReplyClassifiedOf, it.ReplyPolicyRev = record.ReplyPolicyContentVersion(it), "test-v1"
 			h.in.model = fakeModel(t, "Synthetic draft whose state changes after its successful write")
 			afterCalls := 0
 			st := replyPolicyDraftAfterWrite(h.st, func() {
@@ -193,15 +194,15 @@ func TestInboxReplyPolicyOnDemandDraftClassifiesReplyableFYILegacySchema(t *test
 		}
 	}
 	if it.ReplyCategory != "ordinary_coordination" || it.ReplyMode != "owner_draft" ||
-		it.ReplyClassifiedOf != replyPolicyContentVersion(it) || it.ReplyPolicyRev != "test-v1" {
+		it.ReplyClassifiedOf != record.ReplyPolicyContentVersion(it) || it.ReplyPolicyRev != "test-v1" {
 		t.Errorf("FYI on-demand classification was not published as current: %+v", it)
 	}
 	if !replyPolicySnapshotCurrent(it, cfg) {
 		t.Error("FYI on-demand draft has no current reply-policy snapshot")
 	}
 	mirror := mirroredLegacyReply(it)
-	if mirror == nil || mirror.Text != wantDraft || currentSuggestion(it) != mirror {
-		t.Errorf("FYI on-demand draft did not publish its current mirror: agent=%+v suggestion=%+v", it.Agent, currentSuggestion(it))
+	if mirror == nil || mirror.Text != wantDraft || record.CurrentSuggestion(it) != mirror {
+		t.Errorf("FYI on-demand draft did not publish its current mirror: agent=%+v suggestion=%+v", it.Agent, record.CurrentSuggestion(it))
 	}
 }
 
@@ -326,14 +327,14 @@ func TestInboxReplyPolicyOnDemandDraftClassifiesReplyableFYI(t *testing.T) {
 			t.Errorf("third call did not classify the generated FYI draft: %+v", got[2])
 		}
 	}
-	if replyPolicyTestCategory(it) != "ordinary_coordination" || replyPolicyTestRoute(it) != "owner_draft" || replyPolicyTestContentVersion(it) != replyPolicyContentVersion(it) || replyPolicyTestPolicyRevision(it) != "test-v1" {
+	if replyPolicyTestCategory(it) != "ordinary_coordination" || replyPolicyTestRoute(it) != "owner_draft" || replyPolicyTestContentVersion(it) != record.ReplyPolicyContentVersion(it) || replyPolicyTestPolicyRevision(it) != "test-v1" {
 		t.Errorf("FYI on-demand classification was not published as current: %+v", it)
 	}
-	if compileReplyPolicy(cfg).allowsOwnerDraft(it.ReplyPolicy, replyPolicyContentVersion(it)) != nil {
+	if compileReplyPolicy(cfg).allowsOwnerDraft(it.ReplyPolicy, record.ReplyPolicyContentVersion(it)) != nil {
 		t.Error("FYI on-demand draft has no current reply-policy snapshot")
 	}
 	mirror := mirroredLegacyReply(it)
-	if mirror == nil || mirror.Text != wantDraft || currentSuggestion(it) != mirror {
-		t.Errorf("FYI on-demand draft did not publish its current mirror: agent=%+v suggestion=%+v", it.Agent, currentSuggestion(it))
+	if mirror == nil || mirror.Text != wantDraft || record.CurrentSuggestion(it) != mirror {
+		t.Errorf("FYI on-demand draft did not publish its current mirror: agent=%+v suggestion=%+v", it.Agent, record.CurrentSuggestion(it))
 	}
 }

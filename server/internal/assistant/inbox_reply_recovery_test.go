@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -77,7 +78,7 @@ func recoveryAttempt(t *testing.T, h *inboxHub, it *InboxItem, version int) Inbo
 	t.Helper()
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	a := suggestionAttempt(it, version)
+	a := record.SuggestionAttempt(it, version)
 	if a == nil {
 		t.Fatalf("no result retained for version %d", version)
 	}
@@ -109,7 +110,7 @@ func TestInboxReplyFailureKeepsCurrentSuggestion(t *testing.T) {
 				t.Fatalf("expected a definite send failure, got %d", code)
 			}
 			h.Service.inbox.mu.Lock()
-			g := currentSuggestion(it)
+			g := record.CurrentSuggestion(it)
 			h.Service.inbox.mu.Unlock()
 			if g == nil || g.Version != 1 || g.Text != "Example reply" {
 				t.Fatalf("known not-delivered reply lost its actionable suggestion: %+v", g)
@@ -126,7 +127,7 @@ func TestInboxRepeatedReplySuggestionKeepsVersion(t *testing.T) {
 		}
 	}
 	h.Service.inbox.mu.Lock()
-	g := currentSuggestion(it)
+	g := record.CurrentSuggestion(it)
 	h.Service.inbox.mu.Unlock()
 	if g == nil || g.Version != 1 {
 		t.Fatalf("identical unsent reply replaced the current card: %+v", g)
@@ -147,7 +148,7 @@ func TestInboxReplyRetryUsesFirstIdentityAndEditedPayload(t *testing.T) {
 				t.Fatalf("attempt: %+v", a)
 			}
 			h.Service.inbox.mu.Lock()
-			public, _ := json.Marshal(it.listed())
+			public, _ := json.Marshal(it.Listed())
 			h.Service.inbox.mu.Unlock()
 			if strings.Contains(string(public), recoveryFirstID) || strings.Contains(string(public), `"proposal"`) || strings.Contains(string(public), `"source_of"`) {
 				t.Fatalf("internal bindings listed: %s", public)
@@ -270,7 +271,7 @@ func TestInboxUnknownProofSurvivesResolvedHistory(t *testing.T) {
 		}
 	}
 	h.Service.inbox.mu.Lock()
-	proof := suggestionAttempt(it, 1)
+	proof := record.SuggestionAttempt(it, 1)
 	h.Service.inbox.mu.Unlock()
 	if proof == nil || proof.Status != suggestionUnknown {
 		t.Error("resolved history evicted the sole unknown-operation proof")
@@ -324,7 +325,7 @@ func TestInboxActiveHistoricalBindingSettlesOnlyItsAliases(t *testing.T) {
 				version := it.Suggestion.Version
 				h.Service.inbox.mu.Unlock()
 				alias := recoveryAttempt(t, h, it, version)
-				if alias.Status != suggestionUnknown || alias.Retryable || alias.active || alias.ClientID != recoveryFirstID || alias.Proposal.Text != "Edited reply" {
+				if alias.Status != suggestionUnknown || alias.Retryable || alias.Sending() || alias.ClientID != recoveryFirstID || alias.Proposal.Text != "Edited reply" {
 					t.Fatalf("invalid projected binding: %+v", alias)
 				}
 				if code, out := suggestionCall(t, h, it.ID, fmt.Sprintf(`{"version":%d,"action":"confirm","client_id":%q}`, version, recoveryFreshID)); code != 502 || out["delivered"] != "unknown" || len(c.calls()) != 1 {
@@ -342,7 +343,7 @@ func TestInboxActiveHistoricalBindingSettlesOnlyItsAliases(t *testing.T) {
 					want = suggestionFailed
 				}
 				h.Service.inbox.mu.Lock()
-				current := it.listed()
+				current := it.Listed()
 				h.Service.inbox.mu.Unlock()
 				if after.Status != want || after.Retryable != failed || after.ClientID != recoveryFirstID || len(c.calls()) != 1 {
 					t.Fatalf("canonical outcome did not settle its alias: %+v", after)
@@ -552,7 +553,7 @@ func TestInboxReplyCompletionDoesNotMoveReplacementOrFiling(t *testing.T) {
 						}
 					}
 					h.Service.inbox.mu.Lock()
-					before := it.listed()
+					before := it.Listed()
 					beforeSentOf := it.Agent.SentOf
 					before.Chain = append([]InboxChainEntry(nil), before.Chain...)
 					h.Service.inbox.mu.Unlock()
@@ -563,7 +564,7 @@ func TestInboxReplyCompletionDoesNotMoveReplacementOrFiling(t *testing.T) {
 						t.Fatal("send did not complete")
 					}
 					h.Service.inbox.mu.Lock()
-					after := it.listed()
+					after := it.Listed()
 					afterSentOf := it.Agent.SentOf
 					h.Service.inbox.mu.Unlock()
 					if beforeSentOf != afterSentOf || !reflect.DeepEqual(before.Suggestion, after.Suggestion) || !reflect.DeepEqual(before.Handling, after.Handling) || !reflect.DeepEqual(before.Follow, after.Follow) || !reflect.DeepEqual(before.Chain, after.Chain) || before.DoneBy != after.DoneBy || !reflect.DeepEqual(before.DoneAt, after.DoneAt) {
@@ -696,8 +697,8 @@ func TestInboxReplyOutcomeWriteFailureRetainsReservation(t *testing.T) {
 	}
 	s.inbox.mu.Lock()
 	loaded := s.inbox.items[it.ID]
-	a := suggestionAttempt(loaded, 1)
-	public := loaded.listed()
+	a := record.SuggestionAttempt(loaded, 1)
+	public := loaded.Listed()
 	s.inbox.mu.Unlock()
 	if a == nil || a.ClientID != recoveryFirstID || a.Status != suggestionUnknown || public.SuggestionAttempts[0].Status != suggestionUnknown {
 		t.Fatalf("reservation was lost: %+v", a)
@@ -853,7 +854,7 @@ func TestInboxReplySurvivesMetadataRollbackWhileSending(t *testing.T) {
 		t.Fatal("sender did not enter")
 	}
 	h.Service.inbox.mu.Lock()
-	a := suggestionAttempt(it, 1)
+	a := record.SuggestionAttempt(it, 1)
 	w := beginWrite(it)
 	it.Recap = "Metadata that cannot be saved"
 	h.Service.inbox.settle(w)
@@ -863,7 +864,7 @@ func TestInboxReplySurvivesMetadataRollbackWhileSending(t *testing.T) {
 	h.st.imu.Unlock()
 	h.Service.saveWrites(t.Context(), []*inboxWrite{w}, "synthetic metadata")
 	h.Service.inbox.mu.Lock()
-	same := suggestionAttempt(it, 1) == a && a.active
+	same := record.SuggestionAttempt(it, 1) == a && a.Sending()
 	h.Service.inbox.mu.Unlock()
 	if !w.undone || !same {
 		t.Fatal("unrelated rollback replaced the authoritative active attempt")
@@ -903,7 +904,7 @@ func TestInboxReplyAttemptReconstruction(t *testing.T) {
 	s := reload()
 	s.inbox.mu.Lock()
 	loaded := s.inbox.items[it.ID]
-	a := suggestionAttempt(loaded, 1)
+	a := record.SuggestionAttempt(loaded, 1)
 	s.inbox.mu.Unlock()
 	if a == nil || a.Status != suggestionFailed || a.ClientID != recoveryFirstID || a.Text != "Edited reply" {
 		t.Fatalf("stored failed attempt: %+v", a)
@@ -946,8 +947,8 @@ func TestInboxSendingReplyAttemptReconstruction(t *testing.T) {
 	}
 	s.inbox.mu.Lock()
 	loaded := s.inbox.items[it.ID]
-	a := suggestionAttempt(loaded, 1)
-	public := loaded.listed()
+	a := record.SuggestionAttempt(loaded, 1)
+	public := loaded.Listed()
 	s.inbox.mu.Unlock()
 	if a == nil || a.Status != suggestionUnknown || a.Retryable || a.ClientID != recoveryFirstID || a.Text != "Edited reply" ||
 		a.Proposal == nil || a.Proposal.Text != "Original reply" || public.SuggestionAttempts[0].Status != suggestionUnknown {

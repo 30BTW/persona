@@ -97,7 +97,7 @@ func TestInboxRollbackSkipsReplacedItem(t *testing.T) {
 			if code, _ := inboxCall(t, mux, tc.method, tc.path, tc.body); code != 500 {
 				t.Fatalf("the failed request: %d, want 500", code)
 			}
-			if newer := h.Service.inbox.items[tc.id]; !newer.open() || tc.moved(newer) {
+			if newer := h.Service.inbox.items[tc.id]; !newer.Open() || tc.moved(newer) {
 				t.Fatalf("the rollback wrote onto the replacement item: %+v", newer)
 			}
 			if !tc.moved(old) {
@@ -131,11 +131,11 @@ func TestInboxBulkRollbackSkipsMovedItems(t *testing.T) {
 	if got := jsonIDs(out["ids"]); len(got) != 1 || got[0] != "a" {
 		t.Fatalf("ids = %v, want [a]", got)
 	}
-	if newer := h.Service.inbox.items["b"]; newer == nil || !newer.open() || newer == oldB {
+	if newer := h.Service.inbox.items["b"]; newer == nil || !newer.Open() || newer == oldB {
 		t.Fatalf("the replacement for b was filed, lost or never installed: %+v", newer)
 	}
-	if h.Service.inbox.items["c"] != nil || h.Service.inbox.items["a"].open() {
-		t.Fatalf("c was recreated or a stayed open: c=%+v a-open=%v", h.Service.inbox.items["c"], h.Service.inbox.items["a"].open())
+	if h.Service.inbox.items["c"] != nil || h.Service.inbox.items["a"].Open() {
+		t.Fatalf("c was recreated or a stayed open: c=%+v a-open=%v", h.Service.inbox.items["c"], h.Service.inbox.items["a"].Open())
 	}
 	if oldB.DoneAt == nil || oldC.DoneAt == nil {
 		t.Fatal("the rollback rewound the loser pointers instead of leaving the failed marks on them")
@@ -165,7 +165,7 @@ func TestInboxFailedWriteKeepsConcurrentRequest(t *testing.T) {
 		{"done", "s", "POST", "/api/v1/inbox/s/done", `{"done":true}`,
 			"POST", "/api/v1/inbox/s/done", `{"done":true,"dismiss":true}`, []string{"s"}, nil, dismissed, false,
 			func(t *testing.T, h *inboxHub) {
-				if it := h.Service.inbox.items["s"]; it.open() || it.DoneBy != "dismissed" || h.st.done["s"] == nil {
+				if it := h.Service.inbox.items["s"]; it.Open() || it.DoneBy != "dismissed" || h.st.done["s"] == nil {
 					t.Fatalf("the dismissed file did not survive: %+v", it)
 				}
 			}},
@@ -173,7 +173,7 @@ func TestInboxFailedWriteKeepsConcurrentRequest(t *testing.T) {
 			"POST", "/api/v1/inbox/b/done", `{"done":true,"dismiss":true}`, []string{"a", "b"}, nil, dismissed, true,
 			func(t *testing.T, h *inboxHub) {
 				for _, id := range []string{"a", "b"} {
-					if h.Service.inbox.items[id].open() || h.st.done[id] == nil {
+					if h.Service.inbox.items[id].Open() || h.st.done[id] == nil {
 						t.Fatalf("%s did not stay filed", id)
 					}
 				}
@@ -197,7 +197,7 @@ func TestInboxFailedWriteKeepsConcurrentRequest(t *testing.T) {
 				t0 := time.Time{}
 				h.Service.inbox.items["s"].DoneAt, h.Service.inbox.items["s"].DoneBy = &t0, "user"
 			}, nil, false, func(t *testing.T, h *inboxHub) {
-				if !h.Service.inbox.items["s"].open() || h.st.done["s"] != nil {
+				if !h.Service.inbox.items["s"].Open() || h.st.done["s"] != nil {
 					t.Fatalf("the reopen was rewound: %+v", h.Service.inbox.items["s"])
 				}
 			}},

@@ -110,7 +110,7 @@ func TestInboxBulkFilterIncludesIntermediatePendingOpen(t *testing.T) {
 									go func() { results[index] <- call(index) }()
 									waitForItem(t, h, it.ID, func(*InboxItem) bool { return h.Service.inbox.mark[it.ID] >= uint64(index+1) })
 								}
-								if it.open() || st.doneAt(it.ID) == nil {
+								if it.Open() || st.doneAt(it.ID) == nil {
 									t.Error("the current and stored endpoints should both be closed")
 								}
 								code, filtered = inboxCall(t, mux, "POST", "/api/v1/inbox/bulk", body)
@@ -150,8 +150,8 @@ func TestInboxBulkFilterIncludesIntermediatePendingOpen(t *testing.T) {
 							t.Fatalf("filter omitted a listed intermediate open state: %v", filtered)
 						}
 						wantSkipped := []string{"arrived:changed", "late:changed"}
-						if !slices.Equal(bulkIDs(filtered["skipped"].([]any)), wantSkipped) || it.open() != profile.wantOpen {
-							t.Fatalf("chain outcome or guards changed: open=%v, filter=%v", it.open(), filtered)
+						if !slices.Equal(bulkIDs(filtered["skipped"].([]any)), wantSkipped) || it.Open() != profile.wantOpen {
+							t.Fatalf("chain outcome or guards changed: open=%v, filter=%v", it.Open(), filtered)
 						}
 						if (profile.wantOpen || profile.name == "all fail") &&
 							(!reflect.DeepEqual(it.Chain, initialChain) || it.ChainSeq != initialSeq) {
@@ -170,10 +170,10 @@ func TestInboxBulkFilterIncludesIntermediatePendingOpen(t *testing.T) {
 							wantChanged = 1
 						}
 						if len(jsonIDs(retry["failed"])) != 0 || len(retry["changed"].([]any)) != wantChanged ||
-							!slices.Equal(bulkIDs(retry["skipped"].([]any)), wantSkipped) || it.open() || st.doneAt(it.ID) == nil {
+							!slices.Equal(bulkIDs(retry["skipped"].([]any)), wantSkipped) || it.Open() || st.doneAt(it.ID) == nil {
 							t.Fatalf("same-cutoff retry did not resolve correctly: %v", retry)
 						}
-						if !arrived.open() || !late.open() || !source.open() || !tier.open() || st.hasRow(late.ID) ||
+						if !arrived.Open() || !late.Open() || !source.Open() || !tier.Open() || st.hasRow(late.ID) ||
 							st.doneAt(arrived.ID) != nil || st.doneAt(source.ID) != nil || st.doneAt(tier.ID) != nil {
 							t.Fatal("a source/tier/as_of protected row was filed")
 						}
@@ -216,7 +216,7 @@ func TestInboxBulkFilterKeepsOlderPendingAfterNewerFailure(t *testing.T) {
 			if failed := h.Service.saveInboxFilings(context.Background(), writes[depth-1:]); !failed[it.ID] {
 				t.Fatal("the newest pending reopen did not fail")
 			}
-			if it.open() || st.doneAt(it.ID) == nil {
+			if it.Open() || st.doneAt(it.ID) == nil {
 				t.Fatal("the newer failure should leave both endpoints closed, with an older reopen still pending")
 			}
 			st.failAll = false
@@ -230,12 +230,12 @@ func TestInboxBulkFilterKeepsOlderPendingAfterNewerFailure(t *testing.T) {
 					t.Fatalf("older stage %d outcome = %v", i, failed)
 				}
 			}
-			if !it.open() || st.doneAt(it.ID) != nil {
+			if !it.Open() || st.doneAt(it.ID) != nil {
 				t.Fatal("the surviving older reopen was lost")
 			}
 			st.failAll = false
 			code, out = inboxCall(t, mux, "POST", "/api/v1/inbox/bulk", body)
-			if code != 200 || !slices.Equal(jsonIDs(out["ids"]), []string{it.ID}) || len(jsonIDs(out["failed"])) != 0 || it.open() {
+			if code != 200 || !slices.Equal(jsonIDs(out["ids"]), []string{it.ID}) || len(jsonIDs(out["failed"])) != 0 || it.Open() {
 				t.Fatalf("same-cutoff retry failed after the chain resolved: HTTP %d %v", code, out)
 			}
 		})

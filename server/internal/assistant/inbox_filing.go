@@ -56,7 +56,7 @@ func (b *inboxBook) beginFiling(it *InboxItem, now time.Time, why string) *inbox
 	w := &inboxFiling{it: it, previous: doneStateOf(it), last: it.Last, held: inboxConversationRunning(it), now: now, why: why,
 		beforeClosure: closureState(it), agent: it.Agent, handling: it.Handling, suggestion: it.Suggestion}
 	if it.Agent != nil {
-		w.told = it.Agent.told
+		w.told = it.Agent.NotesTold()
 	}
 	if pending := b.filing[it.ID]; pending != nil && b.holdsFiling(pending) {
 		w.previousWrite = pending
@@ -74,7 +74,7 @@ func (b *inboxBook) settleFiling(w *inboxFiling) {
 		b.closing.Begin(w.it, w.held)
 	}
 	if w.previous.DoneAt != nil && w.it.DoneAt == nil && w.it.ExternalReviewGen == w.previous.gen {
-		w.it.invalidateExternalReview()
+		w.it.InvalidateExternalReview()
 	}
 	w.applied = doneStateOf(w.it)
 	b.touched(w.it.ID)
@@ -137,8 +137,8 @@ func (b *inboxBook) prepareClosing(w *inboxFiling) *InboxItem {
 	if prepared && !w.close && w.previous.DoneAt != nil && w.previousWrite == nil && w.sameHandling(w.beforeClosure) {
 		// A failed reopen must not consume the closure note or invalidate a live turn.
 		c := *row
-		c.detachTurn()
-		c.retireTurn(true)
+		c.DetachTurn()
+		c.RetireTurn(true)
 		w.staged = w.beforeClosure
 		w.reopened = &c
 		return &c
@@ -146,7 +146,7 @@ func (b *inboxBook) prepareClosing(w *inboxFiling) *InboxItem {
 	if !w.close || !prepared {
 		return row
 	}
-	if w.previousWrite != nil && w.previousWrite.closed && !it.handled() {
+	if w.previousWrite != nil && w.previousWrite.closed && !it.Handled() {
 		w.closed = true
 		return row // its earlier committed closure is already queued; keep that note for delivery
 	}
@@ -155,14 +155,14 @@ func (b *inboxBook) prepareClosing(w *inboxFiling) *InboxItem {
 	}
 	w.staged = w.beforeClosure
 	c := *row
-	c.detachTurn()
+	c.DetachTurn()
 	b.closeHandling(&c, w.why, w.now)
 	return &c
 }
 
 func (w *inboxFiling) sameHandling(state []byte) bool {
 	return w.it.Last == w.last && w.it.Agent == w.agent && w.it.Handling == w.handling && w.it.Suggestion == w.suggestion &&
-		(w.agent == nil || w.agent.told == w.told) && bytes.Equal(closureState(w.it), state)
+		(w.agent == nil || w.agent.NotesTold() == w.told) && bytes.Equal(closureState(w.it), state)
 }
 
 // restoreFiling restores only this filing's done/chain edits. Keep entries and edits that arrived while storage was

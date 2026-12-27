@@ -27,15 +27,15 @@ internal/ai app-exported-record 6
 internal/ai app-named-primitive 1
 internal/apns app-exported-record 4
 internal/approval app-exported-record 2
-internal/assistant app-exported-record 77
+internal/assistant app-exported-record 62
 internal/assistant app-exported-record ConcernDirection #15068
 internal/assistant app-exported-record ConcernView #15068
 internal/assistant app-exported-record ConcernWord #15068
 internal/assistant app-exported-record InboxFeedback #4512
 internal/assistant app-exported-record InboxProgress #4512
 internal/assistant app-exported-record TaskFollow #15068
-internal/assistant app-lifecycle-write 28
-internal/assistant app-named-primitive 18
+internal/assistant app-lifecycle-write 24
+internal/assistant app-named-primitive 15
 internal/assistant/agentnaming app-exported-record 1
 internal/assistant/agentwait app-exported-record 1
 internal/assistant/archiverecovery app-exported-record 3
@@ -46,6 +46,8 @@ internal/assistant/convswitch app-exported-record 9
 internal/assistant/durablehistory app-exported-record 2
 internal/assistant/feed app-exported-record 2
 internal/assistant/fleetlive app-exported-record 1
+internal/assistant/inbox/record app-exported-record 17
+internal/assistant/inbox/record app-lifecycle-write 4
 internal/assistant/inboxtranslate app-exported-record 3
 internal/assistant/kblark app-exported-record Config #13449
 internal/assistant/kblark app-exported-record Doc #13449

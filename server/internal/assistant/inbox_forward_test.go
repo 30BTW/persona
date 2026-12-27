@@ -580,7 +580,7 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 		if it.TodoForward == nil || it.TodoForward.Status != TodoForwardFallback || it.TodoForward.Reason == "" {
 			t.Fatalf("expected fallback with reason, got %+v", it.TodoForward)
 		}
-		if !it.open() {
+		if !it.Open() {
 			t.Fatal("fallback must not drop or close the Inbox item")
 		}
 		if !hasFallbackDelivery(s, f, "conv1", it.ID) {
@@ -613,7 +613,7 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 		if it.TodoForward == nil || it.TodoForward.Status != TodoForwardFallback || !strings.Contains(it.TodoForward.Reason, "offline") {
 			t.Fatalf("expected offline fallback, got %+v", it.TodoForward)
 		}
-		if !it.open() {
+		if !it.Open() {
 			t.Fatal("offline fallback must keep Inbox item open")
 		}
 		if !hasFallbackDelivery(s, f, "conv1", it.ID) {
@@ -634,7 +634,7 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 		if it.TodoForward == nil || it.TodoForward.Status != TodoForwardFallback || !strings.Contains(it.TodoForward.Reason, "no bound agent") {
 			t.Fatalf("expected no-agent fallback, got %+v", it.TodoForward)
 		}
-		if !it.open() {
+		if !it.Open() {
 			t.Fatal("no-agent fallback must keep Inbox item open")
 		}
 		if q := queuedRelays(s, "conv1"); len(q) != 1 || q[0].Tool != noticeTool ||

@@ -53,7 +53,7 @@ func TestInboxReplayScopesMaintenanceToSelectedItem(t *testing.T) {
 	if !reflect.DeepEqual(h.Service.inbox.held, wantHeld) {
 		t.Fatalf("held triage state changed: %v", h.Service.inbox.held)
 	}
-	if !muted.open() || muted.AccountName != "Old connector name" {
+	if !muted.Open() || muted.AccountName != "Old connector name" {
 		t.Fatalf("unrelated muted item changed: %+v", muted)
 	}
 	if orphan.MergedInto != "forgotten-survivor" {
@@ -85,7 +85,7 @@ func TestInboxZeroTargetReplayPreservesInboxState(t *testing.T) {
 	}
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	if len(h.Service.inbox.items) != 1 || h.Service.inbox.items[item.ID] != item || item.AccountName != "Existing name" || !item.open() {
+	if len(h.Service.inbox.items) != 1 || h.Service.inbox.items[item.ID] != item || item.AccountName != "Existing name" || !item.Open() {
 		t.Fatalf("zero-target replay changed item: %+v", item)
 	}
 	if h.Service.inbox.readErrs["unrelated"] != assistantwire.ReadTimeout || len(h.Service.inbox.readErrs) != 1 ||
@@ -110,8 +110,8 @@ func TestInboxExplicitGlobalMuteIgnoresConcurrentReplayScope(t *testing.T) {
 	h.Service.inbox.batch = &inboxBatch{only: map[string]bool{one.ID: true}}
 	writes := h.Service.inbox.applyMutes(now, nil)
 	h.Service.inbox.mu.Unlock()
-	if len(writes) != 2 || one.open() || two.open() {
-		t.Fatalf("explicit global mute only filed the replay-selected item: writes=%d first=%v second=%v", len(writes), one.open(), two.open())
+	if len(writes) != 2 || one.Open() || two.Open() {
+		t.Fatalf("explicit global mute only filed the replay-selected item: writes=%d first=%v second=%v", len(writes), one.Open(), two.Open())
 	}
 }
 

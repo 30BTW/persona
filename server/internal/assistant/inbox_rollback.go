@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"reflect"
-	"time"
 )
 
 // A write whose row failed must not leave memory ahead of the database (#4366): a restart would read the old row,
@@ -28,19 +28,11 @@ type inboxWrite struct {
 	paced      func() // what the Inbox's pacing learns from the change (triagepace.Book), run only once its row is saved
 }
 
-// itemState is an item's stored form, leaving out the arrival stamp the save itself sets (arrived). Under b.mu.
-func itemState(it *InboxItem) []byte {
-	c := *it
-	c.ArrivedOf, c.ArrivedAt = "", time.Time{}
-	raw, _ := json.Marshal(&c)
-	return raw
-}
-
 // beginWrite snapshots an item before a change; newWrite stands for an item the change creates. Under b.mu.
 func beginWrite(it *InboxItem) *inboxWrite {
-	w := &inboxWrite{it: it, review: it.ExternalReview, prev: itemState(it), open: it.open(), held: inboxConversationRunning(it)}
+	w := &inboxWrite{it: it, review: it.ExternalReview, prev: record.StateOf(it), open: it.Open(), held: inboxConversationRunning(it)}
 	if it.Agent != nil {
-		w.told = it.Agent.told
+		w.told = it.Agent.NotesTold()
 	}
 	return w
 }
@@ -52,14 +44,14 @@ func (b *inboxBook) settle(w *inboxWrite) {
 	if !w.open && w.it.DoneAt == nil && b.filing[w.it.ID] == nil {
 		b.cardFiling.ObservePrevJSON(w.it.ID, w.prev)
 	}
-	if it := w.it; w.open && !it.open() && it.Agent != nil && b.filing[it.ID] == nil {
+	if it := w.it; w.open && !it.Open() && it.Agent != nil && b.filing[it.ID] == nil {
 		if b.closing.Decision(it) == nil {
-			it.retireTurn(false)
+			it.RetireTurn(false)
 		}
 		// Some source paths clear handling before setting DoneAt.
 		b.closing.Begin(it, w.held)
 	}
-	w.applied = itemState(w.it)
+	w.applied = record.StateOf(w.it)
 	w.gen = b.touched(w.it.ID)
 }
 
@@ -80,11 +72,11 @@ func (b *inboxBook) restore(w *inboxWrite) {
 		return
 	}
 	cur, agent, handling := w.it, w.it.Agent, w.it.Handling
-	cur.timing.Unobserved(p.Last) // The JSON rollback cannot restore observed intervals.
+	cur.Timing().Unobserved(p.Last) // The JSON rollback cannot restore observed intervals.
 	if cur.Last != p.Last {
 		// An Inbox version whose transaction failed cannot leave a receipt
 		// behind for a later, unrelated save.
-		cur.externalMoves, cur.externalChecking = nil, false
+		cur.RouteChecked(nil)
 	}
 	cv, pv := reflect.ValueOf(cur).Elem(), reflect.ValueOf(&p).Elem()
 	for i := range cv.NumField() {
@@ -107,7 +99,7 @@ func (b *inboxBook) restore(w *inboxWrite) {
 		cur.Agent = agent
 	}
 	if cur.Agent != nil {
-		cur.Agent.told = w.told
+		cur.Agent.UndoNotesTold(w.told)
 	}
 	if handling != nil && p.Handling != nil {
 		*handling = *p.Handling
@@ -163,7 +155,7 @@ func (b *inboxBook) settleRound() {
 // roundHolds is holds for a write of the running round, whose new plugin items wait in its batch. Under b.mu.
 func (b *inboxBook) roundHolds(w *inboxWrite) bool {
 	if r := b.batch; r != nil && r.items[w.it.ID] == w.it {
-		return b.markOf(w.it.ID) == w.gen && bytes.Equal(itemState(w.it), w.applied)
+		return b.markOf(w.it.ID) == w.gen && bytes.Equal(record.StateOf(w.it), w.applied)
 	}
 	return b.holds(w)
 }

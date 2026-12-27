@@ -49,7 +49,7 @@ func TestInboxPostMakesAGenericRow(t *testing.T) {
 	}
 	it := items[0]
 	if it.Connector == nil || it.Connector.Thread != "m1/s1" || it.Account != inboxPostSource || it.Tier != TierAction || it.Title != "Price drop" ||
-		it.Reason != "you asked to hear about drops" || !it.open() || it.Count != 1 || it.Summary == "" {
+		it.Reason != "you asked to hear about drops" || !it.Open() || it.Count != 1 || it.Summary == "" {
 		t.Fatalf("row %+v connector %+v", it, it.Connector)
 	}
 	if it.Sender != "" || it.Summary != "20% off until Sunday" || it.Context != "Price drop\n20% off until Sunday" {
@@ -95,7 +95,7 @@ func TestInboxPostKeepsMarkdownInBody(t *testing.T) {
 	if len(said) != 1 || said[0] != plain {
 		t.Fatalf("the chain's received message says the words: %q", said)
 	}
-	raw, err := json.Marshal(it.listed())
+	raw, err := json.Marshal(it.Listed())
 	if err != nil || !strings.Contains(string(raw), `"body":"**Morning briefing`) {
 		t.Fatalf("the list carries body, so the detail draws it at once: %s %v", raw, err)
 	}
@@ -128,7 +128,7 @@ func TestInboxPostRepeatUpdatesOneRow(t *testing.T) {
 	h.Service.inbox.mu.Lock()
 	for _, it := range h.Service.inbox.items {
 		if it.Source == inboxPostSource {
-			it.done(now, "user")
+			it.Done(now, "user")
 		}
 	}
 	h.Service.inbox.mu.Unlock()
@@ -138,7 +138,7 @@ func TestInboxPostRepeatUpdatesOneRow(t *testing.T) {
 		t.Fatalf("repeat: %+v %v", got, err)
 	}
 	items := postItems(h)
-	if len(items) != 1 || !items[0].open() || !strings.Contains(items[0].Context, "second") || items[0].Read {
+	if len(items) != 1 || !items[0].Open() || !strings.Contains(items[0].Context, "second") || items[0].Read {
 		t.Fatalf("one row, open, newest content: %d %+v", len(items), items)
 	}
 	// Past the window: a row of its own; another conversation: another row.

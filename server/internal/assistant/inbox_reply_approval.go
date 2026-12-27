@@ -8,22 +8,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 const inboxReplyApprovalAfter = 4 * time.Hour
-
-type inboxReplyApproval struct {
-	Version        int    `json:"version"`
-	Notified       bool   `json:"notified,omitempty"`
-	PreviousUrgent bool   `json:"previous_urgent,omitempty"`
-	PreviousReason string `json:"previous_reason,omitempty"`
-	Explanation    string `json:"explanation"`
-	NoteSuffix     string `json:"note_suffix,omitempty"`
-	LegacyNote     bool   `json:"legacy_note,omitempty"`
-	ChainID        string `json:"chain_id,omitempty"`
-}
 
 // A row save releases inbox.mu while storage is in flight. Undo and notification
 // receipts may touch only the exact suggestion, receipt and explanation staged
@@ -48,7 +38,7 @@ func approvalState(it *InboxItem) inboxApprovalState {
 		DoneAt                         *time.Time
 		Chain                          []InboxChainEntry
 		AgentNote                      string
-	}{currentSuggestion(it), it.ReplyApproval, it.Urgent, it.Reason, it.Last, it.Tier, it.MergedInto, it.DoneAt, it.Chain, agentNote})
+	}{record.CurrentSuggestion(it), it.ReplyApproval, it.Urgent, it.Reason, it.Last, it.Tier, it.MergedInto, it.DoneAt, it.Chain, agentNote})
 	return inboxApprovalState{it.Suggestion, it.Agent, it.ReplyApproval, string(raw)}
 }
 
@@ -82,9 +72,9 @@ func (s *Service) checkInboxReplyApprovals(ctx context.Context, now time.Time) {
 	var reminders []reminder
 	b.mu.Lock()
 	for _, it := range b.items {
-		g := currentSuggestion(it)
+		g := record.CurrentSuggestion(it)
 		receipt := it.ReplyApproval
-		if !it.open() || it.Tier == TierNoise || g == nil || g.Kind != SuggestReply ||
+		if !it.Open() || it.Tier == TierNoise || g == nil || g.Kind != SuggestReply ||
 			g.At.IsZero() || now.Before(g.At.Add(inboxReplyApprovalAfter)) {
 			continue
 		}
@@ -100,7 +90,7 @@ func (s *Service) checkInboxReplyApprovals(ctx context.Context, now time.Time) {
 		}
 		hours := max(0, int(now.Sub(since)/time.Hour))
 		text := i18n.T(b.userLang(), "assistant-commitments.approval_overdue", i18n.Args{"hours": hours})
-		source := sourceLink(it)
+		source := record.SourceLink(it)
 		link := source.URL
 		if link == "" {
 			link = "/inbox/" + it.ID
@@ -118,10 +108,10 @@ func (s *Service) checkInboxReplyApprovals(ctx context.Context, now time.Time) {
 			it.Urgent, it.Reason = true, text
 			g.Note += it.ReplyApproval.NoteSuffix
 			if it.Suggestion == nil {
-				it.Agent.Note = g.Note // legacySuggestion is a projection, not the stored draft
+				it.Agent.Note = g.Note // record.LegacySuggestion is a projection, not the stored draft
 			}
 			b.chainAdd(it, InboxChainEntry{Kind: ChainCheck, At: now.UTC(), Text: text, Detail: link,
-				Link: firstLink(it), Via: ViaAssistant})
+				Link: record.FirstLink(it), Via: ViaAssistant})
 			r.chainID = it.Chain[len(it.Chain)-1].ID
 			it.ReplyApproval.ChainID = r.chainID
 			r.displayed = true
@@ -220,8 +210,8 @@ func (s *Service) clearStaleReplyApprovals(ctx context.Context) {
 	b.mu.Lock()
 	for _, it := range b.items {
 		r := it.ReplyApproval
-		g := currentSuggestion(it)
-		if r == nil || it.open() && it.Tier != TierNoise && g != nil && g.Kind == SuggestReply && g.Version == r.Version {
+		g := record.CurrentSuggestion(it)
+		if r == nil || it.Open() && it.Tier != TierNoise && g != nil && g.Kind == SuggestReply && g.Version == r.Version {
 			continue
 		}
 		old := cleared{it: it, receipt: r, urgent: it.Urgent, reason: it.Reason, chain: slices.Clone(it.Chain)}

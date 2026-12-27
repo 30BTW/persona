@@ -174,7 +174,7 @@ func TestInboxGroupDMJoinKeepsAnotherExistingAssignment(t *testing.T) {
 	if len(g.appends) != 2 || !slices.Equal(events[it.ID], []string{"m1061"}) || !slices.Equal(events[done.ID], []string{"m1060"}) {
 		t.Fatalf("appends %+v", g.appends)
 	}
-	if it.Count != 2 || it.Last != "1061" || !done.open() || done.Count != 2 || done.Last != "1060" {
+	if it.Count != 2 || it.Last != "1061" || !done.Open() || done.Count != 2 || done.Last != "1060" {
 		t.Fatalf("open %+v, done %+v", it, done)
 	}
 	if k := chainKinds(done); len(k) < 2 || k[0] != ChainReceived || k[1] != ChainReopened {
@@ -239,7 +239,7 @@ func TestInboxGroupDMJoinRecordsTheRaise(t *testing.T) {
 	if kinds := chainKinds(it); !slices.Contains(kinds, ChainTriaged) {
 		t.Fatalf("the raised tier was not recorded: %v", kinds)
 	}
-	if it.TriagedAt != "1051" || !it.tiered() {
+	if it.TriagedAt != "1051" || !it.Tiered() {
 		t.Fatalf("rule tier should be usable while the summary is pending: %+v", it)
 	}
 	if string(it.Meta) != `{"messages":["m1051","m1060","m1061"]}` {

@@ -164,10 +164,10 @@ func TestMutedInboxOnlyExactWaitWakesSupervisor(t *testing.T) {
 			s.inbox.items[it.ID] = it
 			s.inbox.fileMuted(it, at.Add(2*time.Second), "Release bot")
 			if scenario == "manual done" {
-				it.done(at.Add(3*time.Second), "user")
+				it.Done(at.Add(3*time.Second), "user")
 			}
 			if scenario == "manual read" {
-				it.done(at.Add(3*time.Second), "read")
+				it.Done(at.Add(3*time.Second), "read")
 				s.inbox.chainAdd(it, InboxChainEntry{Kind: ChainDone, At: at.Add(3 * time.Second), By: "user"})
 			}
 			s.inbox.mu.Unlock()
@@ -178,7 +178,7 @@ func TestMutedInboxOnlyExactWaitWakesSupervisor(t *testing.T) {
 				if it.TodoForward == nil || it.TodoForward.Status != TodoForwardFallback || !hasFallbackDelivery(s, f, "conv1", it.ID) {
 					t.Fatalf("explicit muted wait did not reach supervisor: %+v", it.TodoForward)
 				}
-				if it.nowKey() != NowDoneMuted {
+				if it.NowKey() != NowDoneMuted {
 					t.Fatal("exception reopened an ordinary muted notification")
 				}
 				if scenario == "exact" && todoNow(s, task.ID).Supervision.parking() == nil {

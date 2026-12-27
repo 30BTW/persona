@@ -48,10 +48,10 @@ func (h *inboxHub) needsYouAndUnread() (needsYou, unread int) {
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
 	for _, it := range h.Service.inbox.items {
-		if it.status() == StatusAction {
+		if it.Section() == StatusAction {
 			needsYou++
 		}
-		if it.open() && !it.Read {
+		if it.Open() && !it.Read {
 			unread++
 		}
 	}
@@ -92,7 +92,7 @@ func TestInboxMailReadOnArrivalIsFiled(t *testing.T) {
 		t.Fatalf("second round: items for UIDs %v, want the read code's added", keysOf(items))
 	}
 	h.Service.inbox.mu.Lock()
-	open, read, by, tier, status := it.open(), it.Read, it.DoneBy, it.Tier, it.status()
+	open, read, by, tier, status := it.Open(), it.Read, it.DoneBy, it.Tier, it.Section()
 	h.Service.inbox.mu.Unlock()
 	if open || !read || by != "read" || tier != TierNoise || status == StatusAction || !st.saved(it.ID) {
 		t.Fatalf("the read code: open %v read %v done_by %q tier %q status %q saved %v", open, read, by, tier, status, st.saved(it.ID))

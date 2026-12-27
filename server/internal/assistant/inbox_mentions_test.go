@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -56,7 +57,7 @@ func TestInboxSuggestMentionsValidation(t *testing.T) {
 		t.Fatalf("valid mentions rejected: %v", err)
 	}
 	h.Service.inbox.mu.Lock()
-	listed := it.listed()
+	listed := it.Listed()
 	h.Service.inbox.mu.Unlock()
 	want := []InboxMention{{ID: "101", Name: "Alice"}, {ID: "202", Name: "Bob"}}
 	if listed.Suggestion == nil || !slices.Equal(listed.Suggestion.Mentions, want) {
@@ -98,7 +99,7 @@ func TestInboxSuggestionConfirmForwardsAndPrunesMentions(t *testing.T) {
 			t.Fatalf("connector replies = %+v, want mentions %+v", c.replies, want)
 		}
 		h.Service.inbox.mu.Lock()
-		attempts := listedSuggestionAttempts(it.SuggestionAttempts)
+		attempts := record.ListedSuggestionAttempts(it.SuggestionAttempts)
 		h.Service.inbox.mu.Unlock()
 		if len(attempts) != 1 || !slices.Equal(attempts[0].Mentions, want) {
 			t.Fatalf("listed attempt mentions = %+v, want %+v", attempts, want)

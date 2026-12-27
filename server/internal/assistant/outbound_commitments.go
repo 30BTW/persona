@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -365,10 +366,10 @@ func (s *Service) outboundInboxReply(ctx context.Context, it InboxItem, text, de
 			r.Topic = topic
 		}
 	} else if it.Source == "lark" && it.Lark != nil && it.Doc == nil && it.Moment == nil && it.Lark.FeedID != "" {
-		// migratedThread includes the legacy account; item IDs change after each
+		// record.MigratedThread includes the legacy account; item IDs change after each
 		// filed event and cannot identify a conversation. A topic anchor narrows
 		// that identity when the connector has not supplied a native thread.
-		r.Topic = it.Source + "/" + it.Account + "/" + migratedThread(&it)
+		r.Topic = it.Source + "/" + it.Account + "/" + record.MigratedThread(&it)
 		if message := it.Lark.ReplyTo; message != "" {
 			topic := s.outboundFeishuSourceTopic(ctx, it.Lark.FeedID, message)
 			if it.Lark.AccountID <= 1 || strings.HasPrefix(topic, "lark-bot/") {

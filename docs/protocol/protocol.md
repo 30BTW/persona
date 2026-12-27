@@ -8830,7 +8830,7 @@ attempts never claim delivery or silently retry.
 
 ## Inbox API
 
-The hub collects Lark, mail and connector data in the background and hands it to the manager (assistant) to aggregate into entries (`docs/assistant/inbox.md` ("Ownership: the manager owns the Inbox"): entries in `server/internal/assistant/inbox.go`, sources in `server/internal/extmgr/inbox.go`). The hub forwards these endpoints to it; when the manager isn't connected they return `503 assistant_offline`.
+The hub collects Lark, mail and connector data in the background and hands it to the manager (assistant) to aggregate into entries (`docs/assistant/inbox.md` ("Ownership: the manager owns the Inbox"): entries in `server/internal/assistant/inbox_book.go`, sources in `server/internal/extmgr/inbox.go`). The hub forwards these endpoints to it; when the manager isn't connected they return `503 assistant_offline`.
 
 On `GET /api/v1/inbox`, `folded=omit` leaves out open entries with `status: "noise"` and `now: "folded"` when they have
 no recorded handoff. Entries with a recorded handoff stay in the list so conversations can show their wrap-up chips.

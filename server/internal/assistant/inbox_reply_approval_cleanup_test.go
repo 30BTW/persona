@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -29,7 +30,7 @@ func TestInboxReplyApprovalStaleCleanupRemovesOnlyItsWarning(t *testing.T) {
 				}
 				s.inbox.mu.Unlock()
 				s.checkInboxReplyApprovals(ctx, now)
-				if currentSuggestion(it).Note != base+"\n"+explanation || len(it.Chain) != 2 {
+				if record.CurrentSuggestion(it).Note != base+"\n"+explanation || len(it.Chain) != 2 {
 					t.Fatal("fixture did not append one distinct warning")
 				}
 				reminderID := it.Chain[1].ID
@@ -39,7 +40,7 @@ func TestInboxReplyApprovalStaleCleanupRemovesOnlyItsWarning(t *testing.T) {
 					}
 				} else {
 					s.inbox.mu.Lock()
-					g := *currentSuggestion(it)
+					g := *record.CurrentSuggestion(it)
 					g.Version, g.At = 2, now
 					it.Suggestion = &g
 					s.inbox.mu.Unlock()
@@ -258,7 +259,7 @@ func TestInboxReplyApprovalStaleCleanupPreservesUnownedText(t *testing.T) {
 			s.inbox.mu.Unlock()
 			s.clearStaleReplyApprovals(context.Background())
 			s.inbox.mu.Lock()
-			got := currentSuggestion(it).Note
+			got := record.CurrentSuggestion(it).Note
 			after, _ := json.Marshal(it.Chain)
 			s.inbox.mu.Unlock()
 			if got != note || string(before) != string(after) {

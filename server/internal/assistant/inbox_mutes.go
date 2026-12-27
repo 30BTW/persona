@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -9,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -23,14 +23,6 @@ import (
 // inboxMutesKey is where the mutes are kept.
 const inboxMutesKey = "inbox_mutes"
 
-// MuteOption is one thing an item can be muted by: a tag (connector.TagRepo, TagChat, TagSender) and its value,
-// with a name for people.
-type MuteOption struct {
-	Tag   string `json:"tag"`
-	Value string `json:"value"`
-	Name  string `json:"name"`
-}
-
 // InboxMute is a mute the user set: nothing of Source tagged Tag = Value stays in the inbox.
 type InboxMute struct {
 	ID                 string    `json:"id"`
@@ -43,36 +35,10 @@ type InboxMute struct {
 	CreatedAt          time.Time `json:"created_at"`
 }
 
-var mutableTags = []string{connector.TagRepo, connector.TagChat, connector.TagSender}
-
-// mutesOf is what it can be muted by.
-func mutesOf(it *InboxItem) []MuteOption {
-	var connTags []connector.Tag
-	if it.Connector != nil {
-		connTags = it.Connector.Tags
-	}
-	var feed, senderID string
-	var isGroup bool
-	hasLark := it.Lark != nil && it.Doc == nil && it.Moment == nil
-	if hasLark {
-		feed, isGroup, senderID = it.Lark.FeedID, it.Lark.IsGroup, it.Lark.SenderID
-	}
-	var email, fromName string
-	if it.Mail != nil {
-		email, fromName = it.Mail.From.Email, it.Mail.From.Name
-	}
-	return inboxcontext.ExtractMuteOptions(mutableTags,
-		it.Connector != nil, connTags,
-		hasLark, feed, cmp.Or(it.Where, it.Title), isGroup, senderID, it.Sender,
-		it.Mail != nil, email, fromName,
-		func(tag, value, name string) MuteOption { return MuteOption{Tag: tag, Value: value, Name: name} },
-		func(o MuteOption) string { return o.Tag })
-}
-
 // mutedBy is the mute that covers it, nil when none does. Extension-created mutes never cover AI-hidden items. Under b.mu.
 func (b *inboxBook) mutedBy(it *InboxItem) *InboxMute {
 	skipSender := it.Source == "larkcli" && it.Connector != nil && it.Connector.OwnerAssigned
-	return inboxcontext.MatchMute(b.mutes, mutesOf(it), it.Source, skipSender,
+	return inboxcontext.MatchMute(b.mutes, record.MutesOf(it), it.Source, skipSender,
 		func(o MuteOption) (string, string) { return o.Tag, o.Value },
 		func(m *InboxMute) (string, string, string, string) {
 			return m.Source, m.Tag, m.Value, m.CreatedByExtension
@@ -91,7 +57,7 @@ func (b *inboxBook) applyMutes(now time.Time, only map[string]bool) []*inboxWrit
 		if only != nil && !only[it.ID] {
 			continue
 		}
-		if !it.open() {
+		if !it.Open() {
 			continue
 		}
 		if m := b.mutedBy(it); m != nil {
@@ -106,7 +72,7 @@ func (b *inboxBook) applyMutes(now time.Time, only map[string]bool) []*inboxWrit
 
 // fileMuted keeps done_by=read for compatibility, but records the mute as the cause. Under b.mu.
 func (b *inboxBook) fileMuted(it *InboxItem, at time.Time, name string) {
-	it.done(at, "read")
+	it.Done(at, "read")
 	b.chainAdd(it, InboxChainEntry{Kind: ChainDone, At: at.UTC(), Text: i18n.T(b.userLang(), "assistant-inbox_chain.done_muted"), By: DoneByMuted})
 	it.Reason = b.mutedReason(name)
 }
@@ -302,7 +268,7 @@ func inboxItemMuteOpt(b *inboxBook, itemID, tag string) (string, MuteOption, boo
 	if !ok {
 		return "", MuteOption{}, false, false
 	}
-	opt, has := inboxcontext.FindMuteOption(mutesOf(it), tag, func(o MuteOption) string { return o.Tag })
+	opt, has := inboxcontext.FindMuteOption(record.MutesOf(it), tag, func(o MuteOption) string { return o.Tag })
 	return it.Source, opt, true, has
 }
 

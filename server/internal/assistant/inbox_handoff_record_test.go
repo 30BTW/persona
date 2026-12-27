@@ -69,7 +69,7 @@ func recordedProcessingSnapshot(h *inboxHub, it *InboxItem) string {
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
 	return string(rawJSON(map[string]any{
-		"status":     it.status(),
+		"status":     it.Section(),
 		"done_at":    it.DoneAt,
 		"done_by":    it.DoneBy,
 		"agent":      it.Agent,
@@ -128,7 +128,7 @@ func TestInboxRecordHandoffKinds(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			h, _, it := handoffHub(t)
 			beforeActivity := len(recordedSessionActivity(h.f))
-			beforeStatus := it.status()
+			beforeStatus := it.Section()
 			out := mustRecordSessionHandoff(t, h, it.ID, recordedHandoffBody("server", tt.session, tt.kind, tt.title, tt.clientID))
 			if target := recordedHandoffTarget(t, out); target.MachineID != "server" || target.SessionID != tt.session {
 				t.Fatalf("target: %+v", target)
@@ -152,7 +152,7 @@ func TestInboxRecordHandoffKinds(t *testing.T) {
 
 			h.Service.inbox.mu.Lock()
 			stored := append([]InboxHandoff(nil), it.Handoffs...)
-			status, doneAt, doneBy := it.status(), it.DoneAt, it.DoneBy
+			status, doneAt, doneBy := it.Section(), it.DoneAt, it.DoneBy
 			agent, handling, suggestion := it.Agent, it.Handling, it.Suggestion
 			h.Service.inbox.mu.Unlock()
 			if len(stored) != 1 || stored[0].MachineID != "server" || stored[0].SessionID != tt.session ||

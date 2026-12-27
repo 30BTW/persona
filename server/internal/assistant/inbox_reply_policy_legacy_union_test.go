@@ -12,13 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 func legacyUnionSetClassification(it *InboxItem, category, route string) {
 	replyPolicyTestSetCategory(it, category)
 	replyPolicyTestSetRoute(it, route)
-	replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
+	replyPolicyTestSetContentVersion(it, record.ReplyPolicyContentVersion(it))
 	replyPolicyTestSetPolicyRevision(it, "test-v1")
 	replyPolicyTestSetReviewed(it, false)
 }
@@ -136,8 +137,8 @@ func TestInboxReplyPolicyFreshAdmissionAndHandback(t *testing.T) {
 		if _, err := suggestTool(t, h, `{"kind":"reply","text":"Freshly forbidden synthetic draft"}`); !replyPolicyDenied(err) {
 			t.Fatalf("stale disabled cache published a newly forbidden reply: %v", err)
 		}
-		if currentSuggestion(it) != nil {
-			t.Fatalf("freshly forbidden suggestion was stored: %+v", currentSuggestion(it))
+		if record.CurrentSuggestion(it) != nil {
+			t.Fatalf("freshly forbidden suggestion was stored: %+v", record.CurrentSuggestion(it))
 		}
 	})
 	t.Run("policy changes while a suggestion waits for agent association", func(t *testing.T) {
@@ -163,8 +164,8 @@ func TestInboxReplyPolicyFreshAdmissionAndHandback(t *testing.T) {
 		if !replyPolicyDenied(err) {
 			t.Fatalf("suggestion used the pre-wait policy, error = %v", err)
 		}
-		if currentSuggestion(it) != nil {
-			t.Fatalf("policy-enabled suggestion was published after the association wait: %+v", currentSuggestion(it))
+		if record.CurrentSuggestion(it) != nil {
+			t.Fatalf("policy-enabled suggestion was published after the association wait: %+v", record.CurrentSuggestion(it))
 		}
 	})
 	t.Run("association cannot change during the post-wait fresh read", func(t *testing.T) {
@@ -202,8 +203,8 @@ func TestInboxReplyPolicyFreshAdmissionAndHandback(t *testing.T) {
 		if !errors.Is(err, errNotProcessing) {
 			t.Fatalf("suggestion lost its session binding during the fresh read, error = %v", err)
 		}
-		if currentSuggestion(it) != nil {
-			t.Fatalf("session A published against session B's item: %+v", currentSuggestion(it))
+		if record.CurrentSuggestion(it) != nil {
+			t.Fatalf("session A published against session B's item: %+v", record.CurrentSuggestion(it))
 		}
 	})
 	t.Run("handback confirmation is not exempt", func(t *testing.T) {
@@ -220,7 +221,7 @@ func TestInboxReplyPolicyFreshAdmissionAndHandback(t *testing.T) {
 		if _, err := h.Service.actOnSuggestion(context.Background(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true); !replyPolicyDenied(err) {
 			t.Fatalf("revoked handback confirmation error = %v", err)
 		}
-		if currentSuggestion(it) != g {
+		if record.CurrentSuggestion(it) != g {
 			t.Fatal("revoked handback card was consumed")
 		}
 		h.Service.inbox.mu.Lock()
@@ -246,7 +247,7 @@ func TestInboxReplyPolicyFreshAdmissionAndHandback(t *testing.T) {
 		if _, err := h.Service.actOnSuggestion(context.Background(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm, Text: &edited}, true); !replyPolicyDenied(err) {
 			t.Fatalf("stale-cache edited handback error = %v", err)
 		}
-		if currentSuggestion(it) != g {
+		if record.CurrentSuggestion(it) != g {
 			t.Fatal("restricted edited handback card was consumed")
 		}
 	})
@@ -270,7 +271,7 @@ func TestInboxReplyPolicyFreshAdmissionAndHandback(t *testing.T) {
 		if _, err := h.Service.actOnSuggestion(context.Background(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm, Text: &edited}, true); !replyPolicyDenied(err) {
 			t.Fatalf("policy revision changed during handback veto, error = %v", err)
 		}
-		if currentSuggestion(it) != g {
+		if record.CurrentSuggestion(it) != g {
 			t.Fatal("handback card was consumed across a policy revision")
 		}
 	})
@@ -292,7 +293,7 @@ func TestInboxReplyPolicyRefreshesUnattemptedCardSnapshot(t *testing.T) {
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"Same synthetic coordination reply"}`); err != nil {
 		t.Fatal(err)
 	}
-	g := currentSuggestion(it)
+	g := record.CurrentSuggestion(it)
 	if g == nil || g.Version != 2 || replyPolicyTestPolicyRevision(g) != "test-v2" || it.SuggestSeq != 2 {
 		t.Fatalf("identical text kept a stale unattempted card: suggestion=%+v seq=%d", g, it.SuggestSeq)
 	}
@@ -334,7 +335,7 @@ func TestInboxReplyPolicyAgentConfirmationGate(t *testing.T) {
 			if _, err := h.Service.actOnSuggestion(context.Background(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true); !replyPolicyDenied(err) {
 				t.Fatalf("restricted Agent confirmation error = %v", err)
 			}
-			if got := currentSuggestion(it); got != g {
+			if got := record.CurrentSuggestion(it); got != g {
 				t.Fatalf("denied Agent confirmation consumed its draft: %+v", got)
 			}
 			h.f.mu.Lock()
@@ -469,14 +470,14 @@ func TestInboxReplyPolicyLegacyMirroredDraftGate(t *testing.T) {
 			t.Fatal(err)
 		}
 		if mirroredLegacyReply(it) == nil {
-			t.Fatalf("test setup did not expose the old-client mirror: agent=%+v suggestion=%+v", it.Agent, currentSuggestion(it))
+			t.Fatalf("test setup did not expose the old-client mirror: agent=%+v suggestion=%+v", it.Agent, record.CurrentSuggestion(it))
 		}
 		return h, lark, it
 	}
 	t.Run("pre-policy mirrored draft cannot send after enablement", func(t *testing.T) {
 		h, lark, it := newDraft(t, false)
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-		if _, err := h.Service.replyInboxChecked(context.Background(), it.ID, currentSuggestion(it).Text, "", false, nil, nil); err == nil {
+		if _, err := h.Service.replyInboxChecked(context.Background(), it.ID, record.CurrentSuggestion(it).Text, "", false, nil, nil); err == nil {
 			t.Fatal("old client sent a pre-policy AI draft without a policy snapshot")
 		}
 		if len(lark.got) != 0 {
@@ -501,7 +502,7 @@ func TestInboxReplyPolicyLegacyMirroredDraftGate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, lark, it := newDraft(t, true)
 			tc.mutate(h, it)
-			if _, err := h.Service.replyInboxChecked(context.Background(), it.ID, currentSuggestion(it).Text, "", false, nil, nil); err == nil {
+			if _, err := h.Service.replyInboxChecked(context.Background(), it.ID, record.CurrentSuggestion(it).Text, "", false, nil, nil); err == nil {
 				t.Fatal("old client sent after its policy authorization was revoked")
 			}
 			if len(lark.got) != 0 {
@@ -522,7 +523,7 @@ func TestInboxReplyPolicyLegacyMirroredDraftGate(t *testing.T) {
 	t.Run("authorized owner draft sends", func(t *testing.T) {
 		h, lark, it := newDraft(t, true)
 		h.in.model = fakeModel(t, `{"category":"ordinary_coordination"}`)
-		if _, err := h.Service.replyInboxChecked(context.Background(), it.ID, currentSuggestion(it).Text, "", false, nil, nil); err != nil {
+		if _, err := h.Service.replyInboxChecked(context.Background(), it.ID, record.CurrentSuggestion(it).Text, "", false, nil, nil); err != nil {
 			t.Fatalf("authorized old-client owner draft failed: %v", err)
 		}
 		if len(lark.got) != 1 {
@@ -552,7 +553,7 @@ func TestInboxReplyPolicyLegacyMirroredDraftGate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, lark, it := newDraft(t, false)
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = tc.policy })
-			if _, err := h.Service.replyInboxChecked(context.Background(), it.ID, currentSuggestion(it).Text, "", false, nil, nil); err != nil {
+			if _, err := h.Service.replyInboxChecked(context.Background(), it.ID, record.CurrentSuggestion(it).Text, "", false, nil, nil); err != nil {
 				t.Fatalf("legacy mirrored draft failed with %s: %v", tc.name, err)
 			}
 			if len(lark.got) != 1 {
@@ -621,7 +622,7 @@ func TestInboxReplyPolicyClassificationFailClosed(t *testing.T) {
 			}
 			h.Service.gateReplyPolicyQueue(context.Background(), compileReplyPolicy(cfg), time.Time{})
 			// An empty row is never classified; it is released below like any row without an owner-draft snapshot.
-			if !tc.emptyContext && (replyPolicyTestCategory(it) != "unknown" || replyPolicyTestRoute(it) != ReplyRouteOwnerOnly || replyPolicyTestContentVersion(it) != replyPolicyContentVersion(it) || replyPolicyTestPolicyRevision(it) != "test-v1" || replyPolicyTestReviewed(it)) {
+			if !tc.emptyContext && (replyPolicyTestCategory(it) != "unknown" || replyPolicyTestRoute(it) != ReplyRouteOwnerOnly || replyPolicyTestContentVersion(it) != record.ReplyPolicyContentVersion(it) || replyPolicyTestPolicyRevision(it) != "test-v1" || replyPolicyTestReviewed(it)) {
 				t.Fatalf("classification failure did not fail closed: %+v", it)
 			}
 			if tc.requireReview && reviewCalls.Load() != 2 {

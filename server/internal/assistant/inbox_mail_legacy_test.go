@@ -32,12 +32,12 @@ func TestSubjectlessItemFromBeforeIsSuperseded(t *testing.T) {
 		{Mailbox: "INBOX", UID: 2, From: news, Date: d, Snippet: "本周精选"},
 	}}
 	b.applyMail(a, a.Messages, now)
-	if old.open() || old.DoneBy != "superseded" {
+	if old.Open() || old.DoneBy != "superseded" {
 		t.Fatalf("the old subject-less item is still open: done_by %q", old.DoneBy)
 	}
 	listed := map[uint32]int{}
 	for _, it := range b.items {
-		if it.open() && it.Mail != nil {
+		if it.Open() && it.Mail != nil {
 			for _, uid := range it.Mail.UIDs {
 				listed[uid]++
 			}
@@ -53,15 +53,15 @@ func TestSubjectlessItemFromBeforeIsSuperseded(t *testing.T) {
 		a.Messages[i].Seen = true
 	}
 	b.applyMail(a, a.Messages, now)
-	if old.open() || old.DoneBy != "read" || !old.Read {
-		t.Fatalf("read elsewhere, the old item: open %v, done_by %q", old.open(), old.DoneBy)
+	if old.Open() || old.DoneBy != "read" || !old.Read {
+		t.Fatalf("read elsewhere, the old item: open %v, done_by %q", old.Open(), old.DoneBy)
 	}
 }
 
 func listedUIDs(b *inboxBook) map[uint32]int {
 	out := map[uint32]int{}
 	for _, it := range b.items {
-		if it.open() && it.Mail != nil {
+		if it.Open() && it.Mail != nil {
 			for _, uid := range it.Mail.UIDs {
 				out[uid]++
 			}
@@ -93,8 +93,8 @@ func TestSubjectlessItemKeepsWhatCannotMove(t *testing.T) {
 	if got := listedUIDs(b); got[1] != 1 || got[2] != 1 {
 		t.Fatalf("mail with and without a sender each listed once, got %v", got)
 	}
-	if !old.open() || len(old.Mail.UIDs) != 1 || old.Mail.UIDs[0] != 2 {
-		t.Fatalf("the old item keeps the mail without a sender: open %v, uids %v", old.open(), old.Mail.UIDs)
+	if !old.Open() || len(old.Mail.UIDs) != 1 || old.Mail.UIDs[0] != 2 {
+		t.Fatalf("the old item keeps the mail without a sender: open %v, uids %v", old.Open(), old.Mail.UIDs)
 	}
 
 	for name, set := range map[string]func(*InboxItem){
@@ -106,8 +106,8 @@ func TestSubjectlessItemKeepsWhatCannotMove(t *testing.T) {
 		set(old)
 		a.Messages[1].From = assistantwire.MailAddress{Name: "Newsletter", Email: "news@example.com"}
 		b.applyMail(a, a.Messages, now)
-		if !old.open() || old.DoneBy != "" || len(old.Mail.UIDs) != 2 || (name == "需要你" && old.Tier != TierAction) || (name == "drafted" && old.Agent == nil) {
-			t.Fatalf("%s: the old item was not kept: open %v, done_by %q, uids %v", name, old.open(), old.DoneBy, old.Mail.UIDs)
+		if !old.Open() || old.DoneBy != "" || len(old.Mail.UIDs) != 2 || (name == "需要你" && old.Tier != TierAction) || (name == "drafted" && old.Agent == nil) {
+			t.Fatalf("%s: the old item was not kept: open %v, done_by %q, uids %v", name, old.Open(), old.DoneBy, old.Mail.UIDs)
 		}
 		if got := listedUIDs(b); got[1] != 1 || got[2] != 1 {
 			t.Fatalf("%s: each mail listed once, got %v", name, got)
@@ -131,7 +131,7 @@ func TestSubjectlessItemKeptOnAnUpgradedHub(t *testing.T) {
 		Last: "2", Count: 2, Mail: &InboxMail{AccountID: "acc", Mailbox: "INBOX", Thread: subjectlessThread, UIDs: []uint32{1, 2}}}
 	b.items[old.ID] = old
 	b.applyMail(a, a.Messages, now)
-	if got := listedUIDs(b); got[1] != 1 || got[2] != 1 || !old.open() || old.Tier != TierAction {
-		t.Fatalf("listed %v, old open %v tier %q", got, old.open(), old.Tier)
+	if got := listedUIDs(b); got[1] != 1 || got[2] != 1 || !old.Open() || old.Tier != TierAction {
+		t.Fatalf("listed %v, old open %v tier %q", got, old.Open(), old.Tier)
 	}
 }

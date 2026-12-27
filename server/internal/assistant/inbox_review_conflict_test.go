@@ -155,7 +155,7 @@ func TestReviewConflictExternalCaptureAdmission(t *testing.T) {
 				if it.Kind == "review_conflict" {
 					admitted++
 				}
-				if it.Kind == "review_conflict" && it.externalChecking {
+				if it.Kind == "review_conflict" && it.CheckingRoute() {
 					f.Service.inbox.mu.Unlock()
 					t.Fatal("synthetic conflict is stuck awaiting source admission")
 				}

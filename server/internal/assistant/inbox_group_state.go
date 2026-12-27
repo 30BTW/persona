@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext/history"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
@@ -46,8 +47,8 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 	fresh := map[*InboxItem]bool{}
 	for _, t := range states {
 		it := b.items[t.ID]
-		if it == nil || !it.open() || it.Group == nil || it.Group.Connector != src.ID ||
-			!sameConversation(it.Group.Thread, t.Thread) || !it.holdsLast(t.Last) {
+		if it == nil || !it.Open() || it.Group == nil || it.Group.Connector != src.ID ||
+			!sameConversation(it.Group.Thread, t.Thread) || !it.HoldsLast(t.Last) {
 			continue
 		}
 		replied := t.Done == connector.DoneReplied
@@ -73,7 +74,7 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 			it.RepliedOf = it.Last
 			action := inboxreconcile.DecideGroupRepliedAction(it.Suggestion != nil, replaceableReplyDraft(it, it.Suggestion),
 				it.Suggestion != nil && it.Suggestion.Kind == SuggestConclusion && !it.Suggestion.Handback,
-				legacySuggestion(it) != nil, it.Handling != nil && it.Handling.State == HandlingAgent)
+				record.LegacySuggestion(it) != nil, it.Handling != nil && it.Handling.State == HandlingAgent)
 			if action.ClearSuggestion() {
 				if it.Suggestion != nil && it.Suggestion.OnDemand {
 					rememberRejectedReplyDraft(it, it.Suggestion.Text)
@@ -102,7 +103,7 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 					fresh[it] = it.Agent.DeferredAt != nil
 				}
 			} else if action.ClearSuggestion() {
-				it.done(now, connector.DoneReplied)
+				it.Done(now, connector.DoneReplied)
 				b.closeHandling(it, "self_replied", now)
 			}
 		} else {
@@ -113,8 +114,8 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 			it.Read = true
 			hasPendingWake := it.Agent != nil && (it.Agent.Wake || it.Agent.DeferredAt != nil || it.Agent.State == AgentQueued)
 			legacyRunning := it.Handling == nil && it.Agent != nil && it.Agent.State == AgentRunning
-			switch inboxreconcile.DecideGroupReadAction(own || groupStateHasSelfReply(it, it.Last), currentSuggestion(it) != nil,
-				it.handlingActive() || reuseSlot || legacyRunning, hasConversation, twinEnabled, it.Follow != nil, hasPendingWake, it.Tier) {
+			switch inboxreconcile.DecideGroupReadAction(own || groupStateHasSelfReply(it, it.Last), record.CurrentSuggestion(it) != nil,
+				it.HandlingActive() || reuseSlot || legacyRunning, hasConversation, twinEnabled, it.Follow != nil, hasPendingWake, it.Tier) {
 			case inboxreconcile.GroupReadWake():
 				b.queueInboxWake(it, inboxNote{Name: prompts.NoteSelfRead}, reuseSlot, now)
 				fresh[it] = it.Agent.DeferredAt != nil
@@ -172,13 +173,13 @@ func inboxItemMessageIDs(it *InboxItem) []string {
 }
 
 func inboxItemWaitingOnOwner(it *InboxItem) bool {
-	return it != nil && it.open() && (it.Handling == nil || it.Handling.State == HandlingDone || it.Handling.State == HandlingFailed)
+	return it != nil && it.Open() && (it.Handling == nil || it.Handling.State == HandlingDone || it.Handling.State == HandlingFailed)
 }
 
 func (b *inboxBook) countOpenItemsMatchingPeersLocked(srcConn, srcAcct string, peers []approvaldurable.TargetKey) int {
 	n := 0
 	for _, it := range b.items {
-		if it != nil && it.open() {
+		if it != nil && it.Open() {
 			if tk := inboxItemTargetKey(it).ChatOnly(); tk.Valid() && approvaldurable.MatchTargetKeyAgainstPeers(tk, srcConn, srcAcct, peers) {
 				n++
 			}
@@ -250,7 +251,7 @@ func (s *Service) handleSettledSendFact(ev approvaldurable.SendFactEvent) {
 	b.mu.Lock()
 	var matched []*InboxItem
 	for _, it := range b.items {
-		if it != nil && it.open() {
+		if it != nil && it.Open() {
 			if tk := inboxItemTargetKey(it).ChatOnly(); tk.Valid() && approvaldurable.MatchTargetKeyAgainstPeers(tk, ev.Connector(), ev.AccountScope(), peers) {
 				matched = append(matched, it)
 			}
@@ -259,13 +260,13 @@ func (s *Service) handleSettledSendFact(ev approvaldurable.SendFactEvent) {
 	uniqueDM := ev.TargetKind() == connectorwire.TargetKindUserP2P && len(matched) == 1
 	fv := supervisepure.NewSendFactView(ev.Delivered(), ev.Identity(), true, ev.TargetKind(), ev.SettledSeq(), ev.At(), ev.ReplyTo(), ev.InboxItemID(), ev.SuggestionVersion(), false)
 	for _, it := range matched {
-		g := currentSuggestion(it)
+		g := record.CurrentSuggestion(it)
 		if g == nil || (ownSend(it, "") && ev.InboxItemID() == it.ID) {
 			continue
 		}
-		a := suggestionAttempt(it, g.Version)
+		a := record.SuggestionAttempt(it, g.Version)
 		userEdited := g.ReplyInstruction != "" || it.ReplyInstruction != nil || (a != nil && a.Text != "" && a.Text != g.Text)
-		dec := inboxreconcile.EvaluateSendFactSettlement(fv, it.ID, it.open(), inboxItemTargetKey(it).Kind(), true, g.Kind, g.Version, replaceableReplyDraft(it, g), userEdited, g.DraftSeq, g.DraftSeqKnown, g.At, it.Handling != nil && it.Handling.State == HandlingAgent, inboxItemWaitingOnOwner(it), it.UpdatedAt, it.ArrivedAt, it.Last, uniqueDM, inboxItemMessageIDs(it))
+		dec := inboxreconcile.EvaluateSendFactSettlement(fv, it.ID, it.Open(), inboxItemTargetKey(it).Kind(), true, g.Kind, g.Version, replaceableReplyDraft(it, g), userEdited, g.DraftSeq, g.DraftSeqKnown, g.At, it.Handling != nil && it.Handling.State == HandlingAgent, inboxItemWaitingOnOwner(it), it.UpdatedAt, it.ArrivedAt, it.Last, uniqueDM, inboxItemMessageIDs(it))
 		if dec.ClearDraft() {
 			w := beginWrite(it)
 			b.applySendFactSettlementLocked(it, dec, now)

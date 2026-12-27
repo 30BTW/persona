@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/feed"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
@@ -23,6 +24,60 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
+
+// The unified inbox (docs/assistant/inbox.md) is the manager's: Feishu messages, mail and the connectors' threads in one list,
+// one row per "thing" — the new messages in a chat, a mail thread — not per message and not per chat. The hub reads
+// the sources when a round is due and hands what it read over (InboxCollected); the inbox keeps the items in Postgres
+// (table inbox_items, only it reads and writes it) with their AI triage (inbox_triage.go) and whether the user has
+// dealt with them, answers the /api/v1/inbox… routes the hub relays, and tells the apps {"type":"inbox"} (through the
+// hub, assistantwire.EventInboxChanged) when the list changes.
+
+const (
+	inboxWindow   = 7 * 24 * time.Hour // older unread chats / mail are history, not inbox
+	inboxKeepDone = 3 * 24 * time.Hour // done items are the list's (for undo) this long, the newest inboxListDone of them
+	inboxForget   = 8 * 24 * time.Hour // and are held in memory (so old unread messages don't come back) this long
+	// inboxListDone: of those, a list carries the newest this many (inbox_list_done.go); Done pages the rest from the
+	// history.
+	inboxListDone = 200
+	// inboxKeepHistory: done items stay in the database this long, paged by GET /api/v1/inbox/done (inbox_history.go);
+	// inboxPurgeEvery is how often the rounds delete those past it.
+	inboxKeepHistory = 90 * 24 * time.Hour
+	inboxPurgeEvery  = time.Hour
+	inboxText        = 600 // characters of one message kept for triage
+)
+
+// Item kinds; mail's is package record's.
+const (
+	KindDM      = "dm"      // a person wrote to me
+	KindMention = "mention" // @me / @all in a group
+	KindGroup   = "group"   // new messages in a group I follow (not muted)
+	KindBot     = "bot"     // a bot or app chat
+)
+
+const TierNoise = "noise" // "Noise"; the other triage tiers are package record's (inbox_triage.go)
+
+// InboxTranslation is one translated field of an inbox item, in the wire's shape.
+type InboxTranslation = assistantwire.InboxTranslation
+
+type InboxLark = assistantwire.InboxLark
+
+// Values of InboxLark.ThreadKind.
+const (
+	LarkThreadTopic  = "topic"
+	LarkThreadThread = "thread"
+)
+
+// MailAddress is a mail's sender or recipient.
+type MailAddress = assistantwire.MailAddress
+
+// ownCopy is a copy of *p of its own; nil for nil.
+func ownCopy[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	c := *p
+	return &c
+}
 
 // inboxBook is the inbox's state.
 type inboxBook struct {
@@ -270,7 +325,7 @@ func (b *inboxBook) cardFilingInfoLocked(saved map[string]*InboxItem, failed map
 		if it == nil {
 			return nil, "", false, nil, false
 		}
-		sent := it.DoneAt != nil && it.DoneBy == "replied" && it.hasChainEventAt(ChainSent, *it.DoneAt)
+		sent := it.DoneAt != nil && it.DoneBy == "replied" && it.HasChainEventAt(ChainSent, *it.DoneAt)
 		members := make([]string, len(it.MergedFrom))
 		for i, ref := range it.MergedFrom {
 			members[i] = ref.ID
@@ -324,7 +379,7 @@ func (b *inboxBook) touchIfCurrent(it *InboxItem) (uint64, bool) {
 
 // holdsState reports whether it still matches the exact pointer, generation and serialized state left by a write.
 func (b *inboxBook) holdsState(it *InboxItem, gen uint64, applied []byte) bool {
-	return b.sameMark(it, gen) && bytes.Equal(itemState(it), applied)
+	return b.sameMark(it, gen) && bytes.Equal(record.StateOf(it), applied)
 }
 
 // mutateItem applies mutate to item id under b.mu and settles an inboxWrite for conditional rollback on store failure.
@@ -376,7 +431,7 @@ func (b *inboxBook) stageParent(id string, p *InboxParent) (*inboxParentWrite, I
 	prev := it.Parent
 	it.Parent = p
 	gen := b.touched(id)
-	return &inboxParentWrite{it: it, prev: prev, next: p, gen: gen}, it.listed(), http.StatusOK, nil
+	return &inboxParentWrite{it: it, prev: prev, next: p, gen: gen}, it.Listed(), http.StatusOK, nil
 }
 
 // rollbackParentLocked restores the previous parent on write failure only if no concurrent move landed, under b.mu.
@@ -396,7 +451,7 @@ func (b *inboxBook) stageDone(id string, done, dismiss bool, now time.Time) (*in
 	}
 	w := b.beginFiling(it, now, doneByOf(dismiss))
 	if done {
-		if it.open() {
+		if it.Open() {
 			b.file(it, w.now, w.why)
 			w.close = true
 		} else if w.previousWrite != nil && w.previousWrite.close {
@@ -404,7 +459,7 @@ func (b *inboxBook) stageDone(id string, done, dismiss bool, now time.Time) (*in
 			b.file(it, w.now, w.why)
 			w.close = true
 		} else {
-			it.done(w.now, w.why)
+			it.Done(w.now, w.why)
 		}
 	} else {
 		it.DoneAt, it.DoneBy = nil, ""
@@ -430,7 +485,7 @@ func (b *inboxBook) stageMergeLocked(items []*InboxItem, now time.Time) (sv *Inb
 	changed = append([]*InboxItem{sv}, took...)
 	applied, gens = make(map[string][]byte, len(changed)), make(map[string]uint64, len(changed))
 	for _, it := range changed {
-		applied[it.ID] = itemState(it)
+		applied[it.ID] = record.StateOf(it)
 		gens[it.ID] = b.touched(it.ID)
 	}
 	return sv, took, changed, before, applied, gens
@@ -540,7 +595,7 @@ func (b *inboxBook) add(from string, it *InboxItem) {
 	if b.batch != nil && !it.Urgent {
 		if b.batch.only == nil && b.fromExtension(from) {
 			b.batch.from[it.ID] = from
-		} else if !it.externalChecking {
+		} else if !it.CheckingRoute() {
 			b.publishItem(it.ID, it)
 			return
 		}
@@ -605,13 +660,13 @@ func (s *Service) followingInboxItems(ctx context.Context) []InboxItem {
 	defer b.mu.Unlock()
 	var out []InboxItem
 	for _, it := range b.items {
-		if !it.open() {
+		if !it.Open() {
 			continue
 		}
-		if now := it.nowKey(); now != NowWaiting && now != NowFollowUpAsk && now != NowCheckDue {
+		if now := it.NowKey(); now != NowWaiting && now != NowFollowUpAsk && now != NowCheckDue {
 			continue
 		}
-		out = append(out, it.listed())
+		out = append(out, it.Listed())
 	}
 	return out
 }
@@ -649,7 +704,7 @@ func (b *inboxBook) snapshotItemListed(id string) (InboxItem, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if it := b.items[id]; it != nil {
-		return it.listed(), true
+		return it.Listed(), true
 	}
 	return InboxItem{}, false
 }
@@ -658,9 +713,9 @@ func (b *inboxBook) snapshotListedOf(it *InboxItem) InboxItem {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if cur := b.items[it.ID]; cur != nil {
-		return cur.listed()
+		return cur.Listed()
 	}
-	return it.listed()
+	return it.Listed()
 }
 
 func (b *inboxBook) isGroupLocked(id string) bool {
@@ -673,7 +728,7 @@ func (b *inboxBook) snapshotListedLocked(id string, now time.Time) (InboxItem, b
 	if !ok || it.DoneAt != nil && it.DoneAt.Before(now.Add(-inboxKeepDone)) {
 		return InboxItem{}, false
 	}
-	return it.listed(), true
+	return it.Listed(), true
 }
 
 func (b *inboxBook) snapshotShownLocked(id string) (InboxItem, bool) {
@@ -686,7 +741,7 @@ func (b *inboxBook) snapshotShownLocked(id string) (InboxItem, bool) {
 			it = sv
 		}
 	}
-	return it.shown(), true
+	return it.Shown(), true
 }
 
 // inboxHasBriefingUpdates says whether the Inbox has something a briefing would report: an open, shown item past the
@@ -695,7 +750,7 @@ func (s *Service) inboxHasBriefingUpdates(since time.Time) bool {
 	s.inbox.mu.Lock()
 	defer s.inbox.mu.Unlock()
 	for _, it := range s.inbox.items {
-		if it.open() && !it.VisibilityExcluded && it.Tier != TierNoise &&
+		if it.Open() && !it.VisibilityExcluded && it.Tier != TierNoise &&
 			(it.Tier == TierAction || !it.UpdatedAt.Before(since)) {
 			return true
 		}
@@ -748,12 +803,12 @@ func (s *Service) inboxSessionOwnership(machine, sid, ref string) (hasOpen, open
 		var aSess, aMach, aState, hSess, hMach, hState string
 		var aWake, aLost bool
 		if it.Agent != nil {
-			aSess, aMach, aState, aWake, aLost = it.Agent.SessionID, it.Agent.MachineID, it.Agent.State, it.Agent.Wake, it.Agent.lost(sid)
+			aSess, aMach, aState, aWake, aLost = it.Agent.SessionID, it.Agent.MachineID, it.Agent.State, it.Agent.Wake, it.Agent.FoundGone(sid)
 		}
 		if it.Handling != nil {
 			hSess, hMach, hState = it.Handling.SessionID, it.Handling.MachineID, it.Handling.State
 		}
-		o, l, f, p, d := inboxreconcile.ItemSessionOwnership(it.ID, it.open(), it.Agent != nil, aSess, aMach, aState, aWake, aLost,
+		o, l, f, p, d := inboxreconcile.ItemSessionOwnership(it.ID, it.Open(), it.Agent != nil, aSess, aMach, aState, aWake, aLost,
 			it.Handling != nil, hSess, hMach, hState, it.Handoffs, sid, ref, same)
 		hasOpen, openLooking, openFailed, hasPendingHandoff, hasDetachedOrOld = hasOpen || o, openLooking || l, openFailed || f, hasPendingHandoff || p, hasDetachedOrOld || d
 	}

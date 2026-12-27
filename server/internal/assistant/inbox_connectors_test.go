@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -62,9 +63,9 @@ func TestInboxGitHubLegacyLastAliasesWithoutActivity(t *testing.T) {
 		it.Read = true
 		it.TodoForward = &InboxTodoForward{TodoID: "synthetic-task", Status: TodoForwardSent, Last: it.Last}
 		replyPolicySetReviewSnapshot(it, cfg, true)
-		it.ReplyClassifiedOf = replyPolicyContentVersion(it)
+		it.ReplyClassifiedOf = record.ReplyPolicyContentVersion(it)
 		it.Suggestion = &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "Thanks for the review",
-			SourceOf: suggestionReplyTarget(it), ReplyClassifiedOf: it.ReplyClassifiedOf, ReplyPolicy: cloneReplyPolicySnapshot(it.ReplyPolicy)}
+			SourceOf: record.SuggestionReplyTarget(it), ReplyClassifiedOf: it.ReplyClassifiedOf, ReplyPolicy: cloneReplyPolicySnapshot(it.ReplyPolicy)}
 		it.Handoffs = []InboxHandoff{{MachineID: "box", SessionID: "sec00001", SourceOf: it.Suggestion.SourceOf}}
 		it.SuggestionAttempts = []*InboxSuggestionAttempt{
 			{Version: 1, Status: suggestionFailed, Retryable: true, ClientID: recoveryFirstID, Proposal: copySuggestion(it.Suggestion),
@@ -117,7 +118,7 @@ func TestInboxGitHubLegacyLastAliasesWithoutActivity(t *testing.T) {
 			if i < 4 {
 				wantAlias = aliases[i%2]
 			}
-			if item.LastAlias != wantAlias || item.listed().LastAlias != "" {
+			if item.LastAlias != wantAlias || item.Listed().LastAlias != "" {
 				t.Errorf("thread %s: alias = %q, want %q internally and empty when listed", legacy[i].Thread, item.LastAlias, wantAlias)
 			}
 			row := *item
@@ -303,7 +304,7 @@ func TestInboxGitHubLegacyLastMuteRollback(t *testing.T) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	oldLast := move.LegacyLast
-	if !it.open() || it.LastAlias != "" || it.Last != oldLast || it.TriagedAt != oldLast || it.ArrivedOf != oldLast || !it.ArrivedAt.Equal(arrived) {
+	if !it.Open() || it.LastAlias != "" || it.Last != oldLast || it.TriagedAt != oldLast || it.ArrivedOf != oldLast || !it.ArrivedAt.Equal(arrived) {
 		t.Fatalf("failed save did not undo both the mute and the cursor alias: %+v", it)
 	}
 }
@@ -317,7 +318,7 @@ func TestInboxGitHubLegacyLastRollbackKeepsConcurrentReply(t *testing.T) {
 		b.mu.Lock()
 		w := beginWrite(it)
 		b.noteSent(it, at)
-		it.done(at, "replied")
+		it.Done(at, "replied")
 		b.settle(w)
 		b.mu.Unlock()
 		if failed := h.Service.saveWrites(ctx, []*inboxWrite{w}, "its reply"); len(failed) != 0 {
@@ -364,7 +365,7 @@ func TestConnectorThingsBecomeItems(t *testing.T) {
 		t.Fatalf("a later move did not join the open item: %d open, count %d", len(openItems(h)), it.Count)
 	}
 
-	it.done(now, "user")
+	it.Done(now, "user")
 	apply(thing("b", now.Add(-time.Minute)))
 	if len(openItems(h)) != 0 {
 		t.Fatal("a move already dealt with came back")
@@ -444,13 +445,13 @@ func TestConnectorMoveOfAHandledItemDoesNotReplaceIt(t *testing.T) {
 		it = x
 	}
 	it.Count, it.Last, it.UpdatedAt = 2, older.Format(time.RFC3339), older // wound back by an older build
-	it.done(now, "read")
+	it.Done(now, "read")
 
 	if ch := h.Service.inbox.applyConnector("example", "Example", []connector.InboxThing{moveAt(newer)}, now); len(ch) != 0 {
 		t.Fatalf("the handled item's own move changed the inbox: %+v", ch[0])
 	}
-	if len(h.Service.inbox.items) != 1 || h.Service.inbox.items[it.ID] != it || it.open() || it.Count != 2 {
-		t.Fatalf("the handled item was replaced or reopened: %d items, open %v, count %d", len(h.Service.inbox.items), it.open(), it.Count)
+	if len(h.Service.inbox.items) != 1 || h.Service.inbox.items[it.ID] != it || it.Open() || it.Count != 2 {
+		t.Fatalf("the handled item was replaced or reopened: %d items, open %v, count %d", len(h.Service.inbox.items), it.Open(), it.Count)
 	}
 }
 
@@ -467,7 +468,7 @@ func TestConnectorThingReadElsewhere(t *testing.T) {
 	read.Read = true
 	h.Service.inbox.applyConnector("example", "Example", []connector.InboxThing{read}, now)
 	h.Service.inbox.mu.Unlock()
-	if it.open() || it.DoneBy != "read" {
+	if it.Open() || it.DoneBy != "read" {
 		t.Fatalf("an FYI read on GitHub is still open: %+v", it)
 	}
 }
@@ -496,12 +497,12 @@ func TestConnectorOlderThingReadLeavesTheNewerMoveUnread(t *testing.T) {
 				t.Fatalf("setup: %+v", it)
 			}
 			h.Service.inbox.applyConnector("example", "Example", []connector.InboxThing{ci(notified, true)}, now) // after a restart
-			if it.Read || !it.open() {
-				t.Fatalf("the item at the later run (Last %s) is read %v, open %v: an older thing read on GitHub marked it", it.Last, it.Read, it.open())
+			if it.Read || !it.Open() {
+				t.Fatalf("the item at the later run (Last %s) is read %v, open %v: an older thing read on GitHub marked it", it.Last, it.Read, it.Open())
 			}
 			h.Service.inbox.applyConnector("example", "Example", []connector.InboxThing{ci(later, true)}, now)
-			if !it.Read || it.open() != (tier == TierAction) {
-				t.Fatalf("the later run itself read on GitHub: read %v, open %v", it.Read, it.open())
+			if !it.Read || it.Open() != (tier == TierAction) {
+				t.Fatalf("the later run itself read on GitHub: read %v, open %v", it.Read, it.Open())
 			}
 		})
 	}
@@ -518,7 +519,7 @@ func TestConnectorNewMoveIsUnreadAfterReadElsewhere(t *testing.T) {
 	it := openItems(h)[0]
 	first.Read = true
 	h.Service.inbox.applyConnector("example", "Example", []connector.InboxThing{first}, now)
-	if !it.Read || !it.open() {
+	if !it.Read || !it.Open() {
 		h.Service.inbox.mu.Unlock()
 		t.Fatal("an action read elsewhere should stay open")
 	}
@@ -530,14 +531,14 @@ func TestConnectorNewMoveIsUnreadAfterReadElsewhere(t *testing.T) {
 	if !h.Service.triageOne(context.Background(), it) {
 		t.Fatal("the new move was not triaged")
 	}
-	if it.Read || !it.open() || it.Tier != TierFYI {
+	if it.Read || !it.Open() || it.Tier != TierFYI {
 		t.Fatalf("new unread content was treated as read: read=%v done_by=%q tier=%q", it.Read, it.DoneBy, it.Tier)
 	}
 	fresh.Read = true
 	h.Service.inbox.mu.Lock()
 	h.Service.inbox.applyConnector("example", "Example", []connector.InboxThing{fresh}, now)
 	h.Service.inbox.mu.Unlock()
-	if !it.Read || it.open() || it.DoneBy != "read" {
+	if !it.Read || it.Open() || it.DoneBy != "read" {
 		t.Fatalf("the new move read elsewhere stayed open: %+v", it)
 	}
 }
@@ -617,7 +618,7 @@ func TestConnectorRulesSettleAndTier(t *testing.T) {
 	c.things = []connector.InboxThing{thing("b", now)}
 	c.things[0].Tier, c.things[0].Why = TierFYI, "示例规则：知悉即可"
 	h.collectInbox(context.Background(), roundPoll)
-	if modelTiered.open() || modelTiered.DoneBy != "read" || modelTiered.Reason != "示例：按新规则合并" {
+	if modelTiered.Open() || modelTiered.DoneBy != "read" || modelTiered.Reason != "示例：按新规则合并" {
 		t.Fatalf("old item: %+v", modelTiered)
 	}
 	if _, ok := h.Service.inbox.items[modelTiered.ID]; !ok {
@@ -751,7 +752,7 @@ func TestConnectorThingsPictureIsTheOpenItems(t *testing.T) {
 	h.Service.inbox.mu.Lock()
 	var listed InboxItem
 	for _, it := range openItems(h) {
-		listed = it.listed()
+		listed = it.Listed()
 	}
 	h.Service.inbox.mu.Unlock()
 	b, err := json.Marshal(listed)
@@ -849,7 +850,7 @@ func TestAThreadARoundDoesNotHandKeepsItsItem(t *testing.T) {
 	h.Service.collectSource(ctx, src)
 	src.Things = nil
 	h.Service.collectSource(ctx, src)
-	if !y.open() || y.Last != "1" || y.Count != 1 || len(openItems(h)) != 2 {
-		t.Fatalf("y after rounds without it: open %v last %s count %d; %d open", y.open(), y.Last, y.Count, len(openItems(h)))
+	if !y.Open() || y.Last != "1" || y.Count != 1 || len(openItems(h)) != 2 {
+		t.Fatalf("y after rounds without it: open %v last %s count %d; %d open", y.Open(), y.Last, y.Count, len(openItems(h)))
 	}
 }

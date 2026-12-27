@@ -269,7 +269,8 @@ func TestAcceptedTaskFeedbackDoesNotFollowClosedOrUnrelatedPRs(t *testing.T) {
 				it.Connector.ThreadState = "open"
 			}
 			s.superviseInbox(ctx, []*InboxItem{it}, nil)
-			if _, ok := pendingInbox(s, task.ID); ok || it.Agent.signaledOf != "" {
+			_, last := it.Agent.Signaled()
+			if _, ok := pendingInbox(s, task.ID); ok || last != "" {
 				t.Fatal("this feedback was treated as routable")
 			}
 		})

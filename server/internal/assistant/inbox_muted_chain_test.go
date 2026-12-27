@@ -65,7 +65,7 @@ func TestInboxMutedChain(t *testing.T) {
 						b.file(it, now, "read")
 						b.mu.Unlock()
 					}
-					if it.open() || it.DoneBy != "read" {
+					if it.Open() || it.DoneBy != "read" {
 						t.Fatalf("filing: done_at=%v done_by=%q", it.DoneAt, it.DoneBy)
 					}
 					if path != "read" && it.Reason != b.mutedReason(mute.Name) {

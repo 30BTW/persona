@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -119,7 +120,7 @@ func TestInboxSuggestionVersionZeroStaleRules(t *testing.T) {
 				t.Fatalf("%s: %d %v", body, code, out)
 			}
 			h.Service.inbox.mu.Lock()
-			g := currentSuggestion(it)
+			g := record.CurrentSuggestion(it)
 			h.Service.inbox.mu.Unlock()
 			if g == nil || g.Version != 1 {
 				t.Fatalf("%s consumed the current suggestion: %+v", body, g)
@@ -148,7 +149,7 @@ func TestInboxSuggestionVersionZeroStaleRules(t *testing.T) {
 			}
 			h.Service.inbox.mu.Lock()
 			defer h.Service.inbox.mu.Unlock()
-			if len(it.Chain) != chain || currentSuggestion(it) != nil {
+			if len(it.Chain) != chain || record.CurrentSuggestion(it) != nil {
 				t.Fatalf("a stale call changed the item: %+v", it)
 			}
 		})
@@ -158,7 +159,7 @@ func TestInboxSuggestionVersionZeroStaleRules(t *testing.T) {
 func TestInboxSuggestionInstructWithoutSuggestionDone(t *testing.T) {
 	h, _, it := handledHub(t)
 	h.Service.inbox.mu.Lock()
-	it.done(time.Now(), "user")
+	it.Done(time.Now(), "user")
 	h.Service.inbox.mu.Unlock()
 	code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"Reopen this"}`)
 	if code != 409 || out["code"] != "inbox_item_done" {

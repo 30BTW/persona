@@ -36,7 +36,7 @@ func TestCompletedConnectorMoveGainsPreviewWithoutReopening(t *testing.T) {
 	move := thing("om_example", now.Add(-time.Hour))
 	h.Service.inbox.applyConnector("example", "Example", []connectorwire.InboxThing{move}, now)
 	item := openItems(h)[0]
-	item.done(now, "user")
+	item.Done(now, "user")
 	beforeCount, beforeRead, beforeDone, beforeLast := item.Count, item.Read, *item.DoneAt, item.Last
 	move.PreviewMedia = []connectorwire.ThreadMedia{{Kind: "image", Ref: "om_example/img_example"}}
 	changed := h.Service.inbox.applyConnector("example", "Example", []connectorwire.InboxThing{move}, now)
@@ -63,7 +63,7 @@ func TestConnectorImageDoneDelivery(t *testing.T) {
 				h.Service.inbox.applyConnector("example", "Example", []connectorwire.InboxThing{move}, now)
 				item := openItems(h)[0]
 				if alreadyDone {
-					item.done(now.Add(-time.Minute), "user")
+					item.Done(now.Add(-time.Minute), "user")
 				}
 				count, read, last := item.Count, item.Read, item.Last
 				var doneAt time.Time

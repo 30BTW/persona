@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 )
@@ -27,7 +28,7 @@ func TestInboxReplayRetainsSelectionBesideOlderOrNewerThreadRow(t *testing.T) {
 			prior := replayWriteFailureSeed(t, h, thread, "om_existing", "mention", TierAction)
 			h.Service.inbox.mu.Lock()
 			prior.UpdatedAt, prior.Count = at.Add(offset), 4
-			before := itemState(prior)
+			before := record.StateOf(prior)
 			h.Service.inbox.mu.Unlock()
 			if failed := h.Service.saveInbox(ctx, []*InboxItem{prior}); len(failed) != 0 {
 				t.Fatal(failed)
@@ -44,7 +45,7 @@ func TestInboxReplayRetainsSelectionBesideOlderOrNewerThreadRow(t *testing.T) {
 				got := h.Service.inbox.items[replayWriteFailureItemID(selected)]
 				kept := got != nil && got.Last == selected.Last && got.Context == selected.Context &&
 					got.Count == 1 && got.Tier == TierFYI && got.Connector.Thread == thread
-				unchanged := string(itemState(prior)) == string(before)
+				unchanged := string(record.StateOf(prior)) == string(before)
 				count := len(h.Service.inbox.items)
 				h.Service.inbox.mu.Unlock()
 				if !kept || !unchanged || count != 2 {
@@ -84,7 +85,7 @@ func TestInboxOrdinaryCollectionAdvancesLatestStoredReplay(t *testing.T) {
 			t.Fatal(err)
 		}
 		reloaded[id] = &it
-		before[id] = string(itemState(&it))
+		before[id] = string(record.StateOf(&it))
 	}
 	h.st.imu.Unlock()
 	h.Service.inbox.mu.Lock()
@@ -101,7 +102,7 @@ func TestInboxOrdinaryCollectionAdvancesLatestStoredReplay(t *testing.T) {
 	}
 	h.Service.inbox.mu.Lock()
 	for _, id := range ids {
-		if string(itemState(h.Service.inbox.items[id])) != before[id] {
+		if string(record.StateOf(h.Service.inbox.items[id])) != before[id] {
 			h.Service.inbox.mu.Unlock()
 			t.Fatalf("ordinary collection changed a replayed activity on exact redelivery: %s", id)
 		}
@@ -118,8 +119,8 @@ func TestInboxOrdinaryCollectionAdvancesLatestStoredReplay(t *testing.T) {
 	h.Service.inbox.mu.Lock()
 	latest := h.Service.inbox.items[ids[1]]
 	advanced := len(h.Service.inbox.items) == 2 && latest != nil && latest.Last == fourth.Last && latest.Count == 3 &&
-		latest.open() && !latest.Connector.Replay && slices.Equal(latest.Connector.Tags, fourth.Tags)
-	olderKept := string(itemState(h.Service.inbox.items[ids[0]])) == before[ids[0]]
+		latest.Open() && !latest.Connector.Replay && slices.Equal(latest.Connector.Tags, fourth.Tags)
+	olderKept := string(record.StateOf(h.Service.inbox.items[ids[0]])) == before[ids[0]]
 	h.Service.inbox.mu.Unlock()
 	if !advanced || !olderKept {
 		t.Fatalf("ordinary activity did not advance just the latest stored replay: advanced=%v older_kept=%v", advanced, olderKept)
@@ -241,7 +242,7 @@ func TestInboxReplayHandledCardFactsRollbackOnSaveFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.Service.inbox.mu.Lock()
-	before := itemState(h.Service.inbox.items[id])
+	before := record.StateOf(h.Service.inbox.items[id])
 	h.Service.inbox.mu.Unlock()
 	store := replayWriteFailureStore(h, map[string]bool{id: true})
 	thing.OwnerAssigned, thing.Tags = false, nil
@@ -249,7 +250,7 @@ func TestInboxReplayHandledCardFactsRollbackOnSaveFailure(t *testing.T) {
 		t.Fatal("a failed source-fact refresh reported success")
 	}
 	h.Service.inbox.mu.Lock()
-	unchanged := string(itemState(h.Service.inbox.items[id])) == string(before)
+	unchanged := string(record.StateOf(h.Service.inbox.items[id])) == string(before)
 	h.Service.inbox.mu.Unlock()
 	if !unchanged {
 		t.Fatal("a failed source-fact refresh left memory ahead of storage")

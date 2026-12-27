@@ -81,7 +81,7 @@ func replayMuteItemsByThread(h *inboxHub) map[string]replayMuteItemState {
 	for _, it := range h.Service.inbox.items {
 		if it.Source == replayMuteSource && it.Connector != nil {
 			out[it.Connector.Thread] = replayMuteItemState{
-				found: true, open: it.open(), done: it.DoneAt != nil, doneBy: it.DoneBy, tier: it.Tier,
+				found: true, open: it.Open(), done: it.DoneAt != nil, doneBy: it.DoneBy, tier: it.Tier,
 				agent: it.Agent != nil, handoffs: len(it.Handoffs), context: it.Context,
 			}
 		}

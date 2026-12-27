@@ -57,7 +57,7 @@ func (s *Service) inboxOfKBChat(ctx context.Context, c *kb.Chat) []knowledge.Cha
 		x := byID[shown.ID]
 		if x == nil {
 			x = &assistantwire.KBChatInboxItem{ID: assistantwire.KBChatInboxItemID(shown.ID), Title: shown.Title, Tier: shown.Tier,
-				Status: assistantwire.KBChatInboxStatus(shown.status()), Summary: shown.Summary,
+				Status: assistantwire.KBChatInboxStatus(shown.Section()), Summary: shown.Summary,
 				Preview: clip(oneLine(shown.Preview), chainMessageText), UpdatedAt: shown.UpdatedAt,
 				DoneAt: doneAtOf(shown)}
 			byID[shown.ID] = x

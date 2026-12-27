@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/connector"
 )
 
@@ -149,7 +150,7 @@ func TestMigratedDocumentDoneStaysDoneForAccount(t *testing.T) {
 				after = append(after, it)
 			}
 		}
-		if len(after) != 1 || after[0].ID != handled.ID || after[0].open() {
+		if len(after) != 1 || after[0].ID != handled.ID || after[0].Open() {
 			t.Fatalf("the unchanged notice reopened or duplicated the handled item: before=%+v after=%+v", before, after)
 		}
 	}()
@@ -158,12 +159,12 @@ func TestMigratedDocumentDoneStaysDoneForAccount(t *testing.T) {
 	collect(later)
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	if len(h.Service.inbox.items) != 2 || h.Service.inbox.items[handled.ID] == nil || h.Service.inbox.items[handled.ID].open() {
+	if len(h.Service.inbox.items) != 2 || h.Service.inbox.items[handled.ID] == nil || h.Service.inbox.items[handled.ID].Open() {
 		t.Fatalf("the handled version was lost when later activity arrived: %+v", h.Service.inbox.items)
 	}
 	var fresh *InboxItem
 	for _, it := range h.Service.inbox.items {
-		if it.open() {
+		if it.Open() {
 			fresh = it
 		}
 	}
@@ -207,10 +208,10 @@ func TestMigratedDocumentAccountUpgradeKeepsHandledRow(t *testing.T) {
 	func() {
 		h.Service.inbox.mu.Lock()
 		defer h.Service.inbox.mu.Unlock()
-		if len(h.Service.inbox.items) != 2 || handled.open() || migratedThread(handled) != "doc:2:n1" {
+		if len(h.Service.inbox.items) != 2 || handled.Open() || record.MigratedThread(handled) != "doc:2:n1" {
 			t.Fatalf("the stored handled row was not adopted by its account-qualified thread: %+v", h.Service.inbox.items)
 		}
-		if duplicate.open() || duplicate.MergedInto != handled.ID || migratedThread(duplicate) != "doc:2:n1" {
+		if duplicate.Open() || duplicate.MergedInto != handled.ID || record.MigratedThread(duplicate) != "doc:2:n1" {
 			t.Fatalf("the old duplicate remains open or orphaned: %+v", duplicate)
 		}
 	}()
@@ -219,7 +220,7 @@ func TestMigratedDocumentAccountUpgradeKeepsHandledRow(t *testing.T) {
 	func() {
 		h.Service.inbox.mu.Lock()
 		defer h.Service.inbox.mu.Unlock()
-		if len(h.Service.inbox.items) != 2 || handled.open() || duplicate.open() {
+		if len(h.Service.inbox.items) != 2 || handled.Open() || duplicate.Open() {
 			t.Fatalf("the upgraded rows were recreated by the next identical round: %+v", h.Service.inbox.items)
 		}
 	}()
@@ -251,10 +252,10 @@ func TestMigratedDocumentAccountUpgradeMigratesHistory(t *testing.T) {
 	func() {
 		h.Service.inbox.mu.Lock()
 		defer h.Service.inbox.mu.Unlock()
-		if migratedThread(hashOpen) != "doc:2:n1" || hashOpen.open() || hashOpen.MergedInto != legacy.ID {
+		if record.MigratedThread(hashOpen) != "doc:2:n1" || hashOpen.Open() || hashOpen.MergedInto != legacy.ID {
 			t.Fatalf("the historical duplicate was left behind: %+v", hashOpen)
 		}
-		if legacy.open() || len(h.Service.inbox.items) != 3 || h.Service.inbox.items["doc:2:n1:101"] == nil || !h.Service.inbox.items["doc:2:n1:101"].open() {
+		if legacy.Open() || len(h.Service.inbox.items) != 3 || h.Service.inbox.items["doc:2:n1:101"] == nil || !h.Service.inbox.items["doc:2:n1:101"].Open() {
 			t.Fatalf("the current version or handled history changed incorrectly: %+v", h.Service.inbox.items)
 		}
 	}()
@@ -263,7 +264,7 @@ func TestMigratedDocumentAccountUpgradeMigratesHistory(t *testing.T) {
 	func() {
 		h.Service.inbox.mu.Lock()
 		defer h.Service.inbox.mu.Unlock()
-		if len(h.Service.inbox.items) != 3 || legacy.open() || hashOpen.open() {
+		if len(h.Service.inbox.items) != 3 || legacy.Open() || hashOpen.Open() {
 			t.Fatalf("the historical rows were recreated by the next round: %+v", h.Service.inbox.items)
 		}
 	}()
@@ -298,7 +299,7 @@ func TestMigratedDocumentAccountUpgradeConvergesOpenHistory(t *testing.T) {
 			h.collectInbox(ctx, roundPoll)
 			h.Service.inbox.mu.Lock()
 			defer h.Service.inbox.mu.Unlock()
-			if old.open() || old.MergedInto != current.ID || current.open() == tc.latestDone {
+			if old.Open() || old.MergedInto != current.ID || current.Open() == tc.latestDone {
 				t.Fatalf("cross-version open rows were not converged: old=%+v current=%+v", old, current)
 			}
 			if len(h.Service.inbox.items) != 2 {
@@ -330,16 +331,16 @@ func TestMigratedDocumentAccountUpgradePreservesExplicitReopen(t *testing.T) {
 			Doc: rawJSON(map[string]any{"notice_id": "n1", "account_id": 2})}}}
 
 	code, out := inboxCall(t, h.routes(), "POST", "/api/v1/inbox/"+reopened.ID+"/done", `{"done":false}`)
-	if code != 200 || !reopened.open() {
+	if code != 200 || !reopened.Open() {
 		t.Fatalf("explicit reopen: code=%d out=%v row=%+v", code, out, reopened)
 	}
 	h.collectInbox(ctx, roundPoll)
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	if !reopened.open() || reopened.MergedInto != "" {
+	if !reopened.Open() || reopened.MergedInto != "" {
 		t.Fatalf("ordinary collection filed the explicitly reopened row: %+v", reopened)
 	}
-	if !current.open() || len(current.MergedFrom) != 0 || len(h.Service.inbox.items) != 2 {
+	if !current.Open() || len(current.MergedFrom) != 0 || len(h.Service.inbox.items) != 2 {
 		t.Fatalf("ordinary collection changed the current row or its history: current=%+v items=%+v", current, h.Service.inbox.items)
 	}
 }
@@ -366,7 +367,7 @@ func TestMigratedDocumentLegacyIDRemainsAttached(t *testing.T) {
 	func() {
 		h.Service.inbox.mu.Lock()
 		defer h.Service.inbox.mu.Unlock()
-		if len(h.Service.inbox.items) != 1 || h.Service.inbox.items[old.ID] != old || old.open() {
+		if len(h.Service.inbox.items) != 1 || h.Service.inbox.items[old.ID] != old || old.Open() {
 			t.Fatalf("the legacy document was duplicated or detached: %+v", h.Service.inbox.items)
 		}
 	}()
@@ -377,7 +378,7 @@ func TestMigratedDocumentLegacyIDRemainsAttached(t *testing.T) {
 	func() {
 		h.Service.inbox.mu.Lock()
 		defer h.Service.inbox.mu.Unlock()
-		if len(h.Service.inbox.items) != 2 || h.Service.inbox.items[old.ID] != old || old.open() || h.Service.inbox.items["doc:n1:101"] == nil || !h.Service.inbox.items["doc:n1:101"].open() {
+		if len(h.Service.inbox.items) != 2 || h.Service.inbox.items[old.ID] != old || old.Open() || h.Service.inbox.items["doc:n1:101"] == nil || !h.Service.inbox.items["doc:n1:101"].Open() {
 			t.Fatalf("later activity did not preserve the legacy row and its continuation: %+v", h.Service.inbox.items)
 		}
 	}()

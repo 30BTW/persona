@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -451,7 +452,7 @@ func TestInboxSuggestionSelectedSenderDispatchRetryAndGuards(t *testing.T) {
 		}
 		h.Service.inbox.mu.Lock()
 		live := h.Service.inbox.items["lark:adv"]
-		listedItem := live.listed()
+		listedItem := live.Listed()
 		sameIgnoringTelemetry := live.Suggestion != nil && samePendingReply(live, &InboxSuggestion{Version: 99, Kind: SuggestReply, Text: draft, SourceOf: live.Suggestion.SourceOf, MailTarget: live.Suggestion.MailTarget, Owner: live.Suggestion.Owner})
 		h.Service.inbox.mu.Unlock()
 		wireJSON, _ := json.Marshal(listedItem)
@@ -845,7 +846,7 @@ func TestInboxLegacyReplyPolicyPassthroughWithSelectedSender(t *testing.T) {
 		ReplyClassifiedOf: it.ReplyClassifiedOf,
 		ReplyPolicyRev:    it.ReplyPolicyRev,
 		ReplyReviewed:     it.ReplyReviewed,
-		SourceOf:          suggestionReplyTarget(it),
+		SourceOf:          record.SuggestionReplyTarget(it),
 		ToneCard:          proto.ToneCardRef{ID: "tc_00000000000000f5", Version: 4},
 	}
 	h.Service.inbox.items[it.ID] = it

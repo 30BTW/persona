@@ -173,7 +173,7 @@ func TestInboxFolderTools(t *testing.T) {
 	if _, err := run("inbox_move", `{"items":["f1"],"folder":""}`); err != nil {
 		t.Fatal(err)
 	}
-	if it := h.Service.inbox.items["f1"]; it.Folder != "" || it.FolderBy != FolderByUser || it.unfiled() {
+	if it := h.Service.inbox.items["f1"]; it.Folder != "" || it.FolderBy != FolderByUser || it.Unfiled() {
 		t.Errorf("out of every folder: %q by %q", it.Folder, it.FolderBy)
 	}
 
@@ -218,12 +218,12 @@ func TestInboxFolderRoutes(t *testing.T) {
 	if code != 200 || out["folder"] != nil || out["folder_by"] != FolderByUser {
 		t.Fatalf("no folder: %d %v", code, out)
 	}
-	if h.Service.inbox.items["f1"].unfiled() {
+	if h.Service.inbox.items["f1"].Unfiled() {
 		t.Error("an item the user took out of every folder would be filed again")
 	}
 	// back to the model
 	code, out = inboxCall(t, r, "PUT", "/api/v1/inbox/f1/folder", `{"folder":null}`)
-	if code != 200 || out["folder_by"] != nil || !h.Service.inbox.items["f1"].unfiled() {
+	if code != 200 || out["folder_by"] != nil || !h.Service.inbox.items["f1"].Unfiled() {
 		t.Fatalf("back to the model: %d %v", code, out)
 	}
 	if code, _ := inboxCall(t, r, "PUT", "/api/v1/inbox/f1/folder", `{"folder":"/../"}`); code != 400 {

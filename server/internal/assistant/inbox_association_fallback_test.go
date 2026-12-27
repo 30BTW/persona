@@ -109,12 +109,12 @@ func TestInboxAssociationJudgeOnlyWakesEvidencedHighConfidence(t *testing.T) {
 			if got := len(sentToAgent(f)) - before; got != 0 {
 				t.Fatalf("suggested judge link triggered %d Agent deliveries, want 0", got)
 			}
-			if it.TodoForward != nil || len(pendingKinds(s, todo.ID)) != 0 || !it.open() {
-				t.Fatalf("suggested judge match triggered automation: fwd=%+v pending=%v open=%t", it.TodoForward, pendingKinds(s, todo.ID), it.open())
+			if it.TodoForward != nil || len(pendingKinds(s, todo.ID)) != 0 || !it.Open() {
+				t.Fatalf("suggested judge match triggered automation: fwd=%+v pending=%v open=%t", it.TodoForward, pendingKinds(s, todo.ID), it.Open())
 			}
 			it.Agent.TodoID = todo.ID
 			s.fileTaskDone(ctx, []*InboxItem{it})
-			if it.open() {
+			if it.Open() {
 				t.Fatal("confirmed link did not auto-file when its task finished")
 			}
 		})

@@ -98,7 +98,7 @@ func TestInboxAgentStoppedRecordsAndWakesOnce(t *testing.T) {
 	if snapshot.Handling.State != HandlingLooking || snapshot.Agent.StartedAt == nil {
 		t.Fatalf("handling did not return to the conversation: %+v %+v", snapshot.Handling, snapshot.Agent)
 	}
-	for i, entry := range snapshot.listed().Chain {
+	for i, entry := range snapshot.Listed().Chain {
 		if entry.TurnAt != nil {
 			t.Fatalf("listed chain %d exposes node bookkeeping: %+v", i, entry)
 		}
@@ -250,7 +250,7 @@ func TestInboxAgentStoppedIsDeduplicatedPerItem(t *testing.T) {
 
 func TestInboxAgentStoppedSkipsClosedItems(t *testing.T) {
 	h, it, _ := newInboxAgentStoppedHub(t)
-	it.done(time.Now(), "user")
+	it.Done(time.Now(), "user")
 	h.Service.inboxAgentTurnSettled(context.Background(), "box", "s-sub")
 	if got := inboxAgentStoppedCount(it); got != 0 || len(h.f.sentToAgents()) != 0 {
 		t.Fatalf("closed item: stops %d, sent %v", got, h.f.sentToAgents())

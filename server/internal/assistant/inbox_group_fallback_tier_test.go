@@ -59,7 +59,7 @@ func TestInboxGroupFallbackTierMentionAssignmentRaisesFYI(t *testing.T) {
 		t.Fatalf("appends %+v", g.appends)
 	}
 	if it.Title != title || it.Summary != summary || it.Tier != TierAction || it.Reason != h.Service.inbox.byRules() ||
-		it.TriagedBy != "model" || it.Urgent || it.Count != 3 || it.Last != "1061" || it.TriagedAt != "1051" || !it.tiered() {
+		it.TriagedBy != "model" || it.Urgent || it.Count != 3 || it.Last != "1061" || it.TriagedAt != "1051" || !it.Tiered() {
 		t.Fatalf("mention assignment %+v", it)
 	}
 	if got := fallbackTierKindCount(it, ChainTriaged); got != 1 {
@@ -316,13 +316,13 @@ func TestInboxGroupFallbackTierDoneHandledReopenKeepsTriage(t *testing.T) {
 			it.Title, it.Summary = "Original title", "Original summary"
 			it.Tier, it.Reason, it.TriagedBy, it.Urgent = TierFYI, "Original reason", "model", false
 			tc.mark(it)
-			if !it.handled() {
+			if !it.Handled() {
 				t.Fatal("the fixture must satisfy handled()")
 			}
 
 			fallbackTierPutEvent(t, h, g, it, plannedEvent{messages: []string{"m1060", "m1061"}}, false, nil)
 
-			if !it.open() || it.DoneBy != "" || it.Read || !it.handled() {
+			if !it.Open() || it.DoneBy != "" || it.Read || !it.Handled() {
 				t.Fatalf("the fallback assignment did not follow the ordinary reopen path: %+v", it)
 			}
 			if it.Title != "Original title" || it.Summary != "Original summary" || it.Tier != TierFYI ||
@@ -463,7 +463,7 @@ func TestInboxGroupFallbackTierModelReopenKeepsTriageDedup(t *testing.T) {
 		title:    "Model reopen title", summary: "Model reopen summary", tier: TierAction, reason: "Model reopen reason",
 	}, true, nil)
 
-	if !it.open() || it.Tier != TierAction || it.Reason != "Model reopen reason" || it.TriagedBy != "model" {
+	if !it.Open() || it.Tier != TierAction || it.Reason != "Model reopen reason" || it.TriagedBy != "model" {
 		t.Fatalf("model reopen did not apply its triage: %+v", it)
 	}
 	if got := fallbackTierKindCount(it, ChainTriaged); got != before {
@@ -481,7 +481,7 @@ func TestInboxGroupFallbackTierDoneHandledReopenKeepsEmptyTriager(t *testing.T) 
 	it.Tier, it.Reason, it.TriagedBy = TierFYI, "Original reason", ""
 	it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingWaiting}
 	fallbackTierPutEvent(t, h, g, it, plannedEvent{messages: []string{"m1060", "m1061"}}, false, nil)
-	if !it.open() || !it.handled() || it.Tier != TierFYI || it.Reason != "Original reason" {
+	if !it.Open() || !it.Handled() || it.Tier != TierFYI || it.Reason != "Original reason" {
 		t.Fatalf("handled fallback reopen did not preserve triage: %+v", it)
 	}
 	if it.TriagedBy != "" {

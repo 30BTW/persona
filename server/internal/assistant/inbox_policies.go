@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -17,7 +18,7 @@ import (
 
 // Policies (docs/assistant/inbox.md "Policies", #5747): the user says, for a chat, a sender or a repository, how its items are
 // handled: the tier they get (always Needs you, FYI, noise) and what the AI twin does with them (takes them first, never
-// touches them). A policy matches what a mute matches (mutesOf: the same tags, read off the item, the same for every
+// touches them). A policy matches what a mute matches (record.MutesOf: the same tags, read off the item, the same for every
 // source) and is decided here, in code, not by a model: the tier is set after triage (the model's or the rules'), so
 // the summary and the title stay; the twin's part is read when the inbox escalates and queues. A mute wins over a
 // policy (the item is filed); among policies the most specific tag wins (sender, then chat, then repository).
@@ -50,7 +51,7 @@ type InboxPolicy struct {
 var policyTagRank = []string{connector.TagSender, connector.TagChat, connector.TagRepo}
 
 func (b *inboxBook) policyOf(it *InboxItem) *InboxPolicy {
-	return inboxautoagent.SelectPolicy(b.policies, mutesOf(it), policyTagRank, it.Source,
+	return inboxautoagent.SelectPolicy(b.policies, record.MutesOf(it), policyTagRank, it.Source,
 		func(p *InboxPolicy) (string, string, string) {
 			if p.CreatedByExtension != "" && !inboxExtRuleAllowsLocked(b, it) {
 				return "", "", ""
@@ -85,7 +86,7 @@ func (b *inboxBook) policyAutoAgent(it *InboxItem) string {
 // it changed the item; under b.mu.
 func (b *inboxBook) applyPolicyTier(it *InboxItem) bool {
 	p := tierPolicy(it, b.policyOf(it))
-	if p == nil || it.Tier == p.Tier || it.externallyRouted() && (it.Urgent || it.ownerOK()) {
+	if p == nil || it.Tier == p.Tier || it.ExternallyRouted() && (it.Urgent || it.OwnerOK()) {
 		return false
 	}
 	it.Tier, it.Reason = p.Tier, b.policyReason(p.Name)
@@ -114,7 +115,7 @@ func (b *inboxBook) policyReason(name string) string {
 func (b *inboxBook) applyPolicies(only map[string]bool) []*inboxWrite {
 	var changed []*inboxWrite
 	for _, it := range b.items {
-		if only != nil && !only[it.ID] || !it.open() || it.Tier == "" || it.handled() {
+		if only != nil && !only[it.ID] || !it.Open() || it.Tier == "" || it.Handled() {
 			continue
 		}
 		if p := tierPolicy(it, b.policyOf(it)); p == nil || it.Tier == p.Tier {
@@ -331,7 +332,7 @@ func (s *Service) inboxPolicyRoutes() {
 // policy's tier; the ones the model sorts get it when it answers. Under b.mu.
 func (b *inboxBook) applyRuledPolicies(items []*InboxItem) {
 	for _, it := range items {
-		if it.open() && it.Tier != "" && it.tiered() && !it.handled() {
+		if it.Open() && it.Tier != "" && it.Tiered() && !it.Handled() {
 			b.roundWrite(it)
 			b.applyPolicyTier(it)
 		}
