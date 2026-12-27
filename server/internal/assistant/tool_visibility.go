@@ -86,7 +86,7 @@ func (s *Service) toolVisibilityDecision(ctx context.Context, machine, session s
 	if !ok {
 		return visibilityFailClosed
 	}
-	return foldadapt.EvaluateVisibility(policy, time.Now(), machine, session, discovery, s.canonical, func() (bool, error) {
+	return foldadapt.EvaluateVisibility(policy, time.Now(), machine, session, discovery, s.canonical, func() bool { return s.sotaToolSurfaceOn(ctx) }, func() (bool, error) {
 		binding, found, err := s.startingAssistants.Profiles().Lookup(ctx, s.store(), s.canonical(machine), session, s.sameMachine, s.queryStartOpStatus)
 		return found && binding.Profile().IsRouter(), err
 	}, func() (assistantwire.ToolVisibilityRole, bool) {

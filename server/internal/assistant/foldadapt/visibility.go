@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/toolfold"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -155,6 +156,7 @@ func EvaluateVisibility(
 	machine, session string,
 	discovery bool,
 	canonical func(string) string,
+	compact func() bool,
 	lookupRouter func() (bool, error),
 	resolveRole func() (assistantwire.ToolVisibilityRole, bool),
 ) assistantwire.ToolVisibilityDecision {
@@ -183,10 +185,12 @@ func EvaluateVisibility(
 		return failClosed
 	}
 	decision := assistantwire.ToolVisibilityDecision{Mode: assistantwire.ToolVisibilityCheck}
+	var role assistantwire.ToolVisibilityRole
 	if isRouter {
 		ApplyVisibilityRule(&decision, policy.Roles[assistantwire.ToolRoleRouter], now)
 	} else if roleRules {
-		role, known := resolveRole()
+		var known bool
+		role, known = resolveRole()
 		if !known {
 			return failClosed
 		}
@@ -200,6 +204,28 @@ func EvaluateVisibility(
 	}
 	if isRouter {
 		FinalizeRouterVisibility(&decision)
+		return decision
+	}
+	// In compact Main and Leader the owner sees one task control for both
+	// operations. Intersect it with the alias's own policy, including on
+	// calls made against a previously discovered catalog.
+	for _, name := range []string{"todo_get", "todo_update"} {
+		if !decision.Allows(name) || decision.Allows(toolfold.CanonicalTaskTool(name)) {
+			continue
+		}
+		if !compact() {
+			break
+		}
+		if role == "" {
+			var known bool
+			role, known = resolveRole()
+			if !known {
+				return failClosed
+			}
+		}
+		if role == assistantwire.ToolRoleMain || role == assistantwire.ToolRoleLeader {
+			decision.Denylist = append(decision.Denylist, name)
+		}
 	}
 	return decision
 }
