@@ -495,16 +495,16 @@ func TestReviewCardlessWaitHoldsWhenAcceptBookUnreadable(t *testing.T) {
 	ctx := context.Background()
 	waitsForReview(t, s, f, todo.ID, "做完了。")
 	s.stopSuperviseTimers()
-	// Force the next acceptance-book read to fail rather than report an empty map.
+	// Drop the copy the first snapshot cached, so the next acceptance-book read fails rather than report an empty map.
 	st.fail.Store(true)
+	s.accept.mu.Lock()
+	s.accept.loaded = false
+	s.accept.mu.Unlock()
 	s.superviseWatch(ctx, time.Now().Add(cardlessSettle+time.Hour))
 	failSupervisionIf(t, slices.Contains(pendingKinds(s, todo.ID), sigCardlessWait), "the hand-back fired while the acceptance book was unreadable")
 	failSupervisionIf(t, todoNow(s, todo.ID).Supervision.CardlessToldAt != nil, "the round marker was stamped while the acceptance book was unreadable")
 	// Once the book reads again, the same review round is handed back normally.
 	st.fail.Store(false)
-	s.accept.mu.Lock()
-	s.accept.loaded = false
-	s.accept.mu.Unlock()
 	s.superviseWatch(ctx, time.Now().Add(cardlessSettle+2*time.Hour))
 	if !slices.Contains(pendingKinds(s, todo.ID), sigCardlessWait) {
 		t.Fatalf("the hand-back did not fire after the acceptance book recovered: %v", pendingKinds(s, todo.ID))
