@@ -148,7 +148,7 @@ func TestReclaimDeadLetterStopsAutomaticCandidates(t *testing.T) {
 	}
 }
 
-func TestReleaseClearsWorktreeInUseDeadLetter(t *testing.T) {
+func TestReleaseClearsWorktreeInUseBackoff(t *testing.T) {
 	st := backendDB(t)
 	ctx := t.Context()
 	const todo, op = "backend", "op_drift_busy"
@@ -174,7 +174,7 @@ func TestReleaseClearsWorktreeInUseDeadLetter(t *testing.T) {
 	requireWorkspaceOK(t, st.PutSetting(ctx, taskworkspace.RetentionSettingKey, window.Setting))
 
 	at := now.Add(time.Minute)
-	for i := 0; i < 8; i++ {
+	for i := 0; i < 9; i++ {
 		claimed, _, err := st.ClaimWorkspaceReclaim(ctx, singleReclaimCandidate(t, st, window), window)
 		requireWorkspaceOK(t, err)
 		reply := *claimed
@@ -183,25 +183,27 @@ func TestReleaseClearsWorktreeInUseDeadLetter(t *testing.T) {
 		reply.Uses = []string{"launch_old"}
 		reply.Launch = &taskworkspace.Launch{UseID: "launch_old", SessionID: "sess_1"}
 		reply.Error = taskworkspace.Failure("worktree_in_use", taskworkspace.ReclaimMethod, op, "", claimed.Plan.RootPath)
-		requireWorkspaceOK(t, st.SaveWorkspaceReclaimAt(ctx, singleReclaimCandidate(t, st, window), reply, at, true))
+		requireWorkspaceOK(t, st.SaveWorkspaceReclaimAt(ctx, singleReclaimCandidate(t, st, window), reply, at, true, true))
 		at = at.Add(24 * time.Hour)
 	}
-	if rows, err := st.ReclaimCandidates(ctx, "assistant", window); err != nil || len(rows) != 0 {
-		t.Fatalf("expected dead-lettered candidate excluded, got %v %v", rows, err)
+	// Drift-busy refusals stay eligible for slow capped probes rather than dead-lettering.
+	if rows, err := st.ReclaimCandidates(ctx, "assistant", window); err != nil || len(rows) != 1 {
+		t.Fatalf("expected capped drift-busy candidate to remain probeable, got %v %v", rows, err)
 	}
-	// Releasing an unrelated use must not clear the dead-letter.
+	// Releasing an unrelated use must not clear the backoff.
 	cur, err := st.TaskWorkspace(ctx, todo, op)
 	requireWorkspaceOK(t, err)
+	lastAt := at.Add(-24 * time.Hour)
 	cur, err = st.MutateTaskWorkspace(ctx, todo, op, cur.Revision, "release", "launch_other")
 	requireWorkspaceOK(t, err)
-	if !cur.ReclaimPaused(now) {
-		t.Fatalf("no-op release cleared dead-letter: %+v", cur)
+	if cur.ReclaimPaused(now) || !cur.ReclaimDeferred(now, lastAt.Add(23*time.Hour)) {
+		t.Fatalf("no-op release cleared drift-busy backoff: %+v", cur)
 	}
-	// Releasing the blocking launch use clears the dead-letter and restores candidate eligibility.
+	// Releasing the blocking launch use clears the backoff immediately.
 	cur, err = st.MutateTaskWorkspace(ctx, todo, op, cur.Revision, "release", "launch_old")
 	requireWorkspaceOK(t, err)
-	if cur.ReclaimPaused(now) || cur.ReclaimFailures != nil || len(cur.Uses) != 0 {
-		t.Fatalf("release did not clear worktree_in_use dead-letter: %+v", cur)
+	if cur.ReclaimDeferred(now, lastAt.Add(time.Minute)) || cur.ReclaimFailures != nil || len(cur.Uses) != 0 {
+		t.Fatalf("release did not clear worktree_in_use backoff: %+v", cur)
 	}
 	if rows, err := st.ReclaimCandidates(ctx, "assistant", window); err != nil || len(rows) != 1 {
 		t.Fatalf("expected released workspace back in candidates, got %v %v", rows, err)

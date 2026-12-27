@@ -300,7 +300,7 @@ func TestReclaimInspectWorkspaceDriftSkipsReclaimAndDeadLetters(t *testing.T) {
 }
 
 func TestReclaimDriftBusyBackoffAndRecovery(t *testing.T) {
-	t.Run("repeated workspace_drift and unchanged worktree_in_use backs off, dead-letters, and recovers on release", func(t *testing.T) {
+	t.Run("repeated workspace_drift and unchanged worktree_in_use caps at 24h and recovers when launch stops silently", func(t *testing.T) {
 		ctx := t.Context()
 		var inspectCalls, reclaimCalls int
 		busy := true
@@ -360,7 +360,7 @@ func TestReclaimDriftBusyBackoffAndRecovery(t *testing.T) {
 			t.Fatalf("unexpected record after first drift-busy refusal: %+v %v", afterFirst, err)
 		}
 
-		// Advancing across backoff windows stops at reclaimFailureLimit (8 attempts).
+		// Advancing across backoff windows caps at 24h and keeps slow probes past 8 attempts without pausing.
 		steps := []time.Duration{
 			time.Hour,
 			2 * time.Hour,
@@ -369,39 +369,124 @@ func TestReclaimDriftBusyBackoffAndRecovery(t *testing.T) {
 			16 * time.Hour,
 			24 * time.Hour,
 			24 * time.Hour,
+			24 * time.Hour,
 		}
 		for _, step := range steps {
 			at = at.Add(step)
 			c.ReclaimClosed(ctx, at)
 		}
-		if inspectCalls != 8 || reclaimCalls != 8 {
-			t.Fatalf("bounded calls = (%d, %d), want (8, 8)", inspectCalls, reclaimCalls)
+		if inspectCalls != 9 || reclaimCalls != 9 {
+			t.Fatalf("capped probe calls = (%d, %d), want (9, 9)", inspectCalls, reclaimCalls)
 		}
-		// Further sweeps over days make no additional RPCs once dead-lettered.
-		for i := 1; i <= 5; i++ {
-			c.ReclaimClosed(ctx, at.Add(time.Duration(i)*24*time.Hour))
+		// Hourly sweeps within the 24h window are deferred with zero extra RPCs.
+		for h := 1; h < 24; h++ {
+			c.ReclaimClosed(ctx, at.Add(time.Duration(h)*time.Hour))
 		}
-		if inspectCalls != 8 || reclaimCalls != 8 {
-			t.Fatalf("calls after dead-letter = (%d, %d), want (8, 8)", inspectCalls, reclaimCalls)
+		if inspectCalls != 9 || reclaimCalls != 9 {
+			t.Fatalf("deferred window calls = (%d, %d), want (9, 9)", inspectCalls, reclaimCalls)
 		}
-		paused, err := st.TaskWorkspace(ctx, testTodoID, ready.OperationID)
-		if err != nil || paused == nil || !paused.ReclaimPaused(closed) || paused.State != "ready" ||
-			len(paused.Uses) != 1 || paused.Uses[0] != "launch_old" || paused.ReclaimError == nil || paused.ReclaimError.Code != "worktree_in_use" {
-			t.Fatalf("expected dead-lettered record with preserved lease, got %+v %v", paused, err)
+		deferred, err := st.TaskWorkspace(ctx, testTodoID, ready.OperationID)
+		if err != nil || deferred == nil || deferred.ReclaimPaused(closed) || !deferred.ReclaimDeferred(closed, at.Add(23*time.Hour)) ||
+			deferred.State != "ready" || len(deferred.Uses) != 1 || deferred.Uses[0] != "launch_old" ||
+			deferred.ReclaimError == nil || deferred.ReclaimError.Code != "worktree_in_use" {
+			t.Fatalf("expected capped deferred record with preserved lease, got %+v %v", deferred, err)
 		}
 
-		// Recovery route: releasing the launch use clears the dead-letter so the next sweep removes it.
+		// Silent late stop: no explicit MutateTaskWorkspace release; the next 24h probe reconciles and removes it.
 		busy = false
-		if _, err := st.MutateTaskWorkspace(ctx, testTodoID, ready.OperationID, paused.Revision, "release", "launch_old"); err != nil {
-			t.Fatal(err)
-		}
-		c.ReclaimClosed(ctx, at.Add(time.Minute))
-		if inspectCalls != 9 || reclaimCalls != 9 {
-			t.Fatalf("recovery calls = (%d, %d), want (9, 9)", inspectCalls, reclaimCalls)
+		c.ReclaimClosed(ctx, at.Add(24*time.Hour))
+		if inspectCalls != 10 || reclaimCalls != 10 {
+			t.Fatalf("late silent stop recovery calls = (%d, %d), want (10, 10)", inspectCalls, reclaimCalls)
 		}
 		removed, err := st.TaskWorkspace(ctx, testTodoID, ready.OperationID)
 		if err != nil || removed == nil || removed.State != "removed" || removed.ReclaimError != nil || removed.ReclaimFailures != nil || len(removed.Uses) != 0 {
-			t.Fatalf("expected removed workspace after release recovery, got %+v %v", removed, err)
+			t.Fatalf("expected removed workspace after silent stop, got %+v %v", removed, err)
+		}
+	})
+
+	t.Run("lost reclaim reply followed by pending-claim replay preserves drift backoff until fresh non-drift inspect", func(t *testing.T) {
+		ctx := t.Context()
+		var inspectCalls, reclaimCalls int
+		drift := true
+		dropSecondReclaim := true
+		launch := &taskworkspace.Launch{UseID: "launch_old", SessionID: "sess_1"}
+		c, st := workspaceFixture(t, func(_ context.Context, _, method string, params any) (any, error) {
+			req := params.(taskworkspace.Request)
+			switch method {
+			case "task.workspace.prepare":
+				return readyReceipt(req), nil
+			case "task.workspace.inspect":
+				inspectCalls++
+				r := readyReceipt(req)
+				r.Uses = []string{"launch_old"}
+				r.Launch = launch
+				if drift {
+					r.Error = taskworkspace.Failure("workspace_drift", "inspect", req.OperationID, "", req.Plan.RootPath)
+				}
+				return r, nil
+			case "task.workspace.reclaim":
+				reclaimCalls++
+				if reclaimCalls == 2 && dropSecondReclaim {
+					return nil, context.DeadlineExceeded
+				}
+				r := readyReceipt(req)
+				r.ReclaimAttempt = req.Reclaim.Attempt
+				r.Uses = []string{"launch_old"}
+				r.Launch = launch
+				r.Error = taskworkspace.Failure("worktree_in_use", taskworkspace.ReclaimMethod, req.OperationID, "", req.Plan.RootPath)
+				return r, nil
+			default:
+				t.Fatalf("unexpected Node call %s", method)
+				return taskworkspace.Record{}, nil
+			}
+		})
+		ready := prepareReclaimFixture(t, c)
+		if _, err := st.MutateTaskWorkspace(ctx, testTodoID, ready.OperationID, ready.Revision, "acquire", "launch_old"); err != nil {
+			t.Fatal(err)
+		}
+		closed := time.Now().UTC().Truncate(time.Microsecond)
+		setReclaimRetention(t, c, st, taskworkspace.RetentionImmediate, closed.Add(-time.Hour))
+		setReclaimClosed(t, st, true, closed)
+
+		// Attempt 1: fresh drift inspect + busy reclaim -> 1h backoff.
+		at := closed.Add(time.Minute)
+		c.ReclaimClosed(ctx, at)
+		if inspectCalls != 1 || reclaimCalls != 1 {
+			t.Fatalf("attempt 1 calls = (%d, %d), want (1, 1)", inspectCalls, reclaimCalls)
+		}
+		// Attempt 2 at +1h: fresh drift inspect + claim + lost reclaim reply -> pending claim remains.
+		at = at.Add(time.Hour)
+		c.ReclaimClosed(ctx, at)
+		pending, err := st.TaskWorkspace(ctx, testTodoID, ready.OperationID)
+		if err != nil || pending == nil || pending.ReclaimClaim == nil || pending.State != "cleaning" {
+			t.Fatalf("expected pending claim after lost reply, got %+v %v", pending, err)
+		}
+		// Replay of pending claim 5m later skips inspect and receives cached worktree_in_use.
+		// Backoff must NOT be cleared; it advances to 2h.
+		at = at.Add(5 * time.Minute)
+		c.ReclaimClosed(ctx, at)
+		if inspectCalls != 2 || reclaimCalls != 3 {
+			t.Fatalf("replay calls = (%d, %d), want (2, 3)", inspectCalls, reclaimCalls)
+		}
+		replayed, err := st.TaskWorkspace(ctx, testTodoID, ready.OperationID)
+		if err != nil || replayed == nil || replayed.ReclaimClaim != nil || replayed.ReclaimFailures == nil ||
+			!replayed.ReclaimDeferred(closed, at.Add(2*time.Hour-time.Minute)) || replayed.ReclaimDeferred(closed, at.Add(2*time.Hour)) {
+			t.Fatalf("expected preserved 2h backoff after replayed claim, got %+v %v", replayed, err)
+		}
+		// Sweeps within the 2h window are deferred.
+		c.ReclaimClosed(ctx, at.Add(time.Hour))
+		if inspectCalls != 2 || reclaimCalls != 3 {
+			t.Fatalf("deferred sweep after replay should not call Node: (%d, %d)", inspectCalls, reclaimCalls)
+		}
+		// Once drift actually clears and a fresh non-drift inspect runs at +2h, drift backoff clears.
+		drift = false
+		c.ReclaimClosed(ctx, at.Add(2*time.Hour))
+		if inspectCalls != 3 || reclaimCalls != 4 {
+			t.Fatalf("post-backoff non-drift calls = (%d, %d), want (3, 4)", inspectCalls, reclaimCalls)
+		}
+		cleared, err := st.TaskWorkspace(ctx, testTodoID, ready.OperationID)
+		if err != nil || cleared == nil || cleared.ReclaimFailures != nil || cleared.ReclaimDeferred(closed, at.Add(2*time.Hour)) {
+			t.Fatalf("fresh non-drift inspect should clear drift backoff, got %+v %v", cleared, err)
 		}
 	})
 
@@ -467,7 +552,7 @@ func TestReclaimDriftBusyBackoffAndRecovery(t *testing.T) {
 		}
 	})
 
-	t.Run("reopen and re-close recovers after drift-busy dead-letter", func(t *testing.T) {
+	t.Run("reopen and re-close clears drift-busy backoff immediately", func(t *testing.T) {
 		ctx := t.Context()
 		busy := true
 		c, st := workspaceFixture(t, func(_ context.Context, _, method string, params any) (any, error) {
@@ -514,13 +599,13 @@ func TestReclaimDriftBusyBackoffAndRecovery(t *testing.T) {
 			c.ReclaimClosed(ctx, at)
 			at = at.Add(24 * time.Hour)
 		}
-		paused, err := st.TaskWorkspace(ctx, testTodoID, ready.OperationID)
-		if err != nil || paused == nil || !paused.ReclaimPaused(closed) {
-			t.Fatalf("expected paused record, got %+v %v", paused, err)
+		deferred, err := st.TaskWorkspace(ctx, testTodoID, ready.OperationID)
+		if err != nil || deferred == nil || deferred.ReclaimPaused(closed) || !deferred.ReclaimDeferred(closed, at.Add(-time.Hour)) {
+			t.Fatalf("expected deferred record, got %+v %v", deferred, err)
 		}
 		busy = false
-		setReclaimClosed(t, st, false, at.Add(time.Minute))
-		reclosed := at.Add(2 * time.Minute)
+		setReclaimClosed(t, st, false, at.Add(-2*time.Hour))
+		reclosed := at.Add(-time.Hour)
 		setReclaimClosed(t, st, true, reclosed)
 		c.ReclaimClosed(ctx, reclosed.Add(time.Minute))
 		removed, err := st.TaskWorkspace(ctx, testTodoID, ready.OperationID)

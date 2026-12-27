@@ -15,7 +15,7 @@ type reclaimStore interface {
 	ReclaimCandidates(context.Context, string, taskworkspace.ReclaimWindow) ([]taskworkspace.ReclaimCandidate, error)
 	ClaimWorkspaceReclaim(context.Context, taskworkspace.ReclaimCandidate, taskworkspace.ReclaimWindow) (*taskworkspace.Record, []taskworkspace.MergeProof, error)
 	SaveWorkspaceReclaim(context.Context, taskworkspace.ReclaimCandidate, taskworkspace.Record) error
-	SaveWorkspaceReclaimAt(context.Context, taskworkspace.ReclaimCandidate, taskworkspace.Record, time.Time, bool) error
+	SaveWorkspaceReclaimAt(context.Context, taskworkspace.ReclaimCandidate, taskworkspace.Record, time.Time, bool, bool) error
 	TakeWorkspaceMergeProbes(context.Context, taskworkspace.ReclaimCandidate) ([]string, error)
 }
 
@@ -185,7 +185,7 @@ func (c Component) reclaimClosed(ctx context.Context, st reclaimStore, candidate
 		}
 		return skip(problem("unsupported"))
 	}
-	inspectDrift := false
+	inspected, inspectDrift := false, false
 	if r.ReclaimClaim == nil {
 		if !r.OnlyLaunchUses() || c.host.TaskStartOnWay(source.TodoID) {
 			return skip(problem("worktree_in_use"))
@@ -201,6 +201,7 @@ func (c Component) reclaimClosed(ctx context.Context, st reclaimStore, candidate
 		if seen.Error != nil && seen.Error.Code != "workspace_drift" {
 			return skip(seen.Error)
 		}
+		inspected = true
 		inspectDrift = seen.Error != nil && seen.Error.Code == "workspace_drift"
 		if seen.NodeOperationID != r.OperationID || seen.WorkspaceID != r.WorkspaceID || seen.InputDigest != r.InputDigest || seen.Plan.Digest != r.Plan.Digest {
 			return skip(problem("identity_mismatch"))
@@ -242,5 +243,5 @@ func (c Component) reclaimClosed(ctx context.Context, st reclaimStore, candidate
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	return st.SaveWorkspaceReclaimAt(saveCtx, candidate, result, now, inspectDrift)
+	return st.SaveWorkspaceReclaimAt(saveCtx, candidate, result, now, inspected, inspectDrift)
 }
