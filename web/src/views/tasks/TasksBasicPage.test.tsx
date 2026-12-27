@@ -1149,9 +1149,10 @@ describe("TasksBasicPage", () => {
     expect(result("live").querySelector("[data-task-decision-check]")).toBeNull();
   });
 
-  it("shows a later outcome on an open decision without prompting for an immediate response", async () => {
+  it.each([false, true])("keeps an independent delivery approval visible alongside a later outcome (owner hold: %s)", async (held) => {
     const manager = "team-mgr", checked = "2026-12-02T10:30:00Z";
     const detail = makeRichDetail({ images: [], start_error: "", needs: { kind: "decision" }, freshness: "recheck",
+      delivery: { state: "pr", unblock: held ? "user" : "supervisor" },
       freshness_reason: "source_superseded", freshness_checked_at: checked });
     chooseManager(manager);
     vi.stubGlobal("fetch", vi.fn((input: string) => json(/\/(timeline|rounds)/.test(String(input)) ? { events: [], rounds: [] } : detail)));
@@ -1159,10 +1160,11 @@ describe("TasksBasicPage", () => {
     await flush();
     expect(host.querySelector("[data-task-decision-check]")?.textContent).toContain(t("assistant-decisionrow.newer_outcome"));
     expect(host.querySelector("[data-task-decision-check] time")?.getAttribute("datetime")).toBe(checked);
-    expect(host.querySelector('[data-testid="task-glance-status"]')?.textContent).toBe(t("tasks-core.recheck"));
+    const glance = host.querySelector('[data-testid="task-glance-status"]')!;
+    expect(glance.textContent === t("tasks-core.recheck")).toBe(!held);
     const question = host.querySelector('[data-testid="task-ask-card"]')!;
-    expect(question.getAttribute("data-emphasis")).toBeNull();
-    expect(question.textContent).toContain(t("tasks-core.recheck"));
+    expect(question.getAttribute("data-emphasis")).toBe(held ? "attention" : null);
+    expect(question.textContent).toContain(t(held ? "tasks-core.section_ask" : "tasks-core.recheck"));
   });
 
   it.each([undefined, 0, 2])("keeps the Requests total separate from the attention hint with a scoped count of %s", async (n) => {

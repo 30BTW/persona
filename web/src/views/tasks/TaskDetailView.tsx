@@ -48,6 +48,7 @@ import {
 import { stateName } from "../../lib/state-labels";
 import type { AgentState } from "../../lib/types";
 import { HandoverDialog } from "../../features/tasks/lazy-task-dialog";
+import { ownerDeliveryApproval } from "../../lib/todo-triage";
 import { taskDecisionCue } from "./task-decision-cue";
 import { coreTaskGlance } from "../../features/tasks/glance";
 import { useReachableTask } from "../../features/tasks/todo-reads";
@@ -1992,7 +1993,9 @@ export function TaskDetailView({
 
   const terminal = isTerminalTaskPhase(task.phase);
   const parsedPhase = parseCoreTaskPhase(task.phase);
-  const cue = taskDecisionCue(task);
+  const decision = taskDecisionCue(task);
+  // The question's source check does not resolve a separate delivery hold.
+  const cue = taskTodo && ownerDeliveryApproval(taskTodo) ? undefined : decision;
   const tone = cue?.muted ? "muted" : taskPhaseTone(task.phase);
   const prAuthFailure = findPRAuthReadFailure(task, assistantDeliveryGate);
   const settingsManager = isMultiAssistant ? targetManager : undefined;
@@ -2469,8 +2472,8 @@ export function TaskDetailView({
                 )}
               </div>
 
-              {cue?.check && (
-                <div data-task-decision-check className="text-label text-ink-2 [overflow-wrap:anywhere]">{cue.check}</div>
+              {decision?.check && (
+                <div data-task-decision-check className="text-label text-ink-2 [overflow-wrap:anywhere]">{decision.check}</div>
               )}
 
               {/* Single-assistant view omits redundant assistant name; shown only in multi-assistant hubs */}
