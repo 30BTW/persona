@@ -176,12 +176,14 @@ func makeClient() *http.Client {
 }`,
 		},
 		{
-			name: "hostname comparison helper",
+			name: "scheme hostname and port comparison helper",
 			src: `package p
 import "net/http"
 func makeClient() *http.Client {
 	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if req.URL.Hostname() != via[0].URL.Hostname() {
+		if req.URL.Scheme != via[0].URL.Scheme ||
+			req.URL.Hostname() != via[0].URL.Hostname() ||
+			req.URL.Port() != via[0].URL.Port() {
 			return http.ErrUseLastResponse
 		}
 		req.Header.Set("Authorization", "Bearer k")
@@ -197,7 +199,7 @@ func makeClient() *http.Client {
 	return &http.Client{CheckRedirect: check}
 }
 func check(req *http.Request, via []*http.Request) error {
-	if req.URL.Hostname() != via[0].URL.Hostname() {
+	if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
 		return http.ErrUseLastResponse
 	}
 	req.Header.Set("X-Api-Key", "k")
@@ -328,12 +330,15 @@ func run() {
 	})
 }
 
-// TestRedirectGuardStdlibStrippedHeadersExcluded ensures Authorization and
-// Cookie are not flagged for ordinary clients because net/http removes them on
-// cross-origin redirects.
-func TestRedirectGuardStdlibStrippedHeadersExcluded(t *testing.T) {
+// TestRedirectGuardStdlibRetainedHeadersReported ensures the standard
+// credential headers net/http copies to same-domain and subdomain redirect
+// targets (without considering scheme or port) are covered by rule (b) when
+// the client has no safe CheckRedirect. A verified same-origin guard still
+// exempts them.
+func TestRedirectGuardStdlibRetainedHeadersReported(t *testing.T) {
 	for _, header := range []string{"Authorization", "Cookie", "Proxy-Authorization"} {
-		src := `package p
+		t.Run(header+" unprotected client", func(t *testing.T) {
+			src := `package p
 import "net/http"
 func run() {
 	c := &http.Client{}
@@ -341,10 +346,47 @@ func run() {
 	req.Header.Set("` + header + `", "secret")
 	c.Do(req)
 }`
-		findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src})
-		if redirectGuardHasKind(findings, RedirectGuardKindCustomAuthUnprotected) {
-			t.Fatalf("%s must be excluded from rule (b), got %+v", header, findings)
+			findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src})
+			if !redirectGuardHasKind(findings, RedirectGuardKindCustomAuthUnprotected) {
+				t.Fatalf("%s must be reported for an unprotected client, got %+v", header, findings)
+			}
+		})
+
+		t.Run(header+" safe same-origin guard", func(t *testing.T) {
+			src := `package p
+import "net/http"
+func run() {
+	c := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
+			return http.ErrUseLastResponse
 		}
+		return nil
+	}}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("` + header + `", "secret")
+	c.Do(req)
+}`
+			if findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src}); len(findings) != 0 {
+				t.Fatalf("verified origin guard must exempt %s, got %+v", header, findings)
+			}
+		})
+
+		t.Run(header+" NoRedirectCheck", func(t *testing.T) {
+			src := `package p
+import (
+	"net/http"
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+func run() {
+	c := &http.Client{CheckRedirect: ext.NoRedirectCheck}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("` + header + `", "secret")
+	c.Do(req)
+}`
+			if findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src}); len(findings) != 0 {
+				t.Fatalf("NoRedirectCheck must exempt %s, got %+v", header, findings)
+			}
+		})
 	}
 }
 
@@ -716,6 +758,69 @@ func makeClient() *http.Client {
 }`,
 			needle: `req.Header.Set("X-Api-Key", "k")`,
 		},
+		{
+			name: "host only check without scheme is insufficient",
+			src: `package p
+import "net/http"
+func makeClient() *http.Client {
+	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Host != via[0].URL.Host {
+			return http.ErrUseLastResponse
+		}
+		req.Header.Set("X-Token", "k")
+		return nil
+	}}
+}`,
+			needle: `req.Header.Set("X-Token", "k")`,
+		},
+		{
+			name: "hostname only check without scheme or port is insufficient",
+			src: `package p
+import "net/http"
+func makeClient() *http.Client {
+	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Hostname() != via[0].URL.Hostname() {
+			return http.ErrUseLastResponse
+		}
+		req.Header.Set("X-Token", "k")
+		return nil
+	}}
+}`,
+			needle: `req.Header.Set("X-Token", "k")`,
+		},
+		{
+			name: "scheme and hostname check without port is insufficient",
+			src: `package p
+import "net/http"
+func makeClient() *http.Client {
+	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != via[0].URL.Scheme || req.URL.Hostname() != via[0].URL.Hostname() {
+			return http.ErrUseLastResponse
+		}
+		req.Header.Set("X-Token", "k")
+		return nil
+	}}
+}`,
+			needle: `req.Header.Set("X-Token", "k")`,
+		},
+		{
+			name: "EqualFold host only check without scheme is insufficient",
+			src: `package p
+import (
+	"net/http"
+	"strings"
+)
+func makeClient() *http.Client {
+	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if !strings.EqualFold(req.URL.Hostname(), via[0].URL.Hostname()) {
+			return http.ErrUseLastResponse
+		}
+		req.Header.Set("Authorization", "k")
+		return nil
+	}}
+}`,
+			needle: `req.Header.Set("Authorization", "k")`,
+		},
 	}
 	for _, tt := range unsafe {
 		t.Run(tt.name, func(t *testing.T) {
@@ -741,12 +846,12 @@ func makeClient() *http.Client {
 		src  string
 	}{
 		{
-			name: "host only check then copy",
+			name: "scheme and host check then copy",
 			src: `package p
 import "net/http"
 func makeClient() *http.Client {
 	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if req.URL.Host != via[0].URL.Host {
+		if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
 			return http.ErrUseLastResponse
 		}
 		req.Header.Set("X-Token", "k")
@@ -755,7 +860,7 @@ func makeClient() *http.Client {
 }`,
 		},
 		{
-			name: "strings.EqualFold host check then copy",
+			name: "scheme and EqualFold hostport check then copy",
 			src: `package p
 import (
 	"net/http"
@@ -763,7 +868,8 @@ import (
 )
 func makeClient() *http.Client {
 	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if !strings.EqualFold(req.URL.Hostname(), via[0].URL.Hostname()) {
+		if req.URL.Scheme != via[0].URL.Scheme ||
+			!strings.EqualFold(req.URL.Host, via[0].URL.Host) {
 			return http.ErrUseLastResponse
 		}
 		req.Header.Set("Authorization", "k")
@@ -777,7 +883,7 @@ func makeClient() *http.Client {
 import "net/http"
 func makeClient() *http.Client {
 	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if req.URL.Host == via[0].URL.Host {
+		if req.URL.Scheme == via[0].URL.Scheme && req.URL.Host == via[0].URL.Host {
 			req.Header.Set("Authorization", "k")
 		} else {
 			return http.ErrUseLastResponse
@@ -1149,7 +1255,7 @@ func run() {
 	c := &http.Client{CheckRedirect: ext.NewRedirectCheck(ext.RedirectPolicy{
 		AllowCrossOrigin: true,
 		CheckTarget: func(req *http.Request, via []*http.Request) error {
-			if req.URL.Host != via[0].URL.Host {
+			if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
 				return http.ErrUseLastResponse
 			}
 			return nil
@@ -1389,7 +1495,7 @@ func TestRedirectGuardRound2GuardedLoops(t *testing.T) {
 import "net/http"
 func makeClient() *http.Client {
 	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if req.URL.Host != via[0].URL.Host {
+		if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
 			return http.ErrUseLastResponse
 		}
 		for _, h := range via[0].Header {
@@ -1406,7 +1512,7 @@ func makeClient() *http.Client {
 import "net/http"
 func makeClient() *http.Client {
 	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if req.URL.Host != via[0].URL.Host {
+		if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
 			return http.ErrUseLastResponse
 		}
 		for req.Header.Set("X-Api-Key", "k"); false; req.Header.Set("X-Token", "z") {
@@ -1596,4 +1702,651 @@ func redirectGuardBaselineAtBase(t *testing.T, repoRoot, baseRef string) (Baseli
 		b.Files = map[string]int{}
 	}
 	return b, true
+}
+
+// Follow-up tests pin the five review findings from the merged gate.
+
+// TestRedirectGuardOriginRequiresSchemeAndHostPort covers P1-1: a same
+// origin guard must prove scheme together with host and port. A Hostname()-only
+// comparison misses a port change and URL.Host without scheme misses an HTTPS
+// downgrade; both must be rejected.
+func TestRedirectGuardOriginRequiresSchemeAndHostPort(t *testing.T) {
+	unsafe := []struct {
+		name   string
+		src    string
+		needle string
+	}{
+		{
+			name: "host without scheme allows downgrade",
+			src: `package p
+import "net/http"
+func makeClient() *http.Client {
+	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Host != via[0].URL.Host {
+			return http.ErrUseLastResponse
+		}
+		req.Header.Set("X-Api-Key", "k")
+		return nil
+	}}
+}`,
+			needle: `req.Header.Set("X-Api-Key", "k")`,
+		},
+		{
+			name: "hostname with scheme but no port allows port change",
+			src: `package p
+import "net/http"
+func makeClient() *http.Client {
+	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != via[0].URL.Scheme || req.URL.Hostname() != via[0].URL.Hostname() {
+			return http.ErrUseLastResponse
+		}
+		req.Header.Set("X-Api-Key", "k")
+		return nil
+	}}
+}`,
+			needle: `req.Header.Set("X-Api-Key", "k")`,
+		},
+		{
+			name: "hostname and port without scheme allows downgrade",
+			src: `package p
+import "net/http"
+func makeClient() *http.Client {
+	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Hostname() != via[0].URL.Hostname() || req.URL.Port() != via[0].URL.Port() {
+			return http.ErrUseLastResponse
+		}
+		req.Header.Set("X-Api-Key", "k")
+		return nil
+	}}
+}`,
+			needle: `req.Header.Set("X-Api-Key", "k")`,
+		},
+	}
+	for _, tt := range unsafe {
+		t.Run("unsafe/"+tt.name, func(t *testing.T) {
+			findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": tt.src})
+			var got *Finding
+			for i := range findings {
+				if findings[i].Kind == RedirectGuardKindUnsafeCheckRedirect {
+					got = &findings[i]
+					break
+				}
+			}
+			if got == nil {
+				t.Fatalf("want unsafe_check_redirect, got %+v", findings)
+			}
+			if want := redirectGuardLineOf(tt.src, tt.needle); got.Line != want {
+				t.Fatalf("line = %d, want %d: %+v", got.Line, want, got)
+			}
+		})
+	}
+
+	safe := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "scheme plus URL.Host",
+			src: `package p
+import "net/http"
+func makeClient() *http.Client {
+	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
+			return http.ErrUseLastResponse
+		}
+		req.Header.Set("X-Api-Key", "k")
+		return nil
+	}}
+}`,
+		},
+		{
+			name: "scheme plus Hostname and Port",
+			src: `package p
+import "net/http"
+func makeClient() *http.Client {
+	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != via[0].URL.Scheme ||
+			req.URL.Hostname() != via[0].URL.Hostname() ||
+			req.URL.Port() != via[0].URL.Port() {
+			return http.ErrUseLastResponse
+		}
+		req.Header.Set("X-Api-Key", "k")
+		return nil
+	}}
+}`,
+		},
+	}
+	for _, tt := range safe {
+		t.Run("safe/"+tt.name, func(t *testing.T) {
+			if findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": tt.src}); len(findings) != 0 {
+				t.Fatalf("complete origin guard must pass, got %+v", findings)
+			}
+		})
+	}
+}
+
+// TestRedirectGuardStdlibCredentialsSubdomain covers P1-2: net/http
+// keeps Authorization, Cookie and Proxy-Authorization on same-domain and
+// subdomain redirects regardless of scheme or port, so a permissive
+// CheckRedirect must not exempt them from rule (b).
+func TestRedirectGuardStdlibCredentialsSubdomain(t *testing.T) {
+	for _, header := range []string{"Authorization", "Cookie", "Proxy-Authorization"} {
+		t.Run(header+" permissive callback", func(t *testing.T) {
+			src := `package p
+import "net/http"
+func run() {
+	c := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		return nil
+	}}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("` + header + `", "secret")
+	c.Do(req)
+}`
+			findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src})
+			var got *Finding
+			for i := range findings {
+				if findings[i].Kind == RedirectGuardKindCustomAuthUnprotected {
+					got = &findings[i]
+					break
+				}
+			}
+			if got == nil {
+				t.Fatalf("permissive callback must not exempt %s, got %+v", header, findings)
+			}
+			if want := redirectGuardLineOf(src, "c.Do(req)"); got.Line != want {
+				t.Fatalf("finding line = %d, want %d: %+v", got.Line, want, got)
+			}
+		})
+
+		t.Run(header+" default client", func(t *testing.T) {
+			src := `package p
+import "net/http"
+func run() {
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("` + header + `", "secret")
+	http.DefaultClient.Do(req)
+}`
+			findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src})
+			if !redirectGuardHasKind(findings, RedirectGuardKindCustomAuthUnprotected) {
+				t.Fatalf("default client must be flagged for %s, got %+v", header, findings)
+			}
+		})
+	}
+
+	t.Run("strict same-origin callback exempts", func(t *testing.T) {
+		src := `package p
+import "net/http"
+func run() {
+	c := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("Authorization", "secret")
+	c.Do(req)
+}`
+		if findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src}); len(findings) != 0 {
+			t.Fatalf("verified origin guard must exempt Authorization, got %+v", findings)
+		}
+	})
+}
+
+// TestRedirectGuardValidatorConditionPolarity covers P1-3: an init
+// validator call only proves a guard when its condition rejects on the
+// validator error alone. `err != nil && reject` is weakened by the unrelated
+// boolean and must not dominate later header copies.
+func TestRedirectGuardValidatorConditionPolarity(t *testing.T) {
+	validator := `
+func checkOrigin(req *http.Request, via []*http.Request) error {
+	if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
+		return http.ErrUseLastResponse
+	}
+	return nil
+}
+`
+	t.Run("and weakened condition is unsafe", func(t *testing.T) {
+		src := `package p
+import "net/http"
+func makeClient(reject bool) *http.Client {
+	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if err := checkOrigin(req, via); err != nil && reject {
+			return err
+		}
+		req.Header.Set("Authorization", "k")
+		return nil
+	}}
+}` + validator
+		findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src})
+		var got *Finding
+		for i := range findings {
+			if findings[i].Kind == RedirectGuardKindUnsafeCheckRedirect {
+				got = &findings[i]
+				break
+			}
+		}
+		if got == nil {
+			t.Fatalf("weakened AND condition must not guard the copy, got %+v", findings)
+		}
+		if want := redirectGuardLineOf(src, `req.Header.Set("Authorization", "k")`); got.Line != want {
+			t.Fatalf("line = %d, want %d: %+v", got.Line, want, got)
+		}
+	})
+
+	t.Run("error alone rejects is safe", func(t *testing.T) {
+		src := `package p
+import "net/http"
+func makeClient() *http.Client {
+	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if err := checkOrigin(req, via); err != nil {
+			return err
+		}
+		req.Header.Set("X-Api-Key", "k")
+		return nil
+	}}
+}` + validator
+		if findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src}); len(findings) != 0 {
+			t.Fatalf("validator error condition must guard, got %+v", findings)
+		}
+	})
+
+	t.Run("or condition rejects on error alone", func(t *testing.T) {
+		src := `package p
+import "net/http"
+func makeClient(reject bool) *http.Client {
+	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if err := checkOrigin(req, via); err != nil || reject {
+			return err
+		}
+		req.Header.Set("X-Api-Key", "k")
+		return nil
+	}}
+}` + validator
+		if findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src}); len(findings) != 0 {
+			t.Fatalf("OR condition must accept the validator guard, got %+v", findings)
+		}
+	})
+}
+
+// TestRedirectGuardMapIndexHeaderWrite covers P1-4: direct
+// req.Header["..."] = ... writes on the request assignment path are tracked
+// the same as Header.Set calls for rule (b).
+func TestRedirectGuardMapIndexHeaderWrite(t *testing.T) {
+	for _, header := range []string{"X-Api-Key", "Authorization", "Cookie"} {
+		t.Run(header, func(t *testing.T) {
+			src := `package p
+import "net/http"
+func run() {
+	c := &http.Client{}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header["` + header + `"] = []string{"secret"}
+	c.Do(req)
+}`
+			findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src})
+			var got *Finding
+			for i := range findings {
+				if findings[i].Kind == RedirectGuardKindCustomAuthUnprotected {
+					got = &findings[i]
+					break
+				}
+			}
+			if got == nil {
+				t.Fatalf("map-index write of %s must be tracked, got %+v", header, findings)
+			}
+			if want := redirectGuardLineOf(src, "c.Do(req)"); got.Line != want {
+				t.Fatalf("finding line = %d, want %d: %+v", got.Line, want, got)
+			}
+		})
+	}
+
+	t.Run("non credential index write is ignored", func(t *testing.T) {
+		src := `package p
+import "net/http"
+func run() {
+	c := &http.Client{}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header["X-Request-Id"] = []string{"id"}
+	c.Do(req)
+}`
+		if findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src}); redirectGuardHasKind(findings, RedirectGuardKindCustomAuthUnprotected) {
+			t.Fatalf("non credential header must not be flagged, got %+v", findings)
+		}
+	})
+}
+
+// TestRedirectGuardLocalFnVarCheckRedirect covers P1-5: a local function
+// variable referenced as CheckRedirect must be resolved as the local closure
+// first; a same-named package-level function must not override it.
+func TestRedirectGuardLocalFnVarCheckRedirect(t *testing.T) {
+	t.Run("local unsafe closure is reported", func(t *testing.T) {
+		src := `package p
+import "net/http"
+func makeClient() *http.Client {
+	check := func(req *http.Request, via []*http.Request) error {
+		req.Header.Set("Authorization", "k")
+		return nil
+	}
+	return &http.Client{CheckRedirect: check}
+}`
+		findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src})
+		var got *Finding
+		for i := range findings {
+			if findings[i].Kind == RedirectGuardKindUnsafeCheckRedirect {
+				got = &findings[i]
+				break
+			}
+		}
+		if got == nil {
+			t.Fatalf("local closure must be inspected, got %+v", findings)
+		}
+		if want := redirectGuardLineOf(src, `req.Header.Set("Authorization", "k")`); got.Line != want {
+			t.Fatalf("line = %d, want %d: %+v", got.Line, want, got)
+		}
+	})
+
+	t.Run("local safe closure shadows unsafe package function", func(t *testing.T) {
+		src := `package p
+import "net/http"
+func check(req *http.Request, via []*http.Request) error {
+	req.Header.Set("X-Api-Key", "k")
+	return nil
+}
+func makeClient() *http.Client {
+	check := func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
+	return &http.Client{CheckRedirect: check}
+}`
+		if findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src}); len(findings) != 0 {
+			t.Fatalf("local safe closure must win over package function, got %+v", findings)
+		}
+	})
+
+	t.Run("local unsafe closure shadows safe package function", func(t *testing.T) {
+		src := `package p
+import "net/http"
+func check(req *http.Request, via []*http.Request) error {
+	if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
+		return http.ErrUseLastResponse
+	}
+	return nil
+}
+func makeClient() *http.Client {
+	check := func(req *http.Request, via []*http.Request) error {
+		req.Header.Set("Authorization", "k")
+		return nil
+	}
+	return &http.Client{CheckRedirect: check}
+}`
+		findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src})
+		if !redirectGuardHasKind(findings, RedirectGuardKindUnsafeCheckRedirect) {
+			t.Fatalf("local unsafe closure must win over safe package function, got %+v", findings)
+		}
+	})
+}
+
+// TestRedirectGuardExtPolicyVarResolution covers the package-level
+// ext.NewRedirectCheck policy variables used by real extensions (GitHub,
+// openGym). A cross-origin-allow policy strips the standard credential headers
+// on cross-origin hops, so Authorization/Cookie are exempt while custom
+// vendor headers remain findings.
+func TestRedirectGuardExtPolicyVarResolution(t *testing.T) {
+	crossOriginVar := `
+var checkCrossOrigin = ext.NewRedirectCheck(ext.RedirectPolicy{
+	MaxRedirects:    10,
+	AllowCrossOrigin: true,
+})
+`
+	denyVar := `
+var checkDeny = ext.NewRedirectCheck(ext.RedirectPolicy{MaxRedirects: 10})
+`
+
+	t.Run("direct policy var strips standard headers", func(t *testing.T) {
+		src := `package p
+import (
+	"net/http"
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+func run() {
+	c := &http.Client{CheckRedirect: checkCrossOrigin}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("Authorization", "k")
+	c.Do(req)
+}` + crossOriginVar
+		if findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src}); len(findings) != 0 {
+			t.Fatalf("Authorization is stripped cross-origin by the ext policy, got %+v", findings)
+		}
+	})
+
+	t.Run("direct policy var keeps custom header finding", func(t *testing.T) {
+		src := `package p
+import (
+	"net/http"
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+func run() {
+	c := &http.Client{CheckRedirect: checkCrossOrigin}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("X-Api-Key", "k")
+	c.Do(req)
+}` + crossOriginVar
+		if !redirectGuardHasKind(redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src}), RedirectGuardKindCustomAuthUnprotected) {
+			t.Fatal("custom headers survive the ext strip and must be reported")
+		}
+	})
+
+	t.Run("constructor field chain strips standard headers", func(t *testing.T) {
+		src := `package p
+import (
+	"net/http"
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+type connector struct{ client *http.Client }
+func newConnector() *connector {
+	return &connector{client: &http.Client{CheckRedirect: checkCrossOrigin}}
+}
+func (c *connector) run() {
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("Authorization", "k")
+	c.client.Do(req)
+}` + crossOriginVar
+		if findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src}); len(findings) != 0 {
+			t.Fatalf("field client policy must resolve the package var, got %+v", findings)
+		}
+	})
+
+	t.Run("default deny var behind error-mapping closure is safe", func(t *testing.T) {
+		src := `package p
+import (
+	"net/http"
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+func mapErr(err error) error { return err }
+func newClient() *http.Client {
+	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if err := checkDeny(req, via); err != nil {
+			return mapErr(err)
+		}
+		return nil
+	}}
+}
+func run(c *http.Client) {
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("Authorization", "k")
+	c.Do(req)
+}` + denyVar
+		findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src})
+		if redirectGuardHasKind(findings, RedirectGuardKindCustomAuthUnprotected) {
+			t.Fatalf("default-deny ext policy must be safe, got %+v", findings)
+		}
+	})
+}
+
+// TestRedirectGuardLocalAliasToPackageCallback pins the alias resolution fix:
+// when check := unsafeHelper and CheckRedirect: check, the final identifier
+// after following the local alias must be inspected, not the original name.
+func TestRedirectGuardLocalAliasToPackageCallback(t *testing.T) {
+	t.Run("alias to unsafe package callback is reported", func(t *testing.T) {
+		src := `package p
+import "net/http"
+func unsafeCopy(req *http.Request, via []*http.Request) error {
+	req.Header.Set("Authorization", "k")
+	return nil
+}
+func makeClient() *http.Client {
+	check := unsafeCopy
+	return &http.Client{CheckRedirect: check}
+}`
+		findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src})
+		var got *Finding
+		for i := range findings {
+			if findings[i].Kind == RedirectGuardKindUnsafeCheckRedirect {
+				got = &findings[i]
+				break
+			}
+		}
+		if got == nil {
+			t.Fatalf("alias to unsafe package callback must be inspected, got %+v", findings)
+		}
+		if want := redirectGuardLineOf(src, `req.Header.Set("Authorization", "k")`); got.Line != want {
+			t.Fatalf("line = %d, want %d: %+v", got.Line, want, got)
+		}
+	})
+
+	t.Run("local alias shadows a safe same-named package function", func(t *testing.T) {
+		src := `package p
+import "net/http"
+func check(req *http.Request, via []*http.Request) error {
+	if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
+		return http.ErrUseLastResponse
+	}
+	return nil
+}
+func unsafeCopy(req *http.Request, via []*http.Request) error {
+	req.Header.Set("X-Api-Key", "k")
+	return nil
+}
+func makeClient() *http.Client {
+	check := unsafeCopy
+	return &http.Client{CheckRedirect: check}
+}`
+		findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src})
+		if !redirectGuardHasKind(findings, RedirectGuardKindUnsafeCheckRedirect) {
+			t.Fatalf("local unsafe alias must win over the safe package function, got %+v", findings)
+		}
+	})
+
+	t.Run("alias to safe package callback passes", func(t *testing.T) {
+		src := `package p
+import "net/http"
+func safeCheck(req *http.Request, via []*http.Request) error {
+	if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
+		return http.ErrUseLastResponse
+	}
+	return nil
+}
+func makeClient() *http.Client {
+	check := safeCheck
+	return &http.Client{CheckRedirect: check}
+}`
+		if findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src}); len(findings) != 0 {
+			t.Fatalf("alias to a safe callback must pass, got %+v", findings)
+		}
+	})
+}
+
+// TestRedirectGuardPackageVarReassignment pins that a package-level policy
+// variable reassigned after its safe initializer (or declared twice) is not
+// trusted.
+func TestRedirectGuardPackageVarReassignment(t *testing.T) {
+	t.Run("reassignment in a function invalidates the initial policy", func(t *testing.T) {
+		src := `package p
+import (
+	"net/http"
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+var policy = ext.NoRedirectCheck
+func unsafeCallback(req *http.Request, via []*http.Request) error { return nil }
+func reassign() {
+	policy = unsafeCallback
+}
+func run() {
+	c := &http.Client{CheckRedirect: policy}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("Authorization", "k")
+	c.Do(req)
+}`
+		findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src})
+		if !redirectGuardHasKind(findings, RedirectGuardKindCustomAuthUnprotected) {
+			t.Fatalf("mutated package policy must not be trusted, got %+v", findings)
+		}
+	})
+
+	t.Run("reassignment in init invalidates the initial policy", func(t *testing.T) {
+		src := `package p
+import (
+	"net/http"
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+var policy = ext.NoRedirectCheck
+func init() {
+	policy = func(req *http.Request, via []*http.Request) error { return nil }
+}
+func run() {
+	c := &http.Client{CheckRedirect: policy}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("Cookie", "a=b")
+	c.Do(req)
+}`
+		findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src})
+		if !redirectGuardHasKind(findings, RedirectGuardKindCustomAuthUnprotected) {
+			t.Fatalf("init reassignment must invalidate the policy, got %+v", findings)
+		}
+	})
+
+	t.Run("duplicate package declaration is ambiguous", func(t *testing.T) {
+		files := map[string]string{
+			"ext/x/a.go": `package p
+import (
+	"net/http"
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+var policy = ext.NoRedirectCheck
+func run() {
+	c := &http.Client{CheckRedirect: policy}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("Authorization", "k")
+	c.Do(req)
+}`,
+			"ext/x/b.go": `package p
+func unsafeCallback(req *http.Request, via []*http.Request) error { return nil }
+var policy = unsafeCallback`,
+		}
+		findings := redirectGuardScanSources(t, files)
+		if !redirectGuardHasKind(findings, RedirectGuardKindCustomAuthUnprotected) {
+			t.Fatalf("duplicate package var declaration must be rejected, got %+v", findings)
+		}
+	})
+
+	t.Run("unreassigned package policy still exempts standard headers", func(t *testing.T) {
+		src := `package p
+import (
+	"net/http"
+	"github.com/nwverse/persona/sdk/go/ext"
+)
+var policy = ext.NewRedirectCheck(ext.RedirectPolicy{AllowCrossOrigin: true})
+func run() {
+	c := &http.Client{CheckRedirect: policy}
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("Authorization", "k")
+	c.Do(req)
+}`
+		if findings := redirectGuardScanSources(t, map[string]string{"ext/x/a.go": src}); len(findings) != 0 {
+			t.Fatalf("unmutated stripping policy must be trusted, got %+v", findings)
+		}
+	})
 }

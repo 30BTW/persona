@@ -220,7 +220,10 @@ func newClient(getenv func(string) (string, bool)) *http.Client {
 			MaxIdleConnsPerHost:   2,
 		},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return redirectError(openGymRedirectCheck(req, via))
+			if err := openGymRedirectCheck(req, via); err != nil {
+				return redirectError(err)
+			}
+			return nil
 		},
 	}
 }
