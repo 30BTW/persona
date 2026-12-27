@@ -213,6 +213,9 @@ func TestStatePersistenceSendsPendingRestrictions(t *testing.T) {
 		write func(*stateFile)
 		want  *proto.BoundaryConstraints
 	}{
+		"put":               {func(s *stateFile) { s.put(id, row) }, pending},
+		"put back":          {func(s *stateFile) { s.putBack(id, row, true) }, pending},
+		"restore":           {func(s *stateFile) { s.Sessions[id] = row; s.restoreLaunch(id, row, true, "") }, pending},
 		"create":            {func(s *stateFile) { s.updateOrCreate(id, row, func(*sessionState) bool { return true }) }, pending},
 		"load":              {func(s *stateFile) { s.merge(map[string]sessionState{id: row}) }, pending},
 		"load over record":  {func(s *stateFile) { s.Sessions[id] = row; s.merge(map[string]sessionState{id: row}) }, pending},
@@ -246,6 +249,29 @@ func TestStatePersistenceSendsPendingRestrictions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A load writes back the records that something was pending for and no other, and a pending clear takes the hub's taint off.
+func TestStateLoadWritesBackOnlyWhatWasPending(t *testing.T) {
+	taint := &proto.ContentTaint{SourceClass: proto.TaintSourceWeb}
+	row := sessionState{Launcher: "claude", Cwd: "/tmp", ContentTaint: taint}
+	for _, had := range []bool{false, true} {
+		s, sent := newState(), map[string]sessionState{}
+		s.persist = func(id string, v sessionState) { sent[id] = v }
+		s.setContentTaint("cleared", nil, true)
+		s.setBoundaryConstraints("bounded", &proto.BoundaryConstraints{NoFileWrites: true})
+		if had {
+			s.Sessions["cleared"], s.Sessions["bounded"], s.Sessions["plain"] = row, row, row
+		}
+		s.merge(map[string]sessionState{"cleared": row, "bounded": row, "plain": row})
+		cleared, bounded := sent["cleared"], sent["bounded"]
+		if len(sent) != 2 || cleared.ContentTaint != nil || !bounded.ContentTaint.Active() || !bounded.BoundaryConstraints.Equal(&proto.BoundaryConstraints{NoFileWrites: true}) {
+			t.Errorf("with a record %v: sent %+v", had, sent)
+		}
+		if s.contentTaint("cleared") != nil || !s.contentTaint("plain").Active() {
+			t.Errorf("with a record %v: the clear reached the wrong record", had)
+		}
 	}
 }
 
