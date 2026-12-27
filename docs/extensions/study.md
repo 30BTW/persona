@@ -80,8 +80,12 @@ history and scheduled date. A resumed card that is due may reappear
 immediately. The action never merges grades or deletes cards.
 
 Previews last 15 minutes, with at most eight held in memory. A restart
-or successful batch clears them. An expired or changed selection leaves
-the whole batch untouched. After an uncertain result, read the deck
+or successful batch clears them. A saved card edit on the Study page
+or through Assistant also retires affected previews, even if you later
+undo the edit. Moving a card affects both its old and new topic and
+any whole-deck preview. A draft that has not been kept yet does not
+change a card review. An expired or changed selection leaves the
+whole batch untouched. After an uncertain result, read the deck
 again before deciding what to do. Choose `en`, `zh-Hans` or `ja` for
 the confirmation and receipt.
 

@@ -131,6 +131,12 @@
   under the save lock and clear outstanding tickets after a change.
   A pause followed by a resume can restore the same revision.
 
+- An edit in the original Study page can retire an Assistant approval
+  (#45307). Invalidate after the common save succeeds and before replacing
+  the old state. Check both sides of a topic move and a removed grade at
+  the review history limit. Reversing the edit must never revive the
+  original approval, while a failed write must keep it available.
+
 - A quoted Study answer can span lines (#45116). Keep record numbers separate
   from source lines. If a later answer disagrees with the first one, block every
   copy of that question. Recheck the selection under the save lock and validate
