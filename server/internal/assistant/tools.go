@@ -278,7 +278,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 	}
 	switch name {
 	case checkpointfork.ToolName:
-		return s.checkpointFork().Tool(ctx, machine, self, args)
+		return s.backgroundComponents.checkpointFork.Tool(ctx, machine, self, args)
 	case "decision_record", "decisions_query":
 		return s.toolEntries(ctx, machine, self, name, args)
 	case spacereview.ToolName: // an isolated space's conversations only, opt-in (spacereview)

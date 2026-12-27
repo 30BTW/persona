@@ -3,8 +3,10 @@ package assistant
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt/integration"
@@ -84,6 +86,31 @@ func staleListedCheck(code int) int {
 		return 1
 	}
 	return code
+}
+
+// A service goes once its test is over: kept, the package's thousands took the run to 30 GB (#44525). The newest may stay
+// in a process-wide cache.
+func TestServicesGoWithTheirTests(t *testing.T) {
+	var made []weak.Pointer[Service]
+	for range 8 {
+		t.Run("one", func(t *testing.T) {
+			s := newTestService(t, newFakeHub().withMachine())
+			s.dtree.mu.Lock()
+			s.directionTreeAtLocked(time.Now().Add(time.Hour))
+			s.dtree.mu.Unlock()
+			made = append(made, weak.Make(s))
+		})
+	}
+	waitFor(t, "the ended tests' services to be collected", func() bool {
+		runtime.GC()
+		kept := 0
+		for _, p := range made {
+			if p.Value() != nil {
+				kept++
+			}
+		}
+		return kept <= 2
+	})
 }
 
 // The package's tests never see the developer's HOME or PERSONA_HOME (testhome); this keeps TestMain wired in CI.

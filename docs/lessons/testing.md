@@ -1,5 +1,12 @@
 # Lessons: testing and validation
 
+- One package-level map keyed by the assistant's Service kept every service the root package's tests made, and a full run
+  grew to 30.9 GB (#44525). A constructor that needs one component per service stores it on the service. The rest were
+  timers hours away and channel run watchers, which `endLoops` (`fake_test.go`) ends with each test.
+  `TestServicesGoWithTheirTests` fails when services stay again. To find what holds an object, write a heap dump
+  (`debug.WriteHeapDump`) after the tests and walk back from it to a root: a heap profile names only who allocated it, and a
+  goroutine count says nothing about a global or a timer.
+
 - A local check's time limit must cover a cold start on a busy machine, or its timeouts say nothing about the change
   (#42752). With three changed files, check-fast timed out in the privacy scan, `go vet ./...` and the hub's tests, so
   Agents stopped using it. The scan read 66,000 files one at a time from a disk: a new worktree is never in the page

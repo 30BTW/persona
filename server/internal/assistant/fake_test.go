@@ -1477,6 +1477,7 @@ func withSettings(t testing.TB, f *fakeHub, s *Service) *Service {
 	bindRelayTimings(t, &s.relays)
 	t.Cleanup(func() { stopRelayCallbacks(&s.relays) })
 	t.Cleanup(func() { s.stopReceiptRechecks(); s.waitInboxTaskTerminal(); todosFlush.Delete(s) })
+	t.Cleanup(func() { endLoops(s) })
 	last := new(sync.Map)                                         // under 0, the push still settling: todosPushSoon arms one at a time
 	if s.tpush.SetAfterIfNil(func(d time.Duration, send func()) { // a cleanup's todosTold sends it sooner
 		run := sync.OnceFunc(send) // once: at d, or from todosTold if sooner
@@ -1514,6 +1515,29 @@ func withSettings(t testing.TB, f *fakeHub, s *Service) *Service {
 		setSettings(t, s, func(v *Settings) { *v = *f.settings })
 	}
 	return s
+}
+
+// endLoops ends what a manager keeps until it exits, once s's test is over: far-off timers and watchers that each hold all
+// of s, so that the thousands of services the package's tests make stayed in memory with them. The run context ends, so
+// no timer is armed again; a channel run's watcher ends at its next tick, as for any run that was dropped.
+func endLoops(s *Service) {
+	ctx, cancel := context.WithCancel(s.runCtx())
+	cancel()
+	s.running.Store(&ctx)
+	s.chans.mu.Lock()
+	s.chans.st.Runs = nil
+	s.chans.mu.Unlock()
+	s.dtree.mu.Lock()
+	if s.dtree.wakeTimer != nil {
+		s.dtree.wakeTimer.Stop()
+	}
+	s.dtree.mu.Unlock()
+	s.fleet.mu.Lock()
+	for _, p := range s.fleet.interactions {
+		p.stopReminderLocked()
+	}
+	s.fleet.mu.Unlock()
+	s.agentNaming().StopPassTimer()
 }
 
 // setSettings changes s's own settings, and the hub is told (the snapshot's profile).

@@ -225,9 +225,9 @@ func fixture(t *testing.T, turns ...int64) (*testHost, *fakeNode) {
 	return h, n
 }
 
-func register(t *testing.T, h *testHost) {
+func register(t *testing.T, h *testHost) *Component {
 	t.Helper()
-	Routes(func(pattern string, fn http.HandlerFunc) { h.Handle(pattern, fn) }, h)
+	return Routes(func(pattern string, fn http.HandlerFunc) { h.Handle(pattern, fn) }, h)
 }
 
 func do(t *testing.T, h *testHost, pattern, method, path string, pathValues map[string]string, body string, headers map[string]string) *httptest.ResponseRecorder {
@@ -649,7 +649,7 @@ func TestForkStartFailureCleansWorktree(t *testing.T) {
 // node, by the app's route or the workspace_fork tool; the owner's own session forks.
 func TestForkRefusesAVisitorsSession(t *testing.T) {
 	h, n := fixture(t, 1)
-	register(t, h)
+	forks := register(t, h)
 	h.mu.Lock()
 	h.visitors = map[string]bool{"s1": true}
 	h.mu.Unlock()
@@ -658,7 +658,7 @@ func TestForkRefusesAVisitorsSession(t *testing.T) {
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"visitor_session"`) {
 		t.Fatalf("fork of a visitor's session = %d %s", w.Code, w.Body)
 	}
-	if _, err := Shared(h).Tool(t.Context(), "mac", "s1", json.RawMessage(`{"action":"fork","turn":1}`)); err == nil ||
+	if _, err := forks.Tool(t.Context(), "mac", "s1", json.RawMessage(`{"action":"fork","turn":1}`)); err == nil ||
 		!strings.Contains(err.Error(), "visitor") {
 		t.Fatalf("workspace_fork of a visitor's session = %v", err)
 	}

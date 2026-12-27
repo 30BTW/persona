@@ -24,13 +24,14 @@ const (
 )
 
 // Routes registers the checkpoint list, preview, fork, resolve and fork-state routes on handle for host.
-func Routes(handle func(string, http.HandlerFunc), host Host, opts ...Option) {
-	c := Shared(host, opts...)
+func Routes(handle func(string, http.HandlerFunc), host Host, opts ...Option) *Component {
+	c := New(host, opts...)
 	handle(assistantwire.RouteSessionCheckpoints, c.checkpointsHandler)
 	handle(assistantwire.RouteSessionCheckpointPreview, c.previewHandler)
 	handle(assistantwire.RouteSessionCheckpointFork, c.forkHandler)
 	handle(assistantwire.RouteSessionCheckpointForkResolve, c.resolveHandler)
 	handle(assistantwire.RouteSessionCheckpointForkRead, c.readForkHandler)
+	return c
 }
 
 func (c *Component) checkpointsHandler(w http.ResponseWriter, r *http.Request) {

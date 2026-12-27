@@ -65,8 +65,8 @@ func WithStopLoss(checker StopLossChecker) Option {
 	return func(c *Component) { c.stopLoss = checker }
 }
 
-// Component is the checkpoint fork component. New makes one for tests; Shared returns the one bound to host for a
-// manager process, so REST and tool calls share storeless state too.
+// Component is the checkpoint fork component. The assistant keeps the one Routes returns, so its REST routes and its
+// tool share storeless state too.
 type Component struct {
 	host     Host
 	mu       sync.Mutex
@@ -82,8 +82,6 @@ type forkResolutionClaim struct {
 	at    time.Time
 }
 
-var sharedComponents sync.Map
-
 // New makes a component over host with its own in-memory fallback book and any explicit collaborator options.
 func New(host Host, opts ...Option) *Component {
 	c := &Component{
@@ -92,21 +90,6 @@ func New(host Host, opts ...Option) *Component {
 		claims: map[string]forkResolutionClaim{},
 	}
 	c.apply(opts)
-	return c
-}
-
-// Shared returns the component bound to host. host must be comparable (the assistant's *Service is a pointer).
-func Shared(host Host, opts ...Option) *Component {
-	if existing, ok := sharedComponents.Load(host); ok {
-		c := existing.(*Component)
-		c.apply(opts)
-		return c
-	}
-	created, loaded := sharedComponents.LoadOrStore(host, New(host, opts...))
-	c := created.(*Component)
-	if loaded {
-		c.apply(opts)
-	}
 	return c
 }
 
