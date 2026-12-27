@@ -62,64 +62,175 @@ func transformMarkdownProseLines(s string, fn func(string) string) string {
 	return transformMarkdownLines(s, true, fn)
 }
 
-func transformMarkdownLines(s string, skipRefDefs bool, fn func(string) string) string {
-	lines := strings.Split(s, "\n")
-	var (
-		fenceChar      byte
-		fenceLen       int
-		fenceMaxClose  int
-		inList         bool
-		prevBlank      = true
-		inIndentedCode bool
-	)
-	for i, line := range lines {
-		if fenceChar != 0 {
-			if isClosingFenceAt(line, fenceChar, fenceLen, fenceMaxClose) {
-				fenceChar = 0
-				fenceLen = 0
-				fenceMaxClose = 0
-			}
-			prevBlank = false
-			continue
-		}
-		maxOpenIndent := 3
-		if inList {
-			maxOpenIndent = math.MaxInt
-		}
-		if ch, n, indentCols := openingFenceAt(line, maxOpenIndent); ch != 0 {
-			fenceChar = ch
-			fenceLen = n
-			if inList {
-				fenceMaxClose = indentCols + 3
-			} else {
-				fenceMaxClose = 3
-			}
-			inIndentedCode = false
-			prevBlank = false
-			continue
+type markdownBlockTracker struct {
+	fenceChar      byte
+	fenceLen       int
+	fenceMaxClose  int
+	fenceMinIndent int
+	listCols       []int // content columns of open containing list items, outermost first
+	prevBlank      bool
+	inIndentedCode bool
+}
+
+func newMarkdownBlockTracker() markdownBlockTracker {
+	return markdownBlockTracker{prevBlank: true}
+}
+
+// step advances CommonMark code-block and list-container state for line and reports whether line is a code-block line
+// (fence delimiter, fenced code body, or indented code body) that prose transforms must leave untouched.
+func (t *markdownBlockTracker) step(line string) bool {
+	if t.fenceChar != 0 {
+		if isClosingFenceAt(line, t.fenceChar, t.fenceLen, t.fenceMaxClose) {
+			t.fenceChar = 0
+			t.fenceLen = 0
+			t.fenceMaxClose = 0
+			t.fenceMinIndent = 0
+			t.prevBlank = false
+			return true
 		}
 		if strings.TrimSpace(line) == "" {
-			prevBlank = true
-			continue
+			t.prevBlank = true
+			return true
 		}
-		indent := leadingIndentColumns(line)
-		if inIndentedCode {
-			if indent >= 4 {
-				prevBlank = false
-				continue
+		if t.fenceMinIndent > 0 && leadingIndentColumns(line) < t.fenceMinIndent {
+			// A non-blank line outdented past the containing list item's content column ends that list item and
+			// closes any unclosed fenced code block inside it; fall through to process this line normally.
+			t.fenceChar = 0
+			t.fenceLen = 0
+			t.fenceMaxClose = 0
+			t.fenceMinIndent = 0
+		} else {
+			t.prevBlank = false
+			return true
+		}
+	}
+
+	if strings.TrimSpace(line) == "" {
+		t.prevBlank = true
+		return false
+	}
+
+	indent := leadingIndentColumns(line)
+	for len(t.listCols) > 0 && indent < t.listCols[len(t.listCols)-1] {
+		t.listCols = t.listCols[:len(t.listCols)-1]
+	}
+	inList := len(t.listCols) > 0
+
+	maxOpenIndent := 3
+	if inList {
+		maxOpenIndent = math.MaxInt
+	}
+	if ch, n, indentCols := openingFenceAt(line, maxOpenIndent); ch != 0 {
+		t.fenceChar = ch
+		t.fenceLen = n
+		if inList {
+			t.fenceMaxClose = indentCols + 3
+			t.fenceMinIndent = t.listCols[len(t.listCols)-1]
+		} else {
+			t.fenceMaxClose = 3
+			t.fenceMinIndent = 0
+		}
+		t.inIndentedCode = false
+		t.prevBlank = false
+		return true
+	}
+
+	if t.inIndentedCode {
+		if indent >= 4 {
+			t.prevBlank = false
+			return true
+		}
+		t.inIndentedCode = false
+	} else if indent >= 4 && t.prevBlank && !inList {
+		t.inIndentedCode = true
+		t.prevBlank = false
+		return true
+	}
+
+	if contentCol, ok := listItemContentCol(line); ok && (inList || indent <= 3) {
+		t.listCols = append(t.listCols, contentCol)
+	}
+	t.prevBlank = false
+	return false
+}
+
+// listItemContentCol returns the CommonMark content column for a bullet or ordered list item line.
+func listItemContentCol(line string) (int, bool) {
+	idx, markerCol := leadingIndentPos(line)
+	if idx >= len(line) {
+		return 0, false
+	}
+	var afterMarker, markerWidth int
+	switch line[idx] {
+	case '-', '*', '+':
+		if (line[idx] == '-' || line[idx] == '*') && isThematicBreak(line[idx:]) {
+			return 0, false
+		}
+		afterMarker = idx + 1
+		markerWidth = 1
+	default:
+		digits := 0
+		for idx+digits < len(line) && line[idx+digits] >= '0' && line[idx+digits] <= '9' && digits < 9 {
+			digits++
+		}
+		if digits == 0 || idx+digits >= len(line) || (line[idx+digits] != '.' && line[idx+digits] != ')') {
+			return 0, false
+		}
+		afterMarker = idx + digits + 1
+		markerWidth = digits + 1
+	}
+	markerEndCol := markerCol + markerWidth
+	if afterMarker >= len(line) || line[afterMarker] == '\r' {
+		return markerEndCol + 1, true
+	}
+	if line[afterMarker] != ' ' && line[afterMarker] != '\t' {
+		return 0, false
+	}
+	col := markerEndCol
+	pos := afterMarker
+	for pos < len(line) {
+		switch line[pos] {
+		case ' ':
+			col++
+			pos++
+		case '\t':
+			col += 4 - (col % 4)
+			pos++
+		default:
+			if line[pos] == '\r' || col-markerEndCol >= 5 {
+				return markerEndCol + 1, true
 			}
-			inIndentedCode = false
-		} else if indent >= 4 && prevBlank && !inList {
-			inIndentedCode = true
-			prevBlank = false
+			return col, true
+		}
+	}
+	return markerEndCol + 1, true
+}
+
+func isThematicBreak(rest string) bool {
+	if len(rest) == 0 {
+		return false
+	}
+	ch := rest[0]
+	count := 0
+	for i := 0; i < len(rest); i++ {
+		switch rest[i] {
+		case ch:
+			count++
+		case ' ', '\t', '\r':
+		default:
+			return false
+		}
+	}
+	return count >= 3
+}
+
+func transformMarkdownLines(s string, skipRefDefs bool, fn func(string) string) string {
+	lines := strings.Split(s, "\n")
+	tracker := newMarkdownBlockTracker()
+	for i, line := range lines {
+		if tracker.step(line) || strings.TrimSpace(line) == "" {
 			continue
 		}
-		if listItemRe.MatchString(line) {
-			inList = true
-		} else if indent == 0 {
-			inList = false
-		}
-		prevBlank = false
 		if skipRefDefs && isRefLinkDefLine(line) {
 			continue
 		}
