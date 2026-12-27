@@ -185,3 +185,27 @@ func TestHistoryScanBatches(t *testing.T) {
 		t.Fatalf("loaded 1100 historical tasks in %d batches, want at most 3", calls)
 	}
 }
+
+func TestHistoryHeaderScanAmortizesStageReads(t *testing.T) {
+	st := historyScanStore{ids: make([]string, 4101)}
+	for i := range st.ids {
+		st.ids[i] = fmt.Sprintf("task-%05d", i)
+	}
+	var w Window[int]
+	var sizes []int
+	var seen []string
+	w.Bind(st, new(sync.RWMutex), new(atomic.Uint64), map[string]*int{}, func(ctx context.Context, ids []string, transient bool) (map[string]*int, error) {
+		if !HeaderOnly(ctx) || !transient {
+			t.Fatal("header scan loaded persistent details")
+		}
+		seen = append(seen, ids...)
+		sizes = append(sizes, len(ids))
+		return nil, nil
+	}, nil)
+	if _, err := w.Missing(WithHeaderOnly(t.Context()), nil); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(seen, st.ids) || !slices.Equal(sizes, []int{2048, 2048, 5}) {
+		t.Fatalf("unexpected header scan: %v", sizes)
+	}
+}

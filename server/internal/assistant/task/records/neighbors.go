@@ -2,6 +2,7 @@ package records
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"sync"
@@ -173,18 +174,66 @@ func LatestWorker[A any](agents []A, facts func(A) (string, time.Time)) *A {
 	return latest
 }
 
-// LoadOnce serializes the initial snapshot without holding the book lock.
-func LoadOnce(ctx context.Context, mu *sync.Mutex, loaded func() bool, load func(context.Context) error) (bool, error) {
+// InventoryLoad serializes publication without holding the book lock during I/O.
+type InventoryLoad struct {
+	mu     sync.Mutex
+	active *attempt
+}
+
+type attempt struct {
+	done chan struct{}
+	err  error
+}
+
+type optionalInventoryKey struct{}
+
+// OptionalInventory allows read-only enrichment to yield to a concurrent cold
+// load. Never use it for visibility checks or mutations.
+func OptionalInventory(ctx context.Context) context.Context {
+	return context.WithValue(ctx, optionalInventoryKey{}, true)
+}
+
+var ErrInventoryBusy = errors.New("inventory is loading")
+
+// LoadOnce shares one result, including a database failure, with all callers
+// waiting on that attempt. Only the publisher runs post-load recovery. A fresh
+// caller can retry, and a canceled waiter never starts another inventory scan.
+func LoadOnce(ctx context.Context, g *InventoryLoad, loaded func() bool, load func(context.Context) error) (bool, error) {
 	if loaded() {
 		return false, nil
 	}
-	mu.Lock()
-	defer mu.Unlock()
+	g.mu.Lock()
+	if a := g.active; a != nil {
+		g.mu.Unlock()
+		if ctx.Value(optionalInventoryKey{}) == true {
+			return false, ErrInventoryBusy
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-a.done:
+			return false, a.err
+		}
+	}
 	if loaded() {
+		g.mu.Unlock()
 		return false, nil
 	}
-	err := load(ctx)
-	return loaded(), err
+	if err := ctx.Err(); err != nil {
+		g.mu.Unlock()
+		return false, err
+	}
+	a := &attempt{done: make(chan struct{}), err: context.Canceled}
+	g.active = a
+	g.mu.Unlock()
+	defer func() {
+		g.mu.Lock()
+		g.active = nil
+		close(a.done)
+		g.mu.Unlock()
+	}()
+	a.err = load(ctx)
+	return loaded(), a.err
 }
 
 func LinkRows[L, B any](links []db.TaskBriefTodoRow, history *BriefHistory[B], hot map[string]*B, convert func(db.TaskBriefTodoRow) L) map[string]L {

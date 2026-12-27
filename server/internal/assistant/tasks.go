@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/planproposal"
+	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/traytell"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -1644,13 +1645,20 @@ func (s *Service) taskRoutes() {
 			}
 			items, plans, shown = s.extensionFeed(r.Context(), items, plans)
 		}
+		// Owner feed events remain readable while another request loads cards.
+		cardCtx := ctx
+		if fullRole(r) {
+			cardCtx = records.OptionalInventory(ctx)
+		}
+		var cardErr error
 		if len(plans) > 0 {
-			// Older plans can still carry the error of a to-do closed since.
-			// Load the live to-dos before projecting those plans for clients.
-			_ = s.ensureTodosLoaded(r.Context())
+			cardErr = s.ensureTodosLoaded(cardCtx)
 		}
 		for id, p := range plans {
-			plans[id] = s.planWithSpace(r.Context(), s.planWithSuggestion(r.Context(), p, s.requestLang(r)))
+			if cardErr == nil {
+				p = s.planWithSuggestion(ctx, p, s.requestLang(r))
+			}
+			plans[id] = s.planPresentation(ctx, p, cardErr == nil)
 		}
 		// Extension visibility checks both the stored snapshot and the current plan.
 		// Refresh or omit the embedded snapshot only once the item has passed that check.
@@ -1667,8 +1675,11 @@ func (s *Service) taskRoutes() {
 		if items == nil {
 			items = []FeedItem{}
 		}
-		cards, cardErr := s.taskCards(ctx, items, plans, tail.TodoIDs()...)
-		if cardErr != nil {
+		var cards []TaskCard
+		if cardErr == nil {
+			cards, cardErr = s.taskCards(cardCtx, items, plans, tail.TodoIDs()...)
+		}
+		if cardErr != nil && !errors.Is(cardErr, records.ErrInventoryBusy) {
 			s.logf("feed: task card projection: %v", cardErr)
 		}
 		if shown != nil && cards != nil {

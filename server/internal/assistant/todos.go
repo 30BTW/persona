@@ -310,7 +310,7 @@ func (s *Service) todoDB() todoStore {
 
 // todoBook is the todos as the assistant has them: loaded from the store once, then kept as it writes them.
 type todoBook struct {
-	loading sync.Mutex
+	loading records.InventoryLoad
 	window  records.Window[Todo]
 	history *records.TodoHistory[Supervision]
 	mu      sync.RWMutex
