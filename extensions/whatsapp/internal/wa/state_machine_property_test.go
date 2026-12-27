@@ -21,24 +21,28 @@ import (
 // protocol under seeded sequential and concurrent workloads with anti-vacuity gates.
 func TestInboxReplySingleflightProperty(t *testing.T) {
 	var (
-		distinctOverlaps   atomic.Int64
-		coalescedWaiters   atomic.Int64
-		mismatchErrors     atomic.Int64
-		cancelledWaiters   atomic.Int64
-		failedRetrySuccess atomic.Int64
-		panicRecoveries    atomic.Int64
-		accountCacheClears atomic.Int64
+		distinctOverlaps    atomic.Int64
+		coalescedWaiters    atomic.Int64
+		mismatchErrors      atomic.Int64
+		cancelledWaiters    atomic.Int64
+		failedRetrySuccess  atomic.Int64
+		panicRecoveries     atomic.Int64
+		accountCacheClears  atomic.Int64
+		crossGenSamePayload atomic.Int64
+		crossGenDiffPayload atomic.Int64
+		crossGenOldErrors   atomic.Int64
+		crossGenOldPanics   atomic.Int64
 	)
 
 	const numSeeds = 5
-	const roundsPerSeed = 10
+	const roundsPerSeed = 18
 
 	for seed := uint64(1); seed <= numSeeds; seed++ {
 		rng := rand.New(rand.NewPCG(seed, seed^0xa5a5a5a5a5a5a5a5))
 		conn, be, _, _ := setupSeededConn(t, DefaultConfig())
 
 		for round := range roundsPerSeed {
-			mode := rng.IntN(5)
+			mode := rng.IntN(6)
 			cidA := fmt.Sprintf("s%d-r%d-a", seed, round)
 			cidB := fmt.Sprintf("s%d-r%d-b", seed, round)
 
@@ -243,6 +247,152 @@ func TestInboxReplySingleflightProperty(t *testing.T) {
 					t.Fatalf("reply after clearSessionCaches failed: %v", err)
 				}
 				accountCacheClears.Add(1)
+
+			case 5:
+				// In-flight reply across account generation switch: old SendText stays blocked while
+				// clearSessionCaches advances replyGen; new generation sends with the same ClientID
+				// (same or different payload), and old completion (success/error/panic) must neither
+				// coalesce with, reject, delete, nor pollute the new generation.
+				samePayload := rng.IntN(2) == 0
+				oldOutcome := rng.IntN(3) // 0=success, 1=error, 2=panic
+				oldEntered := make(chan struct{})
+				oldRelease := make(chan struct{})
+				newEntered := make(chan struct{})
+				newRelease := make(chan struct{})
+				waiterQueued := make(chan struct{}, 1)
+				var calls atomic.Int32
+				be.mu.Lock()
+				be.onSendTextWith = func(_, _, _ string, _ *Message) (SendReceipt, error) {
+					n := calls.Add(1)
+					if n == 1 {
+						close(oldEntered)
+						<-oldRelease
+						switch oldOutcome {
+						case 1:
+							return SendReceipt{}, errors.New("old gen transport failed")
+						case 2:
+							panic("old gen send panic")
+						default:
+							return SendReceipt{ID: "OLD-" + cidA, At: conn.now()}, nil
+						}
+					}
+					if n == 2 {
+						close(newEntered)
+						<-newRelease
+						return SendReceipt{ID: "NEW-" + cidA, At: conn.now()}, nil
+					}
+					return SendReceipt{ID: "EXTRA-" + cidA, At: conn.now()}, nil
+				}
+				be.mu.Unlock()
+				conn.replyMu.Lock()
+				conn.onReplyWait = func() { waiterQueued <- struct{}{} }
+				conn.replyMu.Unlock()
+
+				oldBody := "gen-old-" + cidA
+				newBody := oldBody
+				if !samePayload {
+					newBody = "gen-new-" + cidA
+				}
+				oldReq := connector.InboxReply{Thread: "12025550101@s.whatsapp.net", Text: oldBody, ClientID: cidA}
+				newReq := connector.InboxReply{Thread: "12025550101@s.whatsapp.net", Text: newBody, ClientID: cidA}
+
+				oldDone := make(chan error, 1)
+				go func() {
+					defer func() {
+						if r := recover(); r != nil {
+							oldDone <- errReplyAborted
+						}
+					}()
+					oldDone <- conn.Reply(context.Background(), oldReq)
+				}()
+				<-oldEntered
+
+				conn.clearSessionCaches()
+
+				newLeaderErr := make(chan error, 1)
+				go func() { newLeaderErr <- conn.Reply(context.Background(), newReq) }()
+
+				select {
+				case <-newEntered:
+				case err := <-newLeaderErr:
+					close(oldRelease)
+					<-oldDone
+					conn.replyMu.Lock()
+					conn.onReplyWait = nil
+					conn.replyMu.Unlock()
+					t.Fatalf("seed=%d round=%d samePayload=%v: new generation Reply failed before sending: %v", seed, round, samePayload, err)
+				case <-time.After(2 * time.Second):
+					close(oldRelease)
+					close(newRelease)
+					<-oldDone
+					conn.replyMu.Lock()
+					conn.onReplyWait = nil
+					conn.replyMu.Unlock()
+					t.Fatalf("seed=%d round=%d samePayload=%v: new generation Reply coalesced onto old in-flight call", seed, round, samePayload)
+				}
+
+				// Finish old generation while new generation is still in flight.
+				close(oldRelease)
+				gotOldErr := <-oldDone
+				switch oldOutcome {
+				case 0:
+					if gotOldErr != nil {
+						close(newRelease)
+						t.Fatalf("old success returned unexpected err: %v", gotOldErr)
+					}
+				case 1:
+					if gotOldErr == nil {
+						close(newRelease)
+						t.Fatal("old error returned nil")
+					}
+					crossGenOldErrors.Add(1)
+				case 2:
+					if !errors.Is(gotOldErr, errReplyAborted) {
+						close(newRelease)
+						t.Fatalf("old panic returned %v, want errReplyAborted", gotOldErr)
+					}
+					crossGenOldPanics.Add(1)
+				}
+
+				// New-generation duplicate waiter must still coalesce onto newLeader.
+				newWaiterErr := make(chan error, 1)
+				go func() { newWaiterErr <- conn.Reply(context.Background(), newReq) }()
+				select {
+				case <-waiterQueued:
+				case <-time.After(2 * time.Second):
+					close(newRelease)
+					t.Fatalf("seed=%d round=%d: new-generation waiter did not coalesce after old cleanup", seed, round)
+				}
+
+				close(newRelease)
+				if err := <-newLeaderErr; err != nil {
+					t.Fatalf("new leader Reply: %v", err)
+				}
+				if err := <-newWaiterErr; err != nil {
+					t.Fatalf("new waiter Reply: %v", err)
+				}
+				conn.replyMu.Lock()
+				conn.onReplyWait = nil
+				conn.replyMu.Unlock()
+
+				if calls.Load() != 2 {
+					t.Fatalf("seed=%d round=%d: cross-gen calls = %d, want 2", seed, round, calls.Load())
+				}
+				// Verify new generation cache holds newReq (not polluted by oldReq).
+				if err := conn.Reply(context.Background(), newReq); err != nil {
+					t.Fatalf("seed=%d round=%d: post-switch dedup retry failed: %v", seed, round, err)
+				}
+				if calls.Load() != 2 {
+					t.Fatalf("seed=%d round=%d: post-switch dedup retry sent again (calls=%d)", seed, round, calls.Load())
+				}
+				if samePayload {
+					crossGenSamePayload.Add(1)
+				} else {
+					if err := conn.Reply(context.Background(), oldReq); !errors.Is(err, errReplyClientMismatch) {
+						t.Fatalf("seed=%d round=%d: old payload after new completion got %v, want mismatch", seed, round, err)
+					}
+					crossGenDiffPayload.Add(1)
+				}
 			}
 
 			conn.replyMu.Lock()
@@ -282,10 +432,12 @@ func TestInboxReplySingleflightProperty(t *testing.T) {
 
 	if distinctOverlaps.Load() < 3 || coalescedWaiters.Load() < 3 || mismatchErrors.Load() < 3 ||
 		cancelledWaiters.Load() < 3 || failedRetrySuccess.Load() < 3 || panicRecoveries.Load() < 3 ||
-		accountCacheClears.Load() < 3 {
-		t.Fatalf("anti-vacuity failure: distinct=%d coalesced=%d mismatch=%d cancelled=%d failedRetry=%d panic=%d clear=%d",
+		accountCacheClears.Load() < 3 || crossGenSamePayload.Load() < 2 || crossGenDiffPayload.Load() < 2 ||
+		crossGenOldErrors.Load() < 2 || crossGenOldPanics.Load() < 2 {
+		t.Fatalf("anti-vacuity failure: distinct=%d coalesced=%d mismatch=%d cancelled=%d failedRetry=%d panic=%d clear=%d crossGenSame=%d crossGenDiff=%d crossGenOldErr=%d crossGenOldPanic=%d",
 			distinctOverlaps.Load(), coalescedWaiters.Load(), mismatchErrors.Load(),
-			cancelledWaiters.Load(), failedRetrySuccess.Load(), panicRecoveries.Load(), accountCacheClears.Load())
+			cancelledWaiters.Load(), failedRetrySuccess.Load(), panicRecoveries.Load(), accountCacheClears.Load(),
+			crossGenSamePayload.Load(), crossGenDiffPayload.Load(), crossGenOldErrors.Load(), crossGenOldPanics.Load())
 	}
 }
 

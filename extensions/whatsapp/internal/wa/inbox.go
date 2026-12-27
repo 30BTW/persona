@@ -176,6 +176,7 @@ func (c *Conn) Reply(ctx context.Context, r connector.InboxReply) error {
 	lastID := strings.TrimSpace(r.Last)
 	fp := chatJID + "\x00" + lastID + "\x00" + text
 	var cur *inflightReply
+	var startGen uint64
 	if clientID != "" {
 		c.replyMu.Lock()
 		c.pruneReplyCacheLocked()
@@ -188,7 +189,7 @@ func (c *Conn) Reply(ctx context.Context, r connector.InboxReply) error {
 			c.replyMu.Unlock()
 			return nil
 		}
-		if prev, running := c.replyRunning[clientID]; running {
+		if prev, running := c.replyRunning[clientID]; running && prev.gen == c.replyGen {
 			if prev.fingerprint != fp {
 				c.replyMu.Unlock()
 				return errReplyClientMismatch
@@ -215,15 +216,21 @@ func (c *Conn) Reply(ctx context.Context, r connector.InboxReply) error {
 		if c.replyRunning == nil {
 			c.replyRunning = map[string]*inflightReply{}
 		}
+		startGen = c.replyGen
 		cur = &inflightReply{
 			done:        make(chan struct{}),
 			fingerprint: fp,
-			gen:         c.replyGen,
+			gen:         startGen,
 		}
 		c.replyRunning[clientID] = cur
 		c.replyMu.Unlock()
-	} else if err := ctx.Err(); err != nil {
-		return err
+	} else {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		c.replyMu.Lock()
+		startGen = c.replyGen
+		c.replyMu.Unlock()
 	}
 
 	completed := false
@@ -232,7 +239,7 @@ func (c *Conn) Reply(ctx context.Context, r connector.InboxReply) error {
 			c.replyMu.Lock()
 			cur.panicked = true
 			cur.err = errReplyAborted
-			if c.replyRunning[clientID] == cur {
+			if c.replyGen == cur.gen && c.replyRunning[clientID] == cur {
 				delete(c.replyRunning, clientID)
 			}
 			close(cur.done)
@@ -255,7 +262,7 @@ func (c *Conn) Reply(ctx context.Context, r connector.InboxReply) error {
 		if cur != nil {
 			c.replyMu.Lock()
 			cur.err = scrubbed
-			if c.replyRunning[clientID] == cur {
+			if c.replyGen == cur.gen && c.replyRunning[clientID] == cur {
 				delete(c.replyRunning, clientID)
 			}
 			close(cur.done)
@@ -265,20 +272,24 @@ func (c *Conn) Reply(ctx context.Context, r connector.InboxReply) error {
 	}
 
 	completed = true
+	c.replyMu.Lock()
+	sameGen := c.replyGen == startGen
 	if cur != nil {
-		c.replyMu.Lock()
-		if c.replyRunning[clientID] == cur {
+		if sameGen && c.replyRunning[clientID] == cur {
 			delete(c.replyRunning, clientID)
 		}
-		if c.replyGen == cur.gen {
+		if sameGen {
 			c.recordReplyDoneLocked(clientID, fp, c.now())
 		}
 		close(cur.done)
-		c.replyMu.Unlock()
 	}
+	c.replyMu.Unlock()
 
-	// Record the sent reply locally and clear unread/mention counters immediately.
-	c.recordSentMessage(chatJID, receipt, text, quote)
+	// Record the sent reply locally and clear unread/mention counters immediately
+	// unless the session logged out or switched accounts while SendText was in flight.
+	if sameGen {
+		c.recordSentMessage(chatJID, receipt, text, quote)
+	}
 	return nil
 }
 

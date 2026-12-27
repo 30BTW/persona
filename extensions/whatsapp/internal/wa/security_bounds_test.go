@@ -229,6 +229,312 @@ func TestInboxReplySingleflightAndPayloadMismatch(t *testing.T) {
 	}
 }
 
+func TestInboxReplyInFlightScopedToAccountGeneration(t *testing.T) {
+	ctx := context.Background()
+	chat := "12025550101@s.whatsapp.net"
+
+	t.Run("same_payload_after_account_switch_sends_on_new_account_without_old_pollution", func(t *testing.T) {
+		conn, be, st, _ := setupSeededConn(t, DefaultConfig())
+		oldEntered := make(chan struct{})
+		oldRelease := make(chan struct{})
+		newEntered := make(chan struct{})
+		var sendCalls atomic.Int32
+		be.mu.Lock()
+		be.onSendTextWith = func(_, _, _ string, _ *Message) (SendReceipt, error) {
+			n := sendCalls.Add(1)
+			if n == 1 {
+				close(oldEntered)
+				<-oldRelease
+				return SendReceipt{ID: "R_OLD_ACCT", At: conn.now()}, nil
+			}
+			if n == 2 {
+				close(newEntered)
+				return SendReceipt{ID: "R_NEW_ACCT", At: conn.now()}, nil
+			}
+			return SendReceipt{ID: "R_EXTRA", At: conn.now()}, nil
+		}
+		be.mu.Unlock()
+
+		req := connector.InboxReply{Thread: chat, Text: "same-payload", ClientID: "cid-gen-same"}
+		oldErr := make(chan error, 1)
+		go func() { oldErr <- conn.Reply(ctx, req) }()
+		<-oldEntered
+
+		// Switch account while old SendText is blocked in flight.
+		conn.switchAccount("12025550288@s.whatsapp.net", "")
+		conn.mu.Lock()
+		conn.selfJID = "12025550288@s.whatsapp.net"
+		conn.mu.Unlock()
+
+		newErr := make(chan error, 1)
+		go func() { newErr <- conn.Reply(ctx, req) }()
+
+		select {
+		case <-newEntered:
+		case <-time.After(2 * time.Second):
+			close(oldRelease)
+			<-oldErr
+			t.Fatal("new generation same-payload Reply coalesced onto old account in-flight SendText instead of sending")
+		}
+		if err := <-newErr; err != nil {
+			close(oldRelease)
+			<-oldErr
+			t.Fatalf("new generation Reply: %v", err)
+		}
+
+		// Now let the old account's blocked SendText finish.
+		close(oldRelease)
+		if err := <-oldErr; err != nil {
+			t.Fatalf("old generation Reply: %v", err)
+		}
+		if got := sendCalls.Load(); got != 2 {
+			t.Fatalf("sendCalls = %d, want 2", got)
+		}
+
+		// Old generation completion must not write into the new account's store.
+		if _, ok, err := st.GetMessage(chat, "R_OLD_ACCT"); err != nil || ok {
+			t.Fatalf("old generation reply polluted new account store: ok=%v err=%v", ok, err)
+		}
+		if _, ok, err := st.GetMessage(chat, "R_NEW_ACCT"); err != nil || !ok {
+			t.Fatalf("new generation reply missing from store: ok=%v err=%v", ok, err)
+		}
+		// New generation cache must still deduplicate identical retry and reject conflicting text.
+		if err := conn.Reply(ctx, req); err != nil {
+			t.Fatalf("new generation dedup retry: %v", err)
+		}
+		if got := sendCalls.Load(); got != 2 {
+			t.Fatalf("new generation dedup retry triggered extra send: sendCalls=%d", got)
+		}
+		conflict := connector.InboxReply{Thread: chat, Text: "other-payload", ClientID: "cid-gen-same"}
+		if err := conn.Reply(ctx, conflict); !errors.Is(err, errReplyClientMismatch) {
+			t.Fatalf("new generation conflicting retry = %v, want errReplyClientMismatch", err)
+		}
+	})
+
+	t.Run("different_payload_after_clear_has_no_mismatch_and_old_cleanup_preserves_new_flight", func(t *testing.T) {
+		conn, be, _, _ := setupSeededConn(t, DefaultConfig())
+		oldEntered := make(chan struct{})
+		oldRelease := make(chan struct{})
+		newEntered := make(chan struct{})
+		newRelease := make(chan struct{})
+		waiterQueued := make(chan struct{}, 2)
+		var sendCalls atomic.Int32
+		be.mu.Lock()
+		be.onSendTextWith = func(_, _, text string, _ *Message) (SendReceipt, error) {
+			n := sendCalls.Add(1)
+			if n == 1 {
+				close(oldEntered)
+				<-oldRelease
+				return SendReceipt{}, errors.New("old account disconnected")
+			}
+			if n == 2 {
+				close(newEntered)
+				<-newRelease
+				return SendReceipt{ID: "R_NEW_DIFF_" + text, At: conn.now()}, nil
+			}
+			return SendReceipt{ID: "R_UNEXPECTED", At: conn.now()}, nil
+		}
+		be.mu.Unlock()
+		conn.replyMu.Lock()
+		conn.onReplyWait = func() { waiterQueued <- struct{}{} }
+		conn.replyMu.Unlock()
+		defer func() {
+			conn.replyMu.Lock()
+			conn.onReplyWait = nil
+			conn.replyMu.Unlock()
+		}()
+
+		oldReq := connector.InboxReply{Thread: chat, Text: "old-body", ClientID: "cid-gen-diff"}
+		newReq := connector.InboxReply{Thread: chat, Text: "new-body", ClientID: "cid-gen-diff"}
+
+		oldLeaderErr := make(chan error, 1)
+		go func() { oldLeaderErr <- conn.Reply(ctx, oldReq) }()
+		<-oldEntered
+
+		// Waiter joins old generation before clearSessionCaches.
+		oldWaiterErr := make(chan error, 1)
+		go func() { oldWaiterErr <- conn.Reply(ctx, oldReq) }()
+		<-waiterQueued
+
+		conn.clearSessionCaches()
+
+		// Different payload on same ClientID in new generation must NOT fail with mismatch.
+		newLeaderErr := make(chan error, 1)
+		go func() { newLeaderErr <- conn.Reply(ctx, newReq) }()
+		select {
+		case <-newEntered:
+		case err := <-newLeaderErr:
+			close(oldRelease)
+			<-oldLeaderErr
+			<-oldWaiterErr
+			t.Fatalf("new generation different-payload Reply failed instead of sending: %v", err)
+		case <-time.After(2 * time.Second):
+			close(oldRelease)
+			close(newRelease)
+			<-oldLeaderErr
+			<-oldWaiterErr
+			t.Fatal("new generation different-payload Reply stalled")
+		}
+
+		// Complete old generation (error) while new generation is still in flight.
+		close(oldRelease)
+		if err := <-oldLeaderErr; err == nil {
+			close(newRelease)
+			t.Fatal("expected old leader error")
+		}
+		if err := <-oldWaiterErr; err == nil {
+			close(newRelease)
+			t.Fatal("expected old waiter error")
+		}
+
+		// A new-generation waiter must still coalesce onto newLeader (proving old cleanup did not delete new entry).
+		newWaiterErr := make(chan error, 1)
+		go func() { newWaiterErr <- conn.Reply(ctx, newReq) }()
+		select {
+		case <-waiterQueued:
+		case <-time.After(2 * time.Second):
+			close(newRelease)
+			t.Fatal("new-generation waiter did not coalesce onto active new-generation flight")
+		}
+
+		close(newRelease)
+		if err := <-newLeaderErr; err != nil {
+			t.Fatalf("new leader Reply: %v", err)
+		}
+		if err := <-newWaiterErr; err != nil {
+			t.Fatalf("new waiter Reply: %v", err)
+		}
+		if got := sendCalls.Load(); got != 2 {
+			t.Fatalf("sendCalls = %d, want 2", got)
+		}
+		if err := conn.Reply(ctx, oldReq); !errors.Is(err, errReplyClientMismatch) {
+			t.Fatalf("reusing cid with old payload in new generation = %v, want errReplyClientMismatch", err)
+		}
+	})
+
+	t.Run("old_completion_before_new_send_does_not_populate_new_cache", func(t *testing.T) {
+		conn, be, _, _ := setupSeededConn(t, DefaultConfig())
+		oldEntered := make(chan struct{})
+		oldRelease := make(chan struct{})
+		var sendCalls atomic.Int32
+		be.mu.Lock()
+		be.onSendTextWith = func(_, _, _ string, _ *Message) (SendReceipt, error) {
+			if sendCalls.Add(1) == 1 {
+				close(oldEntered)
+				<-oldRelease
+			}
+			return SendReceipt{ID: "R_LATE", At: conn.now()}, nil
+		}
+		be.mu.Unlock()
+
+		req := connector.InboxReply{Thread: chat, Text: "late-body", ClientID: "cid-gen-late"}
+		oldErr := make(chan error, 1)
+		go func() { oldErr <- conn.Reply(ctx, req) }()
+		<-oldEntered
+
+		conn.clearSessionCaches()
+		close(oldRelease)
+		if err := <-oldErr; err != nil {
+			t.Fatalf("old Reply: %v", err)
+		}
+
+		if err := conn.Reply(ctx, req); err != nil {
+			t.Fatalf("new generation Reply: %v", err)
+		}
+		if got := sendCalls.Load(); got != 2 {
+			t.Fatalf("old completion populated new cache: sendCalls = %d, want 2", got)
+		}
+	})
+
+	t.Run("old_inflight_panic_after_clear_does_not_corrupt_new_flight", func(t *testing.T) {
+		conn, be, _, _ := setupSeededConn(t, DefaultConfig())
+		oldEntered := make(chan struct{})
+		oldRelease := make(chan struct{})
+		newEntered := make(chan struct{})
+		newRelease := make(chan struct{})
+		waiterQueued := make(chan struct{}, 1)
+		var sendCalls atomic.Int32
+		be.mu.Lock()
+		be.onSendTextWith = func(_, _, _ string, _ *Message) (SendReceipt, error) {
+			if sendCalls.Add(1) == 1 {
+				close(oldEntered)
+				<-oldRelease
+				panic("old gen send panic")
+			}
+			close(newEntered)
+			<-newRelease
+			return SendReceipt{ID: "R_NEW_OK", At: conn.now()}, nil
+		}
+		be.mu.Unlock()
+		conn.replyMu.Lock()
+		conn.onReplyWait = func() { waiterQueued <- struct{}{} }
+		conn.replyMu.Unlock()
+		defer func() {
+			conn.replyMu.Lock()
+			conn.onReplyWait = nil
+			conn.replyMu.Unlock()
+		}()
+
+		oldReq := connector.InboxReply{Thread: chat, Text: "old-panic", ClientID: "cid-gen-panic"}
+		newReq := connector.InboxReply{Thread: chat, Text: "new-ok", ClientID: "cid-gen-panic"}
+
+		oldDone := make(chan struct{})
+		go func() {
+			defer close(oldDone)
+			defer func() { _ = recover() }()
+			_ = conn.Reply(ctx, oldReq)
+		}()
+		<-oldEntered
+
+		conn.clearSessionCaches()
+
+		newLeaderErr := make(chan error, 1)
+		go func() { newLeaderErr <- conn.Reply(ctx, newReq) }()
+		select {
+		case <-newEntered:
+		case err := <-newLeaderErr:
+			close(oldRelease)
+			<-oldDone
+			t.Fatalf("new generation Reply failed before entering SendText: %v", err)
+		case <-time.After(2 * time.Second):
+			close(oldRelease)
+			close(newRelease)
+			<-oldDone
+			t.Fatal("new generation Reply stalled")
+		}
+
+		// Panic in old generation while new generation is in flight must not clear new entry.
+		close(oldRelease)
+		<-oldDone
+
+		newWaiterErr := make(chan error, 1)
+		go func() { newWaiterErr <- conn.Reply(ctx, newReq) }()
+		select {
+		case <-waiterQueued:
+		case <-time.After(2 * time.Second):
+			close(newRelease)
+			t.Fatal("new-generation waiter did not coalesce after old-generation panic")
+		}
+
+		close(newRelease)
+		if err := <-newLeaderErr; err != nil {
+			t.Fatalf("new leader Reply: %v", err)
+		}
+		if err := <-newWaiterErr; err != nil {
+			t.Fatalf("new waiter Reply: %v", err)
+		}
+		if got := sendCalls.Load(); got != 2 {
+			t.Fatalf("sendCalls = %d, want 2", got)
+		}
+		conn.replyMu.Lock()
+		leaked := len(conn.replyRunning)
+		conn.replyMu.Unlock()
+		if leaked != 0 {
+			t.Fatalf("leaked %d in-flight replies", leaked)
+		}
+	})
+}
+
 // Repro Defect 3A: Store methods called after Close must return an error instead of nil-deref panicking;
 // OpenStore must reject symlinked dataDir or DB files.
 func TestStoreClosedSafetyAndSymlinkRejection(t *testing.T) {

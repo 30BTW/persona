@@ -251,6 +251,7 @@ func (c *Conn) clearSessionCaches() {
 
 	c.replyMu.Lock()
 	c.replyGen++
+	c.replyRunning = map[string]*inflightReply{}
 	c.sentReply = map[string]completedReply{}
 	c.replyOrder = nil
 	c.replyMu.Unlock()
