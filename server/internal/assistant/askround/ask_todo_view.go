@@ -95,7 +95,7 @@ func TodoListLifecycleNote(id, state string) string {
 }
 
 // AskTodoGetText renders the ask metadata lines of todo_get for a question to-do.
-func AskTodoGetText(a AskTodo, found bool, row overviewdigest.LifecycleSignals, loc *time.Location, layout string) string {
+func AskTodoGetText(a AskTodo, found bool, row overviewdigest.LifecycleSignals, loc *time.Location, layout string, done, reopened *time.Time, now time.Time) string {
 	var b strings.Builder
 	if found {
 		fmt.Fprintf(&b, "ask conversation: %s (machine %s), asked %s\n", a.SessionID, a.MachineID, a.AskedAt.In(loc).Format(layout))
@@ -114,6 +114,9 @@ func AskTodoGetText(a AskTodo, found bool, row overviewdigest.LifecycleSignals, 
 	}
 	if expiresAt := overviewdigest.TimeValue(row.ExpiresAt()); !expiresAt.IsZero() {
 		fmt.Fprintf(&b, "expires_at: %s\n", expiresAt.In(loc).Format(layout))
+	}
+	if found {
+		b.WriteString(a.sourceVerdict(row, done, reopened, now))
 	}
 	return b.String()
 }

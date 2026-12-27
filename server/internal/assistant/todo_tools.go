@@ -161,7 +161,7 @@ func (s *Service) toolTodoListFor(ctx context.Context, self string, args json.Ra
 		return "No to-dos match.", nil
 	}
 	var b strings.Builder
-	lifecycle := askround.OpenLifecycle(ctx, s)
+	lifecycle := askround.ToolLifecycle(ctx, s, &s.askTodos)
 	fmt.Fprintf(&b, "%d to-do(s), times in %s:\n", len(list), loc)
 	for i, t := range list {
 		if i == a.Limit {
@@ -169,7 +169,7 @@ func (s *Service) toolTodoListFor(ctx context.Context, self string, args json.Ra
 			break
 		}
 		b.WriteString("- " + todoLine(t, now, loc) + "\n")
-		b.WriteString(askround.TodoListLifecycleNote(t.ID, lifecycle[t.ID].State()))
+		b.WriteString(lifecycle.ListNote(t.ID, t.DoneAt, t.ReopenedAt, now))
 		if n := oneLine(t.Notes); n != "" {
 			b.WriteString("  notes: " + clip(n, 160) + "\n")
 		}
@@ -211,7 +211,7 @@ func (s *Service) toolTodoGet(ctx context.Context, machine, self string, args js
 	fmt.Fprintf(&b, "created %s, updated %s\n", t.CreatedAt.In(loc).Format(toolTimeLayout), t.UpdatedAt.In(loc).Format(toolTimeLayout))
 	if isAskTodo(t.ID) {
 		a, ok := s.askTodoOf(ctx, t.ID)
-		b.WriteString(askround.AskTodoGetText(a, ok, askround.OpenLifecycle(ctx, s)[t.ID], loc, toolTimeLayout))
+		b.WriteString(askround.AskTodoGetText(a, ok, askround.OpenLifecycle(ctx, s)[t.ID], loc, toolTimeLayout, t.DoneAt, t.ReopenedAt, now))
 		b.WriteString(a.CheckNote(machine, self, isOutwardReader(ctx)))
 	}
 	if t.Audience != "" {
