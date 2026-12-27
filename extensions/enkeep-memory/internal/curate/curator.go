@@ -159,6 +159,9 @@ type Curator struct {
 	// dailyCommitting mirrors DailyCheckpointMeta.Committing in memory for lock-free drain status polling.
 	dailyCommitting atomic.Bool
 	claimsReread    *claimsRereadPass
+	// Per-run watermark for Curator.batch: live digested count when the last all-400 batch was skipped.
+	all400Run      *store.Run
+	all400LastLive int
 	// bodyStateSkipMu tracks units skipped by KB completeness envelope (Contract 1)
 	// so terminal skip states are recorded without writing Done and clear automatically
 	// once the body arrives (body_state becomes complete/truncated or body_bytes > 0).
