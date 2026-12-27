@@ -485,11 +485,15 @@ export function GitStorageSection({
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <span className="truncate text-meta font-medium text-ink">{title}</span>
 
-                {item.resource_kind === "managed_worktree" &&
+                {(item.resource_kind === "managed_worktree" || item.resource_kind === "owned_worktree") &&
                   item.repo_id &&
                   item.repo_id !== title && (
                     <Pill>{item.repo_id}</Pill>
                   )}
+
+                {item.resource_kind === "owned_worktree" && (
+                  <Pill>{t("machines-storage.git_kind_owned_worktree")}</Pill>
+                )}
 
                 {item.resource_kind === "empty_workspace" && (
                   <Pill>{t("machines-storage.git_kind_empty_workspace")}</Pill>

@@ -26,6 +26,7 @@ type storageMirrors interface {
 type storagePreview struct {
 	Target          repositorywire.StorageTarget
 	Machine         string
+	Path            string
 	Expires         time.Time
 	EstimatedBytes  int64
 	SizePartial     bool
@@ -67,6 +68,7 @@ func (key storagePreviewKey) verify(selection proto.StorageReclaimSelection, mac
 func (c Component) registerStorageRoutes(handle func(string, http.HandlerFunc), mirrors storageMirrors) {
 	var key storagePreviewKey
 	rand.Read(key[:])
+	var summaryCache reclaimSummaryCache
 	full := func(handler http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if !requestrole.Full(r) {
@@ -104,6 +106,21 @@ func (c Component) registerStorageRoutes(handle func(string, http.HandlerFunc), 
 			}
 			previews = append(previews, p)
 		}
+		summaryCache.invalidate()
 		apierr.WriteJSON(w, c.executeStorage(r.Context(), mirrors, machine, previews))
+	}))
+	handle(assistantwire.RouteWorkspaceReclaimSummary, full(func(w http.ResponseWriter, r *http.Request) {
+		writeWorkspaceReclaimSummary(w, r, c, mirrors, &summaryCache)
+	}))
+	handle(assistantwire.RouteWorkspaceReclaimRun, full(func(w http.ResponseWriter, r *http.Request) {
+		req, ok := decodeWorkspaceReclaimRun(http.MaxBytesReader(w, r.Body, 4<<10))
+		if !ok {
+			apierr.WriteCode(w, http.StatusBadRequest, "invalid_reclaim_request", errors.New(http.StatusText(http.StatusBadRequest)))
+			return
+		}
+		if req.Confirm {
+			summaryCache.invalidate()
+		}
+		apierr.WriteJSON(w, c.RunSafeWorktreeReclaim(r.Context(), mirrors, &key, req.DryRun))
 	}))
 }

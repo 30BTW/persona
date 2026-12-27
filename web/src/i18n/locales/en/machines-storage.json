@@ -97,6 +97,7 @@
   "git_mirror_synced": "Synced {time}",
   "git_mirror_never_synced": "Never synced",
   "git_kind_managed_worktree": "Managed worktree",
+  "git_kind_owned_worktree": "Agent worktree",
   "git_kind_empty_workspace": "Empty workspace",
   "git_kind_unknown_worktree": "Unmanaged worktree",
   "git_kind_shared_store": "Shared store",

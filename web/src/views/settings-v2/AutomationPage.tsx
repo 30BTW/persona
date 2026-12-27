@@ -39,7 +39,7 @@ import { TaskTrust } from "../settings/TaskTrust";
 import { TriageSettings } from "../settings/TriageSettings";
 import { AutonomousConfirmDialog, OrchestrationPolicyRow, type OrchestrationPolicy } from "../settings/OrchestrationPolicyControl";
 import { hasPromptSlim, PromptSlimRows, type PromptSlimInfo } from "../settings/PromptSlimSwitches";
-import { resolveWorkspaceCleanupRetention, WorkspaceCleanupRetentionRow } from "../settings/WorkspaceCleanupRetention";
+import { resolveWorkspaceCleanupRetention, WorkspaceCleanupRetentionRow, type WorkspaceCleanupPolicyPatch } from "../settings/WorkspaceCleanupRetention";
 import { ParkWatchAutoApprove } from "../settings/ParkWatchAutoApprove";
 import { WatchStallSettings } from "../settings/WatchStallSettings";
 import { ReworkEscalationCard } from "../settings/ReworkEscalationCard";
@@ -76,6 +76,8 @@ interface AutomationProfile extends AgentAutoNamingState, AutoCompactProfile, To
   task_workspace_preference?: "prefer-existing" | "prefer-new";
   agent_reply_wake_default?: "immediate" | "deferred" | "none";
   workspace_cleanup_retention?: string;
+  workspace_reclaim_on_pr_merged?: boolean;
+  workspace_reclaim_on_archive?: boolean;
   tasks_kernel?: boolean;
   agent_tasks?: boolean;
   close_ended_terminals?: boolean;
@@ -323,6 +325,32 @@ function AutomationPageInner({
     } catch (e) {
       if (!mountedRef.current) return;
       setInfo((cur) => (cur ? { ...cur, workspace_cleanup_retention: previous } : cur));
+      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+    } finally {
+      if (mountedRef.current) setBusyField(null);
+    }
+  };
+
+  const saveWorkspaceCleanupPolicy = async (patch: WorkspaceCleanupPolicyPatch) => {
+    if (readOnly || busyField || !info) return;
+    const key = "workspace_reclaim_on_pr_merged" in patch ? "workspace_reclaim_on_pr_merged" : "workspace_reclaim_on_archive";
+    const value = patch[key as keyof WorkspaceCleanupPolicyPatch];
+    const previous = info[key];
+    setBusyField(key);
+    setInfo((cur) => (cur ? { ...cur, ...patch } : cur));
+    try {
+      const r = await scopedApi<AutomationProfile>("/assistant", {
+        method: "PUT",
+        json: patch,
+      });
+      if (!mountedRef.current) return;
+      if (r.manager !== manager || r[key] !== value) {
+        throw new Error(t("settings-assistantsettings.workspace_reclaim_policy_unconfirmed"));
+      }
+      setInfo((cur) => (cur ? { ...cur, [key]: r[key] } : cur));
+    } catch (e) {
+      if (!mountedRef.current) return;
+      setInfo((cur) => (cur ? { ...cur, [key]: previous } : cur));
       toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
     } finally {
       if (mountedRef.current) setBusyField(null);
@@ -754,8 +782,14 @@ function AutomationPageInner({
           )}
           <WorkspaceCleanupRetentionRow
             value={info.workspace_cleanup_retention}
+            reclaimOnPRMerged={info.workspace_reclaim_on_pr_merged}
+            reclaimOnArchive={info.workspace_reclaim_on_archive}
             disabled={readOnly || busyField === "workspace_cleanup_retention"}
+            policyDisabled={readOnly || busyField === "workspace_reclaim_on_pr_merged" || busyField === "workspace_reclaim_on_archive"}
+            manager={manager}
+            machines={machines}
             onChange={(val) => void saveWorkspaceCleanupRetention(val)}
+            onPolicyChange={(patch) => void saveWorkspaceCleanupPolicy(patch)}
           />
           <TaskTrust manager={manager} machineName={(id) => machines.find((m) => m.id === id)?.name || id} />
           {onOpenAdmission && (

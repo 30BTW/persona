@@ -255,4 +255,108 @@ describe("AssistantSettings workspace cleanup retention", () => {
     expect(retentionSelect().disabled).toBe(true);
     expect(retentionSelect().value).toBe("24h");
   });
+
+  it("renders policy switches, loads reclaimable summary on demand, and runs confirmed safe cleanup", async () => {
+    const policyWrites: Record<string, unknown>[] = [];
+    let summaryCalls = 0;
+    let cleanCalled = false;
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/assistant/workspace-reclaim/summary")) {
+        summaryCalls++;
+        if (cleanCalled) {
+          return json({
+            worktree_count: 0,
+            estimated_bytes: 0,
+            online_machines: 1,
+            offline_machines: 0,
+            scanned_machines: 1,
+            machines: [{ machine_id: "box-1", name: "Box", reachable: true, worktree_count: 0, estimated_bytes: 0 }],
+          });
+        }
+        return json({
+          worktree_count: 2,
+          estimated_bytes: 3 * 1024 * 1024,
+          online_machines: 1,
+          offline_machines: 1,
+          scanned_machines: 1,
+          machines: [
+            { machine_id: "box-1", name: "Box", reachable: true, worktree_count: 2, estimated_bytes: 3 * 1024 * 1024 },
+            { machine_id: "box-2", name: "Laptop", reachable: false, worktree_count: 0, estimated_bytes: 0, unavailable: "node_unavailable" },
+          ],
+        });
+      }
+      if (url.includes("/assistant/workspace-reclaim/run") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
+        expect(body).toEqual({ confirm: true });
+        cleanCalled = true;
+        return json({
+          dry_run: false,
+          removed_count: 2,
+          skipped_count: 0,
+          estimated_bytes: 3 * 1024 * 1024,
+          freed_bytes: 3 * 1024 * 1024,
+          machines: [],
+        });
+      }
+      return json({});
+    }));
+
+    act(() => {
+      root.render(
+        <>
+          <WorkspaceCleanupRetentionRow
+            value="24h"
+            reclaimOnPRMerged={false}
+            reclaimOnArchive={false}
+            manager="assistant"
+            onChange={() => {}}
+            onPolicyChange={(patch) => policyWrites.push(patch)}
+          />
+          <Toasts />
+        </>,
+      );
+    });
+
+    const prSwitch = host.querySelector<HTMLButtonElement>('[data-settings-row="workspace-reclaim-on-pr-merged"] button[role="switch"]')!;
+    const archiveSwitch = host.querySelector<HTMLButtonElement>('[data-settings-row="workspace-reclaim-on-archive"] button[role="switch"]')!;
+    expect(prSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(archiveSwitch.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => {
+      prSwitch.click();
+      archiveSwitch.click();
+    });
+    expect(policyWrites).toEqual([
+      { workspace_reclaim_on_pr_merged: true },
+      { workspace_reclaim_on_archive: true },
+    ]);
+
+    // Summary is on-demand: no automatic fetch on initial render.
+    expect(summaryCalls).toBe(0);
+    const checkBtn = host.querySelector<HTMLButtonElement>("[data-workspace-reclaim-check]")!;
+    await act(async () => { checkBtn.click(); });
+    await flush();
+
+    expect(summaryCalls).toBe(1);
+    const statusText = host.querySelector("[data-workspace-reclaim-status]")?.textContent ?? "";
+    expect(statusText).toContain("2 worktrees");
+    expect(statusText).toContain("3.00 MB");
+    expect(statusText).toContain("1 offline");
+
+    // Clicking Clean opens confirmation dialog; confirming executes safe reclaim and refreshes summary.
+    const cleanBtn = host.querySelector<HTMLButtonElement>("[data-workspace-reclaim-clean]")!;
+    await act(async () => { cleanBtn.click(); });
+    await flush();
+
+    const confirmBtn = document.querySelector<HTMLButtonElement>("[data-workspace-reclaim-confirm]")!;
+    expect(confirmBtn).not.toBeNull();
+    await act(async () => { confirmBtn.click(); });
+    await flush();
+
+    expect(cleanCalled).toBe(true);
+    expect(summaryCalls).toBe(2);
+    expect(host.querySelector("[data-workspace-reclaim-status]")?.textContent).toContain("0 worktrees safely reclaimable");
+  });
 });

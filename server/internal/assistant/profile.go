@@ -1381,11 +1381,13 @@ type assistantView struct {
 	assistantwire.FeatureChannels
 	Sidebar *assistantwire.Sidebar `json:"sidebar,omitempty"`
 	assistantwire.TodoReadMetadata
-	MachineHandoffs           bool                    `json:"machine_handoffs,omitempty"`
-	WorkspaceNamingVersion    string                  `json:"workspace_naming_version"`
-	EffectiveWorkspaceRules   workspacenaming.Rules   `json:"effective_workspace_rules"`
-	WorkspaceCleanupRetention taskworkspace.Retention `json:"workspace_cleanup_retention,omitempty"`
-	SystemDefaults            *workspacenaming.Rules  `json:"system_defaults,omitempty"`
+	MachineHandoffs            bool                    `json:"machine_handoffs,omitempty"`
+	WorkspaceNamingVersion     string                  `json:"workspace_naming_version"`
+	EffectiveWorkspaceRules    workspacenaming.Rules   `json:"effective_workspace_rules"`
+	WorkspaceCleanupRetention  taskworkspace.Retention `json:"workspace_cleanup_retention,omitempty"`
+	WorkspaceReclaimOnPRMerged bool                    `json:"workspace_reclaim_on_pr_merged"`
+	WorkspaceReclaimOnArchive  bool                    `json:"workspace_reclaim_on_archive"`
+	SystemDefaults             *workspacenaming.Rules  `json:"system_defaults,omitempty"`
 	Settings
 	Manager                       string `json:"manager"`
 	DirectionLimit                int    `json:"direction_limit,omitempty"`
@@ -1655,6 +1657,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 	_, machineHandoffs := s.store().(machineHandoffStore)
 	rotation := idleAutoRotateOf(v)
 	policy := supervisionDigestPolicyOf(v)
+	retention, reclaimOnPRMerged, reclaimOnArchive := s.managedWorkspace().ReclaimPolicy(ctx)
 	staleThresholds := staleTodoThresholdsOf(v)
 	out := assistantView{MachineHandoffs: machineHandoffs && sp == "", WorkspaceNamingVersion: workspacenaming.Version, EffectiveWorkspaceRules: effectiveRules, SystemDefaults: new(workspacenaming.Defaults()), Settings: v, Manager: s.managerIdentity(), DirectionLimit: leadersMost, ConversationGroupsConditional: convtags.GroupWritesSupported(s.store()), PermissionDefaults: s.permissionDefaults(), Conversations: []proto.Session{}, NotesEffective: s.notes(ctx), MainTasksQuiet: quietOn(v.MainTasksQuiet), SupervisedTasksQuietUnread: v.supervisedTasksQuietUnreadOn(), FeatureChannels: featurechanneladapt.Channels(v.UILabs, v.Record, s.healthOn()),
 		InternalFleetAutonomy:         s.hello(ctx).Assistant.InternalFleetAutonomy,
@@ -1685,7 +1688,9 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		DictationTranscriptionMode: dictationModeOf(v), DictationTranscriptionExtension: dictationExtensionOf(v), DictationTranscriptionReady: dictationReady,
 		TaskWorkspacePreference:         s.taskWorkspacePreference(ctx),
 		AgentReplyWakeDefault:           settings.FormatAgentReplyWakeDefault(v.AgentReplyWakeDefault),
-		WorkspaceCleanupRetention:       s.managedWorkspace().Retention(ctx),
+		WorkspaceCleanupRetention:       retention,
+		WorkspaceReclaimOnPRMerged:      reclaimOnPRMerged,
+		WorkspaceReclaimOnArchive:       reclaimOnArchive,
 		ReadonlyMode:                    readonlyModeOf(v),
 		ExtensionInstructionsMode:       instprep.NormalizeExtensionInstructionsMode(v.ExtensionInstructionsMode),
 		PermissionTier:                  permissionTierOf(v),

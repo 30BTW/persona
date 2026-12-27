@@ -13,6 +13,7 @@ import (
 
 func init() {
 	nodeRPC(repository.MethodReclaimSharedStore, localRPC((*localws.Service).ReclaimSharedStorage))
+	nodeRPC(repository.MethodReclaimOwnedWorktree, localRPC((*localws.Service).ReclaimOwnedWorktree))
 	nodeRPC(taskworkspace.LocalSourceMethod, localRPC((*localws.Service).WorkspaceLocalSource))
 	nodeRPC(proto.MethodMachineGitStorage, localRPC((*localws.Service).MachineGitStorage))
 	nodeRPC("worktree.reclaim", (*Node).WorktreeReclaimRPC)
@@ -53,32 +54,25 @@ func (h localWorkspaceHost) OffLimitsResolved(path string) error  { return h.n.o
 func (h localWorkspaceHost) GuardRepoPath(root, path string) error {
 	return gitopsDeps{n: h.n}.GuardRepoPath(root, path)
 }
-
 func (h localWorkspaceHost) GitIdentity(ctx context.Context, path string) (proto.RepositoryIdentity, error) {
 	return h.n.gitIdentity(ctx, path)
 }
-
 func (h localWorkspaceHost) ProcessBusy(ctx context.Context, path string) (bool, error) {
 	return processCwdsIn(ctx, path)
 }
-
 func (h localWorkspaceHost) AgentRunningIn(path string) (string, string, bool) {
 	return h.n.agentRunningIn(path)
 }
-
 func (h localWorkspaceHost) WorkspaceTerminalIn(path string) bool {
 	return h.n.workspaceTerminalIn(path)
 }
-
 func (h localWorkspaceHost) CheckoutOwner(path string) string { return h.n.checkoutOwner(path) }
 func (h localWorkspaceHost) Refresh(ctx context.Context) error {
 	return h.n.refreshHostInventory(ctx, true)
 }
-
 func (h localWorkspaceHost) RuntimeSessions() []proto.Session {
 	return h.n.runtimes.appendSessions(nil)
 }
-
 func (h localWorkspaceHost) Sessions(ctx context.Context) []proto.Session {
 	return h.n.sessionList(ctx, true)
 }

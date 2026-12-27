@@ -53,24 +53,26 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		Settings
 		assistantwire.FeatureEdit
 		assistantwire.LabExpectations
-		CacheKeepaliveCloudCode   *assistantwire.CloudCodeKeepalive `json:"cache_keepalive_cloud_code"`
-		AutoFreshSegmentPatch     json.RawMessage                   `json:"auto_fresh_segment"`
-		ConversationTagFilters    json.RawMessage                   `json:"conversation_tag_filters"`
-		LeaderOrder               *[]string                         `json:"leader_order"`
-		TasksKernel               *bool                             `json:"tasks_kernel"`          // Deprecated: Legacy write input (assistant.tasks-kernel).
-		ExpectedTasksKernel       *bool                             `json:"expected_tasks_kernel"` // Deprecated: Legacy write check (assistant.tasks-kernel).
-		WorktreeBuildCache        *bool                             `json:"worktree_build_cache"`
-		SidebarDerivedNav         *bool                             `json:"sidebar_derived_nav"`
-		VisualAnswersDensityRaw   json.RawMessage                   `json:"visual_answers_density"`
-		WorkspaceRulesPatch       json.RawMessage                   `json:"workspace_rules"`
-		WorkspaceCleanupRetention taskworkspace.Retention           `json:"workspace_cleanup_retention"`
-		Permission                json.RawMessage                   `json:"default_permission_mode"`
-		PermissionTierRaw         json.RawMessage                   `json:"permission_tier"`
-		Readonly                  json.RawMessage                   `json:"readonly_mode"`
-		ExtensionInstructionsMode *string                           `json:"extension_instructions_mode"`
-		OrchestrationPolicyRaw    json.RawMessage                   `json:"orchestration_policy"`
-		ConfirmAutonomous         *bool                             `json:"confirm_autonomous"`
-		OwnerWordsTriagePatch     json.RawMessage                   `json:"owner_words_triage_enabled"`
+		CacheKeepaliveCloudCode    *assistantwire.CloudCodeKeepalive `json:"cache_keepalive_cloud_code"`
+		AutoFreshSegmentPatch      json.RawMessage                   `json:"auto_fresh_segment"`
+		ConversationTagFilters     json.RawMessage                   `json:"conversation_tag_filters"`
+		LeaderOrder                *[]string                         `json:"leader_order"`
+		TasksKernel                *bool                             `json:"tasks_kernel"`          // Deprecated: Legacy write input (assistant.tasks-kernel).
+		ExpectedTasksKernel        *bool                             `json:"expected_tasks_kernel"` // Deprecated: Legacy write check (assistant.tasks-kernel).
+		WorktreeBuildCache         *bool                             `json:"worktree_build_cache"`
+		SidebarDerivedNav          *bool                             `json:"sidebar_derived_nav"`
+		VisualAnswersDensityRaw    json.RawMessage                   `json:"visual_answers_density"`
+		WorkspaceRulesPatch        json.RawMessage                   `json:"workspace_rules"`
+		WorkspaceCleanupRetention  taskworkspace.Retention           `json:"workspace_cleanup_retention"`
+		WorkspaceReclaimOnPRMerged *bool                             `json:"workspace_reclaim_on_pr_merged"`
+		WorkspaceReclaimOnArchive  *bool                             `json:"workspace_reclaim_on_archive"`
+		Permission                 json.RawMessage                   `json:"default_permission_mode"`
+		PermissionTierRaw          json.RawMessage                   `json:"permission_tier"`
+		Readonly                   json.RawMessage                   `json:"readonly_mode"`
+		ExtensionInstructionsMode  *string                           `json:"extension_instructions_mode"`
+		OrchestrationPolicyRaw     json.RawMessage                   `json:"orchestration_policy"`
+		ConfirmAutonomous          *bool                             `json:"confirm_autonomous"`
+		OwnerWordsTriagePatch      json.RawMessage                   `json:"owner_words_triage_enabled"`
 		// Supervision prompts are saved only after the persona_settings approval. Keep ignoring these keys here.
 		LeaderAcceptancePromptIgnored json.RawMessage `json:"leader_acceptance_prompt"`
 		AutoReviewFocusPromptIgnored  json.RawMessage `json:"auto_review_focus_prompt"`
@@ -250,11 +252,20 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	retentionTouched := fields.Has("workspace_cleanup_retention")
-	if retentionTouched {
+	prMergedTouched := fields.Has("workspace_reclaim_on_pr_merged")
+	archiveReclaimTouched := fields.Has("workspace_reclaim_on_archive")
+	workspacePolicyTouched := retentionTouched || prMergedTouched || archiveReclaimTouched
+	if workspacePolicyTouched {
 		if !s.explicitSettingsTarget(w, r) {
 			return
 		}
-		if _, valid := in.WorkspaceCleanupRetention.Grace(); !valid && in.WorkspaceCleanupRetention != taskworkspace.RetentionOff {
+		if retentionTouched {
+			if _, valid := in.WorkspaceCleanupRetention.Grace(); !valid && in.WorkspaceCleanupRetention != taskworkspace.RetentionOff {
+				apierr.WriteCode(w, http.StatusBadRequest, "invalid_workspace_cleanup_retention", i18n.Err("http-status.bad_request"))
+				return
+			}
+		}
+		if (prMergedTouched && in.WorkspaceReclaimOnPRMerged == nil) || (archiveReclaimTouched && in.WorkspaceReclaimOnArchive == nil) {
 			apierr.WriteCode(w, http.StatusBadRequest, "invalid_workspace_cleanup_retention", i18n.Err("http-status.bad_request"))
 			return
 		}
@@ -596,8 +607,15 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, errors.New("herdr_terminal_grace_minutes must be between 1 and 1440"))
 		return
 	}
-	if retentionTouched {
-		save = s.workspaceRetentionWriter(in.WorkspaceCleanupRetention, in.TodosV2DigestWindowMinutes != nil)
+	if workspacePolicyTouched {
+		var patch taskworkspace.PolicyPatch
+		if retentionTouched {
+			v := in.WorkspaceCleanupRetention
+			patch.Retention = &v
+		}
+		patch.ReclaimOnPRMerged = in.WorkspaceReclaimOnPRMerged
+		patch.ReclaimOnArchive = in.WorkspaceReclaimOnArchive
+		save = s.workspacePolicyWriter(patch, in.TodosV2DigestWindowMinutes != nil)
 	}
 	saved, err := s.updateProfile(ctx, func(v *Settings, write settings.ProfileEdit) error {
 		beforeTodoSettings = *v
@@ -1033,7 +1051,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if labsSeenChanged {
 		settings.PublishLabsSeen(ctx, settingsHost{s, s}, saved.LabsSeen)
 	}
-	if retentionTouched {
+	if workspacePolicyTouched {
 		s.todos.reclaimWake.Notify()
 	}
 	todoProjectionChanged := todoRevisionPrefsOf(saved) != todoRevisionPrefsOf(beforeTodoSettings)
@@ -1042,7 +1060,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	strengthAtlasChanged := settings.BoolOn(beforeTodoSettings.HealthStrengthAtlas) != settings.BoolOn(saved.HealthStrengthAtlas)
 	sidebarDerivedNavChanged := settings.BoolOn(saved.SidebarDerivedNav) != settings.BoolOn(beforeTodoSettings.SidebarDerivedNav)
-	if notify || strengthAtlasChanged || retentionTouched || todoProjectionChanged || leadersReordered || saved.todosV2AutoSeenMode() != beforeTodoSettings.todosV2AutoSeenMode() ||
+	if notify || strengthAtlasChanged || workspacePolicyTouched || todoProjectionChanged || leadersReordered || saved.todosV2AutoSeenMode() != beforeTodoSettings.todosV2AutoSeenMode() ||
 		saved.todosV2QuietHours() != beforeTodoSettings.todosV2QuietHours() ||
 		saved.todosV2DigestWindowMinutes() != beforeTodoSettings.todosV2DigestWindowMinutes() ||
 		settings.UILabsChanged(beforeTodoSettings.UILabs, saved.UILabs) ||

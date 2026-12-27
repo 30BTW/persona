@@ -298,6 +298,7 @@ func (n *Service) inventoryWorkspaces(ctx context.Context, report *proto.Machine
 			})
 		}
 	}
+	n.inventoryOwnedWorktrees(ctx, report, knownPaths)
 }
 
 func sharedStorageItem(common, repo string) repository.StorageResource {

@@ -179,3 +179,38 @@ func TestMenuRollingProfile(t *testing.T) {
 	check()
 	editOld("rollback")
 }
+
+func TestWorkspaceReclaimPolicySettingsRoundTrip(t *testing.T) {
+	store := &platformtest.MemStore{}
+	service := newBatchService(t, newBatchTestHub("en", false), store)
+	call := func(method, body string, wantCode int) map[string]json.RawMessage {
+		t.Helper()
+		resp := assistantHTTPRequest(t, service, method, "/api/v1/assistant", "assistant", "full", body)
+		if resp.Code != wantCode {
+			t.Fatalf("%s %s: status=%d want=%d body=%s", method, body, resp.Code, wantCode, resp.Body)
+		}
+		var out map[string]json.RawMessage
+		_ = json.Unmarshal(resp.Body.Bytes(), &out)
+		return out
+	}
+	view := call(http.MethodGet, "", http.StatusOK)
+	if string(view["workspace_reclaim_on_pr_merged"]) != "false" || string(view["workspace_reclaim_on_archive"]) != "false" {
+		t.Fatalf("default policy switches = (%s, %s), want (false, false)", view["workspace_reclaim_on_pr_merged"], view["workspace_reclaim_on_archive"])
+	}
+	view = call(http.MethodPatch, `{"workspace_reclaim_on_pr_merged":true,"workspace_reclaim_on_archive":true}`, http.StatusOK)
+	if string(view["workspace_reclaim_on_pr_merged"]) != "true" || string(view["workspace_reclaim_on_archive"]) != "true" {
+		t.Fatalf("enabled policy switches = (%s, %s), want (true, true)", view["workspace_reclaim_on_pr_merged"], view["workspace_reclaim_on_archive"])
+	}
+	// Null boolean values are rejected.
+	call(http.MethodPatch, `{"workspace_reclaim_on_pr_merged":null}`, http.StatusBadRequest)
+	call(http.MethodPatch, `{"workspace_reclaim_on_archive":null}`, http.StatusBadRequest)
+	// Unrelated profile writes keep the persisted switches and retention intact.
+	view = call(http.MethodPut, `{"notes":"keep policy"}`, http.StatusOK)
+	if string(view["workspace_reclaim_on_pr_merged"]) != "true" || string(view["workspace_reclaim_on_archive"]) != "true" {
+		t.Fatalf("unrelated PUT dropped switches: (%s, %s)", view["workspace_reclaim_on_pr_merged"], view["workspace_reclaim_on_archive"])
+	}
+	var saved taskworkspace.RetentionSetting
+	if ok, err := store.Setting(t.Context(), taskworkspace.RetentionSettingKey, &saved); err != nil || !ok || !saved.ReclaimOnPRMerged || !saved.ReclaimOnArchive {
+		t.Fatalf("persisted setting = %+v ok=%t err=%v", saved, ok, err)
+	}
+}

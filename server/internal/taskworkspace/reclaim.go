@@ -10,6 +10,7 @@ import (
 
 type Retention = assistantwire.WorkspaceRetention
 type RetentionSetting = assistantwire.WorkspaceRetentionSetting
+type PolicyPatch = assistantwire.WorkspacePolicyPatch
 type ReclaimWindow = assistantwire.WorkspaceReclaimWindow
 type MergeProof = repositorywire.WorkspaceMergeProof
 type ReclaimClaim = repositorywire.WorkspaceReclaimClaim

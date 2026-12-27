@@ -78,6 +78,9 @@ func (svc *Service) archiveAndCloseAgentSession(ctx context.Context, mid, sid st
 			// preserving the immediate retry, so a newer restore cannot be overwritten after a read/lock failure too.
 			svc.retryNativeArchiveClosed(ctx, row)
 		}
+		if !row.Assistant && row.Cwd != "" {
+			svc.managedWorkspace().ReclaimOnArchiveAsync(ctx, row.MachineID, res.Session, row.Cwd)
+		}
 	}
 	return res, nil
 }

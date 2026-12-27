@@ -51,7 +51,7 @@ import { DirectionNotes, directionNotesDeps } from "./DirectionNotes";
 import { PageBoundary } from "../PageBoundary";
 import { AutonomousConfirmDialog, OrchestrationPolicyRow, type OrchestrationPolicy } from "./OrchestrationPolicyControl";
 import { hasPromptSlim, PromptSlimRows, promptSlimOf, type PromptSlimField, type PromptSlimInfo } from "./PromptSlimSwitches";
-import { resolveWorkspaceCleanupRetention, WorkspaceCleanupRetentionRow } from "./WorkspaceCleanupRetention";
+import { resolveWorkspaceCleanupRetention, WorkspaceCleanupRetentionRow, type WorkspaceCleanupPolicyPatch } from "./WorkspaceCleanupRetention";
 import { ParkWatchAutoApprove } from "./ParkWatchAutoApprove";
 import { WatchStallSettings } from "./WatchStallSettings";
 import { SupervisionDigestRows, supportsSupervisionDigest, type SupervisionDigestPatch } from "./SupervisionDigestRows";
@@ -100,6 +100,8 @@ interface AssistantState extends AgentAutoNamingState, AutoCompactProfile, Todos
   task_workspace_preference?: "prefer-existing" | "prefer-new";
   agent_reply_wake_default?: "immediate" | "deferred" | "none";
   workspace_cleanup_retention?: string;
+  workspace_reclaim_on_pr_merged?: boolean;
+  workspace_reclaim_on_archive?: boolean;
   /** "Fold background rounds" (#4314, docs/assistant/assistant.md "Background rounds"): on by default; unset from a hub before it (on). */
   main_background_folded?: boolean;
   /** "Show scheduled task chats" in the sidebar's Recent (#8324): off by default, one value for all of the user's
@@ -433,6 +435,28 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
     } catch (e) {
       if (!mountedRef.current) return;
       setInfo((i) => i ? { ...i, workspace_cleanup_retention: previous } : i);
+      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+    } finally {
+      if (mountedRef.current) setWorkspaceRetentionBusy(false);
+    }
+  };
+  const setWorkspaceCleanupPolicy = async (patch: WorkspaceCleanupPolicyPatch) => {
+    if (!info || info.manager !== manager || workspaceRetentionBusy) return;
+    const key = "workspace_reclaim_on_pr_merged" in patch ? "workspace_reclaim_on_pr_merged" : "workspace_reclaim_on_archive";
+    const value = patch[key as keyof WorkspaceCleanupPolicyPatch];
+    const previous = info[key];
+    setWorkspaceRetentionBusy(true);
+    setInfo((i) => (i ? { ...i, ...patch } : i));
+    try {
+      const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: patch });
+      if (!mountedRef.current) return;
+      if (r.manager !== manager || r[key] !== value) {
+        throw new Error(t("settings-assistantsettings.workspace_reclaim_policy_unconfirmed"));
+      }
+      setInfo((i) => (i ? { ...i, [key]: r[key] } : i));
+    } catch (e) {
+      if (!mountedRef.current) return;
+      setInfo((i) => (i ? { ...i, [key]: previous } : i));
       toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
     } finally {
       if (mountedRef.current) setWorkspaceRetentionBusy(false);
@@ -1270,8 +1294,14 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
         )}
         <WorkspaceCleanupRetentionRow
           value={info?.workspace_cleanup_retention}
+          reclaimOnPRMerged={info?.workspace_reclaim_on_pr_merged}
+          reclaimOnArchive={info?.workspace_reclaim_on_archive}
           disabled={!info || info.manager !== manager || workspaceRetentionBusy}
+          policyDisabled={!info || info.manager !== manager || workspaceRetentionBusy}
+          manager={manager}
+          machines={machines}
           onChange={(val) => void setWorkspaceCleanupRetention(val)}
+          onPolicyChange={(patch) => void setWorkspaceCleanupPolicy(patch)}
         />
         <TaskTrust manager={manager} machineName={(id) => machines.find((machine) => machine.id === id)?.name || id} />
       </Group>

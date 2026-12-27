@@ -59,3 +59,20 @@ func ClosedTodoWorkspaceRowsTx(ctx context.Context, tx pgx.Tx, manager string, s
 			    AND o.record->>'state' IN ('ready','cancelled','failed','cleaning')))
 			ORDER BY t.done_at, o.operation_id`, manager, since, cutoff)
 }
+
+// ClosedTodoWorkspaceRowsWithMergedTx reads reclaimable closed workspace operations, also including recently closed
+// workspaces that already carry delivery merge evidence when reclaim_on_pr_merged is active.
+func ClosedTodoWorkspaceRowsWithMergedTx(ctx context.Context, tx pgx.Tx, manager string, since, cutoff, mergedCutoff time.Time) (pgx.Rows, error) {
+	return tx.Query(ctx, `SELECT o.revision, o.record, t.done_at
+			FROM task_workspace_operations o JOIN `+todosTable+` t ON t.id=o.todo_id
+			WHERE o.record->'plan'->'source'->>'manager'=$1 AND t.done_at IS NOT NULL
+			  AND (o.record ? 'reclaim_claim' OR ((t.done_at BETWEEN $2 AND $3
+			      OR (t.done_at BETWEEN $2 AND $4 AND jsonb_array_length(COALESCE(o.record->'delivery_merges', '[]'::jsonb)) > 0))
+			    AND COALESCE(NULLIF(o.record->>'node_operation_id',''), o.operation_id)=o.operation_id
+			    AND NOT EXISTS (SELECT 1 FROM task_workspace_operations successor
+			      WHERE successor.todo_id=o.todo_id AND successor.workspace_id=o.workspace_id
+			        AND successor.record->>'previous_operation_id'=o.operation_id
+			        AND successor.record->>'node_operation_id'=successor.operation_id)
+			    AND o.record->>'state' IN ('ready','cancelled','failed','cleaning')))
+			ORDER BY t.done_at, o.operation_id`, manager, since, cutoff, mergedCutoff)
+}

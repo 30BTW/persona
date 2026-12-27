@@ -400,6 +400,7 @@ spaces               GET /api/v1/assistant/tracks/{slug}/space-md
 -                    GET /api/v1/assistant/urgent-call
 -                    GET /api/v1/assistant/watches
 assistant.start_defaults GET /api/v1/assistant/worker-presets
+-                    GET /api/v1/assistant/workspace-reclaim/summary
 -                    GET /api/v1/auth/extension-loopback/{token}
 -                    GET /api/v1/auth/oauth/callback
 -                    GET /api/v1/auth/password/state
@@ -1062,6 +1063,7 @@ spaces               POST /api/v1/assistant/tracks/{slug}/conversations/{id}/mes
 -                    POST /api/v1/assistant/watches/{id}/pause
 -                    POST /api/v1/assistant/watches/{id}/resume
 todos.write          POST /api/v1/assistant/workspace-naming/preview
+-                    POST /api/v1/assistant/workspace-reclaim/run
 -                    POST /api/v1/auth/browser-login/approve
 -                    POST /api/v1/auth/browser-login/confirm
 -                    POST /api/v1/auth/browser-login/poll

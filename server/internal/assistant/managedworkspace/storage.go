@@ -31,10 +31,10 @@ func (c Component) storageReclaimWindow(ctx context.Context, now time.Time) (tas
 		return taskworkspace.ReclaimWindow{}, err
 	}
 	grace, _ := c.effectiveRetention(ctx, saved).Grace()
-	return taskworkspace.ReclaimWindow{Setting: saved, Cutoff: now.Add(-grace)}, nil
+	return taskworkspace.ReclaimWindow{Setting: saved, Cutoff: now.Add(-grace), Now: now}, nil
 }
 
-func (c Component) storageEligibility(r *taskworkspace.Record, closedAt time.Time, machine string, kind repositorywire.StorageResourceKind, window taskworkspace.ReclaimWindow) string {
+func (c Component) storageEligibility(r *taskworkspace.Record, closedAt time.Time, machine string, kind repositorywire.StorageResourceKind, window taskworkspace.ReclaimWindow, merges []taskworkspace.MergeProof) string {
 	if r == nil || r.Plan.Source.MachineID != machine || r.Plan.Source.Manager != c.host.ManagerIdentity() ||
 		r.NodeOperationID != "" && r.NodeOperationID != r.OperationID {
 		return "unknown_ownership"
@@ -42,7 +42,7 @@ func (c Component) storageEligibility(r *taskworkspace.Record, closedAt time.Tim
 	if closedAt.IsZero() {
 		return "task_open"
 	}
-	if closedAt.After(window.Cutoff) {
+	if !storageWindowAllowsMerged(closedAt, window, merges) {
 		return "retention_pending"
 	}
 	if !r.OnlyLaunchUses() || c.host.TaskStartOnWay(r.Plan.Source.TodoID) {
@@ -119,6 +119,21 @@ func (c Component) storageInventory(ctx context.Context, mirrors storageMirrors,
 					})
 				}
 			}
+			if item.Kind == repositorywire.StorageOwnedWorktree {
+				if item.SkipReason == "" {
+					if reason := c.ownedWorktreeUsageBlock(ctx, machine, item.Path, ""); reason != "" {
+						item.SkipReason = reason
+					}
+				}
+				item.CanReclaim = item.SkipReason == "" && item.ExpectedVersion != "" && item.PhysicalIdentity != "" && report.Unavailable == ""
+				if item.CanReclaim && key != nil {
+					item.PreviewToken = key.sign(storagePreview{
+						Target: item.StorageTarget, Machine: machine, Expires: expires,
+						EstimatedBytes: item.EstimatedBytes, SizePartial: item.SizePartial,
+						Path: item.Path,
+					})
+				}
+			}
 			if item.OperationID != "" {
 				group := storageOperation{item.TaskID.String(), string(item.OperationID)}
 				if len(groups[group]) == 0 {
@@ -169,7 +184,7 @@ func (c Component) previewWorkspaceStorage(ctx context.Context, st workspaceStor
 	record, title, closedAt, reopenEpoch, merges := task.Snapshot()
 	var targets []repositorywire.StorageTarget
 	for _, item := range items {
-		reason := c.storageEligibility(record, closedAt, machine, item.Kind, window)
+		reason := c.storageEligibility(record, closedAt, machine, item.Kind, window, merges)
 		if record != nil && reason != "unknown_ownership" {
 			item.TaskTitle, item.TaskClosedAt, item.TaskStatus = title, closedAt, repositorywire.StorageTaskClosed
 			if closedAt.IsZero() {

@@ -7,12 +7,16 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-const MethodReclaimSharedStore = "machine.storage.reclaim-shared-store"
+const (
+	MethodReclaimSharedStore   = "machine.storage.reclaim-shared-store"
+	MethodReclaimOwnedWorktree = "machine.storage.reclaim-owned-worktree"
+)
 
 type StorageResourceKind string
 
 const (
 	StorageManagedWorktree StorageResourceKind = "managed_worktree"
+	StorageOwnedWorktree   StorageResourceKind = "owned_worktree"
 	StorageEmptyWorkspace  StorageResourceKind = "empty_workspace"
 	StoragePrivateStore    StorageResourceKind = "private_store"
 	StorageSharedStore     StorageResourceKind = "shared_store"
@@ -88,6 +92,13 @@ type StorageResource struct {
 	MirrorLastSyncedAt time.Time                `json:"mirror_last_synced_at,omitzero"`
 	MirrorConfig       *RepoMirrorRecord        `json:"mirror_config,omitempty"`
 	MirrorAction       RepoMirrorRemovalOutcome `json:"mirror_action,omitempty"`
+}
+
+// ReclaimOwnedWorktreeRequest carries the frozen target identity and path for
+// reclaiming a Persona/herdr-owned linked worktree on the node.
+type ReclaimOwnedWorktreeRequest struct {
+	Target StorageTarget `json:"target"`
+	Path   string        `json:"path"`
 }
 
 // StorageRemoval reports one selected resource. FreedBytes is the observed

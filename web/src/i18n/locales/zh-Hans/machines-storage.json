@@ -97,6 +97,7 @@
   "git_mirror_synced": "同步于 {time}",
   "git_mirror_never_synced": "尚未同步",
   "git_kind_managed_worktree": "托管工作树",
+  "git_kind_owned_worktree": "Agent 工作树",
   "git_kind_empty_workspace": "空工作区目录",
   "git_kind_unknown_worktree": "未纳管工作树",
   "git_kind_shared_store": "共享仓",

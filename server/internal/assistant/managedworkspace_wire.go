@@ -8,15 +8,18 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"github.com/nwverse/persona/server/internal/workspacenaming"
 )
@@ -33,9 +36,35 @@ type managedWorkspaceHost struct {
 func (h managedWorkspaceHost) ManagerIdentity() string       { return h.s.managerIdentity() }
 func (h managedWorkspaceHost) TaskStartOnWay(id string) bool { return h.s.taskStartOnWay(id) }
 
-func (s *Service) workspaceRetentionWriter(value taskworkspace.Retention, digestTouched bool) profileSave {
+func (h managedWorkspaceHost) OwnedWorktreeBlocked(ctx context.Context, machine, path, ignoreSession string) string {
+	if strings.TrimSpace(path) == "" {
+		return "invalid_input"
+	}
+	if h.s.todosLoaded() {
+		h.s.todos.mu.RLock()
+		for _, td := range h.s.todos.todos {
+			for _, a := range td.Agents {
+				if td.DoneAt == nil && a.ReleasedAt == nil && a.DismissedAt == nil && a.MachineID == machine && managedworkspace.PathInsideOrEqual(a.Cwd, path) {
+					h.s.todos.mu.RUnlock()
+					return "task_open"
+				}
+			}
+		}
+		h.s.todos.mu.RUnlock()
+	}
+	if sessions, err := h.s.sessions(ctx, machine); err == nil {
+		for _, row := range sessions {
+			if row.SessionID != ignoreSession && archiveread.SessionIDOf(row) != ignoreSession && !(row.Archived && row.Status == proto.StatusOffline) && managedworkspace.PathInsideOrEqual(row.Cwd, path) {
+				return "worktree_in_use"
+			}
+		}
+	}
+	return ""
+}
+
+func (s *Service) workspacePolicyWriter(patch taskworkspace.PolicyPatch, digestTouched bool) profileSave {
 	return func(ctx context.Context, w settings.ProfileEdit, profile storedSettings) error {
-		saved, err := s.managedWorkspace().RetentionEdit(ctx, w.Store(), value, time.Now())
+		saved, err := s.managedWorkspace().PolicyEdit(ctx, w.Store(), patch, time.Now())
 		if err != nil {
 			return err
 		}
@@ -231,92 +260,9 @@ func namingBody(w http.ResponseWriter, r *http.Request, out any) bool {
 }
 
 func (s *Service) workspaceNamingRoutes() {
-	taskRoutesOf(s).HandleWorkspaceWave0("GET /api/v1/todos/{id}/workspace-rules", func(w http.ResponseWriter, r *http.Request) {
-		st, ok := s.store().(managedworkspace.PlanStore)
-		if !ok {
-			namingError(w, repository.Problem("store_unavailable"))
-			return
-		}
-		record, err := st.TodoWorkspaceRules(r.Context(), r.PathValue("id"))
-		if err != nil {
-			namingError(w, err)
-			return
-		}
-		apierr.WriteJSON(w, record)
-	})
-	taskRoutesOf(s).HandleWorkspaceWave0("PUT /api/v1/todos/{id}/workspace-rules", func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			ExpectedRevision *int64          `json:"expected_revision"`
-			Rules            json.RawMessage `json:"workspace_rules"`
-		}
-		if !namingBody(w, r, &in) {
-			return
-		}
-		if !repository.ValidRevision(in.ExpectedRevision) || len(in.Rules) == 0 {
-			namingError(w, repository.Problem("invalid"))
-			return
-		}
-		st, ok := s.store().(managedworkspace.PlanStore)
-		if !ok {
-			namingError(w, repository.Problem("store_unavailable"))
-			return
-		}
-		record, err := st.SetTodoWorkspaceRules(r.Context(), r.PathValue("id"), *in.ExpectedRevision, in.Rules)
-		if err != nil {
-			namingError(w, err)
-			return
-		}
-		apierr.WriteJSON(w, record)
-	})
-	for _, sample := range []bool{false, true} {
-		pattern := "POST /api/v1/todos/{id}/workspace-naming/preview"
-		if sample {
-			pattern = "POST /api/v1/assistant/workspace-naming/preview"
-		}
-		taskRoutesOf(s).HandleWorkspaceWave0(pattern, func(w http.ResponseWriter, r *http.Request) {
-			var in namingRequest
-			if !namingBody(w, r, &in) {
-				return
-			}
-			preview, _, err := s.managedWorkspace().PreviewNaming(r.Context(), r.PathValue("id"), in.intent(), sample)
-			if err != nil {
-				namingError(w, err)
-				return
-			}
-			apierr.WriteJSON(w, preview)
-		})
-	}
-	taskRoutesOf(s).HandleWorkspaceWave0("GET /api/v1/todos/{id}/workspace-naming/plans/{operation_id}", func(w http.ResponseWriter, r *http.Request) {
-		st, ok := s.store().(managedworkspace.PlanStore)
-		if !ok {
-			namingError(w, repository.Problem("store_unavailable"))
-			return
-		}
-		p, err := st.WorkspaceNamingPlan(r.Context(), r.PathValue("id"), r.PathValue("operation_id"))
-		if err != nil {
-			namingError(w, err)
-			return
-		}
-		if p == nil {
-			namingError(w, db.ErrTodoNotFound)
-			return
-		}
-		apierr.WriteJSON(w, p)
-	})
-	taskRoutesOf(s).HandleWorkspaceWave0("POST /api/v1/todos/{id}/workspace-naming/plans", func(w http.ResponseWriter, r *http.Request) {
+	s.managedWorkspace().RegisterNamingRoutes(taskRoutesOf(s).HandleWorkspaceWave0, namingBody, func(w http.ResponseWriter, r *http.Request) (managedworkspace.NamingRequest, bool) {
 		var in namingRequest
-		if !namingBody(w, r, &in) {
-			return
-		}
-		preview, err := s.managedWorkspace().SaveNamingPlan(r.Context(), r.PathValue("id"), in.intent())
-		if err != nil {
-			namingError(w, err)
-			return
-		}
-		if preview.Plan != nil {
-			apierr.WriteJSON(w, preview.Plan)
-			return
-		}
-		apierr.WriteJSON(w, preview)
-	})
+		ok := namingBody(w, r, &in)
+		return in.intent(), ok
+	}, namingError)
 }

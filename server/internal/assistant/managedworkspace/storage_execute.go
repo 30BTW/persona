@@ -35,6 +35,19 @@ func (c Component) executeStorage(ctx context.Context, mirrors storageMirrors, m
 		case p.OperationID != "":
 			ids := groups[storageOperation{p.TaskID, p.OperationID}]
 			c.executeWorkspaceStorage(ctx, machine, previews, ids, report.Items)
+		case p.Target.Kind == repositorywire.StorageOwnedWorktree:
+			if reason := c.ownedWorktreeUsageBlock(ctx, machine, p.Path, ""); reason != "" {
+				report.Items[i] = storageSkipped(p, reason)
+				continue
+			}
+			callCtx, done := context.WithTimeout(ctx, 25*time.Second)
+			var result repositorywire.StorageRemoval
+			err := c.host.Call(callCtx, machine, repositorywire.MethodReclaimOwnedWorktree, repositorywire.ReclaimOwnedWorktreeRequest{
+				Target: p.Target,
+				Path:   p.Path,
+			}, &result)
+			done()
+			report.Items[i] = verifiedStorageResult(p, result, err)
 		case p.Target.Kind == repositorywire.StorageSharedStore:
 			callCtx, done := context.WithTimeout(ctx, 12*time.Second)
 			var result repositorywire.StorageRemoval
@@ -94,11 +107,11 @@ func (c Component) executeWorkspaceStorage(ctx context.Context, machine string, 
 		skip("store_unavailable")
 		return
 	}
-	record, _, closedAt, reopenEpoch, _ := task.Snapshot()
+	record, _, closedAt, reopenEpoch, merges := task.Snapshot()
 	var targets []repositorywire.StorageTarget
 	for _, i := range ids {
 		p := previews[i]
-		reason := c.storageEligibility(record, closedAt, machine, p.Target.Kind, window)
+		reason := c.storageEligibility(record, closedAt, machine, p.Target.Kind, window, merges)
 		if reason == "" && (p.Revision != record.Revision || p.ReopenEpoch != reopenEpoch || !p.ClosedAt.Equal(closedAt)) {
 			reason = "resource_changed"
 		}

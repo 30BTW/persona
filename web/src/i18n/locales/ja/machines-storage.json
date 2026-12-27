@@ -97,6 +97,7 @@
   "git_mirror_synced": "同期: {time}",
   "git_mirror_never_synced": "未同期",
   "git_kind_managed_worktree": "管理ワークツリー",
+  "git_kind_owned_worktree": "Agent ワークツリー",
   "git_kind_empty_workspace": "空のワークスペース",
   "git_kind_unknown_worktree": "管理外ワークツリー",
   "git_kind_shared_store": "共有ストア",

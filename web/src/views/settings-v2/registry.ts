@@ -216,7 +216,9 @@ export function detectModifiedCategories(
       || assistant.stale_todo_owner_after_minutes !== undefined && assistant.stale_todo_owner_after_minutes !== 10080) {
       modified.add("automation");
     }
-    if (typeof assistant.workspace_cleanup_retention === "string" && assistant.workspace_cleanup_retention && assistant.workspace_cleanup_retention !== "24h") {
+    if ((typeof assistant.workspace_cleanup_retention === "string" && assistant.workspace_cleanup_retention && assistant.workspace_cleanup_retention !== "24h")
+      || assistant.workspace_reclaim_on_pr_merged === true
+      || assistant.workspace_reclaim_on_archive === true) {
       modified.add("automation");
     }
     if ((typeof assistant.todos_v2_auto_seen === "string" && assistant.todos_v2_auto_seen !== "all_autonomous")
