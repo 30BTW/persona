@@ -2405,11 +2405,17 @@ of `db`. A read of many rows returns `pgx.Rows` when its caller does its own dec
 Tests, the soak test's seed (`server/scripts/fleetsoak`) and migrations may spell it. So may the few strings that
 recognize a database from before the split, each listed in the test with its reason.
 
-Callers that know they hold a personal to-do read and write it through `db.PersonalTodoStore`
-(`server/internal/db/personal_todo_store.go`), which `*db.DB` implements on the same table: the personal module, an Inbox
-item made into a to-do, the Reminders import, source creation, due reminders, delegation and the weekly review's booking.
-archguard's `TestPersonalTodosUseTheirStore` keeps them off the writes shared with tasks. Loading the whole list and
-changing a to-do by id alone still use the shared functions, because only the row says which kind it is.
+A caller uses `db.PersonalTodoStore` (`server/internal/db/personal_todo_store.go`), which `*db.DB` implements on the same
+table, only for a to-do it has found to be personal or has just created. With only an id, or a to-do that may be a task,
+it uses the functions shared with tasks, because after the split a task is not in the personal table.
+
+- **Personal store**: creating a to-do in the personal module, from an Inbox item or from a reminder; taking back one just
+  created that way; the personal module's edits, deletion, Someday, restore, hand-off and delegation of a personal item.
+- **Shared functions**: loading the whole list; changes by id alone; due reminders, since tasks have them too; a later
+  Reminders sync of an imported to-do; source creation, whose key can find an older to-do; the weekly review's booking;
+  and what the personal module does to a `schedule_only` task (its schedule, Someday, restore and delegation).
+
+archguard's `TestPersonalTodosUseTheirStore` keeps the first group off the shared writes and lists each exception.
 
 ## Task Workspace module
 

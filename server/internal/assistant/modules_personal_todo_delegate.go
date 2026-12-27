@@ -55,7 +55,7 @@ func (p personalTodoPort) delegateLocked(ctx context.Context, store db.PersonalT
 	scope := todohandoff.NewDelegationScope(personalTodoLinkKind, item.ID, "")
 	err = store.Transaction(ctx, func(tx pgx.Tx) error {
 		var err error
-		result, created, err = taskapp.DelegatePersonalTodo(ctx, store, tx, id, scope, &task)
+		result, created, err = taskapp.DelegatePersonalTodo(ctx, taskapp.StoreOf(item, store), tx, id, scope, &task)
 		return err
 	})
 	if err != nil {

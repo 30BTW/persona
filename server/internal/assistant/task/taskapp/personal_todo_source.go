@@ -9,8 +9,12 @@ import (
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
-func readPersonalTodoSnapshot(ctx context.Context, store db.PersonalTodoStore, tx pgx.Tx, id modapi.PersonalTodoID) (personalTodoSnapshot, error) {
-	row, raw, err := store.LockPersonalTodoTx(ctx, tx, string(id))
+func readPersonalTodoSnapshot(ctx context.Context, personal db.PersonalTodoStore, tx pgx.Tx, id modapi.PersonalTodoID) (personalTodoSnapshot, error) {
+	lock := db.LockTodoMaterialsTx
+	if personal != nil {
+		lock = personal.LockPersonalTodoTx
+	}
+	row, raw, err := lock(ctx, tx, string(id))
 	if err != nil {
 		return personalTodoSnapshot{}, err
 	}
@@ -29,8 +33,9 @@ func readPersonalTodoSnapshot(ctx context.Context, store db.PersonalTodoStore, t
 
 // DelegatePersonalTodo is the shared-ledger adapter. Hold the source lock
 // through the task transaction. Only the host supplies the caller's scope.
-func DelegatePersonalTodo(ctx context.Context, store db.PersonalTodoStore, tx pgx.Tx, id modapi.PersonalTodoID, scope todohandoff.DelegationScope, task *db.TodoRow) (modapi.PersonalTodoDelegation, bool, error) {
-	source, err := readPersonalTodoSnapshot(ctx, store, tx, id)
+// personal is nil when the item is already a task.
+func DelegatePersonalTodo(ctx context.Context, personal db.PersonalTodoStore, tx pgx.Tx, id modapi.PersonalTodoID, scope todohandoff.DelegationScope, task *db.TodoRow) (modapi.PersonalTodoDelegation, bool, error) {
+	source, err := readPersonalTodoSnapshot(ctx, personal, tx, id)
 	if err != nil {
 		return modapi.PersonalTodoDelegation{}, false, err
 	}

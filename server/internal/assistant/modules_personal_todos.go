@@ -323,18 +323,18 @@ func (p personalTodoPort) Edit(ctx context.Context, id modapi.PersonalTodoID, in
 	if err := p.load(ctx); err != nil {
 		return modapi.PersonalTodo{}, err
 	}
-	check := func(t Todo) error {
+	check := func(t Todo) (db.PersonalTodoStore, error) {
 		item, err := p.projectOne(ctx, t)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if _, err := p.visiblePersonalTodo(ctx, item); err != nil {
-			return err
+			return nil, err
 		}
 		if item.ScheduleOnly && (edit.Title != nil || edit.Notes != nil || edit.Done != nil || hasDetails) {
-			return modapi.ErrPersonalTodoConflict
+			return nil, modapi.ErrPersonalTodoConflict
 		}
-		return nil
+		return taskapp.StoreOf(item, p.s.personalStore()), nil
 	}
 	if hasDetails {
 		if p.s.personalStore() == nil {
@@ -342,7 +342,7 @@ func (p personalTodoPort) Edit(ctx context.Context, id modapi.PersonalTodoID, in
 		}
 		edit.PersonalFields = &fields
 	}
-	if _, err := p.s.editTodoIn(ctx, p.s.personalStore(), string(id), edit, false, nil, check); err != nil {
+	if _, err := p.s.editTodoIn(ctx, string(id), edit, false, nil, check); err != nil {
 		return modapi.PersonalTodo{}, personalTodoError(err)
 	}
 	return p.Get(ctx, id)
@@ -378,20 +378,22 @@ func (p personalTodoPort) ClearSomeday(ctx context.Context, id modapi.PersonalTo
 }
 
 func (p personalTodoPort) setSomeday(ctx context.Context, id modapi.PersonalTodoID, until *time.Time) (modapi.PersonalTodo, error) {
-	if _, err := p.getItem(ctx, id); err != nil {
+	item, err := p.getItem(ctx, id)
+	if err != nil {
 		return modapi.PersonalTodo{}, err
 	}
-	if _, err := p.s.setTodoSomedayIn(ctx, p.s.personalStore(), string(id), until); err != nil {
+	if _, err := p.s.setTodoSomedayIn(ctx, taskapp.StoreOf(item, p.s.personalStore()), string(id), until); err != nil {
 		return modapi.PersonalTodo{}, personalTodoError(err)
 	}
 	return p.Get(ctx, id)
 }
 
 func (p personalTodoPort) Restore(ctx context.Context, id modapi.PersonalTodoID) (modapi.PersonalTodo, error) {
-	if _, err := p.getItem(ctx, id); err != nil {
+	item, err := p.getItem(ctx, id)
+	if err != nil {
 		return modapi.PersonalTodo{}, err
 	}
-	if _, err := p.s.restoreTodoIn(ctx, p.s.personalStore(), string(id)); err != nil {
+	if _, err := p.s.restoreTodoIn(ctx, taskapp.StoreOf(item, p.s.personalStore()), string(id)); err != nil {
 		return modapi.PersonalTodo{}, personalTodoError(err)
 	}
 	return p.Get(ctx, id)

@@ -128,8 +128,7 @@ func readReminder(in importedReminder) (id string, f importFields, skip bool, er
 	return id, f, f.title == "", nil
 }
 
-// createImportedTodo makes the to-do of a reminder. It has no details row, so what it is stays open: later work can
-// still make it a task.
+// createImportedTodo makes the to-do of a reminder, without a details row: later work can still make it a task.
 func (s *Service) createImportedTodo(ctx context.Context, f importFields) (Todo, error) {
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return Todo{}, err
@@ -201,7 +200,7 @@ func (s *Service) importReminders(ctx context.Context, items []importedReminder)
 				res.Unchanged++
 				continue
 			}
-			if _, err := s.editTodoIn(ctx, s.personalStore(), link.TodoID, e, false, nil, nil); errors.Is(err, db.ErrTodoNotFound) {
+			if _, err := s.editTodo(ctx, link.TodoID, e); errors.Is(err, db.ErrTodoNotFound) {
 				res.Skipped++
 				continue
 			} else if err != nil {

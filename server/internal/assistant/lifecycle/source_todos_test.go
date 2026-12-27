@@ -14,7 +14,6 @@ import (
 )
 
 type sourceTestStore struct {
-	db.PersonalTodoStore
 	mu   sync.Mutex
 	rows map[string]db.TodoRow
 }

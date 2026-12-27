@@ -1275,7 +1275,7 @@ func TestDriftCheckStaleQueuedClearingAndClearSitesAndInFlightRace(t *testing.T)
 		failSupervisionIf(t, rec.action != "converge" || rec.checks != 1, "stale in-flight check corrupted fresh record: %+v", rec)
 	})
 
-	t.Run("lifecycle sites clear driftChecks (deleteTodoChecked, editTodo close/reopen, reopenFailedTodo, afterReviewClose, user_check)", func(t *testing.T) {
+	t.Run("lifecycle sites clear driftChecks (deleteTodo, editTodo close/reopen, reopenFailedTodo, afterReviewClose, user_check)", func(t *testing.T) {
 		now := time.Now().UTC()
 		seedRecord := func(s *Service, id string) {
 			s.driftChecks.mu.Lock()
@@ -1292,13 +1292,13 @@ func TestDriftCheckStaleQueuedClearingAndClearSitesAndInFlightRace(t *testing.T)
 			return ok
 		}
 
-		// 1. deleteTodoChecked
+		// 1. deleteTodo
 		s, _, todo := newDriftTestLeaderService(t, now)
 		seedRecord(s, todo.ID)
-		if err := s.deleteTodoChecked(t.Context(), todo.ID, nil); err != nil {
-			t.Fatalf("deleteTodoChecked: %v", err)
+		if err := s.deleteTodo(t.Context(), todo.ID); err != nil {
+			t.Fatalf("deleteTodo: %v", err)
 		}
-		failSupervisionIf(t, hasRecord(s, todo.ID), "deleteTodoChecked did not clear driftChecks")
+		failSupervisionIf(t, hasRecord(s, todo.ID), "deleteTodo did not clear driftChecks")
 
 		// 2. editTodo close & reopen branches
 		s2, _, todo2 := newDriftTestLeaderService(t, now)

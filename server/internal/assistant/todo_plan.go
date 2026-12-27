@@ -217,11 +217,11 @@ func (s *Service) editTodoWithBlockers(ctx context.Context, id string, e db.Todo
 
 // editTodoChecked runs an entry point's restriction against the current row while the ledger writer is held.
 func (s *Service) editTodoChecked(ctx context.Context, id string, e db.TodoEdit, checkActivity bool, blockers todoBlockerBindings, check func(Todo) error) (Todo, error) {
-	return s.editTodoIn(ctx, nil, id, e, checkActivity, blockers, check)
+	return s.editTodoIn(ctx, id, e, checkActivity, blockers, taskapp.SharedEditCheck(check))
 }
 
-// editTodoIn is editTodoChecked written through personal when the caller knows the to-do is one; nil otherwise.
-func (s *Service) editTodoIn(ctx context.Context, personal db.PersonalTodoStore, id string, e db.TodoEdit, checkActivity bool, blockers todoBlockerBindings, check func(Todo) error) (Todo, error) {
+// editTodoIn is editTodoChecked whose check also names the store of a to-do it found personal; nil otherwise.
+func (s *Service) editTodoIn(ctx context.Context, id string, e db.TodoEdit, checkActivity bool, blockers todoBlockerBindings, check func(Todo) (db.PersonalTodoStore, error)) (Todo, error) {
 	if e.Audience != nil {
 		if err := db.ValidateTodoAudience(*e.Audience); err != nil {
 			return Todo{}, err
@@ -290,13 +290,15 @@ func (s *Service) editTodoIn(ctx context.Context, personal db.PersonalTodoStore,
 		}
 		s.todos.writing.Unlock()
 	}
+	var personal db.PersonalTodoStore
 	if check != nil {
 		current, ok := s.todoNow(id)
 		if !ok {
 			unlock()
 			return Todo{}, db.ErrTodoNotFound
 		}
-		if err := check(current); err != nil {
+		var err error
+		if personal, err = check(current); err != nil {
 			unlock()
 			return Todo{}, err
 		}
@@ -522,14 +524,10 @@ func (s *Service) editTodoAndBlockers(ctx context.Context, personal db.PersonalT
 
 // deleteTodo deletes todo id as the user's DELETE does; db.ErrTodoNotFound when it is not there.
 func (s *Service) deleteTodo(ctx context.Context, id string) error {
-	return s.deleteTodoChecked(ctx, id, nil)
+	return s.deleteTodoIn(ctx, nil, id, nil)
 }
 
-func (s *Service) deleteTodoChecked(ctx context.Context, id string, check func(Todo) error) error {
-	return s.deleteTodoIn(ctx, nil, id, check)
-}
-
-// deleteTodoIn is deleteTodoChecked written through personal when the caller knows the to-do is one; nil otherwise.
+// deleteTodoIn is deleteTodo after check, written through personal when the caller knows the to-do is one; nil otherwise.
 func (s *Service) deleteTodoIn(ctx context.Context, personal db.PersonalTodoStore, id string, check func(Todo) error) error {
 	cur, ok := s.todoNow(id)
 	if !ok {
@@ -616,7 +614,7 @@ func (s *Service) remindDue(ctx context.Context, now time.Time) time.Time {
 // restart, may have pushed it), marked in memory either way so it is not looked at again.
 func (s *Service) remind(ctx context.Context, id string, at, now time.Time) {
 	claimed := true
-	if st := s.personalStore(); st != nil {
+	if st := s.todoDB(); st != nil {
 		ok, err := st.ClaimTodoReminder(ctx, id, at, now.UTC())
 		if err != nil {
 			s.logf("todo %s: reminder: %v", id, err) // looked at again on the next round

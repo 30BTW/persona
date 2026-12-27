@@ -562,8 +562,9 @@ func (d *DB) RecordPersonalTodoHandoff(ctx context.Context, id, op string, at ti
 	return recorded && err == nil, err
 }
 
-// LockPersonalTodoDueTx locks an open personal to-do that has a due time and no origin, and returns that time.
-func (d *DB) LockPersonalTodoDueTx(ctx context.Context, tx pgx.Tx, id string) (due time.Time, err error) {
+// LockTodoDueTx locks an open to-do marked personal that has a due time and no origin, and returns that time. The mark
+// does not make it one: an Agent linked to it makes it a task and leaves the mark.
+func LockTodoDueTx(ctx context.Context, tx pgx.Tx, id string) (due time.Time, err error) {
 	err = tx.QueryRow(ctx, `SELECT due_at FROM `+todosTable+` WHERE id=$1 AND done_at IS NULL AND due_at IS NOT NULL
 		AND item_type='personal' AND origin='' FOR UPDATE`, id).Scan(&due)
 	if errors.Is(err, pgx.ErrNoRows) {

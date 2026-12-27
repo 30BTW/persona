@@ -8,14 +8,17 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// PersonalTodoStore is every read and write of a caller that knows it holds a personal to-do. DB is its only
-// implementation and still keeps the rows in the to-do table with the tasks. The storage split (#34278) gives personal
-// to-dos a table of their own behind it. The Tx methods work in the caller's transaction.
+// PersonalTodoStore is every read and write of a caller that knows it holds a personal to-do: it has classified the row,
+// or has just created it. A caller with only an id, or with a row that may be a task, uses the functions shared with
+// tasks. DB is its only implementation and still keeps the rows in the to-do table with the tasks. The storage split
+// (#34278) gives personal to-dos a table of their own behind it. The Tx methods work in the caller's transaction.
+//
+// PersonalTodoDetails, PersonalTodoTaskIDs and the import links take any id: they read what the personal to-dos keep
+// about it, not the to-do, and an id without any is absent from the answer.
 type PersonalTodoStore interface {
 	Transaction(ctx context.Context, fn func(pgx.Tx) error) error
 
 	CreatePersonalTodo(ctx context.Context, t TodoRow, details *PersonalTodoFieldsEdit) error
-	CreateSourceTodo(ctx context.Context, scope, source, key string, row TodoRow) (TodoRow, bool, error)
 	EditPersonalTodo(ctx context.Context, id string, e TodoEdit, at time.Time) (*TodoRow, error)
 	EditPersonalTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, at time.Time) (*TodoRow, error)
 	DeletePersonalTodo(ctx context.Context, id string) error
@@ -29,13 +32,11 @@ type PersonalTodoStore interface {
 	ReservePersonalTodoHandoff(ctx context.Context, id, op string, to PersonalTodoHandoff) (*PersonalTodoHandoff, error)
 	RecordPersonalTodoHandoff(ctx context.Context, id, op string, at time.Time, limit int) (bool, error)
 
-	ClaimTodoReminder(ctx context.Context, id string, remindAt, now time.Time) (bool, error)
 	GetTodoImport(ctx context.Context, source, externalID string) (TodoImport, bool, error)
 	InsertTodoImport(ctx context.Context, in TodoImport, at time.Time) (bool, error)
 	SetTodoImportFingerprint(ctx context.Context, source, externalID, fingerprint string, at time.Time) error
 
 	LockPersonalTodoTx(ctx context.Context, tx pgx.Tx, id string) (*TodoRow, json.RawMessage, error)
-	LockPersonalTodoDueTx(ctx context.Context, tx pgx.Tx, id string) (time.Time, error)
 }
 
 var _ PersonalTodoStore = (*DB)(nil)
@@ -65,6 +66,11 @@ func (d *DB) RestorePersonalTodo(ctx context.Context, id string, at time.Time) (
 
 // LockPersonalTodoTx locks a personal to-do and reads it with its material receipts, nil when it has no details.
 func (d *DB) LockPersonalTodoTx(ctx context.Context, tx pgx.Tx, id string) (*TodoRow, json.RawMessage, error) {
+	return LockTodoMaterialsTx(ctx, tx, id)
+}
+
+// LockTodoMaterialsTx is LockPersonalTodoTx for a to-do that may be a task: one can keep personal details too.
+func LockTodoMaterialsTx(ctx context.Context, tx pgx.Tx, id string) (*TodoRow, json.RawMessage, error) {
 	row, err := LockTodoTx(ctx, tx, id)
 	if err != nil {
 		return nil, nil, err
