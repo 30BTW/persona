@@ -9,6 +9,9 @@ import persona.core.contracts.api.StandingMemoryBytes
 import persona.core.contracts.api.AgentSkill
 import persona.core.contracts.api.AssistantRefused
 import persona.core.contracts.api.AssistantSkills
+import persona.core.hub.HubError
+import persona.core.hub.HubFailure
+import persona.core.designsystem.R as DesignSystemR
 import persona.core.contracts.api.MemoryCard
 import persona.core.contracts.api.MemoryEdit
 import persona.core.contracts.api.MemoryFile
@@ -48,6 +51,7 @@ class AssistantSettingsStateTest {
         val saved = mutableListOf<Pair<String, MemoryEdit>>()
         val deleted = mutableListOf<String>()
         var fail = false
+        var updateFailure: Throwable? = null
         var updateAnswer: ((AssistantConfigUpdate) -> AssistantConfig)? = null
         var configAnswer: suspend () -> AssistantConfig = { config }
         var beforeUpdate: suspend () -> Unit = {}
@@ -56,6 +60,7 @@ class AssistantSettingsStateTest {
         override suspend fun config(): AssistantConfig { check(!fail) { "hub unreachable" }; return configAnswer() }
         override suspend fun updateConfig(update: AssistantConfigUpdate): AssistantConfig {
             beforeUpdate()
+            updateFailure?.let { throw it }
             check(!fail) { "hub refused" }
             updates += update
             config = config.copy(
@@ -166,6 +171,33 @@ class AssistantSettingsStateTest {
         state.setMainTasksQuiet(true)
         assertEquals(false, state.state.value.config?.mainTasksQuiet)
         assertTrue(state.state.value.notice?.error == true)
+    }
+
+    /** A failed write must never hand a raw HTTP status or transport enum name to a non-technical user. */
+    @Test fun saveFailuresReplaceSyntheticHubAndNetworkMessagesWithPlainWords() = runTest {
+        val api = FakeApi().apply { config = config.copy(interjectBackground = true) }
+        val state = AssistantSettingsState(api, Zone())
+        state.load()
+
+        // A hub 5xx with no display body surfaces as the synthetic "HTTP 500" in the failure layer.
+        api.updateFailure = HubFailure(HubError.Server, message = "HTTP 500", status = 500)
+        state.setInterjectBackground(false)
+        var notice = state.state.value.notice
+        assertTrue(notice!!.error)
+        assertFalse("HTTP status code leaked: ${notice.shown}", notice.shown.startsWith("HTTP"))
+
+        // A dropped connection surfaces as the transport enum name "Timeout".
+        api.updateFailure = HubFailure(HubError.Timeout, message = "Timeout")
+        state.setInterjectBackground(false)
+        assertEquals(
+            res.getString(DesignSystemR.string.designsystem_reason_unreachable),
+            state.state.value.notice!!.shown,
+        )
+
+        // The hub's own plain-language refusal (e.g. a duplicate name) is still shown verbatim.
+        api.updateFailure = AssistantRefused("name_taken", "这个名称已被占用")
+        state.setInterjectBackground(false)
+        assertEquals("这个名称已被占用", state.state.value.notice?.shown)
     }
 
     /** Dashboards (#15017): off when the hub leaves the field out; only `dashboards` is written; a failure puts it back. */

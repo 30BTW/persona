@@ -143,6 +143,7 @@ internal fun RepositoryEditorPart(
     var previewResult by remember { mutableStateOf<RepositoryPreview?>(null) }
     var previewError by remember { mutableStateOf<String?>(null) }
     var askDelete by remember { mutableStateOf(false) }
+    val resources = LocalResources.current
 
     val input = RepositoryInput(
         url = url,
@@ -223,7 +224,7 @@ internal fun RepositoryEditorPart(
                             }
                         }.onFailure { err ->
                             previewResult = null
-                            previewError = err.message?.takeIf(String::isNotBlank)
+                            previewError = failureReasonText(err).resolve(resources)
                         }
                     }
                 },

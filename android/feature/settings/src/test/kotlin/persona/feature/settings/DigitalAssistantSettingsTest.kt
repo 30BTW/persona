@@ -148,6 +148,30 @@ class DigitalAssistantSettingsTest {
     }
 
     @Test
+    fun catalogSyntheticHttpFailureIsNotShownToTheUser() {
+        val modelSettings = FakeDigitalAssistantModelSettings(
+            catalog = DigitalAssistantModelCatalog(loading = false, hubAvailable = true, error = "HTTP 500"),
+        )
+        rule.setContent {
+            PersonaTheme(reduceMotion = true) {
+                DigitalAssistantSettingsPage(
+                    modelSettings = modelSettings,
+                    connection = ConnectionState.Online,
+                    demo = false,
+                    onBack = {},
+                )
+            }
+        }
+        // The failure layer's "HTTP 500" must never be rendered verbatim; the page shows plain wording instead.
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("HTTP 500").fetchSemanticsNodes().isEmpty()
+        }
+        rule.onNodeWithText(
+            rule.activity.getString(R.string.settings_digital_assistant_model_load_failed),
+        ).assertExists()
+    }
+
+    @Test
     fun digitalAssistantSettingsPageOpensSystemSettingsAndUpdatesQuickWindowModel() {
         val modelSettings = FakeDigitalAssistantModelSettings()
         rule.setContent {

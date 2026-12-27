@@ -184,7 +184,10 @@ internal fun DigitalAssistantSettingsPage(
                 catalog.error != null -> {
                     item("digital-assistant-model-error") {
                         JNotice(
-                            text = catalog.error ?: stringResource(R.string.settings_digital_assistant_model_empty),
+                            text = digitalAssistantModelError(
+                                catalog.error,
+                                stringResource(R.string.settings_digital_assistant_model_load_failed),
+                            ),
                             status = Status.NeedsYou,
                             icon = PersonaIcons.error,
                             actionLabel = stringResource(R.string.settings_digital_assistant_model_refresh),

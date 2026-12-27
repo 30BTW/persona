@@ -49,6 +49,7 @@
     <string name="settings_digital_assistant_model_loading">正在从 Hub 加载模型…</string>
     <string name="settings_digital_assistant_model_offline">连接 Hub 后即可为快捷浮窗切换模型。</string>
     <string name="settings_digital_assistant_model_empty">当前 Hub 暂无可选的其他模型。</string>
+    <string name="settings_digital_assistant_model_load_failed">无法从当前 Hub 加载模型列表，请检查连接后重试。</string>
     <string name="settings_use_herdr_tab_name">使用标签页名称作为会话名</string>
     <string name="settings_use_herdr_tab_name_hint">显示 Agent 所在的标签页名称。此设置会在你的设备间同步。</string>
     <string name="settings_herdr_tab_name_saving">正在保存会话命名设置…</string>

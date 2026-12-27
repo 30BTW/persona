@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.service.voice.VoiceInteractionService
+import persona.core.hub.HubError
 
 /**
  * Checks whether Persona currently holds Android's Default Digital Assistant role (`ROLE_ASSISTANT`)
@@ -48,4 +49,16 @@ internal object DigitalAssistantSettings {
         }
         return false
     }
+}
+
+/**
+ * The model-catalog error to show a person. The Hub/network failure layer can hand back a synthetic
+ * "HTTP 500" or a transport enum name when the Hub gave no human reason; those become the page's own
+ * plain wording. A real Hub sentence is shown as it is.
+ */
+internal fun digitalAssistantModelError(error: String?, fallback: String): String {
+    val message = error?.trim().orEmpty()
+    if (message.isEmpty() || message.startsWith("HTTP ", ignoreCase = true)) return fallback
+    if (message in HubError.entries.map { it.name }) return fallback
+    return message
 }

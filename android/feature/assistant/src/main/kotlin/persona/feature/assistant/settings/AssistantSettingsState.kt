@@ -29,6 +29,9 @@ import persona.core.contracts.api.MemoryFile
 import persona.core.contracts.api.SavedPlace
 import persona.core.contracts.api.TaskTrustKind
 import persona.core.contracts.parseTime
+import persona.core.designsystem.UiText
+import persona.core.designsystem.failureReasonText
+import persona.core.hub.HubFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -753,7 +756,7 @@ internal class AssistantSettingsState(
             set { copy(skills = SkillsState(list)) }
         } catch (error: CancellationException) { throw error }
         catch (error: Exception) {
-            val reason = (error as? AssistantRefused)?.message?.trim()?.ifEmpty { null }
+            val reason = hubOwnedReason(error)
             set { copy(skills = skills.copy(loading = false, failed = true, reason = reason)) }
         }
     }
@@ -786,7 +789,7 @@ internal class AssistantSettingsState(
             set { copy(places = PlacesState(entries = entries)) }
         } catch (error: CancellationException) { throw error }
         catch (error: Exception) {
-            val reason = error.message?.trim()?.ifEmpty { null }
+            val reason = failureDetailReason(error)
             set {
                 copy(places = places.copy(loading = false, failed = true, error = reason ?: places.error))
             }
@@ -835,6 +838,58 @@ internal class AssistantSettingsState(
 
     private fun done(text: SettingsText) = set { copy(notice = SettingsNotice(text, error = false)) }
 
+    private fun hubFailureOf(error: Throwable): HubFailure? =
+        generateSequence(error) { it.cause }.filterIsInstance<HubFailure>().firstOrNull()
+
+    /**
+     * Words for a failed write. A Hub answer with its own sentence keeps it (e.g. a 409 "name taken"); a
+     * synthetic "HTTP 500" or a transport failure is mapped to the shared plain-language sentence, so a
+     * non-technical user never sees an error code or an English enum name. Other typed messages stay as before.
+     */
+    private fun failureSettingsText(error: Throwable, fallback: SettingsText): SettingsText {
+        val hubFailure = hubFailureOf(error)
+        if (hubFailure != null) {
+            return when (val reason = failureReasonText(hubFailure)) {
+                is UiText.Plain -> reason.text.takeIf { it.isNotBlank() }
+                    ?.let(SettingsText::plain) ?: fallback
+                is UiText.Res -> SettingsText(reason.id, *reason.args.toTypedArray())
+                is UiText.Plural -> fallback
+            }
+        }
+        val raw = error.message?.trim().orEmpty()
+        return if (raw.isNotEmpty() && !raw.startsWith("HTTP ", ignoreCase = true)) {
+            SettingsText.plain(raw)
+        } else {
+            fallback
+        }
+    }
+
+    /**
+     * Detail text for a failed list load, shown under the page's own sentence: real hub/typed words only.
+     * Synthetic HTTP or transport failures return null so the screen uses its localized explanation instead.
+     */
+    private fun failureDetailReason(error: Throwable): String? {
+        val hubFailure = hubFailureOf(error)
+        if (hubFailure != null) {
+            return (failureReasonText(hubFailure) as? UiText.Plain)?.text?.takeIf { it.isNotBlank() }
+        }
+        val raw = error.message?.trim().orEmpty()
+        return raw.takeIf { it.isNotEmpty() && !it.startsWith("HTTP ", ignoreCase = true) }
+    }
+
+    /** The hub's own words for a refused read (e.g. skills), never a synthetic HTTP/transport message. */
+    private fun hubOwnedReason(error: Throwable): String? {
+        val hubFailure = hubFailureOf(error)
+        if (hubFailure != null) {
+            return (failureReasonText(hubFailure) as? UiText.Plain)?.text?.takeIf { it.isNotBlank() }
+        }
+        if (error is AssistantRefused) {
+            val raw = error.message?.trim().orEmpty()
+            return raw.takeIf { it.isNotEmpty() && !it.startsWith("HTTP ", ignoreCase = true) }
+        }
+        return null
+    }
+
     private suspend fun perform(
         failure: SettingsText,
         preferMessage: Boolean = false,
@@ -845,9 +900,7 @@ internal class AssistantSettingsState(
         return try { block(); true }
         catch (error: CancellationException) { throw error }
         catch (error: Exception) {
-            val text = if (preferMessage) {
-                error.message?.trim()?.takeIf { it.isNotEmpty() }?.let(SettingsText::plain) ?: failure
-            } else failure
+            val text = if (preferMessage) failureSettingsText(error, failure) else failure
             set { copy(notice = SettingsNotice(text, error = true)) }
             false
         }
@@ -1244,7 +1297,7 @@ internal class AssistantSettingsState(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            AutoCompactSaveOutcome.Failed(error.message?.trim().orEmpty())
+            AutoCompactSaveOutcome.Failed(failureDetailReason(error).orEmpty())
         } finally {
             set { copy(busy = false) }
         }
@@ -1366,8 +1419,7 @@ internal class AssistantSettingsState(
             }
             null
         } catch (error: Exception) {
-            val text = error.message?.trim()?.takeIf { it.isNotEmpty() }?.let(SettingsText::plain)
-                ?: SettingsText(R.string.assistant_settings_save_failed)
+            val text = failureSettingsText(error, SettingsText(R.string.assistant_settings_save_failed))
             set { copy(notice = SettingsNotice(text, error = true)) }
             null
         } finally {
@@ -1399,7 +1451,7 @@ internal class AssistantSettingsState(
         } catch (_: UnsupportedOperationException) {
             set { copy(repositories = RepositoriesState(supported = false)) }
         } catch (error: Exception) {
-            val reason = error.message?.trim()?.ifEmpty { null }
+            val reason = failureDetailReason(error)
             set {
                 copy(
                     repositories = repositories.copy(

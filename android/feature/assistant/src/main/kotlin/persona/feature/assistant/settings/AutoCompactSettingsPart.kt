@@ -365,7 +365,9 @@ private fun AutoCompactActionBar(
     val errorText = when (feedback) {
         AutoCompactFeedback.Unconfirmed -> stringResource(R.string.assistant_auto_compact_unconfirmed)
         AutoCompactFeedback.WrongAssistant -> stringResource(R.string.assistant_auto_compact_wrong_assistant)
-        is AutoCompactFeedback.SaveError -> stringResource(R.string.assistant_auto_compact_save_error, feedback.detail)
+        is AutoCompactFeedback.SaveError ->
+            if (feedback.detail.isBlank()) stringResource(R.string.assistant_settings_save_failed)
+            else stringResource(R.string.assistant_auto_compact_save_error, feedback.detail)
         else -> null
     }
     val statusText = when (feedback) {
