@@ -1002,10 +1002,15 @@ var logSecretGuardStdLogMethods = map[string]bool{
 func (a *logSecretGuardAnalyzer) loggerReceiverKind(e ast.Expr, shadow map[string]bool) string {
 	switch x := e.(type) {
 	case *ast.Ident:
-		if a.loggerVars[x.Name] {
+		slogVar := a.loggerVars[x.Name]
+		stdVar := a.stdLogVars[x.Name]
+		if slogVar && stdVar {
+			return "named"
+		}
+		if slogVar {
 			return "slog"
 		}
-		if a.stdLogVars[x.Name] {
+		if stdVar {
 			return "stdlog"
 		}
 		if !shadow[x.Name] && logSecretGuardLoggerName(x.Name) {
@@ -1589,6 +1594,10 @@ func (a *logSecretGuardAnalyzer) exprPropagatesTaint(e ast.Expr, tainted, shadow
 		}
 		return false
 	case *ast.IndexExpr:
+		if a.exprPropagatesTaint(x.X, tainted, shadow) ||
+			a.exprPropagatesTaint(x.Index, tainted, shadow) {
+			return true
+		}
 		if root := logSecretGuardRootIdent(x.X); root != nil && tainted[root.Name] {
 			return true
 		}
@@ -1680,6 +1689,10 @@ func (a *logSecretGuardAnalyzer) exprCarriesSecret(e ast.Expr, tainted, shadow m
 		}
 		return false
 	case *ast.IndexExpr:
+		if a.exprCarriesSecret(x.X, tainted, shadow) ||
+			a.exprCarriesSecret(x.Index, tainted, shadow) {
+			return true
+		}
 		if root := logSecretGuardRootIdent(x.X); root != nil && tainted[root.Name] {
 			return true
 		}
@@ -2081,7 +2094,23 @@ func logSecretGuardIsEstablishedNonCredential(name string) bool {
 	if logSecretGuardIsNonCredentialName(norm) {
 		return true
 	}
-	return logSecretGuardIsBooleanPrefix(logSecretGuardCredentialWords(name))
+	words := logSecretGuardCredentialWords(name)
+	if logSecretGuardIsBooleanPrefix(words) {
+		return true
+	}
+	// LLM token accounting names (tokenLimit, cachedTokens, ...) are counts,
+	// not credential values.
+	hasTokenWord := false
+	hasCountWord := false
+	for _, w := range words {
+		if w == "token" || w == "tokens" {
+			hasTokenWord = true
+		}
+		if logSecretGuardIsCountWord(w) {
+			hasCountWord = true
+		}
+	}
+	return hasTokenWord && hasCountWord
 }
 
 func logSecretGuardIsCredentialName(name string) bool {
@@ -2214,7 +2243,7 @@ func logSecretGuardIsNonCredentialName(norm string) bool {
 	for _, marker := range []string{
 		"tokencount", "tokenscount", "maxtokens", "inputtokens",
 		"outputtokens", "prompttokens", "completiontokens", "tokentotal",
-		"tokensusage", "tokenusage", "tokensused", "tokensusage",
+		"tokensusage", "tokenusage", "tokensused",
 		"pagetoken", "nextpagetoken", "prevpagetoken", "continuationtoken",
 	} {
 		if norm == marker {

@@ -460,8 +460,8 @@ func TestLogSecretGuardReviewRoundFourFixes(t *testing.T) {
 	}{
 		{"header index taints variable", "package x\nimport (\n \"log\"\n \"net/http\"\n)\nfunc f(r *http.Request) { v := r.Header[\"Authorization\"]; log.Print(v) }", 1},
 		{"non sensitive header index not tainted", "package x\nimport (\n \"log\"\n \"net/http\"\n)\nfunc f(r *http.Request) { v := r.Header[\"X-Request-Id\"]; log.Print(v) }", 0},
-		{"colliding logger field routes slog", "package x\nimport (\n \"log/slog\"\n)\ntype A struct{ logger *log.Logger }\ntype B struct{ logger *slog.Logger }\nfunc f(b B, token string) { b.logger.Info(\"m\", \"token\", token) }", 1},
-		{"colliding logger field routes stdlog", "package x\nimport \"log\"\ntype A struct{ logger *log.Logger }\ntype B struct{ logger *slog.Logger }\nfunc f(a A, token string) { a.logger.Printf(\"%s\", token) }", 1},
+		{"colliding non-logger field routes both", "package x\nimport (\n \"log\"\n \"log/slog\"\n)\ntype A struct{ out *log.Logger }\ntype B struct{ out *slog.Logger }\nfunc f(a A, b B, token string) {\n\ta.out.Printf(\"%s\", token)\n\tb.out.Info(\"m\", \"token\", token)\n}", 2},
+		{"single typed logger field still routes", "package x\nimport (\n \"log\"\n \"log/slog\"\n)\ntype B struct{ out *slog.Logger }\nfunc f(b B, token string) { b.out.Info(\"m\", \"token\", token) }", 1},
 		{"count and boolean names under sensitive key allowed", "package x\nimport \"log/slog\"\ntype cfg struct{ tokenCount int }\nfunc f(tokenCount int, hasToken bool, isSecret bool, c cfg) {\n\tslog.Info(\"m\", \"token\", tokenCount)\n\tslog.Info(\"m\", \"token\", hasToken)\n\tslog.Info(\"m\", \"token\", isSecret)\n\tslog.Info(\"m\", \"token\", c.tokenCount)\n}", 0},
 		{"generic ident still flagged under sensitive key", "package x\nimport \"log/slog\"\nfunc f(v string) { slog.Info(\"m\", \"token\", v) }", 1},
 	}
@@ -472,5 +472,42 @@ func TestLogSecretGuardReviewRoundFourFixes(t *testing.T) {
 				t.Fatalf("want %d, got %d lines=%v", tc.want, len(got), logSecretGuardFindingLines(got))
 			}
 		})
+	}
+}
+
+// TestLogSecretGuardReviewRoundFiveFixes locks nested-index recursion,
+// count-name relaxation, and receiver-name collision handling.
+func TestLogSecretGuardReviewRoundFiveFixes(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want int
+	}{
+		{"nested header index propagates", "package x\nimport (\n \"log\"\n \"net/http\"\n)\nfunc f(r *http.Request) { v := r.Header[\"Authorization\"][0]; log.Print(v) }", 1},
+		{"nested header index direct sink", "package x\nimport (\n \"log\"\n \"net/http\"\n)\nfunc f(r *http.Request) { log.Print(r.Header[\"Authorization\"][0]) }", 1},
+		{"nested non sensitive index safe", "package x\nimport (\n \"log\"\n \"net/http\"\n)\nfunc f(r *http.Request) { log.Print(r.Header[\"X-Request-Id\"][0]) }", 0},
+		{"token limit count allowed under sensitive key", "package x\nimport \"log/slog\"\nfunc f(tokenLimit int) { slog.Info(\"m\", \"token\", tokenLimit) }", 0},
+		{"cached tokens count allowed under sensitive key", "package x\nimport \"log/slog\"\ntype c struct{ cachedTokens int }\nfunc f(cachedTokens int, cfg c) {\n\tslog.Info(\"m\", \"token\", cachedTokens)\n\tslog.Info(\"m\", \"token\", cfg.cachedTokens)\n}", 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := logSecretGuardScanSrc(t, tc.src)
+			if len(got) != tc.want {
+				t.Fatalf("want %d, got %d lines=%v", tc.want, len(got), logSecretGuardFindingLines(got))
+			}
+		})
+	}
+}
+
+// TestLogSecretGuardIdentLoggerCollision covers the defensive Ident branch
+// when one name is present in both slog and stdlib logger variable maps.
+func TestLogSecretGuardIdentLoggerCollision(t *testing.T) {
+	a := &logSecretGuardAnalyzer{
+		loggerVars: map[string]bool{"l": true},
+		stdLogVars: map[string]bool{"l": true},
+	}
+	kind := a.loggerReceiverKind(&ast.Ident{Name: "l"}, map[string]bool{})
+	if kind != "named" {
+		t.Fatalf("want named for colliding ident, got %q", kind)
 	}
 }
