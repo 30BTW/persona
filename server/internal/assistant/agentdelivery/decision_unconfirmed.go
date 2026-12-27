@@ -155,7 +155,7 @@ func queuedOn(row proto.Session, text string) int {
 // computer could not be asked.
 func (r *decisionAnswerReceipt) Overdue(rows []proto.Session, now time.Time, lang i18n.Lang,
 	persist func(previous, next *DecisionAnswerReceipt) error) (changed bool, err error) {
-	if r.Wait.Since.IsZero() && now.Sub(r.UpdatedAt) >= confirmLate {
+	if !r.WithSuccessor && r.Wait.Since.IsZero() && now.Sub(r.UpdatedAt) >= confirmLate {
 		return false, nil // from before answers had a limit: long past telling anyone
 	}
 	row, found := r.OriginalTarget(rows)
@@ -174,7 +174,10 @@ func (r *decisionAnswerReceipt) Overdue(rows []proto.Session, now time.Time, lan
 		if r.WithSuccessor {
 			next.LastError = r.SuccessorRuntime + ": " + cmp.Or(r.LastError, next.LastError) // which engine, and what its start ended with
 		}
-		return true, (decisionProbe{receipt: r, persist: persist}).handback(next, reason)
+		if err := (decisionProbe{receipt: r, persist: persist}).handback(next, reason); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	if next.Wait == r.Wait {
 		return false, nil
@@ -267,7 +270,7 @@ func (b *Replaced) Saving(task string, asked, accepted time.Time, answer *Decisi
 		b.current[task] = was
 	}
 	b.keep(task, func(r decisionAnswerReceipt) bool { return !r.DecisionAskedAt.Equal(asked) })
-	return b.left[task]
+	return slices.Clone(b.left[task])
 }
 
 // leave ends the round of r, whose answer goes on. One its Agent refused waited for the owner to send it again, which
@@ -276,6 +279,7 @@ func (b *Replaced) leave(task string, r decisionAnswerReceipt) {
 	if r.Delivery == "blocked" {
 		r.Delivery, r.HandbackReason, r.ProbePhase = "pending", supervisorHandoff, proto.SessionDeliveryRejected
 	}
+	b.keep(task, func(x decisionAnswerReceipt) bool { return !x.DecisionAskedAt.Equal(r.DecisionAskedAt) })
 	b.left[task] = append(slices.Clone(b.left[task]), r)
 }
 
@@ -315,10 +319,16 @@ func (b *Replaced) Set(task string, r DecisionAnswerReceipt) bool {
 	if wanted && slices.Contains(b.left[task], r) {
 		return false
 	}
+	existed := slices.ContainsFunc(b.left[task], func(x decisionAnswerReceipt) bool {
+		return x.DecisionAskedAt.Equal(r.DecisionAskedAt)
+	})
+	if !wanted && !existed {
+		return false
+	}
 	b.init()
 	b.keep(task, func(x decisionAnswerReceipt) bool { return !x.DecisionAskedAt.Equal(r.DecisionAskedAt) })
 	if wanted {
-		b.left[task] = append(b.left[task], r)
+		b.left[task] = append(slices.Clone(b.left[task]), r)
 	}
 	return true
 }
@@ -329,6 +339,9 @@ func (b *Replaced) Set(task string, r DecisionAnswerReceipt) bool {
 // the links of the Agents at work on it to close them. An answer that left with a new Agent (WithSuccessor) uses no
 // link of the old one.
 func (b *Replaced) KeepsLink(task string, r *DecisionAnswerReceipt, over bool) bool {
+	if r == nil {
+		return false
+	}
 	keeps := false
 	for _, newer := range append([]decisionAnswerReceipt{b.current[task]}, b.left[task]...) {
 		same := newer.ProbeMachine == r.ProbeMachine && newer.ProbeSession != "" &&
@@ -351,11 +364,17 @@ func (b *Replaced) KeepsLink(task string, r *DecisionAnswerReceipt, over bool) b
 // Settle is Set for r, which was was before this look, and saves it. What cannot be saved is as it was again, and the
 // next look comes to it anew.
 func (b *Replaced) Settle(task string, was, r DecisionAnswerReceipt, save func() error) (changed bool, err error) {
+	prev := slices.Clone(b.left[task])
 	if !b.Set(task, r) {
 		return false, nil
 	}
 	if err := save(); err != nil {
-		b.Set(task, was)
+		b.init()
+		if len(prev) == 0 {
+			delete(b.left, task)
+		} else {
+			b.left[task] = prev
+		}
 		return false, err
 	}
 	return true, nil
@@ -374,7 +393,12 @@ func (r *decisionAnswerReceipt) Follow(ctx context.Context, call func(context.Co
 		if !lost {
 			var confirmed bool
 			if confirmed, lost = r.Observation(ctx, call); confirmed {
-				r.Delivery, r.UpdatedAt = "sent", now
+				r.Delivery, r.HandbackReason, r.LastError, r.NeedsReconcile = "sent", "", "", false
+				if r.ProbeID != "" {
+					r.ProbePhase = proto.SessionDeliveryDelivered
+				}
+				r.ConfirmedAt = cmp.Or(r.ConfirmedAt, now)
+				r.TemporaryLinkedAt, r.UpdatedAt = time.Time{}, now
 				return nil, false
 			}
 		}

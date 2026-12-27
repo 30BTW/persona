@@ -26,10 +26,17 @@ func ReadDecisionHistory(ctx context.Context, ids []string,
 	list func(context.Context, string, bool) ([]db.TodoDecisionRow, error), logf func(string, ...any),
 ) DecisionHistory {
 	var h DecisionHistory
+	seen := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
 		rows, err := list(ctx, id, false)
 		if err != nil {
-			logf("decisions: todo %s: %v", id, err)
+			if logf != nil {
+				logf("decisions: todo %s: %v", id, err)
+			}
 			h.readFailed = true
 			continue
 		}
@@ -85,12 +92,13 @@ func (h DecisionHistory) Render(language, title string, view func(db.TodoDecisio
 	// A large row can leave space for smaller decisions. Never split a row or drop the warning.
 	kept := make([]int, 0, n)
 	result := render(nil)
+	noticeSlack := len(decisionNotice("", language, len(order), len(users), h.readFailed))
 	for _, i := range order {
 		if len(kept) == maxDecisionRows {
 			break
 		}
-		r := h.rows[i]
-		if len(result)+len(r.Question)+len(r.Choice)+len(r.Reason) > maxDecisionBytes {
+		item := view(h.rows[i])
+		if len(result)-noticeSlack+len(item.Question)+len(item.Choice)+len(item.Reason) > maxDecisionBytes {
 			continue
 		}
 		candidate := append(kept, i)

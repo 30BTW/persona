@@ -3,6 +3,7 @@ package agentdelivery
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -32,7 +33,7 @@ func reactionMode() string {
 func (a reactionService) Promote(ctx context.Context, m, s string) {
 	if st := a.store(); st != nil {
 		if err := st.PromoteReaction(ctx, m, s); err != nil {
-			a.Log("reaction promotion: %v", err)
+			a.logf("reaction promotion: %v", err)
 		}
 	}
 }
@@ -44,12 +45,12 @@ func (a reactionService) Settle(ctx context.Context, r assistantwire.Conversatio
 		}
 		if r.Outcome == assistantwire.ConversationFailed {
 			if err := st.ReactionNotSent(ctx, r.MachineID, r.SessionID, "", r.ClientMsgID); err != nil {
-				a.Log("reaction carry refusal: %v", err)
+				a.logf("reaction carry refusal: %v", err)
 			}
 			return
 		}
 		if err := st.ConfirmReaction(ctx, r.MachineID, r.SessionID, "", r.ClientMsgID); err != nil {
-			a.Log("reaction receipt: %v", err)
+			a.logf("reaction receipt: %v", err)
 		}
 	}
 }
@@ -120,6 +121,9 @@ func (a reactionService) Carry(ctx context.Context, p assistantwire.SendParams, 
 }
 
 func (a reactionService) live(ctx context.Context, m, s string) ([]proto.Item, error) {
+	if a.Call == nil {
+		return nil, errors.New("reaction: device call unavailable")
+	}
 	var page struct {
 		Items []proto.Item `json:"items"`
 	}
@@ -139,12 +143,17 @@ func (a reactionService) wake(ctx context.Context, st reactionStore) error {
 	if !a.writable(ctx, l.Machine, l.Session, true) {
 		return nil
 	}
+	if a.Call == nil {
+		return errors.New("reaction: device call unavailable")
+	}
 	id := reactionIdentity(l)
 	body := "[Reaction " + id + "]\n" + reactionContext(l) + "\nAddress negative feedback briefly. Otherwise use message_react with silent=true, reaction_id=" + id + " and a fresh op_id to acknowledge quietly. To react back include target fields and key. After a silent receipt finish with one short closing line."
 	src := &proto.MessageSource{Kind: proto.SourceReaction, ReactionID: proto.ReactionID(id)}
 	params := map[string]any{"session_id": l.Session, "once_id": id, "resume_only": true, "message_source": src, "text": prompts.RelayMessageText(body, src, id)}
-	if err = a.Prepare(ctx, l.Machine, l.Session, params); err != nil {
-		return err
+	if a.Prepare != nil {
+		if err = a.Prepare(ctx, l.Machine, l.Session, params); err != nil {
+			return err
+		}
 	}
 	if err = st.StartReaction(ctx, l, id, body, ""); err != nil {
 		return err
@@ -176,7 +185,7 @@ func (a reactionService) reconcile(ctx context.Context, st reactionStore) error 
 			continue
 		}
 		for _, it := range items {
-			if transcript.ReactionWakeID(it) == turn.OnceID || turn.OwnerInput != "" && it.ClientMsgID == turn.OwnerInput {
+			if turn.OnceID != "" && transcript.ReactionWakeID(it) == turn.OnceID || turn.OwnerInput != "" && it.ClientMsgID == turn.OwnerInput {
 				if err = st.ConfirmReaction(ctx, turn.Machine, turn.Session, turn.OnceID, ""); err != nil {
 					return err
 				}
@@ -202,22 +211,22 @@ func (a reactionService) Run(ctx context.Context) {
 			}
 			attempt, cancel := context.WithTimeout(ctx, 20*time.Second)
 			if changes, err := st.ReactionInvalidations(attempt); err != nil {
-				a.Log("reaction invalidation: %v", err)
-			} else {
+				a.logf("reaction invalidation: %v", err)
+			} else if a.Broadcast != nil {
 				for _, v := range changes {
 					a.Broadcast(attempt, v.Machine, v.Session, v.History, v.Revision)
 				}
 			}
 			if err := a.wake(attempt, st); err != nil {
-				a.Log("reaction delivery: %v", err)
+				a.logf("reaction delivery: %v", err)
 			}
 			if now.After(nextCheck) {
 				nextCheck = now.Add(time.Minute)
 				if err := st.ExpireReactionReceipts(attempt); err != nil {
-					a.Log("reaction expiry: %v", err)
+					a.logf("reaction expiry: %v", err)
 				}
 				if err := a.reconcile(attempt, st); err != nil {
-					a.Log("reaction recovery: %v", err)
+					a.logf("reaction recovery: %v", err)
 				}
 			}
 			cancel()

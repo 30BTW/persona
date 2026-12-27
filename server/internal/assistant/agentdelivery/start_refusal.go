@@ -93,6 +93,7 @@ func PassToSuccessor(ctx context.Context) error {
 	next := *p.receipt
 	next.HandbackReason, next.LastError = "", ""
 	next.ProbePhase, next.NeedsReconcile, next.WithSuccessor = phaseLeft, true, true
+	next.Wait = decisionWait{}
 	return p.commit(next)
 }
 

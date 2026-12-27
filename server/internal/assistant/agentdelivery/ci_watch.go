@@ -28,9 +28,23 @@ var (
 	ciOtherWait      = lazyre.New(`(?i)\b(review|reviews|approval|deployment|deploy|feedback|manual|customer|client|user)\b|审核|审查|评审|部署|上线|反馈|手动|手工|客户|用户|レビュー|承認|デプロイ|フィードバック|手動|顧客|ユーザー`) // i18n-ignore: match model output
 )
 
+func validCIRepo(repo string) bool {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return false
+	}
+	if owner == "." || owner == ".." || name == "." || name == ".." {
+		return false
+	}
+	return owner[0] != '-' && name[0] != '-'
+}
+
 // CIWaitIntent is shared by triage and watch registration so unrelated waits
 // never require a second transcript read.
 func CIWaitIntent(w *proto.WorkState) bool {
+	if w == nil {
+		return false
+	}
 	wait := w.Wait + " " + w.Line
 	if ciOtherWait.MatchString(wait) || ciExternalSignal.MatchString(wait) && !ciExplicitSignal.MatchString(wait) {
 		return false
@@ -41,6 +55,9 @@ func CIWaitIntent(w *proto.WorkState) bool {
 // StartCIWatch records only an unambiguous PR. A number without a repository
 // can be checked only against the session directory's current branch.
 func StartCIWatch(c proto.Session, e *db.SessionWork, now time.Time, ask, reply string) {
+	if e == nil {
+		return
+	}
 	w := &e.Work
 	if e.WakeAt == nil || w.On != proto.WaitExternal || !w.ResetsAt.IsZero() {
 		return
@@ -55,6 +72,9 @@ func StartCIWatch(c proto.Session, e *db.SessionWork, now time.Time, ask, reply 
 			if a.Kind == proto.WorkArtifactPR && ciArtifactNumRe.MatchString(ref) {
 				ref = "PR #" + strings.TrimPrefix(ref, "#")
 			} else if match := ciArtifactRepoRe.FindStringSubmatch(ref); a.Kind == proto.WorkArtifactPR && len(match) == 3 {
+				if !validCIRepo(match[1]) {
+					return
+				}
 				ref = "https://github.com/" + match[1] + "/pull/" + match[2]
 			}
 			texts = append(texts, ref)
@@ -64,16 +84,16 @@ func StartCIWatch(c proto.Session, e *db.SessionWork, now time.Time, ask, reply 
 	var number int
 	for _, text := range texts {
 		for _, match := range ciPRURLRe.FindAllStringSubmatch(text, -1) {
-			n, _ := strconv.Atoi(match[2])
-			if n == 0 || number != 0 && number != n || repo != "" && !strings.EqualFold(repo, match[1]) {
+			n, err := strconv.Atoi(match[2])
+			if err != nil || n <= 0 || !validCIRepo(match[1]) || number != 0 && number != n || repo != "" && !strings.EqualFold(repo, match[1]) {
 				return
 			}
 			repo, number = match[1], n
 		}
 		for _, pattern := range []*lazyre.Regexp{ciPRNumberRe, ciBareNumberRe} {
 			for _, match := range pattern.FindAllStringSubmatch(text, -1) {
-				n, _ := strconv.Atoi(match[1])
-				if n == 0 || number != 0 && number != n {
+				n, err := strconv.Atoi(match[1])
+				if err != nil || n <= 0 || number != 0 && number != n {
 					return
 				}
 				number = n
@@ -88,11 +108,15 @@ func StartCIWatch(c proto.Session, e *db.SessionWork, now time.Time, ask, reply 
 
 // KeepCIWatch stores a durable PR CI watch and sets the next poll time on e.
 func KeepCIWatch(e *db.SessionWork, now time.Time, repo string, number int) {
+	if e == nil || e.WakeAt == nil {
+		return
+	}
 	w := &e.Work
-	w.CI = &proto.WorkCI{Repo: repo, Number: number, FallbackAt: *e.WakeAt}
-	at := now.Add(time.Minute).UTC()
-	if at.After(*e.WakeAt) {
-		at = *e.WakeAt
+	fallback := e.WakeAt.UTC().Round(0)
+	w.CI = &proto.WorkCI{Repo: repo, Number: number, FallbackAt: fallback}
+	at := now.Add(time.Minute).UTC().Round(0)
+	if at.After(fallback) {
+		at = fallback
 	}
 	e.WakeAt, w.WakeAt = &at, at
 }
@@ -114,15 +138,22 @@ func CICheckNames(names []string) string {
 
 // SameCIWatch verifies both the turn and the specific scheduled watch.
 func SameCIWatch(a, b db.SessionWork) bool {
-	return a.TurnAt.Equal(b.TurnAt) && a.WakeAt != nil && b.WakeAt != nil && a.WakeAt.Equal(*b.WakeAt) &&
-		a.Work.CI != nil && b.Work.CI != nil && *a.Work.CI == *b.Work.CI
+	if !a.TurnAt.Equal(b.TurnAt) || a.WakeAt == nil || b.WakeAt == nil || !a.WakeAt.Equal(*b.WakeAt) ||
+		a.Work.CI == nil || b.Work.CI == nil {
+		return false
+	}
+	ca, cb := a.Work.CI, b.Work.CI
+	return ca.Repo == cb.Repo && ca.Number == cb.Number && ca.FallbackAt.Equal(cb.FallbackAt) &&
+		ca.Polls == cb.Polls && ca.SourceErrors == cb.SourceErrors &&
+		ca.Observed == cb.Observed && ca.ObservedAt.Equal(cb.ObservedAt) &&
+		ca.TodoProof == cb.TodoProof && ca.Message == cb.Message
 }
 
 // StartRuntimeCIWatch attaches a PR CI watch when the task waits externally on
 // an exact tracked PR whose fresh status is open with pending checks.
 func StartRuntimeCIWatch(phase assistantwire.TaskPhase, w *assistantwire.TaskWaitState, prURL string,
 	samePR func(a, b string) bool, pending bool, e *db.SessionWork, now, fallback time.Time) bool {
-	if phase != assistantwire.TaskPhaseWaiting || w == nil || w.WaitingOn != assistantwire.WaitExternal {
+	if e == nil || samePR == nil || phase != assistantwire.TaskPhaseWaiting || w == nil || w.WaitingOn != assistantwire.WaitExternal {
 		return false
 	}
 	ref, checksTab := taskapp.RuntimeWaitPR(w.Target.Ref)
@@ -133,11 +164,12 @@ func StartRuntimeCIWatch(phase assistantwire.TaskPhase, w *assistantwire.TaskWai
 		return false
 	}
 	match := ciPRURLRe.FindStringSubmatch(prURL)
-	if len(match) != 3 || match[0] != prURL {
+	if len(match) != 3 || match[0] != prURL || !validCIRepo(match[1]) {
 		return false
 	}
-	if number, err := strconv.Atoi(match[2]); err == nil {
-		e.WakeAt = &fallback
+	if number, err := strconv.Atoi(match[2]); err == nil && number > 0 {
+		fb := fallback.UTC()
+		e.WakeAt = &fb
 		KeepCIWatch(e, now, match[1], number)
 		return true
 	}

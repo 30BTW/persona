@@ -206,7 +206,9 @@ func PersistWorkTurn1Failover(
 	MarkWorkTurn1FailoverEntry(&candidate, turnAt, now, retire)
 	if putDB != nil {
 		if err := putDB(wctx, candidate); err != nil {
-			logf("work: persist turn1 failover %s/%s: %v", machine, textfmt.Short(sid), err)
+			if logf != nil {
+				logf("work: persist turn1 failover %s/%s: %v", machine, textfmt.Short(sid), err)
+			}
 			return err
 		}
 	}
@@ -254,7 +256,9 @@ func RevertWorkTurn1Failover(
 	}
 	if putDB != nil {
 		if err := putDB(wctx, candidate); err != nil {
-			logf("work: revert turn1 failover %s/%s: %v", machine, textfmt.Short(sid), err)
+			if logf != nil {
+				logf("work: revert turn1 failover %s/%s: %v", machine, textfmt.Short(sid), err)
+			}
 			return err
 		}
 	}
@@ -417,10 +421,14 @@ func RunWorkTurn1Failover(
 	}
 	newMid, newSID, actualToL, actualToM, err := launch(targetMachine, backupWire, failedL, failedM, toL, toM, toEff, prompt, cwd, readonly)
 	if err != nil {
-		onLaunchErr(targetMachine, err)
+		if onLaunchErr != nil {
+			onLaunchErr(targetMachine, err)
+		}
 		return true
 	}
 	notice := turnrecovery.WorkTurn1SwitchNotice(lang, failedL, failedM, cmp.Or(actualToL, toL), cmp.Or(actualToM, toM), upstreamClass)
-	onSuccess(newMid, newSID, notice)
+	if onSuccess != nil {
+		onSuccess(newMid, newSID, notice)
+	}
 	return true
 }

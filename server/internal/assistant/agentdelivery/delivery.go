@@ -76,8 +76,10 @@ func DeliverWake(ctx context.Context, e db.SessionWork, kind string, now time.Ti
 			at := now.Add(2 * time.Minute).UTC()
 			next.WakeAt, next.Work.WakeAt = &at, at
 			if kind == "woke" {
-				next.Wakes--
-			} else {
+				if next.Wakes > 0 {
+					next.Wakes--
+				}
+			} else if next.Retries > 0 {
 				next.Retries--
 			}
 			return next, true
@@ -141,6 +143,9 @@ func WorkSendWait(row proto.Session, ok bool, sid string) time.Duration {
 
 // ClearWake resets pending wake scheduling and transient attempt counters on e.
 func ClearWake(e *db.SessionWork) {
+	if e == nil {
+		return
+	}
 	e.WakeAt, e.Work.WakeAt = nil, time.Time{}
 	if e.Work.On == proto.WaitTransient {
 		e.Work.Attempts, e.Work.Max = 0, 0
@@ -178,7 +183,9 @@ func PersistWakeIfDue(runCtx context.Context, st any, next db.SessionWork,
 		PutSessionWorkIfWakeDue(context.Context, db.SessionWork) (bool, error)
 	})
 	if !ok {
-		fallback(next)
+		if fallback != nil {
+			fallback(next)
+		}
 		return
 	}
 	ctx, cancel := context.WithTimeout(runCtx, db.BackgroundWriteTimeout)
@@ -219,12 +226,18 @@ func ReanswerKey(id, canonicalText string) string {
 // ReanswerMessageID is the hub once-only identity of a changed answer.
 func ReanswerMessageID(key string) string { return "reanswer:" + key }
 
+const maxCompletedReservations = 4096
+
 // Reservations serializes identical reanswer delivery within one manager. The
-// zero value is ready for use. A successful reservation remains marked; a real
-// failure releases it, while process recovery relies on ReanswerMessageID.
+// zero value is ready for use. Completed reservations remain marked up to a
+// bounded FIFO window while in-flight keys are never evicted; a real failure
+// releases the key, and process recovery or evicted keys rely on ReanswerMessageID.
 type Reservations struct {
-	mu   sync.Mutex
-	keys map[string]struct{}
+	mu       sync.Mutex
+	keys     map[string]struct{}
+	inFlight map[string]struct{}
+	order    []string
+	head     int
 }
 
 // Do reserves key before deliver. It reports whether this call attempted
@@ -239,12 +252,17 @@ func (r *Reservations) Do(key string, deliver func() error) (bool, error) {
 	if r.keys == nil {
 		r.keys = map[string]struct{}{}
 	}
+	if r.inFlight == nil {
+		r.inFlight = map[string]struct{}{}
+	}
 	r.keys[key] = struct{}{}
+	r.inFlight[key] = struct{}{}
 	r.mu.Unlock()
 	completed := false
 	defer func() {
 		if !completed {
 			r.mu.Lock()
+			delete(r.inFlight, key)
 			delete(r.keys, key)
 			r.mu.Unlock()
 		}
@@ -252,7 +270,23 @@ func (r *Reservations) Do(key string, deliver func() error) (bool, error) {
 	if err := deliver(); err != nil {
 		return true, err
 	}
+	r.mu.Lock()
+	delete(r.inFlight, key)
+	r.order = append(r.order, key)
+	for len(r.order)-r.head > maxCompletedReservations {
+		old := r.order[r.head]
+		r.order[r.head] = ""
+		r.head++
+		if _, active := r.inFlight[old]; !active {
+			delete(r.keys, old)
+		}
+	}
+	if r.head >= maxCompletedReservations {
+		r.order = append([]string(nil), r.order[r.head:]...)
+		r.head = 0
+	}
 	completed = true
+	r.mu.Unlock()
 	return true, nil
 }
 

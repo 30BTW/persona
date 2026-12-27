@@ -63,7 +63,7 @@ func ConfirmRelayTranscript(
 			// A Claude Code queued_command already in the transcript counts as delivery (#19292).
 			clientID := proto.SegmentOnceIDPrefix + onceID
 			if relayID != "" {
-				if relayID == onceID && (it.ClientMsgID == "" || it.ClientMsgID == clientID) {
+				if onceID != "" && relayID == onceID && (it.ClientMsgID == "" || it.ClientMsgID == clientID) {
 					return true, nil
 				}
 				continue
@@ -72,7 +72,7 @@ func ConfirmRelayTranscript(
 				continue // a to-do outbox acknowledgment requires the transcript envelope
 			}
 			if strings.HasPrefix(it.ClientMsgID, proto.SegmentOnceIDPrefix) {
-				if it.ClientMsgID == clientID {
+				if onceID != "" && it.ClientMsgID == clientID {
 					return true, nil
 				}
 				continue
@@ -106,7 +106,10 @@ func ConfirmRelayTranscript(
 			return false, fmt.Errorf("transcript verification truncated before %s (empty page with has_more)", triedAt.Format(time.RFC3339))
 		}
 		oldestSeq := items[0].Seq
-		if oldestSeq <= 1 {
+		if oldestSeq <= 0 {
+			return false, fmt.Errorf("transcript verification invalid cursor before %s (seq=%d)", triedAt.Format(time.RFC3339), oldestSeq)
+		}
+		if oldestSeq == 1 {
 			return false, nil
 		}
 		if beforeSeq > 0 && oldestSeq >= beforeSeq {

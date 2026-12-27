@@ -20,6 +20,9 @@ func IsRuntimeExternalWait(w proto.WorkState) bool {
 // TurnAt and By so backfill does not re-triage the same stopped turn.
 // Background tasks, /loop waits, usage-limit waits, and non-external waits are preserved.
 func ClearStaleExternalWait(e *db.SessionWork) bool {
+	if e == nil {
+		return false
+	}
 	w := &e.Work
 	if w.Phase != proto.WorkBlocked || w.On != proto.WaitExternal || !w.ResetsAt.IsZero() {
 		return false
@@ -38,6 +41,9 @@ func ClearStaleExternalWait(e *db.SessionWork) bool {
 // CancelCIWatch cancels an active CI watch and clears its stale blocked/external
 // wait when the entry was only waiting on CI or task-runtime external checks.
 func CancelCIWatch(e *db.SessionWork) {
+	if e == nil {
+		return
+	}
 	if !ClearStaleExternalWait(e) {
 		e.WakeAt, e.Work.WakeAt, e.Work.CI = nil, time.Time{}, nil
 	}
@@ -46,6 +52,9 @@ func CancelCIWatch(e *db.SessionWork) {
 // ClearWakeOrRuntimeWait clears a pending wake on e and, when e held a CI watch or
 // a task-runtime external wait, exits its stale blocked/external state as well.
 func ClearWakeOrRuntimeWait(e *db.SessionWork) {
+	if e == nil {
+		return
+	}
 	if e.Work.CI != nil || IsRuntimeExternalWait(e.Work) {
 		CancelCIWatch(e)
 		return
@@ -56,6 +65,9 @@ func ClearWakeOrRuntimeWait(e *db.SessionWork) {
 // RetireTodoWorkEntry clears pending wake, CI watch, work card, and any stale
 // runtime/CI blocked/external wait when a todo completes or fails, then marks RetiredAt.
 func RetireTodoWorkEntry(e *db.SessionWork, settle bool, now time.Time) {
+	if e == nil {
+		return
+	}
 	staleWait := IsRuntimeExternalWait(e.Work) || e.Work.CI != nil ||
 		(settle && e.Work.Phase == proto.WorkBlocked && e.Work.On == proto.WaitExternal && e.Work.ResetsAt.IsZero() && e.Work.Wait != "")
 	e.WakeAt, e.Work.WakeAt, e.Work.CI, e.InteractionID, e.Work.InteractionID = nil, time.Time{}, nil, "", ""

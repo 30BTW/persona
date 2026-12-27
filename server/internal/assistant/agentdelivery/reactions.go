@@ -45,12 +45,21 @@ type reactionService struct {
 type Reactions = reactionService
 
 func (a reactionService) store() reactionStore {
+	if a.Store == nil {
+		return nil
+	}
 	st, _ := a.Store().(reactionStore)
 	return st
 }
 
+func (a reactionService) logf(format string, args ...any) {
+	if a.Log != nil {
+		a.Log(format, args...)
+	}
+}
+
 func (a reactionService) eligible(ctx context.Context, m, s string) (proto.Session, bool) {
-	if m == "" || s == "" {
+	if m == "" || s == "" || a.Session == nil {
 		return proto.Session{}, false
 	}
 	row, ok := a.Session(ctx, m, s)
@@ -147,10 +156,10 @@ func (a reactionService) serve(w http.ResponseWriter, r *http.Request) {
 
 func (a reactionService) write(ctx context.Context, st reactionStore, m, s string, w db.ReactionWrite) (db.ReactionResult, error) {
 	out, err := st.WriteReaction(ctx, m, s, w)
-	if err == nil && out.Changed && !out.Replayed {
+	if err == nil && out.Changed && !out.Replayed && a.Broadcast != nil {
 		a.Broadcast(ctx, m, s, out.History, out.Revision)
 	}
-	if err == nil && out.Disposition == "silent" {
+	if err == nil && out.Disposition == "silent" && a.Silent != nil {
 		a.Silent(ctx, m, s)
 	}
 	return out, err
