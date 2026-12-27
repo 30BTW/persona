@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/attentiondecay"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
+	"pgregory.net/rapid"
 )
 
 type testStore struct {
@@ -194,4 +195,99 @@ func TestStoreFailuresReachCaller(t *testing.T) {
 	if _, err := r.Prune(t.Context()); !errors.Is(err, failure) {
 		t.Fatalf("Prune error = %v", err)
 	}
+}
+
+func TestEnabledDottedAndNestedPrecedence(t *testing.T) {
+	cases := []struct {
+		name    string
+		config  string
+		want    bool
+		wantErr bool
+	}{
+		{name: "dotted true", config: `{"assistant.attention_decay":true}`, want: true},
+		{name: "dotted false", config: `{"assistant.attention_decay":false}`, want: false},
+		{name: "dotted null", config: `{"assistant.attention_decay":null}`, want: false},
+		{name: "nested false overrides dotted true", config: `{"assistant":{"attention_decay":false},"assistant.attention_decay":true}`, want: false},
+		{name: "nested true overrides dotted false", config: `{"assistant":{"attention_decay":true},"assistant.attention_decay":false}`, want: true},
+		{name: "nested null overrides dotted true", config: `{"assistant":{"attention_decay":null},"assistant.attention_decay":true}`, want: false},
+		{name: "nested true ignores invalid dotted copy", config: `{"assistant":{"attention_decay":true},"assistant.attention_decay":"bad"}`, want: true},
+		{name: "invalid dotted string rejected", config: `{"assistant.attention_decay":"true"}`, wantErr: true},
+		{name: "invalid nested number rejected", config: `{"assistant":{"attention_decay":1}}`, wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := configFile(t, []byte(tc.config))
+			got, err := attentiondecay.Enabled(path)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("Enabled(%s) = %v, nil; want error", tc.config, got)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("Enabled(%s) = %v, %v; want %v, nil", tc.config, got, err, tc.want)
+			}
+		})
+	}
+
+	store := &testStore{}
+	r, err := attentiondecay.Open(configFile(t, []byte(`{"assistant.attention_decay":true}`)), store, func() time.Time {
+		return time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	})
+	if err != nil || !r.Enabled() {
+		t.Fatalf("Open(dotted true) = enabled:%v, err:%v; want enabled", r.Enabled(), err)
+	}
+	if err := r.Record(t.Context(), w.AttentionDecaySourceAssistant, w.NotificationKindNotifyUser, w.AttentionDecayActed); err != nil {
+		t.Fatal(err)
+	}
+	if store.writes != 1 {
+		t.Fatalf("writes = %d, want 1", store.writes)
+	}
+}
+
+func TestRapidEnabledConfigPrecedence(t *testing.T) {
+	type opt int
+	const (
+		optAbsent opt = iota
+		optNull
+		optFalse
+		optTrue
+	)
+	encode := func(v opt) any {
+		switch v {
+		case optNull:
+			return nil
+		case optFalse:
+			return false
+		case optTrue:
+			return true
+		default:
+			return nil
+		}
+	}
+	rapid.Check(t, func(rt *rapid.T) {
+		nested := rapid.SampledFrom([]opt{optAbsent, optNull, optFalse, optTrue}).Draw(rt, "nested")
+		dotted := rapid.SampledFrom([]opt{optAbsent, optNull, optFalse, optTrue}).Draw(rt, "dotted")
+		doc := map[string]any{}
+		if nested != optAbsent {
+			doc["assistant"] = map[string]any{"attention_decay": encode(nested)}
+		}
+		if dotted != optAbsent {
+			doc["assistant.attention_decay"] = encode(dotted)
+		}
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			rt.Fatal(err)
+		}
+		want := false
+		if nested != optAbsent {
+			want = nested == optTrue
+		} else {
+			want = dotted == optTrue
+		}
+		got, err := attentiondecay.Enabled(configFile(t, raw))
+		if err != nil || got != want {
+			rt.Fatalf("Enabled(%s) = %v, %v; want %v, nil", raw, got, err, want)
+		}
+	})
 }

@@ -1,6 +1,7 @@
 package attentiondecay
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,13 +47,25 @@ func Enabled(configFile string) (bool, error) {
 	}
 	var cfg struct {
 		Assistant struct {
-			Enabled bool `json:"attention_decay"`
+			Enabled json.RawMessage `json:"attention_decay"`
 		} `json:"assistant"`
+		Enabled json.RawMessage `json:"assistant.attention_decay"`
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return false, fmt.Errorf("%s: %w", key, err)
 	}
-	return cfg.Assistant.Enabled, nil
+	val := bytes.TrimSpace(cfg.Assistant.Enabled)
+	if len(val) == 0 {
+		val = bytes.TrimSpace(cfg.Enabled)
+	}
+	if len(val) == 0 || bytes.Equal(val, []byte("null")) {
+		return false, nil
+	}
+	var enabled bool
+	if err := json.Unmarshal(val, &enabled); err != nil {
+		return false, fmt.Errorf("%s: %w", key, err)
+	}
+	return enabled, nil
 }
 
 // RecordingSetting is the outcome-recording opt-in.
