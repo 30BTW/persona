@@ -266,6 +266,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
       queueMicrotask(flush);
     };
     const load = async () => {
+      const coveringHint = dirty;
       dirty = false;
       readingList.current = true;
       setLoading(true);
@@ -331,7 +332,9 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
           return;
         }
         setScopedListError({ scope: requestScope, error: err });
-        if (showBasic) retry.failed(err, changed);
+        // A failed read did not cover this hint. Revalidate once on return, even for a non-retryable response.
+        if (coveringHint && document.visibilityState === "hidden") dirty = true;
+        else if (showBasic) retry.failed(err, changed);
         setSettledScope(requestScope);
       } finally {
         if (!ac.signal.aborted) {

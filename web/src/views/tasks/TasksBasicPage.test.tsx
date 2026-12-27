@@ -1013,6 +1013,38 @@ describe("TasksBasicPage", () => {
     expect(requestedCursors).toEqual([null, "page2"]);
   });
 
+  it("reclaims a push that failed after the tab was hidden without looping on a foreground refusal", async ({ onTestFinished }) => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    onTestFinished(() => visibility.mockRestore());
+    let reject!: (error: Error) => void;
+    let requests = 0;
+    vi.stubGlobal("fetch", vi.fn((input: string) => {
+      if (new URL(String(input), "http://hub").pathname !== "/api/v1/tasks") return json({});
+      if (++requests === 2) return new Promise<Response>((_, fail) => { reject = fail; });
+      if (requests > 3) return json({}, 403);
+      return json({ tasks: [{ id: "a", title: "Task " + requests, phase: "working", manager: "assistant",
+        updated_at: "2026-12-01T11:00:00Z" }], counts: { open: 1, closed: 0, needs_you: 0 } });
+    }));
+    act(() => root.render(<TasksBasicPage />));
+    await flush();
+    act(() => todoReadsChanged());
+    await flush();
+    visibility.mockReturnValue("hidden");
+    reject(new Error("read refused"));
+    await flush();
+    expect(requests).toBe(2);
+    expect(host.textContent).toContain("Task 1");
+    visibility.mockReturnValue("visible");
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await flush();
+    expect(host.textContent).toContain("Task 3");
+    act(() => todoReadsChanged());
+    await flush();
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await flush();
+    expect(requests).toBe(4);
+  });
+
   it("retries a transient push failure with the same scope, then stops on unmount", async () => {
     vi.useFakeTimers();
     try {
