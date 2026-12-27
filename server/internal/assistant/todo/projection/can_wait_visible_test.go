@@ -10,7 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func TestCanWaitOwnerDecisionIsImmediatelyVisibleAndCounted(t *testing.T) {
+func TestCanWaitOwnerDecisionIsListedNotCounted(t *testing.T) {
 	now := testNow
 	for _, canonical := range []bool{false, true} {
 		f := Facts{ID: "decision", Project: "release", CreatedAt: now, UpdatedAt: now,
@@ -31,10 +31,33 @@ func TestCanWaitOwnerDecisionIsImmediatelyVisibleAndCounted(t *testing.T) {
 		if v.Section != assistantwire.TodoListSectionNeedsYou || !v.CanWait || len(v.Asks) != 1 || !v.Asks[0].CanWait || v.Asks[0].ID != DecisionAskID(now) {
 			t.Fatalf("canonical=%v: deferred decision is not visible with its original ask: %+v", canonical, v)
 		}
+		if !v.NextChangeAt.Equal(now.Add(48 * time.Hour)) {
+			t.Fatalf("canonical=%v: can_wait next_change_at = %v, want the 48h SLA", canonical, v.NextChangeAt)
+		}
 		counts := Counts([]Facts{f}, views)
 		places := Places([]Facts{f}, views, nil)
-		if counts.NeedsYou != 1 || counts.Open != 1 || places.Counts.NeedsYou != 1 || places.Places[len(places.Places)-1].NeedsYou != 1 {
-			t.Fatalf("canonical=%v: counts=%+v places=%+v", canonical, counts, places)
+		if counts.NeedsYou != 0 || counts.Sections.Of(assistantwire.TodoListSectionNeedsYou) != 1 || counts.Open != 1 ||
+			places.Counts.NeedsYou != 0 || places.Places[0].NeedsYou != 0 || places.Places[len(places.Places)-1].NeedsYou != 0 {
+			t.Fatalf("canonical=%v: counts=%+v places=%+v, want the Can wait row listed but not counted", canonical, counts, places)
+		}
+		// When the briefing hold ends (SLA elapsed or ForBriefing cleared), the decision counts immediately.
+		elapsed := View(f, now.Add(48*time.Hour))
+		if elapsed.Section != assistantwire.TodoListSectionNeedsYou || elapsed.CanWait || elapsed.Reason != assistantwire.TodoReasonOwnerDecides {
+			t.Fatalf("canonical=%v: SLA-elapsed decision = %+v, want immediate owner_decides", canonical, elapsed)
+		}
+		if got := Counts([]Facts{f}, []assistantwire.TodoSummary{elapsed}); got.NeedsYou != 1 {
+			t.Fatalf("canonical=%v: SLA-elapsed decision counts = %+v, want NeedsYou=1", canonical, got)
+		}
+		released := f
+		ask := *f.Ask
+		ask.ForBriefing = false
+		released.Ask = &ask
+		releasedView := View(released, now.Add(time.Minute))
+		if releasedView.Section != assistantwire.TodoListSectionNeedsYou || releasedView.CanWait || releasedView.Reason != assistantwire.TodoReasonOwnerDecides {
+			t.Fatalf("canonical=%v: released decision = %+v, want immediate owner_decides", canonical, releasedView)
+		}
+		if got := Counts([]Facts{released}, []assistantwire.TodoSummary{releasedView}); got.NeedsYou != 1 {
+			t.Fatalf("canonical=%v: released decision counts = %+v, want NeedsYou=1", canonical, got)
 		}
 		// Removing the original decision, not creating a second ask, clears the count.
 		f.Ask = nil
@@ -70,6 +93,25 @@ func TestRecheckDecisionsStayListedWithoutInflatingAlerts(t *testing.T) {
 	if c := Counts(rows, views); c.NeedsYou != 2 {
 		t.Fatalf("independent delivery and agent requests should still alert: %+v", c)
 	}
+	// A Can wait decision follows the same rule: listed without counting, but an independent delivery approval
+	// or live agent request beside it still alerts.
+	canWaitRow := Facts{ID: "can_wait", Project: "release", CreatedAt: testNow, UpdatedAt: testNow,
+		Ask: &Ask{Outcome: outcomeDecide, Verdict: reviewNeedsUser, AskedAt: testNow, Question: "Which release window?", ForBriefing: true}}
+	cwViews := Views([]Facts{canWaitRow}, testNow.Add(time.Minute))
+	if c := Counts([]Facts{canWaitRow}, cwViews); c.NeedsYou != 0 || c.Sections.Of(assistantwire.TodoListSectionNeedsYou) != 1 {
+		t.Fatalf("held Can wait decision should be listed without alerting: %+v", c)
+	}
+	canWaitRow.Delivery = &Delivery{Owner: true}
+	cwViews = Views([]Facts{canWaitRow}, testNow.Add(time.Minute))
+	if c := Counts([]Facts{canWaitRow}, cwViews); c.NeedsYou != 1 {
+		t.Fatalf("Can wait decision with an independent delivery approval should alert: %+v", c)
+	}
+	canWaitRow.Delivery = nil
+	cwViews = Views([]Facts{canWaitRow}, testNow.Add(time.Minute))
+	cwViews[0].Reason = assistantwire.TodoReasonAgentAsks
+	if c := Counts([]Facts{canWaitRow}, cwViews); c.NeedsYou != 1 {
+		t.Fatalf("Can wait row with an independent agent request should alert: %+v", c)
+	}
 }
 
 func TestCanonicalCanWaitRespectsBriefingSLAAndLiveWork(t *testing.T) {
@@ -89,20 +131,32 @@ func TestCanonicalCanWaitRespectsBriefingSLAAndLiveWork(t *testing.T) {
 		!v.NextChangeAt.Equal(asked.Add(48*time.Hour)) {
 		t.Fatalf("held canonical decision = %+v, want can_wait with deferred ask waking at the SLA", v)
 	}
-	// The same held facts read at the SLA deadline move to immediate owner_decides.
+	if c := Counts([]Facts{facts}, []assistantwire.TodoSummary{View(facts, now)}); c.NeedsYou != 0 || c.Sections.Of(assistantwire.TodoListSectionNeedsYou) != 1 {
+		t.Fatalf("held canonical decision counts = %+v, want listed in Needs you but not counted", c)
+	}
+	// The same held facts read at the SLA deadline move to immediate owner_decides and count.
 	if v := View(facts, asked.Add(48*time.Hour)); v.Reason != assistantwire.TodoReasonOwnerDecides || v.CanWait || len(v.Asks) != 1 || v.Asks[0].CanWait {
 		t.Fatalf("SLA-expired canonical decision = %+v, want immediate owner_decides", v)
+	}
+	if c := Counts([]Facts{facts}, []assistantwire.TodoSummary{View(facts, asked.Add(48*time.Hour))}); c.NeedsYou != 1 {
+		t.Fatalf("SLA-expired canonical decision counts = %+v, want NeedsYou=1", c)
 	}
 	// Clearing the briefing hold on the same decision makes it immediate at the earlier time too.
 	facts.Ask.ForBriefing = false
 	if v := View(facts, now); v.Reason != assistantwire.TodoReasonOwnerDecides || v.CanWait || len(v.Asks) != 1 || v.Asks[0].CanWait {
 		t.Fatalf("released canonical decision = %+v, want immediate owner_decides", v)
 	}
+	if c := Counts([]Facts{facts}, []assistantwire.TodoSummary{View(facts, now)}); c.NeedsYou != 1 {
+		t.Fatalf("released canonical decision counts = %+v, want NeedsYou=1", c)
+	}
 	facts.Ask.ForBriefing = true
 	facts.Agents = []Agent{{MachineID: "computer", SessionID: "worker"}}
 	facts.Sessions = []proto.Session{{MachineID: "computer", SessionID: "worker", State: proto.StateWorking, UpdatedAt: now}}
 	if v := View(facts, now); v.Section != assistantwire.TodoListSectionWorking || v.Reason != assistantwire.TodoReasonAgentRunning || v.CanWait || len(v.Asks) != 0 {
 		t.Fatalf("canonical held decision with live work = %+v, want working without the held ask", v)
+	}
+	if c := Counts([]Facts{facts}, []assistantwire.TodoSummary{View(facts, now)}); c.NeedsYou != 0 {
+		t.Fatalf("canonical held decision with live work counts = %+v, want NeedsYou=0", c)
 	}
 	facts.Canonical = nil
 	if v := View(facts, now); v.Section != assistantwire.TodoListSectionWorking || v.Reason != assistantwire.TodoReasonAgentRunning || v.CanWait {

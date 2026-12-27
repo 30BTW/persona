@@ -6,14 +6,15 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-// A decision due for recheck stays in its section. A separate live request, delivery
-// approval or carried step still alerts the owner.
+// A decision due for recheck or held for the briefing (Can wait) stays in its section without alerting the
+// owner. A separate live request, delivery approval or carried step still alerts the owner.
 func (f *Facts) needsAttention(view assistantwire.TodoSummary) bool {
 	if f.Quiet || view.Section != assistantwire.TodoListSectionNeedsYou {
 		return false
 	}
-	if f.Freshness != assistantwire.TodoFreshnessRecheck || (view.Reason != assistantwire.TodoReasonOwnerDecides && view.Reason != assistantwire.TodoReasonCanWait) ||
-		(f.Ask == nil && (f.Supervision == nil || f.Supervision.State != reviewNeedsUser)) || (f.Delivery != nil && f.Delivery.Owner) {
+	held := view.Reason == assistantwire.TodoReasonCanWait ||
+		(f.Freshness == assistantwire.TodoFreshnessRecheck && view.Reason == assistantwire.TodoReasonOwnerDecides)
+	if !held || (f.Ask == nil && (f.Supervision == nil || f.Supervision.State != reviewNeedsUser)) || (f.Delivery != nil && f.Delivery.Owner) {
 		return true
 	}
 	for _, ask := range view.Asks {

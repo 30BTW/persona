@@ -17,22 +17,20 @@ import (
 //   - todo/projection: the to-do list's canonical View/Views/Counts/VisitRows, reached through the manager's
 //     listedTodos + todoProjectionOf read path;
 //   - task/projection: the flat Core TaskSummary (SummaryAt) and ApplyPipelineAttention for cardless pipelines;
-//   - direction_tree: the legacy direction tree built by Service.directionTree, including its carried-child rollup;
+//   - direction_tree: the legacy direction tree built by Service.directionTree, including its carried-child rollup
+//     and its role_pipeline owner-action attention;
 //   - counts_view: the counts view (fleetcountadapt.Fleet.View, tray teller CountsTracker) and its generation fence.
 //
-// The server has three documented known_differences in the corpus: two U8-P1-2-DIRECTION-TREE marks (cardless
-// pipelines folded into Core TaskSummary but missed by the direction tree) and one U8-P1-4-SERVER-COUNTS-CAN-WAIT
-// mark (the to-do projection counts a Can wait decision). Those three are asserted to equal the corpus' `replace`
-// values and to differ from the corpus target, so a later server fix flips them cleanly. Every other scenario is
-// asserted against the corpus expectation (with derived aggregates recomputed from the server counts); the
-// client-only presentation cases (Web sidebar overflow, optional inbox field, unknown counts view) assert the
-// server-side portion of the contract explicitly and never skip.
+// The corpus carries no server known_differences: every one of the 24 scenarios is asserted against the corpus
+// expectation (with derived aggregates recomputed from the server counts); the client-only presentation cases (Web
+// sidebar overflow, optional inbox field, unknown counts view) assert the server-side portion of the contract
+// explicitly and never skip.
 
 // Server seeds a server with case c as its events left it (state) and reads it back.
 type Server func(t *testing.T, c Case, state *Replay) Reading
 
 // ServerContract drives every one of the 24 shared U8 scenarios through the real server
-// production functions and asserts the corpus expectation with the documented server known differences pinned.
+// production functions and asserts the corpus expectation directly (the corpus carries no server known_differences).
 func ServerContract(t *testing.T, path string, server Server) {
 	doc := readCorpus(t, path)
 	if len(doc.Cases) != 24 {
@@ -71,63 +69,53 @@ func ServerContract(t *testing.T, path string, server Server) {
 	}
 }
 
-// KnownDifferencePins pins all three server known_differences against the real server outputs:
-// each replace value must equal what the server produces today and differ from the corpus target.
-func KnownDifferencePins(t *testing.T, path string, server Server) {
+// HasNoKnownDifferences asserts the corpus carries no server known_differences and that the three previously pinned
+// server drifts now match the corpus target through the real server paths.
+func HasNoKnownDifferences(t *testing.T, path string, server Server) {
 	doc := readCorpus(t, path)
-	pinned := 0
 	for _, c := range doc.Cases {
-		replaced := serverReplace(c)
-		if len(replaced) == 0 {
-			continue
-		}
-		pinned++
-		state := replayAt(t, c, len(c.Events)-1)
-		w := server(t, c, state)
-		obs := observe(t, c, state, w)
-		raw := toMap(t, c.Expected)
-		for path, want := range replaced {
-			got := observedPath(obs, path)
-			if !jsonEqual(got, want) {
-				t.Errorf("%s %s: server produces %v, corpus replace %v", c.Name, path, got, want)
-			}
-			target := getPath(raw, path)
-			if target == nil {
-				t.Errorf("%s %s: replace path missing from expected", c.Name, path)
-				continue
-			}
-			if jsonEqual(target, want) {
-				t.Errorf("%s %s: replace %v equals the corpus target; the mark changes nothing", c.Name, path, want)
-			}
-		}
 		for _, mark := range c.KnownDifferences {
-			if mark.Client != "server" {
-				continue
-			}
-			switch mark.Decision {
-			case "U8-P1-2-DIRECTION-TREE":
-				r1 := obs.Requests["r1"]
-				if r1.CorePhase != string(assistantwire.CoreTaskPhaseNeedsYou) {
-					t.Errorf("%s: U8-P1-2-DIRECTION-TREE expects Core TaskSummary needs_you, got %s", c.Name, r1.CorePhase)
-				}
-				if r1.TreeState == treeNeedsYou {
-					t.Errorf("%s: direction tree now counts the cardless pipeline; flip the mark", c.Name)
-				}
-			case "U8-P1-4-SERVER-COUNTS-CAN-WAIT":
-				r1 := obs.Requests["r1"]
-				if r1.ViewReason != string(assistantwire.TodoReasonCanWait) || r1.ViewSection != string(assistantwire.TodoListSectionNeedsYou) {
-					t.Errorf("%s: can_wait row = %s/%s", c.Name, r1.ViewSection, r1.ViewReason)
-				}
-				if r1.TotalCount != 1 {
-					t.Errorf("%s: can_wait count = %d, want 1 (pinned drift)", c.Name, r1.TotalCount)
-				}
-			default:
-				t.Errorf("%s: unhandled server known difference decision %q", c.Name, mark.Decision)
+			if mark.Client == "server" {
+				t.Errorf("%s: unexpected server known difference %q", c.Name, mark.Decision)
 			}
 		}
 	}
-	if pinned != 3 {
-		t.Fatalf("pinned %d server known-difference cases, want 3", pinned)
+	for _, name := range []string{
+		"cardless_pipeline_owner_action_dock_view",
+		"cardless_pipeline_owns_dock_slot",
+		"can_wait_suppressed",
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := caseByName(t, path, name)
+			state := replayAt(t, c, len(c.Events)-1)
+			w := server(t, c, state)
+			obs := observe(t, c, state, w)
+			raw := toMap(t, c.Expected)
+			switch name {
+			case "cardless_pipeline_owner_action_dock_view", "cardless_pipeline_owns_dock_slot":
+				r1 := obs.Requests["r1"]
+				if r1.TreeState != treeNeedsYou || r1.CorePhase != string(assistantwire.CoreTaskPhaseNeedsYou) {
+					t.Errorf("%s: cardless pipeline tree=%q core=%s, want needs_you in both", name, r1.TreeState, r1.CorePhase)
+				}
+				if obs.SurfaceTotals["section_header"] != 2 || obs.LegacyTree != 2 {
+					t.Errorf("%s: direction tree total=%d section_header=%d, want 2", name, obs.LegacyTree, obs.SurfaceTotals["section_header"])
+				}
+				if want := intOf(raw["surface_totals"].(map[string]any)["section_header"]); obs.SurfaceTotals["section_header"] != want {
+					t.Errorf("%s: server section_header = %d, corpus target = %d", name, obs.SurfaceTotals["section_header"], want)
+				}
+			case "can_wait_suppressed":
+				r1 := obs.Requests["r1"]
+				if !r1.Listed || !r1.ListedNotCounted || r1.TotalCount != 0 || r1.TreeState == treeNeedsYou {
+					t.Errorf("%s: can_wait row = %+v tree=%q, want listed-not-counted and absent from the needs_you tree", name, r1, r1.TreeState)
+				}
+				if obs.SurfaceTotals["section_header"] != 1 || obs.Totals["listed_not_counted"] != 1 {
+					t.Errorf("%s: section_header=%d listed_not_counted=%d, want 1/1", name, obs.SurfaceTotals["section_header"], obs.Totals["listed_not_counted"])
+				}
+				if want := intOf(raw["requests"].(map[string]any)["r1"].(map[string]any)["total_count"]); r1.TotalCount != want {
+					t.Errorf("%s: server can_wait total_count = %d, corpus target = %d", name, r1.TotalCount, want)
+				}
+			}
+		})
 	}
 }
 
@@ -188,49 +176,19 @@ func ClientOnlyCases(t *testing.T, path string, server Server) {
 }
 
 // assertDirectionTree reads the real Service.directionTree TreeByDir counts for every scenario and compares them
-// with the corpus d1_tree target (with any pinned server replacement applied). The parent_parked scenario has an
-// un-marked legacy todoCarriedByParent drift and is asserted explicitly.
+// with the corpus d1_tree target.
 func assertDirectionTree(t *testing.T, c Case, state *Replay, obs observed) {
 	t.Helper()
 	rawReqs := toMap(t, c.Expected)["requests"].(map[string]any)
-	replace := serverReplace(c)
 	wantD1 := 0
 	for id, req := range state.Reqs {
 		r := rawReqs[id].(map[string]any)
 		want := intOf(r["counts"].(map[string]any)["d1_tree"])
-		if v, ok := replace["requests."+id+".counts.d1_tree"]; ok {
-			want = intOf(v)
-		}
 		if req.Owner == "d1" {
 			wantD1 += want
 		} else if want != 0 {
 			t.Errorf("%s: main-scoped request %s expects d1_tree %d, want 0", c.Name, id, want)
 		}
-	}
-	if c.Name == "parent_parked_child_action_visible" {
-		// Un-marked legacy todoCarriedByParent parked-parent drift characterization (for PR 3 to converge): the
-		// real direction tree still carries the child under the canonical parked parent, so both directions and
-		// the legacy tree total read 0, while the real to-do projection counts the child once and cases.json
-		// expects d1_tree == 1 for r2 with no server known_differences mark yet.
-		if obs.TreeByDir["conv_lead_a"] != 0 || obs.TreeByDir["conv_main"] != 0 || obs.LegacyTree != 0 {
-			t.Errorf("%s: real direction tree TreeByDir=%v legacyTotal=%d, want conv_lead_a=0 conv_main=0 legacy=0 (legacy todoCarriedByParent parked-parent drift)",
-				c.Name, obs.TreeByDir, obs.LegacyTree)
-		}
-		if wantD1 != 1 {
-			t.Errorf("%s: cases.json d1_tree target = %d, want 1", c.Name, wantD1)
-		}
-		if obs.ProjectionNeedsYou != 1 {
-			t.Errorf("%s: real todo/projection Counts.NeedsYou = %d, want 1", c.Name, obs.ProjectionNeedsYou)
-		}
-		if r2 := obs.Requests["r2"]; r2.ViewSection != string(assistantwire.TodoListSectionNeedsYou) || !r2.ServerCount || r2.TotalCount != 1 || r2.Carried {
-			t.Errorf("%s: real todo/projection child row = %+v, want needs_you counted once and not carried", c.Name, r2)
-		}
-		for _, mark := range c.KnownDifferences {
-			if mark.Client == "server" {
-				t.Errorf("%s: parent_parked carries server known difference %q; the drift is un-marked for PR 3", c.Name, mark.Decision)
-			}
-		}
-		return
 	}
 	if got := obs.TreeByDir["conv_lead_a"]; got != wantD1 {
 		t.Errorf("%s: real direction tree TreeByDir[conv_lead_a] = %d, cases.json d1_tree target = %d", c.Name, got, wantD1)
@@ -238,10 +196,10 @@ func assertDirectionTree(t *testing.T, c Case, state *Replay, obs observed) {
 }
 
 // assertCaseClauses adds the explicit server-side clause assertions for each scenario on top of the summary
-// comparison, including the three pinned known differences and the client-only cases' server portions.
+// comparison, including the converged cardless pipeline, parked-parent child and Can wait contracts and the
+// client-only cases' server portions.
 func assertCaseClauses(t *testing.T, c Case, state *Replay, w Reading, obs observed, server Server) {
 	t.Helper()
-	replace := serverReplace(c)
 	raw := toMap(t, c.Expected)
 	assertDirectionTree(t, c, state, obs)
 	switch c.Name {
@@ -278,23 +236,20 @@ func assertCaseClauses(t *testing.T, c Case, state *Replay, w Reading, obs obser
 			t.Errorf("active replacement must count once: %+v", r2)
 		}
 	case "cardless_pipeline_owner_action_dock_view", "cardless_pipeline_owns_dock_slot":
-		// Pinned U8-P1-2-DIRECTION-TREE: Core TaskSummary folds the cardless pipeline into needs_you, while the
-		// legacy direction tree (the visible section header) reads only the todo view's NeedsYou section and misses it.
+		// Core TaskSummary and the direction tree both fold the cardless role_pipeline owner action into
+		// needs_you, so the visible section header counts it beside the active d1 request.
 		r1 := obs.Requests["r1"]
 		if r1.CorePhase != string(assistantwire.CoreTaskPhaseNeedsYou) {
 			t.Errorf("Core TaskSummary phase = %s, want needs_you after ApplyPipelineAttention", r1.CorePhase)
 		}
-		if r1.TreeState == treeNeedsYou {
-			t.Errorf("direction tree counted the cardless pipeline task as needs_you; the pinned U8-P1-2-DIRECTION-TREE drift is gone")
+		if r1.TreeState != treeNeedsYou {
+			t.Errorf("direction tree task state = %q, want needs_you for the cardless pipeline owner action", r1.TreeState)
 		}
-		if obs.SurfaceTotals["section_header"] != 1 {
-			t.Errorf("direction tree total = %d, want 1 (the corpus replace value)", obs.SurfaceTotals["section_header"])
+		if obs.SurfaceTotals["section_header"] != 2 || obs.LegacyTree != 2 {
+			t.Errorf("direction tree total = %d, section_header = %d, want 2 (cardless pipeline + d1 request)", obs.LegacyTree, obs.SurfaceTotals["section_header"])
 		}
-		if want := intOf(raw["surface_totals"].(map[string]any)["section_header"]); obs.SurfaceTotals["section_header"] == want {
-			t.Errorf("server section_header = %d equals the corpus target %d; the U8-P1-2-DIRECTION-TREE pin is stale", obs.SurfaceTotals["section_header"], want)
-		}
-		if v, ok := replace["surface_totals.section_header"]; !ok || intOf(v) != obs.SurfaceTotals["section_header"] {
-			t.Errorf("server section_header = %d, replace = %v", obs.SurfaceTotals["section_header"], replace["surface_totals.section_header"])
+		if want := intOf(raw["surface_totals"].(map[string]any)["section_header"]); obs.SurfaceTotals["section_header"] != want {
+			t.Errorf("server section_header = %d, corpus target = %d", obs.SurfaceTotals["section_header"], want)
 		}
 		// The pipeline dock owns or views the same slot; the dock is never additive.
 		if c.Name == "cardless_pipeline_owns_dock_slot" {
@@ -337,17 +292,22 @@ func assertCaseClauses(t *testing.T, c Case, state *Replay, w Reading, obs obser
 		if r2.Carried || r1.StepsTotal == 0 {
 			t.Errorf("parent_parked production carry: child carried=%v parent steps=%d, want not carried with parent step rollup", r2.Carried, r1.StepsTotal)
 		}
-		// Characterization of the legacy direction tree: its todoCarriedByParent does not mirror the canonical
-		// exception of projection.Counts' carried(), so it still carries the child under the parked parent (0).
-		// The corpus carries no server mark for this; recorded here so PR 3 can align the tree if desired.
-		if obs.LegacyTree != 0 {
-			t.Errorf("legacy direction tree total = %d, want 0 (characterized carried-child gap)", obs.LegacyTree)
+		// The direction tree mirrors projection.Counts' carried(): a canonical parked parent does not swallow its
+		// child's own Needs-you action, so the child counts once on its own row and direction.
+		if obs.LegacyTree != 1 {
+			t.Errorf("direction tree total = %d, want 1 (the parked parent's child action)", obs.LegacyTree)
 		}
 		if got := obs.TreeByDir["conv_main"]; got != 0 {
 			t.Errorf("parked parent's direction needs_you = %d, want 0", got)
 		}
-		if got := obs.TreeByDir["conv_lead_a"]; got != 0 {
-			t.Errorf("parked child's direction needs_you = %d, want 0 (un-marked legacy todoCarriedByParent drift)", got)
+		if got := obs.TreeByDir["conv_lead_a"]; got != 1 {
+			t.Errorf("parked child's direction needs_you = %d, want 1", got)
+		}
+		if r2.TreeState != treeNeedsYou || r1.TreeState == treeNeedsYou {
+			t.Errorf("parked parent-child tree states: parent=%q child=%q, want parent not needs_you and child needs_you", r1.TreeState, r2.TreeState)
+		}
+		if obs.ProjectionNeedsYou != 1 {
+			t.Errorf("real todo/projection Counts.NeedsYou = %d, want 1", obs.ProjectionNeedsYou)
 		}
 	case "briefing_held_suppressed":
 		r1 := obs.Requests["r1"]
@@ -358,20 +318,24 @@ func assertCaseClauses(t *testing.T, c Case, state *Replay, w Reading, obs obser
 			t.Errorf("briefing-held question badge reason = %q, want held", why)
 		}
 	case "can_wait_suppressed":
-		// Pinned U8-P1-4-SERVER-COUNTS-CAN-WAIT: the to-do projection places the Can wait decision in NeedsYou
-		// and Counts adds every NeedsYou row as counted.
+		// The Can wait decision stays listed in Needs you with its ask and SLA boundary, but is left out of the
+		// immediate alert count and the direction tree until the briefing hold ends or its SLA elapses.
 		r1 := obs.Requests["r1"]
 		if r1.ViewSection != string(assistantwire.TodoListSectionNeedsYou) || r1.ViewReason != string(assistantwire.TodoReasonCanWait) {
 			t.Errorf("can_wait view = %s/%s, want needs_you/can_wait", r1.ViewSection, r1.ViewReason)
 		}
-		if r1.TotalCount != 1 || r1.Counts["main_tray"] != 1 || r1.ListedNotCounted {
-			t.Errorf("can_wait server count = %+v, want counted once (pinned drift)", r1)
+		if !r1.Listed || !r1.ListedNotCounted || r1.TotalCount != 0 || r1.Counts["main_tray"] != 0 || !r1.Suppressed {
+			t.Errorf("can_wait row = %+v, want listed-not-counted with zero count and suppressed", r1)
 		}
-		if obs.SurfaceTotals["section_header"] != 2 || obs.Totals["listed_not_counted"] != 0 {
-			t.Errorf("can_wait server totals: section_header=%d listed_not_counted=%d, want 2/0 (pinned drift)", obs.SurfaceTotals["section_header"], obs.Totals["listed_not_counted"])
+		if r1.TreeState == treeNeedsYou {
+			t.Errorf("can_wait row appears as needs_you in the direction tree: %q", r1.TreeState)
 		}
-		if want := intOf(raw["requests"].(map[string]any)["r1"].(map[string]any)["total_count"]); r1.TotalCount == want {
-			t.Errorf("server can_wait total_count = %d equals the corpus target %d; the U8-P1-4-SERVER-COUNTS-CAN-WAIT pin is stale", r1.TotalCount, want)
+		if obs.SurfaceTotals["section_header"] != 1 || obs.Totals["listed_not_counted"] != 1 || obs.LegacyTree != 1 {
+			t.Errorf("can_wait server totals: section_header=%d listed_not_counted=%d tree=%d, want 1/1/1 (r2 only)",
+				obs.SurfaceTotals["section_header"], obs.Totals["listed_not_counted"], obs.LegacyTree)
+		}
+		if want := intOf(raw["requests"].(map[string]any)["r1"].(map[string]any)["total_count"]); r1.TotalCount != want {
+			t.Errorf("server can_wait total_count = %d, corpus target = %d", r1.TotalCount, want)
 		}
 	case "dismissed_decision_suppressed", "later_deferred_suppressed":
 		r1 := obs.Requests["r1"]

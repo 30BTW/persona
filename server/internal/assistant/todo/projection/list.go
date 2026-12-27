@@ -340,9 +340,9 @@ func isOpen(v assistantwire.TodoSummary) bool {
 }
 
 // Counts are the list's numbers (proposal 3.7, #10226): open, every to-do that is not closed, in any section but
-// Someday; needs_you, the immediate alerts excluding quiet tasks and decisions due for recheck; in_progress, the rows
-// of Working and Waiting; and the rows of each section, every section named. A step its parent carries is counted
-// with its parent only. views[i] is list[i]'s.
+// Someday; needs_you, the immediate alerts excluding quiet tasks, decisions due for recheck and Can wait decisions
+// held for the briefing; in_progress, the rows of Working and Waiting; and the rows of each section, every section
+// named. A step its parent carries is counted with its parent only. views[i] is list[i]'s.
 func Counts(list []Facts, views []assistantwire.TodoSummary) assistantwire.TodoCounts {
 	c := assistantwire.TodoCounts{}
 	for i, skip := range carried(list, views) {

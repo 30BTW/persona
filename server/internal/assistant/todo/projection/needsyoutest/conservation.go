@@ -100,7 +100,7 @@ type Tasks struct {
 }
 
 // Conservation checks the needs-you properties over random task sets: conservation, no double counting,
-// suppressed-zero with the pinned can_wait drift explicit, parent-child once and scope disjointness. read seeds a fresh
+// suppressed-zero, Can wait listed-not-counted, parent-child once and scope disjointness. read seeds a fresh
 // server with one set and reads it back.
 func Conservation(t *testing.T, read func(t *testing.T, tasks Tasks) (Reading, error)) {
 	genHits := map[string]int{}
@@ -219,7 +219,8 @@ func Conservation(t *testing.T, read func(t *testing.T, tasks Tasks) (Reading, e
 			if v.Section == assistantwire.TodoListSectionNeedsYou && !carried[f.ID] {
 				listedNeedsYou++
 			}
-			counted[f.ID] = v.Section == assistantwire.TodoListSectionNeedsYou && !f.Quiet && !carried[f.ID]
+			counted[f.ID] = v.Section == assistantwire.TodoListSectionNeedsYou && !f.Quiet && !carried[f.ID] &&
+				v.Reason != assistantwire.TodoReasonCanWait
 		}
 		projCounts := r.Counts
 		expectedTotal := 0
@@ -234,26 +235,24 @@ func Conservation(t *testing.T, read func(t *testing.T, tasks Tasks) (Reading, e
 		if projCounts.Sections.Of(assistantwire.TodoListSectionNeedsYou) != listedNeedsYou {
 			rt.Fatalf("projection Sections.NeedsYou = %d, oracle = %d", projCounts.Sections.Of(assistantwire.TodoListSectionNeedsYou), listedNeedsYou)
 		}
-		// Can wait rows: the to-do projection counts them (the pinned U8-P1-4-SERVER-COUNTS-CAN-WAIT drift), while
-		// the legacy direction tree leaves them out of its open set. Count them first so the tree comparison below
-		// accounts for that drift explicitly.
+		// Can wait rows stay listed in Needs you and are not counted by the projection or the direction tree.
 		canWaitEligible, canWaitCounted := 0, 0
 		for i := range r.Facts {
 			f, v := &r.Facts[i], r.Views[i]
 			if v.Reason == assistantwire.TodoReasonCanWait && v.Section == assistantwire.TodoListSectionNeedsYou && !f.Quiet && !carried[f.ID] {
 				canWaitEligible++
+				genHits["can_wait:listed_not_counted"]++
 				if counted[f.ID] {
 					canWaitCounted++
 				}
 			}
 		}
-		if canWaitCounted != canWaitEligible {
-			rt.Fatalf("can_wait tasks counted %d of %d (pinned U8-P1-4-SERVER-COUNTS-CAN-WAIT drift)", canWaitCounted, canWaitEligible)
+		if canWaitCounted != 0 {
+			rt.Fatalf("can_wait tasks counted %d of %d, want none (listed-not-counted)", canWaitCounted, canWaitEligible)
 		}
-		// The legacy direction tree agrees with the projection at convergence (legacy, no canonical states) except
-		// for the pinned Can wait rows it leaves out.
-		if treeTotal != expectedTotal-canWaitCounted {
-			rt.Fatalf("direction tree NeedsYou total = %d, projection = %d minus can_wait %d", treeTotal, expectedTotal, canWaitCounted)
+		// The direction tree agrees with the projection at convergence (legacy, no canonical states).
+		if treeTotal != expectedTotal {
+			rt.Fatalf("direction tree NeedsYou total = %d, projection = %d", treeTotal, expectedTotal)
 		}
 		if treeNeedsTasks != treeTotal {
 			rt.Fatalf("direction tree tasks with state needs_you = %d, count total = %d", treeNeedsTasks, treeTotal)
@@ -273,6 +272,9 @@ func Conservation(t *testing.T, read func(t *testing.T, tasks Tasks) (Reading, e
 				rt.Fatalf("quiet task %s is needs_you in the direction tree", f.ID)
 			}
 			if v.Reason == assistantwire.TodoReasonCanWait && v.Section == assistantwire.TodoListSectionNeedsYou {
+				if counted[f.ID] {
+					rt.Fatalf("can_wait task %s was counted", f.ID)
+				}
 				if treeStates[f.ID] == treeNeedsYou {
 					rt.Fatalf("can_wait task %s appears as needs_you in the direction tree", f.ID)
 				}
@@ -368,5 +370,6 @@ func Conservation(t *testing.T, read func(t *testing.T, tasks Tasks) (Reading, e
 		"held_card:held", "held_card:escalated",
 		"replacement:superseded",
 		"tree_group:conv_main", "tree_group:conv_lead_a",
+		"can_wait:listed_not_counted",
 	})
 }

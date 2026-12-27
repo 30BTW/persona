@@ -137,13 +137,6 @@ var requiredCases = []string{
 	"optional_field_absent_counts_stay_available",
 }
 
-// The exact server known_differences in the shared corpus. PR 3 flips these when the server fixes land.
-var serverKnownDifferences = map[string][]string{
-	"cardless_pipeline_owner_action_dock_view": {"U8-P1-2-DIRECTION-TREE"},
-	"cardless_pipeline_owns_dock_slot":         {"U8-P1-2-DIRECTION-TREE"},
-	"can_wait_suppressed":                      {"U8-P1-4-SERVER-COUNTS-CAN-WAIT"},
-}
-
 func readCorpus(t *testing.T, path string) Corpus {
 	t.Helper()
 	raw, err := os.ReadFile(path)

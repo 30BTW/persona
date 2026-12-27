@@ -33,24 +33,24 @@ import (
 const u8CasesFile = "../../../spec/fixtures/needs-you/u8/cases.json"
 
 type u8World struct {
-	t        *testing.T
-	e        *todoEventEnv
-	st       *u8StateStore
-	now      time.Time
-	recent   time.Time
-	c        needsyoutest.Case
-	state    *needsyoutest.Replay
-	kinds    map[string]needsyoutest.Kind
-	tasks    map[string]string
-	session  map[string]string // request id -> session id
-	fleet    []needsyoutest.FleetMember
-	pipeline map[string]*assistantwire.RolePipelineSummary
+	t       *testing.T
+	e       *todoEventEnv
+	st      *u8StateStore
+	now     time.Time
+	recent  time.Time
+	c       needsyoutest.Case
+	state   *needsyoutest.Replay
+	kinds   map[string]needsyoutest.Kind
+	tasks   map[string]string
+	session map[string]string // request id -> session id
+	fleet   []needsyoutest.FleetMember
 }
 
 // u8StateStore is the in-memory store plus the canonical to-do state reader the projection and direction tree
-// consult (statestore.DisplayStates), used to characterize the canonical parked-parent projection.
+// consult (statestore.DisplayStates) and the role_pipeline store the cardless pipeline scenarios persist through.
 type u8StateStore struct {
 	*memStore
+	needsyoutest.PipelineStore
 	mu     sync.Mutex
 	states map[string]db.TodoStateRow
 }
@@ -83,7 +83,7 @@ func newU8World(t *testing.T, c needsyoutest.Case, state *needsyoutest.Replay) *
 	if err := e.s.ensureTodosLoaded(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	setSettings(t, e.s, func(v *Settings) { v.Main = treeMain })
+	setSettings(t, e.s, func(v *Settings) { v.Main = treeMain; on := true; v.CollaborationRoles = &on })
 	e.title("conv_lead_a", "Android parity")
 	e.title("conv_lead_b", "Push relay")
 	e.leaders("conv_lead_a", "conv_lead_b")
@@ -94,7 +94,6 @@ func newU8World(t *testing.T, c needsyoutest.Case, state *needsyoutest.Replay) *
 		t: t, e: e, st: st, now: now, recent: now.Add(-5 * time.Minute),
 		c: c, state: state,
 		kinds: map[string]needsyoutest.Kind{}, tasks: map[string]string{}, session: map[string]string{},
-		pipeline: map[string]*assistantwire.RolePipelineSummary{},
 	}
 	w.build()
 	return w
@@ -198,14 +197,6 @@ func (w *u8World) build() {
 
 func (w *u8World) buildPipeline(id string, req *needsyoutest.Request) {
 	sup, dir := u8OwnerSupervisor(req.Owner)
-	yes := true
-	w.pipeline[id] = &assistantwire.RolePipelineSummary{
-		State:               assistantwire.RolePipelineNeedsUser,
-		EffectiveState:      assistantwire.RolePipelineEffectiveStateNeedsUser,
-		OwnerActionRequired: &yes,
-		VisibleInDock:       &yes,
-		UpdatedAt:           w.recent,
-	}
 	title := "Pipeline " + id
 	taskID := w.e.task(title, func(td *Todo) {
 		td.CreatedAt, td.UpdatedAt = w.recent, w.recent
@@ -213,6 +204,13 @@ func (w *u8World) buildPipeline(id string, req *needsyoutest.Request) {
 		td.Supervision = &Supervision{Supervisor: sup, UpdatedAt: w.recent}
 	})
 	w.tasks[id] = taskID
+	// Persist the role_pipeline document the manager's store holds, so both the to-do list and the direction
+	// tree hydrate the owner_action_required summary through projectRolePipelines.
+	w.st.PutPipeline(taskID, &assistantwire.RolePipeline{
+		TodoID: assistantwire.RolePipelineTodoID(taskID), Title: title,
+		Stages: []assistantwire.RolePipelineStage{{ID: "stage-1", Role: "@dev", Prompt: "Do the work"}},
+		State:  assistantwire.RolePipelineStateNeedsUser, CreatedAt: w.recent, UpdatedAt: w.recent,
+	}, w.recent)
 }
 
 func (w *u8World) buildTask(req *needsyoutest.Request, id string) string {
@@ -434,6 +432,7 @@ func u8Read(e *todoEventEnv, now time.Time) (needsyoutest.Reading, error) {
 		return needsyoutest.Reading{}, fmt.Errorf("todoProjectionOf: %w", p.err)
 	}
 	r := needsyoutest.Reading{Now: now, Facts: p.facts, Views: p.views, Waits: p.waits, Counts: p.counts()}
+	r.Pipelines = needsyoutest.Pipelines(p.facts, func(i int) *assistantwire.RolePipelineSummary { return p.tasks[i].summary.RolePipeline })
 	for _, d := range e.s.directionTree(ctx, now).Directions {
 		g := needsyoutest.TreeGroup{ID: d.ID, NeedsYou: d.Counts.NeedsYou}
 		for _, tk := range d.Tasks {
@@ -452,19 +451,20 @@ func u8Server(t *testing.T, c needsyoutest.Case, state *needsyoutest.Replay) nee
 	if err != nil {
 		t.Fatalf("%s: %v", c.Name, err)
 	}
-	r.Recent, r.Kinds, r.Tasks, r.Sessions, r.Fleet, r.Pipelines = w.recent, w.kinds, w.tasks, w.session, w.fleet, w.pipeline
+	r.Recent, r.Kinds, r.Tasks, r.Sessions, r.Fleet = w.recent, w.kinds, w.tasks, w.session, w.fleet
 	return r
 }
 
 // TestU8ServerContractAllScenarios drives every one of the 24 shared U8 scenarios through the real server
-// production functions and asserts the corpus expectation with the documented server known differences pinned.
+// production functions and asserts the corpus expectation directly (the corpus carries no server known_differences).
 func TestU8ServerContractAllScenarios(t *testing.T) {
 	needsyoutest.ServerContract(t, u8CasesFile, u8Server)
 }
 
-// TestU8ServerKnownDifferencePins pins all three server known_differences against the real server outputs.
-func TestU8ServerKnownDifferencePins(t *testing.T) {
-	needsyoutest.KnownDifferencePins(t, u8CasesFile, u8Server)
+// TestU8ServerHasNoKnownDifferences asserts the corpus carries no server known differences and that the three
+// previously pinned server drifts now match the corpus target through the real server paths.
+func TestU8ServerHasNoKnownDifferences(t *testing.T) {
+	needsyoutest.HasNoKnownDifferences(t, u8CasesFile, u8Server)
 }
 
 // TestU8ClientOnlyCorpusServerSide asserts the server-side portion of the client-only U8 scenarios without t.Skip.

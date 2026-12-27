@@ -259,8 +259,8 @@ func TestProjectionCanWaitAging(t *testing.T) {
 		if !v.NextChangeAt.Equal(wantAgeAt) {
 			t.Fatalf("%s: next_change_at=%v, want %v", tc.name, v.NextChangeAt, wantAgeAt)
 		}
-		if counts := Counts([]Facts{base}, []assistantwire.TodoSummary{v}); counts.NeedsYou != 1 {
-			t.Fatalf("%s: needs_you=%d, want 1", tc.name, counts.NeedsYou)
+		if counts := Counts([]Facts{base}, []assistantwire.TodoSummary{v}); counts.NeedsYou != 0 || counts.Sections.Of(assistantwire.TodoListSectionNeedsYou) != 1 {
+			t.Fatalf("%s: needs_you=%d sections=%+v, want the held Can wait row listed but not counted", tc.name, counts.NeedsYou, counts.Sections)
 		}
 	}
 

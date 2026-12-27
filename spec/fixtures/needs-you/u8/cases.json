@@ -695,20 +695,6 @@
       ],
       "known_differences": [
         {
-          "client": "server",
-          "decision": "U8-P1-2-DIRECTION-TREE",
-          "why": "The server folds cardless role_pipeline owner_action_required into Core TaskSummary but the direction tree reads only the todo view's NeedsYou section.",
-          "source": [
-            "server/internal/assistant/task/projection/summary.go:362",
-            "server/internal/assistant/todo_projection.go:143",
-            "server/internal/assistant/todo_v2_projection_adapters.go:19",
-            "server/internal/assistant/direction_tree.go:1281"
-          ],
-          "replace": {
-            "surface_totals.section_header": 1
-          }
-        },
-        {
           "client": "web",
           "decision": "U8-P1-2-WEB-DOCK-ONLY",
           "why": "Web counts the cardless pipeline only in the pipeline dock, not in the needs-you tray surface.",
@@ -904,19 +890,6 @@
         "server/internal/assistant/task/projection/summary.go:372"
       ],
       "known_differences": [
-        {
-          "client": "server",
-          "decision": "U8-P1-2-DIRECTION-TREE",
-          "why": "The server direction tree does not count the cardless role_pipeline owner action.",
-          "source": [
-            "server/internal/assistant/direction_tree.go:1281",
-            "server/internal/assistant/todo_v2_projection_adapters.go:19",
-            "server/internal/assistant/task/projection/summary.go:362"
-          ],
-          "replace": {
-            "surface_totals.section_header": 1
-          }
-        },
         {
           "client": "apple",
           "decision": "U8-P1-2-APPLE-IGNORES-PIPELINE",
@@ -1628,25 +1601,6 @@
         "spec/fixtures/needs-you/README.md:7"
       ],
       "known_differences": [
-        {
-          "client": "server",
-          "decision": "U8-P1-4-SERVER-COUNTS-CAN-WAIT",
-          "why": "The to-do projection places a Can wait decision in the NeedsYou section and Counts adds every NeedsYou row as counted, while docs/design/DESIGN_SYSTEM.md and docs/protocol/counts.md keep it listed-not-counted and left out of the count.",
-          "source": [
-            "server/internal/assistant/todo/projection/view.go:716",
-            "server/internal/assistant/todo/projection/view.go:717",
-            "server/internal/assistant/todo/projection/list.go:364",
-            "server/internal/assistant/todo/projection/list.go:365",
-            "docs/protocol/counts.md:190"
-          ],
-          "replace": {
-            "requests.r1.total_count": 1,
-            "surface_totals.main_tray": 1,
-            "surface_totals.section_header": 2,
-            "requests.r1.listed_not_counted": false,
-            "totals.listed_not_counted": 0
-          }
-        },
         {
           "client": "apple",
           "decision": "U8-P1-4-APPLE-RAW-TREE",

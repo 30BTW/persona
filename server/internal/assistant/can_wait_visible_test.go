@@ -33,7 +33,7 @@ func TestCanWaitDecisionVisibleWithoutPushWithOrWithoutBriefing(t *testing.T) {
 			if p.err != nil {
 				t.Fatal(p.err)
 			}
-			if len(p.views) != 1 || p.views[0].Section != assistantwire.TodoListSectionNeedsYou || p.counts().NeedsYou != 1 {
+			if len(p.views) != 1 || p.views[0].Section != assistantwire.TodoListSectionNeedsYou || p.counts().NeedsYou != 0 || p.counts().Sections.Of(assistantwire.TodoListSectionNeedsYou) != 1 {
 				t.Fatalf("briefing=%v v2=%v: receipt promises visibility but view=%+v counts=%+v", briefing, v2, p.views, p.counts())
 			}
 		}

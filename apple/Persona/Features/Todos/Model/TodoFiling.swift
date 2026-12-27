@@ -24,6 +24,18 @@ nonisolated struct TodoFiled: Equatable, Sendable {
     /// The ids of the asks that hold it in Needs you or Can wait (the view's, the most urgent first); none for a row the
     /// app's rules filed.
     var asks: [String]
+    /// The view's reason: whether a row in Needs you is held as Can wait.
+    var reason: TodoReason = .rest
+    /// Whether the row has its own open ask.
+    var askPresent = false
+    /// Whether a supervisor review waits on the owner (`needs_user`).
+    var supervisionNeedsUser = false
+    /// Whether a delivery hold waits on the owner's approval.
+    var deliveryOwner = false
+    /// Whether one of the view's asks is an independent request (not the row's own decision ask).
+    var independentAsk = false
+    /// The open ask's `for_briefing` flag; nil when absent or the ask does not carry it.
+    var forBriefing: Bool?
 }
 
 /// Where the V1 list files each to-do (#10465, docs/apple/ios.md "Filing and counts"): by its `view` when it has one whose section this build
@@ -58,15 +70,31 @@ nonisolated enum TodoFiling {
         var legacy: [(index: Int, last: Date)] = []
         for row in rows {
             if let view = views[row.id], knows(view) {
+                let viewAsks = view.asks ?? []
                 out.append(TodoFiled(id: row.id, manager: row.manager, section: view.section,
                                      closed: view.phase == TodoPhase.done || view.isSuperseded,
                                      rank: view.rank, inactive: !(view.inactive ?? "").isEmpty, byView: true, quiet: row.quiet,
-                                     partOf: row.partOf, project: row.project, asks: (view.asks ?? []).map(\.id)))
+                                     partOf: row.partOf, project: row.project, asks: viewAsks.map(\.id),
+                                     reason: view.reason,
+                                     askPresent: row.openAsk != nil,
+                                     supervisionNeedsUser: row.supervision?.state == "needs_user",
+                                     deliveryOwner: row.delivery?.waitsForOwner == true,
+                                     independentAsk: viewAsks.contains {
+                                         $0.kind != OwnerAskKind.decision || $0.home != OwnerAskHome.todo
+                                     },
+                                     forBriefing: row.ask?.forBriefing))
             } else {
                 legacy.append((out.count, .distantPast))
+                // Current hubs flip view.reason server-side when the briefing SLA elapses; a legacy no-view fallback
+                // has no view or clock input, so this mapping stays intentionally time-agnostic.
+                let briefingDecision = row.ask?.outcome == "decide" && row.ask?.isForBriefing == true
                 out.append(TodoFiled(id: row.id, manager: row.manager, section: TodoListSection.todo, closed: false, rank: 0,
                                      inactive: false, byView: false, quiet: row.quiet, partOf: row.partOf, project: row.project,
-                                     asks: []))
+                                     asks: [], reason: briefingDecision ? .canWait : .rest,
+                                     askPresent: row.openAsk != nil,
+                                     supervisionNeedsUser: row.supervision?.state == "needs_user",
+                                     deliveryOwner: row.delivery?.waitsForOwner == true,
+                                     independentAsk: false, forBriefing: row.ask?.forBriefing))
             }
         }
         guard !legacy.isEmpty else { return out }

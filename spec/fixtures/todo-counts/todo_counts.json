@@ -424,7 +424,7 @@
       "expected": {
         "counts": {
           "open": 7,
-          "needs_you": 2,
+          "needs_you": 1,
           "in_progress": 2,
           "sections": {
             "can_wait": 0,
@@ -443,7 +443,7 @@
               "id": "all",
               "kind": "all",
               "title": "",
-              "needs_you": 2
+              "needs_you": 1
             },
             {
               "id": "today",
@@ -462,7 +462,7 @@
               "kind": "project",
               "title": "Home",
               "project": "home",
-              "needs_you": 1
+              "needs_you": 0
             },
             {
               "id": "project:kyoto-trip",
@@ -474,7 +474,7 @@
           ],
           "counts": {
             "open": 7,
-            "needs_you": 2,
+            "needs_you": 1,
             "in_progress": 2,
             "sections": {
               "can_wait": 0,
@@ -970,7 +970,7 @@
     },
     {
       "name": "ranked_list",
-      "description": "Rows in every section, each in the order of its section's rule: Needs you and Can wait by deadline, then the oldest ask; Working by the latest activity; Waiting by the soonest wake; To do by due, priority and the newest; Just finished and Done newest first; Someday soonest back first.",
+      "description": "Rows in every section, each in the order of its section's rule: Needs you and Can wait by deadline, then the oldest ask (Can wait decisions stay listed in Needs you and are not counted); Working by the latest activity; Waiting by the soonest wake; To do by due, priority and the newest; Just finished and Done newest first; Someday soonest back first.",
       "source": [
         "docs/design/proposals/todos-redesign.md 3.4 \"Within a section\""
       ],
@@ -1552,7 +1552,7 @@
       "expected": {
         "counts": {
           "open": 18,
-          "needs_you": 6,
+          "needs_you": 4,
           "in_progress": 6,
           "sections": {
             "can_wait": 0,
@@ -1571,7 +1571,7 @@
               "id": "all",
               "kind": "all",
               "title": "",
-              "needs_you": 6
+              "needs_you": 4
             },
             {
               "id": "today",
@@ -1588,7 +1588,7 @@
           ],
           "counts": {
             "open": 18,
-            "needs_you": 6,
+            "needs_you": 4,
             "in_progress": 6,
             "sections": {
               "can_wait": 0,
@@ -2344,7 +2344,7 @@
     },
     {
       "name": "can_wait_and_supervisor_held_counts",
-      "description": "Contrasts an active owner ask (counted in needs_you) against a can_wait decision (listed in can_wait, not counted in needs_you), a supervised failed start (counted in working/in_progress), and merged vs live delivery states (both open; merged in todo, live in just_finished).",
+      "description": "Contrasts an active owner ask (counted in needs_you) against a can_wait decision (listed at the foot of Needs you, not counted in needs_you), a supervised failed start (counted in working/in_progress), and merged vs live delivery states (both open; merged in todo, live in just_finished).",
       "source": [
         "docs/design/proposals/todos-redesign.md 3.7 \"Counts\"",
         "#14541 (can_wait, supervisor-held, merged vs live counts)"
@@ -2471,7 +2471,7 @@
       "expected": {
         "counts": {
           "open": 5,
-          "needs_you": 2,
+          "needs_you": 1,
           "in_progress": 1,
           "sections": {
             "can_wait": 0,
@@ -2490,7 +2490,7 @@
               "id": "all",
               "kind": "all",
               "title": "",
-              "needs_you": 2
+              "needs_you": 1
             },
             {
               "id": "today",
@@ -2509,7 +2509,7 @@
               "kind": "project",
               "title": "Kyoto trip",
               "project": "kyoto-trip",
-              "needs_you": 2
+              "needs_you": 1
             },
             {
               "id": "project:travel-admin",
@@ -2521,7 +2521,7 @@
           ],
           "counts": {
             "open": 5,
-            "needs_you": 2,
+            "needs_you": 1,
             "in_progress": 1,
             "sections": {
               "can_wait": 0,

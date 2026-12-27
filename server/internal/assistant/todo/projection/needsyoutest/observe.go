@@ -1,7 +1,6 @@
 package needsyoutest
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -28,11 +27,25 @@ type Reading struct {
 	Counts      assistantwire.TodoCounts
 	Tree        []TreeGroup
 
-	Kinds     map[string]Kind
-	Tasks     map[string]string // request id -> task id
-	Sessions  map[string]string // request id -> session id
-	Fleet     []FleetMember
+	Kinds    map[string]Kind
+	Tasks    map[string]string // request id -> task id
+	Sessions map[string]string // request id -> session id
+	Fleet    []FleetMember
+	// Pipelines holds each row's hydrated, reconciled role_pipeline summary by task id, read from the real list
+	// projection; a cardless pipeline scenario carries owner_action_required here.
 	Pipelines map[string]*assistantwire.RolePipelineSummary
+}
+
+// Pipelines indexes the hydrated role_pipeline summary of each fact's row by fact id; summary returns row i's
+// summary, nil when the row has no pipeline.
+func Pipelines(facts []projection.Facts, summary func(i int) *assistantwire.RolePipelineSummary) map[string]*assistantwire.RolePipelineSummary {
+	out := make(map[string]*assistantwire.RolePipelineSummary, len(facts))
+	for i := range facts {
+		if rp := summary(i); rp != nil {
+			out[facts[i].ID] = rp
+		}
+	}
+	return out
 }
 
 // TreeGroup is one direction of the direction tree.
@@ -186,8 +199,14 @@ func observe(t *testing.T, c Case, state *Replay, r Reading) observed {
 			view := r.Views[idx]
 			facts := &r.Facts[idx]
 			core := taskview.SummaryAt(assistantwire.TaskManagerID("assistant"), facts, view, r.Waits[idx], false, r.Now)
+			var pipelineSummary *assistantwire.RolePipelineSummary
 			if kind == KindPipeline {
-				taskview.ApplyPipelineAttention(&core, r.Pipelines[id])
+				// Read the pipeline summary the real list projection hydrated and reconciled for this row.
+				pipelineSummary = r.Pipelines[taskID]
+				if pipelineSummary == nil || pipelineSummary.OwnerActionRequired == nil || !*pipelineSummary.OwnerActionRequired {
+					t.Errorf("%s: request %s pipeline summary = %+v, want hydrated owner_action_required", c.Name, id, pipelineSummary)
+				}
+				taskview.ApplyPipelineAttention(&core, pipelineSummary)
 			}
 			// Observe carry from the real production projection.Counts instead of re-deriving carried(): a Needs you
 			// child that production skips is carried by its open parent.
@@ -212,7 +231,7 @@ func observe(t *testing.T, c Case, state *Replay, r Reading) observed {
 			if kind == KindPipeline {
 				counted = core.Phase == assistantwire.CoreTaskPhaseNeedsYou
 			} else {
-				counted = view.Section == assistantwire.TodoListSectionNeedsYou && !facts.Quiet && !carried
+				counted = u8NeedsAttention(facts, view, carried)
 			}
 			listed := core.Phase == assistantwire.CoreTaskPhaseNeedsYou && !carried
 			if req.Visibility == "overflow" {
@@ -246,7 +265,7 @@ func observe(t *testing.T, c Case, state *Replay, r Reading) observed {
 				switch kind {
 				case KindPipeline:
 					if req.Slot == "dock" {
-						if rp := r.Pipelines[id]; rp != nil && rp.OwnerActionRequired != nil && *rp.OwnerActionRequired && rp.VisibleInDock != nil && *rp.VisibleInDock {
+						if rp := pipelineSummary; rp != nil && rp.OwnerActionRequired != nil && *rp.OwnerActionRequired && rp.VisibleInDock != nil && *rp.VisibleInDock {
 							out.Counts["dock"] = 1
 						}
 					} else if _, ok := out.Counts[req.Slot]; ok {
@@ -303,13 +322,7 @@ func observe(t *testing.T, c Case, state *Replay, r Reading) observed {
 	for _, id := range state.Order {
 		headerSum += obs.Requests[id].HeaderCount
 	}
-	if strings.HasPrefix(c.Name, "cardless_pipeline_") {
-		// The server's visible section header is the legacy direction tree's total, which misses the cardless
-		// pipeline (the pinned U8-P1-2-DIRECTION-TREE drift).
-		obs.SurfaceTotals["section_header"] = legacyTotal
-	} else {
-		obs.SurfaceTotals["section_header"] = headerSum
-	}
+	obs.SurfaceTotals["section_header"] = headerSum
 	// The badge tally bot_homes is authoritative for the bot Home Chat scenario; the request-derived count must agree.
 	if obs.Totals["bot_homes"] != badgeBotHomes {
 		// For scenarios without a bot Home Chat both are 0; the bot home scenario must agree with the tally.
@@ -337,6 +350,26 @@ func observe(t *testing.T, c Case, state *Replay, r Reading) observed {
 		t.Errorf("%s: real projection Sections.NeedsYou = %d, observed visible Needs you rows = %d", c.Name, got, visibleNeedsYouRows)
 	}
 	return obs
+}
+
+// u8NeedsAttention mirrors projection's needsAttention over a projected row: quiet rows, rows outside Needs you,
+// carried children, briefing-held Can wait decisions and recheck decisions without an independent request do not
+// count; a separate live request or delivery approval still alerts the owner.
+func u8NeedsAttention(f *projection.Facts, view assistantwire.TodoSummary, carried bool) bool {
+	if f.Quiet || view.Section != assistantwire.TodoListSectionNeedsYou || carried {
+		return false
+	}
+	held := view.Reason == assistantwire.TodoReasonCanWait ||
+		(f.Freshness == assistantwire.TodoFreshnessRecheck && view.Reason == assistantwire.TodoReasonOwnerDecides)
+	if !held || (f.Ask == nil && (f.Supervision == nil || f.Supervision.State != "needs_user")) || (f.Delivery != nil && f.Delivery.Owner) {
+		return true
+	}
+	for _, ask := range view.Asks {
+		if ask.Kind != assistantwire.OwnerAskKindDecision || ask.Home != assistantwire.OwnerAskHomeTodo {
+			return true
+		}
+	}
+	return false
 }
 
 // projectionCarried observes whether the real production projection.Counts carries row i under its open parent:

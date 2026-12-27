@@ -325,8 +325,8 @@
               ]
             },
             "todos_needs_you": {
-              "n": 6,
-              "more": 6
+              "n": 4,
+              "more": 4
             },
             "persona_cards": {
               "n": 0
@@ -334,7 +334,7 @@
           },
           "totals": {
             "agents_needs_you": 1,
-            "todos_needs_you": 6,
+            "todos_needs_you": 4,
             "persona_cards": 0
           }
         }

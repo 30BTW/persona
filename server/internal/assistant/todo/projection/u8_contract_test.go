@@ -12,10 +12,10 @@ import (
 )
 
 // U8 needs-you cross-surface conservation corpus (spec/fixtures/needs-you/u8/README.md), driven through the real
-// to-do projection: View, Views, VisitRows and Counts. The corpus' server known_differences are pinned here where
-// the to-do projection is their source: the Can wait decision is placed in NeedsYou and counted by Counts
-// (U8-P1-4-SERVER-COUNTS-CAN-WAIT), and the cardless role_pipeline owner action is not counted by the projection
-// itself (U8-P1-2-DIRECTION-TREE; Core TaskSummary folds it in, asserted in the assistant and task/projection tests).
+// to-do projection: View, Views, VisitRows and Counts. The corpus carries no server known_differences: the Can wait
+// decision is listed in Needs you and left out of Counts (listed-not-counted), and the cardless role_pipeline owner
+// action is folded into Core TaskSummary and the direction tree rather than the to-do projection's own Counts
+// (asserted in the assistant and task/projection tests).
 
 const u8CasesFile = "../../../../../spec/fixtures/needs-you/u8/cases.json"
 
@@ -147,10 +147,8 @@ func TestU8ProjectionCorpusShape(t *testing.T) {
 	if !slices.Equal(names, want) {
 		t.Fatalf("scenario names = %v, want %v", names, want)
 	}
-	if len(server) != 3 || !slices.Equal(server["cardless_pipeline_owner_action_dock_view"], []string{"U8-P1-2-DIRECTION-TREE"}) ||
-		!slices.Equal(server["cardless_pipeline_owns_dock_slot"], []string{"U8-P1-2-DIRECTION-TREE"}) ||
-		!slices.Equal(server["can_wait_suppressed"], []string{"U8-P1-4-SERVER-COUNTS-CAN-WAIT"}) {
-		t.Fatalf("server known differences = %v", server)
+	if len(server) != 0 {
+		t.Fatalf("server known differences = %v, want none", server)
 	}
 }
 
@@ -377,8 +375,8 @@ func u8Facts(t *testing.T, c u8Case, id string, req *u8Request, reqs map[string]
 }
 
 // TestU8ProjectionContractTable drives all 24 U8 scenarios through the real to-do projection and checks the
-// server-applicable clauses: conservation, exclusivity (one count per request), suppressed-zero (accounting for
-// the pinned can_wait drift), parent-child once, scope disjointness, and the two pinned projection drift sources.
+// server-applicable clauses: conservation, exclusivity (one count per request), suppressed-zero, parent-child
+// once, scope disjointness, and the Can wait listed-not-counted rule.
 func TestU8ProjectionContractTable(t *testing.T) {
 	doc := readU8Corpus(t)
 	if len(doc.Cases) != 24 {
@@ -430,15 +428,16 @@ func TestU8ProjectionContractTable(t *testing.T) {
 				}
 				req := reqs[id]
 				view := views[idx]
-				projCounted := view.Section == assistantwire.TodoListSectionNeedsYou && !list[idx].Quiet && !carried[idx]
+				projCounted := view.Section == assistantwire.TodoListSectionNeedsYou && !list[idx].Quiet && !carried[idx] &&
+					view.Reason != assistantwire.TodoReasonCanWait
 				if projCounted {
 					projectedTotal++
 				}
 				counted := projCounted && req.ServerKnown
 				serverCounted[id] = counted
 				exp := c.Expected.Requests[id]
-				// Suppressed-zero: every suppressed phase counts nowhere, except the pinned can_wait drift.
-				if exp.Suppressed && c.Name != "can_wait_suppressed" && counted {
+				// Suppressed-zero: every suppressed phase counts nowhere.
+				if exp.Suppressed && counted {
 					t.Errorf("%s: suppressed phase %s is counted by the projection", c.Name, req.Phase)
 				}
 				// The projection places active and can_wait owner decisions in Needs you; hidden phases fall out.
@@ -458,13 +457,12 @@ func TestU8ProjectionContractTable(t *testing.T) {
 						t.Errorf("%s: quiet task must be listed in needs_you and uncounted: view=%+v counted=%v", c.Name, view, counted)
 					}
 				}
-				// Compare the projection's count on the request's slot with the corpus expectation, except the two
-				// pinned server drift classes.
+				// Compare the projection's count on the request's slot with the corpus expectation.
 				switch c.Name {
 				case "cardless_pipeline_owner_action_dock_view", "cardless_pipeline_owns_dock_slot":
 					if id == "r1" {
 						if counted {
-							t.Errorf("%s: cardless pipeline is counted by the todo projection; the U8-P1-2-DIRECTION-TREE pin is stale", c.Name)
+							t.Errorf("%s: cardless pipeline is counted by the todo projection; Core TaskSummary and the direction tree own it", c.Name)
 						}
 						if exp.TotalCount != 1 {
 							t.Errorf("%s: corpus expects the cardless pipeline counted once", c.Name)
@@ -472,11 +470,10 @@ func TestU8ProjectionContractTable(t *testing.T) {
 					}
 				case "can_wait_suppressed":
 					if id == "r1" {
-						// Pinned U8-P1-4-SERVER-COUNTS-CAN-WAIT: the server counts the Can wait decision.
-						if !counted || view.Reason != assistantwire.TodoReasonCanWait || !view.CanWait {
-							t.Errorf("can_wait decision: counted=%v reason=%s canWait=%v, want counted can_wait (pinned drift)", counted, view.Reason, view.CanWait)
+						if counted || view.Section != assistantwire.TodoListSectionNeedsYou || view.Reason != assistantwire.TodoReasonCanWait || !view.CanWait {
+							t.Errorf("can_wait decision: counted=%v view=%s/%s canWait=%v, want listed in needs_you with can_wait and not counted", counted, view.Section, view.Reason, view.CanWait)
 						}
-						if exp.TotalCount != 0 || exp.ListedNotCounted != true {
+						if exp.TotalCount != 0 || !exp.ListedNotCounted {
 							t.Errorf("corpus target for can_wait changed: %+v", exp)
 						}
 					}
@@ -562,9 +559,14 @@ func TestU8ProjectionContractTable(t *testing.T) {
 				}
 			}
 			// The to-do projection's NeedsYou count feeds the counts view's todos_needs_you; the corpus' expected
-			// totals for the to-do surface must agree except the pinned drift.
-			if c.Name == "can_wait_suppressed" && counts.NeedsYou != 2 {
-				t.Errorf("can_wait_suppressed: projection NeedsYou = %d, want 2 (pinned drift: r1 and r2)", counts.NeedsYou)
+			// totals for the to-do surface must agree.
+			if c.Name == "can_wait_suppressed" {
+				if counts.NeedsYou != 1 {
+					t.Errorf("can_wait_suppressed: projection NeedsYou = %d, want 1 (r2 only; the Can wait row is listed-not-counted)", counts.NeedsYou)
+				}
+				if counts.Sections.Of(assistantwire.TodoListSectionNeedsYou) != 2 {
+					t.Errorf("can_wait_suppressed: projection Sections.NeedsYou = %d, want 2 (r1 listed with r2)", counts.Sections.Of(assistantwire.TodoListSectionNeedsYou))
+				}
 			}
 			if c.Name == "parent_waiting_child_action_once" && counts.NeedsYou != 1 {
 				t.Errorf("parent_waiting: projection NeedsYou = %d, want 1", counts.NeedsYou)
@@ -613,38 +615,51 @@ func TestU8ProjectionParentParkedCharacterization(t *testing.T) {
 	}
 }
 
-// TestU8ProjectionCanWaitKnownDifferencePin pins U8-P1-4-SERVER-COUNTS-CAN-WAIT at the projection API: View puts a
-// Can wait decision in NeedsYou with Reason can_wait and Counts counts it; the corpus target keeps it
-// listed-not-counted.
-func TestU8ProjectionCanWaitKnownDifferencePin(t *testing.T) {
+// TestU8ProjectionCanWaitListedNotCounted pins the U8 listed-not-counted contract at the projection API: View puts a
+// held Can wait decision in NeedsYou with Reason can_wait and its ask and SLA NextChangeAt intact, while Counts and
+// Places leave it out; once the SLA elapses or ForBriefing clears it counts immediately.
+func TestU8ProjectionCanWaitListedNotCounted(t *testing.T) {
 	c := u8CaseByName(t, "can_wait_suppressed")
-	replace := map[string]any{}
-	for _, mark := range c.KnownDifferences {
-		if mark.Client == "server" {
-			for k, v := range mark.Replace {
-				replace[k] = v
-			}
-		}
-	}
 	now := time.Now().UTC().Truncate(time.Second)
 	recent := now.Add(-5 * time.Minute)
 	f := Facts{ID: "todo_r1", Title: "Can wait decision", CreatedAt: recent, UpdatedAt: recent,
 		Supervision: &Supervision{Supervisor: "conv_main", State: reviewNeedsUser, UpdatedAt: recent, Reviews: []Review{{At: recent, Verdict: reviewNeedsUser, Reason: "Pick one"}}},
 		Ask:         &Ask{Outcome: outcomeDecide, Verdict: reviewNeedsUser, AskedAt: recent, Question: "Which?", ForBriefing: true}}
 	v := View(f, now)
-	if v.Section != assistantwire.TodoListSectionNeedsYou || v.Reason != assistantwire.TodoReasonCanWait || !v.CanWait {
-		t.Fatalf("can_wait view = %s/%s canWait=%v, want needs_you/can_wait canWait=true", v.Section, v.Reason, v.CanWait)
+	if v.Section != assistantwire.TodoListSectionNeedsYou || v.Reason != assistantwire.TodoReasonCanWait || !v.CanWait ||
+		len(v.Asks) != 1 || !v.Asks[0].CanWait || !v.NextChangeAt.Equal(recent.Add(48*time.Hour)) {
+		t.Fatalf("can_wait view = %+v, want needs_you/can_wait with its ask and 48h NextChangeAt", v)
 	}
 	counts := Counts([]Facts{f}, []assistantwire.TodoSummary{v})
-	if counts.NeedsYou != 1 {
-		t.Fatalf("Counts.NeedsYou = %d, want 1 (pinned U8-P1-4-SERVER-COUNTS-CAN-WAIT)", counts.NeedsYou)
+	if counts.NeedsYou != 0 || counts.Sections.Of(assistantwire.TodoListSectionNeedsYou) != 1 || counts.Open != 1 {
+		t.Fatalf("Counts = %+v, want the Can wait row listed in Needs you with NeedsYou=0", counts)
 	}
-	if got, ok := replace["requests.r1.total_count"]; !ok || u8IntOf(got) != counts.NeedsYou {
-		t.Fatalf("server total_count %d != corpus replace %v", counts.NeedsYou, replace["requests.r1.total_count"])
+	places := Places([]Facts{f}, []assistantwire.TodoSummary{v}, nil)
+	if places.Counts.NeedsYou != 0 || places.Places[0].NeedsYou != 0 {
+		t.Fatalf("Places = %+v, want NeedsYou=0", places)
 	}
 	exp := c.Expected.Requests["r1"]
-	if exp.TotalCount == counts.NeedsYou || !exp.ListedNotCounted {
-		t.Fatalf("corpus target for r1 = %+v; the server pin is stale", exp)
+	if exp.TotalCount != 0 || !exp.ListedNotCounted {
+		t.Fatalf("corpus target for r1 = %+v, want listed-not-counted", exp)
+	}
+	// SLA expiry and clearing ForBriefing both make the same decision immediate and counted.
+	expired := View(f, recent.Add(48*time.Hour))
+	if expired.Section != assistantwire.TodoListSectionNeedsYou || expired.Reason != assistantwire.TodoReasonOwnerDecides || expired.CanWait {
+		t.Fatalf("SLA-expired view = %+v, want immediate owner_decides", expired)
+	}
+	if got := Counts([]Facts{f}, []assistantwire.TodoSummary{expired}); got.NeedsYou != 1 {
+		t.Fatalf("SLA-expired Counts.NeedsYou = %d, want 1", got.NeedsYou)
+	}
+	released := f
+	ask := *f.Ask
+	ask.ForBriefing = false
+	released.Ask = &ask
+	releasedView := View(released, now)
+	if releasedView.Section != assistantwire.TodoListSectionNeedsYou || releasedView.Reason != assistantwire.TodoReasonOwnerDecides || releasedView.CanWait {
+		t.Fatalf("released view = %+v, want immediate owner_decides", releasedView)
+	}
+	if got := Counts([]Facts{released}, []assistantwire.TodoSummary{releasedView}); got.NeedsYou != 1 {
+		t.Fatalf("released Counts.NeedsYou = %d, want 1", got.NeedsYou)
 	}
 }
 
@@ -657,14 +672,4 @@ func u8CaseByName(t *testing.T, name string) u8Case {
 	}
 	t.Fatalf("no U8 case %q", name)
 	return u8Case{}
-}
-
-func u8IntOf(v any) int {
-	switch n := v.(type) {
-	case int:
-		return n
-	case float64:
-		return int(n)
-	}
-	return 0
 }

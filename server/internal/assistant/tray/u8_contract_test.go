@@ -122,10 +122,8 @@ func TestU8TrayCorpusShape(t *testing.T) {
 	if !slices.Equal(names, want) {
 		t.Fatalf("scenario names = %v, want %v", names, want)
 	}
-	if len(server) != 3 || !slices.Equal(server["cardless_pipeline_owner_action_dock_view"], []string{"U8-P1-2-DIRECTION-TREE"}) ||
-		!slices.Equal(server["cardless_pipeline_owns_dock_slot"], []string{"U8-P1-2-DIRECTION-TREE"}) ||
-		!slices.Equal(server["can_wait_suppressed"], []string{"U8-P1-4-SERVER-COUNTS-CAN-WAIT"}) {
-		t.Fatalf("server known differences = %v", server)
+	if len(server) != 0 {
+		t.Fatalf("server known differences = %v, want none", server)
 	}
 }
 
@@ -475,8 +473,8 @@ func TestU8TrayContractTable(t *testing.T) {
 					t.Errorf("%s tray needsYou = %v, want both active requests listed canonically", c.Name, obs.needsYou)
 				}
 			case "cardless_pipeline_owner_action_dock_view", "cardless_pipeline_owns_dock_slot":
-				// The cardless pipeline is not a todo-view Needs-you row; the tray does not list it (its Core
-				// TaskSummary attention is the pinned U8-P1-2-DIRECTION-TREE drift).
+				// The cardless pipeline is not a todo-view Needs-you row in the conversation tray; its Core
+				// TaskSummary and direction-tree attention is asserted in the assistant U8 contract tests.
 				if has("r1") || !has("r2") {
 					t.Errorf("%s tray needsYou = %v, want cardless pipeline absent and r2 listed", c.Name, obs.needsYou)
 				}

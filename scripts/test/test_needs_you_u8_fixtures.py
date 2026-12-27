@@ -798,15 +798,19 @@ class NeedsYouU8FixtureTests(unittest.TestCase):
         errors = validate_document(self.document, self.validator, self.schema, SCHEMA_PATH.name)
         self.assertEqual(errors, [])
 
-    def test_known_differences_cover_all_five_clients(self):
+    def test_known_differences_cover_client_drift_without_server(self):
         clients = set()
         count = 0
+        server = 0
         for case in self.document["cases"]:
             for mark in case.get("known_differences", []):
                 clients.add(mark["client"])
                 count += 1
-        self.assertEqual(count, 36)
-        self.assertEqual(clients, set(CLIENTS))
+                if mark["client"] == "server":
+                    server += 1
+        self.assertEqual(count, 33)
+        self.assertEqual(server, 0)
+        self.assertEqual(clients, set(CLIENTS) - {"server"})
 
     def test_all_sources_exist_and_lines_are_in_range(self):
         checked = 0
@@ -818,7 +822,7 @@ class NeedsYouU8FixtureTests(unittest.TestCase):
                 for ref in mark["source"]:
                     self.assertIsNone(check_source_ref(ref), ref)
                     checked += 1
-        self.assertEqual(checked, 167)
+        self.assertEqual(checked, 155)
 
     def state_from_events(self, events, mutate=None):
         case = copy.deepcopy(self.cases["unsupervised_failed_start_counted"])

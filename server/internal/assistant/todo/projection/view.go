@@ -706,8 +706,9 @@ func (r *reading) ownerDecides() (placement, bool) {
 
 // ---- row 4: it can wait ----
 
-// canWait keeps deferred owner decisions visible and counted, with their urgency marker intact.
-// A run awaiting a plain-text reply stays in the uncounted fold.
+// canWait keeps deferred owner decisions visible at the foot of Needs you, with their urgency marker intact,
+// while the count leaves them out until the briefing hold ends or its SLA elapses. A run awaiting a plain-text
+// reply stays in the uncounted fold.
 func (r *reading) canWait() (placement, bool) {
 	if r.liveWork() {
 		return placement{}, false

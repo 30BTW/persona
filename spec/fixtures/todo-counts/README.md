@@ -33,8 +33,10 @@ All data is made up.
 
 - `open`: every to-do that is not closed, in any section but Someday. A failed start is open, though its
   `done_at` is stored; a ready or `finished_seen` to-do is open.
-- `needs_you` (N): the to-dos in the Needs you section, each once; Deferred owner decisions are in Needs you and count immediately; plain awaiting-reply rows in Can wait and quiet tasks (`quiet`) are left out, as
-  the badge leaves them out today (`docs/assistant/todo-status-sop.md` "Header count").
+- `needs_you` (N): the to-dos in the Needs you section, each once; Deferred owner decisions (Can wait) are listed at
+  the foot of Needs you and left out of N while their briefing hold lasts or its SLA is pending; plain awaiting-reply
+  rows in Can wait and quiet tasks (`quiet`) are left out, as the badge leaves them out today
+  (`docs/assistant/todo-status-sop.md` "Header count").
 - `in_progress`: the rows of Working and Waiting. Just finished is not counted.
 - `sections`: the rows of each section, every `TodoListSection` key present, 0 included. A quiet task counts here as the
   row it is, so `sections.needs_you` can be larger than `needs_you`: where N is drawn, clients show `needs_you`.
@@ -52,7 +54,9 @@ All data is made up.
 
 ## Judgement calls
 
-- Quiet tasks are left out of `needs_you` only, not of `sections` or `open`, which count the rows the list shows.
+- Quiet tasks and Can wait decisions held for the briefing are left out of `needs_you` only, not of `sections` or
+  `open`, which count the rows the list shows; when the briefing hold ends or its SLA elapses, a Can wait decision
+  becomes an immediate owner decision and counts.
 - `today` and `upcoming` say 0 rather than a number nobody draws, so their bytes need no Today rule yet.
 - Projects are ordered by slug, which stays stable across languages and managers.
 - **A project whose open to-dos are all in Someday gets no place** (`reading` in `mixed_list`): places follow `open`,

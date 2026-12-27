@@ -187,8 +187,9 @@ including pending cards from side chats folded under it), `bot_homes` reports ho
 
 ### `todos_needs_you`
 
-N of the To-dos list (D8 of the plan): the to-dos in its Needs you section, each once. Quiet tasks and decisions marked
-`recheck` without an independent live request are left out. A step its parent carries counts with its parent.
+N of the To-dos list (D8 of the plan): the to-dos in its Needs you section, each once. Quiet tasks, decisions marked
+`recheck`, and Can wait decisions held for the briefing (until the hold ends or its SLA elapses) without an
+independent live request are left out. A step its parent carries counts with its parent.
 The section and Core Task filter totals still include these rows. It is the `needs_you` of the counts
 `GET /api/v1/todos` answers for this manager's whole list, the to-do projection's `Counts()`
 (`server/internal/assistant/todo/projection/list.go`), pinned by `spec/fixtures/todo-counts`. Those counts are numbers

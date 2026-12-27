@@ -62,13 +62,13 @@ func classifyBoardSection(t listedTodo) (section assistantwire.TodoBoardSectionK
 	}
 	if v := t.View; v != nil {
 		switch {
-		case v.Reason == assistantwire.TodoReasonCanceled || projectionViewIsClosed(*v) && t.Cancelled():
+		case v.Reason == assistantwire.TodoReasonCanceled || workspace.ViewIsClosed(*v) && t.Cancelled():
 			return boardSectionCancelled, 0
 		case v.Section == assistantwire.TodoListSectionCanWait:
 			return boardSectionCanWait, 0
 		case v.Section == assistantwire.TodoListSectionNeedsYou || v.Phase == assistantwire.TodoPhaseNeedsYou:
 			return boardSectionNeedsYou, 0
-		case projectionViewIsClosed(*v):
+		case workspace.ViewIsClosed(*v):
 			if v.Section == assistantwire.TodoListSectionJustFinished {
 				return boardSectionDone, 0
 			}
@@ -169,7 +169,9 @@ func (r listedBoardRow) Project() string                               { return 
 func (r listedBoardRow) ChildSummary() *assistantwire.TodoChildSummary { return r.t.ChildSummary }
 func (r listedBoardRow) ParentTitle() string                           { return r.t.ParentTitle }
 func (r listedBoardRow) CreatedAt() time.Time                          { return r.t.CreatedAt }
-func (r listedBoardRow) Carriable() bool                               { return todoCarriedByParent(r.t.Todo, true) }
+func (r listedBoardRow) Carriable() bool {
+	return workspace.ViewCarriedByParent(r.t.PartOf, r.t.ID, true, false, false, isOutsideDecisionTodo(r.t.ID))
+}
 
 // listedDirectionRow is a listed to-do as its effective direction is resolved (workspace.DirectionRow), its owner as tb
 // reads it.

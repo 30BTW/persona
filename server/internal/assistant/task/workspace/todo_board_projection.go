@@ -725,3 +725,11 @@ func ViewIsClosed(v assistantwire.TodoSummary) bool {
 func ViewNeedsYou(v assistantwire.TodoSummary, quiet bool) bool {
 	return v.Section == assistantwire.TodoListSectionNeedsYou && !quiet
 }
+
+// ViewCarriedByParent mirrors the section count membership of projection.Counts: an open PartOf step whose direct
+// parent is present and unclosed is carried by the parent, except when the parent has a canonical display state and
+// the child sits in Needs you, where the child's own action stays on its own row. Outside decisions keep their count.
+func ViewCarriedByParent(partOf, id string, parentUnclosed, parentCanonical, childNeedsYou, outsideDecision bool) bool {
+	return parentUnclosed && partOf != "" && partOf != id && !outsideDecision &&
+		(!parentCanonical || !childNeedsYou)
+}

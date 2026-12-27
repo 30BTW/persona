@@ -2,8 +2,7 @@
 
 Shared cross-client fixtures pinning the U8 needs-you / owner-attention cross-surface conservation contract
 (`docs/review/ux-invariants.md`, `docs/operations/dual-track-verification.md`) for the hub, the Web,
-Apple, Android and HarmonyOS clients. They are machine-verifiable data only: this change adds no production
-Server or client code.
+Apple, Android and HarmonyOS clients. They are machine-verifiable data only.
 
 The existing Agents Needs-you fixtures in `spec/fixtures/needs-you/cases.json` stay untouched; this
 directory is a nested `u8/` subdirectory so the Android `FixtureReader` and the counts readers, which glob
@@ -174,8 +173,8 @@ model reports present ids in `expected.counts_view.available` and absent ids in
 ## Known differences
 
 Each `known_differences` entry marks today's drift for one client (`server`, `web`, `apple`, `android`,
-`harmony`). The corpus carries 36 marks across 17 of the 24 scenarios (server 3, web 4, apple 10,
-android 10, harmony 9):
+`harmony`). The corpus carries 33 marks across 17 of the 24 scenarios (web 4, apple 10, android 10,
+harmony 9); the server carries none:
 
 - `decision`: the defect-class decision id (`U8-P1-1-STALE-TREE`, `U8-P1-2-*`, `U8-P1-3-*`, `U8-P1-4-*`,
   `U8-P1-5-*`, `U8-P2-1-*` ... `U8-P2-5-*`).

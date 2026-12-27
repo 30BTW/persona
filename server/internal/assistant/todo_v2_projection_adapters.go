@@ -8,24 +8,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-func projectionViewCountsAsOpen(v assistantwire.TodoSummary) bool {
-	return workspace.ViewCountsAsOpen(v)
-}
-
-func projectionViewIsClosed(v assistantwire.TodoSummary) bool {
-	return workspace.ViewIsClosed(v)
-}
-
-func projectionViewNeedsYou(v assistantwire.TodoSummary, quiet bool) bool {
-	return workspace.ViewNeedsYou(v, quiet)
-}
-
-// todoCarriedByParent mirrors the section count membership of projection.Counts. The caller supplies
-// whether the direct parent is present and unclosed. Outside decisions keep their own count.
-func todoCarriedByParent(t Todo, parentUnclosed bool) bool {
-	return parentUnclosed && t.PartOf != "" && t.PartOf != t.ID && !isOutsideDecisionTodo(t.ID)
-}
-
 // todoTriageFromProjectionView maps a projection TodoSummary into todoTriage so server consumers
 // (direction_tree, leader_reports, tasks_snapshot) follow todo/projection.
 func todoTriageFromProjectionView(t listedTodo, v assistantwire.TodoSummary, look triageLookup) todoTriage {
@@ -37,7 +19,7 @@ func todoTriageFromProjectionView(t listedTodo, v assistantwire.TodoSummary, loo
 		return todoTriage{Section: section, Rule: rule, Last: last}
 	}
 	switch {
-	case projectionViewIsClosed(v):
+	case workspace.ViewIsClosed(v):
 		switch v.Reason {
 		case assistantwire.TodoReasonCanceled:
 			return at(triageCancelled, ruleCancelled)
@@ -117,16 +99,16 @@ func populateTodoChildSummaries(list []listedTodo, views []assistantwire.TodoSum
 		}
 		sum.Total++
 		v := views[i]
-		if projectionViewIsClosed(v) {
+		if workspace.ViewIsClosed(v) {
 			sum.Done++
 			continue
 		}
-		if !projectionViewCountsAsOpen(v) {
+		if !workspace.ViewCountsAsOpen(v) {
 			continue
 		}
 		sum.Open++
 		switch {
-		case projectionViewNeedsYou(v, list[i].Quiet):
+		case workspace.ViewNeedsYou(v, list[i].Quiet):
 			sum.NeedsYou++
 		case v.Section == assistantwire.TodoListSectionWorking || v.Phase == assistantwire.TodoPhaseWorking:
 			sum.Working++

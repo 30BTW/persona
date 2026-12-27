@@ -13,10 +13,10 @@ import (
 )
 
 // U8 needs-you cross-surface conservation corpus (spec/fixtures/needs-you/u8/README.md), driven through the real
-// Core task projection: SummaryAt and ApplyPipelineAttention. The cardless role_pipeline owner action is folded into
-// Core TaskSummary's needs_you phase here while the legacy direction tree misses it (the pinned
-// U8-P1-2-DIRECTION-TREE drift), and the Can wait decision is counted as needs_you (pinned
-// U8-P1-4-SERVER-COUNTS-CAN-WAIT).
+// Core task projection: SummaryAt and ApplyPipelineAttention. The corpus carries no server known_differences: the
+// cardless role_pipeline owner action is folded into Core TaskSummary's needs_you phase and the direction tree
+// (asserted in the assistant tests), and a Can wait decision remains a needs_you Core task phase while the to-do
+// Counts and direction tree leave it out of the immediate alert count (listed-not-counted).
 
 const u8CasesFile = "../../../../../spec/fixtures/needs-you/u8/cases.json"
 
@@ -139,10 +139,8 @@ func TestU8TaskProjectionCorpusShape(t *testing.T) {
 	if !slices.Equal(names, want) {
 		t.Fatalf("scenario names = %v, want %v", names, want)
 	}
-	if len(server) != 3 || !slices.Equal(server["cardless_pipeline_owner_action_dock_view"], []string{"U8-P1-2-DIRECTION-TREE"}) ||
-		!slices.Equal(server["cardless_pipeline_owns_dock_slot"], []string{"U8-P1-2-DIRECTION-TREE"}) ||
-		!slices.Equal(server["can_wait_suppressed"], []string{"U8-P1-4-SERVER-COUNTS-CAN-WAIT"}) {
-		t.Fatalf("server known differences = %v", server)
+	if len(server) != 0 {
+		t.Fatalf("server known differences = %v, want none", server)
 	}
 }
 
@@ -346,7 +344,8 @@ func u8PipelineSummary() *assistantwire.RolePipelineSummary {
 }
 
 // TestU8TaskProjectionContractTable drives all 24 U8 scenarios through SummaryAt and ApplyPipelineAttention and
-// checks the Core TaskSummary's owner-attention phase against the corpus, including the two pinned drift sources.
+// checks the Core TaskSummary's owner-attention phase against the corpus, including cardless pipeline attention
+// and the listed-not-counted Can wait rule.
 func TestU8TaskProjectionContractTable(t *testing.T) {
 	doc := readU8Corpus(t)
 	if len(doc.Cases) != 24 {
@@ -440,10 +439,10 @@ func TestU8TaskProjectionContractTable(t *testing.T) {
 						}
 					case "can_wait_suppressed":
 						if id == "r1" {
-							// Pinned U8-P1-4-SERVER-COUNTS-CAN-WAIT: the server's canonical projections count the Can wait
-							// decision; the corpus target keeps it listed-not-counted.
+							// A briefing-held Can wait decision is still a needs_you Core task phase; the listed-not-counted
+							// rule is enforced by the to-do Counts and the direction tree, not by the Core phase.
 							if summary.Phase != assistantwire.CoreTaskPhaseNeedsYou {
-								t.Errorf("%s r1: can_wait Core phase = %s, want needs_you (pinned drift)", c.Name, summary.Phase)
+								t.Errorf("%s r1: can_wait Core phase = %s, want needs_you", c.Name, summary.Phase)
 							}
 							if exp := c.Expected.Requests[id]; exp.TotalCount != 0 || !exp.ListedNotCounted {
 								t.Errorf("%s r1: corpus target changed: %+v", c.Name, exp)

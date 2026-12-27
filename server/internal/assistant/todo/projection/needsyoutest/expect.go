@@ -2,7 +2,6 @@ package needsyoutest
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 )
 
@@ -15,34 +14,6 @@ func toMap(t *testing.T, v any) map[string]any {
 	var out map[string]any
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatal(err)
-	}
-	return out
-}
-
-func setPath(doc map[string]any, path string, val any) {
-	parts := strings.Split(path, ".")
-	node := doc
-	for _, part := range parts[:len(parts)-1] {
-		next, ok := node[part].(map[string]any)
-		if !ok {
-			return
-		}
-		node = next
-	}
-	if _, ok := node[parts[len(parts)-1]]; ok {
-		node[parts[len(parts)-1]] = val
-	}
-}
-
-func serverReplace(c Case) map[string]any {
-	out := map[string]any{}
-	for _, mark := range c.KnownDifferences {
-		if mark.Client != "server" {
-			continue
-		}
-		for path, val := range mark.Replace {
-			out[path] = val
-		}
 	}
 	return out
 }
@@ -60,16 +31,11 @@ func intOf(v any) int {
 	return 0
 }
 
-// expectedDocument returns the corpus expected summary with the server known-difference replacements applied
-// and the derived aggregates (total_count, header_count, reported, surface totals, totals) recomputed from the
-// request counts, matching the real server's own derivations.
+// expectedDocument returns the corpus expected summary with the derived aggregates (total_count, header_count,
+// reported, surface totals, totals) recomputed from the request counts, matching the real server's own derivations.
 func expectedDocument(t *testing.T, c Case, state *Replay) map[string]any {
 	t.Helper()
 	doc := toMap(t, c.Expected)
-	replace := serverReplace(c)
-	for path, val := range replace {
-		setPath(doc, path, val)
-	}
 	reqs := doc["requests"].(map[string]any)
 	surface := map[string]int{}
 	headerSum, counted, listed, listedNotCounted, botHomes := 0, 0, 0, 0, 0
@@ -81,15 +47,6 @@ func expectedDocument(t *testing.T, c Case, state *Replay) map[string]any {
 			n := intOf(v)
 			surface[s] += n
 			total += n
-		}
-		// A replaced total_count is the server's count on the request's slot (e.g. the Can wait decision the server
-		// counts in main_tray); reflect it in that surface so the surface totals stay consistent.
-		if _, replaced := replace["requests."+id+".total_count"]; replaced {
-			total = intOf(r["total_count"])
-			if slot := state.Reqs[id].Slot; slot != "" && slot != "dock" {
-				surface[slot] += total - intOf(counts[slot])
-				counts[slot] = total
-			}
 		}
 		r["total_count"] = total
 		hc := total
@@ -115,18 +72,12 @@ func expectedDocument(t *testing.T, c Case, state *Replay) map[string]any {
 		}
 		counted += total
 	}
-	// Surface totals recomputed from request counts, except a replaced section_header (the server's visible header is
-	// the legacy direction tree, which misses the cardless pipeline).
+	// Surface totals recomputed from the request counts; the section header sums the visible header counts.
 	surfaceDoc := doc["surface_totals"].(map[string]any)
 	for s, n := range surface {
-		if _, replaced := replace["surface_totals."+s]; replaced {
-			continue
-		}
 		surfaceDoc[s] = n
 	}
-	if _, replaced := replace["surface_totals.section_header"]; !replaced {
-		surfaceDoc["section_header"] = headerSum
-	}
+	surfaceDoc["section_header"] = headerSum
 	totals := doc["totals"].(map[string]any)
 	totals["counted"] = counted
 	totals["listed"] = listed
@@ -138,9 +89,6 @@ func expectedDocument(t *testing.T, c Case, state *Replay) map[string]any {
 func checkpointDocument(t *testing.T, c Case, cp Checkpoint, state *Replay) map[string]any {
 	t.Helper()
 	doc := toMap(t, cp)
-	for path, val := range serverReplace(c) {
-		setPath(doc, path, val)
-	}
 	reqs, _ := doc["requests"].(map[string]any)
 	for id, raw := range reqs {
 		r := raw.(map[string]any)
@@ -197,11 +145,6 @@ func compareObservedToExpected(t *testing.T, caseName, where string, obs observe
 		}
 		wantCounts, _ := w["counts"].(map[string]any)
 		for _, s := range surfaces {
-			if unmarkedTreeDrift(caseName, id, s) {
-				// Un-marked legacy todoCarriedByParent parked-parent drift: the real direction tree carries the
-				// child under the canonical parked parent, asserted explicitly in assertDirectionTree.
-				continue
-			}
 			if !jsonEqual(got.Counts[s], intOf(wantCounts[s])) {
 				t.Errorf("%s request %s.counts.%s = %d, want %v", where, id, s, got.Counts[s], wantCounts[s])
 			}
@@ -209,9 +152,6 @@ func compareObservedToExpected(t *testing.T, caseName, where string, obs observe
 	}
 	wantSurface := want["surface_totals"].(map[string]any)
 	for key, val := range wantSurface {
-		if unmarkedTreeDrift(caseName, "", key) {
-			continue
-		}
 		if !jsonEqual(obs.SurfaceTotals[key], intOf(val)) {
 			t.Errorf("%s surface_totals.%s = %d, want %v", where, key, obs.SurfaceTotals[key], val)
 		}
@@ -222,16 +162,6 @@ func compareObservedToExpected(t *testing.T, caseName, where string, obs observe
 			t.Errorf("%s totals.%s = %d, want %v", where, key, obs.Totals[key], val)
 		}
 	}
-}
-
-// unmarkedTreeDrift reports the one un-marked legacy todoCarriedByParent parked-parent drift: the direction tree
-// carries the child under the canonical parked parent, so the d1_tree surface reads 0 while the corpus expects 1 and
-// no server known_differences mark exists yet (asserted explicitly in assertDirectionTree for PR 3 to converge).
-func unmarkedTreeDrift(caseName, requestID, surface string) bool {
-	if caseName != "parent_parked_child_action_visible" || surface != "d1_tree" {
-		return false
-	}
-	return requestID == "" || requestID == "r2"
 }
 
 func compareCheckpoint(t *testing.T, caseName, where string, obs observed, want map[string]any) {
@@ -264,52 +194,9 @@ func compareCheckpoint(t *testing.T, caseName, where string, obs observed, want 
 	}
 	if st, ok := want["surface_totals"].(map[string]any); ok {
 		for key, val := range st {
-			if unmarkedTreeDrift(caseName, "", key) {
-				continue
-			}
 			if !jsonEqual(obs.SurfaceTotals[key], intOf(val)) {
 				t.Errorf("%s surface_totals.%s = %d, want %v", where, key, obs.SurfaceTotals[key], val)
 			}
 		}
 	}
-}
-
-func observedPath(obs observed, path string) any {
-	parts := strings.Split(path, ".")
-	switch {
-	case parts[0] == "requests" && len(parts) == 3:
-		r := obs.Requests[parts[1]]
-		switch parts[2] {
-		case "total_count":
-			return r.TotalCount
-		case "listed_not_counted":
-			return r.ListedNotCounted
-		case "counts":
-			return r.Counts
-		}
-		if len(parts) == 3 && parts[2] == "header_count" {
-			return r.HeaderCount
-		}
-	case parts[0] == "surface_totals" && len(parts) == 2:
-		return obs.SurfaceTotals[parts[1]]
-	case parts[0] == "totals" && len(parts) == 2:
-		return obs.Totals[parts[1]]
-	}
-	return nil
-}
-
-func getPath(doc map[string]any, path string) any {
-	parts := strings.Split(path, ".")
-	var node any = doc
-	for _, part := range parts {
-		m, ok := node.(map[string]any)
-		if !ok {
-			return nil
-		}
-		node, ok = m[part]
-		if !ok {
-			return nil
-		}
-	}
-	return node
 }

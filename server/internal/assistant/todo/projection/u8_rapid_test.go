@@ -10,10 +10,10 @@ import (
 )
 
 // U8 rapid property tests over the real to-do projection (View, Views, VisitRows, Counts). Randomized task sets
-// cover owner asks, quiet tasks, Can wait decisions (the pinned server count drift), supervised and unsupervised
+// cover owner asks, quiet tasks, Can wait decisions (listed in Needs you and not counted), supervised and unsupervised
 // failed starts and interruptions, superseded/dismissed/deferred/resolved rows, and parent-child part_of graphs
 // (waiting parents and canonical parked parents). The properties assert conservation, no double counting,
-// suppressed-zero (with the can_wait drift explicit), and parent-child once.
+// suppressed-zero, and parent-child once.
 
 type u8RapidKind int
 
@@ -253,14 +253,16 @@ func TestU8RapidProjectionConservationAndNoDoubleCount(t *testing.T) {
 					visited[i].Phase, visited[i].Section, visited[i].Reason, views[i].Phase, views[i].Section, views[i].Reason)
 			}
 		}
-		// Oracle: a row counts iff it is in Needs you, not quiet, and not carried by an open parent.
+		// Oracle: a row counts iff it is in Needs you, not quiet, not carried by an open parent, and not a Can wait
+		// decision held for the briefing.
 		counted := make([]bool, len(list))
 		total, listedNeedsYou := 0, 0
 		for i := range list {
 			if views[i].Section == assistantwire.TodoListSectionNeedsYou && !carried[i] {
 				listedNeedsYou++
 			}
-			counted[i] = views[i].Section == assistantwire.TodoListSectionNeedsYou && !list[i].Quiet && !carried[i]
+			counted[i] = views[i].Section == assistantwire.TodoListSectionNeedsYou && !list[i].Quiet && !carried[i] &&
+				views[i].Reason != assistantwire.TodoReasonCanWait
 			if counted[i] {
 				total++
 			}
@@ -276,16 +278,14 @@ func TestU8RapidProjectionConservationAndNoDoubleCount(t *testing.T) {
 			t.Fatalf("counted %d rows out of %d", total, len(list))
 		}
 		// Quiet tasks: listed in Needs you, never counted.
-		// Can wait drift: the server counts Can wait decisions (pinned U8-P1-4-SERVER-COUNTS-CAN-WAIT).
-		canWaitRows, canWaitCounted := 0, 0
+		// Can wait decisions: listed in Needs you, never counted while the briefing hold lasts.
 		for i := range list {
 			if views[i].Reason == assistantwire.TodoReasonCanWait && views[i].Section == assistantwire.TodoListSectionNeedsYou {
-				canWaitRows++
 				genHits["can_wait:row"]++
 				if counted[i] {
-					canWaitCounted++
-					genHits["can_wait:counted"]++
+					t.Fatalf("can_wait row %s was counted (listed-not-counted)", list[i].ID)
 				}
+				genHits["can_wait:listed_not_counted"]++
 			}
 			if list[i].Quiet {
 				if views[i].Section == assistantwire.TodoListSectionNeedsYou {
@@ -344,16 +344,6 @@ func TestU8RapidProjectionConservationAndNoDoubleCount(t *testing.T) {
 				t.Fatalf("dismissed/deferred row %s was counted", list[i].ID)
 			}
 		}
-		// Can wait decisions that are neither quiet nor carried are counted today (the pinned drift).
-		expectedCanWaitCounted := 0
-		for i := range list {
-			if views[i].Reason == assistantwire.TodoReasonCanWait && views[i].Section == assistantwire.TodoListSectionNeedsYou && !list[i].Quiet && !carried[i] {
-				expectedCanWaitCounted++
-			}
-		}
-		if canWaitCounted != expectedCanWaitCounted || canWaitRows < expectedCanWaitCounted {
-			t.Fatalf("can_wait rows=%d counted=%d, want %d counted (pinned drift)", canWaitRows, canWaitCounted, expectedCanWaitCounted)
-		}
 		// Parent-child once: for every attached pair whose child has an active ask, the pair counts exactly once.
 		if childOf >= 0 {
 			parentIdx := -1
@@ -397,7 +387,7 @@ func TestU8RapidProjectionConservationAndNoDoubleCount(t *testing.T) {
 		"rollup:none", "rollup:waiting_parent", "rollup:parked_canonical", "rollup:parked_legacy",
 		"child:ask", "child:no_ask",
 		"held_card:held", "held_card:escalated",
-		"can_wait:row", "can_wait:counted",
+		"can_wait:row", "can_wait:listed_not_counted",
 		"quiet:listed",
 	})
 }
