@@ -82,15 +82,22 @@ func (b *Bot) handle(ctx context.Context, c *api.Client, gen uint64, m api.Messa
 	b.markSeenLocked(m.ID)
 	var reply string
 	handled := false
+	paired := false
 	if m.SenderStaffID != "" {
+		wasUnpaired := b.st.Owner == nil
 		reply, handled = b.tryPairLocked(ctx, m.SenderStaffID, m.SenderNick, m.PlainText())
+		paired = wasUnpaired && b.st.Owner != nil
 	}
-	b.saveLocked(ctx)
+	if !paired {
+		b.saveLocked(ctx)
+	}
 	b.mu.Unlock()
 	if handled {
-		b.reply(ctx, c, m, reply)
+		if b.isGen(gen) {
+			b.reply(ctx, c, m, reply)
+		}
 	} else {
-		b.stranger(ctx, c, m, o == nil)
+		b.stranger(ctx, c, gen, m, o == nil)
 	}
 	return true
 }
@@ -106,7 +113,14 @@ func (b *Bot) markSeenLocked(id string) {
 // forward hands the owner's message to the hub and says whether the hub took it. When it did not, the owner hears so
 // once per message (DingTalk delivers it again, and it is tried again then).
 func (b *Bot) forward(ctx context.Context, c *api.Client, gen uint64, m api.Message) bool {
-	msg := b.compose(ctx, c, m)
+	alive := func() bool { return b.isGenOwner(gen, m.SenderStaffID) }
+	if !alive() {
+		return true
+	}
+	msg := b.composeWithGuard(ctx, c, m, alive)
+	if !alive() {
+		return true
+	}
 	if empty(msg) || b.opt.Hub == nil {
 		return true
 	}
@@ -135,12 +149,16 @@ func (b *Bot) forward(ctx context.Context, c *api.Client, gen uint64, m api.Mess
 
 // stranger: the robot only serves the person who paired it; anyone else hears so (or how to pair, before anyone
 // has), at most once in ten minutes.
-func (b *Bot) stranger(ctx context.Context, c *api.Client, m api.Message, unpaired bool) {
+func (b *Bot) stranger(ctx context.Context, c *api.Client, gen uint64, m api.Message, unpaired bool) {
 	who := m.SenderStaffID
 	if who == "" {
 		who = "conversation:" + m.ConversationID
 	}
 	b.mu.Lock()
+	if gen != b.sessionGen || b.st.ClientID == "" {
+		b.mu.Unlock()
+		return
+	}
 	last, ok := b.replied[who]
 	now := b.opt.Now()
 	if ok && now.Sub(last) < strangerGap {
@@ -178,25 +196,41 @@ func (b *Bot) reply(ctx context.Context, c *api.Client, m api.Message, text stri
 // robot. Before anyone paired there is
 // nobody to send to: errCannotSend.
 func (b *Bot) Send(ctx context.Context, p wire.ChannelSendParams) (wire.ChannelSendResult, error) {
-	b.mu.Lock()
-	c, o := b.client, b.st.Owner
-	b.mu.Unlock()
-	if c == nil || o == nil {
+	_, c, staffID, gen, ok := b.bindSend()
+	if !ok {
 		return wire.ChannelSendResult{}, errCannotSend
 	}
+	return b.sendBound(ctx, c, staffID, gen, p)
+}
+
+func (b *Bot) sendBound(ctx context.Context, c *api.Client, staffID string, gen uint64, p wire.ChannelSendParams) (wire.ChannelSendResult, error) {
 	if p.Ask != nil {
-		return b.sendCard(ctx, c, o, p)
+		return b.sendCard(ctx, c, staffID, gen, p)
 	}
 	pieces := Chunk(strings.TrimSpace(p.Text), MaxText)
 	if len(pieces) == 0 {
 		return wire.ChannelSendResult{}, errNothingToSend // never reported as delivered
 	}
 	for i, part := range pieces {
+		if err := ctx.Err(); err != nil {
+			return wire.ChannelSendResult{}, keep(i, err)
+		}
+		if !b.isGenOwner(gen, staffID) {
+			return wire.ChannelSendResult{}, keep(i, errCannotSend)
+		}
 		var err error
 		for attempt := range 3 {
+			if attempt > 0 {
+				if err := ctx.Err(); err != nil {
+					return wire.ChannelSendResult{}, keep(i, err)
+				}
+				if !b.isGenOwner(gen, staffID) {
+					return wire.ChannelSendResult{}, keep(i, errCannotSend)
+				}
+			}
 			// sent again only when DingTalk certainly did not take it: a resend after an unknown outcome is a
 			// duplicate in the owner's chat (DingTalk keeps no idempotency key)
-			if err = c.SendMarkdown(ctx, o.StaffID, Title(part), part); err == nil || !api.NotSent(err) {
+			if err = c.SendMarkdown(ctx, staffID, Title(part), part); err == nil || !api.NotSent(err) {
 				break
 			}
 			if !sleep(ctx, time.Duration(attempt+1)*sendRetryWait) {
@@ -253,10 +287,17 @@ func empty(m wire.ChannelMessage) bool {
 // compose is the owner's message as the hub takes it: the text (a voice message's transcript), the pictures and the
 // files; what cannot be brought is named for the assistant.
 func (b *Bot) compose(ctx context.Context, c *api.Client, m api.Message) wire.ChannelMessage {
+	return b.composeWithGuard(ctx, c, m, nil)
+}
+
+func (b *Bot) composeWithGuard(ctx context.Context, c *api.Client, m api.Message, alive func() bool) wire.ChannelMessage {
 	out := wire.ChannelMessage{ID: m.ID}
 	var text strings.Builder
 	left := int64(blobsMost) // bytes of pictures and files still allowed
 	for _, p := range m.Parts() {
+		if alive != nil && !alive() {
+			return wire.ChannelMessage{}
+		}
 		switch p.Kind {
 		case api.KindText:
 			text.WriteString(p.Text)

@@ -62,20 +62,23 @@ type Bot struct {
 	opt     Options
 	secrets Secrets
 
-	mu      sync.Mutex
-	st      state
-	loaded  bool
-	client  *api.Client // for the saved credentials; nil while none
-	live    bool        // the Stream connection is up
-	problem string      // why it is not, for people ("" when nothing is wrong)
-	last    time.Time   // the owner's latest message
-	pairing *pairing
-	wake    chan struct{}
-	restart context.CancelFunc // ends the connection of the credentials it serves (they changed)
-	replied map[string]time.Time
-	queue   chan queued
-	presses chan queuedPress
-	cards   map[string]*card // by id, the latest ones
+	mu             sync.Mutex
+	st             state
+	loaded         bool
+	client         *api.Client // for the saved credentials; nil while none
+	live           bool        // the Stream connection is up
+	problem        string      // why it is not, for people ("" when nothing is wrong)
+	last           time.Time   // the owner's latest message
+	pairing        *pairing
+	wake           chan struct{}
+	restart        context.CancelFunc // ends the connection of the credentials it serves (they changed)
+	replied        map[string]time.Time
+	queue          chan queued
+	presses        chan queuedPress
+	cards          map[string]*card    // by id, bounded FIFO
+	cardOrder      []string            // oldest first, for FIFO eviction
+	seenPresses    map[string]struct{} // Stream callback messageIds already handled in the current generation
+	seenPressOrder []string            // oldest first, bounded by maxSeen
 	// hubErrorTold are the owner's messages the hub failed to take that the owner was already told about.
 	hubErrorTold map[string]bool
 	// unreadable: the sealed state did not read; nothing is saved over it until the user binds again or signs out.
@@ -85,16 +88,42 @@ type Bot struct {
 	sessionGen uint64
 }
 
-// sendScope identifies the current credential generation and paired owner so sentRefs dedup does not leak across
-// logout or re-pairing.
-func (b *Bot) sendScope() string {
+// bindSend snapshots the active credential generation, client, and paired owner atomically so sentRefs dedup
+// and outbound delivery always agree on the same binding.
+func (b *Bot) bindSend() (scope string, c *api.Client, staffID string, gen uint64, ok bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	staff := ""
-	if b.st.Owner != nil {
-		staff = b.st.Owner.StaffID
+	if b.client == nil || b.st.Owner == nil {
+		return "", nil, "", 0, false
 	}
-	return fmt.Sprintf("%d:%s", b.sessionGen, staff)
+	gen = b.sessionGen
+	staffID = b.st.Owner.StaffID
+	return fmt.Sprintf("%d:%s", gen, staffID), b.client, staffID, gen, true
+}
+
+func (b *Bot) isGen(gen uint64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.sessionGen == gen && b.st.ClientID != ""
+}
+
+func (b *Bot) isGenOwner(gen uint64, staffID string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.sessionGen == gen && b.st.ClientID != "" && b.st.Owner != nil && b.st.Owner.StaffID == staffID
+}
+
+// clearSessionCachesLocked wipes in-memory per-binding runtime state; b.mu is held.
+func (b *Bot) clearSessionCachesLocked() {
+	b.client = nil
+	b.live = false
+	b.last = time.Time{}
+	clear(b.replied)
+	clear(b.hubErrorTold)
+	clear(b.cards)
+	b.cardOrder = nil
+	clear(b.seenPresses)
+	b.seenPressOrder = nil
 }
 
 // state is what is kept in the hub (sealed): never logged.
@@ -138,7 +167,7 @@ func New(opt Options, secrets Secrets) *Bot {
 	}
 	return &Bot{opt: opt, secrets: secrets, wake: make(chan struct{}, 1), replied: map[string]time.Time{},
 		queue: make(chan queued, queueMost), hubErrorTold: map[string]bool{},
-		presses: make(chan queuedPress, pressesMost), cards: map[string]*card{}}
+		presses: make(chan queuedPress, pressesMost), cards: map[string]*card{}, seenPresses: map[string]struct{}{}}
 }
 
 // lang is the language of what the robot writes for people.
@@ -248,8 +277,14 @@ func (b *Bot) Run(ctx context.Context) {
 			break
 		}
 		b.mu.Lock()
-		b.problem = t(b.lang(), "dingtalk.cannot_load", "error", err.Error())
+		loaded := b.loaded
+		if !loaded {
+			b.problem = t(b.lang(), "dingtalk.cannot_load", "error", api.Redact(err))
+		}
 		b.mu.Unlock()
+		if loaded {
+			break
+		}
 		if !sleep(ctx, 5*time.Second) {
 			return
 		}
@@ -289,7 +324,7 @@ func (b *Bot) serve(parent context.Context, id, secret string, gen uint64) {
 	if err == nil {
 		b.client = c
 	} else {
-		b.problem = t(b.lang(), "dingtalk.refused", "error", err.Error())
+		b.problem = t(b.lang(), "dingtalk.refused", "error", api.Redact(err))
 	}
 	b.mu.Unlock()
 	defer func() {
@@ -337,7 +372,7 @@ func (b *Bot) serve(parent context.Context, id, secret string, gen uint64) {
 		}
 		b.mu.Lock()
 		if b.sessionGen == gen {
-			b.problem = t(b.lang(), key, "error", err.Error())
+			b.problem = t(b.lang(), key, "error", api.Redact(err))
 		}
 		b.mu.Unlock()
 		wait := backoff[min(failures, len(backoff)-1)]
@@ -370,10 +405,16 @@ func (b *Bot) take(c *api.Client, gen uint64, f api.Frame, done func()) {
 // Messages still queued when it stops are never answered, and DingTalk delivers them again.
 func (b *Bot) work(ctx context.Context) {
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case q := <-b.queue:
+			if ctx.Err() != nil {
+				return
+			}
 			if b.handle(ctx, q.c, q.gen, q.m) {
 				q.done()
 			}

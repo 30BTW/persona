@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -54,7 +55,7 @@ type ack struct {
 var ErrMoved = errors.New("DingTalk moved the connection")
 
 // endpoint asks for a connection taking topics.
-func (c *Client) endpoint(ctx context.Context, topics []string) (string, error) {
+func (c *Client) endpoint(ctx context.Context, topics []string) (string, string, error) {
 	subs := make([]map[string]string, 0, len(topics))
 	for _, t := range topics {
 		subs = append(subs, map[string]string{"type": frameCallback, "topic": t})
@@ -66,19 +67,19 @@ func (c *Client) endpoint(ctx context.Context, topics []string) (string, error) 
 	if err := c.call(ctx, "/v1.0/gateway/connections/open", false, map[string]any{
 		"clientId": c.opt.ClientID, "clientSecret": c.opt.ClientSecret, "subscriptions": subs, "ua": c.opt.Agent,
 	}, &out); err != nil {
-		return "", err
+		return "", "", err
 	}
 	u, err := url.Parse(out.Endpoint)
 	if err != nil || u.Scheme != "wss" || u.Host == "" || u.User != nil || out.Ticket == "" {
-		return "", errors.New("DingTalk gave no usable Stream endpoint")
+		return "", "", errors.New("DingTalk gave no usable Stream endpoint")
 	}
 	if !c.webhookHost(u.Hostname()) {
-		return "", fmt.Errorf("DingTalk's Stream endpoint is on an unexpected host %q", u.Hostname())
+		return "", "", fmt.Errorf("DingTalk's Stream endpoint is on an unexpected host %q", u.Hostname())
 	}
 	q := u.Query()
 	q.Set("ticket", out.Ticket)
 	u.RawQuery = q.Encode()
-	return u.String(), nil
+	return u.String(), out.Ticket, nil
 }
 
 // Stream holds one Stream connection for topics until it fails, the server moves it (ErrMoved) or ctx ends.
@@ -86,7 +87,7 @@ func (c *Client) endpoint(ctx context.Context, topics []string) (string, error) 
 // order they came. A frame is answered only when its taker calls done (once, from any goroutine, after the frame was
 // handled); one never answered (not taken, failed, or lost with the process) is delivered by DingTalk again.
 func (c *Client) Stream(ctx context.Context, topics []string, connected func(), take func(ctx context.Context, f Frame, done func())) error {
-	addr, err := c.endpoint(ctx, topics)
+	addr, ticket, err := c.endpoint(ctx, topics)
 	if err != nil {
 		return err
 	}
@@ -98,7 +99,7 @@ func (c *Client) Stream(ctx context.Context, topics []string, connected func(), 
 		_ = resp.Body.Close()
 	}
 	if err != nil {
-		return fmt.Errorf("connecting to DingTalk's Stream endpoint: %w", err)
+		return fmt.Errorf("connecting to DingTalk's Stream endpoint: %w", scrubErrorWithSecret(err, ticket))
 	}
 	defer conn.CloseNow()
 	conn.SetReadLimit(readLimit)
@@ -106,8 +107,16 @@ func (c *Client) Stream(ctx context.Context, topics []string, connected func(), 
 		connected()
 	}
 	ctx, stop := context.WithCancelCause(ctx)
-	defer stop(nil)
-	go keepAlive(ctx, conn, stop)
+	pingDone := make(chan struct{})
+	go func() {
+		defer close(pingDone)
+		keepAlive(ctx, conn, stop)
+	}()
+	defer func() {
+		stop(nil)
+		_ = conn.CloseNow()
+		<-pingDone
+	}()
 	for {
 		typ, data, err := conn.Read(ctx)
 		if err != nil {
@@ -138,11 +147,14 @@ func (c *Client) Stream(ctx context.Context, topics []string, connected func(), 
 			if take == nil {
 				continue
 			}
+			var ackOnce sync.Once
 			take(ctx, f, func() {
-				// answered late, from the taker's goroutine: a connection gone meanwhile leaves the frame unanswered,
-				// and DingTalk delivers it again (the taker dedups)
-				_ = write(context.WithoutCancel(ctx), conn, ack{Code: 200, Headers: map[string]string{"contentType": "application/json", "messageId": id},
-					Data: `{"response":null}`})
+				ackOnce.Do(func() {
+					// answered late, from the taker's goroutine: a connection gone meanwhile leaves the frame unanswered,
+					// and DingTalk delivers it again (the taker dedups)
+					_ = write(ctx, conn, ack{Code: 200, Headers: map[string]string{"contentType": "application/json", "messageId": id},
+						Data: `{"response":null}`})
+				})
 			})
 		default:
 			// another type or topic it did not ask for: answered as the SDKs do, so it is not delivered again
@@ -154,6 +166,9 @@ func (c *Client) Stream(ctx context.Context, topics []string, connected func(), 
 }
 
 func write(ctx context.Context, conn *websocket.Conn, a ack) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	raw, err := json.Marshal(a)
 	if err != nil {
 		return err

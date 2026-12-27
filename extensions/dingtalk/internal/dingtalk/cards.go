@@ -36,9 +36,11 @@ var actionID = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 // card is how a card looks now, for drawing it again. It says nothing about who may press or what a press means, and a
 // restart may lose it.
 type card struct {
-	mu      sync.Mutex // held while the card is changed, so that changes arrive in order
-	over    bool       // the question is over: a press has nothing left to say
-	buttons []api.CardButton
+	mu          sync.Mutex // held while the card is changed, so that changes arrive in order
+	refs        int        // active in-flight operations referencing this card; guarded by Bot.mu
+	over        bool       // the question is over: a press has nothing left to say
+	buttons     []api.CardButton
+	confirmable map[string]bool // actions for which the hub has asked for confirmation on this card
 }
 
 // newCardID is a new card's id for the question token names; tokenOf reads it back.
@@ -52,51 +54,125 @@ func tokenOf(cardID string) (string, bool) {
 	return cardID[:i], true
 }
 
-// cardOf is what is remembered of card id, from now on when nothing was.
-func (b *Bot) cardOf(id string) *card {
+// acquireCard returns the remembered state for card id and a release callback. Active cards (refs > 0) are never
+// evicted, so concurrent Edit and press/showPress calls on the same card always serialize on the same mutex.
+func (b *Bot) acquireCard(id string) (*card, func()) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	c := b.cards[id]
 	if c == nil {
-		if len(b.cards) >= cardsMost {
-			clear(b.cards)
-		}
+		b.evictCardsLocked(cardsMost - 1)
 		c = &card{}
 		b.cards[id] = c
+		b.cardOrder = append(b.cardOrder, id)
 	}
-	return c
+	c.refs++
+	var once sync.Once
+	return c, func() {
+		once.Do(func() {
+			b.mu.Lock()
+			c.refs--
+			if len(b.cards) > cardsMost {
+				b.evictCardsLocked(cardsMost)
+			}
+			b.mu.Unlock()
+		})
+	}
+}
+
+// evictCardsLocked removes the oldest idle cards until at most limit remain; b.mu is held.
+func (b *Bot) evictCardsLocked(limit int) {
+	if len(b.cards) <= limit {
+		return
+	}
+	kept := b.cardOrder[:0]
+	for _, id := range b.cardOrder {
+		c := b.cards[id]
+		if c == nil {
+			continue
+		}
+		if len(b.cards) > limit && c.refs == 0 {
+			delete(b.cards, id)
+			continue
+		}
+		kept = append(kept, id)
+	}
+	clear(b.cardOrder[len(kept):])
+	b.cardOrder = kept
+}
+
+// markSeenPressLocked records a handled Stream press callback messageId in FIFO order; b.mu is held.
+func (b *Bot) markSeenPressLocked(id string) {
+	if b.seenPresses == nil {
+		b.seenPresses = map[string]struct{}{}
+	}
+	if _, ok := b.seenPresses[id]; ok {
+		return
+	}
+	b.seenPresses[id] = struct{}{}
+	b.seenPressOrder = append(b.seenPressOrder, id)
+	for len(b.seenPressOrder) > maxSeen {
+		delete(b.seenPresses, b.seenPressOrder[0])
+		b.seenPressOrder = b.seenPressOrder[1:]
+	}
 }
 
 // sendCard asks p's question on a card. Creating it is tried again only when DingTalk certainly did not take it, drawing
 // it whenever that may help: drawing twice changes nothing.
-func (b *Bot) sendCard(ctx context.Context, c *api.Client, o *owner, p wire.ChannelSendParams) (wire.ChannelSendResult, error) {
+func (b *Bot) sendCard(ctx context.Context, c *api.Client, staffID string, gen uint64, p wire.ChannelSendParams) (wire.ChannelSendResult, error) {
+	if !b.opt.Buttons || p.Ask == nil || p.Ask.Token == "" || len(p.Ask.Actions) == 0 {
+		return wire.ChannelSendResult{}, errNoButtons
+	}
 	look := api.Card{Text: strings.TrimSpace(p.Text)}
 	for _, a := range p.Ask.Actions {
+		if !actionID.MatchString(a.ID) {
+			return wire.ChannelSendResult{}, errNoButtons
+		}
 		look.Buttons = append(look.Buttons, api.CardButton{ID: a.ID, Text: a.Title})
 	}
-	if !b.opt.Buttons || look.Text == "" || !look.Fits() {
+	if look.Text == "" || !look.Fits() {
 		return wire.ChannelSendResult{}, errNoButtons
+	}
+	if err := ctx.Err(); err != nil {
+		return wire.ChannelSendResult{}, err
+	}
+	if !b.isGenOwner(gen, staffID) {
+		return wire.ChannelSendResult{}, errCannotSend
 	}
 	id := newCardID(p.Ask.Token)
 	uncertain := func(doing string, err error) (wire.ChannelSendResult, error) {
 		log.Printf("dingtalk: %s a card, outcome unknown: %s", doing, api.Redact(err))
 		return wire.ChannelSendResult{}, kept{sendUncertain{b.lang()}}
 	}
-	err := tries(ctx, api.NotSent, func() error { return c.CreateCard(ctx, id, o.StaffID, Title(look.Text)) })
+	err := tries(ctx, api.NotSent, func() error {
+		if !b.isGenOwner(gen, staffID) {
+			return errCannotSend
+		}
+		return c.CreateCard(ctx, id, staffID, Title(look.Text))
+	})
 	switch {
 	case err == nil:
+	case errors.Is(err, errCannotSend):
+		return wire.ChannelSendResult{}, errCannotSend
 	case api.NotSent(err) || api.Refused(err):
 		log.Printf("dingtalk: creating a card: %s", api.Redact(err))
 		return wire.ChannelSendResult{}, errNoButtons
 	default:
 		return uncertain("creating", err)
 	}
-	shown := b.cardOf(id) // before it can be pressed
+	shown, release := b.acquireCard(id) // before it can be pressed
+	defer release()
 	shown.mu.Lock()
 	shown.buttons = look.Buttons
 	shown.mu.Unlock()
+	if !b.isGenOwner(gen, staffID) {
+		return wire.ChannelSendResult{}, kept{errCannotSend}
+	}
 	unsure := false
-	err = tries(ctx, func(err error) bool { return !api.Refused(err) }, func() error {
+	err = tries(ctx, func(err error) bool { return !api.Refused(err) && !errors.Is(err, errCannotSend) }, func() error {
+		if !b.isGenOwner(gen, staffID) {
+			return errCannotSend
+		}
 		err := c.DrawCard(ctx, id, look)
 		unsure = unsure || err != nil && !api.NotSent(err) && !api.Refused(err)
 		return err
@@ -104,9 +180,14 @@ func (b *Bot) sendCard(ctx context.Context, c *api.Client, o *owner, p wire.Chan
 	switch {
 	case err == nil:
 		return wire.ChannelSendResult{MessageID: id}, nil
+	case errors.Is(err, errCannotSend):
+		return wire.ChannelSendResult{}, kept{errCannotSend}
 	case unsure:
 		return uncertain("drawing", err)
 	}
+	shown.mu.Lock()
+	shown.over = true
+	shown.mu.Unlock()
 	log.Printf("dingtalk: drawing a card: %s", api.Redact(err))
 	if err := c.FailCard(ctx, id); err != nil {
 		log.Printf("dingtalk: ending an empty card: %s", api.Redact(err))
@@ -126,18 +207,20 @@ func tries(ctx context.Context, again func(error) bool, do func() error) error {
 
 // Edit is the hub's channel.edit: card p.MessageID says how its question ended, without buttons.
 func (b *Bot) Edit(ctx context.Context, p wire.ChannelEditParams) error {
-	b.mu.Lock()
-	c, o := b.client, b.st.Owner
-	b.mu.Unlock()
-	if c == nil || o == nil {
+	_, c, staffID, gen, ok := b.bindSend()
+	if !ok {
 		return errCannotSend
 	}
 	if _, ok := tokenOf(p.MessageID); !ok {
 		return errors.New("channel.edit without a card of this chat")
 	}
-	shown := b.cardOf(p.MessageID)
+	shown, release := b.acquireCard(p.MessageID)
+	defer release()
 	shown.mu.Lock()
 	defer shown.mu.Unlock()
+	if !b.isGenOwner(gen, staffID) {
+		return errCannotSend
+	}
 	shown.over = true
 	if err := c.DrawCard(ctx, p.MessageID, api.Card{Text: api.ClipCard(strings.TrimSpace(p.Text))}); err != nil {
 		log.Printf("dingtalk: ending a card: %s", api.Redact(err))
@@ -148,9 +231,10 @@ func (b *Bot) Edit(ctx context.Context, p wire.ChannelEditParams) error {
 
 // queuedPress is a press the Stream took, waiting for its turn.
 type queuedPress struct {
-	c   *api.Client
-	gen uint64
-	p   api.CardPress
+	c       *api.Client
+	gen     uint64
+	frameID string
+	p       api.CardPress
 }
 
 // takePress answers the frame at once, since DingTalk waits two seconds and the hub may take longer, and queues the press.
@@ -163,7 +247,7 @@ func (b *Bot) takePress(c *api.Client, gen uint64, f api.Frame, done func()) {
 		return
 	}
 	select {
-	case b.presses <- queuedPress{c: c, gen: gen, p: p}:
+	case b.presses <- queuedPress{c: c, gen: gen, frameID: f.Headers["messageId"], p: p}:
 	default:
 		log.Print("dingtalk: a press was dropped: too many are waiting")
 	}
@@ -172,10 +256,16 @@ func (b *Bot) takePress(c *api.Client, gen uint64, f api.Frame, done func()) {
 // workPresses handles the presses one at a time, in the order they came.
 func (b *Bot) workPresses(ctx context.Context) {
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case q := <-b.presses:
+			if ctx.Err() != nil {
+				return
+			}
 			b.press(ctx, q)
 		}
 	}
@@ -184,13 +274,13 @@ func (b *Bot) workPresses(ctx context.Context) {
 // press reports the owner's press to the hub and shows on the card what became of it. Only the person who paired counts,
 // and only for a button this robot drew.
 func (b *Bot) press(ctx context.Context, q queuedPress) {
+	if b.opt.Hub == nil {
+		return
+	}
 	b.mu.Lock()
 	o := b.st.Owner
 	bound := q.gen == b.sessionGen && o != nil
 	owned := bound && q.p.User == o.StaffID
-	if owned {
-		b.last = b.opt.Now()
-	}
 	b.mu.Unlock()
 	token, ours := tokenOf(q.p.Card)
 	action, confirmed := strings.CutPrefix(q.p.Button, confirmMark)
@@ -209,10 +299,13 @@ func (b *Bot) press(ctx context.Context, q queuedPress) {
 		log.Printf("dingtalk: a press was refused: %s", why)
 		return
 	}
-	shown := b.cardOf(q.p.Card)
+	shown, release := b.acquireCard(q.p.Card)
+	defer release()
 	shown.mu.Lock()
 	over := shown.over
-	known := len(shown.buttons) == 0 || slices.ContainsFunc(shown.buttons, func(x api.CardButton) bool { return x.ID == action })
+	known := len(shown.buttons) == 0 ||
+		(slices.ContainsFunc(shown.buttons, func(x api.CardButton) bool { return x.ID == action }) &&
+			(!confirmed || shown.confirmable[action]))
 	shown.mu.Unlock()
 	switch {
 	case over:
@@ -221,6 +314,20 @@ func (b *Bot) press(ctx context.Context, q queuedPress) {
 		log.Print("dingtalk: a press was refused: its card has no such button")
 		return
 	}
+	b.mu.Lock()
+	if q.gen != b.sessionGen || b.st.Owner == nil || b.st.Owner.StaffID != q.p.User {
+		b.mu.Unlock()
+		return
+	}
+	if q.frameID != "" {
+		if _, dup := b.seenPresses[q.frameID]; dup {
+			b.mu.Unlock()
+			return
+		}
+		b.markSeenPressLocked(q.frameID)
+	}
+	b.last = b.opt.Now()
+	b.mu.Unlock()
 	// Once: a press without an answer may have counted.
 	res, err := b.opt.Hub.Press(ctx, wire.ChannelPressParams{MessageID: wire.ChannelMessageID(q.p.Card), Token: token, Action: action, Owner: true, Confirmed: confirmed})
 	if err != nil {
@@ -234,13 +341,17 @@ func (b *Bot) press(ctx context.Context, q queuedPress) {
 func (b *Bot) showPress(ctx context.Context, q queuedPress, shown *card, action string, res wire.ChannelPressResult) {
 	shown.mu.Lock()
 	defer shown.mu.Unlock()
-	if shown.over {
+	if shown.over || !b.isGenOwner(q.gen, q.p.User) {
 		return
 	}
 	title, instead := api.ClipCard(res.Text), res.Text
 	var err error
 	switch res.Status {
 	case wire.ChannelPressStatusConfirm:
+		if shown.confirmable == nil {
+			shown.confirmable = map[string]bool{}
+		}
+		shown.confirmable[action] = true
 		instead = t(b.lang(), "chat.card_stuck")
 		err = q.c.SetCardButtons(ctx, q.p.Card, title, b.toConfirm(shown.buttons, action))
 	case wire.ChannelPressStatusAnswered, wire.ChannelPressStatusOver:
@@ -253,26 +364,35 @@ func (b *Bot) showPress(ctx context.Context, q queuedPress, shown *card, action 
 		return
 	}
 	log.Printf("dingtalk: showing a press on its card: %s", api.Redact(err))
-	b.mu.Lock()
-	o := b.st.Owner
-	bound := q.gen == b.sessionGen && o != nil
-	b.mu.Unlock()
-	if !bound {
+	if !b.isGenOwner(q.gen, q.p.User) {
 		return
 	}
-	if err := q.c.SendMarkdown(ctx, o.StaffID, Title(instead), instead); err != nil {
+	if err := q.c.SendMarkdown(ctx, q.p.User, Title(instead), instead); err != nil {
 		log.Printf("dingtalk: saying what became of a press: %s", api.Redact(err))
 	}
 }
 
-// toConfirm is buttons with action's now confirming it; just that one when the card's buttons are not known.
+// toConfirm is buttons with action's now confirming it; just that one when the card's buttons are not known or when
+// expanding the confirm label among all buttons would exceed DingTalk's card value limit.
 func (b *Bot) toConfirm(buttons []api.CardButton, action string) []api.CardButton {
+	l := b.lang()
+	confirmText := func(title string) string { return t(l, "button.confirm", "title", title) }
+	single := func(title string) []api.CardButton {
+		btn := api.CardButton{ID: confirmMark + action, Text: confirmText(title)}
+		if !(api.Card{Buttons: []api.CardButton{btn}}).Fits() {
+			btn.Text = confirmText(t(l, "button.yes"))
+		}
+		return []api.CardButton{btn}
+	}
 	out := slices.Clone(buttons)
 	for i, x := range out {
 		if x.ID == action {
-			out[i] = api.CardButton{ID: confirmMark + action, Text: t(b.lang(), "button.confirm", "title", x.Text)}
-			return out
+			out[i] = api.CardButton{ID: confirmMark + action, Text: confirmText(x.Text)}
+			if (api.Card{Buttons: out}).Fits() {
+				return out
+			}
+			return single(x.Text)
 		}
 	}
-	return append(out, api.CardButton{ID: confirmMark + action, Text: t(b.lang(), "button.confirm", "title", t(b.lang(), "button.yes"))})
+	return single(t(l, "button.yes"))
 }

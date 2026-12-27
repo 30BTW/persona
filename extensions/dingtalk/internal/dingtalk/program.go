@@ -136,7 +136,13 @@ func (p *program) channel(ctx context.Context, method string, params json.RawMes
 		if sp.Ref == "" {
 			return nil, errors.New("channel.send without a ref")
 		}
-		res, err := p.sent.do(ctx, b.sendScope()+":"+sp.Ref, func() (wire.ChannelSendResult, error) { return b.Send(ctx, sp) })
+		scope, c, staffID, gen, ok := b.bindSend()
+		if !ok {
+			return nil, ext.CannotSend(errCannotSend.Error())
+		}
+		res, err := p.sent.do(ctx, scope+":"+sp.Ref, func() (wire.ChannelSendResult, error) {
+			return b.sendBound(ctx, c, staffID, gen, sp)
+		})
 		if errors.Is(err, errCannotSend) {
 			return nil, ext.CannotSend(err.Error())
 		}
@@ -194,14 +200,18 @@ type sentRefs struct {
 }
 
 type sentRef struct {
-	done chan struct{}
-	res  wire.ChannelSendResult
-	err  error
+	done    chan struct{}
+	waiters int // guarded by sentRefs.mu
+	res     wire.ChannelSendResult
+	err     error
 }
+
+var errSendAborted = errors.New("send aborted")
 
 func (r *sentRefs) do(ctx context.Context, ref string, send func() (wire.ChannelSendResult, error)) (wire.ChannelSendResult, error) {
 	r.mu.Lock()
 	if prev, ok := r.sent[ref]; ok {
+		prev.waiters++
 		r.mu.Unlock()
 		select {
 		case <-prev.done:
@@ -216,6 +226,21 @@ func (r *sentRefs) do(ctx context.Context, ref string, send func() (wire.Channel
 	cur := &sentRef{done: make(chan struct{})}
 	r.sent[ref] = cur
 	r.mu.Unlock()
+
+	completed := false
+	defer func() {
+		if completed {
+			return
+		}
+		cur.err = errSendAborted
+		r.mu.Lock()
+		if r.sent[ref] == cur {
+			delete(r.sent, ref)
+		}
+		r.mu.Unlock()
+		close(cur.done)
+	}()
+
 	cur.res, cur.err = send()
 	r.mu.Lock()
 	var k kept
@@ -228,6 +253,7 @@ func (r *sentRefs) do(ctx context.Context, ref string, send func() (wire.Channel
 			r.order = r.order[1:]
 		}
 	}
+	completed = true
 	r.mu.Unlock()
 	close(cur.done)
 	return cur.res, cur.err

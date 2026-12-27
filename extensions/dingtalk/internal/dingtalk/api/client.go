@@ -31,6 +31,7 @@ const (
 	// tokenEarly renews the access token this long before DingTalk says it expires.
 	tokenEarly       = 5 * time.Minute
 	maxAPIResponse   = 1 << 20
+	maxReplyResponse = 64 << 10
 	maxTokenExpireIn = 24 * 60 * 60
 )
 
@@ -52,9 +53,33 @@ type Options struct {
 type Client struct {
 	opt Options
 
-	mu      sync.Mutex
+	mu       sync.Mutex
+	token    string
+	expires  time.Time
+	tokenGen uint64
+	fetching *tokenFetch
+}
+
+type tokenFetch struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int // guarded by Client.mu
 	token   string
-	expires time.Time
+	err     error
+}
+
+type tokenRequest struct {
+	AppKey    string `json:"appKey"`
+	AppSecret string `json:"appSecret"`
+}
+
+type replyText struct {
+	Content string `json:"content"`
+}
+
+type replyBody struct {
+	MsgType string    `json:"msgtype"`
+	Text    replyText `json:"text"`
 }
 
 func New(opt Options) (*Client, error) {
@@ -199,16 +224,18 @@ func (c *Client) callOnce(ctx context.Context, method, path string, token bool, 
 	if c.opt.Agent != "" {
 		req.Header.Set("User-Agent", c.opt.Agent)
 	}
+	var usedToken string
 	if token {
 		t, err := c.Token(ctx)
 		if err != nil {
 			return err
 		}
+		usedToken = t
 		req.Header.Set("x-acs-dingtalk-access-token", t)
 	}
 	resp, err := c.opt.HTTP.Do(req)
 	if err != nil {
-		return err
+		return scrubError(err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponse+1))
@@ -228,7 +255,7 @@ func (c *Client) callOnce(ctx context.Context, method, path string, token bool, 
 			e.Code, e.Message = m.Code, clip(m.Message, 200)
 		}
 		if token && resp.StatusCode == http.StatusUnauthorized {
-			c.forgetToken()
+			c.forgetToken(usedToken)
 		}
 		return e
 	}
@@ -239,40 +266,97 @@ func (c *Client) callOnce(ctx context.Context, method, path string, token bool, 
 }
 
 // Token is the app's access token, fetched again shortly before it expires (DingTalk gives two hours).
+// Concurrent callers share one in-flight refresh; canceling a waiter only aborts the refresh when no waiters remain.
 func (c *Client) Token(ctx context.Context) (string, error) {
-	now := c.opt.Now()
 	c.mu.Lock()
+	now := c.opt.Now()
 	if c.token != "" && now.Before(c.expires) {
 		t := c.token
 		c.mu.Unlock()
 		return t, nil
 	}
+	if err := ctx.Err(); err != nil {
+		c.mu.Unlock()
+		return "", err
+	}
+	f := c.fetching
+	if f == nil {
+		c.token, c.expires = "", time.Time{}
+		gen := c.tokenGen
+		fetchCtx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+		f = &tokenFetch{done: make(chan struct{}), cancel: cancel, waiters: 1}
+		c.fetching = f
+		go c.runTokenFetch(fetchCtx, f, gen, now)
+	} else {
+		f.waiters++
+	}
 	c.mu.Unlock()
+
+	select {
+	case <-f.done:
+		return f.token, f.err
+	case <-ctx.Done():
+		c.mu.Lock()
+		f.waiters--
+		if f.waiters == 0 {
+			if c.fetching == f {
+				c.fetching = nil
+				c.tokenGen++
+			}
+			f.cancel()
+		}
+		c.mu.Unlock()
+		return "", ctx.Err()
+	}
+}
+
+func (c *Client) runTokenFetch(ctx context.Context, f *tokenFetch, gen uint64, started time.Time) {
+	defer f.cancel()
 	var out struct {
 		AccessToken string `json:"accessToken"`
 		ExpireIn    int64  `json:"expireIn"`
 	}
-	if err := c.call(ctx, "/v1.0/oauth2/accessToken", false,
-		map[string]string{"appKey": c.opt.ClientID, "appSecret": c.opt.ClientSecret}, &out); err != nil {
-		return "", err
-	}
-	if out.AccessToken == "" {
-		return "", errors.New("DingTalk gave no access token")
-	}
-	expireIn := min(out.ExpireIn, int64(maxTokenExpireIn))
-	life := time.Duration(expireIn) * time.Second
-	if life <= tokenEarly {
-		life = 2 * tokenEarly
+	err := c.call(ctx, "/v1.0/oauth2/accessToken", false,
+		tokenRequest{AppKey: c.opt.ClientID, AppSecret: c.opt.ClientSecret}, &out)
+	var expires time.Time
+	if err == nil {
+		if out.AccessToken == "" {
+			err = errors.New("DingTalk gave no access token")
+		} else {
+			expires = tokenExpiry(started, out.ExpireIn)
+		}
 	}
 	c.mu.Lock()
-	c.token, c.expires = out.AccessToken, now.Add(life-tokenEarly)
+	f.token, f.err = out.AccessToken, err
+	if c.fetching == f {
+		c.fetching = nil
+		if err == nil && c.tokenGen == gen && expires.After(started) {
+			c.token, c.expires = out.AccessToken, expires
+		}
+	}
 	c.mu.Unlock()
-	return out.AccessToken, nil
+	close(f.done)
 }
 
-func (c *Client) forgetToken() {
+func tokenExpiry(now time.Time, expireIn int64) time.Time {
+	if expireIn <= 0 {
+		return now
+	}
+	expireIn = min(expireIn, int64(maxTokenExpireIn))
+	life := time.Duration(expireIn) * time.Second
+	if life > tokenEarly {
+		return now.Add(life - tokenEarly)
+	}
+	return now.Add(life / 2)
+}
+
+func (c *Client) forgetToken(used string) {
 	c.mu.Lock()
-	c.token = ""
+	if used != "" && c.token == used {
+		c.token = ""
+		c.expires = time.Time{}
+		c.tokenGen++
+	}
 	c.mu.Unlock()
 }
 
@@ -304,6 +388,9 @@ func (c *Client) SendMarkdown(ctx context.Context, staffID, title, text string) 
 // Download fetches what a message's download code stands for (a picture, a file, a voice clip), refusing more than
 // most bytes (ErrTooLarge).
 func (c *Client) Download(ctx context.Context, downloadCode string, most int64) ([]byte, error) {
+	if most < 0 {
+		return nil, ErrTooLarge
+	}
 	var out struct {
 		DownloadURL string `json:"downloadUrl"`
 	}
@@ -321,9 +408,12 @@ func (c *Client) Download(ctx context.Context, downloadCode string, most int64) 
 	if err != nil {
 		return nil, err
 	}
+	if c.opt.Agent != "" {
+		req.Header.Set("User-Agent", c.opt.Agent)
+	}
 	resp, err := c.opt.HTTP.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, scrubError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -367,12 +457,76 @@ func Redact(err error) string {
 		if u, perr := url.Parse(ue.URL); perr == nil {
 			host = u.Hostname()
 		}
-		return fmt.Sprintf("%s %s: %v", ue.Op, host, ue.Err)
+		return fmt.Sprintf("%s %s: %s", ue.Op, host, Redact(ue.Err))
 	}
 	if err == nil {
 		return ""
 	}
 	return err.Error()
+}
+
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.err }
+
+func scrubURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	u.RawFragment = ""
+	return u.String()
+}
+
+func scrubError(err error) error {
+	return scrubErrorWithSecret(err, "")
+}
+
+func scrubSecret(msg, secret string) string {
+	if secret == "" {
+		return msg
+	}
+	msg = strings.ReplaceAll(msg, secret, "[redacted]")
+	if esc := url.QueryEscape(secret); esc != secret {
+		msg = strings.ReplaceAll(msg, esc, "[redacted]")
+	}
+	return msg
+}
+
+func scrubErrorWithSecret(err error, secret string) error {
+	if err == nil {
+		return nil
+	}
+	if ue, ok := err.(*url.Error); ok {
+		clean := &url.Error{Op: ue.Op, URL: scrubURL(ue.URL), Err: scrubErrorWithSecret(ue.Err, secret)}
+		if msg := scrubSecret(clean.Error(), secret); msg != clean.Error() {
+			return &redactedError{msg: msg, err: clean.Err}
+		}
+		return clean
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		cleanURL := scrubURL(ue.URL)
+		cleanUE := &url.Error{Op: ue.Op, URL: cleanURL, Err: scrubErrorWithSecret(ue.Err, secret)}
+		msg := err.Error()
+		if ue.URL != "" {
+			msg = strings.ReplaceAll(msg, ue.URL, cleanURL)
+		}
+		msg = scrubSecret(msg, secret)
+		return &redactedError{msg: msg, err: cleanUE}
+	}
+	if msg := scrubSecret(err.Error(), secret); msg != err.Error() {
+		return &redactedError{msg: msg, err: errors.Unwrap(err)}
+	}
+	return err
 }
 
 // ErrTooLarge: what a download brings is larger than allowed.
@@ -387,18 +541,30 @@ func (c *Client) Reply(ctx context.Context, webhook, text string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	raw, _ := json.Marshal(map[string]any{"msgtype": "text", "text": map[string]string{"content": text}})
+	raw, err := json.Marshal(replyBody{MsgType: "text", Text: replyText{Content: text}})
+	if err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if c.opt.Agent != "" {
+		req.Header.Set("User-Agent", c.opt.Agent)
+	}
 	resp, err := c.opt.HTTP.Do(req)
+	if err != nil {
+		return scrubError(err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxReplyResponse+1))
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if len(data) > maxReplyResponse {
+		return errors.New("DingTalk webhook response body too large")
+	}
 	if resp.StatusCode != http.StatusOK {
 		return &Error{Status: resp.StatusCode}
 	}
