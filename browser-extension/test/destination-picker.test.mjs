@@ -333,3 +333,35 @@ test("fences stale onSelect completions against external setSelected and discard
   const statuses = ui.byRole("status").map((el) => el.textContent).filter(Boolean);
   assert.deepEqual(statuses, [], "stale onSelect failure must not leave a visible error banner");
 });
+
+test("destination picker normalizes underscore locales and falls back on blank or malformed tags", async () => {
+  const row = target("Design review", { updatedAt: new Date(Date.now() - 2 * 3_600_000).toISOString() });
+  const openTimeNode = async (locale) => {
+    const ui = fixture({
+      locale,
+      loadTargets: async () => ({ ok: true, targets: [row] }),
+      onSelect: async (t) => ({ ok: true, target: t }),
+    });
+    ui.trigger.fire("click");
+    await Promise.resolve();
+    const walk = (node) => node.tag === "time" ? node : node.children.map(walk).find(Boolean);
+    return walk(ui.section);
+  };
+
+  const zhHyphen = await openTimeNode("zh-CN");
+  const zhUnderscore = await openTimeNode("zh_CN");
+  assert.ok(zhUnderscore, "expected relative timestamp element for zh_CN");
+  assert.equal(zhUnderscore.textContent, zhHyphen.textContent);
+  assert.equal(zhUnderscore.title, zhHyphen.title);
+
+  const enHyphen = await openTimeNode("en-US");
+  const enUnderscore = await openTimeNode(" en_US ");
+  assert.ok(enUnderscore, "expected relative timestamp element for trimmed en_US");
+  assert.equal(enUnderscore.textContent, enHyphen.textContent);
+  assert.equal(enUnderscore.title, enHyphen.title);
+
+  for (const fallbackLocale of ["", "   ", "bad!locale", "en--US"]) {
+    const time = await openTimeNode(fallbackLocale);
+    assert.ok(time && time.textContent.length > 0 && time.title.length > 0, `expected fallback timestamp for ${JSON.stringify(fallbackLocale)}`);
+  }
+});
