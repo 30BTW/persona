@@ -854,11 +854,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                     return
                 }
                 #endif
-                // A push that names its page (#19126): the module that claims it opens it; else, and from a hub that
-                // doesn't name one, the session the push names, as before.
+                // A push that names its page (#19126): the module that claims it opens it, else the app's own page
+                // (#44786); else, and from a hub that doesn't name one, the session the push names, as before.
                 if let pushedLink, ixID == nil, action != UNNotificationDismissActionIdentifier,
                    let origin = waterOrigin.group(AppModel.shared), origin == AppModel.shared.hub?.group,
-                   Modules.registry.handle(pushedLink) {
+                   AppModel.shared.openPushLink(pushedLink, modules: Modules.registry.handle) {
                     done()
                     return
                 }

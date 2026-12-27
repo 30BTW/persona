@@ -83,11 +83,14 @@ class DeepLinkFixtureTest {
         SettingsRoute -> values("settings")
         is ModelPurposeRoute -> values("settings", "tab" to "models", "item" to key.purposeId, "manager" to key.manager)
         is ExtensionRoute -> values("settings", "tab" to "extensions", "item" to key.extensionId, "manager" to key.manager)
+        is ExtensionCatalogRoute -> values("settings", "tab" to "integrations",
+            "item" to "-market/${key.marketId}/${key.extensionId}", "manager" to key.manager)
         is ExtensionUiRoute -> values("extension", "extension" to key.extensionId, "ui" to key.uiId, "state" to key.state)
         is SettingsPageRoute -> when (key.page) {
             SettingsPage.Sent -> values("settings", "tab" to "connectors", "item" to "-sent")
             SettingsPage.Connectors -> values("settings", "tab" to "connectors")
             SettingsPage.Hubs -> values("settings", "tab" to "hub")
+            SettingsPage.Integrations -> values("settings", "tab" to "integrations")
             SettingsPage.ModelConfig -> values("settings", "tab" to "models")
             else -> error("No shared deep-link fields for $key")
         }

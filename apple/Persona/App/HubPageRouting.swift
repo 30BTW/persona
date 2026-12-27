@@ -174,6 +174,16 @@ extension AppModel {
         return openHubPage(page, group: g)
     }
 
+    /// Opens the page a push names (`PushLink`), for a push of the hub on screen: the module that claims it, else the
+    /// app's own page for the same path. False: neither has one, and the tap opens what it opened before.
+    func openPushLink(_ url: URL, modules: (URL) -> Bool) -> Bool {
+        if modules(url) { return true }
+        SDKOperations.switchInput("link") // a conversation it opens came from a link (#40918)
+        guard let page = URL(string: "persona://open" + url.path), let opened = openOwnLink(page) else { return false }
+        if case .sheet(let sheet) = opened { linkSheet = sheet }
+        return true
+    }
+
     /// Goes to `page` of `group`. The hub-level pages (Persona, the Inbox, to-dos, knowledge, Settings) open only for the
     /// hub-level group: a link never switches the hub the app shows.
     func openHubPage(_ page: HubPage, group: String) -> HubLinkOpen? {
@@ -266,6 +276,19 @@ extension AppModel {
         }
         if tab == "connectors", item == HubPageLink.sentSettings {
             openSentRecords()
+            return
+        }
+        if tab == "integrations" {
+            #if os(iOS)
+            var pages: [SettingsPage] = [.integrations]
+            #else
+            var pages: [SettingsPage] = [.plugins] // visionOS has no Integrations page
+            #endif
+            if let market = item?.split(separator: "/"), market.count == 3 { // -market/<market>/<extension>
+                pages.append(.marketExtension(market: String(market[1]), id: String(market[2])))
+            }
+            settingsPath = NavigationPath(pages)
+            showSettings()
             return
         }
         let pages: [SettingsPage] = switch tab ?? "" {

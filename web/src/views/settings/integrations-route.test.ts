@@ -29,9 +29,13 @@ describe("the Integrations address", () => {
     expect(read(url)).toEqual({ scope: work, view: { kind: "extension", id: "tools" }, filter: "all" });
   });
 
-  // A push's link has no query: the manager's "install Health" notice (server healthtell.ClaimNoticeLink) opens this form.
-  it("opens an extension in its market from a path alone", () => {
-    expect(read("/settings/extensions/-market/3f2a/health")).toEqual({ scope: current, view: { kind: "item", market: "3f2a", id: "health" }, filter: "all" });
+  // A push's link has no query: the manager's "install Health" notice (server healthtell.ClaimNoticeLink) opens the first
+  // form; notices already sent hold the second.
+  it.each([
+    "/settings/integrations/-market/4d009a497c/health",
+    "/settings/extensions/-market/4d009a497c/health",
+  ])("opens an extension in its market from the path %s alone", (path) => {
+    expect(read(path)).toEqual({ scope: current, view: { kind: "item", market: "4d009a497c", id: "health" }, filter: "all" });
   });
 
   it.each([

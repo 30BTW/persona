@@ -708,6 +708,44 @@
       }
     },
     {
+      "name": "integrations, as a push names it",
+      "url": "https://hub.example.com/settings/integrations",
+      "hubs": [
+        "home"
+      ],
+      "page": {
+        "page": "settings",
+        "tab": "integrations",
+        "hub": "hub-home"
+      }
+    },
+    {
+      "name": "an extension in a market, as a push names it",
+      "url": "https://hub.example.com/settings/integrations/-market/4d009a497c/health",
+      "hubs": [
+        "home"
+      ],
+      "page": {
+        "page": "settings",
+        "tab": "integrations",
+        "item": "-market/4d009a497c/health",
+        "hub": "hub-home"
+      }
+    },
+    {
+      "name": "app link to an extension in a market",
+      "url": "persona://open/settings/integrations/-market/4d009a497c/health",
+      "hubs": [
+        "home"
+      ],
+      "page": {
+        "page": "settings",
+        "tab": "integrations",
+        "item": "-market/4d009a497c/health"
+      },
+      "route": "/settings/integrations/-market/4d009a497c/health"
+    },
+    {
       "name": "sent records, older path",
       "url": "https://hub.example.com/settings/sent",
       "hubs": [

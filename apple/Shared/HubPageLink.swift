@@ -179,6 +179,11 @@ nonisolated enum HubPageLink {
             return .machineTerminal(id: p[1])
         case "settings" where p == ["settings", "sent"]:
             return .settings(tab: "connectors", item: sentSettings)
+        case "settings" where p == ["settings", "integrations"]:
+            return .settings(tab: "integrations", item: nil)
+        case "settings" where p.count == 5 && ["integrations", "extensions"].contains(p[1]) && p[2] == "-market" && !p[4].contains("@"):
+            // One extension of a market; `extensions` is the older form. One that names its assistant (`@`) stays a web page.
+            return .settings(tab: "integrations", item: p[2...].joined(separator: "/"))
         case "settings" where p.count == 1:
             return settings(query)
         case "extension" where p.count == 3, "plugin" where p.count == 3:

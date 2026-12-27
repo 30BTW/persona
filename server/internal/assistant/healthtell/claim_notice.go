@@ -45,7 +45,7 @@ func ClaimNoticeLink() string {
 	if err != nil {
 		return ""
 	}
-	return "/settings/extensions/-market/" + extension.MarketID(spec) + "/" + healthhost.ProviderID
+	return "/settings/integrations/-market/" + extension.MarketID(spec) + "/" + healthhost.ProviderID
 }
 
 // TellToClaim tells the owner of an upgraded manager, once, that Health now needs its extension: the built-in module is

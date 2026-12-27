@@ -128,7 +128,8 @@ func TestClaimNoticeWordsAndLink(t *testing.T) {
 	if len(seen) != 3 {
 		t.Fatalf("told in %d languages", len(seen))
 	}
-	if link := ClaimNoticeLink(); !assistantwire.PushLinkOK(link) || !strings.HasPrefix(link, "/settings/extensions/-market/") || !strings.HasSuffix(link, "/health") {
+	// The path the clients' shared cases open (spec/fixtures/deep-links/cases.json, "an extension in a market").
+	if link := ClaimNoticeLink(); !assistantwire.PushLinkOK(link) || link != "/settings/integrations/-market/4d009a497c/health" {
 		t.Fatalf("link = %q", link)
 	}
 }

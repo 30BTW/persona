@@ -98,6 +98,15 @@ struct HubPageLinkTests {
         #expect(page("http://user:pw@hub.example.com:18660/s/box1/abc") == nil) // a user name and password: never the hub
     }
 
+    /// The older path of an extension in a market, which reminders already sent hold (#44786). Other paths under
+    /// Integrations, and an extension that names its assistant, have no page of their own here: they stay web pages.
+    @Test func marketExtensionPaths() {
+        #expect(page("http://hub.example.com:18660/settings/extensions/-market/4d009a497c/health")
+            == .settings(tab: "integrations", item: "-market/4d009a497c/health"))
+        #expect(page("http://hub.example.com:18660/settings/integrations/-market/4d009a497c/health@work") == nil)
+        #expect(page("http://hub.example.com:18660/settings/integrations/ext:health") == nil)
+    }
+
     /// The Inbox's History tab and the former Notifications page's links (#22964).
     @Test func inboxHistory() {
         #expect(page("http://hub.example.com:18660/inbox?view=history") == .inboxHistory(focus: nil))

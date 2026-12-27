@@ -2,8 +2,8 @@ import Foundation
 
 /// The page a push opens (`link`, assistantwire.Notification.Link, #19126): an app path the hub checked
 /// (`PushLinkOK`), such as `/reviews/2026-W49`. A tap hands `persona://app<path>` to the modules
-/// (`Modules.registry.handle`), as a URL the app is opened with; when none claims it, or the push has no link (an older
-/// hub), the tap opens what it opened before. Pure, for the tests.
+/// (`Modules.registry.handle`), as a URL the app is opened with; one no module claims opens the app's own page for that path
+/// (`AppModel.openPushLink`). With neither, or no link (an older hub), the tap opens what it opened before. Pure, for the tests.
 nonisolated enum PushLink {
     /// The push's key; optional, older hubs leave it out.
     static let key = "link"
