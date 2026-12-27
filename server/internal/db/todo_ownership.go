@@ -26,6 +26,7 @@ import (
 //   - an empty supervision, repository set or repository link receipt
 //   - lifecycle, close_reason, state_legacy_basis and direction_stored, which every to-do gets
 //   - logs of a past dispatch, which outlive the Agent a to-do had, and notes that only mention it
+//   - dismissed plans, which start nothing any more
 const todoOwnershipSQL = `WITH evidence(todo_id, rank, reason) AS (
 	SELECT t.id, field.rank, field.reason
 	FROM todos t CROSS JOIN LATERAL (VALUES
@@ -102,6 +103,17 @@ const todoOwnershipSQL = `WITH evidence(todo_id, rank, reason) AS (
 	UNION SELECT parent_todo_id, 58, 'checkpoint_fork' FROM checkpoint_forks
 	UNION SELECT task_id, 59, 'workspace_progress' FROM task_workspace_tasks
 	UNION SELECT task_id, 60, 'owner_words' FROM task_workspace_utterances
+
+	-- A plan names to-dos only inside its JSON. A reused to-do carries nothing else until the plan starts, and none while
+	-- its own task of a started plan waits for a permission.
+	UNION SELECT ref.id, 61, 'plan_reference' FROM task_plans p
+		CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(p.tasks) = 'array' THEN p.tasks ELSE '[]' END) AS task
+		CROSS JOIN LATERAL (
+			SELECT task->>key FROM unnest(ARRAY['todo_id', 'reuse_todo', 'reserved_todo_id', 'continues', 'parent', 'part_of']) AS key
+			UNION ALL
+			SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(task->'after') = 'array' THEN task->'after' ELSE '[]' END)
+		) AS ref(id)
+		WHERE p.state IN ('open', 'started')
 ), judged AS (
 	SELECT t.id, COALESCE(t.item_type, '') AS item_type, e.rank, COALESCE(e.reasons, '{}') AS reasons,
 		CASE

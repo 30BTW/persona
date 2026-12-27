@@ -29,6 +29,10 @@ const (
 		VALUES ('{id}', 'pti_' || md5('{id}'), '` + ownershipScope + `', `
 )
 
+func ownershipPlan(state, tasks string) string {
+	return `INSERT INTO task_plans (id, conversation, state, tasks) VALUES ('{id}', 'chat', '` + state + `', '[` + tasks + `]') ON CONFLICT DO NOTHING`
+}
+
 func setTodo(columns string) string { return `UPDATE todos SET ` + columns + ` WHERE id = '{id}'` }
 
 // existingOwnership is the evidence taskapp.ClassifyTodo and its execution query know today.
@@ -98,6 +102,16 @@ var extendedOwnership = []ownershipCase{
 	{rows: `WITH line AS (INSERT INTO owner_utterances (at, channel, machine_id, session_id, item_id, text, source)
 			VALUES ('epoch', 'persona', 'box', '{id}', '{id}', 'Do it', 'owner_app') RETURNING id)
 		INSERT INTO task_workspace_utterances (utterance_id, task_id, attached_by, at) SELECT id, '{id}', 'owner', 'epoch' FROM line`, evidence: "owner_words"},
+	// An owner or an extension proposes a plan on a plain to-do: only the plan names it until the plan starts.
+	{rows: ownershipPlan("open", `{"reuse_todo":"{id}"}`), evidence: "plan_reference"},
+	{rows: ownershipPlan("open", `{"reserved_todo_id":"{id}"}`), evidence: "plan_reference"},
+	{rows: ownershipPlan("open", `{"title":"Other"},{"continues":"{id}"}`), evidence: "plan_reference"},
+	{rows: ownershipPlan("open", `{"parent":"{id}"}`), evidence: "plan_reference"},
+	{rows: ownershipPlan("open", `{"part_of":"{id}"}`), evidence: "plan_reference"},
+	{rows: ownershipPlan("open", `{"after":["elsewhere","{id}"]}`), evidence: "plan_reference"},
+	// The plan started its other tasks, and this one still waits for its permission.
+	{rows: ownershipPlan("started", `{"todo_id":"elsewhere"},{"reuse_todo":"{id}","permission_deferred":true}`), evidence: "plan_reference"},
+	{rows: ownershipPlan("started", `{"todo_id":"{id}","queue":{"key":"k"}}`), evidence: "plan_reference"},
 	{rows: setTodo(`start_error = 'offline'`), evidence: "start_error"},
 	{rows: setTodo(`execution_state = 'queued'`), evidence: "execution_state"},
 	{rows: setTodo(`run_epoch = 1`), evidence: "execution_state"},
@@ -125,6 +139,8 @@ var personalOwnership = []ownershipCase{
 		INSERT INTO todo_category_assignments (todo_id, category_source) VALUES ('{id}', 'manual');
 		INSERT INTO todo_images (todo_id, id, position, mime, width, height, data) VALUES ('{id}', 'i', 0, 'image/png', 1, 1, 'abc')`},
 	{rows: `INSERT INTO matter_contracts (todo_id, invariant_state) VALUES ('{id}', 'closed') ON CONFLICT DO NOTHING`},
+	{rows: ownershipPlan("dismissed", `{"todo_id":"{id}","reuse_todo":"{id}","part_of":"{id}","after":["{id}"]}`)},
+	{rows: ownershipPlan("open", `{"todo_id":"","after":[],"part_of":null},{"title":"{id}","distinct_from":[{"todo_id":"{id}"}]}`)},
 	{rows: ownershipInstance + `true, NULL, '', 'epoch') ON CONFLICT DO NOTHING`},
 	// The integration's to-do was deleted and another made with its id.
 	{rows: ownershipInstance + `false, repeat('0', 64), '', '1999-01-01') ON CONFLICT DO NOTHING`},
