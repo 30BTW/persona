@@ -2332,7 +2332,7 @@ func (s *Service) ownCard(ctx context.Context, ix proto.Interaction) proto.Inter
 	ix = s.resolveInteractionSessionTitle(ctx, ix)
 	ix.LoopPathsVerified, ix.WorkspaceWriteVerified, ix.ReadPathsVerified, ix.ExternalReadVerified = false, false, false, false
 	ix.PlanSelfEntered = false
-	ix.NoHandBack, ix.ReadOnlyCommand, ix.ReadPathsUnconfirmed = true, false, false // only a node's shell card carries the manager's read-only proof
+	ix.NoHandBack, ix.ReadOnlyCommand, ix.ReadPathsUnconfirmed, ix.RequiresReview = true, false, false, false // only a node's shell card carries the manager's read-only proof
 	if ix.Kind != proto.IxPermission {
 		return ix
 	}

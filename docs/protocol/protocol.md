@@ -1935,6 +1935,7 @@ Provider responses carry only the description and `has_key`, never secrets. Defa
  "always_keys":["tool:Bash"],  // node → hub: what "Always Allow" on an assistant chat's permission card lets through; the hub records it and answers the same card itself (docs/assistant/assistant.md "Always allow in this session"); not used by clients
  "always_honored":false,       // manager → clients: whether answering Always is kept; see "Always allow" below
  "can_clarify":true,           // manager → clients: this prepared assistant approval accepts owner questions; additive, absent on older managers
+ "requires_review":true,       // manager → clients: open the complete card before Allow; additive, absent or false keeps quick Allow
  "no_hand_back":true,          // manager → clients: no interactive computer terminal/UI can take this card back; clients hide "Leave to computer" (dismiss)
  "terminal_only":true,         // card to read: only the place that asked takes its answer; hub refuses /resolve with 409 terminal_only (a `screen` card without answer_in still takes a dismiss) and omits one-tap notification answers
  "answer_in":"orca",           // optional with terminal_only (#41220): names the app that takes the answer ("orca"), omitted when the agent's own terminal takes it
@@ -2128,6 +2129,12 @@ With `assistant.approval_mirror_main` in effect (default `true`), a non-private 
 ### Hand back to computer (`no_hand_back`)
 
 `no_hand_back:true` marks a card that has no interactive computer terminal or desktop UI to hand back to, where sending `{"dismiss":true}` would cancel or deny the call instead of leaving it to a terminal: manager-owned permission cards, headless assistant conversations (Claude `-p`, Codex app-server, AGY ACP, and command gates), and headless ACP companions such as Antigravity (`agy` and custom-runtime AGY instances), Grok (`grok` / `grok-chat`), and the builtin OpenCode companion (`opencode`, distinct from the `opencode-<pid>` TUI plugin). Only the manager sets `no_hand_back`; any value sent by a node is dropped. The field is additive and omitted when false: interactive terminal permission cards, UI/TUI-backed runtime hosts (such as Paseo, Orca, Cindy, DSH, Managed Agents, and `opencode-<pid>`), and older managers omit it, and clients hide "Leave to computer" / "Handle in Terminal on Computer" only when `no_hand_back` is `true`. Older clients ignore the field and keep their existing behavior.
+
+### Review before approval (`requires_review`)
+
+`requires_review:true` is an additive manager-to-client field on a permission card, mirrored in `card.requires_review` for the generated `PendingCard` shape. It means the owner must open the complete card before the client offers Allow: list rows, notifications, one-tap answers and other quick-Allow paths must only open the card. The full card remains the authority for every value Allow commits. Deny and dismissal keep their existing behavior unless another field changes them.
+
+The field is omitted or `false` on ordinary cards and on older managers. Clients that do not understand it ignore it and retain their existing quick-Allow behavior. The manager sets it on owner-owned `ix_tone_proposal_` cards because the proposal is a complete, potentially long tone-card change and its conversation scope must be checked before approval. Only the manager may set it; values supplied by nodes, runtimes or extensions are dropped.
 
 ### Card class and actions (`card`, #24104)
 
