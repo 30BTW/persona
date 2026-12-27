@@ -7,21 +7,30 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/agentjson"
-	"github.com/nwverse/persona/server/internal/node/agentexec/agentutil"
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/agentjson"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agentutil"
 )
 
 // A client of T3 Code's MCP endpoint (Streamable HTTP, the transport T3 Code's own `t3 thread` command line uses):
 // initialize, then tools/call. An answer comes as JSON or as an event stream; a request the server sends inside a
 // stream (ping) gets its answer in a POST of its own. docs/integrations/engines.md "T3 Code".
 
-// t3codeMCPProtocol is the MCP protocol version the bridge asks for.
-const t3codeMCPProtocol = "2025-06-18"
+const (
+	// t3codeMCPProtocol is the MCP protocol version the bridge asks for.
+	t3codeMCPProtocol      = "2025-06-18"
+	t3codeMCPBodyMaxBytes  = 64 << 20
+	t3codeMCPDrainMaxBytes = 64 << 10
+	t3codeMCPReplyMaxDepth = 4
+)
+
+var t3codeUTF8BOM = []byte{0xef, 0xbb, 0xbf}
 
 // errT3CodeSignedOut: the server no longer takes the bridge's session (revoked in T3 Code, expired or the server's
 // sessions were reset). The bridge ends and issues a new one.
@@ -69,6 +78,10 @@ type t3codeEnvelope struct {
 // send POSTs one message and answers the messages its response carries (none for a notification), answering any
 // request the server makes on the way.
 func (m *t3codeMCP) send(ctx context.Context, msg any) ([]t3codeEnvelope, error) {
+	return m.sendDepth(ctx, msg, 0)
+}
+
+func (m *t3codeMCP) sendDepth(ctx context.Context, msg any, depth int) ([]t3codeEnvelope, error) {
 	body, err := json.Marshal(msg)
 	if err != nil {
 		return nil, err
@@ -90,19 +103,20 @@ func (m *t3codeMCP) send(ctx context.Context, msg any) ([]t3codeEnvelope, error)
 		m.mu.Unlock()
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, t3codeMCPDrainMaxBytes))
 		return nil, errT3CodeSignedOut
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, t3codeMCPDrainMaxBytes))
 		return nil, fmt.Errorf("T3 Code 的 MCP 接口回答了 HTTP %d", resp.StatusCode)
 	}
 	var raws [][]byte
-	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
-		raws, err = t3codeStreamPayloads(resp.Body)
+	if isEventStreamContentType(resp.Header.Get("Content-Type")) {
+		raws, err = t3codeStreamPayloads(io.LimitReader(resp.Body, t3codeMCPBodyMaxBytes))
 	} else {
 		var raw []byte
-		raw, err = io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+		raw, err = io.ReadAll(io.LimitReader(resp.Body, t3codeMCPBodyMaxBytes))
+		raw = bytes.TrimPrefix(raw, t3codeUTF8BOM)
 		if len(bytes.TrimSpace(raw)) > 0 {
 			raws = [][]byte{raw}
 		}
@@ -113,7 +127,7 @@ func (m *t3codeMCP) send(ctx context.Context, msg any) ([]t3codeEnvelope, error)
 	var out []t3codeEnvelope
 	for _, raw := range raws {
 		var batch []t3codeEnvelope
-		if t := bytes.TrimSpace(raw); len(t) > 0 && t[0] == '[' {
+		if t := bytes.TrimSpace(bytes.TrimPrefix(raw, t3codeUTF8BOM)); len(t) > 0 && t[0] == '[' {
 			if json.Unmarshal(t, &batch) != nil {
 				continue
 			}
@@ -125,12 +139,14 @@ func (m *t3codeMCP) send(ctx context.Context, msg any) ([]t3codeEnvelope, error)
 			batch = []t3codeEnvelope{one}
 		}
 		for _, e := range batch {
-			if len(e.ID) > 0 && e.Method != "" { // the server asks something of the client
-				if e.Method == "ping" {
-					_, _ = m.send(ctx, agentjson.Object{"jsonrpc": "2.0", "id": e.ID, "result": agentjson.Object{}})
-				} else {
-					_, _ = m.send(ctx, agentjson.Object{"jsonrpc": "2.0", "id": e.ID,
-						"error": agentjson.Object{"code": -32601, "message": "Method not found"}})
+			if hasJSONRPCRequestID(e.ID) && e.Method != "" { // the server asks something of the client
+				if depth < t3codeMCPReplyMaxDepth {
+					if e.Method == "ping" {
+						_, _ = m.sendDepth(ctx, agentjson.Object{"jsonrpc": "2.0", "id": e.ID, "result": agentjson.Object{}}, depth+1)
+					} else {
+						_, _ = m.sendDepth(ctx, agentjson.Object{"jsonrpc": "2.0", "id": e.ID,
+							"error": agentjson.Object{"code": -32601, "message": "Method not found"}}, depth+1)
+					}
 				}
 				continue
 			}
@@ -140,10 +156,32 @@ func (m *t3codeMCP) send(ctx context.Context, msg any) ([]t3codeEnvelope, error)
 	return out, nil
 }
 
+func isEventStreamContentType(raw string) bool {
+	if mediaType, _, err := mime.ParseMediaType(raw); err == nil {
+		return strings.EqualFold(mediaType, "text/event-stream")
+	}
+	base, _, _ := strings.Cut(raw, ";")
+	return strings.EqualFold(strings.TrimSpace(base), "text/event-stream")
+}
+
+func hasJSONRPCRequestID(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
+}
+
+func sameJSONRPCID(raw json.RawMessage, want string, wantRaw []byte) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if bytes.Equal(trimmed, wantRaw) {
+		return true
+	}
+	var decoded string
+	return json.Unmarshal(trimmed, &decoded) == nil && decoded == want
+}
+
 // t3codeStreamPayloads reads the data of each event of an event stream.
 func t3codeStreamPayloads(r io.Reader) ([][]byte, error) {
 	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64<<10), 64<<20)
+	sc.Buffer(make([]byte, 64<<10), t3codeMCPBodyMaxBytes)
 	var out [][]byte
 	var data []string
 	flush := func() {
@@ -152,10 +190,19 @@ func t3codeStreamPayloads(r io.Reader) ([][]byte, error) {
 			data = nil
 		}
 	}
+	first := true
 	for sc.Scan() {
 		line := sc.Text()
+		if first {
+			line = strings.TrimPrefix(line, "\ufeff")
+			first = false
+		}
 		if line == "" {
 			flush()
+			continue
+		}
+		if line == "data" {
+			data = append(data, "")
 			continue
 		}
 		if v, ok := strings.CutPrefix(line, "data:"); ok {
@@ -189,7 +236,7 @@ func (m *t3codeMCP) request(ctx context.Context, method string, params any) (jso
 		return nil, err
 	}
 	for _, e := range msgs {
-		if !bytes.Equal(bytes.TrimSpace(e.ID), idRaw) {
+		if !sameJSONRPCID(e.ID, id, idRaw) {
 			continue
 		}
 		if e.Error != nil {
@@ -261,7 +308,14 @@ func (m *t3codeMCP) call(ctx context.Context, tool string, args agentjson.Object
 			Code    string `json:"code"`
 			Message string `json:"message"`
 		}
-		if json.Unmarshal([]byte(text), &failure) == nil && failure.Message != "" {
+		errRaw := bytes.TrimSpace(bytes.TrimPrefix([]byte(text), t3codeUTF8BOM))
+		if len(errRaw) == 0 {
+			sc := bytes.TrimSpace(bytes.TrimPrefix(r.StructuredContent, t3codeUTF8BOM))
+			if len(sc) > 0 && !bytes.Equal(sc, []byte("null")) {
+				errRaw = sc
+			}
+		}
+		if len(errRaw) > 0 && json.Unmarshal(errRaw, &failure) == nil && failure.Message != "" {
 			te.Code, te.Message = failure.Code, failure.Message
 		}
 		return te
@@ -269,9 +323,9 @@ func (m *t3codeMCP) call(ctx context.Context, tool string, args agentjson.Object
 	if out == nil {
 		return nil
 	}
-	raw := r.StructuredContent
-	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
-		raw = json.RawMessage(text)
+	raw := bytes.TrimSpace(bytes.TrimPrefix(r.StructuredContent, t3codeUTF8BOM))
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		raw = bytes.TrimSpace(bytes.TrimPrefix([]byte(text), t3codeUTF8BOM))
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return fmt.Errorf("%s: unexpected result: %w", tool, err)
@@ -286,6 +340,7 @@ const t3codeToolPages = 10
 // list that fails or does not describe the tool says no: the caller then does without the argument.
 func (m *t3codeMCP) toolTakes(ctx context.Context, tool, param string) bool {
 	cursor := ""
+	seenCursors := map[string]bool{}
 	for range t3codeToolPages {
 		params := agentjson.Object{}
 		if cursor != "" {
@@ -313,9 +368,10 @@ func (m *t3codeMCP) toolTakes(ctx context.Context, tool, param string) bool {
 				return takes
 			}
 		}
-		if page.NextCursor == "" {
+		if page.NextCursor == "" || seenCursors[page.NextCursor] {
 			return false
 		}
+		seenCursors[page.NextCursor] = true
 		cursor = page.NextCursor
 	}
 	return false
@@ -337,7 +393,7 @@ func (m *t3codeMCP) close() {
 	}
 	m.headers(req.Header)
 	if resp, err := m.client.Do(req); err == nil {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, t3codeMCPDrainMaxBytes))
 		resp.Body.Close()
 	}
 }
