@@ -12,7 +12,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/sdk/go/ext"
 )
+
+const maxResponseBody = 4 << 20
 
 var (
 	errToken       = errors.New("Miniflux rejected the API key; replace it in extension settings")
@@ -27,9 +31,17 @@ type client struct {
 }
 
 func newClient(base, token string) *client {
-	return &client{base: strings.TrimRight(base, "/"), token: strings.TrimSpace(token), http: &http.Client{
-		Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	return &client{
+		base:  strings.TrimRight(base, "/"),
+		token: strings.TrimSpace(token),
+		http:  ext.NewSafeHTTPClient(20 * time.Second),
+	}
+}
+
+func (c *client) close() {
+	if c != nil && c.http != nil {
+		c.http.CloseIdleConnections()
+	}
 }
 
 func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
@@ -58,20 +70,32 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", errUnavailable, err)
+		return fmt.Errorf("%w: %s", errUnavailable, redactSecrets(err.Error(), c.token))
 	}
-	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
-	if err != nil {
-		return errUnavailable
-	}
-	if len(data) > 4<<20 {
+	defer func() {
+		// Drain a bounded remainder so the connection can be reused, then close.
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
+		_ = res.Body.Close()
+	}()
+	data, err := ext.ReadBounded(res.Body, maxResponseBody)
+	if errors.Is(err, ext.ErrResponseTooLarge) {
 		return errors.New("Miniflux returned an oversized response")
+	}
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("%w: %w", errUnavailable, ctxErr)
+		}
+		return errUnavailable
 	}
 	switch res.StatusCode {
 	case http.StatusOK, http.StatusCreated:
-		if out == nil || len(data) == 0 {
+		if out == nil {
+			// Write calls pass no output and legitimately return an empty 200/201.
 			return nil
+		}
+		if len(data) == 0 {
+			// Reads must fail closed rather than decode an empty body into a zero value.
+			return errors.New("Miniflux returned an empty response")
 		}
 		if err := json.Unmarshal(data, out); err != nil {
 			return errors.New("Miniflux returned invalid JSON")
@@ -88,6 +112,9 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
 		return errors.New("Miniflux rejected the operation; check the entry and filters")
 	default:
+		if res.StatusCode >= 300 && res.StatusCode < 400 {
+			return errors.New("Miniflux redirected the request; redirects are not allowed")
+		}
 		return fmt.Errorf("Miniflux returned HTTP %d", res.StatusCode)
 	}
 }

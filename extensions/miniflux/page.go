@@ -25,7 +25,7 @@ type pageState struct {
 
 func readState(r *ext.UIRequest) (pageState, error) {
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || st.Offset < 0 || st.Offset > maxStateOffset || st.EntryID < 0 || len(st.DraftID) > 128 || len([]rune(st.Query)) > maxQueryChars {
+	if err := r.DecodeState(&st); err != nil || st.Offset < 0 || st.Offset > maxStateOffset || st.EntryID < 0 || len(st.DraftID) > maxDraftIDBytes || len([]rune(st.Query)) > maxQueryChars {
 		return pageState{}, errors.New("invalid page state")
 	}
 	return st, nil
@@ -98,16 +98,23 @@ const maxViewEntries = 250
 const maxViewPages = 10
 const maxStateOffset = (maxViewPages - 1) * 50
 
+// maxDraftIDBytes keeps the longest UI request id prefix ("ui-bookmark:") plus
+// the draft within maxRequestIDBytes, because page actions bypass the
+// connector's request_id validation. An over-long id used to be persisted and
+// then made openWriteStore reject the whole receipt file on restart.
+const maxDraftIDBytes = maxRequestIDBytes - len("ui-bookmark:")
+
 // collectEntries reads batches from offset 0 through offset so that Load more extends the list instead of
-// replacing it, and reports whether another batch exists within the view and offset caps.
-func (a *app) collectEntries(ctx context.Context, cli *client, view, query string, offset int) ([]entry, bool, error) {
+// replacing it, and reports whether another batch exists within the view and offset caps. truncated is true
+// when the server still has more entries but the hard entry or page-depth cap hides the next page.
+func (a *app) collectEntries(ctx context.Context, cli *client, view, query string, offset int) (entries []entry, more, truncated bool, err error) {
 	var out []entry
 	seen := map[int64]bool{}
-	more := false
+	serverMore := false
 	for pos := 0; pos <= offset && len(out) < maxViewEntries; pos += 50 {
 		batch, err := cli.entries(ctx, view, query, pos)
 		if err != nil {
-			return nil, false, err
+			return nil, false, false, err
 		}
 		for _, item := range batch.Entries {
 			if item.ID > 0 {
@@ -118,15 +125,16 @@ func (a *app) collectEntries(ctx context.Context, cli *client, view, query strin
 			}
 			out = append(out, item)
 		}
-		more = len(batch.Entries) == 50 && (batch.Total <= 0 || pos+len(batch.Entries) < batch.Total)
-		if !more {
+		serverMore = len(batch.Entries) == 50 && (batch.Total <= 0 || pos+len(batch.Entries) < batch.Total)
+		if !serverMore {
 			break
 		}
 	}
 	if len(out) > maxViewEntries {
 		out = out[:maxViewEntries]
 	}
-	return out, more && len(out) < maxViewEntries && offset+50 <= maxStateOffset, nil
+	more = serverMore && len(out) < maxViewEntries && offset+50 <= maxStateOffset
+	return out, more, serverMore && !more, nil
 }
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
@@ -160,7 +168,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if st.View != "unread" && st.View != "starred" && st.View != "search" {
 		return nil, errors.New("invalid reading view")
 	}
-	entries, more, err := a.collectEntries(ctx, cli, st.View, st.Query, st.Offset)
+	entries, more, truncated, err := a.collectEntries(ctx, cli, st.View, st.Query, st.Offset)
 	a.record(err)
 	if err != nil {
 		return nil, err
@@ -179,9 +187,23 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		}
 		rows = append(rows, wire.Component{Type: wire.ComponentRow, Key: "entry-" + strconv.FormatInt(item.ID, 10), Title: clipText(item.Title, 1800), Subtitle: clipText(item.Feed.Title+" · "+item.Author+" · "+item.PublishedAt, 1800), Action: &wire.Action{ID: "detail", Values: map[string]string{"id": strconv.FormatInt(item.ID, 10)}}})
 	}
-	section := wire.Section{Title: fmt.Sprintf(t.results, len(rows)), Items: rows}
-	if len(section.Items) == 0 {
-		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noEntries})
+	// Record the real rendered count before appending the empty-state component
+	// so the section title and any notice never count that placeholder as a row.
+	shown := len(rows)
+	section := wire.Section{Title: fmt.Sprintf(t.results, shown), Items: rows}
+	if truncated && shown > 0 {
+		if len(entries) >= maxViewEntries {
+			section.Footer = clipText(fmt.Sprintf(t.listTruncated, shown), 1800)
+		} else {
+			section.Footer = clipText(t.pageLimit, 1800)
+		}
+	}
+	if shown == 0 {
+		emptyTitle := t.noEntries
+		if truncated {
+			emptyTitle = t.noEntriesTruncated
+		}
+		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: emptyTitle})
 	}
 	if more {
 		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more"}}

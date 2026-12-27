@@ -34,6 +34,9 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 }
 
 func (a *app) doAction(ctx context.Context, requestID, name string, raw json.RawMessage) (map[string]any, error) {
+	if err := validRequestID(requestID); err != nil {
+		return nil, err
+	}
 	if name != "miniflux_mark_read" && name != "miniflux_toggle_bookmark" {
 		return nil, fmt.Errorf("unknown action %q", name)
 	}
@@ -61,8 +64,11 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 			return fmt.Sprintf("Toggled bookmark for entry #%d", in.EntryID), nil
 		}
 	}
-	keyData, _ := json.Marshal(in)
-	text, err := receipts.commit(requestID, name+":"+string(keyData), fn)
+	keyData, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	text, err := receipts.commitCtx(ctx, requestID, name+":"+string(keyData), fn)
 	if err != nil {
 		return nil, err
 	}

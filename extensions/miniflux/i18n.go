@@ -5,20 +5,24 @@ import "strings"
 type texts struct {
 	reading, unread, starred, search, results, noEntries, back, more, missingConfig string
 	open, markRead, bookmark, unbookmark, author, feed, article, noContent          string
+	listTruncated, pageLimit, noEntriesTruncated                                    string
 }
 
 var locales = map[string]*texts{
 	"en": {
 		reading: "Miniflux reading", unread: "Unread", starred: "Starred", search: "Search entries", results: "%d entries", noEntries: "No entries in this reading view.", back: "Back", more: "Load more", missingConfig: "Set the Miniflux instance URL and API key in Settings › Extensions first.",
 		open: "Open original article", markRead: "Mark read", bookmark: "Bookmark", unbookmark: "Remove bookmark", author: "Author", feed: "Feed", article: "Article", noContent: "No readable article text.",
+		listTruncated: "Only the first %d entries are shown.", pageLimit: "Pagination limit reached. Refine the view or search to see more.", noEntriesTruncated: "The result is too large to show entries here. Refine the view or search.",
 	},
 	"ja": {
 		reading: "Miniflux リーディング", unread: "未読", starred: "スター付き", search: "記事を検索", results: "%d 件の記事", noEntries: "この表示に記事はありません。", back: "戻る", more: "さらに読み込む", missingConfig: "設定 › 拡張機能で Miniflux インスタンス URL と API キーを設定してください。",
 		open: "元の記事を開く", markRead: "既読にする", bookmark: "ブックマーク", unbookmark: "ブックマークを解除", author: "著者", feed: "フィード", article: "記事", noContent: "読める本文はありません。",
+		listTruncated: "先頭の %d 件のみ表示しています。", pageLimit: "ページ数の上限に達しました。表示を絞り込むか検索してください。", noEntriesTruncated: "結果が多すぎるため記事を表示できません。表示を絞り込むか検索してください。",
 	},
 	"zh-Hans": {
 		reading: "Miniflux 阅读", unread: "未读", starred: "收藏", search: "搜索文章", results: "%d 篇文章", noEntries: "这个阅读视图里没有文章。", back: "返回", more: "加载更多", missingConfig: "先在「设置 › 扩展」中填写 Miniflux 实例地址和 API key。",
 		open: "打开原文", markRead: "标记已读", bookmark: "收藏", unbookmark: "取消收藏", author: "作者", feed: "订阅", article: "正文", noContent: "没有可阅读的正文。",
+		listTruncated: "仅显示前 %d 篇文章。", pageLimit: "已达到分页上限，请细化视图或搜索条件。", noEntriesTruncated: "结果过多，无法在此显示文章，请细化视图或搜索条件。",
 	},
 }
 

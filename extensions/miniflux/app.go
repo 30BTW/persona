@@ -30,17 +30,28 @@ type hubNotifier interface{ Invalidate(string) error }
 func newApp() *app { return &app{client: newClient("", ""), receipts: newWriteStore("")} }
 
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if a == nil || in == nil {
+		return nil, errors.New("missing Miniflux initialization parameters")
+	}
 	var cfg struct {
 		InstanceURL string `json:"instance_url"`
 	}
 	if err := in.Config(&cfg); err != nil {
+		a.resetClient()
 		return nil, err
 	}
-	if strings.TrimSpace(cfg.InstanceURL) == "" && strings.TrimSpace(in.Secrets["api_key"]) == "" {
+	secret := in.Secrets["api_key"]
+	if strings.TrimSpace(cfg.InstanceURL) == "" && strings.TrimSpace(secret) == "" {
+		// Credentials removed: drop the in-memory client, hub notifier and
+		// receipts so no stale key is ever sent, and close idle connections.
+		a.resetAll()
 		return nil, nil
 	}
 	base, err := instanceURL(cfg.InstanceURL)
 	if err != nil {
+		// A half configuration with an invalid URL must report the error but
+		// must not leave the previous credential live.
+		a.resetClient()
 		return nil, err
 	}
 	store, err := openWriteStore(in.Info().DataDir)
@@ -51,10 +62,39 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	if hub != nil {
 		notifier = hub
 	}
+	next := newClient(base, secret)
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.client, a.hub, a.receipts = newClient(base, in.Secrets["api_key"]), notifier, store
+	old := a.client
+	a.client, a.hub, a.receipts = next, notifier, store
+	a.lastOK, a.lastErr = time.Time{}, nil
+	a.mu.Unlock()
+	old.close()
 	return nil, nil
+}
+
+// resetClient drops the credential-bearing client while retaining the
+// receipt store; the old transport's idle connections are closed outside the
+// lock.
+func (a *app) resetClient() {
+	a.mu.Lock()
+	old := a.client
+	a.client = newClient("", "")
+	a.lastOK, a.lastErr = time.Time{}, nil
+	a.mu.Unlock()
+	old.close()
+}
+
+// resetAll clears the client, hub notifier and in-memory receipts when the
+// credentials are removed entirely.
+func (a *app) resetAll() {
+	a.mu.Lock()
+	old := a.client
+	a.client = newClient("", "")
+	a.hub = nil
+	a.receipts = newWriteStore("")
+	a.lastOK, a.lastErr = time.Time{}, nil
+	a.mu.Unlock()
+	old.close()
 }
 
 func (a *app) snapshot() (*client, hubNotifier, *writeStore) {
@@ -116,10 +156,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		Args         json.RawMessage `json:"args"`
 		RequestID    string          `json:"request_id"`
 	}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
-		}
+	if err := decodeStrictEnvelope(raw, &in); err != nil {
+		return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 	}
 	if in.Contribution != "" && in.Contribution != connectorID {
 		return nil, ext.NoContribution(in.Contribution)
@@ -142,8 +180,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "actions.describe":
 		return describeAction(in.Name, in.Args)
 	case "actions.do":
-		if len(in.RequestID) == 0 || len(in.RequestID) > 128 || strings.TrimSpace(in.RequestID) == "" {
-			return nil, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
+		if err := validRequestID(in.RequestID); err != nil {
+			return nil, err
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
