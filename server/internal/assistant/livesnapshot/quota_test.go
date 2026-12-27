@@ -1,10 +1,13 @@
 package livesnapshot
 
 import (
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/livesnapshot/snapshottest"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -118,5 +121,55 @@ func TestQuotaIsCoarse(t *testing.T) {
 	}
 	if a, b := render(31, now), render(41, now); a == b {
 		t.Fatal("line did not change across a step")
+	}
+}
+
+// One Antigravity allowance read on a computer and by an external source is one row, as in the usage panel (#44062):
+// the row it no longer takes names another account, and the accounts passed in, which scheduling reads too, stay as
+// they were.
+func TestQuotaFoldsAntigravityReadings(t *testing.T) {
+	now := time.Date(2026, 12, 17, 4, 50, 0, 0, time.UTC)
+	build := func() []proto.UsageAccount {
+		accounts := snapshottest.AntigravityUsage(now, now.Add(100*time.Hour))
+		for i := range quotaLimit - 1 {
+			accounts = append(accounts, proto.UsageAccount{ID: string(rune('a' + i)), Provider: "codex", Name: "Codex " + string(rune('A'+i)),
+				SampledAt: now, Windows: []proto.UsageWindow{{Label: "5h", WindowMinutes: 300, UsedPercent: 10}}})
+		}
+		return accounts
+	}
+	accounts := build()
+	q := Quota(accounts, true, now, time.UTC)
+	if len(q.Accounts) != quotaLimit || q.More != 0 {
+		t.Fatalf("%d accounts and %d more, want all %d accounts named: %+v", len(q.Accounts), q.More, quotaLimit, q.Accounts)
+	}
+	var folded []prompts.SnapshotQuotaAccount
+	for _, a := range q.Accounts {
+		if strings.HasPrefix(a.Name, "Antigravity") {
+			folded = append(folded, a)
+		}
+	}
+	if len(folded) != 1 || !slices.Equal(folded[0].Where, []string{"devbox", "External"}) ||
+		len(folded[0].Windows) != 1 || folded[0].Windows[0].Used != 40 {
+		t.Fatalf("want one Antigravity row with both places and the newer reading: %+v", folded)
+	}
+	if !reflect.DeepEqual(accounts, build()) {
+		t.Fatalf("the accounts passed in were changed: %+v", accounts)
+	}
+}
+
+// A window only one of the sources reports keeps its place when the shared one is folded.
+func TestQuotaKeepsWindowsOfOneSource(t *testing.T) {
+	now := time.Date(2026, 12, 17, 4, 50, 0, 0, time.UTC)
+	accounts := snapshottest.AntigravityUsage(now, now.Add(100*time.Hour))
+	accounts[0].Windows = append(accounts[0].Windows, proto.UsageWindow{Label: "7d", WindowMinutes: 10080,
+		Model: "Claude and GPT models", UsedPercent: 70, ResetsAt: quotaTime(now.Add(50 * time.Hour))})
+	got := map[string][]int{}
+	for _, a := range Quota(accounts, true, now, time.UTC).Accounts {
+		for _, w := range a.Windows {
+			got[a.Name+"|"+w.Model] = append(got[a.Name+"|"+w.Model], w.Used)
+		}
+	}
+	if want := map[string][]int{"Antigravity · Gemini|": {40}, "Antigravity|Claude and GPT models": {70}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("windows = %v, want %v", got, want)
 	}
 }

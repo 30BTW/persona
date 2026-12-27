@@ -15,9 +15,10 @@ import (
 )
 
 // The model allowance line of the live snapshot (#34143, docs/assistant/assistant.md "Live snapshots and prefix
-// caching"): the merged usage accounts the usage bars and the scheduler's headroom read (Devices.UsageAccounts,
-// docs/server/usage-windows.md), one short entry each, so the assistant can see which account still has room and when one starts over before it hands
-// work out. Nothing here asks a provider or spends allowance: the accounts come from the manager's read-only cache.
+// caching"): the accounts the scheduler's headroom reads (Devices.UsageAccounts), folded into the rows the usage panel
+// shows (devices.DisplayUsageAccounts, docs/server/usage-windows.md), one short entry each, so the assistant can see
+// which account still has room and when one starts over before it hands work out. Nothing here asks a provider or
+// spends allowance: the accounts come from the manager's read-only cache.
 //
 // The node sends a snapshot section again only when its text changes (node/assistant_context.go), so the numbers are
 // coarse: used percent in steps of 10 until 90, and the time to a reset in whole hours, then whole days from two days.
@@ -32,7 +33,8 @@ const (
 )
 
 // Quota is the line's data for accounts at now (in the user's zone loc); nil when neither account data
-// nor fresh guardrail warnings are available from the fleet. Pure.
+// nor fresh guardrail warnings are available from the fleet. Pure: accounts come as scheduling reads them, fresh or
+// kept from an earlier read, and are folded here without being changed.
 //
 // Windows that already started over are left out (their numbers belong to the last period), as are accounts with no
 // window left: a prepaid balance or an extension's notice is not an allowance that resets. A stale account keeps its
@@ -46,7 +48,7 @@ func Quota(accounts []proto.UsageAccount, known bool, now time.Time, loc *time.L
 		return out
 	}
 	seen := map[string]bool{}
-	for _, a := range accounts {
+	for _, a := range devices.DisplayUsageAccounts(accounts, now) {
 		if a.ID != "" {
 			if seen[a.ID] {
 				continue
