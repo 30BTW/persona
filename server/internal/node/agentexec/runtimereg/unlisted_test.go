@@ -112,3 +112,15 @@ func TestUnlistedBackwardClockStepExpires(t *testing.T) {
 		t.Fatal("AllTranscripts did not prune future-Gone entry")
 	}
 }
+
+func TestUnlistedAndCodexThreadsNilCallbackGuards(t *testing.T) {
+	if got := UnlistedSet([]string{"a", "b"}, nil); got != nil {
+		t.Fatalf("UnlistedSet(nil) = %v, want nil", got)
+	}
+	if got, said := ParseUnlistedTranscripts(json.RawMessage(`{"unlisted_transcripts":["a"]}`), nil); !said || got != nil {
+		t.Fatalf("ParseUnlistedTranscripts(nil) = (%v, %v), want (nil, true)", got, said)
+	}
+	if got := ParseCodexThreads(json.RawMessage(`{"sessions":[{"session_id":"s1","codex_thread":"th1"}]}`), nil); got != nil {
+		t.Fatalf("ParseCodexThreads(nil) = %v, want nil", got)
+	}
+}

@@ -30,6 +30,9 @@ type Unlisted = unlistedOf
 // the last unlistedMax of them (a runtime naming more than fit says which
 // matter most last). nil when it names none.
 func UnlistedSet(ids []string, validID func(string) bool) map[string]bool {
+	if validID == nil {
+		return nil
+	}
 	var out map[string]bool
 	for i := len(ids) - 1; i >= 0 && len(out) < unlistedMax; i-- {
 		if !validID(ids[i]) {
@@ -96,6 +99,9 @@ func AllTranscripts(unlisted map[string]Unlisted, now time.Time) map[string]bool
 
 // ParseCodexThreads reads the codex_thread of each session in a runtime.sessions push: session → thread.
 func ParseCodexThreads(params json.RawMessage, valid func(string, string) bool) map[string]string {
+	if valid == nil {
+		return nil
+	}
 	var p struct {
 		Sessions []struct {
 			SessionID   string `json:"session_id"`

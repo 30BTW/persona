@@ -25,18 +25,24 @@ type HubGate struct {
 // SetWindow overrides the switch wait window for this gate; non-positive values
 // restore defaultHubSwitchWindow.
 func (g *HubGate) SetWindow(d time.Duration) {
+	if g == nil {
+		return
+	}
 	g.window = d
 }
 
 func (g *HubGate) switchWindow() time.Duration {
-	if g.window > 0 {
-		return g.window
+	if g == nil || g.window <= 0 {
+		return defaultHubSwitchWindow
 	}
-	return defaultHubSwitchWindow
+	return g.window
 }
 
 // Up marks a hub connection present and wakes any waiters.
 func (g *HubGate) Up() {
+	if g == nil {
+		return
+	}
 	if g.back != nil {
 		close(g.back)
 		g.back = nil
@@ -47,6 +53,9 @@ func (g *HubGate) Up() {
 // Down records the first hub loss at now; a subsequent loss before Up keeps the
 // original deadline so a flap never extends the switch window.
 func (g *HubGate) Down(now time.Time) {
+	if g == nil {
+		return
+	}
 	if g.back == nil {
 		g.back = make(chan struct{})
 		g.lost = now
@@ -58,7 +67,7 @@ func (g *HubGate) Down(now time.Time) {
 // on (either a hub is attached or none was ever attached). A backward wall-clock
 // step before lost expires the wait budget so callers do not stall past the window.
 func (g *HubGate) WaitState(now time.Time) (<-chan struct{}, time.Duration) {
-	if g.back == nil {
+	if g == nil || g.back == nil {
 		return nil, 0
 	}
 	elapsed := now.Sub(g.lost)
@@ -78,6 +87,12 @@ func AwaitHub[T any](
 	current func() (T, bool),
 ) (T, bool) {
 	var zero T
+	if probe == nil {
+		return zero, false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	for {
 		ep, ok, back, left := probe()
 		if ok {
@@ -91,6 +106,9 @@ func AwaitHub[T any](
 		case <-back: // attached; it may be gone again by the time it is read: look once more
 			timer.Stop()
 		case <-timer.C:
+			if current == nil {
+				return zero, false
+			}
 			return current()
 		case <-ctx.Done():
 			timer.Stop()

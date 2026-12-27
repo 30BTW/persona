@@ -229,4 +229,31 @@ func TestAcquireBackfillPairedSameGateAndNilLocal(t *testing.T) {
 			t.Fatal("canceled ctx with nil gates succeeded")
 		}
 	})
+
+	t.Run("nil gate and nil context degrade safely", func(t *testing.T) {
+		var nilGate *ReadGate
+		nilGate.EnterForeground()()
+		rel, err := nilGate.AcquireBackfill(t.Context(), 1)
+		if err != nil {
+			t.Fatalf("nil gate AcquireBackfill: %v", err)
+		}
+		rel()
+		rel, err = nilGate.AcquireBackfill(nil, 1)
+		if err != nil {
+			t.Fatalf("nil gate nil ctx AcquireBackfill: %v", err)
+		}
+		rel()
+
+		var gate ReadGate
+		rel, err = gate.AcquireBackfill(nil, 1)
+		if err != nil {
+			t.Fatalf("gate nil ctx AcquireBackfill: %v", err)
+		}
+		rel()
+		rel, err = AcquireBackfillPaired(nil, &gate, 1, nil, 1)
+		if err != nil {
+			t.Fatalf("AcquireBackfillPaired(nil ctx): %v", err)
+		}
+		rel()
+	})
 }

@@ -39,6 +39,9 @@ func (g *ReadGate) notifyLocked() <-chan struct{} {
 // EnterForeground marks a foreground read or watch active and returns an
 // idempotent release function.
 func (g *ReadGate) EnterForeground() func() {
+	if g == nil {
+		return func() {}
+	}
 	g.mu.Lock()
 	g.fg++
 	g.mu.Unlock()
@@ -86,6 +89,15 @@ func (g *ReadGate) tryAcquireBackfill(limit int) (func(), <-chan struct{}) {
 // AcquireBackfill waits until no foreground work is active and fewer than limit
 // backfills hold g, or until ctx is cancelled.
 func (g *ReadGate) AcquireBackfill(ctx context.Context, limit int) (func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if g == nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return func() {}, nil
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -105,6 +117,9 @@ func (g *ReadGate) AcquireBackfill(ctx context.Context, limit int) (func(), erro
 // AcquireBackfillPaired acquires both local (up to localLimit) and optional
 // global (up to globalLimit) without holding local while blocked on global.
 func AcquireBackfillPaired(ctx context.Context, local *ReadGate, localLimit int, global *ReadGate, globalLimit int) (func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if local == nil {
 		if global == nil {
 			if err := ctx.Err(); err != nil {

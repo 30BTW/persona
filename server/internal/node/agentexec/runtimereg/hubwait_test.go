@@ -164,3 +164,23 @@ func TestHubGateWaitStateBackwardClockStep(t *testing.T) {
 		t.Fatalf("AwaitHub on backward clock = (%q, %v) after %s, want immediate failure", ep, ok, time.Since(start))
 	}
 }
+
+func TestHubGateAndAwaitHubNilGuards(t *testing.T) {
+	var nilGate *HubGate
+	nilGate.SetWindow(time.Second)
+	nilGate.Down(time.Now())
+	if ch, left := nilGate.WaitState(time.Now()); ch != nil || left != 0 {
+		t.Fatalf("nil HubGate.WaitState = (%v, %v), want (nil, 0)", ch, left)
+	}
+	nilGate.Up()
+
+	if ep, ok := AwaitHub[string](t.Context(), nil, nil); ok || ep != "" {
+		t.Fatalf("AwaitHub(nil probe) = (%q, %v), want empty/false", ep, ok)
+	}
+	ch := make(chan struct{})
+	if ep, ok := AwaitHub[string](nil, func() (string, bool, <-chan struct{}, time.Duration) {
+		return "", false, ch, 10 * time.Millisecond
+	}, nil); ok || ep != "" {
+		t.Fatalf("AwaitHub(nil ctx, nil current) = (%q, %v), want empty/false", ep, ok)
+	}
+}
