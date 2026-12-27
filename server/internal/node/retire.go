@@ -1081,13 +1081,13 @@ func (n *Node) resumeCodex(ctx context.Context, launch host.Launcher, id string,
 	}
 	var reportToken string
 	keepReports := false
-	if !st.Visitor && n.readonlyReportsReasonOn(runtime.GOOS, st.Launcher, argv, st.AppMode) == "" {
+	if !st.Visitor && n.readonlyReportsReasonOn(runtime.GOOS, st.Launcher, argv, st.AppMode, st.DispatchReadonly) == "" {
 		var err error
 		reportToken, err = n.issueReadonlyReports()
 		if err != nil {
 			return err
 		}
-		argv = append(argv, readonlyReportArgs(n.bin)...)
+		argv = insertBeforeDashDash(argv, readonlyReportArgs(n.bin))
 		defer func() {
 			if !keepReports {
 				n.readonlyRegistry().Revoke(reportToken)

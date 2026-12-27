@@ -133,15 +133,7 @@ func wantReadonlyReports(argv []string, binary string) []string {
 	if !readonlyreport.SupportedPlatform(runtime.GOOS) || binary == "" {
 		return argv
 	}
-	enabledTools, _ := json.Marshal(assistantwire.ReadonlyReportToolNames)
-	argv = append(argv,
-		"-c", fmt.Sprintf("mcp_servers.persona_reports.command=%q", binary), "-c", `mcp_servers.persona_reports.args=["mcp"]`,
-		"-c", `mcp_servers.persona_reports.env={PERSONA_TOOL_SET="readonly_reports",PERSONA_ASSISTANT="0",PERSONA_SESSION_ID="",PERSONA_A2A_TOKEN="",PERSONA_MCP_EXCLUDE_A2A="0"}`,
-		"-c", `mcp_servers.persona_reports.env_vars=["PERSONA_HOME","PERSONA_READONLY_REPORT_TOKEN"]`, "-c", `mcp_servers.persona_reports.enabled_tools=`+string(enabledTools))
-	for _, name := range assistantwire.ReadonlyReportToolNames {
-		argv = append(argv, "-c", `mcp_servers.persona_reports.tools.`+name+`.approval_mode="approve"`)
-	}
-	return append(argv, "-c", `shell_environment_policy.set.PERSONA_READONLY_REPORT_TOKEN=""`)
+	return append(argv, readonlyreport.Args(binary)...)
 }
 
 func requireReadonlyReportGrant(t *testing.T, n *Node, token, session, mode string) {
@@ -480,14 +472,17 @@ func TestReadOnlyCodexArgumentsKeepOptionValues(t *testing.T) {
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("a model value was treated as a permission flag: %q (%v)", got, err)
 	}
-	if readonlyreport.SupportedPlatform(runtime.GOOS) && n.readonlyReportsReasonOn(runtime.GOOS, "codex", got, "plan") != "" {
+	if readonlyreport.SupportedPlatform(runtime.GOOS) && n.readonlyReportsReasonOn(runtime.GOOS, "codex", got, "plan", false) != "" {
 		t.Fatal("local launcher did not get a reporting channel")
+	}
+	if readonlyreport.SupportedPlatform(runtime.GOOS) && n.readonlyReportsReasonOn(runtime.GOOS, "codex", argv, "", true) != "" {
+		t.Fatal("enforced read-only launcher did not get a reporting channel")
 	}
 	n.setManaged([]proto.ManagedLauncher{{Name: "managed-codex", Agent: "codex", Args: []string{"--remote", "ws://127.0.0.1:4567"}}})
 	wrapper := []string{n.bin, "launch", "managed-codex"}
 	want = append(slices.Clone(wrapper), codexCapabilitySpecFor(codexCapReadOnly).cliReadOnlyArgs()...)
 	got, err = n.codexReadonlyArgs("managed-codex", wrapper, "plan")
-	if err != nil || !slices.Equal(got, want) || n.readonlyReportsReasonOn(runtime.GOOS, "managed-codex", got, "plan") == "" {
+	if err != nil || !slices.Equal(got, want) || n.readonlyReportsReasonOn(runtime.GOOS, "managed-codex", got, "plan", false) == "" {
 		t.Fatalf("remote launcher received local reporting configuration: %q (%v)", got, err)
 	}
 }

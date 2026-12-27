@@ -238,6 +238,8 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 				break
 			}
 			resp = n.launcherEnvFor(req)
+		case readonlyreport.ReissueKind:
+			resp = n.reissueReadonlyReportsFor(ctx, c, req)
 		case "launcher.pi": // pi's Persona extension: the providers pi can use here (pi_providers.go)
 			if n.guestOrUnloadedAssistantSockCaller(ctx, c) {
 				resp = map[string]any{"error": asideScriptRefusal}

@@ -3142,6 +3142,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if method == "session.start" && p.ResumeSessionID == "" && p.InPane == "" && validID(mark.token) {
 			ctx = context.WithValue(ctx, taskTerminalStartKey{}, &mark)
 		}
+		var roReceipt *readonlyreport.StartReceipt
+		ctx, roReceipt = readonlyreport.WithStartReceipt(ctx)
 		s, err := n.start(ctx, r.cwd, r.launcher, p.Prompt, p.ResumeSessionID, r.workspaceID, r.mode, r.effort, r.tab, newID, p.AgentType, r.execution)
 		if err == nil && s != nil && p.ResumeSessionID == "" && p.Title != nil && strings.TrimSpace(*p.Title) != "" {
 			s.Title = cmp.Or(s.HerdrTabName(), strings.TrimSpace(*p.Title))
@@ -3153,6 +3155,11 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if err == nil && s != nil && mark.pane != "" {
 			if target := n.taskTerminalReceipt(ctx, s, mark); target != nil {
 				result.(map[string]any)["task_terminal"] = target
+			}
+		}
+		if err == nil && s != nil {
+			if verified, ok := roReceipt.Result(); ok {
+				result.(map[string]any)["readonly_report_channel_verified"] = verified
 			}
 		}
 		return result, err

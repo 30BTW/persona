@@ -22,6 +22,8 @@ type noReportChannelHub struct {
 	nodeExec  string
 	// startHost overrides the host reported on newly started sessions when non-empty.
 	startHost string
+	// readonlyChannelVerified, when non-nil, is returned as readonly_report_channel_verified on session.start.
+	readonlyChannelVerified *bool
 }
 
 func (h *noReportChannelHub) DeviceCall(ctx context.Context, p assistant.DeviceCall) (json.RawMessage, error) {
@@ -56,9 +58,11 @@ func (h *noReportChannelHub) DeviceCall(ctx context.Context, p assistant.DeviceC
 			host = h.startHost
 		}
 		var resp struct {
-			Session proto.Session `json:"session"`
+			Session                       proto.Session `json:"session"`
+			ReadonlyReportChannelVerified *bool         `json:"readonly_report_channel_verified,omitempty"`
 		}
 		if json.Unmarshal(raw, &resp) == nil && resp.Session.SessionID != "" {
+			resp.ReadonlyReportChannelVerified = h.readonlyChannelVerified
 			if perm != "" {
 				resp.Session.PermissionMode = perm
 			}
@@ -806,6 +810,51 @@ func TestReadonlyAcceptanceWithoutVerifiedReportChannel(t *testing.T) {
 			"checks":  []map[string]any{{"criterion": "Audit summary reported", "met": true, "evidence": "Found 1 issue"}},
 		}); err == nil {
 			t.Fatalf("expected acceptance to stay blocked until supplemented finding is disposed, got out=%s", out)
+		}
+	})
+
+	t.Run("direct_terminal_codex_unverified_channel_does_not_optimistically_mark_verified", func(t *testing.T) {
+		s, hub, store := newNoReportChannelEnv(t,
+			[]proto.Launcher{{Name: "codex", Agent: "codex", Source: "zshrc"}},
+			"/usr/local/bin/personad",
+			"",
+		)
+		unverified := false
+		hub.readonlyChannelVerified = &unverified
+		todoID, sid := dispatchReadonlyTask(t, s, hub, "Direct terminal Codex unverified channel", "codex", nil)
+		finishWorkerSession(hub, sid, cleanReport)
+
+		var stages map[string]struct {
+			Readonly                bool     `json:"readonly"`
+			NoReportChannelSessions []string `json:"no_report_channel_sessions"`
+		}
+		ok, err := store.Setting(t.Context(), db.TodoStagesKey, &stages)
+		if err != nil || !ok || !stages[todoID].Readonly || len(stages[todoID].NoReportChannelSessions) != 1 || stages[todoID].NoReportChannelSessions[0] != "box/"+sid {
+			t.Fatalf("unverified direct terminal did not record no_report_channel_sessions: %+v (ok=%v, err=%v)", stages[todoID], ok, err)
+		}
+		if out, err := runToolJSON(t, s, "conv1", "task_review", map[string]any{
+			"todo_id": todoID,
+			"verdict": "accepted",
+			"outcome": "done",
+			"note":    "Verified clean audit without verified direct terminal channel.",
+			"checks":  []map[string]any{{"criterion": "Audit summary reported", "met": true, "evidence": cleanReport}},
+		}); err != nil {
+			t.Fatalf("acceptance blocked despite readonly_report_channel_verified=false: %v (%s)", err, out)
+		}
+
+		// When the node reports readonly_report_channel_verified=true, findings_required stays enforced.
+		verified := true
+		hub.readonlyChannelVerified = &verified
+		todoVerified, sidVerified := dispatchReadonlyTask(t, s, hub, "Direct terminal Codex verified channel", "codex", nil)
+		finishWorkerSession(hub, sidVerified, cleanReport)
+		if out, err := runToolJSON(t, s, "conv1", "task_review", map[string]any{
+			"todo_id": todoVerified,
+			"verdict": "accepted",
+			"outcome": "done",
+			"note":    "Attempt bare accept on verified channel",
+			"checks":  []map[string]any{{"criterion": "Audit summary reported", "met": true, "evidence": cleanReport}},
+		}); err == nil || !strings.Contains(err.Error(), "findings_required") {
+			t.Fatalf("expected findings_required when readonly_report_channel_verified=true, got err=%v out=%s", err, out)
 		}
 	})
 }

@@ -255,8 +255,9 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 		return nil, err
 	}
 	runs := n.codexOwnEffort(ctx, argv, codexPaneEnv(launch), cwd, execution)
-	reason := n.readonlyReportsReasonOn(runtime.GOOS, launcher, argv, mode)
-	if reason != "" && codexModeIsReadOnly(mode) {
+	readOnly := codexModeIsReadOnly(mode) || execution.EnforceReadonly
+	reason := n.readonlyReportsReasonOn(runtime.GOOS, launcher, argv, mode, execution.EnforceReadonly)
+	if reason != "" && readOnly {
 		n.logf("codex %s: local read-only reporting channel unavailable: %s", launcher, reason)
 	}
 	localReports := !execution.Visitor && reason == ""
@@ -283,7 +284,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	// thread prepared on the shared daemon.
 	if execution.Visitor || execution.CodexEffortFallback == proto.CodexFallbackAnnounced {
 		runs.Effort = execution.Effort
-	} else if !hookActive && !(runtime.GOOS == "windows" && codexModeIsReadOnly(mode) && !remote) && (clearingSession(ctx) != nil || execution.CompactHandoffID != "" || shouldPrepareCodexThread(argv, cwd, runs, dedicatedInstructions)) {
+	} else if !hookActive && !(runtime.GOOS == "windows" && readOnly && !remote) && (clearingSession(ctx) != nil || execution.CompactHandoffID != "" || shouldPrepareCodexThread(argv, cwd, runs, dedicatedInstructions)) {
 		var err error
 		prepared, err = n.prepareCodexEffort(ctx, launch, argv, cwd, execution, reportToken)
 		if err != nil {
@@ -456,6 +457,9 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	if waiting && prepared == nil {
 		s := n.openCodexWait(ctx, pane, cwd, launcher, mode, execution, began, reportToken)
 		keep, reportKeep = true, true
+		if readOnly && !execution.Visitor && readonlyreport.SupportedPlatform(runtime.GOOS) {
+			readonlyreport.RecordStartChannel(ctx, reportToken != "" && n.readonlyRegistry().Verified(reportToken))
+		}
 		return s, nil
 	}
 	if prepared != nil {
@@ -508,6 +512,12 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 		}
 		// Commit the grant only after every prepared-start check and first send succeeds; failures revoke.
 		reportKeep = reportToken != ""
+		if reportKeep {
+			n.readonlyRegistry().MarkVerified(reportToken)
+		}
+	}
+	if readOnly && !execution.Visitor && readonlyreport.SupportedPlatform(runtime.GOOS) {
+		readonlyreport.RecordStartChannel(ctx, reportKeep && (prepared != nil || n.readonlyRegistry().Verified(reportToken)))
 	}
 	a := n.codexStartAgent(ctx, id, pane, cwd, proto.StatusWorking)
 	s := n.sessionFor(id, a)
