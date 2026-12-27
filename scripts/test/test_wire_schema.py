@@ -459,6 +459,10 @@ def ui_placements():
         yield "UIPlacementLayout", f"{case['name']}.input.layout", case["input"]["layout"]
         yield "UIPlacementPatch", f"{case['name']}.input.patch", case["input"]["patch"]
         yield "UIPlacementRejection", f"{case['name']}.expected.already_adopted_rejection", case["expected"]["already_adopted_rejection"]
+    for case in cases("ui-placements/templates.json"):
+        yield "UIPlacementPatch", f"{case['name']}.input.patch", case["input"]["patch"]
+        yield "UIPlacementTemplateState", f"{case['name']}.expected.web_template", case["expected"]["web_template"]
+        yield "UIPlacementRejection", f"{case['name']}.expected.rejection", case["expected"]["rejection"]
 
 
 def ui_placement_usage():

@@ -532,6 +532,16 @@ approval. Older nodes keep their ordinary per-command confirmations. No approval
     (with the same negotiated view parameters as public GET) and submit selected keys atomically in one
     batch-exclusive `apply_plan` operation on `PATCH /api/v1/navigation/placements`. Stale digests or keys return 409
     `plan_conflict` with `reread: true`; the Hub answers 503 `ui_placements_unavailable` when the owner cannot serve it.
+  - `ui_placements_templates_v1` only beside `ui_placements_entry_presentation_v1` and `ui_placements_v1`, while the same
+    live connection of the public layout owner names it in its `manager.hello` capabilities (#44011). It covers the two
+    built-in Web templates. `?templates=1` on the public entry-presentation GET adds `web_template` with the `mode` in
+    effect (`standard`, `compact` or `custom`) and `has_custom`; `?templates=layouts` also returns the effective Web
+    layout of both templates. The batch-exclusive `switch_template` operation on PATCH chooses one for every browser of
+    the owner; a stale revision returns 409, and `custom` is refused when the owner's own choices equal a template.
+    While a template is on, `layout`, `effective` and `resolved` describe what it shows at `web:*`, and the stored
+    choices wait unchanged. The first write to a `web:*` scope, from any client, turns what is shown into the custom
+    arrangement and leaves a protected undo for the whole row. Writes to other scopes keep the template on. Other hosts
+    are unaffected.
   - `health_intake` only while the default manager is connected and names it in its `manager.hello` capabilities (an extension's report cannot add it): built-in water and protein records, daily totals, undo markers and the changes feed (see "Health intake"). Clients check this feature before offering intake controls; an older hub may refuse a watch request with 403 rather than 404.
   - `health_strength` only while the default manager names it in its `manager.hello`: strength exercises, sets, drafts, managed cards and pages under the reserved `-health-intake` id (see "Strength training"). Extension reports cannot enable it. It follows the Health module, independently of whether the owner added strength training.
   - `message_reactions` advertises the assistant message reaction routes. Clients keep reactions hidden on older hubs or a 404 from an older manager. The separate `module.message-reactions` flag announces the assistant's reaction tool.

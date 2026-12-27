@@ -124,12 +124,12 @@ func (h handler) resolvePublicView(query url.Values) (placementView, bool) {
 	if composerSlotsRequested && !assistantwire.ValidUIPlacementComposerSlotsQuery(query) {
 		return placementView{}, false
 	}
-	view := placementView{recommendation: h.public}
+	view := placementView{recommendation: h.public, templates: h.templates()}
 	if values, requested := query["view"]; requested {
 		if len(values) != 1 || values[0] != assistantwire.CapabilityUIPlacementsEntryPresentationV1 {
 			return placementView{}, false
 		}
-		view = placementView{recommendation: h.presentation, unified: true}
+		view.recommendation, view.unified = h.presentation, true
 		if composerSlotsRequested {
 			view.recommendation = h.composerSlots
 			view.composerSlots = true

@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistant/uiplacements/uiplacementsadapt"
+	"github.com/nwverse/persona/server/internal/assistant/uiplacements/uiplacementscatalog"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -133,12 +134,13 @@ func (s Setting) readInBatch(ctx context.Context, initialRaw, currentRaw json.Ra
 }
 
 func readPresentation(raw json.RawMessage) (w.UIPlacementState, error) {
-	return uiplacementsadapt.Read(uiplacementsadapt.Record{Stored: raw, EntryPresentation: true, ComposerSlots: true}, presentationRecommendation(publicRecommendation(), true))
+	view := presentationPlacementView()
+	return uiplacementsadapt.Read(view.record(raw), view.recommendation)
 }
 
 // presentationPlacementView is the EntryPresentation view every persona_settings read/edit uses.
 func presentationPlacementView() placementView {
-	return placementView{recommendation: presentationRecommendation(publicRecommendation(), true), unified: true, composerSlots: true}
+	return placementView{recommendation: presentationRecommendation(publicRecommendation(), true), unified: true, composerSlots: true, templates: uiplacementscatalog.DefaultReleasedSource()}
 }
 
 // A restore may remove a newly adopted binding. Only the exact previous row can
@@ -233,7 +235,7 @@ func (s Setting) PrepareInBatch(ctx context.Context, action string, value json.R
 		if adopted && rec.Timeline == nil {
 			rec.Timeline = timelineRecommendationForView(view).Timeline
 		}
-		result, err := uiplacementsadapt.Patch(uiplacementsadapt.Record{Stored: workingRaw, EntryPresentation: true, ComposerSlots: true}, rec, req, p.next)
+		result, err := uiplacementsadapt.Patch(view.record(workingRaw), rec, req, p.next)
 		if err != nil {
 			return nil, err
 		}

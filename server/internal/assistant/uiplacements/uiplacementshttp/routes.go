@@ -69,8 +69,8 @@ func WithReleasedCatalog(catalog uiplacementsadapt.ReleasedSource) RouteOption {
 }
 
 // WithCapabilities appends the Manager's live UI placement capabilities to caps.
-// ui_placements_resolved_v1 is included only when a non-nil released catalog is injected,
-// and ui_placements_plan_v1 only when that catalog also satisfies PlanCatalogSource.
+// ui_placements_resolved_v1 is included only when a non-nil released catalog is injected, ui_placements_plan_v1 only
+// when that catalog also satisfies PlanCatalogSource, and ui_placements_templates_v1 only when it has the Web templates.
 func WithCapabilities(caps []string, store Store, released uiplacementsadapt.ReleasedSource) []string {
 	if store == nil {
 		return caps
@@ -86,6 +86,9 @@ func WithCapabilities(caps []string, store Store, released uiplacementsadapt.Rel
 		caps = append(caps, assistantwire.CapabilityUIPlacementsResolvedV1)
 		if _, ok := released.(PlanCatalogSource); ok {
 			caps = append(caps, assistantwire.CapabilityUIPlacementsPlanV1)
+		}
+		if _, ok := released.(uiplacementsadapt.TemplateSource); ok {
+			caps = append(caps, assistantwire.CapabilityUIPlacementsTemplatesV1)
 		}
 	}
 	if _, ok := store.(usage.Database); ok {
@@ -141,6 +144,11 @@ func (h handler) resource(w http.ResponseWriter, r *http.Request, usageRequest b
 		reject(w, assistantwire.UIPlacementRejection{Code: assistantwire.UIPlacementRejectCodeInvalidOperation})
 		return
 	}
+	templatesRequested := query.Has(assistantwire.UIPlacementTemplatesQuery)
+	if templatesRequested && (r.Method != http.MethodGet || owner.Kind != assistantwire.UIPlacementOwnerKindHubPublic || !assistantwire.ValidUIPlacementTemplatesQuery(query)) {
+		reject(w, assistantwire.UIPlacementRejection{Code: assistantwire.UIPlacementRejectCodeInvalidOperation})
+		return
+	}
 	timelineRequested := query.Has(assistantwire.UIPlacementTimelineQuery)
 	composerSlotsRequested := query.Has(assistantwire.UIPlacementComposerSlotsQuery)
 	if timelineRequested && (owner.Kind != assistantwire.UIPlacementOwnerKindHubPublic || !assistantwire.ValidUIPlacementTimelineQuery(query)) {
@@ -178,8 +186,9 @@ func (h handler) resource(w http.ResponseWriter, r *http.Request, usageRequest b
 			}
 			view.resolvedHost = assistantwire.UIPlacementHost(query.Get(assistantwire.UIPlacementResolvedQuery))
 		}
-	} else if composerSlotsRequested || resolvedRequested {
-		// The composer vocabulary and resolved layout are increments of the entry-presentation view, never of V1.
+	} else if composerSlotsRequested || resolvedRequested || templatesRequested {
+		// The composer vocabulary, the resolved layout and the Web templates are increments of the entry-presentation
+		// view, never of V1.
 		reject(w, assistantwire.UIPlacementRejection{Code: assistantwire.UIPlacementRejectCodeInvalidOperation})
 		return
 	} else if owner.Kind == assistantwire.UIPlacementOwnerKindAssistantPrivate {
@@ -194,6 +203,14 @@ func (h handler) resource(w http.ResponseWriter, r *http.Request, usageRequest b
 		view.timeline = true
 		view.recommendation = timelineRecommendation(view.recommendation)
 	}
+	view.templates = h.templates()
+	if templatesRequested {
+		if view.templates == nil {
+			unavailable(w)
+			return
+		}
+		view.templatesQuery = query.Get(assistantwire.UIPlacementTemplatesQuery)
+	}
 	if r.Method == http.MethodPatch {
 		h.patch(w, r, st, owner, view)
 	} else {
@@ -207,10 +224,18 @@ type placementView struct {
 	composerSlots  bool
 	timeline       bool
 	resolvedHost   assistantwire.UIPlacementHost
+	templates      uiplacementsadapt.TemplateSource
+	templatesQuery string
+}
+
+// templates returns the built-in Web templates when the injected catalog has them.
+func (h handler) templates() uiplacementsadapt.TemplateSource {
+	source, _ := h.released.(uiplacementsadapt.TemplateSource)
+	return source
 }
 
 func (view placementView) record(raw json.RawMessage) uiplacementsadapt.Record {
-	return uiplacementsadapt.Record{Stored: raw, EntryPresentation: view.unified, ComposerSlots: view.composerSlots, IncludeTimeline: view.timeline}
+	return uiplacementsadapt.Record{Stored: raw, EntryPresentation: view.unified, ComposerSlots: view.composerSlots, IncludeTimeline: view.timeline, Templates: view.templates}
 }
 
 // backgroundScopeVisibilityMap resolves the managed leaf's effective visibility in a committed placement row for
@@ -413,6 +438,13 @@ func (h handler) get(w http.ResponseWriter, r *http.Request, st Store, owner ass
 	if err != nil || state.Layout.Owner != owner {
 		unavailable(w)
 		return
+	}
+	if view.templatesQuery != "" {
+		state.WebTemplate, err = uiplacementsadapt.ReadTemplates(readRecord, view.recommendation, view.templatesQuery == assistantwire.UIPlacementTemplatesLayouts)
+		if err != nil {
+			unavailable(w)
+			return
+		}
 	}
 	// Before takeover the canonical fold bool wins; after takeover the derived timeline fold wins (with rollback
 	// reconciliation already applied above). A canonical read failure leaves the stored projection usable.

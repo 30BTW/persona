@@ -399,6 +399,9 @@ func resolveRegion(layout Layout, recommendation Recommendation, region Released
 	active := combine(where, recommendation.baseline.layers(where))
 
 	style := overlayStyle(overlayStyle(region.style, base.style), overrides.style)
+	if region.style.limit.IsNone() && style.limit == opt.Some(unlimited()) {
+		style.limit = opt.None[Limit]()
+	}
 
 	activeSet := make(map[Key]bool, len(effective.entries))
 	for _, effEntry := range effective.entries {

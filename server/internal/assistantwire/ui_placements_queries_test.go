@@ -59,11 +59,31 @@ func TestValidUIPlacementResolvedQuery(t *testing.T) {
 	}
 }
 
+func TestUIPlacementTemplatesQuery(t *testing.T) {
+	for _, value := range []string{"1", UIPlacementTemplatesLayouts} {
+		if !ValidUIPlacementQueries(url.Values{UIPlacementTemplatesQuery: {value}}) {
+			t.Errorf("templates=%s rejected", value)
+		}
+	}
+	for _, values := range [][]string{{""}, {"0"}, {"standard"}, {"1", "1"}, {"1", UIPlacementTemplatesLayouts}} {
+		if ValidUIPlacementQueries(url.Values{UIPlacementTemplatesQuery: values}) {
+			t.Errorf("templates=%q accepted", values)
+		}
+	}
+	query := url.Values{UIPlacementTemplatesQuery: {"1"}}
+	if UIPlacementQueriesSupported(query, []string{CapabilityUIPlacementsV1}) || !UIPlacementQueriesSupported(query, []string{CapabilityUIPlacementsTemplatesV1}) {
+		t.Fatal("the templates query does not follow its capability")
+	}
+	if !IsUIPlacementCapability(CapabilityUIPlacementsTemplatesV1) {
+		t.Fatalf("%s must be reserved as a UI placement capability", CapabilityUIPlacementsTemplatesV1)
+	}
+}
+
 func TestUIPlacementCapabilitiesIncludesNegotiatedExtrasOnlyWhenPresent(t *testing.T) {
 	all := []string{
-		CapabilityUIPlacementsEntryPresentationV1, CapabilityUIPlacementsTimelineV1, CapabilityUIPlacementsTimelineV2, CapabilityUIPlacementsComposerSlotsV1, CapabilityUIPlacementsResolvedV1, CapabilityUIPlacementsPlanV1,
+		CapabilityUIPlacementsEntryPresentationV1, CapabilityUIPlacementsTimelineV1, CapabilityUIPlacementsTimelineV2, CapabilityUIPlacementsComposerSlotsV1, CapabilityUIPlacementsResolvedV1, CapabilityUIPlacementsPlanV1, CapabilityUIPlacementsTemplatesV1,
 	}
-	if got := UIPlacementCapabilities(all); len(got) != 7 {
+	if got := UIPlacementCapabilities(all); len(got) != 8 {
 		t.Fatalf("capabilities = %v", got)
 	}
 	if got := UIPlacementCapabilities(nil); len(got) != 1 || got[0] != CapabilityUIPlacementsV1 {

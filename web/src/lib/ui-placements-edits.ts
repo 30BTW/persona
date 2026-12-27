@@ -12,7 +12,7 @@ import {
   type UIPlacementPresetID,
   type UIPlacementRegionID,
   type UIPlacementRevision, type UIPlacementScope, type UIPlacementSetTimelinePosition,
-  type UIPlacementSetTimelineScene, type UIPlacementTakeOverTimeline, type UIPlacementTarget,
+  type UIPlacementSetTimelineScene, type UIPlacementSwitchTemplate, type UIPlacementTakeOverTimeline, type UIPlacementTarget,
   type UIPlacementTimelineBucket,
   type UIPlacementTimelineClassID, type UIPlacementTimelineDisclosure, type UIPlacementTimelineGrouping,
   type UIPlacementTimelineLeaf, type UIPlacementTimelinePlanChange, type UIPlacementTimelinePosition, type UIPlacementTimelineStyle,
@@ -23,7 +23,7 @@ type LocalTarget = Omit<UIPlacementTarget, "scope"> & { scope?: UIPlacementScope
 type ScopedEdit<Op extends UIPlacementOp> =
   Op extends UIPlacementAdoptRecommendation
     ? Omit<Op, "confirmed"> & { confirmed: readonly (Omit<UIPlacementConfirmation, "target"> & { target: LocalTarget })[] }
-    : Op extends UIPlacementUndoGroupedAdoption | UIPlacementAdoptTimelineBaseline | UIPlacementApplyPlan | UIPlacementTakeOverTimeline
+    : Op extends UIPlacementUndoGroupedAdoption | UIPlacementAdoptTimelineBaseline | UIPlacementApplyPlan | UIPlacementTakeOverTimeline | UIPlacementSwitchTemplate
       ? Op
       : Op extends { target: UIPlacementTarget }
         ? Omit<Op, "target"> & { target: LocalTarget }
@@ -399,7 +399,7 @@ type LeafEdit = Exclude<UIPlacementOp,
   UIPlacementAdoptRecommendation | UIPlacementUndoGroupedAdoption |
   UIPlacementAdoptTimelineBaseline | UIPlacementSetTimelinePosition |
   UIPlacementSetTimelineScene | UIPlacementClearTimelineOverride |
-  UIPlacementApplyPlan | UIPlacementTakeOverTimeline>;
+  UIPlacementApplyPlan | UIPlacementTakeOverTimeline | UIPlacementSwitchTemplate>;
 const editedLeaf = {
   set_visibility: "visibility", move_before: "order", set_limit: "limit", set_variant: "variant",
   set_slot: "slot", set_entry_variant: "entry_variant", set_indent: "indent",
@@ -537,7 +537,8 @@ export function canReplayPlacementEdits(previous: PublicPlacements, latest: Publ
       edit.op === "undo_grouped_adoption" ||
       edit.op === "adopt_timeline_baseline" ||
       edit.op === "apply_plan" ||
-      edit.op === "take_over_timeline"
+      edit.op === "take_over_timeline" ||
+      edit.op === "switch_template"
     ) {
       return false;
     }

@@ -114,7 +114,8 @@ export function extractLeafChangesFromOps(
       op.op === "undo_grouped_adoption" ||
       op.op === "adopt_timeline_baseline" ||
       op.op === "apply_plan" ||
-      op.op === "take_over_timeline"
+      op.op === "take_over_timeline" ||
+      op.op === "switch_template"
     ) {
       continue;
     }

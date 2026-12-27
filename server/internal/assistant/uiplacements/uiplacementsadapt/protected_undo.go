@@ -158,7 +158,7 @@ func recordPlanProtectedUndo(
 
 // patchProtectedUndo validates the revision-bound restore inside the caller's locked transaction. Every mismatch is a
 // reread conflict that changes nothing; only the exact matching commit restores the pre-image and consumes the record.
-func patchProtectedUndo(current Record, row settingshape.Preserving[storedLayout], rec uiplacements.Recommendation, request assistantwire.UIPlacementPatch, op assistantwire.UIPlacementOp, next assistantwire.UIPlacementRevision) (Record, error) {
+func patchProtectedUndo(current Record, row settingshape.Preserving[storedLayout], recommendation assistantwire.UIPlacementRecommendation, rec uiplacements.Recommendation, request assistantwire.UIPlacementPatch, op assistantwire.UIPlacementOp, next assistantwire.UIPlacementRevision) (Record, error) {
 	currentRow := row.Value()
 	conflict := func() Record {
 		return Record{Rejection: &assistantwire.UIPlacementRejection{
@@ -255,7 +255,11 @@ func patchProtectedUndo(current Record, row settingshape.Preserving[storedLayout
 		targetFold = &fold
 		timelineOnly = false
 	}
-	receipt := &assistantwire.UIPlacementReceipt{Layout: restoredRow.Value().receipt(current.EntryPresentation, current.ComposerSlots)}
+	visible, err := shownReceipt(current, recommendation, restoredRow)
+	if err != nil {
+		return Record{}, err
+	}
+	receipt := &assistantwire.UIPlacementReceipt{Layout: visible}
 	projectTimelineMembership(&receipt.Layout, current.IncludeTimeline)
 	foldChanged := targetFold != nil && (!beforeFoldKnown || *targetFold != beforeDerivedFold)
 	return Record{
