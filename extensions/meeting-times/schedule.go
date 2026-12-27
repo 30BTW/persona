@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -119,22 +120,30 @@ func shape(d *json.Decoder, depth int) (map[string]bool, error) {
 	return nil, nil
 }
 
-func parseRequest(tool string, raw []byte) (request, error) {
+func decodeInput(raw []byte, target any) (map[string]bool, error) {
 	if len(raw) == 0 || len(raw) > maxArguments || !utf8.Valid(raw) {
-		return request{}, errInput
+		return nil, errInput
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	fields, err := shape(decoder, 0)
 	if err != nil || fields == nil {
-		return request{}, errInput
+		return nil, errInput
 	}
 	if _, err := decoder.Token(); err != io.EOF {
-		return request{}, errInput
+		return nil, errInput
 	}
-	q := request{Minutes: 30, Days: 7, Step: 30, Limit: 3}
 	decoder = json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&q) != nil || len(q.People) < 2 || len(q.People) > maxPeople || q.Minutes < 1 || q.Minutes > maxMinutes {
+	if decoder.Decode(target) != nil {
+		return nil, errInput
+	}
+	return fields, nil
+}
+
+func parseRequest(tool string, raw []byte) (request, error) {
+	q := request{Minutes: 30, Days: 7, Step: 30, Limit: 3}
+	fields, err := decodeInput(raw, &q)
+	if err != nil || len(q.People) < 2 || len(q.People) > maxPeople || q.Minutes < 1 || q.Minutes > maxMinutes {
 		return request{}, errInput
 	}
 	switch tool {
@@ -212,6 +221,22 @@ type schedule struct {
 	busy   []interval
 }
 
+// Materialize implicit windows before comparing schedules. Keep explicit
+// empty arrays distinguishable from omitted values until validation.
+func effectiveHours(hours []window) []window {
+	if hours == nil {
+		hours = []window{{Start: "09:00", End: "17:00"}}
+	} else {
+		hours = slices.Clone(hours)
+	}
+	for i := range hours {
+		if hours[i].Weekdays == nil {
+			hours[i].Weekdays = []int{1, 2, 3, 4, 5}
+		}
+	}
+	return hours
+}
+
 func compile(p participant) (schedule, error) {
 	var none schedule
 	if len(p.Zone) > 96 || p.Zone != "UTC" && !zonePattern.MatchString(p.Zone) ||
@@ -226,9 +251,7 @@ func compile(p participant) (schedule, error) {
 		return none, errInput
 	}
 	result := schedule{zone: zone, label: p.Label, off: map[int]bool{}}
-	if p.Hours == nil {
-		p.Hours = []window{{Start: "09:00", End: "17:00"}}
-	}
+	p.Hours = effectiveHours(p.Hours)
 	if len(p.Hours) == 0 || len(p.Hours) > 4 {
 		return none, errWindow
 	}
@@ -239,9 +262,6 @@ func compile(p participant) (schedule, error) {
 			return none, errWindow
 		}
 		sh := shift{start: start, end: end}
-		if w.Weekdays == nil {
-			w.Weekdays = []int{1, 2, 3, 4, 5}
-		}
 		if len(w.Weekdays) == 0 || len(w.Weekdays) > 7 {
 			return none, errWindow
 		}

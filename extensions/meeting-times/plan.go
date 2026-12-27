@@ -88,7 +88,7 @@ func (p *planner) score(index, day int) candidate {
 	return c
 }
 
-func (p *planner) option(c candidate) option {
+func (p *planner) describe(c candidate) option {
 	at := p.first.Add(time.Duration(c.index) * time.Minute)
 	choice := option{Start: at, End: at.Add(time.Duration(p.req.Minutes) * time.Minute),
 		Fits: c.fit == len(p.people), Past: at.Before(p.now)}
@@ -106,6 +106,11 @@ func (p *planner) option(c candidate) option {
 		}
 		choice.Local = append(choice.Local, row)
 	}
+	return choice
+}
+
+func (p *planner) option(c candidate) option {
+	choice := p.describe(c)
 	if choice.Fits && !choice.Past {
 		// The token covers the complete schedule and resolved times but no
 		// personal information needs to be persisted to check it later.

@@ -15,6 +15,12 @@
     },
     "meetingtimes_calendar": {
       "description": "Return private iCalendar text for one future match only when requested. Pass the same participants, duration, chosen start and its preview plus a short event title. Nothing is sent, booked or added to a calendar. Keep all personal availability data private."
+    },
+    "meetingtimes_series": {
+      "description": "Check two to twelve calls at the same organizer clock time every one to four weeks. Report local time changes, skipped or repeated times and conflicts in the user's language. Suggest a nearby time only within the requested flexibility. Never treat an alternative as accepted."
+    },
+    "meetingtimes_series_calendar": {
+      "description": "Prepare private iCalendar text only for explicitly chosen future starts from a reviewed meeting series. Supply the original schedules, recurrence, preview, title and selected starts, at most one per organizer date. Confirm any replacement or repeated local time by offset. Nothing is booked or sent."
     }
   }
 }

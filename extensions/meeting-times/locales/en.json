@@ -4,5 +4,7 @@
   "window": "Check each local start, end, weekday and day off. Use 00:00–24:00 for a full day.",
   "instant": "Use full timestamps with an explicit UTC offset and whole minutes. The end must follow the start.",
   "selection": "Check the time again and select a future match with its preview and an event title.",
-  "scope": "The meeting time could not be checked. Try again."
+  "scope": "The meeting time could not be checked. Try again.",
+  "series": "Check the organizer date and time, 2–12 occurrences, a 1–4 week interval and up to 180 minutes of flexibility in 15-minute steps.",
+  "series_selection": "Review the series again. Add a title and choose one future option per included date, with the exact time and offset."
 }

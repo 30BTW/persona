@@ -217,6 +217,12 @@
   those minutes. Compare the indexed result with a minute-by-minute day
   and check a repeated hour on both sides of an offset transition.
 
+- A weekly call can shift twice for a participant while its organizer
+  still sees the same time (#45234). Advance civil dates and resolve
+  each one separately. A repeated local minute can have two valid UTC
+  starts for the same date. Validate the full set of chosen instants
+  before writing any events and reject two choices for one date.
+
 - A trip plan just outside a search date can still consume transfer time (#45124).
   Apply the connection allowance on the timeline before clipping to local hours.
   Merge nested bookings before measuring gaps and preserve both offsets when a

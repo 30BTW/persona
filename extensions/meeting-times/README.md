@@ -106,9 +106,92 @@ text for one private event. Save the decoded `icalendar` string as a UTF-8
 times. Participant labels, time zones, availability and conflicts stay out
 of it. No attendees, alarms or invitation requests are created.
 
+## Plan a weekly or less frequent call
+
+Ask Assistant “What happens to our 15:00 Paris call over the next five
+Mondays in New York? If a date doesn't work, look up to half an hour on
+either side.” For example, `meetingtimes_series` accepts
+
+```json
+{
+  "participants": [
+    {"zone": "Europe/Paris"},
+    {
+      "zone": "America/New_York",
+      "busy": [
+        {"start": "2028-03-06T14:00:00Z", "end": "2028-03-06T14:15:00Z"}
+      ]
+    }
+  ],
+  "from": "2028-03-06",
+  "at": "15:00",
+  "count": 5,
+  "interval_weeks": 1,
+  "duration_minutes": 30,
+  "flex_minutes": 30
+}
+```
+
+The organizer is the first participant. Their local calendar date and
+clock time anchor the series. Check 2–12 dates spaced 1–4 weeks apart.
+Omit `interval_weeks` for weekly, `duration_minutes` for 30 minutes or
+`flex_minutes` to check only the original time. Use the same schedules,
+hours and date exceptions as in an individual search.
+
+On these dates, 15:00 in Paris corresponds to 09:00, 10:00, 10:00,
+09:00 and 09:00 in New York. The first date conflicts with the supplied
+commitment. The planner suggests 15:15 in Paris for just that call.
+The remaining dates stay at 15:00.
+
+- `exact_dates` counts dates with at least one selectable requested
+  instant. `alternative_dates` counts dates with a proposal to move the
+  meeting. `unresolved_dates` counts all other dates, including past ones.
+  The three counts add up to `count`.
+- Each `requested` list has one entry for an ordinary time, none for a
+  skipped minute (`gap`) and two for a repeated minute (`repeated`).
+  Keep the UTC offset when deciding between the two. A meeting already
+  underway cannot be selected. Conflicts name the participant number,
+  reason and first affected minute.
+- A nonzero `local_shift_minutes` describes the change in a person's
+  local start relative to the last unambiguous requested date shown
+  in `compared_to`. Positive means later. This comparison ignores any
+  proposed moves. Local dates and offsets are included for every start
+  and end, including meetings crossing midnight.
+- If the original time is unavailable, allow up to 180 minutes of
+  flexibility in 15-minute increments. The planner considers that same
+  local date only. The closest start on the organizer's clock wins,
+  then the usual margin ranking. `move_minutes` shows the proposed
+  change. The planner never moves past meetings forward.
+
+### Export only chosen dates
+
+Review the options with the participants first. For example, to take
+the first alternative and the fourth regular date, send the same request
+to `meetingtimes_series_calendar` with three more properties
+
+```json
+{
+  "title": "Planning",
+  "preview": "<preview from the series>",
+  "starts": ["2028-03-06T14:15:00Z", "2028-03-27T13:00:00Z"]
+}
+```
+
+Use exact `selectable` starts, at most one per organizer date. The tool
+rechecks the full series. A changed schedule, expired choice, duplicate
+or unrecognized instant rejects the whole selection. Review a fresh
+preview if a date has passed. The original request need not spell out
+default values that were previously omitted.
+
+`exported_starts` lists the included instants in order. The private
+iCalendar text contains one independent event per selected date. It
+does not generate additional occurrences, send invitations or keep later
+edits in sync. The file excludes the schedules and participant labels.
+Review the event title before sharing the file.
+
 ## Integration
 
-This standalone package uses three read-only Assistant tools and starts on
+This standalone package uses five read-only Assistant tools and starts on
 demand. It requires no settings, account, network access or storage. Weekly
 Review's own appointment flow remains independent. Install Meeting Times from
 the Persona extension marketplace when available.
