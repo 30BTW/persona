@@ -7,7 +7,9 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 // UploadOwner is the destination of one recording PUT. The values are untyped constants so this application seam does
@@ -131,6 +133,9 @@ func (p *Ports) ClassifyUpload(ctx context.Context, id string, body []byte) (int
 		return 0, uploadClassificationError(http.StatusServiceUnavailable, "recording_ownership_unavailable")
 	}
 	deleted, err := authority.RecordingUploadDeleted(ctx, string(canonical))
+	if errors.Is(err, kbwire.ErrKBOff) {
+		return 0, uploadClassificationError(http.StatusServiceUnavailable, assistantwire.CodeKBDisabled)
+	}
 	if err != nil {
 		return 0, uploadClassificationError(http.StatusServiceUnavailable, "recording_ownership_unavailable")
 	}

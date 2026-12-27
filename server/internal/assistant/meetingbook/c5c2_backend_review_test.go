@@ -36,6 +36,7 @@ func (f *c5c2ReviewFake) Setting(context.Context, string, any) (bool, error) {
 	return false, nil
 }
 
+func (f *c5c2ReviewFake) WebBase(context.Context) string               { return "" }
 func (f *c5c2ReviewFake) MainSession(context.Context) (string, string) { return f.machine, f.main }
 func (f *c5c2ReviewFake) SameMachine(a, b string) bool                 { return a == b }
 

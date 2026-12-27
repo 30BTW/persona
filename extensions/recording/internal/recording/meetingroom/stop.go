@@ -59,7 +59,8 @@ func (b *endBook) forID(id string) *endSideEffects {
 //     grace window;
 //  3. otherwise perform the hub end now: close the document at hubEnd, then
 //     return "ended";
-//  4. drop the real room/guest conversation and coalesce the stop event;
+//  4. forget what this process keeps of the room and coalesce the stop event: the room itself
+//     still takes the meeting's last batch, and its look ends it;
 //  5. trigger the post-meeting minutes (silent) and title sweep.
 //
 // The docwriter stays open until the recorder flushes or hubEnd runs, so an
@@ -144,9 +145,9 @@ type stopOptions struct {
 type StopOptions = stopOptions
 
 // EndMeeting performs the authoritative hub-end sequence: it closes the
-// document only now (after the recorder stopped or the grace expired), forgets
-// the real room conversation, reconciles the turn mark, emits the event and
-// arms minutes/title work. It is safe to call directly from the stop-grace
+// document only now (after the recorder stopped or the grace expired), emits
+// the event and arms minutes/title work. The room stays the host's: it is given the meeting's last batch and ended by
+// its look, and the owner's messages to it are refused as a meeting's that ended. It is safe to call directly from the stop-grace
 // timer and is idempotent when the document was already closed.
 func (s *Service) EndMeeting(ctx context.Context, id string, opts StopOptions) (stopOutcome, error) {
 	if s.docs == nil {
@@ -188,9 +189,8 @@ func (s *Service) EndMeeting(ctx context.Context, id string, opts StopOptions) (
 	defer side.mu.Unlock()
 
 	if !side.cleaned {
-		if err := s.dropRoomLocal(ctx, id); err != nil {
-			return stopOutcome{}, err
-		}
+		s.forgetRoom(id, s.roomSessionFor(id))
+		s.rooms.Wake(id)
 		side.cleaned = true
 	}
 	if changed && !side.event {
@@ -263,21 +263,6 @@ func titleWorkUntouched(st *docwriter.TerminalState) bool {
 	}
 	return st.Title == "" && st.Renamed == "" && st.AITitle == "" &&
 		st.AITitleFrom == "" && st.LiveTitles == 0 && st.LiveTitleAt.IsZero()
-}
-
-func (s *Service) dropRoomLocal(ctx context.Context, id string) error {
-	session := s.roomSessionFor(id)
-	if s.sessions != nil {
-		if err := s.sessions.GuestDrop(ctx, session); err != nil {
-			// GuestDrop is idempotent server-side; a missing mapping is fine.
-			// The real client classifies not-found; keep going so cleanup is
-			// not blocked.
-			_ = err
-		}
-	}
-	s.forgetRoom(id, session)
-	s.rooms.Wake(id)
-	return nil
 }
 
 func (s *Service) markRoomEnding(id, machine, session string, at time.Time) {

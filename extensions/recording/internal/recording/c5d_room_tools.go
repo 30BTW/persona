@@ -3,11 +3,17 @@ package recordingext
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/docwriter"
 	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/livealgo"
+	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/materialalgo"
+	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/meetingroom"
 	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/sessionport"
 )
 
@@ -178,7 +184,17 @@ func (a *runtimeApp) c5dPhotoNote(ctx context.Context, id string, args json.RawM
 	if !ok {
 		return c5dRoomFailure("this meeting's photos are not available now")
 	}
-	if err := noter.PhotoNote(ctx, id, n, *in.Text); err != nil {
+	text := strings.TrimSpace(*in.Text)
+	if text == "" {
+		return c5dRoomFailure("text is empty: say what in the photo matters for the meeting")
+	}
+	if c := utf8.RuneCountInString(text); c > materialalgo.MaxPhotoNote {
+		return c5dRoomFailure(fmt.Sprintf("text is %d characters, over the %d a note may have: make it shorter", c, materialalgo.MaxPhotoNote))
+	}
+	switch err := noter.PhotoNote(ctx, id, n, text); {
+	case errors.Is(err, docwriter.ErrPhotoNotFound):
+		return c5dRoomFailure(fmt.Sprintf("there is no photo %d in this meeting, or it was withdrawn: do not describe or use it", n))
+	case err != nil:
 		return c5dRoomFailure("this meeting's photos are not available now")
 	}
 	return c5dRoomToolResult{Text: "Noted. Write nothing in reply."}
@@ -200,16 +216,17 @@ func (a *runtimeApp) c5dTopicsSet(ctx context.Context, id string, args json.RawM
 	if !ok {
 		return c5dRoomFailure("this meeting's topics are not available now")
 	}
-	_, err = updater.UpdateLive(ctx, id, func(live *docwriter.Live) (bool, error) {
+	stored, err := updater.UpdateLive(ctx, id, func(live *docwriter.Live) (bool, error) {
+		next := make([]docwriter.LiveTopic, 0, len(clean))
+		for _, topic := range clean {
+			next = append(next, docwriter.LiveTopic{Title: topic.Title, State: string(topic.State), At: topic.At, Note: topic.Note})
+		}
 		rawBefore, _ := json.Marshal(live.Topics)
-		rawAfter, _ := json.Marshal(clean)
+		rawAfter, _ := json.Marshal(next)
 		if string(rawBefore) == string(rawAfter) {
 			return false, nil
 		}
-		live.Topics = make([]docwriter.LiveTopic, 0, len(clean))
-		for _, topic := range clean {
-			live.Topics = append(live.Topics, docwriter.LiveTopic{Title: topic.Title, State: string(topic.State), At: topic.At, Note: topic.Note})
-		}
+		live.Topics = next
 		live.TopicsAt = time.Now().UTC()
 		live.TopicsRev++
 		changed = true
@@ -219,6 +236,7 @@ func (a *runtimeApp) c5dTopicsSet(ctx context.Context, id string, args json.RawM
 		return c5dRoomFailure("this meeting's topics are not available now")
 	}
 	if changed {
+		a.publishLiveEvent(id, []string{meetingroom.PartTopics}, map[string]int64{meetingroom.PartTopics: stored.TopicsRev})
 		return c5dRoomToolResult{Text: "Topics saved."}
 	}
 	return c5dRoomToolResult{Text: "The topics are as they were: nothing changed."}
@@ -251,7 +269,7 @@ func (a *runtimeApp) c5dHighlightsSet(ctx context.Context, id string, args json.
 	if err != nil {
 		return c5dRoomFailure("this meeting's highlights are not available now")
 	}
-	resolved, err := livealgo.HighlightsResolved(clean, c5dLiveSegments(live), a.c5dStartedAt(ctx, id), a.zone)
+	resolved, err := livealgo.HighlightsResolved(clean, c5dLiveSegments(live), a.c5dStartedAt(ctx, id), a.zoneOr())
 	if err != nil {
 		return c5dRoomFailure(err.Error())
 	}
@@ -260,7 +278,7 @@ func (a *runtimeApp) c5dHighlightsSet(ctx context.Context, id string, args json.
 	if !ok {
 		return c5dRoomFailure("this meeting's highlights are not available now")
 	}
-	_, err = updater.UpdateLive(ctx, id, func(current *docwriter.Live) (bool, error) {
+	stored, err := updater.UpdateLive(ctx, id, func(current *docwriter.Live) (bool, error) {
 		before, _ := json.Marshal(current.Highlights)
 		after := make([]docwriter.LiveHighlight, 0, len(resolved))
 		for _, h := range resolved {
@@ -280,6 +298,7 @@ func (a *runtimeApp) c5dHighlightsSet(ctx context.Context, id string, args json.
 		return c5dRoomFailure("this meeting's highlights are not available now")
 	}
 	if changed {
+		a.publishLiveEvent(id, []string{meetingroom.PartHighlights}, map[string]int64{meetingroom.PartHighlights: stored.HighlightsRev})
 		return c5dRoomToolResult{Text: "Highlights saved."}
 	}
 	return c5dRoomToolResult{Text: "The highlights are as they were: nothing changed."}

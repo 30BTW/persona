@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -63,8 +64,9 @@ func EnsureRecordingSourceTodo(ctx context.Context, store SettingsReader, source
 		planned.DueDate = due
 	}
 	planned = CreationDefaults(ctx, st, planned, false)
+	recording, _, _ := strings.Cut(wireIn.SourceKey, ":")
 	claimed, made, err := st.CreateSourceTodoWithOptions(ctx, "recording", RecordingTodoSource, wireIn.SourceKey, planned,
-		db.CreateSourceTodoOptions{PriorTodoID: priorTodoID})
+		db.CreateSourceTodoOptions{PriorTodoID: priorTodoID, PriorKeyPrefix: recording + ":"})
 	if errors.Is(err, db.ErrTodoNotFound) {
 		return claimed, false, true, nil
 	}

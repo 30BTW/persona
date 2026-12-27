@@ -542,8 +542,8 @@ func (b *sessionBridge) handleC5c2SourceTodoEnsure(w http.ResponseWriter, r *htt
 	if req.PriorTodoID != "" {
 		req.PriorTodoID = strings.TrimSpace(req.PriorTodoID)
 		if !c5c2Bounded(req.PriorTodoID, c5c2RefMost) ||
-			(!strings.HasPrefix(req.PriorTodoID, "todo_mtg_") && !strings.HasPrefix(req.PriorTodoID, "todo_day_")) {
-			writeDomainBridgeError(w, http.StatusBadRequest, "invalid_prior_todo", "prior_todo_id must be a legacy todo_mtg_ or todo_day_ id")
+			(!strings.HasPrefix(req.PriorTodoID, "todo_mtg_") && !strings.HasPrefix(req.PriorTodoID, "todo_day_") && !meetingbook.HubTodoID(req.PriorTodoID)) {
+			writeDomainBridgeError(w, http.StatusBadRequest, "invalid_prior_todo", "prior_todo_id must be the to-do an action of this recording became")
 			return
 		}
 	}

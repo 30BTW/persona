@@ -226,7 +226,7 @@ func TestFeedMeetingNamePrecedenceAndCap(t *testing.T) {
 	}
 }
 
-func TestBindAndDropUsesRealRoomSession(t *testing.T) {
+func TestAStopLeavesTheRoomToTheHost(t *testing.T) {
 	sessions := newFakeSessions()
 	docs := &fakeDocs{}
 	s := New(WithSessions(sessions), WithDocs(docs))
@@ -252,8 +252,8 @@ func TestBindAndDropUsesRealRoomSession(t *testing.T) {
 	if out.State != StopEnded {
 		t.Fatalf("stop = %+v", out)
 	}
-	if len(sessions.dropped) != 1 || sessions.dropped[0] != "room-actual" {
-		t.Fatalf("dropped = %v, want room-actual", sessions.dropped)
+	if len(sessions.dropped) != 0 { // it still takes the meeting's last batch
+		t.Fatalf("the host was asked to forget %v", sessions.dropped)
 	}
 	if r := s.rooms.bindings.Get("rec-1"); r != nil {
 		t.Fatalf("binding remained after stop: %+v", r)

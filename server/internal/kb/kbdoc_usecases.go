@@ -51,6 +51,10 @@ func kbdocConflict(field, msg string) error {
 func kbdocUnavailable(msg string) error {
 	return &kbdoc.Error{Code: kbdoc.CodeUnavailable, Message: msg}
 }
+
+// errKBDocReadOnly is ErrReadOnly with the store port's code.
+var errKBDocReadOnly = fmt.Errorf("%w: %w", ErrReadOnly, kbdocUnavailable("knowledge base is read-only"))
+
 func kbdocStoreError(err error) error {
 	return &kbdoc.Error{Code: kbdoc.CodeUnavailable, Message: err.Error()}
 }
@@ -154,7 +158,7 @@ func (k *KBDoc) commitDomain(ctx context.Context, in commitInput) (receipt kbdoc
 	}
 	st := k.e.Store
 	if st.ReadOnly() {
-		return kbdoc.CommitReceipt{}, kbdocUnavailable("knowledge base is read-only")
+		return kbdoc.CommitReceipt{}, errKBDocReadOnly
 	}
 
 	now := k.e.now()
@@ -604,7 +608,7 @@ func (k *KBDoc) deleteDomainPart(rid, name string) (bool, error) {
 func mapKBDocCommitError(err error) error {
 	switch {
 	case errors.Is(err, ErrReadOnly):
-		return kbdocUnavailable("knowledge base is read-only")
+		return errKBDocReadOnly
 	case errors.Is(err, ErrRecordingDeleted):
 		return kbdocLegacyFailure(ErrRecordingDeleted)
 	default:
@@ -638,6 +642,9 @@ func (k *KBDoc) UpdateBook(ctx context.Context, id kbdoc.DomainID, p kbdoc.BookP
 	// directly while already holding it).
 	st.recMu.Lock()
 	newRev, parts, err := k.applyBookPatch(rid, r.StartedAt, p)
+	if err == nil && p.Book == kbdoc.BookPhotos {
+		err = st.dropDeletedPhotos(rid) // after the book: a delete tried again finishes what a failure left
+	}
 	st.recMu.Unlock()
 	if err != nil {
 		return 0, err
@@ -697,7 +704,7 @@ func (k *KBDoc) applyPhotosBook(rid string, start time.Time, p kbdoc.BookPatch) 
 	b.Rev = p.Revision + 1
 	if err := st.putPhotosLocked(rid, &b, start, st.Zone()); err != nil {
 		if errors.Is(err, ErrReadOnly) {
-			return 0, kbdocUnavailable("knowledge base is read-only")
+			return 0, errKBDocReadOnly
 		}
 		return 0, kbdocStoreError(err)
 	}
@@ -729,7 +736,7 @@ func (k *KBDoc) applyArtifactsBook(rid string, start time.Time, p kbdoc.BookPatc
 	b.Rev = p.Revision + 1
 	if err := st.putArtifactsLocked(rid, &b, start, st.Zone()); err != nil {
 		if errors.Is(err, ErrReadOnly) {
-			return 0, kbdocUnavailable("knowledge base is read-only")
+			return 0, errKBDocReadOnly
 		}
 		return 0, kbdocStoreError(err)
 	}

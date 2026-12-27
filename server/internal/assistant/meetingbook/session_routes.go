@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
@@ -240,6 +242,15 @@ func writeRecordingKBDocError(w http.ResponseWriter, err error) {
 		writeDomainBridgeError(w, http.StatusGone, "recording_deleted", "recording was deleted")
 		return
 	}
+	// What the owner set, not a failure that passes: the phone stops sending and says so.
+	if errors.Is(err, kb.ErrReadOnly) {
+		writeDomainBridgeError(w, http.StatusForbidden, assistantwire.CodeKBReadOnly, "knowledge base is read-only")
+		return
+	}
+	if errors.Is(err, kbwire.ErrKBOff) {
+		writeDomainBridgeError(w, http.StatusServiceUnavailable, assistantwire.CodeKBDisabled, "knowledge base is off")
+		return
+	}
 	code := kbdoc.ErrorCodeOf(err)
 	status := http.StatusServiceUnavailable
 	message := "knowledge base is unavailable"
@@ -255,7 +266,6 @@ func writeRecordingKBDocError(w http.ResponseWriter, err error) {
 		message = "recording document revision or idempotency key conflicts"
 	case kbdoc.CodeUnavailable:
 		status = http.StatusServiceUnavailable
-		message = "knowledge base is read-only or unavailable"
 	default:
 		code = kbdoc.CodeUnavailable
 	}
@@ -460,7 +470,7 @@ func (b *sessionRouteHost) handleRecordingAuxWrite(w http.ResponseWriter, r *htt
 		return
 	}
 	if core.ReadOnly() {
-		writeRecordingKBDocError(w, &kbdoc.Error{Code: kbdoc.CodeUnavailable, Message: "knowledge base is read-only"})
+		writeRecordingKBDocError(w, kb.ErrReadOnly)
 		return
 	}
 	if err := recordingAuxExists(core, id); err != nil {

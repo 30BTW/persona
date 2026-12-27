@@ -210,3 +210,24 @@ func RoomArtifacts(b ArtifactBook, cited map[int]bool, window time.Duration) []R
 	}
 	return out
 }
+
+// ApplyArtifactForwarded records that version of artifact n went into the meeting's room at now; whether the book
+// changed. Its newest version is no longer queued then, and the coalescing of its updates counts from now. Ported from
+// writers.ArtifactForwarded.
+func ApplyArtifactForwarded(b *ArtifactBook, n, version int, now time.Time) bool {
+	for i := range b.Artifacts {
+		a := &b.Artifacts[i]
+		if a.N != n {
+			continue
+		}
+		if version <= a.RoomSentVersion {
+			return false
+		}
+		a.RoomSentVersion = version
+		if version >= max(a.Version, 1) {
+			a.RoomQueued, a.RoomNotBefore, a.LastRoomQueuedAt = false, time.Time{}, now.UTC()
+		}
+		return true
+	}
+	return false
+}

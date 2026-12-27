@@ -87,6 +87,7 @@ type config struct {
 	eventSink       LiveEventSink
 	hubSegments     HubSegmentsLoader
 	liveHints       LiveHints
+	speechChanged   func(id string)
 	openCaptures    func(ctx context.Context) ([]string, error)
 	stopped         func(ctx context.Context, id string) bool
 	maxRequestBytes int64
@@ -161,6 +162,12 @@ func WithHubSegments(loader HubSegmentsLoader) Option {
 // WithLiveHints supplies the language and spellings a live job starts with.
 func WithLiveHints(hints LiveHints) Option {
 	return func(c *config) { c.liveHints = hints }
+}
+
+// WithSpeechChanged is told of a recording whose bot can speak in the meeting from now on, or cannot, or for another
+// reason.
+func WithSpeechChanged(changed func(id string)) Option {
+	return func(c *config) { c.speechChanged = changed }
 }
 
 // WithOpenCaptures supplies the ids of the recordings a bot had open when the

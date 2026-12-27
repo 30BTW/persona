@@ -869,6 +869,9 @@ func (a *recordingAPI) buildLiveResponse(ctx context.Context, id string, lc *doc
 			out.PrivateAskEnabled = &paEnabled
 			out.PrivateAskMode = privateAskModeFromPolicy(snap)
 		}
+		if a.app.capture != nil {
+			out.CanSpeak, out.SpeakUnavailable, _ = a.app.capture.Speech(id)
+		}
 		if lc.Transcription != nil && lc.Transcription.Mode == "hub" && a.app.capture != nil {
 			if in := a.app.capture.Interim(id); in != nil && time.Since(in.At) <= 10*time.Second && lc.RoleAt(in.Start, info.Attendance) != "off" {
 				out.Interim = &interimView{Start: in.Start, Text: in.Text}

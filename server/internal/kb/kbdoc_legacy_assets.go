@@ -146,7 +146,7 @@ func readLegacyMediaLocked(st *Store, rid, kind string, n int) (mime string, dat
 		raw, err := os.ReadFile(st.path(KindRecording, rid, photosDir, p.FileName()))
 		if os.IsNotExist(err) {
 			if p.ID != "" {
-				amime, adata, found, aerr := readKBDocAssetLocked(st, rid, "dw-photo-"+string(p.ID))
+				amime, adata, found, aerr := readKBDocAssetLocked(st, rid, photoKBDocAssetID(string(p.ID)))
 				if aerr != nil {
 					return "", nil, 0, aerr
 				}

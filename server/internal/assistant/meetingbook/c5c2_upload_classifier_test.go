@@ -3,13 +3,18 @@ package meetingbook
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 type uploadSpaceFake struct {
 	space    map[string]bool
 	deleted  map[string]bool
 	spaceErr error
+
+	deletedErr error
 }
 
 func (f *uploadSpaceFake) SpaceRecordingForUpload(_ context.Context, id string) (bool, error) {
@@ -17,7 +22,7 @@ func (f *uploadSpaceFake) SpaceRecordingForUpload(_ context.Context, id string) 
 }
 
 func (f *uploadSpaceFake) RecordingUploadDeleted(_ context.Context, id string) (bool, error) {
-	return f.deleted[id], nil
+	return f.deleted[id], f.deletedErr
 }
 
 func TestClassifyRecordingUploadOwnershipAndLegacyFields(t *testing.T) {
@@ -68,6 +73,12 @@ func TestClassifyRecordingUploadOwnershipAndLegacyFields(t *testing.T) {
 	if _, err := withoutAuthority.ClassifyUpload(context.Background(), fresh, []byte(`{}`)); err == nil {
 		t.Fatal("missing ownership authority must fail closed")
 	}
+	fake.deletedErr = kbwire.ErrKBOff // the owner's setting, not a failure the phone tries again after
+	_, err := p.ClassifyUpload(context.Background(), fresh, []byte(`{}`))
+	if status, code, _ := UploadClassificationStatus(err); status != http.StatusServiceUnavailable || code != "kb_disabled" {
+		t.Fatalf("a knowledge base that is off: %d %q", status, code)
+	}
+	fake.deletedErr = nil
 	fake.spaceErr = errors.New("database unavailable")
 	if _, err := p.ClassifyUpload(context.Background(), fresh, []byte(`{}`)); err == nil {
 		t.Fatal("space read failure must not become a KB upload")

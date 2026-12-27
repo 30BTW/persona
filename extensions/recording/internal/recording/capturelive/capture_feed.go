@@ -37,6 +37,7 @@ type feedConn struct {
 	// lineNext is the live log position after the last one this feed knows: the
 	// ready frame's next, or a line it was sent. End flushes only what follows.
 	lineNext int
+	speech   feedSpeech
 }
 
 // handleFeed implements GET /capture/recordings/{id}/feed.
@@ -84,6 +85,7 @@ func (s *Service) handleFeed(w http.ResponseWriter, r *http.Request, id string) 
 		delete(s.feeds, f)
 		s.feedMu.Unlock()
 		s.SpeakerGone(id, f)
+		f.saySpeech(func(sp *feedSpeech) { *sp = feedSpeech{} })
 	}()
 	// Asked once EndFeeds knows this feed: a stop stored before is seen here, and a later one tells the feed itself.
 	if s.stopped != nil && s.stopped(ctx, id) {
@@ -191,11 +193,13 @@ func (f *feedConn) handleFrame(frame feedFrame) bool {
 		}
 		return true
 	case "speak_unavailable":
+		f.saySpeech(func(sp *feedSpeech) { sp.why = frame.Reason })
 		if frame.Reason == speakRealtimeRefused {
 			f.s.fallBackNow(f.id)
 		}
 		return true
 	case "can_speak":
+		f.saySpeech(func(sp *feedSpeech) { sp.can = frame.On != nil && *frame.On })
 		return true
 	case "end":
 		return f.handleEnd(frame)

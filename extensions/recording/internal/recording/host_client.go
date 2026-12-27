@@ -210,6 +210,10 @@ func newRuntimeApp(hub *ext.Hub, token string) (*runtimeApp, error) {
 		capturelive.WithCaptionAskHandler(app.captionAsk),
 		capturelive.WithLiveEventSink(app.captureEvent),
 		capturelive.WithLiveHints(app.liveHints),
+		capturelive.WithSpeechChanged(func(id string) {
+			app.publishLiveEvent(id, []string{meetingroom.PartRoom}, nil)
+			app.kickRoom(id) // the room is told why its answers are not said aloud, or that they are again
+		}),
 		capturelive.WithOpenCaptures(app.openCaptures),
 		capturelive.WithStopped(func(ctx context.Context, id string) bool {
 			st, err := app.recordingState(ctx, id)

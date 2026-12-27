@@ -190,6 +190,26 @@ func (s *Service) handleAttendance(w http.ResponseWriter, r *http.Request, id st
 	writeJSON(w, http.StatusOK, okResponse{OK: true})
 }
 
+// TellAttendance tells the meeting bot in recording id the role chosen elsewhere: its uploads say its own from then on.
+func (s *Service) TellAttendance(id, attendance string) {
+	s.recMu.Lock()
+	if st := s.recs[id]; st != nil {
+		st.attendance = attendance
+	}
+	s.recMu.Unlock()
+	s.feedMu.Lock()
+	var feeds []*feedConn
+	for f := range s.feeds {
+		if f.id == id {
+			feeds = append(feeds, f)
+		}
+	}
+	s.feedMu.Unlock()
+	for _, f := range feeds {
+		_ = f.writeJSONFrame(feedEvent{Type: "attendance", Attendance: attendance})
+	}
+}
+
 // handlePageToken implements PUT .../page-token.
 func (s *Service) handlePageToken(w http.ResponseWriter, r *http.Request, id string) {
 	if r.Method != http.MethodPut {

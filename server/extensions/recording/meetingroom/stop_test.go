@@ -57,8 +57,8 @@ func TestStopFrameDeliveredThenEndMeeting(t *testing.T) {
 	if summaries.calls != 1 || titles.calls != 1 {
 		t.Fatalf("triggers minutes=%d titles=%d", summaries.calls, titles.calls)
 	}
-	if len(sessions.dropped) != 1 || sessions.dropped[0] != "room-s" {
-		t.Fatalf("guest drops = %v, want the real room session room-s", sessions.dropped)
+	if len(sessions.dropped) != 0 {
+		t.Fatalf("the host was asked to forget the room before its last batch: %v", sessions.dropped)
 	}
 }
 
@@ -76,8 +76,8 @@ func TestStopAlreadyClosedIsIdempotent(t *testing.T) {
 	if docs.stopCount() != 1 {
 		t.Fatal("Stop called once")
 	}
-	if len(sessions.dropped) != 1 {
-		t.Fatal("idempotent stop still forgets the room binding")
+	if len(sessions.dropped) != 0 {
+		t.Fatal("a repeated stop had the host forget the room")
 	}
 }
 
@@ -93,8 +93,8 @@ func TestStopNoLiveFrameEndsNow(t *testing.T) {
 	if out.State != StopEnded || !out.Changed {
 		t.Fatalf("out = %+v", out)
 	}
-	if len(sessions.dropped) != 1 {
-		t.Fatal("room binding must be dropped on hub end")
+	if len(sessions.dropped) != 0 {
+		t.Fatal("the host was asked to forget the room before its last batch")
 	}
 }
 

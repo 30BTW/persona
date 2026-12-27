@@ -14,11 +14,16 @@ import (
 // instead of recreating the row.
 var ErrSourceTodoLegacyMissing = fmt.Errorf("%w: the legacy recording to-do was deleted", ErrTodoNotFound)
 
+// ErrSourceTodoPriorForeign reports a prior to-do that no key of this source with the caller's prefix ever claimed.
+var ErrSourceTodoPriorForeign = errors.New("the prior to-do was not made from this document")
+
 // CreateSourceTodoOptions extends the ordinary source claim with deterministic recording-todo migration. PriorTodoID
-// names an existing todo_mtg_/todo_day_ row; it is claimed by the new source key instead of inserting a new id. The
-// source scope, source and key are fixed by the caller and never come from a request body.
+// names an existing todo_mtg_/todo_day_ row, or the to-do an earlier key of this source that starts with PriorKeyPrefix
+// claimed (the same action of an earlier version); it is claimed by the new source key instead of inserting a new id.
+// The source scope, source and key are fixed by the caller and never come from a request body.
 type CreateSourceTodoOptions struct {
-	PriorTodoID string
+	PriorTodoID    string
+	PriorKeyPrefix string
 }
 
 // CreateSourceTodoWithOptions is CreateSourceTodo plus same-transaction legacy claiming. When PriorTodoID names a
@@ -30,7 +35,8 @@ func (d *DB) CreateSourceTodoWithOptions(ctx context.Context, scope, source, key
 		return out, false, errors.New("source scope, source and source_key are required")
 	}
 	prior := strings.TrimSpace(opts.PriorTodoID)
-	if prior != "" && !strings.HasPrefix(prior, "todo_mtg_") && !strings.HasPrefix(prior, "todo_day_") {
+	byKey := prior != "" && !strings.HasPrefix(prior, "todo_mtg_") && !strings.HasPrefix(prior, "todo_day_")
+	if byKey && opts.PriorKeyPrefix == "" {
 		return out, false, errors.New("prior to-do is not a legacy recording id")
 	}
 	var claimedPriorMissing bool
@@ -53,8 +59,19 @@ func (d *DB) CreateSourceTodoWithOptions(ctx context.Context, scope, source, key
 		}
 		claimed := tag.RowsAffected() == 1
 		claimedPriorMissing = claimed && prior != "" && legacy == nil
+		if claimed && byKey {
+			var ours bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM todo_source_keys
+                WHERE scope = $1 AND source = $2 AND todo_id = $3 AND starts_with(source_key, $4))`,
+				scope, source, prior, opts.PriorKeyPrefix).Scan(&ours); err != nil {
+				return err
+			}
+			if !ours {
+				return ErrSourceTodoPriorForeign // and the claim is rolled back
+			}
+		}
 		if claimed && prior != "" {
-			// Point the fresh claim at the legacy id (live or deleted) in the same transaction.
+			// Point the fresh claim at the prior id (live or deleted) in the same transaction.
 			if _, err := tx.Exec(ctx, `UPDATE todo_source_keys SET todo_id = $4
                 WHERE scope = $1 AND source = $2 AND source_key = $3`, scope, source, key, prior); err != nil {
 				return err

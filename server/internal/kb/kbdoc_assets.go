@@ -146,7 +146,7 @@ func (k *KBDoc) putAsset(ctx context.Context, rid string, a kbdoc.AssetPut) (kbd
 	}
 	st := k.e.Store
 	if st.ReadOnly() {
-		return kbdoc.AssetRef{}, kbdocUnavailable("knowledge base is read-only")
+		return kbdoc.AssetRef{}, errKBDocReadOnly
 	}
 	digest, err := validateAssetPutShape(a)
 	if err != nil {

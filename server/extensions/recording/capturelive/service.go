@@ -45,6 +45,8 @@ type Service struct {
 	hubRefs    HubSegmentsLoader
 	liveHints  LiveHints
 
+	speechChanged func(id string)
+
 	openCaptures func(ctx context.Context) ([]string, error)
 	stopped      func(ctx context.Context, id string) bool
 
@@ -139,6 +141,7 @@ func New(opts ...Option) (*Service, error) {
 		eventSink:       cfg.eventSink,
 		hubRefs:         cfg.hubSegments,
 		liveHints:       cfg.liveHints,
+		speechChanged:   cfg.speechChanged,
 		openCaptures:    cfg.openCaptures,
 		stopped:         cfg.stopped,
 		now:             time.Now,

@@ -20,10 +20,16 @@ func TestRoomTemplatesAreTheHosts(t *testing.T) {
 	if dir == "" {
 		t.Skip("built outside the Persona repository")
 	}
-	for _, name := range []string{"feed.md", "room_heard.md", "room_photo.md", "room_photo_withdrawn.md"} {
+	for _, name := range []string{"feed.md", "room_heard.md", "room_photo.md", "room_photo_withdrawn.md", "room_artifact.md"} {
 		want, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if name == "room_artifact.md" {
+			if roomArtifactFile != string(want) {
+				t.Errorf("%s differs from the host's", name)
+			}
+			continue
 		}
 		if got, _ := roomFiles.ReadFile(name); string(got) != string(want) {
 			t.Errorf("%s differs from the host's", name)

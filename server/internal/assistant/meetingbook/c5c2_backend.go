@@ -3,6 +3,7 @@ package meetingbook
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/pushrefuse"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -528,8 +530,14 @@ func (b *c5c2Backend) EnsureSourceTodo(ctx context.Context, req EnsureSourceTodo
 	if req.PriorTodoID != "" && !c5c2PriorTodoMatches(req) {
 		return EnsureSourceTodoResult{}, ErrSourceTodoBindingInvalid
 	}
-	key := fmt.Sprintf("%s:%d:%s", req.SourceRef, req.Revision, req.ItemKey)
-	row, created, deleted, err := a.EnsureRecordingSourceTodo(ctx, key, req.Title, req.Notes, req.DueDate, req.PriorTodoID)
+	key, notes := fmt.Sprintf("%s:%d:%s", req.SourceRef, req.Revision, req.ItemKey), req.Notes
+	if link := deeplink.Web(a.WebBase(ctx), deeplink.Recording(req.SourceRef)); link != "" {
+		notes += "\n" + link
+	}
+	row, created, deleted, err := a.EnsureRecordingSourceTodo(ctx, key, req.Title, notes, req.DueDate, req.PriorTodoID)
+	if errors.Is(err, db.ErrSourceTodoPriorForeign) {
+		return EnsureSourceTodoResult{}, ErrSourceTodoBindingInvalid
+	}
 	if err != nil {
 		return EnsureSourceTodoResult{}, err
 	}
@@ -550,16 +558,21 @@ func (b *c5c2Backend) EnsureSourceTodo(ctx context.Context, req EnsureSourceTodo
 	if created {
 		state = SourceTodoCreated
 	}
-	return EnsureSourceTodoResult{ID: row.ID, State: state, Item: &SourceTodoItem{
+	item := &SourceTodoItem{
 		ID: row.ID, Title: row.Title, Notes: row.Notes, Done: row.DoneAt != nil, DoneAt: row.DoneAt,
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
-	}}, nil
+	}
+	if row.DueDate != nil {
+		item.DueDate = row.DueDate.Format(time.DateOnly)
+	}
+	return EnsureSourceTodoResult{ID: row.ID, State: state, Item: item}, nil
 }
 
 // c5c2PriorTodoMatches permits claiming only the deterministic id derived from this exact recording, document
-// version and action; an arbitrary existing todo can never be attached to a recording source.
+// version and action, or a to-do the hub made: the store takes that one only when an action of this recording claimed it.
+// An arbitrary existing todo can never be attached to a recording source.
 func c5c2PriorTodoMatches(req EnsureSourceTodoRequest) bool {
-	return req.PriorTodoID == recordingwire.MinutesTodoID(req.SourceRef, req.Revision, req.ItemKey) ||
+	return HubTodoID(req.PriorTodoID) || req.PriorTodoID == recordingwire.MinutesTodoID(req.SourceRef, req.Revision, req.ItemKey) ||
 		req.PriorTodoID == recordingwire.DayRecapTodoID(req.SourceRef, req.Revision, req.ItemKey)
 }
 
@@ -614,19 +627,24 @@ func (b *c5c2Backend) Deliver(ctx context.Context, req DeliverRequest) (DeliverR
 					out.Results = append(out.Results, DestinationResult{Destination: destination, State: "sent"})
 				}
 			case DestinationChannels:
-				per, err := a.ChannelPushTo(ctx, "", "", req.Title, body, req.RelatedKey, func(string) bool { return false })
+				ref := req.RelatedKey
+				if req.Kind == DeliverDayRecap {
+					ref = n.ID // told again until every channel took it: a channel takes one ref once
+				}
+				per, err := a.ChannelPushTo(ctx, "", "", req.Title, body, ref, func(string) bool { return false })
 				if err != nil {
 					out.Results = append(out.Results, DestinationResult{Destination: destination, State: "unknown", Detail: err.Error()})
 					out.Unknown = true
 					continue
 				}
+				state := "sent"
 				for ch, chErr := range per {
-					if chErr != nil {
+					if chErr != nil && !pushrefuse.PushRefused(chErr) { // a channel's refusal would come again
 						out.Results = append(out.Results, DestinationResult{Destination: destination + ":" + ch, State: "unknown"})
-						out.Unknown = true
+						out.Unknown, state = true, "unknown"
 					}
 				}
-				out.Results = append(out.Results, DestinationResult{Destination: destination, State: "sent"})
+				out.Results = append(out.Results, DestinationResult{Destination: destination, State: state})
 			}
 		}
 	}
@@ -638,6 +656,8 @@ func (b *c5c2Backend) deliverPhone(ctx context.Context, a C5c2Assistant, req Del
 	n assistantwire.Notification) (assistantwire.NotifyResult, DestinationResult) {
 	res, err := a.Notify(ctx, n)
 	switch {
+	case err != nil && pushrefuse.Answered(err):
+		return res, DestinationResult{Destination: DestinationPhone, State: "refused", Detail: err.Error()}
 	case err != nil:
 		return res, DestinationResult{Destination: DestinationPhone, State: "unknown", Detail: err.Error()}
 	case res.Unknown:
@@ -648,8 +668,8 @@ func (b *c5c2Backend) deliverPhone(ctx context.Context, a C5c2Assistant, req Del
 	case res.OK && res.ReleasedForCopy():
 		a.NoteCard(ctx, c5c2CardSource(req.Kind), n, res)
 		return res, DestinationResult{Destination: DestinationPhone, State: "sent"}
-	case res.OK:
-		return res, DestinationResult{Destination: DestinationPhone, State: "sent"}
+	case res.OK: // the hub's word of an earlier try, without its release: a hold told again answers so
+		return res, DestinationResult{Destination: DestinationPhone, State: "held"}
 	default:
 		return res, DestinationResult{Destination: DestinationPhone, State: "refused", Detail: res.Reason}
 	}
@@ -694,4 +714,11 @@ func c5c2NotDelivered(err error) bool {
 		return true
 	}
 	return false
+}
+
+// HubTodoID reports the shape of an id the hub gives a to-do it makes of an action (lifecycle.EnsureRecordingSourceTodo).
+func HubTodoID(id string) bool {
+	hexed, ok := strings.CutPrefix(id, "todo_")
+	raw, err := hex.DecodeString(hexed)
+	return ok && err == nil && len(raw) == 16
 }

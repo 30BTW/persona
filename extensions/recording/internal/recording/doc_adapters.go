@@ -133,6 +133,34 @@ func (a *runtimeApp) photoImage(ctx context.Context, id string, n int) (string, 
 	return st.PhotoImage(ctx, id, n)
 }
 
+// roomArtifactDocs is the shared documents as the meeting's room is given them.
+type roomArtifactDocs interface {
+	ArtifactsForRoom(context.Context, string) ([]materialalgo.RoomArtifact, error)
+	ArtifactForwarded(ctx context.Context, id string, n, version int) error
+	ArtifactImage(context.Context, string, materialalgo.Artifact) (string, []byte, error)
+}
+
+func (a *runtimeApp) artifactsForRoom(ctx context.Context, id string) ([]materialalgo.RoomArtifact, error) {
+	if st, ok := a.docs.(roomArtifactDocs); ok {
+		return st.ArtifactsForRoom(ctx, id)
+	}
+	return nil, nil
+}
+
+func (a *runtimeApp) artifactForwarded(ctx context.Context, id string, n, version int) error {
+	if st, ok := a.docs.(roomArtifactDocs); ok {
+		return st.ArtifactForwarded(ctx, id, n, version)
+	}
+	return docwriter.ErrNotFound
+}
+
+func (a *runtimeApp) artifactImage(ctx context.Context, id string, art materialalgo.Artifact) (string, []byte, error) {
+	if st, ok := a.docs.(roomArtifactDocs); ok {
+		return st.ArtifactImage(ctx, id, art)
+	}
+	return "", nil, nil
+}
+
 // materialChanged has the minutes of recording id made again after a photo came or went or a document was shared.
 func (a *runtimeApp) materialChanged(ctx context.Context, id string) {
 	if a.summaries != nil {
@@ -220,6 +248,7 @@ func (d captureDocs) AddArtifact(ctx context.Context, id string, in docwriter.Ar
 	out, err := d.Service.AddArtifact(ctx, id, in)
 	if err == nil && out != nil && out.Material {
 		d.app.materialChanged(ctx, id)
+		d.app.kickRoom(id)
 	}
 	return out, err
 }

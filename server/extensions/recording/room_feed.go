@@ -1,6 +1,7 @@
 package recordingext
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -21,8 +22,8 @@ import (
 // roomTextMost is the longest message the host takes for a room, in bytes.
 const roomTextMost = 96_000
 
-// tellRoom gives a ready room the next thing due: a changed role, a photo's withdrawal or a photo, a batch of the
-// meeting, or a compaction, one at a time and only while it is free. A question goes before all of them. end: the
+// tellRoom gives a ready room the next thing due: a changed role, a photo's withdrawal or a photo, a shared document,
+// a batch of the meeting, or a compaction, one at a time and only while it is free. A question goes before all of them. end: the
 // meeting is over, and the batch is its last. Nothing goes while the role is off.
 func (a *runtimeApp) tellRoom(ctx context.Context, m roomMeeting, end bool) time.Time {
 	if !m.state.Attending {
@@ -41,10 +42,24 @@ func (a *runtimeApp) tellRoom(ctx context.Context, m roomMeeting, end bool) time
 	if end {
 		queued = nil
 	}
-	told := meetingroom.RoomTold(m.room.Attendance, m.room.Told, "", false)
+	shared, err := a.artifactsForRoom(ctx, m.id)
+	if err != nil {
+		return m.now.Add(roomBusyPoll)
+	}
+	var next time.Time
+	if end {
+		shared = nil
+	}
+	shared = slices.DeleteFunc(shared, func(s materialalgo.RoomArtifact) bool {
+		if !m.now.Before(s.NotBefore) {
+			return false
+		}
+		next = earliest(next, s.NotBefore) // updated soon after it was given
+		return true
+	})
+	told := a.roomTold(m)
 	due := m.live.FedAt.Add(roomBatchEvery)
 	batch := m.live.Feeding != nil || end && !m.live.EndFed
-	var next time.Time
 	if !batch && !end {
 		switch b := roomBatchOf(m.live, m.room.SessionID, false); {
 		case b.empty() && b.Upto > m.live.Fed: // only positions without words came
@@ -53,7 +68,7 @@ func (a *runtimeApp) tellRoom(ctx context.Context, m roomMeeting, end bool) time
 			}
 		case b.empty():
 		case m.now.Before(due):
-			next = due
+			next = earliest(next, due)
 		default:
 			batch = true
 		}
@@ -63,7 +78,7 @@ func (a *runtimeApp) tellRoom(ctx context.Context, m roomMeeting, end bool) time
 	if compact && m.now.Before(lean.RetryAt) {
 		compact, next = false, earliest(next, lean.RetryAt)
 	}
-	if !batch && !compact && told == m.room.Told && len(queued) == 0 && len(withdraw) == 0 && lean.CompactStartedAt.IsZero() {
+	if !batch && !compact && told == m.room.Told && len(queued) == 0 && len(withdraw) == 0 && len(shared) == 0 && lean.CompactStartedAt.IsZero() {
 		return next
 	}
 
@@ -87,7 +102,11 @@ func (a *runtimeApp) tellRoom(ctx context.Context, m roomMeeting, end bool) time
 	}
 	defer release()
 	if told != m.room.Told {
-		return a.sendRole(ctx, m, told)
+		again, holds := a.sendRole(ctx, m, told)
+		if holds {
+			return again
+		}
+		next = earliest(next, again)
 	}
 	photo, failed := a.sendRoomPhoto(ctx, m, queued, withdraw)
 	if photo {
@@ -95,6 +114,11 @@ func (a *runtimeApp) tellRoom(ctx context.Context, m roomMeeting, end bool) time
 	}
 	if failed {
 		next = earliest(next, m.now.Add(roomRetryEvery)) // the batch does not wait for a photo that cannot go
+	}
+	if again, holds := a.sendArtifact(ctx, m, shared); holds {
+		return again
+	} else if !again.IsZero() {
+		next = earliest(next, again)
 	}
 	if batch {
 		return earliest(a.sendBatch(ctx, m, end), next)
@@ -143,21 +167,43 @@ func (a *runtimeApp) sendRoom(ctx context.Context, m roomMeeting, source, msgID,
 	return roomDoubt
 }
 
-func (a *runtimeApp) sendRole(ctx context.Context, m roomMeeting, told string) time.Time {
-	text := meetingroom.RenderRoomRole(meetingroom.RoomRoleView{Title: meetingName(m.state.Meta, a.zoneOr()),
-		Role: m.room.Attendance, Changed: m.room.Told != ""})
-	got := a.sendRoom(ctx, m, sessionport.BoundSourceMeeting, meetingroom.RoleMessageID(m.id, m.room.ToldN, told), text)
-	if got != roomRefused {
-		if _, err := a.setRoom(ctx, m.id, func(r *docwriter.RoomInfo) {
-			r.ToldN = m.room.ToldN + 1
-			if got == roomGot {
-				r.Told = told
-			}
-		}); err == nil && got == roomGot {
-			return m.now.Add(roomBusyPoll)
-		}
+// roomSendTries is how often a role or a shared document that does not surely reach the room holds back what comes
+// after it.
+const roomSendTries = 3
+
+// roomTold is what the room is to know of its role now: the role, and for a participant why it cannot speak while its
+// bot says so. A bot that is away or just back says nothing, and what the room was told stands.
+func (a *runtimeApp) roomTold(m roomMeeting) string {
+	why, said := "", false
+	if a.capture != nil {
+		_, why, said = a.capture.Speech(m.id)
 	}
-	return m.now.Add(roomRetryEvery) // one in doubt is said again under a new id: hearing a role twice does no harm
+	return meetingroom.RoomTold(m.room.Attendance, m.room.Told, why, said)
+}
+
+// sendRole tells the room its role, under one id until it surely got there: the host sends an id once and says what
+// became of it. When to look again, and whether the photos and the batch wait for it.
+func (a *runtimeApp) sendRole(ctx context.Context, m roomMeeting, told string) (again time.Time, holds bool) {
+	_, why, _ := strings.Cut(told, "/")
+	text := meetingroom.RenderRoomRole(meetingroom.RoomRoleView{Title: meetingName(m.state.Meta, a.zoneOr()),
+		Role: m.room.Attendance, Why: why, Changed: m.room.Told != ""})
+	msgID := meetingroom.RoleMessageID(m.id, m.room.ToldN, told)
+	if a.sendRoom(ctx, m, sessionport.BoundSourceMeeting, msgID, text) == roomGot {
+		_, _ = a.setRoom(ctx, m.id, func(r *docwriter.RoomInfo) { r.Told, r.ToldN = told, m.room.ToldN+1 }) // unstored, the same id is not sent again
+		return m.now.Add(roomBusyPoll), true
+	}
+	return m.now.Add(roomRetryEvery), a.rooms == nil || a.rooms.SendFailed(msgID) < roomSendTries
+}
+
+// withdrawPhotos tells a free room, whose place the caller has, of a photo deleted after it went in: whether a turn of
+// it began.
+func (a *runtimeApp) withdrawPhotos(ctx context.Context, m roomMeeting) bool {
+	_, withdraw, err := a.photosForRoom(ctx, m.id)
+	if err != nil {
+		return false
+	}
+	sent, _ := a.sendRoomPhoto(ctx, m, nil, withdraw)
+	return sent
 }
 
 // sendRoomPhoto sends one withdrawal or one photo: sent, or failed when one is left that did not go.
@@ -190,6 +236,38 @@ func (a *runtimeApp) sendRoomPhoto(ctx context.Context, m roomMeeting, queued []
 		return true, failed
 	}
 	return false, failed
+}
+
+// sendArtifact gives the room one shared document or an update of one, each version under an id of its own. When to
+// look again, and whether the batch waits: not for one that failed roomSendTries times, which goes after the others.
+func (a *runtimeApp) sendArtifact(ctx context.Context, m roomMeeting, shared []materialalgo.RoomArtifact) (again time.Time, holds bool) {
+	if len(shared) == 0 {
+		return time.Time{}, false
+	}
+	msgID := func(s materialalgo.RoomArtifact) string {
+		return fmt.Sprintf("artifact-%s-%d-v%d", m.id, s.N, s.Version)
+	}
+	tries := func(s materialalgo.RoomArtifact) int {
+		if a.rooms == nil {
+			return 0
+		}
+		return max(a.rooms.SendsFailed(msgID(s)), roomSendTries-1)
+	}
+	slices.SortStableFunc(shared, func(x, y materialalgo.RoomArtifact) int { return cmp.Compare(tries(x), tries(y)) })
+	s := shared[0]
+	var images []sessionport.Image
+	if mime, data, err := a.artifactImage(ctx, m.id, s.Artifact); err == nil && len(data) > 0 {
+		images = []sessionport.Image{{Mime: mime, Data: base64.StdEncoding.EncodeToString(data)}}
+	}
+	text := meetingprompts.RenderArtifact(meetingprompts.Artifact{Lang: a.owner.get().Language, N: s.N, Kind: string(s.Kind), Source: string(s.Source),
+		At: livealgo.MeetingClock(s.At), Sharer: oneLineText(s.Sharer), Title: oneLineText(s.Title), URL: strings.TrimSpace(s.URL),
+		Content: strings.TrimSpace(s.Content), Caption: oneLineText(s.Caption), Note: oneLineText(s.Note),
+		UnreadableReason: oneLineText(s.UnreadableReason), Updated: s.Updated})
+	if a.sendRoom(ctx, m, sessionport.BoundSourceMeeting, msgID(s), text, images...) == roomGot {
+		_ = a.artifactForwarded(ctx, m.id, s.N, s.Version) // unstored, the same id is not sent again
+		return m.now.Add(roomBusyPoll), true
+	}
+	return m.now.Add(roomRetryEvery), a.rooms == nil || a.rooms.SendFailed(msgID(s)) < roomSendTries
 }
 
 // roomBatch is what the room has not been given.

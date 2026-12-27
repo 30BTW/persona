@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
 	"github.com/nwverse/persona/server/extensions/recording/docwriter"
+	"github.com/nwverse/persona/server/extensions/recording/livealgo"
 	"github.com/nwverse/persona/server/extensions/recording/sessionport"
 )
 
@@ -31,6 +33,7 @@ type roomHost struct {
 	lose      bool                // the next answer but a status is lost after the work was done
 	probes    int                 // how often the room's status was asked for
 	outcome   string              // of the next message: "" sent, not_sent, unknown (it went), lost (unknown, it did not)
+	blocked   string              // messages whose id starts so do not go
 	rooms     map[string]roomMade // by recording
 	ids       map[string]string   // what became of each message id
 	busy      bool
@@ -70,6 +73,17 @@ func (h *roomHost) serve(w http.ResponseWriter, r *http.Request) bool {
 	if h.storeDown && (strings.HasSuffix(path, "/commit") || strings.HasSuffix(path, "/aux/write")) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": kbdoc.CodeUnavailable, "message": "down"})
+		return true
+	}
+	if path == "/session/guest/drop" { // forgotten, it takes nothing any more
+		var in struct {
+			ID string `json:"id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		maps.DeleteFunc(h.rooms, func(recording string, made roomMade) bool {
+			return in.ID == made.session || in.ID == livealgo.MeetingSessionID(recording, "room")
+		})
+		_, _ = w.Write([]byte("{}"))
 		return true
 	}
 	if !strings.HasPrefix(path, "/session/room/") && path != "/session/bound/send" {
@@ -164,6 +178,9 @@ func (h *roomHost) serve(w http.ResponseWriter, r *http.Request) bool {
 	}
 	outcome := orDefault(h.outcome, "sent")
 	h.outcome = ""
+	if h.blocked != "" && strings.HasPrefix(in.ClientMessageID, h.blocked) {
+		outcome = "not_sent"
+	}
 	switch outcome {
 	case "not_sent":
 		return answer(http.StatusOK, map[string]string{"state": "not_sent"})

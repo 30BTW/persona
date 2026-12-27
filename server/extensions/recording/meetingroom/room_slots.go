@@ -146,6 +146,12 @@ func (r *roomRegistry) PhotoSent(msgID string) {
 	delete(r.photoTries, msgID)
 }
 
+// SendFailed counts a message of msgID that did not surely reach its room, and says how often that was.
+func (s *Service) SendFailed(msgID string) int { return s.rooms.PhotoFailed(msgID) }
+
+// SendsFailed is how often a message of msgID did not surely reach its room.
+func (s *Service) SendsFailed(msgID string) int { return s.rooms.PhotoTries(msgID) }
+
 // PhotoTries returns the current failed count.
 func (r *roomRegistry) PhotoTries(msgID string) int {
 	r.mu.Lock()

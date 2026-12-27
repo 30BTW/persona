@@ -292,8 +292,8 @@ func TestSessionC5c2HappyPathsReachBackend(t *testing.T) {
 	if err := json.Unmarshal(raw, &roomOut); err != nil || roomOut.Text != "answer" || !roomOut.OwnerActionable {
 		t.Fatalf("room turn result = %s, %v", raw, err)
 	}
-	status, _ = h.bridge.c5c2Raw(t, h.token, "/session/source-todo/ensure", c5c2ValidTodo)
-	if status != http.StatusOK || fake.todoReq.DueDate != "2026-12-23" || fake.todoReq.Revision != 2 {
+	status, _ = h.bridge.c5c2Raw(t, h.token, "/session/source-todo/ensure", `{"prior_todo_id":"todo_0123456789abcdef0123456789abcdef",`+c5c2ValidTodo[1:])
+	if status != http.StatusOK || fake.todoReq.DueDate != "2026-12-23" || fake.todoReq.Revision != 2 || fake.todoReq.PriorTodoID != "todo_0123456789abcdef0123456789abcdef" {
 		t.Fatalf("todo status=%d req=%+v", status, fake.todoReq)
 	}
 	status, _ = h.bridge.c5c2Raw(t, h.token, "/session/policy-snapshot", c5c2ValidPolicy)
