@@ -191,12 +191,10 @@ func (t Task) CalendarDue(now time.Time, loc *time.Location) (first, due time.Ti
 		return time.Time{}, time.Time{}
 	}
 	next := first
-	if t.Repeat == RepeatCron || t.CatchUpMinutes > 0 || cursor.IsZero() {
-		// Times missed while the hub was down count once, as the latest of them. An opted-in daily rule may
-		// also cross more than one day; it still gets at most one run.
-		for n := nextFn(next); !n.IsZero() && !n.After(now); n = nextFn(n) {
-			next = n
-		}
+	// Coalesce occurrences missed while the hub was down to the latest one <= now so an on-time
+	// daily or cron slot is never discarded behind an earlier missed day within the lookback window.
+	for n := nextFn(next); !n.IsZero() && !n.After(now); n = nextFn(n) {
+		next = n
 	}
 	return first, next
 }

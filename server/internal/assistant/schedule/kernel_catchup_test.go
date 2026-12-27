@@ -2,10 +2,13 @@ package schedule
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedulebackoff"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"pgregory.net/rapid"
 )
 
 func catchUpPlannerChecks(busy bool) dueChecks {
@@ -214,4 +217,101 @@ func TestCatchUpWindowBoundary(t *testing.T) {
 			t.Fatalf("window=%d age=%v: within=%v want %v", tc.window, tc.age, got, tc.want)
 		}
 	}
+}
+
+func TestDailyDefaultCoalescesLatestDueAcrossOutage(t *testing.T) {
+	day1Late := time.Date(2026, 12, 14, 22, 0, 0, 0, time.UTC)
+	day2Slot := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	day3Slot := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
+
+	t.Run("on-time day 3 slot dispatches instead of being lost to missed day 2", func(t *testing.T) {
+		now := day3Slot.Add(5 * time.Minute) // 35h05m after day1Late (<= 36h lookback)
+		task := dailyCatchUpTask(0)
+		task.LastRun = day1Late
+
+		first, due := task.CalendarDue(now, time.UTC)
+		if !first.Equal(day2Slot) || !due.Equal(day3Slot) {
+			t.Fatalf("CalendarDue = (%v, %v), want (%v, %v)", first, due, day2Slot, day3Slot)
+		}
+
+		batch := planCatchUpTask(t, task, now, false)
+		if len(batch.due) != 1 || len(batch.skipped) != 0 {
+			t.Fatalf("due=%d skipped=%d, want 1 due run for day 3", len(batch.due), len(batch.skipped))
+		}
+		if !batch.due[0].due.Equal(day3Slot) {
+			t.Fatalf("dispatched due = %v, want %v", batch.due[0].due, day3Slot)
+		}
+	})
+
+	t.Run("outside catch-up records latest missed slot", func(t *testing.T) {
+		now := day3Slot.Add(time.Hour) // 36h00m after day1Late (<= 36h lookback)
+		task := dailyCatchUpTask(0)
+		task.LastRun = day1Late
+
+		first, due := task.CalendarDue(now, time.UTC)
+		if !first.Equal(day2Slot) || !due.Equal(day3Slot) {
+			t.Fatalf("CalendarDue = (%v, %v), want (%v, %v)", first, due, day2Slot, day3Slot)
+		}
+
+		batch := planCatchUpTask(t, task, now, false)
+		if len(batch.due) != 0 || len(batch.skipped) != 1 {
+			t.Fatalf("due=%d skipped=%d, want 1 missed skip", len(batch.due), len(batch.skipped))
+		}
+		if !batch.skipped[0].Due.Equal(day3Slot) {
+			t.Fatalf("skip due = %v, want latest missed %v", batch.skipped[0].Due, day3Slot)
+		}
+	})
+}
+
+func TestRapidCalendarDueCoalescesLatestSlot(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	locs := []*time.Location{time.UTC, ny}
+	rapid.Check(t, func(t *rapid.T) {
+		loc := rapid.SampledFrom(locs).Draw(t, "loc")
+		hour := rapid.IntRange(0, 23).Draw(t, "hour")
+		minute := rapid.IntRange(0, 59).Draw(t, "minute")
+		catchUp := rapid.SampledFrom([]int{0, 30, 180, 1440}).Draw(t, "catchUp")
+		// Base around DST spring-forward and ordinary dates.
+		baseDay := rapid.SampledFrom([]time.Time{
+			time.Date(2026, 3, 7, 0, 0, 0, 0, time.UTC),
+			time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
+			time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC),
+		}).Draw(t, "baseDay")
+		lastOffsetMin := rapid.IntRange(0, 48*60).Draw(t, "lastOffsetMin")
+		gapMin := rapid.OneOf(
+			rapid.IntRange(24*60, 36*60),
+			rapid.IntRange(1, 72*60),
+		).Draw(t, "gapMin")
+		lastRun := baseDay.Add(time.Duration(lastOffsetMin) * time.Minute)
+		now := lastRun.Add(time.Duration(gapMin) * time.Minute)
+
+		task := Task{
+			ID:             "rapid-daily",
+			Title:          "Daily",
+			Prompt:         "Check",
+			Repeat:         RepeatDaily,
+			Time:           fmt.Sprintf("%02d:%02d", hour, minute),
+			Enabled:        true,
+			LastRun:        lastRun,
+			CatchUpMinutes: catchUp,
+		}
+		first, due := task.CalendarDue(now, loc)
+		if first.IsZero() != due.IsZero() {
+			t.Fatalf("first=%v due=%v must both be zero or non-zero", first, due)
+		}
+		if due.IsZero() {
+			return
+		}
+		if first.After(due) || due.After(now) {
+			t.Fatalf("ordering violated: first=%v due=%v now=%v", first, due, now)
+		}
+		// There must never be another scheduled occurrence strictly after due and <= now.
+		afterDue := schedulebackoff.NextDailyRun(task.Time, task.Weekdays, due, loc)
+		if !afterDue.IsZero() && !afterDue.After(now) {
+			t.Fatalf("CalendarDue returned stale slot %v when %v is also <= now (%v)", due, afterDue, now)
+		}
+	})
 }
