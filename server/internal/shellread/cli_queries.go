@@ -227,17 +227,39 @@ func provePsArgs(args []string) bool {
 }
 
 // JqFilterWithExpr reports whether w is a safe stdin jq stage carrying an explicit
-// filter expression (never an implicit `.`), suitable as the prefix before file operands.
+// filter expression (never an implicit `.` or explicit `-` stdin operand),
+// suitable as the prefix before a single file operand.
 func JqFilterWithExpr(w []string) bool {
-	return len(w) > 0 && w[0] == "jq" && stdinJq(w[1:], true)
+	if len(w) == 0 || w[0] != "jq" {
+		return false
+	}
+	files, hasStdinDash, ok := parseJqArgs(w[1:], true)
+	return ok && len(files) == 0 && !hasStdinDash
+}
+
+// JqFiles validates jq args with an explicit read-only filter expression and
+// safe options in any position before `--`, returning any file operands
+// (treating unescaped `-` after the filter as stdin rather than a file path).
+func JqFiles(args []string) ([]string, bool) {
+	files, _, ok := parseJqArgs(args, true)
+	if !ok {
+		return nil, false
+	}
+	return files, true
 }
 
 // stdinJq permits jq as a pure query filter with safe query/formatting flags
 // (blocking --run-tests, -f/--from-file, -L/--library-path, --rawfile,
-// --slurpfile, and --argfile), zero file operands, and a validated filter
-// expression. When requireFilter is false, zero operands are permitted because
-// jq defaults to the identity `.` filter on stdin.
+// --slurpfile, and --argfile), zero file operands (unescaped `-` stdin markers
+// after the filter are allowed), and a validated filter expression. When
+// requireFilter is false, zero operands are permitted because jq defaults to
+// the identity `.` filter on stdin.
 func stdinJq(args []string, requireFilter bool) bool {
+	files, _, ok := parseJqArgs(args, requireFilter)
+	return ok && len(files) == 0
+}
+
+func parseJqArgs(args []string, requireFilter bool) (files []string, hasStdinDash bool, ok bool) {
 	// Deliberately excludes -L/--library-path, -f/--from-file, --run-tests,
 	// --rawfile, --slurpfile, --argfile.
 	const shortBool = "rceSMasjCRnb"
@@ -258,39 +280,48 @@ func stdinJq(args []string, requireFilter bool) bool {
 				continue
 			case "--indent":
 				if i+1 >= len(args) || !digits(args[i+1]) {
-					return false
+					return nil, false, false
 				}
 				i++
 				continue
 			case "--arg", "--argjson":
 				if i+2 >= len(args) || args[i+1] == "" || args[i+1] == "ENV" {
-					return false
+					return nil, false, false
 				}
 				i += 2
 				continue
 			default:
-				return false
+				return nil, false, false
 			}
 		}
 		if !afterEnd && strings.HasPrefix(a, "-") && len(a) > 1 {
 			for j := 1; j < len(a); j++ {
 				if !strings.ContainsRune(shortBool, rune(a[j])) {
-					return false
+					return nil, false, false
 				}
 			}
 			continue
 		}
 		if !filterSeen {
-			if !isSafeJqFilterExpr(a) {
-				return false
+			if a == "-" || !isSafeJqFilterExpr(a) {
+				return nil, false, false
 			}
 			filterSeen = true
 			continue
 		}
-		// Any positional argument after the filter is a file operand: rejected for Tier 0.
-		return false
+		if a == "" || strings.ContainsRune(a, 0) {
+			return nil, false, false
+		}
+		if !afterEnd && a == "-" {
+			hasStdinDash = true
+			continue
+		}
+		files = append(files, a)
 	}
-	return filterSeen || !requireFilter
+	if requireFilter && !filterSeen {
+		return nil, false, false
+	}
+	return files, hasStdinDash, true
 }
 
 func CommandLookup(w []string) bool {

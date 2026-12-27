@@ -2481,15 +2481,29 @@ func (policy scope) safeReadonlyFilterWithFiles(words []string, cwd string) bool
 		}
 		return true
 	}
+	if words[0] == "jq" {
+		if shellread.StreamFilter(words) {
+			return true
+		}
+		if policy.stdinOnly {
+			return false
+		}
+		files, ok := shellread.JqFiles(words[1:])
+		if !ok || len(files) == 0 {
+			return false
+		}
+		for _, f := range files {
+			if !policy.readPath(f, cwd, false) {
+				return false
+			}
+		}
+		return true
+	}
 	query := shellread.StreamFilter
 	if query(words) {
 		return true
 	}
 	splitQuery := query
-	if words[0] == "jq" {
-		// File-bearing jq invocations must provide an explicit filter before file operands.
-		splitQuery = shellread.JqFilterWithExpr
-	}
 	isAwk := words[0] == "awk"
 	for split := len(words) - 1; split >= 2; split-- {
 		if !splitQuery(words[:split]) {
