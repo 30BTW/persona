@@ -2,9 +2,10 @@ package dispatchmatch
 
 import (
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func cleanScopePath(dir string) string {
@@ -12,17 +13,38 @@ func cleanScopePath(dir string) string {
 	if dir == "" {
 		return ""
 	}
-	if strings.Contains(dir, "\\") && !strings.HasPrefix(dir, "/") {
-		return strings.ToLower(filepath.Clean(dir))
+	if proto.WindowsPath(dir) {
+		return proto.NodeKey(dir)
+	}
+	if strings.HasPrefix(dir, "/") {
+		return path.Clean(dir)
+	}
+	return path.Clean(strings.ReplaceAll(dir, "\\", "/"))
+}
+
+func cleanLookupPath(dir string) string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return ""
+	}
+	if proto.WindowsPath(dir) {
+		return proto.NodeClean(dir)
+	}
+	if strings.HasPrefix(dir, "/") {
+		return path.Clean(dir)
 	}
 	return path.Clean(strings.ReplaceAll(dir, "\\", "/"))
 }
 
 func isScratchDir(dir string) bool {
+	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return false
 	}
-	clean := strings.ReplaceAll(strings.TrimSpace(dir), "\\", "/")
+	clean := strings.ReplaceAll(dir, "\\", "/")
+	if proto.WindowsPath(dir) {
+		return strings.Contains(strings.ToLower(clean), "/scratch/todo_")
+	}
 	return strings.Contains(clean, "/scratch/todo_")
 }
 
@@ -60,14 +82,16 @@ func NewLocation(machine, dir string) Location { return Location{machine, dir} }
 func EffectiveScopeMatches(machine, dir, repo, project, todoProject string, scratch, sameOrigin bool, agents []Location,
 	isHost, sameMachine func(string, string) bool, cachedRepo func(string, string) string) bool {
 	taskMachine := strings.TrimSpace(machine)
+	taskLookupDir := cleanLookupPath(dir)
 	taskDir := cleanScopePath(dir)
-	taskScratch := scratch || isScratchDir(taskDir)
-	taskHost := !taskScratch && taskDir != "" && isHost(taskMachine, taskDir)
-	taskRepo := cleanScopePath(repo)
-	if taskRepo == "" && !taskScratch && taskDir != "" {
-		taskRepo = cleanScopePath(cachedRepo(taskMachine, taskDir))
+	taskScratch := scratch || isScratchDir(taskLookupDir)
+	taskHost := !taskScratch && taskLookupDir != "" && isHost(taskMachine, taskLookupDir)
+	taskRepoRaw := cleanLookupPath(repo)
+	if taskRepoRaw == "" && !taskScratch && taskLookupDir != "" {
+		taskRepoRaw = cleanLookupPath(cachedRepo(taskMachine, taskLookupDir))
 	}
-	if taskHost || taskRepo != "" && isHost(taskMachine, taskRepo) {
+	taskRepo := cleanScopePath(taskRepoRaw)
+	if taskHost || taskRepoRaw != "" && isHost(taskMachine, taskRepoRaw) {
 		taskRepo = ""
 	}
 
@@ -85,17 +109,17 @@ func EffectiveScopeMatches(machine, dir, repo, project, todoProject string, scra
 		if m != "" {
 			todoMachines = append(todoMachines, m)
 		}
-		d := cleanScopePath(a.dir)
-		if d == "" {
+		lookup := cleanLookupPath(a.dir)
+		if lookup == "" {
 			continue
 		}
-		if isScratchDir(d) {
+		if isScratchDir(lookup) {
 			todoHasScratch = true
 			continue
 		}
-		todoDirs = append(todoDirs, machineDir{machine: m, dir: d, host: isHost(m, d)})
-		if r := cleanScopePath(cachedRepo(m, d)); r != "" && !isHost(m, r) {
-			todoRepos = append(todoRepos, r)
+		todoDirs = append(todoDirs, machineDir{machine: m, dir: cleanScopePath(a.dir), host: isHost(m, lookup)})
+		if r := cleanLookupPath(cachedRepo(m, lookup)); r != "" && !isHost(m, r) {
+			todoRepos = append(todoRepos, cleanScopePath(r))
 		}
 	}
 

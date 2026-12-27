@@ -49,11 +49,28 @@ func SharedRef(a, b []string) string {
 
 // DirsOverlap: one directory is the other or inside it.
 func DirsOverlap(a, b string) bool {
-	a, b = strings.TrimRight(a, "/"), strings.TrimRight(b, "/")
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
 	if a == "" || b == "" {
 		return false
 	}
-	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+	winA, winB := proto.WindowsPath(a), proto.WindowsPath(b)
+	if winA != winB {
+		return false
+	}
+	if winA {
+		a, b = proto.NodeKey(a), proto.NodeKey(b)
+		if a == b {
+			return true
+		}
+		return strings.HasPrefix(a, strings.TrimSuffix(b, `\`)+`\`) ||
+			strings.HasPrefix(b, strings.TrimSuffix(a, `\`)+`\`)
+	}
+	a, b = path.Clean(a), path.Clean(b)
+	if a == b {
+		return true
+	}
+	return strings.HasPrefix(a, strings.TrimSuffix(b, "/")+"/") ||
+		strings.HasPrefix(b, strings.TrimSuffix(a, "/")+"/")
 }
 
 // TitleSimilarity is how alike two short titles are: the Dice coefficient of their character textfmt.Bigrams (spaces and
