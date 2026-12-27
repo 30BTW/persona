@@ -79,7 +79,7 @@ func newFakePinboard(t *testing.T) *fakePinboard {
 		case "/posts/all":
 			items := sampleBookmarks()
 			if r.URL.Query().Get("start") != "0" {
-				items = nil
+				items = bookmarkList{}
 			}
 			_ = json.NewEncoder(w).Encode(items)
 		case "/tags/get":

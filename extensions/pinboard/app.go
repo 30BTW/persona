@@ -8,12 +8,18 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 )
 
 const connectorID = "pinboard"
 const pageUI = "pinboard"
+
+const (
+	apiBaseURL    = "https://api.pinboard.in/v1"
+	maxTokenBytes = 256
+)
 
 type app struct {
 	mu       sync.RWMutex
@@ -22,29 +28,92 @@ type app struct {
 	receipts *writeStore
 	lastOK   time.Time
 	lastErr  error
+	// statusHook is a test-only synchronization point; production leaves it nil.
+	statusHook func()
 }
 
 type hubNotifier interface{ Invalidate(string) error }
 
 func newApp() *app { return &app{client: newClient("", ""), receipts: newWriteStore("")} }
 
+func toHubNotifier(hub *ext.Hub) hubNotifier {
+	// A typed-nil *ext.Hub stored in the interface would be non-nil and panic on
+	// the first Invalidate call, so normalize before crossing the interface.
+	if hub == nil {
+		return nil
+	}
+	return hub
+}
+
+func validToken(token string) error {
+	if token == "" || len(token) > maxTokenBytes || !utf8.ValidString(token) || hasUnsafeRune(token) {
+		return errors.New("the Pinboard API token must be the username:token value without whitespace or control characters")
+	}
+	return nil
+}
+
+// snapshot returns the mutable runtime dependencies under the read lock so a
+// concurrent init replacement cannot race with a call.
+func (a *app) snapshot() (*client, hubNotifier, *writeStore) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.client, a.hub, a.receipts
+}
+
+// install atomically swaps runtime state and closes the previous client's idle
+// connections so replaced or removed credentials cannot linger. A nil store
+// keeps the existing receipt history.
+func (a *app) install(next *client, hub hubNotifier, store *writeStore) {
+	a.mu.Lock()
+	old := a.client
+	a.client = next
+	a.hub = hub
+	if store != nil {
+		a.receipts = store
+	}
+	a.lastOK, a.lastErr = time.Time{}, nil
+	a.mu.Unlock()
+	if old != nil && old.http != nil {
+		old.http.CloseIdleConnections()
+	}
+}
+
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
-	if strings.TrimSpace(in.Secrets["api_token"]) == "" {
+	if a == nil || in == nil {
+		return nil, errors.New("missing initialization parameters")
+	}
+	token := strings.TrimSpace(in.Secrets["api_token"])
+	if token == "" {
+		// Empty configuration means disabled: drop the client so a removed token
+		// cannot keep serving reads or writes, and detach the hub.
+		a.install(newClient(apiBaseURL, ""), nil, nil)
 		return nil, nil
+	}
+	if err := validToken(token); err != nil {
+		a.install(newClient(apiBaseURL, ""), nil, nil)
+		return nil, err
 	}
 	store, err := openWriteStore(in.Info().DataDir)
 	if err != nil {
+		a.install(newClient(apiBaseURL, ""), nil, nil)
 		return nil, err
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.client, a.hub, a.receipts = newClient("https://api.pinboard.in/v1", in.Secrets["api_token"]), hub, store
+	a.install(newClient(apiBaseURL, token), toHubNotifier(hub), store)
 	return nil, nil
 }
 
-func (a *app) record(err error) {
+// record stores a result only for the client generation that produced it, so
+// a late write-back from a client init has since replaced is ignored. Cancellation
+// is not a backend error and must not pollute lastErr.
+func (a *app) record(c *client, err error) {
+	if a == nil || c == nil || errors.Is(err, context.Canceled) {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.client != c {
+		return
+	}
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
 	} else {
@@ -53,41 +122,60 @@ func (a *app) record(err error) {
 }
 
 func (a *app) status() map[string]any {
+	// Read the client generation and the last result in one critical section so
+	// a concurrent init cannot pair an old token with a new error or clear it.
 	a.mu.RLock()
-	defer a.mu.RUnlock()
+	c := a.client
+	lastOK, lastErr := a.lastOK, a.lastErr
+	if a.statusHook != nil {
+		a.statusHook()
+	}
+	a.mu.RUnlock()
+
+	token := ""
+	configured := false
+	if c != nil {
+		token = c.token
+		configured = c.token != ""
+	}
+
 	state := "ok"
-	if a.client.token == "" {
+	if !configured {
 		state = "not_configured"
 	}
 	out := map[string]any{"state": state, "account": "Pinboard 个人书签"}
-	if a.lastErr != nil {
-		out["error"] = clipText(a.lastErr.Error(), 200)
+	if lastErr != nil {
+		out["error"] = clipText(redactNetworkError(lastErr.Error(), token), 200)
 		switch {
-		case errors.Is(a.lastErr, errToken):
+		case errors.Is(lastErr, errToken):
 			out["state"] = "not_signed_in"
-		case errors.Is(a.lastErr, errRateLimited):
+		case errors.Is(lastErr, errRateLimited):
 			out["state"] = "rate_limited"
 		case state == "ok":
 			out["state"] = "error"
 		}
 	}
-	if !a.lastOK.IsZero() {
-		out["last_sync"] = a.lastOK
+	if !lastOK.IsZero() {
+		out["last_sync"] = lastOK
 	}
 	return out
 }
 
 func (a *app) connector(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if len(raw) > maxConnectorParamBytes {
+		return nil, &ext.Error{Code: "invalid", Message: "connector parameters exceed limit"}
+	}
 	var in struct {
 		Contribution string          `json:"contribution"`
 		Name         string          `json:"name"`
 		Args         json.RawMessage `json:"args"`
 		RequestID    string          `json:"request_id"`
 	}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
-		}
+	if err := decodeConnectorObject(raw, &in); err != nil {
+		return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 	}
 	if in.Contribution != "" && in.Contribution != connectorID {
 		return nil, ext.NoContribution(in.Contribution)
@@ -98,9 +186,9 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "tools.list":
 		return map[string]any{"tools": readTools}, nil
 	case "tools.call":
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		text, err := a.callTool(ctx, in.Name, in.Args)
+		text, err := a.callTool(callCtx, in.Name, in.Args)
 		if err != nil {
 			return nil, err
 		}
@@ -110,12 +198,12 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "actions.describe":
 		return describeAction(in.Name, in.Args)
 	case "actions.do":
-		if len(in.RequestID) == 0 || len(in.RequestID) > 128 || strings.TrimSpace(in.RequestID) == "" {
-			return nil, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
+		if err := validRequestID(in.RequestID); err != nil {
+			return nil, err
 		}
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		return a.doAction(ctx, in.RequestID, in.Name, in.Args)
+		return a.doAction(callCtx, in.RequestID, in.Name, in.Args)
 	}
 	return nil, ext.UnknownMethod("connector." + method)
 }

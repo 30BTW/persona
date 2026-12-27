@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,12 +12,17 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/sdk/go/ext"
 )
 
 var (
-	errToken       = errors.New("Pinboard rejected the API token; replace it in extension settings")
-	errUnavailable = errors.New("Pinboard could not be reached; try again later")
-	errRateLimited = errors.New("Pinboard rate limit reached; try again later")
+	errToken         = errors.New("Pinboard rejected the API token; replace it in extension settings")
+	errUnavailable   = errors.New("Pinboard could not be reached; try again later")
+	errRateLimited   = errors.New("Pinboard rate limit reached; try again later")
+	errNotConfigured = errors.New("Pinboard API token is not configured")
+	errEmptyResponse = errors.New("Pinboard returned an empty response")
+	errInvalidJSON   = errors.New("Pinboard returned invalid JSON")
 )
 
 type client struct {
@@ -32,7 +38,8 @@ func newClient(base, token string) *client {
 
 func (c *client) do(ctx context.Context, path string, query url.Values, out any) error {
 	if c.token == "" {
-		return errors.New("Pinboard API token is not configured")
+		// Carry a stable code so a read-tool refusal is valid under conformance.
+		return &ext.Error{Code: "not_configured", Message: errNotConfigured.Error()}
 	}
 	if query == nil {
 		query = url.Values{}
@@ -47,24 +54,45 @@ func (c *client) do(ctx context.Context, path string, query url.Values, out any)
 	req.URL.RawQuery = query.Encode()
 	res, err := c.http.Do(req)
 	if err != nil {
+		if res != nil {
+			_ = res.Body.Close()
+		}
+		// Preserve cancellation so record() does not treat a canceled request as
+		// a backend failure; the chain is kept with errors.Is.
+		if errors.Is(err, context.Canceled) {
+			return context.Canceled
+		}
 		// Transport errors can include the entire URL, including the token and private notes.
 		return errUnavailable
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return context.Canceled
+		}
 		return errUnavailable
 	}
 	if len(data) > 4<<20 {
 		return errors.New("Pinboard returned an oversized response")
 	}
 	switch res.StatusCode {
-	case http.StatusOK:
-		if out == nil || len(data) == 0 {
+	case http.StatusOK, http.StatusCreated:
+		if out == nil {
+			// Write endpoints may return an empty successful body.
 			return nil
 		}
+		trimmed := bytes.TrimSpace(data)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			return errEmptyResponse
+		}
 		if err := json.Unmarshal(data, out); err != nil {
-			return errors.New("Pinboard returned invalid JSON")
+			return errInvalidJSON
+		}
+		return nil
+	case http.StatusNoContent:
+		if out != nil {
+			return errEmptyResponse
 		}
 		return nil
 	case http.StatusUnauthorized, http.StatusForbidden:
@@ -109,8 +137,8 @@ func (c *client) all(ctx context.Context, tags string, start int) (bookmarkList,
 	if err := validTags(tags); err != nil {
 		return nil, err
 	}
-	if start < 0 {
-		return nil, errors.New("start must not be negative")
+	if start < 0 || start > maxArchiveStart {
+		return nil, errors.New("start is out of range")
 	}
 	q := url.Values{"start": {strconv.Itoa(start)}, "results": {"50"}}
 	if tags != "" {

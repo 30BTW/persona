@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -34,52 +32,55 @@ var actionTools = []tool{
 		}}},
 }
 
-func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
-	}
-	if dec.More() {
-		return errors.New("invalid arguments: trailing JSON value")
-	}
-	return nil
-}
-
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	var in struct {
-		Tags  string `json:"tags"`
-		Start int    `json:"start"`
-	}
-	if err := decode(raw, &in); err != nil {
-		return "", err
+	c, _, _ := a.snapshot()
+	if c == nil {
+		return "", errNotConfigured
 	}
 	switch name {
 	case "pinboard_recent":
-		items, err := a.client.recent(ctx, in.Tags)
-		a.record(err)
+		var in struct {
+			Tags string `json:"tags"`
+		}
+		if err := decodeStrictObject(raw, maxArgsBytes, &in, true, "tags"); err != nil {
+			return "", fmt.Errorf("invalid arguments: %w", err)
+		}
+		items, err := c.recent(ctx, in.Tags)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
 		return clipText(formatBookmarks(items), 90000), nil
 	case "pinboard_all":
-		items, err := a.client.all(ctx, in.Tags, in.Start)
-		a.record(err)
+		var in struct {
+			Tags  string `json:"tags"`
+			Start int    `json:"start"`
+		}
+		if err := decodeStrictObject(raw, maxArgsBytes, &in, true, "tags", "start"); err != nil {
+			return "", fmt.Errorf("invalid arguments: %w", err)
+		}
+		items, err := c.all(ctx, in.Tags, in.Start)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
 		var b strings.Builder
 		b.WriteString(formatBookmarks(items))
-		if len(items) == 50 {
-			fmt.Fprintf(&b, "\nNext start: %d\n", in.Start+len(items))
+		if len(items) == pageSize {
+			if in.Start+len(items) <= maxArchiveStart {
+				fmt.Fprintf(&b, "\nNext start: %d\n", in.Start+len(items))
+			} else {
+				b.WriteString("\nArchive limit reached; narrow the tags or use search to find older bookmarks.\n")
+			}
 		}
 		return clipText(b.String(), 90000), nil
 	case "pinboard_tags":
-		items, err := a.client.tags(ctx)
-		a.record(err)
+		var in struct{}
+		if err := decodeStrictObject(raw, maxArgsBytes, &in, true); err != nil {
+			return "", fmt.Errorf("invalid arguments: %w", err)
+		}
+		items, err := c.tags(ctx)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}

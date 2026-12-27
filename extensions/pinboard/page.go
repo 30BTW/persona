@@ -27,11 +27,15 @@ type pageState struct {
 const (
 	maxViewRecords   = 250
 	maxTagFilterRune = 800
+	pageSize         = 50
+	maxArchiveStart  = 100000
 )
 
 func readState(r *ext.UIRequest) (pageState, error) {
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || st.Start < 0 || len(st.DraftID) > 128 || len(st.URL) > 4096 || len([]rune(st.Title)) > maxTitleChars || len([]rune(st.Notes)) > 65536 || len([]rune(st.Tags)) > maxTagFilterRune || len([]rune(st.NewTags)) > 1000 {
+	if err := r.DecodeState(&st); err != nil || st.Start < 0 || st.Start > maxArchiveStart ||
+		(st.DraftID != "" && validDraftID(st.DraftID) != nil) ||
+		len([]rune(st.URL)) > 4096 || len([]rune(st.Title)) > maxTitleChars || len([]rune(st.Notes)) > 65536 || len([]rune(st.Tags)) > maxTagFilterRune || len([]rune(st.NewTags)) > 1000 {
 		return pageState{}, errors.New("invalid page state")
 	}
 	if st.Mode != "" && st.Mode != "recent" && st.Mode != "archive" && st.Mode != "create" && st.Mode != "review-create" {
@@ -65,7 +69,10 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 		st.Mode, st.Start = r.Values["view"], 0
 	case "more":
-		st.Start += 50
+		if st.Start+pageSize > maxArchiveStart {
+			return nil, errors.New("bookmark page limit reached; search or filter to narrow the list")
+		}
+		st.Start += pageSize
 	case "create":
 		if st.Mode != "review-create" {
 			st = pageState{Mode: "create", DraftID: randomID()}
@@ -84,11 +91,15 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			return nil, errors.New("bookmark draft exceeds page state limit; use the pinboard_add action")
 		}
 	case "confirm-create":
-		if st.DraftID == "" {
-			return nil, errors.New("draft is required")
+		if st.Mode != "review-create" || st.DraftID == "" || validDraftID(st.DraftID) != nil {
+			return nil, errors.New("a reviewed bookmark draft is required")
+		}
+		requestID := uiCreatePrefix + st.DraftID
+		if err := validRequestID(requestID); err != nil {
+			return nil, err
 		}
 		raw, _ := json.Marshal(addArgs{URL: st.URL, Title: st.Title, Notes: st.Notes, Tags: st.NewTags})
-		out, err := a.doAction(ctx, "ui-create:"+st.DraftID, "pinboard_add", raw)
+		out, err := a.doAction(ctx, requestID, "pinboard_add", raw)
 		if err != nil {
 			return nil, err
 		}
@@ -102,11 +113,15 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
-	if a.client.token == "" {
+	c, _, _ := a.snapshot()
+	if c == nil || c.token == "" {
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
 	}
 	if st.Mode == "create" || st.Mode == "review-create" {
 		return a.createView(r, st), nil
+	}
+	if st.Start < 0 || st.Start > maxArchiveStart {
+		return nil, errors.New("bookmark start is out of range")
 	}
 	if st.Mode == "archive" {
 		if err := validTags(st.Tags); err != nil {
@@ -119,20 +134,28 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	var items bookmarkList
 	var err error
 	if st.Mode == "archive" {
-		items, err = a.client.all(ctx, st.Tags, st.Start)
+		items, err = c.all(ctx, st.Tags, st.Start)
 	} else {
-		items, err = a.client.recent(ctx, st.Tags)
+		items, err = c.recent(ctx, st.Tags)
 	}
-	a.record(err)
+	a.record(c, err)
 	if err != nil {
 		return nil, err
 	}
 	section := wire.Section{Title: t.bookmarks}
+	seen := map[string]struct{}{}
+	shown := 0
+	truncated := false
 	for i, item := range items {
 		if item.Description == "" || item.Href == "" {
 			continue
 		}
-		if len(section.Items) >= maxViewRecords {
+		if _, dup := seen[item.Href]; dup {
+			continue
+		}
+		seen[item.Href] = struct{}{}
+		if shown >= maxViewRecords {
+			truncated = true
 			break
 		}
 		row := wire.Component{Type: wire.ComponentRow, Key: fmt.Sprintf("bookmark-%d-%d", st.Start, i), Title: clipText(item.Description, 1800), Subtitle: clipText(item.Tags+" · "+item.Time, 1800)}
@@ -140,11 +163,34 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			row = wire.Component{Type: wire.ComponentLink, Key: fmt.Sprintf("bookmark-%d-%d", st.Start, i), Title: clipText(item.Description, 1800), URL: link}
 		}
 		section.Items = append(section.Items, row)
+		shown++
 	}
-	if len(section.Items) == 0 {
+	// Record the real row count before adding the empty-state component so the
+	// truncation copy never treats the placeholder as a bookmark.
+	if shown == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noBookmarks})
 	}
-	if st.Mode == "archive" && len(items) == 50 {
+	fullPage := st.Mode == "archive" && len(items) == pageSize && shown > 0
+	var footerParts []string
+	if truncated {
+		if shown > 0 {
+			footerParts = append(footerParts, fmt.Sprintf(t.truncated, shown))
+		} else {
+			footerParts = append(footerParts, t.truncatedEmpty)
+		}
+	}
+	if fullPage && st.Start+pageSize > maxArchiveStart {
+		// The next page would be rejected by the hard start bound, so do not
+		// render a dead Load more button; explain the limit instead.
+		footerParts = append(footerParts, t.pageLimit)
+	}
+	if len(footerParts) > 0 {
+		section.Footer = clipText(strings.Join(footerParts, "\n"), 1800)
+	}
+	// Only offer another page when the server returned a full page that yielded
+	// at least one visible row and the next start stays within the hard bound;
+	// an empty, invalid, duplicated or capped page stops here.
+	if fullPage && st.Start+pageSize <= maxArchiveStart {
 		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more"}}
 	}
 	view := st.Mode
