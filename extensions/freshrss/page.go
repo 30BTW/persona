@@ -22,10 +22,21 @@ type pageState struct {
 	DraftID      string   `json:"d,omitempty"`
 }
 
+// maxDraftIDBytes keeps "ui-read:" + DraftID within maxRequestIDBytes, since the
+// page action bypasses the connector's request_id validation.
+const maxDraftIDBytes = maxRequestIDBytes - len("ui-read:")
+
 func readState(r *ext.UIRequest) (pageState, error) {
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || len(st.Continuation) > 64 || len(st.Pages) >= maxViewPages || len(st.ArticleID) > 128 || len(st.DraftID) > 128 || len(st.View) > 30 || len(st.Mode) > 30 {
+	if err := r.DecodeState(&st); err != nil || len(st.Continuation) > maxContinuationBytes ||
+		len(st.Pages) >= maxViewPages || len(st.ArticleID) > 128 || len(st.DraftID) > maxDraftIDBytes ||
+		len(st.View) > 30 || len(st.Mode) > 30 {
 		return pageState{}, errors.New("invalid page state")
+	}
+	for _, continuation := range st.Pages {
+		if len(continuation) > maxContinuationBytes {
+			return pageState{}, errors.New("invalid page state")
+		}
 	}
 	return st, nil
 }
@@ -50,6 +61,9 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 		st.View, st.Continuation, st.Pages = r.Values["view"], "", nil
 	case "more":
+		if len(st.Pages) >= maxViewPages-1 {
+			return nil, errors.New("too many pages; refine the view")
+		}
 		if r.Values["continuation"] == "" || r.Values["continuation"] != st.Continuation {
 			return nil, errors.New("invalid continuation")
 		}
@@ -86,7 +100,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
 	}
 	if st.Mode == "detail" {
-		items, _, err := a.collectArticles(ctx, st.View, st.Pages)
+		items, _, _, err := a.collectArticles(ctx, st.View, st.Pages)
 		a.record(err)
 		if err != nil {
 			return nil, err
@@ -109,9 +123,14 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		for _, item := range items {
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentText, Text: clipText(item.Title+" · "+item.ID, 1800)})
 		}
-		if len(section.Items) > maxViewSubscriptions {
+		truncated := len(section.Items) > maxViewSubscriptions
+		if truncated {
 			section.Items = section.Items[:maxViewSubscriptions]
 			section.Items[maxViewSubscriptions-1].Text = clipText(section.Items[maxViewSubscriptions-1].Text, 1700) + " […]"
+		}
+		shown := len(section.Items)
+		if truncated {
+			section.Footer = clipText(fmt.Sprintf(t.listTruncated, shown), 1800)
 		}
 		if len(section.Items) == 0 {
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noSubscriptions})
@@ -124,7 +143,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if st.View == "" {
 		st.View = "unread"
 	}
-	items, next, err := a.collectArticles(ctx, st.View, st.Pages)
+	items, next, truncated, err := a.collectArticles(ctx, st.View, st.Pages)
 	a.record(err)
 	if err != nil {
 		return nil, err
@@ -140,7 +159,11 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		seen[item.ID] = true
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "article-" + item.ID, Title: clipText(item.Title, 1800), Subtitle: clipText(item.Origin.Title+" · "+item.Author, 1800), Action: &wire.Action{ID: "detail", Values: map[string]string{"id": item.ID}}})
 	}
-	if len(section.Items) == 0 {
+	shown := len(section.Items)
+	if truncated && shown > 0 {
+		section.Footer = clipText(fmt.Sprintf(t.listTruncated, shown), 1800)
+	}
+	if shown == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noArticles})
 	}
 	if next != "" {
@@ -154,23 +177,24 @@ const (
 	maxViewArticles      = 250
 	maxViewSubscriptions = 250
 	maxViewPages         = 10
+	maxContinuationBytes = 64
 )
 
 // collectArticles reads the pages the view shows: the first, then the ones pages names by their continuation, so that
 // Load more answers the whole list, longer, and an article opened from any page is found. It stops at maxViewArticles to
-// keep the view within the SDK's component limit, and returns the continuation of the page after the last one read only
-// while another page can be loaded.
-func (a *app) collectArticles(ctx context.Context, view string, pages []string) ([]article, string, error) {
+// keep the view within the SDK's component limit. truncated reports that renderable rows were cut by the cap or that the
+// server still had more pages, so the view can disclose the bound instead of silently dropping the remainder.
+func (a *app) collectArticles(ctx context.Context, view string, pages []string) (items []article, next string, truncated bool, err error) {
 	var out []article
 	seen := map[string]bool{}
-	next := ""
+	serverMore := false
 	for _, continuation := range append([]string{""}, pages...) {
 		if len(out) >= maxViewArticles {
 			break
 		}
 		batch, err := a.client.articles(ctx, view, continuation)
 		if err != nil {
-			return nil, "", err
+			return nil, "", false, err
 		}
 		for _, item := range batch.Items {
 			if item.ID != "" && seen[item.ID] {
@@ -182,14 +206,18 @@ func (a *app) collectArticles(ctx context.Context, view string, pages []string) 
 			out = append(out, item)
 		}
 		next = batch.Continuation
+		serverMore = batch.Continuation != ""
 	}
-	if len(out) > maxViewArticles {
+	cut := len(out) > maxViewArticles
+	if cut {
 		out = out[:maxViewArticles]
 	}
-	if len(out) >= maxViewArticles || len(pages)+1 >= maxViewPages {
+	pageCapped := len(pages)+1 >= maxViewPages
+	truncated = cut || (len(out) >= maxViewArticles && serverMore) || (pageCapped && serverMore)
+	if len(out) >= maxViewArticles || pageCapped {
 		next = ""
 	}
-	return out, next, nil
+	return out, next, truncated, nil
 }
 
 func detailView(r *ext.UIRequest, st pageState, item article) *wire.View {

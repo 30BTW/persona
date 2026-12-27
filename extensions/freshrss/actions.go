@@ -33,6 +33,9 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 }
 
 func (a *app) doAction(ctx context.Context, requestID, name string, raw json.RawMessage) (map[string]any, error) {
+	if err := validRequestID(requestID); err != nil {
+		return nil, err
+	}
 	if name != "freshrss_mark_read" {
 		return nil, fmt.Errorf("unknown action %q", name)
 	}
