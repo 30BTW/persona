@@ -46,7 +46,6 @@ import (
 	"math/big"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -68,14 +67,15 @@ const (
 	toolSchemaContractRuleArrayItemsMissing = "tool_schema_array_items_missing"
 	toolSchemaContractRuleItemsInvalid      = "tool_schema_items_invalid"
 	toolSchemaContractRuleEnumEmpty         = "tool_schema_enum_empty"
+	toolSchemaContractRuleEnumInvalid       = "tool_schema_enum_invalid"
 	toolSchemaContractRuleEnumTypeMismatch  = "tool_schema_enum_type_mismatch"
 	toolSchemaContractRuleLengthOrder       = "tool_schema_length_order"
 	toolSchemaContractRuleItemsOrder        = "tool_schema_items_order"
 	toolSchemaContractRulePropertyEmpty     = "tool_schema_property_empty"
+	toolSchemaContractRulePropertyInvalid   = "tool_schema_property_invalid"
 	toolSchemaContractRuleRequiredMissing   = "tool_schema_required_missing"
 	toolSchemaContractRulePolicyUnknown     = "tool_schema_policy_tool_unknown"
 	toolSchemaContractRuleWriteOnReadonly   = "tool_schema_write_policy_on_readonly_tool"
-	toolSchemaContractRuleReadNotDeclared   = "tool_schema_read_tool_not_declared"
 	toolSchemaContractRuleToolDuplicate     = "tool_schema_tool_registered_duplicate"
 	toolSchemaContractRuleMCPOrphan         = "tool_schema_mcp_declared_not_implemented"
 	toolSchemaContractRuleMCPUndeclared     = "tool_schema_mcp_implemented_not_declared"
@@ -137,6 +137,10 @@ func toolSchemaContractCheckNode(manifestRel, locator, jsonPath string, node map
 				add(toolSchemaContractRuleTypeInvalid, fmt.Sprintf("type %q is not a legal JSON Schema type", t))
 			}
 		case []any:
+			if len(t) == 0 {
+				add(toolSchemaContractRuleTypeInvalid, `type array must list at least one type name`)
+				break
+			}
 			for _, entry := range t {
 				name, ok := entry.(string)
 				if !ok || !toolSchemaContractKnownTypes[name] {
@@ -151,19 +155,25 @@ func toolSchemaContractCheckNode(manifestRel, locator, jsonPath string, node map
 	// An exact "array" type needs items. A union type that merely includes
 	// "array" (["string","array",...]) may leave items unconstrained.
 	if t, _ := node["type"].(string); t == "array" {
-		rawItems, present := node["items"]
-		if !present {
+		if _, present := node["items"]; !present {
 			add(toolSchemaContractRuleArrayItemsMissing, `type "array" must declare "items"`)
-		} else if !toolSchemaContractIsSchemaOrTuple(rawItems) {
-			add(toolSchemaContractRuleItemsInvalid, fmt.Sprintf(`"items" must be a schema object or an array of schemas, got %s`, toolSchemaContractJSONKind(rawItems)))
 		}
 	}
+	// Regardless of the declared type, an "items" keyword must itself be a
+	// schema object or a tuple of schema objects. On a non-array node it is
+	// simply meaningless, but a malformed value is still a schema error.
+	if rawItems, present := node["items"]; present && !toolSchemaContractIsSchemaOrTuple(rawItems) {
+		add(toolSchemaContractRuleItemsInvalid, fmt.Sprintf(`"items" must be a schema object or an array of schemas, got %s`, toolSchemaContractJSONKind(rawItems)))
+	}
 
-	// enum must be non-empty and each value must fit the declared type.
-	if enum, isList := node["enum"].([]any); isList {
-		if len(enum) == 0 {
+	// enum must be a non-empty array whose values fit the declared type.
+	if rawEnum, present := node["enum"]; present {
+		enum, isList := rawEnum.([]any)
+		if !isList {
+			add(toolSchemaContractRuleEnumInvalid, fmt.Sprintf(`"enum" must be an array, got %s`, toolSchemaContractJSONKind(rawEnum)))
+		} else if len(enum) == 0 {
 			add(toolSchemaContractRuleEnumEmpty, `"enum" must be a non-empty array`)
-		} else if rawType, present := node["type"]; present {
+		} else if rawType, hasType := node["type"]; hasType {
 			for _, value := range enum {
 				if !toolSchemaContractValueMatchesType(rawType, value) {
 					add(toolSchemaContractRuleEnumTypeMismatch, fmt.Sprintf("enum value %s does not match type %s", rcCanonicalJSON(value), rcCanonicalJSON(rawType)))
@@ -193,9 +203,12 @@ func toolSchemaContractCheckNode(manifestRel, locator, jsonPath string, node map
 			if name == "" {
 				add(toolSchemaContractRulePropertyEmpty, `properties contains an empty property name`)
 			}
-			if child, ok := rawChild.(map[string]any); ok {
-				findings = append(findings, toolSchemaContractCheckNode(manifestRel, locator, jsonPath+"/properties/"+name, child, checkRequired)...)
+			child, ok := rawChild.(map[string]any)
+			if !ok {
+				add(toolSchemaContractRulePropertyInvalid, fmt.Sprintf("properties[%q] must be a schema object, got %s", name, toolSchemaContractJSONKind(rawChild)))
+				continue
 			}
+			findings = append(findings, toolSchemaContractCheckNode(manifestRel, locator, jsonPath+"/properties/"+name, child, checkRequired)...)
 		}
 	}
 
@@ -226,12 +239,21 @@ func toolSchemaContractCheckNode(manifestRel, locator, jsonPath string, node map
 			}
 		}
 	}
-	for _, keyword := range []string{"allOf", "anyOf", "oneOf"} {
+	for _, keyword := range []string{"allOf", "anyOf", "oneOf", "prefixItems"} {
 		if branches, ok := node[keyword].([]any); ok {
 			for index, rawBranch := range branches {
 				if branch, ok := rawBranch.(map[string]any); ok {
 					findings = append(findings, toolSchemaContractCheckNode(manifestRel, locator, fmt.Sprintf("%s/%s/%d", jsonPath, keyword, index), branch, checkRequired)...)
 				}
+			}
+		}
+	}
+	// draft-07 "dependencies" maps a property to either a schema object or an
+	// array of required property names; only the object form is a schema.
+	if dependencies, ok := node["dependencies"].(map[string]any); ok {
+		for name, rawChild := range dependencies {
+			if child, ok := rawChild.(map[string]any); ok {
+				findings = append(findings, toolSchemaContractCheckNode(manifestRel, locator, jsonPath+"/dependencies/"+name, child, checkRequired)...)
 			}
 		}
 	}
@@ -244,7 +266,7 @@ func toolSchemaContractCheckNode(manifestRel, locator, jsonPath string, node map
 			}
 		}
 	}
-	for _, keyword := range []string{"not", "if", "then", "else", "contains", "propertyNames", "unevaluatedProperties"} {
+	for _, keyword := range []string{"not", "if", "then", "else", "contains", "propertyNames", "unevaluatedProperties", "additionalItems"} {
 		if child, ok := node[keyword].(map[string]any); ok {
 			findings = append(findings, toolSchemaContractCheckNode(manifestRel, locator, jsonPath+"/"+keyword, child, checkRequired)...)
 		}
@@ -511,13 +533,17 @@ type toolSchemaContractPkg struct {
 	fieldKinds map[string]string
 	// duplicateNames holds names repeated within one static list variable.
 	duplicateNames map[string]int
-	dynamic        bool
+	// listVars holds slice variables actually returned by a recognized
+	// tools.list/actions.list method case.
+	listVars map[string]bool
+	dynamic  bool
 }
 
 type toolSchemaContractVarInfo struct {
-	names   []string
-	entries []toolSchemaContractNameEntry
-	dynamic bool
+	names    []string
+	entries  []toolSchemaContractNameEntry
+	typeName string
+	dynamic  bool
 }
 
 // toolSchemaContractAnalyzeExtension parses every non-test Go file under the
@@ -636,6 +662,7 @@ func toolSchemaContractParsePackage(dir string, files []*ast.File) *toolSchemaCo
 		listKinds:      map[string]string{},
 		fieldKinds:     map[string]string{},
 		duplicateNames: map[string]int{},
+		listVars:       map[string]bool{},
 	}
 
 	// Collect string constants/init values. Repeat to resolve references that
@@ -714,7 +741,10 @@ func toolSchemaContractParsePackage(dir string, files []*ast.File) *toolSchemaCo
 		}
 	}
 
-	// Detect append(runtime-built slice) for list dynamics.
+	// Detect appends to slices. Only the per-variable fact is recorded here;
+	// whether that disables the package-level gate is decided after list
+	// handlers are collected, so an unrelated slice append (request buffers,
+	// log lines, ...) cannot exempt the whole extension.
 	for _, file := range files {
 		ast.Inspect(file, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
@@ -726,7 +756,6 @@ func toolSchemaContractParsePackage(dir string, files []*ast.File) *toolSchemaCo
 					if info, exists := pkg.vars[target.Name]; exists {
 						info.dynamic = true
 						pkg.vars[target.Name] = info
-						pkg.dynamic = true
 					}
 				}
 			}
@@ -741,6 +770,15 @@ func toolSchemaContractParsePackage(dir string, files []*ast.File) *toolSchemaCo
 		toolSchemaContractCollectForArgs(pkg, file)
 		toolSchemaContractCollectRegistryKeys(pkg, file)
 		toolSchemaContractCollectListHandlers(pkg, file)
+	}
+
+	// Promote a dynamic append to the package view only when the slice is a
+	// tool registry (tool/action-typed entries) or is the slice returned by a
+	// recognized tools.list/actions.list method.
+	for varName, info := range pkg.vars {
+		if info.dynamic && (toolSchemaContractVarIsToolRelated(info) || pkg.listVars[varName]) {
+			pkg.dynamic = true
+		}
 	}
 
 	// Classify tool-slice vars by name / explicit Read field. When a registry
@@ -791,6 +829,26 @@ func toolSchemaContractVarKind(lower string) string {
 	}
 }
 
+// toolSchemaContractVarIsToolRelated reports whether an appended slice is a
+// tool/action registry rather than unrelated runtime state. The element type
+// and any statically known Name entries are the evidence.
+func toolSchemaContractVarIsToolRelated(info toolSchemaContractVarInfo) bool {
+	if toolSchemaContractTypeNameIsTool(info.typeName) {
+		return true
+	}
+	for _, entry := range info.entries {
+		if toolSchemaContractIsToolishEntry(entry) {
+			return true
+		}
+	}
+	return false
+}
+
+func toolSchemaContractTypeNameIsTool(typeName string) bool {
+	t := strings.ToLower(typeName)
+	return strings.Contains(t, "tool") || strings.Contains(t, "action") || strings.Contains(t, "descriptor")
+}
+
 // toolSchemaContractCompositeInfo extracts Name entries from a tool-slice
 // composite literal and notes an explicit Read field on the same element.
 // Both `[]tool{{Name: ..., Read: true}}` and `map[string]tool{id: {Name: ...}}`
@@ -798,6 +856,7 @@ func toolSchemaContractVarKind(lower string) string {
 func toolSchemaContractCompositeInfo(pkg *toolSchemaContractPkg, varName string, lit *ast.CompositeLit) toolSchemaContractVarInfo {
 	info := toolSchemaContractVarInfo{}
 	typeName := toolSchemaContractTypeName(lit.Type)
+	info.typeName = typeName
 
 	appendEntry := func(element *ast.CompositeLit) {
 		entry := toolSchemaContractNameEntry{name: "", varName: varName, typeName: typeName}
@@ -1093,8 +1152,19 @@ func toolSchemaContractCollectListHandlers(pkg *toolSchemaContractPkg, file *ast
 				if !recognized {
 					continue
 				}
-				names, dynamic := toolSchemaContractNamesFromCase(cc, pkg)
+				names, dynamic, refs := toolSchemaContractNamesFromCase(cc, pkg)
+				for _, ref := range refs {
+					pkg.listVars[ref] = true
+				}
 				if dynamic {
+					// The recognized tools.list/actions.list return cannot be
+					// enumerated; exempt its classification/coverage.
+					for _, ref := range refs {
+						if info, ok := pkg.vars[ref]; ok {
+							info.dynamic = true
+							pkg.vars[ref] = info
+						}
+					}
 					pkg.dynamic = true
 					continue
 				}
@@ -1115,16 +1185,29 @@ func toolSchemaContractSwitchIsMethodRouter(sw *ast.SwitchStmt) bool {
 	if sw.Tag == nil {
 		return false
 	}
-	switch t := sw.Tag.(type) {
-	case *ast.Ident:
-		return strings.EqualFold(t.Name, "method")
-	case *ast.SelectorExpr:
-		return strings.EqualFold(t.Sel.Name, "Method")
-	case *ast.BasicLit:
-		// switch method { ... } rarely; accept literal tag only for method strings
-		return t.Kind == token.STRING
+	// A literal method tag is accepted (switch method { ... }).
+	if lit, ok := sw.Tag.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+		return true
 	}
-	return false
+	// Otherwise the tag must route on a "method" value, possibly wrapped in a
+	// call such as strings.TrimPrefix(method, namespace). A selector like
+	// change.Method is still a method field; an unrelated phase/state switch
+	// (switch in.Phase) is not.
+	routed := false
+	ast.Inspect(sw.Tag, func(n ast.Node) bool {
+		switch t := n.(type) {
+		case *ast.Ident:
+			if strings.EqualFold(t.Name, "method") {
+				routed = true
+			}
+		case *ast.SelectorExpr:
+			if strings.EqualFold(t.Sel.Name, "Method") {
+				routed = true
+			}
+		}
+		return !routed
+	})
+	return routed
 }
 
 func toolSchemaContractListMethodKind(method string) (string, bool) {
@@ -1141,20 +1224,39 @@ func toolSchemaContractListMethodKind(method string) (string, bool) {
 }
 
 // toolSchemaContractNamesFromCase finds the returned tool expression of a
-// list case and resolves it statically.
-func toolSchemaContractNamesFromCase(cc *ast.CaseClause, pkg *toolSchemaContractPkg) ([]string, bool) {
+// list case and resolves it statically. refs are package slice variables
+// referenced anywhere in the return expression, even when resolution fails.
+func toolSchemaContractNamesFromCase(cc *ast.CaseClause, pkg *toolSchemaContractPkg) ([]string, bool, []string) {
+	var refs []string
 	for _, stmt := range cc.Body {
 		ret, ok := stmt.(*ast.ReturnStmt)
 		if !ok {
 			continue
 		}
 		for _, result := range ret.Results {
+			refs = append(refs, toolSchemaContractReturnVarRefs(result, pkg)...)
 			if names, dynamic, found := toolSchemaContractResolveToolExpr(result, pkg, map[string]bool{}); found {
-				return names, dynamic
+				return names, dynamic, refs
 			}
 		}
 	}
-	return nil, false
+	return nil, false, refs
+}
+
+// toolSchemaContractReturnVarRefs collects identifiers that name a known
+// package slice variable inside a list return expression (map wrapper, clone
+// call, etc.).
+func toolSchemaContractReturnVarRefs(expr ast.Expr, pkg *toolSchemaContractPkg) []string {
+	var refs []string
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok {
+			if _, exists := pkg.vars[id.Name]; exists {
+				refs = append(refs, id.Name)
+			}
+		}
+		return true
+	})
+	return refs
 }
 
 // toolSchemaContractResolveToolExpr resolves a map literal {"tools": expr},
@@ -1162,20 +1264,11 @@ func toolSchemaContractNamesFromCase(cc *ast.CaseClause, pkg *toolSchemaContract
 func toolSchemaContractResolveToolExpr(expr ast.Expr, pkg *toolSchemaContractPkg, seen map[string]bool) ([]string, bool, bool) {
 	switch e := expr.(type) {
 	case *ast.CompositeLit:
-		if names, ok := toolSchemaContractNamesFromComposite(e, pkg); ok {
-			return names, false, true
-		}
-		// map[string]any{"tools": <expr>}
-		for _, elt := range e.Elts {
-			kv, ok := elt.(*ast.KeyValueExpr)
-			if !ok {
-				continue
-			}
-			if key, ok := kv.Key.(*ast.BasicLit); ok && key.Kind == token.STRING {
-				if k, _ := strconv.Unquote(key.Value); k == "tools" {
-					return toolSchemaContractResolveToolExpr(kv.Value, pkg, seen)
-				}
-			}
+		// Enumerates inline tool slices/maps recursively, including the
+		// {"tools": [...]} wrapper and []map[string]any{{"name": ...}}.
+		names, found, incomplete := toolSchemaContractNamesFromComposite(e, pkg, seen)
+		if found || incomplete {
+			return names, incomplete, true
 		}
 		return nil, false, false
 	case *ast.Ident:
@@ -1183,6 +1276,7 @@ func toolSchemaContractResolveToolExpr(expr ast.Expr, pkg *toolSchemaContractPkg
 			return nil, true, true
 		}
 		seen[e.Name] = true
+		defer delete(seen, e.Name)
 		info, exists := pkg.vars[e.Name]
 		if !exists {
 			return nil, true, true
@@ -1192,12 +1286,13 @@ func toolSchemaContractResolveToolExpr(expr ast.Expr, pkg *toolSchemaContractPkg
 		}
 		return info.names, false, true
 	case *ast.CallExpr:
-		// slices.Clone(table), s.Tools(), Tools() ...
+		// slices.Clone(table), pkg.Clone(table), Clone(table) ...
+		if sel, ok := e.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Clone" && len(e.Args) > 0 {
+			return toolSchemaContractResolveToolExpr(e.Args[0], pkg, seen)
+		}
 		if ident, ok := e.Fun.(*ast.Ident); ok {
-			if ident.Name == "Clone" {
-				if len(e.Args) > 0 {
-					return toolSchemaContractResolveToolExpr(e.Args[0], pkg, seen)
-				}
+			if ident.Name == "Clone" && len(e.Args) > 0 {
+				return toolSchemaContractResolveToolExpr(e.Args[0], pkg, seen)
 			}
 			// A local function returning the table: resolve its return expr.
 			if fn := toolSchemaContractFindFunc(pkg.fileNodes, ident.Name); fn != nil {
@@ -1206,8 +1301,7 @@ func toolSchemaContractResolveToolExpr(expr ast.Expr, pkg *toolSchemaContractPkg
 				}
 			}
 		}
-		// Method call receiver.Tools(): try the last identifier argument shape;
-		// otherwise mark dynamic.
+		// Method call receiver.Tools() or an unknown function: cannot enumerate.
 		return nil, true, true
 	case *ast.SelectorExpr:
 		// e.g. s.Tools() is a CallExpr; a bare selector cannot enumerate.
@@ -1216,23 +1310,83 @@ func toolSchemaContractResolveToolExpr(expr ast.Expr, pkg *toolSchemaContractPkg
 	return nil, false, false
 }
 
-func toolSchemaContractNamesFromComposite(lit *ast.CompositeLit, pkg *toolSchemaContractPkg) ([]string, bool) {
+// toolSchemaContractNamesFromComposite recursively enumerates tool names in
+// an inline literal: []Tool{{Name: "x"}}, []map[string]any{{"name": "x"}},
+// []string{"x"} and map[string]any{"tools": [...]}. found is true when at
+// least one name was extracted; incomplete is true when an entry cannot be
+// enumerated statically, which callers treat conservatively as dynamic.
+func toolSchemaContractNamesFromComposite(lit *ast.CompositeLit, pkg *toolSchemaContractPkg, seen map[string]bool) ([]string, bool, bool) {
 	var names []string
 	found := false
+	incomplete := false
 	for _, elt := range lit.Elts {
-		if kv, ok := elt.(*ast.KeyValueExpr); ok {
-			if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "Name" {
-				if name, ok := toolSchemaContractEvalString(kv.Value, pkg.consts); ok {
-					names = append(names, name)
-					found = true
-				}
-			}
-		} else if name, ok := toolSchemaContractEvalString(elt, pkg.consts); ok && toolSchemaContractLooksLikeToolName(name) {
-			names = append(names, name)
+		n, f, d := toolSchemaContractToolNamesFromElt(elt, pkg, seen)
+		names = append(names, n...)
+		if f {
 			found = true
 		}
+		if d {
+			incomplete = true
+		}
 	}
-	return names, found
+	return names, found, incomplete
+}
+
+func toolSchemaContractToolNamesFromElt(elt ast.Expr, pkg *toolSchemaContractPkg, seen map[string]bool) ([]string, bool, bool) {
+	switch e := elt.(type) {
+	case *ast.CompositeLit:
+		return toolSchemaContractNamesFromComposite(e, pkg, seen)
+	case *ast.KeyValueExpr:
+		isNameKey, isToolsKey := toolSchemaContractToolNameKey(e.Key)
+		switch {
+		case isNameKey:
+			if name, ok := toolSchemaContractEvalString(e.Value, pkg.consts); ok && toolSchemaContractLooksLikeToolName(name) {
+				return []string{name}, true, false
+			}
+			// A name field that cannot be resolved means the list is not fully
+			// enumerable.
+			return nil, false, true
+		case isToolsKey:
+			names, dynamic, found := toolSchemaContractResolveToolExpr(e.Value, pkg, seen)
+			return names, found, dynamic
+		default:
+			// description/input_schema/... are not tool names; do not descend
+			// into them (their strings would otherwise be mistaken for tools).
+			return nil, false, false
+		}
+	case *ast.BasicLit:
+		if e.Kind == token.STRING {
+			if name, err := strconv.Unquote(e.Value); err == nil && toolSchemaContractLooksLikeToolName(name) {
+				return []string{name}, true, false
+			}
+		}
+		return nil, false, false
+	case *ast.Ident, *ast.CallExpr:
+		names, dynamic, found := toolSchemaContractResolveToolExpr(e, pkg, seen)
+		return names, found, dynamic
+	default:
+		// BinaryExpr without a resolvable constant, selector, func literal, ...
+		return nil, false, true
+	}
+}
+
+// toolSchemaContractToolNameKey classifies a literal entry key as a tool name
+// field (Name/name) or the wrapper tools list ("tools").
+func toolSchemaContractToolNameKey(key ast.Expr) (isNameKey, isToolsKey bool) {
+	switch k := key.(type) {
+	case *ast.Ident:
+		return k.Name == "Name", false
+	case *ast.BasicLit:
+		if k.Kind != token.STRING {
+			return false, false
+		}
+		name, err := strconv.Unquote(k.Value)
+		if err != nil {
+			return false, false
+		}
+		return name == "name" || name == "Name", name == "tools"
+	}
+	return false, false
 }
 
 func toolSchemaContractFindFunc(files []*ast.File, name string) *ast.FuncDecl {
@@ -1315,23 +1469,48 @@ func toolSchemaContractIsToolishEntry(entry toolSchemaContractNameEntry) bool {
 		strings.Contains(typ, "descriptor")
 }
 
+// toolSchemaContractPkgHasMethod reports whether the package implements a
+// named mcp_tools method ("describe" or "do"). Only two high-confidence
+// surfaces count: a case in a method-routing switch (switch method /
+// strings.TrimPrefix(method, ...)) and a handler registration map whose values
+// are functions (map[string]func(...) or a named ext.Methods/Handler registry).
+// An arbitrary data map that happens to use "describe" as a key does not count.
 func toolSchemaContractPkgHasMethod(pkg *toolSchemaContractPkg, method string) bool {
 	for _, file := range pkg.fileNodes {
 		found := false
 		ast.Inspect(file, func(n ast.Node) bool {
 			switch x := n.(type) {
-			case *ast.KeyValueExpr:
-				if key, ok := x.Key.(*ast.BasicLit); ok && key.Kind == token.STRING {
-					if k, err := strconv.Unquote(key.Value); err == nil && k == method {
-						found = true
+			case *ast.SwitchStmt:
+				if toolSchemaContractSwitchIsMethodRouter(x) {
+					for _, stmt := range x.Body.List {
+						cc, ok := stmt.(*ast.CaseClause)
+						if !ok {
+							continue
+						}
+						for _, expr := range cc.List {
+							if lit, ok := expr.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+								if k, err := strconv.Unquote(lit.Value); err == nil && k == method {
+									found = true
+								}
+							}
+						}
 					}
 				}
-			case *ast.CaseClause:
-				for _, expr := range x.List {
-					if lit, ok := expr.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-						if k, err := strconv.Unquote(lit.Value); err == nil && k == method {
-							found = true
-						}
+			case *ast.CompositeLit:
+				if !toolSchemaContractIsHandlerRegistryLit(x) {
+					return true
+				}
+				for _, elt := range x.Elts {
+					kv, ok := elt.(*ast.KeyValueExpr)
+					if !ok {
+						continue
+					}
+					key, ok := kv.Key.(*ast.BasicLit)
+					if !ok || key.Kind != token.STRING {
+						continue
+					}
+					if k, err := strconv.Unquote(key.Value); err == nil && k == method {
+						found = true
 					}
 				}
 			}
@@ -1342,6 +1521,35 @@ func toolSchemaContractPkgHasMethod(pkg *toolSchemaContractPkg, method string) b
 		}
 	}
 	return false
+}
+
+// toolSchemaContractIsHandlerRegistryLit reports whether a composite literal is
+// a method/handler registry: an explicit map of functions, or a named registry
+// type such as ext.Methods / map[string]ext.Handler.
+func toolSchemaContractIsHandlerRegistryLit(lit *ast.CompositeLit) bool {
+	switch t := lit.Type.(type) {
+	case *ast.MapType:
+		if _, isFunc := t.Value.(*ast.FuncType); isFunc {
+			return true
+		}
+		name := strings.ToLower(toolSchemaContractTypeName(t.Value))
+		return strings.Contains(name, "func") || strings.Contains(name, "handler") || strings.Contains(name, "method")
+	case *ast.Ident:
+		name := strings.ToLower(t.Name)
+		return toolSchemaContractRegistryTypeName(name)
+	case *ast.SelectorExpr:
+		name := strings.ToLower(t.Sel.Name)
+		return toolSchemaContractRegistryTypeName(name)
+	}
+	return false
+}
+
+func toolSchemaContractRegistryTypeName(lower string) bool {
+	return strings.Contains(lower, "method") ||
+		strings.Contains(lower, "handler") ||
+		strings.Contains(lower, "route") ||
+		strings.Contains(lower, "registry") ||
+		strings.Contains(lower, "dispatch")
 }
 
 // toolSchemaContractLooksLikeToolName is the MCP tool id character shape.
@@ -1613,8 +1821,16 @@ func toolSchemaContractEvalSchemaExpr(expr ast.Expr, pkg *toolSchemaContractGoSc
 		if value, ok := pkg.consts[e.Name]; ok {
 			return value, true
 		}
-		if ref, ok := pkg.exprs[e.Name]; ok && !seen[e.Name] {
+		if ref, ok := pkg.exprs[e.Name]; ok {
+			if seen[e.Name] {
+				// A real cycle along the current resolution path.
+				return nil, false
+			}
 			seen[e.Name] = true
+			// Backtrack so the same shared schema variable/helper can be
+			// referenced again from a sibling property instead of being
+			// permanently marked seen and silently skipped.
+			defer delete(seen, e.Name)
 			return toolSchemaContractEvalSchemaExpr(ref, pkg, seen, depth+1)
 		}
 		return nil, false
@@ -1624,8 +1840,13 @@ func toolSchemaContractEvalSchemaExpr(expr ast.Expr, pkg *toolSchemaContractGoSc
 		return toolSchemaContractEvalSchemaExpr(e.X, pkg, seen, depth)
 	case *ast.CallExpr:
 		if ident, ok := e.Fun.(*ast.Ident); ok {
-			if ref, ok := pkg.funcExprs[ident.Name]; ok && !seen["fn:"+ident.Name] {
-				seen["fn:"+ident.Name] = true
+			key := "fn:" + ident.Name
+			if ref, ok := pkg.funcExprs[ident.Name]; ok {
+				if seen[key] {
+					return nil, false
+				}
+				seen[key] = true
+				defer delete(seen, key)
 				return toolSchemaContractEvalSchemaExpr(ref, pkg, seen, depth+1)
 			}
 		}
@@ -1644,6 +1865,7 @@ func toolSchemaContractEvalComposite(lit *ast.CompositeLit, pkg *toolSchemaContr
 				return nil, false
 			}
 			key := ""
+			haveKey := false
 			switch k := kv.Key.(type) {
 			case *ast.BasicLit:
 				if k.Kind == token.STRING {
@@ -1652,13 +1874,18 @@ func toolSchemaContractEvalComposite(lit *ast.CompositeLit, pkg *toolSchemaContr
 						return nil, false
 					}
 					key = s
+					haveKey = true
 				}
 			case *ast.Ident:
 				if s, ok := pkg.consts[k.Name]; ok {
 					key = s
+					haveKey = true
 				}
 			}
-			if key == "" {
+			// haveKey distinguishes a real "" key (which must survive so the
+			// empty-property-name invariant can flag it) from a key that could
+			// not be resolved at all.
+			if !haveKey {
 				return nil, false
 			}
 			value, ok := toolSchemaContractEvalSchemaExpr(kv.Value, pkg, seen, depth+1)
@@ -1707,6 +1934,11 @@ func toolSchemaContractScanExtension(root, extName, extDir, manifestRel string, 
 
 	contributes, _ := doc["contributes"].(map[string]any)
 
+	// Connector-owned tool/action names live in a different contribution
+	// namespace even when the same extension also serves mcp_tools. They are
+	// excluded from the MCP undeclared comparison below.
+	connectorNames := toolSchemaContractConnectorDeclaredNames(contributes)
+
 	// (a) New structural schema invariants for manifest mcp_tools.
 	for _, rawTool := range rcItemList(contributes, "mcp_tools") {
 		id := rcString(rawTool, "id")
@@ -1753,17 +1985,23 @@ func toolSchemaContractScanExtension(root, extName, extDir, manifestRel string, 
 			}
 		}
 
-		// Undeclared implementation: high-confidence contribution signals the
-		// manifest does not list. Only compare when the registry is static and
-		// the extension actually declares a non-empty tool contract.
+		// Undeclared implementation: high-confidence MCP contribution signals
+		// the manifest does not list. Only compare when the registry is static
+		// and the extension actually declares a non-empty tool contract. Names
+		// owned by the connector tools/actions namespace are skipped even when
+		// they appear in the shared Go name universe.
 		if !reg.dynamic {
 			for name := range reg.mcpContributions {
-				if _, ok := declared[name]; !ok {
-					findings = append(findings, toolSchemaContractFinding{
-						Rule: toolSchemaContractRuleMCPUndeclared, Path: manifestRel,
-						Detail: fmt.Sprintf("Go implementation registers mcp_tools contribution %q absent from contributes.mcp_tools", name),
-					})
+				if _, ok := declared[name]; ok {
+					continue
 				}
+				if toolSchemaContractIsConnectorName(reg, connectorNames, name) {
+					continue
+				}
+				findings = append(findings, toolSchemaContractFinding{
+					Rule: toolSchemaContractRuleMCPUndeclared, Path: manifestRel,
+					Detail: fmt.Sprintf("Go implementation registers mcp_tools contribution %q absent from contributes.mcp_tools", name),
+				})
 			}
 		}
 
@@ -1790,7 +2028,6 @@ func toolSchemaContractScanExtension(root, extName, extDir, manifestRel string, 
 				continue
 			}
 			connID := rcString(conn, "id")
-			patterns := toolSchemaContractStringList(conn["agent_tools"])
 			unlisted := toolSchemaContractStringList(conn["unlisted"])
 			writeNames := toolSchemaContractConnectorWriteNames(conn)
 
@@ -1832,22 +2069,12 @@ func toolSchemaContractScanExtension(root, extName, extDir, manifestRel string, 
 				}
 			}
 
-			// Every statically enumerated read tool must be granted by
-			// agent_tools or explicitly hidden via unlisted.
-			if len(patterns) > 0 && !reg.dynamic {
-				for name := range reg.read {
-					if toolSchemaContractListedByAny(patterns, name) {
-						continue
-					}
-					if toolSchemaContractListedByAny(unlisted, name) {
-						continue
-					}
-					findings = append(findings, toolSchemaContractFinding{
-						Rule: toolSchemaContractRuleReadNotDeclared, Path: manifestRel,
-						Detail: fmt.Sprintf("connector %q read tool %q matches no agent_tools pattern and is not in unlisted", connID, name),
-					})
-				}
-			}
+			// Note: a read-only tool need not appear in agent_tools. Per the
+			// connector protocol, agent_tools only grants coding-Agent access;
+			// tools omitted there stay available to the assistant, and unlisted
+			// only hides a tool from the model tool list. Requiring every read
+			// tool in one of those lists would be a false positive, so no
+			// read-tool grant check is enforced here.
 		}
 	}
 
@@ -1936,17 +2163,39 @@ func toolSchemaContractConnectorWriteNames(conn map[string]any) []string {
 	return out
 }
 
-func toolSchemaContractHasGlob(name string) bool {
-	return strings.ContainsAny(name, "*?[")
-}
-
-func toolSchemaContractListedByAny(patterns []string, name string) bool {
-	for _, pattern := range patterns {
-		if matched, err := path.Match(pattern, name); err == nil && matched {
-			return true
+// toolSchemaContractConnectorDeclaredNames collects exact connector-owned
+// tool/action names declared in write policies and unlisted entries. Glob
+// patterns are skipped because they cannot enumerate concrete names.
+func toolSchemaContractConnectorDeclaredNames(contributes map[string]any) map[string]bool {
+	names := map[string]bool{}
+	for _, conn := range rcItemList(contributes, "connectors") {
+		for _, name := range toolSchemaContractConnectorWriteNames(conn) {
+			if !toolSchemaContractHasGlob(name) {
+				names[name] = true
+			}
+		}
+		for _, name := range toolSchemaContractStringList(conn["unlisted"]) {
+			if !toolSchemaContractHasGlob(name) {
+				names[name] = true
+			}
 		}
 	}
-	return false
+	return names
+}
+
+// toolSchemaContractIsConnectorName reports whether a name is served by the
+// connector tools.list/actions.list surface or declared by a connector
+// policy, and therefore belongs to the connector rather than mcp_tools
+// namespace.
+func toolSchemaContractIsConnectorName(reg *toolSchemaContractGoRegistry, declared map[string]bool, name string) bool {
+	if declared[name] {
+		return true
+	}
+	return reg.read[name] || reg.action[name]
+}
+
+func toolSchemaContractHasGlob(name string) bool {
+	return strings.ContainsAny(name, "*?[")
 }
 
 // ---------------------------------------------------------------------------
@@ -1992,6 +2241,28 @@ func toolSchemaContractEvaluateBaseline(findings []toolSchemaContractFinding, ba
 					"Fix it, or for a directory this task deliberately leaves untouched run "+
 					"UPDATE_TOOL_SCHEMA_BASELINE=1 from tools/manifests; the baseline may only shrink.",
 				allowed, counts[key], key))
+		}
+	}
+	return problems
+}
+
+// toolSchemaContractBaselineRaiseProblems compares the current baseline file
+// against the base revision. Every key in the current baseline is checked, so
+// a key newly added by hand (absent at the base, previous count 0) is reported
+// together with count increases. Keys removed at the base are a shrink and
+// are allowed.
+func toolSchemaContractBaselineRaiseProblems(current, prev toolSchemaContractBaseline) []string {
+	var problems []string
+	keys := make([]string, 0, len(current.Findings))
+	for key := range current.Findings {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		got := current.Findings[key]
+		if got > prev.Findings[key] {
+			problems = append(problems, fmt.Sprintf(
+				"baseline raised for %s (%d -> %d)", key, prev.Findings[key], got))
 		}
 	}
 	return problems
@@ -2140,10 +2411,8 @@ func TestToolSchemaContractAcrossRepository(t *testing.T) {
 
 	// The baseline itself may only shrink relative to the base revision.
 	if prev, ok := toolSchemaContractBaselineAtBase(t, root, os.Getenv(toolSchemaContractBaseSHAEnv)); ok {
-		for key := range prev.Findings {
-			if _, still := baseline.Findings[key]; still && baseline.Findings[key] > prev.Findings[key] {
-				t.Errorf("baseline raised for %s (%d -> %d)", key, prev.Findings[key], baseline.Findings[key])
-			}
+		for _, problem := range toolSchemaContractBaselineRaiseProblems(baseline, prev) {
+			t.Error(problem)
 		}
 	}
 
@@ -2200,14 +2469,20 @@ func TestToolSchemaContractSchemaRejectsEveryIllegalShape(t *testing.T) {
 		{"unknown type name", `{"type":"widget"}`, toolSchemaContractRuleTypeInvalid},
 		{"unknown name in type list", `{"type":["string","widget"]}`, toolSchemaContractRuleTypeInvalid},
 		{"type must be string or list", `{"type":7}`, toolSchemaContractRuleTypeInvalid},
+		{"empty type array", `{"type":[]}`, toolSchemaContractRuleTypeInvalid},
 		{"array without items", `{"type":"array"}`, toolSchemaContractRuleArrayItemsMissing},
 		{"items wrong kind", `{"type":"array","items":"string"}`, toolSchemaContractRuleItemsInvalid},
+		{"items invalid on object node", `{"type":"object","items":"string"}`, toolSchemaContractRuleItemsInvalid},
+		{"items invalid on union node", `{"type":["string","array"],"items":123}`, toolSchemaContractRuleItemsInvalid},
+		{"enum not an array", `{"type":"string","enum":"x"}`, toolSchemaContractRuleEnumInvalid},
 		{"empty enum", `{"type":"string","enum":[]}`, toolSchemaContractRuleEnumEmpty},
 		{"enum value incompatible", `{"type":"integer","enum":[1,"x"]}`, toolSchemaContractRuleEnumTypeMismatch},
 		{"enum bool is not integer", `{"type":"integer","enum":[true]}`, toolSchemaContractRuleEnumTypeMismatch},
 		{"length order", `{"type":"string","minLength":9,"maxLength":3}`, toolSchemaContractRuleLengthOrder},
 		{"items order", `{"type":"array","items":{},"minItems":9,"maxItems":3}`, toolSchemaContractRuleItemsOrder},
 		{"empty property name", `{"type":"object","properties":{"":{"type":"string"}}}`, toolSchemaContractRulePropertyEmpty},
+		{"property value not object", `{"type":"object","properties":{"a":"string"}}`, toolSchemaContractRulePropertyInvalid},
+		{"property value boolean", `{"type":"object","properties":{"a":true}}`, toolSchemaContractRulePropertyInvalid},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2250,6 +2525,9 @@ func TestToolSchemaContractLegalNestedSchemasPass(t *testing.T) {
 		`{"type":"object","properties":{"f":{"type":"object","properties":{"g":{"type":"array","items":{"type":"string"}}}}}}`,
 		`{"type":"string","enum":["a","b"]}`,
 		`{"type":"integer","minimum":1,"maximum":1}`,
+		// A well-formed items schema on a non-exact-array node is not an error.
+		`{"type":"object","items":{"type":"string"}}`,
+		`{"type":["string","array"],"items":{"type":"integer"}}`,
 	}
 	for i, raw := range legal {
 		findings := toolSchemaContractCheckNode("ext/x.json", "tool", "$",
@@ -2464,11 +2742,39 @@ func connector(method string) any {
 	if rules[toolSchemaContractRuleWriteOnReadonly] != 1 {
 		t.Errorf("want write-on-readonly, got %v", findings)
 	}
-	if rules[toolSchemaContractRuleReadNotDeclared] != 1 {
-		t.Errorf("want read-not-declared beta_other, got %v", findings)
+	// beta_other is an assistant-only read tool omitted from agent_tools and
+	// unlisted; that is allowed, so no grant/declaration finding is raised.
+	for _, f := range findings {
+		if strings.Contains(f.Detail, "beta_other") {
+			t.Errorf("assistant-only read tool must not be rejected: %v", findings)
+		}
 	}
 	if rules[toolSchemaContractRulePolicyUnknown] != 1 {
 		t.Errorf("want policy-unknown alpha_ghost, got %v", findings)
+	}
+}
+
+func TestToolSchemaContractAssistantOnlyReadToolNeedsNoAgentGrant(t *testing.T) {
+	root := t.TempDir()
+	// agent_tools only grants coding Agents. A read tool served by tools.list
+	// that is neither globbed nor unlisted stays available to the assistant and
+	// must not be flagged.
+	manifest := `{"contributes":{"connectors":[{"id":"alpha","agent_tools":["alpha_agent_*"]}]}}`
+	src := map[string]string{"app.go": `package main
+type tool struct{ Name string }
+var readTools = []tool{{Name:"alpha_assistant_only"}}
+func connector(method string) any {
+	switch method {
+	case "tools.list":
+		return map[string]any{"tools": readTools}
+	}
+	return nil
+}
+`}
+	dir := toolSchemaContractWriteExt(t, root, "alpha", manifest, src)
+	findings := toolSchemaContractScanExt(t, root, "alpha", dir, manifest)
+	if len(findings) != 0 {
+		t.Fatalf("assistant-only read tool should be allowed: %v", findings)
 	}
 }
 
@@ -2520,11 +2826,10 @@ func names() []string { return nil }
 	if !reg.dynamic {
 		t.Fatalf("expected dynamic registry detection")
 	}
-	findings := toolSchemaContractScanExt(t, root, "alpha", dir, manifest)
-	for _, f := range findings {
-		if f.Rule == toolSchemaContractRuleReadNotDeclared {
-			t.Fatalf("dynamic list must be exempt from coverage: %v", findings)
-		}
+	// The runtime-built list cannot be enumerated, so coverage/classification
+	// checks stay silent instead of guessing.
+	if findings := toolSchemaContractScanExt(t, root, "alpha", dir, manifest); len(findings) != 0 {
+		t.Fatalf("dynamic list must be exempt from coverage: %v", findings)
 	}
 }
 
@@ -2598,5 +2903,319 @@ func TestToolSchemaContractBaselineRoundTrip(t *testing.T) {
 	}
 	if loaded.Findings["k"] != 1 || loaded.Description != "x" {
 		t.Fatalf("round trip mismatch: %+v", loaded)
+	}
+}
+
+func toolSchemaContractParseSchemaPkg(t *testing.T, src string) *toolSchemaContractGoSchemaPackage {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "schema.go", src, 0)
+	if err != nil {
+		t.Fatalf("parse fixture: %v", err)
+	}
+	return toolSchemaContractBuildSchemaPackage("", []*ast.File{file})
+}
+
+func TestToolSchemaContractSharedSchemaVarAndHelperReuseResolve(t *testing.T) {
+	// The same shared variable and helper are referenced twice in one schema.
+	// The seen map must backtrack after each resolution so the second reference
+	// is not silently skipped and the whole schema is not dropped.
+	pkg := toolSchemaContractParseSchemaPkg(t, `package x
+var shared = map[string]any{"type": "string"}
+var schema = map[string]any{
+  "properties": map[string]any{"a": shared, "b": shared},
+}
+func helper() map[string]any { return map[string]any{"type": "integer"} }
+var helperSchema = map[string]any{
+  "properties": map[string]any{"a": helper(), "b": helper()},
+}
+`)
+	for _, name := range []string{"schema", "helperSchema"} {
+		value, ok := toolSchemaContractEvalSchemaExpr(pkg.exprs[name], pkg, map[string]bool{}, 0)
+		if !ok {
+			t.Fatalf("schema %s should evaluate despite repeated references", name)
+		}
+		root, ok := value.(map[string]any)
+		if !ok {
+			t.Fatalf("schema %s must be an object", name)
+		}
+		props, ok := root["properties"].(map[string]any)
+		if !ok || len(props) != 2 {
+			t.Fatalf("schema %s should retain both properties, got %#v", name, root["properties"])
+		}
+		for _, child := range props {
+			if _, ok := child.(map[string]any); !ok {
+				t.Fatalf("shared schema reference was not resolved: %#v", child)
+			}
+		}
+	}
+
+	// An explicit empty-string key survives evaluation so the property-name
+	// invariant can report it instead of the whole schema being skipped.
+	emptyKeyPkg := toolSchemaContractParseSchemaPkg(t, `package x
+var schema = map[string]any{"properties": map[string]any{"": map[string]any{"type": "string"}}}
+`)
+	value, ok := toolSchemaContractEvalSchemaExpr(emptyKeyPkg.exprs["schema"], emptyKeyPkg, map[string]bool{}, 0)
+	if !ok {
+		t.Fatal("empty-string map key should be a valid evaluable key")
+	}
+	props := value.(map[string]any)["properties"].(map[string]any)
+	if _, present := props[""]; !present {
+		t.Fatalf("empty key lost during evaluation: %#v", props)
+	}
+	findings := toolSchemaContractCheckNode("ext/x.go", "Go schema", "$", value.(map[string]any), true)
+	if toolSchemaContractRuleSet(findings)[toolSchemaContractRulePropertyEmpty] != 1 {
+		t.Fatalf("want empty property name finding, got %v", findings)
+	}
+}
+
+func TestToolSchemaContractDynamicAppendScopedToToolLists(t *testing.T) {
+	root := t.TempDir()
+	// An unrelated string slice appended in init must not disable the package
+	// gate; the alpha_extra contribution is still detected as undeclared.
+	manifest := toolSchemaContractMCPManifest
+	src := map[string]string{"main.go": `package main
+type params struct{ Contribution string }
+func call(p params) {
+	switch p.Contribution {
+	case "alpha_read", "alpha_extra":
+	}
+}
+var scratch = []string{}
+func init() { scratch = append(scratch, "unrelated") }
+`}
+	dir := toolSchemaContractWriteExt(t, root, "alpha", manifest, src)
+	reg := toolSchemaContractAnalyzeExtension(dir)
+	if reg.dynamic {
+		t.Fatalf("an unrelated slice append must not mark the registry dynamic")
+	}
+	findings := toolSchemaContractScanExt(t, root, "alpha", dir, manifest)
+	if got := toolSchemaContractRuleSet(findings)[toolSchemaContractRuleMCPUndeclared]; got != 1 {
+		t.Fatalf("want undeclared alpha_extra despite unrelated append, got %v", findings)
+	}
+}
+
+func TestToolSchemaContractCloneSelectorResolvesToolList(t *testing.T) {
+	root := t.TempDir()
+	manifest := `{"contributes":{"connectors":[{"id":"alpha","agent_tools":["alpha_*"]}]}}`
+	src := map[string]string{"app.go": `package main
+type tool struct{ Name string }
+var readTools = []tool{{Name:"alpha_list"}}
+func connector(method string) any {
+	switch method {
+	case "tools.list":
+		return slices.Clone(readTools)
+	}
+	return nil
+}
+`}
+	dir := toolSchemaContractWriteExt(t, root, "alpha", manifest, src)
+	reg := toolSchemaContractAnalyzeExtension(dir)
+	if reg.dynamic {
+		t.Fatalf("slices.Clone of a static tool list must not be dynamic")
+	}
+	if !reg.read["alpha_list"] {
+		t.Fatalf("alpha_list should be classified read, got read=%v", reg.read)
+	}
+	findings := toolSchemaContractScanExt(t, root, "alpha", dir, manifest)
+	if len(findings) != 0 {
+		t.Fatalf("cloned read list should be consistent: %v", findings)
+	}
+}
+
+func TestToolSchemaContractPkgHasMethodPrecision(t *testing.T) {
+	root := t.TempDir()
+	manifest := `{"contributes":{"mcp_tools":[
+		{"id":"alpha_read","access":"read","input_schema":{"type":"object"}},
+		{"id":"alpha_write","access":"write","input_schema":{"type":"object"}}
+	]}}`
+	contribution := `package main
+type params struct{ Contribution string }
+func call(p params) { switch p.Contribution { case "alpha_read", "alpha_write": } }
+`
+	// A data map that happens to use "describe" as a key is not a handler
+	// registry and must not satisfy the describe-surface requirement.
+	dataSrc := map[string]string{"main.go": contribution + `
+var data = map[string]any{"describe": "a description", "do": 42}
+`}
+	dataDir := toolSchemaContractWriteExt(t, root, "data", manifest, dataSrc)
+	dataFindings := toolSchemaContractScanExt(t, root, "data", dataDir, manifest)
+	if got := toolSchemaContractRuleSet(dataFindings)[toolSchemaContractRuleMCPWriteNoConfirm]; got != 1 {
+		t.Fatalf("data map key must not count as describe method, got %v", dataFindings)
+	}
+
+	// A method-routing switch satisfies it, including a trimmed method tag.
+	routerSrc := map[string]string{"main.go": contribution + `
+func handle(method string) {
+	switch strings.TrimPrefix(method, "mcp.") {
+	case "describe":
+	case "do":
+	}
+}
+`}
+	routerDir := toolSchemaContractWriteExt(t, root, "router", manifest, routerSrc)
+	routerFindings := toolSchemaContractScanExt(t, root, "router", routerDir, manifest)
+	if got := toolSchemaContractRuleSet(routerFindings)[toolSchemaContractRuleMCPWriteNoConfirm]; got != 0 {
+		t.Fatalf("method router should satisfy describe surface, got %v", routerFindings)
+	}
+
+	// A named handler registry (ext.Methods) also satisfies it.
+	registrySrc := map[string]string{"main.go": contribution + `
+var methods = ext.Methods{"describe": describeHandler, "do": doHandler}
+func describeHandler() {}
+func doHandler() {}
+`}
+	registryDir := toolSchemaContractWriteExt(t, root, "registry", manifest, registrySrc)
+	registryFindings := toolSchemaContractScanExt(t, root, "registry", registryDir, manifest)
+	if got := toolSchemaContractRuleSet(registryFindings)[toolSchemaContractRuleMCPWriteNoConfirm]; got != 0 {
+		t.Fatalf("handler registry should satisfy describe surface, got %v", registryFindings)
+	}
+}
+
+func TestToolSchemaContractBaselineRaiseDetectsNewKey(t *testing.T) {
+	prev := toolSchemaContractBaseline{Findings: map[string]int{"a": 1}}
+	current := toolSchemaContractBaseline{Findings: map[string]int{"a": 2, "b": 1}}
+	problems := toolSchemaContractBaselineRaiseProblems(current, prev)
+	if len(problems) != 2 {
+		t.Fatalf("want increase of a and new key b, got %v", problems)
+	}
+
+	// Shrink and removal are allowed, including a key dropped entirely.
+	shrunk := toolSchemaContractBaseline{Findings: map[string]int{"a": 1}}
+	if got := toolSchemaContractBaselineRaiseProblems(shrunk, prev); len(got) != 0 {
+		t.Fatalf("equal count must not be a raise: %v", got)
+	}
+	empty := toolSchemaContractBaseline{Findings: map[string]int{}}
+	if got := toolSchemaContractBaselineRaiseProblems(empty, prev); len(got) != 0 {
+		t.Fatalf("removing keys is a shrink and must pass: %v", got)
+	}
+}
+
+func TestToolSchemaContractMCPAndConnectorNamespacesAreSeparate(t *testing.T) {
+	root := t.TempDir()
+	manifest := `{"contributes": {
+	  "mcp_tools": [{"id":"alpha_mcp_read","access":"read","input_schema":{"type":"object"}}],
+	  "connectors": [{"id":"alpha","agent_tools":["alpha_*"]}]
+	}}`
+	src := map[string]string{"main.go": `package main
+type params struct{ Contribution string }
+func call(p params) {
+	switch p.Contribution {
+	case "alpha_mcp_read", "alpha_mcp_extra":
+	}
+}
+type tool struct{ Name string }
+var readTools = []tool{{Name:"alpha_conn_read"}}
+func connector(method string) any {
+	switch method {
+	case "tools.list":
+		return map[string]any{"tools": readTools}
+	}
+	return nil
+}
+`}
+	dir := toolSchemaContractWriteExt(t, root, "alpha", manifest, src)
+	findings := toolSchemaContractScanExt(t, root, "alpha", dir, manifest)
+	rules := toolSchemaContractRuleSet(findings)
+	if rules[toolSchemaContractRuleMCPUndeclared] != 1 {
+		t.Fatalf("want exactly one MCP undeclared alpha_mcp_extra, got %v", findings)
+	}
+	for _, f := range findings {
+		if strings.Contains(f.Detail, "alpha_conn_read") {
+			t.Fatalf("connector tool must not be compared as an mcp_tools contribution: %v", findings)
+		}
+	}
+}
+
+func TestToolSchemaContractInlineToolListsEnumerated(t *testing.T) {
+	root := t.TempDir()
+	manifest := `{"contributes":{"connectors":[{"id":"alpha","agent_tools":["alpha_*"]}]}}`
+
+	// Rayneo-style inline []map[string]any with lowercase "name" inside the
+	// {"tools": [...]} wrapper.
+	mapSrc := map[string]string{"app.go": `package main
+func connector(method string) any {
+	switch method {
+	case "tools.list":
+		return map[string]any{"tools": []any{map[string]any{"name": "alpha_inline"}}}
+	}
+	return nil
+}
+`}
+	mapDir := toolSchemaContractWriteExt(t, root, "maplist", manifest, mapSrc)
+	mapReg := toolSchemaContractAnalyzeExtension(mapDir)
+	if mapReg.dynamic {
+		t.Fatalf("inline literal map list should enumerate statically")
+	}
+	if !mapReg.read["alpha_inline"] {
+		t.Fatalf("alpha_inline should be classified read, got %v", mapReg.read)
+	}
+	if findings := toolSchemaContractScanExt(t, root, "maplist", mapDir, manifest); len(findings) != 0 {
+		t.Fatalf("inline map list should be consistent: %v", findings)
+	}
+
+	// Direct inline struct slice returned from actions.list.
+	structSrc := map[string]string{"app.go": `package main
+type tool struct{ Name string }
+func connector(method string) any {
+	switch method {
+	case "actions.list":
+		return []tool{{Name: "alpha_action"}}
+	}
+	return nil
+}
+`}
+	structDir := toolSchemaContractWriteExt(t, root, "structlist", manifest, structSrc)
+	structReg := toolSchemaContractAnalyzeExtension(structDir)
+	if structReg.dynamic {
+		t.Fatalf("inline struct slice should enumerate statically")
+	}
+	if !structReg.action["alpha_action"] {
+		t.Fatalf("alpha_action should be classified action, got %v", structReg.action)
+	}
+
+	// An element that cannot be resolved conservatively marks the list dynamic
+	// rather than silently returning nothing.
+	dynSrc := map[string]string{"app.go": `package main
+func connector(method string) any {
+	switch method {
+	case "tools.list":
+		return []any{someToolName()}
+	}
+	return nil
+}
+`}
+	dynDir := toolSchemaContractWriteExt(t, root, "dynlist", manifest, dynSrc)
+	if reg := toolSchemaContractAnalyzeExtension(dynDir); !reg.dynamic {
+		t.Fatalf("unresolvable inline element must mark the list dynamic")
+	}
+}
+
+func TestToolSchemaContractRecursesIntoPrefixItemsAdditionalItemsDependencies(t *testing.T) {
+	schema := toolSchemaContractSchema(t, `{
+	  "type":"object",
+	  "prefixItems":[{"type":"array"}],
+	  "additionalItems":{"properties":{"":{"type":"string"}}},
+	  "dependencies":{"foo":{"properties":{"":{"type":"string"}}},"bar":["a","b"]}
+	}`)
+	findings := toolSchemaContractCheckNode("ext/x.json", "tool", "$", schema, true)
+	rules := toolSchemaContractRuleSet(findings)
+	if rules[toolSchemaContractRuleArrayItemsMissing] != 1 {
+		t.Fatalf("want nested prefixItems array finding, got %v", findings)
+	}
+	if rules[toolSchemaContractRulePropertyEmpty] != 2 {
+		t.Fatalf("want empty property in additionalItems and dependencies, got %v", findings)
+	}
+
+	// A well-formed schema-form dependency and prefix/additional items pass;
+	// the string-array dependency form is not a schema and is not traversed.
+	legal := toolSchemaContractSchema(t, `{
+	  "type":"object",
+	  "prefixItems":[{"type":"string"}],
+	  "additionalItems":{"type":"integer"},
+	  "dependencies":{"a":["b"]}
+	}`)
+	if findings := toolSchemaContractCheckNode("ext/x.json", "tool", "$", legal, true); len(findings) != 0 {
+		t.Fatalf("legal prefixItems/additionalItems/dependencies should pass: %v", findings)
 	}
 }
