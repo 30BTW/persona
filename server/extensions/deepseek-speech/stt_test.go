@@ -319,3 +319,18 @@ func TestTranscribeWAVClassifiesHTTP200ErrorByBodyCode(t *testing.T) {
 		}
 	})
 }
+
+func TestTranscribeEmptyResponseFailsClosed(t *testing.T) {
+	for _, body := range []string{"", "   ", "\n\t", "null", " null "} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(body))
+		}))
+		_, err := transcribeWAV(t.Context(), srv.Client(), srv.URL, "sk-test", make([]byte, bytesPerSec/2), 0)
+		srv.Close()
+		if err == nil || kindOf(err) != failFailed {
+			t.Fatalf("body %q: err=%v, want failFailed", body, err)
+		}
+	}
+}

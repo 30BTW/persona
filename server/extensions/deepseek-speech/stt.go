@@ -36,9 +36,7 @@ type sttAPIResponse struct {
 // endpoint as multipart file `audio.wav` and maps its plain text answer onto
 // the chunk's recording window.
 func transcribeWAV(ctx context.Context, client *http.Client, endpoint, key string, pcm []byte, chunkStart float64) (sttResult, error) {
-	if client == nil {
-		client = &http.Client{}
-	}
+	client = guardRedirects(client)
 	chunkDur := samplesToSec(int64(len(pcm) / 2))
 	if chunkDur > maxASRSeconds {
 		return sttResult{}, &failure{service: serviceASR, kind: failFailed, msg: fmt.Sprintf("audio exceeds %d seconds", maxASRSeconds)}
@@ -75,6 +73,7 @@ func transcribeWAV(ctx context.Context, client *http.Client, endpoint, key strin
 
 	resp, err := client.Do(req)
 	if err != nil {
+		closeResponseBody(resp)
 		return sttResult{}, &failure{service: serviceASR, kind: failNetwork, err: err}
 	}
 	defer resp.Body.Close()
@@ -150,8 +149,14 @@ func errorBodyStatus(obj map[string]json.RawMessage, fallback int) int {
 
 func parseSTTResponse(raw []byte, statusCode int, chunkStart, chunkDur float64) (sttResult, error) {
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		return sttResult{duration: chunkDur}, nil
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		// An empty, null or 204 answer to an uploaded speech chunk is an
+		// upstream failure, not confirmed silence: fail closed so retries can
+		// recover it.
+		return sttResult{}, &failure{
+			service: serviceASR, kind: failFailed, status: statusCode,
+			msg: "empty transcription response",
+		}
 	}
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(trimmed, &obj); err != nil {

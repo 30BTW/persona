@@ -23,10 +23,9 @@ type ttsRequestBody struct {
 // to onPCM as they arrive. If an OpenAI-compatible server returns a RIFF/WAVE header
 // despite response_format="pcm", the WAV header is stripped transparently and its rate
 // is forwarded.
-func synthesize(ctx context.Context, client *http.Client, endpoint, key, model, voice, text string, speed *float64, defaultRate int, onPCM func(rate int, pcm []byte) error) error {
-	if client == nil {
-		client = &http.Client{}
-	}
+func synthesize(ctx context.Context, client *http.Client, endpoint, key, model, voice, text string, speed *float64, defaultRate int, onPCM func(rate int, pcm []byte) error) (err error) {
+	defer func() { err = scrubError(err, key) }()
+	client = guardRedirects(client)
 	payload, err := json.Marshal(ttsRequestBody{
 		Model:          model,
 		Input:          text,
@@ -49,6 +48,7 @@ func synthesize(ctx context.Context, client *http.Client, endpoint, key, model, 
 
 	resp, err := client.Do(req)
 	if err != nil {
+		closeResponseOnError(resp, err)
 		return &failure{service: serviceTTS, kind: failNetwork, err: err}
 	}
 	defer resp.Body.Close()

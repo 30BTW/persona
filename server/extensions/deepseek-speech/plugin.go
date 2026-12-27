@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -105,6 +106,10 @@ type Plugin struct {
 	client *http.Client
 	active map[string][]string
 	board  board
+
+	cfgMu  sync.RWMutex
+	cfgGen uint64
+
 	jobs   atomic.Int64
 	speaks atomic.Int64
 	tests  atomic.Int64
@@ -119,17 +124,18 @@ func newPlugin(form settingsForm, key string, lang string, logger *log.Logger) *
 		key:    strings.TrimSpace(key),
 		lang:   language(lang, "en"),
 		logger: logger,
-		client: &http.Client{},
+		client: newAPIClient(),
 	}
 }
 
 func (pl *Plugin) logf(format string, args ...any) { pl.logger.Printf(format, args...) }
 
 func (pl *Plugin) on(point, cid string) bool {
-	if pl.active == nil {
+	snap := pl.snapshot()
+	if snap.active == nil {
 		return true
 	}
-	return slices.Contains(pl.active[point], cid)
+	return slices.Contains(snap.active[point], cid)
 }
 
 func (pl *Plugin) Handler() http.Handler {
@@ -183,11 +189,18 @@ func Program() ext.Program {
 	return ext.Program{
 		ID: ExtensionID, Version: "1.0.0", Manifest: Manifest,
 		Init: func(ctx context.Context, init *ext.Init, hub *ext.Hub) (map[string]any, error) {
-			pl.form = parseForm(init.InitializeParams.Config)
-			pl.key = strings.TrimSpace(init.InitializeParams.Secrets[SecretKey])
-			pl.lang = language(init.Hub.Locale, pl.lang)
-			pl.active = init.InitializeParams.Active
-			pl.board.load(ext.Env().Data, fingerprint(pl.key, pl.form))
+			form, err := decodeSettingsConfig(init.InitializeParams.Config)
+			if err != nil {
+				// Never keep a half-parsed form or the previous credential:
+				// publish a safe empty configuration and close pooled conns.
+				pl.configure(settingsForm{}, "", pl.snapshot().lang, init.InitializeParams.Active)
+				pl.board.load("", "")
+				return nil, &ext.Error{Code: "invalid_params", Message: "invalid extension configuration"}
+			}
+			key := normalizedSecret(init.InitializeParams.Secrets[SecretKey])
+			lang := language(init.Hub.Locale, pl.snapshot().lang)
+			pl.configure(form, key, lang, init.InitializeParams.Active)
+			pl.board.load(ext.Env().Data, fingerprint(key, form))
 			return nil, nil
 		},
 		Namespaces: map[string]ext.Handler{"settings": pl.settings},
@@ -212,17 +225,31 @@ func (pl *Plugin) settings(ctx context.Context, method string, raw json.RawMessa
 	if method != "check" {
 		return nil, ext.UnknownMethod("settings." + method)
 	}
-	var p wire.SettingsCheckParams
-	if err := json.Unmarshal(raw, &p); err != nil {
+	params, err := decodeSettingsParams(raw)
+	if err != nil {
 		return nil, &ext.Error{Code: "invalid_params", Message: err.Error()}
+	}
+	form, err := decodeSettingsConfig(params.Config)
+	if err != nil {
+		return nil, &ext.Error{Code: "invalid_params", Message: err.Error()}
+	}
+	rawKey := strings.TrimSpace(params.Secrets[SecretKey])
+	key := normalizedSecret(rawKey)
+	if rawKey != "" && key != rawKey {
+		return nil, &ext.Error{Code: "invalid_params", Message: "invalid API key"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, checkMost)
 	defer cancel()
-	client := pl.client
-	if p.Proxy != "" {
-		client = ext.SettingsCheckClient(p)
+	snap := pl.snapshot()
+	client := snap.client
+	if params.Proxy != "" {
+		// The check-only proxy client must not keep pooled connections or the
+		// proxy credential alive after settings.check answers.
+		proxyClient := ext.SettingsCheckClient(params)
+		defer proxyClient.CloseIdleConnections()
+		client = proxyClient
 	}
-	return pl.checkSettings(ctx, parseForm(p.Config), p.Secrets[SecretKey], client), nil
+	return pl.checkSettings(ctx, form, key, client), nil
 }
 
 func since(t time.Time) time.Duration { return time.Since(t).Round(10 * time.Millisecond) }

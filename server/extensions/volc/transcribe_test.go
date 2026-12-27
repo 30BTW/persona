@@ -259,6 +259,41 @@ func TestInfo(t *testing.T) {
 	}
 }
 
+// TestTranscriptionInfoReportsRejectedASRKey pins the setup state after the
+// ASR service refuses the saved key: the manager must be told to replace it.
+// A TTS-only refusal must not mark transcription setup, and vice versa.
+func TestTranscriptionInfoReportsRejectedASRKey(t *testing.T) {
+	getInfo := func(pl *Plugin) map[string]any {
+		srv := httptest.NewServer(pl.Handler())
+		defer srv.Close()
+		res, err := http.Get(srv.URL + "/transcription/volc/info")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", res.StatusCode)
+		}
+		var v map[string]any
+		if err := json.NewDecoder(res.Body).Decode(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+
+	asrRejected := testPlugin(t, settingsForm{}, "saved-key")
+	asrRejected.board.set(serviceASR, &failure{service: serviceASR, kind: failForbidden}, 0, sourceUse)
+	if v := getInfo(asrRejected); v["setup"] != setupKeyRejected {
+		t.Fatalf("ASR refusal: setup = %v, want %q", v["setup"], setupKeyRejected)
+	}
+
+	ttsRejected := testPlugin(t, settingsForm{}, "saved-key")
+	ttsRejected.board.set(serviceTTS, &failure{service: serviceTTS, kind: failForbidden}, 0, sourceUse)
+	if v := getInfo(ttsRejected); v["setup"] != nil {
+		t.Fatalf("TTS refusal must not mark transcription setup: %v", v)
+	}
+}
+
 func toStrings(v any) []string {
 	var out []string
 	for _, x := range v.([]any) {

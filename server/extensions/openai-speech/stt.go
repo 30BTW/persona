@@ -73,10 +73,9 @@ func glossaryPrompt(terms []string) string {
 	return strings.Join(parts, ", ")
 }
 
-func transcribeWAV(ctx context.Context, client *http.Client, endpoint, key, model, langHint, prompt string, pcm []byte, chunkStart float64) (sttResult, error) {
-	if client == nil {
-		client = &http.Client{}
-	}
+func transcribeWAV(ctx context.Context, client *http.Client, endpoint, key, model, langHint, prompt string, pcm []byte, chunkStart float64) (result sttResult, err error) {
+	defer func() { err = scrubError(err, key) }()
+	client = guardRedirects(client)
 	wav := encodeWAV(pcm)
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
@@ -122,6 +121,7 @@ func transcribeWAV(ctx context.Context, client *http.Client, endpoint, key, mode
 
 	resp, err := client.Do(req)
 	if err != nil {
+		closeResponseOnError(resp, err)
 		return sttResult{}, &failure{service: serviceASR, kind: failNetwork, err: err}
 	}
 	defer resp.Body.Close()
@@ -159,8 +159,15 @@ func isNonEmptyJSONError(raw json.RawMessage) bool {
 
 func parseSTTResponse(raw []byte, contentType string, statusCode int, chunkStart, chunkDur float64) (sttResult, error) {
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		return sttResult{duration: chunkDur}, nil
+	if statusCode == http.StatusNoContent || len(trimmed) == 0 {
+		// A 2xx transcription response must carry a body; an empty or 204 reply
+		// is a malformed upstream, not a successful empty transcript.
+		return sttResult{}, &failure{
+			service: serviceASR,
+			kind:    failFailed,
+			status:  statusCode,
+			msg:     "empty transcription response from server",
+		}
 	}
 
 	plainTextResult := func() sttResult {

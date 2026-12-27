@@ -49,6 +49,11 @@ const (
 	failFailed     = "failed"      // anything else
 )
 
+// errNoAudio marks a completed synthesis stream that carried no PCM. It is
+// classified as the generic failed kind for connection tests, but the speech
+// point maps it to its established 504 no_audio response.
+var errNoAudio = errors.New("synthesis returned no audio")
+
 // failure is a call to the service that did not go: what kind, which service, and what it said (diagnostics only:
 // the log, never a reply; it never carries the key, which the service does not echo).
 type failure struct {
@@ -80,10 +85,19 @@ func (f *failure) Error() string {
 	if f.logid != "" {
 		fmt.Fprintf(&b, " (logid %s)", f.logid)
 	}
-	return b.String()
+	return redactSecrets(b.String(), "")
 }
 
 func (f *failure) Unwrap() error { return f.err }
+
+// closeResponseOnError closes a response body when client.Do returned both a
+// response and an error (for example a redirect-policy rejection). Callers
+// still defer Close on the success path. A nil response or body is a no-op.
+func closeResponseOnError(resp *http.Response, err error) {
+	if err != nil && resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+}
 
 // kindOf is err's kind, failFailed for an error that is not a failure.
 func kindOf(err error) string {

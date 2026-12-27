@@ -40,10 +40,19 @@ func (f *failure) Error() string {
 	if f.err != nil {
 		fmt.Fprintf(&b, ": %v", f.err)
 	}
-	return b.String()
+	return redactSecrets(b.String(), "")
 }
 
 func (f *failure) Unwrap() error { return f.err }
+
+// closeResponseBody closes a non-nil response body returned alongside a
+// request error. Go normally closes it itself, but a custom RoundTripper can
+// return both a response and an error; closing here prevents a body leak.
+func closeResponseBody(resp *http.Response) {
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+}
 
 func kindOf(err error) string {
 	var f *failure

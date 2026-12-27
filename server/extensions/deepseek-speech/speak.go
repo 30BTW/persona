@@ -1,9 +1,7 @@
 package deepseekspeech
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,9 +21,17 @@ const (
 
 var speakMost = 150 * time.Second
 
+// ttsAudioByteLimit bounds the PCM bytes forwarded for one request. The
+// upstream stream is copied chunk by chunk and never buffered, but a runaway
+// response is cut at the same audio budget speakMost allows at 24 kHz PCM16.
+var ttsAudioByteLimit int64 = int64(speakMost/time.Second) * ttsSampleRate * 2
+
+var errAudioLimit = errors.New("audio response exceeded the byte limit")
+
 type speakRequest struct {
 	Text  string `json:"text"`
 	Voice string `json:"voice,omitempty"`
+	Lang  string `json:"lang,omitempty"`
 }
 
 func (pl *Plugin) speechCaller(w http.ResponseWriter, r *http.Request) bool {
@@ -41,7 +47,7 @@ func (pl *Plugin) serveSpeechInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	info := wire.SpeechInfo{Protocol: SpeechProtocol, Rate: ttsSampleRate}
-	if strings.TrimSpace(pl.key) == "" {
+	if strings.TrimSpace(pl.snapshot().key) == "" {
 		info.Setup = setupKey
 	}
 	writeJSON(w, http.StatusOK, info)
@@ -57,22 +63,25 @@ func (pl *Plugin) serveSpeak(w http.ResponseWriter, r *http.Request) {
 	if !pl.speechCaller(w, r) {
 		return
 	}
-	var req speakRequest
-	if body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10)); err != nil {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSpeakBodyBytes))
+	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			speakError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "the request body exceeds 64 KB")
 			return
 		}
-		speakError(w, http.StatusBadRequest, "bad_request", "the body is JSON: {text, voice?}")
+		speakError(w, http.StatusBadRequest, "bad_request", "the body is JSON: {text, voice?, lang?}")
 		return
-	} else if dec := json.NewDecoder(bytes.NewReader(body)); dec.Decode(&req) != nil || dec.Decode(&struct{}{}) != io.EOF {
-		speakError(w, http.StatusBadRequest, "bad_request", "the body is JSON: {text, voice?}")
+	}
+	req, err := decodeSpeakRequest(body)
+	if err != nil {
+		speakError(w, http.StatusBadRequest, "bad_request", "the body is JSON: {text, voice?, lang?}")
 		return
 	}
 
 	text := strings.TrimSpace(req.Text)
 	n := utf8.RuneCountInString(text)
+	snap := pl.snapshot()
 	switch {
 	case n == 0:
 		speakError(w, http.StatusBadRequest, "bad_request", "no text to read")
@@ -83,12 +92,12 @@ func (pl *Plugin) serveSpeak(w http.ResponseWriter, r *http.Request) {
 	case billingChars(text) > maxTTSBillingChars:
 		speakError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("the text exceeds %d billing characters", maxTTSBillingChars))
 		return
-	case strings.TrimSpace(pl.key) == "":
+	case strings.TrimSpace(snap.key) == "" || !validSecret(snap.key):
 		speakError(w, http.StatusServiceUnavailable, "no_upstream", "no DeepSeek API key is configured")
 		return
 	}
 
-	voice := pl.form.voice()
+	voice := snap.form.voice()
 	if v := strings.ToLower(strings.TrimSpace(req.Voice)); validVoice(v) {
 		voice = v
 	}
@@ -98,8 +107,12 @@ func (pl *Plugin) serveSpeak(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), speakMost)
 	defer cancel()
 
-	sentBytes, first := 0, time.Duration(0)
-	err := synthesize(ctx, pl.client, deepSeekTTSURL, pl.key, voice, text, func(rate int, pcm []byte) error {
+	var sentBytes int64
+	first := time.Duration(0)
+	err = synthesize(ctx, snap.client, deepSeekTTSURL, snap.key, voice, text, func(rate int, pcm []byte) error {
+		if sentBytes+int64(len(pcm)) > ttsAudioByteLimit {
+			return errAudioLimit
+		}
 		if sentBytes == 0 {
 			first = time.Since(began)
 			h := w.Header()
@@ -112,7 +125,7 @@ func (pl *Plugin) serveSpeak(w http.ResponseWriter, r *http.Request) {
 			return errHungUp
 		}
 		_ = http.NewResponseController(w).Flush()
-		sentBytes += len(pcm)
+		sentBytes += int64(len(pcm))
 		return nil
 	})
 
@@ -135,14 +148,14 @@ func (pl *Plugin) serveSpeak(w http.ResponseWriter, r *http.Request) {
 		pl.board.set(serviceTTS, nil, first, sourceUse)
 	}
 	pl.logf("speak %d: voice %s, %d characters: %s; %d bytes at %d Hz in %v (first audio %v)%s",
-		id, voice, n, outcome, sentBytes, ttsSampleRate, since(began), first.Round(time.Millisecond), errNote(err))
+		id, voice, n, outcome, sentBytes, ttsSampleRate, since(began), first.Round(time.Millisecond), pl.noteForLog(err))
 }
 
 var errHungUp = errors.New("the app hung up")
 
-func errNote(err error) string {
+func (pl *Plugin) noteForLog(err error) string {
 	if err == nil || errors.Is(err, errHungUp) {
 		return ""
 	}
-	return ": " + err.Error()
+	return ": " + pl.redactError(err)
 }

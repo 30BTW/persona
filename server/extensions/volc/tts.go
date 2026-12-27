@@ -6,6 +6,9 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -27,6 +30,29 @@ const ttsChunkRunes = 300
 
 // ttsLineMost bounds one line of the answer (a piece of base64 audio).
 const ttsLineMost = 4 << 20
+
+// ttsStreamMost bounds the aggregate bytes of one text piece's streamed
+// answer. ttsLineMost only caps a single line; a piece streams many lines, so
+// the whole response needs its own generous cap. It is a variable so tests can
+// shrink it.
+var ttsStreamMost int64 = 64 << 20
+
+// errTTSTooLarge marks an answer stream that exceeded ttsStreamMost.
+var errTTSTooLarge = errors.New("tts answer stream exceeds the per-piece byte limit")
+
+// ttsByteCounter counts bytes read from the underlying response body. It sits
+// below an io.LimitReader of ttsStreamMost+1 so an over-long stream is detected
+// by the extra byte instead of being silently truncated.
+type ttsByteCounter struct {
+	r io.Reader
+	n int64
+}
+
+func (c *ttsByteCounter) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
 
 // ttsFirstAudio bounds the wait for a request's answer (a variable: tests shorten it).
 var ttsFirstAudio = 15 * time.Second
@@ -64,7 +90,8 @@ func ttsResource(voice string) string {
 
 // synthesize reads text aloud in voice and hands its audio on as it comes (24 kHz PCM16). A text longer than a request
 // takes goes piece by piece. It returns once all of it was said or at the first failure; emit's error stops it.
-func synthesize(ctx context.Context, client *http.Client, cred credentials, voice, text string, emit func([]byte) error) error {
+func synthesize(ctx context.Context, client *http.Client, cred credentials, voice, text string, emit func([]byte) error) (err error) {
+	defer func() { err = scrubError(err, cred.key) }()
 	for _, piece := range ttsPieces(text) {
 		if err := synthesizeOne(ctx, client, cred, voice, piece, emit); err != nil {
 			return err
@@ -73,7 +100,9 @@ func synthesize(ctx context.Context, client *http.Client, cred credentials, voic
 	return nil
 }
 
-func synthesizeOne(ctx context.Context, client *http.Client, cred credentials, voice, text string, emit func([]byte) error) error {
+func synthesizeOne(ctx context.Context, client *http.Client, cred credentials, voice, text string, emit func([]byte) error) (err error) {
+	defer func() { err = scrubError(err, cred.key) }()
+	client = guardRedirects(client)
 	body, _ := json.Marshal(ttsRequest{User: ttsUser{UID: "persona"},
 		ReqParams: ttsParams{Text: text, Speaker: voice, AudioParams: ttsAudioParams{Format: "pcm", SampleRate: ttsRate}}})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ttsURL, bytes.NewReader(body))
@@ -101,6 +130,7 @@ func synthesizeOne(ctx context.Context, client *http.Client, cred credentials, v
 	}()
 	res, err := client.Do(req.WithContext(rctx))
 	if err != nil {
+		closeResponseOnError(res, err)
 		return &failure{service: "tts", kind: failNetwork, err: err}
 	}
 	defer res.Body.Close()
@@ -109,10 +139,20 @@ func synthesizeOne(ctx context.Context, client *http.Client, cred credentials, v
 		code, msg := answerOf(res.Body)
 		return &failure{service: "tts", kind: classify(res.StatusCode, code, msg), status: res.StatusCode, code: code, msg: msg, logid: logid}
 	}
-	sc := bufio.NewScanner(res.Body)
+	counter := &ttsByteCounter{r: res.Body}
+	sc := bufio.NewScanner(io.LimitReader(counter, ttsStreamMost+1))
 	sc.Buffer(make([]byte, 64<<10), ttsLineMost)
 	first := true
+	audio := false
+	empty := func() error {
+		return &failure{service: "tts", kind: failFailed, status: res.StatusCode,
+			msg: "synthesis answer carried no audio", err: errNoAudio, logid: logid}
+	}
 	for sc.Scan() {
+		if counter.n > ttsStreamMost {
+			return &failure{service: "tts", kind: failFailed,
+				err: fmt.Errorf("%w (%d bytes)", errTTSTooLarge, ttsStreamMost), logid: logid}
+		}
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
 			continue
@@ -131,6 +171,9 @@ func synthesizeOne(ctx context.Context, client *http.Client, cred credentials, v
 		}
 		switch {
 		case v.Code == ttsCodeDone:
+			if !audio {
+				return empty()
+			}
 			return nil
 		case v.Code != 0:
 			return &failure{service: "tts", kind: classify(0, v.Code, v.Message), code: v.Code, msg: v.Message, logid: logid}
@@ -139,6 +182,10 @@ func synthesizeOne(ctx context.Context, client *http.Client, cred credentials, v
 			if err != nil {
 				return &failure{service: "tts", kind: failFailed, err: err, logid: logid}
 			}
+			if len(pcm) == 0 {
+				continue
+			}
+			audio = true
 			if err := emit(pcm); err != nil {
 				return err
 			}
@@ -146,6 +193,13 @@ func synthesizeOne(ctx context.Context, client *http.Client, cred credentials, v
 	}
 	if err := sc.Err(); err != nil {
 		return &failure{service: "tts", kind: failNetwork, err: err, logid: logid}
+	}
+	if counter.n > ttsStreamMost {
+		return &failure{service: "tts", kind: failFailed,
+			err: fmt.Errorf("%w (%d bytes)", errTTSTooLarge, ttsStreamMost), logid: logid}
+	}
+	if !audio {
+		return empty()
 	}
 	return nil // the stream ended without its last line: what came was said
 }
