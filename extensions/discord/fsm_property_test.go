@@ -91,6 +91,9 @@ func TestPropertyConnAuthLifecycleFSM(t *testing.T) {
 
 		h := exttest.Start(t, manifest, exttest.Serve(t, c.program(version)))
 		<-c.ready
+		c.mu.Lock()
+		hub := c.hub
+		c.mu.Unlock()
 		h.Answer(ext.ConnectorNamespace+".secrets.save", func(raw json.RawMessage) (any, error) {
 			var p wire.ConnectorSecretSaveParams
 			if err := json.Unmarshal(raw, &p); err != nil {
@@ -228,7 +231,7 @@ func TestPropertyConnAuthLifecycleFSM(t *testing.T) {
 					// Clear proxy first so concurrent auth mutations actually execute.
 					if _, err := c.init(initCtx, &ext.Init{
 						InitializeParams: wire.InitializeParams{Secrets: map[string]string{"proxy": ""}},
-					}, c.hub); err != nil {
+					}, hub); err != nil {
 						t.Fatalf("seed=%d step=%d clear proxy: %v", seed, step, err)
 					}
 					clearProxyCount++
@@ -274,7 +277,7 @@ func TestPropertyConnAuthLifecycleFSM(t *testing.T) {
 			case 4: // bad proxy re-init blocks session and stops old session
 				if _, err := c.init(initCtx, &ext.Init{
 					InitializeParams: wire.InitializeParams{Secrets: map[string]string{"proxy": "ftp://bad:21"}},
-				}, c.hub); err != nil {
+				}, hub); err != nil {
 					t.Fatalf("seed=%d step=%d bad proxy init: %v", seed, step, err)
 				}
 				badProxyCount++
@@ -289,7 +292,7 @@ func TestPropertyConnAuthLifecycleFSM(t *testing.T) {
 				c.mu.Unlock()
 				if _, err := c.init(initCtx, &ext.Init{
 					InitializeParams: wire.InitializeParams{Secrets: map[string]string{"proxy": ""}},
-				}, c.hub); err != nil {
+				}, hub); err != nil {
 					t.Fatalf("seed=%d step=%d clear proxy init: %v", seed, step, err)
 				}
 				c.mu.Lock()

@@ -178,11 +178,14 @@ func TestSecurityReinitProxyAndNilGuards(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	r.c.mu.Lock()
+	hub := r.c.hub
+	r.c.mu.Unlock()
 	if _, err := r.c.init(ctx, &ext.Init{
 		InitializeParams: wire.InitializeParams{
 			Secrets: map[string]string{"proxy": "ftp://bad.proxy:21"},
 		},
-	}, r.c.hub); err != nil {
+	}, hub); err != nil {
 		t.Fatalf("re-init bad proxy: %v", err)
 	}
 	if r.c.session() != nil {
@@ -199,14 +202,14 @@ func TestSecurityReinitProxyAndNilGuards(t *testing.T) {
 		InitializeParams: wire.InitializeParams{
 			Secrets: map[string]string{"proxy": "http://proxy.example:8080"},
 		},
-	}, r.c.hub); err != nil {
+	}, hub); err != nil {
 		t.Fatalf("re-init valid proxy: %v", err)
 	}
 	if _, err := r.c.init(ctx, &ext.Init{
 		InitializeParams: wire.InitializeParams{
 			Secrets: map[string]string{"proxy": ""},
 		},
-	}, r.c.hub); err != nil {
+	}, hub); err != nil {
 		t.Fatalf("re-init empty proxy: %v", err)
 	}
 	r.c.mu.Lock()
@@ -275,39 +278,75 @@ func TestSecurityTokenAndProxyValidation(t *testing.T) {
 	}
 }
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 // TestSecurityErrorRedactsTokenAndProxyPassword verifies bot tokens and proxy passwords echoed
-// by upstream errors are scrubbed before leaving api.get.
+// by upstream HTTP or transport errors are scrubbed before leaving api.get.
 func TestSecurityErrorRedactsTokenAndProxyPassword(t *testing.T) {
 	const tok = "secret-bot-token-xyz"
 	const pw = "proxy-secret-pw-999"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{
 			"code":    0,
 			"message": "auth failed for Bot " + tok + " via " + pw,
 		})
 	}))
-	t.Cleanup(srv.Close)
+	t.Cleanup(proxySrv.Close)
 
-	pu, _ := url.Parse("http://alice:" + pw + "@proxy.example:3128")
-	c := newConn(endpoints{API: srv.URL, Web: "https://discord.example"}, t.Logf)
+	pu, err := url.Parse(proxySrv.URL)
+	if err != nil {
+		t.Fatalf("parse proxySrv URL: %v", err)
+	}
+	pu.User = url.UserPassword("alice", pw)
+
+	c := newConn(endpoints{API: "http://discord.example", Web: "https://discord.example"}, t.Logf)
+	c.healthEvery = time.Hour
 	c.net = network{proxy: pu}
 	c.mu.Lock()
 	c.ctx = context.Background()
 	c.startLocked(signIn{V: 1, Token: tok, AppID: "1", BotID: "1", BotName: "Bot"})
 	sess := c.sess
 	c.mu.Unlock()
-	t.Cleanup(sess.stop)
+	t.Cleanup(func() {
+		c.mu.Lock()
+		c.stopLocked()
+		c.mu.Unlock()
+	})
 
-	sess.api.hc = srv.Client()
-	_, err := sess.api.application(context.Background())
-	if err == nil {
-		t.Fatal("expected error from session api")
+	_, err = sess.api.application(context.Background())
+	if statusOf(err) != http.StatusInternalServerError {
+		t.Fatalf("expected HTTP 500 error from session api, got: %v", err)
 	}
 	if strings.Contains(err.Error(), tok) || strings.Contains(err.Error(), pw) {
 		t.Fatalf("session api error leaked secret: %s", err.Error())
 	}
 	if !strings.Contains(err.Error(), "[REDACTED]") {
 		t.Fatalf("expected redaction marker in error: %s", err.Error())
+	}
+
+	// Transport errors carrying both raw and percent-encoded proxy passwords are also scrubbed.
+	const specialPW = "p@ss/word?secret"
+	escapedPW := url.QueryEscape(specialPW)
+	puSpecial := &url.URL{Scheme: "http", Host: "proxy.example:3128", User: url.UserPassword("alice", specialPW)}
+	hc := &http.Client{
+		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, fmt.Errorf("proxyconnect tcp: Bot %s http://alice:%s@proxy.example:3128 (%s)", tok, escapedPW, specialPW)
+		}),
+	}
+	a := newAPI("https://discord.example", tok, version, hc, network{proxy: puSpecial}.proxySecrets()...)
+	_, err = a.application(context.Background())
+	if err == nil {
+		t.Fatal("expected transport error")
+	}
+	for _, secret := range []string{tok, specialPW, escapedPW} {
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("transport error leaked %q: %s", secret, err.Error())
+		}
+	}
+	if !strings.Contains(err.Error(), "[REDACTED]") {
+		t.Fatalf("expected redaction marker in transport error: %s", err.Error())
 	}
 }
 
@@ -494,7 +533,6 @@ func TestSecurityDiscoveryAndRoleCacheConcurrency(t *testing.T) {
 	var g2Global429 atomic.Bool
 	roleEntered := make(chan struct{})
 	var roleOnce sync.Once
-	t.Cleanup(func() { releaseG2Once.Do(func() { close(releaseG2) }) })
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -547,6 +585,7 @@ func TestSecurityDiscoveryAndRoleCacheConcurrency(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
+	t.Cleanup(func() { releaseG2Once.Do(func() { close(releaseG2) }) })
 
 	s := &session{api: newAPI(srv.URL, "tok", version, srv.Client()), roleCache: map[snowflake]roleNames{}, held: map[snowflake]hold{}}
 
