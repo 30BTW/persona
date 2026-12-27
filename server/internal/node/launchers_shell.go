@@ -1,10 +1,13 @@
 package node
 
 import (
+	"context"
 	"path/filepath"
 	"runtime"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/launchhook"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
 
@@ -64,3 +67,48 @@ func bashAliases(out string) string {
 }
 
 func shellWords(s string) []string { return osproc.ShellWords(s) }
+
+// Node.js interpreter discovery moved to node/launchhook (which owns agent
+// executable discovery); these root wrappers preserve the Node call sites.
+
+func nvmVersionsDirs(home string) []string { return launchhook.NvmVersionsDirs(home) }
+
+func nvmBinPaths(dir, bin string) []string { return launchhook.NvmBinPaths(dir, bin) }
+
+func fnmVersionsDirs(home string) []string { return launchhook.FnmVersionsDirs(home) }
+
+func fnmNodePaths(home string) []string { return launchhook.FnmNodePaths(home) }
+
+func launcherNodeDir(exe string) (dir string, needsNode bool) {
+	return launchhook.LauncherNodeDir(exe)
+}
+
+func hasLauncherNode(dir string) bool { return launchhook.HasLauncherNode(dir) }
+
+func envNodeScript(path string) bool { return launchhook.EnvNodeScript(path) }
+
+type launcherPurposeKey struct{}
+
+// withLauncherPurpose attaches a recognized launchers.check / launchers.models
+// purpose to ctx as the unified agentexec.LaunchPurpose. An unknown wire token
+// leaves ctx unchanged, so the caller's default route applies.
+func withLauncherPurpose(ctx context.Context, purpose string) context.Context {
+	p, ok := agentexec.ParsePurposeWire(purpose)
+	if !ok {
+		return ctx
+	}
+	return context.WithValue(ctx, launcherPurposeKey{}, p)
+}
+
+func launcherPurpose(ctx context.Context) agentexec.LaunchPurpose {
+	purpose, _ := ctx.Value(launcherPurposeKey{}).(agentexec.LaunchPurpose)
+	return purpose
+}
+
+func assistantLauncherPurpose(ctx context.Context) bool {
+	return launcherPurpose(ctx) == agentexec.HostedAssistant
+}
+
+func modelRunLauncherPurpose(ctx context.Context) bool {
+	return launcherPurpose(ctx) == agentexec.ModelInvocation
+}

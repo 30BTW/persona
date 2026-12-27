@@ -1375,6 +1375,9 @@ in `server/internal/nodecmd/machine_probe.go`. The probe methods share one provi
   `Node.handleMethod` supplies its `Admission`, after route epoch fencing, alias and thread resolution, identity
   checks and route selection. Use `Admission.SessionID()` for the resolved target. Ordinary dispatch cannot call
   this handler. Session methods with specialized handling remain in the switch until migrated.
+- `session.start` and `session.start.work` leave `Node.handleMethod` right after the shared decode. `prepareSessionStart`
+  (`server/internal/node/start_op.go`) checks the visitor and reserved sessions, takes the route lease, resolves
+  aliases, identity, route and owner, and fetches the launcher's key, in that order. `startSession` then starts it.
 - The name lists in `server/internal/node/node_methods.go` also drive the registration guard and switch freeze.
   `session.*`, `terminal.*`, `assistant.send`, `assistant.answer_again`, `assistant.permissions.reset` and
   `codex.answer` are protected. Neither table accepts a delivery alias or a dedicated dispatcher's namespace.

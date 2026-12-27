@@ -637,7 +637,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	} else {
 		out = n.runtimes.appendSessions(out)
 	}
-	out = out[:from+len(n.boundQuietAgyAssistantsIn(out[from:], now, pass))] // filtered in place (agyassistants_bound.go)
+	out = out[:from+len(n.boundQuietAgyAssistantsIn(out[from:], now, pass))] // filtered in place (agy_desktop_pids.go)
 	if pass != nil {
 		pass.runtimes = n.runtimes.codexThreads() // conversations that are Codex threads here: listed once (runtimecodex.go)
 	}
@@ -681,7 +681,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			s.AutoDegraded = false
 		}
 		// A conversation in a Claude transcript here (runtimetranscript.go): what it says, and its own row goes. Under
-		// an id of its own, the ids it went by go too, named on the row for the manager's archive (runtimealiases.go).
+		// an id of its own, the ids it went by go too, named on the row for the manager's archive (runtimeunlisted.go).
 		if t := n.mergeRuntimeTranscript(s); t != "" {
 			seen[t] = true
 			if t != s.SessionID {

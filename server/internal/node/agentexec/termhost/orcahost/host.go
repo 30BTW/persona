@@ -167,7 +167,7 @@ func (h *Host) terminals(ctx context.Context) ([]orcart.Terminal, []orcart.Tab, 
 	return h.listTerminals(ctx, false)
 }
 
-// listTerminals is terminals. fresh (the update inventory's read, hostorca_update.go) takes no failure from a moment
+// listTerminals is terminals. fresh (the update inventory's read, hostorca_launch.go) takes no failure from a moment
 // ago and keeps none of its own, reads the layouts in the same call instead of reusing them, and fails on a list Orca
 // cut short.
 func (h *Host) listTerminals(ctx context.Context, fresh bool) ([]orcart.Terminal, []orcart.Tab, error) {

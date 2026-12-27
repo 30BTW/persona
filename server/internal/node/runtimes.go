@@ -254,7 +254,7 @@ type runtimeConn struct {
 	// workspacesSaid marks that it said them, so a workspace missing now is gone.
 	workspaces     []runtimeWorkspace
 	workspacesSaid bool
-	// pools are its worker pools as its last runtime.pools said (runtime_pools.go).
+	// pools are its worker pools as its last runtime.pools said (runtimeunlisted.go).
 	pools []runtimereg.PoolReport
 	// daemon is its id in daemons.json when the node dialed it (daemons.go), "" for a socket runtime.
 	daemon string

@@ -1143,7 +1143,7 @@ conversation. Any process of the same user can read that agy's environment, as i
 commands inherit the token, and they already get a token for the same language server.
 
 The companion lists every conversation in the assistant's directory, whatever its age or number, and the node bounds
-them as it bounds the assistant's own transcripts (`server/internal/node/agyassistants_bound.go`): an assistant
+them as it bounds the assistant's own transcripts (`server/internal/node/agy_desktop_pids.go`): an assistant
 conversation that is quiet (not working or blocked, not starting, no unseen result, pending interaction, background
 work, queued or undelivered message) and that the manager does not keep (`node.configure keep_sessions`, which takes
 `agy-<uuid>` ids, with logical conversations resolved to their active physical segments by

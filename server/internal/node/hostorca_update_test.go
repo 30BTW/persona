@@ -17,7 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The manager update inventory with Orca among the hosts (#17049): Orca's update read (hostorca_update.go) against a
+// The manager update inventory with Orca among the hosts (#17049): Orca's update read (hostorca_launch.go) against a
 // fake Orca runtime and a fake process table. No test here talks to a real Orca.
 
 // orcaUpdateFixture is an update inventory node whose hosts are Orca (plus extra), on a fake runtime with no

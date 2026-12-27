@@ -143,7 +143,6 @@ func TestStartOpIDRecordedDeduplicatedAndPersisted(t *testing.T) {
 	n2, hub2 := runtimeNode(t)
 	assistantHub(hub2)
 	n2.state.beginLoad()
-	loaded := make(chan struct{})
 	statusDone := make(chan startRes, 1)
 	go func() {
 		r, e := nodeCall(t, n2, proto.MethodStartStatus, proto.StartStatusParams{OpID: opID})
@@ -152,8 +151,6 @@ func TestStartOpIDRecordedDeduplicatedAndPersisted(t *testing.T) {
 	// Complete state.load with the persisted state from before restart.
 	n2.state.merge(map[string]sessionState{"sess-rt-1": *saved})
 	n2.state.endLoad()
-	close(loaded)
-	<-loaded
 	afterRestart := <-statusDone
 	if afterRestart.err != nil {
 		t.Fatal(afterRestart.err)

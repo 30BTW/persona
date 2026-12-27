@@ -117,7 +117,7 @@ func Transcripts(params json.RawMessage, names func(id, t string) bool) map[stri
 // thread T3 Code replaced (its first message edited and sent again, its provider session started anew) goes on in a
 // new Claude session, and the earlier one's transcript stays on this machine (node/t3codebridge_transcripts.go). The
 // row names them (earlier_transcripts, newest first, beside its transcript), and the node names them on the row's
-// aliases (node/runtimealiases.go): it lists none of them beside it, and the manager shows no archive record under
+// aliases (node/runtimeunlisted.go): it lists none of them beside it, and the manager shows no archive record under
 // them. A row that names no transcript names none.
 
 // EarlierMost bounds the earlier sessions one row names: a thread's provider threads, far more than a thread is

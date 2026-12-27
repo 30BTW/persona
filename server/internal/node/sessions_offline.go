@@ -76,7 +76,7 @@ func (n *Node) appendOffline(dst []proto.Session, live map[string]bool) []proto.
 const maxRuntimeKeepSessions = 512
 
 // setKept replaces the sessions that are always listed; the next list has them. A runtime's session ("agy-<uuid>")
-// is one too: its rows are bounded by the same keep (agyassistants_bound.go, agy_idle_compact.go) and forwarded to
+// is one too: its rows are bounded by the same keep (agy_desktop_pids.go, agy_idle_compact.go) and forwarded to
 // connected runtimes so their recent-session caps do not evict active conversations.
 func (n *Node) setKept(ids []string) bool {
 	m := map[string]bool{}

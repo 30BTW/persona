@@ -3,7 +3,7 @@ package turnfsm
 import "time"
 
 // EvidenceFence is the pure digest/sequence/time + invocation-window fence
-// behind the Go NativeTurnVerified projection (server/internal/node/agyturn.go).
+// behind the Go NativeTurnVerified projection (server/internal/node/agy_desktop_pids.go).
 // It is a 1:1 extraction of the acceptance conjunction so the node adapter and
 // the idempotency property test share one decision.
 type EvidenceFence struct {
@@ -72,7 +72,7 @@ const (
 )
 
 // NativeVerdictInput is the status-dependent verification computation that
-// follows the fence acceptance in agyturn.go.
+// follows the fence acceptance in agy_desktop_pids.go.
 type NativeVerdictInput struct {
 	fence EvidenceFence
 	// status is NativeStatusWorking or NativeStatusDone.

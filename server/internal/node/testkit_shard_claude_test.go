@@ -495,7 +495,7 @@ func fakeClaudeHomeFiles(t *testing.T, script string) {
 		settleFile(t, filepath.Join(home, name))
 	}
 	// The fake claude is meant to work, so mark its first-run setup finished: the launcher check's onboarding gate
-	// (claudeonboarding.go) otherwise stops before it ever runs.
+	// (claude_start_signin.go) otherwise stops before it ever runs.
 	writeFile(t, filepath.Join(home, ".claude.json"), `{"hasCompletedOnboarding":true}`)
 	t.Setenv("ZDOTDIR", home)
 	path := bin + string(os.PathListSeparator) + "/usr/bin" + string(os.PathListSeparator) + "/bin"

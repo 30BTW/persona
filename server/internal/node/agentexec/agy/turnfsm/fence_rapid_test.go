@@ -8,14 +8,14 @@ import (
 )
 
 // TestAgyTurnEvidence_FenceIdempotent is property/contrast #8. It pins the
-// pure extraction of the NativeTurnVerified fence in server/internal/node/agyturn.go
+// pure extraction of the NativeTurnVerified fence in server/internal/node/agy_desktop_pids.go
 // (the conjunction at applyAgyTurnEvidence and the Working/Done verdict) and
 // proves the decision is idempotent: the same evidence always yields the same
 // answer across repeated evaluations, as a projection must.
 func TestAgyTurnEvidence_FenceIdempotent(t *testing.T) {
 	base := time.Unix(1_700_000_000, 0).UTC()
 
-	// A fence that satisfies every production clause (agyturn.go:63-65).
+	// A fence that satisfies every production clause (agy_desktop_pids.go).
 	validFence := func() EvidenceFence {
 		return EvidenceFence{
 			conversation:       "conv-1",
@@ -79,7 +79,7 @@ func TestAgyTurnEvidence_FenceIdempotent(t *testing.T) {
 	})
 
 	// Contrast rows mirror the Working/Done verdict expressions in
-	// agyturn.go:68-74 exactly.
+	// agy_desktop_pids.go exactly.
 	t.Run("verdict_parity", func(t *testing.T) {
 		workingOK := NativeVerdictInput{
 			fence: validFence(), status: NativeStatusWorking,

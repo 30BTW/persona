@@ -1382,7 +1382,7 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 		}
 		return
 	}
-	if event == "runtime.pools" { // its worker pools' limit and occupancy (runtime_pools.go)
+	if event == "runtime.pools" { // its worker pools' limit and occupancy (runtimeunlisted.go)
 		var p struct {
 			Pools []runtimereg.PoolReport `json:"pools"`
 		}

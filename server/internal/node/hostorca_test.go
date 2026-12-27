@@ -598,7 +598,7 @@ func TestOrcaKeysAndText(t *testing.T) {
 }
 
 // A colored screen read gets the plain rows (CRLF-ended like colored ones); "recent" asks for Orca's output tail
-// first (hostorca_scrollback.go), and reads the screen when Orca answers with the screen (nothing above it).
+// first (hostorca_launch.go), and reads the screen when Orca answers with the screen (nothing above it).
 func TestOrcaScreenIsPlain(t *testing.T) {
 	n, o, _ := orcaSession(t)
 	o.SetScreen("term_1", "line one\nline two\n")

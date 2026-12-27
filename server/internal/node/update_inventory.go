@@ -238,7 +238,7 @@ func (n *Node) updateSourceCoverage(ctx context.Context, processes []*assistantP
 		return errors.New("runtime registry unavailable")
 	}
 	// The built-in Orca bridge's sessions are Orca's chats: Orca's own update read covers them (it refuses any,
-	// hostorca_update.go), so neither its connection nor the chats it once listed is a runtime of its own here.
+	// hostorca_launch.go), so neither its connection nor the chats it once listed is a runtime of its own here.
 	// Update-only external agy connections never register, own no sessions, and can only call runtime.package.
 	orcaBridge, orcaRead := n.runtimeHost.orcaBridgeInstance(), n.orcaUpdateRead()
 	n.runtimes.mu.Lock()

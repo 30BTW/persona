@@ -1,7 +1,7 @@
 // Node.js interpreter discovery for env-node launchers: nvm/fnm version
 // directories, the newest installed fnm binary, and the paired node prefix an
 // npm-linked launcher resolves to. The rules used to live in the node root
-// package (launcher_nodejs.go); the Node orchestration call sites keep thin
+// package (launchers_shell.go); the Node orchestration call sites keep thin
 // wrappers here.
 
 package launchhook
