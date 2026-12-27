@@ -60,6 +60,10 @@ type Bot struct {
 	opt     Options
 	secrets Secrets
 
+	// secretsMu serializes sealed secret Save/Delete RPCs without holding mu across hub I/O.
+	// Lock order: secretsMu -> mu.
+	secretsMu sync.Mutex
+
 	mu      sync.Mutex
 	st      state
 	loaded  bool
@@ -72,10 +76,15 @@ type Bot struct {
 	restart context.CancelFunc // ends the connection of the credentials it serves (they changed)
 	replied map[string]time.Time
 	queue   chan queued
-	// paused holds Run back while binding checks new credentials, so the check is the robot's only subscriber.
+	// paused holds Run back while binding checks new credentials or logout stops the connection.
 	paused     bool
 	pauseCount int
 	sessionGen uint64
+	// runCtx is the lifetime context of Bot.Run; genCtx / genCancel bound work belonging to
+	// the current sessionGen and are canceled on credential change, logout, or shutdown.
+	runCtx    context.Context
+	genCtx    context.Context
+	genCancel context.CancelFunc
 	// serving is closed when the current serve returns (nil while none runs).
 	serving chan struct{}
 	// hubErrorTold are the owner's messages the hub failed to take that the owner was already told about.
@@ -102,6 +111,7 @@ type owner struct {
 
 // queued is a message the connection brought, waiting for its turn.
 type queued struct {
+	ctx context.Context
 	c   *api.Client
 	gen uint64
 	m   api.Message
@@ -125,8 +135,10 @@ func New(opt Options, secrets Secrets) *Bot {
 	if opt.KickedWait == 0 {
 		opt.KickedWait = 30 * time.Minute
 	}
+	genCtx, genCancel := context.WithCancel(context.Background())
 	return &Bot{opt: opt, secrets: secrets, wake: make(chan struct{}, 1), replied: map[string]time.Time{},
-		queue: make(chan queued, queueMost), hubErrorTold: map[string]bool{}}
+		queue: make(chan queued, queueMost), hubErrorTold: map[string]bool{},
+		genCtx: genCtx, genCancel: genCancel}
 }
 
 // lang is the language of what the robot writes for people.
@@ -176,7 +188,7 @@ func (b *Bot) load(ctx context.Context) error {
 	var st state
 	unreadable := false
 	if len(data) > 0 {
-		if err := json.Unmarshal(data, &st); err != nil {
+		if err := decodeStrictEnvelope(data, &st, maxStateBytes, false); err != nil {
 			log.Printf("wecom: the stored state does not read; keeping it until bound again: %v", err)
 			st, unreadable = state{}, true
 		}
@@ -189,17 +201,37 @@ func (b *Bot) load(ctx context.Context) error {
 	return nil
 }
 
-// saveLocked stores the state; b.mu is held. A stored state that did not read is never overwritten by accident.
-func (b *Bot) saveLocked(ctx context.Context) {
-	if b.unreadable {
+// advanceGenLocked advances sessionGen and rotates the per-generation context, canceling any
+// in-flight downloads or forwarding belonging to the previous generation; b.mu is held.
+func (b *Bot) advanceGenLocked() {
+	b.sessionGen++
+	if b.genCancel != nil {
+		b.genCancel()
+	}
+	parent := b.runCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	b.genCtx, b.genCancel = context.WithCancel(parent)
+}
+
+// save persists the current state for gen without holding b.mu across the hub RPC.
+// A stored state that did not read or belongs to a superseded generation is never written.
+func (b *Bot) save(ctx context.Context, gen uint64) {
+	b.secretsMu.Lock()
+	defer b.secretsMu.Unlock()
+	b.mu.Lock()
+	if b.unreadable || b.sessionGen != gen || b.st.BotID == "" {
+		b.mu.Unlock()
 		return
 	}
 	data, err := json.Marshal(b.st)
+	b.mu.Unlock()
 	if err == nil {
 		err = b.secrets.Save(ctx, data)
 	}
 	if err != nil {
-		log.Printf("wecom: saving the state: %v", err)
+		log.Printf("wecom: saving the state: %s", api.Redact(err))
 	}
 }
 
@@ -222,19 +254,48 @@ func (b *Bot) reconnectLocked() {
 
 // Run holds the long connection while the robot's credentials are set, and hands what comes to the hub.
 func (b *Bot) Run(ctx context.Context) {
+	b.mu.Lock()
+	b.runCtx = ctx
+	if b.sessionGen == 0 {
+		if b.genCancel != nil {
+			b.genCancel()
+		}
+		b.genCtx, b.genCancel = context.WithCancel(ctx)
+	}
+	b.mu.Unlock()
+	var workDone chan struct{}
+	defer func() {
+		b.mu.Lock()
+		cancel := b.genCancel
+		b.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		if workDone != nil {
+			<-workDone
+		}
+	}()
+
 	for ctx.Err() == nil {
 		err := b.load(ctx)
 		if err == nil {
 			break
 		}
 		b.mu.Lock()
-		b.problem = t(b.lang(), "wecom.cannot_load", "error", err.Error())
+		b.problem = t(b.lang(), "wecom.cannot_load", "error", api.Redact(err))
 		b.mu.Unlock()
 		if !sleep(ctx, 5*time.Second) {
 			return
 		}
 	}
-	go b.work(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	workDone = make(chan struct{})
+	go func() {
+		defer close(workDone)
+		b.work(ctx)
+	}()
 	for ctx.Err() == nil {
 		b.mu.Lock()
 		id, secret, paused := b.st.BotID, b.st.Secret, b.paused
@@ -267,12 +328,13 @@ func (b *Bot) serve(parent context.Context, id, secret string) {
 		return
 	}
 	gen := b.sessionGen
+	genCtx := b.genCtx
 	b.serving = done
 	b.restart = cancel
 	if err == nil {
 		b.client = c
 	} else {
-		b.problem = t(b.lang(), "wecom.refused", "error", err.Error())
+		b.problem = t(b.lang(), "wecom.refused", "error", api.ErrText(err))
 	}
 	b.mu.Unlock()
 	defer func() {
@@ -298,9 +360,11 @@ func (b *Bot) serve(parent context.Context, id, secret string) {
 			}
 			b.mu.Unlock()
 			failures = 0
-		}, func(f api.Frame) { b.take(c, gen, f) })
+		}, func(f api.Frame) { b.take(genCtx, c, gen, f) })
 		b.mu.Lock()
-		b.session = nil
+		if b.sessionGen == gen {
+			b.session = nil
+		}
 		b.mu.Unlock()
 		if ctx.Err() != nil {
 			return
@@ -314,7 +378,9 @@ func (b *Bot) serve(parent context.Context, id, secret string) {
 		}
 		failures++
 		b.mu.Lock()
-		b.problem = t(b.lang(), key, "error", api.ErrText(err))
+		if b.sessionGen == gen && ctx.Err() == nil {
+			b.problem = t(b.lang(), key, "error", api.ErrText(err))
+		}
 		b.mu.Unlock()
 		if !sleep(ctx, wait) {
 			return
@@ -323,7 +389,7 @@ func (b *Bot) serve(parent context.Context, id, secret string) {
 }
 
 // take queues a message the connection brought; events other than being taken over are not used.
-func (b *Bot) take(c *api.Client, gen uint64, f api.Frame) {
+func (b *Bot) take(genCtx context.Context, c *api.Client, gen uint64, f api.Frame) {
 	if f.Cmd != api.CmdMessage {
 		return
 	}
@@ -332,7 +398,7 @@ func (b *Bot) take(c *api.Client, gen uint64, f api.Frame) {
 		return
 	}
 	select {
-	case b.queue <- queued{c: c, gen: gen, m: m}:
+	case b.queue <- queued{ctx: genCtx, c: c, gen: gen, m: m}:
 	default:
 		log.Printf("wecom: too many messages waiting; one was dropped")
 	}
@@ -345,15 +411,25 @@ func (b *Bot) work(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case q := <-b.queue:
-			b.handle(ctx, q.c, q.gen, q.m)
+			qctx := q.ctx
+			if qctx == nil {
+				qctx = ctx
+			}
+			b.handle(qctx, q.c, q.gen, q.m)
 		}
 	}
 }
 
-func (b *Bot) sendGeneration() uint64 {
+func (b *Bot) sendContext() (uint64, context.Context) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.sessionGen
+	if b.genCtx != nil {
+		return b.sessionGen, b.genCtx
+	}
+	if b.runCtx != nil {
+		return b.sessionGen, b.runCtx
+	}
+	return b.sessionGen, context.Background()
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {

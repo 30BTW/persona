@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -59,6 +60,12 @@ type program struct {
 }
 
 func (p *program) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if in == nil || hub == nil {
+		return nil, errors.New("wecom: missing initialize parameters")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.bot == nil {
@@ -81,11 +88,19 @@ func (p *program) theBot() (*Bot, error) {
 	return p.bot, nil
 }
 
+type contributionEnvelope struct {
+	Contribution string `json:"contribution"`
+}
+
 // connector answers the connector namespace: status, login.step, logout; tools.list and actions.list are empty (the
 // hub asks every connector for them); another of the protocol's methods is no_capability and one it does not have
 // unknown_method.
 func (p *program) connector(ctx context.Context, method string, params json.RawMessage) (any, error) {
-	if c := ext.Contribution(params); c != "" && c != ID {
+	var env contributionEnvelope
+	if err := decodeStrictEnvelope(params, &env, maxConnectorParamBytes, true); err != nil {
+		return nil, err
+	}
+	if c := env.Contribution; c != "" && c != ID {
 		return nil, ext.NoContribution(c)
 	}
 	b, err := p.theBot()
@@ -99,7 +114,7 @@ func (p *program) connector(ctx context.Context, method string, params json.RawM
 		return b.Status(ctx), nil
 	case "login.step":
 		var lp wire.ConnectorLoginParams
-		if err := json.Unmarshal(params, &lp); err != nil {
+		if err := decodeStrictEnvelope(params, &lp, maxConnectorParamBytes, true); err != nil {
 			return nil, err
 		}
 		return b.LoginStep(ctx, lp.Step, lp.Values)
@@ -117,7 +132,11 @@ func (p *program) connector(ctx context.Context, method string, params json.RawM
 // channel answers the channel namespace: channel.send (once per ref) and channel.typing (the robot shows no typing
 // indicator: taken, nothing shown).
 func (p *program) channel(ctx context.Context, method string, params json.RawMessage) (any, error) {
-	if c := ext.Contribution(params); c != "" && c != ID {
+	var env contributionEnvelope
+	if err := decodeStrictEnvelope(params, &env, maxChannelParamBytes, method != "send"); err != nil {
+		return nil, err
+	}
+	if c := env.Contribution; c != "" && c != ID {
 		return nil, &ext.Error{Code: wire.ErrorCodeNoContribution, Message: "no channel " + c}
 	}
 	b, err := p.theBot()
@@ -127,14 +146,19 @@ func (p *program) channel(ctx context.Context, method string, params json.RawMes
 	switch method {
 	case "send":
 		var sp wire.ChannelSendParams
-		if err := json.Unmarshal(params, &sp); err != nil {
+		if err := decodeStrictEnvelope(params, &sp, maxChannelParamBytes, false); err != nil {
 			return nil, err
 		}
-		if sp.Ref == "" {
+		if strings.TrimSpace(sp.Ref) == "" {
 			return nil, errors.New("channel.send without a ref")
 		}
-		gen := b.sendGeneration()
-		res, err := p.sent.do(ctx, sp.Ref, strconv.FormatUint(gen, 10), func() (wire.ChannelSendResult, error) { return b.Send(ctx, sp) })
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		gen, sendCtx := b.sendContext()
+		res, err := p.sent.do(ctx, sp.Ref, strconv.FormatUint(gen, 10), func() (wire.ChannelSendResult, error) {
+			return b.sendForGeneration(sendCtx, gen, sp)
+		})
 		if errors.Is(err, errCannotSend) {
 			return nil, ext.CannotSend(err.Error())
 		}
@@ -169,10 +193,11 @@ const doneMost = 256
 type sentRefs struct {
 	mu    sync.Mutex
 	sent  map[string]*sentRef
-	order []string // the refs sent successfully, oldest first
+	order []*sentRef // the refs kept in the cache, oldest first
 }
 
 type sentRef struct {
+	ref  string
 	key  string
 	done chan struct{}
 	res  wire.ChannelSendResult
@@ -180,6 +205,9 @@ type sentRef struct {
 }
 
 func (r *sentRefs) do(ctx context.Context, ref, key string, send func() (wire.ChannelSendResult, error)) (wire.ChannelSendResult, error) {
+	if err := ctx.Err(); err != nil {
+		return wire.ChannelSendResult{}, err
+	}
 	r.mu.Lock()
 	for {
 		prev, ok := r.sent[ref]
@@ -193,7 +221,7 @@ func (r *sentRefs) do(ctx context.Context, ref, key string, send func() (wire.Ch
 				return prev.res, prev.err
 			}
 			delete(r.sent, ref)
-			r.order = slices.DeleteFunc(r.order, func(o string) bool { return o == ref })
+			r.order = slices.DeleteFunc(r.order, func(o *sentRef) bool { return o == prev })
 			continue
 		default:
 		}
@@ -211,27 +239,51 @@ func (r *sentRefs) do(ctx context.Context, ref, key string, send func() (wire.Ch
 	if r.sent == nil {
 		r.sent = map[string]*sentRef{}
 	}
-	cur := &sentRef{key: key, done: make(chan struct{})}
+	cur := &sentRef{ref: ref, key: key, done: make(chan struct{})}
 	r.sent[ref] = cur
 	r.mu.Unlock()
-	cur.res, cur.err = send()
-	r.mu.Lock()
-	var k kept
-	if cur.err != nil && !errors.As(cur.err, &k) {
-		if r.sent[ref] == cur {
-			delete(r.sent, ref) // forget a failed send before waking its waiters, so the ref may be sent again
-		}
-	} else {
-		r.order = append(r.order, ref)
-		if len(r.order) > doneMost {
-			old := r.order[0]
-			r.order = r.order[1:]
-			if old != ref || r.sent[old] != cur {
-				delete(r.sent, old)
+
+	go func() {
+		var completed bool
+		defer func() {
+			if rv := recover(); rv != nil {
+				cur.err = fmt.Errorf("wecom: send failed: %v", rv)
+			}
+			if !completed {
+				r.mu.Lock()
+				if r.sent[ref] == cur {
+					delete(r.sent, ref)
+				}
+				r.mu.Unlock()
+				close(cur.done)
+			}
+		}()
+		cur.res, cur.err = send()
+		r.mu.Lock()
+		var k kept
+		if cur.err != nil && !errors.As(cur.err, &k) {
+			if r.sent[ref] == cur {
+				delete(r.sent, ref) // forget a failed send before waking its waiters, so the ref may be sent again
+			}
+		} else {
+			r.order = append(r.order, cur)
+			if len(r.order) > doneMost {
+				old := r.order[0]
+				r.order = r.order[1:]
+				if r.sent[old.ref] == old {
+					delete(r.sent, old.ref)
+				}
 			}
 		}
+		completed = true
+		r.mu.Unlock()
+		close(cur.done)
+	}()
+
+	select {
+	case <-cur.done:
+		return cur.res, cur.err
+	case <-ctx.Done():
+		return wire.ChannelSendResult{}, ctx.Err()
 	}
-	r.mu.Unlock()
-	close(cur.done)
-	return cur.res, cur.err
 }

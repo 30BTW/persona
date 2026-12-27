@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -77,8 +78,8 @@ func New(opt Options) (*Client, error) {
 		opt.URL = Origin
 	}
 	u, err := url.Parse(opt.URL)
-	if err != nil || u.Scheme != "wss" || u.Host == "" || u.User != nil {
-		return nil, fmt.Errorf("wecom: the long-connection address must be wss: %q", opt.URL)
+	if err != nil || u.Scheme != "wss" || !validHostPort(u) {
+		return nil, errors.New("wecom: the long-connection address must be a valid wss URL")
 	}
 	if opt.HTTP == nil {
 		// No Timeout: the WebSocket dial refuses one. The redirect guard is explicit;
@@ -93,6 +94,8 @@ func New(opt Options) (*Client, error) {
 	}
 	if len(opt.MediaHosts) == 0 {
 		opt.MediaHosts = DefaultMediaHosts
+	} else {
+		opt.MediaHosts = slices.Clone(opt.MediaHosts)
 	}
 	return &Client{opt: opt}, nil
 }
@@ -150,6 +153,7 @@ type Session struct {
 	wait time.Duration // how long a request waits for its answer
 
 	mu      sync.Mutex
+	ctx     context.Context // connection lifecycle context; bounds socket writes without letting one caller tear down the socket
 	waiting map[string]chan Frame
 }
 
@@ -165,17 +169,25 @@ func (s *Session) write(ctx context.Context, f Frame) error {
 
 // request sends cmd with body and waits for its answer: nil when errcode is 0, *Error otherwise.
 func (s *Session) request(ctx context.Context, cmd string, body any) error {
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return err
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %w", ErrNotSent, err)
+	}
+	var raw []byte
+	if body != nil {
+		var err error
+		raw, err = json.Marshal(body)
+		if err != nil {
+			return err
+		}
 	}
 	id := newReqID(cmd)
 	ch := make(chan Frame, 1)
 	s.mu.Lock()
-	if s.waiting == nil {
+	if s.waiting == nil || (s.ctx != nil && s.ctx.Err() != nil) {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: the WeCom connection is closed", ErrNotSent)
 	}
+	writeCtx := s.ctx
 	s.waiting[id] = ch
 	s.mu.Unlock()
 	defer func() {
@@ -185,10 +197,10 @@ func (s *Session) request(ctx context.Context, cmd string, body any) error {
 		}
 		s.mu.Unlock()
 	}()
-	if body == nil {
-		raw = nil
+	if writeCtx == nil {
+		writeCtx = context.Background()
 	}
-	if err := s.write(ctx, Frame{Cmd: cmd, Headers: map[string]string{"req_id": id}, Body: raw}); err != nil {
+	if err := s.write(writeCtx, Frame{Cmd: cmd, Headers: map[string]string{"req_id": id}, Body: raw}); err != nil {
 		// a failed write may still have put the frame on the wire: unknown, never sent again
 		return fmt.Errorf("%w: writing to WeCom: %w", ErrNoAnswer, err)
 	}
@@ -231,11 +243,25 @@ func (s *Session) close() {
 	s.mu.Unlock()
 }
 
+type sendMarkdownBody struct {
+	ChatID   string              `json:"chatid"`
+	ChatType int                 `json:"chat_type"`
+	MsgType  string              `json:"msgtype"`
+	Markdown sendMarkdownContent `json:"markdown"`
+}
+
+type sendMarkdownContent struct {
+	Content string `json:"content"`
+}
+
 // SendMarkdown sends Markdown to one person in their one-to-one chat with the robot (aibot_send_msg). WeCom allows
 // it only after the person wrote to the robot, and keeps no idempotency key: the caller sends a piece once.
 func (s *Session) SendMarkdown(ctx context.Context, userID, content string) error {
-	return s.request(ctx, cmdSend, map[string]any{
-		"chatid": userID, "chat_type": 1, "msgtype": "markdown", "markdown": map[string]string{"content": content},
+	return s.request(ctx, cmdSend, sendMarkdownBody{
+		ChatID:   userID,
+		ChatType: 1,
+		MsgType:  "markdown",
+		Markdown: sendMarkdownContent{Content: content},
 	})
 }
 
@@ -286,7 +312,7 @@ func (c *Client) open(ctx context.Context) (*Session, error) {
 			return nil, fmt.Errorf("subscribing to WeCom: %w", err)
 		}
 		var f Frame
-		if json.Unmarshal(data, &f) != nil || f.ReqID() != id {
+		if json.Unmarshal(data, &f) != nil || f.Cmd != "" || f.ReqID() != id {
 			continue
 		}
 		if f.ErrCode != nil && *f.ErrCode != 0 {
@@ -305,32 +331,45 @@ func (c *Client) Run(ctx context.Context, connected func(*Session), handle func(
 	if err != nil {
 		return err
 	}
-	defer s.conn.CloseNow()
-	defer s.close()
-	if connected != nil {
-		connected(s)
+	runCtx, stop := context.WithCancelCause(ctx)
+	s.mu.Lock()
+	s.ctx = runCtx
+	s.mu.Unlock()
+
+	pingEvery := PingEvery
+	if pingEvery <= 0 {
+		pingEvery = 30 * time.Second
 	}
-	ctx, stop := context.WithCancelCause(ctx)
-	defer stop(nil)
+	pingDone := make(chan struct{})
+	defer func() {
+		stop(nil)
+		s.close()
+		_ = s.conn.CloseNow()
+		<-pingDone
+	}()
 	go func() {
-		t := time.NewTicker(PingEvery)
+		defer close(pingDone)
+		t := time.NewTicker(pingEvery)
 		defer t.Stop()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-runCtx.Done():
 				return
 			case <-t.C:
 			}
-			if err := s.request(ctx, cmdPing, nil); err != nil && ctx.Err() == nil {
+			if err := s.request(runCtx, cmdPing, nil); err != nil && runCtx.Err() == nil {
 				stop(fmt.Errorf("WeCom stopped answering heartbeats: %w", err))
 				return
 			}
 		}
 	}()
+	if connected != nil {
+		connected(s)
+	}
 	for {
-		_, data, err := s.conn.Read(ctx)
+		_, data, err := s.conn.Read(runCtx)
 		if err != nil {
-			if cause := context.Cause(ctx); cause != nil {
+			if cause := context.Cause(runCtx); cause != nil {
 				return cause
 			}
 			return fmt.Errorf("reading from WeCom: %w", err)

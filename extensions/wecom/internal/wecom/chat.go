@@ -39,7 +39,7 @@ const (
 // handle takes one message to the robot. Groups are never handled; in a one-to-one chat the owner's message goes to
 // the hub, a pairing code pairs, and anyone else hears whose robot it is.
 func (b *Bot) handle(ctx context.Context, c *api.Client, gen uint64, m api.Message) {
-	if m.ChatType != api.ChatSingle || m.From.UserID == "" {
+	if ctx.Err() != nil || m.ChatType != api.ChatSingle || m.From.UserID == "" {
 		return
 	}
 	b.mu.Lock()
@@ -55,7 +55,7 @@ func (b *Bot) handle(ctx context.Context, c *api.Client, gen uint64, m api.Messa
 	if o != nil && m.From.UserID == o.UserID {
 		b.mu.Unlock()
 		// counted as seen only once the hub took it, so a copy WeCom delivers again is not dropped
-		if !b.forward(ctx, c, m) {
+		if !b.forward(ctx, c, gen, m) {
 			return
 		}
 		b.mu.Lock()
@@ -65,19 +65,19 @@ func (b *Bot) handle(ctx context.Context, c *api.Client, gen uint64, m api.Messa
 		}
 		b.markSeenLocked(m.ID)
 		b.last = b.opt.Now()
-		b.saveLocked(ctx)
 		b.mu.Unlock()
+		b.save(ctx, gen)
 		return
 	}
 	b.markSeenLocked(m.ID)
-	reply, handled := b.tryPairLocked(ctx, m.From.UserID, m.PlainText())
-	b.saveLocked(ctx)
+	reply, handled := b.tryPairLocked(m.From.UserID, m.PlainText())
 	b.mu.Unlock()
+	b.save(ctx, gen)
 	if handled {
-		b.tell(ctx, m.From.UserID, reply)
+		b.tell(ctx, gen, m.From.UserID, reply)
 		return
 	}
-	b.stranger(ctx, m.From.UserID, o == nil)
+	b.stranger(ctx, gen, m.From.UserID, o == nil)
 }
 
 // markSeenLocked records id among the latest messages handled; b.mu is held.
@@ -90,14 +90,27 @@ func (b *Bot) markSeenLocked(id string) {
 
 // forward hands the owner's message to the hub and says whether the hub took it. When it did not, the owner hears so
 // once per message.
-func (b *Bot) forward(ctx context.Context, c *api.Client, m api.Message) bool {
+func (b *Bot) forward(ctx context.Context, c *api.Client, gen uint64, m api.Message) bool {
 	msg := b.compose(ctx, c, m)
+	if ctx.Err() != nil {
+		return false
+	}
+	b.mu.Lock()
+	stale := gen != b.sessionGen || b.st.BotID == "" || b.st.Owner == nil || b.st.Owner.UserID != m.From.UserID
+	b.mu.Unlock()
+	if stale {
+		return false
+	}
 	if empty(msg) || b.opt.Hub == nil {
 		return true
 	}
 	if err := b.opt.Hub.Receive(ctx, msg); err != nil {
-		log.Printf("wecom: handing a message to the hub: %v", err)
+		log.Printf("wecom: handing a message to the hub: %s", api.Redact(err))
 		b.mu.Lock()
+		if gen != b.sessionGen || b.st.BotID == "" || b.st.Owner == nil || b.st.Owner.UserID != m.From.UserID {
+			b.mu.Unlock()
+			return false
+		}
 		told := b.hubErrorTold[m.ID]
 		if !told {
 			if len(b.hubErrorTold) >= maxSeen {
@@ -107,7 +120,7 @@ func (b *Bot) forward(ctx context.Context, c *api.Client, m api.Message) bool {
 		}
 		b.mu.Unlock()
 		if !told {
-			b.tell(ctx, m.From.UserID, t(b.lang(), "chat.hub_error"))
+			b.tell(ctx, gen, m.From.UserID, t(b.lang(), "chat.hub_error"))
 		}
 		return false
 	}
@@ -116,8 +129,12 @@ func (b *Bot) forward(ctx context.Context, c *api.Client, m api.Message) bool {
 
 // stranger: the robot only serves the person who paired it; anyone else hears so (or how to pair, before anyone
 // has), at most once in ten minutes.
-func (b *Bot) stranger(ctx context.Context, who string, unpaired bool) {
+func (b *Bot) stranger(ctx context.Context, gen uint64, who string, unpaired bool) {
 	b.mu.Lock()
+	if gen != b.sessionGen || b.st.BotID == "" {
+		b.mu.Unlock()
+		return
+	}
 	last, ok := b.replied[who]
 	now := b.opt.Now()
 	if ok && now.Sub(last) < strangerGap {
@@ -138,26 +155,42 @@ func (b *Bot) stranger(ctx context.Context, who string, unpaired bool) {
 	if unpaired {
 		key = "chat.not_paired"
 	}
-	b.tell(ctx, who, t(b.lang(), key))
+	b.tell(ctx, gen, who, t(b.lang(), key))
 }
 
 // tell sends a line to someone who just wrote to the robot. A failure is logged (never the text).
-func (b *Bot) tell(ctx context.Context, userID, text string) {
+func (b *Bot) tell(ctx context.Context, gen uint64, userID, text string) {
 	b.mu.Lock()
+	if gen != b.sessionGen {
+		b.mu.Unlock()
+		return
+	}
 	s := b.session
 	b.mu.Unlock()
 	if s == nil {
 		return
 	}
 	if err := s.SendMarkdown(ctx, userID, text); err != nil {
-		log.Printf("wecom: answering in the chat: %v", err)
+		log.Printf("wecom: answering in the chat: %s", api.Redact(err))
 	}
 }
 
 // Send is the hub's channel.send: Markdown to the owner, in their chat with the robot. Before anyone paired, or
 // while not connected, there is nowhere to send to: errCannotSend.
 func (b *Bot) Send(ctx context.Context, p wire.ChannelSendParams) (wire.ChannelSendResult, error) {
+	return b.send(ctx, 0, false, p)
+}
+
+func (b *Bot) sendForGeneration(ctx context.Context, gen uint64, p wire.ChannelSendParams) (wire.ChannelSendResult, error) {
+	return b.send(ctx, gen, true, p)
+}
+
+func (b *Bot) send(ctx context.Context, gen uint64, checkGen bool, p wire.ChannelSendParams) (wire.ChannelSendResult, error) {
 	b.mu.Lock()
+	if checkGen && b.sessionGen != gen {
+		b.mu.Unlock()
+		return wire.ChannelSendResult{}, errCannotSend
+	}
 	s, o := b.session, b.st.Owner
 	b.mu.Unlock()
 	if s == nil || o == nil {
@@ -175,10 +208,10 @@ func (b *Bot) Send(ctx context.Context, p wire.ChannelSendParams) (wire.ChannelS
 		switch {
 		case err == nil:
 		case errors.Is(err, api.ErrNotSent) || errors.As(err, &e):
-			log.Printf("wecom: sending a message: %v", err)
+			log.Printf("wecom: sending a message: %s", api.Redact(err))
 			return wire.ChannelSendResult{}, keep(i, sendFailed{b.lang()})
 		default:
-			log.Printf("wecom: sending a message, outcome unknown: %v", err)
+			log.Printf("wecom: sending a message, outcome unknown: %s", api.Redact(err))
 			return wire.ChannelSendResult{}, kept{sendUncertain{b.lang()}}
 		}
 	}

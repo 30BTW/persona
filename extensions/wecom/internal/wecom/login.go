@@ -3,9 +3,12 @@ package wecom
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -54,33 +57,58 @@ func (b *Bot) LoginStep(ctx context.Context, step string, values map[string]stri
 		// WeCom keeps one connection per robot: the check must not compete with the robot's own connection (it
 		// would close it), so that one is ended first and started again after the check
 		b.pause(ctx)
-		c, err := b.opt.NewClient(id, secret)
-		if err == nil {
-			err = c.Subscribe(ctx)
-		}
-		if err != nil {
+		paused := true
+		defer func() {
+			if !paused {
+				return
+			}
 			b.mu.Lock()
 			resumed := b.unpauseLocked()
 			b.mu.Unlock()
 			if resumed {
 				b.kick()
 			}
+		}()
+		if err := ctx.Err(); err != nil {
+			return wire.ConnectorPrompt{}, err
+		}
+		c, err := b.opt.NewClient(id, secret)
+		if err == nil {
+			err = c.Subscribe(ctx)
+		}
+		if err != nil {
 			return credsPrompt(l, t(l, "login.creds_refused", "error", api.ErrText(err))), nil
+		}
+		b.secretsMu.Lock()
+		defer b.secretsMu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return wire.ConnectorPrompt{}, err
+		}
+		b.mu.Lock()
+		next := state{BotID: id, Secret: secret}
+		if b.st.BotID == id && !b.unreadable {
+			next.Seen = slices.Clone(b.st.Seen)
+		}
+		b.mu.Unlock()
+		data, err := json.Marshal(next)
+		if err != nil {
+			return wire.ConnectorPrompt{}, err
+		}
+		if err := b.secrets.Save(ctx, data); err != nil {
+			return wire.ConnectorPrompt{}, err
 		}
 		b.mu.Lock()
 		b.unpauseLocked()
+		paused = false
 		b.unreadable = false // binding again replaces a stored state that did not read
-		if b.st.BotID != id {
-			b.st.Seen = nil
-		}
-		b.sessionGen++
-		b.st.BotID, b.st.Secret, b.st.Owner = id, secret, nil
+		b.advanceGenLocked()
+		b.st = next
+		b.session = nil
 		b.last = time.Time{}
 		b.replied = map[string]time.Time{}
 		b.hubErrorTold = map[string]bool{}
 		b.problem = ""
 		b.pairing = &pairing{code: b.opt.Code(), expires: b.opt.Now().Add(pairFor)}
-		b.saveLocked(ctx)
 		b.reconnectLocked()
 		p := b.pairing.prompt(l)
 		b.mu.Unlock()
@@ -144,7 +172,7 @@ func (p *pairing) prompt(l string) wire.ConnectorPrompt {
 
 // tryPairLocked takes a message from someone who is not the owner while a pairing is under way: the code makes them
 // the owner. It answers what to tell them, and whether the message was about pairing at all; b.mu is held.
-func (b *Bot) tryPairLocked(ctx context.Context, userID, text string) (reply string, handled bool) {
+func (b *Bot) tryPairLocked(userID, text string) (reply string, handled bool) {
 	l := b.lang()
 	p := b.pairing
 	if p == nil {
@@ -158,7 +186,7 @@ func (b *Bot) tryPairLocked(ctx context.Context, userID, text string) (reply str
 	if !looksLikeCode(text) {
 		return "", false
 	}
-	if text != p.code {
+	if subtle.ConstantTimeCompare([]byte(text), []byte(p.code)) != 1 {
 		p.wrong++
 		if p.wrong >= pairTries {
 			b.pairing = nil
@@ -168,7 +196,6 @@ func (b *Bot) tryPairLocked(ctx context.Context, userID, text string) (reply str
 	}
 	b.pairing = nil
 	b.st.Owner = &owner{UserID: userID, PairedAt: b.opt.Now()}
-	b.saveLocked(ctx)
 	return t(l, "chat.paired"), true
 }
 
@@ -187,16 +214,40 @@ func looksLikeCode(text string) bool {
 
 // Logout forgets the robot's credentials and the owner, and ends the connection.
 func (b *Bot) Logout(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := b.load(ctx); err != nil {
 		return err
 	}
+	b.secretsMu.Lock()
+	defer b.secretsMu.Unlock()
+	b.pause(ctx)
+	paused := true
+	defer func() {
+		if !paused {
+			return
+		}
+		b.mu.Lock()
+		resumed := b.unpauseLocked()
+		b.mu.Unlock()
+		if resumed {
+			b.kick()
+		}
+	}()
+	if err := b.secrets.Delete(ctx); err != nil {
+		return err
+	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.sessionGen++
+	b.unpauseLocked()
+	paused = false
+	b.advanceGenLocked()
 	b.st, b.pairing, b.problem, b.unreadable = state{}, nil, "", false
+	b.session = nil
 	b.last = time.Time{}
 	b.replied = map[string]time.Time{}
 	b.hubErrorTold = map[string]bool{}
 	b.reconnectLocked()
-	return b.secrets.Delete(ctx)
+	b.mu.Unlock()
+	return nil
 }
