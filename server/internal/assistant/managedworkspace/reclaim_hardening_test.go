@@ -237,13 +237,31 @@ func TestPolicyRollingUpgradePreservesSwitchesAcrossLegacyRetentionWrite(t *test
 		t.Fatalf("after legacy Manager write: policy=(%q, %t, %t), want (168h, true, true)", ret, onPR, onArchive)
 	}
 
-	// Legacy-only rows (written by PR #44412 before the dedicated policy key existed) still load cleanly.
+	// Legacy-only rows (written by PR #44412 before the dedicated policy key existed) still load cleanly
+	// and migrate their embedded switches to assistant.workspace_reclaim_policy on a retention-only edit.
 	stLegacy := &platformtest.MemStore{}
 	stLegacy.SetRaw(taskworkspace.RetentionSettingKey, []byte(`{"retention":"12h","effective_since":"2026-12-20T00:00:00Z","reclaim_on_pr_merged":true,"reclaim_on_archive":true}`))
 	baseLegacy := platformtest.NewBase(t)
 	baseLegacy.SetStore(stLegacy)
-	retL, onPRL, onArchiveL := New(workspaceTestHost{FakeBase: baseLegacy}).ReclaimPolicy(ctx)
+	cLegacy := New(workspaceTestHost{FakeBase: baseLegacy})
+	retL, onPRL, onArchiveL := cLegacy.ReclaimPolicy(ctx)
 	if retL != "12h" || !onPRL || !onArchiveL {
 		t.Fatalf("legacy embedded row fallback: policy=(%q, %t, %t), want (12h, true, true)", retL, onPRL, onArchiveL)
+	}
+	r72 := taskworkspace.Retention("72h")
+	migratedRows, err := cLegacy.PolicyRows(ctx, stLegacy, taskworkspace.PolicyPatch{Retention: &r72}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stLegacy.PutSettings(ctx, migratedRows); err != nil {
+		t.Fatal(err)
+	}
+	retAfter, onPRAfter, onArchiveAfter := cLegacy.ReclaimPolicy(ctx)
+	if retAfter != "72h" || !onPRAfter || !onArchiveAfter {
+		t.Fatalf("retention-only edit dropped legacy embedded switches: policy=(%q, %t, %t), want (72h, true, true)", retAfter, onPRAfter, onArchiveAfter)
+	}
+	var migratedPolicy taskworkspace.ReclaimPolicySetting
+	if ok, err := stLegacy.Setting(ctx, taskworkspace.ReclaimPolicySettingKey, &migratedPolicy); err != nil || !ok || !migratedPolicy.ReclaimOnPRMerged || !migratedPolicy.ReclaimOnArchive {
+		t.Fatalf("dedicated policy row not migrated: %+v ok=%t err=%v", migratedPolicy, ok, err)
 	}
 }

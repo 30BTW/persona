@@ -223,6 +223,29 @@ func TestWorkspaceReclaimPolicySettingsRoundTrip(t *testing.T) {
 		t.Fatalf("older manager retention write erased policy switches: retention=%s pr=%s archive=%s",
 			view["workspace_cleanup_retention"], view["workspace_reclaim_on_pr_merged"], view["workspace_reclaim_on_archive"])
 	}
+
+	// Simulate an upgraded store that only has legacy embedded flags in
+	// assistant.workspace_cleanup_retention (no dedicated policy row yet): a
+	// retention-only PATCH must preserve and migrate both flags.
+	legacyStore := &platformtest.MemStore{}
+	legacyStore.SetRaw(taskworkspace.RetentionSettingKey, []byte(`{"retention":"24h","effective_since":"2026-12-01T00:00:00Z","reclaim_on_pr_merged":true,"reclaim_on_archive":true}`))
+	legacySvc := newBatchService(t, newBatchTestHub("en", false), legacyStore)
+	resp := assistantHTTPRequest(t, legacySvc, http.MethodPatch, "/api/v1/assistant", "assistant", "full", `{"workspace_cleanup_retention":"168h"}`)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("legacy retention-only PATCH: %d %s", resp.Code, resp.Body)
+	}
+	var legacyView map[string]json.RawMessage
+	if err := json.Unmarshal(resp.Body.Bytes(), &legacyView); err != nil {
+		t.Fatal(err)
+	}
+	if string(legacyView["workspace_cleanup_retention"]) != `"168h"` || string(legacyView["workspace_reclaim_on_pr_merged"]) != "true" || string(legacyView["workspace_reclaim_on_archive"]) != "true" {
+		t.Fatalf("retention-only PATCH dropped legacy embedded switches: retention=%s pr=%s archive=%s",
+			legacyView["workspace_cleanup_retention"], legacyView["workspace_reclaim_on_pr_merged"], legacyView["workspace_reclaim_on_archive"])
+	}
+	var migrated taskworkspace.ReclaimPolicySetting
+	if ok, err := legacyStore.Setting(t.Context(), taskworkspace.ReclaimPolicySettingKey, &migrated); err != nil || !ok || !migrated.ReclaimOnPRMerged || !migrated.ReclaimOnArchive {
+		t.Fatalf("migrated policy row = %+v ok=%t err=%v", migrated, ok, err)
+	}
 }
 
 type unloadedTodoStorageHub struct {

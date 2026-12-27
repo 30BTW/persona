@@ -170,13 +170,23 @@ func (c Component) PolicyRows(ctx context.Context, st platform.Store, patch task
 		return nil, err
 	}
 	rows := map[string]any{}
+	writePolicy := patch.ReclaimOnPRMerged != nil || patch.ReclaimOnArchive != nil
 	if patch.Retention != nil {
 		rows[taskworkspace.RetentionSettingKey] = taskworkspace.RetentionSetting{
 			Override: saved.Override,
 			Since:    saved.Since,
 		}
+		// Migrate legacy embedded switches (written before assistant.workspace_reclaim_policy
+		// existed) before stripping them from assistant.workspace_cleanup_retention.
+		if !writePolicy && (saved.ReclaimOnPRMerged || saved.ReclaimOnArchive) {
+			hasPolicy, err := st.Setting(ctx, taskworkspace.ReclaimPolicySettingKey, &taskworkspace.ReclaimPolicySetting{})
+			if err != nil {
+				return nil, err
+			}
+			writePolicy = !hasPolicy
+		}
 	}
-	if patch.ReclaimOnPRMerged != nil || patch.ReclaimOnArchive != nil {
+	if writePolicy {
 		rows[taskworkspace.ReclaimPolicySettingKey] = taskworkspace.ReclaimPolicySetting{
 			ReclaimOnPRMerged: saved.ReclaimOnPRMerged,
 			ReclaimOnArchive:  saved.ReclaimOnArchive,
@@ -184,7 +194,11 @@ func (c Component) PolicyRows(ctx context.Context, st platform.Store, patch task
 		if patch.Retention == nil {
 			// Ensure the activation timestamp exists when enabling policy switches before
 			// an explicit retention edit has written the retention row.
-			if ok, err := st.Setting(ctx, taskworkspace.RetentionSettingKey, &taskworkspace.RetentionSetting{}); err == nil && !ok {
+			ok, err := st.Setting(ctx, taskworkspace.RetentionSettingKey, &taskworkspace.RetentionSetting{})
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
 				rows[taskworkspace.RetentionSettingKey] = taskworkspace.RetentionSetting{Since: saved.Since}
 			}
 		}
