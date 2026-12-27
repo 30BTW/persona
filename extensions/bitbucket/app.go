@@ -1,21 +1,28 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
+	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 )
 
-const connectorID = "bitbucket"
-const pageUI = "bitbucket"
+const (
+	connectorID       = "bitbucket"
+	pageUI            = "bitbucket"
+	maxInstanceURLLen = 2048
+)
 
 type app struct {
 	mu       sync.RWMutex
@@ -30,7 +37,19 @@ type hubNotifier interface{ Invalidate(string) error }
 
 func newApp() *app { return &app{client: newClient("", ""), receipts: newWriteStore("")} }
 
+func (a *app) snapshot() (*client, hubNotifier, *writeStore) {
+	if a == nil {
+		return nil, nil, nil
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.client, a.hub, a.receipts
+}
+
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if in == nil {
+		return nil, errors.New("missing initialization parameters")
+	}
 	var cfg struct {
 		InstanceURL string `json:"instance_url"`
 	}
@@ -51,16 +70,57 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.client, a.hub, a.receipts = newClient(base, in.Secrets["access_token"]), hub, store
+	a.lastOK, a.lastErr = time.Time{}, nil
 	return nil, nil
 }
 
 func instanceURL(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > maxInstanceURLLen || !utf8.ValidString(trimmed) {
 		return "", errors.New("Bitbucket instance URL must be a clean absolute address")
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1")) {
+	if strings.ContainsAny(trimmed, "?#\\") {
+		return "", errors.New("Bitbucket instance URL must be a clean absolute address")
+	}
+	for _, r := range trimmed {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || isBiDiControl(r) {
+			return "", errors.New("Bitbucket instance URL must be a clean absolute address")
+		}
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Opaque != "" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", errors.New("Bitbucket instance URL must be a clean absolute address")
+	}
+	if strings.HasSuffix(u.Host, ":") {
+		return "", errors.New("Bitbucket instance URL must be a clean absolute address")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return "", errors.New("Bitbucket instance URL must be a clean absolute address")
+	}
+	if port := u.Port(); port != "" {
+		p, perr := strconv.Atoi(port)
+		if perr != nil || p < 1 || p > 65535 {
+			return "", errors.New("Bitbucket instance URL has an invalid port")
+		}
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+			return "", errors.New("Bitbucket instance URL points to a disallowed network address")
+		}
+	}
+	isLoopback := host == "127.0.0.1" || host == "localhost" || host == "::1"
+	if u.Scheme != "https" && !(u.Scheme == "http" && isLoopback) {
 		return "", errors.New("Bitbucket requires HTTPS except on the local machine")
+	}
+	escapedLower := strings.ToLower(u.EscapedPath())
+	if strings.Contains(escapedLower, "%2f") || strings.Contains(escapedLower, "%5c") || strings.Contains(escapedLower, "%2e") {
+		return "", errors.New("Bitbucket instance URL path is invalid")
+	}
+	for _, seg := range strings.Split(u.Path, "/") {
+		if seg == "." || seg == ".." {
+			return "", errors.New("Bitbucket instance URL path must not contain traversal segments")
+		}
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
 	if u.Path == "" {
@@ -72,6 +132,9 @@ func instanceURL(raw string) (string, error) {
 }
 
 func (a *app) record(err error) {
+	if a == nil || errors.Is(err, context.Canceled) {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err == nil {
@@ -85,12 +148,18 @@ func (a *app) status() map[string]any {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	state := "ok"
-	if a.client.token == "" {
+	token := ""
+	if a.client == nil || !a.client.configured() {
 		state = "not_configured"
+	} else {
+		token = a.client.token
+		if !validToken(token) {
+			state = "not_signed_in"
+		}
 	}
 	out := map[string]any{"state": state, "account": "Bitbucket 打开的 PR 评审"}
 	if a.lastErr != nil {
-		out["error"] = clipText(a.lastErr.Error(), 200)
+		out["error"] = clipText(redactSecrets(a.lastErr.Error(), token), 200)
 		switch {
 		case errors.Is(a.lastErr, errToken):
 			out["state"] = "not_signed_in"
@@ -99,6 +168,8 @@ func (a *app) status() map[string]any {
 		case state == "ok":
 			out["state"] = "error"
 		}
+	} else if state == "not_signed_in" {
+		out["error"] = errToken.Error()
 	}
 	if !a.lastOK.IsZero() {
 		out["last_sync"] = a.lastOK
@@ -106,15 +177,33 @@ func (a *app) status() map[string]any {
 	return out
 }
 
+type toolsListResult struct {
+	Tools []tool `json:"tools"`
+}
+
+type toolCallResult struct {
+	Text string `json:"text"`
+}
+
 func (a *app) connector(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var in struct {
 		Contribution string          `json:"contribution"`
 		Name         string          `json:"name"`
 		Args         json.RawMessage `json:"args"`
 		RequestID    string          `json:"request_id"`
 	}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
+	if len(raw) > maxConnectorParamBytes {
+		return nil, &ext.Error{Code: "invalid", Message: "connector parameters exceed limit"}
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		if err := checkStrictJSONObject(trimmed, maxConnectorParamBytes, true, false); err != nil {
+			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
+		}
+		if err := json.Unmarshal(trimmed, &in); err != nil {
 			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 		}
 	}
@@ -125,7 +214,7 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "status":
 		return a.status(), nil
 	case "tools.list":
-		return map[string]any{"tools": readTools}, nil
+		return toolsListResult{Tools: readTools}, nil
 	case "tools.call":
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
@@ -133,14 +222,14 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"text": text}, nil
+		return toolCallResult{Text: text}, nil
 	case "actions.list":
-		return map[string]any{"tools": actionTools}, nil
+		return toolsListResult{Tools: actionTools}, nil
 	case "actions.describe":
 		return describeAction(in.Name, in.Args)
 	case "actions.do":
-		if len(in.RequestID) == 0 || len(in.RequestID) > 128 || strings.TrimSpace(in.RequestID) == "" {
-			return nil, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
+		if err := validRequestID(in.RequestID); err != nil {
+			return nil, err
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
@@ -158,6 +247,9 @@ var about = func() (out struct{ ID, Version string }) {
 	if err := json.Unmarshal(manifest, &out); err != nil {
 		panic(err)
 	}
+	if out.ID == "" || out.Version == "" {
+		panic("invalid embedded extension manifest: missing id or version")
+	}
 	return out
 }()
 
@@ -166,5 +258,3 @@ func program(a *app) ext.Program {
 		UI:         map[string]ext.Page{pageUI: {Render: a.render, Action: a.action}},
 		Namespaces: map[string]ext.Handler{"connector": a.connector}}
 }
-
-var _ = fmt.Sprintf

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 )
 
 type reviewArgs struct {
@@ -24,13 +23,34 @@ func (in reviewArgs) validate() error {
 	return nil
 }
 
-func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
+type writeReceiptKey struct {
+	Action  string `json:"action"`
+	ID      int64  `json:"id"`
+	Project string `json:"project"`
+	Repo    string `json:"repo"`
+}
+
+type actionMeta struct {
+	Name    string `json:"name"`
+	Visible string `json:"visible"`
+}
+
+type actionDescribeResult struct {
+	Action  actionMeta `json:"action"`
+	Summary string     `json:"summary"`
+}
+
+type actionDoResult struct {
+	Text string `json:"text"`
+}
+
+func describeAction(name string, raw json.RawMessage) (actionDescribeResult, error) {
 	var in reviewArgs
 	if err := decode(raw, &in); err != nil {
-		return nil, err
+		return actionDescribeResult{}, err
 	}
 	if err := in.validate(); err != nil {
-		return nil, err
+		return actionDescribeResult{}, err
 	}
 	var summary string
 	switch name {
@@ -39,48 +59,65 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 	case "bitbucket_unapprove":
 		summary = fmt.Sprintf("Remove approval from PR #%d in %s/%s", in.ID, in.Project, in.Repo)
 	default:
-		return nil, fmt.Errorf("unknown action %q", name)
+		return actionDescribeResult{}, fmt.Errorf("unknown action %q", name)
 	}
-	return map[string]any{"action": map[string]any{"name": name, "visible": "owner"}, "summary": summary}, nil
+	return actionDescribeResult{
+		Action:  actionMeta{Name: name, Visible: "owner"},
+		Summary: sanitizeInline(summary),
+	}, nil
 }
 
-func (a *app) doAction(ctx context.Context, requestID, name string, raw json.RawMessage) (map[string]any, error) {
+func (a *app) doAction(ctx context.Context, requestID, name string, raw json.RawMessage) (actionDoResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := validRequestID(requestID); err != nil {
+		return actionDoResult{}, err
+	}
 	var in reviewArgs
 	if err := decode(raw, &in); err != nil {
-		return nil, err
+		return actionDoResult{}, err
 	}
 	if err := in.validate(); err != nil {
-		return nil, err
+		return actionDoResult{}, err
 	}
-	keyData, _ := json.Marshal(map[string]any{"action": name, "project": in.Project, "repo": in.Repo, "id": in.ID})
+	c, hub, receipts := a.snapshot()
+	if receipts == nil {
+		return actionDoResult{}, errors.New("Bitbucket write receipt store is unavailable")
+	}
+	keyData, err := json.Marshal(writeReceiptKey{Action: name, ID: in.ID, Project: in.Project, Repo: in.Repo})
+	if err != nil {
+		return actionDoResult{}, err
+	}
 	var fn func() (string, error)
 	switch name {
 	case "bitbucket_approve":
 		fn = func() (string, error) {
-			if err := a.client.approve(ctx, in.Project, in.Repo, in.ID); err != nil {
+			err := c.approve(ctx, in.Project, in.Repo, in.ID)
+			a.record(err)
+			if err != nil {
 				return "", err
 			}
 			return fmt.Sprintf("Approved PR #%d", in.ID), nil
 		}
 	case "bitbucket_unapprove":
 		fn = func() (string, error) {
-			if err := a.client.unapprove(ctx, in.Project, in.Repo, in.ID); err != nil {
+			err := c.unapprove(ctx, in.Project, in.Repo, in.ID)
+			a.record(err)
+			if err != nil {
 				return "", err
 			}
 			return fmt.Sprintf("Removed approval from PR #%d", in.ID), nil
 		}
 	default:
-		return nil, fmt.Errorf("unknown action %q", name)
+		return actionDoResult{}, fmt.Errorf("unknown action %q", name)
 	}
-	text, err := a.receipts.commit(requestID, string(keyData), fn)
+	text, replayed, err := receipts.commitCtx(ctx, requestID, string(keyData), fn)
 	if err != nil {
-		return nil, err
+		return actionDoResult{}, err
 	}
-	a.record(nil)
-	if a.hub != nil {
-		_ = a.hub.Invalidate(pageUI)
+	if !replayed && hub != nil {
+		_ = hub.Invalidate(pageUI)
 	}
-	return map[string]any{"text": text}, nil
+	return actionDoResult{Text: text}, nil
 }
-
-var _ = strings.TrimSpace

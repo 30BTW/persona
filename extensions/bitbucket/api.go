@@ -9,16 +9,30 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/nwverse/persona/sdk/go/ext"
 )
 
+const maxResponseBytes = 4 << 20
+
 var (
-	errToken       = errors.New("Bitbucket rejected the personal access token; replace it in extension settings")
-	errUnavailable = errors.New("Bitbucket could not be reached; try again later")
-	errNotFound    = errors.New("Bitbucket could not find that pull request")
-	errRateLimited = errors.New("Bitbucket rate limit reached; try again later")
+	errNotConfigured = errors.New("Bitbucket personal access token is not configured")
+	errToken         = errors.New("Bitbucket rejected the personal access token; replace it in extension settings")
+	errUnavailable   = errors.New("Bitbucket could not be reached; try again later")
+	errNotFound      = errors.New("Bitbucket could not find that pull request")
+	errRateLimited   = errors.New("Bitbucket rate limit reached; try again later")
+	errRejected      = errors.New("Bitbucket rejected the review operation")
+
+	bearerSecretRe   = regexp.MustCompile(`(?i)\bBearer\s+\S+`)
+	basicSecretRe    = regexp.MustCompile(`(?i)\bBasic\s+\S+`)
+	urlCredentialsRe = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^\s/@"']+(@)`)
 )
 
 type client struct {
@@ -27,14 +41,84 @@ type client struct {
 }
 
 func newClient(base, token string) *client {
-	return &client{base: strings.TrimRight(base, "/"), token: strings.TrimSpace(token), http: &http.Client{
-		Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	return &client{
+		base:  strings.TrimRight(base, "/"),
+		token: strings.TrimSpace(token),
+		http:  ext.NewSafeHTTPClient(20 * time.Second),
+	}
+}
+
+func (c *client) configured() bool {
+	return c != nil && c.base != "" && c.token != ""
+}
+
+func validToken(token string) bool {
+	if token == "" || !utf8.ValidString(token) {
+		return false
+	}
+	for _, r := range token {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || isBiDiControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func redactSecrets(text, token string) string {
+	if token != "" {
+		text = strings.ReplaceAll(text, token, "[REDACTED]")
+	}
+	for _, envKey := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
+		raw := strings.TrimSpace(os.Getenv(envKey))
+		if raw == "" {
+			continue
+		}
+		if u, err := url.Parse(raw); err == nil && u != nil && u.User != nil {
+			if pass, ok := u.User.Password(); ok && pass != "" {
+				text = strings.ReplaceAll(text, pass, "[REDACTED]")
+				if escaped := url.QueryEscape(pass); escaped != pass {
+					text = strings.ReplaceAll(text, escaped, "[REDACTED]")
+				}
+			}
+		}
+	}
+	text = bearerSecretRe.ReplaceAllString(text, "Bearer [REDACTED]")
+	text = basicSecretRe.ReplaceAllString(text, "Basic [REDACTED]")
+	text = urlCredentialsRe.ReplaceAllString(text, "${1}[REDACTED]${2}")
+	return text
+}
+
+func sanitizeTransportError(ctx context.Context, err error, token string) error {
+	if errors.Is(err, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
+		return fmt.Errorf("%w: %w", errUnavailable, context.Canceled)
+	}
+	if errors.Is(err, context.DeadlineExceeded) || (ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
+		return fmt.Errorf("%w: %w", errUnavailable, context.DeadlineExceeded)
+	}
+	return fmt.Errorf("%w: %s", errUnavailable, redactSecrets(err.Error(), token))
+}
+
+// isDefiniteRejection reports errors for which Bitbucket certainly did not apply the write.
+func isDefiniteRejection(err error) bool {
+	return errors.Is(err, errNotConfigured) ||
+		errors.Is(err, errToken) ||
+		errors.Is(err, errNotFound) ||
+		errors.Is(err, errRateLimited) ||
+		errors.Is(err, errRejected)
 }
 
 func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
-	if c.token == "" {
-		return errors.New("Bitbucket personal access token is not configured")
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !c.configured() {
+		return errNotConfigured
+	}
+	if !validToken(c.token) {
+		return errToken
+	}
+	if err := ctx.Err(); err != nil {
+		return sanitizeTransportError(ctx, err, c.token)
 	}
 	var body io.Reader
 	if in != nil {
@@ -46,7 +130,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
-		return err
+		return sanitizeTransportError(ctx, err, c.token)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
@@ -56,28 +140,39 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	if query != nil {
 		req.URL.RawQuery = query.Encode()
 	}
-	res, err := c.http.Do(req)
+	httpClient := c.http
+	if httpClient == nil {
+		httpClient = ext.NewSafeHTTPClient(20 * time.Second)
+	}
+	res, err := httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", errUnavailable, err)
+		return sanitizeTransportError(ctx, err, c.token)
 	}
 	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
-	if err != nil {
-		return errUnavailable
-	}
-	if len(data) > 4<<20 {
+	data, err := ext.ReadBounded(res.Body, maxResponseBytes)
+	if errors.Is(err, ext.ErrResponseTooLarge) {
 		return errors.New("Bitbucket returned an oversized response")
+	}
+	if err != nil {
+		return sanitizeTransportError(ctx, err, c.token)
 	}
 	switch res.StatusCode {
 	case http.StatusOK, http.StatusCreated:
-		if out == nil || len(data) == 0 {
+		if out == nil {
 			return nil
 		}
-		if err := json.Unmarshal(data, out); err != nil {
+		trimmed := bytes.TrimSpace(data)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			return errors.New("Bitbucket returned invalid JSON")
+		}
+		if err := json.Unmarshal(trimmed, out); err != nil {
 			return errors.New("Bitbucket returned invalid JSON")
 		}
 		return nil
 	case http.StatusNoContent:
+		if out != nil {
+			return errors.New("Bitbucket returned an empty response")
+		}
 		return nil
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return errToken
@@ -86,13 +181,16 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	case http.StatusTooManyRequests:
 		return errRateLimited
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
-		return errors.New("Bitbucket rejected the review operation")
+		return errRejected
 	default:
 		return fmt.Errorf("Bitbucket returned HTTP %d", res.StatusCode)
 	}
 }
 
 func (c *client) pullRequests(ctx context.Context, project, repo string, start int) (prPage, error) {
+	if err := validProjectRepo(project, repo); err != nil {
+		return prPage{}, err
+	}
 	if start < 0 {
 		return prPage{}, errors.New("invalid pagination start")
 	}
@@ -103,12 +201,24 @@ func (c *client) pullRequests(ctx context.Context, project, repo string, start i
 }
 
 func (c *client) pullRequest(ctx context.Context, project, repo string, id int64) (pullRequest, error) {
+	if err := validProjectRepo(project, repo); err != nil {
+		return pullRequest{}, err
+	}
+	if id <= 0 {
+		return pullRequest{}, errors.New("PR ID must be positive")
+	}
 	var out pullRequest
 	err := c.do(ctx, http.MethodGet, "/projects/"+url.PathEscape(project)+"/repos/"+url.PathEscape(repo)+"/pull-requests/"+strconv.FormatInt(id, 10), nil, nil, &out)
 	return out, err
 }
 
 func (c *client) activities(ctx context.Context, project, repo string, id int64) ([]activity, error) {
+	if err := validProjectRepo(project, repo); err != nil {
+		return nil, err
+	}
+	if id <= 0 {
+		return nil, errors.New("PR ID must be positive")
+	}
 	var out struct {
 		Values []activity `json:"values"`
 	}
@@ -117,14 +227,29 @@ func (c *client) activities(ctx context.Context, project, repo string, id int64)
 }
 
 func (c *client) approve(ctx context.Context, project, repo string, id int64) error {
+	if err := validProjectRepo(project, repo); err != nil {
+		return err
+	}
+	if id <= 0 {
+		return errors.New("PR ID must be positive")
+	}
 	return c.do(ctx, http.MethodPost, "/projects/"+url.PathEscape(project)+"/repos/"+url.PathEscape(repo)+"/pull-requests/"+strconv.FormatInt(id, 10)+"/approve", nil, nil, nil)
 }
 
 func (c *client) unapprove(ctx context.Context, project, repo string, id int64) error {
+	if err := validProjectRepo(project, repo); err != nil {
+		return err
+	}
+	if id <= 0 {
+		return errors.New("PR ID must be positive")
+	}
 	return c.do(ctx, http.MethodDelete, "/projects/"+url.PathEscape(project)+"/repos/"+url.PathEscape(repo)+"/pull-requests/"+strconv.FormatInt(id, 10)+"/approve", nil, nil, nil)
 }
 
 func clipText(text string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
 	r := []rune(text)
 	if len(r) > limit {
 		return string(r[:max(0, limit-1)]) + "…"
