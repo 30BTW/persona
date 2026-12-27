@@ -430,7 +430,9 @@ type CheckpointStore interface {
 	Delete(key string)
 }
 
-const ckptVersion = 1
+// ckptVersion 2 invalidates pre-projection-v5 persisted folds whose native
+// revision could reflect obsolete in-place RUNNING completion digests.
+const ckptVersion = 2
 
 type ckpt struct {
 	Version  int         `json:"version"`

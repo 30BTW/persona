@@ -1,9 +1,12 @@
 package transcript_test
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/promptnotice"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/transcript"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/transcript/diskindex"
 	"pgregory.net/rapid"
 )
 
@@ -100,42 +104,191 @@ func checkLateRunningUpdate(t rapid.TB, gap int, status, content string) {
 	fold.Add([]byte(early))
 	fold.Add([]byte(late))
 	steps, rev := transcript.ParseSteps([]byte(early+late), "conv")
-	want := ""
-	if status == "DONE" || content != "start" {
-		sum := sha256.Sum256([]byte(late))
-		want = fmt.Sprintf("%x", sum[:10])
-	}
-	if fold.Native() != want || rev.Native() != want || len(steps) != 2 || steps[0].Content() != content || steps[1].Seq() != gap+1 {
-		t.Fatalf("incremental %q, full %q, want %q with both steps retained", fold.Native(), rev.Native(), want)
+	// An earlier live (RUNNING) step completing in place keeps rev.native empty so
+	// watchers deliver the updated item via StepHashes without forcing a history reset.
+	if fold.Native() != "" || rev.Native() != "" || len(steps) != 2 || steps[0].Content() != content || steps[1].Seq() != gap+1 {
+		t.Fatalf("incremental %q, full %q, want empty native rev with both steps retained", fold.Native(), rev.Native())
 	}
 }
 
 func TestLateRunningCompletion(t *testing.T) {
+	// Ordinary earlier RUNNING step completions update in place without bumping native rev.
 	checkLateRunningUpdate(t, 1, "DONE", "start")
 	checkLateRunningUpdate(t, 2, "DONE", "output")
+	checkLateRunningUpdate(t, 2, "CORTEX_STEP_STATUS_ERROR", "start")
 
-	// A background GENERIC step that already transitioned RUNNING -> DONE still advances
-	// Native() if a subsequent out-of-order update changes its rendered output.
-	early := strings.Join([]string{
+	// Earlier RUNNING background tasks advance Native() whenever their rendered output
+	// changes (both on initial completion and later rewrites), while identical or
+	// status-only re-emissions keep Native() unchanged.
+	started := strings.Join([]string{
 		`{"step_index":0,"type":"GENERIC","status":"RUNNING","created_at":"2026-01-01T00:00:00Z","content":"Tool is running as a background task with task id: conv/task-1"}`,
 		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-01-01T00:00:01Z","content":"Waiting."}`,
-		`{"step_index":0,"type":"GENERIC","status":"DONE","created_at":"2026-01-01T00:00:00Z","content":"first output"}`,
 	}, "\n") + "\n"
-	second := `{"step_index":0,"type":"GENERIC","status":"DONE","created_at":"2026-01-01T00:00:00Z","content":"updated output"}` + "\n"
+	statusOnlyDone := `{"step_index":0,"type":"GENERIC","status":"DONE","created_at":"2026-01-01T00:00:00Z","content":"Tool is running as a background task with task id: conv/task-1"}` + "\n"
+	firstDone := `{"step_index":0,"type":"GENERIC","status":"DONE","created_at":"2026-01-01T00:00:00Z","content":"first output"}` + "\n"
+	secondDone := `{"step_index":0,"type":"GENERIC","status":"DONE","created_at":"2026-01-01T00:00:00Z","content":"updated output"}` + "\n"
+
+	statusFold := transcript.NewAgyFold().SetConversation("conv")
+	statusFold.Add([]byte(started))
+	statusFold.Add([]byte(statusOnlyDone))
+	if statusFold.Native() != "" {
+		t.Fatalf("status-only background completion bumped native rev: %q", statusFold.Native())
+	}
+
 	fold := transcript.NewAgyFold().SetConversation("conv")
-	fold.Add([]byte(early))
-	firstNative := fold.Native()
-	fold.Add([]byte(second))
-	_, fullRev := transcript.ParseSteps([]byte(early+second), "conv")
-	if firstNative == "" || fold.Native() == firstNative || fold.Native() != fullRev.Native() {
-		t.Fatalf("second background update native = %q (first %q, full %q)", fold.Native(), firstNative, fullRev.Native())
+	fold.Add([]byte(started))
+	fold.Add([]byte(firstDone))
+	firstSum := sha256.Sum256([]byte(strings.TrimSpace(firstDone)))
+	wantFirst := fmt.Sprintf("%x", firstSum[:10])
+	if fold.Native() != wantFirst {
+		t.Fatalf("first background output native = %q, want %q", fold.Native(), wantFirst)
+	}
+	fold.Add([]byte(firstDone))
+	if fold.Native() != wantFirst {
+		t.Fatalf("identical background re-emission changed native rev: %q", fold.Native())
+	}
+	fold.Add([]byte(secondDone))
+	_, fullRev := transcript.ParseSteps([]byte(started+firstDone+firstDone+secondDone), "conv")
+	secondSum := sha256.Sum256([]byte(strings.TrimSpace(secondDone)))
+	wantSecond := fmt.Sprintf("%x", secondSum[:10])
+	if fold.Native() != wantSecond || fullRev.Native() != wantSecond {
+		t.Fatalf("second background rewrite native = %q (full %q), want %q", fold.Native(), fullRev.Native(), wantSecond)
+	}
+
+	// Earlier RUNNING PLANNER_RESPONSE transitioning to empty CANCELLED drops projected items
+	// and must advance Native() so watchers remove stale assistant text; partial cancelled
+	// output without an error keeps its projected item and leaves Native() empty.
+	runningPlanner := strings.Join([]string{
+		`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-01-01T00:00:00Z","content":"go"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"RUNNING","created_at":"2026-01-01T00:00:01Z","content":"Working..."}`,
+		`{"step_index":2,"type":"GENERIC","status":"RUNNING","created_at":"2026-01-01T00:00:02Z","content":"tool"}`,
+	}, "\n") + "\n"
+	partialCancel := `{"step_index":1,"type":"PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_CANCELLED","created_at":"2026-01-01T00:00:01Z","content":"Working..."}` + "\n"
+	partialFold := transcript.NewAgyFold().SetConversation("conv")
+	partialFold.Add([]byte(runningPlanner))
+	partialFold.Add([]byte(partialCancel))
+	if partialFold.Native() != "" {
+		t.Fatalf("partial cancelled planner with visible content bumped native rev: %q", partialFold.Native())
+	}
+
+	emptyCancel := `{"step_index":1,"type":"PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_CANCELLED","created_at":"2026-01-01T00:00:01Z","content":""}` + "\n"
+	cancelFold := transcript.NewAgyFold().SetConversation("conv")
+	cancelFold.Add([]byte(runningPlanner))
+	cancelFold.Add([]byte(emptyCancel))
+	_, cancelFullRev := transcript.ParseSteps([]byte(runningPlanner+emptyCancel), "conv")
+	cancelSum := sha256.Sum256([]byte(strings.TrimSpace(emptyCancel)))
+	wantCancel := fmt.Sprintf("%x", cancelSum[:10])
+	if cancelFold.Native() != wantCancel || cancelFullRev.Native() != wantCancel {
+		t.Fatalf("empty cancelled planner native = %q (full %q), want %q", cancelFold.Native(), cancelFullRev.Native(), wantCancel)
+	}
+
+	// Earlier RUNNING PLANNER_RESPONSE transitioning to ERROR replaces #text with #0 (API Error)
+	// and must also advance Native() so watchers do not keep the stale #text item alongside #0.
+	errUpdate := `{"step_index":1,"type":"PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_ERROR","created_at":"2026-01-01T00:00:01Z","content":"Upstream error"}` + "\n"
+	errFold := transcript.NewAgyFold().SetConversation("conv")
+	errFold.Add([]byte(runningPlanner))
+	errFold.Add([]byte(errUpdate))
+	_, errFullRev := transcript.ParseSteps([]byte(runningPlanner+errUpdate), "conv")
+	errSum := sha256.Sum256([]byte(strings.TrimSpace(errUpdate)))
+	wantErr := fmt.Sprintf("%x", errSum[:10])
+	if errFold.Native() != wantErr || errFullRev.Native() != wantErr {
+		t.Fatalf("errored earlier planner native = %q (full %q), want %q", errFold.Native(), errFullRev.Native(), wantErr)
+	}
+}
+
+type memCheckpointStore struct {
+	payloads map[string][]byte
+	metas    map[string]diskindex.Meta
+	deleted  []string
+}
+
+func (s *memCheckpointStore) Load(key string) ([]byte, diskindex.Meta, bool) {
+	p, ok := s.payloads[key]
+	if !ok {
+		return nil, diskindex.Meta{}, false
+	}
+	return p, s.metas[key], true
+}
+
+func (s *memCheckpointStore) Save(key string, meta diskindex.Meta, payload []byte) error {
+	if s.payloads == nil {
+		s.payloads = map[string][]byte{}
+		s.metas = map[string]diskindex.Meta{}
+	}
+	s.payloads[key] = append([]byte(nil), payload...)
+	s.metas[key] = meta
+	return nil
+}
+
+func (s *memCheckpointStore) Delete(key string) {
+	delete(s.payloads, key)
+	delete(s.metas, key)
+	s.deleted = append(s.deleted, key)
+}
+
+func TestLoadCheckpointRejectsObsoleteVersionAndMatchesFreshParse(t *testing.T) {
+	dir := t.TempDir()
+	logsDir := filepath.Join(dir, ".system_generated", "logs")
+	if err := os.MkdirAll(logsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	raw := strings.Join([]string{
+		`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-01-01T00:00:00Z","content":"Check"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_RUNNING","created_at":"2026-01-01T00:00:01Z","content":"Checking"}`,
+		`{"step_index":2,"type":"GENERIC","status":"CORTEX_STEP_STATUS_RUNNING","created_at":"2026-01-01T00:00:02Z","content":"ok"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","created_at":"2026-01-01T00:00:01Z","content":"Checking"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(logsDir, "transcript.jsonl"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	info, err := root.Stat(transcript.TranscriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	parsed, _, _, err := transcript.ReadExport(root, transcript.TranscriptPath, info, "conv-ckpt", nil, *transcript.NewAgyRevision(), now, false)
+	if err != nil {
+		t.Fatalf("ReadExport: %v", err)
+	}
+	rev := parsed.Fold().Revision(parsed.Length(), parsed.DigestSum())
+	_, freshRev := transcript.ParseSteps([]byte(raw), "conv-ckpt")
+	if rev.Native() != "" || freshRev.Native() != "" {
+		t.Fatalf("expected empty native rev on status-only completion, got parsed=%q fresh=%q", rev.Native(), freshRev.Native())
+	}
+
+	store := &memCheckpointStore{}
+	transcript.SaveCheckpoint(store, root, "k", transcript.TranscriptPath, "conv-ckpt", info, parsed, nil, nil, rev)
+	restored, _, restoredRev := transcript.LoadCheckpoint(store, root, "k", transcript.TranscriptPath, "conv-ckpt", info, nil, now)
+	if restored == nil || restoredRev == nil || restored.Fold().Native() != freshRev.Native() || restoredRev.Native() != freshRev.Native() {
+		t.Fatalf("v2 checkpoint did not restore fresh native rev: restored=%v rev=%v", restored, restoredRev)
+	}
+
+	// Simulate an obsolete v1 checkpoint carrying a stale native digest from pre-v5 code.
+	rawPayload := store.payloads["k"]
+	if !bytes.Contains(rawPayload, []byte(`"version":2`)) {
+		t.Fatalf("expected saved checkpoint to encode version 2, got %s", rawPayload)
+	}
+	legacy := bytes.Replace(rawPayload, []byte(`"version":2`), []byte(`"version":1`), 1)
+	legacy = bytes.Replace(legacy, []byte(`"has_data":true`), []byte(`"native":"stale00001","has_data":true`), 1)
+	store.payloads["k"] = legacy
+
+	if p, f, r := transcript.LoadCheckpoint(store, root, "k", transcript.TranscriptPath, "conv-ckpt", info, nil, now); p != nil || f != nil || r != nil {
+		t.Fatalf("obsolete v1 checkpoint was not rejected: p=%v f=%v r=%v", p, f, r)
+	}
+	if _, stillPresent := store.payloads["k"]; stillPresent || len(store.deleted) != 1 || store.deleted[0] != "k" {
+		t.Fatalf("obsolete v1 checkpoint was not deleted: present=%v deleted=%v", stillPresent, store.deleted)
 	}
 }
 
 func TestRapidLateRunningUpdate(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		checkLateRunningUpdate(t, rapid.IntRange(1, 20).Draw(t, "gap"),
-			rapid.SampledFrom([]string{"RUNNING", "DONE"}).Draw(t, "status"),
+			rapid.SampledFrom([]string{"RUNNING", "DONE", "ERROR", "CORTEX_STEP_STATUS_ERROR", "CORTEX_STEP_STATUS_CANCELLED"}).Draw(t, "status"),
 			rapid.SampledFrom([]string{"start", "output", ""}).Draw(t, "content"))
 	})
 }
