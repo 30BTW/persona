@@ -125,6 +125,12 @@
   first initialized request. Check that a changed book page cannot export
   a selected row, even when the number of highlights stays the same.
 
+- Identical questions in Study can have different answers, including
+  on a paused card (#45273). Check every answer in the effective topic
+  before offering to pause any copy. Rebuild the exact reviewed page
+  under the save lock and clear outstanding tickets after a change.
+  A pause followed by a resume can restore the same revision.
+
 - A quoted Study answer can span lines (#45116). Keep record numbers separate
   from source lines. If a later answer disagrees with the first one, block every
   copy of that question. Recheck the selection under the save lock and validate

@@ -83,6 +83,7 @@ type hubAPI interface {
 }
 
 type app struct {
+	deckPreviews  []deckPreview            // in-memory approvals guarded by mu
 	sheets        []pendingSheet           // bounded, short-lived table previews guarded by mu
 	done          map[string]string        // actions.do results by action name, request id, and canonical args
 	doneOrder     []string                 // insertion order for bounded FIFO eviction of done

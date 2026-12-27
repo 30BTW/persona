@@ -11,6 +11,80 @@ how many new ones you started today.
 
 [How Study orders the review queue](../../extensions/study/sched.go)
 
+## Review a deck
+
+Ask Assistant “Are any of my cards repeated?” or “Which biology cards
+have I forgotten more than once?” The review uses your saved Study cards
+and recorded grades. It does not open the original notes, call a model,
+grade a card or change a review date. Drafts are excluded.
+
+Start with `study_deck_review` and an empty object for counts only.
+Add an exact `topic` to work on one knowledge point. A card uses its
+own topic, otherwise its source title, otherwise Study's unclassified
+topic. The summary includes paused cards. Counts can overlap. A repeated
+card can also be one you often forget.
+
+### Inspect a group
+
+For example, to look for exact copies in a topic and see short question
+excerpts, use
+
+```json
+{
+  "topic": "Biology",
+  "section": "copies",
+  "include_questions": true,
+  "language": "en"
+}
+```
+
+- `copies` lists extra **active** cards with the same saved question,
+  answer and effective topic. Case, punctuation and internal spaces matter.
+  By default, keep the card with the most recorded repetitions. Ties
+  favor earlier creation and then the smaller card ID. To keep another
+  active copy instead, pass its `keep_id` in a fresh query. This narrows
+  the rows to its group. Counts still describe the chosen topic or deck.
+- `conflicts` shows every card in a question group with different answers,
+  even a paused card. Cards with the same `answer_variant` within that
+  group have the same answer. The number expresses no preference. The
+  tool never selects a correct answer or proposes to pause a conflicting
+  group. Inspect any particular answer separately with `study_card`.
+- `difficult` lists active cards with at least two Again grades among up
+  to five recent retained grades. Practice attempts already recorded as
+  grades count once. This is a prompt for review, independent of the
+  lifetime lapse count or mastery score.
+- `paused` lists all paused cards, including ones paused on the Study page.
+
+Details omit answers, source references and links. Question excerpts and
+topic names are off by default. Each page has at most eight cards. Use
+`next_offset` as `offset` with the same `revision`, section and options.
+A change affecting the reviewed cards requires a new page.
+
+### Pause and resume
+
+The `copies` and `paused` pages can issue a temporary `preview`. Check the
+card IDs and which copy stays active. The owner can confirm a subset of
+one page using `study_change_review_status`. For example
+
+```json
+{
+  "operation": "pause",
+  "preview": "<preview from copies>",
+  "card_ids": ["<card_id from a reviewed row>"]
+}
+```
+
+Use `resume` with the preview from `paused` to put selected cards back
+into rotation. Each card retains its own ID, answers, source, review
+history and scheduled date. A resumed card that is due may reappear
+immediately. The action never merges grades or deletes cards.
+
+Previews last 15 minutes, with at most eight held in memory. A restart
+or successful batch clears them. An expired or changed selection leaves
+the whole batch untouched. After an uncertain result, read the deck
+again before deciding what to do. Choose `en`, `zh-Hans` or `ja` for
+the confirmation and receipt.
+
 ## Import a table of flashcards
 
 Ask Assistant to check a CSV or tab-separated table before adding questions to Study.

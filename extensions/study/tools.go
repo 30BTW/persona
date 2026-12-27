@@ -73,10 +73,12 @@ var readTools = []tool{
 	examPlanDefinition(),
 	examAnswerDefinition(),
 	sheetPreviewDefinition(),
+	deckReviewDefinition(),
 }
 
 var actionTools = []tool{
 	sheetSaveDefinition(),
+	deckChangeDefinition(),
 	{Name: "study_grade", Description: "Record how well the user recalled a card after you quizzed them, which schedules its next review (FSRS). rating: again (forgot), hard (recalled with effort), good (recalled), easy (instant). Judge from the user's own answer against the card's answer; if unsure, ask them how it felt. Only changes this extension's own review records.",
 		InputSchema: obj([]string{"id", "rating"}, map[string]any{
 			"id":     map[string]any{"type": "string", "minLength": 1, "maxLength": 64},
@@ -194,6 +196,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		return "", err
 	}
 	switch name {
+	case deckReviewTool:
+		return a.deckReview(ctx, raw)
 	case sheetPreviewTool:
 		return a.previewSheet(ctx, raw)
 	case examAnswerTool:
@@ -477,6 +481,12 @@ func (r reinforceArgs) check() error {
 func (a *app) describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 	var summary string
 	switch name {
+	case deckChangeAction:
+		message, err := a.describeDeckChange(raw)
+		if err != nil {
+			return nil, err
+		}
+		summary = message
 	case sheetSaveAction:
 		message, err := a.describeSheet(raw)
 		if err != nil {
@@ -585,6 +595,11 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	if name == deckChangeAction {
+		if _, err := readDeckSelection(raw); err != nil {
+			return "", err
+		}
+	}
 	if name == sheetSaveAction {
 		// Validate the original key sequence before a canonical receipt
 		// lookup can erase a repeated field or coerce a number.
@@ -689,6 +704,8 @@ func (a *app) runAction(ctx context.Context, name string, raw json.RawMessage) (
 	}
 	var text string
 	switch name {
+	case deckChangeAction:
+		return a.applyDeckChange(ctx, raw)
 	case sheetSaveAction:
 		return a.saveSheet(ctx, raw)
 	case "study_grade":

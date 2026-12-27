@@ -1,0 +1,23 @@
+{
+  "en": {
+    "pause": "Pause the selected copies? Their review schedules and history will be kept. %s",
+    "pair": "Pause %s and keep %s active.",
+    "resume": "Resume the following cards with their saved schedules? Cards already due may appear immediately. %s",
+    "paused": "Paused %d selected copies. You can resume them from the paused list.",
+    "resumed": "Resumed %d selected cards with their existing schedules."
+  },
+  "zh-Hans": {
+    "pause": "暂停选中的重复卡片吗？原复习计划和记录会保留。%s",
+    "pair": "暂停 %s，保留 %s 继续复习。",
+    "resume": "按原计划恢复以下卡片吗？已经到期的卡片可能会立即出现在复习列表里。%s",
+    "paused": "已暂停选中的 %d 张重复卡片，可以从暂停列表恢复。",
+    "resumed": "已按原计划恢复选中的 %d 张卡片。"
+  },
+  "ja": {
+    "pause": "選んだ重複カードを一時停止しますか？復習予定と履歴は残ります。%s",
+    "pair": "%s を一時停止し、%s の復習を続けます。",
+    "resume": "次のカードを元の予定で再開しますか？期限を過ぎたカードはすぐに復習リストに表示されることがあります。%s",
+    "paused": "選んだ重複カード %d 枚を一時停止しました。一時停止の一覧から再開できます。",
+    "resumed": "選んだカード %d 枚を元の復習予定で再開しました。"
+  }
+}
