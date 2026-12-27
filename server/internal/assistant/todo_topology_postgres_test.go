@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -33,11 +34,9 @@ func TestTodoTopologyPostgresReopenWinsQueuedClaim(t *testing.T) {
 	upstream, downstream := e.create("Prepare delivery"), e.create("Publish delivery")
 	mustAddTodoBlocker(t, ctx, e.s, downstream.ID, topology.TodoDone, upstream.ID, "")
 	done := true
-	if _, err := e.s.editTodo(ctx, upstream.ID, db.TodoEdit{Done: &done}); err != nil {
-		t.Fatal(err)
-	}
-	observed, err := e.s.taskTodoReadiness(ctx, downstream, PlanTask{TodoID: downstream.ID})
-	if err != nil || !observed.ready() {
+	_, err := e.s.editTodo(ctx, upstream.ID, db.TodoEdit{Done: &done})
+	mustDo(t, err)
+	if observed, err := e.s.taskTodoReadiness(ctx, downstream, PlanTask{TodoID: downstream.ID}); err != nil || !observed.ready() {
 		t.Fatalf("initial dispatch should be ready: %+v, %v", observed, err)
 	}
 	now := time.Now().UTC()
@@ -45,10 +44,8 @@ func TestTodoTopologyPostgresReopenWinsQueuedClaim(t *testing.T) {
 	raw, err := json.Marshal([]PlanTask{{TodoID: downstream.ID, Queue: &TaskQueue{Key: workspaceQueueKey,
 		QueuedAt: now, NextAt: now, Workspace: &taskWorkspaceWait{Path: "/work"}}}})
 	mustDo(t, err)
-	if err := st.CreateTaskPlan(ctx, db.TaskPlanRow{ID: planID, Conversation: "conv1", Tasks: raw,
-		State: planStarted, CreatedAt: now, UpdatedAt: now}); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, st.CreateTaskPlan(ctx, db.TaskPlanRow{ID: planID, Conversation: "conv1", Tasks: raw,
+		State: planStarted, CreatedAt: now, UpdatedAt: now}))
 	plan, err := e.s.loadPlan(ctx, planID)
 	mustDo(t, err)
 	task := plan.Tasks[0]
@@ -58,9 +55,7 @@ func TestTodoTopologyPostgresReopenWinsQueuedClaim(t *testing.T) {
 	writer, err := db.Open(ctx, os.Getenv(dbtest.Env), db.ManagerSet)
 	mustDo(t, err)
 	defer writer.Close()
-	reopenWritten := make(chan struct{})
-	commit := make(chan struct{})
-	reopenDone := make(chan struct{})
+	reopenWritten, commit, reopenDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	reopenResult := make(chan error, 1)
 	go func() {
 		defer close(reopenDone)
@@ -78,10 +73,7 @@ func TestTodoTopologyPostgresReopenWinsQueuedClaim(t *testing.T) {
 			}
 		})
 	}()
-	defer func() {
-		cancel()
-		<-reopenDone
-	}()
+	defer func() { cancel(); <-reopenDone }()
 	select {
 	case <-reopenWritten:
 	case <-ctx.Done():
@@ -98,9 +90,8 @@ func TestTodoTopologyPostgresReopenWinsQueuedClaim(t *testing.T) {
 	defer ticker.Stop()
 	for {
 		var waiting bool
-		err := writer.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0)`).Scan(&waiting)
-		mustDo(t, err)
+		mustDo(t, writer.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0)`).Scan(&waiting))
 		if waiting {
 			break
 		}
@@ -141,9 +132,8 @@ func TestTodoTopologyPostgresSplitRollbackAndRetry(t *testing.T) {
 	ctx := t.Context()
 	source := e.create("Release preparation")
 	const pr = "https://github.com/example/sample/pull/10"
-	if _, _, err := st.ImportTodoRepositoryLinks(ctx, source.ID, []string{pr}, "explicit"); err != nil {
-		t.Fatal(err)
-	}
+	_, _, err := st.ImportTodoRepositoryLinks(ctx, source.ID, []string{pr}, "explicit")
+	mustDo(t, err)
 	blocker := mustAddTodoBlocker(t, ctx, e.s, source.ID, todoBlockerKindPRMerged, pr, "{}")
 	in := todoSplitRequest{Children: []todoSplitChildInput{
 		{Title: "Prepare changes", CopyRepoLinks: true},
@@ -152,7 +142,7 @@ func TestTodoTopologyPostgresSplitRollbackAndRetry(t *testing.T) {
 
 	// The final blocker cancellation fails after creating the children and writing links and blockers.
 	allowWrite := rejectTopologyWrite(t, st, "todo_blockers", "split_test_active", "state <> 'cancelled'")
-	_, err := e.s.splitTodo(ctx, source.ID, in)
+	_, err = e.s.splitTodo(ctx, source.ID, in)
 	requireTopologyConstraint(t, err, "split_test_active")
 	if rows, err := st.ListTodos(ctx); err != nil || len(rows) != 1 || rows[0].Notes != source.Notes {
 		t.Fatalf("failed split wrote to PostgreSQL: rows=%+v err=%v", rows, err)
@@ -178,27 +168,22 @@ func TestTodoTopologyPostgresSplitRollbackAndRetry(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(first, retry) {
 		t.Fatalf("split after restart created a different result: first=%+v retry=%+v err=%v", first, retry, err)
 	}
-	rows, err := st.ListTodos(ctx)
-	if err != nil || len(rows) != 3 {
+	if rows, err := st.ListTodos(ctx); err != nil || len(rows) != 3 {
 		t.Fatalf("unexpected child count after retry: rows=%+v err=%v", rows, err)
 	}
-	parent := mustTodoRow(t, ctx, st.DB, source.ID)
-	if parent.Notes != source.Notes {
+	if parent := mustTodoRow(t, ctx, st.DB, source.ID); parent.Notes != source.Notes {
 		t.Fatalf("split changed source notes: parent=%+v", parent)
 	}
 	for _, child := range first.Children {
-		row := mustTodoRow(t, ctx, st.DB, child.ID.String())
-		if row.SplitFrom != source.ID || row.PartOf != source.ID {
+		if row := mustTodoRow(t, ctx, st.DB, child.ID.String()); row.SplitFrom != source.ID || row.PartOf != source.ID {
 			t.Fatalf("split child lost its provenance: %+v", row)
 		}
 	}
-	links, err := st.TodoRepositories(ctx, first.Children[0].ID.String())
-	if err != nil || len(links.Repositories) != 1 || len(links.Repositories[0].Links) != 1 ||
+	if links, err := st.TodoRepositories(ctx, first.Children[0].ID.String()); err != nil || len(links.Repositories) != 1 || len(links.Repositories[0].Links) != 1 ||
 		links.Repositories[0].Links[0].Role != repository.LinkRoleReference {
 		t.Fatalf("split did not copy a reference link: %+v, %v", links, err)
 	}
-	active, err := st.ListActiveTodoBlockers(ctx)
-	if err != nil || len(active) != 2 {
+	if active, err := st.ListActiveTodoBlockers(ctx); err != nil || len(active) != 2 {
 		t.Fatalf("split did not commit both child blockers: %+v, %v", active, err)
 	}
 }
@@ -206,14 +191,11 @@ func TestTodoTopologyPostgresSplitRollbackAndRetry(t *testing.T) {
 func TestTodoTopologyPostgresMergeRollbackAndRetry(t *testing.T) {
 	e, st := topologyPostgres(t)
 	ctx := t.Context()
-	source := e.create("Original plan")
-	target := e.create("Revised plan")
-	child := e.create("First step")
+	source, target, child := e.create("Original plan"), e.create("Revised plan"), e.create("First step")
 	e.must("PATCH", "/api/v1/todos/"+child.ID, fmt.Sprintf(`{"part_of":%q}`, source.ID))
 	const pr = "https://github.com/example/sample/pull/20"
-	if _, _, err := st.ImportTodoRepositoryLinks(ctx, source.ID, []string{pr}, "explicit"); err != nil {
-		t.Fatal(err)
-	}
+	_, _, err := st.ImportTodoRepositoryLinks(ctx, source.ID, []string{pr}, "explicit")
+	mustDo(t, err)
 	mustAddTodoBlocker(t, ctx, e.s, source.ID, todoBlockerKindPRMerged, pr, "{}")
 	if inserted, err := st.InsertTodoDecision(ctx, db.TodoDecisionRow{
 		ID: "dec_release", TodoID: source.ID, Question: "When to release?", Choice: "Next week",
@@ -248,8 +230,7 @@ func TestTodoTopologyPostgresMergeRollbackAndRetry(t *testing.T) {
 				}
 			}
 		}
-		wantCopies := 0
-		wantOwner := source.ID
+		wantCopies, wantOwner := 0, source.ID
 		if merged {
 			wantCopies, wantOwner = 1, target.ID
 		}
@@ -259,26 +240,23 @@ func TestTodoTopologyPostgresMergeRollbackAndRetry(t *testing.T) {
 		if links, err := st.TodoRepositories(ctx, target.ID); err != nil || len(links.Repositories) != wantCopies {
 			t.Fatalf("unexpected target links: %+v, %v", links, err)
 		}
-		active, err := st.ListActiveTodoBlockers(ctx)
-		if err != nil || len(active) != 1 || active[0].TodoID != wantOwner {
+		if active, err := st.ListActiveTodoBlockers(ctx); err != nil || len(active) != 1 || active[0].TodoID != wantOwner {
 			t.Fatalf("unexpected active blockers: %+v, %v", active, err)
 		}
 	}
 
 	// A concurrent parent edit invalidates the pre-merge graph before the first write.
 	in := todoMergeRequest{SourceID: source.ID}
-	if _, err := st.EditTodo(ctx, target.ID, db.TodoEdit{PartOf: &source.ID}, time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
-	_, err := e.s.mergeTodos(ctx, target.ID, in)
+	_, err = st.EditTodo(ctx, target.ID, db.TodoEdit{PartOf: &source.ID}, time.Now().UTC())
+	mustDo(t, err)
+	_, err = e.s.mergeTodos(ctx, target.ID, in)
 	var conflict topologyConflictError
 	if !errors.As(err, &conflict) {
 		t.Fatalf("merge used a stale graph, err=%v", err)
 	}
 	root := ""
-	if _, err := st.EditTodo(ctx, target.ID, db.TodoEdit{PartOf: &root}, time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
+	_, err = st.EditTodo(ctx, target.ID, db.TodoEdit{PartOf: &root}, time.Now().UTC())
+	mustDo(t, err)
 	check(source.ID, false)
 
 	// Refuse the source close after all target writes. PostgreSQL must roll back the whole graph.
@@ -288,8 +266,7 @@ func TestTodoTopologyPostgresMergeRollbackAndRetry(t *testing.T) {
 	check(source.ID, false)
 
 	allowWrite()
-	first, err := e.s.mergeTodos(ctx, target.ID, in)
-	if err != nil || !slices.Equal(first.ReparentedChildren, []assistantwire.TaskID{assistantwire.TaskID(child.ID)}) || first.TransferredLinks != 1 || first.TransferredBlockers != 1 {
+	if first, err := e.s.mergeTodos(ctx, target.ID, in); err != nil || !slices.Equal(first.ReparentedChildren, []assistantwire.TaskID{assistantwire.TaskID(child.ID)}) || first.TransferredLinks != 1 || first.TransferredBlockers != 1 {
 		t.Fatalf("merge retry failed: %+v, %v", first, err)
 	}
 	reloaded := newServiceOn(t, e.f, st)
@@ -310,19 +287,16 @@ func TestTodoTopologyPostgresReorganizeRollback(t *testing.T) {
 	first, err := e.s.createTodo(ctx, "Ready to move", "", "conv1", "")
 	mustDo(t, err)
 	mustDo(t, e.s.superviseTodo(ctx, first.ID, "conv1", nil, 0))
-	second := e.create("Refuse this move")
-	parent := e.create("Destination")
+	second, parent := e.create("Refuse this move"), e.create("Destination")
 	allowWrite := rejectTopologyWrite(t, st, "todos", "reorganize_test_direction", "title <> 'Refuse this move' OR direction_id = ''")
 	dir := leader
 	in := todoReorganizeRequest{IDs: []string{first.ID, second.ID}, PartOf: &parent.ID, DirectionID: &dir, TransferSupervision: true}
 	checkLeader := func(want string) {
 		t.Helper()
-		rows, err := st.ListTodoSupervision(ctx)
-		if err != nil || len(rows) != 1 || rows[0].TodoID != first.ID || rows[0].Supervisor != want {
+		if rows, err := st.ListTodoSupervision(ctx); err != nil || len(rows) != 1 || rows[0].TodoID != first.ID || rows[0].Supervisor != want {
 			t.Fatalf("stored supervision: %+v, %v", rows, err)
 		}
-		cur, ok := e.s.todoNow(first.ID)
-		if !ok || cur.Supervision == nil || cur.Supervision.Supervisor != want {
+		if cur, ok := e.s.todoNow(first.ID); !ok || cur.Supervision == nil || cur.Supervision.Supervisor != want {
 			t.Fatalf("live supervision: %+v", cur.Supervision)
 		}
 	}
@@ -330,23 +304,19 @@ func TestTodoTopologyPostgresReorganizeRollback(t *testing.T) {
 	requireTopologyConstraint(t, err, "reorganize_test_direction")
 	checkLeader("conv1")
 	for _, id := range in.IDs {
-		live, ok := e.s.todoNow(id)
-		if !ok || live.PartOf != "" || live.DirectionID != "" {
+		if live, ok := e.s.todoNow(id); !ok || live.PartOf != "" || live.DirectionID != "" {
 			t.Fatalf("failed reorganize published to memory: %+v", live)
 		}
-		row := mustTodoRow(t, ctx, st.DB, id)
-		if row.PartOf != "" || row.DirectionID != "" {
+		if row := mustTodoRow(t, ctx, st.DB, id); row.PartOf != "" || row.DirectionID != "" {
 			t.Fatalf("failed reorganize wrote to Postgres: row=%+v", row)
 		}
 	}
 	allowWrite()
-	w := reorganizeRequest(e.s, "full", fmt.Sprintf(`{"ids":[%q,%q],"part_of":%q,"direction_id":%q,"transfer_supervision":true}`, first.ID, second.ID, parent.ID, dir))
-	if w.Code != http.StatusOK {
+	if w := reorganizeRequest(e.s, "full", fmt.Sprintf(`{"ids":[%q,%q],"part_of":%q,"direction_id":%q,"transfer_supervision":true}`, first.ID, second.ID, parent.ID, dir)); w.Code != http.StatusOK {
 		t.Fatalf("reorganize retry: %d %s", w.Code, w.Body.String())
 	}
 	for _, id := range in.IDs {
-		row := mustTodoRow(t, ctx, st.DB, id)
-		if row.PartOf != parent.ID || row.DirectionID != dir {
+		if row := mustTodoRow(t, ctx, st.DB, id); row.PartOf != parent.ID || row.DirectionID != dir {
 			t.Fatalf("reorganize did not persist: row=%+v", row)
 		}
 	}
@@ -364,8 +334,7 @@ func TestTodoTopologyPostgresAfterEditUsesCanonicalEdges(t *testing.T) {
 		t.Fatalf("missing canonical After binding: %+v, %v", rows, err)
 	}
 	before := rows[0]
-	repeated := mustAddTodoBlocker(t, ctx, e.s, publish.ID, todoBlockerKindTodoDone, build.ID, "")
-	if repeated.ID != before.ID {
+	if repeated := mustAddTodoBlocker(t, ctx, e.s, publish.ID, todoBlockerKindTodoDone, build.ID, ""); repeated.ID != before.ID {
 		t.Fatalf("explicit and legacy inputs produced different waits: %+v", repeated)
 	}
 	e.must(http.MethodPatch, "/api/v1/todos/"+publish.ID, `{"after":[]}`)
@@ -380,8 +349,7 @@ func TestTodoTopologyPostgresAfterEditUsesCanonicalEdges(t *testing.T) {
 		t.Fatalf("editing After reused an old wait: %+v, %v", rows, err)
 	}
 	setTodosV2Enabled(t, e.s, false)
-	durable := mustTodoRow(t, ctx, st.DB, publish.ID)
-	if !slices.Equal(durable.After, []string{build.ID}) || !slices.Equal(e.get(publish.ID).After, durable.After) {
+	if durable := mustTodoRow(t, ctx, st.DB, publish.ID); !slices.Equal(durable.After, []string{build.ID}) || !slices.Equal(e.get(publish.ID).After, durable.After) {
 		t.Fatalf("v1 After does not match the canonical binding: %+v", durable)
 	}
 }
@@ -397,8 +365,7 @@ func TestTodoTopologyPostgresDirectionCreationTransferAndReparent(t *testing.T) 
 	mustDo(t, err)
 	requireDirection := func(want string) {
 		t.Helper()
-		row := mustTodoRow(t, ctx, st.DB, task.ID)
-		if !row.DirectionStored || row.DirectionID != want {
+		if row := mustTodoRow(t, ctx, st.DB, task.ID); !row.DirectionStored || row.DirectionID != want {
 			t.Fatalf("persisted direction = %+v, want %q", row, want)
 		}
 	}
@@ -413,9 +380,8 @@ func TestTodoTopologyPostgresDirectionCreationTransferAndReparent(t *testing.T) 
 	requireDirection(second)
 	parent, err := e.s.createTodo(ctx, "Legacy view parent", "", first, "")
 	mustDo(t, err)
-	if _, err := e.s.reorganizeTodos(ctx, todoReorganizeRequest{IDs: []string{task.ID}, PartOf: &parent.ID}); err != nil {
-		t.Fatal(err)
-	}
+	_, err = e.s.reorganizeTodos(ctx, todoReorganizeRequest{IDs: []string{task.ID}, PartOf: &parent.ID})
+	mustDo(t, err)
 	requireDirection(second)
 	setTodosV2Enabled(t, e.s, false)
 	requireDirection(second)
@@ -460,8 +426,7 @@ func requireBlockerTodoSnapshot(t *testing.T, database *db.DB, todoID string, wa
 		gotRefs = append(gotRefs, row.SourceRef)
 	}
 	slices.Sort(gotRefs)
-	wantRefs = slices.Clone(wantRefs)
-	slices.Sort(wantRefs)
+	wantRefs = slices.Sorted(slices.Values(wantRefs))
 	if !slices.Equal(gotRefs, wantRefs) {
 		t.Fatalf("blocker freshness refs for %s = %v, want %v", todoID, gotRefs, wantRefs)
 	}
@@ -509,9 +474,7 @@ func TestTodoTopologyPostgresManualWaitConfirmation(t *testing.T) {
 		return string(result.Blocker.ID)
 	}
 	first, second := add("First confirmation"), add("Second confirmation")
-	path := func(blocker string) string {
-		return "/api/v1/todos/" + task.ID + "/blockers/" + blocker + "/satisfy"
-	}
+	path := func(blocker string) string { return "/api/v1/todos/" + task.ID + "/blockers/" + blocker + "/satisfy" }
 	before := requireBlockerTodoSnapshot(t, st.DB, task.ID, 0)
 	if w := e.doAs("read", http.MethodPost, path(first), ""); w.Code != http.StatusForbidden {
 		t.Fatalf("read-only confirmation = %d, want 403", w.Code)
@@ -555,15 +518,12 @@ func TestTodoTopologyPostgresPartialResolutionRefreshesWithoutWake(t *testing.T)
 		t.Helper()
 		return mustAddTodoBlocker(t, ctx, e.s, todoID, topology.TodoDone, upstreamID, "").ID
 	}
-	partialFirst := bind(partial.ID, first.ID)
-	partialSecond := bind(partial.ID, second.ID)
-	readyFirst := bind(ready.ID, first.ID)
+	partialFirst, partialSecond, readyFirst := bind(partial.ID, first.ID), bind(partial.ID, second.ID), bind(ready.ID, first.ID)
 
 	e.must(http.MethodPatch, "/api/v1/todos/"+first.ID, `{"done":true}`)
 	partialState := requireBlockerTodoSnapshot(t, st.DB, partial.ID, 0, partialFirst)
 	readyState := requireBlockerTodoSnapshot(t, st.DB, ready.ID, 1, readyFirst)
-	summary, err := e.s.ReconcileTodoBlockers(ctx, first.ID)
-	if err != nil || len(summary.ResolvedIDs) != 0 || len(summary.resolvedTodoIDs) != 0 || len(summary.UnblockedTodoIDs) != 0 {
+	if summary, err := e.s.ReconcileTodoBlockers(ctx, first.ID); err != nil || len(summary.ResolvedIDs) != 0 || len(summary.resolvedTodoIDs) != 0 || len(summary.UnblockedTodoIDs) != 0 {
 		t.Fatalf("duplicate first reconciliation = %+v, %v", summary, err)
 	}
 	requireBlockerSnapshotUnchanged(t, st.DB, partial.ID, partialState, 0, partialFirst)
@@ -579,8 +539,7 @@ func TestTodoTopologyPostgresPartialResolutionRefreshesWithoutWake(t *testing.T)
 		t.Fatalf("partial resolution changed the owner update time: before %+v after %+v", partialState.todo, finalState.todo)
 	}
 	requireBlockerSnapshotUnchanged(t, st.DB, ready.ID, readyState, 1, readyFirst)
-	summary, err = e.s.ReconcileTodoBlockers(ctx, second.ID)
-	if err != nil || len(summary.ResolvedIDs) != 0 || len(summary.resolvedTodoIDs) != 0 || len(summary.UnblockedTodoIDs) != 0 {
+	if summary, err := e.s.ReconcileTodoBlockers(ctx, second.ID); err != nil || len(summary.ResolvedIDs) != 0 || len(summary.resolvedTodoIDs) != 0 || len(summary.UnblockedTodoIDs) != 0 {
 		t.Fatalf("duplicate second reconciliation = %+v, %v", summary, err)
 	}
 	requireBlockerSnapshotUnchanged(t, st.DB, partial.ID, finalState, 1, partialFirst, partialSecond)
@@ -604,19 +563,17 @@ func TestTodoTopologyPostgresCriticalPathIgnoresHierarchy(t *testing.T) {
 	ranks := func() map[string]int {
 		t.Helper()
 		var list todosList
-		w := e.must(http.MethodGet, "/api/v1/todos", "")
-		mustDo(t, json.Unmarshal(w.Body.Bytes(), &list))
+		mustDo(t, json.Unmarshal(e.must(http.MethodGet, "/api/v1/todos", "").Body.Bytes(), &list))
 		ranks := make(map[string]int)
 		for _, item := range list.Todos {
 			if item.View != nil && item.View.Section == assistantwire.TodoListSectionNeedsYou {
 				ranks[item.ID] = item.View.Rank
 			}
 		}
-		if _, ok := ranks[old.ID]; !ok {
-			t.Fatalf("missing first decision in Needs you: %+v", ranks)
-		}
-		if _, ok := ranks[step.ID]; !ok {
-			t.Fatalf("missing release decision in Needs you: %+v", ranks)
+		for _, task := range []Todo{old, step} {
+			if _, ok := ranks[task.ID]; !ok {
+				t.Fatalf("missing decision %q in Needs you: %+v", task.Title, ranks)
+			}
 		}
 		return ranks
 	}
@@ -897,5 +854,46 @@ func TestTodoTopologyPostgresColdDependencies(t *testing.T) {
 	mustDo(t, err)
 	if got := mustTodoRow(t, ctx, st.DB, cold.ID); got.PartOf != "" || got.Notes != cold.Notes {
 		t.Fatalf("detached child = %+v", got)
+	}
+}
+
+type unreadableHistory struct{ *repositorystore.Store }
+
+func (unreadableHistory) TodoGroup(context.Context, string) ([]string, error) {
+	return nil, errors.New("history unavailable")
+}
+
+// The writer lock keeps the rows a topology write read in until it ends, and one connection serves the whole write.
+func TestTodoTopologyPostgresHoldsColdRows(t *testing.T) {
+	t.Setenv("PERSONA_TEST_DB_MAX_CONNS", "1")
+	e, st := topologyPostgres(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	e.create("Destination") // loads the inventory before the cold row exists
+	old, held := time.Now().UTC().Add(-8*24*time.Hour), false
+	seedTodos(t, st.DB, db.TodoRow{ID: "todo_cold", Title: "Previously finished", CreatedAt: old, UpdatedAt: old, DoneAt: &old})
+	sweep := func() error { return e.s.sweepTodoHistory(ctx, time.Now()) }
+	_, err := e.s.writeTodoTopology(ctx, []string{"todo_cold"}, sweep, func(*todoTopologyWrite) error {
+		_, held = e.s.todos.resident("todo_cold")
+		return nil
+	})
+	mustDo(t, err)
+	mustDo(t, sweep())
+	if _, after := e.s.todos.resident("todo_cold"); !held || after {
+		t.Fatalf("in memory during the write = %t, after the next sweep = %t", held, after)
+	}
+	if _, err := e.s.finishExplicitBlocker(ctx, "todo_cold", "missing", true); !errors.Is(err, topology.ErrBlockerNotFound) {
+		t.Fatalf("finish on a cold to-do: %v", err)
+	}
+	broken := newServiceOn(t, e.f, unreadableHistory{st})
+	mustDo(t, broken.ensureTodosLoaded(ctx))
+	if _, err := broken.finishExplicitBlocker(ctx, "todo_cold", "missing", true); fmt.Sprint(err) != "history unavailable" {
+		t.Fatalf("a failed read was reported as %v", err)
+	}
+	for after, want := range map[string]string{"todo_cold": "<nil>", "todo_missing": `after: no to-do "todo_missing"`} {
+		_, _, err := e.s.insertToolTodo(ctx, db.TodoRow{ID: "next_" + after, Title: after, After: []string{after}}, db.TodoEdit{}, nil, nil)
+		if !strings.Contains(fmt.Sprint(err), want) {
+			t.Fatalf("create after %s: %v, want %s", after, err, want)
+		}
 	}
 }

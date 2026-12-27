@@ -88,10 +88,11 @@ func (s *Service) reorganizeTodos(ctx context.Context, in todoReorganizeRequest)
 		}
 	}
 
+	reads := slices.Clone(ids)
 	var targetPartOf *string
 	if in.PartOf != nil {
 		p := strings.TrimSpace(*in.PartOf)
-		targetPartOf = &p
+		targetPartOf, reads = &p, append(reads, p)
 	}
 	var targetDirection *string
 	lead := ""
@@ -117,13 +118,8 @@ func (s *Service) reorganizeTodos(ctx context.Context, in todoReorganizeRequest)
 		targetDirection = &d
 	}
 
-	idSet := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		idSet[id] = true
-	}
-
 	var transferred []string
-	updated, err := s.writeTodoTopology(ctx, nil, func(w *todoTopologyWrite) error {
+	updated, err := s.writeTodoTopology(ctx, reads, nil, func(w *todoTopologyWrite) error {
 		hierarchy := s.todoHierarchy()
 		affected, err := hierarchy.Reorganize(ids, targetPartOf, targetDirection != nil && in.IncludeChildren)
 		if err != nil {
@@ -142,9 +138,9 @@ func (s *Service) reorganizeTodos(ctx context.Context, in todoReorganizeRequest)
 		w.ledgers = make(map[string]*Supervision)
 		var command topology.RelationCommand
 		for _, tid := range affected {
-			cur, _ := s.todoNow(tid)
+			cur, _ := s.todos.resident(tid)
 			edit := db.TodoEdit{DirectionID: targetDirection}
-			if targetPartOf != nil && idSet[tid] {
+			if targetPartOf != nil && slices.Contains(ids, tid) {
 				edit.PartOf = targetPartOf
 			}
 			command.Edit(todoRowOf(cur), edit)

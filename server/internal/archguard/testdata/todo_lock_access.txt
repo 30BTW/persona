@@ -243,7 +243,6 @@
 (*Service).todoEvidenceNow: mu
 (*Service).todoFlush: mu
 (*Service).todoHierarchy: mu
-(*Service).todoNow: mu
 (*Service).todoOfAnchor: mu
 (*Service).todoOfSession: mu
 (*Service).todoOfThread: mu
@@ -286,6 +285,7 @@
 (*supervisionPolicyHost).SideEligible: mu
 (*todoBook).noteResumeCheck: mu
 (*todoBook).observeResumedSessions: mu
+(*todoBook).resident: mu
 (*todoBook).takeResumeTerminal: mu
 (*todoBook).unlockMutated: mu
 (*todoBook).warm: mu

@@ -119,6 +119,32 @@ func TestTodoWindowColdRounds(t *testing.T) {
 	}
 }
 
+// A topology write reports a failed history read as such. Only a task that is really gone is not found.
+func TestTodoWindowTopologyReadFailure(t *testing.T) {
+	st := newWindowStore(t)
+	now := time.Now().UTC()
+	mustSeedSetting(t, st.CreateTodo(t.Context(), db.TodoRow{ID: "todo_open", Origin: "main0001", Title: "Current example", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now}))
+	svc := newStopGateService(t, newStopGateHub(t), st, nil, nil)
+	for _, call := range [][2]string{
+		{"todo_open/split", `{"children":[{"title":"Verify","after":["ID"]}]}`},
+		{"todo_open/merge", `{"source_id":"ID"}`},
+		{"reorganize", `{"ids":["ID"],"part_of":""}`},
+		{"reorganize", `{"ids":["todo_open"],"part_of":"ID"}`},
+	} {
+		send := func(id string, want int) string {
+			return windowHTTP(t, svc, "full", http.MethodPost, "/api/v1/todos/"+call[0], strings.ReplaceAll(call[1], "ID", id), want)
+		}
+		if body := send("todo_unavailable", 500); !strings.Contains(body, "history unavailable") {
+			t.Fatalf("%s hid the failed read: %s", call[0], body)
+		}
+		missing := 404
+		if strings.Contains(call[1], `"after"`) || strings.Contains(call[1], `"part_of":"ID"`) {
+			missing = 400
+		}
+		send("todo_missing", missing)
+	}
+}
+
 func (s *windowStore) privateLink(t *testing.T, at time.Time, id string) {
 	t.Helper()
 	var got string

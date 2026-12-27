@@ -186,8 +186,8 @@ func (s *Service) getTaskGates(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) finishExplicitBlocker(ctx context.Context, todoID, blockerID string, manual bool) (*db.TodoBlockerRow, error) {
 	var settled *db.TodoBlockerRow
-	_, err := s.writeTodoTopology(ctx, nil, func(w *todoTopologyWrite) error {
-		if _, ok := s.todoNow(todoID); !ok {
+	_, err := s.writeTodoTopology(ctx, []string{todoID}, nil, func(w *todoTopologyWrite) error {
+		if _, ok := s.todos.resident(todoID); !ok {
 			return db.ErrTodoNotFound
 		}
 		if err := w.lockTodos(ctx, []string{todoID}); err != nil {
