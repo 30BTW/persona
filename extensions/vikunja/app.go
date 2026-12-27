@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -83,7 +84,7 @@ func (a *app) status() map[string]any {
 	}
 	out := map[string]any{"state": state, "account": "Vikunja 个人任务"}
 	if a.lastErr != nil {
-		out["error"] = clipText(a.lastErr.Error(), 200)
+		out["error"] = clipText(redactSecrets(a.lastErr.Error(), a.client.token), 200)
 		switch {
 		case errors.Is(a.lastErr, errToken):
 			out["state"] = "not_signed_in"
@@ -107,6 +108,12 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		RequestID    string          `json:"request_id"`
 	}
 	if len(raw) > 0 {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+			if err := checkStrictJSONObject(trimmed, maxConnectorParamBytes, true, knownJSONFields(&in)); err != nil {
+				return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
+			}
+		}
 		if err := json.Unmarshal(raw, &in); err != nil {
 			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 		}

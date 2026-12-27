@@ -83,7 +83,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 			return nil, err
 		}
 		keyData, _ := json.Marshal(in)
-		text, err = a.receipts.commit(requestID, name+":"+string(keyData), func() (string, error) {
+		text, _, err = a.receipts.commitContext(ctx, requestID, name+":"+string(keyData), func() (string, error) {
 			item, err := a.client.createTask(ctx, in.ProjectID, in.Title, in.Description, in.DueDate)
 			if err != nil {
 				return "", err
@@ -101,7 +101,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 			return nil, errors.New("task ID must be positive")
 		}
 		keyData, _ := json.Marshal(in)
-		text, err = a.receipts.commit(requestID, name+":"+string(keyData), func() (string, error) {
+		text, _, err = a.receipts.commitContext(ctx, requestID, name+":"+string(keyData), func() (string, error) {
 			if _, err := a.client.completeTask(ctx, in.TaskID); err != nil {
 				return "", err
 			}

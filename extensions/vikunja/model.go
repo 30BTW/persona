@@ -47,6 +47,14 @@ type taskPage struct {
 	PageCount int
 }
 
+type projectPage struct {
+	Items     []project
+	HasMore   bool
+	NextPage  int
+	Total     int
+	PageCount int
+}
+
 // due is the task's due date. Vikunja sends the zero time 0001-01-01T00:00:00Z, not null, for a task that has none;
 // that reads as "".
 func (t task) due() string {

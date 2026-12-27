@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -34,18 +32,7 @@ var actionTools = []tool{
 }
 
 func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
-	}
-	if dec.More() {
-		return errors.New("invalid arguments: trailing JSON value")
-	}
-	return nil
+	return decodeStrictJSONObject(raw, maxArgsBytes, out)
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
@@ -84,7 +71,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if page.HasMore {
 			fmt.Fprintf(&b, "Next page: %d\n", page.NextPage)
 		}
-		return clipText(b.String(), 90000), nil
+		return clipToolText(b.String()), nil
 	case "vikunja_task":
 		item, err := a.client.task(ctx, in.TaskID)
 		a.record(err)
@@ -103,21 +90,34 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 			}
 			b.WriteString("\nComment from " + clipText(name, 200) + ":\n" + clipText(c.Comment, 12000) + "\n")
 		}
-		return clipText(b.String(), 90000), nil
+		return clipToolText(b.String()), nil
 	case "vikunja_projects":
-		items, err := a.client.projects(ctx, in.Page)
+		page, err := a.client.projects(ctx, in.Page)
 		a.record(err)
 		if err != nil {
 			return "", err
 		}
 		var b strings.Builder
-		for _, item := range items {
+		for _, item := range page.Items {
 			if item.IsArchived || item.DeletedAt != "" {
 				continue
 			}
 			fmt.Fprintf(&b, "- Project #%d: %s (%s)\n", item.ID, clipText(item.Title, 500), item.Identifier)
 		}
-		return clipText(b.String(), 90000), nil
+		if page.HasMore {
+			fmt.Fprintf(&b, "Next page: %d\n", page.NextPage)
+		}
+		return clipToolText(b.String()), nil
 	}
 	return "", fmt.Errorf("no tool %s", name)
+}
+
+const maxToolTextRunes = 90000
+
+func clipToolText(text string) string {
+	note := "\n[output truncated]"
+	if len([]rune(text)) <= maxToolTextRunes {
+		return text
+	}
+	return clipText(text, maxToolTextRunes-len([]rune(note))) + note
 }

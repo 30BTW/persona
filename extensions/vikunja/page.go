@@ -28,6 +28,11 @@ type pageState struct {
 
 func readState(r *ext.UIRequest) (pageState, error) {
 	var st pageState
+	if r.State != "" {
+		if err := checkStrictJSONObject([]byte(r.State), wire.StateMost, true, knownJSONFields(&st)); err != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+	}
 	if err := r.DecodeState(&st); err != nil || st.Page < 0 || st.TaskID < 0 || st.ProjectID < 0 || len([]rune(st.Query)) > maxQueryChars || len(st.DraftID) > 128 || len([]rune(st.Title)) > maxTitleChars || len(st.Description) > 11000 || len(st.DueDate) > 64 {
 		return pageState{}, errors.New("invalid page state")
 	}
@@ -119,26 +124,84 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 
 const maxViewRecords = 250
 
-// collectTasks reads page 1 through the current page so that Load more answers the whole list, longer. It stops at
-// maxViewRecords to keep the view within the SDK's component limit, and reports whether another page can be loaded.
-func (a *app) collectTasks(ctx context.Context, username, query string, current int) ([]task, bool, error) {
+const (
+	maxTaskPages    = maxViewRecords / tasksPerPage
+	maxProjectPages = (maxViewRecords + projectsPerPage - 1) / projectsPerPage
+)
+
+type taskCollection struct {
+	items     []task
+	more      bool
+	truncated bool
+}
+
+// collectTasks reads page 1 through the current page so that Load more answers
+// the whole list, longer. It stops at maxViewRecords and reports whether more
+// results remain beyond that cap.
+func (a *app) collectTasks(ctx context.Context, username, query string, current int) (taskCollection, error) {
 	var out []task
-	more := false
-	for page := 1; page <= current && len(out) < maxViewRecords; page++ {
+	lastMore := false
+	limit := min(current, maxTaskPages)
+	for page := 1; page <= limit && len(out) < maxViewRecords; page++ {
 		batch, err := a.client.tasks(ctx, username, query, page)
 		if err != nil {
-			return nil, false, err
+			return taskCollection{}, err
 		}
 		out = append(out, batch.Items...)
-		more = batch.HasMore
-		if !more {
+		lastMore = batch.HasMore
+		if !lastMore {
 			break
 		}
 	}
+	truncated := false
 	if len(out) > maxViewRecords {
 		out = out[:maxViewRecords]
+		truncated = true
 	}
-	return out, more && len(out) < maxViewRecords, nil
+	if lastMore && (len(out) >= maxViewRecords || current >= maxTaskPages) {
+		truncated = true
+	}
+	return taskCollection{
+		items:     out,
+		more:      lastMore && len(out) < maxViewRecords && !truncated,
+		truncated: truncated,
+	}, nil
+}
+
+type projectCollection struct {
+	items     []project
+	more      bool
+	truncated bool
+}
+
+func (a *app) collectProjects(ctx context.Context, current int) (projectCollection, error) {
+	var out []project
+	lastMore := false
+	limit := min(current, maxProjectPages)
+	for page := 1; page <= limit && len(out) < maxViewRecords; page++ {
+		batch, err := a.client.projects(ctx, page)
+		if err != nil {
+			return projectCollection{}, err
+		}
+		out = append(out, batch.Items...)
+		lastMore = batch.HasMore
+		if !lastMore {
+			break
+		}
+	}
+	truncated := false
+	if len(out) > maxViewRecords {
+		out = out[:maxViewRecords]
+		truncated = true
+	}
+	if lastMore && (len(out) >= maxViewRecords || current >= maxProjectPages) {
+		truncated = true
+	}
+	return projectCollection{
+		items:     out,
+		more:      lastMore && len(out) < maxViewRecords && !truncated,
+		truncated: truncated,
+	}, nil
 }
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
@@ -155,14 +218,17 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		return createView(r, st), nil
 	}
 	if st.Mode == "projects" {
-		items, err := a.client.projects(ctx, 1)
+		if st.Page < 1 {
+			st.Page = 1
+		}
+		collected, err := a.collectProjects(ctx, st.Page)
 		a.record(err)
 		if err != nil {
 			return nil, err
 		}
 		section := wire.Section{Title: t.projects}
 		seenProjects := map[int64]bool{}
-		for _, item := range items {
+		for _, item := range collected.items {
 			if item.ID <= 0 || item.IsArchived || item.DeletedAt != "" || seenProjects[item.ID] {
 				continue
 			}
@@ -176,8 +242,19 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			}
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: fmt.Sprintf("project-%d", item.ID), Title: clipText(name, 1800), Subtitle: clipText(item.Identifier, 1800), Action: &wire.Action{ID: "create", Values: map[string]string{"project_id": fmt.Sprint(item.ID)}}})
 		}
-		if len(section.Items) == 0 {
+		shown := len(section.Items)
+		if shown == 0 {
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noProjects})
+		}
+		if collected.more {
+			section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more", Values: map[string]string{"page": fmt.Sprint(st.Page + 1)}}}
+		}
+		if collected.truncated {
+			if shown > 0 {
+				section.Footer = fmt.Sprintf(t.projectsTruncated, shown)
+			} else {
+				section.Footer = t.projectsTruncatedEmpty
+			}
 		}
 		return &wire.View{Title: t.projects, State: ext.EncodeState(st), Sections: []wire.Section{section, {Items: []wire.Component{{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}}}}}}, nil
 	}
@@ -200,7 +277,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if st.Page == 0 {
 		st.Page = 1
 	}
-	tasks, more, err := a.collectTasks(ctx, me.Username, st.Query, st.Page)
+	collected, err := a.collectTasks(ctx, me.Username, st.Query, st.Page)
 	a.record(err)
 	if err != nil {
 		return nil, err
@@ -208,7 +285,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	v := &wire.View{Title: t.tasks, State: ext.EncodeState(st), Search: &wire.Search{Placeholder: t.search, Value: st.Query, Action: wire.Action{ID: "search"}}}
 	section := wire.Section{Title: t.tasks}
 	seenTasks := map[int64]bool{}
-	for _, item := range tasks {
+	for _, item := range collected.items {
 		if item.ID <= 0 || item.Title == "" || seenTasks[item.ID] {
 			continue
 		}
@@ -218,11 +295,19 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			break
 		}
 	}
-	if len(section.Items) == 0 {
+	shown := len(section.Items)
+	if shown == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noTasks})
 	}
-	if more {
+	if collected.more {
 		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more", Values: map[string]string{"page": fmt.Sprint(st.Page + 1)}}}
+	}
+	if collected.truncated {
+		if shown > 0 {
+			section.Footer = fmt.Sprintf(t.tasksTruncated, shown)
+		} else {
+			section.Footer = t.tasksTruncatedEmpty
+		}
 	}
 	v.Sections = []wire.Section{section, {Items: []wire.Component{{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "projects", Push: &wire.Push{Title: t.projects, State: ext.EncodeState(pageState{Mode: "projects"})}}}}}}
 	return v, nil
@@ -284,9 +369,15 @@ func detailView(r *ext.UIRequest, st pageState, item task) *wire.View {
 	v := &wire.View{Title: clipText(title, 1800), State: ext.EncodeState(st), Sections: []wire.Section{{Title: t.tasks, Items: items}}}
 	used := len(items)
 	if item.Description != "" {
-		desc := capComponents(textComponents(clipText(item.Description, 40000)), maxDescriptionItems)
+		rawDescription := textComponents(clipText(item.Description, 40000))
+		descriptionTruncated := len([]rune(item.Description)) > 40000 || len(rawDescription) > maxDescriptionItems
+		desc := capComponents(rawDescription, maxDescriptionItems)
 		used += len(desc)
-		v.Sections = append(v.Sections, wire.Section{Title: t.description, Items: desc})
+		descriptionSection := wire.Section{Title: t.description, Items: desc}
+		if descriptionTruncated {
+			descriptionSection.Footer = t.descriptionTruncated
+		}
+		v.Sections = append(v.Sections, descriptionSection)
 	}
 	section := wire.Section{Title: t.comments}
 	for _, c := range item.Comments {
@@ -301,7 +392,11 @@ func detailView(r *ext.UIRequest, st pageState, item task) *wire.View {
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentText, Text: clipText(name+": "+c.Comment, 1800)})
 		}
 	}
+	commentCount := len(section.Items)
 	section.Items = capComponents(section.Items, maxViewItems-used)
+	if commentCount > len(section.Items) {
+		section.Footer = fmt.Sprintf(t.commentsTruncated, len(section.Items))
+	}
 	if len(section.Items) == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentText, Text: t.noComments, Style: wire.TextStyleSecondary})
 	}

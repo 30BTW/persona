@@ -54,14 +54,10 @@ func TestWriteStoreAtomicPersistsPrivateFile(t *testing.T) {
 	assertNoAtomicTempFiles(t, dir)
 }
 
-// TestWriteStoreAtomicReadOnlyDirPreservesFile pins the failure path: when the
-// data directory is not writable the write fails, the previously persisted file
-// is left untouched, and no temporary file remains.
+// TestWriteStoreAtomicFailurePreservesFile pins the failure path: when the
+// destination's parent path is a regular file, the write fails, the previously
+// persisted file is left untouched, and no temporary file remains.
 func TestWriteStoreAtomicReadOnlyDirPreservesFile(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root bypasses directory permission bits")
-	}
-
 	dir := filepath.Join(t.TempDir(), "private", "data")
 	s, err := openWriteStore(dir)
 	if err != nil {
@@ -76,17 +72,17 @@ func TestWriteStoreAtomicReadOnlyDirPreservesFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := os.Chmod(dir, 0o555); err != nil {
+	blocker := filepath.Join(dir, "parent-is-a-file")
+	if err := os.WriteFile(blocker, []byte("not a directory"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-
+	s.path = filepath.Join(blocker, "write-receipts.json")
 	s.entries["request-2"] = writeReceipt{Key: "key-2", Status: "pending"}
 	if err := s.write(); err == nil {
-		t.Fatal("expected the write to fail in a read-only directory")
+		t.Fatal("expected the write to fail when the parent path is a regular file")
 	}
 
-	after, err := os.ReadFile(s.path)
+	after, err := os.ReadFile(filepath.Join(dir, "write-receipts.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,5 +105,45 @@ func assertNoAtomicTempFiles(t *testing.T, dir string) {
 		if strings.HasPrefix(name, ".") || strings.Contains(name, ".tmp") {
 			t.Fatalf("temporary file left behind in %s: %s", dir, name)
 		}
+	}
+}
+
+func TestWriteStoreReceiptIDsRemainCaseSensitiveAndNestedFoldRejected(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "write-receipts.json")
+	mixed := `{
+		"Req-1": {"key":"one","status":"done"},
+		"req-1": {"key":"two","status":"done"}
+	}`
+	if err := os.WriteFile(path, []byte(mixed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := openWriteStore(dir)
+	if err != nil {
+		t.Fatalf("case-sensitive receipt IDs should coexist: %v", err)
+	}
+	if len(s.entries) != 2 {
+		t.Fatalf("loaded %d receipts, want 2", len(s.entries))
+	}
+
+	exactDuplicate := `{
+		"Req-1": {"status":"done"},
+		"Req-1": {"status":"done"}
+	}`
+	if err := os.WriteFile(path, []byte(exactDuplicate), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openWriteStore(dir); err == nil {
+		t.Fatal("exact duplicate top-level receipt key was accepted")
+	}
+
+	nestedFold := `{
+		"Req-1": {"status":"done", "ſtatus":"done"}
+	}`
+	if err := os.WriteFile(path, []byte(nestedFold), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openWriteStore(dir); err == nil {
+		t.Fatal("nested folded duplicate receipt key was accepted")
 	}
 }

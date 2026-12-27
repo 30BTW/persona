@@ -128,3 +128,34 @@ func TestListDedupLongProjectSubtitleAndCanonicalReceiptKey(t *testing.T) {
 		t.Fatalf("reordered retry created twice: %d", len(f.creates))
 	}
 }
+
+type strictEnvelopeTest struct {
+	Contribution string          `json:"contribution"`
+	Name         string          `json:"name"`
+	Args         json.RawMessage `json:"args"`
+	RequestID    string          `json:"request_id"`
+}
+
+func TestStrictEnvelopeKnownFieldsStayTopLevel(t *testing.T) {
+	raw := `{"contribution":"vikunja","name":"vikunja_tasks","args":{"NAME":"x"},"request_id":"r1"}`
+	err := checkStrictJSONObject(
+		[]byte(raw),
+		maxConnectorParamBytes,
+		true,
+		knownJSONFields(&strictEnvelopeTest{}),
+	)
+	if err != nil {
+		t.Fatalf("outer known fields should not reject a nested args key: %v", err)
+	}
+
+	nestedDuplicate := `{"contribution":"vikunja","name":"vikunja_tasks","args":{"status":"a","ſtatus":"b"},"request_id":"r1"}`
+	err = checkStrictJSONObject(
+		[]byte(nestedDuplicate),
+		maxConnectorParamBytes,
+		true,
+		knownJSONFields(&strictEnvelopeTest{}),
+	)
+	if err == nil {
+		t.Fatal("nested folded duplicate keys should still be rejected")
+	}
+}
