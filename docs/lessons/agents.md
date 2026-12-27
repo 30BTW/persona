@@ -2802,6 +2802,11 @@ passing once capacity is available.
 - When a preflight draft or dialog refusal parks an interrupt attempt, a newly queued answer gets a new interrupt
   channel and a cleared request flag. Otherwise the replacement delivery silently loses its recovery action.
 
+- An action the card offers must work in every delivery state the card is shown in. Skip was offered on queued,
+  unconfirmed and unlisted native questions while the resolve path answered "queued" or refused, so the card could
+  not be closed (#43890). A skip and a delivery attempt take turns on one slot, held until the node's result is
+  applied: a skip is refused while an answer is at the node and never saved around one.
+
 - Keep the delivery phase and accepted-at time in one closed value. Preserve legacy flat JSON through an adapter;
   old undated queued records stay undated, and unknown phases must never reopen an uncertain answer.
 

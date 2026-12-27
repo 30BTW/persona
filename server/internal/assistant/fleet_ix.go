@@ -85,6 +85,7 @@ type pending struct {
 	answerDelivery                 proto.AnswerDelivery
 	answerWaitReason               string
 	answerInterrupt, answerRecheck chan struct{}
+	answerSlot                     chan struct{} // held by a delivery attempt, or by a skip while it saves
 	answerInterruptRequested       bool
 	// claimed: an answer was taken for this hook-waited card (resolve). It stays in the map until await or
 	// finishInteraction ends it, but a second answer finds it no longer pending.
@@ -1809,7 +1810,7 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 		if cur != nil {
 			if handled, deliver, err := codexq.HandleQueuedResolve(ctx, codexq.NewPendingState(cur.ix, cur.codex, cur.nativeSourceUnknown,
 				cur.stopReminderLocked, &cur.answerDelivery, &cur.answerIntent, &cur.answerWaitReason, &cur.answerInterrupt, &cur.answerRecheck,
-				&cur.answerInterruptRequested), r, by, authorization != nil, s.persistNativeIntent); handled {
+				&cur.answerSlot, &cur.answerInterruptRequested), r, by, authorization != nil, s.persistNativeIntent); handled {
 				codexHandled, codexDeliver, codexErr, codexDeliverCard = true, deliver, err, cur
 				return
 			}

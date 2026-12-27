@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -20,33 +21,31 @@ import (
 	"github.com/nwverse/persona/server/internal/screen"
 )
 
-func TestSkipNativeCodexQuestionSurvivesRelisting(t *testing.T) {
-	ft, node := newCardFleet(t, true)
-	restarted, _ := newCardFleet(t, false)
-	restarted.s.setStore(func() Store { return ft.st })
-	fleet := func(f *fleetTest) codexqtest.Fleet {
-		return codexqtest.Fleet{
-			HTTP: f.s.fleetHandler(http.NotFoundHandler()), Pending: f.s.pendingIx, Cards: f.s.pendingInteractions,
-			List: func(payload proto.CodexInteractions) { f.event("mac", "codex.interactions", payload) },
-		}
+// codexSkipBoot makes a store and returns how to start a manager on it; a later start restores its pending cards.
+func codexSkipBoot(t *testing.T) func(*codexqtest.Node) codexqtest.SkipFleet {
+	st := newFleetMem()
+	return func(node *codexqtest.Node) codexqtest.SkipFleet {
+		ft, _ := bubbleCardFleet(t)
+		fleet := codexqtest.NewSkipFleet(ft.s.fleetHandler(http.NotFoundHandler()), ft.event, ft.s.pendingIx, ft.s.pendingInteractions, st)
+		ft.s.setStore(func() Store { return &fleetOver{fleetMem: st, finishOccurrence: fleet.Finish} })
+		ft.d.mu.Lock()
+		ft.d.machines["mac"].call = node.Call
+		ft.d.mu.Unlock()
+		ft.s.restoreStoredInteractions(t.Context(), &restoreMem{st})
+		return fleet
 	}
-	setWriteError := func(injected error) {
-		ft.s.setStore(func() Store { return &fleetOver{fleetMem: ft.st, finishOccurrence: codexqtest.FinishError(injected)} })
-	}
-	codexqtest.CheckSkipLifecycle(t, fleet(ft), fleet(restarted), setWriteError, ft.st.InteractionOutcome, node.answerCount)
 }
-
-func (n *cardNode) answerCount() int {
+func TestSkipNativeCodexQuestionSurvivesRelisting(t *testing.T) {
+	codexqtest.CheckSkipLifecycle(t, codexSkipBoot)
+}
+func TestQueuedCodexQuestionSkip(t *testing.T) { codexqtest.CheckQueuedSkip(t, codexSkipBoot) }
+func (n *cardNode) sent() []map[string]any {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return len(n.answers)
+	return slices.Clone(n.answers)
 }
-
-func checkQueuedAnswers(t *testing.T, node *cardNode, wantInterrupts int) {
-	t.Helper()
-	node.mu.Lock()
-	defer node.mu.Unlock()
-	codexqtest.CheckQueuedAnswers(t, node.answers, wantInterrupts)
+func (m *fleetMem) SaveCodexQuestionIntent(_ context.Context, ix proto.Interaction, intent *db.CodexQuestionIntent) error {
+	return codexqtest.SaveIntent(&m.fmu, m.recs, m.status, ix, intent)
 }
 
 func TestTerminalCodexAnswerQueue(t *testing.T) {
@@ -60,14 +59,14 @@ func TestTerminalCodexAnswerQueue(t *testing.T) {
 				listCodex(s, ix)
 				h := s.fleetHandler(http.NotFoundHandler())
 				codexqtest.CheckRepeatedSubmissions(t, h, ix.ID)
-				waitForCondition(t, 4*time.Second, "the busy answer attempt", func() bool { return node.answerCount() >= 1 })
+				waitForCondition(t, 4*time.Second, "the busy answer attempt", func() bool { return len(node.sent()) >= 1 })
 				if current, ok := s.pendingIx(ix.ID); !ok || !current.AnswerState.IsQueued() || current.AnswerState.QueuedAt().IsZero() {
 					t.Fatalf("question should remain pending: %+v", current)
 				}
 				listCodex(s) // the inventory withdrawal can race the answer receipt
 				synctest.Wait()
-				if current, ok := s.pendingIx(ix.ID); !ok || !current.AnswerState.IsQueued() || node.answerCount() != 2 {
-					t.Errorf("inventory withdrawal must recheck the queued question immediately: pending=%v attempts=%d", ok, node.answerCount())
+				if current, ok := s.pendingIx(ix.ID); !ok || !current.AnswerState.IsQueued() || len(node.sent()) != 2 {
+					t.Errorf("inventory withdrawal must recheck the queued question immediately: pending=%v attempts=%d", ok, len(node.sent()))
 				}
 				if finish == "interrupt" {
 					node.mu.Lock()
@@ -105,8 +104,8 @@ func TestTerminalCodexAnswerQueue(t *testing.T) {
 						t.Fatal(body)
 					}
 				}
-				want := codexqtest.CheckQueueAttemptCount(t, node.answerCount(), finish)
-				checkQueuedAnswers(t, node, want)
+				want := codexqtest.CheckQueueAttemptCount(t, len(node.sent()), finish)
+				codexqtest.CheckQueuedAnswers(t, node.sent(), want)
 			})
 		})
 	}
@@ -137,7 +136,7 @@ func TestCodexRequeuedAnswerRestoresInterruptRecovery(t *testing.T) {
 			h := s.fleetHandler(http.NotFoundHandler())
 			post := func(action string) { codexqtest.PostQueuedAnswer(t, h, ix.ID, "Green", action, http.StatusAccepted) }
 			post("")
-			waitForCondition(t, 4*time.Second, "first busy probe", func() bool { return node.answerCount() >= 1 })
+			waitForCondition(t, 4*time.Second, "first busy probe", func() bool { return len(node.sent()) >= 1 })
 			node.mu.Lock()
 			node.err = &rpc.Error{Code: parked}
 			post("interrupt_and_deliver")
@@ -146,9 +145,9 @@ func TestCodexRequeuedAnswerRestoresInterruptRecovery(t *testing.T) {
 			node.mu.Lock()
 			node.err = &rpc.Error{Code: proto.CodexAnswerBusy}
 			node.mu.Unlock()
-			before := node.answerCount()
+			before := len(node.sent())
 			post("")
-			waitForCondition(t, 4*time.Second, "replacement busy probe", func() bool { return node.answerCount() > before })
+			waitForCondition(t, 4*time.Second, "replacement busy probe", func() bool { return len(node.sent()) > before })
 			current, ok := s.pendingIx(ix.ID)
 			if !ok || !current.CanInterruptAnswer {
 				t.Fatalf("replacement lost interrupt recovery: %+v", current)
@@ -159,7 +158,7 @@ func TestCodexRequeuedAnswerRestoresInterruptRecovery(t *testing.T) {
 			post("interrupt_and_deliver")
 			node.mu.Unlock()
 			waitForCondition(t, 4*time.Second, "replacement delivered", func() bool { _, ok := s.pendingIx(ix.ID); return !ok })
-			checkQueuedAnswers(t, node, 2)
+			codexqtest.CheckQueuedAnswers(t, node.sent(), 2)
 		})
 	}
 }

@@ -198,11 +198,12 @@ func EvaluateResult(ix proto.Interaction, intent *db.CodexQuestionIntent, facts 
 
 // DisplayInteraction overlays manager-owned delivery/source status onto a pending interaction copy.
 func DisplayInteraction(ix proto.Interaction, delivery proto.AnswerDelivery, terminalOnly, sourceUnknown bool, waitReason string, interruptRequested, canSkip bool) proto.Interaction {
-	if ix.IsNativeCodexQuestion() {
-		ix.CanCancel = canSkip
-	}
 	ix.AnswerState = delivery
 	ix.TerminalOnly = ix.TerminalOnly || terminalOnly
+	if ix.IsNativeCodexQuestion() {
+		// A terminal-only card refuses every answer but a hand-back, a skip included: offer none.
+		ix.CanCancel = canSkip && !ix.TerminalOnly
+	}
 	ix.QuestionSourceUnavailable = sourceUnknown || ix.QuestionSourceUnavailable
 	ix.AnswerWaitReason = waitReason
 	ix.CanInterruptAnswer = ix.CanInterruptAnswer && delivery.IsQueued() && !interruptRequested
@@ -332,79 +333,99 @@ func RecheckOnIdle(ch chan<- struct{}, ix *proto.Interaction, machine, previous,
 	}
 }
 
-// Deliver owns one occurrence's answer delivery loop until confirmed, gone, or unconfirmed.
+// Deliver owns one occurrence's answer delivery loop until confirmed, gone, or unconfirmed. slot is the card's
+// attempt slot (NewAttemptSlot), or nil when nothing can skip the card.
 func Deliver(ctx context.Context, ix proto.Interaction, r proto.Resolution, by string, timeout time.Duration,
-	interruptCh, recheckCh <-chan struct{}, h DeliveryHooks) {
+	interruptCh, recheckCh <-chan struct{}, slot chan struct{}, h DeliveryHooks) {
 	ctx, cancel := context.WithDeadline(ctx, ix.ExpiresAt)
 	defer cancel()
 	h.Show()
 	params := DeliveryParams(ix, r)
 	var pace retryPace
 	for {
-		if !h.IsCurrent() {
+		reason, changed, retry := attempt(ctx, ix, r, by, timeout, slot, params, h)
+		if !retry {
 			return
 		}
-		if ctx.Err() != nil {
-			h.Finish(r, by, proto.CodexAnswerGone)
-			return
-		}
-		attempt, stop := context.WithTimeout(ctx, timeout)
-		err := h.CallNode(attempt, params)
-		stop()
-		if err == nil {
-			h.Finish(r, by, "")
-			return
-		}
-		var re *rpc.Error
-		code := proto.AnswerUnconfirmed
-		if errors.As(err, &re) {
-			code = re.Code
-		}
-		switch code {
-		case proto.CodexAnswerBusy:
-			reason := WaitReason(ix, re)
-			changed := h.SetWait(reason)
-			if changed {
-				h.LogWait(reason)
-				h.Show()
-			}
-			timer := time.NewTimer(pace.next(reason, changed))
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-			case <-timer.C:
-			case <-recheckCh:
-				timer.Stop()
-				// The session list can turn idle just before the rollout or send lock
-				// catches up. Don't carry the busy turn's full delay across that edge.
-				if ix.IsNativeCodexQuestion() {
-					pace = retryPace{}
-				}
-			case <-interruptCh:
-				timer.Stop()
-				pace = retryPace{}
-				r.Action = "interrupt_and_deliver"
-				params["resolution"] = r
-				h.Show()
-			}
-		case proto.CodexAnswerGone, screen.PromptChanged:
+		timer := time.NewTimer(pace.next(reason, changed))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
+		case <-recheckCh:
+			timer.Stop()
+			// The session list can turn idle just before the rollout or send lock
+			// catches up. Don't carry the busy turn's full delay across that edge.
 			if ix.IsNativeCodexQuestion() {
-				// The native receipt, not the disappearance of the prompt, determines the outcome.
-				h.MarkFailure(ctx, proto.AnswerUnconfirmed)
-				h.Show()
-				return
+				pace = retryPace{}
 			}
-			h.Finish(r, by, code)
-			return
-		default:
-			if code != screen.InputDraft && code != screen.DialogOpen {
-				code = proto.AnswerUnconfirmed
-			}
-			h.MarkFailure(ctx, code)
+		case <-interruptCh:
+			timer.Stop()
+			pace = retryPace{}
+			r.Action = "interrupt_and_deliver"
+			params["resolution"] = r
 			h.Show()
-			return
 		}
 	}
+}
+
+// attempt makes one codex.answer call and applies its result, all while it holds the card's slot: a skip is
+// never saved between the last check that the card is current and the card settling on what the node answered.
+// retry is false when the loop is over. Otherwise the node refused before typing: reason says why, and changed
+// whether that is new.
+func attempt(ctx context.Context, ix proto.Interaction, r proto.Resolution, by string, timeout time.Duration,
+	slot chan struct{}, params map[string]any, h DeliveryHooks) (reason string, changed, retry bool) {
+	if !takeSlot(ctx, slot) {
+		if h.IsCurrent() {
+			h.Finish(r, by, proto.CodexAnswerGone)
+		}
+		return "", false, false
+	}
+	defer freeSlot(slot)
+	if !h.IsCurrent() {
+		return "", false, false
+	}
+	if ctx.Err() != nil {
+		h.Finish(r, by, proto.CodexAnswerGone)
+		return "", false, false
+	}
+	call, stop := context.WithTimeout(ctx, timeout)
+	err := h.CallNode(call, params)
+	stop()
+	if err == nil {
+		h.Finish(r, by, "")
+		return "", false, false
+	}
+	var re *rpc.Error
+	code := proto.AnswerUnconfirmed
+	if errors.As(err, &re) {
+		code = re.Code
+	}
+	switch code {
+	case proto.CodexAnswerBusy:
+		reason = WaitReason(ix, re)
+		changed = h.SetWait(reason)
+		if changed {
+			h.LogWait(reason)
+			h.Show()
+		}
+		return reason, changed, true
+	case proto.CodexAnswerGone, screen.PromptChanged:
+		if ix.IsNativeCodexQuestion() {
+			// The native receipt, not the disappearance of the prompt, determines the outcome.
+			h.MarkFailure(ctx, proto.AnswerUnconfirmed)
+			h.Show()
+			return "", false, false
+		}
+		h.Finish(r, by, code)
+	default:
+		if code != screen.InputDraft && code != screen.DialogOpen {
+			code = proto.AnswerUnconfirmed
+		}
+		h.MarkFailure(ctx, code)
+		h.Show()
+	}
+	return "", false, false
 }
 
 // LocalHooks is what one direct (non-queued) Codex card answer asks of the manager.

@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/codexq"
@@ -51,7 +52,7 @@ type codexCard struct {
 
 func (s *Service) deliverCodexAnswer(ctx context.Context, p *pending, r proto.Resolution, by string) {
 	ix := p.ix
-	codexq.Deliver(ctx, ix, r, by, codexAnswerTimeout, p.answerInterrupt, p.answerRecheck, codexCard{s, p, ix, ix.MachineID})
+	codexq.Deliver(ctx, ix, r, by, codexAnswerTimeout, p.answerInterrupt, p.answerRecheck, p.answerSlot, codexCard{s, p, ix, ix.MachineID})
 }
 
 func (c codexCard) IsCurrent() bool {
@@ -103,34 +104,31 @@ func (s *Service) showCodexAnswer(p *pending) {
 	}
 }
 
-func (s *Service) recordCodexEndLocked(ix proto.Interaction, at time.Time) {
-	s.fleet.recordCodexEndLocked(ix, at)
-}
-
 // skipNativeCodexQuestionLocked retires the card on Persona. An async question is a message that Codex already
 // acknowledged, and its reply transports accept only actual user input. Serialize the durable write with rollout
-// reconciliation, so a scan cannot republish the same call while the owner is skipping it.
+// reconciliation, so a scan cannot republish the same call; a queued answer goes too, unless it is at the node now.
 func (s *Service) skipNativeCodexQuestionLocked(ctx context.Context, p *pending, r proto.Resolution, by string) ([]*pending, error) {
 	st := s.fleetStore()
 	if st == nil {
 		return nil, errNoTable
 	}
-	if err := codexq.PersistSkip(ctx, st, p.ix, r, by, historyTimeout); err != nil {
+	var same []*pending
+	var slots []chan struct{}
+	for _, open := range s.fleet.interactions {
+		if open.codex && open.ix.IsNativeCodexQuestion() && codexq.SameNativeCall(open.ix, p.ix) {
+			same, slots = append(same, open), append(slots, open.answerSlot)
+		}
+	}
+	if err := codexq.PersistSkip(ctx, st, p.ix, r, by, historyTimeout, slots...); err != nil {
 		return nil, err
 	}
 	now := time.Now()
-	var olderCards []*pending
-	for id, open := range s.fleet.interactions {
-		if !open.codex || !open.ix.IsNativeCodexQuestion() || !codexq.SameNativeCall(open.ix, p.ix) {
-			continue
-		}
-		s.fleet.removeCardByIDLocked(id, open)
-		s.recordCodexEndLocked(open.ix, now)
-		if open != p {
-			olderCards = append(olderCards, open)
-		}
+	for _, open := range same {
+		s.fleet.removeCardLocked(open)
+		s.fleet.recordCodexEndLocked(open.ix, now)
+		codexq.DropQueuedAnswer(&open.answerIntent, &open.answerDelivery, &open.answerWaitReason, open.answerRecheck)
 	}
-	return olderCards, nil
+	return slices.DeleteFunc(same, func(open *pending) bool { return open == p }), nil
 }
 
 func (s *Service) finishCodexAnswer(p *pending, r proto.Resolution, by, failure string) {
@@ -151,7 +149,7 @@ func (s *Service) finishCodexAnswer(p *pending, r proto.Resolution, by, failure 
 		p.answerDelivery = p.answerDelivery.AfterAttempt(failure)
 		status, kept = codexq.FinishState(failure, func() string { return endStatus(r) }, func() proto.Resolution { return redacted(ix, r) })
 		if kept != nil {
-			s.recordCodexEndLocked(ix, time.Now())
+			s.fleet.recordCodexEndLocked(ix, time.Now())
 			p.answeredBy, p.answeredReason, p.answeredWith = r.AnsweredBy, r.Reason, r.Answers
 		}
 		ok = true
@@ -177,7 +175,7 @@ func (s *Service) settleNativeQuestion(out nativeQuestionOutcome) {
 			return
 		}
 		s.fleet.removeCardLocked(p)
-		s.recordCodexEndLocked(ix, time.Now())
+		s.fleet.recordCodexEndLocked(ix, time.Now())
 		p.answerDelivery = p.answerDelivery.AfterAttempt("")
 		if res := out.Resolution(); res != nil {
 			p.answeredBy, p.answeredReason, p.answeredWith = res.AnsweredBy, res.Reason, res.Answers

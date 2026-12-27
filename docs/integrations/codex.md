@@ -803,6 +803,10 @@ Codex has no terminal hook that can answer on its behalf ("Research" below), so 
   rollout question from that turn. Persona can skip a native async question with a timestamp from the source.
   The manager records the skip for the machine, session, call and timestamp, even if a later scan changes the
   remaining question indices. Skipping removes the question from Persona. The question may still appear in Codex.
+  A skip also works on a card whose answer is queued or unconfirmed, or whose source can no longer be read (the
+  session ended or the manager restarted): the saved answer is dropped and never sent. It is refused only while a
+  delivery attempt for that answer is at the node, whose result then decides; ask again after it. A card that can
+  only be answered in the terminal offers no skip.
   A rollout-only blocking question needs the terminal's own controls for cancellation.
 - TRAE CLI shares rollout parsing (also recognizes AgentMessage / UserMessage in `history_mutation`) and screen parsing. The node determines the state from the terminal.
 - Implementation: the node scans live Codex and TRAE CLI sessions every second (`node/codexask_shim.go`; rollout reads only appended data, initially the last 8 MB). Whenever open cards change, send the complete list to the hub

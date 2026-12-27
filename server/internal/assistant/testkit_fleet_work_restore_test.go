@@ -482,7 +482,7 @@ func (r *restoreMem) ExpireStaleInteractions(context.Context) ([]proto.Interacti
 	for _, rec := range r.recs {
 		switch id := rec.Interaction.ID; {
 		case r.status[id] != "pending":
-		case rec.Interaction.Resumable:
+		case rec.Interaction.Resumable, rec.Interaction.IsNativeCodexQuestion(): // as the startup query keeps them
 			out = append(out, rec.Interaction)
 		default:
 			r.status[id] = "cancelled"
