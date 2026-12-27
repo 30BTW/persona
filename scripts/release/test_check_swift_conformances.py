@@ -493,6 +493,66 @@ class ContainerAndFailClosedTests(unittest.TestCase):
                 with self.subTest(bad_exe=bad_exe), self.assertRaises(csc.CheckError):
                     csc.check(str(bad_app), run=FakeDyldInfo({"": fixups}))
 
+            # Binary plist with embedded NUL in CFBundleExecutable raises CheckError
+            nul_exe_app = root / "NulExe.app"
+            nul_exe_app.mkdir()
+            (nul_exe_app / "Info.plist").write_bytes(
+                plistlib.dumps({"CFBundleExecutable": "Persona\x00bad"}, fmt=plistlib.FMT_BINARY)
+            )
+            with self.subTest("nul-executable"), self.assertRaises(csc.CheckError):
+                csc.check(str(nul_exe_app), run=FakeDyldInfo({"": fixups}))
+
+            # Malformed XML and non-dict Info.plist fail cleanly with CheckError
+            xml_app = root / "BadXml.app"
+            xml_app.mkdir()
+            (xml_app / "Info.plist").write_bytes(b'<?xml version="1.0"?><plist><dict><key>CFBundleExecutable')
+            with self.subTest("malformed-xml-plist"), self.assertRaises(csc.CheckError):
+                csc.check(str(xml_app), run=FakeDyldInfo({"": fixups}))
+
+            list_app = root / "ListPlist.app"
+            list_app.mkdir()
+            (list_app / "Info.plist").write_bytes(plistlib.dumps(["not", "a", "dict"]))
+            with self.subTest("non-dict-plist"), self.assertRaises(csc.CheckError):
+                csc.check(str(list_app), run=FakeDyldInfo({"": fixups}))
+
+            # Symlinked main executable inside .app is rejected
+            sym_app = root / "SymlinkExe.app"
+            sym_app.mkdir()
+            (sym_app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "Persona"}))
+            (sym_app / "Persona").symlink_to(outside)
+            with self.subTest("symlink-executable"), self.assertRaises(csc.CheckError):
+                csc.check(str(sym_app), run=FakeDyldInfo({"": fixups}))
+
+            # Corrupt compressed IPA entry raises CheckError rather than zlib.error
+            corrupt_ipa = root / "CorruptStream.ipa"
+            with zipfile.ZipFile(corrupt_ipa, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("Payload/Persona.app/Info.plist", plistlib.dumps({"CFBundleExecutable": "Persona"}))
+                zf.writestr("Payload/Persona.app/Persona", good_bytes)
+            raw_ipa = bytearray(corrupt_ipa.read_bytes())
+            # Flip bytes in the compressed Info.plist payload right after its local header.
+            hdr_pos = raw_ipa.index(b"Payload/Persona.app/Info.plist")
+            data_pos = hdr_pos + len(b"Payload/Persona.app/Info.plist")
+            raw_ipa[data_pos] ^= 0xFF
+            raw_ipa[data_pos + 1] ^= 0xFF
+            corrupt_ipa.write_bytes(bytes(raw_ipa))
+            with self.subTest("corrupt-ipa-stream"), self.assertRaises(csc.CheckError):
+                csc.check(str(corrupt_ipa), run=FakeDyldInfo({"": fixups}))
+
+            # Embedded NUL in IPA member name is skipped cleanly rather than crashing with ValueError
+            nul_ipa = root / "NulEntry.ipa"
+            with zipfile.ZipFile(nul_ipa, "w") as zf:
+                zf.writestr("Payload/Persona.app/Info.plist\x00", b"ignored")
+            with self.subTest("nul-ipa-entry"), self.assertRaises(csc.CheckError):
+                csc.check(str(nul_ipa), run=FakeDyldInfo({"": fixups}))
+
+            # Fat Mach-O slice overlapping the fat header itself is rejected (even when slice begins with MH_MAGIC_64)
+            overlap_fat = struct.pack(">II", csc.FAT_MAGIC, 1) + struct.pack(
+                ">IIIII", 0x0100000C, 0, 8, len(good_bytes), 14
+            )
+            overlap_fat = overlap_fat[:8] + struct.pack("<I", csc.MH_MAGIC_64) + overlap_fat[12:] + good_bytes
+            with self.subTest("overlapping-fat-slice"), self.assertRaises(csc.CheckError):
+                csc.extract_slices(overlap_fat)
+
     def test_cli_exits_nonzero_on_failure(self):
         broken, fixups = build_macho64(ALL_REQUIRED[1:])
         with tempfile.TemporaryDirectory() as tmp:

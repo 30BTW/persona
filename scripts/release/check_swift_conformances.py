@@ -24,7 +24,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import xml.parsers.expat
 import zipfile
+import zlib
 
 TIMEOUT = 120
 
@@ -136,7 +138,7 @@ def extract_slices(data: bytes) -> list[tuple[str, bytes, bool]]:
             cputype, _, offset, size, _ = struct.unpack_from(">IIIII", data, pos)
         else:
             cputype, _, offset, size, _, _ = struct.unpack_from(">IIQQII", data, pos)
-        if offset + size > len(data) or size < 32:
+        if offset < header_end or offset + size > len(data) or size < 32:
             raise CheckError(f"fat slice {index} is out of bounds")
         slice_bytes = data[offset:offset + size]
         slice_magic = struct.unpack_from("<I", slice_bytes, 0)[0]
@@ -415,8 +417,10 @@ def _app_executables(app_dir: Path) -> list[Path]:
         raise CheckError(f"missing Info.plist in {app_dir}")
     try:
         info = plistlib.loads(info_path.read_bytes())
-    except (OSError, ValueError, plistlib.InvalidFileException) as error:
+    except (OSError, ValueError, plistlib.InvalidFileException, xml.parsers.expat.ExpatError) as error:
         raise CheckError(f"cannot read {info_path}: {error}") from error
+    if not isinstance(info, dict):
+        raise CheckError(f"{info_path}: Info.plist root is not a dictionary")
     executable_name = info.get("CFBundleExecutable")
     if (
         not isinstance(executable_name, str)
@@ -424,14 +428,17 @@ def _app_executables(app_dir: Path) -> list[Path]:
         or executable_name in (".", "..")
         or "/" in executable_name
         or "\\" in executable_name
+        or "\0" in executable_name
         or Path(executable_name).name != executable_name
     ):
         raise CheckError(f"{info_path}: CFBundleExecutable is missing or invalid")
     exec_dir = app_dir / "Contents" / "MacOS" if (app_dir / "Contents" / "MacOS").is_dir() else app_dir
     main_exec = exec_dir / executable_name
-    if not main_exec.is_file():
+    if main_exec.is_symlink() or not main_exec.is_file():
         raise CheckError(f"{app_dir.name}: executable not found: {main_exec}")
     debug_dylib = exec_dir / f"{executable_name}.debug.dylib"
+    if debug_dylib.is_symlink():
+        raise CheckError(f"{app_dir.name}: debug dylib must not be a symlink: {debug_dylib}")
     # Debug builds with ENABLE_DEBUG_DYLIB=YES compile Swift code into <Executable>.debug.dylib behind a small stub.
     if debug_dylib.is_file():
         try:
@@ -454,6 +461,8 @@ def _extract_ipa_apps(ipa_path: Path, tmp_dir: Path) -> list[Path]:
     with zipfile.ZipFile(ipa_path) as archive:
         for member in archive.infolist():
             if member.is_dir() or ((member.external_attr >> 16) & 0o170000) == 0o120000:
+                continue
+            if "\0" in member.filename:
                 continue
             parts = Path(member.filename).parts
             if len(parts) < 3 or parts[0] != "Payload" or not parts[1].endswith(".app") or ".." in parts:
@@ -490,7 +499,7 @@ def check(path: str, required=REQUIRED_CONFORMANCES, run=None) -> tuple[int, lis
         with tempfile.TemporaryDirectory(prefix="check-swift-conformances-") as tmp:
             try:
                 apps = _extract_ipa_apps(target, Path(tmp))
-            except (OSError, zipfile.BadZipFile) as error:
+            except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, RuntimeError, NotImplementedError) as error:
                 raise CheckError(f"{path}: {error}") from error
             return _check_apps(apps, required=required, run=run)
 
