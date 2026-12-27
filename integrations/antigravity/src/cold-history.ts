@@ -95,7 +95,7 @@ function countPagePrompts(items: readonly RuntimeItem[], end = items.length): nu
 function hasUserTurnItem(items: readonly RuntimeItem[], end = items.length): boolean {
   for (let i = end - 1; i >= 0; i--) {
     const it = items[i];
-    if (it && it.role === "user" && (it.kind === "text" || it.kind === "image")) return true;
+    if (it && isUserTurnBoundary(items, i) && !it.tool_use_id) return true;
   }
   return false;
 }
@@ -264,12 +264,16 @@ export function createColdHistoryCache(): ColdHistoryCache {
           prefixPagePrompts,
           prefixPromptDistance: lastPrefixPrompt >= 0 ? first - lastPrefixPrompt : 0,
         });
+      } else {
+        remove(key);
       }
     },
     saveItem(key: string, entry: ColdHistoryMetadata, item: RuntimeItem): void {
       const entryBytes = estimateItemBytes(item);
       if (entryBytes <= MAX_ENTRY_BYTES) {
         save(key, { ...entry, bytes: entryBytes, item: cloneValue(item) });
+      } else {
+        remove(key);
       }
     },
     clear(): void {
@@ -293,7 +297,6 @@ export function coldTailPage(
     return undefined;
   }
   if (params.after_seq != null) {
-    if (params.after_seq >= entry.toSeq) return page([], params, entry);
     if (
       entry.complete ||
       (typeof entry.prefixMaxSeq === "number" && params.after_seq >= entry.prefixMaxSeq)

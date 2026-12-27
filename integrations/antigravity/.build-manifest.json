@@ -20,9 +20,9 @@
       "outSha256": "769fec27ed68b7984bacbdce729bcd5cf06677413f092a15d5d4ead0900c948b"
     },
     "src/cold-history.ts": {
-      "srcSha256": "55c6e20b7b9460023b0cd50bcfe8de6cd69e88a74e717213606014a5a26e0689",
+      "srcSha256": "5c935a5bbbf87de44e3e7c10ab23623d9c6e9898a09894d681c8a047a74d5070",
       "out": "lib/cold-history.js",
-      "outSha256": "34274cdd6fbe509510bf64fe826c85692b269043f7586f36c49f27277f4d9e80"
+      "outSha256": "7e9e4cc2d802a99dcc3b6a9fa126dae7dc616350b60d303f29d6a2ddf8184ee1"
     },
     "src/dead-conversations.ts": {
       "srcSha256": "9dd27910ae0189d15fd559a3e0c892072284464ec7e1a15cc438599d385170ef",
