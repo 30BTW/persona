@@ -133,10 +133,23 @@ func BriefProbe(contribution string, timeout time.Duration) wire.MemoryTensionBr
 		Contribution: contribution,
 		Trigger:      "topic_open",
 		Domain:       "general",
+		CallerScene:  wire.MemoryCallerSceneWorkSpace,
 		CurrentFork:  BriefProbeFork,
 		MaxBytes:     BriefMinMaxBytes,
 		BudgetMs:     int(timeout / time.Millisecond),
 	}
+}
+
+// PrepareBriefParams fills the verified contribution, fail-closed caller scene,
+// and clamped byte/time budgets on a memory.tension_brief request, returning
+// the effective maxBytes ceiling.
+func PrepareBriefParams(p *wire.MemoryTensionBriefParams, contribution string, callCtx context.Context, timeout time.Duration) int {
+	maxBytes := BriefMaxBytes(p.MaxBytes)
+	p.Contribution = contribution
+	p.CallerScene = NormalizeCallerScene(p.CallerScene)
+	p.BudgetMs = MethodRemainingMS(callCtx, timeout)
+	p.MaxBytes = maxBytes
+	return maxBytes
 }
 
 // RecallMaxBytes returns the effective byte ceiling for a recall trigger.

@@ -11110,6 +11110,10 @@ type AssistantConversation struct {
 	// The non-main space slug for a space conversation; omitted for the main conversation and direction-leader
 	// conversations, whose space is empty even when they plan work for a space.
 	Space string `json:"space,omitempty"`
+	// The explicitly configured memory domain of space (work, life, health, or general), or health for the built-in
+	// health space; omitted when space has no explicit domain, for the main conversation, for direction-leader
+	// conversations, or on older hubs.
+	SpaceDomain string `json:"space_domain,omitempty"`
 	// The bound knowledge-base project slug of a direction-leader conversation; omitted for the main conversation and
 	// ordinary conversations without that binding.
 	Project  string `json:"project,omitempty"`
@@ -11155,6 +11159,9 @@ type AssistantSessionPlace struct {
 	// The non-main space slug; omitted for the main conversation and direction-leader conversations, whose space is
 	// empty.
 	Space string `json:"space,omitempty"`
+	// The explicitly configured memory domain of space (work, life, health, or general), or health for the built-in
+	// health space; omitted when space is empty, unset, not found, or on older hubs.
+	SpaceDomain string `json:"space_domain,omitempty"`
 	// The bound knowledge-base project slug of a direction-leader conversation.
 	Project string `json:"project,omitempty"`
 }
@@ -13917,7 +13924,9 @@ type MemoryTensionBriefParams struct {
 	Domain              MemoryBriefDomain    `json:"domain"`
 	Space               string               `json:"space,omitempty"`
 	IsOwnerPrivateSpace bool                 `json:"is_owner_private_space,omitempty"`
-	Projects            []string             `json:"projects,omitempty"`
+	// The authoritative platform caller scene controlling access to life and health memories.
+	CallerScene MemoryCallerScene `json:"caller_scene,omitempty"`
+	Projects    []string          `json:"projects,omitempty"`
 	// The current question or fork, not an entire conversation transcript.
 	CurrentFork         string                     `json:"current_fork"`
 	TensionPoles        []string                   `json:"tension_poles,omitempty"`

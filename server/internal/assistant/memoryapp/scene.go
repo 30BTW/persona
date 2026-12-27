@@ -293,26 +293,36 @@ func projectIn(projects []string, raw string) bool {
 }
 
 func (s Scene) allowTrackOrConfirmedCategory(e Entry, privacy sceneuse.MemoryPrivacy) bool {
-	// Any non-public domain, personal/health origin space, or legacy track:life/health subject is strictly gated by caller_scene.
-	// Legacy track:portrait is additionally blocked in all named spaces and restricted non-owner scenes.
-	if sceneuse.ClassifyMemoryPrivacy(e.record.Domain, nil, e.record.OriginSpace, nil).IsSensitive() {
+	if privacy.IsHealth() {
 		return false
 	}
 	sc := s.CallerScene()
+	// Legacy track:portrait is blocked in all named spaces and restricted non-owner scenes.
+	// Legacy track:health is always blocked; track:life is blocked outside same-space work_space readback.
 	restricted := s.InSpace() || sc == wire.MemoryCallerSceneDevAgentHandoff ||
 		sc == wire.MemoryCallerSceneOutward || sc == wire.MemoryCallerSceneLockscreenPush ||
 		sc == wire.MemoryCallerSceneThirdPartyExt
+	sameWorkSpace := sc == wire.MemoryCallerSceneWorkSpace &&
+		s.InSpace() && e.record.OriginSpace != "" && e.record.OriginSpace == s.params.Space
 	for _, subj := range e.record.Subjects {
 		low := strings.ToLower(strings.TrimSpace(subj))
-		if low == "track:health" || low == "track:life" || (restricted && low == "track:portrait") {
+		if low == "track:health" || (restricted && low == "track:portrait") {
+			return false
+		}
+		if low == "track:life" && !sameWorkSpace {
 			return false
 		}
 	}
-	if sc == wire.MemoryCallerSceneDevAgentHandoff && privacy.IsHealth() {
-		return false
-	}
-	if s.InSpace() && !privacy.IsHealth() && e.record.OriginSpace != "" && e.record.OriginSpace == s.params.Space {
+	// In work_space, allow reading back non-health entries that originated in the exact same space.
+	// High-risk scenes (dev_agent_handoff, outward, lockscreen_push, third_party_ext) never take this path,
+	// and Includes still enforces domain matching (for example, a work-domain space rejects domain=life entries).
+	if sameWorkSpace {
 		return true
+	}
+	// Outside same-space work_space readback, any non-public domain or personal/health origin space
+	// remains strictly gated by caller_scene.
+	if sceneuse.ClassifyMemoryPrivacy(e.record.Domain, nil, e.record.OriginSpace, nil).IsSensitive() {
+		return false
 	}
 	return len(s.confirmedTopics) > 0 && len(e.record.Categories) > 0 && OnTopic(e.record.Categories, true, true, s.confirmedTopics)
 }

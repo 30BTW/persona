@@ -63,6 +63,15 @@ func TestPrepareSceneAndRecallParamsFailClosedCallerScene(t *testing.T) {
 			} else if len(rp.AuthorizedTiers) != 0 {
 				t.Errorf("PrepareRecallParams(%q) leaked tiers = %v", sc, rp.AuthorizedTiers)
 			}
+
+			bp := wire.MemoryTensionBriefParams{
+				Domain:      wire.MemoryBriefDomainGeneral,
+				CurrentFork: "synthetic brief fork",
+				CallerScene: sc,
+			}
+			if maxBytes := PrepareBriefParams(&bp, "memory", context.Background(), 200*time.Millisecond); maxBytes != BriefDefaultMaxBytes || bp.Contribution != "memory" || bp.CallerScene != sc {
+				t.Errorf("PrepareBriefParams(%q) = maxBytes=%d params=%+v", sc, maxBytes, bp)
+			}
 		}()
 	}
 	wg.Wait()
@@ -79,6 +88,14 @@ func TestPrepareSceneAndRecallParamsFailClosedCallerScene(t *testing.T) {
 		if rp.CallerScene != wire.MemoryCallerSceneWorkSpace || len(rp.AuthorizedTiers) != 0 {
 			t.Fatalf("PrepareRecallParams(%q) = %+v, want work_space with empty tiers", raw, rp)
 		}
+		bp := wire.MemoryTensionBriefParams{Domain: wire.MemoryBriefDomainGeneral, CurrentFork: "synthetic brief fork", CallerScene: raw}
+		PrepareBriefParams(&bp, "memory", context.Background(), 200*time.Millisecond)
+		if bp.CallerScene != wire.MemoryCallerSceneWorkSpace {
+			t.Fatalf("PrepareBriefParams(%q) = %+v, want work_space", raw, bp)
+		}
+	}
+	if probe := BriefProbe("memory", 200*time.Millisecond); probe.CallerScene != wire.MemoryCallerSceneWorkSpace {
+		t.Fatalf("BriefProbe caller_scene = %q, want work_space", probe.CallerScene)
 	}
 
 	// ValidateRecallParams rejects oversized caller_scene and >8 authorized_tiers.

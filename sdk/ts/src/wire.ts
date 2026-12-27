@@ -11568,6 +11568,12 @@ export interface AssistantConversation {
    */
   space?: string;
   /**
+   * The explicitly configured memory domain of space (work, life, health, or general), or health for the built-in
+   * health space; omitted when space has no explicit domain, for the main conversation, for direction-leader
+   * conversations, or on older hubs.
+   */
+  space_domain?: string;
+  /**
    * The bound knowledge-base project slug of a direction-leader conversation; omitted for the main conversation and
    * ordinary conversations without that binding.
    */
@@ -11622,6 +11628,11 @@ export interface AssistantSessionPlace {
    * empty.
    */
   space?: string;
+  /**
+   * The explicitly configured memory domain of space (work, life, health, or general), or health for the built-in
+   * health space; omitted when space is empty, unset, not found, or on older hubs.
+   */
+  space_domain?: string;
   /** The bound knowledge-base project slug of a direction-leader conversation. */
   project?: string;
 }
@@ -14408,6 +14419,8 @@ export interface MemoryTensionBriefParams {
   domain: MemoryBriefDomain;
   space?: string;
   is_owner_private_space?: boolean;
+  /** The authoritative platform caller scene controlling access to life and health memories. */
+  caller_scene?: MemoryCallerScene;
   projects?: string[];
   /** The current question or fork, not an entire conversation transcript. */
   current_fork: string;

@@ -113,6 +113,10 @@ type Options struct {
 	// key for each direction leader; its value is the bound project slug, which
 	// may be empty.
 	placeFacts func(ctx context.Context, ids []string) (spaces, leaders map[string]string)
+	// spaceDomain resolves a non-main space slug to its explicitly configured
+	// memory domain (or "health" for the built-in health space). Spaces without an
+	// explicit domain return "" so space_domain is omitted. Nil omits space_domain.
+	spaceDomain func(ctx context.Context, space string) string
 	// logical resolves physical segments to their logical conversation; sameMachine recognizes an alias of
 	// the logical root's machine. A nil lookup means logical conversations are not configured.
 	logical     LogicalLookup
@@ -164,29 +168,76 @@ func (o Options) Places(facts func(ctx context.Context, ids []string) (spaces, l
 	return o
 }
 
+// ExplicitSpaceDomain returns the wire space_domain for a non-main space: the
+// explicitly configured memory domain when set, "health" for the built-in
+// health space, and "" for unset non-health spaces so wire APIs omit
+// space_domain instead of asserting a default.
+func ExplicitSpaceDomain(space, configured string) string {
+	sp := strings.ToLower(strings.TrimSpace(space))
+	if sp == "" {
+		return ""
+	}
+	if sp == "health" {
+		return "health"
+	}
+	dom := strings.ToLower(strings.TrimSpace(configured))
+	switch dom {
+	case "work", "life", "health", "general":
+		return dom
+	default:
+		return ""
+	}
+}
+
+// SpaceDomain is o with the manager's explicit space-domain resolver for
+// non-main spaces (returning "" for unset non-health spaces).
+func (o Options) SpaceDomain(fn func(ctx context.Context, space string) string) Options {
+	o.spaceDomain = fn
+	return o
+}
+
 // applyPlaces asks once for the final page's ids, never for rows filtered out
 // by since/until or cut by offset/limit and never once per row.
 func (o *Options) applyPlaces(ctx context.Context, items []assistantwire.AssistantConversation) {
-	if o.placeFacts == nil || len(items) == 0 {
+	if len(items) == 0 {
 		return
 	}
-	ids := make([]string, len(items))
-	for i := range items {
-		ids[i] = items[i].ID
+	if o.placeFacts != nil {
+		ids := make([]string, len(items))
+		for i := range items {
+			ids[i] = items[i].ID
+		}
+		spaces, leaders := o.placeFacts(ctx, ids)
+		for i := range items {
+			e := &items[i]
+			if e.Main {
+				e.Space, e.SpaceDomain, e.Project = "", "", ""
+				continue
+			}
+			if space, ok := spaces[e.ID]; ok {
+				e.Space = space
+			}
+			if project, ok := leaders[e.ID]; ok {
+				e.Space, e.SpaceDomain, e.Project = "", "", project
+			}
+		}
 	}
-	spaces, leaders := o.placeFacts(ctx, ids)
+	if o.spaceDomain == nil {
+		return
+	}
+	domains := map[string]string{}
 	for i := range items {
 		e := &items[i]
-		if e.Main {
-			e.Space, e.Project = "", ""
+		if e.Main || e.Space == "" {
+			e.SpaceDomain = ""
 			continue
 		}
-		if space, ok := spaces[e.ID]; ok {
-			e.Space = space
+		dom, ok := domains[e.Space]
+		if !ok {
+			dom = ExplicitSpaceDomain(e.Space, o.spaceDomain(ctx, e.Space))
+			domains[e.Space] = dom
 		}
-		if project, ok := leaders[e.ID]; ok {
-			e.Space, e.Project = "", project
-		}
+		e.SpaceDomain = dom
 	}
 }
 
@@ -288,6 +339,7 @@ func (o Options) SessionPlaces(ctx context.Context, ids []wireids.SessionID) (as
 	if o.placeFacts != nil && len(roots) > 0 {
 		spaces, leaders = o.placeFacts(ctx, roots)
 	}
+	domains := map[string]string{}
 	for i := range out.Items {
 		if !usable[i] {
 			continue
@@ -344,11 +396,19 @@ func (o Options) SessionPlaces(ctx context.Context, ids []wireids.SessionID) (as
 		e.Found = true
 		switch {
 		case isMain:
-			e.Main, e.Space, e.Project = true, "", ""
+			e.Main, e.Space, e.SpaceDomain, e.Project = true, "", "", ""
 		case isLeader:
-			e.Space, e.Project = "", project
+			e.Space, e.SpaceDomain, e.Project = "", "", project
 		case spaceKnown:
 			e.Space = space
+			if space != "" && o.spaceDomain != nil {
+				dom, ok := domains[space]
+				if !ok {
+					dom = ExplicitSpaceDomain(space, o.spaceDomain(ctx, space))
+					domains[space] = dom
+				}
+				e.SpaceDomain = dom
+			}
 		}
 	}
 	return out, nil

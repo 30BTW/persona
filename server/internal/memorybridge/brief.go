@@ -40,12 +40,17 @@ func (s *Service) Brief(ctx context.Context, grant SpaceGrant, fork string) (wir
 	if utf8.RuneCountInString(fork) < 4 {
 		return zero, BriefDisabled, ErrInvalidFork
 	}
+	callerScene := grant.callerScene
+	if !callerScene.Valid() {
+		callerScene = wire.MemoryCallerSceneWorkSpace
+	}
 	p := wire.MemoryTensionBriefParams{
 		SessionID:           wire.MemoryBriefSessionID(sessionCoordinate(grant.conversationID)),
 		Trigger:             wire.MemoryTensionTriggerTopicOpen,
 		Domain:              wire.MemoryBriefDomain(grant.domain),
 		Space:               grant.space,
 		IsOwnerPrivateSpace: grant.ownerPrivate,
+		CallerScene:         callerScene,
 		CurrentFork:         fork,
 		MaxBytes:            briefMaxBytes,
 		BudgetMs:            briefBudgetMS,

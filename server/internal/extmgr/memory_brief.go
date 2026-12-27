@@ -256,10 +256,7 @@ func (h *Manager) MemoryTensionBrief(ctx context.Context, provider string, param
 	timeout := memoryrpc.MethodTimeout(params.BudgetMs)
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	maxBytes := memoryrpc.BriefMaxBytes(params.MaxBytes)
-	params.Contribution = target.contribution
-	params.BudgetMs = memoryrpc.MethodRemainingMS(callCtx, memoryrpc.DefaultTimeout)
-	params.MaxBytes = maxBytes
+	maxBytes := memoryrpc.PrepareBriefParams(&params, target.contribution, callCtx, memoryrpc.DefaultTimeout)
 
 	if !target.declared && !cached.supported {
 		probe := memoryrpc.BriefProbe(target.contribution, time.Duration(params.BudgetMs)*time.Millisecond)

@@ -47,6 +47,9 @@ type AssistantConversation struct {
 	Archived bool   `json:"archived,omitempty"`
 	// Space is the non-main space slug; empty for main and direction-leader conversations.
 	Space string `json:"space,omitempty"`
+	// SpaceDomain is the explicitly configured memory domain of Space (or "health" for built-in health);
+	// empty when Space has no explicit domain, for main/direction-leader rows, or on older hubs.
+	SpaceDomain string `json:"space_domain,omitempty"`
 	// Project is the bound KB project slug of a direction leader.
 	Project string `json:"project,omitempty"`
 	Origin  string `json:"origin"` // user | channel | inbox | task | spawned | lark_agent | extension
@@ -74,12 +77,13 @@ type AssistantSessionPlacesParams struct {
 // logical mapping, and the coordinate fields are then omitted. Main and direction-leader rows have no Space; a leader
 // carries Project.
 type AssistantSessionPlace struct {
-	ID        wireids.SessionID `json:"id"`
-	LogicalID wireids.SessionID `json:"logical_id"`
-	Found     bool              `json:"found"`
-	Main      bool              `json:"main,omitempty"`
-	Space     string            `json:"space,omitempty"`
-	Project   string            `json:"project,omitempty"`
+	ID          wireids.SessionID `json:"id"`
+	LogicalID   wireids.SessionID `json:"logical_id"`
+	Found       bool              `json:"found"`
+	Main        bool              `json:"main,omitempty"`
+	Space       string            `json:"space,omitempty"`
+	SpaceDomain string            `json:"space_domain,omitempty"`
+	Project     string            `json:"project,omitempty"`
 }
 
 // AssistantSessionPlacesResult is assistant.session_places' result: one item per distinct non-empty requested id, in

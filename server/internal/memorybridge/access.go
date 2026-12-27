@@ -3,6 +3,8 @@ package memorybridge
 import (
 	"errors"
 	"strings"
+
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 var (
@@ -31,6 +33,7 @@ type SpaceGrant struct {
 	domain         string
 	conversationID string
 	ownerPrivate   bool
+	callerScene    wire.MemoryCallerScene
 	valid          bool
 }
 
@@ -54,6 +57,7 @@ func AuthorizeRead(requestedSpace *string, space, domain, conversationID string,
 		domain:         domain,
 		conversationID: strings.TrimSpace(conversationID),
 		ownerPrivate:   privateSpace(space, domain, guest, background, outward),
+		callerScene:    callerSceneFor(space, domain, outward),
 		valid:          true,
 	}, nil
 }
@@ -75,6 +79,7 @@ func AuthorizeSystemSpace(space, domain, conversationID string, known, guest, ba
 		domain:         domain,
 		conversationID: strings.TrimSpace(conversationID),
 		ownerPrivate:   privateSpace(space, domain, guest, background, outward),
+		callerScene:    callerSceneFor(space, domain, outward),
 		valid:          true,
 	}, nil
 }
@@ -116,6 +121,19 @@ func privateSpace(space, domain string, guest, background, outward bool) bool {
 		return false
 	}
 	return space == "" || domain == "life"
+}
+
+func callerSceneFor(space, domain string, outward bool) wire.MemoryCallerScene {
+	if outward {
+		return wire.MemoryCallerSceneOutward
+	}
+	if space == "" {
+		return wire.MemoryCallerSceneOwnerMain
+	}
+	if domain == "life" {
+		return wire.MemoryCallerSceneOwnerPrivateSpace
+	}
+	return wire.MemoryCallerSceneWorkSpace
 }
 
 func blockedSpace(value string) bool {

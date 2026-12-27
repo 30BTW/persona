@@ -202,15 +202,10 @@ func (s *Service) conversationHistoryOptions(ctx context.Context, includeArchive
 		}
 		return s.physicalLogicalIndex(logicalIndex, machine, id)
 	}
-	return conversationhistory.NewOptions(includeArchived, machines, s.canonical, s.call, time.Now).Ledgers(
-		func(ctx context.Context, machine, id string) bool { return s.isGuest(ctx, machine, id) },
-		func(ctx context.Context, c proto.Session) bool { return s.extensionHidesConversation(ctx, c) },
-		s.archive().Has,
-		func(ctx context.Context, machine, id string) bool {
-			_, ok, err := s.deletedConversation(ctx, machine, id)
-			return err == nil && ok
-		},
-	).Logical(logical, s.physicalSameMachine).Kept(s.durableHistory()).Book(
+	return conversationhistory.NewOptions(includeArchived, machines, s.canonical, s.call, time.Now).Ledgers(s.isGuest, s.extensionHidesConversation, s.archive().Has, func(ctx context.Context, machine, id string) bool {
+		_, ok, err := s.deletedConversation(ctx, machine, id)
+		return err == nil && ok
+	}).Logical(logical, s.physicalSameMachine).Kept(s.durableHistory()).Book(
 		func(id string) (string, bool) { o, ok := origins[id]; return o.origin, ok },
 		func(id string) (time.Time, bool) { _, t := s.titleOf(id); return t, !t.IsZero() },
 	).Places(func(ctx context.Context, ids []string) (map[string]string, map[string]string) {
@@ -228,6 +223,9 @@ func (s *Service) conversationHistoryOptions(ctx context.Context, includeArchive
 			}
 		}
 		return spaces, leaders
+	}).SpaceDomain(func(ctx context.Context, sp string) string {
+		e, _ := s.trackEntryOf(ctx, sp)
+		return conversationhistory.ExplicitSpaceDomain(sp, e.Config.Domain)
 	}).Read(time.Time{}, time.Time{}, 0, 0, here.Main)
 }
 
