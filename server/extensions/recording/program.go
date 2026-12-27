@@ -30,6 +30,10 @@ const (
 	captureTokenEnv     = "PERSONA_RECORDING_CAPTURE_TOKEN"
 	recordingAPIPrefix  = "/api/v1/recordings"
 	authorizationScheme = "Bearer "
+
+	// The reasons the host gives a drain after which it stops this process.
+	drainRestart  = "restart"
+	drainShutdown = "manager_shutdown"
 )
 
 // Manifest is the embedded extension manifest, shared by both entrypoints.
@@ -249,10 +253,21 @@ func (g *recordingGateway) drainRPC(ctx context.Context, req wire.DrainParams) (
 			app.capture.BeginQuiesce()
 		}
 		app.gate.beginQuiesce()
-		// The live jobs end beside the rest: a phone's socket outlives its job and may hold the gate to the limit.
+		// The process stops after a restart's or the hub's drain, so nobody's connection is waited for. The phones' go
+		// first: what one sends from here on would be stored and not heard, and it sends it to the next run instead.
+		stopping := req.Reason == drainRestart || req.Reason == drainShutdown
+		if stopping {
+			app.dropPhones()
+		}
+		// The live jobs end beside the rest, which a socket that stays open holds to the limit.
 		var live sync.WaitGroup
 		if app.capture != nil {
-			live.Go(func() { _ = app.capture.EndLiveTranscriptions(ctx) }) // Drain reports a run that did not end
+			live.Go(func() {
+				_ = app.capture.EndLiveTranscriptions(ctx) // Drain reports a run that did not end
+				if stopping {
+					app.capture.DropFeeds() // a bot does not send again: what it said until now is stored
+				}
+			})
 		}
 		var backgroundErr, finalErr, maintenanceErr, captureErr error
 		if app.background != nil {

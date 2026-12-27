@@ -439,6 +439,37 @@ func TestADrainKeepsTheLastSentence(t *testing.T) {
 	}
 }
 
+// Before a restart, or when the hub stops, the process ends whoever is connected. So the drain keeps the last sentence,
+// drops a bot's feed and is done, long before its limit; a package replacement still waits for the bot.
+func TestADrainBeforeTheProcessEndsDropsABot(t *testing.T) {
+	for reason, ends := range map[string]bool{drainRestart: true, drainShutdown: true, "package_replace": false} {
+		t.Run(reason, func(t *testing.T) {
+			host, speech := newCaptureHost(t), newSpeechHost(t)
+			speech.set(false, "the last words")
+			app := host.start(t)
+			upload(t, app, botMeeting, phoneSays(1))
+			hear(app, 0)
+			speech.job(t)
+			feed := dialCapture(t, app, "/capture/recordings/"+botMeeting+"/feed")
+			if _, _, err := feed.Read(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			g := newRecordingGateway()
+			g.app.Store(app)
+			limit := 10 * time.Second
+			if !ends {
+				limit = time.Second
+			}
+			from := time.Now()
+			_, err := g.drainRPC(t.Context(), wire.DrainParams{Action: wire.DrainActionDrain, Reason: reason, TimeoutMS: int(limit.Milliseconds())})
+			if (err == nil) != ends || ends && time.Since(from) > limit/2 {
+				t.Errorf("drain = %v after %v", err, time.Since(from))
+			}
+			wantStored(t, host, "live.json", "the last words")
+		})
+	}
+}
+
 // A bot that restarts with the extension finds its meeting, with what was captured so far, as its uploads left it.
 func TestARestartedBotFindsItsMeeting(t *testing.T) {
 	const over, note = "1f8fad5b-d9cb-469f-a165-70867728950e", "2f8fad5b-d9cb-469f-a165-70867728950e"

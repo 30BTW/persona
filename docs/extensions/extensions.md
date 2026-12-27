@@ -3483,6 +3483,14 @@ request; stop or disable it before upgrading. The Manager stops a writer only af
 version. A failed gate leaves the installed package and its data in place. Computer programs continue through the existing node
 selection, identity-revision and lease checks, and their callbacks are accepted only from the active package revision.
 
+**A restart that keeps the package** (restarting the extension, saving its settings) is not refused, but a program whose manifest
+declares `upgrade.writer_drain` gets time to finish first. Before the Manager revokes the program's token and closes its bridges, it
+sends `drain` with reason `restart` and waits up to 12 seconds, less when the program is done sooner. It holds no lock meanwhile: other
+extensions go on, and switching the extension off stops it at once. A program that has not finished by then, or that answers an error,
+is stopped and replaced all the same. An extension that was switched off or uninstalled, or that lost a permission or a contribution,
+gets no such time. The old program has stopped before the new one starts. The process ends after a drain with reason `restart`, or
+`manager_shutdown` when the hub stops (4 seconds for all extensions together), so a program need not wait for open connections then.
+
 `ExtensionView` has these extra fields for marketplace extensions: `auto_upgrade` (this extension's saved switch), `auto_upgrade_paused` (why that switch does not apply now: `market_removed` when its source marketplace is no longer registered, otherwise `disabled` when the extension is turned off; omitted otherwise),
 `market` (the id of the marketplace it upgrades from, also after that marketplace is removed; older hubs omit it),
 `upgrade` (when there is a new version: `{id, name, market, from, to, state, added_permissions?, detail?, rename_from?, rename_to?, moved_from?}`; `id` is the installed extension, and for a version that changes the ID `rename_to` is the ID its market lists it under, which the apps open and `personad extension upgrades` prints in its `install market:<market>/<id>` hint (#2511); for one offered from the official marketplace after the source dropped it, `moved_from` is the source marketplace and `market` the official one (#36381),

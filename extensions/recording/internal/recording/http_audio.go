@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -705,6 +707,25 @@ func (app *runtimeApp) stopPhoneAudio(id, code string) {
 	}
 	if p != nil {
 		go p.fail(code)
+	}
+}
+
+// dropPhones closes the phones' sockets as a dropped link does, each once the frame it is storing is stored: a phone
+// connects again by itself and sends on from the end of the stored audio.
+func (app *runtimeApp) dropPhones() {
+	app.phoneMu.Lock()
+	ids := slices.Collect(maps.Keys(app.phones))
+	app.phoneMu.Unlock()
+	for _, id := range ids {
+		unlock := app.lockPhoneID(id)
+		app.phoneMu.Lock()
+		p := app.phones[id]
+		app.phoneMu.Unlock()
+		if p != nil {
+			p.markStopped("hub_failed") // which a phone tries again after, should it still be told
+			p.closeNow()
+		}
+		unlock()
 	}
 }
 

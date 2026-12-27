@@ -18,6 +18,7 @@
     "http": true
   },
   "activation_events": ["on_startup"],
+  "upgrade": {"writer_drain": true},
   "permissions": {
     "hub": ["kb.read", "models"]
   },

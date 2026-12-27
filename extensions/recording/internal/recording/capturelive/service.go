@@ -245,6 +245,16 @@ func (s *Service) Drain(ctx context.Context) error {
 	}
 }
 
+// DropFeeds closes the connections of the open capture feeds, as the end of
+// the process does.
+func (s *Service) DropFeeds() {
+	s.feedMu.Lock()
+	defer s.feedMu.Unlock()
+	for f := range s.feeds {
+		go func() { _ = f.conn.CloseNow() }()
+	}
+}
+
 // ActiveCount returns the number of live activities, optionally filtered by
 // kind. It is used by GET /capture/active? and operations checks.
 func (s *Service) ActiveCount(kind Kind) int {

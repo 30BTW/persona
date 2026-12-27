@@ -3,13 +3,13 @@ package extmgr
 import (
 	"cmp"
 	"context"
-	"errors"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extmgr/procdrain"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -58,7 +58,7 @@ func (h *Manager) DrainExtensions(ctx context.Context, req ExtensionDrainRequest
 	slices.SortFunc(report.Extensions, func(a, b ExtensionDrainItem) int { return cmp.Compare(a.ID, b.ID) })
 	for i := range report.Extensions {
 		item := &report.Extensions[i]
-		wg.Go(func() { runDrain(ctx, procs[item.ID], req, item) })
+		wg.Go(func() { procdrain.Run(ctx, procs[item.ID], req, item) })
 	}
 	wg.Wait()
 	for _, item := range report.Extensions {
@@ -73,36 +73,19 @@ func (h *Manager) DrainExtensions(ctx context.Context, req ExtensionDrainRequest
 	return report
 }
 
-func runDrain(ctx context.Context, p *host.Proc, req ExtensionDrainRequest, item *ExtensionDrainItem) {
-	deadline, _ := ctx.Deadline()
-	params := extension.DrainParams{Action: req.Action, Reason: req.Reason}
-	for {
-		params.TimeoutMS = max(1, int(time.Until(deadline).Milliseconds()))
-		result, supported, err := p.Drain(ctx, params)
-		if err != nil {
-			item.Supported = supported
-			item.Error = err.Error()
-			item.TimedOut = errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded)
-			return
-		}
-		if !supported {
-			if item.Supported {
-				item.Error = "drain status unavailable"
-			}
-			return
-		}
-		item.Result, item.Supported = result, true
-		if req.Action != extension.DrainActionDrain || result.SafeToCutover && !result.Committing {
-			return
-		}
-		params.Action = extension.DrainActionStatus
-		select {
-		case <-ctx.Done():
-			item.Error = ctx.Err().Error()
-			item.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
-			return
-		case <-time.After(250 * time.Millisecond):
-		}
+// finishBeforeRestart lets extension id's program finish before apply replaces it (procdrain.BeforeRestart). It runs
+// before the runtime lock is taken and anything is revoked, so switching the extension off meanwhile stops it at once.
+// A program a package replacement or a restore holds is left to that one.
+func (ps *extensions) finishBeforeRestart(ctx context.Context, id string) {
+	ps.mu.Lock()
+	hp := ps.byID[id]
+	_, held := ps.packageSwaps[id]
+	ps.mu.Unlock()
+	if hp == nil || hp.proc == nil || held || ps.reg == nil || ps.upgradeBackups.restoring(ps.reg.StorageKeyOf(id)) {
+		return
+	}
+	if why := procdrain.BeforeRestart(ps.runtimeContext(ctx), hp.proc, hp.started, ps.reg.SnapshotExact(id)); why != "" {
+		ps.logf("extension %s: restarted before it had finished: %s", id, why)
 	}
 }
 
