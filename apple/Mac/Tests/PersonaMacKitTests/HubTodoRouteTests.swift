@@ -79,6 +79,11 @@ final class HubTodoRouteTests: XCTestCase {
         let hotSwap = try plan(.post, "/api/v1/tasks/t1/pipeline/hot-swap", features)
         XCTAssertEqual(hotSwap.path, "/api/v1/tasks/t1/pipeline/hot-swap")
         XCTAssertEqual(hotSwap.fallbackPath, "/api/v1/todos/t1/pipeline/hot-swap")
+        for tail in ["recover", "cancel", "resume"] {
+            let route = try plan(.post, "/api/v1/tasks/t1/pipeline/\(tail)", features)
+            XCTAssertEqual(route.path, "/api/v1/tasks/t1/pipeline/\(tail)")
+            XCTAssertEqual(route.fallbackPath, "/api/v1/todos/t1/pipeline/\(tail)")
+        }
 
         let items = try plan(.get, "/api/v1/modules/personal-todos/items", features)
         XCTAssertEqual(items.path, "/api/v1/modules/personal-todos/items")
@@ -113,6 +118,11 @@ final class HubTodoRouteTests: XCTestCase {
         let hotSwap = try plan(.post, "/api/v1/tasks/t1/pipeline/hot-swap", features)
         XCTAssertEqual(hotSwap.path, "/api/v1/todos/t1/pipeline/hot-swap")
         XCTAssertNil(hotSwap.fallbackPath)
+        for tail in ["recover", "cancel", "resume"] {
+            let route = try plan(.post, "/api/v1/tasks/t1/pipeline/\(tail)", features)
+            XCTAssertEqual(route.path, "/api/v1/todos/t1/pipeline/\(tail)")
+            XCTAssertNil(route.fallbackPath)
+        }
 
         // Tasks contracts alone do not advertise write routes.
         let readOnly = HubTaskRouteFeatures(features: ["tasks_contracts_v1", "modules"])

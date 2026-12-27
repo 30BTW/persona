@@ -311,7 +311,7 @@ class ExternalSourcesHttpTest {
             val scoped = repo.forManager("m-work")
 
             server.enqueue(coreResponse("""{"tasks":[
-                {"id":"t-1","title":"Working","manager":"m-work","phase":"working","direction_id":"dir-1"},
+                {"id":"t-1","title":"Working","manager":"m-work","phase":"working","direction_id":"dir-1","origin":"conv-explore","supervisor":"conv-sup"},
                 {"id":"t-other","title":"Other manager","manager":"assistant","phase":"idle"}
             ],"next_cursor":"next/+"}"""))
             server.enqueue(coreResponse(singularHeader = true, body = """{"tasks":[
@@ -348,6 +348,9 @@ class ExternalSourcesHttpTest {
             assertEquals("m-work", personal.getHeader(ManagerHeader))
 
             val working = todos.single { it.id == "t-1" }
+            assertEquals("conv-explore", working.origin)
+            assertEquals("conv-sup", working.supervisor)
+            assertEquals("dir-1", working.resolvedDirectionId)
             assertEquals("working", working.view?.section)
             assertEquals("working", working.view?.phase)
             assertEquals("dir-1", working.directionId)

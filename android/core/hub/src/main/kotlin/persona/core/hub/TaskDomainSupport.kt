@@ -9,10 +9,14 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.booleanOrNull
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.Supervision
 import persona.core.contracts.Todo
 import persona.core.contracts.parseTime
 import persona.core.contracts.generated.CoreTaskPhase
 import persona.core.contracts.generated.CoreTaskPriority
+import persona.core.contracts.generated.CoreTaskWorking
+import persona.core.contracts.generated.CoreTaskWorkingReason
+import persona.core.contracts.generated.RolePipelineSummary
 import persona.core.contracts.generated.TodoBoardDue
 import persona.core.contracts.generated.TodoBoardDueGroup
 import persona.core.contracts.generated.TodoBoardDueKey
@@ -76,6 +80,14 @@ internal data class CoreTaskRowWire(
     @SerialName("direction_id") val directionId: String? = null,
     @SerialName("effective_direction_id") val effectiveDirectionId: String? = null,
     val needs: CoreTaskNeedsWire? = null,
+    /** The conversation that started the task, when it has one; absent from older managers. */
+    val origin: String? = null,
+    /** The conversation supervising the task, when one is set; absent from older managers. */
+    val supervisor: String? = null,
+    /** Why a working task is working; needed to fold a supervisor's review round without a detail read. */
+    val working: CoreTaskWorking? = null,
+    /** Compact role-orchestration pipeline summary (`role_pipeline`); null when absent or from older hubs. */
+    @SerialName("role_pipeline") val rolePipeline: RolePipelineSummary? = null,
 )
 
 internal fun CoreTaskRowWire.phaseValue(): TodoPhase = when (phase) {
@@ -157,6 +169,9 @@ private fun CoreTaskRowWire.waitingStateAdvanced(previous: Todo): Boolean {
 /** Folds a narrow summary into the richest row already known, retaining every field the summary does not return. */
 internal fun CoreTaskRowWire.mergeInto(previous: Todo?, owner: String?): Todo {
     val phase = phaseValue()
+    val direction = effectiveDirectionId?.trim()?.takeIf { it.isNotEmpty() }
+    val summaryOrigin = origin?.trim()?.takeIf { it.isNotEmpty() }
+    val summarySupervisor = supervisor?.trim()?.takeIf { it.isNotEmpty() }
     val section = sectionValue(previous)
     val oldView = previous?.view
     val canWait = section == TodoListSection.CanWait
@@ -191,11 +206,56 @@ internal fun CoreTaskRowWire.mergeInto(previous: Todo?, owner: String?): Todo {
         priority = priority?.raw?.takeUnless { it.isEmpty() || it == "normal" },
         directionId = base.directionId,
         effectiveDirectionId = effectiveDirectionId,
+        origin = summaryOrigin ?: base.origin ?: direction,
+        supervision = narrowSupervision(base, summarySupervisor, direction),
+        rolePipeline = rolePipeline ?: base.rolePipeline,
         manager = owner ?: base.manager,
         itemType = "task",
         ask = if (askPending == false) null else base.ask,
         view = view,
     )
+}
+
+/**
+ * Maps the narrow Core summary's conversation attribution onto the wide row, mirroring Web `taskSummaryToTodo`:
+ * the server supervisor wins, a working review round marks the supervisor's review, a pending_review task waits on the
+ * owner's verification, and an older Hub keeps the resolved direction as the legacy home. Rich fields already known
+ * for the row are preserved.
+ */
+private fun CoreTaskRowWire.narrowSupervision(
+    base: Todo,
+    summarySupervisor: String?,
+    direction: String?,
+): Supervision? {
+    val existing = base.supervision
+    val fallbackSupervisor = existing?.supervisor?.trim()?.takeIf { it.isNotEmpty() }
+        ?: summarySupervisor
+        ?: direction
+        ?: ""
+    val reviewing = phase == CoreTaskPhase.Working && working?.reason == CoreTaskWorkingReason.Reviewing
+    if (phase == CoreTaskPhase.PendingReview) {
+        val sup = existing?.copy(
+            supervisor = existing.supervisor.ifBlank { fallbackSupervisor },
+            state = "user_check",
+        ) ?: Supervision(supervisor = fallbackSupervisor, state = "user_check")
+        return sup
+    }
+    if (reviewing) {
+        return existing?.copy(
+            supervisor = existing.supervisor.ifBlank { fallbackSupervisor },
+            state = "pending_review",
+        ) ?: Supervision(supervisor = fallbackSupervisor, state = "pending_review")
+    }
+    if (summarySupervisor != null) {
+        return if (existing == null) {
+            Supervision(supervisor = summarySupervisor)
+        } else if (existing.supervisor.isBlank()) {
+            existing.copy(supervisor = summarySupervisor)
+        } else {
+            existing
+        }
+    }
+    return existing
 }
 
 /** Decodes one Personal To-do item without applying Core-only nested projections to it. */

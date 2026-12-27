@@ -341,7 +341,7 @@ function legacyTodoPathForWorkspaceModule(pathname: string, query: string): stri
 function hasLegacyTwinTail(rest: string[]): boolean {
   switch (rest[0]) {
     case 'pipeline':
-      return rest.length === 1 || ['cancel', 'dispatch', 'hot-swap', 'receipt'].includes(rest[1]);
+      return rest.length === 1 || ['cancel', 'dispatch', 'hot-swap', 'receipt', 'recover', 'resume'].includes(rest[1]);
     case 'accept':
     case 'retry':
     case 'seen':
@@ -656,7 +656,31 @@ export function taskRowToWide(row: Record<string, Object>): Record<string, Objec
     if (phase) out['status'] = phase;
   }
   if (!cleanText(out['item_type'])) out['item_type'] = 'task';
+  applyTaskSummaryAttribution(out);
   return out;
+}
+
+/**
+ * Fold the narrow Core TaskSummary's conversation attribution onto the wide row (Web `taskSummaryToTodo`):
+ * the server `origin` wins, an older Hub keeps the resolved direction as the legacy home, and the server
+ * `supervisor` fills a missing supervision object without changing `effective_direction_id` semantics.
+ * Rich detail rows that already carry `origin` / `supervision` pass through untouched.
+ */
+function applyTaskSummaryAttribution(out: Record<string, Object>): void {
+  const direction = cleanText(out['effective_direction_id']).trim();
+  if (!cleanText(out['origin']).trim() && direction) out['origin'] = direction;
+  const supervisor = cleanText(out['supervisor']).trim();
+  const phase = cleanText(out['phase']).trim().toLowerCase();
+  const working = asRecord(out['working']);
+  const reviewing = phase === 'working' && !!working && cleanText(working['reason']).trim() === 'reviewing';
+  if (asRecord(out['supervision']) !== undefined) return;
+  if (phase === 'pending_review') {
+    out['supervision'] = { supervisor: supervisor || direction || '', state: 'user_check' };
+  } else if (reviewing) {
+    out['supervision'] = { supervisor: supervisor || direction || '', state: 'pending_review' };
+  } else if (supervisor) {
+    out['supervision'] = { supervisor };
+  }
 }
 
 /** Whether a path is the personal To-dos module collection or one of its item routes. */

@@ -70,6 +70,8 @@ private data class ExternalCoreTodo(
     val cancelledAt: String? = null,
     val directionId: String? = null,
     val effectiveDirectionId: String? = null,
+    val origin: String? = null,
+    val supervisor: String? = null,
 )
 
 /** Personal To-do list row; the user-defined `section` is a label, not the Core list section. */
@@ -549,6 +551,8 @@ class HttpExternalSourcesRepository private constructor(
                     cancelledAt = row.optionalString("cancelled_at"),
                     directionId = row.optionalString("direction_id"),
                     effectiveDirectionId = row.optionalString("effective_direction_id"),
+                    origin = row.optionalString("origin"),
+                    supervisor = row.optionalString("supervisor"),
                 )
             }
             else -> throw HubFailure(HubError.Protocol)
@@ -593,6 +597,8 @@ class HttpExternalSourcesRepository private constructor(
         manager = manager?.trim()?.takeIf(String::isNotEmpty) ?: defaultManager ?: ManagerRoster.ASSISTANT_MANAGER,
         directionId = directionId?.takeIf(String::isNotBlank),
         effectiveDirectionId = effectiveDirectionId?.takeIf(String::isNotBlank),
+        origin = origin?.trim()?.takeIf(String::isNotEmpty),
+        supervisor = supervisor?.trim()?.takeIf(String::isNotEmpty),
         view = coreTodoView(phase),
     )
 
