@@ -366,6 +366,17 @@ export function ProjectMemory({ deps, current }: ProjectMemoryProps) {
     }
   };
 
+  /**
+   * Retirement is authoritative: abort any list read already in flight and retire its sequence so a slow GET cannot
+   * paint a pre-retire list over the DELETE result or over a failure rollback. Mirrors ProjectLessons' pending-list
+   * fence (abort the controller and bump the list sequence when a remove settles).
+   */
+  const fenceListLoad = () => {
+    listAbortRef.current?.abort();
+    listAbortRef.current = null;
+    loadSeqRef.current += 1;
+  };
+
   const runLoad = async () => {
     const controller = new AbortController();
     listAbortRef.current?.abort();
@@ -435,6 +446,10 @@ export function ProjectMemory({ deps, current }: ProjectMemoryProps) {
     const target = active.target;
     if ([...active.reason].length > MEMORY_REASON_MAX) return;
 
+    // Cancel and invalidate a list GET that a kb.changed refresh started before retirement: it must not resolve later
+    // and overwrite the optimistic list, the DELETE answer or the failure rollback.
+    fenceListLoad();
+
     // Remove immediately for feedback; restore the snapshot if the request fails (rollback).
     const snapshot = stateRef.current.records;
     busyRef.current = true;
@@ -446,11 +461,14 @@ export function ProjectMemory({ deps, current }: ProjectMemoryProps) {
     try {
       const result = await depsRef.current.retire(target.id, active.reason, controller.signal);
       if (!currentRef.current()) return;
+      // Re-fence at settle so a list read that was somehow still pending cannot clobber the authoritative answer.
+      fenceListLoad();
       const records = normalizeRecords(result);
       setState({ phase: "ready", records, error: "" });
       setDialog(null);
     } catch (error) {
       if (!currentRef.current()) return;
+      fenceListLoad();
       if (isAbort(error)) {
         // Close was requested: restore so the list stays consistent with the server.
         setState((prev) => ({ ...prev, phase: "ready", records: snapshot, error: "" }));

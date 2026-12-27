@@ -200,6 +200,77 @@ describe("ProjectMemory", () => {
     expect(host.textContent).toContain("Never fetch the personal fork.");
   });
 
+  it("fences an in-flight list read so a slow GET cannot resurrect a retired record", async () => {
+    let resolveStale!: (value: { records: ProjectMemoryRecord[] }) => void;
+    let staleSignal: AbortSignal | undefined;
+    const list = vi.fn((signal?: AbortSignal) => {
+      if (list.mock.calls.length === 1) return Promise.resolve({ records: MEMORY.slice(0, 2) });
+      return new Promise<{ records: ProjectMemoryRecord[] }>((resolve) => {
+        staleSignal = signal;
+        resolveStale = resolve;
+      });
+    });
+    const retire = vi.fn(async () => retireResult([MEMORY[1]]));
+    let notify: () => void = () => {};
+    await mount({ list, retire, subscribeChanged: (listener) => { notify = listener; return () => {}; } });
+
+    // A kb.changed refresh is already in flight when the owner confirms retirement.
+    await act(async () => notify());
+    await flush();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(staleSignal?.aborted).toBe(false);
+
+    await act(async () => buttons(t("knowledge-projectmemory.retire"))[0].click());
+    await act(async () => buttons(t("knowledge-projectmemory.retire")).at(-1)!.click());
+
+    // Starting retirement cancels and invalidates that older list read.
+    expect(staleSignal?.aborted).toBe(true);
+    await flush();
+    expect(dialog()).toBeNull();
+    expect(host.textContent).toContain("Never fetch the personal fork.");
+
+    // The slow GET answers after the fast DELETE; its stale list must not repaint the retired row.
+    await act(async () => resolveStale({ records: MEMORY.slice(0, 2) }));
+    await flush();
+    expect(host.textContent).not.toContain("Ship the memory route behind full credentials.");
+    expect(host.textContent).toContain("Never fetch the personal fork.");
+  });
+
+  it("keeps the failure rollback authoritative over a list read already in flight", async () => {
+    let resolveStale!: (value: { records: ProjectMemoryRecord[] }) => void;
+    let staleSignal: AbortSignal | undefined;
+    const list = vi.fn((signal?: AbortSignal) => {
+      if (list.mock.calls.length === 1) return Promise.resolve({ records: MEMORY.slice(0, 2) });
+      return new Promise<{ records: ProjectMemoryRecord[] }>((resolve) => {
+        staleSignal = signal;
+        resolveStale = resolve;
+      });
+    });
+    const retire = vi.fn(async () => {
+      throw new Error("Synthetic failure");
+    });
+    let notify: () => void = () => {};
+    await mount({ list, retire, subscribeChanged: (listener) => { notify = listener; return () => {}; } });
+
+    await act(async () => notify());
+    await flush();
+
+    await act(async () => buttons(t("knowledge-projectmemory.retire"))[0].click());
+    await act(async () => buttons(t("knowledge-projectmemory.retire")).at(-1)!.click());
+    expect(staleSignal?.aborted).toBe(true);
+    await flush();
+    // The DELETE failed: the snapshot is restored and the dialog keeps the error.
+    expect(dialog()).toBeTruthy();
+    expect(host.textContent).toContain("Ship the memory route behind full credentials.");
+    expect(document.body.textContent).toContain(t("knowledge-projectmemory.retire_failed", { error: "Synthetic failure" }));
+
+    // The old read resolves late with a list that also has a newer record; it must not overwrite the rollback.
+    await act(async () => resolveStale({ records: [MEMORY[0], MEMORY[1], MEMORY[2]] }));
+    await flush();
+    expect(host.textContent).toContain("Ship the memory route behind full credentials.");
+    expect(host.textContent).not.toContain("Owner route merged.");
+  });
+
   it("refreshes when the subscribed project memory change event fires", async () => {
     let current = MEMORY.slice(0, 1);
     const list = vi.fn(async () => ({ records: current }));
