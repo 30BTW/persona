@@ -80,10 +80,19 @@ func (f *failure) Error() string {
 	if f.logid != "" {
 		fmt.Fprintf(&b, " (logid %s)", f.logid)
 	}
-	return b.String()
+	return redactSecrets(b.String(), "")
 }
 
 func (f *failure) Unwrap() error { return f.err }
+
+// closeResponseOnError closes a response body when client.Do returned both a
+// response and an error (for example a redirect-policy rejection). Callers
+// still defer Close on the success path. A nil response or body is a no-op.
+func closeResponseOnError(resp *http.Response, err error) {
+	if err != nil && resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+}
 
 // kindOf is err's kind, failFailed for an error that is not a failure.
 func kindOf(err error) string {

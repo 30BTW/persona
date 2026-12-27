@@ -74,7 +74,7 @@ func TestCheckSettingsPreservesActiveBoardAndSpeakBodyValidation(t *testing.T) {
 		t.Fatalf("cancelled statusAction burned testInterval cooldown: sessions=%d, want %d", fv.Count(), before+1)
 	}
 
-	// 3. serveSpeak: >64 KiB -> 413 payload_too_large; trailing JSON -> 400 bad_request; optional model field -> 200.
+	// 3. serveSpeak: >64 KiB -> 413 payload_too_large; trailing JSON -> 400 bad_request; unknown keys are rejected.
 	oversized := `{"text":"hello","lang":"` + strings.Repeat("a", 65<<10) + `"}`
 	if res := speak(t, fresh, oversized, "full"); res.StatusCode != http.StatusRequestEntityTooLarge || errCode(t, res) != "payload_too_large" {
 		t.Fatalf("oversized speak: status=%d", res.StatusCode)
@@ -82,8 +82,8 @@ func TestCheckSettingsPreservesActiveBoardAndSpeakBodyValidation(t *testing.T) {
 	if res := speak(t, fresh, `{"text":"hello"}{"text":"extra"}`, "full"); res.StatusCode != http.StatusBadRequest || errCode(t, res) != "bad_request" {
 		t.Fatalf("trailing JSON speak: status=%d", res.StatusCode)
 	}
-	if res := speak(t, fresh, `{"text":"hello","model":"openai/gpt-realtime"}`, "full"); res.StatusCode != http.StatusOK {
-		t.Fatalf("optional model field speak: status=%d", res.StatusCode)
+	if res := speak(t, fresh, `{"text":"hello","model":"openai/gpt-realtime"}`, "full"); res.StatusCode != http.StatusBadRequest || errCode(t, res) != "bad_request" {
+		t.Fatalf("unknown model field speak: status=%d", res.StatusCode)
 	}
 }
 
@@ -300,6 +300,7 @@ func TestMidflightCancelPreservesStatusBoardAndCooldown(t *testing.T) {
 		ttsURL = hangTTS.URL
 
 		pl := testPlugin(t, Form{}, "good-key")
+		pl.board.load(t.TempDir(), fingerprint(pl.cred, pl.form))
 		uiReq := &ext.UIRequest{UIParams: wire.UIParams{Contribution: StatusPage, Action: "test", Locale: "en"}}
 		res, err := pl.statusAction(context.Background(), uiReq)
 		if err != nil {

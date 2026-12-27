@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -73,17 +72,23 @@ func fingerprint(cred credentials, f Form) string {
 	return hex.EncodeToString(h[:8])
 }
 
-// load reads the outcomes kept for print (none for other settings).
+// load reads the outcomes kept for print. A new fingerprint is a new
+// configuration generation: in-memory states from the previous one are dropped
+// before the file is consulted, so a mismatch, a missing or unsafe file can
+// never show the old service status under the new settings.
 func (b *board) load(dir, print string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.print = print
-	if dir == "" {
+	b.path = ""
+	b.asr, b.tts = nil, nil
+	b.last = time.Time{}
+	if dir == "" || !realDataDir(dir) {
 		return
 	}
 	b.path = filepath.Join(dir, statusFile)
-	raw, err := os.ReadFile(b.path)
-	if err != nil {
+	raw, ok, err := readStatusFile(b.path)
+	if err != nil || !ok {
 		return
 	}
 	var kept struct {
@@ -94,6 +99,17 @@ func (b *board) load(dir, print string) {
 	if json.Unmarshal(raw, &kept) == nil && kept.Print == print {
 		b.asr, b.tts = kept.ASR, kept.TTS
 	}
+}
+
+// reset drops the generation token and every cached state after a rejected
+// initialization so a previous configuration can never remain visible.
+func (b *board) reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.print = ""
+	b.path = ""
+	b.asr, b.tts = nil, nil
+	b.last = time.Time{}
 }
 
 // set records how service went (err nil: well), for the settings in effect.
@@ -142,7 +158,7 @@ func (b *board) save(print string, states map[string]*serviceState) {
 		ASR   *serviceState `json:"asr,omitempty"`
 		TTS   *serviceState `json:"tts,omitempty"`
 	}
-	if raw, err := os.ReadFile(b.path); err == nil {
+	if raw, ok, err := readStatusFile(b.path); err == nil && ok {
 		_ = json.Unmarshal(raw, &kept)
 	}
 	if kept.Print != print {
@@ -156,10 +172,7 @@ func (b *board) save(print string, states map[string]*serviceState) {
 		kept.TTS = st
 	}
 	raw, _ := json.Marshal(kept)
-	tmp := b.path + ".tmp"
-	if os.WriteFile(tmp, raw, 0o600) == nil {
-		_ = os.Rename(tmp, b.path)
-	}
+	_ = writeStatusFile(b.path, raw)
 }
 
 func (b *board) get() (asr, tts *serviceState) {
@@ -257,12 +270,15 @@ func probe(ctx context.Context, client *http.Client, cred credentials, f Form, t
 // testInterval of another test of this run. A service that refuses the key makes its own point's info say setup
 // "key_rejected" (recognition: transcription, synthesis: speech) and the page say why; the program keeps running, so
 // the next save goes through settings.check.
-func (pl *Plugin) startupTest(ctx context.Context) {
-	if !pl.cred.set() {
+//
+// cfg and print are the snapshot captured at initialization; they are passed in rather than re-read so a
+// re-initialization during the probe cannot attribute this run's result to a newer generation.
+func (pl *Plugin) startupTest(ctx context.Context, cfg pluginConfig, print string) {
+	if !cfg.cred.set() {
 		return
 	}
 	asr, tts := pl.board.get()
-	if asr != nil && (tts != nil || !pl.form.readAnswers()) {
+	if asr != nil && (tts != nil || !cfg.form.readAnswers()) {
 		return // tested already: by the check that saved these settings, an earlier start, the page or real use
 	}
 	pl.board.mu.Lock()
@@ -276,14 +292,16 @@ func (pl *Plugin) startupTest(ctx context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, checkMost)
 	defer cancel()
-	res := probe(ctx, pl.client, pl.cred, pl.form, pl.form.readAnswers())
+	res := probe(ctx, cfg.client, cfg.cred, cfg.form, cfg.form.readAnswers())
 	if ctx.Err() != nil && errors.Is(context.Cause(ctx), context.Canceled) {
 		return // the program is stopping: an outcome cut short is not kept
 	}
 	n := pl.tests.Add(1)
-	pl.board.set(serviceASR, res.asrErr, res.asrLat, sourceStartup)
+	// Record under the generation captured at start: a re-initialization during
+	// the probe must not attribute this result to the new settings.
+	pl.board.record(print, serviceASR, res.asrErr, res.asrLat, sourceStartup)
 	if res.tts {
-		pl.board.set(serviceTTS, res.ttsErr, res.ttsLat, sourceStartup)
+		pl.board.record(print, serviceTTS, res.ttsErr, res.ttsLat, sourceStartup)
 	}
 	pl.logf("startup test %d: recognition %s, synthesis %s", n, outcomeOf(res.asrErr, res.asrLat),
 		map[bool]string{true: outcomeOf(res.ttsErr, res.ttsLat), false: "not tried"}[res.tts])
@@ -312,16 +330,15 @@ func (pl *Plugin) checkSettings(ctx context.Context, f Form, key string, client 
 	if !cred.set() {
 		return wire.SettingsCheckResult{Ok: true}
 	}
-	// What the check would try and the run in effect already did well is not tried again (a voice changed: only
-	// synthesis; the switch for reading answers turned off: nothing).
+	cfg := pl.snapshot()
 	asr, tts := pl.board.get()
-	same := cred == pl.cred
-	needASR := !(same && f.asrModel() == pl.form.asrModel() && asr != nil && asr.OK)
-	needTTS := f.readAnswers() && !(same && f.voice() == pl.form.voice() && tts != nil && tts.OK)
+	same := cred == cfg.cred
+	needASR := !(same && f.asrModel() == cfg.form.asrModel() && asr != nil && asr.OK)
+	needTTS := f.readAnswers() && !(same && f.voice() == cfg.form.voice() && tts != nil && tts.OK)
 	print := fingerprint(cred, f)
 	if !needASR && !needTTS {
 		pl.board.put(print, serviceASR, asr)
-		if f.voice() == pl.form.voice() {
+		if f.voice() == cfg.form.voice() {
 			pl.board.put(print, serviceTTS, tts)
 		}
 		return wire.SettingsCheckResult{Ok: true}
@@ -335,7 +352,7 @@ func (pl *Plugin) checkSettings(ctx context.Context, f Form, key string, client 
 		r.tts = true
 		r.ttsLat, r.ttsErr = probeTTS(pctx, client, cred, f.voice())
 	}
-	why := pl.failureText(pl.lang, f, r)
+	why := pl.failureText(cfg.lang, f, r)
 	if !errors.Is(ctx.Err(), context.Canceled) && (why == "" || print == pl.board.currentPrint()) {
 		if needASR {
 			pl.board.record(print, serviceASR, r.asrErr, r.asrLat, sourceTest)
@@ -425,13 +442,14 @@ func (pl *Plugin) uiLang(r *ext.UIRequest) i18n.Lang {
 	if l := i18n.Resolve(r.Locale); l != "" {
 		return l
 	}
-	return pl.lang
+	return pl.snapshot().lang
 }
 
 func (pl *Plugin) statusView(l i18n.Lang) *wire.View {
+	cfg := pl.snapshot()
 	t := func(key string, args ...i18n.Args) string { return i18n.T(l, "volc-check."+key, args...) }
 	v := &wire.View{}
-	if !pl.cred.set() {
+	if !cfg.cred.set() {
 		v.Sections = []wire.Section{{Items: []wire.Component{
 			{Type: "text", Key: "need_key", Text: t("need_key")},
 			{Type: "text", Key: "steps", Text: t("steps"), Style: "secondary"},
@@ -440,8 +458,8 @@ func (pl *Plugin) statusView(l i18n.Lang) *wire.View {
 		return v
 	}
 	asr, tts := pl.board.get()
-	rows := []wire.Component{pl.stateRow(l, "asr", serviceASR, asr, true)}
-	rows = append(rows, pl.stateRow(l, "tts", serviceTTS, tts, pl.form.readAnswers()))
+	rows := []wire.Component{pl.stateRow(l, "asr", serviceASR, asr, true, cfg.form)}
+	rows = append(rows, pl.stateRow(l, "tts", serviceTTS, tts, cfg.form.readAnswers(), cfg.form))
 	rows = append(rows, wire.Component{Type: "button", Key: "test", Title: t("test"), Action: &wire.Action{ID: "test"}})
 	v.Sections = []wire.Section{
 		{Key: "connection", Title: t("section_connection"), Footer: t("footer"), Items: rows},
@@ -450,7 +468,7 @@ func (pl *Plugin) statusView(l i18n.Lang) *wire.View {
 	return v
 }
 
-func (pl *Plugin) stateRow(l i18n.Lang, key, service string, st *serviceState, on bool) wire.Component {
+func (pl *Plugin) stateRow(l i18n.Lang, key, service string, st *serviceState, on bool, f Form) wire.Component {
 	t := func(k string, args ...i18n.Args) string { return i18n.T(l, "volc-check."+k, args...) }
 	row := wire.Component{Type: "row", Key: key, Title: t(service)}
 	switch {
@@ -465,7 +483,7 @@ func (pl *Plugin) stateRow(l i18n.Lang, key, service string, st *serviceState, o
 		}
 		row.Badge = &wire.Badge{Text: t("ok"), Tone: "positive"}
 	default:
-		row.Subtitle = whyText(l, service, pl.form, &failure{kind: st.Kind})
+		row.Subtitle = whyText(l, service, f, &failure{kind: st.Kind})
 		row.Badge = &wire.Badge{Text: t("failed"), Tone: "danger"}
 	}
 	return row
@@ -474,7 +492,9 @@ func (pl *Plugin) stateRow(l i18n.Lang, key, service string, st *serviceState, o
 // statusAction is the page's Test Connection: the saved settings, tried (at most once in testInterval).
 func (pl *Plugin) statusAction(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
 	l := pl.uiLang(r)
-	if r.Action != "test" || !pl.cred.set() {
+	cfg := pl.snapshot()
+	print := fingerprint(cfg.cred, cfg.form)
+	if r.Action != "test" || !cfg.cred.set() {
 		return &wire.ActionResult{View: pl.statusView(l)}, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -493,7 +513,7 @@ func (pl *Plugin) statusAction(ctx context.Context, r *ext.UIRequest) (*wire.Act
 	}
 	pctx, cancel := context.WithTimeout(ctx, checkMost)
 	defer cancel()
-	res := probe(pctx, pl.client, pl.cred, pl.form, pl.form.readAnswers())
+	res := probe(pctx, cfg.client, cfg.cred, cfg.form, cfg.form.readAnswers())
 	if errors.Is(ctx.Err(), context.Canceled) {
 		pl.board.mu.Lock()
 		if pl.board.last.Equal(now) {
@@ -503,13 +523,15 @@ func (pl *Plugin) statusAction(ctx context.Context, r *ext.UIRequest) (*wire.Act
 		return nil, ctx.Err()
 	}
 	n := pl.tests.Add(1)
-	pl.board.set(serviceASR, res.asrErr, res.asrLat, sourceTest)
+	// Attribute the result to the generation captured before the probe; a
+	// settings change during the request must not write into the new generation.
+	pl.board.record(print, serviceASR, res.asrErr, res.asrLat, sourceTest)
 	if res.tts {
-		pl.board.set(serviceTTS, res.ttsErr, res.ttsLat, sourceTest)
+		pl.board.record(print, serviceTTS, res.ttsErr, res.ttsLat, sourceTest)
 	}
 	pl.logf("test %d: recognition %s, synthesis %s", n, outcomeOf(res.asrErr, res.asrLat), map[bool]string{true: outcomeOf(res.ttsErr, res.ttsLat), false: "not tried"}[res.tts])
 	toast := i18n.T(l, "volc-check.toast_ok")
-	switch why := pl.failureText(l, pl.form, res); {
+	switch why := pl.failureText(l, cfg.form, res); {
 	case why != "":
 		toast = i18n.T(l, "volc-check.toast_failed", i18n.Args{"why": why})
 	case !res.tts:

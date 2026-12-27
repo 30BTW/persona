@@ -90,7 +90,8 @@ func ttsResource(voice string) string {
 
 // synthesize reads text aloud in voice and hands its audio on as it comes (24 kHz PCM16). A text longer than a request
 // takes goes piece by piece. It returns once all of it was said or at the first failure; emit's error stops it.
-func synthesize(ctx context.Context, client *http.Client, cred credentials, voice, text string, emit func([]byte) error) error {
+func synthesize(ctx context.Context, client *http.Client, cred credentials, voice, text string, emit func([]byte) error) (err error) {
+	defer func() { err = scrubError(err, cred.key) }()
 	for _, piece := range ttsPieces(text) {
 		if err := synthesizeOne(ctx, client, cred, voice, piece, emit); err != nil {
 			return err
@@ -99,7 +100,8 @@ func synthesize(ctx context.Context, client *http.Client, cred credentials, voic
 	return nil
 }
 
-func synthesizeOne(ctx context.Context, client *http.Client, cred credentials, voice, text string, emit func([]byte) error) error {
+func synthesizeOne(ctx context.Context, client *http.Client, cred credentials, voice, text string, emit func([]byte) error) (err error) {
+	defer func() { err = scrubError(err, cred.key) }()
 	client = guardRedirects(client)
 	body, _ := json.Marshal(ttsRequest{User: ttsUser{UID: "persona"},
 		ReqParams: ttsParams{Text: text, Speaker: voice, AudioParams: ttsAudioParams{Format: "pcm", SampleRate: ttsRate}}})
@@ -128,6 +130,7 @@ func synthesizeOne(ctx context.Context, client *http.Client, cred credentials, v
 	}()
 	res, err := client.Do(req.WithContext(rctx))
 	if err != nil {
+		closeResponseOnError(res, err)
 		return &failure{service: "tts", kind: failNetwork, err: err}
 	}
 	defer res.Body.Close()
@@ -140,6 +143,11 @@ func synthesizeOne(ctx context.Context, client *http.Client, cred credentials, v
 	sc := bufio.NewScanner(io.LimitReader(counter, ttsStreamMost+1))
 	sc.Buffer(make([]byte, 64<<10), ttsLineMost)
 	first := true
+	audio := false
+	empty := func() error {
+		return &failure{service: "tts", kind: failFailed, status: res.StatusCode,
+			msg: "synthesis answer carried no audio", logid: logid}
+	}
 	for sc.Scan() {
 		if counter.n > ttsStreamMost {
 			return &failure{service: "tts", kind: failFailed,
@@ -163,6 +171,9 @@ func synthesizeOne(ctx context.Context, client *http.Client, cred credentials, v
 		}
 		switch {
 		case v.Code == ttsCodeDone:
+			if !audio {
+				return empty()
+			}
 			return nil
 		case v.Code != 0:
 			return &failure{service: "tts", kind: classify(0, v.Code, v.Message), code: v.Code, msg: v.Message, logid: logid}
@@ -171,6 +182,10 @@ func synthesizeOne(ctx context.Context, client *http.Client, cred credentials, v
 			if err != nil {
 				return &failure{service: "tts", kind: failFailed, err: err, logid: logid}
 			}
+			if len(pcm) == 0 {
+				continue
+			}
+			audio = true
 			if err := emit(pcm); err != nil {
 				return err
 			}
@@ -182,6 +197,9 @@ func synthesizeOne(ctx context.Context, client *http.Client, cred credentials, v
 	if counter.n > ttsStreamMost {
 		return &failure{service: "tts", kind: failFailed,
 			err: fmt.Errorf("%w (%d bytes)", errTTSTooLarge, ttsStreamMost), logid: logid}
+	}
+	if !audio {
+		return empty()
 	}
 	return nil // the stream ended without its last line: what came was said
 }
