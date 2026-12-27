@@ -1,18 +1,22 @@
 package extmgr
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extmgr/autohandoff"
 	"github.com/nwverse/persona/server/internal/extmgr/storage"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
@@ -214,6 +218,50 @@ func TestAutoHandoffNeverChangedStillWaits(t *testing.T) {
 			}
 			requireNoRow(t, store)
 		})
+	}
+}
+
+// unreadableRowsStore is a store whose installations cannot be read while broken is set; everything else works.
+type unreadableRowsStore struct {
+	*standardStore
+	broken atomic.Bool
+}
+
+func (s *unreadableRowsStore) Extensions(ctx context.Context) ([]extension.Record, error) {
+	if s.broken.Load() {
+		return nil, errors.New("connection lost")
+	}
+	return s.standardStore.Extensions(ctx)
+}
+
+// A store that cannot be read does not say that the built-in was never saved, or still is: it is blocked, nothing is
+// saved and its program keeps running.
+func TestAutoHandoffUnreadableStore(t *testing.T) {
+	for _, saved := range []bool{false, true} {
+		ctx := t.Context()
+		h, phone, _, rows := autoHandoffHub(t, true, saved)
+		store := &unreadableRowsStore{standardStore: h.store.(*standardStore)}
+		h.store = store
+		desc := standardFixture()
+		desc.AutoHandoff, desc.Manifest = true, bytes.Replace(desc.Manifest, []byte(`"on_call"`), []byte(`"on_startup"`), 1)
+		reg := restartWithBuiltin(t, h, standardID, desc)
+		h.extensions.apply(ctx, standardID)
+		running := func() bool { return h.extensions.view(ctx, reg.SnapshotExact(standardID)).Status == "running" }
+		waitLong(t, "the built-in to run", running)
+		publishFixtureMarket(t, h, phone, fixtureMarketDir(t, "9.9.9"))
+		before, was := h.extensions.get(standardID), rows.rows[standardID]
+		store.broken.Store(true)
+		if _, list := handoffShown(t, h, phone, standardID); list != autohandoff.Blocked {
+			t.Errorf("saved %v: handoff = %q, want blocked", saved, list)
+		}
+		h.extensionUpgrades().upgrade(ctx)
+		if got := rows.rows[standardID]; !reflect.DeepEqual(got, was) || h.extensions.get(standardID) != before || !running() {
+			t.Errorf("saved %v: saved or stopped: %+v", saved, got)
+		}
+		store.broken.Store(false)
+		if _, list := handoffShown(t, h, phone, standardID); list != upgradeAvailable {
+			t.Errorf("saved %v: readable again: handoff = %q", saved, list)
+		}
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1039,6 +1040,76 @@ func TestRapidJobRunnerStoreAndTargetErrors(t *testing.T) {
 			if !ok || view.State != "unknown" || view.Attempts != 1 {
 				rt.Fatalf("targetErr job = (%+v, %v), want unknown 1 attempt", view, ok)
 			}
+		}
+	})
+}
+
+// NewQueueDeclaration accepts only bounded extension/key names and lease and
+// concurrency ranges, defaults zero values, rejects non-hub targets fail-closed
+// and returns the zero declaration on error.
+func TestRapidQueueDeclarationBounds(t *testing.T) {
+	validExts := []contract.ModuleExtensionID{"ext-a", "q1", "a-b_c", contract.ModuleExtensionID(strings.Repeat("a", contract.ExtensionIDMost))}
+	invalidExts := []contract.ModuleExtensionID{"", "-bad", "Bad", "a b", contract.ModuleExtensionID(strings.Repeat("a", contract.ExtensionIDMost+1))}
+	validKeys := []string{"queue/jobs", "a", "A.b-c_1/x", strings.Repeat("k", extension.StorageKeyMost)}
+	invalidKeys := []string{"", "/abs", "end/", "a//b", "a/../b", "a b", "/", strings.Repeat("k", extension.StorageKeyMost+1)}
+	rapid.Check(t, func(rt *rapid.T) {
+		var ext contract.ModuleExtensionID
+		if rapid.Bool().Draw(rt, "valid_ext") {
+			ext = rapid.SampledFrom(validExts).Draw(rt, "ext")
+		} else {
+			ext = rapid.SampledFrom(invalidExts).Draw(rt, "bad_ext")
+		}
+		var key string
+		if rapid.Bool().Draw(rt, "valid_key") {
+			key = rapid.SampledFrom(validKeys).Draw(rt, "key")
+		} else {
+			key = rapid.SampledFrom(invalidKeys).Draw(rt, "bad_key")
+		}
+		dispatch := rapid.Bool().Draw(rt, "dispatch")
+		lease := rapid.SampledFrom([]int{-1, 0, 1, jobrunner.DefaultLeaseSeconds, jobrunner.MaxLeaseSeconds, jobrunner.MaxLeaseSeconds + 1, 9999}).Draw(rt, "lease")
+		conc := rapid.SampledFrom([]int{-1, 0, 1, jobrunner.DefaultMaxConcurrency, jobrunner.MaxQueueConcurrency, jobrunner.MaxQueueConcurrency + 1, 9}).Draw(rt, "concurrency")
+		target := rapid.SampledFrom([]string{"", jobrunner.TargetHubOnCall, "node", "hub_on_call ", "machine"}).Draw(rt, "target")
+
+		decl, err := jobrunner.NewQueueDeclaration(ext, key, dispatch, lease, conc, target)
+		var wantErr error
+		normalizedTarget := target
+		if normalizedTarget == "" {
+			normalizedTarget = jobrunner.TargetHubOnCall
+		}
+		normalizedLease := lease
+		if normalizedLease == 0 {
+			normalizedLease = jobrunner.DefaultLeaseSeconds
+		}
+		normalizedConc := conc
+		if normalizedConc == 0 {
+			normalizedConc = jobrunner.DefaultMaxConcurrency
+		}
+		switch {
+		case !ext.Valid() || !extension.ValidStorageKey(key):
+			wantErr = jobrunner.ErrInvalidQueue
+		case normalizedTarget != jobrunner.TargetHubOnCall:
+			wantErr = jobrunner.ErrUnsupportedTarget
+		case normalizedLease < 1 || normalizedLease > jobrunner.MaxLeaseSeconds:
+			wantErr = jobrunner.ErrInvalidQueue
+		case normalizedConc < 1 || normalizedConc > jobrunner.MaxQueueConcurrency:
+			wantErr = jobrunner.ErrInvalidQueue
+		}
+		if wantErr != nil {
+			if !errors.Is(err, wantErr) {
+				rt.Fatalf("NewQueueDeclaration(ext=%q,key=%q,lease=%d,conc=%d,target=%q) error = %v, want %v",
+					ext, key, lease, conc, target, err, wantErr)
+			}
+			if decl != (jobrunner.QueueDeclaration{}) {
+				rt.Fatalf("failed declaration returned %+v, want zero", decl)
+			}
+			return
+		}
+		if err != nil {
+			rt.Fatalf("NewQueueDeclaration error = %v, want nil", err)
+		}
+		if decl.Extension() != ext || decl.Key() != key || decl.Dispatch() != dispatch ||
+			decl.LeaseSeconds() != normalizedLease || decl.MaxConcurrency() != normalizedConc || decl.Target() != normalizedTarget {
+			rt.Fatalf("declaration = (%q,%q,%v,%d,%d,%q), want normalized values", decl.Extension(), decl.Key(), decl.Dispatch(), decl.LeaseSeconds(), decl.MaxConcurrency(), decl.Target())
 		}
 	})
 }

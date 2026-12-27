@@ -26,22 +26,23 @@ func (r *Registry) AllowAutoBuiltinHandoff(id string) {
 }
 
 // PersistedBuiltinRow returns the persisted SourceBuiltin row for id, or nil
-// when no such row exists in the store. The unattended auto-handoff uses it to
-// distinguish a real database installation from a memory-only registration.
-func (r *Registry) PersistedBuiltinRow(ctx context.Context, id string) *Record {
+// when no such row exists in the store. An error means it is not known whether
+// there is one. The unattended auto-handoff uses it to distinguish a real
+// database installation from a memory-only registration.
+func (r *Registry) PersistedBuiltinRow(ctx context.Context, id string) (*Record, error) {
 	if r.store == nil {
-		return nil
+		return nil, nil
 	}
 	rows, err := r.store.Extensions(ctx)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	for i := range rows {
 		if rows[i].ID == id && rows[i].Source == SourceBuiltin {
-			return &rows[i]
+			return &rows[i], nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // AutoBuiltinHandoffOptedIn reports the host's explicit automatic-handoff

@@ -64,12 +64,12 @@ func (h *Manager) builtinHandoffHold(p *extension.Extension) string {
 	// The live registry state must match the store: a persisted SourceBuiltin
 	// row of the same installation, or none for one that was never saved. A row
 	// another actor replaced is not an automatic candidate.
-	stored := reg.PersistedBuiltinRow(context.Background(), r.ID)
+	stored, err := reg.PersistedBuiltinRow(context.Background(), r.ID)
 	if r.MemoryOnlyBuiltin() {
-		retained, err := reg.SlotRetained(context.Background(), r.StorageKey())
-		return autohandoff.HoldUnsaved(stored != nil || err != nil, retained)
+		retained, slotErr := reg.SlotRetained(context.Background(), r.StorageKey())
+		return autohandoff.HoldUnsaved(stored != nil || err != nil || slotErr != nil, retained)
 	}
-	if stored == nil || !stored.Enabled || stored.UpdatedAt.IsZero() || !stored.InstalledAt.Equal(r.InstalledAt) {
+	if err != nil || stored == nil || !stored.Enabled || stored.UpdatedAt.IsZero() || !stored.InstalledAt.Equal(r.InstalledAt) {
 		return autohandoff.Blocked
 	}
 	return ""
