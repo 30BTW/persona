@@ -178,6 +178,11 @@
   date of the previous month using day zero in the reporting time zone. Test both sides
   of local midnight and count a date with records from two computers only once.
 
+- A Todoist project page can exceed 1 MiB even when the useful rows
+  are small (#45214). Read the page incrementally under the transport's
+  byte limit and check the response tail. Deduct the envelope and array
+  from the nesting budget when checking each task.
+
 - A Todoist parent and its last active child can appear on separate
   pages (#45165). Link the complete project before selecting a branch
   or counting leaf estimates. Test a moved task with a stable item count

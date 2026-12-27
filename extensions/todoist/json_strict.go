@@ -50,7 +50,16 @@ func checkStrictJSONObject(raw []byte, maxBytes int, caseInsensitive, requireLow
 	if len(raw) == 0 || (maxBytes > 0 && len(raw) > maxBytes) {
 		return errStrictJSON
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
+	return checkStrictReader(bytes.NewReader(raw), caseInsensitive, requireLowerTopLevel, maxJSONNestDepth)
+}
+
+// Streaming readers may have already consumed an enclosing object and
+// array. Deduct those levels to preserve the document-wide depth bound.
+func checkStrictReader(input io.Reader, caseInsensitive, requireLowerTopLevel bool, maxDepth int) error {
+	if maxDepth < 1 {
+		return errStrictJSON
+	}
+	dec := json.NewDecoder(input)
 	var frames []jsonFrame
 	started := false
 	for {
@@ -80,12 +89,12 @@ func checkStrictJSONObject(raw []byte, maxBytes int, caseInsensitive, requireLow
 		if delim, ok := tok.(json.Delim); ok {
 			switch delim {
 			case '{':
-				if len(frames) >= maxJSONNestDepth {
+				if len(frames) >= maxDepth {
 					return errStrictJSON
 				}
 				frames = append(frames, jsonFrame{isObj: true, expectKey: true, seen: make(map[string]struct{})})
 			case '[':
-				if len(frames) >= maxJSONNestDepth {
+				if len(frames) >= maxDepth {
 					return errStrictJSON
 				}
 				frames = append(frames, jsonFrame{isObj: false})

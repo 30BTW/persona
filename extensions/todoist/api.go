@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -18,9 +19,16 @@ import (
 	"github.com/nwverse/persona/sdk/go/ext"
 )
 
+// A projected read can consume a successful response incrementally.
+// Authentication, timeout, redirect and error handling stay in do.
+type responseReader interface {
+	readResponse(context.Context, io.Reader) error
+}
+
 const (
 	apiBase         = "https://api.todoist.com/api/v1"
 	maxResponseBody = 4 << 20
+	apiPageSize     = 50
 )
 
 var (
@@ -253,6 +261,10 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	if res.StatusCode >= 300 && res.StatusCode < 400 {
 		return errRedirect
 	}
+	if stream, ok := out.(responseReader); ok && method == http.MethodGet &&
+		(res.StatusCode == http.StatusOK || res.StatusCode == http.StatusCreated) {
+		return stream.readResponse(ctx, res.Body)
+	}
 	data, err := ext.ReadBounded(res.Body, maxResponseBody)
 	if err != nil {
 		if errors.Is(err, ext.ErrResponseTooLarge) {
@@ -300,7 +312,7 @@ func (c *client) requestPage(ctx context.Context, path, cursor string, query url
 	if cursor != "" {
 		q.Set("cursor", cursor)
 	}
-	q.Set("limit", "50")
+	q.Set("limit", strconv.Itoa(apiPageSize))
 	return c.do(ctx, http.MethodGet, path, q, nil, out)
 }
 

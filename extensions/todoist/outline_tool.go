@@ -12,11 +12,10 @@ import (
 	"strings"
 	"time"
 	_ "time/tzdata"
-	"unicode"
 	"unicode/utf8"
 )
 
-const outlineMaxTasks = 50 * maxTaskPages
+const outlineMaxTasks = apiPageSize * maxTaskPages
 
 var errOutlineInput = errors.New("choose an exact project, optional root task and tree, leaves or review view with a valid page")
 
@@ -61,30 +60,18 @@ func readOutlineQuery(raw json.RawMessage) (outlineQuery, error) {
 	return q, nil
 }
 
-// A task list for an outline must establish whether pagination ended. An
-// empty HTTP success, missing results, ambiguous key or null array cannot
-// establish that a task has no children.
-type outlinePage struct {
-	items []outlineTask
-	next  string
-}
-
-func (p *outlinePage) UnmarshalJSON(data []byte) error {
-	if !utf8.Valid(data) || checkStrictJSONObject(data, 1<<20, true, true) != nil {
-		return errOutlineData
-	}
-	var envelope map[string]json.RawMessage
-	if json.Unmarshal(data, &envelope) != nil || json.Unmarshal(envelope["results"], &p.items) != nil ||
-		p.items == nil || len(p.items) > 50 || json.Unmarshal(envelope["next_cursor"], &p.next) != nil ||
-		len(p.next) > 2048 || strings.IndexFunc(p.next, unicode.IsControl) >= 0 ||
-		strings.TrimSpace(p.next) != p.next || p.next != "" && len(p.items) == 0 {
-		return errOutlineData
-	}
-	return nil
-}
-
-func (a *app) readOutlinePages(ctx context.Context, c *client, projectID string) ([]outlineTask, int, error) {
+// The first pass owns the projection. A verification pass holds just an
+// ID-to-index map into that slice, accepting tasks in a different order
+// while rejecting any addition, removal or change to the projected data.
+func (a *app) readOutlinePages(ctx context.Context, c *client, projectID string, verify []outlineTask) ([]outlineTask, int, error) {
 	var items []outlineTask
+	var positions map[string]int
+	if verify != nil {
+		positions = make(map[string]int, len(verify))
+		for i, t := range verify {
+			positions[t.ID] = i
+		}
+	}
 	query := url.Values{"project_id": {projectID}}
 	cursors, ids := map[string]bool{}, map[string]bool{}
 	cursor := ""
@@ -108,24 +95,27 @@ func (a *app) readOutlinePages(ctx context.Context, c *client, projectID string)
 		}
 		for _, t := range batch.items {
 			if ids[t.ID] || t.Project != projectID || validID(t.ID) != nil || c.redact(t.ID) != t.ID ||
-				len(t.Content) > 16<<10 || len(t.OrderKey) > 1024 || len(t.Section) > 128 ||
 				t.Parent != "" && (validID(t.Parent) != nil || c.redact(t.Parent) != t.Parent) {
-				return nil, 0, errOutlineData
-			}
-			if t.Due != nil {
-				if len(t.Due.Date) > 80 {
-					return nil, 0, errOutlineData
-				}
-				t.Due.String, t.Due.Timezone = "", ""
-			}
-			if t.Deadline != nil && len(t.Deadline.Date) > 80 {
 				return nil, 0, errOutlineData
 			}
 			ids[t.ID] = true
 			t.Content = c.redact(t.Content)
-			items = append(items, t)
+			if verify != nil {
+				i, found := positions[t.ID]
+				if !found || !reflect.DeepEqual(verify[i], t) {
+					return nil, 0, errOutlineStale
+				}
+			} else {
+				items = append(items, t)
+			}
 		}
 		if batch.next == "" {
+			if verify != nil {
+				if len(ids) != len(verify) {
+					return nil, 0, errOutlineStale
+				}
+				return nil, page, nil
+			}
 			slices.SortFunc(items, func(a, b outlineTask) int { return strings.Compare(a.ID, b.ID) })
 			return items, page, nil
 		}
@@ -150,15 +140,11 @@ func (a *app) projectOutline(ctx context.Context, c *client, tz string, raw json
 	if c.redact(q.Project) != q.Project || c.redact(q.Root) != q.Root {
 		return "", errOutlineInput
 	}
-	items, pages, err := a.readOutlinePages(ctx, c, q.Project)
+	items, pages, err := a.readOutlinePages(ctx, c, q.Project, nil)
 	if err == nil && pages > 1 {
 		// Adding or moving a task during a cursor walk can change the tree
 		// without changing its size. Recheck the projection by stable ID.
-		var again []outlineTask
-		again, _, err = a.readOutlinePages(ctx, c, q.Project)
-		if err == nil && !reflect.DeepEqual(items, again) {
-			err = errOutlineStale
-		}
+		_, _, err = a.readOutlinePages(ctx, c, q.Project, items)
 	}
 	if err != nil {
 		if !errors.Is(err, errOutlineSize) && !errors.Is(err, errOutlineStale) {

@@ -75,6 +75,14 @@ pages of 50 active tasks and rechecks multi-page projects by ID. The limit
 applies to the whole project even when focusing on one task. An incomplete
 or changing read, duplicate ID, mixed project or cycle prevents totals.
 
+Project pages use the same 4 MiB response limit as other Todoist reads.
+The outline decodes one task at a time and keeps only the fields needed
+for structure, ordering, estimates and dates. A long description still
+counts toward the response limit but does not consume a place in the
+answer. Rechecking a project compares tasks by ID against the first
+pass, so a different delivery order alone cannot invalidate a page.
+Use `todoist_task` to read a full task description.
+
 ## Confirmed changes
 
 The assistant has three write actions, all in `confirm_always`:
