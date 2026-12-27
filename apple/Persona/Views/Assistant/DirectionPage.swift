@@ -367,7 +367,9 @@ private struct DirectionAddedSection: View {
     var body: some View {
         let filings = DirectionFilings.shared
         let read = page.read
-        let rows = filings.rows(read?.sessions ?? [], in: direction, group: model.hub?.group ?? "", live: false)
+        let rows = filings.shows(model)
+            ? filings.rows(read?.sessions ?? [], in: direction, group: model.hub?.group ?? "", live: false)
+            : []
         let ended = read?.endedAt != nil
         let stale = page.status == .failed && read != nil
         if read == nil {
@@ -407,9 +409,9 @@ private struct DirectionAddedSection: View {
                 }
             } header: { header(rows.count, fold: true) }
         } else if !hasTasks && !ended && inTree {
-            // Read, and nothing is under it at all: what the page is for, and how something gets here.
+            // Read, and nothing is under it at all.
             EmptyStateView(symbol: Theme.Icon.list, title: String(localized: "Nothing Here Yet [Direction Page]"),
-                           message: String(localized: "Use Move To… on a chat or an Agent to add it here. [Direction Page]"))
+                           message: String(localized: "Tasks and sessions started from this conversation appear here. [Direction Page]"))
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
                 .accessibilityElement(children: .contain)
@@ -494,7 +496,8 @@ private struct DirectionAddedRow: View {
         let title = DirectionPageLogic.title(row.session, session: session)
         let standing: DirectionPageLogic.Standing? = stale.map { .offline(since: $0) }
             ?? DirectionPageLogic.standing(row.session, live: session?.state)
-        let word = row.moving ? String(localized: "Moving… [Move To]") : standing.map(DirectionPageLogic.words)
+        let choice = standing.map(DirectionPageLogic.words)
+        let word = row.moving ? String(localized: "Moving… [Move To]") : choice
         let source = row.session.addedByOwner ? String(localized: "Added by you [Filed Session]")
                                               : String(localized: "Opened from this chat [Filed Session]")
         Button { openTodoAgentChat(row.key, in: model, push: conversationAgentPush(pushChat)) } label: {
@@ -526,61 +529,11 @@ private struct DirectionAddedRow: View {
             .joined(separator: String(localized: ", ", comment: "Separator between the parts of a VoiceOver label")))
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("direction-page-filed")
-        .contextMenu {
-            if !ended {
-                MoveToMenu(key: row.key, title: title, state: session?.state ?? row.session.ownState ?? .unknown,
-                           from: direction)
-            }
-        }
     }
 
     private func standingText(_ word: String, _ standing: DirectionPageLogic.Standing?) -> some View {
         Text(word).font(Theme.Font.caption)
             .foregroundStyle(row.moving ? Color.secondary : DirectionPageLogic.tone(standing)).lineLimit(1)
-    }
-}
-
-/// Move To… in a session's long-press menu (#11516): the current directions by name in the tree's order, then On
-/// Its Own. Drawn only where `DirectionFilings.offers` offers it, read in this view's own body (P5). `from`: the
-/// direction the menu's row is drawn under, when it is one (the page).
-struct MoveToMenu: View {
-    @Environment(AppModel.self) private var model
-    let key: SessionKey
-    var title: String
-    var state: AgentState
-    var from: String? = nil
-
-    var body: some View {
-        let filings = DirectionFilings.shared
-        let choices = filings.offers(key, in: model)
-        if !choices.isEmpty {
-            MoveToChoices(choices: choices) { choice in
-                filings.move(key, title: title, state: state, to: choice, from: from ?? filings.placed(key))
-            }
-        }
-    }
-}
-
-/// The submenu itself, for a menu that already holds its choices (the Agent menus' facts).
-struct MoveToChoices: View {
-    static let agentTitle: LocalizedStringResource = "Move To"
-    static let onItsOwn: LocalizedStringResource = "On Its Own [Move To]"
-    let choices: [DirectionFilings.Choice]
-    var title: LocalizedStringResource = "Move To… [Move To]"
-    let pick: (DirectionFilings.Choice?) -> Void
-
-    var body: some View {
-        Menu {
-            ForEach(choices) { c in
-                Button { pick(c) } label: { Text(c.name).lineLimit(1) }
-            }
-            Divider()
-            Button { pick(nil) } label: { Text(Self.onItsOwn).lineLimit(1) }
-                .accessibilityIdentifier("move-to-own")
-        } label: {
-            Label(String(localized: title), systemImage: Theme.Icon.moveTo).lineLimit(1)
-        }
-        .accessibilityIdentifier("move-to")
     }
 }
 
@@ -602,15 +555,5 @@ struct DirectionPageMenuItem: View {
             }
             .accessibilityIdentifier("direction-default-permissions")
         }
-    }
-}
-
-/// The End Direction confirmation's words (#6214, #31269): expresses ending a direction (whether returning to Recent
-/// or converting to an ordinary pin). While the hub files sessions, adds one sentence saying what was filed under the
-/// direction stays.
-enum UnpinWords {
-    @MainActor static func message(_ base: String, model: AppModel) -> String {
-        guard DirectionFilings.shared.shows(model) else { return base }
-        return base + "\n" + String(localized: "What you added to it stays. [Move To]")
     }
 }

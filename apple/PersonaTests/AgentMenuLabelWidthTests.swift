@@ -59,7 +59,6 @@ import UIKit
             }
         }
         check(AgentActionMenu.moreTitle, language: language)
-        check(MoveToChoices.onItsOwn, language: language)
         for command in WorktreeSidebarMenu.Command.allCases {
             check(command.title, language: language)
         }

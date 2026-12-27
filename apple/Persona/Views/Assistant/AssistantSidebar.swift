@@ -1175,10 +1175,6 @@ enum AssistantSidebarPart {
     #endif
     var ending: Session?
     var renaming: Session?
-    /// The chat whose direction / conversion confirmation is open (#6214, #31269): the menu asks before the hub call.
-    var roleConfirm: ConversationRoleConfirm?
-    /// The chat whose unified 3-state Direction membership sheet is open in orthogonal pins mode (#32533).
-    var directionMembership: Session?
     var showArchived = false
     /// The conversation picked in Archived, Auto conversations or Search: opened when its sheet has gone.
     var picked: SessionKey?
@@ -1230,159 +1226,81 @@ private struct AskChatSearch: ViewModifier {
     }
 }
 
-/// Pending direction-role or direction-to-pin confirmation (#6214, #31269).
-/// Plain Pin / Unpin act immediately and never use this dialog.
-enum ConversationRoleConfirm: Identifiable {
-    case makeDirection(Session, wasPinned: Bool)
-    case endDirection(Session)
-    case endDirectionAndPin(Session)
-
-    var id: String {
-        switch self {
-        case .makeDirection(let s, _): "make:" + s.sessionID
-        case .endDirection(let s): "end:" + s.sessionID
-        case .endDirectionAndPin(let s): "end-and-pin:" + s.sessionID
-        }
-    }
-
-    var session: Session {
-        switch self {
-        case .makeDirection(let s, _), .endDirection(let s), .endDirectionAndPin(let s): s
-        }
-    }
-}
-
-/// Decoupled pin and direction context-menu items shared by `AssistantSidebar` and `AutoConversationsView` (#31269, #32533).
+/// Instant Pin / Unpin context-menu items shared by `AssistantSidebar` and `AutoConversationsView` (#44826).
 /// Callers guard against main chat, background supervisor, and outside directions.
+/// On legacy hubs without conversation pins support, falls back to instant pin/unpin via legacy direction lead
+/// endpoints so older hubs remain usable without extra role-management dialogs.
 struct ConversationRoleMenuItems: View {
     @Environment(AppModel.self) private var model
     let session: Session
-    @Binding var confirm: ConversationRoleConfirm?
-    @Binding var directionSheet: Session?
+
+    /// Pure decision rule for whether a conversation row offers `Pin` or `Unpin` and which hub endpoint runs.
+    nonisolated enum Action: Equatable, Sendable {
+        case pin
+        case unpin
+        case legacyPin
+        case legacyUnpin
+
+        var isUnpin: Bool { self == .unpin || self == .legacyUnpin }
+    }
+
+    nonisolated static func action(
+        isPinned: Bool,
+        isDirection: Bool,
+        pinsSupported: Bool,
+        orthogonal: Bool
+    ) -> Action {
+        if pinsSupported {
+            if isPinned { return .unpin }
+            if !orthogonal && isDirection { return .legacyUnpin }
+            return .pin
+        }
+        return isDirection ? .legacyUnpin : .legacyPin
+    }
 
     var body: some View {
         let isDirection = model.assistantLeaders.contains(session.sessionID)
         let isPinned = model.conversationPinsSupported && model.isConversationPinned(session.sessionID)
         let pending = model.isConversationPinPending(session.sessionID)
-        if isDirection {
-            if !model.conversationPinsOrthogonal {
-                if model.conversationPinsSupported {
-                    Button {
-                        confirm = .endDirectionAndPin(session)
-                    } label: {
-                        Label("Convert to Pinned… [Conversation Pins]", systemImage: Theme.Icon.pin)
-                    }
-                    .disabled(pending)
-                }
-                Button {
-                    confirm = .endDirection(session)
-                } label: {
-                    Label("End Direction… [Conversation Pins]", systemImage: Theme.Icon.unpin)
-                }
-                .disabled(pending)
-            }
-        }
-        if model.conversationPinsOrthogonal || !isDirection {
-            if isPinned {
-                Button {
-                    Task { await model.unpinConversation(session.sessionID) }
-                } label: {
-                    Label("Unpin [Conversation Pins]", systemImage: Theme.Icon.unpin)
-                }
-                .disabled(pending)
-                .accessibilityIdentifier("conversation-menu-unpin")
-            } else if model.conversationPinsSupported {
-                Button {
-                    Task { await model.pinConversation(session.sessionID, machineID: session.machineID) }
-                } label: {
-                    Label("Pin [Conversation Pins]", systemImage: Theme.Icon.pin)
-                }
-                .disabled(pending)
-                .accessibilityIdentifier("conversation-menu-pin")
-            }
-            if model.conversationPinsOrthogonal {
-                Divider()
-            }
+        let action = Self.action(
+            isPinned: isPinned,
+            isDirection: isDirection,
+            pinsSupported: model.conversationPinsSupported,
+            orthogonal: model.conversationPinsOrthogonal
+        )
+        if isPinned {
             Button {
-                if model.conversationPinsOrthogonal {
-                    directionSheet = session
-                } else {
-                    confirm = .makeDirection(session, wasPinned: isPinned)
-                }
+                Task { await model.unpinConversation(session.sessionID) }
             } label: {
-                if model.conversationPinsOrthogonal {
-                    Label("Direction… [Direction Membership]", systemImage: Theme.Icon.directions)
-                } else {
-                    Label("Set as Direction… [Conversation Pins]", systemImage: Theme.Icon.directions)
-                }
+                Label("Unpin [Conversation Pins]", systemImage: Theme.Icon.unpin)
             }
             .disabled(pending)
-            .accessibilityIdentifier(model.conversationPinsOrthogonal ? "conversation-menu-direction" : "conversation-menu-make-direction")
-        }
-    }
-}
-
-private struct ConversationRoleConfirmationModifier: ViewModifier {
-    @Environment(AppModel.self) private var model
-    @Binding var confirm: ConversationRoleConfirm?
-
-    func body(content: Content) -> some View {
-        content.accessibleConfirmationDialog(
-            confirm.map(dialogTitle) ?? "",
-            isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
-            titleVisibility: .visible, hasCancel: true, presenting: confirm
-        ) { action in
-            switch action {
-            case .makeDirection(let session, _):
-                Button(String(localized: "Set as Direction [Conversation Pins]")) {
-                    Task { await model.setDirectionLead(session.sessionID, true) }
-                }
-            case .endDirection(let session):
-                Button(String(localized: "End Direction [Conversation Pins]")) {
-                    Task { await model.setDirectionLead(session.sessionID, false) }
-                }
-            case .endDirectionAndPin(let session):
-                Button(String(localized: "Move to Pinned [Conversation Pins]")) {
-                    Task { await model.endDirectionAndPin(session.sessionID, machineID: session.machineID) }
-                }
+            .accessibilityIdentifier("conversation-menu-unpin")
+        } else if action == .legacyUnpin {
+            Button {
+                Task { await model.setDirectionLead(session.sessionID, false) }
+            } label: {
+                Label("Unpin [Conversation Pins]", systemImage: Theme.Icon.unpin)
             }
-            Button("Cancel", role: .cancel) {}
-        } message: { action in
-            Text(dialogMessage(for: action))
+            .disabled(pending)
+            .accessibilityIdentifier("conversation-menu-unpin")
+        } else if action == .pin {
+            Button {
+                Task { await model.pinConversation(session.sessionID, machineID: session.machineID) }
+            } label: {
+                Label("Pin [Conversation Pins]", systemImage: Theme.Icon.pin)
+            }
+            .disabled(pending)
+            .accessibilityIdentifier("conversation-menu-pin")
+        } else {
+            Button {
+                Task { await model.setDirectionLead(session.sessionID, true) }
+            } label: {
+                Label("Pin [Conversation Pins]", systemImage: Theme.Icon.pin)
+            }
+            .disabled(pending)
+            .accessibilityIdentifier("conversation-menu-pin")
         }
-    }
-
-    private func dialogTitle(_ action: ConversationRoleConfirm) -> String {
-        switch action {
-        case .makeDirection:
-            String(localized: "Set as Direction? [Conversation Pins]")
-        case .endDirection:
-            String(localized: "End Direction? [Conversation Pins]")
-        case .endDirectionAndPin:
-            String(localized: "Move to Pinned? [Conversation Pins]")
-        }
-    }
-
-    private func dialogMessage(for action: ConversationRoleConfirm) -> String {
-        let session = action.session
-        let title = session.title.isEmpty || session.title == "Claude Code"
-            ? String(localized: "New Chat [Quick Actions ea4b29]") : session.title
-        switch action {
-        case .makeDirection(_, wasPinned: false):
-            return String(localized: "Set as Direction Confirmation Message [Conversation Pins]")
-        case .makeDirection(_, wasPinned: true):
-            return String(localized: "Set Pinned as Direction Confirmation Message [Conversation Pins]")
-        case .endDirection:
-            return UnpinWords.message(String(localized: "End Direction Confirmation Message \(title) [Conversation Pins]"), model: model)
-        case .endDirectionAndPin:
-            return UnpinWords.message(String(localized: "Move to Pinned Confirmation Message \(title) [Conversation Pins]"), model: model)
-        }
-    }
-}
-
-extension View {
-    func conversationRoleConfirmation(_ confirm: Binding<ConversationRoleConfirm?>) -> some View {
-        modifier(ConversationRoleConfirmationModifier(confirm: confirm))
     }
 }
 
@@ -1397,10 +1315,6 @@ struct AssistantSidebarPresenters: ViewModifier {
         .confirmClose(Bindable(ui).ending)
         .confirmPermanentDelete(ui.deleting)
         .renameSessionAlert(Bindable(ui).renaming)
-        .conversationRoleConfirmation(Bindable(ui).roleConfirm)
-        .sheet(item: Bindable(ui).directionMembership) { session in
-            DirectionMembershipSheet(session: session)
-        }
         // Tasks over the drawer: a conversation picked in one opens once its sheet is gone, so the sheet's dismissal and
         // the drawer's closing never run together (docs/design/sidebar-navigation.md).
         .sheet(item: Bindable(ui).autoList, onDismiss: openPicked) { route in
@@ -2602,8 +2516,6 @@ extension AssistantSidebar {
         let title = isMain ? String(localized: "Main Chat") : named ?? (s.title.isEmpty || s.title == "Claude Code" ? String(localized: "New Chat [Quick Actions ea4b29]") : s.title)
         let preview = s.lastText.map { Fmt.plain($0).replacingOccurrences(of: "\n", with: " ") } ?? ""
         let isDirection = model.assistantLeaders.contains(s.sessionID)
-        let directionMarkVisible = DirectionRowIndicator.isVisible(in: model, isDirection: isDirection && !isMain)
-        let directionRole = DirectionRowIndicator.accessibilityRoleLabel(in: model, isDirection: isDirection && !isMain)
         let direction = isDirection ? model.directionTree?.leader(s.sessionID) : nil
         let conversationCounts = conversationNode.map(SidebarConversationTaskPresentation.countsWithLooseRequests)
         let counts = conversationCounts.flatMap(SidebarConversationTaskPresentation.attentionLabel) ?? direction?.counts.label
@@ -2642,9 +2554,6 @@ extension AssistantSidebar {
                     titleText(title, named: !isMain)
                         .layoutPriority(conversationNode == nil ? 0 : 1)
                 }
-                if directionMarkVisible {
-                    DirectionRowIndicator(tinted: selected)
-                }
                 ConversationSourceMark(source: source, channels: s.channels, opener: opener) // what opened it, or its latest message's channel
                 Spacer(minLength: Theme.Space.xs)
                 // What waits on you under a direction ("N need you", #4331); what runs is the mark after it (#6626).
@@ -2671,7 +2580,7 @@ extension AssistantSidebar {
         .buttonStyle(.plain)
         .tag(s.key)
         // a row a search found by a message says the manager's whole snippet in the last message's place (#6284)
-        .sourceLabel([title, directionRole,
+        .sourceLabel([title,
                       counts, isMain && s.title != title ? s.title : nil], source: source, opener: opener,
                      [stateWord(s, under: leadWorking), backgroundActivity, said?.snippet ?? (preview.isEmpty ? nil : preview)],
                      separator: String(localized: ", ", comment: "Separator between parts of an accessibility label"))
@@ -2693,14 +2602,7 @@ extension AssistantSidebar {
             }
             if isMain { MainConversationMenu(key: s.key) } // Compact context, New Main Chat… (#1762)
             if !kept {
-                // Ordinary navigation pins and direction role changes are separate (#31269, #32533):
-                // in orthogonal mode, Pin/Unpin + unified Direction… replace separate direction/move entries.
-                ConversationRoleMenuItems(session: s, confirm: Bindable(ui).roleConfirm,
-                                          directionSheet: Bindable(ui).directionMembership)
-                if !model.conversationPinsOrthogonal {
-                    // File it under a direction, or on its own (#11516): only where the hub files sessions.
-                    MoveToMenu(key: s.key, title: title, state: s.state)
-                }
+                ConversationRoleMenuItems(session: s)
             }
             if !isMain {
                 Button { ui.renaming = s } label: { Label("Rename… [Assistant Sidebar ec4cd0]", systemImage: Theme.Icon.edit) }

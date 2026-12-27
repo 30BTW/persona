@@ -84,12 +84,6 @@ struct ConversationLayoutSettingsPage: View {
             }
             Section {
                 if scope == .iPhone { group(.phoneTabs) }
-                NavigationLink {
-                    SecondaryLayoutRegionView(region: .sidebarConversations)
-                } label: {
-                    Text("Conversation Rows")
-                }
-                .accessibilityIdentifier("interface-layout-sidebar-conversations")
                 #if canImport(PersonaNavigationSchedules)
                 NavigationLink {
                     SidebarPagesSettingsView()

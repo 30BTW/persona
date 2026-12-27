@@ -614,35 +614,21 @@ struct ConversationPinsTests {
         #expect(Set(seenEverywhere).count == seenEverywhere.count)
     }
 
-    @Test func directionMembershipLogicSupportsThreeStatesSearchAndSubmissionGuards() {
-        let choices = [
-            DirectionFilings.Choice(id: "d1", name: "Product Roadmap"),
-            DirectionFilings.Choice(id: "d2", name: "Infra Migration"),
-            DirectionFilings.Choice(id: "d3", name: "季度读书笔记"),
-        ]
+    @Test func conversationRoleMenuOffersOnlyInstantPinOrUnpinAcrossHubVersions() {
+        // Modern / orthogonal hub: pinned -> Unpin, unpinned (even if direction lead) -> Pin.
+        #expect(ConversationRoleMenuItems.action(isPinned: true, isDirection: false, pinsSupported: true, orthogonal: true) == .unpin)
+        #expect(ConversationRoleMenuItems.action(isPinned: true, isDirection: true, pinsSupported: true, orthogonal: true) == .unpin)
+        #expect(ConversationRoleMenuItems.action(isPinned: false, isDirection: false, pinsSupported: true, orthogonal: true) == .pin)
+        #expect(ConversationRoleMenuItems.action(isPinned: false, isDirection: true, pinsSupported: true, orthogonal: true) == .pin)
 
-        #expect(DirectionMembershipLogic.initialMode(currentFiledID: nil) == .standalone)
-        #expect(DirectionMembershipLogic.initialMode(currentFiledID: "d2") == .filed)
+        // Legacy pins-supported (non-orthogonal) hub: active legacy direction unpins via legacy lead endpoint; others use pin/unpin.
+        #expect(ConversationRoleMenuItems.action(isPinned: true, isDirection: false, pinsSupported: true, orthogonal: false) == .unpin)
+        #expect(ConversationRoleMenuItems.action(isPinned: false, isDirection: true, pinsSupported: true, orthogonal: false) == .legacyUnpin)
+        #expect(ConversationRoleMenuItems.action(isPinned: false, isDirection: false, pinsSupported: true, orthogonal: false) == .pin)
 
-        #expect(DirectionMembershipLogic.filteredChoices(choices, query: "").map(\.id) == ["d1", "d2", "d3"])
-        #expect(DirectionMembershipLogic.filteredChoices(choices, query: "road").map(\.id) == ["d1"])
-        #expect(DirectionMembershipLogic.filteredChoices(choices, query: "读书").map(\.id) == ["d3"])
-        #expect(DirectionMembershipLogic.filteredChoices(choices, query: "missing").isEmpty)
-
-        #expect(DirectionMembershipLogic.effectiveSelectedDirectionID(selected: "d2", currentFiledID: "d1", choices: choices) == "d2")
-        #expect(DirectionMembershipLogic.effectiveSelectedDirectionID(selected: "gone", currentFiledID: "d2", choices: choices) == "d2")
-        #expect(DirectionMembershipLogic.effectiveSelectedDirectionID(selected: nil, currentFiledID: nil, choices: choices) == "d1")
-        #expect(DirectionMembershipLogic.effectiveSelectedDirectionID(selected: nil, currentFiledID: nil, choices: []) == nil)
-
-        // Standalone submits only when unfiling an already-filed chat.
-        #expect(!DirectionMembershipLogic.canSubmit(mode: .standalone, currentFiledID: nil, selectedDirectionID: "d1", canFile: true))
-        #expect(DirectionMembershipLogic.canSubmit(mode: .standalone, currentFiledID: "d1", selectedDirectionID: "d1", canFile: true))
-        // Filed submits only when a different target direction is chosen and filing is available.
-        #expect(!DirectionMembershipLogic.canSubmit(mode: .filed, currentFiledID: "d1", selectedDirectionID: "d1", canFile: true))
-        #expect(DirectionMembershipLogic.canSubmit(mode: .filed, currentFiledID: "d1", selectedDirectionID: "d2", canFile: true))
-        #expect(!DirectionMembershipLogic.canSubmit(mode: .filed, currentFiledID: nil, selectedDirectionID: "d2", canFile: false))
-        // Standalone direction promotion always enables Make Direction.
-        #expect(DirectionMembershipLogic.canSubmit(mode: .direction, currentFiledID: nil, selectedDirectionID: nil, canFile: false))
+        // Pre-pins legacy hub: falls back smoothly to legacy lead endpoints without confirmation dialogs.
+        #expect(ConversationRoleMenuItems.action(isPinned: false, isDirection: true, pinsSupported: false, orthogonal: false) == .legacyUnpin)
+        #expect(ConversationRoleMenuItems.action(isPinned: false, isDirection: false, pinsSupported: false, orthogonal: false) == .legacyPin)
     }
 
     @Test func allChatsOrthogonalSectionsSeparatePinnedFromDateOrCustomRecentGroups() throws {

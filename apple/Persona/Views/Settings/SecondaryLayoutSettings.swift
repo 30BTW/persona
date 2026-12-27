@@ -142,7 +142,7 @@ extension SecondaryPlacementRegion {
         case .taskBoard: TaskBoardPlacement.allCases.map { LayoutAction(action: $0, title: $0.title) }
         case .taskDetail: TaskDetailPlacement.allCases.map { LayoutAction(action: $0, title: $0.title) }
         case .agentDirectory: AgentDirectoryPlacement.allCases.map { LayoutAction(action: $0, title: $0.title) }
-        case .agentRow: AgentRowPlacement.allCases.map { LayoutAction(action: $0, title: $0.title) }
+        case .agentRow: AgentRowPlacement.allCases.filter { $0 != .moveDirection }.map { LayoutAction(action: $0, title: $0.title) }
         case .agentWorktree: AgentWorktreePlacement.allCases.map { LayoutAction(action: $0, title: $0.title) }
         case .agentHistory: AgentHistoryPlacement.allCases.map { LayoutAction(action: $0, title: $0.title) }
         case .terminal: TerminalPlacement.allCases.map { LayoutAction(action: $0, title: $0.title) }

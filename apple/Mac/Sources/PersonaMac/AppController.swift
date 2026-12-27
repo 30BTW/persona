@@ -622,7 +622,8 @@ final class AppController {
     }
 
     var directionMarkVisible: Bool {
-        SidebarConversationPlacement.directionBadge.shows(in: shellPlacements.sidebar)
+        // Inline direction badges are retired (#44826); keep the placement projection read without rendering badges.
+        false && SidebarConversationPlacement.directionBadge.shows(in: shellPlacements.sidebar)
     }
 
     func secondaryPlacementValue(in region: SecondaryPlacementRegion) -> Value {
@@ -641,27 +642,18 @@ final class AppController {
 
     func secondaryEditorValue() -> Value {
         let groups: [(SecondaryPlacementRegion, String)] = [
-            (.sidebarConversations, "Layout.ConversationRows"), (.inboxList, "Nav.Inbox"), (.agentDirectory, "Nav.Agents"),
+            (.inboxList, "Nav.Inbox"), (.agentDirectory, "Nav.Agents"),
         ]
-        let orthogonalAvailable = supportsOrthogonalConversationPins
         var rows: [Value] = [sidebarPagesEditorValue()]
         rows.append(contentsOf: groups.map { region, title in
             var group = placementEditorValue(uiPlacements.editor(in: region.id), fallback: .pinned)
             group["id"] = .string(region.rawValue)
             group["title"] = .string(title)
-            if region == .sidebarConversations {
-                group["available"] = .bool(orthogonalAvailable)
-            }
             group["actions"] = .list(region.actions(on: .mac).map { action in
                 let editor = uiPlacements.editor(for: action.id, in: region.id)
                 var row = placementEditorValue(editor, fallback: action.defaultVisibility(on: .mac))
                 row["id"] = .string(action.rawValue)
-                if region == .sidebarConversations {
-                    row["visibility"] = .string(directionMarkVisible ? "pinned" : "hidden")
-                    row["allowsMore"] = .bool(false)
-                    row["available"] = .bool(orthogonalAvailable)
-                    row["unavailableReason"] = .string(orthogonalAvailable ? "" : ConversationSidebar.directionBadgeUnavailableReasonKey)
-                } else if !editor.hasOverride {
+                if !editor.hasOverride {
                     row["visibility"] = .string("default")
                 }
                 return .record(row)

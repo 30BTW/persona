@@ -412,6 +412,31 @@ struct TaskWorkspaceBoardTests {
         )
         #expect(fallbackColumns[0].cards[0].title == String(localized: "Untitled Task [Tasks Kernel]"))
         #expect(!fallbackColumns[0].cards[0].title.contains("task_1"))
+        // Empty pinned conversation groups (no open tasks) never appear as columns or filter chips.
+        let withEmptyPinnedJSON = """
+        {
+          "status_groups": [
+            {"key":"in_progress","entries":[{"todo_id":"task_2","title":"Verify dark theme"}]}
+          ],
+          "direction_groups": [
+            {"direction_id":"pin_empty","label":"Pinned Empty Chat","todo_ids":[]},
+            {"direction_id":"dir_qa","label":"Release Quality","todo_ids":["task_2"]}
+          ]
+        }
+        """
+        let emptyPinnedBoard = try JSONDecoder().decode(TodoBoardProjection.self, from: Data(withEmptyPinnedJSON.utf8))
+        let nonEmptyColumns = TaskWorkspaceBoardProjection.buildDirectionColumns(
+            board: emptyPinnedBoard,
+            manager: manager,
+            taskLookup: lookup,
+            managerLabel: nil,
+            directionOverride: { _ in nil },
+            isReorganizing: false
+        )
+        #expect(nonEmptyColumns.map(\.directionID) == [ConversationID("dir_qa")])
+        let filterIDs = TaskWorkspaceBoardProjection.directionFilterItems(from: nonEmptyColumns).map(\.id)
+        #expect(!filterIDs.contains("pin_empty"))
+        #expect(filterIDs == [TaskWorkspaceBoardProjection.allDirectionsFilterID, "dir_qa"])
     }
 
     @Test func workspaceHydratesOpenTaskSummariesWhenCoreListDoesNotContainThem() async throws {

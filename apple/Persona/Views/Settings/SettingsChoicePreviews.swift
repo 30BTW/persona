@@ -95,7 +95,10 @@ struct DirectionBadgeSettingsPreview: View {
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 if shown {
-                    DirectionRowIndicator()
+                    ThemedIcon(Theme.Icon.directions)
+                        .font(Theme.Font.label)
+                        .foregroundStyle(Color.secondary)
+                        .accessibilityHidden(true)
                 }
                 Spacer(minLength: 0)
             }
