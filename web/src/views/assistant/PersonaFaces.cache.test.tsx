@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setToken } from "../../lib/api";
 import type { PersonaInfo } from "../../lib/persona";
 import { resetSignedURLCache } from "../../lib/url-sign";
-import { resetFaceCache } from "./face-cache";
+import { evictFaceBlob, loadFaceBlob, peekFaceBlob, resetFaceCache } from "./face-cache";
 import { PackagePersonaAvatar, PackagePersonaDot } from "./PersonaFaces";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -42,6 +42,15 @@ let failNextFetch: boolean;
 const flush = async () => {
   for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
 };
+const holdNextRequest = () => {
+  const request = vi.mocked(fetch);
+  const respond = request.getMockImplementation()!;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  request.mockImplementationOnce(async (...args) => { await held; return respond(...args); });
+  return release;
+};
+
 const img = (el: ParentNode = host) => el.querySelector("img");
 const dumpling = (el: ParentNode = host) => el.querySelector('svg[viewBox="0 0 1024 1024"]') !== null;
 
@@ -187,5 +196,89 @@ describe("persona face in-memory blob cache", () => {
     act(() => { img()?.dispatchEvent(new Event("error")); });
     await flush();
     expect(dumpling()).toBe(true);
+  });
+
+  it.each(["together", "after recovery"])("shares a replacement when two avatars report the old blob %s", async (when) => {
+    act(() => root.render(
+      <>
+        <PackagePersonaAvatar size={56} persona={look("r1")} current />
+        <PackagePersonaAvatar size={56} persona={look("r1")} current />
+      </>,
+    ));
+    await flush();
+    const [a, b] = host.querySelectorAll("img");
+    const broken = a.getAttribute("src");
+    expect(broken).toMatch(/^blob:/);
+    expect(b.getAttribute("src")).toBe(broken);
+
+    act(() => { a.dispatchEvent(new Event("error")); });
+    if (when === "after recovery") await flush();
+    expect(b.getAttribute("src")).toBe(broken);
+    act(() => { b.dispatchEvent(new Event("error")); });
+    await flush();
+
+    expect(requestedURLs).toHaveLength(2);
+    expect(revokedBlobs).toEqual([broken]);
+    expect(a.getAttribute("src")).toBe(createdBlobs[1]);
+    expect(b.getAttribute("src")).toBe(createdBlobs[1]);
+  });
+
+  it("keeps one recovery request when a new reader takes over", async () => {
+    const avatar = (key: string) => <PackagePersonaAvatar key={key} size={56} persona={look("r1")} current />;
+    act(() => root.render(avatar("first")));
+    await flush();
+    const release = holdNextRequest();
+
+    act(() => { img()!.dispatchEvent(new Event("error")); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    act(() => root.render(avatar("next")));
+    release();
+    await flush();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(img()?.getAttribute("src")).toBe(createdBlobs[1]);
+    expect(revokedBlobs).toEqual([createdBlobs[0]]);
+  });
+
+  it("keeps a newer cached face when an older retry falls back", async () => {
+    act(() => root.render(<PackagePersonaAvatar size={56} persona={look("r1")} current />));
+    await flush();
+    act(() => { img()!.dispatchEvent(new Event("error")); });
+    await flush();
+    const retried = img()!.getAttribute("src");
+    const url = requestedURLs[0];
+    evictFaceBlob(url);
+    const newer = await loadFaceBlob(url);
+    expect(newer).toMatch(/^blob:/);
+    expect(newer).not.toBe(retried);
+    expect(img()!.getAttribute("src")).toBe(retried);
+
+    act(() => { img()!.dispatchEvent(new Event("error")); });
+    await flush();
+    expect(dumpling()).toBe(true);
+    expect(peekFaceBlob(url)).toBe(newer);
+    expect(revokedBlobs).not.toContain(newer);
+    expect(requestedURLs).toHaveLength(3);
+  });
+
+  it("does not retry a newer broken image through an older pending read", async () => {
+    act(() => root.render(<PackagePersonaAvatar size={56} persona={look("r1")} current />));
+    await flush();
+    const url = requestedURLs[0];
+    evictFaceBlob(url);
+    const release = holdNextRequest();
+    const older = loadFaceBlob(url);
+    const broken = await loadFaceBlob(url, { fresh: true });
+    act(() => root.render(<PackagePersonaAvatar size={56} persona={look("r1")} current />));
+    expect(img()?.getAttribute("src")).toBe(broken);
+
+    act(() => { img()!.dispatchEvent(new Event("error")); });
+    await flush();
+    const recovered = img()?.getAttribute("src");
+    expect(recovered).toMatch(/^blob:/);
+    expect(recovered).not.toBe(broken);
+    release();
+    await older;
+    expect(peekFaceBlob(url)).toBe(recovered);
+    expect(revokedBlobs).not.toContain(recovered);
   });
 });

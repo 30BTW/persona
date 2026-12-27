@@ -98,11 +98,13 @@ export function peekFaceBlob(url: string | undefined): string | undefined {
   return hit;
 }
 
-/** Removes and revokes a cached `blob:` URL (for example after an <img> decode error). */
-export function evictFaceBlob(url: string | undefined): void {
+/** A delayed decode error may only evict the blob that the caller displayed. */
+export function evictFaceBlob(url: string | undefined, expected?: string): void {
   if (!url) return;
   const existing = cache.get(url);
-  if (!existing) return;
+  if (!existing || (expected !== undefined && existing !== expected)) return;
+  // A forced read can publish this blob while an older ordinary read is still pending.
+  if (expected !== undefined) inFlight.delete(`${cacheOwner}\0${url}`);
   cache.delete(url);
   revokeBlobURL(existing);
 }
@@ -144,7 +146,7 @@ export function loadFaceBlob(
         if (ct && !ct.startsWith("image/") && ct !== "application/octet-stream") return null;
         const blob = await res.blob();
         if (!blob || blob.size === 0) return null;
-        if (!isAuthCurrent(owner, token)) return null;
+        if (!isAuthCurrent(owner, token) || (!opts?.fresh && inFlight.get(key) !== promise)) return null;
         const blobURL = URL.createObjectURL(blob);
         return putCache(owner, url, blobURL) ? blobURL : null;
       })
