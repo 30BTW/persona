@@ -58,6 +58,13 @@
   }
 
   function normalizeHost(host) {
+    if (host.startsWith("[") && host.endsWith("]") && !host.includes("*")) {
+      try {
+        return new URL(`http://${host}`).hostname || host;
+      } catch {
+        return host;
+      }
+    }
     if (!/[^\x00-\x7f]/.test(host)) return host;
     const dotted = host.replace(/[\u3002\uff0e\uff61]/g, ".");
     if (!dotted.includes("*")) {
@@ -145,21 +152,22 @@
     if (!host) return null;
     const normalizedHost = normalizeHost(host);
 
-    // Wildcards in the HOST must never cross a path separator: compiling them to ".*"
-    // let "*.example.com" match "https://evil.net/path/allowed.example.com" because the
-    // wildcard swallowed "/path/allowed". "[^/]*" still permits dots (multi-level
-    // subdomains such as "a.b.example.com") but cannot leave the host segment.
-    const hostHasWildcard = hostPort.includes("*");
-    let hostPattern = escapeRegExp(normalizedHost).replace(/\\\*/g, "[^/]*");
+    // Wildcards in the HOST must never cross a path separator or port delimiter:
+    // compiling them to ".*" let "*.example.com" match "https://evil.net/path/allowed.example.com"
+    // and "[^/]*" let "https://api.*:443/docs/*" swallow ":8443".
+    const isBracketedIpv6 = normalizedHost.startsWith("[") && normalizedHost.endsWith("]");
+    const hostHasWildcard = host.includes("*");
+    const hostWildcardClass = isBracketedIpv6 ? "[^/\\]]*" : "[^/:]*";
+    let hostPattern = escapeRegExp(normalizedHost).replace(/\\\*/g, hostWildcardClass);
     // A bare name without wildcards ("example.com") covers the host itself and every
     // subdomain ("www.example.com", "a.b.example.com") but not "evilexample.com":
     // the optional prefix must end in a dot.
-    if (sep === -1 && !hostHasWildcard) {
+    if (sep === -1 && !hostHasWildcard && !isBracketedIpv6) {
       hostPattern = `(?:[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.)?${hostPattern}`;
     }
 
     let originPattern;
-    if (!port) {
+    if (!port || port === ":*") {
       originPattern = `${schemeSource}://${hostPattern}(?::\\d+)?`;
     } else if (schemeSource === "https" && port === ":443") {
       originPattern = `https://${hostPattern}`;
@@ -170,7 +178,7 @@
     } else if (schemeSource === "https?" && port === ":80") {
       originPattern = `(?:http://${hostPattern}|https://${hostPattern}:80)`;
     } else {
-      originPattern = `${schemeSource}://${hostPattern}${escapeRegExp(port).replace(/\\\*/g, "[^/]*")}`;
+      originPattern = `${schemeSource}://${hostPattern}${escapeRegExp(port)}`;
     }
 
     let source = `^${originPattern}`;

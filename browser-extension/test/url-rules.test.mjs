@@ -221,3 +221,25 @@ test("url rule matcher ignores URL userinfo credentials when matching hosts", ()
   assert.equal(rules.isSelectionButtonAllowed("https://user@example.com/admin", { mode: "blacklist", rules: "example.com" }), false);
   assert.equal(rules.urlMatchesRule("https://example.com@evil.net/page", "example.com"), false);
 });
+
+test("url rule matcher handles :* wildcard ports, port-bounded host wildcards, and canonical IPv6 literals", () => {
+  // :* matches explicit non-default ports as well as implicit/explicit default ports.
+  assert.equal(rules.urlMatchesRule("https://example.com/docs/a", "example.com:*/docs/*"), true);
+  assert.equal(rules.urlMatchesRule("https://example.com:443/docs/a", "example.com:*/docs/*"), true);
+  assert.equal(rules.urlMatchesRule("https://example.com:8443/docs/a", "example.com:*/docs/*"), true);
+  assert.equal(rules.urlMatchesRule("http://example.com/docs/a", "http://example.com:*/docs/*"), true);
+  assert.equal(rules.urlMatchesRule("http://[::1]/docs/a", "[::1]:*/docs/*"), true);
+  assert.equal(rules.urlMatchesRule("https://sub.example.com/x", "example.com:*"), true);
+  assert.equal(rules.urlMatchesRule("https://evilexample.com/x", "example.com:*"), false);
+
+  // Trailing host wildcards must not swallow a non-default :port when an explicit default port is pinned.
+  assert.equal(rules.urlMatchesRule("https://api.example.com/docs/a", "https://api.*:443/docs/*"), true);
+  assert.equal(rules.urlMatchesRule("https://api.example.com:8443/docs/a", "https://api.*:443/docs/*"), false);
+  assert.equal(rules.urlMatchesRule("http://api.example.com:8080/docs/a", "http://api.*:80/docs/*"), false);
+
+  // Expanded IPv6 host rules canonicalize to match browser URL.origin form.
+  assert.equal(rules.urlMatchesRule("http://[::1]/docs/a", "[0:0:0:0:0:0:0:1]/docs/*"), true);
+  assert.equal(rules.urlMatchesRule("http://[2001:db8::1]:8080/a", "[2001:0db8::0001]:8080/a"), true);
+  assert.equal(rules.urlMatchesRule("http://[2001:db8::1]/docs/a", "[2001:db8::*]/docs/*"), true);
+  assert.equal(rules.urlMatchesRule("http://[2001:db8::1]:8080/docs/a", "http://[2001:db8::*]:80/docs/*"), false);
+});
