@@ -117,7 +117,8 @@ func (s *Spool) Load() []spoolEntry {
 }
 
 // loadLocked reads the entries and, for each, its line in the file: a rewrite keeps those bytes instead of encoding
-// every entry again.
+// every entry again. Scanning directly over the already-loaded buffer avoids bufio.Scanner's token-size cap so neither
+// an oversized corrupt line nor a near-cap entry grown by failed() can wedge Load/Add/remove/failed with ErrTooLong.
 func (s *Spool) loadLocked() (entries []spoolEntry, lines [][]byte, err error) {
 	b, err := os.ReadFile(s.path)
 	if err != nil {
@@ -126,25 +127,26 @@ func (s *Spool) loadLocked() (entries []spoolEntry, lines [][]byte, err error) {
 		}
 		return nil, nil, err
 	}
-	sc := bufio.NewScanner(bytes.NewReader(b))
-	sc.Buffer(make([]byte, 0, 64<<10), spoolBytesMost+1)
+	b = bytes.TrimPrefix(b, []byte{0xef, 0xbb, 0xbf})
 	badLines := 0
-	for sc.Scan() {
-		raw := sc.Bytes()
+	for len(b) > 0 {
+		var raw []byte
+		if i := bytes.IndexByte(b, '\n'); i >= 0 {
+			raw, b = b[:i], b[i+1:]
+		} else {
+			raw, b = b, nil
+		}
+		raw = bytes.TrimSuffix(raw, []byte{'\r'})
 		if len(bytes.TrimSpace(raw)) == 0 {
 			continue
 		}
 		var e spoolEntry
 		if err := json.Unmarshal(raw, &e); err == nil && e.ID != "" {
 			entries = append(entries, e)
-			lines = append(lines, bytes.Clone(raw)) // the scanner reuses its buffer
+			lines = append(lines, bytes.Clone(raw)) // detach from the full file buffer
 		} else {
 			badLines++
 		}
-	}
-	if err := sc.Err(); err != nil {
-		s.log("scanner error reading %s: %v", s.path, err)
-		return entries, lines, err
 	}
 	if badLines > 0 {
 		s.log("skipped %d bad line(s) in %s", badLines, s.path)
@@ -230,11 +232,13 @@ func (s *Spool) failed(id string) (drop bool, err error) {
 		return false, err
 	}
 	kept := lines[:0]
+	matched := false
 	for i, x := range entries {
 		if x.ID != id {
 			kept = append(kept, lines[i])
 			continue
 		}
+		matched = true
 		if x.Tries++; x.Tries >= SpoolTriesMost {
 			drop = true
 			continue
@@ -244,6 +248,9 @@ func (s *Spool) failed(id string) (drop bool, err error) {
 			return false, err
 		}
 		kept = append(kept, b)
+	}
+	if !matched {
+		return false, nil
 	}
 	return drop, s.writeLocked(kept)
 }
@@ -324,17 +331,24 @@ func (s *Spool) writeLocked(lines [][]byte) error {
 		_ = w.WriteByte('\n')
 	}
 	if err := w.Flush(); err != nil {
-		f.Close()
+		_ = f.Close()
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := f.Sync(); err != nil {
-		f.Close()
+		_ = f.Close()
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	if err := os.Rename(tmp, s.path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func (s *Spool) SetLogger(logf func(string, ...any)) { s.logf = logf }
