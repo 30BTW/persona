@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/modruntime"
 	"github.com/nwverse/persona/server/internal/assistant/reviews"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -34,23 +35,25 @@ const modulesKey = db.ModulesSettingKey
 // ModuleSwitch is the value of the modules settings row.
 type ModuleSwitch = settings.ModuleSwitch
 
-// ReadModuleSwitch reads the modules settings row: the ids of the modules switched off, built-in ones, client-only
-// ones (modapi.ClientModules) and those installed extensions may supply (modapi.ExtensionModules). The manager reads it
-// when it starts (main.go) and hands it to New, which reads
-// no database. The running manager can also apply hot choices when the row changes.
-func ReadModuleSwitch(ctx context.Context, st Store, logf func(format string, args ...any)) []string {
-	return readModuleSwitchFor(ctx, st, kernel.Builtin(), logf)
+// ReadStartupModules reads the modules settings row: the ids of the modules switched off, client-only and extensions'
+// ones too. The manager reads it when it starts (main.go), with its knowledge base's directory, and hands it to New.
+func ReadStartupModules(ctx context.Context, st Store, kbDir string, logf func(string, ...any)) []string {
+	return readModuleSwitchFor(ctx, st, kernel.Builtin(), kbDir, logf)
 }
 
-// readModuleSwitchFor is ReadModuleSwitch evaluated against an explicit module list (including any module whose
-// manifest declares "default": "off").
-func readModuleSwitchFor(ctx context.Context, st Store, mods []modapi.Module, logf func(format string, args ...any)) []string {
+// ReadModuleSwitch is ReadStartupModules without a knowledge base.
+func ReadModuleSwitch(ctx context.Context, st Store, logf func(string, ...any)) []string {
+	return ReadStartupModules(ctx, st, "", logf)
+}
+
+// readModuleSwitchFor is ReadStartupModules for an explicit module list, "default": "off" manifests included.
+func readModuleSwitchFor(ctx context.Context, st Store, mods []modapi.Module, kbDir string, logf func(format string, args ...any)) []string {
 	return settings.StartupSwitch(ctx, st, func(ctx context.Context) (bool, error) {
 		var profile Settings
 		_, err := st.Setting(ctx, settingsKey, &profile)
 		on, _ := profile.hasTaskWorkspaceSettings()
 		return on, err
-	}, logf).Off(mods)
+	}, modruntime.SavedData(st, kbDir), logf).Off(mods)
 }
 
 func (host settingsHost) ModuleSnapshot(ctx context.Context) settings.ModuleSnapshot {
@@ -96,18 +99,15 @@ func (s *Service) moduleKernel(ctx context.Context) *kernel.Kernel {
 	return s.moduleRuntime.For(ctx).Kernel()
 }
 
-// reservedCoreToolNames are names a module may not take, whether a conditional core tool is enabled now or later.
+// reservedCoreToolNames are names a module may not take, whether a conditional core tool is enabled now or later;
+// the original history tools are reserved before installation discovery.
 func reservedCoreToolNames() map[string]bool {
 	out := map[string]bool{}
-	for _, name := range slices.Concat(agentKnowledgeToolNames, toolfold.TaskKernelToolNames) {
+	for _, name := range slices.Concat(agentKnowledgeToolNames, toolfold.TaskKernelToolNames, knowledgeuihost.Tools(moduleswitch.Set{})) {
 		out[name] = true
 	}
 	for _, name := range slices.Concat(append(slices.Clone(toolNames), ownerActionPrepareTool, "todo_split", "todo_merge", "todo_external_run", "todo_evidence_add", "health_intake", "health_strength", "urgent_call", knowledge.FolderSearchTool, knowledge.FolderReadTool, spaceStateTool, externalSourcesReadTool, externalSourcesWriteTool, "kb_graph", "kb_relations", "direction_get",
 		"resource_acquire", "resource_get", "resource_renew", "resource_release", "resource_cancel", assistantwire.ResourceLaneTool, assistantwire.ResourceLaneControlTool, expandEventTool, channelroute.ReplyTool, "outbound_doc_prepare"), healthhost.DeviceToolNames()) {
-		out[name] = true
-	}
-	// Reserve the original history tools before installation discovery.
-	for _, name := range knowledgeuihost.Tools(moduleswitch.Set{}) {
 		out[name] = true
 	}
 	return out

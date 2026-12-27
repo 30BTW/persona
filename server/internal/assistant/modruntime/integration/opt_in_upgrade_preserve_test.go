@@ -1,9 +1,13 @@
 package integration_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -188,4 +192,58 @@ func TestOptInUpgradePreservesRecordingAndHealthLifecycle(t *testing.T) {
 			t.Fatalf("retained health tells mutated: err=%v rows=%+v", err, pending)
 		}
 	})
+}
+
+// healthRecordStore is a settings store whose database holds Health records, or fails to say.
+type healthRecordStore struct {
+	*platformtest.MemStore
+	has bool
+	err error
+}
+
+func (s healthRecordStore) HasHealthRecords(context.Context) (bool, error) { return s.has, s.err }
+
+// A hub first installed on v0.26.0 keeps Recording and Health when it was used, each on its own evidence: the
+// knowledge base's directory, which this start has not opened, and the database.
+func TestOptInUpgradeKeepsModulesTheOwnerUsed(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		recordings          bool
+		health              healthRecordStore
+		recording, healthOn bool
+	}{
+		{name: "both used", recordings: true, health: healthRecordStore{has: true}, recording: true, healthOn: true},
+		{name: "recording used", recordings: true, recording: true},
+		{name: "health used", health: healthRecordStore{has: true}, healthOn: true},
+		{name: "neither used"},
+		{name: "health unreadable", health: healthRecordStore{err: errors.New("read failed")}, healthOn: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			st, kbDir := tc.health, filepath.Join(t.TempDir(), "data")
+			st.MemStore = &platformtest.MemStore{}
+			for key, value := range map[string]any{
+				"modules.tasks_kernel_seeded": true, db.BuiltinPriorManagerKey: false, "extension_sandbox": map[string]any{"seeded": true},
+			} {
+				if err := st.PutSetting(ctx, key, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.recordings {
+				if err := os.MkdirAll(filepath.Join(kbDir, "recordings", "11111111-2222-4333-8444-555555555555"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			off := assistant.ReadStartupModules(ctx, st, kbDir, t.Logf)
+			if slices.Contains(off, "recording") == tc.recording || slices.Contains(off, "health") == tc.healthOn {
+				t.Fatalf("modules off = %v, want recording on %v, health on %v", off, tc.recording, tc.healthOn)
+			}
+			if _, err := os.Stat(kbDir); tc.recordings != (err == nil) {
+				t.Fatalf("the check changed the knowledge base directory: %v", err)
+			}
+			if found, err := st.Setting(ctx, "modules.opt_in_migrations", &[]string{}); err != nil || found != (tc.health.err == nil) {
+				t.Fatalf("settled = %v (error %v), want %v", found, err, tc.health.err == nil)
+			}
+		})
+	}
 }

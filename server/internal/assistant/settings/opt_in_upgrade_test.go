@@ -17,7 +17,7 @@ func TestOptInUpgradeFreshInstallStaysDefaultOff(t *testing.T) {
 	ctx := t.Context()
 	memory := &platformtest.MemStore{}
 
-	got := SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, t.Logf)
+	got := SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, nothingSaved, t.Logf)
 	assertSeedModules(t, got)
 	if found, err := memory.Setting(ctx, db.ModulesSettingKey, &db.ModuleSwitch{}); err != nil || found {
 		t.Fatalf("fresh install persisted modules switch: found=%v err=%v", found, err)
@@ -32,7 +32,7 @@ func TestOptInUpgradeFreshInstallStaysDefaultOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	putsBefore := memory.Puts()
-	got = SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, t.Logf)
+	got = SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, nothingSaved, t.Logf)
 	assertSeedModules(t, got)
 	if memory.Puts() != putsBefore {
 		t.Fatalf("restarted fresh install performed %d writes, want 0", memory.Puts()-putsBefore)
@@ -43,7 +43,7 @@ func TestOptInUpgradeFreshInstallStaysDefaultOff(t *testing.T) {
 	if err := frozenFresh.PutSetting(ctx, db.BuiltinPriorManagerKey, false); err != nil {
 		t.Fatal(err)
 	}
-	got = SeedModuleSwitch(ctx, frozenFresh, db.ModuleSwitch{}, true, false, t.Logf)
+	got = SeedModuleSwitch(ctx, frozenFresh, db.ModuleSwitch{}, true, false, nothingSaved, t.Logf)
 	assertSeedModules(t, got)
 	assertOptInMigrationsSettled(t, frozenFresh, modapi.OptInUpgradePreserveModules())
 }
@@ -66,7 +66,7 @@ func TestOptInUpgradePostOptInFreshInstallStaysDefaultOff(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		got := SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, t.Logf)
+		got := SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got)
 		if found, err := memory.Setting(ctx, db.ModulesSettingKey, &db.ModuleSwitch{}); err != nil || found {
 			t.Fatalf("post-opt-in fresh install wrote modules row: found=%v err=%v", found, err)
@@ -89,7 +89,7 @@ func TestOptInUpgradePostOptInFreshInstallStaysDefaultOff(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		got := SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, t.Logf)
+		got := SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got)
 		if found, err := memory.Setting(ctx, db.ModulesSettingKey, &db.ModuleSwitch{}); err != nil || found {
 			t.Fatalf("core-only to full switch wrote modules row: found=%v err=%v", found, err)
@@ -106,7 +106,7 @@ func TestOptInUpgradePostOptInFreshInstallStaysDefaultOff(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		got := SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, t.Logf)
+		got := SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got)
 		if found, err := memory.Setting(ctx, db.ModulesSettingKey, &db.ModuleSwitch{}); err != nil || found {
 			t.Fatalf("interrupted fresh install wrote modules row: found=%v err=%v", found, err)
@@ -114,11 +114,10 @@ func TestOptInUpgradePostOptInFreshInstallStaysDefaultOff(t *testing.T) {
 		assertOptInMigrationsSettled(t, memory, modapi.OptInUpgradePreserveModules())
 	})
 
-	t.Run("frozen false window stays fail-closed in settings layer while future settled transitions remain unambiguous", func(t *testing.T) {
-		// Documented settings-layer boundary: a #31865-#38778 fresh install and a post-#38778 fresh
-		// install have identical settings rows (builtin_prior_manager=false, tasks_kernel_seeded=true,
-		// extension_sandbox.seeded=true, no opt_in_migrations). The settings layer stays fail-closed
-		// so post-#38778 fresh installs are never misclassified, and once opt_in_migrations is settled
+	t.Run("frozen false without saved data stays off while future settled transitions remain unambiguous", func(t *testing.T) {
+		// A v0.19.0-v0.26.0 fresh install and a v0.27.0 one have identical settings rows
+		// (builtin_prior_manager=false, tasks_kernel_seeded=true, extension_sandbox.seeded=true, no
+		// opt_in_migrations). Without saved data both stay off, and once opt_in_migrations is settled
 		// here, any future default-on -> opt-in transition is unambiguously preserved on upgrade.
 		memory := &platformtest.MemStore{}
 		if err := memory.PutSetting(ctx, tasksKernelSeededKey, true); err != nil {
@@ -131,14 +130,14 @@ func TestOptInUpgradePostOptInFreshInstallStaysDefaultOff(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		got := SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, t.Logf)
+		got := SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got)
 		assertOptInMigrationsSettled(t, memory, modapi.OptInUpgradePreserveModules())
 
 		// Future release adds another opt-in transition: because opt_in_migrations is now settled,
 		// this deployment is unambiguously recognized as existing for the new transition only.
 		futureList := []string{"future-builtin", "health", "recording"}
-		got = seedModuleSwitch(ctx, memory, got, true, false, futureList, t.Logf)
+		got = seedModuleSwitch(ctx, memory, got, true, false, futureList, nothingSaved, t.Logf)
 		assertSeedModules(t, got, "future-builtin")
 		assertOptInMigrationsSettled(t, memory, futureList)
 	})
@@ -189,7 +188,7 @@ func TestOptInUpgradeExistingDeploymentPreservesEnabled(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			got := SeedModuleSwitch(ctx, memory, initial, true, false, t.Logf)
+			got := SeedModuleSwitch(ctx, memory, initial, true, false, nothingSaved, t.Logf)
 			assertSeedModules(t, got, "health", "recording")
 			if !slices.Equal(got.Disabled, []string{"lark"}) {
 				t.Fatalf("disabled modules = %v, want [lark]", got.Disabled)
@@ -204,7 +203,7 @@ func TestOptInUpgradeExistingDeploymentPreservesEnabled(t *testing.T) {
 
 			// Subsequent restart is strictly idempotent with zero writes.
 			putsBefore := memory.Puts()
-			got = SeedModuleSwitch(ctx, memory, persisted, true, false, t.Logf)
+			got = SeedModuleSwitch(ctx, memory, persisted, true, false, nothingSaved, t.Logf)
 			assertSeedModules(t, got, "health", "recording")
 			if memory.Puts() != putsBefore {
 				t.Fatalf("idempotent restart wrote %d settings, want 0", memory.Puts()-putsBefore)
@@ -212,10 +211,10 @@ func TestOptInUpgradeExistingDeploymentPreservesEnabled(t *testing.T) {
 
 			// Owner later disables recording (both by adding to disabled and by clearing enabled); never re-enabled.
 			disabledRec := db.ModuleSwitch{Disabled: []string{"lark", "recording"}, Enabled: []string{"health"}}
-			got = SeedModuleSwitch(ctx, memory, disabledRec, true, false, t.Logf)
+			got = SeedModuleSwitch(ctx, memory, disabledRec, true, false, nothingSaved, t.Logf)
 			assertSeedModules(t, got, "health")
 			clearedBoth := db.ModuleSwitch{Disabled: []string{"lark"}}
-			got = SeedModuleSwitch(ctx, memory, clearedBoth, true, false, t.Logf)
+			got = SeedModuleSwitch(ctx, memory, clearedBoth, true, false, nothingSaved, t.Logf)
 			assertSeedModules(t, got)
 		})
 	}
@@ -233,7 +232,7 @@ func TestOptInUpgradeRespectsExplicitChoices(t *testing.T) {
 		if err := memory.PutSetting(ctx, db.ModulesSettingKey, initial); err != nil {
 			t.Fatal(err)
 		}
-		got := SeedModuleSwitch(ctx, memory, initial, true, false, t.Logf)
+		got := SeedModuleSwitch(ctx, memory, initial, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got, "health")
 		if !slices.Equal(got.Disabled, []string{"recording"}) {
 			t.Fatalf("disabled = %v, want [recording]", got.Disabled)
@@ -254,7 +253,7 @@ func TestOptInUpgradeRespectsExplicitChoices(t *testing.T) {
 			t.Fatal(err)
 		}
 		putsBefore := memory.Puts()
-		got := SeedModuleSwitch(ctx, memory, initial, true, false, t.Logf)
+		got := SeedModuleSwitch(ctx, memory, initial, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got)
 		if !slices.Equal(got.Disabled, []string{"health", "recording"}) {
 			t.Fatalf("disabled = %v, want [health recording]", got.Disabled)
@@ -271,7 +270,7 @@ func TestOptInUpgradeRespectsExplicitChoices(t *testing.T) {
 			t.Fatal(err)
 		}
 		initial := db.ModuleSwitch{Enabled: []string{"health"}}
-		got := SeedModuleSwitch(ctx, memory, initial, true, false, t.Logf)
+		got := SeedModuleSwitch(ctx, memory, initial, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got, "health", "recording")
 	})
 }
@@ -291,7 +290,7 @@ func TestOptInUpgradeGeneralizesToFutureTransitions(t *testing.T) {
 			t.Fatal(err)
 		}
 		initial := db.ModuleSwitch{Disabled: []string{"recording"}}
-		got := seedModuleSwitch(ctx, memory, initial, true, false, futureList, t.Logf)
+		got := seedModuleSwitch(ctx, memory, initial, true, false, futureList, nothingSaved, t.Logf)
 		assertSeedModules(t, got, "future-builtin")
 		if !slices.Equal(got.Disabled, []string{"recording"}) {
 			t.Fatalf("disabled = %v, want [recording]", got.Disabled)
@@ -300,7 +299,7 @@ func TestOptInUpgradeGeneralizesToFutureTransitions(t *testing.T) {
 
 		// Restart is idempotent.
 		putsBefore := memory.Puts()
-		got = seedModuleSwitch(ctx, memory, got, true, false, futureList, t.Logf)
+		got = seedModuleSwitch(ctx, memory, got, true, false, futureList, nothingSaved, t.Logf)
 		assertSeedModules(t, got, "future-builtin")
 		if memory.Puts() != putsBefore {
 			t.Fatalf("restart wrote %d settings, want 0", memory.Puts()-putsBefore)
@@ -313,14 +312,14 @@ func TestOptInUpgradeGeneralizesToFutureTransitions(t *testing.T) {
 			t.Fatal(err)
 		}
 		initial := db.ModuleSwitch{Disabled: []string{"future-builtin"}}
-		got := seedModuleSwitch(ctx, memory, initial, true, false, futureList, t.Logf)
+		got := seedModuleSwitch(ctx, memory, initial, true, false, futureList, nothingSaved, t.Logf)
 		assertSeedModules(t, got)
 		assertOptInMigrationsSettled(t, memory, futureList)
 	})
 
 	t.Run("fresh install on future release keeps all opt-in transitions off", func(t *testing.T) {
 		memory := &platformtest.MemStore{}
-		got := seedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, futureList, t.Logf)
+		got := seedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, futureList, nothingSaved, t.Logf)
 		assertSeedModules(t, got)
 		if found, err := memory.Setting(ctx, db.ModulesSettingKey, &db.ModuleSwitch{}); err != nil || found {
 			t.Fatalf("fresh install persisted modules switch: found=%v err=%v", found, err)
@@ -336,7 +335,7 @@ func TestOptInUpgradeHandlesReadAndWriteFailures(t *testing.T) {
 		memory := &platformtest.MemStore{}
 		memory.FailKey(optInMigrationsKey, errors.New("read failed"))
 		initial := db.ModuleSwitch{Disabled: []string{"recording"}}
-		got := SeedModuleSwitch(ctx, memory, initial, true, false, t.Logf)
+		got := SeedModuleSwitch(ctx, memory, initial, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got, "health")
 		if memory.Puts() != 0 {
 			t.Fatalf("read failure wrote %d settings, want 0", memory.Puts())
@@ -344,7 +343,7 @@ func TestOptInUpgradeHandlesReadAndWriteFailures(t *testing.T) {
 		assertTaskModuleSeeded(t, memory, false)
 
 		memory.FailKey(optInMigrationsKey, nil)
-		got = SeedModuleSwitch(ctx, memory, initial, true, false, t.Logf)
+		got = SeedModuleSwitch(ctx, memory, initial, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got)
 		assertOptInMigrationsSettled(t, memory, []string{"health", "recording"})
 	})
@@ -352,7 +351,7 @@ func TestOptInUpgradeHandlesReadAndWriteFailures(t *testing.T) {
 	t.Run("read failure on prior-manager marker skips persistence so next boot retries cleanly", func(t *testing.T) {
 		memory := &platformtest.MemStore{}
 		memory.FailKey(db.BuiltinPriorManagerKey, errors.New("prior manager read failed"))
-		got := SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, t.Logf)
+		got := SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got, "health", "recording")
 		if memory.Puts() != 0 {
 			t.Fatalf("prior-manager read failure wrote %d settings, want 0", memory.Puts())
@@ -360,7 +359,7 @@ func TestOptInUpgradeHandlesReadAndWriteFailures(t *testing.T) {
 		assertTaskModuleSeeded(t, memory, false)
 
 		memory.FailKey(db.BuiltinPriorManagerKey, nil)
-		got = SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, t.Logf)
+		got = SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got)
 		assertOptInMigrationsSettled(t, memory, []string{"health", "recording"})
 		assertTaskModuleSeeded(t, memory, true)
@@ -369,7 +368,7 @@ func TestOptInUpgradeHandlesReadAndWriteFailures(t *testing.T) {
 	t.Run("read failure on sandbox evidence skips persistence so next boot retries cleanly", func(t *testing.T) {
 		memory := &platformtest.MemStore{}
 		memory.FailKey(extensionSandboxKey, errors.New("sandbox read failed"))
-		got := SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, t.Logf)
+		got := SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got, "health", "recording")
 		if memory.Puts() != 0 {
 			t.Fatalf("evidence read failure wrote %d settings, want 0", memory.Puts())
@@ -377,7 +376,7 @@ func TestOptInUpgradeHandlesReadAndWriteFailures(t *testing.T) {
 		assertTaskModuleSeeded(t, memory, false)
 
 		memory.FailKey(extensionSandboxKey, nil)
-		got = SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, t.Logf)
+		got = SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got)
 		assertOptInMigrationsSettled(t, memory, []string{"health", "recording"})
 		assertTaskModuleSeeded(t, memory, true)
@@ -389,14 +388,14 @@ func TestOptInUpgradeHandlesReadAndWriteFailures(t *testing.T) {
 			t.Fatal(err)
 		}
 		memory.FailPuts(errors.New("write failed"))
-		got := SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, t.Logf)
+		got := SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got, "health", "recording")
 		if found, err := memory.Setting(ctx, optInMigrationsKey, &[]string{}); err != nil || found {
 			t.Fatalf("failed write persisted marker: found=%v err=%v", found, err)
 		}
 
 		memory.FailPuts(nil)
-		got = SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, t.Logf)
+		got = SeedModuleSwitch(ctx, memory, db.ModuleSwitch{}, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got, "health", "recording")
 		assertOptInMigrationsSettled(t, memory, []string{"health", "recording"})
 	})
@@ -462,7 +461,7 @@ func TestOptInUpgradeSequentialFallbackPartialWriteCrashRecovery(t *testing.T) {
 
 		// Crash right before the 2nd sequential write (opt_in_migrations), after modules is written.
 		narrow := &narrowSeedStore{backing: backing, failAtPut: 2}
-		got := SeedModuleSwitch(ctx, narrow, initial, true, false, t.Logf)
+		got := SeedModuleSwitch(ctx, narrow, initial, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got, "health")
 		if !slices.Equal(narrow.putKeys, []string{db.ModulesSettingKey, optInMigrationsKey}) {
 			t.Fatalf("boot 1 writes = %v, want [%s %s]", narrow.putKeys, db.ModulesSettingKey, optInMigrationsKey)
@@ -480,7 +479,7 @@ func TestOptInUpgradeSequentialFallbackPartialWriteCrashRecovery(t *testing.T) {
 		// Restart with writes restored: health stays enabled, recording stays disabled, both markers commit.
 		narrow.failAtPut = 0
 		narrow.putKeys = nil
-		got = SeedModuleSwitch(ctx, narrow, readSwitch(t, backing), true, false, t.Logf)
+		got = SeedModuleSwitch(ctx, narrow, readSwitch(t, backing), true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got, "health")
 		if !slices.Equal(got.Disabled, []string{"recording"}) {
 			t.Fatalf("disabled after restart = %v, want [recording]", got.Disabled)
@@ -490,7 +489,7 @@ func TestOptInUpgradeSequentialFallbackPartialWriteCrashRecovery(t *testing.T) {
 
 		// Subsequent restart is strictly idempotent (zero writes).
 		narrow.putKeys = nil
-		got = SeedModuleSwitch(ctx, narrow, readSwitch(t, backing), true, false, t.Logf)
+		got = SeedModuleSwitch(ctx, narrow, readSwitch(t, backing), true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got, "health")
 		if len(narrow.putKeys) != 0 {
 			t.Fatalf("idempotent restart wrote %v, want none", narrow.putKeys)
@@ -509,7 +508,7 @@ func TestOptInUpgradeSequentialFallbackPartialWriteCrashRecovery(t *testing.T) {
 
 		// Crash right before the 3rd sequential write (tasks_kernel_seeded), after modules and opt_in_migrations commit.
 		narrow := &narrowSeedStore{backing: backing, failAtPut: 3}
-		got := SeedModuleSwitch(ctx, narrow, initial, true, false, t.Logf)
+		got := SeedModuleSwitch(ctx, narrow, initial, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got, "health")
 		if !slices.Equal(narrow.putKeys, []string{db.ModulesSettingKey, optInMigrationsKey, tasksKernelSeededKey}) {
 			t.Fatalf("boot 1 writes = %v, want [%s %s %s]", narrow.putKeys, db.ModulesSettingKey, optInMigrationsKey, tasksKernelSeededKey)
@@ -520,7 +519,7 @@ func TestOptInUpgradeSequentialFallbackPartialWriteCrashRecovery(t *testing.T) {
 		// Restart with writes restored: health stays enabled, recording stays disabled, tasks_kernel_seeded commits.
 		narrow.failAtPut = 0
 		narrow.putKeys = nil
-		got = SeedModuleSwitch(ctx, narrow, readSwitch(t, backing), true, false, t.Logf)
+		got = SeedModuleSwitch(ctx, narrow, readSwitch(t, backing), true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got, "health")
 		if !slices.Equal(got.Disabled, []string{"recording"}) {
 			t.Fatalf("disabled after restart = %v, want [recording]", got.Disabled)
@@ -532,7 +531,7 @@ func TestOptInUpgradeSequentialFallbackPartialWriteCrashRecovery(t *testing.T) {
 
 		// If the owner explicitly disables health later, neither recording nor health is re-enabled.
 		disabledAll := db.ModuleSwitch{Disabled: []string{"health", "recording"}}
-		got = SeedModuleSwitch(ctx, narrow, disabledAll, true, false, t.Logf)
+		got = SeedModuleSwitch(ctx, narrow, disabledAll, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got)
 	})
 
@@ -540,7 +539,7 @@ func TestOptInUpgradeSequentialFallbackPartialWriteCrashRecovery(t *testing.T) {
 		backing := &platformtest.MemStore{}
 		// Default fresh install performs 2 sequential writes: opt_in_migrations, then tasks_kernel_seeded.
 		narrow := &narrowSeedStore{backing: backing, failAtPut: 2}
-		got := SeedModuleSwitch(ctx, narrow, db.ModuleSwitch{}, true, false, t.Logf)
+		got := SeedModuleSwitch(ctx, narrow, db.ModuleSwitch{}, true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got)
 		if !slices.Equal(narrow.putKeys, []string{optInMigrationsKey, tasksKernelSeededKey}) {
 			t.Fatalf("boot 1 writes = %v, want [%s %s]", narrow.putKeys, optInMigrationsKey, tasksKernelSeededKey)
@@ -560,7 +559,7 @@ func TestOptInUpgradeSequentialFallbackPartialWriteCrashRecovery(t *testing.T) {
 		}
 		narrow.failAtPut = 0
 		narrow.putKeys = nil
-		got = SeedModuleSwitch(ctx, narrow, readSwitch(t, backing), true, false, t.Logf)
+		got = SeedModuleSwitch(ctx, narrow, readSwitch(t, backing), true, false, nothingSaved, t.Logf)
 		assertSeedModules(t, got)
 		if found, err := backing.Setting(ctx, db.ModulesSettingKey, &db.ModuleSwitch{}); err != nil || found {
 			t.Fatalf("fresh install restart wrote modules row: found=%v err=%v", found, err)
@@ -583,7 +582,7 @@ func TestOptInUpgradeSequentialFallbackPartialWriteCrashRecovery(t *testing.T) {
 			// modules.enabled populated without opt_in_migrations when extmgr subsequently freezes
 			// BuiltinPriorManagerKey and seeds extension_sandbox.
 			narrow := &narrowSeedStore{backing: backing, failAtPut: tc.failAt}
-			got := SeedModuleSwitch(ctx, narrow, db.ModuleSwitch{}, true, true, t.Logf)
+			got := SeedModuleSwitch(ctx, narrow, db.ModuleSwitch{}, true, true, nothingSaved, t.Logf)
 			assertSeedModules(t, got, taskWorkspaceModule)
 			if !slices.Equal(narrow.putKeys, tc.wantWrite) {
 				t.Fatalf("failAt=%d boot 1 writes = %v, want %v", tc.failAt, narrow.putKeys, tc.wantWrite)
@@ -606,7 +605,7 @@ func TestOptInUpgradeSequentialFallbackPartialWriteCrashRecovery(t *testing.T) {
 
 			narrow.failAtPut = 0
 			narrow.putKeys = nil
-			got = SeedModuleSwitch(ctx, narrow, readSwitch(t, backing), true, true, t.Logf)
+			got = SeedModuleSwitch(ctx, narrow, readSwitch(t, backing), true, true, nothingSaved, t.Logf)
 			assertSeedModules(t, got, taskWorkspaceModule)
 			assertOptInMigrationsSettled(t, backing, []string{"health", "recording"})
 			assertTaskModuleSeeded(t, backing, true)
@@ -625,7 +624,7 @@ func assertOptInMigrationsSettled(t *testing.T, st moduleSeedStore, want []strin
 
 // TestOptInUpgradeSeedGateInvariantsRapid checks the single-step optInUpgradeSeed gate against an
 // independent oracle across generated combinations of transition lists, persisted settlement state,
-// prior-manager markers, explicit enabled/disabled choices, and read errors.
+// prior-manager markers, explicit enabled/disabled choices, saved module data, and read errors.
 func TestOptInUpgradeSeedGateInvariantsRapid(t *testing.T) {
 	universe := []string{"alpha", "beta", "gamma", "health", "recording"}
 	withEmpty := append(slices.Clone(universe), "")
@@ -692,7 +691,11 @@ func TestOptInUpgradeSeedGateInvariantsRapid(t *testing.T) {
 			st.FailKey(failKey, errors.New("injected read failure"))
 		}
 
-		got := optInUpgradeSeed(ctx, st, sw, transitions)
+		data := &savedData{
+			used:       rapid.SliceOfDistinct(rapid.SampledFrom(universe), rapid.ID).Draw(rt, "used"),
+			unreadable: rapid.SliceOfNDistinct(rapid.SampledFrom(universe), 0, 2, rapid.ID).Draw(rt, "unreadable"),
+		}
+		got := optInUpgradeSeed(ctx, st, sw, transitions, data.has)
 
 		// Independent oracle for canonicalized transition IDs.
 		normTrans := canonicalSortedIDs(transitions)
@@ -738,6 +741,15 @@ func TestOptInUpgradeSeedGateInvariantsRapid(t *testing.T) {
 		}
 
 		hasSettledPrior := settledMode == 2 && len(normSettled) > 0
+		// Saved data decides only for a frozen false, and only for modules without an explicit choice.
+		askData := !hasSettledPrior && failKey != db.BuiltinPriorManagerKey && priorMode == 1
+		var wantAsked []string
+		if askData {
+			wantAsked = expectedUnselected(pending)
+		}
+		if !slices.Equal(data.asked, wantAsked) {
+			rt.Fatalf("asked for saved data of %v, want %v", data.asked, wantAsked)
+		}
 		var wantErr bool
 		var wantPrior bool
 		switch {
@@ -766,12 +778,26 @@ func TestOptInUpgradeSeedGateInvariantsRapid(t *testing.T) {
 			return
 		}
 
-		if got.err != nil {
-			rt.Fatalf("unexpected error: %v", got.err)
-		}
 		var wantAdd []string
 		if wantPrior {
 			wantAdd = expectedUnselected(pending)
+		}
+		wantUnreadable := false
+		for _, id := range wantAsked {
+			unreadable := slices.Contains(data.unreadable, id)
+			wantUnreadable = wantUnreadable || unreadable
+			if unreadable || slices.Contains(data.used, id) {
+				wantAdd = append(wantAdd, id)
+			}
+		}
+		if wantUnreadable {
+			if got.err == nil || got.settled != nil || !slices.Equal(got.add, wantAdd) {
+				rt.Fatalf("unreadable saved data returned %+v, want an error, nil settled and add=%v", got, wantAdd)
+			}
+			return
+		}
+		if got.err != nil {
+			rt.Fatalf("unexpected error: %v", got.err)
 		}
 		if !slices.Equal(got.add, wantAdd) {
 			rt.Fatalf("add=%v, want %v (prior=%v settled=%v pending=%v sw=%+v)", got.add, wantAdd, wantPrior, normSettled, pending, sw)
@@ -793,8 +819,8 @@ func TestOptInUpgradeSeedGateInvariantsRapid(t *testing.T) {
 		if !slices.Equal(got.settled, canonicalSortedIDs(got.settled)) {
 			rt.Fatalf("settled=%v is not strictly sorted and unique", got.settled)
 		}
-		if priorMode == 1 && !hasSettledPrior && len(got.add) != 0 {
-			rt.Fatalf("frozen builtin_prior_manager=false added %v (sandbox=%d tasksSeeded=%v)", got.add, sandboxMode, tasksSeeded)
+		if priorMode == 1 && !hasSettledPrior && len(data.used) == 0 && len(got.add) != 0 {
+			rt.Fatalf("frozen builtin_prior_manager=false without saved data added %v (sandbox=%d tasksSeeded=%v)", got.add, sandboxMode, tasksSeeded)
 		}
 		if priorMode == 0 && sandboxMode != 2 && !hasSettledPrior && len(got.add) != 0 {
 			rt.Fatalf("fresh store without sandbox evidence added %v (tasksSeeded=%v)", got.add, tasksSeeded)
@@ -813,6 +839,7 @@ func TestOptInUpgradeLifecycleSequenceRapid(t *testing.T) {
 		backing := &platformtest.MemStore{}
 		useNarrow := rapid.Bool().Draw(rt, "useNarrowStore")
 		workspaceConfigured := rapid.Bool().Draw(rt, "workspaceConfigured")
+		data := &savedData{used: rapid.SliceOfDistinct(rapid.SampledFrom(universe), rapid.ID).Draw(rt, "used")}
 
 		// 0: fresh empty, 1: post-opt-in fresh (frozen false + seeded sandbox), 2: interrupted fresh
 		// (tasks_kernel_seeded only), 3: existing builtin_prior_manager=true, 4: pre-freeze sandbox.
@@ -912,6 +939,15 @@ func TestOptInUpgradeLifecycleSequenceRapid(t *testing.T) {
 			return sandbox.Seeded
 		}
 
+		frozenFalse := func() bool {
+			var prior bool
+			found, err := backing.Setting(ctx, db.BuiltinPriorManagerKey, &prior)
+			if err != nil {
+				rt.Fatal(err)
+			}
+			return found && !prior
+		}
+
 		// Track owner actions to assert fresh-install safety and post-settlement disable permanence.
 		ownerMutatedBeforeSettle := false
 		ownerEnabled := map[string]bool{}
@@ -926,7 +962,7 @@ func TestOptInUpgradeLifecycleSequenceRapid(t *testing.T) {
 				failWrite := rapid.IntRange(0, 4).Draw(rt, "failWrite")
 				swBefore := readSwitch()
 				settledBefore := readSettled()
-				priorBefore := storeHasPriorEvidence()
+				priorBefore, frozenFalseBefore := storeHasPriorEvidence(), frozenFalse()
 
 				var st moduleSeedStore = backing
 				if useNarrow {
@@ -935,7 +971,7 @@ func TestOptInUpgradeLifecycleSequenceRapid(t *testing.T) {
 					backing.FailPuts(errors.New("injected batch write failure"))
 				}
 
-				got := seedModuleSwitch(ctx, st, swBefore, profileReadable, workspaceConfigured, activeTransitions, nil)
+				got := seedModuleSwitch(ctx, st, swBefore, profileReadable, workspaceConfigured, activeTransitions, data.has, nil)
 				backing.FailPuts(nil)
 
 				swAfter := readSwitch()
@@ -961,11 +997,11 @@ func TestOptInUpgradeLifecycleSequenceRapid(t *testing.T) {
 					}
 				}
 
-				// Invariant 3: An untouched fresh install never auto-enables its initial transitions
-				// across partial writes, sandbox freezes, or restarts.
+				// Invariant 3: An untouched fresh install never auto-enables initial transitions without
+				// saved data across partial writes, sandbox freezes, or restarts.
 				if isFreshOrigin && !ownerMutatedBeforeSettle {
 					for _, id := range initialTransitions {
-						if ownerEnabled[id] {
+						if ownerEnabled[id] || slices.Contains(data.used, id) {
 							continue
 						}
 						if slices.Contains(got.Enabled, id) || slices.Contains(swAfter.Enabled, id) {
@@ -986,7 +1022,8 @@ func TestOptInUpgradeLifecycleSequenceRapid(t *testing.T) {
 					}
 				}
 
-				// Invariant 5: Clean boot settles all active transitions and preserves unsettled transitions iff priorBefore.
+				// Invariant 5: Clean boot settles all active transitions and preserves unsettled transitions iff priorBefore,
+				// or the store froze false and the module holds saved data.
 				if failWrite == 0 {
 					for _, id := range activeTransitions {
 						if !slices.Contains(settledAfter, id) {
@@ -995,7 +1032,7 @@ func TestOptInUpgradeLifecycleSequenceRapid(t *testing.T) {
 						wasPending := !slices.Contains(settledBefore, id)
 						hadChoice := hasModuleChoice(swBefore, id)
 						if wasPending && !hadChoice {
-							if priorBefore {
+							if priorBefore || frozenFalseBefore && slices.Contains(data.used, id) {
 								if !slices.Contains(got.Enabled, id) || !slices.Contains(swAfter.Enabled, id) {
 									rt.Fatalf("step %d: existing deployment failed to preserve %q (got=%+v persisted=%+v)", step, id, got, swAfter)
 								}
@@ -1099,9 +1136,9 @@ func TestOptInUpgradeLifecycleSequenceRapid(t *testing.T) {
 				if useNarrow {
 					st = &narrowSeedStore{backing: backing}
 				}
-				first := seedModuleSwitch(ctx, st, readSwitch(), true, workspaceConfigured, activeTransitions, nil)
+				first := seedModuleSwitch(ctx, st, readSwitch(), true, workspaceConfigured, activeTransitions, data.has, nil)
 				putsBefore := backing.Puts()
-				second := seedModuleSwitch(ctx, st, readSwitch(), true, workspaceConfigured, activeTransitions, nil)
+				second := seedModuleSwitch(ctx, st, readSwitch(), true, workspaceConfigured, activeTransitions, data.has, nil)
 				if backing.Puts() != putsBefore {
 					rt.Fatalf("step %d: idempotent restart performed %d writes, want 0", step, backing.Puts()-putsBefore)
 				}
@@ -1133,7 +1170,7 @@ func TestOptInUpgradeRecordedCounterexamples(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		res := optInUpgradeSeed(ctx, st, db.ModuleSwitch{}, []string{"health", "recording"})
+		res := optInUpgradeSeed(ctx, st, db.ModuleSwitch{}, []string{"health", "recording"}, nothingSaved)
 		if res.err != nil || len(res.add) != 0 || !slices.Equal(res.settled, []string{"health", "recording"}) {
 			t.Fatalf("got %+v, want err=nil add=[] settled=[health recording]", res)
 		}
@@ -1146,7 +1183,7 @@ func TestOptInUpgradeRecordedCounterexamples(t *testing.T) {
 		// to freeze true and restart to enable health and recording.
 		backing := &platformtest.MemStore{}
 		narrow := &narrowSeedStore{backing: backing, failAtPut: 2}
-		got := seedModuleSwitch(ctx, narrow, db.ModuleSwitch{}, true, true, []string{"health", "recording"}, t.Logf)
+		got := seedModuleSwitch(ctx, narrow, db.ModuleSwitch{}, true, true, []string{"health", "recording"}, nothingSaved, t.Logf)
 		assertSeedModules(t, got, taskWorkspaceModule)
 
 		// Simulate FreezeBuiltinPriorManager + extension_sandbox seed before restart.
@@ -1163,7 +1200,7 @@ func TestOptInUpgradeRecordedCounterexamples(t *testing.T) {
 		}
 
 		narrow.failAtPut = 0
-		got = seedModuleSwitch(ctx, narrow, persisted, true, true, []string{"health", "recording"}, t.Logf)
+		got = seedModuleSwitch(ctx, narrow, persisted, true, true, []string{"health", "recording"}, nothingSaved, t.Logf)
 		assertSeedModules(t, got, taskWorkspaceModule)
 		assertOptInMigrationsSettled(t, backing, []string{"health", "recording"})
 	})
@@ -1176,7 +1213,7 @@ func TestOptInUpgradeRecordedCounterexamples(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		res := optInUpgradeSeed(ctx, st, db.ModuleSwitch{}, []string{"health", "recording"})
+		res := optInUpgradeSeed(ctx, st, db.ModuleSwitch{}, []string{"health", "recording"}, nothingSaved)
 		if res.err != nil || len(res.add) != 0 || !slices.Equal(res.settled, []string{"health", "recording"}) {
 			t.Fatalf("got %+v, want err=nil add=[] settled=[health recording]", res)
 		}

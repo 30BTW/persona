@@ -58,7 +58,7 @@ func TestModuleSwitchHTTP(t *testing.T) {
 	st := &memStore{}
 	newService := func() *Service {
 		return New(Options{ID: manager, Hub: newFakeHub(), Store: func() Store { return st }, Logf: testLogf(t),
-			Modules: mods, ModulesOff: readModuleSwitchFor(t.Context(), st, mods, t.Logf)})
+			Modules: mods, ModulesOff: readModuleSwitchFor(t.Context(), st, mods, "", t.Logf)})
 	}
 	s := newService()
 	request := func(method, path, selector, role, body string) *httptest.ResponseRecorder {

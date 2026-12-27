@@ -74,10 +74,10 @@ func TestTaskModuleSeedPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.kernelWasOff {
-				assertSeedModules(t, SeedModuleSwitch(ctx, st, saved, false, false, t.Logf))
+				assertSeedModules(t, SeedModuleSwitch(ctx, st, saved, false, false, nothingSaved, t.Logf))
 				assertTaskModuleSeeded(t, st, false)
 			}
-			got := SeedModuleSwitch(ctx, st, saved, true, false, t.Logf)
+			got := SeedModuleSwitch(ctx, st, saved, true, false, nothingSaved, t.Logf)
 			assertSeedModules(t, got, tc.wantEnabled...)
 			if !slices.Equal(got.Disabled, tc.disabled) {
 				t.Fatalf("disabled modules = %v, want %v", got.Disabled, tc.disabled)

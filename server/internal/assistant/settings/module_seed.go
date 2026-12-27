@@ -30,7 +30,11 @@ type tasksKernelUsageStore interface {
 	TasksKernelModuleUsage(context.Context) (db.TasksKernelModuleUsage, error)
 }
 
-func StartupSwitch(ctx context.Context, store moduleSeedStore, workspaceConfigured func(context.Context) (bool, error), logf func(string, ...any)) ModuleSwitch {
+// ModuleUsed reports whether the module holds data its owner saved. The code that owns the data answers it, read-only,
+// before the knowledge base and the modules start; a module nobody answers for has none.
+type ModuleUsed func(ctx context.Context, module string) (bool, error)
+
+func StartupSwitch(ctx context.Context, store moduleSeedStore, workspaceConfigured func(context.Context) (bool, error), used ModuleUsed, logf func(string, ...any)) ModuleSwitch {
 	if store == nil {
 		return ModuleSwitch{}
 	}
@@ -47,24 +51,24 @@ func StartupSwitch(ctx context.Context, store moduleSeedStore, workspaceConfigur
 	if err != nil && logf != nil {
 		logf("modules: reading assistant settings for inheritance: %v", err)
 	}
-	return ModuleSwitch(SeedModuleSwitch(ctx, store, db.ModuleSwitch(saved), err == nil, configured, logf))
+	return ModuleSwitch(SeedModuleSwitch(ctx, store, db.ModuleSwitch(saved), err == nil, configured, used, logf))
 }
 
 // SeedModuleSwitch retains opt-in modules with saved usage or pre-opt-in deployment evidence at startup.
 // The caller holds the manager's writer lease and passes the workspace preferences. Task module inheritance
 // waits for a readable assistant profile.
-func SeedModuleSwitch(ctx context.Context, st moduleSeedStore, sw db.ModuleSwitch, profileReadable, workspaceConfigured bool, logf func(string, ...any)) db.ModuleSwitch {
-	return seedModuleSwitch(ctx, st, sw, profileReadable, workspaceConfigured, modapi.OptInUpgradePreserveModules(), logf)
+func SeedModuleSwitch(ctx context.Context, st moduleSeedStore, sw db.ModuleSwitch, profileReadable, workspaceConfigured bool, used ModuleUsed, logf func(string, ...any)) db.ModuleSwitch {
+	return seedModuleSwitch(ctx, st, sw, profileReadable, workspaceConfigured, modapi.OptInUpgradePreserveModules(), used, logf)
 }
 
-func seedModuleSwitch(ctx context.Context, st moduleSeedStore, sw db.ModuleSwitch, profileReadable, workspaceConfigured bool, optInTransitions []string, logf func(string, ...any)) db.ModuleSwitch {
+func seedModuleSwitch(ctx context.Context, st moduleSeedStore, sw db.ModuleSwitch, profileReadable, workspaceConfigured bool, optInTransitions []string, used ModuleUsed, logf func(string, ...any)) db.ModuleSwitch {
 	var add []string
 	var markSeeded bool
 	var taskErr error
 	if profileReadable {
 		add, markSeeded, taskErr = tasksKernelSeed(ctx, st, sw, workspaceConfigured)
 	}
-	optIn := optInUpgradeSeed(ctx, st, sw, optInTransitions)
+	optIn := optInUpgradeSeed(ctx, st, sw, optInTransitions, used)
 	add = append(add, optIn.add...)
 	savedPools, poolErr := savedExecutionPools(ctx, st, sw)
 	if savedPools {

@@ -422,7 +422,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		peers.SetStartGate(stageBReady)
 	}
 	assistantStore := repositorystore.New(database)
-	modulesOff := ReadModuleSwitch(ctx, assistantStore, logf)
+	modulesOff := ReadStartupModules(ctx, assistantStore, o.KBDir, logf)
 	var stopForRestart func()
 	if managerhost.RestartSupervised(o.ID, deploy, os.Getpid()) {
 		stopForRestart = stop

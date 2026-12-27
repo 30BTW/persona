@@ -331,7 +331,7 @@ func TestOwnerIntentScopeAndReplay(test *testing.T) {
 	if err := database.CreateTodo(test.Context(), PersonalTodo("Existing reminder", "", now.Add(24*time.Hour))); err != nil {
 		test.Fatal(err)
 	}
-	settings.SeedModuleSwitch(test.Context(), database, db.ModuleSwitch{}, true, false, test.Logf)
+	settings.SeedModuleSwitch(test.Context(), database, db.ModuleSwitch{}, true, false, func(context.Context, string) (bool, error) { return false, nil }, test.Logf)
 	owner := assistantwire.AppointmentInstallation{Extension: "weekly-review", StorageID: "weekly-review", InstalledAt: now.Add(-time.Hour)}
 	ctx := scopedCaller(test, database, owner, extension.ScopeAppointmentsManage)
 	revision := db.AppointmentRevisionOf(ctx)

@@ -342,7 +342,7 @@ func TestManifestDefaultOffModuleFollowsSwitch(t *testing.T) {
 	}
 
 	// Unset switch: default-off module is switched off; default-on module loads.
-	off := readModuleSwitchFor(ctx, st, mods, t.Logf)
+	off := readModuleSwitchFor(ctx, st, mods, "", t.Logf)
 	if !slices.Contains(off, optInModID) {
 		t.Fatalf("empty switch did not switch off manifest default-off module: %v", off)
 	}
@@ -378,7 +378,7 @@ func TestManifestDefaultOffModuleFollowsSwitch(t *testing.T) {
 	if s.moduleRuntime.Current().Kernel().Loaded(optInModID) {
 		t.Fatal("running manager hot-loaded the opt-in module")
 	}
-	off = readModuleSwitchFor(ctx, st, mods, t.Logf)
+	off = readModuleSwitchFor(ctx, st, mods, "", t.Logf)
 	if slices.Contains(off, optInModID) {
 		t.Fatalf("enabled opt-in module is still in off list: %v", off)
 	}
@@ -397,7 +397,7 @@ func TestManifestDefaultOffModuleFollowsSwitch(t *testing.T) {
 
 	// Restoring default turns it back off at the next start.
 	approveModuleSwitch(t, on, `null`)
-	off = readModuleSwitchFor(ctx, st, mods, t.Logf)
+	off = readModuleSwitchFor(ctx, st, mods, "", t.Logf)
 	if !slices.Contains(off, optInModID) {
 		t.Fatalf("after null reset, opt-in module was not off: %v", off)
 	}
