@@ -49,6 +49,11 @@ const (
 	failFailed     = "failed"      // anything else
 )
 
+// errNoAudio marks a completed synthesis stream that carried no PCM. It is
+// classified as the generic failed kind for connection tests, but the speech
+// point maps it to its established 504 no_audio response.
+var errNoAudio = errors.New("synthesis returned no audio")
+
 // failure is a call to the service that did not go: what kind, which service, and what it said (diagnostics only:
 // the log, never a reply; it never carries the key, which the service does not echo).
 type failure struct {

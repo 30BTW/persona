@@ -134,6 +134,11 @@ func TestEmptyTTSStreamFailsClosed(t *testing.T) {
 			if err == nil {
 				t.Fatal("an audio-less synthesis response was accepted as success")
 			}
+			// A complete 200 stream with no PCM is the established no_audio case;
+			// a non-200 status (such as 204) stays a generic upstream failure.
+			if tc.status == http.StatusOK && !errors.Is(err, errNoAudio) {
+				t.Fatalf("audio-less 200 stream classified as %v, want errNoAudio", err)
+			}
 		})
 	}
 }
@@ -472,6 +477,69 @@ func TestRedaction(t *testing.T) {
 	}
 }
 
+// Exact outputs pin both halves of the redaction contract: the credential is
+// hidden while the surrounding ordinary words and punctuation survive.
+func TestRedactionExactOutputs(t *testing.T) {
+	cases := []struct {
+		name, in, want string
+	}{
+		{"letter bearer token", "Bearer mysecretkey failed", "Bearer [REDACTED] failed"},
+		{"letter access key", "X-Api-Access-Key: myalphakey rejected", "X-Api-Access-Key: [REDACTED] rejected"},
+		{"letter token assignment", "token: mysecret failed", "token: [REDACTED] failed"},
+		{"authorization scheme", "Authorization: Bearer mysecretkey failed", "Authorization: Bearer [REDACTED] failed"},
+		{"basic prefix is not a scheme", "basically ok", "basically ok"},
+		{"basic underscore assignment", "basic_auth=1", "basic_auth=1"},
+		{"query inside proxy paren", "proxy(https://api.example/tts?token=secret123)", "proxy(https://api.example/tts?token=[REDACTED])"},
+		{"equal api key", "api_key=apikeyvalue", "api_key=[REDACTED]"},
+		{"colonless basic", "Basic dXNlcjpw", "Basic [REDACTED]"},
+	}
+	for _, tc := range cases {
+		got := redactSecrets(tc.in, "")
+		if got != tc.want {
+			t.Errorf("%s:\n got %q\nwant %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// BCP 47 hints with script/region subtags are accepted; the shape allows any
+// number of subtags and the rune bound still rejects an over-long hint.
+func TestSpeakLanguageTagShape(t *testing.T) {
+	fake(t)
+	pl := testPlugin(t, Form{}, "k")
+	for _, lang := range []string{"zh-CN", "zh-Hans", "zh-Hans-CN", "zh-Hant-TW", "sr-Cyrl-RS", "en-001",
+		"zh-Hans-CN-zz-qq"} {
+		res := speak(t, pl, `{"text":"a","lang":"`+lang+`"}`, "full")
+		if res.StatusCode != http.StatusOK {
+			t.Errorf("lang %q rejected: status=%d", lang, res.StatusCode)
+		}
+	}
+	long := "zh-aaaaaaaa-bbbbbbbb-cccccccc-dddddddd" // regex-valid but over maxLanguageRunes
+	for _, lang := range []string{"english", "zh--CN", long} {
+		res := speak(t, pl, `{"text":"a","lang":"`+lang+`"}`, "full")
+		if res.StatusCode != http.StatusBadRequest {
+			t.Errorf("lang %q accepted: status=%d, want 400", lang, res.StatusCode)
+		}
+	}
+}
+
+// A clean 200 stream with no PCM fails closed but keeps the established 504
+// no_audio code rather than becoming a generic upstream failure.
+func TestSpeakEmptyStreamNoAudioStatus(t *testing.T) {
+	fake(t)
+	old := ttsURL
+	t.Cleanup(func() { ttsURL = old })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	ttsURL = srv.URL + "/api/v3/tts/unidirectional"
+	pl := testPlugin(t, Form{}, "k")
+	res := speak(t, pl, `{"text":"a"}`, "full")
+	if res.StatusCode != http.StatusGatewayTimeout || errCode(t, res) != "no_audio" {
+		t.Fatalf("empty stream: status=%d code=%q, want 504 no_audio", res.StatusCode, errCode(t, res))
+	}
+}
+
 func TestClientMessageCap(t *testing.T) {
 	long := strings.Repeat("a", 500)
 	if got := limitRunes(long, 200); len([]rune(got)) != 200 {
@@ -592,25 +660,29 @@ func readStatusFor(t *testing.T, dir string) struct {
 }
 
 // startupTest must probe the snapshot/print handed to it at init, not a
-// re-read current generation that changed before the goroutine ran.
+// re-read current generation, and a late result for an old generation must be
+// dropped when the new generation is current and already persisted.
 func TestStartupTestUsesPassedSnapshot(t *testing.T) {
 	fast(t)
 	fv := fake(t)
 	dir := t.TempDir()
-	pl := testPlugin(t, Form{}, "b-key")
-	printB := fingerprint(pl.cred, pl.form)
-	pl.board.load(dir, printB)
 
-	// Simulate a re-initialization to generation C before the startup test runs.
+	// Generation C is current and already has an ASR outcome on disk; its TTS
+	// slot stays empty so the startup "already tested" guard still runs.
 	formC := Form{Voice: Voices[1]}
 	credC := formC.cred("c-key")
+	printC := fingerprint(credC, formC)
+	seed := board{}
+	seed.load(dir, printC)
+	seed.put(printC, serviceASR, &serviceState{OK: true, Source: sourceUse})
+
+	pl := testPlugin(t, Form{}, "b-key")
 	pl.cfgMu.Lock()
 	pl.form, pl.cred = formC, credC
 	pl.cfgMu.Unlock()
-	printC := fingerprint(credC, formC)
 	pl.board.load(dir, printC)
 
-	// The generation the original initialization captured (A).
+	// Generation A captured at the original initialization.
 	cfgA := pluginConfig{form: Form{Voice: Voices[0]}, cred: credentials{key: "a-key"}, client: pl.client}
 	printA := fingerprint(cfgA.cred, cfgA.form)
 
@@ -625,22 +697,30 @@ func TestStartupTestUsesPassedSnapshot(t *testing.T) {
 	if got := syn[0].Header.Get("X-Api-Key"); got != "a-key" {
 		t.Fatalf("startupTest probed re-read generation key %q, want passed a-key", got)
 	}
-	if asr, tts := pl.board.get(); asr != nil || tts != nil {
-		t.Fatalf("startup result leaked into current generation C memory: asr=%+v tts=%+v", asr, tts)
+	asr, tts := pl.board.get()
+	if asr == nil || !asr.OK || asr.Source != sourceUse || tts != nil {
+		t.Fatalf("current generation C memory changed by stale A result: asr=%+v tts=%+v", asr, tts)
 	}
 	kept := readStatusFor(t, dir)
-	if kept.Print != printA || kept.ASR == nil || kept.TTS == nil {
-		t.Fatalf("startup result not filed under passed print %s: %+v", printA, kept)
+	if kept.Print != printC || kept.ASR == nil || !kept.ASR.OK || kept.ASR.Source != sourceUse || kept.TTS != nil {
+		t.Fatalf("stale A result overwrote generation C status file: %+v", kept)
 	}
 }
 
-// statusAction must attribute its probe to the fingerprint captured before the
-// probe. A settings change while synthesis is in flight must not write the
-// result into the new generation's memory.
+// statusAction must not overwrite a newer generation's status.json when settings
+// change while its probe is in flight.
 func TestStatusActionAttributesToStartGeneration(t *testing.T) {
 	fast(t)
 	fake(t)
 	dir := t.TempDir()
+
+	// The new generation C (empty key) is already persisted before A's probe ends.
+	printC := fingerprint(credentials{}, Form{})
+	seed := board{}
+	seed.load(dir, printC)
+	seed.put(printC, serviceASR, &serviceState{OK: true, Source: sourceUse})
+	seed.put(printC, serviceTTS, &serviceState{OK: true, Source: sourceUse})
+
 	pl := testPlugin(t, Form{Voice: Voices[0]}, "a-key")
 	printA := fingerprint(pl.cred, pl.form)
 	pl.board.load(dir, printA)
@@ -697,12 +777,15 @@ func TestStatusActionAttributesToStartGeneration(t *testing.T) {
 		t.Fatal("statusAction did not finish after release")
 	}
 
-	// Current generation C holds no result; the in-flight probe was filed for A.
-	if asr, tts := pl.board.get(); asr != nil || tts != nil {
-		t.Fatalf("probe result leaked into new generation C: asr=%+v tts=%+v", asr, tts)
+	// The stale A result is dropped entirely: C memory and its file stay as they
+	// were, and the file is not rewritten with generation A.
+	asr, tts := pl.board.get()
+	if asr == nil || !asr.OK || asr.Source != sourceUse || tts == nil || !tts.OK || tts.Source != sourceUse {
+		t.Fatalf("new generation C memory changed by late A result: asr=%+v tts=%+v", asr, tts)
 	}
 	kept := readStatusFor(t, dir)
-	if kept.Print != printA || kept.ASR == nil || kept.TTS == nil || !kept.TTS.OK {
-		t.Fatalf("in-flight probe not attributed to start generation %s: %+v", printA, kept)
+	if kept.Print != printC || kept.ASR == nil || kept.ASR.Source != sourceUse ||
+		kept.TTS == nil || kept.TTS.Source != sourceUse {
+		t.Fatalf("late A probe overwrote generation C status file: %+v", kept)
 	}
 }

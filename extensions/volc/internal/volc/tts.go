@@ -146,7 +146,7 @@ func synthesizeOne(ctx context.Context, client *http.Client, cred credentials, v
 	audio := false
 	empty := func() error {
 		return &failure{service: "tts", kind: failFailed, status: res.StatusCode,
-			msg: "synthesis answer carried no audio", logid: logid}
+			msg: "synthesis answer carried no audio", err: errNoAudio, logid: logid}
 	}
 	for sc.Scan() {
 		if counter.n > ttsStreamMost {

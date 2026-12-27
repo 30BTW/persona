@@ -133,6 +133,28 @@ func (b *board) record(print, service string, err error, latency time.Duration, 
 	b.put(print, service, st)
 }
 
+// recordIfCurrent stores an outcome only when print is the board's current
+// generation. A result from an older generation that finishes after a
+// re-initialization is dropped without touching the file, so it cannot
+// overwrite status.json that the new generation wrote.
+func (b *board) recordIfCurrent(print, service string, err error, latency time.Duration, source string) {
+	st := &serviceState{At: time.Now().UTC(), OK: err == nil, Latency: latency.Milliseconds(), Source: source}
+	if err != nil {
+		st.Kind = kindOf(err)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.print != print {
+		return
+	}
+	if service == serviceASR {
+		b.asr = st
+	} else {
+		b.tts = st
+	}
+	b.save(print, map[string]*serviceState{serviceASR: b.asr, serviceTTS: b.tts})
+}
+
 // put keeps st as service's outcome for print.
 func (b *board) put(print, service string, st *serviceState) {
 	b.mu.Lock()
@@ -298,10 +320,11 @@ func (pl *Plugin) startupTest(ctx context.Context, cfg pluginConfig, print strin
 	}
 	n := pl.tests.Add(1)
 	// Record under the generation captured at start: a re-initialization during
-	// the probe must not attribute this result to the new settings.
-	pl.board.record(print, serviceASR, res.asrErr, res.asrLat, sourceStartup)
+	// the probe must neither attribute this result to the new settings nor
+	// overwrite a status file the new generation wrote.
+	pl.board.recordIfCurrent(print, serviceASR, res.asrErr, res.asrLat, sourceStartup)
 	if res.tts {
-		pl.board.record(print, serviceTTS, res.ttsErr, res.ttsLat, sourceStartup)
+		pl.board.recordIfCurrent(print, serviceTTS, res.ttsErr, res.ttsLat, sourceStartup)
 	}
 	pl.logf("startup test %d: recognition %s, synthesis %s", n, outcomeOf(res.asrErr, res.asrLat),
 		map[bool]string{true: outcomeOf(res.ttsErr, res.ttsLat), false: "not tried"}[res.tts])
@@ -523,11 +546,11 @@ func (pl *Plugin) statusAction(ctx context.Context, r *ext.UIRequest) (*wire.Act
 		return nil, ctx.Err()
 	}
 	n := pl.tests.Add(1)
-	// Attribute the result to the generation captured before the probe; a
-	// settings change during the request must not write into the new generation.
-	pl.board.record(print, serviceASR, res.asrErr, res.asrLat, sourceTest)
+	// Store only while this generation is still current; if settings changed
+	// during the request the late result is dropped without rewriting the file.
+	pl.board.recordIfCurrent(print, serviceASR, res.asrErr, res.asrLat, sourceTest)
 	if res.tts {
-		pl.board.record(print, serviceTTS, res.ttsErr, res.ttsLat, sourceTest)
+		pl.board.recordIfCurrent(print, serviceTTS, res.ttsErr, res.ttsLat, sourceTest)
 	}
 	pl.logf("test %d: recognition %s, synthesis %s", n, outcomeOf(res.asrErr, res.asrLat), map[bool]string{true: outcomeOf(res.ttsErr, res.ttsLat), false: "not tried"}[res.tts])
 	toast := i18n.T(l, "volc-check.toast_ok")

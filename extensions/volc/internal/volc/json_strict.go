@@ -37,7 +37,7 @@ var (
 	// headers or parts of a JSON request, so anything else is refused.
 	appIDPattern    = regexp.MustCompile(`^[A-Za-z0-9_-]{0,64}$`)
 	voiceIDPattern  = regexp.MustCompile(`^[A-Za-z0-9_.-]{0,128}$`)
-	languagePattern = regexp.MustCompile(`^([A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?)?$`)
+	languagePattern = regexp.MustCompile(`^([A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*)?$`)
 )
 
 // foldRune returns the smallest rune in r's Unicode simple case-folding

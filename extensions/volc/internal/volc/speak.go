@@ -150,6 +150,11 @@ func (pl *Plugin) serveSpeak(w http.ResponseWriter, r *http.Request) {
 	case err != nil && bytes > 0:
 		outcome = "cut off: " + kindOf(err)
 		pl.board.set(serviceTTS, err, 0, sourceUse)
+	case err != nil && errors.Is(err, errNoAudio):
+		// The stream was valid but silent: keep the established 504 no_audio
+		// contract instead of reporting a generic upstream failure.
+		outcome = "done (quiet)"
+		speakError(w, http.StatusGatewayTimeout, "no_audio", "Volcengine sent no audio")
 	case err != nil:
 		status, code := speakStatus(err)
 		outcome = fmt.Sprintf("failed, %d %s", status, code)

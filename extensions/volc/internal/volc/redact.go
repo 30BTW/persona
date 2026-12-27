@@ -116,19 +116,29 @@ func isASCIILetter(b byte) bool {
 
 func isSpaceTab(b byte) bool { return b == ' ' || b == '\t' }
 
+// isKnownAuthScheme reports whether word is a standard HTTP authentication
+// scheme name (case insensitive).
+func isKnownAuthScheme(word string) bool {
+	return strings.EqualFold(word, "bearer") || strings.EqualFold(word, "basic")
+}
+
 // redactCredentialKeyword removes a credential following keyword. It accepts a
 // colon or equals assignment (X-Api-Access-Key: v, token=v) and, for the
-// authorization schemes Bearer and Basic, a separator-less form ("Bearer abc").
-// An optional scheme word after a colon ("Authorization: Bearer abc") is kept.
+// authorization schemes Bearer and Basic, a separator-less form ("Bearer abc")
+// that must be separated from the keyword by whitespace. The scheme word after
+// a colon is skipped only for the two Authorization headers; for every other
+// key the value itself, including a pure-letter value, is the secret.
 func redactCredentialKeyword(text, keyword string, separatorless bool) string {
 	var b strings.Builder
 	for i := 0; i < len(text); {
 		prevWord := i > 0 && isWordByte(text[i-1])
 		if !prevWord && asciiWordAt(text, i, keyword) {
 			k := i + len(keyword)
+			afterKeyword := k
 			for k < len(text) && isSpaceTab(text[k]) {
 				k++
 			}
+			spaced := k > afterKeyword
 			hasSeparator := false
 			if k < len(text) && (text[k] == ':' || text[k] == '=') {
 				hasSeparator = true
@@ -137,21 +147,30 @@ func redactCredentialKeyword(text, keyword string, separatorless bool) string {
 					k++
 				}
 			}
-			if !hasSeparator && !separatorless {
-				b.WriteByte(text[i])
-				i++
-				continue
+			if !hasSeparator {
+				// Only Bearer/Basic may appear without a colon, and only with a
+				// real whitespace boundary: "basically" and "basic_auth" are
+				// ordinary words, not the scheme.
+				if !separatorless || !spaced {
+					b.WriteByte(text[i])
+					i++
+					continue
+				}
 			}
 			secretStart := k
-			// "Bearer"/"Basic" scheme after a colon: skip the scheme word and its space.
-			schemeEnd := k
-			for schemeEnd < len(text) && isASCIILetter(text[schemeEnd]) {
-				schemeEnd++
-			}
-			if schemeEnd > k && schemeEnd < len(text) && isSpaceTab(text[schemeEnd]) {
-				secretStart = schemeEnd + 1
-				for secretStart < len(text) && isSpaceTab(text[secretStart]) {
-					secretStart++
+			if hasSeparator && (keyword == "authorization" || keyword == "proxy-authorization") {
+				// "Authorization: Bearer <secret>": skip the scheme word, but only
+				// when it is a known scheme followed by whitespace.
+				schemeEnd := k
+				for schemeEnd < len(text) && isASCIILetter(text[schemeEnd]) {
+					schemeEnd++
+				}
+				if schemeEnd > k && schemeEnd < len(text) && isSpaceTab(text[schemeEnd]) &&
+					isKnownAuthScheme(text[k:schemeEnd]) {
+					secretStart = schemeEnd + 1
+					for secretStart < len(text) && isSpaceTab(text[secretStart]) {
+						secretStart++
+					}
 				}
 			}
 			// An earlier keyword pass may already have replaced the value; keep
@@ -202,7 +221,7 @@ func redactQuerySecrets(text string) string {
 		i++
 		start := i
 		eq := -1
-		for i < len(text) && text[i] != '&' && !isAuthorityHardTerminator(text[i]) {
+		for i < len(text) && text[i] != '&' && text[i] != ')' && !isAuthorityHardTerminator(text[i]) {
 			if text[i] == '=' && eq < 0 {
 				eq = i
 			}
