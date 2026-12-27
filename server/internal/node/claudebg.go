@@ -413,13 +413,16 @@ func (n *Node) sendOutside(ctx context.Context, id, text string, images []proto.
 
 // sendOutsidePriority is sendOutside with an established priority.
 func (n *Node) sendOutsidePriority(ctx context.Context, id, text string, images []proto.Image, forced string) (handled bool, err error) {
+	return n.sendOutsideOnFlow(ctx, n.bgFlow(), id, text, images, forced)
+}
+
+func (n *Node) sendOutsideOnFlow(ctx context.Context, flow *claude.BgFlow, id, text string, images []proto.Image, forced string) (bool, error) {
 	if len(images) > 0 {
 		text = n.attachOriginalImageNotes(text, images)
 	}
-	o := n.bgFlow().SendOutsidePriority(
+	return bgw9bOutcomeError(flow.SendOutsidePriority(
 		ctx, id, text, images, forced, peerConfirmWait, outsidePaneGrace, paneClaudeForget,
-	)
-	return bgw9bOutcomeError(o)
+	))
 }
 
 // peerAttest is the from-mode the node states for a message to session id.

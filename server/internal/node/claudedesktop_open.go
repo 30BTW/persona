@@ -91,9 +91,7 @@ func (d *desktopOpenDeps) OutsideExists(id string) bool {
 	return ok
 }
 func (d *desktopOpenDeps) SendOutside(ctx context.Context, id, text string, images []proto.Image) (bool, error) {
-	return bgw9bOutcomeError(d.flow().SendOutsidePriority(
-		ctx, id, text, images, "", peerConfirmWait, outsidePaneGrace, paneClaudeForget,
-	))
+	return d.n.sendOutsideOnFlow(ctx, d.flow(), id, text, images, "")
 }
 func (d *desktopOpenDeps) OpenElsewhereRefusal(id string) error {
 	return d.n.openElsewhereRefusal(id, d.flow().DesktopAppSparePID(id))

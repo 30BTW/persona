@@ -63,7 +63,3 @@ func agentIntroducedByEnv(env map[string]string, agent, ownID string) bool {
 func pickedEnv(listing string) map[string]string {
 	return claude.PickedEnv(listing, observedClaudeEnvKeys)
 }
-
-func attachImages(text string, paths []string) string {
-	return claude.AttachImages(text, paths)
-}
