@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"pgregory.net/rapid"
+
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -861,6 +863,281 @@ func TestSetSessionRoutePinStoreFailuresPreserveStateAndPins(t *testing.T) {
 		}
 		if persisted["s-existing"] != r1.Ref() || persisted["s-new"] != r2.Ref() {
 			t.Fatalf("merged persisted pins = %+v, want both s-existing and s-new", persisted)
+		}
+	})
+}
+
+func TestSetSessionRoutePinUnavailablePreservesLeaseEpochAndHysteresis(t *testing.T) {
+	caps := []string{nodeproto.SessionRoutes, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing}
+	r1 := proto.SessionRoute{Kind: proto.SessionRouteAppServer, ID: "as-1", Live: true, Loaded: true}
+	r2 := proto.SessionRoute{Kind: proto.SessionRouteAppServer, ID: "as-2", Live: true, Loaded: true}
+	rOffline := proto.SessionRoute{Kind: proto.SessionRouteAppServer, ID: "as-offline", Live: false, Loaded: false}
+	rRuntime := proto.SessionRoute{Kind: proto.SessionRouteRuntime, ID: "rt-1", Live: true, Loaded: true}
+
+	t.Run("unavailable pin keeps holder and epoch without spurious route fence", func(t *testing.T) {
+		d, m, _, tn, _, _ := startRouteLeaseFixture(t, caps)
+		pushSessions(t, m, makeMultiAppServerRow("s-unavail", r1, r2, rOffline))
+
+		timer := time.NewTimer(2 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-tn.eventCh:
+		case <-timer.C:
+			t.Fatal("timed out waiting for initial route fence event")
+		}
+
+		before, ok := d.SessionRouteLease("box", "s-unavail")
+		if !ok || before.Holder != r1.Ref() {
+			t.Fatalf("initial lease = %+v (ok=%v), want holder as-1", before, ok)
+		}
+
+		pin := rOffline.Ref()
+		if err := d.SetSessionRoutePin(context.Background(), "box", "s-unavail", &pin); err != nil {
+			t.Fatalf("SetSessionRoutePin(unavailable): %v", err)
+		}
+
+		// Flush the RPC stream so any emitted route.fence arrives before checking tn.eventCh.
+		if _, err := d.Call(context.Background(), devicewire.NodeCall{
+			MachineID: "box",
+			Method:    "node.doctor",
+		}); err != nil {
+			t.Fatalf("sync call failed: %v", err)
+		}
+
+		after, ok := d.SessionRouteLease("box", "s-unavail")
+		if !ok {
+			t.Fatal("lease disappeared after pinning unavailable route")
+		}
+		if after.Holder != before.Holder || after.Epoch != before.Epoch {
+			t.Fatalf("unavailable pin churned lease: before=%+v after=%+v", before, after)
+		}
+		if after.Pinned == nil || *after.Pinned != pin || !after.PinUnavailable {
+			t.Fatalf("expected pin_unavailable for %+v, got %+v", pin, after)
+		}
+		select {
+		case ev := <-tn.eventCh:
+			t.Fatalf("spurious route fence emitted on unavailable pin: %s %s", ev.event, ev.params)
+		default:
+		}
+	})
+
+	t.Run("unavailable pin does not bypass switch-hold hysteresis", func(t *testing.T) {
+		d, m, _, tn, _, now := startRouteLeaseFixture(t, caps)
+		pushSessions(t, m, makeMultiAppServerRow("s-hyst", r1, r2))
+
+		timer := time.NewTimer(2 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-tn.eventCh:
+		case <-timer.C:
+			t.Fatal("timed out waiting for initial route fence event")
+		}
+
+		before, ok := d.SessionRouteLease("box", "s-hyst")
+		if !ok || before.Holder != r1.Ref() {
+			t.Fatalf("initial lease = %+v (ok=%v), want holder as-1", before, ok)
+		}
+
+		// Introduce higher-tier live runtime challenger; within 10s hold, r1 must keep the lease.
+		*now = now.Add(2 * time.Second)
+		pushSessions(t, m, makeMultiAppServerRow("s-hyst", r1, r2, rRuntime, rOffline))
+		mid, _ := d.SessionRouteLease("box", "s-hyst")
+		if mid.Holder != r1.Ref() || mid.Epoch != before.Epoch {
+			t.Fatalf("challenger switched before hold elapsed: %+v", mid)
+		}
+
+		// Pinning an unavailable route mid-hold must not evict r1 or let rRuntime bypass the remaining hold.
+		*now = now.Add(3 * time.Second)
+		pin := rOffline.Ref()
+		if err := d.SetSessionRoutePin(context.Background(), "box", "s-hyst", &pin); err != nil {
+			t.Fatalf("SetSessionRoutePin(unavailable): %v", err)
+		}
+		if _, err := d.Call(context.Background(), devicewire.NodeCall{
+			MachineID: "box",
+			Method:    "node.doctor",
+		}); err != nil {
+			t.Fatalf("sync call failed: %v", err)
+		}
+
+		after, ok := d.SessionRouteLease("box", "s-hyst")
+		if !ok || after.Holder != before.Holder || after.Epoch != before.Epoch || !after.PinUnavailable {
+			t.Fatalf("unavailable pin bypassed hysteresis: before=%+v after=%+v", before, after)
+		}
+		select {
+		case ev := <-tn.eventCh:
+			t.Fatalf("spurious route fence emitted mid-hysteresis: %s %s", ev.event, ev.params)
+		default:
+		}
+	})
+}
+
+func TestRouteLeaseAliasCanonicalization(t *testing.T) {
+	caps := []string{nodeproto.SessionRoutes, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing}
+	r1 := proto.SessionRoute{Kind: proto.SessionRouteAppServer, ID: "as-1", Live: true, Loaded: true}
+	r2 := proto.SessionRoute{Kind: proto.SessionRouteAppServer, ID: "as-2", Live: true, Loaded: true}
+
+	t.Run("pin and lease lookup by alias canonicalize to primary session", func(t *testing.T) {
+		d, m, _, _, _, _ := startRouteLeaseFixture(t, caps)
+		st := newMemStore()
+		d.opts.Store = st
+
+		row := makeMultiAppServerRow("canon-1", r1, r2)
+		row.SetAliases([]string{"alias-1"})
+		pushSessions(t, m, row)
+
+		lCanon, okCanon := d.SessionRouteLease("box", "canon-1")
+		lAlias, okAlias := d.SessionRouteLease("box", "alias-1")
+		if !okCanon || !okAlias || lAlias.Holder != lCanon.Holder || lAlias.Epoch != lCanon.Epoch {
+			t.Fatalf("alias lease lookup mismatch: canon=(%+v,%v) alias=(%+v,%v)", lCanon, okCanon, lAlias, okAlias)
+		}
+
+		pin := r2.Ref()
+		if err := d.SetSessionRoutePin(context.Background(), "box", "alias-1", &pin); err != nil {
+			t.Fatalf("SetSessionRoutePin(alias): %v", err)
+		}
+		after, ok := d.SessionRouteLease("box", "canon-1")
+		if !ok || after.Holder != r2.Ref() || after.Pinned == nil || *after.Pinned != r2.Ref() || after.PinUnavailable {
+			t.Fatalf("lease after alias pin = %+v (ok=%v), want holder/pin as-2", after, ok)
+		}
+		var persisted map[string]proto.SessionRouteRef
+		if _, err := st.Setting(context.Background(), routePinsKey("box"), &persisted); err != nil {
+			t.Fatalf("read pins: %v", err)
+		}
+		if persisted["canon-1"] != r2.Ref() {
+			t.Fatalf("persisted pins = %+v, want canon-1 pinned to as-2", persisted)
+		}
+		if _, exists := persisted["alias-1"]; exists {
+			t.Fatalf("persisted pins retained raw alias key: %+v", persisted)
+		}
+	})
+
+	t.Run("pre-existing pin saved under alias is honored and cleaned on canonical unpin", func(t *testing.T) {
+		d, m, _, _, _, _ := startRouteLeaseFixture(t, caps)
+		st := newMemStore()
+		d.opts.Store = st
+
+		if err := st.PutSetting(context.Background(), routePinsKey("box"), map[string]proto.SessionRouteRef{
+			"legacy-alias": r2.Ref(),
+		}); err != nil {
+			t.Fatalf("seed legacy alias pin: %v", err)
+		}
+		m.loadRoutePins(context.Background())
+
+		row := makeMultiAppServerRow("canon-2", r1, r2)
+		row.SetAliases([]string{"legacy-alias"})
+		pushSessions(t, m, row)
+
+		lease, ok := d.SessionRouteLease("box", "canon-2")
+		if !ok || lease.Holder != r2.Ref() || lease.Pinned == nil || *lease.Pinned != r2.Ref() {
+			t.Fatalf("pre-existing alias pin was not honored: lease=%+v ok=%v", lease, ok)
+		}
+
+		if err := d.SetSessionRoutePin(context.Background(), "box", "canon-2", nil); err != nil {
+			t.Fatalf("unpin canon-2: %v", err)
+		}
+		afterUnpin, ok := d.SessionRouteLease("box", "canon-2")
+		if !ok || afterUnpin.Pinned != nil {
+			t.Fatalf("lease after unpin still pinned: %+v (ok=%v)", afterUnpin, ok)
+		}
+		var persisted map[string]proto.SessionRouteRef
+		if _, err := st.Setting(context.Background(), routePinsKey("box"), &persisted); err != nil {
+			t.Fatalf("read pins after unpin: %v", err)
+		}
+		if len(persisted) != 0 {
+			t.Fatalf("unpin left stale alias pin behind: %+v", persisted)
+		}
+	})
+}
+
+func TestRapidRouteLeasePinStateMachine(t *testing.T) {
+	caps := []string{nodeproto.SessionRoutes, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing}
+	refs := []proto.SessionRouteRef{
+		{Kind: proto.SessionRouteAppServer, ID: "as-1"},
+		{Kind: proto.SessionRouteAppServer, ID: "as-2"},
+		{Kind: proto.SessionRouteRuntime, ID: "rt-1"},
+	}
+
+	rapid.Check(t, func(rt *rapid.T) {
+		curTime := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+		now := &curTime
+		d := New(Options{Hub: &fakeHost{}, Store: newMemStore()})
+		m := newMachine(d, MachineConfig{ID: "box", Name: "Box", Kind: "local"})
+		m.routeNow = func() time.Time { return *now }
+		m.routeHold = 10 * time.Second
+		m.info = proto.NodeInfo{
+			Protocol:     nodeproto.Version,
+			Capabilities: append(slices.Clone(nodeproto.Required), caps...),
+		}
+		d.addEntry(m)
+		avail := [3]bool{true, true, false}
+		buildRow := func() proto.Session {
+			var routes []proto.SessionRoute
+			for i, ref := range refs {
+				routes = append(routes, proto.SessionRoute{
+					Kind:   ref.Kind,
+					ID:     ref.ID,
+					Live:   avail[i],
+					Loaded: avail[i],
+				})
+			}
+			row := makeMultiAppServerRow("canon", routes...)
+			row.SetAliases([]string{"alias"})
+			return row
+		}
+		pushSessions(t, m, buildRow())
+
+		steps := rapid.IntRange(1, 15).Draw(rt, "steps")
+		for step := range steps {
+			op := rapid.IntRange(0, 3).Draw(rt, "op")
+			switch op {
+			case 0: // toggle availability & push
+				idx := rapid.IntRange(0, 2).Draw(rt, "toggle_idx")
+				avail[idx] = !avail[idx]
+				*now = now.Add(time.Duration(rapid.IntRange(0, 12).Draw(rt, "dt")) * time.Second)
+				pushSessions(t, m, buildRow())
+			case 1: // pin a route via canonical or alias ID
+				targetIdx := rapid.IntRange(0, 2).Draw(rt, "pin_idx")
+				target := refs[targetIdx]
+				id := rapid.SampledFrom([]string{"canon", "alias"}).Draw(rt, "pin_id")
+
+				before, hadBefore := d.SessionRouteLease("box", "canon")
+				if err := d.SetSessionRoutePin(context.Background(), "box", id, &target); err != nil {
+					rt.Fatalf("step %d SetSessionRoutePin: %v", step, err)
+				}
+				after, hadAfter := d.SessionRouteLease("box", "canon")
+				afterAlias, hadAlias := d.SessionRouteLease("box", "alias")
+				if hadAfter != hadAlias || (hadAfter && (after.Holder != afterAlias.Holder || after.Epoch != afterAlias.Epoch)) {
+					rt.Fatalf("step %d alias lease mismatch: canon=(%+v,%v) alias=(%+v,%v)", step, after, hadAfter, afterAlias, hadAlias)
+				}
+				if hadBefore && hadAfter {
+					if !avail[targetIdx] {
+						if after.Holder != before.Holder || after.Epoch != before.Epoch {
+							rt.Fatalf("step %d unavailable pin %+v churned lease: before=%+v after=%+v", step, target, before, after)
+						}
+						if !after.PinUnavailable {
+							rt.Fatalf("step %d unavailable pin missing PinUnavailable: %+v", step, after)
+						}
+					} else {
+						if after.Holder != target || after.PinUnavailable {
+							rt.Fatalf("step %d available pin %+v did not switch immediately: %+v", step, target, after)
+						}
+						if before.Holder != target && after.Epoch == before.Epoch {
+							rt.Fatalf("step %d holder switch reused epoch %s", step, after.Epoch)
+						}
+					}
+				}
+			case 2: // unpin via canonical or alias ID
+				id := rapid.SampledFrom([]string{"canon", "alias"}).Draw(rt, "unpin_id")
+				if err := d.SetSessionRoutePin(context.Background(), "box", id, nil); err != nil {
+					rt.Fatalf("step %d unpin: %v", step, err)
+				}
+				if after, ok := d.SessionRouteLease("box", "canon"); ok && after.Pinned != nil {
+					rt.Fatalf("step %d lease stayed pinned after unpin via %s: %+v", step, id, after)
+				}
+			case 3: // advance time and push
+				*now = now.Add(time.Duration(rapid.IntRange(1, 15).Draw(rt, "advance")) * time.Second)
+				pushSessions(t, m, buildRow())
+			}
 		}
 	})
 }
