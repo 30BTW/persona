@@ -164,6 +164,10 @@ func cursorHooksState(path string, want map[string]json.RawMessage) (string, err
 	if err != nil {
 		return "", err
 	}
+	b = stripUTF8BOM(b)
+	if len(bytes.TrimSpace(b)) == 0 {
+		return "missing", nil
+	}
 	var top jsonObject
 	if err := json.Unmarshal(b, &top); err != nil {
 		return "", fmt.Errorf("not a JSON object: %w", err)
@@ -246,6 +250,11 @@ func RunHooksCommand(path, bin, dir, home string, args []string, out io.Writer) 
 		}
 		say("cursor-hooks: installed in %s", path)
 	case "uninstall":
+		if dir != "" {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return err
+			}
+		}
 		if err := os.WriteFile(filepath.Join(dir, cursorHooksOffFile), nil, 0o600); err != nil {
 			return err
 		}

@@ -5,11 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 )
+
+var utf8BOM = []byte{0xef, 0xbb, 0xbf}
+
+func stripUTF8BOM(b []byte) []byte {
+	return bytes.TrimPrefix(b, utf8BOM)
+}
 
 type jsonObject []jsonMember
 
@@ -26,16 +33,37 @@ func (o *jsonObject) UnmarshalJSON(b []byte) error {
 		return errors.New("not an object")
 	}
 	*o = (*o)[:0]
+	seen := map[string]int{}
 	for dec.More() {
 		kt, err := dec.Token()
 		if err != nil {
 			return err
 		}
+		key, ok := kt.(string)
+		if !ok {
+			return errors.New("expected object key")
+		}
 		var v json.RawMessage
 		if err := dec.Decode(&v); err != nil {
 			return err
 		}
-		*o = append(*o, jsonMember{Key: kt.(string), Val: v})
+		if idx, dup := seen[key]; dup {
+			(*o)[idx].Val = v
+		} else {
+			seen[key] = len(*o)
+			*o = append(*o, jsonMember{Key: key, Val: v})
+		}
+	}
+	if t, err := dec.Token(); err != nil {
+		return err
+	} else if d, ok := t.(json.Delim); !ok || d != '}' {
+		return errors.New("expected closing }")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		if err == nil {
+			return errors.New("unexpected trailing JSON content")
+		}
+		return err
 	}
 	return nil
 }
@@ -130,9 +158,10 @@ func editSettings(path string, create bool, edit func(top *jsonObject) (bool, er
 	case err != nil:
 		return false, err
 	}
+	parsed := stripUTF8BOM(orig)
 	var top jsonObject
-	if len(bytes.TrimSpace(orig)) > 0 {
-		if err := json.Unmarshal(orig, &top); err != nil {
+	if len(bytes.TrimSpace(parsed)) > 0 {
+		if err := json.Unmarshal(parsed, &top); err != nil {
 			return false, fmt.Errorf("not a JSON object, left alone: %w", err)
 		}
 	}
@@ -145,7 +174,7 @@ func editSettings(path string, create bool, edit func(top *jsonObject) (bool, er
 		return false, err
 	}
 	var out bytes.Buffer
-	if err := json.Indent(&out, body, "", indentOf(orig)); err != nil {
+	if err := json.Indent(&out, body, "", indentOf(parsed)); err != nil {
 		return false, err
 	}
 	if len(orig) == 0 || bytes.HasSuffix(orig, []byte("\n")) {
