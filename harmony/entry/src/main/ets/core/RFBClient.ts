@@ -187,6 +187,7 @@ export class RFBClient {
   private viewRevision: number = 0;
   private readingUpdate: boolean = false;
   private copyEncoding: boolean | undefined;
+  private viewSyncPending: boolean = false;
   private needsFullUpdate: boolean = false;
   private holdingUpdates: boolean = false;
   private pendingIncremental: boolean | undefined;
@@ -234,25 +235,35 @@ export class RFBClient {
 
   selectView(view: RFBRegion): boolean {
     if (!this.active || !this.live) return false;
-    if (!this.framebuffer.resize(this.framebuffer.width, this.framebuffer.height, view)) return true;
-    this.viewRevision++;
+    const resized = this.framebuffer.resize(this.framebuffer.width, this.framebuffer.height, view);
+    if (!resized && !this.viewSyncPending && this.copyEncoding === this.framebuffer.canCopy()) return true;
+    if (resized) {
+      this.viewRevision++;
+      this.viewSyncPending = true;
+    }
     if (!this.setEncodings()) return false;
     if (this.readingUpdate) {
       this.needsFullUpdate = true;
+      this.viewSyncPending = false;
       return true;
     }
-    return this.sendRequest(false);
+    if (!this.sendRequest(false)) return false;
+    this.viewSyncPending = false;
+    return true;
   }
 
   pointer(x: number, y: number, buttons: number): boolean {
     if (!this.inputAllowed() || !Number.isInteger(x) || !Number.isInteger(y)) return false;
     const safeX: number = Math.min(this.framebuffer.width - 1, Math.max(0, x));
     const safeY: number = Math.min(this.framebuffer.height - 1, Math.max(0, y));
-    const motion = this.pointerButtons === (buttons & 31);
-    this.pointerX = safeX; this.pointerY = safeY;
-    this.pointerButtons = buttons & 31;
-    const packet = new Uint8Array([5, this.pointerButtons, (safeX >>> 8) & 255, safeX & 255, (safeY >>> 8) & 255, safeY & 255]);
-    return this.send(packet, motion);
+    const maskedButtons = buttons & 31;
+    const motion = this.pointerButtons === maskedButtons;
+    const packet = new Uint8Array([5, maskedButtons, (safeX >>> 8) & 255, safeX & 255, (safeY >>> 8) & 255, safeY & 255]);
+    if (!this.send(packet, motion)) return false;
+    this.pointerX = safeX;
+    this.pointerY = safeY;
+    this.pointerButtons = maskedButtons;
+    return true;
   }
 
   wheel(x:number,y:number,notches:number):boolean {
@@ -262,15 +273,18 @@ export class RFBClient {
     const bytes=new Uint8Array(count*12);
     const pair=new Uint8Array([5,mask,(px>>>8)&255,px&255,(py>>>8)&255,py&255, 5,0,(px>>>8)&255,px&255,(py>>>8)&255,py&255]);
     for (let i=0;i<count;i++) bytes.set(pair,i*12);
+    if (!this.send(bytes)) return false;
     this.pointerX=px;this.pointerY=py;this.pointerButtons=0;
-    return this.send(bytes);
+    return true;
   }
 
   releasePointer(): boolean {
     if (!this.inputAllowed() || this.pointerButtons === 0) return false;
-    this.pointerButtons = 0;
-    return this.send(new Uint8Array([5, 0, (this.pointerX >>> 8) & 255, this.pointerX & 255,
+    const sent = this.send(new Uint8Array([5, 0, (this.pointerX >>> 8) & 255, this.pointerX & 255,
       (this.pointerY >>> 8) & 255, this.pointerY & 255]));
+    if (!sent) return false;
+    this.pointerButtons = 0;
+    return true;
   }
 
   key(keysym: number, down: boolean): boolean {
@@ -403,13 +417,14 @@ export class RFBClient {
     // CopyRect may refer to pixels on another display, outside a cropped or sampled backing store.
     const copy = this.framebuffer.canCopy();
     if (this.copyEncoding === copy) return true;
-    this.copyEncoding = copy;
     const encodings: number[] = copy ? [16, 1, 0, -223, -308, -224] : [16, 0, -223, -308, -224];
     const setEncodings: Uint8Array = new Uint8Array(4 + encodings.length * 4);
     setEncodings[0] = 2; setEncodings[1] = 0;
     setEncodings[2] = 0; setEncodings[3] = encodings.length;
     for (let index: number = 0; index < encodings.length; index++) setEncodings.set(numberBytes(encodings[index] >>> 0, 4), 4 + index * 4);
-    return this.send(setEncodings);
+    if (!this.send(setEncodings)) return false;
+    this.copyEncoding = copy;
+    return true;
   }
 
   private async ard(): Promise<void> {
@@ -605,6 +620,7 @@ export class RFBClient {
     this.reader.desktopSize(width, height);
     if (!this.framebuffer.resize(width, height, this.chooseView(width, height, screens))) return;
     this.viewRevision++;
+    this.viewSyncPending = false;
     this.needsFullUpdate = true;
     this.onResize(width, height);
     if (!this.setEncodings()) throw new RFBIssue('connection_lost');

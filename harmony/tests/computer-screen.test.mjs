@@ -253,3 +253,57 @@ test('RFBClient gates input until live, makes pre-start close idempotent, and co
   assert.equal(zrleClosed, 1, 'pre-start close() must close inflater once');
   assert.deepEqual(states, [['closed', '']], 'pre-start close() must be idempotent and block later start()');
 });
+
+test('RFBClient preserves encoding and pointer state when transport send fails under backpressure', async () => {
+  let rejectSends = false;
+  const transport = new ScriptedTransport();
+  const baseSend = transport.sendBinary.bind(transport);
+  transport.sendBinary = (bytes, replace) => {
+    if (rejectSends) return false;
+    return baseSend(bytes, replace);
+  };
+  const state = [];
+  const client = new RFBClient(transport, async () => undefined, () => true, new NoopInflater());
+  client.onState = (phase, code) => state.push([phase, code]);
+  const work = client.start();
+
+  client.receive(serverHandshake(640, 480));
+  await waitFor(() => state.some(([phase]) => phase === 'live'));
+
+  // 1. Press left button at (100, 120), then simulate backpressure failing pointer move, wheel, and releasePointer.
+  assert.equal(client.pointer(100, 120, 1), true);
+  assert.equal(client.getPointerX(), 100);
+  assert.equal(client.getPointerY(), 120);
+
+  rejectSends = true;
+  assert.equal(client.pointer(200, 240, 2), false);
+  assert.equal(client.getPointerX(), 100, 'failed pointer() send must not mutate pointerX');
+  assert.equal(client.getPointerY(), 120, 'failed pointer() send must not mutate pointerY');
+
+  assert.equal(client.wheel(300, 320, 1), false);
+  assert.equal(client.getPointerX(), 100, 'failed wheel() send must not mutate pointerX');
+  assert.equal(client.getPointerY(), 120, 'failed wheel() send must not mutate pointerY');
+
+  assert.equal(client.releasePointer(), false);
+
+  // Once backpressure clears, retrying releasePointer() must still transmit button-up at (100, 120).
+  rejectSends = false;
+  assert.equal(client.releasePointer(), true, 'releasePointer() retry after send failure must transmit button release');
+  assert.deepEqual(transport.sent.at(-1), [5, 0, 0, 100, 0, 120]);
+  assert.equal(client.releasePointer(), false, 'second releasePointer() after success is a no-op');
+
+  // 2. selectView() to a cropped display fails SetEncodings under backpressure; retrying the same view must send SetEncodings + full update.
+  const crop = new RFBRegion(0, 0, 320, 480);
+  rejectSends = true;
+  assert.equal(client.selectView(crop), false);
+  const sentBeforeRetry = transport.sent.length;
+  rejectSends = false;
+  assert.equal(client.selectView(crop), true);
+  const retryPackets = transport.sent.slice(sentBeforeRetry);
+  assert.equal(retryPackets.length, 2, 'selectView() retry must send both SetEncodings and FramebufferUpdateRequest');
+  assert.deepEqual(retryPackets[0].slice(0, 4), [2, 0, 0, 5], 'cropped view SetEncodings must omit CopyRect');
+  assert.deepEqual(retryPackets[1], [3, 0, 0, 0, 0, 0, 2, 128, 1, 224], 'cropped view retry must request non-incremental update');
+
+  client.close();
+  await work;
+});
