@@ -213,20 +213,18 @@ function CommandAskBody({ ix, ask }: { ix: Interaction; ask: CommandAsk }) {
  *  warning. Shared by the command card and the generic screen card (#23311), so the two never word it differently. */
 export function ScreenWarning({ ask }: { ask: ScreenNotice }) {
   const original = originalWords(ask);
-  return (
+  // Returning the conditional itself (rather than an always-mounted wrapper div) keeps the parent flex gap free of
+  // an empty item when there is no warning (#43954 review).
+  return riskLine(ask) && (
     <div className="flex flex-col">
-      {riskLine(ask) && (
-        <div className="flex flex-col">
-          <p data-screen-risk className="flex items-start gap-1.5 text-label leading-snug font-medium text-orange">
-            <Icon name="warning" size={13} className="mt-px shrink-0" />
-            {riskLine(ask)}
-          </p>
-          {original && (
-            <Disclosure kind="raw" className="mt-1">
-              <ErrorDetailsText text={original} />
-            </Disclosure>
-          )}
-        </div>
+      <p data-screen-risk className="flex items-start gap-1.5 text-label leading-snug font-medium text-orange">
+        <Icon name="warning" size={13} className="mt-px shrink-0" />
+        {riskLine(ask)}
+      </p>
+      {original && (
+        <Disclosure kind="raw" className="mt-1">
+          <ErrorDetailsText text={original} />
+        </Disclosure>
       )}
     </div>
   );

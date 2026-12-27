@@ -23,7 +23,7 @@ import { cardLinkWords } from "./card-links";
 import { optionPreviewText } from "../../lib/option-preview";
 import { BUSY_MOTION, spinStyle } from "../../lib/busy-motion";
 import { isSessionReview } from "../../lib/types";
-import type { Interaction } from "../../lib/types";
+import type { Interaction, ScreenDialog } from "../../lib/types";
 import type { TurnAsk } from "../../lib/turn-asks";
 import { answerLines } from "../../lib/answered";
 import { answerBlock, cardToRead, handsBackOnly, isNativeAsyncQuestion } from "../../lib/answer-target";
@@ -1469,6 +1469,14 @@ function ScreenCard({ ix, closeBelow, answersOff }: { ix: Interaction; closeBelo
   return isCommandPrompt(ix.dialog) ? <Suspense fallback={<fieldset disabled className="contents">{plain}</fieldset>}><CommandScreenCard ix={ix} onCloseBlockedAgent={closeBelow ? null : undefined} /></Suspense> : plain;
 }
 
+/** The same "is there anything to show" test as screenNotice (lib/command-ask.ts), kept local so importing that reader
+ *  does not pull its command wording onto every first screen (#43954 review): a trimmed warning or a parseable deadline. */
+function screenCardHasNotice(d: ScreenDialog | undefined): boolean {
+  if (d?.warning?.trim()) return true;
+  const deadlineAt = d?.deadline_at;
+  return deadlineAt ? Number.isFinite(Date.parse(deadlineAt)) : false;
+}
+
 function PlainScreenCard({ ix, closeBelow, answersOff }: { ix: Interaction; closeBelow: boolean; answersOff: boolean }) {
   const ime = useComposition();
   const input = useRef<HTMLInputElement>(null);
@@ -1544,10 +1552,14 @@ function PlainScreenCard({ ix, closeBelow, answersOff }: { ix: Interaction; clos
       {/* long words (a command the hub did not read as one, #6638) fold to their first lines, so the choices under them
           are in view; Details shows them whole beside the chat (#24195) */}
       {d?.detail && <CardText id={`${ix.id}:detail`} title={d?.question || t("chat-interactions.screen_title")} text={d.detail} look="mono" className="mb-2" data-screen-detail="" />}
-      {/* the same risk warning and running countdown a command card shows, for a dialog not read as a command (#23311) */}
-      <Suspense fallback={null}>
-        <ScreenDeadlineNotice dialog={d} />
-      </Suspense>
+      {/* the same risk warning and running countdown a command card shows, for a dialog not read as a command (#23311).
+          Gate the lazy chunk on real content: mounting ScreenDeadlineNotice fetches the whole CommandScreenCard chunk,
+          so a plain card with neither warning nor deadline must never mount it (#43954 review). */}
+      {screenCardHasNotice(d) && (
+        <Suspense fallback={null}>
+          <ScreenDeadlineNotice dialog={d} />
+        </Suspense>
+      )}
       {d?.options?.length ? (
         <div className="flex flex-col gap-0.5">
           {d.options.map((o, i) =>
