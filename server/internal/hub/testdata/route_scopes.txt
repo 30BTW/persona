@@ -173,6 +173,7 @@ push.grading         DELETE /api/v1/push/grading/layer
 -                    DELETE /api/v1/sessions/{mid}/{sid}
 -                    DELETE /api/v1/sessions/{mid}/{sid}/held/{msg}
 -                    DELETE /api/v1/sessions/{mid}/{sid}/reactions
+-                    DELETE /api/v1/sessions/{mid}/{sid}/snooze
 -                    DELETE /api/v1/subscriptions/{id}
 -                    DELETE /api/v1/task-trust
 -                    DELETE /api/v1/tasks/{id}
@@ -1403,6 +1404,7 @@ agents.control       POST /api/v1/sessions/{mid}/{sid}/rename
 -                    POST /api/v1/sessions/{mid}/{sid}/screen/before
 agents.control       POST /api/v1/sessions/{mid}/{sid}/seen
 -                    POST /api/v1/sessions/{mid}/{sid}/share-preview
+-                    POST /api/v1/sessions/{mid}/{sid}/snooze
 -                    POST /api/v1/sessions/{mid}/{sid}/start/continue
 -                    POST /api/v1/sessions/{mid}/{sid}/unarchive
 -                    POST /api/v1/sessions/{mid}/{sid}/unread-delivery

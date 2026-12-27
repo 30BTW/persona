@@ -133,6 +133,9 @@ func (s *Service) setSessionsWithDelta(machine string, list []proto.Session, del
 			s.suggestNext().Drop(machine, sess.SessionID) // a new turn: the last one's suggestion goes, a call on its way is cancelled
 			s.turnsBook().Working(key, now)
 			s.replyWorked(machine, sess.SessionID) // answered: a question it asks next is a new one (agents_reply.go)
+			if !sess.Assistant || sess.IsListedInAgents() {
+				_, _ = s.agentPrefs().ClearSnooze(context.Background(), machine, sess.SessionID, sess.Aliases(), false)
+			}
 			ref, row := SessionRef{MachineID: machine, SessionID: sess.SessionID}, startRow{Rev: sess.Rev, At: sess.UpdatedAt, NativeLoop: sess.Loop != nil || was.NativeLoop, GoalTurn: sess.GoalTurn() || was.GoalTurn, FromList: true}
 			// Every non-working -> working edge except unblocking an interactive blocked turn (StatusBlocked) or recovering from a transient Unknown blip during the same turn (wasWorking) starts a new clarification answer turn, including reaped/stopped/reopened StatusOffline sessions.
 			approvalStart := prev != proto.StatusBlocked && !wasWorking
@@ -277,6 +280,9 @@ func (s *Service) turnEndSeen(machine string, sess proto.Session, now time.Time)
 	end := s.endSupervisionTurn(ctx, sess.SessionID, now, background || limitTakenUp(sess, now))
 	s.notifyFinished(machine, sess.SessionID, s.turnsBook().Ended(machine+"/"+sess.SessionID, now, background), end)
 	s.suggestNext().TurnEnded(machine, sess) // the next message, when nothing else suggests it (suggest_next.go)
+	if !sess.Assistant || sess.IsListedInAgents() {
+		_, _ = s.agentPrefs().ClearSnooze(ctx, machine, sess.SessionID, sess.Aliases(), false)
+	}
 	// A new assistant conversation is named after its first turn; a task from one may be done. After the items of the turn (a channel's answer is read from them). Advance approval clarification turn state synchronously inside inOrder so a delayed TurnEnded goroutine (for example blocked in A2AReady) cannot race out of order against a subsequent turn-start.
 	endCtx := context.WithValue(context.WithValue(ctx, supervisionEndKey{}, end), approvalEndHandledKey{}, true)
 	s.inOrder(func() {
@@ -576,6 +582,7 @@ func (s *Service) publishListAtArchiveMarkLocked(machine string, fixed ...uint64
 	}
 	mainSession, mainMachine := pubCfg.Main, pubCfg.mainRouteMachine()
 	ambient := fleetinventory.NewPublishAmbient().WithRevisions(mark, repRev, seenRev, todosGen).
+		WithSnoozeRev(s.agentPrefs().SnoozeRev()).
 		WithPolicy(string(s.lang(pubCtx)), justFinishedDur, s.agentPrefs().HideDispatchedAgents(), s.supervisedQuietUnreadEnabled()).
 		WithDigests(ixHash, heldHash).WithCounts(len(reviewWorktrees), len(hide), len(msg.Muted)).WithMainRoute(mainSession, mainMachine)
 	event, payload := fleetinventory.PreparePublish(&f.dirty, machine, list, pendingBatch, ambient, mainSession, mainMachine, due, time.Now(), hello.SessionsPatch && !delivery.Incomplete(),

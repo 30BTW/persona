@@ -88,6 +88,8 @@ interface AutomationProfile extends AgentAutoNamingState, AutoCompactProfile, To
   idle_close_hours?: number;
   done_close_minutes?: number;
   archive_closed_days?: number;
+  keep_open_pr_sessions?: boolean;
+  archive_merged_pr_hours?: number;
   main_supervises_own_tasks?: boolean;
   auto_supervision_messages?: boolean;
   auto_supervision_mode?: string;
@@ -120,6 +122,7 @@ interface AutomationProfile extends AgentAutoNamingState, AutoCompactProfile, To
 }
 
 const MAX_ARCHIVE_DAYS = 3650;
+const MAX_MERGED_PR_HOURS = 8760;
 const MAX_IDLE_HOURS = 8760;
 const MAX_DONE_MINUTES = 525600;
 const DELIVERY_GATES = ["off", "merged", "live"] as const;
@@ -440,6 +443,8 @@ function AutomationPageInner({
       || typeof info.idle_close_hours === "number"
       || typeof info.done_close_minutes === "number"
       || typeof info.archive_closed_days === "number"
+      || typeof info.keep_open_pr_sessions === "boolean"
+      || typeof info.archive_merged_pr_hours === "number"
     ),
   );
 
@@ -1011,6 +1016,36 @@ function AutomationPageInner({
                 onCommit={(days) => void patchOptimistic("archive_closed_days", { archive_closed_days: days })}
               />
               <span className="whitespace-nowrap">{t("settings-assistantsettings.archive_closed_unit")}</span>
+            </Row>
+          )}
+          {typeof info.keep_open_pr_sessions === "boolean" && (
+            <Row
+              label={t("settings-assistantsettings.keep_open_pr_sessions")}
+              hint={t("settings-assistantsettings.keep_open_pr_sessions_hint")}
+              wrapHint
+            >
+              <Switch
+                on={info.keep_open_pr_sessions}
+                disabled={busyField === "keep_open_pr_sessions"}
+                onChange={(on) => void patchOptimistic("keep_open_pr_sessions", { keep_open_pr_sessions: on })}
+                label={t("settings-assistantsettings.keep_open_pr_sessions")}
+              />
+            </Row>
+          )}
+          {typeof info.archive_merged_pr_hours === "number" && (
+            <Row
+              label={t("settings-assistantsettings.archive_merged_pr")}
+              hint={t("settings-assistantsettings.archive_merged_pr_hint")}
+              wrapHint
+            >
+              <IntegerField
+                value={info.archive_merged_pr_hours}
+                max={MAX_MERGED_PR_HOURS}
+                label={t("settings-assistantsettings.archive_merged_pr")}
+                disabled={busyField === "archive_merged_pr_hours"}
+                onCommit={(hours) => void patchOptimistic("archive_merged_pr_hours", { archive_merged_pr_hours: hours })}
+              />
+              <span className="whitespace-nowrap">{t("settings-assistantsettings.archive_merged_pr_unit")}</span>
             </Row>
           )}
         </Group>

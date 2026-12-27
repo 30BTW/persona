@@ -1,5 +1,7 @@
 {
   "unseen_result": "Unread result",
+  "snoozed_section": "Snoozed",
+  "snoozed_until_hint": "Until {time}",
   "labs_unseen": "New Labs experiments",
   "nav_home": "Overview",
   "nav_home_short": "Home",

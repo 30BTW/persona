@@ -110,10 +110,10 @@ export function SidebarGroup({ heading, children, className }: { heading: React.
  *  `chevronOnHover`: `right` holds a ⌄ menu button of its own (Persona chats, #32810), so the open section's fold chevron
  *  shows only while the heading is hovered or focused, and always when folded or on a touch screen: one row never shows
  *  two identical arrows at rest. */
-export function Section({ title, children, folded, onToggle, right, onMenu, first, top, pinned, chevronOnHover }: { title: React.ReactNode; children: React.ReactNode; folded: boolean; onToggle: () => void; right?: React.ReactNode; onMenu?: (at: MenuAt, el: HTMLElement) => void; first?: boolean; top?: boolean; /** Drawn under the heading whether the section is folded or not (Persona chats' main chat). */ pinned?: React.ReactNode; chevronOnHover?: boolean }) {
+export function Section({ title, children, folded, onToggle, right, onMenu, first, top, pinned, chevronOnHover, placementId }: { title: React.ReactNode; children: React.ReactNode; folded: boolean; onToggle: () => void; right?: React.ReactNode; onMenu?: (at: MenuAt, el: HTMLElement) => void; first?: boolean; top?: boolean; /** Drawn under the heading whether the section is folded or not (Persona chats' main chat). */ pinned?: React.ReactNode; chevronOnHover?: boolean; placementId?: string }) {
   return (
     <SidebarGroup className={first ? "mt-1" : "mt-3"} heading={
-      <div className={cx("group/sec relative flex select-none items-center gap-1 px-2 pb-1", top && "sidebar-heading")} {...(onMenu ? contextMenuProps(onMenu) : {})}>
+      <div data-ui-placement={placementId} className={cx("group/sec relative flex select-none items-center gap-1 px-2 pb-1", top && "sidebar-heading")} {...(onMenu ? contextMenuProps(onMenu) : {})}>
         <button type="button" aria-expanded={!folded} onClick={onToggle} className="touch-hit relative z-10 flex min-w-0 flex-1 items-center gap-1 whitespace-nowrap text-left text-[11px] font-semibold text-ink-3 hover:text-ink-2">
           <span className="min-w-0 truncate">{title}</span>
           <SidebarFoldChevron open={!folded} className={chevronOnHover && !folded
@@ -132,9 +132,9 @@ export function Section({ title, children, folded, onToggle, right, onMenu, firs
 }
 
 /** A group title's count with what it counts: a tooltip, and the same words for a screen reader. */
-export function GroupCount({ n, label, className, dataGoalProgress }: { n: number | string; label: string; className?: string; dataGoalProgress?: string }) {
+export function GroupCount({ n, label, className, dataGoalProgress, placementId }: { n: number | string; label: string; className?: string; dataGoalProgress?: string; placementId?: string }) {
   return (
-    <span title={label} data-goal-progress={dataGoalProgress} className={cx("inline-block min-w-4 text-right text-[10.5px] text-ink-3 tabular-nums", className)}>
+    <span title={label} data-ui-placement={placementId} data-goal-progress={dataGoalProgress} className={cx("inline-block min-w-4 text-right text-[10.5px] text-ink-3 tabular-nums", className)}>
       <span aria-hidden>{n}</span>
       <span className="sr-only">{label}</span>
     </span>

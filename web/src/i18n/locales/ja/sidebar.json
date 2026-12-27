@@ -1,5 +1,7 @@
 {
   "unseen_result": "完了した返信は未読です",
+  "snoozed_section": "スヌーズ中",
+  "snoozed_until_hint": "{time} まで",
   "labs_unseen": "新しい試験機能があります",
   "nav_home": "概要",
   "nav_home_short": "概要",

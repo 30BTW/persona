@@ -571,6 +571,7 @@ describe("InterfaceLayout composition-root reconciliation & pure model", () => {
       ["core/navigation.sidebar-terminal", "pinned"],
       ["core/navigation.sidebar-agents-archives", "hidden"],
       ["core/navigation.sidebar-agents-mark-all-seen", "hidden"],
+      ["core/navigation.sidebar-agents-snoozed", "hidden"],
     ]);
     const sidebarFooterRegion = WORKBENCH_REGIONS.find((r) => r.id === "core/navigation.sidebar-footer")!;
     expect(sidebarFooterRegion.items.map((i) => [i.id, i.defaultVisibility])).toEqual([
@@ -2397,6 +2398,7 @@ describe("InterfaceLayoutPage runtime behavior", () => {
       webEntry("core/agents.row-open-split", "more"),
       webEntry("core/agents.row-pin", "more"),
       webEntry("core/agents.row-select", "hidden"),
+      webEntry("core/agents.row-snooze", "hidden"),
       ...[
         "core/agents.row-rename",
         "core/agents.row-mute",
@@ -2543,12 +2545,14 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     // Message reactions add one opt-in footer entry.
     // Unadopted core/usage.task-outcomes entries (7 existing and 9 review controls) ship hidden in WEB_UI_PLACEMENTS_RELEASED.
     // The editor includes the bundled project groups entry even when the older recommendation omits it (#43899).
-    expect(hiddenToggle.querySelector('[data-testid="uil-hud-hidden-count"]')?.textContent).toBe("64");
+    // Agent session snooze (core/agents.row-snooze + core/navigation.sidebar-agents-snoozed, #44352) adds two opt-in hidden entries.
+    expect(hiddenToggle.querySelector('[data-testid="uil-hud-hidden-count"]')?.textContent).toBe("66");
     expect(host.querySelector('[data-vis-btn="core/agents.worktree-project-groups:hidden"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('[data-vis-btn="core/conversation.new-segment:more"]')?.getAttribute("aria-pressed")).toBe("true");
-    // Auto Rename, the row direction badge, the direction view switcher, inbox hand-off images, Keep in Unread, and Select are all opt-in.
+    // Auto Rename, the row direction badge, the direction view switcher, inbox hand-off images, Keep in Unread, Select, and Snooze are all opt-in.
     expect(host.querySelector('[data-vis-btn="core/agents.row-promote-unread:hidden"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('[data-vis-btn="core/agents.row-select:hidden"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('[data-vis-btn="core/agents.row-snooze:hidden"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('[data-vis-btn="core/inbox.handoff-images:hidden"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('[data-vis-btn="core/conversation.auto-rename:hidden"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('[data-vis-btn="core/navigation.conversation-row-machine:hidden"]')?.getAttribute("aria-pressed")).toBe("true");

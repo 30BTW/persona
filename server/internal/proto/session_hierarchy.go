@@ -232,6 +232,11 @@ type SessionHierarchy struct {
 	// (#43195). Stored here so ordinary Session rows stay inside their 1,536-byte allocation size class; encoded as
 	// top-level "reported_models" only when non-empty. Use Session.ReportedModels / SetReportedModels.
 	ReportedModels map[string]string `json:"reported_models,omitempty"`
+	// SnoozedUntil is the future UTC deadline until which the owner deferred this Agent session (#44352). Omitted when
+	// unset or expired; older clients safely ignore it. Stored here so ordinary Session rows stay inside their
+	// 1,536-byte allocation size class; encoded as top-level "snoozed_until" only when non-zero. Use Session.SnoozedUntil
+	// / SetSnoozedUntil.
+	SnoozedUntil time.Time `json:"snoozed_until,omitzero"`
 }
 
 // BotID is the opaque identifier a host runtime gives one of its bots (SessionHierarchy.Bot).
@@ -423,7 +428,7 @@ func (h *SessionHierarchy) empty() bool {
 		h.BotmuxExternalTriggerReason == "" && h.PromptCache == nil && h.ContextSampleAt.IsZero() && len(h.Routes) == 0 && h.RouteLease == nil && !h.ExternalTurn && !h.GoalTurn && h.ArchiveSource == nil && !h.AgentIntroduced && !h.ListedInAgents && !h.HiddenInAgents && !h.ScheduledRun && !h.RuntimeDispatch && !h.RuntimeFollowup && !h.QuietEnd && h.SaidAt.IsZero() && h.BackgroundUnread == BoolUnset && h.TopicSummary == nil && h.ExecutionMachineID == "" &&
 		h.ActivitySummary == "" && h.ActivityOriginal == "" &&
 		h.CurrentCwd == "" && h.CurrentWorktree == "" && h.CurrentBranch == "" &&
-		h.Bot == nil && len(h.ReportedModels) == 0
+		h.Bot == nil && len(h.ReportedModels) == 0 && h.SnoozedUntil.IsZero()
 }
 
 // OutputTokensValue is the cumulative generated output recorded for the row.
@@ -1029,6 +1034,40 @@ func (s *Session) SetContextSampleTime(at time.Time) {
 		at = at.UTC()
 		h.ContextSampleAt = at
 	}
+	s.setHierarchy(h)
+}
+
+// SnoozedUntil returns the session's active snooze deadline (zero when unset or expired).
+func (s *Session) SnoozedUntil() time.Time {
+	if s == nil || s.Hierarchy == nil {
+		return time.Time{}
+	}
+	return s.Hierarchy.SnoozedUntil
+}
+
+// IsSnoozedAt reports whether the session is actively snoozed at now.
+func (s *Session) IsSnoozedAt(now time.Time) bool {
+	until := s.SnoozedUntil()
+	return !until.IsZero() && until.After(now)
+}
+
+// SetSnoozedUntil replaces the session's snooze deadline without mutating shared row copies.
+func (s *Session) SetSnoozedUntil(until time.Time) {
+	if until.IsZero() {
+		if s.SnoozedUntil().IsZero() {
+			return
+		}
+		h := s.hierarchy()
+		h.SnoozedUntil = time.Time{}
+		s.setHierarchy(h)
+		return
+	}
+	until = until.UTC().Round(0)
+	if s.SnoozedUntil().Equal(until) {
+		return
+	}
+	h := s.hierarchy()
+	h.SnoozedUntil = until
 	s.setHierarchy(h)
 }
 

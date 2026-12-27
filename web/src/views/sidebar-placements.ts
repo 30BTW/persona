@@ -85,6 +85,7 @@ export const NAV_SIDEBAR_AGENTS_DISPLAY = "core/navigation.sidebar-agents-displa
 export const NAV_SIDEBAR_AGENTS_ADD = "core/navigation.sidebar-agents-add" satisfies WebUIPlacementEntryID;
 export const NAV_SIDEBAR_AGENTS_ARCHIVES = "core/navigation.sidebar-agents-archives" satisfies WebUIPlacementEntryID;
 export const NAV_SIDEBAR_AGENTS_MARK_ALL_SEEN = "core/navigation.sidebar-agents-mark-all-seen" satisfies WebUIPlacementEntryID;
+export const NAV_SIDEBAR_AGENTS_SNOOZED = "core/navigation.sidebar-agents-snoozed" satisfies WebUIPlacementEntryID;
 export const NAV_SIDEBAR_HISTORY = "core/navigation.sidebar-history" satisfies WebUIPlacementEntryID;
 export const NAV_SIDEBAR_TERMINAL = "core/navigation.sidebar-terminal" satisfies WebUIPlacementEntryID;
 
@@ -137,6 +138,7 @@ export const sidebarAgentsPlacementBinding = {
     [NAV_SIDEBAR_TERMINAL]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [NAV_SIDEBAR_AGENTS_MARK_ALL_SEEN]: { defaultVisibility: "hidden" as UIPlacementVisibility },
     [NAV_SIDEBAR_AGENTS_ARCHIVES]: { defaultVisibility: "hidden" as UIPlacementVisibility },
+    [NAV_SIDEBAR_AGENTS_SNOOZED]: { defaultVisibility: "hidden" as UIPlacementVisibility },
   },
 } as const;
 
@@ -406,6 +408,7 @@ export interface ProjectedSidebarAgents {
   showAdd: boolean;
   showArchives: boolean;
   showMarkAllSeen: boolean;
+  showSnoozed: boolean;
   showHistory: boolean;
   showTerminal: boolean;
 }
@@ -418,6 +421,7 @@ export const DEFAULT_SIDEBAR_AGENTS: ProjectedSidebarAgents = {
   showAdd: true,
   showArchives: true,
   showMarkAllSeen: true,
+  showSnoozed: false,
   showHistory: true,
   showTerminal: true,
 };
@@ -429,6 +433,7 @@ export function projectSidebarAgents(
   if (!placements) return DEFAULT_SIDEBAR_AGENTS;
   const resolved = resolveRegionPlacements(placements, formFactor, releasedSidebarAgentsSpec());
   if (!resolved.fromServerResolved && !resolved.hasBucket) return DEFAULT_SIDEBAR_AGENTS;
+  const vis = new Map(Object.entries(resolved.visibility));
   const on = (id: SidebarAgentsEntryID) => resolved.visibility[id] !== "hidden";
   return {
     showSection: on(NAV_SIDEBAR_AGENTS_SECTION),
@@ -438,6 +443,7 @@ export function projectSidebarAgents(
     showAdd: on(NAV_SIDEBAR_AGENTS_ADD),
     showArchives: on(NAV_SIDEBAR_AGENTS_ARCHIVES),
     showMarkAllSeen: on(NAV_SIDEBAR_AGENTS_MARK_ALL_SEEN),
+    showSnoozed: vis.get(NAV_SIDEBAR_AGENTS_SNOOZED) !== "hidden",
     showHistory: on(NAV_SIDEBAR_HISTORY),
     showTerminal: on(NAV_SIDEBAR_TERMINAL),
   };

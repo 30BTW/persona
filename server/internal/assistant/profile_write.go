@@ -540,6 +540,10 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, errors.New("archive_closed_days must be 0–3650"))
 		return
 	}
+	if h := in.ArchiveMergedPRHours; h != nil && (*h < 0 || *h > maxArchiveMergedPRHours) {
+		apierr.Write(w, http.StatusBadRequest, errors.New("archive_merged_pr_hours must be 0–8760"))
+		return
+	}
 	if err := agentnaming.ValidateSettings(in.Settings.AgentAutoNamingMax, in.Settings.AgentAutoNamingIntervalHours); err != nil {
 		apierr.Write(w, http.StatusBadRequest, err)
 		return
@@ -907,6 +911,10 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.ArchiveClosedDays != nil {
 			v.ArchiveClosedDays = in.ArchiveClosedDays
+		}
+		v.KeepOpenPRSessions = cmp.Or(in.KeepOpenPRSessions, v.KeepOpenPRSessions)
+		if in.ArchiveMergedPRHours != nil {
+			v.ArchiveMergedPRHours = in.ArchiveMergedPRHours
 		}
 		if in.DeliveryGate != nil {
 			v.DeliveryGate = in.DeliveryGate

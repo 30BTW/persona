@@ -368,6 +368,8 @@ export interface Session {
   start_error_args?: Record<string, string>;
   state?: Extract<AgentPhase, "needs_you" | "working" | "idle"> | "unread" | "offline" | "unknown";
   view?: AgentView;
+  /** Future UTC deadline until which this Agent session is snoozed (#44352); omitted when unset or expired. */
+  snoozed_until?: string;
   /** Local seen-outbox overlay until the manager acknowledges the read. */
   locallySeen?: boolean;
   state_since?: string;

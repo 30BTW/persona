@@ -29,6 +29,8 @@ const (
 	RestartAutoResumeKey              = "assistant.restart_auto_resume"
 	IdleCloseHoursKey                 = "assistant.idle_close_hours"
 	ArchiveClosedDaysKey              = "assistant.archive_closed_days"
+	KeepOpenPRSessionsKey             = "assistant.keep_open_pr_sessions"
+	ArchiveMergedPRHoursKey           = "assistant.archive_merged_pr_hours"
 	StaleTodoUnstartedAfterMinutesKey = "assistant.stale_todo_unstarted_after_minutes"
 	ApprovalInlinePreviewKey          = "assistant.approval_inline_preview"
 	ApprovalInlinePreviewMaxCharsKey  = "assistant.approval_inline_preview_max_chars"
@@ -80,6 +82,8 @@ func BindAllLabsAndExtra[P, C, T any](
 		c.profileBoolEntry(RestartAutoResumeKey, "restart_auto_resume", b("restart_auto_resume"), false),
 		c.profileIntEntry(IdleCloseHoursKey, "idle_close_hours", i("idle_close_hours"), idleclose.DefaultIdleCloseHours, 0, idleclose.MaxIdleCloseHours),
 		c.profileIntEntry(ArchiveClosedDaysKey, "archive_closed_days", i("archive_closed_days"), 3, 0, 3650),
+		c.profileBoolEntry(KeepOpenPRSessionsKey, "keep_open_pr_sessions", b("keep_open_pr_sessions"), true),
+		c.profileIntEntry(ArchiveMergedPRHoursKey, "archive_merged_pr_hours", i("archive_merged_pr_hours"), 2, 0, 8760),
 		c.profileIntEntry(StaleTodoUnstartedAfterMinutesKey, "stale_todo_unstarted_after_minutes", i("stale_todo_unstarted_after_minutes"), 360, radar.MinThresholdMinutes, radar.MaxThresholdMinutes),
 		c.profileBoolEntry(ApprovalInlinePreviewKey, "approval_inline_preview", b("approval_inline_preview"), true),
 		c.approvalPreviewMaxCharsEntry(i("approval_inline_preview_max_chars")),

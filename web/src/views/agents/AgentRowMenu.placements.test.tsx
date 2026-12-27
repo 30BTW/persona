@@ -30,6 +30,7 @@ import {
   AGENT_ROW_PROMOTE_UNREAD,
   AGENT_ROW_RENAME,
   AGENT_ROW_SELECT,
+  AGENT_ROW_SNOOZE,
   projectAgentRowMenu,
 } from "./agent-row-menu-placements";
 
@@ -209,5 +210,43 @@ describe("core/agents.row-menu live projection", () => {
     expect(projected.showClose).toBe(true);
     const keys = agentRowMenuItems(sampleSession, { ...baseOpts, placements: enabled, formFactor: "regular" }).map((i) => i.key);
     expect(keys).toContain("select");
+  });
+
+  it("keeps core/agents.row-snooze hidden by default and exposes Snooze / Snoozed when enabled", () => {
+    const onSnooze = vi.fn();
+    const onUnsnooze = vi.fn();
+    const onCustomSnooze = vi.fn();
+    const baseOpts = {
+      pinned: false,
+      muted: false,
+      features: [AGENT_ARCHIVES_FEATURE],
+      onRename: vi.fn(),
+      onDelete: vi.fn(),
+      onSnooze,
+      onUnsnooze,
+      onCustomSnooze,
+    };
+    expect(agentRowMenuItems(sampleSession, baseOpts).some((i) => i.key === "snooze")).toBe(false);
+    expect(agentRowMenuItems(sampleSession, { ...baseOpts, placements: makeSnapshot() }).some((i) => i.key === "snooze")).toBe(false);
+
+    const enabled = makeSnapshot([
+      {
+        region_id: AGENT_ROW_MENU_REGION,
+        scope: uIPlacementScope("web:regular"),
+        entries: [{ id: uIPlacementID(AGENT_ROW_SNOOZE), visibility: "more" }],
+      },
+    ]);
+    const projected = projectAgentRowMenu(enabled, "regular");
+    expect(projected.showSnooze).toBe(true);
+
+    const unsnoozedItem = agentRowMenuItems(sampleSession, { ...baseOpts, placements: enabled, formFactor: "regular" }).find((i) => i.key === "snooze");
+    expect(unsnoozedItem).toBeDefined();
+    expect(unsnoozedItem?.label).toBe("Snooze");
+    unsnoozedItem?.onSelect();
+    expect(onCustomSnooze).toHaveBeenCalledWith(sampleSession);
+
+    const snoozedSession: Session = { ...sampleSession, snoozed_until: new Date(Date.now() + 3600 * 1000).toISOString() };
+    const snoozedItem = agentRowMenuItems(snoozedSession, { ...baseOpts, placements: enabled, formFactor: "regular" }).find((i) => i.key === "snooze");
+    expect(snoozedItem?.label).toBe("Snoozed");
   });
 });

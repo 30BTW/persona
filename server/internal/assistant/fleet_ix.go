@@ -483,6 +483,9 @@ func (s *Service) tellApps(ix proto.Interaction) proto.Interaction {
 	s.taskPlanApproval()
 	ix = s.withTask(ix)
 	s.markTold(ix)
+	if ix.MachineID != "" && ix.SessionID != "" {
+		_, _ = s.agentPrefs().ClearSnooze(context.Background(), ix.MachineID, ix.SessionID, nil, false)
+	}
 	s.tellCard(ix)
 	s.publishSessions(ix.MachineID)
 	s.fleetLive().LiveChanged(false) // whether it is told counts for Persona Link's summary, not for the list

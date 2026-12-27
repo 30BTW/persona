@@ -7,6 +7,7 @@ import { isSelectiveOnlyUnread } from "./agents-display";
 import { activityOf, backgroundWaiting, stateOf } from "./format";
 import { agentKey, isSpacePinned, type AgentPins } from "./pins";
 import { isMuted } from "./session-actions";
+import { isSessionSnoozed } from "./session-snooze";
 import { unseen } from "./seen-outbox";
 import type { AgentState, Session } from "./types";
 import { timeMs } from "./times";
@@ -57,6 +58,7 @@ export function matchesFilter(s: Session, f: AgentFilter, mutes: AgentMutes, hid
   if (f === "feishu") return sessionSource(s) === "feishu";
   const state = filterState(f);
   if (!state) return true;
+  if (isSessionSnoozed(s)) return false;
   if (state === "working" && backgroundWaiting(s) !== (f === "bg_waiting")) return false;
   if (f === "needs" && s.view) return s.view.counted === true;
   if (f === "unread" && hideAgentIntroducedUnread && quietUnread(s)) return false;
@@ -80,6 +82,7 @@ export function filterCounts(sessions: readonly Session[], mutes: AgentMutes, hi
   for (const s of sessions) {
     const act = activityOf(s), src = sessionSource(s);
     if (src === "feishu") out.feishu++; else if (src === "terminal" && act !== "offline") out.terminal++;
+    if (isSessionSnoozed(s)) continue;
     if (s.view ? s.view.counted === true : act === "needs_you") out.needs++;
     if (act === "unread" && !mutedOf(s)) {
       const ai = quietUnread(s);

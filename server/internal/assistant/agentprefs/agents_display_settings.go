@@ -68,6 +68,7 @@ func (c *Component) LoadBackgroundUnread(ctx context.Context) {
 		c.backgroundMu.Unlock()
 	}
 	c.LoadPromoted(ctx)
+	c.LoadSnoozes(ctx)
 	c.deliveryMu.Lock()
 	defer c.deliveryMu.Unlock()
 	_ = c.loadDeliveriesLocked(ctx) // Missing evidence leaves rows visible. Retry on reconnect or a receipt.
@@ -429,9 +430,10 @@ func (c *Component) UseHerdrTabName(ctx context.Context) bool {
 	return false
 }
 
-// Routes serves Agents display settings, Unread promotion and per-version delivery receipts.
+// Routes serves Agents display settings, Unread promotion, session snooze and per-version delivery receipts.
 func (c *Component) Routes() {
 	c.promoteRoutes()
+	c.snoozeRoutes()
 	c.host.Handle("POST /api/v1/sessions/{mid}/{sid}/unread-delivery", c.unreadDelivery)
 	c.host.Handle("GET /api/v1/agents/display-settings", func(w http.ResponseWriter, r *http.Request) {
 		out, err := c.ReadDisplay(r.Context())

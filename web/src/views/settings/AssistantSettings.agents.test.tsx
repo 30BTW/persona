@@ -143,3 +143,18 @@ it("keeps the inline forwarding switch when the hub has no sources entry", async
   await click(toggle);
   expect(writes).toEqual([{ inbox_todo_forward: true }]);
 });
+
+it("renders and saves keep_open_pr_sessions and archive_merged_pr_hours when reported by the hub", async () => {
+  stored = { ...stored, keep_open_pr_sessions: true, archive_merged_pr_hours: 2 };
+  await render();
+  const keepToggle = host.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${t("settings-assistantsettings.keep_open_pr_sessions")}"]`)!;
+  expect(keepToggle).not.toBeNull();
+  expect(keepToggle.getAttribute("aria-checked")).toBe("true");
+  await click(keepToggle);
+  expect(writes).toContainEqual({ keep_open_pr_sessions: false });
+  expect(keepToggle.getAttribute("aria-checked")).toBe("false");
+
+  const mergedInput = host.querySelector<HTMLInputElement>(`input[aria-label="${t("settings-assistantsettings.archive_merged_pr")}"]`)!;
+  expect(mergedInput).not.toBeNull();
+  expect(mergedInput.value).toBe("2");
+});

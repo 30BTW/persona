@@ -31,6 +31,43 @@ export async function promoteUnreadSession(machineId: string, sessionId: string,
   });
 }
 
+export async function snoozeAgentSession(machineId: string, sessionId: string, until: string): Promise<{ snoozed_until: string }> {
+  return api<{ snoozed_until: string }>(`/sessions/${encodeURIComponent(machineId)}/${encodeURIComponent(sessionId)}/snooze`, {
+    method: "POST",
+    json: { until },
+  });
+}
+
+export async function unsnoozeAgentSession(machineId: string, sessionId: string): Promise<void> {
+  await api(`/sessions/${encodeURIComponent(machineId)}/${encodeURIComponent(sessionId)}/snooze`, {
+    method: "DELETE",
+  });
+}
+
+export async function snoozeAgent(s: Session, until: string, notify: (message: string, tone: "ok" | "error") => void = toast): Promise<boolean> {
+  try {
+    await snoozeAgentSession(s.machine_id, s.session_id, until);
+    await refresh();
+    notify(t("agentmenus.snoozed"), "ok");
+    return true;
+  } catch (e) {
+    notify(t("agentmenus.snooze_failed", { error: errorText(e) }), "error");
+    return false;
+  }
+}
+
+export async function unsnoozeAgent(s: Session, notify: (message: string, tone: "ok" | "error") => void = toast): Promise<boolean> {
+  try {
+    await unsnoozeAgentSession(s.machine_id, s.session_id);
+    await refresh();
+    notify(t("agentmenus.unsnoozed"), "ok");
+    return true;
+  } catch (e) {
+    notify(t("agentmenus.unsnooze_failed", { error: errorText(e) }), "error");
+    return false;
+  }
+}
+
 export async function keepInUnread(s: Session, notify: (message: string, tone: "ok" | "error") => void = toast): Promise<void> {
   try {
     await promoteUnreadSession(s.machine_id, s.session_id, true);

@@ -3,6 +3,11 @@
 // The menu that offers one starts the chunk when it opens (preloadSessionDialogs), so the click draws the dialog at once.
 import { useEffect, useState } from "react";
 import { isUntouchedStart } from "../../lib/agent-archives";
+import { snoozeAgent, unsnoozeAgent } from "../../lib/agent-actions";
+import { isSessionSnoozed, snoozePresetUntil, toDateTimeLocalValue } from "../../lib/session-snooze";
+import { usePublicUIPlacements } from "../../lib/ui-placements-client";
+import { PHONE, useMedia } from "../../lib/viewport";
+import { AGENT_ROW_SNOOZE, projectAgentRowMenu } from "../agents/agent-row-menu-placements";
 import { agentId, sessionAgent } from "../../lib/agent-kind";
 import { api, enc, errorText, sessionPath } from "../../lib/api";
 import { sessionEngineName } from "../../lib/engine-names";
@@ -298,6 +303,113 @@ export function DeleteSessionDialog({ session, machineName, open, onClose }: { s
         {t("chat-sessiondialogs.delete_detail", { title: sessionTitle(session), machine: machineName })}
       </p>
       {wt && <WorktreeCleanup st={wt} value={cleanup} onChange={setCleanup} />}
+    </Dialog>
+  );
+}
+
+/** Snooze picker dialog with quick presets (2h, tonight, tomorrow 9:00 AM), custom time, and cancel snooze (#44352). */
+export function SnoozeSessionDialog({ session, open, onClose }: { session: Session; open: boolean; onClose: () => void }) {
+  const publicPlacements = usePublicUIPlacements();
+  const formFactor = useMedia(PHONE) ? "compact" : "regular";
+  const projected = projectAgentRowMenu(publicPlacements, formFactor);
+  const [choice, setChoice] = useState<"2h" | "tonight" | "tomorrow_morning" | "custom" | "clear">("2h");
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const snoozed = isSessionSnoozed(session);
+  useEffect(() => {
+    if (!open) return;
+    setChoice(snoozed ? "clear" : "2h");
+    const base = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    base.setSeconds(0, 0);
+    setValue(toDateTimeLocalValue(base));
+    setError("");
+  }, [open, snoozed]);
+  const onConfirm = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      if (choice === "clear") {
+        const ok = await unsnoozeAgent(session);
+        if (ok) onClose();
+        return;
+      }
+      let until = "";
+      if (choice === "custom") {
+        const parsed = new Date(value);
+        if (!value || Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now() + 10_000) {
+          setError(t("agentmenus.snooze_custom_invalid"));
+          return;
+        }
+        until = parsed.toISOString();
+      } else {
+        until = snoozePresetUntil(choice);
+      }
+      const ok = await snoozeAgent(session, until);
+      if (ok) onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!projected.showSnooze) return null;
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={t("agentmenus.snooze_custom_title")}
+      footer={
+        <>
+          <Button tone="quiet" onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button tone="accent" busy={busy} onClick={() => void onConfirm()}>
+            {choice === "clear" ? t("agentmenus.snooze_cancel") : t("agentmenus.snooze_confirm")}
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void onConfirm();
+        }}
+      >
+        <p className="text-meta leading-relaxed text-ink-2">
+          {t("agentmenus.snooze_custom_hint", { title: sessionTitle(session) })}
+        </p>
+        {projected.showSnooze && (
+          <select
+            data-ui-placement={AGENT_ROW_SNOOZE}
+            aria-label={t("agentmenus.snooze_custom_label")}
+            value={choice}
+            onChange={(e) => {
+              setChoice(e.target.value as "2h" | "tonight" | "tomorrow_morning" | "custom" | "clear");
+              if (error) setError("");
+            }}
+            className="rounded-control bg-surface px-3 py-2 text-meta text-ink shadow-btn outline-none focus:shadow-[inset_0_0_0_1px_var(--accent)]"
+          >
+            {snoozed && <option value="clear">{t("agentmenus.snooze_cancel")}</option>}
+            <option value="2h">{t("agentmenus.snooze_2h")}</option>
+            <option value="tonight">{t("agentmenus.snooze_tonight")}</option>
+            <option value="tomorrow_morning">{t("agentmenus.snooze_tomorrow")}</option>
+            <option value="custom">{t("agentmenus.snooze_custom")}</option>
+          </select>
+        )}
+        {choice === "custom" && (
+          <input
+            type="datetime-local"
+            aria-label={t("agentmenus.snooze_custom_label")}
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value);
+              if (error) setError("");
+            }}
+            className="rounded-control bg-surface px-3 py-2 text-meta text-ink shadow-btn outline-none focus:shadow-[inset_0_0_0_1px_var(--accent)]"
+          />
+        )}
+        {error && <p className="text-xs text-danger">{error}</p>}
+      </form>
     </Dialog>
   );
 }

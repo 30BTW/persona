@@ -575,6 +575,8 @@ var agentRoutes = []string{
 	"GET /api/v1/sessions/{mid}/{sid}/review",
 	"POST /api/v1/sessions/{mid}/{sid}/unread-delivery",
 	"POST /api/v1/sessions/{mid}/{sid}/unread-promote",
+	"POST /api/v1/sessions/{mid}/{sid}/snooze",
+	"DELETE /api/v1/sessions/{mid}/{sid}/snooze",
 }
 
 func init() { Routes = append(Routes, agentRoutes...) }

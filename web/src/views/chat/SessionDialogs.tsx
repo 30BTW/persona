@@ -23,6 +23,7 @@ const loadMenuDialogs = () => import("./SessionMenuDialogs");
 export const RenameDialog = lazyDialog(() => loadMenuDialogs().then((m) => m.RenameDialog));
 export const RenameSpaceDialog = lazyDialog(() => loadMenuDialogs().then((m) => m.RenameSpaceDialog));
 export const DeleteSessionDialog = lazyDialog(() => loadMenuDialogs().then((m) => m.DeleteSessionDialog));
+export const SnoozeSessionDialog = lazyDialog(() => loadMenuDialogs().then((m) => m.SnoozeSessionDialog));
 export const SideChatDialog = lazyDialog(() => loadMenuDialogs().then((m) => m.SideChatDialog));
 /** Starts loading them, once (a failed load is asked again by the next menu or open). */
 export function preloadSessionDialogs(): void {

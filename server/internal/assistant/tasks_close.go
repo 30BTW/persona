@@ -105,6 +105,7 @@ func (s *Service) taskCloseLoop(ctx context.Context) {
 		if now := time.Now(); now.Sub(archived) >= autoArchiveEvery {
 			archived = now
 			s.todos.window.Schedule(ctx, now, s.sweepTodoHistory, s.logf)
+			s.agentPrefs().PruneExpiredSnoozes(ctx, now)
 			s.archiveClosedSessions(ctx, now) // closed sessions idle for days (agent_archive_auto.go)
 		}
 	}

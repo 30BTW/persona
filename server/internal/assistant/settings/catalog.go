@@ -1404,6 +1404,16 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "Days a closed session waits before automatic archiving (0 turns auto-archive off, default 3).",
 			Value: "integer 0 to 3650",
 		},
+		KeepOpenPRSessionsKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_keep_open_pr_sessions"),
+			About: "Keep closed Agent sessions whose associated pull request is still open out of automatic archiving (default true).",
+			Value: "true or false",
+		},
+		ArchiveMergedPRHoursKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_archive_merged_pr_hours"),
+			About: "Hours a closed Agent session waits before automatic archiving once its associated delivery pull requests have merged (0 turns fast post-merge archiving off, default 2).",
+			Value: "integer 0 to 8760",
+		},
 		StaleTodoUnstartedAfterMinutesKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_stale_todo_unstarted_after_minutes"),
 			About: "Minutes an unstarted to-do without a due date waits before the early stalled reminder (default 360).",

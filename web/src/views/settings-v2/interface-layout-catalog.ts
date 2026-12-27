@@ -669,6 +669,7 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
       },
       { id: "core/navigation.sidebar-agents-archives", titleKey: "settings-ui-layout.item_sidebar_agents_archives", descKey: "settings-ui-layout.item_sidebar_agents_archives_desc", icon: "archive", defaultVisibility: "hidden" },
       { id: "core/navigation.sidebar-agents-mark-all-seen", titleKey: "lib-state-labels.mark_all_seen", descKey: "settings-ui-layout.item_sidebar_agents_mark_all_seen_desc", icon: "check", defaultVisibility: "hidden" },
+      { id: "core/navigation.sidebar-agents-snoozed", titleKey: "settings-ui-layout.item_sidebar_agents_snoozed", descKey: "settings-ui-layout.item_sidebar_agents_snoozed_desc", icon: "clock", defaultVisibility: "hidden" },
     ],
   },
   {
@@ -2447,6 +2448,7 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
       { id: "core/agents.row-select", titleKey: "settings-ui-layout.item_agents_row_select", descKey: "settings-ui-layout.item_agents_row_select_desc", icon: "checklist", defaultVisibility: "hidden" },
       { id: "core/agents.row-rename", titleKey: "settings-ui-layout.item_agents_row_rename", descKey: "settings-ui-layout.item_agents_row_rename_desc", icon: "pencil", defaultVisibility: "more" },
       { id: "core/agents.row-mute", titleKey: "settings-ui-layout.item_agents_row_mute", descKey: "settings-ui-layout.item_agents_row_mute_desc", icon: "bellOff", defaultVisibility: "more" },
+      { id: "core/agents.row-snooze", titleKey: "settings-ui-layout.item_agents_row_snooze", descKey: "settings-ui-layout.item_agents_row_snooze_desc", icon: "clock", defaultVisibility: "hidden" },
       { id: "core/agents.row-hand-off", titleKey: "settings-ui-layout.item_agents_row_hand_off", descKey: "settings-ui-layout.item_agents_row_hand_off_desc", icon: "spark", defaultVisibility: "more" },
       { id: "core/agents.row-link-todo", titleKey: "settings-ui-layout.item_agents_row_link_todo", descKey: "settings-ui-layout.item_agents_row_link_todo_desc", icon: "todo", defaultVisibility: "more" },
       { id: "core/agents.row-unlink-todo", titleKey: "settings-ui-layout.item_agents_row_unlink_todo", descKey: "settings-ui-layout.item_agents_row_unlink_todo_desc", icon: "x", defaultVisibility: "more" },

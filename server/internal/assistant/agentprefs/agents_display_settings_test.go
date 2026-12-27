@@ -147,6 +147,8 @@ func TestDisplaySettingsRoutesAreServed(t *testing.T) {
 	_, h := newPrefs(t, &platformtest.MemStore{})
 	want := []string{
 		"POST /api/v1/sessions/{mid}/{sid}/unread-promote",
+		"POST /api/v1/sessions/{mid}/{sid}/snooze",
+		"DELETE /api/v1/sessions/{mid}/{sid}/snooze",
 		"POST /api/v1/sessions/{mid}/{sid}/unread-delivery",
 		"GET " + displayPath, "PUT " + displayPath,
 	}

@@ -1,5 +1,7 @@
 {
   "unseen_result": "已完成，结果待看",
+  "snoozed_section": "已延后",
+  "snoozed_until_hint": "延后至 {time}",
   "labs_unseen": "有新的实验功能",
   "nav_home": "总览",
   "nav_home_short": "总览",

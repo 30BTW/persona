@@ -231,12 +231,16 @@ export function releasedSidebarConversationsSpec(): ReleasedRegionSpec<SidebarCo
 }
 
 export function releasedSidebarAgentsSpec(): ReleasedRegionSpec<SidebarAgentsEntryID> {
-  // On Web, all 9 sidebar-agents entries shipped visible before adoption (including mark-all-seen & archives).
+  // On Web, the original 9 sidebar-agents entries shipped visible before adoption (including mark-all-seen & archives),
+  // while newly introduced opt-in entries (core/navigation.sidebar-agents-snoozed) start hidden by default (#44352).
   const ids = Object.keys(sidebarAgentsPlacementBinding.entries) as readonly SidebarAgentsEntryID[];
   return {
     regionId: SIDEBAR_AGENTS_REGION,
     countRule: "none",
-    entries: ids.map((id) => ({ id, visibility: "pinned" })),
+    entries: ids.map((id) => ({
+      id,
+      visibility: id === "core/navigation.sidebar-agents-snoozed" ? "hidden" : "pinned",
+    })),
   };
 }
 

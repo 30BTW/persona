@@ -39,6 +39,9 @@ export interface AgentRowMenuActions extends ArchiveCloseActions {
   onAttach?: (s: Session) => void | Promise<void>;
   onTogglePin?: (s: Session) => void | Promise<void>;
   onToggleMute?: (s: Session) => void | Promise<void>;
+  onSnooze?: (s: Session, until: string) => void | Promise<void>;
+  onUnsnooze?: (s: Session) => void | Promise<void>;
+  onCustomSnooze?: (s: Session) => void;
   onHandToPersona?: (s: Session, machineName?: string) => void | Promise<void>;
   onUnlinkTodo?: (s: Session, todoId: string) => void | Promise<void>;
   onCopy?: (text: string) => void | Promise<void>;

@@ -7,12 +7,17 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// attachViews attaches five-phase views, projects opt-in Unread quiet rules, and returns any pending settle due time. sentMu is held.
+// attachViews attaches snooze deadlines, five-phase views, projects opt-in Unread quiet rules, and returns any pending
+// timed republish deadline (snooze expiry or unread settle). sentMu is held.
 func (s *Service) attachViews(machine string, list []proto.Session) time.Time {
+	now := time.Now()
+	snoozeDue := s.agentPrefs().ApplySnoozes(machine, list, now)
 	cards, _ := s.visiblePendingCards()
-	s.fleet.views.Attach(list, func(sess *proto.Session) bool { return s.mutedAs(machine, sess.SessionID, sess.SpaceName) }, cards)
+	s.fleet.views.Attach(list, func(sess *proto.Session) bool {
+		return s.mutedAs(machine, sess.SessionID, sess.SpaceName) || sess.IsSnoozedAt(now)
+	}, cards)
 	cfg, cfgOK := s.cachedSettingsRead()
-	return s.agentPrefs().ProjectQuietUnread(machine, list, time.Now(), func(id string) (time.Time, bool) {
+	settleDue := s.agentPrefs().ProjectQuietUnread(machine, list, now, func(id string) (time.Time, bool) {
 		s.fleet.mu.Lock()
 		defer s.fleet.mu.Unlock()
 		return s.fleet.engagement[[2]string{machine, id}].LastUserMsgAt, s.fleet.engagementLoaded
@@ -23,6 +28,7 @@ func (s *Service) attachViews(machine string, list []proto.Session) time.Time {
 		_, ow := s.fleet.rep.originWork[id]
 		return fleetinventory.AssistantProtected(id, cfg.Main, cfg.BackgroundSupervisor, mainTitle, cfg.PinnedConversations, s.fleet.rep.profile, s.fleet.rep.got && !s.fleet.rep.stalePartial, cfgOK, inBook, s.fleet.rep.inbox[id], ow, v)
 	})
+	return fleetinventory.EarliestDue(snoozeDue, settleDue)
 }
 
 func (s *Service) attachArchivedViews(machine string, rows []proto.Session) {

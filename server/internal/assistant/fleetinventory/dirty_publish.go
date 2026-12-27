@@ -60,6 +60,7 @@ type PublishAmbient struct {
 	repRev           uint64
 	seenRev          uint64
 	todosGen         uint64
+	snoozeRev        uint64
 	lang             string
 	justFinished     time.Duration
 	hideDispatched   bool
@@ -79,6 +80,12 @@ func NewPublishAmbient() PublishAmbient { return PublishAmbient{} }
 // WithRevisions records monotonic store/cache revision counters.
 func (a PublishAmbient) WithRevisions(archiveMark, repRev, seenRev, todosGen uint64) PublishAmbient {
 	a.archiveMark, a.repRev, a.seenRev, a.todosGen = archiveMark, repRev, seenRev, todosGen
+	return a
+}
+
+// WithSnoozeRev records the monotonic snooze revision counter so snooze mutations invalidate incremental caches.
+func (a PublishAmbient) WithSnoozeRev(snoozeRev uint64) PublishAmbient {
+	a.snoozeRev = snoozeRev
 	return a
 }
 

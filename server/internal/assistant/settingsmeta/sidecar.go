@@ -218,6 +218,8 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	add(account, advanced, high, off, settings.RestartAutoResumeKey, settings.SchedulesPausedKey)
 	add(account, advanced, medium, "int:12", settings.IdleCloseHoursKey)
 	add(account, advanced, medium, "int:3", settings.ArchiveClosedDaysKey)
+	add(account, advanced, medium, on, settings.KeepOpenPRSessionsKey)
+	add(account, advanced, medium, "int:2", settings.ArchiveMergedPRHoursKey)
 	add(account, advanced, high, on, settings.ApprovalInlinePreviewKey)
 	add(account, advanced, high, "int:8000", settings.ApprovalInlinePreviewMaxCharsKey)
 	add(account, advanced, high, on, settings.InboxTriageEnabledKey, settings.InboxTranslateEnabledKey)
