@@ -39,7 +39,7 @@ Paths are relative to `server/internal/modules/lark`. The prefixes `all/` and `e
 | A-L05 | Connector formats | larkcli/outbound_card.go | Pass the approved identity and message to the encoder. The runner sends once. |
 | A-L05 | Connector formats | extensions/lark/formats/applink.go, extensions/lark/formats/clizone.go, extensions/lark/formats/threads.go, extensions/lark/formats/options.go, extensions/lark/formats/outbound_card.go, extensions/lark/formats/card_extract.go | Preserve source links, wall times, conversation keys, options, outbound bytes and card text. |
 | A-L06 | Bot codecs | feishubot/frame.go, feishubot/botcard.go, feishubot/cardkit.go, feishubot/image.go | Adapt the bot codecs. The client still validates images, authenticates, writes and retries. |
-| A-L06 | Bot codecs | extensions/lark/botcodec/frame.go, extensions/lark/botcodec/botcard.go, extensions/lark/botcodec/cardkit.go, extensions/lark/botcodec/image.go, extensions/lark/botcodec/internal/wire/types.go | Encode and decode frames, format card references and writes with stable sequence keys, and build image forms. |
+| A-L06 | Bot codecs | extensions/lark/botcodec/frame.go, extensions/lark/botcodec/botcard.go, extensions/lark/botcodec/cardkit.go, extensions/lark/botcodec/image.go, extensions/lark/botcodec/quota_pause.go, extensions/lark/botcodec/retry_wait.go, extensions/lark/botcodec/internal/wire/types.go | Encode and decode frames, format card references and writes with stable sequence keys, build image forms, gate monthly quota backoff and write pacing, and parse retry waits and wire fields. |
 | A-L07 | Sync algorithms | larksync/limiter.go, larksync/linked_queue.go, larksync/markdown.go, larksync/urls.go, larksync/names_progress.go | Adapt sync inputs and keep waits, fetching, run control and persisted cursors with the active binding. |
 | A-L07 | Sync algorithms | extensions/lark/syncalgo/internal/wire/links.go, extensions/lark/syncalgo/internal/wire/names.go | Define the queue, candidate and progress formats shared with the active run. |
 | A-L07 | Sync algorithms | extensions/lark/syncalgo/limiter.go, extensions/lark/syncalgo/linked_queue.go, extensions/lark/syncalgo/markdown.go, extensions/lark/syncalgo/urls.go, extensions/lark/syncalgo/names_progress.go | Calculate quotas, order and compact links, render documents, identify links and messages, and encode progress. |
@@ -374,13 +374,12 @@ the node's confirmation path for suspected outbound writes.
 
 | Step | Site | Entries | Responsibility |
 | --- | --- | --- | --- |
-| B-L06 | feishubot/api.go | New, NewWithTokens, Client.WithHTTP, Client.AppID, Client.Domain | Create the app client and preserve its cloud and token source. |
+| B-L06 | feishubot/api.go | New, NewWithTokens, Client.WithHTTP, Client.WithNow, Client.WithWriteRate, Client.WithLogf, Client.AppID, Client.Domain | Create the app client and preserve its cloud, token source, clock, logger and write pacer settings. |
 | B-L06 | feishubot/api.go | NewHTTPStatusError, HTTPStatusError.Error, HTTPStatusError.Unwrap, HTTPStatusError.HTTPStatus, NewMissingRealtimeEndpointError, MissingRealtimeEndpointError.Error, MissingRealtimeEndpointError.ResponseKeys | Keep HTTP failures distinct from missing meeting endpoints. |
 | B-L06 | feishubot/api.go | Client.BotInfo, Client.Send, Client.SendUser, Client.Reply, Client.React, Client.Unreact | Use the active client for bot identity, sends, replies and reactions. |
 | B-L06 | feishubot/api.go | Client.ChatKind, Client.InChat | Check the destination type and the bot's membership with the active app. |
 | B-L06 | feishubot/api.go | Client.Pin, Client.Unpin, Client.Pins, Client.Recall, Client.UpdateCard, Client.Message, Client.MessageCardContent, Client.UserName, Client.Resource | Maintain pins, read resources and update or recall the identified message. |
 | B-L08 | feishubot/api.go | Client.BotJoin, Client.BotLeave, Client.BotEvents, Client.MeetingGet, Client.RealtimeEndpoint, Client.RealtimeEndpointAsUser | Use the reserved meeting session and its chosen audio identity. |
-| B-L06 | feishubot/api.go | flexInt64.UnmarshalJSON, flexString.UnmarshalJSON, flexID.UnmarshalJSON | Decode compatible event fields. |
 | B-L06 | feishubot/document_comment.go | Client.ReadDocumentComment, Client.ReplyDocumentComment | Read and reply to the targeted document comment through the bot client. |
 | B-L06 | feishubot/conn.go | NewConn, Conn.State, Conn.Run | Run one connection and acknowledge each assembled callback. |
 | B-L06 | feishubot/register.go | NewRegistrar, Registrar.WithHost, Registrar.Begin, Registrar.BeginWith, Registrar.Poll | Register one app or add scopes to that app, then poll its ticket. |
@@ -392,6 +391,8 @@ the node's confirmation path for suspected outbound writes.
 | A-L06 | extensions/lark/botcodec/botcard.go | CardEntityContent | Encode a card entity reference as interactive message content. |
 | A-L06 | extensions/lark/botcodec/cardkit.go | CardCreate, CardUpdate, CardStream, CardSettings | Format card writes with escaped element paths and stable keys for each sequence. |
 | A-L06 | extensions/lark/botcodec/image.go | ImageUpload | Format the filename and multipart body with the detected extension. |
+| A-L06 | extensions/lark/botcodec/quota_pause.go | QuotaPausedError.Code, QuotaPausedError.ResumeAt, QuotaPausedError.Error, NewQuotaPause, QuotaPause.Allow, QuotaPause.RecordSuccess, QuotaPause.RecordRefusal, QuotaPause.Remaining, NewWritePacer, WritePacer.WithWait, WritePacer.Wait, IsWriteMethod | Pause outbound calls on monthly quota exhaustion with exponential backoff and pace write calls with a token bucket. |
+| A-L06 | extensions/lark/botcodec/retry_wait.go | RetryWait, RetryAfterDelay, RetryAfterDelayAt, SafeTopLevelKeys, FlexInt64.UnmarshalJSON, FlexInt64.Int64, FlexString.UnmarshalJSON, FlexString.String, FlexID.UnmarshalJSON, FlexID.String | Compute retry waits from rate-limit headers, sanitize diagnostic keys, and decode flexible wire fields. |
 | B-L06 | feishubot/image.go | Client.UploadImage | Upload once through the current bot. |
 | B-L12b | feishubot/cardkit.go | Client.CardCreate, Client.CardUpdate, Client.CardStream, Client.CardSettings | Use one increasing sequence and stable UUID per entity write. |
 | B-L12b | feishubot/cot.go | Client.CotCreate, Client.CotAppend, Client.CotComplete | Append and complete the same native agent message. |
