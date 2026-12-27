@@ -174,7 +174,7 @@ func (s *Service) toolAgentInterrupt(ctx context.Context, machine, self string, 
 	if err := s.interruptRefusal(ctx, self, am, c, then); err != nil {
 		return "", err
 	}
-	ownedFollowUp := then != "" && s.ensureTodosLoaded(ctx) == nil && s.ownedAgentFollowUp(ctx, machine, self, am, c)
+	ownedFollowUp := then != "" && s.ensureTodosLoaded(ctx) == nil && s.outboundGate().OwnFollowUp(ctx, machine, self, am.ID, c.SessionID)
 	confirmedStop := false
 	if ownedFollowUp {
 		if c, err = s.ownedInterruptTarget(ctx, machine, self, am, c); err != nil {
@@ -186,10 +186,10 @@ func (s *Service) toolAgentInterrupt(ctx context.Context, machine, self string, 
 		if then != "" {
 			summary += "\n\n" + then
 		}
-		if ok, outcome, err := s.confirmOutboundTo(ctx, machine, self, am.ID, c.SessionID, false, "agent_interrupt", then, summary, args); err != nil {
+		if ok, outcome, err := s.outboundGate().ConfirmTo(ctx, machine, self, am.ID, c.SessionID, false, "agent_interrupt", then, summary, args); err != nil {
 			return "", err
 		} else if !ok {
-			return outboundNotDone(outcome, "The user declined on the phone: the agent goes on as it was.", "the agent goes on as it was"), nil
+			return outboundonce.NotDone(outcome, "The user declined on the phone: the agent goes on as it was.", "the agent goes on as it was"), nil
 		}
 		if c, err = agentNow(ctx, s.sessions, am, c); err != nil {
 			return "", err
@@ -308,7 +308,7 @@ func (s *Service) ownedInterruptTarget(ctx context.Context, machine, self string
 		}
 		return proto.Session{}, agentStateUnknownErr(am.Name, c.SessionID)
 	}
-	if presence != sessionPresencePresent || current.Assistant || current.HiddenByDirectory() || current.IsDeleted() || runSpace(current) != runSpace(c) || !s.ownedAgentFollowUp(ctx, machine, self, am, current) {
+	if presence != sessionPresencePresent || current.Assistant || current.HiddenByDirectory() || current.IsDeleted() || runSpace(current) != runSpace(c) || !s.outboundGate().OwnFollowUp(ctx, machine, self, am.ID, current.SessionID) {
 		return proto.Session{}, errors.New("the Agent's supervision or privacy space changed; nothing was sent")
 	}
 	return current, nil

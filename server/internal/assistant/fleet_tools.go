@@ -294,7 +294,7 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		visitorID := s.visitor(ctx, machine, session)
 		tools = exttools.FilterSpaceTools(ctx, tools, s.ext, exttools.NewSpaceCall(assistant, callerSpace, spaceKnown, session, false, visitorID != ""), binding)
 		tools = foldadapt.FilterBaselineForToolSet(toolSetOf(ctx), s.ToolFoldingOn(ctx), tools, s.toolFoldingScene(ctx, machine, session, assistant, false, tools), s.ToolFoldingSensitiveMode(ctx), s.ext, visibility.Allowlist)
-		return larkxdm.VisitorTools(s.origins.publishing.WithNative(ctx, tools, visibility), assistant, visitorID != ""), resultErr // a visitor's has only its own (outward_reader.go)
+		return larkxdm.VisitorTools(s.origins.publishing.WithNative(ctx, tools, visibility), assistant, visitorID != ""), resultErr // a visitor's has only its own (guest.go)
 	}
 	// A plain guest's persisted allowlist names connector tools as they were when the guest was created. Intersect
 	// the listed tools with the connectors that currently offer each name, so a connector removed or a name rebound

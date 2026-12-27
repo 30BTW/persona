@@ -147,7 +147,7 @@ Core code that only calls a port in `larkhost` is not listed. It works the same 
 | B-L01 | Inbox visibility | assistant/inboxread/lark_mention.go | Match one mention reported by both the old and the current connector. |
 | B-L04 | Content and search | assistant/kblark/*.go, assistant/knowledge/kb_lark.go, kb/lark.go | Import meeting minutes and document titles on one schedule. Keep existing notes on a second import. |
 | CORE | Core policy and contracts | assistant/larkfamily/*.go | Match one chat across connector IDs, and keep send permissions out of session-wide grants. |
-| LARKX | larkx direction | assistant/larkxdm/*.go, assistant/settings/larkx_guest_settings.go, assistantwire/larkx_dm_guest.go, prompts/larkx_dm_guest.go | Private-message guests, their review and their settings. |
+| LARKX | larkx direction | assistant/larkx_dm.go, assistant/larkxdm/*.go, assistant/settings/larkx_guest_settings.go, assistantwire/larkx_dm_guest.go, prompts/larkx_dm_guest.go | Private-message guests, their review and their settings. |
 
 ### Command gate on each computer
 

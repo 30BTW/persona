@@ -14,7 +14,9 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The assistant's tracks (#13104, docs/assistant/health.md): a track is a named place the assistant's conversations
@@ -327,6 +329,68 @@ func (s *Service) trackPolicy(ctx context.Context, space string) sceneuse.TrackP
 // denyMainRead: space's track keeps its conversations' pages from the main conversation (TrackPolicy.DeniesMainRead).
 func (s *Service) denyMainRead(ctx context.Context, space string) bool {
 	return s.trackPolicy(ctx, space).DeniesMainRead()
+}
+
+// selfPolicy is the policy of the space conversation self runs in (the assistant's own, all off, for one that cannot
+// be told: as before, the tools that reach other conversations then reach the assistant's only).
+func (s *Service) selfPolicy(ctx context.Context, self string) sceneuse.TrackPolicy {
+	space, _ := s.selfSpace(ctx, self)
+	return s.trackPolicy(ctx, space)
+}
+
+// ixSpace is the space interaction ix belongs to: its directory's (a directory inside a space counts,
+// identity.SpaceAt: this only hides, so a `cd` that left the hook in a subfolder must not show the card, #2368), else
+// its conversation's space. spaceOf, which classifies, stays exact.
+func (s *Service) ixSpace(ctx context.Context, ix proto.Interaction) string {
+	if ix.Cwd != "" {
+		return identity.SpaceAt(ix.Cwd)
+	}
+	if ix.SessionID != "" && ix.MachineID == s.settings(ctx).MachineID {
+		space, _ := s.selfSpace(ctx, ix.SessionID)
+		return space
+	}
+	return ""
+}
+
+// ixPolicy is the policy of the space interaction ix belongs to (ixSpace).
+func (s *Service) ixPolicy(ctx context.Context, ix proto.Interaction) sceneuse.TrackPolicy {
+	return s.trackPolicy(ctx, s.ixSpace(ctx, ix))
+}
+
+// redactedNotice is what a push or a channel says for something redacted from track space: the health space's notice
+// for a track whose default categories carry health (as it always said there), else only that there is news, not
+// even which track.
+func (s *Service) redactedNotice(ctx context.Context, l i18n.Lang, space string) (title, body string) {
+	if floor, _ := s.trackFloor(ctx, space); slices.Contains(floor, categoryHealth) {
+		return spaceNotice(l)
+	}
+	return i18n.T(l, "assistant-health.sensitive_notice_title"), i18n.T(l, "assistant-health.sensitive_notice_body")
+}
+
+// sessionSpacePolicyBlocked reports whether session sid lives in an isolated/redacting track on
+// settings.MachineID, MainMachineID, hintMachine, or any known device.
+func (s *Service) sessionSpacePolicyBlocked(ctx context.Context, hintMachine, sid string, toMain ...bool) bool {
+	if sid == "" {
+		return false
+	}
+	if s.selfPolicy(ctx, sid).BlocksTaskTransfer(toMain...) {
+		return true
+	}
+	seen := map[string]bool{}
+	checkMachine := func(mid string) bool {
+		mid = s.canonical(mid)
+		if mid == "" || seen[mid] {
+			return false
+		}
+		seen[mid] = true
+		c, ok := s.session(ctx, mid, sid)
+		return ok && s.trackPolicy(ctx, runSpace(c)).BlocksTaskTransfer(toMain...)
+	}
+	cfg := s.settings(ctx)
+	if checkMachine(hintMachine) || checkMachine(cfg.MachineID) || checkMachine(cfg.mainRouteMachine()) || checkMachine(s.conversationMachine(ctx, sid, "")) {
+		return true
+	}
+	return slices.ContainsFunc(s.devices(ctx), func(d Device) bool { return checkMachine(d.ID) })
 }
 
 func (e trackEntry) policy() sceneuse.TrackPolicy {

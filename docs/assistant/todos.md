@@ -2811,7 +2811,7 @@ something, and Accept all still skips such tasks (`active_work`), saying so. The
 (`POST …/asks/{ask}/answer`) is not one of these closes: its one action on a conclusion that says the work cannot be
 done comes after the review already closed the task, so its reply carries no `still_running` (#26342).
 
-A to-do it makes is the user's own (no `origin`), except a piece of a request it will hand out ("Requests in pieces") or a to-do it opens for a Lark topic ("Opening a to-do from a topic"): work for an agent still goes through `task_plan`. In a health conversation, anything that writes asks first (`confirmOutbound`, `health.md`). The generated CLAUDE.md tells the assistant to use `todo_create` when the user says to note a to-do or to remind them of something.
+A to-do it makes is the user's own (no `origin`), except a piece of a request it will hand out ("Requests in pieces") or a to-do it opens for a Lark topic ("Opening a to-do from a topic"): work for an agent still goes through `task_plan`. In a health conversation, anything that writes asks first (`outboundonce.Gate`, `health.md`). The generated CLAUDE.md tells the assistant to use `todo_create` when the user says to note a to-do or to remind them of something.
 
 The main conversation's snapshot includes every open to-do in a compact, bounded index (question to-dos the snapshot's question line shows are left to that line), including old and personal to-dos with no `origin`; it also gives the total and a `todo_list` entrance. This is visibility only: a personal to-do stays the user's own and is not automatically supervised or dispatched to an Agent. Questions created by `ask_user` keep their dedicated snapshot section.
 

@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile/relayrows"
 	"github.com/nwverse/persona/server/internal/assistant/relayfold"
@@ -1972,9 +1973,9 @@ func (s *Service) crossSpaceDenied(ctx context.Context, callerSpace, targetSpace
 	return targetSpace != "" && targetSpace != callerSpace && s.trackPolicy(ctx, targetSpace).DeniesMainRead()
 }
 func (s *Service) confirmOutboundOrErr(ctx context.Context, machine, self, targetMachine, targetSession, tool, text, summary string, args json.RawMessage, nothing string) error {
-	ok, outcome, err := s.confirmOutboundTo(ctx, machine, self, targetMachine, targetSession, false, tool, text, summary, args)
+	ok, outcome, err := s.outboundGate().ConfirmTo(ctx, machine, self, targetMachine, targetSession, false, tool, text, summary, args)
 	if err == nil && !ok {
-		return errors.New(outboundNotDone(outcome, "The user declined on the phone: "+nothing+".", nothing))
+		return errors.New(outboundonce.NotDone(outcome, "The user declined on the phone: "+nothing+".", nothing))
 	}
 	return err
 }

@@ -832,8 +832,8 @@ and explicitly claimed by the owner (X5-A).
   `healthhost.Provide`/`Layer`/`Host` seam has been removed. `server/internal/modules/all/health.go` retains only thin
   opt-in catalog metadata under `!persona_without_health && !persona_core_only`.
 - **Shared with the core**: the legacy tables and read-only/migration adapters stay in `server/internal/db`; the tool
-  descriptions stay in `server/internal/prompts/mcp/health`. The Health *space* (its conversations' directory, policies
-  and outbound confirmation, `server/internal/assistant/health.go`), Tell Health host bridge
+  descriptions stay in `server/internal/prompts/mcp/health`. The Health *space* (its conversations' directory and its
+  notice, `server/internal/assistant/health.go`; what may leave it is `server/internal/assistant/outboundonce`'s), Tell Health host bridge
   (`server/internal/assistant/healthtell`), and workout upload validation/task scheduling
   (`server/internal/assistant/workouts`) stay in Core and activate only for a verified CLAIMED `extensions/health/`
   provider (`server/internal/assistant/health_layer.go`).

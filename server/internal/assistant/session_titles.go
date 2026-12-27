@@ -164,7 +164,7 @@ func (s *Service) cachedSpaceBlocked(space string) bool {
 	return true
 }
 
-// interactionSpacePolicyBlocked checks canonicalized cross-machine session space policy (health.go sessionSpacePolicyBlocked
+// interactionSpacePolicyBlocked checks canonicalized cross-machine session space policy (track_registry.go sessionSpacePolicyBlocked
 // plus DenyMainRead and directory-hidden checks). Returns (blocked, verified), where verified is true only when a concrete
 // space or non-empty Cwd was observed on a matching session (preventing empty stubs from bypassing space checks).
 func (s *Service) interactionSpacePolicyBlocked(ctx context.Context, hintMachine, sid string) (blocked, verified bool) {

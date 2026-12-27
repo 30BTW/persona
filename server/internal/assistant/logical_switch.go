@@ -191,7 +191,7 @@ func (s *Service) convswitch() *convswitch.Component {
 			}
 			return logicalSwitches{s: s, st: st}
 		},
-		ConfirmOutbound:           s.confirmOutbound,
+		ConfirmOutbound:           s.outboundGate().Confirm,
 		ConversationSwitchBlocked: s.conversationSwitchBlocked,
 		DirectionMachine:          s.directionMachineNow,
 		HistoryWake:               s.historyWake,

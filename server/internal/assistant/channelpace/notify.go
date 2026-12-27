@@ -123,7 +123,7 @@ func MirrorChecked(ctx context.Context, p NotifyPort, machine, session string, q
 	}
 	sess, ok := p.Session(ctx, machine, session)
 	if !ok || sess.WokeByTask && !main || p.MirrorRedact(ctx, sess) {
-		return // the runs of a space that redacts stay off the channels (health.go)
+		return // the runs of a space that redacts stay off the channels (track_registry.go)
 	}
 	if p.TransientRetryTurn(ctx, sess) {
 		return
@@ -191,7 +191,7 @@ func InteractionFanout(ctx context.Context, p NotifyPort, ix proto.Interaction) 
 			continue // a Just me turn's card: never in a channel (meeting_justme.go)
 		}
 		// "All questions" does not take a card that says something sensitive: only one the channel drives itself
-		// (health.go, info_use.go).
+		// (track_registry.go, info_use.go).
 		if !p.Drives(ctx, v.ID, ix.MachineID, ix.SessionID) && (!FeatureOn(v, channel.FeatureAllAsks) || redacts()) {
 			continue
 		}

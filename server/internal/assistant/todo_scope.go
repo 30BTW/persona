@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -10,10 +11,12 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
+	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
 	"github.com/nwverse/persona/server/internal/assistant/sceneuse"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/routes"
+	"github.com/nwverse/persona/server/internal/assistant/task/supervisionpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/todo/timeline/timelinewire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -722,4 +725,94 @@ func (s *Service) keepLinksLocked(id, machine, key string, keep db.KeptLinks) {
 			delete(s.todos.activeBySession, run)
 		}
 	}
+}
+
+// What the work domain answers about a to-do's privacy and who follows it up. The outbound gate and the custody boundary
+// ask only this (outboundHost); the to-dos and their rules stay here until the work domain has a package of its own.
+
+// todoPolicy applies source privacy; isolated tasks follow their durable execution.
+func (s *Service) todoPolicy(ctx context.Context, t Todo) sceneuse.TrackPolicy {
+	space, known := s.todoSourceSpace(ctx, t)
+	if _, isolated := taskConversationBinding(t); isolated && !known {
+		return sceneuse.StrictPolicy()
+	}
+	return s.trackPolicy(ctx, space)
+}
+
+// todoSourceSpace uses the durable execution for isolated tasks, including older rows with a main or empty origin.
+func (s *Service) todoSourceSpace(ctx context.Context, t Todo) (string, bool) {
+	if binding, isolated := taskConversationBinding(t); isolated {
+		if binding.SessionID == "" {
+			return "", false
+		}
+		return s.conversationSpace(ctx, binding.SessionID)
+	}
+	return s.selfSpace(ctx, t.Origin)
+}
+
+// todoPolicyBlocked reports whether task t originates from, links to, or is supervised by an
+// isolated/redacting track (by live session space across machines, linked spaces, or noted
+// conversation space; store errors fail closed).
+func (s *Service) todoPolicyBlocked(ctx context.Context, hintMachine string, t Todo, toMain ...bool) bool {
+	if s.todoPolicy(ctx, t).BlocksTaskTransfer(toMain...) {
+		return true
+	}
+	for _, sp := range t.Spaces {
+		for _, slug := range []string{sp.Space, identity.SpaceAt(sp.Space)} {
+			if s.trackPolicy(ctx, slug).BlocksTaskTransfer(toMain...) {
+				return true
+			}
+		}
+	}
+	ids := []string{t.Origin}
+	if t.Supervision != nil && t.Supervision.Supervisor != t.Origin {
+		ids = append(ids, t.Supervision.Supervisor)
+	}
+	ids = slices.DeleteFunc(ids, func(id string) bool { return id == "" })
+	for _, id := range ids {
+		if s.sessionSpacePolicyBlocked(ctx, hintMachine, id, toMain...) {
+			return true
+		}
+	}
+	if len(ids) == 0 {
+		return false
+	}
+	noted, err := s.readNotedSpaces(ctx, ids)
+	return err != nil || slices.ContainsFunc(ids, func(id string) bool {
+		return s.trackPolicy(ctx, noted[id]).BlocksTaskTransfer(toMain...)
+	})
+}
+
+// openTaskRestricted is todoPolicyBlocked of the open task Agent or conversation machine/session is on; false with none.
+func (s *Service) openTaskRestricted(ctx context.Context, home, machine, session string, toMain bool) bool {
+	t, open := s.openTodoOfAgent(machine, session)
+	return open && s.todoPolicyBlocked(ctx, home, t, toMain)
+}
+
+// followsOpenTask says whether conversation follows up the open task machine/session is on, and whether there is one. A
+// task no conversation opened is nobody's.
+func (s *Service) followsOpenTask(conversation, machine, session string) (follows, open bool) {
+	t, open := s.openTodoOfAgent(machine, session)
+	return open && t.Origin != "" && cmp.Or(supervisorOf(t), t.Origin) == conversation, open
+}
+
+// taskForCaller is to-do id as conversation stands to it, for a write of its own.
+func (s *Service) taskForCaller(ctx context.Context, home, conversation, id string) (outboundonce.Task, bool, error) {
+	t, found, err := s.todo(ctx, id)
+	if err != nil || !found {
+		return outboundonce.Task{}, false, err
+	}
+	agents := make([][2]string, len(t.Agents))
+	for i, a := range t.Agents {
+		agents[i] = [2]string{a.MachineID, a.SessionID}
+	}
+	restricted := s.todoPolicyBlocked(ctx, home, t, true)
+	owned := supervisionpolicy.OwnsTask(conversation, t.Origin, supervisorOf(t), t.DirectionID, t.ConversationID, s.governsSpaceTask(ctx, conversation, t))
+	return outboundonce.NewTask(restricted, owned, t.Origin, []string{t.DirectionID, t.ConversationID}, agents), true, nil
+}
+
+// taskRestricted is todoPolicyBlocked of to-do id, for the main conversation too; false when there is none.
+func (s *Service) taskRestricted(ctx context.Context, home, id string) (bool, error) {
+	t, found, err := s.todo(ctx, id)
+	return found && s.todoPolicyBlocked(ctx, home, t, true), err
 }

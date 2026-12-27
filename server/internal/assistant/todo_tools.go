@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
+	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -29,7 +30,7 @@ import (
 // on the phone, and reopening a task or a to-do with Agents is confirmed too. Completing a to-do asks on the phone only
 // when it has a real side effect: crossing conversation/supervisor ownership or stopping/closing a live or hanging
 // linked Agent (tasks_close.go). Plain to-dos and same-session to-dos with no active Agents complete directly. A health
-// conversation still asks before anything leaves its space (confirmOutbound). In autonomous mode a trusted caller's
+// conversation still asks before anything leaves its space (outboundGate). In autonomous mode a trusted caller's
 // card with no privacy boundary or live work runs audited instead (autonomy/todo_gate.go). Plain todos only: work for
 // an agent still goes through task_plan.
 
@@ -451,7 +452,7 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 		if !ok {
 			return "", errors.New("topic_message_id must identify a pending Lark topic message for this main conversation")
 		}
-		if ok, outcome, err := s.confirmOutbound(ctx, machine, self, "todo_create", "", title, args); err != nil || !ok {
+		if ok, outcome, err := s.outboundGate().Confirm(ctx, machine, self, "todo_create", "", title, args); err != nil || !ok {
 			return todoNotAllowed(outcome, err)
 		}
 		id, err := s.larkModule().DecideTopicTodo(ctx, run, title, strings.TrimSpace(a.Notes))
@@ -560,7 +561,7 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 		if aud == "" && plan.DirectionID == nil && (plan.ConversationID == nil || *plan.ConversationID == self) {
 			target = machine
 		}
-		if ok, outcome, err := s.confirmOutboundTo(ctx, machine, self, target, "", false, "todo_create", "", title, args); err != nil || !ok {
+		if ok, outcome, err := s.outboundGate().ConfirmTo(ctx, machine, self, target, "", false, "todo_create", "", title, args); err != nil || !ok {
 			return todoNotAllowed(outcome, err)
 		}
 		leader = s.supervisionRoleOf(ctx, self).IsLeader()
@@ -748,7 +749,7 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 			*e.DirectionID = ""
 		}
 	}
-	if ok, outcome, err := s.confirmOutbound(ctx, machine, self, "todo_update", "", t.Title, args); err != nil || !ok {
+	if ok, outcome, err := s.outboundGate().Confirm(ctx, machine, self, "todo_update", "", t.Title, args); err != nil || !ok {
 		return todoNotAllowed(outcome, err)
 	}
 	if checking {
@@ -932,7 +933,7 @@ func (s *Service) toolTodoDone(ctx context.Context, machine, self, name string, 
 		if err != nil || said != "" {
 			return said, err
 		}
-	} else if ok, outcome, err := s.confirmOutbound(ctx, machine, self, approvalTool, "", t.Title, args); err != nil || !ok {
+	} else if ok, outcome, err := s.outboundGate().Confirm(ctx, machine, self, approvalTool, "", t.Title, args); err != nil || !ok {
 		return todoNotAllowed(outcome, err)
 	}
 	var out Todo
@@ -1023,18 +1024,18 @@ func (s *Service) confirmTodoCard(ctx context.Context, machine, self, tool, summ
 		}
 	}
 	if r.Allow == nil || !*r.Allow {
-		return outboundNotDone(r.Outcome(), "The user declined on the phone: nothing changed.", "nothing changed"), nil
+		return outboundonce.NotDone(r.Outcome(), "The user declined on the phone: nothing changed.", "nothing changed"), nil
 	}
 	return "", nil
 }
 
 // todoNotAllowed is what a health conversation is told when a change did not get out of the space (outcome: how the
-// card ended, confirmOutbound): the user's decline only when they declined it themselves, else nobody answered.
+// card ended, outboundonce.Gate): the user's decline only when they declined it themselves, else nobody answered.
 func todoNotAllowed(outcome string, err error) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return outboundNotDone(outcome, "The user did not allow it on the phone: nothing changed.", "nothing changed"), nil
+	return outboundonce.NotDone(outcome, "The user did not allow it on the phone: nothing changed.", "nothing changed"), nil
 }
 
 // ---- helpers ----
@@ -1097,7 +1098,7 @@ func (s *Service) todoManageGuard(ctx context.Context, hintMachine string) auton
 
 // todoCompleteNeedsConfirm reports whether completing t from session self has a real side effect
 // requiring owner confirmation: crossing conversation ownership or closing work with a live or hanging
-// Agent or an active external run. Health-space outbound confirmation still runs via confirmOutbound.
+// Agent or an active external run. Health-space outbound confirmation still runs via outboundGate.
 func (s *Service) todoCompleteNeedsConfirm(ctx context.Context, t Todo, self string) bool {
 	return tododir.CompleteCrossSession(supervisorOf(t), t.Origin, self) || externalRunActive(t.ExternalRun) || s.todoHasActiveAgents(ctx, t)
 }

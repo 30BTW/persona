@@ -1710,7 +1710,7 @@ A person's summary.md (`WritePersonSummary`) is written from what is known: the 
 
 #### Who reads the private parts
 
-`views` and `inferences` are the user's private view of someone. A conversation that writes to other people on the user's behalf never reads them; the hub enforces this by the conversation's origin, without relying on the heading's instruction (`assistant/outward_reader.go`):
+`views` and `inferences` are the user's private view of someone. A conversation that writes to other people on the user's behalf never reads them; the hub enforces this by the conversation's origin, without relying on the heading's instruction (`assistant/guest.go`):
 
 | Conversation | Origin | Reads |
 | --- | --- | --- |

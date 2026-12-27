@@ -2019,6 +2019,23 @@ stop ([Control-plane evolution](../architecture/control-plane-evolution.md), "Do
   legacy selection is confirmed on (`confirmedMainMachine`, which many readers share), the rename and archive, and
   the transfer of to-dos, schedules and grants (`main_handover.go`), which writes the to-do table. The start op
   receipts serve every conversation's start and live in `sessionauth.Starts`.
+- **What may leave a conversation** is `assistant/outboundonce` (#43445). `Gate` decides whether a hand-off, a task
+  write, an Agent's start or a task plan goes at once or waits for the owner: who the caller is, whether it stays inside
+  the caller's privacy boundary, what the words carry (`privacy.Decide`) and the card, asked once for the same hand-off.
+  `assistant/custody/delegation` owns the one part that is custody's, whether a hand-off stays with the caller's own
+  descendants or is a report by `conversation_send` up to the main conversation. Both ask for facts through ports with
+  one provider each (sessions and computers, guests and outward readers, spaces, to-dos, the owner) and decide what an
+  unreadable one means, which differs by entry: an unreadable guest book or space record puts a hand-off outside the
+  boundary, unreadable to-dos do so for a report, a task write and an `agent_send` but not for a hand-off to one's own
+  descendant. The `Service` keeps one gate (`outboundGate` in `info_use.go`), and `outboundHost` there passes each
+  provider's answer on. What stays in the root is not the gate's: the to-dos' privacy and who answers for one
+  (`todo_scope.go`, the work domain's until it has a package), the spaces' policies and records (`track_registry.go`,
+  `conversation_space.go`), the caller's space and machine, and the category tagging (`info_use.go`). Archguard's
+  `TestOutboundRulesStayWithTheirOwners` keeps the decisions out of the root by name, and the adapter without a branch.
+- **Guests and visitors**: `guest.go` has what the root knows of a guest, an outward reader and a visitor whatever the
+  channel (the walk back to a visitor's root is `requestrole.VisitorTree`); `larkx_dm.go` is the Lark private-DM
+  adapter in one block, which tells two facts of its own (`visitorGuest`, `visitorKept`). `guest.go` imports nothing of
+  Lark's, which the same test checks.
 - **The idle fresh_segment rotation** is `assistant/autofresh` (#7891): the minute loop over the main conversation and
   the direction leaders the policy names, the fences a conversation passes before it rotates (idle long enough, no
   turn, card, queued input, compaction or switch), the probe of its active segment's compactions and items, the
@@ -2993,7 +3010,7 @@ stop ([Control-plane evolution](../architecture/control-plane-evolution.md), "Do
   none), which decides by itself what it covers (#42495). The root's `extensionGrant` in `extension_trust.go` only
   carries one, built from the stored trust; its `Hides` is the knowledge base's `DocGrant`, which reads the root's
   categories. A space's policy (`TrackPolicy`, `policy.go`) is the library's too: only `Tables.PolicyOf` and
-  `StrictPolicy` make one, its switches are read through predicates, and the root (`track_registry.go`, `health.go`)
+  `StrictPolicy` make one, its switches are read through predicates, and the root (`track_registry.go`)
   reads the space's data and passes it in. The root's aliases for the library's types and constants, `scenes`,
   `usageTables` and the forwarders `usage` and `baseUsage` live in `track_kinds.go`, so the files that use them (among
   them `track_registry.go` and `track_settings_test.go`) keep their names. The root's usage tests stay in the root

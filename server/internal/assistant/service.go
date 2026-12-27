@@ -446,7 +446,7 @@ type Service struct {
 	tags             convtags.Book[storedSettings]         // conversation_tags.go
 	directionFilings directionSessionsBook                 // direction_sessions.go
 	origins          originBook                            // origins.go
-	guests           guestBook                             // guest.go
+	guests           guestBook                             // larkx_dm.go
 	relays           relayBook                             // conversations.go
 	quietMessages    keptwatch.RateBook                    // quiet_messages.go: external quiet note rate limiting
 	eventLaunches    sync.Map                              // event ID to systemEventLaunchWait
@@ -532,30 +532,30 @@ type Service struct {
 	questions           questions     // tools.go (ask_user)
 	// deadlineSweeping: a sweep of the decisions past their deadline is running (decision_deadline.go).
 	deadlineSweeping   atomic.Bool
-	askTodos           askTodoBook                  // ask_todo.go: the questions nobody answered, now to-dos
-	askLaters          askround.Book                // ask_later.go: the questions asked without waiting, still out
-	approvals          approvaldurable.JournalFlow  // approval journal + delivery/recovery flow (approvaldurable/journal_flow.go)
-	cards              cardLedger                   // card_layers.go: the cards pushed to the owner, counted by day, source and which of the six kinds
-	cardAsks           sync.Map                     // card_layers.go: the source of each card ask has up (interaction id → source)
-	ownerQuestions     *cardburst.OwnerQuestionGate // fleet_ix.go: one push per owner question
-	live               contextState                 // context.go
-	rulebooksComponent rulebooksRef                 // settings_tool.go: the managed rulebooks and tone cards (internal/assistant/rulebooks, tonecards)
-	todos              todoBook                     // todos.go
-	rolePipelines      rolepipeline.Book            // role_pipeline.go: the collaboration role stages of a task
-	personalHandoffs   singleflight.Group           // concurrent retries of the same personal to-do hand-off
-	work               workBook                     // agents_work.go: the Agents business
-	reply              replyBook                    // agents_reply.go: the reminders of questions left unanswered
-	chans              channelsBook                 // channels.go
-	tposts             threadPoster                 // the lark module's thread_posts.go: what a todo tells its chat thread
-	lark               larkLayer                    // lark.go: the lark module's layer, the outbound channel port (s.chat())
-	tevents            todoEvents                   // todo_events.go: what the extensions are told of the todos
-	tpush              todosPush                    // todos.go: the {"type":"todos"} waiting for the rest of its write
-	directions         directionBook                // directions.go: the leaders' records and what the extensions were told of them
-	lreports           leaderReportBook             // leader_reports.go: what the leaders' tasks were reported as
-	outbound           outboundonce.Once            // one card per hand-off the owner is asked about, none again once allowed
-	dtree              directionTreeBook            // direction_tree.go: the direction tree the apps were last told of
-	tview              todoViewBook                 // todo_view_push.go: what the apps were told each to-do is filed under
-	trevision          todoRevisionBook             // todo_revision.go: the pushed read's cheap validator
+	askTodos           askTodoBook                       // ask_todo.go: the questions nobody answered, now to-dos
+	askLaters          askround.Book                     // ask_later.go: the questions asked without waiting, still out
+	approvals          approvaldurable.JournalFlow       // approval journal + delivery/recovery flow (approvaldurable/journal_flow.go)
+	cards              cardLedger                        // card_layers.go: the cards pushed to the owner, counted by day, source and which of the six kinds
+	cardAsks           sync.Map                          // card_layers.go: the source of each card ask has up (interaction id → source)
+	ownerQuestions     *cardburst.OwnerQuestionGate      // fleet_ix.go: one push per owner question
+	live               contextState                      // context.go
+	rulebooksComponent rulebooksRef                      // settings_tool.go: the managed rulebooks and tone cards (internal/assistant/rulebooks, tonecards)
+	todos              todoBook                          // todos.go
+	rolePipelines      rolepipeline.Book                 // role_pipeline.go: the collaboration role stages of a task
+	personalHandoffs   singleflight.Group                // concurrent retries of the same personal to-do hand-off
+	work               workBook                          // agents_work.go: the Agents business
+	reply              replyBook                         // agents_reply.go: the reminders of questions left unanswered
+	chans              channelsBook                      // channels.go
+	tposts             threadPoster                      // the lark module's thread_posts.go: what a todo tells its chat thread
+	lark               larkLayer                         // lark.go: the lark module's layer, the outbound channel port (s.chat())
+	tevents            todoEvents                        // todo_events.go: what the extensions are told of the todos
+	tpush              todosPush                         // todos.go: the {"type":"todos"} waiting for the rest of its write
+	directions         directionBook                     // directions.go: the leaders' records and what the extensions were told of them
+	lreports           leaderReportBook                  // leader_reports.go: what the leaders' tasks were reported as
+	outbound           atomic.Pointer[outboundonce.Gate] // info_use.go, made at first use
+	dtree              directionTreeBook                 // direction_tree.go: the direction tree the apps were last told of
+	tview              todoViewBook                      // todo_view_push.go: what the apps were told each to-do is filed under
+	trevision          todoRevisionBook                  // todo_revision.go: the pushed read's cheap validator
 	todoListResponses  todoListResponseCache
 	offers             routeBook   // route.go: the directions offered for New chats
 	fleetUp            atomic.Bool // the fleet has been brought up since this process started (FleetUp): the pending cards are the real ones (lark_board.go)
@@ -1119,7 +1119,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 			return s.knownBefore(ctx, machine, given)
 		})
 		if kept, before = root, known; err != nil {
-			return beforeNodeWrite(method, rpc.NotSent(err)) // (outward_reader.go)
+			return beforeNodeWrite(method, rpc.NotSent(err)) // (guest.go)
 		} else if root != "" {
 			defer larkxComponent(s).EndBinding(p)
 			params = p // a typed request too: as kept, under the id it is given
