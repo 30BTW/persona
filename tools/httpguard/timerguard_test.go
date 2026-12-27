@@ -1598,6 +1598,60 @@ func f() []*time.Timer {
 	}
 }
 
+// TestTimerGuardLocalTypeChainResolvedAtDeclarationSite ensures a local alias
+// chain (type A H) keeps the H visible when A was declared, so a later or inner
+// same-named local type cannot retroactively change A's underlying kind.
+func TestTimerGuardLocalTypeChainResolvedAtDeclarationSite(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want int
+	}{
+		{
+			name: "outer alias meets inner shadowed type",
+			src: `package p
+import "time"
+type H []*time.Timer
+func f() []*time.Timer {
+	type A H
+	{
+		type H struct{ timer *time.Timer }
+		original := A{}
+		h := original
+		h[0] = time.NewTimer(time.Second)
+		return original
+	}
+}
+`,
+			want: 0,
+		},
+		{
+			name: "same-block alias declared before shadowing type",
+			src: `package p
+import "time"
+type H []*time.Timer
+func f() []*time.Timer {
+	type A H
+	type H struct{ timer *time.Timer }
+	original := A{}
+	h := original
+	h[0] = time.NewTimer(time.Second)
+	return original
+}
+`,
+			want: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			findings := timerGuardScan(t, tc.src)
+			if len(findings) != tc.want {
+				t.Fatalf("want %d finding(s), got %d: %v", tc.want, len(findings), findings)
+			}
+		})
+	}
+}
+
 // TestExtensionsNoNewTimerLeaks scans the real extensions/ tree and enforces
 // the shrink-only timer_leak_baseline.json. Set UPDATE_TIMERGUARD_BASELINE=1 to
 // regenerate it; new files and raised counts are refused.

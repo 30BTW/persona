@@ -129,13 +129,21 @@ func (b *timerGuardBinding) timerGuardRestore(st timerGuardBindingState) {
 	b.closureEscaped = st.closureEscaped
 }
 
+// timerGuardLocalType records a local type declaration at its source position.
+// The position lets alias chains resolve at the declaration site, so a later
+// same-named type cannot retroactively change an earlier alias.
+type timerGuardLocalType struct {
+	expr ast.Expr
+	pos  token.Pos
+}
+
 // timerGuardScope is one lexical scope (function, block, if/for/switch/select
 // clause). A nil parent is the function scope.
 type timerGuardScope struct {
 	parent       *timerGuardScope
 	vars         map[string]*timerGuardBinding
-	types        map[string]ast.Expr // local TypeSpec underlying types shadow package names
-	closureDepth int                 // nesting depth of the function literal owning this scope (0 = ordinary function)
+	types        map[string]timerGuardLocalType // local TypeSpecs shadow package names
+	closureDepth int                            // nesting depth of the function literal owning this scope (0 = ordinary function)
 }
 
 func timerGuardNewScope(parent *timerGuardScope) *timerGuardScope {
@@ -146,7 +154,7 @@ func timerGuardNewScope(parent *timerGuardScope) *timerGuardScope {
 	return &timerGuardScope{
 		parent:       parent,
 		vars:         map[string]*timerGuardBinding{},
-		types:        map[string]ast.Expr{},
+		types:        map[string]timerGuardLocalType{},
 		closureDepth: depth,
 	}
 }
@@ -160,18 +168,20 @@ func (s *timerGuardScope) lookup(name string) *timerGuardBinding {
 	return nil
 }
 
-// lookupType walks local scopes for a shadowing type declaration.
-func (s *timerGuardScope) lookupType(name string) ast.Expr {
+// lookupType walks local scopes for a type declaration visible before
+// beforePos (NoPos matches any). It returns the declaration, its owning scope
+// and its position so alias chains resolve at their declaration site.
+func (s *timerGuardScope) lookupType(name string, beforePos token.Pos) (timerGuardLocalType, *timerGuardScope, bool) {
 	for sc := s; sc != nil; sc = sc.parent {
-		if t, ok := sc.types[name]; ok {
-			return t
+		if lt, ok := sc.types[name]; ok && (beforePos == token.NoPos || lt.pos < beforePos) {
+			return lt, sc, true
 		}
 	}
-	return nil
+	return timerGuardLocalType{}, nil, false
 }
 
-func (s *timerGuardScope) declareType(name string, typ ast.Expr) {
-	s.types[name] = typ
+func (s *timerGuardScope) declareType(name string, typ ast.Expr, pos token.Pos) {
+	s.types[name] = timerGuardLocalType{expr: typ, pos: pos}
 }
 
 func (s *timerGuardScope) declare(name string) *timerGuardBinding {
@@ -757,7 +767,7 @@ func (a *timerGuardAnalyzer) walkGenDecl(gen *ast.GenDecl, scope *timerGuardScop
 	for _, spec := range gen.Specs {
 		if ts, ok := spec.(*ast.TypeSpec); ok && ts.Name != nil {
 			// Record local type shadowing in the current lexical scope.
-			scope.declareType(ts.Name.Name, ts.Type)
+			scope.declareType(ts.Name.Name, ts.Type, ts.Pos())
 			continue
 		}
 		vs, ok := spec.(*ast.ValueSpec)
@@ -978,7 +988,7 @@ func (a *timerGuardAnalyzer) timerGuardRHSState(expr ast.Expr, scope *timerGuard
 		if ptrDepth > 0 {
 			hostRef = true
 		} else {
-			hostRef = a.timerGuardTypeIsReference(lit.Type, scope, map[string]bool{})
+			hostRef = a.timerGuardTypeIsReference(lit.Type, scope, lit.Pos(), map[string]bool{})
 		}
 	} else if id, ok := timerGuardUnwrap(expr).(*ast.Ident); ok {
 		// Copy the nil-versus-empty sentinel too: an empty local composite
@@ -1029,31 +1039,14 @@ func timerGuardPeelHost(expr ast.Expr) (ast.Expr, int) {
 	}
 }
 
-// lookupTypeDef resolves a named type in lexical scope first, then the
-// current file's declarations and finally same-package siblings. The bool
-// reports whether the definition came from a local scope.
-func (a *timerGuardAnalyzer) lookupTypeDef(name string, scope *timerGuardScope) (ast.Expr, bool) {
-	if scope != nil {
-		if t := scope.lookupType(name); t != nil {
-			return t, true
-		}
-	}
-	if t := a.typeDefs[name]; t != nil {
-		return t, false
-	}
-	if t := a.pkgTypes[name]; t != nil {
-		return t, false
-	}
-	return nil, false
-}
-
 // timerGuardTypeIsReference reports whether a composite literal type is
 // reference-typed (slice, map or pointer). Named types are resolved through
-// local/package aliases and definition chains. Once a name resolves at
-// package level, recursive resolution drops the local scope so a same-named
-// function-local type cannot shadow the package definition. A struct or fixed
+// local/package aliases and definition chains. Local aliases are resolved at
+// their declaration site (declaration scope and position), so a later or inner
+// same-named type cannot retroactively change them. Once a name resolves at
+// package level, recursive resolution drops the local scope. A struct or fixed
 // array returns false.
-func (a *timerGuardAnalyzer) timerGuardTypeIsReference(t ast.Expr, scope *timerGuardScope, seen map[string]bool) bool {
+func (a *timerGuardAnalyzer) timerGuardTypeIsReference(t ast.Expr, scope *timerGuardScope, beforePos token.Pos, seen map[string]bool) bool {
 	switch typ := timerGuardUnparen(t).(type) {
 	case *ast.MapType:
 		return true
@@ -1067,15 +1060,16 @@ func (a *timerGuardAnalyzer) timerGuardTypeIsReference(t ast.Expr, scope *timerG
 			return false
 		}
 		seen[name] = true
-		def, fromLocal := a.lookupTypeDef(name, scope)
-		if def == nil {
-			return false // external or unknown named type: conservative value copy
+		if lt, declScope, ok := scope.lookupType(name, beforePos); ok {
+			return a.timerGuardTypeIsReference(lt.expr, declScope, lt.pos, seen)
 		}
-		nextScope := scope
-		if !fromLocal {
-			nextScope = nil
+		if def := a.typeDefs[name]; def != nil {
+			return a.timerGuardTypeIsReference(def, nil, token.NoPos, seen)
 		}
-		return a.timerGuardTypeIsReference(def, nextScope, seen)
+		if def := a.pkgTypes[name]; def != nil {
+			return a.timerGuardTypeIsReference(def, nil, token.NoPos, seen)
+		}
+		return false // external or unknown named type: conservative value copy
 	default:
 		return false
 	}
