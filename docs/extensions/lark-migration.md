@@ -122,9 +122,12 @@ File owners and steps are in the [migration inventory](lark-migration-inventory.
 - Lark becomes its own extension. It does not merge into larkx, which signs in to the web client with a different
   identity and credentials, or into feishu-bots.
 - The lark-cli command gate stays on each computer. The extension never approves its own commands.
-- Meetings get no new public interface. Questions with buttons are separate work. The switch waits until both have an
-  equivalent for the extension, and until the owner approves it.
-- Data stays where it is. Only the process that writes it changes, and there is one writer at a time.
+- Capabilities move one at a time: first the sync of documents, chats and minutes, then the Inbox, then the bot. Each has
+  its own owner and its own switch. The owner approves every switch.
+- Meetings get no new public interface and stay in the hub when the bot moves. Questions with buttons are separate work.
+  Only the bot's switch waits for them.
+- There is one writer at a time. What the extension needs to go on is copied into its own storage at the switch, because
+  an extension cannot write the hub's tables. The hub's copy is frozen until a rollback.
 
 ### Where the candidate lives
 
@@ -163,7 +166,7 @@ The new extension's own ID is `lark`. A same-ID package from the official market
 | Channel `feishu` | The hub. `channel.Reserved` refuses it to every extension. | Keep it reserved. The host lets only the verified successor of the built-in serve it, as `HostManagedTool` does for reserved tool names. | The host serves it again. Conversations, bindings and `feishu-` message IDs never changed. |
 | API prefix `lark` | The hub for `GET /api/v1/lark/raw/documents/read`, or larkx when it runs. larkx also holds the API contribution ID `lark`. | Do not claim it. The host keeps the document route and calls the active implementation. | Nothing to undo. |
 | Connector `larkcli` | The hub. Extensions cannot take it. | Make it transferable, but only to the verified successor. The hub's connector leaves the registry first, and the Inbox source, mutes and archive names stay the same. | `restoreOwnConnector` puts the hub's connector back. |
-| Connector `larksync` | The hub. Extensions cannot take it. | As `larkcli`, and only after the running sync has committed or stopped. | As `larkcli`. The next run starts from the last committed cursor. |
+| Connector `larksync` | The hub. Extensions cannot take it. | As `larkcli`, and only after the running sync has committed or stopped. | As `larkcli`, and only after the copy back is complete ([Rolling back the sync](#rolling-back-the-sync)). |
 | Connector `feishu` | feishu-sidebar | Never claim it. | Nothing to undo. |
 | Connector `lark` | A Lark gateway extension, when one is installed | Never claim it. | Nothing to undo. |
 
@@ -202,22 +205,32 @@ over the other's messages.
 
 | Data | Where it stays | Rule |
 | --- | --- | --- |
-| Bot app, owner pairing, sync bindings | Host settings, sealed | The extension asks the host for a short-lived token. It never receives the app secret or a refresh token. |
-| Refresh tokens | `bots.feishu.sync.bindings` | Each refresh voids the old token, so a copy would sign the owner out. Only the host refreshes, under the binding's lock. |
-| Sync cursors, index and outbox | The `lark_sync_*` tables | One run commits all three in one transaction. |
+| Bot app, owner pairing, sync bindings | Host settings, sealed | Pairing and bindings stay in the host. The app secret moves to the extension, which exchanges tokens for the host as a [token provider](lark-token-providers.md). The host then keeps no copy, so a rollback asks for the secret again. |
+| Refresh tokens | `bots.feishu.sync.bindings` | Each refresh voids the old token, so a copy would sign the owner out. Only the host stores them and starts a refresh, under the binding's lock. The extension sees one during the call that exchanges it and never stores it. It keeps only the short-lived access token. |
+| Sync cursors, index and outbox | The `lark_sync_*` tables, or the extension's `storage.records` while it has the sync | One run commits all three at once. The tables are frozen while the extension has the sync. |
 | lark-cli login | Each computer | Not moved. The extension never reads the login files. |
 | Chats, archive, Inbox items, mutes | Their current tables and names | Readable with either implementation, and with Lark switched off. |
 
 ### Switching writers
 
-The host stores one choice, `built-in` or `extension`, with a generation number. This follows the recording writer switch
-(#39639). Every write carries the generation, and the host refuses an old one.
+The host stores one owner per capability, `builtin` or `extension`, with a generation that grows by one at every change
+(table `capability_owners`). A capability without a row belongs to the built-in. Only the sync, `lark.sync`, has an owner
+today. Nothing changes it yet.
+
+Every write to the sync's tables names the owner and generation its run began under. The database compares them in the
+same transaction and holds the row, so a change of owner waits for a commit under way, and a later one is refused. A run
+from an earlier generation is refused even when the built-in has the sync again. While the extension has the sync, the
+built-in starts no run and prunes nothing.
+
+The steps below are for one capability. The others go on as they were.
 
 1. Check the package, permissions, IDs and data version. Nothing has changed yet.
-2. Stop taking new work: bot messages, sends, sync runs and meeting joins. Refuse the switch while a meeting is live.
+2. Stop taking this capability's new work: sync runs, Inbox reads, or bot messages and sends. Refuse the bot's switch
+   while a meeting is live.
 3. Let running work finish. Record each send as sent, failed or unknown.
-4. Stop the old writer and confirm its bot connection is closed.
-5. Save the new choice and the next generation in one transaction.
+4. Stop the old writer. For the bot, confirm its connection is closed.
+5. Copy the saved state, compare the copy with its source, and save the new owner and the next generation. Refuse a copy
+   that would not fit before anything is written.
 6. Start the new writer paused. Once it proves its identity and reads the saved state, let it take new work.
 
 A send with an unknown outcome is never sent again, by either writer. The new writer sees it as unknown and tells the
@@ -227,25 +240,37 @@ owner, who can check the chat and decide.
 
 | Failure | Result |
 | --- | --- |
-| Before step 5 | The old writer resumes. Its data and choice never changed. |
+| Before the new owner is saved in step 5 | The old writer resumes. Its data and the saved owner never changed. |
 | Work does not finish in time at step 3 | The switch is cancelled and the old writer resumes. |
-| The database does not confirm step 5 | Neither writer starts until the saved choice has been read back. |
-| The new writer does not start or stops later | Lark shows as unavailable. The old writer does not start by itself. The owner can retry or roll back. |
-| The owner rolls back | The same six steps in the other direction, with a new generation. |
+| The database does not confirm step 5 | Neither writer starts until the saved owner has been read back. |
+| The new writer does not start or stops later | The capability shows as unavailable. The old writer does not start by itself. The owner can retry or roll back. |
+| The owner rolls back | The same six steps in the other direction, with a new generation. The new writer loses its write access before anything is copied. |
 | Lark is switched off or the package is removed | No writer runs. History stays readable and the data is kept. |
 
 Rolling back works only while the built-in is still in the release and can read the data. Until the built-in is deleted,
 the extension must not write a format that the built-in cannot read.
 
+### Rolling back the sync
+
+The built-in must not go on from its frozen tables. The knowledge base keeps its own position in the outbox, by sequence
+number, and that position moved on with the extension. New rows numbered below it are taken as read, so their messages
+never arrive. In a test 1542 messages were lost this way.
+
+The extension's write access is withdrawn first. Then the cursors, the index, the outbox, its sequence and the owner are
+restored in one transaction. The sequence goes on after the knowledge base's position. If the transaction does not
+complete, the sync stays with the extension and is stopped, and the owner can try again.
+
 ### Order of work
 
-1. Finish the steps in the inventory that take the module's logic out from behind the host's internal types.
-2. Give questions with buttons and meetings an equivalent.
-3. Build the handling of IDs, the old addresses and the writer choice above. Test the switch and the rollback on a copy of
-   real data.
-4. Ask the owner. Only then register the candidate, switched off, and publish the package.
-5. Switch, and keep the built-in for the rollback period.
-6. Delete the module, its registration and the writer choice. The IDs and the data stay.
+Steps 1 to 4 are done once for each capability, in the order sync, Inbox, bot.
+
+1. Finish the steps in the inventory that the capability needs. The bot also needs an equivalent for questions with
+   buttons.
+2. Build its handling of IDs, old addresses and its owner. Test the switch and the rollback on a copy of realistic data.
+3. Ask the owner. Before the first switch, this includes registering the candidate, switched off, and publishing the
+   package.
+4. Switch, and keep the built-in for the rollback period.
+5. When every capability has moved, delete the module, its registration and the saved owners. The IDs and the data stay.
 
 ## Verification
 

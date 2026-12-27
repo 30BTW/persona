@@ -53,7 +53,7 @@ Paths are relative to `server/internal/modules/lark`. The prefixes `all/` and `e
 | B-L03 | Incremental sync | larksync/larksync.go, larksync/im.go, larksync/client.go, larksync/run.go, larksync/service_run.go | One run per account and bot binding across manual, scheduled and IM work. Preserve per-resource progress, refresh lock, staged records and outbox commit order. |
 | B-L04 | Content and search | larksync/drive.go, larksync/content.go, larksync/search_docs.go, larksync/search_messages.go, larksync/members.go | Drive, Wiki, document, minutes and message search windows, linked content and member names follow the binding's current scope. |
 | B-L04 | Content and search | extmgr/lark_docs.go | Preserve the read-only document route, selected CLI profile, links and response projection. |
-| B-L05 | Sync bindings | larksync/service.go, larksync/service_store.go, larksync/service_auth.go, larksync/service_connector.go, larksync/service_register.go, larksync/service_routes.go, extmgr/larksync_host.go | One service per manager owns settings, registration, sealed pending grants, routes, index and archive publication. Drain before reusing checkpoints. |
+| B-L05 | Sync bindings | larksync/service.go, larksync/service_store.go, larksync/service_auth.go, larksync/service_connector.go, larksync/service_register.go, larksync/service_routes.go, extmgr/larksync_host.go | One service per manager owns settings, registration, sealed pending grants, routes, index and archive publication. Drain before reusing checkpoints. Start nothing while the extension has the sync. |
 | B-L06 | Bot transport | feishubot/api.go, feishubot/conn.go, feishubot/configure.go, feishubot/register.go, feishubot/user_access.go, feishubot/document_comment.go | One current connection per chat bot. Preserve app identity, grant source, event checks, multipart assembly and callback acknowledgements. |
 | B-L06 | Bot transport | extmgr/lark_events.go | Publish committed sync metadata once through the subscribed and permitted event path. This file does not consume bot frames. |
 | B-L07 | Interaction receipts | ask_cards.go, asks.go, card_actions.go, answer.go, message.go, text_answer.go | Claim a message or interaction once, keep old card IDs answerable, reconcile reconnects and reject stale presses. |
@@ -69,7 +69,7 @@ Paths are relative to `server/internal/modules/lark`. The prefixes `all/` and `e
 | B-L12a | Chat dispatch | layer.go, chat.go, chat_state.go, commands.go, menu.go, models.go, model_cmd.go, forward_note.go, stop.go | One chat book and ordered input queue per layer. Preserve pairing, current target, menu claims, forwarded notes and stop ownership. Ask Assistant for the selected conversation’s catalog and switch result. Keep first-turn choices out of stored targets. |
 | B-L12b | Turn streaming | core.go, progress.go, stream.go, turn.go, cot.go, cot_worker.go, timings.go, feishubot/cot.go | One writer per run and agent message. Keep the selected worker or synchronous cursor through fold, recall, restart and final answer. Drain workers before replacement. |
 | B-L12c | Push delivery | push.go, card_design.go, feishubot/source_answer.go | One keyed push or mirror destination per notice. Keep retry state, result card limits and inline or file fallback on the same delivery. |
-| B-L13 | Provider activation | module.go, all/lark.go, all/node/lark.go | Switch the module, assistant layer and node providers together only after every domain has drained. Verify disabled, pruned, upgrade and rollback paths. |
+| B-L13 | Provider activation | module.go, all/lark.go, all/node/lark.go | Switch one capability at a time, each after its own work has drained, as in [Switching writers](lark-migration.md#switching-writers). Verify disabled, pruned, upgrade and rollback paths. |
 | B-L13 | Provider activation | extensions/lark/program.go, extensions/lark/cmd/lark/main.go | The candidate that will take over. It reports that it is not enabled, and no host registers it. See [Moving to a standalone extension](lark-migration.md#moving-to-a-standalone-extension). |
 
 B-L12 is split into B-L12a, B-L12b and B-L12c. Review each separately. B-L14 owns deletion after B-L13 proves the replacement
@@ -168,7 +168,7 @@ Core code that only calls a port in `larkhost` is not listed. It works the same 
 
 | Step | Site | Entries | Single active path |
 | --- | --- | --- | --- |
-| B-L03 | db/migrations/manager/20261125053132_lark_sync.sql | lark_sync_cursors, lark_sync_index, lark_sync_outbox | One run commits its cursors, deduplication index and outbox in a single transaction. Move the writer, never the tables. |
+| B-L03 | db/migrations/manager/20261125053132_lark_sync.sql | lark_sync_cursors, lark_sync_index, lark_sync_outbox | One run commits its cursors, deduplication index and outbox in a single transaction. Only the built-in writes these tables. They are frozen while the extension has the sync. Every write is checked in its own transaction against the saved owner (`capability_owners`). |
 
 ### Client pages
 

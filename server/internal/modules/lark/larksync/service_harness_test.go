@@ -123,6 +123,7 @@ type memSyncStore struct {
 	seq       int64
 	commits   int
 	commitErr error
+	tenure    larksyncwire.Tenure // zero: the sync never changed hands
 }
 
 func newMemSyncStore(now func() time.Time) *memSyncStore {
@@ -136,6 +137,29 @@ func newMemSyncStore(now func() time.Time) *memSyncStore {
 
 var _ larksyncwire.Store = (*memSyncStore)(nil)
 
+func (s *memSyncStore) LarkSyncTenure(context.Context) (larksyncwire.Tenure, error) {
+	s.lmu.Lock()
+	defer s.lmu.Unlock()
+	return s.tenureLocked(), nil
+}
+
+func (s *memSyncStore) tenureLocked() larksyncwire.Tenure {
+	if s.tenure == (larksyncwire.Tenure{}) {
+		return larksyncwire.FirstTenure()
+	}
+	return s.tenure
+}
+
+func (s *memSyncStore) refuses(held larksyncwire.Tenure) bool {
+	return held != s.tenureLocked() || held.Owner != larksyncwire.OwnerBuiltin
+}
+
+func (s *memSyncStore) changeOwner(to larksyncwire.Owner) {
+	s.lmu.Lock()
+	defer s.lmu.Unlock()
+	s.tenure = larksyncwire.Tenure{Owner: to, Generation: s.tenureLocked().Generation + 1}
+}
+
 func (s *memSyncStore) LarkSyncCursors(_ context.Context, binding string) (map[string]string, error) {
 	s.lmu.Lock()
 	defer s.lmu.Unlock()
@@ -146,9 +170,12 @@ func (s *memSyncStore) LarkSyncCursors(_ context.Context, binding string) (map[s
 	return out, nil
 }
 
-func (s *memSyncStore) DeleteLarkSyncCursors(_ context.Context, binding string) error {
+func (s *memSyncStore) DeleteLarkSyncCursors(_ context.Context, held larksyncwire.Tenure, binding string) error {
 	s.lmu.Lock()
 	defer s.lmu.Unlock()
+	if s.refuses(held) {
+		return larksyncwire.ErrNotOwner
+	}
 	delete(s.cursors, binding)
 	return nil
 }
@@ -165,9 +192,12 @@ func (s *memSyncStore) LarkSyncIndex(_ context.Context, keys []string) (map[stri
 	return out, nil
 }
 
-func (s *memSyncStore) CommitLarkSyncRun(_ context.Context, binding string, cursors map[string]string, recs []larksyncwire.IndexRecord, outbox []larksyncwire.OutboxRow) error {
+func (s *memSyncStore) CommitLarkSyncRun(_ context.Context, held larksyncwire.Tenure, binding string, cursors map[string]string, recs []larksyncwire.IndexRecord, outbox []larksyncwire.OutboxRow) error {
 	s.lmu.Lock()
 	defer s.lmu.Unlock()
+	if s.refuses(held) {
+		return larksyncwire.ErrNotOwner
+	}
 	if s.commitErr != nil {
 		return s.commitErr
 	}
@@ -225,9 +255,12 @@ func (s *memSyncStore) LarkSyncDocsSince(_ context.Context, since time.Time) ([]
 	return out, nil
 }
 
-func (s *memSyncStore) PruneLarkSyncOutbox(_ context.Context, before time.Time) (int64, error) {
+func (s *memSyncStore) PruneLarkSyncOutbox(_ context.Context, held larksyncwire.Tenure, before time.Time) (int64, error) {
 	s.lmu.Lock()
 	defer s.lmu.Unlock()
+	if s.refuses(held) {
+		return 0, larksyncwire.ErrNotOwner
+	}
 	n := len(s.outbox)
 	s.outbox = slices.DeleteFunc(s.outbox, func(o larksyncwire.OutboxRow) bool { return o.CreatedAt.Before(before) })
 	return int64(n - len(s.outbox)), nil

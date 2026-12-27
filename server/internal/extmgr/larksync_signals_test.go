@@ -153,7 +153,7 @@ func TestLarkSyncSignalsWithKBSelectionAndRetention(t *testing.T) {
 			"url":      "https://tenant.feishu.cn/docx/testtokenbbbbbbbbbbbbbbbbbb",
 		}},
 	})
-	if err := store.CommitLarkSyncRun(ctx, key, map[string]string{
+	if err := store.CommitLarkSyncRun(ctx, larksyncwire.FirstTenure(), key, map[string]string{
 		larksyncwire.PendingLinksCursor: string(queuePayload),
 	}, nil, nil); err != nil {
 		t.Fatal(err)

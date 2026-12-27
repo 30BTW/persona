@@ -3,6 +3,7 @@ package larksyncwire
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -887,14 +888,37 @@ const (
 // for OutboxDoc, handed to the knowledge base exactly as it was written.
 type OutboxPayload json.RawMessage
 
+// Owner is who runs the sync and writes its data.
+type Owner string
+
+const (
+	OwnerBuiltin   Owner = "builtin"   // the hub's own sync, on the tables Store names
+	OwnerExtension Owner = "extension" // the extension that took it over, on its own storage
+)
+
+// Tenure is one owner's stretch of the sync. Generation grows by one at every change of owner, so work that began before
+// a change is told apart even when the same owner has the sync again.
+type Tenure struct {
+	Owner      Owner
+	Generation int64
+}
+
+// FirstTenure is the tenure of a sync that never changed hands.
+func FirstTenure() Tenure { return Tenure{Owner: OwnerBuiltin, Generation: 1} }
+
+// ErrNotOwner refuses a write to the built-in's tables under a tenure that is over or is not the built-in's.
+var ErrNotOwner = errors.New("lark sync: another owner has the sync")
+
 // Store keeps what the sync's runs read and hand over (Postgres tables lark_sync_cursors, lark_sync_index and
-// lark_sync_outbox). A manager whose store does not implement it leaves the sync unavailable.
+// lark_sync_outbox). A manager whose store does not implement it leaves the sync unavailable. Every write names the
+// tenure its work began under and is refused (ErrNotOwner), changing nothing, unless the built-in still holds it.
 type Store interface {
+	LarkSyncTenure(ctx context.Context) (Tenure, error)
 	LarkSyncCursors(ctx context.Context, binding string) (map[string]string, error)
-	DeleteLarkSyncCursors(ctx context.Context, binding string) error
+	DeleteLarkSyncCursors(ctx context.Context, held Tenure, binding string) error
 	LarkSyncIndex(ctx context.Context, keys []string) (map[string]IndexRecord, error)
-	CommitLarkSyncRun(ctx context.Context, binding string, cursors map[string]string, recs []IndexRecord, outbox []OutboxRow) error
+	CommitLarkSyncRun(ctx context.Context, held Tenure, binding string, cursors map[string]string, recs []IndexRecord, outbox []OutboxRow) error
 	LarkSyncOutboxAfter(ctx context.Context, kind OutboxKind, after int64, limit int) ([]OutboxRow, error)
 	LarkSyncDocsSince(ctx context.Context, since time.Time) ([]OutboxRow, error)
-	PruneLarkSyncOutbox(ctx context.Context, before time.Time) (int64, error)
+	PruneLarkSyncOutbox(ctx context.Context, held Tenure, before time.Time) (int64, error)
 }

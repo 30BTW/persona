@@ -209,7 +209,12 @@ func (s *Service) flushPendingCursorDelete(ctx context.Context, key string, rt *
 		return
 	}
 	if store := s.host.SyncStore(); store != nil {
-		if err := store.DeleteLarkSyncCursors(context.WithoutCancel(ctx), key); err != nil {
+		ctx := context.WithoutCancel(ctx)
+		held, err := store.LarkSyncTenure(ctx)
+		if err == nil {
+			err = store.DeleteLarkSyncCursors(ctx, held, key)
+		}
+		if err != nil {
 			s.host.Logf("lark sync: %s: drop cursors: %v", key, err)
 		}
 	}
@@ -414,6 +419,14 @@ func (s *Service) runHeld(ctx context.Context, key, mode string, rt *bindingRunt
 	if store == nil {
 		return errUnavailable
 	}
+	// Read before the cursors: whatever this run commits is refused once the sync has changed hands since.
+	held, err := store.LarkSyncTenure(ctx)
+	if err != nil {
+		return err
+	}
+	if held.Owner != larksyncwire.OwnerBuiltin {
+		return larksyncwire.ErrNotOwner
+	}
 	runCtx, cancelRun := context.WithCancel(ctx)
 	runGen := rt.beginRun(cancelRun)
 	defer func() {
@@ -529,7 +542,7 @@ func (s *Service) runHeld(ctx context.Context, key, mode string, rt *bindingRunt
 		if rt.isRevoked(runGen) {
 			return true, nil
 		}
-		return false, store.CommitLarkSyncRun(cctx, key, moved, recs, rows)
+		return false, store.CommitLarkSyncRun(cctx, held, key, moved, recs, rows)
 	}
 	var commitErr error
 	var chats, docs int
@@ -551,6 +564,9 @@ func (s *Service) runHeld(ctx context.Context, key, mode string, rt *bindingRunt
 		revoked, commitErr = commitRun(runCtx, moved, idx.records(), rows)
 		if revoked {
 			return errNoBinding
+		}
+		if errors.Is(commitErr, larksyncwire.ErrNotOwner) {
+			return commitErr // not a failure of the binding: its health and schedule are the new owner's to report
 		}
 		if commitErr == nil {
 			s.logUnreadable(key, res)
@@ -603,7 +619,7 @@ func (s *Service) runHeld(ctx context.Context, key, mode string, rt *bindingRunt
 		rt.commitMu.Lock()
 		if cur, err := s.load(context.WithoutCancel(ctx)); err == nil {
 			if curBinding := cur.binding(key); curBinding == nil || curBinding.pending() {
-				if derr := store.DeleteLarkSyncCursors(context.WithoutCancel(ctx), key); derr != nil {
+				if derr := store.DeleteLarkSyncCursors(context.WithoutCancel(ctx), held, key); derr != nil {
 					s.host.Logf("lark sync: %s: drop cursors: %v", key, derr)
 				}
 			}
@@ -1779,7 +1795,8 @@ func isIMDue(b syncBinding, fallbackTier string, now time.Time) bool {
 }
 
 // Loop is the scheduler: every tickEvery it runs the due bindings, reminds of authorizations that end
-// soon and prunes the outbox. A member hub and a hub without the database run none.
+// soon and prunes the outbox. A member hub and a hub without the database run none, and while an extension has the sync
+// only the reminders go on.
 func (s *Service) Loop(ctx context.Context) {
 	if !s.available() {
 		return
@@ -1807,8 +1824,21 @@ func (s *Service) tickOnce(ctx context.Context) {
 		return
 	}
 	now := s.clock()
-	if store := s.host.SyncStore(); store != nil && (s.lastPrune.IsZero() || now.Sub(s.lastPrune) >= pruneEvery) {
-		if n, err := store.PruneLarkSyncOutbox(ctx, now.Add(-outboxKeep)); err != nil {
+	s.remind(ctx)
+	store := s.host.SyncStore()
+	if store == nil {
+		return
+	}
+	held, err := store.LarkSyncTenure(ctx)
+	if err != nil {
+		s.host.Logf("lark sync: owner: %v", err)
+		return
+	}
+	if held.Owner != larksyncwire.OwnerBuiltin {
+		return
+	}
+	if s.lastPrune.IsZero() || now.Sub(s.lastPrune) >= pruneEvery {
+		if n, err := store.PruneLarkSyncOutbox(ctx, held, now.Add(-outboxKeep)); err != nil {
 			s.host.Logf("lark sync: prune: %v", err)
 		} else {
 			s.lastPrune = now
@@ -1817,7 +1847,6 @@ func (s *Service) tickOnce(ctx context.Context) {
 			}
 		}
 	}
-	s.remind(ctx)
 	st, err := s.load(ctx)
 	if err != nil {
 		return

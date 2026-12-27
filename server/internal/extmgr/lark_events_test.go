@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 )
@@ -25,37 +24,7 @@ import (
 // dedup index, outbox) so real extension processes can receive events emitted by the real module's sync service.
 type larkSyncExtStore struct {
 	*extensionStore
-	sync *larkSyncMemStore
-}
-
-var _ larksyncwire.Store = (*larkSyncExtStore)(nil)
-
-func (s *larkSyncExtStore) LarkSyncCursors(ctx context.Context, binding string) (map[string]string, error) {
-	return s.sync.LarkSyncCursors(ctx, binding)
-}
-
-func (s *larkSyncExtStore) DeleteLarkSyncCursors(ctx context.Context, binding string) error {
-	return s.sync.DeleteLarkSyncCursors(ctx, binding)
-}
-
-func (s *larkSyncExtStore) LarkSyncIndex(ctx context.Context, keys []string) (map[string]larksyncwire.IndexRecord, error) {
-	return s.sync.LarkSyncIndex(ctx, keys)
-}
-
-func (s *larkSyncExtStore) CommitLarkSyncRun(ctx context.Context, binding string, cursors map[string]string, recs []larksyncwire.IndexRecord, outbox []db.LarkSyncOutbox) error {
-	return s.sync.CommitLarkSyncRun(ctx, binding, cursors, recs, outbox)
-}
-
-func (s *larkSyncExtStore) LarkSyncOutboxAfter(ctx context.Context, kind larksyncwire.OutboxKind, after int64, limit int) ([]db.LarkSyncOutbox, error) {
-	return s.sync.LarkSyncOutboxAfter(ctx, kind, after, limit)
-}
-
-func (s *larkSyncExtStore) LarkSyncDocsSince(ctx context.Context, since time.Time) ([]db.LarkSyncOutbox, error) {
-	return s.sync.LarkSyncDocsSince(ctx, since)
-}
-
-func (s *larkSyncExtStore) PruneLarkSyncOutbox(ctx context.Context, before time.Time) (int64, error) {
-	return s.sync.PruneLarkSyncOutbox(ctx, before)
+	larksyncwire.Store
 }
 
 // larkEventOpen is a scriptable Open Platform for the real larksync.Syncer. The extmgr tests reach the module through
@@ -304,7 +273,7 @@ func TestLarkMessagesEventsReachOnlyAuthorizedExtensions(t *testing.T) {
 			h := newTestManager(t)
 			extStore := newExtensionStore()
 			syncStore := newLarkSyncMemStore(func() time.Time { return now })
-			h.store = &larkSyncExtStore{extensionStore: extStore, sync: syncStore}
+			h.store = &larkSyncExtStore{extensionStore: extStore, Store: syncStore}
 			open := newLarkEventOpen(t)
 			h.cfg.Bots.Feishu = FeishuBotConfig{AppID: "cli_example", AppSecret: "example-secret", Domain: open.srv.URL}
 			startTestExtensions(t, h)
