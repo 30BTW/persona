@@ -102,13 +102,21 @@ export class UIPlacementReads {
     this.publishStatus = publishStatus;
   }
 
+  // `reconnected` is false for a `features_changed`, which says the features again on the same connection.
   async connect(hello: Record<string, Object>, hubScope: string, read: FetchPlacement, write?: PatchPlacement,
-    fetchPlan?: FetchPlacementPlan): Promise<void> {
-    await this.connectOwner(publicPlacementAccess(hello, hubScope), read, write, fetchPlan);
+    fetchPlan?: FetchPlacementPlan, reconnected: boolean = true): Promise<void> {
+    await this.connectOwner(publicPlacementAccess(hello, hubScope), read, write, fetchPlan, reconnected);
   }
 
   async connectOwner(access: UIPlacementAccess | undefined, read: FetchPlacement, write?: PatchPlacement,
-    fetchPlan?: FetchPlacementPlan): Promise<void> {
+    fetchPlan?: FetchPlacementPlan, reconnected: boolean = true): Promise<void> {
+    const last = this.active;
+    if (!reconnected && access && last && samePlacementOwner(access.owner, last.owner)) {
+      // An owner that left names no view: its layout stays on screen, read-only.
+      if (!access.available) { await this.setCarrierAvailable(access.owner.manager_id, false); return; }
+      // The same placements neither end an edit nor cause another read.
+      if (last.available && cacheKey(access) === cacheKey(last) && (last.current || last.reading || last.writing)) return;
+    }
     this.active = undefined;
     this.publish(access?.owner.kind === 'hub_public' ? this.publicCache.get(cacheKey(access)) : undefined);
     if (!access) {

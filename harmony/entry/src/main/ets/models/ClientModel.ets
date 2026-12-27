@@ -2004,7 +2004,7 @@ export class ClientModel {
     return !!row && Wire.bool(row.data(), UI_PLACEMENTS_FEATURE);
   }
 
-  private connectPrivatePlacements(hello: Record<string, Object>, repo: HubRepository, connectionCurrent: () => boolean): void {
+  private connectPrivatePlacements(hello: Record<string, Object>, repo: HubRepository, connectionCurrent: () => boolean, reconnected: boolean): void {
     // Directory views can have live connections to other assistants. Only the selected assistant owns shortcuts.
     if (this.detached) return;
     const owner = this.privatePlacementOwner();
@@ -2019,7 +2019,7 @@ export class ClientModel {
     }, async (patch: UIPlacementPatch): Promise<Record<string, Object> | undefined> => {
       const value = current() ? await repo.patchPrivateUIPlacements(manager, patch) : undefined;
       return current() ? value : undefined;
-    });
+    }, undefined, reconnected);
   }
 
   private updatePrivatePlacementAvailability(): void {
@@ -5880,7 +5880,7 @@ export class ClientModel {
       dispatchCallEvent: (type: string, data: Record<string, Object>): void => this.callEvent?.(type, data),
       eventListeners: (): Set<(payload: string, type: string) => void> => this.eventListeners,
       peerSessionStore: (view: ClientModel): ClientSessionStore => view.sessionStore,
-      connectPrivatePlacements: (hello: Record<string, Object>, repo: HubRepository, connectionCurrent: () => boolean): void => this.connectPrivatePlacements(hello, repo, connectionCurrent),
+      connectPrivatePlacements: (hello: Record<string, Object>, repo: HubRepository, connectionCurrent: () => boolean, reconnected: boolean): void => this.connectPrivatePlacements(hello, repo, connectionCurrent, reconnected),
       hydrateSessionListAfterHello: (generation: number, scope: string): Promise<void> => this.hydrateSessionListAfterHello(generation, scope),
       privatePlacementOwner: (): UIPlacementOwnerRef => this.privatePlacementOwner(),
       refreshLoadedCollaborationRoles: (view?: ClientModel): void => (view || this).refreshLoadedCollaborationRoles(),

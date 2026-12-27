@@ -70,6 +70,9 @@ export interface UIPlacementAccess {
   timelineV2?: boolean;
 }
 
+/** The event, and the client feature that asks for it, that replaces a hello's features on the same connection. */
+export const FEATURES_CHANGED = 'features_changed';
+
 export function placementOwner(raw: Object | undefined): UIPlacementOwnerRef | undefined {
   const owner = raw as UIPlacementOwnerRef | undefined;
   return (owner?.kind === 'hub_public' || owner?.kind === 'assistant_private') &&
