@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"pgregory.net/rapid"
 )
 
 func instantWait(_ context.Context, _ time.Duration) error { return nil }
@@ -437,4 +438,248 @@ func TestBacklogReconcileAttemptTimeoutAndOuterBudget(t *testing.T) {
 	if expiredAttempts != 1 {
 		t.Fatalf("expired outer ctx retried %d times, want 1 attempt only", expiredAttempts)
 	}
+}
+
+func TestRunBacklogAdvancesAcrossEmptyFilteredPagesAndStopsOnNonAdvancingCursor(t *testing.T) {
+	t.Run("empty_advancing_page_continues_catchup", func(t *testing.T) {
+		var c Cache
+		k := NewKey("node-alpha", "conv-empty-advance")
+		sess := NewSession(true, false, false, 15)
+
+		var requestedAfter []int
+		type deliveredFrame struct {
+			items     int
+			moreAfter bool
+			batchMore bool
+		}
+		var delivered []deliveredFrame
+
+		c.RunBacklog(
+			context.Background(), k, sess, "conv-empty-advance",
+			10, true, false, false, 70, BacklogRetryPolicy{},
+			NewBacklogCallbacks(
+				func(_ context.Context, params map[string]any, out *Page) error {
+					after := params["after_seq"].(int)
+					requestedAfter = append(requestedAfter, after)
+					switch after {
+					case 10:
+						// Filtered/hidden transcript span: 0 visible items, but to_seq advanced to 50 with more_after=true.
+						*out = reconcileAfterPage("hist-empty", 10, 50, true)
+					case 50:
+						*out = reconcileAfterPage("hist-empty", 50, 70, false,
+							assistantItem(60, "after filtered span"),
+							assistantItem(70, "latest reply"),
+						)
+					default:
+						return errors.New("unexpected after_seq")
+					}
+					return nil
+				},
+				func(p Page, moreAfter, batchMore bool) bool {
+					delivered = append(delivered, deliveredFrame{
+						items: len(p.Items()), moreAfter: moreAfter, batchMore: batchMore,
+					})
+					return true
+				},
+				func(after int, err error) {
+					t.Fatalf("unexpected RunBacklog error at after=%d: %v", after, err)
+				},
+			),
+		)
+
+		if len(requestedAfter) != 2 || requestedAfter[0] != 10 || requestedAfter[1] != 50 {
+			t.Fatalf("requested after_seq = %v, want [10 50]", requestedAfter)
+		}
+		if len(delivered) != 2 {
+			t.Fatalf("delivered %d frames, want 2: %+v", len(delivered), delivered)
+		}
+		if delivered[0] != (deliveredFrame{items: 0, moreAfter: false, batchMore: true}) {
+			t.Fatalf("frame 0 = %+v, want {items:0 moreAfter:false batchMore:true}", delivered[0])
+		}
+		if delivered[1] != (deliveredFrame{items: 2, moreAfter: false, batchMore: false}) {
+			t.Fatalf("frame 1 = %+v, want {items:2 moreAfter:false batchMore:false}", delivered[1])
+		}
+	})
+
+	t.Run("non_advancing_or_regressing_page_stops_and_preserves_more_after", func(t *testing.T) {
+		cases := []struct {
+			name      string
+			page1     Page
+			wantItems int
+		}{
+			{
+				name:      "regressing_cursor_on_page_1",
+				page1:     reconcileAfterPage("hist-reset", 0, 40, true, assistantItem(40, "truncated")),
+				wantItems: 1,
+			},
+			{
+				name:      "stalled_cursor_equal_to_after",
+				page1:     reconcileAfterPage("hist-stall", 50, 50, true, assistantItem(50, "same")),
+				wantItems: 1,
+			},
+			{
+				name:      "empty_page_without_advancing_to_seq",
+				page1:     Page{moreAfter: true, span: NewSpan("hist-empty-no-to", ptr(50), nil, nil)},
+				wantItems: 0,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var c Cache
+				k := NewKey("node-alpha", "conv-nonadv-"+tc.name)
+				sess := NewSession(true, false, false, 20)
+
+				var requestedAfter []int
+				var lastMoreAfter, lastBatchMore bool
+				var deliveredCount int
+
+				c.RunBacklog(
+					context.Background(), k, sess, "conv-nonadv-"+tc.name,
+					10, true, false, false, 100, BacklogRetryPolicy{},
+					NewBacklogCallbacks(
+						func(_ context.Context, params map[string]any, out *Page) error {
+							after := params["after_seq"].(int)
+							requestedAfter = append(requestedAfter, after)
+							if len(requestedAfter) == 1 {
+								*out = reconcileAfterPage("hist-1", 10, 50, true, assistantItem(50, "page 0"))
+								return nil
+							}
+							*out = tc.page1
+							return nil
+						},
+						func(p Page, moreAfter, batchMore bool) bool {
+							deliveredCount++
+							lastMoreAfter = moreAfter
+							lastBatchMore = batchMore
+							return true
+						},
+						func(after int, err error) {
+							t.Fatalf("unexpected RunBacklog error at after=%d: %v", after, err)
+						},
+					),
+				)
+
+				if len(requestedAfter) != 2 || requestedAfter[0] != 10 || requestedAfter[1] != 50 {
+					t.Fatalf("requested after_seq = %v, want [10 50] (must not loop or regress)", requestedAfter)
+				}
+				if deliveredCount != 2 || !lastMoreAfter || lastBatchMore {
+					t.Fatalf("delivered=%d last=(moreAfter:%v batchMore:%v), want 2 with (true, false)", deliveredCount, lastMoreAfter, lastBatchMore)
+				}
+			})
+		}
+	})
+
+	t.Run("initial_since_zero_preserves_more_after", func(t *testing.T) {
+		p := latestPage("hist-init", false, assistantItem(10, "head"))
+		p.moreAfter = true
+		next, more, moreAfter, batchMore := BacklogFrameState(0, 0, BacklogMaxPages, p, 10)
+		if next != 0 || more || !moreAfter || batchMore {
+			t.Fatalf("BacklogFrameState(since=0, moreAfter=true) = (%d,%v,%v,%v), want (0,false,true,false)", next, more, moreAfter, batchMore)
+		}
+	})
+}
+
+func TestRapidRunBacklogCursorProgression(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		since := rapid.IntRange(1, 50).Draw(rt, "since")
+		numPages := rapid.IntRange(1, BacklogMaxPages+2).Draw(rt, "numPages")
+		type pageSpec struct {
+			empty     bool
+			itemSeq   int
+			hasTo     bool
+			toSeq     int
+			moreAfter bool
+		}
+		specs := make([]pageSpec, numPages)
+		for i := range numPages {
+			specs[i] = pageSpec{
+				empty:     rapid.Bool().Draw(rt, "empty"),
+				itemSeq:   rapid.IntRange(0, 500).Draw(rt, "itemSeq"),
+				hasTo:     rapid.Bool().Draw(rt, "hasTo"),
+				toSeq:     rapid.IntRange(0, 500).Draw(rt, "toSeq"),
+				moreAfter: rapid.Bool().Draw(rt, "moreAfter"),
+			}
+		}
+
+		var c Cache
+		k := NewKey("node-rapid", "conv-rapid")
+		sess := NewSession(false, false, false, 0)
+
+		var cursors []int
+		type frame struct {
+			pageMoreAfter bool
+			moreAfter     bool
+			batchMore     bool
+		}
+		var frames []frame
+
+		c.RunBacklog(
+			context.Background(), k, sess, "conv-rapid",
+			since, true, false, false, 0, BacklogRetryPolicy{},
+			NewBacklogCallbacks(
+				func(_ context.Context, params map[string]any, out *Page) error {
+					idx := len(cursors)
+					cursors = append(cursors, params["after_seq"].(int))
+					sp := specs[min(idx, len(specs)-1)]
+					var items []proto.Item
+					if !sp.empty {
+						items = []proto.Item{assistantItem(sp.itemSeq, "x")}
+					}
+					var to *int
+					if sp.hasTo {
+						v := sp.toSeq
+						to = &v
+					}
+					*out = Page{
+						items:     items,
+						moreAfter: sp.moreAfter,
+						span:      NewSpan("hist-r", ptr(params["after_seq"].(int)), to, nil),
+					}
+					return nil
+				},
+				func(p Page, moreAfter, batchMore bool) bool {
+					frames = append(frames, frame{
+						pageMoreAfter: p.MoreAfter(),
+						moreAfter:     moreAfter,
+						batchMore:     batchMore,
+					})
+					return true
+				},
+				func(after int, err error) {
+					rt.Fatalf("unexpected error at after=%d: %v", after, err)
+				},
+			),
+		)
+
+		if len(cursors) < 1 || len(cursors) > BacklogMaxPages {
+			rt.Fatalf("fetched %d pages, want in [1, %d]", len(cursors), BacklogMaxPages)
+		}
+		if len(frames) != len(cursors) {
+			rt.Fatalf("delivered %d frames != fetched %d pages", len(frames), len(cursors))
+		}
+		if cursors[0] != since {
+			rt.Fatalf("first cursor = %d, want %d", cursors[0], since)
+		}
+		for i := 1; i < len(cursors); i++ {
+			if cursors[i] <= cursors[i-1] {
+				rt.Fatalf("cursors not strictly increasing: %v", cursors)
+			}
+		}
+		for i, f := range frames {
+			isLast := i == len(frames)-1
+			if !isLast {
+				if !f.batchMore || f.moreAfter {
+					rt.Fatalf("intermediate frame %d has batchMore=%v moreAfter=%v, want true/false", i, f.batchMore, f.moreAfter)
+				}
+			} else {
+				if f.batchMore {
+					rt.Fatalf("final frame %d has batchMore=true, want false", i)
+				}
+				if f.pageMoreAfter && !f.moreAfter {
+					rt.Fatalf("final frame %d dropped page.MoreAfter()=true", i)
+				}
+			}
+		}
+	})
 }

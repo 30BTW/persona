@@ -114,19 +114,20 @@ func BacklogParams(sid string, since, after int, lazy, fold bool) map[string]any
 }
 
 // BacklogNext computes whether a catch-up backlog loop should request another page,
-// the next after_seq cursor, and whether maxPages capped the catch-up (more_after).
-func BacklogNext(since, page, maxPages int, p Page) (nextAfter int, more bool, cappedMoreAfter bool) {
-	items := p.Items()
-	more = since > 0 && p.MoreAfter() && len(items) > 0
-	if more && page+1 >= maxPages {
-		return 0, false, true
-	}
-	if !more {
+// the next after_seq cursor, and whether catch-up stopped with more_after remaining.
+// after is the current catch-up cursor (the initial since on page 0).
+func BacklogNext(after, page, maxPages int, p Page) (nextAfter int, more bool, cappedMoreAfter bool) {
+	if after <= 0 || !p.MoreAfter() {
 		return 0, false, false
 	}
-	nextAfter = items[len(items)-1].Seq
+	if items := p.Items(); len(items) > 0 {
+		nextAfter = items[len(items)-1].Seq
+	}
 	if to := p.ToSeq(); to != nil && *to > nextAfter {
 		nextAfter = *to
+	}
+	if nextAfter <= after || page+1 >= maxPages {
+		return 0, false, true
 	}
 	return nextAfter, true, false
 }
@@ -135,12 +136,15 @@ func BacklogNext(since, page, maxPages int, p Page) (nextAfter int, more bool, c
 // delivered backlog page. Stale fallback pages never loop for another remote
 // page and set more_after=true whenever the stale tail is incomplete or behind
 // the hub's known tip sequence.
-func BacklogFrameState(since, page, maxPages int, p Page, tipSeq int) (nextAfter int, more, moreAfter, batchMore bool) {
+func BacklogFrameState(after, page, maxPages int, p Page, tipSeq int) (nextAfter int, more, moreAfter, batchMore bool) {
 	if p.Stale() {
 		to := intOf(p.ToSeq())
 		return 0, false, p.MoreAfter() || (tipSeq > 0 && to < tipSeq), false
 	}
-	nextAfter, more, capped := BacklogNext(since, page, maxPages, p)
+	if after <= 0 {
+		return 0, false, p.MoreAfter(), false
+	}
+	nextAfter, more, capped := BacklogNext(after, page, maxPages, p)
 	if capped {
 		return 0, false, true, false
 	}
@@ -297,7 +301,7 @@ func (c *Cache) RunBacklog(
 			}
 			return
 		}
-		nextAfter, more, moreAfter, batchMore := BacklogFrameState(since, page, BacklogMaxPages, res, tipSeq)
+		nextAfter, more, moreAfter, batchMore := BacklogFrameState(after, page, BacklogMaxPages, res, tipSeq)
 		if cb.deliver != nil && !cb.deliver(res, moreAfter, batchMore) {
 			return
 		}
