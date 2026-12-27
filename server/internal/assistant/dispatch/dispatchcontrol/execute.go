@@ -194,8 +194,12 @@ func (s *Executor) Reserve(ctx context.Context, h assistantwire.TodoContextHando
 	return st.ReserveDispatch(ctx, todo, string(h.ID), string(h.SourceMachine), string(h.SourceSession), h.BriefRevision, requirements, *run)
 }
 
+func recoverableHandoff(h *assistantwire.TodoContextHandoff) bool {
+	return h != nil && h.TodoID != "" && h.ID != "" && h.TargetMachine != "" && h.TargetSession != ""
+}
+
 func Recover(ctx context.Context, store any, h *assistantwire.TodoContextHandoff) error {
-	if h == nil || h.TodoID == "" || h.ID == "" || h.TargetMachine == "" || h.TargetSession == "" {
+	if !recoverableHandoff(h) {
 		return ErrRejected
 	}
 	st, ok := store.(interface {
@@ -220,9 +224,9 @@ func HandoffTarget(h *assistantwire.TodoContextHandoff, err error) (string, stri
 }
 
 // NeedsRecover reports whether a dispatch-checked handoff hit an existing
-// non-accepted but targeted row that recovery can reconcile.
+// non-accepted row with complete recovery identity and target fields.
 func NeedsRecover(dispatchCheck func(context.Context) error, claimOK bool, h *assistantwire.TodoContextHandoff) bool {
-	return dispatchCheck != nil && claimOK && h != nil && h.DeliveryStatus != "accepted" && h.TargetSession != ""
+	return dispatchCheck != nil && claimOK && recoverableHandoff(h) && h.DeliveryStatus != "accepted"
 }
 
 // RecoveredHandoff recovers an existing dispatch handoff row and re-reads it

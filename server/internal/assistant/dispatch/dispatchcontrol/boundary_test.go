@@ -375,6 +375,126 @@ func TestBoundaryExecutorRejectsEmptyHandoffTargetAndNilRecoverInputs(t *testing
 	}
 }
 
+func TestBoundaryNeedsRecoverAlignsWithRecover(t *testing.T) {
+	check := func(context.Context) error { return nil }
+	complete := &assistantwire.TodoContextHandoff{
+		ID: "h1", TodoID: "t1", DeliveryStatus: "unknown", TargetMachine: "box", TargetSession: "s2",
+	}
+	cases := []struct {
+		name            string
+		check           func(context.Context) error
+		claimOK         bool
+		h               *assistantwire.TodoContextHandoff
+		wantNeeds       bool
+		wantRecoverPass bool
+	}{
+		{
+			name:            "complete unknown row eligible and recoverable",
+			check:           check,
+			claimOK:         true,
+			h:               complete,
+			wantNeeds:       true,
+			wantRecoverPass: true,
+		},
+		{
+			name:            "complete pending row eligible and recoverable",
+			check:           check,
+			claimOK:         true,
+			h:               &assistantwire.TodoContextHandoff{ID: "h1", TodoID: "t1", DeliveryStatus: "pending", TargetMachine: "box", TargetSession: "s2"},
+			wantNeeds:       true,
+			wantRecoverPass: true,
+		},
+		{
+			name:            "target session set without target machine stays on replay path",
+			check:           check,
+			claimOK:         true,
+			h:               &assistantwire.TodoContextHandoff{ID: "h1", TodoID: "t1", DeliveryStatus: "unknown", TargetSession: "s2"},
+			wantNeeds:       false,
+			wantRecoverPass: false,
+		},
+		{
+			name:            "target machine set without target session stays on replay path",
+			check:           check,
+			claimOK:         true,
+			h:               &assistantwire.TodoContextHandoff{ID: "h1", TodoID: "t1", DeliveryStatus: "unknown", TargetMachine: "box"},
+			wantNeeds:       false,
+			wantRecoverPass: false,
+		},
+		{
+			name:            "missing todo id stays on replay path",
+			check:           check,
+			claimOK:         true,
+			h:               &assistantwire.TodoContextHandoff{ID: "h1", DeliveryStatus: "unknown", TargetMachine: "box", TargetSession: "s2"},
+			wantNeeds:       false,
+			wantRecoverPass: false,
+		},
+		{
+			name:            "missing handoff id stays on replay path",
+			check:           check,
+			claimOK:         true,
+			h:               &assistantwire.TodoContextHandoff{TodoID: "t1", DeliveryStatus: "unknown", TargetMachine: "box", TargetSession: "s2"},
+			wantNeeds:       false,
+			wantRecoverPass: false,
+		},
+		{
+			name:            "already accepted row skips recovery",
+			check:           check,
+			claimOK:         true,
+			h:               &assistantwire.TodoContextHandoff{ID: "h1", TodoID: "t1", DeliveryStatus: "accepted", TargetMachine: "box", TargetSession: "s2"},
+			wantNeeds:       false,
+			wantRecoverPass: true,
+		},
+		{
+			name:            "nil check skips recovery",
+			check:           nil,
+			claimOK:         true,
+			h:               complete,
+			wantNeeds:       false,
+			wantRecoverPass: true,
+		},
+		{
+			name:            "claim false skips recovery",
+			check:           check,
+			claimOK:         false,
+			h:               complete,
+			wantNeeds:       false,
+			wantRecoverPass: true,
+		},
+		{
+			name:            "nil handoff skips recovery",
+			check:           check,
+			claimOK:         true,
+			h:               nil,
+			wantNeeds:       false,
+			wantRecoverPass: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotNeeds := NeedsRecover(tc.check, tc.claimOK, tc.h)
+			if gotNeeds != tc.wantNeeds {
+				t.Fatalf("NeedsRecover = %v, want %v", gotNeeds, tc.wantNeeds)
+			}
+			calls := 0
+			st := &countingRecoverStore{onRecover: func() { calls++ }}
+			err := Recover(context.Background(), st, tc.h)
+			if tc.wantRecoverPass {
+				if err != nil || calls != 1 {
+					t.Fatalf("Recover err=%v calls=%d, want nil/1", err, calls)
+				}
+			} else {
+				if !errors.Is(err, ErrRejected) || calls != 0 {
+					t.Fatalf("Recover err=%v calls=%d, want ErrRejected/0", err, calls)
+				}
+			}
+			if gotNeeds && err != nil {
+				t.Fatalf("NeedsRecover selected row rejected by Recover: err=%v", err)
+			}
+		})
+	}
+}
+
 type countingRecoverStore struct {
 	onRecover func()
 }
@@ -452,6 +572,18 @@ func TestBoundaryTurnKnownReadFollowFlagsAndTodoPrefix(t *testing.T) {
 		"tail '-f' /var/log/app.log",
 		"tail \"-F\" /var/log/app.log",
 		"rg\t-f patterns.txt file.go",
+		"grep -fpatterns.txt input",
+		"rg -fpatterns.txt input",
+		"grep -f=patterns.txt input",
+		"rg -f=patterns.txt input",
+		"grep -ifpatterns.txt input",
+		"rg -ifpatterns.txt input",
+		"grep -rifpatterns.txt dir",
+		"rg -Sfpatterns.txt input",
+		"grep '-fpatterns.txt' input",
+		"rg \"-ifpatterns.txt\" input",
+		"grep --file patterns.txt input",
+		"rg --file=patterns.txt input",
 	} {
 		raw, _ := json.Marshal(cmd)
 		if knownRead("Bash", map[string]json.RawMessage{"command": raw}) {
@@ -462,11 +594,29 @@ func TestBoundaryTurnKnownReadFollowFlagsAndTodoPrefix(t *testing.T) {
 		"tail -n 20 /var/log/f-file.log",
 		"grep -F literal path/to/file.go",
 		"rg foo server/internal",
+		"rg -i -n foo server/internal",
+		"rg --files server/internal",
+		"grep -- -fpatterns.txt input",
 	} {
 		raw, _ := json.Marshal(cmd)
 		if !knownRead("Bash", map[string]json.RawMessage{"command": raw}) {
 			t.Fatalf("knownRead rejected valid read command: %q", cmd)
 		}
+	}
+
+	// Turn must not record repeated grep -f<val> commands as same_action_same_result stalls.
+	r1 := strings.Repeat("a", 64)
+	r2 := strings.Repeat("b", 64)
+	ts := time.Unix(10, 0).UTC()
+	items := []proto.Item{
+		{ID: "u1", TS: ts, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "t1", ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"grep -fpatterns.txt input"}`), AssistantRound: r1},
+		{ID: "v1", TS: ts, Role: "user", Kind: proto.KindToolResult, ToolUseID: "t1", Text: "match line"},
+		{ID: "u2", TS: ts, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "t2", ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"grep -fpatterns.txt input"}`), AssistantRound: r2},
+		{ID: "v2", TS: ts, Role: "user", Kind: proto.KindToolResult, ToolUseID: "t2", Text: "match line"},
+	}
+	st := &sampleMemory{mode: `{"mode":"shadow","provider":"dispatch-policy"}`}
+	if published, err := Turn(context.Background(), st, "todo-1", "p", "box", "s1", time.Unix(1, 0).UTC(), items); err != nil || published {
+		t.Fatalf("Turn recorded attached -f grep as repeated read: published=%v err=%v", published, err)
 	}
 
 	// TodoWrite activeCommitment must require explicit "todo:" prefix on step.ID.

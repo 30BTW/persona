@@ -1377,7 +1377,7 @@ func dispatchTraceExecuteNeedsRecover(t *testing.T) *dispatchTraceRecorder {
 	t.Helper()
 	r := newDispatchTraceRecorder("execute_needs_recover", "execute")
 	check := func(context.Context) error { return nil }
-	h := &assistantwire.TodoContextHandoff{DeliveryStatus: "unknown", TargetSession: "next"}
+	h := &assistantwire.TodoContextHandoff{ID: "op-1", TodoID: "todo-1", DeliveryStatus: "unknown", TargetMachine: "box", TargetSession: "next"}
 	cases := []struct {
 		name  string
 		check func(context.Context) error
@@ -1388,8 +1388,8 @@ func dispatchTraceExecuteNeedsRecover(t *testing.T) *dispatchTraceRecorder {
 		{"nil_dispatch_check", nil, true, h},
 		{"claim_false", check, false, h},
 		{"nil_handoff", check, true, nil},
-		{"accepted", check, true, &assistantwire.TodoContextHandoff{DeliveryStatus: "accepted", TargetSession: "next"}},
-		{"empty_target", check, true, &assistantwire.TodoContextHandoff{DeliveryStatus: "unknown"}},
+		{"accepted", check, true, &assistantwire.TodoContextHandoff{ID: "op-1", TodoID: "todo-1", DeliveryStatus: "accepted", TargetMachine: "box", TargetSession: "next"}},
+		{"empty_target", check, true, &assistantwire.TodoContextHandoff{ID: "op-1", TodoID: "todo-1", DeliveryStatus: "unknown", TargetMachine: "box"}},
 	}
 	for _, tc := range cases {
 		got := NeedsRecover(tc.check, tc.claim, tc.h)

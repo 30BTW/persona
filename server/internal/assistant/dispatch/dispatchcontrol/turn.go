@@ -260,11 +260,21 @@ func knownRead(name string, input map[string]json.RawMessage) bool {
 			if tok == "--" {
 				break
 			}
-			if tok == "-f" || strings.HasPrefix(tok, "--follow") || strings.HasPrefix(tok, "--pre") {
+			if strings.HasPrefix(tok, "-f") || strings.HasPrefix(tok, "--follow") || strings.HasPrefix(tok, "--pre") {
 				return false
 			}
-			if fields[0] == "tail" && strings.HasPrefix(tok, "-") && !strings.HasPrefix(tok, "--") && strings.ContainsAny(tok[1:], "fF") {
-				return false
+			switch fields[0] {
+			case "tail":
+				if strings.HasPrefix(tok, "-") && !strings.HasPrefix(tok, "--") && strings.ContainsAny(tok[1:], "fF") {
+					return false
+				}
+			case "grep", "rg":
+				if tok == "--file" || strings.HasPrefix(tok, "--file=") {
+					return false
+				}
+				if strings.HasPrefix(tok, "-") && !strings.HasPrefix(tok, "--") && strings.ContainsRune(tok[1:], 'f') {
+					return false
+				}
 			}
 		}
 		return true

@@ -3594,7 +3594,7 @@ func rapidNeedsRecoverCheck(tb rapidTB, hits map[string]int, checkOK, claimOK, h
 	}
 	var h *assistantwire.TodoContextHandoff
 	if hasHandoff {
-		h = &assistantwire.TodoContextHandoff{DeliveryStatus: "unknown", TargetSession: "next"}
+		h = &assistantwire.TodoContextHandoff{ID: "op-1", TodoID: "todo-1", DeliveryStatus: "unknown", TargetMachine: "box", TargetSession: "next"}
 		if accepted {
 			h.DeliveryStatus = "accepted"
 		}
@@ -3603,7 +3603,7 @@ func rapidNeedsRecoverCheck(tb rapidTB, hits map[string]int, checkOK, claimOK, h
 		}
 	}
 	got := NeedsRecover(check, claimOK, h)
-	want := check != nil && claimOK && h != nil && h.DeliveryStatus != "accepted" && h.TargetSession != ""
+	want := check != nil && claimOK && h != nil && h.DeliveryStatus != "accepted" && h.TodoID != "" && h.ID != "" && h.TargetMachine != "" && h.TargetSession != ""
 	if got != want {
 		tb.Fatalf("NeedsRecover=%v want %v", got, want)
 	}

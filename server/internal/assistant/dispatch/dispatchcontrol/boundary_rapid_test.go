@@ -486,10 +486,121 @@ func TestRapidBoundaryResolveWaitMachineAndSettled(t *testing.T) {
 		"rejected_ambiguous_uid", "rejected_empty_id", "settled_isolated", "empty_owner_rejected")
 }
 
+func TestRapidBoundaryRecoveryEligibilityAlignment(t *testing.T) {
+	hits := map[string]int{}
+	rapid.Check(t, func(rt *rapid.T) {
+		scenario := rapid.IntRange(0, 7).Draw(rt, "scenario")
+		checkOK, claimOK, hasHandoff := true, true, true
+		status := assistantwire.TodoHandoffDeliveryStatus(rapid.SampledFrom([]string{"unknown", "pending", "rejected"}).Draw(rt, "nonAcceptedStatus"))
+		hasID, hasTodoID, hasTargetMachine, hasTargetSession := true, true, true, true
+
+		switch scenario {
+		case 0:
+			switch rapid.IntRange(0, 2).Draw(rt, "closedGate") {
+			case 0:
+				checkOK = false
+			case 1:
+				claimOK = false
+			default:
+				hasHandoff = false
+			}
+		case 1:
+			// Complete non-accepted handoff eligible for recovery.
+		case 2:
+			status = "accepted"
+		case 3:
+			hasTargetMachine = false
+		case 4:
+			hasTargetSession = false
+		case 5:
+			hasTodoID = false
+		case 6:
+			hasID = false
+		default:
+			checkOK = rapid.Bool().Draw(rt, "arbCheckOK")
+			claimOK = rapid.Bool().Draw(rt, "arbClaimOK")
+			hasHandoff = rapid.Bool().Draw(rt, "arbHasHandoff")
+			status = assistantwire.TodoHandoffDeliveryStatus(rapid.SampledFrom([]string{"unknown", "pending", "rejected", "accepted"}).Draw(rt, "arbStatus"))
+			hasID = rapid.Bool().Draw(rt, "arbHasID")
+			hasTodoID = rapid.Bool().Draw(rt, "arbHasTodoID")
+			hasTargetMachine = rapid.Bool().Draw(rt, "arbHasTargetMachine")
+			hasTargetSession = rapid.Bool().Draw(rt, "arbHasTargetSession")
+		}
+
+		var check func(context.Context) error
+		if checkOK {
+			check = func(context.Context) error { return nil }
+		}
+		var h *assistantwire.TodoContextHandoff
+		if hasHandoff {
+			h = &assistantwire.TodoContextHandoff{DeliveryStatus: status}
+			if hasID {
+				h.ID = "h1"
+			}
+			if hasTodoID {
+				h.TodoID = "t1"
+			}
+			if hasTargetMachine {
+				h.TargetMachine = "box"
+			}
+			if hasTargetSession {
+				h.TargetSession = "s2"
+			}
+		}
+
+		complete := h != nil && h.TodoID != "" && h.ID != "" && h.TargetMachine != "" && h.TargetSession != ""
+		wantNeeds := check != nil && claimOK && complete && h.DeliveryStatus != "accepted"
+		gotNeeds := NeedsRecover(check, claimOK, h)
+		if gotNeeds != wantNeeds {
+			rt.Fatalf("NeedsRecover=%v want %v (checkOK=%v claimOK=%v h=%+v)", gotNeeds, wantNeeds, checkOK, claimOK, h)
+		}
+
+		calls := 0
+		st := &countingRecoverStore{onRecover: func() { calls++ }}
+		err := Recover(context.Background(), st, h)
+		if complete {
+			if err != nil || calls != 1 {
+				rt.Fatalf("Recover complete row err=%v calls=%d (h=%+v)", err, calls, h)
+			}
+		} else {
+			if !errors.Is(err, ErrRejected) || calls != 0 {
+				rt.Fatalf("Recover incomplete row err=%v calls=%d (h=%+v)", err, calls, h)
+			}
+		}
+		if gotNeeds && (err != nil || calls != 1) {
+			rt.Fatalf("NeedsRecover selected unrecoverable row: err=%v calls=%d h=%+v", err, calls, h)
+		}
+
+		if scenario == 7 {
+			hits["arbitrary_combo"]++
+		}
+		switch {
+		case gotNeeds:
+			hits["eligible_recovered"]++
+		case !checkOK || !claimOK || !hasHandoff:
+			hits["gate_closed"]++
+		case h.DeliveryStatus == "accepted" && complete:
+			hits["already_accepted"]++
+		case h.TodoID != "" && h.ID != "" && h.TargetMachine == "" && h.TargetSession != "":
+			hits["missing_target_machine"]++
+		case h.TodoID != "" && h.ID != "" && h.TargetMachine != "" && h.TargetSession == "":
+			hits["missing_target_session"]++
+		case h.TodoID == "" && h.ID != "" && h.TargetMachine != "" && h.TargetSession != "":
+			hits["missing_todo_id"]++
+		case h.TodoID != "" && h.ID == "" && h.TargetMachine != "" && h.TargetSession != "":
+			hits["missing_handoff_id"]++
+		}
+	})
+	requireBoundaryHits(t, hits,
+		"eligible_recovered", "gate_closed", "already_accepted",
+		"missing_target_machine", "missing_target_session", "missing_todo_id", "missing_handoff_id", "arbitrary_combo")
+}
+
 func TestRapidBoundaryTurnFollowFlagsAndSamplesDeterminism(t *testing.T) {
 	hits := map[string]int{}
 	rapid.Check(t, func(rt *rapid.T) {
-		if rapid.Bool().Draw(rt, "followCmd") {
+		switch rapid.IntRange(0, 2).Draw(rt, "cmdKind") {
+		case 0:
 			cmd := rapid.SampledFrom([]string{
 				"tail -F /tmp/a.log",
 				"tail -f /tmp/a.log",
@@ -505,11 +616,32 @@ func TestRapidBoundaryTurnFollowFlagsAndSamplesDeterminism(t *testing.T) {
 				rt.Fatalf("follow/flag command admitted as read: %q", cmd)
 			}
 			hits["follow_rejected"]++
-		} else {
+		case 1:
+			cmd := rapid.SampledFrom([]string{
+				"grep -fpatterns.txt input",
+				"rg -fpatterns.txt input",
+				"grep -f=patterns.txt input",
+				"grep -ifpatterns.txt input",
+				"rg -ifpatterns.txt input",
+				"grep -rifpatterns.txt dir",
+				"rg -Sfpatterns.txt input",
+				"grep '-fpatterns.txt' input",
+				"rg \"-ifpatterns.txt\" input",
+				"grep --file patterns.txt input",
+				"rg --file=patterns.txt input",
+			}).Draw(rt, "attachedFCmd")
+			raw, _ := json.Marshal(cmd)
+			if knownRead("Bash", map[string]json.RawMessage{"command": raw}) {
+				rt.Fatalf("attached -f command admitted as read: %q", cmd)
+			}
+			hits["attached_f_rejected"]++
+		default:
 			cmd := rapid.SampledFrom([]string{
 				"tail -n 20 /tmp/f-file.log",
 				"grep -F fixed /tmp/a.txt",
 				"rg needle server/internal",
+				"rg --files server/internal",
+				"grep -- -fpatterns.txt input",
 				"cat /tmp/a.txt",
 			}).Draw(rt, "goodCmd")
 			raw, _ := json.Marshal(cmd)
@@ -548,5 +680,5 @@ func TestRapidBoundaryTurnFollowFlagsAndSamplesDeterminism(t *testing.T) {
 		}
 		hits["samples_deterministic_tie"]++
 	})
-	requireBoundaryHits(t, hits, "read_allowed", "follow_rejected", "samples_deterministic_tie")
+	requireBoundaryHits(t, hits, "read_allowed", "follow_rejected", "attached_f_rejected", "samples_deterministic_tie")
 }
