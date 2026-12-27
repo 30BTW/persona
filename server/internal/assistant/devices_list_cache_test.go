@@ -115,8 +115,8 @@ func TestDevicesListCacheRedeploy(t *testing.T) {
 	}
 	version("")
 	d.results["server"] = errors.New("redeploy failed")
-	if _, err := s.runTool(ctx, "other", "", "machine_redeploy", json.RawMessage(`{"machine":"server"}`)); err == nil {
-		t.Fatal("redeploy should fail")
+	if _, err := s.runTool(ctx, "other", "", "machine_redeploy", json.RawMessage(`{"machine":"server"}`)); !errors.Is(err, d.results["server"]) {
+		t.Fatal("redeploy should fail with its reason:", err)
 	}
 	f.mu.Lock()
 	f.devices[0].Version = "new"

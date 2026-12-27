@@ -33,13 +33,9 @@ func TestTodoBoardProjectGroupsAndExactPRWaitPostgres(t *testing.T) {
 	const begin = "https://github.com/example/"
 	byRepo := map[assistantwire.TodoRepositoryID]wireids.TodoID{}
 	for i, name := range []string{"first", "second"} {
-		var catalog struct{ Repository RepositoryBinding }
-		w := placeDo(e.s, "", http.MethodPost, repoBase, fmt.Sprintf(`{"url":%q}`, begin+name))
-		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &catalog) != nil {
-			t.Fatal(w.Code, w.Body)
-		}
+		catalog := savedRepository(t, e.s, fmt.Sprintf(`{"url":%q}`, begin+name))
 		body := fmt.Sprintf(`{"title":%q,"repository_bindings":{"catalog_revision":%d,"repositories":[{"repo_id":%q,"links":[{"kind":"pull_request","number":"123"}]}]}}`,
-			"Release "+name, i+1, catalog.Repository.ID)
+			"Release "+name, i+1, catalog.ID)
 		var created struct{ Todo Todo }
 		if err := json.Unmarshal(e.must(http.MethodPost, "/api/v1/todos", body).Body.Bytes(), &created); err != nil {
 			t.Fatal(err)
@@ -49,7 +45,7 @@ func TestTodoBoardProjectGroupsAndExactPRWaitPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		storeTodoViewState(t, st.DB, id, db.TodoStateRecord{Lifecycle: "open", ExecutionState: "waiting_external", WaitSource: "pull_request", WaitReference: pr, Wake: "on_event"})
-		byRepo[assistantwire.TodoRepositoryID(catalog.Repository.ID)] = wireids.TodoID(id)
+		byRepo[assistantwire.TodoRepositoryID(catalog.ID)] = wireids.TodoID(id)
 	}
 	list := readTodoBoardForTest(t, e)
 	if list.Board == nil || len(list.Board.ProjectGroups) != 2 || len(list.Todos) != 2 {

@@ -70,9 +70,10 @@ func callMachineRedeploy(t *testing.T, s *Service, machine string) (string, erro
 }
 
 func TestMachineRedeployByIDAndExactName(t *testing.T) {
-	for _, selector := range []string{"box-1", "Studio Mac"} {
+	for i, selector := range []string{"box-1", "Studio Mac", "box-1"} {
 		t.Run(selector, func(t *testing.T) {
 			s, d := newMachineRedeployService(t, Device{ID: "box-1", Name: "Studio Mac", Online: true, Reachable: true})
+			s.hub.(*fakeHub).devicesFull = i < 2 // an ID needs no complete list
 			out, err := callMachineRedeploy(t, s, selector)
 			if err != nil {
 				t.Fatalf("redeploy %q: %v", selector, err)
@@ -82,6 +83,34 @@ func TestMachineRedeployByIDAndExactName(t *testing.T) {
 			}
 			if got := d.startedIDs(); !slices.Equal(got, []string{"box-1"}) {
 				t.Fatalf("shared manager operation started deployments on %v, want only box-1", got)
+			}
+		})
+	}
+}
+
+func TestMachineRedeployRejectsSelectionWithoutDeploying(t *testing.T) {
+	studio, twin := Device{ID: "box-1", Name: "Studio Mac", Online: true, Reachable: true}, Device{ID: "box-2", Name: "Studio Mac", Online: true, Reachable: true}
+	for _, tc := range []struct {
+		selector, refused string
+		partial, reached  bool // the hub's list is incomplete; the shared operation refused, not the selection
+		machines          []Device
+	}{
+		{selector: "missing", refused: `no machine "missing"`, machines: []Device{studio}},
+		{selector: "Studio Mac", refused: "ambiguous", machines: []Device{studio, twin}},
+		{selector: "studio mac", refused: `no machine "studio mac"`, machines: []Device{studio}},
+		{selector: "Studio Mac", refused: "incomplete", partial: true, machines: []Device{studio}},
+		{selector: "server", refused: "another machine", machines: []Device{{ID: "server", Name: "Studio Mac", Online: true, Reachable: true}}},
+		{selector: "box-1", refused: "offline", reached: true, machines: []Device{{ID: "box-1", Name: "Studio Mac"}}},
+	} {
+		t.Run(tc.refused, func(t *testing.T) {
+			s, d := newMachineRedeployService(t, tc.machines...)
+			s.hub.(*fakeHub).devicesFull = !tc.partial
+			out, err := callMachineRedeploy(t, s, tc.selector)
+			if out != "" || err == nil || !strings.Contains(err.Error(), tc.refused) {
+				t.Fatalf("result %q, error %v", out, err)
+			}
+			if len(d.startedIDs()) != 0 || (len(d.calls) != 0) != tc.reached {
+				t.Fatalf("started %v, reached the deployment operation %v", d.startedIDs(), d.calls)
 			}
 		})
 	}

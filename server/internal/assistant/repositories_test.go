@@ -19,21 +19,17 @@ func TestRepositorySettingsIsolationAndVerificationGate(t *testing.T) {
 	s, calls := repositoryService(t, st)
 	other, otherCalls := repositoryService(t, ruleStore{&memStore{}})
 	other.id = "work"
-	w := placeDo(s, "", "POST", repoBase, repoExample)
-	var saved struct{ Repository RepositoryBinding }
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &saved) != nil || saved.Repository.ID == "" || saved.Repository.VerifiedAt.IsZero() {
-		t.Fatalf("save: %d %s", w.Code, w.Body)
-	}
-	id := saved.Repository.ID
-	if *calls != 1 {
-		t.Fatal("creation checks once")
+	saved := savedRepository(t, s, repoExample)
+	id := saved.ID
+	if id == "" || saved.VerifiedAt.IsZero() || *calls != 1 {
+		t.Fatalf("creation checks once: %+v, calls %d", saved, *calls)
 	}
 	if w := placeDo(s, "", "POST", repoBase, strings.ReplaceAll(repoExample, "https://gitlab.example.com/example/subgroup/project.git", "git@gitlab.example.com:example/subgroup/project.git")); w.Code != 409 || *calls != 1 {
 		t.Fatalf("duplicate is refused without recheck: %d %s, calls %d", w.Code, w.Body, *calls)
 	}
 	next, nextCalls := repositoryService(t, st)
-	w = placeDo(next, "", "PUT", repoBase+"/"+id, strings.Replace(repoExample, `"Example"`, `"Renamed"`, 1))
-	if w.Code != 200 || *nextCalls != 0 || !strings.Contains(w.Body.String(), "Renamed") || !strings.Contains(w.Body.String(), saved.Repository.VerifiedAt.Format("2006-01-02T15:04:05")) {
+	w := placeDo(next, "", "PUT", repoBase+"/"+id, strings.Replace(repoExample, `"Example"`, `"Renamed"`, 1))
+	if w.Code != 200 || *nextCalls != 0 || !strings.Contains(w.Body.String(), "Renamed") || !strings.Contains(w.Body.String(), saved.VerifiedAt.Format("2006-01-02T15:04:05")) {
 		t.Fatalf("descriptive edits persist without rechecking: %d %s", w.Code, w.Body)
 	}
 	if w := placeDo(other, "", "GET", repoBase+"/"+id, ""); w.Code != 404 {
@@ -233,17 +229,56 @@ func TestRepositoryReferenceSkipsUnavailableProvider(t *testing.T) {
 
 func TestRepositoryUnbindAndReceiptScopedUndo(t *testing.T) {
 	s, calls := repositoryService(t, ruleStore{&memStore{}})
-	w := placeDo(s, "", "POST", repoBase, repoExample)
-	var saved struct{ Repository RepositoryBinding }
-	_ = json.Unmarshal(w.Body.Bytes(), &saved)
-	path := repoBase + "/" + saved.Repository.ID
-	w = placeDo(s, "", "DELETE", path, "")
+	saved := savedRepository(t, s, repoExample)
+	savedRepository(t, s, `{"save_mode":"reference","url":"https://code.example.test/team/second","aliases":["app"]}`)
+	other, _ := repositoryService(t, ruleStore{&memStore{}})
+	other.id = "work"
+	tool := func(s *Service, name, args string) string { // the tool's answer, or "refused: " and its error
+		out, err := s.runTool(t.Context(), "", "", name, json.RawMessage(args))
+		if err != nil {
+			return "refused: " + err.Error()
+		}
+		return out
+	}
+	get := `{"id":"` + saved.ID + `"}`
+	if out := tool(s, "repository_get", get); !strings.Contains(out, `"verified_at"`) || !strings.Contains(out, `"purpose"`) {
+		t.Fatalf("details: %s", out)
+	}
+	if out := tool(other, "repository_get", get); out != "refused: not_found" {
+		t.Errorf("cross-assistant detail lookup: %s", out)
+	}
+	for _, query := range []string{"Example", "subgroup/project", "demo project", "APP"} {
+		if out := tool(s, "repositories_list", `{"query":"`+query+`"}`); !strings.Contains(out, saved.ID) {
+			t.Fatalf("query %s: %s", query, out)
+		}
+	}
+	var first struct {
+		NextCursor string `json:"next_cursor"`
+	}
+	if out := tool(s, "repositories_list", `{"query":"app","limit":1}`); json.Unmarshal([]byte(out), &first) != nil || first.NextCursor == "" || !strings.Contains(out, saved.ID) {
+		t.Fatalf("first page: %s", out)
+	}
+	next := `{"query":"app","cursor":"` + first.NextCursor + `"}`
+	if out := tool(s, "repositories_list", next); !strings.Contains(out, "team/second") || strings.Contains(out, saved.ID) || strings.Contains(out, "next_cursor") {
+		t.Fatalf("second page: %s", out)
+	}
+	for _, bad := range []string{`null`, `[]`, `{"query":null}`, `{"limit":null}`, `{"manager_id":"other"}`, `{"limit":0}`, `{"limit":51}`, `{"limit":1.5}`, `{"query":"` + strings.Repeat("x", 201) + `"}`, `{"cursor":"invalid"}`, strings.Replace(next, "app", "changed", 1)} {
+		if out := tool(s, "repositories_list", bad); !strings.HasPrefix(out, "refused: ") {
+			t.Errorf("accepted %s: %s", bad, out)
+		}
+	}
+	path := repoBase + "/" + saved.ID
+	w := placeDo(s, "", "DELETE", path, "")
 	var removed struct{ Receipt string }
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &removed) != nil || removed.Receipt == "" {
 		t.Fatalf("unbind: %d %s", w.Code, w.Body)
 	}
-	other, _ := repositoryService(t, ruleStore{&memStore{}})
-	other.id = "work"
+	if out := tool(s, "repository_get", get); out != "refused: not_found" {
+		t.Errorf("unbound detail: %s", out)
+	}
+	if out := tool(s, "repositories_list", next); out != "refused: invalid or stale repository cursor; restart without a cursor" {
+		t.Errorf("stale cursor must require restarting the list: %s", out)
+	}
 	if w := placeDo(other, "", "POST", path+"/restore", `{"receipt":"`+removed.Receipt+`"}`); w.Code != 409 {
 		t.Fatalf("another manager restored a foreign receipt: %d %s", w.Code, w.Body)
 	}
@@ -254,7 +289,7 @@ func TestRepositoryUnbindAndReceiptScopedUndo(t *testing.T) {
 		t.Fatal("stale undo accepted")
 	}
 	w = placeDo(s, "", "POST", path+"/restore", `{"receipt":"`+removed.Receipt+`"}`)
-	if w.Code != 200 || *calls != 1 || !strings.Contains(w.Body.String(), saved.Repository.ID) {
+	if w.Code != 200 || *calls != 1 || !strings.Contains(w.Body.String(), saved.ID) {
 		t.Fatalf("undo without re-probe: %d %s", w.Code, w.Body)
 	}
 	w = placeDo(s, "", "POST", path+"/restore", `{"receipt":"`+removed.Receipt+`"}`)
@@ -283,11 +318,7 @@ func TestRepositoryPostgresPersistenceAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, calls := repositoryService(t, database)
-	w := placeDo(s, "", "POST", repoBase, repoExample)
-	var saved struct{ Repository RepositoryBinding }
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &saved) != nil {
-		t.Fatalf("save: %d %s", w.Code, w.Body)
-	}
+	path := repoBase + "/" + savedRepository(t, s, repoExample).ID
 	database.Close()
 	database, err = db.Open(t.Context(), dsn, db.ManagerSet)
 	if err != nil {
@@ -295,16 +326,11 @@ func TestRepositoryPostgresPersistenceAndIsolation(t *testing.T) {
 	}
 	t.Cleanup(database.Close)
 	s, _ = repositoryService(t, database)
-	if w := placeDo(s, "", "GET", repoBase+"/"+saved.Repository.ID, ""); w.Code != 200 || !strings.Contains(w.Body.String(), saved.Repository.ID) || *calls != 1 {
+	if w := placeDo(s, "", "GET", path, ""); w.Code != 200 || !strings.Contains(w.Body.String(), strings.TrimPrefix(path, repoBase+"/")) || *calls != 1 {
 		t.Fatalf("reopen: %d %s", w.Code, w.Body)
 	}
-	otherDB, err := db.Open(t.Context(), newMigratedDatabase(t, db.ManagerSet), db.ManagerSet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(otherDB.Close)
-	other, _ := repositoryService(t, otherDB)
-	if w := placeDo(other, "", "GET", repoBase+"/"+saved.Repository.ID, ""); w.Code != 404 {
+	other, _ := repositoryService(t, managerDB(t))
+	if w := placeDo(other, "", "GET", path, ""); w.Code != 404 {
 		t.Fatalf("cross-manager database: %d", w.Code)
 	}
 }
@@ -371,10 +397,8 @@ func TestRepositoryPreviewCheckAndStorageUseSameIdentity(t *testing.T) {
 				}
 				return nil
 			}
-			w = placeDo(s, "", "POST", repoBase, string(body))
-			var saved struct{ Repository RepositoryBinding }
-			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &saved) != nil || saved.Repository.Identity != preview.Identity || *calls != 1 {
-				t.Fatalf("save: %d %s", w.Code, w.Body)
+			if saved := savedRepository(t, s, string(body)); saved.Identity != preview.Identity || *calls != 1 {
+				t.Fatalf("save: %+v, calls %d", saved, *calls)
 			}
 			doc, err := s.repositoryDocument(context.Background())
 			if err != nil || len(doc.Repositories) != 1 || doc.Repositories[0].Identity != preview.Identity {
@@ -405,35 +429,24 @@ func TestRepositoryTaskWorkflowPersistenceValidationAndTools(t *testing.T) {
 	// Default (unset): omitted on wire and in repository_get / repositories_list.
 	w := placeDo(s, "", "POST", repoBase, repoExample)
 	var saved struct{ Repository RepositoryBinding }
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &saved) != nil || saved.Repository.TaskWorkflow != "" {
-		t.Fatalf("default save: %d %s", w.Code, w.Body)
-	}
-	if strings.Contains(w.Body.String(), `"task_workflow"`) {
-		t.Fatalf("unset task_workflow should be omitted from JSON: %s", w.Body)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &saved) != nil || saved.Repository.TaskWorkflow != "" ||
+		strings.Contains(w.Body.String(), `"task_workflow"`) || *calls != 1 {
+		t.Fatalf("default save, one check and no task_workflow in JSON: %d %s (calls=%d)", w.Code, w.Body, *calls)
 	}
 	id := saved.Repository.ID
-	if *calls != 1 {
-		t.Fatalf("expected 1 check, got %d", *calls)
-	}
 
 	// Update to shared_branch without re-probing remote.
 	sharedBody := strings.TrimSuffix(repoExample, "}") + `,"task_workflow":"shared_branch"}`
 	w = placeDo(s, "", "PUT", repoBase+"/"+id, sharedBody)
-	if w.Code != 200 || *calls != 1 {
+	if w.Code != 200 || *calls != 1 || !strings.Contains(w.Body.String(), `"task_workflow":"shared_branch"`) {
 		t.Fatalf("shared_branch update: %d %s (calls=%d)", w.Code, w.Body, *calls)
-	}
-	if !strings.Contains(w.Body.String(), `"task_workflow":"shared_branch"`) {
-		t.Fatalf("expected task_workflow in PUT response: %s", w.Body)
 	}
 
 	// Surfaced in repository_get and repositories_list.
-	out, err := s.runTool(context.Background(), "", "", "repository_get", json.RawMessage(`{"id":"`+id+`"}`))
-	if err != nil || !strings.Contains(out, `"task_workflow":"shared_branch"`) {
-		t.Fatalf("repository_get: %s %v", out, err)
-	}
-	out, err = s.runTool(context.Background(), "", "", "repositories_list", json.RawMessage(`{}`))
-	if err != nil || !strings.Contains(out, `"task_workflow":"shared_branch"`) {
-		t.Fatalf("repositories_list: %s %v", out, err)
+	for name, args := range map[string]string{"repository_get": `{"id":"` + id + `"}`, "repositories_list": `{}`} {
+		if out, err := s.runTool(context.Background(), "", "", name, json.RawMessage(args)); err != nil || !strings.Contains(out, `"task_workflow":"shared_branch"`) {
+			t.Fatalf("%s: %s %v", name, out, err)
+		}
 	}
 
 	// Unbind + restore preserves task_workflow.

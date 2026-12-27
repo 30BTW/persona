@@ -580,21 +580,10 @@ func TestTaskPlanContainerWorkspaceRealPostgres(t *testing.T) {
 	s, _ := repositoryService(t, database)
 	s.briefsOptional = true
 	setHub(s, f)
-	var webRepo, apiRepo struct{ Repository RepositoryBinding }
-	for _, item := range []struct {
-		url string
-		out *struct{ Repository RepositoryBinding }
-	}{
-		{"https://github.com/example/web", &webRepo},
-		{"https://github.com/example/api", &apiRepo},
-	} {
-		w := placeDo(s, "", "POST", repoBase, fmt.Sprintf(`{"url":%q}`, item.url))
-		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), item.out) != nil {
-			t.Fatal(w.Code, w.Body)
-		}
-	}
+	webRepo := savedRepository(t, s, `{"url":"https://github.com/example/web"}`)
+	apiRepo := savedRepository(t, s, `{"url":"https://github.com/example/api"}`)
 
-	args := fmt.Sprintf(`{"tasks":[{"title":"PG container","prompt":"Work across web and api","role":"worker","machine":"box","permission":"bypassPermissions","readonly":false,"user_requested":false,"why":"Integration","done_when":["Tests pass"],"workspace":{"container":{"selected_repo_ids":[%q,%q]}}}]}`, webRepo.Repository.ID, apiRepo.Repository.ID)
+	args := fmt.Sprintf(`{"tasks":[{"title":"PG container","prompt":"Work across web and api","role":"worker","machine":"box","permission":"bypassPermissions","readonly":false,"user_requested":false,"why":"Integration","done_when":["Tests pass"],"workspace":{"container":{"selected_repo_ids":[%q,%q]}}}]}`, webRepo.ID, apiRepo.ID)
 	if _, err := s.toolTaskPlan(t.Context(), "pg-chat", json.RawMessage(args)); err != nil {
 		t.Fatalf("task_plan: %v", err)
 	}

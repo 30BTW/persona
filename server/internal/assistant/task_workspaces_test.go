@@ -144,24 +144,20 @@ func TestBackendWorkspaceManagerRecoveryAndLegacyCompatibility(t *testing.T) {
 	s, _ := repositoryService(t, database)
 	transport := &heldWorkspacePrepareHub{Hub: f}
 	setHub(s, &hubOver{Hub: f, deviceCall: transport.deviceCall})
-	w := placeDo(s, "", "POST", repoBase, `{"url":"https://github.com/example/web"}`)
-	var catalog struct{ Repository RepositoryBinding }
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &catalog) != nil {
-		t.Fatal(w.Code, w.Body)
-	}
-	payload := fmt.Sprintf(`{"title":"Example","repository_bindings":{"catalog_revision":1,"repositories":[{"repo_id":%q}]}}`, catalog.Repository.ID)
-	w = placeDo(s, "", "POST", "/api/v1/todos", payload)
+	catalog := savedRepository(t, s, `{"url":"https://github.com/example/web"}`)
+	payload := fmt.Sprintf(`{"title":"Example","repository_bindings":{"catalog_revision":1,"repositories":[{"repo_id":%q}]}}`, catalog.ID)
+	w := placeDo(s, "", "POST", "/api/v1/todos", payload)
 	var createdTodo struct{ Todo Todo }
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &createdTodo) != nil {
 		t.Fatal(w.Code, w.Body)
 	}
 	id := createdTodo.Todo.ID
 	base := "/api/v1/todos/" + id + "/backend-workspace"
-	input := fmt.Sprintf(`{"operation_id":"op_example","machine_id":"box","layout":"root","selected_repo_ids":[%q]}`, catalog.Repository.ID)
+	input := fmt.Sprintf(`{"operation_id":"op_example","machine_id":"box","layout":"root","selected_repo_ids":[%q]}`, catalog.ID)
 	if w = placeDo(s, "read", "POST", base+"/prepare", input); w.Code != 403 {
 		t.Fatal("readonly created resources", w.Code, w.Body)
 	}
-	never := namingRequest{OperationID: "op_never_sent", MachineID: "first-box", Layout: "root", SelectedRepoIDs: []string{catalog.Repository.ID}}
+	never := namingRequest{OperationID: "op_never_sent", MachineID: "first-box", Layout: "root", SelectedRepoIDs: []string{catalog.ID}}
 	if err = s.managedWorkspace().EnsurePlan(t.Context(), id, never.intent()); err != nil {
 		t.Fatal(err)
 	}

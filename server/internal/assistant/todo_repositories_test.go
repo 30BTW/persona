@@ -15,21 +15,11 @@ import (
 )
 
 func TestTodoRepositoryHTTPJourneyAndLegacyCompatibility(t *testing.T) {
-	dsn := newMigratedDatabase(t, db.ManagerSet)
-	database, err := db.Open(t.Context(), dsn, db.ManagerSet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
+	database := managerDB(t)
 	s, _ := repositoryService(t, database)
-	w := placeDo(s, "", "POST", repoBase, `{"url":"https://github.com/example/web"}`)
-	var saved struct{ Repository RepositoryBinding }
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &saved) != nil {
-		t.Fatal(w.Code, w.Body)
-	}
-	repoID := saved.Repository.ID
+	repoID := savedRepository(t, s, `{"url":"https://github.com/example/web"}`).ID
 	payload := fmt.Sprintf(`{"title":"Linked work","repository_bindings":{"catalog_revision":1,"repositories":[{"repo_id":%q,"links":[{"kind":"pull_request","number":"7"},{"kind":"pull_request","number":"8"}]}]}}`, repoID)
-	w = placeDo(s, "", "POST", "/api/v1/todos", payload)
+	w := placeDo(s, "", "POST", "/api/v1/todos", payload)
 	var created struct{ Todo Todo }
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &created) != nil || created.Todo.ID == "" {
 		t.Fatal(w.Code, w.Body)
@@ -103,19 +93,9 @@ func TestTodoRepositoryHTTPJourneyAndLegacyCompatibility(t *testing.T) {
 }
 
 func TestTodoRepositoryToolsAndTransportCompatibility(t *testing.T) {
-	dsn := newMigratedDatabase(t, db.ManagerSet)
-	database, err := db.Open(t.Context(), dsn, db.ManagerSet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
+	database := managerDB(t)
 	s, _ := repositoryService(t, database)
-	w := placeDo(s, "", "POST", repoBase, `{"url":"https://github.com/example/web","clone_url":"git@`+`github.com:example/web.git"}`)
-	var saved struct{ Repository RepositoryBinding }
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &saved) != nil {
-		t.Fatal(w.Code, w.Body)
-	}
-	id := saved.Repository.ID
+	id := savedRepository(t, s, `{"url":"https://github.com/example/web","clone_url":"git@`+`github.com:example/web.git"}`).ID
 	if w := placeDo(s, "", "PUT", repoBase+"/"+id, `{"url":"https://github.com/example/web","name":"Renamed"}`); w.Code != 200 || !strings.Contains(w.Body.String(), "git@"+"github.com:example/web.git") {
 		t.Fatal("old catalog client lost transport", w.Code, w.Body)
 	}
