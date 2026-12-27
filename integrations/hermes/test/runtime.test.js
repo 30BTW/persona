@@ -1205,3 +1205,85 @@ test('each session is reported with the process it runs in, until that ends', as
   await call('session.send', { session_id: 'persona-one', text: 'again' })
   assert.ok(pidOf('persona-one') > 0, 'the new worker is reported before it is sent the message')
 })
+
+// Hold each permission until the preceding ACP events have reached the watcher.
+async function toolSteps(t, steps) {
+  const { node, cwd, call } = await setup(t)
+  const { session_id } = (await call('session.start', { cwd })).session
+  const gates = steps.map(() => Promise.withResolvers())
+  node.resolve = () => gates[node.asked.length - 1].promise
+  await call('session.watch', { session_id, since_seq: 0 })
+  await call('session.send', { session_id, text: 'tool steps ' + JSON.stringify(steps) })
+  const step = async (index) => {
+    if (index) gates[index - 1].resolve({ allow: true })
+    await until('permission ' + index, () => node.asked.length > index)
+    return node.asked[index]
+  }
+  const rev = async () => (await call('sessions.history', { since: new Date(0).toISOString() }))
+    .rows.find((row) => row.session_id === session_id).rev
+  return { step, rev, batches: () => node.all('session.items') }
+}
+
+test('watchers receive each tool refinement once, including the result on completion', async (t) => {
+  const toolCall = { toolCallId: 't' }
+  const update = { sessionUpdate: 'tool_call_update', ...toolCall }
+  const { step, rev, batches } = await toolSteps(t, [
+    { updates: [{ sessionUpdate: 'tool_call', ...toolCall }], toolCall },
+    { updates: [{ ...update, status: 'in_progress', title: 'Inspect' }], toolCall },
+    { updates: [{ ...update, status: 'in_progress', rawInput: {} }], toolCall },
+    { updates: [{ ...update, status: 'completed', kind: 'read', locations: [{ path: 'sample' }], rawOutput: 'ok' }],
+      toolCall: { toolCallId: 'next' } },
+  ])
+  await step(0)
+  await until('initial tool', () => batches().at(-1)?.to_seq === 2)
+  const initial = batches().at(-1).items.at(-1)
+  const before = await rev()
+  await step(1)
+  assert.equal(await rev(), before + 1)
+  await until('refined tool', () => batches().at(-1)?.update)
+  assert.equal(batches().at(-1).to_seq, 2)
+  assert.deepEqual(batches().at(-1).items, [{ ...initial, tool_name: 'Inspect' }])
+  await step(2)
+  assert.equal(await rev(), before + 1)
+  await step(3)
+  assert.equal(await rev(), before + 2)
+  await until('tool result', () => batches().at(-1)?.to_seq === 3)
+  assert.equal(batches().filter((batch) => batch.update).length, 2)
+  const batch = batches().at(-1)
+  assert.equal(batch.update, true)
+  assert.deepEqual(batch.items[0], { ...initial, tool_name: 'Read', tool_input: { file_path: 'sample' } })
+  assert.equal(batch.items[1].kind, 'tool_result')
+  assert.equal(batch.items[1].text, 'ok')
+})
+
+test('permissions inherit active tool metadata and prefer explicit fields', async (t) => {
+  const toolCall = { toolCallId: 't' }
+  const { step } = await toolSteps(t, [
+    { updates: [
+      { sessionUpdate: 'tool_call', ...toolCall, title: ' Run ' },
+      { sessionUpdate: 'tool_call_update', ...toolCall, kind: 'execute', rawInput: { command: 'pwd', cwd: '.' } },
+    ], toolCall },
+    { updates: [], toolCall: { ...toolCall, kind: ' ', title: ' Run shell ', rawInput: {} } },
+    // Content/locations on request_permission must not clobber an already-populated rawInput.
+    { updates: [], toolCall: { ...toolCall, content: [{ text: '$ stdout' }], locations: [{ path: 'out.txt' }] } },
+    { updates: [], toolCall: { ...toolCall, kind: ' read ', title: 'Inspect', rawInput: { command: 'new' } } },
+    // When tracked tool_input is empty, request_permission falls back to $ command using inherited kind.
+    { updates: [{ sessionUpdate: 'tool_call', toolCallId: 't-empty', kind: 'execute', title: 'Run empty' }],
+      toolCall: { toolCallId: 't-empty', content: [{ text: '$ ls' }] } },
+    // Title-only resolved tool_name survives a human-readable permission summary without kind.
+    { updates: [{ sessionUpdate: 'tool_call', toolCallId: 't-title', title: 'grep', rawInput: { pattern: 'x' } }],
+      toolCall: { toolCallId: 't-title', title: 'Search repo' } },
+  ])
+  const check = async (index, name, summary, input) => {
+    const card = await step(index)
+    assert.equal(card.tool_name, name)
+    assert.equal(card.summary, summary)
+    assert.deepEqual(card.tool_input, input)
+  }
+  await check(0, 'Bash', 'Run', { command: 'pwd', cwd: '.' })
+  await check(1, 'Bash', 'Run shell', { command: 'pwd', cwd: '.' })
+  await check(2, 'Bash', 'Run', { command: 'pwd', cwd: '.' })
+  await check(3, 'Read', 'Inspect', { command: 'new', cwd: '.' })
+  await check(4, 'Bash', 'Run empty', { command: 'ls' })
+  await check(5, 'Grep', 'Search repo', { pattern: 'x' })
+})

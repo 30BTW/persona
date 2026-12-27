@@ -1,9 +1,11 @@
+import { isDeepStrictEqual } from 'node:util'
 import { appToolName, clipInput, snippet } from '../../runtime-sdk/index.js'
 
 const tools = { execute: 'Bash', terminal: 'Bash', read: 'Read', edit: 'Edit', write: 'Write',
   patch: 'Edit', search: 'Grep', web_extract: 'WebFetch', todo: 'TodoWrite' }
 
-export const toolName = (update) => appToolName(update.kind ?? update.title ?? 'Tool', tools)
+export const toolField = (value) => typeof value === 'string' ? value.trim() || undefined : undefined
+export const toolName = (update) => appToolName(toolField(update?.kind) ?? toolField(update?.title) ?? 'Tool', tools)
 
 // eventTs parses a persisted event time in the shapes runtimes write: epoch seconds (a bare
 // number or numeric string under 1e11), epoch milliseconds, or an RFC 3339 string. It returns
@@ -149,9 +151,25 @@ export function toolInput(update) {
     return clipInput(update.rawInput)
   }
   const text = toolText(update)
-  if (update.kind === 'execute' && text.startsWith('$ ')) return clipInput({ command: text.slice(2) })
-  const path = update.locations?.[0]?.path
+  if (toolField(update?.kind) === 'execute' && text.startsWith('$ ')) return clipInput({ command: text.slice(2) })
+  const path = update?.locations?.[0]?.path
   return path ? { file_path: path } : {}
+}
+
+export function permissionTool(call, tracked) {
+  const kind = toolField(call?.kind) ?? tracked?.kind
+  const summary = toolField(call?.title) ?? tracked?.title
+  const tool_name = kind
+    ? toolName({ kind, title: summary })
+    : (tracked && tracked.item.tool_name !== 'Tool' ? tracked.item.tool_name : toolName({ title: summary }))
+  const trackedInput = tracked?.item?.tool_input
+  const base = trackedInput && typeof trackedInput === 'object' && !Array.isArray(trackedInput) ? trackedInput : {}
+  const tool_input = hasRawInput(call)
+    ? clipInput(tracked?.hasRawInput ? { ...base, ...call.rawInput } : call.rawInput)
+    : Object.keys(base).length
+      ? base
+      : toolInput({ ...call, kind })
+  return { tool_name, tool_input, summary }
 }
 
 export function applyUpdate(state, update, replay, envelope) {
@@ -171,7 +189,7 @@ export function applyUpdate(state, update, replay, envelope) {
       const item = addItem(state, { role: 'assistant', kind: 'tool_use', tool_use_id: update.toolCallId,
         tool_name: toolName(update), tool_input: toolInput(update), ...(ts ? { ts } : {}) })
       state.activeTools.set(update.toolCallId, {
-        item, kind: update.kind, title: update.title, hasRawInput: hasRawInput(update),
+        item, kind: toolField(update.kind), title: toolField(update.title), hasRawInput: hasRawInput(update),
         content: undefined, rawOutput: undefined,
       })
       break
@@ -180,25 +198,29 @@ export function applyUpdate(state, update, replay, envelope) {
       const tracked = state.activeTools.get(update.toolCallId)
       if (!tracked) break
       const eventTsValue = updateTs(update, envelope)
-      if (update.kind !== undefined) tracked.kind = update.kind
-      if (update.title !== undefined) tracked.title = update.title
-      if (update.kind !== undefined || (update.title !== undefined && tracked.item.tool_name === 'Tool')) {
-        tracked.item.tool_name = toolName({ kind: tracked.kind, title: tracked.title })
-      }
+      const { item } = tracked
+      const { tool_name, tool_input } = item
+      const kind = toolField(update.kind)
+      const title = toolField(update.title)
+      if (kind) tracked.kind = kind
+      if (title) tracked.title = title
+      if (kind || (title && tool_name === 'Tool')) item.tool_name = toolName(tracked)
       if (hasRawInput(update)) {
-        tracked.item.tool_input = clipInput(update.rawInput)
+        item.tool_input = clipInput(update.rawInput)
         tracked.hasRawInput = true
-      } else if (!tracked.hasRawInput && !Object.keys(tracked.item.tool_input).length) {
+      } else if (!tracked.hasRawInput && !Object.keys(item.tool_input).length) {
         const nextInput = ['completed', 'failed'].includes(update.status)
           ? (update.locations?.[0]?.path ? { file_path: update.locations[0].path } : {})
           : toolInput({ ...update, kind: tracked.kind })
-        if (Object.keys(nextInput).length) tracked.item.tool_input = nextInput
+        if (Object.keys(nextInput).length) item.tool_input = nextInput
       }
       if (toolText(update)) tracked.content = update.content
       if (update.rawOutput !== undefined && update.rawOutput !== null && update.rawOutput !== '') {
         tracked.rawOutput = update.rawOutput
       }
-      if (!['completed', 'failed'].includes(update.status)) break
+      const updatedItem = item.tool_name !== tool_name || !isDeepStrictEqual(item.tool_input, tool_input)
+        ? item : undefined
+      if (!['completed', 'failed'].includes(update.status)) return updatedItem
       state.activeTools.delete(update.toolCallId)
       flush(state)
       const text = toolText({ content: tracked.content })
@@ -212,7 +234,7 @@ export function applyUpdate(state, update, replay, envelope) {
             : JSON.stringify(raw)
       addItem(state, { role: 'user', kind: 'tool_result', tool_use_id: update.toolCallId,
         text: text || fallback, is_error: update.status === 'failed', ...(eventTsValue ? { ts: eventTsValue } : {}) })
-      break
+      return updatedItem
     }
   }
 }

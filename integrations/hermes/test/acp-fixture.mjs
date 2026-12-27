@@ -82,13 +82,10 @@ for await (const line of lines) {
         update(params.sessionId, agent('first ', 'one'))
         update(params.sessionId, agent('second', 'two'))
       } else if (text === 'permission') {
-        active.permission = 'permission-' + ++permissionId
-        write({ id: active.permission, method: 'session/request_permission', params: {
-          sessionId: params.sessionId, toolCall: tool, options: [
-            { kind: 'allow_always', optionId: 'always' }, { kind: 'allow_once', optionId: 'once' },
-            { kind: 'reject_once', optionId: 'deny' },
-          ],
-        } })
+        requestPermission(tool)
+      } else if (text.startsWith('tool steps ')) {
+        active.steps = JSON.parse(text.slice('tool steps '.length))
+        nextStep()
       } else {
         await finish([agent('echo: '), agent(text)])
       }
@@ -100,6 +97,11 @@ for await (const line of lines) {
       break
     default:
       if (active && id === active.permission) {
+        if (active.steps) {
+          if (active.steps.length) nextStep()
+          else await finish([])
+          break
+        }
         const text = result?.outcome?.optionId ?? result?.outcome?.outcome
         await finish([
           { sessionUpdate: 'tool_call', ...tool },
@@ -108,6 +110,22 @@ for await (const line of lines) {
         ])
       }
   }
+}
+
+function nextStep() {
+  const { updates, toolCall } = active.steps.shift()
+  for (const event of updates) update(session.info.sessionId, event)
+  requestPermission(toolCall)
+}
+
+function requestPermission(toolCall) {
+  active.permission = 'permission-' + ++permissionId
+  write({ id: active.permission, method: 'session/request_permission', params: {
+    sessionId: session.info.sessionId, toolCall, options: [
+      { kind: 'allow_always', optionId: 'always' }, { kind: 'allow_once', optionId: 'once' },
+      { kind: 'reject_once', optionId: 'deny' },
+    ],
+  } })
 }
 
 async function finish(events, reason = 'end_turn') {

@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createRuntime, interactionId, light, page, RpcError } from '../../runtime-sdk/index.js'
 import { HermesAcp } from './acp.js'
 import { identities, nativeID, personaID, profileHome } from './identity.js'
-import { addItem, applyUpdate, flush, isUserText, reconcileReplay, restoreFailures, toolInput, toolName, transcript } from './items.js'
+import { addItem, applyUpdate, flush, isUserText, permissionTool, reconcileReplay, restoreFailures, transcript } from './items.js'
 
 const RUNTIME = 'hermes'
 const LABEL = 'Hermes Agent'
@@ -303,12 +303,18 @@ export function createHermesRuntime({
     return { to_seq: (await content(s)).length, history: s.history }
   }
 
-  function publish(s, fromSeq) {
+  function publish(s, fromSeq, updatedItem) {
     const toSeq = s.content.items.length
     s.rev++
-    rt.append(s.id, {
-      items: s.content.items.slice(fromSeq).map(light), fromSeq, toSeq, history: s.history,
-    })
+    if (updatedItem) {
+      // Keep the old cursor so the SDK can merge a terminal result into this batch.
+      rt.append(s.id, { items: [light(updatedItem)], toSeq: fromSeq, history: s.history, update: true })
+    }
+    if (!updatedItem || toSeq > fromSeq) {
+      rt.append(s.id, {
+        items: s.content.items.slice(fromSeq).map(light), fromSeq, toSeq, history: s.history,
+      })
+    }
     rt.sessionsChanged()
   }
 
@@ -327,7 +333,7 @@ export function createHermesRuntime({
     if (!turn?.dispatched || !s.content) return
     const before = s.content.items.length
     const previous = s.content.segment
-    applyUpdate(s.content, update, false, envelope)
+    const updatedItem = applyUpdate(s.content, update, false, envelope)
     const segment = s.content.segment
     if (previous?.kind === 'text' && segment?.kind !== 'text') {
       turn.livePrefix = ''
@@ -337,7 +343,7 @@ export function createHermesRuntime({
       if (previous?.kind === 'text' && previous !== segment) turn.livePrefix += previous.text
       rt.stream(s.id, turn.livePrefix + segment.text)
     }
-    if (s.content.items.length !== before) publish(s, before)
+    if (updatedItem || s.content.items.length !== before) publish(s, before, updatedItem)
   }
 
   async function permission(s, params) {
@@ -345,9 +351,10 @@ export function createHermesRuntime({
     const call = params?.toolCall
     const options = params?.options
     if (params?.sessionId !== s.raw || !turn || !call?.toolCallId || !Array.isArray(options)) return cancelled
+    const tracked = s.content?.activeTools.get(call.toolCallId)
     const response = await rt.ask({
       id: interactionId(RUNTIME, s.id, 'permission', `${turn.key}:${call.toolCallId}`), kind: 'permission', session_id: s.id,
-      tool_name: toolName(call), tool_input: toolInput(call), summary: call.title,
+      ...permissionTool(call, tracked),
     }, { signal: turn.abort.signal })
     if (turn.abort.signal.aborted || response?.dismiss) return cancelled
     const selected = options.find((option) => option.kind === (response?.allow ? 'allow_once' : 'reject_once'))
