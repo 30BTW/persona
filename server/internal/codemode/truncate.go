@@ -82,12 +82,17 @@ func marshalBounded(resp execResponse, maxBytes int) ([]byte, bool, error) {
 		resp.Stats.OriginalCounts = counts
 	}
 
-	// Trim errors list if it alone is huge.
-	if len(resp.Errors) > 8 {
-		resp.Errors = resp.Errors[:8]
-	}
-	for i := range resp.Errors {
-		resp.Errors[i].Error = truncateUTF8(resp.Errors[i].Error, 160)
+	// Trim errors list if it alone is huge (copy before mutating caller's slice).
+	if len(resp.Errors) > 0 {
+		trimmed := make([]callError, min(len(resp.Errors), 8))
+		copy(trimmed, resp.Errors)
+		for i := range trimmed {
+			trimmed[i].Error = truncateUTF8(trimmed[i].Error, 160)
+		}
+		resp.Errors = trimmed
+		if b, err := marshalWithSize(resp); err == nil && len(b) <= maxBytes {
+			return b, true, nil
+		}
 	}
 
 	// Try structural trimming of resp.Result when present.
@@ -218,7 +223,11 @@ func shrinkResultToFit(resp execResponse, maxBytes int) ([]byte, bool) {
 		for lo <= hi {
 			mid := (lo + hi) / 2
 			candidate := resp
-			candidate.Result = string(runes[:mid]) + "...(truncated)"
+			if mid < len(runes) {
+				candidate.Result = string(runes[:mid]) + "...(truncated)"
+			} else {
+				candidate.Result = string(runes[:mid])
+			}
 			b, err := marshalWithSize(candidate)
 			if err == nil && len(b) <= maxBytes {
 				best = b
@@ -233,11 +242,14 @@ func shrinkResultToFit(resp execResponse, maxBytes int) ([]byte, bool) {
 		return nil, false
 
 	case []any:
+		if len(v) == 0 {
+			return nil, false
+		}
 		capped := make([]any, len(v))
 		for i, elem := range v {
 			capped[i] = capStrings(elem, 240)
 		}
-		lo, hi := 0, len(capped)
+		lo, hi := 1, len(capped)
 		var best []byte
 		for lo <= hi {
 			mid := (lo + hi) / 2
@@ -286,12 +298,15 @@ func shrinkResultToFit(resp execResponse, maxBytes int) ([]byte, bool) {
 		if key, _ := truncatedPayload(v); key != "" {
 			return nil, false
 		}
+		if len(v) == 0 {
+			return nil, false
+		}
 		keys := make([]string, 0, len(v))
 		for k := range v {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
-		lo, hi := 0, len(keys)
+		lo, hi := 1, len(keys)
 		var best []byte
 		for lo <= hi {
 			mid := (lo + hi) / 2
