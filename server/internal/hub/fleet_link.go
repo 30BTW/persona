@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/clientop"
 	"github.com/nwverse/persona/server/internal/hub/extterminal/extsocket"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hub/pushburst"
@@ -1185,7 +1186,7 @@ func (h *Hub) fleetAppCall(ctx context.Context, from string, p assistantwire.App
 // "" when it is not a recording id (a UUID): the push carries it as it is and an app opens it.
 func pushRecordingID(id string) string {
 	id = strings.ToLower(strings.TrimSpace(id))
-	if !clientOpUUID.MatchString(id) {
+	if !clientop.IsUUID(id) {
 		return ""
 	}
 	return id

@@ -18,10 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/hub/clientop"
 	"github.com/nwverse/persona/server/internal/hub/hubttft"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/lazyre"
 )
-
-var clientOpUUID = lazyre.New(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // Body is encoded as bytes so JSONB cannot change whitespace or the original response bytes.
 type clientOpResult struct {
@@ -49,7 +46,7 @@ func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc 
 			writeBodyErr(w, err, err)
 			return
 		}
-		if !clientOpUUID.MatchString(id) {
+		if !clientop.IsUUID(id) {
 			writeErr(w, http.StatusBadRequest, errors.New("operation id must be a UUID"))
 			return
 		}
@@ -112,7 +109,7 @@ func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc 
 		var fence time.Time
 		if claimed {
 			fence = op.UpdatedAt
-		} else if !h.rerunClientOp(op) {
+		} else if !clientop.Reclaim(h.store, op, meetingMayRerun(op.Kind)) {
 			if nextFence, ok := h.reopenMessageOp(op); ok {
 				fence = nextFence
 			} else if nextFence, rel := h.clientOps.active.RecoverOrphan(h.store, op); rel != nil {
@@ -125,6 +122,18 @@ func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc 
 			}
 		}
 		h.executeClientOp(w, r, kind, id, next, original, release, fence)
+	}
+}
+
+// withBodyIDReceipt receipts a call by the UUID its body names (clientop.BodyIDReceipt); without a store it runs as is.
+func (h *Hub) withBodyIDReceipt(kind string, next http.HandlerFunc) http.HandlerFunc {
+	receipted := clientop.BodyIDReceipt(kind, h.withClientOp, func(w http.ResponseWriter, err error) { writeBodyErr(w, err, err) }, next)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h.store == nil {
+			next(w, r)
+			return
+		}
+		receipted(w, r)
 	}
 }
 
@@ -373,7 +382,7 @@ func (h *Hub) waitClientOp(w http.ResponseWriter, r *http.Request, op *db.Client
 
 func (h *Hub) getClientOp(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if !clientOpUUID.MatchString(id) {
+	if !clientop.IsUUID(id) {
 		writeErr(w, http.StatusBadRequest, errors.New("operation id must be a UUID"))
 		return
 	}

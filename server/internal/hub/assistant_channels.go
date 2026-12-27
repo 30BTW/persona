@@ -217,7 +217,7 @@ func (h *Hub) withTerminalAgentTarget(next http.HandlerFunc) http.HandlerFunc {
 				i18n.T(h.requestLang(r), "agent-send.full_device_required"), map[string]any{"delivered": "none"})
 			return
 		}
-		if r.Method == http.MethodPost && !clientOpUUID.MatchString(r.Header.Get("X-Persona-Op-Id")) {
+		if r.Method == http.MethodPost && !clientop.IsUUID(r.Header.Get("X-Persona-Op-Id")) {
 			writeCode(w, http.StatusBadRequest, "operation_id_required",
 				i18n.T(h.requestLang(r), "agent-send.invalid_id"), map[string]any{"delivered": "none"})
 			return

@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/hub/clientop"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -33,7 +34,7 @@ func (h *Hub) browserAnnotationMessages() http.HandlerFunc {
 			writeErrCode(w, http.StatusForbidden, "full_device_required", errors.New("A paired device is required"))
 			return
 		}
-		if !clientOpUUID.MatchString(r.Header.Get("X-Persona-Op-Id")) {
+		if !clientop.IsUUID(r.Header.Get("X-Persona-Op-Id")) {
 			writeErrCode(w, http.StatusBadRequest, "operation_id_required", errors.New("An operation ID is required"))
 			return
 		}

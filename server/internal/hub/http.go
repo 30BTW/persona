@@ -1428,7 +1428,7 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 		opID = replay.opID
 	}
 	canHold := replay == nil && !handoff && p.ResumeSessionID == "" && opID != "" &&
-		clientOpUUID.MatchString(opID) && personSent(r.Context()) && h.requestWants(r, proto.FeatureAgentStartHold)
+		clientop.IsUUID(opID) && personSent(r.Context()) && h.requestWants(r, proto.FeatureAgentStartHold)
 	if canHold && !m.isConnected() && h.tryHoldStart(r.Context(), w, r, m, orig, opID, true) {
 		return
 	}

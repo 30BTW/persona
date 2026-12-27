@@ -28,8 +28,8 @@ func (s reclaimingStore) ReclaimClientOp(_ context.Context, id string) (bool, er
 }
 func TestMeetingBodyIDReceipts(t *testing.T) {
 	store := reclaimingStore{&clientOpsStore{ops: map[string]db.ClientOp{}}}
-	h := &Hub{store: store}
-	clientoptest.CheckBodyIDReceipts(t, h.withBodyIDReceipt, meetingJustMeOp, meetingFollowupOp, func() {
+	clientoptest.CheckNoReceiptStore(t, (&Hub{}).withBodyIDReceipt)
+	clientoptest.CheckBodyIDReceipts(t, (&Hub{store: store}).withBodyIDReceipt, meetingJustMeOp, meetingFollowupOp, func() {
 		store.mu.Lock()
 		defer store.mu.Unlock()
 		for id, op := range store.ops {
@@ -215,8 +215,6 @@ func TestNativeMeetingReceiptsBindResolvedManager(t *testing.T) {
 }
 func TestMeetingJustMeReceiptReplaysFailures(t *testing.T) {
 	clientoptest.CheckBodyIDFailureReplays(t, meetingJustMeOp, func() clientoptest.BodyIDFailureHarness {
-		store := reclaimingStore{&clientOpsStore{ops: map[string]db.ClientOp{}}}
-		h := &Hub{store: store}
-		return clientoptest.BodyIDFailureHarness{Wrap: h.withBodyIDReceipt, Calls: &atomic.Int32{}}
+		return clientoptest.BodyIDFailureHarness{Wrap: (&Hub{store: reclaimingStore{&clientOpsStore{ops: map[string]db.ClientOp{}}}}).withBodyIDReceipt, Calls: &atomic.Int32{}}
 	})
 }

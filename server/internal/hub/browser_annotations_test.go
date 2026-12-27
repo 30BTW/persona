@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/clientop"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -30,7 +31,7 @@ func TestBrowserAnnotationTargetsAndReceipts(t *testing.T) {
 			Text    string `json:"text"`
 		}
 		if err := json.Unmarshal(raw, &p); err != nil || p.Text != "An annotation for "+p.Session ||
-			!clientOpUUID.MatchString(p.ID) {
+			!clientop.IsUUID(p.ID) {
 			t.Errorf("unexpected node send: %s (%v)", raw, err)
 		}
 		return map[string]bool{"ok": true, "queued": p.Session == "queued"}, nil
