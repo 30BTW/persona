@@ -356,6 +356,11 @@ export function ProjectMemory({ deps, current }: ProjectMemoryProps) {
   const retireAbortRef = useRef<AbortController | null>(null);
   const loadSeqRef = useRef(0);
   const busyRef = useRef(false);
+  /**
+   * A list read was fenced at retirement start or a kb.changed frame arrived while the retire request owned the
+   * section. The fence/discard can swallow that write's refresh, so one catch-up runLoad is queued after settle.
+   */
+  const refreshQueuedRef = useRef(false);
 
   const formatError = (error: unknown) => safeFormatError(depsRef.current.formatError, error);
   const reportError = (message: string) => {
@@ -371,10 +376,14 @@ export function ProjectMemory({ deps, current }: ProjectMemoryProps) {
    * paint a pre-retire list over the DELETE result or over a failure rollback. Mirrors ProjectLessons' pending-list
    * fence (abort the controller and bump the list sequence when a remove settles).
    */
-  const fenceListLoad = () => {
-    listAbortRef.current?.abort();
-    listAbortRef.current = null;
+  const fenceListLoad = (): boolean => {
+    const pending = listAbortRef.current;
+    if (pending) {
+      pending.abort();
+      listAbortRef.current = null;
+    }
     loadSeqRef.current += 1;
+    return pending !== null;
   };
 
   const runLoad = async () => {
@@ -408,14 +417,19 @@ export function ProjectMemory({ deps, current }: ProjectMemoryProps) {
     void runLoad();
     const unsubscribe = deps.subscribeChanged
       ? deps.subscribeChanged(() => {
-          // The retire request's own response is authoritative while it is in flight.
-          if (busyRef.current) return;
+          // The retire request's own response is authoritative while it is in flight. Remember the frame so its
+          // external write is re-read once retirement settles instead of being dropped by the busy fence.
+          if (busyRef.current) {
+            refreshQueuedRef.current = true;
+            return;
+          }
           void runLoad();
         })
       : noopSubscribe();
     return () => {
       listAbortRef.current?.abort();
       unsubscribe();
+      refreshQueuedRef.current = false;
     };
     // deps is memoized by the page; runLoad reads deps through depsRef.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -447,8 +461,9 @@ export function ProjectMemory({ deps, current }: ProjectMemoryProps) {
     if ([...active.reason].length > MEMORY_REASON_MAX) return;
 
     // Cancel and invalidate a list GET that a kb.changed refresh started before retirement: it must not resolve later
-    // and overwrite the optimistic list, the DELETE answer or the failure rollback.
-    fenceListLoad();
+    // and overwrite the optimistic list, the DELETE answer or the failure rollback. The aborted read may already carry
+    // an external write, so queue one catch-up read after the request settles.
+    if (fenceListLoad()) refreshQueuedRef.current = true;
 
     // Remove immediately for feedback; restore the snapshot if the request fails (rollback).
     const snapshot = stateRef.current.records;
@@ -482,6 +497,14 @@ export function ProjectMemory({ deps, current }: ProjectMemoryProps) {
     } finally {
       busyRef.current = false;
       if (retireAbortRef.current === controller) retireAbortRef.current = null;
+      // Re-read any external write the fence or the busy guard swallowed. runLoad only replaces the list state; it
+      // never closes the retire dialog or clears its error, so a failed DELETE keeps showing the error underneath.
+      if (!currentRef.current()) {
+        refreshQueuedRef.current = false;
+      } else if (refreshQueuedRef.current) {
+        refreshQueuedRef.current = false;
+        void runLoad();
+      }
     }
   };
 
