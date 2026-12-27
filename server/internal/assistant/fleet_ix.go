@@ -68,9 +68,9 @@ type pending struct {
 	// it ends the interaction unless the hook claims it again in time.
 	orphaned *time.Timer
 	// checkedAt / checking bound transcript reads for a plan answered outside Persona.
-	checkedAt  time.Time
-	checking   bool
-	receivedAt time.Time // hub receive time; skew fallback for node-stamped CreatedAt (fleetstate.EffectiveWaitAt)
+	checkedAt               time.Time
+	checking                bool
+	receivedAt, nativeHeard time.Time // nativeHeard: when a listing first brought a Codex card, zero once restored from the store. receivedAt: hub receive time; skew fallback for node-stamped CreatedAt (fleetstate.EffectiveWaitAt)
 	// answeredBy is who resolved it (Resolution.AnsweredBy), so the hub can say the assistant answered, with why
 	// (Resolution.Reason) and its answers then (a question's: never a secret).
 	answeredBy, answeredReason string

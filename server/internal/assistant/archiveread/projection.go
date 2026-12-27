@@ -124,18 +124,18 @@ func (p *Publication) Archived(machine string, row proto.Session) bool {
 	return row.Archived
 }
 
-// ArchivedSince reports that the ledger holds machine's session archived by a record written at or after asked:
-// what the session asked before it was archived went with it, and what it asks afterwards is new activity. A
+// ArchivedAt reports that the ledger holds machine's session archived, and when its record was written, on the
+// manager's clock: what the session asked before then went with it, and what it asks afterwards is new activity. A
 // ledger that was not read yet reports nothing.
-func (p *Publication) ArchivedSince(machine, session string, asked time.Time) bool {
+func (p *Publication) ArchivedAt(machine, session string) (time.Time, bool) {
 	if records := p.Load(); records != nil {
 		defer p.Read()()
 		row := proto.Session{SessionID: session}
-		if rec, ok := RowRecord(machine, &row, *records, nil); ok {
-			return rec.Archived && !rec.ChangedAt.Before(asked)
+		if rec, ok := RowRecord(machine, &row, *records, nil); ok && rec.Archived {
+			return rec.ChangedAt, true
 		}
 	}
-	return false
+	return time.Time{}, false
 }
 
 // TailKeys are the keys of machine's records that are not among listed (MarkSessions's newline-joined keys), sorted:

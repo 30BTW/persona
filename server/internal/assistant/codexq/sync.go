@@ -204,12 +204,18 @@ func TrackAnnounced(
 }
 
 // PublishAdded persists and publishes newly added Codex interactions according to quiet/status flags, after the
-// manager map is unlocked. record persists the card. tellApps makes a card that cannot be answered from the apps
+// manager map is unlocked. pending is the manager's pending card of an id: a card that ended since it was added,
+// as one whose session is over does in the same pass, is neither persisted, which would reopen its stored end, nor
+// published. record persists the card. tellApps makes a card that cannot be answered from the apps
 // the user's there, without announcing it. show puts a quiet card on the apps without a push, and askBack has the
 // channels ask it again, as after its node reconnected. announce puts a new card on the apps, pushes it and gives
 // it to the channels.
-func PublishAdded(added []proto.Interaction, quiet map[string]bool, record, tellApps, show, askBack, announce func(proto.Interaction)) {
+func PublishAdded(added []proto.Interaction, quiet map[string]bool, pending func(id string) (proto.Interaction, bool),
+	record, tellApps, show, askBack, announce func(proto.Interaction)) {
 	for _, ix := range added {
+		if cur, ok := pending(ix.ID); !ok || !cur.CreatedAt.Equal(ix.CreatedAt) {
+			continue
+		}
 		record(ix)
 		if ix.TerminalOnly || ix.QuestionSourceUnavailable || ix.AnswerState.IsUnconfirmed() {
 			tellApps(ix)

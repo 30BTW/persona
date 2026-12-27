@@ -217,12 +217,12 @@ func sessionIDs(rows []proto.Session) []string {
 	return out
 }
 
-// The ledger answers for what a session asked before it was archived, never for what it asks afterwards, and says
-// nothing about a session it restored, one it has no record of, or before it was read.
-func TestArchivedSinceNeedsARecordNoOlderThanTheQuestion(t *testing.T) {
+// The ledger says when it archived a session, and nothing about a session it restored, one it has no record of, the
+// same id on another computer, or before it was read.
+func TestArchivedAtReportsWhenTheSessionWasArchived(t *testing.T) {
 	archivedAt := time.Date(2026, 12, 19, 1, 0, 0, 0, time.UTC)
 	var ledger Publication
-	if ledger.ArchivedSince("mac", "s1", archivedAt.Add(-time.Hour)) {
+	if _, ok := ledger.ArchivedAt("mac", "s1"); ok {
 		t.Fatal("a ledger that was not read reported an archive")
 	}
 	records := map[string]Record{
@@ -232,18 +232,16 @@ func TestArchivedSinceNeedsARecordNoOlderThanTheQuestion(t *testing.T) {
 	ledger.Store(&records)
 	for _, tc := range []struct {
 		name, machine, session string
-		asked                  time.Time
 		want                   bool
 	}{
-		{"asked before the archive", "mac", "s1", archivedAt.Add(-time.Hour), true},
-		{"asked as it was archived", "mac", "s1", archivedAt, true},
-		{"asked after the archive", "mac", "s1", archivedAt.Add(time.Nanosecond), false},
-		{"restored", "mac", "s2", archivedAt.Add(-time.Hour), false},
-		{"no record", "mac", "s3", archivedAt.Add(-time.Hour), false},
-		{"the same id on another computer", "box", "s1", archivedAt.Add(-time.Hour), false},
+		{"archived", "mac", "s1", true},
+		{"restored", "mac", "s2", false},
+		{"no record", "mac", "s3", false},
+		{"the same id on another computer", "box", "s1", false},
 	} {
-		if got := ledger.ArchivedSince(tc.machine, tc.session, tc.asked); got != tc.want {
-			t.Errorf("%s: ArchivedSince = %t, want %t", tc.name, got, tc.want)
+		at, got := ledger.ArchivedAt(tc.machine, tc.session)
+		if got != tc.want || got && !at.Equal(archivedAt) || !got && !at.IsZero() {
+			t.Errorf("%s: ArchivedAt = %v, %t, want archived=%t at %v", tc.name, at, got, tc.want, archivedAt)
 		}
 	}
 }

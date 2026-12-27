@@ -166,9 +166,18 @@ func CheckSessionOver(t *testing.T, boot func(*testing.T) func(*Node) SkipFleet)
 			})
 		})
 	}
-	t.Run("asked after the archive", func(t *testing.T) {
+	for name, behind := range map[string]time.Duration{"asked after the archive": 0, "asked after the archive, node clock behind": time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				if err := runAskedAfterArchive(t, boot(t), behind); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
+	t.Run("first listed as it is archived", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			if err := runAskedAfterArchive(t, boot(t)); err != nil {
+			if err := runListedAsArchived(t, boot(t)); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -234,9 +243,48 @@ func (m Manager) sweeping(t *testing.T) (stop func(), err error) {
 	}, nil
 }
 
+// runListedAsArchived checks a question the manager first hears of at the instant its session is archived. The end
+// pass of that very listing ends it, before the listing has saved or shown the new card: the card must stay ended
+// in the store, where a late save of the new card would reopen it, and must not reach the apps.
+func runListedAsArchived(t *testing.T, start func(*Node) SkipFleet) error {
+	node := NewNode()
+	defer node.Close()
+	fleet := start(node)
+	stop, err := fleet.Manager.sweeping(t)
+	defer stop()
+	if err != nil {
+		return err
+	}
+	row := proto.Session{MachineID: overMachine, SessionID: overSession, Agent: "codex", Status: proto.StatusIdle, PaneID: "p1"}
+	fleet.Manager.sessions(overMachine, row)
+	if err := fleet.Manager.archive(t.Context(), row, true); err != nil {
+		return err
+	}
+	ix := overQuestion("cxq_tie", "call_tie") // the bubble's clock has not moved since the archive
+	for _, pass := range []string{"the listing", "the periodic pass and the next listing"} {
+		fleet.List(proto.CodexInteractions{Interactions: []proto.Interaction{ix}, NativeEvidence: true})
+		synctest.Wait()
+		if _, pending := fleet.Pending(ix.ID); pending {
+			return fmt.Errorf("after %s the question of the archived session is pending", pass)
+		}
+		if status, kept, err := fleet.Outcome(t.Context(), ix.ID); err != nil || status != "cancelled" || kept != nil {
+			return fmt.Errorf("after %s the question is stored as %q with %+v (%v), want cancelled with no answer", pass, status, kept, err)
+		}
+		for _, raw := range fleet.Manager.told(assistantwire.EventFleetInteraction) {
+			if strings.Contains(string(raw), ix.ID) {
+				return fmt.Errorf("after %s the apps were shown the ended question: %s", pass, raw)
+			}
+		}
+		time.Sleep(31 * time.Second) // sleep-ok: the manager's periodic pass goes by
+	}
+	return nil
+}
+
 // runAskedAfterArchive checks the other side of the ledger's evidence: a question an archived session asks later
-// is new activity, so it stays pending through the manager's passes, until the session is archived again.
-func runAskedAfterArchive(t *testing.T, start func(*Node) SkipFleet) error {
+// is new activity, so it stays pending through the manager's passes, until the session is archived again. behind
+// is how far the node's clock runs behind the manager's: the time it stamps on the question is then older than the
+// archive, and the question is new activity all the same, by when the manager first heard of it.
+func runAskedAfterArchive(t *testing.T, start func(*Node) SkipFleet, behind time.Duration) error {
 	node := NewNode()
 	defer node.Close()
 	fleet := start(node)
@@ -252,6 +300,7 @@ func runAskedAfterArchive(t *testing.T, start func(*Node) SkipFleet) error {
 	}
 	time.Sleep(time.Second) // sleep-ok: the bubble's clock moves past the archive before the session asks
 	ix := overQuestion("cxq_later", "call_later")
+	ix.CreatedAt = ix.CreatedAt.Add(-behind)
 	list := func() {
 		fleet.List(proto.CodexInteractions{Interactions: []proto.Interaction{ix}, NativeEvidence: true})
 		synctest.Wait()

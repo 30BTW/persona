@@ -24,12 +24,12 @@ type Weighed struct {
 	cards map[string]weighedCard
 }
 
-// weighedCard is the evidence about one question's session: when the question was asked, which tells its
-// occurrence from a later one under the same id, whether the ledger holds the session archived since then, and
-// whether the node lists the session as ended.
+// weighedCard is the evidence about one question's session: when the node says the question was asked, which tells
+// its occurrence from a later one under the same id, when the ledger archived the session, if it holds it archived,
+// and whether the node lists the session as ended.
 type weighedCard struct {
-	asked           time.Time
-	archived, ended bool
+	asked, archivedAt time.Time
+	archived, ended   bool
 }
 
 // pendingCard is the read-only view of a pending card that Weigh reads.
@@ -40,9 +40,9 @@ type pendingCard interface {
 }
 
 // Weigh gathers the evidence for the native Codex questions among cards on machine, every machine's for "".
-// archived asks the archive ledger whether a session was archived since its question was asked, and ended whether
-// the node lists the session as ended. Neither is asked with the manager's lock held, so both may read other books.
-func Weigh[C pendingCard](machine string, cards []C, archived func(machine, session string, asked time.Time) bool,
+// archivedAt asks the archive ledger whether it holds a session archived and since when, and ended whether the node
+// lists the session as ended. Neither is asked with the manager's lock held, so both may read other books.
+func Weigh[C pendingCard](machine string, cards []C, archivedAt func(machine, session string) (time.Time, bool),
 	ended func(proto.Interaction) bool) Weighed {
 	var w Weighed
 	for _, c := range cards {
@@ -53,7 +53,8 @@ func Weigh[C pendingCard](machine string, cards []C, archived func(machine, sess
 		if !ix.IsNativeCodexQuestion() {
 			continue
 		}
-		card := weighedCard{asked: ix.CreatedAt, archived: archived(ix.MachineID, ix.SessionID, ix.CreatedAt), ended: ended(ix)}
+		card := weighedCard{asked: ix.CreatedAt, ended: ended(ix)}
+		card.archivedAt, card.archived = archivedAt(ix.MachineID, ix.SessionID)
 		if card.archived || card.ended {
 			if w.cards == nil {
 				w.cards = map[string]weighedCard{}
@@ -65,11 +66,24 @@ func Weigh[C pendingCard](machine string, cards []C, archived func(machine, sess
 }
 
 // Ends reports that the session of the pending question ix is over (Departed). The manager asks under its lock,
-// with unlisted as its card has it now: the node's latest listing left the question out. A question asked after
-// the evidence was gathered, under the id of an earlier one, does not end by it.
-func (w Weighed) Ends(ix *proto.Interaction, unlisted bool) bool {
+// with what its card says now: unlisted, the node's latest listing left the question out, and heard, when the
+// manager first held the card, zero for a card it restored from its store.
+//
+// The archive counts when it is no older than the question. Both times are the manager's own where it has one
+// (heard), so a node whose clock runs behind cannot make a question it asked after the archive look older than it,
+// and a question the manager first hears of after the archive, which only a running terminal lists, is new
+// activity. A restored card has only the time the node stamped on the question. A question asked after the
+// evidence was gathered, under the id of an earlier one, does not end by it.
+func (w Weighed) Ends(ix *proto.Interaction, unlisted bool, heard time.Time) bool {
 	card, ok := w.cards[ix.ID]
-	return ok && card.asked.Equal(ix.CreatedAt) && Departed(card.archived, unlisted, card.ended)
+	if !ok || !card.asked.Equal(ix.CreatedAt) {
+		return false
+	}
+	since := ix.CreatedAt
+	if !heard.IsZero() {
+		since = heard
+	}
+	return Departed(card.archived && !card.archivedAt.Before(since), unlisted, card.ended)
 }
 
 // SessionOver is the outcome of a native question whose session is over (Departed): withdrawn, with no answer
