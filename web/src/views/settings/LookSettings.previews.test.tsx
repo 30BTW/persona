@@ -244,11 +244,13 @@ it("keeps the appearance hints readable even in the compact Settings shell", () 
   }
 });
 
-it("puts Show in sidebar & More right after Sidebar pages", () => {
+it("unifies Sidebar pages and #sidebar-visibility into a single Appearance card", () => {
   const groups = [...host.querySelectorAll<HTMLElement>("[data-settings-group]")].map((g) => g.dataset.settingsGroup);
-  expect(groups).toContain("sidebar-visibility");
-  expect(groups[groups.indexOf("sidebar-pages") + 1]).toBe("sidebar-visibility");
-  expect(find('[data-settings-group="sidebar-visibility"] [data-group-title]').textContent).toBe(t("sidebar-display.nav_header"));
+  expect(groups).toContain("sidebar-pages");
+  expect(groups).not.toContain("sidebar-visibility");
+  const unified = find('[data-settings-group="sidebar-pages"]');
+  expect(unified.id).toBe("sidebar-visibility");
+  expect(find('[data-settings-group="sidebar-pages"] [data-group-title]').textContent).toBe(t("settings.sidebar_pages"));
 });
 
 it("lets the 3-way appearance theme row wrap cleanly on narrow viewports and large text", () => {

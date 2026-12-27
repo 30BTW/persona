@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { toast } from "../ui/atoms";
 import { isBuiltInSidebarPage, sidebarPageEnabled } from "./sidebar-eligibility";
 import { hasSidebarVisibilityV2, setLocalEnabledNavPage } from "./sidebar-display";
-import { keepAbsent, listed, listedPages, placePage, save } from "./sidebar-pages";
+import { chosen, getSidebarPrefs, keepAbsent, listed, listedPages, placePage, save } from "./sidebar-pages";
 import type { PageGroup, SidebarPageLike, SidebarPrefs } from "./sidebar-pages";
 import { patchSidebarEnabled } from "./start-page";
 import { getState } from "./store";
@@ -56,6 +56,13 @@ export function movePage(keys: readonly string[], k: string, by: -1 | 1) {
 
 /** Puts back choices as they were (a removed group's Undo). */
 export const restoreSidebarPrefs = (p: SidebarPrefs) => save(() => p);
+
+/** Restores `before` after a reset unless a newer arrangement has already replaced the defaults. */
+export function undoSidebarPrefsReset(before: SidebarPrefs): boolean {
+  if (chosen(getSidebarPrefs())) return false;
+  restoreSidebarPrefs(before);
+  return true;
+}
 
 /** Fill the saved slots of the visible groups. Groups from other assistants keep their slots and metadata. */
 function withPageGroups(p: SidebarPrefs, visible: PageGroup[]): SidebarPrefs {

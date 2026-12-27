@@ -209,7 +209,7 @@ vi.mock("./ModelConfiguration", () => ({ ModelConfiguration: () => <div data-pag
 vi.mock("./KnowledgeSelection", () => ({ KnowledgeSelection: () => <div data-page="knowledge-selection" /> }));
 vi.mock("./TranslationSettings", () => ({ TranslationSettings: () => <div data-page="translation" /> }));
 vi.mock("./AssistantSettings", () => ({ AssistantSettings: () => <div data-page="persona" /> }));
-vi.mock("./SidebarPages", () => ({ SidebarPagesGroup: () => <div data-page="sidebar-pages" /> }));
+vi.mock("../settings-v2/AppearancePagesCard", () => ({ SidebarPagesGroup: () => <div data-page="sidebar-pages" /> }));
 vi.mock("./StartPage", () => ({ StartPageGroup: () => <div data-page="start-page" /> }));
 vi.mock("./AgentSettings", () => ({ AgentSettings: () => <div data-page="agent" /> }));
 vi.mock("./HubSettings", () => ({ HubSettings: () => <div data-page="hub" /> }));

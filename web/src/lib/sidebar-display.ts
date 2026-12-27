@@ -3,7 +3,7 @@
 //    machine badge, fork/origin icon, timestamp, and secondary status/count hints). Machine badge starts hidden.
 // 2. Per-entry visibility for primary navigation and More pages (built-in pages start hidden by default until explicitly
 //    enabled; installed extension nav_page entries start shown until hidden), chosen in Settings › Appearance
-//    (views/settings/SidebarNavVisibility.tsx). Settings stays reachable through AssistantSwitcherMenu, ⌘,/⌘K, and the
+//    (views/settings-v2/AppearancePagesCard.tsx). Settings stays reachable through AssistantSwitcherMenu, ⌘,/⌘K, and the
 //    mobile tab bar even when the sidebar Settings row is hidden. Hiding only removes the sidebar/More entry while
 //    keeping direct routes and ⌘K quick search reachable.
 //

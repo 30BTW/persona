@@ -52,7 +52,7 @@ import { resetSidebarPrefs, setPageShown } from "../lib/sidebar-pages";
 import { reset } from "../lib/store";
 import { ExtensionNavPage } from "./extensions/ExtensionSlots";
 import { Palette } from "./shell/overlays/Palette";
-import { SidebarPagesGroup } from "./settings/SidebarPages";
+import { SidebarPagesGroup } from "./settings-v2/AppearancePagesCard";
 import { NavGrid, Sidebar, SidebarRail, useNavPages, type NavPage } from "./shell/navigation/Sidebar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

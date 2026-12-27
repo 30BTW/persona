@@ -43,7 +43,7 @@ import type { Machine, Session } from "../lib/types";
 import { Toasts } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 import { Sidebar, SidebarRail, useNavPages } from "./shell/navigation/Sidebar";
-import { SidebarNavVisibilityGroup } from "./settings/SidebarNavVisibility";
+import { SidebarPagesGroup } from "./settings-v2/AppearancePagesCard";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -373,7 +373,7 @@ describe("sidebar display options (#27527): the rows' button in the sidebar, the
     expect(host.querySelector("[data-sidebar-nav-display-btn]")).toBeNull();
   });
 
-  it("Settings › Appearance › Show in sidebar & More hides all built-in pages (including Settings) by default, lets users opt in/out and keeps ⌘K intact, and resets with Undo", async () => {
+  it("Settings › Appearance › Sidebar pages hides all built-in pages (including Settings) by default, lets users flip between Sidebar, More, and Hidden while keeping ⌘K intact, and resets with Undo", async () => {
     let latestNav: ReturnType<typeof useNavPages> | null = null;
     function NavProbe() {
       latestNav = useNavPages();
@@ -383,13 +383,15 @@ describe("sidebar display options (#27527): the rows' button in the sidebar, the
     await mountSidebar(
       <>
         <NavProbe />
-        <SidebarNavVisibilityGroup />
+        <SidebarPagesGroup />
       </>,
     );
-    const group = () => host.querySelector<HTMLElement>('[data-settings-group="sidebar-visibility"]')!;
-    const check = (k: string) => group().querySelector<HTMLButtonElement>(`[role="checkbox"][data-nav-visibility="${k}"]`)!;
+    const group = () => host.querySelector<HTMLElement>('[data-settings-group="sidebar-pages"]')!;
+    const option = (k: string, state: "sidebar" | "more" | "hidden") =>
+      group().querySelector<HTMLButtonElement>(`[data-placement-control="${k}"] [data-placement-option="${state}"]`)!;
+    const rowOf = (k: string) => group().querySelector<HTMLElement>(`[data-page="${k}"]`)!;
     const resetButton = () =>
-      [...group().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("sidebar-display.reset"));
+      [...group().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("settings.sidebar_pages_reset"));
     const moreFold = () => host.querySelector<HTMLElement>('[data-page-list] [data-page-group="more"]');
     const topLinks = () =>
       [...host.querySelectorAll<HTMLAnchorElement>('[data-page-list] a')]
@@ -402,22 +404,27 @@ describe("sidebar display options (#27527): the rows' button in the sidebar, the
     const extKey = "p:demo-ext/dashboard";
     const extHref = href({ name: "extension", extension: "demo-ext", ui: "dashboard" });
 
-    expect(group().querySelector("[data-group-title]")?.textContent).toBe(t("sidebar-display.nav_header"));
-    // all built-in pages (including Settings) start unchecked by default; extension pages start checked; nothing to reset yet
-    expect(check("home").getAttribute("aria-checked")).toBe("false");
-    expect(check("routines").getAttribute("aria-checked")).toBe("false");
-    expect(check("settings").getAttribute("aria-checked")).toBe("false");
-    expect(check("settings").disabled).toBe(false);
-    expect(check("settings").textContent).not.toContain(t("sidebar-display.required"));
-    expect(check(extKey).getAttribute("aria-checked")).toBe("true");
-    expect(check(extKey).textContent).toContain("Demo Board");
+    expect(group().id).toBe("sidebar-visibility");
+    expect(group().querySelector("[data-group-title]")?.textContent).toBe(t("settings.sidebar_pages"));
+    // No duplicate active switches on hidden rows
+    expect(group().querySelector('[role="switch"]')).toBeNull();
+    // All built-in pages (including Settings) start hidden in the Hidden section; extension pages start under More; nothing to reset yet
+    expect(rowOf("home").dataset.pageState).toBe("hidden");
+    expect(option("home", "hidden").getAttribute("aria-checked")).toBe("true");
+    expect(option("routines", "hidden").getAttribute("aria-checked")).toBe("true");
+    expect(option("settings", "hidden").getAttribute("aria-checked")).toBe("true");
+    expect(option("settings", "hidden").disabled).toBe(false);
+    expect(rowOf("settings").textContent).not.toContain(t("sidebar-display.required"));
+    expect(rowOf(extKey).dataset.pageState).toBe("more");
+    expect(option(extKey, "more").getAttribute("aria-checked")).toBe("true");
+    expect(rowOf(extKey).textContent).toContain("Demo Board");
     expect(resetButton()).toBeUndefined();
 
-    // the extensions' pages come under their own heading, after the built-in ones
-    const heading = [...group().querySelectorAll("h3")].find((h) => h.textContent === t("sidebar-display.extensions_group"))!;
-    expect(heading).toBeDefined();
-    expect(heading.compareDocumentPosition(check(extKey)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(heading.compareDocumentPosition(check("routines")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    // Hidden pages sit in the quiet Hidden section below visible pages
+    const hiddenSection = group().querySelector<HTMLElement>('[data-page-section="hidden"]')!;
+    expect(hiddenSection).not.toBeNull();
+    expect(hiddenSection.contains(rowOf("routines"))).toBe(true);
+    expect(hiddenSection.contains(rowOf(extKey))).toBe(false);
 
     // Only the extension page waits under More by default; built-in pages are hidden from sidebar and More
     expect(topLinks()).toEqual([]);
@@ -428,47 +435,47 @@ describe("sidebar display options (#27527): the rows' button in the sidebar, the
     expect(latestNav!.all.some((p) => p.k === "routines")).toBe(true);
     expect(latestNav!.all.some((p) => p.k === "settings")).toBe(true);
 
-    // Checking built-in pages (including Settings) opts them into the sidebar immediately
-    act(() => check("routines").click());
-    act(() => check("settings").click());
+    // Switching built-in pages (including Settings) to Sidebar opts them into the sidebar immediately
+    act(() => option("routines", "sidebar").click());
+    act(() => option("settings", "sidebar").click());
     await flush();
-    expect(check("routines").getAttribute("aria-checked")).toBe("true");
-    expect(check("settings").getAttribute("aria-checked")).toBe("true");
+    expect(option("routines", "sidebar").getAttribute("aria-checked")).toBe("true");
+    expect(option("settings", "sidebar").getAttribute("aria-checked")).toBe("true");
     expect(topLinks()).toContain("/routines");
     expect(topLinks()).toContain("/settings");
     expect(localStorage.getItem(ENABLED_NAV_PAGES_KEY)).toContain("routines");
     expect(localStorage.getItem(ENABLED_NAV_PAGES_KEY)).toContain("settings");
     expect(resetButton()).toBeDefined();
 
-    // Unchecking the extension page removes More when nothing else sits under More
-    act(() => check(extKey).click());
+    // Switching the extension page to Hidden removes More when nothing else sits under More
+    act(() => option(extKey, "hidden").click());
     await flush();
-    expect(check(extKey).getAttribute("aria-checked")).toBe("false");
+    expect(option(extKey, "hidden").getAttribute("aria-checked")).toBe("true");
     expect(localStorage.getItem(HIDDEN_NAV_PAGES_KEY)).toContain(extKey);
     expect(moreFold()).toBeNull();
 
-    // Reset to defaults returns all built-ins to hidden and restores the extension page; Undo restores the prior state
+    // Unified Reset returns all built-ins to hidden and restores the extension page; Undo restores the prior state
     act(() => resetButton()!.click());
     await flush();
     expect(localStorage.getItem(ENABLED_NAV_PAGES_KEY)).toBeNull();
     expect(localStorage.getItem(HIDDEN_NAV_PAGES_KEY)).toBeNull();
-    expect(check("routines").getAttribute("aria-checked")).toBe("false");
-    expect(check("settings").getAttribute("aria-checked")).toBe("false");
-    expect(check(extKey).getAttribute("aria-checked")).toBe("true");
+    expect(option("routines", "hidden").getAttribute("aria-checked")).toBe("true");
+    expect(option("settings", "hidden").getAttribute("aria-checked")).toBe("true");
+    expect(option(extKey, "more").getAttribute("aria-checked")).toBe("true");
     expect(resetButton()).toBeUndefined();
     if (!moreLinks().length) act(() => moreFold()!.querySelector<HTMLButtonElement>(":scope > button[aria-expanded]")!.click());
     await flush();
     expect(moreLinks()).toEqual([extHref]);
 
     const undoBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent?.trim() === t("sidebar-display.undo"),
+      (b) => b.textContent?.trim() === t("settings.sidebar_groups_undo"),
     )!;
     expect(undoBtn).toBeDefined();
     act(() => undoBtn.click());
     await flush();
-    expect(check(extKey).getAttribute("aria-checked")).toBe("false");
-    expect(check("routines").getAttribute("aria-checked")).toBe("true");
-    expect(check("settings").getAttribute("aria-checked")).toBe("true");
+    expect(option(extKey, "hidden").getAttribute("aria-checked")).toBe("true");
+    expect(option("routines", "sidebar").getAttribute("aria-checked")).toBe("true");
+    expect(option("settings", "sidebar").getAttribute("aria-checked")).toBe("true");
     expect(moreFold()).toBeNull();
   });
 });

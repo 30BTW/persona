@@ -18,7 +18,7 @@ vi.hoisted(() => {
 });
 vi.mock("../lib/store", async (original) => {
   const real = await original<typeof import("../lib/store")>();
-  // The Appearance page now mounts SidebarNavVisibilityGroup, whose useNavPages reaches useAgentSessions. Start from
+  // The Appearance page mounts SidebarPagesGroup, whose useNavPages reaches useAgentSessions. Start from
   // the store's own initial state so the required collections it reads (sessions, sessionSummaries, launches,
   // interactions, mutes, todos, ...) have their real empty values instead of undefined.
   const state = () => ({
@@ -51,8 +51,7 @@ vi.mock("./assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" }),
 vi.mock("./settings/Skills", () => ({ SkillsGroup: () => null }));
 // the profile's links into other pages (their own sessions and pages are not this test's subject)
 vi.mock("./settings/StartPage", () => ({ StartPageGroup: () => null }));
-vi.mock("./settings/SidebarPages", () => ({ SidebarPagesGroup: () => null }));
-vi.mock("./settings/SidebarNavVisibility", () => ({ SidebarNavVisibilityGroup: () => null }));
+vi.mock("./settings-v2/AppearancePagesCard", () => ({ SidebarPagesGroup: () => null }));
 vi.mock("../lib/pwa", async (original) => ({ ...(await original<typeof import("../lib/pwa")>()), useInstall: () => "installed" }));
 
 import { initI18n, t } from "../i18n";

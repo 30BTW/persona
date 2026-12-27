@@ -38,8 +38,7 @@ import {
 } from "../settings/LookSettings";
 import { ConversationPreview } from "../settings/AppearanceVisualPreviews";
 import { CompactRowHints, Group, Row, Switch } from "../settings/SettingsParts";
-import { SidebarNavVisibilityGroup } from "../settings/SidebarNavVisibility";
-import { SidebarPagesGroup } from "../settings/SidebarPages";
+import { SidebarPagesGroup } from "./AppearancePagesCard";
 import { SettledFeatureSetting } from "../settings/SettledFeatureSetting";
 import { PreferenceScopeControls } from "../settings/PreferenceScopeControls";
 import { UsageSettingsRow } from "../settings/UsageSettingsRow";
@@ -102,7 +101,6 @@ export function AppearancePage({ onOpenInterfaceLayout }: { onOpenInterfaceLayou
       )}
 
       <SidebarPagesGroup />
-      <SidebarNavVisibilityGroup />
 
       <Group title={t("ui-look.icons_and_nav")} anchor="icons-nav" collapsible>
         <AgentIconStyleRows />

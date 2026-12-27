@@ -21,7 +21,7 @@ const PAGES = [
   "./AgentOpenSetting.tsx",
   "./AgentDefaultViewSetting.tsx",
   "./TerminalModeSetting.tsx",
-  "./SidebarPages.tsx",
+  "../settings-v2/AppearancePagesCard.tsx",
   "./AssistantSettings.tsx",
   "./AssistantTimezone.tsx",
   "./PromptSlimSwitches.tsx",

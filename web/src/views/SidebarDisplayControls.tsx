@@ -1,6 +1,6 @@
 // The ⌄ menu button beside the Web sidebar's Persona chats (#27527, #32810): what each conversation row shows.
 // Lightweight at rest: its menu and copy load lazily on intent via SidebarDisplayMenus. Which pages the sidebar and
-// More show is chosen in Settings › Appearance (settings/SidebarNavVisibility.tsx), not here.
+// More show is chosen in Settings › Appearance (settings-v2/AppearancePagesCard.tsx), not here.
 import { memo, Suspense, useState } from "react";
 import { t } from "../i18n";
 import { lazyPage } from "../lib/lazy-page";
