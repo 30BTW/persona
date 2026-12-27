@@ -8,12 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/update/updatetest"
+	"pgregory.net/rapid"
 )
 
 const pinName = "personad-linux-amd64.gz"
@@ -52,9 +54,21 @@ func TestReleaseBase(t *testing.T) {
 	for _, tc := range []struct{ base, version, want string }{
 		{"https://github.com/nwverse/persona/releases/latest/download", "0.6.1", "https://github.com/nwverse/persona/releases/download/v0.6.1"},
 		{"https://github.com/nwverse/persona/releases/latest/download/", "0.6.1", "https://github.com/nwverse/persona/releases/download/v0.6.1"},
+		{"https://github.com/nwverse/.github/releases/latest/download", "0.6.1", "https://github.com/nwverse/.github/releases/download/v0.6.1"},
 		{"https://github.com/nwverse/persona/releases/download/beta-channel", "0.18.0-beta.4", "https://github.com/nwverse/persona/releases/download/v0.18.0-beta.4"},
 		{"https://github.com/nwverse/persona/releases/download/beta-channel/", "0.18.0-beta.4", "https://github.com/nwverse/persona/releases/download/v0.18.0-beta.4"},
 		{"https://mirror.example/nwverse/persona/releases/download/beta-channel", "0.18.0-beta.4", ""},
+		{"https://github.com/nwverse/persona/releases/latest/download?token=secret", "0.6.1", ""},
+		{"https://github.com/nwverse/persona/releases/latest/download#frag", "0.6.1", ""},
+		{"https://user@github.com/nwverse/persona/releases/latest/download", "0.6.1", ""},
+		{"https://github.com/nwverse/persona//releases/latest/download", "0.6.1", ""},
+		{"https://github.com//nwverse/persona/releases/latest/download", "0.6.1", ""},
+		{"https://github.com/nwverse/persona//releases/download/beta-channel", "0.18.0-beta.4", ""},
+		{"https://github.com//nwverse/persona/releases/download/beta-channel", "0.18.0-beta.4", ""},
+		{"https://github.com/nwverse/../releases/latest/download", "0.6.1", ""},
+		{"https://github.com/./persona/releases/download/beta-channel", "0.18.0-beta.4", ""},
+		{"https://github.com/nwverse/persona%3Ffoo/releases/latest/download", "0.6.1", ""},
+		{"https://github.com/nwverse/persona%23frag/releases/latest/download", "0.6.1", ""},
 		{"https://github.com/nwverse/persona/releases/latest/download", "../0.6.1", ""}, // not a version
 		{"https://github.com/nwverse/persona/releases/latest/download", "", ""},
 		{"https://github.com/persona/releases/latest/download", "0.6.1", ""},             // not a repository
@@ -68,6 +82,59 @@ func TestReleaseBase(t *testing.T) {
 			t.Errorf("releaseBase(%q, %q) = %q, want %q", tc.base, tc.version, got, tc.want)
 		}
 	}
+}
+
+func TestRapidReleaseBaseCanonical(t *testing.T) {
+	validSeg := rapid.StringMatching(`^[0-9A-Za-z._-]{1,12}$`).Filter(func(s string) bool {
+		return s != "." && s != ".."
+	})
+	rawSeg := rapid.OneOf(
+		validSeg,
+		rapid.SampledFrom([]string{"", ".", "..", "a/b", "a//b", "a%3Fb", "a%23b", "a%2Fb", "a%20b", "a?b"}),
+	)
+	rapid.Check(t, func(rt *rapid.T) {
+		owner := validSeg.Draw(rt, "validOwner")
+		repo := validSeg.Draw(rt, "validRepo")
+		suffix := rapid.SampledFrom([]string{githubLatestPath, BetaFeedPath}).Draw(rt, "suffix")
+		trailing := rapid.SampledFrom([]string{"", "/"}).Draw(rt, "trailing")
+		validBase := "https://github.com/" + owner + "/" + repo + suffix + trailing
+		wantValid := "https://github.com/" + owner + "/" + repo + "/releases/download/v0.6.1"
+		if got := releaseBase(validBase, "0.6.1"); got != wantValid {
+			rt.Fatalf("releaseBase(%q, 0.6.1) = %q, want %q", validBase, got, wantValid)
+		}
+
+		// Arbitrary malformed combinations must either be rejected ("") or yield a clean canonical URL.
+		user := rapid.SampledFrom([]string{"", "u@", "u:p@"}).Draw(rt, "user")
+		lead := rapid.SampledFrom([]string{"/", "//"}).Draw(rt, "lead")
+		mid := rapid.SampledFrom([]string{"/", "//"}).Draw(rt, "mid")
+		tail := rapid.SampledFrom([]string{"", "/"}).Draw(rt, "tail")
+		o := rawSeg.Draw(rt, "owner")
+		r := rawSeg.Draw(rt, "repo")
+		qf := rapid.SampledFrom([]string{"", "?a=1", "#frag", "?a=1#frag"}).Draw(rt, "qf")
+		candidate := "https://" + user + "github.com" + lead + o + mid + r + tail + suffix + qf
+		got := releaseBase(candidate, "0.6.1")
+		if got == "" {
+			return
+		}
+		if user != "" || qf != "" || lead != "/" || mid != "/" || tail != "" {
+			rt.Fatalf("malformed candidate %q unexpectedly accepted as %q", candidate, got)
+		}
+		u, err := url.Parse(got)
+		if err != nil {
+			rt.Fatalf("unparseable releaseBase %q: %v", got, err)
+		}
+		if u.Scheme != "https" || u.Host != "github.com" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			rt.Fatalf("non-canonical URL %q from %q", got, candidate)
+		}
+		if strings.Contains(u.Path, "//") {
+			rt.Fatalf("double slash in %q from %q", got, candidate)
+		}
+		parts := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
+		if len(parts) != 5 || parts[0] == "." || parts[0] == ".." || parts[1] == "." || parts[1] == ".." ||
+			parts[2] != "releases" || parts[3] != "download" || parts[4] != "v0.6.1" {
+			rt.Fatalf("unexpected path parts %v in %q from %q", parts, got, candidate)
+		}
+	})
 }
 
 // From GitHub's moving base, a release's file comes from its own tag: the release checked is installed although a

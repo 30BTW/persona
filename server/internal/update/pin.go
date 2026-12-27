@@ -23,31 +23,40 @@ const githubLatestPath = "/releases/latest/download"
 
 // githubLatestRepo is the repository ("/<owner>/<repo>") base is the releases/latest/download of, "" when base is not
 // a GitHub repository's.
-func githubLatestRepo(base string) string {
-	u, err := url.Parse(base)
-	if err != nil || u.Scheme != "https" || u.Host != "github.com" || !strings.HasSuffix(u.Path, githubLatestPath) {
-		return ""
-	}
-	repo := strings.TrimSuffix(u.Path, githubLatestPath)
-	if len(strings.Split(strings.Trim(repo, "/"), "/")) != 2 {
-		return ""
-	}
-	return repo
-}
+func githubLatestRepo(base string) string { return githubRepo(base, githubLatestPath) }
 
 // githubBetaRepo is the repository ("/<owner>/<repo>") base is the beta-channel pointer feed of, "" when base is not a
 // GitHub repository's.
-func githubBetaRepo(base string) string {
+func githubBetaRepo(base string) string { return githubRepo(base, BetaFeedPath) }
+
+// githubRepo extracts a canonical "/<owner>/<repo>" path from a clean GitHub feed URL ending in suffix.
+func githubRepo(base, suffix string) string {
 	u, err := url.Parse(base)
-	if err != nil || u.Scheme != "https" || u.Host != "github.com" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !strings.HasSuffix(u.Path, BetaFeedPath) {
+	if err != nil || u.Scheme != "https" || u.Host != "github.com" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(base, "#") {
 		return ""
 	}
-	repo := strings.TrimSuffix(u.Path, BetaFeedPath)
-	parts := strings.Split(strings.Trim(repo, "/"), "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+	repo, ok := strings.CutSuffix(u.Path, suffix)
+	if !ok || !strings.HasPrefix(repo, "/") {
 		return ""
 	}
-	return repo
+	owner, name, ok := strings.Cut(repo[1:], "/")
+	if !ok || strings.Contains(name, "/") || !validGitHubRepoSegment(owner) || !validGitHubRepoSegment(name) {
+		return ""
+	}
+	return "/" + owner + "/" + name
+}
+
+func validGitHubRepoSegment(s string) bool {
+	if s == "" || s == "." || s == ".." {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // tagVersion is a release version that can name its tag in a URL: v<version>, the tags releases are published under
