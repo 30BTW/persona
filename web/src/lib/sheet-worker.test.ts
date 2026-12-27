@@ -20,6 +20,10 @@ function makeWorker(): FakeWorker {
   };
 }
 
+function msg<T>(data: T): MessageEvent<T> {
+  return new MessageEvent<T>("message", { data });
+}
+
 describe("workerSheets", () => {
   it("resolves parsed sheets and cleans up worker and abort listener", async () => {
     const w = makeWorker();
@@ -28,7 +32,7 @@ describe("workerSheets", () => {
 
     const promise = workerSheets<{ name: string }>(w as unknown as Worker, { name: "a.csv", text: "a,b\n1,2" }, ac.signal);
     expect(w.postMessage).toHaveBeenCalledWith({ name: "a.csv", text: "a,b\n1,2" }, []);
-    w.onmessage?.({ data: { sheets: [{ name: "Sheet1" }] } } as MessageEvent<SheetReply<{ name: string }>>);
+    w.onmessage?.(msg<SheetReply<{ name: string }>>({ sheets: [{ name: "Sheet1" }] }));
 
     await expect(promise).resolves.toEqual([{ name: "Sheet1" }]);
     expect(w.terminate).toHaveBeenCalledTimes(1);
@@ -64,7 +68,7 @@ describe("workerSheets", () => {
 
     const promise = workerSheets(w as unknown as Worker, { name: "a.csv", text: "a" }, ac.signal);
     expect(typeof w.onmessageerror).toBe("function");
-    w.onmessageerror?.({} as MessageEvent);
+    w.onmessageerror?.(new MessageEvent("messageerror"));
 
     await expect(promise).rejects.toThrow();
     expect(w.terminate).toHaveBeenCalledTimes(1);
@@ -76,7 +80,7 @@ describe("workerSheets", () => {
     const ac = new AbortController();
 
     const promise = workerSheets(w as unknown as Worker, { name: "a.csv", text: "a" }, ac.signal);
-    w.onmessage?.({ data: null } as unknown as MessageEvent<SheetReply<unknown>>);
+    w.onmessage?.(msg(null as unknown as SheetReply<unknown>));
 
     await expect(promise).rejects.toThrow();
     expect(w.terminate).toHaveBeenCalledTimes(1);
@@ -88,11 +92,11 @@ describe("workerSheets", () => {
 
     const promise = workerSheets(w as unknown as Worker, { name: "big.csv", text: "x" }, ac.signal);
     const savedOnMessage = w.onmessage;
-    w.onmessage?.({ data: { limited: true } } as MessageEvent<SheetReply<unknown>>);
+    w.onmessage?.(msg<SheetReply<unknown>>({ limited: true }));
     await expect(promise).rejects.toBeInstanceOf(DocumentPreviewLimit);
 
     ac.abort();
-    savedOnMessage?.({ data: { sheets: [] } } as MessageEvent<SheetReply<unknown>>);
+    savedOnMessage?.(msg<SheetReply<unknown>>({ sheets: [] }));
     expect(w.terminate).toHaveBeenCalledTimes(1);
   });
 });
