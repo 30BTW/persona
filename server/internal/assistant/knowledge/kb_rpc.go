@@ -546,8 +546,7 @@ func (c *Component) kbSearchRPC(ctx context.Context, search assistantwire.KBSear
 		skipPath := kb.DocSkipPath(e, func(sensitive bool, category string) bool {
 			return kbDocHiddenForGrant(grant, sensitive, category)
 		})
-		searchCtx, cancel := c.searchContext(rctx)
-		defer cancel()
+		searchCtx := c.searchContext(rctx)
 		if strings.TrimSpace(assistantwire.EntriesReader(rctx)) != "" {
 			searchCtx = kb.WithBackgroundSearch(searchCtx)
 		}

@@ -168,10 +168,10 @@ func (s *Store) accountEntryIndexesLocked() {
 		return s.projectList.bytes + s.peopleList.bytes + s.projectList.catalogBytes + s.peopleList.catalogBytes
 	}
 	want := bytes()
-	if grant := s.entryBudget.charge.resize(want); grant < want {
+	if grant := s.entryBudget.charge.reserve(cacheIndex, want); grant < want {
 		s.trimEntryCatalogsLocked(grant)
 		s.balanceEntryRowsLocked(grant - s.projectList.catalogBytes - s.peopleList.catalogBytes)
-		s.entryBudget.charge.resize(bytes())
+		s.entryBudget.charge.reserve(cacheIndex, bytes())
 	}
 }
 

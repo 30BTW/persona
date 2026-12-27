@@ -47,6 +47,7 @@ var findReadHook func(path string)
 func settling(st fileStat) bool { return time.Since(time.Unix(0, st.mod)) < findSettle }
 
 type findText struct {
+	protected    bool
 	older, newer *findText // linked only under findCache.mu
 	recording    *recordingProjection
 	stat         fileStat
@@ -166,14 +167,16 @@ type findCache struct {
 	maxKnownBytes atomic.Int64 // 0: defaultFindKnownCacheBytes
 	maxDirBytes   atomic.Int64 // 0: defaultFindDirsCacheBytes
 
-	mu                      sync.Mutex
-	gen                     uint64
-	texts                   map[string]*findText
-	oldest, newest          *findText
-	textCharge, knownCharge cacheCharge
-	textTimer               *time.Timer
-	knownUse                time.Time
-	bytes                   int
+	mu                               sync.Mutex
+	gen                              uint64
+	texts                            map[string]*findText
+	oldest, newest                   *findText
+	protectedOldest, protectedNewest *findText
+	protectedBytes                   int
+	textCharge, knownCharge          cacheCharge
+	textTimer                        *time.Timer
+	knownUse                         time.Time
+	bytes                            int
 	// metas: the stats of the JSON files known was built from (sorted by path as files lists them).
 	metas []fileStat
 	known map[string]Entry
@@ -203,6 +206,11 @@ type findCache struct {
 	dirReads atomic.Int64
 	// knownOverBudget counts known-entry snapshots skipped because their estimated bytes exceeded maxKnownBytes.
 	knownOverBudget atomic.Int64
+	knownLastLog    atomic.Int64
+	// A rejected replacement cannot make the old snapshot current. It may
+	// still serve a request whose full vector of physical stamps agrees.
+	previousKnown map[string]Entry
+	previousMetas []fileStat
 }
 
 func (c *findCache) ensureEnvLimits() {
@@ -262,7 +270,7 @@ func (c *findCache) expireDirs() {
 	c.dirTimer = nil
 	c.dropWalkLocked()
 	c.dirs, c.dirBytes = nil, 0
-	c.dirCharge.resize(0)
+	c.dirCharge.reserve(cacheDirs, 0)
 }
 
 func (c *findCache) dropWalkLocked() {
@@ -273,13 +281,13 @@ func (c *findCache) dropWalkLocked() {
 // Pointers in the walk and scratch keep whole listing arrays alive. Retain
 // them only if every referenced listing is still charged to the cache.
 func (c *findCache) trimToWalkBudgetLocked() {
-	limit := c.dirCharge.resize(min(c.dirsLimit(), c.dirBytes+c.walkBytes))
+	limit := c.dirCharge.reserve(cacheDirs, min(c.dirsLimit(), c.dirBytes+c.walkBytes))
 	if c.incomplete || c.dirBytes+c.walkBytes > limit {
 		c.dropWalkLocked()
 	}
 	for c.dirBytes > limit && c.evictDirLocked("") {
 	}
-	c.dirCharge.resize(c.dirBytes + c.walkBytes)
+	c.dirCharge.reserve(cacheDirs, c.dirBytes+c.walkBytes)
 }
 
 // accountWalkLocked estimates the pointer arrays retained by the walk, its search order and the reusable scratch.
@@ -336,8 +344,8 @@ func (e *Engine) SetFindCacheLimits(textBytes, knownBytes int64) {
 	c.maxTextBytes.Store(textBytes)
 	c.maxKnownBytes.Store(knownBytes)
 	c.trimTextsLocked(textBytes)
-	c.textCharge.resize(int64(c.bytes))
-	if c.known != nil && knownCacheBytes(c.metas, c.known) > knownBytes {
+	c.textCharge.reserve(cacheText, int64(c.bytes))
+	if c.knownCharge.held != nil && c.knownCharge.held.Load() > knownBytes {
 		c.dropKnownLocked()
 	}
 	c.mu.Unlock()
@@ -505,7 +513,7 @@ func (c *findCache) pruneDirsLocked(gen uint64) bool {
 		}
 	}
 	if pruned {
-		c.dirCharge.resize(c.dirBytes)
+		c.dirCharge.reserve(cacheDirs, c.dirBytes)
 	}
 	return pruned
 }
@@ -520,13 +528,13 @@ func (c *findCache) keepDir(dir string, l *dirListing) bool {
 	limit := c.dirsLimit()
 	if l.stat.path == "" || l.bytes > limit {
 		c.incomplete = true
-		c.dirCharge.resize(c.dirBytes)
+		c.dirCharge.reserve(cacheDirs, c.dirBytes)
 		return true
 	}
-	grant := c.dirCharge.resize(min(limit, c.dirBytes+l.bytes))
+	grant := c.dirCharge.reserve(cacheDirs, min(limit, c.dirBytes+l.bytes))
 	if l.bytes > grant {
 		c.incomplete = true
-		c.dirCharge.resize(c.dirBytes)
+		c.dirCharge.reserve(cacheDirs, c.dirBytes)
 		return true
 	}
 	for c.dirBytes+l.bytes > grant && c.evictDirLocked(dir) {
@@ -536,7 +544,7 @@ func (c *findCache) keepDir(dir string, l *dirListing) bool {
 	}
 	c.dirs[dir] = l
 	c.dirBytes += l.bytes
-	c.dirCharge.resize(c.dirBytes)
+	c.dirCharge.reserve(cacheDirs, c.dirBytes)
 	return true
 }
 
@@ -585,43 +593,72 @@ func (c *findCache) removeTextLocked(p string) {
 	delete(c.texts, p)
 }
 
+// First reads compete in probation. A second hit promotes a text, up to
+// one third of the byte ceiling. Demote the least recent protected text
+// when the hot set changes. Large single files stay in probation.
 func (c *findCache) trimTextsLocked(limit int64) {
-	for c.oldest != nil && int64(c.bytes) > limit {
-		c.removeTextLocked(c.oldest.stat.path)
+	for int64(c.bytes) > limit {
+		victim := c.oldest
+		if victim == nil {
+			victim = c.protectedOldest
+		}
+		c.removeTextLocked(victim.stat.path)
 	}
 }
 
+func (c *findCache) ends(t *findText) (**findText, **findText) {
+	if t.protected {
+		return &c.protectedOldest, &c.protectedNewest
+	}
+	return &c.oldest, &c.newest
+}
+
 func (c *findCache) unlinkLocked(t *findText) {
+	oldest, newest := c.ends(t)
+	if t.protected {
+		c.protectedBytes -= t.cost()
+	}
 	if t.older != nil {
 		t.older.newer = t.newer
 	} else {
-		c.oldest = t.newer
+		*oldest = t.newer
 	}
 	if t.newer != nil {
 		t.newer.older = t.older
 	} else {
-		c.newest = t.older
+		*newest = t.older
 	}
 	t.older, t.newer = nil, nil
 }
 
-func (c *findCache) touchLocked(t *findText, gen uint64) {
-	t.gen = max(t.gen, gen)
+func (c *findCache) linkLocked(t *findText) {
+	oldest, newest := c.ends(t)
+	if t.protected {
+		c.protectedBytes += t.cost()
+	}
+	t.older = *newest
+	if *newest == nil {
+		*oldest = t
+	} else {
+		(*newest).newer = t
+	}
+	*newest = t
 	t.lastUse = time.Now()
 	c.armTextTimerLocked()
-	if c.newest == t {
-		return
+}
+
+func (c *findCache) touchLocked(t *findText, gen uint64) {
+	t.gen = max(t.gen, gen)
+	c.unlinkLocked(t)
+	capBytes := c.textLimit() / 3
+	t.protected = int64(t.cost()) <= capBytes
+	c.linkLocked(t)
+	for int64(c.protectedBytes) > capBytes {
+		cold := c.protectedOldest
+		c.unlinkLocked(cold)
+		cold.protected = false
+		c.linkLocked(cold)
 	}
-	if t.newer != nil {
-		c.unlinkLocked(t)
-	}
-	t.older = c.newest
-	if c.newest == nil {
-		c.oldest = t
-	} else {
-		c.newest.newer = t
-	}
-	c.newest = t
 }
 
 // text returns a file's text and its stat, from the cache while the file is unchanged.
@@ -646,7 +683,12 @@ func (c *findCache) textObserved(p string, gen uint64, stats *searchRunStats) (*
 		return t, st, true
 	}
 	c.mu.Unlock()
+	return c.readText(p, gen, st, stats)
+}
+
+func (c *findCache) readText(p string, gen uint64, st fileStat, stats *searchRunStats) (*findText, fileStat, bool) {
 	c.reads.Add(1)
+	stats.noteDiskRead()
 	// The text is read through one handle between two stats of it, so it is kept only under the stat of the file
 	// it came from: a stat by path and a read by path could be two files.
 	raw, read, kept, err := readStable(p)
@@ -655,7 +697,7 @@ func (c *findCache) textObserved(p string, gen uint64, stats *searchRunStats) (*
 	}
 	st = read
 	s := string(searchableReplayText(p, raw))
-	t = newFindText(st, s)
+	t := newFindText(st, s)
 	t.gen = gen
 	if !kept || settling(st) {
 		return t, st, true // changing while read, or just now: used once, not kept
@@ -670,12 +712,12 @@ func (c *findCache) admit(t *findText) {
 	defer c.mu.Unlock()
 	p := t.stat.path
 	c.removeTextLocked(p)
-	defer func() { c.textCharge.resize(int64(c.bytes)) }()
+	defer func() { c.textCharge.reserve(cacheText, int64(c.bytes)) }()
 	limit := c.textLimit()
 	if int64(cost) > limit {
 		return
 	}
-	grant := c.textCharge.resize(min(limit, int64(c.bytes)+int64(cost)))
+	grant := c.textCharge.reserve(cacheText, min(limit, int64(c.bytes)+int64(cost)))
 	if int64(cost) > grant {
 		return
 	}
@@ -684,7 +726,8 @@ func (c *findCache) admit(t *findText) {
 		c.texts = map[string]*findText{}
 	}
 	c.texts[p] = t
-	c.touchLocked(t, max(c.gen, t.gen))
+	t.gen = max(c.gen, t.gen)
+	c.linkLocked(t)
 	c.bytes += cost
 }
 
@@ -730,7 +773,7 @@ func (c *findCache) textAt(p string, gen uint64, st fileStat) (*findText, bool) 
 	return c.textAtObserved(p, gen, st, nil)
 }
 
-// textAtObserved reports an internal re-stat to stats when the supplied stat did not match the retained text.
+// On a cache miss readStable checks the opened handle, avoiding another path stat.
 func (c *findCache) textAtObserved(p string, gen uint64, st fileStat, stats *searchRunStats) (*findText, bool) {
 	c.mu.Lock()
 	if t := c.texts[p]; t != nil && t.stat == st {
@@ -739,7 +782,7 @@ func (c *findCache) textAtObserved(p string, gen uint64, st fileStat, stats *sea
 		return t, true
 	}
 	c.mu.Unlock()
-	t, _, ok := c.textObserved(p, gen, stats)
+	t, _, ok := c.readText(p, gen, st, stats)
 	return t, ok
 }
 
@@ -779,7 +822,7 @@ func (c *findCache) prune(gen uint64) {
 			c.removeTextLocked(p)
 		}
 	}
-	c.textCharge.resize(int64(c.bytes))
+	c.textCharge.reserve(cacheText, int64(c.bytes))
 }
 
 func knownCacheBytes(metas []fileStat, known map[string]Entry) int64 {
@@ -807,6 +850,10 @@ func (c *findCache) entries(metas []fileStat, list func() map[string]Entry) map[
 // recording metadata is being gathered must not leave a partial known map for later searches.
 func (c *findCache) entriesContext(ctx context.Context, metas []fileStat, list func() map[string]Entry) map[string]Entry {
 	c.mu.Lock()
+	if c.previousKnown != nil && slices.Equal(c.previousMetas, metas) {
+		c.known, c.metas = c.previousKnown, c.previousMetas
+		c.previousKnown, c.previousMetas = nil, nil
+	}
 	if c.known != nil && slices.Equal(c.metas, metas) {
 		known := c.known
 		c.knownUse = time.Now()
@@ -814,6 +861,9 @@ func (c *findCache) entriesContext(ctx context.Context, metas []fileStat, list f
 		return known
 	}
 	c.mu.Unlock()
+	if stats := searchStatsFromContext(ctx); stats != nil {
+		stats.knownRebuilt.Store(1)
+	}
 	known := list()
 	if ctx.Err() != nil {
 		return known
@@ -833,11 +883,20 @@ func (c *findCache) entriesContext(ctx context.Context, metas []fileStat, list f
 	if ctx.Err() != nil {
 		return known
 	}
-	withinBudget := knownBytes <= limit && c.knownCharge.resize(knownBytes) == knownBytes
+	var prior int64
+	if c.knownCharge.held != nil {
+		prior = c.knownCharge.held.Load()
+	}
+	withinBudget := knownBytes <= limit && c.knownCharge.reserve(cacheKnown, knownBytes) == knownBytes
 	if !withinBudget {
 		c.knownOverBudget.Add(1)
-		c.dropKnownLocked()
+		c.knownCharge.reserve(cacheKnown, prior)
+		if c.known != nil {
+			c.previousKnown, c.previousMetas = c.known, c.metas
+			c.known, c.metas = nil, nil
+		}
 	} else {
+		c.previousKnown, c.previousMetas = nil, nil
 		c.metas, c.known = slices.Clone(metas), known
 		c.knownUse = time.Now()
 		c.armTextTimerLocked()
@@ -845,10 +904,16 @@ func (c *findCache) entriesContext(ctx context.Context, metas []fileStat, list f
 	return known
 }
 
+func (c *findCache) logKnownRejection(now time.Time) bool {
+	last := c.knownLastLog.Load()
+	return (last == 0 || now.Sub(time.Unix(0, last)) >= 5*time.Minute) && c.knownLastLog.CompareAndSwap(last, now.UnixNano())
+}
+
 func (c *findCache) dropKnownLocked() {
+	c.previousKnown, c.previousMetas = nil, nil
 	c.metas, c.known = nil, nil
 	c.knownUse = time.Time{}
-	c.knownCharge.resize(0)
+	c.knownCharge.reserve(cacheKnown, 0)
 }
 
 // One timer follows the LRU tail and the separate known snapshot. A weak
@@ -863,17 +928,23 @@ func (c *findCache) expireTexts() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := time.Now()
+	for c.protectedOldest != nil && now.Sub(c.protectedOldest.lastUse) >= findTextIdle {
+		c.removeTextLocked(c.protectedOldest.stat.path)
+	}
 	for c.oldest != nil && now.Sub(c.oldest.lastUse) >= findTextIdle {
 		c.removeTextLocked(c.oldest.stat.path)
 	}
-	c.textCharge.resize(int64(c.bytes))
-	if c.oldest == nil {
+	c.textCharge.reserve(cacheText, int64(c.bytes))
+	if c.oldest == nil && c.protectedOldest == nil {
 		c.texts = nil
 	}
 	if now.Sub(c.knownUse) >= findTextIdle {
 		c.dropKnownLocked()
 	}
 	next := c.knownUse
+	if c.protectedOldest != nil && (next.IsZero() || c.protectedOldest.lastUse.Before(next)) {
+		next = c.protectedOldest.lastUse
+	}
 	if c.oldest != nil && (next.IsZero() || c.oldest.lastUse.Before(next)) {
 		next = c.oldest.lastUse
 	}

@@ -95,7 +95,7 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		if scoped && len(skips) == 0 {
 			skips = []func(string) bool{kb.PrivateProfileLine}
 		}
-		searchCtx, cancelSearch := context.WithTimeout(ctx, kbSearchBudget)
+		searchCtx := kb.WithSearchBudget(ctx, kbSearchBudget)
 		var (
 			out           string
 			total         int
@@ -116,7 +116,6 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 			out, total, hitCount, ids, truncated, aliasExpanded, partial, stopReason, stopCause, err = e.SearchCoverageContextOutcome(searchCtx, a.Query, a.Kind, messages, limit, skipPath, skips...)
 		}
 		parentErr := ctx.Err()
-		cancelSearch()
 		if err != nil { // ended while waiting for a scan slot
 			if parentErr == nil && errors.Is(err, context.DeadlineExceeded) {
 				return "", errors.New(i18n.T(c.host.Lang(ctx), "assistant-kb_tools.search_queue_timeout"))

@@ -278,9 +278,9 @@ func (e *Engine) FindContext(ctx context.Context, query string, limit int) []Res
 func (e *Engine) FindContextOutcome(ctx context.Context, query string, limit int) (out []Result, reason, cause string) {
 	runStats := newSearchRunStats()
 	ctx = contextWithSearchStats(ctx, runStats)
-	release, err := e.beginSearch(ctx)
+	ctx, release, err := e.beginSearchContext(ctx)
 	if err != nil {
-		reason, cause = classifySearchAdmission(err)
+		reason, cause = classifySearchAdmission(ctx, err)
 		e.logSlowSearch(runStats, 0, 0, reason, cause)
 		return nil, reason, cause
 	}
@@ -412,9 +412,9 @@ func (e *Engine) FindContextOutcome(ctx context.Context, query string, limit int
 		}
 		return known
 	})
-	if after := e.find.knownOverBudget.Load(); after > overBefore && after == 1 {
-		e.logf("find: known entry snapshot (%d entries) exceeded %d-byte cap; skipping retention (override via %s)",
-			len(known), e.find.knownLimit(), findKnownCacheEnvBytes)
+	if after := e.find.knownOverBudget.Load(); after > overBefore && e.find.logKnownRejection(time.Now()) {
+		e.logf("find: known snapshot rejected entries=%d limit_bytes=%d",
+			len(known), e.find.knownLimit())
 	}
 	if stopped() {
 		return nil, "", "" // do not prune or publish a partial read/entry view after cancellation

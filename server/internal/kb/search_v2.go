@@ -261,39 +261,23 @@ func (x *v2Snapshot) nearby(terms []string) bool {
 	return false
 }
 
-// scanOverflow uses the same allowlist, masks, gram verification, coverage
-// and bounded per-kind buckets as the original disk-backed search.
-func (s *tieredScan) scanOverflow(files []*dirEnt, words []string, mode int) []tieredHit {
+// The bounded view and its overflow compete at the same stage. Rejected
+// rows keep their original text in the request until this pass consumes it.
+func (p *searchPlan) scanOverflow(files []*dirEnt) {
 	if len(files) == 0 {
-		return nil
+		return
 	}
-	s.ws, s.mode = words, mode
-	if mode == fallbackRelaxedOR {
-		s.filter = s.engine.searchFilterAnyContext(s.ctx, words)
-	} else {
-		s.filter = s.engine.searchFilterContext(s.ctx, words)
-	}
-	s.buckets = make(map[bucketKey]*searchBucket)
-	var days, other []*dirEnt
+	s := p.stages[0]
+	s.filter = s.engine.searchFilterAnyContext(s.ctx, p.terms)
+	var order searchOrder
 	for _, d := range files {
-		if s.req.directory != nil && s.filter != nil && s.req.snap == s.filter.snap && !recordingViewFile(d.rel) {
-			if st := s.req.snap.stamp(d.rel); st.ok && s.filter.skip(d.rel, st) {
-				continue
-			}
+		if h := s.req.handoff; h != nil && h.scored[d.rel] {
+			continue
 		}
-		if d.day {
-			days = append(days, d)
-		} else {
-			other = append(other, d)
-		}
+		order.addRanked(d, s.kindFilter, s.req.messages)
 	}
-	s.scanEnts(days, make([]searchFileState, len(days)), nil, true, s.limit)
-	s.scanEnts(other, make([]searchFileState, len(other)), nil, false, s.limit)
-	var hits []tieredHit
-	for _, b := range s.buckets {
-		hits = append(hits, b.hits...)
-	}
-	return hits
+	order.sortRanked()
+	p.scan(order, nil)
 }
 
 // Select the strongest stage that has a match anywhere in the archive.
@@ -308,51 +292,79 @@ func (e *Engine) searchHybrid(ctx context.Context, epoch uint64, report searchRe
 	s := tieredScan{engine: e, ctx: ctx, stats: stats, req: req, kindFilter: kind, skipPath: skipPath, skips: skips, folded: req.folded,
 		zone: e.Store.Zone(),
 		gen:  e.find.begin(), coverage: coverage, limit: limit, entityCap: max(3, limit/8), now: e.now()}
+	req.handoff, _ = ctx.Value(searchHandoffKey{}).(*searchHandoff)
+	s.spill = make(map[string]*findText)
+	if req.handoff != nil {
+		s.spill = req.handoff.texts
+		s.recording = req.handoff.recording
+	}
 	x, overflow := s.snapshot(messages, epoch)
 	if x == nil {
-		// Canceled: the streaming path returns what a canceled search returns. Otherwise the store was
-		// purged, and the outer epoch check discards this query.
+		if ctx.Err() != nil && req.handoff == nil && len(s.spill) != 0 {
+			plan := s.plan(report, nil)
+			for _, d := range v2Order(req.order) {
+				if t := s.spill[d.rel]; t != nil {
+					plan.consume(d.rel, t, true)
+				}
+			}
+			return plan.finish(report, coverage), true
+		}
 		return report, ctx.Err() == nil
 	}
-	tokens := scriptTokens(report.Query)
-	anchors := cjkAnchorTerms(tokens)
-	relaxed := expandCJKTerms(tokens)
+	plan := s.plan(report, nil)
+	if h := req.handoff; h != nil && h.disk != nil {
+		stage := plan.stages[0]
+		stage.buckets, stage.coverage, stage.matched = h.disk.buckets, h.disk.coverage, h.disk.matched
+	}
 	var exact []int
-	var hits []tieredHit
-	for stage, terms := range [][]string{report.Words, tokens, anchors} {
-		if len(terms) == 0 || stage == 1 && (len(terms) < 2 || slices.Equal(report.Words, terms)) {
-			continue
+	var exactStage *tieredScan
+	// A strict in-memory hit also retires weaker disk predicates.
+	for i, stage := range plan.stages {
+		if stage.mode != fallbackNone {
+			break
 		}
-		exact = x.exact(terms)
-		hits = s.scanOverflow(overflow, terms, fallbackNone)
-		if len(exact)+len(hits) > 0 {
-			report.Words = terms
-			if stage == 2 {
-				report.Fallback = true
-				report.FallbackMode = fallbackProximity
-			}
+		if ids := x.exact(stage.ws); len(ids) > 0 {
+			exact, exactStage = ids, stage
+			plan.stages = plan.stages[:i+1]
 			break
 		}
 	}
-	strict := len(exact)+len(hits) > 0
-	if !strict {
-		prox := tokens
-		if len(anchors) > 0 {
-			prox = anchors
-		}
-		if x.nearby(prox) {
-			return report, false
-		}
-		if len(prox) > 1 {
-			if nearby := s.scanOverflow(overflow, prox, fallbackProximity); len(nearby) > 0 {
-				report.Hits = selectTiered(nearby, limit, kind == "")
-				report.Words, report.Fallback, report.FallbackMode = prox, true, fallbackProximity
-				return report, true
+	plan.scanOverflow(overflow)
+	plan.refresh(req.order)
+	var hits []tieredHit
+	strict := false
+	relaxed := plan.relaxed
+	for _, stage := range plan.stages {
+		if stage.mode == fallbackNone {
+			if stage.matched == 0 && stage != exactStage {
+				continue
 			}
+			// A stronger disk stage may have superseded the view's first hit.
+			if stage != exactStage {
+				exact = nil
+			}
+			strict = true
+		} else if stage.mode == fallbackProximity {
+			if x.nearby(stage.ws) {
+				for _, f := range x.files {
+					if f.first != f.end && fileMayContainAll(f.parsed, stage.ws) {
+						stage.scanText(f.rel, newFindText(f.parsed.stat, f.parsed.raw), true)
+					}
+				}
+			}
+			if stage.matched == 0 {
+				continue
+			}
+			report.Hits = selectTiered(stage.hits(&report, coverage), limit, kind == "")
+			return report, true
+		} else if stage.matched == 0 {
+			break
 		}
-		if len(relaxed) > 1 {
-			hits = s.scanOverflow(overflow, relaxed, fallbackRelaxedOR)
-		}
+		hits = stage.hits(&report, coverage)
+		break
+	}
+	if !strict && len(hits) == 0 && coverage != nil {
+		*coverage = searchCoverage{maxCount: coverage.maxCount, outward: coverage.outward, ids: []string{}}
 	}
 	scores := x.rank(report.Query, relaxed, exact, strict)
 	if x.lexBuilt.Load() {

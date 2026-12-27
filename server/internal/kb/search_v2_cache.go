@@ -295,16 +295,22 @@ func (s *tieredScan) reuse(x *v2Snapshot, entries []*dirEnt, selected []int, sta
 }
 
 // Overflow belongs to this request, even on a cache hit.
-func (s *tieredScan) snapshot(messages bool, epoch uint64) (*v2Snapshot, []*dirEnt) {
+type viewSelection struct {
+	entries  []*dirEnt
+	selected []int
+	stats    []fileTime
+	overflow []*dirEnt
+}
+
+func (s *tieredScan) selectView(messages bool) *viewSelection {
 	e := s.engine
-	ix := &e.Store.search
-	c := &ix.hybrid
 	walkStart := time.Now()
 	order := s.hybridOrder(messages)
+	s.req.order = order
 	entries := v2Order(order)
 	s.stats.walkRound(time.Since(walkStart), len(entries))
 	s.rankDays(order.days)
-	if s.kindFilter == "" || s.kindFilter == KindRecording {
+	if s.recording == nil && (s.kindFilter == "" || s.kindFilter == KindRecording) {
 		s.recording = e.Store.recordingSearchSourceContext(s.ctx)
 		s.recording.shared = &e.find
 	}
@@ -330,7 +336,7 @@ func (s *tieredScan) snapshot(messages bool, epoch uint64) (*v2Snapshot, []*dirE
 		}
 	})
 	if s.stopped() {
-		return nil, nil
+		return nil
 	}
 	var overflow []*dirEnt
 	selected := make([]int, 0, min(len(entries), v2MaxFiles))
@@ -352,6 +358,27 @@ func (s *tieredScan) snapshot(messages bool, epoch uint64) (*v2Snapshot, []*dirE
 		selected = append(selected, i)
 		remaining -= st.size
 	}
+	return &viewSelection{entries, selected, stats, overflow}
+}
+
+func (s *tieredScan) snapshot(messages bool, epoch uint64) (*v2Snapshot, []*dirEnt) {
+	e := s.engine
+	ix := &e.Store.search
+	c := &ix.hybrid
+	workers := min(scanWorkers, runtime.GOMAXPROCS(0))
+	var view *viewSelection
+	if h := s.req.handoff; h != nil && h.view != nil {
+		view = h.view
+		s.req.order = h.order
+		s.rankDays(h.order.days)
+		s.recording = h.recording
+	} else {
+		view = s.selectView(messages)
+	}
+	if view == nil {
+		return nil, nil
+	}
+	entries, selected, stats, overflow := view.entries, view.selected, view.stats, view.overflow
 	// The first selected index is only a scheduling hint. Even after waiting for
 	// an identical selection, revalidate every file and visibility mask.
 	// Keep arbitrary line predicates serialized as before.
@@ -409,7 +436,9 @@ func (s *tieredScan) snapshot(messages bool, epoch uint64) (*v2Snapshot, []*dirE
 	// Keep small-file read buffers local to this build. Only the independent
 	// replay-filtered string is retained beyond the read.
 	var scratch sync.Pool
-	each(len(selected), workers, func(j int) {
+	readOrder := view.readOrder()
+	each(len(selected), workers, func(pos int) {
+		j := readOrder[pos]
 		if s.stopped() {
 			return
 		}
@@ -419,14 +448,23 @@ func (s *tieredScan) snapshot(messages bool, epoch uint64) (*v2Snapshot, []*dirE
 		st := fileStat{path: path, mod: stats[i].mod, size: stats[i].size}
 		var t *findText
 		var ok bool
-		if recordingViewFile(d.rel) {
+		if prior := s.spill[d.rel]; prior != nil {
+			if !recordingViewFile(d.rel) && (prior.stat.mod != st.mod || prior.stat.size != st.size) {
+				return
+			}
+			t = prior
+			st = t.stat
+			if settling(st) {
+				st.content = sha256.Sum256([]byte(t.raw))
+			}
+		} else if recordingViewFile(d.rel) {
 			t, st, ok = e.searchText(path, s.gen, s.recording)
 			if !ok {
 				return
 			}
 		} else if settling(st) {
 			// Recheck bytes even when two writes share a coarse mtime tick.
-			t, ok = e.find.textAt(path, s.gen, st)
+			t, ok = e.find.textAtObserved(path, s.gen, st, s.stats)
 			if !ok || t.stat != st {
 				return
 			}
@@ -449,6 +487,7 @@ func (s *tieredScan) snapshot(messages bool, epoch uint64) (*v2Snapshot, []*dirE
 				// The parsed cache owns this text. Do not retain a folded copy
 				// in Find or repeat the path stat just checked by the walk.
 				e.find.reads.Add(1)
+				s.stats.noteDiskRead()
 				readStart := time.Now()
 				buf, _ := scratch.Get().([]byte)
 				data, actual, stable, err := readStableInto(path, buf)
@@ -471,6 +510,16 @@ func (s *tieredScan) snapshot(messages bool, epoch uint64) (*v2Snapshot, []*dirE
 		p := &v2Parsed{raw: t.raw, stat: st}
 		files[j] = v2File{rel: d.rel, parsed: p}
 	})
+	// A deadline during I/O still leaves a bounded set of completed reads.
+	// Hand it back to this request only. Never tokenize or publish a partial view.
+	if s.stopped() {
+		for _, f := range files {
+			if p := f.parsed; p != nil {
+				s.spill[f.rel] = newFindText(p.stat, p.raw)
+			}
+		}
+		return nil, nil
+	}
 	// Reserve line storage in priority order before any parallel tokenization.
 	// Four MiB of newline-heavy inputs must not allocate millions of rows.
 	available := v2MaxRows
@@ -485,6 +534,7 @@ func (s *tieredScan) snapshot(messages bool, epoch uint64) (*v2Snapshot, []*dirE
 			n = strings.Count(p.raw, "\n") + 1
 		}
 		if n > available {
+			s.spill[f.rel] = newFindText(p.stat, p.raw)
 			files[i].parsed = nil
 			continue
 		}
@@ -494,16 +544,21 @@ func (s *tieredScan) snapshot(messages bool, epoch uint64) (*v2Snapshot, []*dirE
 			pending = append(pending, i)
 		}
 	}
+	failed := make([]bool, len(pending))
 	each(len(pending), workers, func(j int) {
 		f := &files[pending[j]]
 		if !f.parsed.parse(f.rel) {
-			f.parsed = nil
+			failed[j] = true
 		}
 	})
-	// A canceled build saw only part of the selection: never publish it.
-	if s.stopped() {
-		return nil, nil
+	for j, bad := range failed {
+		if bad {
+			f := &files[pending[j]]
+			s.spill[f.rel] = newFindText(f.parsed.stat, f.parsed.raw)
+			f.parsed = nil
+		}
 	}
+	// Recheck cancellation before publishing, even if all reads finished.
 	var rejected map[fileStat]bool
 	kept := files[:0]
 	rows, tokens := 0, 0
@@ -518,7 +573,14 @@ func (s *tieredScan) snapshot(messages bool, epoch uint64) (*v2Snapshot, []*dirE
 			if !settling(fileStat{mod: st.mod}) && !recordingViewFile(d.rel) && f.rel != "" {
 				rejected[fileStat{path: d.fullPath(e.Store.Dir), mod: st.mod, size: st.size}] = true
 			}
-			overflow = append(overflow, d)
+			if p != nil {
+				s.spill[d.rel] = newFindText(p.stat, p.raw)
+			}
+			if f.rel != "" {
+				overflow = append(overflow, d)
+			} else {
+				s.stats.noteInterrupted()
+			}
 			continue
 		}
 		rows += len(p.lines)
@@ -580,7 +642,69 @@ func (s *tieredScan) snapshot(messages bool, epoch uint64) (*v2Snapshot, []*dirE
 	baseBytes += int64(len(x.rows)) * 8
 	x.baseBytes = baseBytes
 	x.memBytes.Store(baseBytes)
-	// Publish immediately; lex/graph/literal indices materialize lazily on demand.
-	ix.publishHybrid(x, epoch)
+	if !s.stopped() {
+		ix.publishHybrid(x, epoch)
+	}
 	return x, overflow
+}
+
+// A plain literal may ask for alias expansion after seeing the hits.
+// Retain at most one view's input. If that fills, determine the actual
+// view membership and reduce everything else to bounded disk buckets.
+type searchHandoffKey struct{}
+type searchHandoff struct {
+	texts            map[string]*findText
+	bytes            int
+	view             *viewSelection
+	order            searchOrder
+	recording        *recordingSearchCache
+	selected, scored map[string]bool
+	disk             *tieredScan
+}
+
+func newSearchHandoff(recording *recordingSearchCache) *searchHandoff {
+	return &searchHandoff{texts: make(map[string]*findText), recording: recording}
+}
+
+func (h *searchHandoff) remember(s *tieredScan, rel string, t *findText) {
+	if h.view == nil && (len(h.texts) >= v2MaxFiles || h.bytes+len(t.raw) > v2MaxBytes) {
+		disk := *s
+		disk.req = newSearchRequest(s.ctx, s.engine, s.kindFilter, s.req.messages, s.skipPath)
+		disk.buckets = make(map[bucketKey]*searchBucket)
+		disk.matched = 0
+		if c := s.coverage; c != nil {
+			disk.coverage = &searchCoverage{maxCount: c.maxCount, outward: c.outward, ids: []string{}}
+		}
+		h.view = disk.selectView(s.req.messages)
+		if h.view == nil {
+			return
+		}
+		h.order, h.recording, h.disk = disk.req.order, disk.recording, &disk
+		h.selected, h.scored = make(map[string]bool), make(map[string]bool)
+		for _, i := range h.view.selected {
+			h.selected[h.view.entries[i].rel] = true
+		}
+		for _, d := range h.view.overflow {
+			h.scored[d.rel] = false
+			if old := h.texts[d.rel]; old != nil {
+				disk.scanText(d.rel, old, true)
+				h.scored[d.rel] = true
+			}
+		}
+		for key := range h.texts {
+			if !h.selected[key] {
+				delete(h.texts, key)
+			}
+		}
+	}
+	if h.view != nil && !h.selected[rel] {
+		if _, eligible := h.scored[rel]; !eligible {
+			return
+		}
+		h.disk.scanText(rel, t, true)
+		h.scored[rel] = true
+		return
+	}
+	h.texts[rel] = t
+	h.bytes += len(t.raw)
 }

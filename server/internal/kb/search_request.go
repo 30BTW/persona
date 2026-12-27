@@ -31,6 +31,7 @@ type searchRequest struct {
 	messages   bool
 	skipPath   func(string) bool
 
+	handoff   *searchHandoff
 	directory *searchDirectory
 	dirty     map[string]bool
 	ready     bool
@@ -40,10 +41,6 @@ type searchRequest struct {
 
 	order        searchOrder
 	fileStates   []searchFileState
-	dayStates    []searchFileState
-	momentStates []searchFileState
-	mainFiles    []int // order.files ordinals outside the derived layer
-	derivedFiles []int // order.files ordinals in the derived layer
 	dayRanks     map[string]time.Time
 	folded       func(string) bool
 	recording    *recordingSearchCache
@@ -86,27 +83,6 @@ func (r *searchRequest) prepare(filter *searchFilter) {
 	r.didWalk = r.directory == nil
 
 	r.fileStates = make([]searchFileState, len(r.order.files))
-	r.dayStates = make([]searchFileState, len(r.order.days))
-	r.momentStates = make([]searchFileState, len(r.order.moments))
-	// Non-nil empty vectors matter: scanEnts treats a nil ordinal vector as "every entry", while an allocated empty
-	// vector is an empty selection (for example, no derived pages on the first strict pass).
-	if cap(r.mainFiles) < len(r.order.files) {
-		r.mainFiles = make([]int, 0, len(r.order.files))
-	} else {
-		r.mainFiles = r.mainFiles[:0]
-	}
-	r.derivedFiles = r.derivedFiles[:0]
-	if r.derivedFiles == nil {
-		r.derivedFiles = make([]int, 0)
-	}
-	for i, d := range r.order.files {
-		if searchLayerOf(d.rel) == layerDerived {
-			r.derivedFiles = append(r.derivedFiles, i)
-		} else {
-			r.mainFiles = append(r.mainFiles, i)
-		}
-	}
-
 	if r.messages && (r.kindFilter == "" || r.kindFilter == KindChat) {
 		r.dayRanks = make(map[string]time.Time)
 		for _, d := range r.order.days {

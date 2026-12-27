@@ -21,12 +21,13 @@ type searchRunStats struct {
 	scanNS     atomic.Int64
 	readNS     atomic.Int64
 
-	filesTotal    atomic.Int64
-	statChecked   atomic.Int64
-	indexExcluded atomic.Int64
-	filesRead     atomic.Int64
-	matched       atomic.Int64
-	interrupted   atomic.Bool
+	filesTotal                         atomic.Int64
+	statChecked                        atomic.Int64
+	indexExcluded                      atomic.Int64
+	filesRead                          atomic.Int64
+	diskReads, knownRebuilt, textGrant atomic.Int64
+	matched                            atomic.Int64
+	interrupted                        atomic.Bool
 	// redactHidden is set when a caller-supplied path predicate can hide unauthorized or out-of-scope entries.
 	// Enumeration and index-exclusion totals are then omitted (reported as zero): both depend on entries the caller
 	// must not know about. Match/read counters are only incremented after that predicate admits a path.
@@ -105,6 +106,12 @@ func (s *searchRunStats) readDone(start time.Time, ok bool) {
 	}
 }
 
+func (s *searchRunStats) noteDiskRead() {
+	if s != nil {
+		s.diskReads.Add(1)
+	}
+}
+
 func (s *searchRunStats) noteStat() {
 	if s != nil {
 		s.statChecked.Add(1)
@@ -142,11 +149,14 @@ func (s *searchRunStats) noteInterrupted() {
 }
 
 // classifySearchAdmission explains a failure to acquire a scan slot. Only observed context errors become a cause.
-func classifySearchAdmission(err error) (reason, cause string) {
+func classifySearchAdmission(parent context.Context, err error) (reason, cause string) {
 	switch {
 	case errors.Is(err, context.Canceled):
 		return kbwire.SearchStopCanceled, kbwire.SearchCauseCanceled
 	case errors.Is(err, context.DeadlineExceeded):
+		if parent.Err() != nil {
+			return kbwire.SearchStopIncomplete, kbwire.SearchCauseDeadline
+		}
 		return kbwire.SearchStopQueueTimeout, kbwire.SearchCauseDeadline
 	default:
 		return kbwire.SearchStopIncomplete, kbwire.SearchCauseUnknown
@@ -187,9 +197,9 @@ func (s *searchRunStats) slowLine(hits, matched int, reason, cause string) strin
 	cause = kbwire.NormalizeSearchCause(cause)
 	return fmt.Sprintf("search: slow total_ms=%d wait_slot_ms=%d index_ms=%d walk_ms=%d scan_ms=%d read_ms=%d "+
 		"files_total=%d index_excluded=%d stat_checked=%d files_read=%d hits=%d matched_candidates=%d "+
-		"stop_reason=%s stop_cause=%s",
+		"disk_reads=%d known_rebuilt=%d text_grant_bytes=%d budget_used=%d budget_limit=%d stop_reason=%s stop_cause=%s",
 		time.Since(s.started).Milliseconds(), searchMillis(&s.waitSlotNS), searchMillis(&s.indexNS),
 		searchMillis(&s.walkNS), searchMillis(&s.scanNS), searchMillis(&s.readNS),
 		s.filesTotal.Load(), s.indexExcluded.Load(), s.statChecked.Load(), s.filesRead.Load(),
-		hits, matched, reason, cause)
+		hits, matched, s.diskReads.Load(), s.knownRebuilt.Load(), s.textGrant.Load(), processCacheBudget().used.Load(), processCacheBudget().limit, reason, cause)
 }

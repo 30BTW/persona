@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/kbwire"
@@ -40,7 +41,7 @@ func TestClassifySearchStopSeparatesEmptyAdmissionScanResultsAndCancellation(t *
 			t.Parallel()
 			var reason, cause string
 			if tc.admission != nil {
-				reason, cause = classifySearchAdmission(tc.admission)
+				reason, cause = classifySearchAdmission(t.Context(), tc.admission)
 			} else {
 				reason, cause = classifySearchStop(tc.ctxErr, tc.interrupted, tc.hits, tc.truncated)
 			}
@@ -52,35 +53,51 @@ func TestClassifySearchStopSeparatesEmptyAdmissionScanResultsAndCancellation(t *
 }
 
 func TestSearchCoverageQueueTimeoutDoesNotScan(t *testing.T) {
-	e := &Engine{Store: &Store{Dir: t.TempDir()}}
-	first, err := e.beginSearch(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer first()
-	second, err := e.beginSearch(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer second()
+	synctest.Test(t, func(t *testing.T) {
+		e := &Engine{Store: &Store{Dir: t.TempDir()}}
+		first, err := e.beginSearch(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer first()
+		second, err := e.beginSearch(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer second()
 
-	var reads atomic.Int64
-	oldHook := findReadHook
-	findReadHook = func(string) { reads.Add(1) }
-	t.Cleanup(func() { findReadHook = oldHook })
+		var reads atomic.Int64
+		oldHook := findReadHook
+		findReadHook = func(string) { reads.Add(1) }
+		t.Cleanup(func() { findReadHook = oldHook })
 
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
-	defer cancel()
-	_, _, _, _, _, _, _, reason, cause, err := e.SearchCoverageContextOutcome(ctx, "needle", "", false, 10, nil)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("admission error = %v, want deadline", err)
-	}
-	if reason != kbwire.SearchStopQueueTimeout || cause != kbwire.SearchCauseDeadline {
-		t.Fatalf("stop = %s/%s, want queue_timeout/deadline", reason, cause)
-	}
-	if reads.Load() != 0 {
-		t.Fatalf("queued search read %d files", reads.Load())
-	}
+		for _, tc := range []struct {
+			parentLimit time.Duration
+			want        string
+		}{
+			{2 * searchQueueBudget, kbwire.SearchStopQueueTimeout},
+			{25 * time.Millisecond, kbwire.SearchStopIncomplete},
+		} {
+			ctx, cancel := context.WithTimeout(t.Context(), tc.parentLimit)
+			start := time.Now()
+			_, _, _, _, _, _, _, reason, cause, err := e.SearchCoverageContextOutcome(ctx, "needle", "", false, 10, nil)
+			waited := time.Since(start)
+			parentErr := ctx.Err()
+			cancel()
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("admission error = %v, want deadline", err)
+			}
+			if reason != tc.want || cause != kbwire.SearchCauseDeadline || waited != min(tc.parentLimit, searchQueueBudget) {
+				t.Fatalf("parent %s: stop = %s/%s after %s, want %s/deadline", tc.parentLimit, reason, cause, waited, tc.want)
+			}
+			if (parentErr == nil) != (reason == kbwire.SearchStopQueueTimeout) {
+				t.Fatalf("parent error %v, reason %s", parentErr, reason)
+			}
+		}
+		if reads.Load() != 0 {
+			t.Fatalf("queued search read %d files", reads.Load())
+		}
+	})
 }
 
 func TestSearchCoverageInterruptedScanOutcomes(t *testing.T) {

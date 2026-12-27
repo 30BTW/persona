@@ -71,7 +71,7 @@ func (s *Store) SetMetaCacheBytes(maxBytes int64) {
 	s.meta.maxBytes.Store(maxBytes)
 	s.meta.mu.Lock()
 	s.meta.trimLocked(metaCacheMax, maxBytes)
-	s.meta.charge.resize(s.meta.bytes)
+	s.meta.charge.reserve(cacheMeta, s.meta.bytes)
 	s.meta.mu.Unlock()
 }
 
@@ -332,12 +332,12 @@ func (m *metaCache) put(p string, st metaStamp, out any) {
 	// Invalidate the old stamp but keep its reservation for the replacement.
 	// An entry that cannot fit by itself must not evict unrelated hot rows.
 	m.removeLocked(p)
-	defer func() { m.charge.resize(m.bytes) }()
+	defer func() { m.charge.reserve(cacheMeta, m.bytes) }()
 	maxBytes := m.byteLimit()
 	if size > maxBytes {
 		return
 	}
-	grant := m.charge.resize(min(maxBytes, m.bytes+size))
+	grant := m.charge.reserve(cacheMeta, min(maxBytes, m.bytes+size))
 	if size > grant {
 		return
 	}
@@ -354,7 +354,7 @@ func (m *metaCache) drop(p string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.removeLocked(p)
-	m.charge.resize(m.bytes)
+	m.charge.reserve(cacheMeta, m.bytes)
 }
 
 // readMeta is readJSON for a chat's or project's meta.json through the store's cache (metaCache): one stat when the

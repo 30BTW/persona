@@ -556,9 +556,9 @@ func (e *Engine) SearchFilteredContextOutcome(ctx context.Context, query string,
 		stats.redactForVisibility()
 	}
 	ctx = contextWithSearchStats(ctx, stats)
-	release, err := e.beginSearch(ctx)
+	ctx, release, err := e.beginSearchContext(ctx)
 	if err != nil {
-		reason, cause = classifySearchAdmission(err)
+		reason, cause = classifySearchAdmission(ctx, err)
 		e.logSlowSearch(stats, 0, 0, reason, cause)
 		return nil, reason, cause, err
 	}
@@ -640,7 +640,10 @@ func (e *Engine) Search(query string, messages bool, limit int, skip ...func(lin
 // SearchRankedFiltered is SearchRanked with an optional path predicate; files for which skipPath returns true are
 // skipped before being read and never consume limit.
 func (e *Engine) SearchRankedFiltered(query string, messages bool, limit int, skipPath func(rel string) bool, skip ...func(line string) bool) []Hit {
-	release, _ := e.beginSearch(context.Background())
+	release, err := e.beginSearch(context.Background())
+	if err != nil {
+		return nil
+	}
 	defer release()
 	s := e.newSearcher(query, limit, true)
 	if s == nil {
@@ -711,9 +714,9 @@ func (e *Engine) SearchKindFilteredContextOutcome(ctx context.Context, query, ki
 		stats.redactForVisibility()
 	}
 	ctx = contextWithSearchStats(ctx, stats)
-	release, err := e.beginSearch(ctx)
+	ctx, release, err := e.beginSearchContext(ctx)
 	if err != nil {
-		reason, cause = classifySearchAdmission(err)
+		reason, cause = classifySearchAdmission(ctx, err)
 		e.logSlowSearch(stats, 0, 0, reason, cause)
 		return nil, reason, cause, err
 	}

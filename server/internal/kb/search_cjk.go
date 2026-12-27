@@ -157,11 +157,10 @@ func nonEmptyLines(t *findText, skips []func(line string) bool) []scannedLine {
 // proximitySnippets finds minimal windows of at most proximityWindow consecutive non-empty lines that
 // together contain every term in terms. Each matching window yields one compact snippet combining the
 // contributing lines (" | "), clipped to 300 runes.
-func proximitySnippets(t *findText, terms []string, skips []func(line string) bool, maxHits int) []string {
+func proximitySnippets(lines []scannedLine, terms []string, maxHits int) []string {
 	if len(terms) < 2 || maxHits <= 0 {
 		return nil
 	}
-	lines := nonEmptyLines(t, skips)
 	if len(lines) < 2 {
 		return nil
 	}

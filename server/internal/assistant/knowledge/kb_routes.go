@@ -529,13 +529,12 @@ func (s *Component) routes() {
 			}
 			if r.URL.Query().Get("tiered") == "1" {
 				messages := r.URL.Query().Get("messages") != "0"
-				searchCtx, cancelSearch := s.searchContext(r.Context())
+				searchCtx := s.searchContext(r.Context())
 				res, stopReason, stopCause, searchErr := e.SearchTieredResultsContextOutcome(searchCtx, q, kind, messages, 80, skipPath)
 				stopReason = kbwire.NormalizeSearchStop(stopReason)
 				if stopCause != "" {
 					stopCause = kbwire.NormalizeSearchCause(stopCause)
 				}
-				cancelSearch()
 				if r.Context().Err() != nil {
 					return
 				}
@@ -562,7 +561,7 @@ func (s *Component) routes() {
 			}
 			var res []kb.Result
 			var stopReason, stopCause string
-			searchCtx, cancelSearch := s.searchContext(r.Context())
+			searchCtx := s.searchContext(r.Context())
 			if kind == "" && !isExt {
 				res, stopReason, stopCause = e.FindContextOutcome(searchCtx, q, 80)
 			} else { // ranked over every kind (Find's order does not depend on its limit), then filtered
@@ -581,7 +580,6 @@ func (s *Component) routes() {
 			if stopCause != "" {
 				stopCause = kbwire.NormalizeSearchCause(stopCause)
 			}
-			cancelSearch()
 			if r.Context().Err() != nil {
 				return
 			}
@@ -604,7 +602,7 @@ func (s *Component) routes() {
 		var hits []kb.Hit
 		var searchErr error
 		var stopReason, stopCause string
-		searchCtx, cancelSearch := s.searchContext(r.Context())
+		searchCtx := s.searchContext(r.Context())
 		if kind == "" {
 			hits, stopReason, stopCause, searchErr = e.SearchFilteredContextOutcome(searchCtx, q, messages, 60, skipPath)
 		} else {
@@ -614,7 +612,6 @@ func (s *Component) routes() {
 		if stopCause != "" {
 			stopCause = kbwire.NormalizeSearchCause(stopCause)
 		}
-		cancelSearch()
 		if r.Context().Err() != nil {
 			return
 		}

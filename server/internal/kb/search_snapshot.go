@@ -350,7 +350,7 @@ func (s *tieredScan) scoreBound(d *dirEnt, st fileTime) (float64, bool) {
 }
 
 // A write while candidates are being verified can invalidate an exclusion.
-// Retry once with a fresh walk, including the hybrid admission pass.
+// The request can bypass directory reuse for an explicit fresh walk.
 type forceSearchWalk struct{}
 
 func allowDirectory(ctx context.Context) bool {
@@ -366,6 +366,7 @@ type directoryUse struct {
 	directory *searchDirectory
 	revision  uint64
 	changed   bool
+	refreshed bool
 }
 
 func recordDirectoryUse(ctx context.Context, v *searchDirectory, revision uint64) {

@@ -198,8 +198,8 @@ func (c *itemMetaCache) put(path string, st metaStamp, it *Item) {
 	if old := sh.entries[path]; old != nil {
 		c.removeLocked(sh, path, old)
 	}
-	maxBytes = sh.charge.resize(min(maxBytes, sh.bytes+size))
-	defer func() { sh.charge.resize(sh.bytes) }()
+	maxBytes = sh.charge.reserve(cacheItems, min(maxBytes, sh.bytes+size))
+	defer func() { sh.charge.reserve(cacheItems, sh.bytes) }()
 	if size > maxBytes {
 		return
 	}
@@ -218,7 +218,7 @@ func (c *itemMetaCache) drop(path string) {
 	sh.mu.Lock()
 	if sh.entries != nil {
 		c.removeLocked(sh, path, sh.entries[path])
-		sh.charge.resize(sh.bytes)
+		sh.charge.reserve(cacheItems, sh.bytes)
 	}
 	sh.mu.Unlock()
 }

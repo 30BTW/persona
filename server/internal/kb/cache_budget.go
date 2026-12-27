@@ -22,19 +22,68 @@ func NewCacheExpiryTimer[T any](owner *T, delay time.Duration, sweep func(*T)) *
 // The six local ceilings total 520 MiB. Keep each available to a busy
 // layer, but bound their combined charges across all stores and engines.
 var processCacheBudget = sync.OnceValue(func() *cacheBudget {
-	return &cacheBudget{limit: itemMetaEnvLimit("KB_TOTAL_CACHE_BYTES", 384<<20)}
+	return newCacheBudget(itemMetaEnvLimit("KB_TOTAL_CACHE_BYTES", 384<<20))
 })
 
+const (
+	cacheText = iota
+	cacheKnown
+	cacheDirs
+	cacheMeta
+	cacheItems
+	cacheIndex
+	cacheLayers
+)
+
+// Reservations belong to a layer across all stores and shards. Only bytes
+// above the floors compete. Scale down together for smaller process caps.
+func newCacheBudget(limit int64) *cacheBudget {
+	b := &cacheBudget{limit: limit}
+	defaults := [cacheLayers]int64{findCacheBytes, defaultFindKnownCacheBytes, defaultFindDirsCacheBytes, defaultMetaCacheBytes, defaultItemMetaCacheBytes, defaultEntryIndexCacheBytes}
+	const normal = 384 << 20
+	for i, n := range defaults {
+		b.floor[i] = n / 2 * min(limit, normal) / normal
+	}
+	return b
+}
+
 type cacheBudget struct {
-	limit int64
-	used  atomic.Int64
+	limit          int64
+	used           atomic.Int64
+	mu             sync.Mutex
+	floor, charged [cacheLayers]int64
+}
+
+// This leaf lock protects counters only. Never call a cache or wait for
+// eviction here, including when refunding a garbage-collected owner.
+func (b *cacheBudget) change(layer int, delta int64) int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if delta > 0 {
+		free := b.limit - b.used.Load()
+		for i, floor := range b.floor {
+			if i != layer {
+				free -= max(0, floor-b.charged[i])
+			}
+		}
+		delta = min(delta, max(0, free))
+	}
+	b.charged[layer] += delta
+	b.used.Add(delta)
+	return delta
 }
 
 // One charge per independently locked cache or shard. Only the owner
 // changes its charge. No operation takes another cache's lock.
 type cacheCharge struct {
+	layer  int
 	budget *cacheBudget
 	held   *atomic.Int64
+}
+
+func (c *cacheCharge) reserve(layer int, want int64) int64 {
+	c.layer = layer
+	return c.resize(want)
 }
 
 // resize reserves up to want bytes before publication. The caller evicts
@@ -53,27 +102,15 @@ func (c *cacheCharge) resize(want int64) int64 {
 		c.held = new(atomic.Int64)
 		// A short-lived store or engine can disappear with live entries.
 		// The cleanup holds only its detached counter and the shared budget.
-		b := c.budget
-		runtime.AddCleanup(c, func(held *atomic.Int64) { b.used.Add(-held.Load()) }, c.held)
+		b, layer := c.budget, c.layer
+		runtime.AddCleanup(c, func(held *atomic.Int64) { b.change(layer, -held.Load()) }, c.held)
 	}
 	defer runtime.KeepAlive(c)
 	old := c.held.Load()
-	if want <= old {
-		if want < old {
-			c.budget.used.Add(want - old)
-			c.held.Store(want)
-		}
-		return want
+	if want == old {
+		return old
 	}
-	for {
-		used := c.budget.used.Load()
-		add := min(want-old, c.budget.limit-used)
-		if add <= 0 {
-			return old
-		}
-		if c.budget.used.CompareAndSwap(used, used+add) {
-			c.held.Store(old + add)
-			return old + add
-		}
-	}
+	grant := old + c.budget.change(c.layer, want-old)
+	c.held.Store(grant)
+	return grant
 }

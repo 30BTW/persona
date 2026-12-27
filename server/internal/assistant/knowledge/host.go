@@ -151,12 +151,12 @@ type Component struct {
 }
 
 // searchContext applies the interactive KB read budget while preserving the caller's cancellation and deadline.
-func (c *Component) searchContext(parent context.Context) (context.Context, context.CancelFunc) {
+func (c *Component) searchContext(parent context.Context) context.Context {
 	budget := c.searchBudget
 	if budget <= 0 {
 		budget = kb.ForegroundSearchBudget
 	}
-	return context.WithTimeout(parent, budget)
+	return kb.WithSearchBudget(parent, budget)
 }
 
 // New is the knowledge base kept as o says (Dir "": none) on h; it opens when it is first needed (Get).
