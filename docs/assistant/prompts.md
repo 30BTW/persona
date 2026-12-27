@@ -575,8 +575,12 @@ supervision procedures stay in the per-conversation policy. The setting defaults
 ## Change a prompt
 
 1. Edit the file under `server/internal/prompts/`.
-2. Run golden tests and check that the differences are intended: `cd server && go test ./internal/hub ./internal/assistant ./internal/prompts ./internal/kb ./internal/modules/recording/writers ./internal/modules/all ./internal/node ./internal/modules/voice -run Golden`.
-3. After confirming, update goldens: `UPDATE_GOLDEN=1 go test ./internal/hub ./internal/assistant ./internal/prompts ./internal/kb ./internal/modules/recording/writers ./internal/modules/all ./internal/node ./internal/modules/voice -run Golden`, and commit the `testdata/prompts/*.golden` diffs too. Tests that only render one prompt live in `./internal/prompts` and compare it with its golden under `assistant/testdata/prompts/`.
+2. From the repository root, compare the fixtures in six packages with
+   `(cd server && unset UPDATE_GOLDEN && go test -count=1 -run Golden ./internal/hub ./internal/assistant ./internal/prompts ./internal/kb ./internal/node ./internal/modules/voice)`.
+   This selects tests with `Golden` in their names. Check the caller's package for additional tests.
+   Run other relevant tests by name in the package that defines them. For example, `server/internal/prompts`
+   defines `TestOutboundPrivacyPrompt`. Review each difference.
+3. If a change is intentional, update only the affected golden. For the agent routing prompt, run `(cd server && UPDATE_GOLDEN=1 go test -count=1 -run '^TestGoldenRouteAgent$' ./internal/prompts)`. Review the diff in `server/internal/assistant/testdata/prompts/route_agent.golden` and commit only the intended changes.
    `TestGoldenAssistantContextMain` requires Postgres (runs only in `scripts/test/test-server.sh`). To update it, run on the hub machine with `UPDATE_GOLDEN=1`
    (`GOCMD='env UPDATE_GOLDEN=1 go test -count=1 -run TestGoldenAssistantContextMain' ./scripts/test/test-server.sh ./internal/hub`), then copy the two files back.
 4. A judge's prompt (task done, delegation, triage): run its live check before and after the edit and put both tables in the PR ("Behaviour checks" below).
@@ -643,8 +647,31 @@ Supervision events have behaviour cases of their own (#6879), since a supervisin
 
 When you change `assistant/supervise.md`, the supervision rules in `assistant/claude_md.md` or a supervision tool's description, run it before and after and put both tables in the PR; a case that passes fewer runs afterwards blocks the change (`docs/design/proposals/assistant-instructions.md`, decision 1 of section 6).
 
-The language of what is written from a recording has a live check too (#5906). `TestMinutesLanguageLive` (historically modules/all/recording_writers_minutes_language_live_test.go, retired with the legacy recording module in Wave C7) runs one synthetic meeting that mixes Chinese, English and Japanese (people Ada, Bo and Cy; an export, a release date and a cache bug; a whiteboard photo with words) through the real minutes, recording summary and day recap paths, once recorded as each of `zh-CN`, `en-US` and `ja-JP`. The minutes are written twice: in one call, and as a long meeting's (the transcript in parts of a few lines, each part's notes, then the merging call, which the check counts). It prints one row per language and output: the title, the item counts (for the minutes also the summary card's groups, topics and conclusions, #6563), and the share of Han, Kana and Latin letters in what was written (the card's headline, conclusions and titles too), with the names left out; after the table, each language's summary card (its headline, conclusions, groups, topics with their icons, and bullets with their bold places) or why it was left out. It fails when the output is not in the recording's language, or its Markdown's headings are not (the action items' heading, which both layouts have): English with more than 5% Han and Kana, Chinese with less than 50% Han or more than 5% Kana, Japanese with less than 5% Kana; and when either minutes have no summary card, or one with fewer than 2 or more than 10 topics, no headline, fewer than 2 core conclusions, fewer than half of its bullets with a bold place, or no bullet that bolds the 4 MB cap, or when the answer has a conclusion citing a photo that no topic's point or decision cites. The one-call minutes must also keep the place as it was said (merged minutes are checked against the lines the notes cite, which need not hold it). It runs only with `PERSONA_LIVE_AI='{"base_url":"…","api_key_file":"…","model":"…"}' go test -run MinutesLanguageLive -v -count=1 ./internal/modules/all`, never in CI. Run it when you change `kb/write_language.md` or one of the prompts that include it, and put its table in the PR.
+**Recording language (#5906).** Wave C7 retired `TestMinutesLanguageLive`, formerly in
+modules/all/recording_writers_minutes_language_live_test.go, with the old recording module.
+The `MinutesLanguageLive` filter selects no tests in `./internal/modules/all`.
+`TestPromptSystemGoldenEquivalence` in `server/extensions/recording/summarywriter/prompt_golden_test.go` compares
+rendered prompts with saved text, including Chinese, English and Japanese minutes prompts. It makes no model call
+and cannot verify the language or quality of generated minutes.
 
-Real disagreements in meeting minutes have a behaviour check too (#16728). `TestMinutesDebatesScenariosAreWellFormed` (historically modules/recording/writers/minutes_debates_live_test.go; offline contract tests now live in `server/extensions/recording/minutesalgo/debates_b2c_test.go`) and `TestMinutesDebatesLive` (historically modules/all/recording_writers_minutes_debates_live_test.go, retired with the legacy recording module in Wave C7) check five synthetic cases (`clear`, `settled`, `restated`, `ordinary`, `split`, each run `PERSONA_LIVE_RUNS` times, 5 by default, with zero truncated answers) through the real minutes and long-meeting merge paths. `TestMinutesDebatesScenariosAreWellFormed` runs with the other tests and needs no model; `TestMinutesDebatesLive` runs only with `PERSONA_LIVE_AI='{"base_url":"…","api_key_file":"…","model":"…"}' go test -run MinutesDebatesLive -v -count=1 ./internal/modules/all`, never in CI. Run it (together with `TestMinutesLanguageLive`) when changing the disagreements prompt rules, and put the tables with the model name in the PR.
+The retired test ran the same synthetic multilingual meeting for each of `zh-CN`, `en-US` and `ja-JP`.
+It checked the summary, day recap and both single-pass and merged minutes, including headings. Excluding names, it
+allowed at most 5% Han and Kana for English, required at least 50% Han and at most 5% Kana for Chinese, and required
+at least 5% Kana for Japanese. It also checked the summary card (#6563) for a headline, 2 to 10 topics, at least
+two core conclusions, bold text in at least half the bullets, a bold 4 MB limit and photo citations supported by
+a point or decision in a topic. Single-pass minutes had to preserve the stated location. For merged minutes,
+the test checked the location against the transcript lines cited in the notes, which could omit it.
+
+**Disagreements in meeting minutes (#16728).** Wave C7 retired `TestMinutesDebatesLive` (formerly
+modules/all/recording_writers_minutes_debates_live_test.go). The `MinutesDebatesLive` filter selects no tests in
+`./internal/modules/all`. The offline fixtures in `server/extensions/recording/minutesalgo/debates_b2c_test.go`
+check how the extension handles supplied positions and outcomes, including invalid citations, decision links,
+ordering and Markdown rendering. They do not test whether a model detects a disagreement.
+
+The retired suite used `TestMinutesDebatesScenariosAreWellFormed` from
+modules/recording/writers/minutes_debates_live_test.go to check five synthetic cases offline
+(`clear`, `settled`, `restated`, `ordinary`, `split`). `TestMinutesDebatesLive` exercised those cases through
+the minutes and long-meeting merge paths with a model. It ran each case `PERSONA_LIVE_RUNS` times
+(five by default) and required zero truncated answers.
 
 The `todo_workspace` tool (`server/internal/prompts/mcp/todo/todo_workspace.md`) provides the explicit backend preparation and recovery actions documented in `docs/assistant/todos.md`, under "Backend workspace preparation". It shares the Manager service with HTTP clients; it does not start an Engine or replace legacy workspace tools.
