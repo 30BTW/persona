@@ -244,9 +244,13 @@ func (l *DirectionLookup) ConversationNames(ctx context.Context, wanted map[stri
 		l.List(ctx, machine)
 		rememberComputer(machine)
 		for id := range wanted {
-			row := l.rows[[2]string{machine, id}]
-			if row.Assistant && !row.Archived && !row.IsDeleted() {
-				names[id] = cmp.Or(title(id), row.Title)
+			row, ok := l.Row(machine, id)
+			if ok && row.Assistant && !row.Archived && !row.IsDeleted() {
+				name := title(id)
+				if name == "" && row.SessionID != id {
+					name = title(row.SessionID)
+				}
+				names[id] = cmp.Or(name, row.Title)
 				delete(wanted, id)
 			}
 		}

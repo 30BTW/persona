@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
+	"pgregory.net/rapid"
 )
 
 func TestPreserveOfflineDirectionsAndPinsLifecycle(t *testing.T) {
@@ -343,4 +344,142 @@ func TestOfflinePreserverKeepsTheRegisteredMachine(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestOfflinePreserverRecognizesLiveSessionAliases(t *testing.T) {
+	liveAssistant := proto.Session{
+		MachineID: "host",
+		SessionID: "pane-1",
+		Assistant: true,
+		Status:    proto.StatusWorking,
+		State:     proto.StateWorking,
+		Title:     "Live AGY Direction",
+	}
+	liveAssistant.SetAliases([]string{"agy-dir-1", "agy-pin-1"})
+
+	liveNonAssistant := proto.Session{
+		MachineID: "host",
+		SessionID: "raw-new",
+		Assistant: false,
+		Status:    proto.StatusIdle,
+		State:     proto.StateIdle,
+	}
+	liveNonAssistant.SetAliases([]string{"raw-old"})
+
+	existing := []proto.Session{liveAssistant, liveNonAssistant}
+
+	t.Run("fleet-wide deduplicates live assistant and same-machine aliases", func(t *testing.T) {
+		dirs := []PreservedDirection{
+			{id: "agy-dir-1", machineID: "host", name: "AGY Direction"},
+			{id: "offline-dir", machineID: "host", name: "Offline Direction"},
+		}
+		pins := []assistantwire.ConversationPin{
+			{ConversationID: wireids.ConversationID("agy-pin-1"), MachineID: wireids.MachineID("other-host")},
+			{ConversationID: wireids.ConversationID("raw-old"), MachineID: wireids.MachineID("host")},
+		}
+		p := NewOfflinePreserver("", "host", "", "", dirs, pins, nil, nil)
+
+		if got, want := p.Missing(existing), []string{"offline-dir"}; !slices.Equal(got, want) {
+			t.Fatalf("Missing = %v, want %v", got, want)
+		}
+		rows, added := p.Preserve(t.Context(), existing)
+		if added != 1 {
+			t.Fatalf("added = %d, want 1; rows=%+v", added, rows)
+		}
+		if len(rows) != len(existing)+1 || rows[len(rows)-1].SessionID != "offline-dir" {
+			t.Fatalf("unexpected preserved rows: %+v", rows)
+		}
+	})
+
+	t.Run("non-assistant alias on another machine does not suppress candidate", func(t *testing.T) {
+		pins := []assistantwire.ConversationPin{
+			{ConversationID: wireids.ConversationID("raw-old"), MachineID: wireids.MachineID("other-host")},
+		}
+		p := NewOfflinePreserver("", "host", "", "", nil, pins, nil, nil)
+
+		if got, want := p.Missing(existing), []string{"raw-old"}; !slices.Equal(got, want) {
+			t.Fatalf("Missing = %v, want %v", got, want)
+		}
+		rows, added := p.Preserve(t.Context(), existing)
+		if added != 1 || rows[len(rows)-1].SessionID != "raw-old" || rows[len(rows)-1].MachineID != "other-host" {
+			t.Fatalf("added=%d rows=%+v, want raw-old preserved for other-host", added, rows)
+		}
+	})
+
+	t.Run("per-machine filter skips live aliased sessions", func(t *testing.T) {
+		dirs := []PreservedDirection{
+			{id: "agy-dir-1", machineID: "host", name: "AGY Direction"},
+			{id: "offline-dir", machineID: "host", name: "Offline Direction"},
+		}
+		pins := []assistantwire.ConversationPin{
+			{ConversationID: wireids.ConversationID("agy-pin-1"), MachineID: wireids.MachineID("host")},
+			{ConversationID: wireids.ConversationID("raw-old"), MachineID: wireids.MachineID("host")},
+		}
+		p := NewOfflinePreserver("host", "host", "", "", dirs, pins, nil, nil)
+
+		if got, want := p.Missing(existing), []string{"offline-dir"}; !slices.Equal(got, want) {
+			t.Fatalf("Missing = %v, want %v", got, want)
+		}
+		rows, added := p.Preserve(t.Context(), existing)
+		if added != 1 || rows[len(rows)-1].SessionID != "offline-dir" {
+			t.Fatalf("added=%d rows=%+v, want only offline-dir", added, rows)
+		}
+	})
+}
+
+func TestOfflinePreserverAliasMatchProperty(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		idGen := rapid.SampledFrom([]string{"s1", "s2", "s3", "s4", "s5", "s6"})
+		machineGen := rapid.SampledFrom([]string{"m1", "m2"})
+
+		nLive := rapid.IntRange(1, 4).Draw(t, "nLive")
+		existing := make([]proto.Session, 0, nLive)
+		for i := range nLive {
+			row := proto.Session{
+				MachineID: machineGen.Draw(t, "liveMachine"),
+				SessionID: idGen.Draw(t, "liveID"),
+				Assistant: rapid.Bool().Draw(t, "assistant"),
+				Status:    proto.StatusIdle,
+			}
+			nAliases := rapid.IntRange(0, 2).Draw(t, "nAliases")
+			if nAliases > 0 {
+				aliases := make([]string, nAliases)
+				for j := range nAliases {
+					aliases[j] = idGen.Draw(t, "alias")
+				}
+				row.SetAliases(aliases)
+			}
+			_ = i
+			existing = append(existing, row)
+		}
+
+		candID := idGen.Draw(t, "candID")
+		candMachine := machineGen.Draw(t, "candMachine")
+		p := NewOfflinePreserver("", "m1", "", "", nil, []assistantwire.ConversationPin{
+			{ConversationID: wireids.ConversationID(candID), MachineID: wireids.MachineID(candMachine)},
+		}, nil, nil)
+
+		shouldMatch := false
+		for _, row := range existing {
+			if !proto.SessionNamesID(row, candID) {
+				continue
+			}
+			if row.Assistant || row.MachineID == candMachine {
+				shouldMatch = true
+				break
+			}
+		}
+
+		missing := p.Missing(existing)
+		_, added := p.Preserve(context.Background(), existing)
+		if shouldMatch {
+			if len(missing) != 0 || added != 0 {
+				t.Fatalf("matched candidate (%s, %s) produced missing=%v added=%d for existing=%+v", candMachine, candID, missing, added, existing)
+			}
+		} else {
+			if !slices.Equal(missing, []string{candID}) || added != 1 {
+				t.Fatalf("unmatched candidate (%s, %s) produced missing=%v added=%d for existing=%+v", candMachine, candID, missing, added, existing)
+			}
+		}
+	})
 }

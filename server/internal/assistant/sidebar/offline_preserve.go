@@ -210,16 +210,26 @@ func (p *OfflinePreserver) newExistingIndex(existing []proto.Session) existingIn
 		machinesByID:  make(map[string][]string, len(existing)),
 		sameMachine:   p.sameMachineFn(),
 	}
+	record := func(id, m string, assistant bool) {
+		if assistant {
+			idx.assistantByID[id] = true
+		}
+		if m != "" {
+			idx.machinesByID[id] = append(idx.machinesByID[id], m)
+		}
+	}
 	for i := range existing {
 		sid := existing[i].SessionID
 		if sid == "" {
 			continue
 		}
-		if existing[i].Assistant {
-			idx.assistantByID[sid] = true
-		}
-		if m := cmp.Or(existing[i].MachineID, p.machineFilter, p.defaultMachine); m != "" {
-			idx.machinesByID[sid] = append(idx.machinesByID[sid], m)
+		m := cmp.Or(existing[i].MachineID, p.machineFilter, p.defaultMachine)
+		record(sid, m, existing[i].Assistant)
+		for _, alias := range existing[i].Aliases() {
+			if alias == "" || alias == sid {
+				continue
+			}
+			record(alias, m, existing[i].Assistant)
 		}
 	}
 	return idx
