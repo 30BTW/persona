@@ -362,16 +362,30 @@ async function completeSignIn(credential) {
   activeChallenge = null;
   const hubUrl = activeHubMeta?.hubUrl || state?.hubUrl || "";
   const hubName = activeHubMeta?.hubName || "";
-  await savePairing({
-    hubUrl,
-    hubName,
-    token: credential.token,
-    deviceId: credential.id,
-  });
-  if (seq !== flowSeq) return;
-  const updated = await readState();
-  if (seq !== flowSeq) return;
-  renderConnected(updated);
+  try {
+    await savePairing({
+      hubUrl,
+      hubName,
+      token: credential.token,
+      deviceId: credential.id,
+    });
+    if (seq !== flowSeq) return;
+    const updated = await readState();
+    if (seq !== flowSeq) return;
+    renderConnected(updated);
+  } catch (err) {
+    if (seq !== flowSeq) return;
+    // The challenge was already consumed on approval; end the QR/confirm controls
+    // and surface the persistence failure while this sequence is still current.
+    qrBox.hidden = true;
+    qrWebAuthBtn.hidden = true;
+    confirmForm.hidden = true;
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = msg("popupQrConfirm");
+    qrStatus.textContent = "";
+    showQrError(err?.message || msg("errorContextInvalidated"));
+    void clearPendingPairing().catch(() => {});
+  }
 }
 
 async function pollOnce(seq) {

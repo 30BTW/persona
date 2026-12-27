@@ -700,3 +700,211 @@ test("picker retry timers are deduplicated on re-click and cancelled on toggle-o
   assert.equal(pickerSendCount, 4, "signing out must cancel pending picker retry timer");
   assert.equal(closeCalls, 0);
 });
+
+test("completeSignIn surfaces savePairing and readState failures while its sequence is current", async t => {
+  const runCase = async (suffix, { failSet, failSecondGet }) => {
+    const elements = new Map();
+    let getCalls = 0;
+    const data = {
+      "persona.hubUrl": "https://hub.example.com",
+      "persona.pendingPairing": {
+        hubUrl: "https://hub.example.com",
+        hubName: "Example Hub",
+        id: `req-${suffix}`,
+        secret: `sec-${suffix}`,
+        qr: null,
+        expiresAt: "2099-01-01T00:00:00Z",
+      },
+    };
+    const element = id => {
+      if (!elements.has(id)) elements.set(id, {
+        hidden: false,
+        disabled: false,
+        value: "",
+        textContent: "",
+        classList: { toggle() {} },
+        dataset: {},
+        closest: () => element(id + "-line"),
+        replaceChildren() {},
+        appendChild() {},
+        focus() {},
+        addEventListener(event, handler) { this[event] = handler; },
+      });
+      return elements.get(id);
+    };
+    globalThis.document = {
+      getElementById: element, querySelector: element, querySelectorAll: () => [],
+      head: { append() {} },
+      createElement: () => ({
+        className: "", textContent: "",
+        setAttribute() {}, addEventListener() {}, append() {},
+      }),
+    };
+    globalThis.window = {
+      addEventListener(event, handler) { this[event] = handler; },
+      close() {},
+    };
+    globalThis.chrome = {
+      storage: {
+        local: {
+          get: async () => {
+            getCalls++;
+            if (failSecondGet && getCalls >= 3) throw new Error("storage read failed");
+            return data;
+          },
+          set: async patch => {
+            if (failSet && Object.hasOwn(patch, "persona.deviceToken")) {
+              throw new Error("storage quota exceeded");
+            }
+            Object.assign(data, patch);
+          },
+          remove: async keys => { for (const k of [].concat(keys)) delete data[k]; },
+        },
+      },
+      i18n: { getUILanguage: () => "en", getMessage: key => key },
+      runtime: {},
+      commands: { getAll: cb => cb([]) },
+      tabs: {
+        create() {},
+        query: (_, callback) => {
+          const tabs = [{ id: 1, url: "https://article.example.com/" }];
+          return callback ? callback(tabs) : Promise.resolve(tabs);
+        },
+        sendMessage: () => ({ ok: true }),
+      },
+    };
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async url => {
+      const u = String(url);
+      if (u.endsWith("/poll")) {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ state: "confirm" }) };
+      }
+      if (u.endsWith("/confirm")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ state: "approved", token: "tok-ok", id: "dev-ok" }),
+        };
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+    };
+    t.mock.method(globalThis.PersonaDestinationPicker, "create", () => ({ setSelected() {}, setDisabled() {}, dispose() {} }));
+    try {
+      await import(`../popup.js?save-error-${suffix}`);
+      await setImmediate();
+      await setImmediate();
+      element("confirm-number").value = "42";
+      await element(popup.confirmForm.elementId).submit({ preventDefault() {} });
+      await setImmediate();
+      return { elements };
+    } finally {
+      globalThis.window?.unload?.();
+      globalThis.fetch = origFetch;
+      delete globalThis.chrome;
+      delete globalThis.document;
+      delete globalThis.window;
+    }
+  };
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+
+  const setFail = await runCase("set-fail", { failSet: true, failSecondGet: false });
+  assert.equal(setFail.elements.get("qr-error").hidden, false, "savePairing failure must surface qr-error");
+  assert.equal(setFail.elements.get("qr-error").textContent, "storage quota exceeded");
+  assert.equal(setFail.elements.get("confirm-form").hidden, true);
+  assert.equal(setFail.elements.get("confirm-btn").disabled, false);
+
+  const readFail = await runCase("read-fail", { failSet: false, failSecondGet: true });
+  assert.equal(readFail.elements.get("qr-error").hidden, false, "readState failure after savePairing must surface qr-error");
+  assert.equal(readFail.elements.get("qr-error").textContent, "storage read failed");
+  assert.equal(readFail.elements.get("confirm-form").hidden, true);
+  assert.equal(readFail.elements.get("confirm-btn").disabled, false);
+
+  // If the user leaves the QR flow while savePairing is pending, a late rejection must stay silent.
+  let rejectSave;
+  const elements = new Map();
+  const data = {
+    "persona.hubUrl": "https://hub.example.com",
+    "persona.pendingPairing": {
+      hubUrl: "https://hub.example.com",
+      hubName: "Example Hub",
+      id: "req-superseded",
+      secret: "sec-superseded",
+      qr: null,
+      expiresAt: "2099-01-01T00:00:00Z",
+    },
+  };
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {
+      hidden: false, disabled: false, value: "", textContent: "",
+      classList: { toggle() {} }, dataset: {}, closest: () => element(id + "-line"),
+      replaceChildren() {}, appendChild() {}, focus() {},
+      addEventListener(event, handler) { this[event] = handler; },
+    });
+    return elements.get(id);
+  };
+  globalThis.document = {
+    getElementById: element, querySelector: element, querySelectorAll: () => [],
+    head: { append() {} },
+    createElement: () => ({ className: "", textContent: "", setAttribute() {}, addEventListener() {}, append() {} }),
+  };
+  globalThis.window = { addEventListener(event, handler) { this[event] = handler; }, close() {} };
+  globalThis.chrome = {
+    storage: {
+      local: {
+        get: async () => data,
+        set: async patch => {
+          if (Object.hasOwn(patch, "persona.deviceToken")) {
+            await new Promise((_resolve, reject) => { rejectSave = reject; });
+          }
+          Object.assign(data, patch);
+        },
+        remove: async keys => { for (const k of [].concat(keys)) delete data[k]; },
+      },
+    },
+    i18n: { getUILanguage: () => "en", getMessage: key => key },
+    runtime: {},
+    commands: { getAll: cb => cb([]) },
+    tabs: {
+      create() {},
+      query: (_, callback) => {
+        const tabs = [{ id: 1, url: "https://article.example.com/" }];
+        return callback ? callback(tabs) : Promise.resolve(tabs);
+      },
+      sendMessage: () => ({ ok: true }),
+    },
+  };
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async url => {
+    const u = String(url);
+    if (u.endsWith("/poll")) return { ok: true, status: 200, text: async () => JSON.stringify({ state: "confirm" }) };
+    if (u.endsWith("/confirm")) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ state: "approved", token: "tok-ok", id: "dev-ok" }) };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+  };
+  t.mock.method(globalThis.PersonaDestinationPicker, "create", () => ({ setSelected() {}, setDisabled() {}, dispose() {} }));
+  try {
+    await import("../popup.js?save-error-superseded");
+    await setImmediate();
+    await setImmediate();
+    element("confirm-number").value = "42";
+    const submitPromise = element(popup.confirmForm.elementId).submit({ preventDefault() {} });
+    await setImmediate();
+    await setImmediate();
+    assert.ok(rejectSave, "expected savePairing to be awaiting");
+    await element(popup.qrBackBtn.elementId).click();
+    assert.equal(element("view-setup").hidden, false);
+    rejectSave(new Error("late storage failure"));
+    await submitPromise;
+    await setImmediate();
+    assert.equal(element("view-setup").hidden, false, "late savePairing rejection after back navigation must not disturb setup view");
+    assert.equal(element("qr-error").textContent, "");
+  } finally {
+    globalThis.window?.unload?.();
+    globalThis.fetch = origFetch;
+    delete globalThis.chrome;
+    delete globalThis.document;
+    delete globalThis.window;
+  }
+});
