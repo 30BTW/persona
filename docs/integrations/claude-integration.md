@@ -464,7 +464,7 @@ usage record is bypassed — the MCP server unpacks the envelope and runs the or
 `mcp.call` chain under its real name.
 
 - **The card shows the real action.** The node hook unpacks the meta-call before building the card
-  (`node/hooks.go`, shared pure mapping in `server/internal/compat/mcp.go`): the card title, summary and risk
+  (`node/hook_permission.go`, shared pure mapping in `server/internal/compat/mcp.go`): the card title, summary and risk
   classification use the inner tool name and arguments (for example `mail_send` with its recipients), and the same
   canonical name drives tool-view correlation, runtime permission cards and the Codex live-tool status row. A
   malformed envelope or empty inner name falls back to the meta name instead of guessing.

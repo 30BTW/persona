@@ -129,10 +129,7 @@ func TestFoldAlwaysGrantsInnerNameWithoutMetaRules(t *testing.T) {
 	n := codexTestNode(t)
 	fh := withFakeHub(t, n)
 	fh.mu.Lock()
-	fh.answer = func(proto.Interaction) proto.Resolution {
-		yes := true
-		return proto.Resolution{Allow: &yes, Always: true}
-	}
+	fh.answer = func(proto.Interaction) proto.Resolution { return proto.Resolution{Allow: new(true), Always: true} }
 	fh.mu.Unlock()
 
 	// First call: mail_send via the canonical meta name, Always.
@@ -224,10 +221,7 @@ func TestFoldHookLegacyAliasPersonaCall(t *testing.T) {
 	n := codexTestNode(t)
 	fh := withFakeHub(t, n)
 	fh.mu.Lock()
-	fh.answer = func(proto.Interaction) proto.Resolution {
-		yes := true
-		return proto.Resolution{Allow: &yes, Always: true}
-	}
+	fh.answer = func(proto.Interaction) proto.Resolution { return proto.Resolution{Allow: new(true), Always: true} }
 	fh.mu.Unlock()
 
 	out := runFoldHook(t, n, foldHookInput(t, foldHookAgentSession,
@@ -253,10 +247,7 @@ func TestFoldHookMalformedEnvelopeNeverAddsMetaRule(t *testing.T) {
 	n := codexTestNode(t)
 	fh := withFakeHub(t, n)
 	fh.mu.Lock()
-	fh.answer = func(proto.Interaction) proto.Resolution {
-		yes := true
-		return proto.Resolution{Allow: &yes, Always: true}
-	}
+	fh.answer = func(proto.Interaction) proto.Resolution { return proto.Resolution{Allow: new(true), Always: true} }
 	fh.mu.Unlock()
 
 	out := runFoldHook(t, n, foldHookInput(t, foldHookAgentSession,

@@ -56,3 +56,45 @@ func (d Decision) Accept(v DecisionVisitor) {
 		v.VisitAllow(d.reason, d.updatedInput)
 	}
 }
+
+const verdictAllowForSession = "allow for the session"
+
+// PermissionDecision is what a permission hook answers Claude Code. The zero PermissionDecision leaves the call to the
+// terminal's own dialog.
+type PermissionDecision struct {
+	verdict string
+	message string // of a refusal
+	tool    string // of an approval for the session
+}
+
+// DenyPermission refuses the call, with the message the model is given.
+func DenyPermission(message string) PermissionDecision {
+	return PermissionDecision{verdict: verdictDeny, message: message}
+}
+
+// AllowPermission approves this one call as it is.
+func AllowPermission() PermissionDecision { return PermissionDecision{verdict: verdictAllow} }
+
+// AllowPermissionForSession approves the call, and has Claude Code ask no more about tool in this session.
+func AllowPermissionForSession(tool string) PermissionDecision {
+	return PermissionDecision{verdict: verdictAllowForSession, tool: tool}
+}
+
+// PermissionVisitor takes a PermissionDecision apart where it is put on the wire.
+type PermissionVisitor interface {
+	VisitDeny(message string)
+	VisitAllow()
+	VisitAllowForSession(tool string)
+}
+
+// Accept tells v the decision, and nothing when the call is left to the terminal.
+func (d PermissionDecision) Accept(v PermissionVisitor) {
+	switch d.verdict {
+	case verdictDeny:
+		v.VisitDeny(d.message)
+	case verdictAllow:
+		v.VisitAllow()
+	case verdictAllowForSession:
+		v.VisitAllowForSession(d.tool)
+	}
+}
