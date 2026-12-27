@@ -4,6 +4,7 @@ Household (家庭管家) keeps a home's stock, shopping list, chores and meal pl
 
 - [Extension guide and configuration](../../docs/extensions/household.md)
 - [Fill open meal times from pantry stock](../../docs/extensions/household.md#fill-open-meals-from-the-pantry)
+- [Plan and confirm chore assignments](../../docs/extensions/household.md#share-recurring-chores)
 - [Installation](../../docs/installation.md)
 - [Development and tests](../../docs/development.md)
 - [Manifest](persona-extension.json)

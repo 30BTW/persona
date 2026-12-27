@@ -32,5 +32,13 @@
   "slot_breakfast": "Breakfast",
   "slot_lunch": "Lunch",
   "slot_dinner": "Dinner",
-  "slot_snack": "Snack"
+  "slot_snack": "Snack",
+  "invalid_roster": "Check the planning period, distinct short names, daily minutes and days off.",
+  "invalid_assignments": "Select up to twelve distinct chores and the people suggested for them.",
+  "stale_roster": "The schedule or availability changed. Check the proposed assignments again.",
+  "roster_limit": "Shorten the planning period so the entire roster can be reviewed.",
+  "roster_long": "Choose fewer chores at a time to show every assignment in full.",
+  "roster_assign": "Assign {count} chores? Estimated work from {from} through {through}",
+  "roster_load": "{times} times, {minutes} minutes in total",
+  "roster_persists": "The assignment stays in place until you change it, including future repeats. Due dates and completion records stay the same. Nobody will be contacted."
 }

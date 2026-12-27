@@ -58,6 +58,12 @@
   generated traces against the real review queue, including short learning
   steps, skipped local times, rest days and a nearly finished day.
 
+- The Household manifest already has sixteen native tools (#45003). Keep
+  alternative planning inputs separate from ordinary record edits. Check
+  both the packaged schema and the approval boundary, including a duplicate
+  nested field replayed under an existing request ID. Existing work of
+  unknown duration cannot imply free time for a new chore.
+
 - Protect the stock actually allocated to future meals, including meals
   that already have a shortage (#44840). A meal using no stock after
   expiry has nothing to reserve. Test a scarce ingredient, daily use,

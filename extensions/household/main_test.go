@@ -104,8 +104,8 @@ func TestManifest(t *testing.T) {
 
 func TestManifestMCPToolsMatchesCode(t *testing.T) {
 	d := parseManifest(t)
-	if d.Version != "0.5.1" {
-		t.Fatalf("version = %q, want 0.5.1", d.Version)
+	if d.Version != "0.6.0" {
+		t.Fatalf("version = %q, want 0.6.0", d.Version)
 	}
 	if d.Engines.ExtensionProtocol != 1 || d.Engines.Persona != ">=202612060546" {
 		t.Fatalf("engines = %+v, want extension_protocol=1 persona=>=202612060546", d.Engines)
@@ -166,6 +166,8 @@ func TestMealToolsAreOrdinaryAssistantToolsWithSeparateWriteConsent(t *testing.T
 	want := map[string]string{
 		"household_meal_suggest": wire.MCPToolAccessRead,
 		"household_meal_update":  wire.MCPToolAccessWrite,
+		"household_status":       wire.MCPToolAccessRead,
+		"household_save":         wire.MCPToolAccessWrite,
 	}
 	for _, tool := range d.Contributes.McpTools {
 		name := string(tool.ID)

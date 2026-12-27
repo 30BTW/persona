@@ -32,5 +32,13 @@
   "slot_breakfast": "朝食",
   "slot_lunch": "昼食",
   "slot_dinner": "夕食",
-  "slot_snack": "間食"
+  "slot_snack": "間食",
+  "invalid_roster": "期間、重複しない短い名前、1日に使える分数と休みの日を確認してください。",
+  "invalid_assignments": "重複しない家事を12件まで選び、提案された担当者を指定してください。",
+  "stale_roster": "家事の予定または空き時間が変わりました。分担案をもう一度確認してください。",
+  "roster_limit": "分担案をすべて確認できるよう、期間を短くしてください。",
+  "roster_long": "すべての担当を表示できるように、一度に選ぶ家事を減らしてください。",
+  "roster_assign": "{count}件の家事の担当を決めますか？ 見積期間は{from}から{through}までです。",
+  "roster_load": "{times}回、合計{minutes}分",
+  "roster_persists": "変更するまで、今後の繰り返しも同じ担当者になります。期限と完了記録は変わりません。誰にも連絡しません。"
 }

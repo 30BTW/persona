@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "household",
   "name": "家庭管家",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "icon": "assets/icon.png",
   "description": "管家里的库存、采购、家务和餐食：物品少了、快过期或用完时提醒，一键补货，家务到期提醒，按库存推荐今天吃什么。页面和总览卡片在 Persona 里直接用；助手可以查库存、记用量、补货、完成家务和排餐食；把小票、冰箱照片、订单截图或一段文字发给助手，它会整理成一份待确认的导入，你点头后才写进去，记错了可以撤销。页面上也能直接粘贴清单。每天按库存、过期日和家务给出今天的建议：先吃什么、能做什么菜、该买什么、哪些家务到期，每条都写明原因。",
   "publisher": "nwverse",
@@ -25,12 +25,68 @@
     "mcp_tools": [
       {
         "id": "household_status",
-        "description": "家庭管家总览：需要处理的物品（已过期、已用完、低库存、用量预警、即将过期）、待买的采购、到期的家务、今天和明天计划的餐食，以及汇总数字。",
+        "description": "Review household supplies, shopping, due chores and meals. To plan chore responsibilities, pass roster alone with available people and dates. Existing owners keep their work. Explain gaps and overloads before suggesting assignments.",
         "access": "read",
         "input_schema": {
-          "type": "object",
           "additionalProperties": false,
-          "properties": {}
+          "properties": {
+            "roster": {
+              "additionalProperties": false,
+              "description": "Optional chore preview. Supply alone with a period and available people.",
+              "properties": {
+                "days": {
+                  "description": "Plan from today through this many calendar days, inclusive.",
+                  "maximum": 14,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "people": {
+                  "description": "People and availability supplied for this estimate. Use the same order when saving.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "daily_minutes": {
+                        "description": "Minutes this person can give to chores on a normal day.",
+                        "maximum": 720,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "days_off": {
+                        "description": "Optional dates with no available time.",
+                        "items": {
+                          "description": "One local date as YYYY-MM-DD within the plan.",
+                          "type": "string"
+                        },
+                        "maxItems": 14,
+                        "type": "array",
+                        "uniqueItems": true
+                      },
+                      "name": {
+                        "description": "Distinct short name as it should appear in Household.",
+                        "maxLength": 32,
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "daily_minutes"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 8,
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "days",
+                "people"
+              ],
+              "type": "object"
+            }
+          },
+          "type": "object"
         }
       },
       {
@@ -148,35 +204,127 @@
       },
       {
         "id": "household_save",
-        "description": "新建或修改一条记录（位置、物品、采购、家务、菜谱或餐食）。填编号则修改，属性按类型的结构检查。计划餐食用这个工具：类型 meal，带 date、slot 和 recipe。采购的状态改动不会入库，入库请用 household_purchase。",
+        "description": "Create or update a household record. Use household_purchase to receive shopping. For approved chore assignments only, pass roster alone with the people, days, revision and exact selected suggestions from household_status. The saved person stays assigned until changed.",
         "access": "write",
         "input_schema": {
-          "type": "object",
           "additionalProperties": false,
           "properties": {
             "id": {
-              "type": "string",
-              "description": "记录编号：填写则修改这条记录，不填则新建"
+              "description": "记录编号：填写则修改这条记录，不填则新建",
+              "type": "string"
             },
-            "type": {
-              "type": "string",
-              "enum": ["place", "item", "buy", "chore", "recipe", "meal"],
-              "description": "类型（只用于新建）"
-            },
-            "title": {
-              "type": "string",
-              "maxLength": 200,
-              "description": "名称"
+            "roster": {
+              "additionalProperties": false,
+              "description": "Approved owner assignments only. Do not combine with individual record fields.",
+              "properties": {
+                "assignments": {
+                  "description": "Only the suggested chore and person pairs selected by the owner. Assignments persist until changed.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "chore_id": {
+                        "description": "Exact unassigned chore ID from the preview.",
+                        "type": "string"
+                      },
+                      "person": {
+                        "description": "Matching suggested_owner from that preview.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "chore_id",
+                      "person"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 12,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "days": {
+                  "description": "Plan from today through this many calendar days, inclusive.",
+                  "maximum": 14,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "people": {
+                  "description": "People and availability supplied for this estimate. Use the same order when saving.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "daily_minutes": {
+                        "description": "Minutes this person can give to chores on a normal day.",
+                        "maximum": 720,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "days_off": {
+                        "description": "Optional dates with no available time.",
+                        "items": {
+                          "description": "One local date as YYYY-MM-DD within the plan.",
+                          "type": "string"
+                        },
+                        "maxItems": 14,
+                        "type": "array",
+                        "uniqueItems": true
+                      },
+                      "name": {
+                        "description": "Distinct short name as it should appear in Household.",
+                        "maxLength": 32,
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "daily_minutes"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 8,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "revision": {
+                  "description": "Exact revision returned by the household_status roster preview.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "days",
+                "people",
+                "revision",
+                "assignments"
+              ],
+              "type": "object"
             },
             "status": {
-              "type": "string",
-              "description": "状态：采购为 待买、已买、不买；餐食为 计划、已做、取消"
+              "description": "状态：采购为 待买、已买、不买；餐食为 计划、已做、取消",
+              "type": "string"
+            },
+            "title": {
+              "description": "名称",
+              "maxLength": 200,
+              "type": "string"
+            },
+            "type": {
+              "description": "类型（只用于新建）",
+              "enum": [
+                "place",
+                "item",
+                "buy",
+                "chore",
+                "recipe",
+                "meal"
+              ],
+              "type": "string"
             },
             "values": {
-              "type": "object",
-              "description": "属性值：键为属性名，合并写入，null 清除。例如物品的 qty、unit、expires、place"
+              "description": "属性值：键为属性名，合并写入，null 清除。例如物品的 qty、unit、expires、place",
+              "type": "object"
             }
-          }
+          },
+          "type": "object"
         }
       },
       {

@@ -9,6 +9,66 @@ time zone. The daily notification becomes eligible after that time.
 
 [Reminder preferences](../../extensions/household/persona-extension.json)
 
+## Share recurring chores
+
+Ask Assistant to divide the coming week's chores among the people at home.
+Give a short name, the minutes each person can spare per day and dates they
+are away. For example, “Alex has 30 minutes a day except Wednesday. Sam has
+20 minutes a day. Who can take the remaining chores this week?”
+
+The estimate starts today on the Persona server. You can choose 1–14 days
+and 1–8 people, each with 1–720 minutes available on a normal day. A day
+off gives that person zero available minutes. Names and availability belong
+to this request. No calendar, messages or contacts are read.
+
+### Check the load
+
+Each scheduled chore appears once with its estimated dates. The number of
+occurrences counts those dates. A job that is three days overdue appears
+once today. If it repeats every two days and is completed today, its next
+estimated dates are two and four days from now. Real future dates continue
+to depend on when someone marks it done. Fractional intervals and durations
+round up to whole days and minutes respectively.
+
+Work already assigned to a listed person uses their available minutes
+first. A job with no known duration leaves that person's affected day
+unavailable for more work. An existing job on a day off can show an
+overload. Chores belonging to someone outside the group stay assigned.
+Undated chores are counted separately without a time estimate.
+
+For an unassigned recurring chore, the same person must have room on
+every estimated date. A 25-minute Wednesday chore cannot go to either
+person in the example above. A 15-minute daily chore can go to Sam if
+the rest of Sam's schedule allows it.
+
+The planner favors assigning more distinct chores, then covering more
+occurrences. For a tie it favors sharing the load relative to each person's
+available time, including existing work. It retains up to 32 partial plans
+at each step. When the search is limited, another combination may fit
+better. Try a shorter interval or adjust availability. The preview accepts
+up to 48 scheduled chore records. A longer list or an oversized preview
+requires a shorter period.
+
+### Save selected responsibilities
+
+Review each proposed owner before confirming. Saving changes only the
+responsible person on each selected chore. The assignment **continues
+after the preview period** and remains on future repeats. Change or clear
+it later by editing that chore. Due dates and completion history stay
+unchanged. Household contacts nobody.
+
+The `household_status` read takes `roster` alone. Set `days` and `people`.
+Each entry uses `name`, `daily_minutes` and optional `days_off`. Reported
+minutes combine all occurrences in the window. `complete` describes scheduled
+work only. `can_assign` means at least one assignment can be saved, even if
+other work needs attention.
+
+For a selected save, `household_save` takes `roster` alone, with the original
+period and people, the preview's `revision` and 1–12 `assignments`. Each
+entry needs `chore_id` and the exact proposed `person`. The calculation is
+checked again at save time. A stale preview or an invalid pair saves
+nothing. The ordinary status and single-record save calls are unchanged.
+
 ## Fill open meals from the pantry
 
 Ask Assistant “Can we plan three dinners from what we already have?

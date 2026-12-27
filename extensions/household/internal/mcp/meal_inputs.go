@@ -72,6 +72,10 @@ func mealFields(raw json.RawMessage, schema map[string]any) bool {
 			return false
 		}
 		switch k {
+		case "people", "assignments", "days_off", "daily_minutes":
+			if !rosterField(k, v) {
+				return false
+			}
 		case "menu", "slots", "recipe_ids", "max_minutes", "max_per_recipe":
 			if !menuField(k, v) {
 				return false

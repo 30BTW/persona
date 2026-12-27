@@ -32,5 +32,13 @@
   "slot_breakfast": "早餐",
   "slot_lunch": "午餐",
   "slot_dinner": "晚餐",
-  "slot_snack": "加餐"
+  "slot_snack": "加餐",
+  "invalid_roster": "请核对分工天数、成员简称、每天可用时间和休息日期。成员简称不能重复。",
+  "invalid_assignments": "请选择最多 12 项不同的家务，并使用预览中对应的负责人。",
+  "stale_roster": "家务计划或成员可用时间已变，请重新预览分工。",
+  "roster_limit": "请缩短计划周期，以便查看全部分工。",
+  "roster_long": "请减少本次选择的家务，以便完整显示每一项分工。",
+  "roster_assign": "要分配这 {count} 项家务吗？预计用时按 {from} 至 {through} 计算。",
+  "roster_load": "共 {times} 次，合计 {minutes} 分钟",
+  "roster_persists": "负责人会一直保留到你手动修改，后续重复的家务也会沿用。到期日和完成记录保持不变，不会联系任何人。"
 }

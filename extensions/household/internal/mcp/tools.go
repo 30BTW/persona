@@ -40,13 +40,13 @@ var destructive = map[string]bool{
 // arguments {} fail validation with invalid_params before touching imports.Store. The import tools are in imports.go.
 var table = []Tool{
 	{Name: "household_status", Read: true, Input: statusInput, Run: runStatus,
-		About: "家庭管家总览：需要处理的物品（已过期、已用完、低库存、用量预警、即将过期）、待买的采购、到期的家务、今天和明天计划的餐食，以及汇总数字。"},
+		About: "Review household supplies, shopping, due chores and meals. To plan chore responsibilities, pass roster alone with available people and dates. Existing owners keep their work. Explain gaps and overloads before suggesting assignments."},
 	{Name: "household_list", Read: true, Input: listInput, Run: runList,
 		About: "列出一类记录：位置、物品、采购、家务、菜谱或餐食；可以只看标题里有某段文字的。物品带有估算数量、状态和所在位置。"},
 	{Name: "household_meal_suggest", Read: true, Input: suggestInput, Run: runSuggest,
 		About: "Suggest recipes from stock or preview one of recipe_id (portions), days (groceries), meal_id (cook today), menu (fill up to seven slots from measured recipes). Explain occupied slots, uncertain meals, possible gaps and search limits. Never count pending purchases as stock. Only household_meal_update can save changes."},
 	{Name: "household_save", Input: saveInput, Run: runSave,
-		About: "新建或修改一条记录（位置、物品、采购、家务、菜谱或餐食）。填编号则修改，属性按类型的结构检查。计划餐食用这个工具：类型 meal，带 date、slot 和 recipe。采购的状态改动不会入库，入库请用 household_purchase。"},
+		About: "Create or update a household record. Use household_purchase to receive shopping. For approved chore assignments only, pass roster alone with the people, days, revision and exact selected suggestions from household_status. The saved person stays assigned until changed."},
 	{Name: "household_use", Input: useInput, Run: runUse,
 		About: "用掉物品的一部分：估算数量减去这个数量，并把数量的记录日期设为今天。"},
 	{Name: "household_restock", Input: restockInput, Run: runRestock,
@@ -175,7 +175,7 @@ func typeProp(desc string) map[string]any {
 	return map[string]any{"type": "string", "enum": typeKeys, "description": desc}
 }
 
-func statusInput() map[string]any { return object(map[string]any{}) }
+func statusInput() map[string]any { return object(map[string]any{"roster": rosterSchema(false)}) }
 
 func listInput() map[string]any {
 	return object(map[string]any{
@@ -196,6 +196,7 @@ func suggestInput() map[string]any {
 
 func saveInput() map[string]any {
 	return object(map[string]any{
+		"roster": rosterSchema(true),
 		"id":     str("记录编号：填写则修改这条记录，不填则新建"),
 		"type":   typeProp("类型（只用于新建）"),
 		"title":  map[string]any{"type": "string", "maxLength": kernel.MaxTitle, "description": "名称"},
@@ -546,6 +547,9 @@ func idsOf(es []*kernel.Entity) []string {
 // ---- status ----
 
 func runStatus(e env, raw json.RawMessage) (any, error) {
+	if hasRoster(raw) {
+		return runRoster(e, raw)
+	}
 	if err := noArgs(raw); err != nil {
 		return nil, err
 	}
@@ -636,6 +640,9 @@ func suggestIdeas(e env, raw json.RawMessage) (any, error) {
 // ---- writes ----
 
 func runSave(e env, raw json.RawMessage) (any, error) {
+	if hasRoster(raw) {
+		return runAssign(e, raw)
+	}
 	var in kernel.EntityInput
 	if err := decode(raw, &in); err != nil {
 		return nil, err

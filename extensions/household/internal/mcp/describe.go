@@ -61,7 +61,11 @@ func (h *ExtHandler) describeTool(tool Tool, raw json.RawMessage) (string, error
 		case mealUpdate:
 			summary, derr = h.describeMealWrite(b, tool, raw, now)
 		case "household_save":
-			summary, derr = describeSave(b, raw, now, h.loc)
+			if hasRoster(raw) {
+				summary, derr = h.describeMealWrite(b, tool, raw, now)
+			} else {
+				summary, derr = describeSave(b, raw, now, h.loc)
+			}
 		case "household_use":
 			summary, derr = describeUse(b, raw, today, h.loc)
 		case "household_restock":
