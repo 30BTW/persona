@@ -30,6 +30,7 @@
   "execution_review": "打开任务核对权限",
   "still_needed": "仍需你决定",
   "could_not_verify": "未能核实是否仍需处理",
+  "newer_outcome": "已有后续结果，请确认是否还需处理",
   "check_due": "上次核实已过期，决定前请再确认",
   "expired": "原请求已过期",
   "no_longer_current": "请求或接收方已失效",

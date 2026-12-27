@@ -30,6 +30,7 @@
   "execution_review": "Open the task to review permissions",
   "still_needed": "Still needs your decision",
   "could_not_verify": "Could not verify if this is still needed",
+  "newer_outcome": "There's been an update. Check whether you still need to act.",
   "check_due": "Check again before deciding",
   "expired": "The original request expired",
   "no_longer_current": "The request or recipient is no longer valid",

@@ -30,6 +30,7 @@
   "execution_review": "タスクを開いて実行権限を確認",
   "still_needed": "引き続き判断が必要です",
   "could_not_verify": "対応がまだ必要か確認できませんでした",
+  "newer_outcome": "その後の進展があります。まだ対応が必要か確認してください",
   "check_due": "判断の前にもう一度確認してください",
   "expired": "元の依頼の期限が切れています",
   "no_longer_current": "依頼または宛先が無効です",

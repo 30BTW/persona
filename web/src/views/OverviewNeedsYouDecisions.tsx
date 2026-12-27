@@ -65,6 +65,7 @@ function sourceCheckLabel(todo: Todo): string | undefined {
   switch (todo.freshness_reason) {
     case "source_valid": return t("assistant-decisionrow.still_needed");
     case "source_unknown": return t("assistant-decisionrow.could_not_verify");
+    case "source_superseded": return t("assistant-decisionrow.newer_outcome");
     case "source_check_due": return t("assistant-decisionrow.check_due");
     case "source_expired": return t("assistant-decisionrow.expired");
     case "lifecycle_state": return t("assistant-decisionrow.no_longer_current");
