@@ -331,6 +331,8 @@ export class StarterCallCoordinator {
   private pendingBind: StarterCallPendingBind | undefined = undefined;
   private nextAttempt: number = 1;
   private gateToken: number = 0;
+  private activeGate: StartGateLock | undefined = undefined;
+  private activeGateScope: string = '';
   private stillOpeningHandle: number = -1;
   private openLimitHandle: number = -1;
   private takeDeadlineHandle: number = -1;
@@ -398,6 +400,11 @@ export class StarterCallCoordinator {
     activeUrgentCall: boolean,
     gate: StartGateLock
   ): number {
+    if (this.current.phase === 'opening' || this.current.phase === 'still_opening' ||
+      this.current.phase === 'hanging_up' || this.current.phase === 'binding') {
+      return 0;
+    }
+
     const cleanScope = scopeKey.trim() || 'default';
     const cleanVoice = (activeVoiceLabel || '').trim();
     if (cleanVoice || activeUrgentCall) {
@@ -414,11 +421,6 @@ export class StarterCallCoordinator {
         errorCode: cleanVoice ? 'voice_busy' : 'urgent_call_busy',
         startedAtMs: 0
       });
-      return 0;
-    }
-
-    if (this.current.phase === 'opening' || this.current.phase === 'still_opening' ||
-      this.current.phase === 'hanging_up' || this.current.phase === 'binding') {
       return 0;
     }
 
@@ -443,6 +445,8 @@ export class StarterCallCoordinator {
     this.clearAllTimers();
     this.pendingBind = undefined;
     this.gateToken = token;
+    this.activeGate = gate;
+    this.activeGateScope = cleanScope;
     const attemptId = this.nextAttempt++;
     const now = this.timers.now();
 
@@ -506,11 +510,17 @@ export class StarterCallCoordinator {
     return attemptId;
   }
 
-  private releaseGate(gate: StartGateLock): void {
+  private releaseGate(gate?: StartGateLock): void {
     if (this.gateToken > 0) {
-      gate.release(this.current.scopeKey, this.gateToken);
+      const owner = this.activeGate ? this.activeGate : gate;
+      const scope = this.activeGateScope || this.current.scopeKey;
+      if (owner) {
+        owner.release(scope, this.gateToken);
+      }
       this.gateToken = 0;
     }
+    this.activeGate = undefined;
+    this.activeGateScope = '';
   }
 
   isWanted(attemptId: number): boolean {
@@ -552,7 +562,7 @@ export class StarterCallCoordinator {
     if (phase === 'binding') {
       this.clearTakeTimer();
       this.pendingBind = undefined;
-      if (gate) this.releaseGate(gate);
+      this.releaseGate(gate);
       this.publish({
         attemptId: this.current.attemptId,
         phase: 'cancelled',
@@ -579,20 +589,22 @@ export class StarterCallCoordinator {
     sessionId: string,
     gate: StartGateLock
   ): boolean {
-    if (this.current.attemptId !== attemptId) {
+    if (attemptId <= 0 || this.current.attemptId !== attemptId) {
+      return false;
+    }
+    const phase = this.current.phase;
+    if (phase !== 'opening' && phase !== 'still_opening' && phase !== 'hanging_up') {
       return false;
     }
     this.clearOpeningTimers();
     this.clearLeaveTimer();
     this.releaseGate(gate);
 
-    const cleanMachine = machineId.trim();
-    const cleanSession = sessionId.trim();
-    if (!this.isWanted(attemptId) || !cleanMachine || !cleanSession) {
+    if (phase === 'hanging_up') {
       this.pendingBind = undefined;
       this.publish({
         attemptId: attemptId,
-        phase: this.current.phase === 'hanging_up' ? 'cancelled' : this.current.phase,
+        phase: 'cancelled',
         scopeKey: this.current.scopeKey,
         label: this.current.label,
         isMain: this.current.isMain,
@@ -601,6 +613,26 @@ export class StarterCallCoordinator {
         sessionId: '',
         busyLabel: '',
         errorCode: '',
+        startedAtMs: this.current.startedAtMs
+      });
+      return false;
+    }
+
+    const cleanMachine = machineId.trim();
+    const cleanSession = sessionId.trim();
+    if (!cleanMachine || !cleanSession) {
+      this.pendingBind = undefined;
+      this.publish({
+        attemptId: attemptId,
+        phase: 'failed',
+        scopeKey: this.current.scopeKey,
+        label: this.current.label,
+        isMain: this.current.isMain,
+        pageKey: this.current.pageKey,
+        machineId: '',
+        sessionId: '',
+        busyLabel: '',
+        errorCode: 'dialing_failed',
         startedAtMs: this.current.startedAtMs
       });
       return false;
@@ -705,11 +737,16 @@ export class StarterCallCoordinator {
   }
 
   markOpenFailed(attemptId: number, errorCode: string, gate: StartGateLock): void {
-    if (this.current.attemptId !== attemptId) return;
+    if (attemptId <= 0 || this.current.attemptId !== attemptId) return;
+    const phase = this.current.phase;
+    if (phase === 'idle' || phase === 'timed_out' || phase === 'failed' ||
+      phase === 'cancelled' || phase === 'refused_busy') {
+      return;
+    }
     this.clearAllTimers();
     this.pendingBind = undefined;
     this.releaseGate(gate);
-    if (this.current.phase === 'hanging_up') {
+    if (phase === 'hanging_up') {
       this.publish({
         attemptId: attemptId,
         phase: 'cancelled',
@@ -758,6 +795,9 @@ export class StarterCallCoordinator {
       this.hangUp();
       return;
     }
+    if (pageKey && this.current.pageKey && pageKey !== this.current.pageKey) {
+      return;
+    }
     if (this.leaveGraceHandle >= 0) return;
     const expectedAttempt = this.current.attemptId;
     this.leaveGraceHandle = this.timers.setTimer(() => {
@@ -783,8 +823,7 @@ export class StarterCallCoordinator {
   reset(gate?: StartGateLock): void {
     this.clearAllTimers();
     this.pendingBind = undefined;
-    if (gate) this.releaseGate(gate);
-    this.gateToken = 0;
+    this.releaseGate(gate);
     this.publish(emptyStarterSnapshot());
   }
 }

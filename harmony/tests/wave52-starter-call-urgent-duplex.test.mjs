@@ -301,6 +301,212 @@ test('StarterCallCoordinator manages opening, 20s still_opening, 120s limit, han
   assert.equal(d5.snapshot().errorCode, 'dialing_failed');
 });
 
+test('StarterCallCoordinator fences busy startDial, empty open targets, late settlements, reset gate release, and cross-page hides', () => {
+  // 1. Busy startDial while an attempt is active must not clobber state or leak the start gate
+  const f1 = makeFakeTimerHost();
+  const gate1 = new AssistantStartGate();
+  const d1 = new StarterCallCoordinator(f1.host);
+  const a1 = d1.startDial('hub1', 'Persona', true, 'starter:main', '', false, gate1);
+  assert.ok(a1 > 0);
+  assert.equal(d1.startDial('hub1', 'Persona', false, 'starter:side', 'Other Call', false, gate1), 0);
+  assert.equal(d1.startDial('hub1', 'Persona', false, 'starter:side', '', true, gate1), 0);
+  assert.equal(d1.snapshot().phase, 'opening');
+  assert.equal(d1.snapshot().attemptId, a1);
+  assert.equal(gate1.isLocked('hub1'), true);
+  assert.equal(d1.markConversationOpened(a1, 'mac-1', 'conv-1', gate1), true);
+  assert.equal(gate1.isLocked('hub1'), false);
+  // Busy startDial while binding must also leave the pending bind intact
+  assert.equal(d1.startDial('hub1', 'Persona', false, 'starter:side', '', true, gate1), 0);
+  assert.equal(d1.snapshot().phase, 'binding');
+  assert.ok(d1.takePendingBind('mac-1', 'conv-1'));
+  assert.equal(d1.snapshot().phase, 'live');
+  assert.equal(f1.pendingCount(), 0);
+
+  // 2. Empty machineId or sessionId during active open fails instead of wedging in opening/still_opening
+  const f2 = makeFakeTimerHost();
+  const gate2 = new AssistantStartGate();
+  const d2 = new StarterCallCoordinator(f2.host);
+  const a2 = d2.startDial('hub2', 'Persona', true, 'starter:main', '', false, gate2);
+  assert.equal(d2.markConversationOpened(a2, '   ', 'conv-2', gate2), false);
+  assert.equal(d2.snapshot().phase, 'failed');
+  assert.equal(d2.snapshot().errorCode, 'dialing_failed');
+  assert.equal(gate2.isLocked('hub2'), false);
+  assert.equal(d2.isHoldingComposer('hub2'), false);
+  assert.equal(f2.pendingCount(), 0);
+  // A follow-up dial must succeed immediately
+  const a2Next = d2.startDial('hub2', 'Persona', true, 'starter:main', '', false, gate2);
+  assert.ok(a2Next > a2);
+  d2.reset();
+  assert.equal(gate2.isLocked('hub2'), false);
+  assert.equal(f2.pendingCount(), 0);
+
+  // 3. Late markConversationOpened / markOpenFailed after timeout or binding/live must not corrupt state
+  const f3 = makeFakeTimerHost();
+  const gate3 = new AssistantStartGate();
+  const d3 = new StarterCallCoordinator(f3.host);
+  const a3 = d3.startDial('hub3', 'Persona', true, 'starter:main', '', false, gate3);
+  f3.advance(STARTER_CALL_OPEN_LIMIT_MS);
+  assert.equal(d3.snapshot().phase, 'timed_out');
+  assert.equal(d3.snapshot().errorCode, 'starter_open_timeout');
+  let lateNotifications = 0;
+  d3.setChangeListener(() => { lateNotifications++; });
+  assert.equal(d3.markConversationOpened(a3, 'mac-3', 'conv-late', gate3), false);
+  assert.equal(d3.snapshot().phase, 'timed_out');
+  assert.equal(d3.snapshot().errorCode, 'starter_open_timeout');
+  d3.markOpenFailed(a3, 'failed', gate3);
+  assert.equal(d3.snapshot().phase, 'timed_out');
+  assert.equal(d3.snapshot().errorCode, 'starter_open_timeout');
+  assert.equal(lateNotifications, 0);
+
+  // Duplicate markConversationOpened while binding or live must not wipe pendingBind or target ids
+  const f4 = makeFakeTimerHost();
+  const gate4 = new AssistantStartGate();
+  const d4 = new StarterCallCoordinator(f4.host);
+  const a4 = d4.startDial('hub4', 'Persona', false, 'starter:side', '', false, gate4);
+  assert.equal(d4.markConversationOpened(a4, 'mac-4', 'conv-4', gate4), true);
+  assert.equal(d4.markConversationOpened(a4, 'mac-4', 'conv-4', gate4), false);
+  assert.equal(d4.snapshot().phase, 'binding');
+  assert.equal(d4.snapshot().machineId, 'mac-4');
+  assert.equal(d4.snapshot().sessionId, 'conv-4');
+  const taken4 = d4.takePendingBind('mac-4', 'conv-4');
+  assert.ok(taken4);
+  assert.equal(d4.markConversationOpened(a4, 'mac-4', 'conv-4', gate4), false);
+  assert.equal(d4.snapshot().phase, 'live');
+  assert.equal(d4.snapshot().machineId, 'mac-4');
+  assert.equal(d4.snapshot().sessionId, 'conv-4');
+
+  // 4. Non-background hide for a different pageKey must not cancel the active starter dial
+  const f5 = makeFakeTimerHost();
+  const gate5 = new AssistantStartGate();
+  const d5 = new StarterCallCoordinator(f5.host);
+  const a5 = d5.startDial('hub5', 'Persona', true, 'starter:main', '', false, gate5);
+  d5.onStarterVisibilityChanged(false, 'starter:other', false);
+  f5.advance(STARTER_CALL_LEAVE_GRACE_MS * 2);
+  assert.equal(d5.snapshot().phase, 'opening');
+  assert.equal(d5.isWanted(a5), true);
+  // Backgrounding still cancels regardless of pageKey
+  d5.onStarterVisibilityChanged(false, 'starter:other', true);
+  assert.equal(d5.snapshot().phase, 'hanging_up');
+  d5.reset();
+  assert.equal(gate5.isLocked('hub5'), false);
+  assert.equal(f5.pendingCount(), 0);
+});
+
+test('StarterCallCoordinator bounded seeded state-machine model preserves gate, timer, and phase invariants', () => {
+  const activeGatePhases = new Set(['opening', 'still_opening', 'hanging_up']);
+  const terminalPhases = new Set(['idle', 'timed_out', 'failed', 'cancelled', 'refused_busy']);
+
+  for (let seed = 1; seed <= 40; seed++) {
+    let state = seed >>> 0;
+    const nextInt = (max) => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state % max;
+    };
+
+    const fake = makeFakeTimerHost();
+    const gates = [new AssistantStartGate(), new AssistantStartGate()];
+    const scopes = ['hubA', 'hubB'];
+    const pages = ['starter:main', 'starter:side'];
+    const dialer = new StarterCallCoordinator(fake.host);
+    const issuedAttempts = [];
+    let heldGateIdx = -1;
+    let heldScope = '';
+
+    for (let step = 0; step < 25; step++) {
+      const prev = dialer.snapshot();
+      const op = nextInt(10);
+      if (op === 0) {
+        const gIdx = nextInt(2);
+        const sc = scopes[nextInt(2)];
+        const pg = pages[nextInt(2)];
+        const busyVoice = nextInt(4) === 0 ? 'Other' : '';
+        const busyUrgent = nextInt(5) === 0;
+        const id = dialer.startDial(sc, 'Persona', pg === 'starter:main', pg, busyVoice, busyUrgent, gates[gIdx]);
+        if (id > 0) {
+          issuedAttempts.push({ id, gIdx, sc });
+          heldGateIdx = gIdx;
+          heldScope = sc;
+        } else if (activeGatePhases.has(prev.phase) || prev.phase === 'binding') {
+          assert.equal(dialer.snapshot().phase, prev.phase);
+          assert.equal(dialer.snapshot().attemptId, prev.attemptId);
+        }
+      } else if (op === 1) {
+        const target = issuedAttempts.length ? issuedAttempts[nextInt(issuedAttempts.length)] : { id: 999, gIdx: 0, sc: 'hubA' };
+        const mac = nextInt(5) === 0 ? '  ' : 'mac-1';
+        const ses = nextInt(5) === 0 ? '' : 'conv-' + target.id;
+        const opened = dialer.markConversationOpened(target.id, mac, ses, gates[target.gIdx]);
+        if (opened) {
+          assert.equal(dialer.snapshot().phase, 'binding');
+          assert.equal(dialer.snapshot().machineId, 'mac-1');
+          assert.equal(dialer.snapshot().sessionId, ses);
+        } else if (target.id === prev.attemptId && (prev.phase === 'opening' || prev.phase === 'still_opening')) {
+          assert.equal(dialer.snapshot().phase, 'failed');
+          assert.equal(dialer.snapshot().errorCode, 'dialing_failed');
+        } else if (target.id === prev.attemptId && terminalPhases.has(prev.phase)) {
+          assert.deepEqual(dialer.snapshot(), prev);
+        }
+      } else if (op === 2) {
+        const target = issuedAttempts.length ? issuedAttempts[nextInt(issuedAttempts.length)] : { id: 999, gIdx: 0, sc: 'hubA' };
+        dialer.markOpenFailed(target.id, 'net_err', gates[target.gIdx]);
+        if (target.id === prev.attemptId && terminalPhases.has(prev.phase)) {
+          assert.deepEqual(dialer.snapshot(), prev);
+        }
+      } else if (op === 3) {
+        const passGate = nextInt(2) === 0 ? gates[Math.max(0, heldGateIdx)] : undefined;
+        dialer.hangUp(passGate);
+      } else if (op === 4) {
+        const taken = dialer.takePendingBind('mac-1', prev.sessionId || 'conv-1');
+        if (taken) {
+          assert.equal(dialer.snapshot().phase, 'live');
+        }
+      } else if (op === 5) {
+        dialer.markLiveEnded(nextInt(2) === 0 ? prev.attemptId : undefined);
+      } else if (op === 6) {
+        const vis = nextInt(2) === 0;
+        const pg = nextInt(3) === 0 ? '' : pages[nextInt(2)];
+        const bg = !vis && nextInt(4) === 0;
+        dialer.onStarterVisibilityChanged(vis, pg, bg);
+      } else if (op === 7) {
+        const deltas = [500, STARTER_CALL_LEAVE_GRACE_MS, STARTER_CALL_STILL_OPENING_MS, STARTER_CALL_TAKE_MS, STARTER_CALL_OPEN_LIMIT_MS];
+        fake.advance(deltas[nextInt(deltas.length)]);
+      } else if (op === 8) {
+        dialer.reset(nextInt(2) === 0 ? undefined : gates[nextInt(2)]);
+      } else {
+        // Verify another typed start can acquire gate whenever coordinator does not hold it
+        if (!activeGatePhases.has(prev.phase)) {
+          for (const g of gates) {
+            for (const sc of scopes) {
+              assert.equal(g.isLocked(sc), false);
+            }
+          }
+        }
+      }
+
+      // Global invariants after every step
+      const cur = dialer.snapshot();
+      if (activeGatePhases.has(cur.phase)) {
+        assert.ok(heldGateIdx >= 0);
+        assert.equal(gates[heldGateIdx].isLocked(heldScope), true, `seed=${seed} step=${step} phase=${cur.phase}`);
+      } else {
+        for (const g of gates) {
+          for (const sc of scopes) {
+            assert.equal(g.isLocked(sc), false, `seed=${seed} step=${step} phase=${cur.phase} leaked gate`);
+          }
+        }
+      }
+      if (terminalPhases.has(cur.phase) || cur.phase === 'live' || cur.phase === 'hanging_up') {
+        assert.equal(fake.pendingCount(), 0, `seed=${seed} step=${step} phase=${cur.phase} leaked timers`);
+      }
+    }
+
+    dialer.reset();
+    for (const g of gates) {
+      for (const sc of scopes) assert.equal(g.isLocked(sc), false);
+    }
+    assert.equal(fake.pendingCount(), 0);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // 2. Realtime Duplex Outbound Calls, Fallback & 3-Tier Approvals (#33495)
 // ---------------------------------------------------------------------------
