@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/cliport"
@@ -485,13 +487,22 @@ func (h *Manager) connectorRoutes(api *http.ServeMux) {
 			writeErr(w, http.StatusNotFound, fmt.Errorf("no connector %q", id))
 			return
 		}
+		purgeID, replay, err := h.beginConnectorPurge(r.Context(), id, true, assistantwire.PurgeID(r.Header.Get("Idempotency-Key")))
+		if err != nil {
+			writeForgetErr(w, err)
+			return
+		}
+		if replay != nil {
+			writeJSON(w, replay)
+			return
+		}
 		finish, err := h.startConnectorCleanup(r.Context(), id, false)
 		if err != nil {
 			writeConnectorChangeErr(w, http.StatusInternalServerError, err)
 			return
 		}
 		defer finish()
-		res, err := h.forgetSource(r.Context(), id)
+		res, err := h.forgetSource(r.Context(), id, purgeID, r.Header.Get("Idempotency-Key") != "")
 		if err != nil {
 			h.logf("connector %s: delete: %v", id, err)
 			writeForgetErr(w, err)
@@ -513,13 +524,22 @@ func (h *Manager) connectorRoutes(api *http.ServeMux) {
 			writeErr(w, http.StatusNotFound, fmt.Errorf("no connector %q", id))
 			return
 		}
+		purgeID, replay, err := h.beginConnectorPurge(r.Context(), id, false, assistantwire.PurgeID(r.Header.Get("Idempotency-Key")))
+		if err != nil {
+			writeForgetErr(w, err)
+			return
+		}
+		if replay != nil {
+			writeJSON(w, replay)
+			return
+		}
 		finish, err := h.startConnectorCleanup(r.Context(), id, true)
 		if err != nil {
 			writeConnectorChangeErr(w, http.StatusConflict, err)
 			return
 		}
 		defer finish()
-		h.deleteConnectorArchive(w, r.Context(), id)
+		h.deleteConnectorArchive(w, r.Context(), id, purgeID, r.Header.Get("Idempotency-Key") != "")
 	})
 	h.imessageRoutes(api)
 }
@@ -564,8 +584,8 @@ func (h *Manager) startConnectorCleanup(ctx context.Context, id string, archiveO
 	return finish, nil
 }
 
-func (h *Manager) deleteConnectorArchive(w http.ResponseWriter, ctx context.Context, id string) {
-	out, err := h.forgetArchive(ctx, id)
+func (h *Manager) deleteConnectorArchive(w http.ResponseWriter, ctx context.Context, id string, purgeID assistantwire.PurgeID, totals bool) {
+	out, err := h.forgetCoordinated(ctx, id, false, purgeID, totals)
 	h.auditConnector(ctx, id, auditConnectorArchiveDeleted, forgotten(map[string]any{"chats": out.Chats, "people": out.People, "posts": out.Posts, "items": out.Items}, err))
 	if err != nil {
 		h.logf("connector %s: delete the archive: %v", id, err)
@@ -573,27 +593,25 @@ func (h *Manager) deleteConnectorArchive(w http.ResponseWriter, ctx context.Cont
 		return
 	}
 	h.logf("connector %s: deleted %d chat(s), %d person(s), %d post(s), %d item(s) from the knowledge base", id, out.Chats, out.People, out.Posts, out.Items)
-	writeJSON(w, sourceForgotten{KBForgotten: out})
+	writeJSON(w, out)
 }
 
 // sourceForgotten is what deleting a source's data removed (DELETE /api/v1/connectors/{id}/data,
 // DELETE /api/v1/imessage/data).
 type sourceForgotten struct {
 	assistantwire.KBForgotten
-	Inbox int `json:"inbox"`
+	Inbox      int                      `json:"inbox"`
+	PurgeID    assistantwire.PurgeID    `json:"purge_id,omitempty"`
+	PurgePhase assistantwire.PurgePhase `json:"purge_phase,omitempty"`
 }
 
 // forgetSource removes what the hub kept of a source (a connector's id): its knowledge-base content (and
 // its index rows, project associations and cursors), and has the manager remove the inbox's items. The caller
 // stops the source first. The inbox's items go whatever the knowledge base answers, and either part fails while the
 // assistant (the manager) is away: asked again, the deletion finishes what is left.
-func (h *Manager) forgetSource(ctx context.Context, source string) (sourceForgotten, error) {
-	var out sourceForgotten
-	var kerr, ierr error
-	out.KBForgotten, kerr = h.forgetArchive(ctx, source)
-	out.Inbox, ierr = h.forgetConnectorInbox(ctx, source)
+func (h *Manager) forgetSource(ctx context.Context, source string, purgeID assistantwire.PurgeID, totals bool) (sourceForgotten, error) {
+	out, err := h.forgetCoordinated(ctx, source, true, purgeID, totals)
 	h.avatars.Drop(source) // the pictures its rows and pages showed
-	err := errors.Join(kerr, ierr)
 	h.auditConnector(ctx, source, auditConnectorDataDeleted, forgotten(map[string]any{"chats": out.Chats, "people": out.People, "posts": out.Posts, "items": out.Items, "inbox": out.Inbox}, err))
 	return out, err
 }
@@ -761,6 +779,27 @@ func (h *Manager) connectorOn(cs connectorSettings, id string) bool {
 // as an input; the built-in/other regimes keep the base stored-generic value), so every restore path computes the
 // same E and a pre-bridge package with no bridge stays off without a caller-supplied hold flag.
 func (h *Manager) restoreSwitchesOf(c connector.Connector, cs connectorSettings) {
+	// Restoring an old snapshot must not restart a source whose newer
+	// tombstone has not been applied yet.
+	if st := memorypurge.StoreOf(h.store); st != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), botSettingsReadTimeout)
+		ledger, err := memorypurge.Load(ctx, st)
+		cancel()
+		if err != nil || memorypurge.SourceBlocked(ledger, c.ID(), false) {
+			cs.Archive = maps.Clone(cs.Archive)
+			if cs.Archive == nil {
+				cs.Archive = map[string]bool{}
+			}
+			cs.Archive[c.ID()] = false
+		}
+		if err != nil || memorypurge.SourceBlocked(ledger, c.ID(), true) {
+			cs.Switch = maps.Clone(cs.Switch)
+			if cs.Switch == nil {
+				cs.Switch = map[string]bool{}
+			}
+			cs.Switch[c.ID()] = false
+		}
+	}
 	if raw, ok := cs.Options[c.ID()]; ok {
 		if o, ok := connector.As[connector.Options](c); ok {
 			if err := o.SetOptions(raw); err != nil {

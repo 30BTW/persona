@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/kbtools/kbtoolstest"
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -19,49 +19,6 @@ import (
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// fakeMemoryReader is the extensions' manager as the memory source reads it: out for every read, counted. onRead, when set, is told the number of each read while it runs (outside f's lock).
-type fakeMemoryReader struct {
-	mu     sync.Mutex
-	gen    uint64
-	reads  int
-	out    []extmgr.MemorySourceRead
-	onRead func(n int)
-}
-
-func (f *fakeMemoryReader) MemorySourceReads(_ context.Context, b extmgr.MemoryReadBounds) []extmgr.MemorySourceRead {
-	f.mu.Lock()
-	f.reads++
-	n, out, onRead := f.reads, f.out, f.onRead
-	f.mu.Unlock()
-	if onRead != nil {
-		onRead(n)
-	}
-	if b.PageLimit != memoryExtensionPageLimit || b.MaxPages != memoryExtensionMaxPages || b.ReadTimeout != memoryExtensionReadTimeout || b.TotalMost != memoryExtensionTotalMost ||
-		b.CallTimeout != memoryExtensionCallTimeout || b.AnswerMost != memoryExtensionAnswerMost {
-		return []extmgr.MemorySourceRead{{Err: errors.New("unexpected bounds")}}
-	}
-	return out
-}
-
-func (f *fakeMemoryReader) MemorySourcesGeneration() uint64 {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.gen
-}
-
-// readsNow is how many reads f answered, once c's background read (if any) is done.
-func (f *fakeMemoryReader) readsNow(t *testing.T, c *memoryExtensionCache) int {
-	t.Helper()
-	waitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := c.cache().Wait(waitCtx); err != nil {
-		t.Fatal("the background read did not finish in 5s")
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.reads
-}
 
 func qaMemoryPage(entries ...wire.MemoryEntry) []wire.MemoryEntriesResult {
 	return []wire.MemoryEntriesResult{{Tagged: true, Entries: entries}}
@@ -105,51 +62,51 @@ func TestMemoryExtensionMerge(t *testing.T) {
 
 // The cache reads each generation, and again sooner after a failed read.
 func TestMemoryExtensionCache(t *testing.T) {
-	if memoryExtensionCallTimeout != 10*time.Second {
-		t.Fatalf("memoryExtensionCallTimeout = %s, want 10s", memoryExtensionCallTimeout)
+	if got := extmgr.DefaultMemoryReadBounds().CallTimeout; got != 10*time.Second {
+		t.Fatalf("extension call timeout = %s, want 10s", got)
 	}
 	ctx := context.Background()
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
-	r := &fakeMemoryReader{out: []extmgr.MemorySourceRead{{Extension: "qa-memory", Name: "QA Memory",
+	r := &kbtoolstest.PoolReader{Out: []extmgr.MemorySourceRead{{Extension: "qa-memory", Name: "QA Memory",
 		Pages: qaMemoryPage(wire.MemoryEntry{ID: "qa-a", Text: "qa: a", Status: "active", Standing: true})}}}
-	advance := func(d time.Duration) { r.mu.Lock(); now = now.Add(d); r.mu.Unlock() }
-	c := &memoryExtensionCache{r: r, now: func() time.Time { r.mu.Lock(); defer r.mu.Unlock(); return now }}
+	advance := func(d time.Duration) { r.Mu.Lock(); now = now.Add(d); r.Mu.Unlock() }
+	c := &memoryExtensionCache{r: r, now: func() time.Time { r.Mu.Lock(); defer r.Mu.Unlock(); return now }}
 	for range 3 {
 		if b, err := c.MemoryExtensionEntries(ctx, true); err != nil || len(b.Entries) != 1 || !b.Entries[0].IsStanding() {
 			t.Fatalf("%+v %v", b, err)
 		}
 	}
-	if n := r.readsNow(t, c); n != 1 {
+	if n := r.ReadsNow(t, c.cache()); n != 1 {
 		t.Fatalf("read %d times within a minute, want 1", n)
 	}
-	r.mu.Lock()
-	r.gen++
-	r.mu.Unlock()
+	r.Mu.Lock()
+	r.Gen++
+	r.Mu.Unlock()
 	_, _ = c.MemoryExtensionEntries(ctx, true)
-	if n := r.readsNow(t, c); n != 2 {
+	if n := r.ReadsNow(t, c.cache()); n != 2 {
 		t.Fatalf("an extension changed: read %d times, want 2", n)
 	}
 	// A minute later the kept batch is used at once and read again in the background.
-	advance(memoryExtensionFresh + time.Second)
+	advance(memrecall.CacheFresh + time.Second)
 	if b, err := c.MemoryExtensionEntries(ctx, true); err != nil || len(b.Entries) != 1 {
 		t.Fatalf("a stale batch is used while read again: %+v %v", b, err)
 	}
-	if n := r.readsNow(t, c); n != 3 {
+	if n := r.ReadsNow(t, c.cache()); n != 3 {
 		t.Fatalf("a minute later: read %d times, want 3", n)
 	}
-	r.mu.Lock()
-	r.out = []extmgr.MemorySourceRead{{Extension: "qa-memory", Err: errors.New("not_ready: loading")}}
-	r.gen++
-	r.mu.Unlock()
+	r.Mu.Lock()
+	r.Out = []extmgr.MemorySourceRead{{Extension: "qa-memory", Err: errors.New("not_ready: loading")}}
+	r.Gen++
+	r.Mu.Unlock()
 	if b, _ := c.MemoryExtensionEntries(ctx, true); len(b.Entries) != 0 {
 		t.Fatalf("a failed source gives nothing: %+v", b)
 	}
-	if n := r.readsNow(t, c); n != 4 {
+	if n := r.ReadsNow(t, c.cache()); n != 4 {
 		t.Fatalf("a failed read: read %d times, want 4", n)
 	}
-	advance(memoryExtensionRetry + time.Second)
+	advance(memrecall.CacheRetryBase + time.Second)
 	_, _ = c.MemoryExtensionEntries(ctx, true)
-	if n := r.readsNow(t, c); n != 5 {
+	if n := r.ReadsNow(t, c.cache()); n != 5 {
 		t.Fatalf("after a failure: read %d times, want 5", n)
 	}
 	// The extensions' manager is a source as soon as the service is given it; a fake that reads none is not.
@@ -167,33 +124,33 @@ func TestMemoryExtensionCache(t *testing.T) {
 // Standing never waits for a cold generation; a read ending on an older generation is followed within the same wait.
 func TestMemoryExtensionCacheNoWaitAndGeneration(t *testing.T) {
 	ctx := context.Background()
-	r := &fakeMemoryReader{out: []extmgr.MemorySourceRead{{Extension: "qa-memory", Name: "QA Memory",
+	r := &kbtoolstest.PoolReader{Out: []extmgr.MemorySourceRead{{Extension: "qa-memory", Name: "QA Memory",
 		Pages: qaMemoryPage(wire.MemoryEntry{ID: "qa-a", Text: "qa: a", Status: "active", Standing: true})}}}
 	c := &memoryExtensionCache{r: r}
 	if b := c.CachedMemoryExtensionEntries(ctx); len(b.Entries) != 0 {
 		t.Fatalf("no batch yet: %+v", b)
 	}
-	if n := r.readsNow(t, c); n != 1 {
+	if n := r.ReadsNow(t, c.cache()); n != 1 {
 		t.Fatalf("the standing context started %d reads, want 1", n)
 	}
 	if b := c.CachedMemoryExtensionEntries(ctx); len(b.Entries) != 1 {
 		t.Fatalf("the next message: %+v", b)
 	}
 	// An extension changes while the next read runs: that read is of the older generation, so a second is made.
-	r.mu.Lock()
-	r.gen++
-	r.onRead = func(n int) {
+	r.Mu.Lock()
+	r.Gen++
+	r.OnRead = func(n int) {
 		if n == 2 {
-			r.mu.Lock()
-			r.gen++
-			r.mu.Unlock()
+			r.Mu.Lock()
+			r.Gen++
+			r.Mu.Unlock()
 		}
 	}
-	r.mu.Unlock()
+	r.Mu.Unlock()
 	if b, err := c.MemoryExtensionEntries(ctx, true); err != nil || len(b.Entries) != 1 {
 		t.Fatalf("after a change during the read: %+v %v", b, err)
 	}
-	if n := r.readsNow(t, c); n != 3 {
+	if n := r.ReadsNow(t, c.cache()); n != 3 {
 		t.Fatalf("read %d times, want 3 (the one of the older generation, then the current)", n)
 	}
 }
@@ -356,7 +313,7 @@ func TestStandingMemorySection(t *testing.T) {
 	if got := s.withStandingMemory(ctx, "qa-machine", "qa-main", "- 现在：qa"); got != "- 现在：qa" {
 		t.Errorf("no entries = %q", got)
 	}
-	s.memoryExtension = &memoryExtensionCache{r: &fakeMemoryReader{out: []extmgr.MemorySourceRead{{Extension: "qa-memory", Err: errors.New("no answer in 5s")}}}}
+	s.memoryExtension = &memoryExtensionCache{r: &kbtoolstest.PoolReader{Out: []extmgr.MemorySourceRead{{Extension: "qa-memory", Err: errors.New("no answer in 5s")}}}}
 	if got := s.standingMemorySection(ctx, "qa-machine", "qa-main"); got != "" {
 		t.Errorf("a failed source = %q", got)
 	}
@@ -460,7 +417,7 @@ func TestDecisionsQueryMemoryBeyondFirstThousand(t *testing.T) {
 		}
 		pages = append(pages, page)
 	}
-	s.memoryExtension = &memoryExtensionCache{r: &fakeMemoryReader{out: []extmgr.MemorySourceRead{{Pages: pages}}}}
+	s.memoryExtension = &memoryExtensionCache{r: &kbtoolstest.PoolReader{Out: []extmgr.MemorySourceRead{{Pages: pages}}}}
 	raw, err := s.toolEntries(t.Context(), "qa-machine", "qa-main", "decisions_query", json.RawMessage(`{"tag":"qa-late-project"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -529,15 +486,7 @@ func TestContextTurnDedupAndLeaderFallback(t *testing.T) {
 	s.directions.mu.Lock()
 	s.directions.loaded, s.directions.m = true, map[string]*direction{"qa-lead": {Project: "proj-alpha"}}
 	s.directions.mu.Unlock()
-	portrait := "portrait:dim:guardrails:01234567"
-	page := wire.MemoryEntriesResult{Tagged: true, Entries: []wire.MemoryEntry{
-		{ID: portrait, Text: "preferred style", Subjects: []string{"track:portrait"}, Rank: 620, Status: "active"},
-		{ID: "qa-stand", Text: "deploy standing baseline rule", Standing: true, Rank: 950, Status: "active"},
-		{ID: "qa-ent", Text: "deploy proj-alpha bare note", Subjects: []string{"proj-alpha"}, Rank: 850, Status: "active"},
-		{ID: "qa-alpha-pref", Text: "deploy proj-alpha scoped rule", Subjects: []string{"scope:project:proj-alpha"}, Rank: 800, Status: "active"},
-		{ID: "qa-beta", Text: "deploy proj-beta scoped rule", Subjects: []string{"scope:project:proj-beta"}, Rank: 900, Status: "active"},
-		{ID: "qa-global", Text: "deploy global checklist", Subjects: []string{"scope:global"}, Rank: 700, Status: "active"},
-	}}
+	page, portrait := kbtoolstest.DirectionPage()
 	s.memoryExtension = &memExtensionSource{batch: memoryExtensionTestBatch([]wire.MemoryEntriesResult{page})}
 	queryIDs := func(session, args string) []string {
 		t.Helper()
@@ -565,7 +514,7 @@ func TestContextTurnDedupAndLeaderFallback(t *testing.T) {
 	if got := queryIDs("qa-main", `{"tag":"deploy"}`); !slices.Contains(got, "qa-beta") {
 		t.Fatalf("main recall unexpectedly excluded qa-beta: %v", got)
 	}
-	// Main Context() starts turn 1, seeds standing but no legacy entity; Ack and RecoveryOnly keep turnGen unchanged.
+	// Main Context seeds only standing memory. Ack and RecoveryOnly preserve the turn generation.
 	s.Context(ctx, ContextParams{MachineID: "qa-machine", SessionID: "qa-main", Query: "check proj-alpha"})
 	s.Context(ctx, ContextParams{MachineID: "qa-machine", SessionID: "qa-main", Ack: []assistantwire.ViewErrorReceipt{{ItemID: "v1"}}})
 	s.Context(ctx, ContextParams{MachineID: "qa-machine", SessionID: "qa-main", RecoveryOnly: true, RecoveryID: "r1"})
@@ -593,9 +542,7 @@ func TestContextTurnDedupAndLeaderFallback(t *testing.T) {
 	}
 }
 
-// A leader's rulebooks (the rulebooks component's LeaderSection) key the turn's dedup as the memory sections check it
-// (normalizeMemoryLine), read the personal rules only on the owner's computer (ownersPersonal) and take the project of
-// the leader's direction while it is open. Outside a turn's dedup (leaderRulebooksSection) it is the same text.
+// Rulebooks key the turn's dedup as the memory sections check it (normalizeMemoryLine). A leader reads its own, the personal rules only on the owner's computer (ownersPersonal) and the project's while its direction is open. The direct main conversation starts with the general ones, from the ledger alone (no extension answers here) and after a clear too; a side chat, another computer and the standard profile do not.
 func TestLeaderRulebooksKeyTheTurnAsTheMemorySections(t *testing.T) {
 	ctx := context.Background()
 	s, f, st, _ := memoryAssembleService(t)
@@ -603,19 +550,18 @@ func TestLeaderRulebooksKeyTheTurnAsTheMemorySections(t *testing.T) {
 	if _, err := s.makeDirection(ctx, "qa-lead", "", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	leader := assistantwire.RulebookAudience{Roles: []string{"leader"}, InjectSnapshot: true}
+	leader, mainOnly := assistantwire.RulebookAudience{Roles: []string{"leader"}, InjectSnapshot: true}, assistantwire.RulebookAudience{Roles: []string{"main"}, InjectSnapshot: true}
 	alphaOnly := assistantwire.RulebookAudience{Roles: []string{"leader"}, Project: "proj-alpha", InjectSnapshot: true}
 	setSettings(t, s, func(v *Settings) {
-		v.Rulebooks = []assistantwire.RulebookConfig{{Slug: "lead", Title: "Lead", Audience: leader}, {Slug: "alpha", Title: "Alpha", Audience: alphaOnly}}
+		v.Main, v.Rulebooks = "qa-main", []assistantwire.RulebookConfig{{Slug: "lead", Title: "Lead", Audience: leader}, {Slug: "alpha", Title: "Alpha", Audience: alphaOnly}, {Slug: "general", Title: "General", Audience: mainOnly}}
 	})
 	rule := func(id, book, text string) proto.AssistantEntry {
 		return proto.AssistantEntry{ID: proto.AssistantEntryID(id), Type: "rule", Status: "active", Text: text, Rule: &proto.AssistantEntryRule{Rulebook: book, Key: id}}
 	}
-	review, own, alpha := rule("qa-review", "lead", "Check  the REVIEW\n date."), rule("qa-own", "lead", "An  OWN rule."), rule("qa-alpha", "alpha", "An ALPHA  rule.")
+	review, own, alpha, general := rule("qa-review", "lead", "Check  the REVIEW\n date."), rule("qa-own", "lead", "An  OWN rule."), rule("qa-alpha", "alpha", "An ALPHA  rule."), rule("qa-general", "general", "qa: a general rule.")
 	review.Rule.CompactText, own.Scope.Personal = "**Review**  FIRST", true
-	entries := []proto.AssistantEntry{review, own, alpha}
+	entries, ended := []proto.AssistantEntry{review, own, alpha, general}, time.Now()
 	s.setStore(func() Store { return &entriesMemStore{infoCategoryMemStore: st, entries: entries} })
-	ended := time.Now()
 	for _, c := range []struct {
 		machine        string
 		endedAt        *time.Time
@@ -626,19 +572,20 @@ func TestLeaderRulebooksKeyTheTurnAsTheMemorySections(t *testing.T) {
 		s.directions.mu.Unlock()
 		dedup := memrecall.NewTurnDedup()
 		text := s.rulebooks().LeaderSection(ctx, c.machine, "qa-lead", dedup, s.ownersPersonal, normalizeMemoryLine)
-		if plain := s.rulebooks().LeaderSection(ctx, c.machine, "qa-lead", nil, s.ownersPersonal, normalizeMemoryLine); plain != text {
-			t.Errorf("%s, direction ended %v: the section without a turn's dedup is\n%s\nwant\n%s", c.machine, c.endedAt != nil, plain, text)
-		}
-		for key, want := range map[[2]string]bool{
-			{"qa-review", ""}: true, {"", normalizeMemoryLine(review.Text)}: true, {"", normalizeMemoryLine(review.Rule.CompactText)}: true,
-			{"qa-own", ""}: c.personal, {"", normalizeMemoryLine(own.Text)}: c.personal,
-			{"qa-alpha", ""}: c.proj, {"", normalizeMemoryLine(alpha.Text)}: c.proj,
-		} {
+		for key, want := range map[[2]string]bool{{"qa-review", ""}: true, {"", normalizeMemoryLine(review.Text)}: true, {"", normalizeMemoryLine(review.Rule.CompactText)}: true,
+			{"qa-own", ""}: c.personal, {"", normalizeMemoryLine(own.Text)}: c.personal, {"qa-alpha", ""}: c.proj, {"", normalizeMemoryLine(alpha.Text)}: c.proj} {
 			if dedup.Has(key[0], key[1]) != want {
 				t.Errorf("%s, direction ended %v: dedup has %q is %v, want %v:\n%s", c.machine, c.endedAt != nil, key, !want, want, text)
 			}
 		}
 	}
+	kbtoolstest.CheckMainRuleProfiles(t, general.Text, func(primary, direct bool, machine, session string, cleared bool) string {
+		s.setMemorySources(&kbtoolstest.SceneReader{Configured: primary})
+		setSettings(t, s, func(v *Settings) {
+			v.OrchestrationPolicy = map[bool]string{true: orchestrationAutonomous, false: orchestrationGuided}[direct]
+		})
+		return s.Context(context.WithValue(ctx, directionClearFirstTurnKey{}, cleared), ContextParams{MachineID: machine, SessionID: session}).Text
+	})
 }
 
 // Project recall excludes other scope:project tags, boosts matching ones and leaves global entries unchanged.
@@ -803,63 +750,37 @@ func TestDecisionsQuerySensitivePortraits(t *testing.T) {
 	}
 }
 
-type sceneMemoryReader struct {
-	fakeMemoryReader
-	asked []wire.MemoryEntriesParams
-	scene []extmgr.MemorySourceRead
-}
-
-func (r *sceneMemoryReader) MemorySceneReads(_ context.Context, _ extmgr.MemoryReadBounds, p wire.MemoryEntriesParams) []extmgr.MemorySourceRead {
-	r.asked = append(r.asked, p)
-	if r.scene != nil {
-		return r.scene
-	}
-	no := false
-	return []extmgr.MemorySourceRead{{Extension: "qa", SceneMatched: true, Pages: qaMemoryPage(
-		wire.MemoryEntry{ID: "answer", Layer: "stance", Domain: "work", Text: "verify assumptions", Topic: "milestone", Status: "active", SpeakerVerified: &no},
-		wire.MemoryEntry{ID: "unrelated", Layer: "fact", Domain: "health", Text: "private example", Topic: "milestone", Status: "active"},
-		wire.MemoryEntry{ID: "elsewhere", Layer: "stance", Domain: "work", Text: "outside project", Topic: "milestone", Status: "active", Where: &wire.MemoryWhere{Mode: "limited", Places: []wire.MemoryPlaceRef{{Kind: "project", ID: "other"}}}},
-	)}}
-}
-
 func TestMemorySceneProviderAndTool(t *testing.T) {
 	s, _, st, _ := memoryAssembleService(t)
 	s.setStore(func() Store { return &entriesMemStore{infoCategoryMemStore: st} })
-	r := &sceneMemoryReader{}
+	r := &kbtoolstest.SceneReader{Scene: []extmgr.MemorySourceRead{{Extension: "qa", SceneMatched: true, Pages: qaMemoryPage(
+		wire.MemoryEntry{ID: "answer", Layer: "stance", Domain: "work", Text: "verify assumptions", Topic: "milestone", Status: "active", SpeakerVerified: proto.Bool(false)},
+		wire.MemoryEntry{ID: "unrelated", Layer: "fact", Domain: "health", Text: "private example", Topic: "milestone", Status: "active"},
+		wire.MemoryEntry{ID: "elsewhere", Layer: "stance", Domain: "work", Text: "outside project", Topic: "milestone", Status: "active", Where: &wire.MemoryWhere{Mode: "limited", Places: []wire.MemoryPlaceRef{{Kind: "project", ID: "other"}}}},
+	)}}}
 	s.setMemorySources(r)
 	p := ContextParams{MachineID: "qa-machine", SessionID: "qa-plain-1", Query: "checkpoint"}
 	text := s.Context(t.Context(), p).Text
 	if !strings.Contains(text, "verify assumptions") || strings.Contains(text, "private example") || strings.Contains(text, "outside project") {
 		t.Fatal(text)
 	}
-	if len(r.asked) != 1 || r.asked[0].Space != "qa-plain" || r.asked[0].Domain != "work" || r.asked[0].Query != "checkpoint" || !slices.Contains(r.asked[0].Layers, "stance") {
-		t.Fatal(r.asked)
-	}
 	// Start a new turn without the topic. A tool can now retrieve the same item.
-	p.Query = ""
-	s.Context(t.Context(), p)
+	s.Context(t.Context(), ContextParams{MachineID: p.MachineID, SessionID: p.SessionID})
 	got, err := s.toolEntries(t.Context(), p.MachineID, p.SessionID, "decisions_query", json.RawMessage(`{"domain":"work","layers":["stance"],"project":"demo","tag":"checkpoint"}`))
 	if err != nil || !strings.Contains(got, "verify assumptions") || strings.Contains(got, "outside project") || strings.Contains(got, "private example") {
 		t.Fatal(err, got)
 	}
-	if len(r.asked) != 2 || !slices.Equal(r.asked[1].Projects, []string{"demo"}) || !slices.Equal(r.asked[1].Layers, []string{"stance"}) {
-		t.Fatal(r.asked)
+	task := PlanTask{Title: entryQAMain.Text, Origin: "qa-main", OwnerStarted: true}
+	s.handOffMemory(t.Context(), task, p.MachineID)
+	r.Configured = true
+	if local := s.handOffMemory(t.Context(), task, p.MachineID); !slices.Contains(entryIDList(local.Entries), string(entryQAMain.ID)) || len(r.Asked) != 2 {
+		t.Fatalf("handoff: %+v, reads: %v", local.Entries, r.Asked)
 	}
-}
-
-func TestMemoryScenePreservesPoolMetadata(t *testing.T) {
-	s, src := memoryExtensionService(t, false)
-	pool, sc := src.batch, (memoryapp.Scene{}).WithCallerScene(wire.MemoryCallerSceneOwnerMain)
-	pool.Names, pool.StandingBytes, pool.Drops = []string{"pool"}, 4096, map[string]int{"old": 2}
-	r := &sceneMemoryReader{scene: []extmgr.MemorySourceRead{{Err: context.DeadlineExceeded}}}
-	s.setMemorySources(r)
-	read := func() memoryExtensionBatch { return s.sceneBatch(t.Context(), sc, true, pool) }
-	if b := read(); b.Tagged || b.StandingBytes != 4096 || !slices.Equal(b.Names, pool.Names) || b.Drops["old"] != 2 || len(b.Entries) != len(pool.Entries) {
-		t.Fatal(b)
-	}
-	r.scene = append(r.scene, extmgr.MemorySourceRead{Name: "new", Extension: "sample", Pages: qaMemoryPage(wire.MemoryEntry{ID: "added", Text: "sample", Status: "active"}), Drops: map[string]int{"where": 1}})
-	if b := read(); b.Tagged || b.StandingBytes != 4096 || !slices.Equal(b.Names, []string{"new", "pool"}) || b.Drops["old"] != 2 || b.Drops["sample/where"] != 1 || len(pool.Drops) != 1 {
-		t.Fatal(b)
+	if !strings.Contains(s.Context(t.Context(), p).Text, "verify assumptions") || len(r.Asked) != 3 || r.Budget <= 350*time.Millisecond || r.Budget > 1500*time.Millisecond ||
+		r.Asked[0].Space != "qa-plain" || r.Asked[0].Domain != "work" || r.Asked[0].Query != "checkpoint" || !slices.Contains(r.Asked[0].Layers, "stance") ||
+		!slices.Equal(r.Asked[1].Projects, []string{"demo"}) || !slices.Equal(r.Asked[1].Layers, []string{"stance"}) ||
+		r.Asked[2].Space != "qa-plain" || r.Asked[2].Query != "checkpoint" {
+		t.Fatalf("unexpected scene reads for legacy and scoped recall: %+v", r.Asked)
 	}
 }
 
@@ -879,4 +800,56 @@ func TestMemoryStandingOutwardSkipsSource(t *testing.T) {
 	if got := s.standingMemorySection(withOutwardReader(t.Context()), "qa-machine", "qa-main"); got != "" || len(src.asked) != 0 {
 		t.Fatal(got, src.asked)
 	}
+}
+
+func TestLongContextOffAndSharedDeadline(t *testing.T) {
+	s, _, st, _ := memoryAssembleService(t)
+	s.memoryEntries = &memEntrySource{}
+	setSettings(t, s, func(v *Settings) { v.Main = "qa-main" })
+	spaceSupervised(s, "qa-space", "qa-lead")
+	ctx := t.Context()
+	if !s.supervisionRoleOf(ctx, "qa-lead").IsLeader() {
+		t.Fatal("the lead has no active seat")
+	}
+	tools := func() string {
+		return string(standingJSON(t, s.sessionMCPTools(ctx, "qa-machine", "worker", false, false)))
+	}
+	before, puts, r := tools(), st.Puts(), &kbtoolstest.TurnReader{}
+	s.ext = r
+	s.setMemorySources(r)
+	turn := func(id string, direct bool) string {
+		var injected []proto.TurnMemoryInjection
+		text := s.longContext(ctx, ContextParams{MachineID: "qa-machine", SessionID: id, Query: "deliver"}, "fixed snapshot", memrecall.NewTurnDedup(), direct, true, &injected)
+		if !r.Configured && len(injected) != 0 {
+			t.Fatal("disabled writer reported injections")
+		}
+		return text
+	}
+	if turn("qa-main", true) != "fixed snapshot" || turn("qa-main", false) != "fixed snapshot" || turn("qa-lead", false) != "fixed snapshot" {
+		t.Fatal("disabled context changed")
+	}
+	task := PlanTask{Origin: "qa-main", Title: "deliver"}
+	if got := s.handOffMemory(ctx, task, "qa-machine").dispatch.Slot(); got != "" {
+		t.Fatal(got)
+	}
+	if tools() != before || st.Puts() != puts {
+		t.Fatal("disabled engine changed tool discovery or wrote settings")
+	}
+	r.Configured = true
+	s.handOffMemory(ctx, task, "other-machine")
+	if len(r.Asked)+r.Primary != 0 {
+		t.Fatal("disabled or unauthorized engine called")
+	}
+	kbtoolstest.AssertTurnDeadline(t, r, func() string { return turn("qa-main", false) })
+}
+
+func TestLeaderDynamicTurn(t *testing.T) {
+	s, _ := notesEnv(t)
+	s.noteConversationSpaces(t.Context(), []db.ConversationSpace{{MachineID: "server", SessionID: "conv_lead"}})
+	r := &kbtoolstest.TurnReader{}
+	s.ext = r
+	s.setMemorySources(r)
+	kbtoolstest.AssertLeaderTurn(t, r, kbEng(t, s), func(q string) string {
+		return s.longContext(t.Context(), ContextParams{MachineID: "server", SessionID: "conv_lead", Query: q}, "", memrecall.NewTurnDedup(), true, true)
+	})
 }

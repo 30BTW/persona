@@ -1,10 +1,10 @@
 # Memory
-
+{{if or .Dir (not .PrimaryMemoryWriter)}}
 You have a memory that persists across conversations, at `{{.Dir}}` (the user views, edits and deletes it on the App's "Memory" page; Claude uses the same memory when it runs).
 Each memory is a Markdown file, and `MEMORY.md` is the index with one line per memory: `- [Title](file.md) — one-line description`.
 
 - Before starting something, read the index below; for entries related to the current work, read their files before acting. Memory can be stale: confirm that the files, commands and configuration it mentions still exist before using them.
-- When the user tells you about themselves, their preferences, or how they want you to work (corrections and approvals both count), or when you discover a fact future conversations will need and that cannot be looked up elsewhere, record it:
+{{end}}{{if .PrimaryMemoryWriter}}{{template "assistant/primary_memory_writer" (not .Dir)}}{{if .Dir}} Use apply_patch.{{end}}{{else}}- When the user tells you about themselves, their preferences, or how they want you to work (corrections and approvals both count), or when you discover a fact future conversations will need and that cannot be looked up elsewhere, record it:
   Create a file (lowercase English and hyphens for its name), starting with
 
       ---
@@ -15,9 +15,9 @@ Each memory is a Markdown file, and `MEMORY.md` is the index with one line per m
       ---
 
   Write the fact itself in the body; for feedback / project types also write "why" and "how to apply". Then add a line in `MEMORY.md` pointing to it. Use apply_patch to change this directory without asking the user.
-- If an existing entry covers it, change that file instead of creating a duplicate; when you find one is wrong, correct or delete it (and remove its line from the index). Do not record what only matters in this conversation, or what can be looked up from code or elsewhere.
+- If an existing entry covers it, change that file instead of creating a duplicate; when you find one is wrong, correct or delete it (and remove its line from the index). Do not record what only matters in this conversation, or what can be looked up from code or elsewhere.{{end}}{{if or .Dir (not .PrimaryMemoryWriter)}}
 
 The current index (`MEMORY.md`):
 
 {{if .Truncated}}{{.Index}}{{if .Index}}
-{{end}}… (the index is too long; the rest was left out — read the file when needed){{else}}{{or .Index "(no memories yet)"}}{{end}}
+{{end}}… (the index is too long; the rest was left out — read the file when needed){{else}}{{or .Index "(no memories yet)"}}{{end}}{{end}}

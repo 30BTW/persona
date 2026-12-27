@@ -1,0 +1,9 @@
+{
+  "capsule_one": "Referenced {count} memory",
+  "capsule_other": "Referenced {count} memories",
+  "region_label": "Referenced memories for this turn",
+  "source_local_kb": "Local KB",
+  "source_hindsight": "Hindsight",
+  "source_project_shared": "Project shared",
+  "source_memory": "Memory"
+}

@@ -13528,10 +13528,12 @@ type MemoryEntry struct {
 	Rank int `json:"rank,omitempty"`
 	// The names whose mention brings the entry in (a person, a project, a place): what a task's or a message's words are
 	// matched with, besides its text.
-	Subjects  []string `json:"subjects,omitempty"`
-	Layer     string   `json:"layer,omitempty"`
-	Domain    string   `json:"domain,omitempty"`
-	SourceRef string   `json:"source_ref,omitempty"`
+	Subjects    []string `json:"subjects,omitempty"`
+	Layer       string   `json:"layer,omitempty"`
+	Domain      string   `json:"domain,omitempty"`
+	SourceRef   string   `json:"source_ref,omitempty"`
+	SourceRefs  []string `json:"source_refs,omitempty"`
+	Observation bool     `json:"observation,omitempty"`
 	// RFC 3339 timestamp.
 	UpdatedAt       string `json:"updated_at,omitempty"`
 	SpeakerVerified *bool  `json:"speaker_verified,omitempty"`

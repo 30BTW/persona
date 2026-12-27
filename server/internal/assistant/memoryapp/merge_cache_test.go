@@ -17,9 +17,9 @@ func TestMemoryExtensionCachePartialRefresh(t *testing.T) {
 		if text != "" {
 			page.Entries = []wire.MemoryEntry{{ID: id, Text: text, Status: "active", Standing: true}}
 		}
-		return ReadSource(id, id, []wire.MemoryEntriesResult{page}, nil, false, false)
+		return ReadSource(id, "", "", id, []wire.MemoryEntriesResult{page}, nil, false, false)
 	}
-	broken := ReadSource("qa-b", "qa-b", nil, nil, false, true)
+	broken := ReadSource("qa-b", "", "", "qa-b", nil, nil, false, true)
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	reads := []SourceRead{source("qa-a", "old"), source("qa-b", "other")}
 	cache := memrecall.NewBatchCache(func(context.Context) (Merged, memrecall.ReadOutcome) {

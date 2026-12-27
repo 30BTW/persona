@@ -701,6 +701,28 @@ func (s *Store) SearchIndexPurge() {
 	cache.bytes = 0
 }
 
+// DiscardSearchIndex removes the rebuildable FTS cache after a durable
+// purge. Its old segments can contain terms from removed artifacts.
+func (s *Store) DiscardSearchIndex() error {
+	if s.ReadOnly() {
+		return ErrReadOnly
+	}
+	ix := &s.search
+	ix.update.Lock()
+	defer ix.update.Unlock()
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	if err := os.RemoveAll(s.searchDir()); err != nil {
+		return err
+	}
+	ix.state.Store(nil)
+	ix.content = nil
+	ix.ready.Store(false)
+	ix.broken.Store(false)
+	ix.purge.Store(true)
+	return nil
+}
+
 // writeIndexFile replaces path with data through a temporary file, synced before it is renamed. A segment is synced
 // before the manifest that names it is written (segWriter.finish), so the manifest's bytes and those of every
 // segment it names are written out before it takes the manifest's place. The directory itself is not synced: after

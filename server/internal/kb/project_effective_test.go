@@ -238,3 +238,33 @@ func TestEffectiveProjectSummaryLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectRefreshPublishesLatestRevision(t *testing.T) {
+	e := testEngine(t, knowledgeReplyModel{call: func(string, string) {}, reply: `{"summary":"Orchard irrigation approved."}`})
+	e.Store.RecordSourceEvents = func() bool { return true }
+	dirtyProject(t, e, "orchard")
+	if e.RefreshProjects(t.Context(), 1) != 1 {
+		t.Fatal("not refreshed")
+	}
+	events, err := e.Store.SourceEventReceipts(0, 8)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("missing committed model revision: %d %v", len(events), err)
+	}
+	first := events[0].SourceRefs[0]
+	for _, text := range []string{"Revised plan.", "Final plan."} {
+		if _, err := e.ApplyUserWithRetain(KindProject, "orchard", UserUpdate{Update: Update{Summary: text}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events, err = e.Store.SourceEventReceipts(0, 8)
+	if err != nil || len(events) != 3 {
+		t.Fatal("missing new revisions", err)
+	}
+	if _, state, err := e.Store.ReadSummaryRef(first); err != nil || state != "superseded" {
+		t.Fatal(state, err)
+	}
+	mat, state, err := e.Store.ReadSummaryRef(events[2].SourceRefs[0])
+	if err != nil || state != "available" || mat.Content != "Final plan.\n" {
+		t.Fatal(state, err)
+	}
+}

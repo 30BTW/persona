@@ -5,6 +5,20 @@ This doc explains how Lark and email data become a knowledge base with **files a
 (Direction decided 2026-10-30: all data ultimately settles in `.persona`; files first, database for indexing; text retained 365 days, attachments 30 days.)
 Since 2026-11-04 the knowledge base belongs to the manager (the assistant process `personad assistant`); since 2026-11-05 sources (connectors) also belong to the manager and feed the knowledge base in the same process (`server/internal/extmgr`, `docs/extensions/extensions.md` ("Who owns what")); see below.
 
+## Where to keep memories
+
+Keep lasting behavior rules, preferences and frequent constraints in the small local `MEMORY.md` startup index.
+Reading it needs no provider round trip. Store facts, project decisions, troubleshooting and history in the
+knowledge base for on-demand recall through the primary memory engine (for example, Hindsight).
+
+With worker sharing authorized, non-sensitive project summaries, log entries and accepted decisions are
+`shared` only with workers bound to that project. Approved global engineering rules published for workers
+are `shared` without a project. For a new main-session `memory_remember` write, automatic global
+sharing requires the exact text of a permanent, active, owner-authored system rule in a general main
+rulebook, without personal, machine or project scope. Explicit private visibility wins. Existing private
+revisions are never promoted by retrying them. Private conversations, mail, personal notes and sensitive material remain
+`private` or excluded. Marking a project sensitive blocks worker reads, including previously shared records.
+
 ## Who owns what
 
 As part of moving hub business logic into managers (`docs/assistant/assistant.md` ("Boundary with hub")), the entire knowledge base moved into the manager (currently there is just one, the assistant):
@@ -172,11 +186,53 @@ agent_notes:
 
 The first message for an eligible `task_plan` or `agent_start` dispatch includes one block. It carries `always` notes first, then notes matching the final workspace's Git origin (a repository path such as `example/widget` or one prefixed with its host) or directory (including ancestor directories), and then notes named by project or topic slug in the optional `agent_notes` list on the start or plan item, together with the project note of the knowledge-base project the task's to-do is filed under (`project` on the plan item, or the to-do named by `agent_start`'s `todo_id`). Within each group notes follow path order. The dispatcher can name a note without frontmatter. The full notes share a budget of 8192 bytes (8 KiB) by default, including their headings and separators. Use `assistant.agent_notes_dispatch_bytes` in `persona_settings` to read or change the budget with owner confirmation. It accepts whole numbers from 1024 to 32768 bytes inclusive. The corresponding integer field in `GET` and `PUT /api/v1/assistant` is `agent_notes_dispatch_bytes`. Other notes appear in an index by path and title, using the slug if the note has no opening title. Whole notes that exceed the remaining budget appear in the index and count toward the omission notice. Every new dispatch reads the latest published files. When the index is not empty the block also says how to call `kb_agent_read` if the Agent's tool list does not show it: under tool folding it is reached through `persona_tools_search` and `persona_tool_call` (`persona_call` where only that is offered).
 
-`assistant.agent_background_search` adds matching project and topic `summary.md` files to search. Turn it on only for Agents that should see generated summaries, which may contain details drawn from private sources. Search opens only project and topic summaries up to 16 KiB and never opens chat archives, people, mail, recordings, timelines, or source records. Each `kind: "background"` result includes its text, file modification time and a reminder that it can be outdated and ranks below the owner's rules. The read tool continues to read only published `agent-notes.md` files.
+`assistant.agent_background_search` adds matching excerpts from project and topic `summary.md` files to search. Missing, unreadable or sensitive entity metadata excludes a summary. Excerpts include up to 1 KiB each and share an 8 KiB budget per search. Turn it on only for Agents that should see generated summaries, which may contain details drawn from private sources. Search opens only project and topic summaries up to 16 KiB and never opens chat archives, people, mail, recordings, timelines, or source records. Each `kind: "background"` result includes its text, file modification time and a reminder that it can be outdated and ranks below the owner's rules. The read tool continues to read only published `agent-notes.md` files.
 
-Both switches default to false and can also be changed with the corresponding unprefixed boolean fields in `PUT /api/v1/assistant`. With either switch enabled, eligible search responses also include `results` with `kind: "rule"` for published notes. The original `paths` array continues to contain paths that can be passed to the read tool. With both switches off, the response retains its original shape and dispatch adds no notes block.
+`assistant.agent_memory_search` lets an Agent on the assistant computer query the primary memory engine through `kb_agent_search`. Review all worker-shared material before enabling it. Any eligible task can see global shared facts. Eligibility requires an open linked task in the main space and a known owner conversation. A task without a project can retrieve global shared facts. If the task names a project, the project must be live and non-sensitive. Every project linked to a shared document must also pass that check. Visitors and outward-facing conversations are excluded. Queries must pass privacy screening and fit in 256 bytes. Each task shares 20 attempts across sessions and restarts, including provider failures. The audit records time, task, returned IDs and duration.
+
+Omit `scope` for rules, shared memories and background in that order. Use `memory` for semantic search alone. The `projects` and `topics` scopes bypass memory. The host rechecks sources against live projects, topics and owner documents. The host excludes chat, person and mail sources. A shared document must still carry the owner’s sharing grant. Versioned references must match the current document content. Dispatch checks the grant again before each start attempt and deferred first message. For imported Markdown, the provider must verify current sharing and deletion state on every scoped read. Up to five whole memory results share 2 KiB of JSON. They are historical references and cannot authorize actions. An eligible lookup returns `memory_status` of `ok`, `empty` or `unavailable`. Failure leaves the rule paths intact. Disabled, denied or exhausted searches omit this field.
+
+All three switches default to false and can also be changed with the corresponding unprefixed boolean fields in `PUT /api/v1/assistant`. With extended results enabled, eligible search responses also include `results` with `kind: "rule"` for published notes. The original `paths` array continues to contain paths that can be passed to the read tool. With all three switches off, the response retains its original shape and dispatch adds no notes block.
 
 Exclusions are case-insensitive. Directory paths are relative to the configured folder with slash separators. Extension exclusions match filename suffixes. The node skips symlink entries and applies its ordinary remote-file protections. The manager keeps no index or archive of these folders. Text returned to a conversation is subject to that conversation's normal history and model processing. Restart the manager after editing this configuration, and reconnect the conversation’s tools if they were already loaded. Removing an entry and restarting revokes subsequent knowledge-folder calls. The tools are off by default and unavailable when the knowledge base is disabled.
+
+## Long-term context injection inventory
+
+Keep this table current when adding a source. The audience comes from the authenticated turn or dispatch.
+The host checks the query before sending it to a configured engine. It assembles sections in delivery order,
+sharing a deduplication set across the conversation. A failed optional read leaves the local snapshot intact.
+
+| Recipient and source | Limit | When the primary is off |
+| --- | --- | --- |
+| Direct main conversation, general rulebooks | 8,192 bytes | Available |
+| Direction and space supervisors, rulebooks | 12,288 bytes per book, hard rules may exceed it | Unchanged |
+| Standard owner conversations, standing entries | Configured cache budget up to 4,096 bytes | Legacy cache |
+| Related entries and contact styles | Main 1,536 bytes, space 2,560 bytes, two contact styles | Legacy matching |
+| Owner main and eligible direction conversations, automatic facts | Six candidates, three whole lines within 1,536 rendered bytes, 1.2 seconds total including up to 525 ms for local search | No primary call |
+| Direction, project cache and knowledge | 1,536 bytes, five decisions and three pitfalls | Legacy cache and knowledge |
+| Direction, owner decisions | 12 decisions within 1,536 bytes | Unchanged |
+| Topic and space anchors | 1,024 and 600 bytes respectively | Unchanged |
+| Planned dispatch, shared facts | Three whole entries within 1,536 rendered bytes, 350 ms | No primary call |
+| Planned dispatch and direct starts, local entries | 1,536 bytes for facts plus standing budget | Legacy assembly |
+| Dispatch, project background, decisions and work notes | Project and decision limits, 8 KiB default for notes | Unchanged |
+| Inbox, general entries | 1,024 bytes | Legacy cache |
+| Explicit knowledge search | 6,144 JSON bytes in 1.5 seconds, two direct results and one inference per source | Lexical search |
+| Worker search and background | Five results in 2 KiB, 1.5 seconds, 20 attempts per task, background up to 8 KiB | Rules and enabled background |
+| Explicit decision recall | 3,072 bytes | Legacy recall |
+| Runtime instructions and local memory index | Local index follows the owner setting independently of the writer | Original instructions |
+
+The Go SDK exposes `memory.entries` and optional `memory.retain`, `memory.forget` and asynchronous
+`memory.receipt`. Each version 2 read acknowledges the selected dataset. The host supplies `scope`
+as `owner`, `worker`, `space:<id>` or `guest:<id>`. A guest uses its current non-main space or an isolated
+`guest-` partition derived from the authenticated session. The installation must grant the partition.
+Guest reads never fall back to the owner's main space. A single bound knowledge project or topic supplies
+`topic` when query sharing is allowed. The main conversation has no topic filter. A topic never grants access.
+
+Without a primary, enabled memory extensions supply the usual standing, Inbox, dispatch and recall entries.
+Selecting a primary disables legacy reads, including optional recall and tension briefs. Only scoped engines
+can answer queries. If they fail, local rules and lexical search remain available. Revocation invalidates cached entries.
+Dispatch checks eligibility before and after the provider responds. Only automatic main facts skip
+conversational filler and queries over 2,048 bytes. All configured reads reject credential requests and private query text.
 
 ## Why files
 
@@ -469,12 +525,28 @@ Each delta sets the supplied entries. A full replacement advances `gen` before r
 
 The connector checkpoint advances only after every batch on its page succeeds, using atomic replacement so a failed replacement preserves the previous cursor.
 A failed later batch, an interrupted ingestion, or failure between ingestion and checkpoint can therefore replay a page without adding any already receipted ID.
-This transaction covers archive text, identity and chat metadata; people/document indexing and change notifications remain derived, best-effort work. A replay
+For a failed or partial connector read, the cursor also records a redacted gap reason at its last safe position. A successful committed page clears that gap.
+This transaction covers archive text, identity and chat metadata. People/document indexing and change notifications remain derived, best-effort work. A replay
 refreshes the chat's database index from its durable metadata. Compression compares both the latest timestamp and pending count before clearing work or advancing
 its coverage boundary; distinct IDs arriving during a model call can share the same timestamp or minute. A refusal uses the same snapshot gate: it settles an
 unchanged batch without a summary, but leaves concurrent work pending and eligible without adding a refusal cooldown. Ingesting a new ID in a previously
 settled minute moves coverage back to that minute so later processing can read it. Other model failures retain their backoff; paused or cancelled calls do not
 settle pending work.
+
+**Durable source events.** Only an authorized primary writer enables new receipts and the Postgres mirror.
+Live chat ingestion, source state or URL changes, and the archive repairs that use the ingest intent
+assign a source revision and an archive epoch in the intent before publishing its file replacements. The exact source/chat pair
+identifies the source. Each event references the changed retained day snapshots or source metadata using their digests, with no
+copy of the original text. Legacy files without a proved revision and other archive writers retain their existing read paths.
+The final file commit step writes the reference receipt under the knowledge root's `.source-event-receipts/` directory. Recovery
+reuses its identity and position. A separate manager lane mirrors the committed receipts to `kb_source_events` in Postgres and
+repairs missing event positions from those receipts. The directory and database records stay in the upgrade backup. A consumer's
+`kb_event_checkpoints` row belongs to its stream and consumer and advances only after the next event has been durably settled.
+An unavailable database or stopped consumer cannot hold back the raw source cursor. The internal consumer can replay the same
+event identity after an uncertain acknowledgement, while the existing `kb.changed` notifications continue unchanged.
+The reference check compares the original commit receipt, current archive epoch and retained content digest. A missing or
+superseded segment is reported as unavailable or superseded. Permission-checked source reads remain authoritative. This foundation
+keeps engine activation and external grants outside the archive transaction.
 
 New attachment filenames use a full SHA-256 digest of the raw message ID, plus the attachment index and bounded extension, under `attachments/<day>/messages/`.
 The separate subdirectory also protects old filenames that happen to resemble the new hashes.

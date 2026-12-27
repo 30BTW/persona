@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -74,6 +73,10 @@ func (n *Node) assistantMemory(a memoryOp) (any, error) {
 	}
 	n.memoryMu.Lock()
 	defer n.memoryMu.Unlock()
+	if a.Op == "delete" && a.PurgeID != "" {
+		dir, key := n.memoryDir(a.Cwd), memoryKey(a.Cwd)
+		return localext.PurgeMemoryFile(a, append([]string{dir}, n.memoryCopies(key, dir)...), n.memoryMergeRoot(key), n.memoryDreamReceiptsDir(a.Cwd))
+	}
 	dir := n.mergedMemoryDir(a.Cwd) // the other profiles' copies are in before anything reads it
 	switch a.Op {
 	case "merges":
@@ -125,28 +128,9 @@ func (n *Node) assistantMemory(a memoryOp) (any, error) {
 		if err := os.Remove(filepath.Join(dir, a.Name)); err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
-		return ok(dropIndexLine(filepath.Join(dir, "MEMORY.md"), a.Name))
+		return ok(localext.DropIndexLine(filepath.Join(dir, "MEMORY.md"), a.Name))
 	}
 	return nil, errors.New("unknown memory op " + a.Op)
-}
-
-// dropIndexLine removes the MEMORY.md pointer to a deleted file.
-func dropIndexLine(index, name string) error {
-	b, err := os.ReadFile(index)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	var keep []string
-	for _, l := range strings.Split(string(b), "\n") {
-		if memoryIndexLinks(l, name) {
-			continue
-		}
-		keep = append(keep, l)
-	}
-	return os.WriteFile(index, []byte(strings.Join(keep, "\n")), 0o600)
 }
 
 // memoryCards projects root wire records through the localext card engine and

@@ -30,6 +30,13 @@ func UpdateWriteText(args json.RawMessage) string {
 		return ""
 	}
 	parts := []string{u.Name, u.Status, u.Goal, u.MyRole, u.Note, u.Summary, u.Log, u.Source}
+	var remember struct {
+		Text  string `json:"text"`
+		Title string `json:"title"`
+	}
+	if json.Unmarshal(args, &remember) == nil {
+		parts = append(parts, remember.Text, remember.Title)
+	}
 	if u.Pinned != nil {
 		parts = append(parts, *u.Pinned)
 	}

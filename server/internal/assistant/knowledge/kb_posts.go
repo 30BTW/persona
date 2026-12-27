@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -40,11 +41,20 @@ func (c *Component) kbPostsEngine(ctx context.Context) (*kb.Engine, error) {
 func (s *Component) PutPosts(ctx context.Context, p assistantwire.KBPosts) ([]string, error) {
 	s.kb.postWrites.Lock()
 	defer s.kb.postWrites.Unlock()
+	ctx, err := s.archiveWritePolicy(ctx, p.Connector, p.PolicyEpoch)
+	if err != nil {
+		return nil, err
+	}
 	e, err := s.kbPostsEngine(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out, err := e.Store.PutMomentBatch(ctx, p)
+	var out []string
+	err = memorypurge.CommitWork(ctx, func() error {
+		var putErr error
+		out, putErr = e.Store.PutMomentBatch(ctx, p)
+		return putErr
+	})
 	if len(out) > 0 {
 		s.kb.postsDirty.Store(true)
 	}
@@ -70,6 +80,10 @@ func (s *Component) PutItems(ctx context.Context, p assistantwire.KBItemsPutPara
 	}
 	s.kb.itemWrites.Lock()
 	defer s.kb.itemWrites.Unlock()
+	ctx, err := s.archiveWritePolicy(ctx, p.Connector, p.PolicyEpoch)
+	if err != nil {
+		return assistantwire.KBItemsPutResult{}, err
+	}
 	e, err := s.kbPostsEngine(ctx)
 	if err != nil {
 		return assistantwire.KBItemsPutResult{}, err
@@ -81,14 +95,33 @@ func (s *Component) PutItems(ctx context.Context, p assistantwire.KBItemsPutPara
 	return assistantwire.KBItemsPutResult{Written: res.Written, Updated: res.Updated, Skipped: res.Skipped}, nil
 }
 
+func (s *Component) archiveWritePolicy(ctx context.Context, source string, expected *assistantwire.PolicyEpoch) (context.Context, error) {
+	st := memorypurge.StoreOf(s.host.Store())
+	if st == nil {
+		return ctx, nil
+	}
+	l, err := memorypurge.Load(ctx, st)
+	if err != nil {
+		return ctx, err
+	}
+	if memorypurge.SourceBlocked(l, source, false) || expected != nil && *expected != l.Epoch {
+		return ctx, memorypurge.ErrRevoked
+	}
+	return memorypurge.WithEpoch(ctx, st, l.Epoch), nil
+}
+
 func (s *Component) kbPutComments(ctx context.Context, p assistantwire.KBPosts) error {
 	s.kb.postWrites.Lock()
 	defer s.kb.postWrites.Unlock()
+	ctx, err := s.archiveWritePolicy(ctx, p.Connector, p.PolicyEpoch)
+	if err != nil {
+		return err
+	}
 	e, err := s.kbPostsEngine(ctx)
 	if err != nil {
 		return err
 	}
-	if err := e.Store.PutMomentComments(p); err != nil {
+	if err := memorypurge.CommitWork(ctx, func() error { return e.Store.PutMomentComments(p) }); err != nil {
 		return err
 	}
 	s.kb.postsDirty.Store(true)

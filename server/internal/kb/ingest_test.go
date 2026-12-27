@@ -334,6 +334,14 @@ func TestIngestOtherPipelineWritersRecoverBeforeCounters(t *testing.T) {
 		t.Run(writer, func(t *testing.T) {
 			s, e := replayStore(t)
 			at := time.Now().Add(-time.Hour)
+			var compressionSnapshot *Chat
+			if writer == "compression" {
+				ingestMessages(t, e, "example", "thread", 1, SourceMessage{ID: "first", At: at.Add(-time.Minute), Text: "Earlier synthetic text"})
+				compressionSnapshot, _ = s.Chat("example-thread")
+				if compressionSnapshot == nil {
+					t.Fatal("missing chat snapshot before the interrupted ingest")
+				}
+			}
 			m := SourceMessage{ID: "live", At: at, Text: "Live synthetic text"}
 			s.ingestWrite = func(path string, raw []byte) error {
 				if filepath.Base(path) == "meta.json" {
@@ -354,10 +362,10 @@ func TestIngestOtherPipelineWritersRecoverBeforeCounters(t *testing.T) {
 				}
 				messages = 2
 			case "compression":
-				if ok, err := e.putCompressed(&Chat{ID: "example-thread"}, func(c *Chat) { c.Pending = 0 }); !ok || err != nil {
+				if ok, err := e.putCompressed(compressionSnapshot, func(c *Chat) { c.Pending = 0 }); !ok || err != nil {
 					t.Fatalf("compression recovery: %v, %v", ok, err)
 				}
-				pending = 0
+				messages, pending = 2, 0
 			case "prune":
 				if n := e.Prune(time.Now()); n != 0 {
 					t.Fatalf("pruned retained data: %d", n)

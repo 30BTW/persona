@@ -782,3 +782,39 @@ func TestContextUnifiedRecallNoLegacyBackfill(t *testing.T) {
 		})
 	})
 }
+
+// Restrict the provider's method set to entries when recall is absent.
+type entriesOnly interface {
+	assistant.ExtensionTools
+	MemorySourceReads(context.Context, extmgr.MemoryReadBounds) []extmgr.MemorySourceRead
+	MemorySourcesGeneration() uint64
+}
+
+func TestUnifiedRecallQueryPrivacy(t *testing.T) {
+	for _, tc := range []struct {
+		name, query, flag string
+		entriesOnly       bool
+		want              int
+	}{
+		{"credential", "my API key", "1", false, 0},
+		{"credential with local match", "service-alpha my API key", "1", false, 0},
+		{"ordinary", "service-alpha deployment", "1", false, 1},
+		{"disabled", "service-alpha deployment", "", false, 0},
+		{"undeclared", "service-alpha deployment", "1", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newBackfillFixture(t, false)
+			if tc.entriesOnly {
+				f.svc.SetExtensions(struct{ entriesOnly }{f.ext})
+			}
+			t.Setenv(memrecall.EnvMemoryRecall, tc.flag)
+			got := f.svc.Context(t.Context(), assistant.ContextParams{MachineID: "qa-machine", SessionID: "qa-main", Query: tc.query}).Text
+			if calls := f.ext.snapshotCalls(); len(calls) != tc.want || tc.want == 1 && calls[0].Query != tc.query {
+				t.Errorf("MemoryRecall calls = %d, want %d with original query", len(calls), tc.want)
+			}
+			if strings.Contains(got, "service-alpha listens on port 9090") {
+				t.Error("non-space conversation included a legacy entity")
+			}
+		})
+	}
+}

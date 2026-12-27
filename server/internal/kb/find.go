@@ -3,6 +3,7 @@ package kb
 import (
 	"context"
 	"encoding/json"
+	"golang.org/x/text/unicode/norm"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -12,7 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/text/unicode/norm"
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 // Searching for the app (docs/assistant/knowledge.md "Search"): results are entries, not lines. Every line containing all the
@@ -171,6 +173,17 @@ func kbSearchAllowed(rel string) bool {
 	return false
 }
 
+// SearchPathMatches accepts only canonical archive references for a filtered
+// semantic result. Provider-local opaque paths cannot widen a kind or message
+// filter.
+func SearchPathMatches(ref, kind string, messages bool) bool {
+	if ref == "" || strings.Contains(ref, `\`) || filepath.IsAbs(ref) || filepath.ToSlash(filepath.Clean(ref)) != ref || !kbSearchAllowed(ref) {
+		return false
+	}
+	return (kind == "" || strings.HasPrefix(ref, kind+"/")) &&
+		(messages || !strings.HasPrefix(ref, "chats/") || !strings.Contains(ref, "/messages/"))
+}
+
 // entryOf maps a path relative to the data dir to the entry it belongs to: chats/<id>/…, docs/<id>.json.
 func entryOf(rel string) (kind, id string, ok bool) {
 	kind, rest, found := strings.Cut(filepath.ToSlash(rel), "/")
@@ -276,6 +289,15 @@ func (e *Engine) FindContext(ctx context.Context, query string, limit int) []Res
 // FindContextOutcome is FindContext with the observed stop outcome and cause for the default ranked HTTP search and
 // its slow-search log. Unlike the tiered tool path, its hit count is the number of displayable result entries.
 func (e *Engine) FindContextOutcome(ctx context.Context, query string, limit int) (out []Result, reason, cause string) {
+	revision := memorypurge.Revision()
+	defer func() {
+		if revision != memorypurge.Revision() {
+			out, reason, cause = nil, kbwire.SearchStopIncomplete, kbwire.SearchCauseUnknown
+		}
+	}()
+	defer func() {
+		out = slices.DeleteFunc(out, func(r Result) bool { return e.ArchiveHidden(r.Entry.Kind, r.Entry.ID) })
+	}()
 	runStats := newSearchRunStats()
 	ctx = contextWithSearchStats(ctx, runStats)
 	ctx, release, err := e.beginSearchContext(ctx)

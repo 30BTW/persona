@@ -468,8 +468,8 @@ func DelegateQuestions(qs []proto.Question) []prompts.DelegateQuestion {
 	return out
 }
 
-// RecentTurnsSummary extracts the last 3 user asks (clipped) and the latest assistant text reply from items.
-func RecentTurnsSummary(items []proto.Item, clipMiddle func(string, int) string) (asks []string, reply string) {
+// RecentTurnsSummary extracts the last limit user asks (clipped) and the latest assistant text reply from items.
+func RecentTurnsSummary(items []proto.Item, clipMiddle func(string, int) string, limit int) (asks []string, reply string) {
 	for _, it := range items {
 		if it.Kind != proto.KindText || strings.TrimSpace(it.Text) == "" {
 			continue
@@ -481,8 +481,8 @@ func RecentTurnsSummary(items []proto.Item, clipMiddle func(string, int) string)
 			reply = it.Text
 		}
 	}
-	if len(asks) > 3 {
-		asks = asks[len(asks)-3:]
+	if len(asks) > limit {
+		asks = asks[len(asks)-limit:]
 	}
 	return asks, clipMiddle(strings.TrimSpace(reply), 1200)
 }

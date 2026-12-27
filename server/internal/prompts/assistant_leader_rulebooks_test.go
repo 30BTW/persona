@@ -28,3 +28,16 @@ func TestRenderLeaderRulebooks(t *testing.T) {
 		}
 	}
 }
+
+// The main conversation's rules are the owner's general ones: the heading names no direction.
+func TestRenderMainRulebooks(t *testing.T) {
+	for lang, want := range map[string]string{
+		"English": "- Rulebook general (rules the owner maintains outside this conversation; follow them as written):\n  - Plain words",
+		"":        "- 规矩集 general（主人在对话之外维护的规矩，照着做）：\n  - Plain words",                       // i18n-ignore
+		"日本語":     "- ルールブック general（オーナーが会話の外で管理しているルール。書かれたとおりに従ってください）：\n  - Plain words", // i18n-ignore
+	} {
+		if got := RenderLeaderRulebooks(LeaderRulebooks{Language: lang, Main: true, Books: []LeaderRulebook{{Slug: "general", Markdown: "- Plain words\n"}}}); got != want {
+			t.Errorf("language %q:\n%q\nwant\n%q", lang, got, want)
+		}
+	}
+}

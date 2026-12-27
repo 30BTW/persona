@@ -389,3 +389,24 @@ func TestSelectionTimeZonesAndPageBounds(t *testing.T) {
 		t.Fatal("partial ranking served from cache")
 	}
 }
+
+func TestRankedPagesRespectArchiveFence(t *testing.T) {
+	e := testEngine(t, nil)
+	if err := e.Store.PutPerson(&Person{ID: "a", Name: "first", Tagging: Tagging{Tags: []string{"visible"}}}); err != nil {
+		t.Fatal(err)
+	}
+	var fence []ArchiveExclusion
+	e.ArchiveFence = func() []ArchiveExclusion { return fence }
+	check := func(want int) {
+		t.Helper()
+		rows, tags, total, err := e.ListPage(t.Context(), KindPerson, "", false, nil, time.Time{}, time.Time{}, 0, 10, nil)
+		if err != nil || len(rows) != want || len(tags) != want || total != want {
+			t.Fatalf("rows=%d tags=%v total=%d err=%v, want %d", len(rows), tags, total, err, want)
+		}
+	}
+	check(1)
+	fence = []ArchiveExclusion{ExcludeArchive("", nil)}
+	check(0)
+	fence = nil
+	check(1)
+}

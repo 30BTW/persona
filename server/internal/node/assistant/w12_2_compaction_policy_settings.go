@@ -68,8 +68,7 @@ type CompactionSettingsDeps interface {
 	MergeOwnSettings(doc SettingsDoc, ownSettings, cwd string) error
 	Origin(id string) string
 	Visitor(id string) bool
-	OneMemory(cwd string) bool
-	LarkAutoMemoryOff() bool
+	LocalMemoryOff(cwd string) bool
 	ConversationMemoryDir(id, cwd string) string
 	InboxOrigin() string
 	AddNoProxy(base string, lookup func(string) string) (upper, lower string)
@@ -140,7 +139,7 @@ func BuildCompactionSettings(d CompactionSettingsDeps, id, cwd, settings string,
 	doc.UserSetup(cwd, c.profile) // a private profile: ~/.claude's instructions out, the user's skill switches in
 	// Inbox AI-twin conversations never use shared auto-memory (CLAUDE_CODE_DISABLE_AUTO_MEMORY=1, no
 	// autoMemoryDirectory) so untrusted external messages cannot pollute memory or trigger approval cards (#21454).
-	if c.origin == d.InboxOrigin() || (!c.originKnown && d.Origin(id) == d.InboxOrigin()) || d.Visitor(id) || (d.OneMemory(cwd) && d.LarkAutoMemoryOff()) {
+	if c.origin == d.InboxOrigin() || (!c.originKnown && d.Origin(id) == d.InboxOrigin()) || d.Visitor(id) || d.LocalMemoryOff(cwd) {
 		doc.Delete("autoMemoryDirectory")
 		doc.SetEnv("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
 	} else if dir := d.ConversationMemoryDir(id, cwd); dir != "" {

@@ -1,4 +1,4 @@
-package extmgr
+package memoryhost
 
 import (
 	"context"
@@ -40,13 +40,13 @@ type memoryMethodCacheKey struct {
 }
 
 type memoryMethodCacheState struct {
-	runtime    *hubExtension
+	runtime    Runtime
 	generation uint64
 	supported  bool
 	unknown    bool
 }
 
-func (t *memorySourcesTracker) cachedMethod(runtime *hubExtension, extension, method string, generation uint64) memoryMethodCacheState {
+func (t *Tracker) cachedMethod(runtime Runtime, extension, method string, generation uint64) memoryMethodCacheState {
 	if generation == 0 {
 		return memoryMethodCacheState{}
 	}
@@ -59,7 +59,7 @@ func (t *memorySourcesTracker) cachedMethod(runtime *hubExtension, extension, me
 	return state
 }
 
-func (t *memorySourcesTracker) rememberMethod(target memoryMethodTarget, method string, supported, unknown bool) {
+func (t *Tracker) rememberMethod(target memoryMethodTarget, method string, supported, unknown bool) {
 	if target.generation == 0 {
 		return
 	}
@@ -84,17 +84,17 @@ func (t *memorySourcesTracker) rememberMethod(target memoryMethodTarget, method 
 
 // rememberCurrentMethod writes only while target still identifies the current runtime and process generation.
 // Test callers without a hub runtime use the injected procGeneration function and a nil runtime on both sides.
-func (ps *extensions) rememberCurrentMethod(target memoryMethodTarget, method string, supported, unknown bool) {
+func (ps *Sources) rememberCurrentMethod(target memoryMethodTarget, method string, supported, unknown bool) {
 	if ps.get(target.extension) != target.runtime {
 		return
 	}
-	if ps.memory.procGeneration(target.runtime) != target.generation {
+	if ps.tracker.procGeneration(target.runtime) != target.generation {
 		return
 	}
-	ps.memory.rememberMethod(target, method, supported, unknown)
+	ps.tracker.rememberMethod(target, method, supported, unknown)
 }
 
-func (t *memorySourcesTracker) dropMethods(ids ...string) {
+func (t *Tracker) dropMethods(ids ...string) {
 	t.methodMu.Lock()
 	defer t.methodMu.Unlock()
 	for key := range t.methodCache {
@@ -108,19 +108,19 @@ type memoryMethodTarget struct {
 	extension    string
 	contribution string
 	declared     bool
-	runtime      *hubExtension
+	runtime      Runtime
 	generation   uint64
-	caller       memoryCaller
+	caller       Caller
 }
 
-// memoryMethodTargets lists enabled, running contributions. src.On already covers enablement, installation health and
+// methodTargets lists enabled, running contributions. src.On already covers enablement, installation health and
 // the contribution switch; a non-nil caller adds the running-process requirement.
-func (ps *extensions) memoryMethodTargets(provider, method string) ([]memoryMethodTarget, error) {
-	if ps == nil || ps.reg == nil {
+func (ps *Sources) methodTargets(provider, method string) ([]memoryMethodTarget, error) {
+	if ps == nil || ps.registry == nil || (method != extension.MemorySourceLedgerFeedbackMethod && ps.tracker.EngineConfig() != nil) {
 		return nil, ErrMemoryProviderMissing
 	}
 	var targets []memoryMethodTarget
-	for _, src := range ps.reg.MemorySources() {
+	for _, src := range ps.registry.MemorySources() {
 		if !src.On {
 			continue
 		}
@@ -128,18 +128,18 @@ func (ps *extensions) memoryMethodTargets(provider, method string) ([]memoryMeth
 			continue
 		}
 		hp := ps.get(src.Extension)
-		var caller memoryCaller
-		if ps.memory.caller != nil {
-			caller = ps.memory.caller(src.Extension)
-		} else if hp != nil && hp.proc != nil && hp.proc.Ready() {
-			caller = hp.proc
+		var caller Caller
+		if ps.tracker.openCaller != nil {
+			caller = ps.tracker.openCaller(src.Extension)
+		} else if hp != nil && hp.MemoryProcess() != nil && hp.MemoryProcess().Ready() {
+			caller = hp.MemoryProcess()
 		}
 		if caller == nil {
 			continue
 		}
 		targets = append(targets, memoryMethodTarget{
 			extension: src.Extension, contribution: src.Contribution,
-			declared: src.SupportsMethod(method), runtime: hp, generation: ps.memory.procGeneration(hp), caller: caller,
+			declared: src.SupportsMethod(method), runtime: hp, generation: ps.tracker.procGeneration(hp), caller: caller,
 		})
 	}
 	if provider != "" && len(targets) == 0 {
@@ -188,22 +188,22 @@ func selectMemoryMethodTarget(targets []memoryMethodTarget, provider, method str
 // MemoryRecall calls one explicitly declared memory source's read-only memory.recall method. Legacy providers that do
 // not declare recall return ErrMemoryMethodUndeclared immediately with zero RPC overhead so callers can fall back to
 // memory.entries. UnknownMethod is remembered for the current process generation and never retried within it.
-func (h *Manager) MemoryRecall(ctx context.Context, provider string, params wire.MemoryRecallParams) (wire.MemoryRecallResult, error) {
+func (h *Service) MemoryRecall(ctx context.Context, provider string, params wire.MemoryRecallParams) (wire.MemoryRecallResult, error) {
 	result, _, err := h.MemoryRecallWithProvider(ctx, provider, params)
 	return result, err
 }
 
 // MemoryRecallWithProvider invokes memory.recall like MemoryRecall and also returns the authenticated extension ID
 // (target.extension) that answered so delivery journals attribute items to the verified provider rather than a display name.
-func (h *Manager) MemoryRecallWithProvider(ctx context.Context, provider string, params wire.MemoryRecallParams) (wire.MemoryRecallResult, string, error) {
+func (h *Service) MemoryRecallWithProvider(ctx context.Context, provider string, params wire.MemoryRecallParams) (wire.MemoryRecallResult, string, error) {
 	var zero wire.MemoryRecallResult
-	if h == nil || h.extensions == nil {
+	if h == nil || h.sources == nil {
 		return zero, "", ErrMemoryProviderMissing
 	}
 	if err := memoryrpc.ValidateRecallParams(params); err != nil {
 		return zero, "", err
 	}
-	targets, err := h.extensions.memoryMethodTargets(provider, extension.MemorySourceRecallMethod)
+	targets, err := h.sources.methodTargets(provider, extension.MemorySourceRecallMethod)
 	if err != nil {
 		return zero, "", err
 	}
@@ -211,7 +211,7 @@ func (h *Manager) MemoryRecallWithProvider(ctx context.Context, provider string,
 	if err != nil {
 		return zero, "", err
 	}
-	if h.extensions.memory.cachedMethod(target.runtime, target.extension, extwire.MethodMemoryRecall, target.generation).unknown {
+	if h.sources.tracker.cachedMethod(target.runtime, target.extension, extwire.MethodMemoryRecall, target.generation).unknown {
 		return zero, "", fmt.Errorf("%w: %s", ErrMemoryMethodUnknown, target.extension)
 	}
 	timeout := memoryrpc.RecallTimeout(params.Trigger, params.BudgetMs)
@@ -221,13 +221,13 @@ func (h *Manager) MemoryRecallWithProvider(ctx context.Context, provider string,
 	raw, err := callMemoryMethodRaw(callCtx, target, extwire.MemoryRecallRawMethod, params, timeout)
 	if err != nil {
 		if errors.Is(err, ErrMemoryMethodUnknown) {
-			h.extensions.rememberCurrentMethod(target, extwire.MethodMemoryRecall, false, true)
+			h.sources.rememberCurrentMethod(target, extwire.MethodMemoryRecall, false, true)
 		}
 		return zero, "", err
 	}
 	result, err := memoryrpc.ParseRecall(raw)
 	if err == nil {
-		h.extensions.rememberCurrentMethod(target, extwire.MethodMemoryRecall, true, false)
+		h.sources.rememberCurrentMethod(target, extwire.MethodMemoryRecall, true, false)
 		return result, target.extension, nil
 	}
 	return result, "", err
@@ -236,12 +236,12 @@ func (h *Manager) MemoryRecallWithProvider(ctx context.Context, provider string,
 // MemoryTensionBrief calls one selected memory source's read-only brief method. An undeclared provider first receives
 // a generic request containing no session, space, project, fork, pole, constraint or evidence data. UnknownMethod is
 // remembered for that process generation and never retried within it.
-func (h *Manager) MemoryTensionBrief(ctx context.Context, provider string, params wire.MemoryTensionBriefParams) (wire.MemoryTensionBriefResult, error) {
+func (h *Service) MemoryTensionBrief(ctx context.Context, provider string, params wire.MemoryTensionBriefParams) (wire.MemoryTensionBriefResult, error) {
 	var zero wire.MemoryTensionBriefResult
-	if h == nil || h.extensions == nil {
+	if h == nil || h.sources == nil {
 		return zero, ErrMemoryProviderMissing
 	}
-	targets, err := h.extensions.memoryMethodTargets(provider, extension.MemorySourceTensionBriefMethod)
+	targets, err := h.sources.methodTargets(provider, extension.MemorySourceTensionBriefMethod)
 	if err != nil {
 		return zero, err
 	}
@@ -249,7 +249,7 @@ func (h *Manager) MemoryTensionBrief(ctx context.Context, provider string, param
 	if err != nil {
 		return zero, err
 	}
-	cached := h.extensions.memory.cachedMethod(target.runtime, target.extension, extwire.MethodMemoryTensionBrief, target.generation)
+	cached := h.sources.tracker.cachedMethod(target.runtime, target.extension, extwire.MethodMemoryTensionBrief, target.generation)
 	if cached.unknown {
 		return zero, fmt.Errorf("%w: %s", ErrMemoryMethodUnknown, target.extension)
 	}
@@ -263,14 +263,14 @@ func (h *Manager) MemoryTensionBrief(ctx context.Context, provider string, param
 		raw, callErr := callMemoryMethodRaw(callCtx, target, extwire.MemoryTensionBriefRawMethod, probe, timeout)
 		if callErr != nil {
 			if errors.Is(callErr, ErrMemoryMethodUnknown) {
-				h.extensions.rememberCurrentMethod(target, extwire.MethodMemoryTensionBrief, false, true)
+				h.sources.rememberCurrentMethod(target, extwire.MethodMemoryTensionBrief, false, true)
 			}
 			return zero, callErr
 		}
 		if _, parseErr := memoryrpc.ParseTensionBrief(raw, memoryrpc.BriefMinMaxBytes); parseErr != nil {
 			return zero, parseErr
 		}
-		h.extensions.rememberCurrentMethod(target, extwire.MethodMemoryTensionBrief, true, false)
+		h.sources.rememberCurrentMethod(target, extwire.MethodMemoryTensionBrief, true, false)
 	}
 
 	// The probe and real request share callCtx's single deadline. Report only the time left so the program never
@@ -279,13 +279,13 @@ func (h *Manager) MemoryTensionBrief(ctx context.Context, provider string, param
 	raw, err := callMemoryMethodRaw(callCtx, target, extwire.MemoryTensionBriefRawMethod, params, timeout)
 	if err != nil {
 		if errors.Is(err, ErrMemoryMethodUnknown) {
-			h.extensions.rememberCurrentMethod(target, extwire.MethodMemoryTensionBrief, false, true)
+			h.sources.rememberCurrentMethod(target, extwire.MethodMemoryTensionBrief, false, true)
 		}
 		return zero, err
 	}
 	result, err := memoryrpc.ParseTensionBrief(raw, maxBytes)
 	if err == nil {
-		h.extensions.rememberCurrentMethod(target, extwire.MethodMemoryTensionBrief, true, false)
+		h.sources.rememberCurrentMethod(target, extwire.MethodMemoryTensionBrief, true, false)
 	}
 	return result, err
 }
@@ -293,15 +293,23 @@ func (h *Manager) MemoryTensionBrief(ctx context.Context, provider string, param
 // MemoryLedgerFeedback sends one delayed batch only to a provider that explicitly declared ledger_feedback (or was
 // previously confirmed for this process generation by a successful call). It performs no capability probe with real
 // events and never retries a rejected batch here.
-func (h *Manager) MemoryLedgerFeedback(ctx context.Context, provider string, params wire.MemoryLedgerFeedbackParams) (wire.MemoryLedgerFeedbackResult, error) {
+func (h *Service) MemoryLedgerFeedback(ctx context.Context, provider string, params wire.MemoryLedgerFeedbackParams) (wire.MemoryLedgerFeedbackResult, error) {
 	var zero wire.MemoryLedgerFeedbackResult
-	if h == nil || h.extensions == nil {
+	if h == nil || h.sources == nil {
 		return zero, ErrMemoryProviderMissing
 	}
 	if err := memoryrpc.ValidateLedgerFeedbackParams(params); err != nil {
 		return zero, err
 	}
-	targets, err := h.extensions.memoryMethodTargets(provider, extension.MemorySourceLedgerFeedbackMethod)
+	ps := h.sources
+	cfg := ps.tracker.EngineConfig()
+	if cfg != nil {
+		if cfg.Primary == nil || !cfg.Primary.Write || provider != "" && provider != cfg.Primary.Extension {
+			return zero, ErrMemoryProviderMissing
+		}
+		provider = cfg.Primary.Extension
+	}
+	targets, err := ps.methodTargets(provider, extension.MemorySourceLedgerFeedbackMethod)
 	if err != nil {
 		return zero, err
 	}
@@ -309,24 +317,36 @@ func (h *Manager) MemoryLedgerFeedback(ctx context.Context, provider string, par
 	if err != nil {
 		return zero, err
 	}
-	cached := h.extensions.memory.cachedMethod(target.runtime, target.extension, extwire.MethodMemoryLedgerFeedback, target.generation)
+	cached := h.sources.tracker.cachedMethod(target.runtime, target.extension, extwire.MethodMemoryLedgerFeedback, target.generation)
 	if cached.unknown {
 		return zero, fmt.Errorf("%w: %s", ErrMemoryMethodUnknown, target.extension)
 	}
 	if !target.declared && !cached.supported {
 		return zero, fmt.Errorf("%w: %s did not declare ledger_feedback", ErrMemoryMethodUndeclared, target.extension)
 	}
+	var current func() bool
+	if cfg != nil {
+		var cancel context.CancelFunc
+		ctx, cancel, current, err = ps.bindMemoryFeedback(ctx, cfg, &target, params.Events)
+		if err != nil {
+			return zero, err
+		}
+		defer cancel()
+	}
 	params.Contribution = target.contribution
 	raw, err := callMemoryMethodRaw(ctx, target, extwire.MemoryLedgerFeedbackRawMethod, params, memoryrpc.DefaultTimeout)
+	if current != nil && !current() {
+		return zero, ErrSourceChanged
+	}
 	if err != nil {
 		if errors.Is(err, ErrMemoryMethodUnknown) {
-			h.extensions.rememberCurrentMethod(target, extwire.MethodMemoryLedgerFeedback, false, true)
+			h.sources.rememberCurrentMethod(target, extwire.MethodMemoryLedgerFeedback, false, true)
 		}
 		return zero, err
 	}
 	result, err := memoryrpc.ParseLedgerFeedback(raw, params.BatchID)
 	if err == nil {
-		h.extensions.rememberCurrentMethod(target, extwire.MethodMemoryLedgerFeedback, true, false)
+		h.sources.rememberCurrentMethod(target, extwire.MethodMemoryLedgerFeedback, true, false)
 	}
 	return result, err
 }

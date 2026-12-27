@@ -698,15 +698,6 @@ func TestMemoryMergeFailureHoldsNothingElseBack(t *testing.T) {
 // description that mentions another note neither stands in for that note's line nor loses its own when that note goes.
 func TestMemoryIndexMatchesTheLinkTarget(t *testing.T) {
 	index := "- [Tea](tea.md) — goes with (coffee.md)\n- [Notes](./notes.md) — relative\n- [Old](<old.md> \"title\") — angle brackets"
-	if line, ok := memoryIndexLineOf(index, "coffee.md"); ok {
-		t.Errorf("coffee.md matched %q", line)
-	}
-	for name, want := range map[string]string{"tea.md": "- [Tea](tea.md) — goes with (coffee.md)", "notes.md": "- [Notes](./notes.md) — relative", "old.md": "- [Old](<old.md> \"title\") — angle brackets"} {
-		if line, ok := memoryIndexLineOf(index, name); !ok || line != want {
-			t.Errorf("%s: %q %v", name, line, ok)
-		}
-	}
-
 	dir := t.TempDir()
 	writeNote(t, dir, memoryIndexName, index, time.Time{})
 	if err := addMemoryIndexLines(dir, []memoryIndexEntry{{"coffee.md", "- [Coffee](coffee.md) — c"}, {"notes.md", "- [Notes again](notes.md)"}}); err != nil {
@@ -727,6 +718,13 @@ func TestMemoryIndexMatchesTheLinkTarget(t *testing.T) {
 	}
 	if got := readNote(t, n.shared, memoryIndexName); got != "- [Tea](tea.md) — goes with (coffee.md)\n" {
 		t.Errorf("index after deleting coffee.md: %q", got)
+	}
+	writeNote(t, n.private, "coffee.md", "old profile copy", time.Time{})
+	if out, err := n.assistantMemory(memoryOp{Op: "delete", Cwd: n.cwd, Name: "coffee.md", PurgeID: "purge", PolicyEpoch: 1}); err != nil || out.(map[string]any)["verified"] != true || !noteMissing(n.private, "coffee.md") {
+		t.Fatalf("purge of profile copies: %v %v", out, err)
+	}
+	if _, err := n.assistantMemory(memoryOp{Op: "list", Cwd: n.cwd}); err != nil || !noteMissing(n.shared, "coffee.md") {
+		t.Fatalf("profile merge revived purged memory: %v", err)
 	}
 }
 

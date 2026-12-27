@@ -61,6 +61,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 
 	add(followAccount, basic, low, "choice:default", settings.UIPlacementsKey, "web.fonts.sans", "web.fonts.mono")
 	add(account, basic, low, off, settings.HideDispatchedAgentsKey)
+	add(account, basic, low, on, settings.MemoryTurnDisplayKey)
 	add(account, advanced, medium, on, settings.EmptyTurnNudgeKey)
 	add(account, advanced, medium, "int:2", settings.EmptyTurnNudgeMaxAttemptsKey)
 	add(followAccount, advanced, medium, "empty:list", settings.UIPlacementsUsageKey)
@@ -82,7 +83,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	)
 	assistant(advanced, high, off, "agent_communication", "agent_cards_to_owner", "inbox_signals")
 	add(account, advanced, high, off,
-		settings.AgentNotesDispatchKey, settings.AgentBackgroundSearchKey, settings.CrossSpaceBorrowKey,
+		settings.AgentNotesDispatchKey, settings.AgentBackgroundSearchKey, settings.AgentMemorySearchKey, settings.CrossSpaceBorrowKey,
 		settings.DoneNeedsDeliveryKey, settings.ParkWatchAutoApproveKey, settings.VisualEvidenceAnyPathKey,
 	)
 	assistant(advanced, medium, on, "watch_stall_guard")

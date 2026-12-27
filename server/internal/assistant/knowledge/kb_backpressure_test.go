@@ -3,6 +3,7 @@ package knowledge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -10,9 +11,46 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
 )
+
+func TestKBBackgroundWaitStopsAtPurgeFence(t *testing.T) {
+	st := newKBStore()
+	c := kbServiceOn(t, newFakeHub(), st, t.TempDir(), nil)
+	e := kbEng(t, c)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	work, err := memorypurge.CaptureWork(ctx, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered := make(chan struct{})
+	var once sync.Once
+	c.kbPressure.sample = func() kbResourceSample {
+		once.Do(func() { close(entered) })
+		return kbResourceSample{fgWaiting: 1}
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.waitForKBBackground(work, e) }()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("index did not enter the pressure wait")
+	}
+	if _, err := memorypurge.Accept(ctx, st, "purge-wait", assistantwire.PurgeSelector{Source: "erase"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, memorypurge.ErrRevoked) {
+			t.Fatalf("purge did not interrupt the background wait: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("purge remained blocked by the pressure wait")
+	}
+}
 
 func TestKBPressureHysteresisAndRecovery(t *testing.T) {
 	t0 := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
@@ -99,15 +137,28 @@ func TestReadKBPSI(t *testing.T) {
 	}
 }
 
-func TestKBLaneSetMarksTheFiveHeavyLanes(t *testing.T) {
+func TestKBLaneSetMarksHeavyLanes(t *testing.T) {
 	c := &Component{}
-	lanes := c.LaneSet(&Rounds{})
-	want := map[string]bool{"archive": true, "topics": true, "organize": true, "titles": true, "minutes": true, "recap": true, "index": false}
-	for _, l := range lanes.lanes {
-		if expected, ok := want[l.name]; ok && l.heavy != expected {
-			t.Errorf("%s heavy = %v, want %v", l.name, l.heavy, expected)
+	want := map[string]bool{
+		"archive": true, "chat-compression": true, "topics": true, "organize": true,
+		"titles": true, "minutes": true, "recap": true, "index": false,
+	}
+	check := func() {
+		t.Helper()
+		lanes := c.LaneSet(&Rounds{})
+		if len(lanes.lanes) != len(want) {
+			t.Fatalf("lane count = %d, want %d", len(lanes.lanes), len(want))
+		}
+		for _, l := range lanes.lanes {
+			if expected, ok := want[l.name]; !ok || l.heavy != expected {
+				t.Errorf("%s heavy = %v, want %v", l.name, l.heavy, expected)
+			}
 		}
 	}
+	check()
+	c.BindExtensions(&retainTestProvider{configured: true})
+	want["source-events"], want["memory-retain"], want["memory-receipts"] = false, false, false
+	check()
 }
 
 func TestKBLaneGlobalCapDoesNotDropDueWork(t *testing.T) {

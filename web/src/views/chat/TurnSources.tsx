@@ -13,6 +13,7 @@ import { turnSources } from "../../lib/turn-sources";
 import type { Step } from "../../lib/turns";
 import { Icon } from "../../ui/icons";
 import { t } from "../../i18n";
+export { TurnMemoryInjections } from "./TurnMemoryInjections";
 
 export const TURN_SOURCE_CHIP_CLASS = "flex h-7 min-w-0 items-center gap-1.5 rounded-control bg-surface px-2 text-label text-ink-2 shadow-btn transition-colors hover:bg-hover hover:text-ink [@media(pointer:coarse)]:h-9";
 const CHIP = TURN_SOURCE_CHIP_CLASS;

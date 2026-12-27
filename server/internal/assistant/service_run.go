@@ -28,6 +28,9 @@ func (s *Service) Run(ctx context.Context) {
 	ctx = db.Background(ctx)
 	go s.reactions().Run(ctx)
 	go placementusage.Retain(ctx, s.managerIdentity(), func() any { return s.store() })
+	if p := s.backgroundComponents.memoryProvenance; p != nil {
+		go p.RunPurges(ctx)
+	}
 	migration, cancelMigration := context.WithTimeout(ctx, 30*time.Second)
 	s.migrateSupervisors(migration)
 	s.MigrateRoutineRelayPushQuiet(migration)

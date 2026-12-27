@@ -6,9 +6,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { moduleOn, useModuleStates } from "../../core/module-host";
 import { t } from "../../i18n";
 import { api, credentialOwner, errorText, isAbort, subscribeCredentialOwner } from "../../lib/api";
-import { MANAGER_HEADER } from "../../lib/manager-choice";
+import { MANAGER_HEADER, sameManager, shownManager } from "../../lib/manager-choice";
 import { memoryEntries, type MemoryEntry, type MemoryFile } from "../../lib/memory";
-import { refreshAssistant } from "../../lib/store";
+import { patchAssistant, refreshAssistant } from "../../lib/store";
 import { Button, cx, Loading, toast } from "../../ui/atoms";
 import { textareaClass } from "../assistant/parts";
 import { aboutMeSaves } from "../settings/about-me-saves";
@@ -27,6 +27,7 @@ interface MemoryProfileState {
   notes?: string;
   notes_effective?: string;
   memory_dreaming?: boolean;
+  memory_turn_display?: boolean;
   memory_extension_standing_bytes?: number;
   task_lessons?: boolean;
   tasks_kernel?: boolean;
@@ -69,6 +70,7 @@ function MemoryPageInner({
   const [memoryError, setMemoryError] = useState("");
   const [open, setOpen] = useState<MemoryEntry | null>(null);
   const [dreamingBusy, setDreamingBusy] = useState(false);
+  const [turnDisplayBusy, setTurnDisplayBusy] = useState(false);
   const [standingBusy, setStandingBusy] = useState(false);
   const [lessonsBusy, setLessonsBusy] = useState(false);
   const [qualityVersion, setQualityVersion] = useState(0);
@@ -77,6 +79,7 @@ function MemoryPageInner({
   const mountedRef = useRef(true);
   const curationGroupRef = useRef<HTMLSpanElement>(null);
   const dreamingBusyRef = useRef(false);
+  const turnDisplayBusyRef = useRef(false);
   const standingBusyRef = useRef(false);
   const lessonsBusyRef = useRef(false);
   const profileAbort = useRef<AbortController | null>(null);
@@ -134,6 +137,7 @@ function MemoryPageInner({
     return () => {
       mountedRef.current = false;
       dreamingBusyRef.current = false;
+      turnDisplayBusyRef.current = false;
       standingBusyRef.current = false;
       lessonsBusyRef.current = false;
       profileAbort.current?.abort();
@@ -169,6 +173,31 @@ function MemoryPageInner({
     } finally {
       dreamingBusyRef.current = false;
       if (mountedRef.current) setDreamingBusy(false);
+    }
+  };
+
+  const setMemoryTurnDisplay = async (on: boolean) => {
+    if (turnDisplayBusyRef.current || !mountedRef.current) return;
+    turnDisplayBusyRef.current = true;
+    const prev = info?.memory_turn_display;
+    setTurnDisplayBusy(true);
+    setInfo((cur) => (cur ? { ...cur, memory_turn_display: on } : cur));
+    try {
+      const r = await scopedApi<MemoryProfileState>("/assistant", { method: "PUT", json: { memory_turn_display: on } });
+      if (!mountedRef.current) return;
+      if ((r.manager && r.manager !== manager) || r.memory_turn_display !== on) {
+        throw new Error(t("settings-assistantsettings.memory_turn_display_unconfirmed"));
+      }
+      setInfo((cur) => (cur ? { ...cur, memory_turn_display: r.memory_turn_display } : cur));
+      if (sameManager(manager, shownManager())) patchAssistant({ memory_turn_display: r.memory_turn_display });
+      void refreshAssistant().catch(() => {});
+    } catch (e) {
+      if (!mountedRef.current) return;
+      setInfo((cur) => (cur ? { ...cur, memory_turn_display: prev ?? !on } : cur));
+      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+    } finally {
+      turnDisplayBusyRef.current = false;
+      if (mountedRef.current) setTurnDisplayBusy(false);
     }
   };
 
@@ -298,6 +327,24 @@ function MemoryPageInner({
           </>
         )}
       </Group>
+
+      {typeof info?.memory_turn_display === "boolean" && (
+        <Group anchor="memory-turn-display">
+          <Row
+            anchor="memory-turn-display-switch"
+            label={t("settings-assistantsettings.memory_turn_display")}
+            hint={t("settings-assistantsettings.memory_turn_display_hint")}
+            wrapHint
+          >
+            <Switch
+              on={info.memory_turn_display}
+              disabled={turnDisplayBusy || readOnly}
+              onChange={(on) => void setMemoryTurnDisplay(on)}
+              label={t("settings-assistantsettings.memory_turn_display")}
+            />
+          </Row>
+        </Group>
+      )}
 
       {hasMemoryOptions && info && (
         <Group

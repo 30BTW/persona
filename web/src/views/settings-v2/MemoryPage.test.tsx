@@ -611,4 +611,59 @@ describe("MemoryPage", () => {
       expectMemoryGroupOpen("memory-dreaming", false);
     }
   }, 20_000);
+
+  it("persists and rolls back memory_turn_display and hides the row when older hubs omit it", async () => {
+    const puts: Array<Record<string, unknown>> = [];
+    let serverValue: boolean | undefined = true;
+    let replyOverride: (() => Response) | null = null;
+
+    vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.includes("/assistant/memory/dreams")) return json({ runs: [] });
+      if (url.includes("/assistant/directions/notes")) return json({ directions: [] });
+      if (url.includes("/assistant/memory?view=cards")) return json({ files: [] });
+      if (url.endsWith("/assistant") && method === "GET") {
+        return json({
+          manager: "assistant",
+          notes: "",
+          ...(serverValue === undefined ? {} : { memory_turn_display: serverValue }),
+        });
+      }
+      if (url.endsWith("/assistant") && method === "PUT") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        puts.push(body);
+        if (replyOverride) return replyOverride();
+        if (typeof body.memory_turn_display === "boolean") serverValue = body.memory_turn_display;
+        return json({ manager: "assistant", memory_turn_display: serverValue });
+      }
+      return json({});
+    }));
+
+    await renderMemory();
+    const row = host.querySelector<HTMLElement>('[data-settings-row="memory-turn-display-switch"]');
+    expect(row).not.toBeNull();
+    const toggle = row!.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+
+    // Toggle off -> persists.
+    await act(async () => toggle.click());
+    await flush();
+    expect(puts.at(-1)).toEqual({ memory_turn_display: false });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+
+    // Mismatched manager reply rolls back.
+    replyOverride = () => json({ manager: "other", memory_turn_display: true });
+    await act(async () => toggle.click());
+    await flush();
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+
+    // Older hub omitting memory_turn_display hides the row.
+    replyOverride = null;
+    serverValue = undefined;
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await renderMemory();
+    expect(host.querySelector('[data-settings-row="memory-turn-display-switch"]')).toBeNull();
+  });
 });

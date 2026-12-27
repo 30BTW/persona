@@ -310,3 +310,17 @@ func TestACoveredConversationKeepsItsCategoriesWhenTheTrackShrinks(t *testing.T)
 		t.Fatalf("the user's removal did not hold: %q", got)
 	}
 }
+
+func TestMainQueryScreenUsesCurrentText(t *testing.T) {
+	x := newTagging(t)
+	ctx := t.Context()
+	if x.c.MainQueryScreen(nil, true) != nil || x.c.MainQueryScreen(fakeCategories, false)(ctx, "warehouse delivery") {
+		t.Fatal("unexpected screen for clean history or disabled tagger")
+	}
+	x.expectCalls(0, "disabled")
+	check := x.c.MainQueryScreen(fakeCategories, true)
+	if !check(ctx, "warehouse delivery") || check(ctx, "doctor appointment") {
+		t.Fatal("history must neither veto a general query nor authorize a sensitive one")
+	}
+	x.expectCalls(2, "screen only this turn")
+}

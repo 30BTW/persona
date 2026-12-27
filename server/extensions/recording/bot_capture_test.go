@@ -507,6 +507,19 @@ func TestAQuietBotMeetingIsRemindedThenEnded(t *testing.T) {
 			}
 			defer feed.CloseNow()
 
+			// Dial can finish before the server registers the feed. Wait for
+			// its ready frame before maintenance can end the meeting.
+			readyCtx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+			_, frame, err := feed.Read(readyCtx)
+			stop()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ready struct{ Type string }
+			if err := json.Unmarshal(frame, &ready); err != nil || ready.Type != "ready" {
+				t.Fatalf("expected ready frame, got %q", frame)
+			}
+
 			app.maintenance.run(t.Context())
 			if told := host.told(); len(told) != 1 || !strings.Contains(told[0], ":quiet:") {
 				t.Fatalf("reminders = %q, want one, quiet", told)

@@ -283,3 +283,19 @@ func ClassifyEntry(e proto.AssistantEntry, toldSpace string, toldKnown, tagging,
 	cats, _ = normalCategories(append(cats, floor...))
 	return sceneuse.InfoUse{Categories: cats, Known: known, SourceTrack: track}
 }
+
+// SelectHandoff budgets standing rules and matched facts independently.
+func SelectHandoff(all []proto.AssistantEntry, f Assembly, info func(proto.AssistantEntry) sceneuse.InfoUse, rule func(sceneuse.InfoUse, sceneuse.Scene) sceneuse.UsageRule, ext []Entry) ([]proto.AssistantEntry, []string) {
+	var ids []string
+	for _, e := range ext {
+		if e.IsStanding() {
+			ids = append(ids, ExtensionEntryIDPrefix+e.ID())
+		}
+	}
+	rules, facts := PartitionHandoff(all, ids)
+	rf := f
+	rf.role = RoleHandOffRules
+	r, rs := SelectEntries(rules, rf, info, rule)
+	a, as := SelectEntries(facts, f, info, rule)
+	return MergeHandoff(r, a), MergeIDs(rs, as)
+}

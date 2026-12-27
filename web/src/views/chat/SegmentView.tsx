@@ -81,8 +81,10 @@ import {
   MESSAGE_WORK_STEPS,
 } from "./message-process-blocks-placements";
 
-// a finished reply's Sources row (#9132): its chunk loads only for a turn that looked something up on the web
-const TurnSources = lazy(() => import("./TurnSources").then((m) => ({ default: m.TurnSources })));
+// a finished reply's Sources row (#9132) and per-turn memory capsule: share one lazy chunk, loaded only when used
+const loadTurnSources = () => import("./TurnSources");
+const TurnSources = lazy(() => loadTurnSources().then((m) => ({ default: m.TurnSources })));
+const TurnMemoryInjections = lazy(() => loadTurnSources().then((m) => ({ default: m.TurnMemoryInjections })));
 // Source messages load when the transcript contains an automatic or relayed input.
 const RewindSlot = lazy(() => import("./RewindSlot").then((m) => ({ default: m.RewindSlot })));
 const SourceMessage = lazy(() => import("./SourceMessage").then((m) => ({ default: m.SourceMessage })));
@@ -666,6 +668,11 @@ export const SegmentView = memo(function SegmentView({
   // starts inside it (no message of the user's): edits before the page would be missing from its counts
   // (and only while Settings › Agents › "Changed files after each reply" is on: off by default, lib/turn-changes-shown.ts)
   const cardOn = useTurnChangesShown();
+  const memoryInjections = useStore((s) =>
+    s.assistant?.memory_turn_display !== false && !trace && seg.user && isOwnMessage(seg.user) && seg.memoryInjections?.length
+      ? seg.memoryInjections
+      : undefined,
+  );
   const counted = processBlocks.showTurnChanges && cardOn && showFinishedDetails && lineStyle === "agents" && Boolean(seg.user);
   // the session's folder from the store, so the card follows it when it comes in after the transcript
   const cwd = useStore(() => (counted ? getSession(mid, sid)?.cwd : undefined));
@@ -737,6 +744,11 @@ export const SegmentView = memo(function SegmentView({
           : isLoopTick(seg.user) ? <LoopTick msg={seg.user} />
           : <UserBubble msg={seg.user} mid={mid} sid={sid} lineId={resolvedLineId} turnLive={(live || seg.turnWaiting === true) && !seg.steps.length && !seg.answer} />))}
       {rewindHere}
+      {memoryInjections && (
+        <Suspense fallback={null}>
+          <TurnMemoryInjections memories={memoryInjections} />
+        </Suspense>
+      )}
       {/* the reply below came from another model than the one before it (cindy: after the message that started it) */}
       {/* a Persona conversation's upstream refusal says why on this line, its notice drawing nothing (#23233) */}
       {seg.modelChange?.refusal && <ModelChangeDivider from={seg.modelChange.from} to={seg.modelChange.to} refusal={seg.modelChange.refusal} />}

@@ -12,9 +12,12 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/kbgraph"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/meetingtools"
+	memorypurge "github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kb/kbrel"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
@@ -55,6 +58,14 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 			a.Limit = 40
 		}
 		messages, limit := a.Messages == nil || *a.Messages, min(a.Limit, 200)
+		// An unscoped guest must never fall through to the owner's lexical
+		// index when the session partition is missing or cannot be resolved.
+		if caller := kbrel.CallerFromContext(ctx); caller != nil && caller.Guest && !scoped && !meetingtools.IsRoomScope(ctx) {
+			if reader, ok := c.memorySource.(memorySearchReader); ok && reader.PrimaryMemoryConfigured() {
+				hits := c.searchRecall(ctx, e, a.Query, a.Kind, messages, limit)
+				return c.formatSearchToolOutput(ctx, a.Query, "", 0, 0, nil, false, false, false, false, kbwire.SearchStopComplete, kbwire.SearchCauseNone, hits...)
+			}
+		}
 		var skipPath func(rel string) bool
 		var scrubText func(rel, raw string) string
 		if scoped {
@@ -107,16 +118,23 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 			stopReason    string
 			stopCause     string
 		)
-		switch {
-		case scoped:
-			out, total, hitCount, ids, truncated, aliasExpanded, partial, stopReason, stopCause, err = e.SearchCoverageScopedContextOutcome(searchCtx, a.Query, a.Kind, messages, limit, skipPath, scrubText, skips...)
-		case len(skips) != 0: // profileSkip: the fixed outward policy
-			out, total, hitCount, ids, truncated, aliasExpanded, partial, stopReason, stopCause, err = e.SearchOutwardCoverageContextOutcome(searchCtx, a.Query, a.Kind, messages, limit, skipPath)
-		default:
-			out, total, hitCount, ids, truncated, aliasExpanded, partial, stopReason, stopCause, err = e.SearchCoverageContextOutcome(searchCtx, a.Query, a.Kind, messages, limit, skipPath, skips...)
+		// Discard an in-flight result if deletion changed the source set.
+		// Retry once under the new fence. Each admission starts a fresh scan budget.
+		for attempt := 0; ; attempt++ {
+			switch {
+			case scoped:
+				out, total, hitCount, ids, truncated, aliasExpanded, partial, stopReason, stopCause, err = e.SearchCoverageScopedContextOutcome(searchCtx, a.Query, a.Kind, messages, limit, skipPath, scrubText, skips...)
+			case len(skips) != 0: // profileSkip: the fixed outward policy
+				out, total, hitCount, ids, truncated, aliasExpanded, partial, stopReason, stopCause, err = e.SearchOutwardCoverageContextOutcome(searchCtx, a.Query, a.Kind, messages, limit, skipPath)
+			default:
+				out, total, hitCount, ids, truncated, aliasExpanded, partial, stopReason, stopCause, err = e.SearchCoverageContextOutcome(searchCtx, a.Query, a.Kind, messages, limit, skipPath, skips...)
+			}
+			if attempt != 0 || !errors.Is(err, memorypurge.ErrRevoked) || searchCtx.Err() != nil {
+				break
+			}
 		}
 		parentErr := ctx.Err()
-		if err != nil { // ended while waiting for a scan slot
+		if err != nil {
 			if parentErr == nil && errors.Is(err, context.DeadlineExceeded) {
 				return "", errors.New(i18n.T(c.host.Lang(ctx), "assistant-kb_tools.search_queue_timeout"))
 			}
@@ -125,8 +143,12 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		if parentErr != nil {
 			return "", parentErr
 		}
+		var semantic []assistantwire.KBSemanticMatch
+		if skipPath == nil || scoped && guestPartition(ctx) != "" && !meetingtools.IsRoomScope(ctx) {
+			semantic = c.searchRecall(ctx, e, a.Query, a.Kind, messages, limit)
+		}
 		return c.formatSearchToolOutput(ctx, a.Query, out, total, hitCount, ids, truncated, aliasExpanded, partial,
-			kb.SearchIndexed && e.Store.SearchIndexReadyCached(), stopReason, stopCause)
+			kb.SearchIndexed && e.Store.SearchIndexReadyCached(), stopReason, stopCause, semantic...)
 	case "kb_list":
 		var a struct {
 			Kind, Tag         string
@@ -282,6 +304,8 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 			return "", fmt.Errorf("unknown tool %s", name)
 		}
 		return c.relationTool(ctx, e, args)
+	case "memory_remember":
+		return c.remember(ctx, e, args)
 	case "kb_update":
 		if scoped {
 			return "", fmt.Errorf("unknown tool %s", name)
@@ -342,7 +366,12 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		if a.Kind == kb.KindProject {
 			undo = e.TreeUndo(a.ID, a.UserUpdate)
 		}
-		id, err := e.ApplyUser(a.Kind, a.ID, a.UserUpdate)
+		apply := e.ApplyUser
+		a.LocalOnly = !canRetainSummary(ctx)
+		if !a.NotOwner && !a.LocalOnly {
+			apply = e.ApplyUserWithRetain
+		}
+		id, err := apply(a.Kind, a.ID, a.UserUpdate)
 		if err != nil {
 			// The tombstones are already durable. The root turns a non-nil tool error into the model-visible failure
 			// text from err.Error(), so carry the retire receipt on the error instead of dropping it (S4): the model
@@ -373,10 +402,18 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 	return "", fmt.Errorf("unknown tool %s", name)
 }
 
+func canRetainSummary(ctx context.Context) bool {
+	if !memoryPersonal(ctx) || requestrole.Outward(ctx) || meetingtools.IsRoomScope(ctx) {
+		return false
+	}
+	caller := kbrel.CallerFromContext(ctx)
+	return caller == nil || caller.Known && !caller.Guest && !caller.NoKBWrite && caller.Space == ""
+}
+
 // formatSearchToolOutput renders the coverage header and the text the model reads. Only a completed search may use
 // the ordinary no-match wording; every other stop with no rendered hits says that coverage is incomplete.
 func (c *Component) formatSearchToolOutput(ctx context.Context, query, out string, total, hitCount int, ids []string,
-	truncated, aliasExpanded, partial, indexReady bool, stopReason, stopCause string,
+	truncated, aliasExpanded, partial, indexReady bool, stopReason, stopCause string, semantic ...assistantwire.KBSemanticMatch,
 ) (string, error) {
 	stopReason = kbwire.NormalizeSearchStop(stopReason)
 	if stopCause == "" {
@@ -395,7 +432,7 @@ func (c *Component) formatSearchToolOutput(ctx context.Context, query, out strin
 		// Notices such as [skipped] extra-directory warnings must not mask the fact that no complete empty answer
 		// was obtained. With no displayed hit there is nothing for the general partial-results sentence to describe.
 		out = i18n.T(c.host.Lang(ctx), "assistant-kb_tools.search_incomplete_empty")
-	} else if out == "" {
+	} else if out == "" && len(semantic) == 0 {
 		l := c.host.Lang(ctx)
 		if stopReason == kbwire.SearchStopComplete && strings.TrimSpace(query) == "" {
 			out = i18n.T(l, "assistant-kb_tools.search_empty_no_query")
@@ -412,6 +449,9 @@ func (c *Component) formatSearchToolOutput(ctx context.Context, query, out strin
 		"total_candidates": total, "matched_bodyless": ids, "truncated_by_limit": truncated,
 		"stop_reason": stopReason, "stop_cause": stopCause,
 		"index_ready": indexReady, "sync_warnings": c.warnings(ctx),
+	}
+	if len(semantic) > 0 {
+		headerFields["semantic_results"] = semantic
 	}
 	if partial {
 		headerFields["partial"] = true

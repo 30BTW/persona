@@ -2,6 +2,7 @@ package node
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/identity"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/localext"
 )
 
@@ -130,14 +131,7 @@ func (f memoryNote) seenKey() string { return f.name + "\x00" + f.sum }
 
 // oneMemory: cwd is an assistant's own directory, whose memory is one for every profile. A space's directory (the
 // Health space) is not: its memory stays where Claude Code keeps it.
-func oneMemory(cwd string) bool {
-	cwd = filepath.Clean(cwd)
-	if identity.IsAssistantDir(cwd) {
-		return identity.SpaceOf(cwd) == ""
-	}
-	real, err := filepath.EvalSymlinks(cwd)
-	return err == nil && identity.IsAssistantDir(real) && identity.SpaceOf(real) == ""
-}
+func oneMemory(cwd string) bool { return nodeassistant.OneMemory(cwd) }
 
 // memoryKey is how Claude Code names cwd's project directory (it encodes the resolved path). The pure encoding core
 // lives in node/localext (W8-1b #33387).
@@ -179,7 +173,7 @@ func (n *Node) mergedMemoryDir(cwd string) string {
 // and any directory but the assistant's own.
 func (n *Node) conversationMemoryDir(id, cwd string) string {
 	isGuest, _, _, _, _ := n.guestSessionInfo(id, cwd)
-	if !oneMemory(cwd) || isGuest || n.assistantOrigin(id) == originInbox || n.isVisitorSession(id) {
+	if !oneMemory(cwd) || isGuest || n.assistantOrigin(id) == originInbox || n.isVisitorSession(id) || n.localMemoryOff(context.Background(), cwd) {
 		return ""
 	}
 	return n.memoryForUse(cwd)
@@ -346,7 +340,7 @@ func (n *Node) mergeMemoryCopies(cwd, dir string) (_ *memoryMergeRun, err error)
 		}
 	}()
 	// Nothing is written to the memory before what it holds is saved.
-	if err := copyMemoryTree(dir, filepath.Join(runDir, "before")); err != nil {
+	if err := localext.CopyMemoryTree(dir, filepath.Join(runDir, "before")); err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -388,7 +382,7 @@ func mergeMemoryCopyNote(dir, copyBackup, replacedBackup, index string, f memory
 			return rec, false, err
 		}
 	}
-	if err := writeMemoryFile(filepath.Join(copyBackup, f.name), f.data, f.mod); err != nil {
+	if err := localext.WriteMemoryFile(filepath.Join(copyBackup, f.name), f.data, f.mod); err != nil {
 		return rec, false, err
 	}
 	rec = memoryMergeFile{Name: f.name, SHA256: f.sum, Modified: f.mod.UTC()}
@@ -401,14 +395,14 @@ func mergeMemoryCopyNote(dir, copyBackup, replacedBackup, index string, f memory
 	if replaced != nil {
 		// The version this copy's note took the place of, as it was at that moment. Kept apart from before/, which
 		// stays the memory as the run found it: a later copy may replace the same name again.
-		if err := writeMemoryFile(filepath.Join(replacedBackup, f.name), replaced, *rec.MemoryModified); err != nil {
+		if err := localext.WriteMemoryFile(filepath.Join(replacedBackup, f.name), replaced, *rec.MemoryModified); err != nil {
 			return rec, changed, err
 		}
 	}
 	// A note the memory now holds as the copy has it gets an index line if the memory's index has none: also when both
 	// held it already, which is what finishes a note whose line an earlier attempt did not write.
 	if changed || rec.Action == memoryMergeSame {
-		if err := addMemoryIndexLines(dir, []memoryIndexEntry{{f.name, memoryIndexLine(index, f)}}); err != nil {
+		if err := addMemoryIndexLines(dir, []memoryIndexEntry{{f.name, localext.MemoryIndexLine(index, f.name, f.data)}}); err != nil {
 			return rec, changed, err
 		}
 	}
@@ -420,7 +414,7 @@ func writeMemoryMergeManifest(runDir string, run *memoryMergeRun) error {
 	if err != nil {
 		return err
 	}
-	return writeMemoryFile(filepath.Join(runDir, "manifest.json"), b, time.Time{})
+	return localext.WriteMemoryFile(filepath.Join(runDir, "manifest.json"), b, time.Time{})
 }
 
 // newMemoryMergeRun makes the run's directory, named for the time so that runs sort in order.
@@ -513,38 +507,12 @@ func mergeMemoryNote(dir string, f memoryNote) (action, kept string, memoryMod *
 	return "", "", nil, nil, errMemoryNoteBusy
 }
 
-func memoryTemp(dir string, data []byte, mod time.Time) (string, error) {
-	tmp, err := os.CreateTemp(dir, ".merge-*.tmp")
-	if err != nil {
-		return "", err
-	}
-	name := tmp.Name()
-	_, err = tmp.Write(data)
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Chmod(name, 0o600)
-	}
-	if err == nil && !mod.IsZero() {
-		err = os.Chtimes(name, mod, mod)
-	}
-	if err != nil {
-		os.Remove(name)
-		return "", err
-	}
-	return name, nil
-}
-
 // createMemoryNote writes f at dst unless something is there: whole or not at all, and never over another file. The
 // note is written and synced under a temporary name beside dst first, then published by one call that refuses to
 // replace: a hard link, or where there are none, a rename that refuses to replace. Only a file system with neither
 // gets dst created exclusively and written in place, and taken away again if that write fails.
 func createMemoryNote(dst string, f memoryNote) (bool, error) {
-	tmp, err := memoryTemp(filepath.Dir(dst), f.data, f.mod)
+	tmp, err := localext.MemoryTemp(filepath.Dir(dst), f.data, f.mod)
 	if err != nil {
 		return false, err
 	}
@@ -603,7 +571,7 @@ func createMemoryNoteInPlace(dst string, f memoryNote) (bool, error) {
 // replaceMemoryNote puts f in the place of dst if dst is still the file that was compared: the same time and size as
 // was, and the same bytes as cur, read again as the last thing before the rename.
 func replaceMemoryNote(dst string, f memoryNote, was fs.FileInfo, cur []byte) (bool, error) {
-	tmp, err := memoryTemp(filepath.Dir(dst), f.data, f.mod)
+	tmp, err := localext.MemoryTemp(filepath.Dir(dst), f.data, f.mod)
 	if err != nil {
 		return false, err
 	}
@@ -623,85 +591,8 @@ func replaceMemoryNote(dst string, f memoryNote, was fs.FileInfo, cur []byte) (b
 	return true, nil
 }
 
-// writeMemoryFile writes path through a temporary file beside it; a zero mod leaves the time as written.
-func writeMemoryFile(path string, data []byte, mod time.Time) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp, err := memoryTemp(filepath.Dir(path), data, mod)
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
-}
-
-// copyMemoryTree copies src's regular files to dst, keeping their times. A missing src is an empty memory. A src that
-// is itself a link is followed (WalkDir does not follow its root); links inside it are not.
-func copyMemoryTree(src, dst string) error {
-	if err := os.MkdirAll(dst, 0o700); err != nil {
-		return err
-	}
-	if real, err := filepath.EvalSymlinks(src); err == nil {
-		src = real
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if os.IsNotExist(err) && path == src {
-				return fs.SkipAll
-			}
-			return err
-		}
-		rel, err := filepath.Rel(src, path)
-		if err != nil || rel == "." {
-			return err
-		}
-		if d.IsDir() {
-			return os.MkdirAll(filepath.Join(dst, rel), 0o700)
-		}
-		info, err := d.Info()
-		if err != nil || !info.Mode().IsRegular() || strings.HasSuffix(d.Name(), ".tmp") && strings.HasPrefix(d.Name(), ".merge-") {
-			return nil
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		return writeMemoryFile(filepath.Join(dst, rel), b, info.ModTime())
-	})
-	return err
-}
-
 // memoryIndexEntry is a MEMORY.md line and the note it points to.
 type memoryIndexEntry struct{ name, line string }
-
-// memoryIndexLinks says whether a MEMORY.md line points to the note name. The
-// pure link parser lives in node/localext (W8-1b #33387).
-func memoryIndexLinks(line, name string) bool { return localext.MemoryIndexLinks(line, name) }
-
-// memoryIndexHas says whether some line of index points to the note name.
-func memoryIndexHas(index, name string) bool { return localext.MemoryIndexHas(index, name) }
-
-// memoryIndexLineOf is index's line for the note name.
-func memoryIndexLineOf(index, name string) (string, bool) {
-	return localext.MemoryIndexLineOf(index, name)
-}
-
-// memoryIndexLine is the MEMORY.md line for note f: the one its own copy's index has, else one made from the note's
-// frontmatter (its name and description).
-func memoryIndexLine(index string, f memoryNote) string {
-	return localext.MemoryIndexLine(index, f.name, f.data)
-}
-
-// memoryFrontmatter reads name and description from a note's leading `---` block.
-func memoryFrontmatter(text string) (name, description string) {
-	return localext.MemoryFrontmatter(text)
-}
 
 // addMemoryIndexLines appends to dir's MEMORY.md the lines whose note it does not point to yet. The model edits the
 // index too: it is read again just before it is replaced, and the append is redone on what is there then.
@@ -719,7 +610,7 @@ func addMemoryIndexLines(dir string, lines []memoryIndexEntry) error {
 		next := string(cur)
 		added := false
 		for _, l := range lines {
-			if memoryIndexHas(next, l.name) {
+			if localext.MemoryIndexHas(next, l.name) {
 				continue
 			}
 			if next != "" && !strings.HasSuffix(next, "\n") {
@@ -731,7 +622,7 @@ func addMemoryIndexLines(dir string, lines []memoryIndexEntry) error {
 		if !added {
 			return nil
 		}
-		tmp, err := memoryTemp(dir, []byte(next), time.Time{})
+		tmp, err := localext.MemoryTemp(dir, []byte(next), time.Time{})
 		if err != nil {
 			return err
 		}

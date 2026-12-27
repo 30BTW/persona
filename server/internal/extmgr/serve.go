@@ -119,6 +119,7 @@ func (h *Manager) Run(ctx context.Context) error {
 		h.waitForAlias(ctx, id)
 	}
 	h.publishReady()
+	go h.runLoop(ctx, h.memoryPurgeLoop)
 	if h.opts.ModuleAliasesChanged != nil {
 		h.opts.ModuleAliasesChanged()
 	}

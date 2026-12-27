@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -218,7 +219,32 @@ func RunMemoryOp(
 	if err != nil {
 		return err
 	}
+	if st := memorypurge.StoreOf(base.Store()); st != nil && ctx.Value(purgeReadbackKey{}) == nil {
+		switch op["op"] {
+		case "list", "merges":
+			l, err := memorypurge.Load(ctx, st)
+			if err != nil {
+				return err
+			}
+			scope := assistantwire.MachineArtifactScope(wireids.MachineID(machine), cwd, space)
+			for _, i := range l.Intents {
+				if a := i.Tombstone.Selector.Artifact; a != nil && a.Scope == scope && !i.ArtifactDone {
+					return ErrConflict
+				}
+			}
+		}
+	}
 	op["cwd"] = cwd
+	if op["op"] == "list" || op["op"] == "merges" {
+		ctx, err = memorypurge.CaptureWork(ctx, base.Store())
+		if err != nil {
+			return err
+		}
+		if err := base.Call(ctx, machine, assistantwire.DeviceAssistantMemory, op, out); err != nil {
+			return err
+		}
+		return memorypurge.CheckWork(ctx)
+	}
 	return base.Call(ctx, machine, assistantwire.DeviceAssistantMemory, op, out)
 }
 
@@ -355,6 +381,9 @@ func GuardAutomatedWrite(ctx context.Context, store Store, req WriteRequest, log
 
 // GuardAutomatedWriteLocked evaluates the overwrite guard assuming the caller already holds LockArtifact(store, req.ArtifactID()).
 func GuardAutomatedWriteLocked(ctx context.Context, store Store, req WriteRequest, logf func(string, ...any)) (GuardDecision, error) {
+	if err := checkArtifactFence(ctx, store, req.artifactKey, true); err != nil {
+		return GuardDecision{}, err
+	}
 	return guardAutomatedWriteMode(ctx, store, req, GuardMode(), logf)
 }
 
@@ -440,6 +469,9 @@ func RecordVersion(ctx context.Context, store Store, req WriteRequest) (assistan
 func RecordVersionLocked(ctx context.Context, store Store, req WriteRequest) (assistantwire.ArtifactProvenanceVersion, error) {
 	if store == nil {
 		return assistantwire.ArtifactProvenanceVersion{}, nil
+	}
+	if err := checkArtifactFence(ctx, store, req.artifactKey, !req.origin.IsOwner()); err != nil {
+		return assistantwire.ArtifactProvenanceVersion{}, err
 	}
 	return store.AppendArtifactProvenanceVersion(ctx, db.ArtifactProvenanceAppend{
 		ArtifactID:   req.artifactKey,
@@ -635,6 +667,9 @@ func (s *Service) History(ctx context.Context, artifactID assistantwire.Provenan
 	if err := validateTextParam(string(id), 256, true); err != nil {
 		return assistantwire.ProvenanceHistoryResponse{}, err
 	}
+	if err := checkArtifactFence(ctx, s.host.Store(), id, false); err != nil {
+		return assistantwire.ProvenanceHistoryResponse{}, err
+	}
 	versions, err := st.ListArtifactProvenanceHistory(ctx, id, limit)
 	if err != nil {
 		return assistantwire.ProvenanceHistoryResponse{}, err
@@ -683,6 +718,9 @@ func (s *Service) Rollback(ctx context.Context, artifactID assistantwire.Provena
 	unlock := s.lockArtifact(id)
 	defer unlock()
 
+	if err := checkArtifactFence(ctx, s.host.Store(), id, true); err != nil {
+		return assistantwire.ProvenanceRollbackResponse{}, err
+	}
 	if err := st.VerifyWriterLease(ctx); err != nil {
 		return assistantwire.ProvenanceRollbackResponse{}, err
 	}
@@ -791,6 +829,9 @@ func (s *Service) ApproveStaged(ctx context.Context, stageID assistantwire.Prove
 	unlock := s.lockArtifact(staged.ArtifactID)
 	defer unlock()
 
+	if err := checkArtifactFence(ctx, s.host.Store(), staged.ArtifactID, true); err != nil {
+		return assistantwire.ProvenanceStageDecisionResponse{}, err
+	}
 	staged, err = st.GetArtifactProvenanceStaged(ctx, id)
 	if errors.Is(err, db.ErrArtifactProvenanceNotFound) {
 		return assistantwire.ProvenanceStageDecisionResponse{}, ErrNotFound

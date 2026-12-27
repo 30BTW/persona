@@ -416,3 +416,30 @@ func (c *Component) KBWriteTag(ctx context.Context, text, sid, space string, bud
 	out, _ := c.normalize(append(stateCats, cats...))
 	return out, true, nil
 }
+
+// MainQueryScreen checks only the text that would leave for the memory
+// provider. A long-lived main conversation accumulates categories across
+// unrelated turns. Never clear those tags or use them to classify this text.
+// The caller has already verified a known topic and the main space.
+func (c *Component) MainQueryScreen(history []string, enabled bool) func(context.Context, string) bool {
+	if len(history) == 0 {
+		return nil
+	}
+	return func(ctx context.Context, query string) bool {
+		if !enabled || ctx.Err() != nil {
+			return false
+		}
+		ctx, cancel := context.WithTimeout(ctx, 1100*time.Millisecond)
+		defer cancel()
+		m := c.host.Models()
+		b, err := m.ResolveModel(ctx, models.PurposeInfoTag)
+		if err != nil {
+			return false
+		}
+		cfg, err := m.ApiConfig(ctx, b)
+		if err != nil || !cfg.Configured() || cfg.RunLauncher != "" {
+			return false
+		}
+		return infotagcap.ExplicitlyUncategorized(ctx, m.PurposeModel(models.PurposeInfoTag), query)
+	}
+}

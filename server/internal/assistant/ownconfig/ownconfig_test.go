@@ -135,6 +135,26 @@ func TestOwnConfigKBProjectsExistingOnly(t *testing.T) {
 	}
 }
 
+func TestOwnConfigKBChatCompressionSwitch(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "manager.json")
+	for _, tc := range []struct {
+		body string
+		off  bool
+	}{{`{"kb":{"chat_compression_off":true}}`, true}, {`{"kb":{}}`, false}} {
+		if err := os.WriteFile(file, []byte(tc.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		conf, err := Read(file, maxBatch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		set := conf.Over(assistantwire.Hello{}).KB
+		if set == nil || set.Off || set.ReadOnly || set.ChatCompressionOff != tc.off {
+			t.Fatalf("KB settings for %s: %+v", tc.body, set)
+		}
+	}
+}
+
 func TestOwnConfigSupervisionBatchRange(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "manager.json")
 	write := func(value string) {

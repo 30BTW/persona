@@ -9,11 +9,11 @@ import (
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
-// The archive lane's steps that look at every chat or project (compression, project rewrites, finished projects) run
+// The compression lane's scans run
 // at most every kbScanEvery, not at every kick (#21952): a chat that became due right after a scan waits for the scan
 // kbScanEvery later. A scan that stopped at its cap with chats left runs again at the next round, so a catch-up is not
 // slowed down.
-func TestKBArchiveLaneScansAtMostEveryScanEvery(t *testing.T) {
+func TestKBCompressionLaneScansAtMostEveryScanEvery(t *testing.T) {
 	s := newKBService(t, newFakeHub())
 	e := kbEng(t, s)
 	e.Model = lanesModel{} // a chat with nothing new to read is settled without a model call (Pending back to 0)
@@ -42,22 +42,22 @@ func TestKBArchiveLaneScansAtMostEveryScanEvery(t *testing.T) {
 		ids = append(ids, fmt.Sprintf("c%02d", i))
 		due(ids[i])
 	}
-	r := &Rounds{}
-	s.kbArchiveLane(ctx, e, r)
-	if left := pending(ids...); left != 1 || r.scan.last.IsZero() || !r.scan.more {
-		t.Fatalf("first run: %d chat(s) left (want 1, the cap is %d), scanned %v, more %v", left, kbCompressMax, !r.scan.last.IsZero(), r.scan.more)
+	r := &kbCompressionScans{}
+	s.kbCompressionLane(ctx, e, r)
+	if left := pending(ids...); left != 1 || r.last.IsZero() || !r.more {
+		t.Fatalf("first run: %d chat(s) left (want 1, the cap is %d), scanned %v, more %v", left, kbCompressMax, !r.last.IsZero(), r.more)
 	}
-	s.kbArchiveLane(ctx, e, r) // the next kick: the last scan stopped at its cap
-	if left := pending(ids...); left != 0 || r.scan.more {
-		t.Fatalf("after the cap: %d chat(s) left, more %v; want 0, false", left, r.scan.more)
+	s.kbCompressionLane(ctx, e, r) // the next kick: the last scan stopped at its cap
+	if left := pending(ids...); left != 0 || r.more {
+		t.Fatalf("after the cap: %d chat(s) left, more %v; want 0, false", left, r.more)
 	}
 	due("late")
-	s.kbArchiveLane(ctx, e, r) // the next kick, within kbScanEvery of the last scan
+	s.kbCompressionLane(ctx, e, r) // the next kick, within kbScanEvery of the last scan
 	if pending("late") != 1 {
 		t.Fatal("scanned every chat again at the next kick")
 	}
-	r.scan.last = r.scan.last.Add(-kbScanEvery)
-	s.kbArchiveLane(ctx, e, r)
+	r.last = r.last.Add(-kbScanEvery)
+	s.kbCompressionLane(ctx, e, r)
 	if pending("late") != 0 {
 		t.Fatalf("did not scan %s after the last scan", kbScanEvery)
 	}
@@ -65,7 +65,7 @@ func TestKBArchiveLaneScansAtMostEveryScanEvery(t *testing.T) {
 
 // Without a model compression does nothing and the same chats stay due: a cap reached then is no work left, or every
 // round would scan the archive again.
-func TestKBArchiveLaneNoModelIsNoWorkLeft(t *testing.T) {
+func TestKBCompressionLaneNoModelIsNoWorkLeft(t *testing.T) {
 	s := newKBService(t, newFakeHub())
 	e := kbEng(t, s)
 	e.Model, e.ModelFor = nil, nil
@@ -75,10 +75,10 @@ func TestKBArchiveLaneNoModelIsNoWorkLeft(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r := &Rounds{}
-	s.kbArchiveLane(context.Background(), e, r)
-	if r.scan.last.IsZero() || r.scan.more || r.scan.due(time.Now()) {
-		t.Fatalf("scanned %v, more %v, due again %v; want true, false, false", !r.scan.last.IsZero(), r.scan.more, r.scan.due(time.Now()))
+	r := &kbCompressionScans{}
+	s.kbCompressionLane(context.Background(), e, r)
+	if r.last.IsZero() || r.more || r.due(time.Now()) {
+		t.Fatalf("scanned %v, more %v, due again %v; want true, false, false", !r.last.IsZero(), r.more, r.due(time.Now()))
 	}
 }
 

@@ -511,7 +511,7 @@ func (s *Service) InboxItemJSON(ctx context.Context, id string) (json.RawMessage
 // InboxForget is inbox.forget: the user deleted a source's data; its items go too, those kept only as history (done
 // past inboxForget) included. It says how many went.
 func (s *Service) InboxForget(ctx context.Context, source string) (int, error) {
-	if err := s.inboxReady(ctx); err != nil {
+	if err := s.inboxReadyForPurge(ctx); err != nil {
 		return 0, err
 	}
 	b := &s.inbox
@@ -524,25 +524,10 @@ func (s *Service) InboxForget(ctx context.Context, source string) (int, error) {
 		}
 	}
 	b.mu.Unlock()
-	gone := map[string]bool{}
-	for _, id := range ids {
-		gone[id] = true
-	}
-	// Persist the deletion first: if it fails the items stay in memory, so a retry collects the same ids and
-	// finishes the job (the connector delete contract relies on a retry cleaning up what is left).
-	if st := s.inboxDB(); st != nil {
-		deleted, err := st.DeleteInboxSource(ctx, source, ids)
-		if err != nil {
-			b.saving.Unlock()
-			return 0, err
-		}
-		for _, id := range deleted {
-			gone[id] = true
-		}
-	}
-	if len(gone) == 0 {
+	count, err := inboxreconcile.DeleteSource(ctx, s.inboxDB(), source, ids)
+	if err != nil || count == 0 {
 		b.saving.Unlock()
-		return 0, nil
+		return 0, err
 	}
 	b.mu.Lock()
 	for _, id := range ids {
@@ -551,7 +536,7 @@ func (s *Service) InboxForget(ctx context.Context, source string) (int, error) {
 	b.mu.Unlock()
 	b.saving.Unlock()
 	s.inboxChanged(ctx, nil)
-	return len(gone), nil
+	return count, nil
 }
 
 // inboxReport is what the hub shows of the inbox (the snapshot's inbox): the AI twin's conversations; nil while the

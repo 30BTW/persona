@@ -230,6 +230,7 @@ func fleetSetting(key string) bool {
 		"assistant.kb_topics",
 		"assistant.memory_dreaming",
 		"assistant.memory_dreaming_leaders",
+		MemoryTurnDisplayKey,
 		"assistant.memory_extension_standing_bytes",
 		"assistant.auto_supervision_mode",
 		"assistant.auto_supervision_messages",

@@ -318,6 +318,37 @@ RETURNING `+artifactProvenanceVersionCols,
 	return out, err
 }
 
+// EraseArtifactHistory removes recoverable payloads and staged proposals for
+// an explicitly forgotten memory file. Retain the latest revision number
+// so a stale optimistic edit cannot match a future newly created version.
+func (d *DB) EraseArtifactHistory(ctx context.Context, id assistantwire.ProvenanceArtifactID) error {
+	return d.artifactProvenanceTx(ctx, string(id), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM artifact_provenance_staged WHERE artifact_id=$1`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM artifact_provenance_versions WHERE artifact_id=$1
+			AND version < (SELECT max(version) FROM artifact_provenance_versions WHERE artifact_id=$1)`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE artifact_provenance_versions SET
+			content_text='',content_bytes=0,content_digest=$2,prev_digest='',author='owner',
+			session_ref='',lineage_id='',restored_from_version=0,note='deleted:owner_tombstone',
+			source='owner_manual',pinned_owner=true WHERE artifact_id=$1`, id, ArtifactContentDigest("")); err != nil {
+			return err
+		}
+		var remains bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM artifact_provenance_staged WHERE artifact_id=$1)
+			OR EXISTS(SELECT 1 FROM artifact_provenance_versions WHERE artifact_id=$1 AND
+			(content_text<>'' OR content_bytes<>0 OR prev_digest<>'' OR session_ref<>'' OR lineage_id<>''))`, id).Scan(&remains); err != nil {
+			return err
+		}
+		if remains {
+			return errors.New("artifact purge readback found retained content")
+		}
+		return nil
+	})
+}
+
 // LatestArtifactProvenanceVersion returns the latest immutable version snapshot for artifactID.
 func (d *DB) LatestArtifactProvenanceVersion(ctx context.Context, artifactID assistantwire.ProvenanceArtifactID) (assistantwire.ArtifactProvenanceVersion, error) {
 	id := strings.TrimSpace(string(artifactID))

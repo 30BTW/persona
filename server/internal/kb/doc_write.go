@@ -27,6 +27,17 @@ var (
 	ErrBadDoc       = kbwire.ErrBadDoc
 )
 
+// RememberTag marks the owner's explicit memory_remember documents. Other document writers keep their own ownership;
+// this tag only lets the remember tool recognize revisions it may safely update and publish.
+const RememberTag = "memory-remember"
+
+var RememberTags = []string{RememberTag}
+
+// IsUserRemember reports whether item is an explicit owner remember written through PutUserDoc.
+func IsUserRemember(item *Item) bool {
+	return item != nil && item.Writer != nil && item.Writer.By == UserWriter && slices.Contains(item.Tags, RememberTag)
+}
+
 func badDoc(format string, args ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrBadDoc}, args...)...)
 }

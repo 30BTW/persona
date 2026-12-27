@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -19,7 +21,9 @@ import (
 )
 
 type okResponse struct {
-	OK bool `json:"ok"`
+	OK         bool                     `json:"ok"`
+	PurgeID    assistantwire.PurgeID    `json:"purge_id,omitempty"`
+	PurgePhase assistantwire.PurgePhase `json:"purge_phase,omitempty"`
 }
 
 // Serve mounts the owner-only memory write/delete wrappers and the 6 provenance HTTP routes.
@@ -80,6 +84,10 @@ func (s *Service) handleMemoryPut(w http.ResponseWriter, r *http.Request) {
 	unlock := s.lockArtifact(artID)
 	defer unlock()
 
+	if err := checkArtifactFence(r.Context(), s.host.Store(), artID, false); err != nil {
+		writeError(w, err)
+		return
+	}
 	op := map[string]any{"op": "write", "name": name, "content": in.Content, "space": space}
 	if machine != "" {
 		op["machine_id"] = machine
@@ -125,6 +133,10 @@ func (s *Service) handleMemoryPatch(w http.ResponseWriter, r *http.Request) {
 	unlock := s.lockArtifact(artID)
 	defer unlock()
 
+	if err := checkArtifactFence(r.Context(), s.host.Store(), artID, false); err != nil {
+		writeError(w, err)
+		return
+	}
 	var out json.RawMessage
 	op := map[string]any{"op": "edit", "name": name, "edit": edit, "space": space}
 	if machine != "" {
@@ -210,6 +222,23 @@ func (s *Service) handleMemoryDelete(w http.ResponseWriter, r *http.Request) {
 	unlock := s.lockArtifact(artID)
 	defer unlock()
 
+	if _, ok := s.store().(eraseHistoryStore); ok && memorypurge.StoreOf(s.host.Store()) != nil {
+		if !memoryPurgeName.MatchString(name) || name == "MEMORY.md" {
+			apierr.Write(w, http.StatusBadRequest, ErrInvalidRequest)
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
+		defer cancel()
+		i, err := s.forgetArtifact(ctx, assistantwire.PurgeID(r.Header.Get("Idempotency-Key")), assistantwire.PurgeArtifact{
+			ID: artID, Machine: machine, Scope: scope, Name: name,
+		})
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		apierr.WriteJSON(w, okResponse{OK: true, PurgeID: i.Tombstone.ID, PurgePhase: i.Phase})
+		return
+	}
 	op := map[string]any{"op": "delete", "name": name, "space": space}
 	if machine != "" {
 		op["machine_id"] = machine

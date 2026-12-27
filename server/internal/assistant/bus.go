@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dbpools"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/managerhost"
+	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/navprefs/navprefshttp"
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
@@ -1287,6 +1288,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 				}
 				if err == nil && p.Method == DeviceSessionItems {
 					out = s.logicalHistory().OverlayBranches(pre, machine, p.Params, out)
+					out = memoryapp.OverlayTurnMemoryInjections(pre, s.store(), settings.DefaultOn(s.settings(pre).MemoryTurnDisplay), s.logicalSessionRoot(pre, memoryapp.SessionItemsID(p.Params)), p.Params, out)
 				}
 				return out, managerhost.DispatchError(pre, err)
 			}
@@ -1301,6 +1303,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 				}
 				if err == nil && p.Method == DeviceSessionItems {
 					out = s.logicalHistory().OverlayBranches(pre, machine, p.Params, out)
+					out = memoryapp.OverlayTurnMemoryInjections(pre, s.store(), settings.DefaultOn(s.settings(pre).MemoryTurnDisplay), s.logicalSessionRoot(pre, memoryapp.SessionItemsID(p.Params)), p.Params, out)
 				}
 				return out, entryDeadline(pre, err)
 			}
@@ -1339,7 +1342,8 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 						if hp, ok := views.ParseHighlightRequest(p.Params); ok {
 							raw = s.viewsComp().OverlayTimelineHighlights(ctx, d.Canonical(p.MachineID), hp.SessionID, raw)
 						}
-						out = s.logicalHistory().OverlayBranches(ctx, d.Canonical(p.MachineID), p.Params, raw)
+						raw = s.logicalHistory().OverlayBranches(ctx, d.Canonical(p.MachineID), p.Params, raw)
+						out = memoryapp.OverlayTurnMemoryInjections(ctx, s.store(), settings.DefaultOn(s.settings(ctx).MemoryTurnDisplay), s.logicalSessionRoot(ctx, memoryapp.SessionItemsID(p.Params)), p.Params, raw)
 					}
 				}
 				out = s.logicalHistory().PlainRewindPreview(ctx, d.Canonical(p.MachineID), p, out)

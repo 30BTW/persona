@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
@@ -84,8 +85,17 @@ func UnderMemory(paths []string, cwd, dir string) bool {
 // CodexMemoryPrompt tells Codex about the assistant's memory: the same directory and format as Claude Code's
 // auto-memory for the assistant's directory (memory.go), so both agents read and write one memory and the app's
 // "Memory" page shows it whichever runs. The index (MEMORY.md) goes in as it is now; the files are read when needed.
-func CodexMemoryPrompt(dir string) string {
-	m := prompts.CodexMemory{Dir: dir}
+func CodexMemoryPrompt(dir string, cfg proto.AssistantLark) string {
+	if cfg.AutoMemoryOff {
+		if !cfg.PrimaryMemoryWriter {
+			return ""
+		}
+		dir = ""
+	}
+	m := prompts.CodexMemory{Dir: dir, PrimaryMemoryWriter: cfg.PrimaryMemoryWriter}
+	if dir == "" {
+		return prompts.RenderCodexMemory(m)
+	}
 	index, _ := os.ReadFile(filepath.Join(dir, "MEMORY.md"))
 	if len(index) > 24*1024 {
 		m.Index, m.Truncated = strings.TrimLeftFunc(string(index[:24*1024]), unicode.IsSpace), true

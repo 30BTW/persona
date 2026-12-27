@@ -1,4 +1,4 @@
-package extmgr
+package memoryhost
 
 import (
 	"context"

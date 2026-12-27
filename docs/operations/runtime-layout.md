@@ -53,7 +53,7 @@ older version can still use.
 | `plugins/` | [Extension Manager](../../server/internal/extmgr/extension_compat.go) | Yes | Yes | Former extension location. The Manager may migrate it or keep a compatibility link here. |
 | `skills/` | [Assistant skills](../../server/internal/assistantskills/embed.go) | Yes | Yes | User skills loaded into Assistant workspaces and referenced by their links. |
 | `plugin-skills/` | [Assistant skills](../../server/internal/assistantskills/plugins.go) | Yes | Yes | Deployed extension skills used by the Assistant at this version. |
-| `data/` | [Manager knowledge base](../../server/internal/managerconf/files.go) | Yes | Yes | The default knowledge base, including history and attachments referenced by the Manager. |
+| `data/` | [Manager knowledge base](../../server/internal/managerconf/files.go) | Yes | Yes | The default knowledge base, including history, attachments and committed source event receipts referenced by the Manager. |
 | `uploads/` | [Node upload service](../../server/internal/node/upload.go) | Yes | Yes | Persisted conversation and task files referenced by Hub or Manager state. |
 
 ## Exclusions within collected trees
@@ -110,6 +110,10 @@ example, a note named `meeting.log` stays in the archive. Socket and FIFO entrie
 | `recordings/*/attachments/audio/` | [Manager meeting transcription](../../server/internal/recordingwire/rules.go) | No | No | Intermediate Hub-transcribed audio is deleted after minutes are written. |
 | `outbound_compose.jsonl*` | [Manager outbound composer](../../server/internal/assistant/outboundcomposeadapt/telemetry.go) | No | No | Bounded rotating anonymous telemetry log (`outbound_compose.jsonl` and `.1`, up to 20 MiB each) is transient operational diagnostics. |
 | `outbound_doc_writes.jsonl*` | [Manager outbound doc write ledger](../../server/internal/assistant/outboundcomposeadapt/doc_ledger.go) | No | No | Bounded rotating anonymous local doc write ledger (`outbound_doc_writes.jsonl` and `.1`, up to 10 MiB each) is transient operational diagnostics for zero-RPC staleness checks. |
+
+The registered knowledge root (`data/` or the configured `kb_dir`) includes `.source-event-receipts/` in its
+version-coupled backup. These Manager-owned commit receipts are needed to reconcile the Postgres event stream after
+recovery, so the nested directory is covered by the existing knowledge-root inclusion.
 
 ## Runtime paths excluded by default
 

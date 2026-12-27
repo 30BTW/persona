@@ -219,6 +219,8 @@ interface AssistantState extends AgentAutoNamingState, AutoCompactProfile, Todos
   /** Consolidate durable preferences and explicit corrections from the idle main chat into dreaming.md (#18472):
    *  off by default (or follows manager.json); unset from a hub before it. */
   memory_dreaming?: boolean;
+  /** Show per-turn automatically injected reference memories above assistant replies (default true). */
+  memory_turn_display?: boolean;
   /** "Follow-up messages while replying" (#3278, #23266): false = queue (default), true = send immediately; omitted on older hubs. */
   interject_background?: boolean;
 }
@@ -998,6 +1000,23 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
       toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
     } finally {
       setDreamingBusy(false);
+    }
+  };
+
+  const [turnDisplayBusy, setTurnDisplayBusy] = useState(false);
+  const setMemoryTurnDisplay = async (on: boolean) => {
+    const before = info?.memory_turn_display;
+    setTurnDisplayBusy(true);
+    setInfo((i) => (i ? { ...i, memory_turn_display: on } : i));
+    try {
+      const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: { memory_turn_display: on } });
+      if (r.manager !== manager || r.memory_turn_display !== on) throw new Error(t("settings-assistantsettings.memory_turn_display_unconfirmed"));
+      setInfo((i) => (i ? { ...i, memory_turn_display: r.memory_turn_display } : i));
+    } catch (e) {
+      setInfo((i) => (i && typeof before === "boolean" ? { ...i, memory_turn_display: before } : i));
+      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+    } finally {
+      setTurnDisplayBusy(false);
     }
   };
 
@@ -1782,6 +1801,19 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
           entries.map((e) => <MemoryRow key={e.file.name} e={e} onOpen={() => setOpen(e)} />)
         )}
       </Group>
+
+      {typeof info?.memory_turn_display === "boolean" && (
+        <Group anchor="memory-turn-display">
+          <Row label={t("settings-assistantsettings.memory_turn_display")} hint={t("settings-assistantsettings.memory_turn_display_hint")} wrapHint>
+            <Switch
+              on={info.memory_turn_display}
+              onChange={(on) => void setMemoryTurnDisplay(on)}
+              disabled={turnDisplayBusy || info.manager !== manager}
+              label={t("settings-assistantsettings.memory_turn_display")}
+            />
+          </Row>
+        </Group>
+      )}
 
       {typeof info?.memory_dreaming === "boolean" && (
         <Group anchor="memory-dreaming" footer={t("settings-assistantsettings.memory_dreaming_footer")}>

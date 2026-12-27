@@ -106,6 +106,8 @@ func (e *Engine) refreshGroupMemberSummaries(people []string) {
 }
 
 func (e *Engine) writePersonSummary(pid string) error {
+	e.Store.personMu.Lock()
+	defer e.Store.personMu.Unlock()
 	p, ok, err := e.Store.PersonStrict(pid)
 	if err != nil {
 		return err
@@ -117,6 +119,10 @@ func (e *Engine) writePersonSummary(pid string) error {
 	if err != nil {
 		return err
 	}
+	return e.Store.PutSummary(KindPerson, pid, e.renderPersonSummary(p, profiles))
+}
+
+func (e *Engine) renderPersonSummary(p *Person, profiles map[string]storedProfile) string {
 	var b strings.Builder
 	lang := e.ownerLang()
 	owner := strings.TrimSpace(e.ownerName())
@@ -173,7 +179,7 @@ func (e *Engine) writePersonSummary(pid string) error {
 			}
 		}
 	}
-	return e.Store.PutSummary(KindPerson, pid, b.String())
+	return b.String()
 }
 
 func prefixed(p, s string) string {

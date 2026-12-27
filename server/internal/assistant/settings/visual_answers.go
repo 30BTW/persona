@@ -41,6 +41,11 @@ func BoolOn(v *bool) bool {
 	return v != nil && *v
 }
 
+// DefaultOn reports whether an optional default-on boolean setting pointer is enabled (nil means true).
+func DefaultOn(v *bool) bool {
+	return v == nil || *v
+}
+
 // BoolPtrPair binds an optional boolean destination pointer to a parsed patch pointer; CopyBool makes one.
 type BoolPtrPair struct {
 	dst **bool

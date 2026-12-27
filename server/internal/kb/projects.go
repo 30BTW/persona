@@ -433,17 +433,19 @@ func (e *Engine) knownProjects(text string) []prompts.KnownProject {
 // evolveProject merges a mention into its project (creating it at now), links the chat and its people when link says
 // so, and logs the update dated at, when the messages it tells of were written (timelineAt).
 func (e *Engine) evolveProject(name, kind string, aliases []string, myRole string, c *Chat, link bool, update string, at, now time.Time) string {
-	slug, _ := e.evolveProjectLinked(name, kind, aliases, myRole, c, link, update, at, now)
+	e.Store.applyMu.Lock()
+	defer e.Store.applyMu.Unlock()
+	slug, _ := e.evolveProjectLocked(name, kind, aliases, myRole, c, link, update, at, now)
 	return slug
 }
 
-func (e *Engine) evolveProjectLinked(name, kind string, aliases []string, myRole string, c *Chat, link bool, update string, at, now time.Time) (string, []string) {
+// evolveProjectLocked is evolveProject's body; the caller holds Store.applyMu. It also returns the people whose
+// project link changed, for derived-score invalidation.
+func (e *Engine) evolveProjectLocked(name, kind string, aliases []string, myRole string, c *Chat, link bool, update string, at, now time.Time) (string, []string) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", nil
 	}
-	e.Store.applyMu.Lock()
-	defer e.Store.applyMu.Unlock()
 	p := e.FindProject(name)
 	if p == nil {
 		for _, a := range aliases {

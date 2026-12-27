@@ -86,6 +86,8 @@ type Config struct {
 	} `json:"assistant"`
 	Agents *assistantwire.AgentsConfig `json:"agents"`
 	KB     *struct {
+		ChatCompressionOff bool `json:"chat_compression_off,omitempty"`
+
 		ReadOnly       bool                           `json:"read_only"`
 		Enabled        *bool                          `json:"enabled"`
 		TextDays       int                            `json:"text_days"`
@@ -283,7 +285,7 @@ func (c Config) Over(h assistantwire.Hello) assistantwire.Hello {
 		h.Agents = *c.Agents
 	}
 	if k := c.KB; k != nil {
-		h.KB = &assistantwire.KBSettings{Off: k.Enabled != nil && !*k.Enabled, ReadOnly: k.ReadOnly, TextDays: k.TextDays,
+		h.KB = &assistantwire.KBSettings{Off: k.Enabled != nil && !*k.Enabled, ReadOnly: k.ReadOnly, ChatCompressionOff: k.ChatCompressionOff, TextDays: k.TextDays,
 			AttachmentDays: k.AttachmentDays, TrashDays: k.TrashDays, SelectDays: k.SelectDays, ExtraDirs: k.ExtraDirs, RemoteFolders: k.RemoteFolders, AttachmentDaysBySource: positiveDays(k.AttachmentDaysBySource), History: k.History,
 			LarkMinutes: k.LarkMinutes, ImportProvider: k.ImportProvider, ProjectsExistingOnly: k.ProjectsExistingOnly, AliasExpand: k.AliasExpand}
 		h.Models.KBAI = k.AI

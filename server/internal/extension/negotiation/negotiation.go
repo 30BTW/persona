@@ -9,6 +9,8 @@ package negotiation
 const (
 	UIActionDeadline = "ui.action.deadline"
 	UIActionMethod   = "ui.action"
+	// MemoryEntriesContract is the opt-in version of the existing memory.entries read.
+	MemoryEntriesContract = "memory.entries.contract"
 )
 
 // Status is the outcome of one capability query.
@@ -72,7 +74,13 @@ func (s Set) Negotiate(r Request) Result {
 	}
 	// This is the host's recognition boundary, not merely a lookup in the extension's declaration. A peer cannot make
 	// an unknown feature supported by choosing a high version or by repeating its name in the request.
-	if r.Capability != UIActionDeadline {
+	switch r.Capability {
+	case UIActionDeadline:
+	case MemoryEntriesContract:
+		if r.Method != "memory.entries" {
+			return unsupported
+		}
+	default:
 		return unsupported
 	}
 	capabilityMatched := false

@@ -315,7 +315,7 @@ func (e *Engine) WriteHistory(ctx context.Context, c *Chat, msgs []SourceMessage
 	if selecting {
 		cur.Rule = usual
 	}
-	if err := e.Store.PutChat(cur); err != nil {
+	if err := e.Store.putArchivedChat(cur); err != nil {
 		return added, err
 	}
 	updated := cur.LastAt

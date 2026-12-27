@@ -45,6 +45,7 @@ func attributeChat(c *Chat, src Source) error {
 
 // Engine runs the pipeline: archive, compress, evolve, tag, prune (docs/assistant/knowledge.md).
 type Engine struct {
+	ArchiveFence func() []ArchiveExclusion
 	// Changed is installed on Store by ObserveChanges before the pipeline starts.
 	Changed func(Change)
 	// MineObserved reports only owner identity metadata, never message contents.
@@ -441,7 +442,7 @@ func (e *Engine) saveArchived(c *Chat, cursor string, n int, listed time.Time) e
 	if cur.LastAt.IsZero() {
 		cur.LastAt = listed
 	}
-	if err := e.Store.PutChat(cur); err != nil {
+	if err := e.Store.putArchivedChat(cur); err != nil {
 		e.Store.chatMu.Unlock()
 		return err
 	}

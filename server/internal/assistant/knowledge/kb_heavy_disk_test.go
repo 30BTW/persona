@@ -205,26 +205,30 @@ func TestStartupPassesWaitForTheHeavyDiskLock(t *testing.T) {
 	if !c.kb.passed {
 		t.Fatal("startup passes did not finish once the lock was free")
 	}
+	if report, err := e.ReconcileLegacyItemMetadata(t.Context()); err != nil || !report.Skipped {
+		t.Fatalf("startup did not complete legacy metadata reconciliation: %+v, %v", report, err)
+	}
 }
 
 func TestArchiveScanStaysDueWhileTheLockIsHeld(t *testing.T) {
 	c, e, _, tool := heavyDiskFixture(t)
-	var r Rounds
+	// The archive scan's cadence moved to the chat-compression/project lanes; their scans embed kbScans.
+	r := &kbScans{}
 	tool.lock()
-	if _, _, ok := c.dueHeavyDisk(context.Background(), e, kbHeavyScan, r.scan.due); ok {
+	if _, _, ok := c.dueHeavyDisk(context.Background(), e, kbHeavyScan, r.due); ok {
 		t.Fatal("the archive scan started while the host tool held the lock")
 	}
-	if !r.scan.due(time.Now()) {
+	if !r.due(time.Now()) {
 		t.Fatal("a deferred archive scan is no longer due")
 	}
 	tool.unlock()
-	_, s, ok := c.dueHeavyDisk(context.Background(), e, kbHeavyScan, r.scan.due)
+	_, s, ok := c.dueHeavyDisk(context.Background(), e, kbHeavyScan, r.due)
 	if !ok || !s.Held() {
 		t.Fatalf("the archive scan did not start once the lock was free: ok=%v", ok)
 	}
 	s.End()
-	r.scan.ran(time.Now(), false)
-	if _, _, ok := c.dueHeavyDisk(context.Background(), e, kbHeavyScan, r.scan.due); ok {
+	r.ran(time.Now(), false)
+	if _, _, ok := c.dueHeavyDisk(context.Background(), e, kbHeavyScan, r.due); ok {
 		t.Fatal("a scan that is not due took the lock")
 	}
 }

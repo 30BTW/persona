@@ -94,6 +94,24 @@ func TestHostCapabilitiesJSONIsAdditive(t *testing.T) {
 	}
 }
 
+func TestMemoryEntriesNegotiationIsReadOnly(t *testing.T) {
+	set := Set{{Name: MemoryEntriesContract, Methods: []Method{
+		{Contribution: "memory", Name: "memory.entries", Version: 3, DeadlineMS: 800},
+		{Contribution: "memory", Name: "memory.retain", Version: 2},
+	}}}
+	request := Request{Capability: MemoryEntriesContract, Contribution: "memory", Method: "memory.entries", MaxVersion: 2, MaxDeadlineMS: 350}
+	if got := set.Negotiate(request); got != (Result{Status: Supported, Version: 2, DeadlineMS: 350}) {
+		t.Fatalf("negotiated read: %+v", got)
+	}
+	if got := (Set(nil)).Negotiate(request); got.Status != Unsupported {
+		t.Fatalf("legacy process negotiated a new contract: %+v", got)
+	}
+	request.Method = "memory.retain"
+	if got := set.Negotiate(request); got.Status != Unsupported {
+		t.Fatalf("announcement admitted a new write: %+v", got)
+	}
+}
+
 func TestNegotiateConcurrentReadOnly(t *testing.T) {
 	set := Set{{Name: UIActionDeadline, Methods: []Method{{
 		Contribution: "alpha", Name: UIActionMethod, Version: 2, DeadlineMS: 90_000,

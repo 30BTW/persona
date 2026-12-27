@@ -210,7 +210,7 @@ func (s *Service) delegateInput(ctx context.Context, ix proto.Interaction, c pro
 	} else if ix.TaskTitle != "" {
 		in.Task = ix.TaskTitle
 	}
-	in.Asks, in.Reply = s.recentTurns(ctx, ix.MachineID, ix.SessionID)
+	in.Asks, in.Reply = s.recentTurns(ctx, ix.MachineID, ix.SessionID, 3)
 	if in.Reply == "" {
 		in.Reply = textfmt.ClipMiddle(strings.TrimSpace(c.LastText), 800)
 	}
@@ -222,16 +222,16 @@ func (s *Service) delegateInput(ctx context.Context, ix proto.Interaction, c pro
 }
 
 // recentTurns are the user's messages in the agent's last few turns (oldest first, clipped) and its last reply.
-func (s *Service) recentTurns(ctx context.Context, machine, sid string) (asks []string, reply string) {
+func (s *Service) recentTurns(ctx context.Context, machine, sid string, n int) ([]string, string) {
 	var res struct {
 		Items []proto.Item `json:"items"`
 	}
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	if err := s.call(cctx, machine, DeviceSessionItems, map[string]any{"session_id": sid, "turns": 3, "fold_work": true}, &res); err != nil {
+	if err := s.call(cctx, machine, DeviceSessionItems, map[string]any{"session_id": sid, "turns": n, "fold_work": true}, &res); err != nil {
 		return nil, ""
 	}
-	return cardpolicy.RecentTurnsSummary(res.Items, textfmt.ClipMiddle)
+	return cardpolicy.RecentTurnsSummary(res.Items, textfmt.ClipMiddle, n)
 }
 
 // todoOfSession is the open todo the agent machine/sid works for, a task or not.

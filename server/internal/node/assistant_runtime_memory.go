@@ -44,6 +44,19 @@ func (n *Node) sessionAllowsMemoryTools(session string) (string, bool) {
 	return nodeassistant.SessionAllowsMemoryTools(w123MemoryDeps{n}, session)
 }
 
+// localMemoryOff applies the owner's assistant.auto_memory switch.
+func (n *Node) localMemoryOff(ctx context.Context, cwd string) bool {
+	return oneMemory(cwd) && n.sharedMemoryOff(ctx)
+}
+
+func (n *Node) sharedMemoryOff(ctx context.Context) bool {
+	return n.assistantLark(ctx).AutoMemoryOff
+}
+
+func (n *Node) primaryMemoryWriter(ctx context.Context) bool {
+	return n.assistantLark(ctx).PrimaryMemoryWriter
+}
+
 func (n *Node) memoryTools() []proto.Tool {
 	return nodeassistant.MemoryTools()
 }
@@ -77,7 +90,7 @@ func (d w123MemoryDeps) RecordedCwd(session string) string {
 }
 
 func (d w123MemoryDeps) AutoMemoryOff() bool {
-	return d.n.assistantLark(context.Background()).AutoMemoryOff
+	return d.n.sharedMemoryOff(context.Background())
 }
 
 func (d w123MemoryDeps) Mode(session string) string {

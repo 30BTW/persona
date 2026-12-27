@@ -257,6 +257,16 @@ func (o *Operator) Restore(ctx context.Context, opts Options) (_ Result, err err
 		return Result{}, err
 	}
 	staged = append(staged, stagedCopy{manager, managerStage})
+	// A restored snapshot can predate an owner's deletion. Carry the
+	// durable tombstones into the staging database before any of its
+	// files or database can become the live installation.
+	if merger, ok := o.backend.(interface {
+		MergeMemoryPurge(context.Context, Target, string) error
+	}); ok {
+		if err := merger.MergeMemoryPurge(ctx, manager, managerStage); err != nil {
+			return Result{}, err
+		}
+	}
 	id, err := o.identifier()
 	if err != nil {
 		return Result{}, err

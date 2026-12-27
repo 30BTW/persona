@@ -93,6 +93,21 @@ priority 90 or more stays, even past the size; the others join by priority while
 says how many were left out and that `rulebook_read` has them all. Personal rules go in only where the owner's personal
 memory may.
 
+## In the direct main conversation
+
+Under the direct prompt profile (`docs/assistant/assistant.md` "Prompt profiles"), a rulebook whose
+`audience.inject_snapshot` is on, whose `audience.roles` name `main` and that has no `audience.project` goes into the
+main conversation's `<persona-context>` snapshot (`assistant/rulebooks/main_rulebooks.go`), rendered like a leader's.
+The ledger remains available even when the memory extension is unavailable.
+
+- **Who**: the main conversation on the owner's own computer. A guest's, outward-writing, side or space conversation,
+  a clean scheduled round and the standard profile do not get it.
+- **Which rules**: active general rules. A rule of another space, of a project or of another computer, or with a
+  sensitive category, stays out; `rulebook_read` still reads it.
+- **Size**: the whole section is at most 8192 bytes. Rules go in by priority across the rulebooks, so hard lines
+  (priority 90 or more) come first, and each rulebook also keeps to its `snapshot_max_bytes`. Unlike in a leader's
+  context, hard lines cannot go past the size. A line says how many rules were left out.
+
 ## A read-only copy on a computer
 
 With `materialize.enabled`, the hub has the node of `materialize.machine_id` write the rendered rulebook with

@@ -55,6 +55,7 @@ func WithCallerAuthority(authority CallerAuthority) Option {
 type Component struct {
 	host            Host
 	syncSource      syncReader
+	memorySource    any
 	callerAuthority CallerAuthority
 }
 

@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"strconv"
+
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/kbtools/kbtoolstest"
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
@@ -25,35 +26,7 @@ func entryIDList(entries []proto.AssistantEntry) []string { return memoryapp.Ent
 
 func (m *memEntrySource) NewestAssistantEntries(_ context.Context, p proto.AssistantEntriesParams, personal bool) (proto.AssistantEntriesResult, error) {
 	m.listed++
-	var match []proto.AssistantEntry
-	for _, e := range m.entries {
-		if e.Scope.Personal && !personal {
-			continue
-		}
-		if f := p.Scope; f != nil {
-			if f.Executor != "" && e.Scope.Executor != "any" && e.Scope.Executor != f.Executor {
-				continue
-			}
-			if len(f.Machine) > 0 && len(e.Scope.Machine) > 0 && !slices.ContainsFunc(f.Machine, func(m string) bool { return slices.Contains(e.Scope.Machine, m) }) {
-				continue
-			}
-		}
-		match = append(match, e)
-	}
-	slices.Reverse(match)
-	from, _ := strconv.Atoi(p.After)
-	limit := p.Limit
-	if limit == 0 {
-		limit = 50
-	}
-	out := proto.AssistantEntriesResult{Entries: []proto.AssistantEntry{}}
-	if from < len(match) {
-		to := min(from+limit, len(match))
-		out.Entries = append(out.Entries, match[from:to]...)
-		out.HasMore = to < len(match)
-		out.After = strconv.Itoa(to)
-	}
-	return out, nil
+	return kbtoolstest.LedgerPage(m.entries, p, personal)
 }
 
 // Fake entries, oldest first: a finance rule said in qa-finance (tagged finance, personal), a general personal entry from qa-plain (its conversation tagged with none), an entry from qa-plain whose conversation was never tagged, an entry from the health space, and a general entry of the main track any executor may use.
@@ -192,7 +165,7 @@ func TestMemoryHandOffCarriesOnlyWhatTheTaskMatches(t *testing.T) {
 	s, _, _, _ := memoryAssembleService(t)
 	task := PlanTask{TodoID: "todo-qa-1", Title: "qa: monthly report", Prompt: "qa: prepare the monthly budget totals report",
 		OwnerStarted: true, MemoryTopic: []string{categoryFinance}}
-	text, _ := s.handOffMemoryContext(ctx, task, "qa-machine")
+	text := s.handOffMemory(ctx, task, "qa-machine").dispatch.Slot()
 	if !strings.Contains(text, entryQAFinance.Text) || !strings.Contains(text, entryQAMain.Text) {
 		t.Errorf("hand-off confirmed for finance lacks the finance entry or the relevant general one:\n%s", text)
 	}

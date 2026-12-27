@@ -8,7 +8,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 const (
@@ -153,7 +155,11 @@ func (j Journal) Begin(ctx context.Context, kind assistantwire.MemoryDreamKind, 
 
 // BeginWithID starts an active run with a caller-generated operation ID so proposal claims and journal runs bind atomically.
 func (j Journal) BeginWithID(ctx context.Context, kind assistantwire.MemoryDreamKind, id assistantwire.MemoryDreamOperationID, now time.Time) (Run, error) {
-	run := Run{ID: id, Kind: kind, StartedAt: now}
+	ctx, err := memorypurge.CaptureWork(ctx, j.store)
+	if err != nil {
+		return Run{}, err
+	}
+	run := Run{ID: id, Kind: kind, StartedAt: now, PolicyEpoch: memorypurge.WorkEpoch(ctx)}
 	return run, j.edit(ctx, func(b *book) (bool, otherSetting, error) {
 		if b.Active != nil {
 			return false, otherSetting{}, ErrActive
@@ -164,13 +170,71 @@ func (j Journal) BeginWithID(ctx context.Context, kind assistantwire.MemoryDream
 }
 
 func (j Journal) Prepare(ctx context.Context, run Run, change Change) error {
+	prepare := func() error {
+		return j.edit(ctx, func(b *book) (bool, otherSetting, error) {
+			if b.Active == nil || b.Active.ID != run.ID || b.Active.Change != nil {
+				return false, otherSetting{}, ErrActive
+			}
+			b.Active.Change = &change
+			return true, otherSetting{}, nil
+		})
+	}
+	if st := memorypurge.StoreOf(j.store); st != nil {
+		return memorypurge.Commit(ctx, st, run.PolicyEpoch, prepare)
+	}
+	return prepare()
+}
+
+// eraseRevokedPayloads invalidates old generated history and undo
+// snapshots whose complete source lineage cannot be verified.
+func (j Journal) eraseRevokedPayloads(ctx context.Context) error {
+	st := memorypurge.StoreOf(j.store)
+	if st == nil {
+		return nil
+	}
+	l, err := memorypurge.Load(ctx, st)
+	if err != nil {
+		return err
+	}
 	return j.edit(ctx, func(b *book) (bool, otherSetting, error) {
-		if b.Active == nil || b.Active.ID != run.ID || b.Active.Change != nil {
-			return false, otherSetting{}, ErrActive
+		changed := false
+		if b.Active != nil && b.Active.PolicyEpoch != l.Epoch && b.Active.Change != nil {
+			b.Active.Change = nil
+			changed = true
 		}
-		b.Active.Change = &change
-		return true, otherSetting{}, nil
+		for n := range b.History {
+			e := &b.History[n]
+			if revokedDreamHistory(l, e.MemoryDreamRunIntent) {
+				e.Change = nil
+				e.Undo = assistantwire.MemoryDreamUndoExpired
+				changed = true
+			}
+		}
+		return changed, otherSetting{}, nil
 	})
+}
+
+func revokedDreamHistory(l assistantwire.PurgeLedger, run Run) bool {
+	if run.Change == nil {
+		return false
+	}
+	for _, i := range l.Intents {
+		t := i.Tombstone
+		if t.Epoch <= run.PolicyEpoch {
+			continue
+		}
+		// A legacy style history derives from KB conversations without
+		// complete connector lineage, so its old generated text cannot
+		// stay visible after a source purge.
+		if t.Selector.Source != "" && run.Kind == dreamStyle {
+			return true
+		}
+		if a := t.Selector.Artifact; a != nil && a.Name == "dreaming.md" && run.Change.Progress != nil &&
+			a.Scope == assistantwire.MachineArtifactScope(wireids.MachineID(run.Change.Progress.Machine), run.Change.Cwd, "") {
+			return true
+		}
+	}
+	return false
 }
 
 func (j Journal) Active(ctx context.Context) (*Run, error) {
@@ -260,6 +324,14 @@ func (j Journal) commitFinishedLocked(b *book, state assistantwire.MemoryDreamSt
 }
 
 func (j Journal) RequestUndo(ctx context.Context, id string, now time.Time) (Entry, error) {
+	var l assistantwire.PurgeLedger
+	if st := memorypurge.StoreOf(j.store); st != nil {
+		var err error
+		l, err = memorypurge.Load(ctx, st)
+		if err != nil {
+			return Entry{}, err
+		}
+	}
 	var out Entry
 	err := j.edit(ctx, func(b *book) (bool, otherSetting, error) {
 		for i := range b.History {
@@ -268,6 +340,11 @@ func (j Journal) RequestUndo(ctx context.Context, id string, now time.Time) (Ent
 				continue
 			}
 			out = *entry
+			if entry.PolicyEpoch != l.Epoch {
+				entry.Undo, out.Undo = assistantwire.MemoryDreamUndoExpired, assistantwire.MemoryDreamUndoExpired
+				out.Change = nil
+				return true, otherSetting{}, nil
+			}
 			switch undoAt(*entry, now) {
 			case assistantwire.MemoryDreamUndoAvailable:
 				entry.Undo, out.Undo = assistantwire.MemoryDreamUndoPending, assistantwire.MemoryDreamUndoPending
@@ -356,6 +433,13 @@ func (j Journal) Status(ctx context.Context, enabled bool, waiting assistantwire
 	if err != nil {
 		return assistantwire.MemoryDreamStatus{}, err
 	}
+	var l assistantwire.PurgeLedger
+	if st := memorypurge.StoreOf(j.store); st != nil {
+		l, err = memorypurge.Load(ctx, st)
+		if err != nil {
+			return assistantwire.MemoryDreamStatus{}, err
+		}
+	}
 	current := b.Waiting
 	switch {
 	case !enabled:
@@ -375,9 +459,13 @@ func (j Journal) Status(ctx context.Context, enabled bool, waiting assistantwire
 	for _, entry := range b.History {
 		run := assistantwire.MemoryDreamRun{ID: entry.ID, Kind: entry.Kind, State: entry.State, Reason: entry.Reason,
 			StartedAt: entry.StartedAt.UTC().Format(time.RFC3339), FinishedAt: entry.FinishedAt.UTC().Format(time.RFC3339)}
-		if change := entry.Change; change != nil {
+		if change := entry.Change; change != nil && !revokedDreamHistory(l, entry.MemoryDreamRunIntent) {
+			undo := undoAt(entry, now)
+			if entry.PolicyEpoch != l.Epoch {
+				undo = assistantwire.MemoryDreamUndoExpired
+			}
 			run.Change = &assistantwire.MemoryDreamChange{
-				Before: change.Before, After: change.After, Summary: change.Summary, Sources: change.Sources, Undo: undoAt(entry, now),
+				Before: change.Before, After: change.After, Summary: change.Summary, Sources: change.Sources, Undo: undo,
 			}
 		}
 		status.History = append(status.History, run)

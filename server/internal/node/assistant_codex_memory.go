@@ -3,12 +3,15 @@ package node
 import (
 	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func readsOnlyMemory(command, cwd, dir string) bool {
 	return assistant.ReadsOnlyMemory(command, cwd, dir, timeoutArg.MatchString, safeRedirect)
 }
-func codexMemoryPrompt(dir string) string { return assistant.CodexMemoryPrompt(dir) }
+func codexMemoryPrompt(dir string) string {
+	return assistant.CodexMemoryPrompt(dir, proto.AssistantLark{})
+}
 
 // realPath is p with its symlinks resolved as far as it exists: its longest existing ancestor (a file about to be
 // written, a checkout to be made, need not exist yet), so two spellings of one place compare — a path written through a

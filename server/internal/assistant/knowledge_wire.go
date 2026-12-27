@@ -76,6 +76,7 @@ func (h knowledgeHost) PurposeModel(id string) *ai.Client { return h.s.models().
 func (h knowledgeHost) ExtensionGrant(ctx context.Context, ext string) knowledge.DocGrant {
 	return h.s.extensionGrantOf(ctx, ext)
 }
+
 func (h knowledgeHost) OpenTodoProjects(ctx context.Context) ([]string, error) {
 	return h.s.openTodoProjects(ctx)
 }

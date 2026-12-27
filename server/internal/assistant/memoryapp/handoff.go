@@ -9,10 +9,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// HandoffFactMax is the historical per-source byte cap for hand-off fact
-// details. Standing rules use the extension's standing budget instead.
-const HandoffFactMax = 1536
-
 // Dispatch standing memory: the standing rules of the worker's first message are a
 // separate channel from fact details. The pure decisions live here so the
 // assistant root only wires the sources and settings.
@@ -149,6 +145,25 @@ func MergeIDs(groups ...[]string) []string {
 			}
 			seen[id] = true
 			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func SharedOpening(entries []Entry, lang string) []proto.AssistantEntry {
+	var out []proto.AssistantEntry
+	seen := map[string]bool{}
+	for _, e := range entries {
+		row := e.Assistant(lang)
+		row.Text = FactLine(row.Text)
+		key := strings.ToLower(strings.Join(strings.Fields(row.Text), " "))
+		if seen[key] || len(RenderEntries(append(out, row), lang)) > HandoffFactMax {
+			continue
+		}
+		seen[key] = true
+		out = append(out, row)
+		if len(out) == FactCount {
+			break
 		}
 	}
 	return out

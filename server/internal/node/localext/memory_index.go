@@ -1,6 +1,9 @@
 package localext
 
-import "strings"
+import (
+	"os"
+	"strings"
+)
 
 // MemoryIndexName is the memory index file name.
 const MemoryIndexName = "MEMORY.md"
@@ -59,3 +62,21 @@ func MemoryIndexHas(index, name string) bool { return memoryIndexHas(index, name
 
 // MemoryIndexLineOf is the exported form for the node root's card/index wiring.
 func MemoryIndexLineOf(index, name string) (string, bool) { return memoryIndexLineOf(index, name) }
+
+// DropIndexLine removes the MEMORY.md pointer to a deleted file.
+func DropIndexLine(index, name string) error {
+	b, err := os.ReadFile(index)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var keep []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if !memoryIndexLinks(l, name) {
+			keep = append(keep, l)
+		}
+	}
+	return WriteAtomic(index, []byte(strings.Join(keep, "\n")))
+}

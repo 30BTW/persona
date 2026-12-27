@@ -364,6 +364,8 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 			}},
 		s.offByDefaultBoolSetting(settings.AgentBackgroundSearchKey, "assistant-settings_tool.change_agent_background_search", getSet,
 			func(v *Settings) **bool { return &v.AgentBackgroundSearch }),
+		s.offByDefaultBoolSetting(settings.AgentMemorySearchKey, "assistant-settings_tool.change_agent_memory_search", getSet,
+			func(v *Settings) **bool { return &v.AgentMemorySearch }),
 		s.offByDefaultBoolSetting(spacereview.SettingKey, "assistant-settings_tool.change_space_local_review", getSet,
 			func(v *Settings) **bool { return &v.SpaceLocalReview }),
 		s.promptSlimSetting(settings.PromptRuntimeSlimKey, "assistant-settings_tool.change_prompt_runtime_slim", getSet,
@@ -599,6 +601,7 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 				return fmt.Sprint(s.memoryDreamingOn(ctx, s.settings(ctx))), nil
 			},
 			set: s.setMemoryDreaming},
+		boolSettingWith(s, settings.MemoryTurnDisplayKey, "assistant-settings_tool.change_memory_turn_display", getSet, func(ctx context.Context) bool { return settings.DefaultOn(s.settings(ctx).MemoryTurnDisplay) }, func(v *Settings) **bool { return &v.MemoryTurnDisplay }),
 		{Setting: settings.ManagerEntry("assistant.close_ended_terminals", getSet),
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.closeEndedTerminals(ctx)), nil },
 			set: s.setCloseEndedTerminals},

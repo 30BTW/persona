@@ -388,10 +388,8 @@ func (d *w12CompactionSettingsDeps) Origin(id string) string { return d.n.assist
 
 func (d *w12CompactionSettingsDeps) Visitor(id string) bool { return d.n.isVisitorSession(id) }
 
-func (d *w12CompactionSettingsDeps) OneMemory(cwd string) bool { return oneMemory(cwd) }
-
-func (d *w12CompactionSettingsDeps) LarkAutoMemoryOff() bool {
-	return d.n.assistantLark(context.Background()).AutoMemoryOff
+func (d *w12CompactionSettingsDeps) LocalMemoryOff(cwd string) bool {
+	return d.n.localMemoryOff(context.Background(), cwd)
 }
 
 func (d *w12CompactionSettingsDeps) ConversationMemoryDir(id, cwd string) string {

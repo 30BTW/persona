@@ -104,9 +104,10 @@ const (
 )
 
 type echoLog struct {
-	mu     sync.Mutex
-	recs   map[string][]*echoRecord // session id (or scoped runtime key) -> records in the order sent
-	minGen map[int]uint64
+	memories echomatch.TurnMemories
+	mu       sync.Mutex
+	recs     map[string][]*echoRecord // session id (or scoped runtime key) -> records in the order sent
+	minGen   map[int]uint64
 }
 
 func (l *echoLog) purgeConn(serial int, minGen uint64) {
@@ -500,7 +501,7 @@ func (l *echoLog) tagIfOwned(id string, serial int, gen uint64, in string, items
 		}
 	}
 	l.mu.Unlock()
-	return tags.Apply(items)
+	return l.memories.Apply(id, tags.Apply(items), time.Now())
 }
 
 // tagReadOnly applies already-bound echo metadata without mutating Line/scanned or emitting session.echo.

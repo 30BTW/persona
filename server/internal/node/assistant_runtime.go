@@ -503,8 +503,12 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		return "", boundaryErr
 	}
 	var memDir string
-	if !noOwnerData {
-		if origin != originInbox && !(oneMemory(cwd) && n.assistantLark(ctx).AutoMemoryOff) {
+	var writer bool
+	if !noOwnerData && origin != originInbox {
+		cfg := n.assistantLark(ctx)
+		shared := oneMemory(cwd)
+		writer = shared && cfg.PrimaryMemoryWriter
+		if !shared || !cfg.AutoMemoryOff {
 			memDir = n.memoryForUse(cwd)
 		}
 	}
@@ -542,7 +546,10 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	tellOpening := !noOwnerData && origin != originInbox && h.openingRecord()
 	turn.Opening = nodeassistant.RuntimeOpening(tellOpening, opening, cwd)
 	var firstMemory string
-	turn.MemoryDir, turn.MemoryRules, firstMemory = runtimeextras.RuntimeMemory(memDir, standing)
+	if writer && standing {
+		memDir = runtimeextras.MemoryUnderHome(n.home, memDir)
+	}
+	turn.MemoryDir, turn.MemoryRules, firstMemory = runtimeextras.RuntimeMemory(memDir, standing, writer)
 	turn.Env = environment
 	var channelErr error
 	if turn.Channel, turn.NativeChannel, channelErr = runtimeextras.AgyAssistantChannel(ctx, isAgy, startedNew, noOwnerData, st.Launcher != launcher, agyChannel); channelErr != nil {
@@ -894,7 +901,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	live, commit := "", func() {}
 	if !command {
 		if !public {
-			live, commit = n.turnContext(id, n.assistantContextForCwd(id, cwd, text))
+			live, commit = n.turnContext(id, n.assistantContextForCwd(id, cwd, text, clientMsgIDFrom(ctx)))
 		}
 		// Runtimes with caps.supervision_policy receive fixed instructions out of band; other runtimes
 		// receive their frozen fixed instructions (or legacy remainder) via turn context.
@@ -905,7 +912,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		}
 		if !noOwnerData && st.AwaitingFirstMessage {
 			memoryTools := h.remoteAgent() && origin != originInbox && n.guestOf(id) == nil && !visitor && cwd != "" && identity.IsAssistantDir(filepath.Clean(cwd))
-			if inst := n.runtimeInstructionsWithTools(cwd, firstMemory, memoryTools); inst != "" {
+			if inst := nodeassistant.RuntimeInstructionsWithTools(w123GateDeps{n}, cwd, firstMemory, memoryTools, writer && (!standing || memDir == "")); inst != "" {
 				live = strings.TrimSpace(inst + "\n" + live)
 			}
 		}
@@ -1403,7 +1410,7 @@ func (n *Node) runtimeStartWithAck(ctx context.Context, h *runtimeConn, params m
 	return s, isolated, nil
 }
 func (n *Node) runtimeInstructionsWithTools(cwd, memDir string, memoryTools bool) string {
-	return nodeassistant.RuntimeInstructionsWithTools(w123GateDeps{n}, cwd, memDir, memoryTools)
+	return nodeassistant.RuntimeInstructionsWithTools(w123GateDeps{n}, cwd, memDir, memoryTools, oneMemory(cwd) && n.primaryMemoryWriter(context.Background()))
 }
 
 // assistantRuntimeSkillsForSend refreshes skills only while this process still has the prepare's connector state.

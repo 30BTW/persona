@@ -2181,6 +2181,19 @@ back) and only keeps the entry. Tell them apart by git's `CONFLICT` lines plus `
 
 ## Knowledge base (docs/assistant/knowledge.md)
 
+- Retained records can be absent from semantic search even when retention succeeds. The v2 `memory.entries`
+  request needs `include_assistant_only` when the hub verifies a personal `kb_search` caller in the main space.
+  Check both the JSON request and the returned records. Worker reads use the default scope. Personal search still
+  checks each record's origin space and current source sensitivity.
+
+- Archive retries hold immutable request content and recheck classification through the request frame write. A permanent
+  segment-level rejection must advance the checkpoint and leave a diagnostic without copying private content.
+- Keep the archive writer's scoped dataset separate from the legacy memory pool when clearing data. Save the exact
+  chat scope before local removal, then require independent extension readback for matching retained documents.
+- A pending deletion must stay resumable while its inputs move. The retain queue keeps passing a deleted chat's remaining
+  events, so a revision taken from the queue grows between retries and cannot be part of the deletion's identity. Bound
+  the engine's scan by the records it manages: a full scan of a shared bank can outlast the call timeout every time.
+
 - A saturated match counter says nothing about the rank of unread files (#33752). Check a late title and a
   missing-body document after the count fills, both with and without the index. Budget navigation rows in encoded
   bytes including line endings, reserving structured status before clipping free text.
@@ -2551,6 +2564,7 @@ and add that directory to image workflow PR paths.
 
 - Checking locks only before model calls misses corrections made during calls. Re-read metadata at actual persistence; manual writes lock touched fields by default, pipelines retain current pinned/field locks, and model waits don't hold write locks. Summaries persist field locks before body writes, preventing background writes between the steps. Clear old objects before refilling persistent values: omitted empty JSON associations don't clear old slices.
 - Source deletion must account for returning model calls. Old objects/summaries mustn't recreate entities whose metadata was deleted; discard stale project body if input associations changed, preventing forgotten sources from returning. Unlink existing reverse references too.
+- A mutable summary can change while an external delivery is pending. Stage only its reference, reread the exact current revision and classification on retry, and settle a superseded revision before delivering its replacement.
 - Declared extension permissions aren't grants: RPC and events check Granted. Explicitly list public kb methods; don't expose internal kb.forget / kb.posts_* wholesale. Read registry grant/subscription snapshots under its own lock to avoid async-event/toggle races.
 - A lock that doesn't say whose it is protects against the pipeline only (#6100): extension writes went through the same manual path as the user's and could overwrite user corrections. Attribute writes where the caller is known (the manager adds the extension id; never trust one in params), keep the holder next to the lock (`provenance`), and refuse rather than partially apply. Metadata fields the struct doesn't know are dropped on the next struct write: add new metadata to `Tagging` and to the background writes' preserved list together.
 - Owner raw handles and others' HMAC identity hints serve different purposes: encrypt separately, track sources, clean on source deletion, and exclude from ordinary metadata, search, and profile snapshots. Opaque IDs are case-sensitive; corrupted auxiliary ciphertext fails only owner reads, not the whole knowledge base.

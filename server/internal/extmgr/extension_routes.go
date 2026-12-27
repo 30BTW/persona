@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extmgr/memoryhost"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -43,6 +44,8 @@ type ExtensionDetail struct {
 	PendingPermissions []extension.PermissionLine `json:"pending_permissions,omitempty"`
 	PendingDigest      string                     `json:"pending_permissions_digest,omitempty"`
 	PendingVersion     string                     `json:"pending_version,omitempty"`
+	// MemoryInstallation lets the owner pin a memory provider in manager.json.
+	MemoryInstallation *memoryhost.Installation `json:"memory_installation,omitempty"`
 	// UI are the pages it draws, opened from its settings (plugin_page, and nav_page also on the main navigation;
 	// POST /api/v1/plugins/{id}/-/ui/{ui}).
 	UI []UIPlace `json:"ui,omitempty"`
@@ -201,6 +204,10 @@ func (ps *extensions) detail(ctx context.Context, p *extension.Extension) Extens
 		d.Form = nodeConfirmForm(l, form, m, d.Name)
 	}
 	caller := principalOf(ctx)
+	if (caller.Owner || caller.Admin) && caller.Extension == "" && extension.DeclaresMemorySources(p) &&
+		!p.Record.InstalledAt.IsZero() && p.Record.GrantedDigest != "" {
+		d.MemoryInstallation = &memoryhost.Installation{InstalledAt: p.Record.InstalledAt, PermissionDigest: p.Record.GrantedDigest}
+	}
 	for _, u := range ps.localizeUI(l, ps.uiPlaces("", "", extwire.UIPlatform(caller.Client), caller.UICapabilities)) {
 		if u.Extension == p.Record.ID && extension.FullPage(u.Placement) {
 			d.UI = append(d.UI, u)

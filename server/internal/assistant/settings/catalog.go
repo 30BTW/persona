@@ -39,6 +39,7 @@ const (
 	PinnedSkillSummaryBytesKey     = "assistant.pinned_skill_summary_bytes"
 	PinnedSkillSummaryItemBytesKey = "assistant.pinned_skill_summary_item_bytes"
 	AgentBackgroundSearchKey       = "assistant.agent_background_search"
+	AgentMemorySearchKey           = "assistant.agent_memory_search"
 	// CrossSpaceBorrowKey lets the main conversation read a private space (spaceborrow.Key). Its on or off value shows on
 	// the approval card, and under Autonomous the card still waits for the owner (autonomy's settings gate).
 	CrossSpaceBorrowKey = "assistant.cross_space_borrow_enabled"
@@ -77,6 +78,9 @@ const (
 	UrgentCallOncallTrustedSendersKey = "assistant.urgent_call.oncall.trusted_senders"
 	UrgentCallOncallTrustedChatsKey   = "assistant.urgent_call.oncall.trusted_chats"
 	UrgentCallAutoTighteningsKey      = "assistant.urgent_call.auto_tightenings"
+	// MemoryTurnDisplayKey controls whether per-turn automatically injected reference memories are shown above
+	// assistant replies in chat UIs (default true). Turning it off hides the capsule immediately without affecting recall.
+	MemoryTurnDisplayKey = "assistant.memory_turn_display"
 )
 
 // promptSlimTierNote ends the catalog entry of each off-by-default prompt-slimming switch (autonomy.PromptSlimSetting).
@@ -180,6 +184,7 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		PinnedSkillSummaryBytesKey:        LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: PinnedSkillSummaryBytesKey}, i18n.En),
 		PinnedSkillSummaryItemBytesKey:    LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: PinnedSkillSummaryItemBytesKey}, i18n.En),
 		AgentBackgroundSearchKey:          LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: AgentBackgroundSearchKey}, i18n.En),
+		AgentMemorySearchKey:              LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: AgentMemorySearchKey}, i18n.En),
 		UrgentCallOncallEnabledKey:        LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: UrgentCallOncallEnabledKey}, i18n.En),
 		UrgentCallOncallP0BreakQuietKey:   LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: UrgentCallOncallP0BreakQuietKey}, i18n.En),
 		UrgentCallOncallPushWindowKey:     LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: UrgentCallOncallPushWindowKey}, i18n.En),
@@ -924,6 +929,13 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"are only a source and are never written. Applies from the next idle check.",
 			Value: "true or false",
 		},
+		MemoryTurnDisplayKey: {
+			Title: "Show injected memories in chat",
+			About: "on (the default): when a turn in the main or a direction conversation automatically injects reference memories, " +
+				"show a compact, collapsed capsule above the reply so you can expand and inspect the sanitized summaries and their sources. " +
+				"off: hide the memory capsule in chat immediately without changing memory recall. Takes effect immediately",
+			Value: "true or false (default true)",
+		},
 		"assistant.done_close_minutes": {
 			Title: "Stop completed Agents after",
 			About: "How many quiet minutes a done or idle Agent with explicit completed work evidence may wait before " +
@@ -1526,6 +1538,7 @@ var CardTitleKeys = map[string]string{
 	PinnedSkillSummaryBytesKey:                      "title_pinned_skill_summary_bytes",
 	PinnedSkillSummaryItemBytesKey:                  "title_pinned_skill_summary_item_bytes",
 	AgentBackgroundSearchKey:                        "title_agent_background_search",
+	AgentMemorySearchKey:                            "title_agent_memory_search",
 	"modules":                                       "title_modules",
 	"assistant.standing_authorizations":             "title_standing_authorizations",
 	"assistant.notes":                               "title_notes",
@@ -1603,6 +1616,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.handoff_requires_structure":          "title_handoff_requires_structure",
 	"assistant.memory_dreaming":                     "title_memory_dreaming",
 	"assistant.memory_dreaming_leaders":             "title_memory_dreaming_leaders",
+	MemoryTurnDisplayKey:                            "title_memory_turn_display",
 	OutboundUserConfirmKey:                          "title_outbound_user_confirm",
 	HideDispatchedAgentsKey:                         "title_hide_dispatched_agents",
 	"assistant.outbound_voice_gate":                 "title_outbound_voice_gate",
@@ -1701,9 +1715,10 @@ func LocalizeAgentKnowledgeSetting(entry assistantwire.Setting, lang i18n.Lang) 
 		entry.About = i18n.T(lang, prefix+"about_"+suffix)
 		entry.Value = i18n.T(lang, prefix+"value_"+suffix)
 		return entry
-	case AgentBackgroundSearchKey:
-		entry.Title = i18n.T(lang, prefix+"title_agent_background_search")
-		entry.About = i18n.T(lang, prefix+"about_agent_background_search")
+	case AgentBackgroundSearchKey, AgentMemorySearchKey:
+		suffix := strings.TrimPrefix(entry.Key, "assistant.")
+		entry.Title = i18n.T(lang, prefix+"title_"+suffix)
+		entry.About = i18n.T(lang, prefix+"about_"+suffix)
 	case UrgentCallOncallEnabledKey, UrgentCallOncallP0BreakQuietKey, UrgentCallOncallPushWindowKey,
 		UrgentCallOncallMinSeverityKey, UrgentCallOncallTrustedSendersKey, UrgentCallOncallTrustedChatsKey,
 		UrgentCallAutoTighteningsKey:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -40,7 +41,27 @@ func callKBPosts[R any](ctx context.Context, k kbPosts, method buswire.Method[as
 		return zero, errArchiveOff
 	}
 	p.Connector, p.Sources = k.id, k.sources()
+	epoch, err := k.archivePolicy(ctx)
+	if err != nil {
+		return zero, err
+	}
+	p.PolicyEpoch = epoch
 	return buswire.Call(ctx, k.h.kbCaller(), method, p)
+}
+
+func (k kbPosts) archivePolicy(ctx context.Context) (*assistantwire.PolicyEpoch, error) {
+	st := memorypurge.StoreOf(k.h.store)
+	if st == nil {
+		return nil, nil
+	}
+	l, err := memorypurge.Load(ctx, st)
+	if err != nil {
+		return nil, err
+	}
+	if memorypurge.SourceBlocked(l, k.id, false) {
+		return nil, memorypurge.ErrRevoked
+	}
+	return &l.Epoch, nil
 }
 
 // sources are the names the connector's conversations are filed under: its id, then its manifest's ArchiveSources.
@@ -77,6 +98,11 @@ func callKBItemsPut(ctx context.Context, k kbPosts, p assistantwire.KBItemsPutPa
 		return zero, errArchiveOff
 	}
 	p.Connector = k.id
+	epoch, err := k.archivePolicy(ctx)
+	if err != nil {
+		return zero, err
+	}
+	p.PolicyEpoch = epoch
 	return buswire.Call(ctx, k.h.kbCaller(), assistantwire.KBItemsPutMethod, p)
 }
 

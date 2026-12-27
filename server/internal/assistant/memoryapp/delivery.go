@@ -50,6 +50,11 @@ func RecordDeliveries(ctx context.Context, st DeliveryStore, row proto.Assistant
 		if ext == "" || !ok || local == "" {
 			continue
 		}
+		// Configured providers have a host namespace. The journal is queried
+		// by the provider's original entry ID.
+		if parts := strings.Split(local, "/"); len(parts) == 4 && parts[0] == ext {
+			local = parts[3]
+		}
 		if groups[ext] == nil {
 			groups[ext] = map[string]bool{}
 		}

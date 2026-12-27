@@ -97,3 +97,12 @@ func golden(t *testing.T, name, got string) {
 		t.Errorf("%s differs from %s\n--- got ---\n%s\n--- want ---\n%s", name, path, got, want)
 	}
 }
+
+func TestQueryRequiresExplicitEmptyCategories(t *testing.T) {
+	for _, answer := range []string{`{}`, `{"categories":null}`, `{"categories":["unknown"]}`, `{"categories":["health"]}`, `invalid`, `{"categories":[]}`} {
+		m := &tagModel{answer: answer}
+		if infotagcap.ExplicitlyUncategorized(t.Context(), m, "warehouse delivery") != (answer == `{"categories":[]}`) {
+			t.Fatalf("unexpected verdict for %s", answer)
+		}
+	}
+}

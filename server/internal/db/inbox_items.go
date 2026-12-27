@@ -87,6 +87,13 @@ func (d *DB) PutConversationInboxItems(ctx context.Context, machine, session str
 // so the delete reads no document. data->>'source' read every row's JSON (the done ones kept as history included).
 const deleteInboxSourceSQL = `DELETE FROM inbox_items WHERE id = ANY($1) OR source = $2 RETURNING id`
 
+// HasInboxSource checks both active and historical Inbox rows after deletion.
+func (d *DB) HasInboxSource(ctx context.Context, source string) (bool, error) {
+	var found bool
+	err := d.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM inbox_items WHERE source=$1)`, source).Scan(&found)
+	return found, err
+}
+
 // DeleteInboxSource removes a source's inbox items for good (the user deleted its data): ids (the items the manager
 // holds) and every other row whose item has that source, the done ones kept as history included. It returns the ids
 // of the rows it deleted.

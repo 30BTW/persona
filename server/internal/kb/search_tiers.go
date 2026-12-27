@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/kb/kblexicon"
 	"github.com/nwverse/persona/server/internal/kbwire"
 )
@@ -630,6 +631,7 @@ func (e *Engine) searchTieredOnce(ctx context.Context, epoch uint64, coverage *s
 		return report
 	}
 
+	skipPath = e.archiveSkip(skipPath)
 	// Both match modes use the same directory probes for this search. Group scopes skip probing
 	// extraDirs entirely so neither files nor timeout notices leak; meeting rooms keep main's behavior.
 	var extraDirs []string
@@ -703,7 +705,13 @@ func (e *Engine) searchTieredOnce(ctx context.Context, epoch uint64, coverage *s
 // there are neither hits nor notices.
 func (e *Engine) SearchTieredText(query string, messages bool, limit int, skipPath func(rel string) bool,
 	skip ...func(line string) bool,
-) string {
+) (text string) {
+	revision := memorypurge.Revision()
+	defer func() {
+		if revision != memorypurge.Revision() {
+			text = ""
+		}
+	}()
 	ctx, release, err := e.beginSearchContext(context.Background())
 	if err != nil {
 		return ""
@@ -735,6 +743,13 @@ func (e *Engine) SearchTieredResultsContext(ctx context.Context, query, kind str
 func (e *Engine) SearchTieredResultsContextOutcome(ctx context.Context, query, kind string, messages bool, limit int, skipPath func(rel string) bool,
 	skip ...func(line string) bool,
 ) (out []Result, reason, cause string, err error) {
+	revision := memorypurge.Revision()
+	defer func() {
+		if revision != memorypurge.Revision() {
+			out, reason, cause = nil, kbwire.SearchStopIncomplete, kbwire.SearchCauseUnknown
+			err = memorypurge.ErrRevoked
+		}
+	}()
 	stats := newSearchRunStats()
 	ctx = contextWithSearchStats(ctx, stats)
 	ctx, release, err := e.beginSearchContext(ctx)
@@ -833,7 +848,13 @@ func (e *Engine) SearchTieredResultsContextOutcome(ctx context.Context, query, k
 // SearchKindText preserves the plain path and line format for strict hits.
 func (e *Engine) SearchKindText(query, kind string, messages bool, limit int, skipPath func(rel string) bool,
 	skip ...func(line string) bool,
-) string {
+) (text string) {
+	revision := memorypurge.Revision()
+	defer func() {
+		if revision != memorypurge.Revision() {
+			text = ""
+		}
+	}()
 	ctx, release, err := e.beginSearchContext(context.Background())
 	if err != nil {
 		return ""
@@ -945,4 +966,29 @@ func (e *Engine) searchEntryVisible(kind, id string, skipPath func(string) bool,
 		}
 	}
 	return visibleSearchMetadata(rel, string(searchableReplayText(p, raw)), skips) != ""
+}
+
+// SearchTieredHits returns complete line evidence without joining entity
+// catalogs. The caller must authorize each hit before using its text.
+func (e *Engine) SearchTieredHits(ctx context.Context, query string, limit int, skipPath func(string) bool) []Hit {
+	if limit <= 0 || strings.TrimSpace(query) == "" {
+		return nil
+	}
+	revision := memorypurge.Revision()
+	stats := newSearchRunStats()
+	ctx, release, err := e.beginSearchContext(contextWithSearchStats(ctx, stats))
+	if err != nil {
+		return nil
+	}
+	defer release()
+	epoch := e.Store.search.purgeEpoch.Load()
+	rep := e.searchTieredCovered(ctx, nil, query, "", false, limit, skipPath)
+	if ctx.Err() != nil || stats.interrupted.Load() || epoch != e.Store.search.purgeEpoch.Load() || revision != memorypurge.Revision() {
+		return nil
+	}
+	hits := make([]Hit, 0, len(rep.Hits))
+	for _, h := range rep.Hits {
+		hits = append(hits, h.Hit)
+	}
+	return hits
 }

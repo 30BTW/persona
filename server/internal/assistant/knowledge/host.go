@@ -135,9 +135,11 @@ type Component struct {
 	// ui is the trusted history driver (knowledge_ui.go): nil without the module, set once by
 	// LoadUI as the assistant starts, before its loops run, so it is read without a lock; a test that sets it runs no
 	// loop that reads it.
-	ui           knowledgeuihost.Layer
-	historyHost  HistoryProvider
-	historyBound bool
+	ui             knowledgeuihost.Layer
+	historyHost    HistoryProvider
+	historyBound   bool
+	memoryRetainer MemoryRetainer
+
 	// recordingResidentMu guards the old writer's ?now=1 handler and per-id first-upload gates used by the resident
 	// phone-sync endpoints (recording_routes_c5c2.go).
 	recordingResidentMu     sync.RWMutex
@@ -165,6 +167,7 @@ func New(h Host, o Options) *Component {
 	c.kbPressure.sample = c.readKBResources
 	c.kb.kick = make(chan struct{}, 1)
 	c.kb.wake = make(chan struct{}, 1)
+	c.kb.chatCompression.writer = &chatCompressionWriter{builtin: true}
 	c.kbHistoryInit()
 	c.kb.dir, c.kb.keyDir = o.Dir, o.KeyDir
 	c.residentSpace = o.ResidentSpace

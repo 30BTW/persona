@@ -38,6 +38,7 @@ type assembled struct {
 	Entries   []proto.AssistantEntry
 	Sensitive []string
 	project   string
+	dispatch  *memoryapp.Dispatch
 }
 
 // memoryAssembly projects the manager's policy into the shared memory selector.

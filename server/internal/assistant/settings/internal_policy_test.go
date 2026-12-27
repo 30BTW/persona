@@ -50,6 +50,7 @@ func TestInternalFleetAllowlistAndHardLocks(t *testing.T) {
 		"assistant.task_lessons",
 		"assistant.kb_topics",
 		"assistant.memory_dreaming",
+		MemoryTurnDisplayKey,
 		"assistant.memory_extension_standing_bytes",
 		"assistant.auto_supervision_mode",
 		"assistant.auto_supervision_messages",

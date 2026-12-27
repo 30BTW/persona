@@ -51,10 +51,11 @@ type MemoryDreamChangeIntent struct {
 }
 
 type MemoryDreamRunIntent struct {
-	ID        MemoryDreamOperationID
-	Kind      MemoryDreamKind
-	StartedAt time.Time
-	Change    *MemoryDreamChangeIntent
+	ID          MemoryDreamOperationID
+	Kind        MemoryDreamKind
+	StartedAt   time.Time
+	Change      *MemoryDreamChangeIntent
+	PolicyEpoch PolicyEpoch `json:"policy_epoch,omitempty"`
 }
 
 type MemoryDreamRunReceipt struct {

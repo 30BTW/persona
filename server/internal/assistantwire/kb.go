@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/kbwire"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -170,6 +171,26 @@ const (
 	KBAgentRead   = "kb_agent_read"
 )
 
+// KBAgentMatch is one rule, shared fact or summary excerpt from kb_agent_search.
+type KBAgentMatch struct {
+	ID        proto.AssistantEntryID `json:"id,omitempty"`
+	Path      string                 `json:"path,omitempty"`
+	Kind      string                 `json:"kind"`
+	Text      string                 `json:"text,omitempty"`
+	UpdatedAt *time.Time             `json:"updated_at,omitempty"`
+	Note      string                 `json:"note,omitempty"`
+}
+
+// KBSemanticMatch is a result returned by the selected primary memory engine.
+// ID and Text are used by owner searches. Path is reserved for the agent-notes
+// search surface, where the caller reads the published note separately.
+type KBSemanticMatch struct {
+	Engine string                 `json:"engine"`
+	ID     proto.AssistantEntryID `json:"id,omitempty"`
+	Text   string                 `json:"text,omitempty"`
+	Path   string                 `json:"path,omitempty"`
+}
+
 // KBRemoteFolder identifies a user-configured, read-in-place knowledge source.
 type KBRemoteFolder struct {
 	Name    string `json:"name"`
@@ -180,6 +201,9 @@ type KBRemoteFolder struct {
 // KBSettings is the knowledge base's settings the manager goes by: its manager.json's kb section, laid over the hub's
 // hello (an older hub still sends its hub.json's). Its ai is the models' (HubModels.KBAI).
 type KBSettings struct {
+	// ChatCompressionOff is manager-local and only stops the chat compression writer.
+	ChatCompressionOff bool `json:"-"`
+
 	// ImportProvider is manager-local binding information. A remote hello cannot supply it.
 	ImportProvider *KBImportProvider `json:"-"`
 	ReadOnly       bool              `json:"read_only,omitempty"`       // serve local archives without collection, models or writes
@@ -269,6 +293,7 @@ type KBProject struct {
 type KBForget struct {
 	Source         string   `json:"source"`
 	ArchiveSources []string `json:"archive_sources,omitempty"`
+	PurgeID        PurgeID  `json:"purge_id,omitempty"`
 }
 
 // KBForgotten is kb.forget's answer: how many entities were removed.
@@ -294,7 +319,8 @@ type KBContextResult struct {
 
 // KBPosts is the params of the kb.posts_* and kb.archived_chats calls (each takes the fields its line above names).
 type KBPosts struct {
-	Connector string `json:"connector"`
+	Connector   string       `json:"connector"`
+	PolicyEpoch *PolicyEpoch `json:"policy_epoch,omitempty"`
 	// Sources are the names the connector's conversations are filed under: its id, then its manifest's ArchiveSources.
 	Sources  []string                    `json:"sources,omitempty"`
 	Posts    []connectorwire.PostPut     `json:"posts,omitempty"`
@@ -341,8 +367,9 @@ type KBItems struct {
 // KBItemsPutParams is kb.items_put's params: a connector's pushed item batch. The extmgr binds Connector to the
 // calling connector's id before the call reaches the knowledge base, so a program cannot name another source.
 type KBItemsPutParams struct {
-	Connector string        `json:"connector"`
-	Items     []kbwire.Item `json:"items"`
+	Connector   string        `json:"connector"`
+	PolicyEpoch *PolicyEpoch  `json:"policy_epoch,omitempty"`
+	Items       []kbwire.Item `json:"items"`
 }
 
 // KBItemsPutResult is kb.items_put's durable acknowledgment: the unified ingestion core's counts.

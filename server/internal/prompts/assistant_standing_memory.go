@@ -25,6 +25,11 @@ func RenderEntityMemory(d StandingMemory) string {
 	return render("assistant/snapshot_entity_memory", d)
 }
 
+// RenderReferenceFacts keeps recalled facts distinct from standing instructions.
+func RenderReferenceFacts(d StandingMemory) string {
+	return render("assistant/reference_facts", d)
+}
+
 // LeaderProjectMemory is the snapshot section of extension project memory for a leader's bound project.
 type LeaderProjectMemory struct {
 	Language string

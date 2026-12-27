@@ -118,6 +118,7 @@ func (e *Engine) commitProject(snapshot *Project, input projectInput, d projectD
 				return err
 			}
 			summaryChanged = true
+			s.bumpMutationVersion()
 			if !wroteOneLine && current.OneLine != "" {
 				current.OneLineNeedsReview = true
 			}
@@ -135,6 +136,19 @@ func (e *Engine) commitProject(snapshot *Project, input projectInput, d projectD
 		rec.SummaryHash = evidenceHash([]byte(summary))
 		current.FieldCoverage["one_line"] = rec
 		current.OneLineNeedsReview = false
+	}
+	// Publish while the exact bytes are pinned. A failed receipt leaves the
+	// project dirty so the next refresh can retry even if the file is unchanged.
+	if s.recordEvents() && current.SummaryOrigin == OriginAgent && !current.LocalOnly && len(current.SensitiveCategories) == 0 && strings.TrimSpace(d.Summary) != "" && !taggingFieldLocked(&current.Tagging, "summary") {
+		material, readErr := s.readSummaryLocked("project:" + current.Slug)
+		if readErr != nil {
+			return readErr
+		}
+		if material.Ref.SourceID != "" && material.Content == summary {
+			if err = s.publishSummaryRef(material.Ref); err != nil {
+				return err
+			}
+		}
 	}
 	if err = s.writeProjectReplayMetadata(current); err != nil {
 		return err

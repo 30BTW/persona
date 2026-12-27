@@ -522,7 +522,7 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 	// start that cannot tell where its requests go gets nothing: Claude Code decides, as before #7371. A value the
 	// node inherited never reaches claude.
 	startEnv := []string{"PERSONA_ASSISTANT=1"}
-	if procOrigin == originInbox || visitor || (oneMemory(cwd) && n.assistantLark(context.Background()).AutoMemoryOff) {
+	if procOrigin == originInbox || visitor || n.localMemoryOff(context.Background(), cwd) {
 		startEnv = append(startEnv, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
 	}
 	if toolSearch.env != "" {

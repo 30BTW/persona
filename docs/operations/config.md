@@ -574,6 +574,8 @@ A manager's own sections of the configuration are in its `manager.json`, not in 
   `interval_minutes` the least time between two runs (default 60), `binary` lark-cli's path when the manager's `PATH` cannot find it (the adapter also tries the login shell's `PATH`),
   `profile` a lark-cli profile (empty: its default), and `doc_search` the keywords that discover documents (empty: off). The import needs the user's own `lark-cli` login on the manager's computer (minutes, docs, drive scopes);
   a failure is logged and never stops the round. Changing it does not reopen the knowledge base: it is read again every round.
+  `chat_compression_off` (default `false`) independently pauses automatic chat compression. An admitted chat can finish.
+  Collection, raw browsing and deletion continue. Set it back to `false` to resume from the saved compression position.
   `speaker_turns_import` (debug only, default `false`, read once at manager start; no app or `PUT /api/v1/assistant` can change it): when `true`, enables `PUT /api/v1/recordings/{id}/speakers/turns` for importing speaker timelines ([meeting-minutes.md](../assistant/meeting-minutes.md) "Speakers (#17674)").
   `ai` (model for compression and tagging, same fields as `ai`; defaults to `inbox.triage_ai`, then `ai`), `extra_dirs` (note directories you maintain on the manager's machine, the hub machine for the built-in manager,
   e.g. a git repo of facts / lessons: `kb_search` also searches Markdown in these directories (read-only, skips dot directories such as `.git`), and the assistant's CLAUDE.md mentions them; `~/` is that machine's home).

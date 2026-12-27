@@ -139,6 +139,9 @@ func applyEntrySensitivity(en *Entry, sens bool, cat string) {
 // EntitySensitivity reports the effective sensitivity and single category (empty when untyped or multi-category) of any
 // stored knowledge-base entity kind.
 func (e *Engine) EntitySensitivity(kind, id string) (sensitive bool, category string, exists bool) {
+	if e.ArchiveHidden(kind, id) {
+		return true, "", false
+	}
 	if e == nil || e.Store == nil || id == "" {
 		return false, "", false
 	}

@@ -7,12 +7,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/kbtools"
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func (s *Service) handOffMemory(ctx context.Context, t PlanTask, machine string) assembled {
-	if s.memoryEntrySrc() == nil && s.memoryExtension == nil || s.visitorTodo(ctx, t.TodoID) != "" { // a visitor's Agent gets none
+	if s.memoryEntrySrc() == nil && s.memoryExtension == nil && !s.workerMemoryEnabled(ctx) || s.visitorTodo(ctx, t.TodoID) != "" { // a visitor's Agent gets none
 		return assembled{}
 	}
 	personal := machine != "" && machine == s.settings(ctx).MachineID
@@ -21,20 +22,17 @@ func (s *Service) handOffMemory(ctx context.Context, t PlanTask, machine string)
 	if err != nil {
 		s.logf("task %s: memory: %v", t.TodoID, err)
 	}
-	ext := s.memoryExtensionEntries(ctx, personal)
 	rulesOn := memoryapp.HandoffRulesOn(s.memoryApplicabilityOn(ctx), s.memoryHandoffStandingOn(ctx))
-	project := t.Project
-	if rulesOn && strings.TrimSpace(project) == "" {
+	if rulesOn && strings.TrimSpace(t.Project) == "" {
 		dir := t.Cwd
 		if dir == "" && t.WorkspaceResolved != nil {
 			dir = t.WorkspaceResolved.Path // the prepared workspace is the directory the task actually runs in
 		}
-		project = ""
+		t.Project = ""
 		if machine != "" && strings.TrimSpace(dir) != "" && s.knowledge != nil {
-			project = memoryapp.UniqueProjectSlug(s.knowledge.ProjectSlugsForDir(ctx, machine, dir))
+			t.Project = memoryapp.UniqueProjectSlug(s.knowledge.ProjectSlugsForDir(ctx, machine, dir))
 		}
 	}
-	t.Project = project
 	f := assembleFor{Role: memoryapp.RoleHandOff, Query: strings.TrimSpace(t.Title + "\n" + t.Prompt)}
 	s.checkMemoryApplicability(ctx, &f, cmp.Or(t.Origin, t.Supervisor), "worker", t.Project)
 	if f.MemoryCheck && t.TodoID != "" {
@@ -43,43 +41,47 @@ func (s *Service) handOffMemory(ctx context.Context, t PlanTask, machine string)
 	if t.OwnerStarted && t.Parent == "" && len(t.MemoryTopic) > 0 {
 		f.Topic, f.TopicKnown, f.Scene = t.MemoryTopic, true, f.Scene.WithConfirmedTopic(t.MemoryTopic)
 	}
+	ext := s.memoryExtensionEntries(ctx, personal)
 	all, info := s.memorySources(ctx, entries, ext, f)
-	if len(all) == 0 {
-		return assembled{}
+	var a assembled
+	if rulesOn {
+		f.ExtensionStanding = ext.standingBudget(s.memoryExtensionStandingBytes(ctx))
+		a = assembleHandoffChannels(all, f, info, ext)
+	} else if len(all) > 0 {
+		a = assembleEntries(all, f, info)
 	}
-	if !rulesOn {
-		a := assembleEntries(all, f, info)
-		a.project = t.Project
-		return a
+	local := a.Entries
+	var recheck func(context.Context) bool
+	if personal && !f.Scene.InSpace() && s.workerMemoryEnabled(ctx) {
+		authorize := func(ctx context.Context) bool {
+			origin := cmp.Or(t.Origin, t.Supervisor)
+			if origin == "" || t.InboxItem != "" || !s.workerMemoryEnabled(ctx) || !s.agentKnowledgeDestination(ctx, machine) || !s.canReadPersonalMemory(ctx, machine, origin) || s.visitorTodo(ctx, t.TodoID) != "" {
+				return false
+			}
+			if denied, known := s.notOwnerSession(ctx, machine, origin); !known || denied {
+				return false
+			}
+			if t.TodoID != "" {
+				todo, ok := s.todoNow(t.TodoID)
+				if !ok || todo.CancelledAt != nil || todo.DoneAt != nil || todo.InboxItem != "" || todo.Project != "" && todo.Project != t.Project {
+					return false
+				}
+			}
+			space, known := s.conversationSpace(ctx, origin)
+			return known && space == "" && (t.OwnerStarted || s.isMain(ctx, origin) || s.isLeader(ctx, origin))
+		}
+		var shared []proto.AssistantEntry
+		shared, recheck = kbtools.NewWithSync(kbToolsHost{s}, s.ext).PrepareHandoff(ctx, f.Query, t.Project, f.MemoryLang, authorize)
+		a.Entries = memoryapp.MergeHandoff(a.Entries, shared)
 	}
-	f.ExtensionStanding = ext.standingBudget(s.memoryExtensionStandingBytes(ctx))
-	a := assembleHandoffChannels(all, f, info, ext)
+	a.dispatch = memoryapp.NewDispatch(a.Entries, local, answerLanguage(s.hello(ctx).Locale), recheck)
 	a.project = t.Project
 	return a
 }
 
 func assembleHandoffChannels(all []proto.AssistantEntry, f assembleFor, info func(proto.AssistantEntry) infoUse, ext memoryExtensionBatch) assembled {
-	ruleIDs := make([]string, 0, len(ext.Entries))
-	for _, e := range ext.Entries {
-		if e.IsStanding() {
-			ruleIDs = append(ruleIDs, memoryExtensionIDPrefix+e.ID())
-		}
-	}
-	rules, facts := memoryapp.PartitionHandoff(all, ruleIDs)
-	rf := f
-	rf.Role = memoryapp.RoleHandOffRules
-	ra := assembleEntries(rules, rf, info)
-	fa := assembleEntries(facts, f, info)
-	return assembled{Entries: memoryapp.MergeHandoff(ra.Entries, fa.Entries), Sensitive: memoryapp.MergeIDs(ra.Sensitive, fa.Sensitive)}
-}
-
-func (s *Service) handOffMemoryContext(ctx context.Context, t PlanTask, machine string) (string, assembled) {
-	a := s.handOffMemory(ctx, t, machine)
-	if len(a.Entries) == 0 {
-		return "", assembled{}
-	}
-	s.journalMemory(ctx, t.Supervisor, "worker", "handoff", a.Entries, a.project, t.TodoID)
-	return s.renderMemoryEntries(ctx, a), a
+	entries, sensitive := memoryapp.SelectHandoff(all, memoryAssembly(f), info, memoryUsage, ext.Entries)
+	return assembled{Entries: entries, Sensitive: sensitive}
 }
 
 func (s *Service) renderMemoryEntries(ctx context.Context, a assembled) string {
@@ -88,7 +90,12 @@ func (s *Service) renderMemoryEntries(ctx context.Context, a assembled) string {
 
 // noteHandOffMemory writes into to-do todoID's brief which entries its first message carried, once the start went
 // through, and once per set: a start tried again with the same entries notes nothing more. A to-do with no brief yet keeps no note (logged).
-func (s *Service) noteHandOffMemory(ctx context.Context, todoID string, a assembled) {
+func (s *Service) noteHandOffMemory(ctx context.Context, supervisor, todoID string, a assembled) {
+	a.Entries = a.dispatch.Delivered()
+	if len(a.Entries) == 0 {
+		return
+	}
+	s.journalMemory(ctx, supervisor, "worker", "handoff", a.Entries, a.project, todoID)
 	brief, ok := s.briefOfTodo(todoID)
 	if todoID == "" || !ok {
 		s.logf("task %s: memory: %d entries carried, no brief to note them in", todoID, len(a.Entries))

@@ -75,78 +75,18 @@ func (s *Service) leaderProjectMemoryEntriesWith(ctx context.Context, machine, s
 	defer func() { s.journalMemory(ctx, session, "leader", "leader_project", delivered, slug) }()
 	f := assembleFor{}
 	s.checkMemoryApplicability(ctx, &f, session, "leader", slug)
-	left := leaderProjectMemoryMax
-	seenNorm := map[string]bool{}
 	b := s.cachedExtensionMemoryBatch(ctx)
 	checkDedup := dedup
 	if checkDedup == nil {
 		checkDedup = s.standingTurnDedup(ctx, machine, session, b)
 	}
-	addLine := func(source, raw string, whole ...bool) bool {
-		line := oneLine(prompts.ContextBody(raw))
-		if line == "" || left <= 0 {
-			return false
-		}
-		norm := normalizeMemoryLine(line)
-		if norm == "" || seenNorm[norm] || checkDedup.Has("", norm) {
-			return false
-		}
-		if len(line) > left {
-			if len(whole) > 0 && whole[0] || left < 32 {
-				return false
-			}
-			line = clipUTF8Bytes(line, left)
-			if line == "" {
-				return false
-			}
-		}
-		seenNorm[norm] = true
-		left -= len(line)
-		entries = append(entries, prompts.RecoveryEntry{Source: source, Text: line})
-		return true
+	var tail func(memoryapp.Entry) string
+	if f.MemoryCheck {
+		tail = func(e memoryapp.Entry) string { return e.Provenance(f.MemoryPlace, f.MemoryMain, f.MemoryLang) }
 	}
-
-	// 1. Extension prompts/projects blocks.
-	if extBlocks := s.projectExtensionContext(ctx, []string{slug})[slug]; len(extBlocks) > 0 {
-		for _, blk := range extBlocks {
-			src := "project/" + slug + "/extension"
-			if blk.Name != "" {
-				src += "/" + blk.Name
-			}
-			for _, ln := range strings.Split(strings.ReplaceAll(blk.Text, "\r\n", "\n"), "\n") {
-				ln = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(ln), "- "))
-				if ln == "" {
-					continue
-				}
-				if addLine(src, ln) {
-					checkDedup.Add("", normalizeMemoryLine(ln))
-				}
-				if left == 0 {
-					return name, entries
-				}
-			}
-		}
-	}
-
-	// 2. memory_sources entries bound to this project via unified memrecall.EntryProjectMatch.
-	if len(b.Entries) == 0 || left <= 0 {
-		return name, entries
-	}
+	blocks := s.projectExtensionContext(ctx, []string{slug})[slug]
 	visible := s.nonSensitiveExtensionEntries(ctx, session, b, f)
-	for _, entry := range memoryapp.ProjectHits(visible, slug, name, checkDedup, normalizeMemoryLine) {
-		e := entry.Assistant(f.MemoryLang)
-		text := e.Text
-		if f.MemoryCheck {
-			text += entry.Provenance(f.MemoryPlace, f.MemoryMain, f.MemoryLang)
-		}
-		if addLine("project/"+slug+"/memory/"+entry.ID(), text, f.MemoryCheck) {
-			checkDedup.Add(string(e.ID), normalizeMemoryLine(e.Text))
-			delivered = append(delivered, proto.AssistantEntry{ID: e.ID, MemoryExtension: e.MemoryExtension})
-		}
-		if left == 0 {
-			break
-		}
-	}
+	entries, delivered = memoryapp.LeaderProjectEntries(slug, name, f.MemoryLang, leaderProjectMemoryMax, blocks, visible, checkDedup, normalizeMemoryLine, tail)
 	return name, entries
 }
 

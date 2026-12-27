@@ -266,3 +266,23 @@ func directIn(now time.Time, language string) string {
 func spaceIn(now time.Time, language string) string {
 	return prompts.RenderSpaceContext(prompts.SpaceContext{Now: now, Zone: now.Location().String(), Title: "Example", Language: language})
 }
+
+func TestMainFactsNeverStandIn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var b contextbudget.Book
+		res, _ := ask(t, &b, "one", "main", func(ctx context.Context) (any, bool, error) {
+			contextbudget.TurnOnly(ctx, "temporary fact")
+			return ready("local rule\ntemporary fact")(ctx)
+		})
+		if !strings.Contains(res.Text, "temporary fact") {
+			t.Fatal("first turn lost fact")
+		}
+		release := make(chan struct{})
+		res, _ = ask(t, &b, "one", "main", stuck(release, ready("later")))
+		close(release)
+		synctest.Wait()
+		if !strings.Contains(res.Text, "local rule") || strings.Contains(res.Text, "temporary fact") {
+			t.Fatal("fallback mixed turns")
+		}
+	})
+}

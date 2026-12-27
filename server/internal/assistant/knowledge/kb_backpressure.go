@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 )
@@ -27,9 +28,8 @@ const (
 	kbForegroundQuiet      = 90 * time.Second
 	kbBackgroundPoll       = 250 * time.Millisecond
 
-	// kbHeavyLaneNormal is the global number of archive/topics/organize/titles/minutes/recap runs at once. Five
-	// always-on lanes and the optional organize lane used to start together; two keeps their model work moving
-	// without several full directory and metadata scans competing for one disk.
+	// kbHeavyLaneNormal is the global number of archive/compression/topics/organize/titles/minutes/recap runs at once.
+	// A limit of two keeps their model work moving without several full directory and metadata scans competing for one disk.
 	kbHeavyLaneNormal = 2
 	kbHeavyLaneBusy   = 1
 	// kbIndexEveryBusy stretches the periodic full stat scan while the machine is restricted. A first build or a
@@ -272,6 +272,10 @@ func (c *Component) kbPolicy(e *kb.Engine) kbPressurePolicy {
 // A run that holds the heavy-disk lock (kb_heavy_disk.go) gives it back while it waits, so a host tool may use the
 // quiet disk, and takes it again before it returns: heavydisk.ErrBusy when the host tool holds it then.
 func (c *Component) waitForKBBackground(ctx context.Context, e *kb.Engine) error {
+	revision := memorypurge.Revision()
+	if err := memorypurge.CheckWork(ctx); err != nil {
+		return err
+	}
 	var resume func(error) error
 	finish := func(err error) error {
 		if resume != nil {
@@ -282,6 +286,13 @@ func (c *Component) waitForKBBackground(ctx context.Context, e *kb.Engine) error
 	for {
 		if err := ctx.Err(); err != nil {
 			return finish(err)
+		}
+		// The purge worker must be able to drain a lane that is waiting for foreground work to finish.
+		if next := memorypurge.Revision(); next != revision {
+			if err := memorypurge.CheckWork(ctx); err != nil {
+				return finish(err)
+			}
+			revision = next
 		}
 		p := c.kbPolicy(e)
 		if !p.yieldIndex && !e.SearchActive() {

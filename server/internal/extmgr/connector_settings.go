@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/proc"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -308,6 +309,17 @@ func (h *Manager) commitConnectorPreferences(ctx context.Context, id string, pat
 	defer ch.mu.Unlock()
 	if ch.cleanup.blocks(patch) {
 		return false, errConnectorCleanupRunning
+	}
+	if st := memorypurge.StoreOf(h.store); st != nil &&
+		(patch.Enabled != nil && *patch.Enabled || patch.Archive != nil && *patch.Archive || patch.Inbox != nil && *patch.Inbox) {
+		ledger, err := memorypurge.Load(ctx, st)
+		if err != nil {
+			return false, err
+		}
+		if (patch.Enabled != nil && *patch.Enabled || patch.Archive != nil && *patch.Archive) && memorypurge.SourceBlocked(ledger, id, false) ||
+			(patch.Enabled != nil && *patch.Enabled || patch.Inbox != nil && *patch.Inbox) && memorypurge.SourceBlocked(ledger, id, true) {
+			return false, errConnectorCleanupRunning
+		}
 	}
 	c := h.connectors.Get(id)
 	if c == nil {

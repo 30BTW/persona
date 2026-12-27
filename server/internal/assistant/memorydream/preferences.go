@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/provenance"
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/assistant/spaceborrow"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -104,6 +105,10 @@ func (p Preferences) key() string {
 }
 
 func (p Preferences) Run(ctx context.Context, machine, session, cwd, assistant string) {
+	ctx, err := memorypurge.CaptureWork(ctx, p.store)
+	if err != nil {
+		return
+	}
 	target := target{machine: machine, session: session, cwd: cwd, assistant: assistant}
 	var progress Progress
 	if _, err := p.store.Setting(ctx, p.key(), &progress); err != nil {
@@ -273,7 +278,12 @@ func (p Preferences) Run(ctx context.Context, machine, session, cwd, assistant s
 			}
 		}
 		// Once the journal commits, never run the model again for this operation. A lost reply is reconciled by ID.
-		state, applyErr = p.host.Apply(ctx, run, change, !p.host.CanWrite(ctx, machine, session))
+		resumeOnly := !p.host.CanWrite(ctx, machine, session)
+		applyErr = memorypurge.CommitWork(ctx, func() error {
+			var err error
+			state, err = p.host.Apply(ctx, run, change, resumeOnly)
+			return err
+		})
 		if applyErr != nil {
 			return nil
 		}

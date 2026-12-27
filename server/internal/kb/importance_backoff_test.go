@@ -420,7 +420,7 @@ func TestClearStaleCompressBackoffClearsRev1StuckAndFormatWhilePreservingOtherAn
 
 	// Verify wrapped format errors are classified while refusal still settles cleanly without backoff.
 	wrappedTypeErr := fmt.Errorf("decode digest: %w", &json.UnmarshalTypeError{Value: "number", Field: "importance"})
-	if err := e.compressFailed(context.Background(), stuck, compressWindow{}, wrappedTypeErr); err == nil {
+	if err := e.compressFailed(context.Background(), stuck, compressWindow{}, e.Store.purgeEpoch.Load(), wrappedTypeErr); err == nil {
 		t.Fatal("expected error from compressFailed")
 	}
 	stuck, _ = store.Chat("rev1-stuck")
@@ -428,7 +428,7 @@ func TestClearStaleCompressBackoffClearsRev1StuckAndFormatWhilePreservingOtherAn
 		t.Fatalf("wrapped type error state = %+v", stuck)
 	}
 
-	if err := e.compressFailed(context.Background(), stuck, compressWindow{}, ai.ErrRefused); !errors.Is(err, ai.ErrRefused) {
+	if err := e.compressFailed(context.Background(), stuck, compressWindow{}, e.Store.purgeEpoch.Load(), ai.ErrRefused); !errors.Is(err, ai.ErrRefused) {
 		t.Fatalf("refusal err = %v, want ErrRefused", err)
 	}
 	stuck, _ = store.Chat("rev1-stuck")
@@ -487,7 +487,7 @@ func TestCompressBackoffStateRapid(t *testing.T) {
 				case "format_noobj":
 					err = ai.ErrNoObject
 				}
-				_ = e.compressFailed(context.Background(), cur, compressWindow{}, err)
+				_ = e.compressFailed(context.Background(), cur, compressWindow{}, e.Store.purgeEpoch.Load(), err)
 				after, _ := store.Chat(c.ID)
 				if after.CompressFailReason != compressFailFormat {
 					t.Fatalf("%s: reason = %q, want %q", op, after.CompressFailReason, compressFailFormat)
@@ -497,13 +497,13 @@ func TestCompressBackoffStateRapid(t *testing.T) {
 					t.Fatalf("%s: wait %s outside [%s, %s]", op, wait, compressFormatRetry, compressFormatRetryMax)
 				}
 			case "truncated":
-				_ = e.compressFailed(context.Background(), cur, compressWindow{}, ai.ErrTruncated)
+				_ = e.compressFailed(context.Background(), cur, compressWindow{}, e.Store.purgeEpoch.Load(), ai.ErrTruncated)
 				after, _ := store.Chat(c.ID)
 				if after.CompressFailReason != compressFailTruncated {
 					t.Fatalf("truncated: reason = %q", after.CompressFailReason)
 				}
 			case "transient":
-				_ = e.compressFailed(context.Background(), cur, compressWindow{}, errors.New("http 503"))
+				_ = e.compressFailed(context.Background(), cur, compressWindow{}, e.Store.purgeEpoch.Load(), errors.New("http 503"))
 				after, _ := store.Chat(c.ID)
 				if after.CompressFailReason != "" {
 					t.Fatalf("transient: reason = %q, want empty", after.CompressFailReason)
@@ -513,7 +513,7 @@ func TestCompressBackoffStateRapid(t *testing.T) {
 					t.Fatalf("transient: wait %s outside [%s, %s]", wait, compressRetry, compressRetryMax)
 				}
 			case "refused":
-				_ = e.compressFailed(context.Background(), cur, compressWindow{}, ai.ErrRefused)
+				_ = e.compressFailed(context.Background(), cur, compressWindow{}, e.Store.purgeEpoch.Load(), ai.ErrRefused)
 				after, _ := store.Chat(c.ID)
 				if after.Pending != 0 || after.CompressFailures != 0 || !after.CompressRetryAt.IsZero() || after.CompressFailReason != "" {
 					t.Fatalf("refused: state = %+v", after)

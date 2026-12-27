@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/recordingwire"
@@ -36,6 +37,16 @@ type ingestItemsResult struct {
 // this with the trusted source id, so deduplication, canonical alignment, Selection gates, ownership checks and
 // atomic writes have one implementation and cannot diverge between push and pull.
 func (e *Engine) IngestItems(ctx context.Context, source string, items []kbwire.Item) (ingestItemsResult, error) {
+	var result ingestItemsResult
+	err := memorypurge.CommitWork(ctx, func() error {
+		var err error
+		result, err = e.ingestItems(ctx, source, items)
+		return err
+	})
+	return result, err
+}
+
+func (e *Engine) ingestItems(ctx context.Context, source string, items []kbwire.Item) (ingestItemsResult, error) {
 	if e.Store.ReadOnly() {
 		return ingestItemsResult{}, ErrReadOnly
 	}
@@ -551,6 +562,13 @@ func (e *Engine) SearchFilteredContext(ctx context.Context, query string, messag
 // SearchFilteredContextOutcome is SearchFilteredContext with the observed stop outcome and cause for HTTP/RPC
 // callers and the slow-search log.
 func (e *Engine) SearchFilteredContextOutcome(ctx context.Context, query string, messages bool, limit int, skipPath func(rel string) bool, skip ...func(line string) bool) (hits []Hit, reason, cause string, err error) {
+	revision := memorypurge.Revision()
+	defer func() {
+		if revision != memorypurge.Revision() {
+			hits, reason, cause = nil, kbwire.SearchStopIncomplete, kbwire.SearchCauseUnknown
+			err = memorypurge.ErrRevoked
+		}
+	}()
 	stats := newSearchRunStats()
 	if skipPath != nil {
 		stats.redactForVisibility()
@@ -579,7 +597,7 @@ func (e *Engine) SearchFilteredContextOutcome(ctx context.Context, query string,
 		return nil, "", "", nil
 	}
 	s.skip = skip
-	s.skipPath = skipPath
+	s.skipPath = e.archiveSkip(skipPath)
 	walkStart := time.Now()
 	o := e.searchFilesContext(ctx)
 	e.logSearchPhase("directory walk", time.Since(walkStart))
@@ -639,7 +657,13 @@ func (e *Engine) Search(query string, messages bool, limit int, skip ...func(lin
 
 // SearchRankedFiltered is SearchRanked with an optional path predicate; files for which skipPath returns true are
 // skipped before being read and never consume limit.
-func (e *Engine) SearchRankedFiltered(query string, messages bool, limit int, skipPath func(rel string) bool, skip ...func(line string) bool) []Hit {
+func (e *Engine) SearchRankedFiltered(query string, messages bool, limit int, skipPath func(rel string) bool, skip ...func(line string) bool) (hits []Hit) {
+	revision := memorypurge.Revision()
+	defer func() {
+		if revision != memorypurge.Revision() {
+			hits = nil
+		}
+	}()
 	release, err := e.beginSearch(context.Background())
 	if err != nil {
 		return nil
@@ -650,7 +674,7 @@ func (e *Engine) SearchRankedFiltered(query string, messages bool, limit int, sk
 		return nil
 	}
 	s.skip = skip
-	s.skipPath = skipPath
+	s.skipPath = e.archiveSkip(skipPath)
 	o := e.searchFiles()
 	ordered := slices.Clone(o.files)
 	sort.SliceStable(ordered, func(i, j int) bool { return searchFileTier(ordered[i].rel) < searchFileTier(ordered[j].rel) })
@@ -704,6 +728,13 @@ func (e *Engine) SearchKindFilteredContext(ctx context.Context, query, kind stri
 
 // SearchKindFilteredContextOutcome is SearchKindFilteredContext with the observed stop outcome and cause.
 func (e *Engine) SearchKindFilteredContextOutcome(ctx context.Context, query, kind string, messages bool, limit int, skipPath func(rel string) bool, skip ...func(line string) bool) (hits []Hit, reason, cause string, err error) {
+	revision := memorypurge.Revision()
+	defer func() {
+		if revision != memorypurge.Revision() {
+			hits, reason, cause = nil, kbwire.SearchStopIncomplete, kbwire.SearchCauseUnknown
+			err = memorypurge.ErrRevoked
+		}
+	}()
 	switch kind {
 	case KindProject, KindChat, KindPerson, KindDoc, KindMeeting, KindEvent, KindRecording, KindTopic:
 	default:
@@ -737,7 +768,7 @@ func (e *Engine) SearchKindFilteredContextOutcome(ctx context.Context, query, ki
 		return nil, "", "", nil
 	}
 	s.skip = skip
-	s.skipPath = skipPath
+	s.skipPath = e.archiveSkip(skipPath)
 	list := e.List(kind, "")
 	if kind == KindRecording { // kb_list's order for recordings, newest first (List ranks them by the model's importance)
 		start := map[string]time.Time{}
@@ -1106,6 +1137,7 @@ func (e *Engine) listForToolContext(ctx context.Context, kind, tag string, inclu
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	out = slices.DeleteFunc(out, func(en Entry) bool { return e.ArchiveHidden(en.Kind, en.ID) })
 	Rank(out)
 	return out, nil
 }

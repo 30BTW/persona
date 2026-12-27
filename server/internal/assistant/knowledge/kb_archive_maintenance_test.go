@@ -103,13 +103,15 @@ func TestKBArchiveLaneMaintenancePauseKeepsChatIngestion(t *testing.T) {
 	}
 
 	r := &Rounds{}
+	scans := &kbScanMaintenance{}
 	s.kbArchiveLane(ctx, e, r)
+	s.kbMaintainScans(ctx, e, scans)
 
 	// Maintenance was paused: startup passes and compression scan did not run.
 	if s.kb.passed {
 		t.Fatal("startup passes ran while maintenance was paused")
 	}
-	if !r.scan.last.IsZero() {
+	if !scans.compression.last.IsZero() {
 		t.Fatal("compression/project scan ran while maintenance was paused")
 	}
 	if due, ok := e.Store.Chat("due-chat"); !ok || due.Pending != 1 {
@@ -128,6 +130,7 @@ func TestKBArchiveLaneMaintenancePauseKeepsChatIngestion(t *testing.T) {
 	s.kb.archivedAt["example"] = time.Now().Add(-2 * time.Minute)
 	s.kb.mu.Unlock()
 	s.kbArchiveLane(ctx, e, r)
+	s.kbMaintainScans(ctx, e, scans)
 
 	c2, ok := e.Store.Chat(alphaID)
 	if !ok || c2.Messages != 2 {
@@ -138,17 +141,18 @@ func TestKBArchiveLaneMaintenancePauseKeepsChatIngestion(t *testing.T) {
 		!strings.Contains(archived, "Second message while maintenance is paused") {
 		t.Fatalf("archived chat missing messages ingested under pause:\n%s", archived)
 	}
-	if s.kb.passed || !r.scan.last.IsZero() {
-		t.Fatalf("maintenance ran during second paused round: passed=%v scan=%v", s.kb.passed, r.scan.last)
+	if s.kb.passed || !scans.compression.last.IsZero() {
+		t.Fatalf("maintenance ran during second paused round: passed=%v scan=%v", s.kb.passed, scans.compression.last)
 	}
 
 	// Resume normal maintenance: startup passes and compression scan now run.
 	t.Setenv(kbArchiveMaintenanceEnv, "normal")
 	s.kbArchiveLane(ctx, e, r)
+	s.kbMaintainScans(ctx, e, scans)
 	if !s.kb.passed {
 		t.Fatal("startup passes did not run after resuming normal maintenance")
 	}
-	if r.scan.last.IsZero() {
+	if scans.compression.last.IsZero() {
 		t.Fatal("compression scan did not run after resuming normal maintenance")
 	}
 	if due, ok := e.Store.Chat("due-chat"); !ok || due.Pending != 0 {
@@ -226,22 +230,25 @@ func TestKBArchiveLaneMaintenanceThrottleIntervalKeepsChatIngestion(t *testing.T
 	}
 
 	r := &Rounds{}
+	scans := &kbScanMaintenance{}
 	betaID := kb.ChatID("example", "room-beta")
 
-	// First pass: maintenance runs up to cap (1 chat left, r.scan.more=true) and batch 1 is ingested.
+	// First pass: maintenance runs up to cap (1 chat left, scans.compression.more=true) and batch 1 is ingested.
 	s.kbArchiveLane(ctx, e, r)
-	if left := pendingCount(); left != 1 || !r.scan.more || r.maintenanceAt.IsZero() {
-		t.Fatalf("round 1: left=%d more=%v maintenanceAt=%v; want 1, true, non-zero", left, r.scan.more, r.maintenanceAt)
+	s.kbMaintainScans(ctx, e, scans)
+	if left := pendingCount(); left != 1 || !scans.compression.more || r.maintenanceAt.IsZero() {
+		t.Fatalf("round 1: left=%d more=%v maintenanceAt=%v; want 1, true, non-zero", left, scans.compression.more, r.maintenanceAt)
 	}
 	if c, ok := e.Store.Chat(betaID); !ok || c.Messages != 1 {
 		t.Fatalf("round 1 ingestion: ok=%v chat=%+v", ok, c)
 	}
 
-	// Second pass (within 15m): even though r.scan.more=true, maintenance stays throttled while batch 2 is ingested.
+	// Second pass (within 15m): even though scans.compression.more=true, maintenance stays throttled while batch 2 is ingested.
 	s.kb.mu.Lock()
 	s.kb.archivedAt["example"] = time.Now().Add(-2 * time.Minute)
 	s.kb.mu.Unlock()
 	s.kbArchiveLane(ctx, e, r)
+	s.kbMaintainScans(ctx, e, scans)
 	if left := pendingCount(); left != 1 {
 		t.Fatalf("round 2 ran maintenance before throttle interval elapsed: left=%d, want 1", left)
 	}
@@ -251,12 +258,14 @@ func TestKBArchiveLaneMaintenanceThrottleIntervalKeepsChatIngestion(t *testing.T
 
 	// Third pass (after 15m): maintenance resumes, finishes the remaining due chat, and batch 3 is ingested.
 	r.maintenanceAt = r.maintenanceAt.Add(-16 * time.Minute)
+	scans.last = scans.last.Add(-16 * time.Minute)
 	s.kb.mu.Lock()
 	s.kb.archivedAt["example"] = time.Now().Add(-2 * time.Minute)
 	s.kb.mu.Unlock()
 	s.kbArchiveLane(ctx, e, r)
-	if left := pendingCount(); left != 0 || r.scan.more {
-		t.Fatalf("round 3 did not resume maintenance after interval: left=%d more=%v; want 0, false", left, r.scan.more)
+	s.kbMaintainScans(ctx, e, scans)
+	if left := pendingCount(); left != 0 || scans.compression.more {
+		t.Fatalf("round 3 did not resume maintenance after interval: left=%d more=%v; want 0, false", left, scans.compression.more)
 	}
 	if c, ok := e.Store.Chat(betaID); !ok || c.Messages != 3 {
 		t.Fatalf("round 3 ingestion: ok=%v chat=%+v", ok, c)
@@ -287,8 +296,11 @@ func TestKBArchiveLaneMaintenanceInvalidEnvFallsBackAndLogsOnce(t *testing.T) {
 	}
 
 	r := &Rounds{}
+	scans := &kbScanMaintenance{}
 	s.kbArchiveLane(ctx, e, r)
+	s.kbMaintainScans(ctx, e, scans)
 	s.kbArchiveLane(ctx, e, r)
+	s.kbMaintainScans(ctx, e, scans)
 
 	if c, ok := e.Store.Chat("fallback-chat"); !ok || c.Pending != 0 {
 		t.Fatalf("invalid env did not fall back to normal maintenance: ok=%v pending=%d", ok, c.Pending)

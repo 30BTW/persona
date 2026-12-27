@@ -9,10 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -94,7 +96,7 @@ func (c *Component) kbProjectsCall(ctx context.Context, p assistantwire.KBProjec
 
 // kbForgetCall is kb.forget: a connector's knowledge content goes (Forget).
 func (c *Component) kbForgetCall(ctx context.Context, p assistantwire.KBForget) (assistantwire.KBForgotten, error) {
-	out, err := c.Forget(ctx, p.Source, p.ArchiveSources...)
+	out, err := c.forgetWithIntent(ctx, p)
 	return out, kbError(err)
 }
 
@@ -198,6 +200,76 @@ func kbContext(e *kb.Engine, c *kb.Chat, hidden func(kind, id string) bool) *pro
 
 // Forget removes a connector's archived content, index rows, project associations and cursors (DELETE /api/v1/connectors/{id}/data and …/archive, DELETE /api/v1/imessage/data).
 func (c *Component) Forget(ctx context.Context, source string, archiveSources ...string) (assistantwire.KBForgotten, error) {
+	return c.forgetWithIntent(ctx, assistantwire.KBForget{Source: source, ArchiveSources: archiveSources})
+}
+
+func (c *Component) forgetWithIntent(ctx context.Context, p assistantwire.KBForget) (assistantwire.KBForgotten, error) {
+	if c.ReadOnly(ctx) {
+		return assistantwire.KBForgotten{}, kb.ErrReadOnly
+	}
+	if p.Source == "" || kb.SafeID(p.Source) != p.Source {
+		return assistantwire.KBForgotten{}, errors.New("invalid archive source")
+	}
+	for _, source := range p.ArchiveSources {
+		if source == "" || kb.SafeID(source) != source {
+			return assistantwire.KBForgotten{}, errors.New("invalid archive source")
+		}
+	}
+	st := memorypurge.StoreOf(c.host.Store())
+	if st == nil {
+		return c.forgetLocal(ctx, p.Source, p.ArchiveSources, nil)
+	}
+	c.kb.purgeRequests.Lock()
+	defer c.kb.purgeRequests.Unlock()
+	selector := assistantwire.PurgeSelector{Source: p.Source, ArchiveSources: p.ArchiveSources}
+	var intent assistantwire.PurgeIntent
+	var err error
+	if p.PurgeID != "" {
+		var l assistantwire.PurgeLedger
+		l, err = memorypurge.Load(ctx, st)
+		if err != nil {
+			return assistantwire.KBForgotten{}, err
+		}
+		var ok bool
+		intent, ok = l.Intents[p.PurgeID]
+		aliases := slices.Clone(p.ArchiveSources)
+		slices.Sort(aliases)
+		if !ok || intent.Tombstone.Selector.Source != p.Source ||
+			!slices.Equal(intent.Tombstone.Selector.ArchiveSources, slices.Compact(aliases)) {
+			return assistantwire.KBForgotten{}, memorypurge.ErrConflict
+		}
+	} else {
+		intent, err = memorypurge.Accept(ctx, st, "", selector, nil)
+	}
+	if err != nil {
+		return assistantwire.KBForgotten{}, err
+	}
+	if intent.ArchiveDone {
+		return intent.Archive, nil
+	}
+	counts, err := c.forgetLocal(ctx, p.Source, p.ArchiveSources, func(chats []*kb.Chat) error {
+		refs := make([]kbwire.RetainPurgeChat, 0, len(chats))
+		for _, chat := range chats {
+			refs = append(refs, kbwire.RetainPurgeChat{ChatID: kbwire.ArchiveChatID(chat.ID), SourceID: kb.ChatRetainSourceID(chat), SourceEpoch: chat.SourceEpoch})
+		}
+		return memorypurge.PrepareArchive(ctx, st, intent.Tombstone, refs)
+	})
+	if errors.Is(err, ErrKBOff) {
+		// Keep the legacy off response, and keep the deletion pending.
+		return counts, nil
+	}
+	if err != nil {
+		_ = memorypurge.Failed(ctx, st, intent.Tombstone)
+		return counts, err
+	}
+	_, err = memorypurge.ArchiveDone(ctx, st, intent.Tombstone, counts)
+	return counts, err
+}
+
+func (c *Component) forgetLocal(ctx context.Context, source string, archiveSources []string, prepare func([]*kb.Chat) error) (assistantwire.KBForgotten, error) {
+	verify := prepare != nil
+	c.kb.purgeWork.Lock()
+	defer c.kb.purgeWork.Unlock()
 	// Fixed lock order sourceWrites → postWrites → itemWrites: it drains in-flight connector reads, post writes and
 	// item ingestions before deleting, and every other path takes a prefix of this order (CollectItems takes
 	// sourceWrites then itemWrites; PutPosts takes postWrites; PutItems takes itemWrites), so no cycle is possible.
@@ -210,8 +282,11 @@ func (c *Component) Forget(ctx context.Context, source string, archiveSources ..
 	if c.ReadOnly(ctx) {
 		return assistantwire.KBForgotten{}, kb.ErrReadOnly
 	}
-	e, err := c.Get(ctx)
+	e, err := c.getForPurge(ctx)
 	if errors.Is(err, ErrKBOff) {
+		if verify {
+			return assistantwire.KBForgotten{}, err
+		}
 		return assistantwire.KBForgotten{}, nil
 	} else if err != nil {
 		return assistantwire.KBForgotten{}, err
@@ -219,15 +294,52 @@ func (c *Component) Forget(ctx context.Context, source string, archiveSources ..
 	var unindex func(string, []string) error
 	if idx, ok := c.host.Store().(kbIndex); ok {
 		unindex = func(kind string, ids []string) error {
-			return idx.DeleteKBEntities(ctx, kind, ids)
+			if err := idx.DeleteKBEntities(ctx, kind, ids); err != nil {
+				return err
+			}
+			if readback, ok := idx.(interface {
+				HasKBEntities(context.Context, string, []string) (bool, error)
+			}); verify && ok && len(ids) != 0 {
+				remains, err := readback.HasKBEntities(ctx, kind, ids)
+				if err != nil {
+					return err
+				}
+				if remains {
+					return memorypurge.ErrReadback
+				}
+			}
+			return nil
 		}
 	}
-	f, err := e.ForgetSourceWithIndex(source, archiveSources, unindex)
+	var f kb.Forgotten
+	if verify {
+		f, err = e.PurgeSourceWithPrepare(source, archiveSources, unindex, prepare)
+	} else {
+		f, err = e.ForgetSourceWithIndex(source, archiveSources, unindex)
+	}
 	if err != nil {
 		return assistantwire.KBForgotten{}, err
 	}
+	if store, ok := c.host.Store().(interface {
+		DiscardKBPurgeRetainProgress(context.Context, string, []string) error
+	}); ok {
+		if err := store.DiscardKBPurgeRetainProgress(ctx, source, archiveSources); err != nil {
+			return assistantwire.KBForgotten{}, err
+		}
+	}
 	for _, name := range append([]string{source}, archiveSources...) {
 		if err := c.kbForgetOwner(name); err != nil {
+			return assistantwire.KBForgotten{}, err
+		}
+	}
+	if verify {
+		if err := e.VerifyForgottenSource(ctx, source, archiveSources); err != nil {
+			return assistantwire.KBForgotten{}, err
+		}
+		if err := e.Store.DiscardSearchIndex(); err != nil {
+			return assistantwire.KBForgotten{}, err
+		}
+		if _, err := e.WriteIndex(); err != nil {
 			return assistantwire.KBForgotten{}, err
 		}
 	}

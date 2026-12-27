@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -232,16 +233,25 @@ func (h *Manager) deleteIMessage(w http.ResponseWriter, r *http.Request, archive
 		writeCode(w, http.StatusConflict, "ai_on", i18n.T(lang, "hub-imessage.ai_on"), nil)
 		return
 	}
+	purgeID, replay, err := h.beginConnectorPurge(ctx, imessagewire.ID, !archiveOnly, assistantwire.PurgeID(r.Header.Get("Idempotency-Key")))
+	if err != nil {
+		writeForgetErr(w, err)
+		return
+	}
+	if replay != nil {
+		writeJSON(w, replay)
+		return
+	}
 	if err := h.applySavedIMessageAI(ctx, s, false); err != nil {
 		h.logf("imessage: archive disable did not finish: %v", err)
 		writeErrCode(w, http.StatusServiceUnavailable, "imessage_archive_pending", i18n.Err("hub-imessage.archive_pending"))
 		return
 	}
 	if archiveOnly {
-		h.deleteConnectorArchive(w, r.Context(), imessagewire.ID)
+		h.deleteConnectorArchive(w, r.Context(), imessagewire.ID, purgeID, r.Header.Get("Idempotency-Key") != "")
 		return
 	}
-	res, err := h.forgetSource(r.Context(), imessagewire.ID)
+	res, err := h.forgetSource(r.Context(), imessagewire.ID, purgeID, r.Header.Get("Idempotency-Key") != "")
 	if err != nil {
 		h.logf("imessage: delete: %v", err)
 		writeForgetErr(w, err)

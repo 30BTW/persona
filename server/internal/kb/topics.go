@@ -422,6 +422,10 @@ func (e *Engine) listTopicsContext(ctx context.Context, has func([]string) bool)
 // a group (topic_organize_group.go), which stays with nothing in it; the slug of a topic removed is returned so its
 // index row goes too. Callers hold neither topicMu nor metaMu.
 func (e *Engine) forgetTopicSources(chats, projects []string, unindex func(string, []string) error) ([]string, error) {
+	return e.forgetTopicSourcesWithPurge(chats, projects, unindex, false)
+}
+
+func (e *Engine) forgetTopicSourcesWithPurge(chats, projects []string, unindex func(string, []string) error, purge bool) ([]string, error) {
 	if len(chats) == 0 && len(projects) == 0 {
 		return nil, nil
 	}
@@ -431,6 +435,7 @@ func (e *Engine) forgetTopicSources(chats, projects []string, unindex func(strin
 	gone := func(src TopicSource) bool {
 		return src.Kind == KindChat && slices.Contains(chats, src.ID) || src.Kind == KindProject && slices.Contains(projects, src.ID)
 	}
+	reset := map[TopicSource]bool{}
 	strip := func(list []TopicPoint) ([]TopicPoint, bool) {
 		changed := false
 		var out []TopicPoint
@@ -438,6 +443,14 @@ func (e *Engine) forgetTopicSources(chats, projects []string, unindex func(strin
 			kept := slices.DeleteFunc(slices.Clone(p.Sources), gone)
 			if len(kept) != len(p.Sources) {
 				changed = true
+				if purge {
+					// The text of a merged point can contain claims
+					// from either source. Redistill the surviving ones.
+					for _, src := range kept {
+						reset[src] = true
+					}
+					continue
+				}
 			}
 			if len(kept) > 0 {
 				p.Sources = kept
@@ -458,6 +471,20 @@ func (e *Engine) forgetTopicSources(chats, projects []string, unindex func(strin
 		f.Pending, b = strip(f.Pending)
 		if !a && !b {
 			continue
+		}
+		for src := range reset {
+			if err := s.putTopicMark(src.Kind, src.ID, topicMark{}); err != nil {
+				return removed, err
+			}
+		}
+		clear(reset)
+		if purge && !taggingFieldLocked(&t.Tagging, "note") {
+			t.Note = ""
+		}
+		if purge && unindex != nil {
+			if err := unindex(KindTopic, []string{t.Slug}); err != nil {
+				return removed, err
+			}
 		}
 		if len(f.Points) == 0 && len(f.Pending) == 0 {
 			if heldBy(&t.Tagging, groupField) != "" { // a group stays with nothing in it: topics sit under it (topic_organize_group.go)

@@ -299,3 +299,54 @@ func TestMemorySceneSemanticAndLocalMatching(t *testing.T) {
 		}
 	}
 }
+
+func TestMainFactQueryBudgetAndDedup(t *testing.T) {
+	var entries []Entry
+	for i, text := range []string{strings.Repeat("x", 1600), "warehouse delivery today", "warehouse delivery today", "warehouse delivery later", "warehouse delivery tomorrow", "warehouse delivery next week"} {
+		entries = append(entries, Entry{record: wire.MemoryEntry{ID: strconv.Itoa(i), Status: "active", Layer: "fact", Text: text}}.AtSource("source", true, true))
+	}
+	if !entries[1].AutoFact() || entries[1].AtSource("source", true, false).AutoFact() {
+		t.Fatal("query evidence")
+	}
+	d := memrecall.NewTurnDedup()
+	text, sent := MainFacts(entries, "English", d, strings.ToLower)
+	if len(text) > 1536 || len(sent) != 3 || strings.Count(text, "today") != 1 || strings.Contains(text, "next week") {
+		t.Fatal("budget or duplicate")
+	}
+	if text, _ := MainFacts(entries[:5], "English", d, strings.ToLower); text != "" {
+		t.Fatal("repeated fact")
+	}
+}
+
+func TestAutoFactPolicy(t *testing.T) {
+	fact := Entry{sceneMatched: true, record: wire.MemoryEntry{Layer: "fact", Status: "active"}}
+	for _, change := range []func(*Entry){
+		func(e *Entry) { e.record.Subjects = []string{"track:health"} },
+		func(e *Entry) { e.record.Standing = true },
+		func(e *Entry) { e.where = &proto.AssistantEntryWhere{} },
+		func(e *Entry) { e.record.Layer = "stance" },
+	} {
+		e := fact
+		change(&e)
+		if e.AutoFact() {
+			t.Fatal("ineligible automatic fact")
+		}
+	}
+}
+
+func TestOwnerProjectAutoFact(t *testing.T) {
+	place := proto.AssistantEntryPlace{Kind: proto.AssistantEntryPlaceProject, ID: "atlas"}
+	e := Entry{sceneMatched: true, record: wire.MemoryEntry{Layer: "fact", Status: "active"}, where: &proto.AssistantEntryWhere{Mode: proto.AssistantEntryApplicabilityLimited, Places: []proto.AssistantEntryPlace{place}}}
+	if !e.AutoFact() || e.WorkerFact("beta") || e.WorkerFact("") {
+		t.Fatal("owner or worker grant")
+	}
+	e.record.OriginSpace = "guest-a"
+	if e.AutoFact() {
+		t.Fatal("foreign space")
+	}
+	e.record.OriginSpace = ""
+	e.where.Excluded = []proto.AssistantEntryPlace{place}
+	if e.AutoFact() || e.WorkerFact("atlas") {
+		t.Fatal("excluded project")
+	}
+}

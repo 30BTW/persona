@@ -148,6 +148,12 @@ type memoryEntryJSON struct {
 // schema fields. Optional applicability blocks with wrong JSON types are nulled
 // and aggregated into drops (when non-nil) so the rest of the entry survives.
 func DecodePage(raw json.RawMessage, most int, drops *map[string]int) (wire.MemoryEntriesResult, error) {
+	return DecodePageFiltered(raw, most, drops, nil)
+}
+
+// DecodePageFiltered applies an optional negotiated grant before decoding
+// applicability dimensions. Legacy pages have no additional grant fields.
+func DecodePageFiltered(raw json.RawMessage, most int, drops *map[string]int, allow func(json.RawMessage, *wire.MemoryEntry) bool) (wire.MemoryEntriesResult, error) {
 	if len(raw) > most {
 		return wire.MemoryEntriesResult{}, fmt.Errorf("an answer of %d bytes, over %d", len(raw), most)
 	}
@@ -181,6 +187,9 @@ func DecodePage(raw json.RawMessage, most int, drops *map[string]int) (wire.Memo
 			continue
 		}
 		w := wire.MemoryEntry(rawEntry.memoryEntryWithoutTriple)
+		if allow != nil && !allow(e, &w) {
+			continue
+		}
 		decodeMemoryDimension(rawEntry.Where, &w.Where, drops, "where")
 		decodeMemoryDimension(rawEntry.Who, &w.Who, drops, "who")
 		decodeMemoryDimension(rawEntry.When, &w.When, drops, "when")

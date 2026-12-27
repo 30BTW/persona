@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/bus"
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -59,6 +60,7 @@ func assertCheck(t *testing.T, set, name string, want ...string) {
 // and the Go constants they list together, for the constants this package can see; the assistant's own are in
 // assistant.TestStorageChecksMatchTheCode.
 func TestStorageChecksMatchTheCode(t *testing.T) {
+	assertCheck(t, "manager", "kb_source_event_kind_check", string(kbwire.SourceCommitted), string(kbwire.SourceUpdated))
 	assertCheck(t, "hub", "bus_identities_roles_check", bus.RoleManager, bus.RoleComponent)
 	for _, set := range []string{"hub", "manager"} {
 		assertCheck(t, set, "sent_messages_state_check", SendStateSending, SendStateDelivered, SendStateUnknown, SendStateLater)

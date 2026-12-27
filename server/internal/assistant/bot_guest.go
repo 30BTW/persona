@@ -6,8 +6,10 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/assistant/kbtools"
+	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/kb/kbrel"
 	"github.com/nwverse/persona/server/internal/larkhost"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -60,6 +62,10 @@ func (s *Service) groupGuestToolCall(ctx context.Context, machine, session, key,
 		return res
 	}
 	done := lark.GuestToolStep(ctx, key, name)
+	if name == "kb_search" && memoryapp.SceneConfigured(s.memoryExtension) {
+		space, known := s.selfSpace(ctx, session)
+		ctx = kbrel.WithCaller(kbtools.WithGuestMemory(ctx, session), kbrel.Caller{Guest: true, Known: known, Space: space, NoKBWrite: true})
+	}
 	res := kbtools.RunGroupGuestTool(ctx, key, name, args, s.fetchGroupKBScope, withOutwardReader, s.toolKB, s.hello(ctx).PublicURL, func() proto.ToolResult {
 		return s.mcpCallWithOrigin(ctx, machine, session, name, args, false, origin)
 	})

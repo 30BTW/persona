@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -76,6 +77,30 @@ func TestRecordDeliveriesStoresOnlyIDsAndMetadata(t *testing.T) {
 	}
 	if len(st.deleted) != 1 || !st.deleted[0].Equal(at.AddDate(0, 0, -DeliveryRetentionDays)) {
 		t.Fatalf("retention cutoff = %v", st.deleted)
+	}
+}
+
+func TestConfiguredMemoryEntryIdentityAndDeliveryIDs(t *testing.T) {
+	page := []wire.MemoryEntriesResult{{Tagged: true, Entries: []wire.MemoryEntry{
+		{ID: "shared", Text: "An active record", Status: "active"},
+	}}}
+	primary := ReadSource("primary", "memory", "sample", "Primary", page, nil, true, false)
+	overlay := ReadSource("overlay", "memory", "sample", "Overlay", page, nil, true, false)
+	merged := MergeSources([]SourceRead{primary, overlay}).Entries()
+	if len(merged) != 2 || merged[0].ID() != "overlay/memory/sample/shared" || merged[1].ID() != "primary/memory/sample/shared" {
+		t.Fatalf("expected distinct IDs with the primary last for assembly: %+v", merged)
+	}
+	if both := Combine(merged[:1], merged[1:]); len(both) != 2 {
+		t.Fatalf("scene/pool merge lost a provider: %+v", both)
+	}
+	st := &qaDeliveryStore{}
+	delivery := proto.AssistantMemoryDelivery{DeliveredAt: time.Now()}
+	if err := RecordDeliveries(t.Context(), st, delivery, []proto.AssistantEntry{merged[0].Assistant("en"), merged[1].Assistant("en")}); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.inserts) != 2 || st.inserts[0].extension != "overlay" || st.inserts[1].extension != "primary" ||
+		strings.Join(st.inserts[0].ids, ",") != "shared" || strings.Join(st.inserts[1].ids, ",") != "shared" {
+		t.Fatalf("delivery lost the extensions' local IDs: %+v", st.inserts)
 	}
 }
 

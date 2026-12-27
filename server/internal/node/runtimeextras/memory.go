@@ -14,15 +14,16 @@ import (
 // RuntimeMemory is what a runtime is told of the memory in dir with each message: told is the folder, nil to say nothing
 // of it, and an empty one takes it back from a runtime that keeps it (standing). Such a runtime gets the rules as a layer
 // of their own; first is the folder whose index goes with the first message for one that does not.
-func RuntimeMemory(dir string, standing bool) (told *string, rules, first string) {
-	if dir != "" || standing {
+func RuntimeMemory(dir string, standing bool, primary ...bool) (told *string, rules, first string) {
+	writer := len(primary) > 0 && primary[0]
+	if dir != "" || standing || writer {
 		told = &dir
 	}
 	if !standing {
 		return told, "", dir
 	}
-	if dir != "" {
-		rules = prompts.RenderRuntimeInstructions(prompts.RuntimeInstructions{Dir: dir, Standing: true})
+	if dir != "" || writer {
+		rules = prompts.RenderRuntimeInstructions(prompts.RuntimeInstructions{Dir: dir, Standing: true, PrimaryMemoryWriter: writer})
 	}
 	return told, rules, ""
 }
@@ -65,4 +66,21 @@ func FirstTurnInstructions(r prompts.RuntimeInstructions) string {
 		}
 	}
 	return prompts.RenderRuntimeInstructions(r)
+}
+
+// MemoryUnderHome expands a home alias before a standing runtime checks every
+// ancestor for symlinks. Never resolve links inside the granted home directory.
+func MemoryUnderHome(home, dir string) string {
+	if dir == "" || !filepath.IsAbs(home) {
+		return dir
+	}
+	rel, err := filepath.Rel(home, dir)
+	if err != nil || !filepath.IsLocal(rel) {
+		return dir
+	}
+	real, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return dir
+	}
+	return filepath.Join(real, rel)
 }

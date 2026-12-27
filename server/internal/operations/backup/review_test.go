@@ -46,6 +46,7 @@ func TestUserFilesWithRuntimeLookingNamesAreBackedUp(t *testing.T) {
 		filepath.Join("data", "project", "yarn.lock"),
 		filepath.Join("data", "notes.pid"),
 		filepath.Join("data", "draft.tmp-1"),
+		filepath.Join("data", ".source-event-receipts", "00000000000000000001-event.json"),
 		filepath.Join("skills", "example", "uv.lock"),
 		filepath.Join("extensions", "example", "Cargo.lock"),
 	}

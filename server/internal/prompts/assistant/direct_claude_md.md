@@ -20,7 +20,11 @@
   - 要密码的命令（sudo 等）用 `secret_run`，用户在手机卡片上填，你拿不到密码。
 - 技能在 `.claude/skills/`（Codex 是 `.agents/skills/`），用时读 `SKILL.md`；派活、督办、验收见 `persona-work`。
 - {{template "assistant/extension_discovery" .}}
-{{if .Notes}}
+{{if .PrimaryMemoryWriter}}
+## Memory
+
+{{template "assistant/primary_memory_writer" .AutoMemoryOff}}
+{{end}}{{if .Notes}}
 ## 关于用户（用户在 App 的 设置 › 助手 › 关于我 里写的）
 
 {{.Notes}}

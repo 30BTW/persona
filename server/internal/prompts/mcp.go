@@ -28,7 +28,16 @@ var mcpEnglish = sync.OnceValue(func() map[string]MCPTool { return loadMCP("en")
 var mcpJapanese = sync.OnceValue(func() map[string]MCPTool { return loadMCP("ja") })
 
 // MCPData carries the owner language, never request text or source content.
+func AgentSearchTool(lang string) proto.Tool {
+	t, err := renderMCPTool("kb_agent_search", "mcp/kb/kb_agent_search", MCPData{Lang: lang, AgentMemorySearch: true})
+	if err != nil {
+		panic(err)
+	}
+	return proto.Tool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema}
+}
+
 type MCPData struct {
+	AgentMemorySearch    bool
 	Lang                 string
 	InheritSpawnDefaults bool
 	CollaborationRoles   bool

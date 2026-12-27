@@ -79,3 +79,22 @@ func TestViewIsDetached(t *testing.T) {
 		t.Fatal("changing the caller's response changed the sidecar")
 	}
 }
+func TestAgentMemorySearchMetadata(t *testing.T) {
+	view, ok := New(true).View()
+	if !ok || !slices.Contains(settings.CatalogKeys(), settings.AgentMemorySearchKey) {
+		t.Fatal("missing manager setting")
+	}
+	n := 0
+	for _, e := range view.Entries {
+		if e.Key != settings.AgentMemorySearchKey {
+			continue
+		}
+		n++
+		if e.Default != off || e.Exposure != advanced || e.Scope != account || e.Risk != high || e.Impact == "" {
+			t.Fatalf("metadata: %+v", e)
+		}
+	}
+	if n != 1 {
+		t.Fatalf("found %d settings", n)
+	}
+}

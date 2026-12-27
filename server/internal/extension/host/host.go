@@ -620,11 +620,23 @@ func (p *Proc) Ready() bool {
 // any other is ErrNotRunning. A call that times out is answered with the timeout code, and the program is
 // restarted after StrikesToKill of them in a row.
 func (p *Proc) Call(ctx context.Context, method string, params, out any) error {
+	return p.callObserved(ctx, 0, method, params, out)
+}
+
+// CallInRun sends a request only to the initialized run whose capabilities the caller read.
+func (p *Proc) CallInRun(ctx context.Context, generation uint64, method string, params, out any) error {
+	if generation == 0 {
+		return p.notRunningErr()
+	}
+	return p.callObserved(ctx, generation, method, params, out)
+}
+
+func (p *Proc) callObserved(ctx context.Context, generation uint64, method string, params, out any) error {
 	if p.spec.Observe == nil {
-		return p.call(ctx, method, params, out)
+		return p.call(ctx, generation, method, params, out)
 	}
 	start := time.Now()
-	err := p.call(ctx, method, params, out)
+	err := p.call(ctx, generation, method, params, out)
 	p.spec.Observe.Call(method, time.Since(start), callCode(ctx, err))
 	return err
 }
@@ -678,12 +690,16 @@ func (p *Proc) Drain(ctx context.Context, params extension.DrainParams) (res ext
 	return res, true, err
 }
 
-func (p *Proc) call(ctx context.Context, method string, params, out any) error {
+func (p *Proc) call(ctx context.Context, generation uint64, method string, params, out any) error {
 	if !p.spec.RPC {
 		return i18n.ErrEnglish("extension-status.no_protocol", i18n.Args{"name": p.spec.Name})
 	}
 	p.mu.Lock()
 	s := p.sess
+	if generation != 0 && (s == nil || !p.ready || p.generation != generation || s.lifetime.Err() != nil) {
+		p.mu.Unlock()
+		return p.notRunningErr()
+	}
 	lazy := p.spec.OnCall
 	starting := p.state == StateStarting
 	p.calls++

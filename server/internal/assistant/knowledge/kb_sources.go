@@ -417,7 +417,27 @@ func (ConnectorSource) Messages(context.Context, kb.SourceChat, string, int) ([]
 var legacyCursors = map[string]string{"mail": "mail-cursors.json"}
 
 type connectorCursor struct {
-	Cursor string `json:"cursor"`
+	Cursor string          `json:"cursor"`
+	Gap    *archiveReadGap `json:"gap,omitempty"`
+}
+
+// A failed read leaves the last safe cursor in place and records the gap.
+// The next successful, committed page reconciles that gap from the same
+// coverage boundary. Older managers still read the cursor field.
+type archiveReadGap struct {
+	ObservedAt time.Time `json:"observed_at"`
+	Reason     string    `json:"reason"`
+}
+
+func writeConnectorCursor(file string, cur connectorCursor) error {
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(cur)
+	if err != nil {
+		return err
+	}
+	return managerconf.WriteFileAtomic(file, raw, 0o600)
 }
 
 // archiveConnector reads a connector's changes from its cursor, ingests them and moves the cursor on (only past
@@ -457,6 +477,13 @@ func archiveConnector(ctx context.Context, e *kb.Engine, id string, a connector.
 			result.Batches, result.Next, result.More, err = a.Changes(ctx, cur.Cursor, kbConnectorLimit)
 		}
 		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, kb.ErrReadOnly) {
+				return total, err
+			}
+			cur.Gap = &archiveReadGap{ObservedAt: time.Now().UTC(), Reason: "failed"}
+			if gapErr := writeConnectorCursor(file, cur); gapErr != nil {
+				return total, errors.Join(err, gapErr)
+			}
 			return total, err
 		}
 		if page == 0 {
@@ -486,14 +513,11 @@ func archiveConnector(ctx context.Context, e *kb.Engine, id string, a connector.
 				return err
 			}
 			cur.Cursor = result.Next
-			if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-				return err
+			cur.Gap = nil
+			if result.ReadError != "" {
+				cur.Gap = &archiveReadGap{ObservedAt: time.Now().UTC(), Reason: assistantwire.KnownReadError(string(result.ReadError))}
 			}
-			raw, _ := json.Marshal(cur)
-			if err := managerconf.WriteFileAtomic(file, raw, 0o600); err != nil {
-				return err
-			}
-			return nil
+			return writeConnectorCursor(file, cur)
 		}
 		work := archiverecovery.Work{}
 		for _, batch := range result.Batches {

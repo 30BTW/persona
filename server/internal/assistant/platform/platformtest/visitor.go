@@ -423,3 +423,26 @@ func LoseVisitorMarks(t testing.TB, database *db.DB, key, session string) {
 		t.Fatal(err)
 	}
 }
+
+// ArchiveWriter creates knowledge files under a test archive.
+func ArchiveWriter(archive string) func(*testing.T, string, string) string {
+	return func(t *testing.T, path, contents string) string {
+		t.Helper()
+		path = filepath.Join(archive, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+}
+
+// AssertToolText checks the complete text of a successful tool response.
+func AssertToolText(t testing.TB, got proto.ToolResult, want string) {
+	t.Helper()
+	if got.IsError || len(got.Content) == 0 || got.Content[0].Text != want {
+		t.Fatalf("got %v, want %q", got, want)
+	}
+}

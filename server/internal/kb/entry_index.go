@@ -621,7 +621,8 @@ func (e *Engine) ListPage(ctx context.Context, kind, tag string, untitled bool, 
 	counts := map[string]int{}
 	page := make([]Entry, 0, min(max(limit, 0), len(rows)+len(indexed)))
 	var selection *entrySelection
-	if cache != nil && len(indexed) > 0 && len(tag) <= 256 {
+	// Archive exclusions depend on individual sources, not the cached category grant.
+	if cache != nil && len(indexed) > 0 && len(tag) <= 256 && (e.ArchiveFence == nil || len(e.ArchiveFence()) == 0) {
 		if v := cache.Load(); v.matches(tag, since, observed, hide) {
 			start, end, _ := Page(len(v.rows), max(0, offset), max(0, limit))
 			for _, row := range v.rows[start:end] {
@@ -644,6 +645,10 @@ func (e *Engine) ListPage(ctx context.Context, kind, tag string, untitled bool, 
 			en = indexed[i]
 		} else {
 			en = &rows[i]
+		}
+		if e.ArchiveHidden(en.Kind, en.ID) {
+			selection = nil
+			continue
 		}
 		hidden := hide != nil && hide(en.Sensitive, en.Category)
 		if selection != nil {

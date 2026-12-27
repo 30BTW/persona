@@ -51,6 +51,12 @@ func (d *DB) DeleteKBEntities(ctx context.Context, kind string, ids []string) er
 	return err
 }
 
+func (d *DB) HasKBEntities(ctx context.Context, kind string, ids []string) (bool, error) {
+	var remains bool
+	err := d.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM kb_entities WHERE kind=$1 AND id=ANY($2))`, kind, ids).Scan(&remains)
+	return remains, err
+}
+
 // KBEntities lists indexed entities of a kind (all kinds when ""), carrying tag when set, most important first.
 func (d *DB) KBEntities(ctx context.Context, kind, tag string, limit int) ([]KBEntity, error) {
 	if limit <= 0 {

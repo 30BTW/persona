@@ -516,6 +516,7 @@ func (s *Component) routes() {
 				return kbDocHiddenForGrant(searchGrant, sensitive, category)
 			})
 		}
+		messages := r.URL.Query().Get("messages") != "0"
 		if r.URL.Query().Get("results") == "1" {
 			type kbSearchResultsResponse struct {
 				Results          []kb.Result `json:"results"`
@@ -528,7 +529,6 @@ func (s *Component) routes() {
 				return filterKBMeetingNo(e, kind, r.URL.Query().Get("meeting_no"), res)
 			}
 			if r.URL.Query().Get("tiered") == "1" {
-				messages := r.URL.Query().Get("messages") != "0"
 				searchCtx := s.searchContext(r.Context())
 				res, stopReason, stopCause, searchErr := e.SearchTieredResultsContextOutcome(searchCtx, q, kind, messages, 80, skipPath)
 				stopReason = kbwire.NormalizeSearchStop(stopReason)
@@ -598,7 +598,6 @@ func (s *Component) routes() {
 			})
 			return
 		}
-		messages := r.URL.Query().Get("messages") != "0"
 		var hits []kb.Hit
 		var searchErr error
 		var stopReason, stopCause string

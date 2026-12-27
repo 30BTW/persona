@@ -705,3 +705,9 @@ func TestInboxReadOnlyPolicyWireOmitZero(t *testing.T) {
 		t.Fatalf("unexpected decoded policy: %+v", decoded.Policy)
 	}
 }
+
+func TestPrimaryWriterPreservesLocalMemoryPolicy(t *testing.T) {
+	if (AssistantLark{}).WithPrimaryMemoryWriter(true).AutoMemoryOff || !(AssistantLark{AutoMemoryOff: true}).WithPrimaryMemoryWriter(true).AutoMemoryOff {
+		t.Fatal("local memory policy lost")
+	}
+}

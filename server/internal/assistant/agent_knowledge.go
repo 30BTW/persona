@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/assistant/kbtools"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -23,15 +24,10 @@ func isPrivateKnowledgeTool(name string) bool {
 	return knowledge.IsFolderTool(name) || slices.Contains(agentKnowledgeToolNames, name)
 }
 
-// Discovery and direct calls both require a manager-tracked task link. Work machines
-// and guests are refused earlier by the node MCP entry points. A logical
-// conversation can run on a different physical computer from its task link.
+// Discovery and direct calls both require an open task link.
 func (s *Service) agentKnowledgeAllowed(ctx context.Context, machine, session string) bool {
-	if machine == "" || session == "" || !s.knowledge.On(ctx) {
-		return false
-	}
 	_, linked := s.taskOf(ctx, s.canonical(machine), session)
-	return linked
+	return linked && machine != "" && session != "" && s.knowledge.On(ctx)
 }
 
 func (s *Service) agentKnowledgeDestination(ctx context.Context, machine string) bool {
@@ -45,4 +41,35 @@ func (s *Service) withAgentNotes(ctx context.Context, m Device, cwd, todoID stri
 		return s.knowledge.AppendAgentNotes(ctx, m, cwd, todo.Project, named, s.settings(ctx).NotesBudget(), repoLookup, prompt)
 	}
 	return prompt
+}
+
+func (s *Service) workerMemoryEnabled(ctx context.Context) bool {
+	reader, ok := any(s.ext).(interface{ PrimaryMemoryConfigured() bool })
+	return ok && settings.BoolOn(s.settings(ctx).AgentMemorySearch) && reader.PrimaryMemoryConfigured()
+}
+
+func (s *Service) agentMemorySearch(machine, session string) knowledge.MemorySearch {
+	return kbtools.NewWithSync(kbToolsHost{s}, s.ext).WorkerSearch(s.store(), func(ctx context.Context) (string, string) {
+		cfg := s.settings(ctx)
+		if !settings.BoolOn(cfg.AgentMemorySearch) || !s.agentKnowledgeDestination(ctx, machine) || !s.canReadPersonalMemory(ctx, machine, session) {
+			return "", ""
+		}
+		t, linked := s.taskOf(ctx, s.canonical(machine), session)
+		worker, known := s.originOf(ctx, session)
+		if !linked || !known || worker != nil && worker.Visitor ||
+			t.DoneAt != nil || t.CancelledAt != nil || t.AgentAborted(s.canonical(machine), session) || t.InboxItem != "" {
+			return "", ""
+		}
+		origin, known := s.originOf(ctx, t.Origin)
+		owner := origin == nil && t.Origin == cfg.Main || origin != nil && !origin.Visitor && slices.Contains([]string{OriginUser, OriginChannel}, origin.Origin)
+		if !known || !owner || s.visitorTodo(ctx, t.ID) != "" || s.outwardReader(ctx, machine, t.Origin) {
+			return "", ""
+		}
+		space, known := s.callerSpaceKnown(ctx, machine, session, true)
+		source := s.conversationSpaces(ctx, []string{t.Origin})[t.Origin]
+		if !known || space != "" || !source.known || source.space != "" {
+			return "", ""
+		}
+		return t.ID, t.Project
+	}, s.logf)
 }

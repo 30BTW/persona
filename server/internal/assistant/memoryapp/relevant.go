@@ -35,6 +35,29 @@ func EntryRelevant(e proto.AssistantEntry, query string) bool {
 	return false
 }
 
+// Fold short enumerations only for decision matching, never for rendering.
+func foldDecisionList(text string) string {
+	if !strings.ContainsRune(text, '、') {
+		return text
+	} // i18n-ignore: list punctuation
+	var out strings.Builder
+	for i, r := range text {
+		if r == '、' { // i18n-ignore: list punctuation
+			prev, _ := utf8.DecodeLastRuneInString(text[:i])
+			next, _ := utf8.DecodeRuneInString(text[i+utf8.RuneLen(r):])
+			if unicode.Is(unicode.Han, prev) && unicode.Is(unicode.Han, next) {
+				continue
+			}
+		}
+		out.WriteRune(r)
+	}
+	return out.String()
+}
+
+func DecisionRelevant(text, query string) bool {
+	return EntryRelevant(proto.AssistantEntry{Text: foldDecisionList(text)}, foldDecisionList(query))
+}
+
 // MostImportantWithin keeps the legacy contiguous suffix by default. With both
 // memory budget v2 switches on, it instead measures the exact rendered bytes and
 // skips oversized entries without starving older, smaller ones.

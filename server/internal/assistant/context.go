@@ -3,14 +3,16 @@ package assistant
 import (
 	"cmp"
 	"context"
-	"github.com/nwverse/persona/server/internal/assistant/clientapps"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/clientapps"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
+	"github.com/nwverse/persona/server/internal/assistant/kbtools"
 	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory/contextbudget"
@@ -74,8 +76,8 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 		return s.compactRecoveryContext(ctx, p)
 	}
 	background := s.isBackgroundSession(ctx, p.SessionID)
-	// The direct prompt profile's main conversation (settings directPromptOn): the direct snapshot, with memory and
-	// topics left to the tools (docs/assistant/assistant.md "Prompt profiles").
+	// The direct prompt profile's main conversation (settings directPromptOn): the direct snapshot with owner rules
+	// and bounded primary facts (docs/assistant/assistant.md "Prompt profiles").
 	direct := !background && s.settings(ctx).directPromptOn() && s.isMain(ctx, p.SessionID)
 	// A direction leader under the same profile (leaderDirect): its role line, the direct snapshot of its own scope, and
 	// the owner's rulebooks and decisions for it; its role policy and direction notes stay in its system prompt exactly
@@ -83,6 +85,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 	leaderDirect := !background && !direct && s.leaderDirectOn(ctx, p.SessionID)
 	snapshot := ""
 	var revision int64
+	var injectedMemories []proto.TurnMemoryInjection
 	cleanRound := s.schedule().CleanRoundSession(p.SessionID)
 	dedup := memrecall.NewTurnDedup()
 	if firstAfterClear {
@@ -99,8 +102,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 					if anchor := s.anchorContext(ctx, track); anchor != "" {
 						text = appendSnapshotSection(text, anchor)
 					}
-					text = s.withStandingMemoryWith(ctx, p.MachineID, p.SessionID, text, dedup)
-					text = appendSnapshotSection(text, s.entityMemorySectionWith(ctx, p.MachineID, p.SessionID, p.Query, dedup))
+					text = s.conversationMemory(ctx, ctx, p, text, dedup, s.canReadPersonalMemory(ctx, p.MachineID, p.SessionID))
 					text = appendSnapshotSection(text, s.topics().Section(ctx, p.MachineID, p.SessionID, track))
 				}
 			}
@@ -112,20 +114,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 			return s.tierLookup(ctx, p.MachineID, p.SessionID, background)
 		})
 		contextbudget.Step(ctx, "memory")
-		switch {
-		case direct: // memory and topics are read with the tools
-		case leaderDirect:
-			// The owner's rules and decisions for the direction stay; memory, project notes and topics are read with the tools.
-			snapshot = appendSnapshotSection(snapshot, s.rulebooks().LeaderSection(ctx, p.MachineID, p.SessionID, dedup, s.ownersPersonal, normalizeMemoryLine))
-			snapshot = appendSnapshotSection(snapshot, s.leaderDecisionsSection(ctx, p.MachineID, p.SessionID))
-		default:
-			snapshot = s.withStandingMemoryWith(ctx, p.MachineID, p.SessionID, snapshot, dedup)
-			snapshot = appendSnapshotSection(snapshot, s.entityMemorySectionWith(ctx, p.MachineID, p.SessionID, p.Query, dedup))
-			snapshot = s.withLeaderMemoryWith(ctx, p.MachineID, p.SessionID, snapshot, dedup)
-			if !background && mainKnown {
-				snapshot = appendSnapshotSection(snapshot, s.topics().Section(ctx, p.MachineID, p.SessionID, ""))
-			}
-		}
+		snapshot = s.longContext(ctx, p, snapshot, dedup, direct || leaderDirect, !background && mainKnown, &injectedMemories)
 	}
 	s.beginRecallTurn(ctx, p, dedup)
 	contextbudget.Step(ctx, "directions")
@@ -176,6 +165,9 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 	}
 	res := s.contextResult(ctx, p, text, c.BackgroundStarted, cleanRound)
 	res.Revision = revision
+	if len(injectedMemories) > 0 && assistantsettings.DefaultOn(s.settings(ctx).MemoryTurnDisplay) {
+		res.MemoryInjections = injectedMemories
+	}
 	return res
 }
 
@@ -206,7 +198,7 @@ func (s *Service) directionClearSnapshotWith(ctx context.Context, machine, sessi
 	snapshot = livesnapshot.Visible(snapshot, s.privateSeats(ctx, session), nil)
 	text := livesnapshot.Fit(livesnapshot.Scope(snapshot, session), autonomy.SnapshotBudget(cfg.OrchestrationPolicy, snapshotBudget))
 	text = appendSnapshotSection(text, prompts.RenderDirectionNotes(s.directionPrompt(ctx, session)))
-	text = appendSnapshotSection(text, s.rulebooks().LeaderSection(ctx, machine, session, dedup, s.ownersPersonal, normalizeMemoryLine))
+	text = appendSnapshotSection(text, s.rulebooks().DirectSection(ctx, cfg.directPromptOn() && memoryapp.SceneConfigured(s.memoryExtension), machine, session, dedup, s.ownersPersonal, s.canReadPersonalMemory, normalizeMemoryLine))
 	return appendSnapshotSection(text, s.leaderDecisionsSection(ctx, machine, session))
 }
 
@@ -783,8 +775,90 @@ func (s *Service) taskConversationContext(ctx context.Context, p ContextParams) 
 	ctx = memoryapp.WithTurn(ctx, space, p.Query)
 	text := taskapp.ConversationContext(answerLanguage(s.hello(ctx).Locale), task.ID, task.Title, task.Notes, task.DoneAt != nil || task.CancelledAt != nil)
 	dedup := memrecall.NewTurnDedup()
-	text = s.withStandingMemoryWith(ctx, p.MachineID, p.SessionID, text, dedup)
-	text = appendSnapshotSection(text, s.entityMemorySectionWith(ctx, p.MachineID, p.SessionID, p.Query, dedup))
+	text = s.conversationMemory(ctx, ctx, p, text, dedup, s.canReadPersonalMemory(ctx, p.MachineID, p.SessionID))
 	s.beginRecallTurn(ctx, p, dedup)
 	return s.contextResult(ctx, p, text, "", true), true
+}
+
+// longContext composes the main and direction profiles in delivery order.
+// Keep local sections outside the provider deadline, even after a timeout.
+func (s *Service) longContext(ctx context.Context, p ContextParams, snapshot string, dedup *memrecall.TurnDedup, direct, foreground bool, injectedOut ...*[]proto.TurnMemoryInjection) string {
+	machine, session := p.MachineID, p.SessionID
+	personal := s.canReadPersonalMemory(ctx, machine, session)
+	dynamic := personal && foreground && p.Query != "" && memoryapp.SceneConfigured(s.memoryExtension) && (s.isMain(ctx, session) || s.supervisionRoleOf(ctx, session).IsLeader())
+	readCtx := ctx
+	if dynamic {
+		var cancel context.CancelFunc
+		readCtx, cancel = context.WithTimeout(ctx, memoryapp.MainReadTimeout)
+		defer cancel()
+	}
+	add := func(section string) { snapshot = appendSnapshotSection(snapshot, section) }
+	if direct {
+		add(s.rulebooks().DirectSection(ctx, memoryapp.SceneConfigured(s.memoryExtension), machine, session, dedup, s.ownersPersonal, func(context.Context, string, string) bool { return personal }, normalizeMemoryLine))
+		add(s.leaderDecisionsSection(ctx, machine, session))
+	} else {
+		if dynamic && !s.isMain(ctx, session) && s.assembleForConversation(ctx, session, memoryapp.RoleRecall).Scene.CallerScene() == wire.MemoryCallerSceneOwnerLeader {
+			// MainFacts owns the per-question read, including privacy preflight.
+			snapshot = s.withStandingMemoryWith(ctx, machine, session, snapshot, dedup, personal)
+		} else {
+			snapshot = s.conversationMemory(ctx, readCtx, p, snapshot, dedup, personal)
+		}
+		snapshot = s.withLeaderMemoryWith(ctx, machine, session, snapshot, dedup)
+		if foreground {
+			add(s.topics().Section(ctx, machine, session, ""))
+		}
+	}
+	if dynamic && readCtx.Err() == nil {
+		section, injected := s.mainFactsSection(readCtx, p, snapshot, dedup)
+		add(section)
+		if len(injectedOut) > 0 && injectedOut[0] != nil {
+			*injectedOut[0] = injected
+		}
+	}
+	return snapshot
+}
+
+func (s *Service) mainFactsSection(ctx context.Context, p ContextParams, snapshot string, dedup *memrecall.TurnDedup) (string, []proto.TurnMemoryInjection) {
+	if s.meetingHooks().JustMeNow(p.MachineID, p.SessionID) || s.sessionSpacePolicyBlocked(ctx, p.MachineID, p.SessionID) {
+		return "", nil
+	}
+	f := s.assembleForConversation(ctx, p.SessionID, memoryapp.RoleRecall)
+	leader := f.MemoryRole == "leader" && f.Scene.CallerScene() == wire.MemoryCallerSceneOwnerLeader && len(f.Topic) == 0
+	if (!f.MemoryMain && !leader) || f.Scene.InSpace() || !f.TopicKnown {
+		return "", nil
+	}
+	personal := kbtools.WithMemoryPersonal(ctx, true)
+	project := ""
+	if leader {
+		project, _ = s.leaderBoundProject(ctx, p.SessionID)
+		personal = kbtools.WithMemoryProject(personal, project)
+	} else {
+		personal = kbtools.WithMainWorkingRules(personal, func(read context.Context) string {
+			if !s.settings(read).directPromptOn() {
+				return ""
+			}
+			return s.rulebooks().MainWorkingText(read, p.MachineID, p.SessionID, s.canReadPersonalMemory)
+		})
+	}
+	facts := kbtools.NewWithSync(kbToolsHost{s}, s.ext).MainFacts(personal, p.Query, infoTagOf(s).MainQueryScreen(f.Topic, !s.noInfoTag), kbtools.RecentMainTurns(s.recentTurns, p.MachineID, p.SessionID))
+	if len(facts) == 0 {
+		return "", nil
+	}
+	visible := s.nonSensitiveExtensionEntries(ctx, p.SessionID, memoryExtensionBatch{Entries: facts, Tagged: true}, f)
+	if leader {
+		if current, _ := s.leaderBoundProject(ctx, p.SessionID); current != project || !s.supervisionRoleOf(ctx, p.SessionID).IsLeader() {
+			return "", nil
+		}
+		visible = memoryapp.WithoutSnapshotFacts(snapshot, visible, normalizeMemoryLine)
+	}
+	section, sent, injected := memoryapp.MainFactsWithInjections(visible, f.MemoryLang, dedup, normalizeMemoryLine)
+	contextbudget.TurnOnly(ctx, section)
+	s.journalMemory(ctx, p.SessionID, f.MemoryRole, "entity", sent, project)
+	memoryapp.RecordTurnMemoryInjection(ctx, s.store(), s.logicalSessionRoot(ctx, p.SessionID), p.MachineID, p.SessionID, p.ClientMsgID, p.Query, injected, s.logf)
+	return section, injected
+}
+
+func (s *Service) conversationMemory(ctx, readCtx context.Context, p ContextParams, text string, dedup *memrecall.TurnDedup, personal bool) string {
+	text = s.withStandingMemoryWith(ctx, p.MachineID, p.SessionID, text, dedup, personal)
+	return appendSnapshotSection(text, s.entityMemorySectionWith(readCtx, p.MachineID, p.SessionID, p.Query, dedup, personal))
 }

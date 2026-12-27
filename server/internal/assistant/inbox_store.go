@@ -16,22 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// inboxStore is the database's inbox (table inbox_items); a store without it keeps the inbox in memory. It keeps the
-// done items for inboxKeepHistory (GET /api/v1/inbox/done pages them); the manager holds the open ones and those done
-// within inboxForget.
-type inboxStore interface {
-	PutInboxItem(ctx context.Context, id string, data []byte, updatedAt time.Time, doneAt *time.Time) error
-	// InboxItems hands each open item, and each one done since doneSince, to each (raw is valid only during the call).
-	InboxItems(ctx context.Context, doneSince time.Time, each func(raw []byte) error) error
-	// StoredInboxSources names every source retained, including completed items older than InboxItems holds.
-	StoredInboxSources(ctx context.Context) ([]string, error)
-	StoredInboxSourceLabels(ctx context.Context) ([]db.InboxSourceLabel, error)
-	DoneInboxItems(ctx context.Context, q db.InboxDoneQuery) ([]db.InboxRow, error)
-	DoneInboxDays(ctx context.Context, zone string, connectors bool) ([]db.InboxDay, error)
-	DoneInboxItemsByID(ctx context.Context, ids []string) ([][]byte, error)
-	PurgeInboxItems(ctx context.Context, doneBefore time.Time) (int64, error)
-	DeleteInboxSource(ctx context.Context, source string, ids []string) ([]string, error)
-}
+type inboxStore = inboxreconcile.InboxStore
 
 func (s *Service) inboxDB() inboxStore {
 	st, _ := s.store().(inboxStore)
@@ -45,22 +30,24 @@ var errInboxUnavailable = &rpc.Error{Code: assistantwire.CodeInboxUnavailable, M
 // (the database did not answer) is errInboxUnavailable and is tried again the next time: until one goes through
 // nothing is taken or written, so the items and mutes stored are not overwritten with what memory has.
 func (s *Service) inboxReady(ctx context.Context) error {
-	b := &s.inbox
-	b.init()
-	if b.loaded.Load() {
-		return nil
-	}
-	b.loadMu.Lock()
-	defer b.loadMu.Unlock()
-	if b.loaded.Load() {
-		return nil
-	}
-	if !s.loadInbox(ctx) {
+	if !inboxreconcile.ReadAllowed(ctx, s.store()) {
 		return errInboxUnavailable
 	}
-	syncExtRuleVis(ctx, s) // extension-created rules are judged by a live snapshot from the start, not an empty one
-	b.loaded.Store(true)
-	s.tellInboxNeedsYou() // the hub was told none while it was unread
+	return s.inboxReadyForPurge(ctx)
+}
+
+func (s *Service) inboxReadyForPurge(ctx context.Context) error {
+	b := &s.inbox
+	b.init()
+	if !inboxreconcile.EnsureLoaded(&b.loaded, &b.loadMu, func() bool {
+		if !s.loadInbox(ctx) {
+			return false
+		}
+		syncExtRuleVis(ctx, s)
+		return true
+	}, s.tellInboxNeedsYou) {
+		return errInboxUnavailable
+	}
 	return nil
 }
 

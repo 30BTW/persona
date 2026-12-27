@@ -8,10 +8,12 @@ import (
 	_ "image/gif" // image sizes for lazy placeholders
 	_ "image/jpeg"
 	_ "image/png"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // Item kinds.
@@ -468,6 +470,42 @@ type Item struct {
 	// (e.g. BotMux structured turn anchors). Never serialized over the wire.
 	RawTextSHA256        string `json:"-"`
 	RawTextTrimmedSHA256 string `json:"-"`
+	// MemoryInjections lists the sanitized reference memories automatically injected into this turn's model context
+	// (main and direction conversations). Absent when zero memories matched, gated off, or disabled.
+	MemoryInjections TurnMemoryInjections `json:"memory_injections,omitempty"`
+}
+
+// MemoryInjectionSource classifies where a per-turn recalled reference memory came from.
+type MemoryInjectionSource string
+
+const (
+	MemoryInjectionSourceLocalKB       MemoryInjectionSource = "local_kb"
+	MemoryInjectionSourceHindsight     MemoryInjectionSource = "hindsight"
+	MemoryInjectionSourceProjectShared MemoryInjectionSource = "project_shared"
+)
+
+// TurnMemoryInjection is one sanitized reference memory injected into a turn's model context.
+// It carries only user-safe summary prose and a closed source label (never raw credentials, internal entry IDs, or machine IDs).
+type TurnMemoryInjection struct {
+	Summary string                `json:"summary"`
+	Source  MemoryInjectionSource `json:"source"`
+}
+
+// TurnMemoryInjections is the ordered, sanitized memory snapshot for a single send.
+type TurnMemoryInjections []TurnMemoryInjection
+
+// Clone isolates a retained snapshot from changes to the original answer.
+func (m TurnMemoryInjections) Clone() TurnMemoryInjections { return slices.Clone(m) }
+
+// TurnMemoryRecord is one persisted turn's injected reference memories for a conversation.
+type TurnMemoryRecord struct {
+	ConversationID wireids.ConversationID
+	MachineID      wireids.MachineID
+	SessionID      wireids.SessionID
+	ClientMsgID    wireids.ClientMsgID
+	QueryHash      string
+	DeliveredAt    time.Time
+	Items          TurnMemoryInjections
 }
 
 type StoredItem struct {

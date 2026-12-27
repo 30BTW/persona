@@ -1055,6 +1055,15 @@ export interface Item {
   /** The wire field behind it (proto.Item.SupervisionUser, `supervision_user`): a user's visible action folded into this
    *  work item. Absent from older nodes; either spelling promotes a round. */
   supervision_user?: boolean;
+  /** Sanitized reference memories automatically injected into this turn's model context (main and direction chats). */
+  memory_injections?: TurnMemoryInjection[];
+}
+
+export type TurnMemorySource = "local_kb" | "hindsight" | "project_shared" | (string & {});
+
+export interface TurnMemoryInjection {
+  summary: string;
+  source: TurnMemorySource;
 }
 
 export type BranchKind = "edit" | "rewind";
@@ -1897,6 +1906,8 @@ export interface AssistantInfo extends TodoReadMetadata {
   main_background_folded?: boolean;
   /** "Follow-up messages while replying" in effect. Off by default and absent from older managers. */
   interject_background?: boolean;
+  /** Show per-turn automatically injected reference memories above assistant replies (default true). */
+  memory_turn_display?: boolean;
   /** Opt-in to fold routine relay replies and skip their finished notification in the main conversation. */
   fold_routine_relay_replies?: boolean;
   /** Opt-in to detach routine background rounds and scheduled conclusions out of main chat (#24004); default off. */

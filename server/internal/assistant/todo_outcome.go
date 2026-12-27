@@ -493,6 +493,10 @@ func (s *Service) writeOutcomeLine(ctx context.Context, t Todo, agents []outcome
 		if accepted && !doneAt.IsZero() {
 			if err := e.SettleAcceptedProjectMemory(p.Slug, settleIn); err != nil {
 				s.logf("task %s: outcome memory %s: %v", t.ID, p.Slug, err)
+			} else if space, known := s.conversationSpace(ctx, t.Origin); known && space == "" && t.Origin != "" && !isOutwardReader(ctx) {
+				if err := e.Store.PublishAcceptedDecisions(p.Slug, settleIn); err != nil {
+					s.logf("project decision receipt failed: %v", err)
+				}
 			}
 		}
 	}

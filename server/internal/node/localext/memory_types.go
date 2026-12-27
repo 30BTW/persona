@@ -19,17 +19,19 @@ var projectKeyRe = lazyre.New(`[^a-zA-Z0-9]`)
 // memoryOp is the node memory operation request decoded from the manager RPC.
 // It is unexported; the node root aliases its own wire type to MemoryOp.
 type memoryOp struct {
-	Op            string  `json:"op"` // list | write | edit | delete | dream-read | dream-write | dream-apply | dream-undo | merges
-	Cwd           string  `json:"cwd"`
-	Name          string  `json:"name"`
-	Content       string  `json:"content"`
-	Previous      *string `json:"previous"`
-	PreviousIndex string  `json:"previous_index"`
-	OperationID   string  `json:"operation_id"`
-	Revision      string  `json:"revision"`
-	ResumeOnly    bool    `json:"resume_only"`
-	After         string  `json:"after"` // merges: only the runs after this id
-	Cards         bool    `json:"cards"`
+	Op            string                    `json:"op"` // list | write | edit | delete | dream-read | dream-write | dream-apply | dream-undo | merges
+	Cwd           string                    `json:"cwd"`
+	Name          string                    `json:"name"`
+	Content       string                    `json:"content"`
+	Previous      *string                   `json:"previous"`
+	PreviousIndex string                    `json:"previous_index"`
+	OperationID   string                    `json:"operation_id"`
+	PurgeID       assistantwire.PurgeID     `json:"purge_id,omitempty"`
+	PolicyEpoch   assistantwire.PolicyEpoch `json:"policy_epoch,omitempty"`
+	Revision      string                    `json:"revision"`
+	ResumeOnly    bool                      `json:"resume_only"`
+	After         string                    `json:"after"` // merges: only the runs after this id
+	Cards         bool                      `json:"cards"`
 	// Names limits a list to exact memory filenames. The guest context uses it so unselected entries are not read.
 	Names []string                 `json:"names,omitempty"`
 	Edit  assistantwire.MemoryEdit `json:"edit"`

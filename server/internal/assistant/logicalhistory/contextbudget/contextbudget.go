@@ -141,6 +141,9 @@ func (b *Book) finish(who caller, r *reading, logf func(string, ...any)) {
 	if b.last == nil {
 		b.last = map[caller]answer{}
 	}
+	if r.turnOnly != "" {
+		res.Text = strings.ReplaceAll(res.Text, r.turnOnly, "")
+	}
 	b.last[who] = answer{result: res, asked: r.asked}
 }
 
@@ -187,6 +190,7 @@ type readingKey struct{}
 
 // reading is one read under way, carried in its context.
 type reading struct {
+	turnOnly string
 	asked    time.Time
 	done     chan struct{} // closed once out, handled and err are in
 	out      any
@@ -276,4 +280,12 @@ func (r *reading) steps() string {
 
 func (r *reading) stepLocked() string {
 	return r.step + " " + time.Since(r.stepAt).Round(time.Millisecond).String()
+}
+
+// TurnOnly excludes a query-specific section from the next turn's fallback.
+// The context producer sets it before finish runs on the same goroutine.
+func TurnOnly(ctx context.Context, section string) {
+	if r := readingOf(ctx); r != nil {
+		r.turnOnly = section
+	}
 }

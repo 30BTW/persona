@@ -123,3 +123,13 @@ func TagInfoWith(ctx context.Context, m JSONModel, text string, focus, known []s
 	cats, _ := Normalize(out.Categories, known)
 	return cats, nil
 }
+
+// ExplicitlyUncategorized requires an explicit empty array. Normalizing
+// unknown tags or a missing field to an empty list cannot authorize a read.
+func ExplicitlyUncategorized(ctx context.Context, m JSONModel, text string) bool {
+	var out struct {
+		Categories []string `json:"categories"`
+	}
+	err := m.JSON(ctx, prompts.RenderInfoTag(prompts.InfoTag{}), text, &out)
+	return err == nil && ctx.Err() == nil && out.Categories != nil && len(out.Categories) == 0
+}

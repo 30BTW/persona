@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The assistant's live snapshot (the time, agents waiting, unread chats, today's meetings…) goes at the start of each
@@ -54,7 +55,14 @@ func (n *Node) turnContext(id string, c contextAnswer) (block string, commit fun
 	if c.ViewErrors != "" {
 		block = strings.TrimSpace(block + "\n" + c.ViewErrors)
 	}
+	scope := id
+	if c.clientMsgID != "" {
+		scope, _, _, _ = n.runtimeEchoOrigin(id)
+	}
 	return block, func() {
+		if c.clientMsgID != "" {
+			n.echoes.memories.Record(scope, c.clientMsgID, c.MemoryInjections, time.Now())
+		}
 		n.state.update(id, func(v *sessionState) bool {
 			changed := false
 			if c.Recovery != "" && c.RecoveryID != "" && v.RecoveryPending == c.RecoveryID {
@@ -163,6 +171,8 @@ func (n *Node) toolsAtStart(id string, tools []string, eligible, space bool) str
 
 // contextAnswer is the hub's assistant.context answer (assistantwire.ContextResult).
 type contextAnswer struct {
+	clientMsgID      string
+	MemoryInjections proto.TurnMemoryInjections `json:"memory_injections,omitempty"`
 	// Local request provenance: intentionally empty guest/public input must never trigger a context fetch.
 	requested           bool
 	requestedRecoveryID string
@@ -191,7 +201,7 @@ func (n *Node) assistantContextFor(id, query string) contextAnswer {
 // assistantContextForCwd is assistantContextFor with the conversation's launch directory cwd (falling back to persisted
 // session state when cwd is empty) so a new space conversation gets its space context on the very first turn, before
 // assistant.send returns or sessions.changed publishes the session (#17557).
-func (n *Node) assistantContextForCwd(id, cwd, query string) contextAnswer {
+func (n *Node) assistantContextForCwd(id, cwd, query string, clientMsgID ...string) contextAnswer {
 	if n.peer == nil {
 		return contextAnswer{}
 	}
@@ -200,6 +210,13 @@ func (n *Node) assistantContextForCwd(id, cwd, query string) contextAnswer {
 	st, _ := n.state.get(id)
 	res := contextAnswer{requested: true, requestedRecoveryID: st.RecoveryPending}
 	params := map[string]any{"session_id": id, "recovery_id": st.RecoveryPending, "prepare_recovery": true}
+	cid := ""
+	if len(clientMsgID) > 0 {
+		cid = strings.TrimSpace(clientMsgID[0])
+		if cid != "" {
+			params["client_msg_id"] = cid
+		}
+	}
 	if st.RecoveryPending != "" {
 		params["checkpoint"] = compaction.Recovery(n.dir, id, st.CompactProfile, st.DiscussionLedger)
 	}
@@ -219,6 +236,7 @@ func (n *Node) assistantContextForCwd(id, cwd, query string) contextAnswer {
 		n.logger.Printf("assistant context: %v", err)
 		return contextAnswer{requested: true, requestedRecoveryID: st.RecoveryPending}
 	}
+	res.clientMsgID = cid
 	if res.CompactInstructions != nil {
 		n.state.update(id, func(v *sessionState) bool {
 			if v.CompactProfile == res.CompactProfile && v.CompactInstructions == *res.CompactInstructions {

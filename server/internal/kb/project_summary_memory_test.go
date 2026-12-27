@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -199,4 +200,91 @@ func TestProjectMemoryMarksSummaryStale(t *testing.T) {
 	}
 	_, refreshed := projectViews(t, e, "persona")
 	fieldReview(t, refreshed.Freshness.Fields["summary"], "", 0)
+}
+
+func TestProjectLogEvidenceAcrossZones(t *testing.T) {
+	e := testEngine(t, &scriptModel{})
+	s := e.Store
+	s.RecordSourceEvents = func() bool { return true }
+	s.zone = time.UTC
+	if err := s.PutProject(&Project{Slug: "orchard", Name: "Orchard", Status: "active", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ApplyUserWithRetain(KindProject, "orchard", UserUpdate{Update: Update{Log: "Inspect irrigation"}}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.projectLogMaterialLocked("orchard", "", "")
+	if err != nil || !s.HasProjectEvidence("orchard") {
+		t.Fatal("missing initial evidence", err)
+	}
+	s.zone = time.FixedZone("shift", 8*3600)
+	if !s.HasProjectEvidence("orchard") {
+		t.Error("lost evidence after zone change")
+	}
+	got, _, err := s.ReadSummaryRef(m.Ref)
+	if err != nil || !got.Ref.Equal(m.Ref) {
+		t.Fatal("lost original publication", err)
+	}
+}
+
+func TestLogEvidenceAfterStoreRezone(t *testing.T) {
+	e := testEngine(t, &scriptModel{})
+	s := e.Store
+	s.RecordSourceEvents = func() bool { return true }
+	if _, err := s.Rezone(time.UTC); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutProject(&Project{Slug: "atlas", Name: "Atlas", Status: "active", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ApplyUserWithRetain(KindProject, "atlas", UserUpdate{Update: Update{Log: "Inspect pressure"}}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.projectLogMaterialLocked("atlas", "", "")
+	if err != nil || !s.HasProjectEvidence("atlas") {
+		t.Fatal("missing initial evidence", err)
+	}
+	if n, err := s.Rezone(zone(t, "Asia/Shanghai")); err != nil || n == 0 {
+		t.Fatal("timeline did not move", err)
+	}
+	got, _, err := s.ReadSummaryRef(m.Ref)
+	if err != nil || !got.Ref.Equal(m.Ref) || !s.HasProjectEvidence("atlas") {
+		t.Fatal("publication lost after log rewrite", err)
+	}
+	if err := s.AppendLog("atlas", time.Now(), "manual", "Different unpublished text"); err != nil {
+		t.Fatal(err)
+	}
+	if s.HasProjectEvidence("atlas") {
+		t.Fatal("unpublished revision authorized")
+	}
+}
+
+func TestLegacyLogReceiptCompatibility(t *testing.T) {
+	e := testEngine(t, &scriptModel{})
+	s := e.Store
+	s.RecordSourceEvents = func() bool { return true }
+	if err := s.PutProject(&Project{Slug: "atlas", Name: "Atlas", Status: "active", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendLog("atlas", time.Now(), "manual", "Recorded choice"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.projectLogMaterialLocked("atlas", "", "")
+	if err != nil || m.Ref.SourceID == "" {
+		t.Fatal("missing line", err)
+	}
+	raw, err := os.ReadFile(s.Path(KindProject, "atlas", "log.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.TrimSpace(string(raw))
+	line = line[strings.LastIndex(line, "\n")+1:]
+	m.Ref.SourceRevision = kbwire.SourceRevision("log-" + sourceDigest([]byte(line)))
+	if err := s.publishSummaryRef(m.Ref); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := s.ReadSummaryRef(m.Ref)
+	if err != nil || !got.Ref.Equal(m.Ref) || !s.HasProjectEvidence("atlas") {
+		t.Fatal("existing receipt lost", err)
+	}
 }

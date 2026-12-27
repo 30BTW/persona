@@ -1,6 +1,8 @@
 package kb
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -30,6 +32,16 @@ func (e *Engine) ForgetSource(source string, archiveSources ...string) (Forgotte
 // ForgetSourceWithIndex removes derived index rows while the canonical files
 // still identify them, so a failed index write can be retried.
 func (e *Engine) ForgetSourceWithIndex(source string, archiveSources []string, unindex func(string, []string) error) (Forgotten, error) {
+	return e.forgetSourceWithIndex(source, archiveSources, unindex, nil, false)
+}
+
+// PurgeSourceWithPrepare invalidates mixed-source derived material before removing its associations, so the next
+// cognition pass uses live sources. prepare saves the connector's chat selection before any local file is removed.
+func (e *Engine) PurgeSourceWithPrepare(source string, archiveSources []string, unindex func(string, []string) error, prepare func([]*Chat) error) (Forgotten, error) {
+	return e.forgetSourceWithIndex(source, archiveSources, unindex, prepare, true)
+}
+
+func (e *Engine) forgetSourceWithIndex(source string, archiveSources []string, unindex func(string, []string) error, prepare func([]*Chat) error, purge bool) (Forgotten, error) {
 	if e.Store.ReadOnly() {
 		return Forgotten{}, ErrReadOnly
 	}
@@ -39,6 +51,7 @@ func (e *Engine) ForgetSourceWithIndex(source string, archiveSources []string, u
 			return Forgotten{}, fmt.Errorf("invalid archive source %q", name)
 		}
 	}
+	e.Store.purgeEpoch.Add(1)
 	defer e.Store.bumpMutationVersion()
 	defer e.Store.bumpCountsVersion()
 	defer e.Store.SearchIndexPurge() // what is forgotten leaves the search index at its next update
@@ -52,32 +65,44 @@ func (e *Engine) ForgetSourceWithIndex(source string, archiveSources []string, u
 		return Forgotten{}, err
 	}
 	out := Forgotten{Items: map[string][]string{}}
-	owned := func(owner, name, id string) bool {
-		if owner != "" {
-			return owner == source
-		}
-		return slices.Contains(sources, name) && strings.HasPrefix(id, name+"-")
-	}
+	owned := func(owner, name, id string) bool { return sourceOwns(source, sources, owner, name, id) }
 	names := map[string]bool{}
-	chats := e.Store.Chats()
+	var chats []*Chat
+	if prepare == nil {
+		chats = e.Store.Chats()
+	} else {
+		var err error
+		chats, err = e.Store.chatsForPurge()
+		if err != nil {
+			return out, err
+		}
+	}
+	var selected []*Chat
 	for _, c := range chats {
 		if owned(c.Connector, c.Source, c.ID) {
+			selected = append(selected, c)
 			out.Chats = append(out.Chats, c.ID)
 			names[c.Name], names[LogSourcePart(c.Name)] = true, true // as written before and since LogSourcePart
+		}
+	}
+	if prepare != nil {
+		if err := prepare(selected); err != nil {
+			return out, err
 		}
 	}
 	// Old timeline lines carry a display name rather than a chat ID. A shared
 	// name cannot safely identify the connector that wrote the line.
 	for _, c := range chats {
-		if !slices.Contains(out.Chats, c.ID) {
+		if !purge && !slices.Contains(out.Chats, c.ID) {
 			delete(names, c.Name)
 			delete(names, LogSourcePart(c.Name))
 		}
 	}
-	for _, p := range e.Store.People() {
+	people := e.Store.People()
+	for _, p := range people {
 		if owned(p.Connector, p.Source, p.ID) {
 			out.People = append(out.People, p.ID)
-		} else {
+		} else if !purge {
 			_, _, err := e.Store.updatePerson(p.ID, true, nil, func(p *Person) bool {
 				kept := slices.DeleteFunc(slices.Clone(p.Chats), func(id string) bool { return slices.Contains(out.Chats, id) })
 				removed := len(p.Excluded["chats"])
@@ -108,15 +133,21 @@ func (e *Engine) ForgetSourceWithIndex(source string, archiveSources []string, u
 		}
 	}
 	itemKeys := map[string]bool{}
+	liveRefs := map[string]bool{}
 	for _, kind := range []string{KindDoc, KindMeeting, KindEvent} {
 		for _, it := range e.Store.Items(kind) {
 			if it.Source == source || (it.Source == "" && slices.Contains(out.Chats, it.Where)) {
 				out.Items[kind] = append(out.Items[kind], it.ID)
 				itemKeys[kind+"/"+SafeID(it.ID)] = true
-			} else if slices.Contains(out.Chats, it.Where) {
-				it.Where = ""
-				if err := e.Store.PutItem(it); err != nil {
-					return out, err
+			} else {
+				if purge {
+					liveRefs[kind+"/"+SafeID(it.ID)] = true
+				}
+				if slices.Contains(out.Chats, it.Where) {
+					it.Where = ""
+					if err := e.Store.PutItem(it); err != nil {
+						return out, err
+					}
 				}
 			}
 		}
@@ -124,6 +155,34 @@ func (e *Engine) ForgetSourceWithIndex(source string, archiveSources []string, u
 	for _, post := range e.Store.MomentPosts() {
 		if post.Source == source {
 			out.Posts = append(out.Posts, post.ID)
+		}
+	}
+	if purge {
+		deletedRefs := maps.Clone(itemKeys)
+		linkedPeople := map[string]bool{}
+		for _, c := range chats {
+			if slices.Contains(out.Chats, c.ID) {
+				deletedRefs[KindChat+"/"+c.ID] = true
+				for _, id := range append(slices.Clone(c.People), c.Excluded["people"]...) {
+					linkedPeople[id] = true
+				}
+			} else {
+				liveRefs[KindChat+"/"+c.ID] = true
+			}
+		}
+		for _, id := range out.People {
+			deletedRefs[KindPerson+"/"+id] = true
+		}
+		for _, id := range out.Posts {
+			deletedRefs["moments/"+SafeID(id)] = true
+		}
+		for _, p := range people {
+			if slices.Contains(out.People, p.ID) {
+				continue
+			}
+			if err := e.purgePersonSources(p.ID, source, out.Chats, linkedPeople[p.ID], deletedRefs, liveRefs, unindex); err != nil {
+				return out, err
+			}
 		}
 	}
 	goneMoment := func(m ProjectMoment) bool { return slices.Contains(out.Posts, m.ID) }
@@ -165,7 +224,7 @@ func (e *Engine) ForgetSourceWithIndex(source string, archiveSources []string, u
 		if reflect.DeepEqual(before, entityMap(p)) {
 			continue
 		}
-		if slices.ContainsFunc(e.Store.timeline(p.Slug), func(line string) bool { return forgottenLogLine(line, names) }) {
+		if purge || slices.ContainsFunc(e.Store.timeline(p.Slug), func(line string) bool { return forgottenLogLine(line, names) }) {
 			cut = append(cut, p.Slug)
 		}
 		changedProjects = append(changedProjects, p)
@@ -174,7 +233,7 @@ func (e *Engine) ForgetSourceWithIndex(source string, archiveSources []string, u
 		return out, err
 	}
 	// Knowledge points from the forgotten chats, or from timeline lines that were theirs, go too (topics.go).
-	topics, err := e.forgetTopicSources(out.Chats, cut, unindex)
+	topics, err := e.forgetTopicSourcesWithPurge(out.Chats, cut, unindex, purge)
 	if len(topics) > 0 {
 		out.Items[KindTopic] = topics
 	}
@@ -187,10 +246,27 @@ func (e *Engine) ForgetSourceWithIndex(source string, archiveSources []string, u
 		if err := e.Store.dropLogLines(p.Slug, names); err != nil {
 			return out, err
 		}
+		if purge {
+			if err := e.invalidateProjectDerivatives(p, unindex); err != nil {
+				return out, err
+			}
+		}
 		// Forgetting is the owner's request: the summary that may still hold what was forgotten is rewritten at the
 		// next round, not at the end of the rewrite cooldown (pacing.go).
 		p.askRewrite()
-		if err := e.Store.putEntity(KindProject, p.Slug, p, &p.Tagging, true); err != nil {
+		var overlay func(map[string]json.RawMessage, map[string]json.RawMessage)
+		if purge {
+			overlay = func(incoming, _ map[string]json.RawMessage) {
+				// Ordinary writers preserve these digest-owned fields.
+				// The purge invalidates their supporting evidence.
+				if !taggingFieldLocked(&p.Tagging, "one_line") {
+					delete(incoming, "one_line")
+					delete(incoming, "one_line_needs_summary_review")
+				}
+				delete(incoming, "field_coverage")
+			}
+		}
+		if err := e.Store.putEntityOverlay(KindProject, p.Slug, p, &p.Tagging, true, overlay); err != nil {
 			return out, err
 		}
 		out.Projects = append(out.Projects, p.Slug)
@@ -316,6 +392,104 @@ func (e *Engine) ForgetSourceWithIndex(source string, archiveSources []string, u
 	return out, nil
 }
 
+func (s *Store) chatsForPurge() ([]*Chat, error) {
+	ids, err := s.entityIDs(KindChat)
+	if err != nil {
+		return nil, err
+	}
+	chats := make([]*Chat, 0, len(ids))
+	for _, id := range ids {
+		chat, found, err := s.ChatStrict(id)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			chats = append(chats, chat)
+		}
+	}
+	return chats, nil
+}
+
+func sourceOwns(source string, sources []string, owner, name, id string) bool {
+	if owner != "" {
+		return owner == source
+	}
+	return slices.Contains(sources, name) && strings.HasPrefix(id, name+"-")
+}
+
+// VerifyForgottenSource reads the canonical metadata again, propagating
+// failed reads instead of treating them as an empty archive.
+func (e *Engine) VerifyForgottenSource(ctx context.Context, source string, aliases []string) error {
+	sources := append([]string{source}, aliases...)
+	remaining := errors.New("purge source still present in archive")
+	chats, err := e.Store.ChatsContext(ctx)
+	if err != nil {
+		return err
+	}
+	for _, c := range chats {
+		if sourceOwns(source, sources, c.Connector, c.Source, c.ID) {
+			return remaining
+		}
+	}
+	people, err := e.Store.PeopleContext(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range people {
+		if sourceOwns(source, sources, p.Connector, p.Source, p.ID) {
+			return remaining
+		}
+	}
+	for _, kind := range []string{KindDoc, KindMeeting, KindEvent} {
+		items, err := e.Store.ItemsContext(ctx, kind)
+		if err != nil {
+			return err
+		}
+		for _, it := range items {
+			if it.Source == source {
+				return remaining
+			}
+		}
+	}
+	for _, p := range e.Store.MomentPosts() {
+		if p.Source == source {
+			return remaining
+		}
+	}
+	return nil
+}
+
+func (e *Engine) invalidateProjectDerivatives(p *Project, unindex func(string, []string) error) error {
+	// A mixed summary has no claim-level lineage. Remove its generated
+	// text immediately and rebuild it from the remaining evidence.
+	if p.SummaryOrigin != OriginHuman && !taggingFieldLocked(&p.Tagging, "summary") {
+		if err := removeForgottenFile(e.Store.path(KindProject, p.Slug, "summary.md")); err != nil {
+			return err
+		}
+		p.SummaryOrigin = ""
+	}
+	if !taggingFieldLocked(&p.Tagging, "one_line") {
+		p.OneLine = ""
+	}
+	if !taggingFieldLocked(&p.Tagging, "goal") {
+		p.Goal = ""
+	}
+	if !taggingFieldLocked(&p.Tagging, "my_role") {
+		p.MyRole = ""
+	}
+	if !taggingFieldLocked(&p.Tagging, "keywords") {
+		p.Keywords = nil
+	}
+	if !taggingFieldLocked(&p.Tagging, "tags") {
+		p.Tags = nil
+	}
+	p.FieldCoverage = nil
+	if unindex != nil {
+		return unindex(KindProject, []string{p.Slug})
+	}
+	return nil
+}
+
 func removeForgottenFile(path string) error {
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
@@ -413,4 +587,84 @@ func (s *Store) dropLogLines(slug string, names map[string]bool) (err error) {
 		return nil
 	}
 	return archiveWrite(p, []byte(strings.Join(kept, "")))
+}
+
+// ArchiveExclusion uses the same ownership rules as physical deletion.
+type ArchiveExclusion struct {
+	source  string
+	aliases []string
+}
+
+func ExcludeArchive(source string, aliases []string) ArchiveExclusion {
+	return ArchiveExclusion{source, slices.Clone(aliases)}
+}
+
+func (e *Engine) archiveSkip(skip func(string) bool) func(string) bool {
+	if e.ArchiveFence == nil || len(e.ArchiveFence()) == 0 {
+		return skip
+	}
+	return func(rel string) bool {
+		kind, id, ok := entryOf(rel)
+		return ok && e.ArchiveHidden(kind, id) || skip != nil && skip(rel)
+	}
+}
+
+// ArchiveHidden applies the physical deletion ownership rules before a read.
+// Derived summaries cannot be separated by line until cleanup recomputes them.
+func (e *Engine) ArchiveHidden(kind, id string) bool {
+	if e == nil || e.ArchiveFence == nil {
+		return false
+	}
+	exclusions := e.ArchiveFence()
+	if len(exclusions) == 0 {
+		return false
+	}
+	hiddenChat := func(id string) bool { return e.ArchiveHidden(KindChat, id) }
+	var owner, source, chat string
+	switch kind {
+	case KindChat:
+		c, ok, err := e.Store.ChatStrict(id)
+		if err != nil || !ok {
+			return true
+		}
+		owner, source = c.Connector, c.Source
+	case KindPerson:
+		p, ok, err := e.Store.PersonStrict(id)
+		if err != nil || !ok {
+			return true
+		}
+		if slices.ContainsFunc(p.Chats, hiddenChat) {
+			return true
+		}
+		owner, source = p.Connector, p.Source
+	case KindProject:
+		p, found, err := e.Store.ProjectStrict(id)
+		if err != nil || !found || slices.ContainsFunc(p.Chats, hiddenChat) {
+			return true
+		}
+		for _, ref := range p.Items {
+			k, key, ok := strings.Cut(ref, "/")
+			if ok && (k == KindDoc || k == KindMeeting || k == KindEvent) && e.ArchiveHidden(k, key) {
+				return true
+			}
+		}
+		return false
+	case KindTopic:
+		t, found := e.Store.Topic(id)
+		return !found || slices.ContainsFunc(t.Chats, hiddenChat) || slices.ContainsFunc(t.Projects, func(project string) bool { return e.ArchiveHidden(KindProject, project) })
+	case KindDoc, KindMeeting, KindEvent:
+		item, ok, err := e.Store.ItemStrict(kind, id)
+		if err != nil || !ok {
+			return true
+		}
+		owner, chat = item.Source, item.Where
+	default:
+		return false
+	}
+	for _, x := range exclusions {
+		if x.source == "" || sourceOwns(x.source, append([]string{x.source}, x.aliases...), owner, source, id) {
+			return true
+		}
+	}
+	return owner == "" && chat != "" && e.ArchiveHidden(KindChat, chat)
 }

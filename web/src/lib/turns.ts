@@ -42,7 +42,7 @@ import { isNoopReviewReceipt, parseInternalCardReview, REVIEW_CLOSURE_TOOL_BARE_
 import { sameValue, stabilizeById } from "./stable-lines";
 import { attachedAgentNotices, taskCalls } from "./task-association";
 import { addUsage, countUsage, itemUsage, markFirstUsage, type TurnUsage } from "./turn-usage";
-import type { Botmux, Injected, Item, MessageSource, ModelRefusal, Session, TokenUsage } from "./types";
+import type { Botmux, Injected, Item, MessageSource, ModelRefusal, Session, TokenUsage, TurnMemoryInjection } from "./types";
 
 export type Step =
   | { kind: "tool"; id: string; use: Item; result?: Item; images: Item[] }
@@ -173,6 +173,8 @@ export interface Segment {
   usage?: TurnUsage;
   /** First observed streaming time-to-first-token (ms) in this exchange (proto.Item.TTFTMS, #12542). */
   ttftMs?: number;
+  /** Sanitized reference memories automatically injected into this turn's model context (main and direction chats). */
+  memoryInjections?: TurnMemoryInjection[];
 }
 
 function blockPart(id: string) {
@@ -884,6 +886,9 @@ export function segments(items: Item[], results?: ReadonlyMap<string, Item>): Se
       observe(it);
       lastUserEntry = entry;
       cur.user!.client_msg_id ??= it.client_msg_id || undefined;
+      if (it.memory_injections?.length) {
+        cur.memoryInjections = cur.memoryInjections ? [...cur.memoryInjections, ...it.memory_injections] : it.memory_injections;
+      }
       if (it.before_compact) cur.user!.beforeCompact = true;
       if (it.retired_segment) cur.user!.retiredSegment = true;
       if (it.kind === "image") cur.user!.images.push(it);

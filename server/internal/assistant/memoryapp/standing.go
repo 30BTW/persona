@@ -129,7 +129,7 @@ func (v *Version) Select(entries []Entry) []Entry {
 	}
 	current := make([]Entry, len(version))
 	for _, e := range entries {
-		if i, ok := wanted[e.record.ID]; ok {
+		if i, ok := wanted[e.ID()]; ok {
 			current[i] = e
 		}
 	}
@@ -157,8 +157,8 @@ func (version *Version) Remember(entries []Entry, selected []proto.AssistantEntr
 	}
 	var v []pinned
 	for _, e := range entries {
-		if chosen[e.record.ID] {
-			v = append(v, pinned{id: e.record.ID, source: e.source, text: e.record.Text, domain: e.domain(), unverified: e.record.SpeakerVerified != nil && !*e.record.SpeakerVerified})
+		if chosen[e.ID()] {
+			v = append(v, pinned{id: e.ID(), source: e.source, text: e.record.Text, domain: e.domain(), unverified: e.record.SpeakerVerified != nil && !*e.record.SpeakerVerified})
 		}
 	}
 	version.rows.CompareAndSwap(nil, &v)

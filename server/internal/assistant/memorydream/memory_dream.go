@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/durablehistory"
 	"github.com/nwverse/persona/server/internal/assistant/memorycontrols"
 	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/provenance"
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/assistant/memoryquality"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
@@ -490,13 +491,26 @@ func (c *Component) recoverMemoryDreamRuns(parent context.Context) {
 	if c.host.Store() == nil || c.host.Hello(ctx).Assistant.Standby {
 		return
 	}
-	At(c.host.Store()).recover(ctx, c.isInFlightRun, c.isInFlightUndo, c.memoryDreamOutcome, c.finishMemoryDreamRun, c.finishMemoryDreamUndo, c.host.Logf)
+	journal := At(c.host.Store())
+	if err := journal.eraseRevokedPayloads(ctx); err != nil {
+		return
+	}
+	journal.recover(ctx, c.isInFlightRun, c.isInFlightUndo, c.memoryDreamOutcome, c.finishMemoryDreamRun, c.finishMemoryDreamUndo, c.host.Logf)
 	if err := reconcileClaimedProposals(ctx, c.host.Store(), time.Now().UTC(), 30*time.Second, c.isInFlightRun); err != nil {
 		c.host.Logf("memory dreaming: reconcile proposals: %v", err)
 	}
 }
 
 func (c *Component) memoryDreamOutcome(ctx context.Context, run Run) (memoryDreamState, memoryDreamReason, error) {
+	if st := memorypurge.StoreOf(c.host.Store()); st != nil {
+		if err := memorypurge.Check(ctx, st, run.PolicyEpoch); err != nil {
+			if errors.Is(err, memorypurge.ErrRevoked) {
+				return dreamFailed, dreamInterrupted, nil
+			}
+			return "", "", err
+		}
+		ctx = memorypurge.WithEpoch(ctx, st, run.PolicyEpoch)
+	}
 	if run.Change == nil {
 		return dreamFailed, dreamInterrupted, nil
 	}
@@ -708,6 +722,14 @@ func (c *Component) visibleMemoryDreamMessage(ctx context.Context) func(string, 
 }
 
 func (c *Component) finishMemoryDreamUndo(ctx context.Context, entry Entry) (assistantwire.MemoryDreamUndo, error) {
+	if st := memorypurge.StoreOf(c.host.Store()); st != nil {
+		if err := memorypurge.Check(ctx, st, entry.PolicyEpoch); err != nil {
+			if errors.Is(err, memorypurge.ErrRevoked) {
+				return assistantwire.MemoryDreamUndoExpired, At(c.host.Store()).FinishUndo(ctx, entry.ID, assistantwire.MemoryDreamUndoExpired)
+			}
+			return "", err
+		}
+	}
 	change := *entry.Change
 	if entry.Kind == dreamStyle {
 		state, err := c.undoMemoryDreamStyle(ctx, entry.MemoryDreamRunIntent, change)

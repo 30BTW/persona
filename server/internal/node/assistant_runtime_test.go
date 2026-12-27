@@ -819,11 +819,15 @@ func TestAssistantOnARuntimeSendsASlashCommandOnItsOwn(t *testing.T) {
 	}
 }
 
-func TestAssistantOnAgyKeepsWorkflowCommandFirstAndContextLast(t *testing.T) {
+func agyMemoryRuntime(t *testing.T, standing bool) (*Node, *fakeRuntime, string) {
+	t.Helper()
 	n, hub := runtimeNode(t)
 	assistantHub(hub)
 	hello := assistantRuntimeHello()
 	hello["runtime"], hello["launcher"] = "agy", "agy"
+	if standing {
+		hello["caps"].(map[string]any)["standing_memory"] = true
+	}
 	host := dialRuntime(t, n, hello)
 	cwd := filepath.Join(n.home, ".persona", "assistant")
 	host.answer = func(method string, _ json.RawMessage) (any, error) {
@@ -832,6 +836,11 @@ func TestAssistantOnAgyKeepsWorkflowCommandFirstAndContextLast(t *testing.T) {
 		}
 		return map[string]bool{"ok": true}, nil
 	}
+	return n, host, cwd
+}
+
+func TestAssistantOnAgyKeepsWorkflowCommandFirstAndContextLast(t *testing.T) {
+	n, host, cwd := agyMemoryRuntime(t, false)
 	if _, err := nodeCall(t, n, "assistant.send", map[string]any{"launcher": "agy", "cwd": cwd, "text": "warm up"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1801,4 +1810,40 @@ func TestAgyAssistantDegradedAutoModePersistsAndReturnsSettledMode(t *testing.T)
 		}
 		waitFor(t, "restricted agy launcher recorded", func() bool { return n.agyAutoModeUnavailable("agy") })
 	})
+}
+
+func TestAgyPrimaryMemoryStartAndSend(t *testing.T) {
+	for _, main := range []bool{false, true} {
+		for _, off := range []bool{false, true} {
+			t.Run(fmt.Sprintf("main=%t/autoOff=%t", main, off), func(t *testing.T) {
+				n, host, cwd := agyMemoryRuntime(t, true)
+				n.setPolicy(proto.AssistantLark{PrimaryMemoryWriter: true, AutoMemoryOff: off}, time.Now().Add(time.Hour))
+				if _, err := nodeCall(t, n, "assistant.send", map[string]any{"launcher": "agy", "cwd": cwd, "text": "hello", "is_main": main}); err != nil {
+					t.Fatal(err)
+				}
+				for _, method := range []string{"session.start", "session.send"} {
+					calls := host.got(method)
+					var req struct {
+						Dir     *string `json:"memory_dir"`
+						Rules   string  `json:"memory_instructions"`
+						Context string
+					}
+					if len(calls) != 1 || json.Unmarshal(calls[0], &req) != nil || req.Dir == nil || (*req.Dir == "") != off {
+						t.Fatalf("%s: missing or unexpected memory grant", method)
+					}
+					for _, want := range []string{"## Memory", "memory_remember", "Never just say"} {
+						if !strings.Contains(req.Rules, want) {
+							t.Errorf("%s missing %q", method, want)
+						}
+					}
+					if strings.Contains(req.Rules, "frontmatter") == off || !off && !strings.Contains(req.Rules, *req.Dir) {
+						t.Errorf("%s incorrect index guidance", method)
+					}
+					if method == "session.send" && strings.Contains(req.Context, "memory_remember") != off {
+						t.Error("first-turn fallback must cover only an absent standing directory")
+					}
+				}
+			})
+		}
+	}
 }

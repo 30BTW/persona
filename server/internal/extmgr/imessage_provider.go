@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/proc"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -68,6 +69,15 @@ func (h *Manager) configureIMessageReader(reader *providerReader) {
 // Visibility can suspend sharing without changing the saved choice.
 // Deletion requires the owner to have switched sharing off explicitly.
 func (h *Manager) imessageAI(ctx context.Context) (bool, error) {
+	if st := memorypurge.StoreOf(h.store); st != nil {
+		l, err := memorypurge.Load(ctx, st)
+		if err != nil {
+			return false, err
+		}
+		if memorypurge.SourceBlocked(l, imessagewire.ID, false) || memorypurge.SourceBlocked(l, imessagewire.ID, true) {
+			return false, nil
+		}
+	}
 	if h.inboxVisibilityBlocksSource(imessagewire.ID) {
 		return false, nil
 	}
@@ -117,6 +127,15 @@ func (h *Manager) imessageStatusReader(ctx context.Context) *providerReader {
 // close sharing before draining it. Clear a pending retry only on success.
 func (h *Manager) applySavedIMessageAI(ctx context.Context, reader *providerReader, on bool) error {
 	if on {
+		if st := memorypurge.StoreOf(h.store); st != nil {
+			l, err := memorypurge.Load(ctx, st)
+			if err != nil {
+				return err
+			}
+			if memorypurge.SourceBlocked(l, imessagewire.ID, false) || memorypurge.SourceBlocked(l, imessagewire.ID, true) {
+				return memorypurge.ErrRevoked
+			}
+		}
 		if err := h.imessageArchive.enable(ctx); err != nil {
 			return err
 		}
@@ -257,6 +276,26 @@ func (h *Manager) imessageSurface() *providerReader {
 func (h *Manager) imessageSurfaceLocked() *providerReader {
 	_, reader := h.imessageRegimeOf(h.connectorByID(imessagewire.ID))
 	return reader
+}
+
+// startIMessagePurgeRetry stops sharing before resuming an unfinished or
+// restored deletion. The caller holds the returned reservation through cleanup.
+func (h *Manager) startIMessagePurgeRetry(ctx context.Context) (func(), error) {
+	if err := h.imessageSettingsMu.lock(ctx); err != nil {
+		return nil, err
+	}
+	finish := h.imessageSettingsMu.unlock
+	if err := h.store.PutSetting(ctx, imessageAIKey, false); err != nil {
+		finish()
+		return nil, err
+	}
+	if reader := h.imessageSurfaceLocked(); reader != nil {
+		if err := h.applySavedIMessageAI(ctx, reader, false); err != nil {
+			finish()
+			return nil, err
+		}
+	}
+	return finish, nil
 }
 
 func (h *Manager) imessageSharingAllowed(c connector.Connector) bool {

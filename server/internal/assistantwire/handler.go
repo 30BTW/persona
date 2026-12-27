@@ -273,15 +273,16 @@ const (
 // empty-id Codex start). With Ack the call only confirms that a message carrying those view errors
 // (ContextResult.ViewErrors) was delivered, and answers nothing.
 type ContextParams struct {
-	RecoveryID      string             `json:"recovery_id,omitempty"`
-	Checkpoint      string             `json:"checkpoint,omitempty"`
-	RecoveryOnly    bool               `json:"recovery_only,omitempty"`
-	PrepareRecovery bool               `json:"prepare_recovery,omitempty"`
-	SessionID       string             `json:"session_id"`
-	MachineID       string             `json:"machine_id,omitempty"`
-	Cwd             string             `json:"cwd,omitempty"`
-	Query           string             `json:"query,omitempty"`
-	Ack             []ViewErrorReceipt `json:"ack,omitempty"`
+	RecoveryID      string              `json:"recovery_id,omitempty"`
+	Checkpoint      string              `json:"checkpoint,omitempty"`
+	RecoveryOnly    bool                `json:"recovery_only,omitempty"`
+	PrepareRecovery bool                `json:"prepare_recovery,omitempty"`
+	SessionID       string              `json:"session_id"`
+	MachineID       string              `json:"machine_id,omitempty"`
+	Cwd             string              `json:"cwd,omitempty"`
+	Query           string              `json:"query,omitempty"`
+	ClientMsgID     wireids.ClientMsgID `json:"client_msg_id,omitempty"`
+	Ack             []ViewErrorReceipt  `json:"ack,omitempty"`
 }
 
 // ContextResult is assistant.context's answer: the <persona-context> text, and the <persona-view-errors> block of the
@@ -294,12 +295,13 @@ type ContextResult struct {
 	Recovery   string `json:"recovery,omitempty"`
 	// CompactInstructions is non-nil whenever the hub intentionally supplies an instruction, including the empty
 	// string of "default" and "none" modes. Recovery-only answers leave it nil so an older node keeps its cached instruction (#32648, #42266).
-	CompactProfile      CompactionProfile  `json:"compact_profile,omitzero"`
-	CompactInstructions *string            `json:"compact_instructions,omitempty"`
-	Text                string             `json:"text"`
-	Revision            int64              `json:"revision,omitempty"` // orders one conversation's snapshots: the node asks again rather than send an older one that came late
-	ViewErrors          string             `json:"view_errors,omitempty"`
-	Receipts            []ViewErrorReceipt `json:"view_error_receipts,omitempty"`
+	CompactProfile      CompactionProfile          `json:"compact_profile,omitzero"`
+	CompactInstructions *string                    `json:"compact_instructions,omitempty"`
+	Text                string                     `json:"text"`
+	Revision            int64                      `json:"revision,omitempty"` // orders one conversation's snapshots: the node asks again rather than send an older one that came late
+	ViewErrors          string                     `json:"view_errors,omitempty"`
+	Receipts            []ViewErrorReceipt         `json:"view_error_receipts,omitempty"`
+	MemoryInjections    proto.TurnMemoryInjections `json:"memory_injections,omitempty"`
 }
 
 // ViewErrorReceipt names the reported errors of one reply as they were read: an ack whose digest no longer matches

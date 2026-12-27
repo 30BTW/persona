@@ -3,6 +3,7 @@ package kbtools
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 
@@ -56,7 +57,17 @@ func RunGroupGuestTool(
 	if publicURL != "" {
 		hosts = []string{publicURL}
 	}
-	return DispatchGroupKB(ctx, name, args, ResolveGroupKBScope(ctx, groupKey, fetch), withOutward, runKB, hosts)
+	scope := ResolveGroupKBScope(ctx, groupKey, fetch)
+	result := DispatchGroupKB(ctx, name, args, scope, withOutward, runKB, hosts)
+	// The wire contract has no revision. Compare all three normalized sets
+	// after the entire tool call, including lexical hits and error messages.
+	if scope.Active() {
+		current := ResolveGroupKBScope(ctx, groupKey, fetch)
+		if ctx.Err() != nil || !current.Active() || !maps.Equal(scope.projects, current.projects) || !maps.Equal(scope.topics, current.topics) || !maps.Equal(scope.tags, current.tags) {
+			return proto.TextResult("unknown tool "+name, true)
+		}
+	}
+	return result
 }
 
 // UnmatchedGuestRefusal fails closed when a guest session reaches the fallback MCP call path:

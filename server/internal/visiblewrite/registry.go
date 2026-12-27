@@ -175,7 +175,7 @@ func buildBuiltinPolicies() map[string]ToolPolicy {
 		"health_intake", "health_strength",
 		"health_tell_receive", "health_workout_report",
 		"inbox_move", "inbox_post",
-		"kb_update", "kb_relations",
+		"kb_update", "memory_remember", "kb_relations",
 		"mail_move",
 		"meeting_highlights_set", "meeting_photo_note", "meeting_topics_set",
 		"personal_todo_complete", "personal_todo_create", "personal_todo_delegate", "personal_todo_update",

@@ -324,6 +324,28 @@ func TestResolveAssemblyCallerScene(t *testing.T) {
 	}
 }
 
+func TestSceneMergeFiltersColdAndCachedProviderEntries(t *testing.T) {
+	private, ok, _ := FromWire(wire.MemoryEntry{ID: "private", Text: "appointment reminder", Domain: "health", Status: "active"})
+	if !ok {
+		t.Fatal("invalid private entry")
+	}
+	work, ok, _ := FromWire(wire.MemoryEntry{ID: "work", Text: "release checklist", Domain: "work", Status: "active"})
+	if !ok {
+		t.Fatal("invalid work entry")
+	}
+	fresh := CachedPool([]Entry{private, work}, true, nil, 0, nil, nil)
+	for _, pool := range []Merged{{}, CachedPool([]Entry{private}, false, nil, 0, nil, nil)} {
+		got := fresh.WithPool(pool, 7, Scene{}.WithCallerScene(wire.MemoryCallerSceneDevAgentHandoff))
+		if len(got.Entries()) != 1 || got.Entries()[0].ID() != work.ID() {
+			t.Fatal("handoff must retain only the work entry")
+		}
+		owner := fresh.WithPool(pool, 7, Scene{}.WithCallerScene(wire.MemoryCallerSceneOwnerMain))
+		if len(owner.Entries()) != 2 {
+			t.Fatal("handoff filtering changed the owner view")
+		}
+	}
+}
+
 func TestWorkSpaceSameSpaceReadbackAndStrictIsolation(t *testing.T) {
 	mustEntry := func(w wire.MemoryEntry) Entry {
 		t.Helper()

@@ -19,7 +19,7 @@ import "context"
 // watch_source is handled separately in tool() because its component dispatch returns before runTool.
 func MarksNotOwner(tool string) bool {
 	switch tool {
-	case "kb_update", "conversation_new", "schedule_routine", "schedule_followup":
+	case "kb_update", "memory_remember", "conversation_new", "schedule_routine", "schedule_followup":
 		return true
 	}
 	return false

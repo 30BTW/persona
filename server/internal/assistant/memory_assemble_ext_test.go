@@ -194,7 +194,7 @@ func TestMemoryHandoffStandingWhole(t *testing.T) {
 	}
 	on := true
 	setSettings(t, s, func(v *Settings) { v.MemoryApplicability, v.MemoryHandoffStanding = &on, &on })
-	_, a := s.handOffMemoryContext(ctx, task, "qa-machine")
+	a := s.handOffMemory(ctx, task, "qa-machine")
 	same(a, extID(extQAFinance), extID(extQAFinanceUntagged), extID(extQAPlain), extID(extQAMain), memoryExtensionIDPrefix+"ext-fact-relevant")
 	if !slices.Equal(a.Sensitive, []string{extID(extQAFinance), extID(extQAFinanceUntagged)}) || a.project != "qa-project" {
 		t.Errorf("sensitive = %v, project = %q", a.Sensitive, a.project)
