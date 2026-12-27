@@ -187,7 +187,7 @@ test('All Chats entry points and headings share the server total while source ch
   assert.match(sheet, /subtitle: this\.model\.allChatsTotal\(\) \? tr\('phone_all_chats_total'\).*: ''/);
   assert.doesNotMatch(sheet, /subtitle: this\.visibleItems/);
   assert.match(sheet, /this\.filterChip\(tr\('all'\), this\.partition\.all\.length/);
-  assert.match(history, /this\.filterName\(g\.id\).*String\(g\.rows\.length\)/);
+  assert.match(history, /this\.filterName\(choice\.id\).*String\(choice\.rows\.length\)/);
   for (const locale of ['base', 'en_US', 'zh_CN', 'ja_JP']) {
     const labels = JSON.parse(read('resources/' + locale + '/element/string.json')).string;
     const total = labels.filter(item => item.name === 'phone_all_chats_total');
@@ -196,7 +196,7 @@ test('All Chats entry points and headings share the server total while source ch
   }
 });
 
-test('orthogonalSidebarChats unifies sidebar to 2 sections (Pinned + Recent) and orthogonalAllAssistantChatGroups adds Directions filter', () => {
+test('orthogonalSidebarChats unifies sidebar to 2 sections (Pinned + Recent) and orthogonalAllAssistantChatGroups omits retired Directions filter', () => {
   const rows = [
     chat('home'),
     chat('lead-pinned', { updated_at: '2026-11-22T09:00:00Z' }),
@@ -221,21 +221,17 @@ test('orthogonalSidebarChats unifies sidebar to 2 sections (Pinned + Recent) and
     ]
   };
   const ortho = orthogonalSidebarChats(rows, 'home', 'computer', orthoPrefs, history, 'group', 'assistant');
-  assert.deepEqual(ids(ortho.directions), [], 'orthogonal mode must omit standalone Directions section');
-  assert.deepEqual(ids(ortho.pinned), ['lead-pinned', 'pin-ordinary']);
-  assert.deepEqual(ids(ortho.recent), ['lead-recent', 'mine']);
+  assert.deepEqual(ids(ortho.directions), [], 'unified sidebar must omit standalone Directions section');
+  assert.deepEqual(ids(ortho.pinned), ['lead-pinned', 'pin-ordinary', 'lead-recent']);
+  assert.deepEqual(ids(ortho.recent), ['mine']);
 
-  // Legacy mode without conversation_pins_orthogonal preserves 3-section sidebar.
+  // Legacy hubs without conversation_pins_orthogonal also converge to the 2-section Pinned + Recent model.
   const legacy = orthogonalSidebarChats(rows, 'home', 'computer', { ...orthoPrefs, conversation_pins_orthogonal: false }, history, 'group', 'assistant');
-  assert.deepEqual(ids(legacy.directions), ['lead-pinned', 'lead-recent']);
-  assert.deepEqual(ids(legacy.pinned), ['pin-ordinary']);
+  assert.deepEqual(ids(legacy.directions), []);
+  assert.deepEqual(ids(legacy.pinned), ['lead-pinned', 'pin-ordinary', 'lead-recent']);
   assert.deepEqual(ids(legacy.recent), ['mine']);
 
-  // All Chats filter groups include 'directions' only when orthogonal is enabled.
-  const orthoGroups = orthogonalAllAssistantChatGroups(rows, 'home', 'computer', 'group', 'assistant', true, history, [], ['lead-pinned', 'lead-recent'], true);
-  const dirGroup = orthoGroups.find(g => g.id === 'directions');
-  assert.ok(dirGroup);
-  assert.deepEqual(ids(dirGroup.rows), ['lead-recent', 'lead-pinned']);
-  const legacyGroups = orthogonalAllAssistantChatGroups(rows, 'home', 'computer', 'group', 'assistant', true, history, [], ['lead-pinned', 'lead-recent'], false);
-  assert.equal(legacyGroups.some(g => g.id === 'directions'), false);
+  // All Chats filter groups no longer expose a standalone 'directions' chip.
+  const groups = orthogonalAllAssistantChatGroups(rows, 'home', 'computer', 'group', 'assistant', true, history, []);
+  assert.equal(groups.some(g => g.id === 'directions'), false);
 });

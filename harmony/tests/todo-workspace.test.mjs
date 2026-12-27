@@ -1683,3 +1683,23 @@ test('a parent to-do with running subtasks rolls up to working instead of not_st
   assert.equal(ws2.state(v2Parent), 'working');
   assert.equal(ws2.hasActiveSubtasks(v2Parent), true);
 });
+
+test('loadDirections filters out taskless pinned chats while keeping secretary and active task homes', async () => {
+  const { workspace } = await opened({
+    request({ path }) {
+      if (path.startsWith('/api/v1/assistant/directions/tree')) {
+        return {
+          directions: [
+            { id: 'main', name: 'Main', secretary: true, tasks: [], counts: {} },
+            { id: 'pin-empty', name: 'Pinned without tasks', tasks: [], counts: { working: 0, done: 0 } },
+            { id: 'pin-active', name: 'Active work', tasks: [{ id: 't1', state: 'working' }], counts: { working: 1 } },
+            { id: 'pin-counted', name: 'Done work', tasks: [], counts: { done: 2 } }
+          ]
+        };
+      }
+      return { ok: true };
+    }
+  });
+  await workspace.loadDirections();
+  assert.deepEqual(workspace.directions.map(d => d.id), ['main', 'pin-active', 'pin-counted']);
+});

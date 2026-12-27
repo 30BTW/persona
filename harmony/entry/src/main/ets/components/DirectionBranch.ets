@@ -40,11 +40,7 @@ export struct DirectionBranchControl {
   @Local private env: NativeEnvironment = nativeEnvironment;
 
   private hasVisibleChildren(): boolean {
-    if (!directionHasChildren(this.node)) return false;
-    if ((this.node?.tasks || []).length > 0) return true;
-    if (!this.excludePinned.length) return true;
-    return (this.node?.sessions || []).some((session: DirectionFiledSession) =>
-      !matchesConversationPin(this.excludePinned, session.session_id, session.machine_id));
+    return directionHasChildren(this.node);
   }
 
   build() {

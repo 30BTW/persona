@@ -1,6 +1,6 @@
 import type { DirectionHome, DirectionNode } from '../core/Directions';
 import { directionAttentionCount } from '../core/Directions';
-import { effectiveConversationPins, isDirectionLeader } from '../core/ConversationPins';
+import { effectiveConversationPins } from '../core/ConversationPins';
 import type { ConversationPin } from '../core/ConversationPins';
 import { Tokens } from '../design/Tokens';
 import { tr } from '../design/Strings';
@@ -27,7 +27,7 @@ export struct SidebarConversationLabel {
   }
 
   @Computed get showsDirectionBadge(): boolean {
-    return this.showDirectionBadges && isDirectionLeader(Wire.parse(this.model.sidebarConfig), this.row.session || this.row.id);
+    return this.showDirectionBadges && false;
   }
 
   build() {

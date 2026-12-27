@@ -2140,6 +2140,12 @@ export class TodoWorkspace {
         const id = Wire.text(row, 'id').trim();
         const secretary = Wire.bool(row, 'secretary');
         if (!id && !secretary) continue;
+        const counts = Wire.object(row, 'counts');
+        const totalFromCounts = Wire.number(counts, 'working') + Wire.number(counts, 'needs_you') +
+          Wire.number(counts, 'stuck') + Wire.number(counts, 'review') + Wire.number(counts, 'planned') +
+          Wire.number(counts, 'done');
+        const hasTasks = Wire.rows(row, 'tasks').length > 0 || totalFromCounts > 0;
+        if (!secretary && !hasTasks) continue;
         parsed.push({ id: id, name: Wire.text(row, 'name').trim(), secretary: secretary });
       }
       this.directions = parsed;

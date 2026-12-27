@@ -139,7 +139,7 @@ test('the transcript renderer keeps the phone selection and forwarding routes ar
   assert.ok(route.includes('this.selectedComputer()?.key() === row.key()) this.openComputer(row)'));
 });
 
-test('forward picker separates Directions and Pinned conversations without duplicating recent targets', async () => {
+test('forward picker unifies legacy leaders and pinned conversations under Pinned without duplicating recent targets', async () => {
   const { model, messages, first } = fixture();
   const dir = row('dir-1', 'assistant', 'conversation', 'Release Direction');
   const pin = row('pin-1', 'assistant', 'conversation', 'Weekly Plan');
@@ -162,11 +162,10 @@ test('forward picker separates Directions and Pinned conversations without dupli
   const sections = state.sections(model);
   assert.deepEqual(sections.map(s => [s.id, s.rows.map(r => r.id)]), [
     ['recent', ['pin-2']],
-    ['directions', ['dir-1']],
-    ['pinned', ['pin-1']],
+    ['pinned', ['pin-1', 'dir-1']],
     ['other', [first.id]]
   ]);
-  // Search matches pinned and direction conversations once each.
+  // Search matches pinned conversations once each.
   state.query = 'Plan';
   const results = state.sections(model);
   assert.deepEqual(results.map(s => [s.id, s.rows.map(r => r.id)]), [['results', ['pin-1']]]);

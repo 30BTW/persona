@@ -8,15 +8,9 @@ import { HttpFailure } from '../platform/HubTransport';
 import { GROUP_COLORS, GROUPS_MAX, groupNameError, makeConversationGroup, movedConversationTags, readConversationGroups } from '../core/ConversationGroups.ts';
 import type { ConversationGroup, GroupColor } from '../core/ConversationGroups.ts';
 import {
-  applyEndDirectionToSidebarConfig,
-  applyMakeDirectionToSidebarConfig,
   applyPinChangeToSidebarConfig,
   conversationPinPath,
-  conversationPinsOrthogonal,
   conversationPinsSupported,
-  directionEndAndPinPath,
-  directionEndPath,
-  directionMakePath,
   isConversationPinned,
   isDirectionLeader,
   mapConversationPinErrorCode,
@@ -41,12 +35,6 @@ export class ChatActionTarget {
   }
 }
 
-export class ChatDirection {
-  id: string;
-  name: string;
-  constructor(id: string,name: string) { this.id=id; this.name=name; }
-}
-
 export class FilingUndo {
   target: ChatActionTarget;
   previous: string | null;
@@ -54,7 +42,7 @@ export class FilingUndo {
   archivedRow: ResourceRow | undefined;
   sidebar: string;
   constructor(target: ChatActionTarget,previous: string | null) {
-    this.target=target; this.previous=previous; this.kind='move'; this.archivedRow=undefined; this.sidebar='';
+    this.target=target; this.previous=previous; this.kind='archive'; this.archivedRow=undefined; this.sidebar='';
   }
 }
 
@@ -74,7 +62,6 @@ class WriteGate {
 // The Hub owns each write. A held gesture or late response cannot act on another manager's rows.
 @ObservedV2
 export class AllChatActions {
-  @Trace directions: ChatDirection[] = [];
   @Trace hidden: string[] = [];
   @Trace pending: string[] = [];
   @Trace notice: string = '';
@@ -84,26 +71,17 @@ export class AllChatActions {
   private client: ClientModel | undefined = undefined;
   private scope: string = '';
   private generation: number = -1;
-  private treeInput: string = '';
-  private missingRoutes: boolean = false;
-  private readRevision: number = 0;
   private mutationEpoch: number = 0;
-  private externalDirectionIds: Set<string> = new Set();
-  @Trace private filedBySession: Map<string, string> = new Map();
 
   bind(client: ClientModel): void {
     if (this.client!==client || this.scope!==client.scope() || this.generation!==client.connectionGeneration()) {
       this.close(); this.client=client; this.scope=client.scope(); this.generation=client.connectionGeneration();
     }
-    const input=JSON.stringify([client.connected,client.features.includes('direction_sessions'),Wire.strings(Wire.parse(client.sidebarConfig),'leaders')]);
-    if (input!==this.treeInput) { this.treeInput=input; this.readDirections().catch(() => {}); }
   }
 
   close(): void {
-    this.client=undefined; this.readRevision++; this.treeInput=''; this.missingRoutes=false; this.treeLoaded=false;
-    this.externalDirectionIds=new Set();
-    this.filedBySession=new Map();
-    this.directions=[]; this.hidden=[]; this.pending=[]; this.clearNotice();
+    this.client=undefined;
+    this.hidden=[]; this.pending=[]; this.clearNotice();
   }
   clearNotice(): void { this.notice=''; this.detail=''; this.failure=false; this.undo=undefined; }
 
@@ -127,7 +105,7 @@ export class AllChatActions {
     );
   }
 
-  // Pin, direction and archive mutations are keyed by logical conversation ID in the active manager.
+  // Pin and archive mutations are keyed by logical conversation ID in the active manager.
   canChangeChat(target: ChatActionTarget): boolean {
     return !!this.row(target) && !target.client.conversations.some((row: ResourceRow) =>
       (row.session || row.id)===target.session && row.machine!==target.machine &&
@@ -138,23 +116,12 @@ export class AllChatActions {
     if (!owner) return false;
     return owner.demo || conversationPinsSupported(Wire.parse(owner.sidebarConfig));
   }
-  supportsOrthogonalPins(client?: ClientModel): boolean {
-    const owner = client || this.client;
-    if (!owner) return false;
-    return conversationPinsOrthogonal(Wire.parse(owner.sidebarConfig));
-  }
-  filedDirectionId(target: ChatActionTarget): string {
-    const tracked = this.filedBySession.get(target.session);
-    if (tracked !== undefined) return tracked;
-    const row = this.row(target);
-    return row ? Wire.text(row.readData(), 'direction_id') : '';
-  }
   isDirection(target: ChatActionTarget): boolean {
     return isDirectionLeader(Wire.parse(target.client.sidebarConfig), target.session);
   }
   isExternalDirection(target: ChatActionTarget): boolean {
     const row = this.row(target);
-    return this.externalDirectionIds.has(target.session) || (!!row && Wire.bool(row.readData(), 'external'));
+    return !!row && Wire.bool(row.readData(), 'external');
   }
   isPinnedConversation(target: ChatActionTarget): boolean {
     return isConversationPinned(Wire.parse(target.client.sidebarConfig), target.session);
@@ -169,85 +136,15 @@ export class AllChatActions {
     return target.client.viewerRole === undefined || target.client.viewerRole === 'full';
   }
   canPinConversation(target: ChatActionTarget): boolean {
-    const orthogonal = this.supportsOrthogonalPins(target.client);
     return this.supportsConversationPins(target.client) && this.isOrdinaryEligible(target) &&
-      (orthogonal || !this.isDirection(target)) && !this.isPinnedConversation(target) && !this.isExternalDirection(target);
+      !this.isPinnedConversation(target) && !this.isExternalDirection(target);
   }
   canUnpinConversation(target: ChatActionTarget): boolean {
-    const orthogonal = this.supportsOrthogonalPins(target.client);
     return this.supportsConversationPins(target.client) && this.isOrdinaryEligible(target) &&
-      (orthogonal || !this.isDirection(target)) && this.isPinnedConversation(target) && !this.isExternalDirection(target);
-  }
-  canMakeDirection(target: ChatActionTarget): boolean {
-    return this.canChangeChat(target) && !this.isDirection(target);
-  }
-  canEndDirection(target: ChatActionTarget): boolean {
-    return this.canChangeChat(target) && this.isDirection(target);
-  }
-  canEndDirectionAndPin(target: ChatActionTarget): boolean {
-    if (this.supportsOrthogonalPins(target.client)) return false;
-    return this.supportsConversationPins(target.client) && this.canChangeChat(target) &&
-      this.isDirection(target) && !this.isExternalDirection(target) &&
-      (target.client.viewerRole === undefined || target.client.viewerRole === 'full');
-  }
-  legacyMoveChoices(target: ChatActionTarget): ChatDirection[] {
-    return this.supportsOrthogonalPins(target.client) ? [] : this.choices(target);
+      this.isPinnedConversation(target) && !this.isExternalDirection(target);
   }
   private permitted(target: ChatActionTarget,path: string): boolean {
     return this.current(target) && !this.pending.includes(target.key) && !target.client.operationBlocked(path);
-  }
-
-  hasFiling(): boolean { return !!this.client && this.client.features.includes('direction_sessions') && !this.missingRoutes && this.treeLoaded; }
-  private treeLoaded: boolean = false;
-  private async readDirections(): Promise<void> {
-    const client=this.client, scope=this.scope, generation=this.generation, rev=++this.readRevision;
-    if (!client || !client.connected || client.demo || this.missingRoutes || !client.features.includes('direction_sessions')) {
-      this.directions=[]; this.externalDirectionIds=new Set(); this.filedBySession=new Map(); this.treeLoaded=false; return;
-    }
-    const valid=(): boolean => this.client===client && this.readRevision===rev && client.owns(generation,scope);
-    try {
-      const tree=await client.repo().call('/api/v1/assistant/directions/tree');
-      if (!valid()) return;
-      this.treeLoaded=Array.isArray(tree['directions']);
-      const rows=Wire.rows(tree,'directions').filter((r:Record<string,Object>) => !!Wire.text(r,'id') && !Wire.bool(r,'secretary'));
-      this.externalDirectionIds=new Set<string>(rows.filter((r:Record<string,Object>) => Wire.bool(r,'external')).map((r:Record<string,Object>) => Wire.text(r,'id')));
-      const filed=new Map<string, string>();
-      for (const r of rows) {
-        const dirId=Wire.text(r,'id');
-        for (const sess of Wire.rows(r,'sessions')) {
-          const sid=Wire.text(sess,'session_id') || Wire.text(sess,'id');
-          if (sid) filed.set(sid, dirId);
-        }
-      }
-      this.filedBySession=filed;
-      this.directions=rows.map((r:Record<string,Object>) => {
-        const id=Wire.text(r,'id'), chat=client.conversations.find((s:ResourceRow) => (s.session || s.id)===id);
-        return new ChatDirection(id,Wire.text(r,'name') || chat?.title || '');
-      });
-    } catch (_) { if (valid()) { this.directions=[]; this.externalDirectionIds=new Set(); this.filedBySession=new Map(); this.treeLoaded=false; } }
-  }
-
-  choices(target: ChatActionTarget,ownWrite: boolean=false): ChatDirection[] {
-    const current=this.row(target), client=target.client;
-    if (!current || !target.machine || !client.features.includes('direction_sessions') || this.missingRoutes ||
-        (!ownWrite && this.pending.includes(target.key)) || this.isDirection(target) || this.directions.some((d:ChatDirection) => d.id===target.session)) return [];
-    const followers=new Set<string>();
-    for (const todo of client.todos) {
-      const data=todo.readData();
-      if (Wire.text(data,'done_at') || !Wire.text(Wire.object(data,'supervision'),'supervisor')) continue;
-      for (const agent of Wire.rows(data,'agents')) {
-        if (!Wire.text(agent,'released_at') && !Wire.text(agent,'dismissed_at')) followers.add(Wire.text(agent,'machine_id')+'/'+Wire.text(agent,'session_id'));
-      }
-    }
-    let session=target.session;
-    for (let depth=0;depth<8 && session;depth++) {
-      if (followers.has(target.machine+'/'+session)) return [];
-      const row=client.sessions.find((r:ResourceRow) => r.machine===target.machine && (r.session || r.id)===session);
-      const parent=Wire.text(row ? row.readData() : session===target.session ? current.readData() : {},'parent_session_id') || (session.includes('@') ? session.split('@')[0] : '');
-      if (!parent || parent===session) break;
-      session=parent;
-    }
-    return this.directions;
   }
 
   private targetManager(target: ChatActionTarget): string {
@@ -263,7 +160,7 @@ export class AllChatActions {
     this.pending=[...this.pending,target.key]; this.clearNotice();
     const manager = this.targetManager(target);
     const headers: Record<string, string> | undefined = manager ? { 'X-Persona-Manager': manager } : undefined;
-    const isPinRoute = path.endsWith('/pin') || path.endsWith('/end-and-pin');
+    const isPinRoute = path.endsWith('/pin');
     try {
       const admitCheck = (): boolean => this.current(target) && admit();
       const result = dispatch
@@ -282,11 +179,7 @@ export class AllChatActions {
         const error=problem as Error, data=error as Object as Record<string,Object>;
         const code=typeof data['code']==='string' ? String(data['code']) : error.message;
         const status=typeof data['status']==='number' ? Number(data['status']) : 0;
-        if (path.endsWith('/direction') && [404,405].includes(status) && !['session_not_found','machine_not_found','direction_not_found'].includes(code)) {
-          this.missingRoutes=true; this.directions=[]; this.notice='phone_chat_direction_unavailable';
-        } else if (path.endsWith('/direction') && typeof data['userMessage']==='string' && String(data['userMessage']).length) {
-          this.detail=String(data['userMessage']);this.notice='from_hub';
-        } else if (data['resultUnknown']===true || data['resultPending']===true) {
+        if (data['resultUnknown']===true || data['resultPending']===true) {
           this.notice='result_unknown';
         } else {
           this.notice=mapConversationPinErrorCode(code, status, isPinRoute);
@@ -358,73 +251,6 @@ export class AllChatActions {
       : undefined);
   }
 
-  async makeDirection(target: ChatActionTarget): Promise<boolean> {
-    const path = directionMakePath(target.session);
-    const manager = this.targetManager(target);
-    const repo = target.client.repo();
-    return this.write(target, path, 'POST', {}, () => this.canMakeDirection(target), (_result: Record<string, Object>) => {
-      const next = applyMakeDirectionToSidebarConfig(Wire.parse(target.client.sidebarConfig), target.session, target.machine);
-      target.client.sidebarConfig = JSON.stringify(next);
-      this.notice = 'phone_chat_pinned';
-      target.client.refreshAssistantSettings?.().catch(() => {});
-      target.client.refresh().catch(() => {});
-    }, typeof repo.makeDirection === 'function'
-      ? (admitCheck: () => boolean): Promise<Record<string, Object>> => repo.makeDirection(target.session, manager, admitCheck)
-      : undefined);
-  }
-
-  async endDirection(target: ChatActionTarget): Promise<boolean> {
-    const path = directionEndPath(target.session);
-    const manager = this.targetManager(target);
-    const repo = target.client.repo();
-    return this.write(target, path, 'POST', {}, () => this.canEndDirection(target), (_result: Record<string, Object>) => {
-      const next = applyEndDirectionToSidebarConfig(Wire.parse(target.client.sidebarConfig), target.session, false);
-      target.client.sidebarConfig = JSON.stringify(next);
-      this.notice = 'phone_chat_unpinned';
-      target.client.refreshAssistantSettings?.().catch(() => {});
-      target.client.refresh().catch(() => {});
-    }, typeof repo.endDirection === 'function'
-      ? (admitCheck: () => boolean): Promise<Record<string, Object>> => repo.endDirection(target.session, manager, admitCheck)
-      : undefined);
-  }
-
-  // Strictly calls /end-and-pin and never falls back to legacy /end.
-  async endDirectionAndPin(target: ChatActionTarget): Promise<boolean> {
-    const path = directionEndAndPinPath(target.session);
-    const manager = this.targetManager(target);
-    const repo = target.client.repo();
-    return this.write(target, path, 'POST', {}, () => this.canEndDirectionAndPin(target), (_result: Record<string, Object>) => {
-      const next = applyEndDirectionToSidebarConfig(Wire.parse(target.client.sidebarConfig), target.session, true, target.machine);
-      target.client.sidebarConfig = JSON.stringify(next);
-      this.notice = 'phone_chat_converted_to_pin';
-      target.client.refreshAssistantSettings?.().catch(() => {});
-      target.client.refresh().catch(() => {});
-    }, typeof repo.endDirectionAndPin === 'function'
-      ? (admitCheck: () => boolean): Promise<Record<string, Object>> => repo.endDirectionAndPin(target.session, manager, admitCheck)
-      : undefined);
-  }
-
-  async file(target: ChatActionTarget,choice: ChatDirection | undefined,undo: boolean=false): Promise<void> {
-    const prior=this.undo, direction=undo && prior ? prior.previous : choice?.id || '';
-    const path='/api/v1/assistant/sessions/'+encodeURIComponent(target.machine)+'/'+encodeURIComponent(target.session)+'/direction';
-    // JSON null restores the absence of a filing. The empty string explicitly keeps a chat on its own.
-    const body=direction===null ? Wire.parse('{"direction":null}') : Wire.payload(['direction'],[direction]);
-    const choices=this.choices(target);
-    if (!choices.length || (undo ? !prior || prior.target.key!==target.key : !!choice && !choices.some((c:ChatDirection) => c.id===choice.id))) return;
-    await this.write(target,path,'PUT',body,() => this.choices(target,true).length>0 &&
-      (undo || !choice || this.directions.some((c:ChatDirection) => c.id===choice.id)),(result:Record<string,Object>) => {
-      const nextFiled=new Map<string, string>(this.filedBySession);
-      if (direction) nextFiled.set(target.session, direction);
-      else nextFiled.delete(target.session);
-      this.filedBySession=nextFiled;
-      if (undo) { this.notice='phone_chat_move_undone'; return; }
-      const changed=Wire.bool(result,'changed');
-      this.detail=choice?.name || '';
-      this.notice=choice ? (changed ? 'phone_chat_moved' : 'phone_chat_already_moved') : (changed ? 'phone_chat_own_set' : 'phone_chat_own_already');
-      if (changed && Wire.has(result,'previous')) this.undo=new FilingUndo(target,typeof result['previous']==='string' ? Wire.text(result,'previous') : null);
-    });
-  }
-
   private async undoArchive(undo: FilingUndo): Promise<UndoOutcome> {
     const target=undo.target;
     const path='/api/v1/assistant/conversations/'+encodeURIComponent(target.session)+'/unarchive';
@@ -471,9 +297,7 @@ export class AllChatActions {
   async undoEntry(entry: FilingUndo | undefined): Promise<UndoOutcome> {
     if (!entry || this.undo!==entry) return new UndoOutcome(false,false);
     if (entry.kind==='archive') return await this.undoArchive(entry);
-    await this.file(entry.target,undefined,true);
-    const undone=!this.failure && this.notice==='phone_chat_move_undone';
-    return new UndoOutcome(undone,undone);
+    return new UndoOutcome(false,false);
   }
 
   async undoMove(): Promise<boolean> {
@@ -865,25 +689,25 @@ export class ConversationGroupActions {
     return this.save(after, original.groups);
   }
 
-  async recolor(snapshot: GroupActionSnapshot, tag: string, color: GroupColor): Promise<string> {
-    if (!GROUP_COLORS.includes(color) || !snapshot.groups.some(group => group.tag === tag)) return 'conversation_groups_missing';
-    return this.save(snapshot, recoloredGroupSnapshot(snapshot, tag, color).groups);
+  async recolor(snapshot: GroupActionSnapshot, tag: string, choice: GroupColor): Promise<string> {
+    if (!GROUP_COLORS.includes(choice) || !snapshot.groups.some(group => group.tag === tag)) return 'conversation_groups_missing';
+    return this.save(snapshot, recoloredGroupSnapshot(snapshot, tag, choice).groups);
   }
 
-  async move(snapshot: GroupActionSnapshot, target: ChatActionTarget, raw: string, newColor?: GroupColor): Promise<string> {
+  async move(snapshot: GroupActionSnapshot, target: ChatActionTarget, raw: string, choice?: GroupColor): Promise<string> {
     const owner = snapshot.owner, row = this.chatRow(owner, target), tag = raw.trim();
     if (!row || !this.editable(owner)) return 'request_updated';
-    const creating = newColor !== undefined;
+    const creating = choice !== undefined;
     const exists = snapshot.groups.some(group => group.tag === tag);
     if (creating && exists) return 'conversation_groups_name_taken';
     if (creating && snapshot.groups.length >= GROUPS_MAX) return 'conversation_groups_full';
-    if (creating && (!GROUP_COLORS.includes(newColor!) || groupNameError(tag))) return groupNameError(tag) || 'request_updated';
+    if (creating && (!GROUP_COLORS.includes(choice!) || groupNameError(tag))) return groupNameError(tag) || 'request_updated';
     if (!creating && tag && !exists) return 'conversation_groups_missing';
     const tags = movedConversationTags(this.tags(row), snapshot.groups, tag);
     if (!tags) return 'conversation_groups_tags_full';
-    const next = creating ? snapshot.groups.concat([makeConversationGroup(tag, newColor!)]) : snapshot.groups;
+    const next = creating ? snapshot.groups.concat([makeConversationGroup(tag, choice!)]) : snapshot.groups;
     const body = Wire.payload(['group'], [tag]);
-    if (creating) body['color'] = newColor!;
+    if (creating) body['color'] = choice!;
     const pending = new Map<string, string[]>();
     pending.set(membershipKey(owner, row), tags);
     return this.write(snapshot, groupSettingsPath + '/conversations/' + encodeURIComponent(target.session) + '/group',

@@ -10,14 +10,10 @@ import {
 } from '../core/RemovalRules';
 import { canOfferChatShare } from '../core/AgentSharing';
 import {
-  applyEndDirectionToSidebarConfig,
-  applyMakeDirectionToSidebarConfig,
   applyPinChangeToSidebarConfig,
-  conversationPinsOrthogonal,
   conversationPinsSupported,
   effectiveConversationPins,
   isConversationPinned,
-  isDirectionLeader,
   mapConversationPinErrorCode,
   matchesConversationPin
 } from '../core/ConversationPins';
@@ -168,14 +164,11 @@ export function buildWave40ChatActions(
     const generation = owner.connectionGeneration();
     const scope = owner.scope();
     const manager = (row.manager || owner.profile.manager || owner.rosterDefaultId || '').trim();
-    const isDir = isDirectionLeader(cfg, sid);
     const isExternal = Wire.bool(selectedData, 'external');
     const pinsOk = conversationPinsSupported(cfg);
-    const orthogonal = conversationPinsOrthogonal(cfg);
     const isPin = isConversationPinned(cfg, sid);
-    const title = row.title || sid;
     const admit = (): boolean => owner.owns(generation, scope);
-    if (pinsOk && (orthogonal || !isDir) && !isExternal) {
+    if (pinsOk && !isExternal) {
       sheets.push({
         title: tr(isPin ? 'phone_chat_unpin_ordinary' : 'phone_chat_pin_ordinary'),
         identity: isPin ? 'chat.actions.unpin_ordinary' : 'chat.actions.pin_ordinary',
@@ -189,130 +182,6 @@ export function buildWave40ChatActions(
             (current: Record<string, Object>) => applyPinChangeToSidebarConfig(current, sid, row.machine, !isPin),
             isPin ? 'phone_chat_unpinned_ordinary' : 'phone_chat_pinned_ordinary'
           );
-        }
-      });
-    }
-    const hasDirections = Wire.strings(cfg, 'leaders').some((id: string) => id && id !== sid && id !== owner.mainId);
-    if (!isDir) {
-      if (!orthogonal || hasDirections) {
-      sheets.push({
-        title: tr(orthogonal ? 'phone_chat_direction_settings' : 'phone_chat_make_direction'),
-        identity: 'chat.actions.make_direction',
-        group: 'chat',
-        symbol: $r('sys.symbol.compass'),
-        action: () => {
-          if (!valid()) return;
-          const confirmMake = (): void => {
-            ui.showAlertDialog({
-              title: tr('phone_chat_pin_title'),
-              message: tr(orthogonal ? 'phone_chat_direction_promote_confirm' : 'phone_chat_pin_message'),
-              primaryButton: { value: tr('cancel'), action: () => {} },
-              secondaryButton: {
-                value: tr('phone_chat_make_direction'),
-                action: () => runSelectedConversationAction(
-                  owner, row, generation, scope, false,
-                  () => owner.repo().makeDirection(sid, manager, admit),
-                  (current: Record<string, Object>) => applyMakeDirectionToSidebarConfig(current, sid, row.machine),
-                  'phone_chat_pinned'
-                )
-              }
-            });
-          };
-          if (!orthogonal) {
-            confirmMake();
-            return;
-          }
-          const choices: SheetInfo[] = [];
-          const filePath = '/api/v1/assistant/sessions/' + encodeURIComponent(row.machine) + '/' + encodeURIComponent(sid) + '/direction';
-          const hdrs: Record<string, string> | undefined = manager ? { 'X-Persona-Manager': manager } : undefined;
-          choices.push({
-            title: tr('phone_chat_direction_standalone'),
-            action: () => {
-              if (!valid() || !row.machine) return;
-              runSelectedConversationAction(
-                owner, row, generation, scope, false,
-                () => owner.repo().call(filePath, 'PUT', Wire.payload(['direction'], ['']), '', admit, false, undefined, false, undefined, hdrs),
-                (current: Record<string, Object>) => current,
-                'phone_chat_own_set'
-              );
-            }
-          });
-          for (const dirId of Wire.strings(cfg, 'leaders')) {
-            if (!dirId || dirId === sid || dirId === owner.mainId) continue;
-            const dirRow = owner.conversations.find((item: ResourceRow) => (item.session || item.id) === dirId);
-            const dirTitle = dirRow?.title || dirId;
-            choices.push({
-              title: dirTitle,
-              action: () => {
-                if (!valid() || !row.machine) return;
-                runSelectedConversationAction(
-                  owner, row, generation, scope, false,
-                  () => owner.repo().call(filePath, 'PUT', Wire.payload(['direction'], [dirId]), '', admit, false, undefined, false, undefined, hdrs),
-                  (current: Record<string, Object>) => current,
-                  'phone_chat_moved'
-                );
-              }
-            });
-          }
-          choices.push({
-            title: tr('phone_chat_direction_promote'),
-            action: () => confirmMake()
-          });
-          ui.showActionSheet({
-            title: tr('phone_chat_direction_title'),
-            message: title,
-            sheets: choices
-          });
-        }
-      });
-      }
-    } else {
-      if (pinsOk && !orthogonal && !isExternal) {
-        sheets.push({
-          title: tr('phone_chat_convert_to_pin'),
-          identity: 'chat.actions.convert_to_pin',
-          group: 'chat',
-          symbol: $r('sys.symbol.pin'),
-          action: () => {
-            if (!valid()) return;
-            ui.showAlertDialog({
-              title: tr('phone_chat_convert_to_pin_title'),
-              message: tr('phone_chat_convert_to_pin_message'),
-              primaryButton: { value: tr('cancel'), action: () => {} },
-              secondaryButton: {
-                value: tr('phone_chat_convert_to_pin_confirm'),
-                action: () => runSelectedConversationAction(
-                  owner, row, generation, scope, true,
-                  () => owner.repo().endDirectionAndPin(sid, manager, admit),
-                  (current: Record<string, Object>) => applyEndDirectionToSidebarConfig(current, sid, true, row.machine),
-                  'phone_chat_converted_to_pin'
-                )
-              }
-            });
-          }
-        });
-      }
-      sheets.push({
-        title: tr(orthogonal ? 'phone_chat_direction_settings' : 'phone_chat_end_direction'),
-        identity: 'chat.actions.end_direction',
-        group: 'chat',
-        symbol: $r('sys.symbol.compass'),
-        action: () => {
-          if (!valid()) return;
-          ui.showAlertDialog({
-            title: tr(orthogonal ? 'phone_chat_direction_active_title' : 'phone_chat_unpin_title'),
-            message: orthogonal ? tr('phone_chat_direction_end_confirm') : tr('phone_chat_unpin_message').replace('{name}', title),
-            primaryButton: { value: tr('cancel'), action: () => {} },
-            secondaryButton: {
-              value: tr('phone_chat_end_direction'),
-              action: () => runSelectedConversationAction(
-                owner, row, generation, scope, false,
-                () => owner.repo().endDirection(sid, manager, admit),
-                (current: Record<string, Object>) => applyEndDirectionToSidebarConfig(current, sid, false),
-                'phone_chat_unpinned'
-              )
-            }
-          });
         }
       });
     }

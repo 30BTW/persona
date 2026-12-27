@@ -268,7 +268,7 @@ export function directionNodeForHome(tree: DirectionTreeData, home: DirectionHom
 }
 
 export function directionHasChildren(node: DirectionNode | undefined): boolean {
-  return node !== undefined && (node.tasks.length > 0 || node.sessions.length > 0);
+  return node !== undefined && node.tasks.length > 0;
 }
 
 export function directionAttentionCount(node: DirectionNode): number {

@@ -79,7 +79,8 @@ test('the sidebar can resolve each home once and reads authoritative running, at
   assert.equal(directionNodeForHome(tree, 'main', 'other'), undefined);
   assert.equal(directionNodeForHome(tree, 'conversation', 'recent').running, true);
   const filed = directionNodeForHome(tree, 'conversation', 'filed');
-  assert.equal(directionHasChildren(filed), true);
+  assert.equal(directionHasChildren(filed), false, 'taskless conversations without tasks must not show expand chevron');
+  assert.equal(directionHasChildren(directionNodeForHome(tree, 'conversation', 'recent')), true);
   assert.equal(directionHasChildren(undefined), false);
   assert.equal(filed.sessions[0].assistant, true);
   assert.equal(parseDirectionTreeResponse({ directions: [{ ...pinned, counts: { working: 2 } }] }).directions[0].running, true);

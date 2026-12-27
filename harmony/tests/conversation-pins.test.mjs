@@ -7,15 +7,10 @@ import { stopClientTimers } from './support/test-resources.mjs';
 import { buildQuickCommandGroups } from '../entry/src/main/ets/core/QuickCommandPalette.ts';
 import {
   CONVERSATION_PINS_MAX,
-  applyEndDirectionToSidebarConfig,
-  applyMakeDirectionToSidebarConfig,
   applyPinChangeToSidebarConfig,
   conversationPinPath,
   conversationPinsOrthogonal,
   conversationPinsSupported,
-  directionEndAndPinPath,
-  directionEndPath,
-  directionMakePath,
   effectiveConversationPins,
   isConversationPinned,
   isDirectionLeader,
@@ -228,7 +223,7 @@ const { EndpointConfig, HttpFailure, LocalStore } = await import('pins-boundary:
 
 const readEts = rel => readFileSync(new URL('../entry/src/main/ets/' + rel, import.meta.url), 'utf8');
 
-test('core ConversationPins enforces deduplication, cap 50, role exclusion, and pure config updates', () => {
+test('core ConversationPins enforces deduplication, cap 50, unified pin membership, and pure config updates', () => {
   const many = Array.from({ length: 60 }, (_, i) => ({ conversation_id: `c-${i}`, machine_id: 'mac' }));
   many.unshift({ conversation_id: 'c-0', machine_id: 'mac-dup' });
   const snap = readConversationPins({ conversation_pins_supported: true, pinned_conversations: many });
@@ -250,38 +245,32 @@ test('core ConversationPins enforces deduplication, cap 50, role exclusion, and 
       { conversation_id: 'chat-b', machine_id: 'mac-b' }
     ]
   };
-  assert.deepEqual(pinnedConversationIds(cfg), ['chat-a', 'chat-b']);
+  assert.deepEqual(pinnedConversationIds(cfg), ['dir-1', 'chat-a', 'chat-b']);
   assert.equal(isConversationPinned(cfg, 'chat-a'), true);
-  assert.equal(isConversationPinned(cfg, 'dir-1'), false);
+  assert.equal(isConversationPinned(cfg, 'dir-1'), true);
   assert.equal(isDirectionLeader(cfg, 'dir-1'), true);
   assert.equal(conversationPinsSupported(cfg), true);
   assert.equal(matchesConversationPin(effectiveConversationPins(cfg), 'chat-a', 'mac-a'), true);
   assert.equal(matchesConversationPin(effectiveConversationPins(cfg), 'chat-a', 'mac-b'), false);
 
-  // Pin prepends new chat; repinning existing keeps its order (idempotent).
+  // Pin prepends new chat and promotes it to resident leaders; repinning existing keeps its order.
   const afterPin = applyPinChangeToSidebarConfig(cfg, 'chat-c', 'mac-c', true);
-  assert.deepEqual(pinnedConversationIds(afterPin), ['chat-c', 'chat-a', 'chat-b']);
+  assert.deepEqual(pinnedConversationIds(afterPin), ['chat-c', 'dir-1', 'chat-a', 'chat-b']);
+  assert.deepEqual(afterPin.leaders, ['dir-1', 'chat-c']);
   const afterRepin = applyPinChangeToSidebarConfig(afterPin, 'chat-b', 'mac-b', true);
-  assert.deepEqual(pinnedConversationIds(afterRepin), ['chat-c', 'chat-a', 'chat-b']);
+  assert.deepEqual(pinnedConversationIds(afterRepin), ['chat-c', 'dir-1', 'chat-a', 'chat-b']);
 
-  // Make Direction removes from ordinary pins; End-and-Pin moves from leaders to front of pins.
-  const afterMake = applyMakeDirectionToSidebarConfig(afterPin, 'chat-a');
-  assert.deepEqual(afterMake.leaders, ['dir-1', 'chat-a']);
-  assert.deepEqual(pinnedConversationIds(afterMake), ['chat-c', 'chat-b']);
-  const afterConvert = applyEndDirectionToSidebarConfig(afterMake, 'chat-a', true, 'mac-a');
-  assert.deepEqual(afterConvert.leaders, ['dir-1']);
-  assert.deepEqual(pinnedConversationIds(afterConvert), ['chat-a', 'chat-c', 'chat-b']);
-  const afterRemove = removeConversationFromSidebarConfig(afterConvert, 'chat-a');
+  // Unpinning removes both pin and leader entry atomically.
+  const afterUnpin = applyPinChangeToSidebarConfig(afterPin, 'dir-1', 'mac', false);
+  assert.deepEqual(afterUnpin.leaders, ['chat-c']);
+  assert.deepEqual(pinnedConversationIds(afterUnpin), ['chat-c', 'chat-a', 'chat-b']);
+  const afterRemove = removeConversationFromSidebarConfig(afterUnpin, 'chat-a');
   assert.deepEqual(pinnedConversationIds(afterRemove), ['chat-c', 'chat-b']);
 
   assert.equal(conversationPinPath('a/b'), '/api/v1/assistant/conversations/a%2Fb/pin');
-  assert.equal(directionMakePath('a/b'), '/api/v1/assistant/directions/a%2Fb/make');
-  assert.equal(directionEndPath('a/b'), '/api/v1/assistant/directions/a%2Fb/end');
-  assert.equal(directionEndAndPinPath('a/b'), '/api/v1/assistant/directions/a%2Fb/end-and-pin');
   assert.equal(mapConversationPinErrorCode('conversation_pin_limit', 409, true), 'phone_chat_pin_limit');
   assert.equal(mapConversationPinErrorCode('conversation_role_conflict', 409, true), 'phone_chat_pin_role_conflict');
   assert.equal(mapConversationPinErrorCode('conversation_archived', 409, true), 'phone_chat_pin_archived');
-  assert.equal(mapConversationPinErrorCode('not_a_direction', 409, true), 'phone_chat_not_a_direction');
   assert.equal(mapConversationPinErrorCode('route_not_found', 404, true), 'phone_chat_pins_unavailable');
   assert.equal(serializeConversationPins([{ conversation_id: ' x ', machine_id: ' m ' }])[0].conversation_id, 'x');
 });
@@ -324,44 +313,30 @@ test('DemoRepository faithfully simulates ordinary pins, direction conversion, m
     status: 409, code: 'conversation_role_conflict'
   });
 
-  // Pin + idempotent re-pin.
+  // Pin + idempotent re-pin promotes to resident leader atomically.
   const firstPin = await demo.call('/api/v1/assistant/conversations/demo-recent-review/pin', 'POST', {});
   assert.deepEqual(firstPin, { conversation_id: 'demo-recent-review', pinned: true, changed: true });
   const dupPin = await demo.call('/api/v1/assistant/conversations/demo-recent-review/pin', 'POST', {});
   assert.deepEqual(dupPin, { conversation_id: 'demo-recent-review', pinned: true, changed: false });
   assert.equal(demo.roster().pinnedConversations.length, 1);
   assert.equal(demo.roster().conversationPinsSupported, true);
+  const afterPinState = await demo.call('/api/v1/assistant');
+  assert.deepEqual(afterPinState.leaders, ['demo-recent-review']);
+  assert.deepEqual(afterPinState.pinned_conversations.map(p => p.conversation_id), ['demo-recent-review']);
 
-  // Promoting to direction clears ordinary pin atomically.
-  await demo.call('/api/v1/assistant/directions/demo-recent-review/make', 'POST', {});
-  const afterMake = await demo.call('/api/v1/assistant');
-  assert.deepEqual(afterMake.leaders, ['demo-recent-review']);
-  assert.deepEqual(afterMake.pinned_conversations, []);
+  // Instant unpin clears both pin and resident leader.
+  const unpinned = await demo.call('/api/v1/assistant/conversations/demo-recent-review/pin', 'DELETE', {});
+  assert.deepEqual(unpinned, { conversation_id: 'demo-recent-review', pinned: false, changed: true });
+  const afterUnpinState = await demo.call('/api/v1/assistant');
+  assert.deepEqual(afterUnpinState.leaders, []);
+  assert.deepEqual(afterUnpinState.pinned_conversations, []);
 
-  // Direct pin on an active direction is rejected.
-  await assert.rejects(demo.call('/api/v1/assistant/conversations/demo-recent-review/pin', 'POST', {}), {
-    status: 409, code: 'conversation_role_conflict'
-  });
-
-  // End-and-Pin converts direction to ordinary pin in one operation; repeat is idempotent no-op.
-  const converted = await demo.call('/api/v1/assistant/directions/demo-recent-review/end-and-pin', 'POST', {});
-  assert.deepEqual(converted, { conversation_id: 'demo-recent-review', ended: true, pinned: true, changed: true });
-  const repeatConvert = await demo.call('/api/v1/assistant/directions/demo-recent-review/end-and-pin', 'POST', {});
-  assert.deepEqual(repeatConvert, { conversation_id: 'demo-recent-review', ended: false, pinned: true, changed: false });
-  const afterConvert = await demo.call('/api/v1/assistant');
-  assert.deepEqual(afterConvert.leaders, []);
-  assert.deepEqual(afterConvert.pinned_conversations.map(p => p.conversation_id), ['demo-recent-review']);
-
-  // Archiving clears ordinary pin and unarchiving does not revive it.
+  // Re-pin then archive clears pin and unarchiving does not revive it.
+  await demo.call('/api/v1/assistant/conversations/demo-recent-review/pin', 'POST', {});
   await demo.call('/api/v1/assistant/conversations/demo-recent-review/archive', 'POST', {});
   assert.deepEqual((await demo.call('/api/v1/assistant')).pinned_conversations, []);
   await demo.call('/api/v1/assistant/conversations/demo-recent-review/unarchive', 'POST', {});
   assert.deepEqual((await demo.call('/api/v1/assistant')).pinned_conversations, []);
-
-  // End-and-pin on non-direction returns 409 not_a_direction.
-  await assert.rejects(demo.call('/api/v1/assistant/directions/demo-recent-review/end-and-pin', 'POST', {}), {
-    status: 409, code: 'not_a_direction'
-  });
 });
 
 test('ClientModel whitelists pins in sidebarConfig, refreshes live on assistant_settings, fences stale/foreign replies, and strips capability on snapshot restore', async () => {
@@ -383,7 +358,7 @@ test('ClientModel whitelists pins in sidebarConfig, refreshes live on assistant_
       }
     };
 
-    // 1. acceptSidebarConfig whitelists pinned_conversations and conversation_pins_supported.
+    // 1. acceptSidebarConfig whitelists pinned_conversations and conversation_pins_supported (merging legacy leaders).
     model.acceptSidebarConfig({
       main: 'main-chat',
       machine_id: 'mac',
@@ -392,7 +367,7 @@ test('ClientModel whitelists pins in sidebarConfig, refreshes live on assistant_
       conversation_pins_supported: true
     });
     assert.equal(model.conversationPinsSupported(), true);
-    assert.deepEqual(model.pinnedConversationIds(), ['pin-1']);
+    assert.deepEqual(model.pinnedConversationIds(), ['pin-1', 'dir-1']);
 
     // 2. Snapshot restore strips conversation_pins_supported while preserving cached pins.
     const scope = model.scope();
@@ -408,7 +383,7 @@ test('ClientModel whitelists pins in sidebarConfig, refreshes live on assistant_
       })
     }));
     await model.restoreSnapshot(model.connectionGeneration(), scope);
-    assert.deepEqual(model.pinnedConversationIds(), ['cached-pin']);
+    assert.deepEqual(model.pinnedConversationIds(), ['cached-pin', 'dir-1']);
     assert.equal(model.conversationPinsSupported(), false, 'offline snapshot must never grant write capability');
 
     // 3. Real-time refreshAssistantSettings updates sidebarConfig and fences stale / foreign-manager responses.
@@ -488,26 +463,27 @@ test('QuickCommandPalette separates pinned and direction aliases, UI surfaces co
   assert.equal(pinIds.includes('action:open_directions'), false, 'pinned must no longer alias Directions');
   assert.equal(pinIds.includes('action:open_all_chats'), true);
 
-  // Dual write entries converged; no legacy /directions/{id}/make|end togglePin in AutoConversationsSheet.
+  // Unified instant Pin/Unpin across conversation menus; direction membership & filing UI retired.
+  assert.equal(existsSync(new URL('../entry/src/main/ets/components/DirectionMembershipSheet.ets', import.meta.url)), false);
+
   const autoSheet = readEts('components/AutoConversationsSheet.ets');
   assert.doesNotMatch(autoSheet, /\/directions\/.*\/make/);
   assert.match(autoSheet, /pinConversation/);
   assert.match(autoSheet, /unpinConversation/);
-  assert.match(autoSheet, /makeDirection/);
-  assert.match(autoSheet, /endDirection/);
-  assert.match(autoSheet, /endDirectionAndPin/);
+  assert.doesNotMatch(autoSheet, /makeDirection|endDirection|endDirectionAndPin|DirectionMembershipSheet/);
 
   const allChats = readEts('components/PhoneAllChats.ets');
   assert.match(allChats, /pinConversation/);
   assert.match(allChats, /unpinConversation/);
-  assert.match(allChats, /makeDirection/);
-  assert.match(allChats, /endDirection/);
-  assert.match(allChats, /endDirectionAndPin/);
+  assert.doesNotMatch(allChats, /makeDirection|endDirection|endDirectionAndPin|DirectionMembershipSheet|phone_chat_move|phone_all_chats_directions_only/);
+
+  const removal = readEts('components/RemovalActions.ets');
+  assert.match(removal, /pinConversation/);
+  assert.match(removal, /unpinConversation/);
+  assert.doesNotMatch(removal, /makeDirection|endDirection|endDirectionAndPin|phone_chat_direction_settings|phone_chat_direction_standalone/);
 
   const sidebar = readEts('components/SidebarConversationGroups.ets');
-  assert.match(sidebar, /spaces\.directions/);
   assert.match(sidebar, /spaces\.pinned_section/);
-  assert.ok(sidebar.indexOf('spaces.directions') < sidebar.indexOf('spaces.pinned_section'));
   assert.ok(sidebar.indexOf('spaces.pinned_section') < sidebar.indexOf('spaces.recent'));
 
   // MentionMenuModel, AssistantModelSwitch, and PhoneConversationSearch keep independent semantics.
@@ -520,42 +496,33 @@ test('QuickCommandPalette separates pinned and direction aliases, UI surfaces co
     assert.doesNotMatch(readEts(rel), /conversation_pins_ui/);
   }
 
-  // All 4 locale directories contain the new keys and clarified Directions heading.
+  // All 4 locale directories contain the unified pin keys and retired direction-membership keys are gone.
   const requiredWaveKeys = [
     'phone_sidebar_pinned', 'phone_chat_pin_ordinary', 'phone_chat_unpin_ordinary',
-    'phone_chat_pinned_ordinary', 'phone_chat_unpinned_ordinary', 'phone_chat_make_direction',
-    'phone_chat_end_direction', 'phone_chat_convert_to_pin', 'phone_chat_convert_to_pin_title',
-    'phone_chat_convert_to_pin_message', 'phone_chat_convert_to_pin_confirm',
-    'phone_chat_converted_to_pin', 'phone_chat_archive_direction_title',
-    'phone_chat_archive_direction_message', 'phone_chat_pin_limit', 'phone_chat_pin_role_conflict',
-    'phone_chat_pin_archived', 'phone_chat_not_a_direction', 'phone_chat_pins_unavailable',
+    'phone_chat_pinned_ordinary', 'phone_chat_unpinned_ordinary',
+    'phone_chat_pin_limit', 'phone_chat_pin_role_conflict',
+    'phone_chat_pin_archived', 'phone_chat_pins_unavailable'
+  ];
+  const retiredWaveKeys = [
+    'phone_chat_make_direction', 'phone_chat_end_direction', 'phone_chat_convert_to_pin',
     'phone_all_chats_directions_only', 'phone_chat_direction_settings', 'phone_chat_direction_title',
-    'phone_chat_direction_standalone', 'phone_chat_direction_standalone_desc',
-    'phone_chat_direction_file_under', 'phone_chat_direction_file_under_desc',
-    'phone_chat_direction_search', 'phone_chat_direction_promote', 'phone_chat_direction_promote_desc',
-    'phone_chat_direction_promote_confirm', 'phone_chat_direction_active_title',
-    'phone_chat_direction_active_desc', 'phone_chat_direction_end_confirm',
-    'phone_chat_direction_none_available'
+    'phone_chat_direction_standalone', 'phone_chat_direction_file_under', 'phone_chat_direction_promote'
   ];
   for (const locale of ['base', 'en_US', 'zh_CN', 'ja_JP']) {
-    const baseStrings = new Map(
-      JSON.parse(readFileSync(new URL(`../entry/src/main/resources/${locale}/element/string.json`, import.meta.url), 'utf8')).string
-        .map(item => [item.name, item.value])
-    );
     const waveStrings = new Map(
       JSON.parse(readFileSync(new URL(`../entry/src/main/resources/${locale}/element/wave38b_agents_convos.json`, import.meta.url), 'utf8')).string
         .map(item => [item.name, item.value])
     );
-    assert.notEqual(baseStrings.get('phone_sidebar_directions'), 'Pinned');
-    assert.notEqual(baseStrings.get('phone_sidebar_directions'), '常驻');
-    assert.notEqual(baseStrings.get('phone_sidebar_directions'), '常駐');
     for (const key of requiredWaveKeys) {
       assert.ok((waveStrings.get(key) || '').trim().length > 0, `${locale}:${key} missing`);
+    }
+    for (const key of retiredWaveKeys) {
+      assert.equal(waveStrings.has(key), false, `${locale}:${key} should be retired`);
     }
   }
 });
 
-test('conversation_pins_orthogonal decouples directions from pins, strips capability from snapshots, and wires unified UI', async () => {
+test('unified pin model merges leaders into pins, strips capability from snapshots, and retires direction membership UI', async () => {
   const cfg = {
     main: 'main-chat',
     background_supervisor: 'bg-sup',
@@ -571,20 +538,19 @@ test('conversation_pins_orthogonal decouples directions from pins, strips capabi
   };
   assert.equal(conversationPinsOrthogonal(cfg), true);
   assert.equal(readConversationPins(cfg).orthogonal, true);
-  // Active direction lead stays in pinned_conversations while main/background stay excluded.
   assert.deepEqual(pinnedConversationIds(cfg), ['dir-1', 'chat-a']);
   assert.equal(isConversationPinned(cfg, 'dir-1'), true);
   assert.equal(isDirectionLeader(cfg, 'dir-1'), true);
 
-  // Unpinning a direction never removes it from leaders.
+  // Unpinning removes both pin and leader entry atomically.
   const afterUnpin = applyPinChangeToSidebarConfig(cfg, 'dir-1', 'mac', false);
-  assert.deepEqual(afterUnpin.leaders, ['dir-1']);
+  assert.deepEqual(afterUnpin.leaders, []);
   assert.deepEqual(pinnedConversationIds(afterUnpin), ['chat-a']);
 
-  // Promoting a chat in orthogonal mode adds to leaders AND default-pins at front.
-  const afterMake = applyMakeDirectionToSidebarConfig(afterUnpin, 'chat-b', 'mac-b');
-  assert.deepEqual(afterMake.leaders, ['dir-1', 'chat-b']);
-  assert.deepEqual(pinnedConversationIds(afterMake), ['chat-b', 'chat-a']);
+  // Pinning promotes to leaders and prepends to pinned_conversations.
+  const afterPin = applyPinChangeToSidebarConfig(afterUnpin, 'chat-b', 'mac-b', true);
+  assert.deepEqual(afterPin.leaders, ['chat-b']);
+  assert.deepEqual(pinnedConversationIds(afterPin), ['chat-b', 'chat-a']);
 
   // ClientModel accepts conversation_pins_orthogonal and strips it on snapshot restore.
   const model = new ClientModel();
@@ -625,15 +591,8 @@ test('conversation_pins_orthogonal decouples directions from pins, strips capabi
     stopClientTimers(model);
   }
 
-  // Verify unified Direction sheet, sidebar direction tree retention, and Directions-only filter wiring.
-  assert.match(readEts('components/DirectionMembershipSheet.ets'), /phone_chat_direction_standalone/);
-  assert.match(readEts('components/DirectionMembershipSheet.ets'), /phone_chat_direction_file_under/);
-  assert.match(readEts('components/DirectionMembershipSheet.ets'), /phone_chat_direction_promote/);
-  assert.match(readEts('components/PhoneAllChats.ets'), /phone_all_chats_directions_only/);
-  assert.match(readEts('components/PhoneAllChats.ets'), /DirectionMembershipSheet/);
   assert.match(readEts('components/SidebarConversationGroups.ets'), /orthogonalSidebarChats/);
   assert.match(readEts('components/SidebarConversationGroups.ets'), /isDirectionRow/);
-  assert.match(readEts('components/RemovalActions.ets'), /conversationPinsOrthogonal/);
   assert.match(readEts('components/RemovalActions.ets'), /matchesConversationPin\(effectiveConversationPins\(cfg\)/);
   assert.match(readEts('components/RemovalActions.ets'), /isPinned,/);
 });

@@ -485,6 +485,8 @@ export function buildKanbanBoardData(
     const label = resolvedDirLabels.get(dirId) || dirId;
     const cards = cardsByDirection.get(dirId) || [];
     const doneCount = directionDoneCounts.get(dirId) || 0;
+    directionOptions.push({ directionId: dirId, label, isUnassigned: false });
+    if (cards.length === 0 && doneCount === 0) continue;
     directionColumns.push({
       key: dirId,
       statusKey: '',
@@ -497,7 +499,6 @@ export function buildKanbanBoardData(
       doneCount,
       cards
     });
-    directionOptions.push({ directionId: dirId, label, isUnassigned: false });
   }
 
   const countsObj = !allowedTodoIds && boardObj ? asObj(boardObj['counts']) : null;

@@ -1,13 +1,11 @@
 import { sortByConversationOrder } from '../core/ConversationOrder';
-import { conversationPinsOrthogonal, effectiveConversationPins } from '../core/ConversationPins';
+import { effectiveConversationPins } from '../core/ConversationPins';
 import type { ConversationPin } from '../core/ConversationPins';
 import {
   AllChatGroup,
   allAssistantChatGroups,
   assistantChatSource,
   assistantChatState,
-  assistantSidebarChats,
-  orderedOpenConversationRows,
   ScheduledChatOrigins,
   SidebarChats
 } from './AssistantRecentChats';
@@ -36,10 +34,10 @@ function newestFirst(rows: ResourceRow[]): ResourceRow[] {
 }
 
 /**
- * Orthogonal-pin-aware sidebar projection. When `conversation_pins_orthogonal` is active,
- * omits the standalone Directions section (`directions = []`), keeps pinned directions in
- * `pinned` alongside ordinary pinned chats in `pinned_conversations` order, and lets
- * unpinned directions flow into `recent`. On legacy hubs, delegates to `assistantSidebarChats`.
+ * Unified 2-section sidebar projection (`Pinned` + `Recent`).
+ * Omits any standalone Directions section (`directions = []`), merges all effective
+ * pinned conversations (including legacy leaders) into `pinned`, and places all other
+ * open conversations in `recent`.
  */
 export function orthogonalSidebarChats(
   conversations: ResourceRow[],
@@ -52,11 +50,7 @@ export function orthogonalSidebarChats(
   order: readonly string[] = [],
   runningIds?: ReadonlySet<string>
 ): SidebarChats {
-  if (!conversationPinsOrthogonal(options)) {
-    return assistantSidebarChats(conversations, main, mainMachine, options, history, group, manager, order, runningIds);
-  }
   const result = new SidebarChats();
-  const leaders = new Set<string>(Wire.strings(options, 'leaders'));
   const background = Wire.text(options, 'background_supervisor');
   const pinEntries = effectiveConversationPins(options);
   const pinnedById = new Map<string, ConversationPin>();
@@ -77,7 +71,7 @@ export function orthogonalSidebarChats(
       }
       continue;
     }
-    if (!showScheduled && !leaders.has(id) && (id === background || assistantChatSource(row, history) === 'task')) continue;
+    if (!showScheduled && (id === background || assistantChatSource(row, history) === 'task')) continue;
     result.recent.push(row);
   }
   for (const pin of pinEntries) {
@@ -96,8 +90,7 @@ export function orthogonalSidebarChats(
 }
 
 /**
- * Orthogonal-pin-aware All Chats filter groups. Adds the `'directions'` filter chip
- * ("Directions") after `'mine'` when `orthogonal` is true.
+ * All Chats filter groups without the retired standalone Directions filter chip.
  */
 export function orthogonalAllAssistantChatGroups(
   conversations: ResourceRow[],
@@ -107,19 +100,7 @@ export function orthogonalAllAssistantChatGroups(
   manager: string,
   supportsOrigin: boolean,
   history: ScheduledChatOrigins,
-  order: readonly string[] = [],
-  leaders: readonly string[] = [],
-  orthogonal: boolean = false
+  order: readonly string[] = []
 ): AllChatGroup[] {
-  const base = allAssistantChatGroups(conversations, main, mainMachine, group, manager, supportsOrigin, history, order);
-  if (!orthogonal) return base;
-  const all = orderedOpenConversationRows(conversations, main, mainMachine, group, manager, order);
-  const leaderSet = new Set<string>(leaders);
-  const directionRows = all.filter((row: ResourceRow) => leaderSet.has(row.session || row.id));
-  const out: AllChatGroup[] = [];
-  for (const item of base) {
-    out.push(item);
-    if (item.id === 'mine') out.push(new AllChatGroup('directions', directionRows));
-  }
-  return out;
+  return allAssistantChatGroups(conversations, main, mainMachine, group, manager, supportsOrigin, history, order);
 }

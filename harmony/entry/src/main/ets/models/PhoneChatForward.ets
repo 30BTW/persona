@@ -11,7 +11,7 @@ import { sessionSpaceSlotLabel } from './SessionSpace';
 import { tr } from '../design/Strings';
 import { parseMessageContent } from '../core/MessageContent';
 import { forwardLimit, forwardMaximum, forwardTimestamp, forwardedBody, makeForward } from '../core/ChatForwardWire';
-import { conversationPinsOrthogonal, effectiveConversationPins } from '../core/ConversationPins';
+import { effectiveConversationPins } from '../core/ConversationPins';
 import { withSourceContext } from './Compatibility';
 
 export class ForwardSection {
@@ -220,16 +220,6 @@ export class PhoneChatForward {
     if(recent.length)sections.push(new ForwardSection('recent',tr('chat_forward_recent'),recent));
     const placed=new Set<ResourceRow>(recent);
     const config=Wire.parse(source.forwardDirectory().sidebarConfig || '');
-    const orthogonal=conversationPinsOrthogonal(config);
-    if(!orthogonal){
-      const leaders=Wire.strings(config,'leaders');
-      const directions:ResourceRow[]=[];
-      for(const id of leaders){
-        const row=rows.find(r=>!placed.has(r) && (r.kind==='conversation'||Wire.bool(r.data(),'assistant')) && (r.session||r.id)===id);
-        if(row){directions.push(row);placed.add(row);}
-      }
-      if(directions.length)sections.push(new ForwardSection('directions',tr('phone_sidebar_directions'),directions));
-    }
     const pinned:ResourceRow[]=[];
     for(const pin of effectiveConversationPins(config)){
       const row=rows.find(r=>!placed.has(r) && (r.kind==='conversation'||Wire.bool(r.data(),'assistant')) &&

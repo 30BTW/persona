@@ -434,9 +434,9 @@ test('TodoKanban enforces allowedTodoIds in local fallback, merges aliased statu
   assert.equal(fallbackScoped.fromServerBoard, false);
   assert.equal(fallbackScoped.counts.openTotal, 1);
   assert.equal(fallbackScoped.counts.done, 0);
-  const dirBCol = fallbackScoped.directionColumns.find((c) => c.directionId === 'dir_b');
-  assert.equal(dirBCol.cards.length, 0);
-  assert.equal(dirBCol.doneCount, 0);
+  // Taskless direction columns are omitted from directionColumns while remaining selectable in directionOptions.
+  assert.equal(fallbackScoped.directionColumns.find((c) => c.directionId === 'dir_b'), undefined);
+  assert.ok(fallbackScoped.directionOptions.some((o) => o.directionId === 'dir_b'));
   const inProgCard = fallbackScoped.statusColumns.find((c) => c.key === 'in_progress').cards[0];
   assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(inProgCard.notesPreview), false);
   assert.equal(inProgCard.notesPreview.includes('\r'), false);

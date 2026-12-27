@@ -91,7 +91,7 @@ async function orderView(rows = [chat('a'), chat('b'), chat('beyond-recent', ['O
   const view = new SidebarConversationGroups(), tree = new DirectionTreeModel();
   const page = Object.assign(new PageProjection(), { model: client, sidebarMounted: true, wide: () => false,
     spacesShown: true, sidebarGroups: new SidebarGroupList(), sidebarTaskHistory: new SidebarTaskHistory(), sidebarDirectionTree: tree,
-    conversationGroupActions: f.actions, directionRowBindings: [], recentConversationRowBindings: [] });
+    conversationGroupActions: f.actions, directionRowBindings: [], pinnedConversationRowBindings: [], recentConversationRowBindings: [] });
   view.model = client; view.actions = f.actions; view.tree = tree;
   client.conversationOrder = saved.slice();
   state.rosterVisits = 0;
@@ -103,7 +103,7 @@ async function orderView(rows = [chat('a'), chat('b'), chat('beyond-recent', ['O
     page.syncConversationRows();
     view.treeEnabled = deviceLook.sidebarConversationTreeEnabled;
     view.order = page.conversationRowBindings; view.recent = page.recentConversationRowBindings;
-    view.directions = page.directionRowBindings; view.sections = page.sidebarGroups.sections; view.groupAction = page.sidebarGroups.action;
+    view.directions = page.directionRowBindings; view.pinned = page.pinnedConversationRowBindings; view.sections = page.sidebarGroups.sections; view.groupAction = page.sidebarGroups.action;
   };
   project();
   view.aboutToAppear();
@@ -390,7 +390,8 @@ test('native sidebar groups all eligible chats before capping Recent and keeps p
   const result = list.project(client, rows, history, actions, -1);
   assert.deepEqual(list.sections.map(s => s.rows.map(r => r.value.id)), [['old'], []]);
   assert.deepEqual(result.recent.map(row => row.id), client.conversationOrder.slice(0, 5));
-  assert.deepEqual(result.directions.map(row => row.id), ['pinned']);
+  assert.deepEqual(result.directions.map(row => row.id), []);
+  assert.deepEqual(result.pinned.map(row => row.id), ['pinned']);
   const legacy = await fixture(rows, { conversation_tag_filters: ['Two', 'One'] });
   assert.equal(legacy.actions.editable(legacy.owner), false);
   list.project(legacy.client, rows, history, legacy.actions, -1);
@@ -435,11 +436,11 @@ test('flat, pending opt-in and authoritative tree modes share one grouped sideba
   const { view, tree, client, first, saved, project, mode, answer, state } = await treeView(t);
   const parked = view.order.slice(), groupBinding = view.sections[0].rows[0];
   const entry = (home, row) => Object.assign(new SidebarDirectionEntry(), { model: client, tree, home, row });
-  const pinned = entry('pinned', view.directions[0].value), main = entry('main'), grouped = entry('conversation', groupBinding.value);
+  const pinned = entry('pinned', view.pinned[0].value), main = entry('main'), grouped = entry('conversation', groupBinding.value);
   assert.deepEqual(tree.runningConversationIds(), undefined);
   assert.deepEqual(idsOf(view.recent), first);
   assert.deepEqual(view.sections.map(s => idsOf(s.rows)), [['grouped'], []]);
-  assert.deepEqual(idsOf(view.directions), ['pinned']);
+  assert.deepEqual(idsOf(view.pinned), ['pinned']);
   assert.equal(pinned.showsBranch, true); tree.toggle('pinned', pinned.homeId);
   assert.equal(main.showsBranch, false); assert.equal(grouped.showsBranch, false);
 
@@ -450,13 +451,13 @@ test('flat, pending opt-in and authoritative tree modes share one grouped sideba
   await answer(conversationTree, true);
   assert.deepEqual(tree.runningConversationIds(), new Set(['grouped', 'from-tree']));
   assert.deepEqual(idsOf(view.recent), [...first, 'from-tree', 'on-device']);
-  assert.deepEqual(idsOf(view.directions), ['pinned']); assert.deepEqual(view.sections.map(s => idsOf(s.rows)), [['grouped'], []]);
+  assert.deepEqual(idsOf(view.pinned), ['pinned']); assert.deepEqual(view.sections.map(s => idsOf(s.rows)), [['grouped'], []]);
   assert.equal(view.sections[0].rows[0], groupBinding);
   assert.equal(main.node.tasks[0].id, 'main-task'); assert.equal(grouped.node.tasks[0].id, 'group-task');
   tree.toggle('conversation', grouped.homeId); assert.equal(tree.isExpanded('conversation', 'grouped'), true);
   assert.equal(entry('conversation', view.recent[5].value).node.tasks[0].id, 'recent-task');
   view.search = ' MATCH '; project();
-  assert.deepEqual([view.directions, view.sections[0].rows, view.recent].map(part => idsOf(view.visibleRows(part))),
+  assert.deepEqual([view.pinned, view.sections[0].rows, view.recent].map(part => idsOf(view.visibleRows(part))),
     [['pinned'], ['grouped'], ['from-tree']]);
   assert.deepEqual(view.order, parked); view.search = '';
 
@@ -537,17 +538,17 @@ test('grouped headers alone own activation, menus and visibility; branch tasks a
   assert.match(pageSource, /home: 'main', selected: this\.routes\.isMainChatSelected\(\)[\s\S]*?onHeaderVisibility:[^\n]*this\.mainRowVisible = visible \? ratio : 0/);
 });
 
-test('wide sidebar uses the ordinary conversation icon until direction icons are enabled', () => {
+test('wide sidebar keeps the ordinary conversation icon because inline direction badges are retired', () => {
   const model = { sidebarConfig: JSON.stringify({ leaders: ['lead'] }) };
   const label = Object.assign(new SidebarConversationLabel(), { model, row: chat('lead'), showDirectionBadges: false });
   assert.equal(label.showsDirectionBadge, false);
   label.showDirectionBadges = true;
-  assert.equal(label.showsDirectionBadge, true);
+  assert.equal(label.showsDirectionBadge, false);
   label.row = chat('ordinary');
   assert.equal(label.showsDirectionBadge, false);
 });
 
-test('search filters directions, group and Recent rows without truncating the global order menu for Recent row five', async () => {
+test('search filters pinned, group and Recent rows without truncating the global order menu for Recent row five', async () => {
   const plain = Array.from({ length: 7 }, (_, i) => `plain-${i}`);
   const rows = [...plain, 'pinned', 'grouped'].map(id => chat(id, id === 'grouped' ? ['One'] : [], {
     title: ['plain-4', 'pinned', 'grouped'].includes(id) ? 'Search match' : 'Other'
@@ -558,7 +559,7 @@ test('search filters directions, group and Recent rows without truncating the gl
   assert.deepEqual(full, ['grouped', ...plain]);
   view.search = ' MATCH ';
   const shown = bs => view.visibleRows(bs).map(b => b.value.session);
-  assert.deepEqual([shown(view.directions), shown(view.sections[0].rows), shown(view.recent)], [['pinned'], ['grouped'], ['plain-4']]);
+  assert.deepEqual([shown(view.pinned), shown(view.sections[0].rows), shown(view.recent)], [['pinned'], ['grouped'], ['plain-4']]);
   const row = view.recent[4].value, captured = view.orderMenuView(row);
   const menu = Object.assign(new PhoneRecentChatMenu(), { row, model: client, bindings: view.order, orderOwner: captured.owner, current: captured.current });
   assert.equal(menu.bindings[menu.orderIndex() + 1].value.session, 'plain-5');

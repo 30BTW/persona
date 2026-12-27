@@ -1,7 +1,7 @@
 import { CapsuleSegmentButtonV2, LengthMetrics, SegmentButtonV2Items, SymbolGlyphModifier } from '@kit.ArkUI';
 import { conversationGroupOf, sidebarGroups, groupTagChoices, GROUPS_MAX } from '../core/ConversationGroups';
 import type { ConversationGroup, GroupColor, GroupTagChoice, SidebarGroup } from '../core/ConversationGroups';
-import { conversationPinsOrthogonal, isConversationPinned, isDirectionLeader, pinnedConversationIds } from '../core/ConversationPins';
+import { isConversationPinned, isDirectionLeader, pinnedConversationIds } from '../core/ConversationPins';
 import { Colors } from '../design/Colors';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -225,7 +225,6 @@ export class SidebarGroupList {
   project(model: ClientModel, rows: ResourceRow[], history: ScheduledChatOrigins, actions: ConversationGroupActions,
     filter: number, runningIds?: ReadonlySet<string>): SidebarChats {
     const config = Wire.parse(model.sidebarConfig);
-    const leaders = conversationPinsOrthogonal(config) ? new Set<string>() : new Set(Wire.strings(config, 'leaders'));
     const ordinaryPins = new Set(pinnedConversationIds(config));
     const background = Wire.text(config, 'background_supervisor');
     const filtered = filter < 0 ? rows : rows.filter(row => {
@@ -243,7 +242,7 @@ export class SidebarGroupList {
       model.profile.manager, model.conversationOrder);
     const all = arranged.filter((row: ResourceRow) => {
       const id = row.session || row.id;
-      return !leaders.has(id) && !ordinaryPins.has(id) && id !== background;
+      return !ordinaryPins.has(id) && id !== background;
     });
     const nextOrder = reconcileBoundRows(this.orderBindings, all, row => row.key(), this.owner, model, this.scope, scope);
     if (nextOrder !== this.orderBindings) this.orderBindings = nextOrder;
@@ -420,7 +419,9 @@ export struct SidebarConversationGroups {
   }
 
   private isDirectionRow(row: ResourceRow): boolean {
-    return isDirectionLeader(Wire.parse(this.model.sidebarConfig), row.session || row.id);
+    const config = Wire.parse(this.model.sidebarConfig);
+    const id = row.session || row.id;
+    return isConversationPinned(config, id) || isDirectionLeader(config, id);
   }
 
   @Builder chatHeader(binding: BoundRow<ResourceRow>, pinned: boolean, color: GroupColor | undefined) {

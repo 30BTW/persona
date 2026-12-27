@@ -2,10 +2,8 @@ import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { afterConversationMove, CONVERSATION_ORDER_UNSUPPORTED, moveConversationIndices, sameConversationOrder } from '../core/ConversationOrder';
 import {
   applyPinChangeToSidebarConfig,
-  conversationPinsOrthogonal,
   conversationPinsSupported,
   isConversationPinned,
-  isDirectionLeader,
   mapConversationPinErrorCode
 } from '../core/ConversationPins';
 import { Symbols } from '../design/Symbols';
@@ -47,7 +45,6 @@ export function canToggleOrdinaryConversationPin(model: ClientModel, row: Resour
   if (!conversationPinsSupported(config)) return false;
   const bg = Wire.text(config, 'background_supervisor');
   if (sid === bg || (sid === model.mainId && (!model.mainMachineId || model.mainMachineId === row.machine))) return false;
-  if (!conversationPinsOrthogonal(config) && isDirectionLeader(config, sid)) return false;
   const data = row.readData();
   if (Wire.bool(data, 'archived') || Wire.bool(data, 'deleted') || Wire.bool(data, 'external') ||
     Wire.bool(data, 'is_subagent') || Wire.text(data, 'origin').trim() === 'aside') return false;
