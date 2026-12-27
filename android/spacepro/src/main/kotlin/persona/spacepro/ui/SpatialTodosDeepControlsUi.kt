@@ -46,7 +46,7 @@ import persona.spacepro.state.SpatialTodosWorkbenchState
 @Immutable
 data class TodosDeepCallbacks(
     val onDismissFeedback: () -> Unit = {},
-    val onUpdateDetails: (todoId: String, title: String, notes: String) -> Unit = { _, _, _ -> },
+    val onUpdateDetails: (todoId: String, title: String?, notes: String?) -> Unit = { _, _, _ -> },
     val onSetPriority: (todoId: String, priority: String) -> Unit = { _, _ -> },
     val onSetDueDay: (todoId: String, day: LocalDate) -> Unit = { _, _ -> },
     val onClearDue: (todoId: String) -> Unit = {},
@@ -285,10 +285,11 @@ internal fun SpatialTodoManagePanel(
     val activeWatch = remember(todo) { SpatialTodosModel.activeWatch(todo) }
     val justFinished = remember(todo) { SpatialTodosModel.isJustFinished(todo) }
 
-    var editing by rememberSaveable(todo.id) { mutableStateOf(false) }
+    // The host binds the update callback to one hub generation.
+    var editing by rememberSaveable(todo.id, callbacks.onUpdateDetails) { mutableStateOf(false) }
     var draftTitle by rememberSaveable(todo.id) { mutableStateOf(todo.title) }
     var draftNotes by rememberSaveable(todo.id) { mutableStateOf(todo.notes) }
-    var lastEditEpoch by remember(todo.id) { mutableStateOf(todosState.editSaveEpoch) }
+    var lastEditEpoch by remember(todo.id, callbacks.onUpdateDetails) { mutableStateOf(todosState.editSaveEpoch) }
     LaunchedEffect(todosState.editSaveEpoch) {
         if (todosState.editSaveEpoch > lastEditEpoch) {
             lastEditEpoch = todosState.editSaveEpoch
@@ -546,6 +547,9 @@ internal fun SpatialTodoManagePanel(
 
         // 4. Inline Edit Title & Notes.
         if (editing) {
+            // A summary can omit notes. Compare with the values captured on Edit, even if the row refreshes.
+            val originalTitle = rememberSaveable(todo.id) { draftTitle.trim() }
+            val originalNotes = rememberSaveable(todo.id) { draftNotes }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SpatialKnowledgeTextInput(
                     value = draftTitle,
@@ -572,7 +576,12 @@ internal fun SpatialTodoManagePanel(
                     )
                     SpatialGitPillButton(
                         label = stringResource(R.string.spacepro_todo_edit_save_cta),
-                        onClick = { callbacks.onUpdateDetails(todo.id, draftTitle, draftNotes) },
+                        onClick = {
+                            val title = draftTitle.trim().takeUnless { it == originalTitle }
+                            val notes = draftNotes.trimEnd().takeUnless { draftNotes == originalNotes || it == originalNotes }
+                            if (title == null && notes == null) editing = false
+                            else callbacks.onUpdateDetails(todo.id, title, notes)
+                        },
                         enabled = !busy && draftTitle.trim().isNotEmpty(),
                         tone = SpatialGitButtonTone.Primary,
                     )

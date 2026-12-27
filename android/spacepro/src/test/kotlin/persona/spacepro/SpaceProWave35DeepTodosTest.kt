@@ -15,6 +15,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -213,6 +216,37 @@ class SpaceProWave35DeepTodosTest {
 
         val redacted = SpatialTodosModel.redactError(IllegalStateException("Bearer secret-todo-token-999"), "en")
         assertFalse(redacted.contains("secret-todo-token-999"))
+    }
+
+    @Test
+    fun sparseEditsPreserveOmittedFieldsAndSendExplicitClears() = runBlocking {
+        val summary = Todo("task", title = "Pack")
+        val state = MutableStateFlow(SpatialUiState(hubParity = HubParitySnapshot(todos = listOf(summary))))
+        var server = summary.copy(notes = "Bring keys")
+        val patches = mutableListOf<Pair<String?, String?>>()
+        val api = FakeTasksApi(onPatchTodo = { id, title, notes, done ->
+            check(id == server.id && done == null)
+            patches += title to notes
+            server = server.copy(title = title ?: server.title, notes = notes ?: server.notes)
+            server
+        })
+        val coordinator = SpatialTodosCoordinator(
+            hubStorageLock = Any(), state = state, defaultScope = this, currentGenLocked = { 1L },
+            activeScopeLocked = { null }, activeLiveConnectionLocked = { null },
+            activeDemoHubLocked = { null }, activeTasksApiLocked = { api },
+        )
+        suspend fun save(title: String?, notes: String?): Todo {
+            coordinator.updateTodoDetails(summary.id, title, notes, expectedHubGen = 1L)
+            return withTimeout(3_000) {
+                state.first { it.todosWorkbench.mutatingTodoIds.isEmpty() }.hubParity.todos.single()
+            }
+        }
+        assertEquals("Bring keys", save(" Pack a bag ", null).notes)
+        server = server.copy(title = "Pack for Friday")
+        assertEquals("Pack for Friday", save(null, "Bring a map  ").title)
+        assertEquals("", save(null, "").notes)
+        assertEquals(listOf("Pack a bag" to null, null to "Bring a map", null to ""), patches)
+        assertEquals(3L, state.value.todosWorkbench.editSaveEpoch)
     }
 
     @Test
@@ -541,6 +575,17 @@ class SpaceProWave35DeepTodosTest {
         try {
             coordinator.updateTodoDetails("demo-todo-1", "Review PR #42", "Looks clean")
             assertEquals("Review PR #42", state.value.hubParity.todos.first { it.id == "demo-todo-1" }.title)
+            coordinator.updateTodoDetails("demo-todo-1", "Review again", null)
+            assertEquals("Looks clean", state.value.hubParity.todos.first { it.id == "demo-todo-1" }.notes)
+            coordinator.updateTodoDetails("demo-todo-1", null, "")
+            val saved = state.value
+            val edited = saved.hubParity.todos.first { it.id == "demo-todo-1" }
+            assertEquals("Review again", edited.title)
+            assertEquals("", edited.notes)
+            coordinator.updateTodoDetails(edited.id, null, null)
+            coordinator.updateTodoDetails(edited.id, " ", "Invalid")
+            coordinator.updateTodoDetails(edited.id, null, "Stale", expectedHubGen = 0L)
+            assertEquals(saved, state.value)
 
             coordinator.setTodoPriority("demo-todo-1", "low")
             assertEquals("low", state.value.hubParity.todos.first { it.id == "demo-todo-1" }.priority)

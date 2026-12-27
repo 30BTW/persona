@@ -1920,7 +1920,7 @@ class SpatialAppController(
 
     fun dismissTodosFeedback(expectedHubGen: Long? = null) =
         todosCoordinator.dismissFeedback(expectedHubGen)
-    fun updateTodoDetails(todoId: String, title: String, notes: String, expectedHubGen: Long? = null) =
+    fun updateTodoDetails(todoId: String, title: String?, notes: String?, expectedHubGen: Long? = null) =
         todosCoordinator.updateTodoDetails(todoId, title, notes, expectedHubGen)
     fun setTodoPriority(todoId: String, priority: String, expectedHubGen: Long? = null) =
         todosCoordinator.setTodoPriority(todoId, priority, expectedHubGen)

@@ -268,21 +268,25 @@ internal class SpatialTodosCoordinator(
 
     fun updateTodoDetails(
         todoId: String,
-        title: String,
-        notes: String,
+        title: String?,
+        notes: String?,
         expectedHubGen: Long? = null,
     ) {
         val cleanId = todoId.trim()
-        val cleanTitle = title.trim()
-        val cleanNotes = notes.trimEnd()
-        if (cleanId.isEmpty() || cleanTitle.isEmpty()) return
+        val cleanTitle = title?.trim()
+        val cleanNotes = notes?.trimEnd()
+        if (cleanId.isEmpty() || cleanTitle?.isEmpty() == true || (cleanTitle == null && cleanNotes == null)) return
         runTodoUpdate(
             todoId = cleanId,
             expectedHubGen = expectedHubGen,
             notice = SpatialTodoNoticeKind.Saved,
             bumpEditEpoch = true,
             demoTransform = { existing ->
-                existing.copy(title = cleanTitle, notes = cleanNotes, updatedAt = nowProvider().toString())
+                existing.copy(
+                    title = cleanTitle ?: existing.title,
+                    notes = cleanNotes ?: existing.notes,
+                    updatedAt = nowProvider().toString(),
+                )
             },
             liveCall = { api, _ -> api.patchTodo(id = cleanId, title = cleanTitle, notes = cleanNotes) },
         )
