@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/textfmt"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // claimMethods are the calls that ask the connected runtimes about a session nobody claimed yet: what the apps do
@@ -597,8 +598,8 @@ type runtimeCallParams struct {
 	IdleRetire        bool                      `json:"idle_retire"`
 	ExpectedRev       *int64                    `json:"expected_rev"`
 	ExpectedUpdatedAt string                    `json:"expected_updated_at"`
-	InteractionID     string                    `json:"interaction_id"`
-	InteractionIDs    []string                  `json:"interaction_ids"`
+	InteractionID     wireids.InteractionID     `json:"interaction_id"`
+	InteractionIDs    []wireids.InteractionID   `json:"interaction_ids"`
 	Interactive       bool                      `json:"interactive"`
 	SessionID         string                    `json:"session_id"`
 	StopBackground    bool                      `json:"stop_background"`
@@ -1060,9 +1061,13 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		allowIdleRetire := ctx.Value(runtimeRetireCloseKey{}) != nil
 		closeSource, closeReason := runtimeextras.CloseCancelMeta(p.Force, p.IdleRetire, allowIdleRetire, p.Source, p.Reason)
 		n.logf("runtime %s session.close (session=%s, source=%s, reason=%s)", h.id(), p.SessionID, closeSource, closeReason)
-		closeParams := runtimeextras.RuntimeCloseParams(p.SessionID, p.Force, p.IdleRetire, allowIdleRetire, p.ExpectedRev, p.ExpectedUpdatedAt, p.InteractionID, p.InteractionIDs, closeSource, closeReason)
+		closeReq := agentexec.CloseRequest{Force: p.Force, Idle: p.IdleRetire && allowIdleRetire, ExpectedRev: p.ExpectedRev, ExpectedUpdatedAt: p.ExpectedUpdatedAt, InteractionID: p.InteractionID, InteractionIDs: p.InteractionIDs, Source: closeSource, Reason: closeReason}
 		finishAgy := n.runtimes.agyWorkBegin(h, method, p.SessionID)
-		closeOut, err := call("session.close", closeParams)
+		var closeAnswer agentexec.CloseAnswer
+		err = reach(runtimeCallTimeout, func(ctx context.Context) error {
+			closeAnswer, err = h.closer().Close(ctx, agentexec.SessionBinding(p.SessionID), closeReq)
+			return err
+		})
 		finishAgy(err, true)
 		if err == nil {
 			if !n.runtimes.markClosedAtGen(h, p.SessionID, expectGen, true) {
@@ -1080,7 +1085,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				_ = n.runtimeStopCause(ctx, h, p.SessionID, proto.StopUser, false)
 			}
 			n.publishSessionsSoon()
-			if tok := runtimeextras.RetirementTokenFromClose(closeOut); tok != "" {
+			if tok := closeAnswer.RetirementToken; tok != "" {
 				return map[string]any{"ok": true, "retirement_token": tok}, nil, true
 			}
 		}

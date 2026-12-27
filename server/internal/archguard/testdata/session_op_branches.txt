@@ -6,7 +6,7 @@
 # history's source in a request, not a session's CLI).
 #
 # The counts only fall. A CLI joins an operation through agentexec's interface for it, not through a branch: Starter,
-# Sender, Interrupter, Stopper. When a branch goes, lower its count or delete its line.
+# Sender, Interrupter, Closer. When a branch goes, lower its count or delete its line.
 any calls agentexec/codex 5
 any judges agy 2
 any judges cursor 3

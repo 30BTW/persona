@@ -94,15 +94,6 @@ func TestCancelMetaCloseAndSendNowParams(t *testing.T) {
 		t.Fatalf("custom close = (%q, %q)", s, r)
 	}
 
-	legacyClose := RuntimeCloseParams("agy-1", false, false, false, nil, "", "", nil)
-	if legacyClose["source"] != nil || legacyClose["reason"] != nil {
-		t.Fatalf("legacy close params should omit source/reason: %v", legacyClose)
-	}
-	taggedClose := RuntimeCloseParams("agy-1", false, false, false, nil, "", "", nil, "startup_rollback", "unattested_session")
-	if taggedClose["source"] != "startup_rollback" || taggedClose["reason"] != "unattested_session" {
-		t.Fatalf("tagged close params = %v", taggedClose)
-	}
-
 	stopBg, s1, r1 := RuntimeSendNowParams("agy-1", true, "", "")
 	if s1 != "send_now_stop_background" || r1 != "stop_background" || stopBg["source"] != s1 || stopBg["reason"] != r1 || stopBg["stop_background"] != true {
 		t.Fatalf("stop_background send_now = %v (%q, %q)", stopBg, s1, r1)

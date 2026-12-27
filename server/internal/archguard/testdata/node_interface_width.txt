@@ -221,6 +221,7 @@ nodekit.Streams                                   2
 screenport.HelperSigner                           2
 screenport.Status                                 2
 agentexec.Checkpointer                            1
+agentexec.Closer                                  1
 agentexec.Discoverer                              1
 agentexec.HistoryReader                           1
 agentexec.HookInstaller                           1
@@ -231,7 +232,6 @@ agentexec.Resolver                                1
 agentexec.Restorer                                1
 agentexec.Sender                                  1
 agentexec.Starter                                 1
-agentexec.Stopper                                 1
 agentexec.TerminalDetector                        1
 agentexec.UsageReader                             1
 agentexec.cloner                                  1

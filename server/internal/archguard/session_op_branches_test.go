@@ -51,8 +51,8 @@ var sessionOpDrivers = map[string]string{
 	"session.start":     "agentexec.Starter",
 	"session.send":      "agentexec.Sender",
 	"session.interrupt": "agentexec.Interrupter",
-	"session.close":     "agentexec.Stopper",
-	anyMethod:           "agentexec's interface for the operation (Starter, Sender, Interrupter, Stopper)",
+	"session.close":     "agentexec.Closer",
+	anyMethod:           "agentexec's interface for the operation (Starter, Sender, Interrupter, Closer)",
 	generalPart:         "agentexec's interface for the operation, and give sessionexec its outcome, as InterruptReply takes one,",
 }
 
@@ -641,7 +641,7 @@ func (n *Node) closeSession(id string) {
 			[]string{"session.send judges cursor: 1 of them", "agentexec.Sender", "handleMethod (node.go:"}},
 		{"one more of a name that is listed", "n.deliver(id)\n", "_ = n.agent(id).Agent != \"codex\"\n",
 			[]string{"session.send judges codex: 2 of them", "allows 1", "send (node.go:"}},
-		{"a case in a function the branch calls", "\tcase \"codex\":\n", "\tcase \"codex\", \"pi\":\n", []string{"session.close judges pi: 1", "agentexec.Stopper"}},
+		{"a case in a function the branch calls", "\tcase \"codex\":\n", "\tcase \"codex\", \"pi\":\n", []string{"session.close judges pi: 1", "agentexec.Closer"}},
 		{"a CLI nobody knows yet", "func (n *Node) stop(id string) {}", "func (n *Node) stop(id string) { _ = n.agent(id).Agent == \"newcomer\" }",
 			[]string{"session.interrupt judges newcomer: 1", "agentexec.Interrupter"}},
 		{"a call into a CLI's package from the branch", "\tn.start(\"orca\")\n", "\tn.start(\"orca\")\n\tcodexask.Answer()\n",
@@ -654,7 +654,7 @@ func (n *Node) closeSession(id string) {
 			[]string{"session.start judges cursor: 1", ": handleMethod (node.go:"}},
 		{"a comparison in a step before the start", "\t\tn.settle(id)\n", "\t\t_ = n.agent(id).Agent == \"cursor\"\n",
 			[]string{"any judges cursor: 1", ": prepareSessionStart (node.go:"}},
-		{"a terminal host", "\t\tn.closeSession(id)\n", "\t\tn.closeSession(id)\n\t\t_ = id == \"orca\"\n", []string{"session.close judges orca: 1", "agentexec.Stopper"}},
+		{"a terminal host", "\t\tn.closeSession(id)\n", "\t\tn.closeSession(id)\n\t\t_ = id == \"orca\"\n", []string{"session.close judges orca: 1", "agentexec.Closer"}},
 		{"a branch every method passes", "\tswitch method {\n", "\tif n.agent(id).Agent == \"cursor\" {\n\t\treturn\n\t}\n\tswitch method {\n",
 			[]string{"any judges cursor: 1", "agentexec's interface"}},
 		{"a comparison gone", "return host == \"orca\"", "return host != \"\"", []string{"session.start judges orca: none any more", "delete its line"}},

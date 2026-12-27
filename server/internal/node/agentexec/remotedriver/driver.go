@@ -21,7 +21,7 @@ const (
 	methodSend       = "session.send"
 	methodSendUnseen = proto.MethodSessionSendUnseen
 	methodInterrupt  = "session.interrupt"
-	methodStop       = "session.close"
+	methodClose      = "session.close"
 	methodInvoke     = "driver.invoke"
 	methodUsage      = "driver.usage"
 	methodCheckpoint = "driver.checkpoint"
@@ -72,7 +72,7 @@ var (
 	_ agentexec.Starter      = (*Driver)(nil)
 	_ agentexec.Sender       = (*Driver)(nil)
 	_ agentexec.Interrupter  = (*Driver)(nil)
-	_ agentexec.Stopper      = (*Driver)(nil)
+	_ agentexec.Closer       = (*Driver)(nil)
 	_ agentexec.ModelInvoker = (*Driver)(nil)
 	_ agentexec.Discoverer   = (*Driver)(nil)
 	_ agentexec.UsageReader  = (*Driver)(nil)
@@ -127,11 +127,6 @@ func (d *Driver) Interrupt(ctx context.Context, b agentexec.Binding, req agentex
 		return 0, err
 	}
 	return interruptOutcome(answer), nil
-}
-
-// Stop implements agentexec.Stopper.
-func (d *Driver) Stop(ctx context.Context, b agentexec.Binding) error {
-	return d.call(ctx, CapStop, methodStop, sessionIDWire{SessionID: string(b.SessionID)}, &struct{}{})
 }
 
 // Invoke implements agentexec.ModelInvoker. The node-side ModelRunHost stays

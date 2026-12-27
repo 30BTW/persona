@@ -70,7 +70,7 @@ func (c Capabilities) WithSend(v bool) Capabilities { c.send = v; return c }
 // WithInterrupt toggles the Interrupter capability.
 func (c Capabilities) WithInterrupt(v bool) Capabilities { c.interrupt = v; return c }
 
-// WithStop toggles the Stopper capability.
+// WithStop toggles the Closer capability (the hello key stays "stop").
 func (c Capabilities) WithStop(v bool) Capabilities { c.stop = v; return c }
 
 // WithDiscover toggles the Discoverer capability.

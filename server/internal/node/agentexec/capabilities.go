@@ -70,10 +70,6 @@ type Interrupter interface {
 	Interrupt(context.Context, Binding, InterruptRequest) (InterruptOutcome, error)
 }
 
-type Stopper interface {
-	Stop(context.Context, Binding) error
-}
-
 type Discoverer interface {
 	Discover(context.Context) ([]proto.Session, error)
 }

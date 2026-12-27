@@ -3168,3 +3168,44 @@ func TestGuestRuntimeGuardsRound18Regressions(t *testing.T) {
 		}
 	})
 }
+
+// A startup rollback clears the attested worker even when the plugin's close refuses or fails: unlike a user close,
+// the authorization is revoked whatever the owner answers.
+func TestRollbackCloseClearsAuthEvenWhenCloseFails(t *testing.T) {
+	n, _ := runtimeNode(t)
+	nodeSide, compSide := net.Pipe()
+	t.Cleanup(func() { _ = nodeSide.Close(); _ = compSide.Close() })
+	compPeer := rpc.New("comp", compSide)
+	compPeer.OnRequest = func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+		if method == "session.close" {
+			return nil, &rpc.Error{Code: "busy", Message: "not now"}
+		}
+		return map[string]any{"ok": true}, nil
+	}
+	nodePeer := rpc.New("node", nodeSide)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() { _ = compPeer.Serve(ctx, compSide) }()
+	go func() { _ = nodePeer.Serve(ctx, nodeSide) }()
+
+	h := n.runtimes.add(nodePeer)
+	hello := runtimeHello{Runtime: agyAgent, Agent: agyAgent, Name: "Antigravity"}
+	hello.Caps.Close = true
+	if _, _, err := n.runtimes.registerHello(h, hello, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	const id = "agy-rollback-close-fail"
+	h.mu.Lock()
+	h.attestedPIDs = map[string]attestedWorker{id: {pid: 4242}}
+	h.mu.Unlock()
+
+	if err := n.closeUnattestedRuntimeSession(context.Background(), h, id); err == nil {
+		t.Fatal("want the close error returned")
+	}
+	h.mu.Lock()
+	_, stillBound := h.attestedPIDs[id]
+	h.mu.Unlock()
+	if stillBound {
+		t.Fatal("the rollback must clear the attested worker even when the close fails")
+	}
+}

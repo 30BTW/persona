@@ -244,7 +244,8 @@ func (n *Node) closeCursorACPAssistantSession(ctx context.Context, h *runtimeCon
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return h.peer.Call(cctx, "session.close", map[string]any{"session_id": id}, nil)
+	_, err := h.closer().Close(cctx, agentexec.SessionBinding(id), agentexec.CloseRequest{})
+	return err
 }
 
 func (n *Node) cursorBridgeHost() cursor.AssistantBridgeHost {

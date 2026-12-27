@@ -206,20 +206,6 @@ func HasScopedSession[V any](m map[string]V, sessionID string, keep func(V) bool
 	return false
 }
 
-// RetirementTokenFromClose extracts an optional retirement_token string from a companion session.close response.
-func RetirementTokenFromClose(answer json.RawMessage) string {
-	if len(answer) == 0 || !bytes.Contains(answer, []byte("retirement_token")) {
-		return ""
-	}
-	var res struct {
-		Token string `json:"retirement_token"`
-	}
-	if json.Unmarshal(answer, &res) != nil {
-		return ""
-	}
-	return strings.TrimSpace(res.Token)
-}
-
 // MergeRetireGuardResult formats the session.retire_guarded response map, carrying any companion retirement token.
 func MergeRetireGuardResult(closed bool, token string) map[string]any {
 	out := map[string]any{"closed": closed, "guard_verified": true}
@@ -341,41 +327,6 @@ func CloseCancelMeta(force, idleRetire, allowIdleRetire bool, source, reason str
 		defaultReason = "force_close"
 	}
 	return nodekit.ResolveCancelMeta("session_close", defaultReason, source, reason)
-}
-
-// RuntimeCloseParams constructs the companion session.close RPC payload with optional force, guarded idle-retire, and cancel metadata fields.
-func RuntimeCloseParams(sessionID string, force, idleRetire, allowIdleRetire bool, expectedRev *int64, expectedUpdatedAt, interactionID string, interactionIDs []string, sourceReason ...string) map[string]any {
-	closeParams := map[string]any{"session_id": sessionID}
-	if force {
-		closeParams["force"] = true
-		if expectedRev != nil {
-			closeParams["expected_rev"] = *expectedRev
-		}
-		if interactionID != "" {
-			closeParams["interaction_id"] = interactionID
-		}
-		if len(interactionIDs) > 0 {
-			closeParams["interaction_ids"] = interactionIDs
-		}
-	}
-	if idleRetire && allowIdleRetire {
-		closeParams["idle_retire"] = true
-		if expectedRev != nil {
-			closeParams["expected_rev"] = *expectedRev
-		}
-		if expectedUpdatedAt != "" {
-			closeParams["expected_updated_at"] = expectedUpdatedAt
-		}
-	}
-	var source, reason string
-	if len(sourceReason) > 0 {
-		source = sourceReason[0]
-	}
-	if len(sourceReason) > 1 {
-		reason = sourceReason[1]
-	}
-	nodekit.ApplyCancelMeta(closeParams, source, reason)
-	return closeParams
 }
 
 // RuntimeSendNowParams builds the companion session.queue.send_now RPC payload along with resolved cancel metadata.

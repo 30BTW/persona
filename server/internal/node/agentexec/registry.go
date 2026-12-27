@@ -183,7 +183,7 @@ type Registry struct {
 	Starters       Table[Starter]
 	Senders        Table[Sender]
 	Interrupters   Table[Interrupter]
-	Stoppers       Table[Stopper]
+	Closers        Table[Closer]
 	Discoverers    Table[Discoverer]
 	HistoryReaders Table[HistoryReader]
 	ModelCatalogs  Table[ModelCatalog]

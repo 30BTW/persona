@@ -61,8 +61,8 @@ func interruptOutcome(answer json.RawMessage) agentexec.InterruptOutcome {
 	return agentexec.InterruptCancelling
 }
 
-// sessionIDWire is the flat {session_id} payload for session.close (and the
-// per-session driver.checkpoint SPI).
+// sessionIDWire is the flat {session_id} payload for the per-session driver.checkpoint SPI. session.close has its own
+// closeWire because it carries the close fields.
 type sessionIDWire struct {
 	SessionID string `json:"session_id"`
 }
