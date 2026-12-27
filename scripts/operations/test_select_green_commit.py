@@ -260,6 +260,110 @@ class SelectGreenCommitTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertFalse(out.exists())
 
+    def test_fetch_run_jobs_fails_closed_on_truncated_pagination_and_accepts_exact_page_boundary(self):
+        page1 = [{"name": f"job-{i}", "status": "completed", "conclusion": "success"} for i in range(100)]
+
+        # Truncated with explicit total_count > fetched jobs.
+        with self.assertRaisesRegex(selector.GreenCommitError, "truncated"):
+            selector.fetch_run_jobs(
+                "nwverse/persona",
+                901,
+                max_pages=1,
+                runner=lambda cmd, **kw: json.dumps({"total_count": 101, "jobs": page1}),
+            )
+
+        # Truncated when final page is full and total_count is absent.
+        with self.assertRaisesRegex(selector.GreenCommitError, "truncated"):
+            selector.fetch_run_jobs(
+                "nwverse/persona",
+                902,
+                max_pages=1,
+                runner=lambda cmd, **kw: json.dumps({"jobs": page1}),
+            )
+
+        # Truncated when a short page returns fewer items than total_count.
+        with self.assertRaisesRegex(selector.GreenCommitError, "truncated"):
+            selector.fetch_run_jobs(
+                "nwverse/persona",
+                903,
+                max_pages=2,
+                runner=lambda cmd, **kw: json.dumps({"total_count": 50, "jobs": page1[:10]}),
+            )
+
+        # Exact boundary (100 of 100) succeeds without requesting an extra page.
+        calls = []
+        def exact_runner(cmd, **kw):
+            calls.append(cmd)
+            return json.dumps({"total_count": 100, "jobs": page1})
+
+        got = selector.fetch_run_jobs("nwverse/persona", 904, max_pages=1, runner=exact_runner)
+        self.assertEqual(len(got), 100)
+        self.assertEqual(len(calls), 1)
+
+    def test_fetch_rejects_invalid_workflow_pages_run_id_and_malformed_payloads(self):
+        for bad_workflow in ("", "../other.yml", "ci.yml?branch=evil", "dir/ci.yml", "ci.yml#frag"):
+            with self.subTest(workflow=bad_workflow):
+                with self.assertRaises(selector.GreenCommitError):
+                    selector.fetch_successful_runs("nwverse/persona", workflow=bad_workflow, runner=lambda *a, **kw: "{}")
+
+        with self.assertRaises(selector.GreenCommitError):
+            selector.fetch_successful_runs("nwverse/persona", max_pages=0, runner=lambda *a, **kw: "{}")
+        with self.assertRaises(selector.GreenCommitError):
+            selector.fetch_run_jobs("nwverse/persona", 0, runner=lambda *a, **kw: "{}")
+        with self.assertRaises(selector.GreenCommitError):
+            selector.fetch_run_jobs("nwverse/persona", True, runner=lambda *a, **kw: "{}")
+        with self.assertRaises(selector.GreenCommitError):
+            selector.fetch_run_jobs("nwverse/persona", 500, max_pages=0, runner=lambda *a, **kw: "{}")
+
+        for bad_raw in ("not json", "[]", json.dumps({"workflow_runs": "bad"})):
+            with self.subTest(runs_raw=bad_raw):
+                with self.assertRaises(selector.GreenCommitError):
+                    selector.fetch_successful_runs("nwverse/persona", runner=lambda *a, **kw: bad_raw)
+
+        for bad_raw in ("not json", "[]", json.dumps({"jobs": "bad"}), json.dumps({"jobs": [], "total_count": "5"})):
+            with self.subTest(jobs_raw=bad_raw):
+                with self.assertRaises(selector.GreenCommitError):
+                    selector.fetch_run_jobs("nwverse/persona", 500, runner=lambda *a, **kw: bad_raw)
+
+    def test_select_green_commit_skips_runs_with_missing_or_invalid_id(self):
+        candidates = [SHA_NEW_GREEN, SHA_OLD_GREEN]
+        runs = [
+            {"head_sha": SHA_NEW_GREEN, "head_branch": "main", "status": "completed", "conclusion": "success"},
+            make_run(None, SHA_NEW_GREEN),
+            make_run("abc", SHA_NEW_GREEN),
+            make_run(True, SHA_NEW_GREEN),
+            make_run(0, SHA_NEW_GREEN),
+            make_run(-5, SHA_NEW_GREEN),
+            make_run(701, SHA_OLD_GREEN),
+        ]
+        selected = selector.select_green_commit(
+            candidates,
+            runs,
+            lambda run_id: make_full_green_jobs() if run_id == 701 else [],
+        )
+        self.assertIsNotNone(selected)
+        self.assertEqual(selected["commit"], SHA_OLD_GREEN)
+        self.assertEqual(selected["ci_run_id"], 701)
+
+    def test_cli_out_write_is_atomic_and_cleans_up_temp_file_on_replace_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "green.json"
+            original = json.dumps({"commit": SHA_OLD_GREEN, "ci_run_id": 100}) + "\n"
+            out.write_text(original)
+            with patch.object(selector, "candidate_commits", return_value=[SHA_NEW_GREEN]), \
+                 patch.object(selector, "fetch_successful_runs", return_value=[make_run(600, SHA_NEW_GREEN)]), \
+                 patch.object(selector, "fetch_run_jobs", return_value=make_full_green_jobs()), \
+                 patch.object(selector.os, "replace", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    selector.main([
+                        "--repository", "nwverse/persona",
+                        "--head", SHA_NEW_GREEN,
+                        "--out", str(out),
+                    ])
+            # Existing output remains intact and no sibling temporary file is leaked.
+            self.assertEqual(out.read_text(), original)
+            self.assertEqual([p.name for p in Path(directory).iterdir()], ["green.json"])
+
 
 if __name__ == "__main__":
     unittest.main()
