@@ -154,7 +154,7 @@
   "handoff_needs_permission": "新しいバージョンには追加の権限が必要です：{command} で確認してください",
   "handoff_incompatible": "マーケット版はこのサーバーで置き換えに使えません",
   "handoff_disabled": "オフです。オンにすると切り替わります",
-  "handoff_not_saved": "初期設定のまま変更されていないため、内蔵のままです",
+  "handoff_not_saved": "引き継げるインストール記録がありません。マーケット版を確認するまで内蔵のままです",
   "handoff_module_off": "属するモジュールがオフです",
   "handoff_hub_json": "hub.json で設定されています。変更はそちらで行います",
   "handoff_manual": "マーケット版を自分でインストールしたときだけ切り替わります",

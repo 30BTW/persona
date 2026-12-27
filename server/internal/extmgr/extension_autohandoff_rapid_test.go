@@ -1,8 +1,7 @@
 package extmgr
 
-// Triggered property tests for PR 1's built-in auto-handoff foundation:
-// eligibility (zero silent install), first-handoff version ordering, candidate
-// state precedence and rollback/skip/block transitions. Pure and deterministic:
+// Property tests of the built-in auto-handoff: first-handoff version ordering, candidate state precedence and
+// rollback/skip/block transitions (eligibility is package autohandoff's). Pure and deterministic:
 // no time.Sleep, goroutines, database or wall clock. Oracles are written from
 // the stated invariants, not copied from the implementation.
 
@@ -12,74 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/extension"
 	"pgregory.net/rapid"
 )
-
-func allEligibleFacts() autoHandoffFacts {
-	return autoHandoffFacts{
-		OptedIn: true, PersistedRow: true, Enabled: true, Finalized: true,
-		BootstrapOK: true, NoPendingGrant: true, NotSuperseded: true, ModuleOn: true, NotReadOnly: true,
-	}
-}
-
-// Every one of the nine fail-closed facts is necessary: flipping any single
-// fact to its rejected value must make eligibility false.
-func TestRapidAutoHandoffEligibilityConjunction(t *testing.T) {
-	keys := []string{"optedIn", "persistedRow", "enabled", "finalized", "bootstrapOK",
-		"noPendingGrant", "notSuperseded", "moduleOn", "notReadOnly"}
-	rapid.Check(t, func(rt *rapid.T) {
-		for _, bad := range keys {
-			f := allEligibleFacts()
-			switch bad {
-			case "optedIn":
-				f.OptedIn = false
-			case "persistedRow":
-				f.PersistedRow = false
-			case "enabled":
-				f.Enabled = false
-			case "finalized":
-				f.Finalized = false
-			case "bootstrapOK":
-				f.BootstrapOK = false
-			case "noPendingGrant":
-				f.NoPendingGrant = false
-			case "notSuperseded":
-				f.NotSuperseded = false
-			case "moduleOn":
-				f.ModuleOn = false
-			case "notReadOnly":
-				f.NotReadOnly = false
-			}
-			if AutoHandoffAllowed(f) {
-				rt.Fatalf("negative fact %s was accepted as an automatic candidate", bad)
-			}
-		}
-		if !AutoHandoffAllowed(allEligibleFacts()) {
-			rt.Fatal("the fully finalized, opted-in row must be eligible")
-		}
-	})
-}
-
-// Randomized combinations never admit a row missing any required fact, and a
-// row with all nine facts set is always eligible.
-func TestRapidAutoHandoffEligibilityRandomFacts(t *testing.T) {
-	rapid.Check(t, func(rt *rapid.T) {
-		f := autoHandoffFacts{
-			OptedIn:        rapid.Bool().Draw(rt, "optedIn"),
-			PersistedRow:   rapid.Bool().Draw(rt, "persistedRow"),
-			Enabled:        rapid.Bool().Draw(rt, "enabled"),
-			Finalized:      rapid.Bool().Draw(rt, "finalized"),
-			BootstrapOK:    rapid.Bool().Draw(rt, "bootstrapOK"),
-			NoPendingGrant: rapid.Bool().Draw(rt, "noPendingGrant"),
-			NotSuperseded:  rapid.Bool().Draw(rt, "notSuperseded"),
-			ModuleOn:       rapid.Bool().Draw(rt, "moduleOn"),
-			NotReadOnly:    rapid.Bool().Draw(rt, "notReadOnly"),
-		}
-		want := f.OptedIn && f.PersistedRow && f.Enabled && f.Finalized && f.BootstrapOK &&
-			f.NoPendingGrant && f.NotSuperseded && f.ModuleOn && f.NotReadOnly
-		if got := AutoHandoffAllowed(f); got != want {
-			rt.Fatalf("eligibility = %v, want conjunction %v for %+v", got, want, f)
-		}
-	})
-}
 
 // The first handoff accepts every non-empty market version regardless of
 // ordering; after cutover only a strictly newer SemVer is accepted.

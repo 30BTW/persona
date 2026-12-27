@@ -97,7 +97,7 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// ---- Group 1: zero silent install ----
+// ---- Group 1: what is off, uninstalled or opted out stays ----
 
 func TestAutoHandoffZeroSilentInstall(t *testing.T) {
 	ctx := t.Context()
@@ -109,12 +109,6 @@ func TestAutoHandoffZeroSilentInstall(t *testing.T) {
 		eligible bool
 	}{
 		{name: "opt out", auto: false, persist: true, eligible: false},
-		{name: "fresh memory-only registration has no persisted row", auto: true, persist: false, eligible: false,
-			setup: func(t *testing.T, h *Manager, reg *extension.Registry, store *extensionStore) {
-				store.mu.Lock()
-				delete(store.rows, standardID)
-				store.mu.Unlock()
-			}},
 		{name: "disabled row", auto: true, persist: true,
 			setup: func(t *testing.T, h *Manager, reg *extension.Registry, store *extensionStore) {
 				if err := reg.SetEnabled(ctx, standardID, false, "test"); err != nil {
@@ -170,6 +164,93 @@ func TestAutoHandoffEligiblePersistedRow(t *testing.T) {
 	p := h.extensions.reg.SnapshotExact(standardID)
 	if !h.autoHandoffEligible(p) {
 		t.Fatalf("persisted enabled finalized row should be eligible: %+v", p.Record)
+	}
+}
+
+// ---- Built-ins the owner never changed ----
+
+// The package of a built-in that was never saved continues the installation that was running: what the built-in owned
+// stays with it. It is saved as it stands on the way, and the owner is told once.
+func TestAutoHandoffNeverChanged(t *testing.T) {
+	ctx := t.Context()
+	h, phone, _ := unsavedBuiltinHub(t, true)
+	reg := h.extensions.reg
+	before := reg.SnapshotExact(standardID).Record
+	publishFixtureMarket(t, h, phone, fixtureMarketDir(t, "9.9.9"))
+	h.extensionUpgrades().upgrade(ctx)
+	got := reg.SnapshotExact(standardID).Record
+	if got.Source != extension.SourceInstalled || !got.Enabled || !got.VerifiedLegacyDataOwner() || !got.InstalledAt.Equal(before.InstalledAt) {
+		t.Fatalf("not the same installation: %+v", got)
+	}
+	waitLong(t, "the upgraded note", func() bool {
+		s, err := h.extensionUpgrades().settingsForTest(ctx)
+		return err == nil && s.Last[standardID].Kind == "upgraded"
+	})
+	// Rolling back returns to the compiled built-in, still on, and this version is not tried again.
+	if _, err := h.rollbackExtension(ctx, standardID, "test"); err != nil {
+		t.Fatal(err)
+	}
+	h.extensionUpgrades().upgrade(ctx)
+	if p := reg.SnapshotExact(standardID); p.Record.Source != extension.SourceBuiltin || !p.Record.Enabled {
+		t.Fatalf("after the rollback: %+v", p.Record)
+	}
+}
+
+// Nothing is saved or installed when the package asks for more, or automatic upgrades are off.
+func TestAutoHandoffNeverChangedStillWaits(t *testing.T) {
+	for _, tc := range []struct {
+		name, state string
+		dir         func(*testing.T) string
+		off         bool
+	}{
+		{"more permissions", upgradeNeedsConsent, moreNetworkDir, false},
+		{"automatic upgrades off", upgradeOff, func(t *testing.T) string { return fixtureMarketDir(t, "9.9.9") }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, phone, store := unsavedBuiltinHub(t, true)
+			u := h.extensionUpgrades()
+			if tc.off {
+				if err := u.change(t.Context(), func(s *extensionUpgradeSettings) { s.Off = []string{standardID} }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			publishFixtureMarket(t, h, phone, tc.dir(t))
+			u.upgrade(t.Context())
+			if _, list := handoffShown(t, h, phone, standardID); list != tc.state {
+				t.Fatalf("handoff = %q, want %q", list, tc.state)
+			}
+			requireNoRow(t, store)
+		})
+	}
+}
+
+// The owner switches it off while the package is on its way: it stays off and built in. A package the hub refuses
+// leaves the built-in on, saved as it stood.
+func TestAutoHandoffNeverChangedFailsClosed(t *testing.T) {
+	for _, off := range []bool{true, false} {
+		h, phone, _ := unsavedBuiltinHub(t, true)
+		reg, u := h.extensions.reg, h.extensionUpgrades()
+		publishFixtureMarket(t, h, phone, fixtureMarketDir(t, "9.9.9"))
+		p := reg.SnapshotExact(standardID)
+		up, rec, e, ok := u.candidate(p)
+		if !ok || up.State != upgradeAvailable {
+			t.Fatalf("candidate = %+v, %v", up, ok)
+		}
+		if off {
+			if err := reg.SetEnabled(t.Context(), standardID, false, "owner"); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			reg.PlanGuard = func(context.Context, []*extension.Preview) (func(), error) { return nil, extension.ErrSettingsMoved }
+		}
+		u.install(t.Context(), p, rec, e, up)
+		got := reg.SnapshotExact(standardID).Record
+		if got.Source != extension.SourceBuiltin || got.Enabled == off || got.MemoryOnlyBuiltin() {
+			t.Fatalf("owner switched it off %v: %+v", off, got)
+		}
+		if s, err := u.settingsForTest(t.Context()); err != nil || s.Last[standardID].Kind != upgradeFailed {
+			t.Fatalf("the reason was not kept: %+v, %v", s.Last, err)
+		}
 	}
 }
 

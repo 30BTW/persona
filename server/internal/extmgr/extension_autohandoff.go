@@ -5,13 +5,13 @@ import (
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/autohandoff"
 )
 
 // builtinAutoHandoffMarket is the market the unattended built-in handoff
 // resolves through. A SourceBuiltin row has no market origin, so it is treated
 // as a candidate only against the host's official market, and only when the
-// extension explicitly opted in and its persisted row is a real, finalized
-// installation.
+// extension explicitly opted in and nothing else holds it (builtinHandoffHold).
 func (h *Manager) builtinAutoHandoffMarket() (string, bool) {
 	for _, v := range h.marketViews() {
 		if extension.IsOfficialMarket(v.Spec) {
@@ -21,24 +21,26 @@ func (h *Manager) builtinAutoHandoffMarket() (string, bool) {
 	return "", false
 }
 
-// autoHandoffEligible reports whether p is a persisted SourceBuiltin installation
-// the hub may hand off to the official market without an owner confirmation.
+// autoHandoffEligible reports whether p is a built-in the hub may hand off to
+// the official market without an owner confirmation.
 func (h *Manager) autoHandoffEligible(p *extension.Extension) bool {
 	return p != nil && p.Record.Source == extension.SourceBuiltin && h.builtinHandoffHold(p) == ""
 }
 
 // builtinHandoffHold is why the hub does not hand built-in p off to the
-// official market by itself, "" when it may. Every condition is fail-closed: a
-// fresh or disabled hub, a shell, a bootstrap failure, a pending grant, a module
-// switch or a proxy row never becomes an automatic candidate.
+// official market by itself, "" when it may. Every condition is fail-closed: one
+// that is off or was uninstalled, a bootstrap failure, a pending grant, a module
+// switch or a proxy row never becomes an automatic candidate. One in use that
+// the owner never changed does, on a new hub as on an old one: its package asks
+// for nothing more, and it is saved as it stands first (saveUnchangedBuiltin).
 func (h *Manager) builtinHandoffHold(p *extension.Extension) string {
 	r, reg := p.Record, h.extensions.reg
 	if h.extensions.voice != nil && h.extensions.isVoice(p) {
-		return handoffHubJSON // its id, switch and upstreams are the file's
+		return autohandoff.HubJSON // its id, switch and upstreams are the file's
 	}
-	hold := autoHandoffHold(autoHandoffFacts{
+	hold := autohandoff.Hold(autohandoff.Facts{
 		OptedIn:        reg.AutoBuiltinHandoffOptedIn(r.ID),
-		PersistedRow:   !r.MemoryOnlyBuiltin(), // the first owner edit creates the row
+		Saved:          !r.MemoryOnlyBuiltin(), // the first owner edit creates the row
 		Enabled:        r.Enabled,
 		Finalized:      !r.InstalledAt.IsZero() && !r.UpdatedAt.IsZero(), // an uninstalled shell keeps UpdatedAt zero
 		BootstrapOK:    !p.ReadOnly(),
@@ -47,20 +49,42 @@ func (h *Manager) builtinHandoffHold(p *extension.Extension) string {
 		ModuleOn:       !reg.ModuleHeld(r.ID),
 		NotReadOnly:    !p.ReadOnly(),
 	})
-	if hold == handoffManual && !reg.CanHandoffBuiltin(r.ID) {
-		return handoffBuiltinOnly
+	if hold == autohandoff.Manual && !reg.CanHandoffBuiltin(r.ID) {
+		return autohandoff.BuiltinOnly
 	}
 	if hold != "" {
 		return hold
 	}
-	// The live registry state must match a persisted SourceBuiltin row of the
-	// same installation. A row another actor replaced is not an automatic
-	// candidate.
+	// The live registry state must match the store: a persisted SourceBuiltin
+	// row of the same installation, or none for one that was never saved. A row
+	// another actor replaced is not an automatic candidate.
 	stored := reg.PersistedBuiltinRow(context.Background(), r.ID)
+	if r.MemoryOnlyBuiltin() {
+		retained, err := reg.SlotRetained(context.Background(), r.StorageKey())
+		return autohandoff.HoldUnsaved(stored != nil || err != nil, retained)
+	}
 	if stored == nil || !stored.Enabled || stored.UpdatedAt.IsZero() || !stored.InstalledAt.Equal(r.InstalledAt) {
-		return handoffBlocked
+		return autohandoff.Blocked
 	}
 	return ""
+}
+
+// saveUnchangedBuiltin saves p, a built-in the owner never changed, as it stands just before its package takes its
+// place, and returns it with its row; any other p comes back as it is. Without a row the package would start as a new
+// installation (saveConfirmedBuiltin). It is refused when p changed since: a switch turned off meanwhile stays off.
+func (h *Manager) saveUnchangedBuiltin(ctx context.Context, p *extension.Extension) (*extension.Extension, error) {
+	if !p.Record.MemoryOnlyBuiltin() {
+		return p, nil
+	}
+	reg := h.extensions.reg
+	if err := reg.SetBuiltinEnabled(ctx, p.Record, p.Record.Enabled, extensionUpgradeActor); err != nil {
+		return p, err
+	}
+	saved := reg.SnapshotExact(p.Record.ID)
+	if saved == nil || !saved.Record.Enabled || saved.Record.Source != extension.SourceBuiltin {
+		return p, extension.ErrSettingsMoved
+	}
+	return saved, nil
 }
 
 // marketHandoff is where built-in p stands on its way to the official market
@@ -81,7 +105,7 @@ func (h *Manager) marketHandoff(p *extension.Extension, up ExtensionUpgrade, fou
 			return upgradeIncompatible // listed, but that package cannot take the built-in's place
 		}
 	}
-	return handoffNotOffered
+	return autohandoff.NotOffered
 }
 
 // upgradeMarketFor returns the market an installed extension upgrades from and

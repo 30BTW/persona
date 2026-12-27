@@ -126,11 +126,7 @@ func (r *Registry) withRetainedFiles(id string, generation time.Time, installing
 // reinstall keeps PrepareExtensionReinstall's adopt semantics; the unattended
 // path only continues the live installation.
 func (r *Registry) checkRetainedSlotCollision(ctx context.Context, row *Record) error {
-	inspector, ok := r.store.(RetainedSlotInspector)
-	if !ok {
-		return nil // a store without a retention table has no retained slot to collide with
-	}
-	exists, err := inspector.RetainedSlotExists(ctx, row.StorageKey())
+	exists, err := r.SlotRetained(ctx, row.StorageKey())
 	if err != nil {
 		return err
 	}
@@ -138,6 +134,15 @@ func (r *Registry) checkRetainedSlotCollision(ctx context.Context, row *Record) 
 		return ErrIdentity
 	}
 	return nil
+}
+
+// SlotRetained reports whether an uninstalled generation left retained settings in storage slot key.
+func (r *Registry) SlotRetained(ctx context.Context, key string) (bool, error) {
+	inspector, ok := r.store.(RetainedSlotInspector)
+	if !ok {
+		return false, nil // a store without a retention table has no retained slot to collide with
+	}
+	return inspector.RetainedSlotExists(ctx, key)
 }
 
 func (r *Registry) prepareReinstall(ctx context.Context, row *Record) error {

@@ -107,7 +107,7 @@ type ExtensionView struct {
 	Upgrade           *ExtensionUpgrade     `json:"upgrade,omitempty"`
 	UpgradeNote       *ExtensionUpgradeNote `json:"upgrade_note,omitempty"`
 	// MarketHandoff, on a built-in, is where it stands on its way to the official market: the state of its newer version
-	// (Upgrade.State), or why there is none (handoffDisabled and the other reasons in extension_autohandoff_rules.go).
+	// (Upgrade.State), or why there is none (package autohandoff).
 	MarketHandoff string `json:"market_handoff,omitempty"`
 	// Nodes: its program on each computer it is switched on for (extension_nodes.go), for a plugin with one.
 	Nodes []ExtensionNodeView `json:"nodes,omitempty"`

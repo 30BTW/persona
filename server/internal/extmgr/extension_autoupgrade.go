@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/autohandoff"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -41,13 +42,13 @@ const (
 
 // States of a newer version (ExtensionUpgrade.State).
 const (
-	upgradeAvailable    = "available"        // it goes in at the next look
-	upgradeWaitingIdle  = "waiting_idle"     // the plugin (or the assistant) is busy
-	upgradeNeedsConsent = "needs_permission" // it asks for more: the user confirms it in the app
-	upgradeOff          = "off"              // auto-upgrade is off for it (or for all), or paused while it is switched off
-	upgradeSkipped      = "skipped"          // this version rolled back: not tried again
-	upgradeFailed       = "failed"           // installing it failed: tried again after the market's next read
-	upgradeIncompatible = "incompatible"     // no package for this hub, or a newer hub needed
+	upgradeAvailable    = "available"                 // it goes in at the next look
+	upgradeWaitingIdle  = "waiting_idle"              // the plugin (or the assistant) is busy
+	upgradeNeedsConsent = autohandoff.NeedsPermission // it asks for more: the user confirms it in the app
+	upgradeOff          = "off"                       // auto-upgrade is off for it (or for all), or paused while it is switched off
+	upgradeSkipped      = "skipped"                   // this version rolled back: not tried again
+	upgradeFailed       = "failed"                    // installing it failed: tried again after the market's next read
+	upgradeIncompatible = "incompatible"              // no package for this hub, or a newer hub needed
 )
 
 // skippedByUser is extensionUpgradeSettings.SkippedBy (and ExtensionUpgrade.SkippedBy) for a version the user rolled back
@@ -657,7 +658,10 @@ func (u *extensionUpgrades) install(ctx context.Context, p *extension.Extension,
 	if err == nil { // its data is kept first (extension_upgrade_backup.go)
 		h.extensions.packageMu.Lock()
 		defer h.extensions.packageMu.Unlock()
-		if swap, err = h.extensions.backupBeforeUpgrade(ctx, p, pv.Manifest, up.To); err != nil {
+		if p, err = h.saveUnchangedBuiltin(ctx, p); err == nil {
+			swap, err = h.extensions.backupBeforeUpgrade(ctx, p, pv.Manifest, up.To)
+		}
+		if err != nil {
 			reg.Discard(pv.ID)
 		} else {
 			backedUp = true
@@ -920,7 +924,7 @@ func (u *extensionUpgrades) view(ctx context.Context) (upgradesView, error) {
 		}
 	}
 	for _, id := range u.h.extensions.reg.HeldBuiltins() {
-		v.MarketHandoffs[id] = handoffModuleOff
+		v.MarketHandoffs[id] = autohandoff.ModuleOff
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()

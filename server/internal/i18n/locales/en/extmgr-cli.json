@@ -154,7 +154,7 @@
   "handoff_needs_permission": "its new version asks for more permissions: review them with {command}",
   "handoff_incompatible": "the marketplace version can’t replace it on this server",
   "handoff_disabled": "switched off; moves after you switch it on",
-  "handoff_not_saved": "running with its defaults, never changed; stays built in",
+  "handoff_not_saved": "no saved installation to continue; stays built in until you confirm its package",
   "handoff_module_off": "its module is switched off",
   "handoff_hub_json": "set in hub.json; change it there",
   "handoff_manual": "moves only when you install the marketplace version yourself",

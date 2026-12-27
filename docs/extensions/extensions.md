@@ -3398,8 +3398,8 @@ For extensions installed from an extension marketplace (source `market:<marketpl
 
 ### Built-ins moving to the marketplace
 
-A built-in that opted in (`StandardExtension.AutoHandoff`) is replaced by its official marketplace package without asking when it has a saved installation, is on, and the package asks for no more than the owner approved.
-Nothing is installed silently and no permission is added: anything else leaves the built-in as it is. `ExtensionView.market_handoff` says where each built-in stands (#38391). It is omitted for an extension that is not built in, so also once the package took over.
+A built-in that opted in (`StandardExtension.AutoHandoff`) is replaced by its official marketplace package without asking when it is on and the package asks for no more than the built-in was granted. That includes one the owner never changed, on a new hub as on an old one (#44896): it runs already, and its package continues it.
+No function that is off is switched on, none that was uninstalled comes back, and no permission is added: anything else leaves the built-in as it is. `ExtensionView.market_handoff` says where each built-in stands (#38391). It is omitted for an extension that is not built in, so also once the package took over.
 
 With a marketplace version on offer it is that version's `upgrade.state`, except that a built-in whose own permission waits always says `needs_permission`. Without one it is one of:
 
@@ -3407,7 +3407,7 @@ With a marketplace version on offer it is that version's `upgrade.state`, except
 | --- | --- |
 | `needs_permission` | A newer build of the built-in itself asks for more than the owner approved, even under the same version. It keeps running on the older approval; `pending_permissions` lists what it asks for. `personad extension upgrade <id> --approve-builtin` on the server approves it, and the move follows by itself unless the package asks for still more. Confirming the package itself (`upgrade`, or the list below) settles it too |
 | `disabled` | It is switched off, whether or not it was ever saved. It moves after it is switched on |
-| `not_saved` | It is on and runs as compiled in, or was uninstalled: there is no saved installation to continue. The owner's first change saves one, or they confirm its package in the list below |
+| `not_saved` | It is on, but there is no installation to continue without asking: it has no saved row and an earlier uninstall left settings in its place, or it has no install time of its own. The owner's first change saves one, or they confirm its package in the list below. One that was simply never changed does not wait here |
 | `module_off` | The module it belongs to is switched off. No list shows the extension, so only `GET …/-/upgrades` reports it |
 | `hub_json` | The voice extension taken over from an entry written in `hub.json`: its settings are changed there only |
 | `manual` | It moves only when the owner installs the official package |
@@ -3416,7 +3416,7 @@ With a marketplace version on offer it is that version's `upgrade.state`, except
 | `incompatible` | The marketplace lists a package that cannot take this built-in's place |
 | `blocked` | Its saved installation cannot be verified: an identity conflict, a failed migration, or a row that changed |
 
-A client shows an unknown value as "built in". Code: `server/internal/extmgr/extension_autohandoff_rules.go` (`autoHandoffHold`, the same rule that decides the move).
+A client shows an unknown value as "built in". Code: `server/internal/extmgr/autohandoff` (`Hold`, the same rule that decides the move).
 
 **The owner is told once.** While the official marketplace lists the package of a built-in that waits for its own permission, the owner gets the notice of a version that asks for more ("More permissions" above): once per package version, not again after a restart, and never while the built-in or its auto-upgrade is off.
 The version is offered as `upgrade` with `needs_permission`, so the extension's page has its confirmation. A package that cannot take over before the built-in's permission is approved (GitHub, Mail and Recording check the saved grant) is not offered; the notice still goes out, and the list below names the command to run.
@@ -3426,7 +3426,7 @@ The version is offered as `upgrade` with `needs_permission`, so the extension's 
 - Each line has `id`, `name`, `reason` and `ready`. A ready one also has `market`, `version`, `permissions`, `added_permissions` and `permissions_digest`. One that is not ready has `detail`: the marketplace cannot be read (try again later), does not list it, has a package that cannot take its place, or has one whose installation involves other extensions, which the owner installs from its marketplace page. It keeps running either way.
 - Reading the list downloads, installs, grants and saves nothing. A switched-off built-in is never in it.
 - Confirming uses the marketplace's own `POST …/-/catalog/preview` and `POST …/{id}/-/upgrade`, one line after another. The client installs a preview only when it takes over the built-in, has the digest that was listed and brings no other extension. One that fails leaves its feature as it was and does not stop the others.
-- A built-in that was never saved is saved as it stands when a valid confirmation arrives, just before its package goes in (`saveConfirmedBuiltin`; the marketplace page's own upgrade too). The package then continues that installation. Without a row it would start as a new one, and Mail would no longer see the accounts added before.
+- A built-in that was never saved is saved as it stands just before its package goes in, when a valid confirmation arrives (`saveConfirmedBuiltin`; the marketplace page's own upgrade too) or when the hub moves it by itself (`saveUnchangedBuiltin`, after the package was downloaded and checked). The hub's own save is refused when the built-in changed meanwhile, so one switched off on the way stays off. The package then continues that installation. Without a row it would start as a new one, and Mail would no longer see the accounts added before. If the move fails, the built-in keeps running and only that row stays.
 
 **What an update would pause.** A release names the standard built-ins it carries (`builtin_extensions`, [hub-update.md](../operations/hub-update.md#4-version-manifest)). With `?carried=<ids, comma-separated>` the same route adds `pauses`: the built-ins in use that are not among them. The web lists them in the update's confirmation. It is a reminder: when the list cannot be read the update starts as before, and automatic updates do not wait for it. Code: `server/internal/extmgr/extension_handoff_review.go`.
 

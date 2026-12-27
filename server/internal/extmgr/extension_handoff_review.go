@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/autohandoff"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -14,7 +15,7 @@ import (
 type handoffReviewLine struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// Reason is the ExtensionView.MarketHandoff it waits with: not_saved or needs_permission.
+	// Reason is the ExtensionView.MarketHandoff it waits with: not_saved (nothing to continue unasked) or needs_permission.
 	Reason string `json:"reason"`
 	// Ready: its package can be confirmed now. Otherwise Detail says why not, and the built-in keeps running.
 	Ready  bool   `json:"ready"`
@@ -36,7 +37,7 @@ type pausedBuiltin struct {
 // handoffReview is p's line of the owner's list. It is false when p is switched off, or when its confirmation would
 // not settle handoff (its market_handoff).
 func (h *Manager) handoffReview(ctx context.Context, l i18n.Lang, p *extension.Extension, handoff string) (handoffReviewLine, bool) {
-	if !p.Record.Enabled || handoff != handoffNotSaved && handoff != upgradeNeedsConsent {
+	if !p.Record.Enabled || handoff != autohandoff.NotSaved && handoff != upgradeNeedsConsent {
 		return handoffReviewLine{}, false
 	}
 	line := handoffReviewLine{ID: p.Record.ID, Name: p.L10n.Name(l, p.Full.Name), Reason: handoff}

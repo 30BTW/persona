@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/clitext"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/autohandoff"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/managerconf"
@@ -1120,10 +1121,10 @@ func printUpgrades(l i18n.Lang, w io.Writer, v upgradesView) {
 // printHandoffs lists the built-in extensions with no newer version above and why each stays built in.
 func printHandoffs(l i18n.Lang, w io.Writer, v upgradesView) {
 	why := map[string]string{upgradeNeedsConsent: "extmgr-cli.handoff_needs_permission", upgradeIncompatible: "extmgr-cli.handoff_incompatible",
-		handoffDisabled: "extmgr-cli.handoff_disabled", handoffNotSaved: "extmgr-cli.handoff_not_saved",
-		handoffModuleOff: "extmgr-cli.handoff_module_off", handoffHubJSON: "extmgr-cli.handoff_hub_json",
-		handoffManual: "extmgr-cli.handoff_manual", handoffBuiltinOnly: "extmgr-cli.handoff_builtin_only",
-		handoffNotOffered: "extmgr-cli.handoff_not_offered", handoffBlocked: "extmgr-cli.handoff_blocked"}
+		autohandoff.Disabled: "extmgr-cli.handoff_disabled", autohandoff.NotSaved: "extmgr-cli.handoff_not_saved",
+		autohandoff.ModuleOff: "extmgr-cli.handoff_module_off", autohandoff.HubJSON: "extmgr-cli.handoff_hub_json",
+		autohandoff.Manual: "extmgr-cli.handoff_manual", autohandoff.BuiltinOnly: "extmgr-cli.handoff_builtin_only",
+		autohandoff.NotOffered: "extmgr-cli.handoff_not_offered", autohandoff.Blocked: "extmgr-cli.handoff_blocked"}
 	titled := false
 	for _, id := range slices.Sorted(maps.Keys(v.MarketHandoffs)) {
 		key := why[v.MarketHandoffs[id]]

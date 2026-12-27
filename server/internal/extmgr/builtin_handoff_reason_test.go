@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/autohandoff"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
@@ -55,7 +56,7 @@ func TestMarketHandoffStates(t *testing.T) {
 	})
 	t.Run("saved, on and granted, but the market has no such package", func(t *testing.T) {
 		h, phone, _, _ := autoHandoffHub(t, true)
-		if page, list := handoffShown(t, h, phone, standardID); page != handoffNotOffered || list != handoffNotOffered {
+		if page, list := handoffShown(t, h, phone, standardID); page != autohandoff.NotOffered || list != autohandoff.NotOffered {
 			t.Fatalf("handoff = %q, %q", page, list)
 		}
 	})
@@ -76,25 +77,26 @@ func TestMarketHandoffStates(t *testing.T) {
 			t.Fatal(err)
 		}
 		publishFixtureMarket(t, h, phone, fixtureMarketDir(t, "9.9.9"))
-		if page, list := handoffShown(t, h, phone, standardID); page != handoffDisabled || list != handoffDisabled {
+		if page, list := handoffShown(t, h, phone, standardID); page != autohandoff.Disabled || list != autohandoff.Disabled {
 			t.Fatalf("handoff = %q, %q", page, list)
 		}
 	})
-	t.Run("on by default and never saved", func(t *testing.T) {
-		h, phone, reg, store := autoHandoffHub(t, true, false)
+	t.Run("on by default and never saved: goes in by itself", func(t *testing.T) {
+		h, phone, store := unsavedBuiltinHub(t, true)
 		publishFixtureMarket(t, h, phone, fixtureMarketDir(t, "9.9.9"))
-		if p := reg.SnapshotExact(standardID); !p.Record.Enabled || !p.Record.MemoryOnlyBuiltin() {
-			t.Fatalf("not a running, never saved built-in: %+v", p.Record)
-		}
-		h.extensionUpgrades().upgrade(t.Context())
-		if page, list := handoffShown(t, h, phone, standardID); page != handoffNotSaved || list != handoffNotSaved {
+		if page, list := handoffShown(t, h, phone, standardID); page != upgradeAvailable || list != upgradeAvailable {
 			t.Fatalf("handoff = %q, %q", page, list)
 		}
-		store.mu.Lock()
-		defer store.mu.Unlock()
-		if row, saved := store.rows[standardID]; saved {
-			t.Fatalf("a look installed it: %+v", row)
+		requireNoRow(t, store) // saved only when the package goes in
+	})
+	t.Run("never saved, with settings an uninstall left", func(t *testing.T) {
+		h, phone, store := unsavedBuiltinHub(t, true, true)
+		publishFixtureMarket(t, h, phone, fixtureMarketDir(t, "9.9.9"))
+		h.extensionUpgrades().upgrade(t.Context())
+		if page, list := handoffShown(t, h, phone, standardID); page != autohandoff.NotSaved || list != autohandoff.NotSaved {
+			t.Fatalf("handoff = %q, %q", page, list)
 		}
+		requireNoRow(t, store)
 	})
 	t.Run("off by default and never saved", func(t *testing.T) {
 		h, phone, store := unsavedBuiltinHub(t, false)
@@ -102,7 +104,7 @@ func TestMarketHandoffStates(t *testing.T) {
 		if p := h.extensions.reg.SnapshotExact(standardID); p.Record.Enabled || !p.Record.MemoryOnlyBuiltin() {
 			t.Fatalf("not a switched-off, never saved built-in: %+v", p.Record)
 		}
-		if page, list := handoffShown(t, h, phone, standardID); page != handoffDisabled || list != handoffDisabled {
+		if page, list := handoffShown(t, h, phone, standardID); page != autohandoff.Disabled || list != autohandoff.Disabled {
 			t.Fatalf("handoff = %q, %q", page, list)
 		}
 		if review := reviewShown(t, h, phone, ""); len(review.HandoffReview) != 0 {
@@ -119,35 +121,35 @@ func TestMarketHandoffStates(t *testing.T) {
 		h.SyncModules(moduleswitch.Off(id))
 		h.store = &marketTestStore{extensionStore: newExtensionStore()}
 		startTestExtensions(t, h)
-		if page, list := handoffShown(t, h, deviceToken("dev_phone", roleFull), id); page != "" || list != handoffModuleOff {
+		if page, list := handoffShown(t, h, deviceToken("dev_phone", roleFull), id); page != "" || list != autohandoff.ModuleOff {
 			t.Fatalf("handoff = %q, %q", page, list)
 		}
 	})
 	t.Run("module switched off while running", func(t *testing.T) {
 		h, phone, reg, _ := autoHandoffHub(t, true)
 		reg.HoldModule(standardID, true)
-		if _, list := handoffShown(t, h, phone, standardID); list != handoffModuleOff {
+		if _, list := handoffShown(t, h, phone, standardID); list != autohandoff.ModuleOff {
 			t.Fatalf("handoff = %q", list)
 		}
 		reg.HoldModule(standardID, false)
-		if page, list := handoffShown(t, h, phone, standardID); page != handoffNotOffered || list != handoffNotOffered {
+		if page, list := handoffShown(t, h, phone, standardID); page != autohandoff.NotOffered || list != autohandoff.NotOffered {
 			t.Fatalf("switched on again: %q, %q", page, list)
 		}
 	})
 	t.Run("voice written in hub.json", func(t *testing.T) {
 		h := voiceHub(t, newExtensionStore(), voiceEntry("talk"))
 		phone := deviceToken("dev_phone", roleFull)
-		if page, list := handoffShown(t, h, phone, "talk"); page != handoffHubJSON || list != handoffHubJSON {
+		if page, list := handoffShown(t, h, phone, "talk"); page != autohandoff.HubJSON || list != autohandoff.HubJSON {
 			t.Fatalf("handoff = %q, %q", page, list)
 		}
 	})
 	t.Run("voice from its form, and a built-in with no package", func(t *testing.T) {
 		h := voiceHub(t, newExtensionStore())
 		phone := deviceToken("dev_phone", roleFull)
-		if page, list := handoffShown(t, h, phone, voiceExtensionID); page != handoffManual || list != handoffManual {
+		if page, list := handoffShown(t, h, phone, voiceExtensionID); page != autohandoff.Manual || list != autohandoff.Manual {
 			t.Fatalf("voice = %q, %q", page, list)
 		}
-		if page, list := handoffShown(t, h, phone, "cua"); page != handoffBuiltinOnly || list != handoffBuiltinOnly {
+		if page, list := handoffShown(t, h, phone, "cua"); page != autohandoff.BuiltinOnly || list != autohandoff.BuiltinOnly {
 			t.Fatalf("cua = %q, %q", page, list)
 		}
 	})
@@ -237,8 +239,8 @@ func TestMarketHandoffWaitsForAPermissionTheBuiltinGained(t *testing.T) {
 // The command names every reason in words, once: a built-in with a newer version is in the list above already.
 func TestPrintHandoffs(t *testing.T) {
 	handoffs := map[string]string{"github": upgradeNeedsConsent}
-	for _, reason := range []string{upgradeNeedsConsent, upgradeIncompatible, handoffDisabled, handoffNotSaved, handoffModuleOff,
-		handoffHubJSON, handoffManual, handoffBuiltinOnly, handoffNotOffered, handoffBlocked} {
+	for _, reason := range []string{upgradeNeedsConsent, upgradeIncompatible, autohandoff.Disabled, autohandoff.NotSaved, autohandoff.ModuleOff,
+		autohandoff.HubJSON, autohandoff.Manual, autohandoff.BuiltinOnly, autohandoff.NotOffered, autohandoff.Blocked} {
 		handoffs["x-"+strings.ReplaceAll(reason, "_", "-")] = reason
 	}
 	for _, l := range i18n.Langs {

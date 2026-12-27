@@ -2,6 +2,7 @@ package extmgr
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -11,13 +12,25 @@ import (
 
 	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/autohandoff"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-// unsavedBuiltinHub is autoHandoffHub with the fixture never saved, on or off by default.
-func unsavedBuiltinHub(t *testing.T, on bool) (*Manager, string, *extensionStore) {
+// retainedSlotStore is a store where an uninstalled installation of the fixture left its settings.
+type retainedSlotStore struct{ *standardStore }
+
+func (retainedSlotStore) RetainedSlotExists(_ context.Context, key string) (bool, error) {
+	return key == standardID, nil
+}
+
+// unsavedBuiltinHub is autoHandoffHub with the fixture never saved, on or off by default. With retained an uninstalled
+// installation left its settings, so only the owner moves it.
+func unsavedBuiltinHub(t *testing.T, on bool, retained ...bool) (*Manager, string, *extensionStore) {
 	t.Helper()
 	h, phone, _, store := autoHandoffHub(t, true, false)
+	if len(retained) > 0 && retained[0] {
+		h.store = retainedSlotStore{h.store.(*standardStore)}
+	}
 	desc := standardFixture()
 	desc.AutoHandoff, desc.EnabledByDefault = true, on
 	restartWithBuiltin(t, h, standardID, desc)
@@ -97,10 +110,10 @@ func confirmReview(t *testing.T, h *Manager, phone string, line handoffReviewLin
 	return code, out
 }
 
-// A feature that is on by default and was never saved waits in the list with what its package may do. Reading the
-// list, and the hub's own look for upgrades, install and save nothing; the owner's confirmation does.
-func TestHandoffReviewNeverSaved(t *testing.T) {
-	h, phone, store := unsavedBuiltinHub(t, true)
+// A feature that is on, has no row and left settings when it was uninstalled waits in the list with what its package
+// may do. Reading the list, and the hub's own look for upgrades, install and save nothing; the owner's confirmation does.
+func TestHandoffReviewNotSaved(t *testing.T) {
+	h, phone, store := unsavedBuiltinHub(t, true, true)
 	publishFixtureMarket(t, h, phone, fixtureMarketDir(t, "9.9.9"))
 	h.extensionUpgrades().upgrade(t.Context())
 	v := reviewShown(t, h, phone, "")
@@ -108,7 +121,7 @@ func TestHandoffReviewNeverSaved(t *testing.T) {
 		t.Fatalf("review = %+v, pauses = %+v", v.HandoffReview, v.Pauses)
 	}
 	line, before := v.HandoffReview[0], h.extensions.reg.SnapshotExact(standardID).Record
-	if line.ID != standardID || line.Reason != handoffNotSaved || !line.Ready || line.Detail != "" || line.Version != "9.9.9" ||
+	if line.ID != standardID || line.Reason != autohandoff.NotSaved || !line.Ready || line.Detail != "" || line.Version != "9.9.9" ||
 		line.Market == "" || line.Digest == "" || len(line.Permissions) == 0 || len(line.AddedPermissions) != 0 {
 		t.Fatalf("line = %+v", line)
 	}
@@ -299,13 +312,16 @@ func TestHandoffReviewBringsOthers(t *testing.T) {
 		if op, _ := out["operation_id"].(string); op != "" {
 			waitOp(t, h, op, opSucceeded, opFailed)
 		}
-		check(t, h, phone, mid, true)
+		// Nothing else comes with it now, so it needs no confirmation.
+		if page, list := handoffShown(t, h, phone, standardID); page != upgradeAvailable || list != upgradeAvailable {
+			t.Fatalf("handoff = %q, %q", page, list)
+		}
 	})
 }
 
 // Without a marketplace the list says to try again later; the feature is left as it is.
 func TestHandoffReviewMarketUnavailable(t *testing.T) {
-	h, phone, store := unsavedBuiltinHub(t, true)
+	h, phone, store := unsavedBuiltinHub(t, true, true)
 	v := reviewShown(t, h, phone, "")
 	if len(v.HandoffReview) != 1 || v.HandoffReview[0].Ready ||
 		v.HandoffReview[0].Detail != i18n.T(i18n.ZhHans, "hub-extension_autoupgrade.review_market_unavailable") {

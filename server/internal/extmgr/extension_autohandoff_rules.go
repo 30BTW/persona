@@ -2,64 +2,6 @@ package extmgr
 
 import "github.com/nwverse/persona/server/internal/extension"
 
-// autoHandoffFacts are the fail-closed eligibility facts for one built-in
-// slot. They are the pure projection of Manager.autoHandoffEligible so the
-// transition rules can be property-tested without a database or processes.
-type autoHandoffFacts struct {
-	OptedIn        bool // the extension's StandardExtension.AutoHandoff
-	PersistedRow   bool // a real SourceBuiltin row exists in the store
-	Enabled        bool // the live row is enabled
-	Finalized      bool // InstalledAt and UpdatedAt are both set (not an uninstalled shell)
-	BootstrapOK    bool // no bootstrap failure
-	NoPendingGrant bool // no PendingBuiltin awaiting approval
-	NotSuperseded  bool // no SupersedesPackage proxy row
-	ModuleOn       bool // the module switch allows the module
-	NotReadOnly    bool // no identity/bootstrap read-only problem
-}
-
-// Reasons why a built-in is not on its way to the official market
-// (ExtensionView.MarketHandoff). With the states of a newer version
-// (upgradeAvailable and the rest) they are the field's closed set.
-const (
-	handoffDisabled    = autoUpgradePausedDisabled // switched off: it waits until it is on again
-	handoffNotSaved    = "not_saved"               // runs as compiled in: the owner never changed it, so there is no installation to continue
-	handoffModuleOff   = "module_off"              // the module it belongs to is switched off
-	handoffHubJSON     = "hub_json"                // written in hub.json by hand: changed there only
-	handoffManual      = "manual"                  // its official package goes in only when the owner installs it
-	handoffBuiltinOnly = "builtin_only"            // no market package may take its place
-	handoffNotOffered  = "not_offered"             // the official market is not registered, not read yet, or does not list it
-	handoffBlocked     = "blocked"                 // its saved installation cannot be verified (identity conflict, failed migration, changed row)
-)
-
-// autoHandoffHold is the single eligibility rule: why the slot is not handed
-// off by itself, "" when it may be. Every negative fact holds it: zero silent
-// installs is a hard invariant. A pending grant is upgradeNeedsConsent, the same
-// answer as for a market package that asks for more.
-func autoHandoffHold(f autoHandoffFacts) string {
-	switch {
-	case !f.OptedIn:
-		return handoffManual
-	case !f.ModuleOn:
-		return handoffModuleOff
-	case !f.BootstrapOK, !f.NotReadOnly:
-		return handoffBlocked
-	case !f.PersistedRow && !f.Enabled:
-		return handoffDisabled // off, and never saved: off is what the owner sees
-	case !f.PersistedRow, !f.Finalized:
-		return handoffNotSaved
-	case !f.NotSuperseded:
-		return handoffBlocked
-	case !f.Enabled:
-		return handoffDisabled
-	case !f.NoPendingGrant:
-		return upgradeNeedsConsent
-	}
-	return ""
-}
-
-// AutoHandoffAllowed reports whether nothing holds the slot (autoHandoffHold).
-func AutoHandoffAllowed(f autoHandoffFacts) bool { return autoHandoffHold(f) == "" }
-
 // HandoffVersionAccepted decides whether a market release may be offered for a
 // slot. The first SourceBuiltin -> market handoff skips cross-source SemVer
 // ordering: an equal or lower market version still replaces the compiled

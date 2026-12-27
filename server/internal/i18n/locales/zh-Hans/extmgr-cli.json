@@ -154,7 +154,7 @@
   "handoff_needs_permission": "新版本要更多权限：用 {command} 查看并确认",
   "handoff_incompatible": "市场上的版本没法在这台服务器上接替它",
   "handoff_disabled": "关着；打开后再转",
-  "handoff_not_saved": "一直用默认设置，没有改过；保持内置",
+  "handoff_not_saved": "没有可以接续的安装记录；你确认市场版之前保持内置",
   "handoff_module_off": "所属模块关着",
   "handoff_hub_json": "写在 hub.json 里，只能在那里改",
   "handoff_manual": "要你自己安装市场版才会转",
