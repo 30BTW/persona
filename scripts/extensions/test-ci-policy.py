@@ -148,7 +148,7 @@ class PublishPolicyTests(unittest.TestCase):
         self.assertIn("github.event_name == 'push'", mirror)
         self.assertIn("inputs.mirror_to_distribution_repo == true", mirror)
         self.assertIn("secrets.EXTENSION_INDEX_DEPLOY_KEY", mirror)
-        self.assertIn("trap cleanup EXIT", mirror)
+        self.assertIn("""trap 'rm -f "$key_file"' EXIT""", mirror)
         self.assertIn('git push origin "HEAD:main"', mirror)
         self.assertIn("protected branch|repository rule|ruleset", mirror)
         self.assertIn('branch="catalog/sync-${GITHUB_SHA:0:10}-${GITHUB_RUN_ID}"', mirror)

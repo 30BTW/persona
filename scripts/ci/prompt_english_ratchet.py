@@ -26,7 +26,7 @@ language-of-instructions guard, not a translation-quality check.
 import argparse
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
@@ -57,7 +57,7 @@ def scan_prompts(root):
     for path in sorted(root.rglob("*.md")):
         rel = path.relative_to(root).as_posix()
         if CJK.search(path.read_text(encoding="utf-8")):
-            counts.setdefault(str(Path(rel).parent), []).append(rel)
+            counts.setdefault(str(PurePosixPath(rel).parent), []).append(rel)
     return counts
 
 
@@ -115,7 +115,10 @@ def decode_baseline(data):
             raise ValueError("invalid baseline files")
         if type(entry["count"]) is not int or entry["count"] != len(files) or files != sorted(set(files)):
             raise ValueError("baseline count or ordering does not match files")
-        if any(Path(f).is_absolute() or ".." in Path(f).parts or str(Path(f).parent) != directory or not f.endswith(".md") for f in files):
+        # Repository paths use "/" on every system; Path would turn it into a backslash on Windows and refuse nested ones.
+        paths = [PurePosixPath(f) for f in files]
+        if (any(p.is_absolute() or ".." in p.parts or str(p.parent) != directory for p in paths)
+                or any(not f.endswith(".md") for f in files)):
             raise ValueError("baseline path is outside its directory")
         if files:
             result[directory] = files
@@ -139,7 +142,7 @@ def lowered(actual, baseline):
 
 def _git(*args):
     try:
-        return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, timeout=60)
+        return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, timeout=60, encoding="utf-8")
     except subprocess.TimeoutExpired:
         raise ValueError("git " + " ".join(args[:3]) + " timed out")
 
