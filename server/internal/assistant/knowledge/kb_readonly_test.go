@@ -130,6 +130,27 @@ func TestKBReadOnlyAbsentArchiveAndWriteRefusals(t *testing.T) {
 	}
 }
 
+// The phone's recording sync reads a read-only knowledge base and is refused a deletion for good; neither makes one.
+func TestKBReadOnlyRecordingSyncReadsAndRefusesDeletion(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "absent")
+	hub := &residentRecordingHub{fakeHub: newFakeHub()}
+	hub.hello.KB = &assistantwire.KBSettings{ReadOnly: true}
+	c := newComponent(t, hub, nil, Options{Dir: dir})
+	r := httptest.NewRecorder()
+	serveHTTP(c, r, httptest.NewRequest("GET", "/api/v1/recordings", nil))
+	if r.Code != 200 || !strings.Contains(r.Body.String(), `"recordings":[]`) {
+		t.Errorf("GET: %d %s", r.Code, r.Body)
+	}
+	r = httptest.NewRecorder()
+	serveHTTP(c, r, httptest.NewRequest("DELETE", "/api/v1/recordings/11111111-1111-4111-8111-111111111111", nil))
+	if r.Code != 403 || !strings.Contains(r.Body.String(), "kb_read_only") {
+		t.Errorf("DELETE: %d %s", r.Code, r.Body)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("created absent archive: %v", err)
+	}
+}
+
 func TestKBReadOnlyExistingArchiveRemainsUnchanged(t *testing.T) {
 	dir := t.TempDir()
 	st, err := kb.NewStore(dir)

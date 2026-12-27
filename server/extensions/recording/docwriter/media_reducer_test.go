@@ -244,3 +244,37 @@ func TestLiveAppendConcurrentCASMerges(t *testing.T) {
 		t.Fatalf("winner %q is not one of the racing writers %v", winner, texts)
 	}
 }
+
+// Two answers stored at once are both kept: the later write sees the live log changed under it and is made again.
+func TestAnswersStoredAtOnceAreBothKept(t *testing.T) {
+	ctx := context.Background()
+	st, svc := newMemService(t)
+	seedLiveMeeting(t, st, ctx, svc, testDomain, map[string]any{"transcription": map[string]any{"mode": "device"}})
+	pending := []docwriter.LiveAsk{{ID: "a1", State: "pending"}, {ID: "a2", State: "pending"}}
+	if _, err := svc.SetAsks(ctx, testDomain, pending); err != nil {
+		t.Fatal(err)
+	}
+	answer := func(id string, meanwhile func()) {
+		t.Helper()
+		if _, err := svc.UpdateAsk(ctx, testDomain, id, func(a *docwriter.LiveAsk) error {
+			if meanwhile != nil {
+				meanwhile()
+				meanwhile = nil
+			}
+			a.State, a.Answer = "answered", "the answer to "+id
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answer("a1", func() { answer("a2", nil) })
+	live, err := svc.ReadLiveDoc(ctx, testDomain)
+	if err != nil || len(live.Asks) != 2 {
+		t.Fatalf("%+v, %v", live.Asks, err)
+	}
+	for _, a := range live.Asks {
+		if a.State != "answered" || a.Answer != "the answer to "+a.ID {
+			t.Errorf("lost: %+v", a)
+		}
+	}
+}

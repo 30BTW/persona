@@ -14,5 +14,8 @@
   "reminder_long": "「{name}」已经录了 {duration}。要结束吗？",
   "reminder_duration_minutes_other": "{count} 分钟",
   "reminder_duration_hours_other": "{count} 小时",
-  "reminder_duration_hours_minutes": "{hours} 小时 {minutes} 分钟"
+  "reminder_duration_hours_minutes": "{hours} 小时 {minutes} 分钟",
+  "todo_notes": "来自会议纪要「{meeting}」（{when}），原话在 {clock}。",
+  "todo_by": "原话里的期限：{by}",
+  "recap_todo_notes": "来自 {day} 的全天回顾，原话在 {clock}。"
 }

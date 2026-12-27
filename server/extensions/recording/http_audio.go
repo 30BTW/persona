@@ -41,6 +41,9 @@ func (a *recordingAPI) registerAudioRoutes() {
 }
 
 func (a *recordingAPI) handleDayAudioComplete(w http.ResponseWriter, r *http.Request) {
+	if !requireFullCaller(w, r) {
+		return
+	}
 	result, err := a.app.kb.DayAudioSeal(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeDayAudioError(w, err)
@@ -336,6 +339,9 @@ func audioAt(v string) (float64, bool) {
 // ---- PUT /{id}/audio ----
 
 func (a *recordingAPI) handleAudioPut(w http.ResponseWriter, r *http.Request) {
+	if !requireFullCaller(w, r) {
+		return
+	}
 	if a.app.audio == nil {
 		writeAPIError(w, http.StatusServiceUnavailable, "kb_unavailable", "audio storage is unavailable")
 		return
@@ -734,6 +740,9 @@ func (app *runtimeApp) checkPhoneStopped(ctx context.Context, id string) {
 }
 
 func (a *recordingAPI) handleAudioSocket(w http.ResponseWriter, r *http.Request) {
+	if !requireFullCaller(w, r) {
+		return
+	}
 	if a.app.audio == nil {
 		writeAPIError(w, http.StatusServiceUnavailable, "kb_unavailable", "audio storage is unavailable")
 		return

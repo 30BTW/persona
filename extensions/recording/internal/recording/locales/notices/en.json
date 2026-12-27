@@ -16,5 +16,8 @@
   "reminder_duration_minutes_other": "{count} minutes",
   "reminder_duration_hours_one": "{count} hour",
   "reminder_duration_hours_other": "{count} hours",
-  "reminder_duration_hours_minutes": "{hours} h {minutes} min"
+  "reminder_duration_hours_minutes": "{hours} h {minutes} min",
+  "todo_notes": "From the minutes of “{meeting}” ({when}), said at {clock}.",
+  "todo_by": "Deadline as said: {by}",
+  "recap_todo_notes": "From the day recap of {day}, said at {clock}."
 }

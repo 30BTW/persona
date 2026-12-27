@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -131,9 +130,10 @@ func todoTitle(who, what string) string {
 	return what
 }
 
-func actionNotes(base, by string) string {
+// actionNotes ends a to-do's notes with the deadline as it was said; the host puts the recording's page after them.
+func (t noticeText) actionNotes(base, by string) string {
 	if by != "" {
-		base += "\nDeadline as said: " + by
+		base += "\n" + t.say("todo_by", "{by}", by)
 	}
 	return base
 }
@@ -239,15 +239,16 @@ func (a *recordingAPI) minutesTodosRoute(w http.ResponseWriter, r *http.Request,
 	}
 	loc := zoneForMeta(meta, a.app.zoneOr())
 	dateOnly := dateOnlyText(meta)
+	text := a.app.noticeText(r.Context())
 	noteFor := func(act summarywriter.MinutesAction) string {
 		var base string
 		if dateOnly != "" {
 			base = doc.Title + " · " + dateOnly
 		} else {
 			clock := meta.StartedAt.Add(time.Duration(act.At * float64(time.Second))).In(loc).Format("15:04:05")
-			base = fmt.Sprintf("From the minutes of “%s” (%s), said at %s.", doc.Title, doc.When, clock)
+			base = text.say("todo_notes", "{meeting}", doc.Title, "{when}", doc.When, "{clock}", clock)
 		}
-		return actionNotes(base, act.By)
+		return text.actionNotes(base, act.By)
 	}
 	out := make([]sourceTodoWire, 0, len(req.Actions))
 	made := map[string]string{}
@@ -311,10 +312,10 @@ func (a *recordingAPI) dayRecapTodosRoute(w http.ResponseWriter, r *http.Request
 	if day == "" {
 		day = meta.Day
 	}
+	text := a.app.noticeText(r.Context())
 	noteFor := func(act summarywriter.RecapAction) string {
 		clock := meta.StartedAt.Add(time.Duration(act.At * float64(time.Second))).In(loc).Format("15:04")
-		base := fmt.Sprintf("From the day recap of %s, said at %s.", day, clock)
-		return actionNotes(base, act.By)
+		return text.actionNotes(text.say("recap_todo_notes", "{day}", day, "{clock}", clock), act.By)
 	}
 	out := make([]sourceTodoWire, 0, len(req.Actions))
 	confirmed := make([]summarywriter.RecapAction, 0, len(req.Actions))

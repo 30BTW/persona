@@ -45,6 +45,12 @@ const (
 	bridgeHost       = "persona-recording-kb"
 )
 
+// What the owner set of the knowledge base, as the host tells it beside the store port's own codes.
+const (
+	CodeReadOnly = "kb_read_only"
+	CodeOff      = "kb_disabled"
+)
+
 // ErrConfigMissing means the run was not granted the KB bridge.
 var ErrConfigMissing = errors.New("kbport: host did not grant a recording KB bridge socket and token")
 
@@ -199,7 +205,9 @@ func (c *Client) call(ctx context.Context, path string, request, response any) e
 			status: res.StatusCode, code: wireErr.Error,
 			field: wireErr.Field, message: wireErr.Message,
 		}
-		switch kbdoc.ErrorCode(wireErr.Error) {
+		switch code := kbdoc.ErrorCode(wireErr.Error); code {
+		case CodeReadOnly, CodeOff:
+			typed.docErr = &kbdoc.Error{Code: kbdoc.CodeUnavailable, Message: wireErr.Message}
 		case kbdoc.CodeInvalidParams, kbdoc.CodeNotFound, kbdoc.CodeConflict, kbdoc.CodeUnavailable:
 			typed.docErr = &kbdoc.Error{
 				Code: kbdoc.ErrorCode(wireErr.Error), Field: wireErr.Field, Message: wireErr.Message,

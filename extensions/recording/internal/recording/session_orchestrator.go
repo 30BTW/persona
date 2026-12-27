@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -416,10 +417,10 @@ func (n summaryNotifier) OnDayRecapWritten(ctx context.Context, ev summarywriter
 		switch r.State {
 		case "sent":
 			took = append(took, receiptKey)
-		case "held":
-			// Held is durably accepted but copies stay gated; try the
-			// remainder later without claiming a definite release.
-			failed = errors.New("delivery held")
+		case "held", "refused":
+			// The hub's last word: it keeps the notice for the phone itself, or has nobody to tell. No copy goes out
+			// without its release, now or later.
+			return slices.Clone(ev.PendingChannels), nil
 		case "unknown":
 			unknown = true
 		default:

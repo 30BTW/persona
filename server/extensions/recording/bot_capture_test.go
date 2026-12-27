@@ -48,7 +48,11 @@ type captureHost struct {
 	delivered          []sessionport.DeliverRequest // every notice, as the host gets it
 	answers            func(slot string) string     // the model's, by slot; outside mu, as it may take its time
 	broken             string                       // requests that end so fail
-	room               *roomHost                    // the assistant's part for meetings' rooms; nil: a host without it
+	ownerSet           [2]string                    // its answer about a knowledge base the owner closed: code, message
+	phone              string                       // what becomes of a notice for the phone, "sent" when empty
+	todos              []sessionport.EnsureSourceTodoRequest
+	asked              []string  // what the model was given
+	room               *roomHost // the assistant's part for meetings' rooms; nil: a host without it
 }
 
 type hostRecord struct {
@@ -94,9 +98,13 @@ func (h *captureHost) start(t *testing.T) *runtimeApp {
 func (h *captureHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.answers != nil && strings.HasSuffix(r.URL.Path, "/session/assigned-model") {
 		var in struct {
-			Slot string `json:"slot"`
+			Slot  string                         `json:"slot"`
+			Input sessionport.ModelCompleteInput `json:"input"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
+		h.mu.Lock()
+		h.asked = append(h.asked, in.Input.System+"\n"+in.Input.Messages[0].Content)
+		h.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{"text": h.answers(in.Slot), "model": "m", "stop_reason": "end_turn"})
 		return
 	}
@@ -113,6 +121,13 @@ func (h *captureHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	refuse := func(status int, code kbdoc.ErrorCode) {
 		w.WriteHeader(status)
 		answer(map[string]any{"error": code, "message": "no"})
+	}
+	// A read-only knowledge base is still read; only one that is off or out of reach refuses that too.
+	reads := strings.Contains(r.URL.Path, "/read") || strings.HasSuffix(r.URL.Path, "/list") || strings.HasSuffix(r.URL.Path, "/get-asset")
+	if h.ownerSet[0] != "" && strings.HasPrefix(r.URL.Path, "/recording/kbdoc/") && !(reads && strings.Contains(h.ownerSet[1], "read-only")) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		answer(map[string]any{"error": h.ownerSet[0], "message": h.ownerSet[1]})
+		return
 	}
 	if r.URL.Path == transcribeport.PathInfo {
 		if h.transcribesNothing {
@@ -146,6 +161,9 @@ func (h *captureHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Kind     kbdoc.DocKind `json:"kind"`
 		Data     []byte        `json:"data"`
 		Key      string        `json:"occurrence_key"`
+
+		ExpectedSHA string `json:"expected_sha256"`
+		CreateOnly  bool   `json:"create_only"`
 	}
 	_ = json.Unmarshal(body, &in)
 	id := kbdoc.DomainID(in.DomainID + in.ID)
@@ -161,9 +179,20 @@ func (h *captureHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.delivered = append(h.delivered, notice)
 		results := []map[string]string{}
 		for _, to := range notice.Destinations {
-			results = append(results, map[string]string{"destination": to, "state": "sent"})
+			state := "sent"
+			if to == sessionport.DestinationPhone {
+				state = cmp.Or(h.phone, state)
+			}
+			results = append(results, map[string]string{"destination": to, "state": state})
 		}
 		answer(map[string]any{"accepted": true, "results": results})
+	case "/session/source-todo/ensure":
+		var todo sessionport.EnsureSourceTodoRequest
+		_ = json.Unmarshal(body, &todo)
+		h.todos = append(h.todos, todo)
+		id := cmp.Or(todo.PriorTodoID, fmt.Sprintf("todo_%032x", len(h.todos)))
+		answer(sessionport.EnsureSourceTodoResult{ID: id, State: sessionport.SourceTodoCreated,
+			Item: &sessionport.SourceTodoItem{ID: id, Title: todo.Title, Notes: todo.Notes, DueDate: todo.DueDate}})
 	case "/list":
 		h.lists++
 		page := kbdoc.ListPage{}
@@ -210,6 +239,11 @@ func (h *captureHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, "/write") {
+			held, exists := rec.files[in.File]
+			if in.CreateOnly && exists || in.ExpectedSHA != "" && in.ExpectedSHA != fmt.Sprintf("%x", sha256.Sum256(held)) {
+				refuse(http.StatusConflict, kbdoc.CodeConflict)
+				return
+			}
 			rec.files[in.File] = in.Data
 		}
 		data, found := rec.files[in.File]

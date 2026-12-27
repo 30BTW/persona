@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/docwriter"
+	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/kbport"
 	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/livealgo"
 	recwire "github.com/nwverse/persona-extensions/extensions/recording/internal/recording/materialalgo/wire"
 	"github.com/nwverse/persona/sdk/go/kbdoc"
@@ -20,6 +21,7 @@ import (
 const (
 	maxRecordingJSON = 16 << 20
 	maxSegmentsBody  = 1 << 20
+	maxTitleBody     = 4 << 10 // 200 characters with room for JSON's escapes
 )
 
 // recordingDocs is the document operations used by the public HTTP API. The
@@ -210,10 +212,7 @@ func (a *recordingAPI) handlePut(w http.ResponseWriter, r *http.Request) {
 		Transcription: out.Transcription, TranscriptionProblem: out.TranscriptionProblem,
 	}
 	if st, serr := a.app.recordingState(r.Context(), r.PathValue("id")); serr == nil && st != nil && st.Meta != nil {
-		if src := docwriter.NameSourceOf(st.Meta); src != "" {
-			response.Name = st.Meta.Name
-			response.NameSource = src
-		}
+		response.Name, response.NameSource = shownName(st.Meta)
 		if out.Room {
 			room := &putRoomWire{State: "none"}
 			if st.Room != nil {
@@ -320,7 +319,7 @@ func (a *recordingAPI) handleRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in renameRequest
-	if !decodeRecordingJSON(w, r, &in, 64<<10) {
+	if !decodeRecordingJSON(w, r, &in, maxTitleBody) {
 		return
 	}
 	if in.Title == nil {
@@ -335,10 +334,27 @@ func (a *recordingAPI) handleRename(w http.ResponseWriter, r *http.Request) {
 		writeRecordingError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, struct {
-		ID       string `json:"id"`
-		Revision int64  `json:"revision"`
-	}{ID: r.PathValue("id"), Revision: out.MetaRevision})
+	response := struct {
+		ID         string `json:"id"`
+		Revision   int64  `json:"revision"`
+		Name       string `json:"name,omitempty"`
+		NameSource string `json:"name_source,omitempty"`
+	}{ID: r.PathValue("id"), Revision: out.MetaRevision}
+	if st, err := a.app.recordingState(r.Context(), response.ID); err == nil && st != nil {
+		response.Name, response.NameSource = shownName(st.Meta)
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+// shownName is what the hub calls a recording and why: nothing while it is named only by its start.
+func shownName(m *docwriter.Meta) (name, source string) {
+	if m == nil {
+		return "", ""
+	}
+	if source = docwriter.NameSourceOf(m); source == "" {
+		return "", ""
+	}
+	return m.Name, source
 }
 
 type appendRecordingRequest struct {
@@ -549,7 +565,29 @@ func writeAPIError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, newRecordingAPIError(code, message))
 }
 
+// writeOwnerSetError answers a knowledge base the owner made read-only or switched off, which the phone stops sending to
+// and says so; false for any other error.
+func writeOwnerSetError(w http.ResponseWriter, err error) bool {
+	code := ""
+	if bridge := kbport.AsError(err); bridge != nil {
+		code = bridge.Code()
+	}
+	switch {
+	case code == kbport.CodeOff:
+		writeAPIError(w, http.StatusServiceUnavailable, kbport.CodeOff, "the knowledge base is off")
+	case code == kbport.CodeReadOnly, errors.Is(err, docwriter.ErrReadOnly),
+		strings.Contains(strings.ToLower(err.Error()), "read-only"): // a host from before the code
+		writeAPIError(w, http.StatusForbidden, kbport.CodeReadOnly, "knowledge base is read-only")
+	default:
+		return false
+	}
+	return true
+}
+
 func writeRecordingError(w http.ResponseWriter, err error) {
+	if writeOwnerSetError(w, err) {
+		return
+	}
 	var baseChanged docwriter.BaseChangedError
 	var gap docwriter.SegmentsGapError
 	var full docwriter.DayFullError
@@ -574,6 +612,8 @@ func writeRecordingError(w http.ResponseWriter, err error) {
 		writeAPIError(w, http.StatusConflict, "transcript_expired", "recording transcript has expired")
 	case errors.Is(err, docwriter.ErrNotMeeting):
 		writeAPIError(w, http.StatusConflict, "not_meeting", "this recording is not a meeting")
+	case errors.Is(err, docwriter.ErrPhotoNotFound):
+		writeAPIError(w, http.StatusNotFound, "photo_not_found", "this meeting has no such photo")
 	case errors.Is(err, docwriter.ErrPhotoDeleted):
 		writeAPIError(w, http.StatusGone, "photo_deleted", "this photo was deleted")
 	case errors.Is(err, docwriter.ErrOpIDReused), errors.Is(err, docwriter.ErrIdempotencyConflict):
@@ -595,7 +635,7 @@ func writeRecordingError(w http.ResponseWriter, err error) {
 		body.Field = field
 		writeJSON(w, http.StatusConflict, body)
 	case kbdoc.ErrorCodeOf(err) == kbdoc.CodeUnavailable:
-		writeAPIError(w, http.StatusServiceUnavailable, "kb_unavailable", "knowledge base is read-only or unavailable")
+		writeAPIError(w, http.StatusServiceUnavailable, "kb_unavailable", "knowledge base is unavailable")
 	default:
 		writeAPIError(w, http.StatusInternalServerError, "recording_write_failed", "recording operation failed")
 	}
@@ -830,7 +870,7 @@ func (a *recordingAPI) buildLiveResponse(ctx context.Context, id string, lc *doc
 			out.PrivateAskMode = privateAskModeFromPolicy(snap)
 		}
 		if lc.Transcription != nil && lc.Transcription.Mode == "hub" && a.app.capture != nil {
-			if in := a.app.capture.Interim(id); in != nil && time.Since(in.At) <= 10*time.Second {
+			if in := a.app.capture.Interim(id); in != nil && time.Since(in.At) <= 10*time.Second && lc.RoleAt(in.Start, info.Attendance) != "off" {
 				out.Interim = &interimView{Start: in.Start, Text: in.Text}
 				if in.Rev > 0 {
 					out.Revs["interim"] = in.Rev
@@ -1128,15 +1168,7 @@ func writeMeetingRouteError(w http.ResponseWriter, err error) {
 	if err == nil {
 		return
 	}
-	var kbErr interface {
-		Code() string
-	}
-	switch {
-	case errors.As(err, &kbErr) && kbErr.Code() == "kb_read_only":
-		writeAPIError(w, http.StatusForbidden, "kb_read_only", "knowledge base is read-only")
-		return
-	case strings.Contains(strings.ToLower(err.Error()), "read-only"):
-		writeAPIError(w, http.StatusForbidden, "kb_read_only", "knowledge base is read-only")
+	if writeOwnerSetError(w, err) {
 		return
 	}
 	switch {
@@ -1158,8 +1190,6 @@ func writeMeetingRouteError(w http.ResponseWriter, err error) {
 		writeAPIError(w, http.StatusConflict, "transcription_final", "the final pass has started")
 	case errors.Is(err, docwriter.ErrRecordingStopped):
 		writeAPIError(w, http.StatusConflict, "recording_stopped", "the recording was stopped by the hub")
-	case errors.Is(err, docwriter.ErrReadOnly):
-		writeAPIError(w, http.StatusForbidden, "kb_read_only", "knowledge base is read-only")
 	case errors.Is(err, docwriter.ErrLiveFull):
 		writeAPIError(w, http.StatusRequestEntityTooLarge, "live_full", "the live log of this recording is full")
 	case errors.Is(err, docwriter.ErrBadLive):
@@ -1177,7 +1207,7 @@ func writeMeetingRouteError(w http.ResponseWriter, err error) {
 	case kbdoc.ErrorCodeOf(err) == kbdoc.CodeConflict, errors.Is(err, docwriter.ErrConflictExhausted):
 		writeAPIError(w, http.StatusConflict, "recording_conflict", "recording revision conflict")
 	case kbdoc.ErrorCodeOf(err) == kbdoc.CodeUnavailable:
-		writeAPIError(w, http.StatusServiceUnavailable, "kb_unavailable", "knowledge base is read-only or unavailable")
+		writeAPIError(w, http.StatusServiceUnavailable, "kb_unavailable", "knowledge base is unavailable")
 	case kbdoc.ErrorCodeOf(err) == kbdoc.CodeInvalidParams:
 		writeAPIError(w, http.StatusBadRequest, "bad_recording_request", "recording request was rejected")
 	default:

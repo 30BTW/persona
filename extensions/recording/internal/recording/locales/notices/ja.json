@@ -14,5 +14,8 @@
   "reminder_long": "「{name}」は {duration}録音しています。終了しますか？",
   "reminder_duration_minutes_other": "{count} 分",
   "reminder_duration_hours_other": "{count} 時間",
-  "reminder_duration_hours_minutes": "{hours} 時間 {minutes} 分"
+  "reminder_duration_hours_minutes": "{hours} 時間 {minutes} 分",
+  "todo_notes": "議事録「{meeting}」（{when}）の {clock} の発言から。",
+  "todo_by": "発言にあった期限：{by}",
+  "recap_todo_notes": "{day} の 1 日のまとめ、{clock} の発言から。"
 }

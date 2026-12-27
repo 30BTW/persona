@@ -468,3 +468,11 @@ func setJSONString(obj map[string]json.RawMessage, key, value string) bool {
 	obj[key] = encoded
 	return true
 }
+
+// RoleAt is Persona's role at recording second at, as the meeting's timeline has it; before its first change, role.
+func (c *liveContext) RoleAt(at float64, role string) string {
+	if c.Transcription == nil {
+		return role
+	}
+	return c.Transcription.Timeline.roleAt(at, role)
+}
