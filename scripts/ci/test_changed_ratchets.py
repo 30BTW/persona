@@ -1894,6 +1894,36 @@ class CoreUIGovernanceTests(CommandCase):
         self.assertIn("SidebarPeek:root loader", error)
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_moving_a_filter_line_for_line_into_a_new_file_is_still_reported_lost(self):
+        app = "web/src/App.tsx"
+        old = "web/src/lib/turns.ts"
+        new = "web/src/lib/tool-chips.ts"
+        kept = "export const humanize = (name) => name.replace(/_/g, \" \");\n"
+        moved = (
+            "export const CHIP = {\n"
+            "  RemoteTrigger: (_, pick) => [humanize(pick(\"action\")), pick(\"trigger_id\")].filter(Boolean).join(\" \"),\n"
+            "};\n"
+        )
+        app_before = (
+            'import { CHIP } from "./lib/turns";\n'
+            "export default function App() { return <p>{CHIP.RemoteTrigger(0, String)}</p>; }\n"
+        )
+
+        def seed():
+            self.write(app, app_before)
+            self.write(old, kept + moved)
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        self.write(old, kept)
+        self.write(new, 'import { humanize } from "./turns";\n' + moved)
+        self.write(app, app_before.replace('"./lib/turns"', '"./lib/tool-chips"'))
+        self.commit("Move the chip names line for line into a new file")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        self.assertIn(f"{old}: lost action visibility filter .filter:Boolean", error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_renaming_shell_source_into_a_trusted_page_root_is_still_smuggling(self):
         panel = "web/src/views/PlainWidget.tsx"
         destination = "web/src/views/smugglezone/PlainWidget.tsx"
