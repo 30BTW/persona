@@ -37,7 +37,7 @@ func TestGoldenSharedKBAtInboxStart(t *testing.T) {
 			}
 			it := actionItem("lark:f1:42", time.Now())
 			it.Agent = &InboxAgent{State: AgentQueued, Task: "Original task #42"}
-			h.Service.inbox.items[it.ID] = it
+			h.Service.inbox.look().Items()[it.ID] = it
 			h.Service.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
 			p := h.f.lastSend(t)
 			text, _ := p["text"].(string)

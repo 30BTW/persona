@@ -89,9 +89,9 @@ func inboxGroupStateTestItem(h *inboxHub, id string, withConversation bool) *Inb
 		it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingDone,
 			MachineID: "server", SessionID: "session-1", Since: &now}
 	}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[id] = it
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[id] = it
+	h.Service.inbox.Release()
 	return it
 }
 
@@ -238,33 +238,33 @@ func TestInboxGroupStateRepliedOnceAfterChainEviction(t *testing.T) {
 
 	// The conversation goes on at the same position: a check made and due, a suggestion with its old-App draft, and
 	// chainMax steps of its own, which push the reply's entry out of the chain.
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	checkAt := time.Now().UTC().Add(3 * time.Hour).Truncate(time.Second)
 	it.Follow = &InboxFollow{Who: "Example teammate", Next: "Wait for the synthetic answer", CheckAt: &checkAt, Checks: 2, Due: true}
 	it.SuggestSeq++
 	it.Suggestion = &InboxSuggestion{Version: it.SuggestSeq, Kind: SuggestReply, Text: "Later synthetic reply", At: time.Now().UTC()}
 	it.Agent.State, it.Agent.Draft = AgentDrafted, "Later synthetic reply"
 	for i := range chainMax {
-		h.Service.inbox.chainAdd(it, InboxChainEntry{Kind: ChainReported, Via: ViaAssistant, Text: "Synthetic step " + strconv.Itoa(i)})
+		h.Service.inbox.ChainAdd(it, InboxChainEntry{Kind: ChainReported, Via: ViaAssistant, Text: "Synthetic step " + strconv.Itoa(i)})
 	}
 	evicted, last := len(inboxGroupStateSelfReplies(it)) == 0, it.Last
 	pending, wake, deferred := len(it.Agent.Pending), it.Agent.Wake, it.Agent.DeferredAt
 	handling := it.Handling.State
 	before := string(rawJSON(it))
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if !evicted || last != inboxGroupStateLast {
 		t.Fatalf("setup: the reply's entry is still in the chain, or Last moved to %q: %+v", last, it.Chain)
 	}
 
 	rest, changed = h.Service.applyGroupStates(ctx, inboxGroupStateTestSource(), []connector.InboxThing{report})
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	after := string(rawJSON(it))
 	replies := len(inboxGroupStateSelfReplies(it))
 	pendingAfter, wakeAfter, deferredAfter := len(it.Agent.Pending), it.Agent.Wake, it.Agent.DeferredAt
 	handlingAfter := it.Handling.State
 	follow := *it.Follow
 	suggestion, draft, agentState := record.CurrentSuggestion(it), it.Agent.Draft, it.Agent.State
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if replies != 0 {
 		t.Errorf("the repeated report recorded another self_replied step: %d", replies)
 	}
@@ -543,9 +543,9 @@ func TestInboxGroupStateRejectsInvalidTargets(t *testing.T) {
 			if got := string(rawJSON(it)); got != beforeJSON {
 				t.Fatalf("invalid target mutated the item:\nbefore: %s\nafter:  %s", beforeJSON, got)
 			}
-			h.Service.inbox.mu.Lock()
-			itemCount := len(h.Service.inbox.items)
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Hold()
+			itemCount := len(h.Service.inbox.look().Items())
+			h.Service.inbox.Release()
 			if itemCount != 1 {
 				t.Fatalf("invalid target changed the item set to %d items", itemCount)
 			}
@@ -661,7 +661,7 @@ func TestInboxGroupStateOrdinaryBatchStillGroups(t *testing.T) {
 		New: []connector.GroupNew{{Key: "k1", Messages: []string{"m1060", "m1061"}, RuleTier: connector.TierAction}},
 	}}
 	h, _ := groupHub(t, g, nil)
-	it := h.Service.inbox.items["lark:F1:1051"]
+	it := h.Service.inbox.look().Items()["lark:F1:1051"]
 	before := inboxGroupStateContentOf(it)
 	report := inboxGroupStateReport(it, true, "")
 	src := sourceOf(g)
@@ -676,10 +676,10 @@ func TestInboxGroupStateOrdinaryBatchStillGroups(t *testing.T) {
 	if appends != 1 || fallbacks != 1 {
 		t.Fatalf("ordinary batch did not reach grouping: appends=%d fallbacks=%d", appends, fallbacks)
 	}
-	h.Service.inbox.mu.Lock()
-	fresh := h.Service.inbox.items["lark:F1:1060"]
+	h.Service.inbox.Hold()
+	fresh := h.Service.inbox.look().Items()["lark:F1:1060"]
 	read := it.Read
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if fresh == nil || fresh.Count != 2 {
 		t.Fatalf("ordinary batch produced no grouped event: %+v", fresh)
 	}
@@ -689,7 +689,7 @@ func TestInboxGroupStateOrdinaryBatchStillGroups(t *testing.T) {
 	assertInboxGroupStateContent(t, before, it)
 }
 
-// A full collection round carries a state change through changed, roundWrite and the normal item save.
+// A full collection round carries a state change through changed, RoundWrite and the normal item save.
 func TestInboxGroupStateRoundSavesChange(t *testing.T) {
 	h := inboxGroupStateTestHub(t, false)
 	it := inboxGroupStateTestItem(h, "event-save", false)
@@ -782,9 +782,9 @@ func TestInboxGroupStateSaveFailureIsUndoneAndRetried(t *testing.T) {
 	if err := h.Service.InboxCollected(context.Background(), round); err != nil {
 		t.Fatalf("InboxCollected: %v", err)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	open, doneBy, chain := it.Open(), it.DoneBy, len(it.Chain)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if !open || doneBy != "" || chain != beforeChain {
 		t.Fatalf("a failed save was left in memory: open=%v done_by=%q chain=%d/%d", open, doneBy, chain, beforeChain)
 	}
@@ -794,10 +794,10 @@ func TestInboxGroupStateSaveFailureIsUndoneAndRetried(t *testing.T) {
 	if err := h.Service.InboxCollected(context.Background(), round); err != nil {
 		t.Fatalf("InboxCollected: %v", err)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	open, doneBy = it.Open(), it.DoneBy
 	replies := len(inboxGroupStateSelfReplies(it))
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if open || doneBy != connector.DoneReplied || replies != 1 {
 		t.Fatalf("the retried state was not applied once: open=%v done_by=%q replies=%d", open, doneBy, replies)
 	}
@@ -858,15 +858,15 @@ func TestInboxGroupStateOwnSendReadIsNotTheOwnersRead(t *testing.T) {
 
 func wakeSlotsStateTestConnectorItem(h *inboxHub, id, session string) *InboxItem {
 	it := inboxGroupStateTestItem(h, id, true)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Agent.SessionID = session
 	it.Agent.Pending = nil
 	it.Agent.Wake = false
 	it.Agent.Back = ""
 	it.Agent.StartedAt = nil
 	it.Handling.SessionID = session
-	h.Service.inbox.setHandling(it, HandlingDone, "", time.Now().UTC())
-	h.Service.inbox.mu.Unlock()
+	it.SetHandling(HandlingDone, "", time.Now().UTC())
+	h.Service.inbox.Release()
 	return it
 }
 
@@ -880,8 +880,8 @@ func wakeSlotsStateTestCollect(t *testing.T, s *Service, it *InboxItem, read boo
 }
 
 func wakeSlotsStateTestHandling(s *Service, it *InboxItem) (state string, wake bool, back string) {
-	s.inbox.mu.Lock()
-	defer s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	defer s.inbox.Release()
 	if it.Handling != nil {
 		state = it.Handling.State
 	}
@@ -893,8 +893,8 @@ func wakeSlotsStateTestHandling(s *Service, it *InboxItem) (state string, wake b
 
 func wakeSlotsStateTestPending(t *testing.T, s *Service, it *InboxItem) inboxNote {
 	t.Helper()
-	s.inbox.mu.Lock()
-	defer s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	defer s.inbox.Release()
 	if it.Agent == nil || len(it.Agent.Pending) != 1 {
 		t.Fatalf("pending notes for %s = %+v, want exactly one", it.ID, it.Agent)
 	}
@@ -903,8 +903,8 @@ func wakeSlotsStateTestPending(t *testing.T, s *Service, it *InboxItem) inboxNot
 
 func wakeSlotsStateTestNoPending(t *testing.T, s *Service, it *InboxItem) {
 	t.Helper()
-	s.inbox.mu.Lock()
-	defer s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	defer s.inbox.Release()
 	if it.Agent != nil && len(it.Agent.Pending) != 0 {
 		t.Fatalf("pending notes for %s after delivery = %+v, want none", it.ID, it.Agent.Pending)
 	}
@@ -921,9 +921,9 @@ func wakeSlotsStateTestReload(t *testing.T, h *inboxHub) *Service {
 
 func wakeSlotsStateTestItem(t *testing.T, s *Service, id string) *InboxItem {
 	t.Helper()
-	s.inbox.mu.Lock()
-	defer s.inbox.mu.Unlock()
-	it := s.inbox.items[id]
+	s.inbox.Hold()
+	defer s.inbox.Release()
+	it := s.inbox.look().Items()[id]
 	if it == nil {
 		t.Fatalf("%s was lost on reload", id)
 	}
@@ -932,9 +932,9 @@ func wakeSlotsStateTestItem(t *testing.T, s *Service, id string) *InboxItem {
 
 func wakeSlotsStateTestRelease(t *testing.T, s *Service, it *InboxItem) {
 	t.Helper()
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	s.inbox.resumeInboxWaiting(it, time.Now().UTC())
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 	if failed := s.saveInbox(context.Background(), []*InboxItem{it}); failed[it.ID] {
 		t.Fatalf("save the released conversation for %s", it.ID)
 	}
@@ -1070,10 +1070,10 @@ func TestInboxWakeSlotsStateDeferredWakesPersistFIFO(t *testing.T) {
 	now := time.Now().UTC()
 	busy := actionItem("busy-looking", now)
 	busy.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "busy-session", Of: busy.Last}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[busy.ID] = busy
-	h.Service.inbox.setHandling(busy, HandlingLooking, "", now)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[busy.ID] = busy
+	busy.SetHandling(HandlingLooking, "", now)
+	h.Service.inbox.Release()
 	// The lexically later item arrives first, so sorting deferred items by id cannot accidentally satisfy FIFO.
 	first := wakeSlotsStateTestConnectorItem(h, "z-first-replied", "z-first-session")
 	second := wakeSlotsStateTestConnectorItem(h, "a-second-read", "a-second-session")
@@ -1084,9 +1084,9 @@ func TestInboxWakeSlotsStateDeferredWakesPersistFIFO(t *testing.T) {
 	wakeSlotsStateTestCollect(t, h.Service, first, false, connector.DoneReplied)
 	// Keep the persisted wake timestamps distinct as well as the collection order: the second wake is collected only
 	// once the clock has passed the first one's, which is at once where the clock reads finer than a collection.
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	firstAt := first.Agent.DeferredAt
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if firstAt == nil {
 		t.Fatal("the first wake was not deferred at full capacity")
 	}

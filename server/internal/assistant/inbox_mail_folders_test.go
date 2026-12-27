@@ -18,9 +18,9 @@ func TestInboxMailFolderUIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.in.mail = &fakeMail{bodies: map[uint32]assistantwire.InboxMailMessage{9000: {Text: "build result"}}}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	h.Service.inbox.mailBaselines = map[string]uint32{"a1": 9000}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	mailPage := func(box string, uid uint32, seen bool) assistantwire.InboxMailSummary {
 		m := seenMail(uid, "CI failed", seen, time.Minute, "me@example.test")
 		m.Mailbox = box
@@ -34,16 +34,16 @@ func TestInboxMailFolderUIDs(t *testing.T) {
 	inbox := []assistantwire.InboxMailSummary{mailPage("INBOX", 9000, false)}
 	round(inbox, nil)
 	legacyID := "mail:a1:" + mailThread("CI failed") + ":9000"
-	if h.Service.inbox.items[legacyID] == nil {
+	if h.Service.inbox.look().Items()[legacyID] == nil {
 		t.Fatal("legacy INBOX item ID changed")
 	}
 	// A read-on-arrival UID lower than the other mailbox's baseline is still a new message.
 	github := []assistantwire.InboxMailSummary{mailPage("GitHub", 50, true)}
 	round(inbox, github)
-	if len(h.Service.inbox.items) != 2 {
-		t.Fatalf("got %d items, want one per folder", len(h.Service.inbox.items))
+	if len(h.Service.inbox.look().Items()) != 2 {
+		t.Fatalf("got %d items, want one per folder", len(h.Service.inbox.look().Items()))
 	}
-	for _, item := range h.Service.inbox.items {
+	for _, item := range h.Service.inbox.look().Items() {
 		if item.ID != legacyID && (item.Mail.Mailbox != "GitHub" || item.Open() || item.DoneBy != "read") {
 			t.Fatalf("rule-delivered seen mail: %+v", item)
 		}
@@ -52,10 +52,10 @@ func TestInboxMailFolderUIDs(t *testing.T) {
 	github = append(github, mailPage("GitHub", 9000, false))
 	round(inbox, github)
 	round(inbox, github)
-	if len(h.Service.inbox.items) != 3 {
-		t.Fatalf("same UID twice or repeat poll: got %d items", len(h.Service.inbox.items))
+	if len(h.Service.inbox.look().Items()) != 3 {
+		t.Fatalf("same UID twice or repeat poll: got %d items", len(h.Service.inbox.look().Items()))
 	}
-	for _, item := range h.Service.inbox.items {
+	for _, item := range h.Service.inbox.look().Items() {
 		if item.Mail.UIDs[0] == 9000 && !item.Open() {
 			t.Fatalf("filed the other folder's mail: %+v", item)
 		}
@@ -84,7 +84,7 @@ func TestInboxMailFoldersOffPageAndRenumber(t *testing.T) {
 		t.Fatalf("body targets = %+v", h.in.mail.bodyAsks)
 	}
 	byBox := map[string]*InboxItem{}
-	for _, it := range h.Service.inbox.items {
+	for _, it := range h.Service.inbox.look().Items() {
 		byBox[it.Mail.Mailbox] = it
 	}
 	old, inbox := byBox[f.Name], byBox["INBOX"]
@@ -106,10 +106,10 @@ func TestInboxMailFoldersOffPageAndRenumber(t *testing.T) {
 	f.UIDValidity, f.Messages = 9, []assistantwire.InboxMailSummary{replay, msg}
 	collect(f)
 	collect(f)
-	if len(h.Service.inbox.items) != 3 || len(old.Mail.UIDs) != 0 || old.Listed().Mail.UIDs == nil || mailTarget(*old) != nil || len(inbox.Mail.UIDs) != 1 || inbox.Read {
-		t.Fatalf("renumber disturbed history or another folder: old=%+v inbox=%+v total=%d", old.Mail, inbox.Mail, len(h.Service.inbox.items))
+	if len(h.Service.inbox.look().Items()) != 3 || len(old.Mail.UIDs) != 0 || old.Listed().Mail.UIDs == nil || mailTarget(*old) != nil || len(inbox.Mail.UIDs) != 1 || inbox.Read {
+		t.Fatalf("renumber disturbed history or another folder: old=%+v inbox=%+v total=%d", old.Mail, inbox.Mail, len(h.Service.inbox.look().Items()))
 	}
-	for _, it := range h.Service.inbox.items {
+	for _, it := range h.Service.inbox.look().Items() {
 		if it != old && it != inbox && (!it.Open() || it.Read || it.Mail.Mailbox != f.Name || !slices.Equal(it.Mail.UIDs, []uint32{7})) {
 			t.Fatalf("bad new generation: %+v", it)
 		}
@@ -169,7 +169,8 @@ func TestInboxMailFolderBelowCompletedThread(t *testing.T) {
 
 // A pre-upgrade INBOX baseline has no known UIDVALIDITY. Keep its existing lower-page recovery at migration.
 func TestInboxMailFolderBaselineUpgrade(t *testing.T) {
-	b := inboxBook{mailBaselines: map[string]uint32{"acc": 9000}}
+	b := newInbox()
+	b.mailBaselines = map[string]uint32{"acc": 9000}
 	f := assistantwire.InboxMailFolder{Name: "INBOX", UIDValidity: 12, Messages: []assistantwire.InboxMailSummary{{UID: 50}}}
 	if baseline, since, gen := b.mailBaseline("acc", f); baseline != 50 || since || gen != 0 {
 		t.Fatalf("upgraded baseline = %d, %v, generation %d", baseline, since, gen)

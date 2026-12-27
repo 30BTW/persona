@@ -65,7 +65,7 @@ func (b *inboxBook) adoptMigratedDocumentAccount(id string, t connector.InboxThi
 	}
 	var found []*InboxItem
 	var changed []*InboxItem
-	for _, it := range b.items {
+	for _, it := range b.Held().Items() {
 		if it.Source != source || it.Doc == nil || it.Doc.NoticeID != block.NoticeID || it.Last == "" {
 			continue
 		}
@@ -81,7 +81,7 @@ func (b *inboxBook) adoptMigratedDocumentAccount(id string, t connector.InboxThi
 			!(it.ID == t.Extra.LegacyID && it.HoldsLast(t.Last)) && it.ID != fallbackID {
 			continue
 		}
-		b.roundWrite(it)
+		b.RoundWrite(it)
 		it.Doc.AccountID = block.AccountID
 		changed = append(changed, it)
 		found = append(found, it)
@@ -141,8 +141,8 @@ func (b *inboxBook) mergeMigratedDocumentHistory(found []*InboxItem, now time.Ti
 // mergeMigratedDocumentInto files one old open row into survivor and moves any members it already had to the same
 // survivor. The rows remain available as merged history rather than being deleted.
 func (b *inboxBook) mergeMigratedDocumentInto(survivor, it *InboxItem, now time.Time, changed []*InboxItem) []*InboxItem {
-	b.roundWrite(it)
-	b.roundWrite(survivor)
+	b.RoundWrite(it)
+	b.RoundWrite(survivor)
 	addRef := func(ref InboxMergeRef) {
 		for _, old := range survivor.MergedFrom {
 			if old.ID == ref.ID {
@@ -152,11 +152,11 @@ func (b *inboxBook) mergeMigratedDocumentInto(survivor, it *InboxItem, now time.
 		survivor.MergedFrom = append(survivor.MergedFrom, ref)
 	}
 	for _, ref := range it.MergedFrom {
-		member := b.items[ref.ID]
+		member := b.Held().Items()[ref.ID]
 		if member == nil || member.MergedInto != it.ID {
 			continue
 		}
-		b.roundWrite(member)
+		b.RoundWrite(member)
 		b.mergeMember(member, survivor.ID)
 		addRef(ref)
 		if !containsItem(changed, member) {
@@ -166,7 +166,7 @@ func (b *inboxBook) mergeMigratedDocumentInto(survivor, it *InboxItem, now time.
 	it.MergedFrom = nil
 	b.mergeMember(it, survivor.ID)
 	if it.DoneAt == nil {
-		b.file(it, now, "superseded")
+		b.File(it, now, "superseded")
 	}
 	addRef(InboxMergeRef{ID: it.ID, Source: it.Source, AccountName: it.AccountName, Title: it.Title})
 	if !containsItem(changed, it) {
@@ -178,7 +178,7 @@ func (b *inboxBook) mergeMigratedDocumentInto(survivor, it *InboxItem, now time.
 	return changed
 }
 
-// inMigratedThread says whether an item's migratedKey is key, without making the string: openFor asks it of each item
+// inMigratedThread says whether an item's migratedKey is key, without making the string: OpenFor asks it of each item
 // filed under a thread it looks up.
 func inMigratedThread(it *InboxItem, key string) bool {
 	var buf [96]byte
@@ -192,19 +192,18 @@ func (b *inboxBook) applyMigrated(id string, things []connector.InboxThing, now 
 	for _, t := range things {
 		changed = append(changed, b.adoptMigratedDocumentAccount(id, t, now)...)
 	}
-	index := b.threads(func(it *InboxItem) (string, bool) {
+	index := b.Threads(func(it *InboxItem) (string, bool) {
 		if it.Connector != nil {
 			return "", false
 		}
 		return migratedKey(it), true
-	})
-	index.in = inMigratedThread
+	}, inMigratedThread)
 	for _, t := range things {
 		source := id
 		if t.Extra.Source != "" {
 			source = t.Extra.Source
 		}
-		open, done := index.openFor(source + "\x00" + t.Thread)
+		open, done := index.OpenFor(source + "\x00" + t.Thread)
 		if t.Done != "" {
 			if open != nil {
 				// The user's reply is evidence for the settle pass, not a filing (inbox_owner_response.go).
@@ -220,12 +219,12 @@ func (b *inboxBook) applyMigrated(id string, things []connector.InboxThing, now 
 					b.setConnectorExternalPath(open, t)
 					rc.index.Note(open.ID)
 				}
-				index.note(open)
+				index.Note(open)
 				if !containsItem(changed, open) {
 					changed = append(changed, open)
 				}
 			}
-			if b.batch == nil || b.batch.only == nil {
+			if !b.Held().Round().Scoped() {
 				changed = b.applyConnectorTerminalEntityLocked(rc, source, open, done, t, now, changed)
 			}
 			continue
@@ -235,7 +234,7 @@ func (b *inboxBook) applyMigrated(id string, things []connector.InboxThing, now 
 			switch {
 			case !open.HoldsLast(t.Last):
 				prev := seenOf(open)
-				b.roundWrite(open)
+				b.RoundWrite(open)
 				wrote = true
 				fillMigrated(open, t)
 				b.setConnectorExternalPath(open, t)
@@ -251,7 +250,7 @@ func (b *inboxBook) applyMigrated(id string, things []connector.InboxThing, now 
 			case record.SourceBlocks(open).Differs(t.Extra):
 				// The same move, read further (a chat's read position) or read again (a document's rows): blocks and a
 				// renamed chat, not a new move.
-				b.roundWrite(open)
+				b.RoundWrite(open)
 				wrote = true
 				setBlocks(open, t.Extra)
 				if where := whereOf(t.Tags); where != "" {
@@ -263,7 +262,7 @@ func (b *inboxBook) applyMigrated(id string, things []connector.InboxThing, now 
 				// The connector's rules decide this one (a new move, or the rules changed since it was tiered): it is
 				// tiered here, not by the model, as a generic connector item is (fillMigrated, applyConnector).
 				if !wrote {
-					b.roundWrite(open)
+					b.RoundWrite(open)
 				}
 				setRuleTier(open, t)
 				b.noteTriaged(open)
@@ -271,16 +270,16 @@ func (b *inboxBook) applyMigrated(id string, things []connector.InboxThing, now 
 					changed = append(changed, open)
 				}
 			}
-			index.note(open) // its blocks may be another thread's now
+			index.Note(open) // its blocks may be another thread's now
 			// The user's reaction (or its absence) is evidence about the item's newest move only.
 			if (t.At.IsZero() || !t.At.Before(open.UpdatedAt)) && b.takeOwnerResponse(open, t) && !containsItem(changed, open) {
 				changed = append(changed, open)
 			}
 			if t.Read && !open.Read {
-				b.roundWrite(open)
+				b.RoundWrite(open)
 				open.Read, open.Count = true, t.Extra.Count
 				if open.CanFileOnRead() {
-					b.file(open, now, "read")
+					b.File(open, now, "read")
 				}
 				if !containsItem(changed, open) {
 					changed = append(changed, open)
@@ -292,7 +291,7 @@ func (b *inboxBook) applyMigrated(id string, things []connector.InboxThing, now 
 			continue
 		}
 		itemID := t.Extra.LegacyID
-		if itemID == "" || b.has(itemID) {
+		if itemID == "" || b.Has(itemID) {
 			sum := sha1.Sum([]byte(t.Thread + "\n" + t.Last))
 			itemID = id + ":" + hex.EncodeToString(sum[:8])
 		}
@@ -309,11 +308,11 @@ func (b *inboxBook) applyMigrated(id string, things []connector.InboxThing, now 
 		}
 		b.add(id, it)
 		rc.index.Note(it.ID)
-		b.roundNew(it)
-		index.note(it)
+		b.RoundNew(it)
+		index.Note(it)
 		changed = append(changed, it)
 	}
-	if b.batch == nil || b.batch.only == nil {
+	if !b.Held().Round().Scoped() {
 		changed = b.reconcileExternalEntityStateItemsLocked(changed, nil, now, true, rc)
 	}
 	return changed
@@ -375,9 +374,9 @@ func (s *Service) replyMigrated(ctx context.Context, r inboxReplyReq) (bool, err
 		if !validClientID(clientID) {
 			clientID = namedClientID(r.id + "\n" + r.text)
 		}
-		b.mu.Lock()
+		b.Hold()
 		sent := !suggestionSendOnly(ctx) && r.once.Repeated(clientID, r.live.DoneBy == "replied", r.live.Open())
-		b.mu.Unlock()
+		b.Release()
 		if sent {
 			return true, nil
 		}
@@ -409,14 +408,14 @@ func (s *Service) replyMigrated(ctx context.Context, r inboxReplyReq) (bool, err
 // migratedDocStatus moves a document row's status through the plugin; the item's rows come back with its next things.
 func (s *Service) migratedDocStatus(ctx context.Context, it *InboxItem, ch DocChange) (InboxItem, error) {
 	b := &s.inbox
-	b.mu.Lock()
+	b.Hold()
 	thread, itemID, last := record.MigratedThread(it), it.ID, it.Last
-	b.mu.Unlock()
+	b.Release()
 	if _, err := s.connectorReply(ctx, migratedConnectorID, connector.InboxReply{Thread: thread, ItemID: itemID, Last: last,
 		Changes: []connector.StatusChange{{Ref: ch.Ref, Field: ch.Field, Value: ch.Value}}}, ""); err != nil {
 		return InboxItem{}, err
 	}
-	return b.snapshotListedOf(it), nil
+	return b.SnapshotListedOf(it), nil
 }
 
 // The client ids a Feishu reply goes with (the same the plugin, and the hub before it, derive): the Lark gateway drops a

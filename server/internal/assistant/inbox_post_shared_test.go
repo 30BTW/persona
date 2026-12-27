@@ -135,7 +135,7 @@ func TestInboxPostSharedDatabaseCannotCommitAfterDeletion(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				blue.inbox.loaded.Store(false)
+				blue.inbox.look().SetLoaded(false)
 				if err := blue.inboxReady(ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -170,13 +170,13 @@ func TestInboxPostSharedDatabaseCannotCommitAfterDeletion(t *testing.T) {
 			if err := database.QueryRow(ctx, `SELECT count(*) FROM inbox_items WHERE data::text LIKE '%' || $1 || '%'`, private).Scan(&leaked); err != nil || leaked != 0 {
 				t.Errorf("deleted conversation reached the real Inbox table: rows=%d error=%v", leaked, err)
 			}
-			blue.inbox.mu.Lock()
-			for _, item := range blue.inbox.items {
+			blue.inbox.Hold()
+			for _, item := range blue.inbox.look().Items() {
 				if strings.Contains(item.Title+item.Summary, private) {
 					t.Error("failed post remained in the manager's published Inbox")
 				}
 			}
-			blue.inbox.mu.Unlock()
+			blue.inbox.Release()
 			if saved {
 				var raw []byte
 				if err := database.QueryRow(ctx, `SELECT data FROM inbox_items WHERE id=$1`, prior.id).Scan(&raw); err != nil || !strings.Contains(string(raw), "saved before deletion") {
@@ -201,7 +201,7 @@ func TestInboxPostSharedDatabaseDoesNotExposePendingPost(t *testing.T) {
 				if _, err := green.postToInbox(ctx, "server", "work-0000-0000", inboxPostArgs{Title: "Saved result", Summary: "previous derived result", Reason: "owner asked"}, time.Now()); err != nil {
 					t.Fatal(err)
 				}
-				blue.inbox.loaded.Store(false)
+				blue.inbox.look().SetLoaded(false)
 				if err := blue.inboxReady(ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -261,9 +261,9 @@ func TestInboxPostSharedDatabaseDoesNotExposePendingPost(t *testing.T) {
 				go func() { done <- serve(blue, "POST", "/api/v1/inbox/"+id+"/done", `{"done":true}`) }()
 				filed = done
 				waitFor(t, "the concurrent owner's filing while the post is pending", func() bool {
-					blue.inbox.mu.Lock()
-					defer blue.inbox.mu.Unlock()
-					return blue.inbox.items[id].DoneAt != nil
+					blue.inbox.Hold()
+					defer blue.inbox.Release()
+					return blue.inbox.look().Items()[id].DoneAt != nil
 				})
 			}
 			resumeSave()
@@ -303,7 +303,7 @@ func TestInboxPostDetachedCommitPreservesConcurrentReadAndNotes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			blue.inbox.loaded.Store(false)
+			blue.inbox.look().SetLoaded(false)
 			if err := blue.inboxReady(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -334,16 +334,16 @@ func TestInboxPostDetachedCommitPreservesConcurrentReadAndNotes(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
-			blue.inbox.mu.Lock()
-			live := blue.inbox.items[prior.id]
+			blue.inbox.Hold()
+			live := blue.inbox.look().Items()[prior.id]
 			if live == nil {
-				blue.inbox.mu.Unlock()
+				blue.inbox.Release()
 				t.Fatal("missing existing derived row")
 			}
 			live.Read = true
-			blue.inbox.chainAdd(live, InboxChainEntry{Kind: ChainInstructed, Text: "concurrent owner note", Via: ViaUser})
-			blue.inbox.touched(live.ID)
-			blue.inbox.mu.Unlock()
+			blue.inbox.ChainAdd(live, InboxChainEntry{Kind: ChainInstructed, Text: "concurrent owner note", Via: ViaUser})
+			blue.inbox.Touched(live.ID)
+			blue.inbox.Release()
 			saved := make(chan map[string]bool, 1)
 			go func() { saved <- blue.saveInbox(ctx, []*InboxItem{live}) }()
 			resumeSave()

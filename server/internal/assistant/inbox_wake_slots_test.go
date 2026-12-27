@@ -39,18 +39,18 @@ func TestInboxWakeSlotsDeferredSettledStopSurvivesSweep(t *testing.T) {
 		t.Fatal("the Agent stop was not recorded")
 	}
 	started := time.Now().Add(-5 * time.Minute)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Agent.StartedAt = &started
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 
 	h.Service.sweepInboxAgents(ctx, cfg, time.Now())
 
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	state := it.Handling.State
 	deferredAt := it.Agent.DeferredAt
 	deferred := wakeSlotsDeferredNotes(it)
 	kinds := chainKinds(it)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if state != HandlingAgent || deferredAt == nil || len(deferred) != 1 || deferred[0].Name != prompts.NoteAgentStopped {
 		t.Fatalf("the sweep settled or damaged a held stop: handling %q, deferred_at %v, notes %+v", state, deferredAt, deferred)
 	}
@@ -81,10 +81,10 @@ func TestInboxWakeSlotsMissingChatRecoveryCarriesDeferredWake(t *testing.T) {
 		t.Fatal("the Agent stop was not recorded")
 	}
 	const informational = "Synthetic informational reply"
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Recap = "Synthetic recovery recap"
 	h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteSent, Text: informational}, false, time.Now())
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	h.f.setSessions("server")
 	h.f.mu.Lock()
 	h.f.failSend = fmt.Errorf("no such session")
@@ -92,15 +92,15 @@ func TestInboxWakeSlotsMissingChatRecoveryCarriesDeferredWake(t *testing.T) {
 
 	h.Service.deliverNotes(ctx, it)
 
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	a := it.Agent
 	deferred := wakeSlotsDeferredNotes(it)
 	if a.SessionID != "" || a.State != AgentQueued || !a.Wake || a.DeferredAt == nil || !a.FoundGone("s1") ||
 		len(deferred) != 1 || deferred[0].Name != prompts.NoteAgentStopped {
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		t.Fatalf("gone-chat recovery lost the held wake: agent %+v, deferred notes %+v", a, deferred)
 	}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 
 	starts := h.f.made
 	h.f.mu.Lock()
@@ -116,12 +116,12 @@ func TestInboxWakeSlotsMissingChatRecoveryCarriesDeferredWake(t *testing.T) {
 	if got := h.f.made; got != starts+1 {
 		t.Fatalf("recovery starts after capacity freed = %d, want %d", got, starts+1)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	a = it.Agent
 	left := append([]inboxNote(nil), a.Pending...)
 	deferredAt := it.Agent.DeferredAt
 	session := a.SessionID
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if session == "" || deferredAt != nil || len(left) != 0 {
 		t.Fatalf("the replacement conversation did not carry the held work: session %q, deferred_at %v, pending %+v", session, deferredAt, left)
 	}
@@ -166,9 +166,9 @@ func TestInboxWakeSlotsNonWakingRepliesPreserveDeferredWork(t *testing.T) {
 		{
 			name: "direct reply",
 			prepare: func(t *testing.T, h *inboxHub, it *InboxItem) {
-				h.Service.inbox.mu.Lock()
-				h.Service.inbox.setHandling(it, HandlingWaiting, "", time.Now())
-				h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Hold()
+				it.SetHandling(HandlingWaiting, "", time.Now())
+				h.Service.inbox.Release()
 			},
 			act: func(t *testing.T, h *inboxHub, it *InboxItem) (int, map[string]any) {
 				return inboxCall(t, h.routes(), "POST", "/api/v1/inbox/"+it.ID+"/reply", `{"text":"Synthetic direct reply"}`)
@@ -183,9 +183,9 @@ func TestInboxWakeSlotsNonWakingRepliesPreserveDeferredWork(t *testing.T) {
 			tc.prepare(t, h, it)
 			wakeSlotsBypassTestFillCapacity(t, h)
 			held := inboxNote{Name: prompts.NoteSelfRead}
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			h.Service.inbox.queueInboxWake(it, held, false, time.Now())
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 
 			code, out := tc.act(t, h, it)
 			if code != 200 {
@@ -193,12 +193,12 @@ func TestInboxWakeSlotsNonWakingRepliesPreserveDeferredWork(t *testing.T) {
 			}
 			h.Service.deliverPending(ctx)
 
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			deferredAt := it.Agent.DeferredAt
 			wake := it.Agent.Wake
 			deferred := wakeSlotsDeferredNotes(it)
 			pending := append([]inboxNote(nil), it.Agent.Pending...)
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			if deferredAt == nil || wake || len(deferred) != 1 || deferred[0].Name != prompts.NoteSelfRead || len(pending) != 1 {
 				t.Fatalf("the informational action consumed held work: deferred_at %v, wake %v, pending %+v", deferredAt, wake, pending)
 			}
@@ -219,21 +219,21 @@ func TestInboxWakeSlotsSourceAdmissionSkipsTerminalDueCheck(t *testing.T) {
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent = cfg })
 	queued := actionItem("wake-slots-round1-terminal-queued", now)
 	queued.Agent = &InboxAgent{State: AgentQueued, Task: "Inspect the synthetic queued matter", Of: queued.Last}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[queued.ID] = queued
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[queued.ID] = queued
 	h.Service.inbox.queueInboxWake(it, inboxNote{Name: prompts.NoteSelfRead}, false, now)
 	beforeKinds := append([]string(nil), chainKinds(it)...)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 
 	h.Service.checkInboxFollowUps(ctx, cfg, now)
 	h.Service.startInboxAgents(ctx, cfg)
 
 	state, wake, _ := handlingNow(h, it)
-	h.Service.inbox.mu.Lock()
-	running := inboxConversationRunning(it)
+	h.Service.inbox.Hold()
+	running := it.ConversationRunning()
 	f := it.Follow
 	kinds := append([]string(nil), chainKinds(it)...)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if state != HandlingLooking || !wake || !running || h.f.made != 0 {
 		t.Fatalf("the admitted source wake lost its slot: handling %q, wake %v, running %v, starts %d", state, wake, running, h.f.made)
 	}
@@ -249,10 +249,10 @@ func wakeSlotsOccupyOnlySlot(h *inboxHub, id string) *InboxItem {
 	now := time.Now().UTC()
 	busy := actionItem(id, now)
 	busy.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: id + "-session", Of: busy.Last}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[busy.ID] = busy
-	h.Service.inbox.setHandling(busy, HandlingLooking, "", now)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[busy.ID] = busy
+	busy.SetHandling(HandlingLooking, "", now)
+	h.Service.inbox.Release()
 	return busy
 }
 
@@ -266,9 +266,9 @@ func TestInboxWakeSlotsInstructAfterDeferredStopDoesNotRestoreAgent(t *testing.T
 	if !h.Service.recordInboxAgentStops(ctx, sess) {
 		t.Fatal("the Agent stop was not recorded")
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	deferred := it.Agent.DeferredAt != nil
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if !deferred {
 		t.Fatal("the test stop did not wait for the occupied slot")
 	}
@@ -307,9 +307,9 @@ func TestInboxWakeSlotsStopThenReplyAdmissionRestoresWaiting(t *testing.T) {
 	rest, changed := h.Service.applyGroupStates(ctx, inboxGroupStateTestSource(), []connector.InboxThing{report})
 	requireInboxGroupStateChange(t, rest, changed, it)
 
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.setHandling(busy, HandlingWaiting, "", time.Now().UTC())
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	busy.SetHandling(HandlingWaiting, "", time.Now().UTC())
+	h.Service.inbox.Release()
 	h.Service.checkInboxFollowUps(ctx, InboxAgentConfig{Enabled: true, Concurrency: 1}, time.Now())
 	h.Service.deliverPending(ctx)
 	if state, _, _ := handlingNow(h, it); state != HandlingLooking {
@@ -317,9 +317,9 @@ func TestInboxWakeSlotsStopThenReplyAdmissionRestoresWaiting(t *testing.T) {
 	}
 
 	started := time.Now().Add(-2 * time.Minute)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Agent.StartedAt = &started
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	h.f.setSessions("server", proto.Session{SessionID: "session-1", Status: proto.StatusIdle})
 	h.Service.sweepInboxAgents(ctx, InboxAgentConfig{Enabled: true, Concurrency: 1}, time.Now())
 	state, _, back := handlingNow(h, it)
@@ -331,9 +331,9 @@ func TestInboxWakeSlotsStopThenReplyAdmissionRestoresWaiting(t *testing.T) {
 
 func wakeSlotsLatestAgentLink(t *testing.T, h *inboxHub, it *InboxItem) InboxChainLink {
 	t.Helper()
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	link := inboxLatestAgentLink(it)
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
+	link := it.LatestAgentLink()
 	if link == nil {
 		t.Fatal("the item has no current Agent link")
 	}
@@ -378,12 +378,12 @@ func TestInboxWakeSlotsStaleDeferredStopDoesNotWakeConfirmedAgent(t *testing.T) 
 	wakeSlotsAgentTestRelease(t, h, busy)
 	h.Service.checkInboxFollowUps(ctx, cfg, time.Now())
 
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	state := it.Handling.State
 	wake := it.Agent.Wake
 	wakeSlot := it.Agent.WakeSlot
 	running := h.Service.inbox.inboxRunning()
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if state != HandlingAgent || wake || wakeSlot || running != 0 {
 		t.Fatalf("stale Agent A consumed B's handling or a capacity slot: handling %q, wake %v, wake_slot %v, running %d", state, wake, wakeSlot, running)
 	}
@@ -405,9 +405,9 @@ func TestInboxWakeSlotsStaleDeferredStopDoesNotWakeConfirmedAgent(t *testing.T) 
 	}
 
 	started := time.Now().Add(-5 * time.Minute)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Agent.StartedAt = &started
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	h.Service.sweepInboxAgents(ctx, cfg, time.Now())
 	if state, _, _ := handlingNow(h, it); state != HandlingAgent {
 		t.Fatalf("working Agent B did not retain ordinary sweep supervision: %q", state)
@@ -442,10 +442,10 @@ func TestInboxWakeSlotsSameSweepDeferredSettledStopSurvives(t *testing.T) {
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent = cfg })
 	busy := wakeSlotsOccupyOnlySlot(h, "wake-slots-same-sweep-busy")
 	started := time.Now().Add(-5 * time.Minute)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Agent.StartedAt = &started
 	it.Agent.Back = ""
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 
 	// Do not record the stop first: this sweep must discover it through the reachable node.
 	h.Service.sweepInboxAgents(ctx, cfg, time.Now())

@@ -74,18 +74,18 @@ func TestTaskRepositoryArtifactsRouteFeedbackToExistingAgent(t *testing.T) {
 				waitFor(t, "feedback on the existing task Agent", func() bool {
 					return len(sentToAgent(f)) > before
 				})
-				s.inbox.mu.Lock()
+				s.inbox.Hold()
 				linked := it.Agent != nil && it.Agent.TodoID == todo.ID
-				s.inbox.mu.Unlock()
+				s.inbox.Release()
 				sent := sentToAgent(f)[before:]
 				if !linked || len(sent) != 1 || !strings.Contains(sent[0], comment.fragment) {
 					t.Fatalf("saved link did not route to its Agent: linked=%v, notes=%v", linked, sent)
 				}
 				before++
 				s.handPass(t.Context())
-				s.inbox.mu.Lock()
+				s.inbox.Hold()
 				stillLinked := it.Agent != nil && it.Agent.TodoID == todo.ID
-				s.inbox.mu.Unlock()
+				s.inbox.Release()
 				if !stillLinked || len(sentToAgent(f)) != before {
 					t.Fatal("repository scope cleared the link or replay delivered twice")
 				}
@@ -246,9 +246,9 @@ func TestInboxSavedRepositoryLinksRemainUnambiguousAndOpen(t *testing.T) {
 				it.Connector.URL = strings.Replace(url, "example/project", "other/project", 1)
 			}
 			s.linkInboxTaskURLs(t.Context())
-			s.inbox.mu.Lock()
+			s.inbox.Hold()
 			linked := it.Agent != nil && it.Agent.TodoID != ""
-			s.inbox.mu.Unlock()
+			s.inbox.Release()
 			if linked != (name == "unique") {
 				t.Fatal("incorrect deterministic association", name, it.Agent)
 			}

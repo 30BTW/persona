@@ -59,9 +59,9 @@ func TestNewMailIsTranslatedBeforeItIsOpened(t *testing.T) {
 		t.Fatalf("English translation %+v, Chinese translations %+v (%d asked)", tr, zh.Translations, translated())
 	}
 	// The list carries subject and preview, not the body.
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	listed := en.Listed()
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if l := listed.Translations["zh-Hans"]; l == nil || l.Subject == "" || l.Text != "" {
 		t.Fatalf("listed: %+v", l)
 	}
@@ -202,12 +202,12 @@ func pauseTranslationCommit(t *testing.T, h *inboxHub) (<-chan struct{}, func())
 func assertNoNewMailTranslation(t *testing.T, h *inboxHub, en *InboxItem) {
 	t.Helper()
 	b := &h.Service.inbox
-	b.mu.Lock()
+	b.Hold()
 	queued, current := en.Translations["zh-Hans"], (*InboxTranslation)(nil)
-	if cur := b.items[en.ID]; cur != nil {
+	if cur := b.look().Items()[en.ID]; cur != nil {
 		current = cur.Translations["zh-Hans"]
 	}
-	b.mu.Unlock()
+	b.Release()
 	h.st.imu.Lock()
 	raw := string(h.st.rows[en.ID])
 	h.st.imu.Unlock()
@@ -224,19 +224,19 @@ func TestInboxTranslationRechecksVersionAndVisibility(t *testing.T) {
 	}
 	replace := func(h *inboxHub, en *InboxItem, edit func(*InboxItem)) {
 		b := &h.Service.inbox
-		b.mu.Lock()
+		b.Hold()
 		cur, mail := *en, *en.Mail
 		cur.Mail = &mail
 		edit(&cur)
-		b.items[en.ID] = &cur
-		b.mu.Unlock()
+		b.look().Items()[en.ID] = &cur
+		b.Release()
 	}
 	exclude := func(h *inboxHub, en *InboxItem) { replace(h, en, func(it *InboxItem) { it.VisibilityExcluded = true }) }
 	forget := func(h *inboxHub, en *InboxItem, quarantined bool) {
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		en.VisibilityExcluded = quarantined
-		delete(h.Service.inbox.items, en.ID)
-		h.Service.inbox.mu.Unlock()
+		delete(h.Service.inbox.look().Items(), en.ID)
+		h.Service.inbox.Release()
 	}
 	tests := []struct {
 		name             string

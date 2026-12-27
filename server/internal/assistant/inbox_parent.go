@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -69,7 +70,7 @@ func (b *inboxBook) offerParent(it *InboxItem, p *InboxParent) {
 	}
 	it.Parent = p
 	if p.Kind == ParentInbox { // grown out of another chat / source's item: related across atoms (inbox_events.go)
-		relate(it, b.items[p.ID])
+		relate(it, b.Held().Items()[p.ID])
 	}
 }
 
@@ -77,7 +78,7 @@ func (b *inboxBook) offerParent(it *InboxItem, p *InboxParent) {
 // with its ancestors within maxParentDepth. Under b.mu.
 func (b *inboxBook) parentFits(id, parent string) error {
 	return inboxcontext.CheckParentFits(id, parent, maxParentDepth, func(cur string) (string, string, bool) {
-		if up := b.items[cur]; up != nil && up.Parent != nil {
+		if up := b.Held().Items()[cur]; up != nil && up.Parent != nil {
 			return up.Parent.Kind, up.Parent.ID, true
 		}
 		return "", "", false
@@ -91,7 +92,7 @@ func (s *Service) setInboxParent(ctx context.Context, id string, p *InboxParent)
 	if err != nil {
 		return InboxItem{}, code, err
 	}
-	failed := s.saveInboxUndo(ctx, []*InboxItem{w.it}, func(failed map[string]bool) {
+	failed := s.inbox.SaveUndo(ctx, []*InboxItem{w.it}, func(failed map[string]bool) {
 		if failed[id] {
 			b.rollbackParentLocked(w)
 		}
@@ -123,13 +124,13 @@ func (s *Service) inboxTree(kind, id string) (InboxTree, error) {
 		return InboxTree{}, err
 	}
 	b := &s.inbox
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	b.Hold()
+	defer b.Release()
 	t := InboxTree{Node: InboxParent{Kind: kind, ID: id}, Ancestors: []InboxTreeUp{}, Children: []InboxItem{}}
 	if kind == ParentInbox {
-		it, ok := b.items[id]
+		it, ok := b.Held().Items()[id]
 		if !ok {
-			return InboxTree{}, errNoInboxItem
+			return InboxTree{}, ledger.ErrNoItem
 		}
 		c := it.Listed()
 		t.Item = &c
@@ -137,7 +138,7 @@ func (s *Service) inboxTree(kind, id string) (InboxTree, error) {
 			up := InboxTreeUp{InboxParent: *p}
 			next := (*InboxParent)(nil)
 			if p.Kind == ParentInbox {
-				if x, ok := b.items[p.ID]; ok && x.ID != id {
+				if x, ok := b.Held().Items()[p.ID]; ok && x.ID != id {
 					c := x.Listed()
 					up.Item, next = &c, x.Parent
 				}
@@ -146,7 +147,7 @@ func (s *Service) inboxTree(kind, id string) (InboxTree, error) {
 			p = next
 		}
 	}
-	b.each(func(x *InboxItem) {
+	b.Each(func(x *InboxItem) {
 		if x.Parent != nil && x.Parent.Kind == kind && x.Parent.ID == id && x.ID != id {
 			t.Children = append(t.Children, x.Listed())
 		}
@@ -175,8 +176,8 @@ func (s *Service) inboxParentRoutes() {
 					unshown = s.todosHidden(r.Context(), []string{t.Node.ID}, nil)[t.Node.ID]
 				}
 				b := &s.inbox
-				b.mu.Lock()
-				defer b.mu.Unlock()
+				b.Hold()
+				defer b.Release()
 				ok, children, ancestors := inboxcontext.FilterInboxTree(
 					t.Item != nil, t.Item != nil && inboxVisibilityAllowedLocked(b, t.Item, visCfg, allowed),
 					t.Children, func(it *InboxItem) bool { return inboxVisibilityAllowedLocked(b, it, visCfg, allowed) },
@@ -201,6 +202,6 @@ func (s *Service) inboxParentRoutes() {
 				}
 				return s.projectInboxItems(w, r, t.Children, others...)
 			},
-			func(err error) bool { return errors.Is(err, errNoInboxItem) })
+			func(err error) bool { return errors.Is(err, ledger.ErrNoItem) })
 	})
 }

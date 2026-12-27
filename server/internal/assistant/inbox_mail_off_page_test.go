@@ -27,16 +27,16 @@ func offPageHub(t *testing.T, tier string, sent time.Time) (*inboxHub, *InboxIte
 	}}}}
 	h.collectInbox(context.Background(), roundFull)
 	waitTriage(h) // the round's triage pass (no model: the fallback tier) runs in the background
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
 	var it *InboxItem
-	for _, x := range h.Service.inbox.items {
+	for _, x := range h.Service.inbox.look().Items() {
 		if x.Mail != nil && slices.Equal(x.Mail.UIDs, []uint32{1}) {
 			it = x
 		}
 	}
 	if it == nil || !it.Open() {
-		t.Fatalf("setup: no open item for the digest among %d", len(h.Service.inbox.items))
+		t.Fatalf("setup: no open item for the digest among %d", len(h.Service.inbox.look().Items()))
 	}
 	it.Tier, it.TriagedAt = tier, it.Last // what triage would have said
 	return h, it
@@ -53,8 +53,8 @@ func (h *inboxHub) leaves(box map[uint32]bool) {
 
 func (h *inboxHub) itemState(it *InboxItem) (open, read bool, doneBy string) {
 	waitTriage(h)
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
 	return it.Open(), it.Read, it.DoneBy
 }
 
@@ -125,9 +125,9 @@ func TestInboxMailOffThePageFollowsTheMailbox(t *testing.T) {
 func TestInboxMailOffThePagePastTheWindowIsFiled(t *testing.T) {
 	h, it := offPageHub(t, TierFYI, time.Now().Add(-time.Hour))
 	h.leaves(nil) // the hub can't say: the window alone files it
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.UpdatedAt = time.Now().Add(-inboxWindow - time.Hour)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	h.collectInbox(context.Background(), roundFull)
 	if open, read, by := h.itemState(it); open || !read || by != "read" {
 		t.Fatalf("past the window off the page: open %v, read %v, done_by %q", open, read, by)
@@ -148,9 +148,9 @@ func TestInboxMailOffThePageNeedsYouStaysOpen(t *testing.T) {
 			h, it := offPageHub(t, TierAction, time.Now().Add(-time.Hour))
 			h.leaves(c.box)
 			if c.age > 0 {
-				h.Service.inbox.mu.Lock()
+				h.Service.inbox.Hold()
 				it.UpdatedAt = time.Now().Add(-c.age)
-				h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Release()
 			}
 			h.collectInbox(context.Background(), roundFull)
 			if open, read, by := h.itemState(it); !open || !read || by != "" {
@@ -218,13 +218,13 @@ func TestInboxMailOpenItemsDoNotGrowWithTheMailbox(t *testing.T) {
 		h.in.mu.Unlock()
 		h.Service.inbox.applyMail(a, slices.Clone(box[max(len(box)-page, 0):]), now)
 		h.Service.settleMailOffPage(ctx, a, now)
-		h.Service.inbox.mu.Lock()
-		for _, it := range h.Service.inbox.items {
+		h.Service.inbox.Hold()
+		for _, it := range h.Service.inbox.look().Items() {
 			if it.Open() && it.Tier == "" {
 				it.Tier, it.TriagedAt = TierNoise, it.Last
 			}
 		}
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 	}
 	uid := uint32(0)
 	var now time.Time
@@ -242,10 +242,10 @@ func TestInboxMailOpenItemsDoNotGrowWithTheMailbox(t *testing.T) {
 		now = now.Add(time.Hour)
 		round(now)
 	}
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
 	open := 0
-	for _, it := range h.Service.inbox.items {
+	for _, it := range h.Service.inbox.look().Items() {
 		if it.Open() {
 			open++
 		}

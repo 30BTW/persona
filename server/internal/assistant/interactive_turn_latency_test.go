@@ -196,9 +196,9 @@ func TestInteractiveInboxHandoffPersistsDeliveryBeforeRetryingRecord(t *testing.
 	}
 	// New email arrived before the Inbox record could commit. Record the turn
 	// that went in, but leave the newer item unread and open.
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Last = "101"
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	st.imu.Lock()
 	st.down = nil
 	st.imu.Unlock()

@@ -102,9 +102,10 @@ func (b *inboxBook) inboxAgentPromptFor(it *InboxItem, owner string, kbc *prompt
 // no triage goroutine from workTick), as a WaitGroup's Add from zero must not race its Wait.
 func (s *Service) waitWorkEvents() { s.work.eventWrites.Wait() }
 
-// withKnowledge gives s, a Service a test built as a literal, the knowledge component New gives every Service, with
-// no knowledge base: a literal's knowledge field is nil.
+// withKnowledge gives s, a Service a test built as a literal, the knowledge component and the Inbox's book New gives
+// every Service, with no knowledge base: a literal's knowledge field is nil.
 func withKnowledge(s *Service) *Service {
+	s.inbox.assemble(inboxHost{s})
 	s.knowledge = newKnowledge(s, nil)
 	return s
 }

@@ -125,11 +125,11 @@ func TestInboxTodoForwardSharedNumberPreservesEventKindAndRejectsZeroThread(t *t
 		Connector: &InboxConnector{Thread: "example/repo#0"},
 	}
 
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	for _, it := range []*InboxItem{issueEvent, prEvent, threadOnlyEvent, zeroEvent} {
-		s.inbox.items[it.ID] = it
+		s.inbox.look().Items()[it.ID] = it
 	}
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 
 	before := len(sentToAgent(f))
 	s.handPass(ctx)
@@ -244,9 +244,9 @@ func TestInboxTodoForwardOffDoesZeroForwards(t *testing.T) {
 		UpdatedAt: time.Now(),
 		Connector: &InboxConnector{Thread: "example/repo#55", URL: "https://github.com/example/repo/pull/55#discussion_r1"},
 	}
-	s.inbox.mu.Lock()
-	s.inbox.items[it.ID] = it
-	s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	s.inbox.look().Items()[it.ID] = it
+	s.inbox.Release()
 
 	before := len(sentToAgent(f))
 	s.handPass(ctx)
@@ -300,9 +300,9 @@ func TestInboxTodoForwardPROverIssuePrecedenceAndTodoRepositories(t *testing.T) 
 		UpdatedAt: time.Now(),
 		Connector: &InboxConnector{Thread: "example/repo#100", URL: "https://github.com/Example/Repo/pull/100#discussion_r999"},
 	}
-	s.inbox.mu.Lock()
-	s.inbox.items[it.ID] = it
-	s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	s.inbox.look().Items()[it.ID] = it
+	s.inbox.Release()
 
 	before := len(sentToAgent(f))
 	s.handPass(ctx)
@@ -363,9 +363,9 @@ func TestInboxTodoForwardPROverIssuePrecedenceAndTodoRepositories(t *testing.T) 
 		UpdatedAt: time.Now(),
 		Connector: &InboxConnector{Thread: "example/repo#200", URL: "https://github.com/example/repo/issues/200#issuecomment-5"},
 	}
-	s.inbox.mu.Lock()
-	s.inbox.items[it2.ID] = it2
-	s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	s.inbox.look().Items()[it2.ID] = it2
+	s.inbox.Release()
 	s.handPass(ctx)
 	if it2.TodoForward == nil || it2.TodoForward.TodoID != todoIssue.ID || it2.TodoForward.MatchKind != todoForwardMatchIssue || it2.TodoForward.Status != TodoForwardSent {
 		t.Fatalf("expected Issue match on todoIssue, got %+v", it2.TodoForward)
@@ -417,11 +417,11 @@ func TestInboxTodoForwardSkipsClosedTodosAndSelfAuthor(t *testing.T) {
 		Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/77", Tags: []connector.Tag{{Key: "self", Value: "true"}}},
 	}
 
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	for _, it := range []*InboxItem{closedItem, selfNameItem, selfMailItem, selfTagItem} {
-		s.inbox.items[it.ID] = it
+		s.inbox.look().Items()[it.ID] = it
 	}
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 
 	before := len(sentToAgent(f))
 	s.handPass(ctx)
@@ -447,9 +447,9 @@ func TestInboxTodoForwardIdempotencyPersistedAcrossReload(t *testing.T) {
 		Preview: "Looks good, minor nit", Last: "c1", UpdatedAt: time.Now(),
 		Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/303#discussion_r1"},
 	}
-	s.inbox.mu.Lock()
-	s.inbox.items[it.ID] = it
-	s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	s.inbox.look().Items()[it.ID] = it
+	s.inbox.Release()
 
 	before := len(sentToAgent(f))
 	s.forwardInboxToTodos(ctx)
@@ -468,9 +468,9 @@ func TestInboxTodoForwardIdempotencyPersistedAcrossReload(t *testing.T) {
 	s.inbox.forwardLoaded = false
 	s.inbox.forwardLedger = nil
 	s.inbox.forwardMu.Unlock()
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	it.TodoForward = nil
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 
 	s.forwardInboxToTodos(ctx)
 	if got := len(sentToAgent(f)) - before; got != 1 {
@@ -478,10 +478,10 @@ func TestInboxTodoForwardIdempotencyPersistedAcrossReload(t *testing.T) {
 	}
 
 	// A genuinely new comment (Last changes c1 -> c2) on the same thread SHOULD forward once.
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	it.Last = "c2"
 	it.Preview = "Second review comment"
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 	s.forwardInboxToTodos(ctx)
 	if got := len(sentToAgent(f)) - before; got != 2 {
 		t.Fatalf("new comment forward sent %d, want 2", got)
@@ -505,9 +505,9 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 			Preview: "Please rebase", Last: "c1", UpdatedAt: time.Now(),
 			Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/401"},
 		}
-		s.inbox.mu.Lock()
-		s.inbox.items[it.ID] = it
-		s.inbox.mu.Unlock()
+		s.inbox.Hold()
+		s.inbox.look().Items()[it.ID] = it
+		s.inbox.Release()
 		before := len(sentToAgent(f))
 		s.forwardInboxToTodos(ctx)
 		if got := len(sentToAgent(f)) - before; got != 1 {
@@ -534,9 +534,9 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 			Preview: "One more nit", Last: "c1", UpdatedAt: time.Now(),
 			Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/402"},
 		}
-		s.inbox.mu.Lock()
-		s.inbox.items[it.ID] = it
-		s.inbox.mu.Unlock()
+		s.inbox.Hold()
+		s.inbox.look().Items()[it.ID] = it
+		s.inbox.Release()
 		s.forwardInboxToTodos(ctx)
 		if it.TodoForward == nil || it.TodoForward.Status != TodoForwardFallback || it.TodoForward.SessionID != "conv1" {
 			t.Fatalf("expected supervisor delivery, got %+v", it.TodoForward)
@@ -569,9 +569,9 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 			Preview: "Please update docs", Last: "c1", UpdatedAt: time.Now(),
 			Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/403"},
 		}
-		s.inbox.mu.Lock()
-		s.inbox.items[it.ID] = it
-		s.inbox.mu.Unlock()
+		s.inbox.Hold()
+		s.inbox.look().Items()[it.ID] = it
+		s.inbox.Release()
 		before := len(sentToAgent(f))
 		s.forwardInboxToTodos(ctx)
 		if got := len(sentToAgent(f)) - before; got != 0 {
@@ -606,9 +606,9 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 			Preview: "CI failing", Last: "c1", UpdatedAt: time.Now(),
 			Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/404"},
 		}
-		s.inbox.mu.Lock()
-		s.inbox.items[it.ID] = it
-		s.inbox.mu.Unlock()
+		s.inbox.Hold()
+		s.inbox.look().Items()[it.ID] = it
+		s.inbox.Release()
 		s.forwardInboxToTodos(ctx)
 		if it.TodoForward == nil || it.TodoForward.Status != TodoForwardFallback || !strings.Contains(it.TodoForward.Reason, "offline") {
 			t.Fatalf("expected offline fallback, got %+v", it.TodoForward)
@@ -733,9 +733,9 @@ func TestInboxTodoForwardLedgerWriteFailureRetries(t *testing.T) {
 		Preview: "Please fix", Last: "c1", UpdatedAt: time.Now(),
 		Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/501"},
 	}
-	s.inbox.mu.Lock()
-	s.inbox.items[it.ID] = it
-	s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	s.inbox.look().Items()[it.ID] = it
+	s.inbox.Release()
 
 	// Pass 1: PutSetting fails; authoritative in-memory ledger must NOT commit and item must stay retryable.
 	s.forwardInboxToTodos(ctx)
@@ -803,9 +803,9 @@ func TestInboxTodoForwardSendUnknownRetriesSameClientIDWithoutFallback(t *testin
 		Preview: "Please check timeout", Last: "c1", UpdatedAt: time.Now(),
 		Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/502"},
 	}
-	s.inbox.mu.Lock()
-	s.inbox.items[it.ID] = it
-	s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	s.inbox.look().Items()[it.ID] = it
+	s.inbox.Release()
 
 	f.mu.Lock()
 	f.failSend = context.DeadlineExceeded
@@ -889,9 +889,9 @@ func TestInboxTodoForwardMandatoryFallbackWorksWithoutInboxSignalsAndHandlesUnac
 			Preview: "Please update spec", Last: "c1", UpdatedAt: time.Now(),
 			Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/503"},
 		}
-		s.inbox.mu.Lock()
-		s.inbox.items[it.ID] = it
-		s.inbox.mu.Unlock()
+		s.inbox.Hold()
+		s.inbox.look().Items()[it.ID] = it
+		s.inbox.Release()
 
 		s.forwardInboxToTodos(ctx)
 		if it.TodoForward == nil || it.TodoForward.Status != TodoForwardFallback {
@@ -932,9 +932,9 @@ func TestInboxTodoForwardMandatoryFallbackWorksWithoutInboxSignalsAndHandlesUnac
 			Preview: "Needs fix", Last: "c1", UpdatedAt: time.Now(),
 			Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/504"},
 		}
-		s.inbox.mu.Lock()
-		s.inbox.items[it.ID] = it
-		s.inbox.mu.Unlock()
+		s.inbox.Hold()
+		s.inbox.look().Items()[it.ID] = it
+		s.inbox.Release()
 
 		s.forwardInboxToTodos(ctx)
 		if it.TodoForward == nil || it.TodoForward.Status != TodoForwardFallback {
@@ -963,9 +963,9 @@ func TestInboxTodoForwardMandatoryFallbackWorksWithoutInboxSignalsAndHandlesUnac
 			Preview: "Please review", Last: "c1", UpdatedAt: time.Now(),
 			Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/505"},
 		}
-		s.inbox.mu.Lock()
-		s.inbox.items[it.ID] = it
-		s.inbox.mu.Unlock()
+		s.inbox.Hold()
+		s.inbox.look().Items()[it.ID] = it
+		s.inbox.Release()
 
 		s.forwardInboxToTodos(ctx)
 		if it.TodoForward == nil || it.TodoForward.Status != TodoForwardFallback {
@@ -1147,11 +1147,11 @@ func TestInboxTodoForwardMultiHostMRAndSelfAuthorSemantics(t *testing.T) {
 		Mail: &InboxMail{AccountID: "m1", From: MailAddress{Name: "Bob", Email: "bob@example.com"}},
 	}
 
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	for _, it := range []*InboxItem{ciItem, selfItem, glItem} {
-		s.inbox.items[it.ID] = it
+		s.inbox.look().Items()[it.ID] = it
 	}
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 
 	before := len(sentToAgent(f))
 	s.forwardInboxToTodos(ctx)
@@ -1199,9 +1199,9 @@ func TestInboxTodoForwardMultiHostMRAndSelfAuthorSemantics(t *testing.T) {
 		Preview: "Comment", Last: "c878", UpdatedAt: now,
 		Connector: &InboxConnector{URL: sharedMR},
 	}
-	s.inbox.mu.Lock()
-	s.inbox.items[ambigItem.ID] = ambigItem
-	s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	s.inbox.look().Items()[ambigItem.ID] = ambigItem
+	s.inbox.Release()
 	s.forwardInboxToTodos(ctx)
 	if ambigItem.TodoForward != nil || len(sentToAgent(f))-before != 2 {
 		t.Fatalf("ambiguous MR binding must not forward: %+v", ambigItem.TodoForward)
@@ -1220,9 +1220,9 @@ func TestInboxTodoForwardMultiHostMRAndSelfAuthorSemantics(t *testing.T) {
 		Preview: "Changes requested", Last: "r99", UpdatedAt: now,
 		Connector: &InboxConnector{URL: fallbackMR + "/files"},
 	}
-	s.inbox.mu.Lock()
-	s.inbox.items[fbItem.ID] = fbItem
-	s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	s.inbox.look().Items()[fbItem.ID] = fbItem
+	s.inbox.Release()
 	s.forwardInboxToTodos(ctx)
 	if fbItem.TodoForward == nil || fbItem.TodoForward.Status != TodoForwardFallback || fbItem.TodoForward.CanonicalURL != fallbackMR {
 		t.Fatalf("expected supervisor fallback for MR without active Agent, got %+v", fbItem.TodoForward)

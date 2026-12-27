@@ -56,10 +56,10 @@ func TestInboxReplayToolReadOnlyFiltersExactRetainedItems(t *testing.T) {
 	}
 	base := "larkcli:chat:oc_example_chat"
 	add := func(id, source, thread, last, body string) {
-		h.Service.inbox.items[id] = &InboxItem{ID: id, Source: source, Last: last, Context: body,
+		h.Service.inbox.look().Items()[id] = &InboxItem{ID: id, Source: source, Last: last, Context: body,
 			UpdatedAt: time.Now(), Connector: &InboxConnector{Thread: thread}}
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	add("root", "larkcli", base, "om_target", "root om_real")
 	add("topic", "larkcli", base+":thread:omt_topic", "om_target", "topic om_real")
 	add("handoff", "larkcli", base+":handoff:om_target", "om_target", "handoff om_real")
@@ -68,7 +68,7 @@ func TestInboxReplayToolReadOnlyFiltersExactRetainedItems(t *testing.T) {
 	add("wrong-last", "larkcli", base, "om_other", "wrong message")
 	add("wrong-source", "lark", base, "om_target", "wrong source")
 	add("bad-thread-prefix", "larkcli", base+":threadish:omt_topic", "om_target", "wrong thread prefix")
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	h.in.mu.Lock()
 	h.in.asked = nil
 	h.in.mu.Unlock()

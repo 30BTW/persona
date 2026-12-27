@@ -1045,9 +1045,9 @@ func TestOwnerResultDeliveryDuringSupervision(t *testing.T) {
 			if name == "group Inbox" || name == "group with visible reply" {
 				id := "connector:example"
 				requireSupervisionOK(t, s.inboxReady(ctx))
-				s.inbox.mu.Lock()
-				s.inbox.items[id] = &InboxItem{ID: id, Kind: KindMention}
-				s.inbox.mu.Unlock()
+				s.inbox.Hold()
+				s.inbox.look().Items()[id] = &InboxItem{ID: id, Kind: KindMention}
+				s.inbox.Release()
 				if _, err := s.editTodo(ctx, todo.ID, db.TodoEdit{InboxItem: &id}); err != nil {
 					t.Fatal(err)
 				}

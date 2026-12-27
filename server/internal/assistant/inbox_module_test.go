@@ -106,8 +106,8 @@ func TestASettledTurnReachesTheInboxOnce(t *testing.T) {
 	h.Service.turnSettledHooks(ctx, SessionRef{MachineID: "elsewhere", SessionID: "s-sub"})
 	h.Service.turnSettledHooks(ctx, SessionRef{MachineID: "box", SessionID: "s-sub"})
 	waitFor(t, "the Agent's stop on its item", func() bool {
-		h.Service.inbox.mu.Lock()
-		defer h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Hold()
+		defer h.Service.inbox.Release()
 		return inboxAgentStoppedCount(it) == 1
 	})
 }

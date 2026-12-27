@@ -11,7 +11,7 @@ import (
 // A transient read gets background recovery rounds before the apps show a notice.
 // Only mail rounds count; one good read starts a fresh episode for that account.
 func TestInboxTransientMailNoticeRecovery(t *testing.T) {
-	var b inboxBook
+	b := newInbox()
 	names := map[string]string{"mail": "Mail"}
 	failed := func(code string) assistantwire.InboxRound {
 		return assistantwire.InboxRound{Names: names, Mail: &assistantwire.InboxMailRead{Failed: []assistantwire.InboxMailFailed{
@@ -50,7 +50,7 @@ func TestInboxTransientMailNoticeRecovery(t *testing.T) {
 }
 
 func TestInboxTransientMailNoticeAccountsAndRemoval(t *testing.T) {
-	var b inboxBook
+	b := newInbox()
 	r := assistantwire.InboxRound{Names: map[string]string{"mail": "Mail"}, Mail: &assistantwire.InboxMailRead{Failed: []assistantwire.InboxMailFailed{
 		{ID: "first", ReadError: assistantwire.ReadTimeout},
 	}}}

@@ -31,10 +31,10 @@ func (h *inboxHub) addMail(msgs ...assistantwire.InboxMailSummary) {
 
 // mailItems are the account's items by their newest UID.
 func (h *inboxHub) mailItems() map[uint32]*InboxItem {
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
 	out := map[uint32]*InboxItem{}
-	for _, it := range h.Service.inbox.items {
+	for _, it := range h.Service.inbox.look().Items() {
 		if it.Mail != nil && len(it.Mail.UIDs) > 0 {
 			out[it.Mail.UIDs[len(it.Mail.UIDs)-1]] = it
 		}
@@ -45,9 +45,9 @@ func (h *inboxHub) mailItems() map[uint32]*InboxItem {
 // needsYouAndUnread counts what the apps' badges and the hub's Needs you push count: open items in "Needs you", and
 // open unread items.
 func (h *inboxHub) needsYouAndUnread() (needsYou, unread int) {
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	for _, it := range h.Service.inbox.items {
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
+	for _, it := range h.Service.inbox.look().Items() {
 		if it.Section() == StatusAction {
 			needsYou++
 		}
@@ -91,9 +91,9 @@ func TestInboxMailReadOnArrivalIsFiled(t *testing.T) {
 	if it == nil || items[3] != nil || len(items) != 2 {
 		t.Fatalf("second round: items for UIDs %v, want the read code's added", keysOf(items))
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	open, read, by, tier, status := it.Open(), it.Read, it.DoneBy, it.Tier, it.Section()
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if open || !read || by != "read" || tier != TierNoise || status == StatusAction || !st.saved(it.ID) {
 		t.Fatalf("the read code: open %v read %v done_by %q tier %q status %q saved %v", open, read, by, tier, status, st.saved(it.ID))
 	}
@@ -151,8 +151,8 @@ func TestInboxRuleTierIsRetriedAfterAModelError(t *testing.T) {
 		t.Fatal("no item for the mail")
 	}
 	state := func() (tier, reason string, triaged bool, ruleOf string) {
-		h.Service.inbox.mu.Lock()
-		defer h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Hold()
+		defer h.Service.inbox.Release()
 		return it.Tier, it.Reason, it.TriagedAt == it.Last, it.RuleOf
 	}
 	if tier, reason, triaged, ruleOf := state(); tier != TierNoise || reason != "按规则" || triaged || ruleOf != "1" || len(model.asked()) != 1 {

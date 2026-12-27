@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
 )
@@ -39,14 +40,13 @@ func newKBInboxFixture(t *testing.T) *kbInboxFixture {
 		}
 	}
 	f.zone = e.Store.ChatZone(f.chat.ID)
-	s.inbox.init()
-	s.inbox.loaded.Store(true)
+	s.inbox.look().SetLoaded(true)
 	return f
 }
 
 func (f *kbInboxFixture) add(items ...*InboxItem) {
 	for _, it := range items {
-		f.s.inbox.items[it.ID] = it
+		f.s.inbox.look().Items()[it.ID] = it
 	}
 }
 
@@ -127,7 +127,7 @@ func TestKBChatInboxJoin(t *testing.T) {
 	at := f.at
 	now := time.Now().UTC()
 	done := now.Add(-time.Hour)
-	old := now.Add(-inboxKeepDone - time.Hour)
+	old := now.Add(-ledger.KeepDone - time.Hour)
 
 	open := kbConnectorItem("larkx:c1:2", "larkx", "c1", at)
 	open.Tier, open.Summary = TierAction, "Asks for a review"

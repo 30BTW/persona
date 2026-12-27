@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -38,12 +39,8 @@ func buildHandoffTarget(machineID string, cand handoffCandidate, sess proto.Sess
 		Title: taskapp.HandoffTargetTitle(cand.main, cand.role == handoffRoleTask, taskapp.MainChatTitle(lang), cand.title, ownTitle(sess), titles[cand.session].title), Main: cand.main}
 }
 
-func (b *inboxBook) normalizeMainHandoffLocked(it *InboxItem) bool {
-	return it != nil && it.Suggestion != nil && b.mainHandoff.NormalizeTitle(it.Suggestion.Kind, it.Suggestion.MachineID, it.Suggestion.SessionID, &it.Suggestion.TargetTitle)
-}
-
 func (s *Service) syncInboxMainHandoff(ctx context.Context) {
-	if s.inbox.loaded.Load() {
+	if s.inbox.Loaded() {
 		s.refreshInboxMainHandoff(ctx)
 	}
 }
@@ -58,16 +55,7 @@ func (s *Service) refreshInboxMainHandoff(ctx context.Context) {
 	roots := taskapp.MainHandoffRootRefs(cfg.MachineID, cfg.mainRouteMachine(), cfg.Main, rotM, rotS, former, func(id string) bool { return s.supervisionRoleOf(ctx, id).IsLeader() })
 	lh := s.logicalHistory()
 	logical, logicalOK := taskapp.ReadMainHandoffLogical(len(roots) > 0, lh.ReadLogicalIndex, lh.LogicalIndexCached)
-	lang, b := s.inbox.userLang(), &s.inbox
-	b.mu.Lock()
-	if b.mainHandoff.Update(roots, logical, logicalOK, lang, s.sameMachine) {
-		for _, it := range b.items {
-			if b.normalizeMainHandoffLocked(it) {
-				b.listMemo.forget(it.ID)
-			}
-		}
-	}
-	b.mu.Unlock()
+	s.inbox.RetitleHandoffs(roots, logical, logicalOK, s.sameMachine)
 }
 
 // handoffCandidates returns unfiltered eligible conversation candidates in priority order: main, leaders, linked task.
@@ -129,7 +117,7 @@ func (s *Service) inboxHandoffTargets(ctx context.Context, todoID, selfSid strin
 	if len(candidates) == 0 || !archOK {
 		return nil
 	}
-	devices, lang := s.devices(ctx), s.inbox.userLang()
+	devices, lang := s.devices(ctx), s.inbox.UserLang()
 	titles, _ := s.conversationTitles()
 	return taskapp.SelectHandoffTargets(candidates, selfSid, archived, archOK,
 		func(c handoffCandidate) (string, string) { return c.machine, c.session },
@@ -174,7 +162,7 @@ func (s *Service) validateHandoffTarget(ctx context.Context, todoID, selfSid, ra
 		return handoffTargetErr("%s", reason)
 	}
 	titles, _ := s.conversationTitles()
-	lang, rawSession := s.inbox.userLang(), strings.TrimSpace(rawSession)
+	lang, rawSession := s.inbox.UserLang(), strings.TrimSpace(rawSession)
 	for _, cand := range s.handoffCandidates(ctx, s.settings(ctx), todoID) {
 		if cand.session == rawSession {
 			if cm, ok := s.deviceByMachine(devices, cand.machine); ok && s.sameMachine(cm.ID, machineID) {
@@ -207,14 +195,14 @@ func (s *Service) confirmHandoff(ctx context.Context, it *InboxItem, g *InboxSug
 	mu := v.(*sync.Mutex)
 	mu.Lock()
 	defer mu.Unlock()
-	b.mu.Lock()
-	if cur := b.items[it.ID]; cur != it {
-		b.mu.Unlock()
-		return InboxItem{}, errNoInboxItem
+	b.Hold()
+	if cur := b.Held().Items()[it.ID]; cur != it {
+		b.Release()
+		return InboxItem{}, ledger.ErrNoItem
 	}
 	if handoffOp(it, op) != nil {
 		out := it.Listed()
-		b.mu.Unlock()
+		b.Release()
 		return out, nil
 	}
 	generation := it.ExternalReviewGen
@@ -224,16 +212,16 @@ func (s *Service) confirmHandoff(ctx context.Context, it *InboxItem, g *InboxSug
 	}
 	linkEligible := !it.VisibilityExcluded && !it.ExternallyRouted() && inboxTaskLinkEligible(it)
 	src, itemTitle, rawURL, prov := inboxItemLinkMeta(it)
-	b.mu.Unlock()
+	b.Release()
 	failHandoff := func(recordConfirmed bool) InboxItem {
 		now := time.Now()
-		b.mu.Lock()
+		b.Hold()
 		if recordConfirmed {
-			b.chainAdd(it, confirmedEntry(b.userLang(), text, edited, now))
+			b.ChainAdd(it, confirmedEntry(b.UserLang(), text, edited, now))
 		}
-		b.failHandling(it, i18n.T(b.userLang(), "assistant-inbox_chain.failed_handoff"), now)
+		b.failHandling(it, i18n.T(b.UserLang(), "assistant-inbox_chain.failed_handoff"), now)
 		out := it.Listed()
-		b.mu.Unlock()
+		b.Release()
 		s.saveInbox(ctx, []*InboxItem{it})
 		return out
 	}
@@ -245,15 +233,15 @@ func (s *Service) confirmHandoff(ctx context.Context, it *InboxItem, g *InboxSug
 	to := SessionRef{MachineID: target.MachineID, SessionID: target.SessionID}
 	if err := s.sendHandoffTo(ctx, to, rendered, op); err != nil {
 		if handoffRecoverableNotTaken(err) {
-			b.mu.Lock()
-			if b.items[it.ID] == it && it.Open() && it.Suggestion == nil && it.SuggestSeq == g.Version &&
+			b.Hold()
+			if b.Held().Items()[it.ID] == it && it.Open() && it.Suggestion == nil && it.SuggestSeq == g.Version &&
 				it.ReplyInstruction == nil && (it.Handling == nil || it.Handling.State != HandlingLooking) {
 				it.Suggestion = g
-				b.normalizeMainHandoffLocked(it)
-				b.listMemo.forget(it.ID)
+				b.NormalizeHandoff(it)
+				b.Relist(it.ID)
 			}
 			out := it.Listed()
-			b.mu.Unlock()
+			b.Release()
 			return out, err
 		}
 		return failHandoff(!handoffTargetGone(err)), err
@@ -268,14 +256,14 @@ func (s *Service) confirmHandoff(ctx context.Context, it *InboxItem, g *InboxSug
 	if target.Role == handoffRoleTask && linkEligible {
 		linkedTodoID, linkedTitle = s.resolveAndPersistHandoffTask(ctx, it.ID, todoID, false, to, nil, src, itemTitle, rawURL, prov, now)
 	}
-	b.mu.Lock()
-	b.chainAdd(it, confirmedEntry(b.userLang(), text, edited, now))
+	b.Hold()
+	b.ChainAdd(it, confirmedEntry(b.UserLang(), text, edited, now))
 	b.noteHandoffTarget(it, target, op, now, generation)
-	if linkedTodoID != "" && b.items[it.ID] == it && !it.VisibilityExcluded && !it.ExternallyRouted() && inboxTaskLinkEligible(it) {
+	if linkedTodoID != "" && b.Held().Items()[it.ID] == it && !it.VisibilityExcluded && !it.ExternallyRouted() && inboxTaskLinkEligible(it) {
 		b.applyHandoffTaskFollowLocked(it, linkedTodoID, linkedTitle, now, false)
 	}
 	out := it.Listed()
-	b.mu.Unlock()
+	b.Release()
 	if failed := s.saveInbox(ctx, []*InboxItem{it}); failed[it.ID] {
 		s.logf("inbox: %s was handed to %s but could not be saved; the live state stays until the next save", it.ID, short(to.SessionID))
 	}

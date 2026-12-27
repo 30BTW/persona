@@ -414,9 +414,9 @@ func TestInboxDraftRules(t *testing.T) {
 		Doc:   &InboxDoc{NoticeID: "n1", Rows: []DocRow{{Ref: "r1", Status: []DocStatus{{Field: "状态", Options: []DocOption{{Name: "完成"}}}}}}},
 		Agent: &InboxAgent{State: AgentRunning, SessionID: "s1"}}
 	h.Service.inboxReady(context.Background())
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[doc.ID] = doc
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[doc.ID] = doc
+	h.Service.inbox.Release()
 	s := h.Service
 
 	for _, args := range []map[string]any{{"text": "  "}, {"note": "n"}, {"text": "hi", "changes": "x"}} {

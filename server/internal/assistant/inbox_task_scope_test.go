@@ -55,17 +55,17 @@ func TestInboxJudgeGitHubItemNeedsItsRepository(t *testing.T) {
 			model, calls := captureModel(t, reply)
 			h.in.setModel(model)
 			it := githubIssueItem("github:issue12")
-			h.Service.inbox.mu.Lock()
-			h.Service.inbox.items[it.ID] = it
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Hold()
+			h.Service.inbox.look().Items()[it.ID] = it
+			h.Service.inbox.Release()
 			h.Service.handPass(ctx)
 			got := calls()
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			linked := ""
 			if it.Agent != nil {
 				linked = it.Agent.TodoID
 			}
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			if !named {
 				if len(got) != 0 || linked != "" {
 					t.Fatalf("judge calls=%d linked=%q: a task that never names the repository was offered", len(got), linked)
@@ -103,9 +103,9 @@ func TestInboxJudgeNeedsEvidence(t *testing.T) {
 			h.in.setModel(fakeModel(t, `{"task_id":"todo_1","evidence":"`+c.evidence+`"}`))
 			it := actionItem("lark:f1:12", time.Now())
 			it.Agent = &InboxAgent{State: AgentQueued}
-			h.Service.inbox.mu.Lock()
-			h.Service.inbox.items[it.ID] = it
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Hold()
+			h.Service.inbox.look().Items()[it.ID] = it
+			h.Service.inbox.Release()
 			if got := h.Service.linkTask(ctx, it, []prompts.InboxTask{task}); got != c.linked || it.Agent.TodoID != "" {
 				t.Fatalf("linked=%v (%q), want %v (TodoID empty)", got, it.Agent.TodoID, c.linked)
 			}
@@ -131,9 +131,9 @@ func TestInboxJudgeThreadNarrowsCandidates(t *testing.T) {
 			it.Connector = &InboxConnector{Thread: "larkcli:chat:oc_chat456:thread:omt_thread123",
 				Tags: []connector.Tag{{Key: "chat", Value: "oc_chat456", Name: "Group"}}}
 			it.Agent = &InboxAgent{State: AgentQueued}
-			h.Service.inbox.mu.Lock()
-			h.Service.inbox.items[it.ID] = it
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Hold()
+			h.Service.inbox.look().Items()[it.ID] = it
+			h.Service.inbox.Release()
 			if !h.Service.linkTask(ctx, it, h.Service.activeTasks(ctx)) || it.Agent.TodoID != "" {
 				t.Fatalf("not suggested cleanly: %+v", it.Agent)
 			}
@@ -159,13 +159,13 @@ func TestInboxStaleGitHubLinkIsCleared(t *testing.T) {
 	}
 	stale, kept := githubIssueItem("github:stale"), githubIssueItem("github:kept")
 	stale.Agent, kept.Agent = &InboxAgent{State: AgentSkipped, TodoID: wrong.ID}, &InboxAgent{State: AgentSkipped, TodoID: right.ID}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[stale.ID], h.Service.inbox.items[kept.ID] = stale, kept
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[stale.ID], h.Service.inbox.look().Items()[kept.ID] = stale, kept
+	h.Service.inbox.Release()
 	h.Service.linkInboxTaskURLs(ctx)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	staleID, keptID := stale.Agent.TodoID, kept.Agent.TodoID
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if staleID != "" || keptID != right.ID {
 		t.Fatalf("stale=%q kept=%q", staleID, keptID)
 	}

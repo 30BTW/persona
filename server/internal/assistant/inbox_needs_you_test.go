@@ -59,7 +59,6 @@ func TestInboxNeedsYouToldToTheHub(t *testing.T) {
 	f.inbox = newFakeInbox()
 	st := newInboxMemStore()
 	s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
-	s.inbox.init()
 	waitNeedsYouIdle(t, s)
 	if got := needsYouTold(t, f); len(got) != 0 {
 		t.Fatalf("told %v before what is stored was read", got)
@@ -91,15 +90,15 @@ func TestInboxNeedsYouToldToTheHub(t *testing.T) {
 		item("working", func(it *InboxItem) { it.Tier, it.Handling = TierAction, &InboxHandling{State: HandlingWaiting} }),
 		item("done", func(it *InboxItem) { it.Tier, it.DoneAt = TierAction, &done }),
 	}
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	want := 0
 	for _, it := range items {
-		s.inbox.items[it.ID] = it
+		s.inbox.look().Items()[it.ID] = it
 		if listed := it.Listed(); listed.Status == StatusAction {
 			want++ // what the apps count: open items the list puts under "Needs you"
 		}
 	}
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 	if want != 4 {
 		t.Fatalf("the list has %d items under Needs you, want 4", want)
 	}
@@ -153,10 +152,10 @@ func TestInboxNeedsYouDoesNotWaitForTheHub(t *testing.T) {
 	go func() {
 		defer close(told)
 		for i := range 5 {
-			s.inbox.mu.Lock()
+			s.inbox.Hold()
 			it := mailItem("m"+string(rune('0'+i)), "shop@example.com", "Shop")
-			s.inbox.items[it.ID] = it
-			s.inbox.mu.Unlock()
+			s.inbox.look().Items()[it.ID] = it
+			s.inbox.Release()
 			s.tellInboxNeedsYou()
 		}
 	}()

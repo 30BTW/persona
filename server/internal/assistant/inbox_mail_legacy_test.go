@@ -21,7 +21,7 @@ func TestSubjectlessItemFromBeforeIsSuperseded(t *testing.T) {
 	legacy := func(b *inboxBook) *InboxItem {
 		it := &InboxItem{ID: fmt.Sprintf("mail:acc:%s:1", subjectlessThread), Source: "mail", Kind: KindMail, Account: "acc", Tier: TierNoise,
 			Last: "2", Count: 2, Mail: &InboxMail{AccountID: "acc", Mailbox: "INBOX", Thread: subjectlessThread, UIDs: []uint32{1, 2}}}
-		b.items[it.ID] = it
+		b.look().Items()[it.ID] = it
 		return it
 	}
 
@@ -36,7 +36,7 @@ func TestSubjectlessItemFromBeforeIsSuperseded(t *testing.T) {
 		t.Fatalf("the old subject-less item is still open: done_by %q", old.DoneBy)
 	}
 	listed := map[uint32]int{}
-	for _, it := range b.items {
+	for _, it := range b.look().Items() {
 		if it.Open() && it.Mail != nil {
 			for _, uid := range it.Mail.UIDs {
 				listed[uid]++
@@ -60,7 +60,7 @@ func TestSubjectlessItemFromBeforeIsSuperseded(t *testing.T) {
 
 func listedUIDs(b *inboxBook) map[uint32]int {
 	out := map[uint32]int{}
-	for _, it := range b.items {
+	for _, it := range b.look().Items() {
 		if it.Open() && it.Mail != nil {
 			for _, uid := range it.Mail.UIDs {
 				out[uid]++
@@ -83,7 +83,7 @@ func TestSubjectlessItemKeepsWhatCannotMove(t *testing.T) {
 	legacy := func(b *inboxBook) *InboxItem {
 		it := &InboxItem{ID: fmt.Sprintf("mail:acc:%s:1", subjectlessThread), Source: "mail", Kind: KindMail, Account: "acc", Tier: TierNoise,
 			Last: "2", Count: 2, Mail: &InboxMail{AccountID: "acc", Mailbox: "INBOX", Thread: subjectlessThread, UIDs: []uint32{1, 2}}}
-		b.items[it.ID] = it
+		b.look().Items()[it.ID] = it
 		return it
 	}
 
@@ -129,7 +129,7 @@ func TestSubjectlessItemKeptOnAnUpgradedHub(t *testing.T) {
 	b.applyMail(a, a.Messages, now.Add(-time.Minute)) // a round since #4852: an item per sender
 	old := &InboxItem{ID: fmt.Sprintf("mail:acc:%s:1", subjectlessThread), Source: "mail", Kind: KindMail, Account: "acc", Tier: TierAction,
 		Last: "2", Count: 2, Mail: &InboxMail{AccountID: "acc", Mailbox: "INBOX", Thread: subjectlessThread, UIDs: []uint32{1, 2}}}
-	b.items[old.ID] = old
+	b.look().Items()[old.ID] = old
 	b.applyMail(a, a.Messages, now)
 	if got := listedUIDs(b); got[1] != 1 || got[2] != 1 || !old.Open() || old.Tier != TierAction {
 		t.Fatalf("listed %v, old open %v tier %q", got, old.Open(), old.Tier)

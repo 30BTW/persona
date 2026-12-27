@@ -37,7 +37,7 @@ func TestGoldenInboxExtensionContext(t *testing.T) {
 	h.in.model = model
 	items := goldenItems(t)
 	it := items["dm"]
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	h.Service.triageOne(ctx, it)
 	goldenCall(t, "inbox_triage.extension_context", onlyCall(t, calls()))
 
@@ -101,7 +101,7 @@ func TestInboxDraftNeverQuote(t *testing.T) {
 			calls, stop := sequenceModel(t, c.replies...)
 			h.in.models[purposeDraft] = modelAt(t, calls.url)
 			it := goldenItems(t)["dm"]
-			h.Service.inbox.items[it.ID] = it
+			h.Service.inbox.look().Items()[it.ID] = it
 			got, err := h.Service.draftReply(ctx, it.ID, "")
 			stop()
 			if got != c.want || !errors.Is(err, c.err) || len(calls.systems) != c.calls {

@@ -82,9 +82,9 @@ func TestInboxHandlingVisibilityKeepsInstructions(t *testing.T) {
 		t.Fatalf("instruction returned %d", code)
 	}
 	toldConv(t, h, "Check the deadline first")
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	listed := it.Listed()
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if listed.Agent.SessionID != "s1" || listed.Handling.State != HandlingLooking {
 		t.Fatalf("the instruction did not continue the same chat: %+v", listed)
 	}
@@ -118,7 +118,7 @@ func setInboxConfigQueue(h *inboxHub, cfgs ...assistantwire.InboxConfig) {
 func putLarkVisibilityItem(h *inboxHub, id, feed string, at time.Time) *InboxItem {
 	it := actionItem(id, at)
 	it.Source, it.Lark = "lark", &InboxLark{FeedID: feed}
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	return it
 }
 
@@ -156,13 +156,13 @@ func TestInboxVisibilityQuarantineReleasesQueuedAndHandling(t *testing.T) {
 			}
 			if running {
 				it.Agent.State, it.Agent.SessionID = AgentRunning, "synthetic-session"
-				h.Service.inbox.setHandling(it, HandlingLooking, "", now)
+				it.SetHandling(HandlingLooking, "", now)
 			}
 			h.Service.quarantineInboxVisibility(context.Background(), visibilityTestConfig())
 			if !it.VisibilityExcluded {
 				t.Fatal("quarantine marker was not persisted on the item")
 			}
-			checkPolicyReleased(t, it, h.Service.inbox.userLang())
+			checkPolicyReleased(t, it, h.Service.inbox.UserLang())
 			if running && (it.Agent.MachineID != "" || it.Agent.SessionID != "" || it.Handling.MachineID != "" || it.Handling.SessionID != "") {
 				t.Fatalf("quarantine left live handling session: agent=%+v handling=%+v", it.Agent, it.Handling)
 			}
@@ -184,7 +184,7 @@ func TestInboxVisibilityQuarantineReleasesQueuedAndHandling(t *testing.T) {
 		if !it.VisibilityExcluded || len(conversationStarts(h.f)) != before {
 			t.Fatalf("queue pass: excluded=%v starts=%d", it.VisibilityExcluded, len(conversationStarts(h.f))-before)
 		}
-		checkPolicyReleased(t, it, h.Service.inbox.userLang())
+		checkPolicyReleased(t, it, h.Service.inbox.UserLang())
 	})
 }
 
@@ -199,9 +199,9 @@ func setPrivateStale(h *inboxHub) {
 func handledPrivateLarkHub(t *testing.T, reply string) (*inboxHub, *extensionLark, *InboxItem) {
 	t.Helper()
 	h, lark, it := handledHub(t)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Source, it.Lark.FeedID = "lark", "synthetic-private"
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if reply != "" {
 		if _, err := suggestTool(t, h, `{"kind":"reply","text":"`+reply+`"}`); err != nil {
 			t.Fatal(err)
@@ -272,9 +272,9 @@ func TestInboxVisibilityQuarantineAndFreshConfigBlocksSuggestions(t *testing.T) 
 	t.Run("handed suggestion fresh config", func(t *testing.T) {
 		h, _, it := handoffHub(t)
 		handOff(t, h, it)
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		it.Source, it.Lark.FeedID = "lark", "synthetic-private"
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		setPrivateStale(h)
 		if _, err := mainSuggest(h, "m1", `{"item":"lark:f1:100","kind":"agent","text":"Inspect the synthetic private request"}`); err == nil || record.CurrentSuggestion(it) != nil {
 			t.Fatalf("handed-off suggestion bypassed fresh visibility: err=%v sug=%+v", err, record.CurrentSuggestion(it))
@@ -299,9 +299,9 @@ func TestInboxVisibilityFreshNonReplySuggestion(t *testing.T) {
 			it := putLarkVisibilityItem(h, "lark:visibility-association-wait", "synthetic-private", time.Now())
 			it.Agent = &InboxAgent{State: AgentRunning, Task: "synthetic-task"}
 			h.Service.inbox.waitHook = func() {
-				h.Service.inbox.mu.Lock()
+				h.Service.inbox.Hold()
 				it.Agent.SessionID = "session-visibility-association"
-				h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Release()
 			}
 			if _, _, err := h.Service.suggest(context.Background(), "session-visibility-association", suggestIn{Kind: SuggestConclusion, Text: "Delayed private conclusion", Outcome: "fyi"}); err == nil || record.CurrentSuggestion(it) != nil {
 				t.Fatalf("conclusion used pre-wait visibility: err=%v sug=%+v", err, record.CurrentSuggestion(it))
@@ -393,9 +393,11 @@ func TestInboxVisibilityTriageAndReplyVetoBeforeModel(t *testing.T) {
 					t.Fatal("excluded stored item produced a triage write")
 				}
 			} else {
-				delete(h.Service.inbox.items, it.ID)
-				batch := newInboxBatch()
-				batch.from[it.ID], batch.read["lark"] = "lark", "Synthetic Lark"
+				delete(h.Service.inbox.look().Items(), it.ID)
+				batch := h.Service.inbox.BeginRound(false)
+				batch.Stage(it, "lark")
+				h.Service.inbox.ReadSource("lark", "Synthetic Lark")
+				h.Service.inbox.EndRound()
 				h.Service.admit(t.Context(), batch, []*InboxItem{it})
 			}
 			if !it.VisibilityExcluded || it.Tier != TierAction || len(calls()) != 0 {
@@ -433,9 +435,9 @@ func TestInboxVisibilityTriageAndReplyVetoBeforeModel(t *testing.T) {
 	t.Run("pending delivery", func(t *testing.T) {
 		h, _, it := handledPrivateLarkHub(t, "")
 		h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteNewMessages, Context: "SECRET-PRIVATE-PENDING"}, true, time.Now())
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		setPrivateStale(h)
 		h.Service.deliverNotes(t.Context(), it)
 		h.f.mu.Lock()
@@ -616,12 +618,12 @@ func TestInboxVisibilityMergeUndoRetainsContributorVisibility(t *testing.T) {
 	survivor.Lark.IsGroup, survivor.Context = true, "SYNTHETIC-GROUP-CONTEXT"
 	member := putLarkVisibilityItem(h, "lark:review12-undo-member", "synthetic-private", now.Add(-time.Minute))
 	member.Context = "SECRET-UNDO-PRIVATE-CONTEXT"
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	merged, _ := h.Service.inbox.merge([]*InboxItem{member, survivor}, now)
 	h.Service.inbox.unmerge(merged, now.Add(time.Second))
 	excluded := inboxVisibilityWithMembersExcludedLocked(&h.Service.inbox, merged, visibilityTestConfig())
 	ordinaryAllowed := !inboxVisibilityWithMembersExcludedLocked(&h.Service.inbox, merged, &assistantwire.InboxVisibilityConfig{Sources: []string{"lark"}, Chats: []string{"another-synthetic-chat"}})
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if !strings.Contains(merged.Context, member.Context) || !excluded || !ordinaryAllowed {
 		t.Fatalf("undo visibility: hasMember=%v excluded=%v ordinaryAllowed=%v", strings.Contains(merged.Context, member.Context), excluded, ordinaryAllowed)
 	}

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -66,9 +67,9 @@ func TestMutesOf(t *testing.T) {
 func TestMuteFromAnItem(t *testing.T) {
 	h := muteHub(t)
 	ctx := context.Background()
-	h.Service.inbox.items["a"] = mailItem("a", "shop@example.com", "示例商城")
-	h.Service.inbox.items["b"] = mailItem("b", "SHOP@example.com", "示例商城")
-	h.Service.inbox.items["c"] = mailItem("c", "lucy@example.com", "Lucy")
+	h.Service.inbox.look().Items()["a"] = mailItem("a", "shop@example.com", "示例商城")
+	h.Service.inbox.look().Items()["b"] = mailItem("b", "SHOP@example.com", "示例商城")
+	h.Service.inbox.look().Items()["c"] = mailItem("c", "lucy@example.com", "Lucy")
 	mux := h.routes()
 
 	_, out := inboxCall(t, mux, "GET", "/api/v1/inbox", "")
@@ -83,7 +84,7 @@ func TestMuteFromAnItem(t *testing.T) {
 		t.Fatalf("mute: %d %v", code, out)
 	}
 	for id, done := range map[string]bool{"a": true, "b": true, "c": false} {
-		it := h.Service.inbox.items[id]
+		it := h.Service.inbox.look().Items()[id]
 		if it.Open() == done || done && it.Reason != "已静音：示例商城" {
 			t.Errorf("%s: done %v, reason %q", id, it.DoneAt, it.Reason)
 		}
@@ -106,11 +107,11 @@ func TestMuteFromAnItem(t *testing.T) {
 	if err := h2.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	h2.inbox.mu.Lock()
-	h2.inbox.items["d"] = mailItem("d", "shop@example.com", "示例商城")
+	h2.inbox.Hold()
+	h2.inbox.look().Items()["d"] = mailItem("d", "shop@example.com", "示例商城")
 	h2.inbox.applyMutes(time.Now(), nil) // as each collection does
-	stillOpen := h2.inbox.items["d"].Open()
-	h2.inbox.mu.Unlock()
+	stillOpen := h2.inbox.look().Items()["d"].Open()
+	h2.inbox.Release()
 	if stillOpen {
 		t.Fatal("a later mail of a muted sender stayed open")
 	}
@@ -119,7 +120,7 @@ func TestMuteFromAnItem(t *testing.T) {
 	if code, _ := inboxCall(t, mux, "DELETE", "/api/v1/inbox/mutes/"+id, ""); code != 200 || len(h.Service.listedMutes()) != 0 {
 		t.Fatalf("unmute: %d %v", code, h.Service.listedMutes())
 	}
-	if h.Service.inbox.items["a"].Open() {
+	if h.Service.inbox.look().Items()["a"].Open() {
 		t.Fatal("unmuting reopened what it covered")
 	}
 }
@@ -133,7 +134,7 @@ func newMuteFailHub(t *testing.T) (*inboxHub, *inboxOver, *bool) {
 	f.inbox = in
 	mem, putMutesFail := newInboxMemStore(), new(bool)
 	st := &inboxOver{inboxMemStore: mem, putSetting: func(ctx context.Context, key string, v any) error {
-		if *putMutesFail && key == inboxMutesKey {
+		if *putMutesFail && key == ledger.MutesKey {
 			return errMuteStoreDown
 		}
 		return mem.PutSetting(ctx, key, v)
@@ -149,7 +150,7 @@ func newMuteFailHub(t *testing.T) (*inboxHub, *inboxOver, *bool) {
 func keptMutes(t *testing.T, st Store) []InboxMute {
 	t.Helper()
 	var got []InboxMute
-	ok, err := st.Setting(context.Background(), inboxMutesKey, &got)
+	ok, err := st.Setting(context.Background(), ledger.MutesKey, &got)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,21 +165,21 @@ func keptMutes(t *testing.T, st Store) []InboxMute {
 func TestMutePersistFailureKeepsMemory(t *testing.T) {
 	h, st, putMutesFail := newMuteFailHub(t)
 	ctx := context.Background()
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items["a"] = mailItem("a", "shop@example.com", "Shop")
-	h.Service.inbox.items["b"] = mailItem("b", "lucy@example.com", "Lucy")
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()["a"] = mailItem("a", "shop@example.com", "Shop")
+	h.Service.inbox.look().Items()["b"] = mailItem("b", "lucy@example.com", "Lucy")
+	h.Service.inbox.Release()
 	mute := InboxMute{Source: "mail", Tag: connector.TagSender, Value: "shop@example.com", Name: "Shop"}
 
 	*putMutesFail = true
 	if _, _, err := h.Service.addMute(ctx, mute); !errors.Is(err, errMuteStoreDown) {
 		t.Fatalf("addMute with the store down: %v", err)
 	}
-	h.Service.inbox.mu.Lock()
-	mutesInMemory := len(h.Service.inbox.mutes)
-	shopOpen := h.Service.inbox.items["a"].Open()
-	lucyOpen := h.Service.inbox.items["b"].Open()
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	mutesInMemory := len(h.Service.inbox.look().Mutes())
+	shopOpen := h.Service.inbox.look().Items()["a"].Open()
+	lucyOpen := h.Service.inbox.look().Items()["b"].Open()
+	h.Service.inbox.Release()
 	if mutesInMemory != 0 || !shopOpen || !lucyOpen {
 		t.Fatalf("the failed mute changed memory: mutes=%d, shop open=%v lucy open=%v", mutesInMemory, shopOpen, lucyOpen)
 	}
@@ -194,11 +195,11 @@ func TestMutePersistFailureKeepsMemory(t *testing.T) {
 	if err != nil || settled != 1 {
 		t.Fatalf("retry: settled=%d err=%v", settled, err)
 	}
-	h.Service.inbox.mu.Lock()
-	mutesInMemory = len(h.Service.inbox.mutes)
-	shopOpen = h.Service.inbox.items["a"].Open()
-	lucyOpen = h.Service.inbox.items["b"].Open()
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	mutesInMemory = len(h.Service.inbox.look().Mutes())
+	shopOpen = h.Service.inbox.look().Items()["a"].Open()
+	lucyOpen = h.Service.inbox.look().Items()["b"].Open()
+	h.Service.inbox.Release()
 	if mutesInMemory != 1 || shopOpen || !lucyOpen {
 		t.Fatalf("after the retry: mutes=%d, shop open=%v lucy open=%v", mutesInMemory, shopOpen, lucyOpen)
 	}
@@ -211,9 +212,9 @@ func TestMutePersistFailureKeepsMemory(t *testing.T) {
 	if err := h2.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	h2.inbox.mu.Lock()
-	kept := len(h2.inbox.mutes)
-	h2.inbox.mu.Unlock()
+	h2.inbox.Hold()
+	kept := len(h2.inbox.look().Mutes())
+	h2.inbox.Release()
 	if kept != 1 {
 		t.Fatalf("after a restart %d mutes, want 1", kept)
 	}
@@ -224,9 +225,9 @@ func TestMutePersistFailureKeepsMemory(t *testing.T) {
 func TestUnmutePersistFailureRollsBack(t *testing.T) {
 	h, st, putMutesFail := newMuteFailHub(t)
 	ctx := context.Background()
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items["a"] = mailItem("a", "shop@example.com", "Shop")
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()["a"] = mailItem("a", "shop@example.com", "Shop")
+	h.Service.inbox.Release()
 	m, _, err := h.Service.addMute(ctx, InboxMute{Source: "mail", Tag: connector.TagSender, Value: "shop@example.com", Name: "Shop"})
 	if err != nil {
 		t.Fatal(err)
@@ -236,9 +237,9 @@ func TestUnmutePersistFailureRollsBack(t *testing.T) {
 	if err := h.Service.removeMutes(ctx, func(x InboxMute) bool { return x.ID == m.ID }); !errors.Is(err, errMuteStoreDown) {
 		t.Fatalf("removeMutes with the store down: %v", err)
 	}
-	h.Service.inbox.mu.Lock()
-	mutesInMemory := len(h.Service.inbox.mutes)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	mutesInMemory := len(h.Service.inbox.look().Mutes())
+	h.Service.inbox.Release()
 	if mutesInMemory != 1 {
 		t.Fatalf("the failed unmute left %d mutes in memory, want 1", mutesInMemory)
 	}
@@ -250,9 +251,9 @@ func TestUnmutePersistFailureRollsBack(t *testing.T) {
 	if err := h.Service.removeMutes(ctx, func(x InboxMute) bool { return x.ID == m.ID }); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
-	h.Service.inbox.mu.Lock()
-	mutesInMemory = len(h.Service.inbox.mutes)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	mutesInMemory = len(h.Service.inbox.look().Mutes())
+	h.Service.inbox.Release()
 	if mutesInMemory != 0 {
 		t.Fatalf("after the retry %d mutes in memory, want 0", mutesInMemory)
 	}
@@ -265,9 +266,9 @@ func TestUnmutePersistFailureRollsBack(t *testing.T) {
 	if err := h2.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	h2.inbox.mu.Lock()
-	kept := len(h2.inbox.mutes)
-	h2.inbox.mu.Unlock()
+	h2.inbox.Hold()
+	kept := len(h2.inbox.look().Mutes())
+	h2.inbox.Release()
 	if kept != 0 {
 		t.Fatalf("after a restart %d mutes, want 0", kept)
 	}
@@ -278,23 +279,23 @@ func TestUnmutePersistFailureRollsBack(t *testing.T) {
 func TestMuteChangesThatNeedNoWriteIgnoreStoreFailure(t *testing.T) {
 	h, _, putMutesFail := newMuteFailHub(t)
 	ctx := context.Background()
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items["a"] = mailItem("a", "shop@example.com", "Shop")
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()["a"] = mailItem("a", "shop@example.com", "Shop")
+	h.Service.inbox.Release()
 	mute := InboxMute{Source: "mail", Tag: connector.TagSender, Value: "shop@example.com", Name: "Shop"}
 	if _, _, err := h.Service.addMute(ctx, mute); err != nil {
 		t.Fatal(err)
 	}
 
 	*putMutesFail = true
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items["e"] = mailItem("e", "shop@example.com", "Shop")
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()["e"] = mailItem("e", "shop@example.com", "Shop")
+	h.Service.inbox.Release()
 	// The same mute again: no write needed, so a new item it covers is still filed.
 	if _, settled, err := h.Service.addMute(ctx, mute); err != nil || settled != 1 {
 		t.Fatalf("the existing mute with the store down: settled=%d err=%v", settled, err)
 	}
-	if h.Service.inbox.items["e"].Open() {
+	if h.Service.inbox.look().Items()["e"].Open() {
 		t.Fatal("the existing mute did not file a newly covered item")
 	}
 	// Removing a mute that is not there writes nothing, so it reports success too.

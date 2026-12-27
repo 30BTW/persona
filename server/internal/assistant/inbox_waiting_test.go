@@ -22,8 +22,8 @@ import (
 
 // followOf is the item's follow, under the inbox's lock (nil when it has none).
 func followOf(h *inboxHub, it *InboxItem) *InboxFollow {
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
 	if it.Follow == nil {
 		return nil
 	}
@@ -45,8 +45,8 @@ func wantCheckIn(t *testing.T, h *inboxHub, it *InboxItem, d time.Duration, what
 
 // handlingNow is the item's handling state and whether its conversation was woken, under the inbox's lock.
 func handlingNow(h *inboxHub, it *InboxItem) (state string, wake bool, back string) {
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
 	if it.Handling != nil {
 		state = it.Handling.State
 	}
@@ -75,9 +75,9 @@ func TestInboxFollowWaitsOnTheOtherSide(t *testing.T) {
 	if it.Suggestion != nil {
 		t.Fatalf("a follow-only call left a suggestion: %+v", it.Suggestion)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	last := it.Chain[len(it.Chain)-1]
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if last.Kind != ChainWaiting || last.Via != ViaAssistant || last.Detail != "等他给报价" {
 		t.Fatalf("waiting step: %+v", last)
 	}
@@ -85,9 +85,9 @@ func TestInboxFollowWaitsOnTheOtherSide(t *testing.T) {
 		t.Fatalf("waiting step's words: %q", last.Text)
 	}
 	// Listed, it waits on the other side with the same words the apps draw.
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	l := it.Listed()
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if l.Follow == nil || l.Follow.Who != "张三" || l.Follow.CheckAt == nil {
 		t.Fatalf("listed follow: %+v", l.Follow)
 	}
@@ -177,17 +177,17 @@ func TestInboxFollowRefusesUnreadableTime(t *testing.T) {
 	} {
 		t.Run(args, func(t *testing.T) {
 			h, _, it := handledHub(t)
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			before, chain := string(record.StateOf(it)), len(it.Chain)
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			saved := h.st.saved(it.ID)
 			if _, err := suggestTool(t, h, args); err == nil {
 				t.Fatal("an unreadable follow time was kept")
 			}
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			after := string(record.StateOf(it))
 			chain2 := len(it.Chain)
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			if after != before || chain2 != chain || h.st.saved(it.ID) != saved {
 				t.Fatalf("a refused follow left a trace: chain %d→%d, saved %v→%v\nbefore %s\nafter  %s",
 					chain, chain2, saved, h.st.saved(it.ID), before, after)
@@ -200,18 +200,18 @@ func TestInboxFollowRefusesUnreadableTime(t *testing.T) {
 // is refused, saying the two are one or the other, and nothing is written.
 func TestInboxFollowWithKindRefused(t *testing.T) {
 	h, _, it := handledHub(t)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	before, chain := string(record.StateOf(it)), len(it.Chain)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	saved := h.st.saved(it.ID)
 	_, err := suggestTool(t, h, `{"kind":"reply","text":"好的","follow":{"who":"张三","next":"等回话","check_in":"4h"}}`)
 	if err == nil || !strings.Contains(err.Error(), "follow") || !strings.Contains(err.Error(), "kind") {
 		t.Fatalf("kind with follow: %v", err)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	after := string(record.StateOf(it))
 	chain2 := len(it.Chain)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if after != before || chain2 != chain || h.st.saved(it.ID) != saved {
 		t.Fatalf("a refused follow left a trace: chain %d→%d\nbefore %s\nafter  %s", chain, chain2, before, after)
 	}
@@ -220,19 +220,19 @@ func TestInboxFollowWithKindRefused(t *testing.T) {
 // On a filed item a follow is refused like a kind (the model must not be told it was kept), and nothing is written.
 func TestInboxFollowOnAFiledItemRefused(t *testing.T) {
 	h, _, it := handledHub(t)
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.file(it, time.Now(), "user")
+	h.Service.inbox.Hold()
+	h.Service.inbox.File(it, time.Now(), "user")
 	before, chain := string(record.StateOf(it)), len(it.Chain)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	saved := h.st.saved(it.ID)
 	_, err := suggestTool(t, h, `{"recap":"等回话","follow":{"who":"张三","next":"等回话","check_in":"4h"}}`)
 	if err == nil || !strings.Contains(err.Error(), "already filed") {
 		t.Fatalf("a follow on a filed item: %v", err)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	after := string(record.StateOf(it))
 	chain2 := len(it.Chain)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if it.Follow != nil || after != before || chain2 != chain || h.st.saved(it.ID) != saved {
 		t.Fatalf("a refused follow left a trace: follow %+v chain %d→%d", it.Follow, chain, chain2)
 	}
@@ -247,9 +247,9 @@ func TestInboxFollowBesideASuggestion(t *testing.T) {
 	if _, err := suggestTool(t, h, `{"recap":"张三要报价，也问了他时间","follow":{"who":"张三","next":"等他确认时间","check_in":"2h"}}`); err != nil {
 		t.Fatal(err)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	s := it.Suggestion
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if s == nil || s.Kind != SuggestReply || s.Text != "可以，周四给你" || s.Version != 1 {
 		t.Fatalf("the suggestion went away: %+v", s)
 	}
@@ -281,7 +281,7 @@ func TestInboxWaitingStepInTheUsersLanguageAndZone(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			h, _, it := handledHub(t)
 			setSettings(t, h.Service, func(v *Settings) { v.Timezone = "Asia/Shanghai" })
-			h.Service.inbox.lang = func() i18n.Lang { return c.lang }
+			speak(&h.Service.inbox, c.lang)
 			args := `{"recap":"等回话","follow":{"next":"等确认","check_in":"4h"}}`
 			if c.who != "" {
 				args = `{"recap":"等回话","follow":{"who":"` + c.who + `","next":"等确认","check_in":"4h"}}`
@@ -289,9 +289,9 @@ func TestInboxWaitingStepInTheUsersLanguageAndZone(t *testing.T) {
 			if _, err := suggestTool(t, h, args); err != nil {
 				t.Fatal(err)
 			}
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			last := it.Chain[len(it.Chain)-1]
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			if !strings.Contains(last.Text, c.want) {
 				t.Fatalf("waiting step %q, want %q in it", last.Text, c.want)
 			}
@@ -327,10 +327,10 @@ func TestInboxConfirmReplyWaitsWithTheDefaultFollow(t *testing.T) {
 		t.Fatalf("default follow: %+v", f)
 	}
 	wantCheckIn(t, h, it, 24*time.Hour, "confirmed reply")
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	kinds := chainKinds(it)
 	wait := it.Chain[len(it.Chain)-1]
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if len(kinds) < 2 || kinds[len(kinds)-2] != ChainSent || kinds[len(kinds)-1] != ChainWaiting {
 		t.Fatalf("chain after the send: %v", kinds)
 	}
@@ -344,9 +344,9 @@ func TestInboxConfirmReplyWaitsWithTheDefaultFollow(t *testing.T) {
 // what was sent without waking it.
 func TestInboxReplyWithAConversationWaits(t *testing.T) {
 	h, lark, it := handledHub(t)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	started := it.Agent.StartedAt
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	code, out := inboxCall(t, h.routes(), "POST", "/api/v1/inbox/"+it.ID+"/reply", `{"text":"好的，周四给你"}`)
 	if code != 200 || out["done_at"] != nil {
 		t.Fatalf("reply: %d %v", code, out)
@@ -363,10 +363,10 @@ func TestInboxReplyWithAConversationWaits(t *testing.T) {
 		t.Fatalf("default follow: %+v", f)
 	}
 	wantCheckIn(t, h, it, 24*time.Hour, "the user's reply")
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	kinds := chainKinds(it)
 	wait := it.Chain[len(it.Chain)-1]
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if len(kinds) < 2 || kinds[len(kinds)-2] != ChainSent || kinds[len(kinds)-1] != ChainWaiting || wait.Via != ViaUser {
 		t.Fatalf("chain after the user's reply: %v", kinds)
 	}
@@ -381,10 +381,10 @@ func TestInboxReplyWithAConversationWaits(t *testing.T) {
 	poll := time.NewTicker(5 * time.Millisecond)
 	defer poll.Stop()
 	for {
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		pending, startedNow := len(it.Agent.Pending), it.Agent.StartedAt
 		handling := it.Handling.State
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		if pending == 0 {
 			if handling != HandlingWaiting {
 				t.Fatalf("after delivery: handling %q", handling)
@@ -400,9 +400,9 @@ func TestInboxReplyWithAConversationWaits(t *testing.T) {
 		<-poll.C
 	}
 	// Listed, it is in progress waiting, not filed.
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	l := it.Listed()
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if l.Status != StatusWorking || l.DoneAt != nil {
 		t.Fatalf("listed: status %q done %v", l.Status, l.DoneAt)
 	}
@@ -457,9 +457,9 @@ func TestInboxDirectReplySupersedesASuggestion(t *testing.T) {
 	if len(lark.got) != 1 || lark.got[0].Text != "我自己回了" {
 		t.Fatalf("sent: %+v", lark.got)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	s := it.Suggestion
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if s != nil {
 		t.Fatalf("the user's own reply left the suggestion: %+v", s)
 	}
@@ -486,9 +486,9 @@ func TestInboxDirectReplyRepeatRecordsOnce(t *testing.T) {
 	if len(lark.got) != 1 {
 		t.Fatalf("a repeated reply went out %d times", len(lark.got))
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	kinds := chainKinds(it)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if strings.Count(strings.Join(kinds, ","), ChainSent) != 1 || strings.Count(strings.Join(kinds, ","), ChainWaiting) != 1 {
 		t.Fatalf("chain after the repeat: %v", kinds)
 	}
@@ -505,10 +505,10 @@ func TestInboxMailWaitingRepeatRecordsOnce(t *testing.T) {
 		Agent: &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "s1"}}
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 	h.in.mail = &fakeMail{}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[it.ID] = it
-	h.Service.inbox.setHandling(it, HandlingLooking, "", now)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[it.ID] = it
+	it.SetHandling(HandlingLooking, "", now)
+	h.Service.inbox.Release()
 	h.f.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusWorking})
 
 	for i := range 2 {
@@ -520,12 +520,12 @@ func TestInboxMailWaitingRepeatRecordsOnce(t *testing.T) {
 	if len(h.in.mail.sent) != 1 {
 		t.Fatalf("the mail reply went out %d times", len(h.in.mail.sent))
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	kinds := chainKinds(it)
 	open := it.Open()
 	follow := it.Follow
 	state := it.Handling.State
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if !open || state != HandlingWaiting || follow == nil {
 		t.Fatalf("the mail item after its reply: open %v, %q, follow %+v", open, state, follow)
 	}
@@ -547,10 +547,10 @@ func TestInboxMailWaitingInDoubtRetryWritesTheWait(t *testing.T) {
 		Agent: &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "s1"}}
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 	h.in.mail = &fakeMail{}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[it.ID] = it
-	h.Service.inbox.setHandling(it, HandlingLooking, "", now)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[it.ID] = it
+	it.SetHandling(HandlingLooking, "", now)
+	h.Service.inbox.Release()
 	h.f.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusWorking})
 	h.in.inDoubt = true
 
@@ -558,9 +558,9 @@ func TestInboxMailWaitingInDoubtRetryWritesTheWait(t *testing.T) {
 	if code != 502 || out["code"] != assistantwire.CodeAssistantInDoubt {
 		t.Fatalf("the cut-off send: %d %v", code, out)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	stateBefore, followBefore := it.Handling.State, it.Follow
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if stateBefore != HandlingLooking || followBefore != nil {
 		t.Fatalf("the cut-off send wrote a state: %q %+v", stateBefore, followBefore)
 	}
@@ -572,10 +572,10 @@ func TestInboxMailWaitingInDoubtRetryWritesTheWait(t *testing.T) {
 	if len(h.in.mail.sent) != 1 {
 		t.Fatalf("the retry sent again: %d", len(h.in.mail.sent))
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	kinds := chainKinds(it)
 	open, follow, state := it.Open(), it.Follow, it.Handling.State
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	joined := strings.Join(kinds, ",")
 	if !open || state != HandlingWaiting || follow == nil {
 		t.Fatalf("after the retry: open %v, %q, follow %+v", open, state, follow)
@@ -597,9 +597,9 @@ func TestInboxSecondDirectReplyRefreshesTheWait(t *testing.T) {
 	if len(lark.got) != 2 {
 		t.Fatalf("sent: %+v", lark.got)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	kinds := chainKinds(it)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if strings.Count(strings.Join(kinds, ","), ChainWaiting) != 2 || kinds[len(kinds)-1] != ChainWaiting {
 		t.Fatalf("chain after two replies: %v", kinds)
 	}
@@ -641,9 +641,9 @@ func TestInboxHandedReplyStillFiles(t *testing.T) {
 	if len(lark.got) != 1 {
 		t.Fatalf("sent: %+v", lark.got)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	open, by := it.Open(), it.DoneBy
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if open || by != "replied" {
 		t.Fatalf("a handed-off reply: open %v, by %q", open, by)
 	}
@@ -661,9 +661,9 @@ func TestInboxReplyWithoutAConversationStillFiles(t *testing.T) {
 	h.addConnector(c, false)
 	h.collectInbox(ctx, roundPoll)
 	it := openItem(t, h)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	hasAgent := it.Agent != nil && it.Agent.SessionID != ""
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if hasAgent {
 		t.Fatal("the test's item has a conversation")
 	}
@@ -683,10 +683,10 @@ func TestInboxReplyWithoutAConversationStillFiles(t *testing.T) {
 func TestInboxRewritingTheWaitKeepsTheLooks(t *testing.T) {
 	h, _, it := handledHub(t)
 	old := time.Now().UTC().Add(time.Hour)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Follow = &InboxFollow{Who: "张三", Next: "等他回话", CheckAt: &old, Checks: 2, Due: true}
-	h.Service.inbox.setHandling(it, HandlingWaiting, "", time.Now())
-	h.Service.inbox.mu.Unlock()
+	it.SetHandling(HandlingWaiting, "", time.Now())
+	h.Service.inbox.Release()
 
 	if _, err := suggestTool(t, h, `{"recap":"又问了一次","follow":{"who":"张三的同事","next":"等他给新时间","check_in":"4h"}}`); err != nil {
 		t.Fatal(err)
@@ -713,9 +713,9 @@ func TestInboxRewritingTheWaitKeepsTheLooks(t *testing.T) {
 	wantCheckIn(t, h, it, 24*time.Hour, "confirmed reply after looks")
 
 	// A direct reply starts them over too.
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Follow.Checks, it.Follow.Due = 2, true
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if code, out := inboxCall(t, h.routes(), "POST", "/api/v1/inbox/"+it.ID+"/reply", `{"text":"再补一句"}`); code != 200 {
 		t.Fatalf("direct reply: %d %v", code, out)
 	}
@@ -724,9 +724,9 @@ func TestInboxRewritingTheWaitKeepsTheLooks(t *testing.T) {
 	}
 
 	// New messages start the count over too.
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Last, it.Context, it.UpdatedAt = "102", "飞书私聊（张三）的新消息：\n[11-05 12:00] 张三：好的", time.Now()
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	h.Service.inbox.escalate(time.Now().Add(-time.Hour), time.Now())
 	if f := followOf(h, it); f == nil || f.Checks != 0 || f.Due {
 		t.Fatalf("after new messages: %+v", f)
@@ -738,11 +738,11 @@ func TestInboxRewritingTheWaitKeepsTheLooks(t *testing.T) {
 func TestInboxNewMessagesClearTheLooks(t *testing.T) {
 	h, _, it := handledHub(t)
 	at := time.Now().UTC().Add(time.Hour)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Follow = &InboxFollow{Who: "张三", Next: "等他回话", CheckAt: &at, Checks: 2, Due: true}
-	h.Service.inbox.setHandling(it, HandlingWaiting, "", time.Now())
+	it.SetHandling(HandlingWaiting, "", time.Now())
 	it.Last, it.Context, it.UpdatedAt = "101", "飞书私聊（张三）的新消息：\n[11-05 11:00] 张三：在吗", time.Now()
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 
 	h.Service.inbox.escalate(time.Now().Add(-time.Hour), time.Now())
 
@@ -795,9 +795,9 @@ func TestInboxInstructRecapOnlyReturnsToWaiting(t *testing.T) {
 // The same while an Agent it started is working.
 func TestInboxInstructRecapOnlyReturnsToAgent(t *testing.T) {
 	h, _, it := handledHub(t)
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.setHandling(it, HandlingAgent, "", time.Now())
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	it.SetHandling(HandlingAgent, "", time.Now())
+	h.Service.inbox.Release()
 	if code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"顺便看看文档"}`); code != 200 {
 		t.Fatalf("instruct: %d %v", code, out)
 	}
@@ -814,11 +814,11 @@ func TestInboxInstructRecapOnlyReturnsToAgent(t *testing.T) {
 // goes back to waiting.
 func TestInboxRejectRecapOnlyReturnsToWaiting(t *testing.T) {
 	h, _, it := handledHub(t)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Suggestion = &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "可以，周四给你", At: time.Now().UTC()}
 	it.SuggestSeq = 1
-	h.Service.inbox.setHandling(it, HandlingWaiting, "", time.Now())
-	h.Service.inbox.mu.Unlock()
+	it.SetHandling(HandlingWaiting, "", time.Now())
+	h.Service.inbox.Release()
 	if code, out := suggestionCall(t, h, it.ID, `{"version":1,"action":"reject"}`); code != 200 {
 		t.Fatalf("reject: %d %v", code, out)
 	}
@@ -840,9 +840,9 @@ func TestInboxWaitingListedAsWaiting(t *testing.T) {
 	if _, err := suggestTool(t, h, `{"recap":"等张三给报价","follow":{"who":"张三","next":"等他给报价","check_in":"4h"}}`); err != nil {
 		t.Fatal(err)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	listed := it.Listed()
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if listed.Now != NowWaiting {
 		t.Fatalf("listed now = %q, want %q", listed.Now, NowWaiting)
 	}

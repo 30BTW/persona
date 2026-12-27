@@ -17,8 +17,8 @@ import (
 )
 
 func failInboxForRetry(h *inboxHub, it *InboxItem) {
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
 	it.Recap = "The current quote is ready"
 	h.Service.inbox.failHandling(it, "The previous attempt timed out", time.Now().Add(-time.Hour))
 }
@@ -87,17 +87,17 @@ func TestInboxRetryDeliversPendingNotes(t *testing.T) {
 	const first = "Use the original item number"
 	const readNotice = "已经在来源里看过这件事的最新消息"
 
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteInstructed, Text: first}, true, now)
 	for range 16 {
 		h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteInstructed, Text: "Keep checking the quote"}, true, now)
 	}
 	it.Last, it.Context = "101", source
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	h.Service.saveWrites(ctx, h.Service.inbox.escalate(now.Add(-time.Hour), now), "its escalation")
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteInstructed, Text: instruction}, true, now)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 
 	h.f.mu.Lock()
 	h.f.failSend = errors.New("delivery refused")
@@ -106,9 +106,9 @@ func TestInboxRetryDeliversPendingNotes(t *testing.T) {
 	failedAt := now.Add(agentTimeout(cfg) + time.Second)
 	h.Service.sweepInboxAgents(ctx, cfg, failedAt)
 	// A source read can join the deferred queue after handling has failed.
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	h.Service.inbox.queueInboxWake(it, inboxNote{Name: prompts.NoteSelfRead}, false, failedAt)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	row := inboxAgentStoppedSnapshot(t, h, it)
 	if row.Handling.State != HandlingFailed || row.Agent.Of != row.Last || len(row.Agent.Pending) != 20 || len(h.f.sentToAgents()) != 0 {
 		t.Fatalf("failed delivery did not leave a full pending queue: %s, of=%q, last=%q, pending=%d", row.Handling.State, row.Agent.Of, row.Last, len(row.Agent.Pending))
@@ -142,10 +142,10 @@ func TestInboxRetryStartsWithRecapAndChain(t *testing.T) {
 			h.Service.inbox.handing.Lock()
 			t.Cleanup(h.Service.inbox.handing.Unlock)
 			if previous == "without conversation" {
-				h.Service.inbox.mu.Lock()
+				h.Service.inbox.Hold()
 				it.Agent = nil
 				it.Handling = nil
-				h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Release()
 			} else {
 				// Reserve s1 for the old processing conversation before the fake allocates a new ID.
 				h.f.mu.Lock()
@@ -199,10 +199,10 @@ func TestInboxRetryUsesLinkedAgentStop(t *testing.T) {
 			case "stop already recorded":
 				h.Service.recordInboxAgentStops(ctx, sess)
 			case "processing conversation absent":
-				h.Service.inbox.mu.Lock()
+				h.Service.inbox.Hold()
 				it.Agent.MachineID, it.Agent.SessionID = "", ""
 				it.Handling.MachineID, it.Handling.SessionID = "", ""
-				h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Release()
 			case "agent missing":
 				h.f.setSessions(sess.MachineID)
 			}

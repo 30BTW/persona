@@ -66,9 +66,9 @@ func TestInboxAssociationWaitLinkWakesAgent(t *testing.T) {
 
 			it := &InboxItem{ID: "test:comment", Kind: KindBot, Sender: "maintainer-bot", Last: "event-17",
 				UpdatedAt: now, Connector: &InboxConnector{URL: tc.source + tc.event}}
-			s.inbox.mu.Lock()
-			s.inbox.items[it.ID] = it
-			s.inbox.mu.Unlock()
+			s.inbox.Hold()
+			s.inbox.look().Items()[it.ID] = it
+			s.inbox.Release()
 			before := len(sentToAgent(f))
 			s.forwardInboxToTodos(ctx)
 			s.forwardInboxToTodos(ctx)

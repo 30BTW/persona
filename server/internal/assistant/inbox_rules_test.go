@@ -35,9 +35,9 @@ func TestInboxTriageRulesPerSource(t *testing.T) {
 	plain.Thread, plain.Tier, plain.Context = "example-org/example-repo#2", "", "示例：乙来源的一件"
 	things := []connector.InboxThing{own, plain}
 	vetThings(things)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	items := h.Service.inbox.applyConnector("example", "Example", things, now)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	for _, it := range items {
 		if !h.Service.triageOne(ctx, it) || it.Tier != TierFYI {
 			t.Fatalf("triage: %+v", it)
@@ -76,10 +76,10 @@ func TestInboxTriageRulesPerSource(t *testing.T) {
 			Lark: rawJSON(InboxLark{AccountID: 1, FeedID: "10"})}}
 	migrated := []connector.InboxThing{dm}
 	vetThings(migrated)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	h.Service.inbox.applyMigrated("lark", migrated, now)
-	item := h.Service.inbox.items["lark:10:5"]
-	h.Service.inbox.mu.Unlock()
+	item := h.Service.inbox.look().Items()["lark:10:5"]
+	h.Service.inbox.Release()
 	if item == nil || item.Rules != "示例：私聊都需要我\n示例：机器人都算噪音" || !h.Service.triageOne(ctx, item) {
 		t.Fatalf("migrated item: %+v", item)
 	}

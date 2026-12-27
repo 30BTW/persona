@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/connector"
 )
 
@@ -70,9 +71,9 @@ func TestMessageCardStaysSent(t *testing.T) {
 	}
 
 	// A new message opens the item again and the AI twin drafts again: a new card to send; the old one stays sent.
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.DoneAt, it.DoneBy, it.Last = nil, "", "m2"
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	time.Sleep(2 * time.Millisecond)
 	draft(t, h, "已经合了")
 	got := cards(t, h, time.Time{})
@@ -113,18 +114,18 @@ func TestMessageCardSendsOnce(t *testing.T) {
 func TestMessageCardSentBeforeTheRecord(t *testing.T) {
 	h, _, it := cardHub(t)
 	draft(t, h, "在修了")
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	at := time.Now().Add(time.Second)
 	h.Service.inbox.noteSent(it, at)
 	it.Done(at, "replied")
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	got := cards(t, h, time.Time{})
 	if len(got) != 1 || cardSentAt(got[0]) == nil || cardBody(t, got[0]).Sent != "" || cardBody(t, got[0]).Draft != "在修了" {
 		t.Fatalf("feed = %+v", got)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.DoneAt, it.DoneBy = nil, ""
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if got := cards(t, h, time.Time{}); cardSentAt(got[0]) == nil {
 		t.Fatal("the card forgot it was sent")
 	}
@@ -132,15 +133,15 @@ func TestMessageCardSentBeforeTheRecord(t *testing.T) {
 	// Filed without a reply, or replied to before the card came: the card does not say sent (nothing went out from
 	// it), but its "Send" sends nothing while the item stays filed (TestMessageCardOfAFiledItemSendsNothing).
 	h2, rc2, it2 := cardHub(t)
-	h2.Service.inbox.mu.Lock()
+	h2.Service.inbox.Hold()
 	it2.Done(time.Now().Add(-time.Minute), "replied")
-	h2.Service.inbox.mu.Unlock()
+	h2.Service.inbox.Release()
 	it2.DoneBy = ""
 	it2.DoneAt = nil
 	draft(t, h2, "在修了")
-	h2.Service.inbox.mu.Lock()
+	h2.Service.inbox.Hold()
 	it2.Done(time.Now(), "user")
-	h2.Service.inbox.mu.Unlock()
+	h2.Service.inbox.Release()
 	got = cards(t, h2, time.Time{})
 	if len(got) != 1 || cardSentAt(got[0]) != nil {
 		t.Fatalf("filed, not replied: %+v", got)
@@ -159,9 +160,9 @@ func TestMessageCardsFromSourceReplyAreFiled(t *testing.T) {
 		t.Fatalf("feed has %d drafts, want two", len(got))
 	}
 	at := time.Now().Add(time.Second).UTC()
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	settled := h.Service.inbox.settleThing(it, connector.InboxThing{Done: connector.DoneReplied}, at)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if !settled {
 		t.Fatal("source reply did not file the item")
 	}
@@ -184,7 +185,7 @@ func TestMessageCardsKeepDoneStateAfterInboxEviction(t *testing.T) {
 	database := todoTestDB(t)
 	s, _ := newTaskServiceOn(t, database)
 	h := &inboxHub{Service: s}
-	at := time.Now().UTC().Add(-inboxForget - time.Hour)
+	at := time.Now().UTC().Add(-ledger.ForgetAfter - time.Hour)
 	for id, event := range map[string]string{"example:source-reply": ChainSelfReplied, "example:send": ChainSent} {
 		it := InboxItem{ID: id, Source: "example", UpdatedAt: at, Chain: []InboxChainEntry{{Kind: event, At: at}}}
 		it.Done(at, "replied")
@@ -202,9 +203,9 @@ func TestMessageCardsKeepDoneStateAfterInboxEviction(t *testing.T) {
 	if err := s.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	h.Service.inbox.mu.Lock()
-	held := len(h.Service.inbox.items)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	held := len(h.Service.inbox.look().Items())
+	h.Service.inbox.Release()
 	if held != 0 {
 		t.Fatalf("loaded %d inbox items into memory, want none", held)
 	}
@@ -249,9 +250,9 @@ func TestInboxDraftRefusesPlaceholders(t *testing.T) {
 func TestMessageCardNotForAFiledItem(t *testing.T) {
 	for _, by := range []string{"user", "dismissed", "read"} {
 		h, rc, it := cardHub(t)
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		it.Done(time.Now(), by)
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		if _, err := h.Service.runTool(context.Background(), "mac", "s1", "inbox_draft", json.RawMessage(`{"text":"在修了"}`)); !errors.Is(err, errSuggestFiled) {
 			t.Fatalf("filed by %s: inbox_draft: %v", by, err)
 		}
@@ -275,17 +276,17 @@ func TestMessageCardOfAFiledItemSendsNothing(t *testing.T) {
 		if len(list) != 1 {
 			t.Fatalf("filed by %s: feed = %+v", by, list)
 		}
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		it.Done(time.Now(), by)
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		body, _ := json.Marshal(map[string]string{"text": "在修了", "card": list[0].ID})
 		code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/example:1/reply", string(body))
 		if code != http.StatusConflict || out["code"] != "inbox_item_done" || len(rc.got) != 0 {
 			t.Fatalf("filed by %s: 发送 = %d %v, sent %+v", by, code, out, rc.got)
 		}
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		doneBy, open := it.DoneBy, it.Open()
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		if open || doneBy != by {
 			t.Fatalf("filed by %s: the item is now open=%v by %q", by, open, doneBy)
 		}
@@ -293,9 +294,9 @@ func TestMessageCardOfAFiledItemSendsNothing(t *testing.T) {
 			t.Fatalf("filed by %s: the card says sent: %+v", by, got)
 		}
 
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		it.DoneAt, it.DoneBy = nil, ""
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		if code, _ := inboxCall(t, mux, "POST", "/api/v1/inbox/example:1/reply", string(body)); code != 200 || len(rc.got) != 1 {
 			t.Fatalf("filed by %s, moved back: 发送 = %d, sent %+v", by, code, rc.got)
 		}
@@ -313,17 +314,17 @@ func TestMessageCardOfAnItemFiledWhileSendingSendsNothing(t *testing.T) {
 			t.Fatalf("filed by %s: feed = %+v", by, list)
 		}
 		send := func() (InboxItem, error) {
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			it.Done(time.Now(), by) // filed after sendFromCard's check, before the reply
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			return h.Service.replyInboxChecked(context.Background(), it.ID, "在修了", "", true, nil, nil)
 		}
 		if _, _, err := h.Service.sendFromCard(context.Background(), list[0].ID, it.ID, send); !errors.Is(err, errInboxItemDone) {
 			t.Fatalf("filed by %s: 发送 = %v", by, err)
 		}
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		doneBy, open := it.DoneBy, it.Open()
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		if len(rc.got) != 0 || open || doneBy != by {
 			t.Fatalf("filed by %s: sent %+v, the item is now open=%v by %q", by, rc.got, open, doneBy)
 		}
@@ -336,9 +337,9 @@ func TestMessageCardOfAnItemFiledWhileSendingSendsNothing(t *testing.T) {
 // A reply that is not from a card answers a filed item as before (it is how the user replies from the item itself).
 func TestReplyNotFromACardAnswersAFiledItem(t *testing.T) {
 	h, rc, it := cardHub(t)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Done(time.Now(), "user")
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if _, err := h.Service.replyInboxChecked(context.Background(), it.ID, "在修了", "", false, nil, nil); err != nil || len(rc.got) != 1 {
 		t.Fatalf("reply = %v, sent %+v", err, rc.got)
 	}
@@ -375,16 +376,16 @@ func TestMessageCardOfAnItemFiledWhileAnotherReplyIsOutSendsNothing(t *testing.T
 		case <-time.After(10 * time.Second):
 			t.Fatalf("filed by %s: the card's send never reached the reply lock", by)
 		}
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		it.Done(time.Now(), by)
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		other.Unlock()
 		if err := <-sent; !errors.Is(err, errInboxItemDone) {
 			t.Fatalf("filed by %s: 发送 = %v", by, err)
 		}
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		doneBy := it.DoneBy
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		if len(rc.got) != 0 || doneBy != by {
 			t.Fatalf("filed by %s: sent %+v, the item is now by %q", by, rc.got, doneBy)
 		}
@@ -413,16 +414,16 @@ func TestMessageCardSaysFiled(t *testing.T) {
 			t.Fatalf("open, by %s: feed = %+v", by, got)
 		}
 		at := time.Now().Add(time.Second).UTC().Truncate(time.Second)
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		it.Done(at, by)
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		got := cards(t, h, time.Time{})
 		if len(got) != 1 || cardFiledAt(t, got[0]) == nil || !cardFiledAt(t, got[0]).Equal(at) || cardSentAt(got[0]) != nil {
 			t.Fatalf("filed by %s: feed = %s", by, got[0].Body)
 		}
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		it.DoneAt, it.DoneBy = nil, ""
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		if got := cards(t, h, time.Time{}); cardFiledAt(t, got[0]) != nil {
 			t.Fatalf("filed by %s, moved back: feed = %s", by, got[0].Body)
 		}

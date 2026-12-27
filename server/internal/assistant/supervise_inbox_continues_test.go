@@ -59,9 +59,9 @@ func TestInboxLinkFollowsContinuationQuietly(t *testing.T) {
 	closeTodo(t, s, a.ID)
 	continuesTask(s, b.ID, a.ID)
 	it := heldItem(s, a.ID)
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	it.Agent.SignalUpTo(it.Count, it.Last) // as loading a stored item leaves it (inboxBook.stored)
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 	s.superviseInbox(context.Background(), []*InboxItem{it}, nil)
 	if got := linkOf(s, it); got != b.ID || storedLink(t, st, it.ID) != b.ID {
 		t.Fatalf("linked to %q (stored %q), want %q", got, storedLink(t, st, it.ID), b.ID)
@@ -82,9 +82,9 @@ func TestInboxSignalWaitsForAnOpenTask(t *testing.T) {
 	if g, ok := pendingInbox(s, a.ID); ok {
 		t.Fatalf("signal for the closed task: %+v", g)
 	}
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	_, cursor := it.Agent.Signaled()
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 	if cursor != "" || linkOf(s, it) != a.ID {
 		t.Fatalf("cursor %q, link %q: the message was counted as told", cursor, linkOf(s, it))
 	}
@@ -167,9 +167,9 @@ func TestInboxJudgeRelinksAClosedTask(t *testing.T) {
 	in.setModel(model)
 	it := actionItem("lark:f1:12", time.Now())
 	it.Agent = &InboxAgent{State: AgentDrafted, MachineID: "server", SessionID: "handling-1", Of: "11", TodoID: a.ID}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[it.ID] = it
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[it.ID] = it
+	h.Service.inbox.Release()
 	h.Service.handPass(ctx)
 	if len(calls()) != 1 || linkOf(s, it) != a.ID {
 		t.Fatalf("closed-task judge: calls=%d linked=%q, want 1 call and unchanged %q", len(calls()), linkOf(s, it), a.ID)
@@ -186,9 +186,9 @@ func TestHandledInboxItemFollowsContinuation(t *testing.T) {
 	continuesTask(s, b.ID, a.ID)
 	it := heldItem(s, a.ID)
 	now := time.Now()
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	it.DoneAt = &now
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 	s.linkInboxTaskURLs(context.Background())
 	if got := linkOf(s, it); got != b.ID || storedLink(t, st, it.ID) != b.ID {
 		t.Fatalf("handled item linked to %q (stored %q), want %q", got, storedLink(t, st, it.ID), b.ID)

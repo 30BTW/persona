@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/task/links"
 	"github.com/nwverse/persona/server/internal/assistant/task/links/linksadapt"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -40,54 +41,54 @@ func (s *Service) inboxTaskLinkRoutes() {
 // a bulk notification's stale association is cleared through the normal rollback-aware item write.
 func (s *Service) recheckInboxTask(ctx context.Context, id string) (inboxTaskLinkResult, int, error) {
 	b := &s.inbox
-	b.mu.Lock()
-	it := b.items[id]
+	b.Hold()
+	it := b.Held().Items()[id]
 	if it == nil {
-		b.mu.Unlock()
-		return inboxTaskLinkResult{}, http.StatusNotFound, errNoInboxItem
+		b.Release()
+		return inboxTaskLinkResult{}, http.StatusNotFound, ledger.ErrNoItem
 	}
 	out := inboxTaskLinkResult{Item: it.Listed()}
 	if !it.Open() {
-		b.mu.Unlock()
+		b.Release()
 		out.Status = "closed"
 		return out, http.StatusConflict, nil
 	}
 	if !inboxTaskLinkEligible(it) {
 		out.Status, out.Method = "excluded", "policy"
 		if it.Agent == nil || it.Agent.TodoID == "" {
-			b.mu.Unlock()
+			b.Release()
 			return out, http.StatusOK, nil
 		}
-		w := beginWrite(it)
+		w := ledger.BeginWrite(it)
 		it.Agent.TodoID = ""
-		b.settle(w)
-		b.mu.Unlock()
-		if failed := s.saveWrites(ctx, []*inboxWrite{w}, "its excluded task link"); failed[id] {
+		b.Settle(w)
+		b.Release()
+		if failed := s.saveWrites(ctx, []*ledger.Write{w}, "its excluded task link"); failed[id] {
 			return out, http.StatusServiceUnavailable, errInboxNotPersisted
 		}
-		b.mu.Lock()
+		b.Hold()
 		out.Status, out.Item = "cleared", it.Listed()
-		b.mu.Unlock()
+		b.Release()
 		return out, http.StatusOK, nil
 	}
 	if it.Agent != nil && it.Agent.TodoID != "" {
-		b.mu.Unlock()
+		b.Release()
 		out.Status = "existing"
 		return out, http.StatusOK, nil
 	}
 	snapshot := *it
-	b.mu.Unlock()
+	b.Release()
 	allowed, visibilityErr := s.inboxVisibilityModelAllowed(ctx, &snapshot)
 	if visibilityErr != nil {
 		return out, http.StatusServiceUnavailable, visibilityErr
 	}
 	if !allowed {
 		out.Status, out.Method = "excluded", "visibility"
-		b.mu.Lock()
-		if b.items[id] == it {
+		b.Hold()
+		if b.Held().Items()[id] == it {
 			out.Item = it.Listed()
 		}
-		b.mu.Unlock()
+		b.Release()
 		return out, http.StatusOK, nil
 	}
 	if err := s.ensureTodosLoaded(ctx); err != nil {
@@ -119,18 +120,18 @@ func (s *Service) recheckInboxTask(ctx context.Context, id string) (inboxTaskLin
 		out.Status = "task_closed"
 		return out, http.StatusConflict, nil
 	}
-	b.mu.Lock()
-	if b.items[id] != it || it.Last != snapshot.Last || !it.Open() || !inboxTaskLinkEligible(it) {
-		b.mu.Unlock()
+	b.Hold()
+	if b.Held().Items()[id] != it || it.Last != snapshot.Last || !it.Open() || !inboxTaskLinkEligible(it) {
+		b.Release()
 		out.Status = "changed"
 		return out, http.StatusConflict, nil
 	}
 	if it.Agent != nil && it.Agent.TodoID != "" {
 		out.Status, out.Item = "existing", it.Listed()
-		b.mu.Unlock()
+		b.Release()
 		return out, http.StatusOK, nil
 	}
-	b.mu.Unlock()
+	b.Release()
 	src, title, rawURL, prov := inboxItemLinkMeta(&snapshot)
 	_, blocked, preserved, persistErr := taskapp.PersistGovernedInboxLink(ctx, s.store(), chosen, snapshot.ID, src, title, rawURL, prov,
 		srcKind, links.AuthorityAutomatic(), linksadapt.ConfidenceFromRaw(conf), time.Now().UTC())
@@ -142,40 +143,40 @@ func (s *Service) recheckInboxTask(ctx context.Context, id string) (inboxTaskLin
 		return out, http.StatusOK, nil
 	}
 	confirmed := srcKind != links.SourceKindJudge() || preserved
-	b.mu.Lock()
-	if b.items[id] != it || it.Last != snapshot.Last || !it.Open() || !inboxTaskLinkEligible(it) {
-		b.mu.Unlock()
+	b.Hold()
+	if b.Held().Items()[id] != it || it.Last != snapshot.Last || !it.Open() || !inboxTaskLinkEligible(it) {
+		b.Release()
 		out.Status = "changed"
 		return out, http.StatusConflict, nil
 	}
 	if it.Agent != nil && it.Agent.TodoID != "" {
 		out.Status, out.Item = "existing", it.Listed()
-		b.mu.Unlock()
+		b.Release()
 		return out, http.StatusOK, nil
 	}
 	if !confirmed {
-		b.listMemo.forget(id)
+		b.Relist(id)
 		notify := assistantwire.InboxChangedItem{ID: it.ID, Source: it.Source, Kind: it.Kind, Title: it.Title}
 		out.Status, out.Item = "suggested", it.Listed()
-		b.mu.Unlock()
+		b.Release()
 		s.inboxChanged(ctx, []assistantwire.InboxChangedItem{notify})
 		return out, http.StatusOK, nil
 	}
-	w := beginWrite(it)
+	w := ledger.BeginWrite(it)
 	if it.Agent == nil {
 		it.Agent = &InboxAgent{State: AgentSkipped}
 	}
 	it.Agent.TodoID = chosen
 	it.Agent.TaskMatchOf, it.Agent.TaskMatchHigh = "", false
-	b.settle(w)
-	b.mu.Unlock()
-	if failed := s.saveWrites(ctx, []*inboxWrite{w}, "its task link recheck"); failed[id] {
+	b.Settle(w)
+	b.Release()
+	if failed := s.saveWrites(ctx, []*ledger.Write{w}, "its task link recheck"); failed[id] {
 		return out, http.StatusServiceUnavailable, errInboxNotPersisted
 	}
-	b.mu.Lock()
+	b.Hold()
 	card := messageCardOf(it)
 	out.Status, out.Item = "linked", it.Listed()
-	b.mu.Unlock()
+	b.Release()
 	if card != nil {
 		s.messageCard(ctx, id, *card)
 	}

@@ -322,6 +322,9 @@ go server/internal/assistant/healthtell core
 go server/internal/assistant/histguard core
 go server/internal/assistant/histguard/integration core
 go server/internal/assistant/hometerm core
+go server/internal/assistant/inbox/ledger core
+go server/internal/assistant/inbox/ledger/internal/door core
+go server/internal/assistant/inbox/ledger/ledgertest core
 go server/internal/assistant/inbox/record core
 go server/internal/assistant/inboxage core
 go server/internal/assistant/inboxfollow core

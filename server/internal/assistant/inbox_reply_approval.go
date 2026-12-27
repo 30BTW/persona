@@ -43,7 +43,7 @@ func approvalState(it *InboxItem) inboxApprovalState {
 }
 
 func (state inboxApprovalState) current(b *inboxBook, it *InboxItem) bool {
-	return b.isCurrent(it) && state == approvalState(it)
+	return b.IsCurrent(it) && state == approvalState(it)
 }
 
 // Drafts already have one home in Inbox Needs you. Make an old one urgent there,
@@ -51,7 +51,7 @@ func (state inboxApprovalState) current(b *inboxBook, it *InboxItem) bool {
 // decision, change the draft text, or send it to the other person.
 func (s *Service) checkInboxReplyApprovals(ctx context.Context, now time.Time) {
 	b := &s.inbox
-	if !b.loaded.Load() {
+	if !b.Loaded() {
 		return
 	}
 	s.clearStaleReplyApprovals(ctx)
@@ -70,8 +70,8 @@ func (s *Service) checkInboxReplyApprovals(ctx context.Context, now time.Time) {
 		state        inboxApprovalState
 	}
 	var reminders []reminder
-	b.mu.Lock()
-	for _, it := range b.items {
+	b.Hold()
+	for _, it := range b.Held().Items() {
 		g := record.CurrentSuggestion(it)
 		receipt := it.ReplyApproval
 		if !it.Open() || it.Tier == TierNoise || g == nil || g.Kind != SuggestReply ||
@@ -89,7 +89,7 @@ func (s *Service) checkInboxReplyApprovals(ctx context.Context, now time.Time) {
 			since = it.UpdatedAt
 		}
 		hours := max(0, int(now.Sub(since)/time.Hour))
-		text := i18n.T(b.userLang(), "assistant-commitments.approval_overdue", i18n.Args{"hours": hours})
+		text := i18n.T(b.UserLang(), "assistant-commitments.approval_overdue", i18n.Args{"hours": hours})
 		source := record.SourceLink(it)
 		link := source.URL
 		if link == "" {
@@ -110,7 +110,7 @@ func (s *Service) checkInboxReplyApprovals(ctx context.Context, now time.Time) {
 			if it.Suggestion == nil {
 				it.Agent.Note = g.Note // record.LegacySuggestion is a projection, not the stored draft
 			}
-			b.chainAdd(it, InboxChainEntry{Kind: ChainCheck, At: now.UTC(), Text: text, Detail: link,
+			b.ChainAdd(it, InboxChainEntry{Kind: ChainCheck, At: now.UTC(), Text: text, Detail: link,
 				Link: record.FirstLink(it), Via: ViaAssistant})
 			r.chainID = it.Chain[len(it.Chain)-1].ID
 			it.ReplyApproval.ChainID = r.chainID
@@ -125,19 +125,19 @@ func (s *Service) checkInboxReplyApprovals(ctx context.Context, now time.Time) {
 			r.displayed = true
 		}
 		if r.displayed {
-			b.touched(it.ID)
+			b.Touched(it.ID)
 		}
 		r.state = approvalState(it)
 		reminders = append(reminders, r)
 	}
-	b.mu.Unlock()
+	b.Release()
 	items := make([]*InboxItem, 0, len(reminders))
 	for _, r := range reminders {
 		if r.displayed {
 			items = append(items, r.item)
 		}
 	}
-	failed := s.saveInboxUndo(ctx, items, func(failed map[string]bool) {
+	failed := s.inbox.SaveUndo(ctx, items, func(failed map[string]bool) {
 		for _, r := range reminders {
 			it := r.item
 			if !r.displayed || !failed[it.ID] || !r.state.current(b, it) {
@@ -158,9 +158,9 @@ func (s *Service) checkInboxReplyApprovals(ctx context.Context, now time.Time) {
 		if !r.notify || failed[r.item.ID] {
 			continue
 		}
-		b.mu.Lock()
+		b.Hold()
 		current := r.state.current(b, r.item)
-		b.mu.Unlock()
+		b.Release()
 		if !current {
 			continue
 		}
@@ -173,7 +173,7 @@ func (s *Service) checkInboxReplyApprovals(ctx context.Context, now time.Time) {
 			s.logf("overdue Inbox reply notification: %v", err)
 			continue
 		}
-		b.mu.Lock()
+		b.Hold()
 		current = r.state.current(b, r.item)
 		previous := r.item.ReplyApproval
 		var notified inboxApprovalState
@@ -181,12 +181,12 @@ func (s *Service) checkInboxReplyApprovals(ctx context.Context, now time.Time) {
 			receipt := *r.item.ReplyApproval
 			receipt.Notified = true
 			r.item.ReplyApproval = &receipt
-			b.touched(r.item.ID)
+			b.Touched(r.item.ID)
 			notified = approvalState(r.item)
 		}
-		b.mu.Unlock()
+		b.Release()
 		if current {
-			s.saveInboxUndo(ctx, []*InboxItem{r.item}, func(failed map[string]bool) {
+			s.inbox.SaveUndo(ctx, []*InboxItem{r.item}, func(failed map[string]bool) {
 				if failed[r.item.ID] && notified.current(b, r.item) {
 					r.item.ReplyApproval = previous
 				}
@@ -207,8 +207,8 @@ func (s *Service) clearStaleReplyApprovals(ctx context.Context) {
 	}
 	var clearedRows []cleared
 	var items []*InboxItem
-	b.mu.Lock()
-	for _, it := range b.items {
+	b.Hold()
+	for _, it := range b.Held().Items() {
 		r := it.ReplyApproval
 		g := record.CurrentSuggestion(it)
 		if r == nil || it.Open() && it.Tier != TierNoise && g != nil && g.Kind == SuggestReply && g.Version == r.Version {
@@ -236,13 +236,13 @@ func (s *Service) clearStaleReplyApprovals(ctx context.Context) {
 			it.Urgent, it.Reason = r.PreviousUrgent, r.PreviousReason
 		}
 		it.ReplyApproval = nil
-		b.touched(it.ID)
+		b.Touched(it.ID)
 		old.state = approvalState(it)
 		clearedRows = append(clearedRows, old)
 		items = append(items, it)
 	}
-	b.mu.Unlock()
-	s.saveInboxUndo(ctx, items, func(failed map[string]bool) {
+	b.Release()
+	s.inbox.SaveUndo(ctx, items, func(failed map[string]bool) {
 		for _, r := range clearedRows {
 			if failed[r.it.ID] && r.state.current(b, r.it) {
 				r.it.ReplyApproval, r.it.Urgent, r.it.Reason = r.receipt, r.urgent, r.reason

@@ -112,9 +112,9 @@ func TestInboxTaskOwnerBotHandoffDoesNotFollowContinuation(t *testing.T) {
 	closeTodo(t, s, previous.ID)
 	continuesTask(s, next.ID, previous.ID)
 	it := heldItem(s, previous.ID)
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	it.Source, it.Kind, it.Connector = "larkcli", "bot_handoff", taskNotification("ou_example")
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 
 	s.superviseInbox(context.Background(), []*InboxItem{it}, nil)
 	if got := linkOf(s, it); got != previous.ID {

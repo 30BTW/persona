@@ -154,7 +154,7 @@ func TestInboxAgentOriginAndTitle(t *testing.T) {
 	it := actionItem("lark:f1:11", time.Now())
 	it.Title = "张三问 1013 合了吗"
 	it.Agent = &InboxAgent{State: AgentQueued, Task: "查 1013 是否合入"}
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 	id := it.Agent.SessionID
 	if o, ref := originOf(h.f, id); o != OriginInbox || ref != it.ID {
@@ -180,7 +180,7 @@ func TestBackfillOrigins(t *testing.T) {
 	dir := "/home/me/.persona/assistant"
 	it := actionItem("mail:1", time.Now())
 	it.Title, it.Agent = "李四的周报", &InboxAgent{State: AgentDrafted, SessionID: "old-inbox"}
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	setTasks(h.Service, schedule.Task{ID: "r", Title: "早报", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true, RunSessionID: "old-task"})
 
 	started, err := h.Service.Start(ctx, StartParams{Text: "x", Origin: OriginExtension, OriginRef: "github"})
@@ -228,7 +228,7 @@ func TestBackfillOrigins(t *testing.T) {
 		t.Fatalf("a second run: %+v %v", again, err)
 	}
 	// A redo over the hub's decorated list (titles over the first messages, the item forgotten) keeps what it found.
-	delete(h.Service.inbox.items, it.ID)
+	delete(h.Service.inbox.look().Items(), it.ID)
 	f.setItems()
 	decorated := []proto.Session{{SessionID: "old-spawned", Cwd: dir, Assistant: true, Title: "1105 | 研究 | 竞品"},
 		{SessionID: "old-inbox", Cwd: dir, Assistant: true, Title: "1105 | 收件箱 | 李四的周报"}}
@@ -611,11 +611,10 @@ func TestAgentWebPublishDiscoveryAndExternalOriginRefusal(t *testing.T) {
 	if _, err := s.recordExternalAgentOrigin(ctx, assistantwire.AgentExternalOriginParams{MachineID: "server", SessionID: "ag-ext", Role: assistantwire.AgentExternalRoleExtension, Extension: "ext_a"}); err != nil {
 		t.Fatal(err)
 	}
-	s.inbox.init()
-	s.inbox.mu.Lock()
-	s.inbox.items["lark:c1:1"] = &InboxItem{ID: "lark:c1:1", Source: "lark", Chain: []InboxChainEntry{{Kind: ChainAgent, Link: &InboxChainLink{Type: LinkSession, MachineID: "server", SessionID: "ag-inbox"}}}}
-	s.inbox.loaded.Store(true)
-	s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	s.inbox.look().Items()["lark:c1:1"] = &InboxItem{ID: "lark:c1:1", Source: "lark", Chain: []InboxChainEntry{{Kind: ChainAgent, Link: &InboxChainLink{Type: LinkSession, MachineID: "server", SessionID: "ag-inbox"}}}}
+	s.inbox.look().SetLoaded(true)
+	s.inbox.Release()
 	s.originSet(ctx, "server", "conv-lark", OriginLarkAgent, "chat1", "")
 	s.todos.mu.Lock()
 	s.todos.loaded, s.todos.todos = true, map[string]*Todo{"todo_lark": {ID: "todo_lark", Origin: "conv-lark", Agents: []TodoAgent{{MachineID: "server", SessionID: "ag-lark"}}}}

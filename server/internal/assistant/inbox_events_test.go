@@ -27,9 +27,9 @@ func larkDM(feed, start, last string, count int, at time.Time, lines ...string) 
 }
 
 func larkItem(h *inboxHub, feed string) *InboxItem {
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	for _, it := range h.Service.inbox.items {
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
+	for _, it := range h.Service.inbox.look().Items() {
 		if it.Lark != nil && it.Lark.FeedID == feed && it.Open() {
 			return it
 		}
@@ -51,9 +51,9 @@ func TestInboxChainFromArrivalToReply(t *testing.T) {
 	if it == nil {
 		t.Fatal("no item")
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	got := it.Listed()
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if len(got.Chain) != 2 || got.Chain[0].Kind != ChainReceived || got.Chain[1].Kind != ChainTriaged {
 		t.Fatalf("chain: %+v", got.Chain)
 	}
@@ -73,10 +73,10 @@ func TestInboxChainFromArrivalToReply(t *testing.T) {
 	lark.things = []connector.InboxThing{larkDM("f1", "100", "104", 5, now.Add(30*time.Second), "在吗", "客户催报价了", "周五前能给报价吗？", "顺便", "合同也看下")}
 	collectAndAdmit(h)
 	waitTriage(h)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	kinds := chainKinds(it)
 	second := it.Chain[2]
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if len(kinds) != 3 || kinds[2] != ChainReceived {
 		t.Fatalf("after the second batch (same tier: no new triaged entry): %v", kinds)
 	}
@@ -87,8 +87,8 @@ func TestInboxChainFromArrivalToReply(t *testing.T) {
 	if _, err := h.Service.replyInbox(ctx, it.ID, "周四给你"); err != nil {
 		t.Fatal(err)
 	}
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
 	last := it.Chain[len(it.Chain)-1]
 	if last.Kind != ChainSent || last.Text != "发了飞书消息" || last.Link == nil || last.Link.Position != "104" || it.DoneBy != "replied" {
 		t.Fatalf("sent: %+v, done by %q", last, it.DoneBy)
@@ -113,9 +113,9 @@ func TestInboxChainSelfReplyAndDone(t *testing.T) {
 	done.Done = connector.DoneReplied
 	lark.things = []connector.InboxThing{done}
 	collectAndAdmit(h)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	kinds, by, text := chainKinds(it), it.DoneBy, it.Chain[len(it.Chain)-1].Text
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if by != "replied" || kinds[len(kinds)-1] != ChainSelfReplied || text != "你在飞书里回复了" {
 		t.Fatalf("self reply: by %q, %v %q", by, kinds, text)
 	}
@@ -126,8 +126,8 @@ func TestInboxChainSelfReplyAndDone(t *testing.T) {
 	if code, _ := inboxCall(t, h.routes(), "POST", "/api/v1/inbox/"+other.ID+"/done", `{"done":true}`); code != 200 {
 		t.Fatal(code)
 	}
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
 	if e := other.Chain[len(other.Chain)-1]; e.Kind != ChainDone || e.Text != "你标了已处理" {
 		t.Fatalf("done: %+v", e)
 	}
@@ -144,7 +144,7 @@ func TestInboxChainSynthesizedForOldItems(t *testing.T) {
 		t.Fatalf("synthesized: %+v status %q", c.Chain, c.Status)
 	}
 	b := newInbox()
-	b.items[old.ID] = old
+	b.look().Items()[old.ID] = old
 	b.noteSent(old, at.Add(2*time.Hour))
 	if k := chainKinds(old); len(k) != 3 || k[0] != ChainReceived || k[1] != ChainTriaged || k[2] != ChainSent || old.Chain[2].ID != "c3" {
 		t.Fatalf("kept: %v %+v", k, old.Chain)
@@ -162,7 +162,7 @@ func TestInboxChainMail(t *testing.T) {
 	b := newInbox()
 	b.applyMail(a, []assistantwire.InboxMailSummary{{UID: 3, Subject: "周报", From: MailAddress{Name: "李四"}, Snippet: "第一封", Date: date(-2 * time.Hour)}}, now)
 	var it *InboxItem
-	for _, x := range b.items {
+	for _, x := range b.look().Items() {
 		it = x
 		b.noteTriaged(x)
 	}
@@ -183,8 +183,8 @@ func TestInboxChainMail(t *testing.T) {
 // Noise is one event per atom: the noise a batch opens joins the conversation's open noise event (one event for it
 // all when there is none), and a noise event never takes what is sorted higher.
 func TestInboxNoiseOneEventPerAtom(t *testing.T) {
-	b := newInbox()
-	b.items["n1"] = &InboxItem{ID: "n1", Tier: TierNoise, Group: &InboxGroup{Connector: "lark", Thread: "chat:g"}}
+	b := newHeldInbox()
+	b.look().Items()["n1"] = &InboxItem{ID: "n1", Tier: TierNoise, Group: &InboxGroup{Connector: "lark", Thread: "chat:g"}}
 	plan := &groupPlan{model: true, events: []plannedEvent{
 		{messages: []string{"m1"}, tier: TierNoise, title: "广告"},
 		{messages: []string{"m2"}, tier: TierNoise, title: "又一条广告"},
@@ -217,14 +217,14 @@ func TestInboxMergeFollowsHandledEvent(t *testing.T) {
 	}
 	ev := &InboxItem{ID: "lark:ev1", Source: "lark", Title: "报价", Summary: "客户要报价", Tier: TierAction, Last: "m1", Count: 1,
 		Handling: &InboxHandling{Owner: HandlingOwner, State: HandlingWaiting}, Group: &InboxGroup{Connector: "lark", Thread: "chat:g"}}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[ev.ID] = ev
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[ev.ID] = ev
+	h.Service.inbox.Release()
 	c := assistantwire.InboxSource{ID: "lark", Name: "飞书"}
 	thing := connector.InboxThing{ID: ev.ID, Thread: "chat:g", Kind: KindGroup, Title: "x", Last: "m2", At: time.Now()}
 	h.Service.putEvent(c, "chat:g", plannedEvent{existing: ev.ID, messages: []string{"m2"}, title: "闲聊", summary: "无关", tier: TierNoise}, thing, true)
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
 	if ev.Tier != TierAction || ev.Title != "报价" || ev.Summary != "客户要报价" || ev.Count != 2 {
 		t.Fatalf("the event moved: %+v", ev)
 	}
@@ -235,11 +235,11 @@ func TestInboxMergeFollowsHandledEvent(t *testing.T) {
 
 // A connector's item that grew out of another source's item relates the two, both ways.
 func TestInboxRelatedAcrossAtoms(t *testing.T) {
-	b := newInbox()
+	b := newHeldInbox()
 	mail := &InboxItem{ID: "mail:1", Source: "mail", Title: "评审材料", Mail: &InboxMail{AccountID: "a", Thread: "t"}}
 	chat := &InboxItem{ID: "lark:1", Source: "lark", Title: "王五", Lark: &InboxLark{FeedID: "f"}}
 	same := &InboxItem{ID: "lark:2", Source: "lark", Title: "王五", Lark: &InboxLark{FeedID: "f"}}
-	b.items[mail.ID], b.items[chat.ID], b.items[same.ID] = mail, chat, same
+	b.look().Items()[mail.ID], b.look().Items()[chat.ID], b.look().Items()[same.ID] = mail, chat, same
 	b.offerParent(chat, &InboxParent{Kind: ParentInbox, ID: mail.ID, By: ParentByConnector})
 	if len(chat.Related) != 1 || chat.Related[0] != (InboxRelated{ID: "mail:1", Title: "评审材料", Source: "mail"}) || len(mail.Related) != 1 {
 		t.Fatalf("related: %+v / %+v", chat.Related, mail.Related)

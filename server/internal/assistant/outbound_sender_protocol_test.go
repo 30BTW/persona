@@ -1410,8 +1410,8 @@ esac
 
 			// /senders endpoint: resolved @Alice Chen excluded from hint; unresolved @Carol present, localized to Accept-Language.
 			h.f.setHello(func(hello *Hello) { hello.Locale = string(i18n.ZhHans) })
-			h.Service.inbox.mu.Lock()
-			h.Service.inbox.items["lark:real_hint"] = &InboxItem{
+			h.Service.inbox.Hold()
+			h.Service.inbox.look().Items()["lark:real_hint"] = &InboxItem{
 				ID: "lark:real_hint", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: time.Now().UTC(),
 				Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 				Suggestion: &InboxSuggestion{
@@ -1419,7 +1419,7 @@ esac
 					Mentions: []InboxMention{{ID: "7000000000000000001", Name: "Alice Chen"}, {ID: "7000000000000000002", Name: "Carol"}},
 				},
 			}
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			rec := &langCarrierRecorder{ResponseRecorder: httptest.NewRecorder(), lang: tc.lang}
 			h.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/inbox/lark:real_hint/senders?version=1", nil))
 			var resp assistantwire.InboxSendersResponse
@@ -1496,8 +1496,8 @@ esac
 		h.in.conns = []connector.Connector{larkPlug, realCLI}
 		mux := h.routes()
 		now := time.Now().UTC()
-		h.Service.inbox.mu.Lock()
-		h.Service.inbox.items["lark:resolved_confirm"] = &InboxItem{
+		h.Service.inbox.Hold()
+		h.Service.inbox.look().Items()["lark:resolved_confirm"] = &InboxItem{
 			ID: "lark:resolved_confirm", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 			Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
 			Suggestion: &InboxSuggestion{
@@ -1505,7 +1505,7 @@ esac
 				Mentions: []InboxMention{{ID: "7000000000000000001", Name: "Alice Chen"}},
 			},
 		}
-		h.Service.inbox.items["larkcli:native_reply"] = &InboxItem{
+		h.Service.inbox.look().Items()["larkcli:native_reply"] = &InboxItem{
 			ID: "larkcli:native_reply", Source: "larkcli", Kind: KindGroup, Last: "om_syn_1", UpdatedAt: now,
 			Connector: &InboxConnector{Thread: "larkcli:chat:oc_synthetic_group", CanReply: true},
 			Suggestion: &InboxSuggestion{
@@ -1513,7 +1513,7 @@ esac
 				Mentions: []InboxMention{{ID: "7000000000000000001", Name: "Alice Chen"}, {ID: "ou_synthetic_bob_direct", Name: "Bob"}},
 			},
 		}
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 
 		// /senders for resolved @Alice Chen: larkcli options have NO false degradation hint (only reply_as_new).
 		rec := &langCarrierRecorder{ResponseRecorder: httptest.NewRecorder(), lang: i18n.En}

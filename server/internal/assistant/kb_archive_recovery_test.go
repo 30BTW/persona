@@ -68,7 +68,6 @@ func newArchiveRecoveryReplacement(t *testing.T, r *archiveSwitchRig, dir string
 	bh.hello = Hello{KB: &KBSettings{}}
 	bh.helloOnce.Do(func() { close(bh.helloed) })
 	s := New(Options{Hub: bh, Store: r.s.storeAccessor(), Logf: testLogf(t), KB: &knowledge.Options{Dir: dir}})
-	s.inbox.init()
 	bh.svc = s
 	st, err := kb.NewStore(dir)
 	if err != nil {

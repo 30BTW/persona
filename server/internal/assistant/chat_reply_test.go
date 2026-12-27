@@ -42,7 +42,6 @@ func newChatReplyHarness(t *testing.T, convs ...proto.Session) *chatReplyHarness
 	st := &replyLedger{memStore: &memStore{}}
 	h := &chatReplyHarness{f: f, st: st}
 	h.s = withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))
-	h.s.inbox.init()
 	h.list(convs...)
 	return h
 }
@@ -343,7 +342,6 @@ func TestChatReplyQueuedKeepsItsMessagesAcrossARestart(t *testing.T) {
 		t.Fatalf("not queued behind the running turn: %+v", q)
 	}
 	h.s = withSettings(t, h.f, New(Options{Hub: h.f, Store: func() Store { return h.st }, Logf: testLogf(t)}))
-	h.s.inbox.init()
 	h.round(migratedConnectorID, replyBatch(replyChat, KindGroup, now.Add(-time.Minute), "m1"))
 	if q := h.queued("conv-a"); len(q) != 1 || q[0].Chat == nil || !slices.Equal(q[0].Chat.IDs, []string{"m1"}) {
 		t.Fatalf("the batch handed again after a restart: %+v", q)
@@ -688,7 +686,6 @@ func TestChatReplyAutoStopOnOwnerTakeover(t *testing.T) {
 
 		// Restart Service: even if messages_around no longer includes m-owner, persisted takeover still blocks m3.
 		h.s = withSettings(t, h.f, New(Options{Hub: h.f, Store: func() Store { return h.st }, Logf: testLogf(t)}))
-		h.s.inbox.init()
 		h.list(replyConv("conv-a"), replyConv("c1"))
 		h.answerAround(func(string, string) (any, error) {
 			return map[string]any{"messages": []settleMsg{

@@ -49,9 +49,9 @@ func TestSupervisorReviewKeepsOwnerResultOpen(t *testing.T) {
 				if err := s.inboxReady(ctx); err != nil {
 					t.Fatal(err)
 				}
-				s.inbox.mu.Lock()
-				s.inbox.items[id] = &InboxItem{ID: id, Kind: tc.inboxKind}
-				s.inbox.mu.Unlock()
+				s.inbox.Hold()
+				s.inbox.look().Items()[id] = &InboxItem{ID: id, Kind: tc.inboxKind}
+				s.inbox.Release()
 				if _, err := s.editTodo(ctx, todo.ID, db.TodoEdit{InboxItem: &id}); err != nil {
 					t.Fatal(err)
 				}

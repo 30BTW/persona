@@ -21,8 +21,8 @@ func linkedPRItem(s *Service, todo, last, preview string) *InboxItem {
 		s.setTaskStage(context.Background(), todo, "review", linkedPRURL)
 	}
 	b := &s.inbox
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	b.Hold()
+	defer b.Release()
 	it := &InboxItem{ID: "github:pr12", Source: "github", Kind: "author", Title: "fix: login crash", Sender: "maintainer",
 		UpdatedAt: time.Now(), Connector: &InboxConnector{Thread: "example/repo#12", URL: linkedPRURL},
 		Agent: &InboxAgent{State: AgentQueued, TodoID: todo}}
@@ -203,17 +203,17 @@ func TestInboxReviewsKeepReachingSupervisorAfterAcceptance(t *testing.T) {
 	it := linkedPRItem(s, "", "review:1", "Add a regression case for an expired request.")
 	it.Connector.ThreadState = "open"
 	b := &s.inbox
-	b.mu.Lock()
-	b.items[it.ID] = it
-	b.mu.Unlock()
+	b.Hold()
+	b.look().Items()[it.ID] = it
+	b.Release()
 	before := len(sentToAgent(f))
 	s.linkInboxTaskURLs(ctx)
 	waitFor(t, "first post-acceptance review", func() bool { return len(f.notices()) == 1 })
 	s.linkInboxTaskURLs(ctx) // delivery is deduplicated across repeated collections of the same review
 
-	b.mu.Lock()
+	b.Hold()
 	receive(b, it, "review:2", "Check the empty-state wording as well.", 1)
-	b.mu.Unlock()
+	b.Release()
 	s.linkInboxTaskURLs(ctx)
 	waitFor(t, "second post-acceptance review", func() bool { return len(f.notices()) == 2 })
 	notices := f.notices()
@@ -223,14 +223,14 @@ func TestInboxReviewsKeepReachingSupervisorAfterAcceptance(t *testing.T) {
 	}
 	// A third review waits behind the supervisor's turn. Closing the PR before the queue drains retires it.
 	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking})
-	b.mu.Lock()
+	b.Hold()
 	receive(b, it, "review:3", "Please check the final wording.", 1)
-	b.mu.Unlock()
+	b.Release()
 	s.linkInboxTaskURLs(ctx)
 	waitFor(t, "post-acceptance review to queue", func() bool { return s.queuedFor("conv1") == 1 })
-	b.mu.Lock()
+	b.Hold()
 	it.Connector.ThreadState = "closed"
-	b.mu.Unlock()
+	b.Release()
 	drainQueuedDigest(t, s, f)
 	if len(f.notices()) != 2 || s.queuedFor("conv1") != 0 {
 		t.Fatalf("queued review after PR closure: notices=%q queue=%d", f.notices(), s.queuedFor("conv1"))

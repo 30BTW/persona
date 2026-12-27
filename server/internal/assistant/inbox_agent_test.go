@@ -27,7 +27,7 @@ func TestInboxEscalates(t *testing.T) {
 	h := agentHub(t)
 	it := actionItem("lark:f1:11", now)
 	it.Summary, it.Reason = "张三问 1013 合了没有", "私聊直接提问"
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	if got := h.Service.inbox.escalate(now.Add(-time.Hour), now); len(got) != 1 || it.Agent == nil || it.Agent.State != AgentQueued ||
 		it.Agent.Task != "张三问 1013 合了没有" || it.Agent.Of != "12" || it.Handling == nil || it.Handling.State != HandlingLooking ||
 		it.Section() != StatusWorking {
@@ -38,7 +38,7 @@ func TestInboxEscalates(t *testing.T) {
 	}
 	// Its conversation is there: new messages are told it, not started again.
 	it.Agent.State, it.Agent.SessionID, it.Agent.Pending = AgentRunning, "s1", nil
-	h.Service.inbox.setHandling(it, HandlingWaiting, "", now)
+	it.SetHandling(HandlingWaiting, "", now)
 	it.Last, it.Context = "13", "张三：好的，那我等你"
 	it.TriagedAt = "13" // handled: triage leaves it
 	if got := h.Service.inbox.escalate(now.Add(-time.Hour), now); len(got) != 1 || len(it.Agent.Pending) != 1 ||
@@ -53,7 +53,7 @@ func TestInboxEscalates(t *testing.T) {
 	stale.Last = "14"
 	done := actionItem("d", now)
 	done.Done(now, "user")
-	h.Service.inbox.items = map[string]*InboxItem{"a": fyi, "b": old, "c": stale, "d": done}
+	h.Service.inbox.look().SetItems(map[string]*InboxItem{"a": fyi, "b": old, "c": stale, "d": done})
 	if got := h.Service.inbox.escalate(now.Add(-24*time.Hour), now); len(got) != 0 {
 		t.Fatalf("escalated %+v", got)
 	}
@@ -64,7 +64,7 @@ func TestInboxLinkTaskModelFailure(t *testing.T) {
 	h := agentHub(t)
 	it := actionItem("x", time.Now())
 	it.Agent = &InboxAgent{State: AgentQueued}
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	h.in.model = fakeModel(t, "no json here")
 	if h.Service.linkTask(context.Background(), it, []prompts.InboxTask{{ID: "todo_1"}}) || it.Agent.TodoID != "" {
 		t.Fatalf("linked on a failed call: %+v", it.Agent)
@@ -77,16 +77,16 @@ func TestInboxDraftBeforeTheStartReturned(t *testing.T) {
 	h := agentHub(t)
 	it := actionItem("x", time.Now())
 	it.Agent = &InboxAgent{State: AgentRunning, Task: "t"} // starting: no conversation yet
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	waited := false // the start records the conversation while the draft waits: its wait hook, in place of the poll's sleep
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	h.Service.inbox.waitHook = func() {
 		waited = true
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		it.Agent.SessionID = "session-r1"
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 	}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if id, refused, _ := h.Service.inboxDraft(context.Background(), "session-r1", "好的", "", nil, it.Agent.ProcessingTurn); id != it.ID || refused != nil || !waited {
 		t.Fatalf("drafted on %q, refused %+v, waited %v", id, refused, waited)
 	}
@@ -98,10 +98,10 @@ func TestInboxDraftBeforeTheStartReturned(t *testing.T) {
 	t.Cleanup(func() { inboxDraftWait = old })
 	other := actionItem("y", time.Now())
 	other.Agent = &InboxAgent{State: AgentRunning}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	h.Service.inbox.waitHook = nil
-	h.Service.inbox.items[other.ID] = other
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.look().Items()[other.ID] = other
+	h.Service.inbox.Release()
 	if id, _, _ := h.Service.inboxDraft(context.Background(), "session-nobody", "hi", "", nil, ""); id != "" {
 		t.Fatal("a conversation no item gets drafted")
 	}
@@ -114,7 +114,7 @@ func TestInboxDraft(t *testing.T) {
 	ctx := context.Background()
 	it := actionItem("x", time.Now())
 	it.Agent = &InboxAgent{State: AgentRunning, SessionID: "s1", MachineID: "server", Task: "t"}
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 
 	if id, _, _ := h.Service.inboxDraft(ctx, "other", "hi", "", nil, ""); id != "" {
 		t.Fatalf("drafted from a conversation that is not an inbox agent: %q", id)
@@ -135,9 +135,9 @@ func TestInboxDraft(t *testing.T) {
 	doc := actionItem("doc", time.Now())
 	doc.Doc = &InboxDoc{Rows: []DocRow{{Ref: "r1", Status: []DocStatus{{Field: "状态", Options: []DocOption{{Name: "完成"}}}}}}}
 	doc.Agent = &InboxAgent{State: AgentRunning, SessionID: "s2", Task: "t"}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[doc.ID] = doc
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[doc.ID] = doc
+	h.Service.inbox.Release()
 	if id, refused, _ := h.Service.inboxDraft(ctx, "s2", "好了", "", []DocChange{change}, ""); id != doc.ID || refused != nil {
 		t.Fatalf("a change the item offers: %q %v", id, refused)
 	}
@@ -161,7 +161,7 @@ func TestInboxAgentTimesOut(t *testing.T) {
 	started := time.Now().Add(-20 * time.Minute)
 	it := actionItem("x", time.Now())
 	it.Agent = &InboxAgent{State: AgentRunning, SessionID: "s1", MachineID: "nowhere", StartedAt: &started}
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{}, time.Now())
 	if it.Agent.State != AgentFailed || it.Agent.Error == "" {
 		t.Fatalf("agent = %+v", it.Agent)
@@ -174,7 +174,7 @@ func TestInboxAgentDoneWithoutADraft(t *testing.T) {
 	started := time.Now().Add(-2 * time.Minute)
 	it := actionItem("x", time.Now())
 	it.Agent = &InboxAgent{State: AgentRunning, SessionID: "s1", MachineID: "server", StartedAt: &started}
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	h.f.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusIdle})
 	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{}, time.Now())
 	if it.Agent.State != AgentFailed || it.Agent.Error != "做完了但没有给出建议" || it.Handling == nil || it.Handling.State != HandlingFailed ||
@@ -192,7 +192,7 @@ func TestInboxAgentNoMachineFails(t *testing.T) {
 	h.f.mu.Unlock()
 	it := actionItem("x", time.Now())
 	it.Agent = &InboxAgent{State: AgentQueued, Task: "t"}
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 	// A definite refusal fails at once, with a localized sentence instead of the English error.
 	if it.Agent.State != AgentFailed || it.Agent.Attempts != 1 || it.Agent.Error != "没能启动，未开始处理" {
@@ -217,7 +217,7 @@ func TestInboxAgentStartUnknownResultRetries(t *testing.T) {
 	h.f.failAssistant = context.DeadlineExceeded
 	it := actionItem("x", time.Now())
 	it.Agent = &InboxAgent{State: AgentQueued, Task: "t"}
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	before := time.Now()
 	h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 	a := it.Agent
@@ -237,7 +237,7 @@ func TestInboxAgentRetryWaitsForBackoff(t *testing.T) {
 	it := actionItem("x", time.Now())
 	future := time.Now().Add(time.Hour)
 	it.Agent = &InboxAgent{State: AgentQueued, Task: "t", Attempts: 1, RetryAfter: &future}
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 	if it.Agent.State != AgentQueued || h.f.sent() != 0 {
 		t.Fatalf("started before the backoff passed: %+v sends %d", it.Agent, h.f.sent())
@@ -258,7 +258,7 @@ func TestInboxAgentStartGivesUpAfterThreeAttempts(t *testing.T) {
 	h.f.failAssistant = rpc.ErrDropped
 	it := actionItem("x", time.Now())
 	it.Agent = &InboxAgent{State: AgentQueued, Task: "t"}
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	wantWaits := []time.Duration{time.Minute, 5 * time.Minute}
 	for attempt := 1; attempt <= inboxAgentStartMaxAttempts; attempt++ {
 		before := time.Now()
@@ -290,7 +290,7 @@ func TestInboxAgentStartRefusalFails(t *testing.T) {
 	h.f.failAssistant = &rpc.Error{Code: proto.CodeLauncherMissing, Message: "launcher foo not found in zshrc"}
 	it := actionItem("x", time.Now())
 	it.Agent = &InboxAgent{State: AgentQueued, Task: "t"}
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 	if it.Agent.State != AgentFailed || it.Agent.Attempts != 1 || it.Agent.RetryAfter != nil {
 		t.Fatalf("agent = %+v", it.Agent)
@@ -317,7 +317,7 @@ func TestInboxAgentStartLauncherIncompatibleFailsFastWithoutRetry(t *testing.T) 
 		setModel(t, h.Service, "agent.new", ModelBinding{Provider: "launcher.agy"})
 		it := actionItem("x-incompat-mgr", time.Now())
 		it.Agent = &InboxAgent{State: AgentQueued, Task: "t"}
-		h.Service.inbox.items[it.ID] = it
+		h.Service.inbox.look().Items()[it.ID] = it
 		h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 		want := i18n.T(h.Service.lang(context.Background()), "assistant-inbox_agent.launcher_incompatible")
 		if it.Agent.State != AgentFailed || it.Agent.Attempts != 1 || it.Agent.RetryAfter != nil || it.Agent.Error != want {
@@ -334,7 +334,7 @@ func TestInboxAgentStartLauncherIncompatibleFailsFastWithoutRetry(t *testing.T) 
 		h.f.failAssistant = &rpc.Error{Code: proto.CodeLauncherIncompatible, Message: "inbox handling requires compatible launcher"}
 		it := actionItem("x-incompat-node", time.Now())
 		it.Agent = &InboxAgent{State: AgentQueued, Task: "t"}
-		h.Service.inbox.items[it.ID] = it
+		h.Service.inbox.look().Items()[it.ID] = it
 		h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 		want := i18n.T(h.Service.lang(context.Background()), "assistant-inbox_agent.launcher_incompatible")
 		if it.Agent.State != AgentFailed || it.Agent.Attempts != 1 || it.Agent.RetryAfter != nil || it.Agent.Error != want {
@@ -351,10 +351,10 @@ func TestInboxAgentStartFailureOnAFiledItem(t *testing.T) {
 	it.Done(time.Now(), "replied")
 	a := &InboxAgent{State: AgentRunning, Attempts: 1}
 	it.Agent = a
-	h.Service.inbox.items[it.ID] = it
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.look().Items()[it.ID] = it
+	h.Service.inbox.Hold()
 	h.Service.requeueAgentStart(context.Background(), a, context.DeadlineExceeded, time.Now(), it.Open())
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if a.State != AgentFailed || a.RetryAfter != nil || a.Error != "没能启动，未开始处理" {
 		t.Fatalf("agent = %+v", a)
 	}
@@ -386,7 +386,7 @@ func TestInboxAgentStarts(t *testing.T) {
 	h.enableTwin()
 	it := actionItem("x", time.Now())
 	it.Agent = &InboxAgent{State: AgentQueued, Task: "查 1013 是否合入"}
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 	if it.Agent.State != AgentRunning || it.Agent.MachineID != "server" || it.Agent.SessionID == "" {
 		t.Fatalf("agent = %+v", it.Agent)
@@ -436,7 +436,7 @@ func TestInboxModelsLive(t *testing.T) {
 	h.in.model = ai.New(cfg)
 	it := &InboxItem{ID: "x", Kind: KindDM, Last: "12", UpdatedAt: time.Now(), Lark: &InboxLark{FeedID: "f1"},
 		Context: "张三（10:02）：你那边 codex 的改动合进 1013 分支了吗？今天下午要封版，合了的话把 MR 发我一下"}
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	start := time.Now()
 	if !h.Service.triageOne(context.Background(), it) || it.Reason == "按规则" {
 		t.Fatalf("triage failed: %+v", it)
@@ -461,9 +461,9 @@ func TestInboxItemAboutATask(t *testing.T) {
 	in.setModel(model)
 	it := actionItem("lark:f1:12", time.Now())
 	it.Title, it.Sender, it.Preview, it.Source, it.AccountName = "客户端发版群", "陈晓", "登录那个崩溃今天能修好吗？", "lark", "飞书"
-	h.Service.inbox.mu.Lock() // the started task's snapshot reads the inbox meanwhile
-	h.Service.inbox.items[it.ID] = it
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold() // the started task's snapshot reads the inbox meanwhile
+	h.Service.inbox.look().Items()[it.ID] = it
+	h.Service.inbox.Release()
 	it.Agent = &InboxAgent{State: AgentQueued}
 	if !h.Service.linkTask(ctx, it, h.Service.activeTasks(ctx)) {
 		t.Fatal("not linked")
@@ -483,9 +483,9 @@ func TestInboxItemAboutATask(t *testing.T) {
 	model2, _ := captureModel(t, `{"handle":true,"task":"x","reason":"r","task_id":"todo_made_up"}`)
 	in.setModel(model2)
 	other := actionItem("lark:f2:12", time.Now())
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[other.ID] = other
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[other.ID] = other
+	h.Service.inbox.Release()
 	other.Agent = &InboxAgent{State: AgentQueued}
 	h.Service.linkTask(ctx, other, h.Service.activeTasks(ctx))
 	if other.Agent == nil || other.Agent.TodoID != "" {
@@ -533,7 +533,7 @@ func TestInboxAgentPromptNamesTheKnowledgeDir(t *testing.T) {
 	}
 	it := *goldenItems(t)["mention"]
 	it.Agent = &InboxAgent{State: AgentQueued}
-	h.Service.inbox.items[it.ID] = &it
+	h.Service.inbox.look().Items()[it.ID] = &it
 	h.Service.startInboxAgents(ctx, InboxAgentConfig{Enabled: true})
 	if it.Agent.SessionID == "" {
 		t.Fatalf("the agent did not start: %+v", it.Agent)

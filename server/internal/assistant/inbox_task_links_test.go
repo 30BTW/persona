@@ -156,13 +156,13 @@ func TestInboxTaskURLRouting(t *testing.T) {
 			if c.existing {
 				it.Agent = &InboxAgent{TodoID: todo.ID}
 			}
-			s.inbox.mu.Lock()
-			s.inbox.items[it.ID] = it
-			s.inbox.mu.Unlock()
+			s.inbox.Hold()
+			s.inbox.look().Items()[it.ID] = it
+			s.inbox.Release()
 			s.handPass(ctx)
-			s.inbox.mu.Lock()
+			s.inbox.Hold()
 			linked := it.Agent != nil && it.Agent.TodoID == todo.ID
-			s.inbox.mu.Unlock()
+			s.inbox.Release()
 			if linked == c.noMatch {
 				t.Fatalf("linked=%v, want %v; agent=%+v", linked, !c.noMatch, it.Agent)
 			}
@@ -197,9 +197,9 @@ func TestInboxTaskURLRoutingStartsWithTwinOff(t *testing.T) {
 	setTodoPRURL(s, "https://github.com/example/project/pull/123", todo)
 	it := &InboxItem{ID: "github:real-comment", Source: "github", Kind: KindMention, Title: "Review comment", Sender: "Reviewer", Last: "1", UpdatedAt: time.Now(),
 		Connector: &InboxConnector{URL: "https://github.com/example/project/pull/123#issuecomment-456"}}
-	s.inbox.mu.Lock()
-	s.inbox.items[it.ID] = it
-	s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	s.inbox.look().Items()[it.ID] = it
+	s.inbox.Release()
 	s.handInbox(ctx)
 	waitFor(t, "the task supervisor receives the comment", func() bool {
 		for _, notice := range f.notices() {
@@ -243,9 +243,9 @@ func TestInboxTaskURLJudgeFallback(t *testing.T) {
 			h.setConfig(func(cfg *assistantwire.InboxConfig) { cfg.Agent.Enabled = true })
 			model, calls := captureModel(t, `{"task_id":"`+todo.ID+`","evidence":"Review the change"}`)
 			h.in.setModel(model)
-			h.Service.inbox.mu.Lock()
-			h.Service.inbox.items[it.ID] = it
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Hold()
+			h.Service.inbox.look().Items()[it.ID] = it
+			h.Service.inbox.Release()
 			h.Service.handPass(ctx)
 			if it.Agent == nil || it.Agent.TodoID != "" {
 				t.Fatalf("unconfirmed judge fallback should not populate TodoID: %+v", it.Agent)
@@ -267,11 +267,11 @@ func TestInboxTaskURLRepeatedPassCountsOnce(t *testing.T) {
 	h.Service.todos.mu.Lock()
 	h.Service.todos.todos[todo.ID].PRURL = "https://github.com/example/project/pull/123"
 	h.Service.todos.mu.Unlock()
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	for _, id := range []string{"github:first", "github:second"} {
-		h.Service.inbox.items[id] = &InboxItem{ID: id, Kind: KindMention, Last: "1", Connector: &InboxConnector{URL: "https://github.com/example/project/pull/123"}}
+		h.Service.inbox.look().Items()[id] = &InboxItem{ID: id, Kind: KindMention, Last: "1", Connector: &InboxConnector{URL: "https://github.com/example/project/pull/123"}}
 	}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	h.Service.handPass(ctx)
 	if g, ok := pendingInbox(h.Service, todo.ID); !ok || g.Inbox.Count != 2 {
 		t.Fatalf("first pass: %+v, %v", g.Inbox, ok)
@@ -280,9 +280,9 @@ func TestInboxTaskURLRepeatedPassCountsOnce(t *testing.T) {
 	if g, ok := pendingInbox(h.Service, todo.ID); !ok || g.Inbox.Count != 2 {
 		t.Fatalf("repeat pass: %+v, %v", g.Inbox, ok)
 	}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items["github:first"].Last = "2"
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()["github:first"].Last = "2"
+	h.Service.inbox.Release()
 	h.Service.handPass(ctx)
 	if g, ok := pendingInbox(h.Service, todo.ID); !ok || g.Inbox.Count != 3 {
 		t.Fatalf("new comment: %+v, %v", g.Inbox, ok)
@@ -312,9 +312,9 @@ func TestInboxTaskURLRoutingKeepsTheTwinsAgeLimit(t *testing.T) {
 			h.in.setModel(model)
 			it := actionItem("github:old-review", time.Now().Add(-tc.age))
 			it.Connector = &InboxConnector{URL: "https://github.com/example/project/pull/123#issuecomment-456"}
-			h.Service.inbox.mu.Lock()
-			h.Service.inbox.items[it.ID] = it
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Hold()
+			h.Service.inbox.look().Items()[it.ID] = it
+			h.Service.inbox.Release()
 			h.Service.handPass(ctx)
 			if it.Agent == nil || it.Agent.TodoID != todo.ID || it.Handling != nil {
 				t.Fatalf("old message was not linked without starting work: %+v / %+v", it.Agent, it.Handling)
@@ -329,9 +329,9 @@ func TestInboxTaskURLRoutingKeepsTheTwinsAgeLimit(t *testing.T) {
 				t.Fatalf("old linked message called the judge: %d", len(got))
 			}
 
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			it.Last, it.TriagedAt, it.UpdatedAt = "fresh-review", "fresh-review", time.Now()
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			h.Service.handPass(ctx)
 			if it.Handling == nil || it.Handling.State != HandlingLooking || it.Agent.SessionID == "" || it.Agent.Of != it.Last {
 				t.Fatalf("a fresh message did not start handling: %+v / %+v", it.Agent, it.Handling)
@@ -351,9 +351,9 @@ func TestInboxTaskURLRoutingRestoresOnlyPendingLinks(t *testing.T) {
 	h.Service.todos.mu.Unlock()
 	it := &InboxItem{ID: "github:review", Kind: KindMention, Last: "1", Count: 1, UpdatedAt: time.Now(),
 		Connector: &InboxConnector{URL: "https://github.com/example/project/pull/123"}}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[it.ID] = it
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[it.ID] = it
+	h.Service.inbox.Release()
 	h.Service.handPass(ctx)
 	if g, ok := pendingInbox(h.Service, todo.ID); !ok || g.Inbox.Count != 1 {
 		t.Fatalf("new link did not raise its first signal: %+v, %v", g.Inbox, ok)
@@ -384,12 +384,12 @@ func TestInboxTaskURLRoutingRestoresOnlyPendingLinks(t *testing.T) {
 	if g, ok := pendingInbox(again, todo.ID); !ok || g.Inbox.Count != 1 || g.Key != it.ID+"@1" {
 		t.Fatalf("restart lost the pending link or replayed stored content: %+v, %v", g.Inbox, ok)
 	}
-	loaded := again.inbox.items[it.ID]
-	again.inbox.mu.Lock()
+	loaded := again.inbox.look().Items()[it.ID]
+	again.inbox.Hold()
 	prev := seenOf(loaded)
 	loaded.Last, loaded.Count, loaded.UpdatedAt = "2", loaded.Count+2, time.Now()
 	again.inbox.noteReceived(loaded, prev, nil)
-	again.inbox.mu.Unlock()
+	again.inbox.Release()
 	again.handPass(ctx)
 	if g, ok := pendingInbox(again, todo.ID); !ok || g.Inbox.Count != 3 || g.Key != it.ID+"@2" {
 		t.Fatalf("new messages after restart were not combined with the pending one exactly once: %+v, %v", g.Inbox, ok)
@@ -418,9 +418,9 @@ func TestInboxTaskLinkTriggersForward(t *testing.T) {
 			s.linkInboxTaskURLs(t.Context()) // the link pass alone, without the forward pass handPass runs before it
 		}
 		waitForCondition(t, 5*time.Second, "forward after the link", func() bool {
-			s.inbox.mu.Lock()
-			defer s.inbox.mu.Unlock()
-			cur := s.inbox.items[it.ID]
+			s.inbox.Hold()
+			defer s.inbox.Release()
+			cur := s.inbox.look().Items()[it.ID]
 			return cur != nil && cur.TodoForward != nil && isTerminalTodoForwardStatus(cur.TodoForward.Status)
 		})
 		if got := len(sentToAgent(f)) - before; got != 1 {

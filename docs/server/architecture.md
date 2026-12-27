@@ -2054,13 +2054,23 @@ stop ([Control-plane evolution](../architecture/control-plane-evolution.md), "Do
   `TestOutboundRulesStayWithTheirOwners` keeps the decisions out of the root by name, and the adapter without a branch.
 - **The Inbox's item record** is `assistant/inbox/record` (#43790): `InboxItem` with the types it stores, how the list and
   the item's own page show it, and every decision that reads or changes that one row only. It takes no lock and does no
-  storage: the inbox's book, still in the root, holds the items, and calls the record under its lock. The exported
+  storage: the ledger (below) holds the items, and the record is called under its lock. The exported
   fields are the stored ones. What only this process knows of an item stays unexported and is used through operations
   named for their meaning (`runtime.go`), because undoing a failed write copies the exported fields by reflection and
   must leave the rest alone. The root keeps same-name aliases in `aliases_inbox.go`, a file that only shrinks. What
   stays in the root needs more than the row: `authorizeExternalReview` reads the caller and `keepToldOthers` uses the
   task package. Archguard's `TestInboxRecordStaysWithItsOwner` keeps the moved names out of the root, and locks,
   storage and goroutines out of the record.
+- **The Inbox's ledger** is `assistant/inbox/ledger` (#43790): the items and their lock, the load, the order of the saves,
+  the undo of a failed write, the filings under way, the running round, and the user's mutes and policies. It uses the
+  record and the pure rules only, and names no source and no flow. It asks for the rest through small interfaces
+  (`ports.go`): `Core` (store, clock, language, log), `Flows` (what the flows keep beside the items), `After` (what
+  follows a stored save) and `Titles`. `inbox_module.go` assembles it. Its locks, outermost first: rounds, saves, the
+  store's transaction, the items; under the items' lock nothing waits, reads or writes a store. The flows still in the
+  root look at the items under `Hold` and `Held` (`held.go`), which hand out live items and so are transitional: each
+  function that uses them is listed with the step that takes it away in `server/internal/archguard/testdata/inbox_hold.txt`,
+  a list that only shrinks. Archguard's `TestInboxLedgerStaysWithItsOwner` keeps the moved state out of the root and the
+  names of sources and flows out of the ledger; `TestInboxHoldsAreListed` holds the list.
 - **Guests and visitors**: `guest.go` has what the root knows of a guest, an outward reader and a visitor whatever the
   channel (the walk back to a visitor's root is `requestrole.VisitorTree`); `larkx_dm.go` is the Lark private-DM
   adapter in one block, which tells two facts of its own (`visitorGuest`, `visitorKept`). `guest.go` imports nothing of

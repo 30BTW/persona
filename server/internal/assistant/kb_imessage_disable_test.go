@@ -271,7 +271,6 @@ func newArchiveSwitchRigMode(t *testing.T, remote bool, mode string, oldPeer boo
 	}
 	bh := NewBusHub(BusOptions{Hub: hub, Token: "synthetic", Backoff: 10 * time.Millisecond})
 	s := New(Options{Hub: bh, Store: func() Store { return store.over }, KB: &knowledge.Options{Dir: t.TempDir()}})
-	s.inbox.init()
 	bh.svc = s
 	h := extmgr.New(extmgr.Options{Dir: t.TempDir(), Config: &extmgr.Config{IMessage: &imessagewire.Config{Machine: "example"}},
 		Store: store.over, Devices: node, Assistant: bh.Answer, AssistantEvent: bh.TellLocal})

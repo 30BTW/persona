@@ -151,7 +151,7 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 	}
 	b := &s.inbox
 	refs := map[assistantwire.ExternalRef]bool{}
-	b.mu.Lock()
+	b.Hold()
 	for _, it := range changed {
 		if it.CheckingRoute() {
 			for _, event := range it.CapturedMoves() {
@@ -161,7 +161,7 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 			}
 		}
 	}
-	b.mu.Unlock()
+	b.Release()
 	if len(refs) == 0 {
 		return
 	}
@@ -171,8 +171,8 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 	}
 	now := time.Now().UTC()
 	owner := s.hello(ctx).Owner
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	b.Hold()
+	defer b.Release()
 	for _, it := range changed {
 		if !it.CheckingRoute() {
 			continue

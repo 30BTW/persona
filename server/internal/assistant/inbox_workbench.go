@@ -15,7 +15,7 @@ import (
 // workbenchInbox returns the open non-noise Inbox in workbench order and, when projectLimit != 0,
 // single-batch projects read-time task status lines for the first projectLimit eligible items (<0: all).
 func (s *Service) workbenchInbox(ctx context.Context, lang i18n.Lang, projectLimit int) []assistantwire.WorkbenchItem {
-	if !s.inbox.loaded.Load() && s.inboxDB() != nil {
+	if !s.inbox.Loaded() && s.inboxDB() != nil {
 		if err := s.inboxReady(ctx); err != nil {
 			s.logf("inbox: workbench load: %v", err)
 			return nil
@@ -42,14 +42,14 @@ func (s *Service) workbenchInbox(ctx context.Context, lang i18n.Lang, projectLim
 	var ids []string
 	var hints inboxview.Hints
 	b := &s.inbox
-	b.mu.Lock()
+	b.Hold()
 	for i := range limit {
-		if it := b.items[out[i].ID]; inboxVisibilityAllowedLocked(b, it, visCfg, providerAllowed) {
+		if it := b.Held().Items()[out[i].ID]; inboxVisibilityAllowedLocked(b, it, visCfg, providerAllowed) {
 			ids = append(ids, it.ID)
 			hints.Capture(it.ID, inboxViewItem(it))
 		}
 	}
-	b.mu.Unlock()
+	b.Release()
 	if len(ids) == 0 {
 		return out
 	}
@@ -62,13 +62,13 @@ func (s *Service) workbenchInbox(ctx context.Context, lang i18n.Lang, projectLim
 	return out
 }
 
-// workbenchItem is the item a card's button names, as listed, while it is open or done within inboxKeepDone (the list
+// workbenchItem is the item a card's button names, as listed, while it is open or done within ledger.KeepDone (the list
 // carries only the newest of those, inbox_list_done.go, so it is looked up by id rather than in a list).
 func (s *Service) workbenchItem(id string) (InboxItem, bool) {
 	b := &s.inbox
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.snapshotListedLocked(id, time.Now())
+	b.Hold()
+	defer b.Release()
+	return b.SnapshotListedLocked(id, time.Now())
 }
 
 // draftWorkbenchReply is the Inbox action exposed through the registered Lark host. Generation, the test hook,

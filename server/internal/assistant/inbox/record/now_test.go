@@ -13,7 +13,6 @@ import (
 // The words of the item's states that only the root still names; the tests below are the root's, moved unchanged.
 const (
 	DoneByMuted            = "muted"
-	HandlingFailed         = "failed"
 	KindGroup              = "group"
 	NowCheckDue            = "check_due"
 	NowConfirmAgent        = "confirm_agent"
@@ -22,7 +21,6 @@ const (
 	NowDoneMuted           = "done_muted"
 	NowDoneRead            = "done_read"
 	NowDoneReplied         = "done_replied"
-	NowDoneSuperseded      = "done_superseded"
 	NowDoneUser            = "done_user"
 	NowFYI                 = "fyi"
 	NowFailed              = "failed"
@@ -34,7 +32,6 @@ const (
 	StatusAction           = "action"
 	StatusFYI              = "fyi"
 	SuggestAgent           = "agent"
-	SuggestConclusion      = "conclusion"
 	TierNoise              = "noise"
 	inboxFollowUpAskChecks = 3
 )

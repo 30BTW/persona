@@ -26,9 +26,9 @@ func postHub(t *testing.T) *inboxHub {
 }
 
 func postItems(h *inboxHub) (out []*InboxItem) {
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	for _, it := range h.Service.inbox.items {
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
+	for _, it := range h.Service.inbox.look().Items() {
 		if it.Source == inboxPostSource {
 			out = append(out, it)
 		}
@@ -125,13 +125,13 @@ func TestInboxPostRepeatUpdatesOneRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Handled meanwhile: the repeat opens it again with the newest content.
-	h.Service.inbox.mu.Lock()
-	for _, it := range h.Service.inbox.items {
+	h.Service.inbox.Hold()
+	for _, it := range h.Service.inbox.look().Items() {
 		if it.Source == inboxPostSource {
 			it.Done(now, "user")
 		}
 	}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	a.Summary = "second"
 	got, err := h.Service.postToInbox(ctx, "m1", "s1", a, now.Add(10*time.Minute))
 	if err != nil || !got.updated {
@@ -184,10 +184,10 @@ func TestInboxPostEveryAfterARun(t *testing.T) {
 	sc.Mu.Unlock()
 	h.f.known["run-1"], h.f.known["run-2"] = true, true
 	rows := func() []*InboxItem {
-		h.s.inbox.mu.Lock()
-		defer h.s.inbox.mu.Unlock()
+		h.s.inbox.Hold()
+		defer h.s.inbox.Release()
 		var out []*InboxItem
-		for _, it := range h.s.inbox.items {
+		for _, it := range h.s.inbox.look().Items() {
 			if it.Source == inboxPostSource {
 				out = append(out, it)
 			}
@@ -235,14 +235,14 @@ func TestInboxPostEveryKeepsTheWholeReply(t *testing.T) {
 	h.f.setSessions("server", h.parent, proto.Session{SessionID: "run-1", MachineID: "server", Assistant: true, Status: proto.StatusIdle,
 		LastText: clip(oneLine(reply), 200)})
 	h.s.assistantTurnSettled(ctx, "server", "run-1")
-	h.s.inbox.mu.Lock()
+	h.s.inbox.Hold()
 	var got []InboxItem
-	for _, it := range h.s.inbox.items {
+	for _, it := range h.s.inbox.look().Items() {
 		if it.Source == inboxPostSource {
 			got = append(got, *it)
 		}
 	}
-	h.s.inbox.mu.Unlock()
+	h.s.inbox.Release()
 	if len(got) != 1 || got[0].Body != reply || strings.Contains(got[0].Summary, "**") || !strings.HasPrefix(got[0].Summary, "早报 · 周一 结论：上午一节辅导课。 今天的课 辅导课") {
 		t.Fatalf("rows: %+v", got)
 	}

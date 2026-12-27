@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
@@ -15,19 +16,9 @@ import (
 const inboxListMemoOn = true
 
 // inboxMemoVerify is set by the package's tests (TestMain): every list also encodes each kept item again and notes a
-// difference (inboxMemoStale), so a change of an item that forgets nothing (touched, chainAdd, saveInboxPrepared)
+// difference (inboxMemoStale), so a change of an item that forgets nothing (touched, ChainAdd, saveInboxPrepared)
 // fails the run.
 var inboxMemoVerify bool
-
-// inboxListMemo wraps inboxview.ListMemo[InboxItem] under inboxBook.mu and retains forget(id)
-// for frozen callers inside the assistant package.
-type inboxListMemo struct {
-	inboxview.ListMemo[InboxItem]
-}
-
-func (m *inboxListMemo) forget(id string) {
-	m.Forget(id)
-}
 
 // leanListed is a listed copy as a list asked with chain=last lists it (#4742): a done item keeps its newest chain
 // entry and says how many it has. nil when the copy is listed the same either way.
@@ -41,13 +32,6 @@ func leanListed(c *InboxItem) *InboxItem {
 	return &l
 }
 
-// forgetListed drops the kept bytes of the items changed, under b.mu.
-func (b *inboxBook) forgetListed(changed []*InboxItem) {
-	for _, it := range changed {
-		b.listMemo.forget(it.ID)
-	}
-}
-
 // inboxListRaw is inboxListAt as GET /api/v1/inbox writes it: each item's JSON, newest first, and as_of. Only the
 // items without kept bytes are copied (under b.mu) and encoded (after it). False when an item cannot be encoded.
 func (s *Service) inboxListRaw(all bool) ([][]byte, time.Time, bool) {
@@ -59,36 +43,36 @@ func (s *Service) inboxListRaw(all bool) ([][]byte, time.Time, bool) {
 func (s *Service) inboxListBytes(shape inboxShape, withIDs bool, hints *inboxview.Hints) ([][]byte, []string, time.Time, bool) {
 	all := shape.all
 	b := &s.inbox
-	m := &b.listMemo
-	b.mu.Lock()
+	b.Hold()
+	m := b.Held().Memo()
 	now := time.Now()
 	shape.read.Acquired(now)
-	cutoff := now.Add(-inboxKeepDone)
+	cutoff := now.Add(-ledger.KeepDone)
 	var verify func(*InboxItem, []byte, []byte)
 	if inboxMemoVerify {
 		verify = verifyListed
 	}
 	if verify != nil && shape.read != nil {
-		m.VerifyKept(b.items, verify)
+		m.VerifyKept(b.Held().Items(), verify)
 	}
-	if raw, ids, hit := m.LookupList(shape.read, shape.view(), len(b.items), cutoff, hints); hit {
-		b.mu.Unlock()
+	if raw, ids, hit := m.LookupList(shape.read, shape.view(), len(b.Held().Items()), cutoff, hints); hit {
+		b.Release()
 		shape.read.Released()
 		return raw, ids, now, true
 	}
 	var cut inboxview.DoneCut
 	var duplicates inboxview.LarkDuplicates
-	items := inboxview.SingleEdit(shape.read, b.items, func(it *InboxItem) (string, bool) {
+	items := inboxview.SingleEdit(shape.read, b.Held().Items(), func(it *InboxItem) (string, bool) {
 		return it.Source, it.DoneAt == nil && inboxShows(it, cutoff, cut, all) && (!shape.omitFolded || it.KeepWithoutFoldedNoise())
 	}, func(it *InboxItem) time.Time { return it.UpdatedAt })
 	if items == nil {
-		items = b.items
-		cut = b.listedDoneCut(cutoff, all)
+		items = b.Held().Items()
+		cut = b.ListedDoneCut(cutoff, all)
 		duplicates = b.larkDuplicates(cutoff, cut, all)
 	}
 	visible := func(it *InboxItem) bool { return !duplicates.Hidden(it.ID) && inboxShows(it, cutoff, cut, all) }
 	items = inboxview.SelectInitial(shape.read, items, visible, func(it *InboxItem) (time.Time, bool) { return it.UpdatedAt, it.Section() == StatusAction })
-	batch := m.BeginBatch(len(b.items), len(items), shape.lean)
+	batch := m.BeginBatch(len(b.Held().Items()), len(items), shape.lean)
 	var hitVerify func(*InboxItem, []byte, []byte)
 	if verify != nil && shape.read == nil {
 		hitVerify = verify
@@ -114,8 +98,8 @@ func (s *Service) inboxListBytes(shape inboxShape, withIDs bool, hints *inboxvie
 			m.Reserve(batch, it.ID, it, it.UpdatedAt, (*InboxItem).Listed, hitVerify)
 		}
 	}
-	m.Sweep(b.items)
-	b.mu.Unlock()
+	m.Sweep(b.Held().Items())
+	b.Release()
 	shape.read.Released()
 	withIDs = withIDs || shape.owner && len(*hints) > 0
 	ids, out, encoded, ok := batch.Encode(withIDs, shape.read, hints, leanListed)
@@ -123,9 +107,9 @@ func (s *Service) inboxListBytes(shape inboxShape, withIDs bool, hints *inboxvie
 		return nil, nil, now, false
 	}
 	if batch.NeedsCommit(shape.read) {
-		b.mu.Lock()
+		b.Hold()
 		m.Commit(encoded, batch.Misses(), shape.read, ids, out, hints)
-		b.mu.Unlock()
+		b.Release()
 	}
 	return out, ids, now, true
 }
@@ -191,7 +175,7 @@ func verifyListed(it *InboxItem, kept, keptLean []byte) {
 
 // larkDuplicates projects a single Inbox row for an unambiguous latest mention under b.mu.
 func (b *inboxBook) larkDuplicates(cutoff time.Time, cut inboxview.DoneCut, all bool) inboxview.LarkDuplicates {
-	return inboxview.FindLarkDuplicates(b.items, all, func(it *InboxItem) (inboxview.LarkDuplicateCandidate, bool) {
+	return inboxview.FindLarkDuplicates(b.Held().Items(), all, func(it *InboxItem) (inboxview.LarkDuplicateCandidate, bool) {
 		if (it.Source != "larkcli" && it.Source != "larkx") || it.Connector == nil || !inboxShows(it, cutoff, cut, all) {
 			return inboxview.LarkDuplicateCandidate{}, false
 		}
@@ -211,13 +195,6 @@ func linkLarkDuplicate(d inboxview.LarkDuplicates, it *InboxItem) {
 	if ok && !slices.ContainsFunc(it.Related, func(r InboxRelated) bool { return r.ID == ref.ID() }) {
 		it.Related = append(it.Related, InboxRelated{ID: ref.ID(), Title: ref.Title(), Source: ref.Source()})
 	}
-}
-
-// listedDoneCut is where a list of all (connectors' items too) or not cuts the done items within cutoff. Under b.mu.
-func (b *inboxBook) listedDoneCut(cutoff time.Time, all bool) inboxview.DoneCut {
-	return inboxview.ComputeDoneCut(b.items, cutoff, all, inboxListDone, func(it *InboxItem) (string, *time.Time, bool) {
-		return it.ID, it.DoneAt, it.Connector != nil
-	})
 }
 
 // inboxShows says whether a list of all (or not) made with cutoff and cut shows the item.

@@ -18,7 +18,7 @@ func queuePolicyItem(t *testing.T, h *inboxHub, id string) *InboxItem {
 	it := &InboxItem{ID: id, Source: "example", Kind: KindDM, Tier: TierAction, Title: "Example request",
 		Last: "1", TriagedAt: "1", Context: "Please review this request", UpdatedAt: now,
 		Connector: &InboxConnector{Tags: []connector.Tag{{Key: connector.TagChat, Value: "chat"}}}}
-	h.Service.inbox.items[id] = it
+	h.Service.inbox.look().Items()[id] = it
 	if ws := h.Service.inbox.escalate(now.Add(-time.Hour), now); len(ws) != 1 || it.Agent == nil || it.Agent.State != AgentQueued {
 		t.Fatalf("item did not enter the twin queue: %+v", it.Agent)
 	}
@@ -88,7 +88,7 @@ func TestInboxPolicyNeverReleasesQueue(t *testing.T) {
 				if err := reloaded.inboxReady(context.Background()); err != nil {
 					t.Fatal(err)
 				}
-				checkPolicyReleased(t, reloaded.inbox.items[it.ID], lang)
+				checkPolicyReleased(t, reloaded.inbox.look().Items()[it.ID], lang)
 				it.Last, it.TriagedAt = "2", "2"
 				if ws := h.Service.inbox.escalate(time.Now().Add(-time.Hour), time.Now()); len(ws) != 0 {
 					t.Fatal("a new message requeued the released item")
@@ -115,7 +115,7 @@ func TestInboxPolicyNeverBeforeQueueAdmission(t *testing.T) {
 			case "full":
 				busy := &InboxItem{ID: "busy", Tier: TierAction, Agent: &InboxAgent{State: AgentRunning, SessionID: "busy-session"},
 					Handling: &InboxHandling{State: HandlingLooking}}
-				h.Service.inbox.items[busy.ID] = busy
+				h.Service.inbox.look().Items()[busy.ID] = busy
 			case "adoption":
 				h.Service.originSet(context.Background(), "server", "found-session", OriginInbox, it.ID, "")
 				h.f.setSessions("server", proto.Session{SessionID: "found-session", Status: proto.StatusIdle})
@@ -158,7 +158,7 @@ func TestInboxPolicyNeverKeepsStartedAndSettledItems(t *testing.T) {
 	setPolicyFor(t, h, InboxPolicy{Source: "example", Tag: connector.TagChat, Value: "chat", Twin: TwinNever})
 	h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 	for id, want := range before {
-		if got := stateOf(h, h.Service.inbox.items[id]); got != want {
+		if got := stateOf(h, h.Service.inbox.look().Items()[id]); got != want {
 			t.Fatalf("policy changed %s after its start or completion", id)
 		}
 	}
@@ -192,7 +192,7 @@ func TestInboxPolicyNeverUsesEffectivePolicy(t *testing.T) {
 			it := queuePolicyItem(t, h, "queued")
 			it.Connector.Tags = []connector.Tag{{Key: connector.TagRepo, Value: "repo"}, {Key: connector.TagChat, Value: "chat"},
 				{Key: connector.TagSender, Value: "sender"}}
-			h.Service.inbox.policies = tc.policies
+			h.Service.inbox.look().SetPolicies(tc.policies)
 			h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 			if tc.release {
 				checkPolicyReleased(t, it, i18n.Default)
@@ -239,6 +239,6 @@ func TestInboxPolicyNeverQueueReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	reloaded.startInboxAgents(ctx, InboxAgentConfig{Enabled: true})
-	checkPolicyReleased(t, reloaded.inbox.items[it.ID], i18n.Default)
+	checkPolicyReleased(t, reloaded.inbox.look().Items()[it.ID], i18n.Default)
 	checkNoTwinWork(t, h)
 }

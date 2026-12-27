@@ -91,11 +91,11 @@ func TestInboxReplayRetainsEachSelectedMoveForReadOnlyReceipt(t *testing.T) {
 					t.Fatalf("recovery replaced a retained item: before=%v after=%v", ids, again)
 				}
 			}
-			h.Service.inbox.mu.Lock()
-			handled := h.Service.inbox.items[ids["om_first"]]
+			h.Service.inbox.Hold()
+			handled := h.Service.inbox.look().Items()[ids["om_first"]]
 			doneAt := time.Now()
 			handled.Done(doneAt, "user")
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			if failed := h.Service.saveInbox(ctx, []*InboxItem{handled}); len(failed) != 0 {
 				t.Fatalf("could not save synthetic handled item: %v", failed)
 			}
@@ -105,9 +105,9 @@ func TestInboxReplayRetainsEachSelectedMoveForReadOnlyReceipt(t *testing.T) {
 				t.Fatal(err)
 			}
 			check()
-			h.Service.inbox.mu.Lock()
-			defer h.Service.inbox.mu.Unlock()
-			if handled.DoneAt == nil || !handled.DoneAt.Equal(doneAt) || len(h.Service.inbox.items) != 2 {
+			h.Service.inbox.Hold()
+			defer h.Service.inbox.Release()
+			if handled.DoneAt == nil || !handled.DoneAt.Equal(doneAt) || len(h.Service.inbox.look().Items()) != 2 {
 				t.Fatal("recovery reopened or duplicated a handled selected move")
 			}
 		})

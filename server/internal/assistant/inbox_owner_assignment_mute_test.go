@@ -55,9 +55,9 @@ type ownerAssignmentItemState struct {
 }
 
 func ownerAssignmentState(h *inboxHub, source, thread string) ownerAssignmentItemState {
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	for _, it := range h.Service.inbox.items {
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
+	for _, it := range h.Service.inbox.look().Items() {
 		if it.Source == source && it.Connector != nil && it.Connector.Thread == thread {
 			return ownerAssignmentItemState{
 				found: true, open: it.Open(), done: it.DoneAt != nil, doneBy: it.DoneBy, tier: it.Tier,
@@ -69,9 +69,9 @@ func ownerAssignmentState(h *inboxHub, source, thread string) ownerAssignmentIte
 }
 
 func ownerAssignmentMutes(h *inboxHub) []InboxMute {
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	return append([]InboxMute(nil), h.Service.inbox.mutes...)
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
+	return append([]InboxMute(nil), h.Service.inbox.look().Mutes()...)
 }
 
 func TestInboxOwnerAssignedSenderMuteExceptionInNormalCollection(t *testing.T) {
@@ -108,9 +108,9 @@ func TestInboxOwnerAssignedMuteDoesNotReopenAlreadyHandledCard(t *testing.T) {
 
 	mute := InboxMute{ID: "synthetic-sender-mute", Source: ownerAssignmentSource, Tag: connector.TagSender,
 		Value: ownerAssignmentSender, Name: "Example Alert Sender"}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.mutes = []InboxMute{mute}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().SetMutes([]InboxMute{mute})
+	h.Service.inbox.Release()
 	if err := h.Service.InboxCollected(context.Background(), ownerAssignmentRound(ownerAssignmentSource, 2, thing)); err != nil {
 		t.Fatal(err)
 	}
@@ -154,11 +154,11 @@ func TestInboxOwnerAssignedBypassesOnlyLarkCLISenderMute(t *testing.T) {
 	)); err != nil {
 		t.Fatal(err)
 	}
-	h.Service.inbox.mu.Lock()
-	updated, original := h.Service.inbox.items[replayWriteFailureItemID(followup)], h.Service.inbox.items[assigned.id]
+	h.Service.inbox.Hold()
+	updated, original := h.Service.inbox.look().Items()[replayWriteFailureItemID(followup)], h.Service.inbox.look().Items()[assigned.id]
 	muted := updated != nil && !updated.Open() && updated.DoneAt != nil && updated.DoneBy == "read" && !updated.Connector.OwnerAssigned
 	preserved := original != nil && original.Open() && original.Connector.OwnerAssigned && original.Last == ownerAssignmentLast
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if !muted || !preserved {
 		t.Fatalf("a separate unassigned selection changed the original assignment or escaped its mute: muted=%v preserved=%v", muted, preserved)
 	}

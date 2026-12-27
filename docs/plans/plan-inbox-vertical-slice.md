@@ -756,6 +756,9 @@ history. Each row is what the plan now does; sections 3 and 4 carry the details.
   `//persona:layer application`, with its types under the names they had. inbox/item stays reserved for the lifecycle
   core of S8b, which this work neither needs nor rules out.
 - **Aliases:** aliases_inbox.go in the root holds the same-name aliases as D4 says, and only shrinks.
+- **The book** (S9's state) is `assistant/inbox/ledger` since step 2 of #43790, moved by a replayable script and checked
+  with Postgres and the race detector. The flows left in the root hold its items through a listed handle that the later
+  steps empty (`server/internal/archguard/testdata/inbox_hold.txt`).
 - **S9** is taken in #43790's steps: the book, then user actions and rules, sending, sources, triage, suggestions and the
   task bridge. One item stays one record with one owner.
 

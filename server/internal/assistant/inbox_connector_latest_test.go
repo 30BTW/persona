@@ -31,10 +31,10 @@ func TestConnectorChatTriageSeparatesLatestFromStaleHistory(t *testing.T) {
 		Context: staleHistory + "\nTeammate: " + newest,
 		At:      now, Last: "om_new_25957", CanReply: true,
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	h.Service.inbox.applyConnector("larkx", "LarkX", []connector.InboxThing{thing}, now)
 	it := openItems(h)[0]
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 
 	model, calls := captureModel(t, `{"tier":"action","summary":"Teammate asks for a branch review","reason":"newest group message requests review"}`)
 	h.in.model = model

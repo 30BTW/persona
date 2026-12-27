@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/task/links"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -30,9 +31,9 @@ func (s *Service) planInboxSource(ctx context.Context, machine, conversation str
 		return err
 	}
 	b := &s.inbox
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	it := b.items[t.InboxItem]
+	b.Hold()
+	defer b.Release()
+	it := b.Held().Items()[t.InboxItem]
 	if it == nil {
 		return fmt.Errorf("inbox_item %q does not exist in this manager", t.InboxItem)
 	}
@@ -46,7 +47,7 @@ func (s *Service) planInboxSource(ctx context.Context, machine, conversation str
 
 // checkTaskInbox rechecks the exact recorded handoff at admission, not a newer item or conversation. Under b.mu.
 func (b *inboxBook) checkTaskInbox(conversation string, t PlanTask) error {
-	it := b.items[t.InboxItem]
+	it := b.Held().Items()[t.InboxItem]
 	if it == nil || !it.Open() || !inboxTaskLinkEligible(it) {
 		return fmt.Errorf("inbox_item %q is missing, filed or excluded from task links", t.InboxItem)
 	}
@@ -74,8 +75,8 @@ func (s *Service) checkPlannedInbox(ctx context.Context, conversation string, t 
 		return err
 	}
 	b := &s.inbox
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	b.Hold()
+	defer b.Release()
 	return b.checkTaskInbox(conversation, t)
 }
 
@@ -88,14 +89,14 @@ func (s *Service) linkPlannedInbox(ctx context.Context, conversation string, t P
 		return false, fmt.Errorf("todo %s already belongs to another Inbox item", todo.ID)
 	}
 	b := &s.inbox
-	b.mu.Lock()
+	b.Hold()
 	err = b.checkTaskInbox(conversation, t)
 	var src, title, rawURL string
 	var prov assistantwire.ExternalProvider
 	if err == nil {
-		src, title, rawURL, prov = inboxItemLinkMeta(b.items[t.InboxItem])
+		src, title, rawURL, prov = inboxItemLinkMeta(b.Held().Items()[t.InboxItem])
 	}
-	b.mu.Unlock()
+	b.Release()
 	if err != nil {
 		return false, err
 	}
@@ -115,33 +116,33 @@ func (s *Service) linkPlannedInbox(ctx context.Context, conversation string, t P
 			return false, err
 		}
 	}
-	b.mu.Lock()
+	b.Hold()
 	err = b.checkTaskInbox(conversation, t)
-	var w *inboxWrite
-	var related []*inboxWrite
+	var w *ledger.Write
+	var related []*ledger.Write
 	if err == nil {
-		it := b.items[t.InboxItem]
-		w = beginWrite(it)
+		it := b.Held().Items()[t.InboxItem]
+		w = ledger.BeginWrite(it)
 		if it.Agent == nil {
 			it.Agent = &InboxAgent{State: AgentSkipped}
 		}
 		it.Agent.TodoID = todo.ID
 		it.Agent.TaskMatchOf, it.Agent.TaskMatchHigh = "", false
 		related = b.linkSoftInboxRelated(t, it)
-		b.settle(w)
+		b.Settle(w)
 	}
-	b.mu.Unlock()
+	b.Release()
 	failed := false
 	if err == nil {
-		for _, bad := range s.saveWrites(ctx, append([]*inboxWrite{w}, related...), "its planned task link") {
+		for _, bad := range s.saveWrites(ctx, append([]*ledger.Write{w}, related...), "its planned task link") {
 			failed = failed || bad
 		}
 	}
 	if err == nil && failed {
-		b.mu.Lock()
-		it := b.items[t.InboxItem]
+		b.Hold()
+		it := b.Held().Items()[t.InboxItem]
 		keep = it != nil && it.Agent != nil && it.Agent.TodoID == todo.ID
-		b.mu.Unlock()
+		b.Release()
 		if keep {
 			return true, errInboxNotPersisted
 		}

@@ -2,50 +2,31 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
-	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
-	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-type inboxStore = inboxreconcile.InboxStore
+// What the rest of the assistant asks of the Inbox's stored items: the ledger's operations under the names their callers
+// have, and the texts the user reads.
 
-func (s *Service) inboxDB() inboxStore {
-	st, _ := s.store().(inboxStore)
+func (s *Service) inboxDB() ledger.Rows {
+	st, _ := s.store().(ledger.Rows)
 	return st
 }
 
 // errInboxUnavailable: what the inbox keeps could not be read (CodeInboxUnavailable).
 var errInboxUnavailable = &rpc.Error{Code: assistantwire.CodeInboxUnavailable, Message: "收件箱暂时读不到存着的内容，稍后再试"}
 
-// inboxReady loads what the inbox keeps (its items and mutes) the first time anything needs it. A load that failed
-// (the database did not answer) is errInboxUnavailable and is tried again the next time: until one goes through
-// nothing is taken or written, so the items and mutes stored are not overwritten with what memory has.
+// inboxReady loads what the inbox keeps (its items and rules) the first time anything needs it. A load that failed is
+// errInboxUnavailable and is tried again the next time: until one goes through nothing is taken or written. So is a read
+// while a purge of what is stored is unfinished.
 func (s *Service) inboxReady(ctx context.Context) error {
-	if !inboxreconcile.ReadAllowed(ctx, s.store()) {
-		return errInboxUnavailable
-	}
-	return s.inboxReadyForPurge(ctx)
-}
-
-func (s *Service) inboxReadyForPurge(ctx context.Context) error {
-	b := &s.inbox
-	b.init()
-	if !inboxreconcile.EnsureLoaded(&b.loaded, &b.loadMu, func() bool {
-		if !s.loadInbox(ctx) {
-			return false
-		}
-		syncExtRuleVis(ctx, s)
-		return true
-	}, s.tellInboxNeedsYou) {
+	if s.inbox.Ready(ctx) != nil {
 		return errInboxUnavailable
 	}
 	return nil
@@ -60,9 +41,10 @@ func (s *Service) inboxItemIsGroup(ctx context.Context, id string) (bool, error)
 		return false, err
 	}
 	b := &s.inbox
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.isGroupLocked(id), nil
+	b.Hold()
+	defer b.Release()
+	it := b.Held().Items()[id]
+	return it != nil && (it.Kind == KindGroup || it.Kind == KindMention || it.Lark != nil && it.Lark.IsGroup), nil
 }
 
 // inboxUp is inboxReady for a route: false when it answered 503 inbox_unavailable.
@@ -75,266 +57,16 @@ func (s *Service) inboxUp(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// loadInbox reads the items still remembered and the mutes; false when the database could not be read.
-func (s *Service) loadInbox(ctx context.Context) bool {
-	b := &s.inbox
-	if !s.loadInboxMutes(ctx) || !s.loadInboxPolicies(ctx) || !s.loadInboxFolders(ctx) || !s.loadMailBaselines(ctx) {
-		return false
-	}
-	st := s.inboxDB()
-	if st == nil {
-		s.refreshInboxMainHandoff(ctx)
-		return true
-	}
-	now := time.Now()
-	s.purgeInboxHistory(ctx, st, now)
-	// Each row is decoded straight from the driver's buffer (json.Unmarshal copies every string and json.RawMessage it
-	// keeps), so the rows' bytes are never all held besides the items; nothing is taken in until the read has ended.
-	var loaded []*InboxItem
-	err := st.InboxItems(ctx, now.Add(-inboxForget), func(raw []byte) error {
-		var it InboxItem
-		if json.Unmarshal(raw, &it) == nil && it.ID != "" {
-			loaded = append(loaded, &it)
-		}
-		return nil
-	})
-	if err != nil {
-		s.logf("inbox: load: %v", err)
-		return false
-	}
-	cfg := s.inboxConfig(ctx)
-	b.knowExtensions(cfg.Extensions)
-	s.refreshInboxMainHandoff(ctx)
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.larkAccount = cfg.LarkAccount
-	for _, it := range loaded {
-		if _, have := b.items[it.ID]; have {
-			continue // newer in memory than in the database
-		}
-		b.stored(it)
-		b.publishItem(it.ID, it)
-	}
-	for _, it := range loaded {
-		if b.items[it.ID] == it {
-			b.seedCardFiling(it)
-		}
-	}
-	return true
-}
-
-// stored brings an item read from the database up to what the inbox holds now, under b.mu: the Lark account the apps
-// pass for it, and what rows from before arrivals and chains lack.
-func (b *inboxBook) stored(it *InboxItem) {
-	b.larkRequestAccount(it)
-	b.normalizeMainHandoffLocked(it)
-	// Normalize historical reservations in memory only. No startup writes, stops or work.
-	if a := it.Agent; !it.Open() && a != nil && (a.State == AgentRunning || a.State == AgentQueued || it.Handling != nil && (it.Handling.State == HandlingLooking || it.Handling.State == HandlingAgent)) {
-		it.RetireTurn(false)
-	}
-	for _, a := range it.SuggestionAttempts {
-		if a != nil && a.Status == suggestionSending {
-			// No process-local sender survived loading this row. The original identity stays reserved, but its
-			// delivery must be checked in the source rather than retried under a new caller UUID.
-			a.Status, a.Retryable = suggestionUnknown, false
-			a.SenderEnded()
-		}
-	}
-	if it.ArrivedOf == "" { // stored before arrivals were stamped
-		it.ArrivedOf, it.ArrivedAt = it.Last, it.UpdatedAt
-		it.Timing().Unobserved(it.Last)
-	}
-	if len(it.Chain) == 0 { // stored before chains: received and triaged, from its fields
-		it.Chain = record.SynthesizedChain(b.userLang(), it)
-		it.ChainSeq = len(it.Chain)
-	}
-	// Loading a previously linked item is not a new message. Resume the process-local signal cursor at the
-	// stored snapshot; new batches collected after loading still change Last and reach the supervisor.
-	if a := it.Agent; a != nil && a.TodoID != "" {
-		_, count := receivedSince(it, 0, false)
-		a.SignalUpTo(count, it.Last)
-	}
-}
-
-// purgeInboxHistory deletes the items done more than inboxKeepHistory ago: at load, then from the rounds at most every
-// inboxPurgeEvery. One that fails is only logged; the next one deletes them.
-func (s *Service) purgeInboxHistory(ctx context.Context, st inboxStore, now time.Time) {
-	b := &s.inbox
-	b.mu.Lock()
-	due := now.Sub(b.purgedAt) >= inboxPurgeEvery
-	if due {
-		b.purgedAt = now
-	}
-	b.mu.Unlock()
-	if !due {
-		return
-	}
-	if _, err := st.PurgeInboxItems(ctx, now.Add(-inboxKeepHistory)); err != nil {
-		s.logf("inbox: purge the done items past %s: %v", inboxKeepHistory, err)
-	}
-}
-
-// saveInbox persists changed items and tells the hub (it tells the extensions and the apps). It returns the ids
-// whose rows could not be written (the in-memory state of those is the caller's to roll back: with saveInboxUndo).
+// saveInbox persists changed items and announces them. It returns the ids whose rows could not be written (the in-memory
+// state of those is the caller's to roll back: with SaveUndo).
 func (s *Service) saveInbox(ctx context.Context, changed []*InboxItem) map[string]bool {
-	return s.saveInboxUndo(ctx, changed, nil)
+	return s.inbox.Save(ctx, changed)
 }
 
-// saveInboxUndo is saveInbox with the rollback of what could not be written: undo runs with the failed ids, b.mu
-// held, before the next save may start. Undone after b.saving, a save queued behind the failed one (the store back
-// by then) would write the change first and the undo would leave memory behind the row until a restart (#4924).
-func (s *Service) saveInboxUndo(ctx context.Context, changed []*InboxItem, undo func(failed map[string]bool)) map[string]bool {
-	return s.saveInboxPrepared(ctx, changed, nil, undo)
-}
-
-// saveInboxPrepared can stage a detached row and publish its committed effects under mu before saving is released.
-// prepare runs under mu; finish runs there after the store answers, including when every row succeeded. Every change
-// of an item reaches the database here, so this is also where GET /api/v1/inbox forgets the changed items' kept bytes
-// (inbox_list_memo.go): first, before waiting for another save, so a GET meanwhile lists what memory holds; as the rows
-// are taken; and after finish, which may undo a change.
-func (s *Service) saveInboxPrepared(ctx context.Context, changed []*InboxItem, prepare func(*InboxItem) *InboxItem, finish func(map[string]bool)) map[string]bool {
-	return s.saveInboxRows(ctx, changed, nil, prepare, finish, nil, false, nil)
-}
-
-func (s *Service) saveInboxRows(ctx context.Context, changed, silent []*InboxItem, prepare func(*InboxItem) *InboxItem, finish func(map[string]bool), merge map[string]InboxItem, replay bool, receipt *inboxreconcile.WriteReceipt, guard ...*inboxWrite) map[string]bool {
-	visible := len(changed)
-	changed = append(changed, silent...)
-	b := &s.inbox
-	source, post := ctx.Value(inboxPostConversation{}).([2]string)
-	if len(changed) == 0 {
-		return nil
-	}
-	b.mu.Lock()
-	b.forgetListed(changed)
-	b.mu.Unlock()
-	if !b.loaded.Load() { // not read yet: what is stored stays as it is (inboxReady)
-		if merge != nil {
-			b.saving.Unlock()
-		}
-		s.logf("inbox: %d changed items not saved: what is stored was not read", len(changed))
-		return nil
-	}
-	var told []assistantwire.InboxChangedItem
-	if merge == nil {
-		b.saving.Lock()
-	} // merge takes the save lock before changing any member
-	var rollback []db.InboxRow
-	decisions := map[*InboxItem]<-chan struct{}{}
-	b.mu.Lock()
-	b.forgetListed(changed)
-	rows := make([]db.InboxRow, 0, len(changed))
-	savedIDs := make([]string, 0, len(changed))
-	savedRows := make(map[string]*InboxItem, len(changed))
-	events := map[string][]assistantwire.ExternalInboxEvent{}
-	var reservations inboxreconcile.ReviewReceipts
-	now := time.Now()
-	for i, it := range changed {
-		if current := b.items[it.ID]; current != it {
-			if !post || prepare == nil || it.Source != inboxPostSource || it.Kind != inboxPostKind {
-				continue // generic saves still refuse forgotten/replaced rows; only a typed post stages a detached candidate
-			}
-		}
-		it.Arrived(now)
-		row := it
-		if prepare != nil {
-			row = prepare(it)
-		} else {
-			row, _ = b.filingSnapshot(it, nil)
-		}
-		if post {
-			row.Arrived(now) // the staged post, never the previously committed row
-		}
-		if i < visible && !it.CheckingRoute() && len(it.CapturedMoves()) != 0 {
-			events[it.ID] = slices.Clone(it.CapturedMoves())
-			if r := row.ExternalReview; r != nil && r.SessionID == "" {
-				alt := *row
-				alt.InvalidateExternalReview()
-				data, _ := json.Marshal(&alt)
-				reservations.Reserve(r.EventKey, db.InboxRow{ID: alt.ID, Data: data, UpdatedAt: alt.UpdatedAt, DoneAt: alt.DoneAt})
-			}
-		}
-		if done := b.closing.Decision(it); done != nil && row.DoneAt == it.DoneAt && row.MergedInto == it.MergedInto {
-			decisions[it] = done
-		}
-		if merge != nil {
-			prev := merge[it.ID]
-			raw, _ := json.Marshal(&prev)
-			rollback = append(rollback, db.InboxRow{ID: it.ID, Data: raw, UpdatedAt: prev.UpdatedAt, DoneAt: prev.DoneAt})
-		}
-		raw, _ := json.Marshal(row)
-		receipt.Snapshot(row.SuggestSeq, len(changed) == 1 && len(raw) > 0)
-		rows = append(rows, db.InboxRow{ID: row.ID, Data: raw, UpdatedAt: row.UpdatedAt, DoneAt: row.DoneAt})
-		savedIDs = append(savedIDs, row.ID)
-		savedRows[row.ID] = row
-		if i < min(visible, 50) { // a first round's hundreds: the plugin reads the inbox if it wants them all
-			told = append(told, assistantwire.InboxChangedItem{ID: it.ID, Source: it.Source, Kind: it.Kind, Title: it.Title})
-		}
-	}
-	b.mu.Unlock()
-	if len(rows) == 0 {
-		b.saving.Unlock()
-		return nil
-	}
-	var failed map[string]bool
-	if st := s.inboxDB(); st != nil {
-		routing, _ := st.(externalInboxStore)
-		if store, ok := st.(inboxreconcile.ReviewStore); ok && len(guard) == 1 && guard[0].review != nil {
-			w := guard[0]
-			failed, w.superseded = inboxreconcile.PutReview(ctx, store, rows[0], &w.prev, func(prior *InboxItem) []byte {
-				b.mu.Lock()
-				defer b.mu.Unlock()
-				b.stored(prior)
-				return record.StateOf(prior)
-			}, s.logf)
-		} else {
-			failed = inboxreconcile.PutRows(ctx, st, reservations.Writer(routing), source, post, s.logf, rollback, rows, events, now)
-		}
-		receipt.Confirm(failed[rows[0].ID])
-	}
-	var plans []inboxautoagent.HardBrakeTarget
-	released := false
-	b.mu.Lock()
-	if finish != nil {
-		finish(failed)
-		b.forgetListed(changed)
-	}
-	if len(decisions) != 0 {
-		plans, released = b.closing.Commit(decisions, failed, &b.hardBrakes, func(it *InboxItem) (string, bool, bool, *time.Time) {
-			return it.ID, b.filing[it.ID] != nil, b.items[it.ID] == it && !it.Open(), it.DoneAt
-		}, func(id string) bool { return b.items[id] == nil || b.items[id].Open() })
-	}
-	for _, it := range changed {
-		if sent := events[it.ID]; len(sent) > 0 && !failed[it.ID] {
-			if reservations.Duplicate(it.ID, it.ExternalReview) {
-				it.InvalidateExternalReview()
-				b.touched(it.ID)
-			}
-			it.MovesSaved(sent)
-		}
-	}
-	filedTransitions := b.commitCardFilingLocked(savedIDs, savedRows, failed)
-	b.mu.Unlock()
-	b.saving.Unlock()
-	s.broadcastFiledMessageCards(ctx, filedTransitions)
-	if len(plans) > 0 {
-		go executeInboxHardBrakes(context.WithoutCancel(ctx), s, plans)
-	}
-	if released && !replay {
-		// A queue pass is global. Never propagate a request's guarded writer
-		// (possibly a failed successor filing) into unrelated delivery receipts.
-		s.handInbox(context.Background())
-	}
-	if len(failed) > 0 {
-		// What was not stored is not announced: the apps would otherwise drop items the database still holds open.
-		told = slices.DeleteFunc(told, func(i assistantwire.InboxChangedItem) bool { return failed[i.ID] })
-	}
-	if visible > 0 {
-		s.inboxChanged(ctx, told)
-	}
-	if len(events) > 0 {
-		s.wakeExternalInbox()
-	}
-	return failed
+// SaveWrites persists the items of settled writes and undoes each one whose row failed; what names the change in the
+// log. It returns the failed ids.
+func (s *Service) saveWrites(ctx context.Context, ws []*ledger.Write, what string) map[string]bool {
+	return s.inbox.SaveWrites(ctx, ws, what)
 }
 
 func (s *Service) wakeExternalInbox() {
@@ -353,61 +85,35 @@ func (s *Service) inboxChanged(ctx context.Context, items []assistantwire.InboxC
 	s.tellInboxNeedsYou()
 }
 
-// inboxTeller is tellInboxNeedsYou's state, under inboxBook.needsYouMu: a teller runs (telling), and the inbox changed
-// since it last counted (again). The teller reads s.hub through currentHub() (under s.hubMu), so a test can swap the
-// hub while one runs (setHub); nothing else changes it after New.
-type inboxTeller struct{ telling, again bool }
-
 // tellInboxNeedsYou tells the hub how many open items are in "Needs you" (EventInboxNeedsYou), for the roster's
-// inbox_needs_you: after every change (inboxChanged), once what is stored was first read (inboxReady), and after each
-// handshake (BusHub.onHello). Nothing is told while the stored items are unread: the hub then shows no number.
-//
-// It never waits for the hub: one teller at a time counts and tells on its own goroutine, and a change that comes
-// while it does is counted and told by it afterwards. So a save's tail is not held up by a connection that stalls,
-// the counts reach the hub in the order they were counted, and the last one told is of the inbox as it is.
-func (s *Service) tellInboxNeedsYou() {
-	b := &s.inbox
-	if !b.loaded.Load() {
-		return
-	}
-	b.needsYouMu.Lock()
-	if b.needsYou.telling {
-		b.needsYou.again = true
-		b.needsYouMu.Unlock()
-		return
-	}
-	b.needsYou.telling = true
-	b.needsYouMu.Unlock()
-	hub := s.currentHub()
-	go func() {
-		for {
-			n, unread, handoffs := 0, 0, false
-			b.mu.Lock()
-			cutoff := time.Now().Add(-inboxKeepDone)
-			duplicates := b.larkDuplicates(cutoff, b.listedDoneCut(cutoff, true), true)
-			for _, it := range b.items {
-				if duplicates.Hidden(it.ID) {
-					continue
-				}
-				handoffs = handoffs || (len(it.Handoffs) > 0 && it.Open())
-				if it.Section() == StatusAction {
-					n++
-					if !it.Read {
-						unread++
-					}
-				}
-			}
-			b.mu.Unlock()
-			_ = hub.Tell(assistantwire.EventInboxNeedsYou, assistantwire.InboxNeedsYou{Count: n, Unread: &unread, HasOpenHandoffs: &handoffs}) // an error: not connected, told at the handshake
-			b.needsYouMu.Lock()
-			if !b.needsYou.again {
-				b.needsYou.telling = false
-				b.needsYouMu.Unlock()
-				return
-			}
-			b.needsYou.again = false
-			b.needsYouMu.Unlock()
-			hub = s.currentHub()
+// inbox_needs_you: after every change (inboxChanged) and each handshake (BusHub.onHello). It never waits for the hub.
+func (s *Service) tellInboxNeedsYou() { s.inbox.TellNeedsYou() }
+
+// inboxNeedsYouCounter counts the open items in "Needs you" and tells hub, the one there was when the telling was asked
+// for: a test can swap the hub while a teller runs (setHub).
+type inboxNeedsYouCounter struct {
+	b   *inboxBook
+	hub Hub
+}
+
+func (c inboxNeedsYouCounter) Tell() {
+	b := c.b
+	n, unread, handoffs := 0, 0, false
+	b.Hold()
+	cutoff := time.Now().Add(-ledger.KeepDone)
+	duplicates := b.larkDuplicates(cutoff, b.ListedDoneCut(cutoff, true), true)
+	for _, it := range b.Held().Items() {
+		if duplicates.Hidden(it.ID) {
+			continue
 		}
-	}()
+		handoffs = handoffs || (len(it.Handoffs) > 0 && it.Open())
+		if it.Section() == StatusAction {
+			n++
+			if !it.Read {
+				unread++
+			}
+		}
+	}
+	b.Release()
+	_ = c.hub.Tell(assistantwire.EventInboxNeedsYou, assistantwire.InboxNeedsYou{Count: n, Unread: &unread, HasOpenHandoffs: &handoffs}) // an error: not connected, told at the handshake
 }

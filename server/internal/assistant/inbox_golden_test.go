@@ -25,7 +25,7 @@ func TestGoldenInboxTriage(t *testing.T) {
 			h.f.hello.Owner = "示例用户"
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.Rules = strings.TrimSpace("  老板的消息一律需要我  ") }) // the hub trims them
 		}
-		h.Service.inbox.items[it.ID] = it
+		h.Service.inbox.look().Items()[it.ID] = it
 		h.Service.triageOne(ctx, it)
 		goldenCall(t, "inbox_triage."+name, onlyCall(t, calls()))
 	}
@@ -45,7 +45,7 @@ func TestGoldenInboxDraft(t *testing.T) {
 		h.in.models[purposeDraft] = model
 		h.f.hello.Owner, h.f.hello.OwnerNotes = c.owner, c.notes
 		it := items[c.item]
-		h.Service.inbox.items[it.ID] = it
+		h.Service.inbox.look().Items()[it.ID] = it
 		if _, err := h.Service.draftReply(ctx, it.ID, c.instruction); err != nil {
 			t.Fatal(err)
 		}
@@ -63,7 +63,7 @@ func TestInboxDraftUsesEditedAboutMe(t *testing.T) {
 	edited := "  notes edited in the app  "
 	setSettings(t, h.Service, func(v *Settings) { v.Notes = &edited })
 	it := goldenItems(t)["dm"]
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	if _, err := h.Service.draftReply(ctx, it.ID, ""); err != nil || len(it.HandedDrafts) != 1 || it.HandedDrafts[0] != "好的" { // kept for the ledger (#28305)
 		t.Fatal(err, it.HandedDrafts)
 	}
@@ -86,7 +86,7 @@ func TestGoldenInboxJudge(t *testing.T) {
 		h.f.hello.Owner = c.owner
 		h.setConfig(func(cfg *assistantwire.InboxConfig) { cfg.AgentRules = strings.TrimSpace(c.rules) }) // the hub trims them
 		it := *items[c.item]
-		h.Service.inbox.items[it.ID] = &it
+		h.Service.inbox.look().Items()[it.ID] = &it
 		it.Agent = &InboxAgent{State: AgentQueued}
 		h.Service.linkTask(ctx, &it, []prompts.InboxTask{{ID: "todo_1", Title: "修登录崩溃", State: "在做", Last: "测试通过",
 			Notes: "客户端发版群反馈登录后崩溃，修好后回复陈晓。"}})
@@ -180,15 +180,15 @@ func TestGoldenInboxFolders(t *testing.T) {
 		h.in.model = model
 		h.Service.inbox.folderCfg = InboxFolderConfig{Enabled: true}
 		at := time.Date(2026, 10, 31, 9, 0, 0, 0, time.UTC)
-		h.Service.inbox.items["mail:1"] = &InboxItem{ID: "mail:1", Kind: KindMail, Title: "示例服务告警：5xx 升高", Sender: "alerts@example.com",
+		h.Service.inbox.look().Items()["mail:1"] = &InboxItem{ID: "mail:1", Kind: KindMail, Title: "示例服务告警：5xx 升高", Sender: "alerts@example.com",
 			Summary: "示例服务 5xx 升高，值班请看", Preview: "告警：示例服务 5xx 升高\n详情见面板", Last: "9", UpdatedAt: at}
 		if name == "tree" {
 			h.f.hello.Owner = "示例用户"
 			h.Service.inbox.folderCfg.Rules = "构建机器人的消息放到 work/builds"
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.Rules = "老板的消息一律需要我" })
-			h.Service.inbox.items["lark:f1:1"] = &InboxItem{ID: "lark:f1:1", Kind: KindGroup, Title: "发布群", Last: "1", UpdatedAt: at,
+			h.Service.inbox.look().Items()["lark:f1:1"] = &InboxItem{ID: "lark:f1:1", Kind: KindGroup, Title: "发布群", Last: "1", UpdatedAt: at,
 				Folder: "projects/example/releases", FolderBy: FolderByUser}
-			h.Service.inbox.items["lark:f2:1"] = &InboxItem{ID: "lark:f2:1", Kind: KindBot, Title: "告警机器人", Last: "1", UpdatedAt: at,
+			h.Service.inbox.look().Items()["lark:f2:1"] = &InboxItem{ID: "lark:f2:1", Kind: KindBot, Title: "告警机器人", Last: "1", UpdatedAt: at,
 				Folder: "work/alerts", FolderBy: FolderByModel}
 		}
 		h.Service.fileFolders(ctx)

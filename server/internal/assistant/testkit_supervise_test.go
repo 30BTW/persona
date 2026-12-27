@@ -1278,15 +1278,15 @@ func continuesService(t *testing.T) (*Service, *inboxMemStore) {
 // heldItem is linkedItem kept in the inbox, as a pass finds it.
 func heldItem(s *Service, todo string) *InboxItem {
 	it := linkedItem(s, "lark:f1:12", todo, "12", "改好了，你再试试", 1)
-	s.inbox.mu.Lock()
-	s.inbox.items[it.ID] = it
-	s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	s.inbox.look().Items()[it.ID] = it
+	s.inbox.Release()
 	return it
 }
 
 func linkOf(s *Service, it *InboxItem) string {
-	s.inbox.mu.Lock()
-	defer s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	defer s.inbox.Release()
 	return it.Agent.TodoID
 }
 
@@ -1311,8 +1311,8 @@ func supervisedTodo(t *testing.T, s *Service, title string) Todo {
 // linkedItem is an Inbox item the judge linked to task todo, its newest batch of count messages just received (Last last) and taken by the twin's pass.
 func linkedItem(s *Service, id, todo, last, preview string, count int) *InboxItem {
 	b := &s.inbox
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	b.Hold()
+	defer b.Release()
 	it := &InboxItem{ID: id, Source: "lark", Kind: KindDM, Title: "客户端发版群", Sender: "陈晓", UpdatedAt: time.Now(),
 		Agent: &InboxAgent{State: AgentQueued, TodoID: todo}}
 	receive(b, it, last, preview, count)

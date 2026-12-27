@@ -23,9 +23,9 @@ func TestInboxRepliesGoToTheirConnector(t *testing.T) {
 	h.addConnector(rc, false)
 	put := func(it *InboxItem) {
 		it.UpdatedAt = time.Now()
-		h.Service.inbox.mu.Lock()
-		h.Service.inbox.items[it.ID] = it
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Hold()
+		h.Service.inbox.look().Items()[it.ID] = it
+		h.Service.inbox.Release()
 	}
 	put(&InboxItem{ID: "mail:acc1:t:9", Source: "mail", Kind: KindMail, Mail: &InboxMail{AccountID: "acc1", Mailbox: "INBOX", UIDs: []uint32{7, 9}}})
 	put(&InboxItem{ID: "orphan", Kind: KindMail})

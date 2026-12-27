@@ -155,9 +155,9 @@ func TestInboxItemPageCarriesHandoffOffers(t *testing.T) {
 	h.Service.devs = d
 	it := &InboxItem{ID: "lark:f1:1", Source: "lark", Kind: KindDM, Last: "1", Title: "Alice", UpdatedAt: now,
 		Lark: &InboxLark{FeedID: "f1"}}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[it.ID] = it
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[it.ID] = it
+	h.Service.inbox.Release()
 
 	inboxoffertest.CheckItemPage(t, h.routes(), it.ID, RoleHeader, roleExtension)
 }
@@ -168,7 +168,7 @@ func TestInboxConversationOffersBelongToTheItemsManager(t *testing.T) {
 	owner.Service.id, other.Service.id = "manager-one", "manager-two"
 	const itemID = "github:shared-item"
 	for _, h := range []*inboxHub{owner, other} {
-		h.Service.inbox.items[itemID] = &InboxItem{ID: itemID, Source: "github", Agent: &InboxAgent{MachineID: "server", SessionID: "processing"}}
+		h.Service.inbox.look().Items()[itemID] = &InboxItem{ID: itemID, Source: "github", Agent: &InboxAgent{MachineID: "server", SessionID: "processing"}}
 		d := newFleetDevs()
 		d.add("server", "Studio")
 		d.add("laptop", "Laptop").away = true

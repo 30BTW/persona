@@ -39,7 +39,7 @@ func TestInboxGroupEventsDoneDMCountCap(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _ := admitHub(t, nil)
 			addGroupCandidate(h, "candidate", "Example", time.Now().Add(-time.Hour), tc.done)
-			it := h.Service.inbox.items["candidate"]
+			it := h.Service.inbox.look().Items()["candidate"]
 			it.Kind, it.Tier, it.Count = tc.kind, tc.tier, tc.count
 			if tc.merged {
 				it.MergedInto = "survivor"
@@ -61,7 +61,7 @@ func TestInboxGroupEventsDoneDMCountCapKeepsLimits(t *testing.T) {
 	for i := 0; i < groupOpenMax; i++ {
 		id := fmt.Sprintf("open-%02d", i)
 		addGroupCandidate(h, id, "Example", now.Add(-time.Duration(i)*time.Minute), false)
-		it := h.Service.inbox.items[id]
+		it := h.Service.inbox.look().Items()[id]
 		it.Kind, it.Count = KindDM, groupDoneCountMax+i
 		want = append(want, id)
 	}
@@ -69,14 +69,14 @@ func TestInboxGroupEventsDoneDMCountCapKeepsLimits(t *testing.T) {
 		id := fmt.Sprintf("done-%02d", i)
 		at := now.Add(-time.Hour - time.Duration(i)*time.Minute)
 		addGroupCandidate(h, id, "Example", at, true)
-		it := h.Service.inbox.items[id]
+		it := h.Service.inbox.look().Items()[id]
 		it.Kind, it.Count = KindDM, groupDoneCountMax+i
 		if i < groupDoneMax {
 			want = append(want, id)
 		}
 	}
 	addGroupCandidate(h, "stale", "Example", now, true)
-	stale := h.Service.inbox.items["stale"]
+	stale := h.Service.inbox.look().Items()["stale"]
 	stale.Kind, stale.Count = KindDM, groupDoneCountMax
 	stale.UpdatedAt = now.Add(time.Minute) // Activity cannot retain an event whose filing is outside the window.
 	doneAt := now.Add(-groupDoneFor - time.Hour)
@@ -136,8 +136,8 @@ func TestInboxGroupModelReopensDoneDMAtOrAboveCountCap(t *testing.T) {
 			if len(kinds) < 2 || kinds[0] != ChainReceived || kinds[1] != ChainReopened {
 				t.Fatalf("chain %v", kinds)
 			}
-			if len(h.Service.inbox.items) != 2 || h.Service.inbox.items["lark:F1:1060"] != nil {
-				t.Fatalf("the model answer opened another event: %v", h.Service.inbox.items)
+			if len(h.Service.inbox.look().Items()) != 2 || h.Service.inbox.look().Items()["lark:F1:1060"] != nil {
+				t.Fatalf("the model answer opened another event: %v", h.Service.inbox.look().Items())
 			}
 		})
 	}
@@ -178,8 +178,8 @@ func TestInboxGroupDMFallbackNewReopensDoneAtCountCap(t *testing.T) {
 	if len(kinds) < 2 || kinds[0] != ChainReceived || kinds[1] != ChainReopened {
 		t.Fatalf("chain %v", kinds)
 	}
-	if open.Count != 1 || open.Last != "1051" || len(h.Service.inbox.items) != 2 || h.Service.inbox.items["lark:F1:1060"] != nil {
-		t.Fatalf("the fallback rewrite touched another event: open %+v, items %v", open, h.Service.inbox.items)
+	if open.Count != 1 || open.Last != "1051" || len(h.Service.inbox.look().Items()) != 2 || h.Service.inbox.look().Items()["lark:F1:1060"] != nil {
+		t.Fatalf("the fallback rewrite touched another event: open %+v, items %v", open, h.Service.inbox.look().Items())
 	}
 }
 
@@ -219,8 +219,8 @@ func TestInboxGroupDMFallbackReopensDoneAtAndAboveCountCap(t *testing.T) {
 				done.Tier != TierAction {
 				t.Fatalf("reopened done event = %+v", done)
 			}
-			if open.Count != 1 || open.Last != "1051" || len(h.Service.inbox.items) != 2 || h.Service.inbox.items["lark:F1:1060"] != nil {
-				t.Fatalf("fallback touched another event: open = %+v, items = %v", open, h.Service.inbox.items)
+			if open.Count != 1 || open.Last != "1051" || len(h.Service.inbox.look().Items()) != 2 || h.Service.inbox.look().Items()["lark:F1:1060"] != nil {
+				t.Fatalf("fallback touched another event: open = %+v, items = %v", open, h.Service.inbox.look().Items())
 			}
 			if kinds := chainKinds(done); len(kinds) < 2 || kinds[0] != ChainReceived || kinds[1] != ChainReopened {
 				t.Fatalf("done event chain = %v", kinds)

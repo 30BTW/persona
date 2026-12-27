@@ -20,7 +20,7 @@ func TestGoldenInboxTriageLanguage(t *testing.T) {
 		h.in.model = model
 		h.f.hello.Locale = locale
 		it := goldenItems(t)["group"]
-		h.Service.inbox.items[it.ID] = it
+		h.Service.inbox.look().Items()[it.ID] = it
 		h.Service.triageOne(ctx, it)
 		c := onlyCall(t, calls())
 		if locale == "zh-Hans" {
@@ -39,7 +39,7 @@ func TestGoldenInboxDraftLanguage(t *testing.T) {
 		h.in.models[purposeDraft] = model
 		h.f.hello.Locale = locale
 		it := goldenItems(t)["dm"]
-		h.Service.inbox.items[it.ID] = it
+		h.Service.inbox.look().Items()[it.ID] = it
 		if _, err := h.Service.draftReply(ctx, it.ID, ""); err != nil {
 			t.Fatal(err)
 		}

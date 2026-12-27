@@ -33,9 +33,9 @@ func outwardMigratedInboxOn(t *testing.T, store Store) (*inboxHub, *InboxItem) {
 	it := &InboxItem{ID: "legacy-example-1", Source: "lark", Account: "feishu", Kind: KindGroup,
 		Title: "Example question", Tier: TierAction, Last: "om_request", UpdatedAt: time.Now(),
 		Lark: &InboxLark{AccountID: 1, FeedID: "oc_example", ReplyTo: "om_request", IsGroup: true, ThreadKind: "topic"}}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[it.ID] = it
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[it.ID] = it
+	h.Service.inbox.Release()
 	h.f.answerApp(AppFeishu, FeishuMessages, func(p json.RawMessage) (any, error) {
 		var q struct {
 			MessageID string `json:"message_id"`
@@ -188,9 +188,9 @@ func TestOutboundPromiseMigratedFeishuFallbackUsesSourceIdentity(t *testing.T) {
 				case "another topic anchor":
 					lark.ReplyTo = "om_other"
 				}
-				h.Service.inbox.mu.Lock()
-				h.Service.inbox.items[next.ID] = &next
-				h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Hold()
+				h.Service.inbox.look().Items()[next.ID] = &next
+				h.Service.inbox.Release()
 				if _, err := h.Service.replyInboxDo(context.Background(), next.ID, "Here are the results.", "update", false, false); err != nil {
 					t.Fatal(err)
 				}
@@ -228,9 +228,9 @@ func TestOutboundPromiseUnreadableMigratedDistinctAnchors(t *testing.T) {
 				h.f.answerApp(AppFeishu, FeishuMessages, func(json.RawMessage) (any, error) {
 					return nil, errors.New("synthetic unreadable source")
 				})
-				h.Service.inbox.mu.Lock()
+				h.Service.inbox.Hold()
 				it.Lark.AccountID, it.Lark.ThreadKind = account, kind
-				h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Release()
 				ctx := context.Background()
 				if _, err := h.Service.replyInboxDo(ctx, it.ID, "I'll share the results later.", "promise", false, false); err != nil {
 					t.Fatal(err)
@@ -238,9 +238,9 @@ func TestOutboundPromiseUnreadableMigratedDistinctAnchors(t *testing.T) {
 				next, lark := *it, *it.Lark
 				next.ID, next.DoneAt, next.DoneBy, next.Lark = "other-anchor", nil, "", &lark
 				lark.ReplyTo = "om_other"
-				h.Service.inbox.mu.Lock()
-				h.Service.inbox.items[next.ID] = &next
-				h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Hold()
+				h.Service.inbox.look().Items()[next.ID] = &next
+				h.Service.inbox.Release()
 				if _, err := h.Service.replyInboxDo(ctx, next.ID, "Here are the other results.", "other-update", false, false); err != nil {
 					t.Fatal(err)
 				}
@@ -249,9 +249,9 @@ func TestOutboundPromiseUnreadableMigratedDistinctAnchors(t *testing.T) {
 				}
 				same, anchor := next, *it.Lark
 				same.ID, same.DoneAt, same.DoneBy, same.Lark = "original-anchor", nil, "", &anchor
-				h.Service.inbox.mu.Lock()
-				h.Service.inbox.items[same.ID] = &same
-				h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Hold()
+				h.Service.inbox.look().Items()[same.ID] = &same
+				h.Service.inbox.Release()
 				if _, err := h.Service.replyInboxDo(ctx, same.ID, "Here are the original results.", "same-update", false, false); err != nil {
 					t.Fatal(err)
 				}

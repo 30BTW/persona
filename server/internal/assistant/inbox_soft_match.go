@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -37,15 +38,15 @@ func (s *Service) matchPlannedInbox(ctx context.Context, machine, conversation s
 	}
 	text := softTaskText(*t)
 	b := &s.inbox
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	b.Hold()
+	defer b.Release()
 	ids, strong := b.softInboxCandidates(text, *t, time.Now(), func(it *InboxItem) bool {
 		return inboxVisibilityWithMembersExcludedLocked(b, it, cfg.Visibility)
 	})
 	// A previously confirmed handoff wins over inference, but never an unrelated item in this conversation.
 	var handed string
 	for _, id := range ids {
-		if h := handoffTo(b.items[id], conversation); h != nil && h.MachineID == machine && h.Op != "" && softStrong(text, b.items[id]) {
+		if h := handoffTo(b.Held().Items()[id], conversation); h != nil && h.MachineID == machine && h.Op != "" && softStrong(text, b.Held().Items()[id]) {
 			if handed != "" {
 				handed = ""
 				break
@@ -57,7 +58,7 @@ func (s *Service) matchPlannedInbox(ctx context.Context, machine, conversation s
 		// Omitted sources remain inferred even when a matching handoff exists.
 		// Keep the snapshot so admission cannot overwrite a link acquired meanwhile.
 		t.InboxMatch = b.softInboxVersion(ids)
-		t.InboxItem, t.InboxHandoff = handed, handoffTo(b.items[handed], conversation).Op
+		t.InboxItem, t.InboxHandoff = handed, handoffTo(b.Held().Items()[handed], conversation).Op
 		return b.checkTaskInbox(conversation, *t)
 	}
 	t.InboxCandidates = ids
@@ -115,7 +116,7 @@ func softEquivalent(a, b *InboxItem) bool {
 func (b *inboxBook) softInboxCandidates(text string, task PlanTask, now time.Time, excluded func(*InboxItem) bool) ([]string, bool) {
 	var ids []string
 	blocked := false
-	for id, it := range b.items {
+	for id, it := range b.Held().Items() {
 		at := it.ArrivedAt
 		if at.IsZero() {
 			at = it.UpdatedAt
@@ -141,7 +142,7 @@ func (b *inboxBook) softInboxCandidates(text string, task PlanTask, now time.Tim
 	}
 	var strong []string
 	for _, id := range ids {
-		if softStrong(text, b.items[id]) {
+		if softStrong(text, b.Held().Items()[id]) {
 			strong = append(strong, id)
 		}
 	}
@@ -150,12 +151,12 @@ func (b *inboxBook) softInboxCandidates(text string, task PlanTask, now time.Tim
 	}
 	// A second topic with the same group is safe only when the input discriminates it. Sender-only matches hit both.
 	for i, id := range strong {
-		it := b.items[id]
+		it := b.Held().Items()[id]
 		if it.Agent != nil && it.Agent.TodoID != "" && it.Agent.TodoID != task.ReuseTodo && it.Agent.TodoID != task.ReservedTodoID && it.Agent.TodoID != task.TodoID {
 			return ids, false
 		}
 		for _, other := range strong[:i] {
-			if !softEquivalent(it, b.items[other]) {
+			if !softEquivalent(it, b.Held().Items()[other]) {
 				return ids, false
 			}
 		}
@@ -165,7 +166,7 @@ func (b *inboxBook) softInboxCandidates(text string, task PlanTask, now time.Tim
 func (b *inboxBook) softInboxVersion(ids []string) string {
 	h := sha256.New()
 	for _, id := range ids {
-		it := *b.items[id]
+		it := *b.Held().Items()[id]
 		// Linking changes Agent, not the source evidence. Keep retries idempotent while ownership is checked separately.
 		it.Agent = nil
 		it.Related = nil
@@ -190,16 +191,16 @@ func (s *Service) refreshSoftInbox(ctx context.Context, t *PlanTask) {
 	}
 	cfg, err := s.inboxConfigFresh(ctx)
 	b := &s.inbox
-	b.mu.Lock()
+	b.Hold()
 	if err == nil {
-		it := b.items[t.InboxItem]
+		it := b.Held().Items()[t.InboxItem]
 		if it == nil || inboxVisibilityWithMembersExcludedLocked(b, it, cfg.Visibility) {
 			err = fmt.Errorf("excluded")
 		} else {
 			err = b.checkSoftInbox(*t, time.Now(), func(it *InboxItem) bool { return inboxVisibilityWithMembersExcludedLocked(b, it, cfg.Visibility) })
 		}
 	}
-	b.mu.Unlock()
+	b.Release()
 	if err != nil {
 		t.InboxItem, t.InboxMatch, t.InboxMatchText = "", "", ""
 		t.InboxNotice = "automatic_link_removed"
@@ -222,19 +223,19 @@ func (s *Service) inboxPlanNotes(ctx context.Context, tasks []PlanTask) string {
 
 // Preserve both sources and their reply routes, exposing only the existing Related navigation.
 // Under inbox.mu; primary already has a write snapshot owned by linkPlannedInbox.
-func (b *inboxBook) linkSoftInboxRelated(t PlanTask, primary *InboxItem) []*inboxWrite {
+func (b *inboxBook) linkSoftInboxRelated(t PlanTask, primary *InboxItem) []*ledger.Write {
 	if t.InboxMatch == "" {
 		return nil
 	}
-	var writes []*inboxWrite
+	var writes []*ledger.Write
 	for _, id := range t.InboxCandidates {
-		other := b.items[id]
+		other := b.Held().Items()[id]
 		if other == nil || other == primary {
 			continue
 		}
-		w := beginWrite(other)
+		w := ledger.BeginWrite(other)
 		if relate(primary, other) {
-			b.settle(w)
+			b.Settle(w)
 			writes = append(writes, w)
 		}
 	}

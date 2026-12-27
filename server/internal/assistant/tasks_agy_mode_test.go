@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -674,9 +675,9 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 		}
 
 		// 5. Inbox item agent session (even without origin book entry) and literal "inbox" are blocked.
-		s.inbox.mu.Lock()
-		s.inbox.items["item-1"] = &InboxItem{ID: "item-1", Agent: &InboxAgent{SessionID: "inbox-agent-sess"}}
-		s.inbox.mu.Unlock()
+		s.inbox.Hold()
+		s.inbox.look().Items()["item-1"] = &InboxItem{ID: "item-1", Agent: &InboxAgent{SessionID: "inbox-agent-sess"}}
+		s.inbox.Release()
 		putTodo(s, Todo{ID: "todo_inbox_item", Origin: "inbox-agent-sess"})
 		viaItem := agyDefaultsTask()
 		viaItem.TodoID = "todo_inbox_item"
@@ -770,7 +771,7 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 	})
 
 	t.Run("store outage fails closed and blocks agy_mode", func(t *testing.T) {
-		for _, failKey := range []string{originsKey, guestsKey, inboxMutesKey} {
+		for _, failKey := range []string{originsKey, guestsKey, ledger.MutesKey} {
 			t.Run(failKey, func(t *testing.T) {
 				f := newFakeHub().withMachine()
 				f.sessions["box"] = nil
@@ -792,7 +793,7 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 				// While the origins or the guests cannot be read, whose tree the to-do is in cannot be told, and an agy
 				// start (which picks its own session id) is refused with nothing started (larkxdm.Service.KeepStart).
 				_, _, err := s.startTaskAgent(ctx, &task, false)
-				if unreadable := failKey != inboxMutesKey; unreadable != (err != nil) || unreadable && len(startsOf(f)) > 0 {
+				if unreadable := failKey != ledger.MutesKey; unreadable != (err != nil) || unreadable && len(startsOf(f)) > 0 {
 					t.Fatalf("store outage on %s: start err=%v, starts %d", failKey, err, len(startsOf(f)))
 				}
 				if starts := startsOf(f); len(starts) > 0 && strings.HasPrefix(starts[0]["prompt"].(string), "/boost") {

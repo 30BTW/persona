@@ -26,10 +26,10 @@ func TestInboxReplayRetainsSelectionBesideOlderOrNewerThreadRow(t *testing.T) {
 			thread := "larkcli:chat:oc_example_chat"
 			at := time.Now().UTC().Add(-2 * time.Minute)
 			prior := replayWriteFailureSeed(t, h, thread, "om_existing", "mention", TierAction)
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			prior.UpdatedAt, prior.Count = at.Add(offset), 4
 			before := record.StateOf(prior)
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			if failed := h.Service.saveInbox(ctx, []*InboxItem{prior}); len(failed) != 0 {
 				t.Fatal(failed)
 			}
@@ -41,13 +41,13 @@ func TestInboxReplayRetainsSelectionBesideOlderOrNewerThreadRow(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				h.Service.inbox.mu.Lock()
-				got := h.Service.inbox.items[replayWriteFailureItemID(selected)]
+				h.Service.inbox.Hold()
+				got := h.Service.inbox.look().Items()[replayWriteFailureItemID(selected)]
 				kept := got != nil && got.Last == selected.Last && got.Context == selected.Context &&
 					got.Count == 1 && got.Tier == TierFYI && got.Connector.Thread == thread
 				unchanged := string(record.StateOf(prior)) == string(before)
-				count := len(h.Service.inbox.items)
-				h.Service.inbox.mu.Unlock()
+				count := len(h.Service.inbox.look().Items())
+				h.Service.inbox.Release()
 				if !kept || !unchanged || count != 2 {
 					t.Fatalf("selected activity was discarded or absorbed: kept=%v prior_unchanged=%v rows=%d", kept, unchanged, count)
 				}
@@ -88,9 +88,9 @@ func TestInboxOrdinaryCollectionAdvancesLatestStoredReplay(t *testing.T) {
 		before[id] = string(record.StateOf(&it))
 	}
 	h.st.imu.Unlock()
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items = reloaded
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().SetItems(reloaded)
+	h.Service.inbox.Release()
 	third := replayWriteFailureThing(thread, "om_third", "mention", connector.TierAction)
 	third.At = at.Add(2 * time.Second)
 	third.Tags = []connector.Tag{{Key: connector.TagSender, Value: "ou_example_third"}}
@@ -100,14 +100,14 @@ func TestInboxOrdinaryCollectionAdvancesLatestStoredReplay(t *testing.T) {
 	if err := h.Service.InboxCollected(ctx, round); err != nil {
 		t.Fatal(err)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	for _, id := range ids {
-		if string(record.StateOf(h.Service.inbox.items[id])) != before[id] {
-			h.Service.inbox.mu.Unlock()
+		if string(record.StateOf(h.Service.inbox.look().Items()[id])) != before[id] {
+			h.Service.inbox.Release()
 			t.Fatalf("ordinary collection changed a replayed activity on exact redelivery: %s", id)
 		}
 	}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	fourth := third
 	fourth.Last, fourth.At = "om_fourth", at.Add(3*time.Second)
 	stale := second
@@ -116,12 +116,12 @@ func TestInboxOrdinaryCollectionAdvancesLatestStoredReplay(t *testing.T) {
 	if err := h.Service.InboxCollected(ctx, round); err != nil {
 		t.Fatal(err)
 	}
-	h.Service.inbox.mu.Lock()
-	latest := h.Service.inbox.items[ids[1]]
-	advanced := len(h.Service.inbox.items) == 2 && latest != nil && latest.Last == fourth.Last && latest.Count == 3 &&
+	h.Service.inbox.Hold()
+	latest := h.Service.inbox.look().Items()[ids[1]]
+	advanced := len(h.Service.inbox.look().Items()) == 2 && latest != nil && latest.Last == fourth.Last && latest.Count == 3 &&
 		latest.Open() && !latest.Connector.Replay && slices.Equal(latest.Connector.Tags, fourth.Tags)
-	olderKept := string(record.StateOf(h.Service.inbox.items[ids[0]])) == before[ids[0]]
-	h.Service.inbox.mu.Unlock()
+	olderKept := string(record.StateOf(h.Service.inbox.look().Items()[ids[0]])) == before[ids[0]]
+	h.Service.inbox.Release()
 	if !advanced || !olderKept {
 		t.Fatalf("ordinary activity did not advance just the latest stored replay: advanced=%v older_kept=%v", advanced, olderKept)
 	}
@@ -160,14 +160,14 @@ func TestInboxReplayDoesNotEscalateOrdinaryFollowup(t *testing.T) {
 		}
 	}()
 	waitFor(t, "the still-selected replay item was queued", func() bool {
-		h.Service.inbox.mu.Lock()
-		defer h.Service.inbox.mu.Unlock()
-		it := h.Service.inbox.items[replayWriteFailureItemID(sentinel)]
+		h.Service.inbox.Hold()
+		defer h.Service.inbox.Release()
+		it := h.Service.inbox.look().Items()[replayWriteFailureItemID(sentinel)]
 		return it != nil && it.Agent != nil && it.Agent.State == AgentQueued
 	})
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	it := h.Service.inbox.items[replayWriteFailureItemID(selected)]
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
+	it := h.Service.inbox.look().Items()[replayWriteFailureItemID(selected)]
 	if it == nil || it.Last != followup.Last || it.Agent != nil {
 		t.Fatalf("ordinary followup inherited the earlier replay's escalation: %+v", it)
 	}
@@ -187,20 +187,20 @@ func TestInboxReplayHandledCardRefreshesAssignmentAndMuteIdentity(t *testing.T) 
 	if _, err := h.Service.setInboxDone(ctx, id, true, false); err != nil {
 		t.Fatal(err)
 	}
-	h.Service.inbox.mu.Lock()
-	it := h.Service.inbox.items[id]
+	h.Service.inbox.Hold()
+	it := h.Service.inbox.look().Items()[id]
 	doneAt, doneBy, tier, count, last := *it.DoneAt, it.DoneBy, it.Tier, it.Count, it.Last
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	thing.OwnerAssigned = false
 	thing.Tags = append(thing.Tags, connector.Tag{Key: connector.TagRepo, Value: "example/reassigned"})
 	if err := h.Service.InboxCollected(ctx, ownerAssignmentRound("larkcli", 2, thing)); err != nil {
 		t.Fatal(err)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	refreshed := !it.Connector.OwnerAssigned && slices.Equal(it.Connector.Tags, thing.Tags)
 	handled := it.DoneAt != nil && it.DoneAt.Equal(doneAt) && it.DoneBy == doneBy &&
 		it.Tier == tier && it.Count == count && it.Last == last && len(it.Handoffs) == 0
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if !refreshed || !handled {
 		t.Fatalf("handled-card replay left stale source facts or changed completion: refreshed=%v handled=%v", refreshed, handled)
 	}
@@ -219,8 +219,8 @@ func TestInboxReplayHandledCardRefreshesAssignmentAndMuteIdentity(t *testing.T) 
 	if err := h.Service.InboxCollected(ctx, ownerAssignmentRoundMode("larkcli", 3, false, thing)); err != nil {
 		t.Fatal(err)
 	}
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
 	if it.DoneAt == nil || it.DoneBy != "read" || it.Connector.OwnerAssigned {
 		t.Fatal("the stale assignment exception bypassed the sender mute on a later round")
 	}
@@ -241,17 +241,17 @@ func TestInboxReplayHandledCardFactsRollbackOnSaveFailure(t *testing.T) {
 	if _, err := h.Service.setInboxDone(ctx, id, true, false); err != nil {
 		t.Fatal(err)
 	}
-	h.Service.inbox.mu.Lock()
-	before := record.StateOf(h.Service.inbox.items[id])
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	before := record.StateOf(h.Service.inbox.look().Items()[id])
+	h.Service.inbox.Release()
 	store := replayWriteFailureStore(h, map[string]bool{id: true})
 	thing.OwnerAssigned, thing.Tags = false, nil
 	if err := h.Service.InboxCollected(ctx, ownerAssignmentRound("larkcli", 2, thing)); err == nil {
 		t.Fatal("a failed source-fact refresh reported success")
 	}
-	h.Service.inbox.mu.Lock()
-	unchanged := string(record.StateOf(h.Service.inbox.items[id])) == string(before)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	unchanged := string(record.StateOf(h.Service.inbox.look().Items()[id])) == string(before)
+	h.Service.inbox.Release()
 	if !unchanged {
 		t.Fatal("a failed source-fact refresh left memory ahead of storage")
 	}
@@ -259,9 +259,9 @@ func TestInboxReplayHandledCardFactsRollbackOnSaveFailure(t *testing.T) {
 	if err := h.Service.InboxCollected(ctx, ownerAssignmentRound("larkcli", 3, thing)); err != nil {
 		t.Fatal(err)
 	}
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	it := h.Service.inbox.items[id]
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
+	it := h.Service.inbox.look().Items()[id]
 	if it.Connector.OwnerAssigned || len(it.Connector.Tags) != 0 || it.DoneAt == nil || it.DoneBy != "user" {
 		t.Fatal("retry failed to refresh only the handled card's source facts")
 	}

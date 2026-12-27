@@ -39,7 +39,7 @@ func assertKnowledgeContextSkipped(t *testing.T, freshProfile, queuedProfile str
 	})
 	it := *goldenItems(t)["mention"]
 	it.Agent = &InboxAgent{State: AgentQueued}
-	h.Service.inbox.items[it.ID] = &it
+	h.Service.inbox.look().Items()[it.ID] = &it
 	h.Service.startInboxAgents(ctx, InboxAgentConfig{Enabled: true, ReadProfile: queuedProfile, ConnectorTools: []string{"lark_messages"}})
 	if it.Agent.SessionID == "" {
 		t.Fatalf("the read-profile agent did not start: %+v", it.Agent)

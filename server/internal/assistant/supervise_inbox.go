@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/task/links"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -69,12 +70,12 @@ func (s *Service) superviseInbox(ctx context.Context, items []*InboxItem, linked
 		if err != nil || !allowed {
 			continue
 		}
-		s.inbox.mu.Lock()
+		s.inbox.Hold()
 		var todoID string
 		if it.Agent != nil {
 			todoID = it.Agent.TodoID
 		}
-		s.inbox.mu.Unlock()
+		s.inbox.Release()
 		if todoID != "" && taskapp.InboxLinkAllowsAutomation(ctx, s.store(), todoID, it.ID, "") {
 			visible = append(visible, it)
 		}
@@ -88,7 +89,7 @@ func (s *Service) superviseInbox(ctx context.Context, items []*InboxItem, linked
 		return
 	}
 	b := &s.inbox
-	b.mu.Lock()
+	b.Hold()
 	todos, news := make([]string, len(items)), make([]superviseSignal, len(items))
 	for i, it := range items {
 		if a := it.Agent; a != nil {
@@ -98,7 +99,7 @@ func (s *Service) superviseInbox(ctx context.Context, items []*InboxItem, linked
 			a.SignalUpTo(was, wasOf)
 		}
 	}
-	b.mu.Unlock()
+	b.Release()
 	for i, it := range items {
 		if todos[i] != "" && !taskapp.InboxLinkAllowsAutomation(ctx, s.store(), todos[i], it.ID, "") {
 			todos[i] = ""
@@ -134,7 +135,7 @@ func (s *Service) superviseInbox(ctx context.Context, items []*InboxItem, linked
 	var out []superviseSignal
 	var needsUserOut []needsUserInboxWake
 	forwarding := s.inboxTodoForwardOn(ctx)
-	b.mu.Lock()
+	b.Hold()
 	for i, it := range items {
 		r := tasks[todos[i]]
 		afterAcceptance := r.accepted && acceptedPRFeedback(r.task, inboxOpenPR(it))
@@ -153,7 +154,7 @@ func (s *Service) superviseInbox(ctx context.Context, items []*InboxItem, linked
 			out = append(out, g)
 		}
 	}
-	b.mu.Unlock()
+	b.Release()
 	for _, w := range needsUserOut {
 		if w.sig.Inbox == nil {
 			continue
@@ -161,9 +162,9 @@ func (s *Service) superviseInbox(ctx context.Context, items []*InboxItem, linked
 		s.emitNeedsUserInboxInfo(ctx, w.task, *w.sig.Inbox, "inbox:"+w.sig.Key)
 	}
 	for _, g := range out {
-		b.mu.Lock()
-		it := b.items[g.Inbox.Item]
-		b.mu.Unlock()
+		b.Hold()
+		it := b.Held().Items()[g.Inbox.Item]
+		b.Release()
 		allowed, err := s.inboxVisibilityModelAllowed(ctx, it)
 		if err != nil || !allowed {
 			continue
@@ -188,9 +189,9 @@ func (s *Service) inboxToAgent(ctx context.Context, g superviseSignal) {
 		return
 	}
 	b := &s.inbox
-	b.mu.Lock()
-	it := b.items[g.Inbox.Item]
-	b.mu.Unlock()
+	b.Hold()
+	it := b.Held().Items()[g.Inbox.Item]
+	b.Release()
 	allowed, err := s.inboxVisibilityModelAllowed(ctx, it)
 	if err != nil || !allowed || !taskapp.InboxLinkAllowsAutomation(ctx, s.store(), g.Todo, g.Inbox.Item, "") {
 		return
@@ -199,13 +200,13 @@ func (s *Service) inboxToAgent(ctx context.Context, g superviseSignal) {
 	g.Inbox = &in
 	t, ok := s.todoNow(g.Todo)
 	if foreign, unread := s.inboxForeignPRChecked(ctx, t, in.Item, s.inboxItemLinksNow(in.Item, in.URL, in.PRs...)); unread != nil {
-		b.mu.Lock() // its PR roles unread: neither sent nor told, and uncounted again, so the next pass takes it
-		if it := b.items[in.Item]; it != nil && it.Agent != nil {
+		b.Hold() // its PR roles unread: neither sent nor told, and uncounted again, so the next pass takes it
+		if it := b.Held().Items()[in.Item]; it != nil && it.Agent != nil {
 			if count, last := it.Agent.Signaled(); g.Key == it.ID+"@"+last {
 				it.Agent.SignalUpTo(max(count-in.Count, 0), "")
 			}
 		}
-		b.mu.Unlock()
+		b.Release()
 		return
 	} else if ok && taskOpen(t) {
 		if foreign {
@@ -284,14 +285,14 @@ func acceptedPRFeedback(t Todo, url string) bool {
 // acceptedFeedbackHolds rechecks the PR's latest connector state when a queued supervisor notice is sent.
 func (s *Service) acceptedFeedbackHolds(t Todo, in *prompts.SuperviseInbox) bool {
 	b := &s.inbox
-	b.mu.Lock()
-	it := b.items[in.Item]
+	b.Hold()
+	it := b.Held().Items()[in.Item]
 	if it == nil || it.VisibilityExcluded || !it.Open() || it.Agent == nil || it.Agent.TodoID != t.ID {
-		b.mu.Unlock()
+		b.Release()
 		return false
 	}
 	url := inboxOpenPR(it)
-	b.mu.Unlock()
+	b.Release()
 	if url != triageNormalizePRURL(in.URL) || !acceptedPRFeedback(t, url) {
 		return false
 	}
@@ -310,7 +311,7 @@ func (s *Service) followContinuations(ctx context.Context, items []*InboxItem) {
 		prov                       assistantwire.ExternalProvider
 	}
 	b := &s.inbox
-	b.mu.Lock()
+	b.Hold()
 	linkedTo := map[*InboxItem]contMeta{}
 	for _, it := range items {
 		if !it.VisibilityExcluded && it.Agent != nil && it.Agent.TodoID != "" && inboxTaskLinkEligible(it) {
@@ -318,7 +319,7 @@ func (s *Service) followContinuations(ctx context.Context, items []*InboxItem) {
 			linkedTo[it] = contMeta{todoID: it.Agent.TodoID, src: src, title: title, rawURL: rawURL, prov: prov}
 		}
 	}
-	b.mu.Unlock()
+	b.Release()
 	moves := map[*InboxItem]string{}
 	now := map[string]string{}
 	ts := time.Now().UTC()
@@ -348,19 +349,19 @@ func (s *Service) followContinuations(ctx context.Context, items []*InboxItem) {
 	if len(moves) == 0 {
 		return
 	}
-	var writes []*inboxWrite
-	b.mu.Lock()
+	var writes []*ledger.Write
+	b.Hold()
 	for it, to := range moves {
-		if b.items[it.ID] != it || it.VisibilityExcluded || it.Agent == nil || it.Agent.TodoID != linkedTo[it].todoID || !inboxTaskLinkEligible(it) {
+		if b.Held().Items()[it.ID] != it || it.VisibilityExcluded || it.Agent == nil || it.Agent.TodoID != linkedTo[it].todoID || !inboxTaskLinkEligible(it) {
 			continue // moved or relinked meanwhile
 		}
-		w := beginWrite(it)
+		w := ledger.BeginWrite(it)
 		it.Agent.TodoID = to
-		b.settle(w)
+		b.Settle(w)
 		writes = append(writes, w)
 		s.logf("inbox: %s: its task %s was closed and %s carries it on: linked there", it.ID, linkedTo[it].todoID, to)
 	}
-	b.mu.Unlock()
+	b.Release()
 	s.saveWrites(ctx, writes, "its link to the task that carries on its closed one")
 }
 
@@ -429,33 +430,12 @@ func inboxSignalOf(it *InboxItem, linked bool) (superviseSignal, bool) {
 		last != "" && last == it.Last {
 		return superviseSignal{}, false
 	}
-	n, seq := receivedSince(it, counted, linked)
+	n, seq := it.ReceivedSince(counted, linked)
 	a.SignalUpTo(seq, it.Last)
 	prs, _ := inboxItemPRs(it)
 	return superviseSignal{Todo: a.TodoID, Kind: sigInbox, Key: it.ID + "@" + it.Last, Inbox: &prompts.SuperviseInbox{
 		Item: it.ID, Title: clip(oneLine(it.Title), 80), Sender: clip(oneLine(it.Sender), 40), Preview: clip(oneLine(it.Preview), 140),
 		Count: n, URL: inboxThreadURL(it), PRs: prs}}, true
-}
-
-// receivedSince counts the messages received since the item's count was last signaled, and returns the current count
-// as the next watermark. since 0 (nothing counted yet in this run of the manager): an item linked just now counts every
-// message its item count holds, any other only the newest received entry, the one surely new. A mail item's count is
-// its unread count, which can fall below the watermark when mail is read elsewhere; its next batch then counts as one
-// and still signals.
-func receivedSince(it *InboxItem, since int, linked bool) (n, seq int) {
-	seq = it.Count
-	if since > 0 {
-		return max(it.Count-since, 1), seq
-	}
-	if linked {
-		return max(it.Count, 1), seq
-	}
-	for i := len(it.Chain) - 1; i >= 0; i-- {
-		if it.Chain[i].Kind == ChainReceived {
-			return max(it.Chain[i].Count, 1), seq
-		}
-	}
-	return 1, seq
 }
 
 // joinInbox is inbox signal g in the place of cur, which still waits to be told: the newest item, with the messages of

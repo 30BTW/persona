@@ -89,9 +89,9 @@ func TestInboxReplyPolicyDraftPolicyExitAfterDeviceChangeIsStaleLegacySchema(t *
 					return
 				}
 				h.setConfig(func(c *assistantwire.InboxConfig) { tc.change(c.ReplyPolicy) })
-				h.Service.inbox.mu.Lock()
+				h.Service.inbox.Hold()
 				it.Title = "Synthetic newer state from another device"
-				h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Release()
 			}, "Synthetic draft that must not become a stale transient result")
 
 			code, out := inboxCall(t, h.routes(), "POST", "/api/v1/inbox/"+it.ID+"/draft", `{}`)
@@ -137,8 +137,8 @@ func TestInboxReplyPolicyDraftRejectsStateChangeAfterPersistenceLegacySchema(t *
 			afterCalls := 0
 			st := replyPolicyDraftAfterWrite(h.st, func() {
 				afterCalls++
-				h.Service.inbox.mu.Lock()
-				defer h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Hold()
+				defer h.Service.inbox.Release()
 				mirror := mirroredLegacyReply(it)
 				tc.mutate(it)
 				if mirror == nil || mirroredLegacyReply(it) != mirror {
@@ -164,14 +164,14 @@ func TestInboxReplyPolicyOnDemandDraftClassifiesReplyableFYILegacySchema(t *test
 	h, _, it := handledHub(t)
 	cfg := legacyReplyPolicyTestConfig()
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = cfg })
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Tier = TierFYI
 	it.Agent = nil
 	it.Handling = nil
 	it.Context = "Synthetic replyable FYI request: arrange the Thursday project sync"
 	it.ReplyCategory, it.ReplyMode, it.ReplyClassifiedOf, it.ReplyPolicyRev = "", "", "", ""
 	it.ReplyReviewed = false
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	const wantDraft = "Synthetic on-demand reply for an FYI item"
 	calls := replyPolicyDraftSequenceModel(t, h, nil, `{"category":"ordinary_coordination"}`, wantDraft)
 
@@ -224,9 +224,9 @@ func TestInboxReplyPolicyDraftPolicyExitAfterDeviceChangeIsStale(t *testing.T) {
 					return
 				}
 				h.setConfig(func(c *assistantwire.InboxConfig) { tc.change(c.ReplyPolicy) })
-				h.Service.inbox.mu.Lock()
+				h.Service.inbox.Hold()
 				it.Title = "Synthetic newer state from another device"
-				h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Release()
 			}, `{"category":"ordinary_coordination"}`, "Synthetic draft that must not become a stale transient result")
 
 			code, out := inboxCall(t, h.routes(), "POST", "/api/v1/inbox/"+it.ID+"/draft", `{}`)
@@ -260,8 +260,8 @@ func TestInboxReplyPolicyDraftRejectsStateChangeAfterPersistence(t *testing.T) {
 			afterCalls := 0
 			st := replyPolicyDraftAfterWrite(h.st, func() {
 				afterCalls++
-				h.Service.inbox.mu.Lock()
-				defer h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Hold()
+				defer h.Service.inbox.Release()
 				mirror := mirroredLegacyReply(it)
 				tc.mutate(it)
 				if mirror == nil || mirroredLegacyReply(it) != mirror {
@@ -287,7 +287,7 @@ func TestInboxReplyPolicyOnDemandDraftClassifiesReplyableFYI(t *testing.T) {
 	h, _, it := handledHub(t)
 	cfg := replyPolicyTestConfig()
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = cfg })
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Tier = TierFYI
 	it.Agent = nil
 	it.Handling = nil
@@ -301,7 +301,7 @@ func TestInboxReplyPolicyOnDemandDraftClassifiesReplyableFYI(t *testing.T) {
 	{
 		replyPolicyTestSetReviewed(it, false)
 	}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	const wantDraft = "Synthetic on-demand reply for an FYI item"
 	calls := replyPolicyDraftSequenceModel(t, h, nil, `{"category":"ordinary_coordination"}`, wantDraft, `{"category":"ordinary_coordination"}`)
 

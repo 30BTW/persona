@@ -35,11 +35,11 @@ const inboxTodoTitleMax = 200 // characters of a to-do's title taken from a row
 // fileTodo files an item as turned into todoID and records it on the chain. Under b.mu.
 func (b *inboxBook) fileTodo(it *InboxItem, at time.Time, todoID string) {
 	it.Done(at, doneByTodo)
-	e := InboxChainEntry{Kind: ChainDone, At: at.UTC(), Text: i18n.T(b.userLang(), "assistant-inbox_chain.done_todo"), By: doneByTodo}
+	e := InboxChainEntry{Kind: ChainDone, At: at.UTC(), Text: i18n.T(b.UserLang(), "assistant-inbox_chain.done_todo"), By: doneByTodo}
 	if todoID != "" {
 		e.Link = &InboxChainLink{Type: LinkTodo, ID: todoID}
 	}
-	b.chainAdd(it, e)
+	b.ChainAdd(it, e)
 }
 
 type inboxTodoTarget struct {
@@ -98,8 +98,8 @@ func (s *Service) addInboxTodos(ctx context.Context, targets []inboxTodoTarget, 
 			continue
 		}
 		seen[t.ID] = true
-		b.mu.Lock()
-		it, ok := b.items[t.ID]
+		b.Hold()
+		it, ok := b.Held().Items()[t.ID]
 		var title, notes string
 		var promise *connectorwire.OwnerPromise
 		var message string
@@ -109,7 +109,7 @@ func (s *Service) addInboxTodos(ctx context.Context, targets []inboxTodoTarget, 
 				promise, message = it.Connector.OwnerPromise, it.Last
 			}
 		}
-		b.mu.Unlock()
+		b.Release()
 		if title == "" {
 			bulk = append(bulk, inboxBulkTarget{ID: t.ID, Version: t.Version}) // reported as missing / unchanged by the filing
 			continue
@@ -263,7 +263,7 @@ func (s *Service) confirmTodo(ctx context.Context, it *InboxItem, text, due stri
 	}
 	b := &s.inbox
 	var notes string
-	b.mu.Lock()
+	b.Hold()
 	if sourceNote != nil {
 		notes = *sourceNote
 	} else {
@@ -274,7 +274,7 @@ func (s *Service) confirmTodo(ctx context.Context, it *InboxItem, text, due stri
 	if it.Connector != nil {
 		promise = it.Connector.OwnerPromise
 	}
-	b.mu.Unlock()
+	b.Release()
 	td, newTodo, err := s.createTodoForInbox(ctx, it.ID, title, notes, inboxreconcile.PlanOfDue(due), fields, promise, message)
 	if err != nil {
 		return InboxItem{}, err

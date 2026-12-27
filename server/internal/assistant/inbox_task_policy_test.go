@@ -60,9 +60,9 @@ func TestInboxTaskHandledBroadcastDoesNotFollowContinuation(t *testing.T) {
 	continuesTask(s, next.ID, previous.ID)
 	it := heldItem(s, previous.ID)
 	now := time.Now()
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	it.Kind, it.Connector, it.DoneAt = KindBot, taskNotification("cli_example"), &now
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 
 	s.linkInboxTaskURLs(context.Background())
 	if got := linkOf(s, it); got != previous.ID {
@@ -110,7 +110,7 @@ func TestInboxTaskBulkCorrectionRollsBackFailedSave(t *testing.T) {
 	}
 	it := actionItem("example:notification", time.Now())
 	it.Kind, it.Connector, it.Agent = KindBot, taskNotification("cli_example"), &InboxAgent{State: AgentSkipped, TodoID: "original"}
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	before := stateOf(h, it)
 	st.failAll = true
 	_, code, err := h.Service.recheckInboxTask(context.Background(), it.ID)

@@ -41,12 +41,12 @@ func TestInboxConfirmedAgentIsSupervisedByMainAndKeepsRecap(t *testing.T) {
 	if todo.Origin != "s1" || todo.Supervision == nil || todo.Supervision.Supervisor != "conv1" {
 		t.Fatalf("confirmed Inbox Agent ownership = origin %q, supervision %+v; want supervisor conv1", todo.Origin, todo.Supervision)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	if it.Handling == nil || it.Handling.State != HandlingAgent {
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		t.Fatalf("confirmed Agent handling = %+v, want HandlingAgent", it.Handling)
 	}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	toldConv(t, h, "Inspect the request and report the result")
 
 	h.f.setSessions("server",

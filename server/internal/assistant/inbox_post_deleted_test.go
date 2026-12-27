@@ -42,10 +42,10 @@ func TestInboxPostDoesNotRepublishDeletedConversation(t *testing.T) {
 					t.Errorf("deleted source accepted another post: %v", err)
 				}
 			}
-			h.s.inbox.mu.Lock()
-			saved := h.s.inbox.items[posted.id]
+			h.s.inbox.Hold()
+			saved := h.s.inbox.look().Items()[posted.id]
 			unchanged := saved != nil && saved.Title == "Saved result" && saved.Summary == "already saved record"
-			h.s.inbox.mu.Unlock()
+			h.s.inbox.Release()
 			if !unchanged {
 				t.Fatal("deleted transcript replaced an already saved Inbox result")
 			}

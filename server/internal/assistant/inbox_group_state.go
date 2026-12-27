@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext/history"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
@@ -40,13 +41,13 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 	loc := s.location(ctx)
 	now := time.Now()
 	b := &s.inbox
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	defer b.settleRound()
+	b.Hold()
+	defer b.Release()
+	defer b.SettleRound()
 	var changed []*InboxItem
 	fresh := map[*InboxItem]bool{}
 	for _, t := range states {
-		it := b.items[t.ID]
+		it := b.Held().Items()[t.ID]
 		if it == nil || !it.Open() || it.Group == nil || it.Group.Connector != src.ID ||
 			!sameConversation(it.Group.Thread, t.Thread) || !it.HoldsLast(t.Last) {
 			continue
@@ -56,7 +57,7 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 			continue
 		}
 		hasConversation := it.Agent != nil && it.Agent.SessionID != ""
-		reuseSlot := inboxConversationRunning(it)
+		reuseSlot := it.ConversationRunning()
 		own := ownSend(it, t.Last)
 		if replied && own {
 			continue // A confirmed reply Persona sent keeps the event waiting for the other side.
@@ -67,7 +68,7 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 				continue
 			}
 			b.noteOwnerChatActive(it, t.At, now)
-			b.roundWrite(it)
+			b.RoundWrite(it)
 			b.noteSelfReplied(it, now)
 			entry := &it.Chain[len(it.Chain)-1]
 			entry.Via, entry.Link.Type, entry.Link.Position = it.Source, LinkSource, t.Last
@@ -94,9 +95,9 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 					it.Follow = follow
 				}
 				if action.KeepAgent() {
-					b.setHandling(it, HandlingAgent, "", now)
+					it.SetHandling(HandlingAgent, "", now)
 				} else if action.SetWaiting() {
-					b.setHandling(it, HandlingWaiting, "", now)
+					it.SetHandling(HandlingWaiting, "", now)
 				}
 				if twinEnabled {
 					b.queueInboxWake(it, inboxNote{Name: prompts.NoteSelfReplied, Text: inboxreconcile.GroupStateReplyStamp(t.At, now, loc)}, reuseSlot, now)
@@ -104,13 +105,13 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 				}
 			} else if action.ClearSuggestion() {
 				it.Done(now, connector.DoneReplied)
-				b.closeHandling(it, "self_replied", now)
+				b.CloseHandling(it, "self_replied", now)
 			}
 		} else {
 			if it.Read {
 				continue
 			}
-			b.roundWrite(it)
+			b.RoundWrite(it)
 			it.Read = true
 			hasPendingWake := it.Agent != nil && (it.Agent.Wake || it.Agent.DeferredAt != nil || it.Agent.State == AgentQueued)
 			legacyRunning := it.Handling == nil && it.Agent != nil && it.Agent.State == AgentRunning
@@ -120,8 +121,8 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 				b.queueInboxWake(it, inboxNote{Name: prompts.NoteSelfRead}, reuseSlot, now)
 				fresh[it] = it.Agent.DeferredAt != nil
 			case inboxreconcile.GroupReadFile():
-				b.file(it, now, connector.DoneRead)
-				b.closeHandling(it, "read", now)
+				b.File(it, now, connector.DoneRead)
+				b.CloseHandling(it, "read", now)
 			}
 		}
 		if !containsItem(changed, it) {
@@ -178,7 +179,7 @@ func inboxItemWaitingOnOwner(it *InboxItem) bool {
 
 func (b *inboxBook) countOpenItemsMatchingPeersLocked(srcConn, srcAcct string, peers []approvaldurable.TargetKey) int {
 	n := 0
-	for _, it := range b.items {
+	for _, it := range b.Held().Items() {
 		if it != nil && it.Open() {
 			if tk := inboxItemTargetKey(it).ChatOnly(); tk.Valid() && approvaldurable.MatchTargetKeyAgainstPeers(tk, srcConn, srcAcct, peers) {
 				n++
@@ -206,7 +207,7 @@ func (b *inboxBook) applySendFactSettlementLocked(it *InboxItem, dec supervisepu
 			}
 			it.Follow = follow
 		}
-		b.setHandling(it, HandlingWaiting, "", now)
+		it.SetHandling(HandlingWaiting, "", now)
 	}
 }
 
@@ -247,10 +248,10 @@ func (s *Service) handleSettledSendFact(ev approvaldurable.SendFactEvent) {
 	now, loc := time.Now().UTC(), s.location(ctx)
 	noteLine := inboxreconcile.FormatInboxSendFactNote(ev.At(), ev.Identity(), ev.OriginKind(), loc)
 	b := &s.inbox
-	var writes []*inboxWrite
-	b.mu.Lock()
+	var writes []*ledger.Write
+	b.Hold()
 	var matched []*InboxItem
-	for _, it := range b.items {
+	for _, it := range b.Held().Items() {
 		if it != nil && it.Open() {
 			if tk := inboxItemTargetKey(it).ChatOnly(); tk.Valid() && approvaldurable.MatchTargetKeyAgainstPeers(tk, ev.Connector(), ev.AccountScope(), peers) {
 				matched = append(matched, it)
@@ -268,20 +269,20 @@ func (s *Service) handleSettledSendFact(ev approvaldurable.SendFactEvent) {
 		userEdited := g.ReplyInstruction != "" || it.ReplyInstruction != nil || (a != nil && a.Text != "" && a.Text != g.Text)
 		dec := inboxreconcile.EvaluateSendFactSettlement(fv, it.ID, it.Open(), inboxItemTargetKey(it).Kind(), true, g.Kind, g.Version, replaceableReplyDraft(it, g), userEdited, g.DraftSeq, g.DraftSeqKnown, g.At, it.Handling != nil && it.Handling.State == HandlingAgent, inboxItemWaitingOnOwner(it), it.UpdatedAt, it.ArrivedAt, it.Last, uniqueDM, inboxItemMessageIDs(it))
 		if dec.ClearDraft() {
-			w := beginWrite(it)
+			w := ledger.BeginWrite(it)
 			b.applySendFactSettlementLocked(it, dec, now)
-			b.settle(w)
+			b.Settle(w)
 			writes = append(writes, w)
 		} else if dec.Annotate() && it.Suggestion != nil {
 			if updated, changed := inboxreconcile.PrependSendFactNote(it.Suggestion.Note, noteLine, 600); changed {
-				w := beginWrite(it)
+				w := ledger.BeginWrite(it)
 				it.Suggestion.Note = updated
-				b.settle(w)
+				b.Settle(w)
 				writes = append(writes, w)
 			}
 		}
 	}
-	b.mu.Unlock()
+	b.Release()
 	if len(writes) > 0 {
 		s.saveWrites(ctx, writes, "send fact settlement")
 	}

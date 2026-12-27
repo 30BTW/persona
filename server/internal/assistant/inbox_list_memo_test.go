@@ -13,13 +13,14 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 )
 
 // memoItems are items of every shape the list writes, with the characters encoding/json escapes or replaces.
 func memoItems(now time.Time) []*InboxItem {
-	done, old := now.Add(-time.Hour), now.Add(-inboxKeepDone-time.Hour)
+	done, old := now.Add(-time.Hour), now.Add(-ledger.KeepDone-time.Hour)
 	drafted := now.Add(-2 * time.Minute)
 	return []*InboxItem{
 		{ID: "lark-1", Source: "lark", Kind: KindDM, Title: "<b>Tom</b> & Jerry", Preview: "line\u2028next\u2029end", Last: "m1",
@@ -45,12 +46,12 @@ func memoInbox(t *testing.T, items []*InboxItem) *inboxHub {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	for i, it := range items {
 		it.UpdatedAt = now.Add(-time.Duration(i) * time.Minute)
-		h.Service.inbox.items[it.ID] = it
+		h.Service.inbox.look().Items()[it.ID] = it
 	}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	return h
 }
 
@@ -114,9 +115,9 @@ func TestInboxListEncodesOnlyChangedItems(t *testing.T) {
 	h := memoInbox(t, memoItems(time.Now()))
 	b := &h.Service.inbox
 	encoded := func() int {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		return b.listMemo.TakeEncoded()
+		b.Hold()
+		defer b.Release()
+		return b.Held().Memo().TakeEncoded()
 	}
 	get := func(want int) []byte {
 		t.Helper()
@@ -130,29 +131,29 @@ func TestInboxListEncodesOnlyChangedItems(t *testing.T) {
 	get(4)
 	get(0)
 
-	b.mu.Lock()
-	it := b.items["lark-1"]
+	b.Hold()
+	it := b.look().Items()["lark-1"]
 	it.Summary = "changed"
-	b.mu.Unlock()
+	b.Release()
 	h.Service.saveInbox(context.Background(), []*InboxItem{it})
 	if body := get(1); !bytes.Contains(body, []byte(`"summary":"changed"`)) {
 		t.Fatalf("the saved change is not listed: %s", body)
 	}
 
 	// A change the rollback bookkeeping stamps is listed before its save is written, as without the memo.
-	b.mu.Lock()
+	b.Hold()
 	it.Summary = "stamped"
-	b.touched(it.ID)
-	b.mu.Unlock()
+	b.Touched(it.ID)
+	b.Release()
 	if body := get(1); !bytes.Contains(body, []byte(`"summary":"stamped"`)) {
 		t.Fatalf("the stamped change is not listed: %s", body)
 	}
 
-	b.mu.Lock()
-	b.items["gh-1"] = &InboxItem{ID: "gh-1", Source: "github", Kind: "pr", Title: "Replaced", Last: "n2", UpdatedAt: time.Now(),
+	b.Hold()
+	b.look().Items()["gh-1"] = &InboxItem{ID: "gh-1", Source: "github", Kind: "pr", Title: "Replaced", Last: "n2", UpdatedAt: time.Now(),
 		Connector: &InboxConnector{Thread: "t"}}
-	b.drop("mail-1")
-	b.mu.Unlock()
+	b.Drop("mail-1")
+	b.Release()
 	body := get(1)
 	if !bytes.Contains(body, []byte(`"title":"Replaced"`)) || bytes.Contains(body, []byte(`"id":"mail-1"`)) {
 		t.Fatalf("a replaced or dropped item is listed from old bytes: %s", body)
@@ -210,9 +211,9 @@ func TestInboxChangesAreListedBeforeTheirSave(t *testing.T) {
 			h.Service.inbox.handing.Lock()
 			defer h.Service.inbox.handing.Unlock()
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			it.Agent = &InboxAgent{State: AgentQueued, Task: "look"}
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			h.Service.saveInbox(context.Background(), []*InboxItem{it})
 			listed()
 			var during InboxItem
@@ -263,11 +264,11 @@ func TestInboxListOrderIsStable(t *testing.T) {
 		items = append(items, &InboxItem{ID: fmt.Sprintf("mail-%02d", (i*17)%40), Source: "mail", Kind: KindMail, Title: "t", Last: "u"})
 	}
 	h := memoInbox(t, items)
-	h.Service.inbox.mu.Lock()
-	for _, it := range h.Service.inbox.items {
+	h.Service.inbox.Hold()
+	for _, it := range h.Service.inbox.look().Items() {
 		it.UpdatedAt = now // all of the same moment
 	}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	first, want := getInbox(t, h, "?sources=all")
 	if !bytes.Equal(first, want) {
 		t.Fatal("the memo's bytes differ from apierr.WriteJSON's")

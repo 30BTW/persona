@@ -44,7 +44,7 @@ func TestInboxGroupFallbackTierMentionAssignmentRaisesFYI(t *testing.T) {
 		Assign: []connector.GroupAssign{{Message: "m1060", Event: "lark:F1:1051"}, {Message: "m1061", Event: "lark:F1:1051"}}}}
 	h, _ := groupHub(t, g, nil)
 	setGroupConversationKind(g, h, KindMention)
-	it := h.Service.inbox.items["lark:F1:1051"]
+	it := h.Service.inbox.look().Items()["lark:F1:1051"]
 	it.Tier, it.Reason = TierFYI, "Original reason"
 	title, summary := it.Title, it.Summary
 
@@ -65,8 +65,8 @@ func TestInboxGroupFallbackTierMentionAssignmentRaisesFYI(t *testing.T) {
 	if got := fallbackTierKindCount(it, ChainTriaged); got != 1 {
 		t.Fatalf("%d triaged entries, want exactly 1; chain %v", got, chainKinds(it))
 	}
-	if len(h.Service.inbox.items) != 2 || h.Service.inbox.items["lark:F1:1060"] != nil {
-		t.Fatalf("the ordinary assignment opened another event: %v", h.Service.inbox.items)
+	if len(h.Service.inbox.look().Items()) != 2 || h.Service.inbox.look().Items()["lark:F1:1060"] != nil {
+		t.Fatalf("the ordinary assignment opened another event: %v", h.Service.inbox.look().Items())
 	}
 }
 
@@ -89,7 +89,7 @@ func TestInboxGroupFallbackTierOrdinaryAppendNoRiseBranches(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			g := &groupLark{placed: map[string]bool{}, ruleTier: tc.rule}
 			h, _ := groupHub(t, g, nil)
-			it := h.Service.inbox.items["lark:F1:1051"]
+			it := h.Service.inbox.look().Items()["lark:F1:1051"]
 			it.Title, it.Summary = "Original title", "Original summary"
 			it.Tier, it.Reason, it.TriagedBy, it.Urgent = tc.existing, "Original reason", "model", tc.urgent
 			if tc.handled {
@@ -130,7 +130,7 @@ func TestInboxGroupFallbackTierUsesFallbackEventDefault(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			g := &groupLark{placed: map[string]bool{}}
 			h, _ := groupHub(t, g, nil)
-			it := h.Service.inbox.items["lark:F1:1051"]
+			it := h.Service.inbox.look().Items()["lark:F1:1051"]
 			it.Title, it.Summary = "Original title", "Original summary"
 			it.Tier, it.Reason, it.TriagedBy = TierFYI, "Original reason", "model"
 
@@ -214,8 +214,8 @@ func TestInboxGroupFallbackTierDMJoinChainIsMonotonic(t *testing.T) {
 			if got := fallbackTierKindCount(it, ChainTriaged); got != tc.wantTriagedCount {
 				t.Fatalf("%d triaged entries, want %d; chain %v", got, tc.wantTriagedCount, chainKinds(it))
 			}
-			if len(h.Service.inbox.items) != 2 || h.Service.inbox.items["lark:F1:1060"] != nil {
-				t.Fatalf("the rewrite opened another event: %v", h.Service.inbox.items)
+			if len(h.Service.inbox.look().Items()) != 2 || h.Service.inbox.look().Items()["lark:F1:1060"] != nil {
+				t.Fatalf("the rewrite opened another event: %v", h.Service.inbox.look().Items())
 			}
 		})
 	}
@@ -226,7 +226,7 @@ func TestInboxGroupFallbackTierDMJoinChainIsMonotonic(t *testing.T) {
 func TestInboxGroupFallbackTierModelCloseoutHasNoFloor(t *testing.T) {
 	g := &groupLark{placed: map[string]bool{}, ruleTier: TierAction}
 	h, _ := groupHub(t, g, nil)
-	it := h.Service.inbox.items["lark:F1:900"]
+	it := h.Service.inbox.look().Items()["lark:F1:900"]
 	it.Count, it.Read = 1, true
 	it.Title, it.Summary = "Original closeout title", "Original closeout summary"
 	it.Tier, it.Reason, it.TriagedBy, it.Urgent = TierFYI, "Original closeout reason", "model", false
@@ -258,12 +258,12 @@ func TestInboxGroupFallbackTierMutedDMJoinKeepsA8Floor(t *testing.T) {
 	g := &groupLark{batch: groupBatch(), placed: map[string]bool{}, ruleTier: TierAction}
 	h, _ := groupHub(t, g, nil)
 	setGroupConversationKind(g, h, KindDM)
-	it := h.Service.inbox.items["lark:F1:900"]
+	it := h.Service.inbox.look().Items()["lark:F1:900"]
 	it.Count, it.Read = 1, true
 	it.Title, it.Summary = "Original muted title", "Original muted summary"
 	it.Tier, it.Reason, it.TriagedBy = TierFYI, "Original muted reason", "model"
 	doneAt := *it.DoneAt
-	h.Service.inbox.mutes = []InboxMute{{ID: "m1", Source: "lark", Tag: connector.TagChat, Value: "F1", Name: "Example conversation"}}
+	h.Service.inbox.look().SetMutes([]InboxMute{{ID: "m1", Source: "lark", Tag: connector.TagChat, Value: "F1", Name: "Example conversation"}})
 
 	fallbackTierPutEvent(t, h, g, it, plannedEvent{
 		messages: []string{"m1060", "m1061"}, dmJoined: true, ruleFloor: TierAction,
@@ -311,7 +311,7 @@ func TestInboxGroupFallbackTierDoneHandledReopenKeepsTriage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			g := &groupLark{placed: map[string]bool{}, ruleTier: TierAction}
 			h, _ := groupHub(t, g, nil)
-			it := h.Service.inbox.items["lark:F1:900"]
+			it := h.Service.inbox.look().Items()["lark:F1:900"]
 			it.Count, it.Read = 1, true
 			it.Title, it.Summary = "Original title", "Original summary"
 			it.Tier, it.Reason, it.TriagedBy, it.Urgent = TierFYI, "Original reason", "model", false
@@ -370,7 +370,7 @@ func TestInboxGroupFallbackTierMixedDMAndOrdinaryFloors(t *testing.T) {
 func TestInboxGroupFallbackTierRiseAfterEarlierActionTriageAddsEntry(t *testing.T) {
 	g := &groupLark{placed: map[string]bool{}, ruleTier: TierAction}
 	h, _ := groupHub(t, g, nil)
-	it := h.Service.inbox.items["lark:F1:1051"]
+	it := h.Service.inbox.look().Items()["lark:F1:1051"]
 	it.Tier, it.Reason = TierAction, "Original action reason"
 	it.Chain = []InboxChainEntry{{ID: "c1", Kind: ChainReceived, Text: "Received"}}
 	it.ChainSeq = 1
@@ -395,7 +395,7 @@ func TestInboxGroupFallbackTierRiseAfterEarlierActionTriageAddsEntry(t *testing.
 func TestInboxGroupFallbackTierRepeatedRiseIsIdempotent(t *testing.T) {
 	g := &groupLark{placed: map[string]bool{}, ruleTier: TierAction}
 	h, _ := groupHub(t, g, nil)
-	it := h.Service.inbox.items["lark:F1:1051"]
+	it := h.Service.inbox.look().Items()["lark:F1:1051"]
 	it.Tier, it.Reason, it.TriagedBy = TierFYI, "Original reason", "model"
 	thing := fallbackTierAppend(t, g, it, "m1060", "m1061")
 	planned := plannedEvent{existing: it.ID, messages: []string{"m1060", "m1061"}}
@@ -420,12 +420,12 @@ func TestInboxGroupFallbackTierRepeatedRiseIsIdempotent(t *testing.T) {
 func TestInboxGroupFallbackTierOrdinaryMutedDoneRise(t *testing.T) {
 	g := &groupLark{placed: map[string]bool{}, ruleTier: TierAction}
 	h, _ := groupHub(t, g, nil)
-	it := h.Service.inbox.items["lark:F1:900"]
+	it := h.Service.inbox.look().Items()["lark:F1:900"]
 	it.Count, it.Read = 1, true
 	it.Title, it.Summary = "Original title", "Original summary"
 	it.Tier, it.Reason, it.TriagedBy = TierFYI, "Original reason", "model"
 	doneAt := *it.DoneAt
-	h.Service.inbox.mutes = []InboxMute{{ID: "m1", Source: "lark", Tag: connector.TagChat, Value: "F1", Name: "Example conversation"}}
+	h.Service.inbox.look().SetMutes([]InboxMute{{ID: "m1", Source: "lark", Tag: connector.TagChat, Value: "F1", Name: "Example conversation"}})
 	fallbackTierPutEvent(t, h, g, it, plannedEvent{messages: []string{"m1060", "m1061"}}, false, nil)
 	if it.DoneAt == nil || !it.DoneAt.Equal(doneAt) || it.DoneBy != "user" || !it.Read ||
 		it.Title != "Original title" || it.Summary != "Original summary" || it.Tier != TierAction ||
@@ -445,7 +445,7 @@ func TestInboxGroupFallbackTierOrdinaryMutedDoneRise(t *testing.T) {
 func TestInboxGroupFallbackTierModelReopenKeepsTriageDedup(t *testing.T) {
 	g := &groupLark{placed: map[string]bool{}, ruleTier: TierFYI}
 	h, _ := groupHub(t, g, nil)
-	it := h.Service.inbox.items["lark:F1:900"]
+	it := h.Service.inbox.look().Items()["lark:F1:900"]
 	it.Count, it.Read = 1, true
 	it.Tier, it.Reason = TierAction, "Earlier model action"
 	it.Chain = []InboxChainEntry{{ID: "c1", Kind: ChainReceived, Text: "Received"}}
@@ -476,7 +476,7 @@ func TestInboxGroupFallbackTierModelReopenKeepsTriageDedup(t *testing.T) {
 func TestInboxGroupFallbackTierDoneHandledReopenKeepsEmptyTriager(t *testing.T) {
 	g := &groupLark{placed: map[string]bool{}, ruleTier: TierAction}
 	h, _ := groupHub(t, g, nil)
-	it := h.Service.inbox.items["lark:F1:900"]
+	it := h.Service.inbox.look().Items()["lark:F1:900"]
 	it.Count, it.Read = 1, true
 	it.Tier, it.Reason, it.TriagedBy = TierFYI, "Original reason", ""
 	it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingWaiting}

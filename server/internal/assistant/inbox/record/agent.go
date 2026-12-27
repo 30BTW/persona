@@ -103,6 +103,11 @@ type InboxAgent struct {
 	turnDraftSeqFor   string
 }
 
+// QueueClosed queues the note that tells the conversation its event is over; why says how.
+func (a *InboxAgent) QueueClosed(why string) {
+	a.QueueNote(InboxNote{Name: prompts.NoteClosed, Text: why})
+}
+
 // QueueNote adds a note to Pending, keeping 20 places for ordinary notes plus one for a recent retry instruction.
 func (a *InboxAgent) QueueNote(n InboxNote) {
 	a.Pending = inboxreconcile.QueueNote(a.Pending, n, func(n InboxNote) bool { return n.Retry })

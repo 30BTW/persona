@@ -78,9 +78,9 @@ func TestInboxWakeSlotsListedCompatibilityPersistence(t *testing.T) {
 	item := inboxWakeSlotsListedCompatFixture(true, true, true)
 	deferredAt := *item.Agent.DeferredAt
 	wantNote := item.Agent.Pending[0]
-	service.inbox.mu.Lock()
-	service.inbox.items[item.ID] = item
-	service.inbox.mu.Unlock()
+	service.inbox.Hold()
+	service.inbox.look().Items()[item.ID] = item
+	service.inbox.Release()
 
 	listed := item.Listed()
 	if _, err := json.Marshal(listed); err != nil {
@@ -94,9 +94,9 @@ func TestInboxWakeSlotsListedCompatibilityPersistence(t *testing.T) {
 	if err := reloaded.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	reloaded.inbox.mu.Lock()
-	got := reloaded.inbox.items[item.ID]
-	reloaded.inbox.mu.Unlock()
+	reloaded.inbox.Hold()
+	got := reloaded.inbox.look().Items()[item.ID]
+	reloaded.inbox.Release()
 	if got == nil || got.Agent == nil {
 		t.Fatalf("reload lost the item or its Agent: %+v", got)
 	}

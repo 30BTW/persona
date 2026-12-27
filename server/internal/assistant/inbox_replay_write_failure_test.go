@@ -40,9 +40,9 @@ func replayWriteFailureSeed(t *testing.T, h *inboxHub, thread, last, kind, tier 
 		Last: last, Count: 1, Tier: tier, TriagedAt: last, Context: "A synthetic message for a focused test.",
 		UpdatedAt: time.Now().Add(-time.Minute), Connector: &InboxConnector{Thread: thread},
 	}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[it.ID] = it
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[it.ID] = it
+	h.Service.inbox.Release()
 	if failed := h.Service.saveInbox(context.Background(), []*InboxItem{it}); len(failed) != 0 {
 		t.Fatalf("could not seed synthetic inbox item: %v", failed)
 	}
@@ -98,11 +98,11 @@ func TestInboxReplayWriteFailureReturnsErrorAndStopsFollowup(t *testing.T) {
 	if err == nil {
 		t.Fatal("replay with failed item writes returned nil")
 	}
-	h.Service.inbox.mu.Lock()
-	handoff := h.Service.inbox.items[replayWriteFailureItemID(replayWriteFailureThing("chat:handoff", "old:handoff", "bot_handoff", connector.TierFYI))]
-	action := h.Service.inbox.items[replayWriteFailureItemID(replayWriteFailureThing("chat:action", "old:action", "mention", connector.TierAction))]
+	h.Service.inbox.Hold()
+	handoff := h.Service.inbox.look().Items()[replayWriteFailureItemID(replayWriteFailureThing("chat:handoff", "old:handoff", "bot_handoff", connector.TierFYI))]
+	action := h.Service.inbox.look().Items()[replayWriteFailureItemID(replayWriteFailureThing("chat:action", "old:action", "mention", connector.TierAction))]
 	goodRollback := handoff != nil && handoff.Last == "old:handoff" && action != nil && action.Last == "old:action" && action.Agent == nil
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if !goodRollback {
 		t.Fatal("failed replay did not restore the prior open rows")
 	}
@@ -134,11 +134,11 @@ func TestInboxReplayPartialWriteFailureKeepsSavedRowsAndReturnsError(t *testing.
 	if err == nil {
 		t.Fatal("partially failed replay returned nil")
 	}
-	h.Service.inbox.mu.Lock()
-	failedItem, failedInMemory := h.Service.inbox.items[failedID]
-	savedItem, savedInMemory := h.Service.inbox.items[savedID]
-	originalsKept := h.Service.inbox.items[failedOld.ID] == failedOld && failedOld.Last == "old:failed" &&
-		h.Service.inbox.items[savedOld.ID] == savedOld && savedOld.Last == "old:saved"
+	h.Service.inbox.Hold()
+	failedItem, failedInMemory := h.Service.inbox.look().Items()[failedID]
+	savedItem, savedInMemory := h.Service.inbox.look().Items()[savedID]
+	originalsKept := h.Service.inbox.look().Items()[failedOld.ID] == failedOld && failedOld.Last == "old:failed" &&
+		h.Service.inbox.look().Items()[savedOld.ID] == savedOld && savedOld.Last == "old:saved"
 	failedLastInMemory, savedLastInMemory := "", ""
 	if failedItem != nil {
 		failedLastInMemory = failedItem.Last
@@ -146,7 +146,7 @@ func TestInboxReplayPartialWriteFailureKeepsSavedRowsAndReturnsError(t *testing.
 	if savedItem != nil {
 		savedLastInMemory = savedItem.Last
 	}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	failedLast, failedStored := replayWriteFailureStoredLast(h.st, failedID)
 	savedLast, savedStored := replayWriteFailureStoredLast(h.st, savedID)
 	if failedInMemory || failedStored || !originalsKept || !savedInMemory || savedLastInMemory != "new:saved" ||
@@ -168,9 +168,9 @@ func TestInboxReplayWriteSuccessStillPersists(t *testing.T) {
 		t.Fatalf("successful replay returned error: %v", err)
 	}
 	id := replayWriteFailureItemID(thing)
-	h.Service.inbox.mu.Lock()
-	_, exists := h.Service.inbox.items[id]
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	_, exists := h.Service.inbox.look().Items()[id]
+	h.Service.inbox.Release()
 	if !exists || !h.st.saved(id) {
 		t.Fatalf("successful replay item was not retained: memory=%v store=%v", exists, h.st.saved(id))
 	}
@@ -190,9 +190,9 @@ func TestInboxNormalCollectionWriteFailureKeepsExistingReturnBehavior(t *testing
 	if err := h.Service.InboxCollected(ctx, round); err != nil {
 		t.Fatalf("ordinary collection changed its return behavior: %v", err)
 	}
-	h.Service.inbox.mu.Lock()
-	remaining := len(h.Service.inbox.items)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	remaining := len(h.Service.inbox.look().Items())
+	h.Service.inbox.Release()
 	if remaining != 0 {
 		t.Fatalf("failed ordinary collection row was not rolled back: %d items remain", remaining)
 	}

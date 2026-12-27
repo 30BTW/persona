@@ -122,14 +122,14 @@ func TestExternalWatchDirectPushMatchesDeterministicallyWithZeroModelCalls(t *te
 	}
 
 	// Watch-only mail source must not hijack ExternalRouteOf on unrelated items.
-	f.Service.inbox.mu.Lock()
-	for _, it := range f.Service.inbox.items {
+	f.Service.inbox.Hold()
+	for _, it := range f.Service.inbox.look().Items() {
 		if it.Mail != nil && it.Mail.MessageID == "<bob1@example.com>" && it.ExternalRouteOf != "" {
-			f.Service.inbox.mu.Unlock()
+			f.Service.inbox.Release()
 			t.Fatalf("watch-only rule hijacked ExternalRouteOf on unrelated mail item: %q", it.ExternalRouteOf)
 		}
 	}
-	f.Service.inbox.mu.Unlock()
+	f.Service.inbox.Release()
 
 	// Matching events across all four providers: 4 direct pushes, zero model calls, zero wakes.
 	if err := f.Service.InboxCollected(ctx, w.InboxRound{Mail: &w.InboxMailRead{Accounts: []w.InboxMailAccount{{
@@ -503,10 +503,10 @@ func TestInboxConnectorEventCarriesTheNewestMessageFullTextOnce(t *testing.T) {
 		h.Service.inbox.externalCapture = true
 		thing := connector.InboxThing{Thread: "oc_example", Kind: KindGroup, Title: "Ops chat", Preview: clipRunesTo(long, 200),
 			LastText: lastText, Mentioned: true, Last: "om_1", At: time.Now(), Tags: []connector.Tag{{Key: connector.TagChat, Value: "oc_example"}}}
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		h.Service.inbox.applyConnector("larkx", "LarkX", []connector.InboxThing{thing}, time.Now())
-		it := h.Service.inbox.items[connectorInboxItemID("larkx", thing.Thread, thing.Last)]
-		h.Service.inbox.mu.Unlock()
+		it := h.Service.inbox.look().Items()[connectorInboxItemID("larkx", thing.Thread, thing.Last)]
+		h.Service.inbox.Release()
 		if it == nil || len(it.CapturedMoves()) != 1 || it.CapturedMoves()[0].Body != lastText || it.CapturedMoves()[0].Summary != thing.Preview || !slices.Equal(it.CapturedMoves()[0].Mentions, []string{w.ExternalMentionMe}) {
 			t.Fatalf("item %+v; want one event with body %q, the preview as summary and the owner's mention", it, lastText)
 		}

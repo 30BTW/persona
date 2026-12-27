@@ -164,9 +164,9 @@ func TestInboxModelReadOnlyInvestigationAndSuggestion(t *testing.T) {
 	if res := inboxTool(t, h, "s1", "inbox_suggest", args); res.IsError {
 		t.Fatalf("inbox_suggest: %+v", res)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	suggestion := it.Suggestion
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if suggestion == nil || suggestion.Text != "Suggested reply" || len(lark.got) != 0 {
 		t.Fatalf("suggestion=%+v, outbound replies=%v", suggestion, lark.got)
 	}
@@ -389,9 +389,9 @@ func TestInboxDeliverNotesReattestsSessionSendOrigin(t *testing.T) {
 	h, _, it := handledHub(t)
 	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
 	setModel(t, h.Service, models.PurposeAgent, ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModeBypass})
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteNewMessages, Text: "A new message"}, true, time.Now())
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	h.Service.deliverNotes(t.Context(), it)
 	h.f.mu.Lock()
 	defer h.f.mu.Unlock()
@@ -528,7 +528,7 @@ func TestInboxOwnerConfirmedAgentRuns(t *testing.T) {
 func TestInboxOwnerConfirmedTodoRuns(t *testing.T) {
 	h := muteHub(t)
 	mergeItems(h)
-	it := h.Service.inbox.items["b"]
+	it := h.Service.inbox.look().Items()["b"]
 	it.Agent = &InboxAgent{State: AgentDrafted, MachineID: "server", SessionID: "s1"}
 	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
 	it.Suggestion = &InboxSuggestion{Version: 1, Kind: SuggestTodo, Text: "Send Ana the numbers", At: time.Now()}
@@ -551,9 +551,9 @@ func TestInboxOwnerConfirmedTodoRuns(t *testing.T) {
 func TestAgyInboxSessionPersonaMCPPolicyEnforcement(t *testing.T) {
 	h, lark, it := handledHub(t)
 	const agySid = "agy-22222222-2222-2222-2222-222222222222"
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Agent.SessionID = agySid
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	ext := &policyExtensions{read: map[string]bool{
 		"lark_messages": true,
 		"message_send":  false,

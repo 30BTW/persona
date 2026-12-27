@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxsend"
@@ -382,9 +383,9 @@ func (s *Service) classifyInboxReplyPolicies(ctx context.Context, input any) {
 		return
 	}
 	b := &s.inbox
-	b.mu.Lock()
+	b.Hold()
 	var todo []*InboxItem
-	for _, it := range b.items {
+	for _, it := range b.Held().Items() {
 		if it.VisibilityExcluded || !it.Open() || !replyPolicyItemApplies(cfg, it) {
 			continue
 		}
@@ -401,7 +402,7 @@ func (s *Service) classifyInboxReplyPolicies(ctx context.Context, input any) {
 			todo = append(todo, it)
 		}
 	}
-	b.mu.Unlock()
+	b.Release()
 	for _, it := range todo {
 		if err := s.classifyInboxReplyPolicyItem(ctx, cfg, it); err != nil {
 			s.logf("inbox: reply policy classification for %s: %v", it.ID, err)
@@ -413,9 +414,9 @@ func (s *Service) classifyInboxReplyPolicies(ctx context.Context, input any) {
 // queue pass, including an open FYI item that has no TwinFirst rule or previous handling session.
 func (s *Service) classifyInboxReplyPolicyForDraft(ctx context.Context, id string, cfg *assistantwire.InboxReplyPolicyConfig) error {
 	b := &s.inbox
-	b.mu.Lock()
-	it := b.items[id]
-	b.mu.Unlock()
+	b.Hold()
+	it := b.Held().Items()[id]
+	b.Release()
 	if it == nil {
 		return nil // draftReply returns the ordinary not-found error below.
 	}
@@ -430,16 +431,16 @@ func (s *Service) classifyInboxReplyPolicyItem(ctx context.Context, input any, i
 		return nil
 	}
 	b := &s.inbox
-	b.mu.Lock()
+	b.Hold()
 	if it.VisibilityExcluded || !it.Open() || !replyPolicyItemApplies(cfg, it) || replyPolicyClassificationCurrent(it, cfg) {
-		b.mu.Unlock()
+		b.Release()
 		return nil
 	}
 	version, text, truncated := record.ReplyPolicyContentVersion(it), it.Context, record.ReplyPolicyContextTruncated(it)
 	// A slower earlier model response must not overwrite a newer classification of the same content. The serial is
 	// process-local concurrency evidence; the durable category/content/revision snapshot remains the restart fence.
 	serial := it.BeginReplyClassification()
-	b.mu.Unlock()
+	b.Release()
 	allowed, visibilityErr := s.inboxVisibilityModelAllowed(ctx, it)
 	if visibilityErr == nil && !allowed {
 		return nil
@@ -455,19 +456,19 @@ func (s *Service) classifyInboxReplyPolicyItem(ctx context.Context, input any, i
 	if err != nil {
 		category = "unknown"
 	}
-	b.mu.Lock()
+	b.Hold()
 	if !it.Open() || record.ReplyPolicyContentVersion(it) != version || !it.IsNewestClassification(serial) {
-		b.mu.Unlock()
+		b.Release()
 		return nil
 	}
-	w := beginWrite(it)
+	w := ledger.BeginWrite(it)
 	it.ReplyCategory = category
 	it.ReplyMode = replyRoute(category, cfg)
 	it.ReplyClassifiedOf, it.ReplyPolicyRev = version, cfg.Revision
 	it.ReplyReviewed = err == nil && cfg.RequireIndependentReview
-	b.settle(w)
-	b.mu.Unlock()
-	if failed := s.saveWrites(ctx, []*inboxWrite{w}, "its reply policy classification"); failed[it.ID] {
+	b.Settle(w)
+	b.Release()
+	if failed := s.saveWrites(ctx, []*ledger.Write{w}, "its reply policy classification"); failed[it.ID] {
 		return errInboxNotPersisted
 	}
 	return nil
@@ -480,19 +481,19 @@ func (s *Service) vetoEditedReply(ctx context.Context, id string, in suggestionR
 		return nil
 	}
 	b := &s.inbox
-	b.mu.Lock()
-	it := b.items[id]
+	b.Hold()
+	it := b.Held().Items()[id]
 	var g *InboxSuggestion
 	if it != nil {
 		g = record.CurrentSuggestion(it)
 	}
 	if it == nil || g == nil || (g.Kind != SuggestReply && g.Kind != SuggestAgent) || g.Version != in.Version || !replyPolicyItemApplies(cfg, it) {
-		b.mu.Unlock()
+		b.Release()
 		return nil
 	}
 	text := strings.TrimSpace(*in.Text)
 	original, conversation := g.Text, it.Context
-	b.mu.Unlock()
+	b.Release()
 	if text == original {
 		return nil
 	}
@@ -880,9 +881,9 @@ func (s *Service) gateReplyPolicyQueue(ctx context.Context, policy replyPolicySp
 		data replyPolicyItemData
 	}
 	b := &s.inbox
-	b.mu.Lock()
+	b.Hold()
 	var todo []queueItem
-	for _, it := range b.items {
+	for _, it := range b.Held().Items() {
 		if len(only) > 0 && !slices.Contains(only, inboxMove{it.ID, it.Last}) {
 			continue
 		}
@@ -891,11 +892,11 @@ func (s *Service) gateReplyPolicyQueue(ctx context.Context, policy replyPolicySp
 		}
 		todo = append(todo, queueItem{it: it, data: snapshotItemForReplyPolicyLocked(it)})
 	}
-	b.mu.Unlock()
+	b.Release()
 	if len(todo) == 0 {
 		return
 	}
-	var writes []*inboxWrite
+	var writes []*ledger.Write
 	for _, entry := range todo {
 		allowed, visibilityErr := s.inboxVisibilityModelAllowed(ctx, entry.it)
 		if visibilityErr == nil && !allowed {
@@ -910,15 +911,15 @@ func (s *Service) gateReplyPolicyQueue(ctx context.Context, policy replyPolicySp
 		if ctx.Err() != nil {
 			return
 		}
-		b.mu.Lock()
-		it := b.items[entry.data.id]
+		b.Hold()
+		it := b.Held().Items()[entry.data.id]
 		if it != nil && !it.VisibilityExcluded && it.Open() && record.ReplyPolicyContentVersion(it) == entry.data.contentVersion {
-			w := beginWrite(it)
+			w := ledger.BeginWrite(it)
 			it.ReplyPolicy = snap
-			b.settle(w)
+			b.Settle(w)
 			writes = append(writes, w)
 		}
-		b.mu.Unlock()
+		b.Release()
 	}
 	s.saveWrites(ctx, writes, "its reply policy classification")
 }

@@ -14,8 +14,8 @@
      inbox_ownership.go   ItemSessionOwnership
      handoff.go           HandoffView.Destination / status gating
      cursor.go            HoldsLast, CanAliasLast
-     inbox_rollback.go    inboxWrite beginWrite / settle / holds / restore /
-     inbox_book.go        unpublishItem and generation-guarded rollback
+     ledger/rollback.go   Write BeginWrite / Settle / UndoWrites / Restore /
+     ledger/book.go       Unpublish and generation-guarded rollback
                           (consolidated in #41738)
      rows.go              PutRows rollback compensation boundary
      review_writes.go     PutReview compare-and-swap rollback snapshot
@@ -60,7 +60,7 @@ VARIABLES
   cursorKind, cursorCase, curLast, curAlias, curCursor, curLegacy,
   curThingLast, curAtTick, curUpdatedTick, curScoped, curMerged, curDone,
   curAdvanced, holdsLast, canAlias,
-  (* book: inbox_rollback.go / inbox_book.go *)
+  (* book: ledger/rollback.go / ledger/book.go *)
   bookPhase, bookMem, bookDB, bookGen, bookWriteGen, bookCreated,
   bookConcurrent, bookHeld, bookUndone,
   (* rows: rows.go PutRows rollback boundary *)
@@ -887,7 +887,7 @@ ApplyCursorAlias ==
   /\ FramesExceptCursor
 
 (* ---------------------------------------------------------------------------
-   Book actions (inbox_rollback.go inboxWrite / inbox_book.go rollback)
+   Book actions (ledger/rollback.go Write / inbox_book.go rollback)
    --------------------------------------------------------------------------- *)
 
 BookBegin ==

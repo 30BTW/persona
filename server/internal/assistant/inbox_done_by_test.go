@@ -19,7 +19,7 @@ func TestInboxDoneChainBy(t *testing.T) {
 		t.Run(by, func(t *testing.T) {
 			b := newInbox()
 			it := &InboxItem{ID: "item"}
-			b.file(it, at, by)
+			b.File(it, at, by)
 			if it.DoneBy != by || len(it.Chain) != 1 || it.Chain[0].Kind != ChainDone || it.Chain[0].By != by {
 				t.Fatalf("done_by=%q chain=%+v, want by %q", it.DoneBy, it.Chain, by)
 			}
@@ -76,15 +76,15 @@ func TestInboxDoneChainByOverHTTP(t *testing.T) {
 			h := newInboxHub(t)
 			it := &InboxItem{ID: "lark:f1:1", Source: "lark", Kind: KindDM, Last: "1", Title: "Alice",
 				StartedAt: time.Now().Add(-time.Minute), UpdatedAt: time.Now().Add(-time.Minute)}
-			h.Service.inbox.mu.Lock()
-			h.Service.inbox.items[it.ID] = it
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Hold()
+			h.Service.inbox.look().Items()[it.ID] = it
+			h.Service.inbox.Release()
 			if code, out := inboxCall(t, h.routes(), "POST", "/api/v1/inbox/"+it.ID+"/done", tc.body); code != 200 {
 				t.Fatalf("filing: %d %v", code, out)
 			}
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			e, doneBy := newestDoneEntry(t, it), it.DoneBy
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			if doneBy != tc.by || e.By != tc.by || e.Text != text {
 				t.Fatalf("done_by=%q entry=%+v, want by %q", doneBy, e, tc.by)
 			}
@@ -104,13 +104,13 @@ func TestInboxMutedThenFiledAgainByTheUser(t *testing.T) {
 	h := newInboxHub(t)
 	now := time.Now().UTC()
 	mute := InboxMute{Source: "example", Tag: connector.TagRepo, Value: "example/repository", Name: "Repository"}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.mutes = []InboxMute{mute}
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().SetMutes([]InboxMute{mute})
 	it := &InboxItem{ID: "example:1", Source: mute.Source, Last: "1", Title: "Example", Tier: TierAction, UpdatedAt: now,
 		Connector: &InboxConnector{Tags: []connector.Tag{{Key: mute.Tag, Value: mute.Value, Name: mute.Name}}}}
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	writes := h.Service.inbox.applyMutes(now, nil)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if len(writes) != 1 || it.DoneBy != "read" || newestDoneEntry(t, it).By != DoneByMuted {
 		t.Fatalf("muted filing: done_by=%q chain=%+v", it.DoneBy, it.Chain)
 	}
@@ -118,20 +118,20 @@ func TestInboxMutedThenFiledAgainByTheUser(t *testing.T) {
 	if code, out := inboxCall(t, h.routes(), "POST", "/api/v1/inbox/"+it.ID+"/done", `{"done":false}`); code != 200 {
 		t.Fatalf("move back: %d %v", code, out)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	open := it.Open()
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if !open {
 		t.Fatal("the item did not come back open")
 	}
 	if code, out := inboxCall(t, h.routes(), "POST", "/api/v1/inbox/"+it.ID+"/done", `{"done":true}`); code != 200 {
 		t.Fatalf("filing: %d %v", code, out)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	if e, doneBy := newestDoneEntry(t, it), it.DoneBy; doneBy != "user" || e.By != "user" {
 		t.Fatalf("shifted: done_by=%q entry=%+v", doneBy, e)
 	}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 }
 
 // A connector saying a thread is over files it read through the same path, so its done entry carries by read;
@@ -151,10 +151,10 @@ func TestInboxConnectorDoneBy(t *testing.T) {
 			h := newInboxHub(t)
 			it := &InboxItem{ID: "example:1", Source: "example", Last: "1", Title: "Example", Tier: TierAction, UpdatedAt: now,
 				Connector: &InboxConnector{Thread: "t1"}}
-			h.Service.inbox.mu.Lock()
-			h.Service.inbox.items[it.ID] = it
+			h.Service.inbox.Hold()
+			h.Service.inbox.look().Items()[it.ID] = it
 			changed := h.Service.inbox.settleThing(it, connector.InboxThing{Thread: "t1", Kind: "review_requested", Last: "1", Done: tc.done}, now)
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			if !changed || it.DoneBy != tc.done {
 				t.Fatalf("settled=%v done_by=%q chain=%+v", changed, it.DoneBy, it.Chain)
 			}
@@ -182,10 +182,10 @@ func TestInboxDoneChainBySurvivesStorage(t *testing.T) {
 	old := &InboxItem{ID: "old", Source: "lark", Kind: KindDM, Last: "1", StartedAt: at, UpdatedAt: at, DoneAt: &at, DoneBy: "read",
 		Chain: []InboxChainEntry{{ID: "c1", At: at, Kind: ChainDone, Text: i18n.T(i18n.En, "assistant-inbox_chain.done_read")}}}
 	fresh := &InboxItem{ID: "new", Source: "lark", Kind: KindDM, Last: "2", StartedAt: at, UpdatedAt: at}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[old.ID], h.Service.inbox.items[fresh.ID] = old, fresh
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[old.ID], h.Service.inbox.look().Items()[fresh.ID] = old, fresh
 	h.Service.inbox.fileMuted(fresh, at, "Repository")
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 
 	// Both as the store keeps them, read back the way loadInbox does.
 	for _, it := range []*InboxItem{old, fresh} {
@@ -197,9 +197,9 @@ func TestInboxDoneChainBySurvivesStorage(t *testing.T) {
 		if err := json.Unmarshal(raw, back); err != nil {
 			t.Fatal(err)
 		}
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		listed, _ := json.Marshal(it.Listed())
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		switch it.ID {
 		case "old":
 			if strings.Contains(string(raw), `"by"`) || strings.Contains(string(listed), `"by"`) {

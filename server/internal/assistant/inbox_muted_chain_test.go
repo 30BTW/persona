@@ -26,29 +26,30 @@ func TestInboxMutedChain(t *testing.T) {
 				t.Run(path, func(t *testing.T) {
 					h := newInboxHub(t)
 					b := &h.Service.inbox
-					b.lang = func() i18n.Lang { return locale.lang }
+					speak(b, locale.lang)
 					now := time.Now().UTC()
 					mute := InboxMute{Source: "example", Tag: connector.TagRepo, Value: "example/repository", Name: "Repository"}
-					b.mutes = []InboxMute{mute}
+					b.look().SetMutes([]InboxMute{mute})
 					tags := []connector.Tag{{Key: mute.Tag, Value: mute.Value, Name: mute.Name}}
 					it := &InboxItem{ID: "item", Source: mute.Source, Last: "1", Title: "Example", Context: "New activity",
 						Tier: TierAction, UpdatedAt: now, Connector: &InboxConnector{Tags: tags}}
 					want := locale.muted
 					switch path {
 					case "applyMutes":
-						b.mu.Lock()
-						b.items[it.ID] = it
+						b.Hold()
+						b.look().Items()[it.ID] = it
 						writes := b.applyMutes(now, nil)
-						b.mu.Unlock()
+						b.Release()
 						if len(writes) != 1 {
 							t.Fatalf("mute writes = %d, want 1", len(writes))
 						}
 					case "sortBatch":
-						batch := newInboxBatch()
-						batch.stage(it)
-						b.mu.Lock()
+						b.Hold()
+						batch := b.BeginRound(false)
+						batch.Stage(it, "")
+						b.EndRound()
 						kept, todo := b.sortBatch(batch, nil, now)
-						b.mu.Unlock()
+						b.Release()
 						if len(kept) != 1 || len(todo) != 0 {
 							t.Fatalf("muted admission: kept=%d todo=%d", len(kept), len(todo))
 						}
@@ -61,9 +62,9 @@ func TestInboxMutedChain(t *testing.T) {
 						}
 					case "read":
 						want = locale.read
-						b.mu.Lock()
-						b.file(it, now, "read")
-						b.mu.Unlock()
+						b.Hold()
+						b.File(it, now, "read")
+						b.Release()
 					}
 					if it.Open() || it.DoneBy != "read" {
 						t.Fatalf("filing: done_at=%v done_by=%q", it.DoneAt, it.DoneBy)

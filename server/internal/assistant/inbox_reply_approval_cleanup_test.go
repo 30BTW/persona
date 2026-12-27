@@ -20,15 +20,15 @@ func TestInboxReplyApprovalStaleCleanupRemovesOnlyItsWarning(t *testing.T) {
 			t.Run(fmt.Sprintf("legacy-%t/%s", legacy, action), func(t *testing.T) {
 				s, f, it, _, now := approvalBlockedFixture(t, 0)
 				ctx := context.Background()
-				explanation := i18n.T(s.inbox.userLang(), "assistant-commitments.approval_overdue", i18n.Args{"hours": 20})
+				explanation := i18n.T(s.inbox.UserLang(), "assistant-commitments.approval_overdue", i18n.Args{"hours": 20})
 				base := "Original note\n" + explanation
-				s.inbox.mu.Lock()
+				s.inbox.Hold()
 				it.Suggestion.Note = base
 				it.Chain = []InboxChainEntry{{ID: "existing-check", Kind: ChainCheck, Text: explanation}}
 				if legacy {
 					legacyApprovalDraft(it)
 				}
-				s.inbox.mu.Unlock()
+				s.inbox.Release()
 				s.checkInboxReplyApprovals(ctx, now)
 				if record.CurrentSuggestion(it).Note != base+"\n"+explanation || len(it.Chain) != 2 {
 					t.Fatal("fixture did not append one distinct warning")
@@ -39,20 +39,20 @@ func TestInboxReplyApprovalStaleCleanupRemovesOnlyItsWarning(t *testing.T) {
 						t.Fatal(err)
 					}
 				} else {
-					s.inbox.mu.Lock()
+					s.inbox.Hold()
 					g := *record.CurrentSuggestion(it)
 					g.Version, g.At = 2, now
 					it.Suggestion = &g
-					s.inbox.mu.Unlock()
+					s.inbox.Release()
 				}
-				s.inbox.mu.Lock()
+				s.inbox.Hold()
 				legacyNote := base
 				if legacy {
 					legacyNote = strings.TrimSuffix(it.Agent.Note, "\n"+explanation)
 				}
-				s.inbox.mu.Unlock()
+				s.inbox.Release()
 				s.clearStaleReplyApprovals(ctx)
-				s.inbox.mu.Lock()
+				s.inbox.Hold()
 				if it.ReplyApproval != nil || it.Urgent || it.Reason != "Original reason" {
 					t.Error("stale reminder kept its receipt or urgency")
 				}
@@ -71,11 +71,11 @@ func TestInboxReplyApprovalStaleCleanupRemovesOnlyItsWarning(t *testing.T) {
 					}
 				}
 				before, _ := json.Marshal(it)
-				s.inbox.mu.Unlock()
+				s.inbox.Release()
 				s.clearStaleReplyApprovals(ctx)
-				s.inbox.mu.Lock()
+				s.inbox.Hold()
 				after, _ := json.Marshal(it)
-				s.inbox.mu.Unlock()
+				s.inbox.Release()
 				if string(before) != string(after) {
 					t.Error("repeated cleanup changed the row again")
 				}
@@ -95,12 +95,12 @@ func TestInboxReplyApprovalStaleCleanupFailureProtectsNotesAndChain(t *testing.T
 			t.Run(fmt.Sprintf("legacy-%t/%s", legacy, change), func(t *testing.T) {
 				s, _, it, st, now := approvalBlockedFixture(t, 3)
 				if legacy {
-					s.inbox.mu.Lock()
+					s.inbox.Hold()
 					legacyApprovalDraft(it)
-					s.inbox.mu.Unlock()
+					s.inbox.Release()
 				}
 				s.checkInboxReplyApprovals(context.Background(), now)
-				s.inbox.mu.Lock()
+				s.inbox.Hold()
 				reminderID := it.Chain[len(it.Chain)-1].ID
 				remaining := len(it.Chain) - 1
 				if legacy {
@@ -109,14 +109,14 @@ func TestInboxReplyApprovalStaleCleanupFailureProtectsNotesAndChain(t *testing.T
 					it.Suggestion.Version = 2
 				}
 				before, _ := json.Marshal(it)
-				s.inbox.mu.Unlock()
+				s.inbox.Release()
 				done := make(chan struct{})
 				go func() {
 					s.clearStaleReplyApprovals(context.Background())
 					close(done)
 				}()
 				approvalAwaitWrite(t, st)
-				s.inbox.mu.Lock()
+				s.inbox.Hold()
 				note := ""
 				if legacy {
 					note = it.Agent.Note
@@ -135,12 +135,12 @@ func TestInboxReplyApprovalStaleCleanupFailureProtectsNotesAndChain(t *testing.T
 					it.Chain = append(it.Chain, InboxChainEntry{ID: "new-check", Kind: ChainCheck, Text: "A new check"})
 				}
 				newer, _ := json.Marshal(it)
-				s.inbox.mu.Unlock()
+				s.inbox.Release()
 				close(st.release)
 				<-done
-				s.inbox.mu.Lock()
+				s.inbox.Hold()
 				got, _ := json.Marshal(it)
-				s.inbox.mu.Unlock()
+				s.inbox.Release()
 				if !staged {
 					t.Error("cleanup did not stage removal of its note and history")
 				}
@@ -184,19 +184,19 @@ func TestInboxReplyApprovalStaleCleanupSurvivesRestart(t *testing.T) {
 			if legacy {
 				legacyApprovalDraft(it)
 			}
-			s.inbox.mu.Lock()
-			s.inbox.items[it.ID] = it
-			s.inbox.mu.Unlock()
+			s.inbox.Hold()
+			s.inbox.look().Items()[it.ID] = it
+			s.inbox.Release()
 			s.checkInboxReplyApprovals(ctx, now)
 			restarted, hub := newQuietServiceOn(t, database)
 			holdDigest(restarted)
 			if err := restarted.inboxReady(ctx); err != nil {
 				t.Fatal(err)
 			}
-			restarted.inbox.mu.Lock()
-			recovered := restarted.inbox.items[it.ID]
+			restarted.inbox.Hold()
+			recovered := restarted.inbox.look().Items()[it.ID]
 			if recovered == nil || recovered.ReplyApproval == nil {
-				restarted.inbox.mu.Unlock()
+				restarted.inbox.Release()
 				t.Fatal("restart lost the reminder receipt")
 			}
 			if legacy {
@@ -204,17 +204,17 @@ func TestInboxReplyApprovalStaleCleanupSurvivesRestart(t *testing.T) {
 			} else {
 				recovered.Suggestion.Version = 2
 			}
-			restarted.inbox.mu.Unlock()
+			restarted.inbox.Release()
 			restarted.clearStaleReplyApprovals(ctx)
 			next, _ := newQuietServiceOn(t, database)
 			holdDigest(next)
 			if err := next.inboxReady(ctx); err != nil {
 				t.Fatal(err)
 			}
-			next.inbox.mu.Lock()
-			got := next.inbox.items[it.ID]
+			next.inbox.Hold()
+			got := next.inbox.look().Items()[it.ID]
 			if got == nil || got.ReplyApproval != nil {
-				next.inbox.mu.Unlock()
+				next.inbox.Release()
 				t.Fatal("cleanup was not persisted")
 			}
 			note := ""
@@ -231,7 +231,7 @@ func TestInboxReplyApprovalStaleCleanupSurvivesRestart(t *testing.T) {
 					t.Error("restart kept the obsolete check")
 				}
 			}
-			next.inbox.mu.Unlock()
+			next.inbox.Release()
 			hub.mu.Lock()
 			defer hub.mu.Unlock()
 			if len(hub.pushes) != 0 {
@@ -246,7 +246,7 @@ func TestInboxReplyApprovalStaleCleanupPreservesUnownedText(t *testing.T) {
 		t.Run(fmt.Sprintf("legacy-%t", legacy), func(t *testing.T) {
 			s, _, it, _, _ := approvalBlockedFixture(t, 0)
 			const note = "Original note\nAn older waiting-time explanation"
-			s.inbox.mu.Lock()
+			s.inbox.Hold()
 			it.Suggestion.Note = note
 			it.ReplyApproval = &inboxReplyApproval{Version: 0, Explanation: "An older waiting-time explanation",
 				PreviousReason: it.Reason, Notified: true}
@@ -256,12 +256,12 @@ func TestInboxReplyApprovalStaleCleanupPreservesUnownedText(t *testing.T) {
 				legacyApprovalDraft(it)
 			}
 			before, _ := json.Marshal(it.Chain)
-			s.inbox.mu.Unlock()
+			s.inbox.Release()
 			s.clearStaleReplyApprovals(context.Background())
-			s.inbox.mu.Lock()
+			s.inbox.Hold()
 			got := record.CurrentSuggestion(it).Note
 			after, _ := json.Marshal(it.Chain)
-			s.inbox.mu.Unlock()
+			s.inbox.Release()
 			if got != note || string(before) != string(after) {
 				t.Error("a receipt without ownership markers removed existing text or history")
 			}
@@ -271,18 +271,18 @@ func TestInboxReplyApprovalStaleCleanupPreservesUnownedText(t *testing.T) {
 
 func TestInboxReplyApprovalStaleCleanupPreservesUnrelatedAgentNote(t *testing.T) {
 	s, _, it, _, now := approvalBlockedFixture(t, 0)
-	explanation := i18n.T(s.inbox.userLang(), "assistant-commitments.approval_overdue", i18n.Args{"hours": 20})
+	explanation := i18n.T(s.inbox.UserLang(), "assistant-commitments.approval_overdue", i18n.Args{"hours": 20})
 	note := "An earlier agent's note\n" + explanation
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	it.Agent = &InboxAgent{State: AgentSkipped, Note: note}
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 	s.checkInboxReplyApprovals(context.Background(), now)
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	it.Suggestion.Version = 2
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 	s.clearStaleReplyApprovals(context.Background())
-	s.inbox.mu.Lock()
-	defer s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	defer s.inbox.Release()
 	if it.Agent.Note != note || it.Suggestion.Note != "Original note" {
 		t.Error("suggestion cleanup removed a suffix that it never added to the agent's note")
 	}

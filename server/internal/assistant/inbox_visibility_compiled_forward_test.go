@@ -49,10 +49,10 @@ func TestInboxVisibilityBlocksCompiledReplyPolicyClassification(t *testing.T) {
 		group.Title = "ORDINARY-GROUP-TITLE"
 		group.Context = "ORDINARY-GROUP-QUEUE-BODY"
 
-		h.Service.inbox.mu.Lock()
-		h.Service.inbox.items[dm.ID] = dm
-		h.Service.inbox.items[group.ID] = group
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Hold()
+		h.Service.inbox.look().Items()[dm.ID] = dm
+		h.Service.inbox.look().Items()[group.ID] = group
+		h.Service.inbox.Release()
 
 		h.Service.handPass(t.Context())
 
@@ -62,10 +62,10 @@ func TestInboxVisibilityBlocksCompiledReplyPolicyClassification(t *testing.T) {
 				t.Fatalf("excluded private DM body leaked to compiled reply_policy classifier: %+v", call)
 			}
 		}
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		dmExcluded, dmSnap := dm.VisibilityExcluded, dm.ReplyPolicy
 		groupSnap := group.ReplyPolicy
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		if !dmExcluded {
 			t.Fatal("excluded private DM was not quarantined")
 		}
@@ -145,9 +145,9 @@ func TestInboxVisibilityBlocksCompiledReplyPolicyClassification(t *testing.T) {
 				it.Source = "lark"
 				it.Lark = &InboxLark{FeedID: "synthetic-allowed", IsGroup: true}
 				it.Context = "SECRET-COMPILED-DIRECT-BODY"
-				h.Service.inbox.mu.Lock()
-				h.Service.inbox.items[it.ID] = it
-				h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Hold()
+				h.Service.inbox.look().Items()[it.ID] = it
+				h.Service.inbox.Release()
 
 				tc.setup(h, it, policyCfg)
 				ep.run(t, h, policyCfg, it)
@@ -155,9 +155,9 @@ func TestInboxVisibilityBlocksCompiledReplyPolicyClassification(t *testing.T) {
 				if got := len(calls()); got != 0 {
 					t.Fatalf("excluded/unverifiable item reached compiled reply_policy model %d times: %+v", got, calls())
 				}
-				h.Service.inbox.mu.Lock()
+				h.Service.inbox.Hold()
 				snap := it.ReplyPolicy
-				h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Release()
 				if tc.wantErr {
 					if snap == nil || snap.Error == "" || snap.Route != assistantwire.ReplyRouteOwnerOnly {
 						t.Fatalf("config error did not persist fail-closed owner_only snapshot: %+v", snap)
@@ -221,12 +221,12 @@ func TestInboxVisibilityBlocksTodoForwardAndTaskLinks(t *testing.T) {
 			Lark:      &InboxLark{FeedID: "synthetic-allowed-group", IsGroup: true},
 		}
 
-		s.inbox.mu.Lock()
-		s.inbox.items[dmDirect.ID] = dmDirect
-		s.inbox.items[mixedSurvivor.ID] = mixedSurvivor
-		s.inbox.items[mixedMember.ID] = mixedMember
-		s.inbox.items[groupAllowed.ID] = groupAllowed
-		s.inbox.mu.Unlock()
+		s.inbox.Hold()
+		s.inbox.look().Items()[dmDirect.ID] = dmDirect
+		s.inbox.look().Items()[mixedSurvivor.ID] = mixedSurvivor
+		s.inbox.look().Items()[mixedMember.ID] = mixedMember
+		s.inbox.look().Items()[groupAllowed.ID] = groupAllowed
+		s.inbox.Release()
 
 		before := len(sentToAgent(f))
 		s.forwardInboxToTodos(ctx)
@@ -236,11 +236,11 @@ func TestInboxVisibilityBlocksTodoForwardAndTaskLinks(t *testing.T) {
 			}
 		}
 
-		s.inbox.mu.Lock()
+		s.inbox.Hold()
 		dmForward := dmDirect.TodoForward
 		mixedForward := mixedSurvivor.TodoForward
 		groupForward := groupAllowed.TodoForward
-		s.inbox.mu.Unlock()
+		s.inbox.Release()
 
 		if dmForward != nil {
 			t.Fatalf("excluded DM recorded TodoForward: %+v", dmForward)
@@ -303,11 +303,11 @@ func TestInboxVisibilityBlocksTodoForwardAndTaskLinks(t *testing.T) {
 			Agent:     &InboxAgent{State: AgentSkipped, TodoID: doneTodo.ID},
 		}
 
-		s.inbox.mu.Lock()
-		s.inbox.items[dmUnquarantined.ID] = dmUnquarantined
-		s.inbox.items[dmPreLinkedDone.ID] = dmPreLinkedDone
-		s.inbox.items[groupDone.ID] = groupDone
-		s.inbox.mu.Unlock()
+		s.inbox.Hold()
+		s.inbox.look().Items()[dmUnquarantined.ID] = dmUnquarantined
+		s.inbox.look().Items()[dmPreLinkedDone.ID] = dmPreLinkedDone
+		s.inbox.look().Items()[groupDone.ID] = groupDone
+		s.inbox.Release()
 
 		// Direct call without prior quarantineInboxVisibility must still fail closed.
 		s.linkInboxTaskURLs(ctx)
@@ -320,7 +320,7 @@ func TestInboxVisibilityBlocksTodoForwardAndTaskLinks(t *testing.T) {
 		}
 		s.fileTaskDone(ctx, kept)
 
-		s.inbox.mu.Lock()
+		s.inbox.Hold()
 		dmLinkedTodo := ""
 		if dmUnquarantined.Agent != nil {
 			dmLinkedTodo = dmUnquarantined.Agent.TodoID
@@ -328,7 +328,7 @@ func TestInboxVisibilityBlocksTodoForwardAndTaskLinks(t *testing.T) {
 		dmDoneOpen := dmPreLinkedDone.Open()
 		groupDoneOpen := groupDone.Open()
 		_, sigOK := inboxSignalOf(dmPreLinkedDone, false)
-		s.inbox.mu.Unlock()
+		s.inbox.Release()
 
 		if dmLinkedTodo != "" {
 			t.Fatalf("unquarantined excluded DM was linked to todo %q by linkInboxTaskURLs (open todo=%s)", dmLinkedTodo, todoPR.ID)
@@ -363,9 +363,9 @@ func TestInboxVisibilityBlocksTodoForwardAndTaskLinks(t *testing.T) {
 			UpdatedAt: now,
 			Lark:      &InboxLark{FeedID: "synthetic-group", IsGroup: true},
 		}
-		s.inbox.mu.Lock()
-		s.inbox.items[it.ID] = it
-		s.inbox.mu.Unlock()
+		s.inbox.Hold()
+		s.inbox.look().Items()[it.ID] = it
+		s.inbox.Release()
 
 		before := len(sentToAgent(f))
 		s.forwardInboxToTodos(ctx)
@@ -374,13 +374,13 @@ func TestInboxVisibilityBlocksTodoForwardAndTaskLinks(t *testing.T) {
 		if got := len(sentToAgent(f)) - before; got != 0 {
 			t.Fatalf("forwardInboxToTodos sent %d messages during visibility config outage", got)
 		}
-		s.inbox.mu.Lock()
+		s.inbox.Hold()
 		todoForward := it.TodoForward
 		todoID := ""
 		if it.Agent != nil {
 			todoID = it.Agent.TodoID
 		}
-		s.inbox.mu.Unlock()
+		s.inbox.Release()
 		if todoForward != nil {
 			t.Fatalf("forwardInboxToTodos recorded TodoForward during config outage: %+v", todoForward)
 		}

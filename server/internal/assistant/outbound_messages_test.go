@@ -149,9 +149,9 @@ func TestOutboundInboxAutomaticSendAndRevocation(t *testing.T) {
 	if w := serve(h.Service, "DELETE", "/api/v1/assistant/standing-authorizations/sa_messages", ""); w.Code != 200 {
 		t.Fatalf("revoke: %d %s", w.Code, w.Body)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Agent.State = AgentRunning
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"A later update must wait."}`); err != nil {
 		t.Fatal(err)
 	}
@@ -211,11 +211,11 @@ func TestOutboundHandedOffSuggestionStaysManual(t *testing.T) {
 	}))); err != nil {
 		t.Fatal(err)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	g := record.CurrentSuggestion(it)
 	waiting := g != nil && g.Conversation != nil && g.Conversation.SessionID == "m1"
 	version := it.SuggestSeq
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if !waiting || len(c.got) != 0 || len(st.audit) != 0 {
 		t.Fatalf("handed-off reply bypassed confirmation: waiting=%v sends=%+v audit=%+v", waiting, c.got, st.audit)
 	}
@@ -240,8 +240,8 @@ func TestOutboundAutomaticSendFailsClosedWithoutAudit(t *testing.T) {
 	if len(c.got) != 0 {
 		t.Fatal("send escaped without durable audit")
 	}
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
 	a := record.SuggestionAttempt(it, it.SuggestSeq)
 	if a == nil || a.Status != suggestionFailed || a.Code != assistantwire.CodeInboxSendUnrecorded {
 		t.Fatalf("audit failure should be recorded as unsent: %+v", a)
@@ -361,7 +361,7 @@ func TestOutboundInboxDuplicateSettlesSentAndFollowUp(t *testing.T) {
 	if len(st.audit) != 1 || !strings.Contains(string(st.audit[0].LetThrough), `"outcome":"already_delivered"`) {
 		t.Fatalf("duplicate lost its audit outcome: %+v", st.audit)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	if it.Handling.State != HandlingWaiting || it.Agent.SentOf != it.Last || it.Follow == nil ||
 		it.Follow.CheckAt.IsZero() || record.CurrentSuggestion(it) != nil {
 		t.Errorf("delivered duplicate lost sent/waiting state: handling=%+v agent=%+v follow=%+v", it.Handling, it.Agent, it.Follow)
@@ -370,7 +370,7 @@ func TestOutboundInboxDuplicateSettlesSentAndFollowUp(t *testing.T) {
 	if len(kinds) < 2 || kinds[len(kinds)-2] != ChainSent || kinds[len(kinds)-1] != ChainWaiting {
 		t.Errorf("delivered duplicate lost sent/waiting chain: %v", kinds)
 	}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	st.imu.Lock()
 	raw := append([]byte(nil), st.rows[it.ID]...)
 	st.imu.Unlock()
@@ -406,9 +406,9 @@ func TestOutboundInboxRewordingCannotRetryAnUncertainSend(t *testing.T) {
 	putMessageGrant(t, st, "inbox_reply")
 	c.fail = errors.New("delivery outcome unknown")
 	for _, text := range []string{"First wording.", "A reworded retry."} {
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		it.Agent.State = AgentRunning
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		body, _ := json.Marshal(map[string]string{"kind": "reply", "text": text})
 		if _, err := suggestTool(t, h, string(body)); err == nil {
 			t.Fatal("uncertain/repeated source-message reply reported success")

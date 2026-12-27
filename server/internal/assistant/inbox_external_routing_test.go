@@ -323,23 +323,23 @@ func TestExternalInboxDigestNewWorkAndChatter(t *testing.T) {
 	if calls != 1 || len(f.routingTodos(t)) != 1 {
 		t.Fatalf("calls = %d, default new policy created a to-do", calls)
 	}
-	f.Service.inbox.mu.Lock()
+	f.Service.inbox.Hold()
 	var ask *InboxItem
-	for _, it := range f.Service.inbox.items {
+	for _, it := range f.Service.inbox.look().Items() {
 		if it.Suggestion != nil {
 			if ask != nil {
-				f.Service.inbox.mu.Unlock()
+				f.Service.inbox.Release()
 				t.Fatal("chatter also produced a confirmation")
 			}
 			ask = it
 		}
 	}
 	if ask == nil || ask.NowKey() != NowConfirmTodo {
-		f.Service.inbox.mu.Unlock()
+		f.Service.inbox.Release()
 		t.Fatal("new work did not produce an Inbox confirmation")
 	}
 	id, version := ask.ID, ask.Suggestion.Version
-	f.Service.inbox.mu.Unlock()
+	f.Service.inbox.Release()
 	if _, err := f.Service.actOnSuggestion(t.Context(), id, suggestionReq{Action: suggestConfirm, Version: version}, true); err != nil {
 		t.Fatalf("confirm without the Inbox twin: %v", err)
 	}
@@ -422,7 +422,7 @@ func TestExternalInboxGroupedEventsWithASharedCursor(t *testing.T) {
 }
 
 func TestCommandFilterControlsFirstExternalCapture(t *testing.T) {
-	b := newInbox()
+	b := newHeldInbox()
 	b.externalCapture = true
 	now := time.Now()
 	for _, tc := range []struct {
@@ -473,7 +473,7 @@ func TestExternalSupervisorFirstScreening(t *testing.T) {
 			now := f.collect(t, w.InboxSource{ID: "push", Things: []connector.InboxThing{thing}})
 			id := connectorInboxItemID("push", thing.Thread, thing.Last)
 			s := f.Service
-			read := func() InboxItem { s.inbox.mu.Lock(); defer s.inbox.mu.Unlock(); return *s.inbox.items[id] }
+			read := func() InboxItem { s.inbox.Hold(); defer s.inbox.Release(); return *s.inbox.look().Items()[id] }
 			s.releaseInboxAgents(t.Context()) // Disabling the Inbox twin must not release a supervisor's review.
 			it := read()
 			if it.Section() != want || it.ExternalReview == nil || it.ExternalReview.SessionID != "" || it.Tier == TierAction && it.Reason == "" {
@@ -492,7 +492,7 @@ func TestExternalSupervisorFirstScreening(t *testing.T) {
 			if err := restarted.sweepExternalInbox(t.Context(), r.DeadlineAt); err != nil {
 				t.Fatal(err)
 			}
-			got := restarted.inbox.items[id]
+			got := restarted.inbox.look().Items()[id]
 			if got.Section() != "action" || got.Reason == "" || got.Suggestion != nil || got.ExternalReview != nil || got.ExternalReviewGen <= r.Generation || got.Handling != nil {
 				t.Fatalf("policy=%q timeout did not restore owner attention: %+v", newItemPolicy, got)
 			}
@@ -516,7 +516,7 @@ func TestExternalSupervisorFirstScreening(t *testing.T) {
 }
 
 func TestCommandFilterConcurrentCollectionWins(t *testing.T) {
-	b, now := newInbox(), time.Now()
+	b, now := newHeldInbox(), time.Now()
 	thing := connector.InboxThing{Kind: "command", Thread: "source/move", Last: "move", At: now, Tier: connector.TierAction, Why: "Already reviewed"}
 	it := b.applyConnector("command", "Updates", []connector.InboxThing{thing}, now)[0]
 	thing.Tier, thing.Why = connector.TierFYI, "Stale script decision"
@@ -562,9 +562,9 @@ func TestExternalReviewMirrorDoesNotTimeOut(t *testing.T) {
 	f.collect(t, w.InboxSource{ID: "mirror", Via: "github", Things: []connector.InboxThing{move}})
 	id := connectorInboxItemID("mirror", move.Thread, move.Last)
 	b := &f.Service.inbox
-	b.mu.Lock()
-	original, duplicate := b.items[connectorInboxItemID("github", move.Thread, move.Last)].ExternalReview, *b.items[id]
-	b.mu.Unlock()
+	b.Hold()
+	original, duplicate := b.look().Items()[connectorInboxItemID("github", move.Thread, move.Last)].ExternalReview, *b.look().Items()[id]
+	b.Release()
 	if original == nil || duplicate.ExternalReview != nil || duplicate.Handling != nil {
 		t.Fatalf("primary=%+v duplicate=%+v", original, duplicate.ExternalReview)
 	}
@@ -572,7 +572,7 @@ func TestExternalReviewMirrorDoesNotTimeOut(t *testing.T) {
 	if err := restarted.sweepExternalInbox(t.Context(), original.DeadlineAt.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if got := restarted.inbox.items[id]; got.ExternalReview != nil || got.Handling != nil || got.Tier == TierAction {
+	if got := restarted.inbox.look().Items()[id]; got.ExternalReview != nil || got.Handling != nil || got.Tier == TierAction {
 		t.Fatalf("mirror escalated after restart: %+v", got)
 	}
 }

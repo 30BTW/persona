@@ -26,8 +26,8 @@ func (h *inboxHub) markMail(seen, answered bool) {
 }
 
 func (h *inboxHub) chainKinds(it *InboxItem) []string {
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
 	var kinds []string
 	for _, e := range it.Chain {
 		kinds = append(kinds, e.Kind)
@@ -64,9 +64,9 @@ func TestInboxMailSeenOnlyKeepsReadElsewhere(t *testing.T) {
 
 func TestInboxMailAnsweredButHandledStays(t *testing.T) {
 	h, it := offPageHub(t, TierAction, time.Now().Add(-time.Hour))
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Handling = &InboxHandling{State: HandlingWaiting}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	h.markMail(true, true)
 	h.collectInbox(context.Background(), roundFull)
 	if open, _, by := h.itemState(it); !open || by != "" {
@@ -97,9 +97,9 @@ func TestInboxMailAnsweredReopenedStays(t *testing.T) {
 	if open, _, by := h.itemState(it); open || by != "replied" {
 		t.Fatalf("not filed: open %v, done_by %q", open, by)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.DoneAt, it.DoneBy = nil, ""
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	h.collectInbox(context.Background(), roundFull)
 	if open, _, by := h.itemState(it); !open || by != "" {
 		t.Fatalf("reopened, filed again: open %v, done_by %q", open, by)

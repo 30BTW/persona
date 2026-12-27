@@ -37,23 +37,23 @@ func TestLarkCLIDMTriageSeparatesLatestMessageFromResolvedHistory(t *testing.T) 
 					return connector.InboxThing{Thread: "larkcli:chat:oc_example", Kind: "dm", Title: "Example peer",
 						Sender: "Example peer", Preview: preview, Context: text, At: at, Last: last, CanReply: true}
 				}
-				h.Service.inbox.mu.Lock()
+				h.Service.inbox.Hold()
 				h.Service.inbox.applyConnector("larkcli", "Lark", []connector.InboxThing{
 					thing("om_old", "Thanks, I can see it.", history, now.Add(-time.Hour)),
 				}, now)
 				it := openItems(h)[0]
-				h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Release()
 				h.in.model, _ = captureModel(t, `{"tier":"fyi","summary":"The report was received","reason":"Earlier exchange resolved"}`)
 				if !h.Service.triageOne(context.Background(), it) || it.Tier != TierFYI {
 					t.Fatal("setup: the earlier exchange was not triaged as FYI")
 				}
 
-				h.Service.inbox.mu.Lock()
+				h.Service.inbox.Hold()
 				h.Service.inbox.applyConnector("larkcli", "Lark", []connector.InboxThing{
 					thing("om_new", tc.latest, history+"\nExample peer: "+tc.latest, now),
 				}, now)
 				items := openItems(h)
-				h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Release()
 				if len(items) != 1 || items[0] != it || it.Last != "om_new" || it.TriagedAt == it.Last {
 					t.Fatal("the new message did not update the same FYI item for triage")
 				}
@@ -149,7 +149,7 @@ func TestLarkDMLatestPreviewDoesNotChangeNonTriageInputs(t *testing.T) {
 				Summary: "Check the new screenshot", Last: "om_new", UpdatedAt: time.Now(),
 				Connector: &InboxConnector{Thread: "larkcli:chat:oc_example", CanReply: true},
 				Agent:     &InboxAgent{State: AgentQueued, Task: "Check the screenshot"}}
-			h.Service.inbox.items[it.ID] = it
+			h.Service.inbox.look().Items()[it.ID] = it
 			plain := prompts.InboxItem{Language: answerLanguage(locale), Source: it.Source, Kind: it.Kind, Context: it.Context,
 				Described: h.Service.inbox.kindWords(it.Source, it.Kind)}
 
@@ -201,9 +201,9 @@ func TestLarkDMTriagePreviewKeepsLatestMessageBoundary(t *testing.T) {
 	if want := "本次新消息：" + thing.Preview + "\n\n会话上下文（含较早消息）：\n" + thing.Context; !strings.Contains(got, want) {
 		t.Fatalf("the preview lost triage's newest-message boundary:\n%s", got)
 	}
-	h.Service.inbox.mu.Lock()
-	n := len(h.Service.inbox.items)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	n := len(h.Service.inbox.look().Items())
+	h.Service.inbox.Release()
 	h.st.imu.Lock()
 	stored := len(h.st.rows)
 	h.st.imu.Unlock()

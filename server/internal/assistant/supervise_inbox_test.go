@@ -38,9 +38,9 @@ func TestInboxSignalOnLink(t *testing.T) {
 	}
 
 	// The next message is news again, counted from the last one told.
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	receive(&s.inbox, it, "13", "好的，那我等你", 1)
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 	s.superviseInbox(context.Background(), []*InboxItem{it}, nil)
 	waitFor(t, "the second message", func() bool { return len(f.notices()) == 2 })
 	if n := f.notices()[1]; !strings.Contains(n, "收件箱里有别人发来的新消息说到它\n") || !strings.Contains(n, "「好的，那我等你」") {
@@ -55,18 +55,18 @@ func TestInboxSignalAfterJudgeMatchStales(t *testing.T) {
 	turnInboxTodoForwardOn(t, s)
 	todo := supervisedTodo(t, s, "Follow up on the release")
 	it := linkedItem(s, "lark:f1:12", todo.ID, "12", "Release in progress", 1)
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	it.Agent.TaskMatchOf = it.Last
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 
 	s.superviseInbox(t.Context(), []*InboxItem{it}, nil)
 	if _, ok := pendingInbox(s, todo.ID); ok {
 		t.Fatal("a hint for the current version raised a supervisor signal")
 	}
 
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	receive(&s.inbox, it, "13", "Release needs approval", 1)
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 	// Re-judging did not produce a new match. The old marker must not silence this version.
 	s.superviseInbox(t.Context(), []*InboxItem{it}, nil)
 	g, ok := pendingInbox(s, todo.ID)
@@ -85,9 +85,9 @@ func TestInboxSignalsCollapse(t *testing.T) {
 	ctx := context.Background()
 	a := linkedItem(s, "lark:f1:12", todo.ID, "12", "今天能修好吗？", 1)
 	s.superviseInbox(ctx, []*InboxItem{a}, map[*InboxItem]bool{a: true})
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	receive(&s.inbox, a, "13", "急，下午要发版", 2)
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 	s.superviseInbox(ctx, []*InboxItem{a}, nil)
 	other := linkedItem(s, "mail:acc:x:7", todo.ID, "7", "崩溃日志附上了", 1)
 	other.Title, other.Sender = "登录崩溃复现", "李雷"
@@ -194,22 +194,22 @@ func TestInboxSignalFromTheTwinsPass(t *testing.T) {
 			in.setModel(model)
 			it := actionItem("lark:f1:12", time.Now())
 			it.Source, it.Title, it.Sender, it.Preview = "lark", "客户端发版群", "陈晓", "登录那个崩溃今天能修好吗？"
-			h.Service.inbox.mu.Lock()
-			h.Service.inbox.items[it.ID] = it
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Hold()
+			h.Service.inbox.look().Items()[it.ID] = it
+			h.Service.inbox.Release()
 			h.Service.handPass(ctx)
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			cleanSuggested := it.Agent != nil && it.Agent.TodoID == ""
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			if !cleanSuggested {
 				t.Fatalf("suggested judge link polluted TodoID: %+v", it.Agent)
 			}
 			if g, ok := pendingInbox(s, todo.ID); ok || len(f.notices()) != 0 {
 				t.Fatalf("suggested judge link woke supervisor: %+v %v", g.Inbox, f.notices())
 			}
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			it.Agent.TodoID = todo.ID
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			s.superviseInbox(ctx, []*InboxItem{it}, map[*InboxItem]bool{it: true})
 			if !on {
 				if g, ok := pendingInbox(s, todo.ID); ok {
@@ -260,7 +260,7 @@ func TestReceivedSince(t *testing.T) {
 		{"after count 2", 2, false, 4, 6},
 		{"after count 6", 6, false, 1, 6},
 	} {
-		if n, at := receivedSince(it, c.since, c.linked); n != c.wantN || at != c.wantAt {
+		if n, at := it.ReceivedSince(c.since, c.linked); n != c.wantN || at != c.wantAt {
 			t.Errorf("%s: %d, %d; want %d, %d", c.name, n, at, c.wantN, c.wantAt)
 		}
 	}

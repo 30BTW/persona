@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
@@ -40,12 +41,12 @@ func (s *Service) queueInboxHandoff(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteCode(w, http.StatusServiceUnavailable, assistantwire.CodeInboxUnavailable, err)
 		return
 	}
-	s.inbox.mu.Lock()
-	if it := s.inbox.items[in.Item]; it != nil {
+	s.inbox.Hold()
+	if it := s.inbox.Held().Items()[in.Item]; it != nil {
 		generation := it.ExternalReviewGen
 		in.ReviewGeneration = &generation
 	}
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 	if !s.admitInteractiveTurn(w, r, in.ClientID, interactiveTurnInput{Handoff: &in.queuedInboxHandoff}) {
 		apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("http-status.unavailable"))
 	}
@@ -56,11 +57,11 @@ func (s *Service) validateQueuedHandoff(ctx context.Context, in queuedInboxHando
 		return err
 	}
 	b := &s.inbox
-	b.mu.Lock()
-	it := b.items[in.Item]
-	b.mu.Unlock()
+	b.Hold()
+	it := b.Held().Items()[in.Item]
+	b.Release()
 	if it == nil {
-		return errNoInboxItem
+		return ledger.ErrNoItem
 	}
 	if !in.Main {
 		allowed, err := s.inboxVisibilityModelAllowed(ctx, it)
@@ -71,10 +72,10 @@ func (s *Service) validateQueuedHandoff(ctx context.Context, in queuedInboxHando
 			return errCannotReply
 		}
 	}
-	b.mu.Lock()
-	current := b.items[in.Item] == it && it.MergedInto == "" && (in.Version == "" || in.Version == record.VersionOf(it))
+	b.Hold()
+	current := b.Held().Items()[in.Item] == it && it.MergedInto == "" && (in.Version == "" || in.Version == record.VersionOf(it))
 	processing, reviewActive, generation := in.Session != nil && it.Agent != nil && in.Session.SessionID == it.Agent.SessionID && s.sameMachine(in.Session.MachineID, it.Agent.MachineID), it.ExternalReview != nil, it.ExternalReviewGen
-	b.mu.Unlock()
+	b.Release()
 	if processing {
 		return errCannotReply
 	}
@@ -126,7 +127,7 @@ func (s *Service) completeQueuedInboxHandoff(ctx context.Context, in queuedInbox
 	}
 	to := SessionRef{MachineID: sess.MachineID, SessionID: sess.SessionID}
 	_, _, err := s.recordHandoff(ctx, in.Item, handoffReq{Session: &to, ClientID: id, Kind: "conversation", Title: firstNonEmpty(sess.Title, in.Title), durable: true, markDone: in.MarkDone, targetSess: sess, reviewGeneration: in.ReviewGeneration})
-	if errors.Is(err, errNoInboxItem) {
+	if errors.Is(err, ledger.ErrNoItem) {
 		return nil // the user may have removed the source while the turn was going in
 	}
 	if err != nil {

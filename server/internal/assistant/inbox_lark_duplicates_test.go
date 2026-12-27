@@ -53,18 +53,18 @@ func TestInboxLarkDuplicateListDetailAndReply(t *testing.T) {
 			first, second = second, first
 		}
 		h := memoInbox(t, nil)
-		h.Service.inbox.mu.Lock()
-		h.Service.inbox.items[first.ID] = first
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Hold()
+		h.Service.inbox.look().Items()[first.ID] = first
+		h.Service.inbox.Release()
 		cliReply := &larkDuplicateReplyRecorder{id: cli.Source}
 		otherReply := &larkDuplicateReplyRecorder{id: other.Source}
 		h.addConnector(cliReply, false)
 		h.addConnector(otherReply, true)
 
 		before := getSince(t, h, "0", true)
-		h.Service.inbox.mu.Lock()
-		h.Service.inbox.items[second.ID] = second
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Hold()
+		h.Service.inbox.look().Items()[second.ID] = second
+		h.Service.inbox.Release()
 		after := getSince(t, h, before.Cursor, true)
 		if rows := byID(t, after.Items); len(rows) != 1 || !strings.Contains(rows[other.ID], cli.ID) {
 			t.Fatalf("second arrival did not produce a single survivor with a link: %v", rows)
@@ -137,11 +137,11 @@ func TestInboxLarkDuplicateLeavesUncertainPairsVisible(t *testing.T) {
 			cli, other := pairedLarkMentions()
 			items := append([]*InboxItem{cli, other}, test.change(cli, other)...)
 			h := memoInbox(t, nil)
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			for _, it := range items {
-				h.Service.inbox.items[it.ID] = it
+				h.Service.inbox.look().Items()[it.ID] = it
 			}
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			if rows := getSince(t, h, "0", true).Items; len(rows) != len(items) {
 				t.Fatalf("uncertain pair hidden: got %d rows, want %d", len(rows), len(items))
 			}

@@ -14,11 +14,11 @@ import (
 
 func saveCompetingInboxClaim(t *testing.T, s *Service, st *db.DB, it *InboxItem, todoID string) {
 	t.Helper()
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	it.Agent = &InboxAgent{State: AgentSkipped, TodoID: todoID}
 	data, err := json.Marshal(it)
 	updatedAt, doneAt := it.UpdatedAt, it.DoneAt
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,9 +181,9 @@ func TestAgentSendNewTaskInboxRejectsExistingClaimBeforeDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	it := taskInboxItem(t, s, "example:existing-new-task-claim", "server", "conv1")
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	it.Agent = &InboxAgent{State: AgentSkipped, TodoID: other.ID}
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 	text, err := existingInboxCall(t, s, "agent_send", map[string]any{
 		"machine": "box", "session_id": "sec00001", "text": "Investigate the additional report", "inbox_item": it.ID,
 		"task": map[string]any{"title": "Investigate report"},

@@ -59,10 +59,10 @@ func TestInboxUndoBeforeOtherSave(t *testing.T) {
 				st.failHook, st.failAll = nil, false // the store is back for the next write
 				go func() {
 					defer close(other)
-					h.Service.inbox.mu.Lock()
-					it := h.Service.inbox.items[id]
+					h.Service.inbox.Hold()
+					it := h.Service.inbox.look().Items()[id]
 					it.Title = "seen by triage"
-					h.Service.inbox.mu.Unlock()
+					h.Service.inbox.Release()
 					h.Service.saveInbox(context.WithValue(context.Background(), otherSave{}, true), []*InboxItem{it})
 				}()
 			}
@@ -70,9 +70,9 @@ func TestInboxUndoBeforeOtherSave(t *testing.T) {
 				t.Fatal("the request did not report its write as failed")
 			}
 			<-other
-			h.Service.inbox.mu.Lock()
-			mem, _ := json.Marshal(h.Service.inbox.items["b"])
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Hold()
+			mem, _ := json.Marshal(h.Service.inbox.look().Items()["b"])
+			h.Service.inbox.Release()
 			st.imu.Lock()
 			row := st.rows["b"]
 			st.imu.Unlock()

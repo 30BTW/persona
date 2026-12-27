@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/task/links"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -30,12 +31,12 @@ func (s *Service) checkExistingTaskInbox(conversation string, source PlanTask, t
 		return fmt.Errorf("task %s is not open; its Inbox item was not linked", todo.ID)
 	}
 	b := &s.inbox
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	b.Hold()
+	defer b.Release()
 	if err := b.checkTaskInbox(conversation, source); err != nil {
 		return err
 	}
-	it := b.items[source.InboxItem]
+	it := b.Held().Items()[source.InboxItem]
 	if it.Agent != nil && it.Agent.TodoID != "" && it.Agent.TodoID != todo.ID {
 		return fmt.Errorf("%w: inbox_item %q already links to task %s; continue that task instead", errInboxTaskClaimed, it.ID, it.Agent.TodoID)
 	}
@@ -71,18 +72,18 @@ func (s *Service) linkExistingTaskInbox(ctx context.Context, conversation string
 		return fmt.Errorf("the Agent no longer works on task %s; its Inbox item was not linked", agentTodoID)
 	}
 	b := &s.inbox
-	b.mu.Lock()
+	b.Hold()
 	if err := b.checkTaskInbox(conversation, source); err != nil {
-		b.mu.Unlock()
+		b.Release()
 		return err
 	}
-	it := b.items[source.InboxItem]
+	it := b.Held().Items()[source.InboxItem]
 	if it.Agent != nil && it.Agent.TodoID != "" && it.Agent.TodoID != todo.ID {
-		b.mu.Unlock()
+		b.Release()
 		return fmt.Errorf("%w: inbox_item %q was linked to another task meanwhile", errInboxTaskClaimed, it.ID)
 	}
 	src, title, rawURL, prov := inboxItemLinkMeta(it)
-	b.mu.Unlock()
+	b.Release()
 	auth := links.AuthorityExplicit()
 	if source.InboxMatch != "" {
 		auth = links.AuthorityAutomatic()
@@ -93,17 +94,17 @@ func (s *Service) linkExistingTaskInbox(ctx context.Context, conversation string
 	} else if blocked {
 		return fmt.Errorf("inbox_item %q was previously rejected from task %s", source.InboxItem, todo.ID)
 	}
-	b.mu.Lock()
+	b.Hold()
 	if err := b.checkTaskInbox(conversation, source); err != nil {
-		b.mu.Unlock()
+		b.Release()
 		return err
 	}
-	it = b.items[source.InboxItem]
+	it = b.Held().Items()[source.InboxItem]
 	if it.Agent != nil && it.Agent.TodoID != "" && it.Agent.TodoID != todo.ID {
-		b.mu.Unlock()
+		b.Release()
 		return fmt.Errorf("%w: inbox_item %q was linked to another task meanwhile", errInboxTaskClaimed, it.ID)
 	}
-	w := beginWrite(it)
+	w := ledger.BeginWrite(it)
 	changed := it.Agent == nil || it.Agent.TodoID != todo.ID || it.Agent.TaskMatchOf != "" || it.Agent.TaskMatchHigh
 	if it.Agent == nil {
 		it.Agent = &InboxAgent{State: AgentSkipped}
@@ -122,19 +123,19 @@ func (s *Service) linkExistingTaskInbox(ctx context.Context, conversation string
 			}
 		}
 		if !seen {
-			b.chainAdd(it, InboxChainEntry{Kind: ChainAgent, At: time.Now().UTC(),
-				Text: i18n.T(b.userLang(), "assistant-inbox_chain.agent", i18n.Args{"title": clip(oneLine(todo.Title), 40)}),
+			b.ChainAdd(it, InboxChainEntry{Kind: ChainAgent, At: time.Now().UTC(),
+				Text: i18n.T(b.UserLang(), "assistant-inbox_chain.agent", i18n.Args{"title": clip(oneLine(todo.Title), 40)}),
 				Link: &InboxChainLink{Type: LinkSession, MachineID: ref.MachineID, SessionID: ref.SessionID}})
 			changed = true
 		}
 	}
 	if !changed {
-		b.mu.Unlock()
+		b.Release()
 		return nil
 	}
-	b.settle(w)
-	b.mu.Unlock()
-	if s.saveWrites(ctx, []*inboxWrite{w}, "its existing task and Agent links")[source.InboxItem] {
+	b.Settle(w)
+	b.Release()
+	if s.saveWrites(ctx, []*ledger.Write{w}, "its existing task and Agent links")[source.InboxItem] {
 		return errInboxNotPersisted
 	}
 	return nil

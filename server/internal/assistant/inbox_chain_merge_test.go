@@ -30,7 +30,7 @@ func chainMergeMessages(from, to int) []InboxChainMessage {
 // the newest ten across both batches.
 func TestInboxChainMergesConsecutiveReceived(t *testing.T) {
 	b := newInbox()
-	b.lang = func() i18n.Lang { return i18n.En }
+	speak(b, i18n.En)
 	at := time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC)
 	it := chainMergeItem(at)
 	it.Count, it.Last = 8, "8"
@@ -60,7 +60,7 @@ func TestInboxChainMergesConsecutiveReceived(t *testing.T) {
 // A run with several senders has no one sender in its text; a run with one keeps it (the same-sender case above).
 func TestInboxChainMergedReceivedClearsDifferentSender(t *testing.T) {
 	b := newInbox()
-	b.lang = func() i18n.Lang { return i18n.En }
+	speak(b, i18n.En)
 	at := time.Now().Add(-time.Hour)
 	it := chainMergeItem(at)
 	b.noteReceived(it, inboxSeen{}, chainMergeMessages(1, 1))
@@ -107,7 +107,7 @@ func TestInboxChainReceivedDoesNotMergeAcrossTriaged(t *testing.T) {
 // A merged mail run still opens its first mail, not the first mail of its latest batch.
 func TestInboxChainMergedMailKeepsFirstUID(t *testing.T) {
 	b := newInbox()
-	b.lang = func() i18n.Lang { return i18n.En }
+	speak(b, i18n.En)
 	at := time.Now().Add(-time.Hour)
 	it := &InboxItem{ID: "mail", Source: "mail", Kind: KindMail, Sender: "alice@example.com", Count: 1, Last: "3",
 		UpdatedAt: at, Mail: &InboxMail{AccountID: "account", UIDs: []uint32{3}}}
@@ -135,10 +135,10 @@ func TestInboxChainMergedReceivedInvalidatesList(t *testing.T) {
 	}
 	at := time.Now().Add(-time.Hour)
 	it := chainMergeItem(at)
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[it.ID] = it
 	h.Service.inbox.noteReceived(it, inboxSeen{}, chainMergeMessages(1, 1))
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 
 	listed := func() InboxItem {
 		t.Helper()
@@ -159,11 +159,11 @@ func TestInboxChainMergedReceivedInvalidatesList(t *testing.T) {
 		t.Fatalf("before merge: %+v", got.Chain)
 	}
 
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	prev := seenOf(it)
 	it.Count, it.Last, it.UpdatedAt = 2, "2", at.Add(time.Minute)
 	h.Service.inbox.noteReceived(it, prev, chainMergeMessages(2, 2))
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if got := listed(); len(got.Chain) != 1 || got.Chain[0].Count != 2 || len(got.Chain[0].Messages) != 2 {
 		t.Fatalf("list kept the entry before the merge: %+v", got.Chain)
 	}
@@ -249,7 +249,7 @@ func TestInboxChainMergedLarkKeepsFirstPosition(t *testing.T) {
 // A run whose senders differed has no sender; a later batch from the first sender does not put one back.
 func TestInboxChainMergedReceivedSenderStaysCleared(t *testing.T) {
 	b := newInbox()
-	b.lang = func() i18n.Lang { return i18n.En }
+	speak(b, i18n.En)
 	at := time.Now().Add(-time.Hour)
 	it := chainMergeItem(at)
 	b.noteReceived(it, inboxSeen{}, chainMergeMessages(1, 1))
@@ -290,7 +290,7 @@ func TestInboxChainMergesIntoSynthesizedReceived(t *testing.T) {
 	at := time.Now().Add(-time.Hour)
 	old := &InboxItem{ID: "pre", Source: "chat", Kind: KindGroup, Title: "Topic", Sender: "Alice", Count: 2, Last: "2",
 		StartedAt: at, UpdatedAt: at, Connector: &InboxConnector{Thread: "t"}}
-	b.stored(old)
+	b.Stored(old)
 	if len(old.Chain) != 1 || old.Chain[0].Via != "chat" {
 		t.Fatalf("backfill: %+v", old.Chain)
 	}
@@ -315,11 +315,11 @@ func signaledCount(it *InboxItem) int {
 // least one message, and the signal still goes out).
 func TestInboxChainMergeSupervisorMailCountFalls(t *testing.T) {
 	it := &InboxItem{ID: "mail:1", Source: "mail", Kind: KindMail, Count: 5, Last: "5"}
-	if _, seq := receivedSince(it, 0, false); seq != 5 {
+	if _, seq := it.ReceivedSince(0, false); seq != 5 {
 		t.Fatalf("watermark %d", seq)
 	}
 	it.Count, it.Last = 3, "6" // two mails read elsewhere, one new
-	if n, seq := receivedSince(it, 5, false); n != 1 || seq != 3 {
+	if n, seq := it.ReceivedSince(5, false); n != 1 || seq != 3 {
 		t.Fatalf("after the count fell: %d messages, watermark %d", n, seq)
 	}
 }

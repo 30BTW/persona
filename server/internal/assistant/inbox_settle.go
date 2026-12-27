@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
@@ -47,22 +48,22 @@ const (
 // settleItem files an open item handled elsewhere: how is SettledReplied (done_by replied, a self_replied entry at
 // position) or SettledOver (done_by manager, a done entry saying so); why is the model's short reason, evidence the
 // newest position it looked at ("": the item's own newest). Any superseded reply draft is cleared and handling closed;
-// returns true when closeHandling queued a stop notice for a bound processing conversation. Under b.mu.
+// returns true when CloseHandling queued a stop notice for a bound processing conversation. Under b.mu.
 func (b *inboxBook) settleItem(it *InboxItem, how, why, position, evidence string, now time.Time) bool {
-	l := b.userLang()
+	l := b.UserLang()
 	closed := false
 	switch how {
 	case SettledReplied:
 		b.noteOwnerChatActive(it, now, now)
 		closed = b.clearSupersededReplyDraft(it, "self_replied", true, now)
 		link := &InboxChainLink{Type: LinkSource, Position: position}
-		b.chainAdd(it, InboxChainEntry{Kind: ChainSelfReplied, At: now.UTC(), Via: it.Source, Detail: why, Link: link,
+		b.ChainAdd(it, InboxChainEntry{Kind: ChainSelfReplied, At: now.UTC(), Via: it.Source, Detail: why, Link: link,
 			Text: i18n.T(l, "assistant-inbox_chain.self_replied", i18n.Args{"source": b.sourceName(it.Source)})})
 		it.Done(now, "replied")
 	case SettledOver:
 		closed = b.clearSupersededReplyDraft(it, "read", true, now)
 		it.Done(now, doneByManager)
-		b.chainAdd(it, InboxChainEntry{Kind: ChainDone, At: now.UTC(), By: doneByManager, Detail: why,
+		b.ChainAdd(it, InboxChainEntry{Kind: ChainDone, At: now.UTC(), By: doneByManager, Detail: why,
 			Text: i18n.T(l, "assistant-inbox_chain.done_over")})
 	default:
 		return false
@@ -160,17 +161,17 @@ func (s *Service) settleInbox(ctx context.Context) {
 		return
 	}
 	now, every := triagepace.Now(), triagepace.RecheckEvery(s.settings(ctx).InboxPaceSettings)
-	b.mu.Lock()
+	b.Hold()
 	if b.settleAsked == nil {
 		b.settleAsked, b.settleSeen = map[string]time.Time{}, map[string]string{}
 	}
 	if now.Sub(b.settlePass) < settleSpacing {
-		b.mu.Unlock()
+		b.Release()
 		b.settling.Unlock()
 		return
 	}
 	b.settlePass = now
-	todo := inboxcontext.SelectSettleBatch(b.items, b.settleAsked, b.settleSeen, now, every, settlePerPass,
+	todo := inboxcontext.SelectSettleBatch(b.Held().Items(), b.settleAsked, b.settleSeen, now, every, settlePerPass,
 		func(it *InboxItem) string { return it.ID },
 		func(it *InboxItem) bool { return it.Open() },
 		func(it *InboxItem) time.Time { return it.UpdatedAt },
@@ -178,7 +179,7 @@ func (s *Service) settleInbox(ctx context.Context) {
 		func(it *InboxItem) bool {
 			return b.settleCandidateLocked(it) || (ownerResponseCandidate(it) && b.settleSeen[it.ID] != it.OwnerResponse.Position)
 		})
-	b.mu.Unlock()
+	b.Release()
 	if len(todo) == 0 {
 		b.settling.Unlock()
 		return
@@ -186,13 +187,13 @@ func (s *Service) settleInbox(ctx context.Context) {
 	ctx = context.WithoutCancel(ctx)
 	go func() {
 		defer b.settling.Unlock()
-		var filed []*inboxWrite
-		var tell []*inboxWrite
+		var filed []*ledger.Write
+		var tell []*ledger.Write
 		for _, it := range todo {
-			b.mu.Lock()
+			b.Hold()
 			evidence := ownerResponseCandidate(it) && b.settleSeen[it.ID] != it.OwnerResponse.Position
 			skip := !evidence && !b.settleCandidateLocked(it)
-			b.mu.Unlock()
+			b.Release()
 			if skip || s.models().PurposeDisabled(ctx, purposeTriageRecheck) { // switched off during the pass: the rest wait
 				continue
 			}
@@ -209,17 +210,17 @@ func (s *Service) settleInbox(ctx context.Context) {
 		}
 		// Undone when its row can't be written: the next pass finds it again.
 		failed := s.saveWrites(ctx, filed, "its filing as handled elsewhere")
-		b.mu.Lock()
+		b.Hold()
 		for _, w := range filed {
-			if w.undone {
-				delete(b.settleSeen, w.it.ID)
-				b.settleAgain(w.it)
+			if w.Undone() {
+				delete(b.settleSeen, w.Item().ID)
+				b.settleAgain(w.Item())
 			}
 		}
-		b.mu.Unlock()
+		b.Release()
 		for _, w := range tell {
-			if !w.undone && !failed[w.it.ID] {
-				s.tellSoon(ctx, w.it)
+			if !w.Undone() && !failed[w.Item().ID] {
+				s.tellSoon(ctx, w.Item())
 			}
 		}
 	}()
@@ -246,7 +247,7 @@ func (b *inboxBook) settleSnapshotLocked(it *InboxItem) (settleSnapshot, bool) {
 	snap := settleSnapshot{connector: connectorID, thread: thread, anchor: anchor, last: it.Last,
 		start: it.Lark.StartPosition, settledOf: it.SettledOf, group: it.Lark.IsGroup, sugVer: suggestionVersion(it),
 		title: it.Title, summary: it.Summary, context: it.Context}
-	for _, o := range b.items {
+	for _, o := range b.Held().Items() {
 		if o == it || !o.Open() {
 			continue
 		}
@@ -257,8 +258,8 @@ func (b *inboxBook) settleSnapshotLocked(it *InboxItem) (settleSnapshot, bool) {
 	return snap, true
 }
 
-// settleOne looks at one item: the filing when it filed it (and whether closeHandling queued a stop notice), else nil.
-func (s *Service) settleOne(ctx context.Context, it *InboxItem) (*inboxWrite, bool) {
+// settleOne looks at one item: the filing when it filed it (and whether CloseHandling queued a stop notice), else nil.
+func (s *Service) settleOne(ctx context.Context, it *InboxItem) (*ledger.Write, bool) {
 	ctx, cancel := context.WithTimeout(ctx, settleTimeout)
 	defer cancel()
 	allowed, visibilityErr := s.inboxVisibilityModelAllowed(ctx, it)
@@ -266,18 +267,18 @@ func (s *Service) settleOne(ctx context.Context, it *InboxItem) (*inboxWrite, bo
 		return nil, false
 	}
 	b := &s.inbox
-	b.mu.Lock()
+	b.Hold()
 	if !b.settleCandidateLocked(it) {
-		b.mu.Unlock()
+		b.Release()
 		return nil, false
 	}
 	snap, ok := b.settleSnapshotLocked(it)
 	if !ok {
-		b.mu.Unlock()
+		b.Release()
 		return nil, false
 	}
 	asked := b.settleSeen[it.ID]
-	b.mu.Unlock()
+	b.Release()
 
 	var res struct {
 		Result string `json:"result"`
@@ -287,12 +288,12 @@ func (s *Service) settleOne(ctx context.Context, it *InboxItem) (*inboxWrite, bo
 		"call": connector.GroupToolCall{Thread: snap.thread, Name: connector.GroupMessagesAround, Args: args}}, &res)
 	if err != nil {
 		if inboxcontext.SettleToolUnsupported(err) {
-			b.mu.Lock()
+			b.Hold()
 			if b.settleNoGroup == nil {
 				b.settleNoGroup = map[string]bool{}
 			}
 			b.settleNoGroup[snap.connector] = true
-			b.mu.Unlock()
+			b.Release()
 		} else {
 			s.logf("inbox: looking for %s handled elsewhere: %v", it.ID, err)
 		}
@@ -318,8 +319,8 @@ func (s *Service) settleOne(ctx context.Context, it *InboxItem) (*inboxWrite, bo
 	if !answered { // a failed call is asked again next time
 		return nil, false
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	b.Hold()
+	defer b.Release()
 	if !b.settleCandidateLocked(it) || it.Last != snap.last || it.SettledOf != snap.settledOf || suggestionVersion(it) != snap.sugVer {
 		// Moved (or a fresh draft replaced the card) while the model was asked: re-evaluate on the next pass.
 		b.settleAgain(it)
@@ -329,7 +330,7 @@ func (s *Service) settleOne(ctx context.Context, it *InboxItem) (*inboxWrite, bo
 	if how == "" {
 		return nil, false
 	}
-	w := beginWrite(it)
+	w := ledger.BeginWrite(it)
 	tell := false
 	if how == settledCommitted {
 		if !b.offerFollowUpTodo(it, cmpText(todo, it.Summary), time.Now()) {
@@ -338,7 +339,7 @@ func (s *Service) settleOne(ctx context.Context, it *InboxItem) (*inboxWrite, bo
 	} else {
 		tell = b.settleItem(it, how, why, at, newest, time.Now())
 	}
-	b.settle(w)
+	b.Settle(w)
 	return w, tell
 }
 

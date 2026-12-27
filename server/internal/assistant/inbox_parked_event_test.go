@@ -160,17 +160,17 @@ func TestMutedInboxOnlyExactWaitWakesSupervisor(t *testing.T) {
 				it.Source, it.Preview = "larkcli", "Unrelated update"
 				it.Context = inboxread.LarkCurrentMessages + "[" + it.UpdatedAt.Format(time.RFC3339) + "] Release bot: Unrelated update" + inboxread.LarkBackground + object
 			}
-			s.inbox.mu.Lock()
-			s.inbox.items[it.ID] = it
+			s.inbox.Hold()
+			s.inbox.look().Items()[it.ID] = it
 			s.inbox.fileMuted(it, at.Add(2*time.Second), "Release bot")
 			if scenario == "manual done" {
 				it.Done(at.Add(3*time.Second), "user")
 			}
 			if scenario == "manual read" {
 				it.Done(at.Add(3*time.Second), "read")
-				s.inbox.chainAdd(it, InboxChainEntry{Kind: ChainDone, At: at.Add(3 * time.Second), By: "user"})
+				s.inbox.ChainAdd(it, InboxChainEntry{Kind: ChainDone, At: at.Add(3 * time.Second), By: "user"})
 			}
-			s.inbox.mu.Unlock()
+			s.inbox.Release()
 			before := len(sentToAgent(f))
 			s.forwardInboxToTodos(t.Context())
 			want := scenario == "exact" || scenario == "runtime wait"

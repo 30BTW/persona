@@ -115,9 +115,9 @@ func TestInboxAgentTreatsLegacyWorkAsPersonal(t *testing.T) {
 				delegationMachineTrust(t, h.Service, machine, trust)
 				it := actionItem("event", time.Now())
 				it.Agent = &InboxAgent{State: AgentRunning, ProcessingTurn: "machine-trust"}
-				h.Service.inbox.mu.Lock()
-				h.Service.inbox.items[it.ID] = it
-				h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Hold()
+				h.Service.inbox.look().Items()[it.ID] = it
+				h.Service.inbox.Release()
 				mid, sid, err := h.Service.startInboxAgent(context.Background(), cfg, it, "Handle this message")
 				if err != nil || mid != machine || sid == "" || h.f.made != 1 {
 					t.Fatalf("trust %q start: %s/%s, %v", trust, mid, sid, err)
@@ -142,10 +142,10 @@ func TestInboxResumesOnLegacyWorkMachine(t *testing.T) {
 	it := actionItem("event", now)
 	it.Agent = &InboxAgent{State: AgentRunning, MachineID: "work", SessionID: "twin-session", StartedAt: &now}
 	it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingLooking, MachineID: "work", SessionID: "twin-session"}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[it.ID] = it
 	h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteInstructed, Text: "Update"}, true, now)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	h.Service.originSet(ctx, "work", "twin-session", OriginInbox, it.ID, "")
 	if _, found := h.Service.conversationsByEvent(ctx)[it.ID]; !found {
 		t.Fatal("legacy work conversation not eligible for adoption")

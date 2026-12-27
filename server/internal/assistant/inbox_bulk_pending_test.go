@@ -52,8 +52,8 @@ func TestInboxBulkDoesNotAcknowledgePendingFiling(t *testing.T) {
 					it.Agent.Pending = nil
 					it.Agent.UndoNotesTold(0)
 					if first.reopen {
-						h.Service.inbox.file(it, time.Now().Add(-time.Minute), "user")
-						h.Service.inbox.closeHandling(it, "user", time.Now().Add(-time.Minute))
+						h.Service.inbox.File(it, time.Now().Add(-time.Minute), "user")
+						h.Service.inbox.CloseHandling(it, "user", time.Now().Add(-time.Minute))
 						it.Agent.Pending = nil
 					}
 					if failed := h.Service.saveInbox(context.Background(), []*InboxItem{it}); len(failed) != 0 {
@@ -196,8 +196,8 @@ func TestInboxBulkFilterIncludesPendingReopen(t *testing.T) {
 				t.Run(fmt.Sprintf("bulk=%v/action=%s/firstFail=%v", bulk, action, fail), func(t *testing.T) {
 					h, st := newBulkFailHub(t)
 					it := filingItem(h, "item")
-					h.Service.inbox.file(it, time.Now().Add(-time.Minute), "user")
-					h.Service.inbox.closeHandling(it, "user", time.Now().Add(-time.Minute))
+					h.Service.inbox.File(it, time.Now().Add(-time.Minute), "user")
+					h.Service.inbox.CloseHandling(it, "user", time.Now().Add(-time.Minute))
 					arrived, source, tier := filingItem(h, "arrived"), filingItem(h, "source"), filingItem(h, "tier")
 					for _, item := range []*InboxItem{it, arrived, source, tier} {
 						item.Tier, item.Last = TierFYI, "1"
@@ -235,11 +235,11 @@ func TestInboxBulkFilterIncludesPendingReopen(t *testing.T) {
 							if err != nil {
 								t.Fatal(err)
 							}
-							h.Service.inbox.mu.Lock()
+							h.Service.inbox.Hold()
 							arrived.Last = "2" // a listed row receives new content after that list
 							late = filingItem(h, "late")
 							late.Tier, late.Last, late.ArrivedOf, late.ArrivedAt = TierFYI, "1", "1", listedAt.Add(time.Second)
-							h.Service.inbox.mu.Unlock()
+							h.Service.inbox.Release()
 							body = fmt.Sprintf(`{"action":%q,"filter":{"source":"mail","tier":"fyi"},"as_of":%q}`, action, asOf)
 							code, competing = inboxCall(t, mux, "POST", "/api/v1/inbox/bulk", body)
 							if code != 200 {

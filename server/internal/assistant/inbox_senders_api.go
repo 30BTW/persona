@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
@@ -152,8 +153,8 @@ func (s *Service) inboxSendersRoutes() {
 		}
 		id := r.PathValue("id")
 		b := &s.inbox
-		b.mu.Lock()
-		it, ok := b.items[id]
+		b.Hold()
+		it, ok := b.Held().Items()[id]
 		var (
 			spec         inboxOutboundSpec
 			eligible     bool
@@ -163,7 +164,7 @@ func (s *Service) inboxSendersRoutes() {
 		)
 		if ok {
 			if it.MergedInto != "" {
-				sv := b.items[it.MergedInto]
+				sv := b.Held().Items()[it.MergedInto]
 				if sv == nil {
 					excluded = true
 				} else {
@@ -192,7 +193,7 @@ func (s *Service) inboxSendersRoutes() {
 				}
 			}
 		}
-		b.mu.Unlock()
+		b.Release()
 		if !ok {
 			_, storedOK, err := s.storedInboxItem(ctx, id)
 			if err != nil {
@@ -201,7 +202,7 @@ func (s *Service) inboxSendersRoutes() {
 				return
 			}
 			if !storedOK {
-				apierr.Write(w, http.StatusNotFound, errNoInboxItem)
+				apierr.Write(w, http.StatusNotFound, ledger.ErrNoItem)
 				return
 			}
 			apierr.WriteJSON(w, assistantwire.InboxSendersResponse{Options: []proto.SenderOption{}})
@@ -308,14 +309,14 @@ func (s *Service) replyInboxSelectedSender(ctx context.Context, r inboxReplyReq,
 		return false, &rpc.Error{Code: assistantwire.CodeInboxSendFailed, Message: "inbox configuration unavailable"}
 	}
 	b := &s.inbox
-	b.mu.Lock()
-	live := b.items[r.id]
+	b.Hold()
+	live := b.Held().Items()[r.id]
 	if live == nil {
-		b.mu.Unlock()
-		return false, errNoInboxItem
+		b.Release()
+		return false, ledger.ErrNoItem
 	}
 	if live.MergedInto != "" {
-		b.mu.Unlock()
+		b.Release()
 		return false, errInboxItemDone
 	}
 	excluded := inboxVisibilityWithMembersExcludedLocked(b, live, inboxCfg.Visibility)
@@ -348,7 +349,7 @@ func (s *Service) replyInboxSelectedSender(ctx context.Context, r inboxReplyReq,
 		draft = handed
 	}
 	repeated := !suggestionSendOnly(ctx) && r.once.Repeated(r.sendID, live.DoneBy == "replied", live.Open())
-	b.mu.Unlock()
+	b.Release()
 
 	if excluded {
 		return false, errCannotReply

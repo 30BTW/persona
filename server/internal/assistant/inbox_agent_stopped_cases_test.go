@@ -45,15 +45,15 @@ func oppStops(it *InboxItem) []InboxChainEntry {
 func TestOppInboxAgentStopWhenTheNodeNoLongerListsTheSession(t *testing.T) {
 	h, it := oppStoppedHub(t)
 	started := time.Now().Add(-5 * time.Hour)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Agent.StartedAt = &started
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	h.f.setSessions("box") // the machine answers, without s-sub
 	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{Enabled: true}, time.Now())
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	state, agent := it.Handling.State, it.Agent.State
 	stops := len(oppStops(it))
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if state == HandlingAgent && agent != AgentFailed && stops == 0 {
 		t.Fatalf("the item waits on a session the node no longer has: handling %q, agent %q, chain %+v", state, agent, it.Chain)
 	}
@@ -65,19 +65,19 @@ func TestOppInboxAgentStopWhenTheNodeNoLongerListsTheSession(t *testing.T) {
 func TestOppInboxAgentStopWhenTheLinkFellOffTheChain(t *testing.T) {
 	h, it := oppStoppedHub(t)
 	started := time.Now().Add(-5 * time.Hour)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Agent.StartedAt = &started
 	for range chainMax + 5 {
-		h.Service.inbox.chainAdd(it, InboxChainEntry{Kind: ChainReceived, Count: 1, Text: "more"})
+		h.Service.inbox.ChainAdd(it, InboxChainEntry{Kind: ChainReceived, Count: 1, Text: "more"})
 	}
-	h.Service.inbox.mu.Unlock()
-	if inboxLatestAgentLink(it) != nil {
+	h.Service.inbox.Release()
+	if it.LatestAgentLink() != nil {
 		t.Fatalf("the agent link is still on the chain: %+v", it.Chain[len(it.Chain)-3:])
 	}
 	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{Enabled: true}, time.Now())
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	state, agent := it.Handling.State, it.Agent.State
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if state == HandlingAgent && agent != AgentFailed {
 		t.Fatalf("an item whose link fell off the chain waits forever: handling %q, agent %q", state, agent)
 	}
@@ -95,9 +95,9 @@ func TestOppInboxAgentStopIsRecordedOnceUnderConcurrentTriggers(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	stops := len(oppStops(it))
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if stops != 1 {
 		t.Fatalf("%d stops recorded for one stop", stops)
 	}
@@ -117,9 +117,9 @@ func TestOppInboxAgentStopDetailShape(t *testing.T) {
 			h.f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s-sub", Status: proto.StatusIdle,
 				LastText: tc.last, UpdatedAt: time.Now().UTC()})
 			h.Service.inboxAgentTurnSettled(context.Background(), "box", "s-sub")
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			stops := oppStops(it)
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			if len(stops) != 1 {
 				t.Fatalf("%d stops: %+v", len(stops), it.Chain)
 			}
@@ -139,9 +139,9 @@ func TestOppInboxAgentStopDetailShape(t *testing.T) {
 func TestOppInboxAgentStopIgnoresTheHandlingConversation(t *testing.T) {
 	h, it := oppStoppedHub(t)
 	h.Service.inboxAgentTurnSettled(context.Background(), "server", "s1")
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	stops := len(oppStops(it))
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if stops != 0 {
 		t.Fatalf("the handling conversation's own turn was taken for an Agent stop: %+v", it.Chain)
 	}
@@ -155,9 +155,9 @@ func TestOppInboxAgentStopWaitsForAnAgentAwaitingTheUser(t *testing.T) {
 	h.f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s-sub", Status: proto.StatusBlocked, State: proto.StateNeedsYou,
 		PendingInteractions: 1, LastText: "May I run the deployment?", UpdatedAt: time.Now().UTC()})
 	h.Service.inboxAgentTurnSettled(context.Background(), "box", "s-sub")
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	stops := len(oppStops(it))
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if stops != 0 {
 		t.Fatalf("an Agent waiting for the user was reported as stopped: %+v", it.Chain)
 	}
@@ -170,12 +170,12 @@ func TestOppInboxAgentStopMarkerEvictedByTheChainCapDoesNotRepeat(t *testing.T) 
 	h, it := oppStoppedHub(t)
 	h.Service.inboxAgentTurnSettled(context.Background(), "box", "s-sub")
 	toldConv(t, h, "Agent 停了") // the first stop's own wake, before what this test counts
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	first := len(oppStops(it))
 	for range chainMax {
-		h.Service.inbox.chainAdd(it, InboxChainEntry{Kind: ChainCheck, Text: "looked again"})
+		h.Service.inbox.ChainAdd(it, InboxChainEntry{Kind: ChainCheck, Text: "looked again"})
 	}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if first != 1 {
 		t.Fatalf("the first stop was not recorded: %d", first)
 	}
@@ -194,9 +194,9 @@ func TestOppInboxAgentSweepLeavesAnAgentAwaitingTheUserAlone(t *testing.T) {
 	h.f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s-sub", Status: proto.StatusBlocked, State: proto.StateNeedsYou,
 		PendingInteractions: 1, LastText: "May I run the deployment?", UpdatedAt: time.Now().UTC()})
 	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{Enabled: true}, time.Now())
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	state, stops := it.Handling.State, len(oppStops(it))
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if stops != 0 || state != HandlingAgent {
 		t.Fatalf("the sweep took a parked Agent for a stopped one: handling %q, stops %d, chain %+v", state, stops, it.Chain)
 	}
@@ -209,9 +209,9 @@ func TestOppInboxAgentStopWaitsForTheNodesQueuedInput(t *testing.T) {
 	h.f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s-sub", Status: proto.StatusIdle,
 		Queued: []string{"also check the tests"}, LastText: "the example is fixed", UpdatedAt: time.Now().UTC()})
 	h.Service.inboxAgentTurnSettled(context.Background(), "box", "s-sub")
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	stops := len(oppStops(it))
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if stops != 0 {
 		t.Fatalf("queued input was taken for a stop: %+v", it.Chain)
 	}

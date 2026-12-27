@@ -52,12 +52,12 @@ func TestInboxTaskDoneFilesLinkedItem(t *testing.T) {
 			if c.twin {
 				it.Agent.State, it.Agent.MachineID, it.Agent.SessionID = AgentDrafted, "server", "handling-1"
 			}
-			s.inbox.mu.Lock()
-			s.inbox.items[it.ID] = it
-			s.inbox.mu.Unlock()
+			s.inbox.Hold()
+			s.inbox.look().Items()[it.ID] = it
+			s.inbox.Release()
 			s.linkInboxTaskURLs(ctx)
-			s.inbox.mu.Lock()
-			defer s.inbox.mu.Unlock()
+			s.inbox.Hold()
+			defer s.inbox.Release()
 			if filed := !it.Open(); filed != c.wantFiled {
 				t.Fatalf("filed=%v, want %v (done_by %q)", filed, c.wantFiled, it.DoneBy)
 			}
@@ -67,7 +67,7 @@ func TestInboxTaskDoneFilesLinkedItem(t *testing.T) {
 			if it.DoneBy != doneByManager || (it.Agent != nil && len(it.Agent.Pending) > 0) {
 				t.Fatalf("done_by %q pending %+v, want %q and 0 pending notes", it.DoneBy, it.Agent.Pending, doneByManager)
 			}
-			want := i18n.T(s.inbox.userLang(), "assistant-inbox_chain.done_task")
+			want := i18n.T(s.inbox.UserLang(), "assistant-inbox_chain.done_task")
 			var found bool
 			for _, e := range it.Chain {
 				if e.Kind == ChainDone && e.Text == want && e.Detail == "Review the change" && e.Link != nil && e.Link.ID == todo.ID {
@@ -79,9 +79,9 @@ func TestInboxTaskDoneFilesLinkedItem(t *testing.T) {
 			}
 			// Reopened by hand, the same finished to-do doesn't file it again.
 			it.DoneAt, it.DoneBy = nil, ""
-			s.inbox.mu.Unlock()
+			s.inbox.Release()
 			s.linkInboxTaskURLs(ctx)
-			s.inbox.mu.Lock()
+			s.inbox.Hold()
 			if !it.Open() {
 				t.Fatalf("filed again after a reopen: %+v", it)
 			}

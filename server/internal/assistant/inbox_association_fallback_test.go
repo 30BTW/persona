@@ -44,9 +44,9 @@ func testInboxAssociationOutboundChat(t *testing.T, recalled bool) {
 	it := &InboxItem{ID: "chat:new", Kind: KindGroup, Source: migratedConnectorID, Last: "reply-2",
 		Preview: "The requested numbers are ready.", UpdatedAt: now,
 		Group: &InboxGroup{Connector: migratedConnectorID, Thread: "chat:test-chat"}}
-	s.inbox.mu.Lock()
-	s.inbox.items[it.ID] = it
-	s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	s.inbox.look().Items()[it.ID] = it
+	s.inbox.Release()
 	before := len(sentToAgent(f))
 	s.forwardInboxToTodos(ctx)
 	s.forwardInboxToTodos(ctx)
@@ -87,9 +87,9 @@ func TestInboxAssociationJudgeOnlyWakesEvidencedHighConfidence(t *testing.T) {
 			in.model = model
 			it := &InboxItem{ID: "event:test", Kind: KindMention, Source: "example", Last: "reply-2",
 				Preview: "The rollout completed and needs confirmation.", UpdatedAt: time.Now(), Agent: &InboxAgent{State: AgentQueued}}
-			s.inbox.mu.Lock()
-			s.inbox.items[it.ID] = it
-			s.inbox.mu.Unlock()
+			s.inbox.Hold()
+			s.inbox.look().Items()[it.ID] = it
+			s.inbox.Release()
 			tasks := []prompts.InboxTask{{ID: todo.ID, Title: "Complete the rollout", State: "active"}}
 			if !s.linkTaskFor(ctx, it, tasks, nil) || it.Agent.TodoID != "" {
 				t.Fatalf("expected the Inbox judge to keep TodoID empty for a suggested link: %+v", it.Agent)

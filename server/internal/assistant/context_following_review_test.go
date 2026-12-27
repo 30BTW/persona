@@ -29,9 +29,9 @@ func TestSnapshotFollowingThroughTheSnapshot(t *testing.T) {
 	waiting := followingReviewItem("lark:f1:1", &InboxFollow{Who: "张工", Next: "再问一次进度", CheckAt: &checkAt},
 		&InboxHandling{State: HandlingWaiting}, TierAction)
 	needs := followingReviewItem("lark:f1:2", nil, &InboxHandling{State: HandlingDone}, TierAction)
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[waiting.ID], h.Service.inbox.items[needs.ID] = waiting, needs
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[waiting.ID], h.Service.inbox.look().Items()[needs.ID] = waiting, needs
+	h.Service.inbox.Release()
 
 	text := followingGateSnapshot(t, h)
 
@@ -66,21 +66,21 @@ func TestSnapshotFollowingLoadsColdInboxAndWritesNothing(t *testing.T) {
 	it := followingReviewItem("lark:f1:1", &InboxFollow{Who: "张工", Next: "再问一次", CheckAt: &checkAt},
 		&InboxHandling{State: HandlingWaiting}, TierAction)
 	raw := rawJSON(it)
-	h.Service.inbox.mu.Lock()
-	delete(h.Service.inbox.items, it.ID)
-	h.Service.inbox.mu.Unlock()
-	h.Service.inbox.loaded.Store(false)
+	h.Service.inbox.Hold()
+	delete(h.Service.inbox.look().Items(), it.ID)
+	h.Service.inbox.Release()
+	h.Service.inbox.look().SetLoaded(false)
 	h.st.imu.Lock()
 	h.st.rows[it.ID] = raw
 	h.st.imu.Unlock()
 
 	followingGateSnapshot(t, h)
-	if got := h.Service.inbox.items[it.ID]; got == nil {
+	if got := h.Service.inbox.look().Items()[it.ID]; got == nil {
 		t.Fatal("the snapshot's read did not load the stored item: a cold start reads as an empty inbox")
 	}
-	h.Service.inbox.mu.Lock()
-	before := briefFollowingTestCopy([]InboxItem{*h.Service.inbox.items[it.ID]})[0]
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	before := briefFollowingTestCopy([]InboxItem{*h.Service.inbox.look().Items()[it.ID]})[0]
+	h.Service.inbox.Release()
 
 	followingGateSnapshot(t, h)
 	h.st.imu.Lock()
@@ -89,9 +89,9 @@ func TestSnapshotFollowingLoadsColdInboxAndWritesNothing(t *testing.T) {
 	if writes != 0 {
 		t.Fatalf("reading the snapshot wrote the item %d times", writes)
 	}
-	h.Service.inbox.mu.Lock()
-	after := h.Service.inbox.items[it.ID]
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	after := h.Service.inbox.look().Items()[it.ID]
+	h.Service.inbox.Release()
 	if got := rawJSON(after); got == nil || !reflect.DeepEqual(got, rawJSON(&before)) {
 		t.Fatalf("reading the snapshot changed the item:\n got %+v\nwant %+v", after, before)
 	}
@@ -226,9 +226,9 @@ func TestSnapshotFollowingSaysNoneWhenTheLastMatterEnds(t *testing.T) {
 	}
 
 	filedAt := time.Now()
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.DoneAt, it.DoneBy = &filedAt, "user"
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	text := followingGateSnapshot(t, h)
 	if !strings.Contains(text, "- 在跟的事：没有") {
 		t.Fatalf("an empty section is missing once the matter ended:\n%s", text)

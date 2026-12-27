@@ -38,9 +38,9 @@ func TestInboxReplyApprovalLegacyWarningSurvivesRestart(t *testing.T) {
 			if clock == "legacy source time" {
 				it.Agent.DraftedAt = nil
 			}
-			s.inbox.mu.Lock()
-			s.inbox.items[it.ID] = it
-			s.inbox.mu.Unlock()
+			s.inbox.Hold()
+			s.inbox.look().Items()[it.ID] = it
+			s.inbox.Release()
 			if failed := s.saveInbox(ctx, []*InboxItem{it}); failed[it.ID] {
 				t.Fatal("could not store the original legacy draft")
 			}
@@ -72,14 +72,14 @@ func TestInboxReplyApprovalLegacyWarningSurvivesRestart(t *testing.T) {
 			if err := restarted.inboxReady(ctx); err != nil {
 				t.Fatal(err)
 			}
-			restarted.inbox.mu.Lock()
-			recovered := restarted.inbox.items[it.ID]
+			restarted.inbox.Hold()
+			recovered := restarted.inbox.look().Items()[it.ID]
 			if recovered == nil || recovered.Suggestion != nil || recovered.Agent == nil ||
 				recovered.Agent.Draft != "The prepared answer." || !strings.Contains(recovered.Agent.Note, "20") ||
 				!strings.Contains(record.CurrentSuggestion(recovered).Note, "20") {
 				t.Errorf("Postgres reload lost the legacy draft warning: %+v", recovered)
 			}
-			restarted.inbox.mu.Unlock()
+			restarted.inbox.Release()
 			restarted.superviseWatch(ctx, now.Add(time.Minute))
 			nextHub.mu.Lock()
 			if len(nextHub.pushes) != 0 {
@@ -101,7 +101,7 @@ func TestInboxReplyApprovalLegacyFailedSaveProtectsNote(t *testing.T) {
 				close(done)
 			}()
 			approvalAwaitWrite(t, st)
-			s.inbox.mu.Lock()
+			s.inbox.Hold()
 			stagedWarning := strings.Contains(it.Agent.Note, "20")
 			switch replacement {
 			case "new note":
@@ -110,7 +110,7 @@ func TestInboxReplyApprovalLegacyFailedSaveProtectsNote(t *testing.T) {
 				it.Agent = &InboxAgent{State: AgentDrafted, Draft: "New draft", Note: "New explanation", DraftedAt: &now}
 			}
 			want, _ := json.Marshal(it)
-			s.inbox.mu.Unlock()
+			s.inbox.Release()
 			close(st.release)
 			<-done
 			if !stagedWarning {
@@ -158,9 +158,9 @@ func TestInboxReplyApprovalLegacyRepairsExistingReceipt(t *testing.T) {
 				Chain:         []InboxChainEntry{{ID: "original-check", Kind: ChainCheck, Text: explanation}},
 				Connector:     &InboxConnector{Thread: "legacy-thread", URL: "https://example.com/messages/legacy"}}
 			legacyApprovalDraft(it)
-			s.inbox.mu.Lock()
-			s.inbox.items[it.ID] = it
-			s.inbox.mu.Unlock()
+			s.inbox.Hold()
+			s.inbox.look().Items()[it.ID] = it
+			s.inbox.Release()
 			if failed := s.saveInbox(ctx, []*InboxItem{it}); failed[it.ID] {
 				t.Fatal("could not store the already-reminded legacy draft")
 			}
@@ -185,7 +185,7 @@ func TestInboxReplyApprovalLegacyRepairsExistingReceipt(t *testing.T) {
 			if err := restarted.inboxReady(ctx); err != nil {
 				t.Fatal(err)
 			}
-			recovered := restarted.inbox.items[it.ID]
+			recovered := restarted.inbox.look().Items()[it.ID]
 			if recovered == nil || recovered.Suggestion != nil || recovered.Agent == nil ||
 				recovered.Agent.Note != "Original note\n"+explanation || !recovered.Urgent ||
 				recovered.Reason != explanation {
@@ -272,7 +272,7 @@ func TestInboxReplyApprovalLegacyRepairFailedSavePreservesReplacement(t *testing
 				close(done)
 			}()
 			approvalAwaitWrite(t, st)
-			s.inbox.mu.Lock()
+			s.inbox.Hold()
 			staged := it.Agent.Note == "Original note\n"+explanation
 			switch replacement {
 			case "new note":
@@ -284,7 +284,7 @@ func TestInboxReplyApprovalLegacyRepairFailedSavePreservesReplacement(t *testing
 				it.Suggestion = record.CurrentSuggestion(it)
 			}
 			want, _ := json.Marshal(it)
-			s.inbox.mu.Unlock()
+			s.inbox.Release()
 			close(st.release)
 			<-done
 			got, _ := json.Marshal(it)

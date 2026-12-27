@@ -20,13 +20,13 @@ func TestInboxSuggestionInstructWithoutSuggestion(t *testing.T) {
 	for _, state := range []string{HandlingWaiting, HandlingFailed, HandlingAgent} {
 		t.Run(state, func(t *testing.T) {
 			h, _, it := handledHub(t)
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			if state == HandlingFailed {
 				h.Service.inbox.failHandling(it, "example failure", time.Now())
 			} else {
-				h.Service.inbox.setHandling(it, state, "", time.Now())
+				it.SetHandling(state, "", time.Now())
 			}
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 
 			code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"Check the current state and try again"}`)
 			handling, _ := out["handling"].(map[string]any)
@@ -39,12 +39,12 @@ func TestInboxSuggestionInstructWithoutSuggestion(t *testing.T) {
 			toldConv(t, h, "Check the current state and try again")
 			// The conversation records the send before the inbox acknowledges the delivered note.
 			waitFor(t, "the delivered instruction to leave the inbox queue", func() bool {
-				h.Service.inbox.mu.Lock()
-				defer h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Hold()
+				defer h.Service.inbox.Release()
 				return len(it.Agent.Pending) == 0
 			})
-			h.Service.inbox.mu.Lock()
-			defer h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Hold()
+			defer h.Service.inbox.Release()
 			if it.Agent.SessionID != "s1" || it.Handling.State != HandlingLooking || it.Handling.Error != "" || it.Agent.Wake || len(it.Agent.Pending) != 0 {
 				t.Fatalf("handling after %s: %+v %+v", state, it.Agent, it.Handling)
 			}
@@ -69,9 +69,9 @@ func TestInboxSuggestionInstructWithoutConversation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h, _, it := handledHub(t)
-				h.Service.inbox.mu.Lock()
+				h.Service.inbox.Hold()
 				tc.clear(it)
-				h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Release()
 				before := len(conversationStarts(h.f))
 
 				code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"Start fresh and check the request"}`)
@@ -89,8 +89,8 @@ func TestInboxSuggestionInstructWithoutConversation(t *testing.T) {
 				if !strings.Contains(text, "Start fresh and check the request") {
 					t.Fatalf("the first message lost the instruction:\n%s", text)
 				}
-				h.Service.inbox.mu.Lock()
-				defer h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Hold()
+				defer h.Service.inbox.Release()
 				if it.Agent == nil || it.Agent.SessionID == "" || it.Agent.State != AgentRunning || it.Handling == nil ||
 					it.Handling.State != HandlingLooking || len(it.Agent.Pending) != 0 {
 					t.Fatalf("started handling: %+v %+v", it.Agent, it.Handling)
@@ -119,9 +119,9 @@ func TestInboxSuggestionVersionZeroStaleRules(t *testing.T) {
 			if code != 409 || out["code"] != "suggestion_stale" {
 				t.Fatalf("%s: %d %v", body, code, out)
 			}
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			g := record.CurrentSuggestion(it)
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			if g == nil || g.Version != 1 {
 				t.Fatalf("%s consumed the current suggestion: %+v", body, g)
 			}
@@ -140,15 +140,15 @@ func TestInboxSuggestionVersionZeroStaleRules(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _, it := handledHub(t)
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			chain := len(it.Chain)
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			code, out := suggestionCall(t, h, it.ID, tc.body)
 			if code != 409 || out["code"] != "suggestion_stale" {
 				t.Fatalf("stale response: %d %v", code, out)
 			}
-			h.Service.inbox.mu.Lock()
-			defer h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Hold()
+			defer h.Service.inbox.Release()
 			if len(it.Chain) != chain || record.CurrentSuggestion(it) != nil {
 				t.Fatalf("a stale call changed the item: %+v", it)
 			}
@@ -158,9 +158,9 @@ func TestInboxSuggestionVersionZeroStaleRules(t *testing.T) {
 
 func TestInboxSuggestionInstructWithoutSuggestionDone(t *testing.T) {
 	h, _, it := handledHub(t)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Done(time.Now(), "user")
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"Reopen this"}`)
 	if code != 409 || out["code"] != "inbox_item_done" {
 		t.Fatalf("done item: %d %v", code, out)
@@ -169,15 +169,15 @@ func TestInboxSuggestionInstructWithoutSuggestionDone(t *testing.T) {
 
 func TestInboxSuggestionInstructWithoutSuggestionAnswerOnly(t *testing.T) {
 	h, _, it := handledHub(t)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	chain := len(it.Chain)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"Try again"}`, roleAnswer)
 	if code != 403 {
 		t.Fatalf("answer-only device: %d %v", code, out)
 	}
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
 	if len(it.Chain) != chain || len(it.Agent.Pending) != 0 {
 		t.Fatalf("an answer-only instruction changed the item: %+v", it)
 	}
@@ -187,9 +187,9 @@ func TestInboxSuggestionInstructWithoutSuggestionAnswerOnly(t *testing.T) {
 func TestInboxSuggestionInstructWithoutSuggestionDisabled(t *testing.T) {
 	h, _, it := handledHub(t)
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = false })
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Agent, it.Handling = nil, nil
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	words := "Try again when available"
 	out, err := h.Service.actOnSuggestion(context.Background(), it.ID, suggestionReq{Version: 0, Action: suggestInstruct, Text: &words}, true)
 	if err != nil {

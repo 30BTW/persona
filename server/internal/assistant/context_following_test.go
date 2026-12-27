@@ -34,10 +34,9 @@ func snapshotFollowingTestItem(id, state string, checkAt *time.Time) *InboxItem 
 
 func snapshotFollowingTestService(items ...*InboxItem) *Service {
 	s := withKnowledge(&Service{})
-	s.inbox.init()
-	s.inbox.loaded.Store(true)
+	s.inbox.look().SetLoaded(true)
 	for _, it := range items {
-		s.inbox.items[it.ID] = it
+		s.inbox.look().Items()[it.ID] = it
 	}
 	return s
 }
@@ -94,7 +93,7 @@ func TestFollowingInboxItemsFiltersAndDoesNotMutate(t *testing.T) {
 	if len(rows) != 3 || total != 3 {
 		t.Fatalf("snapshot has %d rows and total %d, want 3 and 3", len(rows), total)
 	}
-	if !reflect.DeepEqual(s.inbox.items, before) {
+	if !reflect.DeepEqual(s.inbox.look().Items(), before) {
 		t.Fatal("reading the following snapshot changed the inbox items")
 	}
 
@@ -103,7 +102,7 @@ func TestFollowingInboxItemsFiltersAndDoesNotMutate(t *testing.T) {
 			got[i].Follow.Who = "changed in the returned copy"
 		}
 	}
-	if s.inbox.items["waiting"].Follow.Who == "changed in the returned copy" {
+	if s.inbox.look().Items()["waiting"].Follow.Who == "changed in the returned copy" {
 		t.Fatal("the returned item shares its follow data with the inbox")
 	}
 }

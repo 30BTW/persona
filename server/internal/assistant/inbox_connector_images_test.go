@@ -12,8 +12,8 @@ import (
 func TestConnectorSameMoveGainsPreviewImageWithoutRecount(t *testing.T) {
 	h := newInboxHub(t)
 	now := time.Now()
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
 	move := thing("image", now)
 	h.Service.inbox.applyConnector("example", "Example", []connectorwire.InboxThing{move}, now)
 	item := openItems(h)[0]
@@ -31,8 +31,8 @@ func TestConnectorSameMoveGainsPreviewImageWithoutRecount(t *testing.T) {
 func TestCompletedConnectorMoveGainsPreviewWithoutReopening(t *testing.T) {
 	h := newInboxHub(t)
 	now := time.Now()
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
 	move := thing("om_example", now.Add(-time.Hour))
 	h.Service.inbox.applyConnector("example", "Example", []connectorwire.InboxThing{move}, now)
 	item := openItems(h)[0]
@@ -57,8 +57,8 @@ func TestConnectorImageDoneDelivery(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/completed=%t", incomingDone, alreadyDone), func(t *testing.T) {
 				h := newInboxHub(t)
 				now := time.Now()
-				h.Service.inbox.mu.Lock()
-				defer h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Hold()
+				defer h.Service.inbox.Release()
 				move := thing("om_example", now.Add(-time.Hour))
 				h.Service.inbox.applyConnector("example", "Example", []connectorwire.InboxThing{move}, now)
 				item := openItems(h)[0]

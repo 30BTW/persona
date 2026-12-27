@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
@@ -222,13 +223,13 @@ func (s *Service) groupEvents(connectorID, thread, query string) []groupEvent {
 // configuration snapshot used to authorize a pre-admission batch. The old wrapper retains the legacy signature.
 func (s *Service) groupEventsWithVisibility(connectorID, thread, query string, visibility *assistantwire.InboxVisibilityConfig) []groupEvent {
 	b := &s.inbox
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	selected := inboxreconcile.SelectGroupEventCandidates(b.items, query, time.Now().Add(-groupDoneFor), TierNoise, KindDM, groupDoneCountMax, groupOpenMax, groupDoneMax,
+	b.Hold()
+	defer b.Release()
+	selected := inboxreconcile.SelectGroupEventCandidates(b.Held().Items(), query, time.Now().Add(-groupDoneFor), TierNoise, KindDM, groupDoneCountMax, groupOpenMax, groupDoneMax,
 		func(it *InboxItem) (bool, *time.Time, string, string, int, string) {
 			ok := it.Group != nil && it.Group.Connector == connectorID && sameConversation(it.Group.Thread, thread) && it.MergedInto == "" && !inboxVisibilityWithMembersExcludedLocked(b, it, visibility)
 			return ok, it.DoneAt, it.Tier, it.Kind, it.Count, it.Title + "\n" + it.Summary + "\n" + string(it.Meta)
-		}, newerItem)
+		}, ledger.NewerItem)
 	out := make([]groupEvent, 0, len(selected))
 	for _, it := range selected {
 		out = append(out, groupEvent{ID: it.ID, Title: it.Title, Summary: it.Summary, Tier: it.Tier, Version: record.VersionOf(it), Done: it.DoneAt != nil, Meta: it.Meta})
@@ -470,23 +471,23 @@ func (s *Service) writeGroup(ctx context.Context, c assistantwire.InboxSource, t
 	syncExtRuleVis(ctx, s)
 	twinDisabled := !s.inboxConfig(ctx).Agent.Enabled // read before taking b.mu below
 	b := &s.inbox
-	b.mu.Lock()
+	b.Hold()
 	b.joinDMFallback(c.ID, t, plan)
 	b.foldNoise(c.ID, t.Thread, plan)
-	b.mu.Unlock()
+	b.Release()
 	var saved []*InboxItem
 	pending := map[string]*InboxItem{}
 	for _, e := range plan.events {
 		e.unpublished = pending
 		a := connector.GroupAppend{Thread: t.Thread, Messages: e.messages, Continues: e.continues}
 		if e.existing != "" {
-			b.mu.Lock()
-			if cur := b.items[e.existing]; cur != nil {
+			b.Hold()
+			if cur := b.Held().Items()[e.existing]; cur != nil {
 				a.Event, a.Meta = cur.ID, cur.Meta
 			} else {
 				a.Continues = e.existing
 			}
-			b.mu.Unlock()
+			b.Release()
 		}
 		var thing connector.InboxThing
 		var err error
@@ -510,7 +511,7 @@ func (s *Service) writeGroup(ctx context.Context, c assistantwire.InboxSource, t
 	// what group.append took, and a repeated batch is related once), so an undone event would never come back and an
 	// existing one would hand the connector stale meta. Memory keeps the events; the row catches up at their next save.
 	rc := s.entityReconContext(ctx)
-	b.mu.Lock()
+	b.Hold()
 	now := time.Now()
 	saved = b.followMerged(saved, now)
 	savedIDs := make(map[string]bool, len(saved))
@@ -539,15 +540,15 @@ func (s *Service) writeGroup(ctx context.Context, c assistantwire.InboxSource, t
 			}
 		}
 	}
-	b.mu.Unlock()
+	b.Release()
 	s.prepareExternalInbox(ctx, saved)
-	b.mu.Lock()
+	b.Hold()
 	for id, it := range pending {
-		if !b.has(id) {
-			b.publishItem(id, it)
+		if !b.Has(id) {
+			b.Publish(id, it)
 		}
 	}
-	b.mu.Unlock()
+	b.Release()
 	for id := range s.saveInbox(ctx, saved) {
 		s.logf("inbox: %s: event %s could not be saved; it stays in memory until its next save", c.ID, id)
 	}
@@ -609,9 +610,9 @@ func keepsWords(it *InboxItem) bool {
 // nothing is stored or announced again (nil).
 func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e plannedEvent, thing connector.InboxThing, byModel bool) *InboxItem {
 	b := &s.inbox
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	it := b.items[thing.ID]
+	b.Hold()
+	defer b.Release()
+	it := b.Held().Items()[thing.ID]
 	if it == nil {
 		it = e.unpublished[thing.ID]
 	}
@@ -665,8 +666,8 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 	if reopened {
 		it.RetireTurn(false)
 		it.DoneAt, it.DoneBy = nil, ""
-		b.chainAdd(it, InboxChainEntry{Kind: ChainReopened, Via: it.Source,
-			Text: i18n.T(b.userLang(), "assistant-inbox_chain.reopened")})
+		b.ChainAdd(it, InboxChainEntry{Kind: ChainReopened, Via: it.Source,
+			Text: i18n.T(b.UserLang(), "assistant-inbox_chain.reopened")})
 	}
 	tierBefore := it.Tier
 	owned := it.HandlesNewMessages()
@@ -737,7 +738,7 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 	case fallbackFloorRaised && !policyChanged && higherTier(tierBefore, it.Tier) != tierBefore:
 		// Only an actual final rise from this batch's fallback rule floor bypasses noteTriaged's same-text dedup: a
 		// conversation may since have concluded at a lower tier, making this a new decision despite the earlier text.
-		b.chainAdd(it, record.TriagedEntry(b.userLang(), it))
+		b.ChainAdd(it, record.TriagedEntry(b.UserLang(), it))
 	case !keepDone && (tierBefore != it.Tier || prev.last == ""):
 		b.noteTriaged(it)
 	}
@@ -752,7 +753,7 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 		if inboxreconcile.ShouldReopenIntoLooking(e.twinDisabled, b.policyTwin(it) == TwinNever, it.Source, it.Kind,
 			it.Agent.SessionID, it.Context, it.ExternallyRouted(), it.VisibilityExcluded, it.Agent.Of, it.Last) {
 			it.Agent.StartedAt, it.Agent.Back = nil, ""
-			b.setHandling(it, HandlingLooking, "", now)
+			it.SetHandling(HandlingLooking, "", now)
 		}
 	}
 	if m != nil && it.Open() {
@@ -765,10 +766,10 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 	if it.GroupSummaryPending {
 		it.TriagedAt, it.TriageRev, it.RuleOf = triagedAt, triageRev, it.Last
 	}
-	if e.unpublished != nil && it.CheckingRoute() && !it.Urgent && b.items[it.ID] == nil {
+	if e.unpublished != nil && it.CheckingRoute() && !it.Urgent && b.Held().Items()[it.ID] == nil {
 		e.unpublished[it.ID] = it
 	} else {
-		b.publishItem(it.ID, it)
+		b.Publish(it.ID, it)
 	}
 	return it
 }
@@ -781,12 +782,12 @@ func (b *inboxBook) joinDMFallback(connectorID string, t connector.InboxThing, p
 	}
 	target, ok := inboxreconcile.PickDMFallbackTarget(plan.fallbackCandidates, nil, t.Kind == KindDM, time.Now().Add(-groupDMJoinWithin),
 		func(id string) (*InboxItem, bool, bool, time.Time) {
-			it := b.items[id]
+			it := b.Held().Items()[id]
 			if it == nil {
 				return nil, false, false, time.Time{}
 			}
 			return it, it.Group != nil && it.Group.Connector == connectorID && sameConversation(it.Group.Thread, t.Thread), it.Kind == KindDM, it.UpdatedAt
-		}, newerItem)
+		}, ledger.NewerItem)
 	if !ok {
 		return
 	}
@@ -811,9 +812,9 @@ func (b *inboxBook) joinDMFallback(connectorID string, t connector.InboxThing, p
 func (b *inboxBook) foldNoise(connectorID, thread string, plan *groupPlan) {
 	openID := ""
 	var open *InboxItem
-	for _, it := range b.items {
+	for _, it := range b.Held().Items() {
 		if it.Group != nil && it.Group.Connector == connectorID && it.Group.Thread == thread && it.Open() && it.Tier == TierNoise &&
-			(open == nil || newerItem(it, open)) {
+			(open == nil || ledger.NewerItem(it, open)) {
 			open, openID = it, it.ID
 		}
 	}
@@ -824,7 +825,7 @@ func (b *inboxBook) foldNoise(connectorID, thread string, plan *groupPlan) {
 		func(e *plannedEvent) string { return e.tier },
 		func(e *plannedEvent) (string, bool) {
 			if e.existing != "" {
-				if it := b.items[e.existing]; it != nil {
+				if it := b.Held().Items()[e.existing]; it != nil {
 					if e.dmJoined || !it.Open() || e.settled != "" {
 						return "", true
 					}
@@ -861,12 +862,12 @@ func (s *Service) composeEvent(connectorID string, t connector.InboxThing, a con
 		thing.Context = inboxview.EventText(t.Context, t.Group.New, a.Messages, true)
 	} else {
 		b := &s.inbox
-		b.mu.Lock()
-		if cur := b.items[a.Event]; cur != nil {
+		b.Hold()
+		if cur := b.Held().Items()[a.Event]; cur != nil {
 			thing.ID, thing.Title = cur.ID, cur.Title
 			thing.Context = strings.TrimSpace(cur.Context + "\n" + inboxview.EventText(t.Context, t.Group.New, a.Messages, false))
 		}
-		b.mu.Unlock()
+		b.Release()
 	}
 	return thing
 }

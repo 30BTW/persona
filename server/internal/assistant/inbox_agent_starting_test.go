@@ -22,13 +22,13 @@ func TestInboxNotesToldWhileTheAgentStartsAreKept(t *testing.T) {
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 			it := actionItem("x", time.Now())
 			it.Agent = &InboxAgent{State: AgentQueued, Task: "查 1013 是否合入"}
-			h.Service.inbox.items[it.ID] = it
+			h.Service.inbox.look().Items()[it.ID] = it
 			called := false
 			hook := func(f *fakeHub, p map[string]any) {
 				called = true
-				h.Service.inbox.mu.Lock()
+				h.Service.inbox.Hold()
 				h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteNewMessages}, wake, time.Now())
-				h.Service.inbox.mu.Unlock()
+				h.Service.inbox.Release()
 			}
 			h.f.mu.Lock()
 			h.f.onStart, h.f.onAssistantSend = hook, hook
@@ -40,9 +40,9 @@ func TestInboxNotesToldWhileTheAgentStartsAreKept(t *testing.T) {
 			if !called {
 				t.Fatal("the start never reached the node")
 			}
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			a := *it.Agent
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			if a.SessionID == "" || a.State != AgentRunning {
 				t.Fatalf("wake %v: the started conversation was not kept: %+v", wake, a)
 			}
@@ -63,8 +63,8 @@ func TestInboxNotesToldWhileTheAgentStartsAreKept(t *testing.T) {
 
 // fullPending queues the most notes an event's conversation keeps waiting (tell trims to the latest 20).
 func fullPending(h *inboxHub, it *InboxItem) {
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	defer h.Service.inbox.Release()
 	for i := range 20 {
 		h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteInstructed, Text: fmt.Sprintf("old-%d", i)}, false, time.Now())
 	}
@@ -77,7 +77,7 @@ func TestInboxNoteToldWhileTheAgentStartsWithFullPendingIsKept(t *testing.T) {
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 	it := actionItem("x", time.Now())
 	it.Agent = &InboxAgent{State: AgentQueued, Task: "查 1013 是否合入"}
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	fullPending(h, it)
 	called := false
 	hook := func(f *fakeHub, p map[string]any) {
@@ -85,9 +85,9 @@ func TestInboxNoteToldWhileTheAgentStartsWithFullPendingIsKept(t *testing.T) {
 			return
 		}
 		called = true
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteInstructed, Text: "new-during-start"}, false, time.Now())
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 	}
 	h.f.mu.Lock()
 	h.f.onStart, h.f.onAssistantSend = hook, hook
@@ -99,9 +99,9 @@ func TestInboxNoteToldWhileTheAgentStartsWithFullPendingIsKept(t *testing.T) {
 	if !called {
 		t.Fatal("the start never reached the node")
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	a := *it.Agent
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if a.SessionID == "" || a.State != AgentRunning {
 		t.Fatalf("the started conversation was not kept: %+v", a)
 	}
@@ -124,7 +124,7 @@ func TestInboxNoteToldWhileDeliveringFullPendingIsKept(t *testing.T) {
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 	it := actionItem("x", time.Now())
 	it.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "s1", Task: "查 1013 是否合入"}
-	h.Service.inbox.items[it.ID] = it
+	h.Service.inbox.look().Items()[it.ID] = it
 	fullPending(h, it)
 	called := false
 	h.f.mu.Lock()
@@ -133,9 +133,9 @@ func TestInboxNoteToldWhileDeliveringFullPendingIsKept(t *testing.T) {
 			return
 		}
 		called = true
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteInstructed, Text: "new-during-send"}, false, time.Now())
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 	}
 	h.f.mu.Unlock()
 	h.Service.deliverNotes(context.Background(), it)
@@ -145,9 +145,9 @@ func TestInboxNoteToldWhileDeliveringFullPendingIsKept(t *testing.T) {
 	if !called {
 		t.Fatal("the delivery never reached the node")
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	pending := append([]inboxNote(nil), it.Agent.Pending...)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if len(pending) != 1 || pending[0].Text != "new-during-send" {
 		t.Fatalf("the note told during the delivery was not kept for the next one: %+v", pending)
 	}
@@ -161,10 +161,10 @@ func TestInboxClosedNoteWhileDeliveringIsKept(t *testing.T) {
 	it := actionItem("x", time.Now())
 	it.Handling = &InboxHandling{State: HandlingAgent}
 	it.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "s1", Task: "查 1013 是否合入"}
-	h.Service.inbox.items[it.ID] = it
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.look().Items()[it.ID] = it
+	h.Service.inbox.Hold()
 	h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteInstructed, Text: "before-close"}, false, time.Now())
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	called, closed := false, false
 	h.f.mu.Lock()
 	h.f.onSend = func(f *fakeHub, p map[string]any) {
@@ -172,9 +172,9 @@ func TestInboxClosedNoteWhileDeliveringIsKept(t *testing.T) {
 			return
 		}
 		called = true
-		h.Service.inbox.mu.Lock()
-		closed = h.Service.inbox.closeHandling(it, "replied", time.Now())
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Hold()
+		closed = h.Service.inbox.CloseHandling(it, "replied", time.Now())
+		h.Service.inbox.Release()
 	}
 	h.f.mu.Unlock()
 	h.Service.deliverNotes(context.Background(), it)
@@ -184,9 +184,9 @@ func TestInboxClosedNoteWhileDeliveringIsKept(t *testing.T) {
 	if !called || !closed {
 		t.Fatalf("the close during the delivery did not run or had nothing to tell: called %v, closed %v", called, closed)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	pending := append([]inboxNote(nil), it.Agent.Pending...)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if len(pending) != 1 || pending[0].Name != prompts.NoteClosed {
 		t.Fatalf("the closed note told during the delivery was not kept for the next one: %+v", pending)
 	}

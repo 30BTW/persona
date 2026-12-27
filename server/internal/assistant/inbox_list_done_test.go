@@ -11,9 +11,11 @@ import (
 	"sort"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 )
 
-// cappedItems are two open items, inboxListDone+20 mail items done within the window a second apart (with two pairs
+// cappedItems are two open items, ledger.ListDone+20 mail items done within the window a second apart (with two pairs
 // done at the same moment, one pair across the cut), a GitHub item done last, and a mail item done past the window.
 func cappedItems(now time.Time) []*InboxItem {
 	items := []*InboxItem{
@@ -23,21 +25,21 @@ func cappedItems(now time.Time) []*InboxItem {
 	gh := now.Add(-time.Second)
 	items = append(items, &InboxItem{ID: "github:done", Source: "github", Kind: "pr", Title: "pr", Last: "g", DoneAt: &gh,
 		Connector: &InboxConnector{Thread: "t"}})
-	for i := range inboxListDone + 20 {
+	for i := range ledger.ListDone + 20 {
 		at := now.Add(-time.Minute - time.Duration(i)*time.Second)
 		switch i {
-		case 5, inboxListDone: // done at the same moment as the one before it (the second pair across the cut)
+		case 5, ledger.ListDone: // done at the same moment as the one before it (the second pair across the cut)
 			at = now.Add(-time.Minute - time.Duration(i-1)*time.Second)
 		}
 		items = append(items, &InboxItem{ID: fmt.Sprintf("mail:d%03d", i), Source: "mail", Kind: KindMail, Title: "filed",
 			Last: "d", DoneAt: &at, DoneBy: "user"})
 	}
-	aged := now.Add(-inboxKeepDone - time.Minute)
+	aged := now.Add(-ledger.KeepDone - time.Minute)
 	return append(items, &InboxItem{ID: "mail:aged", Source: "mail", Kind: KindMail, Title: "filed long ago", Last: "a",
 		DoneAt: &aged, DoneBy: "user"})
 }
 
-// newestDone is what a list should carry of items: every open one and the newest inboxListDone of those done within
+// newestDone is what a list should carry of items: every open one and the newest ledger.ListDone of those done within
 // the window, newest done first and by id (descending) among those of the same moment, as the history pages them.
 func newestDone(items []*InboxItem, now time.Time, all bool) []string {
 	var open, done []*InboxItem
@@ -46,7 +48,7 @@ func newestDone(items []*InboxItem, now time.Time, all bool) []string {
 		case !all && it.Connector != nil:
 		case it.DoneAt == nil:
 			open = append(open, it)
-		case !it.DoneAt.Before(now.Add(-inboxKeepDone)):
+		case !it.DoneAt.Before(now.Add(-ledger.KeepDone)):
 			done = append(done, it)
 		}
 	}
@@ -60,7 +62,7 @@ func newestDone(items []*InboxItem, now time.Time, all bool) []string {
 	for _, it := range open {
 		out = append(out, it.ID)
 	}
-	for _, it := range done[:min(len(done), inboxListDone)] {
+	for _, it := range done[:min(len(done), ledger.ListDone)] {
 		out = append(out, it.ID)
 	}
 	slices.Sort(out)
@@ -82,8 +84,8 @@ func listIDs(t *testing.T, body []byte) []string {
 	return ids
 }
 
-// With more done items within the window than inboxListDone, the list carries every open item and only the newest
-// inboxListDone done ones, the same from the kept bytes as encoded afresh, with and without the connectors' items
+// With more done items within the window than ledger.ListDone, the list carries every open item and only the newest
+// ledger.ListDone done ones, the same from the kept bytes as encoded afresh, with and without the connectors' items
 // (which count only in the list that shows them).
 func TestInboxListCarriesTheNewestDone(t *testing.T) {
 	now := time.Now()
@@ -94,8 +96,8 @@ func TestInboxListCarriesTheNewestDone(t *testing.T) {
 		all   bool
 	}{{"?sources=all", true}, {"", false}} {
 		want := newestDone(items, now, tc.all)
-		if len(want) != 2+inboxListDone {
-			t.Fatalf("%q: the fixture expects %d items, got %d", tc.query, 2+inboxListDone, len(want))
+		if len(want) != 2+ledger.ListDone {
+			t.Fatalf("%q: the fixture expects %d items, got %d", tc.query, 2+ledger.ListDone, len(want))
 		}
 		for round := range 2 { // encoded, then kept
 			got, ref := getInbox(t, h, tc.query)
@@ -110,7 +112,7 @@ func TestInboxListCarriesTheNewestDone(t *testing.T) {
 	// The cut falls between the two done at the same moment, by id: the larger is listed, as the history has it first.
 	got, _ := getInbox(t, h, "")
 	ids := listIDs(t, got)
-	last, next := fmt.Sprintf("mail:d%03d", inboxListDone), fmt.Sprintf("mail:d%03d", inboxListDone-1)
+	last, next := fmt.Sprintf("mail:d%03d", ledger.ListDone), fmt.Sprintf("mail:d%03d", ledger.ListDone-1)
 	if _, ok := slices.BinarySearch(ids, last); !ok {
 		t.Fatalf("%s (the larger id of the pair at the cut) is not listed", last)
 	}
@@ -130,9 +132,9 @@ func TestInboxListCarriesWhatWasJustDone(t *testing.T) {
 	now := time.Now()
 	items := cappedItems(now)
 	h := memoInbox(t, items)
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items["mail:open-2"].UpdatedAt = now.Add(-6 * 24 * time.Hour)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()["mail:open-2"].UpdatedAt = now.Add(-6 * 24 * time.Hour)
+	h.Service.inbox.Release()
 	before, _ := getInbox(t, h, "")
 	first := listIDs(t, before)
 	if _, err := h.Service.setInboxDone(context.Background(), "mail:open-2", true, false); err != nil {
@@ -159,7 +161,7 @@ func TestInboxListCarriesWhatWasJustDone(t *testing.T) {
 	if !found {
 		t.Fatal("the item just marked done is not listed as done")
 	}
-	gone := fmt.Sprintf("mail:d%03d", inboxListDone) // the oldest listed without connectors
+	gone := fmt.Sprintf("mail:d%03d", ledger.ListDone) // the oldest listed without connectors
 	if _, ok := slices.BinarySearch(ids, gone); ok {
 		t.Fatalf("%s is still listed: the cut did not move", gone)
 	}
@@ -173,8 +175,8 @@ func TestInboxSinceRemovesWhatFallsPastTheCut(t *testing.T) {
 	h := memoInbox(t, items)
 	first := getSince(t, h, "", false)
 	held := byID(t, first.Items)
-	if len(held) != 2+inboxListDone {
-		t.Fatalf("the whole list holds %d items, want %d", len(held), 2+inboxListDone)
+	if len(held) != 2+ledger.ListDone {
+		t.Fatalf("the whole list holds %d items, want %d", len(held), 2+ledger.ListDone)
 	}
 	justNow := now.Add(time.Second)
 	change(h, "mail:open-1", func(it *InboxItem) { it.DoneAt, it.DoneBy = &justNow, "user" })
@@ -190,7 +192,7 @@ func TestInboxSinceRemovesWhatFallsPastTheCut(t *testing.T) {
 		removed = append(removed, r.ID)
 		delete(held, r.ID)
 	}
-	if want := []string{fmt.Sprintf("mail:d%03d", inboxListDone)}; !slices.Equal(removed, want) {
+	if want := []string{fmt.Sprintf("mail:d%03d", ledger.ListDone)}; !slices.Equal(removed, want) {
 		t.Fatalf("removed %v, want %v (the oldest listed done item)", removed, want)
 	}
 	whole := getSince(t, h, "", false)
@@ -207,12 +209,12 @@ func TestInboxHistoryHoldsWhatTheListLeavesOut(t *testing.T) {
 	}
 	now := time.Now()
 	items := cappedItems(now)
-	s.inbox.mu.Lock()
+	s.inbox.Hold()
 	for i, it := range items {
 		it.UpdatedAt = now.Add(-time.Duration(i) * time.Minute)
-		s.inbox.items[it.ID] = it
+		s.inbox.look().Items()[it.ID] = it
 	}
-	s.inbox.mu.Unlock()
+	s.inbox.Release()
 	listed := map[string]bool{}
 	for _, it := range s.inboxList(false) {
 		listed[it.ID] = true
@@ -271,12 +273,12 @@ func TestInboxFoldersCountTheWindow(t *testing.T) {
 			listed++
 		}
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	folders := h.Service.inbox.folders(false)
-	h.Service.inbox.mu.Unlock()
-	// two open items and inboxListDone+20 done within the window (mail:aged is past it); the list has the newest
-	// inboxListDone of the done ones
-	if len(folders) != 1 || folders[0].Count != 2+inboxListDone+20 || folders[0].Open != 2 || listed != 2+inboxListDone {
+	h.Service.inbox.Release()
+	// two open items and ledger.ListDone+20 done within the window (mail:aged is past it); the list has the newest
+	// ledger.ListDone of the done ones
+	if len(folders) != 1 || folders[0].Count != 2+ledger.ListDone+20 || folders[0].Open != 2 || listed != 2+ledger.ListDone {
 		t.Fatalf("folders %+v, %d listed in the folder", folders, listed)
 	}
 }

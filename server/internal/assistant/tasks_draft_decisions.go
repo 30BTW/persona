@@ -101,12 +101,12 @@ func (s *Service) decideDraft(ctx context.Context, id string, draft *string, und
 		if feed.CardClosed(projected) {
 			return projected, errDraftStale
 		}
-		s.inbox.mu.Lock()
+		s.inbox.Hold()
 		messageVersion := ""
-		if it := s.inbox.items[card.Ref]; it != nil {
+		if it := s.inbox.Held().Items()[card.Ref]; it != nil {
 			messageVersion = it.Last
 		}
-		s.inbox.mu.Unlock()
+		s.inbox.Release()
 		var body map[string]json.RawMessage
 		if err := json.Unmarshal(card.Body, &body); err != nil {
 			return FeedItem{}, err

@@ -26,9 +26,9 @@ func TestInboxReplyApprovalOverdueNeedsYou(t *testing.T) {
 		UpdatedAt: now.Add(-20 * time.Hour), Suggestion: &InboxSuggestion{
 			Version: 1, Kind: SuggestReply, Text: "Here is the prepared answer.", At: now.Add(-4 * time.Hour)},
 		Connector: &InboxConnector{Thread: "thread-1", URL: "https://example.com/messages/1", CanReply: true}}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[it.ID] = it
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[it.ID] = it
+	h.Service.inbox.Release()
 	ctx := context.Background()
 	h.Service.superviseWatch(ctx, now.Add(-time.Nanosecond))
 	if it.Urgent {
@@ -74,9 +74,9 @@ func TestInboxReplyApprovalRetriesNotificationWithoutDuplicatingRequest(t *testi
 	it := &InboxItem{ID: "approval-retry", Source: "example", Tier: TierAction, Last: "a",
 		UpdatedAt: now.Add(-20 * time.Hour), Suggestion: &InboxSuggestion{
 			Version: 1, Kind: SuggestReply, Text: "Draft", At: now.Add(-5 * time.Hour)}}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[it.ID] = it
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[it.ID] = it
+	h.Service.inbox.Release()
 	h.f.mu.Lock()
 	h.f.failNotify = 1
 	h.f.mu.Unlock()
@@ -90,9 +90,9 @@ func TestInboxReplyApprovalRetriesNotificationWithoutDuplicatingRequest(t *testi
 		t.Fatalf("retry duplicated the request or lost its notification: pushes=%d chain=%d/%d", pushes, chain, len(it.Chain))
 	}
 	// Replacement gets its own four-hour window; the old receipt cannot silence it.
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Suggestion = &InboxSuggestion{Version: 2, Kind: SuggestReply, Text: "Revised draft", At: now}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	h.Service.superviseWatch(ctx, now.Add(4*time.Hour-time.Nanosecond))
 	if len(it.Chain) != chain-1 || it.Urgent {
 		t.Fatal("replacement inherited the old suggestion's deadline")
@@ -116,9 +116,9 @@ func TestInboxReplyApprovalReceiptSurvivesManagerReconstruction(t *testing.T) {
 		UpdatedAt: now.Add(-20 * time.Hour), Suggestion: &InboxSuggestion{
 			Version: 1, Kind: SuggestReply, Text: "Saved draft", At: now.Add(-5 * time.Hour)},
 		Connector: &InboxConnector{Thread: "original", URL: "https://example.com/messages/1"}}
-	s.inbox.mu.Lock()
-	s.inbox.items[it.ID] = it
-	s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	s.inbox.look().Items()[it.ID] = it
+	s.inbox.Release()
 	if failed := s.saveInbox(ctx, []*InboxItem{it}); failed[it.ID] {
 		t.Fatal("could not prepare the stored Inbox item")
 	}
@@ -135,13 +135,13 @@ func TestInboxReplyApprovalReceiptSurvivesManagerReconstruction(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted.superviseWatch(ctx, now.Add(time.Hour))
-	restarted.inbox.mu.Lock()
-	recovered := restarted.inbox.items[it.ID]
+	restarted.inbox.Hold()
+	recovered := restarted.inbox.look().Items()[it.ID]
 	if recovered == nil || !recovered.Urgent || recovered.Suggestion == nil ||
 		recovered.Suggestion.Text != "Saved draft" || !strings.Contains(recovered.Suggestion.Note, "20") {
 		t.Errorf("restart lost the urgent pending draft or its source wait: %+v", recovered)
 	}
-	restarted.inbox.mu.Unlock()
+	restarted.inbox.Release()
 	nextHub.mu.Lock()
 	if len(nextHub.pushes) != 0 {
 		t.Error("restart notified again for the same persisted suggestion")
@@ -178,9 +178,9 @@ func TestInboxReplyApprovalSkipsResolvedAndUnrelatedDrafts(t *testing.T) {
 			case "no timestamp":
 				it.Suggestion.At = time.Time{}
 			}
-			h.Service.inbox.mu.Lock()
-			h.Service.inbox.items[it.ID] = it
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Hold()
+			h.Service.inbox.look().Items()[it.ID] = it
+			h.Service.inbox.Release()
 			h.Service.superviseWatch(context.Background(), now)
 			if it.Urgent {
 				t.Fatalf("%s acquired an obsolete reply reminder", name)
@@ -218,9 +218,9 @@ func approvalBlockedFixture(t *testing.T, blockAt int32) (*Service, *fakeHub, *I
 		Reason: "Original reason", UpdatedAt: now.Add(-20 * time.Hour),
 		Suggestion: &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "Original draft",
 			Note: "Original note", At: now.Add(-5 * time.Hour)}}
-	s.inbox.mu.Lock()
-	s.inbox.items[it.ID] = it
-	s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	s.inbox.look().Items()[it.ID] = it
+	s.inbox.Release()
 	return s, f, it, st, now
 }
 
@@ -243,7 +243,7 @@ func TestInboxReplyApprovalFailedSavePreservesReplacement(t *testing.T) {
 				close(done)
 			}()
 			approvalAwaitWrite(t, st)
-			s.inbox.mu.Lock()
+			s.inbox.Hold()
 			switch change {
 			case "suggestion pointer":
 				g := *it.Suggestion
@@ -263,10 +263,10 @@ func TestInboxReplyApprovalFailedSavePreservesReplacement(t *testing.T) {
 			}
 			want, _ := json.Marshal(it)
 			g, receipt := it.Suggestion, it.ReplyApproval
-			s.inbox.mu.Unlock()
+			s.inbox.Release()
 			close(st.release)
 			<-done
-			s.inbox.mu.Lock()
+			s.inbox.Hold()
 			got, _ := json.Marshal(it)
 			if change == "unchanged" {
 				if it.ReplyApproval != nil || it.Urgent || it.Reason != "Original reason" || it.Suggestion.Note != "Original note" {
@@ -275,7 +275,7 @@ func TestInboxReplyApprovalFailedSavePreservesReplacement(t *testing.T) {
 			} else if string(got) != string(want) || it.Suggestion != g || it.ReplyApproval != receipt {
 				t.Errorf("failed old save overwrote newer %s:\nwant %s\n got %s", change, want, got)
 			}
-			s.inbox.mu.Unlock()
+			s.inbox.Release()
 			f.mu.Lock()
 			if len(f.pushes) != 0 {
 				t.Error("an unpersisted or replaced reminder notified the owner")
@@ -298,13 +298,13 @@ func TestInboxReplyApprovalNotificationUndoPreservesReplacement(t *testing.T) {
 				close(done)
 			}()
 			approvalAwaitWrite(t, st)
-			s.inbox.mu.Lock()
+			s.inbox.Hold()
 			if change == "replacement" {
 				g, receipt := *it.Suggestion, *it.ReplyApproval
 				it.Suggestion, it.ReplyApproval = &g, &receipt
 			}
 			want, _ := json.Marshal(it)
-			s.inbox.mu.Unlock()
+			s.inbox.Release()
 			close(st.release)
 			<-done
 			got, _ := json.Marshal(it)
@@ -330,14 +330,14 @@ func TestInboxReplyApprovalStaleUndoPreservesReplacement(t *testing.T) {
 				close(done)
 			}()
 			approvalAwaitWrite(t, st)
-			s.inbox.mu.Lock()
+			s.inbox.Hold()
 			if change == "replacement" {
 				g := *it.Suggestion
 				g.Note = "New draft explanation"
 				it.Suggestion = &g
 			}
 			want, _ := json.Marshal(it)
-			s.inbox.mu.Unlock()
+			s.inbox.Release()
 			close(st.release)
 			<-done
 			got, _ := json.Marshal(it)

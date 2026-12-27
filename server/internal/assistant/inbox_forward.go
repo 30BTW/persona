@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/coalesce"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
@@ -855,13 +856,13 @@ func (s *Service) forwardInboxToTodos(ctx context.Context) {
 	b := &s.inbox
 	var candidates []candidate
 	var ownEmails []string
-	b.mu.Lock()
-	for _, it := range b.items {
+	b.Hold()
+	for _, it := range b.Held().Items() {
 		if it.Mail != nil && strings.Contains(it.AccountName, "@") && !slices.Contains(ownEmails, it.AccountName) {
 			ownEmails = append(ownEmails, it.AccountName)
 		}
 	}
-	for _, it := range b.items {
+	for _, it := range b.Held().Items() {
 		if it.VisibilityExcluded || (!it.Open() && it.NowKey() != NowDoneMuted) || it.ExternallyRouted() || it.CommandFYI() {
 			continue
 		}
@@ -888,7 +889,7 @@ func (s *Service) forwardInboxToTodos(ctx context.Context) {
 		}
 		candidates = append(candidates, candidate{it: it, snapshot: *it, match: m})
 	}
-	b.mu.Unlock()
+	b.Release()
 
 	for _, c := range candidates {
 		if c.match.matchKind == todoForwardMatchJudge {
@@ -943,10 +944,10 @@ type todoForwardDelivery struct {
 
 func (s *Service) forwardOneInboxItemToTodo(ctx context.Context, it *InboxItem, snap InboxItem, m todoForwardMatch) {
 	b := &s.inbox
-	b.mu.Lock()
-	stillLegacy := b.items[snap.ID] == it && it.Last == snap.Last && !it.ExternallyRouted() && !it.CommandFYI() &&
+	b.Hold()
+	stillLegacy := b.Held().Items()[snap.ID] == it && it.Last == snap.Last && !it.ExternallyRouted() && !it.CommandFYI() &&
 		(snap.NowKey() != NowDoneMuted || m.wait && it.NowKey() == NowDoneMuted)
-	b.mu.Unlock()
+	b.Release()
 	if !stillLegacy {
 		return
 	}
@@ -1038,17 +1039,17 @@ func (s *Service) forwardOneInboxItemToTodo(ctx context.Context, it *InboxItem, 
 	}
 
 	// Persist forwarding metadata on the Inbox item without dropping it.
-	var w *inboxWrite
+	var w *ledger.Write
 	recordAudit := res.commitLedger
-	b.mu.Lock()
-	if b.items[snap.ID] == it {
+	b.Hold()
+	if b.Held().Items()[snap.ID] == it {
 		unchangedFailure := !res.commitLedger && it.TodoForward != nil &&
 			it.TodoForward.TodoID == curTodo.ID &&
 			it.TodoForward.Status == res.status &&
 			it.TodoForward.Reason == res.reason &&
 			it.TodoForward.Last == snap.Last
 		if !unchangedFailure {
-			w = beginWrite(it)
+			w = ledger.BeginWrite(it)
 			it.TodoForward = &InboxTodoForward{
 				TodoID:       curTodo.ID,
 				TodoTitle:    clip(oneLine(curTodo.Title), 120),
@@ -1075,13 +1076,13 @@ func (s *Service) forwardOneInboxItemToTodo(ctx context.Context, it *InboxItem, 
 			if res.commitLedger && it.Agent.TodoID == curTodo.ID && snap.Last != "" {
 				it.Agent.SignalUpTo(it.Count, snap.Last)
 			}
-			b.settle(w)
+			b.Settle(w)
 			recordAudit = true
 		}
 	}
-	b.mu.Unlock()
+	b.Release()
 	if w != nil {
-		s.saveWrites(ctx, []*inboxWrite{w}, "its deterministic todo forward")
+		s.saveWrites(ctx, []*ledger.Write{w}, "its deterministic todo forward")
 	}
 	if res.commitLedger {
 		src, title, rawURL, prov := inboxItemLinkMeta(&snap)
@@ -1115,9 +1116,9 @@ func (s *Service) inboxForwardWakeEntry(ctx context.Context, g superviseSignal, 
 	if err := s.inboxReady(ctx); err != nil {
 		return prompts.SuperviseEntry{}, false, true
 	}
-	s.inbox.mu.Lock()
-	it := s.inbox.items[g.Inbox.Item]
-	s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	it := s.inbox.Held().Items()[g.Inbox.Item]
+	s.inbox.Release()
 	if prs := taskapp.PRKeys(s.inboxItemLinksNow(g.Inbox.Item, g.Inbox.URL, g.Inbox.PRs...)); it == nil {
 		return prompts.SuperviseEntry{}, false, false
 	} else if foreign, err := s.inboxForeignPRChecked(ctx, t, g.Inbox.Item, prs); foreign || err != nil { // another task's PR: only one this task waits on now holds

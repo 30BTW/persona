@@ -23,8 +23,8 @@ rollback boundary in `server/internal/assistant`:
   read-only, guest, unreadable, meeting-room, origin, offline-resumable,
   archive-known and node gates.
 - `cursor.go`: `HoldsLast` and `CanAliasLast` cursor alias advancement.
-- `inbox_rollback.go` and `inbox_book.go`: `inboxWrite` `beginWrite`, `settle`,
-  `holds`, `restore`, `unpublishItem` and the generation-guarded rollback
+- `inbox/ledger/rollback.go` and `inbox/ledger/book.go`: `Write` `BeginWrite`,
+  `Settle`, `UndoWrites`, `Restore`, `Unpublish` and the generation-guarded rollback
   boundary consolidated in #41738, including concurrent-move preservation,
   created-item unpublish and round retake.
 - `rows.go`: `PutRows` rollback compensation boundary for batch, single-row and
@@ -94,7 +94,7 @@ Each component carries neutral values for the other nine, and the
 | `ownership` | `inbox_ownership.go` (`ItemSessionOwnership`) |
 | `handoff` | `handoff.go` (`HandoffView.Destination` / `status`) |
 | `cursor` | `cursor.go` (`HoldsLast`, `CanAliasLast`) |
-| `book` | `inbox_rollback.go` and `inbox_book.go` (`inboxWrite` snapshot, settle, holds, restore, unpublish, concurrent move, round retake; consolidated in #41738) |
+| `book` | `inbox/ledger/rollback.go` and `inbox/ledger/book.go` (`Write` snapshot, settle, holds, restore, unpublish, concurrent move, round retake; consolidated in #41738) |
 | `rows` | `rows.go` (`PutRows` rollback compensation boundary) |
 | `review` | `review_writes.go` (`PutReview` compare-and-swap rollback snapshot) |
 
@@ -110,7 +110,7 @@ Bounds:
   covered by Go tests, not this bounded model.
 - The always-enabled `Idle` action keeps every terminal state live so the
   deadlock gate only fires on a genuinely stuck transition.
-- `book` is a source-anchored model of the `inboxBook` / `inboxWrite`
+- `book` is a source-anchored model of the ledger's `Book` / `Write`
   rollback boundary; its runtime boundary is exercised in real Go through
   `PutRows`, `PutReview`, `RestoreChain` and `Stages.Attempt`, and the service
   level rollback paths are covered by the `#41738` integration tests in
@@ -134,7 +134,7 @@ states**. The normal graph has **44 distinct states** (159 generated).
 | `HandoffSafe` | HandoffView.Destination/status outcomes match send/reason gates for archived, stopped, read_only, guest, unreadable, offline and node gates |
 | `CursorHoldsSafe` | HoldsLast matches its equality formula and cursor state stays terminal after an accepted alias |
 | `CursorAliasSafe` | CanAliasLast matches all guards, an accepted alias advances to a distinct move without rewinding the timestamp, and refused aliases keep state |
-| `BookSafe` | inboxBook write snapshots, settles, holds, restores, concurrent-wins, unpublish and round-retake boundaries match inboxWrite semantics |
+| `BookSafe` | The ledger's write snapshots, settles, holds, restores, concurrent-wins, unpublish and round-retake boundaries match `Write` semantics |
 | `RowsSafe` | PutRows rollback compensation is atomic, never downgrades a rejected batch, restores prior rows on single failure and reports all failed ids |
 | `ReviewSafe` | PutReview compare-and-swap saves, conflict replaces the rollback snapshot, and a database error leaves the snapshot untouched |
 
@@ -151,7 +151,7 @@ Symbol names are the durable anchors; line numbers move as `main` advances.
 | ownership | `server/internal/assistant/inboxreconcile/inbox_ownership.go` (`ItemSessionOwnership`) |
 | handoff gates | `server/internal/assistant/inboxreconcile/handoff.go` (`HandoffView.Targets`, `Destination`, `status`) |
 | cursor advancement | `server/internal/assistant/inboxreconcile/cursor.go` (`HoldsLast`, `CanAliasLast`) and `external_review.go` (`MatchesReview`) |
-| inboxBook rollback | `server/internal/assistant/inbox_rollback.go` (`inboxWrite`, `beginWrite`, `settle`, `holds`, `restore`) and `server/internal/assistant/inbox_book.go` (`publishItem`, `unpublishItem`, `touched`, `holdsState`, `rollbackParentLocked`, `rollbackMergeLocked`) |
+| ledger rollback | `server/internal/assistant/inbox/ledger/rollback.go` (`Write`, `BeginWrite`, `Settle`, `Holds`, `UndoWrites`, `Restore`), `server/internal/assistant/inbox/ledger/book.go` (`Publish`, `Unpublish`, `Touched`, `SameMark`) and `server/internal/assistant/inbox_book.go` (`rollbackParentLocked`, `rollbackMergeLocked`) |
 | row rollback boundary | `server/internal/assistant/inboxreconcile/rows.go` (`PutRows`) |
 | review rollback snapshot | `server/internal/assistant/inboxreconcile/review_writes.go` (`PutReview`) |
 | rollback helpers | `server/internal/assistant/inboxreconcile/slots.go` (`RestoreChain`, `Closures`) and `timing.go` (`Stages.Unobserved`, `Attempt.Commit`) |

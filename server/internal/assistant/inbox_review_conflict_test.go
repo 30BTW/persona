@@ -149,22 +149,22 @@ func TestReviewConflictExternalCaptureAdmission(t *testing.T) {
 			}
 			f.Service.inbox.forwarding.Lock()
 			f.Service.inbox.forwarding.Unlock()
-			f.Service.inbox.mu.Lock()
+			f.Service.inbox.Hold()
 			admitted := 0
-			for _, it := range f.Service.inbox.items {
+			for _, it := range f.Service.inbox.look().Items() {
 				if it.Kind == "review_conflict" {
 					admitted++
 				}
 				if it.Kind == "review_conflict" && it.CheckingRoute() {
-					f.Service.inbox.mu.Unlock()
+					f.Service.inbox.Release()
 					t.Fatal("synthetic conflict is stuck awaiting source admission")
 				}
 				if tc.scoped && it.Kind == "review_conflict" && it.ExternalRouteOf != status.HeadOID {
-					f.Service.inbox.mu.Unlock()
+					f.Service.inbox.Release()
 					t.Fatal("synthetic conflict bypassed its configured scoped route")
 				}
 			}
-			f.Service.inbox.mu.Unlock()
+			f.Service.inbox.Release()
 			if admitted != 1 {
 				t.Fatalf("synthetic conflict admitted %d Inbox items, want 1", admitted)
 			}
@@ -250,9 +250,9 @@ func TestReviewConflictInboxDedupAndForward(t *testing.T) {
 		t.Fatal("duplicate event or wake")
 	}
 	// Receipt survives the service's in-memory Inbox forgetting the activity.
-	s.inbox.mu.Lock()
-	s.inbox.drop(item.ID)
-	s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	s.inbox.Drop(item.ID)
+	s.inbox.Release()
 	if err := s.publishReviewConflict(ctx, task.ID, status); err != nil {
 		t.Fatal(err)
 	}
@@ -358,9 +358,9 @@ func TestReviewConflictStatusClaimUsesInboxWithoutSecondWake(t *testing.T) {
 	s.inbox.forwarding.Lock()
 	s.inbox.forwarding.Unlock()
 	s.forwardInboxToTodos(context.Background())
-	s.inbox.mu.Lock()
-	count := len(s.inbox.items)
-	s.inbox.mu.Unlock()
+	s.inbox.Hold()
+	count := len(s.inbox.look().Items())
+	s.inbox.Release()
 	if count != 1 {
 		t.Fatalf("status claim generated %d Inbox items, want 1", count)
 	}

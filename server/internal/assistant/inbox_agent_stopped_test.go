@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -53,9 +54,9 @@ func latestInboxAgentStop(t *testing.T, it *InboxItem) InboxChainEntry {
 
 func inboxAgentStoppedSnapshot(t *testing.T, h *inboxHub, it *InboxItem) InboxItem {
 	t.Helper()
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	raw, err := json.Marshal(it)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,9 +219,9 @@ func TestInboxAgentStoppedDeduplicatesAfterItemReload(t *testing.T) {
 	h.Service.inboxAgentTurnSettled(context.Background(), "box", "s-sub")
 	toldConv(t, h, sess.LastText)
 	restored := inboxAgentStoppedSnapshot(t, h, it)
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[restored.ID] = &restored
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[restored.ID] = &restored
+	h.Service.inbox.Release()
 	before := len(h.f.sentToAgents())
 	h.Service.inboxAgentTurnSettled(context.Background(), "box", "s-sub")
 	if got := inboxAgentStoppedCount(&restored); got != 1 || len(h.f.sentToAgents()) != before {
@@ -233,9 +234,9 @@ func TestInboxAgentStoppedIsDeduplicatedPerItem(t *testing.T) {
 	second := actionItem("second-item", time.Now())
 	second.Chain = []InboxChainEntry{{Kind: ChainAgent, At: time.Now(),
 		Link: &InboxChainLink{Type: LinkSession, MachineID: "box", SessionID: "s-sub"}}}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[second.ID] = second
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[second.ID] = second
+	h.Service.inbox.Release()
 	h.Service.inboxAgentTurnSettled(context.Background(), "box", "s-sub")
 	if inboxAgentStoppedCount(first) != 1 || inboxAgentStoppedCount(second) != 1 {
 		t.Fatalf("linked items did not each record the stop: first %+v, second %+v", first.Chain, second.Chain)
@@ -374,10 +375,10 @@ func wakeSlotsAgentTestBusy(t *testing.T, h *inboxHub) *InboxItem {
 	now := time.Now().UTC()
 	busy := actionItem("wake-slots-busy", now)
 	busy.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "wake-slots-busy-session", Of: busy.Last, StartedAt: &now}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[busy.ID] = busy
-	h.Service.inbox.setHandling(busy, HandlingLooking, "", now)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	h.Service.inbox.look().Items()[busy.ID] = busy
+	busy.SetHandling(HandlingLooking, "", now)
+	h.Service.inbox.Release()
 	if failed := h.Service.saveInbox(context.Background(), []*InboxItem{busy}); failed[busy.ID] {
 		t.Fatal("the busy conversation was not persisted")
 	}
@@ -387,7 +388,7 @@ func wakeSlotsAgentTestBusy(t *testing.T, h *inboxHub) *InboxItem {
 func wakeSlotsAgentTestStoredItem(t *testing.T, h *inboxHub, id string) InboxItem {
 	t.Helper()
 	var found *InboxItem
-	err := h.st.InboxItems(context.Background(), time.Now().Add(-inboxForget), func(raw []byte) error {
+	err := h.st.InboxItems(context.Background(), time.Now().Add(-ledger.ForgetAfter), func(raw []byte) error {
 		var it InboxItem
 		if json.Unmarshal(raw, &it) == nil && it.ID == id {
 			copy := it
@@ -468,9 +469,9 @@ func wakeSlotsAgentTestAssertDeferred(t *testing.T, h *inboxHub, it *InboxItem, 
 
 func wakeSlotsAgentTestRelease(t *testing.T, h *inboxHub, busy *InboxItem) {
 	t.Helper()
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.setHandling(busy, HandlingWaiting, "", time.Now().UTC())
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Hold()
+	busy.SetHandling(HandlingWaiting, "", time.Now().UTC())
+	h.Service.inbox.Release()
 	if failed := h.Service.saveInbox(context.Background(), []*InboxItem{busy}); failed[busy.ID] {
 		t.Fatal("the released conversation was not persisted")
 	}
@@ -540,14 +541,13 @@ func TestWakeSlotsAgentTestAgentStopDeferredSurvivesRestart(t *testing.T) {
 	restartedService := New(Options{Hub: h.f, Store: func() Store { return h.st }, Logf: testLogf(t)})
 	restarted := &inboxHub{Service: restartedService, f: h.f, in: h.in, st: h.st}
 	h.in.svc = restartedService
-	restarted.Service.inbox.init()
 	if err := restarted.Service.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	restarted.Service.inbox.mu.Lock()
-	reloadedItem := restarted.Service.inbox.items[it.ID]
-	reloadedBusy := restarted.Service.inbox.items[busy.ID]
-	restarted.Service.inbox.mu.Unlock()
+	restarted.Service.inbox.Hold()
+	reloadedItem := restarted.Service.inbox.look().Items()[it.ID]
+	reloadedBusy := restarted.Service.inbox.look().Items()[busy.ID]
+	restarted.Service.inbox.Release()
 	if reloadedItem == nil || reloadedBusy == nil {
 		t.Fatalf("restart lost the deferred item or the busy conversation: item %p, busy %p", reloadedItem, reloadedBusy)
 	}

@@ -46,10 +46,10 @@ func checkLostSuccessRetryUsesCompletedReceipt(t *testing.T, v replyPolicySchema
 	if a.Status != suggestionSent {
 		t.Fatalf("first mirror confirmation did not complete: %+v", a)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	open := it.Open()
 	current := record.CurrentSuggestion(it)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	if !open || current != nil {
 		t.Fatalf("test setup did not leave an open item with a completed receipt: open=%t suggestion=%+v", open, current)
 	}
@@ -87,9 +87,9 @@ func checkRejectedOnDemandDraftCannotBecomeDirectReply(t *testing.T, v replyPoli
 		if code != http.StatusOK {
 			t.Fatalf("rejecting the mirror failed: code=%d out=%+v", code, out)
 		}
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		v.restricted(it)
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		return h, lark, it
 	}
 
@@ -123,11 +123,11 @@ func TestInboxReplyPolicyLegacyChangesOnlyMirrorConfirmationPreservesEmptyText(t
 
 func checkChangesOnlyMirrorConfirmationPreservesEmptyText(t *testing.T, v replyPolicySchema) {
 	h, lark, it := handledHub(t)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Lark = nil
 	it.Kind = KindDoc
 	it.Doc = &InboxDoc{NoticeID: "synthetic-document"}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	v.ordinary(h, it)
 	const generated = "Synthetic AI comment that a changes-only confirmation must not post"
 	if g := finalReviewInstallMirror(h, it, generated); g == nil {
@@ -167,9 +167,9 @@ func checkFailedPublicationUnmarkedRowCannotSendAfterReload(t *testing.T, v repl
 		v.ordinary(h, it)
 		v.draft(t, h, generated)
 		st := replyPolicyDraftOneShotFail(h.st, func() {
-			h.Service.inbox.mu.Lock()
-			h.Service.inbox.touched(it.ID)
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Hold()
+			h.Service.inbox.Touched(it.ID)
+			h.Service.inbox.Release()
 		})
 		h.Service.setStore(func() Store { return st })
 		return h, c, it
@@ -190,10 +190,10 @@ func checkFailedPublicationUnmarkedRowCannotSendAfterReload(t *testing.T, v repl
 				restarted = nil
 				return
 			}
-			restarted.inbox.mu.Lock()
-			loaded := restarted.inbox.items[it.ID]
+			restarted.inbox.Hold()
+			loaded := restarted.inbox.look().Items()[it.ID]
 			g := record.CurrentSuggestion(loaded)
-			restarted.inbox.mu.Unlock()
+			restarted.inbox.Release()
 			if g == nil || g.Text != generated {
 				t.Errorf("test setup did not reload the intermediate mirror: %+v", g)
 				restarted = nil
@@ -234,10 +234,10 @@ func checkFailedPublicationUnmarkedRowCannotSendAfterReload(t *testing.T, v repl
 		if err := restarted.inboxReady(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		restarted.inbox.mu.Lock()
-		loaded := restarted.inbox.items[it.ID]
+		restarted.inbox.Hold()
+		loaded := restarted.inbox.look().Items()[it.ID]
 		g := record.CurrentSuggestion(loaded)
-		restarted.inbox.mu.Unlock()
+		restarted.inbox.Release()
 		if g == nil || g.Text != generated {
 			t.Fatalf("test setup did not retain the row from before the failed tombstone: %+v", g)
 		}
@@ -323,9 +323,9 @@ func checkWorkbenchTransientSendRechecksPolicyAfterMutexWait(t *testing.T, v rep
 		t.Run(tc.name, func(t *testing.T) {
 			h, lark, it := handledHub(t)
 			h.setConfig(func(cfg *assistantwire.InboxConfig) { cfg.ReplyPolicy = v.off() })
-			h.Service.inbox.mu.Lock()
+			h.Service.inbox.Hold()
 			v.restricted(it)
-			h.Service.inbox.mu.Unlock()
+			h.Service.inbox.Release()
 			if mirroredLegacyReply(it) != nil {
 				t.Fatal("test setup unexpectedly has a mirror")
 			}

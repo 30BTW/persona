@@ -70,10 +70,10 @@ func TestTaskHandoffInboxStaysWithOrigin(t *testing.T) {
 				t.Fatal(err)
 			}
 			if mode == "omitted" {
-				next.inbox.mu.Lock()
-				saved := next.inbox.items[it.ID]
+				next.inbox.Hold()
+				saved := next.inbox.look().Items()[it.ID]
 				unlinked := saved != nil && saved.Agent == nil
-				next.inbox.mu.Unlock()
+				next.inbox.Release()
 				if !unlinked {
 					t.Fatal("omitting inbox_item changed the saved Inbox assignment")
 				}

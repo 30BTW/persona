@@ -53,11 +53,12 @@ func CollectMapDeadlines[K comparable, V any](items map[K]V, extract func(V) (ti
 	return out
 }
 
-// SyncOpenItemWake locks, collects future deadlines from items, and aligns alarm (stopping it when inactive).
+// SyncOpenItemWake locks, collects future deadlines from items (asked for under the lock), and aligns alarm (stopping it
+// when inactive).
 func SyncOpenItemWake[K comparable, V any](
 	loaded, enabled bool,
 	alarm *WakeAlarm,
-	items map[K]V,
+	items func() map[K]V,
 	lock, unlock func(),
 	extract func(V) (time.Time, bool),
 	now time.Time,
@@ -68,7 +69,7 @@ func SyncOpenItemWake[K comparable, V any](
 		return
 	}
 	lock()
-	deadlines := CollectMapDeadlines(items, extract)
+	deadlines := CollectMapDeadlines(items(), extract)
 	unlock()
 	SyncFutureDebounceWake(alarm, deadlines, now, wakeNow)
 }

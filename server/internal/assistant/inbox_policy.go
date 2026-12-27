@@ -48,9 +48,9 @@ func (s *Service) inboxHasAgentSession(ctx context.Context, session string) (boo
 		return false, err
 	}
 	b := &s.inbox
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for _, it := range b.items {
+	b.Hold()
+	defer b.Release()
+	for _, it := range b.Held().Items() {
 		if it != nil && it.Agent != nil && it.Agent.SessionID == session {
 			return true, nil
 		}

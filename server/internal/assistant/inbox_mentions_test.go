@@ -56,9 +56,9 @@ func TestInboxSuggestMentionsValidation(t *testing.T) {
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"@Alice @Bob looks good","mentions":[{"id":"101","name":"Alice"},{"id":"101","name":"Alice"},{"id":"202","name":"Bob"}]}`); err != nil {
 		t.Fatalf("valid mentions rejected: %v", err)
 	}
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	listed := it.Listed()
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 	want := []InboxMention{{ID: "101", Name: "Alice"}, {ID: "202", Name: "Bob"}}
 	if listed.Suggestion == nil || !slices.Equal(listed.Suggestion.Mentions, want) {
 		t.Fatalf("listed mentions = %+v, want %+v", listed.Suggestion, want)
@@ -80,11 +80,11 @@ func TestInboxSuggestionConfirmForwardsAndPrunesMentions(t *testing.T) {
 		h.addConnector(c, true)
 		h.collectInbox(ctx, roundPoll)
 		it := openItem(t, h)
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		it.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "s1"}
 		h.Service.inbox.noteHandling(it, "server", "s1")
-		h.Service.inbox.setHandling(it, HandlingLooking, "", time.Now())
-		h.Service.inbox.mu.Unlock()
+		it.SetHandling(HandlingLooking, "", time.Now())
+		h.Service.inbox.Release()
 
 		if _, err := suggestTool(t, h, `{"kind":"reply","text":"@Alice done, @Bob @Carol please review","mentions":[{"id":"101","name":"Alice"},{"id":"202","name":"Bob"},{"id":"303","name":"Carol"}]}`); err != nil {
 			t.Fatalf("suggest: %v", err)
@@ -98,9 +98,9 @@ func TestInboxSuggestionConfirmForwardsAndPrunesMentions(t *testing.T) {
 		if len(c.replies) != 1 || !slices.Equal(c.replies[0].Mentions, want) {
 			t.Fatalf("connector replies = %+v, want mentions %+v", c.replies, want)
 		}
-		h.Service.inbox.mu.Lock()
+		h.Service.inbox.Hold()
 		attempts := record.ListedSuggestionAttempts(it.SuggestionAttempts)
-		h.Service.inbox.mu.Unlock()
+		h.Service.inbox.Release()
 		if len(attempts) != 1 || !slices.Equal(attempts[0].Mentions, want) {
 			t.Fatalf("listed attempt mentions = %+v, want %+v", attempts, want)
 		}
@@ -228,9 +228,9 @@ func TestInboxReplyPolicyConfigReadRetryPreservesMentions(t *testing.T) {
 
 func TestInboxHandoffCardIncludesMentions(t *testing.T) {
 	h, lark, it := handledHub(t)
-	h.Service.inbox.mu.Lock()
+	h.Service.inbox.Hold()
 	it.Handoffs = []InboxHandoff{{MachineID: "server", SessionID: "main"}}
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.Release()
 
 	args, _ := json.Marshal(map[string]any{
 		"item":     it.ID,
