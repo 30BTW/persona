@@ -642,3 +642,418 @@ func TestMergePartialLauncherSourceProperties(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckMachinePartialListRetestsRetainedMissingLauncher(t *testing.T) {
+	t.Run("http test again probes retained missing shell and native launchers while keeping others", func(t *testing.T) {
+		s, f := launcherHealthHubL2(t)
+		ctx := t.Context()
+		f.mu.Lock()
+		f.hello.Agents.LauncherHealth.Enabled = nil // default: periodic checks off
+		f.checks = map[string]proto.LauncherCheck{
+			"box/mycc":  {OK: true, Agent: "claude", Millis: 14},
+			"box/codex": {OK: false, Agent: "codex", Error: "new upstream 503"},
+		}
+		f.mu.Unlock()
+
+		if err := s.host.Store().PutSetting(ctx, discoveredOptInKey, discoveredOptInStore{
+			Version:     discoveredOptInVersion,
+			Initialized: true,
+			Enabled: []discoveredOptInEntry{
+				{Key: discoveredEntryKey(proto.DiscoveredSourceRuntimeSocket, "dsh", "dsh"), Machine: "box", Source: "dsh", Launcher: "dsh", Enabled: true},
+				{Key: discoveredEntryKey(proto.DiscoveredSourceShellPath, "zshrc", "mycc"), Machine: "box", Source: "zshrc", Launcher: "mycc", Enabled: true},
+				{Key: discoveredEntryKey(proto.DiscoveredSourceShellPath, "path", "pathcli"), Machine: "box", Source: "path", Launcher: "pathcli", Enabled: true},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		s.discoveredAllowAll = false
+
+		past := time.Now().UTC().Add(-2 * time.Hour)
+		s.RecordHealth(ctx, "box", "mycc", HealthResult{Agent: "claude", Err: "invalid key", Source: HealthSourceCheck, At: past})
+		s.RecordHealth(ctx, "box", "codex", HealthResult{Agent: "codex", Err: "old timeout", Source: HealthSourceCheck, At: past})
+		s.RecordHealth(ctx, "box", "pathcli", HealthResult{Agent: "claude", Err: "old path failure", Source: HealthSourceCheck, At: past})
+		s.RecordHealth(ctx, "l4", "other-box-only", HealthResult{Agent: "claude", Err: "l4 failure", Source: HealthSourceCheck, At: past})
+
+		partial := true
+		f.answerNode(assistantwire.DeviceLaunchersList, func(device string, _ json.RawMessage) (any, error) {
+			if device == "box" {
+				if partial {
+					return map[string]any{"launchers": []proto.Launcher{dshRuntimeLauncher}, "partial": true}, nil
+				}
+				return map[string]any{"launchers": []proto.Launcher{dshRuntimeLauncher}}, nil
+			}
+			return map[string]any{"launchers": []proto.Launcher{{Name: "work"}}}, nil
+		})
+
+		postCheck := func(launcher string) []LauncherHealth {
+			t.Helper()
+			var resp struct {
+				Records []LauncherHealth `json:"records"`
+			}
+			raw := postJSON(t, s, "/api/v1/launchers/health/check?machine=box&launcher="+launcher)
+			if err := json.Unmarshal(raw, &resp); err != nil {
+				t.Fatalf("decode check response: %v", err)
+			}
+			return resp.Records
+		}
+
+		// Retesting retained missing shell launcher mycc probes it and transitions it to OK.
+		got := postCheck("mycc")
+		if len(got) != 1 || got[0].Launcher != "mycc" || got[0].State != HealthOK {
+			t.Fatalf("test again of retained shell launcher mycc = %+v, want 1 ok record", got)
+		}
+		if r, ok := s.LauncherHealth(ctx, "box", "mycc"); !ok || r.State != HealthOK {
+			t.Fatalf("stored mycc health after retest = %+v (ok=%v), want ok", r, ok)
+		}
+		// Other missing retained launchers stay untouched and unprobed.
+		if r, ok := s.LauncherHealth(ctx, "box", "codex"); !ok || r.State != HealthFailing || r.Error != "old timeout" {
+			t.Fatalf("retesting mycc altered codex record = %+v (ok=%v)", r, ok)
+		}
+		if r, ok := s.LauncherHealth(ctx, "box", "pathcli"); !ok || r.State != HealthFailing || r.Error != "old path failure" {
+			t.Fatalf("retesting mycc altered pathcli record = %+v (ok=%v)", r, ok)
+		}
+
+		// Retesting retained missing native launcher codex when still failing updates its error and timestamp.
+		got = postCheck("codex")
+		if len(got) != 1 || got[0].Launcher != "codex" || got[0].State != HealthFailing || got[0].Error != "new upstream 503" {
+			t.Fatalf("test again of retained failing codex = %+v, want refreshed failing record", got)
+		}
+		if !got[0].CheckedAt.After(past) {
+			t.Fatalf("refreshed codex CheckedAt = %v, want after %v", got[0].CheckedAt, past)
+		}
+
+		// Retesting cold-start PATH launcher (no seen snapshot yet, opted in via source=path) succeeds.
+		got = postCheck("pathcli")
+		if len(got) != 1 || got[0].Launcher != "pathcli" || got[0].State != HealthOK {
+			t.Fatalf("test again of retained path launcher pathcli = %+v, want 1 ok record", got)
+		}
+
+		// Complete list (partial=false) without codex prunes codex instead of probing it.
+		before := len(checkedNow(f))
+		partial = false
+		s.InvalidateLauncherListCache("box")
+		got = postCheck("codex")
+		if len(got) != 0 {
+			t.Fatalf("complete list without codex should not probe codex; got %+v", got)
+		}
+		if len(checkedNow(f)) != before {
+			t.Fatalf("complete list unexpectedly probed missing launcher: %v", checkedNow(f)[before:])
+		}
+		if _, ok := s.LauncherHealth(ctx, "box", "codex"); ok {
+			t.Fatal("complete list did not prune missing launcher codex")
+		}
+	})
+
+	t.Run("rejects unknown, disallowed, hidden, desktop, external, and out-of-scope targets on partial list", func(t *testing.T) {
+		h := newHealthCleanupHost(t)
+		h.standalone = true
+		ctx := t.Context()
+		dev := assistantwire.Device{ID: "box", Name: "box", Online: true, Reachable: true}
+		other := assistantwire.Device{ID: "other", Name: "other", Online: true, Reachable: true}
+		h.SetDevices(dev, other)
+
+		if err := h.MemStore().PutSetting(ctx, LaunchersManagedKey, []StoredLauncher{{
+			ManagedLauncher: proto.ManagedLauncher{Name: "scoped-gw", Agent: "claude", BaseURL: "https://gw.example.com"},
+			Share:           ShareSelected,
+			ScopeMachines:   []string{"other"},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.MemStore().PutSetting(ctx, LaunchersHiddenKey, []string{"hidden-sh"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.MemStore().PutSetting(ctx, discoveredOptInKey, discoveredOptInStore{
+			Version:     discoveredOptInVersion,
+			Initialized: true,
+			Enabled: []discoveredOptInEntry{
+				{Key: discoveredEntryKey(proto.DiscoveredSourceShellPath, "zshrc", "allowed-sh"), Machine: "box", Source: "zshrc", Launcher: "allowed-sh", Enabled: true},
+				{Key: discoveredEntryKey(proto.DiscoveredSourceShellPath, "zshrc", "hidden-sh"), Machine: "box", Source: "zshrc", Launcher: "hidden-sh", Enabled: true},
+				{Key: discoveredEntryKey(proto.DiscoveredSourceDesktopApp, proto.SourceClaudeDesktop, ClaudeDesktopLauncher), Machine: "box", Source: proto.SourceClaudeDesktop, Launcher: ClaudeDesktopLauncher, Enabled: true},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		past := time.Now().UTC().Add(-time.Hour)
+		seedHealthStoreRecords(t, h,
+			LauncherHealth{Machine: "box", Launcher: "allowed-sh", Agent: "claude", State: HealthFailing, Kind: ErrKindAuth, Error: "err", CheckedAt: past, Source: HealthSourceCheck, Fails: 1},
+			LauncherHealth{Machine: "box", Launcher: "hidden-sh", Agent: "claude", State: HealthFailing, Kind: ErrKindAuth, Error: "err", CheckedAt: past, Source: HealthSourceCheck, Fails: 1},
+			LauncherHealth{Machine: "box", Launcher: "disabled-sh", Agent: "claude", State: HealthFailing, Kind: ErrKindAuth, Error: "err", CheckedAt: past, Source: HealthSourceCheck, Fails: 1},
+			LauncherHealth{Machine: "box", Launcher: ClaudeDesktopLauncher, Agent: "claude", State: HealthFailing, Kind: ErrKindOther, Error: "err", CheckedAt: past, Source: HealthSourceCheck, Fails: 1},
+			LauncherHealth{Machine: "box", Launcher: "codex-app", Agent: "codex", State: HealthFailing, Kind: ErrKindOther, Error: "err", CheckedAt: past, Source: HealthSourceCheck, Fails: 1},
+			LauncherHealth{Machine: "box", Launcher: "scoped-gw", Channel: "scoped-gw", ChannelKind: proto.ChannelManaged, Agent: "claude", State: HealthFailing, Kind: ErrKindAuth, Error: "err", CheckedAt: past, Source: HealthSourceCheck, Fails: 1},
+			LauncherHealth{Machine: "box", Launcher: "deleted-gw", Channel: "deleted-gw", ChannelKind: proto.ChannelManaged, Agent: "claude", State: HealthFailing, Kind: ErrKindAuth, Error: "err", CheckedAt: past, Source: HealthSourceCheck, Fails: 1},
+			LauncherHealth{Machine: "box", Launcher: "seen-desktop", Agent: "claude", State: HealthFailing, Kind: ErrKindOther, Error: "err", CheckedAt: past, Source: HealthSourceCheck, Fails: 1},
+			LauncherHealth{Machine: "box", Launcher: proto.ExternalLauncherName("vendor", "tool"), Agent: "claude", State: HealthFailing, Kind: ErrKindOther, Error: "err", CheckedAt: past, Source: HealthSourceCheck, Fails: 1},
+			LauncherHealth{Machine: "other", Launcher: "remote-only", Agent: "claude", State: HealthFailing, Kind: ErrKindAuth, Error: "err", CheckedAt: past, Source: HealthSourceCheck, Fails: 1},
+		)
+		if err := h.MemStore().PutSetting(ctx, LaunchersZshrcKey, map[string][]proto.Launcher{
+			"box": {
+				{Name: "allowed-sh", Agent: "claude", Source: "zshrc"},
+				{Name: "seen-desktop", Agent: "claude", Source: proto.SourceClaudeDesktop},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		var mu sync.Mutex
+		var probed []string
+		h.HandleCalls(func(_ context.Context, target, method string, params any) (any, error) {
+			if target != "box" {
+				return nil, assistantwire.ErrNoDevice
+			}
+			switch method {
+			case assistantwire.DeviceLaunchersList:
+				return map[string]any{
+					"launchers": []proto.Launcher{
+						{Name: "dsh", Agent: "dsh", Source: "dsh"},
+						{Name: ClaudeDesktopLauncher, Agent: "claude", Source: proto.SourceClaudeDesktop},
+					},
+					"partial": true,
+				}, nil
+			case assistantwire.DeviceLaunchersCheck:
+				raw, _ := json.Marshal(params)
+				var req struct {
+					Name string `json:"name"`
+				}
+				_ = json.Unmarshal(raw, &req)
+				mu.Lock()
+				probed = append(probed, req.Name)
+				mu.Unlock()
+				return proto.LauncherCheck{OK: true, Millis: 9}, nil
+			}
+			return nil, assistantwire.ErrNoDevice
+		})
+
+		c := New(h)
+		rejected := []string{
+			"does-not-exist",
+			"bad;id",
+			"remote-only",
+			proto.ShellChannel("allowed-sh"),
+			"hidden-sh",
+			"disabled-sh",
+			ClaudeDesktopLauncher,
+			"codex-app",
+			"seen-desktop",
+			"scoped-gw",
+			"deleted-gw",
+			proto.ExternalLauncherName("vendor", "tool"),
+		}
+		for _, name := range rejected {
+			out, _ := c.CheckMachine(ctx, dev, HealthConfig{}, false, name)
+			if len(out) != 0 {
+				t.Fatalf("partial CheckMachine(only=%q) returned records %+v, want empty", name, out)
+			}
+		}
+		mu.Lock()
+		gotProbed := slices.Clone(probed)
+		mu.Unlock()
+		if len(gotProbed) != 0 {
+			t.Fatalf("rejected targets triggered probes: %v", gotProbed)
+		}
+
+		// Allowed retained shell launcher still probes cleanly.
+		out, _ := c.CheckMachine(ctx, dev, HealthConfig{}, false, "allowed-sh")
+		if len(out) != 1 || out[0].Launcher != "allowed-sh" || out[0].State != HealthOK {
+			t.Fatalf("partial CheckMachine(only=allowed-sh) = %+v, want 1 ok record", out)
+		}
+	})
+}
+
+func TestCheckMachineChannelPartialListRetestsRetainedMissingChannel(t *testing.T) {
+	s, f := launcherHealthHubL2(t)
+	ctx := t.Context()
+	f.mu.Lock()
+	f.hello.Agents.LauncherHealth.Enabled = nil
+	f.checks = map[string]proto.LauncherCheck{
+		"box/mycc":  {OK: true, Agent: "claude", Millis: 11},
+		"box/codex": {OK: true, Agent: "codex", Millis: 15},
+	}
+	f.mu.Unlock()
+
+	if err := s.host.Store().PutSetting(ctx, discoveredOptInKey, discoveredOptInStore{
+		Version:     discoveredOptInVersion,
+		Initialized: true,
+		Enabled: []discoveredOptInEntry{
+			{Key: discoveredEntryKey(proto.DiscoveredSourceShellPath, "zshrc", "mycc"), Machine: "box", Source: "zshrc", Launcher: "mycc", Enabled: true},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.discoveredAllowAll = false
+
+	past := time.Now().UTC().Add(-time.Hour)
+	s.RecordHealth(ctx, "box", "mycc", HealthResult{Agent: "claude", Err: "shell key invalid", Source: HealthSourceCheck, At: past})
+	s.RecordHealth(ctx, "box", "codex", HealthResult{Agent: "codex", Err: "codex failed", Source: HealthSourceCheck, At: past})
+	s.RecordHealth(ctx, "box", ClaudeDesktopLauncher, HealthResult{Agent: "claude", Err: "desktop failed", Source: HealthSourceCheck, At: past})
+
+	f.answerNode(assistantwire.DeviceLaunchersList, func(device string, _ json.RawMessage) (any, error) {
+		if device == "box" {
+			return map[string]any{"launchers": []proto.Launcher{dshRuntimeLauncher}, "partial": true}, nil
+		}
+		return map[string]any{"launchers": []proto.Launcher{{Name: "work"}}}, nil
+	})
+
+	postChannel := func(ch string) []LauncherHealth {
+		t.Helper()
+		var resp struct {
+			Records []LauncherHealth `json:"records"`
+		}
+		raw := postJSON(t, s, "/api/v1/execution/health/check?machine=box&channel="+ch)
+		if err := json.Unmarshal(raw, &resp); err != nil {
+			t.Fatalf("decode channel check response: %v", err)
+		}
+		return resp.Records
+	}
+
+	got := postChannel(proto.ShellChannel("mycc"))
+	if len(got) != 1 || got[0].Launcher != "mycc" || got[0].State != HealthOK {
+		t.Fatalf("channel check for shell:mycc on partial list = %+v, want 1 ok record", got)
+	}
+	// Missing native:codex record is still preserved until checked itself.
+	if r, ok := s.LauncherHealth(ctx, "box", "codex"); !ok || r.State != HealthFailing {
+		t.Fatalf("checking shell:mycc altered native:codex = %+v (ok=%v)", r, ok)
+	}
+
+	got = postChannel(proto.NativeChannel("codex"))
+	if len(got) != 1 || got[0].Launcher != "codex" || got[0].State != HealthOK {
+		t.Fatalf("channel check for native:codex on partial list = %+v, want 1 ok record", got)
+	}
+
+	before := len(checkedNow(f))
+	for _, bad := range []string{proto.ShellChannel("unknown-sh"), proto.ShellChannel(ClaudeDesktopLauncher), "bogus-channel"} {
+		if recs := postChannel(bad); len(recs) != 0 {
+			t.Fatalf("channel check for %q returned %+v, want empty", bad, recs)
+		}
+	}
+	if len(checkedNow(f)) != before {
+		t.Fatalf("rejected channels triggered probes: %v", checkedNow(f)[before:])
+	}
+}
+
+func TestCheckMachinePartialListExplicitOnlyProperties(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		h := newHealthCleanupHost(t)
+		h.standalone = true
+		ctx := t.Context()
+		dev := assistantwire.Device{ID: "box", Name: "box", Online: true, Reachable: true}
+		h.SetDevices(dev)
+
+		partial := rapid.Bool().Draw(rt, "partial")
+		hasRecord := rapid.Bool().Draw(rt, "hasRecord")
+		inList := rapid.Bool().Draw(rt, "inList")
+		hidden := rapid.Bool().Draw(rt, "hidden")
+		optIn := rapid.Bool().Draw(rt, "optIn")
+		isDesktop := rapid.Bool().Draw(rt, "isDesktop")
+		keepSibling := rapid.Bool().Draw(rt, "keepSibling")
+
+		targetName := "my-shell"
+		targetSource := "zshrc"
+		if isDesktop {
+			targetName = ClaudeDesktopLauncher
+			targetSource = proto.SourceClaudeDesktop
+		}
+
+		if hidden {
+			if err := h.MemStore().PutSetting(ctx, LaunchersHiddenKey, []string{targetName}); err != nil {
+				rt.Fatal(err)
+			}
+		}
+		var enabled []discoveredOptInEntry
+		if optIn {
+			kind := proto.DiscoveredSourceShellPath
+			if isDesktop {
+				kind = proto.DiscoveredSourceDesktopApp
+			}
+			enabled = append(enabled, discoveredOptInEntry{
+				Key: discoveredEntryKey(kind, targetSource, targetName), Machine: "box", Source: targetSource, Launcher: targetName, Enabled: true,
+			})
+		}
+		if err := h.MemStore().PutSetting(ctx, discoveredOptInKey, discoveredOptInStore{
+			Version:     discoveredOptInVersion,
+			Initialized: true,
+			Enabled:     enabled,
+		}); err != nil {
+			rt.Fatal(err)
+		}
+
+		past := time.Now().UTC().Add(-time.Hour)
+		var seed []LauncherHealth
+		if hasRecord {
+			seed = append(seed, LauncherHealth{
+				Machine: "box", Launcher: targetName, Agent: "claude",
+				State: HealthFailing, Kind: ErrKindAuth, Error: "prior", CheckedAt: past, Source: HealthSourceCheck, Fails: 1,
+			})
+		}
+		if keepSibling {
+			seed = append(seed, LauncherHealth{
+				Machine: "box", Launcher: "sibling-sh", Agent: "claude",
+				State: HealthFailing, Kind: ErrKindAuth, Error: "sibling-err", CheckedAt: past, Source: HealthSourceCheck, Fails: 2,
+			})
+		}
+		if len(seed) > 0 {
+			seedHealthStoreRecords(t, h, seed...)
+		}
+
+		reply := []proto.Launcher{{Name: "dsh", Agent: "dsh", Source: "dsh"}}
+		if inList {
+			reply = append(reply, proto.Launcher{Name: targetName, Agent: "claude", Source: targetSource})
+		}
+
+		var mu sync.Mutex
+		var probed []string
+		h.HandleCalls(func(_ context.Context, target, method string, params any) (any, error) {
+			if target != "box" {
+				return nil, assistantwire.ErrNoDevice
+			}
+			switch method {
+			case assistantwire.DeviceLaunchersList:
+				return map[string]any{"launchers": reply, "partial": partial}, nil
+			case assistantwire.DeviceLaunchersCheck:
+				raw, _ := json.Marshal(params)
+				var req struct {
+					Name string `json:"name"`
+				}
+				_ = json.Unmarshal(raw, &req)
+				mu.Lock()
+				probed = append(probed, req.Name)
+				mu.Unlock()
+				return proto.LauncherCheck{OK: true, Millis: 5}, nil
+			}
+			return nil, assistantwire.ErrNoDevice
+		})
+
+		c := New(h)
+		out, _ := c.CheckMachine(ctx, dev, HealthConfig{}, false, targetName)
+
+		wantProbe := !isDesktop && !hidden && optIn && (inList || (partial && hasRecord))
+		mu.Lock()
+		gotProbed := slices.Clone(probed)
+		mu.Unlock()
+		if wantProbe {
+			if !slices.Equal(gotProbed, []string{targetName}) {
+				rt.Fatalf("wantProbe=true (partial=%v hasRecord=%v inList=%v hidden=%v optIn=%v isDesktop=%v): probed=%v",
+					partial, hasRecord, inList, hidden, optIn, isDesktop, gotProbed)
+			}
+			if len(out) != 1 || out[0].Launcher != targetName || out[0].State != HealthOK {
+				rt.Fatalf("want ok record for %q, got %+v", targetName, out)
+			}
+		} else {
+			if len(gotProbed) != 0 || len(out) != 0 {
+				rt.Fatalf("wantProbe=false (partial=%v hasRecord=%v inList=%v hidden=%v optIn=%v isDesktop=%v): probed=%v out=%+v",
+					partial, hasRecord, inList, hidden, optIn, isDesktop, gotProbed, out)
+			}
+		}
+
+		if keepSibling {
+			_, siblingExists := c.LauncherHealth(ctx, "box", "sibling-sh")
+			if partial && !siblingExists {
+				rt.Fatal("partial explicit check deleted sibling missing shell launcher")
+			}
+			if !partial && siblingExists {
+				rt.Fatal("complete explicit check failed to prune sibling missing shell launcher")
+			}
+		}
+	})
+}
