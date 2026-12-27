@@ -1224,3 +1224,154 @@ func TestCollectionEndpoint404MarksHealthErrorWhileDocument404DoesNot(t *testing
 		}
 	})
 }
+
+func TestDRFInvalidPage404DoesNotPoisonHealth(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/documents/":
+			switch r.URL.Query().Get("page") {
+			case "1":
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(page[document]{
+					Count:   25,
+					Next:    ptrString("https://paperless.example.com/api/documents/?page=2"),
+					Results: []document{sampleDocument()},
+				})
+			case "2":
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"detail":"Invalid page."}`)
+			case "3":
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"detail":"  INVALID PAGE  ","code":"not_found"}`)
+			case "4":
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"detail":"Not found."}`)
+			case "5":
+				w.Header().Set("Content-Type", "text/html")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `<html><body>404 Not Found</body></html>`)
+			case "6":
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, strings.Repeat(" ", 4<<10)+`{"detail":"Invalid page."}`)
+			case "7":
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"detail":"Invalid page.","DETAIL":"Not found."}`)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		case "/api/tags/":
+			if r.URL.Query().Get("page") == "99" {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"detail":"Invalid page."}`)
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		case "/api/correspondents/":
+			if r.URL.Query().Get("page") == "99" {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"detail":"invalid page."}`)
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		case "/api/documents/9999/":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"detail":"Invalid page."}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	req := &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}
+
+	// 1. Out-of-range DRF pagination 404 across search, tags, correspondents, and UI list must not poison health or blame instance URL.
+	for _, tc := range []struct {
+		name string
+		call func(*app) error
+	}{
+		{"tool_search_drf_invalid_page", func(a *app) error {
+			_, err := a.callTool(t.Context(), "paperless_search", json.RawMessage(`{"query":"receipt","page":2}`))
+			return err
+		}},
+		{"tool_search_drf_case_and_extra_field", func(a *app) error {
+			_, err := a.callTool(t.Context(), "paperless_search", json.RawMessage(`{"query":"receipt","page":3}`))
+			return err
+		}},
+		{"tool_tags_drf_invalid_page", func(a *app) error {
+			_, err := a.callTool(t.Context(), "paperless_tags", json.RawMessage(`{"page":99}`))
+			return err
+		}},
+		{"tool_correspondents_drf_invalid_page", func(a *app) error {
+			_, err := a.callTool(t.Context(), "paperless_correspondents", json.RawMessage(`{"page":99}`))
+			return err
+		}},
+		{"ui_documents_stale_page_drf_404", func(a *app) error {
+			_, err := a.page(t.Context(), req, pageState{Page: 2})
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &app{client: newClient(srv.URL, testToken)}
+			if _, err := a.callTool(t.Context(), "paperless_search", json.RawMessage(`{"query":"ok","page":1}`)); err != nil {
+				t.Fatalf("baseline sync failed: %v", err)
+			}
+			err := tc.call(a)
+			if !errors.Is(err, errPageNotFound) {
+				t.Fatalf("DRF invalid-page 404 err = %v, want errPageNotFound", err)
+			}
+			if errors.Is(err, errEndpointNotFound) || strings.Contains(err.Error(), "instance URL") {
+				t.Fatalf("DRF invalid-page 404 misclassified as missing route: %v", err)
+			}
+			if st := a.status(); st["state"] != "ok" || st["error"] != nil {
+				t.Fatalf("DRF invalid-page 404 poisoned connector status: %+v", st)
+			}
+		})
+	}
+
+	// 2. Non-pagination 404s (DRF "Not found.", proxy HTML 404, oversized >4 KiB body, shadowed keys) must still record errEndpointNotFound health errors.
+	for _, tc := range []struct {
+		name string
+		page int
+	}{
+		{"drf_generic_not_found", 4},
+		{"reverse_proxy_html_404", 5},
+		{"oversized_404_body", 6},
+		{"case_shadowed_json_404", 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &app{client: newClient(srv.URL, testToken)}
+			if _, err := a.callTool(t.Context(), "paperless_search", json.RawMessage(`{"query":"ok","page":1}`)); err != nil {
+				t.Fatalf("baseline sync failed: %v", err)
+			}
+			_, err := a.callTool(t.Context(), "paperless_search", json.RawMessage(fmt.Sprintf(`{"query":"receipt","page":%d}`, tc.page)))
+			if !errors.Is(err, errEndpointNotFound) {
+				t.Fatalf("missing-route 404 err = %v, want errEndpointNotFound", err)
+			}
+			if st := a.status(); st["state"] != "error" {
+				t.Fatalf("missing-route 404 did not record health error: %+v", st)
+			}
+		})
+	}
+
+	// 3. Single-document 404 remains errNotFound and ignored by health even if body mimics DRF invalid-page text.
+	t.Run("single_document_404_stays_errNotFound", func(t *testing.T) {
+		a := &app{client: newClient(srv.URL, testToken)}
+		if _, err := a.callTool(t.Context(), "paperless_search", json.RawMessage(`{"query":"ok","page":1}`)); err != nil {
+			t.Fatalf("baseline sync failed: %v", err)
+		}
+		if _, err := a.callTool(t.Context(), "paperless_document", json.RawMessage(`{"document_id":9999}`)); !errors.Is(err, errNotFound) {
+			t.Fatalf("single-document 404 err = %v, want errNotFound", err)
+		}
+		if st := a.status(); st["state"] != "ok" || st["error"] != nil {
+			t.Fatalf("single-document 404 polluted status: %+v", st)
+		}
+	})
+}

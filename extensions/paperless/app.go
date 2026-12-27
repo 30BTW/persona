@@ -128,7 +128,7 @@ func shouldIgnoreHealthError(ctx context.Context, err error, allowNotFound bool)
 	if allowNotFound && errors.Is(err, errNotFound) {
 		return true
 	}
-	return errors.Is(err, errInvalidInput) || errors.Is(err, errNotConfigured)
+	return errors.Is(err, errInvalidInput) || errors.Is(err, errNotConfigured) || errors.Is(err, errPageNotFound)
 }
 
 func (a *app) recordResult(ctx context.Context, gen uint64, err error, allowNotFound bool) {

@@ -64,6 +64,7 @@ func TestLifecycleStateMachineProperty(t *testing.T) {
 		covCompleteDocErr      int
 		covIgnoredCancel       int
 		covIgnoredDocNotFound  int
+		covIgnoredPageNotFound int
 		covIgnoredInvalid      int
 		covStaleDropped        int
 	)
@@ -204,7 +205,7 @@ func TestLifecycleStateMachineProperty(t *testing.T) {
 				var outcome error
 				ignored := false
 				isDocRead := false
-				switch rng.IntN(10) {
+				switch rng.IntN(11) {
 				case 0:
 					outcome = nil
 				case 1:
@@ -240,6 +241,10 @@ func TestLifecycleStateMachineProperty(t *testing.T) {
 				case 9:
 					isDocRead = true
 					outcome = errUnavailable
+				case 10:
+					outcome = errPageNotFound
+					ignored = true
+					covIgnoredPageNotFound++
 				}
 				if isDocRead {
 					a.recordDocument(ctx, fl.gen, outcome)
@@ -297,6 +302,7 @@ func TestLifecycleStateMachineProperty(t *testing.T) {
 		"completeDocErr":      covCompleteDocErr,
 		"ignoredCancel":       covIgnoredCancel,
 		"ignoredDocNotFound":  covIgnoredDocNotFound,
+		"ignoredPageNotFound": covIgnoredPageNotFound,
 		"ignoredInvalid":      covIgnoredInvalid,
 		"staleDropped":        covStaleDropped,
 	} {

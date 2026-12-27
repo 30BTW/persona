@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	maxResponseBytes = 4 << 20
-	maxQueryChars    = 500
-	maxPageNumber    = 100000
+	maxResponseBytes  = 4 << 20
+	maxErrorBodyBytes = 4 << 10
+	maxQueryChars     = 500
+	maxPageNumber     = 100000
 )
 
 var (
@@ -28,6 +29,7 @@ var (
 	errUnavailable      = errors.New("Paperless-ngx could not be reached; try again later")
 	errNotFound         = errors.New("Paperless-ngx could not find that document")
 	errEndpointNotFound = errors.New("Paperless-ngx API endpoint was not found; check the instance URL")
+	errPageNotFound     = errors.New("Paperless-ngx has no results for that page; request an earlier page")
 	errRateLimited      = errors.New("Paperless-ngx rate limit reached; try again later")
 	errInvalidInput     = errors.New("invalid Paperless-ngx input")
 	errNotConfigured    = errors.New("Paperless-ngx is not configured")
@@ -145,18 +147,32 @@ func (c *client) get(ctx context.Context, path string, query url.Values, out any
 		}
 		return nil
 	case http.StatusUnauthorized, http.StatusForbidden:
-		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxErrorBodyBytes))
 		return errToken
 	case http.StatusNotFound:
-		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+		body, readErr := ext.ReadBounded(res.Body, maxErrorBodyBytes)
+		if readErr == nil && query != nil && query.Get("page") != "" && isDRFInvalidPage(body) {
+			return errPageNotFound
+		}
 		return errEndpointNotFound
 	case http.StatusTooManyRequests:
-		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxErrorBodyBytes))
 		return errRateLimited
 	default:
-		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxErrorBodyBytes))
 		return fmt.Errorf("Paperless-ngx returned HTTP %d", res.StatusCode)
 	}
+}
+
+func isDRFInvalidPage(body []byte) bool {
+	var payload struct {
+		Detail string `json:"detail"`
+	}
+	if err := decodeStrictEnvelope(body, &payload, maxErrorBodyBytes, false); err != nil {
+		return false
+	}
+	detail := strings.TrimSuffix(strings.TrimSpace(payload.Detail), ".")
+	return strings.EqualFold(detail, "invalid page")
 }
 
 func parseNextPage(next *string, current int) (bool, int, error) {
