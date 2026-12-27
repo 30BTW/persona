@@ -27,16 +27,8 @@ import { useStore } from "../../lib/store";
 import { formatTokens } from "../../lib/token-count";
 import type { Workflow } from "../../lib/types";
 import { workDuration, type ToolStep } from "../../lib/work-groups";
-import {
-  workflowDurationMs,
-  workflowName,
-  workflowProgress,
-  workflowStatus,
-  workflowStrip,
-  workflowTaskStatus,
-  type AgentRunState,
-  type StripCell,
-} from "../../lib/workflow-reads";
+import { workflowName, type AgentRunState, type StripCell } from "../../lib/workflow-reads";
+import { workflowDurationMs, workflowProgress, workflowStatus, workflowStrip, workflowTaskStatus } from "../../lib/workflow-strip";
 import { Collapse, cx, EASE, useNow } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { MOVE_MS } from "../../ui/motion";

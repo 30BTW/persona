@@ -4,12 +4,11 @@
 import { t } from "../i18n";
 import { took } from "./tasks";
 import type { Workflow, WorkflowAgent, WorkflowPhaseStats } from "./types";
-import { agentLabel, agentRunState, ms, workflowStatus, type WorkflowTally } from "./workflow-reads";
+import { ms, type WorkflowTally } from "./workflow-reads";
+import { agentLabel, agentRunState, workflowStatus } from "./workflow-strip";
 
 export {
   activeBackgroundCommands,
-  agentLabel,
-  agentRunState,
   backgroundCommandLine,
   backgroundCount,
   backgroundLine,
@@ -26,17 +25,11 @@ export {
   workflowCalls,
   workflowCallsKey,
   workflowCounts,
-  workflowDurationMs,
   workflowElapsed,
   workflowLine,
   workflowName,
   workflowPhase,
-  workflowProgress,
   workflowShortLine,
-  workflowStatus,
-  workflowStrip,
-  workflowTally,
-  workflowTaskStatus,
   type AgentRunState,
   type BackgroundLine,
   type HeldBackgroundInput,
@@ -46,6 +39,16 @@ export {
   type WorkflowStatus,
   type WorkflowTally,
 } from "./workflow-reads";
+export {
+  agentLabel,
+  agentRunState,
+  workflowDurationMs,
+  workflowProgress,
+  workflowStatus,
+  workflowStrip,
+  workflowTally,
+  workflowTaskStatus,
+} from "./workflow-strip";
 
 /** How long an agent has run (or ran): "2 min"; "" when the hub does not say when it started. */
 export function agentElapsed(a: WorkflowAgent, now: number): string {
