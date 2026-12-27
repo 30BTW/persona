@@ -37,10 +37,51 @@ type task struct {
 	Workspace       *resource  `json:"workspace"`
 }
 
+type nextPage = struct {
+	Offset string `json:"offset"`
+	URI    string `json:"uri"`
+}
+
 type page[T any] struct {
-	Data     []T `json:"data"`
-	NextPage *struct {
-		Offset string `json:"offset"`
-		URI    string `json:"uri"`
-	} `json:"next_page"`
+	Data     []T       `json:"data"`
+	NextPage *nextPage `json:"next_page"`
+}
+
+type textResult struct {
+	Text string `json:"text"`
+}
+
+type toolsResult struct {
+	Tools []tool `json:"tools"`
+}
+
+type actionMeta struct {
+	Name    string `json:"name"`
+	Visible string `json:"visible"`
+}
+
+type actionDescription struct {
+	Action  actionMeta `json:"action"`
+	Summary string     `json:"summary"`
+}
+
+type createTaskBody struct {
+	Workspace string   `json:"workspace"`
+	Assignee  string   `json:"assignee"`
+	Name      string   `json:"name"`
+	Notes     string   `json:"notes,omitempty"`
+	DueOn     string   `json:"due_on,omitempty"`
+	Projects  []string `json:"projects,omitempty"`
+}
+
+type createTaskRequest struct {
+	Data createTaskBody `json:"data"`
+}
+
+type completeTaskBody struct {
+	Completed bool `json:"completed"`
+}
+
+type completeTaskRequest struct {
+	Data completeTaskBody `json:"data"`
 }

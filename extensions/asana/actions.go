@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
-	"unicode"
+	"unicode/utf8"
 )
 
 type createArgs struct {
@@ -22,13 +24,17 @@ type completeArgs struct {
 }
 
 func validText(value string, limit int, multiline bool) error {
-	if len([]rune(value)) > limit {
+	if utf8.RuneCountInString(value) > limit {
 		return errors.New("task text exceeds the extension limit")
 	}
-	for _, r := range value {
-		if r == 0 || unicode.IsControl(r) && (!multiline || r != '\n' && r != '\t') {
+	if multiline {
+		if strings.ContainsFunc(value, isForbiddenMultilineRune) {
 			return errors.New("task text contains unsupported control characters")
 		}
+		return nil
+	}
+	if strings.ContainsFunc(value, isForbiddenSingleLineRune) {
+		return errors.New("task text contains unsupported control characters")
 	}
 	return nil
 }
@@ -37,6 +43,7 @@ func validText(value string, limit int, multiline bool) error {
 const (
 	maxNameChars          = 500
 	maxWorkspaceNameChars = 500
+	maxNotesChars         = 10000
 )
 
 func (in createArgs) validate() error {
@@ -48,24 +55,24 @@ func (in createArgs) validate() error {
 			return err
 		}
 	}
-	if strings.TrimSpace(in.Name) == "" || validText(in.Name, maxNameChars, false) != nil || validText(in.Notes, 10000, true) != nil {
+	if strings.TrimSpace(in.Name) == "" || validText(in.Name, maxNameChars, false) != nil || validText(in.Notes, maxNotesChars, true) != nil {
 		return errors.New("task title must be nonempty, one line and at most 500 characters; notes are at most 10000 characters")
 	}
 	return validDueDate(in.DueOn)
 }
 
-func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
+func describeAction(name string, raw json.RawMessage) (actionDescription, error) {
 	var summary string
 	switch name {
 	case "asana_create_task":
 		var in createArgs
 		if err := decode(raw, &in); err != nil {
-			return nil, err
+			return actionDescription{}, err
 		}
 		if err := in.validate(); err != nil {
-			return nil, err
+			return actionDescription{}, err
 		}
-		summary = "Create Asana task assigned to you\nTitle: " + in.Name + "\nWorkspace GID: " + in.WorkspaceGID
+		summary = "Create Asana task assigned to you\nTitle: " + sanitizeSingleLine(in.Name) + "\nWorkspace GID: " + in.WorkspaceGID
 		if in.ProjectGID != "" {
 			summary += "\nProject GID: " + in.ProjectGID
 		}
@@ -73,78 +80,123 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 			summary += "\nDue: " + in.DueOn
 		}
 		if in.Notes != "" {
-			summary += "\nNotes: " + in.Notes
+			summary += "\nNotes: " + sanitizeMultiline(in.Notes)
 		}
 	case "asana_complete_task":
 		var in completeArgs
 		if err := decode(raw, &in); err != nil {
-			return nil, err
+			return actionDescription{}, err
 		}
 		if err := validGID(in.TaskGID); err != nil {
-			return nil, err
+			return actionDescription{}, err
 		}
 		summary = "Mark Asana task " + in.TaskGID + " complete"
 	default:
-		return nil, fmt.Errorf("unknown action %q", name)
+		return actionDescription{}, fmt.Errorf("unknown action %q", name)
 	}
-	return map[string]any{"action": map[string]any{"name": name, "visible": "owner"}, "summary": summary}, nil
+	return actionDescription{
+		Action:  actionMeta{Name: name, Visible: "owner"},
+		Summary: summary,
+	}, nil
 }
 
-func (a *app) doAction(ctx context.Context, requestID, name string, raw json.RawMessage) (map[string]any, error) {
-	var fn func() (string, error)
+func receiptKeys(name string, keyArgs any) (string, string, error) {
+	keyData, err := json.Marshal(keyArgs)
+	if err != nil {
+		return "", "", err
+	}
+	legacy := name + ":" + string(keyData)
+	sum := sha256.Sum256([]byte(legacy))
+	return name + ":sha256:" + hex.EncodeToString(sum[:]), legacy, nil
+}
+
+func (a *app) doAction(ctx context.Context, requestID, name string, raw json.RawMessage) (textResult, error) {
+	if a == nil {
+		return textResult{}, errors.New("Asana connector is unavailable")
+	}
+	if !validRequestID(requestID) {
+		return textResult{}, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
+	}
+	c, hub, store := a.snapshot()
+	if store == nil {
+		return textResult{}, errors.New("Asana write receipt store is unavailable")
+	}
+
+	var preflight func(context.Context) error
+	var mutate func(context.Context) (string, error)
 	var keyArgs any
 	switch name {
 	case "asana_create_task":
 		var in createArgs
 		if err := decode(raw, &in); err != nil {
-			return nil, err
+			return textResult{}, err
 		}
 		if err := in.validate(); err != nil {
-			return nil, err
-		}
-		if in.ProjectGID != "" {
-			project, err := a.client.project(ctx, in.ProjectGID)
-			if err != nil {
-				return nil, err
-			}
-			if project.Archived || project.Workspace == nil || project.Workspace.GID != in.WorkspaceGID {
-				return nil, errors.New("project must be active and belong to the selected workspace; no task was created")
-			}
+			return textResult{}, err
 		}
 		keyArgs = in
-		fn = func() (string, error) {
-			item, err := a.client.createTask(ctx, in.WorkspaceGID, in.ProjectGID, in.Name, in.Notes, in.DueOn)
+		preflight = func(callCtx context.Context) error {
+			if err := c.configError(); err != nil {
+				return err
+			}
+			if in.ProjectGID == "" {
+				return nil
+			}
+			proj, err := c.project(callCtx, in.ProjectGID)
+			a.record(c, err)
+			if err != nil {
+				return err
+			}
+			if proj.Archived || proj.Workspace == nil || proj.Workspace.GID != in.WorkspaceGID {
+				return errors.New("project must be active and belong to the selected workspace; no task was created")
+			}
+			return nil
+		}
+		mutate = func(callCtx context.Context) (string, error) {
+			item, err := c.createTask(callCtx, in.WorkspaceGID, in.ProjectGID, in.Name, in.Notes, in.DueOn)
+			a.record(c, err)
 			if err != nil {
 				return "", err
 			}
-			return "Created Asana task: " + item.Name, nil
+			title := clipText(sanitizeSingleLine(item.Name), maxNameChars)
+			if title == "" {
+				title = clipText(sanitizeSingleLine(in.Name), maxNameChars)
+			}
+			return "Created Asana task: " + title, nil
 		}
 	case "asana_complete_task":
 		var in completeArgs
 		if err := decode(raw, &in); err != nil {
-			return nil, err
+			return textResult{}, err
 		}
 		if err := validGID(in.TaskGID); err != nil {
-			return nil, err
+			return textResult{}, err
 		}
 		keyArgs = in
-		fn = func() (string, error) {
-			if _, err := a.client.completeTask(ctx, in.TaskGID); err != nil {
+		preflight = func(context.Context) error {
+			return c.configError()
+		}
+		mutate = func(callCtx context.Context) (string, error) {
+			if _, err := c.completeTask(callCtx, in.TaskGID); err != nil {
+				a.record(c, err)
 				return "", err
 			}
+			a.record(c, nil)
 			return "Marked Asana task complete: " + in.TaskGID, nil
 		}
 	default:
-		return nil, fmt.Errorf("unknown action %q", name)
+		return textResult{}, fmt.Errorf("unknown action %q", name)
 	}
-	keyData, _ := json.Marshal(keyArgs)
-	text, err := a.receipts.commit(requestID, name+":"+string(keyData), fn)
+	canonicalKey, legacyKey, err := receiptKeys(name, keyArgs)
 	if err != nil {
-		return nil, err
+		return textResult{}, err
 	}
-	a.record(nil)
-	if a.hub != nil {
-		_ = a.hub.Invalidate(pageUI)
+	text, executed, err := store.commit(ctx, requestID, canonicalKey, legacyKey, preflight, mutate)
+	if err != nil {
+		return textResult{}, err
 	}
-	return map[string]any{"text": text}, nil
+	if executed && hub != nil {
+		_ = hub.Invalidate(pageUI)
+	}
+	return textResult{Text: text}, nil
 }

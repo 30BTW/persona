@@ -10,14 +10,19 @@ import (
 	"time"
 )
 
+const (
+	maxToolOutputRunes = 90000
+	toolBodySoftBytes  = 85000
+)
+
 type tool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"input_schema"`
 }
 
-var gidSchema = map[string]any{"type": "string", "minLength": 1, "maxLength": 40}
-var offsetSchema = map[string]any{"type": "string", "maxLength": 2048}
+var gidSchema = map[string]any{"type": "string", "minLength": 1, "maxLength": maxGIDBytes}
+var offsetSchema = map[string]any{"type": "string", "maxLength": maxOffsetBytes}
 
 var readTools = []tool{
 	{Name: "asana_workspaces", Description: "List Asana workspaces visible to the current user. Use the returned workspace GID for personal task and project discovery; next_offset is opaque.",
@@ -34,104 +39,187 @@ var actionTools = []tool{
 	{Name: "asana_create_task", Description: "Create an Asana task assigned to the current user after explicit confirmation. Only workspace, optional project, title, notes and YYYY-MM-DD due date are sent.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"workspace_gid", "name"}, "properties": map[string]any{
 			"workspace_gid": gidSchema, "project_gid": gidSchema,
-			"name": map[string]any{"type": "string", "minLength": 1, "maxLength": maxNameChars}, "notes": map[string]any{"type": "string", "maxLength": 10000},
+			"name": map[string]any{"type": "string", "minLength": 1, "maxLength": maxNameChars}, "notes": map[string]any{"type": "string", "maxLength": maxNotesChars},
 			"due_on": map[string]any{"type": "string", "format": "date"},
 		}}},
 	{Name: "asana_complete_task", Description: "Mark an existing Asana task complete after explicit confirmation. Does not delete the task or alter its other fields.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"task_gid"}, "properties": map[string]any{"task_gid": gidSchema}}},
 }
 
+type workspacesToolArgs struct {
+	Offset string `json:"offset"`
+}
+
+type projectsToolArgs struct {
+	WorkspaceGID string `json:"workspace_gid"`
+	Offset       string `json:"offset"`
+}
+
+type tasksToolArgs struct {
+	WorkspaceGID string `json:"workspace_gid"`
+	Offset       string `json:"offset"`
+}
+
+type taskToolArgs struct {
+	TaskGID string `json:"task_gid"`
+}
+
 func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		trimmed = []byte(`{}`)
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
+	if err := decodeStrictJSONObject(trimmed, out, strictJSONOptions{
+		allowUnknown:    false,
+		exactStructKeys: true,
+	}); err != nil {
 		return fmt.Errorf("invalid arguments: %w", err)
-	}
-	if dec.More() {
-		return errors.New("invalid arguments: trailing JSON value")
 	}
 	return nil
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	var in struct {
-		WorkspaceGID string `json:"workspace_gid"`
-		TaskGID      string `json:"task_gid"`
-		Offset       string `json:"offset"`
+	if a == nil {
+		return "", errors.New("Asana connector is unavailable")
 	}
-	if err := decode(raw, &in); err != nil {
-		return "", err
-	}
+	c, _, _ := a.snapshot()
 	switch name {
 	case "asana_workspaces":
-		page, err := a.client.workspaces(ctx, in.Offset)
-		a.record(err)
+		var in workspacesToolArgs
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		if err := validOffset(in.Offset); err != nil {
+			return "", err
+		}
+		if err := c.configError(); err != nil {
+			return "", err
+		}
+		page, err := c.workspaces(ctx, in.Offset)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
 		var b strings.Builder
+		truncated := false
 		for _, item := range page.Data {
-			fmt.Fprintf(&b, "- %s: workspace GID %s | organization: %v\n", clipText(item.Name, maxWorkspaceNameChars), item.GID, item.IsOrganization)
+			if b.Len() >= toolBodySoftBytes {
+				truncated = true
+				break
+			}
+			fmt.Fprintf(&b, "- %s: workspace GID %s | organization: %v\n", clipText(sanitizeSingleLine(item.Name), maxWorkspaceNameChars), sanitizeSingleLine(item.GID), item.IsOrganization)
 		}
-		return pageText(&b, len(page.Data), "No workspaces.", page.NextPage), nil
+		return pageText(&b, len(page.Data), "No workspaces.", page.NextPage, truncated), nil
 	case "asana_projects":
-		page, err := a.client.projects(ctx, in.WorkspaceGID, in.Offset)
-		a.record(err)
+		var in projectsToolArgs
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		if err := validGID(in.WorkspaceGID); err != nil {
+			return "", err
+		}
+		if err := validOffset(in.Offset); err != nil {
+			return "", err
+		}
+		if err := c.configError(); err != nil {
+			return "", err
+		}
+		page, err := c.projects(ctx, in.WorkspaceGID, in.Offset)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
 		var b strings.Builder
+		truncated := false
 		for _, item := range page.Data {
-			fmt.Fprintf(&b, "- %s: project GID %s\n", clipText(item.Name, 500), item.GID)
+			if b.Len() >= toolBodySoftBytes {
+				truncated = true
+				break
+			}
+			fmt.Fprintf(&b, "- %s: project GID %s\n", clipText(sanitizeSingleLine(item.Name), 500), sanitizeSingleLine(item.GID))
 		}
-		return pageText(&b, len(page.Data), "No active projects.", page.NextPage), nil
+		return pageText(&b, len(page.Data), "No active projects.", page.NextPage, truncated), nil
 	case "asana_tasks":
-		page, err := a.client.tasks(ctx, in.WorkspaceGID, in.Offset)
-		a.record(err)
+		var in tasksToolArgs
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		if err := validGID(in.WorkspaceGID); err != nil {
+			return "", err
+		}
+		if err := validOffset(in.Offset); err != nil {
+			return "", err
+		}
+		if err := c.configError(); err != nil {
+			return "", err
+		}
+		page, err := c.tasks(ctx, in.WorkspaceGID, in.Offset)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
 		var b strings.Builder
+		truncated := false
 		for _, item := range page.Data {
+			if b.Len() >= toolBodySoftBytes {
+				truncated = true
+				break
+			}
 			b.WriteString(formatTask(item, false))
 		}
-		return pageText(&b, len(page.Data), "No incomplete assigned tasks.", page.NextPage), nil
+		return pageText(&b, len(page.Data), "No incomplete assigned tasks.", page.NextPage, truncated), nil
 	case "asana_task":
-		item, err := a.client.task(ctx, in.TaskGID)
-		a.record(err)
+		var in taskToolArgs
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		if err := validGID(in.TaskGID); err != nil {
+			return "", err
+		}
+		if err := c.configError(); err != nil {
+			return "", err
+		}
+		item, err := c.task(ctx, in.TaskGID)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
-		return clipText(formatTask(item, true), 90000), nil
+		return clipText(formatTask(item, true), maxToolOutputRunes), nil
 	}
 	return "", fmt.Errorf("no tool %s", name)
 }
 
-func pageText(b *strings.Builder, count int, empty string, next *struct {
-	Offset string `json:"offset"`
-	URI    string `json:"uri"`
-}) string {
+func pageText(b *strings.Builder, count int, empty string, next *nextPage, truncated bool) string {
 	if count == 0 {
 		b.WriteString(empty + "\n")
 	}
-	if next != nil && next.Offset != "" {
-		fmt.Fprintf(b, "Next offset: %s\n", next.Offset)
+	var footer strings.Builder
+	if truncated {
+		footer.WriteString("[output truncated; remaining items on this page were omitted]\n")
 	}
-	return clipText(b.String(), 90000)
+	if off := nextOffset(next); off != "" {
+		fmt.Fprintf(&footer, "Next offset: %s\n", off)
+	}
+	footStr := footer.String()
+	bodyLimit := max(0, maxToolOutputRunes-len([]rune(footStr)))
+	return clipText(b.String(), bodyLimit) + footStr
 }
 
 func formatTask(item task, detail bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "- Task: %s\n  GID: %s | completed: %v | due: %s %s\n", clipText(item.Name, 500), item.GID, item.Completed, item.DueOn, item.DueAt)
-	for _, project := range item.Projects {
-		b.WriteString("  Project: " + clipText(project.Name, 500) + " (" + project.GID + ")\n")
+	fmt.Fprintf(&b, "- Task: %s\n  GID: %s | completed: %v | due: %s %s\n",
+		clipText(sanitizeSingleLine(item.Name), 500),
+		sanitizeSingleLine(item.GID),
+		item.Completed,
+		sanitizeSingleLine(item.DueOn),
+		sanitizeSingleLine(item.DueAt),
+	)
+	for _, proj := range item.Projects {
+		b.WriteString("  Project: " + clipText(sanitizeSingleLine(proj.Name), 500) + " (" + sanitizeSingleLine(proj.GID) + ")\n")
 	}
 	if detail {
-		if item.Notes != "" {
-			b.WriteString("\nNotes:\n" + clipText(item.Notes, 30000) + "\n")
+		if notes := sanitizeMultiline(item.Notes); notes != "" {
+			b.WriteString("\nNotes:\n" + clipText(notes, 30000) + "\n")
 		}
 		if link := safeTaskLink(item.PermalinkURL); link != "" {
 			b.WriteString("\n" + link + "\n")
@@ -143,6 +231,9 @@ func formatTask(item task, detail bool) string {
 func validDueDate(value string) error {
 	if value == "" {
 		return nil
+	}
+	if len(value) != 10 {
+		return errors.New("due_on must be a valid YYYY-MM-DD date")
 	}
 	if _, err := time.Parse("2006-01-02", value); err != nil {
 		return errors.New("due_on must be a valid YYYY-MM-DD date")
