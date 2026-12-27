@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
-	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -22,7 +20,7 @@ type sendWire struct {
 	WriteGeneration   int64                     `json:"assistant_write_generation,omitempty"`
 	WriteProfile      string                    `json:"assistant_write_profile,omitempty"`
 	BuiltinTools      []string                  `json:"builtin_tools,omitzero"`
-	Channel           *panebind.ChannelSpec     `json:"channel,omitempty"`
+	Channel           *agentexec.ChannelSpec    `json:"channel,omitempty"`
 	ClientMsgID       *string                   `json:"client_msg_id,omitempty"`
 	CompactOnly       bool                      `json:"compact_only,omitempty"`
 	Compaction        string                    `json:"compaction_generation,omitempty"`
@@ -35,8 +33,8 @@ type sendWire struct {
 	GuestPolicy       *agentexec.GuestPolicy    `json:"guest_policy,omitempty"`
 	GuestToken        string                    `json:"guest_token,omitempty"`
 	Images            []proto.Image             `json:"images,omitempty"`
-	InboxPolicy       json.Marshaler            `json:"inbox_policy,omitempty"`
-	Lang              i18n.Lang                 `json:"lang,omitempty"`
+	InboxPolicy       *agentexec.InboxPolicy    `json:"inbox_policy,omitempty"`
+	Lang              string                    `json:"lang,omitempty"`
 	MemoryDir         *string                   `json:"memory_dir,omitempty"`
 	MemoryRules       string                    `json:"memory_instructions,omitempty"`
 	Mode              string                    `json:"mode,omitempty"`

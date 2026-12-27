@@ -7,16 +7,10 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
-	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-type inboxPolicy struct{}
-
-func (inboxPolicy) MarshalJSON() ([]byte, error) { return []byte(`{"forbid_elicitation":true}`), nil }
 
 // What a request sends, field by field: an empty one is left out, except where the empty value says something of its own.
 func TestSendRequest(t *testing.T) {
@@ -36,7 +30,7 @@ func TestSendRequest(t *testing.T) {
 			`{"images":[{"mime":"image/png","data":"aW1n"}],"steer":true,"a2a_wake_on_send":true,"mode":"plan","permission_mode":"default","model":"m","effort":"high",
 			"fallback_model":"f","fallback_effort":"low","orchestrator":{"planner":"p"}}`},
 		{"read-only", agentexec.SendRequest{EnforceReadonly: true}, `{"enforce_readonly":true}`},
-		{"read-only in a sandbox, on an account", agentexec.SendRequest{EnforceReadonly: true, ReadonlySandbox: []string{"bwrap"}, Channel: &panebind.ChannelSpec{ID: "corp", AuthMode: "oauth"}},
+		{"read-only in a sandbox, on an account", agentexec.SendRequest{EnforceReadonly: true, ReadonlySandbox: []string{"bwrap"}, Channel: &agentexec.ChannelSpec{ID: "corp", AuthMode: "oauth"}},
 			`{"enforce_readonly":true,"readonly_sandbox":["bwrap"],"channel":{"id":"corp","auth_mode":"oauth"}}`},
 		{"back on its own account", agentexec.SendRequest{NativeChannel: true}, `{"native_channel":true}`},
 		{"after a compaction", agentexec.SendRequest{RequireIdle: true, RequireCompaction: "g-1"}, `{"require_idle":true,"require_compaction_generation":"g-1"}`},
@@ -46,12 +40,13 @@ func TestSendRequest(t *testing.T) {
 			`{"assistant":true,"env":{"K":"V"},"context":"now","supervision_instructions":"rules","opening":{"revision":2,"hide_skills":["/s"]},"memory_dir":"/m","memory_instructions":"remember","restart_worker":true}`},
 		{"an assistant's, empty but said", agentexec.SendRequest{Env: map[string]string{}, Supervision: new(""), MemoryDir: new(""), Origin: new("")}, `{"env":{},"supervision_instructions":"","memory_dir":"","origin":""}`},
 		{"a router's", agentexec.SendRequest{Profile: "router", BuiltinTools: []string{}}, `{"session_profile":"router","builtin_tools":[]}`},
-		{"Cursor's", agentexec.SendRequest{AssistantSession: "c-1", Lang: i18n.Ja}, `{"assistant_session_id":"c-1","lang":"ja"}`},
+		{"Cursor's", agentexec.SendRequest{AssistantSession: "c-1", Lang: "ja"}, `{"assistant_session_id":"c-1","lang":"ja"}`},
 		{"where it may write", agentexec.SendRequest{Writes: agentexec.NewWriteBoundary(true, []string{"bwrap"}, "key", 7)},
 			`{"assistant_write_boundary":true,"assistant_sandbox":["bwrap"],"assistant_write_profile":"key","assistant_write_generation":7}`},
 		{"no write boundary, said", agentexec.SendRequest{Writes: agentexec.NewWriteBoundary(false, nil, "", 0)}, `{"assistant_write_boundary":false}`},
 		{"a guest's", agentexec.SendRequest{Guest: guest}, `{"guest_token":"tok","guest_policy":{"kind":"guest","tools":["kb"],"cwd":"/g","strip_builtin_tools":true,"isolate_owner_setup":true}}`},
-		{"the Inbox's", agentexec.SendRequest{Origin: new("inbox"), OriginToken: "tok", InboxPolicy: inboxPolicy{}}, `{"origin":"inbox","origin_token":"tok","inbox_policy":{"forbid_elicitation":true}}`},
+		{"the Inbox's", agentexec.SendRequest{Origin: new("inbox"), OriginToken: "tok", InboxPolicy: &agentexec.InboxPolicy{DenyReadPaths: []string{"/k"}, ForbidElicitation: true}},
+			`{"origin":"inbox","origin_token":"tok","inbox_policy":{"deny_read_paths":["/k"],"forbid_elicitation":true,"force_command_ask":false}}`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			conn := newFakeConn()

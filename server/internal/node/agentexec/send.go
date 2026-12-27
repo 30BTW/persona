@@ -1,11 +1,7 @@
 package agentexec
 
 import (
-	"encoding/json"
-
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -32,7 +28,7 @@ type SendRequest struct {
 	// EnforceReadonly: the turn must not write. ReadonlySandbox is the command prefix that keeps it from writing.
 	EnforceReadonly bool
 	ReadonlySandbox []string
-	Channel         *panebind.ChannelSpec
+	Channel         *ChannelSpec
 	// NativeChannel: the session leaves the account it was routed to, for the owner's own.
 	NativeChannel bool
 
@@ -49,7 +45,7 @@ type SendRequest struct {
 	AssistantSession string
 	Env              map[string]string // sent when not nil
 	Context          string
-	Lang             i18n.Lang
+	Lang             string // of the notices the owner writes
 	Supervision      *string
 	Opening          *Opening
 	MemoryDir        *string
@@ -62,9 +58,30 @@ type SendRequest struct {
 	Guest       *GuestIsolation
 	Origin      *string
 	OriginToken string
-	InboxPolicy json.Marshaler
+	InboxPolicy *InboxPolicy
 
 	Reading AnswerReading
+}
+
+// ChannelID names an account: a launcher's name, or "native" for the owner's own sign-in.
+type ChannelID string
+
+// ChannelSpec is the account a session or a probe runs on, and its credentials: they stay in memory and on the local
+// socket, never in a process's environment or arguments, a file or a log.
+type ChannelSpec struct {
+	ID       ChannelID         `json:"id"`
+	AuthMode string            `json:"auth_mode"`
+	Rev      string            `json:"rev,omitempty"`
+	Scope    string            `json:"scope,omitempty"`
+	Migrate  bool              `json:"migrate,omitempty"`
+	Env      map[string]string `json:"env,omitempty"`
+}
+
+// InboxPolicy is what the owner holds an Inbox conversation to.
+type InboxPolicy struct {
+	DenyReadPaths     []string `json:"deny_read_paths,omitempty"`
+	ForbidElicitation bool     `json:"forbid_elicitation"`
+	ForceCommandAsk   bool     `json:"force_command_ask"`
 }
 
 // Opening is the record an assistant conversation opened with: a new Revision makes the owner load the session again.

@@ -452,7 +452,7 @@ func AssistantSend(ctx context.Context, id, text, liveContext string, images []p
 		Context:          liveContext,
 		Model:            resolvedModel,
 		Effort:           effort,
-		Lang:             noticeLang(ctx),
+		Lang:             string(noticeLang(ctx)),
 		Reading:          agentexec.ReadAcknowledged,
 	}
 	if callerModeExplicit {

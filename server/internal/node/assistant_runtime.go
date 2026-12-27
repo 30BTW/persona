@@ -932,7 +932,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	if origin == originInbox && !noOwnerData {
 		turn.Origin = new(originInbox)
 		if inboxPolicy != nil {
-			turn.InboxPolicy = *inboxPolicy
+			turn.InboxPolicy = inboxPolicy.ForRuntime()
 		}
 		// Always issue a fresh one-time origin_token on inbox session.send (including right after session.start)
 		// so that if the worker crashed and respawned before session.send, the companion can synchronously

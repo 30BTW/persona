@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -72,16 +73,12 @@ type RuntimePolicy struct {
 
 // MarshalJSON renders the companion policy payload with its fixed JSON field names.
 func (p RuntimePolicy) MarshalJSON() ([]byte, error) {
-	type wire struct {
-		DenyReadPaths     []string `json:"deny_read_paths,omitempty"`
-		ForbidElicitation bool     `json:"forbid_elicitation"`
-		ForceCommandAsk   bool     `json:"force_command_ask"`
-	}
-	return json.Marshal(wire{
-		DenyReadPaths:     p.denyReadPaths,
-		ForbidElicitation: p.forbidElicitation,
-		ForceCommandAsk:   p.forceCommandAsk,
-	})
+	return json.Marshal(p.ForRuntime())
+}
+
+// ForRuntime is the policy as a message to the companion carries it.
+func (p RuntimePolicy) ForRuntime() *agentexec.InboxPolicy {
+	return &agentexec.InboxPolicy{DenyReadPaths: p.denyReadPaths, ForbidElicitation: p.forbidElicitation, ForceCommandAsk: p.forceCommandAsk}
 }
 
 // BuildRuntimePolicy combines the credential deny patterns with the shared-memory deny patterns

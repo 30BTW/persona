@@ -217,7 +217,7 @@ func TestOnDemandAgyProviderWaitsUntilSessionUsesIt(t *testing.T) {
 	if err != nil || ch == nil {
 		t.Fatalf("agyChannelFor(%q) = %+v, %v", entry.Name, ch, err)
 	}
-	if ch.ID != entry.Name || ch.AuthMode != "gemini-api-key" || ch.Rev != "r1" || ch.Env["GEMINI_API_KEY"] != "agy-pulled-key" {
+	if string(ch.ID) != entry.Name || ch.AuthMode != "gemini-api-key" || ch.Rev != "r1" || ch.Env["GEMINI_API_KEY"] != "agy-pulled-key" {
 		t.Fatalf("unexpected channel spec: %+v", ch)
 	}
 	mu.Lock()

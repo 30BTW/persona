@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -16,16 +17,7 @@ const GeminiProvider = "gemini"
 // ChannelSpec carries per-session / per-probe channel routing and credentials
 // to the Antigravity companion over the local runtime socket. Credentials stay
 // in memory and are never placed in process env, arguments, files or logs.
-type ChannelSpec = channelSpec
-
-type channelSpec struct {
-	ID       string            `json:"id"`
-	AuthMode string            `json:"auth_mode"`
-	Rev      string            `json:"rev,omitempty"`
-	Scope    string            `json:"scope,omitempty"`
-	Migrate  bool              `json:"migrate,omitempty"`
-	Env      map[string]string `json:"env,omitempty"`
-}
+type ChannelSpec = agentexec.ChannelSpec
 
 // ParseNativeAuthMode validates and canonicalizes a confirmed native Antigravity auth mode ("oauth" or "gemini-api-key").
 func ParseNativeAuthMode(raw string) (string, bool) {
@@ -72,7 +64,7 @@ func NewChannelSpec(id, rev string, envMap map[string]string) *ChannelSpec {
 	if rev == "" {
 		rev = ChannelEnvHash(envMap)
 	}
-	return &ChannelSpec{ID: id, AuthMode: authMode, Rev: rev, Env: envMap}
+	return &ChannelSpec{ID: agentexec.ChannelID(id), AuthMode: authMode, Rev: rev, Env: envMap}
 }
 
 // ChannelEnvHash is the stable 12-hex digest of an env map's sorted keys and

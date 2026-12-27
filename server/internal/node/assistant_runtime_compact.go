@@ -236,7 +236,7 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 				n.runtimes.abortOriginStart(compactPendingOrigin)
 			}
 		}()
-		req.Origin, req.OriginToken, req.InboxPolicy = new(originInbox), compactToken, n.inboxRuntimePolicy(cwd)
+		req.Origin, req.OriginToken, req.InboxPolicy = new(originInbox), compactToken, n.inboxRuntimePolicy(cwd).ForRuntime()
 	}
 	var compactPendingGuest *pendingGuestStart
 	if useGuestPolicy {
