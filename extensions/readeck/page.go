@@ -30,9 +30,13 @@ type pageState struct {
 	Marked   bool   `json:"f,omitempty"`
 }
 
+// maxDraftIDBytes keeps "ui-update:" + DraftID within maxRequestIDBytes, since
+// the page actions bypass the connector's request_id validation.
+const maxDraftIDBytes = maxRequestIDBytes - len("ui-update:")
+
 func readState(r *ext.UIRequest) (pageState, error) {
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || st.Offset < 0 || st.Offset > 1000000 || len(st.ID) > 128 || len(st.DraftID) > 128 || len([]rune(st.Query)) > maxQueryChars || len([]rune(st.Title)) > maxTitleChars || len(st.URL) > 1100 || len([]rune(st.Labels)) > maxLabelsStateChars || st.Progress < 0 || st.Progress > 100 {
+	if err := r.DecodeState(&st); err != nil || st.Offset < 0 || st.Offset > 1000000 || len(st.ID) > 128 || len(st.DraftID) > maxDraftIDBytes || len([]rune(st.Query)) > maxQueryChars || len([]rune(st.Title)) > maxTitleChars || len(st.URL) > 1100 || len([]rune(st.Labels)) > maxLabelsStateChars || st.Progress < 0 || st.Progress > 100 {
 		return pageState{}, errors.New("invalid page state")
 	}
 	if st.View != "" && st.View != "unread" && st.View != "favorites" && st.View != "search" {
@@ -204,19 +208,29 @@ func (a *app) collectBookmarks(ctx context.Context, view, query string, offset i
 			if !validBookmarkID(item.ID) || item.Title == "" || item.IsDeleted || seenIDs[item.ID] {
 				continue
 			}
+			if len(out.Items) >= maxViewRecords {
+				// A further renderable record exists past the component cap. Set
+				// the flag even when this is the server's last page so the view
+				// discloses the cut instead of silently dropping the remainder.
+				out.Truncated = true
+				continue
+			}
 			seenIDs[item.ID] = true
 			out.Items = append(out.Items, item)
-			if len(out.Items) >= maxViewRecords {
-				break
-			}
 		}
 		out.Total, out.HasMore, out.NextPage = batch.Total, batch.HasMore, batch.NextPage
+		if len(out.Items) >= maxViewRecords && batch.HasMore {
+			out.Truncated = true
+		}
 		if !batch.HasMore || pos >= offset {
 			break
 		}
 		pos = batch.NextPage
 	}
 	if len(out.Items) >= maxViewRecords || pages >= maxViewPages || seenOffsets[out.NextPage] {
+		if pages >= maxViewPages && out.HasMore {
+			out.Truncated = true
+		}
 		out.HasMore = false
 	}
 	return out, nil
@@ -286,8 +300,18 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		}
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: bookmarkKey(item.ID), Title: clipText(item.Title, 1800), Subtitle: clipText(fmt.Sprintf("%s · %d%% · %s", item.SiteName, item.ReadProgress, strings.Join(item.Labels, ", ")), 1800), Action: &wire.Action{ID: "detail", Values: map[string]string{"id": item.ID}}})
 	}
-	if len(section.Items) == 0 {
+	shown := len(section.Items)
+	if shown == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noBookmarks})
+	}
+	if page.Truncated {
+		// Use the real row count captured before the empty placeholder is
+		// appended, so the notice never counts the placeholder as a bookmark.
+		if shown > 0 {
+			section.Footer = clipText(fmt.Sprintf(t.listTruncated, shown), 1800)
+		} else {
+			section.Footer = clipText(t.listTruncatedEmpty, 1800)
+		}
 	}
 	if page.HasMore {
 		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more", Values: map[string]string{"offset": fmt.Sprint(page.NextPage)}}}

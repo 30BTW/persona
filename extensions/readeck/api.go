@@ -74,8 +74,13 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	switch res.StatusCode {
 	case http.StatusOK, http.StatusCreated, http.StatusAccepted:
-		if out == nil || len(data) == 0 {
+		if out == nil {
+			// Write calls pass no output and legitimately return 204/empty 200/202.
 			return res.Header, nil
+		}
+		if len(data) == 0 {
+			// Reads must fail closed rather than decode an empty body into a zero value.
+			return nil, errors.New("Readeck returned an empty response")
 		}
 		if err := json.Unmarshal(data, out); err != nil {
 			return nil, errors.New("Readeck returned invalid JSON")
@@ -150,7 +155,13 @@ func (c *client) bookmark(ctx context.Context, id string) (bookmark, error) {
 	}
 	var out bookmark
 	_, err := c.do(ctx, http.MethodGet, "/bookmarks/"+id, nil, nil, &out)
-	return out, err
+	if err != nil {
+		return bookmark{}, err
+	}
+	if out.ID == "" {
+		return bookmark{}, errors.New("Readeck returned an invalid bookmark")
+	}
+	return out, nil
 }
 
 func (c *client) article(ctx context.Context, id string) (string, error) {
