@@ -145,5 +145,7 @@
   "screen": "Screen",
   "share_button": "Share",
   "locate_in_sidebar": "Locate current conversation in sidebar",
-  "updating": "Updating…"
+  "updating": "Updating…",
+  "server_slow_retrying": "Server is slow, retrying…",
+  "sign_in_expired_action": "Sign in again"
 }

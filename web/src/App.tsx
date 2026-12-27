@@ -257,6 +257,15 @@ export function App() {
 
   useEffect(() => authed ? startOutboxRechecks() : undefined, [authed]);
   useEffect(() => {
+    const onEdgeAuthExpired = (ev: Event) => {
+      queueMicrotask(() => {
+        if (!ev.defaultPrevented) toast(t("lib-api.edge_auth_expired"), "error");
+      });
+    };
+    window.addEventListener("persona:edge-auth-expired", onEdgeAuthExpired);
+    return () => window.removeEventListener("persona:edge-auth-expired", onEdgeAuthExpired);
+  }, []);
+  useEffect(() => {
     if (!authed && !joining) openRestCatalogGate();
   }, [authed, joining]);
 

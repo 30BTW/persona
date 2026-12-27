@@ -403,3 +403,4 @@ PUT /api/v1/sharing/site # the sharing site the hub routes: its own public ingre
 POST /api/v1/admin/artifacts/{id}/revoke
 POST /api/v1/admin/artifacts/{id}/permanent-delete
 GET /api/v1/auth/oauth/callback # fixed OAuth callback boundary, relays to manager
+POST /api/v1/web-boot-errors # rate-limited scrubbed web boot failure log (httpauth/web_boot_errors.go)

@@ -145,5 +145,7 @@
   "screen": "屏幕",
   "share_button": "分享",
   "locate_in_sidebar": "在侧栏定位当前对话",
-  "updating": "更新中…"
+  "updating": "更新中…",
+  "server_slow_retrying": "服务器慢，正在重试",
+  "sign_in_expired_action": "重新登录"
 }

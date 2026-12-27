@@ -52,7 +52,7 @@ func (h *Hub) componentHello(ctx context.Context, c *busConn, params json.RawMes
 func (h *Hub) componentPrefixReserved(prefix string) bool {
 	// These namespaces have routes outside the API mux or below its prefix probes.
 	switch prefix {
-	case "admin", "app", "auth", "bus", "health", "hub", "phone", "push", "ready", "settings", "sharing":
+	case "admin", "app", "auth", "bus", "health", "hub", "phone", "push", "ready", "settings", "sharing", "web-boot-errors":
 		return true
 	}
 	return h.apiMux != nil && muxOwnsPrefix(h.apiMux, prefix)

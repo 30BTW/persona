@@ -33,17 +33,30 @@ export function watchEdgeAuthPreservation(): () => void {
   };
   const recover = () => {
     void (async () => {
-      const preserved = await finishSignInPreservation();
-      if (epoch !== watchGeneration || !signInPreservationState().required) return;
-      if (!preserved) {
-        retire();
-        toast(t("app.edge_auth_save_failed"), "error");
-        seenGeneration = -1; // the same failed episode may offer the action again
-        show();
-        return;
+      if (signInPreservationState().required) {
+        const preserved = await finishSignInPreservation();
+        if (epoch !== watchGeneration || !signInPreservationState().required) return;
+        if (!preserved) {
+          retire();
+          toast(t("app.edge_auth_save_failed"), "error");
+          seenGeneration = -1; // the same failed episode may offer the action again
+          show();
+          return;
+        }
       }
       reloadForSignIn(Date.now(), undefined, undefined, true);
     })();
+  };
+
+  const onExpired = (ev: Event) => {
+    if (epoch !== watchGeneration) return;
+    ev.preventDefault();
+    if (open) return;
+    show();
+  };
+  const onRecovered = () => {
+    if (epoch !== watchGeneration) return;
+    retire();
   };
 
   const update = () => {
@@ -62,7 +75,15 @@ export function watchEdgeAuthPreservation(): () => void {
   retireActive = retire;
   update();
   const unsubscribe = subscribeSignInPreservation(update);
+  if (typeof window !== "undefined") {
+    window.addEventListener("persona:edge-auth-expired", onExpired);
+    window.addEventListener("persona:edge-auth-recovered", onRecovered);
+  }
   return () => {
+    if (typeof window !== "undefined") {
+      window.removeEventListener("persona:edge-auth-expired", onExpired);
+      window.removeEventListener("persona:edge-auth-recovered", onRecovered);
+    }
     unsubscribe();
     if (epoch === watchGeneration) watchGeneration++;
     retire();

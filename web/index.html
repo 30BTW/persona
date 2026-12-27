@@ -114,6 +114,438 @@
         new MutationObserver(refreshFonts).observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
       })();
     </script>
+    <script>
+      // Zero-dependency boot fallback, single-shot chunk reload, and scrubbed hub error reporting.
+      (function () {
+        var P = "persona.";
+        var RELOAD_KEY = P + "chunkReload";
+        var RELOAD_WINDOW_MS = 60000;
+        var WATCHDOG_MS = 10000;
+        var RESET_KEYS = [
+          "uiPreset",
+          "surface-style",
+          "glass-translucency",
+          "edge-reload-lock",
+          "sidebar-conversation-tree.v2",
+          "sidebar-enabled-pages",
+          "overview.dismissed_recap_failures.v1",
+          "decisionShown.v1",
+          "font"
+        ];
+        var mounted = false;
+        var recovering = false;
+        var fallbackShown = false;
+        var reportsSent = 0;
+        var lastRejectionMsg = "";
+        var timer = null;
+        window.__personaAppMounted = false;
+
+        function scrubPath(raw) {
+          if (!raw) return "";
+          try {
+            var u = new URL(String(raw), location.href);
+            return (u.pathname || "").slice(0, 200);
+          } catch (_) {
+            return String(raw).split(/[?#]/)[0].slice(0, 200);
+          }
+        }
+
+        function scrubMsg(raw) {
+          return String(raw || "")
+            .replace(/[\u0000-\u001f\u007f]+/g, " ")
+            .replace(/([a-z]+:\/\/[^\s?#]+|\/[^\s?#]+)[?#][^\s'")\]]*/gi, "$1")
+            .replace(/\b(Bearer\s+)[^\s,;]+/gi, "$1[redacted]")
+            .replace(/\b(?:jd_|jp_|sk_|ghp_|eyJ)[A-Za-z0-9._-]{5,}/g, "[redacted]")
+            .replace(/\b(token|secret|password|apikey|api_key)=[^\s&;]+/gi, "$1=[redacted]")
+            .trim()
+            .slice(0, 240);
+        }
+
+        function extractAssetPath(msg) {
+          var m = /((?:https?:\/\/[^\s'")]+)?\/assets\/[^\s'"?#)]+)/i.exec(String(msg || ""));
+          return m ? scrubPath(m[1]) : "";
+        }
+
+        function isChunkMessage(msg) {
+          return /dynamically imported module|Importing a module script failed|error loading dynamically|not a valid JavaScript MIME type|ChunkLoadError/i.test(String(msg || ""));
+        }
+
+        function noBootReload() {
+          try {
+            return new URLSearchParams(location.search).getAll("no_boot_reload").indexOf("1") !== -1;
+          } catch (_) {
+            return false;
+          }
+        }
+
+        function detectVersion() {
+          try {
+            var scripts = document.querySelectorAll('script[type="module"][src]');
+            for (var i = 0; i < scripts.length; i++) {
+              var p = scrubPath(scripts[i].getAttribute("src") || "");
+              if (p) {
+                var seg = p.split("/").pop();
+                if (seg) return seg.slice(0, 64);
+              }
+            }
+          } catch (_) {}
+          return "unknown";
+        }
+
+        function detectSW() {
+          try {
+            if (!("serviceWorker" in navigator)) return "unsupported";
+            return navigator.serviceWorker.controller ? "controlled" : "uncontrolled";
+          } catch (_) {
+            return "unknown";
+          }
+        }
+
+        function isSafeUi() {
+          try {
+            return new URLSearchParams(location.search).getAll("safe_ui").indexOf("1") !== -1;
+          } catch (_) {
+            return false;
+          }
+        }
+
+        function sendReport(reason, message, assetPath, reloadAttempted) {
+          if (reportsSent >= 2) return;
+          reportsSent++;
+          try {
+            var endpoint = new URL("api/v1/web-boot-errors", document.baseURI).toString();
+            var payload = JSON.stringify({
+              reason: reason || "boot_error",
+              message: scrubMsg(message),
+              asset_path: scrubPath(assetPath),
+              page_path: scrubPath(location.pathname),
+              sw_state: detectSW(),
+              app_version: detectVersion(),
+              reload_attempted: Boolean(reloadAttempted),
+              safe_ui: isSafeUi()
+            });
+            if (navigator.sendBeacon) {
+              var ok = navigator.sendBeacon(endpoint, new Blob([payload], { type: "application/json" }));
+              if (ok) return;
+            }
+            if (typeof fetch === "function") {
+              fetch(endpoint, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: payload,
+                keepalive: true,
+                credentials: "same-origin"
+              }).catch(function () {});
+            }
+          } catch (_) {}
+        }
+
+        function cacheBustUrl() {
+          try {
+            var u = new URL(location.href);
+            u.searchParams.set("_boot_r", String(Date.now()));
+            return u.toString();
+          } catch (_) {
+            return location.href;
+          }
+        }
+
+        function navigateReload() {
+          var next = cacheBustUrl();
+          if (typeof window.__personaBootNavigate === "function") {
+            window.__personaBootNavigate(next);
+            return;
+          }
+          try {
+            location.replace(next);
+          } catch (_) {
+            location.reload();
+          }
+        }
+
+        function clearShellAndCaches(clearLocalCaches, done) {
+          var settled = false;
+          var finish = function () {
+            if (settled) return;
+            settled = true;
+            done();
+          };
+          setTimeout(finish, clearLocalCaches ? 2000 : 1500);
+          var tasks = [];
+          try {
+            if ("serviceWorker" in navigator && navigator.serviceWorker && typeof navigator.serviceWorker.getRegistrations === "function") {
+              tasks.push(
+                navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  return Promise.all(regs.map(function (r) { return r.unregister().catch(function () {}); }));
+                }).catch(function () {})
+              );
+            }
+          } catch (_) {}
+          try {
+            if ("caches" in window && caches && typeof caches.keys === "function") {
+              tasks.push(
+                caches.keys().then(function (names) {
+                  return Promise.all(names.map(function (n) { return caches.delete(n).catch(function () {}); }));
+                }).catch(function () {})
+              );
+            }
+          } catch (_) {}
+          if (clearLocalCaches) {
+            try {
+              for (var i = 0; i < RESET_KEYS.length; i++) {
+                localStorage.removeItem(P + RESET_KEYS[i]);
+              }
+            } catch (_) {}
+            try {
+              sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+            } catch (_) {}
+          }
+          Promise.all(tasks).then(finish, finish);
+        }
+
+        function canAutoReload() {
+          var now = Date.now();
+          try {
+            var prev = Number(sessionStorage.getItem(RELOAD_KEY));
+            if (Number.isFinite(prev) && prev > 0 && now - prev <= RELOAD_WINDOW_MS) return false;
+            sessionStorage.setItem(RELOAD_KEY, String(now));
+            return true;
+          } catch (_) {
+            try {
+              if (new URLSearchParams(location.search).has("_boot_r")) return false;
+              var nav = performance && performance.getEntriesByType ? performance.getEntriesByType("navigation")[0] : null;
+              if (nav && nav.type === "reload") return false;
+            } catch (_) {}
+            return true;
+          }
+        }
+
+        function copyForLang() {
+          var lang = String((navigator && navigator.language) || "").toLowerCase();
+          if (lang.indexOf("zh") === 0) {
+            return {
+              title: "页面未能正常加载",
+              body: "可能是应用刚更新或浏览器缓存已过期。请重新加载或清缓存重开（不会清除登录状态）。",
+              reload: "重新加载",
+              reset: "清缓存重开",
+              resetting: "正在清理缓存…"
+            };
+          }
+          if (lang.indexOf("ja") === 0) {
+            return {
+              title: "ページを読み込めませんでした",
+              body: "アプリの更新または古いキャッシュが原因の可能性があります。ログイン状態を保ったまま再読み込みできます。",
+              reload: "再読み込み",
+              reset: "キャッシュを消去して再開",
+              resetting: "キャッシュを消去中…"
+            };
+          }
+          return {
+            title: "Page failed to load",
+            body: "The app may have just been updated or cached files may be out of date. Reload or clear cache to recover without signing out.",
+            reload: "Reload",
+            reset: "Clear cache & reload",
+            resetting: "Clearing cache..."
+          };
+        }
+
+        function attachPanel(panel) {
+          if (mounted) return;
+          if (document.body) {
+            var old = document.getElementById("persona-boot-fallback");
+            if (old) old.remove();
+            document.body.appendChild(panel);
+            return;
+          }
+          document.addEventListener("DOMContentLoaded", function () {
+            if (!mounted) attachPanel(panel);
+          }, { once: true });
+        }
+
+        function showFallback(reason, message, assetPath) {
+          if (mounted || fallbackShown) return;
+          fallbackShown = true;
+          if (timer !== null) { clearTimeout(timer); timer = null; }
+          var dark = document.documentElement.classList.contains("dark");
+          var copy = copyForLang();
+          var wrap = document.createElement("div");
+          wrap.id = "persona-boot-fallback";
+          wrap.setAttribute("role", "alert");
+          wrap.setAttribute("data-boot-fallback", "1");
+          wrap.style.cssText =
+            "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;" +
+            "font-family:system-ui,-apple-system,BlinkMacSystemFont,'PingFang SC','Segoe UI',sans-serif;" +
+            "background:" + (dark ? "#0b0b0c" : "#f1f1f4") + ";color:" + (dark ? "#f3f4f6" : "#111827") + ";";
+
+          var card = document.createElement("div");
+          card.style.cssText =
+            "width:100%;max-width:420px;border-radius:16px;padding:24px;box-sizing:border-box;" +
+            "background:" + (dark ? "#17181a" : "#ffffff") + ";" +
+            "border:1px solid " + (dark ? "rgba(255,255,255,0.12)" : "rgba(17,24,39,0.1)") + ";" +
+            "box-shadow:0 12px 32px rgba(0,0,0," + (dark ? "0.45" : "0.08") + ");";
+
+          var h1 = document.createElement("h1");
+          h1.textContent = copy.title;
+          h1.style.cssText = "margin:0 0 8px;font-size:18px;font-weight:600;line-height:1.35;";
+
+          var p = document.createElement("p");
+          p.textContent = copy.body;
+          p.style.cssText = "margin:0 0 16px;font-size:14px;line-height:1.5;color:" + (dark ? "#a1a1aa" : "#52525b") + ";";
+
+          var detail = document.createElement("pre");
+          var lines = [
+            "reason: " + (reason || "boot_error"),
+            "version: " + detectVersion() + "  sw: " + detectSW()
+          ];
+          if (assetPath) lines.push("asset: " + scrubPath(assetPath));
+          var cleanMsg = scrubMsg(message);
+          if (cleanMsg) lines.push("detail: " + cleanMsg);
+          detail.textContent = lines.join("\n");
+          detail.style.cssText =
+            "margin:0 0 18px;padding:10px 12px;border-radius:10px;font-size:12px;line-height:1.45;" +
+            "white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;max-height:140px;overflow:auto;" +
+            "font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;" +
+            "background:" + (dark ? "rgba(255,255,255,0.06)" : "rgba(17,24,39,0.04)") + ";" +
+            "color:" + (dark ? "#d4d4d8" : "#3f3f46") + ";";
+
+          var actions = document.createElement("div");
+          actions.style.cssText = "display:flex;flex-wrap:wrap;gap:10px;";
+
+          var btnReset = document.createElement("button");
+          btnReset.type = "button";
+          btnReset.setAttribute("data-boot-action", "reset");
+          btnReset.textContent = copy.reset;
+          btnReset.style.cssText =
+            "flex:1 1 auto;min-height:40px;padding:8px 16px;border-radius:10px;border:none;cursor:pointer;" +
+            "font-size:14px;font-weight:600;white-space:nowrap;" +
+            "background:" + (dark ? "#f3f4f6" : "#111827") + ";color:" + (dark ? "#111827" : "#ffffff") + ";";
+
+          var btnReload = document.createElement("button");
+          btnReload.type = "button";
+          btnReload.setAttribute("data-boot-action", "reload");
+          btnReload.textContent = copy.reload;
+          btnReload.style.cssText =
+            "flex:0 1 auto;min-height:40px;padding:8px 16px;border-radius:10px;cursor:pointer;" +
+            "font-size:14px;font-weight:500;white-space:nowrap;background:transparent;" +
+            "border:1px solid " + (dark ? "rgba(255,255,255,0.2)" : "rgba(17,24,39,0.18)") + ";" +
+            "color:" + (dark ? "#f3f4f6" : "#111827") + ";";
+
+          btnReload.addEventListener("click", function () {
+            btnReload.disabled = true;
+            btnReset.disabled = true;
+            navigateReload();
+          });
+
+          btnReset.addEventListener("click", function () {
+            btnReload.disabled = true;
+            btnReset.disabled = true;
+            btnReset.textContent = copy.resetting;
+            clearShellAndCaches(true, navigateReload);
+          });
+
+          actions.appendChild(btnReset);
+          actions.appendChild(btnReload);
+          card.appendChild(h1);
+          card.appendChild(p);
+          card.appendChild(detail);
+          card.appendChild(actions);
+          wrap.appendChild(card);
+          attachPanel(wrap);
+        }
+
+        function handleFailure(reason, message, assetPath, isChunk) {
+          if (mounted || recovering) return;
+          var online = typeof navigator === "undefined" || navigator.onLine !== false;
+          if (isChunk && online && !noBootReload() && canAutoReload()) {
+            recovering = true;
+            if (timer !== null) { clearTimeout(timer); timer = null; }
+            sendReport("chunk_error", message, assetPath, true);
+            clearShellAndCaches(false, navigateReload);
+            return;
+          }
+          sendReport(reason, message, assetPath, false);
+          showFallback(reason, message, assetPath);
+        }
+
+        function onError(e) {
+          if (mounted) return;
+          var target = e && e.target;
+          if (target && target !== window && target.tagName) {
+            var tag = String(target.tagName).toUpperCase();
+            var rel = String(target.rel || "").toLowerCase();
+            if (tag === "SCRIPT" || (tag === "LINK" && (rel === "stylesheet" || rel === "modulepreload"))) {
+              var rawUrl = target.src || target.href || "";
+              var assetPath = scrubPath(rawUrl);
+              var isChunk = assetPath.indexOf("/assets/") !== -1;
+              handleFailure(isChunk ? "chunk_error" : "resource_error", "Failed to load " + tag.toLowerCase() + (assetPath ? " " + assetPath : ""), assetPath, isChunk);
+            }
+            return;
+          }
+          var msg = (e && (e.message || (e.error && e.error.message))) || "Startup script error";
+          var asset = extractAssetPath(msg);
+          var chunk = isChunkMessage(msg) || asset.indexOf("/assets/") !== -1;
+          handleFailure(chunk ? "chunk_error" : "boot_error", msg, asset, chunk);
+        }
+
+        function onRejection(e) {
+          if (mounted) return;
+          var r = e && e.reason;
+          var msg = r instanceof Error ? ((r.name ? r.name + ": " : "") + r.message) : String(r || "Unhandled startup rejection");
+          var asset = extractAssetPath(msg);
+          var chunk = isChunkMessage(msg) || asset.indexOf("/assets/") !== -1;
+          if (chunk) {
+            handleFailure("chunk_error", msg, asset, true);
+            return;
+          }
+          // Defer non-chunk rejections so transient pre-mount async failures do not lock the screen;
+          // the 10s watchdog or recoverStartup handles genuine boot failures.
+          lastRejectionMsg = msg;
+        }
+
+        function onPreloadError(e) {
+          if (mounted) return;
+          if (e && typeof e.preventDefault === "function") e.preventDefault();
+          var p = e && e.payload;
+          var msg = p instanceof Error ? p.message : String(p || "Vite preload error");
+          handleFailure("chunk_error", msg, extractAssetPath(msg), true);
+        }
+
+        window.addEventListener("error", onError, true);
+        window.addEventListener("unhandledrejection", onRejection);
+        window.addEventListener("vite:preloadError", onPreloadError);
+
+        timer = setTimeout(function () {
+          if (!mounted && !fallbackShown && !recovering) {
+            var detail = lastRejectionMsg ? "Application did not render within 10s (" + lastRejectionMsg + ")" : "Application did not render within 10s";
+            handleFailure("boot_timeout_10s", detail, "", false);
+          }
+        }, WATCHDOG_MS);
+
+        window.__personaBootReport = function (reason, message, assetPath, reloadAttempted) {
+          if (timer !== null) { clearTimeout(timer); timer = null; }
+          sendReport(reason, message, assetPath || extractAssetPath(message), Boolean(reloadAttempted));
+        };
+
+        window.__personaBootOk = function () {
+          if (mounted) return;
+          mounted = true;
+          window.__personaAppMounted = true;
+          if (timer !== null) { clearTimeout(timer); timer = null; }
+          window.removeEventListener("error", onError, true);
+          window.removeEventListener("unhandledrejection", onRejection);
+          window.removeEventListener("vite:preloadError", onPreloadError);
+          var old = document.getElementById("persona-boot-fallback");
+          if (old) old.remove();
+          try {
+            var u = new URL(location.href);
+            if (u.searchParams.has("_boot_r")) {
+              u.searchParams.delete("_boot_r");
+              history.replaceState(history.state, "", u.pathname + u.search + u.hash);
+            }
+          } catch (_) {}
+        };
+      })();
+    </script>
   </head>
   <body>
     <!-- 100dvh: the visible height with the browser's bars, not the tallest one (100vh hides the bottom on phones) -->

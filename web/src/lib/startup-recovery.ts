@@ -72,7 +72,16 @@ export function recoverStartup(
   reload: () => void = reloadPage,
 ): boolean {
   console.error(error);
-  if (isStartupLoadError(error) && reloadForStaleChunk(error, reload, isStartupLoadError)) return true;
+  const chunk = isStartupLoadError(error);
+  const report = (globalThis as { __personaBootReport?: (reason: string, msg: string, asset?: string, reloaded?: boolean) => void }).__personaBootReport;
+  const msg = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  const online = typeof navigator === "undefined" || navigator.onLine !== false;
+  const noBootReload = typeof location !== "undefined" && new URLSearchParams(location.search).getAll("no_boot_reload").includes("1");
+  if (chunk && online && !noBootReload && reloadForStaleChunk(error, reload, isStartupLoadError)) {
+    report?.("chunk_error", msg, "", true);
+    return true;
+  }
+  report?.(chunk ? "chunk_error" : "boot_error", msg, "", false);
   renderStartupFallback(mount, error, reload);
   return false;
 }

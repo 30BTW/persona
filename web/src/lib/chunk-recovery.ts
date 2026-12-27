@@ -57,6 +57,8 @@ export function reloadForStaleChunk(
   reload: () => void = reloadPage,
   match: (error: unknown) => boolean = isChunkError,
 ): boolean {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+  if (typeof location !== "undefined" && new URLSearchParams(location.search).getAll("no_boot_reload").includes("1")) return false;
   if (!reloadsFor(error, lastReload(), Date.now(), match)) return false;
   let saved = false;
   try {

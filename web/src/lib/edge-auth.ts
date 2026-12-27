@@ -242,6 +242,9 @@ export function clearEdgeAuthReloadLock(options?: Pick<ReloadForSignInOptions, "
   if (hadLocal || hadStored) {
     postChannelMessage(options?.channel, { type: "recovered", owner: options?.ownerId ?? currentTabOwnerId() });
   }
+  if (typeof window !== "undefined" && typeof CustomEvent === "function") {
+    window.dispatchEvent(new CustomEvent("persona:edge-auth-recovered"));
+  }
 }
 
 /** Test isolation: clear in-memory probe/reload lock state and close any lazily opened BroadcastChannel. */
@@ -298,6 +301,12 @@ export function intercepted(r: Pick<Response, "type" | "redirected" | "status" |
   return !jsonBody && !jsonContentType(r.headers);
 }
 
+function notifyEdgeAuthExpired(): void {
+  if (typeof window !== "undefined" && typeof CustomEvent === "function") {
+    window.dispatchEvent(new CustomEvent("persona:edge-auth-expired", { cancelable: true }));
+  }
+}
+
 /** Reloads the page once (within the guard window and cross-tab single-flight lease) so the layer in front can
  *  redirect to its sign-in without concurrent tabs flooding external OIDC/WebAuthn challenges.
  *  Unsaved drafts and in-flight payloads get a synchronous flush first. If anything is still held here, the reload is
@@ -320,16 +329,23 @@ export function reloadForSignIn(
   if (!force) {
     let last = 0;
     try { last = Number(guardStorage?.getItem(KEY) ?? 0); } catch { /* unreadable guard: try the reload */ }
-    if (last && now - last < RELOAD_GUARD_MS) return false;
+    if (last && now - last < RELOAD_GUARD_MS) {
+      notifyEdgeAuthExpired();
+      return false;
+    }
   }
   const lease = tryAcquireReloadLease(now, lockStorage, force, owner, channel);
-  if (!lease) return false;
+  if (!lease) {
+    if (!force) notifyEdgeAuthExpired();
+    return false;
+  }
   try {
     guardStorage?.setItem(KEY, String(now));
   } catch {
     // The guard prevents loops, but an explicit owner action must still reload when sessionStorage is unavailable.
     if (!force) {
       releaseReloadLease(lease, lockStorage, channel);
+      notifyEdgeAuthExpired();
       return false;
     }
   }

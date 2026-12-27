@@ -79,4 +79,24 @@ describe("startup and stale-chunk recovery", () => {
     expect(mount.childElementCount).toBe(1);
     expect(mount.querySelector("button")).not.toBeNull();
   });
+
+  it("never clears the cached shell or auto-reloads while offline", () => {
+    const deleted: string[] = [];
+    vi.stubGlobal("caches", { delete: async (name: string) => { deleted.push(name); return true; } });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+    try {
+      const reload = vi.fn();
+      const err = new TypeError("Importing a module script failed.");
+      expect(reloadForStaleChunk(err, reload)).toBe(false);
+      const mount = document.createElement("div");
+      document.body.appendChild(mount);
+      expect(recoverStartup(mount, err, reload)).toBe(false);
+      expect(reload).not.toHaveBeenCalled();
+      expect(deleted).toEqual([]);
+      expect(mount.querySelector('[role="alert"][data-startup-fallback="1"]')).not.toBeNull();
+    } finally {
+      Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    }
+  });
 });

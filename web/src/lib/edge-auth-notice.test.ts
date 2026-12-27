@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n";
 import { dropToastsSaying, toast } from "../ui/atoms";
@@ -93,5 +94,26 @@ describe("deferred sign-in notice", () => {
     expect(reloadForSignIn).not.toHaveBeenCalled();
     stop();
     unregister();
+  });
+
+  it("opens one sticky clickable sign-in toast when persona:edge-auth-expired fires after guard suppression", async () => {
+    const stop = watchEdgeAuthPreservation();
+    const firstEv = new CustomEvent("persona:edge-auth-expired", { cancelable: true });
+    const secondEv = new CustomEvent("persona:edge-auth-expired", { cancelable: true });
+    window.dispatchEvent(firstEv);
+    window.dispatchEvent(secondEv);
+
+    expect(firstEv.defaultPrevented).toBe(true);
+    expect(secondEv.defaultPrevented).toBe(true);
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith(t("app.edge_auth_required"), "info", expect.objectContaining({
+      label: t("app.edge_auth_sign_in"),
+      sticky: true,
+    }));
+
+    vi.mocked(toast).mock.calls[0][2]!.run();
+    await expect.poll(() => vi.mocked(reloadForSignIn).mock.calls.length).toBe(1);
+    expect(reloadForSignIn).toHaveBeenCalledWith(expect.any(Number), undefined, undefined, true);
+    stop();
   });
 });
