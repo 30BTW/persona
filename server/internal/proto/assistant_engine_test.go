@@ -59,4 +59,8 @@ func TestAssistantExecutionIdentityIncludesAdapterAndRejectsUnknownKinds(t *test
 	if got := AssistantExecutionIdentity("opencode", SourceRuntime, "opencode", "opencode"); got == "" {
 		t.Fatal("supported runtime rejected")
 	}
+	// Kiro's companion runs the assistant under its own agent name.
+	if got := AssistantExecutionIdentity("kiro", SourceRuntime, "kiro", "kiro"); got != "kiro|runtime:kiro" {
+		t.Fatalf("kiro runtime identity = %q", got)
+	}
 }
