@@ -410,8 +410,8 @@ func (n *Node) assistantSessionRoute(id string, pass *codexListPass) (assistant 
 	var hasState bool
 	if n.state != nil {
 		if st, hasState = n.state.get(id); hasState {
-			if (st.RuntimeAssistant && st.Pane == "") || n.roomStateIn(st, pass) {
-				return true, ""
+			if ((st.RuntimeAssistant || len(st.Guest) > 0 && pass.guestDirs().ext(n, st.Cwd)) && st.Pane == "") || n.roomStateIn(st, pass) {
+				return true, "" // a guest by its directory and the tools its record names: a revoked one has none (assistant_guest.go)
 			}
 			if cwd := n.resolvedCodexAssistantDir(id, st, pass); cwd != "" {
 				if st.Cwd == "" {

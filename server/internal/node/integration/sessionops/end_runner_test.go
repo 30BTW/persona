@@ -14,9 +14,11 @@ import (
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 )
 
-// fakeClaude signs in, starts, and answers no message, so its turn runs until it is stopped.
+// fakeClaude signs in, starts, and answers no message, so its turn runs until it is stopped. It notes
+// each start in ~/starts: its profile, its directory, its arguments and its settings.
 const fakeClaude = `#!/bin/sh
 case " $* " in *" auth status "*) echo '{"loggedIn":true}'; exit 0 ;; *" --version "*) echo '2.1.353 (Claude Code)'; exit 0 ;; esac
+{ printf '%s %s' "$CLAUDE_CONFIG_DIR" "$PWD"; printf ' [%s]' "$@"; for a; do [ ! -f "$a" ] || cat "$a"; done; printf '\n==\n'; } >> "$HOME/starts"
 echo '{"type":"system","subtype":"init"}'
 while read -r line; do :; done
 `

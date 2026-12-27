@@ -109,6 +109,30 @@ func startNodeWith(t *testing.T, drivers *agentexec.Registry, saved map[string]a
 		t.Setenv(name, value)
 	}
 
+	n.run()
+	return n
+}
+
+// restart ends the node and starts it again in the same home, with the states it had the manager save, changed by edit.
+func (n *testNode) restart(edit func(saved map[string]any)) {
+	n.t.Helper()
+	n.hangUp()
+	<-n.ended
+	n.saved, n.ended = map[string]any{}, make(chan struct{})
+	for _, put := range n.events("state.put") {
+		var one map[string]any
+		if err := json.Unmarshal([]byte(put), &one); err != nil {
+			n.t.Fatal(err)
+		}
+		n.saved[one["session_id"].(string)] = one["state"]
+	}
+	edit(n.saved)
+	n.run()
+}
+
+// run starts the node and connects the manager to it.
+func (n *testNode) run() {
+	n.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	n.ctx = ctx
 	nodeEnd, hubEnd := net.Pipe()
@@ -132,13 +156,13 @@ func startNodeWith(t *testing.T, drivers *agentexec.Registry, saved map[string]a
 		_ = hubEnd.Close()
 		_ = nodeEnd.Close()
 	}
-	t.Cleanup(func() {
-		n.hangUp()
+	hub, hangUp := n.hub, n.hangUp
+	n.t.Cleanup(func() {
+		hangUp()
 		done.Wait()
 	})
-	n.serve(&done, data, nodeEnd)
-	done.Go(func() { _ = n.hub.Serve(ctx, hubEnd) })
-	return n
+	n.serve(&done, filepath.Dir(n.socket), nodeEnd)
+	done.Go(func() { _ = hub.Serve(ctx, hubEnd) })
 }
 
 func (n *testNode) serve(done *sync.WaitGroup, data string, conn net.Conn) {
