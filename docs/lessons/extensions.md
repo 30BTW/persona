@@ -179,6 +179,12 @@
   a write. Test the same approval against a reopened store. A pending purchase
   can reduce the shopping gap without increasing the stock available to cook.
 
+- A checked Memos item can contain unfinished descendants (#45294).
+  Walk the Markdown tree and retain the nearest checkbox ancestor through
+  ordinary list items. Count descendants bottom up. A quoted example or
+  fenced sample must not appear as a task. Keep note paging separate
+  from result paging and reject a changed owner or repeated note.
+
 - A Markdown heading can be part of the current slide when a deck has
   explicit separators (#45159). Use the renderer's split for the speaker
   template. Bind local images too and verify the full script after writing
