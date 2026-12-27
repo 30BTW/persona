@@ -177,7 +177,7 @@ func newRuntimeApp(hub *ext.Hub, token string) (*runtimeApp, error) {
 		policySnapshot: sessions.PolicySnapshot,
 	}
 	notifier := summaryNotifier{app: app}
-	docs, summaries := summarywriter.NewWithDocs(kb, &hostModel{sessions: sessions}, nil,
+	docs, summaries := summarywriter.NewWithDocs(kb, &hostModel{sessions: sessions}, app.uploadRules(),
 		summarywriter.WithNotifier(summarywriter.Notifier{
 			OnMinutesWritten:  notifier.OnMinutesWritten,
 			OnMinutesFailed:   notifier.OnMinutesFailed,

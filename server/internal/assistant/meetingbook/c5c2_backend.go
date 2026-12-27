@@ -215,6 +215,7 @@ type recordingOwnerCore interface {
 	OutputLang(r *recordingwire.Recording) recordingwire.Language
 	WritingOwner(lang recordingwire.Language) recordingwire.Owner
 	DayRecapClock() (recordingwire.Clock, bool)
+	RecordingDays() int
 }
 
 // ownerSnapshot is empty while the knowledge base is not open: the caller keeps what it was told last.
@@ -232,7 +233,7 @@ func (b *c5c2Backend) ownerSnapshot(ctx context.Context) OwnerSnapshot {
 
 func ownerSnapshotOf(core recordingOwnerCore) OwnerSnapshot {
 	lang := core.OutputLang(&recordingwire.Recording{})
-	out := OwnerSnapshot{Name: core.WritingOwner(lang).Name, Language: string(lang)}
+	out := OwnerSnapshot{Name: core.WritingOwner(lang).Name, Language: string(lang), TextDays: core.RecordingDays()}
 	if zone := core.Zone(); zone != nil {
 		out.Zone = zone.String()
 	}

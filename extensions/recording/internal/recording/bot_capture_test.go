@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/kbport"
 	"github.com/nwverse/persona-extensions/extensions/recording/internal/recording/transcribeport"
 	"github.com/nwverse/persona/sdk/go/kbdoc"
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 const botMeeting = "0f8fad5b-d9cb-469f-a165-70867728950e"
@@ -30,12 +31,14 @@ const botMeeting = "0f8fad5b-d9cb-469f-a165-70867728950e"
 // captureHost is the host behind the bridge socket as a bot's meeting needs it: any number of recordings, the seconds
 // of audio it holds for each and the owner's reminder settings. It counts what is read of each recording.
 type captureHost struct {
-	mu        sync.Mutex
-	recs      map[kbdoc.DomainID]*hostRecord
-	reads     map[string]int
-	lists     int
-	audio     map[string]float64
-	reminders []string
+	mu                 sync.Mutex
+	recs               map[kbdoc.DomainID]*hostRecord
+	reads              map[string]int
+	lists              int
+	audio              map[string]float64
+	transcribesNothing bool // its chosen service is not there
+	textDays           int
+	reminders          []string
 }
 
 type hostRecord struct {
@@ -86,6 +89,14 @@ func (h *captureHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		answer(map[string]any{"error": code, "message": "no"})
 	}
+	if r.URL.Path == transcribeport.PathInfo {
+		if h.transcribesNothing {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		answer(wire.TranscriptionInfo{Protocol: wire.TranscriptionProtocol, Features: []string{wire.TranscriptionLive}})
+		return
+	}
 	if r.URL.Path == audioport.PathState || r.URL.Path == audioport.PathSync {
 		held := int64(h.audio[r.URL.Query().Get("id")] * audioRate)
 		spans := [][2]int64{}
@@ -110,7 +121,8 @@ func (h *captureHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rec := h.recs[id]
 	switch strings.TrimPrefix(r.URL.Path, "/recording/kbdoc") {
 	case "/session/policy-snapshot":
-		answer(map[string]any{"guard": map[string]any{"quiet_seconds": 1200, "limit_seconds": 10800, "auto_end": false}})
+		answer(map[string]any{"guard": map[string]any{"quiet_seconds": 1200, "limit_seconds": 10800, "auto_end": false},
+			"owner": map[string]any{"text_days": h.textDays, "language": "ja"}})
 	case "/session/deliver":
 		h.reminders = append(h.reminders, in.Key)
 		answer(map[string]any{"accepted": true, "results": []map[string]string{{"destination": "phone", "state": "sent"}}})

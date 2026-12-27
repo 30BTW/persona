@@ -303,7 +303,7 @@ func (a *runtimeApp) runOneExplainerPass(id string) bool {
 	res, err := a.sessions.AssignedModel(ctx, sessionport.ModelSlotExplainer, sessionport.ModelCompleteInput{
 		System:    system,
 		Messages:  []sessionport.ModelMessage{{Role: wire.ModelRoleUser, Content: user}},
-		MaxTokens: 1024,
+		MaxTokens: 1024, TimeoutSeconds: limitSeconds(a.explainerTimeoutOr()),
 	})
 	if err != nil {
 		return true

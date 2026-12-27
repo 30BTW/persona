@@ -34,6 +34,9 @@ const (
 	maxMeetingTextRunes = 8000
 	maxAskQuestionRunes = 1000
 	heardSeconds        = livealgo.HeardSeconds
+
+	handoffSendWait = 90 * time.Second // an Agent whose tools start cold is waited for
+	roomSendWait    = 2 * time.Minute  // a stopped conversation is resumed first
 )
 
 type attendanceRequest struct {
@@ -563,13 +566,15 @@ func (a *recordingAPI) answerOneAsk(ctx context.Context, id string, ask docwrite
 		}); err != nil {
 			return failedAsk(ask, meetingroom.AskErrorModelError)
 		}
-		res, err := a.app.sessions.SendBound(ctx, sessionport.SendBoundRequest{
+		sendCtx, cancel := context.WithTimeout(ctx, roomSendWait)
+		res, err := a.app.sessions.SendBound(sendCtx, sessionport.SendBoundRequest{
 			DomainRef:       sessionport.DomainRef{RecordingID: id},
 			Target:          sessionport.SessionRef{MachineID: state.Room.MachineID, SessionID: state.Room.SessionID},
 			Mode:            sessionport.BoundModeRoom,
 			ClientMessageID: msgID,
 			Text:            text,
 		})
+		cancel()
 		if err != nil || res.State != sessionport.BoundDeliverySent {
 			return failedAsk(ask, meetingroom.AskErrorModelError)
 		}
@@ -740,7 +745,7 @@ func (a *recordingAPI) answerAskFromMaterial(ctx context.Context, id string, ask
 	res, err := a.app.sessions.AssignedModel(tctx, sessionport.ModelSlotAnswer, sessionport.ModelCompleteInput{
 		System:    system,
 		Messages:  []sessionport.ModelMessage{{Role: wire.ModelRoleUser, Content: user}},
-		MaxTokens: 1024,
+		MaxTokens: 1024, TimeoutSeconds: limitSeconds(a.app.askTimeoutOr()),
 	})
 	if err != nil {
 		return failed(askErrorOf(tctx, err))
@@ -1235,7 +1240,7 @@ func (a *recordingAPI) handleHandoff(w http.ResponseWriter, r *http.Request) {
 	if a.app.sessions == nil {
 		rec.State, rec.Problem = "failed", "unavailable"
 	} else {
-		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), handoffSendWait)
 		res, err := a.app.sessions.SendBound(ctx, sessionport.SendBoundRequest{
 			DomainRef:       sessionport.DomainRef{RecordingID: id},
 			Target:          sessionport.SessionRef{MachineID: parsed.Machine, SessionID: parsed.Session},

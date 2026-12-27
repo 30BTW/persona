@@ -171,6 +171,11 @@ func (a *recordingAPI) handlePut(w http.ResponseWriter, r *http.Request) {
 		writeRecordingError(w, err)
 		return
 	}
+	if out.Status == docwriter.StatusExpired { // nothing was stored, so nothing follows from it
+		writeJSON(w, http.StatusOK, putRecordingResponse{ID: r.PathValue("id"), Revision: out.MetaRevision, Status: string(out.Status),
+			Attendance: "off", Stop: out.Stopped, Base: out.Base, Next: out.Next})
+		return
+	}
 	if tl, ok := docwriter.ParseTimeline(in.Timeline); ok {
 		if writer, ok := a.app.docs.(audioTranscriptionWriter); ok && writer != nil {
 			_ = writer.MergeTranscriptionTimeline(r.Context(), r.PathValue("id"), &tl)

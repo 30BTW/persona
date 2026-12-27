@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
-	"time"
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
+	"github.com/nwverse/persona/server/extensions/recording/docwriter"
 	livealgo "github.com/nwverse/persona/server/extensions/recording/livealgo"
 	"github.com/nwverse/persona/server/extensions/recording/materialalgo"
 	minutesalgo "github.com/nwverse/persona/server/extensions/recording/minutesalgo"
@@ -85,27 +85,9 @@ func (s *Service) recordingTitle(m *Meta) string {
 	return calendarTitle(m)
 }
 
-// deriveName recomputes meta.name with the docwriter precedence.
-func deriveName(m *Meta, zone *time.Location) string {
-	switch {
-	case m.Renamed != "":
-		return m.Renamed
-	case m.Title != "":
-		if m.Calendar != nil && m.Calendar.Title == m.Title {
-			return calendarTitle(m)
-		}
-		return m.Title
-	case m.Kind == KindDay:
-		return "全天录音 " + m.Day
-	case calendarTitle(m) != "":
-		return calendarTitle(m)
-	case m.AITitle != "":
-		return m.AITitle
-	}
-	if m.Kind == KindDay {
-		return "全天录音 " + m.Day
-	}
-	return "录音 " + m.StartedAt.In(zone).Format("2006-01-02 15:04")
+// nameOf is what m is called now, by the rule and in the words of the writer of uploads.
+func (s *Service) nameOf(m *Meta) string {
+	return docwriter.RecordingName(m, s.zoneFor(m), s.owner().Language)
 }
 
 func (s *Service) promptOwner(m *Meta, lang string, photos *materialalgo.PhotoBook, arts *materialalgo.ArtifactBook) swprompt.Owner {

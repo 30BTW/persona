@@ -111,8 +111,9 @@ func uploadRoomRole(req *PutRecordingRequest, kind materialalgo.UploadKind) (rol
 
 // applyUploadMeeting mutates meeting.json's raw map for the upload's room,
 // first private mark and transcription block. It returns whether the document
-// changed and the bumped part names.
-func applyUploadMeeting(meet *rawMeeting, req *PutRecordingRequest, u materialalgo.Upload, now time.Time) (changed bool, parts []string, room bool, roomProblem, transMode, transProblem string) {
+// changed and the bumped part names. end is where the recording ends once it is
+// complete, hubReady whether the hub can transcribe it.
+func applyUploadMeeting(meet *rawMeeting, req *PutRecordingRequest, u materialalgo.Upload, end float64, hubReady func() bool, now time.Time) (changed bool, parts []string, room bool, roomProblem, transMode, transProblem string) {
 	meet.meeting = ensureMeetingMap(meet.meeting)
 	existingRoom, _ := meet.room()
 	room = existingRoom != nil || req.Room != nil
@@ -172,7 +173,7 @@ func applyUploadMeeting(meet *rawMeeting, req *PutRecordingRequest, u materialal
 			parts = append(parts, partPrivate)
 		}
 	}
-	transMode, transProblem = applyUploadTranscription(meet, req, u, now, &changed, &parts)
+	transMode, transProblem = applyUploadTranscription(meet, req, u, end, hubReady, now, &changed, &parts)
 	return changed, parts, room, roomProblem, transMode, transProblem
 }
 
@@ -221,7 +222,9 @@ func applyUploadCapture(meet *rawMeeting, c *materialalgo.Capture) (bool, error)
 	return true, nil
 }
 
-func applyUploadTranscription(meet *rawMeeting, req *PutRecordingRequest, u materialalgo.Upload, now time.Time, changed *bool, parts *[]string) (string, string) {
+// applyUploadTranscription settles who transcribes a meeting at the first upload that says, for good: the phone when
+// the hub was asked and cannot now.
+func applyUploadTranscription(meet *rawMeeting, req *PutRecordingRequest, u materialalgo.Upload, end float64, hubReady func() bool, now time.Time, changed *bool, parts *[]string) (string, string) {
 	asked := normalizeTranscriptionMode(req.Transcription)
 	cur, _ := meet.transcription()
 	mode := TranscriptionDevice
@@ -238,18 +241,19 @@ func applyUploadTranscription(meet *rawMeeting, req *PutRecordingRequest, u mate
 		if asked == "" {
 			return mode, ""
 		}
-		next := &transcriptionInfo{Mode: asked}
-		if ask := transModeRequested(asked); ask != "" {
-			mode = ask
+		problem := ""
+		mode = asked
+		if mode == TranscriptionHub && !hubReady() {
+			mode, problem = TranscriptionDevice, TranscriptionUnavailable
 		}
-		next.Mode = mode
-		applyTranscriptionUploadFields(next, req, u, now)
+		next := &transcriptionInfo{Mode: mode}
+		applyTranscriptionUploadFields(next, req, end, now)
 		if raw, err := json.Marshal(next); err == nil {
 			meet.meeting["transcription"] = raw
 			*changed = true
 			*parts = append(*parts, partTranscription)
 		}
-		return mode, ""
+		return mode, problem
 	}
 	problem := ""
 	if asked == TranscriptionHub && cur.Mode != TranscriptionHub {
@@ -257,7 +261,7 @@ func applyUploadTranscription(meet *rawMeeting, req *PutRecordingRequest, u mate
 	}
 	if cur.Mode == TranscriptionHub {
 		before, _ := json.Marshal(cur)
-		applyTranscriptionUploadFields(cur, req, u, now)
+		applyTranscriptionUploadFields(cur, req, end, now)
 		after, _ := json.Marshal(cur)
 		if string(before) != string(after) {
 			if raw, err := json.Marshal(cur); err == nil {
@@ -270,15 +274,13 @@ func applyUploadTranscription(meet *rawMeeting, req *PutRecordingRequest, u mate
 	return mode, problem
 }
 
-func transModeRequested(raw string) string { return raw }
-
-func applyTranscriptionUploadFields(t *transcriptionInfo, req *PutRecordingRequest, u materialalgo.Upload, now time.Time) {
+func applyTranscriptionUploadFields(t *transcriptionInfo, req *PutRecordingRequest, end float64, now time.Time) {
 	if req.Complete {
 		if t.CompleteAt.IsZero() {
 			t.CompleteAt = now.UTC()
 		}
-		if t.End == 0 && req.Duration > 0 {
-			t.End = req.Duration
+		if t.End == 0 && end > 0 {
+			t.End = end
 		}
 	}
 }

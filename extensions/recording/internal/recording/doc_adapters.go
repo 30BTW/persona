@@ -179,6 +179,9 @@ type captureDocs struct {
 
 func (d captureDocs) PutRecording(ctx context.Context, req docwriter.PutRecordingRequest) (*docwriter.WriteOutcome, error) {
 	out, err := d.Service.PutRecording(ctx, req)
+	if err == nil && out.Status == docwriter.StatusExpired {
+		return nil, docwriter.ErrTranscriptExpired // the bot is refused: an expired meeting is not captured on
+	}
 	if err == nil {
 		d.app.trackGuard(out)
 	}

@@ -171,6 +171,47 @@ func TestAFinalTranscriptDuringTheMinutesIsNotMissed(t *testing.T) {
 	}
 }
 
+// Minutes that fail after the final transcript replaced the text they were made of say nothing about the ones to come:
+// those have all their tries, and the audio stays until the last.
+func TestAFailureOfTheReplacedTextCostsNoTry(t *testing.T) {
+	for name, tc := range map[string]struct {
+		failure error
+		tries   int
+	}{"unusable": {summarywriter.ErrModelNoObject, 3}, "timed out": {summarywriter.ErrModelTimeout, 4}} {
+		t.Run(name, func(t *testing.T) {
+			f := newFinalMeeting(t)
+			f.phoneSends(1, true, "phone guessed wombat")
+			f.now = f.now.Add(time.Hour)
+			f.model.failure = tc.failure
+			f.model.during = func() { f.passEnds("final", "server heard walrus") }
+			check := func(after string, state recordingwire.MinutesState, due bool) {
+				t.Helper()
+				st, err := f.docs.ReadRecordingState(t.Context(), cutoverReplayID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := f.recording().MinutesState; got != state || docwriter.AudioDue(st) != due {
+					t.Fatalf("%s: %q, audio due %t; want %q, %t", after, got, docwriter.AudioDue(st), state, due)
+				}
+			}
+			if n := f.round(); n != 1 {
+				t.Fatalf("%d calls, want 1", n)
+			}
+			check("the replaced try", recordingwire.MinutesPending, false)
+			for try := 1; try <= tc.tries; try++ {
+				if n := f.round(); n != 1 {
+					t.Fatalf("try %d: %d calls, want 1", try, n)
+				}
+				if try < tc.tries {
+					check("a try of the new text", recordingwire.MinutesPending, false)
+				}
+				f.now = f.now.Add(time.Hour) // past the wait after a timeout
+			}
+			check("the last try", recordingwire.MinutesFailed, true)
+		})
+	}
+}
+
 // A meeting the phone wrote nothing of gets its minutes from the final transcript; a pass that made nothing leaves the
 // phone's, which are not paid for again.
 func TestMinutesWithOnlyOneOfTheTwoTexts(t *testing.T) {
@@ -354,7 +395,8 @@ func TestAudioIsDueExactlyWhenNoMinutesArePending(t *testing.T) {
 
 // Any run of uploads, requests, photos, waits, rounds and the end of the pass, some while the model writes, over the
 // real store. The audio is due exactly when the pass has ended and nothing the minutes have to know is still to be
-// written; then the minutes stored were made of the final transcript. Once deleted it is never due again.
+// written; then the minutes stored were made of the final transcript. Once deleted it is never due again. A try that
+// fails after a new text or request replaced its own is not counted against the next.
 func TestAudioDueProperty(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		f := newFinalMeeting(t)
@@ -426,6 +468,13 @@ func TestAudioDueProperty(t *testing.T) {
 			if err != nil {
 				rt.Fatal(err)
 			}
+			counted := 0
+			if st.Meta.MinutesFailRev == st.Meta.Revision {
+				counted = st.Meta.MinutesFails
+			}
+			if counted != tries {
+				rt.Fatalf("after %s: %d failed tries counted, want %d; %+v", after, counted, tries, st.Meta)
+			}
 			settled := !complete || !hasText() || tries == 3 || written && made == wanted
 			due := docwriter.AudioDue(st)
 			if want := ended && !gone && settled; due != want {
@@ -463,7 +512,7 @@ func TestAudioDueProperty(t *testing.T) {
 				held := !ended && f.now.Before(completeAt.Add(45*time.Minute))
 				open := complete && hasText() && !held && tries < 3 && !(written && made == wanted)
 				known, during := wanted, ""
-				if open && !f.model.mute && rapid.Bool().Draw(rt, "something happens meanwhile") {
+				if open && rapid.Bool().Draw(rt, "something happens meanwhile") {
 					during = event.Draw(rt, "meanwhile")
 					f.model.during = func() { happens(during) }
 				}
@@ -473,7 +522,9 @@ func TestAudioDueProperty(t *testing.T) {
 					rt.Fatalf("%s: %d calls, want one: %t", step, calls, open)
 				}
 				if open && f.model.mute {
-					tries++
+					if wanted == known { // else the try was the replaced text's or request's
+						tries++
+					}
 				} else if open {
 					made, written, tries, madeOf = known, true, 0, f.model.read
 				}

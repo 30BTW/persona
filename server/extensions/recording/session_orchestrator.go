@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -519,6 +520,12 @@ type hostModel struct {
 // one call (model.complete's timeout_seconds). An hour of talk is minutes of writing.
 const longModelCallSeconds = 600
 
+// titleCallSeconds is a live title's: the answer is a few words.
+const titleCallSeconds = 60
+
+// limitSeconds is limit as model.complete's timeout_seconds, whole seconds from one up.
+func limitSeconds(limit time.Duration) int { return max(1, int(math.Ceil(limit.Seconds()))) }
+
 // stopMaxTokens is model.complete's stop_reason of an answer cut off at its length limit.
 const stopMaxTokens = "max_tokens"
 
@@ -530,7 +537,7 @@ func (m *hostModel) CompleteJSON(ctx context.Context, purpose, system, user stri
 	case purposeKBCompress:
 		slot, seconds = sessionport.ModelSlotCompress, longModelCallSeconds
 	case purposeMeetingTitle:
-		slot = sessionport.ModelSlotTitle
+		slot, seconds = sessionport.ModelSlotTitle, titleCallSeconds
 	case purposeMeetingAnswer:
 		slot = sessionport.ModelSlotAnswer
 	default:

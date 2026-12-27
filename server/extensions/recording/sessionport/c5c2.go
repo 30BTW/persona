@@ -293,23 +293,24 @@ func (c *Client) AssignedModel(ctx context.Context, slot string, input ModelComp
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(input.TimeoutSeconds)*time.Second+c.callWait)
 		defer cancel()
-		client = c.model
+		client = c.unlimited
 	}
 	err := c.callOn(ctx, client, pathAssignedModel, assignedModelRequest{Slot: slot, Input: input}, &out)
 	return out, err
 }
 
-// StartBound starts or sends into a host-bound conversation.
+// StartBound starts or sends into a host-bound conversation, which may have to be resumed first: ctx's deadline is the
+// call's limit.
 func (c *Client) StartBound(ctx context.Context, req StartBoundRequest) (SessionRef, error) {
 	var out SessionRef
-	err := c.call(ctx, pathBoundStart, req, &out)
+	err := c.callOn(ctx, c.ownLimit(ctx), pathBoundStart, req, &out)
 	return out, err
 }
 
-// SendBound sends into an existing bound conversation.
+// SendBound sends into an existing bound conversation, with ctx's deadline as its limit like StartBound.
 func (c *Client) SendBound(ctx context.Context, req SendBoundRequest) (BoundSendResult, error) {
 	var out BoundSendResult
-	err := c.call(ctx, pathBoundSend, req, &out)
+	err := c.callOn(ctx, c.ownLimit(ctx), pathBoundSend, req, &out)
 	return out, err
 }
 

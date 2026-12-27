@@ -115,7 +115,7 @@ func (s *Service) linkCalendar(m *Meta, events, meetings []kbport.CalendarEntry,
 	})
 	m.Meeting, m.ImportedMeeting = linkEntry(m, it), linkEntry(m, imported)
 	m.MatchedRev = m.Revision
-	m.Name = deriveName(m, s.zoneFor(m))
+	m.Name = s.nameOf(m)
 	planMinutes(m)
 	return true
 }

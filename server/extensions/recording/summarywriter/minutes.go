@@ -422,7 +422,7 @@ func (s *Service) saveMinutes(ctx context.Context, did kbdoc.DomainID, made *mad
 			cur.AITitle, cur.AITitleFrom = made.title, "minutes"
 		}
 		cur.Updated = doc.GeneratedAt
-		cur.Name = deriveName(cur, s.zoneFor(cur))
+		cur.Name = s.nameOf(cur)
 		rawMeta, err := encodeMeta(cur)
 		if err != nil {
 			return kbdoc.Commit{}, err
@@ -485,8 +485,8 @@ func (s *Service) recordMinutesFailure(ctx context.Context, did kbdoc.DomainID, 
 	becameFailed := false
 	_, commitErr := s.commitMeta(ctx, did, func(cur *Meta) {
 		becameFailed = false
-		if cur.Revision != m.Revision {
-			return // the older text's failure says nothing about the new one
+		if cur.Revision != m.Revision || cur.MinutesAsks != m.MinutesAsks {
+			return // the failure of an older text or request says nothing about the new one, which has all its tries
 		}
 		if cur.MinutesFailRev != cur.Revision { // each text has its own tries
 			cur.MinutesFails, cur.MinutesTimeouts = 0, 0

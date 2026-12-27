@@ -143,7 +143,7 @@ func (s *Service) titleRecording(ctx context.Context, did kbdoc.DomainID, m *Met
 		named := cur.Title != "" || cur.Renamed != "" || calendarTitle(cur) != ""
 		if !settled && !named && title != "" && !(out.Keep && cur.AITitleFrom == "live" && cur.AITitle != "") {
 			cur.AITitle, cur.AITitleFrom = title, "live"
-			cur.Name = deriveName(cur, s.zoneFor(cur))
+			cur.Name = s.nameOf(cur)
 			cur.Updated = now.UTC()
 		}
 		rawMeta, merr := encodeMeta(cur)

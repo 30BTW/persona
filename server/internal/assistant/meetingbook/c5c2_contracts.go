@@ -290,10 +290,11 @@ type policySnapshot struct {
 // ownerSnapshot is what the recording rules need to know of the owner: whose times, words and evening they go by. A
 // field the host cannot tell is empty.
 type ownerSnapshot struct {
-	Zone     string `json:"zone,omitempty"`     // IANA name, or Local: this computer's
-	Name     string `json:"name,omitempty"`     // as the prompts call the owner
-	Language string `json:"language,omitempty"` // of a recording that says none
-	Evening  string `json:"evening,omitempty"`  // HH:MM, the evening routine's time, on or off
+	Zone     string `json:"zone,omitempty"`      // IANA name, or Local: this computer's
+	Name     string `json:"name,omitempty"`      // as the prompts call the owner
+	Language string `json:"language,omitempty"`  // of a recording that says none
+	Evening  string `json:"evening,omitempty"`   // HH:MM, the evening routine's time, on or off
+	TextDays int    `json:"text_days,omitempty"` // how many days a recording's text is kept, absent for ever
 }
 
 // OwnerSnapshot is the exported alias of the owner's part of the policy read.

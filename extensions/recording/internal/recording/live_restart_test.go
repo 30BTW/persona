@@ -69,6 +69,10 @@ func (h *speechHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no route to the service", http.StatusServiceUnavailable)
 		return
 	}
+	if r.URL.Path == transcribeport.PathInfo { // asked when a meeting's first upload wants the hub
+		_ = json.NewEncoder(w).Encode(wire.TranscriptionInfo{Protocol: wire.TranscriptionProtocol, Features: []string{wire.TranscriptionLive}})
+		return
+	}
 	c, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return

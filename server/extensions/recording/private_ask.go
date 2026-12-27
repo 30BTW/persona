@@ -423,7 +423,7 @@ func (a *recordingAPI) runDirectPrivateAskModel(ctx context.Context, id string, 
 	res, err := a.app.sessions.AssignedModel(ctx, sessionport.ModelSlotPrivateAsk, sessionport.ModelCompleteInput{
 		System:    system,
 		Messages:  []sessionport.ModelMessage{msg},
-		MaxTokens: 1536,
+		MaxTokens: 1536, TimeoutSeconds: limitSeconds(a.app.privateAskTimeoutOr()),
 	})
 	if err != nil {
 		return fail(askErrorOf(ctx, err))

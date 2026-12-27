@@ -524,7 +524,7 @@ func (s *Service) storeDayRecap(ctx context.Context, did kbdoc.DomainID, m *Meta
 			cur.RecapFinalAt = generatedAt
 		}
 		cur.Updated = generatedAt
-		cur.Name = deriveName(cur, s.zoneFor(cur))
+		cur.Name = s.nameOf(cur)
 		rawMeta, err := encodeMeta(cur)
 		if err != nil {
 			return kbdoc.Commit{}, err
