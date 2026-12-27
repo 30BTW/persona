@@ -28,7 +28,10 @@ internal data class ProviderGroups(val managed: List<HubLauncher>, val zshrc: Li
         fun of(list: List<HubLauncher>, query: String = "", machineName: (String) -> String = { it }): ProviderGroups {
             val q = query.trim()
             val shown = if (q.isEmpty()) list else list.filter { l ->
-                (listOfNotNull(l.name, l.settingsTitle, l.model, l.smallModel, l.baseUrl) + l.machines.map(machineName)).any { it.contains(q, ignoreCase = true) }
+                (listOfNotNull(l.name, l.settingsTitle, l.model, l.smallModel, l.baseUrl, l.remoteBaseUrl) +
+                    l.machines.map(machineName) +
+                    l.machineBaseUrls.keys.map(machineName) +
+                    l.machineBaseUrls.values).any { it.contains(q, ignoreCase = true) }
             }
             return ProviderGroups(shown.filter { it.managed }, shown.filter { !it.managed && !it.hidden }, shown.filter { !it.managed && it.hidden })
         }
