@@ -236,10 +236,28 @@ func TestSensitiveContentAuditCodesAndBoundaries(t *testing.T) {
 			for _, msg := range []string{
 				fmt.Sprintf("upstream rejected code=%d", code),
 				fmt.Sprintf("audit failed code: %d for message", code),
+				fmt.Sprintf("audit failed code:%d", code),
+				fmt.Sprintf("audit failed code %d", code),
+				fmt.Sprintf("feishu api errcode %d", code),
+				fmt.Sprintf("errcode=%d", code),
+				fmt.Sprintf("error_code: %d", code),
+				fmt.Sprintf("error_code=%d", code),
+				fmt.Sprintf(`{"code":%d,"msg":"rejected"}`, code),
 				fmt.Sprintf("upstream (%d)", code),
+				fmt.Sprintf("status (%d)", code),
+				fmt.Sprintf("code (%d)", code),
+				fmt.Sprintf("feishu send (%d): rejected", code),
+				fmt.Sprintf("feishu update card (%d): rejected", code),
+				fmt.Sprintf("feishu send: %d: rejected", code),
+				fmt.Sprintf("lark reply: %d: rejected", code),
+				fmt.Sprintf(`Post "https://feishu.example:11312/open-apis/im/v1/messages": upstream rejected code=%d`, code),
 			} {
-				if !SensitiveContentRejected(errors.New(msg)) {
+				err := errors.New(msg)
+				if !SensitiveContentRejected(err) {
 					t.Fatalf("SensitiveContentRejected(%q) = false, want true", msg)
+				}
+				if !Refused(err) {
+					t.Fatalf("Refused(%q) = false, want true", msg)
 				}
 			}
 		})
@@ -256,6 +274,7 @@ func TestSensitiveContentAuditCodesAndBoundaries(t *testing.T) {
 		{"hyphenated request id", errors.New("request req-11312 rejected")},
 		{"hyphenated trailing id", errors.New("request req-230022-abc rejected")},
 		{"longer number", errors.New("trace 113129 failed")},
+		{"bare unrelated token", errors.New("item 11312 failed")},
 		{"structured non-audit code overrides msg digits", &APIError{Op: "send", Code: 503, Msg: "upstream port 11312 failed"}},
 		{"structured invalid param with id", &APIError{Op: "send", Code: 230001, Msg: "bad message om_11312_abc"}},
 	}
@@ -266,6 +285,101 @@ func TestSensitiveContentAuditCodesAndBoundaries(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("url_and_network_ports_stay_transient", func(t *testing.T) {
+		var cases []struct {
+			name string
+			err  error
+		}
+		for _, port := range auditCodes {
+			p := strconv.Itoa(port)
+			cases = append(cases,
+				struct {
+					name string
+					err  error
+				}{
+					name: "post_url_and_dial_ipv4/" + p,
+					err:  fmt.Errorf(`Post "https://feishu.example:%s/open-apis/im/v1/messages": dial tcp 192.0.2.1:%s: connection refused`, p, p),
+				},
+				struct {
+					name string
+					err  error
+				}{
+					name: "dial_ipv6/" + p,
+					err:  fmt.Errorf("dial tcp [::1]:%s: connect: connection refused", p),
+				},
+				struct {
+					name string
+					err  error
+				}{
+					name: "host_port/" + p,
+					err:  fmt.Errorf("connect to feishu.example:%s failed", p),
+				},
+				struct {
+					name string
+					err  error
+				}{
+					name: "explicit_port/" + p,
+					err:  fmt.Errorf("dial failed on port %s", p),
+				},
+				struct {
+					name string
+					err  error
+				}{
+					name: "listen_colon_port/" + p,
+					err:  fmt.Errorf("listen tcp :%s: bind: address already in use", p),
+				},
+			)
+		}
+		cases = append(cases,
+			struct {
+				name string
+				err  error
+			}{name: "feishu_host_url_port", err: errors.New(`Post "http://feishu:11312/open-apis/im/v1/messages": dial tcp: connection refused`)},
+			struct {
+				name string
+				err  error
+			}{name: "feishu_host_dial_port", err: errors.New("dial tcp feishu:11312: connection refused")},
+			struct {
+				name string
+				err  error
+			}{name: "status_host_dial_port", err: errors.New("dial tcp status:11312: connection refused")},
+			struct {
+				name string
+				err  error
+			}{name: "code_host_url_port", err: errors.New(`Post "https://code:11312/open-apis/im/v1/messages": dial tcp: connection refused`)},
+			struct {
+				name string
+				err  error
+			}{name: "port_equals", err: errors.New("upstream port=11312 timeout")},
+			struct {
+				name string
+				err  error
+			}{name: "port_colon", err: errors.New("upstream port: 11248 unreachable")},
+			struct {
+				name string
+				err  error
+			}{name: "port_parens", err: errors.New("upstream port (18054) refused")},
+			struct {
+				name string
+				err  error
+			}{name: "url_query_code", err: errors.New(`Get "https://feishu.example/open-apis/im/v1/messages?code=11312": context deadline exceeded`)},
+		)
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if SensitiveContentRejected(tc.err) {
+					t.Fatalf("SensitiveContentRejected(%v) = true, want false", tc.err)
+				}
+				if Refused(tc.err) {
+					t.Fatalf("Refused(%v) = true, want false", tc.err)
+				}
+				if !Transient(tc.err) {
+					t.Fatalf("Transient(%v) = false, want true", tc.err)
+				}
+			})
+		}
+	})
 }
 
 func TestPermanentRefusalCodesExcludedFromFallback(t *testing.T) {
