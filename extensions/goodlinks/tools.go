@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,29 +34,42 @@ var actionTools = []tool{
 		InputSchema: map[string]any{"type": "object", "required": []string{"link_id", "starred"}, "properties": map[string]any{"link_id": idSchema, "starred": map[string]any{"type": "boolean"}}}},
 }
 
-func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
-	}
-	if dec.More() {
-		return errors.New("invalid arguments: trailing JSON value")
-	}
-	return nil
-}
-
-func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
+func decodeToolArgs(name string, raw json.RawMessage) (struct {
+	View   string `json:"view"`
+	Query  string `json:"query"`
+	Offset int    `json:"offset"`
+	LinkID string `json:"link_id"`
+}, error) {
 	var in struct {
 		View   string `json:"view"`
 		Query  string `json:"query"`
 		Offset int    `json:"offset"`
 		LinkID string `json:"link_id"`
 	}
-	if err := decode(raw, &in); err != nil {
+	var allowed []string
+	switch name {
+	case "goodlinks_links":
+		allowed = []string{"view", "query", "offset"}
+	case "goodlinks_link":
+		allowed = []string{"link_id"}
+	case "goodlinks_highlights":
+		allowed = []string{"link_id", "offset"}
+	default:
+		return in, fmt.Errorf("no tool %s", name)
+	}
+	if err := decodeStrictObject(raw, maxArgsBytes, &in, true, allowed...); err != nil {
+		return in, fmt.Errorf("invalid arguments: %w", err)
+	}
+	return in, nil
+}
+
+func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
+	c, _, _ := a.snapshot()
+	if c == nil || c.base == "" || c.token == "" {
+		return "", errNotConfigured
+	}
+	in, err := decodeToolArgs(name, raw)
+	if err != nil {
 		return "", err
 	}
 	switch name {
@@ -65,8 +77,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if in.View == "" {
 			in.View = "unread"
 		}
-		page, err := a.client.links(ctx, in.View, in.Query, in.Offset)
-		a.record(err)
+		page, err := c.links(ctx, in.View, in.Query, in.Offset)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
@@ -82,19 +94,28 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		return clipText(b.String(), 90000), nil
 	case "goodlinks_link":
-		item, err := a.client.link(ctx, in.LinkID)
-		a.record(err)
+		if err := validLinkID(in.LinkID); err != nil {
+			return "", err
+		}
+		item, err := c.link(ctx, in.LinkID)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
-		text, err := a.client.content(ctx, in.LinkID)
+		text, err := c.content(ctx, in.LinkID)
 		if err != nil {
 			return "", err
 		}
 		return clipText(formatLink(item, text, nil, true), 90000), nil
 	case "goodlinks_highlights":
-		page, err := a.client.highlights(ctx, in.LinkID, in.Offset)
-		a.record(err)
+		if err := validLinkID(in.LinkID); err != nil {
+			return "", err
+		}
+		if in.Offset < 0 {
+			return "", errors.New("offset must not be negative")
+		}
+		page, err := c.highlights(ctx, in.LinkID, in.Offset)
+		a.record(c, err)
 		if err != nil {
 			return "", err
 		}

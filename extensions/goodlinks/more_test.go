@@ -99,10 +99,16 @@ func TestLoadMoreStopsAtViewLimit(t *testing.T) {
 	if len(v.Sections[0].Items) != 250 || v.Sections[0].More != nil {
 		t.Fatalf("view cap: items=%d more=%+v", len(v.Sections[0].Items), v.Sections[0].More)
 	}
+	if !strings.Contains(v.Sections[0].Footer, "250") {
+		t.Fatalf("footer should disclose the 250-row cap: %q", v.Sections[0].Footer)
+	}
 	if err := wire.CheckView(v); err != nil {
 		t.Fatal(err)
 	}
-	if paths := strings.Join(f.paths, "\n"); strings.Contains(paths, "offset=250") {
-		t.Fatalf("loaded past the cap: %s", paths)
+	if paths := strings.Join(f.paths, "\n"); strings.Contains(paths, "offset=300") {
+		t.Fatalf("loaded past the cap beyond the single probe page: %s", paths)
+	}
+	if paths := strings.Join(f.paths, "\n"); !strings.Contains(paths, "offset=250") {
+		t.Fatalf("expected a precise probe at the cap: %s", paths)
 	}
 }

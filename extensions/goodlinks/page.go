@@ -26,7 +26,8 @@ type pageState struct {
 
 func readState(r *ext.UIRequest) (pageState, error) {
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || st.Offset < 0 || len(st.LinkID) > 256 || len(st.DraftID) > 128 || len([]rune(st.Query)) > maxQueryChars {
+	if err := r.DecodeState(&st); err != nil || st.Offset < 0 || st.Offset > maxStateOffset ||
+		len(st.LinkID) > 256 || !validDraftID(st.DraftID) || len([]rune(st.Query)) > maxQueryChars {
 		return pageState{}, errors.New("invalid page state")
 	}
 	return st, nil
@@ -48,6 +49,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	switch r.Action {
 	case "search":
 		st.Query, st.Offset = clipText(r.Values["q"], maxQueryChars), 0
+		st.Mode, st.LinkID, st.DraftID = "", "", ""
 		if strings.TrimSpace(st.Query) != "" {
 			st.View = "search"
 		} else {
@@ -58,35 +60,47 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			return nil, errors.New("invalid reading view")
 		}
 		st.View, st.Query, st.Offset = r.Values["view"], "", 0
+		st.Mode, st.LinkID, st.DraftID = "", "", ""
 	case "more":
+		if st.Mode != "" || st.Offset > maxStateOffset-50 {
+			return nil, errors.New("page limit reached")
+		}
 		st.Offset += 50
 	case "detail":
 		if err := validLinkID(r.Values["id"]); err != nil {
 			return nil, err
 		}
-		st.Mode, st.LinkID = "detail", r.Values["id"]
+		st.Mode, st.LinkID, st.DraftID = "detail", r.Values["id"], ""
 	case "back":
-		st.Mode, st.LinkID = "", ""
+		st.Mode, st.LinkID, st.DraftID = "", "", ""
 	case "read":
-		if err := validLinkID(st.LinkID); err != nil || st.DraftID == "" {
+		if st.Mode != "detail" || validLinkID(st.LinkID) != nil || st.DraftID == "" || !validDraftID(st.DraftID) {
 			return nil, errors.New("link and draft are required")
 		}
+		requestID := uiReadPrefix + st.DraftID
+		if err := validRequestID(requestID); err != nil {
+			return nil, err
+		}
 		raw, _ := json.Marshal(readArgs{LinkID: st.LinkID})
-		out, err := a.doAction(ctx, "ui-read:"+st.DraftID, "goodlinks_mark_read", raw)
+		out, err := a.doAction(ctx, requestID, "goodlinks_mark_read", raw)
 		if err != nil {
 			return nil, err
 		}
 		return &wire.ActionResult{Toast: out["text"].(string), Pop: true}, nil
 	case "star":
-		if err := validLinkID(st.LinkID); err != nil || st.DraftID == "" {
+		if st.Mode != "detail" || validLinkID(st.LinkID) != nil || st.DraftID == "" || !validDraftID(st.DraftID) {
 			return nil, errors.New("link and draft are required")
+		}
+		requestID := uiStarPrefix + st.DraftID
+		if err := validRequestID(requestID); err != nil {
+			return nil, err
 		}
 		starred, err := strconv.ParseBool(r.Values["starred"])
 		if err != nil {
 			return nil, errors.New("invalid starred flag")
 		}
 		raw, _ := json.Marshal(starArgs{LinkID: st.LinkID, Starred: &starred})
-		out, err := a.doAction(ctx, "ui-star:"+st.DraftID, "goodlinks_toggle_star", raw)
+		out, err := a.doAction(ctx, requestID, "goodlinks_toggle_star", raw)
 		if err != nil {
 			return nil, err
 		}
@@ -100,23 +114,24 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
-	if a.client.base == "" || a.client.token == "" {
+	c, _, _ := a.snapshot()
+	if c == nil || c.base == "" || c.token == "" {
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
 	}
 	if st.Mode == "detail" {
 		if err := validLinkID(st.LinkID); err != nil {
 			return nil, err
 		}
-		item, err := a.client.link(ctx, st.LinkID)
-		a.record(err)
+		item, err := c.link(ctx, st.LinkID)
+		a.record(c, err)
 		if err != nil {
 			return nil, err
 		}
-		text, contentErr := a.client.content(ctx, st.LinkID)
+		text, contentErr := c.content(ctx, st.LinkID)
 		if contentErr != nil && !errors.Is(contentErr, errNotFound) {
 			return nil, contentErr
 		}
-		highlights, err := a.client.highlights(ctx, st.LinkID, 0)
+		highlights, err := c.highlights(ctx, st.LinkID, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -132,8 +147,8 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if st.View != "unread" && st.View != "starred" && st.View != "search" {
 		return nil, errors.New("invalid reading view")
 	}
-	links, more, err := a.collectLinks(ctx, st.View, st.Query, st.Offset)
-	a.record(err)
+	links, more, truncated, err := a.collectLinks(ctx, c, st.View, st.Query, st.Offset)
+	a.record(c, err)
 	if err != nil {
 		return nil, err
 	}
@@ -151,9 +166,19 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		}
 		rows = append(rows, wire.Component{Type: wire.ComponentRow, Key: boundedKey("link-", item.ID), Title: clipText(item.Title, 1800), Subtitle: clipText(item.Author+" · "+strings.Join(item.Tags, ", "), 1800), Action: &wire.Action{ID: "detail", Values: map[string]string{"id": item.ID}}})
 	}
-	section := wire.Section{Title: fmt.Sprintf(t.results, len(rows)), Items: rows}
-	if len(section.Items) == 0 {
-		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noLinks})
+	// Record the real row count before adding the empty-state component so the
+	// count disclosure never treats the placeholder as a row.
+	shown := len(rows)
+	if shown == 0 {
+		rows = append(rows, wire.Component{Type: wire.ComponentEmpty, Title: t.noLinks})
+	}
+	section := wire.Section{Title: fmt.Sprintf(t.results, shown), Items: rows}
+	if truncated {
+		if shown > 0 {
+			section.Footer = clipText(fmt.Sprintf(t.listTruncated, shown), 1800)
+		} else {
+			section.Footer = clipText(t.listTruncatedEmpty, 1800)
+		}
 	}
 	if more {
 		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more"}}
@@ -167,18 +192,29 @@ const (
 	maxViewLinks    = 250
 	maxViewItems    = 250
 	maxArticleItems = 150
+	// maxViewPages bounds how many 50-row pages a saved state may request.
+	maxViewPages   = 10
+	maxStateOffset = (maxViewPages - 1) * 50
 )
 
 // collectLinks reads batches from offset 0 through offset so that Load more extends the list instead of
-// replacing it, and reports whether GoodLinks has more links that the cap still leaves room to show.
-func (a *app) collectLinks(ctx context.Context, view, query string, offset int) ([]link, bool, error) {
+// replacing it. It stops at maxViewLinks. An empty page stops immediately even if the server claims
+// more, so a misbehaving endpoint cannot drive an empty-page loop. The next page is probed only when the
+// cap is reached exactly while the server still reports more; an overshoot is already truncated and is
+// not probed. A state at maxStateOffset hides More and still discloses truncation when more remains.
+func (a *app) collectLinks(ctx context.Context, c *client, view, query string, offset int) ([]link, bool, bool, error) {
 	var out []link
 	seen := map[string]bool{}
-	more := false
+	hasMore := false
+	nextOffset := 0
 	for pos := 0; pos <= offset && len(out) < maxViewLinks; pos += 50 {
-		batch, err := a.client.links(ctx, view, query, pos)
+		batch, err := c.links(ctx, view, query, pos)
 		if err != nil {
-			return nil, false, err
+			return nil, false, false, err
+		}
+		if len(batch.Data) == 0 {
+			hasMore = false
+			break
 		}
 		for _, item := range batch.Data {
 			if item.ID != "" {
@@ -189,15 +225,33 @@ func (a *app) collectLinks(ctx context.Context, view, query string, offset int) 
 			}
 			out = append(out, item)
 		}
-		more = batch.HasMore
-		if !more {
+		hasMore = batch.HasMore
+		nextOffset = pos + 50
+		if !hasMore {
 			break
 		}
 	}
-	if len(out) > maxViewLinks {
+	dropped := len(out) > maxViewLinks
+	if dropped {
 		out = out[:maxViewLinks]
 	}
-	return out, more && len(out) < maxViewLinks, nil
+	pageCapped := offset >= maxStateOffset
+	truncated := false
+	switch {
+	case dropped:
+		truncated = true
+	case len(out) == maxViewLinks && hasMore:
+		probe, err := c.linksLimit(ctx, view, query, nextOffset, 1)
+		if err != nil {
+			return nil, false, false, err
+		}
+		truncated = len(probe.Data) > 0
+	case pageCapped && hasMore:
+		truncated = true
+	}
+	// More is never offered once the row cap or the hard page offset ceiling is reached.
+	more := hasMore && len(out) < maxViewLinks && !truncated && !pageCapped && !dropped
+	return out, more, truncated, nil
 }
 
 func detailView(r *ext.UIRequest, st pageState, item link, text string, highlights []highlight) *wire.View {

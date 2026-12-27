@@ -5,20 +5,27 @@ import "strings"
 type texts struct {
 	reading, unread, starred, search, results, noLinks, back, more, missingConfig string
 	open, markRead, star, unstar, article, highlights, noHighlights, noContent    string
+	listTruncated, listTruncatedEmpty                                             string
 }
 
 var locales = map[string]*texts{
 	"en": {
 		reading: "GoodLinks reading", unread: "Unread", starred: "Starred", search: "Search your library", results: "%d links", noLinks: "No links in this reading view.", back: "Back", more: "Load more", missingConfig: "Set the local GoodLinks API token in Settings › Extensions first.",
 		open: "Open original article", markRead: "Mark read", star: "Star", unstar: "Remove star", article: "Cached article", highlights: "Highlights", noHighlights: "No highlights.", noContent: "No cached plaintext content is available for this link.",
+		listTruncated:      "Only the first %d links are shown. Search or narrow the view to see the rest.",
+		listTruncatedEmpty: "More links exist beyond the display limit, but none are visible on this page. Search or narrow the view to see them.",
 	},
 	"ja": {
 		reading: "GoodLinks リーディング", unread: "未読", starred: "スター付き", search: "ライブラリを検索", results: "%d 件のリンク", noLinks: "この表示にリンクはありません。", back: "戻る", more: "さらに読み込む", missingConfig: "設定 › 拡張機能でローカル GoodLinks API トークンを設定してください。",
 		open: "元の記事を開く", markRead: "既読にする", star: "スターを付ける", unstar: "スターを解除", article: "キャッシュされた記事", highlights: "ハイライト", noHighlights: "ハイライトはありません。", noContent: "このリンクにはキャッシュされた本文がありません。",
+		listTruncated:      "最初の %d 件のみ表示しています。残りは検索または表示を絞り込んでください。",
+		listTruncatedEmpty: "表示上限を超えるリンクがありますが、このページには表示できません。検索または表示を絞り込んでください。",
 	},
 	"zh-Hans": {
 		reading: "GoodLinks 阅读", unread: "未读", starred: "收藏", search: "搜索自己的阅读库", results: "%d 个链接", noLinks: "这个阅读视图里没有链接。", back: "返回", more: "加载更多", missingConfig: "先在「设置 › 扩展」中填写本机 GoodLinks API token。",
 		open: "打开原文", markRead: "标记已读", star: "收藏", unstar: "取消收藏", article: "缓存正文", highlights: "划线", noHighlights: "暂无划线。", noContent: "这个链接没有可读取的缓存纯文本正文。",
+		listTruncated:      "仅显示前 %d 个链接；请搜索或缩小范围查看其余内容。",
+		listTruncatedEmpty: "还有超出显示上限的链接，但本页无法展示；请搜索或缩小范围。",
 	},
 }
 
