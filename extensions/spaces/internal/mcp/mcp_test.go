@@ -31,7 +31,7 @@ func clock() func() time.Time { return func() time.Time { return t0 } }
 var wantTools = []string{"schema", "query", "space_write", "type_write", "entity_write", "entity_derive", "delete",
 	"trip_report", "trip_calendar", "trip_preview", "trip_setup", "trip_shift",
 	"trip_import_preview", "trip_import_apply", "trip_canceled", "trip_restore_booking",
-	"trip_expenses", "trip_split_preview", "trip_split_apply", "trip_statement"}
+	"trip_expenses", "trip_split_preview", "trip_split_apply", "trip_statement", "subscription_plan"}
 
 // ---- JSON helpers ----
 
@@ -660,7 +660,7 @@ func TestToolTable(t *testing.T) {
 		t.Errorf("tools = %v, want %v", names, wantTools)
 	}
 	// Only these tools may be granted without write confirmation.
-	if want := []string{"schema", "query", "trip_report", "trip_calendar", "trip_preview", "trip_import_preview", "trip_canceled", "trip_expenses", "trip_split_preview", "trip_statement"}; !slices.Equal(read, want) {
+	if want := []string{"schema", "query", "trip_report", "trip_calendar", "trip_preview", "trip_import_preview", "trip_canceled", "trip_expenses", "trip_split_preview", "trip_statement", "subscription_plan"}; !slices.Equal(read, want) {
 		t.Errorf("read-only tools = %v, want %v", read, want)
 	}
 

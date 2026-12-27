@@ -90,7 +90,7 @@ func splitInput(apply bool) map[string]any {
 // The model receives these schemas too. Enforce them at the boundary
 // before decoding: duplicate or case-folded fields can otherwise replace
 // a reviewed payer, amount or visibility flag.
-func checkCostFields(d *json.Decoder, schema map[string]any) bool {
+func checkToolFields(d *json.Decoder, schema map[string]any) bool {
 	token, err := d.Token()
 	if err != nil || token == nil {
 		return false
@@ -106,7 +106,7 @@ func checkCostFields(d *json.Decoder, schema map[string]any) bool {
 			name, err := d.Token()
 			key, ok := name.(string)
 			sub, found := props[key].(map[string]any)
-			if err != nil || !ok || !found || seen[key] || !checkCostFields(d, sub) {
+			if err != nil || !ok || !found || seen[key] || !checkToolFields(d, sub) {
 				return false
 			}
 			seen[key] = true
@@ -126,7 +126,7 @@ func checkCostFields(d *json.Decoder, schema map[string]any) bool {
 		n := 0
 		for d.More() {
 			n++
-			if n > schema["maxItems"].(int) || !checkCostFields(d, schema["items"].(map[string]any)) {
+			if n > schema["maxItems"].(int) || !checkToolFields(d, schema["items"].(map[string]any)) {
 				return false
 			}
 		}
@@ -159,21 +159,27 @@ func checkCostFields(d *json.Decoder, schema map[string]any) bool {
 }
 
 func readCostArgs(raw json.RawMessage, schema map[string]any, dest any) error {
-	if len(raw) == 0 || len(raw) > 48<<10 || !utf8.Valid(raw) {
-		return travel.ErrLedgerChange
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	if !checkCostFields(d, schema) {
-		return travel.ErrLedgerChange
-	}
-	if _, err := d.Token(); err != io.EOF {
-		return travel.ErrLedgerChange
-	}
-	if err := json.Unmarshal(raw, dest); err != nil {
+	if !readToolArgs(raw, schema, dest) {
 		return travel.ErrLedgerChange
 	}
 	return nil
+}
+
+// readToolArgs checks exact names, uniqueness, types and bounds for the
+// cost and subscription tools. Their domain code checks named enums.
+func readToolArgs(raw json.RawMessage, schema map[string]any, dest any) bool {
+	if len(raw) == 0 || len(raw) > 48<<10 || !utf8.Valid(raw) {
+		return false
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if !checkToolFields(d, schema) {
+		return false
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return false
+	}
+	return json.Unmarshal(raw, dest) == nil
 }
 
 func runExpenses(b *kernel.Base, _ time.Time, raw json.RawMessage) (any, error) {

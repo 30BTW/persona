@@ -1,5 +1,10 @@
 # Lessons: extension settings lifecycle
 
+- A monthly renewal on the 31st can skip February if advanced with an
+  unrestricted month addition (#44831). Derive every date from the saved
+  day and the target month's first day. Test the March rebound, a yearly
+  leap-day renewal and a charge already entered on the next renewal date.
+
 - The GitHub comparison endpoint returns a diff from the common ancestor
   (#42487). Check that ancestor against the submitted review before using the
   files. Test a force push with a convincing patch, a renamed path reused by

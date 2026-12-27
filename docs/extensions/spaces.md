@@ -9,6 +9,70 @@ A board organizes records. A conversation space carries its own chat and instruc
 
 [Templates](../../extensions/spaces/internal/templates) · [Board and progress examples](../../extensions/spaces/internal/ui/ui_test.go)
 
+## Plan subscription spending
+
+Start from the subscription template. Ask “What could renew in the next
+six months? How much would I save if I stopped the video service before
+it renews?” You can also ask for the dates in a busy month or for a check
+of the payments you recorded. Spaces uses the records in one space.
+It never contacts providers, cancels a service or adds a payment.
+
+### Read the forecast
+
+The first month starts today on the Persona server. The last month runs
+through its final day. A monthly bill due on January 31 moves to the last
+day of February, then back to March 31. A yearly bill due on February 29
+uses February 28 in a shorter year. A date in the past needs a new anchor.
+Spaces cannot tell from that date whether you paid or canceled.
+
+Active prices, trials and pending cancellations have separate totals.
+The high estimate assumes all three renew at their recorded prices.
+A comparison removes the selected subscriptions from that estimate.
+It separates potential savings on active services from those on trials
+and pending cancellations. Both peaks use the first month with the highest
+positive amount. A zero total has no peak. Canceled subscriptions contribute
+only to payment history.
+
+For example, suppose a monthly subscription costs 8 and an annual one
+costs 60. Both renew in February. If the monthly one renews each month from
+January through March, the three months cost 8, 68 and 8. Stopping the
+monthly one before January saves 24 across the three months. February
+still costs 60. If the monthly service is on trial, that 24 is conditional.
+
+### Check recorded payments
+
+The payment window ends today and starts on the first day of the earliest
+included month. Negative entries count as refunds. The net subtracts
+refunds from charges. A zero entry counts as one record. A positive charge
+that differs from the current price can reflect an earlier price or a
+discount. Entries for the same subscription with the same date and amount
+are flagged together and kept in the total. Check the original receipts
+before making a correction.
+
+A charge on the saved next renewal date makes the schedule uncertain.
+Review the date before counting that subscription again. Check the review
+list for missing links, future payments and incomplete records too. Totals
+marked incomplete cover only accepted records. Spaces keeps the subscription
+and payment totals separate. Use the same nonempty unit for both types.
+Amounts must be smaller than one billion in magnitude, with at most three
+decimal places. There is no currency conversion or automatic rounding.
+
+### Request a report
+
+The read-only `subscription_plan` tool accepts the exact `space` ID. Omit
+it for a single space. Set `months` from 1 to 24 (default 6) and
+`history_months` from 1 to 12 (default 3). Both include this month.
+Supply up to 32 distinct subscription IDs in `exclude` for a comparison.
+An excluded subscription stays in the original forecast and history.
+
+Choose a `section` of `subscriptions`, `calendar`, `payments` or `review`.
+The calendar accepts a `month` such as `2028-02` inside the forecast and
+defaults to this month. Each page has up to ten rows. Monthly and overall
+totals cover the full windows. Follow `next_offset` with the same section,
+options and `revision`. Restart when a report changes. Only subscription
+titles appear in the report. Payment titles, notes and management links
+stay in the space.
+
 ## Plan a trip
 
 Start with the travel template in Spaces. Create a trip, then link plans and packing items
