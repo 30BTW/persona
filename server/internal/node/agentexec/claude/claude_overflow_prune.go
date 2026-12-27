@@ -120,7 +120,7 @@ var localCommandTags = []string{
 // local-command wrapper tags.
 func IsLocalCommandRecord(text string) bool {
 	t := strings.TrimSpace(text)
-	t = strings.TrimPrefix(t, "\ufeff") // a leading UTF-8 BOM must not hide the tag
+	t = strings.TrimSpace(strings.TrimPrefix(t, "\ufeff")) // a leading UTF-8 BOM (even followed by spaces) must not hide the tag
 	for _, tag := range localCommandTags {
 		if strings.HasPrefix(t, tag) {
 			return true
@@ -136,23 +136,9 @@ func isCompactBarrier(l overflowLine) bool {
 	return l.CompactSummary || l.Type == "system" && l.Subtype == "compact_boundary"
 }
 
-// overflowReplyText concatenates the text blocks of an assistant entry's content for the overflow classifier.
+// overflowReplyText extracts the text of an assistant entry's content for the overflow classifier.
 func overflowReplyText(content json.RawMessage) string {
-	var blocks []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(content, &blocks) != nil {
-		return ""
-	}
-	var b strings.Builder
-	for _, blk := range blocks {
-		if blk.Type == "text" {
-			b.WriteString(blk.Text)
-			b.WriteString("\n")
-		}
-	}
-	return b.String()
+	return extractAssistantText(content)
 }
 
 // HasTrailingClaudeContextOverflowFile reports (read-only) whether path's last prompt turn ends on a synthetic
@@ -240,9 +226,13 @@ func overflowTurns(f *os.File) ([]overflowPruneTurn, bool, error) {
 		line, err := r.ReadBytes('\n')
 		start, end := offset, offset+int64(len(line))
 		offset = end
-		if len(bytes.TrimSpace(line)) > 0 {
+		raw := line
+		if start == 0 {
+			raw = bytes.TrimPrefix(raw, utf8BOM)
+		}
+		if len(bytes.TrimSpace(raw)) > 0 {
 			var l overflowLine
-			if json.Unmarshal(line, &l) == nil {
+			if json.Unmarshal(raw, &l) == nil {
 				switch {
 				case !l.Sidechain && isCompactBarrier(l):
 					// A successful compaction boundary/summary is a hard barrier: seal every turn before it and

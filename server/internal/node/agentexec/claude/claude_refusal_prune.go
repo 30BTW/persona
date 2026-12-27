@@ -91,13 +91,25 @@ func (l refusalLine) prompt() bool {
 	return len(blocks) > 0
 }
 
-// refusalText: the text of a message's text blocks, for the safeguard refusal's words.
-func refusalText(content json.RawMessage) string {
+// extractAssistantText extracts readable text from an assistant message's content,
+// supporting both plain JSON string content and arrays of text blocks.
+func extractAssistantText(content json.RawMessage) string {
+	trimmed := bytes.TrimSpace(content)
+	if len(trimmed) == 0 {
+		return ""
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if json.Unmarshal(trimmed, &s) == nil {
+			return s
+		}
+		return ""
+	}
 	var blocks []struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	}
-	if json.Unmarshal(content, &blocks) != nil {
+	if json.Unmarshal(trimmed, &blocks) != nil {
 		return ""
 	}
 	var b strings.Builder
@@ -108,6 +120,11 @@ func refusalText(content json.RawMessage) string {
 		}
 	}
 	return b.String()
+}
+
+// refusalText: the text of a message's text content, for the safeguard refusal's words.
+func refusalText(content json.RawMessage) string {
+	return extractAssistantText(content)
 }
 
 // refusalTailPeekBytes is the tail window checked before scanning the whole transcript from byte 0. A terminal refusal
@@ -138,15 +155,36 @@ func fileMayEndInSyntheticRefusal(f *os.File) (bool, error) {
 		return false, err
 	}
 	buf = buf[:n]
-	if bytes.Contains(buf, []byte(`"<synthetic>"`)) || bytes.Contains(buf, []byte(`"model_refusal_no_fallback"`)) {
-		return true, nil
+	if start > 0 {
+		// Drop the potentially cut first line so only complete JSONL lines are inspected.
+		nl := bytes.IndexByte(buf, '\n')
+		if nl < 0 {
+			return true, nil
+		}
+		buf = buf[nl+1:]
 	}
-	// If we read the entire file, or saw at least one assistant record in the tail window without "<synthetic>", the
-	// final assistant entry is guaranteed not to be synthetic.
-	if start == 0 || bytes.Contains(buf, []byte(`"type":"assistant"`)) || bytes.Contains(buf, []byte(`"type": "assistant"`)) {
-		return false, nil
+	for end := len(buf); end > 0; {
+		lineStart := bytes.LastIndexByte(buf[:end], '\n') + 1
+		raw := buf[lineStart:end]
+		end = lineStart - 1
+		if start == 0 && lineStart == 0 {
+			raw = bytes.TrimPrefix(raw, utf8BOM)
+		}
+		if len(bytes.TrimSpace(raw)) == 0 {
+			continue
+		}
+		var l refusalLine
+		if json.Unmarshal(raw, &l) != nil || l.Sidechain {
+			continue
+		}
+		if isRefusalCompactBarrier(l) || l.prompt() {
+			return false, nil
+		}
+		if l.Type == "assistant" && l.Message != nil {
+			return l.Message.Model == "<synthetic>", nil
+		}
 	}
-	return true, nil
+	return start > 0, nil
 }
 
 // HasTrailingClaudeRefusalFile checks (read-only) whether path currently ends on a terminal synthetic refusal turn.
@@ -240,9 +278,13 @@ func refusalTurns(f *os.File) ([]refusalPruneTurn, error) {
 		line, err := r.ReadBytes('\n')
 		start, end := offset, offset+int64(len(line))
 		offset = end
-		if len(bytes.TrimSpace(line)) > 0 {
+		raw := line
+		if start == 0 {
+			raw = bytes.TrimPrefix(raw, utf8BOM)
+		}
+		if len(bytes.TrimSpace(raw)) > 0 {
 			var l refusalLine
-			if json.Unmarshal(line, &l) == nil {
+			if json.Unmarshal(raw, &l) == nil {
 				switch {
 				case !l.Sidechain && isRefusalCompactBarrier(l):
 					// A successful compaction boundary/summary seals all earlier turns so a later heal
