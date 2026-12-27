@@ -868,6 +868,40 @@ for (const loss of ['hub', 'node']) {
   })
 }
 
+// The node may have no card up when a request is cancelled: it still checks the call, or the owner has answered the
+// first of its two cards. The notice that takes a card down then finds none, so the request itself has to end.
+for (const [gap, firstCard] of [['before its first card is up', false], ['between its two cards', true]]) {
+  test(`an ask aborted ${gap} puts no card up afterwards`, async (t) => {
+    const n = await startFakeNode(t)
+    const rt = createRuntime(minimal(), { runtime: 'toy-cancel-gap', socketPath: n.path, retryMs: 20, pushDelayMs: 5 })
+    t.after(() => rt.stop())
+    rt.start()
+    await n.ready
+    await until('listed', () => n.last('runtime.sessions'))
+    const cards = [] // that went up, in order
+    const inGap = Promise.withResolvers()
+    const goOn = Promise.withResolvers()
+    const ended = Promise.withResolvers()
+    n.resolve = async (ix, signal) => {
+      if (firstCard) cards.push('first') // answered at once
+      inGap.resolve()
+      await goOn.promise
+      if (!signal.aborted) cards.push('late')
+      ended.resolve()
+      return { dismiss: true }
+    }
+    const ac = new AbortController()
+    const asking = rt.ask({ id: 'cancel-in-gap', kind: 'permission', session_id: 's1', tool_name: 'Bash' }, { signal: ac.signal })
+    await inGap.promise
+    ac.abort(new Error('turn stopped'))
+    await assert.rejects(asking, /turn stopped/)
+    await until('the notice for nodes that go by it alone', () => n.last('interaction.cancel')?.id === 'cancel-in-gap')
+    goOn.resolve()
+    await ended.promise
+    assert.deepEqual(cards, firstCard ? ['first'] : [])
+  })
+}
+
 test('an aborted ask retains its cancel when the peer has just closed', async (t) => {
   const n = await startFakeNode(t)
   const rt = createRuntime(minimal(), { runtime: 'toy-cancel-closing', socketPath: n.path, retryMs: 200, pushDelayMs: 5, resumeWaitMs: 5000 })
