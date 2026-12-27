@@ -152,6 +152,7 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 	manager, lang := s.taskManagerID(), string(i18n.From(ctx).Or(s.lang(ctx)))
 	visitTask := func(i int, view assistantwire.TodoSummary, wait *assistantwire.TodoWait, _ string, blocker assistantwire.TodoBlockerID) {
 		task := taskview.SummaryAt(manager, &facts[i], view, wait, blocker != "", now)
+		task.DoneReason = list[i].DoneReason
 		if row := &list[i]; row.Supervision != nil && !assistantwire.TaskListFilterClosed.Matches(task.Phase) {
 			scope := row.Supervision.DoneWhen
 			if row.Brief != nil && row.Brief.Criteria != nil {

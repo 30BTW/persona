@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
@@ -35,33 +34,29 @@ type taskDetails struct {
 
 type taskDetailRow struct {
 	assistantwire.TaskSummary
-	Notes           string                           `json:"notes"`
-	Origin          string                           `json:"origin,omitempty"`
-	PlanID          string                           `json:"plan_id,omitempty"`
-	DoneBy          string                           `json:"done_by,omitempty"`
-	DoneReason      string                           `json:"done_reason,omitempty"`
-	CancelledReason string                           `json:"cancelled_reason,omitempty"`
-	ReopenedAt      *time.Time                       `json:"reopened_at,omitempty"`
-	StartError      string                           `json:"start_error,omitempty"`
-	StartFailure    *startfailure.Failure            `json:"start_failure,omitempty"`
-	RetryWith       []string                         `json:"retry_with,omitempty"`
-	PlannedRun      *assistantwire.TaskPlannedRun    `json:"planned_run,omitempty"`
-	Quiet           bool                             `json:"quiet"` // always present: strict detail decoders require the key, even when false
-	Agents          []TodoAgent                      `json:"agents"`
-	Images          []TodoImage                      `json:"images,omitempty"`
-	Brief           *TaskBrief                       `json:"brief,omitempty"`
-	Supervision     *Supervision                     `json:"supervision,omitempty"`
-	Ask             *todoAsk                         `json:"ask,omitempty"`
-	DecisionReview  *decisionReview                  `json:"decision_review,omitempty"`
-	DecisionLater   *assistantwire.TodoDecisionLater `json:"decision_later,omitempty"`
-	Delivery        *TodoDelivery                    `json:"delivery,omitempty"`
-	Check           *TodoCheck                       `json:"check,omitempty"`
-	ResultReport    *taskResultReport                `json:"result_report,omitempty"`
-	Stage           string                           `json:"stage,omitempty"`
-	StageKind       string                           `json:"stage_kind,omitempty"`
-	RuntimePhase    assistantwire.TaskPhase          `json:"runtime_phase,omitempty"`
-	WaitState       *assistantwire.TaskWaitState     `json:"wait_state,omitempty"`
-	ExternalRun     *assistantwire.TaskExternalRun   `json:"external_run,omitempty"`
+	Notes          string                           `json:"notes"`
+	Origin         string                           `json:"origin,omitempty"`
+	PlanID         string                           `json:"plan_id,omitempty"`
+	StartError     string                           `json:"start_error,omitempty"`
+	StartFailure   *startfailure.Failure            `json:"start_failure,omitempty"`
+	RetryWith      []string                         `json:"retry_with,omitempty"`
+	PlannedRun     *assistantwire.TaskPlannedRun    `json:"planned_run,omitempty"`
+	Quiet          bool                             `json:"quiet"` // always present: strict detail decoders require the key, even when false
+	Agents         []TodoAgent                      `json:"agents"`
+	Images         []TodoImage                      `json:"images,omitempty"`
+	Brief          *TaskBrief                       `json:"brief,omitempty"`
+	Supervision    *Supervision                     `json:"supervision,omitempty"`
+	Ask            *todoAsk                         `json:"ask,omitempty"`
+	DecisionReview *decisionReview                  `json:"decision_review,omitempty"`
+	DecisionLater  *assistantwire.TodoDecisionLater `json:"decision_later,omitempty"`
+	Delivery       *TodoDelivery                    `json:"delivery,omitempty"`
+	Check          *TodoCheck                       `json:"check,omitempty"`
+	ResultReport   *taskResultReport                `json:"result_report,omitempty"`
+	Stage          string                           `json:"stage,omitempty"`
+	StageKind      string                           `json:"stage_kind,omitempty"`
+	RuntimePhase   assistantwire.TaskPhase          `json:"runtime_phase,omitempty"`
+	WaitState      *assistantwire.TaskWaitState     `json:"wait_state,omitempty"`
+	ExternalRun    *assistantwire.TaskExternalRun   `json:"external_run,omitempty"`
 }
 
 // waitingCardRow is a detail row with its long parts cut as fields=list cuts them (todoListRow).
@@ -181,8 +176,7 @@ func taskCriteria(t Todo) []BriefCriterion {
 func taskDetailOf(t listedTodo, ext bool) taskDetailRow {
 	row := taskDetailRow{
 		TaskSummary: *t.taskSummary, Notes: t.Notes, Origin: t.Origin, PlanID: t.PlanID,
-		DoneBy: t.DoneBy, DoneReason: t.DoneReason, CancelledReason: t.CancelledReason,
-		ReopenedAt: t.ReopenedAt, StartError: t.StartError, Quiet: t.Quiet,
+		StartError: t.StartError, Quiet: t.Quiet,
 		Agents: nonNilSlice(t.Agents), Brief: t.Brief, Supervision: t.Supervision,
 		Stage: t.Stage, StageKind: t.StageKind, RuntimePhase: taskview.NormalizedRuntimePhase(t.taskSummary, t.Phase), WaitState: t.WaitState,
 		Ask: taskview.ReleaseBriefingHold(t.Ask, func(a *todoAsk) *bool { return &a.ForBriefing }, t.View), DecisionReview: t.DecisionReview, Delivery: t.Delivery, Check: t.Check, ResultReport: t.ResultReport, ExternalRun: taskview.ExternalRun(t.ExternalRun),

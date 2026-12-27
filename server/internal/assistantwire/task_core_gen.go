@@ -397,7 +397,11 @@ type TaskSummary struct {
 	// The collaboration-role pipeline projection while that Labs switch is on; absent while it is off.
 	RolePipeline *RolePipelineSummary `json:"role_pipeline,omitempty"`
 	// When the task was created. Absent when the stored row does not carry a creation time.
-	CreatedAt time.Time `json:"created_at,omitzero"`
+	CreatedAt       time.Time `json:"created_at,omitzero"`
+	DoneBy          string    `json:"done_by,omitempty"`
+	DoneReason      string    `json:"done_reason,omitempty"`
+	CancelledReason string    `json:"cancelled_reason,omitempty"`
+	ReopenedAt      time.Time `json:"reopened_at,omitzero"`
 	// When the task was completed; absent while it is open or its completion time is not stored.
 	DoneAt time.Time `json:"done_at,omitzero"`
 	// When the task was cancelled; absent unless it was cancelled.

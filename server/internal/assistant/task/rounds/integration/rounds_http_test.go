@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,9 +22,10 @@ import (
 // one task row and the feed rows the rounds are derived from; every other durable surface is empty.
 type roundsStore struct {
 	*platformtest.MemStore
-	mu    sync.Mutex
-	todos []db.TodoRow
-	feed  []db.FeedRow
+	historyReads atomic.Int32
+	mu           sync.Mutex
+	todos        []db.TodoRow
+	feed         []db.FeedRow
 }
 
 func newRoundsStore() *roundsStore { return &roundsStore{MemStore: &platformtest.MemStore{}} }
@@ -41,6 +43,7 @@ func (s *roundsStore) ListTodoDecisions(context.Context, string, bool) ([]db.Tod
 func (s *roundsStore) FeedByRef(_ context.Context, ref string, kinds []string, _ int) ([]db.FeedRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.historyReads.Add(1)
 	out := make([]db.FeedRow, 0, len(s.feed))
 	for _, f := range s.feed {
 		if f.Ref == ref && (len(kinds) == 0 || slices.Contains(kinds, f.Kind)) {
@@ -338,5 +341,23 @@ func TestTaskRoundsPaginationCursorEmptyAndErrors(t *testing.T) {
 	}
 	if string(empty["rounds"]) != "[]" {
 		t.Fatalf("empty rounds must be [], got %s", empty["rounds"])
+	}
+}
+
+func TestTaskListLifecycleWithoutHistory(t *testing.T) {
+	st := newRoundsStore()
+	at := time.Now().UTC().Truncate(time.Second)
+	reopened := at.Add(-time.Hour)
+	st.todos = []db.TodoRow{{ID: "sample", Title: "Review samples", CreatedAt: reopened.Add(-time.Hour), UpdatedAt: at,
+		DoneAt: &at, DoneBy: db.DoneByCancelled, DoneReason: "Duplicate request", ReopenedAt: &reopened}}
+	w := serve(newRoundsService(t, st), http.MethodGet, "/api/v1/tasks?include=owner_rows&limit=200", "")
+	var page assistantwire.TaskList
+	if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || w.Code != http.StatusOK || len(page.Tasks) != 1 {
+		t.Fatalf("task list: %d %s (%v)", w.Code, w.Body, err)
+	}
+	row := page.Tasks[0]
+	if row.DoneBy != db.DoneByReview || row.DoneReason != "Duplicate request" || row.CancelledReason != row.DoneReason ||
+		!row.ReopenedAt.Equal(reopened) || st.historyReads.Load() != 0 {
+		t.Fatalf("summary=%+v history reads=%d", row, st.historyReads.Load())
 	}
 }

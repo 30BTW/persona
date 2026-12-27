@@ -453,6 +453,10 @@ data class TaskSummary(
      * When the task was created. Absent when the stored row does not carry a creation time.
      */
     @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("done_by") val doneBy: String? = null,
+    @SerialName("done_reason") val doneReason: String? = null,
+    @SerialName("cancelled_reason") val cancelledReason: String? = null,
+    @SerialName("reopened_at") val reopenedAt: String? = null,
     /**
      * When the task was completed; absent while it is open or its completion time is not stored.
      */

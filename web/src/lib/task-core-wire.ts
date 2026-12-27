@@ -291,6 +291,10 @@ export interface TaskSummary {
   role_pipeline?: RolePipelineSummary;
   /** When the task was created. Absent when the stored row does not carry a creation time. */
   created_at?: string;
+  done_by?: string;
+  done_reason?: string;
+  cancelled_reason?: string;
+  reopened_at?: string;
   /** When the task was completed; absent while it is open or its completion time is not stored. */
   done_at?: string;
   /** When the task was cancelled; absent unless it was cancelled. */

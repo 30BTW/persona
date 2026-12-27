@@ -542,6 +542,10 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
     public var rolePipeline: RolePipelineSummary?
     /// When the task was created. Absent when the stored row does not carry a creation time.
     public var createdAt: String?
+    public var doneBy: String?
+    public var doneReason: String?
+    public var cancelledReason: String?
+    public var reopenedAt: String?
     /// When the task was completed; absent while it is open or its completion time is not stored.
     public var doneAt: String?
     /// When the task was cancelled; absent unless it was cancelled.
@@ -583,7 +587,7 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
     /// Server close blocker; absent when completion is allowed or the task is closed.
     public var closeGuard: TodoCloseGuard?
 
-    public init(id: TaskID = TaskID(""), manager: TaskManagerID = TaskManagerID(""), title: TaskTitle = TaskTitle(""), phase: CoreTaskPhase = .unknown(""), updatedAt: String = "", wait: CoreTaskWait? = nil, idle: CoreTaskIdle? = nil, working: CoreTaskWorking? = nil, needs: CoreTaskNeeds? = nil, freshness: String? = nil, freshnessReason: String? = nil, freshnessCheckedAt: String? = nil, storyProgress: TaskStoryProgress? = nil, rolePipeline: RolePipelineSummary? = nil, createdAt: String? = nil, doneAt: String? = nil, cancelledAt: String? = nil, dueAt: String? = nil, seenAt: String? = nil, partOf: TaskID? = nil, project: String? = nil, effectiveDirectionId: ConversationID? = nil, effectiveDirectionName: String? = nil, origin: ConversationID? = nil, supervisor: ConversationID? = nil, askPending: Bool? = nil, quiet: Bool? = nil, priority: CoreTaskPriority? = nil, failedStartSuperseded: Bool? = nil, closeGuard: TodoCloseGuard? = nil) {
+    public init(id: TaskID = TaskID(""), manager: TaskManagerID = TaskManagerID(""), title: TaskTitle = TaskTitle(""), phase: CoreTaskPhase = .unknown(""), updatedAt: String = "", wait: CoreTaskWait? = nil, idle: CoreTaskIdle? = nil, working: CoreTaskWorking? = nil, needs: CoreTaskNeeds? = nil, freshness: String? = nil, freshnessReason: String? = nil, freshnessCheckedAt: String? = nil, storyProgress: TaskStoryProgress? = nil, rolePipeline: RolePipelineSummary? = nil, createdAt: String? = nil, doneBy: String? = nil, doneReason: String? = nil, cancelledReason: String? = nil, reopenedAt: String? = nil, doneAt: String? = nil, cancelledAt: String? = nil, dueAt: String? = nil, seenAt: String? = nil, partOf: TaskID? = nil, project: String? = nil, effectiveDirectionId: ConversationID? = nil, effectiveDirectionName: String? = nil, origin: ConversationID? = nil, supervisor: ConversationID? = nil, askPending: Bool? = nil, quiet: Bool? = nil, priority: CoreTaskPriority? = nil, failedStartSuperseded: Bool? = nil, closeGuard: TodoCloseGuard? = nil) {
         self.id = id
         self.manager = manager
         self.title = title
@@ -599,6 +603,10 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
         self.storyProgress = storyProgress
         self.rolePipeline = rolePipeline
         self.createdAt = createdAt
+        self.doneBy = doneBy
+        self.doneReason = doneReason
+        self.cancelledReason = cancelledReason
+        self.reopenedAt = reopenedAt
         self.doneAt = doneAt
         self.cancelledAt = cancelledAt
         self.dueAt = dueAt
@@ -632,6 +640,10 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
         case storyProgress = "story_progress"
         case rolePipeline = "role_pipeline"
         case createdAt = "created_at"
+        case doneBy = "done_by"
+        case doneReason = "done_reason"
+        case cancelledReason = "cancelled_reason"
+        case reopenedAt = "reopened_at"
         case doneAt = "done_at"
         case cancelledAt = "cancelled_at"
         case dueAt = "due_at"
@@ -666,6 +678,10 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
         self.storyProgress = try c.decodeIfPresent(TaskStoryProgress.self, forKey: .storyProgress)
         self.rolePipeline = try c.decodeIfPresent(RolePipelineSummary.self, forKey: .rolePipeline)
         self.createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
+        self.doneBy = try c.decodeIfPresent(String.self, forKey: .doneBy)
+        self.doneReason = try c.decodeIfPresent(String.self, forKey: .doneReason)
+        self.cancelledReason = try c.decodeIfPresent(String.self, forKey: .cancelledReason)
+        self.reopenedAt = try c.decodeIfPresent(String.self, forKey: .reopenedAt)
         self.doneAt = try c.decodeIfPresent(String.self, forKey: .doneAt)
         self.cancelledAt = try c.decodeIfPresent(String.self, forKey: .cancelledAt)
         self.dueAt = try c.decodeIfPresent(String.self, forKey: .dueAt)

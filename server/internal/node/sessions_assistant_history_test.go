@@ -83,22 +83,21 @@ func TestAssistantHistoryListsClaudeAssistantTranscripts(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
+	since := time.Now().Add(-90 * 24 * time.Hour).Truncate(time.Second)
 	const id = "11111111-0000-4000-8000-000000000071"
-	writeHistoryTranscript(t, dir, id, "assistant work from 30 days ago", now.Add(-30*24*time.Hour))
+	writeHistoryTranscript(t, dir, id, "At the boundary", since)
+	writeHistoryTranscript(t, dir, id+"2", "Inside the window", since.Add(time.Hour))
+	writeHistoryTranscript(t, dir, id+"3", "Before the window", since.Add(-time.Second))
 
-	since := now.Add(-90 * 24 * time.Hour).UTC().Format(time.RFC3339Nano)
-	ans := historyCall(t, n, map[string]any{"assistant": true, "since": since, "limit": 200})
-	at := slices.IndexFunc(ans.Rows, func(r historywire.Row) bool { return r.Session.SessionID == id })
-	if at < 0 {
-		t.Fatalf("old Claude assistant transcript missing: %+v", ans.Rows)
+	ans := historyCall(t, n, map[string]any{"assistant": true, "since": since.Format(time.RFC3339Nano), "limit": 200})
+	if _, stale := n.metas[filepath.Join(dir, id+"3.jsonl")]; stale || len(ans.Rows) != 2 ||
+		ans.Rows[0].Session.SessionID != id+"2" || ans.Rows[1].Session.SessionID != id {
+		t.Fatalf("read stale metadata=%v, history=%+v", stale, ans.Rows)
 	}
-	found := ans.Rows[at]
-	if !found.Session.Assistant || found.Source != historywire.SourceClaude {
-		t.Errorf("row = assistant=%v source=%q", found.Session.Assistant, found.Source)
-	}
-	if found.Session.Cwd != identity.AssistantDir(n.home) {
-		t.Errorf("cwd = %q, want %q", found.Session.Cwd, identity.AssistantDir(n.home))
+	for _, r := range ans.Rows {
+		if !r.Session.Assistant || r.Source != historywire.SourceClaude || r.Session.Cwd != identity.AssistantDir(n.home) {
+			t.Errorf("unexpected assistant row: %+v", r)
+		}
 	}
 }
 
