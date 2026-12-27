@@ -3,6 +3,7 @@ package hubconn
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/imessage/internal/imessagewire"
@@ -56,9 +57,9 @@ type Detail struct {
 // them instead of emitting the malformed " 上的「信息」" suffix the unconditional append would produce.
 func (c *Conn) Status(context.Context) Status {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	st := c.status
-	st.Guide = c.guide
+	st.Guide = slices.Clone(c.guide)
+	c.mu.Unlock()
 	if name := c.name(); name != "" {
 		st.Account = name
 		st.Via = name + " 上的「信息」"
@@ -67,16 +68,18 @@ func (c *Conn) Status(context.Context) Status {
 }
 
 // Detail returns the status with what the app needs to fix it, mirroring Remote.Detail.
-func (c *Conn) Detail(ctx context.Context) Detail {
-	st := c.Status(ctx)
+func (c *Conn) Detail(context.Context) Detail {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	st := c.status
+	guide := slices.Clone(c.guide)
+	via := c.via
+	c.mu.Unlock()
 	return Detail{
 		Machine: c.name(),
 		Status:  st.State,
 		Error:   st.Error,
-		Guide:   c.guide,
-		Via:     c.via,
+		Guide:   guide,
+		Via:     via,
 		AI:      true,
 	}
 }
@@ -93,7 +96,13 @@ func (c *Conn) Run(ctx context.Context) {
 	timer := time.NewTimer(checkOK)
 	defer timer.Stop()
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		c.Check(ctx)
+		if ctx.Err() != nil {
+			return
+		}
 		wait := checkOK
 		if c.Status(ctx).State != StateOK {
 			wait = checkRetry
@@ -117,34 +126,57 @@ func (c *Conn) Run(ctx context.Context) {
 // Check asks the picked Mac whether its Messages can be read and keeps the answer for Status and Detail. It is the
 // port of Remote.Check over the reader's connector.list shape (the node entry carries the reader status under
 // "status", which the copied imessagewire.ReaderList decodes), plus the E2 error mappings the slice spec fixes.
+// A monotonic sequence fence prevents an older in-flight check from overwriting a newer status, and caller
+// context cancellation leaves the shared connector status untouched.
 func (c *Conn) Check(ctx context.Context) {
+	seq := c.checkSeq.Add(1)
 	if c.machine == "" {
 		c.mu.Lock()
-		c.guide, c.via = nil, ""
-		c.status = Status{State: StateNotConfigured, Error: noMacText}
+		if seq >= c.appliedCheckSeq {
+			c.appliedCheckSeq = seq
+			c.guide, c.via = nil, ""
+			c.status = Status{State: StateNotConfigured, Error: noMacText}
+		}
 		c.mu.Unlock()
 		return
 	}
-	// Warm the display-name cache best effort; Resolve never returns an error and falls back to the id.
+	// Warm the display-name cache best effort outside the status lock; Resolve never returns an error and falls
+	// back to the id.
+	var resolvedName string
 	if c.resolveName != nil {
-		_ = c.resolveName(ctx, c.machine)
+		resolvedName = c.resolveName(ctx, c.machine)
 	}
 
 	var list imessagewire.ReaderList
 	err := c.nodes(ctx, c.machine, imessagewire.MethodList, map[string]any{}, &list)
-	// Resolve the display name outside the status lock. In production this closure performs a host RPC only once;
-	// later explain/status calls then reuse it without blocking concurrent status reads.
-	name := c.name()
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	wasOK := c.status.State == StateOK
 	if err != nil {
+		// Caller cancellation or deadline expiry on a single request must never poison the shared status.
+		if ctx != nil && ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+			return
+		}
 		// Hand-to-Persona gates content reads; connector.list is a status read and is never gated. If a host still
 		// answers not_handed here, the last status stands rather than being replaced by an error.
 		if errors.Is(err, ErrNotHanded) {
 			return
 		}
+	}
+
+	// Resolve the display name once outside c.mu so status reads never block behind name lookups and a single
+	// failed check never invokes c.name() more than once.
+	name := resolvedName
+	if name == "" {
+		name = c.name()
+	}
+
+	var becameOK bool
+	c.mu.Lock()
+	if seq < c.appliedCheckSeq {
+		c.mu.Unlock()
+		return
+	}
+	c.appliedCheckSeq = seq
+	wasOK := c.status.State == StateOK
+	if err != nil {
 		c.guide, c.via = nil, ""
 		switch {
 		case errors.Is(err, ErrNotSwitchedOn):
@@ -152,37 +184,60 @@ func (c *Conn) Check(ctx context.Context) {
 			c.status.Error = noMacText
 		case errors.Is(err, ErrReaderNotRunning):
 			c.status.State = StateError
-			c.status.Error = c.name() + " 上读「信息」的程序还没运行"
+			c.status.Error = name + " 上读「信息」的程序还没运行"
 		default:
 			c.status.State = StateError
-			c.status.Error = c.explain(err)
+			c.status.Error = explainWithName(err, name)
 		}
+		c.mu.Unlock()
 		return
 	}
 
 	c.guide, c.via = nil, ""
+	found := false
 	for _, l := range list.Connectors {
 		if string(l.ID) == imessagewire.ID {
+			found = true
+			if !l.State.Valid() {
+				c.status = Status{
+					State:    StateError,
+					Error:    "读不了 " + name + " 上的「信息」：invalid reader state",
+					LastSync: c.status.LastSync,
+				}
+				break
+			}
 			c.status = Status{State: string(l.State), Error: string(l.Error), LastSync: c.status.LastSync}
 			if l.State == imessagewire.ReaderStateOK {
 				c.status.LastSync = c.now().UTC()
 			}
-			c.guide = l.Guide
+			c.guide = slices.Clone(l.Guide)
 			c.via = l.Via
-			if l.State == imessagewire.ReaderStateOK && !wasOK {
-				c.WakeWatch()
-			}
-			return
+			becameOK = l.State == imessagewire.ReaderStateOK && !wasOK
+			break
 		}
 	}
-	c.status = Status{State: StateNotConfigured, Error: name + " 不是 Mac，或者上面没有「信息」的数据"}
+	if !found {
+		c.status = Status{State: StateNotConfigured, Error: name + " 不是 Mac，或者上面没有「信息」的数据"}
+	}
+	c.mu.Unlock()
+
+	if becameOK {
+		if c.onBecomeOK != nil {
+			c.onBecomeOK()
+		} else {
+			c.WakeWatch()
+		}
+	}
 }
 
 // explain is a failed call in the built-in's exact Chinese words for the app. The four original mappings are
 // byte-ported from Remote.explain; the new E2 sentinels get their state/text in Check because two of them change
 // the state (not_configured / the reader-not-running error).
 func (c *Conn) explain(err error) string {
-	name := c.name()
+	return explainWithName(err, c.name())
+}
+
+func explainWithName(err error, name string) string {
 	switch {
 	case errors.Is(err, ErrOffline):
 		return name + " 不在线"

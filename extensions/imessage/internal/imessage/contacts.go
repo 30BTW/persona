@@ -18,7 +18,11 @@ type contacts struct {
 }
 
 func (r *Reader) addressBooks() []string {
-	dir := filepath.Join(r.Home, "Library", "Application Support", "AddressBook")
+	return addressBooksIn(r.Home)
+}
+
+func addressBooksIn(home string) []string {
+	dir := filepath.Join(home, "Library", "Application Support", "AddressBook")
 	books, _ := filepath.Glob(filepath.Join(dir, "Sources", "*", "AddressBook-v22.abcddb"))
 	return append([]string{filepath.Join(dir, "AddressBook-v22.abcddb")}, books...)
 }
@@ -34,17 +38,21 @@ type contactRow struct {
 const contactName = `r.ZFIRSTNAME AS first, r.ZLASTNAME AS last, r.ZNICKNAME AS nick, r.ZORGANIZATION AS org`
 
 func (r *Reader) loadContacts(ctx context.Context) (*contacts, error) {
+	return r.loadContactsFrom(ctx, r.Home, r.sqlite())
+}
+
+func (r *Reader) loadContactsFrom(ctx context.Context, home, sqliteBin string) (*contacts, error) {
 	c := &contacts{byNumber: map[string]string{}, bySeven: map[string]string{}, byEmail: map[string]string{}}
 	var lastErr error
 	read := 0
-	for _, book := range r.addressBooks() {
+	for _, book := range addressBooksIn(home) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		var phones, emails []contactRow
-		err := r.query(ctx, book, "SELECT "+contactName+", p.ZFULLNUMBER AS value FROM ZABCDPHONENUMBER p JOIN ZABCDRECORD r ON r.Z_PK = p.ZOWNER", &phones)
+		err := queryWithSQLite(ctx, sqliteBin, book, "SELECT "+contactName+", p.ZFULLNUMBER AS value FROM ZABCDPHONENUMBER p JOIN ZABCDRECORD r ON r.Z_PK = p.ZOWNER", &phones)
 		if err == nil {
-			err = r.query(ctx, book, "SELECT "+contactName+", e.ZADDRESS AS value FROM ZABCDEMAILADDRESS e JOIN ZABCDRECORD r ON r.Z_PK = e.ZOWNER", &emails)
+			err = queryWithSQLite(ctx, sqliteBin, book, "SELECT "+contactName+", e.ZADDRESS AS value FROM ZABCDEMAILADDRESS e JOIN ZABCDRECORD r ON r.Z_PK = e.ZOWNER", &emails)
 		}
 		if err != nil {
 			if isContextErr(ctx, err) {

@@ -305,7 +305,11 @@ WHERE j.message_id IN (`+ints(messages)+`) AND a.hide_attachment = 0 ORDER BY j.
 		case strings.HasPrefix(mime, "audio/"):
 			kind = "audio"
 		}
-		out[row.Message] = append(out[row.Message], Attachment{Kind: kind, Name: str(row.Name), Mime: mime, Size: row.Size})
+		size := row.Size
+		if size < 0 {
+			size = 0
+		}
+		out[row.Message] = append(out[row.Message], Attachment{Kind: kind, Name: str(row.Name), Mime: mime, Size: size})
 	}
 	return out, nil
 }

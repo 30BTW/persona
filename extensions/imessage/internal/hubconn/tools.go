@@ -22,6 +22,7 @@ import (
 
 	"github.com/nwverse/persona-extensions/extensions/imessage/internal/imessage"
 	"github.com/nwverse/persona-extensions/extensions/imessage/internal/imessagewire"
+	"github.com/nwverse/persona-extensions/extensions/imessage/internal/strictjson"
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
 )
@@ -103,25 +104,28 @@ type toolHits struct {
 	list  []imessage.Hit
 }
 
-// answerTool is the direct port of Remote.answer at S: parse the shared argument shape, clamp the limits, ask the
-// Mac reader with keep=contacts, and map a node failure through the same Chinese explanation Remote used. The
-// built-in checked its local Hand-to-Persona atomic here; the package has no switch because the host enforces it
-// through the nodes.call not_handed gate, which toolReadError turns into the built-in's off sentence.
+// answerTool is the direct port of Remote.answer at S: parse each tool's declared argument schema strictly
+// (rejecting non-object values, trailing tokens, duplicate/Unicode-folded keys, and undeclared or cross-tool
+// fields), clamp the limits, ask the Mac reader with keep=contacts, and map a node failure through the same
+// Chinese explanation Remote used. The built-in checked its local Hand-to-Persona atomic here; the package has
+// no switch because the host enforces it through the nodes.call not_handed gate, which toolReadError turns into
+// the built-in's off sentence.
 func (c *Conn) answerTool(ctx context.Context, name string, args json.RawMessage) (any, error) {
-	var a struct {
-		Chat   string `json:"chat"`
-		Before string `json:"before"`
-		Query  string `json:"query"`
-		Limit  int    `json:"limit"`
-		Days   int    `json:"days"`
-	}
-	if len(args) > 0 {
-		if err := json.Unmarshal(args, &a); err != nil {
-			return nil, fmt.Errorf("arguments: %w", err)
-		}
-	}
 	switch name {
 	case toolChats:
+		var a struct {
+			Before string `json:"before"`
+			Limit  int    `json:"limit"`
+		}
+		if err := strictjson.DecodeObject(args, &a, strictjson.Options{
+			AllowEmpty:      true,
+			AllowedTopLevel: []string{"before", "limit"},
+		}); err != nil {
+			return nil, fmt.Errorf("arguments: %w", err)
+		}
+		if c.resolveName != nil && c.machine != "" {
+			_ = c.resolveName(ctx, c.machine)
+		}
 		var page imessage.ChatsPage
 		if err := c.read(ctx, imessagewire.MethodChats, map[string]any{
 			"id": imessagewire.ID, "limit": clampLimit(a.Limit, 30, 100), "before": a.Before,
@@ -131,6 +135,17 @@ func (c *Conn) answerTool(ctx context.Context, name string, args json.RawMessage
 		}
 		return page, nil
 	case toolRead:
+		var a struct {
+			Chat   string `json:"chat"`
+			Before string `json:"before"`
+			Limit  int    `json:"limit"`
+		}
+		if err := strictjson.DecodeObject(args, &a, strictjson.Options{
+			AllowEmpty:      true,
+			AllowedTopLevel: []string{"chat", "before", "limit"},
+		}); err != nil {
+			return nil, fmt.Errorf("arguments: %w", err)
+		}
 		chat := strings.TrimSpace(a.Chat)
 		if !imessagewire.ValidChat(chat) {
 			return nil, errors.New("chat must be a conversation id from imessage_chats or imessage_search (imessage-<12 hex>)")
@@ -144,6 +159,17 @@ func (c *Conn) answerTool(ctx context.Context, name string, args json.RawMessage
 		}
 		return page, nil
 	case toolSearch:
+		var a struct {
+			Query string `json:"query"`
+			Limit int    `json:"limit"`
+			Days  int    `json:"days"`
+		}
+		if err := strictjson.DecodeObject(args, &a, strictjson.Options{
+			AllowEmpty:      true,
+			AllowedTopLevel: []string{"query", "limit", "days"},
+		}); err != nil {
+			return nil, fmt.Errorf("arguments: %w", err)
+		}
 		if strings.TrimSpace(a.Query) == "" {
 			return nil, errors.New("query is empty")
 		}
@@ -162,11 +188,10 @@ func (c *Conn) answerTool(ctx context.Context, name string, args json.RawMessage
 }
 
 // toolReadError maps a Mac read failure to the tool error the built-in returned: a not_handed gate is the
-// Hand-to-Persona-off sentence (and clears the Inbox memory as SetAI(false) did); every other failure is the
-// explained Chinese sentence Remote.answer wrapped with errors.New.
+// Hand-to-Persona-off sentence (c.read already atomically cleared Inbox memory for this generation); every other
+// failure is the explained Chinese sentence Remote.answer wrapped with errors.New.
 func (c *Conn) toolReadError(err error) error {
 	if errors.Is(err, ErrNotHanded) {
-		c.setHandedOff()
 		return errors.New(errNotHandedText)
 	}
 	return errors.New(c.explain(err))
@@ -272,8 +297,11 @@ func (c *Conn) handleToolsList() (any, error) {
 
 func (c *Conn) handleToolsCall(ctx context.Context, params json.RawMessage) (any, error) {
 	var p wire.ConnectorCallParams
-	if len(params) > 0 {
-		if err := json.Unmarshal(params, &p); err != nil {
+	if len(bytes.TrimSpace(params)) > 0 {
+		if err := strictjson.DecodeObject(params, &p, strictjson.Options{
+			AllowUnknown:    true,
+			AllowedTopLevel: []string{"contribution", "name", "args"},
+		}); err != nil {
 			return nil, &ext.Error{Code: "invalid_params", Message: "tools.call: " + err.Error()}
 		}
 	}

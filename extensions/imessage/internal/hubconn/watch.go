@@ -36,12 +36,20 @@ var (
 func (c *Conn) Watch(ctx context.Context) {
 	wait := watchPoll
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		if c.Status(ctx).State == StateOK {
 			if c.look(ctx, c.emitScope) {
 				wait = watchBackoff
 			} else {
 				wait = watchPoll
 			}
+		} else {
+			wait = watchPoll
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		// A reusable timer keeps the wait stoppable on every wake/exit path;
 		// time.After would leave a runtime timer pending for each iteration.
@@ -70,21 +78,36 @@ func (c *Conn) emitScope(scope string) {
 // because the host gate refused a content read with ErrNotHanded (the Watch loop backs off); every other failure
 // (offline, permission, …) returns false so the normal poll interval stays.
 func (c *Conn) look(ctx context.Context, changed func(scope string)) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
+	seq := c.lookSeq.Add(1)
 	generation := c.revocations.Load()
 	things, newest, err := c.rows(ctx)
 	if err != nil {
 		if errors.Is(err, ErrNotHanded) {
-			// The host gate closed Hand to Persona: clear the Inbox memory exactly as Remote.SetAI(false) did.
-			c.setHandedOff()
+			// c.read already cleared Inbox memory atomically for this generation on a real not_handed response;
+			// a stale call from an earlier generation must not clear memory populated after sharing resumed.
 			return true
 		}
 		return false
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
+	if things == nil {
+		things = []wire.ConnectorInboxThing{}
 	}
 	c.inboxMu.Lock()
 	if !c.handedSince(generation) {
 		c.inboxMu.Unlock()
 		return true
 	}
+	if seq < c.appliedLookSeq {
+		c.inboxMu.Unlock()
+		return false
+	}
+	c.appliedLookSeq = seq
 	moved := !newest.Equal(c.newest)
 	same := slices.EqualFunc(things, c.things, func(a, b wire.ConnectorInboxThing) bool {
 		return a.Thread == b.Thread && a.Last == b.Last && a.Read == b.Read && a.Done == b.Done
@@ -92,6 +115,9 @@ func (c *Conn) look(ctx context.Context, changed func(scope string)) bool {
 	c.newest = newest
 	c.things = things
 	c.inboxMu.Unlock()
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
 	if moved {
 		changed(wire.ConnectorScopeChats)
 	}

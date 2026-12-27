@@ -18,7 +18,6 @@ import (
 	"context"
 	"encoding/json"
 	"runtime"
-	"strings"
 	"sync"
 
 	"github.com/nwverse/persona-extensions/extensions/imessage/internal/imessage"
@@ -37,8 +36,7 @@ func nodeProgram(goos string, open func() (*imessage.Reader, error)) ext.Program
 			if goos != "darwin" {
 				return nil, ext.Unsupported("Messages requires macOS")
 			}
-			var cfg hubConfig
-			if init.Info().ID != about.ID || init.Config(&cfg) != nil || len(cfg.Machines) != 1 || strings.TrimSpace(cfg.Machines[0]) == "" {
+			if _, ok := decodeSelectedMachine(init.InitializeParams.Config); init.Info().ID != about.ID || !ok {
 				return nil, &ext.Error{Code: wire.ErrorCodePermissionDenied, Message: "Messages requires one selected Mac"}
 			}
 			if len(init.Secrets) != 0 || init.Granted.Secrets != nil || len(init.Granted.Network) != 0 || init.Granted.HubAPI || init.Hub.Token != "" {

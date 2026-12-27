@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/imessage/internal/imessagewire"
+	"github.com/nwverse/persona-extensions/extensions/imessage/internal/strictjson"
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
 )
@@ -75,8 +76,11 @@ func serve(ctx context.Context, r *Reader, method string, params json.RawMessage
 		Days   int    `json:"days"` // connector.changes: where the first page starts; connector.search: how far back
 		Keep   string `json:"keep"` // contacts (default) | all
 	}
-	if raw := bytes.TrimSpace(params); len(raw) > 0 && string(raw) != "null" {
-		if err := json.Unmarshal(raw, &p); err != nil {
+	if raw := bytes.TrimSpace(params); len(raw) > 0 {
+		if err := strictjson.DecodeObject(raw, &p, strictjson.Options{
+			AllowUnknown:    true,
+			AllowedTopLevel: []string{"id", "chat", "before", "limit", "cursor", "query", "days", "keep"},
+		}); err != nil {
 			return nil, &ext.Error{Message: "invalid parameters"}
 		}
 	}

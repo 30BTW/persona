@@ -39,11 +39,8 @@ func (c *Conn) ArchiveChanges(ctx context.Context, cursor string, _ int) ([]wire
 		"cursor": cursor, "limit": changesPage, "days": 30,
 	}, &page)
 	if err != nil {
-		if errors.Is(err, ErrNotHanded) {
-			// The host gate refused the read: preserve the saved cursor and surface the refusal. The host keeps
-			// the archive checkpoint and retries after sharing is enabled again.
-			c.setHandedOff()
-		}
+		// c.read already atomically cleared Inbox memory for this generation on a real not_handed response;
+		// a stale call from an earlier generation must not clear data written after sharing resumed.
 		return nil, cursor, false, err
 	}
 	if !imessage.Follows(page, cursor) {

@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/nwverse/persona-extensions/extensions/imessage/internal/imessage"
 	"github.com/nwverse/persona-extensions/extensions/imessage/internal/imessagewire"
@@ -47,16 +48,31 @@ const inboxWindow = 7 * 24 * time.Hour
 func (c *Conn) Collect(context.Context) []wire.ConnectorInboxThing {
 	c.inboxMu.Lock()
 	defer c.inboxMu.Unlock()
+	if len(c.things) == 0 {
+		return []wire.ConnectorInboxThing{}
+	}
 	return slices.Clone(c.things)
 }
 
 // setHandedOff clears the Inbox memory exactly as Remote.SetAI(false) cleared things and contexts when the host
 // gate refused a content read with not_handed. The newest-conversation stamp is kept, as SetAI(false) kept it.
+// Incrementing the revocation generation under inboxMu linearizes clears with concurrent cache writes.
 func (c *Conn) setHandedOff() {
-	c.revocations.Add(1)
 	c.inboxMu.Lock()
+	c.revocations.Add(1)
 	c.things = []wire.ConnectorInboxThing{}
 	c.contexts = map[string]string{}
+	c.inboxMu.Unlock()
+}
+
+// revokeGeneration atomically revokes generation and clears Inbox memory only if no newer revocation has already
+// superseded generation, preventing a stale in-flight read from clearing data written after sharing resumed.
+func (c *Conn) revokeGeneration(generation uint64) {
+	c.inboxMu.Lock()
+	if c.revocations.CompareAndSwap(generation, generation+1) {
+		c.things = []wire.ConnectorInboxThing{}
+		c.contexts = map[string]string{}
+	}
 	c.inboxMu.Unlock()
 }
 
@@ -71,7 +87,7 @@ func (c *Conn) rows(ctx context.Context) ([]wire.ConnectorInboxThing, time.Time,
 		return nil, time.Time{}, err
 	}
 	var newest time.Time
-	var things []wire.ConnectorInboxThing
+	things := []wire.ConnectorInboxThing{}
 	for _, chat := range page.Chats {
 		if !c.handedSince(generation) {
 			return nil, time.Time{}, ErrNotHanded
@@ -125,7 +141,9 @@ func (c *Conn) thing(ctx context.Context, chat imessage.Chat, generation uint64)
 		t.Extra = &wire.ConnectorThingExtra{RuleTier: wire.ConnectorTierAction}
 	}
 	if !chat.Group && len(chat.Members) == 1 {
-		t.OpenURL = "sms:" + chat.Members[0].Handle
+		if handle := safeSMSHandle(chat.Members[0].Handle); handle != "" {
+			t.OpenURL = "sms:" + handle
+		}
 	}
 	switch {
 	case chat.FromMe:
@@ -149,13 +167,18 @@ func (c *Conn) thing(ctx context.Context, chat imessage.Chat, generation uint64)
 
 // contextText is a conversation's last messages as text, read once for each newest message (the cache key is the
 // conversation id plus the newest message's UnixNano). A failed older read yields no context, as the built-in
-// context did; only the host's not_handed gate propagates so the Watch pass can clear memory and back off.
+// context did; only the host's not_handed gate and caller cancellation propagate so the Watch pass can clear memory
+// or abort without persisting partial rows.
 func (c *Conn) contextText(ctx context.Context, chat, last string, generation uint64) (string, error) {
 	if !c.handedSince(generation) {
 		return "", ErrNotHanded
 	}
 	key := chat + "\n" + last
 	c.inboxMu.Lock()
+	if !c.handedSince(generation) {
+		c.inboxMu.Unlock()
+		return "", ErrNotHanded
+	}
 	text, ok := c.contexts[key]
 	c.inboxMu.Unlock()
 	if ok {
@@ -166,6 +189,9 @@ func (c *Conn) contextText(ctx context.Context, chat, last string, generation ui
 		"chat": chat, "limit": contextLines,
 	}, &page); err != nil {
 		if errors.Is(err, ErrNotHanded) {
+			return "", err
+		}
+		if (ctx != nil && ctx.Err() != nil) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return "", err
 		}
 		return "", nil
@@ -185,6 +211,24 @@ func (c *Conn) contextText(ctx context.Context, chat, last string, generation ui
 	c.contexts[key] = text
 	c.inboxMu.Unlock()
 	return text, nil
+}
+
+// safeSMSHandle validates a Messages handle before placing it into an sms: OpenURL, rejecting empty values,
+// whitespace, control/BiDi characters, and URI delimiters that could inject query/body parameters.
+func safeSMSHandle(h string) string {
+	if h == "" {
+		return ""
+	}
+	for _, r := range h {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || isBidiFormat(r) {
+			return ""
+		}
+		switch r {
+		case '?', '#', '&', '/', '\\', '%', ';':
+			return ""
+		}
+	}
+	return h
 }
 
 // transcript is messages as the models read them: "Name (10-30 08:00): …" with full-width punctuation, codes masked.

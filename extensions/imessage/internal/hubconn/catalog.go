@@ -11,12 +11,15 @@ package hubconn
 // the same ToolCall JSON answers the assistant tools use.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/nwverse/persona-extensions/extensions/imessage/internal/imessagewire"
+	"github.com/nwverse/persona-extensions/extensions/imessage/internal/strictjson"
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
 )
@@ -74,16 +77,23 @@ func (c *Conn) CatalogCall(ctx context.Context, q wire.ConnectorCatalogCallParam
 	if !found || !readOnly {
 		return "", notReadOnlyError()
 	}
-	if len(q.Args) == 0 {
+	if len(bytes.TrimSpace(q.Args)) == 0 {
 		q.Args = json.RawMessage(`{}`)
 	}
-	var args map[string]json.RawMessage
-	if err := json.Unmarshal(q.Args, &args); err != nil || args == nil {
-		return "", errors.New("catalog.call args must be an object")
-	}
-
 	if q.Tool == catalogToolInboxThings.Name {
+		if err := strictjson.ValidateObject(q.Args, strictjson.Options{}); err != nil {
+			if errors.Is(err, strictjson.ErrNotObject) {
+				return "", errors.New("catalog.call args must be an object")
+			}
+			return "", fmt.Errorf("catalog.call args: %w", err)
+		}
 		return c.catalogInboxThings(ctx)
+	}
+	if err := strictjson.ValidateObject(q.Args, strictjson.Options{AllowUnknown: true}); err != nil {
+		if errors.Is(err, strictjson.ErrNotObject) {
+			return "", errors.New("catalog.call args must be an object")
+		}
+		return "", fmt.Errorf("catalog.call args: %w", err)
 	}
 	// The three read tools: the catalog uses the short name; the tool surface uses the full "<id>_<name>" one and
 	// returns the same CallJSON payload the built-in subscriptions received.
@@ -94,13 +104,16 @@ func (c *Conn) CatalogCall(ctx context.Context, q wire.ConnectorCatalogCallParam
 	return string(data), nil
 }
 
+type inboxThingsPayload struct {
+	Things []subscriptionRow `json:"things"`
+}
+
 // catalogInboxThings answers the inbox_things subscription with a fresh rows pass — the same computation the
 // Watch loop uses to keep Collect's memory — and marshals {"things": [...]}, exactly as Remote.CatalogCall did.
 func (c *Conn) catalogInboxThings(ctx context.Context) (string, error) {
 	things, _, err := c.rows(ctx)
 	if err != nil {
 		if errors.Is(err, ErrNotHanded) {
-			c.setHandedOff()
 			return "", errors.New(errNotHandedText)
 		}
 		return "", errors.New(c.explain(err))
@@ -108,7 +121,7 @@ func (c *Conn) catalogInboxThings(ctx context.Context) (string, error) {
 	if things == nil {
 		things = []wire.ConnectorInboxThing{}
 	}
-	out, err := json.Marshal(map[string]any{"things": subscriptionRows(things)})
+	out, err := json.Marshal(inboxThingsPayload{Things: subscriptionRows(things)})
 	if err != nil {
 		return "", err
 	}
@@ -142,8 +155,11 @@ func (c *Conn) handleCatalogList(ctx context.Context) (any, error) {
 
 func (c *Conn) handleCatalogCall(ctx context.Context, params json.RawMessage) (any, error) {
 	var p wire.ConnectorCatalogCallParams
-	if len(params) > 0 {
-		if err := json.Unmarshal(params, &p); err != nil {
+	if len(bytes.TrimSpace(params)) > 0 {
+		if err := strictjson.DecodeObject(params, &p, strictjson.Options{
+			AllowUnknown:    true,
+			AllowedTopLevel: []string{"contribution", "source", "tool", "args"},
+		}); err != nil {
 			return nil, &ext.Error{Code: "invalid_params", Message: "catalog.call: " + err.Error()}
 		}
 	}

@@ -1,6 +1,7 @@
 package hubconn
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/imessage/internal/imessagewire"
+	"github.com/nwverse/persona-extensions/extensions/imessage/internal/strictjson"
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
 )
@@ -40,11 +42,16 @@ type Conn struct {
 	// drive look directly; the Watch loop no-ops without it.
 	changed func(scope string) error
 
-	mu     sync.Mutex
-	status Status
-	guide  []string
-	via    string
-	poke   chan struct{}
+	// onBecomeOK, when set, runs outside c.mu whenever Check transitions the connector from non-ok to ok.
+	onBecomeOK func()
+
+	mu              sync.Mutex
+	status          Status
+	guide           []string
+	via             string
+	appliedCheckSeq uint64
+	checkSeq        atomic.Uint64
+	poke            chan struct{}
 	// watchNow coalesces reconnect and status-transition wakeups for the Watch loop.
 	watchNow chan struct{}
 
@@ -52,12 +59,15 @@ type Conn struct {
 	// capture it so a revocation crossing an in-flight call cannot repopulate the Inbox after the clear.
 	revocations atomic.Uint64
 
-	// inboxMu guards things, contexts and newest, the memory Collect returns and the Watch loop updates. It is
-	// the port of Remote's inboxMu; the status mutex mu is separate and is never held while inboxMu is taken.
-	inboxMu  sync.Mutex
-	things   []wire.ConnectorInboxThing
-	contexts map[string]string // conversation + newest message → its last messages as text
-	newest   time.Time         // the newest conversation Watch saw
+	// inboxMu guards things, contexts, newest and appliedLookSeq, the memory Collect returns and the Watch loop
+	// updates. It is the port of Remote's inboxMu; the status mutex mu is separate and is never held while
+	// inboxMu is taken.
+	inboxMu        sync.Mutex
+	things         []wire.ConnectorInboxThing
+	contexts       map[string]string // conversation + newest message → its last messages as text
+	newest         time.Time         // the newest conversation Watch saw
+	appliedLookSeq uint64
+	lookSeq        atomic.Uint64
 }
 
 // Config constructs a Conn.
@@ -71,6 +81,9 @@ type Config struct {
 	// Changed, when set, delivers connector.changed scopes from the Watch loop to the hub. Production wires it
 	// to ext.Hub.ConnectorChanged(imessagewire.ID, scope); tests record the scopes.
 	Changed func(scope string) error
+	// OnBecomeOK, when set, runs outside the status mutex whenever Check transitions from non-ok to ok.
+	// Production uses it to ensure the Watch loop starts even when recovery happens via background Run polls.
+	OnBecomeOK func()
 }
 
 // New builds a Conn with the injected dependencies and the built-in's initial "asking" status.
@@ -95,6 +108,7 @@ func New(cfg Config) *Conn {
 		zone:        zone,
 		resolveName: cfg.ResolveName,
 		changed:     cfg.Changed,
+		onBecomeOK:  cfg.OnBecomeOK,
 		poke:        make(chan struct{}, 1),
 		watchNow:    make(chan struct{}, 1),
 		// The built-in NewRemote seeded the context cache; the things slice starts empty non-nil so an
@@ -161,17 +175,32 @@ func (c *Conn) MachineOnline(id string) {
 // their text/JSON answers) and catalog.list/catalog.call (the subscription source catalog and inbox_things).
 func (c *Conn) Handle(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	// A connector program with one contribution routes only its own id, as ext.Methods.For("imessage") does; the
-	// conformance harness and the hub both call status with the contribution named.
-	if contribution := ext.Contribution(params); contribution != "" && contribution != imessagewire.ID {
-		return nil, ext.NoContribution(contribution)
+	// conformance harness and the hub both call status with the contribution named. Enforce strict single-object
+	// decoding on non-empty envelopes while allowing forward-compatible additive fields (A6 rolling upgrade).
+	var envelope struct {
+		Contribution string `json:"contribution"`
+	}
+	if len(bytes.TrimSpace(params)) > 0 {
+		if err := strictjson.DecodeObject(params, &envelope, strictjson.Options{
+			AllowUnknown:    true,
+			AllowedTopLevel: []string{"contribution"},
+		}); err != nil {
+			return nil, &ext.Error{Code: "invalid_params", Message: method + ": " + err.Error()}
+		}
+	}
+	if envelope.Contribution != "" && envelope.Contribution != imessagewire.ID {
+		return nil, ext.NoContribution(envelope.Contribution)
 	}
 	switch method {
 	case "status":
 		return c.Status(ctx), nil
 	case "machines.online":
 		var p wire.ConnectorMachineParams
-		if len(params) > 0 {
-			if err := json.Unmarshal(params, &p); err != nil {
+		if len(bytes.TrimSpace(params)) > 0 {
+			if err := strictjson.DecodeObject(params, &p, strictjson.Options{
+				AllowUnknown:    true,
+				AllowedTopLevel: []string{"contribution", "machine"},
+			}); err != nil {
 				return nil, &ext.Error{Code: "invalid_params", Message: "machines.online: " + err.Error()}
 			}
 		}
@@ -184,8 +213,11 @@ func (c *Conn) Handle(ctx context.Context, method string, params json.RawMessage
 		return wire.ConnectorCollectResult{Things: c.Collect(ctx)}, nil
 	case "archive.changes":
 		var p wire.ConnectorChangesParams
-		if len(params) > 0 {
-			if err := json.Unmarshal(params, &p); err != nil {
+		if len(bytes.TrimSpace(params)) > 0 {
+			if err := strictjson.DecodeObject(params, &p, strictjson.Options{
+				AllowUnknown:    true,
+				AllowedTopLevel: []string{"contribution", "cursor", "limit"},
+			}); err != nil {
 				return nil, &ext.Error{Code: "invalid_params", Message: "archive.changes: " + err.Error()}
 			}
 		}
@@ -211,7 +243,8 @@ func (c *Conn) Handle(ctx context.Context, method string, params json.RawMessage
 // status loop on the failures the built-in Remote.read nudged on (a permission, node-too-old or offline problem is
 // also visible in the connector status and the settings steps). ErrNotHanded is the host's Hand-to-Persona gate and
 // is deliberately not a status problem: status reads (connector.list) use nodes directly and are never gated. The
-// captured revocation generation also fails a call that was in flight when sharing was disabled.
+// captured revocation generation also fails a call that was in flight when sharing was disabled, without letting a
+// stale call from an earlier revoked generation clear data written after sharing resumed.
 func (c *Conn) read(ctx context.Context, method string, params map[string]any, out any) error {
 	generation := c.revocations.Load()
 	params["id"] = imessagewire.ID
@@ -221,7 +254,8 @@ func (c *Conn) read(ctx context.Context, method string, params map[string]any, o
 		c.Refresh()
 	}
 	if errors.Is(err, ErrNotHanded) {
-		c.setHandedOff()
+		c.revokeGeneration(generation)
+		return ErrNotHanded
 	}
 	if !c.handedSince(generation) {
 		return ErrNotHanded

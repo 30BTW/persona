@@ -9,24 +9,129 @@ package hubconn
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+
+	"github.com/nwverse/persona-extensions/extensions/imessage/internal/strictjson"
+	"github.com/nwverse/persona/sdk/go/ext"
 )
 
 // machineNameTTL is how long a resolved name is reused before asking the hub again.
-const machineNameTTL = 10 * time.Minute
+const (
+	machineNameTTL      = 10 * time.Minute
+	machinesMaxBodySize = 1 << 20 // 1 MiB
+	machinesDrainLimit  = 4096
+)
 
-// rejectRedirects is the CheckRedirect policy for the hub machines client: a 3xx answer is returned to the
-// caller untouched instead of being followed. Every machines request carries the hub Bearer token, and Go's
-// default redirect handling replays Authorization onto the redirect target when the host name matches even
-// across ports (two local httptest listeners are exactly that case), which would leak the token. The caller
-// treats the returned 3xx status as a non-2xx failure and closes the response body.
-func rejectRedirects(*http.Request, []*http.Request) error {
-	return http.ErrUseLastResponse
+// SanitizeDisplayName removes control characters, line breaks, and Unicode bidirectional override/isolate
+// format characters from an external display name, trimming surrounding whitespace.
+func SanitizeDisplayName(s string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == '\t' {
+			return ' '
+		}
+		if unicode.IsControl(r) || isBidiFormat(r) {
+			return -1
+		}
+		return r
+	}, s)
+	return strings.TrimSpace(cleaned)
+}
+
+func isBidiFormat(r rune) bool {
+	switch {
+	case r == 0x061C, r == 0x200E, r == 0x200F:
+		return true
+	case r >= 0x202A && r <= 0x202E:
+		return true
+	case r >= 0x2066 && r <= 0x2069:
+		return true
+	}
+	return false
+}
+
+func validateHubBaseURL(raw string) (string, error) {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return "", errors.New("hub base URL is empty")
+	}
+	for _, r := range trimmed {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return "", errors.New("hub base URL contains invalid characters")
+		}
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", errors.New("invalid hub base URL")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", errors.New("hub base URL must use http or https")
+	}
+	if u.Host == "" || u.Hostname() == "" || strings.HasSuffix(u.Host, ":") {
+		return "", errors.New("hub base URL must include a host")
+	}
+	if u.User != nil {
+		return "", errors.New("hub base URL must not contain credentials")
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("hub base URL must not contain query or fragment")
+	}
+	return trimmed, nil
+}
+
+func validateBearerToken(raw string) (string, error) {
+	tok := strings.TrimSpace(raw)
+	if tok == "" {
+		return "", errors.New("hub token is empty")
+	}
+	for _, r := range tok {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return "", errors.New("hub token contains invalid characters")
+		}
+	}
+	return tok, nil
+}
+
+func redactMachinesError(err error, token string) error {
+	if err == nil {
+		return nil
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		safeURL := redactURLString(urlErr.URL)
+		inner := urlErr.Err
+		msg := ""
+		if inner != nil {
+			msg = inner.Error()
+		}
+		if token != "" {
+			msg = strings.ReplaceAll(msg, token, "[redacted]")
+		}
+		return fmt.Errorf("%s %q: %s", urlErr.Op, safeURL, msg)
+	}
+	if token != "" && strings.Contains(err.Error(), token) {
+		return errors.New(strings.ReplaceAll(err.Error(), token, "[redacted]"))
+	}
+	return err
+}
+
+func redactURLString(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "[redacted-url]"
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
 }
 
 // HTTPDoer is the subset of *http.Client the namer needs (tests inject an httptest client or a fake).
@@ -38,6 +143,7 @@ type HTTPDoer interface {
 type MachineNamer struct {
 	baseURL string
 	token   string
+	cfgErr  error
 	doer    HTTPDoer
 	now     func() time.Time
 
@@ -53,12 +159,18 @@ type machineNameEntry struct {
 // NamerOption configures a MachineNamer.
 type NamerOption func(*MachineNamer)
 
-// WithNamerHTTPClient replaces the HTTP client (tests).
+// WithNamerHTTPClient replaces the HTTP client (tests). If an *http.Client is passed, it is shallow-cloned
+// with ext.NoRedirectCheck so redirects can never replay the hub Bearer token.
 func WithNamerHTTPClient(doer HTTPDoer) NamerOption {
 	return func(n *MachineNamer) {
-		if doer != nil {
-			n.doer = doer
+		if doer == nil {
+			return
 		}
+		if hc, ok := doer.(*http.Client); ok {
+			n.doer = ext.CloneNoRedirectClient(hc)
+			return
+		}
+		n.doer = doer
 	}
 }
 
@@ -74,15 +186,26 @@ func WithNamerClock(now func() time.Time) NamerOption {
 // NewMachineNamer builds the namer for the hub URL and scoped token delivered in initialize (or the environment,
 // which the caller resolves before). An empty URL or token makes every Resolve fall back to the id without a request.
 func NewMachineNamer(baseURL, token string, opts ...NamerOption) *MachineNamer {
+	cleanURL, urlErr := validateHubBaseURL(baseURL)
+	cleanTok, tokErr := validateBearerToken(token)
+	var cfgErr error
+	if urlErr != nil {
+		cfgErr = urlErr
+	} else if tokErr != nil {
+		cfgErr = tokErr
+	}
 	n := &MachineNamer{
-		baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
-		token:   strings.TrimSpace(token),
-		doer:    &http.Client{Timeout: 10 * time.Second, CheckRedirect: rejectRedirects},
+		baseURL: cleanURL,
+		token:   cleanTok,
+		cfgErr:  cfgErr,
+		doer:    ext.NewSafeHTTPClient(10 * time.Second),
 		now:     time.Now,
 		cache:   map[string]machineNameEntry{},
 	}
 	for _, opt := range opts {
-		opt(n)
+		if opt != nil {
+			opt(n)
+		}
 	}
 	return n
 }
@@ -110,11 +233,15 @@ func (n *MachineNamer) Resolve(ctx context.Context, id string) string {
 	if name := n.cachedFresh(id); name != "" {
 		return name
 	}
-	if n.baseURL == "" || n.token == "" {
+	if n.cfgErr != nil || n.baseURL == "" || n.token == "" {
 		return id
 	}
 	name, err := n.fetchName(ctx, id)
-	if err != nil || strings.TrimSpace(name) == "" {
+	if err != nil {
+		return id
+	}
+	name = SanitizeDisplayName(name)
+	if name == "" {
 		return id
 	}
 	n.mu.Lock()
@@ -146,29 +273,41 @@ type machinesResponse struct {
 // only the status code or transport URL: the Bearer token lives in the request header and is never formatted
 // into an error.
 func (n *MachineNamer) fetchName(ctx context.Context, id string) (string, error) {
+	if n.cfgErr != nil {
+		return "", n.cfgErr
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, n.baseURL+"/api/v1/machines", nil)
 	if err != nil {
-		return "", err
+		return "", redactMachinesError(err, n.token)
 	}
 	req.Header.Set("Authorization", "Bearer "+n.token)
 	req.Header.Set("Accept", "application/json")
 	resp, err := n.doer.Do(req)
 	if err != nil {
-		return "", err
+		return "", redactMachinesError(err, n.token)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, machinesDrainLimit))
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("hub machines API returned status %d", resp.StatusCode)
 	}
+	raw, err := ext.ReadBounded(resp.Body, machinesMaxBodySize)
+	if err != nil {
+		return "", err
+	}
 	var list machinesResponse
-	// Decode with a bounded body: the machines list is small, and a misbehaving hub must not grow memory.
-	dec := json.NewDecoder(http.MaxBytesReader(nil, resp.Body, 1<<20))
-	if err := dec.Decode(&list); err != nil {
+	if err := strictjson.DecodeObject(raw, &list, strictjson.Options{
+		MaxBytes:        machinesMaxBodySize,
+		AllowUnknown:    true,
+		AllowedTopLevel: []string{"machines"},
+	}); err != nil {
 		return "", err
 	}
 	for _, m := range list.Machines {
 		if m.ID == id {
-			return m.Name, nil
+			return SanitizeDisplayName(m.Name), nil
 		}
 	}
 	return "", nil
