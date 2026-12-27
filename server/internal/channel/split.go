@@ -146,9 +146,14 @@ func Split(s string, n int) []string {
 					fenceHasBody = true
 				}
 				wasCut = true
-				prefixRun = 0 // a run ending at the seam joins this fragment's leading run
+				trail := 0 // a run ending at the seam joins this fragment's leading run
 				for t := cut - 1; t >= 0 && runes[t] == '`'; t-- {
-					prefixRun++
+					trail++
+				}
+				if trail == cut {
+					prefixRun += trail
+				} else {
+					prefixRun = trail
 				}
 				runes = runes[cut:]
 				flush()
@@ -280,9 +285,9 @@ func safeCut(line []rune, max, room int, spans bool, danglingN, prefixRun int) (
 	for _, sp := range open { // the cut enters a span whose closing rune is beyond it
 		if sp.start < k && k < sp.start+sp.length {
 			if sp.start >= 1 && sp.length <= room {
-				k = sp.start // start the next piece with the whole span; else hard-cut at the fixed limit
+				k = sp.start // start the next piece with the whole span; else keep checking inner spans
+				break
 			}
-			break
 		}
 	}
 	k = graphemeSafe(line, k) // span openers are never extenders: a span moved to the next piece stays whole
@@ -351,7 +356,7 @@ type spanRange struct {
 // doomed span a previous cut entered (only a same-length run closes it); prefixRun joins the previous
 // piece's trailing run onto this fragment's lead run; a run crossing the cut stays undecided.
 func scanSpans(line []rune, lim, danglingN, prefixRun int) (closed, open []spanRange, pending int) {
-	btStart, btEnd, btN := -1, 0, 0 // the single active backtick span in this fragment
+	btStart, btClose, btN := -1, -1, 0 // the single active backtick span in this fragment
 	for i := 0; i < lim; {
 		switch r := line[i]; {
 		case r == '`':
@@ -365,11 +370,9 @@ func scanSpans(line []rune, lim, danglingN, prefixRun int) (closed, open []spanR
 			}
 			if j > lim { // the run crosses the cut: leave pending=0 so prefixRun carries it if hard-cut
 				if danglingN == 0 && btStart < 0 {
-					sp := spanRange{i, len(line) - i}
 					if e := closeBacktickRun(line, j, n); e >= 0 {
-						sp.length = e - i
+						open = insertSpanRange(open, spanRange{i, e - i})
 					}
-					open = insertSpanRange(open, sp)
 				}
 				i = lim
 				continue
@@ -381,9 +384,11 @@ func scanSpans(line []rune, lim, danglingN, prefixRun int) (closed, open []spanR
 				// a different-length run is literal content of that open doomed span
 			case btStart >= 0 && n == btN:
 				closed = append(closed, spanRange{btStart, j - btStart})
-				btStart, btEnd, btN = -1, 0, 0
+				btStart, btClose, btN = -1, -1, 0
 			case btStart < 0:
-				btStart, btEnd, btN = i, j, n
+				if e := closeBacktickRun(line, j, n); e >= 0 {
+					btStart, btClose, btN = i, e, n
+				}
 			}
 			i = j
 		case btStart >= 0 || danglingN > 0:
@@ -396,8 +401,7 @@ func scanSpans(line []rune, lim, danglingN, prefixRun int) (closed, open []spanR
 				open = append(open, spanRange{i, e - i})
 				i++
 			} else {
-				open = append(open, spanRange{i, len(line) - i})
-				i++
+				i++ // an unmatched '[' with no closing delimiter is literal text
 			}
 		case r == '<':
 			if e := indexRune(line, '>', i+1); e >= 0 && e+1 <= lim {
@@ -407,8 +411,7 @@ func scanSpans(line []rune, lim, danglingN, prefixRun int) (closed, open []spanR
 				open = append(open, spanRange{i, e + 1 - i})
 				i++
 			} else {
-				open = append(open, spanRange{i, len(line) - i})
-				i++
+				i++ // a bare '<' with no '>' is literal text
 			}
 		case r == '&':
 			if e := indexRune(line, ';', i+1); e >= 0 && e+1 <= lim {
@@ -424,12 +427,8 @@ func scanSpans(line []rune, lim, danglingN, prefixRun int) (closed, open []spanR
 			i++
 		}
 	}
-	if btStart >= 0 { // an opener with no mate inside the limit: measure the real mate anywhere in line
-		sp := spanRange{btStart, len(line) - btStart}
-		if e := closeBacktickRun(line, btEnd, btN); e >= 0 {
-			sp.length = e - btStart
-		}
-		open = insertSpanRange(open, sp)
+	if btStart >= 0 { // an opener with no mate inside the limit: use the real mate found earlier
+		open = insertSpanRange(open, spanRange{btStart, btClose - btStart})
 	}
 	return closed, open, danglingN + btN // exactly one of danglingN and btN is nonzero when pending
 }
@@ -465,17 +464,45 @@ func closeBacktickRun(line []rune, from, n int) int {
 }
 
 // linkEnd returns the exclusive end of a [...] or [...](...) link starting at i, or ok=false if it never closes.
+// It balances nested brackets in the label and balanced parentheses in the destination, skipping backslash escapes.
 func linkEnd(line []rune, i int) (end int, ok bool) {
-	j := indexRune(line, ']', i+1)
+	depth := 1
+	j := -1
+	for k := i + 1; k < len(line); k++ {
+		switch line[k] {
+		case '\\':
+			k++
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				j = k
+			}
+		}
+		if j >= 0 {
+			break
+		}
+	}
 	if j < 0 {
 		return -1, false
 	}
 	if j+1 < len(line) && line[j+1] == '(' {
-		e := indexRune(line, ')', j+2)
-		if e < 0 {
-			return -1, false
+		depth = 1
+		for k := j + 2; k < len(line); k++ {
+			switch line[k] {
+			case '\\':
+				k++
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 {
+					return k + 1, true
+				}
+			}
 		}
-		return e + 1, true
+		return -1, false
 	}
 	return j + 1, true
 }
