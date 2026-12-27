@@ -10,9 +10,20 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
+)
+
+const (
+	// maxViewMergeRequests keeps the accumulated list within the SDK's component limit.
+	maxViewMergeRequests = 250
+	// maxViewListPages bounds sequential page fetches per render even when remote pages are sparse or filtered.
+	maxViewListPages = 20
+	// maxUIDraftIDBytes leaves room for the longest UI action prefix ("ui-unapprove:") within maxRequestIDBytes.
+	maxUIDraftIDBytes = maxRequestIDBytes - len("ui-unapprove:")
 )
 
 type pageState struct {
@@ -26,9 +37,42 @@ type pageState struct {
 	Body    string `json:"b,omitempty"`
 }
 
+func validUIDraftID(draftID string) error {
+	if len(draftID) == 0 || len(draftID) > maxUIDraftIDBytes || strings.TrimSpace(draftID) != draftID {
+		return errors.New("invalid draft ID")
+	}
+	return validRequestID("ui-unapprove:" + draftID)
+}
+
 func readState(r *ext.UIRequest) (pageState, error) {
+	if r == nil {
+		return pageState{}, errors.New("missing UI request")
+	}
+	if len(r.State) > wire.StateMost {
+		return pageState{}, errors.New("invalid page state")
+	}
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || st.Page < 0 || st.IID < 0 || len(st.Project) > 255 || len(st.DraftID) > 128 || len([]rune(st.Body)) > 10000 {
+	if strings.TrimSpace(r.State) != "" {
+		if err := decodeStrictStruct([]byte(r.State), wire.StateMost, false, &st); err != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+	}
+	if st.Page < 0 || st.Page > maxViewListPages || st.IID < 0 || len([]rune(st.Body)) > 10000 || !utf8.ValidString(st.Body) {
+		return pageState{}, errors.New("invalid page state")
+	}
+	if st.Mode != "" && st.Mode != "list" && st.Mode != "detail" && st.Mode != "comment" && st.Mode != "review-comment" {
+		return pageState{}, errors.New("invalid page state")
+	}
+	if st.Scope != "" && st.Scope != "assigned_to_me" && st.Scope != "reviews_for_me" {
+		return pageState{}, errors.New("invalid page state")
+	}
+	if st.Project != "" && validProjectID(st.Project) != nil {
+		return pageState{}, errors.New("invalid page state")
+	}
+	if validSearch(st.Query) != nil {
+		return pageState{}, errors.New("invalid page state")
+	}
+	if st.DraftID != "" && validUIDraftID(st.DraftID) != nil {
 		return pageState{}, errors.New("invalid page state")
 	}
 	return st, nil
@@ -49,14 +93,24 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	}
 	switch r.Action {
 	case "search":
-		st.Query, st.Page, st.Mode, st.DraftID, st.Body = clipText(r.Values["q"], 200), 0, "list", "", ""
+		q := clipText(r.Values["q"], 200)
+		if err := validSearch(q); err != nil {
+			return nil, err
+		}
+		st.Query, st.Page, st.Mode, st.Project, st.IID, st.DraftID, st.Body = q, 0, "list", "", 0, "", ""
 	case "scope":
 		if r.Values["view"] != "assigned_to_me" && r.Values["view"] != "reviews_for_me" {
 			return nil, errors.New("invalid review scope")
 		}
-		st.Scope, st.Page, st.Mode, st.DraftID, st.Body = r.Values["view"], 0, "list", "", ""
+		st.Scope, st.Page, st.Mode, st.Project, st.IID, st.DraftID, st.Body = r.Values["view"], 0, "list", "", 0, "", ""
 	case "more":
-		st.Page++
+		if st.Page < 1 {
+			st.Page = 1
+		}
+		if st.Page < maxViewListPages {
+			st.Page++
+		}
+		st.Mode, st.Project, st.IID, st.DraftID, st.Body = "list", "", 0, "", ""
 	case "detail":
 		project, err := url.QueryUnescape(r.Values["project"])
 		if err != nil || validProjectID(project) != nil {
@@ -83,25 +137,25 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	case "edit-comment":
 		st.Mode = "comment"
 	case "approve", "unapprove":
-		if st.IID <= 0 || validProjectID(st.Project) != nil || strings.TrimSpace(st.DraftID) == "" {
+		if st.IID <= 0 || validProjectID(st.Project) != nil || validUIDraftID(st.DraftID) != nil {
 			return nil, errors.New("project, merge request IID and draft are required")
 		}
 		raw, _ := json.Marshal(reviewArgs{Project: st.Project, IID: st.IID})
-		out, err := a.doAction(ctx, "ui-"+r.Action+":"+st.DraftID, "gitlab_"+r.Action, raw)
+		text, err := a.executeAction(ctx, "ui-"+r.Action+":"+st.DraftID, "gitlab_"+r.Action, raw)
 		if err != nil {
 			return nil, err
 		}
-		return &wire.ActionResult{Toast: out["text"].(string), Pop: true}, nil
+		return &wire.ActionResult{Toast: text, Pop: true}, nil
 	case "confirm-comment":
-		if st.IID <= 0 || validProjectID(st.Project) != nil || strings.TrimSpace(st.DraftID) == "" {
+		if st.IID <= 0 || validProjectID(st.Project) != nil || validUIDraftID(st.DraftID) != nil {
 			return nil, errors.New("project, merge request IID and draft are required")
 		}
 		raw, _ := json.Marshal(commentArgs{Project: st.Project, IID: st.IID, Body: st.Body})
-		out, err := a.doAction(ctx, "ui-comment:"+st.DraftID, "gitlab_comment", raw)
+		text, err := a.executeAction(ctx, "ui-comment:"+st.DraftID, "gitlab_comment", raw)
 		if err != nil {
 			return nil, err
 		}
-		return &wire.ActionResult{Toast: out["text"].(string), Pop: true}, nil
+		return &wire.ActionResult{Toast: text, Pop: true}, nil
 	default:
 		return nil, fmt.Errorf("unknown page action %q", r.Action)
 	}
@@ -110,6 +164,9 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 }
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
+	if r == nil {
+		return nil, errors.New("missing UI request")
+	}
 	t := textsFor(r.Locale)
 	c, _, _ := a.deps()
 	if c.base == "" || c.token == "" {
@@ -121,11 +178,17 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			return nil, errors.New("project and merge request IID are required")
 		}
 		if st.Mode == "comment" {
+			if len(ext.EncodeState(st)) > wire.StateMost {
+				return nil, errors.New("comment draft exceeds page state limit")
+			}
 			return commentView(r, st), nil
 		}
 		if st.Mode == "review-comment" {
 			if err := validComment(st.Body); err != nil {
 				return nil, err
+			}
+			if len(ext.EncodeState(st)) > wire.StateMost {
+				return nil, errors.New("comment draft exceeds page state limit")
 			}
 			return reviewCommentView(r, st), nil
 		}
@@ -143,12 +206,16 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if st.Scope != "assigned_to_me" && st.Scope != "reviews_for_me" {
 		return nil, errors.New("invalid review scope")
 	}
-	if len([]rune(st.Query)) > 200 || strings.ContainsRune(st.Query, 0) {
-		return nil, errors.New("invalid merge request search")
+	if err := validSearch(st.Query); err != nil {
+		return nil, err
 	}
 	if st.Page < 1 {
 		st.Page = 1
 	}
+	if st.Page > maxViewListPages {
+		return nil, errors.New("invalid page state")
+	}
+	st.Mode, st.Project, st.IID, st.DraftID, st.Body = "list", "", 0, "", ""
 	items, more, err := a.collectMergeRequests(ctx, st.Scope, st.Query, st.Page)
 	a.record(err)
 	if err != nil {
@@ -169,7 +236,9 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			continue
 		}
 		seenKeys[key] = true
-		section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: key, Title: fmt.Sprintf("!%d %s", item.IID, clipText(item.Title, 1800)), Subtitle: clipText(item.Author.Name+" · "+item.References.Full+" · "+item.SourceBranch, 1800), Action: &wire.Action{ID: "detail", Values: map[string]string{"iid": itoa(item.IID), "project": url.QueryEscape(itoa(item.ProjectID))}}})
+		rowTitle := clipText(sanitizeSingleLine(item.Title), 1800)
+		rowSubtitle := clipText(sanitizeSingleLine(item.Author.Name+" · "+item.References.Full+" · "+item.SourceBranch), 1800)
+		section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: key, Title: fmt.Sprintf("!%d %s", item.IID, rowTitle), Subtitle: rowSubtitle, Action: &wire.Action{ID: "detail", Values: map[string]string{"iid": itoa(item.IID), "project": url.QueryEscape(itoa(item.ProjectID))}}})
 	}
 	section.Title = fmt.Sprintf(t.results, len(section.Items))
 	if len(section.Items) == 0 {
@@ -189,21 +258,23 @@ func mrRowKey(item mergeRequest) string {
 	return fmt.Sprintf("mr-%d-%d", item.ProjectID, item.IID)
 }
 
-// maxViewMergeRequests keeps the accumulated list within the SDK's component limit.
-const maxViewMergeRequests = 250
-
 // collectMergeRequests reads pages 1 through page so that Load more extends the list instead of replacing it,
 // and reports whether GitLab has more merge requests that the cap still leaves room to show.
 func (a *app) collectMergeRequests(ctx context.Context, scope, query string, page int) ([]mergeRequest, bool, error) {
 	c, _, _ := a.deps()
+	if page > maxViewListPages {
+		page = maxViewListPages
+	}
 	var out []mergeRequest
 	seen := map[string]bool{}
 	more := false
+	pagesRead := 0
 	for p := 1; p <= page && len(out) < maxViewMergeRequests; p++ {
 		batch, err := c.mergeRequests(ctx, scope, query, p)
 		if err != nil {
 			return nil, false, err
 		}
+		pagesRead = p
 		for _, item := range batch.Items {
 			if item.ProjectID <= 0 || item.IID <= 0 {
 				continue
@@ -218,28 +289,29 @@ func (a *app) collectMergeRequests(ctx context.Context, scope, query string, pag
 				break
 			}
 		}
-		nextPage, nerr := strconv.Atoi(strings.TrimSpace(batch.Next))
-		more = len(batch.Items) > 0 && nerr == nil && nextPage > p
+		_, _, ok := parseNextPage(batch.Next, p)
+		more = len(batch.Items) > 0 && ok
 		if !more {
 			break
 		}
 	}
-	return out, more && len(out) < maxViewMergeRequests, nil
+	return out, more && len(out) < maxViewMergeRequests && pagesRead < maxViewListPages, nil
 }
 
 func detailView(r *ext.UIRequest, st pageState, item mergeRequest, notes []note, next ...string) *wire.View {
 	t := textsFor(r.Locale)
-	title := strings.TrimSpace(item.Title)
+	title := sanitizeSingleLine(item.Title)
 	if title == "" {
 		title = fmt.Sprintf("MR !%d", item.IID)
 	}
 	shortTitle := clipText(title, 1800)
+	metaLine := sanitizeSingleLine(item.Author.Name + " · " + item.SourceBranch + " → " + item.TargetBranch)
 	items := []wire.Component{
 		{Type: wire.ComponentText, Text: shortTitle},
-		{Type: wire.ComponentText, Text: t.author + ": " + clipText(item.Author.Name+" · "+item.SourceBranch+" → "+item.TargetBranch, 1800)},
+		{Type: wire.ComponentText, Text: t.author + ": " + clipText(metaLine, 1800)},
 	}
-	if safeHTTPSLink(item.WebURL) {
-		items = append(items, wire.Component{Type: wire.ComponentLink, Title: t.openMR, URL: item.WebURL})
+	if link := safeHTTPSLink(item.WebURL); link != "" {
+		items = append(items, wire.Component{Type: wire.ComponentLink, Title: t.openMR, URL: link})
 	}
 	items = append(items,
 		wire.Component{Type: wire.ComponentButton, Title: t.approve, Action: &wire.Action{ID: "approve", Confirm: t.approve + "\n" + shortTitle}},
@@ -254,8 +326,8 @@ func detailView(r *ext.UIRequest, st pageState, item mergeRequest, notes []note,
 	if len(item.Reviewers) > 0 {
 		section := wire.Section{Title: t.reviewers}
 		for _, reviewer := range limitUsers(item.Reviewers, 100) {
-			name := strings.TrimSpace(reviewer.Name)
-			uname := strings.TrimSpace(reviewer.Username)
+			name := sanitizeSingleLine(reviewer.Name)
+			uname := sanitizeSingleLine(reviewer.Username)
 			if name == "" {
 				name = uname
 			}
@@ -272,7 +344,7 @@ func detailView(r *ext.UIRequest, st pageState, item mergeRequest, notes []note,
 			v.Sections = append(v.Sections, section)
 		}
 	}
-	hasNext := len(next) > 0 && strings.TrimSpace(next[0]) != ""
+	hasNext := len(next) > 0 && sanitizeSingleLine(next[0]) != ""
 	budget := maxViewMergeRequests - viewItemCount(v)
 	if hasNext && budget > 0 {
 		budget--
@@ -297,7 +369,7 @@ func detailView(r *ext.UIRequest, st pageState, item mergeRequest, notes []note,
 	}
 	if hasNext {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentText,
-			Text: "Discussion is incomplete; next notes page: " + clipText(strings.TrimSpace(next[0]), 100), Style: wire.TextStyleSecondary})
+			Text: "Discussion is incomplete; next notes page: " + clipText(sanitizeSingleLine(next[0]), 100), Style: wire.TextStyleSecondary})
 	}
 	if len(section.Items) > 0 {
 		v.Sections = append(v.Sections, section)
@@ -319,22 +391,81 @@ func capComponents(items []wire.Component, n int) []wire.Component {
 }
 
 func authorLabel(user user) string {
-	name := strings.TrimSpace(user.Name)
+	name := sanitizeSingleLine(user.Name)
+	uname := sanitizeSingleLine(user.Username)
 	if name == "" {
-		name = user.Username
+		name = uname
 	}
 	if name == "" {
 		name = "GitLab user"
 	}
-	if user.Username != "" {
-		name += " (@" + user.Username + ")"
+	if uname != "" {
+		name += " (@" + uname + ")"
 	}
 	return name
 }
 
-func safeHTTPSLink(raw string) bool {
+func safeHTTPSLink(raw string) string {
+	if raw == "" || !utf8.ValidString(raw) || utf8.RuneCountInString(raw) > wire.StringMost {
+		return ""
+	}
+	for _, r := range raw {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || isBiDiControl(r) {
+			return ""
+		}
+	}
 	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && len([]rune(raw)) <= wire.StringMost
+	if err != nil || u.Opaque != "" || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" || u.User != nil {
+		return ""
+	}
+	if strings.HasSuffix(u.Host, ":") {
+		return ""
+	}
+	if port := u.Port(); port != "" {
+		n, perr := strconv.Atoi(port)
+		if perr != nil || n < 1 || n > 65535 {
+			return ""
+		}
+	}
+	u.Scheme = "https"
+	out := u.String()
+	if !strings.HasPrefix(out, "https://") || wire.CheckHTTPS(out, "link") != nil || utf8.RuneCountInString(out) > wire.StringMost {
+		return ""
+	}
+	return out
+}
+
+func safeToolLink(raw string) string {
+	if link := safeHTTPSLink(raw); link != "" {
+		return link
+	}
+	if raw == "" || !utf8.ValidString(raw) || utf8.RuneCountInString(raw) > wire.StringMost {
+		return ""
+	}
+	for _, r := range raw {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || isBiDiControl(r) {
+			return ""
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Opaque != "" || !strings.EqualFold(u.Scheme, "http") || !isLocalInstanceHost(u.Hostname()) || u.User != nil {
+		return ""
+	}
+	if strings.HasSuffix(u.Host, ":") {
+		return ""
+	}
+	if port := u.Port(); port != "" {
+		n, perr := strconv.Atoi(port)
+		if perr != nil || n < 1 || n > 65535 {
+			return ""
+		}
+	}
+	u.Scheme = "http"
+	out := u.String()
+	if utf8.RuneCountInString(out) > wire.StringMost {
+		return ""
+	}
+	return out
 }
 
 func limitUsers(users []user, limit int) []user {
@@ -374,7 +505,8 @@ func reviewCommentView(r *ext.UIRequest, st pageState) *wire.View {
 func textComponents(text string) []wire.Component {
 	var out []wire.Component
 	for _, line := range strings.Split(text, "\n") {
-		r := []rune(line)
+		cleaned := stripUnsafeDisplayRunes(line)
+		r := []rune(cleaned)
 		for len(r) > 0 {
 			n := min(len(r), 1800)
 			out = append(out, wire.Component{Type: wire.ComponentText, Text: string(r[:n])})
@@ -385,6 +517,18 @@ func textComponents(text string) []wire.Component {
 		out = append(out, wire.Component{Type: wire.ComponentText, Text: " ", Style: wire.TextStyleSecondary})
 	}
 	return out
+}
+
+func stripUnsafeDisplayRunes(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r == 0 || isBiDiControl(r) || (unicode.IsControl(r) && r != '\t') {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func randomID() string {

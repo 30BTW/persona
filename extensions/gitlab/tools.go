@@ -6,8 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"reflect"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	maxArgsBytes = 128 << 10
+	maxJSONDepth = 32
 )
 
 type tool struct {
@@ -40,17 +49,196 @@ var actionTools = []tool{
 		}}},
 }
 
-func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
+func validateJSONObject(raw []byte, maxBytes int, allowEmpty, foldTop, foldNested bool) ([]string, error) {
+	if len(raw) > maxBytes {
+		return nil, errors.New("payload exceeds limit")
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
+	if !utf8.Valid(raw) {
+		return nil, errors.New("invalid UTF-8")
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || (allowEmpty && bytes.Equal(trimmed, []byte("null"))) {
+		return nil, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil, errors.New("expected JSON object")
+	}
+	keys, err := scanJSONObject(dec, 1, foldTop, foldNested)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("trailing JSON value")
+	}
+	return keys, nil
+}
+
+func foldKey(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		minR := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < minR {
+				minR = f
+			}
+		}
+		b.WriteRune(minR)
+	}
+	return b.String()
+}
+
+func scanJSONObject(dec *json.Decoder, depth int, foldCurrent, foldNested bool) ([]string, error) {
+	if depth > maxJSONDepth {
+		return nil, errors.New("JSON nesting depth exceeded")
+	}
+	seenExact := make(map[string]bool)
+	var seenFold map[string]bool
+	if foldCurrent {
+		seenFold = make(map[string]bool)
+	}
+	var keys []string
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := tok.(string)
+		if !ok {
+			return nil, errors.New("expected JSON field name")
+		}
+		if seenExact[key] {
+			return nil, fmt.Errorf("duplicate field %q", key)
+		}
+		seenExact[key] = true
+		if foldCurrent {
+			folded := foldKey(key)
+			if seenFold[folded] {
+				return nil, fmt.Errorf("case-colliding field %q", key)
+			}
+			seenFold[folded] = true
+		}
+		if depth == 1 {
+			keys = append(keys, key)
+		}
+		if err := scanJSONValue(dec, depth+1, foldNested); err != nil {
+			return nil, err
+		}
+	}
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '}' {
+		return nil, errors.New("expected end of JSON object")
+	}
+	return keys, nil
+}
+
+func scanJSONValue(dec *json.Decoder, depth int, foldNested bool) error {
+	if depth > maxJSONDepth {
+		return errors.New("JSON nesting depth exceeded")
+	}
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		_, err := scanJSONObject(dec, depth, foldNested, foldNested)
+		return err
+	case '[':
+		for dec.More() {
+			if err := scanJSONValue(dec, depth+1, foldNested); err != nil {
+				return err
+			}
+		}
+		end, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if d, ok := end.(json.Delim); !ok || d != ']' {
+			return errors.New("expected end of JSON array")
+		}
+		return nil
+	default:
+		return errors.New("unexpected JSON delimiter")
+	}
+}
+
+func allowedStructFields(out any) map[string]bool {
+	t := reflect.TypeOf(out)
+	if t == nil || t.Kind() != reflect.Pointer || t.Elem().Kind() != reflect.Struct {
+		return nil
+	}
+	st := t.Elem()
+	allowed := make(map[string]bool, st.NumField())
+	for i := range st.NumField() {
+		f := st.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		tag := f.Tag.Get("json")
+		if tag == "-" {
+			continue
+		}
+		name, _, _ := strings.Cut(tag, ",")
+		if name == "" {
+			name = f.Name
+		}
+		allowed[name] = true
+	}
+	return allowed
+}
+
+func decodeStrictStruct(raw []byte, maxBytes int, allowEmpty bool, out any) error {
+	keys, err := validateJSONObject(raw, maxBytes, allowEmpty, true, true)
+	if err != nil {
+		return fmt.Errorf("invalid arguments: %w", err)
+	}
+	if allowed := allowedStructFields(out); allowed != nil {
+		for _, k := range keys {
+			if !allowed[k] {
+				return fmt.Errorf("invalid arguments: unknown field %q", k)
+			}
+		}
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || (allowEmpty && bytes.Equal(trimmed, []byte("null"))) {
+		trimmed = []byte(`{}`)
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
 		return fmt.Errorf("invalid arguments: %w", err)
 	}
-	if dec.More() {
+	if _, err := dec.Token(); err != io.EOF {
 		return errors.New("invalid arguments: trailing JSON value")
+	}
+	return nil
+}
+
+func decode(raw json.RawMessage, out any) error {
+	return decodeStrictStruct(raw, maxArgsBytes, true, out)
+}
+
+func validSearch(search string) error {
+	if !utf8.ValidString(search) || len([]rune(search)) > 200 {
+		return errors.New("invalid merge request search")
+	}
+	for _, r := range search {
+		if r == 0 || unicode.IsControl(r) || isBiDiControl(r) || isLineSeparator(r) {
+			return errors.New("invalid merge request search")
+		}
 	}
 	return nil
 }
@@ -68,7 +256,7 @@ func (in scopeArgs) validate() error {
 	if in.Scope != "assigned_to_me" && in.Scope != "reviews_for_me" {
 		return errors.New("scope must be assigned_to_me or reviews_for_me")
 	}
-	if in.Page < 0 || len([]rune(in.Search)) > 200 || strings.ContainsRune(in.Search, 0) {
+	if in.Page < 0 || validSearch(in.Search) != nil {
 		return errors.New("invalid page or search")
 	}
 	return nil
@@ -147,7 +335,7 @@ func (a *app) readDetail(ctx context.Context, project string, iid int64) (mergeR
 	if err != nil {
 		return mergeRequest{}, nil, "", err
 	}
-	if item.ProjectID == 0 {
+	if item.ProjectID <= 0 {
 		return mergeRequest{}, nil, "", errors.New("GitLab returned a merge request without a project ID")
 	}
 	return item, notes, next, nil
@@ -167,8 +355,8 @@ func formatMR(item mergeRequest, detail bool) string {
 		if item.Description != "" {
 			b.WriteString("\nDescription:\n" + clipText(item.Description, 30000) + "\n")
 		}
-		if item.WebURL != "" {
-			b.WriteString("\n" + item.WebURL + "\n")
+		if link := safeToolLink(item.WebURL); link != "" {
+			b.WriteString("\n" + link + "\n")
 		}
 	}
 	return b.String()

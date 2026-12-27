@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 )
@@ -30,8 +34,16 @@ type hubNotifier interface{ Invalidate(string) error }
 func newApp() *app { return &app{client: newClient("", ""), receipts: newWriteStore("")} }
 
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if in == nil {
+		return nil, errors.New("missing initialize parameters")
+	}
 	var cfg struct {
 		InstanceURL string `json:"instance_url"`
+	}
+	if len(in.InitializeParams.Config) > 0 {
+		if _, err := validateJSONObject(in.InitializeParams.Config, maxArgsBytes, true, true, true); err != nil {
+			return nil, errors.New("invalid GitLab configuration")
+		}
 	}
 	if err := in.Config(&cfg); err != nil {
 		return nil, err
@@ -39,8 +51,25 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	if cfg.InstanceURL == "" {
 		cfg.InstanceURL = "https://gitlab.com"
 	}
-	if strings.TrimSpace(in.Secrets["access_token"]) == "" {
+	token := strings.TrimSpace(in.Secrets["access_token"])
+	if token == "" {
+		store, err := openWriteStore(in.Info().DataDir)
+		if err != nil {
+			return nil, err
+		}
+		a.mu.Lock()
+		old := a.client
+		a.client = newClient("", "")
+		a.hub = hub
+		a.receipts = store
+		a.lastOK = time.Time{}
+		a.lastErr = nil
+		a.mu.Unlock()
+		old.close()
 		return nil, nil
+	}
+	if err := validAccessToken(token); err != nil {
+		return nil, err
 	}
 	base, err := instanceURL(cfg.InstanceURL)
 	if err != nil {
@@ -50,21 +79,74 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	if err != nil {
 		return nil, err
 	}
+	nextClient := newClient(base, token)
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.client, a.hub, a.receipts = newClient(base, in.Secrets["access_token"]), hub, store
+	old := a.client
+	a.client, a.hub, a.receipts = nextClient, hub, store
+	a.lastErr = nil
+	a.mu.Unlock()
+	old.close()
 	return nil, nil
 }
 
+func isLocalInstanceHost(host string) bool {
+	return host == "127.0.0.1" || host == "::1" || strings.EqualFold(host, "localhost")
+}
+
+func hasUnsafeURLPath(decodedPath, escapedPath string) bool {
+	if strings.Contains(escapedPath, "%") || strings.Contains(decodedPath, "//") || strings.Contains(decodedPath, "\\") {
+		return true
+	}
+	for _, seg := range strings.Split(decodedPath, "/") {
+		if seg == "." || seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 func instanceURL(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > 2048 || !utf8.ValidString(trimmed) {
 		return "", errors.New("GitLab instance URL must be a clean absolute address")
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1")) {
+	for _, r := range trimmed {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || isBiDiControl(r) {
+			return "", errors.New("GitLab instance URL must be a clean absolute address")
+		}
+	}
+	if strings.ContainsAny(trimmed, "?#\\") {
+		return "", errors.New("GitLab instance URL must be a clean absolute address")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Opaque != "" || u.Host == "" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", errors.New("GitLab instance URL must be a clean absolute address")
+	}
+	if strings.HasSuffix(u.Host, ":") {
+		return "", errors.New("GitLab instance URL must be a clean absolute address")
+	}
+	if port := u.Port(); port != "" {
+		n, perr := strconv.Atoi(port)
+		if perr != nil || n < 1 || n > 65535 {
+			return "", errors.New("GitLab instance URL must be a clean absolute address")
+		}
+	}
+	host := u.Hostname()
+	if addr, perr := netip.ParseAddr(host); perr == nil {
+		if addr.Zone() != "" || isBlockedNetworkAddr(addr) {
+			return "", errors.New("GitLab instance URL points to a blocked network address")
+		}
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "https" && !(scheme == "http" && isLocalInstanceHost(host)) {
 		return "", errors.New("GitLab requires HTTPS except on the local machine")
 	}
+	u.Scheme = scheme
+	if hasUnsafeURLPath(u.Path, u.EscapedPath()) {
+		return "", errors.New("GitLab instance URL must be a clean absolute address")
+	}
 	u.Path = strings.TrimRight(u.Path, "/")
+	u.RawPath = ""
 	if !strings.HasSuffix(u.Path, "/api/v4") {
 		u.Path += "/api/v4"
 	}
@@ -72,6 +154,9 @@ func instanceURL(raw string) (string, error) {
 }
 
 func (a *app) record(err error) {
+	if err != nil && errors.Is(err, context.Canceled) {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err == nil {
@@ -83,15 +168,20 @@ func (a *app) record(err error) {
 
 func (a *app) deps() (*client, hubNotifier, *writeStore) {
 	a.mu.RLock()
-	defer a.mu.RUnlock()
 	c, hub, receipts := a.client, a.hub, a.receipts
-	if c == nil {
-		c = newClient("", "")
+	a.mu.RUnlock()
+	if c != nil && receipts != nil {
+		return c, hub, receipts
 	}
-	if receipts == nil {
-		receipts = newWriteStore("")
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.client == nil {
+		a.client = newClient("", "")
 	}
-	return c, hub, receipts
+	if a.receipts == nil {
+		a.receipts = newWriteStore("")
+	}
+	return a.client, a.hub, a.receipts
 }
 
 func (a *app) status() map[string]any {
@@ -100,10 +190,19 @@ func (a *app) status() map[string]any {
 	state := "ok"
 	if a.client == nil || a.client.token == "" {
 		state = "not_configured"
+	} else if a.client.err != nil {
+		state = "error"
 	}
 	out := map[string]any{"state": state, "account": "GitLab 合并请求评审"}
+	if a.client != nil && a.client.err != nil {
+		out["error"] = clipText(a.client.redact(a.client.err.Error()), 200)
+	}
 	if a.lastErr != nil {
-		out["error"] = clipText(a.lastErr.Error(), 200)
+		msg := a.lastErr.Error()
+		if a.client != nil {
+			msg = a.client.redact(msg)
+		}
+		out["error"] = clipText(msg, 200)
 		switch {
 		case errors.Is(a.lastErr, errToken):
 			out["state"] = "not_signed_in"
@@ -127,6 +226,30 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		RequestID    string          `json:"request_id"`
 	}
 	if len(raw) > 0 {
+		keys, err := validateJSONObject(raw, maxArgsBytes, true, true, true)
+		if err != nil {
+			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
+		}
+		for _, k := range keys {
+			switch foldKey(k) {
+			case foldKey("contribution"):
+				if k != "contribution" {
+					return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
+				}
+			case foldKey("name"):
+				if k != "name" {
+					return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
+				}
+			case foldKey("args"):
+				if k != "args" {
+					return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
+				}
+			case foldKey("request_id"):
+				if k != "request_id" {
+					return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
+				}
+			}
+		}
 		if err := json.Unmarshal(raw, &in); err != nil {
 			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 		}
@@ -152,8 +275,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "actions.describe":
 		return describeAction(in.Name, in.Args)
 	case "actions.do":
-		if len(in.RequestID) == 0 || len(in.RequestID) > 128 || strings.TrimSpace(in.RequestID) == "" {
-			return nil, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
+		if err := validRequestID(in.RequestID); err != nil {
+			return nil, err
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
