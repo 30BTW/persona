@@ -130,8 +130,14 @@ class VerbatimSplitCreditTests(unittest.TestCase):
                 'export const Row = () => toolChip(1);\n')
 
     def credit(self, base, head, lost, gained):
-        read = lambda paths: {p: base.get(p) for p in paths}
-        merged = lambda paths: {p: head.get(p) for p in paths}
+        def reader(tree):
+            def read(paths):
+                for path in paths:
+                    if isinstance(tree.get(path), bytes):
+                        tree[path].decode("utf-8")  # the guard's reader decodes every blob it is asked for
+                return {p: tree.get(p) for p in paths}
+            return read
+        read, merged = reader(base), reader(head)
         touched = sorted(p for p in set(base) | set(head) if base.get(p) != head.get(p))
         return guard.verbatim_split_credit(Counter(lost), Counter(gained), read, merged, touched)
 
@@ -208,6 +214,39 @@ class VerbatimSplitCreditTests(unittest.TestCase):
         base[self.CALLER] = 'import { chatLines } from "../../lib/turns";\nexport const Row = () => chatLines([]);\n'
         lost = {(self.OLD, ".filter:Boolean"): 1}
         self.assertEqual(self.credit(base, head, lost, {(self.NEW, ".filter:Boolean"): 1}), Counter())
+
+    def test_an_old_file_with_only_a_type_link_to_the_new_one_gets_no_credit(self):
+        for link in ('export type { Chip } from "./tool-chips";\n', 'import type { toolChip } from "./tool-chips";\n',
+                     'import { type toolChip } from "./tool-chips";\n'):
+            with self.subTest(link=link):
+                base, head = self.split(old_head=self.KEPT + link)
+                head[self.CALLER] = base[self.CALLER]
+                lost = {(self.OLD, ".filter:Boolean"): 1}
+                self.assertEqual(self.credit(base, head, lost, {(self.NEW, ".filter:Boolean"): 1}), Counter())
+
+    def test_an_old_file_that_takes_a_name_the_move_did_not_carry_gets_no_credit(self):
+        base, head = self.split(old_head=self.KEPT + 'import { y } from "./tool-chips";\n')
+        head[self.CALLER] = base[self.CALLER]
+        lost = {(self.OLD, ".filter:Boolean"): 1}
+        self.assertEqual(self.credit(base, head, lost, {(self.NEW, ".filter:Boolean"): 1}), Counter())
+
+    def test_a_caller_that_switches_only_a_type_import_gets_no_credit(self):
+        base, head = self.split()
+        head[self.CALLER] = 'import { chatLines } from "../../lib/turns";\nimport type { toolChip } from "../../lib/tool-chips";\n'
+        lost = {(self.OLD, ".filter:Boolean"): 1}
+        self.assertEqual(self.credit(base, head, lost, {(self.NEW, ".filter:Boolean"): 1}), Counter())
+
+    def test_an_old_file_that_re_exports_all_of_the_new_one_is_credited(self):
+        base, head = self.split(old_head=self.KEPT + 'export * from "./tool-chips";\n')
+        head[self.CALLER] = base[self.CALLER]
+        lost = {(self.OLD, ".filter:Boolean"): 1}
+        self.assertEqual(self.credit(base, head, lost, {(self.NEW, ".filter:Boolean"): 1}), Counter(lost))
+
+    def test_a_touched_binary_file_does_not_stop_the_decision(self):
+        base, head = self.split()
+        base["web/src/assets/logo.png"], head["web/src/assets/logo.png"] = b"\x89PNG\xff", b"\x89PNG\xfe"
+        lost = {(self.OLD, ".filter:Boolean"): 1}
+        self.assertEqual(self.credit(base, head, lost, {(self.NEW, ".filter:Boolean"): 1}), Counter(lost))
 
     def test_an_old_file_that_re_exports_the_new_one_is_credited(self):
         base, head = self.split(old_head=self.KEPT + 'export { toolChip } from "./tool-chips";\n')

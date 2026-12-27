@@ -412,8 +412,10 @@ def code_lines(text):
     return Counter(line.strip() for line in IMPORT_DECLARATION.sub("", source_without_comments(text)).splitlines() if line.strip())
 
 
-NAMED_FROM = re.compile(r"\b(?:import|export)\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from\s*[\"']([^\"']+)[\"']", re.S)
-ANY_FROM = re.compile(r"\b(?:import|export)\b[^;]*?\bfrom\s*[\"']([^\"']+)[\"']", re.S)
+NAMED_FROM = re.compile(r"\b(?:import|export)\s+(type\s+)?(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from\s*[\"']([^\"']+)[\"']", re.S)
+STAR_FROM = re.compile(r"\bexport\s*\*\s*(?:as\s+[\w$]+\s*)?from\s*[\"']([^\"']+)[\"']")
+DEFINED = re.compile(r"\bexport\s+(?:async\s+)?(?:function\s*\*?|const|let|var|class)\s*([\w$]+)")
+LOCAL_EXPORT = re.compile(r"\bexport\s*\{([^}]*)\}(?!\s*from)")
 TEST_SOURCE = re.compile(r"\.(?:test|spec|stories)\.[jt]sx?$|/__tests__/|/__mocks__/")
 
 
@@ -425,31 +427,54 @@ def text_of(data):
     return data.decode("utf-8", "replace") if isinstance(data, bytes) else data
 
 
-def names_from(owner, text, module):
-    """The names ``owner`` imports or re-exports by name from ``module``, with ``{ ... } from``."""
+def listed_names(listed, *, values_only=True):
     names = set()
-    for listed, specifier in NAMED_FROM.findall(source_without_comments(text_of(text))):
-        if module in candidates(owner, specifier):
-            for item in listed.split(","):
-                name = item.strip().removeprefix("type ").split(" as ")[0].strip()
-                if name:
-                    names.add(name)
+    for item in listed.split(","):
+        item = item.strip()
+        if values_only and item.startswith("type "):
+            continue
+        name = item.removeprefix("type ").split(" as ")[0].strip()
+        if name:
+            names.add(name)
+    return names
+
+
+def names_from(owner, text, module):
+    """The value names ``owner`` imports or re-exports by name from ``module``; type-only imports are left out."""
+    names = set()
+    for type_only, listed, specifier in NAMED_FROM.findall(source_without_comments(text_of(text))):
+        if not type_only and module in candidates(owner, specifier):
+            names |= listed_names(listed)
+    return names
+
+
+def defined_names(text):
+    """The value names a module defines and exports (functions, classes, variables); types are left out."""
+    text = source_without_comments(text_of(text))
+    names = set(DEFINED.findall(text))
+    for listed in LOCAL_EXPORT.findall(text):
+        names |= listed_names(listed, values_only=False)
     return names
 
 
 def split_is_used(old, new, base, head, callers):
     """The live code that reached the moved lines through ``old`` reaches them through ``new`` after the change.
 
-    Either ``old`` itself imports or re-exports ``new``, or a production file that was already there imported some
-    names from ``old`` and now imports the same names from ``new``. A new file, a test, or a caller that switches to
-    other names does not count, so a copy nobody runs earns nothing.
+    Either ``old`` itself imports or re-exports by value some names that ``new`` defines, or re-exports all of it with
+    ``export * from``; or a production file that was already there imported some names from ``old`` and now imports
+    the same names, defined in ``new``, from ``new``. Type-only imports, a new file, a test, or a caller that switches
+    to other names do not count, so a copy nobody runs earns nothing.
     """
-    if any(new in candidates(old, specifier) for specifier in ANY_FROM.findall(source_without_comments(text_of(head[old])))):
+    moved = defined_names(head[new])
+    old_text = source_without_comments(text_of(head[old]))
+    if any(new in candidates(old, specifier) for specifier in STAR_FROM.findall(old_text)):
+        return True
+    if names_from(old, head[old], new) & moved:
         return True
     for path in callers:
         if path in (old, new) or not production_source(path) or base.get(path) is None or head.get(path) is None:
             continue
-        if names_from(path, base[path], old) & names_from(path, head[path], new):
+        if names_from(path, base[path], old) & names_from(path, head[path], new) & moved:
             return True
     return False
 
@@ -472,7 +497,7 @@ def verbatim_split_credit(lost, gained, read, merged, touched=()):
         return credit
     base_new, head_new = read(new_files), merged(new_files)
     base_old, head_old = read(old_files), merged(old_files)
-    callers = sorted(set(touched) - set(new_files) - set(old_files))
+    callers = sorted(path for path in set(touched) - set(new_files) - set(old_files) if production_source(path))
     base_callers, head_callers = read(callers), merged(callers)
     removed = {path: code_lines(base_old[path]) - code_lines(head_old[path])
                for path in old_files if base_old.get(path) is not None and head_old.get(path) is not None}
