@@ -70,12 +70,35 @@ func TestStrictDecodeAcceptsCanonicalObjects(t *testing.T) {
 }
 
 func TestStrictDecodeBoundsArguments(t *testing.T) {
-	const maxArgsBytes = 256 << 10
-
 	big := `{"note":"` + strings.Repeat("a", maxArgsBytes+10) + `"}`
 	var in updateArgs
 	if err := decode([]byte(big), &in); err == nil {
 		t.Fatal("oversized argument object was accepted")
+	}
+}
+
+// A legal 30,000-rune note encoded as surrogate-pair escapes is about 360 KiB
+// on the wire, well above a byte count that assumes one byte per rune. It must
+// decode and validate; a genuinely over-limit escaped payload is still rejected.
+func TestStrictDecodeAcceptsSurrogatePairNote(t *testing.T) {
+	pairs := strings.Repeat("\\uD83D\\uDE00", 30000)
+	raw := []byte(`{"bookmark_id":"bm_1","note":"` + pairs + `"}`)
+
+	var in updateArgs
+	if err := decode(raw, &in); err != nil {
+		t.Fatalf("30,000 surrogate-pair note rejected: %v", err)
+	}
+	if in.Note == nil || len([]rune(*in.Note)) != 30000 {
+		t.Fatalf("decoded note rune count wrong: %v", in.Note != nil)
+	}
+	if err := in.validate(); err != nil {
+		t.Fatalf("valid 30,000-rune note failed validation: %v", err)
+	}
+
+	over := []byte(`{"bookmark_id":"bm_1","note":"` + strings.Repeat("\\uD83D\\uDE00", 50000) + `"}`)
+	var tooBig updateArgs
+	if err := decode(over, &tooBig); err == nil {
+		t.Fatal("escaped payload above the byte limit was accepted")
 	}
 }
 

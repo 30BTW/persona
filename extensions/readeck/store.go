@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,6 +38,21 @@ func validRequestID(id string) error {
 		return errors.New("actions.do needs a nonempty request_id of at most 128 characters")
 	}
 	return nil
+}
+
+// receiptKeyDigest bounds the persisted key regardless of how large the
+// arguments are. Callers may pass arguments whose validated labels still carry
+// long whitespace runs, and storing that text verbatim could inflate one
+// receipt entry past the per-entry load limit.
+func receiptKeyDigest(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// receiptKeyMatches accepts the current digest and receipts written by older
+// versions that stored the plaintext name+JSON key.
+func receiptKeyMatches(stored, digest, legacyKey string) bool {
+	return stored == digest || (legacyKey != "" && stored == legacyKey)
 }
 
 type writeReceipt struct {
@@ -142,7 +159,10 @@ func openWriteStore(dir string) (*writeStore, error) {
 			return nil, errors.New("invalid write receipt")
 		}
 		var r writeReceipt
-		if err := decodeStrictObject(raw, &r); err != nil {
+		// A receipt entry is bounded by the whole store file, not the smaller
+		// tool-argument cap; legacy plaintext keys can legitimately be larger
+		// than an individual argument payload after JSON escaping.
+		if err := decodeStrictObjectBounded(raw, &r, maxReceiptStoreSize); err != nil {
 			return nil, errors.New("invalid write receipt")
 		}
 		if strings.TrimSpace(r.Key) == "" || (r.Status != "pending" && r.Status != "done") {
@@ -175,12 +195,13 @@ func (s *writeStore) commitCtx(ctx context.Context, id, key string, fn func() (s
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	digest := receiptKeyDigest(key)
 
 	s.mu.Lock()
 	// A write that is still in flight takes precedence over the pending
 	// receipt: matching callers coalesce on it, different keys conflict.
 	if flight, ok := s.inflight[id]; ok {
-		if flight.key != key {
+		if flight.key != digest {
 			s.mu.Unlock()
 			return "", errReceiptMismatch
 		}
@@ -192,7 +213,7 @@ func (s *writeStore) commitCtx(ctx context.Context, id, key string, fn func() (s
 	}
 	if old, ok := s.entries[id]; ok {
 		s.mu.Unlock()
-		if old.Key != key {
+		if !receiptKeyMatches(old.Key, digest, key) {
 			return "", errReceiptMismatch
 		}
 		if old.Status == "done" {
@@ -204,14 +225,14 @@ func (s *writeStore) commitCtx(ctx context.Context, id, key string, fn func() (s
 		s.mu.Unlock()
 		return "", errHistoryFull
 	}
-	pending := writeReceipt{Key: key, Status: "pending", StartedAt: time.Now().UTC()}
+	pending := writeReceipt{Key: digest, Status: "pending", StartedAt: time.Now().UTC()}
 	s.entries[id] = pending
 	if werr := s.write(); werr != nil {
 		delete(s.entries, id)
 		s.mu.Unlock()
 		return "", werr
 	}
-	flight := &inFlightWrite{key: key, done: make(chan struct{})}
+	flight := &inFlightWrite{key: digest, done: make(chan struct{})}
 	s.inflight[id] = flight
 	s.mu.Unlock()
 

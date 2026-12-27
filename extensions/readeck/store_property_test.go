@@ -70,8 +70,9 @@ func TestWriteStoreStateMachineProperty(t *testing.T) {
 				if !okMem || !okDisk {
 					t.Fatalf("seed %d step %d id %s missing mem=%v disk=%v", seed, step, id, okMem, okDisk)
 				}
-				if gotMem.Key != want.key || gotMem.Status != want.status || gotMem.Text != want.text ||
-					gotDisk.Key != want.key || gotDisk.Status != want.status || gotDisk.Text != want.text {
+				wantDigest := receiptKeyDigest(want.key)
+				if gotMem.Key != wantDigest || gotMem.Status != want.status || gotMem.Text != want.text ||
+					gotDisk.Key != wantDigest || gotDisk.Status != want.status || gotDisk.Text != want.text {
 					t.Fatalf("seed %d step %d id %s diverged mem=%+v disk=%+v want=%+v", seed, step, id, gotMem, gotDisk, want)
 				}
 			}

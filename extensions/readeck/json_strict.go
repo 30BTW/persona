@@ -13,8 +13,10 @@ import (
 )
 
 // maxArgsBytes bounds one tool/action argument object. The largest accepted
-// field is a 30,000-rune note, which stays well below this after JSON encoding.
-const maxArgsBytes = 256 << 10
+// field is a 30,000-rune note; JSON can escape each non-ASCII rune as a
+// surrogate pair of up to 12 bytes, so the worst-case encoded note is about
+// 360 KiB and this cap leaves headroom above it.
+const maxArgsBytes = 512 << 10
 
 // maxJSONNestDepth bounds object/array nesting so a hostile argument cannot
 // make the tokenizer recurse without limit.
@@ -166,11 +168,19 @@ func jsonFieldNames(out any) []string {
 // or Unicode-folded key variants and decodes it into out. Top-level keys must
 // match the struct's canonical JSON names exactly.
 func decodeStrictObject(raw json.RawMessage, out any) error {
+	return decodeStrictObjectBounded(raw, out, maxArgsBytes)
+}
+
+// decodeStrictObjectBounded is decodeStrictObject with an explicit byte cap.
+// Persisted receipts live in a file bounded by maxReceiptStoreSize, so each
+// receipt entry is validated against that larger store cap rather than the
+// smaller tool-argument cap.
+func decodeStrictObjectBounded(raw json.RawMessage, out any, maxBytes int) error {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		trimmed = []byte(`{}`)
 	}
-	if err := checkStrictJSONObject(trimmed, maxArgsBytes, true); err != nil {
+	if err := checkStrictJSONObject(trimmed, maxBytes, true); err != nil {
 		return errors.New("expected a single bounded JSON object without duplicate keys")
 	}
 	if allowed := jsonFieldNames(out); len(allowed) > 0 {
