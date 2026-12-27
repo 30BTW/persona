@@ -8,12 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -343,4 +346,148 @@ func TestSelectionIsAPrivateCopy(t *testing.T) {
 	if offered.Manifest.Version != "b" {
 		t.Error("a change to the selection reached the offer")
 	}
+}
+
+func TestRemoveDevelopmentBuildTrailingSlashAndNil(t *testing.T) {
+	dir := t.TempDir()
+	buildRoot := filepath.Join(dir, "development", "build-42")
+	artifacts := filepath.Join(buildRoot, "artifacts")
+	if err := os.MkdirAll(artifacts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(artifacts, "manifest.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Nil Published must be a safe no-op.
+	RemoveDevelopmentBuild(dir, nil)
+
+	// Trailing slash in file:// Source must still resolve the build root and clean it up.
+	RemoveDevelopmentBuild(dir, &update.Published{Source: fileURL(artifacts) + "/"})
+	if _, err := os.Stat(buildRoot); !os.IsNotExist(err) {
+		t.Fatalf("development build directory survived trailing-slash Source cleanup: %v", err)
+	}
+}
+
+func TestKeepPackagesTrailingSlashAlreadyStaged(t *testing.T) {
+	dir := t.TempDir()
+	staged := filepath.Join(dir, "2")
+	packages := filepath.Join(staged, "packages")
+	if err := os.MkdirAll(packages, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rel := &update.Published{
+		Manifest: &update.Manifest{Version: "web-dev-2", Build: 2},
+		Source:   fileURL(packages) + "/",
+	}
+	a := &Artifacts{selection: NewSelection(rel)}
+	if err := a.keepPackages(dir, staged); err != nil {
+		t.Fatalf("keepPackages with trailing-slash already-staged source: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(packages, "manifest.json")); err != nil {
+		t.Fatalf("manifest.json missing after keepPackages: %v", err)
+	}
+	if want := fileURL(filepath.Clean(packages)); a.selection.Release().Source != want {
+		t.Fatalf("normalized Source = %q, want %q", a.selection.Release().Source, want)
+	}
+}
+
+func TestSyncRetainedDirSkipsWindows(t *testing.T) {
+	called := 0
+	boom := errors.New("Access is denied.")
+	if err := syncRetainedDirForOS("windows", `C:\persona\bin\nodes`, func(string) error {
+		called++
+		return boom
+	}); err != nil {
+		t.Fatalf("windows dir sync returned error: %v", err)
+	}
+	if called != 0 {
+		t.Fatalf("windows dir sync invoked syncFn %d times, want 0", called)
+	}
+	if err := syncRetainedDirForOS("linux", "/var/lib/persona/nodes", func(string) error {
+		called++
+		return boom
+	}); !errors.Is(err, boom) || called != 1 {
+		t.Fatalf("linux dir sync = (%v, called=%d), want (%v, 1)", err, called, boom)
+	}
+}
+
+func TestFileURLCrossPlatformAndRejectsMalformed(t *testing.T) {
+	winPath := `C:\Users\dev\update\development\build-1\artifacts`
+	winURL := fileURLForOS("windows", winPath)
+	if winURL != "file:///C:/Users/dev/update/development/build-1/artifacts" {
+		t.Fatalf("fileURLForOS(windows) = %q", winURL)
+	}
+	if got, ok := fileURLPathForOS("windows", winURL+"/"); !ok || got != winPath {
+		t.Fatalf("fileURLPathForOS(windows, trailing slash) = (%q, %v), want (%q, true)", got, ok, winPath)
+	}
+	if got, ok := fileURLPathForOS("windows", "file:///C:/"); !ok || got != `C:\` {
+		t.Fatalf("fileURLPathForOS(windows root) = (%q, %v), want (C:\\, true)", got, ok)
+	}
+
+	specialWin := `D:\My #1 Dir\build 100%\artifacts`
+	specialWinURL := fileURLForOS("windows", specialWin)
+	if got, ok := fileURLPathForOS("windows", specialWinURL); !ok || got != specialWin {
+		t.Fatalf("special Windows round-trip: url=%q -> (%q, %v), want %q", specialWinURL, got, ok, specialWin)
+	}
+
+	for _, bad := range []string{
+		"",
+		"https://example.com/a",
+		"file://remotehost/share/artifacts",
+		"file://user@localhost/tmp/a",
+		"file:C:%5Ca%5Cb",
+		"file:///tmp/a?q=1",
+		"file:///tmp/a#frag",
+		"file://relative/path",
+	} {
+		for _, goos := range []string{"linux", "windows"} {
+			if got, ok := fileURLPathForOS(goos, bad); ok {
+				t.Fatalf("fileURLPathForOS(%s, %q) = (%q, true), want false", goos, bad, got)
+			}
+		}
+	}
+	if got, ok := fileURLPathForOS("windows", "file:///unix/only"); ok {
+		t.Fatalf("fileURLPathForOS(windows, non-drive) = (%q, true), want false", got)
+	}
+}
+
+func TestFileURLRoundTripRapid(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		goos := rapid.SampledFrom([]string{"linux", "darwin", "windows"}).Draw(rt, "goos")
+		nSegs := rapid.IntRange(1, 5).Draw(rt, "nSegs")
+		segGen := rapid.StringMatching(`[A-Za-z0-9 _#%+-]{1,12}`)
+		segs := make([]string, 0, nSegs)
+		for range nSegs {
+			s := segGen.Draw(rt, "seg")
+			if s == "." || s == ".." {
+				s = "dir"
+			}
+			segs = append(segs, s)
+		}
+		var rawPath, wantPath string
+		if goos == "windows" {
+			drive := rapid.SampledFrom([]string{"C:", "D:", "z:"}).Draw(rt, "drive")
+			wantPath = drive + `\` + strings.Join(segs, `\`)
+			rawPath = wantPath
+			if rapid.Bool().Draw(rt, "trailingSep") {
+				rawPath += `\`
+			}
+		} else {
+			wantPath = "/" + strings.Join(segs, "/")
+			rawPath = wantPath
+			if rapid.Bool().Draw(rt, "trailingSep") {
+				rawPath += "/"
+			}
+		}
+		encoded := fileURLForOS(goos, rawPath)
+		parsed, err := url.Parse(encoded)
+		if err != nil || parsed.Scheme != "file" || parsed.Host != "" || parsed.Opaque != "" {
+			rt.Fatalf("invalid file URL for (%s, %q): %q (err=%v, opaque=%q)", goos, rawPath, encoded, err, parsed.Opaque)
+		}
+		decoded, ok := fileURLPathForOS(goos, encoded)
+		if !ok || decoded != wantPath {
+			rt.Fatalf("round-trip (%s, %q) via %q = (%q, %v), want (%q, true)", goos, rawPath, encoded, decoded, ok, wantPath)
+		}
+	})
 }

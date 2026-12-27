@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -138,7 +137,7 @@ func (a *Artifacts) runHelper(ctx context.Context, p SourcePolicy, d prepareDeps
 	if p.backup {
 		r.Development.BackupPolicyVersion = built.BackupPolicyVersion
 	}
-	r.Source = (&url.URL{Scheme: "file", Path: built.Artifacts}).String()
+	r.Source = fileURL(built.Artifacts)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -263,21 +262,21 @@ func (a *Artifacts) stageNodes(ctx context.Context, d prepareDeps, nodes string)
 // publishes them, and removes the rest of the build.
 func (a *Artifacts) keepPackages(dir, staged string) error {
 	r := a.selection.release
-	source, err := url.Parse(r.Source)
-	if err != nil || source.Scheme != "file" {
+	sourcePath, ok := fileURLPath(r.Source)
+	if !ok {
 		return errors.New("development packages require a local build directory")
 	}
-	if err := update.Save(filepath.Join(source.Path, "manifest.json"), r.Manifest); err != nil {
+	if err := update.Save(filepath.Join(sourcePath, "manifest.json"), r.Manifest); err != nil {
 		return err
 	}
-	destination := filepath.Join(staged, "packages")
-	if source.Path != destination {
-		if err := os.Rename(source.Path, destination); err != nil {
+	destination := filepath.Clean(filepath.Join(staged, "packages"))
+	if sourcePath != destination {
+		if err := os.Rename(sourcePath, destination); err != nil {
 			return err
 		}
 		RemoveDevelopmentBuild(dir, r)
-		r.Source = (&url.URL{Scheme: "file", Path: destination}).String()
 	}
+	r.Source = fileURL(destination)
 	return nil
 }
 
