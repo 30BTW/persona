@@ -577,14 +577,18 @@ const BODY_CONTROLS = "a, button, input, select, textarea, label, summary, [role
 // A fenced block colors itself once the grammars are in and it is near the viewport (stream/highlight.ts, #2465): its
 // <code> takes rehype-highlight's classes and tokens. Copying takes its text, which highlighting does not change.
 function CodeBlock({ children, lang = "" }: { children: React.ReactNode; lang?: string }) {
+  const label = lang || codeLanguage(children);
   const blockRef = useRef<HTMLDivElement>(null);
   const pre = useRef<HTMLPreElement>(null);
   const code = Array.isArray(children) ? (children.length === 1 ? children[0] : null) : children;
   const lit = useBlockHighlight(pre, isValidElement(code) ? codeClass(code) : undefined, textOf(children));
-  const [wrapped, setWrapped] = useState(false);
+  // Verse starts wrapped; every other fence starts unwrapped. Keep an explicit click separate from that default so a
+  // streaming block whose language arrives after it first mounted ("" → poetry) still adopts the verse default.
+  const verse = label === "poetry" || label === "poem";
+  const [wrappedOverride, setWrapped] = useState<boolean | null>(null);
+  const wrapped = wrappedOverride ?? verse;
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | undefined>(undefined);
-  const label = lang || codeLanguage(children);
   // a chat's Put in terminal (ui/code-terminal.ts) on a shell's block, once the reply is written: after Copy and Wrap in
   // the DOM (drawn left of them, so neither moves when it comes), saying what happened under the bar
   const chat = useContext(CodeTerminal);
@@ -648,7 +652,7 @@ function CodeBlock({ children, lang = "" }: { children: React.ReactNode; lang?: 
               title={t("ui-markdown.toggle_wrap")}
               aria-pressed={wrapped}
               data-code-wrap
-              onClick={() => setWrapped((w) => !w)}
+              onClick={() => setWrapped(!wrapped)}
               className={`touch-hit inline-flex min-h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] px-1.5 py-0.5 transition-colors duration-150 ${
                 wrapped ? "bg-hover-2 text-ink" : "text-ink-3 hover:bg-hover-2 hover:text-ink focus-visible:text-ink"
               }`}

@@ -1475,7 +1475,7 @@ a.path-link { text-decoration-color: transparent; }
   box-shadow: none;
 }
 .prose-j .code-block > pre { margin: 0; border: 0; background: none; border-radius: 0; box-shadow: none; }
-/* Fenced verse keeps its copy/wrap head but reads as literature: Kai faces, open leading and room to wrap. */
+/* Fenced verse keeps its copy/wrap head but reads as literature: Kai faces and open leading. */
 .prose-j .code-block:has(> pre > code:is(.language-poetry, .language-poem)),
 .prose-j pre:has(> code:is(.language-poetry, .language-poem)) {
   border-left: 3px solid var(--accent);
@@ -1494,6 +1494,14 @@ a.path-link { text-decoration-color: transparent; }
   line-break: strict;
   hanging-punctuation: allow-end;
   font-feature-settings: "halt" 1;
+}
+/* A bare verse <pre> has no Wrap button, so it keeps wrapping here. A pre whose parent is .code-block is excluded:
+   its [data-wrap="true"] state owns white-space and overflow-wrap, and the button must turn them off. The first pair
+   covers a pre directly under .prose-j (the second pair's :not matches descendants, not .prose-j itself). */
+.prose-j:not(.code-block) > pre code.language-poetry,
+.prose-j:not(.code-block) > pre code.language-poem,
+.prose-j :not(.code-block) > pre code.language-poetry,
+.prose-j :not(.code-block) > pre code.language-poem {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
