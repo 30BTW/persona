@@ -277,6 +277,13 @@
   from 24 elapsed hours. Never return a truncated participant after the
   merged interval count exceeds the planner limit.
 
+- An all-day event has a date, even if that date has no midnight
+  (#45313). Intersect each date with the intervals over which its UTC
+  offset applies. Check both midnights of a repeated hour, a skipped
+  date and a rollback into yesterday. Gap joining must stay inside the
+  selected dates. Keep exact busy intervals separate from the compacted
+  list when calculating daily totals.
+
 - A trip plan just outside a search date can still consume transfer time (#45124).
   Apply the connection allowance on the timeline before clipping to local hours.
   Merge nested bookings before measuring gaps and preserve both offsets when a

@@ -230,6 +230,32 @@ meeting could run past the end of the supplied range.
   no participant. Shorten the date range or explicitly allow joining
   gaps. The tool never discards a conflicting period to make a list fit.
 
+### Check individual dates
+
+`dates` has one row per requested local date. The duration in
+`window_minutes` is based on the real instants assigned to that date.
+A day with a skipped midnight starts at its first real minute. If the
+clock repeats midnight, an all-day hold includes both occurrences. For
+example, a single all-day event in Havana covers 1,380 minutes on
+March 8, 2026 and 1,500 minutes on November 2, 2025.
+
+A local date with no real instants has `skipped` set and zero minutes.
+If the entire selection is skipped, `no_elapsed_window` is true and no
+participant is returned. An absent day cannot provide a free opening.
+
+For each date, `busy_minutes` counts occupied minutes once, including
+any outward rounding. `additional_minutes` counts only the gaps joined
+at the owner's request. Their sum is `reserved_minutes`. The same totals
+remain available when too many intervals prevent a participant export.
+The per-date `published_window_seconds` fields add up to the exact
+published coverage. The summary `published_window_minutes` rounds that
+total down once, preserving partial minutes across a date boundary.
+
+Date-only events use the dates on the calendar, including for exclusive
+ends and durations in days. A specifically timed event still needs a
+unique instant. If local 00:15 is repeated or skipped, supply an explicit
+UTC timestamp instead.
+
 ### What the converter accepts
 
 The reader supports [iCalendar events and free/busy data](https://www.rfc-editor.org/rfc/rfc5545.html).
