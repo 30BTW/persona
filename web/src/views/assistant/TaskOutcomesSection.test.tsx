@@ -920,7 +920,7 @@ describe("TaskOutcomesSection primary-model comparison", () => {
   it("requires explicit zeros for a no-rework headline", async () => {
     hub.fixture = { ...modelFixture(), tasks: [modelFixture().tasks[0]] };
     await show(<TaskOutcomesSection range={2} />);
-    expect(host.querySelector("[data-outcome-headline]")?.textContent).toContain("这批任务都没有返工");
+    expect(host.querySelector("[data-outcome-headline]")?.textContent).toBe("没有质量返工记录");
     expect(host.querySelector('[data-ui-placement$=".focus"]')).toBeNull();
     expect(host.querySelector("[data-model-compare-row]")?.textContent).not.toContain("100%");
   });
