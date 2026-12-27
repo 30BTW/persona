@@ -26,6 +26,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/text/cases"
 
@@ -559,16 +560,36 @@ func deriveID(name string) *string {
 	return &v
 }
 
+// truncateUTF8Bytes returns the longest prefix of s whose byte length does not
+// exceed maxBytes without splitting a multi-byte UTF-8 rune.
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	end := 0
+	for i, r := range s {
+		w := utf8.RuneLen(r)
+		if w < 0 {
+			w = 1
+		}
+		if i+w > maxBytes {
+			break
+		}
+		end = i + w
+	}
+	return s[:end]
+}
+
 func labelFromName(name string) *string {
 	if name == "" {
 		return nil
 	}
 	base := filepath.Base(strings.ReplaceAll(name, "\\", "/"))
 	stem := regexp.MustCompile(`(?i)\.zip$`).ReplaceAllString(base, "")
-	stem = strings.TrimSpace(stem)
-	if len(stem) > 80 {
-		stem = stem[:80]
-	}
+	stem = strings.TrimSpace(truncateUTF8Bytes(strings.TrimSpace(stem), 80))
 	if stem == "" {
 		return nil
 	}
@@ -582,10 +603,7 @@ func cleanName(name any) *string {
 	}
 	base := filepath.Base(strings.ReplaceAll(s, "\\", "/"))
 	d := displayName(strings.TrimSpace(base))
-	if len(d) > 200 {
-		d = d[:200]
-	}
-	d = strings.TrimSpace(d)
+	d = strings.TrimSpace(truncateUTF8Bytes(d, 200))
 	if d == "" {
 		return nil
 	}

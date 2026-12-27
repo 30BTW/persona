@@ -3,12 +3,15 @@ package store
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona-extensions/extensions/avatar2d/internal/importer"
 )
@@ -185,5 +188,47 @@ func TestImportReadyPackZipCopiesAndVerifies(t *testing.T) {
 	}
 	if res2["pack"] != "ready-pack-2" {
 		t.Fatalf("unique id = %v, want ready-pack-2", res2["pack"])
+	}
+}
+
+func TestImportPartsZipLongMultibyteNamePreservesValidUTF8(t *testing.T) {
+	dir := t.TempDir()
+	referenceParts(t, dir)
+	s, err := New(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 80 Chinese characters = 240 bytes: exceeds both labelFromName (80B) and cleanName (200B).
+	longName := strings.Repeat("角色", 40) + ".zip"
+	res := s.ImportZip(zipTree(t, dir), longName, "new_version", "", false)
+	if res["ok"] != true {
+		t.Fatalf("import failed for long multibyte name: %v", res["errors"])
+	}
+	packID, _ := res["pack"].(string)
+	pk, err := s.Pack(packID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	label, _ := pk["label"].(string)
+	if label == "" || !utf8.ValidString(label) || len(label) > 80 {
+		t.Fatalf("persisted pack label = %q (valid=%v, bytes=%d), want non-empty valid UTF-8 <= 80 bytes", label, utf8.ValidString(label), len(label))
+	}
+	if strings.ContainsRune(label, '\uFFFD') {
+		t.Fatalf("persisted pack label contains replacement rune: %q", label)
+	}
+	metaBytes, err := os.ReadFile(filepath.Join(s.vdir(packID, 1), "meta.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var versionMeta map[string]any
+	if err := json.Unmarshal(metaBytes, &versionMeta); err != nil {
+		t.Fatal(err)
+	}
+	metaName, _ := versionMeta["name"].(string)
+	if metaName == "" || !utf8.ValidString(metaName) || len(metaName) > 200 {
+		t.Fatalf("persisted meta name = %q (valid=%v, bytes=%d), want non-empty valid UTF-8 <= 200 bytes", metaName, utf8.ValidString(metaName), len(metaName))
+	}
+	if strings.ContainsRune(metaName, '\uFFFD') {
+		t.Fatalf("persisted meta name contains replacement rune: %q", metaName)
 	}
 }

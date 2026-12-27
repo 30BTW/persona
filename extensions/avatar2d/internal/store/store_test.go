@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestDeriveID(t *testing.T) {
@@ -362,4 +363,102 @@ func TestLocalPathErrorBranches(t *testing.T) {
 	} else if errs := r["errors"].([]Problem); errs[0].Code != "local_not_pack" {
 		t.Fatalf("code = %s", errs[0].Code)
 	}
+}
+
+func TestUTF8SafeNameAndIDTruncation(t *testing.T) {
+	t.Run("truncateUTF8Bytes", func(t *testing.T) {
+		if got := truncateUTF8Bytes("abc", 0); got != "" {
+			t.Fatalf("truncateUTF8Bytes(max=0) = %q, want empty", got)
+		}
+		if got := truncateUTF8Bytes("角", 2); got != "" {
+			t.Fatalf("truncateUTF8Bytes(3-byte rune, max=2) = %q, want empty", got)
+		}
+		if got := truncateUTF8Bytes("角", 3); got != "角" {
+			t.Fatalf("truncateUTF8Bytes(3-byte rune, max=3) = %q, want 角", got)
+		}
+		// Invalid UTF-8 input is stopped safely at valid/byte boundaries without panic.
+		if got := truncateUTF8Bytes("a\xffb", 2); len(got) > 2 {
+			t.Fatalf("truncateUTF8Bytes(invalid) len = %d, want <= 2", len(got))
+		}
+	})
+
+	t.Run("labelFromName", func(t *testing.T) {
+		// 80 bytes falls mid-rune for 3-byte CJK characters (80 % 3 == 2).
+		longLabel := strings.Repeat("角", 40) + ".zip"
+		gotLabel := labelFromName(longLabel)
+		if gotLabel == nil {
+			t.Fatal("labelFromName returned nil for long multibyte name")
+		}
+		if !utf8.ValidString(*gotLabel) {
+			t.Fatalf("labelFromName produced invalid UTF-8: %x", []byte(*gotLabel))
+		}
+		if len(*gotLabel) > 80 {
+			t.Fatalf("labelFromName byte length = %d, want <= 80", len(*gotLabel))
+		}
+		if *gotLabel != strings.Repeat("角", 26) {
+			t.Fatalf("labelFromName = %q, want 26 full runes", *gotLabel)
+		}
+
+		// 4-byte emoji near the 80-byte boundary (1 + 20*4 = 81 bytes -> drops the 20th emoji cleanly).
+		emojiLabel := "a" + strings.Repeat("😀", 25) + ".zip"
+		gotEmoji := labelFromName(emojiLabel)
+		if gotEmoji == nil || !utf8.ValidString(*gotEmoji) || len(*gotEmoji) > 80 {
+			t.Fatalf("labelFromName(emoji) = %v, want valid UTF-8 <= 80 bytes", gotEmoji)
+		}
+		if *gotEmoji != "a"+strings.Repeat("😀", 19) {
+			t.Fatalf("labelFromName(emoji) = %q, want a + 19 full emoji runes", *gotEmoji)
+		}
+	})
+
+	t.Run("cleanName", func(t *testing.T) {
+		// cleanName passes through displayName (<=120 runes), which can still exceed 200 bytes for CJK/emoji.
+		// 200 % 3 == 2, so slicing d[:200] cuts through the 67th CJK character.
+		longClean := strings.Repeat("画", 80) + ".zip"
+		gotClean := cleanName(longClean)
+		if gotClean == nil {
+			t.Fatal("cleanName returned nil for long multibyte name")
+		}
+		if !utf8.ValidString(*gotClean) {
+			t.Fatalf("cleanName produced invalid UTF-8: %x", []byte(*gotClean))
+		}
+		if len(*gotClean) > 200 {
+			t.Fatalf("cleanName byte length = %d, want <= 200", len(*gotClean))
+		}
+		if *gotClean != strings.Repeat("画", 66) {
+			t.Fatalf("cleanName = %q, want 66 full runes", *gotClean)
+		}
+	})
+
+	t.Run("uniqueID", func(t *testing.T) {
+		// ASCII pack ids longer than 120 bytes truncate cleanly to 120 bytes + "-2".
+		s, err := New(t.TempDir(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		longASCII := strings.Repeat("a", 125)
+		vdir := filepath.Join(s.packsDir, longASCII, "1")
+		if err := os.MkdirAll(vdir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(vdir, "pack.json"), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gotASCII := s.uniqueID(longASCII)
+		if want := strings.Repeat("a", 120) + "-2"; gotASCII != want {
+			t.Fatalf("uniqueID(longASCII) = %q, want %q", gotASCII, want)
+		}
+
+		// uniqueIDStem guards against cutting multi-byte UTF-8 if a non-ASCII stem is ever passed.
+		// "a" + 45 CJK runes is 136 bytes; byte offset 120 lands inside a 3-byte rune ((120-1) % 3 == 2).
+		stem := uniqueIDStem("a" + strings.Repeat("模", 45) + "-3")
+		if !utf8.ValidString(stem) {
+			t.Fatalf("uniqueIDStem produced invalid UTF-8: %x", []byte(stem))
+		}
+		if len(stem) > 120 {
+			t.Fatalf("uniqueIDStem byte length = %d, want <= 120", len(stem))
+		}
+		if stem != "a"+strings.Repeat("模", 39) {
+			t.Fatalf("uniqueIDStem = %q, want a + 39 full runes", stem)
+		}
+	})
 }
