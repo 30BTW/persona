@@ -331,10 +331,12 @@ func scanLinkParens(line string, openParen int) int {
 	depth := 0
 	var quote byte
 	inAngle := false
+	beforeDest := true
 	seenSpace := false
 	for i := openParen; i < len(line); i++ {
 		ch := line[i]
 		if ch == '\\' && i+1 < len(line) {
+			beforeDest = false
 			i++
 			continue
 		}
@@ -350,16 +352,22 @@ func scanLinkParens(line string, openParen int) int {
 			}
 			continue
 		}
-		if i == openParen+1 && ch == '<' {
-			inAngle = true
-			continue
+		if i > openParen && beforeDest {
+			if ch == ' ' || ch == '\t' {
+				continue
+			}
+			beforeDest = false
+			if ch == '<' {
+				inAngle = true
+				continue
+			}
 		}
 		if seenSpace && (ch == '"' || ch == '\'') {
 			quote = ch
 			continue
 		}
 		if ch == ' ' || ch == '\t' {
-			if i > openParen+1 {
+			if i > openParen {
 				seenSpace = true
 			}
 			continue
@@ -837,7 +845,7 @@ func trimBareURL(u, prefix string) string {
 		switch {
 		case strings.HasSuffix(t, "**") && strings.Count(prefix, "**")%2 == 1:
 			t = strings.TrimSuffix(t, "**")
-		case strings.HasSuffix(t, "*") && !strings.HasSuffix(t, "**") && strings.HasSuffix(prefix, "*") && !strings.HasSuffix(prefix, "**"):
+		case strings.HasSuffix(t, "*") && !strings.HasSuffix(t, "**") && hasOddSingleStar(prefix):
 			t = strings.TrimSuffix(t, "*")
 		case strings.HasSuffix(t, "~~") && strings.Count(prefix, "~~")%2 == 1:
 			t = strings.TrimSuffix(t, "~~")
@@ -856,6 +864,31 @@ func trimBareURL(u, prefix string) string {
 		}
 		u = t
 	}
+}
+
+// hasOddSingleStar reports whether prefix has an unmatched single-`*` emphasis opener
+// (unescaped prose `*` runs of odd length such as `*` or `***` flip parity, while `**` does not).
+func hasOddSingleStar(prefix string) bool {
+	odd := false
+	for i := 0; i < len(prefix); {
+		if end, kind := nextNonProseSpan(prefix, i); kind != nonProseNone {
+			i = end
+			continue
+		}
+		if prefix[i] == '*' && !escapedAt(prefix[:i]) {
+			j := i
+			for j < len(prefix) && prefix[j] == '*' {
+				j++
+			}
+			if (j-i)%2 == 1 {
+				odd = !odd
+			}
+			i = j
+			continue
+		}
+		i++
+	}
+	return odd
 }
 
 func validBareHTTPURL(u string) bool {

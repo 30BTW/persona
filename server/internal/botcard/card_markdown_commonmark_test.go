@@ -1,0 +1,180 @@
+package botcard
+
+import (
+	"strings"
+	"testing"
+
+	"pgregory.net/rapid"
+)
+
+func TestCardMarkdownCommonMarkEdgeCases(t *testing.T) {
+	t.Run("four-backtick fence preserves inner triple-backtick code without escaping angle brackets", func(t *testing.T) {
+		in := strings.Join([]string{
+			"````markdown",
+			"```html",
+			`<div class="alert">hello</div>`,
+			"```",
+			"````",
+			"outside <tag>",
+		}, "\n")
+		want := strings.Join([]string{
+			"````markdown",
+			"```html",
+			`<div class="alert">hello</div>`,
+			"```",
+			"````",
+			"outside &#60;tag>",
+		}, "\n")
+		if got := CardMarkdown(in); got != want {
+			t.Fatalf("CardMarkdown 4-backtick fence:\n got %q\nwant %q", got, want)
+		}
+	})
+
+	t.Run("multi-backtick inline code with inner backticks preserves angle brackets and autolinks", func(t *testing.T) {
+		cases := []struct {
+			name string
+			in   string
+			want string
+		}{
+			{
+				name: "double backtick wrapping backtick and tag",
+				in:   "Use `` `<div>` `` and <raw>",
+				want: "Use `` `<div>` `` and &#60;raw>",
+			},
+			{
+				name: "double backtick with lone inner backtick before tag",
+				in:   "Code ``a ` <tag>`` outside <raw>",
+				want: "Code ``a ` <tag>`` outside &#60;raw>",
+			},
+			{
+				name: "triple backtick inline code span",
+				in:   "Inline ```<https://example.com/a_b>``` and <raw>",
+				want: "Inline ```<https://example.com/a_b>``` and &#60;raw>",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if got := CardMarkdown(tc.in); got != tc.want {
+					t.Fatalf("CardMarkdown(%q)\n got %q\nwant %q", tc.in, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("spaced angle-bracket link destination does not double-wrap or break on parens", func(t *testing.T) {
+		cases := []struct {
+			name string
+			in   string
+			want string
+		}{
+			{
+				name: "spaced angle destination in CardMarkdown",
+				in:   `See [doc]( <https://example.com/a_(b)> ) now`,
+				want: `See [doc]( https://example.com/a_%28b%29 ) now`,
+			},
+			{
+				name: "spaced angle destination with unbalanced paren inside angle brackets",
+				in:   `See [doc]( <https://example.com/a)b_c> ) now`,
+				want: `See [doc]( https://example.com/a%29b_c ) now`,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if got := CardMarkdown(tc.in); got != tc.want {
+					t.Fatalf("CardMarkdown(%q)\n got %q\nwant %q", tc.in, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("italicized and bold-italicized bare URLs trim closing emphasis stars", func(t *testing.T) {
+		cases := []struct {
+			name string
+			in   string
+			want string
+		}{
+			{
+				name: "italic phrase ending with bare url",
+				in:   "*see https://example.com/my_doc*",
+				want: "*see [example.com/my&#95;doc](https://example.com/my_doc)*",
+			},
+			{
+				name: "bold-italic phrase ending with bare url",
+				in:   "***see https://example.com/my_doc***",
+				want: "***see [example.com/my&#95;doc](https://example.com/my_doc)***",
+			},
+			{
+				name: "bold then italic phrase ending with bare url",
+				in:   "**note** *see https://example.com/my_doc*",
+				want: "**note** *see [example.com/my&#95;doc](https://example.com/my_doc)*",
+			},
+			{
+				name: "closed italic earlier does not trim literal star in url",
+				in:   "*note* see https://example.com/my_doc*",
+				want: "*note* see [example.com/my&#95;doc&#42;](https://example.com/my_doc*)",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				got := protectMarkdownURLs(tc.in)
+				if got != tc.want {
+					t.Fatalf("protectMarkdownURLs(%q)\n got %q\nwant %q", tc.in, got, tc.want)
+				}
+				if again := protectMarkdownURLs(got); again != got {
+					t.Fatalf("protectMarkdownURLs not idempotent:\nfirst  %q\nsecond %q", got, again)
+				}
+			})
+		}
+	})
+}
+
+func TestCardMarkdownCommonMarkRapid(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		fenceLen := rapid.IntRange(3, 6).Draw(t, "fenceLen")
+		fenceCh := rapid.SampledFrom([]string{"`", "~"}).Draw(t, "fenceCh")
+		outerFence := strings.Repeat(fenceCh, fenceLen)
+		innerTag := rapid.SampledFrom([]string{"<div>", "<https://example.com/a_b>", "<at id=1>"}).Draw(t, "innerTag")
+		innerFence := ""
+		if fenceLen > 3 {
+			innerFence = strings.Repeat(fenceCh, fenceLen-1)
+		}
+
+		// A fenced block containing shorter inner fences and raw angle brackets must pass through verbatim.
+		var fenced strings.Builder
+		fenced.WriteString(outerFence + "txt\n")
+		if innerFence != "" {
+			fenced.WriteString(innerFence + "\n")
+		}
+		fenced.WriteString(innerTag + "\n")
+		if innerFence != "" {
+			fenced.WriteString(innerFence + "\n")
+		}
+		fenced.WriteString(outerFence)
+
+		inlineTicks := strings.Repeat("`", rapid.IntRange(2, 4).Draw(t, "inlineTicks"))
+		innerTick := strings.Repeat("`", len(inlineTicks)-1)
+		inlineSpan := inlineTicks + " " + innerTick + " " + innerTag + " " + inlineTicks
+
+		emphasis := rapid.SampledFrom([]string{"*", "**", "***", "~~"}).Draw(t, "emphasis")
+		urlWord := rapid.SampledFrom([]string{"my_doc", "a_(1)", "v_2"}).Draw(t, "urlWord")
+		emphLine := emphasis + "see https://example.com/" + urlWord + emphasis
+
+		doc := fenced.String() + "\n" + inlineSpan + "\n" + emphLine
+		got := CardMarkdown(doc)
+
+		if !strings.Contains(got, fenced.String()) {
+			t.Fatalf("fenced code block corrupted:\nwant substring %q\nin %q", fenced.String(), got)
+		}
+		if !strings.Contains(got, inlineSpan) {
+			t.Fatalf("inline code span corrupted:\nwant substring %q\nin %q", inlineSpan, got)
+		}
+		if !strings.HasSuffix(got, emphasis) {
+			t.Fatalf("trailing emphasis %q lost from bare URL line: %q", emphasis, got)
+		}
+		// protectMarkdownURLs must remain strictly idempotent on the line.
+		once := protectMarkdownURLs(emphLine)
+		if twice := protectMarkdownURLs(once); twice != once {
+			t.Fatalf("protectMarkdownURLs not idempotent on %q: %q -> %q", emphLine, once, twice)
+		}
+	})
+}
