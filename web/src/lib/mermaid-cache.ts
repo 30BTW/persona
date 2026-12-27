@@ -5,7 +5,8 @@ import { sha256Hex } from "./text-digest";
 const DB = "persona-mermaid";
 // Bump when the stored shape or Persona's Mermaid rendering options change, or when stored diagrams were drawn wrong.
 // 2: under Reduce Motion, version 1 could hold flowcharts laid out from wrong measurements.
-const SCHEMA_VERSION = 2;
+// 3: Persona-native Mermaid base theme, flattened rounded decision diamonds with edge snapping, zoom-safe wrapping, and dark-mode inline-style harmonization.
+const SCHEMA_VERSION = 3;
 const STORE = "svg";
 const BY_LAST_USE = "byLastUse";
 const MAX_ENTRIES = 80;
