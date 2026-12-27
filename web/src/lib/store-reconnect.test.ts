@@ -492,13 +492,13 @@ describe("a slow refresh() does not put back an older snapshot", () => {
     const held = holdFetch(["/assistant", "/tasks"]);
     connect();
     mainPending = false;
-    const pending = refreshTodos({ coalesce: true });
+    const pending = Promise.all([refreshTodos({ coalesce: true }), refreshTodos({ invalidate: true })]);
     await settle();
     expect(fetched(fetcher)).not.toContain("/api/v1/todos");
     last().open();
     last().push({ type: "hello", features: ["tasks_contracts_v1"] });
     await settle();
-    expect(fetched(fetcher)).toContain("/api/v1/tasks");
+    expect(held["/tasks"]).toHaveLength(1);
     const headers = { "X-Persona-Tasks-Owner-Rows": "1" };
     for (const reply of held["/tasks"]) reply({ tasks: [] }, { headers });
     await settle();

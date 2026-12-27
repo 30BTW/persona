@@ -141,7 +141,9 @@ export function startEarlyReads(): void {
       const manager = context.route || (defaultKnown() ? defaultManager() : "");
       if (manager && body.manager && body.manager !== manager) return;
       const mid = mainConversationMachine(body);
-      if (mid) startItems(context, mid, body.main, readPaths);
+      // Match ChatView's main-page query when the profile supplies the fold preference.
+      if (mid) startItems(context, mid, body.main, readPaths,
+        body.main_background_folded === true && !body.main_background_to_notifications);
     }).catch(() => {}).finally(() => {
       if (pendingItemReads === readPaths) pendingItemReads = undefined;
     });

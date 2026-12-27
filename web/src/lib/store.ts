@@ -2732,7 +2732,14 @@ async function readTodosByDomains(dedupe: boolean, _kept: { etag: string } | nul
   let counts: DomainTasksPage["counts"];
   const last = lastClosedWindows;
   lastClosedWindows = null; // until this read has gone well too
-  const early = last?.owner === owner && last.roster && last.roster === rosterManagers() ? readClosedWindows(last.managers, dedupe) : undefined;
+  // On startup a single advertised manager can serve both windows from one
+  // in-flight snapshot. The same count and manager checks below still guard reuse.
+  const roster = currentRoster();
+  const solo = !last && dedupe && roster?.managers.length === 1 && roster.managers[0];
+  const early = last?.owner === owner && last.roster && last.roster === rosterManagers()
+    ? readClosedWindows(last.managers, dedupe)
+    : solo && solo.online && solo.tasks_contracts_v1 && !solo.installing && taskDomainBackboneEnabled(state.features, false)
+      ? readClosedWindows([solo.id], true) : undefined;
   let cursor: string | undefined;
   // Page the active domain to the whole open list the legacy `/todos` backbone carried (the Core route caps one
   // page at 200). A safety bound keeps a pathological cursor from looping; the closed window stays bounded below.
@@ -2847,6 +2854,7 @@ async function readTodosByDomains(dedupe: boolean, _kept: { etag: string } | nul
 // Messages can paint before both hello and the assistant profile. Sidebar reconciliation,
 // foreground events and push invalidations all need the same transport decision (#44608).
 let taskDiscovery: Promise<boolean> | undefined;
+let discoveredRead: { answer: Promise<boolean>; invalidate?: boolean; invalidateDetails?: boolean } | undefined;
 let finishTaskDiscovery: ((current: boolean) => void) | undefined;
 function beginTaskDiscovery() {
   taskDiscovery = new Promise((resolve) => {
@@ -2859,7 +2867,7 @@ function beginTaskDiscovery() {
     }, 4_000);
     finishTaskDiscovery = (current) => {
       clearTimeout(timer);
-      taskDiscovery = finishTaskDiscovery = undefined;
+      discoveredRead = taskDiscovery = finishTaskDiscovery = undefined;
       resolve(current);
     };
   });
@@ -3270,7 +3278,17 @@ export function refreshTodos(opts?: { coalesce?: boolean; invalidate?: boolean; 
 async function refreshTodosApplied(opts?: { coalesce?: boolean; invalidate?: boolean; invalidateDetails?: boolean }): Promise<boolean> {
   if (taskDiscovery) {
     const owner = credentialOwner();
-    if (!await taskDiscovery || owner !== credentialOwner()) return false;
+    // All waiters precede dispatch. Preserve the strongest invalidation requested
+    // before discovery, then allow later writes to start a fresh read.
+    const pending: NonNullable<typeof discoveredRead> = discoveredRead ??= {
+      answer: taskDiscovery.then((current): boolean | Promise<boolean> =>
+        current && owner === credentialOwner() && refreshTodosApplied({
+          coalesce: true, invalidate: pending.invalidate, invalidateDetails: pending.invalidateDetails,
+        })),
+    };
+    pending.invalidate ||= opts?.invalidate;
+    pending.invalidateDetails ||= opts?.invalidateDetails;
+    return pending.answer;
   }
   if (opts?.invalidate) {
     readBackoff.reset("/todos");

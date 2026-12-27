@@ -16,14 +16,22 @@ import (
 
 // Source checks both the process-local revisions and the committed store snapshot.
 type Source struct {
-	store  SourceStore
-	scoped bool
-	now    func() time.Time
-	local  func() Version
+	writes, moves uint64
+	store         SourceStore
+	scoped        bool
+	now           func() time.Time
+	local         func() Version
 }
 
 func NewSource(store SourceStore, scoped bool, now func() time.Time, local func() Version) Source {
-	return Source{store, scoped, now, local}
+	return Source{store: store, scoped: scoped, now: now, local: local}
+}
+
+// WithTaskChanges separates reads across a write or pending run change, even
+// before the materialized view generation advances.
+func (s Source) WithTaskChanges(writes, moves uint64) Source {
+	s.writes, s.moves = writes, moves
+	return s
 }
 
 func (s Source) version(ctx context.Context) (Version, error) {
@@ -214,9 +222,18 @@ const keptLists = 4
 // shared by every filter, search and cursor of it. A read waits for the one before it; history never waits behind a
 // live board read.
 type Projection[T any] struct {
-	mu      sync.Mutex
-	kept    []keptList[T] // the one read last is at the end
-	cursors *cursorSnapshotStore[T]
+	flights    InFlight[pageReadKey, T]
+	cursorOnce sync.Once
+	mu         sync.Mutex
+	kept       []keptList[T] // the one read last is at the end
+	cursors    *cursorSnapshotStore[T]
+}
+
+type pageReadKey struct {
+	query         string
+	language      i18n.Lang
+	version       Version
+	writes, moves uint64
 }
 
 type keptList[T any] struct {
@@ -274,11 +291,10 @@ func (cache *Projection[T]) ReadMatching(ctx context.Context, s Source, query st
 }
 
 func (cache *Projection[T]) cursorStore() *cursorSnapshotStore[T] {
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
-	if cache.cursors == nil {
+	// The store guards its own entries. A continuation need not wait for a live rebuild.
+	cache.cursorOnce.Do(func() {
 		cache.cursors = newCursorSnapshotStore[T](CursorSnapshotMaxEntries, CursorSnapshotMaxBytes, CursorSnapshotTTL)
-	}
+	})
 	return cache.cursors
 }
 
@@ -319,18 +335,40 @@ func (cache *Projection[T]) ReadOrCursor(
 	if !s.scoped {
 		ctx = WithRunDeadline(ctx)
 	}
-	val, err := cache.ReadMatching(ctx, s, query, match, func(ctx context.Context) (T, error) {
-		value, err := build(ctx)
-		if err == nil && size(value) > CursorSnapshotMaxBytes {
-			RejectInput(ctx)
-		}
-		return value, err
-	})
+	read := func(ctx context.Context) (T, error) {
+		return cache.ReadMatching(ctx, s, query, match, func(ctx context.Context) (T, error) {
+			value, err := build(ctx)
+			if err == nil && size(value) > CursorSnapshotMaxBytes {
+				RejectInput(ctx)
+			}
+			return value, err
+		})
+	}
+	val, err := cache.readPage(ctx, s, query, match, read)
 	if err != nil {
 		return val, "", nil, err
 	}
 	pin := func(v T) string { return cache.PinCursor(ctx, s, query, dedup(v), v, size(v)) }
 	return val, "", pin, nil
+}
+
+// Share only overlapping reads of the same committed and local revisions. Even a
+// snapshot too large to keep can serve concurrent filters. A more demanding
+// reader (e.g. a search of archived notes) still checks the result before use.
+func (cache *Projection[T]) readPage(ctx context.Context, s Source, query string, match func(T) bool, read func(context.Context) (T, error)) (T, error) {
+	if s.scoped || s.store == nil {
+		return read(ctx)
+	}
+	version, err := s.version(ctx)
+	if err != nil {
+		return read(ctx)
+	}
+	key := pageReadKey{query, i18n.From(ctx), version, s.writes, s.moves}
+	value, shared, err := cache.flights.Do(ctx, key, read)
+	if shared && err == nil && match != nil && !match(value) {
+		return read(ctx)
+	}
+	return value, err
 }
 
 // tracedBuild is build as the list's build span (telemetry.ListPhase): the phases it reads its rows in go under it.

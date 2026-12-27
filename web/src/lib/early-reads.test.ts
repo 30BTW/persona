@@ -392,6 +392,22 @@ it("ignores a cached page from a different manager and uses the matching assista
   await expect(takeEarlyItems(mainPath, credentialOwner())).resolves.toEqual(page);
 });
 
+it.each([
+  [true, false, true],
+  [false, false, false],
+  [true, true, false],
+])("reuses main items for folded=%s detached=%s", async (folded, detached, expected) => {
+  fetcher.mockResolvedValueOnce(Response.json({
+    ...body, main_machine_id: "main-machine", main_background_folded: folded, main_background_to_notifications: detached,
+  }));
+  fetcher.mockResolvedValueOnce(Response.json(page));
+  startEarlyReads();
+  await takeEarlyAssistant(context());
+  const query = itemsPageQuery(expected, { meta: true });
+  await expect(takeEarlyItems(mainPath, credentialOwner(), { query })).resolves.toEqual(page);
+  expect(requestPaths()).toHaveLength(2);
+});
+
 it("without a feed cache waits for the assistant before reading the main's items even if another path has been read", async () => {
   fetcher.mockResolvedValueOnce(Response.json({
     ...body, machine_id: "new-chat-machine", conversations: [{ session_id: "main", machine_id: "main-machine" }],

@@ -733,9 +733,9 @@ describe("the closed window is read together with the open list", () => {
       sent, away, unlisted,
       /** One refresh: what is sent before the open list answers, and what after. meanwhile happens before its page of that
        *  number answers. */
-      async read(meanwhile = () => {}, page = 0, failed = false) {
+      async read(meanwhile = () => {}, page = 0, failed = false, coalesce = false) {
         sent.length = 0;
-        const done = refreshTodos();
+        const done = refreshTodos({ coalesce });
         let before: string[] = [];
         for (let i = 0; ; i += 1) {
           await settle();
@@ -762,6 +762,17 @@ describe("the closed window is read together with the open list", () => {
     vi.unstubAllGlobals();
     resetRoster();
     reset();
+  });
+
+  it("overlaps the first advertised single-manager startup windows and repairs a count mismatch", async () => {
+    const lists = { assistant: { open: ["t1"], closed: ["t0"] } };
+    const h = hub(lists);
+    const timing = await h.read(() => {
+      lists.assistant.open = [];
+      lists.assistant.closed.push("t1");
+    }, 0, false, true);
+    expect(timing).toEqual({ before: ["closed assistant", "open"], after: ["closed assistant"] });
+    expect(shown()).toEqual(["t0", "t1"]);
   });
 
   it("waits for the open list the first time, and asks for both at once from then on", async () => {
