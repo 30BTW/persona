@@ -66,6 +66,9 @@ func PolicyFor(mode string) PolicySpec {
 	}
 }
 
+// SandboxPolicy is the sandbox of a turn/start.
+type SandboxPolicy = sandboxPolicy
+
 // sandboxPolicy keeps false, omitted, and an explicit empty list distinct.
 // A full-access sandbox has only a type; read-only never has writable roots.
 type sandboxPolicy struct {

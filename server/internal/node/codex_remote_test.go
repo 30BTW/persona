@@ -189,17 +189,11 @@ func TestCodexRemoteQueuesBeforeSteering(t *testing.T) {
 	if f.count("thread/resume") != 1 || f.count("turn/start") != 1 {
 		t.Fatal("first message routing")
 	}
-	f.mu.Lock()
-	f.response = func(method string, _ map[string]any) (any, bool) {
+	f.responds(func(method string, _ map[string]any) (any, bool) {
 		return map[string]any{"queuedSubmission": map[string]any{"id": "accepted"}}, method == "thread/queue/add"
-	}
-	f.mu.Unlock()
+	})
 	for i, status := range []string{proto.StatusWorking, proto.StatusBlocked} {
-		c.mu.Lock()
-		thread := c.threads[remoteRaw]
-		thread.status = status
-		c.threads[remoteRaw] = thread
-		c.mu.Unlock()
+		changeThread(c, func(t *remoteThread) { t.status = status })
 		ctx, queued := withSendQueued(context.WithValue(t.Context(), sendTraceKey{}, "message-id"))
 		if err := n.send(ctx, id, "follow up", nil, sendOpts{}); err != nil || !*queued {
 			t.Fatalf("%s send = %v, queued = %v", status, err, *queued)
@@ -217,11 +211,7 @@ func TestCodexRemoteQueuesBeforeSteering(t *testing.T) {
 	if err := n.send(t.Context(), id, "blocked", nil, sendOpts{Steer: true}); err == nil || f.count("turn/steer") != 0 {
 		t.Fatalf("rejected queue crossed a blocked card: %v", err)
 	}
-	c.mu.Lock()
-	thread := c.threads[remoteRaw]
-	thread.status = proto.StatusWorking
-	c.threads[remoteRaw] = thread
-	c.mu.Unlock()
+	changeThread(c, func(t *remoteThread) { t.status = proto.StatusWorking })
 	_, err := nodeCall(t, n, "session.send", map[string]any{"session_id": id, "text": "wait", "steer": false})
 	if err == nil || f.count("thread/queue/add") != 4 || f.count("turn/steer") != 0 {
 		t.Fatalf("explicit Queue fell through to steer: %v", err)
@@ -229,6 +219,12 @@ func TestCodexRemoteQueuesBeforeSteering(t *testing.T) {
 	err = n.send(context.Background(), id, "合成插话", nil, sendOpts{})
 	if err == nil || f.count("thread/queue/add") != 5 || f.count("turn/start") != 1 || f.count("turn/steer") != 1 {
 		t.Fatalf("steer fallback: %v", err)
+	}
+	f.mu.Lock()
+	f.rejectMessage = "no active turn to steer"
+	f.mu.Unlock()
+	if err := n.sendCodexInterjection(t.Context(), id, "an answer"); err == nil || f.count("thread/queue/add") != 5 || f.count("turn/start") != 1 || f.count("turn/steer") != 2 {
+		t.Fatalf("an answer went past the turn that asked: %v", err)
 	}
 	if err := n.interruptCodex(context.Background(), id); err != nil {
 		t.Fatal(err)

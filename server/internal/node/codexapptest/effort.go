@@ -67,6 +67,21 @@ type SettingsServer struct {
 	Respond     func(func(string, map[string]any) (any, bool))
 }
 
+// SandboxPolicy is the sandbox a turn in mode asks for, as the untyped fields a fake app-server reports.
+func SandboxPolicy(mode, memDir string) map[string]any {
+	_, s := codex.PolicyFor(mode).Turn(memDir).ProjectTurn()
+	sandbox := map[string]any{"type": s.Type}
+	if s.NetworkAccess != nil {
+		sandbox["networkAccess"] = *s.NetworkAccess
+	}
+	if s.WritableRoots != nil {
+		sandbox["writableRoots"] = *s.WritableRoots
+		sandbox["excludeSlashTmp"] = *s.ExcludeSlashTmp
+		sandbox["excludeTmpdirEnvVar"] = *s.ExcludeTmpdirEnvVar
+	}
+	return sandbox
+}
+
 func workspacePolicy(home string) map[string]any {
 	return map[string]any{"type": "workspaceWrite", "networkAccess": false, "writableRoots": []string{home}, "excludeSlashTmp": true, "excludeTmpdirEnvVar": true}
 }

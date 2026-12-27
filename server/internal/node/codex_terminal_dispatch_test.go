@@ -51,11 +51,7 @@ func TestCodexTerminalQueueDispatchRequiresLivePaneAndBusyOwner(t *testing.T) {
 	}
 
 	c := n.codices.remotes["one"]
-	c.mu.Lock()
-	th := c.threads[remoteRaw]
-	th.status, th.turn = proto.StatusWorking, "dispatch-turn"
-	c.threads[remoteRaw] = th
-	c.mu.Unlock()
+	changeThread(c, func(t *remoteThread) { t.status, t.turn = proto.StatusWorking, "dispatch-turn" })
 
 	use, err = n.codexTerminalQueueDispatch(withSessionRoute(context.Background(), route), id, "codex")
 	if err != nil || !use {
@@ -80,11 +76,7 @@ func TestCodexTerminalQueueHelperAddsPersistentQueueAndProjects(t *testing.T) {
 	if err := n.send(context.Background(), id, "seed", nil, sendOpts{}); err != nil {
 		t.Fatal(err)
 	}
-	c.mu.Lock()
-	th := c.threads[remoteRaw]
-	th.status, th.turn = proto.StatusWorking, "helper-turn"
-	c.threads[remoteRaw] = th
-	c.mu.Unlock()
+	changeThread(c, func(t *remoteThread) { t.status, t.turn = proto.StatusWorking, "helper-turn" })
 	f.mu.Lock()
 	f.response = func(method string, _ map[string]any) (any, bool) {
 		switch method {

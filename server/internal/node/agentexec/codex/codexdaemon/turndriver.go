@@ -18,11 +18,16 @@ type TurnConn interface {
 	SeenTurn(thread string) string
 	// ReadTurn asks the app-server which turn runs in thread, "" when none does or it does not answer.
 	ReadTurn(ctx context.Context, thread string) string
+	// BeginTurn marks thread as starting a turn of Persona's, and returns what the turn takes along. ctx is the
+	// sender's: a plan it carries is checked a last time together with the mark, and an error leaves the thread unmarked.
+	// The turn is asked for right after.
+	BeginTurn(ctx context.Context, session, thread string) (TurnSettings, error)
 	// Call sends one request. Its error is the app-server's or the connection's own.
 	Call(ctx context.Context, method string, params, reply any) error
 }
 
-// TurnDriver stops the turns of one app-server connection, which holds it for as long as it lives. It takes no lock. A binding's session is the thread's id on the app-server.
+// TurnDriver sends to the threads of one app-server connection and stops their turns. The connection holds it for as
+// long as it lives. It takes no lock. A binding's session is the thread's id on the app-server.
 type TurnDriver struct{ conn TurnConn }
 
 var _ agentexec.Interrupter = TurnDriver{}

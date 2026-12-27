@@ -33,6 +33,7 @@ type appServer struct {
 	waits   bool                     // the turn waits for an approval
 	moves   []string                 // each request that puts something into the thread, "method params", in order
 	resumed []string                 // the parameters of each thread/resume
+	settled []string                 // the parameters of each thread/settings/update
 	skills  []map[string]any         // what skills/list finds
 	says    map[string]any           // by method: the whole answer, {"error": …} or {"result": …}, instead of the usual one
 	drops   map[string]bool          // the methods that close the connection instead of an answer
@@ -84,6 +85,15 @@ func (s *appServer) end(turn string) {
 	s.mu.Unlock()
 	write(socket, map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": thread, "turn": map[string]any{"id": turn, "status": "completed"}}})
 	s.n.untilRow("the turn's end on "+s.name, thread, func(row proto.Session) bool { return row.Status == proto.StatusDone })
+}
+
+// tells sends the node an event about the thread.
+func (s *appServer) tells(method string, params map[string]any) {
+	params["threadId"] = thread
+	s.mu.Lock()
+	socket := s.socket
+	s.mu.Unlock()
+	write(socket, map[string]any{"method": method, "params": params})
 }
 
 // stop ends the app-server and its connection.
@@ -157,6 +167,8 @@ func (s *appServer) answer(method string, params json.RawMessage) (answer map[st
 		s.moves = append(s.moves, method+" "+string(params))
 	case "thread/resume":
 		s.resumed = append(s.resumed, string(params))
+	case "thread/settings/update":
+		s.settled = append(s.settled, string(params))
 	}
 	if s.drops[method] {
 		return nil, true

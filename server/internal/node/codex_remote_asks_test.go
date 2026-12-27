@@ -3,9 +3,11 @@
 package node
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -27,6 +29,25 @@ func codexRemoteAskFixture(t *testing.T) (*Node, *fakeHub, *remoteFixture, *code
 	return n, hub, f, c, id
 }
 
+func (h *fakeHub) answers(f func(proto.Interaction) proto.Resolution) {
+	h.mu.Lock()
+	h.answer = f
+	h.mu.Unlock()
+}
+func (f *remoteFixture) responds(r func(string, map[string]any) (any, bool)) {
+	f.mu.Lock()
+	f.response = r
+	f.mu.Unlock()
+}
+
+func changeThread(c *codexRemote, change func(*remoteThread)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t := c.threads[remoteRaw]
+	change(&t)
+	c.threads[remoteRaw] = t
+}
+
 func codexRemoteAskMessage(method string, params map[string]any) codexMessage {
 	data, _ := json.Marshal(params)
 	return codexMessage{ID: json.RawMessage(`17`), Method: method, Params: data}
@@ -34,9 +55,7 @@ func codexRemoteAskMessage(method string, params map[string]any) codexMessage {
 
 func codexRemoteAskAnswer(t *testing.T, hub *fakeHub, f *remoteFixture, c *codexRemote, m codexMessage, res proto.Resolution) (proto.Interaction, map[string]any) {
 	t.Helper()
-	hub.mu.Lock()
-	hub.answer = func(proto.Interaction) proto.Resolution { return res }
-	hub.mu.Unlock()
+	hub.answers(func(proto.Interaction) proto.Resolution { return res })
 	c.message(m)
 	waitFor(t, "explicit app-server reply", func() bool { return f.replyCount() == 1 })
 	f.mu.Lock()
@@ -273,9 +292,7 @@ func TestCodexRemoteAskRejectsNonUserAnswers(t *testing.T) {
 	} {
 		t.Run(string(mustJSON(res)), func(t *testing.T) {
 			_, hub, f, c, _ := codexRemoteAskFixture(t)
-			hub.mu.Lock()
-			hub.answer = func(proto.Interaction) proto.Resolution { return res }
-			hub.mu.Unlock()
+			hub.answers(func(proto.Interaction) proto.Resolution { return res })
 			c.request(codexRemoteAskMessage("item/commandExecution/requestApproval", map[string]any{"threadId": remoteRaw, "command": "go test ./...",
 				"availableDecisions": []string{"accept"}, "proposedExecpolicyAmendment": []string{"go", "test"}}))
 			waitFor(t, "unanswered request released", func() bool {
@@ -331,11 +348,8 @@ func TestCodexRemotePlanConfirmation(t *testing.T) {
 			n.state.put(id, sessionState{AppMode: "plan", PlanThen: "default"})
 			answers := make(chan proto.Resolution, 1)
 			t.Cleanup(func() { close(answers) })
-			hub.mu.Lock()
-			hub.answer = func(proto.Interaction) proto.Resolution { return <-answers }
-			hub.mu.Unlock()
-			f.mu.Lock()
-			f.response = func(method string, p map[string]any) (any, bool) {
+			hub.answers(func(proto.Interaction) proto.Resolution { return <-answers })
+			f.responds(func(method string, p map[string]any) (any, bool) {
 				if method == "thread/read" && p["includeTurns"] == true {
 					return codexRemotePlanRead("idle", "planning"), true
 				}
@@ -343,8 +357,7 @@ func TestCodexRemotePlanConfirmation(t *testing.T) {
 					return map[string]any{"prompt": "Execute the approved plan."}, true
 				}
 				return nil, false
-			}
-			f.mu.Unlock()
+			})
 			codexRemotePendingPlan(t, c, hub)
 			ix := hub.interactions()[0]
 			if ix.Kind != proto.IxPlan || ix.ToolName != "ExitPlanMode" || ix.Agent != "codex" || ix.SessionID != id || ix.ToolUseID != "plan-1" || ix.Plan != "1. Inspect the change.\n2. Run the checks." || ix.PlanThen != "default" {
@@ -388,9 +401,7 @@ func TestCodexRemotePlanDismissedOnComputerActivity(t *testing.T) {
 			n, hub, f, c, id := codexRemoteAskFixture(t)
 			answers := make(chan proto.Resolution, 1)
 			t.Cleanup(func() { close(answers) })
-			hub.mu.Lock()
-			hub.answer = func(proto.Interaction) proto.Resolution { return <-answers }
-			hub.mu.Unlock()
+			hub.answers(func(proto.Interaction) proto.Resolution { return <-answers })
 			codexRemotePendingPlan(t, c, hub)
 			params := map[string]any{}
 			if method == "turn/started" {
@@ -430,12 +441,9 @@ func TestCodexRemotePlanRechecksDaemonBeforeContinuation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, hub, f, c, _ := codexRemoteAskFixture(t)
 			yes := true
-			hub.mu.Lock()
-			hub.answer = func(proto.Interaction) proto.Resolution { return proto.Resolution{Approve: &yes} }
-			hub.mu.Unlock()
+			hub.answers(func(proto.Interaction) proto.Resolution { return proto.Resolution{Approve: &yes} })
 			read := make(chan struct{}, 2)
-			f.mu.Lock()
-			f.response = func(method string, p map[string]any) (any, bool) {
+			f.responds(func(method string, p map[string]any) (any, bool) {
 				switch {
 				case method == "thread/read" && p["includeTurns"] == true:
 					read <- struct{}{}
@@ -451,13 +459,55 @@ func TestCodexRemotePlanRechecksDaemonBeforeContinuation(t *testing.T) {
 					return map[string]any{"prompt": "Implement the plan."}, true
 				}
 				return nil, false
-			}
-			f.mu.Unlock()
+			})
 			codexRemotePendingPlan(t, c, hub)
 			waitFor(t, "plan history checked", func() bool { return len(read) == 1+tc.wantPrepare })
 			waitFor(t, "plan decision finished", func() bool { return threadOf(c, remoteRaw).plan == nil })
 			if f.count("thread/prepareApprovedPlan") != tc.wantPrepare || f.count("turn/start") != 0 || f.count("turn/steer") != 0 {
 				t.Fatal("stale plan executed")
+			}
+		})
+	}
+}
+
+// lateLook runs look at the first Err after it is armed.
+type lateLook struct {
+	context.Context
+	armed atomic.Bool
+	look  func()
+}
+
+func (l *lateLook) Err() error {
+	if l.armed.CompareAndSwap(true, false) {
+		l.look()
+	}
+	return l.Context.Err()
+}
+
+// A confirmed plan and another session's message are not sent to a thread that works. The plan is looked at again
+// together with the start of its turn: a turn begun on the computer right after the check before that still stops it.
+func TestCodexRemoteGivesWayToATurn(t *testing.T) {
+	for name, want := range map[string]error{"plan": errCodexPlanSuperseded, "plan, at the last moment": errCodexPlanSuperseded, "another session": a2aBusy()} {
+		t.Run(name, func(t *testing.T) {
+			n, hub, f, c, id := codexRemoteAskFixture(t)
+			hub.answers(func(proto.Interaction) proto.Resolution { <-t.Context().Done(); return proto.Resolution{} })
+			codexRemotePendingPlan(t, c, hub)
+			ctx := &lateLook{Context: context.WithValue(t.Context(), codexPlanDecisionKey{}, codexPlanDecision{owner: c, plan: threadOf(c, remoteRaw).plan}),
+				look: func() {
+					codexRemoteAskEvent(c, "turn/started", map[string]any{"turn": map[string]any{"id": "computer"}})
+				}}
+			f.responds(func(method string, p map[string]any) (any, bool) {
+				ctx.armed.Store(method == "thread/read" && p["includeTurns"] == true)
+				return codexRemotePlanRead("idle", "planning"), method == "thread/read"
+			})
+			if want != errCodexPlanSuperseded {
+				ctx.Context = context.WithValue(t.Context(), a2aIdleKey{}, false)
+			}
+			if name != "plan, at the last moment" {
+				ctx.look()
+			}
+			if err := n.sendCodex(ctx, id, "go on", nil); err == nil || err.Error() != want.Error() || f.count("turn/start")+f.count("turn/steer")+f.count("thread/queue/add") != 0 {
+				t.Fatalf("the thread's turn was not left alone: %v", err)
 			}
 		})
 	}
@@ -481,14 +531,11 @@ func TestCodexRemotePlanFallback(t *testing.T) {
 			n, hub, f, c, id := codexRemoteAskFixture(t)
 			n.state.put(id, sessionState{PlanThen: tc.recorded})
 			yes := true
-			hub.mu.Lock()
-			hub.answer = func(proto.Interaction) proto.Resolution {
+			hub.answers(func(proto.Interaction) proto.Resolution {
 				// The recorded mode on the card wins over a conflicting client answer.
 				return proto.Resolution{Approve: &yes, Mode: "auto"}
-			}
-			hub.mu.Unlock()
-			f.mu.Lock()
-			f.response = func(method string, p map[string]any) (any, bool) {
+			})
+			f.responds(func(method string, p map[string]any) (any, bool) {
 				switch {
 				case method == "thread/read" && p["includeTurns"] == true:
 					if tc.paginated {
@@ -506,8 +553,7 @@ func TestCodexRemotePlanFallback(t *testing.T) {
 					return &codexError{Code: tc.turnError, Message: "continuation rejected"}, true
 				}
 				return nil, false
-			}
-			f.mu.Unlock()
+			})
 			codexRemotePendingPlan(t, c, hub)
 			if got := hub.interactions()[0].PlanThen; got != tc.mode {
 				t.Fatalf("plan following mode = %q, want %q", got, tc.mode)
@@ -576,9 +622,7 @@ func TestCodexRemotePlanExitOmitsReasoningEffortForNoEffortModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	yes := true
-	hub.mu.Lock()
-	hub.answer = func(proto.Interaction) proto.Resolution { return proto.Resolution{Approve: &yes} }
-	hub.mu.Unlock()
+	hub.answers(func(proto.Interaction) proto.Resolution { return proto.Resolution{Approve: &yes} })
 
 	codexRemotePendingPlan(t, c, hub)
 	waitFor(t, "plan continuation started", func() bool {

@@ -32,11 +32,7 @@ func TestCodexSendNowReachableUnderLeasedAppServerRoute(t *testing.T) {
 	n.agents = map[string]host.Agent{id: {Agent: "codex", PaneID: "wR:p1", AgentStatus: proto.StatusWorking}}
 	n.mu.Unlock()
 	c := n.codices.remotes["one"]
-	c.mu.Lock()
-	th := c.threads[remoteRaw]
-	th.status, th.turn = proto.StatusWorking, "review-turn"
-	c.threads[remoteRaw] = th
-	c.mu.Unlock()
+	changeThread(c, func(t *remoteThread) { t.status, t.turn = proto.StatusWorking, "review-turn" })
 
 	deleted := false
 	f.mu.Lock()

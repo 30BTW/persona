@@ -62,6 +62,13 @@ func (s *appServer) set(change func()) {
 	change()
 }
 
+// count is how many requests one of the app-server's lists holds.
+func (s *appServer) count(list *[]string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(*list)
+}
+
 func failure(code int, message string) map[string]any {
 	return map[string]any{"error": map[string]any{"code": code, "message": message}}
 }
@@ -372,6 +379,93 @@ func TestSendCodexRefused(t *testing.T) {
 			t.Errorf("the manager read %+v", have)
 		}
 	})
+}
+
+// A message waits while the thread's settings are changed. Whoever has the thread by then is looked up again: when that
+// is another app-server, or no longer one alone, the message goes to neither.
+func TestSendCodexOwnerChangesMeanwhile(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		left bool // the first app-server no longer has the thread
+		want reply
+	}{
+		{"another app-server has it", true, reply{code: proto.CodeModesCodexUnconfirmed, data: `{"delivered":"none"}`}},
+		{"two app-servers have it", false, notSent("codex_read_only", "仅查看：多个 app-server 声称运行这个会话，不能确定发送目标")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			one, changed := codexOn(t, ""), make(chan struct{})
+			n := one.n
+			one.set(func() {
+				one.holds = map[string]chan struct{}{"thread/settings/update": changed}
+				one.says = map[string]any{"thread/settings/update": failure(-32601, "unknown method")}
+			})
+			picked, sent := make(chan reply, 1), make(chan reply, 1)
+			go func() { picked <- n.ask("session.modes", thread, map[string]any{"model": "m-9"}) }()
+			n.until("the change of settings", func() bool { return one.count(&one.settled) == 1 })
+			go func() { sent <- n.tell("m-1", nil) }()
+			n.until("the message to subscribe", func() bool { return one.count(&one.resumed) == 1 })
+
+			if c.left {
+				one.set(func() { one.says["thread/loaded/list"] = map[string]any{"result": map[string]any{"data": []string{}}} })
+			}
+			two := n.startAppServer("two", "")
+			n.configure(one.as("one"), two.as("two"))
+			n.untilRow("the thread's new owners", thread, func(s proto.Session) bool {
+				return c.left && s.Title == "two" && len(s.Routes()) == 0 || !c.left && len(s.Routes()) == 2
+			})
+			close(changed)
+			<-picked
+			have := <-sent
+			if c.want.message == "" {
+				have.message = ""
+			}
+			read(t, have, c.want)
+			one.took(t)
+			two.took(t)
+		})
+	}
+}
+
+// The app-server took a change of the permissions but reports others: what a turn may do is not known, and no message
+// starts one.
+func TestSendCodexUnconfirmedPermissions(t *testing.T) {
+	s := codexOn(t, "", func(s *appServer) {
+		s.says = map[string]any{
+			"configRequirements/read": map[string]any{"result": map[string]any{"requirements": nil}},
+			"thread/resume": map[string]any{"result": map[string]any{"thread": map[string]any{"id": thread}, "model": "m", "reasoningEffort": "low",
+				"approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": map[string]any{"type": "workspaceWrite", "networkAccess": false,
+					"writableRoots": []string{}, "excludeSlashTmp": true, "excludeTmpdirEnvVar": true}}},
+		}
+	})
+	n := s.n
+	read(t, n.tell("m-1", nil), delivered)
+	s.end("turn-new")
+	n.untilRow("a choice of permissions", thread, func(row proto.Session) bool {
+		return row.Capabilities != nil && row.Capabilities.PermissionModes != 0
+	})
+	had, picked := s.count(&s.settled), make(chan reply, 1)
+	go func() {
+		picked <- n.ask("session.modes", thread, map[string]any{"permission_mode": proto.ModeBypass})
+	}()
+	n.until("the change of permissions", func() bool { return s.count(&s.settled) > had })
+	s.tells("thread/settings/updated", map[string]any{"threadSettings": map[string]any{"model": "m", "effort": "low",
+		"approvalPolicy": "on-request", "approvalsReviewer": "user", "sandboxPolicy": map[string]any{"type": "readOnly", "networkAccess": false}}})
+	if have := <-picked; have.code != proto.CodeModesCodexUnconfirmed {
+		t.Fatalf("session.modes: %+v", have)
+	}
+	have := n.tell("m-2", nil)
+	have.message = ""
+	read(t, have, reply{code: proto.CodeModesCodexUnconfirmed, data: `{"delivered":"none"}`})
+	s.took(t, start)
+}
+
+// A turn the app-server refused to start for a message is not the next one: that one began elsewhere, and its row says so.
+func TestSendCodexRefusedTurnIsOver(t *testing.T) {
+	s := codexOn(t, "")
+	s.set(func() { s.says = map[string]any{"turn/start": failure(-32600, "no")} })
+	read(t, s.n.tell("m-1", nil), unknown("codex: no (-32600)"))
+	s.begin("turn-1")
+	s.n.untilRow("a turn begun elsewhere", thread, func(row proto.Session) bool { return row.ExternalTurn() })
 }
 
 // Another session's message starts a turn in an idle thread, and never waits behind one or joins it.

@@ -317,28 +317,6 @@ func codexPolicy(mode string) (approval, sandbox string) {
 	return codex.ThreadPolicy(mode)
 }
 
-// The legacy turn builder and its source-permission attestor consume the same
-// parameter map. Only this boundary converts the typed native sandbox.
-func codexTurnPayload(policy codex.Turn) (string, map[string]any) {
-	approval, s := policy.ProjectTurn()
-	sandbox := map[string]any{"type": s.Type}
-	if s.NetworkAccess != nil {
-		sandbox["networkAccess"] = *s.NetworkAccess
-	}
-	if s.WritableRoots != nil {
-		sandbox["writableRoots"] = *s.WritableRoots
-		sandbox["excludeSlashTmp"] = *s.ExcludeSlashTmp
-		sandbox["excludeTmpdirEnvVar"] = *s.ExcludeTmpdirEnvVar
-	}
-	return approval, sandbox
-}
-
-func applyCodexTurn(params map[string]any, policy codex.Turn) {
-	if approval, sandbox := codexTurnPayload(policy); approval != "" {
-		params["approvalPolicy"], params["sandboxPolicy"] = approval, sandbox
-	}
-}
-
 // Validate the live Codex model, not the launcher's name or the model of
 // the previous rollout. A stopped conversation is checked again at delivery.
 func (n *Node) checkCodexAssistantPick(ctx context.Context, id, mode, effort string) error {

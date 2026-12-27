@@ -31,6 +31,11 @@ func (c *turnConn) Call(_ context.Context, method string, params, _ any) error {
 	return c.fails
 }
 
+func (c *turnConn) BeginTurn(context.Context, string, string) (codexdaemon.TurnSettings, error) {
+	c.did = append(c.did, "begin")
+	return codexdaemon.TurnSettings{}, nil
+}
+
 func TestTurnDriverInterrupt(t *testing.T) {
 	refused := errors.New("no such turn")
 	for _, c := range []struct {

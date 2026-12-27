@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -261,7 +262,7 @@ func (c *codexRemote) continuePlan(ctx context.Context, t remoteThread, plan *re
 	return nil
 }
 
-var errCodexPlanSuperseded = errors.New("Codex plan is no longer pending")
+var errCodexPlanSuperseded = codexdaemon.ErrPlanSuperseded
 
 // The caller holds c.mu.
 func (c *codexRemote) planCurrent(t remoteThread, plan *remotePlan) bool {

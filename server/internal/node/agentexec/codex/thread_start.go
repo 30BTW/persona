@@ -161,6 +161,9 @@ func (r ThreadReply[T]) PrepareSettings(ctx context.Context, call ModelCall, wan
 	return effort, nil
 }
 
+// CollaborationMode is what a turn/start says to leave the plan mode.
+type CollaborationMode = collaborationMode
+
 type collaborationMode struct {
 	Mode     string `json:"mode"`
 	Settings struct {

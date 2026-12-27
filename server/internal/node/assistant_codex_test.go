@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -940,8 +939,7 @@ func TestResolveAssistantKey(t *testing.T) {
 }
 
 func codexSandboxPolicy(mode, memDir string) map[string]any {
-	_, sandbox := codexTurnPayload(codex.PolicyFor(mode).Turn(memDir))
-	return sandbox
+	return codexapptest.SandboxPolicy(mode, memDir)
 }
 
 func TestModeFromCodex(t *testing.T) {
