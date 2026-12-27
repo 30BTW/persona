@@ -265,6 +265,12 @@
   date of the previous month using day zero in the reporting time zone. Test both sides
   of local midnight and count a date with records from two computers only once.
 
+- Vikunja returns shallow copies of linked tasks (#45342). Follow only
+  incoming `blocked` IDs and read each task before using its current
+  status. A missing relation map and an explicitly empty map have
+  different meanings. Include two roots sharing a prerequisite and a
+  missing sibling when testing hypothetical completions.
+
 - A Todoist project page can exceed 1 MiB even when the useful rows
   are small (#45214). Read the page incrementally under the transport's
   byte limit and check the response tail. Deduct the envelope and array

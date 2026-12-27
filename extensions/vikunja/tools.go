@@ -20,6 +20,7 @@ var readTools = []tool{
 		InputSchema: map[string]any{"type": "object", "required": []string{"task_id"}, "properties": map[string]any{"task_id": map[string]any{"type": "integer", "minimum": 1}}}},
 	{Name: "vikunja_projects", Description: "List accessible, non-archived Vikunja projects. Returns exact project IDs for confirmed task creation.",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{"page": map[string]any{"type": "integer", "minimum": 1}}}},
+	blockerTool(),
 }
 
 var actionTools = []tool{
@@ -36,6 +37,9 @@ func decode(raw json.RawMessage, out any) error {
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
+	if name == "vikunja_blockers" {
+		return a.blockers(ctx, raw)
+	}
 	var in struct {
 		TaskID int64  `json:"task_id"`
 		Query  string `json:"query"`
