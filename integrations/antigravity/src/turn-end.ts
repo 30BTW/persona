@@ -153,23 +153,16 @@ const NOTES = new Set(["CHECKPOINT", "SYSTEM_MESSAGE", "CONVERSATION_HISTORY", "
  *  turn or an error; the model that answered; and the steps there were when the turn ended. The record's times are whole
  *  seconds. whole: it is all of the record; the end of a long one can begin within the turn. */
 export function recordOf<Step extends EndStep>(steps: readonly Step[], startedAt: number, endedAt: number, whole = true) {
-  const at = (step: Step) => Date.parse(step.created_at ?? "");
+  const at = (step: Step) => typeof step.created_at === "string" ? Date.parse(step.created_at) : NaN;
   const later = steps.findIndex(step => at(step) > endedAt), before = later < 0 ? steps : steps.slice(0, later);
   let from = before.length - 1;
   while (from >= 0 && normalizeStepType(before[from]!.type) !== "USER_INPUT") from--;
-  const startFloor = Math.floor(startedAt / 1000) * 1000;
-  if (from < 0 ? whole : at(before[from]!) < startFloor) return { shown: false, model: "", before };
+  const startFloor = Math.floor(startedAt / 1000) * 1000, fromAt = from < 0 ? NaN : at(before[from]!);
+  if (from < 0 ? whole : fromAt < startFloor) return { shown: false, model: "", before };
   const next = steps.findIndex((step, i) => i > from && normalizeStepType(step.type) === "USER_INPUT");
   const own = steps.slice(Math.max(from, 0), next < 0 ? undefined : next);
   const real = own.filter(step => !NOTES.has(normalizeStepType(step.type)));
-  if (from < 0) {
-    let latest = NaN;
-    for (const step of real) {
-      const ts = at(step);
-      if (!Number.isNaN(ts) && (Number.isNaN(latest) || ts > latest)) latest = ts;
-    }
-    if (real.length === 0 || latest < startFloor) return { shown: false, model: "", before };
-  }
+  if (Number.isNaN(fromAt) && !real.some(step => at(step) >= startFloor)) return { shown: false, model: "", before };
   const end = real.at(-1), model = real.filter(step => normalizeStepType(step.type) === "PLANNER_RESPONSE" && typeof step.model === "string" && step.model).at(-1)?.model;
   const failed = normalizeStepType(end?.type) === "ERROR_MESSAGE" || isPlannerErrorStep(end);
   return { shown: failed || workOf(own).reply > 0, model: typeof model === "string" ? model : "", before };
