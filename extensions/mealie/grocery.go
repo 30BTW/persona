@@ -69,6 +69,9 @@ type grocerySource struct {
 }
 
 type groceryRow struct {
+	Number   int  `json:"row"`
+	CanCount bool `json:"can_count"`
+	amount   *big.Rat
 	Kind     string          `json:"kind"`
 	Food     string          `json:"food,omitempty"`
 	Unit     string          `json:"unit,omitempty"`
@@ -231,6 +234,8 @@ func (g *groceries) include(item groceryIngredient, source grocerySource, factor
 		return nil
 	}
 	row.Kind = "measured"
+	// A shortened label cannot establish the exact food or unit being counted.
+	row.CanCount = row.Food == item.Food.Name && row.Unit == unitName && row.Note == item.Note
 	group := &groceryGroup{foodName: item.Food.Name, unitName: unitName, row: row, total: quantity}
 	g.index[key] = group
 	g.groups = append(g.groups, group)
@@ -244,6 +249,7 @@ func (g *groceries) rows(section string) []groceryRow {
 		for _, group := range g.groups {
 			row := group.row
 			row.Quantity = groceryAmount(group.total)
+			row.amount = group.total
 			rows = append(rows, row)
 		}
 		slices.SortStableFunc(rows, func(a, b groceryRow) int {
@@ -253,10 +259,28 @@ func (g *groceries) rows(section string) []groceryRow {
 	if section != "checklist" {
 		rows = append(rows, g.review...)
 	}
+	for i := range rows {
+		rows[i].Number = i + 1
+	}
 	return rows
 }
 
-func planGroceries(q groceryRequest, recipes []groceryRecipe, scope string) (groceryReport, error) {
+// A single preparation is the documented default. Resolve it before
+// fingerprinting the plan, preserving explicit serving targets and order.
+func effectiveRecipes(choices []groceryChoice) []groceryChoice {
+	normalized := slices.Clone(choices)
+	for i, c := range normalized {
+		if c.Servings == 0 && c.Batches == 0 {
+			normalized[i].Batches = 1
+		}
+	}
+	return normalized
+}
+
+// Build all reviewed rows before slicing any page. A pantry selection
+// can therefore refer to an item on a different checklist page.
+func completeGroceries(q groceryRequest, recipes []groceryRecipe, scope string) (groceryReport, error) {
+	q.Recipes = effectiveRecipes(q.Recipes)
 	if len(recipes) != len(q.Recipes) || len(recipes) == 0 {
 		return groceryReport{}, errGroceryData
 	}
@@ -287,8 +311,17 @@ func planGroceries(q groceryRequest, recipes []groceryRecipe, scope string) (gro
 			}
 		}
 	}
-	rows := g.rows(q.Section)
-	out.Counts, out.Matches = g.counts, len(rows)
+	out.Rows = g.rows(q.Section)
+	out.Counts, out.Matches = g.counts, len(out.Rows)
+	return out, nil
+}
+
+func planGroceries(q groceryRequest, recipes []groceryRecipe, scope string) (groceryReport, error) {
+	out, err := completeGroceries(q, recipes, scope)
+	if err != nil {
+		return groceryReport{}, err
+	}
+	rows := out.Rows
 	if q.Offset < 0 || q.Offset != 0 && (q.Revision == "" || q.Offset >= len(rows)) {
 		return groceryReport{}, errGroceryInput
 	}

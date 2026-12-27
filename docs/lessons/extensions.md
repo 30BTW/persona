@@ -113,6 +113,11 @@
   nested field replayed under an existing request ID. Existing work of
   unknown duration cannot imply free time for a new chore.
 
+- A grocery checklist can be continued with an explicit single batch
+  after the first page omitted that default (#45217). Normalize effective
+  quantities before computing the revision. Number the complete list before
+  paging so a pantry observation on the second page keeps its identity.
+
 - A Mealie ingredient's display text can already contain a rounded
   quantity (#45190). Use the saved quantity and serving count, keep
   different unit IDs separate and leave linked or unmeasured lines for

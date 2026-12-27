@@ -73,6 +73,58 @@ Mealie's [recipe](https://github.com/mealie-recipes/mealie/blob/mealie-next/meal
 and [ingredient](https://github.com/mealie-recipes/mealie/blob/mealie-next/mealie/schema/recipe/recipe_ingredient.py)
 schemas.
 
+### Subtract the ingredients you already have
+
+After reviewing a checklist, ask “I have 140 g of flour for row 1 and
+half a liter of milk for row 4. What is left to buy?” The Assistant uses
+`mealie_pantry_balance`. Counts come only from the amounts you supply.
+They are never sent to the recipe server, saved in inventory or used to
+place an order.
+
+Use the original `row` numbers, which remain stable across checklist pages.
+Only rows with `can_count` true can receive a quantity. A missing food or
+unit identity, a shortened label or an unmeasured line needs manual review.
+Count each supply once. If two preparations use flour, tell the Assistant
+how much to allocate to each row. It will never automatically carry a
+surplus to another preparation or convert between units.
+
+| Result | Meaning |
+| --- | --- |
+| `short` | The recorded amount is below the requirement. `still_needed` is the difference. |
+| `covered` | There is enough for this row. `surplus` shows any excess. |
+| `unchecked` | No pantry amount was supplied. The remaining requirement is unknown. |
+| `manual` | Review the original line. No amount was subtracted. |
+
+A count of `"0"` means you explicitly checked and have none. Omit the
+row when you do not know. Decimal and fraction strings are supported,
+for example `"0.5"` and `"1/2"`. Use the exact displayed unit and omit
+`unit` for a count without a unit. You can supply up to 24 distinct rows.
+
+For a direct call, copy the original recipe selection, section and
+revision into `checklist` without a page offset. For example,
+
+```json
+{
+  "checklist": {
+    "recipes": [{"slug": "flatbread"}],
+    "section": "all",
+    "revision": "<checklist revision>"
+  },
+  "on_hand": [{"row": 1, "quantity": "140", "unit": "g"}]
+}
+```
+
+Use a real revision and row from `mealie_groceries`. The default single
+batch can be written as `"batches": 1` or omitted on any page. An explicit
+serving target still represents a different request. Use `all` or
+`checklist` for this follow-up. The separate `review` section has no
+measured amounts to subtract.
+
+The balance result has its own `revision`. For another page, send it at
+the top level with `offset` set to `next_offset`, keeping the same nested
+`checklist` and `on_hand`. Reordering equivalent counts is harmless. A
+change to the source, connection, amount or unit requires a fresh result.
+
 ## Confirmed imports
 
 `POST /api/recipes/create/url` asks Mealie to fetch and import a public HTTP(S) webpage. The preview explicitly says the server will fetch that URL. The extension rejects URL credentials, local/private IP literals and local/private hostname suffixes. These client-side checks supplement, rather than replace, Mealie's own outbound-request protections.
