@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -49,7 +50,7 @@ func (pl *Plugin) serveTranscriptionInfo(w http.ResponseWriter, r *http.Request)
 	if !pl.transcriptionCaller(w, r) {
 		return
 	}
-	endpoint, err := pl.form.sttEndpoint()
+	endpoint, err := pl.snapshot().form.sttEndpoint()
 	info := wire.TranscriptionInfo{
 		Protocol: wire.TranscriptionProtocol,
 		Features: []string{wire.TranscriptionLive, wire.TranscriptionReplay, wire.TranscriptionExactTimes},
@@ -122,6 +123,8 @@ type transcriptionJob struct {
 	writeMu  sync.Mutex
 
 	endpoint string
+	key      string
+	client   *http.Client
 	model    string
 	langHint string
 	prompt   string
@@ -164,12 +167,24 @@ func (j *transcriptionJob) sendFatal(code, msg string) {
 		return
 	}
 	j.logf("ends: %s %s", code, msg)
+	if j.c == nil {
+		j.cancel()
+		return
+	}
 	_ = j.send(wire.TranscriptionFrame{Type: wire.TFError, Code: code, Message: msg, Fatal: true})
 	_ = j.c.Close(websocket.StatusNormalClosure, "")
 	j.cancel()
 }
 
 func (j *transcriptionJob) readLoop() {
+	defer func() {
+		if r := recover(); r != nil {
+			// Do not read j.key here: readLoop starts before onStart sets it and
+			// a concurrent read would race with that write.
+			j.logf("read loop panic: %v", redactSecrets(fmt.Sprint(r), ""))
+			j.cancel()
+		}
+	}()
 	for {
 		typ, b, err := j.c.Read(j.ctx)
 		if err != nil {
@@ -196,12 +211,18 @@ func (j *transcriptionJob) readLoop() {
 
 func (j *transcriptionJob) run() {
 	defer func() {
+		if r := recover(); r != nil {
+			j.logf("job panic: %v", redactSecrets(fmt.Sprint(r), j.key))
+			j.sendFatal(wire.TEUpstreamFailed, "transcription stopped")
+		}
 		j.cancel()
 		if j.workerOn {
 			close(j.work)
 			<-j.workDone
 		}
-		_ = j.c.Close(websocket.StatusNormalClosure, "")
+		if j.c != nil {
+			_ = j.c.Close(websocket.StatusNormalClosure, "")
+		}
 	}()
 	go j.readLoop()
 
@@ -241,6 +262,14 @@ func closeWhy(err error) string {
 }
 
 func (j *transcriptionJob) onFrame(raw []byte) {
+	if err := checkStrictJSONObject(raw, maxFrameBytes); err != nil {
+		j.sendFatal(wire.TEBadFrame, "a text frame that is not valid JSON")
+		return
+	}
+	if err := validateSchemaKeys(raw, reflect.TypeOf(wire.TranscriptionFrame{})); err != nil {
+		j.sendFatal(wire.TEBadFrame, "a text frame with an unsupported key spelling")
+		return
+	}
 	var f wire.TranscriptionFrame
 	if err := json.Unmarshal(raw, &f); err != nil {
 		j.sendFatal(wire.TEBadFrame, "a text frame that is not JSON")
@@ -292,17 +321,20 @@ func (j *transcriptionJob) onStart(f wire.TranscriptionFrame) {
 	if f.Mode == wire.TranscriptionReplay {
 		j.mode = wire.TranscriptionReplay
 	}
-	endpoint, err := j.pl.form.sttEndpoint()
+	cfg := j.pl.snapshot()
+	endpoint, err := cfg.form.sttEndpoint()
 	if err != nil || endpoint == "" {
 		j.sendFatal(wire.TENoUpstream, "no transcription server URL is configured")
 		return
 	}
 	j.endpoint = endpoint
-	j.model = j.pl.form.sttModel()
-	j.langHint = j.pl.form.languageHint()
+	j.key = cfg.key
+	j.client = cfg.client
+	j.model = cfg.form.sttModel()
+	j.langHint = cfg.form.languageHint()
 	j.prompt = glossaryPrompt(f.Glossary)
-	j.vadSilenceSamples = durationToSamples(j.pl.form.vadSilence())
-	j.liveWindowSamples = durationToSamples(j.pl.form.liveWindow())
+	j.vadSilenceSamples = durationToSamples(cfg.form.vadSilence())
+	j.liveWindowSamples = durationToSamples(cfg.form.liveWindow())
 	j.preRollBytes = int(durationToSamples(preRollDuration)) * 2
 
 	at := 0.0
@@ -505,6 +537,12 @@ func (j *transcriptionJob) onEnd() {
 
 func (j *transcriptionJob) worker() {
 	defer close(j.workDone)
+	defer func() {
+		if r := recover(); r != nil {
+			j.logf("worker panic: %v", redactSecrets(fmt.Sprint(r), j.key))
+			j.sendFatal(wire.TEUpstreamFailed, "transcription failed")
+		}
+	}()
 
 	var (
 		totalSeconds float64
@@ -635,7 +673,7 @@ func (j *transcriptionJob) transcribeWithRetries(pcm []byte, chunkStart float64,
 		}
 		began := time.Now()
 		callCtx, cancel := context.WithTimeout(j.ctx, chunkTimeout)
-		res, err := transcribeWAV(callCtx, j.pl.client, j.endpoint, j.pl.key, j.model, j.langHint, j.prompt, pcm, chunkStart)
+		res, err := transcribeWAV(callCtx, j.client, j.endpoint, j.key, j.model, j.langHint, j.prompt, pcm, chunkStart)
 		cancel()
 		if err == nil {
 			return res, time.Since(began), nil

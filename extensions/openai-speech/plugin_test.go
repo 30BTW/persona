@@ -70,7 +70,10 @@ func TestResolveTTSURL(t *testing.T) {
 }
 
 func TestFormDefaultsAndClamping(t *testing.T) {
-	f := parseForm(nil)
+	f, err := decodeForm(nil)
+	if err != nil {
+		t.Fatalf("empty config should decode: %v", err)
+	}
 	if f.sttModel() != "whisper-1" || f.ttsModel() != "tts-1" || f.ttsVoice() != "alloy" {
 		t.Fatalf("unexpected defaults: %+v", f)
 	}
@@ -81,7 +84,7 @@ func TestFormDefaultsAndClamping(t *testing.T) {
 		t.Fatalf("unexpected vad defaults: %v %v", f.vadSilence(), f.liveWindow())
 	}
 
-	custom := parseForm(json.RawMessage(`{
+	custom, err := decodeForm(json.RawMessage(`{
 		"stt_model": "Systran/faster-whisper-large-v3",
 		"tts_model": "kokoro",
 		"tts_voice": "af_heart",
@@ -89,6 +92,9 @@ func TestFormDefaultsAndClamping(t *testing.T) {
 		"read_answers": false,
 		"advanced": {"language": "zh", "vad_silence_ms": 500, "live_window_s": 10}
 	}`))
+	if err != nil {
+		t.Fatalf("valid custom config rejected: %v", err)
+	}
 	if custom.sttModel() != "Systran/faster-whisper-large-v3" || custom.ttsModel() != "kokoro" || custom.ttsVoice() != "af_heart" {
 		t.Fatalf("unexpected custom values: %+v", custom)
 	}
@@ -99,7 +105,10 @@ func TestFormDefaultsAndClamping(t *testing.T) {
 		t.Fatalf("unexpected custom vad: %v %v", custom.vadSilence(), custom.liveWindow())
 	}
 
-	outOfRange := parseForm(json.RawMessage(`{"tts_sample_rate": 100, "advanced": {"vad_silence_ms": 50, "live_window_s": 500}}`))
+	outOfRange, err := decodeForm(json.RawMessage(`{"tts_sample_rate": 100, "advanced": {"vad_silence_ms": 50, "live_window_s": 500}}`))
+	if err != nil {
+		t.Fatalf("out-of-range numbers should decode and clamp: %v", err)
+	}
 	if outOfRange.ttsSampleRate() != 24000 || outOfRange.vadSilence() != 700*time.Millisecond || outOfRange.liveWindow() != 15*time.Second {
 		t.Fatalf("out-of-range values did not fall back to defaults: rate=%d vad=%v win=%v",
 			outOfRange.ttsSampleRate(), outOfRange.vadSilence(), outOfRange.liveWindow())
