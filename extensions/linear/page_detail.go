@@ -245,12 +245,16 @@ func propertiesSection(t *texts, item issue, teams []team, ws workspace) wire.Se
 	}
 	var have []string
 	for _, l := range item.Labels.Nodes {
+		if l.ID == "" {
+			continue
+		}
 		have = append(have, l.ID)
 		labels = ensureChoice(labels, l.ID, l.Name)
 	}
 	if len(labels) > 0 {
-		bounded, val := boundMultichoice(labels, have)
-		sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentField, Kind: wire.FieldKindMultichoice, Name: "label_ids", Label: t.s("labels"), Value: val, Choices: bounded})
+		if bounded, val, ok := boundMultichoice(labels, have); ok {
+			sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentField, Kind: wire.FieldKindMultichoice, Name: "label_ids", Label: t.s("labels"), Value: val, Choices: bounded})
+		}
 	}
 	sec.Items = append(sec.Items,
 		wire.Component{Type: wire.ComponentField, Kind: wire.FieldKindDate, Name: "due_date", Label: t.s("due"), Value: safeDateField(item.DueDate)},

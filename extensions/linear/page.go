@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -427,31 +428,39 @@ func issueChanges(item issue, r *ext.UIRequest) map[string]any {
 		}
 	}
 	if _, ok := v["label_ids"]; ok {
-		want := r.Multi("label_ids")
 		have := make([]string, 0, len(item.Labels.Nodes))
 		for _, l := range item.Labels.Nodes {
-			have = append(have, l.ID)
-		}
-		if !sameSet(want, have) {
-			if want == nil {
-				want = []string{}
+			if l.ID != "" {
+				have = append(have, l.ID)
 			}
-			out["label_ids"] = want
+		}
+		if multichoiceSelectionFits(have) {
+			want := r.Multi("label_ids")
+			if !sameSet(want, have) {
+				if want == nil {
+					want = []string{}
+				}
+				out["label_ids"] = want
+			}
 		}
 	}
 	return out
 }
 
 func sameSet(a, b []string) bool {
-	if len(a) != len(b) {
+	setA := make(map[string]bool, len(a))
+	for _, x := range a {
+		setA[x] = true
+	}
+	setB := make(map[string]bool, len(b))
+	for _, x := range b {
+		setB[x] = true
+	}
+	if len(setA) != len(setB) {
 		return false
 	}
-	seen := map[string]bool{}
-	for _, x := range a {
-		seen[x] = true
-	}
-	for _, x := range b {
-		if !seen[x] {
+	for x := range setA {
+		if !setB[x] {
 			return false
 		}
 	}
@@ -683,11 +692,36 @@ func boundFilterChoices(choices []wire.Choice, value, fallbackTitle string) []wi
 	return capped
 }
 
-// boundMultichoice enforces wire.MultiChoicesMost (50) and guarantees a valid JSON array value
-// within 2000 runes whose elements all belong to the returned choices.
-func boundMultichoice(choices []wire.Choice, selected []string) ([]wire.Choice, string) {
-	byVal := map[string]wire.Choice{}
-	var unique []wire.Choice
+func uniqueNonEmpty(ids []string) []string {
+	seen := make(map[string]bool, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
+// multichoiceSelectionFits reports whether all non-empty unique IDs in selected can be
+// represented in a multichoice field within wire.MultiChoicesMost and wire.StringMost.
+func multichoiceSelectionFits(selected []string) bool {
+	orderedSel := uniqueNonEmpty(selected)
+	if len(orderedSel) > wire.MultiChoicesMost {
+		return false
+	}
+	val, err := json.Marshal(orderedSel)
+	return err == nil && utf8.RuneCount(val) <= wire.StringMost
+}
+
+// boundMultichoice enforces wire.MultiChoicesMost (50) and wire.StringMost (2000 runes).
+// It reports ok=false rather than silently dropping selected values when the full selection
+// cannot be represented as a valid multichoice field value.
+func boundMultichoice(choices []wire.Choice, selected []string) ([]wire.Choice, string, bool) {
+	byVal := make(map[string]wire.Choice, len(choices))
+	unique := make([]wire.Choice, 0, len(choices))
 	for _, c := range choices {
 		if _, ok := byVal[c.Value]; ok {
 			continue
@@ -695,24 +729,24 @@ func boundMultichoice(choices []wire.Choice, selected []string) ([]wire.Choice, 
 		byVal[c.Value] = c
 		unique = append(unique, c)
 	}
-	selSet := map[string]bool{}
-	var orderedSel []string
-	for _, id := range selected {
-		if id == "" || selSet[id] {
+	if len(unique) == 0 {
+		return nil, "", false
+	}
+	orderedSel := uniqueNonEmpty(selected)
+	out := make([]wire.Choice, 0, min(len(unique), wire.MultiChoicesMost))
+	added := make(map[string]bool, min(len(unique), wire.MultiChoicesMost))
+	complete := len(orderedSel) <= wire.MultiChoicesMost
+	for _, id := range orderedSel {
+		c, ok := byVal[id]
+		if !ok {
+			complete = false
 			continue
 		}
-		if _, ok := byVal[id]; ok {
-			selSet[id] = true
-			orderedSel = append(orderedSel, id)
-		}
-	}
-	out := make([]wire.Choice, 0, min(len(unique), wire.MultiChoicesMost))
-	added := map[string]bool{}
-	for _, id := range orderedSel {
 		if len(out) == wire.MultiChoicesMost {
+			complete = false
 			break
 		}
-		out = append(out, byVal[id])
+		out = append(out, c)
 		added[id] = true
 	}
 	for _, c := range unique {
@@ -724,17 +758,12 @@ func boundMultichoice(choices []wire.Choice, selected []string) ([]wire.Choice, 
 			added[c.Value] = true
 		}
 	}
-	kept := make([]string, 0, len(orderedSel))
-	for _, id := range orderedSel {
-		if added[id] {
-			kept = append(kept, id)
-		}
+	if !complete {
+		return out, "", false
 	}
-	for {
-		val, _ := json.Marshal(kept)
-		if len([]rune(string(val))) <= 2000 || len(kept) == 0 {
-			return out, string(val)
-		}
-		kept = kept[:len(kept)-1]
+	val, err := json.Marshal(orderedSel)
+	if err != nil || utf8.RuneCount(val) > wire.StringMost {
+		return out, "", false
 	}
+	return out, string(val), true
 }

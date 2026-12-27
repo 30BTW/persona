@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
-	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -41,7 +40,6 @@ func TestSyncStateMachineBoundedProperty(t *testing.T) {
 		w := newPlaces(t)
 		w.project("proj-x", "Unbound project")
 		w.direction("dir-x", "Unbound direction")
-		t.Cleanup(func() { _ = os.Chmod(w.dir, 0o700) })
 
 		var todoSeq, issueSeq int
 		nextTodo := func() string {
@@ -242,13 +240,12 @@ func TestSyncStateMachineBoundedProperty(t *testing.T) {
 			case 7: // Rolled-back settings persistence failure must preserve store generation
 				genBefore := w.a.sync.store.generation()
 				modeBefore := w.state().Mode
-				if err := os.Chmod(w.dir, 0o500); err != nil {
-					t.Fatal(err)
-				}
-				err := w.a.sync.store.settings(func(st *syncState) { st.Mode = syncOff })
-				_ = os.Chmod(w.dir, 0o700)
+				var err error
+				withBlockedSyncFile(t, w.dir, func() {
+					err = w.a.sync.store.settings(func(st *syncState) { st.Mode = syncOff })
+				})
 				if !errors.Is(err, errSyncRecord) {
-					t.Fatalf("seed %d step %d: expected errSyncRecord on read-only dir, got %v", seed, step, err)
+					t.Fatalf("seed %d step %d: expected errSyncRecord when sync file cannot be saved, got %v", seed, step, err)
 				}
 				if got := w.a.sync.store.generation(); got != genBefore {
 					t.Fatalf("seed %d step %d: failed settings write bumped gen %d -> %d", seed, step, genBefore, got)

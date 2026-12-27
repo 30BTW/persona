@@ -96,8 +96,9 @@ func (a *app) createView(ctx context.Context, r *ext.UIRequest, st pageState) (*
 		field(wire.FieldKindDate, "due_date", t.s("due"), "", nil),
 	}}
 	if len(labels) > 0 {
-		bounded, val := boundMultichoice(labels, nil)
-		sec.Items = append(sec.Items, field(wire.FieldKindMultichoice, "label_ids", t.s("labels"), val, bounded))
+		if bounded, val, ok := boundMultichoice(labels, nil); ok {
+			sec.Items = append(sec.Items, field(wire.FieldKindMultichoice, "label_ids", t.s("labels"), val, bounded))
+		}
 	}
 	sec.Items = append(sec.Items,
 		field(wire.FieldKindMultiline, "description", t.s("description"), "", nil),
@@ -177,7 +178,7 @@ func (a *app) projectCreateView(ctx context.Context, r *ext.UIRequest, st pageSt
 	if tm := findTeam(teams, cmpOr(st.PF.Team, st.F.Team)); tm != nil {
 		team = tm.ID
 	}
-	boundedTeams, sel := boundMultichoice(tc, []string{team})
+	boundedTeams, sel, _ := boundMultichoice(tc, []string{team})
 	sec := wire.Section{Columns: 2, Items: []wire.Component{
 		field(wire.FieldKindText, "name", t.s("name"), "", nil),
 		field(wire.FieldKindMultichoice, "team_ids", t.s("teams"), sel, boundedTeams),

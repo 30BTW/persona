@@ -795,6 +795,37 @@ func TestWritesLeaveConfirmationToTheHub(t *testing.T) {
 	}
 }
 
+// withBlockedSyncFile temporarily replaces todo-sync.json with a directory so
+// atomic persistence fails deterministically under both root and non-root accounts.
+func withBlockedSyncFile(t *testing.T, dir string, fn func()) {
+	t.Helper()
+	path := filepath.Join(dir, "todo-sync.json")
+	backup := filepath.Join(dir, "todo-sync.json.bak")
+	hadFile := false
+	if err := os.Rename(path, backup); err == nil {
+		hadFile = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		if hadFile {
+			_ = os.Rename(backup, path)
+		}
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := os.Remove(path); err != nil && !t.Failed() {
+			t.Errorf("remove blocking dir %s: %v", path, err)
+		}
+		if hadFile {
+			if err := os.Rename(backup, path); err != nil && !t.Failed() {
+				t.Errorf("restore sync state %s: %v", path, err)
+			}
+		}
+	}()
+	fn()
+}
+
 func TestSyncSettingsFailurePreservesGeneration(t *testing.T) {
 	dir := t.TempDir()
 	store := openSyncStore(dir)
@@ -803,20 +834,18 @@ func TestSyncSettingsFailurePreservesGeneration(t *testing.T) {
 	}
 	_, _, gen := store.begin()
 
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	withBlockedSyncFile(t, dir, func() {
+		if err := store.settings(func(st *syncState) { st.Mode = syncOff }); !errors.Is(err, errSyncRecord) {
+			t.Fatalf("expected errSyncRecord when sync file cannot be saved, got %v", err)
+		}
+		if got := store.generation(); got != gen {
+			t.Fatalf("failed settings write bumped generation from %d to %d", gen, got)
+		}
+		if st, _ := store.snapshot(); st.Mode != syncAuto {
+			t.Fatalf("failed settings write mutated mode to %q, want %q", st.Mode, syncAuto)
+		}
+	})
 
-	if err := store.settings(func(st *syncState) { st.Mode = syncOff }); !errors.Is(err, errSyncRecord) {
-		t.Fatalf("expected errSyncRecord on read-only dir, got %v", err)
-	}
-	if got := store.generation(); got != gen {
-		t.Fatalf("failed settings write bumped generation from %d to %d", gen, got)
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	if err := store.updateAt(gen, func(st *syncState) { st.LastErr = "" }); err != nil {
 		t.Fatalf("in-flight run at gen %d was aborted after rolled-back settings failure: %v", gen, err)
 	}
