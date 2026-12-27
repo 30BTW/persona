@@ -13,7 +13,7 @@ DRY_RUN=0
 
 usage() {
   cat <<'EOF'
-Usage: scripts/spacepro-auto-pair.sh [options]
+Usage: scripts/app/spacepro-auto-pair.sh [options]
 
 Options:
   --serial <id>       ADB device serial (required if more than one device is online)

@@ -349,11 +349,12 @@ See [Android guidance](../android/CLAUDE.md), [Space Pro guidance](../android/sp
 
 - [`docs/android/android.md`](android/android.md) Android app, build and verification
 - [`docs/android/android-design.md`](android/android-design.md) Interface styles and design system
+- [`docs/android/agents-session-lists.md`](android/agents-session-lists.md) Android bounded Agents lists, revision recovery and status/grouping capsule
 - [`docs/android/pico-space-pro.md`](android/pico-space-pro.md) PICO Space Pro APK, WebSpatial and publishing
 
 ### HarmonyOS
 
-See the [build guide](../harmony/README.md) and [historical design preview](harmony/prototype.html).
+See the [build guide](../harmony/README.md) and [historical design preview](archive/harmony/prototype.html).
 
 - [`docs/harmony/harmony.md`](harmony/harmony.md) Native app, architecture and verification
 - [`docs/harmony/device-validation.md`](harmony/device-validation.md) Device setup and physical validation

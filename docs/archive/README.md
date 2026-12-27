@@ -92,3 +92,4 @@ Place necessary historical text under its module directory and list it below.
 The [redesign index](redesign/README.md) groups the retained interaction drafts and [research](redesign/research/README.md).
 The [web update evidence](pr-6923-web-update/README.md) records the locations of the original captures.
 The retained [chat-header prototype](apple/prototypes/chat-topbar.html) is a text-only historical design, not a production screen.
+The retained [HarmonyOS preview notice](harmony/prototype.html) records the retired earlier four-tab layout; see the [current HarmonyOS client guide](../harmony/harmony.md).

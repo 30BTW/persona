@@ -95,7 +95,7 @@ class SpaceProAutoPairTest(unittest.TestCase):
                "PERSONA_HUB_HTTP_PORT": "18660", "PERSONA_HUB_TLS_PORT": "18662",
                "PAIR_TEST_STATE": str(self.state), "PAIR_TEST_SCENARIO": scenario}
         result = subprocess.run(
-            [str(ROOT / "scripts/spacepro-auto-pair.sh"), "--hub-bin", str(self.state / "persona-hub"), *options],
+            [str(ROOT / "scripts/app/spacepro-auto-pair.sh"), "--hub-bin", str(self.state / "persona-hub"), *options],
             env=env, capture_output=True, text=True, timeout=20, check=False,
         )
         command_lines = (self.state / "commands").read_text()

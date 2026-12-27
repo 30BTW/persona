@@ -34,7 +34,7 @@ class ScriptLayoutTests(unittest.TestCase):
         files = {p.name for p in SCRIPTS.iterdir() if p.is_file()}
         self.assertEqual(files, {"README.md", "persona_config.py", "persona_identity.py", "privacy_check.py",
                                  "heavy_slot.py", "host_bash.py", "compatibility-identifiers.json", "jarvis_config.py",
-                                 "spacepro-auto-pair.sh", *ALIASES})
+                                 *ALIASES})
         directories = {p.name for p in SCRIPTS.iterdir() if p.is_dir() and p.name != "__pycache__"}
         self.assertEqual(directories, {"app", "assets", "ci", "deploy", "diag", "extensions", "gen", "hooks",
                                        "i18n", "migrate", "mock", "operations", "release", "test"})

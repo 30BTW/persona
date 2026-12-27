@@ -21,10 +21,10 @@ Use the serial of the selected headset. USB and wireless ADB use the same comman
 2. Check the selected device and the local Hub. The dry run reports which reverse tunnels are needed.
 
    ```bash
-   scripts/spacepro-auto-pair.sh --serial <serial> --dry-run
+   scripts/app/spacepro-auto-pair.sh --serial <serial> --dry-run
    ```
 
-3. Run `scripts/spacepro-auto-pair.sh --serial <serial>` to create the missing loopback tunnels and send a short-lived pairing link into the debug app’s private cache. The helper reports whether the app accepted the request. Another app already using a required device port is reported as a conflict.
+3. Run `scripts/app/spacepro-auto-pair.sh --serial <serial>` to create the missing loopback tunnels and send a short-lived pairing link into the debug app’s private cache. The helper reports whether the app accepted the request. Another app already using a required device port is reported as a conflict.
 4. In the headset, open **Settings → Connection** to verify the Hub is connected, then **Agents** and open a session from a known computer. Reopen the app to check that the saved connection restores. A Hub health check and an ADB handoff alone cannot verify these steps.
 
 ## Pair in the app

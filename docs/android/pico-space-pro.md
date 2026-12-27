@@ -66,7 +66,7 @@ Review all questions and use Send to submit. A secret prompt stays on the comput
 ## Connect a computer and open an Agent session
 
 Connect the headset to your computer with ADB, start the Persona hub and run
-`scripts/spacepro-auto-pair.sh --help` for the pairing options. A returning headset restores its saved connection. Open
+`scripts/app/spacepro-auto-pair.sh --help` for the pairing options. A returning headset restores its saved connection. Open
 **Agents** and choose a session on the connected computer to read its conversation. Start a new session to see the
 runtimes available on that computer. To switch hubs or recover a connection, open **Settings → Connection**.
 For hands-free input, grant microphone access when you open voice input.
