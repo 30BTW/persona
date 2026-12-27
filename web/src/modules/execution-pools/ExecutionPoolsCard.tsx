@@ -255,7 +255,89 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
   const [fetchIssues, setFetchIssues] = useState<Record<string, PoolModelFetchIssue>>({});
   const [routeMachineScope, setRouteMachineScope] = useState<Record<string, string>>({});
   const [expandedCLIGateways, setExpandedCLIGateways] = useState<Record<string, boolean>>({});
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false);
+  const resolvingRef = useRef(false);
+  const draftEpochRef = useRef(0);
+  const resolveSeqRef = useRef(0);
+  const routeFetchSeqRef = useRef<Record<string, number>>({});
+  const fetchingRouteRef = useRef<Record<string, boolean>>({});
+  const draftRef = useRef<PoolDraft | null>(draft);
+  const routeMachineScopeRef = useRef<Record<string, string>>(routeMachineScope);
+  draftRef.current = draft;
+  routeMachineScopeRef.current = routeMachineScope;
+  const prevRouteSigsRef = useRef<Record<string, string>>({});
+  const routeSig = (kind: ExecutionPoolKind, row: RouteRow, scope: string | undefined) =>
+    `${kind}\0${row.mode}\0${row.runtime}\0${row.channel}\0${scope ?? ""}`;
+  const currentRouteSig = (routeKey: string): string | null => {
+    const cur = draftRef.current;
+    if (!cur) return null;
+    const match = cur.routes.find((r) => r.key === routeKey);
+    return match ? routeSig(cur.kind, match, routeMachineScopeRef.current[routeKey]) : null;
+  };
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      draftEpochRef.current += 1;
+      resolveSeqRef.current += 1;
+    };
+  }, []);
+  const invalidateResolve = () => {
+    resolveSeqRef.current += 1;
+    resolvingRef.current = false;
+    setResolving(false);
+    setResolveResult(null);
+  };
+  useEffect(() => {
+    const nextSigs: Record<string, string> = {};
+    if (draft) {
+      for (const r of draft.routes) {
+        nextSigs[r.key] = routeSig(draft.kind, r, routeMachineScope[r.key]);
+      }
+    }
+    const prevSigs = prevRouteSigsRef.current;
+    const staleKeys: string[] = [];
+    for (const key of Object.keys(prevSigs)) {
+      if (nextSigs[key] !== prevSigs[key]) staleKeys.push(key);
+    }
+    prevRouteSigsRef.current = nextSigs;
+    if (staleKeys.length === 0) return;
+    for (const key of staleKeys) {
+      routeFetchSeqRef.current[key] = (routeFetchSeqRef.current[key] ?? 0) + 1;
+      delete fetchingRouteRef.current[key];
+    }
+    setFetchingRoute((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const key of staleKeys) {
+        if (key in next) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    setFetchIssues((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const key of staleKeys) {
+        if (key in next) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [draft, routeMachineScope]);
   const resetTransientRouteState = () => {
+    draftEpochRef.current += 1;
+    rebaseOnLoad.current = false;
+    resolveSeqRef.current += 1;
+    resolvingRef.current = false;
+    setResolving(false);
+    routeFetchSeqRef.current = {};
+    fetchingRouteRef.current = {};
     setFetchingRoute({});
     setFetchIssues({});
     setRouteMachineScope({});
@@ -279,7 +361,7 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
 
   useEffect(() => {
     let live = true;
-    executionPools()
+    executionPools(round > 0 ? { dedupe: false } : undefined)
       .then((v) => {
         if (!live) return;
         const normalized: ExecutionPoolCatalogView = {
@@ -389,6 +471,17 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
   };
 
   const handleFetchRouteModels = async (routeKey: string, row: RouteRow) => {
+    if (fetchingRouteRef.current[routeKey] || !draft) return;
+    const epoch = draftEpochRef.current;
+    const expectedSig = routeSig(draft.kind, row, routeMachineScope[routeKey]);
+    const seq = (routeFetchSeqRef.current[routeKey] ?? 0) + 1;
+    routeFetchSeqRef.current[routeKey] = seq;
+    fetchingRouteRef.current[routeKey] = true;
+    const isCurrent = () =>
+      mountedRef.current &&
+      draftEpochRef.current === epoch &&
+      routeFetchSeqRef.current[routeKey] === seq &&
+      currentRouteSig(routeKey) === expectedSig;
     setFetchingRoute((prev) => ({ ...prev, [routeKey]: true }));
     setFetchIssues((prev) => {
       const next = { ...prev };
@@ -410,6 +503,7 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
           machines: targets,
           refresh: true,
         });
+        if (!isCurrent()) return;
         setLiveLocalModels((prev) => ({
           ...prev,
           [localModelsCacheKey(rt, scope)]: {
@@ -428,12 +522,18 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
       } else if (row.channel.trim()) {
         const ch = row.channel.trim();
         const models = await discoverGatewayModels(ch);
+        if (!isCurrent()) return;
         setLiveGatewayModels((prev) => ({ ...prev, [ch]: models }));
       }
     } catch (e) {
-      setFetchIssues((prev) => ({ ...prev, [routeKey]: classifyPoolModelFetchError(e) }));
+      if (isCurrent()) {
+        setFetchIssues((prev) => ({ ...prev, [routeKey]: classifyPoolModelFetchError(e) }));
+      }
     } finally {
-      setFetchingRoute((prev) => ({ ...prev, [routeKey]: false }));
+      if (isCurrent()) {
+        delete fetchingRouteRef.current[routeKey];
+        setFetchingRoute((prev) => ({ ...prev, [routeKey]: false }));
+      }
     }
   };
 
@@ -467,7 +567,7 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
   };
 
   const handleSave = async () => {
-    if (!draft || !view) return;
+    if (busyRef.current || !draft || !view) return;
     const id = (draft.isNew
       ? draft.id.trim() || unusedId(draft.name, "pool", new Set(view.pools.map((p) => p.id)), RESERVED_POOL_IDS)
       : draft.id).toLowerCase();
@@ -495,66 +595,97 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
       aliases: aliases.length ? aliases : undefined,
       max_concurrent_tasks: draft.maxConcurrent > 0 ? draft.maxConcurrent : undefined,
     };
+    const epoch = draftEpochRef.current;
+    busyRef.current = true;
     setBusy(true);
     try {
       await saveExecutionPool(cfg, editBase.current ?? view.revision);
-      setDirty(false);
-      setSelectedID(id);
+      if (!mountedRef.current) return;
+      if (draftEpochRef.current === epoch) {
+        setDirty(false);
+        setSelectedID(id);
+        invalidateResolve();
+      }
       toast(t("execution-pools.pool_saved", { pool: cfg.name || id }));
       reload();
     } catch (e) {
+      if (!mountedRef.current) return;
       if (isRevisionConflict(e)) {
         // what was typed stays; the reload says what changed, and the next save is checked against its revision
-        rebaseOnLoad.current = true;
+        if (draftEpochRef.current === epoch) {
+          rebaseOnLoad.current = true;
+        } else {
+          toast(t("execution-pools.pool_conflict"));
+        }
         reload();
       } else {
         toast(errorText(e));
       }
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
   const handleDelete = async () => {
-    if (!draft || !view || draft.isNew) return;
+    if (busyRef.current || !draft || !view || draft.isNew) return;
+    const epoch = draftEpochRef.current;
+    busyRef.current = true;
     setBusy(true);
     try {
       await deleteExecutionPool(draft.id, view.revision);
-      setDirty(false);
+      if (!mountedRef.current) return;
+      if (draftEpochRef.current === epoch) {
+        setDirty(false);
+        setSelectedID(null);
+        invalidateResolve();
+      }
       toast(t("execution-pools.pool_deleted", { pool: draft.name || draft.id }));
-      setSelectedID(null);
       reload();
     } catch (e) {
-      toast(errorText(e));
+      if (mountedRef.current) toast(errorText(e));
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
   const handleTestResolve = async () => {
-    if (!draft || draft.isNew) return;
+    if (resolvingRef.current || !draft || draft.isNew) return;
+    const seq = ++resolveSeqRef.current;
+    resolvingRef.current = true;
     setResolving(true);
     try {
       const res = await resolveExecutionPool({ pool: draft.id });
+      if (!mountedRef.current || seq !== resolveSeqRef.current) return;
       setResolveResult(res);
     } catch (e) {
-      toast(errorText(e));
+      if (mountedRef.current && seq === resolveSeqRef.current) toast(errorText(e));
     } finally {
-      setResolving(false);
+      if (mountedRef.current && seq === resolveSeqRef.current) {
+        resolvingRef.current = false;
+        setResolving(false);
+      }
     }
   };
 
   const handleRollback = async (rev?: number) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       await rollbackExecutionPools(rev);
+      if (!mountedRef.current) return;
+      rebaseOnLoad.current = false;
       setDirty(false);
+      invalidateResolve();
       toast(t("execution-pools.pool_rolled_back"));
       reload();
     } catch (e) {
-      toast(errorText(e));
+      if (mountedRef.current) toast(errorText(e));
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 

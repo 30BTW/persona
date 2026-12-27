@@ -31,6 +31,7 @@ let calls: Call[];
 let poolsStatus: number;
 /** The answers the next pool saves get, in order; a 200 once it is empty. */
 let poolSaves: number[];
+let fetchOverride: ((call: Call) => Promise<Response> | null) | null;
 let view: ExecutionPoolCatalogView;
 let host: HTMLDivElement;
 let root: Root;
@@ -49,6 +50,7 @@ beforeEach(async () => {
   calls = [];
   poolsStatus = 200;
   poolSaves = [];
+  fetchOverride = null;
   view = {
     revision: 3,
     pools: [
@@ -81,6 +83,8 @@ beforeEach(async () => {
     const url = String(input);
     const call: Call = { url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined };
     calls.push({ ...call, manager: new Headers(init?.headers).get(MANAGER_HEADER) });
+    const custom = fetchOverride?.(call);
+    if (custom) return custom;
     if (call.method === "PUT" && /\/execution\/pools\/[^/?]+$/.test(url) && poolSaves.length) {
       const status = poolSaves.shift()!;
       if (status !== 200) return json({ error: "revision changed" }, status);
@@ -460,5 +464,183 @@ describe("ExecutionPoolsCard", () => {
     } finally {
       unpin();
     }
+  });
+
+  it("ignores rapid double-clicks on save and delete while a mutation is already in flight", async () => {
+    let releasePut: ((res: Response) => void) | undefined;
+    let releaseDel: ((res: Response) => void) | undefined;
+    fetchOverride = (call) => {
+      if (call.method === "PUT" && /\/execution\/pools\/[^/?]+$/.test(call.url)) {
+        return new Promise<Response>((resolve) => { releasePut = resolve; });
+      }
+      if (call.method === "DELETE" && call.url.includes("/execution/pools/")) {
+        return new Promise<Response>((resolve) => { releaseDel = resolve; });
+      }
+      return null;
+    };
+
+    await act(async () => { root.render(<ExecutionPoolsCard />); });
+    await flush();
+    await typeName("Edited once");
+
+    const saveBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === t("execution-pools.pool_save")) as HTMLButtonElement;
+    await act(async () => {
+      saveBtn.click();
+      saveBtn.click();
+    });
+    expect(poolPuts()).toHaveLength(1);
+    await act(async () => { releasePut?.(json({ ok: true, revision: 4 })); });
+    await flush();
+
+    const delBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === t("execution-pools.pool_delete")) as HTMLButtonElement;
+    await act(async () => {
+      delBtn.click();
+      delBtn.click();
+    });
+    expect(calls.filter((c) => c.method === "DELETE" && c.url.includes("/execution/pools/"))).toHaveLength(1);
+    await act(async () => { releaseDel?.(json({ ok: true, revision: 5 })); });
+    await flush();
+  });
+
+  it("discards stale routing-test results after switching pools and preserves newer in-flight resolving state", async () => {
+    const pendingResolves: Array<{ pool: string; resolve: (res: Response) => void }> = [];
+    fetchOverride = (call) => {
+      if (call.method === "POST" && call.url.endsWith("/execution/pools/resolve")) {
+        const pool = String(call.body?.pool ?? "");
+        return new Promise<Response>((resolve) => { pendingResolves.push({ pool, resolve }); });
+      }
+      return null;
+    };
+
+    await act(async () => { root.render(<ExecutionPoolsCard />); });
+    await flush();
+
+    const findTestBtn = () =>
+      Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes(t("execution-pools.pool_test_resolve"))) as HTMLButtonElement;
+
+    // Trigger resolve on first pool ("claude-local")
+    await act(async () => { findTestBtn().click(); });
+    expect(pendingResolves).toHaveLength(1);
+    expect(pendingResolves[0].pool).toBe("claude-local");
+
+    // Switch to "Core Tier" and trigger a second resolve while the first is still pending
+    const coreBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Core Tier")) as HTMLButtonElement;
+    await act(async () => { coreBtn.click(); });
+    await flush();
+    expect(findTestBtn().disabled).toBe(false);
+
+    await act(async () => { findTestBtn().click(); });
+    expect(pendingResolves).toHaveLength(2);
+    expect(pendingResolves[1].pool).toBe("core");
+    expect(findTestBtn().disabled).toBe(true);
+
+    // Resolve the stale "claude-local" request first
+    await act(async () => {
+      pendingResolves[0].resolve(json({
+        pool_id: "claude-local",
+        kind: "node",
+        machine: "stale-machine",
+        candidate: 0,
+        of: 1,
+        spec: { runtime: "claude", channel: "native:claude", model: "stale-model" },
+        reason: "first",
+        verdict: { spec: { runtime: "claude", model: "stale-model" }, level: "allowed", recommended: true },
+        active_tasks: 0,
+      }));
+    });
+    await flush();
+
+    expect(host.textContent).not.toContain("stale-machine");
+    expect(findTestBtn().disabled).toBe(true);
+
+    // Now resolve the fresh "core" request
+    await act(async () => {
+      pendingResolves[1].resolve(json({
+        pool_id: "core",
+        kind: "node",
+        machine: "fresh-machine",
+        candidate: 0,
+        of: 1,
+        spec: { runtime: "claude", channel: "gw", model: "fresh-model" },
+        reason: "first",
+        verdict: { spec: { runtime: "claude", model: "fresh-model" }, level: "allowed", recommended: true },
+        active_tasks: 0,
+      }));
+    });
+    await flush();
+
+    expect(host.textContent).toContain("fresh-machine");
+    expect(findTestBtn().disabled).toBe(false);
+  });
+
+  it("drops stale route model fetch results and keeps loading state when route config changes before discovery settles", async () => {
+    const pendingFetches: Array<{ url: string; resolve: (res: Response) => void; reject: (err: Error) => void }> = [];
+    fetchOverride = (call) => {
+      if (call.url.includes("/models") || call.url.includes("/execution/channels/")) {
+        return new Promise<Response>((resolve, reject) => {
+          pendingFetches.push({ url: call.url, resolve, reject });
+        });
+      }
+      return null;
+    };
+
+    await act(async () => { root.render(<ExecutionPoolsCard />); });
+    await flush();
+
+    const findFetchBtn = () =>
+      Array.from(host.querySelectorAll("button")).find((b) =>
+        b.textContent?.trim() === t("execution-pools.pool_fetch_models") ||
+        b.textContent?.trim() === t("execution-pools.pool_fetching_models"),
+      ) as HTMLButtonElement;
+
+    // Trigger discovery on route 1 (local claude)
+    await act(async () => { findFetchBtn().click(); });
+    expect(pendingFetches).toHaveLength(1);
+    expect(findFetchBtn().disabled).toBe(true);
+
+    // Switch route 1 from Local to Gateway while the first discovery is still pending
+    const gwBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.trim() === t("execution-pools.pool_mode_gateway"),
+    ) as HTMLButtonElement;
+    await act(async () => { gwBtn.click(); });
+    await flush();
+
+    // Reject the obsolete local-claude discovery after switching route 1 to Gateway
+    await act(async () => { pendingFetches[0].reject(new Error("stale local timeout")); });
+    await flush();
+
+    expect(host.textContent).not.toContain("stale local timeout");
+    expect(findFetchBtn().disabled).toBe(false);
+  });
+
+  it("does not clobber newly selected pool edits when an earlier pool save resolves or hits 409", async () => {
+    let releasePut: ((res: Response) => void) | undefined;
+    fetchOverride = (call) => {
+      if (call.method === "PUT" && call.url.endsWith("/execution/pools/claude-local")) {
+        return new Promise<Response>((resolve) => { releasePut = resolve; });
+      }
+      return null;
+    };
+
+    await act(async () => { root.render(<ExecutionPoolsCard />); });
+    await flush();
+    await typeName("Local Edited");
+
+    const saveBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === t("execution-pools.pool_save")) as HTMLButtonElement;
+    await act(async () => { saveBtn.click(); });
+    expect(releasePut).toBeDefined();
+
+    // Switch to Core Tier and edit it while claude-local save is still in flight
+    const coreBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Core Tier")) as HTMLButtonElement;
+    await act(async () => { coreBtn.click(); });
+    await flush();
+    await typeName("Core Tier Edited");
+
+    // Settle the earlier claude-local save with 200
+    await act(async () => { releasePut?.(json({ ok: true, revision: 4 })); });
+    await flush();
+
+    const nameInput = host.querySelector('input[placeholder="Coding Pool"]') as HTMLInputElement;
+    expect(nameInput.value).toBe("Core Tier Edited");
   });
 });
