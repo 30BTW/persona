@@ -63,23 +63,23 @@ var (
 type updateRecord = updateprogram.HistoryRecord
 type updateSettings = updateprogram.Settings
 
-func (u *updater) checkIntervalLocked() time.Duration {
+func (u *updateState) checkIntervalLocked() time.Duration {
 	return updateprogram.CheckInterval(u.settings.CheckIntervalMinutes)
 }
 
-func (u *updater) checkInterval() time.Duration {
+func (u *updateState) checkInterval() time.Duration {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.checkIntervalLocked()
 }
 
-func (u *updater) checkScheduleState() (time.Duration, time.Time) {
+func (u *updateState) checkScheduleState() (time.Duration, time.Time) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.checkIntervalLocked(), u.lastCheck
 }
 
-func (u *updater) signalCheckSchedule() {
+func (u *updateState) signalCheckSchedule() {
 	select {
 	case u.checkScheduleCh <- struct{}{}:
 	default:
@@ -99,20 +99,68 @@ const (
 // broadcast allowlist projection and the HTTP view share one JSON contract.
 type busyItem = updateprogram.BusyItem
 
+// updateState is what the checks, the update under way and the views share. mu guards it, except for checkScheduleCh,
+// confirmed, and finishing and refreshing, whose locks are taken before mu. A method that needs more is the updater's.
+type updateState struct {
+	mu       sync.Mutex
+	settings updateSettings
+	loaded   bool
+	// checkScheduleCh nudges the loop after an interval change; buffered and nil-safe for bare test updaters.
+	checkScheduleCh   chan struct{}
+	state             string // idle | checking | available | downloading | waiting_idle | restarting | confirming | updated | rolled_back | failed
+	progress, errText string
+	release           *update.Published
+	// layerSince, layerEpoch, layerRev and lastLayers: the status layers (manager-handover.md §11), when each item took
+	// its state, the epoch and revision they are reported at, and the last snapshot.
+	layerSince        updatelayers.Since
+	layerEpoch        string
+	layerRev          int
+	lastLayers        assistantwire.UpdateLayers
+	blocked           error  // why release cannot be installed here (unreplaced), as of when it was read; nil when it can
+	newestImage       string // a Docker hub: the newest release tag of its image
+	lastCheck         time.Time
+	busy              []busyItem
+	attempt           *developmentAttempt // nil once adoption wins
+	running, checking bool
+	checkRun          *updateCheckRun
+	checkReads        []*updateCheckRun // recent asynchronous results
+	opGen             uint64            // bumped whenever an update or check starts, preventing busy-check ABA races
+	now               bool              // the user confirmed "Update now": stop waiting for idle
+	nowBy             upgradeRequester
+	confirmed         atomic.Bool // no update to confirm, or this process confirmed it; health reads it without mu, which is held across database calls
+
+	developmentProgress *update.DevelopmentProgress
+	developmentStarted  time.Time
+	upgradeStatus       *proto.HubUpgradeStatus // immutable snapshot
+	upgradeFor          *update.Published       // the selection the checks belong to
+	upgradeBridge       *string                 // nil for ordinary checks, empty for a bridge without a verified version
+	upgradeProblem      string                  // localized key for a declared check that could not run
+	clientConfirmation  *updateprogram.Approval
+	lastClientNotice    updateprogram.ImpactSet
+	finishing           updateprogram.Finisher
+
+	// refreshing is held by the one request reading latest.json for an install script (freshRelease); refreshTried
+	// is when one last did. releaseRead is when release was read: a read that worked (lastCheck is when the hub last
+	// tried, which the app shows).
+	refreshing                sync.Mutex
+	refreshTried, releaseRead time.Time
+	androidNote               string // what syncAndroid last logged: the same failure is not logged again every hour
+	behindNote                string // the update source and release noteBehind last logged as behind: once per pair, not every hour
+}
+
 type updater struct {
+	updateState
 	h      *Hub
 	dir    string
 	client *http.Client
 	// Hooks the tests replace: run another binary in this process, start the watchdog, find the running binary,
 	// alert the phones.
-	exec func(path string) error
-	// clientPolicy is the rules clients are admitted by; nil means the compiled ones.
-	clientPolicy *hubPolicy
+	exec         func(path string) error
+	clientPolicy *hubPolicy // the rules clients are admitted by; nil means the compiled ones
 	// handover asks the edge to switch to target, the update to build (a slot only, else nil); nil once this slot is
 	// released, else why the new one did not come up.
-	handover func(ctx context.Context, target string, build int64) error
-	// edgeConfirmed tells the edge the update this slot is the result of is confirmed (a slot only, else nil).
-	edgeConfirmed func()
+	handover      func(ctx context.Context, target string, build int64) error
+	edgeConfirmed func() // tells the edge the update this slot is the result of is confirmed (a slot only, else nil)
 	edgeRefresh   func(context.Context, string) error
 	frontWait     *updateprogram.FrontWait // for the edge's replacement
 	startWatch    func(prev, pendingPath string) error
@@ -122,66 +170,14 @@ type updater struct {
 	self func() (string, error)
 	// services finds what runs a program beside personad: a release that would leave one a service runs as it was is
 	// not installed (unreplaced).
-	services   serviceFinder
-	notify     func(title, body string)
-	confirmIn  time.Duration
-	idleEvery  time.Duration
-	manualIdle time.Duration
+	services                         serviceFinder
+	notify                           func(title, body string)
+	confirmIn, idleEvery, manualIdle time.Duration
+	devRun                           func(context.Context, *update.DevelopmentConfig, string, string, map[string]any, any, func(), func(update.DevelopmentProgress)) error
 
-	mu       sync.Mutex
-	settings updateSettings
-	loaded   bool
-	// checkScheduleCh nudges the loop after an interval change; buffered and nil-safe for bare test updaters.
-	checkScheduleCh chan struct{}
-	state           string // idle | checking | available | downloading | waiting_idle | restarting | confirming | updated | rolled_back | failed
-	progress        string
-	errText         string
-	release         *update.Published
-	// layerSince, layerEpoch, layerRev and lastLayers: the status layers (manager-handover.md §11), when each item took
-	// its state, the epoch and revision they are reported at, and the last snapshot (selfupdate_layers.go).
-	layerSince  updatelayers.Since
-	layerEpoch  string
-	layerRev    int
-	lastLayers  assistantwire.UpdateLayers
-	blocked     error  // why release cannot be installed here (unreplaced), as of when it was read; nil when it can
-	newestImage string // a Docker hub: the newest release tag of its image
-	lastCheck   time.Time
-	busy        []busyItem
-	attempt     *developmentAttempt // guarded by mu; nil once adoption wins
-	running     bool
-	checking    bool
-	checkRun    *updateCheckRun
-	checkReads  []*updateCheckRun // recent asynchronous results, guarded by mu
-	opGen       uint64            // bumped whenever an update or check starts, preventing busy-check ABA races
-	now         bool              // the user confirmed "Update now": stop waiting for idle
-	nowBy       upgradeRequester
-	confirmed   atomic.Bool // no update to confirm, or this process confirmed it; health reads it without mu, which is held across database calls
-
-	developmentProgress *update.DevelopmentProgress // protected by mu, like the phase
-	developmentStarted  time.Time
-	upgradeStatus       *proto.HubUpgradeStatus // immutable snapshot, protected by mu
-	upgradeFor          *update.Published       // the selection the checks belong to
-	upgradeBridge       *string                 // nil for ordinary checks, empty for a bridge without a verified version
-	upgradeProblem      string                  // localized key for a declared check that could not run
-	clientConfirmation  *updateprogram.Approval
-	lastClientNotice    updateprogram.ImpactSet
-	controlledBoot      *update.Pending // set by boot before loading config or opening the database
-	cutoverShutdown     atomic.Pointer[update.Pending]
-	requestCutoverStop  context.CancelFunc
-	finishing           updateprogram.Finisher // its lock is taken before mu
-
-	// refreshing is held by the one request reading latest.json for an install script (freshRelease); refreshTried
-	// is when one last did. releaseRead is when release was read: a read that worked (lastCheck is when the hub last
-	// tried, which the app shows).
-	refreshing   sync.Mutex
-	refreshTried time.Time
-	releaseRead  time.Time
-
-	// androidNote is what syncAndroid last logged: the same failure is not logged again every hour.
-	androidNote string
-	devRun      func(context.Context, *update.DevelopmentConfig, string, string, map[string]any, any, func(), func(update.DevelopmentProgress)) error
-	// behindNote is the update source and release noteBehind last logged as behind: once per pair, not every hour.
-	behindNote string
+	controlledBoot     *update.Pending // set by boot before loading config or opening the database
+	cutoverShutdown    atomic.Pointer[update.Pending]
+	requestCutoverStop context.CancelFunc
 	// testAfterBackupRecoveryCheck runs in tests right after UnrecoveredSnapshot
 	// and before re-acquiring u.mu in PUT /api/v1/hub/update/settings.
 	testAfterBackupRecoveryCheck func()
@@ -193,11 +189,9 @@ func newUpdater(h *Hub) *updater {
 	// A file source uses the same manifest, checksum and ancestry checks as HTTPS.
 	transport.RegisterProtocol("file", http.NewFileTransport(http.Dir("/")))
 	u := &updater{h: h, dir: update.Dir(), client: &http.Client{Timeout: updateDownloadLimit, Transport: transport},
-		checkScheduleCh: make(chan struct{}, 1),
-		devRun:          update.DevelopmentRequest,
-		exec:            execHubBinary,
-		startWatch:      updateprogram.StartWatchdog, target: ServerBinary, self: updateprogram.RunningBinary, services: systemServices(), confirmIn: updateConfirmIn, idleEvery: updateIdleEvery,
-		manualIdle: updateManualIdle, state: "idle", frontWait: updateprogram.NewFrontWait(h.machineName, h.logf),
+		updateState: updateState{checkScheduleCh: make(chan struct{}, 1), state: "idle"},
+		devRun:      update.DevelopmentRequest, exec: execHubBinary, startWatch: updateprogram.StartWatchdog, target: ServerBinary, self: updateprogram.RunningBinary,
+		services: systemServices(), confirmIn: updateConfirmIn, idleEvery: updateIdleEvery, manualIdle: updateManualIdle, frontWait: updateprogram.NewFrontWait(h.machineName, h.logf),
 		notify: func(title, body string) {
 			h.push.send(map[string]any{"aps": map[string]any{
 				"alert": map[string]any{"title": title, "body": body}, "sound": "default", "thread-id": "hub_update",
@@ -231,7 +225,7 @@ func newUpdater(h *Hub) *updater {
 	return u
 }
 
-func (u *updater) forceRequested() bool {
+func (u *updateState) forceRequested() bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.running && u.now
@@ -833,7 +827,7 @@ func (u *updater) finished(ctx context.Context, p update.Pending, why string, no
 	}
 }
 
-func (u *updater) hasRefreshProof() bool {
+func (u *updateState) hasRefreshProof() bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.loaded && u.settings.EdgeRefreshProof != ""
@@ -953,7 +947,11 @@ func su(l i18n.Lang, name string, args ...i18n.Args) string {
 
 func (u *updater) setState(state string) { u.set(state, "", "") }
 
-func (u *updater) isConfirmed() bool { return u.confirmed.Load() }
+func (u *updateState) isConfirmed() bool           { return u.confirmed.Load() }
+func (u *updateState) setConfirmed(confirmed bool) { u.confirmed.Store(confirmed) }
+
+// offered is the release the hub knows of, nil before it read one.
+func (u *updateState) offered() *update.Published { u.mu.Lock(); defer u.mu.Unlock(); return u.release }
 
 // set changes the state the apps see and tells them.
 func (u *updater) set(state, progress, errText string) {
@@ -967,7 +965,7 @@ func (u *updater) broadcastStatus() {
 	u.h.broadcast(newHubUpdateEvent(u.view()))
 }
 
-func (u *updater) setLocked(state, progress, errText string) {
+func (u *updateState) setLocked(state, progress, errText string) {
 	u.state, u.progress = state, progress
 	u.developmentProgress, u.developmentStarted = nil, time.Time{}
 	if errText != "" || state != "rolled_back" {
@@ -1098,19 +1096,19 @@ type developmentAttempt struct {
 	cancelling bool
 }
 
-func (u *updater) reserveDevelopmentLocked(parent context.Context) {
+func (u *updateState) reserveDevelopmentLocked(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
 	u.attempt = &developmentAttempt{ctx: ctx, cancel: cancel}
 }
 
-func (u *updater) finishDevelopmentLocked() {
+func (u *updateState) finishDevelopmentLocked() {
 	if u.attempt != nil {
 		u.attempt.cancel()
 		u.attempt = nil
 	}
 }
 
-func (u *updater) requestCancel() error {
+func (u *updateState) requestCancel() error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.attempt == nil {
@@ -1123,7 +1121,7 @@ func (u *updater) requestCancel() error {
 
 // Claim the adoption boundary under the same lock as cancel. From here onward
 // the installer owns recovery even while the adoption journal is being created.
-func (u *updater) claimDevelopmentAdoption() error {
+func (u *updateState) claimDevelopmentAdoption() error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.attempt != nil && u.attempt.cancelling {
@@ -1146,7 +1144,7 @@ func (u *updater) recordCancelledLocked(ctx context.Context, record updateRecord
 // setUpgradeStatusLocked publishes a snapshot from the installer for the current candidate or recovery. The caller
 // holds u.mu and has checked that its source and operation are current. An empty snapshot clears the candidate
 // while retaining the ordering cursor. It has no effect before the first report.
-func (u *updater) setUpgradeStatusLocked(candidate proto.HubUpgradeCandidateID, checks []proto.HubUpgradeCheck, attempt *proto.HubUpgradeAttempt) {
+func (u *updateState) setUpgradeStatusLocked(candidate proto.HubUpgradeCandidateID, checks []proto.HubUpgradeCheck, attempt *proto.HubUpgradeAttempt) {
 	if u.upgradeStatus == nil && candidate == "" && attempt == nil {
 		return
 	}

@@ -583,16 +583,16 @@ func (u *updater) beginDevelopmentRestore(ctx context.Context, id string) error 
 
 // Stable and beta are two GitHub feeds, not different names for web-dev.
 // The latter is an operator-configured private source and remains unchanged.
-func (u *updater) betaLocked() bool { return u.settings.Source == update.ChannelBeta }
+func (u *updateState) betaLocked() bool { return u.settings.Source == update.ChannelBeta }
 
-func (u *updater) channelLocked() string {
+func (u *updateState) channelLocked() string {
 	if u.betaLocked() {
 		return update.ChannelBeta
 	}
 	return update.ChannelStable
 }
 
-func (u *updater) selectedBeta() bool {
+func (u *updateState) selectedBeta() bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.betaLocked()

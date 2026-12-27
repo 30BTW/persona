@@ -298,7 +298,7 @@ func (u *updater) syncAndroid(ctx context.Context) {
 
 // updateActiveLocked includes the new process, where boot clears confirmed before confirm starts and running is false.
 // Called with u.mu held.
-func (u *updater) updateActiveLocked() bool {
+func (u *updateState) updateActiveLocked() bool {
 	return u.running || !u.confirmed.Load() || u.state == "confirming"
 }
 
@@ -436,18 +436,18 @@ func upgradeRequestedBy(ctx context.Context) upgradeRequester {
 	})
 }
 
-func (u *updater) candidateRiskLocked(r *update.Published) proto.HubUpgradeRisk {
+func (u *updateState) candidateRiskLocked(r *update.Published) proto.HubUpgradeRisk {
 	if r != nil && r == u.upgradeFor && u.upgradeStatus != nil {
 		return u.upgradeStatus.Risk
 	}
 	return ""
 }
 
-func (u *updater) candidateBlockedLocked(r *update.Published) bool {
+func (u *updateState) candidateBlockedLocked(r *update.Published) bool {
 	return u.candidateRiskLocked(r) != ""
 }
 
-func (u *updater) confirmationTokenLocked() string {
+func (u *updateState) confirmationTokenLocked() string {
 	confirmation := u.clientConfirmation
 	if confirmation == nil || u.updateActiveLocked() || u.candidateRiskLocked(u.release) != proto.HubUpgradeRiskClientCompatWarning {
 		return ""
@@ -455,7 +455,7 @@ func (u *updater) confirmationTokenLocked() string {
 	return confirmation.Token(time.Now(), func() string { return randomHex(16) })
 }
 
-func (u *updater) setPreflightLocked(r *update.Published, result preflightResult) proto.HubUpgradeRisk {
+func (u *updateState) setPreflightLocked(r *update.Published, result preflightResult) proto.HubUpgradeRisk {
 	old := u.upgradeStatus
 	if old != nil && old.Attempt != nil {
 		return proto.HubUpgradeRiskHardBlock
@@ -490,7 +490,7 @@ func (u *updater) setPreflightLocked(r *update.Published, result preflightResult
 	return u.upgradeStatus.Risk
 }
 
-func (u *updater) carryPreflightLocked(r *update.Published) {
+func (u *updateState) carryPreflightLocked(r *update.Published) {
 	if u.upgradeFor == nil {
 		return
 	}
@@ -539,7 +539,7 @@ func activeHubPool(h *Hub) *db.DB {
 	return activeHub
 }
 
-func (u *updater) preflightRequesters(ctx context.Context) []upgradeRequester {
+func (u *updateState) preflightRequesters(ctx context.Context) []upgradeRequester {
 	requests := []upgradeRequester{upgradeRequestedBy(ctx)}
 	u.mu.Lock()
 	job, _ := ctx.Value(updateCheckKey{}).(*updateCheckRun)
@@ -694,7 +694,7 @@ func (u *updater) reserveCheck(ctx context.Context, options updateCheckOptions) 
 	return job, false, nil
 }
 
-func (u *updater) retainCheckLocked(job *updateCheckRun, now time.Time) {
+func (u *updateState) retainCheckLocked(job *updateCheckRun, now time.Time) {
 	u.checkReads = slices.DeleteFunc(u.checkReads, func(other *updateCheckRun) bool {
 		return !other.finishedAt.IsZero() && now.Sub(other.finishedAt) >= checkReadFor
 	})
@@ -707,7 +707,7 @@ func (u *updater) retainCheckLocked(job *updateCheckRun, now time.Time) {
 	}
 }
 
-func (u *updater) findCheckLocked(id updateCheckID, now time.Time) *updateCheckRun {
+func (u *updateState) findCheckLocked(id updateCheckID, now time.Time) *updateCheckRun {
 	for _, job := range u.checkReads {
 		if job.progress.ID == id.value && (job.finishedAt.IsZero() || now.Sub(job.finishedAt) < checkReadFor) {
 			return job
@@ -716,7 +716,7 @@ func (u *updater) findCheckLocked(id updateCheckID, now time.Time) *updateCheckR
 	return nil
 }
 
-func (u *updater) setCheckStage(ctx context.Context, stage updateprogram.Stage, version string) {
+func (u *updateState) setCheckStage(ctx context.Context, stage updateprogram.Stage, version string) {
 	if job, _ := ctx.Value(updateCheckKey{}).(*updateCheckRun); job != nil {
 		u.mu.Lock()
 		job.progress.Stage, job.progress.Version = stage, version

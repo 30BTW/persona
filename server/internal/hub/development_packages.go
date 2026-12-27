@@ -20,15 +20,19 @@ import (
 // Both the handover and every download consult the installed identity. A check,
 // a staged build, or an unresolved adoption can never authorize distribution.
 func (u *updater) confirmedDevelopment() (*devicewire.DevelopmentTarget, bool) {
+	return u.confirmedTarget(u.dir, u.h.version, u.h.build)
+}
+
+func (u *updateState) confirmedTarget(dir, version string, build update.Build) (*devicewire.DevelopmentTarget, bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.adoptionUnresolved() {
+	if update.AdoptionUnresolved(dir) {
 		return nil, true
 	}
-	if !strings.HasPrefix(u.h.version, "web-dev-") {
+	if !strings.HasPrefix(version, "web-dev-") {
 		return nil, false
 	}
-	installed := devicewire.DevelopmentBuild(u.h.build.Commit, u.h.version, u.h.build.Number)
+	installed := devicewire.DevelopmentBuild(build.Commit, version, build.Number)
 	if !u.confirmed.Load() || !u.loaded || !installed.Valid() || slices.Contains(u.settings.DevelopmentBad, installed.Commit) {
 		return nil, true
 	}

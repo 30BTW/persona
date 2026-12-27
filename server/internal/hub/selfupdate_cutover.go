@@ -108,7 +108,7 @@ func (u *updater) controlledProgress(candidate installupgrade.CandidateID, id in
 	u.broadcastStatus()
 }
 
-func (u *updater) clearControlledProgress() {
+func (u *updateState) clearControlledProgress() {
 	u.mu.Lock()
 	u.setUpgradeStatusLocked("", nil, nil)
 	u.mu.Unlock()

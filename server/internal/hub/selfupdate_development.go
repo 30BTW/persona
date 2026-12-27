@@ -98,20 +98,20 @@ func (u *updater) developmentRequestConfig() *update.DevelopmentConfig {
 	return &update.DevelopmentConfig{Backup: u.developmentBackupConfigLocked()}
 }
 
-func (u *updater) developmentLocked() bool { return u.settings.Source == "web-dev" }
+func (u *updateState) developmentLocked() bool { return u.settings.Source == "web-dev" }
 
 func (u *updater) adoptionUnresolved() bool {
 	return update.AdoptionUnresolved(u.dir)
 }
 
-func (u *updater) autoLocked() bool {
+func (u *updateState) autoLocked() bool {
 	if u.developmentLocked() {
 		return u.settings.DevelopmentAuto
 	}
 	return u.settings.AutoEnabled()
 }
 
-func (u *updater) selectedDevelopment() bool {
+func (u *updateState) selectedDevelopment() bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.developmentLocked()
@@ -174,7 +174,7 @@ func (u *updater) startDevelopmentPhase(p update.DevelopmentProgress, legacyProg
 	u.broadcastStatus()
 }
 
-func (u *updater) startDevelopmentPhaseLocked(p update.DevelopmentProgress, legacyProgress string) {
+func (u *updateState) startDevelopmentPhaseLocked(p update.DevelopmentProgress, legacyProgress string) {
 	u.setLocked(p.Phase, legacyProgress, "")
 	u.developmentProgress, u.developmentStarted = &p, time.Now()
 }
